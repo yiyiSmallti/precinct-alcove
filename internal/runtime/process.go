@@ -3,8 +3,8 @@
 //
 // A process is launched on demand for one profile, is ready once `initialize`
 // answers (15 s budget, stderr tail shown on failure), exits after an idle
-// period without session events unless pinned, and on stop gets `shutdown`
-// followed by a kill after 5 s (SPEC 3.1).
+// period without session events unless pinned or held, and on stop gets
+// `shutdown` followed by a kill after 5 s (SPEC 3.1).
 package runtime
 
 import (
@@ -85,8 +85,11 @@ type Process struct {
 	stderr *tailBuffer
 	events chan Event
 
-	mu       sync.Mutex
-	pinned   bool
+	mu     sync.Mutex
+	pinned bool
+	// held: the window shows a page a plugin serves from this process
+	// (Hold). Apart from pinned, which is the user's own choice.
+	held     bool
 	busy     map[string]bool // sessions currently running
 	idle     *time.Timer
 	idleExit time.Time // when the idle timer fires
@@ -197,7 +200,7 @@ func (p *Process) Busy() bool {
 }
 
 // IdleExit is when the process exits unless something happens first;
-// zero while it is pinned, busy or never exits idle.
+// zero while it is pinned, held, busy or never exits idle.
 func (p *Process) IdleExit() time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -217,6 +220,26 @@ func (p *Process) Pin(on bool) {
 	p.pinned = on
 	p.mu.Unlock()
 	p.touch()
+}
+
+// Hold keeps the process alive while the window shows a page served from
+// it, and has a change of model wait (it counts as in use). It is not the
+// user's pin: neither changes the other, and it ends with the process.
+func (p *Process) Hold(on bool) {
+	p.mu.Lock()
+	changed := p.held != on
+	p.held = on
+	p.mu.Unlock()
+	if changed {
+		p.touch()
+	}
+}
+
+// Held reports whether Hold keeps the process alive.
+func (p *Process) Held() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.held
 }
 
 // Prompt queues a user message on session id (created on first use).
@@ -296,7 +319,7 @@ func (p *Process) kill() {
 	p.stdout.Close()
 }
 
-// touch restarts the idle timer unless pinned or a session is running.
+// touch restarts the idle timer unless pinned, held or a session is running.
 func (p *Process) touch() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -305,7 +328,7 @@ func (p *Process) touch() {
 		p.idle = nil
 	}
 	p.idleExit = time.Time{}
-	if p.pinned || p.stopping || len(p.busy) > 0 || p.Spec.IdleTimeout < 0 {
+	if p.pinned || p.held || p.stopping || len(p.busy) > 0 || p.Spec.IdleTimeout < 0 {
 		return
 	}
 	p.idleExit = time.Now().Add(p.Spec.IdleTimeout)

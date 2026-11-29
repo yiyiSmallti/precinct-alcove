@@ -107,6 +107,7 @@ type Shell struct {
 	contribSeq  map[string]int // when each was registered: the plugin's order
 	contribN    int
 	browsers    map[string]*browserTab // by workspace id
+	paneMu      sync.Mutex             // one paneChanged report at a time
 	updates     updatesState
 
 	pluginsState
@@ -130,6 +131,9 @@ type wsView struct {
 	questions     []*question
 	confirmRemove bool
 	browsing      bool // the browser pane shows
+	// previewing names the file whose preview is starting in the pane; ""
+	// when none is.
+	previewing string
 }
 
 // taskView is one task: a dsh session of the workspace.

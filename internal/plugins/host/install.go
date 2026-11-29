@@ -72,8 +72,9 @@ type Installed struct {
 	Capabilities []string  `json:"capabilities"`
 	Sidecar      string    `json:"sidecar,omitempty"` // relative path for this OS
 	Title        string    `json:"title,omitempty"`
-	Avatar       string    `json:"avatar,omitempty"` // relative path of a PNG
-	SignedBy     int       `json:"signedBy"`         // index into TrustedKeys, -1 when unsigned
+	Avatar       string    `json:"avatar,omitempty"`   // relative path of a PNG
+	Previews     []string  `json:"previews,omitempty"` // alcove.previews: extensions it previews in the pane
+	SignedBy     int       `json:"signedBy"`           // index into TrustedKeys, -1 when unsigned
 	InstalledAt  time.Time `json:"installedAt"`
 	// Incomplete marks a failed install whose rollback did not finish: the
 	// archive and Profiles are what is left behind. Uninstall cleans it up.
@@ -507,6 +508,7 @@ func (h *Host) record(plan *Plan, stored string, profiles []string) (*Installed,
 		rec.Sidecar = p.Alcove.Sidecar[h.GOOS]
 		rec.Targets = p.Alcove.Profiles
 		rec.Title, rec.Avatar = p.Alcove.Title, p.Alcove.Avatar
+		rec.Previews = p.Alcove.Previews
 	}
 	all, err := h.load()
 	if err == nil {

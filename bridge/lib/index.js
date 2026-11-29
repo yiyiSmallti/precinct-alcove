@@ -26,6 +26,16 @@
 //                    compaction is writing (call: the summary call, which a retry starts over)
 //   host → bridge  session.cancel { sessionId } → { cancelled }   cancels the session's running turn and
 //                    drops its queued messages (plugin sessions, Alcove session.cancel)
+//   bridge → host  pane.open { url } → { ok, reason? }   show a page a plugin serves in this
+//                    workspace's pane; only http://127.0.0.1:<port>/…
+//   bridge → host  file.open { path } → { ok, reason? }   open a file of the workspace with its
+//                    default application
+//   bridge → host  preview.register { extensions, url } → { ok, reason? }   files with these
+//                    extensions are previewed at url, where {path} stands for the file's path
+//                    inside the workspace; holds until this runtime exits
+//
+// Other plugins in the same dsh process reach those three through the
+// `alcoveHost` service (hostService below).
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
@@ -137,6 +147,33 @@ async function ask (peerP, method, params, signal) {
 }
 
 const OUTCOMES = new Set(['allowed-once', 'rejected', 'cancelled'])
+
+// What a plugin sees as ctx.alcoveHost: the window, as far as plugins may
+// use it. Each call resolves to { ok: true } or { ok: false, reason } and
+// never rejects, so a caller can pass the reason on and carry on. The
+// service exists only once the bundle is connected to Alcove; a plugin
+// takes it with ctx.inject(['alcoveHost'], …), whichever of the two loads
+// first, and without Alcove its callback simply never runs.
+function hostService (peer) {
+  const call = async (method, params) => {
+    try {
+      const res = await peer.request(method, params)
+      return res?.ok === true ? { ok: true } : { ok: false, reason: String(res?.reason || 'Alcove refused') }
+    } catch (err) {
+      return { ok: false, reason: String(err?.message ?? err) }
+    }
+  }
+  return {
+    // Show url (a page the caller serves on 127.0.0.1) in the workspace's pane.
+    openPane: (args) => call('pane.open', { url: args?.url }),
+    // Open a file of the workspace with its default application.
+    openFile: (args) => call('file.open', { path: args?.path }),
+    // Say where files with these extensions are previewed; in url, {path}
+    // stands for the file's path inside the workspace. Holds until the
+    // runtime exits: register again each time the plugin starts.
+    registerPreview: (args) => call('preview.register', { extensions: args?.extensions, url: args?.url })
+  }
+}
 
 // The personal context's profile (Alcove SPEC 3.1 个人上下文): in a personal
 // workspace's runtime, ALCOVE_PERSONAL_HOME names the folder, and its
@@ -791,6 +828,11 @@ export function apply (ctx) {
     throw Object.assign(new Error(`unsupported: ${method}`), { code: -32021 })
   })
   liveOutput(ctx, peerP)
+  peerP.then((peer) => {
+    if (!peer) return
+    // Another plugin under the same name must not take dsh down with it.
+    try { ctx.provide('alcoveHost', hostService(peer)) } catch (err) { warn(`cannot provide alcoveHost: ${err.message}`) }
+  })
 
   ctx.on('approval/request', async (request, next) => {
     let res

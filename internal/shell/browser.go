@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
@@ -21,11 +23,18 @@ import (
 // watches and can take over at any time: the page is a real one, the same
 // for both. Pages keep their sign-ins in a data store of their own, apart
 // from the user's browsers.
+//
+// The pane also shows pages that plugins of the workspace's runtime serve
+// from the dsh process (app.Pane, app.OpenPreview): Quire's preview of a
+// Word file. That is not the Agent browsing, so such a page opens without
+// the Agent's mark; and the app is told what each pane shows (paneChanged),
+// because the runtime must stay up while its page is on screen.
 
 // browserTab is a workspace's page.
 type browserTab struct {
 	view    *mygo.WebView
 	address string    // the address field
+	url     string    // the page shown, as last loaded or navigated to
 	title   string    // the page's title
 	failed  string    // why the last load failed
 	agentAt time.Time // when a plugin last acted on the page
@@ -37,6 +46,10 @@ type browserTab struct {
 // errHeld is what a plugin hears while the user holds the page. It goes
 // on to the Agent, in English, as its tools' errors do.
 var errHeld = errors.New("the user has taken over the browser and is using it; wait until they hand it back (ask them if needed), then continue")
+
+// errPaneHeld is what a plugin hears when it asks to show its page while
+// the user holds the pane; the page they are on stays.
+var errPaneHeld = errors.New("the user has taken over the pane and is using it, so the page was not opened there")
 
 // agentShown is how long the pane says the Agent is at work after its last
 // action.
@@ -91,7 +104,10 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 	s.mu.Unlock()
 	page := view.Page()
 	page.OnDidNavigate(func(u string) {
-		s.post(func() { tab.address, tab.failed = shownURL(u), "" })
+		s.post(func() {
+			tab.address, tab.failed, tab.url = shownURL(u), "", u
+			s.paneChanged(ws)
+		})
 	})
 	page.OnPageTitleUpdated(func(e *mygo.TitleEvent) {
 		s.post(func() { tab.title = e.Title })
@@ -254,6 +270,7 @@ func (s *Shell) agentActed(ws string, tab *browserTab) {
 		if v := s.views[ws]; v != nil {
 			v.browsing = true
 		}
+		s.paneChanged(ws)
 	})
 	time.AfterFunc(agentShown+50*time.Millisecond, func() { s.post(func() {}) })
 	time.AfterFunc(agentLately+50*time.Millisecond, func() { s.post(func() {}) })
@@ -271,6 +288,117 @@ func (s *Shell) closeBrowser(ws string) {
 	if tab != nil {
 		tab.view.Destroy()
 	}
+	s.paneChanged(ws)
+}
+
+// paneChanged tells the app what the workspace's pane shows now: the page,
+// or nothing when the pane is hidden or closed. The app holds the
+// workspace's runtime while that is a page the runtime serves
+// (app.PaneShows). Every place the pane shows, hides or goes to another
+// page calls it; it reads the state when it runs, one call at a time, so
+// the last call always reports what is true.
+func (s *Shell) paneChanged(ws string) {
+	if s.App == nil {
+		return
+	}
+	go func() {
+		s.paneMu.Lock()
+		defer s.paneMu.Unlock()
+		s.mu.Lock()
+		shown := ""
+		if tab, v := s.browsers[ws], s.views[ws]; tab != nil && v != nil && v.browsing {
+			shown = tab.url
+		}
+		s.mu.Unlock()
+		s.App.PaneShows(ws, shown)
+	}()
+}
+
+// OpenPane is app.Pane: a plugin of the workspace's runtime asks to show a
+// page it serves. While the user holds the pane it stays theirs.
+func (s *Shell) OpenPane(ctx context.Context, ws, addr string) error {
+	return s.showPage(ws, addr, false)
+}
+
+// OpenFile is app.Pane: a plugin asks to open a workspace file with its
+// default application (the preview's "用 Word 打开").
+func (s *Shell) OpenFile(ctx context.Context, path string) error {
+	if s.OpenPath == nil {
+		return errors.New("this Alcove cannot open files")
+	}
+	return s.OpenPath(path)
+}
+
+// showPage shows a plugin's page in the workspace's pane, bringing the pane
+// up. It is not the Agent at work: what the Agent did on the page before is
+// forgotten, so the pane says nothing of an Agent and offers no takeover.
+// user says the person asked for the page themselves (a click on a file):
+// then it opens even while they hold the pane.
+func (s *Shell) showPage(ws, addr string, user bool) error {
+	tab, err := s.browserTab(ws, true)
+	if err != nil {
+		return err
+	}
+	refused := false
+	s.now(func() {
+		if refused = tab.held && !user; refused {
+			return
+		}
+		tab.address, tab.failed, tab.url, tab.agentAt = shownURL(addr), "", addr, time.Time{}
+		if v := s.view(ws); v != nil {
+			v.browsing = true
+		}
+	})
+	if refused {
+		return errPaneHeld
+	}
+	s.paneChanged(ws)
+	return tab.view.Page().LoadURL(addr)
+}
+
+// openPreview opens a file in the pane through the plugin that previews its
+// kind: the pane comes up saying the preview is starting (the runtime may
+// have to start first), then shows the plugin's page. When the preview does
+// not start, the file opens with its default application and the notice
+// says why.
+func (s *Shell) openPreview(ws, path string) {
+	var was bool
+	s.now(func() {
+		if v := s.view(ws); v != nil {
+			was = v.browsing
+			v.browsing, v.previewing = true, filepath.Base(path)
+		}
+	})
+	addr, err := s.App.OpenPreview(context.Background(), ws, path)
+	if err == nil {
+		err = s.showPage(ws, addr, true)
+	}
+	s.now(func() {
+		if v := s.views[ws]; v != nil {
+			v.previewing = ""
+			if err != nil {
+				v.browsing = was
+			}
+		}
+		if err != nil && !errors.Is(err, app.ErrNoPreview) {
+			s.notice = "预览没有打开：" + describePreview(err) + "。已改用默认程序打开 " + filepath.Base(path)
+		}
+	})
+	s.paneChanged(ws)
+	if err != nil {
+		s.openDefault(path)
+	}
+}
+
+// describePreview says why a preview did not start.
+func describePreview(err error) string {
+	switch {
+	case errors.Is(err, app.ErrPreviewNotReady):
+		return "预览插件在运行时就绪后迟迟没有准备好页面"
+	case errors.Is(err, app.ErrPreviewStopped):
+		return "运行时在预览准备好之前退出了"
+	}
+	return describe(err)
 }
 
 // browserToggle shows or hides the workspace's browser pane.
@@ -281,6 +409,7 @@ func (s *Shell) browserToggle(c *ui.Context, pal *palette, v *wsView) {
 	}
 	if iconButton(c, pal, icGlobe, label, v.browsing).Clicked() {
 		v.browsing = !v.browsing
+		s.paneChanged(v.ws.ID)
 		if v.browsing && s.browsers[v.ws.ID] == nil {
 			ws := v.ws.ID
 			go func() {
@@ -336,7 +465,11 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 				nav(icReload, "重新加载", page != nil, (*mygo.Page).Reload)
 			}
 			if tab == nil {
-				ui.Text(c, "正在打开…").FontSize(13).TextColor(t.TextMuted).Grow(1)
+				opening := "正在打开…"
+				if v.previewing != "" {
+					opening = "正在启动预览…"
+				}
+				ui.Text(c, opening).FontSize(13).TextColor(t.TextMuted).Grow(1)
 			} else {
 				in := ui.TextInput(c, &tab.address).Placeholder("输入网址或搜索").Height(30).Grow(1).MinWidth(0).Label("网址")
 				if in.Submitted() && strings.TrimSpace(tab.address) != "" {
@@ -363,6 +496,7 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 			}
 			if iconButton(c, pal, icHide, "隐藏浏览器", false).Clicked() {
 				v.browsing = false
+				s.paneChanged(v.ws.ID)
 			}
 		})
 		if tab != nil && tab.held {
@@ -390,7 +524,16 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 			inner = sheetR - 2
 		}
 		body.Children(func() {
-			if tab != nil {
+			switch {
+			case v.previewing != "":
+				// The runtime may have to start, and its plugin to bring
+				// its page up, before there is anything to show.
+				ui.Column(c).Grow(1).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					ui.Spinner(c).Size(18, 18)
+					ui.Text(c, "正在启动预览").FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, v.previewing).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(80)
+				})
+			case tab != nil:
 				ui.WebView(c, tab.view).Grow(1).Radius(0, 0, inner, inner)
 			}
 		})

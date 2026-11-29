@@ -5,9 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -27,6 +30,10 @@ type Bridge struct {
 	// running command prints, the summary a compaction is writing) as
 	// runtime events of the runtime that sent them; nil drops them.
 	OnLive func(runtimeID string, e Event)
+	// Host serves what other plugins ask of the window through the bundle's
+	// alcoveHost service (pane.open, file.open, preview.register); nil
+	// refuses them.
+	Host PluginHost
 
 	srv     hostipc.Server
 	mu      sync.Mutex
@@ -124,6 +131,48 @@ type Answerer interface {
 	AnswerQuestions(ctx context.Context, runtimeID string, req QuestionRequest) ([]Answer, error)
 }
 
+// PluginHost is the window as far as plugins may use it: the host end of
+// the bundle's alcoveHost service. An error it returns is the reason the
+// plugin is given; it never reaches the plugin as a failure of the call.
+type PluginHost interface {
+	// OpenPane shows url, a page a plugin of the runtime serves on this
+	// machine, in the pane of the runtime's workspace.
+	OpenPane(ctx context.Context, runtimeID, url string) error
+	// OpenFile opens a file of the runtime's workspace with its default
+	// application.
+	OpenFile(ctx context.Context, runtimeID, path string) error
+	// RegisterPreview records that files with these extensions are
+	// previewed at url, in which {path} stands for the file's path inside
+	// the workspace. It holds until RuntimeGone.
+	RegisterPreview(ctx context.Context, runtimeID string, extensions []string, url string) error
+	// RuntimeGone says the runtime's bundle disconnected: what it
+	// registered is void.
+	RuntimeGone(runtimeID string)
+}
+
+// LoopbackPage checks that raw is a page a plugin may ask the window to
+// show, http://127.0.0.1:<port>/…, and returns it parsed. Other spellings of
+// the loopback address (localhost, ::1, 2130706433) are refused: a page of
+// the plugin's own server needs none of them.
+func LoopbackPage(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Opaque != "" || u.User != nil || u.Hostname() != "127.0.0.1" {
+		return nil, errors.New("only a page at http://127.0.0.1:<port>/ can be shown")
+	}
+	if port, err := strconv.Atoi(u.Port()); err != nil || port < 1 || port > 65535 {
+		return nil, errors.New("the address needs a port: http://127.0.0.1:<port>/")
+	}
+	return u, nil
+}
+
+// hostResult is the answer to an alcoveHost call.
+func hostResult(err error) (any, error) {
+	if err != nil {
+		return map[string]any{"ok": false, "reason": err.Error()}, nil
+	}
+	return map[string]any{"ok": true}, nil
+}
+
 // BridgeProtocol is the protocol name the bundle sends in host.hello.
 const BridgeProtocol = "alcove-bridge"
 
@@ -207,6 +256,34 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternal, Message: "cannot record the answers: " + err.Error()}
 		}
 		return map[string]any{"answers": answers}, nil
+	case "pane.open", "file.open", "preview.register":
+		if b.Host == nil {
+			return hostResult(errors.New("this Alcove has no window for plugins"))
+		}
+		// A value of the wrong type is the plugin's mistake: say which.
+		var p struct {
+			URL        *string   `json:"url"`
+			Path       *string   `json:"path"`
+			Extensions *[]string `json:"extensions"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return hostResult(errors.New("url and path must be strings, extensions a list of strings"))
+		}
+		switch {
+		case method == "file.open" && p.Path == nil:
+			return hostResult(errors.New("path is required"))
+		case method != "file.open" && p.URL == nil:
+			return hostResult(errors.New("url is required"))
+		case method == "preview.register" && p.Extensions == nil:
+			return hostResult(errors.New("extensions is required"))
+		}
+		switch method {
+		case "pane.open":
+			return hostResult(b.Host.OpenPane(ctx, a.Target, *p.URL))
+		case "file.open":
+			return hostResult(b.Host.OpenFile(ctx, a.Target, *p.Path))
+		}
+		return hostResult(b.Host.RegisterPreview(ctx, a.Target, *p.Extensions, *p.URL))
 	}
 	return nil, &jsonrpc.Error{Code: hostipc.CodeUnsupported, Message: "unsupported: " + method}
 }
@@ -244,14 +321,18 @@ func (b *Bridge) Notify(a *hostipc.Attachment, method string, params json.RawMes
 	}
 }
 
-// OnDetach cancels the runtime's open cards: its process is gone or going.
+// OnDetach cancels the runtime's open cards, and voids what its plugins
+// registered with the window: its process is gone or going.
 func (b *Bridge) OnDetach(a *hostipc.Attachment) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	for _, pr := range b.cancels {
 		if pr.runtime == a.Target {
 			pr.cancel()
 		}
+	}
+	b.mu.Unlock()
+	if b.Host != nil {
+		b.Host.RuntimeGone(a.Target)
 	}
 }
 

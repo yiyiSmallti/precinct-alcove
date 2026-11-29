@@ -21,6 +21,12 @@ DOVETAIL_DAILY_TGZ=$(ls /tmp/daily/precinct-daily-*.tgz) go test -tags e2e -run 
 
 `DAILY_E2E_MODEL_LOG=<文件>` 把每次发给假模型的请求按行记下，排查脚本化回合时用。
 
+`TestPreview`（插件预览：bridge 给别的插件的 `alcoveHost` 服务、`alcove.previews` 声明、点文件开预览、预览页拉住运行时）用测试里现写的假预览插件，可能失败的方式列在 `e2e/preview_test.go` 开头，逐条对应步骤。设了 `ALCOVE_E2E_QUIRE`（Quire 仓库的 `plugin` 目录）时，最后再装上真实的 Quire 走一遍安装、登记和打开，没设就跳过这一步，CI 不跑它。`TestPreviewClick` 不开窗口地驱动界面代码，在「文件」里点文件。
+
+```sh
+ALCOVE_E2E_QUIRE=/path/to/quire/plugin go test -tags e2e -run TestPreview ./e2e/ -count=1 -v   # 加上面两个变量
+```
+
 # 打包
 
 在 Mac 上（`.app`、签名与 `.dmg` 需要 macOS；Windows 安装包另需 NSIS：`brew install makensis`，Linux 上 `apt install nsis` 也能打 Windows 安装包。Homebrew 的 makensis 3.13 在开发机上连空脚本都会崩，这时用 `installer/build-windows.sh`：运行时和预装插件在本机备好（签名密钥在这里），只把 `mygo build` 放进 Linux 容器跑，需要一个能跑 Linux 容器的 docker，比如 colima。2026-11-17 这样打出的安装包 85.5 MB，装好后约 310 MB，瘦身前是 120 MB 和 852 MB）：
