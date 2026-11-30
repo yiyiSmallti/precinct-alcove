@@ -64,6 +64,9 @@ func (s *Shell) pluginMark(c *ui.Context, name string, size float32) {
 		avatar(c, b, size)
 		return
 	}
+	if drawPluginLogo(c, name, size) {
+		return
+	}
 	pluginTile(c, size)
 }
 
@@ -492,8 +495,10 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 	}
 	card.Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if ic := navIcons[sec.Icon]; ic != nil {
-				iconTile(c, ic, 32)
+			if name := marketCardPackage(plugin, id, sec.Caption); !drawPluginLogo(c, name, 32) {
+				if ic := navIcons[sec.Icon]; ic != nil {
+					iconTile(c, ic, 32)
+				}
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, sec.Title).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…")
