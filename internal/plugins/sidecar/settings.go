@@ -15,7 +15,9 @@ import (
 // Namespace access rules live in the API (mayUse); this is only storage.
 type Settings struct {
 	Dir string
-	mu  sync.Mutex
+	// Defaults resolves effective values by namespace at read time.
+	Defaults map[string]func(json.RawMessage) json.RawMessage
+	mu       sync.Mutex
 }
 
 // MaxSettingsSize bounds one namespace's value.
@@ -28,23 +30,27 @@ func (s *Settings) path(ns string) string {
 	return filepath.Join(s.Dir, hex.EncodeToString(sum[:])+".json")
 }
 
-// Read returns the stored value, or JSON null when nothing is stored.
+// Read returns the effective value, or JSON null for an unset namespace without a default.
 func (s *Settings) Read(ns string) (json.RawMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := os.ReadFile(s.path(ns))
-	if errors.Is(err, os.ErrNotExist) {
-		return json.RawMessage("null"), nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var rec struct {
 		NS    string          `json:"ns"`
 		Value json.RawMessage `json:"value"`
 	}
-	if err := json.Unmarshal(b, &rec); err != nil {
-		return nil, fmt.Errorf("settings %s: %w", ns, err)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(b, &rec); err != nil {
+			return nil, fmt.Errorf("settings %s: %w", ns, err)
+		}
+	case errors.Is(err, os.ErrNotExist):
+		rec.Value = json.RawMessage("null")
+	default:
+		return nil, err
+	}
+	if resolve := s.Defaults[ns]; resolve != nil {
+		return resolve(rec.Value), nil
 	}
 	return rec.Value, nil
 }

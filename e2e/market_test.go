@@ -226,11 +226,11 @@ func TestMarket(t *testing.T) {
 	// sidecar registers the page and the sidebar entry.
 	page := func() string { return ui.get(marketPlugin + "#market") }
 	nav := func() string { return ui.get(marketPlugin + "#market-nav") }
-	err = waitFor(func() bool { return strings.Contains(page(), "还没有设置索引地址") && nav() != "" }, 2*time.Minute)
+	err = waitFor(func() bool { return page() != "" && nav() != "" }, 2*time.Minute)
 	if err != nil {
 		err = fmt.Errorf("%v: %s", err, diag())
 	}
-	r.step("首次启动预装市场：边车运行，登记市场页与侧栏入口，提示设置索引", err, "")
+	r.step("首次启动预装市场：边车运行，登记市场页与侧栏入口", err, "")
 	if err != nil {
 		return
 	}
