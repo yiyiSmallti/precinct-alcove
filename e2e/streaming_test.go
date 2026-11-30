@@ -80,8 +80,8 @@ func TestStreaming(t *testing.T) {
 	// reasoning is the tail a compaction keeps, and the request before it
 	// is what gets summarized. (A long command output would not do: dsh
 	// prunes tool results first.)
-	prompt := "请运行 tick 命令。\n" + strings.Repeat("背景资料：这一段只是为了让对话足够长。\n", 1500)
-	thinking := "先看看要做什么。\n要跑一个会分几次打印的命令。\n" + strings.Repeat("补充思考：确认命令和输出的格式。\n", 300) + "最后汇报结果。\n"
+	prompt := "请运行 tick 命令。\n" + strings.Repeat("背景资料：这一段只是为了让对话足够长。\n", 2000)
+	thinking := "先看看要做什么。\n要跑一个会分几次打印的命令。\n" + strings.Repeat("补充思考：确认命令和输出的格式。\n", 600) + "最后汇报结果。\n"
 	compactionReq := func(body []byte) bool { return strings.Contains(string(body), "acting as a compaction engine") }
 	model, err := fakemodel.Start(0)
 	if err != nil {
@@ -106,9 +106,10 @@ func TestStreaming(t *testing.T) {
 	}
 	cred, err := a.Creds.Add("假 DeepSeek", "deepseek-official", model.URL, "sk-e2e-streaming", "deepseek-v4-pro")
 	if err == nil {
-		// A small context, so that the step after the command's output
-		// compacts what came before it.
-		err = a.Creds.SetContext(cred.ID, "deepseek-v4-pro", 12000)
+		// A small context (sized above SOUL.md + base system prompt + retained
+		// reasoning), so the step after the command's output compacts what came
+		// before it without re-compacting the summary itself.
+		err = a.Creds.SetContext(cred.ID, "deepseek-v4-pro", 16000)
 	}
 	if err != nil {
 		t.Fatal(err)

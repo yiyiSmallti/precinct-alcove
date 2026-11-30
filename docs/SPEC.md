@@ -39,9 +39,10 @@ e2e/                       端到端脚本与报告模板
 
 ## 3. 关键接口
 
-### 3.1 dsh 运行时
+### 3.1 运行时（dsh、Index 与插件运行时）
 
-- 启动：`node dsh.js --profile <ws-profile> --dsh-home <home>`，cwd = 工作区目录，env 注入 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（或 provider 对应变量），由 `runtime_launch_hook` 允许插件追加 env 与 profile patch。
+- 种类：内置 `dsh`（默认，`node dsh.js --profile <ws-profile>`）与 `index`（`node <index>/bin.js --home <数据目录>/index`，见 Charter ADR 0005），另支持由持 `runtime_provider` 能力的插件通过 `runtime.register` 登记可选运行时（如 `@precinct/pi` → `pi`、`@precinct/codex` → `codex`，见 Charter ADR 0007）。个人工作区的新建任务在输入栏选择运行时并固定写入 `tasks.Task.Runtime`；设置 › 运行时可分别配置新建会话、日常任务（`origin="daily"`）与定时任务（`origin="schedule"`）的默认运行时。组织工作区（`workspace.attach`）、`daily` 编排器与 `runtime.ensure` 固定跑 `dsh`；所选插件运行时未就绪时明确报错，不静默降级。
+- 启动：cwd = 工作区目录，env 注入 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（或 provider 对应变量）、`ALCOVE_SOUL_FILE`（解析后的 `SOUL.md`）、`ALCOVE_NODE` 与 `ALCOVE_RUNTIME_MODULES`（供 `index` 与插件运行时适配层复用随包 Node 与 `pi-ai`），并由 `runtime_launch_hook` 允许插件追加 env（如 `ORIEL_HOST`、`PRECINCT_*_CLI`）。
 - 就绪：JSON-RPC `initialize` 成功；超时 60 s 判失败并展示 stderr 尾部（全新安装后首次拉起，Windows 杀毒会扫描随包运行时，实测超过 15 s；之后约 3 s）。
 - 审批与提问：`dsh-sdk-app`（rc.5）没有审批通道，审批请求直接判 `unavailable`（验证报告第 4 节）。Alcove 随包带第一方 bundle `@precinct/alcove-bridge`（`bridge/`），装进每个工作区 profile。它的 patch 关掉 `session-log-deepseek`，补上 sdk 模板缺的 `ask_user_question` 工具（`@deepseek-ai/dsh-tool-ask-user`），并挂 `approval/request` 与 `user-questions/request` 两个终端监听器，经本机 IPC 回连 Alcove。连接约定同 Charter protocols.md 的宿主回连约定：`ALCOVE_BRIDGE_HOST` / `ALCOVE_BRIDGE_HOST_TOKEN`，令牌每次拉起一个、一次性，握手后从进程环境删除。协议 `alcove-bridge/1`，每行一个 JSON-RPC 帧：
   - bridge → 宿主 `host.hello { protocol, token, pid }`
@@ -108,7 +109,8 @@ package.json
   workspace.detach({workspaceId})          需要 provider_endpoint；工作区回到 personal，插件包移出 profile（插件本身声明了 personal 的除外），停掉已打开的运行时；未知或已移除的工作区直接成功
   session.prompt({workspaceId, sessionId, text}) → { messageId }  需要 workspace_session；在本插件 attach 的工作区里给插件自己的会话（id 形如 task-<id>，不能是工作区自己的 main-… 对话）排一条消息，按正常路径拉起该工作区运行时（launch hook、owner 路由）；审批与提问照常弹在该工作区。会话空闲后宿主发 onSessionIdle。不归本插件的工作区或别的 id → -32030
   session.cancel({workspaceId, sessionId}) → { cancelled }  需要 workspace_session；经 alcove-bridge 取消该会话正在跑的回合并丢掉排队的消息；会话不在运行回 cancelled:false
-  task.start({id, title, prompt, detail?}) → { accepted, workspaceId?, sessionId?, reason? }  需要 workspace_task；请用户选一个自己的工作区来跑插件的任务。宿主在该插件的对话视图和「等你处理」里画确认卡（标题、detail 的 markdown、每个个人工作区一个"在「X」里运行"按钮（当前项目在前，最多 4 个）和"拒绝"），工作区由用户选，插件无权指定。同意后宿主记下授权（plugins/task-grants.json，插件 + 工作区 + 会话），在侧栏该工作区建任务（标题为 title，标签为插件显示名），把 prompt 作为会话 task-<id> 的第一条消息发出；此后该插件可以对这个会话用 session.prompt/cancel，并照常收到 onSessionIdle。调用一直等到用户回答；用户拒绝或调用被插件取消回 accepted:false；同一 id 再问（插件重启后）直接回原来的答复，不再打扰用户
+  task.start({id, title, prompt, detail?, origin?}) → { accepted, workspaceId?, sessionId?, reason? }  需要 workspace_task；请用户选一个自己的工作区来跑插件的任务。origin 可选 "daily" 或 "schedule"，按设置里对应的默认运行时固定写入授权与任务记录（未填时跟随新建会话默认运行时）。宿主在该插件的对话视图和「等你处理」里画确认卡（标题、detail 的 markdown、每个个人工作区一个"在「X」里运行"按钮（当前项目在前，最多 4 个）和"拒绝"），工作区由用户选，插件无权指定。同意后宿主记下授权（plugins/task-grants.json，插件 + 工作区 + 会话 + 运行时），在侧栏该工作区建任务（标题为 title，标签为插件显示名），把 prompt 作为会话 task-<id> 的第一条消息发出；此后该插件可以对这个会话用 session.prompt/cancel，并照常收到 onSessionIdle。调用一直等到用户回答；用户拒绝或调用被插件取消回 accepted:false；同一 id 再问（插件重启后）直接回原来的答复，不再打扰用户
+  runtime.register({kind, title, command, args?, env?}) / runtime.unregister({kind}) → {}  需要 runtime_provider；向宿主登记或撤销一个可选个人工作区运行时（dsh 与 index 为保留名），进程仍由宿主 runtime.Manager 按 (Profile, Cwd, Kind) 拉起与监管；边车断开或插件卸载时自动撤销并停掉对应进程
   runtime.registerLaunchHook()            需要 runtime_launch_hook；之后宿主在每次拉起前调 plugin.launchHook(ctx) 取 env/profilePatch
   runtime.ensure(profile, cwd, env?) → { runtimeId }  需要 background；按需拉起指定 profile 的 dsh（daily 回合进程用）。只允许插件自己装入的非工作区 profile（如 daily），cwd 须为已存在的绝对目录；env 是插件给的变量（如 DAILY_TOOLS_HOST/_TOKEN），保留名（ALCOVE_*、DSH_HOME）被拒（-32602）；凭据由宿主注入，拉起前同样问拉起钩子（ctx 带 `plugin`，见下文"认领"）。卸载插件时一并停掉这些运行时。
   ui.register(contribution)               需要 settings_page 等能力；contribution 为声明式 schema

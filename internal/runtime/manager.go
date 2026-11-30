@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -15,28 +16,65 @@ import (
 // (PRD F7): no entry point may start a runtime.
 var ErrLocalDisabled = errors.New("local execution is disabled by policy")
 
-// Key identifies one runtime: a profile run in a directory. Workspaces have
-// one each (PRD 3.5); plugins with background ensure their own.
+// Key identifies one runtime: a profile and runtime kind run in a directory.
+// Workspaces may have one per Kind (ADR 0005, ADR 0007); plugins with
+// background ensure their own dsh profile.
 type Key struct {
 	Profile string
 	Cwd     string
+	Kind    string // "" and "dsh" both mean KindDSH
+}
+
+func (k Key) norm() Key {
+	kind := NormalizeKind(k.Kind)
+	if kind == KindDSH {
+		kind = ""
+	}
+	k.Kind = kind
+	return k
+}
+
+// ProviderSpec describes how to launch a non-dsh runtime registered by a
+// plugin (ADR 0007).
+type ProviderSpec struct {
+	Kind    string
+	Title   string
+	Plugin  string
+	Command string
+	Args    []string
+	Env     []string
+}
+
+// ProviderInfo describes one selectable runtime for the UI.
+type ProviderInfo struct {
+	Kind    string `json:"kind"`
+	Title   string `json:"title"`
+	Builtin bool   `json:"builtin"`
+	Plugin  string `json:"plugin,omitempty"`
+	Ready   bool   `json:"ready"`
 }
 
 // Manager starts runtimes on demand and keeps at most one per Key.
 type Manager struct {
-	CLI    *dsh.CLI
-	Bridge *Bridge
+	CLI       *dsh.CLI
+	IndexBin  string
+	IndexHome string
+	Bridge    *Bridge
 	// LocalEnabled reports policy executors.local.enabled; nil means enabled.
 	LocalEnabled func() bool
 	// OnEvent receives every runtime notification; nil drops them.
 	OnEvent func(runtimeID string, e Event)
 	// OnExit is called when a runtime exits, idle or not.
 	OnExit func(k Key, runtimeID string, err error)
+	// OnProvidersChanged is called when a plugin registers or unregisters a
+	// runtime provider.
+	OnProvidersChanged func()
 
-	mu       sync.Mutex
-	procs    map[Key]*Process
-	starting map[Key]chan struct{}
-	pinned   map[Key]bool
+	mu        sync.Mutex
+	procs     map[Key]*Process
+	starting  map[Key]chan struct{}
+	pinned    map[Key]bool
+	providers map[string]ProviderSpec
 }
 
 // Info describes a running runtime for the runtime panel.
@@ -52,9 +90,102 @@ type Info struct {
 	IdleExit time.Time
 }
 
+// RegisterProvider registers or updates a plugin-contributed runtime.
+func (m *Manager) RegisterProvider(spec ProviderSpec) error {
+	kind := NormalizeKind(spec.Kind)
+	if kind == KindDSH || kind == KindIndex {
+		return fmt.Errorf("runtime kind %q is reserved by Alcove", kind)
+	}
+	if _, err := os.Stat(spec.Command); err != nil {
+		return fmt.Errorf("runtime command %q is not accessible: %w", spec.Command, err)
+	}
+	if spec.Title == "" {
+		spec.Title = kind
+	}
+	spec.Kind = kind
+	m.mu.Lock()
+	if m.providers == nil {
+		m.providers = map[string]ProviderSpec{}
+	}
+	if cur, ok := m.providers[kind]; ok && cur.Plugin != spec.Plugin {
+		m.mu.Unlock()
+		return fmt.Errorf("runtime kind %q is already registered by %s", kind, cur.Plugin)
+	}
+	m.providers[kind] = spec
+	cb := m.OnProvidersChanged
+	m.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return nil
+}
+
+// UnregisterProvider removes a plugin's runtime registration (all of plugin's
+// registrations when kind is "") and stops any running processes of that kind.
+func (m *Manager) UnregisterProvider(plugin, kind string) error {
+	m.mu.Lock()
+	var removed []string
+	for k, sp := range m.providers {
+		if kind != "" && k != kind {
+			continue
+		}
+		if sp.Plugin != plugin {
+			if kind != "" {
+				m.mu.Unlock()
+				return fmt.Errorf("runtime kind %q belongs to %s", kind, sp.Plugin)
+			}
+			continue
+		}
+		delete(m.providers, k)
+		removed = append(removed, k)
+	}
+	cb := m.OnProvidersChanged
+	m.mu.Unlock()
+	for _, rk := range removed {
+		m.StopKind(rk)
+	}
+	if len(removed) > 0 && cb != nil {
+		cb()
+	}
+	return nil
+}
+
+// Provider returns the registered plugin runtime spec for kind, if any.
+func (m *Manager) Provider(kind string) (ProviderSpec, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sp, ok := m.providers[kind]
+	return sp, ok
+}
+
+// Providers lists built-in and registered plugin runtimes in display order.
+func (m *Manager) Providers() []ProviderInfo {
+	indexReady := false
+	if m.IndexBin != "" {
+		if _, err := os.Stat(m.IndexBin); err == nil {
+			indexReady = true
+		}
+	}
+	out := []ProviderInfo{
+		{Kind: KindDSH, Title: "dsh", Builtin: true, Ready: true},
+		{Kind: KindIndex, Title: "Index", Builtin: true, Ready: indexReady},
+	}
+	m.mu.Lock()
+	extra := make([]ProviderInfo, 0, len(m.providers))
+	for _, sp := range m.providers {
+		extra = append(extra, ProviderInfo{
+			Kind: sp.Kind, Title: sp.Title, Plugin: sp.Plugin, Ready: true,
+		})
+	}
+	m.mu.Unlock()
+	sort.Slice(extra, func(i, j int) bool { return extra[i].Kind < extra[j].Kind })
+	return append(out, extra...)
+}
+
 // Pin keeps the runtime for k up however long it is idle, now and each
 // time it is started again, until unpinned (PRD 3.5).
 func (m *Manager) Pin(k Key, on bool) {
+	k = k.norm()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.pinned == nil {
@@ -70,13 +201,17 @@ func (m *Manager) Pin(k Key, on bool) {
 	}
 }
 
-// Ensure returns the runtime for spec's profile and cwd, starting it if
+// Ensure returns the runtime for spec's profile, cwd and kind, starting it if
 // needed. Concurrent calls for the same Key share one start.
 func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	if m.LocalEnabled != nil && !m.LocalEnabled() {
+		if spec.OnCleanup != nil {
+			spec.OnCleanup()
+		}
 		return nil, ErrLocalDisabled
 	}
-	k := Key{spec.Profile, spec.Cwd}
+	spec.Kind = NormalizeKind(spec.Kind)
+	k := Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind}.norm()
 	for {
 		m.mu.Lock()
 		if m.procs == nil {
@@ -89,11 +224,26 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				delete(m.procs, k)
 			default:
 				m.mu.Unlock()
+				if spec.OnCleanup != nil {
+					spec.OnCleanup()
+				}
 				return p, nil
 			}
 		}
 		wait, busy := m.starting[k]
 		if !busy {
+			if spec.Kind != KindDSH && spec.Kind != KindIndex {
+				sp, ok := m.providers[spec.Kind]
+				if !ok {
+					m.mu.Unlock()
+					if spec.OnCleanup != nil {
+						spec.OnCleanup()
+					}
+					return nil, fmt.Errorf("运行时 %q 未安装或尚未就绪，请在插件设置中安装或检查后再试", spec.Kind)
+				}
+				spec.Command = sp.Command
+				spec.Args = append([]string(nil), sp.Args...)
+			}
 			done := make(chan struct{})
 			m.starting[k] = done
 			m.mu.Unlock()
@@ -101,16 +251,29 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				spec.Bridge = m.Bridge
 			}
 			p, err := Launch(ctx, m.CLI, spec)
+			var revoked bool
 			m.mu.Lock()
 			delete(m.starting, k)
 			if err == nil {
-				m.procs[k] = p
-				if m.pinned[k] {
-					p.Pin(true)
+				if spec.Kind != KindDSH && spec.Kind != KindIndex {
+					if _, ok := m.providers[spec.Kind]; !ok {
+						revoked = true
+					}
+				}
+				if !revoked {
+					m.procs[k] = p
+					if m.pinned[k] {
+						p.Pin(true)
+					}
 				}
 			}
 			m.mu.Unlock()
 			close(done)
+			if revoked {
+				_ = p.Stop(DefaultStopGrace)
+				<-p.Exited()
+				return nil, fmt.Errorf("运行时 %q 已停用", spec.Kind)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -121,6 +284,9 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 		select {
 		case <-wait:
 		case <-ctx.Done():
+			if spec.OnCleanup != nil {
+				spec.OnCleanup()
+			}
 			return nil, ctx.Err()
 		}
 	}
@@ -145,12 +311,13 @@ func (m *Manager) watch(k Key, p *Process) {
 
 // Get returns the running runtime for k, or nil.
 func (m *Manager) Get(k Key) *Process {
+	k = k.norm()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.procs[k]
 }
 
-// List returns running runtimes ordered by profile, then directory.
+// List returns running runtimes ordered by profile, kind, then directory.
 func (m *Manager) List() []Info {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -161,6 +328,9 @@ func (m *Manager) List() []Info {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Profile != out[j].Profile {
 			return out[i].Profile < out[j].Profile
+		}
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
 		}
 		return out[i].Cwd < out[j].Cwd
 	})
@@ -186,6 +356,7 @@ func (m *Manager) Keys() []Key {
 // Stop stops the runtime for k, if any. A start still in progress for k is
 // waited for and then stopped, so nothing for k is left running on return.
 func (m *Manager) Stop(k Key) error {
+	k = k.norm()
 	m.mu.Lock()
 	for {
 		wait, busy := m.starting[k]
@@ -211,6 +382,25 @@ func (m *Manager) Stop(k Key) error {
 	return err
 }
 
+// StopWorkspace stops every runtime kind running for profile in cwd.
+func (m *Manager) StopWorkspace(profile, cwd string) {
+	for _, k := range m.Keys() {
+		if k.Profile == profile && k.Cwd == cwd {
+			_ = m.Stop(k)
+		}
+	}
+}
+
+// StopKind stops every running runtime of kind.
+func (m *Manager) StopKind(kind string) {
+	kind = NormalizeKind(kind)
+	for _, k := range m.Keys() {
+		if NormalizeKind(k.Kind) == kind {
+			_ = m.Stop(k)
+		}
+	}
+}
+
 // StopAll stops every runtime, in parallel; used on quit and when policy
 // turns local execution off.
 func (m *Manager) StopAll() {
@@ -223,5 +413,11 @@ func (m *Manager) StopAll() {
 	wg.Wait()
 }
 
-// String is for logs.
-func (k Key) String() string { return fmt.Sprintf("%s@%s", k.Profile, k.Cwd) }
+// String is for logs and UI keys.
+func (k Key) String() string {
+	kind := NormalizeKind(k.Kind)
+	if kind == KindDSH {
+		return fmt.Sprintf("%s@%s", k.Profile, k.Cwd)
+	}
+	return fmt.Sprintf("%s[%s]@%s", k.Profile, kind, k.Cwd)
+}

@@ -49,18 +49,18 @@ func (ps *pluginSessions) get(ws, id string) *pluginSession {
 // mayRun checks that plugin may run session in the workspace: one it owns,
 // or one of the user's own where the user agreed to that task (task.start).
 // granted reports the latter.
-func (a *App) mayRun(plugin, wsID, session string) (granted bool, err error) {
+func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string, err error) {
 	w, err := a.Workspaces.Find(wsID)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if w.OwnerName() == plugin {
-		return false, nil
+		return false, alrt.KindDSH, nil
 	}
 	if g, ok := a.grantFor(plugin, session); ok && w.OwnerName() == workspace.Personal && g.Workspace == wsID {
-		return true, nil
+		return true, alrt.NormalizeKind(g.Runtime), nil
 	}
-	return false, fmt.Errorf("%w: workspace %s does not belong to %s", sidecar.ErrNotPermitted, wsID, plugin)
+	return false, "", fmt.Errorf("%w: workspace %s does not belong to %s", sidecar.ErrNotPermitted, wsID, plugin)
 }
 
 // promptForPlugin queues text on the plugin's session in its workspace,
@@ -69,12 +69,14 @@ func (a *App) promptForPlugin(ctx context.Context, plugin, wsID, sessionID, text
 	if !pluginSessionID.MatchString(sessionID) {
 		return "", fmt.Errorf("%w: plugin session ids look like task-<id>", sidecar.ErrNotPermitted)
 	}
-	granted, err := a.mayRun(plugin, wsID, sessionID)
+	granted, rtKind, err := a.mayRun(plugin, wsID, sessionID)
 	if err != nil {
 		return "", err
 	}
-	a.RefreshBridge(ctx, wsID)
-	p, err := a.OpenWorkspace(ctx, wsID)
+	if rtKind == alrt.KindDSH {
+		a.RefreshBridge(ctx, wsID)
+	}
+	p, err := a.OpenWorkspaceRuntime(ctx, wsID, rtKind)
 	if err != nil {
 		return "", err
 	}
@@ -184,7 +186,7 @@ func lastAnswer(v *events.Session) (text, failed string) {
 // cancelForPlugin cancels the plugin session's running turn (and drops what
 // is queued). A session that is not running is fine.
 func (a *App) cancelForPlugin(ctx context.Context, plugin, wsID, sessionID string) (bool, error) {
-	if _, err := a.mayRun(plugin, wsID, sessionID); err != nil {
+	if _, _, err := a.mayRun(plugin, wsID, sessionID); err != nil {
 		return false, err
 	}
 	a.sessions.mu.Lock()

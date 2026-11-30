@@ -18,6 +18,8 @@ type Personal interface {
 	SetProfile(ctx context.Context, plugin, text string) error
 	PutSkill(ctx context.Context, plugin string, s PersonalSkill) error
 	RemoveSkill(ctx context.Context, plugin, name string) error
+	SetSoul(ctx context.Context, plugin, text string) error
+	AppendSoulHabit(ctx context.Context, plugin, line string) error
 }
 
 // HistoryQuery asks for conversations that moved after After (a cursor a
@@ -58,10 +60,18 @@ type HistoryMessage struct {
 	Text string `json:"text"`
 }
 
-// PersonalContext is the profile (AGENTS.md) and the skills, without their
-// bodies.
+// PersonalSoul is the resolved SOUL.md persona (ADR 0006).
+type PersonalSoul struct {
+	Name   string `json:"name"`
+	Text   string `json:"text"`
+	Custom bool   `json:"custom"`
+}
+
+// PersonalContext is the profile (AGENTS.md), SOUL.md and the skills, without
+// their bodies.
 type PersonalContext struct {
 	Profile string          `json:"profile"`
+	Soul    PersonalSoul    `json:"soul"`
 	Skills  []PersonalSkill `json:"skills"`
 }
 
@@ -78,6 +88,7 @@ func personalRequest(ctx context.Context, svc Personal, plugin, method string, r
 	var q struct {
 		HistoryQuery
 		Text  *string        `json:"text"`
+		Line  string         `json:"line"`
 		Name  string         `json:"name"`
 		Skill *PersonalSkill `json:"skill"`
 	}
@@ -104,6 +115,16 @@ func personalRequest(ctx context.Context, svc Personal, plugin, method string, r
 			return nil, invalid(errors.New("personal.setProfile needs text (empty clears the profile)"))
 		}
 		return map[string]bool{"ok": true}, wrapInvalid(svc.SetProfile(ctx, plugin, *q.Text))
+	case "personal.setSoul":
+		if q.Text == nil {
+			return nil, invalid(errors.New("personal.setSoul needs text (empty restores the default)"))
+		}
+		return map[string]bool{"ok": true}, wrapInvalid(svc.SetSoul(ctx, plugin, *q.Text))
+	case "personal.appendSoulHabit":
+		if q.Line == "" {
+			return nil, invalid(errors.New("personal.appendSoulHabit needs line"))
+		}
+		return map[string]bool{"ok": true}, wrapInvalid(svc.AppendSoulHabit(ctx, plugin, q.Line))
 	case "personal.putSkill":
 		if q.Skill == nil {
 			return nil, invalid(errors.New("personal.putSkill needs skill {name, description, body}"))

@@ -74,6 +74,7 @@ var KnownCapabilities = map[string]bool{
 	"browser":             true,
 	"personal_context":    true,
 	"personal_history":    true,
+	"runtime_provider":    true,
 }
 
 // installScripts are lifecycle scripts pnpm would run; first-party packages

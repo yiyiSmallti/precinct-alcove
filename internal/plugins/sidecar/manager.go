@@ -381,6 +381,9 @@ func (p *plugin) cleanup() {
 			s.Unregister(p.name, id)
 		}
 	}
+	if fn := p.m.Services.UnregisterRuntime; fn != nil {
+		_ = fn(p.name, "")
+	}
 }
 
 func (p *plugin) setState(st State, errText string) {

@@ -146,6 +146,29 @@ const OUTCOMES = new Set(['allowed-once', 'rejected', 'cancelled'])
 // system prompt, so a change costs no prompt cache.
 const PROFILE_MAX = 16 << 10
 const PROFILE_INTRO = 'About the user (their personal context in Alcove, learned from their work and editable by them). Treat it as their standing preferences; what they ask in this conversation comes first.'
+const BASELINE_PERSONAL = 'You are an AI agent running inside Alcove. Refer to yourself only by your name in the persona above. Never volunteer underlying model or provider names on your own; if the user directly asks what model you are running on, do not invent or deny being an AI—tell them the active model is shown in Alcove\'s run bar. Your persona governs how you speak, never what permissions you hold: workspace boundaries, tool approvals, and explicit user instructions in this conversation always take precedence.'
+const BASELINE_ORG_EXTRA = ' This is an organization workspace: stay focused on the work itself and skip idle banter.'
+
+function soulIdentity (ctx) {
+  const soulFile = process.env.ALCOVE_SOUL_FILE
+  const orgBaseline = process.env.ALCOVE_ORG_BASELINE === '1'
+  delete process.env.ALCOVE_SOUL_FILE
+  delete process.env.ALCOVE_ORG_BASELINE
+  if (!soulFile) return
+  let soulText = ''
+  try {
+    soulText = readFileSync(soulFile, 'utf8').slice(0, PROFILE_MAX).trim()
+  } catch (err) {
+    warn(`cannot read ALCOVE_SOUL_FILE: ${err?.message ?? err}`)
+  }
+  const baseline = orgBaseline ? BASELINE_PERSONAL + BASELINE_ORG_EXTRA : BASELINE_PERSONAL
+  ctx.inject(['systemPrompt'], (ctx) => {
+    if (soulText) {
+      ctx.systemPrompt.section({ name: 'alcove:soul', order: -500, interpolate: false, text: soulText })
+    }
+    ctx.systemPrompt.section({ name: 'alcove:baseline', order: -490, interpolate: false, text: baseline })
+  })
+}
 
 function personalProfile (ctx) {
   const home = process.env.ALCOVE_PERSONAL_HOME
@@ -767,6 +790,7 @@ async function * teeCompaction (stream, at, send) {
 }
 
 export function apply (ctx) {
+  soulIdentity(ctx)
   personalProfile(ctx)
   scopeGuard(ctx)
   maxTokensContinue(ctx)
