@@ -19,6 +19,7 @@ const (
 	tabModel    = 1
 	tabRuntimes = 2
 	tabOther    = 3
+	tabSoul     = 4
 )
 
 // prefsState is the settings page's own state.
@@ -32,6 +33,11 @@ type prefsState struct {
 	custom           ui.Color
 	picking          bool // the custom accent's picker is open
 	picked           bool // and a color was picked, not saved yet
+	soulDraft        string
+	soulLoaded       string
+	soulSaving       bool
+	soulErr          string
+	soulSaved        bool
 }
 
 var zooms = []struct {
@@ -39,16 +45,19 @@ var zooms = []struct {
 	z     float32
 }{{"小", 0.9}, {"标准", 1}, {"大", 1.1}, {"特大", 1.25}}
 
-// prefTabs are the settings page's tabs, with the line under each one's
-// title.
-var prefTabs = []struct{ label, about string }{
-	{"外观", "画、色调、主题色、字体、缩放，以及思考强度控件的样式。"},
-	{"模型", "模型服务与密钥、任务用的模型，以及上下文压缩。"},
-	{"运行时", "正在运行的运行时，以及它们在做什么。"},
-	{"通用", "默认文件夹、更新与诊断。"},
+func (s *Shell) settingsTabs() []struct{ label, about string } {
+	name := s.agentName()
+	return []struct{ label, about string }{
+		{"外观", "画、色调、主题色、字体、缩放，以及思考强度控件的样式。"},
+		{"模型", "模型服务与密钥、任务用的模型，以及上下文压缩。"},
+		{"运行时", "默认运行时、已安装的运行时，以及正在运行的进程。"},
+		{"通用", "默认文件夹、更新与诊断。"},
+		{name, name + " 的名字与说话气质（SOUL.md），在所有运行时之间共用。"},
+	}
 }
 
 func (s *Shell) settingsView(c *ui.Context, pal *palette) {
+	tabs := s.settingsTabs()
 	topBar(c, pal, func() {
 		ui.Icon(c, icGear).Size(15, 15).TextColor(c.Theme().TextMuted)
 		ui.Text(c, "设置").FontSize(14).Bold().Shrink(0)
@@ -56,7 +65,7 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 		// The tabs as one segmented control: a track, the chosen one raised
 		// on it.
 		ui.Row(c).Padding(3).Gap(2).Radius(10).Background(pal.code).Border(1, pal.hairline).Children(func() {
-			for i, tab := range prefTabs {
+			for i, tab := range tabs {
 				if tabButton(c, pal, tab.label, s.prefs.tab == i) {
 					s.prefs.tab = i
 				}
@@ -65,7 +74,7 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 		ui.Spacer(c)
 		ui.Box(c).Width(60)
 	})
-	tab := prefTabs[min(max(s.prefs.tab, 0), len(prefTabs)-1)]
+	tab := tabs[min(max(s.prefs.tab, 0), len(tabs)-1)]
 	pageColumn(c, pal, tab.label, tab.about, func() {
 		switch s.prefs.tab {
 		case tabLook:
@@ -74,6 +83,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 			s.modelSettings(c, pal)
 		case tabRuntimes:
 			s.runtimeSettings(c, pal)
+		case tabSoul:
+			s.soulSettings(c, pal)
 		default:
 			s.otherSettings(c, pal)
 		}

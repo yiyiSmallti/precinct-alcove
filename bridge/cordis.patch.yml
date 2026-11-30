@@ -120,3 +120,11 @@
     (process.env.ALCOVE_PERSONAL_HOME
       ? { customSkillDirs: [process.env.ALCOVE_PERSONAL_HOME + (process.platform === 'win32' ? '\\' : '/') + 'skills'] }
       : {})
+# Index persona (Charter ADR 0006): when Alcove sets ALCOVE_SOUL_FILE, replace
+# dsh's default harness identity and persona prefix with SOUL.md + baseline
+# registered by @precinct/alcove-bridge.
+- id: system-prompt
+  config: !!js |-
+    (process.env.ALCOVE_SOUL_FILE
+      ? { includeHarnessIdentity: false, personaPrefix: '' }
+      : {})

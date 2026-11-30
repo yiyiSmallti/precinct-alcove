@@ -23,6 +23,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -76,38 +77,40 @@ type Shell struct {
 	SetBadge func(text string)
 	Active   func() bool
 
-	mu          sync.Mutex
-	page        string
-	curWS       string                  // the workspace a new task goes to
-	curProj     string                  // the project last shown, open in the sidebar's tree
-	scratchID   string                  // the workspace of tasks outside a project (最近会话)
-	wsOpen      map[string]bool         // workspaces opened or folded in the sidebar's tree, by id
-	wsAll       map[string]bool         // workspaces listing all their tasks, by id
-	moods       moodTrack               // how Index's mood last changed, for her hop
-	runMenu     bool                    // the run panel (model, effort, context) is open
-	ctxMenu     bool                    // the context panel (what the task's context holds) is open
-	filesMenu   bool                    // the list of the files the shown task changed is open
-	effortPos   float64                 // the effort control's position
-	effortClock effortClock             // how far its particles have gone
-	index       map[string][]tasks.Task // tasks by workspace, as last read
-	workspaces  []workspace.Workspace
-	views       map[string]*wsView // by workspace id
-	byRuntime   map[string]string  // runtime id → workspace id
-	creds       []credentials.Credential
-	settings    app.Settings
-	form        credForm
-	picks       map[string]*modelPick // credential id → its open model picker
-	notice      string                // one line shown at the top, e.g. an error
-	startErr    string                // why Alcove could not start; tasks are refused
-	preparing   bool                  // 最近会话's workspace is being added on first start
-	scratchBusy bool                  // 最近会话 is moving to another folder
-	diagBusy    bool
-	diagStatus  string
-	contribs    map[string]sidecar.Contribution
-	contribSeq  map[string]int // when each was registered: the plugin's order
-	contribN    int
-	browsers    map[string]*browserTab // by workspace id
-	updates     updatesState
+	mu            sync.Mutex
+	page          string
+	curWS         string                  // the workspace a new task goes to
+	curProj       string                  // the project last shown, open in the sidebar's tree
+	scratchID     string                  // the workspace of tasks outside a project (最近会话)
+	wsOpen        map[string]bool         // workspaces opened or folded in the sidebar's tree, by id
+	wsAll         map[string]bool         // workspaces listing all their tasks, by id
+	moods         moodTrack               // how Index's mood last changed, for her hop
+	runMenu       bool                    // the run panel (model, effort, context) is open
+	ctxMenu       bool                    // the context panel (what the task's context holds) is open
+	filesMenu     bool                    // the list of the files the shown task changed is open
+	effortPos     float64                 // the effort control's position
+	effortClock   effortClock             // how far its particles have gone
+	index         map[string][]tasks.Task // tasks by workspace, as last read
+	workspaces    []workspace.Workspace
+	views         map[string]*wsView // by workspace id
+	byRuntime     map[string]string  // runtime id → workspace id
+	creds         []credentials.Credential
+	availRuntimes []alrt.ProviderInfo
+	soul          personal.Soul
+	settings      app.Settings
+	form          credForm
+	picks         map[string]*modelPick // credential id → its open model picker
+	notice        string                // one line shown at the top, e.g. an error
+	startErr      string                // why Alcove could not start; tasks are refused
+	preparing     bool                  // 最近会话's workspace is being added on first start
+	scratchBusy   bool                  // 最近会话 is moving to another folder
+	diagBusy      bool
+	diagStatus    string
+	contribs      map[string]sidecar.Contribution
+	contribSeq    map[string]int // when each was registered: the plugin's order
+	contribN      int
+	browsers      map[string]*browserTab // by workspace id
+	updates       updatesState
 
 	pluginsState
 	panels       panelState
@@ -125,6 +128,7 @@ type wsView struct {
 	tasks         map[string]*taskView // by session id
 	current       string               // the task shown; "" is a new task
 	draft         string               // what is typed for a new task
+	draftRuntime  string               // runtime chosen for a new task; "" uses default
 	err           string               // why a new task did not start
 	approvals     []*approval
 	questions     []*question
@@ -132,33 +136,36 @@ type wsView struct {
 	browsing      bool // the browser pane shows
 }
 
-// taskView is one task: a dsh session of the workspace.
+// taskView is one task: a session of the workspace.
 type taskView struct {
-	meta     tasks.Task
-	session  *events.Session
-	input    string
-	starting bool
-	stopping bool
-	err      string
-	open     map[string]bool // tool entries shown in full, by entry key
-	legacy   bool            // the conversation from before tasks; no transcript
+	meta      tasks.Task
+	runtimeID string
+	session   *events.Session
+	input     string
+	starting  bool
+	stopping  bool
+	err       string
+	open      map[string]bool // tool entries shown in full, by entry key
+	legacy    bool            // the conversation from before tasks; no transcript
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState
 }
 
 type approval struct {
-	req    alrt.ApprovalRequest
-	answer chan string
+	runtimeID string
+	req       alrt.ApprovalRequest
+	answer    chan string
 }
 
 type question struct {
-	req    alrt.QuestionRequest
-	choice []int    // chosen option per single-select question
-	multi  [][]bool // ticked options per multi-select question
-	custom []string
-	answer chan []alrt.Answer
-	cancel chan struct{}
+	runtimeID string
+	req       alrt.QuestionRequest
+	choice    []int    // chosen option per single-select question
+	multi     [][]bool // ticked options per multi-select question
+	custom    []string
+	answer    chan []alrt.Answer
+	cancel    chan struct{}
 }
 
 type credForm struct {
@@ -268,6 +275,8 @@ func (s *Shell) reload() {
 	creds, err2 := s.App.Creds.List()
 	st, err3 := s.App.Settings()
 	scratch, err4 := s.App.ScratchWorkspace()
+	avail := s.App.AvailableRuntimes()
+	soul, _ := s.App.Personal.Soul()
 	idx := map[string][]tasks.Task{}
 	if err1 == nil {
 		s.App.MigrateTasks(wss)
@@ -277,6 +286,7 @@ func (s *Shell) reload() {
 	}
 	s.post(func() {
 		s.workspaces, s.creds, s.settings = wss, creds, st
+		s.availRuntimes, s.soul = avail, soul
 		if err1 == nil {
 			s.index = idx
 		}
@@ -308,12 +318,26 @@ func (s *Shell) reload() {
 	})
 }
 
+// RuntimesChanged updates the list of selectable runtimes when a plugin
+// registers or unregisters a runtime provider.
+func (s *Shell) RuntimesChanged() {
+	if s.App == nil {
+		return
+	}
+	avail := s.App.AvailableRuntimes()
+	s.post(func() { s.availRuntimes = avail })
+}
+
 // OnEvent is App.OnEvent: it folds the event into the workspace whose
 // runtime sent it.
 func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 	// A runtime a plugin started (the cloud bot's local tasks) is not yet
 	// the window's: adopt it by its workspace.
 	ws := s.App.RuntimeWorkspace(runtimeID)
+	var savedTasks []tasks.Task
+	if ws != "" && s.App != nil {
+		savedTasks, _ = s.App.Tasks.List(ws)
+	}
 	s.post(func() {
 		v := s.runtimeView(runtimeID, ws)
 		if v == nil {
@@ -337,8 +361,16 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 			if !taskSession(sid) {
 				return // subagents and sessions Alcove did not start
 			}
-			t = s.addTask(v, tasks.Task{ID: sid, Source: s.sourceOf(v.ws, sid)})
+			meta := tasks.Task{ID: sid, Source: s.sourceOf(v.ws, sid)}
+			for _, st := range savedTasks {
+				if st.ID == sid {
+					meta = st
+					break
+				}
+			}
+			t = s.addTask(v, meta)
 		}
+		t.runtimeID = runtimeID
 		s.apply(v, t, e)
 	})
 }
@@ -350,11 +382,18 @@ func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 		id := s.byRuntime[runtimeID]
 		delete(s.byRuntime, runtimeID)
 		v := s.views[id]
-		if v == nil || v.runtimeID != runtimeID {
+		if v == nil {
 			return
 		}
-		v.runtimeID = ""
+		if v.runtimeID == runtimeID {
+			v.runtimeID = ""
+		}
+		exitedKind := alrt.NormalizeKind(k.Kind)
 		for _, t := range v.tasks {
+			if t.runtimeID != runtimeID && !(t.runtimeID == "" && t.meta.RuntimeKind() == exitedKind) {
+				continue
+			}
+			t.runtimeID = ""
 			stopped := t.session.Exited()
 			if t.session.Running() {
 				t.session.Status = "idle"
@@ -369,13 +408,24 @@ func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 			t.stopping = false
 		}
 		// Requests of the gone runtime can no longer be answered.
+		keptA := v.approvals[:0]
 		for _, a := range v.approvals {
-			close(a.answer)
+			if a.runtimeID == runtimeID || a.runtimeID == "" {
+				close(a.answer)
+			} else {
+				keptA = append(keptA, a)
+			}
 		}
+		v.approvals = keptA
+		keptQ := v.questions[:0]
 		for _, q := range v.questions {
-			close(q.cancel)
+			if q.runtimeID == runtimeID || q.runtimeID == "" {
+				close(q.cancel)
+			} else {
+				keptQ = append(keptQ, q)
+			}
 		}
-		v.approvals, v.questions = nil, nil
+		v.questions = keptQ
 	})
 }
 
@@ -432,7 +482,7 @@ func (s *Shell) find(id string) *workspace.Workspace {
 // Approve is the bridge's approval card: it waits for the user's choice on
 // the workspace the runtime belongs to.
 func (s *Shell) Approve(ctx context.Context, runtimeID string, req alrt.ApprovalRequest) (string, error) {
-	a := &approval{req: req, answer: make(chan string, 1)}
+	a := &approval{runtimeID: runtimeID, req: req, answer: make(chan string, 1)}
 	ok := false
 	ws := s.runtimeWorkspace(runtimeID)
 	s.now(func() {
@@ -471,7 +521,7 @@ func (s *Shell) dropApproval(runtimeID string, a *approval) {
 
 // AnswerQuestions is the bridge's question form.
 func (s *Shell) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.QuestionRequest) ([]alrt.Answer, error) {
-	q := &question{req: req, choice: make([]int, len(req.Questions)), multi: make([][]bool, len(req.Questions)),
+	q := &question{runtimeID: runtimeID, req: req, choice: make([]int, len(req.Questions)), multi: make([][]bool, len(req.Questions)),
 		custom: make([]string, len(req.Questions)), answer: make(chan []alrt.Answer, 1), cancel: make(chan struct{})}
 	for i, qq := range req.Questions {
 		q.multi[i] = make([]bool, len(qq.Options))

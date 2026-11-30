@@ -2,14 +2,18 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -20,7 +24,10 @@ import (
 // PersonalHomeEnv tells the dsh of a personal workspace where the personal
 // context is; the bridge bundle points dsh's instructions and skills at it.
 // Runtimes of org workspaces and of plugins never get it.
-const PersonalHomeEnv = "ALCOVE_PERSONAL_HOME"
+const (
+	PersonalHomeEnv = "ALCOVE_PERSONAL_HOME"
+	SoulFileEnv     = "ALCOVE_SOUL_FILE"
+)
 
 // History limits: a page carries at most this many conversations and about
 // this much text, each message at most historyText runes, and a
@@ -44,11 +51,19 @@ func (p personalService) Context(context.Context) (sidecar.PersonalContext, erro
 	if err != nil {
 		return sidecar.PersonalContext{}, err
 	}
+	soul, err := p.store().Soul()
+	if err != nil {
+		return sidecar.PersonalContext{}, err
+	}
 	list, err := p.store().Skills()
 	if err != nil {
 		return sidecar.PersonalContext{}, err
 	}
-	out := sidecar.PersonalContext{Profile: prof, Skills: make([]sidecar.PersonalSkill, 0, len(list))}
+	out := sidecar.PersonalContext{
+		Profile: prof,
+		Soul:    sidecar.PersonalSoul{Name: soul.Name, Text: soul.Text, Custom: soul.Custom},
+		Skills:  make([]sidecar.PersonalSkill, 0, len(list)),
+	}
 	for _, s := range list {
 		out.Skills = append(out.Skills, sidecar.PersonalSkill{Name: s.Name, Description: s.Description, Source: s.Source})
 	}
@@ -88,6 +103,47 @@ func (p personalService) RemoveSkill(_ context.Context, plugin, name string) err
 	}
 	p.a.pluginLog(plugin, "info", "removed the personal skill "+name)
 	return nil
+}
+
+func (p personalService) SetSoul(_ context.Context, plugin, text string) error {
+	if err := p.store().SetSoul(text); err != nil {
+		return sidecar.InvalidPersonal{Err: err}
+	}
+	p.a.pluginLog(plugin, "info", fmt.Sprintf("updated SOUL.md (%d bytes)", len(text)))
+	return nil
+}
+
+func (p personalService) AppendSoulHabit(_ context.Context, plugin, line string) error {
+	if err := p.store().AppendSoulHabit(line); err != nil {
+		return sidecar.InvalidPersonal{Err: err}
+	}
+	p.a.pluginLog(plugin, "info", "appended a learned habit to SOUL.md")
+	return nil
+}
+
+// prepareSoulFile writes the resolved SOUL.md for one runtime launch into
+// <RunDir>/soul-<token>.md (0600) and returns its path, content hash and
+// cleanup function (ADR 0006 §2).
+func (a *App) prepareSoulFile(org bool) (path, hash string, cleanup func(), err error) {
+	var soul personal.Soul
+	if org {
+		soul, err = a.Personal.OrgSoul()
+	} else {
+		soul, err = a.Personal.Soul()
+	}
+	if err != nil {
+		return "", "", nil, err
+	}
+	b := make([]byte, 8)
+	rand.Read(b)
+	file := filepath.Join(a.Layout.RunDir(), "soul-"+hex.EncodeToString(b)+".md")
+	if err := os.MkdirAll(a.Layout.RunDir(), 0o700); err != nil {
+		return "", "", nil, err
+	}
+	if err := fsutil.WriteFile(file, []byte(soul.Text+"\n"), 0o600); err != nil {
+		return "", "", nil, err
+	}
+	return file, soul.Hash, func() { _ = os.Remove(file) }, nil
 }
 
 // historyKey orders the history: when a task's view was saved, then its

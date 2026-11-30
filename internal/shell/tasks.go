@@ -285,19 +285,38 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 	}
 	if t == nil {
 		v.err = ""
-		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text)})
+		rtKind := alrt.KindDSH
+		if v.ws.OwnerName() == workspace.Personal {
+			if v.draftRuntime != "" {
+				rtKind = alrt.NormalizeKind(v.draftRuntime)
+			} else {
+				rtKind = s.settings.RuntimeFor("")
+			}
+		}
+		storedRt := ""
+		if rtKind != alrt.KindDSH {
+			storedRt = rtKind
+		}
+		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: storedRt})
 		v.current = t.meta.ID
 	}
 	t.starting, t.err = true, ""
 	t.meta.UpdatedAt = time.Now().UTC()
 	id, sid, at := v.ws.ID, t.meta.ID, t.meta.UpdatedAt
+	rtKind := t.meta.RuntimeKind()
+	if v.ws.OwnerName() != workspace.Personal {
+		rtKind = alrt.KindDSH
+	}
 	go s.App.Tasks.Touch(id, sid, at)
 	go func() {
 		ctx := context.Background()
-		s.App.RefreshBridge(ctx, id)
-		p, err := s.App.OpenWorkspace(ctx, id)
+		if rtKind == alrt.KindDSH {
+			s.App.RefreshBridge(ctx, id)
+		}
+		p, err := s.App.OpenWorkspaceRuntime(ctx, id, rtKind)
 		if err == nil {
 			s.post(func() {
+				t.runtimeID = p.ID
 				v.runtimeID = p.ID
 				s.byRuntime[p.ID] = id
 			})
@@ -317,7 +336,10 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 // stop cancels a task's running turn.
 func (s *Shell) stop(v *wsView, t *taskView) {
 	t.stopping, t.err = true, ""
-	rt, sid := v.runtimeID, t.meta.ID
+	rt, sid := t.runtimeID, t.meta.ID
+	if rt == "" {
+		rt = v.runtimeID
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		err := s.App.CancelSession(ctx, rt, sid)
