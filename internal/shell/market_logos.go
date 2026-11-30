@@ -29,23 +29,18 @@ var marketLogos = func() map[string]*ui.Bitmap {
 
 // Dovetail puts the package name on the first caption line for every card,
 // including installed packages whose cards have no install action.
-func marketCardPackage(plugin, page, caption string) string {
+func marketCardLogo(plugin, page, caption string) *ui.Bitmap {
 	if plugin != "@precinct/dovetail" || page != "market" {
-		return ""
+		return nil
 	}
 	name, _, _ := strings.Cut(caption, "\n")
-	return name
+	return marketLogos[name]
 }
 
-func drawPluginLogo(c *ui.Context, name string, size float32) bool {
-	logo := marketLogos[name]
-	if logo == nil {
-		return false
-	}
+func pluginLogoTile(c *ui.Context, logo *ui.Bitmap, size float32) {
 	ui.Row(c).Size(size, size).Shrink(0).Radius(size/4).
 		Background(ui.RGB(255, 255, 255)).Border(1, c.Theme().Border).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		ui.Image(c, logo).Fit(ui.Contain).Size(size*0.75, size*0.75)
 	})
-	return true
 }
