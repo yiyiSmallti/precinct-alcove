@@ -26,7 +26,11 @@ type Key struct {
 }
 
 func (k Key) norm() Key {
-	k.Kind = NormalizeKind(k.Kind)
+	kind := NormalizeKind(k.Kind)
+	if kind == KindDSH {
+		kind = ""
+	}
+	k.Kind = kind
 	return k
 }
 
@@ -207,7 +211,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 		return nil, ErrLocalDisabled
 	}
 	spec.Kind = NormalizeKind(spec.Kind)
-	k := Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind}
+	k := Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind}.norm()
 	for {
 		m.mu.Lock()
 		if m.procs == nil {
@@ -228,6 +232,18 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 		}
 		wait, busy := m.starting[k]
 		if !busy {
+			if spec.Kind != KindDSH && spec.Kind != KindIndex {
+				sp, ok := m.providers[spec.Kind]
+				if !ok {
+					m.mu.Unlock()
+					if spec.OnCleanup != nil {
+						spec.OnCleanup()
+					}
+					return nil, fmt.Errorf("运行时 %q 未安装或尚未就绪，请在插件设置中安装或检查后再试", spec.Kind)
+				}
+				spec.Command = sp.Command
+				spec.Args = append([]string(nil), sp.Args...)
+			}
 			done := make(chan struct{})
 			m.starting[k] = done
 			m.mu.Unlock()
@@ -235,16 +251,29 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				spec.Bridge = m.Bridge
 			}
 			p, err := Launch(ctx, m.CLI, spec)
+			var revoked bool
 			m.mu.Lock()
 			delete(m.starting, k)
 			if err == nil {
-				m.procs[k] = p
-				if m.pinned[k] {
-					p.Pin(true)
+				if spec.Kind != KindDSH && spec.Kind != KindIndex {
+					if _, ok := m.providers[spec.Kind]; !ok {
+						revoked = true
+					}
+				}
+				if !revoked {
+					m.procs[k] = p
+					if m.pinned[k] {
+						p.Pin(true)
+					}
 				}
 			}
 			m.mu.Unlock()
 			close(done)
+			if revoked {
+				_ = p.Stop(DefaultStopGrace)
+				<-p.Exited()
+				return nil, fmt.Errorf("运行时 %q 已停用", spec.Kind)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -366,7 +395,7 @@ func (m *Manager) StopWorkspace(profile, cwd string) {
 func (m *Manager) StopKind(kind string) {
 	kind = NormalizeKind(kind)
 	for _, k := range m.Keys() {
-		if k.Kind == kind {
+		if NormalizeKind(k.Kind) == kind {
 			_ = m.Stop(k)
 		}
 	}

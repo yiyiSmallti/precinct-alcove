@@ -972,7 +972,8 @@ func TestMultiRuntime(t *testing.T) {
 	}
 	r.step("组织工作区边界：强制固定 dsh 走组织网关，不泄露个人自定义 SOUL.md 正文与「关于我」", orgErr, "")
 
-	// Uninstall @precinct/pi: verify immediate unregister and explicit refusal (NO silent downgrade to dsh!).
+	// Uninstall @precinct/pi: verify immediate unregister and explicit refusal (NO silent downgrade to dsh!),
+	// including when Ensure receives a stale cached LaunchSpec after UnregisterProvider.
 	uninstErr := a.UninstallPlugin(ctx, "@precinct/pi")
 	if uninstErr == nil {
 		if _, reg := a.Runtimes.Provider("pi"); reg {
@@ -987,5 +988,14 @@ func TestMultiRuntime(t *testing.T) {
 			uninstErr = fmt.Errorf("expected explicit Chinese uninstalled error, got: %v", openErr)
 		}
 	}
-	r.step("卸载 @precinct/pi 后自动注销运行时，旧会话继续发送明确报错且绝不静默降级为 dsh", uninstErr, "")
+	if uninstErr == nil {
+		_, staleErr := a.Runtimes.Ensure(ctx, alrt.LaunchSpec{
+			Kind: "pi", Profile: ws.Profile, Cwd: wsDir,
+			Command: localPi, Provider: "custom", Model: "e2e-chat-model",
+		})
+		if staleErr == nil {
+			uninstErr = errors.New("Ensure launched unregistered runtime from stale spec")
+		}
+	}
+	r.step("卸载 @precinct/pi 后自动注销运行时（含在途/缓存规格二次校验），旧会话继续发送明确报错且绝不静默降级为 dsh", uninstErr, "")
 }

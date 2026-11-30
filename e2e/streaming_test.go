@@ -106,9 +106,10 @@ func TestStreaming(t *testing.T) {
 	}
 	cred, err := a.Creds.Add("假 DeepSeek", "deepseek-official", model.URL, "sk-e2e-streaming", "deepseek-v4-pro")
 	if err == nil {
-		// A small context, so that the step after the command's output
-		// compacts what came before it.
-		err = a.Creds.SetContext(cred.ID, "deepseek-v4-pro", 12000)
+		// A small context (sized above SOUL.md + base system prompt + retained
+		// reasoning), so the step after the command's output compacts what came
+		// before it without re-compacting the summary itself.
+		err = a.Creds.SetContext(cred.ID, "deepseek-v4-pro", 16000)
 	}
 	if err != nil {
 		t.Fatal(err)

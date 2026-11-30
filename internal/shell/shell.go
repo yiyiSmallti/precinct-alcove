@@ -334,10 +334,6 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 	// A runtime a plugin started (the cloud bot's local tasks) is not yet
 	// the window's: adopt it by its workspace.
 	ws := s.App.RuntimeWorkspace(runtimeID)
-	var savedTasks []tasks.Task
-	if ws != "" && s.App != nil {
-		savedTasks, _ = s.App.Tasks.List(ws)
-	}
 	s.post(func() {
 		v := s.runtimeView(runtimeID, ws)
 		if v == nil {
@@ -362,10 +358,9 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 				return // subagents and sessions Alcove did not start
 			}
 			meta := tasks.Task{ID: sid, Source: s.sourceOf(v.ws, sid)}
-			for _, st := range savedTasks {
-				if st.ID == sid {
-					meta = st
-					break
+			if s.App != nil {
+				if saved, ok := s.App.Tasks.Get(v.ws.ID, sid); ok {
+					meta = saved
 				}
 			}
 			t = s.addTask(v, meta)

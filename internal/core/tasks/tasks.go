@@ -165,6 +165,22 @@ func (s *Store) edit(fn func(*file)) error {
 	return fsutil.WriteJSON(s.Path, f, 0o600)
 }
 
+// Get returns task id in workspace ws, if persisted.
+func (s *Store) Get(ws, id string) (Task, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.load()
+	if err != nil {
+		return Task{}, false
+	}
+	for _, t := range f.Workspaces[ws] {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return Task{}, false
+}
+
 // List returns a workspace's tasks, most recently updated first.
 func (s *Store) List(ws string) ([]Task, error) {
 	s.mu.Lock()
