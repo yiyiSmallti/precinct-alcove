@@ -58,9 +58,12 @@ type chip struct {
 // lane is a column of a board; clicking an item sends its id as a button
 // would.
 type lane struct {
-	Title string     `json:"title"`
-	Tone  string     `json:"tone"`
-	Empty string     `json:"empty"`
+	Title string `json:"title"`
+	Tone  string `json:"tone"`
+	Empty string `json:"empty"`
+	// Count, when set, is how many the lane holds: more than its items when
+	// the plugin shows only the first few.
+	Count *int       `json:"count"`
 	Items []laneItem `json:"items"`
 }
 

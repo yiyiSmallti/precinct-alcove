@@ -234,7 +234,11 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 6, 4).Children(func() {
 			dot(c, col)
 			ui.Text(c, ln.Title).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
-			ui.Text(c, fmt.Sprint(len(ln.Items))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+			count := len(ln.Items)
+			if ln.Count != nil {
+				count = *ln.Count
+			}
+			ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 		})
 		if len(ln.Items) == 0 {
 			ui.Text(c, ln.Empty).FontSize(12).TextColor(pal.subtle).TextAlign(ui.Center).Padding(18, 8)
