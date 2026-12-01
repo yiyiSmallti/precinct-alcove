@@ -1,0 +1,410 @@
+{
+ "id": "cloister-projects",
+ "layout": "wide",
+ "sections": [
+  {
+   "title": "官网改版",
+   "caption": "评审已提交",
+   "description": "8 条 Issue，6 条还没结束，1 条交付等评审。点开一条查看交付和评审。",
+   "display": "hero",
+   "tone": "done",
+   "chips": [
+    {
+     "label": "我是负责人"
+    },
+    {
+     "label": "web/site"
+    },
+    {
+     "label": "自动合并",
+     "tone": "done"
+    }
+   ],
+   "fields": [
+    {
+     "id": "project_id",
+     "type": "select",
+     "label": "切换项目",
+     "action": "project.select",
+     "value": "p1",
+     "options": [
+      {
+       "value": "p1",
+       "label": "官网改版"
+      },
+      {
+       "value": "p2",
+       "label": "季度投标"
+      }
+     ]
+    },
+    {
+     "id": "project.refresh",
+     "type": "button",
+     "label": "刷新"
+    }
+   ]
+  },
+  {
+   "title": "看板",
+   "display": "lanes",
+   "lanes": [
+    {
+     "title": "待开始",
+     "empty": "没有等待开始的 Issue",
+     "items": [
+      {
+       "id": "issue.open:i1",
+       "title": "整理首页文案的三个版本供选择",
+       "caption": "答复",
+       "person": "李雪",
+       "chips": [
+        {
+         "label": "待确认提议",
+         "tone": "accent"
+        }
+       ]
+      },
+      {
+       "id": "issue.open:i2",
+       "title": "补齐价格页的英文翻译",
+       "caption": "未分派 · 文件"
+      }
+     ]
+    },
+    {
+     "title": "进行中",
+     "tone": "running",
+     "empty": "没有在做的 Issue",
+     "items": [
+      {
+       "id": "issue.open:i3",
+       "title": "导航栏在窄屏下折叠",
+       "caption": "web/site",
+       "person": "赵宇"
+      }
+     ]
+    },
+    {
+     "title": "卡住了",
+     "tone": "danger",
+     "empty": "没有卡住的 Issue",
+     "items": [
+      {
+       "id": "issue.open:i5",
+       "title": "竞品定价调研",
+       "caption": "答复",
+       "person": "李雪",
+       "note": "等待王磊确认调研范围",
+       "chips": [
+        {
+         "label": "等人回复",
+         "tone": "waiting"
+        }
+       ]
+      },
+      {
+       "id": "issue.open:i8",
+       "title": "CDN 证书续期失败",
+       "caption": "答复",
+       "person": "赵宇",
+       "note": "没有 DNS 写权限",
+       "tone": "danger",
+       "chips": [
+        {
+         "label": "受阻",
+         "tone": "danger"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "待评审",
+     "tone": "waiting",
+     "empty": "没有等评审的交付",
+     "items": [
+      {
+       "id": "issue.open:i4",
+       "title": "更新《服务条款》第 4 节",
+       "caption": "文件",
+       "person": "李雪"
+      }
+     ]
+    },
+    {
+     "title": "已结束",
+     "tone": "done",
+     "empty": "还没有结束的 Issue",
+     "items": [
+      {
+       "id": "issue.open:i6",
+       "title": "页脚备案号换行",
+       "caption": "web/site",
+       "person": "赵宇"
+      },
+      {
+       "id": "issue.open:i7",
+       "title": "旧版落地页下线",
+       "caption": "答复",
+       "person": "赵宇",
+       "chips": [
+        {
+         "label": "已关闭"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "新建 Issue",
+   "place": "main",
+   "fields": [
+    {
+     "id": "title",
+     "type": "text",
+     "label": "标题",
+     "placeholder": "一句话说清要做什么"
+    },
+    {
+     "id": "body",
+     "type": "textarea",
+     "label": "说明",
+     "placeholder": "背景、要求和验收标准"
+    },
+    {
+     "id": "assignee",
+     "type": "select",
+     "label": "负责人",
+     "options": [
+      {
+       "value": "",
+       "label": "选择成员"
+      },
+      {
+       "value": "wanglei",
+       "label": "王磊（wanglei）"
+      },
+      {
+       "value": "lixue",
+       "label": "李雪（lixue）"
+      },
+      {
+       "value": "zhaoyu",
+       "label": "赵宇（zhaoyu）"
+      }
+     ]
+    },
+    {
+     "id": "kind",
+     "type": "select",
+     "label": "交付方式",
+     "options": [
+      {
+       "value": "answer",
+       "label": "答复"
+      },
+      {
+       "value": "file",
+       "label": "文件"
+      },
+      {
+       "value": "code",
+       "label": "代码"
+      }
+     ]
+    },
+    {
+     "id": "repo",
+     "type": "select",
+     "label": "Gitea 仓库",
+     "options": [
+      {
+       "value": "",
+       "label": "选择仓库（仅代码）"
+      },
+      {
+       "value": "web/site",
+       "label": "web/site，评审人 wanglei"
+      }
+     ]
+    },
+    {
+     "id": "review",
+     "type": "toggle",
+     "label": "交付后需要评审",
+     "help": "代码交付始终在 Gitea 评审。",
+     "value": true
+    },
+    {
+     "id": "decision_id",
+     "type": "text",
+     "label": "决策 ID（可选）",
+     "help": "填写总 Bot 给出的决策 ID 时，先建成待确认提议，确认后再分派。"
+    },
+    {
+     "id": "issue.propose:p1",
+     "type": "button",
+     "label": "创建待确认提议"
+    },
+    {
+     "id": "issue.create:p1",
+     "type": "button",
+     "label": "创建 Issue",
+     "style": "primary"
+    }
+   ]
+  },
+  {
+   "title": "成员",
+   "caption": "3 人",
+   "description": "项目还没有成员。",
+   "display": "list",
+   "place": "aside",
+   "entries": [
+    {
+     "title": "王磊",
+     "caption": "负责人，wanglei",
+     "person": "王磊",
+     "chips": [
+      {
+       "label": "空闲"
+      }
+     ]
+    },
+    {
+     "title": "李雪",
+     "caption": "成员，lixue",
+     "person": "李雪",
+     "chips": [
+      {
+       "label": "2 项在手",
+       "tone": "running"
+      }
+     ]
+    },
+    {
+     "title": "赵宇",
+     "caption": "成员，zhaoyu",
+     "person": "赵宇",
+     "chips": [
+      {
+       "label": "1 项在手",
+       "tone": "running"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "管理成员",
+   "place": "aside",
+   "fields": [
+    {
+     "id": "user_id",
+     "type": "text",
+     "label": "组织成员 ID",
+     "placeholder": "比如：zhangsan"
+    },
+    {
+     "id": "project.member:p1",
+     "type": "button",
+     "label": "添加成员"
+    },
+    {
+     "id": "remove_user_id",
+     "type": "select",
+     "label": "移除成员",
+     "options": [
+      {
+       "value": "",
+       "label": "选择成员"
+      },
+      {
+       "value": "lixue",
+       "label": "李雪（lixue）"
+      },
+      {
+       "value": "zhaoyu",
+       "label": "赵宇（zhaoyu）"
+      }
+     ]
+    },
+    {
+     "id": "project.member.remove:p1",
+     "type": "button",
+     "label": "移除",
+     "style": "danger"
+    }
+   ]
+  },
+  {
+   "title": "绑定 Gitea 仓库",
+   "description": "绑定后可以新建代码类 Issue，交付以 PR 提交。",
+   "place": "aside",
+   "fields": [
+    {
+     "id": "repo_owner",
+     "type": "text",
+     "label": "所有者"
+    },
+    {
+     "id": "repo_name",
+     "type": "text",
+     "label": "仓库名称"
+    },
+    {
+     "id": "repo_reviewer",
+     "type": "text",
+     "label": "评审人（可选）",
+     "placeholder": "Gitea 用户名"
+    },
+    {
+     "id": "project.repo:p1",
+     "type": "button",
+     "label": "绑定仓库"
+    }
+   ]
+  },
+  {
+   "title": "自动合并",
+   "place": "aside",
+   "fields": [
+    {
+     "id": "auto_merge",
+     "type": "toggle",
+     "label": "评审通过后自动合并",
+     "help": "受组织策略与 Gitea 分支保护限制。",
+     "value": true
+    },
+    {
+     "id": "project.auto_merge:p1",
+     "type": "button",
+     "label": "保存"
+    }
+   ]
+  },
+  {
+   "title": "新建项目",
+   "place": "aside",
+   "fields": [
+    {
+     "id": "project_name",
+     "type": "text",
+     "label": "项目名称",
+     "placeholder": "比如：官网改版"
+    },
+    {
+     "id": "project.create",
+     "type": "button",
+     "label": "新建项目"
+    }
+   ]
+  }
+ ],
+ "submit": false,
+ "title": "项目",
+ "type": "settings_page"
+}

@@ -25,6 +25,9 @@ type settingsPage struct {
 	// Submit false drops the page's 保存, for pages whose buttons submit
 	// the values themselves.
 	Submit *bool `json:"submit"`
+	// Layout "wide" lets the page fill the sheet instead of a reading
+	// column, for boards.
+	Layout string `json:"layout"`
 }
 
 type settingsSection struct {
@@ -34,6 +37,57 @@ type settingsSection struct {
 	Display     string          `json:"display"` // "card": one small card in a grid
 	Icon        string          `json:"icon"`    // card: a sidebar_item icon name
 	Fields      []settingsField `json:"fields"`
+
+	// Flow pages (SPEC 3.2, settings_page v1.1). Display also takes
+	// "hero", "lanes", "timeline", "list" and "diff"; place "main" or
+	// "aside" puts the section in the page's two columns.
+	Place   string      `json:"place"`
+	Tone    string      `json:"tone"`
+	Chips   []chip      `json:"chips"`
+	Lanes   []lane      `json:"lanes"`
+	Entries []flowEntry `json:"entries"`
+	Lines   []flowLine  `json:"lines"`
+}
+
+// chip is a short word on a capsule of its tone: a state, a kind.
+type chip struct {
+	Label string `json:"label"`
+	Tone  string `json:"tone"`
+}
+
+// lane is a column of a board; clicking an item sends its id as a button
+// would.
+type lane struct {
+	Title string     `json:"title"`
+	Tone  string     `json:"tone"`
+	Empty string     `json:"empty"`
+	Items []laneItem `json:"items"`
+}
+
+type laneItem struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Caption string `json:"caption"`
+	Person  string `json:"person"`
+	Note    string `json:"note"`
+	Tone    string `json:"tone"`
+	Chips   []chip `json:"chips"`
+}
+
+// flowEntry is a row of a list or a step of a timeline.
+type flowEntry struct {
+	Title   string `json:"title"`
+	Caption string `json:"caption"`
+	Text    string `json:"text"`
+	Person  string `json:"person"`
+	Tone    string `json:"tone"`
+	Chips   []chip `json:"chips"`
+}
+
+// flowLine is a line of a diff section: op is add, remove or context.
+type flowLine struct {
+	Op   string `json:"op"`
+	Text string `json:"text"`
 }
 
 type settingsField struct {
@@ -45,6 +99,9 @@ type settingsField struct {
 	Value       json.RawMessage `json:"value"`
 	Options     []fieldOption   `json:"options"`
 	Style       string          `json:"style"` // button: primary | danger
+	// Action, on a select, is sent as a button's id when the choice
+	// changes, so a switcher needs no button of its own.
+	Action string `json:"action"`
 }
 
 // fieldOption is "value" or { value, label }.

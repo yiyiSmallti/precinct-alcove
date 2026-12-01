@@ -1,0 +1,38 @@
+{
+ "id": "cloister-projects",
+ "layout": "wide",
+ "sections": [
+  {
+   "title": "还没有项目",
+   "description": "新建一个项目，加入成员，再把工作拆成 Issue 分派给人或 bot。",
+   "display": "hero",
+   "fields": [
+    {
+     "id": "project.refresh",
+     "type": "button",
+     "label": "刷新"
+    }
+   ]
+  },
+  {
+   "title": "新建项目",
+   "fields": [
+    {
+     "id": "project_name",
+     "type": "text",
+     "label": "项目名称",
+     "placeholder": "比如：官网改版"
+    },
+    {
+     "id": "project.create",
+     "type": "button",
+     "label": "新建项目",
+     "style": "primary"
+    }
+   ]
+  }
+ ],
+ "submit": false,
+ "title": "项目",
+ "type": "settings_page"
+}
