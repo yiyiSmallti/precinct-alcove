@@ -124,6 +124,29 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 				ui.Column(c).Grow(1).Basis(300).MinWidth(0).Gap(16).Children(func() { column(aside, true) })
 			})
 		}
+		// A page with inputs keeps its 保存 unless it says submit: false, as the settings box does.
+		if f.page.Submit != nil && !*f.page.Submit {
+			return
+		}
+		for _, sec := range secs {
+			for _, fd := range sec.Fields {
+				if fd.Type == "button" {
+					continue
+				}
+				ui.Row(c).Key("save").Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+					if f.status != "" && !f.dirty {
+						ui.Text(c, f.status).FontSize(12.5).TextColor(t.TextMuted)
+					}
+					if f.busy {
+						ui.Spinner(c)
+					}
+					if primaryButton(c, "保存", !f.busy) {
+						s.submit(plugin, ct.ID, f, "submit")
+					}
+				})
+				return
+			}
+		}
 	})
 }
 
