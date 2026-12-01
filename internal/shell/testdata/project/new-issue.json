@@ -1,0 +1,139 @@
+{
+ "id": "cloister-projects",
+ "layout": "wide",
+ "sections": [
+  {
+   "title": "新建 Issue",
+   "description": "在「官网改版」里派一项工作给成员的 bot。",
+   "display": "hero",
+   "fields": [
+    {
+     "id": "issue.back",
+     "type": "button",
+     "label": "返回看板"
+    }
+   ]
+  },
+  {
+   "title": "这项工作",
+   "place": "main",
+   "fields": [
+    {
+     "id": "title",
+     "type": "text",
+     "label": "标题",
+     "placeholder": "一句话说清要做什么"
+    },
+    {
+     "id": "body",
+     "type": "textarea",
+     "label": "说明",
+     "placeholder": "背景、要求和验收标准"
+    },
+    {
+     "id": "assignee",
+     "type": "select",
+     "label": "负责人",
+     "options": [
+      {
+       "value": "",
+       "label": "选择成员"
+      },
+      {
+       "value": "wanglei",
+       "label": "王磊（wanglei）"
+      },
+      {
+       "value": "lixue",
+       "label": "李雪（lixue）"
+      },
+      {
+       "value": "zhaoyu",
+       "label": "赵宇（zhaoyu）"
+      }
+     ]
+    },
+    {
+     "id": "kind",
+     "type": "select",
+     "label": "交付方式",
+     "options": [
+      {
+       "value": "answer",
+       "label": "答复"
+      },
+      {
+       "value": "file",
+       "label": "文件"
+      },
+      {
+       "value": "code",
+       "label": "代码"
+      }
+     ]
+    },
+    {
+     "id": "repo",
+     "type": "select",
+     "label": "Gitea 仓库",
+     "options": [
+      {
+       "value": "",
+       "label": "选择仓库（仅代码）"
+      },
+      {
+       "value": "web/site",
+       "label": "web/site，评审人 wanglei"
+      }
+     ]
+    },
+    {
+     "id": "review",
+     "type": "toggle",
+     "label": "交付后需要评审",
+     "help": "代码交付始终在 Gitea 评审。",
+     "value": true
+    },
+    {
+     "id": "decision_id",
+     "type": "text",
+     "label": "决策 ID（可选）",
+     "help": "填写总 Bot 给出的决策 ID 时，先建成待确认提议，确认后再分派。"
+    },
+    {
+     "id": "issue.propose:p1",
+     "type": "button",
+     "label": "创建待确认提议"
+    },
+    {
+     "id": "issue.create:p1",
+     "type": "button",
+     "label": "创建 Issue",
+     "style": "primary"
+    }
+   ]
+  },
+  {
+   "title": "交付方式",
+   "display": "list",
+   "place": "aside",
+   "entries": [
+    {
+     "title": "答复",
+     "text": "bot 写一段回答，附上来源。适合调研、汇总和问答。"
+    },
+    {
+     "title": "文件",
+     "text": "bot 改项目工作区里的文件，评审时逐行看差异，批准后写回。"
+    },
+    {
+     "title": "代码",
+     "text": "bot 在绑定的 Gitea 仓库开 PR，在 Gitea 里评审和合并。需要先绑定仓库。"
+    }
+   ]
+  }
+ ],
+ "submit": false,
+ "title": "项目",
+ "type": "settings_page"
+}

@@ -389,7 +389,11 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		s.pageLinkBar(c, pal, name, others, "插件详情")
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(760).Children(func() {
+		col := ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(760)
+		if f.page.Layout == "wide" {
+			col.Padding(24, 28, 36).FillWidth().MaxWidth(1440)
+		}
+		col.Children(func() {
 			if s.plan != nil && s.planFrom == name {
 				s.planCard(c, pal, s.plan)
 			}
@@ -424,6 +428,10 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 		if title == "" {
 			title = "设置"
 		}
+	}
+	if f.page.flow() {
+		s.flowPageView(c, pal, plugin, ct, f, narrow, title)
+		return
 	}
 	editable := false
 	var rows, cards []int
@@ -550,8 +558,16 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		}
 	}
 	header := func() {
+		// On a flow page each section is a box of its own, titled as one.
+		size, weight := float32(13), 500
+		if f.page.flow() {
+			size, weight = 14, 600
+		}
 		if sec.Title != "" {
-			ui.Text(c, sec.Title).FontSize(13).FontWeight(500)
+			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, sec.Title).FontSize(size).FontWeight(weight)
+				chips(c, pal, sec.Chips)
+			})
 		}
 		if sec.Description != "" {
 			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Selectable()
@@ -604,7 +620,9 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			if inline && fd.ID == lone.ID {
 				trailing = buttonRow
 			}
-			s.fieldView(c, pal, f, fd, narrow, trailing)
+			if s.fieldView(c, pal, f, fd, narrow, trailing) && fd.Action != "" && !f.busy {
+				s.submit(plugin, id, f, fd.Action)
+			}
 		}
 		if len(buttons) > 0 && !inline {
 			r := ui.Row(c).Gap(8).Wrap()
@@ -618,8 +636,9 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 
 // fieldView is one input field: its label and help on the left, the
 // control on the right; a textarea takes the full width under its label.
-// trailing, if any, draws after the control on its line.
-func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd settingsField, narrow bool, trailing func()) {
+// trailing, if any, draws after the control on its line. It reports an
+// edit.
+func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd settingsField, narrow bool, trailing func()) bool {
 	t := c.Theme()
 	v := f.values[fd.ID]
 	label := fd.Label
@@ -655,7 +674,11 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 			case "text":
 				changed = ui.TextInput(c, &v.text).Placeholder(fd.Placeholder).Disabled(f.busy).Grow(1).Changed()
 			case "textarea":
-				changed = ui.TextArea(c, &v.text).Placeholder(fd.Placeholder).Label(label).Disabled(f.busy).Lines(8, 24).Grow(1).Changed()
+				lines := 8
+				if narrow || f.page.flow() {
+					lines = 4
+				}
+				changed = ui.TextArea(c, &v.text).Placeholder(fd.Placeholder).Label(label).Disabled(f.busy).Lines(lines, 24).Grow(1).Changed()
 			case "secretRef":
 				ph := "输入后保存，只存在系统凭据库里"
 				if v.hasRef {
@@ -680,6 +703,7 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 	if changed {
 		f.dirty, f.status = true, ""
 	}
+	return changed
 }
 
 // inboxView is a plugin's conversation view, laid out as a task's: the
