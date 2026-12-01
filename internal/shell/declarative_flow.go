@@ -198,9 +198,9 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 		})
 		if sec.Caption != "" {
 			col := toneColor(c, pal, sec.Tone)
-			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(10).Background(col.Alpha(0.08)).Children(func() {
+			ui.Row(c).Padding(6, 12, 6, 10).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Start).Radius(14).Background(col.Alpha(0.1)).Children(func() {
 				dot(c, col)
-				ui.Text(c, sec.Caption).FontSize(12.5).TextColor(t.Text.Mix(col, 0.25)).Grow(1).MinWidth(0).Selectable()
+				ui.Text(c, sec.Caption).FontSize(12.5).TextColor(t.Text.Mix(col, 0.25)).MinWidth(0).Selectable()
 			})
 		}
 	})
@@ -290,14 +290,14 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
 	t := c.Theme()
 	timeline := sec.Display == "timeline"
-	ui.Column(c).Key(key).Gap(8).Children(func() {
+	paperCard(c, pal).Key(key).Padding(6, 0).Children(func() {
 		if sec.Title != "" {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-				ui.Text(c, sec.Title).FontSize(13).Bold()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 16, 4).Children(func() {
+				ui.Text(c, sec.Title).FontSize(14).FontWeight(600)
 				ui.Text(c, sec.Caption).FontSize(12).TextColor(pal.subtle)
 			})
 		}
-		paperCard(c, pal).Padding(6, 0).Children(func() {
+		ui.Column(c).Children(func() {
 			if len(sec.Entries) == 0 && sec.Description != "" {
 				ui.Text(c, sec.Description).FontSize(12.5).TextColor(t.TextMuted).Padding(10, 16)
 			}

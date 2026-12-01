@@ -558,13 +558,16 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		}
 	}
 	header := func() {
-		if sec.Title != "" && len(sec.Chips) > 0 {
+		// On a flow page each section is a box of its own, titled as one.
+		size, weight := float32(13), 500
+		if f.page.flow() {
+			size, weight = 14, 600
+		}
+		if sec.Title != "" {
 			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, sec.Title).FontSize(13).FontWeight(500)
+				ui.Text(c, sec.Title).FontSize(size).FontWeight(weight)
 				chips(c, pal, sec.Chips)
 			})
-		} else if sec.Title != "" {
-			ui.Text(c, sec.Title).FontSize(13).FontWeight(500)
 		}
 		if sec.Description != "" {
 			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Selectable()
@@ -672,7 +675,7 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 				changed = ui.TextInput(c, &v.text).Placeholder(fd.Placeholder).Disabled(f.busy).Grow(1).Changed()
 			case "textarea":
 				lines := 8
-				if narrow {
+				if narrow || f.page.flow() {
 					lines = 4
 				}
 				changed = ui.TextArea(c, &v.text).Placeholder(fd.Placeholder).Label(label).Disabled(f.busy).Lines(lines, 24).Grow(1).Changed()

@@ -46,7 +46,6 @@
    ]
   },
   {
-   "title": "看板",
    "display": "lanes",
    "lanes": [
     {
@@ -343,7 +342,7 @@
   {
    "title": "绑定 Gitea 仓库",
    "description": "绑定后可以新建代码类 Issue，交付以 PR 提交。",
-   "place": "aside",
+   "place": "main",
    "fields": [
     {
      "id": "repo_owner",
@@ -370,7 +369,7 @@
   },
   {
    "title": "自动合并",
-   "place": "aside",
+   "place": "main",
    "fields": [
     {
      "id": "auto_merge",
