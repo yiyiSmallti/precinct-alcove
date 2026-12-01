@@ -4,10 +4,8 @@
  "sections": [
   {
    "title": "更新《服务条款》第 4 节",
-   "caption": "评审已提交",
-   "description": "法务给了新措辞，见附件。保留原有编号，只改第 4 节。",
+   "description": "李雪 负责，王磊 创建。\n法务给了新措辞，见附件。保留原有编号，只改第 4 节。",
    "display": "hero",
-   "tone": "done",
    "chips": [
     {
      "label": "评审中",
@@ -69,7 +67,7 @@
   },
   {
    "title": "文件差异",
-   "description": "基线版本 6，2 个文件有变化，已写回版本 7。",
+   "description": "基线版本 6，3 个文件有变化，已写回版本 7。",
    "place": "main"
   },
   {
@@ -119,15 +117,48 @@
     {
      "op": "add",
      "text": "- 4.2 赔偿上限改为合同金额"
-    },
-    {
-     "op": "context",
-     "text": ""
     }
    ],
    "fields": [
     {
      "id": "file.after:legal/changelog.md",
+     "type": "button",
+     "label": "下载交付后"
+    }
+   ]
+  },
+  {
+   "title": "legal/README.md",
+   "display": "diff",
+   "place": "main",
+   "chips": [
+    {
+     "label": "修改",
+     "tone": "accent"
+    }
+   ],
+   "lines": [
+    {
+     "op": "context",
+     "text": "# 法务文档"
+    },
+    {
+     "op": "remove",
+     "text": "条款版本：2026-06"
+    },
+    {
+     "op": "add",
+     "text": "条款版本：2026-12"
+    }
+   ],
+   "fields": [
+    {
+     "id": "file.before:legal/README.md",
+     "type": "button",
+     "label": "下载交付前"
+    },
+    {
+     "id": "file.after:legal/README.md",
      "type": "button",
      "label": "下载交付后"
     }
@@ -229,19 +260,19 @@
    ]
   },
   {
-   "title": "经手人",
-   "display": "list",
+   "title": "评论",
    "place": "aside",
-   "entries": [
+   "fields": [
     {
-     "title": "李雪",
-     "caption": "负责人",
-     "person": "李雪"
+     "id": "comment",
+     "type": "textarea",
+     "label": "评论内容",
+     "placeholder": "补充要求或回答负责人的问题"
     },
     {
-     "title": "王磊",
-     "caption": "创建人",
-     "person": "王磊"
+     "id": "issue.comment:i4",
+     "type": "button",
+     "label": "提交评论"
     }
    ]
   },
@@ -277,29 +308,12 @@
    ]
   },
   {
-   "title": "评论",
-   "place": "aside",
-   "fields": [
-    {
-     "id": "comment",
-     "type": "textarea",
-     "label": "评论",
-     "placeholder": "补充要求或回答负责人的问题"
-    },
-    {
-     "id": "issue.comment:i4",
-     "type": "button",
-     "label": "提交评论"
-    }
-   ]
-  },
-  {
    "title": "关闭 Issue",
    "place": "aside",
    "fields": [
     {
      "id": "close_reason",
-     "type": "textarea",
+     "type": "text",
      "label": "关闭原因",
      "placeholder": "比如：需求取消"
     },
