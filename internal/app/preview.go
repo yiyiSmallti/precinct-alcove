@@ -74,6 +74,7 @@ type previewState struct {
 	// pins holds the pending preview annotations per workspace id.
 	pins     map[string]*workspacePinBucket
 	stageSeq uint64
+	ackSeq   uint64
 	// changed is closed, and replaced, when byRT changes.
 	changed chan struct{}
 	// holdMu makes reading the state and holding a runtime one step.
@@ -85,12 +86,62 @@ type storedPin struct {
 	fileHash string
 }
 
+// ackedPin records only a compact digest of a consumed annotation (never raw
+// ImageBase64 bytes) until a subsequent snapshot confirms the preview removed it.
+type ackedPin struct {
+	id           string
+	path         string
+	where        string
+	quote        string
+	extra        string
+	note         string
+	mediaType    string
+	imageOmitted string
+	imgDigest    string
+	gen          uint64
+}
+
 type workspacePinBucket struct {
 	runtimeID string
 	rev       int64
 	inFlight  uint64
 	items     []storedPin
-	acked     map[string]storedPin
+	acked     map[string]ackedPin
+}
+
+func pinImageDigest(b64 string) string {
+	if b64 == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(b64))
+	return hex.EncodeToString(sum[:12])
+}
+
+func makeAckedPin(p storedPin, gen uint64) ackedPin {
+	return ackedPin{
+		id:           p.ID,
+		path:         p.Path,
+		where:        p.Where,
+		quote:        p.Quote,
+		extra:        p.Extra,
+		note:         p.Note,
+		mediaType:    p.MediaType,
+		imageOmitted: p.ImageOmitted,
+		imgDigest:    pinImageDigest(p.ImageBase64),
+		gen:          gen,
+	}
+}
+
+func matchesAckedPin(p storedPin, a ackedPin) bool {
+	return p.ID == a.id &&
+		p.Path == a.path &&
+		p.Where == a.where &&
+		p.Quote == a.quote &&
+		p.Extra == a.extra &&
+		p.Note == a.note &&
+		p.MediaType == a.mediaType &&
+		p.ImageOmitted == a.imageOmitted &&
+		pinImageDigest(p.ImageBase64) == a.imgDigest
 }
 
 func samePinPayload(a, b storedPin) bool {
@@ -384,8 +435,9 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 		h.a.preview.mu.Unlock()
 		return errors.New("this runtime is no longer connected")
 	}
+	entryAckSeq := h.a.preview.ackSeq
 	prevHash := map[string]string{}
-	prevAcked := map[string]storedPin{}
+	prevAcked := map[string]ackedPin{}
 	if cur := h.a.preview.pins[w.ID]; cur != nil && cur.runtimeID == runtimeID {
 		if rev < cur.rev {
 			h.a.preview.mu.Unlock()
@@ -403,7 +455,7 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 	h.a.preview.mu.Unlock()
 
 	stored := make([]storedPin, 0, len(items))
-	stillPresentAcked := map[string]storedPin{}
+	stillPresentAcked := map[string]ackedPin{}
 	for _, it := range items {
 		if it.Path == "" || it.Where == "" {
 			continue
@@ -423,8 +475,9 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 			}
 		}
 		sp := storedPin{SyncedPin: it}
-		if ack, ok := prevAcked[sp.ID]; ok && samePinPayload(sp, ack) {
-			// Suppress already-consumed pin from a snapshot assembled before the preview processed pins.clear.
+		if ack, ok := prevAcked[sp.ID]; ok && matchesAckedPin(sp, ack) {
+			// Retain acknowledgement only while the incoming snapshot still carries the unremoved pin;
+			// once a newer snapshot omits it, the acknowledgement is automatically pruned!
 			stillPresentAcked[sp.ID] = ack
 			continue
 		}
@@ -468,14 +521,19 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 				return nil
 			}
 			prevInFlight = cur.inFlight
-			// Also retain any acks committed while SyncPins was hashing, and re-filter stored against them!
+			// Merge ONLY acknowledgements committed while SyncPins was hashing (ap.gen > entryAckSeq);
+			// acknowledgements from before SyncPins started that have disappeared from items stay pruned!
+			var concurrentAck bool
 			for id, ap := range cur.acked {
-				stillPresentAcked[id] = ap
+				if ap.gen > entryAckSeq {
+					stillPresentAcked[id] = ap
+					concurrentAck = true
+				}
 			}
-			if len(stillPresentAcked) > 0 {
+			if concurrentAck {
 				filtered := stored[:0]
 				for _, sp := range stored {
-					if ack, ok := stillPresentAcked[sp.ID]; ok && samePinPayload(sp, ack) {
+					if ack, ok := stillPresentAcked[sp.ID]; ok && matchesAckedPin(sp, ack) {
 						continue
 					}
 					filtered = append(filtered, sp)
@@ -688,10 +746,12 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 					cur.inFlight = 0
 				}
 				if cur.acked == nil {
-					cur.acked = map[string]storedPin{}
+					cur.acked = map[string]ackedPin{}
 				}
+				a.preview.ackSeq++
+				ackGen := a.preview.ackSeq
 				for id, st := range stagedByID {
-					cur.acked[id] = st
+					cur.acked[id] = makeAckedPin(st, ackGen)
 					ackItems = append(ackItems, map[string]string{
 						"id":    st.ID,
 						"path":  st.Path,
