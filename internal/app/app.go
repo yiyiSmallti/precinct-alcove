@@ -254,6 +254,7 @@ func New(cfg Config) (*App, error) {
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.Sidecars = &sidecar.Manager{
 		AlcoveVersion: cfg.AlcoveVersion,
+		Env:           []string{"ALCOVE_NODE=" + cfg.Node},
 		Settings: &sidecar.Settings{
 			Dir: l.PluginSettings(),
 			Defaults: map[string]func(json.RawMessage) json.RawMessage{
