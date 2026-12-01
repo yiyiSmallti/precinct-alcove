@@ -90,6 +90,7 @@ type workspacePinBucket struct {
 	rev       int64
 	inFlight  uint64
 	items     []storedPin
+	acked     map[string]storedPin
 }
 
 func samePinPayload(a, b storedPin) bool {
@@ -384,6 +385,7 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 		return errors.New("this runtime is no longer connected")
 	}
 	prevHash := map[string]string{}
+	prevAcked := map[string]storedPin{}
 	if cur := h.a.preview.pins[w.ID]; cur != nil && cur.runtimeID == runtimeID {
 		if rev < cur.rev {
 			h.a.preview.mu.Unlock()
@@ -394,10 +396,14 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 				prevHash[p.ID] = p.fileHash
 			}
 		}
+		for id, ap := range cur.acked {
+			prevAcked[id] = ap
+		}
 	}
 	h.a.preview.mu.Unlock()
 
 	stored := make([]storedPin, 0, len(items))
+	stillPresentAcked := map[string]storedPin{}
 	for _, it := range items {
 		if it.Path == "" || it.Where == "" {
 			continue
@@ -417,6 +423,11 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 			}
 		}
 		sp := storedPin{SyncedPin: it}
+		if ack, ok := prevAcked[sp.ID]; ok && samePinPayload(sp, ack) {
+			// Suppress already-consumed pin from a snapshot assembled before the preview processed pins.clear.
+			stillPresentAcked[sp.ID] = ack
+			continue
+		}
 		if !it.Moved {
 			if prev, ok := prevHash[it.ID]; ok {
 				sp.fileHash = prev
@@ -457,6 +468,20 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 				return nil
 			}
 			prevInFlight = cur.inFlight
+			// Also retain any acks committed while SyncPins was hashing, and re-filter stored against them!
+			for id, ap := range cur.acked {
+				stillPresentAcked[id] = ap
+			}
+			if len(stillPresentAcked) > 0 {
+				filtered := stored[:0]
+				for _, sp := range stored {
+					if ack, ok := stillPresentAcked[sp.ID]; ok && samePinPayload(sp, ack) {
+						continue
+					}
+					filtered = append(filtered, sp)
+				}
+				stored = filtered
+			}
 		} else if !h.a.preview.gone[cur.runtimeID] && (h.a.Bridge == nil || h.a.Bridge.Attached(cur.runtimeID)) {
 			// Do not overwrite a bucket owned by another live runtime.
 			h.a.preview.mu.Unlock()
@@ -468,6 +493,7 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 		rev:       rev,
 		inFlight:  prevInFlight,
 		items:     stored,
+		acked:     stillPresentAcked,
 	}
 	h.a.preview.mu.Unlock()
 	return nil
@@ -655,15 +681,28 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 	var once sync.Once
 	commit = func() {
 		once.Do(func() {
-			shouldNotifyClear := false
+			var ackItems []map[string]string
 			a.preview.mu.Lock()
 			if cur := a.preview.pins[wsID]; cur != nil && cur.runtimeID == rtID {
 				if cur.inFlight == seq {
 					cur.inFlight = 0
 				}
+				if cur.acked == nil {
+					cur.acked = map[string]storedPin{}
+				}
+				for id, st := range stagedByID {
+					cur.acked[id] = st
+					ackItems = append(ackItems, map[string]string{
+						"id":    st.ID,
+						"path":  st.Path,
+						"where": st.Where,
+						"quote": st.Quote,
+						"extra": st.Extra,
+						"note":  st.Note,
+					})
+				}
 				if cur.rev == snapRev {
 					cur.items = nil
-					shouldNotifyClear = true
 				} else {
 					kept := cur.items[:0]
 					for _, it := range cur.items {
@@ -673,15 +712,12 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 						}
 					}
 					cur.items = kept
-					if len(cur.items) == 0 {
-						shouldNotifyClear = true
-					}
 				}
 			}
 			a.preview.mu.Unlock()
-			if shouldNotifyClear && rtID != "" && a.Bridge != nil {
+			if len(ackItems) > 0 && rtID != "" && a.Bridge != nil {
 				nctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = a.Bridge.SendNotify(nctx, rtID, "pins.clear", map[string]any{})
+				_ = a.Bridge.SendNotify(nctx, rtID, "pins.clear", map[string]any{"items": ackItems})
 				cancel()
 			}
 		})

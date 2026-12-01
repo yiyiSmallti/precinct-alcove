@@ -694,15 +694,29 @@ rl.on('close', () => child.stdin.end())
 			commit1()
 			err = fmt.Errorf("expected first stage=1 and concurrent second stage=0, got c1=%d c2=%d", c1, c2)
 		} else {
-			// User edits the same pin while PromptText is in flight (rev 501 > 500):
+			// User edits pin 1 AND adds pin 2 while PromptText is in flight (rev 501 > 500):
 			err = a.Bridge.Host.SyncPins(ctx, previewRTID, 501, []alrt.SyncedPin{
 				{ID: "edit-race-1", Path: docRel, Where: "[p2]", Note: "发送途中补充的新说明"},
+				{ID: "added-in-flight-2", Path: docRel, Where: "[p3]", Note: "在途新增的第二条标注"},
 			})
 			commit1()
 			if err == nil {
 				remPrefix, remCount := a.TakeWorkspacePins(ws.ID)
-				if remCount != 1 || !strings.Contains(remPrefix, "发送途中补充的新说明") {
-					err = fmt.Errorf("edited pin during flight was lost: count=%d prefix=%s", remCount, remPrefix)
+				if remCount != 2 || !strings.Contains(remPrefix, "发送途中补充的新说明") || !strings.Contains(remPrefix, "在途新增的第二条标注") {
+					err = fmt.Errorf("edited/added pins during flight were lost: count=%d prefix=%s", remCount, remPrefix)
+				}
+			}
+			// Now simulate a stale snapshot trying to resurrect already-consumed pins under rev 502 while editing another pin:
+			if err == nil {
+				err = a.Bridge.Host.SyncPins(ctx, previewRTID, 502, []alrt.SyncedPin{
+					{ID: "added-in-flight-2", Path: docRel, Where: "[p3]", Note: "在途新增的第二条标注"},
+					{ID: "fresh-3", Path: docRel, Where: "[p4]", Note: "全新第三条标注"},
+				})
+				if err == nil {
+					remPrefix2, remCount2 := a.TakeWorkspacePins(ws.ID)
+					if remCount2 != 1 || strings.Contains(remPrefix2, "在途新增的第二条标注") || !strings.Contains(remPrefix2, "全新第三条标注") {
+						err = fmt.Errorf("already-consumed pin resurrected on subsequent SyncPins: count=%d prefix=%s", remCount2, remPrefix2)
+					}
 				}
 			}
 		}
