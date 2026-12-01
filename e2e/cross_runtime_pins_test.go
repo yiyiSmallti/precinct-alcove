@@ -673,7 +673,9 @@ rl.on('close', () => child.stdin.end())
 		return
 	}
 
-	// 7. RuntimeGone cleanup & late SyncPins race guard (FM-P10): add a pin, stop preview dsh, verify pending bucket is cleared and late/cancelled SyncPins cannot resurrect pins.
+	// 6c. Concurrent stage reservation & in-flight pin edit retention:
+	//     While one submission holds StageWorkspacePins, a second concurrent stage must get 0 items,
+	//     and editing an existing pin via SyncPins before commit() must keep the edited note pending!
 	var previewRTID string
 	for _, info := range a.RunningRuntimes() {
 		if alrt.NormalizeKind(info.Kind) == alrt.KindDSH {
@@ -681,6 +683,36 @@ rl.on('close', () => child.stdin.end())
 			break
 		}
 	}
+	err = a.Bridge.Host.SyncPins(ctx, previewRTID, 500, []alrt.SyncedPin{
+		{ID: "edit-race-1", Path: docRel, Where: "[p2]", Note: "修改前说明"},
+	})
+	if err == nil {
+		_, c1, commit1, _ := a.StageWorkspacePins(ws.ID)
+		_, c2, _, abort2 := a.StageWorkspacePins(ws.ID)
+		abort2()
+		if c1 != 1 || c2 != 0 {
+			commit1()
+			err = fmt.Errorf("expected first stage=1 and concurrent second stage=0, got c1=%d c2=%d", c1, c2)
+		} else {
+			// User edits the same pin while PromptText is in flight (rev 501 > 500):
+			err = a.Bridge.Host.SyncPins(ctx, previewRTID, 501, []alrt.SyncedPin{
+				{ID: "edit-race-1", Path: docRel, Where: "[p2]", Note: "发送途中补充的新说明"},
+			})
+			commit1()
+			if err == nil {
+				remPrefix, remCount := a.TakeWorkspacePins(ws.ID)
+				if remCount != 1 || !strings.Contains(remPrefix, "发送途中补充的新说明") {
+					err = fmt.Errorf("edited pin during flight was lost: count=%d prefix=%s", remCount, remPrefix)
+				}
+			}
+		}
+	}
+	r.step("并发发送预留互斥与在途编辑保留：并发 Stage 零重复领取，PromptText 在途修改同 ID 标注不丢失", err, "c2=0, 在途编辑保留")
+	if err != nil {
+		return
+	}
+
+	// 7. RuntimeGone cleanup & late SyncPins race guard (FM-P10): add a pin, stop preview dsh, verify pending bucket is cleared and late/cancelled SyncPins cannot resurrect pins.
 	err = chromeDrv.call("pin", map[string]any{"find": "申请表填报单", "note": "庚：预览进程退出后应自动作废", "expectCount": 1})
 	if err == nil {
 		a.PaneShows(ws.ID, "")

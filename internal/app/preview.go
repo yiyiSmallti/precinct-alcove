@@ -68,10 +68,12 @@ type Pane interface {
 type previewState struct {
 	mu   sync.Mutex
 	byRT map[string]*served // by runtime id
+	gone map[string]bool    // runtime ids whose bridge already detached
 	// panes is the address each workspace's pane shows, by workspace id.
 	panes map[string]string
 	// pins holds the pending preview annotations per workspace id.
-	pins map[string]*workspacePinBucket
+	pins     map[string]*workspacePinBucket
+	stageSeq uint64
 	// changed is closed, and replaced, when byRT changes.
 	changed chan struct{}
 	// holdMu makes reading the state and holding a runtime one step.
@@ -86,7 +88,20 @@ type storedPin struct {
 type workspacePinBucket struct {
 	runtimeID string
 	rev       int64
+	inFlight  uint64
 	items     []storedPin
+}
+
+func samePinPayload(a, b storedPin) bool {
+	return a.ID == b.ID &&
+		a.Path == b.Path &&
+		a.Where == b.Where &&
+		a.Quote == b.Quote &&
+		a.Extra == b.Extra &&
+		a.Note == b.Note &&
+		a.ImageBase64 == b.ImageBase64 &&
+		a.MediaType == b.MediaType &&
+		a.ImageOmitted == b.ImageOmitted
 }
 
 // served is what the plugins of one runtime serve.
@@ -364,11 +379,10 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 		items = items[:maxWorkspacePins]
 	}
 	h.a.preview.mu.Lock()
-	if ctx.Err() != nil || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+	if ctx.Err() != nil || h.a.preview.gone[runtimeID] || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
 		h.a.preview.mu.Unlock()
 		return errors.New("this runtime is no longer connected")
 	}
-	sv := h.a.preview.of(runtimeID)
 	prevHash := map[string]string{}
 	if cur := h.a.preview.pins[w.ID]; cur != nil && cur.runtimeID == runtimeID {
 		if rev < cur.rev {
@@ -415,26 +429,56 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 		stored = append(stored, sp)
 	}
 
+	// Revalidate runtime lifecycle and workspace binding before acquiring preview.mu.
+	curWS := h.a.RuntimeWorkspace(runtimeID)
+	var replacedByOther bool
+	if h.a.Runtimes != nil {
+		if curProc := h.a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir}); curProc != nil && curProc.ID != runtimeID {
+			replacedByOther = true
+		}
+	}
+	if ctx.Err() != nil || curWS != w.ID || replacedByOther || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+		return nil
+	}
+
 	h.a.preview.mu.Lock()
-	// Verify the runtime did not detach while hashing files on disk (RuntimeGone deletes byRT[runtimeID]).
-	if ctx.Err() != nil || h.a.preview.byRT[runtimeID] != sv || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+	if ctx.Err() != nil || h.a.preview.gone[runtimeID] || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
 		h.a.preview.mu.Unlock()
 		return nil
 	}
 	if h.a.preview.pins == nil {
 		h.a.preview.pins = map[string]*workspacePinBucket{}
 	}
-	if cur := h.a.preview.pins[w.ID]; cur != nil && cur.runtimeID == runtimeID && rev < cur.rev {
-		h.a.preview.mu.Unlock()
-		return nil
+	var prevInFlight uint64
+	if cur := h.a.preview.pins[w.ID]; cur != nil {
+		if cur.runtimeID == runtimeID {
+			if rev < cur.rev {
+				h.a.preview.mu.Unlock()
+				return nil
+			}
+			prevInFlight = cur.inFlight
+		} else if !h.a.preview.gone[cur.runtimeID] && (h.a.Bridge == nil || h.a.Bridge.Attached(cur.runtimeID)) {
+			// Do not overwrite a bucket owned by another live runtime.
+			h.a.preview.mu.Unlock()
+			return nil
+		}
 	}
-	h.a.preview.pins[w.ID] = &workspacePinBucket{runtimeID: runtimeID, rev: rev, items: stored}
+	h.a.preview.pins[w.ID] = &workspacePinBucket{
+		runtimeID: runtimeID,
+		rev:       rev,
+		inFlight:  prevInFlight,
+		items:     stored,
+	}
 	h.a.preview.mu.Unlock()
 	return nil
 }
 
 func (h pluginHost) RuntimeGone(runtimeID string) {
 	h.a.preview.mu.Lock()
+	if h.a.preview.gone == nil {
+		h.a.preview.gone = map[string]bool{}
+	}
+	h.a.preview.gone[runtimeID] = true
 	delete(h.a.preview.byRT, runtimeID)
 	for wsID, b := range h.a.preview.pins {
 		if b.runtimeID == runtimeID {
@@ -505,20 +549,26 @@ func pinImageExt(mediaType string) (string, bool) {
 	}
 }
 
-// StageWorkspacePins snapshots the pending preview annotations of wsID, writes
-// any cropped pin images into <RunDir>/pins/pin-<id>.<ext> (0600), and returns
-// commit and abort callbacks. Calling commit after PromptText succeeds drains
-// the delivered pins and notifies the preview runtime with pins.clear; calling
-// abort when PromptText fails cleans up staged files while leaving the pending
-// annotations intact for the user's retry.
+// StageWorkspacePins reserves and snapshots the pending preview annotations of
+// wsID, writes any cropped pin images into <RunDir>/pins/pin-<seq>-<id>.<ext>
+// (0600), and returns commit and abort callbacks. While reserved, concurrent
+// submissions in the same workspace do not consume the same annotations a
+// second time. Calling commit after PromptText succeeds consumes only items
+// whose content still matches the staged snapshot (retaining any edits or new
+// pins added while PromptText was in flight) and notifies pins.clear when none
+// remain; calling abort releases the reservation and cleans up staged files so
+// a retry resends them.
 func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit func(), abort func()) {
 	nop := func() {}
 	a.preview.mu.Lock()
 	b := a.preview.pins[wsID]
-	if b == nil || len(b.items) == 0 {
+	if b == nil || len(b.items) == 0 || b.inFlight != 0 {
 		a.preview.mu.Unlock()
 		return "", 0, nop, nop
 	}
+	a.preview.stageSeq++
+	seq := a.preview.stageSeq
+	b.inFlight = seq
 	items := slices.Clone(b.items)
 	rtID := b.runtimeID
 	snapRev := b.rev
@@ -528,11 +578,11 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 	pinsDir := filepath.Join(a.Layout.RunDir(), "pins")
 	pictured := 0
 	var writtenFiles []string
-	consumedIDs := make(map[string]bool, len(items))
+	stagedByID := make(map[string]storedPin, len(items))
 	lines := make([]string, 0, len(items))
 	for i, p := range items {
 		if p.ID != "" {
-			consumedIDs[p.ID] = true
+			stagedByID[p.ID] = p
 		}
 		hasImg := p.ImageBase64 != "" && p.MediaType != ""
 		where := p.Where
@@ -560,7 +610,7 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 				} else if err := os.MkdirAll(pinsDir, 0o700); err != nil {
 					imgLine = "（截图没能附上：" + err.Error() + "）"
 				} else {
-					outPath := filepath.Join(pinsDir, "pin-"+safePinID(p.ID)+ext)
+					outPath := filepath.Join(pinsDir, fmt.Sprintf("pin-%d-%s%s", seq, safePinID(p.ID), ext))
 					if err := os.WriteFile(outPath, raw, 0o600); err != nil {
 						imgLine = "（截图没能附上：" + err.Error() + "）"
 					} else {
@@ -602,38 +652,52 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 		lines = append(lines, line.String())
 	}
 
+	var once sync.Once
 	commit = func() {
-		shouldNotifyClear := false
-		a.preview.mu.Lock()
-		if cur := a.preview.pins[wsID]; cur != nil && cur.runtimeID == rtID {
-			if cur.rev == snapRev {
-				cur.items = nil
-				shouldNotifyClear = true
-			} else {
-				kept := cur.items[:0]
-				for _, it := range cur.items {
-					if it.ID == "" || !consumedIDs[it.ID] {
-						kept = append(kept, it)
+		once.Do(func() {
+			shouldNotifyClear := false
+			a.preview.mu.Lock()
+			if cur := a.preview.pins[wsID]; cur != nil && cur.runtimeID == rtID {
+				if cur.inFlight == seq {
+					cur.inFlight = 0
+				}
+				if cur.rev == snapRev {
+					cur.items = nil
+					shouldNotifyClear = true
+				} else {
+					kept := cur.items[:0]
+					for _, it := range cur.items {
+						staged, ok := stagedByID[it.ID]
+						if !ok || !samePinPayload(it, staged) {
+							kept = append(kept, it)
+						}
+					}
+					cur.items = kept
+					if len(cur.items) == 0 {
+						shouldNotifyClear = true
 					}
 				}
-				cur.items = kept
-				if len(cur.items) == 0 {
-					shouldNotifyClear = true
-				}
 			}
-		}
-		a.preview.mu.Unlock()
-		if shouldNotifyClear && rtID != "" && a.Bridge != nil {
-			nctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = a.Bridge.SendNotify(nctx, rtID, "pins.clear", map[string]any{})
-			cancel()
-		}
+			a.preview.mu.Unlock()
+			if shouldNotifyClear && rtID != "" && a.Bridge != nil {
+				nctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = a.Bridge.SendNotify(nctx, rtID, "pins.clear", map[string]any{})
+				cancel()
+			}
+		})
 	}
 
 	abort = func() {
-		for _, fp := range writtenFiles {
-			_ = os.Remove(fp)
-		}
+		once.Do(func() {
+			a.preview.mu.Lock()
+			if cur := a.preview.pins[wsID]; cur != nil && cur.inFlight == seq {
+				cur.inFlight = 0
+			}
+			a.preview.mu.Unlock()
+			for _, fp := range writtenFiles {
+				_ = os.Remove(fp)
+			}
+		})
 	}
 
 	return pinIntro + "\n" + strings.Join(lines, "\n"), len(items), commit, abort

@@ -1,6 +1,6 @@
 # 跨四运行时预览「框选标注」同步 e2e（Alcove + Quire，CONTRACTS §5 / FM-D6）
 
-dsh 0.2.1-rc.5 · Index 0.1.0 · Pi / Codex SDK · Quire 0.2.0 · darwin/arm64 · 2026-12-01T11:00:25Z
+dsh 0.2.1-rc.5 · Index 0.1.0 · Pi / Codex SDK · Quire 0.2.0 · darwin/arm64 · 2026-12-01T11:17:18Z
 
 | 步骤 | 结果 | 说明 |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ dsh 0.2.1-rc.5 · Index 0.1.0 · Pi / Codex SDK · Quire 0.2.0 · darwin/arm64 �
 | 可选插件运行时（Pi）跨运行时投递：精确收到 1 次框选标注与截图路径，预览顶栏清零 | PASS | 1 条标注 → Pi |
 | 发送失败回滚保护与可选插件运行时（Codex）重试送达（FM-P11）：首轮 session/prompt 报错不丢标注、不清顶栏，重试后精确送达 1 次 | PASS | 失败保留 → 重试送达 Codex |
 | 超大截图批次防断连保护（FM-P12）：连续框选 7 张 7.2MB 截图（约 67.2MB Base64 > 64MB 帧上限）不掉桥，保留前 3 张原图并对其余 4 条标注附超限说明 | PASS | 7 条标注 / 3 图 + 4 说明 |
+| 并发发送预留互斥与在途编辑保留：并发 Stage 零重复领取，PromptText 在途修改同 ID 标注不丢失 | PASS | c2=0, 在途编辑保留 |
 | 预览 dsh 断开清理与并发竞态防护（FM-P10）：停止预览运行时后待发标注桶清空，断连后迟到的 SyncPins 零复活 | PASS |  |
 
 ## 复现命令

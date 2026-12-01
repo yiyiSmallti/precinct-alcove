@@ -136,8 +136,11 @@ type wsView struct {
 	confirmRemove bool
 	browsing      bool // the browser pane shows
 	// previewing names the file whose preview is starting in the pane; ""
-	// when none is.
-	previewing string
+	// when none is. previewSeq and previewCancel invalidate an in-flight
+	// openPreview when a newer preview or explicit pane action supersedes it.
+	previewing    string
+	previewSeq    uint64
+	previewCancel context.CancelFunc
 }
 
 // taskView is one task: a session of the workspace.
