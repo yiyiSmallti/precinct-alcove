@@ -133,15 +133,16 @@ type Answerer interface {
 
 // SyncedPin is one preview annotation synced from a workspace plugin via pins.sync.
 type SyncedPin struct {
-	ID          string `json:"id"`
-	Path        string `json:"path"`
-	Where       string `json:"where"`
-	Quote       string `json:"quote,omitempty"`
-	Extra       string `json:"extra,omitempty"`
-	Note        string `json:"note,omitempty"`
-	Moved       bool   `json:"moved,omitempty"`
-	ImageBase64 string `json:"imageBase64,omitempty"`
-	MediaType   string `json:"mediaType,omitempty"`
+	ID           string `json:"id"`
+	Path         string `json:"path"`
+	Where        string `json:"where"`
+	Quote        string `json:"quote,omitempty"`
+	Extra        string `json:"extra,omitempty"`
+	Note         string `json:"note,omitempty"`
+	Moved        bool   `json:"moved,omitempty"`
+	ImageBase64  string `json:"imageBase64,omitempty"`
+	MediaType    string `json:"mediaType,omitempty"`
+	ImageOmitted string `json:"imageOmitted,omitempty"`
 }
 
 // PluginHost is the window as far as plugins may use it: the host end of

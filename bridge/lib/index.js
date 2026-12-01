@@ -160,6 +160,37 @@ const OUTCOMES = new Set(['allowed-once', 'rejected', 'cancelled'])
 // service exists only once the bundle is connected to Alcove; a plugin
 // takes it with ctx.inject(['alcoveHost'], …), whichever of the two loads
 // first, and without Alcove its callback simply never runs.
+const MAX_SYNC_PINS = 50
+const MAX_SYNC_PICTURES = 8
+const MAX_ITEM_IMAGE_CHARS = 12 * 1024 * 1024
+// Keep each pins.sync JSON-RPC line comfortably below jsonrpc.Conn's 64 MiB scanner limit.
+const MAX_BATCH_IMAGE_CHARS = 32 * 1024 * 1024
+
+function trimSyncPins (items) {
+  if (!Array.isArray(items)) return items
+  let pictured = 0
+  let batchChars = 0
+  return items.slice(0, MAX_SYNC_PINS).map((raw) => {
+    if (!raw || typeof raw !== 'object') return raw
+    const { imageBase64, mediaType, ...rest } = raw
+    if (typeof imageBase64 !== 'string' || imageBase64.length === 0) {
+      return raw
+    }
+    if (pictured >= MAX_SYNC_PICTURES) {
+      return { ...rest, imageOmitted: `一条消息最多带 ${MAX_SYNC_PICTURES} 张截图` }
+    }
+    if (imageBase64.length > MAX_ITEM_IMAGE_CHARS) {
+      return { ...rest, imageOmitted: '单张截图超过传输上限' }
+    }
+    if (batchChars + imageBase64.length > MAX_BATCH_IMAGE_CHARS) {
+      return { ...rest, imageOmitted: '当次标注截图总大小超过单帧传输上限' }
+    }
+    pictured++
+    batchChars += imageBase64.length
+    return { ...rest, imageBase64, mediaType }
+  })
+}
+
 function hostService (peer, clearListeners) {
   const call = async (method, params) => {
     try {
@@ -179,7 +210,7 @@ function hostService (peer, clearListeners) {
     // runtime exits: register again each time the plugin starts.
     registerPreview: (args) => call('preview.register', { extensions: args?.extensions, url: args?.url }),
     // Sync the workspace's pending preview annotations to Alcove.
-    syncPins: ({ rev, items } = {}) => call('pins.sync', { rev, items }),
+    syncPins: ({ rev, items } = {}) => call('pins.sync', { rev, items: trimSyncPins(items) }),
     // Subscribe to pins.clear notifications when Alcove consumes pending pins.
     onClearPins: (fn) => {
       if (typeof fn !== 'function') return () => {}

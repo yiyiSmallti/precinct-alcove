@@ -353,6 +353,9 @@ func (h pluginHost) RegisterPreview(ctx context.Context, runtimeID string, exten
 }
 
 func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, items []alrt.SyncedPin) error {
+	if ctx.Err() != nil || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+		return errors.New("this runtime is no longer connected")
+	}
 	w, err := h.workspaceOf(runtimeID)
 	if err != nil {
 		return err
@@ -361,6 +364,11 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 		items = items[:maxWorkspacePins]
 	}
 	h.a.preview.mu.Lock()
+	if ctx.Err() != nil || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+		h.a.preview.mu.Unlock()
+		return errors.New("this runtime is no longer connected")
+	}
+	sv := h.a.preview.of(runtimeID)
 	prevHash := map[string]string{}
 	if cur := h.a.preview.pins[w.ID]; cur != nil && cur.runtimeID == runtimeID {
 		if rev < cur.rev {
@@ -384,9 +392,15 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 		if !inside {
 			continue
 		}
+		if it.ID == "" {
+			it.ID = safePinID("")
+		}
 		it.Path = rel
 		if len(it.ImageBase64) > maxPinImageBase64 {
 			it.ImageBase64, it.MediaType = "", ""
+			if it.ImageOmitted == "" {
+				it.ImageOmitted = "单张截图超过传输上限"
+			}
 		}
 		sp := storedPin{SyncedPin: it}
 		if !it.Moved {
@@ -402,6 +416,11 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 	}
 
 	h.a.preview.mu.Lock()
+	// Verify the runtime did not detach while hashing files on disk (RuntimeGone deletes byRT[runtimeID]).
+	if ctx.Err() != nil || h.a.preview.byRT[runtimeID] != sv || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+		h.a.preview.mu.Unlock()
+		return nil
+	}
 	if h.a.preview.pins == nil {
 		h.a.preview.pins = map[string]*workspacePinBucket{}
 	}
@@ -486,36 +505,38 @@ func pinImageExt(mediaType string) (string, bool) {
 	}
 }
 
-// TakeWorkspacePins atomically drains the pending preview annotations of wsID,
-// writes any cropped pin images into <RunDir>/pins/pin-<id>.<ext> (0600),
-// formats a prefix matching Quire's pinText, and notifies the preview runtime's
-// bridge with pins.clear.
-func (a *App) TakeWorkspacePins(wsID string) (prefix string, count int) {
+// StageWorkspacePins snapshots the pending preview annotations of wsID, writes
+// any cropped pin images into <RunDir>/pins/pin-<id>.<ext> (0600), and returns
+// commit and abort callbacks. Calling commit after PromptText succeeds drains
+// the delivered pins and notifies the preview runtime with pins.clear; calling
+// abort when PromptText fails cleans up staged files while leaving the pending
+// annotations intact for the user's retry.
+func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit func(), abort func()) {
+	nop := func() {}
 	a.preview.mu.Lock()
 	b := a.preview.pins[wsID]
 	if b == nil || len(b.items) == 0 {
 		a.preview.mu.Unlock()
-		return "", 0
+		return "", 0, nop, nop
 	}
-	items := b.items
+	items := slices.Clone(b.items)
 	rtID := b.runtimeID
-	b.items = nil
+	snapRev := b.rev
 	a.preview.mu.Unlock()
-
-	if rtID != "" && a.Bridge != nil {
-		nctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = a.Bridge.SendNotify(nctx, rtID, "pins.clear", map[string]any{})
-		cancel()
-	}
 
 	w, _ := a.Workspaces.Find(wsID)
 	pinsDir := filepath.Join(a.Layout.RunDir(), "pins")
 	pictured := 0
+	var writtenFiles []string
+	consumedIDs := make(map[string]bool, len(items))
 	lines := make([]string, 0, len(items))
 	for i, p := range items {
+		if p.ID != "" {
+			consumedIDs[p.ID] = true
+		}
 		hasImg := p.ImageBase64 != "" && p.MediaType != ""
 		where := p.Where
-		if hasImg {
+		if hasImg || p.ImageOmitted != "" {
 			where = pinRegionRe.ReplaceAllString(where, " 框选区域")
 		}
 		moved := p.Moved
@@ -544,10 +565,13 @@ func (a *App) TakeWorkspacePins(wsID string) (prefix string, count int) {
 						imgLine = "（截图没能附上：" + err.Error() + "）"
 					} else {
 						pictured++
+						writtenFiles = append(writtenFiles, outPath)
 						imgLine = "（框选区域截图：" + outPath + "）"
 					}
 				}
 			}
+		} else if p.ImageOmitted != "" {
+			imgLine = "（截图没能附上：" + p.ImageOmitted + "）"
 		}
 
 		var line strings.Builder
@@ -577,7 +601,53 @@ func (a *App) TakeWorkspacePins(wsID string) (prefix string, count int) {
 		}
 		lines = append(lines, line.String())
 	}
-	return pinIntro + "\n" + strings.Join(lines, "\n"), len(items)
+
+	commit = func() {
+		shouldNotifyClear := false
+		a.preview.mu.Lock()
+		if cur := a.preview.pins[wsID]; cur != nil && cur.runtimeID == rtID {
+			if cur.rev == snapRev {
+				cur.items = nil
+				shouldNotifyClear = true
+			} else {
+				kept := cur.items[:0]
+				for _, it := range cur.items {
+					if it.ID == "" || !consumedIDs[it.ID] {
+						kept = append(kept, it)
+					}
+				}
+				cur.items = kept
+				if len(cur.items) == 0 {
+					shouldNotifyClear = true
+				}
+			}
+		}
+		a.preview.mu.Unlock()
+		if shouldNotifyClear && rtID != "" && a.Bridge != nil {
+			nctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = a.Bridge.SendNotify(nctx, rtID, "pins.clear", map[string]any{})
+			cancel()
+		}
+	}
+
+	abort = func() {
+		for _, fp := range writtenFiles {
+			_ = os.Remove(fp)
+		}
+	}
+
+	return pinIntro + "\n" + strings.Join(lines, "\n"), len(items), commit, abort
+}
+
+// TakeWorkspacePins stages and immediately commits the pending preview
+// annotations of wsID. Callers that send a prompt over RPC should prefer
+// StageWorkspacePins so a failed send leaves the annotations waiting.
+func (a *App) TakeWorkspacePins(wsID string) (prefix string, count int) {
+	prefix, count, commit, _ := a.StageWorkspacePins(wsID)
+	if count > 0 {
+		commit()
+	}
+	return prefix, count
 }
 
 // relInside returns path relative to dir, with forward slashes, when path

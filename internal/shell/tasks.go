@@ -332,10 +332,16 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			// A restored session continues; a new one is created by prompt.
 			p.Resume(ctx, sid)
 			prompt := text
-			if prefix, n := s.App.TakeWorkspacePins(id); n > 0 && prefix != "" {
+			prefix, n, commitPins, abortPins := s.App.StageWorkspacePins(id)
+			if n > 0 && prefix != "" {
 				prompt = prefix + "\n\n" + text
 			}
 			_, err = p.PromptText(ctx, sid, prompt)
+			if err == nil {
+				commitPins()
+			} else {
+				abortPins()
+			}
 		}
 		s.post(func() {
 			t.starting = false

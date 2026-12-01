@@ -37,19 +37,32 @@
 //	       title with pinIntro instead of the user's own message
 //	       → checks task meta.Title equals the user's typed message
 //	FM-P10 stopping or crashing the preview dsh leaves orphaned pins in
-//	       previewState that leak into a later turn
-//	       → stops preview dsh after adding a pin, asserts TakeWorkspacePins==0
+//	       previewState that leak into a later turn, or an in-flight SyncPins
+//	       resurrects pins after RuntimeGone
+//	       → stops preview dsh after adding a pin and checks cancelled/post-gone SyncPins
+//	FM-P11 session/prompt RPC failure after TakeWorkspacePins permanently drops
+//	       the user's pending annotations before retry
+//	       → simulates first session/prompt failure in Shell, asserts pins survive and deliver on retry
+//	FM-P12 syncing multiple near-8MB screenshots (>64 MiB aggregate base64)
+//	       exceeds jsonrpc.Conn's 64 MiB frame limit and drops alcove-bridge
+//	       → posts 7×7.2MB valid PNG pins (~67.2 MiB base64), asserts bridge stays up and trims excess images cleanly
 package e2e
 
 import (
 	"bufio"
 	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -228,6 +241,7 @@ func TestCrossRuntimePins(t *testing.T) {
 	if err == nil {
 		_, err = a.InstallPlugin(ctx, plan)
 	}
+	failPromptFlag := filepath.Join(work, "fail-next-prompt.flag")
 	// Register external plugin runtimes ("pi" and "codex") using isolated SDK runner
 	// wrappers so we verify all four runtime slots (dsh / Index / Pi / Codex) end-to-end.
 	for _, ext := range []struct {
@@ -239,9 +253,51 @@ func TestCrossRuntimePins(t *testing.T) {
 		if err != nil {
 			break
 		}
-		rtScript := filepath.Join(work, ext.kind+"-sdk-wrapper.sh")
 		rtHome := filepath.Join(work, ext.kind+"-rt-home")
-		wrapper := fmt.Sprintf("#!/bin/sh\nexec %q %q --home %q \"$@\"\n", base.Node, indexBin, rtHome)
+		proxyMjs := filepath.Join(work, ext.kind+"-sdk-proxy.mjs")
+		proxyCode := fmt.Sprintf(`import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import readline from 'node:readline'
+
+const child = spawn(%q, [%q, '--home', %q, ...process.argv.slice(2)], {
+  stdio: ['pipe', 'pipe', 'inherit'],
+  env: process.env
+})
+child.stdout.pipe(process.stdout)
+child.on('exit', (code) => process.exit(code ?? 0))
+
+const failFlag = %q
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
+rl.on('line', (line) => {
+  if (failFlag && fs.existsSync(failFlag)) {
+    try {
+      const msg = JSON.parse(line)
+      if (msg?.method === 'session/prompt' && msg.id !== undefined) {
+        fs.rmSync(failFlag, { force: true })
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: { code: -32000, message: 'simulated session/prompt failure' }
+        }) + '\n')
+        return
+      }
+    } catch {}
+  }
+  child.stdin.write(line + '\n')
+})
+rl.on('close', () => child.stdin.end())
+`, base.Node, indexBin, rtHome, func() string {
+			if ext.kind == "codex" {
+				return failPromptFlag
+			}
+			return ""
+		}())
+		if werr := os.WriteFile(proxyMjs, []byte(proxyCode), 0o600); werr != nil {
+			err = werr
+			break
+		}
+		rtScript := filepath.Join(work, ext.kind+"-sdk-wrapper.sh")
+		wrapper := fmt.Sprintf("#!/bin/sh\nexec %q %q \"$@\"\n", base.Node, proxyMjs)
 		if werr := os.WriteFile(rtScript, []byte(wrapper), 0o755); werr != nil {
 			err = werr
 			break
@@ -523,14 +579,49 @@ func TestCrossRuntimePins(t *testing.T) {
 		return
 	}
 
-	// 6. Round 4: Add a pin and send in registered plugin runtime ("codex").
+	// 6. Round 4: Add a pin, verify failed session/prompt preserves it (FM-P11), then retry in "codex".
 	err = chromeDrv.call("pin", map[string]any{"find": "源程序鉴别材料", "note": "己：插件运行时 Codex 同样单次送达", "expectCount": 1})
 	if err == nil {
+		err = os.WriteFile(failPromptFlag, []byte("1"), 0o600)
+	}
+	if err == nil {
+		// First attempt in Codex fails at session/prompt -> pins MUST survive in both Alcove and Quire!
+		if cerr := tt.Click("新任务"); cerr != nil {
+			err = cerr
+		} else {
+			tt.Frame()
+			if cerr := tt.Click("运行时"); cerr != nil {
+				err = cerr
+			} else {
+				tt.Frame()
+				if cerr := tt.Click("Codex"); cerr != nil {
+					err = cerr
+				} else {
+					tt.Frame()
+					if cerr := tt.Click("消息"); cerr != nil {
+						err = cerr
+					} else {
+						tt.Frame()
+						tt.Type("首轮发送失败测试 [ROUND-CODEX-FAIL]")
+						tt.Frame()
+						tt.Key(0, ui.KeyEnter)
+						tt.Frame()
+						err = seeUI(func() bool { return tt.HasText("simulated session/prompt failure") }, 20*time.Second)
+					}
+				}
+			}
+		}
+	}
+	if err == nil {
+		// Ensure Quire preview top bar still shows 1 waiting pin (pins.clear was NOT sent on failure).
+		err = chromeDrv.call("checkCount", map[string]any{"expectCount": 1})
+	}
+	if err == nil {
 		var codexPrompt string
-		codexPrompt, err = sendInRuntime(true, "Codex", "在插件运行时处理标注 [ROUND-CODEX-1]", "[ROUND-CODEX-1]")
+		codexPrompt, err = sendInRuntime(false, "", "在插件运行时处理标注 [ROUND-CODEX-1]", "[ROUND-CODEX-1]")
 		if err == nil {
 			if strings.Count(codexPrompt, e2ePinIntro) != 1 || !strings.Contains(codexPrompt, "己：插件运行时 Codex 同样单次送达") {
-				err = fmt.Errorf("Codex plugin runtime prompt mismatch:\n%s", codexPrompt)
+				err = fmt.Errorf("Codex plugin runtime prompt mismatch after retry:\n%s", codexPrompt)
 			}
 		}
 		if err == nil {
@@ -540,12 +631,56 @@ func TestCrossRuntimePins(t *testing.T) {
 			err = chromeDrv.call("waitCleared", nil)
 		}
 	}
-	r.step("可选插件运行时（Codex）跨运行时投递：精确收到 1 次框选标注与截图路径，预览顶栏清零", err, "1 条标注 → Codex")
+	r.step("发送失败回滚保护与可选插件运行时（Codex）重试送达（FM-P11）：首轮 session/prompt 报错不丢标注、不清顶栏，重试后精确送达 1 次", err, "失败保留 → 重试送达 Codex")
 	if err != nil {
 		return
 	}
 
-	// 7. RuntimeGone cleanup (FM-P10): add a pin, stop preview dsh, verify pending bucket is cleared.
+	// 6b. Oversized batch protection (FM-P12): 7 × 7.2MB valid PNGs (~67.2 MiB base64 > 64 MiB frame cap).
+	if err := seeUI(func() bool { return tt.HasText("已完成") }, 15*time.Second); err != nil {
+		r.step("超大截图批次防断连保护（FM-P12）：等待上一轮结束", err, "")
+		return
+	}
+	err = postOversizedPinBatch(previewURL, docRel, 7)
+	if err == nil {
+		var batchPrompt string
+		batchPrompt, err = sendInRuntime(false, "", "处理超大截图批次 [ROUND-CODEX-BATCH]", "[ROUND-CODEX-BATCH]")
+		if err == nil {
+			for k := 1; k <= 7; k++ {
+				wantNote := fmt.Sprintf("超大批次标注#%d", k)
+				if !strings.Contains(batchPrompt, wantNote) {
+					err = fmt.Errorf("batch prompt missing %s", wantNote)
+					break
+				}
+			}
+		}
+		if err == nil {
+			// 3 × ~9.6 MiB = ~28.8 MiB <= 32 MiB budget -> 3 images saved, 4 omitted with explicit reason!
+			err = checkSavedPinImages(batchPrompt, 3)
+		}
+		if err == nil {
+			omitted := strings.Count(batchPrompt, "（截图没能附上：当次标注截图总大小超过单帧传输上限）")
+			if omitted != 4 {
+				err = fmt.Errorf("expected 4 omitted-image notices, got %d:\n%s", omitted, batchPrompt)
+			}
+		}
+		if err == nil {
+			err = chromeDrv.call("waitCleared", nil)
+		}
+	}
+	r.step("超大截图批次防断连保护（FM-P12）：连续框选 7 张 7.2MB 截图（约 67.2MB Base64 > 64MB 帧上限）不掉桥，保留前 3 张原图并对其余 4 条标注附超限说明", err, "7 条标注 / 3 图 + 4 说明")
+	if err != nil {
+		return
+	}
+
+	// 7. RuntimeGone cleanup & late SyncPins race guard (FM-P10): add a pin, stop preview dsh, verify pending bucket is cleared and late/cancelled SyncPins cannot resurrect pins.
+	var previewRTID string
+	for _, info := range a.RunningRuntimes() {
+		if alrt.NormalizeKind(info.Kind) == alrt.KindDSH {
+			previewRTID = info.ID
+			break
+		}
+	}
 	err = chromeDrv.call("pin", map[string]any{"find": "申请表填报单", "note": "庚：预览进程退出后应自动作废", "expectCount": 1})
 	if err == nil {
 		a.PaneShows(ws.ID, "")
@@ -564,7 +699,21 @@ func TestCrossRuntimePins(t *testing.T) {
 			err = fmt.Errorf("expected 0 pins after preview runtime stopped, got %d", left)
 		}
 	}
-	r.step("预览 dsh 断开清理（FM-P10）：停止预览运行时后待发标注桶自动清空，不残留孤儿标注", err, "")
+	if err == nil && previewRTID != "" && a.Bridge != nil && a.Bridge.Host != nil {
+		// Simulate an in-flight/late SyncPins completing after disconnect: must NOT resurrect orphaned pins!
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		_ = a.Bridge.Host.SyncPins(cctx, previewRTID, 999, []alrt.SyncedPin{
+			{ID: "late-1", Path: docRel, Where: "[p1]", Note: "孤儿并发复活测试"},
+		})
+		_ = a.Bridge.Host.SyncPins(ctx, previewRTID, 1000, []alrt.SyncedPin{
+			{ID: "late-2", Path: docRel, Where: "[p1]", Note: "断连后延迟写入测试"},
+		})
+		if _, left := a.TakeWorkspacePins(ws.ID); left != 0 {
+			err = fmt.Errorf("late SyncPins resurrected %d pins after RuntimeGone", left)
+		}
+	}
+	r.step("预览 dsh 断开清理与并发竞态防护（FM-P10）：停止预览运行时后待发标注桶清空，断连后迟到的 SyncPins 零复活", err, "")
 }
 
 func runQuireDocOp(nodeBin, quireRoot, work, op, wsDir, docRel, arg string) error {
@@ -695,6 +844,9 @@ for await (const line of rl) {
       await p.js("if (document.querySelector('#qv-pins .qpd-list')?.getClientRects().length) document.querySelector('#qv-pins .qpd-tog')?.click(); return true")
     } else if (op === 'waitText') {
       await p.waitJS("return document.querySelector('.qd-page')?.textContent.includes(" + JSON.stringify(args.text) + ")", 12000)
+    } else if (op === 'checkCount') {
+      const n = args.expectCount
+      await p.waitJS("return document.getElementById('qv-pins-label')?.textContent === '下一条消息会带上这 " + n + " 条标注'", 5000)
     } else if (op === 'waitCleared') {
       await p.waitJS("return !document.querySelector('#qv-pins .qpd') && !document.getElementById('qv-pins-label')?.textContent", 10000)
     } else if (op === 'quit') {
@@ -773,4 +925,113 @@ func (d *quireChromeDriver) close() {
 		_ = d.cmd.Process.Kill()
 		_ = d.cmd.Wait()
 	}
+}
+
+func makeLargeValidPNG(targetBytes int) ([]byte, error) {
+	// Build a valid RGB PNG using NoCompression zlib so output is deterministically ~targetBytes (< 8 MiB).
+	const width = 1000
+	rowStride := width*3 + 1
+	height := targetBytes / rowStride
+	if height < 1 {
+		height = 1
+	}
+	raw := make([]byte, rowStride*height)
+	var state uint32 = 0x9e3779b9
+	for y := 0; y < height; y++ {
+		off := y * rowStride
+		raw[off] = 0 // filter type 0
+		for x := off + 1; x < off+rowStride; x++ {
+			state ^= state << 13
+			state ^= state >> 17
+			state ^= state << 5
+			raw[x] = byte(state)
+		}
+	}
+	var zbuf bytes.Buffer
+	zw, err := zlib.NewWriterLevel(&zbuf, zlib.NoCompression)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := zw.Write(raw); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+
+	pngChunk := func(typ string, data []byte) []byte {
+		var b bytes.Buffer
+		var lenBuf [4]byte
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(data)))
+		b.Write(lenBuf[:])
+		b.WriteString(typ)
+		b.Write(data)
+		crc := crc32.ChecksumIEEE(b.Bytes()[4:])
+		var crcBuf [4]byte
+		binary.BigEndian.PutUint32(crcBuf[:], crc)
+		b.Write(crcBuf[:])
+		return b.Bytes()
+	}
+
+	var ihdr [13]byte
+	binary.BigEndian.PutUint32(ihdr[0:4], uint32(width))
+	binary.BigEndian.PutUint32(ihdr[4:8], uint32(height))
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 2 // truecolor RGB
+
+	var out bytes.Buffer
+	out.Write([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a})
+	out.Write(pngChunk("IHDR", ihdr[:]))
+	out.Write(pngChunk("IDAT", zbuf.Bytes()))
+	out.Write(pngChunk("IEND", nil))
+	return out.Bytes(), nil
+}
+
+func postOversizedPinBatch(previewURL, docRel string, count int) error {
+	u, err := url.Parse(previewURL)
+	if err != nil {
+		return err
+	}
+	// previewURL is http://127.0.0.1:<port>/<token>/?file=...
+	endpoint := u.Scheme + "://" + u.Host + u.Path + "api/quire/pins"
+	origin := u.Scheme + "://" + u.Host
+
+	pngBytes, err := makeLargeValidPNG(7_200_000) // ~7.2 MB binary -> ~9.6 MB base64 each
+	if err != nil {
+		return err
+	}
+	b64 := base64.StdEncoding.EncodeToString(pngBytes)
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	for i := 1; i <= count; i++ {
+		payload := map[string]any{
+			"op": "add",
+			"pin": map[string]any{
+				"path":  docRel,
+				"where": fmt.Sprintf("[p%d] 区域 10%%,10%%–60%%,60%%", i),
+				"note":  fmt.Sprintf("超大批次标注#%d", i),
+				"image": map[string]any{
+					"mediaType": "image/png",
+					"data":      b64,
+				},
+			},
+		}
+		body, _ := json.Marshal(payload)
+		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		resp, err := client.Do(req)
+		if err != nil {
+			return fmt.Errorf("post pin #%d: %w", i, err)
+		}
+		respBody, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("post pin #%d status=%d: %s", i, resp.StatusCode, string(respBody))
+		}
+	}
+	return nil
 }
