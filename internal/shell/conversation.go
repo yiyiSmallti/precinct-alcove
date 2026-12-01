@@ -210,7 +210,7 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, paths []string,
 			}
 		})
 		if r.Clicked() {
-			s.openPath(abs)
+			s.openPath(v.ws.ID, abs)
 		}
 	}
 }
@@ -602,7 +602,7 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, p string) {
 		ui.Icon(c, icFile).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, relTo(v.ws.Dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
 		if s.OpenPath != nil && quietButton(c, pal, "打开").Height(24).Clicked() {
-			s.openPath(abs)
+			s.openPath(v.ws.ID, abs)
 		}
 	})
 }

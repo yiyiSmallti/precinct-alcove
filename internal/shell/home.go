@@ -160,13 +160,13 @@ func (s *Shell) filesCard(c *ui.Context, pal *palette, v *wsView) {
 		})
 		ui.Column(c).MaxHeight(300).Children(func() {
 			ui.Scroll(c).Children(func() {
-				ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.Dir, 0) })
+				ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, v.ws.Dir, 0) })
 			})
 		})
 	})
 }
 
-func (s *Shell) dirRows(c *ui.Context, pal *palette, dir string, depth int) {
+func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) {
 	t := c.Theme()
 	l := s.listing(dir)
 	indent := float32(8 + depth*16)
@@ -214,11 +214,11 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, dir string, depth int) {
 				}
 				s.panels.open[path] = !open
 			} else {
-				s.openPath(path)
+				s.openPath(ws, path)
 			}
 		}
 		if isDir && open && depth < 8 {
-			s.dirRows(c, pal, path, depth+1)
+			s.dirRows(c, pal, ws, path, depth+1)
 		}
 	}
 }
@@ -400,14 +400,26 @@ func absIn(dir, p string) string {
 	return filepath.Join(dir, p)
 }
 
-// openPath opens a file with its default application.
-func (s *Shell) openPath(path string) {
+// openPath opens a file of workspace ws, wherever in the window it was
+// clicked (the files card, a task's changed files, a call's path): in the
+// pane, when a plugin of the workspace previews its kind (openPreview),
+// else with its default application.
+func (s *Shell) openPath(ws, path string) {
+	go func() {
+		if s.App != nil && s.App.Previews(ws, path) {
+			s.openPreview(ws, path)
+			return
+		}
+		s.openDefault(path)
+	}()
+}
+
+// openDefault opens a file with its default application.
+func (s *Shell) openDefault(path string) {
 	if s.OpenPath == nil {
 		return
 	}
-	go func() {
-		if err := s.OpenPath(path); err != nil {
-			s.post(func() { s.notice = "打不开 " + path + "：" + describe(err) })
-		}
-	}()
+	if err := s.OpenPath(path); err != nil {
+		s.post(func() { s.notice = "打不开 " + path + "：" + describe(err) })
+	}
 }

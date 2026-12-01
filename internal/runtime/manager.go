@@ -83,10 +83,13 @@ type Info struct {
 	ID      string
 	Started time.Time
 	Pinned  bool
+	// Held is set while the window shows a page served from the runtime
+	// (Process.Hold): it stays up, as if pinned, until the page goes.
+	Held bool
 	// Busy is set while a session (or a subagent's) is running.
 	Busy bool
 	// IdleExit is when the runtime exits if left idle; zero while it is
-	// pinned or busy.
+	// pinned, held or busy.
 	IdleExit time.Time
 }
 
@@ -323,7 +326,7 @@ func (m *Manager) List() []Info {
 	defer m.mu.Unlock()
 	out := make([]Info, 0, len(m.procs))
 	for k, p := range m.procs {
-		out = append(out, Info{Key: k, ID: p.ID, Started: p.Started, Pinned: p.Pinned(), Busy: p.Busy(), IdleExit: p.IdleExit()})
+		out = append(out, Info{Key: k, ID: p.ID, Started: p.Started, Pinned: p.Pinned(), Held: p.Held(), Busy: p.Busy(), IdleExit: p.IdleExit()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Profile != out[j].Profile {

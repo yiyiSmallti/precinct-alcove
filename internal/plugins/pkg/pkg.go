@@ -55,7 +55,20 @@ type Alcove struct {
 	// assistant of its own in the sidebar.
 	Title  string `json:"title"`
 	Avatar string `json:"avatar"`
+	// Previews are the kinds of file the plugin shows in the workspace's
+	// pane, by extension (".docx"). Alcove keeps them with the install
+	// record: a click on such a file starts the workspace's runtime and
+	// waits for the plugin to say where its page is (the bridge's
+	// preview.register) instead of opening the default application.
+	Previews []string `json:"previews"`
 }
+
+// previewRe is what an alcove.previews entry looks like: a dot and a lower
+// case extension, as filepath.Ext gives it once lowered.
+var previewRe = regexp.MustCompile(`^\.[a-z0-9]{1,16}$`)
+
+// ValidPreview reports whether ext can be declared in alcove.previews.
+func ValidPreview(ext string) bool { return previewRe.MatchString(ext) }
 
 // Capabilities a package may declare (internal/plugins/caps).
 var KnownCapabilities = map[string]bool{
@@ -121,7 +134,7 @@ func Inspect(tgz string) (*Package, error) {
 
 // Problem is one reason a package cannot be installed.
 type Problem struct {
-	Code    string // stable id for the UI: not-alcove, protocol, host-range, engines, not-bundle, scripts, capability, sidecar, profiles
+	Code    string // stable id for the UI: not-alcove, protocol, host-range, engines, not-bundle, scripts, capability, sidecar, profiles, previews
 	Message string
 }
 
@@ -189,6 +202,11 @@ func (p *Package) Check(env Env) []Problem {
 	for _, prof := range a.Profiles {
 		if prof == "" || strings.ContainsAny(prof, `/\ `) {
 			add("profiles", "invalid profile name %q", prof)
+		}
+	}
+	for _, ext := range a.Previews {
+		if !ValidPreview(ext) {
+			add("previews", "previews entry %q must be a file extension like \".docx\" (lower case, with the dot)", ext)
 		}
 	}
 	return out

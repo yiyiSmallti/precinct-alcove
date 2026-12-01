@@ -73,6 +73,14 @@ type Config struct {
 	// RuntimeIdle is how long a runtime may sit idle before it exits; zero
 	// keeps the runtime's own default (alrt.DefaultIdleTimeout).
 	RuntimeIdle time.Duration
+	// Pane is the window's pane and file opener, for what plugins ask
+	// through the bridge's alcoveHost service (preview.go); nil refuses
+	// them.
+	Pane Pane
+	// PreviewWait is how long after a runtime became ready a click on a
+	// previewed file waits for the plugin's page; zero is
+	// DefaultPreviewWait.
+	PreviewWait time.Duration
 }
 
 // Settings are Alcove's own preferences (settings.json).
@@ -205,6 +213,8 @@ type App struct {
 	grantsMu sync.Mutex
 	grants   []TaskGrant
 	inbox    inboxFiles
+	// preview is what plugins registered with the window (preview.go).
+	preview previewState
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -239,7 +249,7 @@ func New(cfg Config) (*App, error) {
 	}
 	a.Profiles = &profile.Assembler{DSH: cli, Bridge: cfg.BridgeTgz, Plugins: a.Plugins}
 	a.Plugins.PrepareProfile = a.Profiles.Base
-	a.Bridge = &alrt.Bridge{Answerer: cfg.Answerer, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl")}
+	a.Bridge = &alrt.Bridge{Answerer: cfg.Answerer, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a}}
 	a.Runtimes = &alrt.Manager{
 		CLI: cli, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(),
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
@@ -316,6 +326,7 @@ func (a *App) Close() {
 	ctx := context.Background()
 	a.Sidecars.StopAll(ctx)
 	a.Runtimes.StopAll()
+	_ = os.RemoveAll(filepath.Join(a.Layout.RunDir(), "pins"))
 	if a.cancel != nil {
 		a.cancel()
 	}
@@ -430,6 +441,7 @@ func (a *App) SetScratchDir(ctx context.Context, dir string) error {
 			return err
 		}
 	default:
+		a.clearWorkspacePins(cur.ID)
 		a.Runtimes.StopWorkspace(cur.Profile, cur.Dir)
 		a.closeWorkspace(cur.Profile, cur.Dir)
 		if err := a.Workspaces.Move(cur.ID, next); err != nil {
@@ -474,6 +486,7 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	a.clearWorkspacePins(id)
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
 	a.closeWorkspace(w.Profile, w.Dir)
 	// Delete first: if that fails, the plugin records still list the
@@ -773,10 +786,11 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 // ensure starts (or returns) the runtime spec describes. The user switched
 // model or credential, or retuned it, since a runtime of the same owner
 // started: an idle one restarts on the new spec (sessions resume from
-// disk); a busy one keeps it until its sessions are done.
+// disk); a busy one keeps it until its sessions are done, and so does one
+// held for a page the pane shows (PaneShows), until the page goes.
 func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, error) {
 	if p := a.Runtimes.Get(alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind}); p != nil && p.Spec.Owner == spec.Owner &&
-		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning) && !p.Busy() {
+		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning) && !p.Busy() && !p.Held() {
 		p.Stop(0)
 	} else if p != nil && p.Spec.Owner != spec.Owner {
 		// Whose route it runs on changed (a plugin claimed or gave back a

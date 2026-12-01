@@ -1,0 +1,627 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+)
+
+// Plugin previews. A plugin that runs in a workspace's runtime (Quire) can
+// show its own page in the workspace's pane: it serves the page on
+// 127.0.0.1 from the dsh process and reaches the window through the
+// bridge's alcoveHost service (runtime.PluginHost):
+//
+//   - pane.open shows a page of its in the pane;
+//   - file.open opens a workspace file with its default application;
+//   - preview.register says where files of a kind it declared in
+//     alcove.previews are previewed.
+//
+// A click on such a file (OpenPreview) starts the runtime when needed and
+// waits for the registration; the pane then shows the page. While it does,
+// the runtime is held (PaneShows): the page's server lives in it.
+//
+// A registration belongs to one runtime, not to a workspace: the plugin
+// registers while the runtime starts, before Alcove has it back from the
+// launch, and the registration is void when the runtime's bridge goes.
+
+// DefaultPreviewWait is how long after a runtime became ready a click waits
+// for the plugin to register its page.
+const DefaultPreviewWait = 20 * time.Second
+
+var (
+	// ErrNoPreview says no plugin previews the file in this workspace: open
+	// it as before.
+	ErrNoPreview = errors.New("no installed plugin previews this file")
+	// ErrPreviewNotReady says the plugin that previews the file did not
+	// register its page in time.
+	ErrPreviewNotReady = errors.New("the plugin that previews this file did not say where its page is")
+	// ErrPreviewStopped says the runtime exited while a click waited for
+	// the preview.
+	ErrPreviewStopped = errors.New("the runtime stopped before the preview was ready")
+)
+
+// Pane is the window's part in what plugins ask through alcoveHost.
+type Pane interface {
+	// OpenPane shows url in the workspace's pane for a plugin. It refuses
+	// while the user has taken the pane over.
+	OpenPane(ctx context.Context, workspaceID, url string) error
+	// OpenFile opens path with its default application.
+	OpenFile(ctx context.Context, path string) error
+}
+
+// previewState is what runtimes' plugins registered and what panes show.
+type previewState struct {
+	mu   sync.Mutex
+	byRT map[string]*served // by runtime id
+	// panes is the address each workspace's pane shows, by workspace id.
+	panes map[string]string
+	// pins holds the pending preview annotations per workspace id.
+	pins map[string]*workspacePinBucket
+	// changed is closed, and replaced, when byRT changes.
+	changed chan struct{}
+	// holdMu makes reading the state and holding a runtime one step.
+	holdMu sync.Mutex
+}
+
+type storedPin struct {
+	alrt.SyncedPin
+	fileHash string
+}
+
+type workspacePinBucket struct {
+	runtimeID string
+	rev       int64
+	items     []storedPin
+}
+
+// served is what the plugins of one runtime serve.
+type served struct {
+	// templates are preview addresses with {path}, by extension.
+	templates map[string]string
+	// origins are the host:port of every page they gave the window.
+	origins map[string]bool
+}
+
+func (ps *previewState) of(runtimeID string) *served {
+	if ps.byRT == nil {
+		ps.byRT = map[string]*served{}
+	}
+	sv := ps.byRT[runtimeID]
+	if sv == nil {
+		sv = &served{templates: map[string]string{}, origins: map[string]bool{}}
+		ps.byRT[runtimeID] = sv
+	}
+	return sv
+}
+
+// wake tells waiting clicks to look again; call with mu held.
+func (ps *previewState) wake() {
+	if ps.changed != nil {
+		close(ps.changed)
+	}
+	ps.changed = make(chan struct{})
+}
+
+// previewed reports whether an installed plugin of the workspace's profile
+// declared ext in alcove.previews.
+func (a *App) previewed(w *workspace.Workspace, ext string) bool {
+	recs, err := a.Plugins.List()
+	if err != nil {
+		return false
+	}
+	for _, r := range recs {
+		if !r.Incomplete && slices.Contains(r.Previews, ext) && slices.Contains(r.Profiles, w.Profile) {
+			return true
+		}
+	}
+	return false
+}
+
+// Previews reports whether a plugin previews path in the workspace, without
+// starting anything: OpenPreview would not answer ErrNoPreview.
+func (a *App) Previews(wsID, path string) bool {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	_, inside := relInside(w.Dir, path)
+	return ext != "" && inside && a.previewed(w, ext)
+}
+
+// OpenPreview is a click on a file of the workspace: it returns the address
+// of the page that previews it, starting the workspace's runtime when it is
+// not running and waiting until the plugin registered the page, at most
+// PreviewWait after the runtime became ready. ErrNoPreview means nothing
+// previews the file here (no plugin declared its kind, the plugin is not in
+// this workspace's profile, or the file is outside the workspace); any
+// other error says why the preview did not start. In both cases the caller
+// opens the file with its default application.
+func (a *App) OpenPreview(ctx context.Context, wsID, path string) (string, error) {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return "", err
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	rel, inside := relInside(w.Dir, path)
+	if ext == "" || !inside || !a.previewed(w, ext) {
+		return "", ErrNoPreview
+	}
+	a.RefreshBridge(ctx, wsID)
+	p, err := a.OpenWorkspace(ctx, wsID)
+	if err != nil {
+		return "", err
+	}
+	wait := a.cfg.PreviewWait
+	if wait == 0 {
+		wait = DefaultPreviewWait
+	}
+	deadline := p.Started.Add(wait)
+	for {
+		a.preview.mu.Lock()
+		var tmpl string
+		if sv := a.preview.byRT[p.ID]; sv != nil {
+			tmpl = sv.templates[ext]
+		}
+		if a.preview.changed == nil {
+			a.preview.changed = make(chan struct{})
+		}
+		changed := a.preview.changed
+		a.preview.mu.Unlock()
+		if tmpl != "" {
+			return strings.ReplaceAll(tmpl, "{path}", escapeComponent(rel)), nil
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return "", fmt.Errorf("%w within %s of the runtime being ready", ErrPreviewNotReady, wait)
+		}
+		timer := time.NewTimer(left)
+		select {
+		case <-changed:
+		case <-timer.C:
+		case <-p.Exited():
+			timer.Stop()
+			return "", ErrPreviewStopped
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
+		}
+		timer.Stop()
+	}
+}
+
+// PaneShows tells Alcove what the workspace's pane shows ("" when it is
+// hidden or closed) and reports whether that is a page served from the
+// workspace's runtime. While it is, the runtime is held: it does not exit
+// idle and a change of model waits, since the page's server would go with
+// it. Looking at another workspace does not release it; hiding the pane or
+// going to another page does.
+func (a *App) PaneShows(wsID, shown string) bool {
+	a.preview.holdMu.Lock()
+	defer a.preview.holdMu.Unlock()
+	a.preview.mu.Lock()
+	if a.preview.panes == nil {
+		a.preview.panes = map[string]string{}
+	}
+	if shown == "" {
+		delete(a.preview.panes, wsID)
+	} else {
+		a.preview.panes[wsID] = shown
+	}
+	a.preview.mu.Unlock()
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return false
+	}
+	p := a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir})
+	if p == nil {
+		return false
+	}
+	hold := false
+	if u, err := alrt.LoopbackPage(shown); err == nil {
+		a.preview.mu.Lock()
+		sv := a.preview.byRT[p.ID]
+		hold = sv != nil && sv.origins[u.Host]
+		a.preview.mu.Unlock()
+	}
+	p.Hold(hold)
+	return hold
+}
+
+// pluginHost is the bridge's PluginHost.
+type pluginHost struct{ a *App }
+
+// workspaceOf is the workspace a runtime was opened for.
+func (h pluginHost) workspaceOf(runtimeID string) (*workspace.Workspace, error) {
+	id := h.a.RuntimeWorkspace(runtimeID)
+	if id == "" {
+		return nil, errors.New("this runtime has no workspace open in the window")
+	}
+	return h.a.Workspaces.Find(id)
+}
+
+func (h pluginHost) OpenPane(ctx context.Context, runtimeID, raw string) error {
+	u, err := alrt.LoopbackPage(raw)
+	if err != nil {
+		return err
+	}
+	w, err := h.workspaceOf(runtimeID)
+	if err != nil {
+		return err
+	}
+	if h.a.cfg.Pane == nil {
+		return errors.New("this Alcove has no pane")
+	}
+	// The page is this runtime's from now on: the pane showing it holds
+	// the runtime.
+	h.a.preview.mu.Lock()
+	h.a.preview.of(runtimeID).origins[u.Host] = true
+	h.a.preview.mu.Unlock()
+	return h.a.cfg.Pane.OpenPane(ctx, w.ID, u.String())
+}
+
+func (h pluginHost) OpenFile(ctx context.Context, runtimeID, path string) error {
+	w, err := h.workspaceOf(runtimeID)
+	if err != nil {
+		return err
+	}
+	if path == "" {
+		return errors.New("path is empty")
+	}
+	abs := filepath.FromSlash(path)
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(w.Dir, abs)
+	}
+	abs = filepath.Clean(abs)
+	// Where the file really is decides: a link inside the workspace to a
+	// file outside it is a file outside it.
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return fmt.Errorf("no file %s in the workspace", path)
+	}
+	root, err := filepath.EvalSymlinks(w.Dir)
+	if err != nil {
+		return err
+	}
+	if _, inside := relInside(root, real); !inside {
+		return fmt.Errorf("%s is outside the workspace", path)
+	}
+	if fi, err := os.Stat(real); err != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a file", path)
+	}
+	if h.a.cfg.Pane == nil {
+		return errors.New("this Alcove cannot open files")
+	}
+	return h.a.cfg.Pane.OpenFile(ctx, abs)
+}
+
+func (h pluginHost) RegisterPreview(ctx context.Context, runtimeID string, extensions []string, raw string) error {
+	u, err := alrt.LoopbackPage(raw)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(raw, "{path}") {
+		return errors.New("the address needs {path} where the file's path inside the workspace goes")
+	}
+	if len(extensions) == 0 || len(extensions) > 32 {
+		return errors.New("extensions must name 1 to 32 file extensions")
+	}
+	recs, err := h.a.Plugins.List()
+	if err != nil {
+		return err
+	}
+	declared := map[string]bool{}
+	for _, r := range recs {
+		if !r.Incomplete {
+			for _, e := range r.Previews {
+				declared[e] = true
+			}
+		}
+	}
+	for _, e := range extensions {
+		if !pkg.ValidPreview(e) {
+			return fmt.Errorf("extension %q must look like \".docx\" (lower case, with the dot)", e)
+		}
+		if !declared[e] {
+			return fmt.Errorf("no installed plugin declares %s in alcove.previews of its package.json", e)
+		}
+	}
+	h.a.preview.mu.Lock()
+	sv := h.a.preview.of(runtimeID)
+	for _, e := range extensions {
+		sv.templates[e] = raw
+	}
+	sv.origins[u.Host] = true
+	h.a.preview.wake()
+	h.a.preview.mu.Unlock()
+	return nil
+}
+
+func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, items []alrt.SyncedPin) error {
+	w, err := h.workspaceOf(runtimeID)
+	if err != nil {
+		return err
+	}
+	if len(items) > maxWorkspacePins {
+		items = items[:maxWorkspacePins]
+	}
+	h.a.preview.mu.Lock()
+	prevHash := map[string]string{}
+	if cur := h.a.preview.pins[w.ID]; cur != nil && cur.runtimeID == runtimeID {
+		if rev < cur.rev {
+			h.a.preview.mu.Unlock()
+			return nil
+		}
+		for _, p := range cur.items {
+			if p.ID != "" && p.fileHash != "" {
+				prevHash[p.ID] = p.fileHash
+			}
+		}
+	}
+	h.a.preview.mu.Unlock()
+
+	stored := make([]storedPin, 0, len(items))
+	for _, it := range items {
+		if it.Path == "" || it.Where == "" {
+			continue
+		}
+		rel, inside := relInside(w.Dir, it.Path)
+		if !inside {
+			continue
+		}
+		it.Path = rel
+		if len(it.ImageBase64) > maxPinImageBase64 {
+			it.ImageBase64, it.MediaType = "", ""
+		}
+		sp := storedPin{SyncedPin: it}
+		if !it.Moved {
+			if prev, ok := prevHash[it.ID]; ok {
+				sp.fileHash = prev
+			} else if fh, ok := fileVersion(filepath.Join(w.Dir, filepath.FromSlash(rel))); ok {
+				sp.fileHash = fh
+			} else {
+				sp.Moved = true
+			}
+		}
+		stored = append(stored, sp)
+	}
+
+	h.a.preview.mu.Lock()
+	if h.a.preview.pins == nil {
+		h.a.preview.pins = map[string]*workspacePinBucket{}
+	}
+	if cur := h.a.preview.pins[w.ID]; cur != nil && cur.runtimeID == runtimeID && rev < cur.rev {
+		h.a.preview.mu.Unlock()
+		return nil
+	}
+	h.a.preview.pins[w.ID] = &workspacePinBucket{runtimeID: runtimeID, rev: rev, items: stored}
+	h.a.preview.mu.Unlock()
+	return nil
+}
+
+func (h pluginHost) RuntimeGone(runtimeID string) {
+	h.a.preview.mu.Lock()
+	delete(h.a.preview.byRT, runtimeID)
+	for wsID, b := range h.a.preview.pins {
+		if b.runtimeID == runtimeID {
+			delete(h.a.preview.pins, wsID)
+		}
+	}
+	h.a.preview.wake()
+	h.a.preview.mu.Unlock()
+}
+
+const (
+	maxWorkspacePins  = 50
+	maxPinPictures    = 8
+	maxPinImageBase64 = 12 * 1024 * 1024 // > 8 MB binary in base64
+	pinIntroLead      = "用户在文件预览里给这些位置加了标注，和用户这条消息一起处理。"
+	pinIntro          = pinIntroLead + "方括号里是 office_read 的 ref；带截图的标注，截图就是用户框选的范围："
+)
+
+// IsPinIntroTitle reports whether a runtime-derived session title or message
+// starts with the cross-runtime preview annotation preamble.
+func IsPinIntroTitle(s string) bool {
+	return strings.HasPrefix(strings.TrimSpace(s), pinIntroLead)
+}
+
+var pinRegionRe = regexp.MustCompile(` 区域 [\d%,.–-]+$`)
+
+func (a *App) clearWorkspacePins(wsID string) {
+	a.preview.mu.Lock()
+	delete(a.preview.pins, wsID)
+	a.preview.mu.Unlock()
+}
+
+func fileVersion(abs string) (string, bool) {
+	b, err := os.ReadFile(abs)
+	if err != nil {
+		return "", false
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:12]), true
+}
+
+func safePinID(id string) string {
+	var b strings.Builder
+	for i := 0; i < len(id) && b.Len() < 64; i++ {
+		c := id[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+			b.WriteByte(c)
+		}
+	}
+	if b.Len() > 0 {
+		return b.String()
+	}
+	var rnd [8]byte
+	_, _ = rand.Read(rnd[:])
+	return hex.EncodeToString(rnd[:])
+}
+
+func pinImageExt(mediaType string) (string, bool) {
+	switch mediaType {
+	case "image/png":
+		return ".png", true
+	case "image/jpeg":
+		return ".jpg", true
+	case "image/webp":
+		return ".webp", true
+	default:
+		return "", false
+	}
+}
+
+// TakeWorkspacePins atomically drains the pending preview annotations of wsID,
+// writes any cropped pin images into <RunDir>/pins/pin-<id>.<ext> (0600),
+// formats a prefix matching Quire's pinText, and notifies the preview runtime's
+// bridge with pins.clear.
+func (a *App) TakeWorkspacePins(wsID string) (prefix string, count int) {
+	a.preview.mu.Lock()
+	b := a.preview.pins[wsID]
+	if b == nil || len(b.items) == 0 {
+		a.preview.mu.Unlock()
+		return "", 0
+	}
+	items := b.items
+	rtID := b.runtimeID
+	b.items = nil
+	a.preview.mu.Unlock()
+
+	if rtID != "" && a.Bridge != nil {
+		nctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = a.Bridge.SendNotify(nctx, rtID, "pins.clear", map[string]any{})
+		cancel()
+	}
+
+	w, _ := a.Workspaces.Find(wsID)
+	pinsDir := filepath.Join(a.Layout.RunDir(), "pins")
+	pictured := 0
+	lines := make([]string, 0, len(items))
+	for i, p := range items {
+		hasImg := p.ImageBase64 != "" && p.MediaType != ""
+		where := p.Where
+		if hasImg {
+			where = pinRegionRe.ReplaceAllString(where, " 框选区域")
+		}
+		moved := p.Moved
+		if !moved && w != nil && p.fileHash != "" {
+			if cur, ok := fileVersion(filepath.Join(w.Dir, filepath.FromSlash(p.Path))); !ok || cur != p.fileHash {
+				moved = true
+			}
+		}
+		var imgLine string
+		if hasImg {
+			ext, ok := pinImageExt(p.MediaType)
+			switch {
+			case !ok:
+				imgLine = "（截图没能附上：不支持的图片格式）"
+			case pictured >= maxPinPictures:
+				imgLine = fmt.Sprintf("（截图没能附上：一条消息最多带 %d 张截图）", maxPinPictures)
+			default:
+				raw, err := base64.StdEncoding.DecodeString(p.ImageBase64)
+				if err != nil || len(raw) == 0 {
+					imgLine = "（截图没能附上：图片数据无效）"
+				} else if err := os.MkdirAll(pinsDir, 0o700); err != nil {
+					imgLine = "（截图没能附上：" + err.Error() + "）"
+				} else {
+					outPath := filepath.Join(pinsDir, "pin-"+safePinID(p.ID)+ext)
+					if err := os.WriteFile(outPath, raw, 0o600); err != nil {
+						imgLine = "（截图没能附上：" + err.Error() + "）"
+					} else {
+						pictured++
+						imgLine = "（框选区域截图：" + outPath + "）"
+					}
+				}
+			}
+		}
+
+		var line strings.Builder
+		fmt.Fprintf(&line, "%d. %s · %s", i+1, p.Path, where)
+		if p.Quote != "" {
+			line.WriteString("「")
+			line.WriteString(p.Quote)
+			line.WriteString("」")
+		}
+		if p.Extra != "" {
+			line.WriteString("（")
+			line.WriteString(p.Extra)
+			line.WriteString("）")
+		}
+		note := strings.ReplaceAll(p.Note, "\n\n", "\n")
+		if note == "" {
+			note = "（没有写说明）"
+		}
+		line.WriteString("：")
+		line.WriteString(note)
+		if moved {
+			line.WriteString("\n（标注之后文件又被改过，编号可能已经错位，请按原文找）")
+		}
+		if imgLine != "" {
+			line.WriteByte('\n')
+			line.WriteString(imgLine)
+		}
+		lines = append(lines, line.String())
+	}
+	return pinIntro + "\n" + strings.Join(lines, "\n"), len(items)
+}
+
+// relInside returns path relative to dir, with forward slashes, when path
+// is inside dir. A relative path is taken as inside dir. When the two are
+// spelled through different links (/tmp and /private/tmp), where they
+// really are decides.
+func relInside(dir, path string) (string, bool) {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	if rel, ok := relUnder(dir, path); ok {
+		return rel, true
+	}
+	rd, err1 := filepath.EvalSymlinks(dir)
+	rp, err2 := filepath.EvalSymlinks(path)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	return relUnder(rd, rp)
+}
+
+func relUnder(dir, path string) (string, bool) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// escapeComponent percent-encodes s for any place in an address: every
+// byte but letters, digits and - _ . ~ is escaped, so a path with spaces,
+// +, #, ? or / reads back whole from a query value or a path segment.
+func escapeComponent(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&15])
+	}
+	return b.String()
+}
