@@ -803,7 +803,103 @@ async function * teeCompaction (stream, at, send) {
   }
 }
 
+// Search APIs as web_search providers (Alcove settings, 模型 › 联网搜索).
+// ALCOVE_WEB_SEARCH names the one chosen ({provider: "alcove-exa" |
+// "alcove-tavily", baseURL}) and cordis.patch.yml selects it; its key is
+// ALCOVE_WEB_SEARCH_KEY, which is taken out of the environment tools and
+// child processes inherit. Only the chosen one registers, so dsh's own
+// selection (one configured id) never meets two. A provider returns dsh's
+// normalized result ({sources: [{url, title?, snippet?, publishedAt?}],
+// truncated}); a failure throws with a code the web_search tool reports.
+const SEARCH_APIS = {
+  'alcove-exa': {
+    name: 'Exa',
+    request: (q, max, key) => ({
+      path: '/search',
+      headers: { 'x-api-key': key },
+      body: { query: q, numResults: max, contents: { highlights: { numSentences: 3 } } }
+    }),
+    sources: (res) => (res?.results ?? []).map((r) => ({
+      url: r.url,
+      title: r.title,
+      snippet: Array.isArray(r.highlights) && r.highlights.length ? r.highlights.join(' … ') : (typeof r.text === 'string' ? r.text.slice(0, 500) : undefined),
+      publishedAt: r.publishedDate
+    }))
+  },
+  'alcove-tavily': {
+    name: 'Tavily',
+    request: (q, max, key) => ({
+      path: '/search',
+      headers: { authorization: `Bearer ${key}` },
+      body: { query: q, max_results: max }
+    }),
+    sources: (res) => (res?.results ?? []).map((r) => ({
+      url: r.url,
+      title: r.title,
+      snippet: typeof r.content === 'string' ? r.content.slice(0, 500) : undefined,
+      publishedAt: r.published_date
+    })),
+    content: (res) => (typeof res?.answer === 'string' && res.answer ? res.answer : undefined)
+  }
+}
+const SEARCH_MAX = 10
+
+function searchAPI (ctx) {
+  let spec
+  try { spec = JSON.parse(process.env.ALCOVE_WEB_SEARCH || '{}') } catch { return }
+  const api = SEARCH_APIS[spec.provider]
+  if (!api) return
+  const key = process.env.ALCOVE_WEB_SEARCH_KEY || ''
+  delete process.env.ALCOVE_WEB_SEARCH_KEY
+  const base = String(spec.baseURL || '').replace(/\/+$/, '')
+  const fail = (message, code = 'WEB_PROVIDER_ERROR', cause) => Object.assign(new Error(message, cause ? { cause } : undefined), { code })
+  const provider = {
+    id: spec.provider,
+    available: () => key.length > 0 && URL.canParse(base),
+    async search (request, signal) {
+      const max = Math.min(Math.max(1, request?.maxResults ?? SEARCH_MAX), 20)
+      const { path, headers, body } = api.request(String(request?.query ?? ''), max, key)
+      let res
+      try {
+        res = await fetch(base + path, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { 'content-type': 'application/json', accept: 'application/json', ...headers },
+          body: JSON.stringify(body),
+          ...(signal ? { signal } : {})
+        })
+      } catch (err) {
+        if (signal?.aborted) throw fail(`${api.name} search aborted`, 'WEB_ABORTED', err)
+        throw fail(`${api.name} search request to ${base}${path} failed: ${err?.message ?? err}`, 'WEB_PROVIDER_ERROR', err)
+      }
+      const text = await res.text().catch(() => '')
+      if (!res.ok) {
+        throw fail(`${api.name} API error (HTTP ${res.status}) at ${base}${path}: ${text.slice(0, 300)}\n\nThe search service and its key are chosen in Alcove's settings (模型 › 联网搜索); only the user changes them.`)
+      }
+      let json
+      try { json = JSON.parse(text) } catch (err) { throw fail(`${api.name} returned a body that is not JSON: ${text.slice(0, 200)}`, 'WEB_PROVIDER_ERROR', err) }
+      const seen = new Set()
+      const sources = []
+      for (const s of api.sources(json)) {
+        if (typeof s.url !== 'string' || !s.url || seen.has(s.url)) continue
+        seen.add(s.url)
+        const out = { url: s.url }
+        if (typeof s.title === 'string' && s.title) out.title = s.title
+        if (typeof s.snippet === 'string' && s.snippet) out.snippet = s.snippet
+        if (typeof s.publishedAt === 'string' && s.publishedAt) out.publishedAt = s.publishedAt
+        sources.push(out)
+      }
+      const content = api.content?.(json)
+      return { ...(content ? { content } : {}), sources, truncated: false }
+    }
+  }
+  ctx.inject(['web'], (ctx) => {
+    try { ctx.web.registerSearchProvider(provider) } catch (err) { warn(`cannot register ${spec.provider}: ${err.message}`) }
+  })
+}
+
 export function apply (ctx) {
+  searchAPI(ctx)
   personalProfile(ctx)
   scopeGuard(ctx)
   maxTokensContinue(ctx)

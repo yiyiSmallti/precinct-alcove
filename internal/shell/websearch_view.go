@@ -1,0 +1,238 @@
+package shell
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+)
+
+// searchForm is the settings page's 联网搜索 group: what is typed and not
+// saved yet, and the last 试一下.
+type searchForm struct {
+	key, baseURL string // a search API's, as typed
+	model        string // the searching model's name, as typed
+	filledFor    string // the choice (WebSearch.Key) model and baseURL were filled from
+	switching    bool   // a 搜索方式 switch is saving; cur is still the old choice
+	confirmDrop  bool   // 删除 key was clicked once
+	problem      string // App.WebSearchProblem, read on reload
+	kept         map[string]bool
+	testing      bool
+	result, err  string
+}
+
+// searchKeysKept is which search APIs have a key kept.
+func searchKeysKept(a *app.App) map[string]bool {
+	out := map[string]bool{}
+	for _, api := range credentials.SearchAPIs {
+		if k, err := a.Creds.SearchKey(api.ID); err == nil && k != "" {
+			out[api.ID] = true
+		}
+	}
+	return out
+}
+
+// searchChoice is one way to search the select offers.
+type searchChoice struct {
+	label string
+	ws    app.WebSearch // Kind and Credential; the rest is the form's
+}
+
+// searchChoices: dsh's own, each connected service whose models can
+// search (credentials.SearchEndpoint), and each search API.
+func (s *Shell) searchChoices() []searchChoice {
+	out := []searchChoice{{label: "DeepSeek 自带（默认，要 DeepSeek 的 key）"}}
+	for _, cr := range s.creds {
+		if _, ok := credentials.SearchEndpoint(cr); ok {
+			out = append(out, searchChoice{label: "用模型搜索 · " + cr.Label, ws: app.WebSearch{Kind: app.SearchModel, Credential: cr.ID}})
+		}
+	}
+	for _, api := range credentials.SearchAPIs {
+		out = append(out, searchChoice{label: "搜索 API · " + api.Name, ws: app.WebSearch{Kind: api.ID}})
+	}
+	seen := map[string]bool{}
+	for i := range out {
+		label := out[i].label
+		for n := 2; seen[label]; n++ {
+			label = fmt.Sprintf("%s（%d）", out[i].label, n)
+		}
+		seen[label] = true
+		out[i].label = label
+	}
+	return out
+}
+
+// webSearchSettings is where tasks' web_search searches: dsh's own
+// (DeepSeek), a model that searches, or a search API.
+func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	cur := s.settings.WebSearch
+	f := &s.search
+	settingsGroup(c, pal, "联网搜索", func() {
+		prefRow(c, pal, "搜索方式", "任务里的 web_search 用它。模型搜索走 Anthropic 兼容（Messages）的服务，要选支持 web_search 工具的模型；搜索 API 用你自己的 key。修改从任务下次启动开始生效。", func() {
+			choices := s.searchChoices()
+			pick := ""
+			for _, ch := range choices {
+				if ch.ws.Key() == cur.Key() {
+					pick = ch.label
+				}
+			}
+			if pick == "" {
+				// The saved choice is gone (its service deleted or changed):
+				// show it as such, so picking DeepSeek's own is a change.
+				pick = "已失效的搜索方式"
+				choices = append([]searchChoice{{label: pick, ws: cur}}, choices...)
+			}
+			var options []string
+			for _, ch := range choices {
+				options = append(options, ch.label)
+			}
+			if ui.Select(c, &pick, options).Label("搜索方式").Width(280).Changed() {
+				for _, ch := range choices {
+					if ch.label == pick {
+						st := s.settings
+						earlier := map[string]app.WebSearch{}
+						for k, v := range st.WebSearchEarlier {
+							earlier[k] = v
+						}
+						if cur.Kind != "" && (cur.Model != "" || cur.BaseURL != "") {
+							earlier[cur.Key()] = cur
+						}
+						next := ch.ws
+						if was, ok := earlier[next.Key()]; ok {
+							next.Model, next.BaseURL = was.Model, was.BaseURL
+						}
+						st.WebSearch, st.WebSearchEarlier = next, earlier
+						s.searchGen++
+						// The rows below wait for the save to reload the new
+						// choice; the form is filled from it then.
+						s.search = searchForm{kept: f.kept, switching: true}
+						s.saveSettings(st)
+						break
+					}
+				}
+			}
+		})
+		if f.switching {
+			return
+		}
+		if f.filledFor != cur.Key() {
+			f.model, f.baseURL, f.filledFor = cur.Model, cur.BaseURL, cur.Key()
+		}
+		switch {
+		case cur.Kind == app.SearchModel:
+			def := ""
+			for _, cr := range s.creds {
+				if cr.ID == cur.Credential {
+					def = credentials.ModelOf(cr)
+				}
+			}
+			prefRow(c, pal, "搜索用的模型", "留空用这个服务连接时的模型。", func() {
+				ui.TextInput(c, &f.model).Placeholder(def).Grow(1)
+				if strings.TrimSpace(f.model) != cur.Model && ui.Button(c, "保存").Clicked() {
+					st := s.settings
+					st.WebSearch.Model = strings.TrimSpace(f.model)
+					s.saveSettings(st)
+				}
+			})
+		case cur.Kind != "":
+			api, _ := credentials.SearchAPIOf(cur.Kind)
+			hint := "只存在系统凭据库里。在 " + api.Site + " 申请。"
+			if f.kept[api.ID] {
+				hint = "已保存。要换就填新的再保存。"
+			}
+			setKey := func(key string) {
+				id := api.ID
+				go func() {
+					err := s.App.Creds.SetSearchKey(id, key)
+					s.reload()
+					if err != nil {
+						s.post(func() { s.notice = "无法保存搜索的 key：" + describe(err) })
+					}
+				}()
+			}
+			prefRow(c, pal, "API key", hint, func() {
+				ui.TextInput(c, &f.key).Password().Placeholder(api.Name + " 的 API key").Grow(1)
+				if strings.TrimSpace(f.key) != "" && ui.Button(c, "保存").Clicked() {
+					key := strings.TrimSpace(f.key)
+					f.key, f.confirmDrop = "", false
+					setKey(key)
+				}
+				if f.kept[api.ID] && strings.TrimSpace(f.key) == "" {
+					label := "删除"
+					if f.confirmDrop {
+						label = "确认删除"
+					}
+					if ui.Button(c, label).Clicked() {
+						if f.confirmDrop {
+							f.confirmDrop = false
+							setKey("")
+						} else {
+							f.confirmDrop = true
+						}
+					}
+				}
+			})
+			prefRow(c, pal, "接口地址", "可选，留空用 "+api.Base+"。", func() {
+				ui.TextInput(c, &f.baseURL).Placeholder(api.Base).Grow(1)
+				if strings.TrimSpace(f.baseURL) != cur.BaseURL && ui.Button(c, "保存").Clicked() {
+					st := s.settings
+					st.WebSearch.BaseURL = strings.TrimRight(strings.TrimSpace(f.baseURL), "/")
+					s.saveSettings(st)
+				}
+			})
+		}
+		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+			switch {
+			case f.problem != "":
+				ui.Text(c, f.problem+"。任务暂时用 DeepSeek 自带的搜索。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+			case f.err != "":
+				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+			case f.result != "":
+				ui.Text(c, f.result).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
+			default:
+				ui.Text(c, "「试一下」用现在的设置搜一次。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
+			}
+			label := "试一下"
+			if f.testing {
+				label = "正在搜…"
+			}
+			if primaryButton(c, label, cur.Kind != "" && f.problem == "" && !f.testing) {
+				f.testing, f.err, f.result = true, "", ""
+				ws, gen := cur, s.searchGen
+				go func() {
+					hits, err := s.App.TestWebSearch(context.Background(), ws, "DeepSeek 官网")
+					s.post(func() {
+						if gen != s.searchGen {
+							return // the choice changed meanwhile; its own form is up
+						}
+						f.testing = false
+						if s.settings.WebSearch != ws {
+							return // its model or address changed meanwhile
+						}
+						if err != nil {
+							f.err = "没搜成：" + describe(err)
+							return
+						}
+						var b strings.Builder
+						fmt.Fprintf(&b, "搜成了，%d 条结果：", len(hits))
+						for i, h := range hits {
+							if i == 3 {
+								b.WriteString("……")
+								break
+							}
+							if i > 0 {
+								b.WriteString("；")
+							}
+							b.WriteString(h.URL)
+						}
+						f.result = b.String()
+					})
+				}()
+			}
+		})
+	})
+}

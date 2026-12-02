@@ -237,7 +237,104 @@ func (s *Store) Keys() ([][]byte, error) {
 			out = append(out, v)
 		}
 	}
+	for _, api := range SearchAPIs {
+		v, err := s.Secrets.Get(searchKey(api.ID))
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return nil, fmt.Errorf("read the key of %s: %w", api.Name, err)
+		default:
+			out = append(out, v)
+		}
+	}
 	return out, nil
+}
+
+// SearchAPI is a web search service a task's web_search can run on in
+// place of a model's own search (Alcove settings, 联网搜索). Its key is
+// kept like a model credential's, in the system credential store.
+type SearchAPI struct {
+	ID, Name string
+	Base     string // the service's own address
+	Site     string // where the user gets a key
+}
+
+// SearchAPIs are the search services Alcove's bridge speaks.
+var SearchAPIs = []SearchAPI{
+	{ID: "exa", Name: "Exa", Base: "https://api.exa.ai", Site: "https://dashboard.exa.ai"},
+	{ID: "tavily", Name: "Tavily", Base: "https://api.tavily.com", Site: "https://app.tavily.com"},
+}
+
+// SearchAPIOf returns the search service id.
+func SearchAPIOf(id string) (SearchAPI, bool) {
+	for _, a := range SearchAPIs {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return SearchAPI{}, false
+}
+
+func searchKey(api string) string { return "search/" + api }
+
+// SetSearchKey keeps the key of search service api; "" removes it.
+func (s *Store) SetSearchKey(api, key string) error {
+	if _, ok := SearchAPIOf(api); !ok {
+		return fmt.Errorf("unknown search service %q", api)
+	}
+	if strings.TrimSpace(key) == "" {
+		if err := s.Secrets.Delete(searchKey(api)); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return nil
+	}
+	return s.Secrets.Set(searchKey(api), []byte(strings.TrimSpace(key)))
+}
+
+// SearchKey is the key of search service api; ErrNotFound when none is kept.
+func (s *Store) SearchKey(api string) (string, error) {
+	v, err := s.Secrets.Get(searchKey(api))
+	if err != nil {
+		return "", err
+	}
+	return string(v), nil
+}
+
+// Key is the key of credential id.
+func (s *Store) Key(id string) (string, error) {
+	v, err := s.Secrets.Get(secretKey(id))
+	if err != nil {
+		return "", err
+	}
+	return string(v), nil
+}
+
+// SearchEndpoint is the Anthropic Messages address (with /v1; /messages
+// goes after it) at which credential c's service runs a model with the
+// native web_search server tool, as dsh's search provider calls it; false
+// for a service that has none: DeepSeek's and Anthropic's own, and a
+// custom endpoint speaking Anthropic Messages (whose base, as pi-ai takes
+// it, comes before /v1).
+func SearchEndpoint(c Credential) (string, bool) {
+	v1 := func(base string) string {
+		base = strings.TrimRight(base, "/")
+		if strings.HasSuffix(base, "/v1") {
+			return base
+		}
+		return base + "/v1"
+	}
+	switch {
+	case c.Provider == "deepseek-official":
+		if c.BaseURL != "" {
+			return v1(c.BaseURL), true
+		}
+		return "https://api.deepseek.com/anthropic/v1", true
+	case c.Provider == "anthropic":
+		return "https://api.anthropic.com/v1", true
+	case c.Provider == Custom && c.API == "anthropic-messages" && c.BaseURL != "":
+		return v1(c.BaseURL), true
+	}
+	return "", false
 }
 
 // SetModel changes the model credential id runs; "" is its provider's

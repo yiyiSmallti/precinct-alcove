@@ -60,6 +60,7 @@ func (s *Shell) modelSettings(c *ui.Context, pal *palette) {
 	if len(s.creds) > 0 {
 		s.toolModelSettings(c, pal)
 	}
+	s.webSearchSettings(c, pal)
 	s.compactionSettings(c, pal)
 }
 

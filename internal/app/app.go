@@ -98,6 +98,11 @@ type Settings struct {
 	// ToolModel is what plugins' engines run background work on; zero is
 	// the model the runtime runs on.
 	ToolModel ToolModel `json:"toolModel"`
+	// WebSearch is where tasks' web_search searches; zero is dsh's own.
+	WebSearch WebSearch `json:"webSearch"`
+	// WebSearchEarlier is each choice's model or address as last set, by
+	// WebSearch.Key, so switching back to a choice brings them back.
+	WebSearchEarlier map[string]WebSearch `json:"webSearchEarlier,omitempty"`
 }
 
 // ToolModel is a fast, cheap model plugins' engines do background work
@@ -687,13 +692,15 @@ func (a *App) launch(ctx context.Context, prof, cwd string, extra []string, rout
 		}
 	}
 	effort, tuning := a.tuning(s, provider, model, cr.Context[model], tr)
+	search, searchFP := a.webSearchEnv(s)
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Profile: prof, Cwd: cwd, Provider: provider, Model: model, ReasoningEffort: effort,
 		// The tool model and its credential are in the tuning: a change
-		// restarts an idle runtime, even to a credential of the same model.
-		Tuning: effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint(), Credential: credID,
+		// restarts an idle runtime, even to a credential of the same model;
+		// so is the web search chosen.
+		Tuning: effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + searchFP, Credential: credID,
 		// Plugin variables first: the credentials always win.
-		Env: append(append(append([]string(nil), extra...), tuning...), env...),
+		Env: append(append(append(append([]string(nil), extra...), tuning...), search...), env...),
 	})
 }
 

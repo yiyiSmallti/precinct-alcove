@@ -96,6 +96,8 @@ type Shell struct {
 	creds       []credentials.Credential
 	settings    app.Settings
 	form        credForm
+	search      searchForm
+	searchGen   int // counts 搜索方式 switches; a 试一下 from before one is dropped
 	picks       map[string]*modelPick // credential id → its open model picker
 	notice      string                // one line shown at the top, e.g. an error
 	startErr    string                // why Alcove could not start; tasks are refused
@@ -272,6 +274,7 @@ func (s *Shell) reload() {
 	creds, err2 := s.App.Creds.List()
 	st, err3 := s.App.Settings()
 	scratch, err4 := s.App.ScratchWorkspace()
+	searchProblem, searchKeys := s.App.WebSearchProblem(), searchKeysKept(s.App)
 	idx := map[string][]tasks.Task{}
 	if err1 == nil {
 		s.App.MigrateTasks(wss)
@@ -281,6 +284,7 @@ func (s *Shell) reload() {
 	}
 	s.post(func() {
 		s.workspaces, s.creds, s.settings = wss, creds, st
+		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
 		if err1 == nil {
 			s.index = idx
 		}
@@ -662,8 +666,15 @@ func (s *Shell) removeCredential(id string) {
 	go func() {
 		err := s.App.Creds.Remove(id)
 		st, _ := s.App.Settings()
-		if err == nil && st.DefaultCredential == id {
-			st.DefaultCredential = ""
+		if err == nil && (st.DefaultCredential == id || st.WebSearch.Credential == id) {
+			if st.DefaultCredential == id {
+				st.DefaultCredential = ""
+			}
+			if st.WebSearch.Credential == id {
+				// Its searching model goes with it, back to dsh's own.
+				delete(st.WebSearchEarlier, st.WebSearch.Key())
+				st.WebSearch = app.WebSearch{}
+			}
 			err = s.App.SaveSettings(st)
 		}
 		s.reload()
