@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // Workspace tasks (task.start, workspace_task capability): a plugin asks to
@@ -33,6 +35,7 @@ type TaskGrant struct {
 	Plugin    string    `json:"plugin"`
 	Workspace string    `json:"workspace"`
 	Session   string    `json:"session"`
+	Runtime   string    `json:"runtime,omitempty"`
 	At        time.Time `json:"at"`
 	// Unstarted is set until the task's first prompt was taken: a start
 	// that failed is tried again when the plugin asks again, without
@@ -162,10 +165,17 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	if w.OwnerName() != workspace.Personal {
 		return sidecar.TaskStart{}, errors.New("tasks run only in the user's own workspaces")
 	}
-	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, At: time.Now().UTC(), Unstarted: true}
+	rtKind := a.DefaultRuntimeFor(req.Origin)
+	now := time.Now().UTC()
+	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true}
 	if err := a.addGrant(g); err != nil {
 		return sidecar.TaskStart{}, fmt.Errorf("recording the task: %w", err)
 	}
+	var stored string
+	if rtKind != alrt.KindDSH {
+		stored = rtKind
+	}
+	_ = a.Tasks.Put(ws, tasks.Task{ID: sid, Title: req.Title, Source: plugin, Runtime: stored, CreatedAt: now, UpdatedAt: now})
 	return a.firstPrompt(ctx, g, req.Prompt)
 }
 

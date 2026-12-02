@@ -262,12 +262,25 @@ func (s *Shell) browserState(tab *browserTab) sidecar.BrowserState {
 	return st
 }
 
+func (v *wsView) cancelPendingPreview() {
+	if v == nil {
+		return
+	}
+	v.previewSeq++
+	v.previewing = ""
+	if v.previewCancel != nil {
+		v.previewCancel()
+		v.previewCancel = nil
+	}
+}
+
 // agentActed shows the pane in the workspace and says the Agent is at
 // work in it, for agentShown.
 func (s *Shell) agentActed(ws string, tab *browserTab) {
 	s.post(func() {
 		tab.agentAt = time.Now()
 		if v := s.views[ws]; v != nil {
+			v.cancelPendingPreview()
 			v.browsing = true
 		}
 		s.paneChanged(ws)
@@ -282,6 +295,7 @@ func (s *Shell) closeBrowser(ws string) {
 	tab := s.browsers[ws]
 	delete(s.browsers, ws)
 	if v := s.views[ws]; v != nil {
+		v.cancelPendingPreview()
 		v.browsing = false
 	}
 	s.mu.Unlock()
@@ -335,20 +349,38 @@ func (s *Shell) OpenFile(ctx context.Context, path string) error {
 // user says the person asked for the page themselves (a click on a file):
 // then it opens even while they hold the pane.
 func (s *Shell) showPage(ws, addr string, user bool) error {
+	return s.showPageForPreview(ws, addr, user, 0)
+}
+
+func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) error {
 	tab, err := s.browserTab(ws, true)
 	if err != nil {
 		return err
 	}
 	refused := false
+	superseded := false
 	s.now(func() {
+		v := s.view(ws)
+		if reqSeq != 0 {
+			if v == nil || v.previewSeq != reqSeq {
+				superseded = true
+				return
+			}
+		}
 		if refused = tab.held && !user; refused {
 			return
 		}
+		if reqSeq == 0 && v != nil {
+			v.cancelPendingPreview()
+		}
 		tab.address, tab.failed, tab.url, tab.agentAt = shownURL(addr), "", addr, time.Time{}
-		if v := s.view(ws); v != nil {
+		if v != nil {
 			v.browsing = true
 		}
 	})
+	if superseded {
+		return nil
+	}
 	if refused {
 		return errPaneHeld
 	}
@@ -360,30 +392,49 @@ func (s *Shell) showPage(ws, addr string, user bool) error {
 // kind: the pane comes up saying the preview is starting (the runtime may
 // have to start first), then shows the plugin's page. When the preview does
 // not start, the file opens with its default application and the notice
-// says why.
+// says why. A newer openPreview or explicit pane action cancels and supersedes
+// an in-flight openPreview so an older request never overwrites a newer pane.
 func (s *Shell) openPreview(ws, path string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	var was bool
+	var seq uint64
 	s.now(func() {
 		if v := s.view(ws); v != nil {
 			was = v.browsing
+			if v.previewCancel != nil {
+				v.previewCancel()
+			}
+			v.previewSeq++
+			seq = v.previewSeq
+			v.previewCancel = cancel
 			v.browsing, v.previewing = true, filepath.Base(path)
 		}
 	})
-	addr, err := s.App.OpenPreview(context.Background(), ws, path)
+	addr, err := s.App.OpenPreview(ctx, ws, path)
 	if err == nil {
-		err = s.showPage(ws, addr, true)
+		err = s.showPageForPreview(ws, addr, true, seq)
 	}
+	superseded := false
 	s.now(func() {
-		if v := s.views[ws]; v != nil {
-			v.previewing = ""
-			if err != nil {
-				v.browsing = was
-			}
+		v := s.views[ws]
+		if v == nil || v.previewSeq != seq {
+			superseded = true
+			return
 		}
-		if err != nil && !errors.Is(err, app.ErrNoPreview) {
+		v.previewCancel = nil
+		v.previewing = ""
+		if err != nil {
+			v.browsing = was
+		}
+		if err != nil && !errors.Is(err, app.ErrNoPreview) && !errors.Is(err, context.Canceled) {
 			s.notice = "预览没有打开：" + describePreview(err) + "。已改用默认程序打开 " + filepath.Base(path)
 		}
 	})
+	if superseded {
+		return
+	}
 	s.paneChanged(ws)
 	if err != nil {
 		s.openDefault(path)
@@ -409,6 +460,9 @@ func (s *Shell) browserToggle(c *ui.Context, pal *palette, v *wsView) {
 	}
 	if iconButton(c, pal, icGlobe, label, v.browsing).Clicked() {
 		v.browsing = !v.browsing
+		if !v.browsing {
+			v.cancelPendingPreview()
+		}
 		s.paneChanged(v.ws.ID)
 		if v.browsing && s.browsers[v.ws.ID] == nil {
 			ws := v.ws.ID
@@ -473,6 +527,7 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 			} else {
 				in := ui.TextInput(c, &tab.address).Placeholder("输入网址或搜索").Height(30).Grow(1).MinWidth(0).Label("网址")
 				if in.Submitted() && strings.TrimSpace(tab.address) != "" {
+					v.cancelPendingPreview()
 					u := typedURL(tab.address)
 					tab.address, tab.failed = u, ""
 					go page.LoadURL(u)
@@ -495,6 +550,7 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 				}
 			}
 			if iconButton(c, pal, icHide, "隐藏浏览器", false).Clicked() {
+				v.cancelPendingPreview()
 				v.browsing = false
 				s.paneChanged(v.ws.ID)
 			}

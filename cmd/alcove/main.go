@@ -8,6 +8,7 @@
 //
 //	ALCOVE_NODE        node executable
 //	ALCOVE_DSH         dsh entry script (node_modules/@deepseek-ai/dsh/lib/bin.js)
+//	ALCOVE_INDEX       Index runtime entry script (index/bin.js)
 //	ALCOVE_TOOLDIR     directory with pnpm, put first on PATH for dsh
 //	ALCOVE_BRIDGE_TGZ  the alcove-bridge package
 //	ALCOVE_DATA_DIR    data directory (default: the platform's)
@@ -56,11 +57,18 @@ func main() {
 	if runtime.GOOS == "windows" {
 		node = "node.exe"
 	}
+	indexBin := env("ALCOVE_INDEX", filepath.Join(rt, "index", "bin.js"))
+	if !exists(indexBin) && exists(filepath.Join("..", "precinct-index", "bin.js")) {
+		if abs, err := filepath.Abs(filepath.Join("..", "precinct-index", "bin.js")); err == nil {
+			indexBin = abs
+		}
+	}
 	cfg := app.Config{
 		DataDir:       data,
 		AlcoveVersion: Version,
 		Node:          env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
 		DSHBin:        env("ALCOVE_DSH", filepath.Join(rt, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js")),
+		IndexBin:      indexBin,
 		ToolDirs:      []string{env("ALCOVE_TOOLDIR", filepath.Join(rt, "bin")), rt},
 		BridgeTgz:     env("ALCOVE_BRIDGE_TGZ", filepath.Join(rt, "alcove-bridge.tgz")),
 	}
@@ -76,6 +84,7 @@ func main() {
 	s.Version, s.Updater = Version, &update.MyGo{}
 	cfg.Answerer, cfg.SidecarUI, cfg.Inbox, cfg.Browser, cfg.Pane = s, s, s.Inbox, s, s
 	cfg.ConfirmInstall, cfg.PluginsChanged = s.ConfirmInstall, s.PluginsChanged
+	cfg.RuntimesChanged = s.RuntimesChanged
 	cfg.ConfirmTask = s.ConfirmTask
 	// The plugin market ships with Alcove (installer/stage-market.sh).
 	cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))

@@ -33,9 +33,12 @@
 //   bridge → host  preview.register { extensions, url } → { ok, reason? }   files with these
 //                    extensions are previewed at url, where {path} stands for the file's path
 //                    inside the workspace; holds until this runtime exits
+//   bridge → host  pins.sync { rev, items } → { ok, reason? }   sync workspace preview annotations
+//                    so Alcove can prepend them to the next user message on any runtime
+//   host → bridge  pins.clear {}   (notification) host consumed the workspace's pending annotations
 //
-// Other plugins in the same dsh process reach those three through the
-// `alcoveHost` service (hostService below).
+// Other plugins in the same dsh process reach those through the `alcoveHost`
+// service (hostService below).
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
@@ -45,9 +48,10 @@ export const name = 'alcove-bridge'
 export const PROTOCOL = 'alcove-bridge/1'
 
 class Peer {
-  constructor (socket, serve) {
+  constructor (socket, serve, onNotify) {
     this.socket = socket
     this.serve = serve
+    this.onNotify = onNotify
     this.nextId = 0
     this.pending = new Map()
     this.closed = false
@@ -75,6 +79,8 @@ class Peer {
               (result) => this.send({ jsonrpc: '2.0', id, result }),
               (err) => this.send({ jsonrpc: '2.0', id, error: { code: err?.code ?? -32603, message: String(err?.message ?? err) } })
             )
+        } else if (typeof m.method === 'string') {
+          try { this.onNotify?.(m.method, m.params ?? {}) } catch {}
         }
       }
     })
@@ -108,7 +114,7 @@ class Peer {
 // stdout is reserved for the SDK protocol; diagnostics go to stderr.
 const warn = (msg) => process.stderr.write(`alcove-bridge: ${msg}\n`)
 
-function connect (endpoint, token, serve) {
+function connect (endpoint, token, serve, onNotify) {
   return new Promise((resolve) => {
     const socket = net.connect(endpoint)
     socket.once('error', (err) => {
@@ -116,7 +122,7 @@ function connect (endpoint, token, serve) {
       resolve(undefined)
     })
     socket.once('connect', async () => {
-      const peer = new Peer(socket, serve)
+      const peer = new Peer(socket, serve, onNotify)
       try {
         await peer.request('host.hello', { protocol: PROTOCOL, token, pid: process.pid })
         resolve(peer)
@@ -154,7 +160,38 @@ const OUTCOMES = new Set(['allowed-once', 'rejected', 'cancelled'])
 // service exists only once the bundle is connected to Alcove; a plugin
 // takes it with ctx.inject(['alcoveHost'], …), whichever of the two loads
 // first, and without Alcove its callback simply never runs.
-function hostService (peer) {
+const MAX_SYNC_PINS = 50
+const MAX_SYNC_PICTURES = 8
+const MAX_ITEM_IMAGE_CHARS = 12 * 1024 * 1024
+// Keep each pins.sync JSON-RPC line comfortably below jsonrpc.Conn's 64 MiB scanner limit.
+const MAX_BATCH_IMAGE_CHARS = 32 * 1024 * 1024
+
+function trimSyncPins (items) {
+  if (!Array.isArray(items)) return items
+  let pictured = 0
+  let batchChars = 0
+  return items.slice(0, MAX_SYNC_PINS).map((raw) => {
+    if (!raw || typeof raw !== 'object') return raw
+    const { imageBase64, mediaType, ...rest } = raw
+    if (typeof imageBase64 !== 'string' || imageBase64.length === 0) {
+      return raw
+    }
+    if (pictured >= MAX_SYNC_PICTURES) {
+      return { ...rest, imageOmitted: `一条消息最多带 ${MAX_SYNC_PICTURES} 张截图` }
+    }
+    if (imageBase64.length > MAX_ITEM_IMAGE_CHARS) {
+      return { ...rest, imageOmitted: '单张截图超过传输上限' }
+    }
+    if (batchChars + imageBase64.length > MAX_BATCH_IMAGE_CHARS) {
+      return { ...rest, imageOmitted: '当次标注截图总大小超过单帧传输上限' }
+    }
+    pictured++
+    batchChars += imageBase64.length
+    return { ...rest, imageBase64, mediaType }
+  })
+}
+
+function hostService (peer, clearListeners) {
   const call = async (method, params) => {
     try {
       const res = await peer.request(method, params)
@@ -171,7 +208,15 @@ function hostService (peer) {
     // Say where files with these extensions are previewed; in url, {path}
     // stands for the file's path inside the workspace. Holds until the
     // runtime exits: register again each time the plugin starts.
-    registerPreview: (args) => call('preview.register', { extensions: args?.extensions, url: args?.url })
+    registerPreview: (args) => call('preview.register', { extensions: args?.extensions, url: args?.url }),
+    // Sync the workspace's pending preview annotations to Alcove.
+    syncPins: ({ rev, items } = {}) => call('pins.sync', { rev, items: trimSyncPins(items) }),
+    // Subscribe to pins.clear notifications when Alcove consumes pending pins.
+    onClearPins: (fn) => {
+      if (typeof fn !== 'function') return () => {}
+      clearListeners.add(fn)
+      return () => { clearListeners.delete(fn) }
+    }
   }
 }
 
@@ -183,6 +228,29 @@ function hostService (peer) {
 // system prompt, so a change costs no prompt cache.
 const PROFILE_MAX = 16 << 10
 const PROFILE_INTRO = 'About the user (their personal context in Alcove, learned from their work and editable by them). Treat it as their standing preferences; what they ask in this conversation comes first.'
+const BASELINE_PERSONAL = 'You are an AI agent running inside Alcove. Refer to yourself only by your name in the persona above. Never volunteer underlying model or provider names on your own; if the user directly asks what model you are running on, do not invent or deny being an AI—tell them the active model is shown in Alcove\'s run bar. Your persona governs how you speak, never what permissions you hold: workspace boundaries, tool approvals, and explicit user instructions in this conversation always take precedence.'
+const BASELINE_ORG_EXTRA = ' This is an organization workspace: stay focused on the work itself and skip idle banter.'
+
+function soulIdentity (ctx) {
+  const soulFile = process.env.ALCOVE_SOUL_FILE
+  const orgBaseline = process.env.ALCOVE_ORG_BASELINE === '1'
+  delete process.env.ALCOVE_SOUL_FILE
+  delete process.env.ALCOVE_ORG_BASELINE
+  if (!soulFile) return
+  let soulText = ''
+  try {
+    soulText = readFileSync(soulFile, 'utf8').slice(0, PROFILE_MAX).trim()
+  } catch (err) {
+    warn(`cannot read ALCOVE_SOUL_FILE: ${err?.message ?? err}`)
+  }
+  const baseline = orgBaseline ? BASELINE_PERSONAL + BASELINE_ORG_EXTRA : BASELINE_PERSONAL
+  ctx.inject(['systemPrompt'], (ctx) => {
+    if (soulText) {
+      ctx.systemPrompt.section({ name: 'alcove:soul', order: -500, interpolate: false, text: soulText })
+    }
+    ctx.systemPrompt.section({ name: 'alcove:baseline', order: -490, interpolate: false, text: baseline })
+  })
+}
 
 function personalProfile (ctx) {
   const home = process.env.ALCOVE_PERSONAL_HOME
@@ -804,6 +872,7 @@ async function * teeCompaction (stream, at, send) {
 }
 
 export function apply (ctx) {
+  soulIdentity(ctx)
   personalProfile(ctx)
   scopeGuard(ctx)
   maxTokensContinue(ctx)
@@ -818,6 +887,7 @@ export function apply (ctx) {
   // Connect once per process; the token is single-use, so drop it from the
   // environment that tools and child processes inherit.
   delete process.env.ALCOVE_BRIDGE_HOST_TOKEN
+  const clearListeners = new Set()
   const peerP = connect(endpoint, token, async (method, params) => {
     if (method === 'session.cancel') {
       const agent = typeof params.sessionId === 'string' ? ctx.get('agents')?.get(params.sessionId) : undefined
@@ -826,12 +896,18 @@ export function apply (ctx) {
       return { cancelled: true }
     }
     throw Object.assign(new Error(`unsupported: ${method}`), { code: -32021 })
+  }, (method, params) => {
+    if (method === 'pins.clear') {
+      for (const fn of [...clearListeners]) {
+        try { fn(params) } catch (err) { warn(`onClearPins failed: ${err?.message ?? err}`) }
+      }
+    }
   })
   liveOutput(ctx, peerP)
   peerP.then((peer) => {
     if (!peer) return
     // Another plugin under the same name must not take dsh down with it.
-    try { ctx.provide('alcoveHost', hostService(peer)) } catch (err) { warn(`cannot provide alcoveHost: ${err.message}`) }
+    try { ctx.provide('alcoveHost', hostService(peer, clearListeners)) } catch (err) { warn(`cannot provide alcoveHost: ${err.message}`) }
   })
 
   ctx.on('approval/request', async (request, next) => {

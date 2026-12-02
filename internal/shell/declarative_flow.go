@@ -1,0 +1,413 @@
+package shell
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+)
+
+// Flow pages (settings_page v1.1): a page that leads with a hero, shows a
+// board of lanes, timelines, lists and diffs, and splits the rest into a
+// main column and an aside. Sections are laid out in their order; the
+// first main or aside section places both columns.
+
+var flowDisplays = map[string]bool{"hero": true, "lanes": true, "timeline": true, "list": true, "diff": true}
+
+// flow reports whether the page uses any of v1.1; older pages keep the
+// settings box.
+func (p settingsPage) flow() bool {
+	if p.Layout == "wide" {
+		return true
+	}
+	for _, sec := range p.Sections {
+		if flowDisplays[sec.Display] || sec.Place != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// toneColor is a tone's color: the task states' colors, the theme's
+// danger and accent, and the faint gray of anything else.
+func toneColor(c *ui.Context, pal *palette, tone string) ui.Color {
+	t := c.Theme()
+	switch tone {
+	case "running":
+		return pal.running
+	case "waiting":
+		return pal.waiting
+	case "done":
+		return pal.done
+	case "danger":
+		return t.Danger
+	case "accent":
+		return t.Accent
+	}
+	return pal.subtle
+}
+
+// chips draws each chip as a word on a capsule tinted in its tone; an
+// untoned chip is a quiet tag.
+func chips(c *ui.Context, pal *palette, list []chip) {
+	t := c.Theme()
+	for i, ch := range list {
+		if ch.Label == "" {
+			continue
+		}
+		txt := ui.Text(c, ch.Label).Key(i).FontSize(11).FontWeight(500).Padding(1, 7).Radius(6).SingleLine().Shrink(0)
+		if ch.Tone == "" {
+			txt.TextColor(t.TextMuted).Background(pal.selected)
+			continue
+		}
+		col := toneColor(c, pal, ch.Tone)
+		txt.TextColor(col.Mix(t.Text, 0.3)).Background(col.Alpha(0.12))
+	}
+}
+
+// person is a name's first letter in the alcove's arch.
+func person(c *ui.Context, pal *palette, name string, size float32) {
+	r, _ := utf8.DecodeRuneInString(strings.TrimSpace(name))
+	if r == utf8.RuneError {
+		r = '?'
+	}
+	archTile(c, pal, strings.ToUpper(string(r)), size, pal.avatar)
+}
+
+func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct sidecar.Contribution, f *settingsForm, narrow bool, title string) {
+	t := c.Theme()
+	secs := f.page.Sections
+	var main, aside []int
+	for i, sec := range secs {
+		switch sec.Place {
+		case "main":
+			main = append(main, i)
+		case "aside":
+			aside = append(aside, i)
+		}
+	}
+	// The aside is too narrow for labels beside their controls.
+	column := func(list []int, narrow bool) {
+		for _, i := range list {
+			s.flowSection(c, pal, plugin, ct.ID, f, secs[i], i, narrow)
+		}
+	}
+	placed := false
+	ui.Column(c).Key(ct.ID).Gap(20).Children(func() {
+		if title != "" {
+			display(c, pal, title, 22)
+		}
+		if f.err != "" {
+			ui.Row(c).Padding(10, 14).Gap(8).AlignItems(ui.Center).Radius(10).Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.16)).Children(func() {
+				ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
+				ui.Text(c, f.err).FontSize(13).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
+			})
+		}
+		for i, sec := range secs {
+			if sec.Place != "main" && sec.Place != "aside" {
+				s.flowSection(c, pal, plugin, ct.ID, f, sec, i, narrow)
+				continue
+			}
+			if placed {
+				continue
+			}
+			placed = true
+			if narrow || len(main) == 0 || len(aside) == 0 {
+				ui.Column(c).Key("columns").Gap(16).Children(func() { column(append(append([]int{}, main...), aside...), narrow) })
+				continue
+			}
+			ui.Row(c).Key("columns").Gap(20).Wrap().AlignItems(ui.Start).Children(func() {
+				ui.Column(c).Grow(2).Basis(460).MinWidth(0).Gap(16).Children(func() { column(main, false) })
+				ui.Column(c).Grow(1).Basis(300).MinWidth(0).Gap(16).Children(func() { column(aside, true) })
+			})
+		}
+		// A page with inputs keeps its 保存 unless it says submit: false, as the settings box does.
+		if f.page.Submit != nil && !*f.page.Submit {
+			return
+		}
+		for _, sec := range secs {
+			for _, fd := range sec.Fields {
+				if fd.Type == "button" {
+					continue
+				}
+				ui.Row(c).Key("save").Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+					if f.status != "" && !f.dirty {
+						ui.Text(c, f.status).FontSize(12.5).TextColor(t.TextMuted)
+					}
+					if f.busy {
+						ui.Spinner(c)
+					}
+					if primaryButton(c, "保存", !f.busy) {
+						s.submit(plugin, ct.ID, f, "submit")
+					}
+				})
+				return
+			}
+		}
+	})
+}
+
+func (s *Shell) flowSection(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int, narrow bool) {
+	switch sec.Display {
+	case "hero":
+		s.heroView(c, pal, plugin, id, f, sec, key)
+	case "lanes":
+		s.lanesView(c, pal, plugin, id, f, sec, key)
+	case "timeline", "list":
+		entriesView(c, pal, sec, key)
+	case "diff":
+		s.diffView(c, pal, plugin, id, f, sec, key)
+	case "card":
+		s.sectionCard(c, pal, plugin, id, f, sec, key, true)
+	default:
+		ui.Column(c).Key(key).Children(func() {
+			settingsGroup(c, pal, "", func() { s.sectionView(c, pal, plugin, id, f, sec, narrow) })
+		})
+	}
+}
+
+// buttons draws a section's buttons; each sends its id.
+func (s *Shell) buttons(c *ui.Context, plugin, id string, f *settingsForm, fields []settingsField) {
+	for _, fd := range fields {
+		if fd.Type != "button" || f.values[fd.ID] == nil {
+			continue
+		}
+		label := fd.Label
+		if label == "" {
+			label = fd.ID
+		}
+		if styledButton(c, label, fd.Style).Key(fd.ID).Disabled(f.busy).Clicked() && !f.busy {
+			s.submit(plugin, id, f, fd.ID)
+		}
+	}
+}
+
+// heroView heads a page: its title large in the serif, chips and a few
+// lines under it, the section's selects and buttons on the right, and the
+// caption as a line of news in the section's tone.
+func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
+	t := c.Theme()
+	ui.Column(c).Key(key).Gap(14).Padding(2, 2, 4).Children(func() {
+		ui.Row(c).Gap(20).Wrap().AlignItems(ui.Start).Children(func() {
+			ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(10).Children(func() {
+				if sec.Title != "" {
+					display(c, pal, sec.Title, 30).LineHeight(1.25).Selectable()
+				}
+				if len(sec.Chips) > 0 {
+					ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() { chips(c, pal, sec.Chips) })
+				}
+				if sec.Description != "" {
+					ui.Text(c, sec.Description).FontSize(13.5).LineHeight(1.6).TextColor(t.TextMuted).MaxWidth(680).Selectable()
+				}
+			})
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Shrink(0).Padding(4, 0, 0).Children(func() {
+				for _, fd := range sec.Fields {
+					v := f.values[fd.ID]
+					if fd.Type != "select" || v == nil {
+						continue
+					}
+					if ui.Select(c, &v.text, optionLabels(fd.Options)).Label(fd.Label).Disabled(f.busy).Width(220).Changed() {
+						f.dirty, f.status = true, ""
+						if fd.Action != "" && !f.busy {
+							s.submit(plugin, id, f, fd.Action)
+						}
+					}
+				}
+				s.buttons(c, plugin, id, f, sec.Fields)
+			})
+		})
+		if sec.Caption != "" {
+			col := toneColor(c, pal, sec.Tone)
+			ui.Row(c).Padding(6, 12, 6, 10).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Start).Radius(14).Background(col.Alpha(0.1)).Children(func() {
+				dot(c, col)
+				ui.Text(c, sec.Caption).FontSize(12.5).TextColor(t.Text.Mix(col, 0.25)).MinWidth(0).Selectable()
+			})
+		}
+	})
+}
+
+// lanesView is a board: a lane per column, its head tinted in its tone
+// under an arch, its items as slips of paper that open when clicked.
+// Lanes wrap onto a second row on a narrow sheet.
+func (s *Shell) lanesView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
+	t := c.Theme()
+	ui.Column(c).Key(key).Gap(10).Children(func() {
+		if sec.Title != "" || sec.Description != "" {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+				ui.Text(c, sec.Title).FontSize(13).Bold()
+				ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			})
+		}
+		ui.Row(c).Gap(10).Wrap().AlignItems(ui.Stretch).Children(func() {
+			for li, ln := range sec.Lanes {
+				s.laneView(c, pal, plugin, id, f, ln, li)
+			}
+		})
+	})
+}
+
+func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, ln lane, key int) {
+	t := c.Theme()
+	col := toneColor(c, pal, ln.Tone)
+	ui.Column(c).Key(key).Grow(1).Basis(168).MinWidth(0).Gap(8).Padding(12, 8, 8).Radius(24, 24, 12, 12).
+		Background(col.Alpha(0.06)).Border(1, col.Alpha(0.14)).Children(func() {
+		ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 6, 4).Children(func() {
+			dot(c, col)
+			ui.Text(c, ln.Title).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
+			count := len(ln.Items)
+			if ln.Count != nil {
+				count = *ln.Count
+			}
+			ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+		})
+		if len(ln.Items) == 0 {
+			ui.Text(c, ln.Empty).FontSize(12).TextColor(pal.subtle).TextAlign(ui.Center).Padding(18, 8)
+		}
+		for i, it := range ln.Items {
+			s.laneItemView(c, pal, plugin, id, f, it, i, col)
+		}
+	})
+}
+
+func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, it laneItem, key int, laneCol ui.Color) {
+	t := c.Theme()
+	card := ui.Column(c).Key(key).Gap(8).Padding(10, 12).Radius(10).Background(pal.content).Border(1, pal.hairline).Transition(fade)
+	if it.ID != "" {
+		card.Cursor(ui.CursorPointer).Focusable().Label(it.Title)
+		if card.Hovered() || card.FocusVisible() {
+			card.Border(1, laneCol.Alpha(0.6)).Shadow(0, 6, 16, -6, pal.shadow.Alpha(2.5))
+		}
+	}
+	card.Children(func() {
+		if len(it.Chips) > 0 {
+			ui.Row(c).Gap(4).Wrap().Children(func() { chips(c, pal, it.Chips) })
+		}
+		ui.Text(c, it.Title).FontSize(13).FontWeight(500).LineHeight(1.4).MaxLines(3).Ellipsis("…")
+		if it.Note != "" {
+			tone := it.Tone
+			if tone == "" {
+				tone = "waiting"
+			}
+			ui.Text(c, it.Note).FontSize(11.5).LineHeight(1.4).TextColor(toneColor(c, pal, tone).Mix(t.Text, 0.2)).MaxLines(2).Ellipsis("…")
+		}
+		if it.Person == "" && it.Caption == "" {
+			return
+		}
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			if it.Person != "" {
+				person(c, pal, it.Person, 18)
+				ui.Text(c, it.Person).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			}
+			ui.Spacer(c)
+			if it.Caption != "" {
+				ui.Text(c, it.Caption).FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(0)
+			}
+		})
+	})
+	if it.ID != "" && card.Clicked() && !f.busy {
+		s.submit(plugin, id, f, it.ID)
+	}
+}
+
+// entriesView is a list (people, files) or a timeline: entries on a rail,
+// each with a dot in its tone.
+func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
+	t := c.Theme()
+	timeline := sec.Display == "timeline"
+	paperCard(c, pal).Key(key).Padding(6, 0).Children(func() {
+		if sec.Title != "" {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 16, 4).Children(func() {
+				ui.Text(c, sec.Title).FontSize(14).FontWeight(600)
+				ui.Text(c, sec.Caption).FontSize(12).TextColor(pal.subtle)
+			})
+		}
+		ui.Column(c).Children(func() {
+			if len(sec.Entries) == 0 && sec.Description != "" {
+				ui.Text(c, sec.Description).FontSize(12.5).TextColor(t.TextMuted).Padding(10, 16)
+			}
+			last := len(sec.Entries) - 1
+			for j, e := range sec.Entries {
+				row := ui.Row(c).Key(j).Gap(12).AlignItems(ui.Start).Padding(9, 16)
+				if timeline {
+					first, end := j == 0, j == last
+					row.Draw(func(p *ui.Painter, r ui.Rect) {
+						top, bot := r.Y, r.Y+r.H
+						if first {
+							top = r.Y + 15
+						}
+						if end {
+							bot = r.Y + 15
+						}
+						p.Fill(ui.Rect{X: r.X + 16 + 4.75, Y: top, W: 1.5, H: bot - top}, pal.hairline, 0)
+					})
+				}
+				row.Children(func() {
+					switch {
+					case timeline:
+						ui.Box(c).Size(11, 11).Radius(5.5).Background(toneColor(c, pal, e.Tone)).Border(2, pal.content).Margin(3, 0, 0).Shrink(0)
+					case e.Person != "":
+						person(c, pal, e.Person, 28)
+					}
+					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, e.Title).FontSize(13).FontWeight(500)
+							chips(c, pal, e.Chips)
+							if timeline {
+								ui.Spacer(c)
+								ui.Text(c, e.Caption).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
+							}
+						})
+						if !timeline && e.Caption != "" {
+							ui.Text(c, e.Caption).FontSize(11.5).TextColor(t.TextMuted)
+						}
+						if e.Text != "" {
+							ui.Text(c, e.Text).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+						}
+					})
+				})
+			}
+		})
+	})
+}
+
+// diffView is one changed file: its path and change on a head with its
+// buttons, then its lines, added on green and removed on red.
+func (s *Shell) diffView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
+	t := c.Theme()
+	paperCard(c, pal).Key(key).Clip().Children(func() {
+		ui.Row(c).Padding(10, 12, 10, 14).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted)
+			ui.Text(c, sec.Title).Font(pal.mono).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			chips(c, pal, sec.Chips)
+			ui.Spacer(c)
+			s.buttons(c, plugin, id, f, sec.Fields)
+		})
+		if sec.Description != "" {
+			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Padding(0, 14, 10)
+		}
+		if len(sec.Lines) == 0 {
+			return
+		}
+		ui.Column(c).Padding(4, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Background(pal.code).Children(func() {
+			for j, ln := range sec.Lines {
+				sign, col := " ", t.TextMuted
+				row := ui.Row(c).Key(j).Gap(10).Padding(1, 14)
+				switch ln.Op {
+				case "add":
+					sign, col = "+", pal.done
+					row.Background(pal.done.Alpha(0.1))
+				case "remove":
+					sign, col = "-", t.Danger
+					row.Background(t.Danger.Alpha(0.09))
+				}
+				row.Children(func() {
+					ui.Text(c, sign).Font(pal.mono).FontSize(12).TextColor(col).Width(8).Shrink(0)
+					ui.Text(c, ln.Text).Font(pal.mono).FontSize(12).LineHeight(1.55).Grow(1).MinWidth(0).Selectable()
+				})
+			}
+		})
+	})
+}

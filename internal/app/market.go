@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -13,6 +14,30 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
+
+const dovetailPlugin = "@precinct/dovetail"
+const officialMarketIndexJSON = `"https://yiyismallti.github.io/alcove-releases/plugins/index.json"`
+
+// The host supplies the default even for a Dovetail sidecar carried over from
+// an older installation. Saved addresses take precedence.
+func withDefaultMarketIndex(value json.RawMessage) json.RawMessage {
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(value, &settings); err != nil {
+		return value
+	}
+	if raw := settings["index"]; len(raw) != 0 {
+		var index string
+		if err := json.Unmarshal(raw, &index); err != nil || strings.TrimSpace(index) != "" {
+			return value
+		}
+	}
+	if settings == nil {
+		settings = make(map[string]json.RawMessage)
+	}
+	settings["index"] = json.RawMessage(officialMarketIndexJSON)
+	effective, _ := json.Marshal(settings)
+	return effective
+}
 
 // market is the host side of a plugin market (plugin_install cap). The
 // market only finds and downloads packages; Alcove checks each one like a
