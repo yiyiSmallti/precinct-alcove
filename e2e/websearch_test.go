@@ -401,7 +401,9 @@ func TestWebSearch(t *testing.T) {
 		err = fmt.Errorf("an address with no scheme: problem %q", problem)
 	}
 	if err == nil {
-		set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: app.SearchModel, Credential: "deleted-credential"} })
+		set(func(s *app.Settings) {
+			s.WebSearch = app.WebSearch{Kind: app.SearchModel, Credential: "deleted-credential"}
+		})
 		if p := a.WebSearchProblem(); !strings.Contains(p, "删除") {
 			err = fmt.Errorf("deleted credential: problem %q", p)
 		} else {
@@ -424,7 +426,9 @@ func TestWebSearch(t *testing.T) {
 		// which has no key here and fails as a tool error, not a launch).
 		// Nothing goes to the search service any more: the last choice that
 		// ran (Tavily, step 4) is not kept on.
-		set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: app.SearchModel, Credential: "deleted-credential"} })
+		set(func(s *app.Settings) {
+			s.WebSearch = app.WebSearch{Kind: app.SearchModel, Credential: "deleted-credential"}
+		})
 		_, err = send()
 		if reqs := search.take(); err == nil && len(reqs) != 0 {
 			err = fmt.Errorf("the search service still got %d requests, first %s", len(reqs), reqs[0].Path)
@@ -452,7 +456,23 @@ func TestWebSearch(t *testing.T) {
 		search.noSearch = false
 		search.mu.Unlock()
 	}
-	r.step("设置页「试一下」：能搜的模型列出结果；不会搜的模型说明没有联网搜索", err, got)
+	if err == nil {
+		// A DeepSeek credential with its chat address written out (…/v1)
+		// searches at DeepSeek's Anthropic path under it, as with the
+		// address left out.
+		ds, e := a.Creds.Add("DeepSeek 写明地址", "deepseek-official", search.URL+"/v1", "sk-ds-base-e2e", "deepseek-v4-pro")
+		if e == nil {
+			search.take()
+			_, e = a.TestWebSearch(ctx, app.WebSearch{Kind: app.SearchModel, Credential: ds.ID}, "OceanStor 5310")
+		}
+		reqs := search.take()
+		if e != nil || len(reqs) != 1 || reqs[0].Path != "/anthropic/v1/messages" {
+			err = fmt.Errorf("DeepSeek with a base address: %v, requests %v", e, reqs)
+		} else {
+			got += "；DeepSeek 写明地址时请求 " + reqs[0].Path
+		}
+	}
+	r.step("设置页「试一下」：能搜的模型列出结果；不会搜的模型说明没有联网搜索；DeepSeek 写明地址时走它的 /anthropic", err, got)
 	_ = runtimes
 }
 

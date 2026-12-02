@@ -98,8 +98,12 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 						for k, v := range st.WebSearchEarlier {
 							earlier[k] = v
 						}
-						if cur.Kind != "" && (cur.Model != "" || cur.BaseURL != "") {
+						// What the old choice has now, cleared overrides too,
+						// so switching back never brings back one removed.
+						if cur.Model != "" || cur.BaseURL != "" {
 							earlier[cur.Key()] = cur
+						} else {
+							delete(earlier, cur.Key())
 						}
 						next := ch.ws
 						if was, ok := earlier[next.Key()]; ok {

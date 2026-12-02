@@ -325,10 +325,14 @@ func SearchEndpoint(c Credential) (string, bool) {
 	}
 	switch {
 	case c.Provider == "deepseek-official":
-		if c.BaseURL != "" {
-			return v1(c.BaseURL), true
+		// The credential's base is DeepSeek's chat (OpenAI) address, with or
+		// without /v1; its Anthropic Messages API is /anthropic under it.
+		base := strings.TrimRight(c.BaseURL, "/")
+		if base == "" {
+			base = "https://api.deepseek.com"
 		}
-		return "https://api.deepseek.com/anthropic/v1", true
+		base = strings.TrimSuffix(strings.TrimSuffix(base, "/v1"), "/anthropic")
+		return base + "/anthropic/v1", true
 	case c.Provider == "anthropic":
 		return "https://api.anthropic.com/v1", true
 	case c.Provider == Custom && c.API == "anthropic-messages" && c.BaseURL != "":
