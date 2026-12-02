@@ -6,6 +6,7 @@
 #   runtime/node_modules/@deepseek-ai/dsh    dsh, locked version, and pnpm
 #   runtime/bin/pnpm[.cmd]                   pnpm shim (bundled node + pnpm),
 #                                            for dsh's plugin installs
+#   runtime/index/                           built-in Index runtime (@precinct/index)
 #   runtime/alcove-bridge.tgz                the bridge bundle
 #
 # Usage: installer/stage-runtime.sh darwin-arm64|darwin-amd64|windows-amd64
@@ -178,6 +179,15 @@ SH
   fi
   (cd "$root/bridge" && npm pack --silent --pack-destination "$tmp" >/dev/null)
   mv "$tmp"/precinct-alcove-bridge-*.tgz "$out/alcove-bridge.tgz"
+  local idx=${PRECINCT_INDEX_DIR:-$root/../precinct-index}
+  if [ -f "$idx/bin.js" ]; then
+    mkdir -p "$out/index"
+    cp "$idx/bin.js" "$idx/package.json" "$idx/LICENSE" "$out/index/"
+    cp -R "$idx/lib" "$out/index/lib"
+  else
+    echo "stage-runtime: precinct-index not found at $idx" >&2
+    exit 1
+  fi
   cp "$tmp/NODE-LICENSE" "$out/"
 }
 

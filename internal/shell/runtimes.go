@@ -9,8 +9,8 @@ import (
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
-// The runtime panel (settings, 运行时): the running dsh runtimes, one per
-// open workspace plus those plugins started, each to pin or stop.
+// The runtime panel (settings, 运行时): default runtimes for personal tasks,
+// installed built-in and plugin runtimes, and currently running processes.
 
 // runtimesState is the runtime panel's own state, by runtime key.
 type runtimesState struct {
@@ -20,8 +20,193 @@ type runtimesState struct {
 	ticking  bool // a look again is scheduled
 }
 
+func (s *Shell) runtimeList() []alrt.ProviderInfo {
+	if len(s.availRuntimes) > 0 {
+		return s.availRuntimes
+	}
+	if s.App != nil {
+		return s.App.AvailableRuntimes()
+	}
+	return []alrt.ProviderInfo{{Kind: alrt.KindDSH, Title: "dsh", Builtin: true, Ready: true}}
+}
+
+func (s *Shell) readyRuntimes() []alrt.ProviderInfo {
+	var out []alrt.ProviderInfo
+	for _, r := range s.runtimeList() {
+		if r.Ready {
+			out = append(out, r)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, alrt.ProviderInfo{Kind: alrt.KindDSH, Title: "dsh", Builtin: true, Ready: true})
+	}
+	return out
+}
+
+func (s *Shell) isRuntimeReady(kind string) bool {
+	kind = alrt.NormalizeKind(kind)
+	for _, r := range s.runtimeList() {
+		if r.Kind == kind {
+			return r.Ready
+		}
+	}
+	return false
+}
+
+func (s *Shell) runtimeTitle(kind string) string {
+	kind = alrt.NormalizeKind(kind)
+	for _, r := range s.runtimeList() {
+		if r.Kind == kind && r.Title != "" {
+			return r.Title
+		}
+	}
+	switch kind {
+	case alrt.KindDSH:
+		return "dsh"
+	case alrt.KindIndex:
+		return "Index"
+	case "pi":
+		return "Pi"
+	case "codex":
+		return "Codex"
+	}
+	return kind
+}
+
+type rtOption struct {
+	kind  string
+	label string
+}
+
+func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOption, string) {
+	var opts []rtOption
+	if followLabel != "" {
+		opts = append(opts, rtOption{kind: "", label: followLabel})
+	}
+	normCur := cur
+	if followLabel == "" {
+		normCur = alrt.NormalizeKind(cur)
+	} else if cur != "" {
+		normCur = alrt.NormalizeKind(cur)
+	}
+	foundCur := normCur == ""
+	for _, r := range s.readyRuntimes() {
+		lbl := r.Title
+		if followLabel == "" && r.Kind == alrt.KindDSH {
+			lbl += "（内置默认）"
+		}
+		if r.Kind == normCur {
+			foundCur = true
+		}
+		opts = append(opts, rtOption{kind: r.Kind, label: lbl})
+	}
+	if !foundCur && normCur != "" {
+		opts = append(opts, rtOption{kind: normCur, label: s.runtimeTitle(normCur) + "（未安装或未就绪）"})
+	}
+	picked := opts[0].label
+	for _, o := range opts {
+		if o.kind == normCur {
+			picked = o.label
+			break
+		}
+	}
+	return opts, picked
+}
+
 func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
+
+	settingsGroup(c, pal, "默认运行时", func() {
+		prefRow(c, pal, "新建会话", "在个人工作区发起新对话时默认选中的运行时；发第一条消息前也可以在输入框下方直接切换。组织工作区固定使用 dsh。", func() {
+			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
+			labels := make([]string, len(opts))
+			for i, o := range opts {
+				labels[i] = o.label
+			}
+			if ui.Select(c, &pick, labels).Label("新建会话默认运行时").Width(220).Changed() {
+				for _, o := range opts {
+					if o.label == pick {
+						st := s.settings
+						st.DefaultRuntime = o.kind
+						if st.DefaultRuntime == alrt.KindDSH {
+							st.DefaultRuntime = ""
+						}
+						s.saveSettings(st)
+						break
+					}
+				}
+			}
+		})
+		prefRow(c, pal, "日常任务", "日常助手（daily）在个人工作区为你发起任务时使用的运行时。", func() {
+			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话")
+			labels := make([]string, len(opts))
+			for i, o := range opts {
+				labels[i] = o.label
+			}
+			if ui.Select(c, &pick, labels).Label("日常任务默认运行时").Width(220).Changed() {
+				for _, o := range opts {
+					if o.label == pick {
+						st := s.settings
+						st.DailyTaskRuntime = o.kind
+						s.saveSettings(st)
+						break
+					}
+				}
+			}
+		})
+		prefRow(c, pal, "定时任务", "定时触发的任务在个人工作区执行时使用的运行时。", func() {
+			opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随日常任务")
+			labels := make([]string, len(opts))
+			for i, o := range opts {
+				labels[i] = o.label
+			}
+			if ui.Select(c, &pick, labels).Label("定时任务默认运行时").Width(220).Changed() {
+				for _, o := range opts {
+					if o.label == pick {
+						st := s.settings
+						st.ScheduledTaskRuntime = o.kind
+						s.saveSettings(st)
+						break
+					}
+				}
+			}
+		})
+	})
+
+	avail := s.runtimeList()
+	settingsGroup(c, pal, "已安装的运行时", func() {
+		for _, rt := range avail {
+			ui.Row(c).Key("avail:"+rt.Kind).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, rt.Title).FontSize(13).FontWeight(600)
+						if rt.Builtin {
+							tag(c, pal, "内置")
+						} else if rt.Plugin != "" {
+							tag(c, pal, rt.Plugin)
+						}
+					})
+					desc := "Alcove 宿主内置运行时"
+					switch rt.Kind {
+					case alrt.KindDSH:
+						desc = "内置 DeepSeek Harness 运行时，支持工作区插件与完整会话工具链。"
+					case alrt.KindIndex:
+						desc = "内置轻量自研运行时（@precinct/index），共享系统凭据、审批与个人上下文。"
+					default:
+						desc = "由插件提供的可选运行时，使用 Alcove 系统凭据与隔离目录运行。"
+					}
+					ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
+				})
+				if rt.Ready {
+					status(c, pal.done, "已就绪")
+				} else {
+					status(c, pal.subtle, "未就绪")
+				}
+			})
+		}
+	})
+	ui.Text(c, "Pi（@precinct/pi）与 Codex（@precinct/codex）可在侧栏「插件」页按需安装；卸载后已绑定该运行时的旧任务会明确提示未安装，不会静默降级到其它运行时。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 2)
+
 	list := s.App.RunningRuntimes()
 	settingsGroup(c, pal, fmt.Sprintf("运行中 · %d", len(list)), func() {
 		if len(list) == 0 {
@@ -51,6 +236,7 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
+				tag(c, pal, s.runtimeTitle(info.Kind))
 				if !owned {
 					tag(c, pal, "插件")
 				}

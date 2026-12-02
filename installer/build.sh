@@ -11,7 +11,7 @@
 #                                            # sign with a fixed identity, not ad hoc
 #   ALCOVE_UPLOAD=1 installer/build.sh darwin-arm64 darwin-amd64
 #                                            # also upload to a draft release of
-#                                            # yiyiSmallti/alcove-releases (publish it
+#                                            # yiyiSmallti/precinct-alcove (publish it
 #                                            # to ship the update)
 #
 # Updates are signed with the key of `go tool mygo keygen`: the

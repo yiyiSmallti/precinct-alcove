@@ -1,0 +1,150 @@
+{
+ "id": "cloister-projects",
+ "layout": "wide",
+ "sections": [
+  {
+   "title": "成员与设置",
+   "description": "管理「官网改版」的成员、代码仓库和自动合并。",
+   "display": "hero",
+   "fields": [
+    {
+     "id": "issue.back",
+     "type": "button",
+     "label": "返回看板"
+    }
+   ]
+  },
+  {
+   "title": "成员",
+   "caption": "3 人",
+   "description": "项目还没有成员。",
+   "display": "list",
+   "place": "main",
+   "entries": [
+    {
+     "title": "王磊",
+     "caption": "负责人，wanglei",
+     "person": "王磊",
+     "chips": [
+      {
+       "label": "空闲"
+      }
+     ]
+    },
+    {
+     "title": "李雪",
+     "caption": "成员，lixue",
+     "person": "李雪",
+     "chips": [
+      {
+       "label": "2 项在手",
+       "tone": "running"
+      }
+     ]
+    },
+    {
+     "title": "赵宇",
+     "caption": "成员，zhaoyu",
+     "person": "赵宇",
+     "chips": [
+      {
+       "label": "2 项在手",
+       "tone": "running"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "添加或移除成员",
+   "place": "main",
+   "fields": [
+    {
+     "id": "user_id",
+     "type": "text",
+     "label": "组织成员 ID",
+     "placeholder": "比如：zhangsan"
+    },
+    {
+     "id": "project.member:p1",
+     "type": "button",
+     "label": "添加成员"
+    },
+    {
+     "id": "remove_user_id",
+     "type": "select",
+     "label": "移除成员",
+     "options": [
+      {
+       "value": "",
+       "label": "选择成员"
+      },
+      {
+       "value": "lixue",
+       "label": "李雪（lixue）"
+      },
+      {
+       "value": "zhaoyu",
+       "label": "赵宇（zhaoyu）"
+      }
+     ]
+    },
+    {
+     "id": "project.member.remove:p1",
+     "type": "button",
+     "label": "移除",
+     "style": "danger"
+    }
+   ]
+  },
+  {
+   "title": "绑定 Gitea 仓库",
+   "description": "已绑定：web/site（评审人 wanglei）。再绑定一个仓库也可以。",
+   "place": "aside",
+   "fields": [
+    {
+     "id": "repo_owner",
+     "type": "text",
+     "label": "所有者"
+    },
+    {
+     "id": "repo_name",
+     "type": "text",
+     "label": "仓库名称"
+    },
+    {
+     "id": "repo_reviewer",
+     "type": "text",
+     "label": "评审人（可选）",
+     "placeholder": "Gitea 用户名"
+    },
+    {
+     "id": "project.repo:p1",
+     "type": "button",
+     "label": "绑定仓库"
+    }
+   ]
+  },
+  {
+   "title": "自动合并",
+   "place": "aside",
+   "fields": [
+    {
+     "id": "auto_merge",
+     "type": "toggle",
+     "label": "评审通过后自动合并",
+     "help": "受组织策略与 Gitea 分支保护限制。",
+     "value": true
+    },
+    {
+     "id": "project.auto_merge:p1",
+     "type": "button",
+     "label": "保存"
+    }
+   ]
+  }
+ ],
+ "submit": false,
+ "title": "项目",
+ "type": "settings_page"
+}

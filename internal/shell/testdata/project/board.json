@@ -1,0 +1,178 @@
+{
+ "id": "cloister-projects",
+ "layout": "wide",
+ "sections": [
+  {
+   "title": "官网改版",
+   "description": "8 条 Issue，6 条还没结束，1 条交付等评审。\n在手：李雪 2 项，赵宇 2 项；空闲：王磊。",
+   "display": "hero",
+   "chips": [
+    {
+     "label": "我是负责人"
+    },
+    {
+     "label": "web/site"
+    },
+    {
+     "label": "自动合并",
+     "tone": "done"
+    }
+   ],
+   "fields": [
+    {
+     "id": "project_id",
+     "type": "select",
+     "label": "切换项目",
+     "action": "project.select",
+     "value": "p1",
+     "options": [
+      {
+       "value": "p1",
+       "label": "官网改版"
+      },
+      {
+       "value": "p2",
+       "label": "季度投标"
+      },
+      {
+       "value": "__new__",
+       "label": "新建项目…"
+      }
+     ]
+    },
+    {
+     "id": "project.refresh",
+     "type": "button",
+     "label": "刷新"
+    },
+    {
+     "id": "project.page:settings",
+     "type": "button",
+     "label": "成员与设置"
+    },
+    {
+     "id": "project.page:new-issue",
+     "type": "button",
+     "label": "新建 Issue",
+     "style": "primary"
+    }
+   ]
+  },
+  {
+   "display": "lanes",
+   "lanes": [
+    {
+     "title": "待开始",
+     "empty": "没有等待开始的 Issue",
+     "items": [
+      {
+       "id": "issue.open:i1",
+       "title": "整理首页文案的三个版本供选择",
+       "caption": "答复",
+       "person": "李雪",
+       "chips": [
+        {
+         "label": "待确认提议",
+         "tone": "accent"
+        }
+       ]
+      },
+      {
+       "id": "issue.open:i2",
+       "title": "补齐价格页的英文翻译",
+       "caption": "文件",
+       "note": "还没分派"
+      }
+     ]
+    },
+    {
+     "title": "进行中",
+     "tone": "running",
+     "empty": "没有在做的 Issue",
+     "items": [
+      {
+       "id": "issue.open:i3",
+       "title": "导航栏在窄屏下折叠",
+       "caption": "web/site",
+       "person": "赵宇"
+      }
+     ]
+    },
+    {
+     "title": "卡住了",
+     "tone": "danger",
+     "empty": "没有卡住的 Issue",
+     "items": [
+      {
+       "id": "issue.open:i5",
+       "title": "竞品定价调研",
+       "caption": "答复",
+       "person": "李雪",
+       "note": "等待王磊确认调研范围",
+       "chips": [
+        {
+         "label": "等人回复",
+         "tone": "waiting"
+        }
+       ]
+      },
+      {
+       "id": "issue.open:i8",
+       "title": "CDN 证书续期失败",
+       "caption": "答复",
+       "person": "赵宇",
+       "note": "没有 DNS 写权限",
+       "tone": "danger",
+       "chips": [
+        {
+         "label": "受阻",
+         "tone": "danger"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "待评审",
+     "tone": "waiting",
+     "empty": "没有等评审的交付",
+     "items": [
+      {
+       "id": "issue.open:i4",
+       "title": "更新《服务条款》第 4 节",
+       "caption": "文件",
+       "person": "李雪"
+      }
+     ]
+    },
+    {
+     "title": "已结束",
+     "tone": "done",
+     "empty": "还没有结束的 Issue",
+     "items": [
+      {
+       "id": "issue.open:i6",
+       "title": "页脚备案号换行",
+       "caption": "web/site",
+       "person": "赵宇"
+      },
+      {
+       "id": "issue.open:i7",
+       "title": "旧版落地页下线",
+       "caption": "答复",
+       "person": "赵宇",
+       "chips": [
+        {
+         "label": "已关闭"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "submit": false,
+ "title": "项目",
+ "type": "settings_page"
+}

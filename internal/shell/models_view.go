@@ -12,6 +12,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -547,7 +548,8 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		used = tk.session.Context
 	}
 	var def *credentials.Credential
-	if v.ws.OwnerName() == workspace.Personal {
+	personalWS := v.ws.OwnerName() == workspace.Personal
+	if personalWS {
 		def = s.defaultCred()
 	}
 	// The meter opens what the context holds.
@@ -566,6 +568,9 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				Background(t.Background).Border(1, t.Border).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.2))
 			contextPanel(c, pal, used, limit, u, s.settings.Compaction)
 		})
+	}
+	if personalWS {
+		s.runtimeControl(c, pal, v, tk)
 	}
 	if def == nil {
 		if used > 0 {
@@ -587,6 +592,61 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if used > 0 {
 		meter(limit)
 	}
+}
+
+// runtimeControl shows the runtime selector on a new personal task, or the
+// locked runtime badge once the task exists.
+func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	t := c.Theme()
+	if tk != nil {
+		kind := tk.meta.RuntimeKind()
+		ui.Row(c).Key("rt-locked").Height(24).Padding(0, 8).AlignItems(ui.Center).Radius(12).
+			Background(pal.code).Border(1, pal.hairline).Shrink(0).
+			Tooltip("会话创建后固定使用该运行时").Label("运行时 " + s.runtimeTitle(kind)).
+			Children(func() {
+				ui.Text(c, s.runtimeTitle(kind)).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
+			})
+		return
+	}
+	defKind := s.settings.RuntimeFor("")
+	curKind := v.draftRuntime
+	if curKind == "" {
+		curKind = defKind
+	}
+	curKind = alrt.NormalizeKind(curKind)
+	ready := s.readyRuntimes()
+	label := s.runtimeTitle(curKind)
+	if !s.isRuntimeReady(curKind) {
+		label += "（未就绪）"
+	}
+	chip := ui.Row(c).Key("rt-pick").Height(26).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
+		Cursor(ui.CursorPointer).Focusable().Label("运行时").Shrink(0).Transition(fade)
+	if chip.Hovered() {
+		chip.Background(pal.hover)
+	}
+	chip.Children(func() {
+		ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine()
+		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+	})
+	chip.PopoverMenuButton(func(mn *ui.Menu) {
+		for _, rt := range ready {
+			itemLabel := rt.Title
+			if rt.Kind == defKind {
+				itemLabel += "（默认）"
+			}
+			if mn.Item(itemLabel).Radio(rt.Kind == curKind).Chosen() {
+				if rt.Kind == defKind {
+					v.draftRuntime = ""
+				} else {
+					v.draftRuntime = rt.Kind
+				}
+			}
+		}
+		mn.Separator()
+		if mn.Item("运行时设置…").Chosen() {
+			s.page, s.prefs.tab = PageSettings, tabRuntimes
+		}
+	})
 }
 
 // runModel is what the runtime knows of cr's current model and the context

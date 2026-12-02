@@ -131,6 +131,20 @@ type Answerer interface {
 	AnswerQuestions(ctx context.Context, runtimeID string, req QuestionRequest) ([]Answer, error)
 }
 
+// SyncedPin is one preview annotation synced from a workspace plugin via pins.sync.
+type SyncedPin struct {
+	ID           string `json:"id"`
+	Path         string `json:"path"`
+	Where        string `json:"where"`
+	Quote        string `json:"quote,omitempty"`
+	Extra        string `json:"extra,omitempty"`
+	Note         string `json:"note,omitempty"`
+	Moved        bool   `json:"moved,omitempty"`
+	ImageBase64  string `json:"imageBase64,omitempty"`
+	MediaType    string `json:"mediaType,omitempty"`
+	ImageOmitted string `json:"imageOmitted,omitempty"`
+}
+
 // PluginHost is the window as far as plugins may use it: the host end of
 // the bundle's alcoveHost service. An error it returns is the reason the
 // plugin is given; it never reaches the plugin as a failure of the call.
@@ -145,6 +159,8 @@ type PluginHost interface {
 	// previewed at url, in which {path} stands for the file's path inside
 	// the workspace. It holds until RuntimeGone.
 	RegisterPreview(ctx context.Context, runtimeID string, extensions []string, url string) error
+	// SyncPins updates the pending preview annotations of the runtime's workspace.
+	SyncPins(ctx context.Context, runtimeID string, rev int64, items []SyncedPin) error
 	// RuntimeGone says the runtime's bundle disconnected: what it
 	// registered is void.
 	RuntimeGone(runtimeID string)
@@ -204,6 +220,15 @@ func (b *Bridge) Call(ctx context.Context, runtimeID, method string, params, out
 		return fmt.Errorf("the bridge of runtime %s is not connected", runtimeID)
 	}
 	return a.Conn.Call(ctx, method, params, out)
+}
+
+// SendNotify sends runtimeID's bundle a notification (e.g. pins.clear).
+func (b *Bridge) SendNotify(ctx context.Context, runtimeID, method string, params any) error {
+	a := b.srv.Attachment(runtimeID)
+	if a == nil {
+		return fmt.Errorf("the bridge of runtime %s is not connected", runtimeID)
+	}
+	return a.Conn.Notify(ctx, method, params)
 }
 
 // Endpoint is the address bundles dial.
@@ -284,6 +309,18 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 			return hostResult(b.Host.OpenFile(ctx, a.Target, *p.Path))
 		}
 		return hostResult(b.Host.RegisterPreview(ctx, a.Target, *p.Extensions, *p.URL))
+	case "pins.sync":
+		if b.Host == nil {
+			return hostResult(errors.New("this Alcove has no window for plugins"))
+		}
+		var p struct {
+			Rev   *int64       `json:"rev"`
+			Items *[]SyncedPin `json:"items"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil || p.Rev == nil || p.Items == nil {
+			return hostResult(errors.New("rev must be a number and items a list of pins"))
+		}
+		return hostResult(b.Host.SyncPins(ctx, a.Target, *p.Rev, *p.Items))
 	}
 	return nil, &jsonrpc.Error{Code: hostipc.CodeUnsupported, Message: "unsupported: " + method}
 }

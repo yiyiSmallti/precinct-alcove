@@ -1,0 +1,54 @@
+{
+ "id": "cloister-projects",
+ "layout": "wide",
+ "sections": [
+  {
+   "title": "还没有项目",
+   "description": "新建一个项目，加入成员，再把工作拆成 Issue 派给成员的 bot。",
+   "display": "hero"
+  },
+  {
+   "title": "项目名称",
+   "place": "main",
+   "fields": [
+    {
+     "id": "project_name",
+     "type": "text",
+     "label": "项目名称",
+     "placeholder": "比如：官网改版"
+    },
+    {
+     "id": "project.create",
+     "type": "button",
+     "label": "新建项目",
+     "style": "primary"
+    }
+   ]
+  },
+  {
+   "title": "新建之后",
+   "display": "list",
+   "place": "aside",
+   "entries": [
+    {
+     "title": "加入成员",
+     "text": "在「成员与设置」里按组织成员 ID 添加。",
+     "tone": "running"
+    },
+    {
+     "title": "绑定仓库",
+     "text": "要派代码类工作时，绑定一个 Gitea 仓库。",
+     "tone": "running"
+    },
+    {
+     "title": "派出 Issue",
+     "text": "每条 Issue 交给一名成员的 bot，交付后在这里评审。",
+     "tone": "running"
+    }
+   ]
+  }
+ ],
+ "submit": false,
+ "title": "项目",
+ "type": "settings_page"
+}

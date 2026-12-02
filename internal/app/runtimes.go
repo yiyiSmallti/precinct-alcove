@@ -1,11 +1,18 @@
 package app
 
 import (
+	"fmt"
+	"strings"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // RunningRuntimes lists the running runtimes, for the runtime panel.
 func (a *App) RunningRuntimes() []alrt.Info { return a.Runtimes.List() }
+
+// AvailableRuntimes lists the built-in and plugin-registered runtimes.
+func (a *App) AvailableRuntimes() []alrt.ProviderInfo { return a.Runtimes.Providers() }
 
 // StopRuntime stops one runtime, whatever it is doing; its sessions can be
 // resumed on the next message.
@@ -14,3 +21,51 @@ func (a *App) StopRuntime(k alrt.Key) error { return a.Runtimes.Stop(k) }
 // PinRuntime keeps k's runtime from exiting when idle, until unpinned or
 // Alcove quits.
 func (a *App) PinRuntime(k alrt.Key, on bool) { a.Runtimes.Pin(k, on) }
+
+// DefaultRuntimeFor resolves the configured default runtime for origin
+// ("" for new user conversations, "daily" for daily tasks, "schedule" for
+// scheduled tasks).
+func (a *App) DefaultRuntimeFor(origin string) string {
+	st, err := a.Settings()
+	if err != nil {
+		return alrt.KindDSH
+	}
+	return st.RuntimeFor(origin)
+}
+
+// RuntimeFor resolves the configured runtime for origin on Settings.
+func (s Settings) RuntimeFor(origin string) string {
+	switch origin {
+	case "schedule":
+		if s.ScheduledTaskRuntime != "" {
+			return alrt.NormalizeKind(s.ScheduledTaskRuntime)
+		}
+		if s.DailyTaskRuntime != "" {
+			return alrt.NormalizeKind(s.DailyTaskRuntime)
+		}
+	case "daily":
+		if s.DailyTaskRuntime != "" {
+			return alrt.NormalizeKind(s.DailyTaskRuntime)
+		}
+	}
+	return alrt.NormalizeKind(s.DefaultRuntime)
+}
+
+func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) error {
+	kind := strings.TrimSpace(reg.Kind)
+	if kind == "" {
+		return fmt.Errorf("runtime kind is empty")
+	}
+	return a.Runtimes.RegisterProvider(alrt.ProviderSpec{
+		Kind:    kind,
+		Title:   reg.Title,
+		Plugin:  plugin,
+		Command: reg.Command,
+		Args:    reg.Args,
+		Env:     reg.Env,
+	})
+}
+
+func (a *App) unregisterRuntime(plugin, kind string) error {
+	return a.Runtimes.UnregisterProvider(plugin, kind)
+}

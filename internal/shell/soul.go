@@ -1,0 +1,95 @@
+package shell
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
+)
+
+func (s *Shell) agentName() string {
+	if s.soul.Name != "" {
+		return s.soul.Name
+	}
+	return personal.DefaultName
+}
+
+func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	raw := s.soul.Raw
+	if raw == "" {
+		raw = personal.DefaultSoul()
+	}
+	if s.prefs.soulLoaded != raw {
+		s.prefs.soulLoaded = raw
+		s.prefs.soulDraft = raw
+		s.prefs.soulErr = ""
+	}
+	dirty := strings.TrimSpace(s.prefs.soulDraft) != strings.TrimSpace(raw)
+
+	settingsGroup(c, pal, "身份与气质（SOUL.md）", func() {
+		ui.Column(c).Padding(14, 16).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "当前名字："+s.agentName()).FontSize(13).FontWeight(600)
+				if s.soul.Custom {
+					tag(c, pal, "已自定义")
+				} else {
+					tag(c, pal, "内置默认")
+				}
+			})
+			ui.Text(c, "所有个人工作区运行时（dsh、Index、Pi、Codex）启动时都会注入这份 SOUL.md。顶部的 name 字段决定它的名字；组织工作区只会使用名字，不会把自定义正文发往组织网关。修改后从下一次启动的运行时生效。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
+			if ui.TextArea(c, &s.prefs.soulDraft).Label("SOUL.md").Font(pal.mono).FontSize(12.5).Lines(14, 26).Disabled(s.prefs.soulSaving).Changed() {
+				s.prefs.soulSaved = false
+			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				switch {
+				case s.prefs.soulErr != "":
+					ui.Text(c, s.prefs.soulErr).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+				case s.prefs.soulSaved && !dirty:
+					ui.Text(c, "已保存").FontSize(12).TextColor(pal.done).Grow(1)
+				default:
+					ui.Spacer(c)
+				}
+				if s.soul.Custom {
+					if ui.Button(c, "恢复默认").Disabled(s.prefs.soulSaving).Clicked() {
+						s.saveSoul("")
+					}
+				}
+				if dirty {
+					if ui.Button(c, "还原修改").Disabled(s.prefs.soulSaving).Clicked() {
+						s.prefs.soulDraft = raw
+						s.prefs.soulErr = ""
+					}
+				}
+				if primaryButton(c, "保存", dirty && !s.prefs.soulSaving) {
+					s.saveSoul(s.prefs.soulDraft)
+				}
+			})
+		})
+	})
+}
+
+func (s *Shell) saveSoul(text string) {
+	if s.App == nil {
+		return
+	}
+	s.prefs.soulSaving = true
+	s.prefs.soulErr = ""
+	s.prefs.soulSaved = false
+	go func() {
+		err := s.App.Personal.SetSoul(text)
+		soul, _ := s.App.Personal.Soul()
+		s.post(func() {
+			s.prefs.soulSaving = false
+			if err != nil {
+				s.prefs.soulErr = describe(err)
+				return
+			}
+			s.soul = soul
+			s.prefs.soulLoaded = soul.Raw
+			s.prefs.soulDraft = soul.Raw
+			s.prefs.soulSaved = true
+		})
+	}()
+}

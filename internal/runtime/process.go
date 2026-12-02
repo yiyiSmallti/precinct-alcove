@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -33,9 +34,28 @@ const (
 	DefaultStopGrace    = 5 * time.Second
 )
 
+// Built-in runtime kinds (ADR 0005, ADR 0007).
+const (
+	KindDSH   = "dsh"
+	KindIndex = "index"
+)
+
+// NormalizeKind maps "" to KindDSH.
+func NormalizeKind(kind string) string {
+	if kind == "" {
+		return KindDSH
+	}
+	return kind
+}
+
 // LaunchSpec says what to start.
 type LaunchSpec struct {
+	Kind    string // "" and "dsh" are dsh; "index" or a plugin runtime kind otherwise
 	Profile string
+	// Command and Args override the default dsh command when non-empty
+	// (Index and plugin runtimes).
+	Command string
+	Args    []string
 	// Cwd is the process working directory and the default session cwd.
 	Cwd string
 	// Env holds KEY=VALUE pairs injected into this process only: API keys
@@ -54,14 +74,16 @@ type LaunchSpec struct {
 	// it, callers compare it: two custom endpoints can share route and model.
 	Credential string
 	// Tuning records the settings the launch was made with besides the
-	// route (reasoning effort, compaction); Launch ignores it, callers
-	// compare it to restart a runtime the user retuned.
+	// route (reasoning effort, compaction, SOUL hash); Launch ignores it,
+	// callers compare it to restart a runtime the user retuned.
 	Tuning string
 	// Bridge, when set, lets the alcove-bridge bundle in this process connect
 	// back for approvals and questions.
 	Bridge       *Bridge
 	ReadyTimeout time.Duration
 	IdleTimeout  time.Duration // <0 disables idle exit
+	// OnCleanup runs after the process exits (e.g. removing temporary soul file).
+	OnCleanup func()
 }
 
 // Event is one notification from the runtime.
@@ -101,31 +123,51 @@ type Process struct {
 // ErrNotReady wraps a launch that did not answer initialize in time.
 var ErrNotReady = errors.New("dsh runtime did not become ready")
 
-// Launch starts dsh for spec and waits until it is ready.
+// Launch starts the runtime process for spec and waits until it is ready.
 func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error) {
+	spec.Kind = NormalizeKind(spec.Kind)
 	if spec.ReadyTimeout == 0 {
 		spec.ReadyTimeout = DefaultReadyTimeout
 	}
 	if spec.IdleTimeout == 0 {
 		spec.IdleTimeout = DefaultIdleTimeout
 	}
-	cmd := exec.Command(cli.Node, cli.Bin, "--profile", spec.Profile)
+	var cmd *exec.Cmd
+	if spec.Command != "" {
+		cmd = exec.Command(spec.Command, spec.Args...)
+	} else {
+		cmd = exec.Command(cli.Node, cli.Bin, "--profile", spec.Profile)
+	}
 	cmd.Dir = spec.Cwd
 	// Own process group, so a kill also ends tool subprocesses; and bound the
 	// wait for stderr a stray descendant may still hold.
 	dsh.OwnProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	id := randomID()
-	cmd.Env = append(cli.Environ(), spec.Env...)
+	baseEnv := cli.Environ()
+	if cli != nil && cli.Node != "" {
+		baseEnv = append(baseEnv, "ALCOVE_NODE="+cli.Node)
+	}
+	if cli != nil && cli.Bin != "" {
+		modules := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(cli.Bin))))
+		baseEnv = append(baseEnv, "ALCOVE_RUNTIME_MODULES="+modules)
+	}
+	cmd.Env = append(baseEnv, spec.Env...)
 	if spec.Bridge != nil {
 		cmd.Env = append(cmd.Env, spec.Bridge.launchEnv(id)...)
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		if spec.OnCleanup != nil {
+			spec.OnCleanup()
+		}
 		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		if spec.OnCleanup != nil {
+			spec.OnCleanup()
+		}
 		return nil, err
 	}
 	p := &Process{
@@ -137,7 +179,10 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 	}
 	cmd.Stderr = p.stderr
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start dsh: %w", err)
+		if spec.OnCleanup != nil {
+			spec.OnCleanup()
+		}
+		return nil, fmt.Errorf("start %s: %w", spec.Kind, err)
 	}
 	dsh.Contain(cmd)
 	p.conn = jsonrpc.New(stdout, stdin, p)
@@ -146,7 +191,7 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 		// Wait must follow the last read from stdout; Serve returns at EOF.
 		<-p.conn.Done()
 		p.exitErr = cmd.Wait()
-		// End what dsh left running (tool subprocesses), and on Windows
+		// End what the runtime left running (tool subprocesses), and on Windows
 		// release its job object.
 		dsh.KillTree(cmd)
 		p.mu.Lock()
@@ -156,6 +201,9 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 		p.mu.Unlock()
 		if spec.Bridge != nil {
 			spec.Bridge.srv.Revoke(id)
+		}
+		if spec.OnCleanup != nil {
+			spec.OnCleanup()
 		}
 		close(p.events)
 		close(p.exited)

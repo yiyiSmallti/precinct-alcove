@@ -57,6 +57,20 @@ type Services struct {
 	// Personal is the personal context and the personal workspaces'
 	// conversations (personal_context and personal_history caps).
 	Personal Personal
+	// RegisterRuntime and UnregisterRuntime serve the runtime_provider
+	// capability (ADR 0007).
+	RegisterRuntime   func(plugin string, reg RuntimeRegistration) error
+	UnregisterRuntime func(plugin, kind string) error
+}
+
+// RuntimeRegistration describes a selectable personal-workspace runtime
+// contributed by a plugin holding runtime_provider.
+type RuntimeRegistration struct {
+	Kind    string   `json:"kind"`
+	Title   string   `json:"title"`
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
+	Env     []string `json:"-"`
 }
 
 // Browser is Alcove's browser: one page per workspace, shown in a pane
@@ -126,6 +140,9 @@ type TaskRequest struct {
 	Prompt string `json:"prompt"`
 	// Detail is what the user reads before deciding (markdown).
 	Detail string `json:"detail,omitempty"`
+	// Origin is "daily" or "schedule" when known, picking the matching
+	// default runtime in Settings (ADR 0007).
+	Origin string `json:"origin,omitempty"`
 }
 
 // TaskStart is how task.start ended. A task the user agreed to before (a
@@ -200,8 +217,12 @@ var methodCaps = map[string]string{
 	"personal.get":               "personal_context",
 	"personal.getSkill":          "personal_context",
 	"personal.setProfile":        "personal_context",
+	"personal.setSoul":           "personal_context",
+	"personal.appendSoulHabit":   "personal_context",
 	"personal.putSkill":          "personal_context",
 	"personal.removeSkill":       "personal_context",
+	"runtime.register":           "runtime_provider",
+	"runtime.unregister":         "runtime_provider",
 }
 
 type api struct {
@@ -339,6 +360,52 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		p.mu.Lock()
 		p.hook = true
 		p.mu.Unlock()
+		return map[string]any{}, nil
+	case "runtime.register":
+		var q struct {
+			Kind    string            `json:"kind"`
+			Title   string            `json:"title"`
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || q.Kind == "" || q.Command == "" {
+			return nil, invalid(errors.New("runtime.register needs kind and command"))
+		}
+		if !filepath.IsAbs(q.Command) {
+			return nil, invalid(errors.New("runtime.register command must be an absolute path"))
+		}
+		env, err := checkEnv(q.Env)
+		if err != nil {
+			return nil, invalid(err)
+		}
+		if svc.RegisterRuntime == nil {
+			return nil, unavailable(method)
+		}
+		reg := RuntimeRegistration{Kind: q.Kind, Title: q.Title, Command: q.Command, Args: q.Args, Env: env}
+		if err := svc.RegisterRuntime(p.name, reg); err != nil {
+			if errors.Is(err, ErrNotPermitted) {
+				return nil, notGranted("%v", err)
+			}
+			return nil, invalid(err)
+		}
+		return map[string]any{}, nil
+	case "runtime.unregister":
+		var q struct {
+			Kind string `json:"kind"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || q.Kind == "" {
+			return nil, invalid(errors.New("runtime.unregister needs kind"))
+		}
+		if svc.UnregisterRuntime == nil {
+			return nil, unavailable(method)
+		}
+		if err := svc.UnregisterRuntime(p.name, q.Kind); err != nil {
+			if errors.Is(err, ErrNotPermitted) {
+				return nil, notGranted("%v", err)
+			}
+			return nil, invalid(err)
+		}
 		return map[string]any{}, nil
 	case "runtime.ensure":
 		var q struct {
@@ -480,7 +547,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return svc.Browser.Browse(ctx, p.name, q.WorkspaceID, q.BrowserOp)
-	case "personal.history", "personal.get", "personal.getSkill", "personal.setProfile", "personal.putSkill", "personal.removeSkill":
+	case "personal.history", "personal.get", "personal.getSkill", "personal.setProfile", "personal.setSoul", "personal.appendSoulHabit", "personal.putSkill", "personal.removeSkill":
 		if svc.Personal == nil {
 			return nil, unavailable(method)
 		}

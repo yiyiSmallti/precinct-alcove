@@ -66,8 +66,10 @@ func (l Layout) PluginInbox() string { return filepath.Join(l.Root, "plugins", "
 // workspaces (task.start).
 func (l Layout) TaskGrants() string { return filepath.Join(l.Root, "plugins", "task-grants.json") }
 
-func (l Layout) Logs() string    { return filepath.Join(l.Root, "logs") }
-func (l Layout) DSHHome() string { return filepath.Join(l.Root, "dsh") }
+func (l Layout) Logs() string      { return filepath.Join(l.Root, "logs") }
+func (l Layout) DSHHome() string   { return filepath.Join(l.Root, "dsh") }
+func (l Layout) IndexHome() string { return filepath.Join(l.Root, "index") }
+func (l Layout) RunDir() string    { return filepath.Join(l.Root, "run") }
 
 // Wallpaper is the user's own picture behind the window, a copy made when
 // they pick it, with its thumbnail beside it (wallpaper-thumb.jpg).

@@ -22,11 +22,20 @@ import (
 
 // Task is one conversation of a workspace.
 type Task struct {
-	ID        string    `json:"id"` // the dsh session id
+	ID        string    `json:"id"` // the runtime session id
 	Title     string    `json:"title"`
-	Source    string    `json:"source,omitempty"` // "" for the user, else the plugin that started it
+	Source    string    `json:"source,omitempty"`  // "" for the user, else the plugin that started it
+	Runtime   string    `json:"runtime,omitempty"` // "" means "dsh"
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// RuntimeKind returns the runtime kind this task runs on ("dsh" when unset).
+func (t Task) RuntimeKind() string {
+	if t.Runtime == "" {
+		return "dsh"
+	}
+	return t.Runtime
 }
 
 type file struct {
@@ -154,6 +163,22 @@ func (s *Store) edit(fn func(*file)) error {
 	}
 	fn(&f)
 	return fsutil.WriteJSON(s.Path, f, 0o600)
+}
+
+// Get returns task id in workspace ws, if persisted.
+func (s *Store) Get(ws, id string) (Task, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.load()
+	if err != nil {
+		return Task{}, false
+	}
+	for _, t := range f.Workspaces[ws] {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return Task{}, false
 }
 
 // List returns a workspace's tasks, most recently updated first.

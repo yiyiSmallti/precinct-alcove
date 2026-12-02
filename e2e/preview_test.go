@@ -294,6 +294,9 @@ func (h *fakeHost) RegisterPreview(ctx context.Context, rt string, exts []string
 	h.regs[rt] = addr
 	return nil
 }
+func (h *fakeHost) SyncPins(ctx context.Context, rt string, rev int64, items []alrt.SyncedPin) error {
+	return nil
+}
 func (h *fakeHost) RuntimeGone(rt string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1036,6 +1039,7 @@ func TestPreview(t *testing.T) {
 // .docx in the bundled runtime, and its page and open route answer.
 func realQuire(t *testing.T, r *report, a *app.App, sign func(string), work, quire, node string) {
 	ctx := context.Background()
+	_ = a.UninstallPlugin(ctx, previewPlugin)
 	packed := filepath.Join(work, "quire-pack")
 	os.MkdirAll(packed, 0o755)
 	qtgz, err := packDir(quire, packed)

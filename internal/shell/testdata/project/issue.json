@@ -1,0 +1,332 @@
+{
+ "id": "cloister-projects",
+ "layout": "wide",
+ "sections": [
+  {
+   "title": "更新《服务条款》第 4 节",
+   "description": "李雪 负责，王磊 创建。\n法务给了新措辞，见附件。保留原有编号，只改第 4 节。",
+   "display": "hero",
+   "chips": [
+    {
+     "label": "评审中",
+     "tone": "accent"
+    },
+    {
+     "label": "文件交付"
+    },
+    {
+     "label": "需要评审"
+    },
+    {
+     "label": "Ticket T-311"
+    }
+   ],
+   "fields": [
+    {
+     "id": "issue.back",
+     "type": "button",
+     "label": "返回看板"
+    }
+   ]
+  },
+  {
+   "title": "第 2 轮 文件交付",
+   "description": "按意见改了 4.2 和 4.3\n\nlegal/terms.docx\nlegal/changelog.md",
+   "place": "main",
+   "chips": [
+    {
+     "label": "待评审",
+     "tone": "accent"
+    }
+   ],
+   "fields": [
+    {
+     "id": "issue.diff:d2",
+     "type": "button",
+     "label": "查看文件差异"
+    }
+   ]
+  },
+  {
+   "title": "第 1 轮 文件交付",
+   "description": "第一稿\n\nlegal/terms.docx",
+   "place": "main",
+   "chips": [
+    {
+     "label": "已要求修改",
+     "tone": "waiting"
+    }
+   ],
+   "fields": [
+    {
+     "id": "issue.diff:d1",
+     "type": "button",
+     "label": "查看文件差异"
+    }
+   ]
+  },
+  {
+   "title": "文件差异",
+   "description": "基线版本 6，3 个文件有变化，已写回版本 7。",
+   "place": "main"
+  },
+  {
+   "title": "legal/terms.docx",
+   "display": "diff",
+   "place": "main",
+   "chips": [
+    {
+     "label": "修改",
+     "tone": "accent"
+    }
+   ],
+   "fields": [
+    {
+     "id": "file.compare:legal/terms.docx",
+     "type": "button",
+     "label": "并排预览",
+     "style": "primary"
+    },
+    {
+     "id": "file.before:legal/terms.docx",
+     "type": "button",
+     "label": "预览交付前"
+    },
+    {
+     "id": "file.after:legal/terms.docx",
+     "type": "button",
+     "label": "预览交付后"
+    }
+   ]
+  },
+  {
+   "title": "legal/changelog.md",
+   "display": "diff",
+   "place": "main",
+   "chips": [
+    {
+     "label": "新增",
+     "tone": "done"
+    }
+   ],
+   "lines": [
+    {
+     "op": "add",
+     "text": "## 2026-12-01"
+    },
+    {
+     "op": "add",
+     "text": "- 4.2 赔偿上限改为合同金额"
+    }
+   ],
+   "fields": [
+    {
+     "id": "file.after:legal/changelog.md",
+     "type": "button",
+     "label": "下载交付后"
+    }
+   ]
+  },
+  {
+   "title": "legal/README.md",
+   "display": "diff",
+   "place": "main",
+   "chips": [
+    {
+     "label": "修改",
+     "tone": "accent"
+    }
+   ],
+   "lines": [
+    {
+     "op": "context",
+     "text": "# 法务文档"
+    },
+    {
+     "op": "remove",
+     "text": "条款版本：2026-06"
+    },
+    {
+     "op": "add",
+     "text": "条款版本：2026-12"
+    }
+   ],
+   "fields": [
+    {
+     "id": "file.before:legal/README.md",
+     "type": "button",
+     "label": "下载交付前"
+    },
+    {
+     "id": "file.after:legal/README.md",
+     "type": "button",
+     "label": "下载交付后"
+    }
+   ]
+  },
+  {
+   "title": "经过",
+   "caption": "5 条记录",
+   "display": "timeline",
+   "place": "main",
+   "entries": [
+    {
+     "title": "李雪 交付",
+     "caption": "2026-12-01 11:20",
+     "tone": "accent",
+     "chips": [
+      {
+       "label": "评审中"
+      }
+     ]
+    },
+    {
+     "title": "王磊 要求修改",
+     "caption": "2026-11-30 09:15",
+     "text": "4.2 的赔偿上限写错了，应为合同金额",
+     "tone": "waiting",
+     "chips": [
+      {
+       "label": "进行中"
+      }
+     ]
+    },
+    {
+     "title": "李雪 交付",
+     "caption": "2026-11-29 16:40",
+     "tone": "accent",
+     "chips": [
+      {
+       "label": "评审中"
+      }
+     ]
+    },
+    {
+     "title": "王磊 分派",
+     "caption": "2026-11-28 10:03",
+     "text": "交给 李雪",
+     "tone": "running",
+     "chips": [
+      {
+       "label": "已分派"
+      }
+     ]
+    },
+    {
+     "title": "王磊 新建",
+     "caption": "2026-11-28 10:02",
+     "chips": [
+      {
+       "label": "待分派"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "评审第 2 轮",
+   "place": "aside",
+   "tone": "accent",
+   "chips": [
+    {
+     "label": "等你评审",
+     "tone": "accent"
+    }
+   ],
+   "fields": [
+    {
+     "id": "review_text",
+     "type": "textarea",
+     "label": "评审意见",
+     "placeholder": "要求修改时写清楚改哪里"
+    },
+    {
+     "id": "issue.reject:d2",
+     "type": "button",
+     "label": "拒绝",
+     "style": "danger"
+    },
+    {
+     "id": "issue.changes_requested:d2",
+     "type": "button",
+     "label": "要求修改"
+    },
+    {
+     "id": "issue.approve:d2",
+     "type": "button",
+     "label": "批准",
+     "style": "primary"
+    }
+   ]
+  },
+  {
+   "title": "评论",
+   "place": "aside",
+   "fields": [
+    {
+     "id": "comment",
+     "type": "textarea",
+     "label": "评论内容",
+     "placeholder": "补充要求或回答负责人的问题"
+    },
+    {
+     "id": "issue.comment:i4",
+     "type": "button",
+     "label": "提交评论"
+    }
+   ]
+  },
+  {
+   "title": "改派",
+   "place": "aside",
+   "fields": [
+    {
+     "id": "issue_assignee",
+     "type": "select",
+     "label": "负责人",
+     "value": "lixue",
+     "options": [
+      {
+       "value": "wanglei",
+       "label": "王磊（wanglei）"
+      },
+      {
+       "value": "lixue",
+       "label": "李雪（lixue）"
+      },
+      {
+       "value": "zhaoyu",
+       "label": "赵宇（zhaoyu）"
+      }
+     ]
+    },
+    {
+     "id": "issue.assign:i4",
+     "type": "button",
+     "label": "改派"
+    }
+   ]
+  },
+  {
+   "title": "关闭 Issue",
+   "place": "aside",
+   "fields": [
+    {
+     "id": "close_reason",
+     "type": "text",
+     "label": "关闭原因",
+     "placeholder": "比如：需求取消"
+    },
+    {
+     "id": "issue.close:i4",
+     "type": "button",
+     "label": "关闭 Issue",
+     "style": "danger"
+    }
+   ]
+  }
+ ],
+ "submit": false,
+ "title": "项目",
+ "type": "settings_page"
+}
