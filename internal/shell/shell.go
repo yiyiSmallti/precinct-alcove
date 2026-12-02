@@ -328,7 +328,12 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 		if t == nil && !taskSession(sid) {
 			// A subagent's progress goes to the task that started it.
 			for _, tk := range v.tasks {
-				if tk.session.Apply(e.Method, e.Params) {
+				finished := tk.session.Finished
+				applied := tk.session.Apply(e.Method, e.Params)
+				if tk.session.Finished != finished {
+					s.staleFiles(v.ws.Dir) // a subagent's call may have written files
+				}
+				if applied {
 					if e.Method == "subagent.finished" {
 						s.saveTranscript(v, tk)
 					}
@@ -358,6 +363,9 @@ func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 			return
 		}
 		v.runtimeID = ""
+		// A call cut off by the exit gets no result, but may have written
+		// files: the file tree reads the workspace again.
+		s.staleFiles(v.ws.Dir)
 		for _, t := range v.tasks {
 			stopped := t.session.Exited()
 			if t.session.Running() {
