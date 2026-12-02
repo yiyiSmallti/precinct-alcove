@@ -50,11 +50,12 @@ e2e/                       端到端脚本与报告模板
   - bridge → 宿主 `questions.ask { requestId, sessionId, callId?, questions[] }` → `{ answers: [{ id, selected[], custom? }] }`
   - bridge → 宿主通知 `request.cancel { requestId }`：dsh 撤回了请求（回合取消等），界面关掉对应卡片。连接断开时宿主同样关掉该运行时的所有卡片。
   - 宿主 → bridge 请求 `session.cancel { sessionId }` → `{ cancelled }`：取消该会话正在跑的回合并丢掉排队的消息（插件会话的 `session.cancel`）；会话不在本进程回 `cancelled: false`。
+  - bridge → 宿主 `pane.open { url }`、`file.open { path }`、`preview.register { extensions, url }`，都回 `{ ok, reason? }`：同一个 dsh 进程里别的插件经 bridge 提供的服务 `alcoveHost`（三个方法 `openPane`、`openFile`、`registerPreview`，只返回成不成和原因，不抛错）请宿主做的三件事。握手成功之后才提供这个服务，没连上 Alcove 时插件拿不到它；插件用 `ctx.inject(['alcoveHost'], …)` 取，谁先加载都行。`pane.open` 把本工作区的窗格开到插件自己在 dsh 进程里起的页面，地址只收 `http://127.0.0.1:<端口>/…`，用户接手着窗格时拒绝；`file.open` 用系统默认程序打开工作区里的一个文件（按真实位置判断，指到工作区外的链接不算）；`preview.register` 登记这几种扩展名的预览页地址，地址里的 `{path}` 代表文件在工作区里的相对路径，扩展名必须有已装插件在 `alcove.previews` 里声明过。登记按运行时记，bridge 断开即作废，运行时重新起来之后插件要重新登记。这三条都不弹审批。实现：`internal/runtime/bridge.go`（`PluginHost`）、`internal/app/preview.go`；e2e：`e2e/preview_test.go`。
   - 宿主不可达或握手失败时监听器交给下一个（即 dsh 默认的 `unavailable`），不放行。
   - 每个审批结果与回答追加一行到 `<数据目录>/logs/decisions.jsonl`（PRD F3）。
 - 模型端点：dsh 自带 DeepSeek 适配器讲 Anthropic Messages API。指向 OpenAI 兼容端点（含本机 Gatehouse，`http://127.0.0.1:7788/v1`）时，在 profile patch 里配 `@deepseek-ai/dsh-llm-pi-ai` 的 `openai-completions` 路由，静态请求头 `X-Gatehouse-Source: alcove`。
 - 个人上下文：所有个人工作区共用一份「关于我」和一组全局技能，放在 `<数据目录>/personal/`（`AGENTS.md`，最多 16 KiB；`skills/<name>/SKILL.md`，最多 200 个）。只有拉起个人工作区的运行时才注入 `ALCOVE_PERSONAL_HOME`；组织工作区（归插件的）和插件用 `runtime.ensure` 拉起的运行时都没有，它们的请求走组织的路由。bridge 据此做两件事：patch 给 `skill-filesystem` 加一个 `customSkillDirs`（技能随改随生效）；bridge 插件按 mtime 与大小缓存读取 `AGENTS.md`，经 `systemPrompt.context`（`alcove:personal-profile`，order 130）放进每一步的运行时上下文，位于缓存的历史之后，改了下一回合就生效，也不破坏提示缓存。不走 dsh 的 `agent-instructions`：它只读进程 home 下的用户级 `AGENTS.md`，配置里的 `dshHome` 按设计被忽略。内容由持 `personal_context` 的插件写（见 3.2）。实现：`internal/core/personal`、`internal/app/personal.go`、`bridge/lib/index.js`；e2e：`e2e/personalctx_test.go`。
-- 空闲：最后一个会话事件后计时，默认 600 s；钉住则不退。`app.Config.RuntimeIdle` 可以改这个时长，目前只有整链验收用它（缩到 10 s），界面和策略里还没有入口。
+- 空闲：最后一个会话事件后计时，默认 600 s；钉住则不退。窗格正显示这个运行时里的插件供的页面（预览）时也不退，换模型时也先不重启它：窗格每次显示、隐藏或换页都告诉 `app.PaneShows`，页面的主机和端口是这个运行时登记过或开过的就拉住，和用户的钉住是两个标志，互不影响，不跨重启。`app.Config.RuntimeIdle` 可以改这个时长，目前只有整链验收用它（缩到 10 s），界面和策略里还没有入口。
 - 退出：先 `shutdown` RPC，5 s 后强杀；记录会话 JSONL 是否完整（文件尾校验）。
 
 ### 3.2 插件包与宿主扩展协议 v1
@@ -79,7 +80,10 @@ package.json
     profiles: ["personal" | "daily" | "worker" | ...]   装入哪些 profile；personal 指所有个人工作区
     sidecar: { windows: "bin/<name>.exe", darwin: "bin/<name>" }  可选；键是 GOOS，macOS 边车须为 arm64+amd64 通用二进制并签名
     ui: [...]                             声明式 UI schema v1
+    previews: [".docx"]                   可选；它在窗格里预览哪几种文件（小写扩展名，带点），装包时记进安装记录
 ```
+
+- 预览：在「文件」、任务改动的文件、工具调用的路径这三处点文件都走 `shell.openPath(工作区, 路径)`。这个工作区的 profile 里有插件声明了它的扩展名时，走 `app.OpenPreview`：运行时没起来就先拉起，等插件登记了地址（`preview.register`）再把窗格开到那一页，这段时间窗格显示「正在启动预览」；运行时就绪后 20 秒（`app.DefaultPreviewWait`）内没登记，或者运行时中途退出，就改用系统默认程序打开并在顶上说明原因。没有插件声明的类型、工作区外的文件照旧用默认程序打开。预览页不是 Agent 在操作浏览器，窗格上不出现「Agent 正在操作」和「接手」。
 
 - 首期第一方包不带 install/postinstall 脚本；Alcove 调用 dsh 时不批准任何构建脚本。
 - 签名：Ed25519，公钥随 Alcove 内置（`cmd/alcove/trusted-keys.txt`，构建时嵌入；一方密钥 key id `bb9bc560f011a603`，私钥只在发版用的 Mac 上），可由策略追加组织公钥。开发构建（版本以 `-dev` 结尾）另读 `ALCOVE_DEV_TRUSTED_KEYS`（逗号分隔）和 `ALCOVE_DEV_ALLOW_UNSIGNED=1`，正式构建忽略这两个变量。dsh/pnpm 不验发布者签名，签名只由 Alcove 校验。

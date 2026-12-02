@@ -91,10 +91,19 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		return
 	}
 	title := t.session.Title
+	if app.IsPinIntroTitle(title) {
+		title = ""
+	}
 	if title == "" && t.meta.Title == "" {
 		for _, en := range t.session.Entries {
 			if en.Kind == events.User {
-				title = titleFrom(en.Text)
+				txt := en.Text
+				if app.IsPinIntroTitle(txt) {
+					if idx := strings.Index(txt, "\n\n"); idx >= 0 {
+						txt = txt[idx+2:]
+					}
+				}
+				title = titleFrom(txt)
 				break
 			}
 		}
@@ -322,7 +331,17 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			})
 			// A restored session continues; a new one is created by prompt.
 			p.Resume(ctx, sid)
-			_, err = p.PromptText(ctx, sid, text)
+			prompt := text
+			prefix, n, commitPins, abortPins := s.App.StageWorkspacePins(id)
+			if n > 0 && prefix != "" {
+				prompt = prefix + "\n\n" + text
+			}
+			_, err = p.PromptText(ctx, sid, prompt)
+			if err == nil {
+				commitPins()
+			} else {
+				abortPins()
+			}
 		}
 		s.post(func() {
 			t.starting = false

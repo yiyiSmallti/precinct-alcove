@@ -252,6 +252,9 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 				status(c, pal.subtle, "正在停止")
 			case info.Busy:
 				status(c, pal.running, "运行中")
+			case info.Held:
+				// The pane shows a page a plugin serves from it (a preview).
+				status(c, pal.done, "空闲 · 预览中")
 			case info.Pinned:
 				status(c, pal.done, "空闲 · 已钉住")
 			default:

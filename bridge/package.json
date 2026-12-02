@@ -1,7 +1,7 @@
 {
   "name": "@precinct/alcove-bridge",
-  "version": "0.1.11",
-  "description": "Alcove bridge: answers dsh approval requests and ask_user_question through the Alcove client.",
+  "version": "0.1.12",
+  "description": "Alcove bridge: answers dsh approval requests and ask_user_question through the Alcove client, and gives other plugins the alcoveHost service.",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
