@@ -342,7 +342,14 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 				return
 			}
 			meta.Worktree = wt
-			s.post(func() { t.meta.Worktree = wt })
+			s.post(func() {
+				t.meta.Worktree = wt
+				for i := range s.index[id] {
+					if s.index[id][i].ID == sid {
+						s.index[id][i].Worktree = wt
+					}
+				}
+			})
 			go s.App.Tasks.Put(id, meta)
 		}
 		if rtKind == alrt.KindDSH {
