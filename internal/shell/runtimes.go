@@ -57,7 +57,7 @@ func (s *Shell) runtimeTitle(kind string) string {
 	kind = alrt.NormalizeKind(kind)
 	for _, r := range s.runtimeList() {
 		if r.Kind == kind && r.Title != "" {
-			return r.Title
+			return r.Title + runtimeModeSuffix(r.Mode)
 		}
 	}
 	switch kind {
@@ -314,4 +314,16 @@ func (s *Shell) stopRuntime(k alrt.Key) {
 			}
 		})
 	}()
+}
+
+// runtimeModeSuffix marks a plugin runtime's mode: 本机 for native,
+// 托管 for managed (ADR 0008 决定 7).
+func runtimeModeSuffix(mode string) string {
+	switch mode {
+	case "native":
+		return " · 本机"
+	case "managed":
+		return " · 托管"
+	}
+	return ""
 }

@@ -79,6 +79,7 @@ var KnownCapabilities = map[string]bool{
 	"provider_endpoint":   true,
 	"workspace_session":   true,
 	"workspace_task":      true,
+	"task_source":         true,
 	"background":          true,
 	"inbox":               true,
 	"deep_link":           true,

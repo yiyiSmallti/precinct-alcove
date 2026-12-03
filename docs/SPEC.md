@@ -44,24 +44,26 @@ e2e/                       端到端脚本与报告模板
 ### 3.1 运行时（dsh、Index 与插件运行时）
 
 - 种类：内置 `dsh`（默认，`node dsh.js --profile <ws-profile>`）与 `index`（`node <index>/bin.js --home <数据目录>/index`，见 Charter ADR 0005），另支持由持 `runtime_provider` 能力的插件通过 `runtime.register` 登记可选运行时（如 `@precinct/pi` → `pi`、`@precinct/codex` → `codex`，见 Charter ADR 0007）。个人工作区的新建任务在输入栏选择运行时并固定写入 `tasks.Task.Runtime`；设置 › 运行时可分别配置新建会话、日常任务（`origin="daily"`）与定时任务（`origin="schedule"`）的默认运行时。组织工作区（`workspace.attach`）、`daily` 编排器与 `runtime.ensure` 固定跑 `dsh`；所选插件运行时未就绪时明确报错，不静默降级。
-- ADE 增量·执行者与组织工作区（ADR 0008 决定 6、8，设计第 4 节，设计，未实现）：执行者再加 `claude-code`，沿用 `runtime_provider`，有托管与本机两种模式（见下）。云沙盒不走 `runtime_provider`，也不由 Alcove 拉起：它是第 3 层的执行者，由 Index 经 Cloister 编排器派发（ADR 0008 决定 2）。上一条里"组织工作区（`workspace.attach`）、`daily` 编排器与 `runtime.ensure` 固定跑 `dsh`"，其中组织工作区一项被 ADR 0008 改掉：组织工作区可以用任何已登记的执行者，不设白名单（3.4）；`daily` 编排器与 `runtime.ensure` 仍固定跑 `dsh`。现状是 `app.OpenWorkspaceRuntime` 里 `ownerKey(w) != ""` 就强制 `KindDSH`，要改成按所选执行者拉起。
+- ADE 增量·执行者与组织工作区（ADR 0008 决定 6、8，设计第 4 节；M6 第四块已实现）：执行者再加 `claude-code`，沿用 `runtime_provider`，有托管与本机两种模式（见下）。云沙盒不走 `runtime_provider`，也不由 Alcove 拉起：它是第 3 层的执行者，由 Index 经 Cloister 编排器派发（ADR 0008 决定 2）。上一条里"组织工作区（`workspace.attach`）、`daily` 编排器与 `runtime.ensure` 固定跑 `dsh`"，其中组织工作区一项被 ADR 0008 改掉：组织工作区可以用任何已登记的执行者，不设白名单（3.4）；`daily` 编排器与 `runtime.ensure` 仍固定跑 `dsh`。已实现：组织工作区按所选执行者拉起（`openRuntime` 不再强制 dsh，作曲器与 mayRun 同样放开）；规则按宿主钩子求值：钩子失败或 `PRECINCT_ORG_BLOCKED` 拒绝一切执行者（含本机模式）；`PRECINCT_READ_ONLY=1` 时 dsh 照旧，声明 `readOnly` 的执行者注入 `ALCOVE_READ_ONLY=1`，没声明的拒绝；Index 与托管插件运行时必须走组织路由，宿主把 `PRECINCT_GATEWAY_URL`（补 `/v1`）、`PRECINCT_GATEWAY_TOKEN`、`PRECINCT_CREDENTIALS_FILE` 翻译成 `ALCOVE_CUSTOM_BASE_URL`/`ALCOVE_CUSTOM_API=openai-completions`/`ALCOVE_CUSTOM_MODEL`/`ALCOVE_CUSTOM_API_KEY`/`ALCOVE_CUSTOM_API_KEY_FILE`+`ALCOVE_CUSTOM_API_KEY_REF`/`ALCOVE_CUSTOM_HEADERS`，initialize 用 provider `custom`；本机模式在组织工作区不吃钩子的路由与变量。
   - 非 dsh 执行者在组织工作区里拉起时：拉起钩子照旧返回 `provider{route,model}` 和组织变量，由宿主把路由翻译成执行者读取的 `ALCOVE_ROUTE_PATCH`、`ALCOVE_CUSTOM_*`，钩子本身仍不能设 `ALCOVE_*`（3.2 拉起钩子）。本机模式不吃钩子给的变量，见下。
   - 宿主对组织工作区的约束（ADR 0008 决定 8）：内置运行时和托管执行者走钩子给的组织网关路由；工作区只读期间以只读方式拉起；`PRECINCT_ORG_BLOCKED` 时拒绝启动；不碰个人凭据。只读由执行者的适配层实现（托管的 Codex 用 `read-only` 沙盒，Pi 与 Index 运行时在工具包装里拒绝写入）；做不到只读的执行者，只读期间不在组织工作区里拉起。
   - 现状：Index 运行时遇到任一组织变量就拒绝启动（ADR 0005 设计第 2 节的第二道防线），所以现在选它在组织工作区里会拉起失败；要放开，这条拒绝要改成只在 `PRECINCT_ORG_BLOCKED` 时拒绝，并实现只读。
-- ADE 增量·进程键与 worktree（ADR 0008 设计第 2、4 节，设计，未实现）：运行时进程的键从 `(profile, cwd, Kind)` 改为 `(profile, worktree, Kind)`（现状是 `internal/runtime/manager.go` 的 `Key`）。每个任务一个 git worktree，同一执行者因此可以并行跑多个任务，每个任务一个进程，空闲计时、钉住、停止与运行中列表都按这个键。
-  - 位置 `<数据目录>/worktrees/<任务 id>`。分支：个人任务 `alcove/<任务 id>`，代码类 Issue 用 `issue-<id>` 前缀（重新分派时按 Cloister SPEC 3.7 另起新一代分支）。基线是任务创建时工作区的 `HEAD`。`task.start` 里的 `worktree` 只是一个名字，由宿主来建。
-  - 在 git 仓库里的任务默认新建 worktree。工作区不是 git 仓库、或本机没有 `git` 时不建 worktree，键里的 worktree 取工作区目录（行为同现在），同一工作区的任务按顺序执行，不并行。
-  - 可写范围：运行时的可写范围除了 worktree，还要包括 git 公共目录里提交要写的部分：`objects/`、`refs/`、`logs/` 和 `worktrees/<名字>/`，否则执行者在 worktree 里提交会被当成越界写入。各执行者怎么落实（dsh 与 Index 运行时的审批规则、Codex 的沙盒可写根、Claude Code 的权限规则）要分别实现。
-  - 归档：没有未提交或未合并的改动就删掉 worktree 和分支；有的话保留，并在面板上标出来。
-  - 要跟着改的地方：`Manager.Ensure`、`Pin`、`Info`；`app.OpenWorkspaceRuntime`，以及几处按 `Key{Profile, Cwd}`（工作区目录）找运行时的代码（`internal/app/preview.go` 的预览窗格、`RefreshBridge`），它们现在默认"一个工作区一个进程"；`tasks.Task` 要记下任务的 worktree；`onWorkspaceEvent` 的 opened/closed 现在对应"该工作区的运行时"，一个工作区有多个进程之后怎么发待定。
-- ADE 增量·两种模式（ADR 0008 决定 7 与设计第 3 节，设计，未实现）：`runtime.register` 增加可选字段 `mode: managed | native`，供界面显示和策略判断，缺省 `managed`；`ProviderSpec` 与 `ProviderInfo` 各加一个 `Mode`。
+- ADE 增量·进程键与 worktree（ADR 0008 设计第 2、4 节；M6 第一块已实现按需 worktree 与合并/丢弃，排队与 `task.start` 携带在第二块）：运行时进程的键从 `(profile, cwd, Kind)` 加上 `Worktree` 一项（`internal/runtime/manager.go` 的 `Key`；`Cwd` 仍是工作区目录，`StopWorkspace` 照旧停掉整个工作区的全部进程）。勾选「独立 worktree」的任务一个 git worktree 一个进程，同一执行者因此可以并行跑多个任务，空闲计时、钉住、停止与运行中列表都按这个键；不勾选的会话照旧跑在工作区目录。
+  - 位置 `<数据目录>/worktrees/<任务 id>`。分支：个人任务 `alcove/<任务 id>`，代码类 Issue 用 `issue-<id>` 前缀（重新分派时按 Cloister SPEC 3.7 另起新一代分支）。基线是任务创建时工作区的 `HEAD`。`task.start` 里的 `worktree` 只是一个名字，由宿主来建（第二块）。这一块的入口是新建任务作曲器里的「独立 worktree」开关（仅个人工作区；不是 git 仓库、本机没有 `git`、仓库还没有提交时置灰并给出原因）。
+  - worktree 是按需的，不是默认：普通会话仍在工作区目录里跑。工作区不是 git 仓库、或本机没有 `git` 时建不了 worktree（创建报错）；非 git 目录里任务按顺序执行的排队规则在第二块随 `task.start` 一起做。
+  - 被忽略的依赖按硬编码规则搬进 worktree（`internal/core/worktree`）：`git ls-files --others --ignored` 里名为 `node_modules`、`.venv`、`venv` 的目录在 worktree 同相对路径做符号链接（Windows 用 junction），父目录不存在或目标已存在就跳过；名为 `.env`、`.env.*` 且不超过 1 MiB 的文件按原权限拷贝。链接逐一记进 git 公共目录 `info/exclude` 的受管块 `# alcove worktree links (managed)`，使 worktree 里的 `git status`、`git add -A` 看不到它们。
+  - 可写范围：运行时的可写范围除了 worktree，还要包括 git 公共目录里提交要写的部分。2026-12-02 在 macOS 上对 codex-cli 0.173.0 实测，最窄的干净集合是 `objects/`、`refs/heads/alcove`、`logs/refs/heads/alcove`、`worktrees/<git 实际名>`（读 worktree `.git` 文件的 gitdir 行，不猜）与 `packed-refs.lock`（不存在也授，否则提交虽成功但带一条非致命沙盒报错）；给整个 `.git` 反而过不了 `worktrees/<名>/index.lock`。宿主对非 dsh、非 Index 的运行时注入 `ALCOVE_WORKTREE_GIT_WRITABLE`（os 路径列表分隔、EvalSymlinks 后的绝对路径），`precinct-runtimes` 的 codex 适配层把它拼进 `sandbox_workspace_write.writable_roots`。dsh 与 Index 的边界就是会话 cwd、不能按路径放宽（同次实测），不注入；执行者本就不该自己提交，合并时由宿主提交。
+  - 合并与归档：任务视图有「合并到工作区」（运行时忙时置灰）：工作区有未提交的跟踪改动先拒绝；worktree 脏时先在 worktree 里 `add -A` 并提交（`Alcove 任务：<标题>`，仅当 `user.email` 为空时用 `-c` 传 Alcove 身份，绝不写 git config），再 `--no-ff` 合并进工作区当前分支（`合并 Alcove 任务：<标题>`）；冲突时列出冲突文件、`merge --abort`，不留 `MERGE_HEAD`。删除任务先停它的运行时：worktree 干净且没有未合并提交才随删（先 `os.Remove` 删掉依赖链接——绝不 RemoveAll，防止顺链接进真 `node_modules`——再 `git worktree remove` 与 `branch -d`）；否则拒绝并给「丢弃改动并删除」。移除工作区时删掉干净已合并的，其余留在盘上并记下路径。
+  - 生命周期事件照旧按进程发 opened/closed（一个 worktree 进程一份），事件的 workspace 视图加可选 `worktree`（绝对路径）；拉起钩子 ctx 同样加 `worktree`。几处按 `Key{Profile, Cwd}` 找运行时的代码（预览窗格、`RefreshBridge`、sessions）保持指工作区共享进程，有意不变。
+  - 要跟着改的地方（这块已改）：`Manager.Ensure`、`Pin`、`Info`、`List`（按 cwd 后排 worktree）、`Key.String()`；`app.OpenTaskRuntime`（有 worktree 的任务走它，其余照旧 `OpenWorkspaceRuntime`）；`tasks.Task` 加 `Worktree`；worktree 目录被用户删掉时给出明确错误并 `git worktree prune`。
+- ADE 增量·两种模式（ADR 0008 决定 7 与设计第 3 节；M6 第四块已实现）：`runtime.register` 增加可选字段 `mode: managed | native`，供界面显示和策略判断，缺省 `managed`；`ProviderSpec` 与 `ProviderInfo` 各加一个 `Mode`。
   - `managed`：ADR 0007 的现有行为。配置、缓存与会话隔离在 `<数据目录>/runtimes/<kind>`，用 Alcove 凭据，注入 SOUL。回连失败一律拒绝放行（ADR 0007 决定 6）。
   - `native` 的登记：由插件边车在 PATH 上找到 `codex`、`claude`，解析成绝对路径后再 `runtime.register`（所以 `RegisterProvider` 对绝对路径的要求不用改）；`kind` 与托管模式分开，例如 `codex` 与 `codex-native`，两者可以同时登记，进程键里的 `Kind` 也就区分了模式。找不到命令时不登记。
   - `native` 的拉起：只给工作目录和任务说明；不注入 SOUL（不设 `ALCOVE_SOUL_FILE`）、「关于我」与全局技能（不设 `ALCOVE_PERSONAL_HOME`）、Alcove 凭据，也不注入拉起钩子给的变量（`ORIEL_HOST`、`PRECINCT_*_CLI` 等）；沿用用户自己的家目录、登录或订阅、MCP 和 skills。Index 要交代的上下文写进任务说明。执行者以它自己的身份工作，Index 的身份只在第 2 层。所以 ADR 0007 决定 4、5、8 只对托管模式成立。Alcove 负责派发、监管（进程组、空闲退出、钉住、停止）、审批映射和 diff。
   - `native` 的审批：Alcove 给能给的最严参数。Codex 用 `workspace-write` 沙盒加 `on-request` 审批；Claude Code 以 stream-json 模式运行，用 `--permission-prompt-tool` 把权限请求交给 Alcove 宿主提供的 MCP 工具，再映射到 `alcove-bridge/1`；这个工具连不上时一律拒绝。用户自己的配置可能放得更宽，Alcove 只能保证收到的请求都进审批收件箱。
   - `claude-code`：托管模式用同一套驱动，配置放在 `<数据目录>/runtimes/claude-code`，凭据只用 Alcove 的 Anthropic 凭据或经路由转换，做法同 ADR 0007 对 Codex 的处理。
   - 两种模式都过 `executors.local.enabled`（PRD F7）；组织工作区里不设白名单（3.4）。
-  - 现状要分叉的地方：`app.openOnce` 现在对每个运行时都生成并注入 SOUL 文件、个人上下文和凭据，本机模式的 `kind` 要在这里全部跳过。
+  - 已实现：`openOnce`/`launchWith` 对本机模式跳过 SOUL、个人上下文、凭据、调参与路由注入，只留桥接端点、`ALCOVE_NODE`/`ALCOVE_RUNTIME_MODULES`、worktree 可写根与 `ALCOVE_READ_ONLY`；界面在运行时选择、面板、收件箱与运行时面板上以「· 本机」「· 托管」区分。`runtime.register` 加 `mode` 与 `readOnly`。
 - 启动：cwd = 工作区目录（ADE 增量下为任务的 worktree），env 注入 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（或 provider 对应变量）、`ALCOVE_SOUL_FILE`（解析后的 `SOUL.md`）、`ALCOVE_NODE` 与 `ALCOVE_RUNTIME_MODULES`（供 `index` 与插件运行时适配层复用随包 Node 与 `pi-ai`），并由 `runtime_launch_hook` 允许插件追加 env（如 `ORIEL_HOST`、`PRECINCT_*_CLI`）。
 - 就绪：JSON-RPC `initialize` 成功；超时 60 s 判失败并展示 stderr 尾部（全新安装后首次拉起，Windows 杀毒会扫描随包运行时，实测超过 15 s；之后约 3 s）。
 - 审批与提问：`dsh-sdk-app`（rc.5）没有审批通道，审批请求直接判 `unavailable`（验证报告第 4 节）。Alcove 随包带第一方 bundle `@precinct/alcove-bridge`（`bridge/`），装进每个工作区 profile。它的 patch 关掉 `session-log-deepseek`，补上 sdk 模板缺的 `ask_user_question` 工具（`@deepseek-ai/dsh-tool-ask-user`），并挂 `approval/request` 与 `user-questions/request` 两个终端监听器，经本机 IPC 回连 Alcove。连接约定同 Charter protocols.md 的宿主回连约定：`ALCOVE_BRIDGE_HOST` / `ALCOVE_BRIDGE_HOST_TOKEN`，令牌每次拉起一个、一次性，握手后从进程环境删除。协议 `alcove-bridge/1`，每行一个 JSON-RPC 帧：
@@ -135,8 +137,9 @@ package.json
   session.cancel({workspaceId, sessionId}) → { cancelled }  需要 workspace_session；经 alcove-bridge 取消该会话正在跑的回合并丢掉排队的消息；会话不在运行回 cancelled:false
   task.start({id, title, prompt, detail?, origin?}) → { accepted, workspaceId?, sessionId?, reason? }  需要 workspace_task；请用户选一个自己的工作区来跑插件的任务。origin 可选 "daily" 或 "schedule"，按设置里对应的默认运行时固定写入授权与任务记录（未填时跟随新建会话默认运行时）。宿主在该插件的对话视图和「等你处理」里画确认卡（标题、detail 的 markdown、每个个人工作区一个"在「X」里运行"按钮（当前项目在前，最多 4 个）和"拒绝"），工作区由用户选，插件无权指定。同意后宿主记下授权（plugins/task-grants.json，插件 + 工作区 + 会话 + 运行时），在侧栏该工作区建任务（标题为 title，标签为插件显示名），把 prompt 作为会话 task-<id> 的第一条消息发出；此后该插件可以对这个会话用 session.prompt/cancel，并照常收到 onSessionIdle。调用一直等到用户回答；用户拒绝或调用被插件取消回 accepted:false；同一 id 再问（插件重启后）直接回原来的答复，不再打扰用户。ADE 增量（ADR 0008，设计，未实现）：`daily-tools` 的 `task.launch` 增加可选字段 `executor`、`worktree`（ADR 0007 里 `task.launch` 与宿主的 `task.start` 一一对应，这里同样落到 `task.start`）；带 `executor` 时宿主只核对两件事：执行者是否已登记，能否满足当前工作区的只读要求；做不到回 `accepted: false` 并带 `reason`，Index 换一个或请人决定。`worktree` 是名字，由宿主来建；同一个 Ticket 第一次拉起时由用户确认工作区，之后它的子 Ticket 沿用，不再逐个确认
   runtime.register({kind, title, command, args?, env?, mode?}) / runtime.unregister({kind}) → {}  需要 runtime_provider；向宿主登记或撤销一个可选个人工作区运行时（dsh 与 index 为保留名），进程仍由宿主 runtime.Manager 按 (Profile, Cwd, Kind) 拉起与监管；边车断开或插件卸载时自动撤销并停掉对应进程。ADE 增量（ADR 0008，设计，未实现）：mode 为 managed | native，缺省 managed；本机模式由边车在 PATH 上解析出绝对路径后再登记，kind 与托管模式分开（如 codex 与 codex-native）；进程键改为 (profile, worktree, Kind)；见 3.1
-  tasks.upsert({ id, parentId?, title, state, origin, workspaceId?, worktree?, executor?, deliverable?, actions? })  需要 task_source（ADE 增量，ADR 0008，设计，未实现）；把任务推进任务面板，同 id 再调即更新。语义见下面的 task_source 一条
+  tasks.upsert({ id, parentId?, title, state, origin, workspaceId?, worktree?, executor?, order?, editable?, deliverable?, actions?, detail? })  需要 task_source（ADE 增量，ADR 0008；M6 第二块已实现）；把任务推进任务面板，同 id 再调即更新。语义见下面的 task_source 一条
   tasks.remove({ id })                    需要 task_source（同上）；把任务从面板撤下
+  runtime.providers() → { localEnabled, providers: [{ kind, title, mode?, readOnly?, ready, builtin }] }  需要 workspace_task；宿主这一刻能为任务拉起的执行者清单（内置与已登记的插件运行时，含就绪状态）与 executors.local.enabled 总开关。清单变化（插件登记或撤销运行时）时宿主给持 workspace_task 的边车推 onProvidersChanged 通知，参数是同形状的全量结果；首个用例：daily 边车据此组 host.hello 的 executors（ADR 0008）
   runtime.registerLaunchHook()            需要 runtime_launch_hook；之后宿主在每次拉起前调 plugin.launchHook(ctx) 取 env/profilePatch
   runtime.ensure(profile, cwd, env?) → { runtimeId }  需要 background；按需拉起指定 profile 的 dsh（daily 回合进程用）。只允许插件自己装入的非工作区 profile（如 daily），cwd 须为已存在的绝对目录；env 是插件给的变量（如 DAILY_TOOLS_HOST/_TOKEN），保留名（ALCOVE_*、DSH_HOME）被拒（-32602）；凭据由宿主注入，拉起前同样问拉起钩子（ctx 带 `plugin`，见下文"认领"）。卸载插件时一并停掉这些运行时。
   ui.register(contribution)               需要 settings_page 等能力；contribution 为声明式 schema
@@ -165,14 +168,14 @@ package.json
   onUiAction(contributionId, action, payload)
   onDeepLink(url)                          需要 deep_link
   onSessionIdle{ workspaceId, sessionId, text, error? }  session.prompt 的会话空闲（含其子代理）时的通知；text 为最后一个回合的最终回答，回合没正常结束（取消、出错）或运行时退出时带 error
-  onTaskEdit({ id, change })              需要 task_source（ADE 增量，ADR 0008，设计，未实现）；用户在面板上改了计划或点了按钮，宿主通知推这条任务的插件；点按钮时 change 为 { action: <按钮 id> }
+  onTaskEdit({ id, change })              需要 task_source（ADE 增量，ADR 0008；M6 第二块已实现）；用户在面板上改了计划或点了按钮，宿主通知推这条任务的插件。change 恰是 { action: <按钮 id> }、{ executor: <kind> }、{ cancel: true }、{ order: <int> } 之一
   shutdown()
 ```
 
-- ADE 增量·`task_source`（ADR 0008 设计第 1、2 节，设计，未实现）。新能力，让插件向宿主的任务面板（3.4）推任务。来源有三个：宿主内置的"用户自己开的任务"，不经这个能力；`daily` 插件把成员的 bot（个人的与组织的引擎）手上的 Ticket、子 Ticket 和各自的执行者推进来；`cloister` 插件提供项目看板页，现有的 `local_task` 确认卡也挪进面板。
-  - `tasks.upsert`：边车 → 宿主。`origin` 是插件自定的来源名，宿主据此在面板上分组；`parentId` 表示子任务；`workspaceId`、`worktree`（名字）、`executor`、`deliverable` 可选；`actions` 是面板上显示的按钮，`[{ id, label, style? }]`，`local_task` 确认卡和子 Issue 提议的确认、项目 Issue 的「开工」「改计划」「退回」都用它表达。`title`、`state` 必填；`state` 的取值集合与 `deliverable` 的结构 ADR 没定，待定。
+- ADE 增量·`task_source`（ADR 0008 设计第 1、2 节；M6 第二块已实现）。新能力，让插件向宿主的任务面板（3.4）推任务。来源有三个：宿主内置的"用户自己开的任务"，不经这个能力；`daily` 插件把成员的 bot（个人的与组织的引擎）手上的 Ticket、子 Ticket 和各自的执行者推进来；`cloister` 插件提供项目看板页，现有的 `local_task` 确认卡也挪进面板。
+  - `tasks.upsert`：边车 → 宿主。`origin` 是插件自定的来源名，宿主据此在面板上分组；`parentId` 表示子任务；`workspaceId`、`worktree`（名字）、`executor`、`deliverable` 可选；`actions` 是面板上显示的按钮，`[{ id, label, style? }]`，`local_task` 确认卡和子 Issue 提议的确认、项目 Issue 的「开工」「改计划」「退回」都用它表达。`title`、`state` 必填。已定的取值与结构（原待定 3）：`state` 取 `proposed`（提议）、`planning`（规划中）、`awaiting_start`（待确认）、`queued`（排队）、`running`（进行中）、`waiting`（等你处理）、`done`（完成）、`failed`（失败）、`cancelled`（已取消）之一，未知值回 -32602；`deliverable` 为 `{ kind: "diff"|"files"|"pr"|"revision"|"text", summary, url? }`，url 只收 http/https，在系统浏览器打开；`actions` 至多 4 个 `{ id, label, style?: "primary"|"danger" }`（label ≤20 字、id 为 `[a-z0-9_-]{1,32}`）；`order` 为同级排序的整数；`editable` 为真时面板提供计划编辑（见下）；`detail` 为 ≤16 KiB 的 markdown；id 为 `[A-Za-z0-9._:-]{1,128}`，title ≤200 字，一个插件至多 500 条，`parentId` 必须是本插件推过的 id（否则 -32602），删父任务连带删子任务。宿主只在内存里保存插件推的任务；边车握手（启动或重启）时宿主丢掉它推过的全部任务，由插件在 ready 后重推；边车不在跑时它推的任务留在面板上，置灰标「来源离线」。
   - `tasks.remove`：边车 → 宿主，撤下一个任务。
-  - `onTaskEdit`：宿主 → 边车的调用，发给推这条任务的插件。用户在面板上改计划（换执行者、取消子任务、调顺序）时，`change` 描述改动，结构待定；用户点按钮时 `change` 为 `{ action: <按钮 id> }`。计划以引擎为准，宿主本地不改：`daily` 边车把改动经新的宿主到引擎请求 `plan.update` 交给引擎，引擎采纳后经 `ticket.changed` 通知边车，边车再 `tasks.upsert`，面板随之更新。
+  - `onTaskEdit`：宿主 → 边车的调用，发给推这条任务的插件。`change` 恰是四种之一：点按钮为 `{ action: <按钮 id> }`；计划编辑为 `{ executor: <kind> }`（换执行者）、`{ cancel: true }`（取消）、`{ order: <int> }`（调到目标序号）。「改计划」只是插件自定义的一个按钮 id，宿主不作特殊处理。结果 `{ accepted, reason? }` 表示插件是否转发了这次改动（不代表引擎采纳）：accepted 后面板把任务标为「已提交，等待采纳」，等它的下一次 upsert；30 秒（可经 app.Config 调）没有 upsert 显示「引擎尚未确认这项改动」；accepted:false 显示「未采纳：<reason>」。面板本地从不应用改动，计划以引擎为准：`daily` 边车把改动经新的宿主到引擎请求 `plan.update` 交给引擎，引擎采纳后经 `ticket.changed` 通知边车，边车再 `tasks.upsert`，面板随之更新。
   - 面板数据的来源：`daily` 的任务靠新的引擎到宿主通知 `ticket.changed`（Ticket、子 Ticket、Assignment 有变化时发给 `daily` 边车），边车据此调 `tasks.upsert`。宿主不读引擎的 SQLite，个人 bot 的工作区不复制，也靠这条通知。`ticket.changed` 与 `plan.update` 属于 Dovetail 的 `daily-tools` 宿主接口，不在 Alcove 的协议里，见 ADR 0008 设计第 1 节。
   - 与 `runtime_provider` 的关系：两者互相独立，一个插件可以同时持有。`task_source` 只管面板里有什么任务、怎样改计划，不起运行时进程；执行者由 `runtime_provider` 登记，Index 派活仍走 `task.start`（`task.launch`）。
   - 把关：`tasks.upsert` 与 `tasks.remove` 需 `task_source`，未授权回 `-32030`；`onTaskEdit` 只发给持 `task_source` 且推了这条任务的插件。
@@ -207,9 +210,9 @@ package.json
 
 个人工作区 profile = sdk 模板（`--from-default-profile sdk`，含 `dsh-base` 与 `dsh-sdk-app`）+ `@precinct/alcove-bridge` + 用户添加的 bundle + `alcove.profiles` 含 `personal` 的已启用插件包。插件声明的其它 profile（如 `daily`）不存在时按同样的 sdk 模板 + 桥接先建好再装插件。新建工作区时把已装的 personal 插件补进去；移除工作区时删 profile 并从插件记录里去掉。实现：`internal/profile`、`internal/app`；e2e：`e2e/app_test.go`。全部经 `dsh plugin` 写入 `dsh.profile.bundles`，之后执行 `--dump-config`，失败则回退上一版 profile 并提示。Alcove 不直接改写 profile 的 `package.json` 或 `node_modules`。
 
-### 3.4 任务面板（ADR 0008，设计，未实现）
+### 3.4 任务面板（ADR 0008；M6 第二块已实现面板、计划编辑与审批收件箱，组织工作区执行者与 diff 查看在后面的块）
 
-本节是 [ADR 0008](https://github.com/yiyiSmallti/precinct-charter/blob/main/docs/adr/0008-three-tiers-and-alcove-as-ade.md) 决定 6 到 8 与设计第 1 至 6 节在 Alcove 侧的设计，没有一部分已实现。面板在核心里（`internal/shell`），不是插件贡献的声明式页面；它接宿主内置的任务、`task_source` 插件（3.2）、worktree 与运行时（3.1）。引擎里的子 Ticket、`plan.update`、`ticket.changed`、`task.launch` 在 Dovetail 一侧的改动，以及 Cloister 一侧的改动，不在本文范围，见 ADR 0008 设计第 1、7 节。
+本节是 [ADR 0008](https://github.com/yiyiSmallti/precinct-charter/blob/main/docs/adr/0008-three-tiers-and-alcove-as-ade.md) 决定 6 到 8 与设计第 1 至 6 节在 Alcove 侧的设计；M6 第二块已实现面板本身（侧边栏「任务」，第一组「我开的任务」，之后每 (插件, origin) 一组，子任务按 `order` 排；行内有标题、状态、执行者与模式、工作区、worktree、actions 按钮、deliverable 摘要与链接、可展开的 detail；点内置或 task.start 任务打开它的会话）、editable 任务的计划编辑（执行者下拉、取消、上移下移）、以及「等你处理」里各运行时审批与提问标注任务标题、执行者与 worktree 分支。面板在核心里（`internal/shell`），不是插件贡献的声明式页面；它接宿主内置的任务、`task_source` 插件（3.2）、worktree 与运行时（3.1）。引擎里的子 Ticket、`plan.update`、`ticket.changed`、`task.launch` 在 Dovetail 一侧的改动，以及 Cloister 一侧的改动，不在本文范围，见 ADR 0008 设计第 1、7 节。
 
 - **三个来源**：
   - 宿主内置：用户自己在 Alcove 里开的任务，用户直接选执行者。裸装只有这一个来源：没有 Index（它在 `daily` 插件里），所以没有计划与子任务。
@@ -220,10 +223,10 @@ package.json
 - **任务记录**：内置任务沿用 `tasks.Task`（现状：`ID`、`Title`、`Source`、`Runtime`、时间，挂在工作区下，`tasks.json` 的 `Workspaces` 映射），加上执行者与 worktree。插件推来的任务以来源为准，计划以引擎为准，面板不自存；宿主不读引擎的 SQLite。宿主重启后面板怎么恢复，待定。
 - **计划可见可改**：计划（子任务、各自的执行者、依赖、状态）以引擎为准。面板把 `daily` 推来的计划画出来，用户可以改：换执行者、取消子任务、调顺序。改动经 `onTaskEdit` 给来源插件，再转给引擎；引擎采纳后发 `ticket.changed`，面板随之更新，宿主本地不改。
 - **开工确认**（ADR 0008 决定 3）：项目 Issue 的 Ticket，Index 做完计划后停在「待确认」（Cloister 的 Issue 状态机在已分派与进行中之间加了这一态），面板上显示计划，并提供「开工」「改计划」「退回」三个按钮，用 `tasks.upsert` 的 `actions` 表达，点击经 `onTaskEdit{ id, change:{ action } }` 发给推这条任务的边车（`daily`）。本人点了「开工」之后才拉起 Worker，在此之前引擎不派，所以没有执行者被拉起；「退回」让 Issue 回到待分派。这一关对每个项目 Issue 都有，面板和设置里都没有关掉它的开关。确认这一关由引擎与 Cloister 把守，宿主的 `task.start` 复核只有下面那两件事，不核对 Ticket 是否已确认。主力在云端时，确认在客户端或企微的卡片上做，不在这个面板里。
-- **派执行者**：Index 经 `task.launch`（宿主侧是 `task.start`，3.2）带 `executor`、`worktree` 拉起子任务。宿主只核对两件事：执行者是否已登记，能否满足当前工作区的只读要求；做不到回 `accepted: false` 并带原因，Index 换一个或请人决定。`worktree` 是名字，由宿主建；同一个 Ticket 第一次拉起时由用户确认工作区，之后子 Ticket 沿用，不再逐个确认。
+- **派执行者**：Index 经 `task.launch`（宿主侧是 `task.start`，3.2）带 `executor`、`worktree` 拉起子任务。宿主核对执行者是否已登记（内置 dsh/index 或已登记的 runtime_provider），做不到回 `accepted: false` 并带原因（"执行者 <kind> 未登记"，不问用户，永不降级），Index 换一个或请人决定；只读要求的复核在第四块。`task.start` 还可带 `workspaceId`——仅当它是调用者自己的组织工作区：免确认卡，启动时按组织钩子复核（只读、封锁），拒绝回 `accepted:false`；`branch`（`^issue-[A-Za-z0-9._-]{1,64}$`）把本地分支定为 `alcove/<branch>`，仍在 refs/heads/alcove 下。`worktree` 是名字（`[a-z0-9][a-z0-9-]{0,63}`），身份为 (插件, 工作区, 名字)，首次建在 `<数据目录>/worktrees/<工作区 id>/<插件 slug>--<名字>`、分支 `alcove/<插件 slug>--<名字>`（与路径末段同名，两个插件的同名 worktree 不撞分支），记在授权文件里；之后的同名 task.start 复用它（后一个子 Ticket 接着前一个的活），结果带 `worktreePath` 与 `branch`。`reuseOf`（本插件已被接受的 task.start 的 id，其工作区还在）跳过确认卡沿用它的工作区：同一个 Ticket 第一次拉起时由用户确认工作区，之后子 Ticket 沿用，不再逐个确认。工作区不是 git 仓库或本机没有 git 时不建 worktree，任务跑在工作区目录、按工作区 FIFO 排队；复用同一 worktree 名字的任务同样排队。持位者的会话空闲时（现有的 onSessionIdle）放位，首个提示由宿主暂存，task.start 立即回 accepted。
 - **拆分与升级**：Index 可以把子任务升级成子 Issue 派给别人。bot 发不出 explicit 请求（Cloister PRD F9），所以子 Issue 落在"提议"，由成员本人在面板或看板上点确认后才派出（ADR 0008 设计第 7 节）。在面板上，提议是一个带 `actions` 确认按钮的任务，点击走 `onTaskEdit`。
 - **审批收件箱**：汇总所有执行者的审批与提问。现状是审批与提问（`alcove-bridge/1` 的 `approval.ask`、`questions.ask`）在各任务的对话视图里弹卡，「等你处理」页（`internal/shell/waiting.go`）汇总要用户确认或回答的事；收件箱在这个基础上把各执行者（dsh、Index 运行时、Pi、Codex、`claude-code`，含本机模式）的都收到一处，每条标明任务、执行者、模式与 worktree。每个决定仍追加到 `decisions.jsonl`（3.1）。回连失败时，托管模式与内置运行时一律不放行；本机模式见 3.1"native 的审批"。
-- **diff 查看**：任务汇总后，在面板里看它所在 worktree 的 diff：只读，用本机 `git` 对基线（任务创建时工作区的 `HEAD`）取差异。现有的"任务改动的文件"（3.2 预览一条）是从工具调用里取的，不是 diff，两者并存。不建 worktree 的任务（非 git 目录、没有 `git`）取不到 git diff，这类任务能不能看 diff 待定。
+- **diff 查看**（M6 第三块已实现）：任务视图菜单与面板行（内置任务，以及 worktree 名字能解析到该插件在该工作区的 worktree 的插件行）都有「查看改动」。只读，在界面线程之外用本机 `git` 算：已跟踪改动是 `git -C <worktree> diff --no-color --find-renames <base>`（base 即 Info.Base，覆盖分支上的提交加未提交的已跟踪编辑），未跟踪且未被忽略的文件（`ls-files --others --exclude-standard`，依赖链接经 info/exclude 排除）按新增文件显示（自行构造 added-file hunk，两个平台一致）。查看器列出每个文件的状态（新增/修改/删除/重命名）与 +/- 行数，再逐文件显示 unified diff（增删行按主题色着色）；单文件超过 5000 行 diff 或总量超过 2 MiB 该文件显示「文件太大，未显示」，二进制文件显示「二进制文件」。头部显示分支、基线短 SHA 与是否有未提交改动，有「刷新」，「合并到工作区」也从这里可达；worktree 文件夹不在时报与拉起相同的错误。不建 worktree 的任务（非 git 目录、没有 `git`、或没勾选）看不到 diff，显示「这个任务没有独立 worktree，看不到 diff」（原待定，已定）；现有的"任务改动的文件"（3.2 预览一条）是从工具调用里取的，不是 diff，两者并存。
 - **组织任务的执行者**（ADR 0008 决定 8）：不设白名单。组织任务指工作区归 `cloister` 插件的任务，可以用任何已登记的执行者，包括本机模式。`executors.local.enabled` 仍是总开关（PRD F7），关掉后本机不能执行任何任务。宿主仍尽量约束（3.1）：内置运行时与托管执行者走拉起钩子给的组织网关路由，模型流量经过 Gatehouse；工作区只读期间以只读方式拉起；`PRECINCT_ORG_BLOCKED` 时拒绝启动；不碰个人凭据；做不到只读的执行者，只读期间不在组织工作区里拉起。
   - `task.start` 带 `executor` 时只核对执行者是否已登记、能否满足只读要求，做不到回 `accepted: false` 并带原因，不降级成别的执行者。
   - 本机模式的执行者用用户自己的订阅，模型流量不经过 Gatehouse，不做脱敏，组织的审计里也没有；组织要管住这一点只能关掉 `executors.local.enabled`，或者以后再加白名单（ADR 0008 后果一节）。风险见 6。个人任务本来就不受组织策略约束。
@@ -232,11 +235,11 @@ package.json
 
 **待定**（ADR 0008 没有说明、实现前要定的事；ADR 自己的待定，如知识分级，不在此重复）：
 
-1. 只读相关：宿主怎么知道某个执行者能满足只读要求（登记时声明，还是别的办法），怎么知道此刻是只读期间（现有的 `PRECINCT_READ_ONLY` 等组织变量由拉起钩子给，而本机模式不注入钩子的变量）；本机模式的 Claude Code 怎么以只读方式拉起（Codex 有 `read-only` 沙盒，ADR 没写 Claude Code 怎么做）。
-2. 拉起钩子的 `provider{route,model}` 加组织变量，翻译成 `ALCOVE_ROUTE_PATCH`、`ALCOVE_CUSTOM_*` 的映射细节（route 名与网关地址、令牌各对应哪个变量）。
-3. `state` 的取值（包括「待确认」）、`deliverable` 的结构、改计划时 `onTaskEdit` 里 `change` 的结构；「改计划」按钮是进入面板里的计划编辑，还是只通知边车，ADR 只列了三个动作；引擎不采纳改动时怎么告诉用户；宿主重启后面板怎么恢复（例如边车重新 `tasks.upsert`）。
-4. worktree：被忽略或未跟踪的文件（`node_modules`、`.env`）不在新 worktree 里；取消、崩溃、工作区被移除时的回收（ADR 只写了归档）；非 git 目录里"按顺序执行"是调度规则，键相同的两个任务由谁排队；`cloister` 插件推送时怎么拿到 worktree 的路径。
-5. `onWorkspaceEvent` 的 opened、closed 在一个工作区有多个进程时怎么发。
+1. （已定）只读：执行者在 `runtime.register` 用 `readOnly` 声明能做只读；只读期间就是组织钩子给 `PRECINCT_READ_ONLY=1` 的时候（宿主注入 `ALCOVE_READ_ONLY=1`，本机模式也注入——它不吃钩子其余变量，但这一个是宿主自己给的）；本机模式的 Claude Code 以 `--disallowedTools Edit Write NotebookEdit Bash` 加权限 MCP 全拒实现只读，Codex 用 `read-only` 沙盒。
+2. （已定）翻译表：`PRECINCT_GATEWAY_URL`（补 `/v1`）→ `ALCOVE_CUSTOM_BASE_URL`，`ALCOVE_CUSTOM_API=openai-completions`，route.Model → `ALCOVE_CUSTOM_MODEL`，`PRECINCT_GATEWAY_TOKEN` → `ALCOVE_CUSTOM_API_KEY`，`PRECINCT_CREDENTIALS_FILE` → `ALCOVE_CUSTOM_API_KEY_FILE` 且 `ALCOVE_CUSTOM_API_KEY_REF=PRECINCT_GATEWAY_TOKEN`（令牌在该文件里换新，适配层按请求重读），另加 `ALCOVE_CUSTOM_HEADERS={"X-Gatehouse-Source":"alcove"}`；initialize 的 provider 为 `custom`、model 为 route.Model。不用 `ALCOVE_ROUTE_PATCH`。
+3. （已定，见 3.2 `task_source` 一条）`state` 九个取值含 `awaiting_start`「待确认」、`deliverable` 的结构、`change` 恰为四种之一、「改计划」只是插件自定义按钮、引擎不采纳时面板显示「未采纳：<reason>」或超时显示「引擎尚未确认这项改动」、宿主重启后面板靠边车握手后重推恢复（宿主只存内存）。
+4. worktree（第一块已定并实现的部分：被忽略的依赖目录 `node_modules`/`.venv`/`venv` 做符号链接、`.env*` 拷贝，见 3.1；取消、崩溃、工作区被移除时的回收——删除任务拒绝未合并、丢弃用 force，移除工作区删干净已合并的、其余留盘并记日志）：非 git 目录里"按顺序执行"是调度规则，键相同的两个任务由谁排队（第二块）；`cloister` 插件推送时怎么拿到 worktree 的路径。
+5. `onWorkspaceEvent` 的 opened、closed 在一个工作区有多个进程时怎么发（第一块定为：照旧按进程各发一份，事件的 workspace 视图加可选 `worktree` 绝对路径）。
 
 ## 4. 里程碑与任务
 
@@ -247,11 +250,11 @@ package.json
 - M4 插件宿主（3 周）：dsh 插件包安装链路、宿主扩展协议 v1、能力授权、声明式 UI、签名、崩溃限频、卸载；策略段读取；提供最小样例包（空组合包 patch + Go 边车）与 SDK（`alcove-plugin-go` 小包，仅 RPC 封装）。验收 A3。
 - M5 安装与更新（2 周）：两平台完整构建打包、签名、macOS 公证。验收 A5（安装包）。增量更新与更新源代码已在，首期不启用。
 - M6 ADE（ADR 0008，设计，未实现；约 12 周，单人全栈节奏。只算 Alcove 侧。`daily` 与 `cloister` 插件接 `task_source`、引擎的子 Ticket、`ticket.changed` 与 `plan.update`（ADR 说这是这次改动里工作量最大的一块）、Cloister 服务端、`claude-code` 与本机模式执行者的边车和驱动、各适配层的只读与拦截（按 ADR 0007 的先例应在 `precinct-runtimes`，ADR 0008 没指定）都在各自仓库计）。验收 A6、A7（PRD 7）。分块：
-  - 任务模型与 worktree（3 周）：进程键改为 `(profile, worktree, Kind)` 与几处代码点，内置任务记录加执行者与 worktree，worktree 的建、归档与可写范围（各运行时的审批规则认 git 公共目录里的 `objects/`、`refs/`、`logs/`、`worktrees/<名字>/`），非 git 目录顺序执行。
-  - `task_source` 与任务面板（3 周）：`tasks.upsert`（含 `actions`）、`tasks.remove`、`onTaskEdit`，三个来源与父子任务，计划显示与改动，`local_task` 卡、子 Issue 提议与项目 Issue 开工确认（「开工」「改计划」「退回」）的按钮，审批收件箱。
-  - diff 查看（1 周）。
-  - 本机模式与组织工作区的执行者（4 周）：`mode` 字段，本机模式的拉起（不注入 SOUL 与钩子变量），宿主提供的 Claude Code 权限 MCP 工具并映射到收件箱，`task.start` 的复核（已登记、能否满足只读）与只读方式拉起，把钩子的 `provider` 翻译成 `ALCOVE_ROUTE_PATCH`、`ALCOVE_CUSTOM_*`，放开组织工作区。
-  - 验收（1 周）：A6、A7，两台基线机各跑一遍。
+  - 任务模型与 worktree（3 周；按需 worktree、合并/丢弃、依赖链接与 `.env` 拷贝、Codex 可写根注入、作曲器开关与任务视图合并按钮已实现，余 `task.start` 携带 `worktree` 与非 git 目录顺序执行在第二块）：进程键改为 `(profile, worktree, Kind)` 与几处代码点，内置任务记录加执行者与 worktree，worktree 的建、归档与可写范围（各运行时的审批规则认 git 公共目录里的 `objects/`、`refs/`、`logs/`、`worktrees/<名字>/`），非 git 目录顺序执行。
+  - `task_source` 与任务面板（3 周；`tasks.upsert`/`tasks.remove`/`onTaskEdit`、父子任务与上限校验、计划编辑与「已提交，等待采纳」反馈、边车重启重推、离线置灰、`task.start` 的 `executor`/`worktree`/`reuseOf`、非 git 与同 worktree 的 FIFO 排队、审批收件箱标注已实现；`local_task` 卡与子 Issue 提议、开工确认按钮随 `daily`/`cloister` 插件接入）：三个来源与父子任务，计划显示与改动，`local_task` 卡、子 Issue 提议与项目 Issue 开工确认（「开工」「改计划」「退回」）的按钮，审批收件箱。
+  - diff 查看（1 周；已实现：查看器、文件状态与行数、二进制与超限占位、刷新与合并入口，见 3.4「diff 查看」）。
+  - 本机模式与组织工作区的执行者（4 周）：宿主侧已实现——`mode`/`readOnly` 登记，本机模式的拉起（不注入 SOUL 与钩子变量），`task.start` 的复核（已登记、能否满足只读）与只读方式拉起，把钩子的 `provider` 翻译成 `ALCOVE_CUSTOM_*`（不用 `ALCOVE_ROUTE_PATCH`），放开组织工作区。precinct-runtimes 侧：codex-native 登记与只读、pi 只读已实现；Claude Code 权限 MCP 工具适配（`@precinct/claude-code`）待做。
+  - 验收（1 周）：A6、A7，两台基线机各跑一遍。现状：A6 在 macOS 上通过（`e2e/ade_test.go`，报告 `e2e/report/ade.md`；本机模式执行者用假运行时，越界写入的审批由 precinct-runtimes 里真实 Codex、Claude Code 适配层的测试覆盖）；A7 的放开组织工作区、只读与总开关由 `e2e/executors_test.go` 覆盖；Windows 基线机未跑。
 
   并行两人（任务模型与面板一人，本机模式与组织工作区的执行者一人）约 8 周。动手前先实测 worktree 与沙盒、审批的相互作用（见 6 的风险）和 Claude Code 的权限 MCP 工具，结果可能改变上面的分块。
 - 各里程碑的验收在 Windows 与 Mac 两台基线机上都跑，平台差异（凭据库、数据目录、进程树、输入法）随所在里程碑做，不单列。

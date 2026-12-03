@@ -1,0 +1,450 @@
+// Package worktree manages the git worktrees Alcove runs isolated tasks in.
+package worktree
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Info is one task's worktree. Rel is the workspace folder relative to the
+// repository root, so the process runs in filepath.Join(Path, Rel); Links
+// are dependency links inside the worktree, relative to Path.
+type Info struct {
+	Name   string   `json:"name"`
+	Path   string   `json:"path"`
+	Branch string   `json:"branch"`
+	Base   string   `json:"base"`
+	Rel    string   `json:"rel,omitempty"`
+	Links  []string `json:"links,omitempty"`
+}
+
+// Dir is the directory the task process runs in.
+func (i *Info) Dir() string {
+	if i.Rel == "" || i.Rel == "." {
+		return i.Path
+	}
+	return filepath.Join(i.Path, filepath.FromSlash(i.Rel))
+}
+
+// gitArgs turns on core.longpaths on Windows: worktrees live deep in the
+// data directory, where repository paths pass MAX_PATH ("Filename too long").
+func gitArgs(args []string) []string {
+	if runtime.GOOS == "windows" {
+		return append([]string{"-c", "core.longpaths=true"}, args...)
+	}
+	return args
+}
+
+func git(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", gitArgs(args)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// Available reports whether dir can grow task worktrees: git exists, dir is
+// in a repository and that repository has a commit to branch from.
+func Available(dir string) (repoRoot string, err error) {
+	if _, err := exec.LookPath("git"); err != nil {
+		return "", errors.New("本机没有 git")
+	}
+	root, err := git(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", errors.New("不是 git 仓库")
+	}
+	if _, err := git(root, "rev-parse", "--verify", "HEAD"); err != nil {
+		return "", errors.New("仓库还没有提交")
+	}
+	return root, nil
+}
+
+// Rel is dir's path relative to repoRoot, in slash form; "." at the root.
+func Rel(repoRoot, dir string) (string, error) {
+	if r, err := filepath.EvalSymlinks(repoRoot); err == nil {
+		repoRoot = r
+	}
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d
+	}
+	rel, err := filepath.Rel(repoRoot, dir)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(rel, "..") {
+		return "", fmt.Errorf("workspace is outside the repository root: %s", rel)
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+// Create branches base as branch in a new worktree named name under rootDir.
+func Create(repoRoot, rootDir, name, branch string) (*Info, error) {
+	if err := os.MkdirAll(rootDir, 0o700); err != nil {
+		return nil, err
+	}
+	base, err := git(repoRoot, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := git(repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		return nil, fmt.Errorf("分支已存在：%s", branch)
+	}
+	path := filepath.Join(rootDir, name)
+	if _, err := git(repoRoot, "worktree", "add", "-b", branch, path, base); err != nil {
+		return nil, err
+	}
+	info := &Info{Name: name, Path: path, Branch: branch, Base: base}
+	if err := prepareDeps(repoRoot, info); err != nil {
+		_ = removeGit(repoRoot, info, true)
+		return nil, err
+	}
+	return info, nil
+}
+
+// RestoreMissing reattaches a previously granted checkout whose folder was
+// removed by hand. Its branch may still contain commits. A discarded
+// branch no longer exists and can be created from the new workspace HEAD.
+func RestoreMissing(root string, info *Info) (bool, error) {
+	ref := "refs/heads/" + info.Branch
+	matches, err := git(root, "branch", "--list", "--format=%(refname)", info.Branch)
+	if err != nil || matches != ref {
+		return false, err
+	}
+	list, err := gitBytes(root, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return false, err
+	}
+	for _, record := range strings.Split(string(list), "\x00\x00") {
+		fields := strings.Split(record, "\x00")
+		if fields[0] == "worktree "+filepath.ToSlash(info.Path) && slices.Contains(fields, "branch "+ref) &&
+			slices.ContainsFunc(fields, func(field string) bool { return strings.HasPrefix(field, "prunable ") }) {
+			if _, err := git(root, "worktree", "remove", info.Path); err != nil {
+				return false, err
+			}
+			break
+		}
+	}
+	if _, err := git(root, "worktree", "add", info.Path, info.Branch); err != nil {
+		return false, err
+	}
+	info.Links = nil
+	if err := prepareDeps(root, info); err != nil {
+		// Keep the original branch on rollback.
+		_, cleanupErr := git(root, "worktree", "remove", "--force", info.Path)
+		return false, errors.Join(err, cleanupErr)
+	}
+	return true, nil
+}
+
+func prepareDeps(root string, info *Info) error {
+	if err := populateDeps(root, info); err != nil {
+		return err
+	}
+	if len(info.Links) == 0 {
+		return nil
+	}
+	common, err := commonDir(info.Path)
+	if err != nil {
+		return err
+	}
+	return writeExclude(common, info.Links)
+}
+
+func populateDeps(repoRoot string, info *Info) error {
+	cmd := exec.Command("git", gitArgs([]string{"-C", repoRoot, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"})...)
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("listing ignored files: %w", err)
+	}
+	for _, ent := range bytes.Split(out, []byte{0}) {
+		if len(ent) == 0 {
+			continue
+		}
+		name := string(ent)
+		isDir := strings.HasSuffix(name, "/")
+		rel := strings.TrimSuffix(filepath.ToSlash(name), "/")
+		base := filepath.Base(rel)
+		src := filepath.Join(repoRoot, filepath.FromSlash(rel))
+		dst := filepath.Join(info.Path, filepath.FromSlash(rel))
+		if isDir && (base == "node_modules" || base == ".venv" || base == "venv") {
+			if st, err := os.Stat(filepath.Dir(dst)); err != nil || !st.IsDir() {
+				continue
+			}
+			if _, err := os.Lstat(dst); err == nil {
+				continue
+			}
+			if err := linkDir(src, dst); err != nil {
+				return err
+			}
+			info.Links = append(info.Links, rel)
+			continue
+		}
+		if isDir || (base != ".env" && !strings.HasPrefix(base, ".env.")) {
+			continue
+		}
+		if st, err := os.Stat(src); err != nil || st.Size() > 1<<20 {
+			continue
+		}
+		if st, err := os.Stat(filepath.Dir(dst)); err != nil || !st.IsDir() {
+			continue
+		}
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		}
+		if err := copyFile(src, dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func linkDir(src, dst string) error {
+	if runtime.GOOS == "windows" {
+		cmd := exec.Command("cmd", "/c", "mklink", "/J", dst, src)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("mklink %s: %v: %s", dst, err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	return os.Symlink(src, dst)
+}
+
+func copyFile(src, dst string) error {
+	st, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, st.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
+}
+
+func writeExclude(common string, links []string) error {
+	const begin = "# alcove worktree links (managed)"
+	const end = "# end alcove"
+	path := filepath.Join(common, "info", "exclude")
+	b, _ := os.ReadFile(path)
+	text := string(b)
+	// The block is shared by every alcove worktree of the repository:
+	// keep the entries already managed for the others and union the new.
+	seen := map[string]bool{}
+	var entries []string
+	for {
+		i := strings.Index(text, begin)
+		if i < 0 {
+			break
+		}
+		body := ""
+		j := strings.Index(text[i:], end)
+		if j < 0 {
+			text = text[:i]
+		} else {
+			body = text[i+len(begin) : i+j]
+			j += i + len(end)
+			if j < len(text) && text[j] == '\n' {
+				j++
+			}
+			text = text[:i] + text[j:]
+		}
+		for _, line := range strings.Split(body, "\n") {
+			line = strings.TrimSpace(line)
+			if line != "" && !seen[line] {
+				seen[line] = true
+				entries = append(entries, line)
+			}
+		}
+	}
+	for _, l := range links {
+		l = "/" + filepath.ToSlash(strings.TrimSuffix(l, "/"))
+		if !seen[l] {
+			seen[l] = true
+			entries = append(entries, l)
+		}
+	}
+	var block strings.Builder
+	block.WriteString(begin + "\n")
+	for _, l := range entries {
+		block.WriteString(l + "\n")
+	}
+	block.WriteString(end + "\n")
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	text += block.String()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(text), 0o600)
+}
+
+// CommonDir is the repository's shared .git directory.
+func CommonDir(dir string) (string, error) { return commonDir(dir) }
+
+func commonDir(dir string) (string, error) {
+	out, err := git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(out), nil
+}
+
+// Status reports whether the worktree has changes and how many commits its
+// branch has beyond the repository's checked-out HEAD.
+func Status(info *Info, repoRoot string) (dirty bool, unmerged int, err error) {
+	out, err := git(info.Path, "status", "--porcelain")
+	if err != nil {
+		return false, 0, err
+	}
+	dirty = out != ""
+	out, err = git(repoRoot, "rev-list", "--count", "HEAD.."+info.Branch)
+	if err != nil {
+		return dirty, 0, err
+	}
+	fmt.Sscanf(out, "%d", &unmerged)
+	return dirty, unmerged, nil
+}
+
+func commitEnvArgs(repoRoot string) []string {
+	email, _ := git(repoRoot, "config", "user.email")
+	if strings.TrimSpace(email) != "" {
+		return nil
+	}
+	return []string{"-c", "user.name=Alcove", "-c", "user.email=alcove@localhost"}
+}
+
+// Merge commits the worktree's changes if needed and merges its branch into
+// the repository's checked-out branch.
+func Merge(info *Info, repoRoot, title string) error {
+	out, err := git(repoRoot, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return err
+	}
+	if out != "" {
+		return errors.New("工作区有未提交的改动，先提交或暂存后再合并")
+	}
+	dirty, _, err := Status(info, repoRoot)
+	if err != nil {
+		return err
+	}
+	identity := commitEnvArgs(repoRoot)
+	if dirty {
+		if _, err := git(info.Path, "add", "-A"); err != nil {
+			return err
+		}
+		if _, err := git(info.Path, append(identity, "commit", "-m", "Alcove 任务："+title)...); err != nil {
+			return err
+		}
+	}
+	msg := "合并 Alcove 任务：" + title
+	if _, err := git(repoRoot, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, info.Branch)...); err != nil {
+		files, _ := git(repoRoot, "diff", "--name-only", "--diff-filter=U")
+		_, _ = git(repoRoot, "merge", "--abort")
+		if files == "" {
+			return err
+		}
+		return fmt.Errorf("合并冲突：%s", strings.ReplaceAll(files, "\n", "、"))
+	}
+	return nil
+}
+
+// Remove deletes the worktree's dependency links, the worktree and its
+// branch. Without force it refuses an unclean or unmerged worktree.
+func Remove(info *Info, repoRoot string, force bool) error {
+	if !force {
+		dirty, unmerged, err := Status(info, repoRoot)
+		if err != nil {
+			return err
+		}
+		if dirty || unmerged != 0 {
+			return errors.New("这个任务的 worktree 有未合并的改动")
+		}
+	}
+	for _, rel := range info.Links {
+		if err := os.Remove(filepath.Join(info.Path, filepath.FromSlash(rel))); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return removeGit(repoRoot, info, force)
+}
+
+func removeGit(repoRoot string, info *Info, force bool) error {
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, info.Path)
+	if err := retryWindows(func() error { _, err := git(repoRoot, args...); return err }); err != nil {
+		return err
+	}
+	flag := "-d"
+	if force {
+		flag = "-D"
+	}
+	if _, err := git(repoRoot, "branch", flag, info.Branch); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RemoveFiles deletes the worktree's dependency links, then its folder,
+// for a workspace that is no longer a repository git could remove it from.
+func RemoveFiles(info *Info) error {
+	for _, rel := range info.Links {
+		os.Remove(filepath.Join(info.Path, filepath.FromSlash(rel)))
+	}
+	return retryWindows(func() error { return os.RemoveAll(info.Path) })
+}
+
+// retryWindows retries fn for a few seconds on Windows: handles of a
+// process just stopped in the worktree can outlive it briefly, and Windows
+// refuses to delete an open file or a process's working directory.
+func retryWindows(fn func() error) error {
+	err := fn()
+	for i := 0; err != nil && runtime.GOOS == "windows" && i < 25; i++ {
+		time.Sleep(200 * time.Millisecond)
+		err = fn()
+	}
+	return err
+}
+
+// Prune drops administrative entries of worktrees whose folder vanished.
+func Prune(repoRoot string) {
+	_, _ = git(repoRoot, "worktree", "prune")
+}
+
+// GitWorktreeName is the administrative name git gave the worktree at path.
+func GitWorktreeName(path string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(path, ".git"))
+	if err != nil {
+		return "", err
+	}
+	line := strings.TrimSpace(string(b))
+	const prefix = "gitdir: "
+	if !strings.HasPrefix(line, prefix) {
+		return "", errors.New("not a linked worktree")
+	}
+	return filepath.Base(strings.TrimSpace(strings.TrimPrefix(line, prefix))), nil
+}

@@ -76,6 +76,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if tk.meta.Source != "" {
 			tag(c, pal, s.sourceLabel(v.ws, tk.meta.Source))
 		}
+		if tk.meta.Worktree != nil {
+			tag(c, pal, tk.meta.Worktree.Branch)
+		}
 		switch {
 		case len(as)+len(qs) > 0 || v.waiting(tk):
 			statusPill(c, pal.waiting, "等你"+v.waitWord(tk), false)
@@ -100,8 +103,23 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
+			if tk.meta.Worktree != nil {
+				if m.Item("查看改动").Chosen() {
+					s.openTaskDiff(v.ws.ID, tk.meta.ID)
+				}
+				busy := sess.Running() || tk.merging
+				if m.Item("合并到工作区").Disabled(busy).Chosen() {
+					s.mergeTask(v, tk)
+				}
+			}
 			if m.Item("从列表移除").Disabled(sess.Running()).Chosen() {
 				s.forget(v, tk)
+			}
+			if tk.confirmDiscard {
+				if m.Item("丢弃改动并删除").Disabled(sess.Running()).Chosen() {
+					tk.confirmDiscard = false
+					s.forgetDiscard(v, tk, true)
+				}
 			}
 		})
 	})
@@ -181,7 +199,7 @@ func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 			Background(t.Background).Border(1, t.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.18))
 		ui.Text(c, "这个任务改动的文件").FontSize(11.5).FontWeight(600).TextColor(pal.subtle).Padding(6, 8, 4)
 		ui.Column(c).MaxHeight(320).Children(func() {
-			ui.Scroll(c).Children(func() { s.fileRows(c, pal, v, paths, created) })
+			ui.Scroll(c).Children(func() { s.fileRows(c, pal, v, taskDir(v, tk), paths, created) })
 		})
 		ui.Text(c, "命令行里改的文件不在这里统计，可以到工作区首页的「文件」里看。").FontSize(11).TextColor(pal.subtle).Padding(6, 8, 4)
 	})
@@ -189,10 +207,10 @@ func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 
 // fileRows lists changed files, new ones marked 新 and edited ones 改; a
 // click opens one.
-func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, paths []string, created map[string]bool) {
+func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, paths []string, created map[string]bool) {
 	t := c.Theme()
 	for _, p := range paths {
-		abs := absIn(v.ws.Dir, p)
+		abs := absIn(dir, p)
 		r := ui.Row(c).Key(p).Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(p).Tooltip("打开 " + abs).Transition(fade)
 		hot := r.Hovered()
 		if hot {
@@ -204,7 +222,7 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, paths []string,
 				mark, color = "新", pal.done
 			}
 			ui.Text(c, mark).FontSize(10.5).Bold().TextColor(color).Background(color.Alpha(0.12)).Padding(1, 5).Radius(4).Shrink(0)
-			ui.Text(c, relTo(v.ws.Dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if hot {
 				ui.Icon(c, icOpen).Size(13, 13).TextColor(t.TextMuted)
 			}
@@ -261,7 +279,7 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		if len(paths) > 0 {
 			ui.Column(c).Padding(0, 6, 6).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Box(c).Height(4)
-				s.fileRows(c, pal, v, paths, created)
+				s.fileRows(c, pal, v, taskDir(v, tk), paths, created)
 			})
 		}
 	})
@@ -457,7 +475,7 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 	var body func()
 	switch {
 	case open:
-		body = func() { s.stepDetail(c, pal, v, e) }
+		body = func() { s.stepDetail(c, pal, v, taskDir(v, tk), e) }
 	case e.Busy():
 		// While the call runs, what its command prints (or, while the model
 		// still writes it, the long argument it is writing) scrolls under
@@ -498,7 +516,7 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 // the lines it took out and put in, a file written as its start, a
 // subagent's task and answer, and anything else as its arguments and
 // output.
-func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, e *events.Entry) {
+func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e *events.Entry) {
 	t := c.Theme()
 	verb := toolVerb(e.ToolName)
 	var args map[string]any
@@ -537,7 +555,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, e *events.Ent
 			}
 			terminal(c, pal, str("command", "cmd"), out, e.IsError)
 		case verb == "修改文件" && complete:
-			s.pathLine(c, pal, v, argPath(e.Args))
+			s.pathLine(c, pal, v, dir, argPath(e.Args))
 			switch edits, _ := args["edits"].([]any); {
 			case str("old_string", "new_string") != "":
 				diffView(c, pal, str("old_string"), str("new_string"))
@@ -555,7 +573,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, e *events.Ent
 			}
 			failure()
 		case verb == "读取文件" && complete:
-			s.pathLine(c, pal, v, argPath(e.Args))
+			s.pathLine(c, pal, v, dir, argPath(e.Args))
 			if e.Result != "" {
 				box := codeBox(c, pal, headLines(e.Result, 40), true)
 				if e.IsError {
@@ -563,7 +581,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, e *events.Ent
 				}
 			}
 		case verb == "写入文件" && complete:
-			s.pathLine(c, pal, v, argPath(e.Args))
+			s.pathLine(c, pal, v, dir, argPath(e.Args))
 			codeBox(c, pal, headLines(str("content"), 40), true)
 			failure()
 		default:
@@ -591,16 +609,25 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, e *events.Ent
 	})
 }
 
+// taskDir is where the task's tool paths are relative to: its worktree
+// checkout, or the workspace folder.
+func taskDir(v *wsView, tk *taskView) string {
+	if tk != nil && tk.meta.Worktree != nil {
+		return tk.meta.Worktree.Dir()
+	}
+	return v.ws.Dir
+}
+
 // pathLine names the file a call touched, with a way to open it.
-func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, p string) {
+func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) {
 	if p == "" {
 		return
 	}
 	t := c.Theme()
-	abs := absIn(v.ws.Dir, p)
+	abs := absIn(dir, p)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, icFile).Size(13, 13).TextColor(t.TextMuted)
-		ui.Text(c, relTo(v.ws.Dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
+		ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
 		if s.OpenPath != nil && quietButton(c, pal, "打开").Height(24).Clicked() {
 			s.openPath(v.ws.ID, abs)
 		}

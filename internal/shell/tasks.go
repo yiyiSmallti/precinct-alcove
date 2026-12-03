@@ -302,12 +302,10 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 	if t == nil {
 		v.err = ""
 		rtKind := alrt.KindDSH
-		if v.ws.OwnerName() == workspace.Personal {
-			if v.draftRuntime != "" {
-				rtKind = alrt.NormalizeKind(v.draftRuntime)
-			} else {
-				rtKind = s.settings.RuntimeFor("")
-			}
+		if v.draftRuntime != "" {
+			rtKind = alrt.NormalizeKind(v.draftRuntime)
+		} else {
+			rtKind = s.settings.RuntimeFor("")
 		}
 		storedRt := ""
 		if rtKind != alrt.KindDSH {
@@ -315,25 +313,63 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 		}
 		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: storedRt})
 		v.current = t.meta.ID
+		if v.draftWorktree && v.ws.OwnerName() == workspace.Personal {
+			t.wantWorktree = true
+		}
+		v.draftWorktree = false
 	}
 	t.starting, t.err = true, ""
 	t.meta.UpdatedAt = time.Now().UTC()
 	id, sid, at := v.ws.ID, t.meta.ID, t.meta.UpdatedAt
 	rtKind := t.meta.RuntimeKind()
-	if v.ws.OwnerName() != workspace.Personal {
-		rtKind = alrt.KindDSH
-	}
+	// Everything the goroutine needs of the task view is captured here:
+	// mutating t off the UI thread races with it.
+	wantWorktree := t.wantWorktree
+	t.wantWorktree = false
+	meta := t.meta
+	wsRec := v.ws
 	go s.App.Tasks.Touch(id, sid, at)
 	go func() {
 		ctx := context.Background()
+		if wantWorktree {
+			wt, werr := s.App.PrepareWorktree(&wsRec, sid)
+			if werr != nil {
+				s.post(func() {
+					t.starting = false
+					t.err = "创建 worktree 失败：" + describe(werr)
+					t.wantWorktree = true // a resend retries the worktree
+				})
+				return
+			}
+			meta.Worktree = wt
+			s.post(func() {
+				t.meta.Worktree = wt
+				for i := range s.index[id] {
+					if s.index[id][i].ID == sid {
+						s.index[id][i].Worktree = wt
+					}
+				}
+			})
+			go s.App.Tasks.Put(id, meta)
+		}
 		if rtKind == alrt.KindDSH {
 			s.App.RefreshBridge(ctx, id)
 		}
-		p, err := s.App.OpenWorkspaceRuntime(ctx, id, rtKind)
+		var p *alrt.Process
+		var err error
+		if meta.Worktree != nil {
+			p, err = s.App.OpenTaskRuntime(ctx, id, &meta)
+		} else {
+			p, err = s.App.OpenWorkspaceRuntime(ctx, id, rtKind)
+		}
 		if err == nil {
 			s.post(func() {
 				t.runtimeID = p.ID
-				v.runtimeID = p.ID
+				if meta.Worktree == nil {
+					// v.runtimeID is the workspace's shared process
+					// (previews use it); a worktree runtime is the task's own.
+					v.runtimeID = p.ID
+				}
 				s.byRuntime[p.ID] = id
 			})
 			// A restored session continues; a new one is created by prompt.
@@ -378,11 +414,46 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 	}()
 }
 
-// forget removes a task from the list; dsh keeps the conversation.
+// forget removes a task from the list. A worktree task keeps its worktree's
+// unmerged changes safe: removing them needs discard.
 func (s *Shell) forget(v *wsView, t *taskView) {
+	s.forgetDiscard(v, t, false)
+}
+
+func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 	if t.session.Running() {
 		return
 	}
+	w := v.ws
+	meta := t.meta
+	done := make(chan error, 1)
+	go func() { done <- s.App.DeleteTask(&w, &meta, discard) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.err = describe(err)
+			t.confirmDiscard = true
+			return
+		}
+	default:
+		// The delete is still in flight (stopping a runtime takes a
+		// moment): finish it in the background.
+		go func() {
+			if err := <-done; err != nil {
+				s.post(func() {
+					t.err = describe(err)
+					t.confirmDiscard = true
+				})
+				return
+			}
+			s.post(func() { s.removeTaskView(v, t) })
+		}()
+		return
+	}
+	s.removeTaskView(v, t)
+}
+
+func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 	delete(v.tasks, t.meta.ID)
 	idx := s.index[v.ws.ID]
 	for i := range idx {
@@ -394,6 +465,20 @@ func (s *Shell) forget(v *wsView, t *taskView) {
 	if v.current == t.meta.ID {
 		v.current = ""
 	}
-	ws, id := v.ws.ID, t.meta.ID
-	go s.App.Tasks.Remove(ws, id)
+}
+
+// mergeTask merges the task's worktree branch into the workspace.
+func (s *Shell) mergeTask(v *wsView, t *taskView) {
+	t.merging, t.err = true, ""
+	w := v.ws
+	meta := t.meta
+	go func() {
+		err := s.App.MergeTask(&w, &meta)
+		s.post(func() {
+			t.merging = false
+			if err != nil {
+				t.err = describe(err)
+			}
+		})
+	}()
 }

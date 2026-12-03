@@ -12,6 +12,8 @@ go test -tags e2e ./e2e/ -count=1 -v
 
 报告写到 `e2e/report/*.md`，CI 每次运行都作为构件上传。
 
+Windows 上 `TEMP` 常是 8.3 短名（`C:\Users\ADMINI~1\...`），Node 报的模块路径是长名，dsh 按路径前缀比对时对不上，插件的 peer 包（`@deepseek-ai/*`）解析失败（`ERR_MODULE_NOT_FOUND`）。e2e 的临时根目录因此取 `TEMP` 的长名（`filepath.EvalSymlinks`）；在别处手动跑 dsh 时，也把 `TMP`/`TEMP` 设成长路径。
+
 `TestDaily`（Dovetail D2：daily 插件在真核心与 dsh 里跑通）要一个打好的 `@precinct/daily` 包，没设就跳过，CI 不跑它（约 2.5 分钟，含一个两分钟的提醒）。在 precinct-dovetail 里构建：
 
 ```sh

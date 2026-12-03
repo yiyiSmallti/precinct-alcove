@@ -118,6 +118,7 @@ func main() {
 		}
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
+		a.OnPanelTasks = win.Invalidate
 		// The browser's pages keep their sign-ins and site data apart from
 		// the user's browsers and from Alcove's own.
 		browsing := mygo.NewSession("browser")

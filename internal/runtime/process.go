@@ -56,8 +56,14 @@ type LaunchSpec struct {
 	// (Index and plugin runtimes).
 	Command string
 	Args    []string
-	// Cwd is the process working directory and the default session cwd.
+	// Cwd is the workspace directory the process belongs to.
 	Cwd string
+	// Dir is the process working directory and the default session cwd;
+	// "" is Cwd. A task worktree's process runs in the worktree while
+	// Cwd keeps it grouped under the workspace.
+	Dir string
+	// Worktree is the task worktree name; "" is the workspace itself.
+	Worktree string
 	// Env holds KEY=VALUE pairs injected into this process only: API keys
 	// resolved from the keychain, bridge endpoint and token, and whatever
 	// launch hooks add. Never written to disk.
@@ -70,6 +76,9 @@ type LaunchSpec struct {
 	// empty for the personal credential). Launch ignores it; callers
 	// compare it to catch a runtime started before an ownership change.
 	Owner string
+	// ReadOnly records the effective organization policy enforced by this
+	// process's launch environment. A policy change requires a new process.
+	ReadOnly bool
 	// Credential records the credential the route came from; Launch ignores
 	// it, callers compare it: two custom endpoints can share route and model.
 	Credential string
@@ -138,7 +147,10 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 	} else {
 		cmd = exec.Command(cli.Node, cli.Bin, "--profile", spec.Profile)
 	}
-	cmd.Dir = spec.Cwd
+	cmd.Dir = spec.Dir
+	if cmd.Dir == "" {
+		cmd.Dir = spec.Cwd
+	}
 	// Own process group, so a kill also ends tool subprocesses; and bound the
 	// wait for stderr a stray descendant may still hold.
 	dsh.OwnProcessGroup(cmd)
@@ -211,7 +223,11 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 
 	rctx, cancel := context.WithTimeout(ctx, spec.ReadyTimeout)
 	defer cancel()
-	params := map[string]any{"cwd": spec.Cwd, "provider": spec.Provider, "model": spec.Model}
+	dir := spec.Dir
+	if dir == "" {
+		dir = spec.Cwd
+	}
+	params := map[string]any{"cwd": dir, "provider": spec.Provider, "model": spec.Model}
 	if spec.ReasoningEffort != "" {
 		params["reasoningEffort"] = spec.ReasoningEffort
 	}

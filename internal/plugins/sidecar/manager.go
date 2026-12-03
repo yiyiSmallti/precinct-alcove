@@ -85,6 +85,10 @@ type Manager struct {
 
 	// OnState is called (without locks held) on every state change.
 	OnState func(name string, st Status)
+	// OnHandshake is called after a sidecar's handshake completed (start
+	// or restart), so the host can drop what the previous process
+	// registered before the plugin re-registers it (task_source tasks).
+	OnHandshake func(name string)
 
 	mu      sync.Mutex
 	plugins map[string]*plugin
@@ -304,6 +308,9 @@ func (p *plugin) handshake(ctx context.Context, pr *proc) error {
 		if err := p.register(c); err != nil {
 			return fmt.Errorf("%w: ui contribution: %v", ErrHandshake, err)
 		}
+	}
+	if p.m.OnHandshake != nil {
+		p.m.OnHandshake(p.name)
 	}
 	return nil
 }

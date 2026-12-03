@@ -205,8 +205,17 @@ func firstLine(s string) string {
 // and pnpm's store index file for a local tarball embeds the whole tarball
 // path in one file name, which then passes macOS's 255-byte limit
 // (ERR_PNPM_ENAMETOOLONG).
+//
+// On Windows the root is TEMP's long form: TEMP is often an 8.3 short name
+// (C:\Users\ADMINI~1\...), while Node reports module paths by their long
+// name, so dsh's path-prefix checks miss and plugin peers do not resolve
+// (ERR_MODULE_NOT_FOUND).
 func shortTemp(t *testing.T) string {
-	dir, err := os.MkdirTemp("", "ae")
+	root := os.TempDir()
+	if long, err := filepath.EvalSymlinks(root); err == nil {
+		root = long
+	}
+	dir, err := os.MkdirTemp(root, "ae")
 	if err != nil {
 		t.Fatal(err)
 	}

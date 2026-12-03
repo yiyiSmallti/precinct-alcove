@@ -57,12 +57,14 @@ func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) er
 		return fmt.Errorf("runtime kind is empty")
 	}
 	return a.Runtimes.RegisterProvider(alrt.ProviderSpec{
-		Kind:    kind,
-		Title:   reg.Title,
-		Plugin:  plugin,
-		Command: reg.Command,
-		Args:    reg.Args,
-		Env:     reg.Env,
+		Kind:     kind,
+		Title:    reg.Title,
+		Plugin:   plugin,
+		Command:  reg.Command,
+		Args:     reg.Args,
+		Env:      reg.Env,
+		Mode:     reg.Mode,
+		ReadOnly: reg.ReadOnly,
 	})
 }
 

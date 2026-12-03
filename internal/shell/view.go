@@ -42,6 +42,10 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
 		side := ui.Column(c).Width(sideW).Shrink(0)
 		glassPane(pal, side).Children(func() { s.sidebar(c, pal) })
+		if d := s.diff; d != nil {
+			s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
+			return
+		}
 		switch {
 		case strings.HasPrefix(s.page, pageWS):
 			if v := s.view(strings.TrimPrefix(s.page, pageWS)); v != nil {
@@ -56,6 +60,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 				m, now = moodAsking, fmt.Sprintf("有 %d 件事等你处理", n)
 			}
 			s.band(c, pal, m, "waiting", moodNames[m], now)
+		case s.page == PageTasks:
+			s.onSheet(c, pal, func() { s.tasksView(c, pal) })
 		case s.page == PagePlugins:
 			s.onSheet(c, pal, func() { s.pluginsView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
