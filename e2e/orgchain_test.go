@@ -319,8 +319,10 @@ func TestOrgChain(t *testing.T) {
 	// It agrees to whatever it is asked: if a write is ever put to the user
 	// while the workspace is held elsewhere, the write goes through and shows.
 	answers := &scriptedAnswerer{outcome: "allowed-once"}
+	// 0.1.7: the cloister plugin's pages use settings_page v1.1, and its
+	// package asks for Alcove >=0.1.7.
 	a, err := app.New(app.Config{
-		DataDir: dataDir, AlcoveVersion: "0.1.0",
+		DataDir: dataDir, AlcoveVersion: "0.1.7",
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: answers, SidecarUI: rec, Inbox: view.post,
