@@ -128,3 +128,21 @@
     (process.env.ALCOVE_SOUL_FILE
       ? { includeHarnessIdentity: false, personaPrefix: '' }
       : {})
+# Web search (Alcove settings, 模型 › 联网搜索). Without a choice the
+# runtime searches as dsh-base sets it up: DeepSeek's search, with the
+# DeepSeek key. ALCOVE_WEB_SEARCH ({provider, baseURL, model?}) picks
+# another: provider deepseek-official is dsh's own DeepSeek provider sent
+# to another Anthropic Messages endpoint whose model runs the web_search
+# server tool (a model that searches); alcove-exa and alcove-tavily are
+# the bridge's own providers for those search APIs (bridge/lib/index.js).
+# Either way the key is ALCOVE_WEB_SEARCH_KEY, set apart from the chat
+# route's, so a search model's key never reaches the chat model's service.
+- id: web
+  config: !!js |-
+    ((s) => ({ searchProvider: s.provider || 'deepseek-official', fetchProvider: 'http' }))(
+      JSON.parse(process.env.ALCOVE_WEB_SEARCH || '{}'))
+- id: web-search-deepseek
+  config: !!js |-
+    ((s) => s.provider === 'deepseek-official'
+      ? { apiKeyEnv: 'ALCOVE_WEB_SEARCH_KEY', baseURL: s.baseURL, model: s.model }
+      : { apiKeyEnv: 'DEEPSEEK_API_KEY' })(JSON.parse(process.env.ALCOVE_WEB_SEARCH || '{}'))

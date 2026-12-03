@@ -108,6 +108,11 @@ type Settings struct {
 	DefaultRuntime       string `json:"defaultRuntime,omitempty"`
 	DailyTaskRuntime     string `json:"dailyTaskRuntime,omitempty"`
 	ScheduledTaskRuntime string `json:"scheduledTaskRuntime,omitempty"`
+	// WebSearch is where tasks' web_search searches; zero is dsh's own.
+	WebSearch WebSearch `json:"webSearch"`
+	// WebSearchEarlier is each choice's model or address as last set, by
+	// WebSearch.Key, so switching back to a choice brings them back.
+	WebSearchEarlier map[string]WebSearch `json:"webSearchEarlier,omitempty"`
 }
 
 // ToolModel is a fast, cheap model plugins' engines do background work
@@ -770,15 +775,17 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		}
 	}
 	effort, tuning := a.tuning(s, provider, model, cr.Context[model], tr)
+	search, searchFP := a.webSearchEnv(s)
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Kind: rc.kind, Command: rc.command, Args: rc.args,
 		Profile: prof, Cwd: cwd, Provider: provider, Model: model, ReasoningEffort: effort,
 		// The tool model, its credential and the SOUL hash are in the tuning:
-		// a change restarts an idle runtime, even to a credential of the same model.
-		Tuning:     effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash,
+		// a change restarts an idle runtime, even to a credential of the same model;
+		// so is the web search chosen.
+		Tuning:     effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP,
 		Credential: credID,
 		// Plugin variables first: the credentials always win.
-		Env:       append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), env...),
+		Env:       append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
 		OnCleanup: soulCleanup,
 	})
 }
