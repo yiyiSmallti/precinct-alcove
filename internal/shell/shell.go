@@ -118,7 +118,7 @@ type Shell struct {
 	pluginsState
 	panels       panelState
 	panelDetails map[string]bool // expandable task details open in the task panel
-	diff         *diffState     // the diff overlay, when open
+	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
 	saves        transcriptSaves
 	prefs        prefsState

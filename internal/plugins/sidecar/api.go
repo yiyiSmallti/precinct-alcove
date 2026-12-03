@@ -81,9 +81,9 @@ type RuntimeRegistration struct {
 	Args    []string `json:"args,omitempty"`
 	// Mode is "managed" (default) or "native"; ReadOnly declares the
 	// adapter enforces read-only under ALCOVE_READ_ONLY=1.
-	Mode     string `json:"mode,omitempty"`
-	ReadOnly bool   `json:"readOnly,omitempty"`
-	Env     []string `json:"-"`
+	Mode     string   `json:"mode,omitempty"`
+	ReadOnly bool     `json:"readOnly,omitempty"`
+	Env      []string `json:"-"`
 }
 
 // RuntimeProviderInfo is one runtime the host can start for a task, as

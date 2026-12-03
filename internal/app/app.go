@@ -222,9 +222,9 @@ type App struct {
 	grantsMu sync.Mutex
 	// wtMu serializes worktree lookup+creation+grant recording of
 	// task.start, so two concurrent same-name tasks share one worktree.
-	wtMu     sync.Mutex
-	grants   []TaskGrant
-	inbox    inboxFiles
+	wtMu   sync.Mutex
+	grants []TaskGrant
+	inbox  inboxFiles
 	// preview is what plugins registered with the window (preview.go).
 	preview previewState
 	// panel is the task_source plugins' pushed tasks (paneltasks.go).
