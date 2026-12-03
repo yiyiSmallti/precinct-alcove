@@ -31,7 +31,9 @@ type panelState struct {
 type dirListing struct {
 	entries []os.DirEntry
 	err     string
-	loading bool
+	loading bool // read for the first time: nothing to show yet
+	reading bool // being read, the first time or again
+	stale   bool // to be read again; the old entries show meanwhile
 }
 
 // homeView is the workspace's home.
@@ -224,17 +226,23 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 }
 
 // listing returns a folder's entries, reading them in the background the
-// first time: folders first, hidden files and .git left out.
+// first time and again once staleFiles marked them: folders first, hidden
+// files and .git left out.
 func (s *Shell) listing(dir string) *dirListing {
 	if s.panels.dirs == nil {
 		s.panels.dirs = map[string]*dirListing{}
 	}
 	l := s.panels.dirs[dir]
-	if l != nil {
+	switch {
+	case l == nil:
+		l = &dirListing{loading: true}
+		s.panels.dirs[dir] = l
+	case l.stale && !l.reading:
+		l.stale = false
+	default:
 		return l
 	}
-	l = &dirListing{loading: true}
-	s.panels.dirs[dir] = l
+	l.reading = true
 	go func() {
 		all, err := os.ReadDir(dir)
 		var keep []os.DirEntry
@@ -253,13 +261,28 @@ func (s *Shell) listing(dir string) *dirListing {
 			keep = keep[:500]
 		}
 		s.post(func() {
-			l.loading, l.entries = false, keep
+			l.loading, l.reading, l.entries, l.err = false, false, keep, ""
 			if err != nil {
 				l.err = "读不了这个文件夹：" + describe(err)
 			}
 		})
 	}()
 	return l
+}
+
+// staleFiles marks the folders read under dir, dir itself included, to be
+// read again the next time the file tree shows them. A folder being read
+// is read once more after, since the read may have missed the change.
+func (s *Shell) staleFiles(dir string) {
+	if dir == "" {
+		return
+	}
+	dir = filepath.Clean(dir)
+	for p, l := range s.panels.dirs {
+		if p = filepath.Clean(p); p == dir || strings.HasPrefix(p, dir+string(filepath.Separator)) {
+			l.stale = true
+		}
+	}
 }
 
 // workspaceCard is the workspace itself: where it is, who runs it and with

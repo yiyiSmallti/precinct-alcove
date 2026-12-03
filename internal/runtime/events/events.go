@@ -86,6 +86,11 @@ type Session struct {
 	Usage Usage
 	// Entries in display order.
 	Entries []*Entry
+	// Finished counts the tool calls whose result came, the session's own
+	// and its subagents', and the subagents that ended: each may have
+	// changed files, so a view that caches what is on disk reads it again
+	// when this grows. Not restored from a snapshot.
+	Finished int
 
 	tools map[string]*Entry // by call id
 	live  map[string]*Entry // assistant text being streamed, by turn/step/index
@@ -377,6 +382,9 @@ func (s *Session) applyEvent(e event) bool {
 			return false
 		}
 		t := s.tool(d.Message.ToolCallID, "", "")
+		if !t.Done {
+			s.Finished++
+		}
 		t.Result, t.IsError, t.Done = textOf(d.Message.Content), d.Message.IsError, true
 		if id := startedAgent(t.Result); id != "" && !t.IsError {
 			s.link(t, id)
@@ -806,6 +814,7 @@ func (s *Session) applySubagent(method string, params json.RawMessage) bool {
 	if a == nil || a.Agent != d.Child || a.AgentStatus != "running" {
 		return false
 	}
+	s.Finished++
 	a.AgentStatus, a.AgentTool, a.AgentArgs = d.Status, "", ""
 	if a.AgentStatus == "" {
 		a.AgentStatus = "ok"
@@ -827,6 +836,11 @@ func (s *Session) applyAgentEvent(a *Entry, session string, raw json.RawMessage)
 			return false
 		}
 		s.agentCalls[k] = true
+		// Only calls come from a subagent's session: a new one means the
+		// one before it finished (the last one, when the subagent ends).
+		if a.AgentSteps > 0 {
+			s.Finished++
+		}
 		a.AgentSteps++
 		a.AgentTool, a.AgentArgs = name, args
 		return a.Key != ""

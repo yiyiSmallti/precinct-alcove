@@ -86,8 +86,14 @@ func (s *Shell) indexed(ws, id string) bool {
 // apply folds a runtime event into a task, keeping the index's title and
 // order and the transcript in step.
 func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
-	wasRunning := t.session.Running()
-	if !t.session.Apply(e.Method, e.Params) {
+	wasRunning, finished := t.session.Running(), t.session.Finished
+	applied := t.session.Apply(e.Method, e.Params)
+	if t.session.Finished != finished {
+		// A tool call ended and may have written files: the file tree
+		// reads the workspace again.
+		s.staleFiles(v.ws.Dir)
+	}
+	if !applied {
 		return
 	}
 	title := t.session.Title
@@ -118,6 +124,7 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		ws, id, at := v.ws.ID, t.meta.ID, t.meta.UpdatedAt
 		go s.App.Tasks.Touch(ws, id, at)
 		if !running {
+			s.staleFiles(v.ws.Dir)
 			t.stopping = false
 			s.saveTranscript(v, t)
 		}
