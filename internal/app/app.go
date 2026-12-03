@@ -82,6 +82,8 @@ type Config struct {
 	// previewed file waits for the plugin's page; zero is
 	// DefaultPreviewWait.
 	PreviewWait time.Duration
+	// TaskGrants bounds the task grants kept; zero is maxTaskGrants.
+	TaskGrants int
 	// TaskEditTimeout is how long the panel waits for the next upsert
 	// after an accepted edit; zero is DefaultTaskEditTimeout.
 	TaskEditTimeout time.Duration
@@ -353,6 +355,7 @@ func (a *App) Start(ctx context.Context) error {
 // Close stops sidecars and runtimes.
 func (a *App) Close() {
 	ctx := context.Background()
+	a.queueClose()
 	a.Sidecars.StopAll(ctx)
 	a.Runtimes.StopAll()
 	_ = os.RemoveAll(filepath.Join(a.Layout.RunDir(), "pins"))

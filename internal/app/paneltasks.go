@@ -195,6 +195,9 @@ func (a *App) EditPanelTask(ctx context.Context, plugin, id string, change map[s
 		switch {
 		case err != nil:
 			cur.EditRefused = err.Error()
+		case res.Accepted && cur != t:
+			// The plugin upserted the task before answering: that upsert
+			// already confirmed the edit.
 		case res.Accepted:
 			cur.PendingEdit = true
 			cur.EditTimedOut = false

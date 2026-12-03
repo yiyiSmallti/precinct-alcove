@@ -97,13 +97,26 @@ func (a *App) TaskRuntimeBusy(w *workspace.Workspace, task *tasks.Task) bool {
 	return p != nil && p.Busy()
 }
 
+// worktreeBusy reports whether any executor in the workspace's worktree
+// name has a session running: tasks of one worktree may use different ones.
+func (a *App) worktreeBusy(w *workspace.Workspace, name string) bool {
+	for _, key := range a.Runtimes.Keys() {
+		if key.Cwd == w.Dir && key.Worktree == name {
+			if p := a.Runtimes.Get(key); p != nil && p.Busy() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // MergeTask merges the task's worktree branch into the workspace's
 // checked-out branch.
 func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 	if task.Worktree == nil {
 		return errors.New("这个任务没有独立 worktree")
 	}
-	if a.TaskRuntimeBusy(w, task) {
+	if a.worktreeBusy(w, task.Worktree.Name) {
 		return errors.New("任务还在运行，等它结束后再合并")
 	}
 	root, err := worktree.Available(w.Dir)
@@ -116,6 +129,8 @@ func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 // DeleteTask forgets the task. Keep a shared checkout and its processes
 // until the last task referencing it is removed.
 func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
+	// A prompt still queued for the task must not run once it is gone.
+	a.queueCancelTask(w.ID, task.ID)
 	if task.Worktree != nil {
 		a.wtMu.Lock()
 		defer a.wtMu.Unlock()

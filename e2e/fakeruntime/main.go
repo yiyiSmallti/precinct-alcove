@@ -6,6 +6,7 @@
 // Sessions are minimal but real: session/prompt answers at once, notes
 // "prompt <session> <unix-nano>" in FAKE_RUNTIME_LOG, and the session is
 // busy for FAKE_RUNTIME_BUSY_MS; session/wait answers when it goes idle.
+// FAKE_RUNTIME_STATUS reports session.status running and idle as dsh does.
 // With FAKE_RUNTIME_WRITE set, each prompt also writes out-<session>.txt
 // (the prompt text) into the session's working directory.
 package main
@@ -25,6 +26,7 @@ import (
 )
 
 type handler struct {
+	conn *jsonrpc.Conn
 	mu   sync.Mutex
 	busy map[string]time.Time // session -> idle at
 	cwd  string
@@ -80,6 +82,14 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 				fh.Close()
 			}
 		}
+		if os.Getenv("FAKE_RUNTIME_STATUS") != "" {
+			// Reported as dsh does, so Alcove sees the process busy.
+			h.conn.Notify(context.Background(), "session.status", map[string]string{"sessionId": req.SessionID, "status": "running"})
+			go func() {
+				time.Sleep(time.Duration(busy) * time.Millisecond)
+				h.conn.Notify(context.Background(), "session.status", map[string]string{"sessionId": req.SessionID, "status": "idle"})
+			}()
+		}
 		return map[string]any{"messageId": fmt.Sprintf("msg-%d", now.UnixNano())}, nil
 	case "session/wait":
 		var req struct {
@@ -133,7 +143,9 @@ func main() {
 		}
 		os.WriteFile(f, []byte(b.String()), 0o600)
 	}
-	conn := jsonrpc.New(os.Stdin, os.Stdout, &handler{})
+	h := &handler{}
+	conn := jsonrpc.New(os.Stdin, os.Stdout, h)
+	h.conn = conn
 	if err := conn.Serve(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

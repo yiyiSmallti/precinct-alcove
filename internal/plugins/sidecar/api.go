@@ -521,6 +521,11 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		return res, nil
 	case "tasks.upsert":
+		// Tasks re-pushed right after hello must land after the
+		// handshake drops the previous process's tasks.
+		if err := a.awaitHandshake(ctx); err != nil {
+			return nil, err
+		}
 		var q PanelTask
 		if err := json.Unmarshal(raw, &q); err != nil {
 			return nil, invalid(errors.New("tasks.upsert needs a task object"))
@@ -536,6 +541,11 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		return map[string]any{}, nil
 	case "tasks.remove":
+		// Tasks re-pushed right after hello must land after the
+		// handshake drops the previous process's tasks.
+		if err := a.awaitHandshake(ctx); err != nil {
+			return nil, err
+		}
 		var q struct {
 			ID string `json:"id"`
 		}
@@ -644,14 +654,8 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		// A sidecar may update right after answering hello, before the
 		// host has registered the contributions in its ready.
-		if a.pr != nil {
-			select {
-			case <-a.pr.shook:
-			case <-a.pr.exited:
-				return nil, ErrNotRunning
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
+		if err := a.awaitHandshake(ctx); err != nil {
+			return nil, err
 		}
 		p.mu.Lock()
 		own := p.ui[q.ID]
@@ -1121,4 +1125,20 @@ func (m *Manager) DeepLink(ctx context.Context, url string) error {
 		}
 	}
 	return fmt.Errorf("no running plugin %s holds deep_link", name)
+}
+
+// awaitHandshake waits until the host has finished the handshake of the
+// calling process.
+func (a *api) awaitHandshake(ctx context.Context) error {
+	if a.pr == nil {
+		return nil
+	}
+	select {
+	case <-a.pr.shook:
+		return nil
+	case <-a.pr.exited:
+		return ErrNotRunning
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

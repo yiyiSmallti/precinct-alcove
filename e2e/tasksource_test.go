@@ -30,6 +30,14 @@
 //	    with the task title, executor and worktree branch
 //	A14 two concurrent task.starts of one worktree name do not share one
 //	    worktree, or one of them is refused
+//	A15 a worktree whose grants were evicted is not reused by name
+//	A16 a merge runs while another executor of the worktree is busy
+//	A17 a deleted task's queued prompt still runs
+//	A18 a queued task whose executor went away is never reported
+//	A19 an edit confirmed by an upsert before its answer is flagged
+//	    unconfirmed
+//	A20 tasks re-pushed right after hello are dropped by the handshake
+//	A21 closing Alcove starts a queued task
 package e2e
 
 import (
@@ -102,6 +110,7 @@ func TestTaskSource(t *testing.T) {
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: sh, SidecarUI: rec,
 		TaskEditTimeout: 1500 * time.Millisecond,
+		TaskGrants:      4, // later starts outlive their grants (A15)
 		ConfirmTask: func(_ context.Context, _ string, req sidecar.TaskRequest) (string, bool) {
 			if strings.Contains(req.Title, "并发") {
 				time.Sleep(120 * time.Millisecond) // widen the overlap of the two starts
@@ -170,6 +179,15 @@ func TestTaskSource(t *testing.T) {
 		Kind: "fake", Title: "假运行时", Plugin: "@precinct/e2e",
 		Command: fakeBin,
 		Env:     []string{"FAKE_RUNTIME_LOG=" + fakeLog, "FAKE_RUNTIME_BUSY_MS=1200"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A second executor of the same binary: tasks of one worktree may use
+	// different executors (A16, A18).
+	if err := a.Runtimes.RegisterProvider(alrt.ProviderSpec{
+		Kind: "fakeq", Title: "假运行时二", Plugin: "@precinct/e2e",
+		Command: fakeBin,
+		Env:     []string{"FAKE_RUNTIME_LOG=" + fakeLog, "FAKE_RUNTIME_BUSY_MS=1200", "FAKE_RUNTIME_STATUS=1"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -803,6 +821,198 @@ func TestTaskSource(t *testing.T) {
 	}
 	r.step("共享 worktree 保留改动、跨工作区隔离、丢弃后重建、目录丢失后恢复原提交", err, "")
 
+	sid := func(id string) string { return app.TaskSessionID(e2ePlugin, id) }
+	idle := func(id string, d time.Duration) (string, error) {
+		for deadline := time.Now().Add(d); ; time.Sleep(30 * time.Millisecond) {
+			rec.mu.Lock()
+			for _, l := range rec.logs {
+				if strings.HasPrefix(l, "sessionIdle ") && strings.Contains(l, `"sessionId":"`+sid(id)+`"`) {
+					rec.mu.Unlock()
+					return l, nil
+				}
+			}
+			rec.mu.Unlock()
+			if time.Now().After(deadline) {
+				return "", fmt.Errorf("no sessionIdle for %s in %s", id, d)
+			}
+		}
+	}
+	prompted := func(text string) bool {
+		b, _ := os.ReadFile(fakeLog)
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "prompt ") && strings.Contains(line, text) {
+				return true
+			}
+		}
+		return false
+	}
+	waitPrompted := func(text string) error {
+		for deadline := time.Now().Add(10 * time.Second); !prompted(text); time.Sleep(30 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				return fmt.Errorf("prompt %q never reached the runtime", text)
+			}
+		}
+		return nil
+	}
+	startOK := func(params map[string]any) (string, error) {
+		n := cmd("task.start", params)
+		if err := waitLog("cmd "+n+" ", 15*time.Second); err != nil {
+			return "", err
+		}
+		l, _ := getLog("cmd " + n + " ")
+		if !strings.Contains(l, `"accepted":true`) {
+			return l, fmt.Errorf("not accepted: %q", l)
+		}
+		return l, nil
+	}
+	panelTask := func(id string) (app.PanelTask, bool) {
+		for _, pt := range a.PanelTasks() {
+			if pt.ID == id {
+				return pt, true
+			}
+		}
+		return app.PanelTask{}, false
+	}
+
+	// (A19) The plugin confirms an edit with an upsert before answering it.
+	cmd("tasks.upsert", map[string]any{"id": "e1", "title": "待确认", "state": "proposed", "origin": "e2e", "editable": true})
+	err = waitLog("cmd "+fmt.Sprintf("%02d", cmdN)+" ok", 10*time.Second)
+	if err == nil {
+		os.WriteFile(editFile, []byte(`{"accepted":true,"upsert":{"id":"e1","title":"已确认","state":"proposed","origin":"e2e","editable":true}}`), 0o644)
+		err = a.EditPanelTask(ctx, e2ePlugin, "e1", map[string]any{"title": "已确认"})
+		os.WriteFile(editFile, []byte(`{"accepted":true}`), 0o644)
+	}
+	if err == nil {
+		time.Sleep(2 * time.Second) // past TaskEditTimeout
+		pt, ok := panelTask("e1")
+		if !ok || pt.Title != "已确认" || pt.PendingEdit || pt.EditTimedOut {
+			err = fmt.Errorf("e1 found=%v title=%q pending=%v timedOut=%v", ok, pt.Title, pt.PendingEdit, pt.EditTimedOut)
+		}
+	}
+	r.step("插件先 upsert 确认再答应改动：不标「引擎尚未确认」（A19）", err, "")
+
+	// (A20) Tasks re-pushed right after hello survive the handshake's
+	// cleanup, however long it takes.
+	onHandshake := a.Sidecars.OnHandshake
+	a.Sidecars.OnHandshake = func(name string) {
+		time.Sleep(300 * time.Millisecond)
+		onHandshake(name)
+	}
+	calls, _ := json.Marshal([]any{map[string]any{"method": "tasks.upsert", "params": map[string]any{"id": "hs", "title": "握手后重推", "state": "proposed", "origin": "e2e"}}})
+	a.Sidecars.Env = append(a.Sidecars.Env, "FAKE_PLUGIN_CALLS="+string(calls))
+	err = a.Sidecars.Stop(ctx, e2ePlugin)
+	if err == nil {
+		err = a.RestartPlugin(ctx, e2ePlugin)
+	}
+	if err == nil {
+		err = fmt.Errorf("re-pushed task not on the panel after the handshake")
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if _, ok := panelTask("hs"); ok {
+				err = nil
+				break
+			}
+		}
+	}
+	a.Sidecars.OnHandshake = onHandshake
+	r.step("握手刚结束就重推的任务不被握手清理丢掉（A20）", err, "")
+
+	// (A15) Grants are capped (4 here): a worktree whose grants are gone is
+	// still found by its task record.
+	err = nil
+	cc, ok := a.Tasks.Get(wsRepo, sid("cc1"))
+	if !ok || cc.Worktree == nil {
+		err = fmt.Errorf("cc1 has no worktree record")
+	}
+	if err == nil {
+		var l string
+		if l, err = startOK(map[string]any{"id": "cc3", "title": "淘汰后复用", "prompt": "cc-three", "executor": "fake", "worktree": "feat-c"}); err == nil && jsonField(l, "worktreePath") != cc.Worktree.Path {
+			err = fmt.Errorf("feat-c at %q, want %q", jsonField(l, "worktreePath"), cc.Worktree.Path)
+		}
+	}
+	if err == nil {
+		_, err = idle("cc3", 15*time.Second)
+	}
+	r.step("授权记录被淘汰后，同名 worktree 仍按任务记录复用（A15）", err, "")
+
+	// (A16) A merge waits for every executor of the worktree.
+	_, err = startOK(map[string]any{"id": "m1", "title": "合并一", "prompt": "m-one", "executor": "fake", "worktree": "feat-m"})
+	if err == nil {
+		_, err = idle("m1", 15*time.Second)
+	}
+	if err == nil {
+		_, err = startOK(map[string]any{"id": "m2", "title": "合并二", "prompt": "m-two", "executor": "fakeq", "worktree": "feat-m"})
+	}
+	if err == nil {
+		err = waitPrompted("m-two")
+		time.Sleep(200 * time.Millisecond) // its session.status follows the log line
+	}
+	if err == nil {
+		m1, _ := a.Tasks.Get(wsRepo, sid("m1"))
+		if merr := a.MergeTask(wr, &m1); merr == nil || !strings.Contains(merr.Error(), "还在运行") {
+			err = fmt.Errorf("merge while m2 runs on fakeq: %v", merr)
+		}
+	}
+	if err == nil {
+		_, err = idle("m2", 15*time.Second)
+	}
+	r.step("同一 worktree 的另一执行者还在跑：拒绝合并（A16）", err, "")
+
+	// (A17) Deleting a queued task drops its prompt.
+	_, err = startOK(map[string]any{"id": "q1", "title": "nongit 队首", "prompt": "q-one", "executor": "fake", "worktree": "q"})
+	if err == nil {
+		_, err = startOK(map[string]any{"id": "q2", "title": "nongit 排队", "prompt": "q-two", "executor": "fake", "worktree": "q"})
+	}
+	if err == nil {
+		q2, ok := a.Tasks.Get(wsPlain, sid("q2"))
+		switch {
+		case !ok:
+			err = fmt.Errorf("q2 not recorded")
+		case !a.TaskQueued(wsPlain, q2.ID):
+			err = fmt.Errorf("q2 not queued")
+		default:
+			err = a.DeleteTask(wp, &q2, true)
+		}
+	}
+	if err == nil {
+		_, err = idle("q1", 15*time.Second)
+	}
+	if err == nil {
+		time.Sleep(1500 * time.Millisecond)
+		if prompted("q-two") {
+			err = fmt.Errorf("the deleted task still ran")
+		}
+	}
+	r.step("删除排队中的任务：它的提示不再执行（A17）", err, "")
+
+	// (A18) A queued task whose executor goes away tells the plugin.
+	_, err = startOK(map[string]any{"id": "i1", "title": "nongit 先跑", "prompt": "i-one", "executor": "fake", "worktree": "q"})
+	if err == nil {
+		_, err = startOK(map[string]any{"id": "i2", "title": "nongit 后跑", "prompt": "i-two", "executor": "fakeq", "worktree": "q"})
+	}
+	if err == nil {
+		err = a.Runtimes.UnregisterProvider("@precinct/e2e", "fakeq")
+	}
+	if err == nil {
+		var l string
+		if l, err = idle("i2", 15*time.Second); err == nil && !strings.Contains(l, "did not start") {
+			err = fmt.Errorf("sessionIdle without the error: %q", l)
+		}
+	}
+	r.step("排队任务的执行者被注销：插件收到带错误的 onSessionIdle（A18）", err, "")
+
+	// (A21) Closing Alcove does not start the queued task.
+	_, err = startOK(map[string]any{"id": "j1", "title": "nongit 关闭前", "prompt": "j-one", "executor": "fake", "worktree": "q"})
+	if err == nil {
+		_, err = startOK(map[string]any{"id": "j2", "title": "nongit 关闭后", "prompt": "j-two", "executor": "fake", "worktree": "q"})
+	}
+	if err == nil {
+		a.Close()
+		time.Sleep(2 * time.Second)
+		if prompted("j-two") {
+			err = fmt.Errorf("a queued task started during shutdown")
+		}
+	}
+	r.step("关闭 Alcove：排队的任务不再派发（A21）", err, "")
 }
 
 // jsonField pulls one string field out of a JSON document embedded in a log

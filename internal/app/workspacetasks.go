@@ -100,7 +100,11 @@ func (a *App) addGrant(g TaskGrant) error {
 		}
 	}
 	a.grants = append(kept, g)
-	if n := len(a.grants) - maxTaskGrants; n > 0 {
+	limit := a.cfg.TaskGrants
+	if limit <= 0 {
+		limit = maxTaskGrants
+	}
+	if n := len(a.grants) - limit; n > 0 {
 		a.grants = a.grants[n:]
 	}
 	return a.saveGrantsLocked()

@@ -17,7 +17,8 @@
 //	                     renamed to <n>.done
 //	FAKE_PLUGIN_EDIT_FILE  file whose JSON is the onTaskEdit answer
 //	                     (default {"accepted":true}); the edit is logged
-//	                     "taskEdit <json>" either way
+//	                     "taskEdit <json>" either way; an "upsert" task in
+//	                     it is pushed with tasks.upsert before answering
 package main
 
 import (
@@ -76,6 +77,17 @@ func (h *handler) Request(ctx context.Context, method string, params json.RawMes
 		if f := os.Getenv("FAKE_PLUGIN_EDIT_FILE"); f != "" {
 			raw, err := os.ReadFile(f)
 			if err == nil && len(raw) > 0 {
+				// An "upsert" in the answer is pushed before answering, as
+				// a plugin that confirms the edit first does.
+				var ans map[string]json.RawMessage
+				if json.Unmarshal(raw, &ans) == nil && ans["upsert"] != nil {
+					var out json.RawMessage
+					if err := h.conn.Call(ctx, "tasks.upsert", ans["upsert"], &out); err != nil {
+						return nil, err
+					}
+					delete(ans, "upsert")
+					return ans, nil
+				}
 				return json.RawMessage(raw), nil
 			}
 		}

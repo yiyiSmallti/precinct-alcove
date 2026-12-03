@@ -100,8 +100,12 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		a.RefreshBridge(ctx, wsID)
 	}
 	var p *alrt.Process
-	if task, ok := a.Tasks.Get(wsID, sessionID); ok && task.Worktree != nil {
-		task := task
+	task, recorded := a.Tasks.Get(wsID, sessionID)
+	if g, ok := a.grantFor(plugin, sessionID); granted && ok && g.WorktreeInfo != nil && (!recorded || task.Worktree == nil) {
+		// The task was deleted: never fall back to the main checkout.
+		return "", fmt.Errorf("task %s has no worktree record any more", sessionID)
+	}
+	if recorded && task.Worktree != nil {
 		p, err = a.OpenTaskRuntime(ctx, wsID, &task)
 	} else {
 		p, err = a.OpenWorkspaceRuntime(ctx, wsID, rtKind)

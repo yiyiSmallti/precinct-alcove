@@ -36,6 +36,17 @@ type taskQueues struct {
 	mu      sync.Mutex
 	holders map[string]*queueSlot   // key -> held slot
 	pending map[string][]queueEntry // key -> waiting prompts, FIFO
+	closed  bool                    // shutting down: nothing more is dispatched
+	running sync.WaitGroup          // dispatches in flight
+}
+
+// queueClose stops dispatching and waits for dispatches in flight, so
+// stopping the runtimes afterwards catches every process they started.
+func (a *App) queueClose() {
+	a.queues.mu.Lock()
+	a.queues.closed = true
+	a.queues.mu.Unlock()
+	a.queues.running.Wait()
 }
 
 // queueKey is the slot a plugin session competes for; "" runs unqueued.
@@ -89,20 +100,25 @@ func (a *App) queueRelease(slot *queueSlot) {
 	a.queues.mu.Lock()
 	slot.users--
 	dispatch := false
+	closed := a.queues.closed
 	if slot.users == 0 {
 		delete(a.queues.holders, slot.key)
 		dispatch = len(a.queues.pending[slot.key]) > 0
 	}
+	if dispatch && !closed {
+		a.queues.running.Add(1)
+	}
 	a.queues.mu.Unlock()
-	if dispatch {
+	if dispatch && !closed {
 		go a.queueDispatch(slot.key)
 	}
 }
 
 func (a *App) queueDispatch(key string) {
+	defer a.queues.running.Done()
 	a.queues.mu.Lock()
 	pending := a.queues.pending[key]
-	if len(pending) == 0 || a.queues.holders[key] != nil {
+	if a.queues.closed || len(pending) == 0 || a.queues.holders[key] != nil {
 		a.queues.mu.Unlock()
 		return
 	}
@@ -117,17 +133,30 @@ func (a *App) queueDispatch(key string) {
 	a.queues.mu.Unlock()
 	if _, err := a.promptPluginSession(context.Background(), next, slot); err != nil {
 		a.pluginLog(next.plugin, "warn", fmt.Sprintf("starting queued task %s: %v", next.session, err))
+		// task.start answered accepted long ago: the plugin learns the
+		// outcome only from onSessionIdle.
+		a.Sidecars.Notify(next.plugin, "onSessionIdle", map[string]any{
+			"workspaceId": next.ws, "sessionId": next.session, "text": "",
+			"error": "the queued task did not start: " + err.Error(),
+		})
 	}
 }
 
 func (a *App) queueCancel(session queueSession) bool {
+	return a.queueDrop(func(e queueEntry) bool { return e.queueSession == session })
+}
+
+// queueCancelTask drops what is queued for a task, whoever started it.
+func (a *App) queueCancelTask(wsID, sessionID string) bool {
+	return a.queueDrop(func(e queueEntry) bool { return e.ws == wsID && e.session == sessionID })
+}
+
+func (a *App) queueDrop(match func(queueEntry) bool) bool {
 	a.queues.mu.Lock()
 	defer a.queues.mu.Unlock()
 	removed := false
 	for key, pending := range a.queues.pending {
-		kept := slices.DeleteFunc(pending, func(e queueEntry) bool {
-			return e.queueSession == session
-		})
+		kept := slices.DeleteFunc(pending, match)
 		removed = removed || len(kept) < len(pending)
 		if len(kept) == 0 {
 			delete(a.queues.pending, key)
