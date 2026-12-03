@@ -145,18 +145,27 @@ func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 		if err := a.checkTaskWorktree(w, task, discard); err != nil {
 			return err
 		}
-		for _, key := range a.Runtimes.Keys() {
-			if key.Profile == w.Profile && key.Cwd == w.Dir && key.Worktree == task.Worktree.Name {
-				if err := a.Runtimes.Stop(key); err != nil {
-					return err
-				}
-			}
+		if err := a.stopWorktreeRuntimes(w, task.Worktree.Name); err != nil {
+			return err
 		}
 		if err := a.removeTaskWorktree(w, task, discard); err != nil {
 			return err
 		}
 	}
 	return a.Tasks.Remove(w.ID, task.ID)
+}
+
+// stopWorktreeRuntimes stops every runtime running in the workspace's
+// worktree name, whatever task, kind or profile started it: a process left
+// in the folder keeps it from being removed (on Windows it cannot be).
+func (a *App) stopWorktreeRuntimes(w *workspace.Workspace, name string) error {
+	var errs []error
+	for _, key := range a.Runtimes.Keys() {
+		if key.Cwd == w.Dir && key.Worktree == name {
+			errs = append(errs, a.Runtimes.Stop(key))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (a *App) checkTaskWorktree(w *workspace.Workspace, task *tasks.Task, force bool) error {
@@ -185,10 +194,7 @@ func (a *App) removeTaskWorktree(w *workspace.Workspace, task *tasks.Task, force
 		if !force {
 			return errors.New("这个任务的 worktree 有未合并的改动")
 		}
-		for _, rel := range task.Worktree.Links {
-			os.Remove(filepath.Join(task.Worktree.Path, filepath.FromSlash(rel)))
-		}
-		return os.RemoveAll(task.Worktree.Path)
+		return worktree.RemoveFiles(task.Worktree)
 	}
 	return worktree.Remove(task.Worktree, root, force)
 }
@@ -214,6 +220,9 @@ func (a *App) removeWorkspaceWorktrees(w *workspace.Workspace) {
 		if err != nil || dirty || unmerged != 0 {
 			a.pluginLog("host", "info", fmt.Sprintf("workspace %s: keeping task worktree %s (unmerged or unclean)", w.ID, t.Worktree.Path))
 			continue
+		}
+		if err := a.stopWorktreeRuntimes(w, t.Worktree.Name); err != nil {
+			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: stopping runtimes in task worktree %s: %v", w.ID, t.Worktree.Path, err))
 		}
 		if err := worktree.Remove(t.Worktree, root, false); err != nil {
 			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: removing task worktree %s: %v", w.ID, t.Worktree.Path, err))

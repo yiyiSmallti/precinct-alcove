@@ -97,7 +97,7 @@ func account(f *FileDiff, total *int) {
 
 // gitBytes is git without the output trimming, for diffs.
 func gitBytes(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", gitArgs(args)...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {

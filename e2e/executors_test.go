@@ -198,9 +198,20 @@ func TestExecutors(t *testing.T) {
 	if err == nil && !strings.Contains(env, "ALCOVE_BRIDGE_HOST=") {
 		err = fmt.Errorf("native missing bridge env")
 	}
-	for _, bad := range []string{"ALCOVE_SOUL_FILE", "ALCOVE_PERSONAL_HOME", "PRECINCT_", "ALCOVE_CUSTOM_", "ORIEL_", "ALCOVE_ORG_BASELINE"} {
-		if err == nil && strings.Contains(env, bad) {
-			err = fmt.Errorf("native env leaks %q", bad)
+	// Native runtimes inherit the user's environment by design: only what
+	// Alcove injected, not a variable the test process already has, leaks.
+	inherited := map[string]bool{}
+	for _, kv := range os.Environ() {
+		inherited[kv] = true
+	}
+	for _, kv := range strings.Split(env, "\n") {
+		if kv == "" || inherited[kv] {
+			continue
+		}
+		for _, bad := range []string{"ALCOVE_SOUL_FILE", "ALCOVE_PERSONAL_HOME", "PRECINCT_", "ALCOVE_CUSTOM_", "ORIEL_", "ALCOVE_ORG_BASELINE"} {
+			if err == nil && strings.HasPrefix(kv, bad) {
+				err = fmt.Errorf("native env leaks %q", kv)
+			}
 		}
 	}
 	r.step("本机执行者：只有桥接等宿主变量，SOUL/凭据/钩子变量一律不注入", err, "")

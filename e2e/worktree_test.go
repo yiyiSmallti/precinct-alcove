@@ -155,9 +155,8 @@ func TestWorktree(t *testing.T) {
 
 	// (b) Dependency layout right after creation, before any task writes.
 	err = nil
-	lst, lerr := os.Lstat(filepath.Join(tk1.Worktree.Path, "node_modules"))
-	if lerr != nil || lst.Mode()&os.ModeSymlink == 0 {
-		err = fmt.Errorf("node_modules is not a symlink: %v %v", lerr, lst)
+	if lerr := linksTo(filepath.Join(tk1.Worktree.Path, "node_modules"), filepath.Join(wsDir, "node_modules")); lerr != nil {
+		err = fmt.Errorf("node_modules is not a link to the real one: %v", lerr)
 	}
 	if err == nil {
 		var st os.FileInfo
@@ -482,4 +481,33 @@ func TestWorktree(t *testing.T) {
 		}
 	}
 	r.step("插件运行时：worktree 进程拿到 5 条 git 可写路径，无 worktree 的没有", err, "")
+}
+
+// linksTo reports whether link is a directory link to target: a symlink, or
+// on Windows the junction mklink /J makes, which Go reports as irregular.
+func linksTo(link, target string) error {
+	st, err := os.Lstat(link)
+	if err != nil {
+		return err
+	}
+	junction := runtime.GOOS == "windows" && st.Mode()&os.ModeIrregular != 0
+	if st.Mode()&os.ModeSymlink == 0 && !junction {
+		return fmt.Errorf("%s is not a link: %v", link, st.Mode())
+	}
+	dest, err := os.Readlink(link)
+	if err != nil {
+		return err
+	}
+	got, err := os.Stat(dest)
+	if err != nil {
+		return err
+	}
+	want, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(got, want) {
+		return fmt.Errorf("%s links to %s, want %s", link, dest, target)
+	}
+	return nil
 }

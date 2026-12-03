@@ -781,7 +781,14 @@ func TestTaskSource(t *testing.T) {
 		path = start("recreate", "重新建树")
 		mustGit(t, path, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "preserved commit")
 		head := mustGit(t, path, "rev-parse", "HEAD")
-		if err := os.RemoveAll(path); err != nil {
+		// The folder goes while its task is idle: Windows cannot delete a
+		// running process's working directory.
+		for _, k := range a.Runtimes.Keys() {
+			if k.Worktree == filepath.Base(path) {
+				a.Runtimes.Stop(k)
+			}
+		}
+		if err := removeAllRetry(path); err != nil {
 			t.Fatal(err)
 		}
 		path = start("reattach", "恢复分支")
@@ -811,4 +818,15 @@ func jsonField(line, key string) string {
 	}
 	v, _ := m[key].(string)
 	return v
+}
+
+// removeAllRetry is os.RemoveAll, retried for a few seconds on Windows
+// while a stopped process's handles close.
+func removeAllRetry(path string) error {
+	err := os.RemoveAll(path)
+	for i := 0; err != nil && runtime.GOOS == "windows" && i < 25; i++ {
+		time.Sleep(200 * time.Millisecond)
+		err = os.RemoveAll(path)
+	}
+	return err
 }

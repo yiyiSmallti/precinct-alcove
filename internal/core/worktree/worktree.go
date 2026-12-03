@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Info is one task's worktree. Rel is the workspace folder relative to the
@@ -34,8 +35,17 @@ func (i *Info) Dir() string {
 	return filepath.Join(i.Path, filepath.FromSlash(i.Rel))
 }
 
+// gitArgs turns on core.longpaths on Windows: worktrees live deep in the
+// data directory, where repository paths pass MAX_PATH ("Filename too long").
+func gitArgs(args []string) []string {
+	if runtime.GOOS == "windows" {
+		return append([]string{"-c", "core.longpaths=true"}, args...)
+	}
+	return args
+}
+
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", gitArgs(args)...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -152,7 +162,7 @@ func prepareDeps(root string, info *Info) error {
 }
 
 func populateDeps(repoRoot string, info *Info) error {
-	cmd := exec.Command("git", "-C", repoRoot, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+	cmd := exec.Command("git", gitArgs([]string{"-C", repoRoot, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"})...)
 	out, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("listing ignored files: %w", err)
@@ -386,7 +396,7 @@ func removeGit(repoRoot string, info *Info, force bool) error {
 		args = append(args, "--force")
 	}
 	args = append(args, info.Path)
-	if _, err := git(repoRoot, args...); err != nil {
+	if err := retryWindows(func() error { _, err := git(repoRoot, args...); return err }); err != nil {
 		return err
 	}
 	flag := "-d"
@@ -397,6 +407,27 @@ func removeGit(repoRoot string, info *Info, force bool) error {
 		return err
 	}
 	return nil
+}
+
+// RemoveFiles deletes the worktree's dependency links, then its folder,
+// for a workspace that is no longer a repository git could remove it from.
+func RemoveFiles(info *Info) error {
+	for _, rel := range info.Links {
+		os.Remove(filepath.Join(info.Path, filepath.FromSlash(rel)))
+	}
+	return retryWindows(func() error { return os.RemoveAll(info.Path) })
+}
+
+// retryWindows retries fn for a few seconds on Windows: handles of a
+// process just stopped in the worktree can outlive it briefly, and Windows
+// refuses to delete an open file or a process's working directory.
+func retryWindows(fn func() error) error {
+	err := fn()
+	for i := 0; err != nil && runtime.GOOS == "windows" && i < 25; i++ {
+		time.Sleep(200 * time.Millisecond)
+		err = fn()
+	}
+	return err
 }
 
 // Prune drops administrative entries of worktrees whose folder vanished.
