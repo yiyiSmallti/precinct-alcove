@@ -18,6 +18,9 @@ func (a *App) orgStartCheck(ctx context.Context, w *workspace.Workspace, rtKind 
 	if err := hooks.Failed[owner]; err != nil {
 		return fmt.Sprintf("启动钩子失败：%v", err)
 	}
+	if !hooks.Answered[owner] {
+		return "组织插件的启动钩子未应答"
+	}
 	ownerEnv := hooks.EnvBy[owner]
 	if why := envValue(ownerEnv, "PRECINCT_ORG_BLOCKED"); why != "" {
 		return why

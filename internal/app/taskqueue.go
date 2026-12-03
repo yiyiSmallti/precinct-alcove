@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -16,13 +17,24 @@ import (
 // (watchSession/onSessionIdle); prompts behind it wait host-side, the
 // task.start call has long returned accepted.
 
+type queueSession struct {
+	plugin, ws, session string
+}
+
 type queueEntry struct {
-	plugin, ws, session, prompt string
+	queueSession
+	prompt string
+}
+
+type queueSlot struct {
+	key   string
+	owner queueSession
+	users int // in-flight prompts and session watchers
 }
 
 type taskQueues struct {
 	mu      sync.Mutex
-	holders map[string]string       // key -> holding session
+	holders map[string]*queueSlot   // key -> held slot
 	pending map[string][]queueEntry // key -> waiting prompts, FIFO
 }
 
@@ -38,50 +50,92 @@ func (a *App) queueKey(plugin, wsID, sessionID string) string {
 	return wsID + "\x00nongit"
 }
 
-// queueAcquire takes the slot for session, or queues its prompt and reports
-// false. The holder re-acquires freely (follow-up prompts of a running
-// task).
-func (a *App) queueAcquire(key string, e queueEntry) bool {
+// queueAcquire shares the holder's slot with its follow-up prompts.
+// Other prompts wait behind the existing queue.
+func (a *App) queueAcquire(key string, e queueEntry) *queueSlot {
 	a.queues.mu.Lock()
 	defer a.queues.mu.Unlock()
-	if a.queues.holders == nil {
-		a.queues.holders = map[string]string{}
+	holder := a.queues.holders[key]
+	if holder != nil && holder.owner == e.queueSession {
+		holder.users++
+		return holder
 	}
-	if h := a.queues.holders[key]; h == "" || h == e.session {
-		a.queues.holders[key] = e.session
-		return true
+	if holder == nil && len(a.queues.pending[key]) == 0 {
+		return a.queues.hold(key, e.queueSession)
 	}
 	if a.queues.pending == nil {
 		a.queues.pending = map[string][]queueEntry{}
 	}
 	a.queues.pending[key] = append(a.queues.pending[key], e)
-	return false
+	return nil
 }
 
-// queueRelease frees every slot session holds (there is at most one) and
-// starts the next waiting prompt, if any.
-func (a *App) queueRelease(wsID, sessionID string) {
+// hold requires q.mu.
+func (q *taskQueues) hold(key string, owner queueSession) *queueSlot {
+	if q.holders == nil {
+		q.holders = map[string]*queueSlot{}
+	}
+	slot := &queueSlot{key: key, owner: owner, users: 1}
+	q.holders[key] = slot
+	return slot
+}
+
+// queueRelease leaves the slot held until its last user finishes. The next
+// prompt stays cancellable in the FIFO until the dispatcher claims it.
+func (a *App) queueRelease(slot *queueSlot) {
+	if slot == nil {
+		return
+	}
 	a.queues.mu.Lock()
-	var next *queueEntry
-	for key, h := range a.queues.holders {
-		if h != sessionID {
-			continue
-		}
-		delete(a.queues.holders, key)
-		if q := a.queues.pending[key]; len(q) > 0 {
-			e := q[0]
-			a.queues.pending[key] = q[1:]
-			next = &e
-		}
+	slot.users--
+	dispatch := false
+	if slot.users == 0 {
+		delete(a.queues.holders, slot.key)
+		dispatch = len(a.queues.pending[slot.key]) > 0
 	}
 	a.queues.mu.Unlock()
-	if next != nil {
-		go func() {
-			if _, err := a.promptForPlugin(context.Background(), next.plugin, next.ws, next.session, next.prompt); err != nil {
-				a.pluginLog(next.plugin, "warn", fmt.Sprintf("starting queued task %s: %v", next.session, err))
-			}
-		}()
+	if dispatch {
+		go a.queueDispatch(slot.key)
 	}
+}
+
+func (a *App) queueDispatch(key string) {
+	a.queues.mu.Lock()
+	pending := a.queues.pending[key]
+	if len(pending) == 0 || a.queues.holders[key] != nil {
+		a.queues.mu.Unlock()
+		return
+	}
+	next := pending[0]
+	if len(pending) == 1 {
+		delete(a.queues.pending, key)
+	} else {
+		pending[0] = queueEntry{}
+		a.queues.pending[key] = pending[1:]
+	}
+	slot := a.queues.hold(key, next.queueSession)
+	a.queues.mu.Unlock()
+	if _, err := a.promptPluginSession(context.Background(), next, slot); err != nil {
+		a.pluginLog(next.plugin, "warn", fmt.Sprintf("starting queued task %s: %v", next.session, err))
+	}
+}
+
+func (a *App) queueCancel(session queueSession) bool {
+	a.queues.mu.Lock()
+	defer a.queues.mu.Unlock()
+	removed := false
+	for key, pending := range a.queues.pending {
+		kept := slices.DeleteFunc(pending, func(e queueEntry) bool {
+			return e.queueSession == session
+		})
+		removed = removed || len(kept) < len(pending)
+		if len(kept) == 0 {
+			delete(a.queues.pending, key)
+		} else {
+			a.queues.pending[key] = kept
+		}
+	}
+	return removed
 }
 
 // TaskQueued reports whether the session's first prompt is waiting for its

@@ -27,12 +27,12 @@ type FileDiff struct {
 	Path    string `json:"path"`
 	OldPath string `json:"oldPath,omitempty"` // rename source
 	// Status is added, modified, deleted or renamed.
-	Status     string `json:"status"`
-	Added      int    `json:"added"`
-	Removed    int    `json:"removed"`
-	Binary     bool   `json:"binary,omitempty"`
-	TooBig     bool   `json:"tooBig,omitempty"`
-	Text       string `json:"text,omitempty"` // the file's unified diff
+	Status  string `json:"status"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	Binary  bool   `json:"binary,omitempty"`
+	TooBig  bool   `json:"tooBig,omitempty"`
+	Text    string `json:"text,omitempty"` // the file's unified diff
 }
 
 // Diff is the worktree's whole diff against Info.Base.
@@ -109,7 +109,7 @@ func gitBytes(dir string, args ...string) ([]byte, error) {
 // parseGitDiff splits a multi-file unified diff into per-file entries.
 func parseGitDiff(raw string) []FileDiff {
 	var out []FileDiff
-	chunks := strings.Split(raw, "diff --git ")
+	chunks := strings.Split("\n"+raw, "\ndiff --git ")
 	for _, ch := range chunks[1:] {
 		ch = strings.TrimSuffix(ch, "\n")
 		f := FileDiff{Status: "modified"}

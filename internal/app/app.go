@@ -272,7 +272,13 @@ func New(cfg Config) (*App, error) {
 	a.Runtimes = &alrt.Manager{
 		CLI: cli, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(),
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
-		OnExit: a.runtimeExited, OnProvidersChanged: cfg.RuntimesChanged,
+		OnExit: a.runtimeExited,
+		OnProvidersChanged: func() {
+			if cfg.RuntimesChanged != nil {
+				cfg.RuntimesChanged()
+			}
+			a.Sidecars.ProvidersChanged(a.runtimeProviders())
+		},
 	}
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		a.tapEvent(id, e)
@@ -313,7 +319,6 @@ func New(cfg Config) (*App, error) {
 		},
 	}
 	a.Sidecars.OnHandshake = a.dropPluginTasks
-	a.Runtimes.OnProvidersChanged = func() { a.Sidecars.ProvidersChanged(a.runtimeProviders()) }
 	return a, nil
 }
 
@@ -632,9 +637,10 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
-	kind    string
-	command string
-	args    []string
+	kind     string
+	command  string
+	args     []string
+	readOnly bool // effective owner policy for this launch
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -697,15 +703,15 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 			// which must not reach the personal credential.
 			return nil, fmt.Errorf("workspace %s belongs to %s, and that plugin is no longer installed; reinstall it, or remove the workspace", w.Name, owner)
 		}
+		if !hooks.Answered[owner] {
+			return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook did not answer", w.Name, owner)
+		}
 		ownerEnv := hooks.EnvBy[owner]
 		if why := envValue(ownerEnv, "PRECINCT_ORG_BLOCKED"); why != "" {
 			return nil, fmt.Errorf("workspace %s belongs to %s, and it is blocked: %s", w.Name, owner, why)
 		}
-		readOnly := envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1"
-		if native {
-			// Native mode takes nothing from the hook: no route, no env.
-			// Read-only still applies through ALCOVE_READ_ONLY.
-		} else {
+		rc.readOnly = envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1"
+		if !native {
 			pr, ok := hooks.Providers[owner]
 			if !ok {
 				return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook gave no model route", w.Name, owner)
@@ -721,7 +727,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 				route = &sidecar.Provider{Route: "custom", Model: pr.Model}
 			}
 		}
-		if readOnly {
+		if rc.readOnly {
 			if !provReadOnly {
 				return nil, fmt.Errorf("执行者 %s 做不到只读，工作区只读期间不在组织工作区里拉起", provTitle)
 			}
@@ -859,8 +865,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
-			Owner: owner,
-			Env:   append([]string(nil), extra...),
+			Owner:    owner,
+			ReadOnly: rc.readOnly,
+			Env:      append([]string(nil), extra...),
 		})
 	}
 	soulFile, soulHash, soulCleanup, err := a.prepareSoulFile(owner != "")
@@ -878,6 +885,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			Tuning:    effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash,
 			Owner:     owner,
+			ReadOnly:  rc.readOnly,
 			Env:       append(append(append([]string(nil), extra...), soulEnv...), tuning...),
 			OnCleanup: soulCleanup,
 		})

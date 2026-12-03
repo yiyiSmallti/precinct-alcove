@@ -249,6 +249,18 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				delete(m.procs, k)
 			default:
 				m.mu.Unlock()
+				// Check at reuse, including after waiting for a concurrent
+				// launch. The process environment cannot change in place.
+				if p.Spec.ReadOnly != spec.ReadOnly {
+					if p.Busy() || p.Held() {
+						if spec.OnCleanup != nil {
+							spec.OnCleanup()
+						}
+						return nil, errors.New("工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试")
+					}
+					p.Stop(0)
+					continue
+				}
 				if spec.OnCleanup != nil {
 					spec.OnCleanup()
 				}

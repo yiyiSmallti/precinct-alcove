@@ -51,8 +51,9 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
-	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 )
@@ -92,7 +93,7 @@ func TestTaskSource(t *testing.T) {
 	sh := shell.New(nil)
 	pub, priv, _ := ed25519.GenerateKey(nil)
 
-	var wsRepo, wsPlain string
+	var wsRepo, wsPlain, wsSecondRepo string
 	var confirmMu sync.Mutex
 	confirms := 0
 	a, err := app.New(app.Config{
@@ -108,6 +109,9 @@ func TestTaskSource(t *testing.T) {
 			confirmMu.Lock()
 			confirms++
 			confirmMu.Unlock()
+			if req.Title == "second repo" {
+				return wsSecondRepo, true
+			}
 			if strings.Contains(req.Title, "nongit") {
 				return wsPlain, true
 			}
@@ -715,6 +719,83 @@ func TestTaskSource(t *testing.T) {
 		}
 	}
 	r.step("两个运行时进程的审批都在「等你处理」，标任务标题与 worktree 分支（A13）", err, "")
+
+	sharedOK := t.Run("shared worktree lifecycle", func(t *testing.T) {
+		task := func(id string) tasks.Task {
+			t.Helper()
+			meta, ok := a.Tasks.Get(wsRepo, app.TaskSessionID(e2ePlugin, id))
+			if !ok || meta.Worktree == nil {
+				t.Fatalf("missing worktree on %s", id)
+			}
+			return meta
+		}
+		start := func(id, title string) string {
+			t.Helper()
+			n := cmd("task.start", map[string]any{"id": id, "title": title, "executor": "fake", "worktree": "feat-x", "prompt": id})
+			prefix := "cmd " + n + " ok "
+			if err := waitLog(prefix, 15*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			line, _ := getLog(prefix)
+			path := jsonField(line, "worktreePath")
+			if path == "" {
+				t.Fatal(line)
+			}
+			return path
+		}
+		first, second := task("w1"), task("w2")
+		path := first.Worktree.Path
+		if err := os.WriteFile(filepath.Join(path, "keep.txt"), []byte("shared"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.DeleteTask(wr, &first, true); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(filepath.Join(path, "keep.txt")); err != nil || string(data) != "shared" {
+			t.Fatalf("discard removed the second task's edits: %v", err)
+		}
+
+		dir := filepath.Join(work, "second-repo")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, dir, "init")
+		mustGit(t, dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "base")
+		w, err := a.CreateWorkspace(ctx, "第二个仓库", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		confirmMu.Lock()
+		wsSecondRepo = w.ID
+		confirmMu.Unlock()
+		if other := start("other-repo", "second repo"); other == path {
+			t.Fatalf("workspaces share checkout %s", path)
+		}
+
+		if err := a.DeleteTask(wr, &second, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("last discard left checkout: %v", err)
+		}
+		path = start("recreate", "重新建树")
+		mustGit(t, path, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "preserved commit")
+		head := mustGit(t, path, "rev-parse", "HEAD")
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		path = start("reattach", "恢复分支")
+		if got := mustGit(t, path, "rev-parse", "HEAD"); got != head {
+			t.Fatalf("restored %s, want %s", got, head)
+		}
+	})
+	if !sharedOK {
+		err = fmt.Errorf("shared worktree lifecycle failed")
+	} else {
+		err = nil
+	}
+	r.step("共享 worktree 保留改动、跨工作区隔离、丢弃后重建、目录丢失后恢复原提交", err, "")
+
 }
 
 // jsonField pulls one string field out of a JSON document embedded in a log

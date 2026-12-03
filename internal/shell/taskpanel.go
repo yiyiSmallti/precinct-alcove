@@ -185,7 +185,7 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
 		if row.branch != "" && ui.Button(c, "查看改动").Clicked() {
-			s.OpenTaskDiff(row.ws, row.id)
+			s.openTaskDiff(row.ws, row.id)
 		}
 		switch {
 		case row.queued:
@@ -234,9 +234,9 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 			if state == "" {
 				state = task.State
 			}
-			if task.Worktree != "" && s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree) != nil {
+			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
 				if ui.Button(c, "查看改动").Clicked() {
-					s.OpenPanelDiff(task.Plugin, task.ID)
+					s.openPanelDiff(task.Title, wt)
 				}
 			}
 			statusPill(c, pal.subtle, state, task.State == "running")
@@ -336,7 +336,6 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 		}
 	})
 }
-
 
 // openURL opens an http/https deliverable in the system browser.
 func openURL(raw string) {

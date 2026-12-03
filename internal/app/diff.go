@@ -14,7 +14,8 @@ func (a *App) PanelTaskWorktree(plugin, wsID, name string) *worktree.Info {
 	a.loadGrants()
 	a.grantsMu.Lock()
 	defer a.grantsMu.Unlock()
-	for _, g := range a.grants {
+	for i := len(a.grants) - 1; i >= 0; i-- {
+		g := a.grants[i]
 		if g.Plugin == plugin && g.Workspace == wsID && g.Worktree == name && g.WorktreeInfo != nil {
 			info := *g.WorktreeInfo
 			return &info

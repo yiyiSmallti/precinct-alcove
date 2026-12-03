@@ -14,6 +14,7 @@
 //  5. Owner task.start into its attached workspace asks the user, or the
 //     issue branch lands outside refs/heads/alcove, or the read-only
 //     re-check at start is missing.
+//
 // Writes e2e/report/executors.md.
 package e2e
 
@@ -27,6 +28,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,11 +52,13 @@ func TestExecutors(t *testing.T) {
 	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
+	var uiChanges atomic.Int32
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
+		RuntimesChanged: func() { uiChanges.Add(1) },
 		// No ConfirmTask: any confirmation card fails the owner start.
 	})
 	if err == nil {
@@ -201,23 +205,30 @@ func TestExecutors(t *testing.T) {
 	}
 	r.step("本机执行者：只有桥接等宿主变量，SOUL/凭据/钩子变量一律不注入", err, "")
 
-	// 3. Read-only period.
+	// 3. Reopen the live writable executors after the owner changes policy.
 	setHook(orgHook(map[string]string{"PRECINCT_READ_ONLY": "1"}))
-	stopKind("fake")
 	err = openKind("fake")
 	env = readDump("fake")
 	if err == nil && !strings.Contains(env, "ALCOVE_READ_ONLY=1") {
 		err = fmt.Errorf("readOnly runtime missing ALCOVE_READ_ONLY=1")
 	}
-	stopKind("fakenat")
-	if err == nil {
-		err = openKind("fakenat")
+	r.step("只读策略生效：已运行的托管执行者以只读环境重新启动", err, "")
+	held := a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: "fakenat"})
+	if held == nil {
+		t.Fatal("writable native runtime exited before the policy check")
 	}
+	held.Hold(true)
+	p, openErr := a.OpenWorkspaceRuntime(ctx, w.ID, "fakenat")
+	held.Hold(false)
+	if p != nil || openErr == nil || !strings.Contains(openErr.Error(), "只读策略") {
+		t.Fatalf("expected policy refusal for held writable runtime, got %v", openErr)
+	}
+	err = openKind("fakenat")
 	env = readDump("fakenat")
 	if err == nil && !strings.Contains(env, "ALCOVE_READ_ONLY=1") {
 		err = fmt.Errorf("native readOnly runtime missing ALCOVE_READ_ONLY=1")
 	}
-	r.step("只读期间：声明 readOnly 的托管与本机执行者都注入 ALCOVE_READ_ONLY=1", err, "")
+	r.step("只读策略生效：已运行的本机执行者以只读环境重新启动", err, "")
 
 	_, err = a.OpenWorkspaceRuntime(ctx, w.ID, "fakewrite")
 	msg := ""
@@ -355,9 +366,10 @@ func TestExecutors(t *testing.T) {
 	r.step("runtime.providers：全量清单含内置与三个假执行者，mode/readOnly/ready/builtin/localEnabled 齐全", err, "")
 
 	// onProvidersChanged: registering another provider pushes the full list.
+	before := uiChanges.Load()
 	if err == nil {
 		spec := alrt.ProviderSpec{
-			Kind: "fakelate", Title: "假迟到", Plugin: "@precinct/e2e",
+			Kind: "fakelate", Title: "假迟到", Plugin: e2ePlugin,
 			Command: fakeBin, Mode: "managed", ReadOnly: true,
 		}
 		if err2 := a.Runtimes.RegisterProvider(spec); err2 != nil {
@@ -370,4 +382,26 @@ func TestExecutors(t *testing.T) {
 		}
 	}
 	r.step("onProvidersChanged：登记新执行者后边车收到全量清单通知", err, "")
+	if got := uiChanges.Load() - before; got != 1 {
+		err = fmt.Errorf("register notified UI %d times, want 1", got)
+	}
+	r.step("登记执行者：通知界面刷新可选清单", err, "")
+	before = uiChanges.Load()
+	err = a.Runtimes.UnregisterProvider(e2ePlugin, "fakelate")
+	if got := uiChanges.Load() - before; err == nil && got != 1 {
+		err = fmt.Errorf("unregister notified UI %d times, want 1", got)
+	}
+	r.step("移除执行者：通知界面刷新可选清单", err, "")
+
+	// A native executor only needs an answer, even an empty one. Once
+	// the owner stops, the previous successful launch grants no access.
+	setHook(map[string]any{})
+	err = openKind("fakenat")
+	r.step("组织插件应答但未提供模型路由：本机执行者可以启动", err, "")
+	if err = a.Sidecars.Stop(ctx, e2ePlugin); err == nil {
+		if p, openErr := a.OpenWorkspaceRuntime(ctx, w.ID, "fakenat"); p != nil || openErr == nil || !strings.Contains(openErr.Error(), "did not answer") {
+			err = fmt.Errorf("expected missing owner response, got %v", openErr)
+		}
+	}
+	r.step("组织插件已安装但离线：拒绝再次打开本机执行者", err, "")
 }

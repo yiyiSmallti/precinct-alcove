@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -32,6 +33,7 @@ type pluginSession struct {
 	view           *events.Session
 	waiting        bool
 	gen            int // prompts sent; a watcher waits again when it moved
+	queueSlots     []*queueSlot
 }
 
 type pluginSessions struct {
@@ -72,6 +74,13 @@ func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string,
 // promptForPlugin queues text on the plugin's session in its workspace,
 // starting the workspace's runtime if needed, and returns the message id.
 func (a *App) promptForPlugin(ctx context.Context, plugin, wsID, sessionID, text string) (string, error) {
+	entry := queueEntry{queueSession: queueSession{plugin: plugin, ws: wsID, session: sessionID}, prompt: text}
+	return a.promptPluginSession(ctx, entry, nil)
+}
+
+func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *queueSlot) (string, error) {
+	defer func() { a.queueRelease(slot) }()
+	plugin, wsID, sessionID := entry.plugin, entry.ws, entry.session
 	if !pluginSessionID.MatchString(sessionID) {
 		return "", fmt.Errorf("%w: plugin session ids look like task-<id>", sidecar.ErrNotPermitted)
 	}
@@ -79,11 +88,12 @@ func (a *App) promptForPlugin(ctx context.Context, plugin, wsID, sessionID, text
 	if err != nil {
 		return "", err
 	}
-	if key := a.queueKey(plugin, wsID, sessionID); key != "" {
-		if !a.queueAcquire(key, queueEntry{plugin: plugin, ws: wsID, session: sessionID, prompt: text}) {
-			// The slot is taken: the prompt waits host-side; queueRelease
-			// sends it when the holder goes idle.
-			return queuedMsgID(), nil
+	if slot == nil {
+		if key := a.queueKey(plugin, wsID, sessionID); key != "" {
+			slot = a.queueAcquire(key, entry)
+			if slot == nil {
+				return queuedMsgID(), nil
+			}
 		}
 	}
 	if rtKind == alrt.KindDSH {
@@ -118,11 +128,18 @@ func (a *App) promptForPlugin(ctx context.Context, plugin, wsID, sessionID, text
 		// created by the prompt.
 		p.Resume(ctx, sessionID)
 	}
-	msg, err := p.PromptText(ctx, sessionID, text)
+	msg, err := p.PromptText(ctx, sessionID, entry.prompt)
 	if err != nil {
 		return "", err
 	}
 	a.sessions.mu.Lock()
+	// Only an accepted prompt transfers its slot to the watcher. A
+	// failed follow-up releases its own reference while the watcher
+	// still holds the running turn's reference.
+	if slot != nil && !slices.Contains(s.queueSlots, slot) {
+		s.queueSlots = append(s.queueSlots, slot)
+		slot = nil
+	}
 	s.gen++
 	watch := !s.waiting
 	s.waiting = true
@@ -151,6 +168,8 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 			continue
 		}
 		s.waiting = false
+		slots := s.queueSlots
+		s.queueSlots = nil
 		text, failed := lastAnswer(s.view)
 		a.sessions.mu.Unlock()
 		ev := map[string]any{"workspaceId": s.ws, "sessionId": s.id, "text": text}
@@ -161,7 +180,9 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 			ev["error"] = failed
 		}
 		a.Sidecars.Notify(s.plugin, "onSessionIdle", ev)
-		a.queueRelease(s.ws, s.id)
+		for _, slot := range slots {
+			a.queueRelease(slot)
+		}
 		return
 	}
 }
@@ -209,6 +230,7 @@ func (a *App) cancelForPlugin(ctx context.Context, plugin, wsID, sessionID strin
 	if _, _, err := a.mayRun(plugin, wsID, sessionID); err != nil {
 		return false, err
 	}
+	removed := a.queueCancel(queueSession{plugin: plugin, ws: wsID, session: sessionID})
 	a.sessions.mu.Lock()
 	s := a.sessions.get(wsID, sessionID)
 	var rt string
@@ -217,7 +239,7 @@ func (a *App) cancelForPlugin(ctx context.Context, plugin, wsID, sessionID strin
 	}
 	a.sessions.mu.Unlock()
 	if rt == "" || !a.Bridge.Attached(rt) {
-		return false, nil
+		return removed, nil
 	}
 	var out struct {
 		Cancelled bool `json:"cancelled"`
@@ -225,7 +247,7 @@ func (a *App) cancelForPlugin(ctx context.Context, plugin, wsID, sessionID strin
 	if err := a.Bridge.Call(ctx, rt, "session.cancel", map[string]any{"sessionId": sessionID}, &out); err != nil {
 		return false, errors.New("cannot cancel the session: " + err.Error())
 	}
-	return out.Cancelled, nil
+	return removed || out.Cancelled, nil
 }
 
 // tapEvent feeds runtime notifications to the plugin sessions they belong

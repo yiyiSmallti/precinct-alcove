@@ -105,7 +105,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		more.PopoverMenuButton(func(m *ui.Menu) {
 			if tk.meta.Worktree != nil {
 				if m.Item("查看改动").Chosen() {
-					s.OpenTaskDiff(v.ws.ID, tk.meta.ID)
+					s.openTaskDiff(v.ws.ID, tk.meta.ID)
 				}
 				busy := sess.Running() || tk.merging
 				if m.Item("合并到工作区").Disabled(busy).Chosen() {

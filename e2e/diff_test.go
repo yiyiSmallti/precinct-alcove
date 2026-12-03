@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,7 +105,7 @@ func TestDiff(t *testing.T) {
 	mustGit(t, wtDir, "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A")
 	mustGit(t, wtDir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "work")
 	// Uncommitted now: edit edit.txt, delete gone.txt, new untracked files.
-	os.WriteFile(filepath.Join(wtDir, "edit.txt"), []byte("aa\nCHANGED\ncc\n"), 0o644)
+	os.WriteFile(filepath.Join(wtDir, "edit.txt"), []byte("aa\ndocument diff --git a/example b/example\ncc\n"), 0o644)
 	os.Remove(filepath.Join(wtDir, "gone.txt"))
 	os.WriteFile(filepath.Join(wtDir, "untracked.txt"), []byte("u1\nu2\n"), 0o644)
 	bin := make([]byte, 64)
@@ -138,9 +139,15 @@ func TestDiff(t *testing.T) {
 		return false
 	}
 
-	// Open the diff through the shell model, as the task menu's 查看改动
-	// does.
-	sh.OpenTaskDiff(w.ID, tkID)
+	// Exercise the render callbacks with the same lock held as a window frame.
+	tt.Frame()
+	if err := tt.Click("任务"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("查看改动"); err != nil {
+		t.Fatal(err)
+	}
 	err = see(func() bool {
 		return has("file.txt") && has("edit.txt") && has("gone.txt") && has("renamed.txt") && has("untracked.txt")
 	}, 10*time.Second)
@@ -156,10 +163,13 @@ func TestDiff(t *testing.T) {
 			err = fmt.Errorf("missing status %q", want)
 		}
 	}
+	if err == nil && (!has("+document diff --git a/example b/example") || slices.Contains(tt.Texts(), "example")) {
+		err = fmt.Errorf("patch text was split into a spurious file")
+	}
 	if err == nil && !has("有未提交的改动") {
 		err = fmt.Errorf("missing uncommitted note")
 	}
-	if err == nil && !has("alcove/" + tkID) {
+	if err == nil && !has("alcove/"+tkID) {
 		err = fmt.Errorf("missing branch")
 	}
 	if err == nil && !has("+2 -1") { // file.txt: one line changed, one added
@@ -192,7 +202,9 @@ func TestDiff(t *testing.T) {
 
 	// (D4) Refresh after another edit.
 	os.WriteFile(filepath.Join(wtDir, "later.txt"), []byte("late\n"), 0o644)
-	sh.RefreshDiff()
+	if err := tt.Click("刷新"); err != nil {
+		t.Fatal(err)
+	}
 	err = see(func() bool { return has("later.txt") }, 10*time.Second)
 	r.step("刷新后看到新改动（D4）", err, "")
 

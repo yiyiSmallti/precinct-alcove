@@ -113,27 +113,45 @@ func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 	return worktree.Merge(task.Worktree, root, task.Title)
 }
 
-// stopTaskRuntime stops the process the task runs on, if any.
-func (a *App) stopTaskRuntime(w *workspace.Workspace, task *tasks.Task) {
-	k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: alrt.NormalizeKind(task.RuntimeKind())}
-	if task.Worktree != nil {
-		k.Worktree = task.Worktree.Name
-	}
-	a.Runtimes.Stop(k)
-}
-
-// DeleteTask forgets the task. A worktree task's worktree must be clean and
-// merged; discard removes it with its changes. Only a worktree task's own
-// process is stopped: a plain task shares the workspace's runtime with the
-// other tasks, which stays up.
+// DeleteTask forgets the task. Keep a shared checkout and its processes
+// until the last task referencing it is removed.
 func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
 	if task.Worktree != nil {
+		a.wtMu.Lock()
+		defer a.wtMu.Unlock()
+		list, err := a.Tasks.List(w.ID)
+		if err != nil {
+			return err
+		}
+		found, shared := false, false
+		for _, other := range list {
+			if other.Worktree == nil || other.Worktree.Path != task.Worktree.Path {
+				continue
+			}
+			if other.ID == task.ID {
+				found = true
+			} else {
+				shared = true
+			}
+		}
+		if !found {
+			return nil
+		}
+		if shared {
+			return a.Tasks.Remove(w.ID, task.ID)
+		}
 		// Refuse before stopping anything: a refused delete leaves the
 		// task running as it was.
 		if err := a.checkTaskWorktree(w, task, discard); err != nil {
 			return err
 		}
-		a.stopTaskRuntime(w, task)
+		for _, key := range a.Runtimes.Keys() {
+			if key.Profile == w.Profile && key.Cwd == w.Dir && key.Worktree == task.Worktree.Name {
+				if err := a.Runtimes.Stop(key); err != nil {
+					return err
+				}
+			}
+		}
 		if err := a.removeTaskWorktree(w, task, discard); err != nil {
 			return err
 		}

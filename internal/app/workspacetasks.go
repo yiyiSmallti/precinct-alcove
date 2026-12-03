@@ -180,6 +180,12 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	// start that failed is tried again.
 	if g, ok := a.grantFor(plugin, sid); ok {
 		if g.Unstarted {
+			a.wtMu.Lock()
+			err := a.recordGrantedTask(g, req.Title)
+			a.wtMu.Unlock()
+			if err != nil {
+				return sidecar.TaskStart{}, err
+			}
 			return a.firstPrompt(ctx, g, req.Prompt)
 		}
 		return grantStart(g, sid), nil
@@ -208,7 +214,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 			}
 		}
 	}
-		if ws == "" {
+	if ws == "" {
 		if a.cfg.ConfirmTask == nil {
 			return sidecar.TaskStart{Reason: "this Alcove cannot ask the user"}, nil
 		}
@@ -247,13 +253,29 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 		a.wtMu.Unlock()
 		return sidecar.TaskStart{}, fmt.Errorf("recording the task: %w", err)
 	}
+	err = a.recordGrantedTask(g, req.Title)
 	a.wtMu.Unlock()
-	var stored string
-	if rtKind != alrt.KindDSH {
-		stored = rtKind
+	if err != nil {
+		return sidecar.TaskStart{}, err
 	}
-	_ = a.Tasks.Put(ws, tasks.Task{ID: sid, Title: req.Title, Source: plugin, Runtime: stored, Worktree: g.WorktreeInfo, CreatedAt: now, UpdatedAt: now})
 	return a.firstPrompt(ctx, g, req.Prompt)
+}
+
+// A failed disk write can leave an unstarted grant without its task. Save
+// the worktree reference before the first prompt, including on a retry.
+func (a *App) recordGrantedTask(g TaskGrant, title string) error {
+	if _, ok := a.Tasks.Get(g.Workspace, g.Session); ok {
+		return nil
+	}
+	var stored string
+	if g.Runtime != alrt.KindDSH {
+		stored = g.Runtime
+	}
+	t := tasks.Task{ID: g.Session, Title: title, Source: g.Plugin, Runtime: stored, Worktree: g.WorktreeInfo, CreatedAt: g.At, UpdatedAt: g.At}
+	if err := a.Tasks.Put(g.Workspace, t); err != nil {
+		return fmt.Errorf("recording the task: %w", err)
+	}
+	return nil
 }
 
 // grantStart is task.start's answer for an accepted grant.
@@ -275,19 +297,18 @@ func grantStart(g TaskGrant, sid string) sidecar.TaskStart {
 // queued instead. A creation failure in a usable repository is an error:
 // the task must not run unisolated.
 func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue string) (*worktree.Info, error) {
-	a.loadGrants()
-	a.grantsMu.Lock()
-	for _, g := range a.grants {
-		if g.Plugin == plugin && g.Workspace == w.ID && g.Worktree == name && g.WorktreeInfo != nil {
-			info := *g.WorktreeInfo
-			a.grantsMu.Unlock()
-			if _, err := os.Stat(info.Path); err == nil {
-				return &info, nil
-			}
-			break // stale: create afresh below
+	previous := a.PanelTaskWorktree(plugin, w.ID, name)
+	if previous != nil {
+		st, err := os.Stat(previous.Path)
+		switch {
+		case err == nil && st.IsDir():
+			return previous, nil
+		case err == nil:
+			return nil, fmt.Errorf("worktree path is not a directory: %s", previous.Path)
+		case !errors.Is(err, os.ErrNotExist):
+			return nil, err
 		}
 	}
-	a.grantsMu.Unlock()
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
 		return nil, nil
@@ -299,7 +320,12 @@ func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue string
 		// plugin can push it as issue-… later; still under refs/heads/alcove.
 		branch = "alcove/" + issue
 	}
-	info, err := worktree.Create(root, a.Layout.Worktrees(), pathName, branch)
+	if previous != nil && previous.Branch == branch {
+		if restored, err := worktree.RestoreMissing(root, previous); err != nil || restored {
+			return previous, err
+		}
+	}
+	info, err := worktree.Create(root, filepath.Join(a.Layout.Worktrees(), w.ID), pathName, branch)
 	if err != nil {
 		return nil, fmt.Errorf("creating worktree %s: %w", name, err)
 	}

@@ -36,37 +36,40 @@ var diffStatusLabels = map[string]string{
 // OpenTaskDiff opens the diff of a task that has a worktree; one without
 // says so instead of a diff.
 func (s *Shell) OpenTaskDiff(wsID, taskID string) {
+	s.post(func() { s.openTaskDiff(wsID, taskID) })
+}
+
+func (s *Shell) openTaskDiff(wsID, taskID string) {
 	meta, ok := s.App.Tasks.Get(wsID, taskID)
 	if !ok {
 		return
 	}
-	s.post(func() {
-		if meta.Worktree == nil {
-			s.diff = &diffState{ws: wsID, taskID: taskID, title: meta.Title, err: "这个任务没有独立 worktree，看不到 diff"}
-			return
-		}
-		s.diff = &diffState{ws: wsID, taskID: taskID, title: meta.Title, info: *meta.Worktree}
-	})
+	d := &diffState{ws: wsID, taskID: taskID, title: meta.Title}
+	s.diff = d
+	if meta.Worktree == nil {
+		d.err = "这个任务没有独立 worktree，看不到 diff"
+		return
+	}
+	d.info = *meta.Worktree
 	s.reloadDiff()
 }
 
-// OpenPanelDiff opens the diff of a panel row's worktree, when the plugin's
-// worktree name resolves in that workspace.
+// OpenPanelDiff opens the diff of a panel row's worktree.
 func (s *Shell) OpenPanelDiff(plugin, id string) {
-	var wt *worktree.Info
-	title := id
-	for _, t := range s.App.PanelTasks() {
-		if t.Plugin == plugin && t.ID == id {
-			title = t.Title
-			wt = s.App.PanelTaskWorktree(plugin, t.WorkspaceID, t.Worktree)
-		}
-	}
-	if wt == nil {
-		return
-	}
 	s.post(func() {
-		s.diff = &diffState{title: title, info: *wt}
+		for _, t := range s.App.PanelTasks() {
+			if t.Plugin == plugin && t.ID == id {
+				if wt := s.App.PanelTaskWorktree(plugin, t.WorkspaceID, t.Worktree); wt != nil {
+					s.openPanelDiff(t.Title, wt)
+				}
+				return
+			}
+		}
 	})
+}
+
+func (s *Shell) openPanelDiff(title string, wt *worktree.Info) {
+	s.diff = &diffState{title: title, info: *wt}
 	s.reloadDiff()
 }
 
@@ -76,7 +79,7 @@ func (s *Shell) CloseDiff() {
 }
 
 // RefreshDiff recomputes the open diff.
-func (s *Shell) RefreshDiff() { s.reloadDiff() }
+func (s *Shell) RefreshDiff() { s.post(s.reloadDiff) }
 
 // DiffOpen reports whether the diff overlay is up (tests).
 func (s *Shell) DiffOpen() bool {
@@ -85,29 +88,22 @@ func (s *Shell) DiffOpen() bool {
 	return s.diff != nil
 }
 
-// reloadDiff computes the open diff off the UI thread.
+// reloadDiff starts one read for the open overlay. The caller holds s.mu.
 func (s *Shell) reloadDiff() {
-	s.mu.Lock()
 	d := s.diff
-	if d == nil || d.err != "" {
-		s.mu.Unlock()
+	if d == nil || d.info.Path == "" || d.loading {
 		return
 	}
-	d.loading = true
-	info := d.info
-	s.mu.Unlock()
+	d.loading, d.err = true, ""
 	go func() {
-		res, err := worktree.DiffWorktree(&info)
+		res, err := worktree.DiffWorktree(&d.info)
 		s.post(func() {
-			if s.diff == nil || s.diff.info.Path != info.Path {
+			if s.diff != d {
 				return
 			}
-			s.diff.loading = false
+			d.loading, d.res = false, res
 			if err != nil {
-				s.diff.err = err.Error()
-				s.diff.res = nil
-			} else {
-				s.diff.res = res
+				d.err = err.Error()
 			}
 		})
 	}()
@@ -153,7 +149,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 			ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 		}
 		if ui.Button(c, "刷新").Clicked() {
-			s.RefreshDiff()
+			s.reloadDiff()
 		}
 		if d.ws != "" {
 			if ui.Button(c, "合并到工作区").Disabled(d.merging).Clicked() {
@@ -161,7 +157,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 			}
 		}
 		if iconButton(c, pal, icClose, "关闭", false).Clicked() {
-			s.CloseDiff()
+			s.diff = nil
 		}
 	})
 	switch {
@@ -198,7 +194,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 			ui.Column(c).Gap(2).Children(func() {
 				for _, f := range d.res.Files {
 					f := f
-					ui.Row(c).Key("f:"+f.Path).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Key("f:" + f.Path).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 						label := diffStatusLabels[f.Status]
 						if label == "" {
 							label = f.Status
@@ -216,7 +212,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 			// Per-file diffs.
 			for _, f := range d.res.Files {
 				f := f
-				ui.Column(c).Key("d:"+f.Path).Gap(4).Children(func() {
+				ui.Column(c).Key("d:" + f.Path).Gap(4).Children(func() {
 					ui.Text(c, f.Path).FontSize(12.5).FontWeight(600).Font(pal.mono)
 					switch {
 					case f.Binary:

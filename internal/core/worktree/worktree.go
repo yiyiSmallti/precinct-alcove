@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -94,22 +95,60 @@ func Create(repoRoot, rootDir, name, branch string) (*Info, error) {
 		return nil, err
 	}
 	info := &Info{Name: name, Path: path, Branch: branch, Base: base}
-	if err := populateDeps(repoRoot, info); err != nil {
+	if err := prepareDeps(repoRoot, info); err != nil {
 		_ = removeGit(repoRoot, info, true)
 		return nil, err
 	}
-	if len(info.Links) > 0 {
-		common, err := commonDir(path)
-		if err != nil {
-			_ = removeGit(repoRoot, info, true)
-			return nil, err
-		}
-		if err := writeExclude(common, info.Links); err != nil {
-			_ = removeGit(repoRoot, info, true)
-			return nil, err
+	return info, nil
+}
+
+// RestoreMissing reattaches a previously granted checkout whose folder was
+// removed by hand. Its branch may still contain commits. A discarded
+// branch no longer exists and can be created from the new workspace HEAD.
+func RestoreMissing(root string, info *Info) (bool, error) {
+	ref := "refs/heads/" + info.Branch
+	matches, err := git(root, "branch", "--list", "--format=%(refname)", info.Branch)
+	if err != nil || matches != ref {
+		return false, err
+	}
+	list, err := gitBytes(root, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return false, err
+	}
+	for _, record := range strings.Split(string(list), "\x00\x00") {
+		fields := strings.Split(record, "\x00")
+		if fields[0] == "worktree "+filepath.ToSlash(info.Path) && slices.Contains(fields, "branch "+ref) &&
+			slices.ContainsFunc(fields, func(field string) bool { return strings.HasPrefix(field, "prunable ") }) {
+			if _, err := git(root, "worktree", "remove", info.Path); err != nil {
+				return false, err
+			}
+			break
 		}
 	}
-	return info, nil
+	if _, err := git(root, "worktree", "add", info.Path, info.Branch); err != nil {
+		return false, err
+	}
+	info.Links = nil
+	if err := prepareDeps(root, info); err != nil {
+		// Keep the original branch on rollback.
+		_, cleanupErr := git(root, "worktree", "remove", "--force", info.Path)
+		return false, errors.Join(err, cleanupErr)
+	}
+	return true, nil
+}
+
+func prepareDeps(root string, info *Info) error {
+	if err := populateDeps(root, info); err != nil {
+		return err
+	}
+	if len(info.Links) == 0 {
+		return nil
+	}
+	common, err := commonDir(info.Path)
+	if err != nil {
+		return err
+	}
+	return writeExclude(common, info.Links)
 }
 
 func populateDeps(repoRoot string, info *Info) error {
@@ -300,20 +339,17 @@ func Merge(info *Info, repoRoot, title string) error {
 	if err != nil {
 		return err
 	}
+	identity := commitEnvArgs(repoRoot)
 	if dirty {
-		args := append(commitEnvArgs(repoRoot), "-C", info.Path, "add", "-A")
-		cmd := exec.Command("git", args...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("git add: %v: %s", err, strings.TrimSpace(string(out)))
+		if _, err := git(info.Path, "add", "-A"); err != nil {
+			return err
 		}
-		args = append(commitEnvArgs(repoRoot), "-C", info.Path, "commit", "-m", "Alcove 任务："+title)
-		cmd = exec.Command("git", args...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("git commit: %v: %s", err, strings.TrimSpace(string(out)))
+		if _, err := git(info.Path, append(identity, "commit", "-m", "Alcove 任务："+title)...); err != nil {
+			return err
 		}
 	}
 	msg := "合并 Alcove 任务：" + title
-	if _, err := git(repoRoot, "merge", "--no-ff", "--no-edit", "-m", msg, info.Branch); err != nil {
+	if _, err := git(repoRoot, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, info.Branch)...); err != nil {
 		files, _ := git(repoRoot, "diff", "--name-only", "--diff-filter=U")
 		_, _ = git(repoRoot, "merge", "--abort")
 		if files == "" {

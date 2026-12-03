@@ -76,6 +76,9 @@ type LaunchSpec struct {
 	// empty for the personal credential). Launch ignores it; callers
 	// compare it to catch a runtime started before an ownership change.
 	Owner string
+	// ReadOnly records the effective organization policy enforced by this
+	// process's launch environment. A policy change requires a new process.
+	ReadOnly bool
 	// Credential records the credential the route came from; Launch ignores
 	// it, callers compare it: two custom endpoints can share route and model.
 	Credential string
