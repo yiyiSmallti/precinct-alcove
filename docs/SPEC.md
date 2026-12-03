@@ -254,7 +254,7 @@ package.json
   - `task_source` 与任务面板（3 周；`tasks.upsert`/`tasks.remove`/`onTaskEdit`、父子任务与上限校验、计划编辑与「已提交，等待采纳」反馈、边车重启重推、离线置灰、`task.start` 的 `executor`/`worktree`/`reuseOf`、非 git 与同 worktree 的 FIFO 排队、审批收件箱标注已实现；`local_task` 卡与子 Issue 提议、开工确认按钮随 `daily`/`cloister` 插件接入）：三个来源与父子任务，计划显示与改动，`local_task` 卡、子 Issue 提议与项目 Issue 开工确认（「开工」「改计划」「退回」）的按钮，审批收件箱。
   - diff 查看（1 周；已实现：查看器、文件状态与行数、二进制与超限占位、刷新与合并入口，见 3.4「diff 查看」）。
   - 本机模式与组织工作区的执行者（4 周）：宿主侧已实现——`mode`/`readOnly` 登记，本机模式的拉起（不注入 SOUL 与钩子变量），`task.start` 的复核（已登记、能否满足只读）与只读方式拉起，把钩子的 `provider` 翻译成 `ALCOVE_CUSTOM_*`（不用 `ALCOVE_ROUTE_PATCH`），放开组织工作区。precinct-runtimes 侧：codex-native 登记与只读、pi 只读已实现；Claude Code 权限 MCP 工具适配（`@precinct/claude-code`）待做。
-  - 验收（1 周）：A6、A7，两台基线机各跑一遍。
+  - 验收（1 周）：A6、A7，两台基线机各跑一遍。现状：A6 在 macOS 上通过（`e2e/ade_test.go`，报告 `e2e/report/ade.md`；本机模式执行者用假运行时，越界写入的审批由 precinct-runtimes 里真实 Codex、Claude Code 适配层的测试覆盖）；A7 的放开组织工作区、只读与总开关由 `e2e/executors_test.go` 覆盖；Windows 基线机未跑。
 
   并行两人（任务模型与面板一人，本机模式与组织工作区的执行者一人）约 8 周。动手前先实测 worktree 与沙盒、审批的相互作用（见 6 的风险）和 Claude Code 的权限 MCP 工具，结果可能改变上面的分块。
 - 各里程碑的验收在 Windows 与 Mac 两台基线机上都跑，平台差异（凭据库、数据目录、进程树、输入法）随所在里程碑做，不单列。
