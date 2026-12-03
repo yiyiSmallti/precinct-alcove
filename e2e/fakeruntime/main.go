@@ -6,6 +6,8 @@
 // Sessions are minimal but real: session/prompt answers at once, notes
 // "prompt <session> <unix-nano>" in FAKE_RUNTIME_LOG, and the session is
 // busy for FAKE_RUNTIME_BUSY_MS; session/wait answers when it goes idle.
+// With FAKE_RUNTIME_WRITE set, each prompt also writes out-<session>.txt
+// (the prompt text) into the session's working directory.
 package main
 
 import (
@@ -13,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,11 +27,19 @@ import (
 type handler struct {
 	mu   sync.Mutex
 	busy map[string]time.Time // session -> idle at
+	cwd  string
 }
 
 func (h *handler) Request(_ context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "initialize":
+		var init struct {
+			Cwd string `json:"cwd"`
+		}
+		json.Unmarshal(params, &init)
+		h.mu.Lock()
+		h.cwd = init.Cwd
+		h.mu.Unlock()
 		return map[string]any{"serverInfo": map[string]string{"name": "fakeruntime", "version": "1.0.0"}, "capabilities": map[string]any{}}, nil
 	case "shutdown":
 		go func() { os.Exit(0) }()
@@ -49,11 +60,20 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 		}
 		h.busy[req.SessionID] = now.Add(time.Duration(busy) * time.Millisecond)
 		h.mu.Unlock()
-		if f := os.Getenv("FAKE_RUNTIME_LOG"); f != "" {
-			text := ""
-			if len(req.Blocks) > 0 {
-				text = req.Blocks[0].Text
+		text := ""
+		if len(req.Blocks) > 0 {
+			text = req.Blocks[0].Text
+		}
+		if os.Getenv("FAKE_RUNTIME_WRITE") != "" {
+			h.mu.Lock()
+			dir := h.cwd
+			h.mu.Unlock()
+			if dir == "" {
+				dir, _ = os.Getwd()
 			}
+			os.WriteFile(filepath.Join(dir, "out-"+req.SessionID+".txt"), []byte(text), 0o644)
+		}
+		if f := os.Getenv("FAKE_RUNTIME_LOG"); f != "" {
 			line := fmt.Sprintf("prompt %s %d %s\n", req.SessionID, now.UnixNano(), text)
 			if fh, err := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 				fh.WriteString(line)
@@ -78,12 +98,23 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 	case "session/resume":
 		return map[string]any{}, nil
 	case "session/cancel":
+		// A cancelled turn ends now, as a real runtime's does.
+		var req struct {
+			SessionID string `json:"sessionId"`
+		}
+		json.Unmarshal(params, &req)
+		h.mu.Lock()
+		delete(h.busy, req.SessionID)
+		h.mu.Unlock()
 		return map[string]any{}, nil
 	case "session/working-directory/set":
 		var req struct {
 			Path string `json:"path"`
 		}
 		json.Unmarshal(params, &req)
+		h.mu.Lock()
+		h.cwd = req.Path
+		h.mu.Unlock()
 		return map[string]any{"cwd": req.Path}, nil
 	}
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: method}
