@@ -117,6 +117,8 @@ type Shell struct {
 
 	pluginsState
 	panels       panelState
+	panelDetails map[string]bool // expandable task details open in the task panel
+	diff         *diffState     // the diff overlay, when open
 	runtimes     runtimesState
 	saves        transcriptSaves
 	prefs        prefsState
@@ -132,6 +134,9 @@ type wsView struct {
 	current       string               // the task shown; "" is a new task
 	draft         string               // what is typed for a new task
 	draftRuntime  string               // runtime chosen for a new task; "" uses default
+	draftWorktree bool                 // the new task gets its own git worktree
+	wtChecked     bool                 // worktree availability was probed
+	wtReason      string               // why it cannot, "" when it can
 	err           string               // why a new task did not start
 	approvals     []*approval
 	questions     []*question
@@ -149,13 +154,19 @@ type wsView struct {
 type taskView struct {
 	meta      tasks.Task
 	runtimeID string
-	session   *events.Session
-	input     string
-	starting  bool
-	stopping  bool
-	err       string
-	open      map[string]bool // tool entries shown in full, by entry key
-	legacy    bool            // the conversation from before tasks; no transcript
+	// wantWorktree asks send to give this new task its own worktree.
+	wantWorktree bool
+	session      *events.Session
+	input        string
+	starting     bool
+	stopping     bool
+	err          string
+	// confirmDiscard is set after removing the task was refused for its
+	// unmerged worktree: the menu then offers to discard the changes.
+	confirmDiscard bool
+	merging        bool
+	open           map[string]bool // tool entries shown in full, by entry key
+	legacy         bool            // the conversation from before tasks; no transcript
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState
@@ -187,7 +198,7 @@ type credForm struct {
 
 // New returns a shell for a; call Load once a is started.
 func New(a *app.App) *Shell {
-	return &Shell{App: a, Lang: "zh", views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{},
+	return &Shell{App: a, Lang: "zh", views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{}, panelDetails: map[string]bool{},
 		contribs: map[string]sidecar.Contribution{}, browsers: map[string]*browserTab{},
 		pluginsState: pluginsState{sidecars: map[string]sidecar.Status{}, busy: map[string]bool{},
 			forms: map[string]*settingsForm{}, chats: map[string]*chat{}, cards: map[string]*contribCard{}}}

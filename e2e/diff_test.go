@@ -1,0 +1,208 @@
+//go:build e2e
+
+// End-to-end checks for the diff view (SPEC 3.4, ADR 0008, M6 block 3):
+// a worktree task's diff against its base, driven through the shell model
+// and rendered off screen. Writes e2e/report/diff.md.
+//
+// Ways this can fail:
+//
+//	D1  a committed change, an uncommitted edit, a deletion, a rename and
+//	    an untracked file are not each listed with the right status
+//	D2  binary and oversized files are not replaced by their placeholders
+//	D3  the node_modules dependency link is listed as a change
+//	D4  refresh after another edit does not show it
+//	D5  a task without a worktree does not show the no-worktree message
+package e2e
+
+import (
+	"context"
+	"crypto/ed25519"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
+)
+
+func TestDiff(t *testing.T) {
+	ctx := context.Background()
+	work := shortTemp(t)
+	if real, err := filepath.EvalSymlinks(work); err == nil {
+		work = real
+	}
+	base := testCLI(t, work)
+	ver, _ := base.Version(ctx)
+	r := &report{t: t, title: "diff 查看 e2e（ADR 0008 · M6 block 3）", file: "diff.md"}
+	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+
+	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The workspace is a git repository with an ignored dependency dir.
+	wsDir := filepath.Join(work, "repo")
+	os.MkdirAll(filepath.Join(wsDir, "node_modules", "pkg"), 0o755)
+	os.WriteFile(filepath.Join(wsDir, "node_modules", "pkg", "index.js"), []byte("module.exports=1\n"), 0o644)
+	os.WriteFile(filepath.Join(wsDir, "file.txt"), []byte("line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"), 0o644)
+	os.WriteFile(filepath.Join(wsDir, "edit.txt"), []byte("aa\nbb\ncc\n"), 0o644)
+	os.WriteFile(filepath.Join(wsDir, "gone.txt"), []byte("bye\n"), 0o644)
+	os.WriteFile(filepath.Join(wsDir, "old.txt"), []byte("r1\nr2\nr3\nr4\nr5\nr6\n"), 0o644)
+	os.WriteFile(filepath.Join(wsDir, ".gitignore"), []byte("node_modules/\n"), 0o644)
+	mustGit(t, wsDir, "init")
+	mustGit(t, wsDir, "-c", "user.email=t@t", "-c", "user.name=t", "add", ".")
+	mustGit(t, wsDir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init")
+
+	sh := shell.New(nil)
+	pub, _, _ := ed25519.GenerateKey(nil)
+	a, err := app.New(app.Config{
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
+		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: &recorder{ui: map[string]sidecar.Contribution{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.App = a
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	w, err := a.CreateWorkspace(ctx, "仓库", wsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A worktree task.
+	tkID := "chat-diff-" + fmt.Sprint(time.Now().UnixNano())
+	wt, err := a.PrepareWorktree(w, tkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := tasks.Task{ID: tkID, Title: "diff 任务", Worktree: wt, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	if err := a.Tasks.Put(w.ID, tk); err != nil {
+		t.Fatal(err)
+	}
+
+	// In the worktree: a committed change and a committed rename, an
+	// uncommitted edit, a deletion, an untracked file, a binary file, an
+	// oversized file.
+	wtDir := wt.Path
+	os.WriteFile(filepath.Join(wtDir, "file.txt"), []byte("line1\nCHANGED\nline3\nline4\nline5\nline6\nline7\nline8\nNEWLINE\n"), 0o644)
+	mustGit(t, wtDir, "mv", "old.txt", "renamed.txt")
+	mustGit(t, wtDir, "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A")
+	mustGit(t, wtDir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "work")
+	// Uncommitted now: edit edit.txt, delete gone.txt, new untracked files.
+	os.WriteFile(filepath.Join(wtDir, "edit.txt"), []byte("aa\nCHANGED\ncc\n"), 0o644)
+	os.Remove(filepath.Join(wtDir, "gone.txt"))
+	os.WriteFile(filepath.Join(wtDir, "untracked.txt"), []byte("u1\nu2\n"), 0o644)
+	bin := make([]byte, 64)
+	bin[3] = 0
+	os.WriteFile(filepath.Join(wtDir, "bin.dat"), bin, 0o644)
+	var big strings.Builder
+	for i := 0; i < 5100; i++ {
+		fmt.Fprintf(&big, "big line %d\n", i)
+	}
+	os.WriteFile(filepath.Join(wtDir, "big.txt"), []byte(big.String()), 0o644)
+
+	sh.Load()
+	tt := ui.NewTester(sh.View, 1280, 1600)
+	see := func(cond func() bool, d time.Duration) error {
+		for deadline := time.Now().Add(d); ; time.Sleep(20 * time.Millisecond) {
+			tt.Frame()
+			if cond() {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("not seen in %s; on screen: %s", d, strings.Join(tt.Texts(), " | "))
+			}
+		}
+	}
+	has := func(sub string) bool {
+		for _, x := range tt.Texts() {
+			if strings.Contains(x, sub) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Open the diff through the shell model, as the task menu's 查看改动
+	// does.
+	sh.OpenTaskDiff(w.ID, tkID)
+	err = see(func() bool {
+		return has("file.txt") && has("edit.txt") && has("gone.txt") && has("renamed.txt") && has("untracked.txt")
+	}, 10*time.Second)
+	r.step("查看改动列出提交内、未提交、删除、重命名、未跟踪文件", err, "")
+	if err != nil {
+		return
+	}
+
+	// (D1) Statuses.
+	err = nil
+	for _, want := range []string{"新增", "修改", "删除", "重命名"} {
+		if !has(want) {
+			err = fmt.Errorf("missing status %q", want)
+		}
+	}
+	if err == nil && !has("有未提交的改动") {
+		err = fmt.Errorf("missing uncommitted note")
+	}
+	if err == nil && !has("alcove/" + tkID) {
+		err = fmt.Errorf("missing branch")
+	}
+	if err == nil && !has("+2 -1") { // file.txt: one line changed, one added
+		err = fmt.Errorf("missing +2 -1 count")
+	}
+	if err == nil && !has("old.txt → renamed.txt") {
+		err = fmt.Errorf("missing rename row")
+	}
+	r.step("文件状态、分支、未提交标注正确（D1）", err, "")
+
+	// (D2) Placeholders.
+	err = nil
+	if !has("二进制文件") {
+		err = fmt.Errorf("no binary placeholder")
+	}
+	if err == nil && !has("文件太大，未显示") {
+		err = fmt.Errorf("no oversize placeholder")
+	}
+	if err == nil && has("big line 100") {
+		err = fmt.Errorf("oversized content shown")
+	}
+	r.step("二进制与超限文件显示占位（D2）", err, "")
+
+	// (D3) The dependency link is not a change.
+	err = nil
+	if has("node_modules") {
+		err = fmt.Errorf("node_modules listed")
+	}
+	r.step("node_modules 依赖链接不在改动里（D3）", err, "")
+
+	// (D4) Refresh after another edit.
+	os.WriteFile(filepath.Join(wtDir, "later.txt"), []byte("late\n"), 0o644)
+	sh.RefreshDiff()
+	err = see(func() bool { return has("later.txt") }, 10*time.Second)
+	r.step("刷新后看到新改动（D4）", err, "")
+
+	// (D5) A task without a worktree.
+	plainID := "chat-plain-" + fmt.Sprint(time.Now().UnixNano())
+	plain := tasks.Task{ID: plainID, Title: "普通任务", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	if err := a.Tasks.Put(w.ID, plain); err != nil {
+		t.Fatal(err)
+	}
+	sh.OpenTaskDiff(w.ID, plainID)
+	err = see(func() bool { return has("这个任务没有独立 worktree，看不到 diff") }, 10*time.Second)
+	r.step("无 worktree 的任务显示提示（D5）", err, "")
+}

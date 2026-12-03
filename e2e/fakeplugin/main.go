@@ -11,6 +11,13 @@
 //	                   "result <i> ok <json>" or "result <i> err <code>"
 //	FAKE_PLUGIN_UI     JSON array of uiContributions for ready
 //	FAKE_PLUGIN_HOOK_FILE  file whose JSON is the launchHook answer
+//	FAKE_PLUGIN_CMDDIR   directory polled for <n>.json {method, params}:
+//	                     each is called on the host and the outcome logged
+//	                     "cmd <n> ok <json>" / "cmd <n> err <code>", then
+//	                     renamed to <n>.done
+//	FAKE_PLUGIN_EDIT_FILE  file whose JSON is the onTaskEdit answer
+//	                     (default {"accepted":true}); the edit is logged
+//	                     "taskEdit <json>" either way
 package main
 
 import (
@@ -21,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -63,6 +71,15 @@ func (h *handler) Request(ctx context.Context, method string, params json.RawMes
 			return json.RawMessage(raw), nil
 		}
 		return map[string]any{"env": map[string]string{"FAKE_PLUGIN_TOKEN": "from-hook"}, "profilePatch": []any{}}, nil
+	case "onTaskEdit":
+		h.conn.Notify(ctx, "log", map[string]string{"level": "info", "msg": "taskEdit " + string(params)})
+		if f := os.Getenv("FAKE_PLUGIN_EDIT_FILE"); f != "" {
+			raw, err := os.ReadFile(f)
+			if err == nil && len(raw) > 0 {
+				return json.RawMessage(raw), nil
+			}
+		}
+		return map[string]any{"accepted": true}, nil
 	case "onUiAction":
 		h.conn.Notify(ctx, "log", map[string]string{"level": "info", "msg": "uiAction " + string(params)})
 		return map[string]any{}, nil
@@ -92,6 +109,10 @@ func (h *handler) is(mode string) bool {
 func (h *handler) Notify(method string, params json.RawMessage) {
 	if method == "onSessionIdle" {
 		h.conn.Notify(context.Background(), "log", map[string]string{"level": "info", "msg": "sessionIdle " + string(params)})
+		return
+	}
+	if method == "onProvidersChanged" {
+		h.conn.Notify(context.Background(), "log", map[string]string{"level": "info", "msg": "providersChanged " + string(params)})
 		return
 	}
 	if method == "onWorkspaceEvent" {
@@ -150,6 +171,81 @@ func main() {
 			h.conn.Notify(ctx, "log", map[string]string{"level": "info", "msg": msg})
 		}
 		h.conn.Notify(ctx, "log", map[string]string{"level": "info", "msg": "calls done"})
+		if dir := os.Getenv("FAKE_PLUGIN_CMDDIR"); dir != "" {
+			for {
+				entries, _ := os.ReadDir(dir)
+				for _, e := range entries {
+					name := e.Name()
+					if !strings.HasSuffix(name, ".json") {
+						continue
+					}
+					path := dir + "/" + name
+					raw, err := os.ReadFile(path)
+					if err != nil {
+						continue
+					}
+					var call struct {
+						For      string `json:"for"`
+						Method   string `json:"method"`
+						Params   json.RawMessage
+						Parallel []struct {
+							Method string          `json:"method"`
+							Params json.RawMessage `json:"params"`
+						} `json:"parallel"`
+					}
+					call.Params = nil
+					var head struct {
+						For    string          `json:"for"`
+						Method string          `json:"method"`
+						Params json.RawMessage `json:"params"`
+					}
+					_ = head
+					if json.Unmarshal(raw, &call) != nil || (call.Method == "" && len(call.Parallel) == 0) {
+						os.Rename(path, path+".bad")
+						continue
+					}
+					if len(call.Parallel) > 0 {
+						base := strings.TrimSuffix(name, ".json")
+						var wg sync.WaitGroup
+						for i, pc := range call.Parallel {
+							wg.Add(1)
+							go func(i int, method string, params json.RawMessage) {
+								defer wg.Done()
+								var out json.RawMessage
+								cerr := h.conn.Call(ctx, method, params, &out)
+								msg := fmt.Sprintf("cmd %s.%d ok %s", base, i, out)
+								var je *jsonrpc.Error
+								if errors.As(cerr, &je) {
+									msg = fmt.Sprintf("cmd %s.%d err %d", base, i, je.Code)
+								} else if cerr != nil {
+									msg = fmt.Sprintf("cmd %s.%d err %v", base, i, cerr)
+								}
+								h.conn.Notify(ctx, "log", map[string]string{"level": "info", "msg": msg})
+							}(i, pc.Method, pc.Params)
+						}
+						wg.Wait()
+						os.Rename(path, path+".done")
+						continue
+					}
+					if call.For != "" && call.For != os.Getenv("FAKE_PLUGIN_NAME") {
+						continue // another fake plugin's command
+					}
+					var out json.RawMessage
+					cerr := h.conn.Call(ctx, call.Method, call.Params, &out)
+					base := strings.TrimSuffix(name, ".json")
+					msg := fmt.Sprintf("cmd %s ok %s", base, out)
+					var je *jsonrpc.Error
+					if errors.As(cerr, &je) {
+						msg = fmt.Sprintf("cmd %s err %d", base, je.Code)
+					} else if cerr != nil {
+						msg = fmt.Sprintf("cmd %s err %v", base, cerr)
+					}
+					h.conn.Notify(ctx, "log", map[string]string{"level": "info", "msg": msg})
+					os.Rename(path, path+".done")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
 		if h.is("crash") {
 			time.Sleep(100 * time.Millisecond)
 			fmt.Fprintln(os.Stderr, "fake crash")

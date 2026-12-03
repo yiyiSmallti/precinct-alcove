@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -64,11 +65,11 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 				continue
 			}
 			for _, a := range v.approvals {
-				s.waitingContext(c, pal, v, a.req.SessionID)
+				s.waitingContext(c, pal, v, a.req.SessionID, a.req.RequestID)
 				s.approvalCard(c, pal, v, a)
 			}
 			for _, q := range v.questions {
-				s.waitingContext(c, pal, v, q.req.SessionID)
+				s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
 				questionCard(c, pal, q)
 			}
 		}
@@ -85,20 +86,44 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	})
 }
 
-// waitingContext names the workspace and task a request comes from, with a
-// way to open the task.
-func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid string) {
+// waitingContext names the workspace, task, executor and worktree branch a
+// request comes from, with a way to open the task.
+func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqID string) {
 	t := c.Theme()
 	title := "当前任务"
+	extra := ""
 	tk := v.tasks[sid]
 	if tk != nil {
 		title = taskTitle(tk)
+		extra = s.waitingLabels(v, sid)
 	}
-	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, len(title))).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
+	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
 		ui.Icon(c, icFolder).Size(13, 13).TextColor(t.TextMuted)
-		ui.Text(c, v.ws.Name+" · "+title).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(c, v.ws.Name+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
 		if tk != nil && ui.Button(c, "打开任务").Clicked() {
 			s.openTask(v, sid)
 		}
 	})
+}
+
+// waitingLabels adds the task's executor (provider title) and its worktree
+// branch to a request's context line.
+func (s *Shell) waitingLabels(v *wsView, sid string) string {
+	var parts []string
+	for _, meta := range s.index[v.ws.ID] {
+		if meta.ID != sid {
+			continue
+		}
+		if rt := s.runtimeTitle(meta.RuntimeKind()); rt != "" {
+			parts = append(parts, rt)
+		}
+		if meta.Worktree != nil && meta.Worktree.Branch != "" {
+			parts = append(parts, meta.Worktree.Branch)
+		}
+		break
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " · " + strings.Join(parts, " · ")
 }

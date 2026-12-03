@@ -25,6 +25,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -81,6 +82,9 @@ type Config struct {
 	// previewed file waits for the plugin's page; zero is
 	// DefaultPreviewWait.
 	PreviewWait time.Duration
+	// TaskEditTimeout is how long the panel waits for the next upsert
+	// after an accepted edit; zero is DefaultTaskEditTimeout.
+	TaskEditTimeout time.Duration
 }
 
 // Settings are Alcove's own preferences (settings.json).
@@ -216,10 +220,20 @@ type App struct {
 	// grants are the workspace tasks the user agreed to (task.start),
 	// loaded on first use.
 	grantsMu sync.Mutex
+	// wtMu serializes worktree lookup+creation+grant recording of
+	// task.start, so two concurrent same-name tasks share one worktree.
+	wtMu     sync.Mutex
 	grants   []TaskGrant
 	inbox    inboxFiles
 	// preview is what plugins registered with the window (preview.go).
 	preview previewState
+	// panel is the task_source plugins' pushed tasks (paneltasks.go).
+	panel panelState
+	// queues serialize worktree tasks that share a slot (taskqueue.go).
+	queues taskQueues
+	// OnPanelTasks is called after the panel's tasks changed (the UI's
+	// redraw hook); set it before Start.
+	OnPanelTasks func()
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -293,8 +307,13 @@ func New(cfg Config) (*App, error) {
 			Personal:          personalService{a},
 			RegisterRuntime:   a.registerRuntime,
 			UnregisterRuntime: a.unregisterRuntime,
+			RuntimeProviders:  a.runtimeProviders,
+			UpsertTask:        a.upsertTask,
+			RemoveTask:        a.removeTask,
 		},
 	}
+	a.Sidecars.OnHandshake = a.dropPluginTasks
+	a.Runtimes.OnProvidersChanged = func() { a.Sidecars.ProvidersChanged(a.runtimeProviders()) }
 	return a, nil
 }
 
@@ -457,6 +476,14 @@ func (a *App) SetScratchDir(ctx context.Context, dir string) error {
 	return a.SaveSettings(st)
 }
 
+func sidecarViewWt(w *workspace.Workspace, wt *worktree.Info) sidecar.Workspace {
+	v := sidecarView(w)
+	if wt != nil {
+		v.Worktree = wt.Path
+	}
+	return v
+}
+
 func sidecarView(w *workspace.Workspace) sidecar.Workspace {
 	return sidecar.Workspace{ID: w.ID, Name: w.Name, Dir: w.Dir, Profile: w.Profile, Owner: w.OwnerName()}
 }
@@ -494,6 +521,7 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 	a.clearWorkspacePins(id)
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
 	a.closeWorkspace(w.Profile, w.Dir)
+	a.removeWorkspaceWorktrees(w)
 	// Delete first: if that fails, the plugin records still list the
 	// profile, so a later uninstall can clean it up.
 	if err := a.Profiles.Delete(w.Profile); err != nil {
@@ -521,6 +549,41 @@ func (a *App) OpenWorkspace(ctx context.Context, id string) (*alrt.Process, erro
 // with the default credential and the plugins' launch hooks. An attached
 // workspace always runs on its owner's dsh route.
 func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.Process, error) {
+	return a.openRuntime(ctx, id, kind, nil)
+}
+
+// OpenTaskRuntime opens the runtime a task runs on: in its own worktree
+// when the task has one, else the workspace's shared runtime.
+func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
+	wt, err := a.taskWorktree(id, task)
+	if err != nil {
+		return nil, err
+	}
+	return a.openRuntime(ctx, id, task.RuntimeKind(), wt)
+}
+
+// taskWorktree validates the task's worktree for launching; nil task or no
+// worktree is nil (the shared runtime). A worktree the user deleted is a
+// clear error, and git's stale administrative copy pruned.
+func (a *App) taskWorktree(wsID string, task *tasks.Task) (*worktree.Info, error) {
+	if task == nil || task.Worktree == nil {
+		return nil, nil
+	}
+	wt := task.Worktree
+	if st, err := os.Stat(wt.Path); err == nil && st.IsDir() {
+		return wt, nil
+	}
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return nil, err
+	}
+	if root, err := worktree.Available(w.Dir); err == nil {
+		worktree.Prune(root)
+	}
+	return nil, fmt.Errorf("任务的 worktree 文件夹已不存在：%s", wt.Path)
+}
+
+func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Info) (*alrt.Process, error) {
 	kind = alrt.NormalizeKind(kind)
 	// attach/detach can change the owner, and moving the tasks folder the
 	// directory, while a launch is in flight (they stop the runtime, but
@@ -532,22 +595,25 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 		if err != nil {
 			return nil, err
 		}
+		// Attached workspaces may run any registered executor (ADR 0008
+		// 决定 8); the org rules are in openOnce.
 		effKind := kind
-		if ownerKey(w) != "" {
-			effKind = alrt.KindDSH
-		}
-		p, err := a.openOnce(ctx, w, effKind)
+		p, err := a.openOnce(ctx, w, effKind, wt)
 		if err != nil {
 			return nil, err
 		}
-		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: effKind}
+		wtName := ""
+		if wt != nil {
+			wtName = wt.Name
+		}
+		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: effKind, Worktree: wtName}
 		now, err := a.Workspaces.Find(id)
 		if err != nil {
 			a.Runtimes.Stop(k)
 			return nil, err
 		}
 		if p.Spec.Owner == ownerKey(now) && now.Dir == w.Dir {
-			a.opened(p, k, sidecarView(now))
+			a.opened(p, k, sidecarViewWt(now, wt))
 			return p, nil
 		}
 		a.Runtimes.Stop(k)
@@ -571,15 +637,22 @@ type runtimeCmd struct {
 	args    []string
 }
 
-func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string) (*alrt.Process, error) {
+func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
 	if w.Missing() {
 		return nil, fmt.Errorf("workspace folder %s is gone", w.Dir)
 	}
 	rc := runtimeCmd{kind: alrt.NormalizeKind(kind)}
 	var provEnv []string
+	native := false
+	provReadOnly := false
+	provTitle := ""
 	switch rc.kind {
 	case alrt.KindDSH:
+		provReadOnly = true // read-only via the owner hook's DSH_PERMISSION_MODE
+		provTitle = "dsh"
 	case alrt.KindIndex:
+		provReadOnly = true // refuses write/edit/bash under ALCOVE_READ_ONLY
+		provTitle = "Index"
 		if a.cfg.IndexBin == "" {
 			return nil, errors.New("内置 Index 运行时未配置")
 		}
@@ -596,8 +669,15 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string)
 		rc.command = prov.Command
 		rc.args = append([]string(nil), prov.Args...)
 		provEnv = append([]string(nil), prov.Env...)
+		native = prov.Mode == "native"
+		provReadOnly = prov.ReadOnly
+		provTitle = prov.Title
 	}
-	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir})
+	lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
+	if wti != nil {
+		lc.Worktree = wti.Path
+	}
+	hooks := a.Sidecars.LaunchHooks(ctx, lc)
 	if len(hooks.ProfilePatch) > 0 {
 		// Phase one reserves profilePatch (SPEC 3.2): say so rather than
 		// drop it silently.
@@ -605,34 +685,82 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string)
 	}
 	owner := ownerKey(w)
 	var route *sidecar.Provider
+	var customEnv []string
 	if owner != "" {
-		// An attached workspace runs only on its owner's route, never on
-		// the personal credential: no route, no launch.
-		pr, ok := hooks.Providers[owner]
-		if !ok {
-			why := "its launch hook gave no model route"
-			if err := hooks.Failed[owner]; err != nil {
-				why = "its launch hook failed: " + err.Error()
-			} else if !a.pluginInstalled(owner) {
-				// Kept on purpose: the folder may hold the owner's data,
-				// which must not reach the personal credential.
-				why = "that plugin is no longer installed; reinstall it, or remove the workspace"
-			}
-			return nil, fmt.Errorf("workspace %s belongs to %s, and %s", w.Name, owner, why)
+		// The owner's hook gates every executor, native included: failing
+		// or blocked, nothing launches; never the personal credential.
+		if err := hooks.Failed[owner]; err != nil {
+			return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook failed: %v", w.Name, owner, err)
 		}
-		route = &pr
+		if !a.pluginInstalled(owner) {
+			// Kept on purpose: the folder may hold the owner's data,
+			// which must not reach the personal credential.
+			return nil, fmt.Errorf("workspace %s belongs to %s, and that plugin is no longer installed; reinstall it, or remove the workspace", w.Name, owner)
+		}
+		ownerEnv := hooks.EnvBy[owner]
+		if why := envValue(ownerEnv, "PRECINCT_ORG_BLOCKED"); why != "" {
+			return nil, fmt.Errorf("workspace %s belongs to %s, and it is blocked: %s", w.Name, owner, why)
+		}
+		readOnly := envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1"
+		if native {
+			// Native mode takes nothing from the hook: no route, no env.
+			// Read-only still applies through ALCOVE_READ_ONLY.
+		} else {
+			pr, ok := hooks.Providers[owner]
+			if !ok {
+				return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook gave no model route", w.Name, owner)
+			}
+			route = &pr
+			if rc.kind != alrt.KindDSH && envValue(ownerEnv, "PRECINCT_GATEWAY_URL") != "" {
+				// Index and managed plugin runtimes read the org gateway
+				// route through the custom-provider translation (SPEC 3.1):
+				// the gateway base, the renewing credentials file and
+				// the gatehouse header. A plain provider_endpoint route
+				// without a gateway passes through as is.
+				customEnv = orgCustomEnv(ownerEnv, pr.Model)
+				route = &sidecar.Provider{Route: "custom", Model: pr.Model}
+			}
+		}
+		if readOnly {
+			if !provReadOnly {
+				return nil, fmt.Errorf("执行者 %s 做不到只读，工作区只读期间不在组织工作区里拉起", provTitle)
+			}
+			if rc.kind != alrt.KindDSH {
+				customEnv = append(customEnv, "ALCOVE_READ_ONLY=1")
+			}
+		}
 	} else if len(hooks.Providers) > 0 {
 		a.pluginLog("host", "warn", fmt.Sprintf("workspace %s is personal: launch-hook model routes ignored", w.ID))
 	}
 	// The owner's variables win over other plugins' (e.g. the same model
-	// endpoint variables pointing somewhere else).
+	// endpoint variables pointing somewhere else). A native runtime gets
+	// none of them: it works as itself, on the user's own login.
 	env := append(provEnv, hooks.EnvFor(owner)...)
-	if owner == "" {
+	if native {
+		env = provEnv
+	}
+	env = append(env, customEnv...)
+	if owner == "" && !native {
 		// Only a personal workspace reads the personal context: an org
 		// workspace's sessions go out through the org's gateway.
 		env = append(env, PersonalHomeEnv+"="+a.Layout.PersonalHome())
 	}
-	return a.launchWith(ctx, rc, w.Profile, w.Dir, env, route, owner, false)
+	var wtName, dir string
+	if wti != nil {
+		wtName = wti.Name
+		dir = wti.Dir()
+		// dsh and Index draw their writable boundary at the session cwd
+		// and cannot be widened per path; other runtimes get the git
+		// paths a commit inside the worktree writes (the spike's set).
+		if rc.kind != alrt.KindDSH && rc.kind != alrt.KindIndex {
+			if wtEnv, err := worktreeWritableEnv(wti); err == nil {
+				env = append(env, wtEnv)
+			} else {
+				a.pluginLog("host", "warn", "worktree git writable paths: "+err.Error())
+			}
+		}
+	}
+	return a.launchWith(ctx, rc, w.Profile, w.Dir, env, route, owner, false, wtName, dir, native)
 }
 
 func (a *App) pluginInstalled(name string) bool {
@@ -717,13 +845,23 @@ func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 // credential; otherwise it uses the default credential, and with tool the
 // tool model too (a plugin's runtime: its engine does background work).
 func (a *App) launch(ctx context.Context, prof, cwd string, extra []string, route *sidecar.Provider, owner string, tool bool) (*alrt.Process, error) {
-	return a.launchWith(ctx, runtimeCmd{kind: alrt.KindDSH}, prof, cwd, extra, route, owner, tool)
+	return a.launchWith(ctx, runtimeCmd{kind: alrt.KindDSH}, prof, cwd, extra, route, owner, tool, "", "", false)
 }
 
-func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, extra []string, route *sidecar.Provider, owner string, tool bool) (*alrt.Process, error) {
+func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, extra []string, route *sidecar.Provider, owner string, tool bool, wtName, dir string, native bool) (*alrt.Process, error) {
 	s, err := a.Settings()
 	if err != nil {
 		return nil, err
+	}
+	if native {
+		// Native mode: no SOUL, no credential, no tuning or route env,
+		// no provider/model in initialize — the executor works as itself.
+		return a.ensure(ctx, alrt.LaunchSpec{
+			Kind: rc.kind, Command: rc.command, Args: rc.args,
+			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
+			Owner: owner,
+			Env:   append([]string(nil), extra...),
+		})
 	}
 	soulFile, soulHash, soulCleanup, err := a.prepareSoulFile(owner != "")
 	if err != nil {
@@ -737,7 +875,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		effort, tuning := a.tuning(s, route.Route, route.Model, 0, nil)
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args,
-			Profile: prof, Cwd: cwd, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
+			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			Tuning:    effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash,
 			Owner:     owner,
 			Env:       append(append(append([]string(nil), extra...), soulEnv...), tuning...),
@@ -778,7 +916,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	search, searchFP := a.webSearchEnv(s)
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Kind: rc.kind, Command: rc.command, Args: rc.args,
-		Profile: prof, Cwd: cwd, Provider: provider, Model: model, ReasoningEffort: effort,
+		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
@@ -796,7 +934,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 // disk); a busy one keeps it until its sessions are done, and so does one
 // held for a page the pane shows (PaneShows), until the page goes.
 func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, error) {
-	if p := a.Runtimes.Get(alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind}); p != nil && p.Spec.Owner == spec.Owner &&
+	if p := a.Runtimes.Get(alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree}); p != nil && p.Spec.Owner == spec.Owner &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning) && !p.Busy() && !p.Held() {
 		p.Stop(0)
 	} else if p != nil && p.Spec.Owner != spec.Owner {
@@ -1207,4 +1345,23 @@ func (a *App) pluginLog(plugin, level, msg string) {
 	defer f.Close()
 	b, _ := json.Marshal(map[string]string{"plugin": plugin, "level": level, "msg": msg})
 	f.Write(append(b, '\n'))
+}
+
+// runtimeProviders reports the runtimes a task may select (sidecar
+// runtime.providers): all registered providers with their readiness, and
+// whether local execution is enabled.
+func (a *App) runtimeProviders() sidecar.RuntimeProvidersResult {
+	localEnabled := true
+	if a.Runtimes.LocalEnabled != nil {
+		localEnabled = a.Runtimes.LocalEnabled()
+	}
+	providers := a.Runtimes.Providers()
+	out := make([]sidecar.RuntimeProviderInfo, 0, len(providers))
+	for _, info := range providers {
+		out = append(out, sidecar.RuntimeProviderInfo{
+			Kind: info.Kind, Title: info.Title, Mode: info.Mode,
+			ReadOnly: info.ReadOnly, Ready: info.Ready, Builtin: info.Builtin,
+		})
+	}
+	return sidecar.RuntimeProvidersResult{LocalEnabled: localEnabled, Providers: out}
 }

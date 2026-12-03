@@ -569,9 +569,9 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			contextPanel(c, pal, used, limit, u, s.settings.Compaction)
 		})
 	}
-	if personalWS {
-		s.runtimeControl(c, pal, v, tk)
-	}
+	// The executor picker is the user's in every workspace, org ones
+	// included (ADR 0008 决定 8); the org rules apply at launch.
+	s.runtimeControl(c, pal, v, tk)
 	if def == nil {
 		if used > 0 {
 			meter(0)
@@ -647,6 +647,43 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			s.page, s.prefs.tab = PageSettings, tabRuntimes
 		}
 	})
+	s.worktreeChip(c, pal, v)
+}
+
+// worktreeChip is the composer's 「独立 worktree」 toggle for a new task,
+// greyed with the reason when the workspace cannot grow worktrees.
+func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
+	if !v.wtChecked {
+		v.wtChecked = true
+		if _, err := s.App.WorktreeAvailable(v.ws.ID); err != nil {
+			v.wtReason = err.Error()
+		}
+	}
+	t := c.Theme()
+	on := v.draftWorktree && v.wtReason == ""
+	wt := ui.Row(c).Key("wt-pick").Height(26).Padding(0, 8, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
+		Focusable().Label("独立 worktree").Shrink(0).Transition(fade)
+	if v.wtReason != "" {
+		wt.Tooltip("不能用独立 worktree：" + v.wtReason)
+	} else {
+		wt.Cursor(ui.CursorPointer).Tooltip("在独立的 git worktree 里运行，改动不直接落在工作区")
+	}
+	if wt.Hovered() && v.wtReason == "" {
+		wt.Background(pal.hover)
+	}
+	if on {
+		wt.Background(pal.code).Border(1, pal.hairline)
+	}
+	wt.Children(func() {
+		col := t.TextMuted
+		if on {
+			col = t.Text
+		}
+		ui.Text(c, "独立 worktree").FontSize(12).FontWeight(600).TextColor(col).SingleLine()
+	})
+	if v.wtReason == "" && wt.Clicked() {
+		v.draftWorktree = !v.draftWorktree
+	}
 }
 
 // runModel is what the runtime knows of cr's current model and the context

@@ -55,7 +55,13 @@ func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string,
 		return false, "", err
 	}
 	if w.OwnerName() == plugin {
-		return false, alrt.KindDSH, nil
+		// The owner's own sessions run on the executor their task
+		// record names (dsh when unset), not on a fixed one.
+		kind := alrt.KindDSH
+		if meta, ok := a.Tasks.Get(wsID, session); ok {
+			kind = meta.RuntimeKind()
+		}
+		return false, kind, nil
 	}
 	if g, ok := a.grantFor(plugin, session); ok && w.OwnerName() == workspace.Personal && g.Workspace == wsID {
 		return true, alrt.NormalizeKind(g.Runtime), nil
@@ -73,10 +79,23 @@ func (a *App) promptForPlugin(ctx context.Context, plugin, wsID, sessionID, text
 	if err != nil {
 		return "", err
 	}
+	if key := a.queueKey(plugin, wsID, sessionID); key != "" {
+		if !a.queueAcquire(key, queueEntry{plugin: plugin, ws: wsID, session: sessionID, prompt: text}) {
+			// The slot is taken: the prompt waits host-side; queueRelease
+			// sends it when the holder goes idle.
+			return queuedMsgID(), nil
+		}
+	}
 	if rtKind == alrt.KindDSH {
 		a.RefreshBridge(ctx, wsID)
 	}
-	p, err := a.OpenWorkspaceRuntime(ctx, wsID, rtKind)
+	var p *alrt.Process
+	if task, ok := a.Tasks.Get(wsID, sessionID); ok && task.Worktree != nil {
+		task := task
+		p, err = a.OpenTaskRuntime(ctx, wsID, &task)
+	} else {
+		p, err = a.OpenWorkspaceRuntime(ctx, wsID, rtKind)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -142,6 +161,7 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 			ev["error"] = failed
 		}
 		a.Sidecars.Notify(s.plugin, "onSessionIdle", ev)
+		a.queueRelease(s.ws, s.id)
 		return
 	}
 }

@@ -947,10 +947,9 @@ func TestMultiRuntime(t *testing.T) {
 	if err := a.Sidecars.Services.Attach(ctx, e2ePlugin, orgWS.ID); err != nil {
 		t.Fatal(err)
 	}
+	// Since M6 block 4 the org workspace opens to every registered
+	// executor; the org route (never personal creds) still applies.
 	orgProc, orgErr := a.OpenWorkspaceRuntime(ctx, orgWS.ID, "codex")
-	if orgErr == nil && orgProc.Spec.Kind != alrt.KindDSH {
-		orgErr = fmt.Errorf("attached org workspace opened runtime %q instead of dsh", orgProc.Spec.Kind)
-	}
 	if orgErr == nil {
 		_, orgErr = orgProc.PromptText(ctx, "chat-org-check", "ORIGIN-ORG-CHECK")
 		if orgErr == nil {
@@ -970,7 +969,7 @@ func TestMultiRuntime(t *testing.T) {
 			}
 		}
 	}
-	r.step("组织工作区边界：强制固定 dsh 走组织网关，不泄露个人自定义 SOUL.md 正文与「关于我」", orgErr, "")
+	r.step("组织工作区边界：执行者按组织路由跑，不泄露个人自定义 SOUL.md 正文与「关于我」", orgErr, "")
 
 	// Uninstall @precinct/pi: verify immediate unregister and explicit refusal (NO silent downgrade to dsh!),
 	// including when Ensure receives a stale cached LaunchSpec after UnregisterProvider.

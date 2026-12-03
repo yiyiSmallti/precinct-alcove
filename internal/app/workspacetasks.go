@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -41,6 +44,11 @@ type TaskGrant struct {
 	// that failed is tried again when the plugin asks again, without
 	// asking the user again.
 	Unstarted bool `json:"unstarted,omitempty"`
+	// Worktree is the worktree name the task asked for; "" none. Its
+	// identity is (plugin, workspace, name): a later task.start naming it
+	// again reuses WorktreeInfo.
+	Worktree     string         `json:"worktree,omitempty"`
+	WorktreeInfo *worktree.Info `json:"worktreeInfo,omitempty"`
 }
 
 // TaskSessionID is the session a plugin's task id runs as: task-<plugin
@@ -133,11 +141,40 @@ func (a *App) SessionSource(wsID, ownerName, session string) string {
 	return ""
 }
 
+// worktreeName is what a task.start worktree name must look like.
+var worktreeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+// issueBranch is the branch shape of a code Issue.
+var issueBranch = regexp.MustCompile(`^issue-[A-Za-z0-9._-]{1,64}$`)
+
+// pluginSlug makes a plugin name one safe path element.
+func pluginSlug(plugin string) string {
+	r := strings.NewReplacer("@", "", "/", "-", "\\", "-", ":", "-")
+	return r.Replace(plugin)
+}
+
 // startTask is the sidecars' task.start.
 func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequest) (sidecar.TaskStart, error) {
 	sid := TaskSessionID(plugin, req.ID)
 	if !pluginSessionID.MatchString(sid) {
 		return sidecar.TaskStart{}, fmt.Errorf("%w: a task id may hold letters, digits and . _ : - only", sidecar.ErrNotPermitted)
+	}
+	// The executor must exist before anything is asked: never downgrade.
+	rtKind := a.DefaultRuntimeFor(req.Origin)
+	if req.Executor != "" {
+		kind := alrt.NormalizeKind(req.Executor)
+		if kind != alrt.KindDSH && kind != alrt.KindIndex {
+			if _, ok := a.Runtimes.Provider(kind); !ok {
+				return sidecar.TaskStart{Reason: fmt.Sprintf("执行者 %s 未登记", req.Executor)}, nil
+			}
+		}
+		rtKind = kind
+	}
+	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
+		return sidecar.TaskStart{}, invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+	}
+	if req.Branch != "" && !issueBranch.MatchString(req.Branch) {
+		return sidecar.TaskStart{}, invalidParams("branch 必须是 issue- 开头的分支名")
 	}
 	// Asked again after the plugin restarted: the answer stands, and a
 	// start that failed is tried again.
@@ -145,38 +182,131 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 		if g.Unstarted {
 			return a.firstPrompt(ctx, g, req.Prompt)
 		}
-		return sidecar.TaskStart{Accepted: true, WorkspaceID: g.Workspace, SessionID: sid}, nil
+		return grantStart(g, sid), nil
 	}
-	if a.cfg.ConfirmTask == nil {
-		return sidecar.TaskStart{Reason: "this Alcove cannot ask the user"}, nil
-	}
-	ws, ok := a.cfg.ConfirmTask(ctx, plugin, req)
-	if !ok {
-		reason := "the user declined"
-		if ctx.Err() != nil {
-			reason = "the request was withdrawn"
+	// The owner runs tasks in its own attached workspace without a
+	// confirmation (ADR 0008 决定 8), under the org rules evaluated now.
+	ws := ""
+	orgOwner := false
+	if req.WorkspaceID != "" {
+		if ow, err := a.Workspaces.Find(req.WorkspaceID); err == nil && ow.OwnerName() == plugin {
+			if reason := a.orgStartCheck(ctx, ow, rtKind); reason != "" {
+				return sidecar.TaskStart{Reason: reason}, nil
+			}
+			ws, orgOwner = req.WorkspaceID, true
+		} else {
+			return sidecar.TaskStart{Reason: "workspaceId 不是这个插件的组织工作区"}, nil
 		}
-		return sidecar.TaskStart{Reason: reason}, nil
+	}
+	// reuseOf: an accepted task of this plugin's, its workspace still
+	// there, lends its workspace without asking again (sub-Tickets reuse
+	// the first confirmation).
+	if ws == "" && req.ReuseOf != "" {
+		if g2, ok := a.grantFor(plugin, TaskSessionID(plugin, req.ReuseOf)); ok && !g2.Unstarted {
+			if _, err := a.Workspaces.Find(g2.Workspace); err == nil {
+				ws = g2.Workspace
+			}
+		}
+	}
+		if ws == "" {
+		if a.cfg.ConfirmTask == nil {
+			return sidecar.TaskStart{Reason: "this Alcove cannot ask the user"}, nil
+		}
+		var ok bool
+		ws, ok = a.cfg.ConfirmTask(ctx, plugin, req)
+		if !ok {
+			reason := "the user declined"
+			if ctx.Err() != nil {
+				reason = "the request was withdrawn"
+			}
+			return sidecar.TaskStart{Reason: reason}, nil
+		}
 	}
 	w, err := a.Workspaces.Find(ws)
 	if err != nil {
 		return sidecar.TaskStart{}, err
 	}
-	if w.OwnerName() != workspace.Personal {
+	if !orgOwner && w.OwnerName() != workspace.Personal {
 		return sidecar.TaskStart{}, errors.New("tasks run only in the user's own workspaces")
 	}
-	rtKind := a.DefaultRuntimeFor(req.Origin)
 	now := time.Now().UTC()
-	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true}
+	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Worktree: req.Worktree}
+	// wtMu covers lookup, creation and recording together: two concurrent
+	// task.starts of one (plugin, workspace, name) must not both miss in
+	// the grants and race for one branch.
+	a.wtMu.Lock()
+	if req.Worktree != "" {
+		wtInfo, werr := a.taskWorktreeFor(w, plugin, req.Worktree, req.Branch)
+		if werr != nil {
+			a.wtMu.Unlock()
+			return sidecar.TaskStart{Reason: werr.Error()}, nil
+		}
+		g.WorktreeInfo = wtInfo
+	}
 	if err := a.addGrant(g); err != nil {
+		a.wtMu.Unlock()
 		return sidecar.TaskStart{}, fmt.Errorf("recording the task: %w", err)
 	}
+	a.wtMu.Unlock()
 	var stored string
 	if rtKind != alrt.KindDSH {
 		stored = rtKind
 	}
-	_ = a.Tasks.Put(ws, tasks.Task{ID: sid, Title: req.Title, Source: plugin, Runtime: stored, CreatedAt: now, UpdatedAt: now})
+	_ = a.Tasks.Put(ws, tasks.Task{ID: sid, Title: req.Title, Source: plugin, Runtime: stored, Worktree: g.WorktreeInfo, CreatedAt: now, UpdatedAt: now})
 	return a.firstPrompt(ctx, g, req.Prompt)
+}
+
+// grantStart is task.start's answer for an accepted grant.
+func grantStart(g TaskGrant, sid string) sidecar.TaskStart {
+	out := sidecar.TaskStart{Accepted: true, WorkspaceID: g.Workspace, SessionID: sid}
+	if g.WorktreeInfo != nil {
+		out.WorktreePath = g.WorktreeInfo.Path
+		out.Branch = g.WorktreeInfo.Branch
+	}
+	return out
+}
+
+// taskWorktreeFor creates or reuses the worktree (plugin, workspace, name)
+// of a task.start, under a.wtMu. Reuse is by the grants file: a later task
+// of the same worktree continues the earlier one's work — unless the
+// worktree is gone from disk (deleted or discarded), then a fresh one is
+// created. A workspace that cannot grow worktrees (not a git repository,
+// no git) yields (nil, nil): the task runs in the workspace dir and is
+// queued instead. A creation failure in a usable repository is an error:
+// the task must not run unisolated.
+func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue string) (*worktree.Info, error) {
+	a.loadGrants()
+	a.grantsMu.Lock()
+	for _, g := range a.grants {
+		if g.Plugin == plugin && g.Workspace == w.ID && g.Worktree == name && g.WorktreeInfo != nil {
+			info := *g.WorktreeInfo
+			a.grantsMu.Unlock()
+			if _, err := os.Stat(info.Path); err == nil {
+				return &info, nil
+			}
+			break // stale: create afresh below
+		}
+	}
+	a.grantsMu.Unlock()
+	root, err := worktree.Available(w.Dir)
+	if err != nil {
+		return nil, nil
+	}
+	pathName := pluginSlug(plugin) + "--" + name
+	branch := "alcove/" + pathName
+	if issue != "" {
+		// A code Issue's branch stays alcove/issue-…, so the cloister
+		// plugin can push it as issue-… later; still under refs/heads/alcove.
+		branch = "alcove/" + issue
+	}
+	info, err := worktree.Create(root, a.Layout.Worktrees(), pathName, branch)
+	if err != nil {
+		return nil, fmt.Errorf("creating worktree %s: %w", name, err)
+	}
+	if rel, err := worktree.Rel(root, w.Dir); err == nil {
+		info.Rel = rel
+	}
+	return info, nil
 }
 
 // firstPrompt sends a granted task its prompt and records that it started.
@@ -190,5 +320,5 @@ func (a *App) firstPrompt(ctx context.Context, g TaskGrant, prompt string) (side
 	if err := a.addGrant(g); err != nil {
 		a.pluginLog(g.Plugin, "warn", "recording that task "+g.Session+" started: "+err.Error())
 	}
-	return sidecar.TaskStart{Accepted: true, WorkspaceID: g.Workspace, SessionID: g.Session}, nil
+	return grantStart(g, g.Session), nil
 }

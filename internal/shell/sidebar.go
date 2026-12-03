@@ -62,6 +62,12 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}) {
 			s.page = PageWaiting
 		}
+		if listRow(c, pal, PageTasks, "任务", s.page == PageTasks, func() {
+			ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
+			ui.Text(c, "任务").FontSize(13).Grow(1)
+		}) {
+			s.page = PageTasks
+		}
 		for _, n := range s.pluginNav() {
 			unread := 0
 			if p, ok := strings.CutPrefix(n.page, pageInbox); ok {

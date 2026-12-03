@@ -23,6 +23,10 @@ type Key struct {
 	Profile string
 	Cwd     string
 	Kind    string // "" and "dsh" both mean KindDSH
+	// Worktree is the task worktree name; "" is the workspace directory
+	// itself. Cwd stays the workspace directory either way, so
+	// StopWorkspace still stops every process of the workspace.
+	Worktree string
 }
 
 func (k Key) norm() Key {
@@ -43,6 +47,14 @@ type ProviderSpec struct {
 	Command string
 	Args    []string
 	Env     []string
+	// Mode is "managed" (default) or "native": native runtimes launch
+	// without SOUL, personal context, credentials and launch-hook
+	// variables (ADR 0008 决定 7).
+	Mode string
+	// ReadOnly declares the adapter enforces read-only when launched
+	// with ALCOVE_READ_ONLY=1, so it may run in an org workspace during
+	// its read-only period.
+	ReadOnly bool
 }
 
 // ProviderInfo describes one selectable runtime for the UI.
@@ -52,6 +64,10 @@ type ProviderInfo struct {
 	Builtin bool   `json:"builtin"`
 	Plugin  string `json:"plugin,omitempty"`
 	Ready   bool   `json:"ready"`
+	Mode    string `json:"mode,omitempty"` // "" or "managed"; "native" shows 本机
+	// ReadOnly declares the runtime enforces read-only under
+	// ALCOVE_READ_ONLY=1, so it may run in an org read-only period.
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 // Manager starts runtimes on demand and keeps at most one per Key.
@@ -104,6 +120,12 @@ func (m *Manager) RegisterProvider(spec ProviderSpec) error {
 	}
 	if spec.Title == "" {
 		spec.Title = kind
+	}
+	if spec.Mode == "" {
+		spec.Mode = "managed"
+	}
+	if spec.Mode != "managed" && spec.Mode != "native" {
+		return fmt.Errorf("runtime mode %q is not managed or native", spec.Mode)
 	}
 	spec.Kind = kind
 	m.mu.Lock()
@@ -170,14 +192,14 @@ func (m *Manager) Providers() []ProviderInfo {
 		}
 	}
 	out := []ProviderInfo{
-		{Kind: KindDSH, Title: "dsh", Builtin: true, Ready: true},
-		{Kind: KindIndex, Title: "Index", Builtin: true, Ready: indexReady},
+		{Kind: KindDSH, Title: "dsh", Builtin: true, Ready: true, ReadOnly: true},
+		{Kind: KindIndex, Title: "Index", Builtin: true, Ready: indexReady, ReadOnly: true},
 	}
 	m.mu.Lock()
 	extra := make([]ProviderInfo, 0, len(m.providers))
 	for _, sp := range m.providers {
 		extra = append(extra, ProviderInfo{
-			Kind: sp.Kind, Title: sp.Title, Plugin: sp.Plugin, Ready: true,
+			Kind: sp.Kind, Title: sp.Title, Plugin: sp.Plugin, Ready: true, Mode: sp.Mode, ReadOnly: sp.ReadOnly,
 		})
 	}
 	m.mu.Unlock()
@@ -214,7 +236,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 		return nil, ErrLocalDisabled
 	}
 	spec.Kind = NormalizeKind(spec.Kind)
-	k := Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind}.norm()
+	k := Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree}.norm()
 	for {
 		m.mu.Lock()
 		if m.procs == nil {
@@ -335,7 +357,10 @@ func (m *Manager) List() []Info {
 		if out[i].Kind != out[j].Kind {
 			return out[i].Kind < out[j].Kind
 		}
-		return out[i].Cwd < out[j].Cwd
+		if out[i].Cwd != out[j].Cwd {
+			return out[i].Cwd < out[j].Cwd
+		}
+		return out[i].Worktree < out[j].Worktree
 	})
 	return out
 }
@@ -419,8 +444,12 @@ func (m *Manager) StopAll() {
 // String is for logs and UI keys.
 func (k Key) String() string {
 	kind := NormalizeKind(k.Kind)
-	if kind == KindDSH {
-		return fmt.Sprintf("%s@%s", k.Profile, k.Cwd)
+	base := fmt.Sprintf("%s@%s", k.Profile, k.Cwd)
+	if kind != KindDSH {
+		base = fmt.Sprintf("%s[%s]@%s", k.Profile, kind, k.Cwd)
 	}
-	return fmt.Sprintf("%s[%s]@%s", k.Profile, kind, k.Cwd)
+	if k.Worktree != "" {
+		base += "#" + k.Worktree
+	}
+	return base
 }

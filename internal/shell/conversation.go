@@ -76,6 +76,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if tk.meta.Source != "" {
 			tag(c, pal, s.sourceLabel(v.ws, tk.meta.Source))
 		}
+		if tk.meta.Worktree != nil {
+			tag(c, pal, tk.meta.Worktree.Branch)
+		}
 		switch {
 		case len(as)+len(qs) > 0 || v.waiting(tk):
 			statusPill(c, pal.waiting, "等你"+v.waitWord(tk), false)
@@ -100,8 +103,23 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
+			if tk.meta.Worktree != nil {
+				if m.Item("查看改动").Chosen() {
+					s.OpenTaskDiff(v.ws.ID, tk.meta.ID)
+				}
+				busy := sess.Running() || tk.merging
+				if m.Item("合并到工作区").Disabled(busy).Chosen() {
+					s.mergeTask(v, tk)
+				}
+			}
 			if m.Item("从列表移除").Disabled(sess.Running()).Chosen() {
 				s.forget(v, tk)
+			}
+			if tk.confirmDiscard {
+				if m.Item("丢弃改动并删除").Disabled(sess.Running()).Chosen() {
+					tk.confirmDiscard = false
+					s.forgetDiscard(v, tk, true)
+				}
 			}
 		})
 	})

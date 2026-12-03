@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -61,6 +62,14 @@ type Services struct {
 	// capability (ADR 0007).
 	RegisterRuntime   func(plugin string, reg RuntimeRegistration) error
 	UnregisterRuntime func(plugin, kind string) error
+	// RuntimeProviders serves runtime.providers (workspace_task cap): the
+	// runtimes a task may select, and whether local execution is enabled.
+	RuntimeProviders func() RuntimeProvidersResult
+	// UpsertTask and RemoveTask serve the task_source capability: the
+	// plugin pushes (or withdraws) tasks of the task panel. The host
+	// keeps them in memory only.
+	UpsertTask func(plugin string, t PanelTask) error
+	RemoveTask func(plugin, id string) error
 }
 
 // RuntimeRegistration describes a selectable personal-workspace runtime
@@ -70,7 +79,28 @@ type RuntimeRegistration struct {
 	Title   string   `json:"title"`
 	Command string   `json:"command"`
 	Args    []string `json:"args,omitempty"`
+	// Mode is "managed" (default) or "native"; ReadOnly declares the
+	// adapter enforces read-only under ALCOVE_READ_ONLY=1.
+	Mode     string `json:"mode,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
 	Env     []string `json:"-"`
+}
+
+// RuntimeProviderInfo is one runtime the host can start for a task, as
+// runtime.providers reports it.
+type RuntimeProviderInfo struct {
+	Kind     string `json:"kind"`
+	Title    string `json:"title"`
+	Mode     string `json:"mode,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	Ready    bool   `json:"ready"`
+	Builtin  bool   `json:"builtin"`
+}
+
+// RuntimeProvidersResult is the runtime.providers answer.
+type RuntimeProvidersResult struct {
+	LocalEnabled bool                  `json:"localEnabled"`
+	Providers    []RuntimeProviderInfo `json:"providers"`
 }
 
 // Browser is Alcove's browser: one page per workspace, shown in a pane
@@ -143,6 +173,24 @@ type TaskRequest struct {
 	// Origin is "daily" or "schedule" when known, picking the matching
 	// default runtime in Settings (ADR 0007).
 	Origin string `json:"origin,omitempty"`
+	// Executor is the runtime kind the task must run on; "" picks by
+	// origin defaults. An unregistered executor is refused, never
+	// downgraded.
+	Executor string `json:"executor,omitempty"`
+	// Worktree is the name of the git worktree the task runs in
+	// ([a-z0-9][a-z0-9-]{0,63}); the host creates or reuses it.
+	Worktree string `json:"worktree,omitempty"`
+	// ReuseOf is the id of an earlier accepted task.start of this plugin:
+	// its workspace is reused without asking the user again (ADR 0008:
+	// sub-Tickets reuse the first confirmation).
+	ReuseOf string `json:"reuseOf,omitempty"`
+	// WorkspaceID is the caller's own attached workspace to run in: the
+	// owner needs no confirmation (ADR 0008 决定 8). Others' workspaces
+	// still go through the user.
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	// Branch names the code Issue's branch (issue-…): the local branch is
+	// alcove/<branch> instead of alcove/<plugin slug>--<worktree>.
+	Branch string `json:"branch,omitempty"`
 }
 
 // TaskStart is how task.start ended. A task the user agreed to before (a
@@ -152,6 +200,111 @@ type TaskStart struct {
 	WorkspaceID string `json:"workspaceId,omitempty"`
 	SessionID   string `json:"sessionId,omitempty"`
 	Reason      string `json:"reason,omitempty"`
+	// WorktreePath and Branch describe the worktree the task runs in,
+	// when it asked for one and the workspace could grow it.
+	WorktreePath string `json:"worktreePath,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+}
+
+// PanelTask is one task a task_source plugin pushes onto the task panel
+// (tasks.upsert). The plugin owns the data; the host keeps it in memory
+// only and never applies edits locally.
+type PanelTask struct {
+	ID       string `json:"id"`
+	ParentID string `json:"parentId,omitempty"`
+	Title    string `json:"title"`
+	State    string `json:"state"`
+	Origin   string `json:"origin"`
+	// WorkspaceID, Worktree (a name) and Executor (a runtime kind) are
+	// what the panel shows; they do not start anything.
+	WorkspaceID string        `json:"workspaceId,omitempty"`
+	Worktree    string        `json:"worktree,omitempty"`
+	Executor    string        `json:"executor,omitempty"`
+	Order       int           `json:"order,omitempty"`
+	Editable    bool          `json:"editable,omitempty"`
+	Deliverable *Deliverable  `json:"deliverable,omitempty"`
+	Actions     []PanelAction `json:"actions,omitempty"`
+	// Detail is markdown, at most 16 KiB.
+	Detail string `json:"detail,omitempty"`
+}
+
+// PanelTaskStates are the states a panel task may be in, with their labels.
+var PanelTaskStates = map[string]string{
+	"proposed":       "提议",
+	"planning":       "规划中",
+	"awaiting_start": "待确认",
+	"queued":         "排队",
+	"running":        "进行中",
+	"waiting":        "等你处理",
+	"done":           "完成",
+	"failed":         "失败",
+	"cancelled":      "已取消",
+}
+
+// Deliverable is what a finished panel task produced.
+type Deliverable struct {
+	Kind    string `json:"kind"` // diff | files | pr | revision | text
+	Summary string `json:"summary"`
+	URL     string `json:"url,omitempty"` // http(s) only, opened in the system browser
+}
+
+// PanelAction is one button on a panel task.
+type PanelAction struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Style string `json:"style,omitempty"` // primary | danger
+}
+
+// TaskEditResult is what the plugin answers onTaskEdit: accepted is whether
+// it forwarded the change, not whether the engine adopted it.
+type TaskEditResult struct {
+	Accepted bool   `json:"accepted"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// ValidatePanelTask checks an upsert structurally; the host checks the
+// parent and the per-plugin count on top.
+func ValidatePanelTask(t PanelTask) error {
+	if !panelTaskID.MatchString(t.ID) {
+		return errors.New("任务 id 由字母、数字和 . _ : - 组成，不超过 128 字")
+	}
+	if t.Title == "" || len([]rune(t.Title)) > 200 {
+		return errors.New("任务标题必填，不超过 200 字")
+	}
+	if _, ok := PanelTaskStates[t.State]; !ok {
+		return fmt.Errorf("未知的任务状态 %q", t.State)
+	}
+	if t.Origin == "" {
+		return errors.New("任务需要 origin")
+	}
+	if len(t.Detail) > 16<<10 {
+		return errors.New("任务 detail 不超过 16 KiB")
+	}
+	if len(t.Actions) > 4 {
+		return errors.New("任务最多 4 个按钮")
+	}
+	for _, a := range t.Actions {
+		if !panelActionID.MatchString(a.ID) {
+			return fmt.Errorf("按钮 id %q 由小写字母、数字、_ 和 - 组成，不超过 32 字", a.ID)
+		}
+		if a.Label == "" || len([]rune(a.Label)) > 20 {
+			return fmt.Errorf("按钮 %s 的文案不超过 20 字", a.ID)
+		}
+		if a.Style != "" && a.Style != "primary" && a.Style != "danger" {
+			return fmt.Errorf("按钮 %s 的 style 只能是 primary 或 danger", a.ID)
+		}
+	}
+	if t.Deliverable != nil {
+		switch t.Deliverable.Kind {
+		case "diff", "files", "pr", "revision", "text":
+		default:
+			return fmt.Errorf("未知的 deliverable kind %q", t.Deliverable.Kind)
+		}
+		if u := t.Deliverable.URL; u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			return errors.New("deliverable 的链接只能是 http 或 https")
+		}
+	}
+	return nil
 }
 
 // Workspace is what sidecars see of a workspace.
@@ -161,6 +314,9 @@ type Workspace struct {
 	Dir     string `json:"dir"`
 	Profile string `json:"profile"`
 	Owner   string `json:"owner"` // "personal" or the attaching plugin
+	// Worktree is the absolute root of the git worktree this process runs
+	// in; "" is the workspace folder itself (lifecycle events only).
+	Worktree string `json:"worktree,omitempty"`
 }
 
 // WorkspaceSource lists workspaces.
@@ -191,6 +347,11 @@ var contributionCaps = map[string]string{
 	"card":          "inbox",
 	"inbox_intro":   "inbox",
 }
+
+var (
+	panelTaskID   = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+	panelActionID = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
+)
 
 // methodCaps gates host methods; methods not listed need no capability.
 var methodCaps = map[string]string{
@@ -223,6 +384,9 @@ var methodCaps = map[string]string{
 	"personal.removeSkill":       "personal_context",
 	"runtime.register":           "runtime_provider",
 	"runtime.unregister":         "runtime_provider",
+	"runtime.providers":          "workspace_task",
+	"tasks.upsert":               "task_source",
+	"tasks.remove":               "task_source",
 }
 
 type api struct {
@@ -356,18 +520,55 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, err
 		}
 		return res, nil
+	case "tasks.upsert":
+		var q PanelTask
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return nil, invalid(errors.New("tasks.upsert needs a task object"))
+		}
+		if err := ValidatePanelTask(q); err != nil {
+			return nil, invalid(err)
+		}
+		if svc.UpsertTask == nil {
+			return nil, unavailable(method)
+		}
+		if err := svc.UpsertTask(p.name, q); err != nil {
+			return nil, err
+		}
+		return map[string]any{}, nil
+	case "tasks.remove":
+		var q struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || q.ID == "" {
+			return nil, invalid(errors.New("tasks.remove needs id"))
+		}
+		if svc.RemoveTask == nil {
+			return nil, unavailable(method)
+		}
+		if err := svc.RemoveTask(p.name, q.ID); err != nil {
+			return nil, err
+		}
+		return map[string]any{}, nil
 	case "runtime.registerLaunchHook":
 		p.mu.Lock()
 		p.hook = true
 		p.mu.Unlock()
 		return map[string]any{}, nil
+	case "runtime.providers":
+		if svc.RuntimeProviders == nil {
+			return nil, unavailable(method)
+		}
+		res := svc.RuntimeProviders()
+		return res, nil
 	case "runtime.register":
 		var q struct {
-			Kind    string            `json:"kind"`
-			Title   string            `json:"title"`
-			Command string            `json:"command"`
-			Args    []string          `json:"args"`
-			Env     map[string]string `json:"env"`
+			Kind     string            `json:"kind"`
+			Title    string            `json:"title"`
+			Command  string            `json:"command"`
+			Args     []string          `json:"args"`
+			Env      map[string]string `json:"env"`
+			Mode     string            `json:"mode"`
+			ReadOnly bool              `json:"readOnly"`
 		}
 		if err := json.Unmarshal(raw, &q); err != nil || q.Kind == "" || q.Command == "" {
 			return nil, invalid(errors.New("runtime.register needs kind and command"))
@@ -382,7 +583,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		if svc.RegisterRuntime == nil {
 			return nil, unavailable(method)
 		}
-		reg := RuntimeRegistration{Kind: q.Kind, Title: q.Title, Command: q.Command, Args: q.Args, Env: env}
+		reg := RuntimeRegistration{Kind: q.Kind, Title: q.Title, Command: q.Command, Args: q.Args, Env: env, Mode: q.Mode, ReadOnly: q.ReadOnly}
 		if err := svc.RegisterRuntime(p.name, reg); err != nil {
 			if errors.Is(err, ErrNotPermitted) {
 				return nil, notGranted("%v", err)
@@ -648,6 +849,9 @@ type LaunchContext struct {
 	Plugin      string `json:"plugin,omitempty"`
 	Profile     string `json:"profile"`
 	Cwd         string `json:"cwd"`
+	// Worktree is the absolute root of the task's git worktree; "" is the
+	// workspace itself.
+	Worktree string `json:"worktree,omitempty"`
 }
 
 // LaunchResult merges every launch hook's answer.
@@ -798,6 +1002,17 @@ func (m *Manager) WorkspaceEvent(ctx context.Context, kind string, ws Workspace)
 	}
 }
 
+// ProvidersChanged pushes onProvidersChanged with the full provider list
+// to every running sidecar holding workspace_task. It does not wait; each
+// sidecar gets the notifications in order.
+func (m *Manager) ProvidersChanged(result RuntimeProvidersResult) {
+	for _, p := range m.running("workspace_task") {
+		if c := p.conn(); c != nil {
+			p.enqueue(func() { c.Notify(context.Background(), "onProvidersChanged", result) })
+		}
+	}
+}
+
 // Notify sends one plugin a notification (e.g. onSessionIdle), in order
 // with its other notifications. A plugin that is not running misses it.
 func (m *Manager) Notify(plugin, method string, params any) {
@@ -854,6 +1069,23 @@ func (m *Manager) UIAction(ctx context.Context, plugin, contributionID, action s
 		return fmt.Errorf("%s has no ui contribution %q", plugin, contributionID)
 	}
 	return c.Call(ctx, "onUiAction", map[string]any{"contributionId": contributionID, "action": action, "payload": payload}, nil)
+}
+
+// TaskEdit calls the plugin's onTaskEdit: the user acted on a task it
+// pushed. It is a request so the panel can show whether the plugin
+// forwarded the change.
+func (m *Manager) TaskEdit(ctx context.Context, plugin, id string, change map[string]any) (TaskEditResult, error) {
+	p := m.get(plugin)
+	if p == nil {
+		return TaskEditResult{}, ErrNotRunning
+	}
+	c := p.conn()
+	if c == nil {
+		return TaskEditResult{}, ErrNotRunning
+	}
+	var out TaskEditResult
+	err := c.Call(ctx, "onTaskEdit", map[string]any{"id": id, "change": change}, &out)
+	return out, err
 }
 
 // InboxInput delivers what the user typed in a plugin's conversation view
