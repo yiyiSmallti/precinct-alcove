@@ -30,6 +30,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 )
@@ -192,6 +193,37 @@ func TestDiff(t *testing.T) {
 		err = fmt.Errorf("oversized content shown")
 	}
 	r.step("二进制与超限文件显示占位（D2）", err, "")
+
+	// (D2) A huge untracked file is counted, not read whole.
+	err = nil
+	huge := filepath.Join(wtDir, "huge.txt")
+	hf, err := os.Create(huge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := []byte(strings.Repeat("x", 1023) + "\n")
+	for i := 0; i < 64<<10; i++ { // 64 MiB
+		hf.Write(line)
+	}
+	hf.Close()
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	d, err := worktree.DiffWorktree(wt)
+	runtime.ReadMemStats(&after)
+	if err == nil {
+		if grew := after.TotalAlloc - before.TotalAlloc; grew > 16<<20 {
+			err = fmt.Errorf("diff allocated %d MiB for a 64 MiB untracked file", grew>>20)
+		}
+	}
+	if err == nil {
+		i := slices.IndexFunc(d.Files, func(f worktree.FileDiff) bool { return f.Path == "huge.txt" })
+		if i < 0 || !d.Files[i].TooBig || d.Files[i].Added != 64<<10 {
+			err = fmt.Errorf("huge.txt not counted as too big: %+v", d.Files)
+		}
+	}
+	os.Remove(huge)
+	r.step("超大未跟踪文件只数行、不整读进内存（D2）", err, "")
 
 	// (D3) The dependency link is not a change.
 	err = nil

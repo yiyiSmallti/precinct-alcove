@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -162,7 +163,12 @@ func parseGitDiff(raw string) []FileDiff {
 // it works the same on every platform.
 func untrackedDiff(root, name string) FileDiff {
 	f := FileDiff{Path: name, Status: "added"}
-	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+	path := filepath.Join(root, filepath.FromSlash(name))
+	if st, err := os.Stat(path); err == nil && st.Size() > MaxTotalBytes {
+		// Too big to show in any case: count the lines without holding it.
+		return bigUntracked(f, path)
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return f
 	}
@@ -188,5 +194,38 @@ func untrackedDiff(root, name string) FileDiff {
 		b.WriteString("+" + l + "\n")
 	}
 	f.Text = strings.TrimSuffix(b.String(), "\n")
+	return f
+}
+
+// bigUntracked is untrackedDiff for a file past MaxTotalBytes.
+func bigUntracked(f FileDiff, path string) FileDiff {
+	file, err := os.Open(path)
+	if err != nil {
+		return f
+	}
+	defer file.Close()
+	buf := make([]byte, 64<<10)
+	first, last := true, byte('\n')
+	for {
+		n, err := file.Read(buf)
+		if first && n > 0 {
+			first = false
+			if bytes.IndexByte(buf[:min(n, 8192)], 0) >= 0 {
+				f.Binary = true
+				return f
+			}
+		}
+		if n > 0 {
+			f.Added += bytes.Count(buf[:n], []byte{'\n'})
+			last = buf[n-1]
+		}
+		if err != nil {
+			break
+		}
+	}
+	if last != '\n' {
+		f.Added++
+	}
+	f.TooBig = true
 	return f
 }
