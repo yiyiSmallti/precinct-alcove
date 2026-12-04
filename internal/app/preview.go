@@ -72,7 +72,11 @@ type previewState struct {
 	// panes is the address each workspace's pane shows, by workspace id.
 	panes map[string]string
 	// pins holds the pending preview annotations per workspace id.
-	pins     map[string]*workspacePinBucket
+	pins map[string]*workspacePinBucket
+	// prior keeps, per workspace id and owner, the revision and
+	// acknowledgements of an owner whose emptied bucket another owner took
+	// over, so its delayed snapshots cannot resurrect consumed annotations.
+	prior    map[string]map[string]*workspacePinBucket
 	stageSeq uint64
 	ackSeq   uint64
 	// changed is closed, and replaced, when byRT changes.
@@ -352,6 +356,13 @@ func (a *App) PaneShows(wsID, shown string) bool {
 		a.preview.mu.Lock()
 		sv := a.preview.byRT[p.ID]
 		hold = sv != nil && sv.origins[u.Host]
+		// Pages an MCP server opened belong to this runtime too: the
+		// server is its child and stops with it.
+		for owner, sv := range a.preview.byRT {
+			if _, ws, ok := splitMCPOwner(owner); ok && ws == wsID && sv.origins[u.Host] {
+				hold = true
+			}
+		}
 		a.preview.mu.Unlock()
 	}
 	p.Hold(hold)
@@ -505,15 +516,19 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 	if len(items) > maxWorkspacePins {
 		items = items[:maxWorkspacePins]
 	}
+	// ownerLive may take the plugin host's lock: never call it under preview.mu.
+	if ctx.Err() != nil || !h.a.ownerLive(runtimeID) {
+		return errors.New("this runtime is no longer connected")
+	}
 	h.a.preview.mu.Lock()
-	if ctx.Err() != nil || h.a.preview.gone[runtimeID] || !h.a.ownerLive(runtimeID) {
+	if h.a.preview.gone[runtimeID] {
 		h.a.preview.mu.Unlock()
 		return errors.New("this runtime is no longer connected")
 	}
 	entryAckSeq := h.a.preview.ackSeq
 	prevHash := map[string]string{}
 	prevAcked := map[string]ackedPin{}
-	if cur := h.a.preview.pins[w.ID]; cur != nil && cur.runtimeID == runtimeID {
+	if cur := h.a.preview.ownerBucket(w.ID, runtimeID); cur != nil {
 		if rev < cur.rev {
 			h.a.preview.mu.Unlock()
 			return nil
@@ -584,9 +599,23 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 	if ctx.Err() != nil || !h.a.ownerLive(runtimeID) {
 		return nil
 	}
-
-	h.a.preview.mu.Lock()
-	if ctx.Err() != nil || h.a.preview.gone[runtimeID] || !h.a.ownerLive(runtimeID) {
+	// Whether the bucket's current owner is live, decided outside preview.mu.
+	var other string
+	otherLive := false
+	for attempt := 0; ; attempt++ {
+		h.a.preview.mu.Lock()
+		cur := h.a.preview.pins[w.ID]
+		owner := ""
+		if cur != nil && cur.runtimeID != runtimeID {
+			owner = cur.runtimeID
+		}
+		if owner == other || attempt == 3 {
+			break // preview.mu stays held
+		}
+		h.a.preview.mu.Unlock()
+		other, otherLive = owner, owner != "" && h.a.ownerLive(owner)
+	}
+	if ctx.Err() != nil || h.a.preview.gone[runtimeID] {
 		h.a.preview.mu.Unlock()
 		return nil
 	}
@@ -620,7 +649,7 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 				}
 				stored = filtered
 			}
-		} else if !h.a.preview.gone[cur.runtimeID] && h.a.ownerLive(cur.runtimeID) && (len(cur.items) > 0 || cur.inFlight != 0) {
+		} else if !h.a.preview.gone[cur.runtimeID] && (cur.runtimeID != other || otherLive) && (len(cur.items) > 0 || cur.inFlight != 0) {
 			// Do not overwrite unsent annotations of another live owner. An
 			// owner whose annotations all went out leaves the bucket free:
 			// a workspace has its runtime, sidecars and MCP servers taking
@@ -630,8 +659,22 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 				return nil
 			}
 			return errors.New("这个工作区还有别处的标注没发出")
+		} else {
+			if old := h.a.preview.prior[w.ID][runtimeID]; old != nil && rev < old.rev {
+				h.a.preview.mu.Unlock()
+				return nil
+			}
+			// Taking over: remember the previous owner's acknowledgements.
+			if h.a.preview.prior == nil {
+				h.a.preview.prior = map[string]map[string]*workspacePinBucket{}
+			}
+			if h.a.preview.prior[w.ID] == nil {
+				h.a.preview.prior[w.ID] = map[string]*workspacePinBucket{}
+			}
+			h.a.preview.prior[w.ID][cur.runtimeID] = &workspacePinBucket{runtimeID: cur.runtimeID, rev: cur.rev, acked: cur.acked}
 		}
 	}
+	delete(h.a.preview.prior[w.ID], runtimeID)
 	h.a.preview.pins[w.ID] = &workspacePinBucket{
 		runtimeID: runtimeID,
 		rev:       rev,
@@ -655,8 +698,20 @@ func (h pluginHost) RuntimeGone(runtimeID string) {
 			delete(h.a.preview.pins, wsID)
 		}
 	}
+	for _, owners := range h.a.preview.prior {
+		delete(owners, runtimeID)
+	}
 	h.a.preview.wake()
 	h.a.preview.mu.Unlock()
+}
+
+// ownerBucket is owner's pin state in workspace wsID: its live bucket, or
+// what it left when another owner took the bucket over. Call with mu held.
+func (ps *previewState) ownerBucket(wsID, owner string) *workspacePinBucket {
+	if cur := ps.pins[wsID]; cur != nil && cur.runtimeID == owner {
+		return cur
+	}
+	return ps.prior[wsID][owner]
 }
 
 const (
@@ -678,6 +733,7 @@ var pinRegionRe = regexp.MustCompile(` 区域 [\d%,.–-]+$`)
 func (a *App) clearWorkspacePins(wsID string) {
 	a.preview.mu.Lock()
 	delete(a.preview.pins, wsID)
+	delete(a.preview.prior, wsID)
 	a.preview.mu.Unlock()
 }
 
