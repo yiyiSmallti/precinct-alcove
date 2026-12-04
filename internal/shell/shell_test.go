@@ -59,6 +59,8 @@ func newShell(t *testing.T) (*Shell, *ui.Tester) {
 		t.Fatal(err)
 	}
 	s := New(a)
+	// Runs before t.TempDir removes the data directory.
+	t.Cleanup(s.inboxSaves.Wait)
 	s.Load()
 	return s, ui.NewTester(s.View, 1100, 760)
 }
