@@ -831,10 +831,20 @@ func TestMultiRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// An Index already running before the plugin joins the profile must not keep its old skill roots.
+	staleIndex, staleErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
 	if err := a.Plugins.AddToProfile(ctx, skillPlugin, ws.Profile); err != nil {
 		t.Fatal(err)
 	}
 	skillRoot := filepath.Join(a.CLI.PackageDir(ws.Profile, skillPlugin), "skills")
+	if staleErr == nil {
+		var fresh *alrt.Process
+		fresh, staleErr = a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
+		if staleErr == nil && (fresh == staleIndex || !slices.Contains(fresh.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS="+skillRoot)) {
+			staleErr = errors.New("idle Index kept the skill roots it started with")
+		}
+	}
+	r.step("插件技能：插件加入 profile 后，空闲的运行时按新技能目录重启", staleErr, "")
 	pluginSkillFile = filepath.Join(skillRoot, "mr-plugin-plain", "SKILL.md")
 	// A parent variable must not turn a profile-scoped mount into global context.
 	t.Setenv("ALCOVE_PLUGIN_SKILL_DIRS", filepath.Join(work, "inherited-wrong-skills"))
