@@ -692,13 +692,13 @@ func TestMultiRuntime(t *testing.T) {
 	}
 
 	const skillPlugin = "@precinct/skills-e2e"
-	skillPackage := func(dirs []string) string {
-		return pack(t, work, "1.0.0", nil, func(pj map[string]any) {
+	skillPackageAt := func(version string, profiles, dirs []string) string {
+		return pack(t, work, version, nil, func(pj map[string]any) {
 			pj["name"] = skillPlugin
 			al := pj["alcove"].(map[string]any)
 			al["capabilities"] = []string{}
 			al["sidecar"] = map[string]string{}
-			al["profiles"] = []string{"daily"}
+			al["profiles"] = profiles
 			al["skillDirs"] = dirs
 		}, map[string]string{
 			"skills/mr-plugin-plain/SKILL.md":       "---\nname: mr-plugin-plain\ndescription: PLUGIN-SKILL-MARK plain plugin skill\n---\nRead [the playbook](playbooks/x.md) relative to this skill directory.\n",
@@ -706,6 +706,7 @@ func TestMultiRuntime(t *testing.T) {
 			"skills/mr-plugin-disabled/SKILL.md":    "---\nname: mr-plugin-disabled\ndescription: PLUGIN-DISABLED-MARK\ndisable-model-invocation: true\n---\nManual invocation only.\n",
 		})
 	}
+	skillPackage := func(dirs []string) string { return skillPackageAt("1.0.0", []string{"daily"}, dirs) }
 	for _, dirs := range [][]string{{""}, {" "}, {"/skills"}, {`C:\skills`}, {`\\server\skills`}, {"../skills"}, {"skills/../other"}, {`skills\..\other`}, {"skills", "skills"}, {"skills", "./skills/"}} {
 		tgz := skillPackage(dirs)
 		signature, serr := sig.Sign(tgz, priv)
@@ -833,9 +834,14 @@ func TestMultiRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An Index already running before the plugin joins the profile must not keep its old skill roots.
+	// 1.0.0 targets daily only. An Index already running in this personal workspace when
+	// 1.0.1 adds personal must not keep the skill roots it started with (ADR 0009: Alcove
+	// enables a plugin by the workspace kinds it targets, not per dsh profile).
 	staleIndex, staleErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
-	if err := a.Plugins.AddToProfile(ctx, skillPlugin, ws.Profile); err != nil {
+	if staleErr == nil && slices.ContainsFunc(staleIndex.Spec.Env, func(kv string) bool { return strings.HasPrefix(kv, "ALCOVE_PLUGIN_SKILL_DIRS=") }) {
+		staleErr = errors.New("a daily-only plugin mounted skills in a personal workspace")
+	}
+	if skillRec, err = signAndInstall(skillPackageAt("1.0.1", []string{"daily", "personal"}, []string{"skills"})); err != nil {
 		t.Fatal(err)
 	}
 	skillRoot := filepath.Join(a.Plugins.PackageDir(*skillRec), "skills")
@@ -846,7 +852,7 @@ func TestMultiRuntime(t *testing.T) {
 			staleErr = errors.New("idle Index kept the skill roots it started with")
 		}
 	}
-	r.step("插件技能：插件加入 profile 后，空闲的运行时按新技能目录重启", staleErr, "")
+	r.step("插件技能：只投 daily 的插件不进个人工作区；更新后投到个人，空闲运行时按新目录重启", staleErr, "")
 	pluginSkillFile = filepath.Join(skillRoot, "mr-plugin-plain", "SKILL.md")
 	// A parent variable must not turn a profile-scoped mount into global context.
 	t.Setenv("ALCOVE_PLUGIN_SKILL_DIRS", filepath.Join(work, "inherited-wrong-skills"))
@@ -923,7 +929,7 @@ func TestMultiRuntime(t *testing.T) {
 				}
 			}
 			if !slices.Contains(proc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS="+skillRoot) {
-				catalogErr = errors.New("launch env is not the profile-installed skill directory")
+				catalogErr = fmt.Errorf("launch env is not the installed skill directory %s: %q", skillRoot, slices.DeleteFunc(slices.Clone(proc.Spec.Env), func(kv string) bool { return !strings.HasPrefix(kv, "ALCOVE_PLUGIN_SKILL_DIRS=") }))
 			}
 			if len(bodies) < 3 || !strings.Contains(bodies[1], "playbooks/x.md") || !strings.Contains(bodies[len(bodies)-1], "PLUGIN-PLAYBOOK-RESOLVED") {
 				readErr = errors.New("skill instructions or relative playbook read did not reach model; see plugin-skills-" + kind + ".json")
