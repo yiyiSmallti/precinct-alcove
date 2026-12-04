@@ -1023,13 +1023,14 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 }
 
 // ensure starts (or returns) the runtime spec describes. The user switched
-// model or credential, or retuned it, since a runtime of the same owner
+// model or credential, retuned it, or a plugin changed its skill folders, since a runtime of the same owner
 // started: an idle one restarts on the new spec (sessions resume from
 // disk); a busy one keeps it until its sessions are done, and so does one
 // held for a page the pane shows (PaneShows), until the page goes.
 func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, error) {
 	if p := a.Runtimes.Get(alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree}); p != nil && p.Spec.Owner == spec.Owner &&
-		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning) && !p.Busy() && !p.Held() {
+		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
+			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS")) && !p.Busy() && !p.Held() {
 		p.Stop(0)
 	} else if p != nil && p.Spec.Owner != spec.Owner {
 		// Whose route it runs on changed (a plugin claimed or gave back a
