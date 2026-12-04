@@ -14,8 +14,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -57,6 +59,15 @@ type Host struct {
 	mu sync.Mutex
 }
 
+// MCPServer is one alcove.mcp server as recorded: Command is "node" or a
+// package-relative path; ${package} in Args and Env is not yet replaced.
+type MCPServer struct {
+	Name    string            `json:"name"`
+	Command string            `json:"command"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
 // Installed is one install record.
 type Installed struct {
 	Name       string `json:"name"`
@@ -67,20 +78,24 @@ type Installed struct {
 	DshStore   bool   `json:"dshStore,omitempty"`
 	DshPending bool   `json:"dshPending,omitempty"`
 	// A non-nil list distinguishes migrated per-profile validation from the old bool.
-	DshPendingProfiles   []string  `json:"dshPendingProfiles"`
-	Removing             bool      `json:"removing,omitempty"`
-	LegacyCheckedVersion string    `json:"legacyCheckedVersion,omitempty"`
-	Stored               string    `json:"stored"`   // .tgz inside the package store
-	Profiles             []string  `json:"profiles"` // target profiles it was added to (store profile excluded)
-	Targets              []string  `json:"targets"`  // alcove.profiles as declared, e.g. personal, daily
-	Capabilities         []string  `json:"capabilities"`
-	Sidecar              string    `json:"sidecar,omitempty"` // relative path for this OS
-	Title                string    `json:"title,omitempty"`
-	Avatar               string    `json:"avatar,omitempty"`    // relative path of a PNG
-	Previews             []string  `json:"previews,omitempty"`  // alcove.previews: extensions it previews in the pane
-	SkillDirs            []string  `json:"skillDirs,omitempty"` // package-relative roots, kept for launches without reading the manifest
-	SignedBy             int       `json:"signedBy"`            // index into TrustedKeys, -1 when unsigned
-	InstalledAt          time.Time `json:"installedAt"`
+	DshPendingProfiles   []string `json:"dshPendingProfiles"`
+	Removing             bool     `json:"removing,omitempty"`
+	LegacyCheckedVersion string   `json:"legacyCheckedVersion,omitempty"`
+	Stored               string   `json:"stored"`   // .tgz inside the package store
+	Profiles             []string `json:"profiles"` // target profiles it was added to (store profile excluded)
+	Targets              []string `json:"targets"`  // alcove.profiles as declared, e.g. personal, daily
+	Capabilities         []string `json:"capabilities"`
+	Sidecar              string   `json:"sidecar,omitempty"` // relative path for this OS
+	Title                string   `json:"title,omitempty"`
+	Avatar               string   `json:"avatar,omitempty"`    // relative path of a PNG
+	Previews             []string `json:"previews,omitempty"`  // alcove.previews: extensions it previews in the pane
+	SkillDirs            []string `json:"skillDirs,omitempty"` // package-relative roots, kept for launches without reading the manifest
+	// SidecarNode: Sidecar is a script run with Alcove's Node (alcove.sidecar.node).
+	SidecarNode bool `json:"sidecarNode,omitempty"`
+	// MCP are alcove.mcp resolved for this OS, sorted by name.
+	MCP         []MCPServer `json:"mcp,omitempty"`
+	SignedBy    int         `json:"signedBy"` // index into TrustedKeys, -1 when unsigned
+	InstalledAt time.Time   `json:"installedAt"`
 	// Incomplete marks a failed install whose rollback did not finish: the
 	// archive and Profiles are what is left behind. Uninstall cleans it up.
 	Incomplete bool `json:"incomplete,omitempty"`
@@ -590,7 +605,14 @@ func (h *Host) record(plan *Plan, stored string, profiles []string) (*Installed,
 	}
 	if p.Alcove != nil {
 		rec.Capabilities = p.Alcove.Capabilities
-		rec.Sidecar = p.Alcove.Sidecar[h.GOOS]
+		if rel, node, ok := p.Alcove.SidecarFor(h.GOOS); ok {
+			rec.Sidecar, rec.SidecarNode = rel, node
+		}
+		for _, name := range slices.Sorted(maps.Keys(p.Alcove.MCP)) {
+			srv := p.Alcove.MCP[name]
+			cmd, _ := srv.CommandFor(h.GOOS)
+			rec.MCP = append(rec.MCP, MCPServer{Name: name, Command: cmd, Args: srv.Args, Env: srv.Env})
+		}
 		rec.Targets = p.Alcove.Profiles
 		rec.Title, rec.Avatar = p.Alcove.Title, p.Alcove.Avatar
 		rec.Previews = p.Alcove.Previews

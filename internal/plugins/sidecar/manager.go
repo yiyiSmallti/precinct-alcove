@@ -55,6 +55,8 @@ type Spec struct {
 	Name    string
 	Version string
 	Exe     string   // absolute path
+	Args    []string // after Exe: the script when Exe is Alcove's Node
+	Dir     string   // working directory; "" is Exe's directory
 	Caps    []string // granted capabilities
 }
 
@@ -83,6 +85,10 @@ type Manager struct {
 	CrashWindow  time.Duration
 	Backoff      time.Duration
 
+	// OnSpawn is called (without locks held) when a new sidecar process has
+	// started, before its handshake: what an earlier process registered
+	// with the host is void.
+	OnSpawn func(name string)
 	// OnState is called (without locks held) on every state change.
 	OnState func(name string, st Status)
 	// OnHandshake is called after a sidecar's handshake completed (start
@@ -244,8 +250,11 @@ func (p *plugin) launch(ctx context.Context, gen int) error {
 
 func (p *plugin) spawn() (*proc, error) {
 	spec := p.specCopy()
-	cmd := exec.Command(spec.Exe)
-	cmd.Dir = filepath.Dir(spec.Exe)
+	cmd := exec.Command(spec.Exe, spec.Args...)
+	cmd.Dir = spec.Dir
+	if cmd.Dir == "" {
+		cmd.Dir = filepath.Dir(spec.Exe)
+	}
 	cmd.Env = append(os.Environ(), p.m.Env...)
 	dsh.OwnProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
@@ -261,6 +270,9 @@ func (p *plugin) spawn() (*proc, error) {
 	cmd.Stderr = pr.stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start sidecar: %w", err)
+	}
+	if p.m.OnSpawn != nil {
+		p.m.OnSpawn(p.name)
 	}
 	dsh.Contain(cmd)
 	pr.conn = jsonrpc.New(stdout, stdin, &api{p: p, pr: pr})

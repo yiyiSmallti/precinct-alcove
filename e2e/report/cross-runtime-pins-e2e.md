@@ -1,6 +1,6 @@
 # 跨四运行时预览「框选标注」同步 e2e（Alcove + Quire，CONTRACTS §5 / FM-D6）
 
-dsh 0.2.1-rc.5 · Index 0.1.0 · Pi / Codex SDK · Quire 0.2.0 · darwin/arm64 · 2026-12-01T11:51:07Z
+dsh 0.2.1-rc.5 · Index 0.1.0 · Pi / Codex SDK · Quire 0.2.0 · darwin/arm64 · 2026-12-04T11:35:00Z
 
 | 步骤 | 结果 | 说明 |
 | --- | --- | --- |

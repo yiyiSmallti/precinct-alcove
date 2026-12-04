@@ -1192,7 +1192,7 @@ func TestPreviewClick(t *testing.T) {
 	}
 	s.App = a
 	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
-	a.Sidecars.OnState = s.OnSidecarState
+	a.OnSidecarState = s.OnSidecarState
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

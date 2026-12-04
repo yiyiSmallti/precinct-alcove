@@ -65,7 +65,7 @@ e2e/                       端到端脚本与报告模板
   - 两种模式都过 `executors.local.enabled`（PRD F7）；组织工作区里不设白名单（3.4）。
   - 已实现：`openOnce`/`launchWith` 对本机模式跳过 SOUL、个人上下文、凭据、调参与路由注入，只留桥接端点、`ALCOVE_NODE`/`ALCOVE_RUNTIME_MODULES`、worktree 可写根与 `ALCOVE_READ_ONLY`；界面在运行时选择、面板、收件箱与运行时面板上以「· 本机」「· 托管」区分。`runtime.register` 加 `mode` 与 `readOnly`。
 - 非本机运行时（含组织工作区）的启动环境按用户的「网络代理」设置注入 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 及小写变量：默认跟随 macOS/Windows 系统静态代理，无配置时回退宿主环境，PAC-only 不代理并提示一次；手动仅接受 HTTP 代理，不用代理清除继承的上述变量和 `ALL_PROXY`，本机模式保持原环境。
-- 启动：cwd = 工作区目录（ADE 增量下为任务的 worktree），env 注入 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（或 provider 对应变量）、`ALCOVE_SOUL_FILE`（解析后的 `SOUL.md`）、`ALCOVE_NODE` 与 `ALCOVE_RUNTIME_MODULES`（供 `index` 与插件运行时适配层复用随包 Node 与 `pi-ai`），并由 `runtime_launch_hook` 允许插件追加 env（如 `ORIEL_HOST`、`PRECINCT_*_CLI`）。 非 `native` 运行时（含插件 `runtime.ensure`、`daily`）还按启动 profile 的安装记录，将 `alcove.skillDirs` 的现存绝对目录按插件名、声明顺序排列，以系统路径列表分隔符拼成 `ALCOVE_PLUGIN_SKILL_DIRS`；没有目录或 `native` 时不设置，缺失目录按插件名记入 `plugins.log` 后跳过。dsh 桥接将这些目录追加到 `customSkillDirs` 的个人技能目录之后，个人同名技能优先。
+- 启动：cwd = 工作区目录（ADE 增量下为任务的 worktree），env 注入 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（或 provider 对应变量）、`ALCOVE_SOUL_FILE`（解析后的 `SOUL.md`）、`ALCOVE_NODE` 与 `ALCOVE_RUNTIME_MODULES`（供 `index` 与插件运行时适配层复用随包 Node 与 `pi-ai`），并由 `runtime_launch_hook` 允许插件追加 env（如 `ORIEL_HOST`、`PRECINCT_*_CLI`）。 非 `native` 运行时（含插件 `runtime.ensure`、`daily`）还按启动 profile 的安装记录，将 `alcove.skillDirs` 的现存绝对目录按插件名、声明顺序排列，以系统路径列表分隔符拼成 `ALCOVE_PLUGIN_SKILL_DIRS`；没有目录或 `native` 时不设置，缺失目录按插件名记入 `plugins.log` 后跳过。dsh 桥接将这些目录追加到 `customSkillDirs` 的个人技能目录之后，个人同名技能优先。同样按启动 profile 启用的插件，非 `native` 运行时还拿到 `ALCOVE_MCP_CONFIG`：宿主把各插件的 `alcove.mcp` 写成 `<运行目录>/mcp/<内容摘要>.json`（0600，`{ mcpServers: { "<包名末段>-<服务器名>": { plugin, command, args, cwd, env } } }`，命令解析成绝对路径、`node` 换成 Alcove 的 Node，`${package}` 换成包目录，cwd 为工作区目录；env 另加 `ALCOVE_WORKSPACE_ID`、`ALCOVE_WORKSPACE_DIR`、`ALCOVE_NODE`、只读时的 `ALCOVE_READ_ONLY=1`，以及宿主通道 `ALCOVE_PLUGIN_HOST`/`_TOKEN`）。插件集合没变时文件不变、空闲运行时不重启；变了下次打开时重启空闲运行时。启动时清掉旧文件。运行时怎么用这份配置见 Charter protocols.md「插件 MCP 与宿主调用」。实现：`internal/app/pluginhost.go`；e2e：`e2e/plugin_mcp_test.go`。
 - 就绪：JSON-RPC `initialize` 成功；超时 60 s 判失败并展示 stderr 尾部（全新安装后首次拉起，Windows 杀毒会扫描随包运行时，实测超过 15 s；之后约 3 s）。
 - 审批与提问：`dsh-sdk-app`（rc.5）没有审批通道，审批请求直接判 `unavailable`（验证报告第 4 节）。Alcove 随包带第一方 bundle `@precinct/alcove-bridge`（`bridge/`），装进每个工作区 profile。它的 patch 关掉 `session-log-deepseek`，补上 sdk 模板缺的 `ask_user_question` 工具（`@deepseek-ai/dsh-tool-ask-user`），并挂 `approval/request` 与 `user-questions/request` 两个终端监听器，经本机 IPC 回连 Alcove。连接约定同 Charter protocols.md 的宿主回连约定：`ALCOVE_BRIDGE_HOST` / `ALCOVE_BRIDGE_HOST_TOKEN`，令牌每次拉起一个、一次性，握手后从进程环境删除。协议 `alcove-bridge/1`，每行一个 JSON-RPC 帧：
   - bridge → 宿主 `host.hello { protocol, token, pid }`
@@ -73,7 +73,7 @@ e2e/                       端到端脚本与报告模板
   - bridge → 宿主 `questions.ask { requestId, sessionId, callId?, questions[] }` → `{ answers: [{ id, selected[], custom? }] }`
   - bridge → 宿主通知 `request.cancel { requestId }`：dsh 撤回了请求（回合取消等），界面关掉对应卡片。连接断开时宿主同样关掉该运行时的所有卡片。
   - 宿主 → bridge 请求 `session.cancel { sessionId }` → `{ cancelled }`：取消该会话正在跑的回合并丢掉排队的消息（插件会话的 `session.cancel`）；会话不在本进程回 `cancelled: false`。
-  - bridge → 宿主 `pane.open { url }`、`file.open { path }`、`preview.register { extensions, url }`，都回 `{ ok, reason? }`：同一个 dsh 进程里别的插件经 bridge 提供的服务 `alcoveHost`（三个方法 `openPane`、`openFile`、`registerPreview`，只返回成不成和原因，不抛错）请宿主做的三件事。握手成功之后才提供这个服务，没连上 Alcove 时插件拿不到它；插件用 `ctx.inject(['alcoveHost'], …)` 取，谁先加载都行。`pane.open` 把本工作区的窗格开到插件自己在 dsh 进程里起的页面，地址只收 `http://127.0.0.1:<端口>/…`，用户接手着窗格时拒绝；`file.open` 用系统默认程序打开工作区里的一个文件（按真实位置判断，指到工作区外的链接不算）；`preview.register` 登记这几种扩展名的预览页地址，地址里的 `{path}` 代表文件在工作区里的相对路径，扩展名必须有已装插件在 `alcove.previews` 里声明过。登记按运行时记，bridge 断开即作废，运行时重新起来之后插件要重新登记。这三条都不弹审批。实现：`internal/runtime/bridge.go`（`PluginHost`）、`internal/app/preview.go`；e2e：`e2e/preview_test.go`。
+  - bridge → 宿主 `pane.open { url }`、`file.open { path }`、`preview.register { extensions, url }`，都回 `{ ok, reason? }`：同一个 dsh 进程里别的插件经 bridge 提供的服务 `alcoveHost`（三个方法 `openPane`、`openFile`、`registerPreview`，只返回成不成和原因，不抛错）请宿主做的三件事。握手成功之后才提供这个服务，没连上 Alcove 时插件拿不到它；插件用 `ctx.inject(['alcoveHost'], …)` 取，谁先加载都行。`pane.open` 把本工作区的窗格开到插件自己在 dsh 进程里起的页面，地址只收 `http://127.0.0.1:<端口>/…`，用户接手着窗格时拒绝；`file.open` 用系统默认程序打开工作区里的一个文件（按真实位置判断，指到工作区外的链接不算）；`preview.register` 登记这几种扩展名的预览页地址，地址里的 `{path}` 代表文件在工作区里的相对路径（可选的 `{workspace}` 代表工作区 id），扩展名必须有已装插件在 `alcove.previews` 里声明过。登记按运行时记，bridge 断开即作废，运行时重新起来之后插件要重新登记。这三条都不弹审批。实现：`internal/runtime/bridge.go`（`PluginHost`）、`internal/app/preview.go`；e2e：`e2e/preview_test.go`。
   - 宿主不可达或握手失败时监听器交给下一个（即 dsh 默认的 `unavailable`），不放行。
   - 每个审批结果与回答追加一行到 `<数据目录>/logs/decisions.jsonl`（PRD F3）。
 - 模型端点：dsh 自带 DeepSeek 适配器讲 Anthropic Messages API。指向 OpenAI 兼容端点（含本机 Gatehouse，`http://127.0.0.1:7788/v1`）时，在 profile patch 里配 `@deepseek-ai/dsh-llm-pi-ai` 的 `openai-completions` 路由，静态请求头 `X-Gatehouse-Source: alcove`。
@@ -102,6 +102,8 @@ package.json
     capabilities: [...]                   见 internal/plugins/caps
     profiles: ["personal" | "daily" | "worker" | ...]   启用的工作区种类；personal 指个人工作区，其余为 daily 或组织名
     sidecar: { windows: "bin/<name>.exe", darwin: "bin/<name>" }  可选；键是 GOOS，macOS 边车须为 arm64+amd64 通用二进制并签名
+             或 { node: "lib/sidecar.mjs" }  用 Alcove 的 Node 跑包内脚本，不能和按 GOOS 的写法混用
+    mcp: { "<服务器名>": { command, args?, env? } }  可选；插件的 MCP 服务器（stdio），交给运行时。服务器名 ^[a-z0-9][a-z0-9-]{0,31}$；command 为 "node"、包内相对路径或按 GOOS 的对象；args 与 env 的值里 ${package} 换成包目录；env 不得设 ALCOVE_* 、PATH、NODE_OPTIONS、DSH_HOME
     ui: [...]                             声明式 UI schema v1
     skillDirs: ["skills"]                 可选；包内相对目录，每个目录含 <name>/SKILL.md 及其引用文件
     previews: [".docx"]                   可选；它在窗格里预览哪几种文件（小写扩展名，带点），装包时记进安装记录
@@ -109,7 +111,7 @@ package.json
 
 - 技能目录：`alcove.skillDirs` 不得为空项、绝对路径、含 `..` 路径段或重复目录；声明随安装记录保存；按工作区归属（personal / daily / 组织）选出启用的插件，从 store 解析路径，工作区所属插件也启用。迁移失败的旧记录继续使用旧包目录。
 
-- 预览：在「文件」、任务改动的文件、工具调用的路径这三处点文件都走 `shell.openPath(工作区, 路径)`。这个工作区启用的插件声明了它的扩展名时，走 `app.OpenPreview`：运行时没起来就先拉起，等插件登记了地址（`preview.register`）再把窗格开到那一页，这段时间窗格显示「正在启动预览」；运行时就绪后 20 秒（`app.DefaultPreviewWait`）内没登记，或者运行时中途退出，就改用系统默认程序打开并在顶上说明原因。没有插件声明的类型、工作区外的文件照旧用默认程序打开。预览页不是 Agent 在操作浏览器，窗格上不出现「Agent 正在操作」和「接手」。
+- 预览：在「文件」、任务改动的文件、工具调用的路径这三处点文件都走 `shell.openPath(工作区, 路径)`。这个工作区启用的插件声明了它的扩展名时，走 `app.OpenPreview`：运行时没起来就先拉起，等插件登记了地址（`preview.register`）再把窗格开到那一页，这段时间窗格显示「正在启动预览」；运行时就绪后 20 秒（`app.DefaultPreviewWait`）内没登记，或者运行时中途退出，就改用系统默认程序打开并在顶上说明原因。没有插件声明的类型、工作区外的文件照旧用默认程序打开。预览页不是 Agent 在操作浏览器，窗格上不出现「Agent 正在操作」和「接手」。插件的边车登记过这个扩展名（`preview.register`，见宿主调用）时直接开边车的页面，不拉起运行时；边车刚启动还没登记时同样等上述时长。
 
 - 所有包禁止 preinstall、install、postinstall、prepare 脚本；Alcove 不运行安装脚本，也不调用 pnpm 解依赖。
 - 签名：Ed25519，公钥随 Alcove 内置（`cmd/alcove/trusted-keys.txt`，构建时嵌入；一方密钥 key id `bb9bc560f011a603`，私钥只在发版用的 Mac 上），可由策略追加组织公钥。开发构建（版本以 `-dev` 结尾）另读 `ALCOVE_DEV_TRUSTED_KEYS`（逗号分隔）和 `ALCOVE_DEV_ALLOW_UNSIGNED=1`，正式构建忽略这两个变量。dsh/pnpm 不验发布者签名，签名只由 Alcove 校验。
@@ -165,6 +167,10 @@ package.json
   personal.putSkill({skill{ name, description, body }}) / personal.removeSkill({name})  需要 personal_context；name 为小写字母、数字与连字符（≤64），dsh 不收的名字回 -32602；写入时记下来源插件
   inbox.post(item)                         需要 inbox；向通用对话视图投递。item = { id, kind:"message", text, ts, replyTo? } 或 { id, kind:"card", card:{ title, body, actions:[{ id, label, style?:"primary"|"danger" }] } }；id 必填（缺失 -32602），同 id 再投视为更新；text/body 为 markdown 子集（段落、粗斜体、行内代码、代码块、链接、列表）；卡片按钮走 onUiAction(contributionId=item.id, action=按钮 id, payload={})
   log(level, msg)
+  pane.open({workspaceId, url}) / file.open({workspaceId, path}) / file.preview({workspaceId, path}) / pins.sync({workspaceId, rev, items}) → { ok, reason? }
+                                           不需要能力，只对启用了本插件的工作区有效；语义同 3.1 bridge 的同名调用，file.preview 用登记了该扩展名的预览页在窗格里打开文件。缺 workspaceId 或参数不合法回 -32602
+  preview.register({extensions, url}) → { ok, reason? }  扩展名须在本插件的 alcove.previews 里；边车重启或退出即作废
+  插件的 MCP 服务器经 alcove-plugin/1（ALCOVE_PLUGIN_HOST/_TOKEN，令牌按插件与工作区发、Alcove 运行期间可重复握手、卸载即作废）调同样的 pane.open、file.open、file.preview、pins.sync，不带 workspaceId；标注发出后宿主在该连接上通知 pins.clear{ items }
 插件提供（宿主可调）
   launchHook(ctx) → { env, profilePatch, provider?, claim? }   一期只应用 env、provider 与 claim；profilePatch 为保留字段，宿主忽略并在 plugins.log 记一条 warn。provider = { route, model }：SDK provider 路由名（由该插件装进 profile 的 bundle 挂载）与模型，只认有 provider_endpoint 的插件
   onWorkspaceEvent(evt)                    需要 workspace_hook：opened/closed/created/removed；通知，evt = { kind, workspace{ id, name, dir, profile } }。opened 在该工作区运行时启动时发一次（不是每条消息），closed 在运行时退出时发（空闲退出、崩溃、停止、移除工作区），removed 在 closed 之后
@@ -173,6 +179,7 @@ package.json
   onDeepLink(url)                          需要 deep_link
   onSessionIdle{ workspaceId, sessionId, text, error? }  session.prompt 的会话空闲（含其子代理）时的通知；text 为最后一个回合的最终回答，回合没正常结束（取消、出错）或运行时退出时带 error
   onTaskEdit({ id, change })              需要 task_source（ADE 增量，ADR 0008；M6 第二块已实现）；用户在面板上改了计划或点了按钮，宿主通知推这条任务的插件。change 恰是 { action: <按钮 id> }、{ executor: <kind> }、{ cancel: true }、{ order: <int> } 之一
+  onClearPins{ workspaceId, items }        通知；边车经 pins.sync 给的标注随消息发出后，请插件清掉
   shutdown()
 ```
 
@@ -200,14 +207,15 @@ package.json
 
 **边车运行（实现：`internal/plugins/sidecar`；e2e：`e2e/sidecar_test.go`）**
 
-- 拉起：可执行文件取 `storeDir` 下的 `alcove.sidecar[<GOOS>]`；仅未完成迁移的旧记录回退到包仓 profile 的 `node_modules/<name>/`。工作目录为其所在目录，独立进程组（Windows 按进程树结束，macOS 按进程组结束）。包里缺当前平台的边车即安装被拒（`sidecar` 问题）。宿主解包保留执行位，不复制归档扩展属性；第一方边车仍用 Developer ID 签名，社区包至少要 ad-hoc 签名（Apple Silicon 不跑未签名代码，Go 链接器默认会 ad-hoc 签）。
+- 拉起：可执行文件取 `storeDir` 下的 `alcove.sidecar[<GOOS>]`；`alcove.sidecar.node` 的边车用 Alcove 的 Node 跑那个脚本，工作目录为脚本所在目录；仅未完成迁移的旧记录回退到包仓 profile 的 `node_modules/<name>/`。工作目录为其所在目录，独立进程组（Windows 按进程树结束，macOS 按进程组结束）。包里缺当前平台的边车即安装被拒（`sidecar` 问题）。宿主解包保留执行位，不复制归档扩展属性；第一方边车仍用 Developer ID 签名，社区包至少要 ad-hoc 签名（Apple Silicon 不跑未签名代码，Go 链接器默认会 ad-hoc 签）。
 - 握手：宿主发请求 `hello{ protocol, alcoveVersion, dshVersion, grantedCaps[] }`，插件以结果 `ready{ name, version, uiContributions[] }` 应答；10 秒内未应答、`name` 与包名不符、或 ready 里的界面贡献未获授权，都算握手失败。
 - 把关：`session.prompt`、`session.cancel` 需 `workspace_session`（只对自己 attach 的工作区，或用户经 task.start 同意过的那个会话），`task.start` 需 `workspace_task`，`runtime.registerLaunchHook` 需 `runtime_launch_hook`，`runtime.ensure` 需 `background`，`inbox.post` 需 `inbox`，`plugins.*` 需 `plugin_install`，`browser.*` 需 `browser`，`personal.history` 需 `personal_history`，其余 `personal.*` 需 `personal_context`；界面贡献 `settings_page`、`sidebar_item` 需同名能力，`card`、`inbox_intro` 需 `inbox`；`ui.update` 只能改自己登记过的贡献；ready 里带的贡献在握手结束时登记，握手结束前到达的 `ui.update` 会等到握手结束再处理。设置命名空间：插件拥有与包名同名的命名空间及其下 `<name>/...`；`policy` 段人人可读，只有 `policy_write` 可写；其他插件的命名空间一律拒绝。
 - 错误码：`-32030` 能力或命名空间未授权；`-32031` 宿主暂未提供该服务（如 `keychain.resolveForRuntime`，随凭据 PR 提供）；`-32602` 参数错误；`-32601` 未知方法。`log` 既可作请求也可作通知。
 - 拉起钩子：每次拉起 dsh 前按插件名顺序调用已登记插件的 `launchHook(ctx{ workspaceId, profile, cwd })`，每个限时 3 秒；失败、超时或想设置保留变量（`ALCOVE_*`、`DSH_HOME`）的钩子被跳过并记日志，不阻塞拉起。例外是归插件的工作区（`workspace.attach`）：只用 owner 钩子给的 provider 路由与模型，不注入个人凭据；owner 的钩子失败、超时或没给 provider 时拒绝拉起，绝不退回个人凭据；拉起期间归属若被 attach/detach 改变，拉起后按新归属核对，不符就停掉重拉。owner 插件被卸载后工作区保留归属并拒绝拉起（文件夹里可能有组织数据），提示重装插件或移除工作区。个人工作区忽略钩子给的 provider。
 - 认领：插件用 `runtime.ensure` 拉起自己的 profile 时，钩子的 ctx 是 `{ plugin, profile, cwd }`（没有 `workspaceId`）。有 `provider_endpoint` 的插件可以认领这个运行时：回 `provider`，或回 `claim: true`（认领但这次不给路由，例如策略不允许）。被认领的运行时只按认领者的路由与 env 拉起（`runtime.ensure` 给的变量放在最后），不注入个人凭据，没给路由就拒绝拉起。认领记在数据目录的 `runtime-claims.json`；之后认领者的钩子失败、超时、边车没在跑或插件已卸载都拒绝拉起，绝不退回个人凭据；认领者正常应答而不再认领，才放回个人凭据。不止一个插件认领、或别的插件想接走已被认领的运行时，都拒绝。归属一变（认领或放回），已在跑的运行时不论忙不忙都停掉。首个用例：`cloister` 插件认领 `daily` 插件的 bot 引擎（组织成员的 bot 工作区归组织，走组织网关）。
 - 常驻：Alcove 运行期间边车一律常驻，宿主不按空闲停边车；`background` 只决定能否调 `runtime.ensure`。有插件声明 `background` 时，关窗口最小化到托盘（Windows）/ 菜单栏（macOS），边车继续跑（D3 界面实现）。
-- 停止：`shutdown` 请求后等 3 秒，再结束整个进程树；插件登记的界面贡献与拉起钩子随之撤销。
+- 停止：`shutdown` 请求后等 3 秒，再结束整个进程树；插件登记的界面贡献与拉起钩子随之撤销。边车每次重新拉起时撤销它登记的预览页。
+- 标注归属：一个工作区同一时间只有一个来源的待发标注（运行时、边车或 MCP 服务器）；别的来源还有没发出的标注时，插件的 `pins.sync` 回 `{ ok: false, reason }`，发出后就可以接手。
 - 崩溃限频：未经宿主要求的退出（含握手失败）算一次崩溃，按 1 s、2 s、4 s… 退避重启；10 分钟内满 3 次即停在 `crashed`，插件页显示最后错误与 stderr 尾部，用户手动启动时清零计数。
 
 ### 3.3 profile 组装（首期）

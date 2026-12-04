@@ -72,7 +72,11 @@ type previewState struct {
 	// panes is the address each workspace's pane shows, by workspace id.
 	panes map[string]string
 	// pins holds the pending preview annotations per workspace id.
-	pins     map[string]*workspacePinBucket
+	pins map[string]*workspacePinBucket
+	// prior keeps, per workspace id and owner, the revision and
+	// acknowledgements of an owner whose emptied bucket another owner took
+	// over, so its delayed snapshots cannot resurrect consumed annotations.
+	prior    map[string]map[string]*workspacePinBucket
 	stageSeq uint64
 	ackSeq   uint64
 	// changed is closed, and replaced, when byRT changes.
@@ -229,6 +233,13 @@ func (a *App) OpenPreview(ctx context.Context, wsID, path string) (string, error
 	if ext == "" || !inside || !a.previewed(w, ext) {
 		return "", ErrNoPreview
 	}
+	if tmpl, expect := a.sidecarPreview(w, ext); tmpl != "" {
+		return fillPreview(tmpl, w.ID, rel), nil
+	} else if expect {
+		// The page comes from a plugin's sidecar, which runs anyway: wait for
+		// it to register, without starting the workspace's runtime.
+		return a.awaitSidecarPreview(ctx, w, ext, rel)
+	}
 	a.RefreshBridge(ctx, wsID)
 	p, err := a.OpenWorkspace(ctx, wsID)
 	if err != nil {
@@ -251,7 +262,7 @@ func (a *App) OpenPreview(ctx context.Context, wsID, path string) (string, error
 		changed := a.preview.changed
 		a.preview.mu.Unlock()
 		if tmpl != "" {
-			return strings.ReplaceAll(tmpl, "{path}", escapeComponent(rel)), nil
+			return fillPreview(tmpl, w.ID, rel), nil
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
@@ -264,6 +275,47 @@ func (a *App) OpenPreview(ctx context.Context, wsID, path string) (string, error
 		case <-p.Exited():
 			timer.Stop()
 			return "", ErrPreviewStopped
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
+		}
+		timer.Stop()
+	}
+}
+
+// fillPreview fills a preview address template: {path} is the file's path
+// inside the workspace, {workspace} the workspace id (a sidecar's page needs
+// it for its host calls).
+func fillPreview(tmpl, wsID, rel string) string {
+	return strings.NewReplacer("{path}", escapeComponent(rel), "{workspace}", escapeComponent(wsID)).Replace(tmpl)
+}
+
+// awaitSidecarPreview waits up to PreviewWait for a sidecar to register
+// the page for ext.
+func (a *App) awaitSidecarPreview(ctx context.Context, w *workspace.Workspace, ext, rel string) (string, error) {
+	wait := a.cfg.PreviewWait
+	if wait == 0 {
+		wait = DefaultPreviewWait
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		a.preview.mu.Lock()
+		if a.preview.changed == nil {
+			a.preview.changed = make(chan struct{})
+		}
+		changed := a.preview.changed
+		a.preview.mu.Unlock()
+		if tmpl, _ := a.sidecarPreview(w, ext); tmpl != "" {
+			return fillPreview(tmpl, w.ID, rel), nil
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return "", fmt.Errorf("%w within %s", ErrPreviewNotReady, wait)
+		}
+		timer := time.NewTimer(left)
+		select {
+		case <-changed:
+		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
 			return "", ctx.Err()
@@ -304,6 +356,13 @@ func (a *App) PaneShows(wsID, shown string) bool {
 		a.preview.mu.Lock()
 		sv := a.preview.byRT[p.ID]
 		hold = sv != nil && sv.origins[u.Host]
+		// Pages an MCP server opened belong to this runtime too: the
+		// server is its child and stops with it.
+		for owner, sv := range a.preview.byRT {
+			if _, ws, ok := splitMCPOwner(owner); ok && ws == wsID && sv.origins[u.Host] {
+				hold = true
+			}
+		}
 		a.preview.mu.Unlock()
 	}
 	p.Hold(hold)
@@ -323,11 +382,17 @@ func (h pluginHost) workspaceOf(runtimeID string) (*workspace.Workspace, error) 
 }
 
 func (h pluginHost) OpenPane(ctx context.Context, runtimeID, raw string) error {
-	u, err := alrt.LoopbackPage(raw)
+	w, err := h.workspaceOf(runtimeID)
 	if err != nil {
 		return err
 	}
-	w, err := h.workspaceOf(runtimeID)
+	return h.a.openPane(ctx, runtimeID, w, raw)
+}
+
+// openPane shows owner's loopback page in w's pane.
+func (a *App) openPane(ctx context.Context, runtimeID string, w *workspace.Workspace, raw string) error {
+	h := pluginHost{a}
+	u, err := alrt.LoopbackPage(raw)
 	if err != nil {
 		return err
 	}
@@ -347,6 +412,12 @@ func (h pluginHost) OpenFile(ctx context.Context, runtimeID, path string) error 
 	if err != nil {
 		return err
 	}
+	return h.a.openFile(ctx, w, path)
+}
+
+// openFile opens a regular file inside w with its default application.
+func (a *App) openFile(ctx context.Context, w *workspace.Workspace, path string) error {
+	h := pluginHost{a}
 	if path == "" {
 		return errors.New("path is empty")
 	}
@@ -378,6 +449,14 @@ func (h pluginHost) OpenFile(ctx context.Context, runtimeID, path string) error 
 }
 
 func (h pluginHost) RegisterPreview(ctx context.Context, runtimeID string, extensions []string, raw string) error {
+	return h.a.registerPreview(runtimeID, "", extensions, raw)
+}
+
+// registerPreview records owner's preview page for extensions. plugin, when
+// set, is the only plugin whose alcove.previews count (a sidecar registers
+// for itself); the bridge speaks for every plugin of its runtime.
+func (a *App) registerPreview(runtimeID, plugin string, extensions []string, raw string) error {
+	h := pluginHost{a}
 	u, err := alrt.LoopbackPage(raw)
 	if err != nil {
 		return err
@@ -394,7 +473,7 @@ func (h pluginHost) RegisterPreview(ctx context.Context, runtimeID string, exten
 	}
 	declared := map[string]bool{}
 	for _, r := range recs {
-		if !r.Incomplete {
+		if !r.Incomplete && (plugin == "" || r.Name == plugin) {
 			for _, e := range r.Previews {
 				declared[e] = true
 			}
@@ -420,25 +499,36 @@ func (h pluginHost) RegisterPreview(ctx context.Context, runtimeID string, exten
 }
 
 func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, items []alrt.SyncedPin) error {
-	if ctx.Err() != nil || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+	if ctx.Err() != nil || !h.a.ownerLive(runtimeID) {
 		return errors.New("this runtime is no longer connected")
 	}
 	w, err := h.workspaceOf(runtimeID)
 	if err != nil {
 		return err
 	}
+	return h.a.syncPins(ctx, runtimeID, w, rev, items)
+}
+
+// syncPins stores owner's annotations of w. owner is a runtime id (the
+// bridge) or a plugin owner (pluginOwner, mcpOwner).
+func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Workspace, rev int64, items []alrt.SyncedPin) error {
+	h := pluginHost{a}
 	if len(items) > maxWorkspacePins {
 		items = items[:maxWorkspacePins]
 	}
+	// ownerLive may take the plugin host's lock: never call it under preview.mu.
+	if ctx.Err() != nil || !h.a.ownerLive(runtimeID) {
+		return errors.New("this runtime is no longer connected")
+	}
 	h.a.preview.mu.Lock()
-	if ctx.Err() != nil || h.a.preview.gone[runtimeID] || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+	if h.a.preview.gone[runtimeID] {
 		h.a.preview.mu.Unlock()
 		return errors.New("this runtime is no longer connected")
 	}
 	entryAckSeq := h.a.preview.ackSeq
 	prevHash := map[string]string{}
 	prevAcked := map[string]ackedPin{}
-	if cur := h.a.preview.pins[w.ID]; cur != nil && cur.runtimeID == runtimeID {
+	if cur := h.a.preview.ownerBucket(w.ID, runtimeID); cur != nil {
 		if rev < cur.rev {
 			h.a.preview.mu.Unlock()
 			return nil
@@ -494,19 +584,38 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 	}
 
 	// Revalidate runtime lifecycle and workspace binding before acquiring preview.mu.
-	curWS := h.a.RuntimeWorkspace(runtimeID)
-	var replacedByOther bool
-	if h.a.Runtimes != nil {
-		if curProc := h.a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir}); curProc != nil && curProc.ID != runtimeID {
-			replacedByOther = true
+	if isRuntimeOwner(runtimeID) {
+		curWS := h.a.RuntimeWorkspace(runtimeID)
+		var replacedByOther bool
+		if h.a.Runtimes != nil {
+			if curProc := h.a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir}); curProc != nil && curProc.ID != runtimeID {
+				replacedByOther = true
+			}
+		}
+		if curWS != w.ID || replacedByOther {
+			return nil
 		}
 	}
-	if ctx.Err() != nil || curWS != w.ID || replacedByOther || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+	if ctx.Err() != nil || !h.a.ownerLive(runtimeID) {
 		return nil
 	}
-
-	h.a.preview.mu.Lock()
-	if ctx.Err() != nil || h.a.preview.gone[runtimeID] || (h.a.Bridge != nil && !h.a.Bridge.Attached(runtimeID)) {
+	// Whether the bucket's current owner is live, decided outside preview.mu.
+	var other string
+	otherLive := false
+	for attempt := 0; ; attempt++ {
+		h.a.preview.mu.Lock()
+		cur := h.a.preview.pins[w.ID]
+		owner := ""
+		if cur != nil && cur.runtimeID != runtimeID {
+			owner = cur.runtimeID
+		}
+		if owner == other || attempt == 3 {
+			break // preview.mu stays held
+		}
+		h.a.preview.mu.Unlock()
+		other, otherLive = owner, owner != "" && h.a.ownerLive(owner)
+	}
+	if ctx.Err() != nil || h.a.preview.gone[runtimeID] {
 		h.a.preview.mu.Unlock()
 		return nil
 	}
@@ -540,12 +649,32 @@ func (h pluginHost) SyncPins(ctx context.Context, runtimeID string, rev int64, i
 				}
 				stored = filtered
 			}
-		} else if !h.a.preview.gone[cur.runtimeID] && (h.a.Bridge == nil || h.a.Bridge.Attached(cur.runtimeID)) {
-			// Do not overwrite a bucket owned by another live runtime.
+		} else if !h.a.preview.gone[cur.runtimeID] && (cur.runtimeID != other || otherLive) && (len(cur.items) > 0 || cur.inFlight != 0) {
+			// Do not overwrite unsent annotations of another live owner. An
+			// owner whose annotations all went out leaves the bucket free:
+			// a workspace has its runtime, sidecars and MCP servers taking
+			// turns.
 			h.a.preview.mu.Unlock()
-			return nil
+			if isRuntimeOwner(runtimeID) {
+				return nil
+			}
+			return errors.New("这个工作区还有别处的标注没发出")
+		} else {
+			if old := h.a.preview.prior[w.ID][runtimeID]; old != nil && rev < old.rev {
+				h.a.preview.mu.Unlock()
+				return nil
+			}
+			// Taking over: remember the previous owner's acknowledgements.
+			if h.a.preview.prior == nil {
+				h.a.preview.prior = map[string]map[string]*workspacePinBucket{}
+			}
+			if h.a.preview.prior[w.ID] == nil {
+				h.a.preview.prior[w.ID] = map[string]*workspacePinBucket{}
+			}
+			h.a.preview.prior[w.ID][cur.runtimeID] = &workspacePinBucket{runtimeID: cur.runtimeID, rev: cur.rev, acked: cur.acked}
 		}
 	}
+	delete(h.a.preview.prior[w.ID], runtimeID)
 	h.a.preview.pins[w.ID] = &workspacePinBucket{
 		runtimeID: runtimeID,
 		rev:       rev,
@@ -569,8 +698,20 @@ func (h pluginHost) RuntimeGone(runtimeID string) {
 			delete(h.a.preview.pins, wsID)
 		}
 	}
+	for _, owners := range h.a.preview.prior {
+		delete(owners, runtimeID)
+	}
 	h.a.preview.wake()
 	h.a.preview.mu.Unlock()
+}
+
+// ownerBucket is owner's pin state in workspace wsID: its live bucket, or
+// what it left when another owner took the bucket over. Call with mu held.
+func (ps *previewState) ownerBucket(wsID, owner string) *workspacePinBucket {
+	if cur := ps.pins[wsID]; cur != nil && cur.runtimeID == owner {
+		return cur
+	}
+	return ps.prior[wsID][owner]
 }
 
 const (
@@ -592,6 +733,7 @@ var pinRegionRe = regexp.MustCompile(` 区域 [\d%,.–-]+$`)
 func (a *App) clearWorkspacePins(wsID string) {
 	a.preview.mu.Lock()
 	delete(a.preview.pins, wsID)
+	delete(a.preview.prior, wsID)
 	a.preview.mu.Unlock()
 }
 
@@ -775,10 +917,8 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 				}
 			}
 			a.preview.mu.Unlock()
-			if len(ackItems) > 0 && rtID != "" && a.Bridge != nil {
-				nctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = a.Bridge.SendNotify(nctx, rtID, "pins.clear", map[string]any{"items": ackItems})
-				cancel()
+			if len(ackItems) > 0 && rtID != "" {
+				a.notifyPinsCleared(rtID, wsID, ackItems)
 			}
 		})
 	}
