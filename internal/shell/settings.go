@@ -20,6 +20,7 @@ const (
 	tabRuntimes = 2
 	tabOther    = 3
 	tabSoul     = 4
+	tabDevices  = 5
 )
 
 // prefsState is the settings page's own state.
@@ -54,6 +55,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{"运行时", "默认运行时、已安装的运行时，以及正在运行的进程。"},
 		{"通用", "默认文件夹、更新与诊断。"},
 		{name, name + " 的名字与说话气质（SOUL.md），在所有运行时之间共用。"},
+		{"设备", "多设备端到端加密、直连与中继、身份认证绑定，以及跨设备远程控制。"},
 	}
 }
 
@@ -86,6 +88,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 			s.runtimeSettings(c, pal)
 		case tabSoul:
 			s.soulSettings(c, pal)
+		case tabDevices:
+			s.devicesSettings(c, pal)
 		default:
 			s.otherSettings(c, pal)
 		}

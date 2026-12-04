@@ -1,11 +1,14 @@
 package shell
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 func (s *Shell) agentName() string {
@@ -78,8 +81,21 @@ func (s *Shell) saveSoul(text string) {
 	s.prefs.soulErr = ""
 	s.prefs.soulSaved = false
 	go func() {
-		err := s.App.Personal.SetSoul(text)
-		soul, _ := s.App.Personal.Soul()
+		var err error
+		var soul personal.Soul
+		if s.isRemote() {
+			if rc := s.remote.activeClient; rc != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				err = rc.Call(ctx, mesh.MethodSoulSave, mesh.SoulSaveRequest{Text: text}, nil)
+				cancel()
+				if err == nil {
+					soul = personal.Soul{Raw: text}
+				}
+			}
+		} else {
+			err = s.App.Personal.SetSoul(text)
+			soul, _ = s.App.Personal.Soul()
+		}
 		s.post(func() {
 			s.prefs.soulSaving = false
 			if err != nil {
@@ -90,6 +106,9 @@ func (s *Shell) saveSoul(text string) {
 			s.prefs.soulLoaded = soul.Raw
 			s.prefs.soulDraft = soul.Raw
 			s.prefs.soulSaved = true
+			if s.isRemote() {
+				s.refreshActiveRemote()
+			}
 		})
 	}()
 }

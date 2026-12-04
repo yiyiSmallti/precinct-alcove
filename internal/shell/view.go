@@ -84,6 +84,7 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
 	col := ui.Column(c).Grow(1).Basis(0).MinWidth(0)
 	sheet(pal, col).Children(func() {
+		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
 		page()
 	})

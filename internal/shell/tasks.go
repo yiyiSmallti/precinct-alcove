@@ -11,6 +11,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -285,11 +286,18 @@ func (s *Shell) focus(id string) {
 func (s *Shell) openTask(v *wsView, id string) {
 	v.current = id
 	s.focus(v.ws.ID)
+	if s.isRemote() {
+		s.fetchRemoteTranscript(v.ws.ID, id)
+	}
 }
 
 // send starts the workspace's runtime if needed and queues the message on
 // task t; a nil t starts a new task.
 func (s *Shell) send(v *wsView, t *taskView, text string) {
+	if s.isRemote() {
+		s.remoteSend(v, t, text)
+		return
+	}
 	if s.startErr != "" {
 		msg := "Alcove 没有正常启动，暂时不能执行任务：" + s.startErr
 		if t == nil {
@@ -395,6 +403,25 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 
 // stop cancels a task's running turn.
 func (s *Shell) stop(v *wsView, t *taskView) {
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		t.stopping, t.err = true, ""
+		wsID, sid := v.ws.ID, t.meta.ID
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			defer cancel()
+			err := rc.Call(ctx, mesh.MethodTaskCancel, mesh.TaskCancelRequest{WorkspaceID: wsID, SessionID: sid}, nil)
+			s.post(func() {
+				if err != nil {
+					t.stopping, t.err = false, "停不下来："+describe(err)
+				}
+			})
+		}()
+		return
+	}
 	t.stopping, t.err = true, ""
 	rt, sid := t.runtimeID, t.meta.ID
 	if rt == "" {
@@ -419,6 +446,10 @@ func (s *Shell) forget(v *wsView, t *taskView) {
 }
 
 func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
+	if s.isRemote() {
+		s.notice = "暂不支持在远程镜像视图中删除远程任务，请在该设备本机操作。"
+		return
+	}
 	if t.session.Running() {
 		return
 	}
@@ -467,6 +498,10 @@ func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 
 // mergeTask merges the task's worktree branch into the workspace.
 func (s *Shell) mergeTask(v *wsView, t *taskView) {
+	if s.isRemote() {
+		s.notice = "暂不支持在远程镜像视图中合并远程工作树分支，请在该设备本机操作。"
+		return
+	}
 	t.merging, t.err = true, ""
 	w := v.ws
 	meta := t.meta

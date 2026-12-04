@@ -1,0 +1,582 @@
+// Package crypto implements Alcove's multi-device end-to-end encryption
+// protocol (alcove-e2ee/1).
+//
+// Every peer-to-peer connection—whether direct LAN/Tailscale TCP or relayed
+// through an untrusted blind relay—runs an ephemeral X25519 key exchange
+// authenticated with both peers' persistent Ed25519 device keys, followed by
+// AES-256-GCM authenticated framing with strictly monotonic nonces.
+// Relays and identity providers never see plaintext traffic or session keys.
+package crypto
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"sync/atomic"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/identity"
+)
+
+const (
+	// ProtocolVersion identifies the E2EE wire protocol in handshake transcripts.
+	ProtocolVersion = "alcove-e2ee/1"
+
+	maxHandshakeFrame = 64 * 1024        // 64 KiB max handshake payload
+	maxDataFrame      = 16 * 1024 * 1024 // 16 MiB max encrypted payload frame
+	maxChunkSize      = 32 * 1024        // 32 KiB per encrypted write frame
+)
+
+// LocalPeer describes the local device participating in a handshake.
+type LocalPeer struct {
+	DeviceID   string
+	DeviceName string
+	PrivateKey ed25519.PrivateKey
+	// PairToken is an optional one-time pairing secret sent by an initiator
+	// during initial device pairing (transmitted inside the encrypted handshake
+	// payload, never in cleartext).
+	PairToken string
+	// AuthClaim is an optional signed identity claim (e.g. OIDC/OAuth binding)
+	// presented inside the encrypted handshake payload.
+	AuthClaim json.RawMessage
+	// DirectAddrs are this device's reachable direct TCP addresses exchanged
+	// inside the encrypted handshake so both sides can dial each other directly.
+	DirectAddrs []string
+	// AccountSecret is an optional shared secret derived from the user's bound
+	// account + trust passphrase. It is NEVER transmitted; only a per-transcript
+	// HMAC-SHA256 proof is exchanged so malicious relays or peers cannot steal
+	// any reusable credentials.
+	AccountSecret []byte
+}
+
+// RemotePeer is the authenticated identity of the peer after a successful handshake.
+type RemotePeer struct {
+	DeviceID        string
+	DeviceName      string
+	PublicKey       ed25519.PublicKey
+	Fingerprint     string
+	SafetyNumber    string
+	PairToken       string
+	AuthClaim       json.RawMessage
+	DirectAddrs     []string
+	AccountVerified bool // true when peer proved knowledge of AccountSecret for this transcript
+}
+
+// Authorizer decides whether an authenticated peer is allowed to complete
+// the connection (e.g., already trusted, valid pairing token, or matching
+// OIDC/OAuth account).
+type Authorizer func(peer RemotePeer) error
+
+type helloWire struct {
+	Protocol  string `json:"p"`
+	Ephemeral []byte `json:"e"` // 32-byte X25519 public key
+	Nonce     []byte `json:"n"` // 32-byte random nonce
+}
+
+type authPayload struct {
+	DeviceID    string          `json:"deviceId"`
+	DeviceName  string          `json:"deviceName"`
+	PublicKey   []byte          `json:"pubKey"` // 32-byte Ed25519 public key
+	Signature   []byte          `json:"sig"`    // 64-byte Ed25519 signature over transcript
+	PairToken   string          `json:"pairToken,omitempty"`
+	AuthClaim   json.RawMessage `json:"authClaim,omitempty"`
+	DirectAddrs []string        `json:"directAddrs,omitempty"`
+	AccountMAC  []byte          `json:"accountMac,omitempty"`
+}
+
+// SecureConn wraps an underlying stream with AES-256-GCM authenticated encryption.
+// It implements io.ReadWriteCloser so upper layers (such as jsonrpc.Conn) operate
+// transparently over the E2EE tunnel.
+type SecureConn struct {
+	raw  io.ReadWriteCloser
+	peer RemotePeer
+
+	rmu   sync.Mutex
+	rAEAD cipher.AEAD
+	rSalt [4]byte
+	rSeq  uint64
+	rBuf  []byte // leftover decrypted bytes from last frame
+
+	wmu    sync.Mutex
+	wAEAD  cipher.AEAD
+	wSalt  [4]byte
+	wSeq   uint64
+	closed atomic.Bool
+}
+
+// Peer returns the cryptographically verified remote peer identity.
+func (c *SecureConn) Peer() RemotePeer { return c.peer }
+
+// HandshakeClient runs the initiator side of alcove-e2ee/1 over raw.
+func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (*SecureConn, error) {
+	if len(local.PrivateKey) != ed25519.PrivateKeySize {
+		return nil, errors.New("invalid local Ed25519 private key")
+	}
+	ephPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("x25519 keygen: %w", err)
+	}
+	clientNonce := make([]byte, 32)
+	if _, err := rand.Read(clientNonce); err != nil {
+		return nil, err
+	}
+	cHello := helloWire{
+		Protocol:  ProtocolVersion,
+		Ephemeral: ephPriv.PublicKey().Bytes(),
+		Nonce:     clientNonce,
+	}
+	cHelloBytes, err := json.Marshal(cHello)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeRawFrame(raw, cHelloBytes); err != nil {
+		return nil, fmt.Errorf("send client hello: %w", err)
+	}
+
+	sHelloBytes, err := readRawFrame(raw, maxHandshakeFrame)
+	if err != nil {
+		return nil, fmt.Errorf("read server hello: %w", err)
+	}
+	var sHello helloWire
+	if err := json.Unmarshal(sHelloBytes, &sHello); err != nil {
+		return nil, fmt.Errorf("decode server hello: %w", err)
+	}
+	if sHello.Protocol != ProtocolVersion || len(sHello.Nonce) != 32 {
+		return nil, errors.New("incompatible E2EE protocol version or server hello")
+	}
+	serverEphPub, err := ecdh.X25519().NewPublicKey(sHello.Ephemeral)
+	if err != nil {
+		return nil, fmt.Errorf("invalid server ephemeral key: %w", err)
+	}
+	shared, err := ephPriv.ECDH(serverEphPub)
+	if err != nil {
+		return nil, fmt.Errorf("x25519 shared secret: %w", err)
+	}
+	defer zeroBytes(shared)
+
+	transcript := handshakeTranscript(cHelloBytes, sHelloBytes)
+	hsC2S, hsS2C, err := deriveHandshakeAEADs(shared, transcript)
+	if err != nil {
+		return nil, err
+	}
+
+	// Read and decrypt ServerAuth.
+	sAuthEnc, err := readRawFrame(raw, maxHandshakeFrame)
+	if err != nil {
+		return nil, fmt.Errorf("read server auth: %w", err)
+	}
+	sAuthPlain, err := openHandshake(hsS2C, 1, sAuthEnc, transcript)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt server auth: %w", err)
+	}
+	var sAuth authPayload
+	if err := json.Unmarshal(sAuthPlain, &sAuth); err != nil {
+		return nil, fmt.Errorf("decode server auth: %w", err)
+	}
+	peer, err := verifyPeerAuth("server", sAuth, transcript, local.PrivateKey.Public().(ed25519.PublicKey), local.AccountSecret)
+	if err != nil {
+		return nil, err
+	}
+	if auth != nil {
+		if err := auth(peer); err != nil {
+			return nil, fmt.Errorf("authorize server: %w", err)
+		}
+	}
+
+	// Build and send encrypted ClientAuth.
+	localPub := local.PrivateKey.Public().(ed25519.PublicKey)
+	sig := ed25519.Sign(local.PrivateKey, signInput("client", transcript))
+	cAuth := authPayload{
+		DeviceID:    local.DeviceID,
+		DeviceName:  local.DeviceName,
+		PublicKey:   localPub,
+		Signature:   sig,
+		PairToken:   local.PairToken,
+		AuthClaim:   local.AuthClaim,
+		DirectAddrs: local.DirectAddrs,
+		AccountMAC:  computeAccountMAC(local.AccountSecret, "client", transcript),
+	}
+	cAuthPlain, err := json.Marshal(cAuth)
+	if err != nil {
+		return nil, err
+	}
+	cAuthEnc := sealHandshake(hsC2S, 1, cAuthPlain, transcript)
+	if err := writeRawFrame(raw, cAuthEnc); err != nil {
+		return nil, fmt.Errorf("send client auth: %w", err)
+	}
+
+	// Wait for encrypted server OK acknowledgment so auth rejections fail handshake cleanly.
+	ackEnc, err := readRawFrame(raw, maxHandshakeFrame)
+	if err != nil {
+		return nil, fmt.Errorf("read server ack: %w", err)
+	}
+	ackPlain, err := openHandshake(hsS2C, 2, ackEnc, transcript)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt server ack: %w", err)
+	}
+	var ack struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error,omitempty"`
+	}
+	if err := json.Unmarshal(ackPlain, &ack); err != nil || !ack.OK {
+		if ack.Error != "" {
+			return nil, fmt.Errorf("remote rejected connection: %s", ack.Error)
+		}
+		return nil, errors.New("remote rejected connection")
+	}
+
+	return newSecureConn(raw, peer, shared, transcript, true)
+}
+
+// HandshakeServer runs the responder side of alcove-e2ee/1 over raw.
+func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (*SecureConn, error) {
+	if len(local.PrivateKey) != ed25519.PrivateKeySize {
+		return nil, errors.New("invalid local Ed25519 private key")
+	}
+	cHelloBytes, err := readRawFrame(raw, maxHandshakeFrame)
+	if err != nil {
+		return nil, fmt.Errorf("read client hello: %w", err)
+	}
+	var cHello helloWire
+	if err := json.Unmarshal(cHelloBytes, &cHello); err != nil {
+		return nil, fmt.Errorf("decode client hello: %w", err)
+	}
+	if cHello.Protocol != ProtocolVersion || len(cHello.Nonce) != 32 {
+		return nil, errors.New("incompatible E2EE protocol version or client hello")
+	}
+	clientEphPub, err := ecdh.X25519().NewPublicKey(cHello.Ephemeral)
+	if err != nil {
+		return nil, fmt.Errorf("invalid client ephemeral key: %w", err)
+	}
+
+	ephPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("x25519 keygen: %w", err)
+	}
+	serverNonce := make([]byte, 32)
+	if _, err := rand.Read(serverNonce); err != nil {
+		return nil, err
+	}
+	sHello := helloWire{
+		Protocol:  ProtocolVersion,
+		Ephemeral: ephPriv.PublicKey().Bytes(),
+		Nonce:     serverNonce,
+	}
+	sHelloBytes, err := json.Marshal(sHello)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeRawFrame(raw, sHelloBytes); err != nil {
+		return nil, fmt.Errorf("send server hello: %w", err)
+	}
+
+	shared, err := ephPriv.ECDH(clientEphPub)
+	if err != nil {
+		return nil, fmt.Errorf("x25519 shared secret: %w", err)
+	}
+	defer zeroBytes(shared)
+
+	transcript := handshakeTranscript(cHelloBytes, sHelloBytes)
+	hsC2S, hsS2C, err := deriveHandshakeAEADs(shared, transcript)
+	if err != nil {
+		return nil, err
+	}
+
+	// Send encrypted ServerAuth.
+	localPub := local.PrivateKey.Public().(ed25519.PublicKey)
+	sig := ed25519.Sign(local.PrivateKey, signInput("server", transcript))
+	sAuth := authPayload{
+		DeviceID:    local.DeviceID,
+		DeviceName:  local.DeviceName,
+		PublicKey:   localPub,
+		Signature:   sig,
+		AuthClaim:   local.AuthClaim,
+		DirectAddrs: local.DirectAddrs,
+		AccountMAC:  computeAccountMAC(local.AccountSecret, "server", transcript),
+	}
+	sAuthPlain, err := json.Marshal(sAuth)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeRawFrame(raw, sealHandshake(hsS2C, 1, sAuthPlain, transcript)); err != nil {
+		return nil, fmt.Errorf("send server auth: %w", err)
+	}
+
+	// Read and verify ClientAuth.
+	cAuthEnc, err := readRawFrame(raw, maxHandshakeFrame)
+	if err != nil {
+		return nil, fmt.Errorf("read client auth: %w", err)
+	}
+	cAuthPlain, err := openHandshake(hsC2S, 1, cAuthEnc, transcript)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt client auth: %w", err)
+	}
+	var cAuth authPayload
+	if err := json.Unmarshal(cAuthPlain, &cAuth); err != nil {
+		return nil, fmt.Errorf("decode client auth: %w", err)
+	}
+	peer, err := verifyPeerAuth("client", cAuth, transcript, localPub, local.AccountSecret)
+	if err != nil {
+		sendServerAck(raw, hsS2C, transcript, false, err.Error())
+		return nil, err
+	}
+	if auth != nil {
+		if err := auth(peer); err != nil {
+			sendServerAck(raw, hsS2C, transcript, false, err.Error())
+			return nil, fmt.Errorf("authorize client: %w", err)
+		}
+	}
+	if err := sendServerAck(raw, hsS2C, transcript, true, ""); err != nil {
+		return nil, fmt.Errorf("send server ack: %w", err)
+	}
+
+	return newSecureConn(raw, peer, shared, transcript, false)
+}
+
+func sendServerAck(raw io.Writer, hsS2C cipher.AEAD, transcript []byte, ok bool, errMsg string) error {
+	b, _ := json.Marshal(struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error,omitempty"`
+	}{OK: ok, Error: errMsg})
+	return writeRawFrame(raw, sealHandshake(hsS2C, 2, b, transcript))
+}
+
+func verifyPeerAuth(role string, p authPayload, transcript []byte, localPub ed25519.PublicKey, accountSecret []byte) (RemotePeer, error) {
+	if p.DeviceID == "" || len(p.PublicKey) != ed25519.PublicKeySize || len(p.Signature) != ed25519.SignatureSize {
+		return RemotePeer{}, errors.New("malformed peer auth payload")
+	}
+	pub := ed25519.PublicKey(p.PublicKey)
+	if !ed25519.Verify(pub, signInput(role, transcript), p.Signature) {
+		return RemotePeer{}, errors.New("peer Ed25519 signature verification failed")
+	}
+	acctOK := false
+	if len(accountSecret) > 0 && len(p.AccountMAC) > 0 {
+		want := computeAccountMAC(accountSecret, role, transcript)
+		acctOK = hmac.Equal(p.AccountMAC, want)
+	}
+	return RemotePeer{
+		DeviceID:        p.DeviceID,
+		DeviceName:      p.DeviceName,
+		PublicKey:       pub,
+		Fingerprint:     identity.Fingerprint(pub),
+		SafetyNumber:    identity.SafetyNumber(localPub, pub),
+		PairToken:       p.PairToken,
+		AuthClaim:       p.AuthClaim,
+		DirectAddrs:     p.DirectAddrs,
+		AccountVerified: acctOK,
+	}, nil
+}
+
+func computeAccountMAC(secret []byte, role string, transcript []byte) []byte {
+	if len(secret) == 0 {
+		return nil
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("alcove-acct-v1:"))
+	mac.Write([]byte(role))
+	mac.Write([]byte{':'})
+	mac.Write(transcript)
+	return mac.Sum(nil)
+}
+
+func handshakeTranscript(cHello, sHello []byte) []byte {
+	h := sha256.New()
+	h.Write([]byte(ProtocolVersion))
+	h.Write([]byte{0})
+	h.Write(cHello)
+	h.Write([]byte{0})
+	h.Write(sHello)
+	return h.Sum(nil)
+}
+
+func signInput(role string, transcript []byte) []byte {
+	out := make([]byte, 0, len(ProtocolVersion)+len(role)+2+len(transcript))
+	out = append(out, ProtocolVersion...)
+	out = append(out, ':')
+	out = append(out, role...)
+	out = append(out, ':')
+	out = append(out, transcript...)
+	return out
+}
+
+func deriveHandshakeAEADs(shared, transcript []byte) (c2s, s2c cipher.AEAD, err error) {
+	c2sKey, err := hkdf.Key(sha256.New, shared, transcript, "alcove-e2ee/1/hs-c2s", 32)
+	if err != nil {
+		return nil, nil, err
+	}
+	s2cKey, err := hkdf.Key(sha256.New, shared, transcript, "alcove-e2ee/1/hs-s2c", 32)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer zeroBytes(c2sKey)
+	defer zeroBytes(s2cKey)
+	c2s, err = newGCM(c2sKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	s2c, err = newGCM(s2cKey)
+	return c2s, s2c, err
+}
+
+func newSecureConn(raw io.ReadWriteCloser, peer RemotePeer, shared, transcript []byte, isClient bool) (*SecureConn, error) {
+	c2sMat, err := hkdf.Key(sha256.New, shared, transcript, "alcove-e2ee/1/app-c2s", 36)
+	if err != nil {
+		return nil, err
+	}
+	s2cMat, err := hkdf.Key(sha256.New, shared, transcript, "alcove-e2ee/1/app-s2c", 36)
+	if err != nil {
+		return nil, err
+	}
+	defer zeroBytes(c2sMat)
+	defer zeroBytes(s2cMat)
+
+	c2sAEAD, err := newGCM(c2sMat[:32])
+	if err != nil {
+		return nil, err
+	}
+	s2cAEAD, err := newGCM(s2cMat[:32])
+	if err != nil {
+		return nil, err
+	}
+	var c2sSalt, s2cSalt [4]byte
+	copy(c2sSalt[:], c2sMat[32:36])
+	copy(s2cSalt[:], s2cMat[32:36])
+
+	sc := &SecureConn{raw: raw, peer: peer}
+	if isClient {
+		sc.wAEAD, sc.wSalt = c2sAEAD, c2sSalt
+		sc.rAEAD, sc.rSalt = s2cAEAD, s2cSalt
+	} else {
+		sc.wAEAD, sc.wSalt = s2cAEAD, s2cSalt
+		sc.rAEAD, sc.rSalt = c2sAEAD, c2sSalt
+	}
+	return sc, nil
+}
+
+func newGCM(key []byte) (cipher.AEAD, error) {
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(blk)
+}
+
+func sealHandshake(aead cipher.AEAD, seq uint64, plain, ad []byte) []byte {
+	var nonce [12]byte
+	binary.BigEndian.PutUint64(nonce[4:], seq)
+	return aead.Seal(nil, nonce[:], plain, ad)
+}
+
+func openHandshake(aead cipher.AEAD, seq uint64, ct, ad []byte) ([]byte, error) {
+	var nonce [12]byte
+	binary.BigEndian.PutUint64(nonce[4:], seq)
+	return aead.Open(nil, nonce[:], ct, ad)
+}
+
+// Read decrypts data from the peer.
+func (c *SecureConn) Read(p []byte) (int, error) {
+	c.rmu.Lock()
+	defer c.rmu.Unlock()
+
+	if len(c.rBuf) > 0 {
+		n := copy(p, c.rBuf)
+		c.rBuf = c.rBuf[n:]
+		return n, nil
+	}
+	ct, err := readRawFrame(c.raw, maxDataFrame)
+	if err != nil {
+		return 0, err
+	}
+	var nonce [12]byte
+	copy(nonce[:4], c.rSalt[:])
+	binary.BigEndian.PutUint64(nonce[4:], c.rSeq)
+	plain, err := c.rAEAD.Open(nil, nonce[:], ct, nil)
+	if err != nil {
+		return 0, fmt.Errorf("e2ee decrypt frame %d: %w", c.rSeq, err)
+	}
+	c.rSeq++
+	n := copy(p, plain)
+	if n < len(plain) {
+		c.rBuf = append(c.rBuf[:0], plain[n:]...)
+	}
+	return n, nil
+}
+
+// Write encrypts and frames p for the peer.
+func (c *SecureConn) Write(p []byte) (int, error) {
+	if c.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	if c.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	written := 0
+	for len(p) > 0 {
+		chunk := p
+		if len(chunk) > maxChunkSize {
+			chunk = p[:maxChunkSize]
+		}
+		var nonce [12]byte
+		copy(nonce[:4], c.wSalt[:])
+		binary.BigEndian.PutUint64(nonce[4:], c.wSeq)
+		ct := c.wAEAD.Seal(nil, nonce[:], chunk, nil)
+		if err := writeRawFrame(c.raw, ct); err != nil {
+			return written, err
+		}
+		c.wSeq++
+		written += len(chunk)
+		p = p[len(chunk):]
+	}
+	return written, nil
+}
+
+// Close closes the underlying transport stream immediately without waiting on
+// a blocked writer, so stalled peers can always be disconnected cleanly.
+func (c *SecureConn) Close() error {
+	c.closed.Store(true)
+	return c.raw.Close()
+}
+
+func writeRawFrame(w io.Writer, payload []byte) error {
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)))
+	if _, err := w.Write(hdr[:]); err != nil {
+		return err
+	}
+	_, err := w.Write(payload)
+	return err
+}
+
+func readRawFrame(r io.Reader, maxLen int) ([]byte, error) {
+	var hdr [4]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return nil, err
+	}
+	n := binary.BigEndian.Uint32(hdr[:])
+	if int(n) > maxLen {
+		return nil, fmt.Errorf("frame length %d exceeds limit %d", n, maxLen)
+	}
+	buf := make([]byte, n)
+	if _, err := io.ReadFull(r, buf); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+func zeroBytes(b []byte) {
+	for i := range b {
+		b[i] = 0
+	}
+}

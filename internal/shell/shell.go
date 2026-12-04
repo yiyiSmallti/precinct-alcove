@@ -26,6 +26,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -125,6 +126,7 @@ type Shell struct {
 	runtimes     runtimesState
 	saves        transcriptSaves
 	prefs        prefsState
+	remote       remoteState
 	sidecarCalls sidecarCalls // nil: App.Sidecars
 }
 
@@ -235,7 +237,13 @@ func (s *Shell) now(fn func()) {
 // meanwhile, and falls back to the first workspace or the settings page if
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
+	if s.App != nil && s.App.Mesh != nil {
+		s.App.Mesh.OnPeersChanged = s.refreshPeers
+		s.App.Mesh.OnNotification = s.OnMeshNotification
+		s.App.Mesh.OnPeerConnected = s.OnMeshPeerConnected
+	}
 	s.reload()
+	s.refreshPeers()
 	s.post(func() {
 		s.preparing = s.scratchID == ""
 		s.openFirst()
@@ -360,43 +368,45 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 	// the window's: adopt it by its workspace.
 	ws := s.App.RuntimeWorkspace(runtimeID)
 	s.post(func() {
-		v := s.runtimeView(runtimeID, ws)
-		if v == nil {
-			return
-		}
-		sid := events.SessionOf(e.Params)
-		t := v.tasks[sid]
-		if t == nil && !taskSession(sid) {
-			// A subagent's progress goes to the task that started it.
-			for _, tk := range v.tasks {
-				finished := tk.session.Finished
-				applied := tk.session.Apply(e.Method, e.Params)
-				if tk.session.Finished != finished {
-					s.staleFiles(v.ws.Dir) // a subagent's call may have written files
-				}
-				if applied {
-					if e.Method == "subagent.finished" {
-						s.saveTranscript(v, tk)
+		s.withLocalState(func() {
+			v := s.runtimeView(runtimeID, ws)
+			if v == nil {
+				return
+			}
+			sid := events.SessionOf(e.Params)
+			t := v.tasks[sid]
+			if t == nil && !taskSession(sid) {
+				// A subagent's progress goes to the task that started it.
+				for _, tk := range v.tasks {
+					finished := tk.session.Finished
+					applied := tk.session.Apply(e.Method, e.Params)
+					if tk.session.Finished != finished {
+						s.staleFiles(v.ws.Dir) // a subagent's call may have written files
 					}
-					return
+					if applied {
+						if e.Method == "subagent.finished" {
+							s.saveTranscript(v, tk)
+						}
+						return
+					}
 				}
+				return
 			}
-			return
-		}
-		if t == nil {
-			if !taskSession(sid) {
-				return // subagents and sessions Alcove did not start
-			}
-			meta := tasks.Task{ID: sid, Source: s.sourceOf(v.ws, sid)}
-			if s.App != nil {
-				if saved, ok := s.App.Tasks.Get(v.ws.ID, sid); ok {
-					meta = saved
+			if t == nil {
+				if !taskSession(sid) {
+					return // subagents and sessions Alcove did not start
 				}
+				meta := tasks.Task{ID: sid, Source: s.sourceOf(v.ws, sid)}
+				if s.App != nil {
+					if saved, ok := s.App.Tasks.Get(v.ws.ID, sid); ok {
+						meta = saved
+					}
+				}
+				t = s.addTask(v, meta)
 			}
-			t = s.addTask(v, meta)
-		}
-		t.runtimeID = runtimeID
-		s.apply(v, t, e)
+			t.runtimeID = runtimeID
+			s.apply(v, t, e)
+		})
 	})
 }
 
@@ -404,57 +414,63 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 // runtime; a crash is shown.
 func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 	s.post(func() {
-		id := s.byRuntime[runtimeID]
-		delete(s.byRuntime, runtimeID)
-		v := s.views[id]
-		if v == nil {
-			return
-		}
-		if v.runtimeID == runtimeID {
-			v.runtimeID = ""
-		}
-		// A call cut off by the exit gets no result, but may have written
-		// files: the file tree reads the workspace again.
-		s.staleFiles(v.ws.Dir)
-		exitedKind := alrt.NormalizeKind(k.Kind)
-		for _, t := range v.tasks {
-			if t.runtimeID != runtimeID && !(t.runtimeID == "" && t.meta.RuntimeKind() == exitedKind) {
-				continue
-			}
-			t.runtimeID = ""
-			stopped := t.session.Exited()
-			if t.session.Running() {
-				t.session.Status = "idle"
-				if err != nil {
-					t.err = "运行时退出：" + err.Error()
-				}
-				stopped = true
-			}
-			if stopped {
-				s.saveTranscript(v, t)
-			}
-			t.stopping = false
-		}
-		// Requests of the gone runtime can no longer be answered.
-		keptA := v.approvals[:0]
-		for _, a := range v.approvals {
-			if a.runtimeID == runtimeID || a.runtimeID == "" {
-				close(a.answer)
-			} else {
-				keptA = append(keptA, a)
-			}
-		}
-		v.approvals = keptA
-		keptQ := v.questions[:0]
-		for _, q := range v.questions {
-			if q.runtimeID == runtimeID || q.runtimeID == "" {
-				close(q.cancel)
-			} else {
-				keptQ = append(keptQ, q)
-			}
-		}
-		v.questions = keptQ
+		s.withLocalState(func() {
+			s.onExitLocal(k, runtimeID, err)
+		})
 	})
+}
+
+func (s *Shell) onExitLocal(k alrt.Key, runtimeID string, err error) {
+	id := s.byRuntime[runtimeID]
+	delete(s.byRuntime, runtimeID)
+	v := s.views[id]
+	if v == nil {
+		return
+	}
+	if v.runtimeID == runtimeID {
+		v.runtimeID = ""
+	}
+	// A call cut off by the exit gets no result, but may have written
+	// files: the file tree reads the workspace again.
+	s.staleFiles(v.ws.Dir)
+	exitedKind := alrt.NormalizeKind(k.Kind)
+	for _, t := range v.tasks {
+		if t.runtimeID != runtimeID && !(t.runtimeID == "" && t.meta.RuntimeKind() == exitedKind) {
+			continue
+		}
+		t.runtimeID = ""
+		stopped := t.session.Exited()
+		if t.session.Running() {
+			t.session.Status = "idle"
+			if err != nil {
+				t.err = "运行时退出：" + err.Error()
+			}
+			stopped = true
+		}
+		if stopped {
+			s.saveTranscript(v, t)
+		}
+		t.stopping = false
+	}
+	// Requests of the gone runtime can no longer be answered.
+	keptA := v.approvals[:0]
+	for _, a := range v.approvals {
+		if a.runtimeID == runtimeID || a.runtimeID == "" {
+			close(a.answer)
+		} else {
+			keptA = append(keptA, a)
+		}
+	}
+	v.approvals = keptA
+	keptQ := v.questions[:0]
+	for _, q := range v.questions {
+		if q.runtimeID == runtimeID || q.runtimeID == "" {
+			close(q.cancel)
+		} else {
+			keptQ = append(keptQ, q)
+		}
+	}
+	v.questions = keptQ
 }
 
 func (s *Shell) runtimeWorkspace(runtimeID string) string {
@@ -514,15 +530,17 @@ func (s *Shell) Approve(ctx context.Context, runtimeID string, req alrt.Approval
 	ok := false
 	ws := s.runtimeWorkspace(runtimeID)
 	s.now(func() {
-		if v := s.runtimeView(runtimeID, ws); v != nil {
-			v.approvals = append(v.approvals, a)
-			ok = true
-		}
+		s.withLocalState(func() {
+			if v := s.runtimeView(runtimeID, ws); v != nil {
+				v.approvals = append(v.approvals, a)
+				ok = true
+			}
+		})
 	})
 	if !ok {
 		return alrt.Rejected, nil // nobody to ask: deny
 	}
-	defer s.post(func() { s.dropApproval(runtimeID, a) })
+	defer s.post(func() { s.withLocalState(func() { s.dropApproval(runtimeID, a) }) })
 	select {
 	case out, open := <-a.answer:
 		if !open {
@@ -557,23 +575,27 @@ func (s *Shell) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.
 	ok := false
 	ws := s.runtimeWorkspace(runtimeID)
 	s.now(func() {
-		if v := s.runtimeView(runtimeID, ws); v != nil {
-			v.questions = append(v.questions, q)
-			ok = true
-		}
+		s.withLocalState(func() {
+			if v := s.runtimeView(runtimeID, ws); v != nil {
+				v.questions = append(v.questions, q)
+				ok = true
+			}
+		})
 	})
 	if !ok {
 		return nil, errors.New("no window to ask in")
 	}
 	defer s.post(func() {
-		if v := s.views[s.byRuntime[runtimeID]]; v != nil {
-			for i, x := range v.questions {
-				if x == q {
-					v.questions = append(v.questions[:i], v.questions[i+1:]...)
-					break
+		s.withLocalState(func() {
+			if v := s.views[s.byRuntime[runtimeID]]; v != nil {
+				for i, x := range v.questions {
+					if x == q {
+						v.questions = append(v.questions[:i], v.questions[i+1:]...)
+						break
+					}
 				}
 			}
-		}
+		})
 	})
 	select {
 	case ans := <-q.answer:
@@ -622,6 +644,11 @@ func (s *Shell) Unregister(plugin, id string) {
 
 // createWorkspace asks for a folder and adds it.
 func (s *Shell) createWorkspace() {
+	if s.isRemote() {
+		s.remote.newWSOpen = true
+		s.remote.newWSErr = ""
+		return
+	}
 	if s.PickFolder == nil {
 		return
 	}
@@ -673,6 +700,30 @@ func (s *Shell) setScratchDir(dir string) {
 }
 
 func (s *Shell) removeWorkspace(id string) {
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			err := rc.Call(ctx, mesh.MethodWorkspaceRemove, mesh.WorkspaceIDRequest{ID: id}, nil)
+			s.post(func() {
+				if err != nil {
+					s.notice = "无法移除远程工作区：" + describe(err)
+					return
+				}
+				delete(s.views, id)
+				if s.page == pageWS+id {
+					s.page = ""
+					s.openFirst()
+				}
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		err := s.App.RemoveWorkspace(context.Background(), id)
 		s.reload()
@@ -696,6 +747,34 @@ func (s *Shell) removeWorkspace(id string) {
 
 func (s *Shell) addCredential() {
 	f := s.form
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			p, _ := providerNamed(f.provider)
+			err := rc.Call(ctx, mesh.MethodCredentialAdd, mesh.CredentialAddRequest{
+				Provider: p.ID,
+				Protocol: protocolNamed(f.protocol),
+				Label:    f.label,
+				BaseURL:  strings.TrimSpace(f.baseURL),
+				Model:    f.model,
+				Key:      f.key,
+			}, nil)
+			s.post(func() {
+				if err != nil {
+					s.form.err = describe(err)
+					return
+				}
+				s.form = credForm{}
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		var c *credentials.Credential
 		var err error
@@ -725,6 +804,25 @@ func (s *Shell) addCredential() {
 }
 
 func (s *Shell) removeCredential(id string) {
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			err := rc.Call(ctx, mesh.MethodCredentialRemove, mesh.CredentialIDRequest{ID: id}, nil)
+			s.post(func() {
+				if err != nil {
+					s.notice = "无法删除远程凭据：" + describe(err)
+					return
+				}
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		err := s.App.Creds.Remove(id)
 		st, _ := s.App.Settings()
@@ -747,6 +845,26 @@ func (s *Shell) removeCredential(id string) {
 }
 
 func (s *Shell) saveSettings(st app.Settings) {
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			err := rc.Call(ctx, mesh.MethodSettingsSave, st, nil)
+			s.post(func() {
+				if err != nil {
+					s.notice = "无法保存远程设置：" + describe(err)
+					return
+				}
+				s.settings = st
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		err := s.App.SaveSettings(st)
 		s.reload()
@@ -841,6 +959,23 @@ func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
 
 // switchModel makes model of credential id the one tasks run with.
 func (s *Shell) switchModel(id, model string) {
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			err := rc.Call(ctx, mesh.MethodCredentialSetModel, mesh.CredentialSetModelRequest{ID: id, Model: model}, nil)
+			if err != nil {
+				s.post(func() { s.notice = "无法切换远程模型：" + describe(err) })
+				return
+			}
+			s.refreshActiveRemote()
+		}()
+		return
+	}
 	go func() {
 		st, err := s.App.Settings()
 		if err == nil && st.DefaultCredential != id {

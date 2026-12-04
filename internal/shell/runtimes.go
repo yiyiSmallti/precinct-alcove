@@ -1,12 +1,14 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -202,7 +204,12 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 	})
 	ui.Text(c, "Pi（@precinct/pi）与 Codex（@precinct/codex）可在侧栏「插件」页按需安装；卸载后已绑定该运行时的旧任务会明确提示未安装，不会静默降级到其它运行时。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 2)
 
-	list := s.App.RunningRuntimes()
+	var list []alrt.Info
+	if s.isRemote() {
+		list = s.remote.remoteRuntimes
+	} else {
+		list = s.App.RunningRuntimes()
+	}
 	settingsGroup(c, pal, fmt.Sprintf("运行中 · %d", len(list)), func() {
 		if len(list) == 0 {
 			ui.Text(c, "没有运行中的运行时。在工作区里发消息时按需启动，空闲 10 分钟后自动退出。").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
@@ -263,7 +270,19 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 		})
 		pinned := info.Pinned
 		if toggle(c, &pinned).Label("钉住").Disabled(stopping).Changed() && !stopping {
-			s.App.PinRuntime(info.Key, pinned)
+			if s.isRemote() {
+				if rc := s.remote.activeClient; rc != nil {
+					k, p := info.Key, pinned
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+						defer cancel()
+						_ = rc.Call(ctx, mesh.MethodRuntimePin, mesh.RuntimePinRequest{Key: k, Pin: p}, nil)
+						s.refreshActiveRemote()
+					}()
+				}
+			} else {
+				s.App.PinRuntime(info.Key, pinned)
+			}
 		}
 		var b ui.Element
 		if st.confirm == key {
@@ -301,11 +320,22 @@ func (s *Shell) stopRuntime(k alrt.Key) {
 	st.confirm, st.stopping[key] = "", true
 	delete(st.errs, key)
 	go func() {
-		err := s.App.StopRuntime(k)
+		var err error
+		if s.isRemote() {
+			if rc := s.remote.activeClient; rc != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				err = rc.Call(ctx, mesh.MethodRuntimeStop, mesh.RuntimeStopRequest{Key: k}, nil)
+				cancel()
+			}
+		} else {
+			err = s.App.StopRuntime(k)
+		}
 		s.post(func() {
 			delete(st.stopping, key)
 			if err != nil {
 				st.errs[key] = "停止时出错：" + err.Error()
+			} else if s.isRemote() {
+				s.refreshActiveRemote()
 			}
 		})
 	}()
