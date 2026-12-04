@@ -28,6 +28,18 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/profile"
 )
 
+func useDSH(t *testing.T, a *app.App) {
+	t.Helper()
+	st, err := a.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.DefaultRuntime = "dsh"
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestApp(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
@@ -56,14 +68,7 @@ func TestApp(t *testing.T) {
 		return
 	}
 	defer a.Close()
-	st, err := a.Settings()
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.DefaultRuntime = "dsh"
-	if err := a.SaveSettings(st); err != nil {
-		t.Fatal(err)
-	}
+	useDSH(t, a)
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 
@@ -103,7 +108,10 @@ func TestApp(t *testing.T) {
 	// 2b. A custom endpoint: the bridge registers the route from the
 	// launch variables, and a turn reaches it with its own key.
 	cc, err := a.Creds.AddCustom("自定义假模型", model.URL, "anthropic-messages", "sk-e2e-custom", "fake-custom")
-	st, _ = a.Settings()
+	st, settingsErr := a.Settings()
+	if settingsErr != nil {
+		t.Fatal(settingsErr)
+	}
 	prev := st.DefaultCredential
 	if err == nil {
 		st.DefaultCredential = cc.ID

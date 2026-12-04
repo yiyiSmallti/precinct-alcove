@@ -149,6 +149,7 @@ func TestWebSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 
 	search := startSearchService(t)
 	chat, err := fakemodel.Start(0)

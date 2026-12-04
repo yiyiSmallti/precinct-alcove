@@ -58,7 +58,7 @@ func TestDiagnostics(t *testing.T) {
 	}
 	defer model.Close()
 	a.Creds.Add("假模型", "deepseek-official", model.URL, key, "")
-	a.SaveSettings(app.Settings{})
+	useDSH(t, a)
 
 	// A real turn, so there are decisions and runtime logs to export.
 	dir := filepath.Join(work, "proj")

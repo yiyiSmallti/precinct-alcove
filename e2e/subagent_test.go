@@ -62,6 +62,7 @@ func TestSubagentAndRuntimePanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 
 	// The parent delegates; the subagent (its first message is the
 	// delegated prompt) runs one command and answers.

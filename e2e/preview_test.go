@@ -446,6 +446,7 @@ func TestPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 	model, err := fakemodel.Start(1)
 	if err != nil {
 		t.Fatal(err)
@@ -1197,6 +1198,7 @@ func TestPreviewClick(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 	model, err := fakemodel.Start(1)
 	if err != nil {
 		t.Fatal(err)

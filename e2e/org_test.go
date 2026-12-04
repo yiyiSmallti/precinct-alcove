@@ -54,11 +54,7 @@ func TestOrgWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	// This suite exercises the dsh profile and bridge with an owner hook.
-	st, err := a.Settings()
-	standaloneStoreMust(t, err)
-	st.DefaultRuntime = "dsh"
-	standaloneStoreMust(t, a.SaveSettings(st))
+	useDSH(t, a)
 	a.Sidecars.Services.Log = rec.log
 
 	personal, err := fakemodel.Start(1)
@@ -154,9 +150,10 @@ func TestOrgWorkspace(t *testing.T) {
 	pdir := filepath.Join(work, "personal-ws")
 	os.MkdirAll(pdir, 0o755)
 	pw, err := a.CreateWorkspace(ctx, "个人", pdir)
-	if err == nil {
-		p, err = a.OpenWorkspace(ctx, pw.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
+	p, err = a.OpenWorkspace(ctx, pw.ID)
 	if err == nil {
 		err = turn(ctx, p, "personal-"+fmt.Sprint(time.Now().UnixNano()))
 	}
