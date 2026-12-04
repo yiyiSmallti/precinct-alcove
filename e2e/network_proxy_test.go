@@ -275,7 +275,8 @@ func TestNetworkProxy(t *testing.T) {
 	// Userinfo must be absent from the actual exported ZIP, not just a display helper.
 	authenticated, err := url.Parse(proxy.URL)
 	must(err)
-	password := "proxy-test-" + "password"
+	// & is stored JSON-escaped (\u0026); = and ; stay literal. Both forms must go.
+	password := "proxy&test=pass;" + "word"
 	authenticated.User = url.UserPassword("proxy-test-user", password)
 	st.NetworkProxy = netproxy.Settings{Mode: "manual", URL: authenticated.String()}
 	must(a.SaveSettings(st))
@@ -293,7 +294,7 @@ func TestNetworkProxy(t *testing.T) {
 		rc.Close()
 		contents.Write(b)
 	}
-	check("diagnostic ZIP redacts proxy username and password", !strings.Contains(contents.String(), "proxy-test-user") && !strings.Contains(contents.String(), password), "settings.json exported with userinfo removed")
+	check("diagnostic ZIP redacts proxy username and password", !strings.Contains(contents.String(), "proxy-test-user") && !strings.Contains(contents.String(), password) && !strings.Contains(contents.String(), "test=pass;word"), "settings.json exported with userinfo removed")
 
 	must(a.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "proxy-redaction", Title: "redaction", Plugin: "@precinct/e2e", Command: "/bin/sh", Args: []string{"-c", `printf '%s\n' "$1" >&2; exec "$2"`, "proxy-stderr", authenticated.String(), fake}}))
 	redactedProcess := launch("chat-proxy-redaction", "proxy-redaction")
