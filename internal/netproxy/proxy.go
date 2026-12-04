@@ -163,7 +163,12 @@ func (v Values) Fingerprint() string {
 	return fmt.Sprintf("\nproxy:%x", sha256.Sum256([]byte(v.HTTP+"\x00"+v.HTTPS+"\x00"+v.NoProxy)))
 }
 
-var userinfo = regexp.MustCompile(`(?i)(https?://)[^/\s"'<>\\]*@`)
+// UserinfoPattern finds the userinfo of an http(s) URL: every character url.Parse
+// accepts there (RFC 3986 unreserved, sub-delims, ':', '%', '@'), plus JSON escapes
+// such as \u0026, so a password with ' or & is caught raw or serialized.
+var UserinfoPattern = regexp.MustCompile(`(?i)(https?://)(?:[a-z0-9\-._~!$&'()*+,;=:%@]|\\.)*@`)
+
+var userinfo = UserinfoPattern
 
 func Redact(text string) string { return userinfo.ReplaceAllString(text, "${1}[redacted]@") }
 
