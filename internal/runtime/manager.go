@@ -16,6 +16,15 @@ import (
 // (PRD F7): no entry point may start a runtime.
 var ErrLocalDisabled = errors.New("local execution is disabled by policy")
 
+// ErrRestarted is returned by Ensure when a concurrent Stop invalidated the
+// launch that was in flight.
+var ErrRestarted = errors.New("runtime stopped while starting")
+
+type startState struct {
+	done    chan struct{}
+	stopped bool
+}
+
 // Key identifies one runtime: a profile and runtime kind run in a directory.
 // Workspaces may have one per Kind (ADR 0005, ADR 0007); plugins with
 // background ensure their own dsh profile.
@@ -89,7 +98,7 @@ type Manager struct {
 
 	mu        sync.Mutex
 	procs     map[Key]*Process
-	starting  map[Key]chan struct{}
+	starting  map[Key]*startState
 	pinned    map[Key]bool
 	providers map[string]ProviderSpec
 }
@@ -241,7 +250,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 	for {
 		m.mu.Lock()
 		if m.procs == nil {
-			m.procs, m.starting = map[Key]*Process{}, map[Key]chan struct{}{}
+			m.procs, m.starting = map[Key]*Process{}, map[Key]*startState{}
 		}
 		if p := m.procs[k]; p != nil {
 			select {
@@ -249,26 +258,45 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				// Stopped or crashed, and watch has not evicted it yet.
 				delete(m.procs, k)
 			default:
-				m.mu.Unlock()
+				if p.Stopping() {
+					m.mu.Unlock()
+					select {
+					case <-p.Exited():
+					case <-ctx.Done():
+						if spec.OnCleanup != nil {
+							spec.OnCleanup()
+						}
+						return nil, ctx.Err()
+					}
+					continue
+				}
 				// Check at reuse, including after waiting for a concurrent
 				// launch. The process environment cannot change in place.
 				if p.Spec.ReadOnly != spec.ReadOnly {
 					if p.Busy() || p.Held() {
+						m.mu.Unlock()
 						if spec.OnCleanup != nil {
 							spec.OnCleanup()
 						}
 						return nil, errors.New("工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试")
 					}
-					p.Stop(0)
+					first := p.markStopping()
+					m.mu.Unlock()
+					if first {
+						_ = p.shutdown(0)
+					} else {
+						<-p.Exited()
+					}
 					continue
 				}
+				m.mu.Unlock()
 				if spec.OnCleanup != nil {
 					spec.OnCleanup()
 				}
 				return p, nil
 			}
 		}
-		wait, busy := m.starting[k]
+		st, busy := m.starting[k]
 		if !busy {
 			if spec.Kind != KindDSH && spec.Kind != KindIndex {
 				sp, ok := m.providers[spec.Kind]
@@ -282,24 +310,25 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				spec.Command = sp.Command
 				spec.Args = append([]string(nil), sp.Args...)
 			}
-			done := make(chan struct{})
-			m.starting[k] = done
+			st = &startState{done: make(chan struct{})}
+			m.starting[k] = st
 			m.mu.Unlock()
 			if spec.Bridge == nil {
 				spec.Bridge = m.Bridge
 			}
 			spec.RuntimeModules = m.RuntimeModules
 			p, err := Launch(ctx, m.CLI, spec)
-			var revoked bool
+			var revoked, stopped bool
 			m.mu.Lock()
 			delete(m.starting, k)
+			stopped = st.stopped
 			if err == nil {
 				if spec.Kind != KindDSH && spec.Kind != KindIndex {
 					if _, ok := m.providers[spec.Kind]; !ok {
 						revoked = true
 					}
 				}
-				if !revoked {
+				if !revoked && !stopped {
 					m.procs[k] = p
 					if m.pinned[k] {
 						p.Pin(true)
@@ -307,12 +336,18 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				}
 			}
 			m.mu.Unlock()
-			close(done)
-			if revoked {
-				_ = p.Stop(DefaultStopGrace)
-				<-p.Exited()
-				return nil, fmt.Errorf("运行时 %q 已停用", spec.Kind)
+			if revoked || stopped {
+				if err == nil {
+					_ = p.Stop(DefaultStopGrace)
+					<-p.Exited()
+				}
+				close(st.done)
+				if revoked {
+					return nil, fmt.Errorf("运行时 %q 已停用", spec.Kind)
+				}
+				return nil, ErrRestarted
 			}
+			close(st.done)
 			if err != nil {
 				return nil, err
 			}
@@ -321,7 +356,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 		}
 		m.mu.Unlock()
 		select {
-		case <-wait:
+		case <-st.done:
 		case <-ctx.Done():
 			if spec.OnCleanup != nil {
 				spec.OnCleanup()
@@ -401,21 +436,30 @@ func (m *Manager) Stop(k Key) error {
 	k = k.norm()
 	m.mu.Lock()
 	for {
-		wait, busy := m.starting[k]
+		st, busy := m.starting[k]
 		if !busy {
 			break
 		}
+		st.stopped = true
 		m.mu.Unlock()
-		<-wait
+		<-st.done
 		m.mu.Lock()
 	}
 	p := m.procs[k]
+	var first bool
+	if p != nil {
+		first = p.markStopping()
+	}
 	m.mu.Unlock()
 	if p == nil {
 		return nil
 	}
-	err := p.Stop(DefaultStopGrace)
-	<-p.Exited()
+	var err error
+	if first {
+		err = p.shutdown(DefaultStopGrace)
+	} else {
+		<-p.Exited()
+	}
 	m.mu.Lock()
 	if m.procs[k] == p {
 		delete(m.procs, k)

@@ -357,20 +357,30 @@ func (p *Process) SetWorkingDirectory(ctx context.Context, sessionID, path strin
 	return res.Cwd, err
 }
 
-// Stop asks the runtime to shut down and kills it after grace (DefaultStopGrace when 0).
-func (p *Process) Stop(grace time.Duration) error {
+// Stopping reports whether Stop has begun shutting this process down.
+func (p *Process) Stopping() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stopping
+}
+
+// markStopping marks p as shutting down. It returns true if this call
+// claimed the shutdown (caller must invoke shutdown); false if another
+// caller already did (caller only waits on p.Exited()).
+func (p *Process) markStopping() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopping {
+		return false
+	}
+	p.stopping = true
+	return true
+}
+
+func (p *Process) shutdown(grace time.Duration) error {
 	if grace == 0 {
 		grace = DefaultStopGrace
 	}
-	p.mu.Lock()
-	if p.stopping {
-		p.mu.Unlock()
-		<-p.exited
-		return nil
-	}
-	p.stopping = true
-	p.mu.Unlock()
-
 	select {
 	case <-p.exited:
 		return nil
@@ -387,6 +397,15 @@ func (p *Process) Stop(grace time.Duration) error {
 		<-p.exited
 		return fmt.Errorf("dsh did not exit within %s; killed", grace)
 	}
+}
+
+// Stop asks the runtime to shut down and kills it after grace (DefaultStopGrace when 0).
+func (p *Process) Stop(grace time.Duration) error {
+	if !p.markStopping() {
+		<-p.exited
+		return nil
+	}
+	return p.shutdown(grace)
 }
 
 // kill ends the runtime and its descendants, and closes our pipe ends so the
