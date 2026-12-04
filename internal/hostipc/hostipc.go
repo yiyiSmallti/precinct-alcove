@@ -66,6 +66,10 @@ type Server struct {
 	Protocol string
 	Majors   []string
 	Handler  Handler
+	// Reusable tokens stay valid until revoked and may attach any number of
+	// connections at once (alcove-plugin/1: every MCP server process of a
+	// plugin in a workspace dials with the same token).
+	Reusable bool
 
 	ln       net.Listener
 	endpoint string
@@ -73,6 +77,7 @@ type Server struct {
 	mu       sync.Mutex
 	tokens   map[string]string // token → target
 	attached map[string]*Attachment
+	shared   map[*Attachment]*connHandler // Reusable: every live attachment
 }
 
 // Listen opens the endpoint name (a pipe name on Windows, a socket path elsewhere).
@@ -84,6 +89,7 @@ func (s *Server) Listen(name string) error {
 	s.ln, s.endpoint = ln, endpoint
 	s.tokens = map[string]string{}
 	s.attached = map[string]*Attachment{}
+	s.shared = map[*Attachment]*connHandler{}
 	return nil
 }
 
@@ -101,14 +107,24 @@ func (s *Server) Issue(target string) string {
 	return tok
 }
 
-// Revoke forgets every unused token for target.
+// Revoke forgets every unused token for target; with Reusable tokens it
+// also closes the connections attached for target.
 func (s *Server) Revoke(target string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var drop []net.Conn
 	for t, tg := range s.tokens {
 		if tg == target {
 			delete(s.tokens, t)
 		}
+	}
+	for att, h := range s.shared {
+		if att.Target == target {
+			drop = append(drop, h.nc)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range drop {
+		c.Close()
 	}
 }
 
@@ -117,6 +133,19 @@ func (s *Server) Attachment(target string) *Attachment {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.attached[target]
+}
+
+// Shared returns the live attachments for target of a Reusable server.
+func (s *Server) Shared(target string) []*Attachment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*Attachment
+	for att := range s.shared {
+		if att.Target == target {
+			out = append(out, att)
+		}
+	}
+	return out
 }
 
 // Serve accepts connections until the listener closes.
@@ -164,6 +193,9 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn) {
 	if att != nil && s.attached[att.Target] == att {
 		delete(s.attached, att.Target)
 	}
+	if att != nil {
+		delete(s.shared, att)
+	}
 	s.mu.Unlock()
 	if att != nil {
 		s.Handler.OnDetach(att)
@@ -207,7 +239,9 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 	for tok, tg := range s.tokens {
 		if subtle.ConstantTimeCompare([]byte(tok), []byte(hello.Token)) == 1 {
 			target, found = tg, true
-			delete(s.tokens, tok) // one-time
+			if !s.Reusable {
+				delete(s.tokens, tok) // one-time
+			}
 			break
 		}
 	}
@@ -233,7 +267,7 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 		data, _ := json.Marshal(map[string]any{"supported": list})
 		return nil, &jsonrpc.Error{Code: CodeProtocolMismatch, Message: fmt.Sprintf("protocol %q not supported", hello.Protocol), Data: data}
 	}
-	if s.attached[target] != nil {
+	if !s.Reusable && s.attached[target] != nil {
 		s.mu.Unlock()
 		return nil, &jsonrpc.Error{Code: CodeAlreadyAttached, Message: "already attached"}
 	}
@@ -244,7 +278,11 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 		return nil, jsonrpc.ErrClosed
 	}
 	att := &Attachment{Conn: h.conn, Target: target, Hello: hello}
-	s.attached[target] = att
+	if s.Reusable {
+		s.shared[att] = h
+	} else {
+		s.attached[target] = att
+	}
 	h.att = att
 	h.mu.Unlock()
 	s.mu.Unlock()

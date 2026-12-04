@@ -70,6 +70,10 @@ type Services struct {
 	// keeps them in memory only.
 	UpsertTask func(plugin string, t PanelTask) error
 	RemoveTask func(plugin, id string) error
+	// HostCall serves the workspace host calls (Charter protocols, "插件
+	// MCP 与宿主调用"): pane.open, file.open, file.preview, pins.sync (each
+	// with workspaceId) and preview.register. Results are {ok, reason?}.
+	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 }
 
 // RuntimeRegistration describes a selectable personal-workspace runtime
@@ -735,6 +739,11 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		p.log(q.Level, q.Msg)
 		return map[string]any{}, nil
+	case "pane.open", "file.open", "file.preview", "pins.sync", "preview.register":
+		if svc.HostCall == nil {
+			return nil, unavailable(method)
+		}
+		return svc.HostCall(ctx, p.name, method, raw)
 	case "browser.navigate", "browser.back", "browser.forward", "browser.reload",
 		"browser.eval", "browser.capture", "browser.state", "browser.close":
 		var q struct {

@@ -15,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -64,6 +65,61 @@ type Alcove struct {
 	// preview.register) instead of opening the default application.
 	Previews  []string `json:"previews"`
 	SkillDirs []string `json:"skillDirs"`
+	// MCP are the package's MCP servers by name (Charter protocols,
+	// "插件 MCP 与宿主调用"): runtimes start them for the workspaces the
+	// plugin is enabled in.
+	MCP map[string]MCPServer `json:"mcp"`
+}
+
+// MCPServer is one alcove.mcp entry. Command is "node" (Alcove's Node), a
+// package-relative path, or a GOOS-keyed map of package-relative paths.
+type MCPServer struct {
+	Command json.RawMessage   `json:"command"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
+}
+
+// NodeCommand is the alcove.mcp command (and alcove.sidecar key) meaning
+// the Node that Alcove ships.
+const NodeCommand = "node"
+
+// PackagePlaceholder in alcove.mcp args and env values is replaced with the
+// installed package directory.
+const PackagePlaceholder = "${package}"
+
+// mcpNameRe is what an alcove.mcp server name looks like.
+var mcpNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// mcpReservedEnv are variables a plugin may not set for its MCP servers:
+// the host's own (ALCOVE_*) and ones that would change how Node or dsh run.
+func mcpReservedEnv(key string) bool {
+	upper := strings.ToUpper(key)
+	return strings.HasPrefix(upper, "ALCOVE_") || upper == "PATH" || upper == "NODE_OPTIONS" || upper == "DSH_HOME"
+}
+
+// CommandFor resolves the server's command for goos: "node" or a
+// package-relative path; ok is false when there is none for goos.
+func (m MCPServer) CommandFor(goos string) (string, bool) {
+	var one string
+	if err := json.Unmarshal(m.Command, &one); err == nil {
+		return one, one != ""
+	}
+	var byOS map[string]string
+	if err := json.Unmarshal(m.Command, &byOS); err == nil {
+		rel, ok := byOS[goos]
+		return rel, ok && rel != ""
+	}
+	return "", false
+}
+
+// SidecarFor is the sidecar for goos: a script run with Alcove's Node
+// (node true) when alcove.sidecar has a "node" entry, else the GOOS entry.
+func (a *Alcove) SidecarFor(goos string) (rel string, node bool, ok bool) {
+	if rel, ok := a.Sidecar[NodeCommand]; ok {
+		return rel, true, true
+	}
+	rel, ok = a.Sidecar[goos]
+	return rel, false, ok
 }
 
 // previewRe is what an alcove.previews entry looks like: a dot and a lower
@@ -222,11 +278,29 @@ func (p *Package) Check(env Env) []Problem {
 		}
 	}
 	if len(a.Sidecar) > 0 {
-		rel, ok := a.Sidecar[env.GOOS]
+		rel, node, ok := a.SidecarFor(env.GOOS)
 		if !ok {
 			add("sidecar", "no sidecar for %s", env.GOOS)
 		} else if !safeRel(rel) {
 			add("sidecar", "sidecar path %q must be relative and stay inside the package", rel)
+		} else if node && len(a.Sidecar) > 1 {
+			add("sidecar", "a node sidecar cannot be combined with per-OS sidecars")
+		}
+	}
+	for _, name := range sortedKeys(a.MCP) {
+		srv := a.MCP[name]
+		if !mcpNameRe.MatchString(name) {
+			add("mcp", "mcp server name %q must match %s", name, mcpNameRe)
+		}
+		if cmd, ok := srv.CommandFor(env.GOOS); !ok {
+			add("mcp", "mcp server %q has no command for %s", name, env.GOOS)
+		} else if cmd != NodeCommand && !safeRel(cmd) {
+			add("mcp", "mcp server %q command %q must be \"node\" or a relative path inside the package", name, cmd)
+		}
+		for key := range srv.Env {
+			if key == "" || strings.ContainsAny(key, "=\x00") || mcpReservedEnv(key) {
+				add("mcp", "mcp server %q may not set environment variable %q", name, key)
+			}
 		}
 	}
 	if a.Avatar != "" && (!safeRel(a.Avatar) || !strings.HasSuffix(strings.ToLower(a.Avatar), ".png")) {
@@ -404,4 +478,13 @@ func ArchivePath(h *tar.Header) (string, error) {
 		return "", fmt.Errorf("invalid package root %q", h.Name)
 	}
 	return rel, nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

@@ -194,6 +194,8 @@ type App struct {
 	proxyReadNotice  sync.Once
 	profileMu        sync.Mutex
 	pluginVersionsMu sync.RWMutex // launch preparation must finish before version reclamation
+	// pluginChan is alcove-plugin/1, the host channel of plugins' MCP servers.
+	pluginChan pluginChannel
 
 	Layout     paths.Layout
 	Identity   *identity.Identity
@@ -330,9 +332,12 @@ func New(cfg Config) (*App, error) {
 			RuntimeProviders:  a.runtimeProviders,
 			UpsertTask:        a.upsertTask,
 			RemoveTask:        a.removeTask,
+			HostCall:          a.pluginHostCall,
 		},
 	}
+	a.pluginChan.a = a
 	a.Sidecars.OnHandshake = a.dropPluginTasks
+	a.Sidecars.OnSpawn = a.dropSidecarPreviews
 	return a, nil
 }
 
@@ -348,6 +353,10 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	// A short name: the endpoint lands in the temp dir (macOS caps socket
 	// paths at 104 bytes) or becomes \\.\pipe\<name> on Windows.
+	a.clearMCPConfigs()
+	if err := a.pluginChan.start(ctx, "alcove-p-"+a.Identity.ID[:8]); err != nil {
+		return err
+	}
 	if err := a.Bridge.Start(ctx, "alcove-"+a.Identity.ID[:8]); err != nil {
 		return err
 	}
@@ -383,7 +392,12 @@ func (a *App) Close() {
 }
 
 func (a *App) sidecarSpec(r host.Installed) sidecar.Spec {
-	return sidecar.Spec{Name: r.Name, Version: r.Version, Exe: a.Plugins.SidecarPath(r), Caps: r.Capabilities}
+	spec := sidecar.Spec{Name: r.Name, Version: r.Version, Exe: a.Plugins.SidecarPath(r), Caps: r.Capabilities}
+	if r.SidecarNode {
+		// A Node sidecar: the script runs on the Node Alcove ships, from its own folder.
+		spec.Args, spec.Dir, spec.Exe = []string{spec.Exe}, filepath.Dir(spec.Exe), a.cfg.Node
+	}
+	return spec
 }
 
 // resolveProfiles maps alcove.profiles entries to dsh profiles: "personal"
@@ -896,7 +910,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS")
+		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, MCPConfigEnv)
 	})
 	if native {
 		// Native mode: no SOUL, no credential, no tuning or route env,
@@ -915,6 +929,13 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	}
 	if skillDirs != "" {
 		extra = append(extra, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs)
+	}
+	mcpConfig, err := a.pluginMCPConfig(prof, cwd, rc.readOnly)
+	if err != nil {
+		return nil, err
+	}
+	if mcpConfig != "" {
+		extra = append(extra, MCPConfigEnv+"="+mcpConfig)
 	}
 	readProxy := a.cfg.ReadSystemProxy
 	if readProxy == nil {
@@ -1045,7 +1066,8 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, error) {
 	if p := a.Runtimes.Get(alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree}); p != nil && p.Spec.Owner == spec.Owner &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
-			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS")) && !p.Busy() && !p.Held() {
+			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
+			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv)) && !p.Busy() && !p.Held() {
 		p.Stop(0)
 	} else if p != nil && p.Spec.Owner != spec.Owner {
 		// Whose route it runs on changed (a plugin claimed or gave back a
@@ -1376,6 +1398,7 @@ func (a *App) UninstallPlugin(ctx context.Context, name string) error {
 	if err := a.forgetPluginSecrets(name); err != nil {
 		return fmt.Errorf("remove %s's secrets: %w", name, err)
 	}
+	a.pluginChan.forget(name)
 	if err := a.Plugins.Uninstall(ctx, name); err != nil {
 		return err
 	}
