@@ -242,14 +242,16 @@ func (a *App) workspaceCall(ctx context.Context, plugin, owner, wsID, method str
 		}
 		return hostResult(a.previewFile(ctx, w, q.Path)), nil
 	case "pins.sync":
+		// Both fields are required, as on the runtime bridge: a missing items
+		// must not read as an empty snapshot that clears unsent pins.
 		var q struct {
-			Rev   int64            `json:"rev"`
-			Items []alrt.SyncedPin `json:"items"`
+			Rev   *int64            `json:"rev"`
+			Items *[]alrt.SyncedPin `json:"items"`
 		}
-		if err := json.Unmarshal(params, &q); err != nil {
-			return nil, badParams(err)
+		if err := json.Unmarshal(params, &q); err != nil || q.Rev == nil || q.Items == nil {
+			return nil, badParams(errors.New("rev must be a number and items a list of pins"))
 		}
-		return hostResult(a.syncPins(ctx, owner, w, q.Rev, q.Items)), nil
+		return hostResult(a.syncPins(ctx, owner, w, *q.Rev, *q.Items)), nil
 	}
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "unknown method " + method}
 }
@@ -415,12 +417,25 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 	if existing, err := os.ReadFile(path); err == nil && string(existing) == string(data) {
 		return path, nil
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	// Launches of one workspace may publish the same file at once: each
+	// writer uses its own temporary file (CreateTemp makes it 0600).
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return "", err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
 		os.Remove(tmp)
+		if existing, rerr := os.ReadFile(path); rerr == nil && string(existing) == string(data) {
+			return path, nil
+		}
 		return "", err
 	}
 	return path, nil
@@ -447,14 +462,52 @@ func (a *App) clearMCPConfigs() {
 	os.RemoveAll(filepath.Join(a.Layout.RunDir(), "mcp"))
 }
 
-// mcpConfigText is the content of the MCP file a runtime spec points at,
+// mcpConfigValues are the string values of the MCP file a runtime spec points at,
 // for the version cleanup's reference check.
-func mcpConfigText(env []string) string {
+func mcpConfigValues(env []string) []string {
 	for _, kv := range slices.Backward(env) {
 		if v, ok := strings.CutPrefix(kv, MCPConfigEnv+"="); ok {
-			b, _ := os.ReadFile(v)
-			return string(b)
+			b, err := os.ReadFile(v)
+			if err != nil {
+				return nil
+			}
+			// Decode, so paths are compared unescaped (Windows backslashes).
+			var doc any
+			if json.Unmarshal(b, &doc) != nil {
+				return []string{string(b)}
+			}
+			var out []string
+			var walk func(any)
+			walk = func(x any) {
+				switch x := x.(type) {
+				case string:
+					out = append(out, x)
+				case []any:
+					for _, v := range x {
+						walk(v)
+					}
+				case map[string]any:
+					for _, v := range x {
+						walk(v)
+					}
+				}
+			}
+			walk(doc)
+			return out
 		}
 	}
-	return ""
+	return nil
+}
+
+// sidecarState wakes clicks waiting for a preview: a sidecar may register
+// its page before its handshake makes it Running.
+func (a *App) sidecarState(name string, st sidecar.Status) {
+	if st.State == sidecar.Running {
+		a.preview.mu.Lock()
+		a.preview.wake()
+		a.preview.mu.Unlock()
+	}
+	if a.OnSidecarState != nil {
+		a.OnSidecarState(name, st)
+	}
 }

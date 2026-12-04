@@ -159,7 +159,7 @@ func (a *App) prunePluginVersions() {
 			values := append([]string{proc.Spec.Command}, proc.Spec.Args...)
 			values = append(values, proc.Spec.Env...)
 			// MCP servers run from the version directories their file names.
-			values = append(values, mcpConfigText(proc.Spec.Env))
+			values = append(values, mcpConfigValues(proc.Spec.Env)...)
 			path := filepath.ToSlash(filepath.Clean(dir))
 			for _, value := range values {
 				value = strings.ReplaceAll(value, `\`, "/")

@@ -102,7 +102,7 @@ func main() {
 	}
 	s.App = a
 	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
-	a.Sidecars.OnState = s.OnSidecarState
+	a.OnSidecarState = s.OnSidecarState
 
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.Close() })
 	// alcove:// links: the one Alcove was started with, and those of later

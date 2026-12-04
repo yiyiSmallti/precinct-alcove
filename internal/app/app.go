@@ -219,6 +219,8 @@ type App struct {
 	// OnEvent receives every runtime notification (the UI's hook); set it
 	// before Start.
 	OnEvent func(runtimeID string, e alrt.Event)
+	// OnSidecarState receives every sidecar state change (the UI's hook).
+	OnSidecarState func(name string, st sidecar.Status)
 
 	cfg Config
 	mu  sync.Mutex
@@ -304,6 +306,7 @@ func New(cfg Config) (*App, error) {
 	}
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.Sidecars = &sidecar.Manager{
+		OnState:       a.sidecarState,
 		AlcoveVersion: cfg.AlcoveVersion,
 		Env:           []string{"ALCOVE_NODE=" + cfg.Node},
 		Settings: &sidecar.Settings{
@@ -930,7 +933,12 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if skillDirs != "" {
 		extra = append(extra, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs)
 	}
-	mcpConfig, err := a.pluginMCPConfig(prof, cwd, rc.readOnly)
+	// A task in its own worktree runs in dir; its plugin servers must too.
+	mcpDir := cwd
+	if dir != "" {
+		mcpDir = dir
+	}
+	mcpConfig, err := a.pluginMCPConfig(prof, mcpDir, rc.readOnly)
 	if err != nil {
 		return nil, err
 	}
