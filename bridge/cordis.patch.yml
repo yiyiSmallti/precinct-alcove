@@ -115,9 +115,17 @@
 # as runtime context, since dsh reads user-level AGENTS.md only from its
 # process homes. An org workspace or a plugin's runtime gets neither, so
 # what Alcove learned about the user never goes out through an org's gateway.
+# Plugin roots follow the launch profile; equal custom ranks keep the first
+# root, so personal skills stay ahead of plugin skills with the same name.
 - id: skill-filesystem
   config: !!js |-
-    (process.env.ALCOVE_PERSONAL_HOME
+    (process.env.ALCOVE_PLUGIN_SKILL_DIRS
+      ? { customSkillDirs: [
+          ...(process.env.ALCOVE_PERSONAL_HOME
+            ? [process.env.ALCOVE_PERSONAL_HOME + (process.platform === 'win32' ? '\\' : '/') + 'skills'] : []),
+          ...process.env.ALCOVE_PLUGIN_SKILL_DIRS.split(process.platform === 'win32' ? ';' : ':').filter(Boolean)
+        ] }
+      : process.env.ALCOVE_PERSONAL_HOME
       ? { customSkillDirs: [process.env.ALCOVE_PERSONAL_HOME + (process.platform === 'win32' ? '\\' : '/') + 'skills'] }
       : {})
 # Index persona (Charter ADR 0006): when Alcove sets ALCOVE_SOUL_FILE, replace

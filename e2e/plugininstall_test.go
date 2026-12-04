@@ -341,7 +341,7 @@ func buildSidecar(t *testing.T, work string) []byte {
 }
 
 // pack writes an npm-style tarball (entries under package/).
-func pack(t *testing.T, work, version string, sidecar []byte, edit func(map[string]any)) string {
+func pack(t *testing.T, work, version string, sidecar []byte, edit func(map[string]any), files ...map[string]string) string {
 	pj := map[string]any{
 		"name":        "@precinct/alcove-e2e",
 		"version":     version,
@@ -368,6 +368,11 @@ func pack(t *testing.T, work, version string, sidecar []byte, edit func(map[stri
 	add("package.json", 0o644, pjBytes)
 	add("cordis.patch.yml", 0o644, []byte("[]\n"))
 	add("bin/alcove-e2e.exe", 0o755, sidecar)
+	for _, group := range files {
+		for name, data := range group {
+			add(name, 0o644, []byte(data))
+		}
+	}
 	tw.Close()
 	gz.Close()
 	out := filepath.Join(work, fmt.Sprintf("alcove-e2e-%s-%d.tgz", version, time.Now().UnixNano()))

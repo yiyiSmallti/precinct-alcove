@@ -157,6 +157,13 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 	cmd.WaitDelay = 2 * time.Second
 	id := randomID()
 	baseEnv := cli.Environ()
+	// Plugin roots belong to this launch's profile, not the parent process.
+	for i := len(baseEnv) - 1; i >= 0; i-- {
+		key, _, _ := strings.Cut(baseEnv[i], "=")
+		if strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") {
+			baseEnv = append(baseEnv[:i], baseEnv[i+1:]...)
+		}
+	}
 	if cli != nil && cli.Node != "" {
 		baseEnv = append(baseEnv, "ALCOVE_NODE="+cli.Node)
 	}

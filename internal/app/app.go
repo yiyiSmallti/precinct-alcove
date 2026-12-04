@@ -862,6 +862,11 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if err != nil {
 		return nil, err
 	}
+	// The launch profile owns this value, never a provider or launch hook.
+	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
+		key, _, _ := strings.Cut(kv, "=")
+		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS")
+	})
 	if native {
 		// Native mode: no SOUL, no credential, no tuning or route env,
 		// no provider/model in initialize — the executor works as itself.
@@ -872,6 +877,13 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			ReadOnly: rc.readOnly,
 			Env:      append([]string(nil), extra...),
 		})
+	}
+	skillDirs, err := a.pluginSkillDirs(prof)
+	if err != nil {
+		return nil, err
+	}
+	if skillDirs != "" {
+		extra = append(extra, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs)
 	}
 	soulFile, soulHash, soulCleanup, err := a.prepareSoulFile(owner != "")
 	if err != nil {
@@ -939,14 +951,46 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	})
 }
 
+// pluginSkillDirs uses the launch profile, including runtime.ensure's daily
+// profile: the store copy alone does not make a plugin available there.
+func (a *App) pluginSkillDirs(prof string) (string, error) {
+	recs, err := a.Plugins.List() // sorted by plugin name
+	if err != nil {
+		return "", err
+	}
+	var dirs []string
+	for _, rec := range recs {
+		if rec.Incomplete || !slices.Contains(rec.Profiles, prof) {
+			continue
+		}
+		for _, rel := range rec.SkillDirs {
+			dir, err := filepath.Abs(filepath.Join(a.CLI.PackageDir(prof, rec.Name), filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))))
+			if err == nil {
+				var fi os.FileInfo
+				fi, err = os.Stat(dir)
+				if err == nil && !fi.IsDir() {
+					err = errors.New("not a directory")
+				}
+			}
+			if err != nil {
+				a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skillDirs entry %q unavailable: %v", prof, rel, err))
+				continue
+			}
+			dirs = append(dirs, dir)
+		}
+	}
+	return strings.Join(dirs, string(filepath.ListSeparator)), nil
+}
+
 // ensure starts (or returns) the runtime spec describes. The user switched
-// model or credential, or retuned it, since a runtime of the same owner
+// model or credential, retuned it, or a plugin changed its skill folders, since a runtime of the same owner
 // started: an idle one restarts on the new spec (sessions resume from
 // disk); a busy one keeps it until its sessions are done, and so does one
 // held for a page the pane shows (PaneShows), until the page goes.
 func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, error) {
 	if p := a.Runtimes.Get(alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree}); p != nil && p.Spec.Owner == spec.Owner &&
-		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning) && !p.Busy() && !p.Held() {
+		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
+			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS")) && !p.Busy() && !p.Held() {
 		p.Stop(0)
 	} else if p != nil && p.Spec.Owner != spec.Owner {
 		// Whose route it runs on changed (a plugin claimed or gave back a

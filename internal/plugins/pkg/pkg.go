@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"regexp"
 	"strings"
 
@@ -60,7 +61,8 @@ type Alcove struct {
 	// record: a click on such a file starts the workspace's runtime and
 	// waits for the plugin to say where its page is (the bridge's
 	// preview.register) instead of opening the default application.
-	Previews []string `json:"previews"`
+	Previews  []string `json:"previews"`
+	SkillDirs []string `json:"skillDirs"`
 }
 
 // previewRe is what an alcove.previews entry looks like: a dot and a lower
@@ -135,7 +137,7 @@ func Inspect(tgz string) (*Package, error) {
 
 // Problem is one reason a package cannot be installed.
 type Problem struct {
-	Code    string // stable id for the UI: not-alcove, protocol, host-range, engines, not-bundle, scripts, capability, sidecar, profiles, previews
+	Code    string // stable id for the UI: not-alcove, protocol, host-range, engines, not-bundle, scripts, capability, sidecar, profiles, previews, skill-dirs
 	Message string
 }
 
@@ -209,6 +211,16 @@ func (p *Package) Check(env Env) []Problem {
 		if !ValidPreview(ext) {
 			add("previews", "previews entry %q must be a file extension like \".docx\" (lower case, with the dot)", ext)
 		}
+	}
+	seen := map[string]bool{}
+	for _, dir := range a.SkillDirs {
+		key := path.Clean(strings.ReplaceAll(dir, `\`, "/"))
+		if strings.TrimSpace(dir) == "" || !safeRel(dir) {
+			add("skill-dirs", "skillDirs entry %q must be relative and stay inside the package", dir)
+		} else if seen[key] {
+			add("skill-dirs", "skillDirs entry %q repeats a directory", dir)
+		}
+		seen[key] = true
 	}
 	return out
 }

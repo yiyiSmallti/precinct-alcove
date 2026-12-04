@@ -42,6 +42,9 @@ const (
 // sidecar UI sink, inbox).
 type Shell struct {
 	App *app.App
+	// inboxSaves counts conversation views still being written, so tests can
+	// wait for them before their data directory goes.
+	inboxSaves sync.WaitGroup
 	// Post runs fn on the UI thread and redraws; nil runs fn under mu (tests).
 	Post func(fn func())
 	// PickFolder asks the user for a directory; "" means cancelled.

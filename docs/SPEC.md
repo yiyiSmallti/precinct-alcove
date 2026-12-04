@@ -64,7 +64,7 @@ e2e/                       端到端脚本与报告模板
   - `claude-code`：托管模式用同一套驱动，配置放在 `<数据目录>/runtimes/claude-code`，凭据只用 Alcove 的 Anthropic 凭据或经路由转换，做法同 ADR 0007 对 Codex 的处理。
   - 两种模式都过 `executors.local.enabled`（PRD F7）；组织工作区里不设白名单（3.4）。
   - 已实现：`openOnce`/`launchWith` 对本机模式跳过 SOUL、个人上下文、凭据、调参与路由注入，只留桥接端点、`ALCOVE_NODE`/`ALCOVE_RUNTIME_MODULES`、worktree 可写根与 `ALCOVE_READ_ONLY`；界面在运行时选择、面板、收件箱与运行时面板上以「· 本机」「· 托管」区分。`runtime.register` 加 `mode` 与 `readOnly`。
-- 启动：cwd = 工作区目录（ADE 增量下为任务的 worktree），env 注入 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（或 provider 对应变量）、`ALCOVE_SOUL_FILE`（解析后的 `SOUL.md`）、`ALCOVE_NODE` 与 `ALCOVE_RUNTIME_MODULES`（供 `index` 与插件运行时适配层复用随包 Node 与 `pi-ai`），并由 `runtime_launch_hook` 允许插件追加 env（如 `ORIEL_HOST`、`PRECINCT_*_CLI`）。
+- 启动：cwd = 工作区目录（ADE 增量下为任务的 worktree），env 注入 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（或 provider 对应变量）、`ALCOVE_SOUL_FILE`（解析后的 `SOUL.md`）、`ALCOVE_NODE` 与 `ALCOVE_RUNTIME_MODULES`（供 `index` 与插件运行时适配层复用随包 Node 与 `pi-ai`），并由 `runtime_launch_hook` 允许插件追加 env（如 `ORIEL_HOST`、`PRECINCT_*_CLI`）。 非 `native` 运行时（含插件 `runtime.ensure`、`daily`）还按启动 profile 的安装记录，将 `alcove.skillDirs` 的现存绝对目录按插件名、声明顺序排列，以系统路径列表分隔符拼成 `ALCOVE_PLUGIN_SKILL_DIRS`；没有目录或 `native` 时不设置，缺失目录按插件名记入 `plugins.log` 后跳过。dsh 桥接将这些目录追加到 `customSkillDirs` 的个人技能目录之后，个人同名技能优先。
 - 就绪：JSON-RPC `initialize` 成功；超时 60 s 判失败并展示 stderr 尾部（全新安装后首次拉起，Windows 杀毒会扫描随包运行时，实测超过 15 s；之后约 3 s）。
 - 审批与提问：`dsh-sdk-app`（rc.5）没有审批通道，审批请求直接判 `unavailable`（验证报告第 4 节）。Alcove 随包带第一方 bundle `@precinct/alcove-bridge`（`bridge/`），装进每个工作区 profile。它的 patch 关掉 `session-log-deepseek`，补上 sdk 模板缺的 `ask_user_question` 工具（`@deepseek-ai/dsh-tool-ask-user`），并挂 `approval/request` 与 `user-questions/request` 两个终端监听器，经本机 IPC 回连 Alcove。连接约定同 Charter protocols.md 的宿主回连约定：`ALCOVE_BRIDGE_HOST` / `ALCOVE_BRIDGE_HOST_TOKEN`，令牌每次拉起一个、一次性，握手后从进程环境删除。协议 `alcove-bridge/1`，每行一个 JSON-RPC 帧：
   - bridge → 宿主 `host.hello { protocol, token, pid }`
@@ -102,8 +102,11 @@ package.json
     profiles: ["personal" | "daily" | "worker" | ...]   装入哪些 profile；personal 指所有个人工作区
     sidecar: { windows: "bin/<name>.exe", darwin: "bin/<name>" }  可选；键是 GOOS，macOS 边车须为 arm64+amd64 通用二进制并签名
     ui: [...]                             声明式 UI schema v1
+    skillDirs: ["skills"]                 可选；包内相对目录，每个目录含 <name>/SKILL.md 及其引用文件
     previews: [".docx"]                   可选；它在窗格里预览哪几种文件（小写扩展名，带点），装包时记进安装记录
 ```
+
+- 技能目录：`alcove.skillDirs` 不得为空项、绝对路径、含 `..` 路径段或重复目录；声明随安装记录保存，旧记录没有此字段即无插件技能目录。
 
 - 预览：在「文件」、任务改动的文件、工具调用的路径这三处点文件都走 `shell.openPath(工作区, 路径)`。这个工作区的 profile 里有插件声明了它的扩展名时，走 `app.OpenPreview`：运行时没起来就先拉起，等插件登记了地址（`preview.register`）再把窗格开到那一页，这段时间窗格显示「正在启动预览」；运行时就绪后 20 秒（`app.DefaultPreviewWait`）内没登记，或者运行时中途退出，就改用系统默认程序打开并在顶上说明原因。没有插件声明的类型、工作区外的文件照旧用默认程序打开。预览页不是 Agent 在操作浏览器，窗格上不出现「Agent 正在操作」和「接手」。
 
