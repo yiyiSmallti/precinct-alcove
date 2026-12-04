@@ -4,7 +4,8 @@ package e2e
 
 // Failure modes: omitted kind starts dsh, ensure returns the wrong home or
 // reuses a stopped process, background calls require workspace_session,
-// Index loses prompt options, or idle is sent under the workspace address.
+// Index loses prompt options, idle is sent under the workspace address,
+// or a claimed runtime and its MCP servers miss a read-only policy change.
 
 import (
 	"crypto/ed25519"
@@ -14,7 +15,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakeopenai"
@@ -33,13 +36,19 @@ func TestPluginRuntimeIndex(t *testing.T) {
 	standaloneStoreMust(t, err)
 	log := filepath.Join(work, "sidecar.log")
 	t.Setenv("MCPE2E_SIDECAR_LOG", log)
+	hook := filepath.Join(work, "hook.json")
+	t.Setenv("MCPE2E_LAUNCH_HOOK", hook)
 	a, _ := standaloneStoreStart(t, ctx, app.Config{DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0", Node: node, IndexBin: index, RuntimeModules: modules, TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}}})
 	model, err := fakeopenai.Start()
 	standaloneStoreMust(t, err)
 	defer model.Close()
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	model.Turn = func([]fakeopenai.Message) *fakeopenai.ToolCall { <-release; return nil }
 	_, err = a.Creds.AddCustom("fixture", model.URL+"/v1", "openai-completions", "fixture", "fixture-model")
 	standaloneStoreMust(t, err)
-	plan, err := a.PreparePlugin(ctx, mcpPack(t, work, key, "", mcpArchive{alcove: map[string]any{"profiles": []string{"daily"}, "capabilities": []string{"background"}, "mcp": nil}}))
+	plan, err := a.PreparePlugin(ctx, mcpPack(t, work, key, filepath.Join(work, "mcp.log"), mcpArchive{alcove: map[string]any{"profiles": []string{"daily"}, "capabilities": []string{"background", "runtime_launch_hook", "provider_endpoint"}}}))
 	standaloneStoreMust(t, err)
 	if !plan.OK() {
 		t.Fatalf("prepare: %v", plan.Problems)
@@ -64,7 +73,7 @@ func TestPluginRuntimeIndex(t *testing.T) {
 	}
 	cwd := filepath.Join(work, "bot")
 	standaloneStoreMust(t, os.Mkdir(cwd, 0700))
-	ensure := map[string]any{"profile": "daily", "cwd": cwd}
+	ensure := map[string]any{"profile": "daily", "cwd": cwd, "routeGeneration": "first"}
 	h := call("runtime.ensure", ensure)
 	id, ok := h["runtimeId"].(string)
 	if !ok || id == "" || h["kind"] != "index" || h["home"] != filepath.Join(cwd, ".alcove-index") {
@@ -79,9 +88,18 @@ func TestPluginRuntimeIndex(t *testing.T) {
 	const session = "master:bot"
 	prompt := map[string]any{"runtimeId": id, "sessionId": session, "text": "runtime prompt marker", "messageId": "m1", "mode": "queue", "agent": map[string]any{"systemPrompt": "runtime agent marker", "model": "default", "tools": []string{}}}
 	res := call("session.prompt", prompt)
-	if res["messageId"] != "m1" || res["duplicate"] != false {
+	if res["messageId"] != "m1" || res["duplicate"] != false || res["running"] != true {
 		t.Fatalf("prompt: %v", res)
 	}
+	replay := call("session.prompt", prompt)
+	if replay["duplicate"] != true || replay["running"] != true {
+		t.Fatalf("busy replay: %v", replay)
+	}
+	ensure["routeGeneration"] = "second"
+	if _, err := mcpHostCall(url, "runtime.ensure", ensure); err == nil {
+		t.Fatal("changed route obtained a handle while the old route was busy")
+	}
+	finish()
 	idle, err := waitLog(log, func(m map[string]any) bool { return m["notification"] == "onSessionIdle" })
 	standaloneStoreMust(t, err)
 	ev, _ := idle["params"].(map[string]any)
@@ -91,19 +109,70 @@ func TestPluginRuntimeIndex(t *testing.T) {
 	if bodies := model.Bodies(); len(bodies) != 1 || !strings.Contains(bodies[0], "runtime agent marker") || !strings.Contains(bodies[0], "runtime prompt marker") {
 		t.Fatal("model did not receive the agent prompt")
 	}
-	if call("session.prompt", prompt)["duplicate"] != true {
+	if replay := call("session.prompt", prompt); replay["duplicate"] != true || replay["running"] != false {
 		t.Fatal("replayed message was accepted again")
 	}
 	cancel := map[string]any{"runtimeId": id, "sessionId": session}
 	if call("session.cancel", cancel)["cancelled"] != false {
 		t.Fatal("cancelled an idle session")
 	}
-	standaloneStoreMust(t, a.Runtimes.Stop(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: cwd}))
-	if call("runtime.ensure", ensure)["runtimeId"] == id {
-		t.Fatal("stopped handle reused")
+	// The next ensure must retire the now-idle process without an explicit stop.
+	replacement := call("runtime.ensure", ensure)["runtimeId"]
+	if replacement == id {
+		t.Fatal("idle process retained the previous route")
 	}
 	reject("session.prompt", prompt, "-32030")
 	reject("session.cancel", cancel, "-32030")
+	standaloneStoreMust(t, a.Runtimes.Stop(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: cwd}))
+	if call("runtime.ensure", ensure)["runtimeId"] == replacement {
+		t.Fatal("stopped handle reused")
+	}
+
+	// Keep the owner, model and route generation fixed across policy changes.
+	call("runtime.registerLaunchHook", map[string]any{})
+	keyDaily := alrt.Key{Profile: "daily", Cwd: cwd, Kind: alrt.KindIndex}
+	var previous *alrt.Process
+	for _, policy := range []string{"0", "1", "0"} {
+		body, err := json.Marshal(map[string]any{
+			"env":      map[string]string{"PRECINCT_READ_ONLY": policy, "PRECINCT_GATEWAY_URL": model.URL},
+			"provider": map[string]string{"route": "precinct-gateway", "model": "fixture-model"},
+		})
+		standaloneStoreMust(t, err)
+		standaloneStoreMust(t, os.WriteFile(hook, body, 0600))
+		readOnly := policy == "1"
+		if readOnly {
+			previous.Hold(true)
+			_, err := mcpHostCall(url, "runtime.ensure", ensure)
+			previous.Hold(false)
+			if err == nil || !strings.Contains(err.Error(), "只读策略") {
+				t.Fatalf("held writable runtime should refuse policy change: %v", err)
+			}
+		}
+		h := call("runtime.ensure", ensure)
+		p := a.Runtimes.Get(keyDaily)
+		if p == nil || p.Spec.Owner != mcpPlugin || p.Spec.ReadOnly != readOnly ||
+			slices.Contains(p.Spec.Env, "ALCOVE_READ_ONLY=1") != readOnly ||
+			h["runtimeId"] != p.ID || previous == p {
+			t.Fatalf("runtime.ensure did not apply owner policy %s", policy)
+		}
+		previous = p
+		var configPath string
+		for _, kv := range p.Spec.Env {
+			if path, ok := strings.CutPrefix(kv, app.MCPConfigEnv+"="); ok {
+				configPath = path
+			}
+		}
+		raw, err := os.ReadFile(configPath)
+		standaloneStoreMust(t, err)
+		var config struct {
+			MCPServers map[string]struct{ Env map[string]string }
+		}
+		standaloneStoreMust(t, json.Unmarshal(raw, &config))
+		server, ok := config.MCPServers["alcove-e2e-mcp-tools"]
+		if !ok || (server.Env["ALCOVE_READ_ONLY"] == "1") != readOnly {
+			t.Fatalf("MCP server did not receive owner policy %s", policy)
+		}
+	}
 }
 
 // Exercise both versions of session/prompt over stdio. Legacy runtimes

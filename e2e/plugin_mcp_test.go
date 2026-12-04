@@ -100,6 +100,10 @@ rl.on('line', async (line) => {
     resolve(m.error ? { error: m.error } : { result: m.result })
     return
   }
+  if (m.method === 'launchHook') {
+    send({ id: m.id, result: JSON.parse(fs.readFileSync(process.env.MCPE2E_LAUNCH_HOOK, 'utf8')) })
+    return
+  }
   if (m.method === 'hello') {
     send({ id: m.id, result: { name: '@precinct/alcove-e2e-mcp', version: '1.0.0', uiContributions: [] } })
     while (!server.address()) await new Promise((r) => setTimeout(r, 10))

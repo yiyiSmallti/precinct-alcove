@@ -219,7 +219,7 @@ func (a *App) promptPluginRuntime(ctx context.Context, plugin, id, session, text
 	if err != nil && !a.livePluginRuntime(p) {
 		return result, sidecar.ErrNotPermitted
 	}
-	if err == nil && opts.Mode != "inject" && !result.Duplicate {
+	if err == nil && result.Running {
 		a.sessions.mu.Lock()
 		s.gen++
 		watch := !s.waiting

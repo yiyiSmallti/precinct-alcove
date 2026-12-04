@@ -687,10 +687,11 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
-	kind     string
-	command  string
-	args     []string
-	readOnly bool // effective owner policy for this launch
+	routeGeneration string
+	kind            string
+	command         string
+	args            []string
+	readOnly        bool // effective owner policy for this launch
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -920,7 +921,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// Native mode: no SOUL, no credential, no tuning or route env,
 		// no provider/model in initialize — the executor works as itself.
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args,
+			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
 			Owner:    owner,
 			ReadOnly: rc.readOnly,
@@ -975,7 +976,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if route != nil {
 		effort, tuning := a.tuning(s, route.Route, route.Model, 0, nil)
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args,
+			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			Tuning:        effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
 			Owner:         owner,
@@ -1018,7 +1019,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	effort, tuning := a.tuning(s, provider, model, cr.Context[model], tr)
 	search, searchFP := a.webSearchEnv(s)
 	return a.ensure(ctx, alrt.LaunchSpec{
-		Kind: rc.kind, Command: rc.command, Args: rc.args,
+		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
@@ -1074,6 +1075,7 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 // held for a page the pane shows (PaneShows), until the page goes.
 func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, error) {
 	if p := a.Runtimes.Get(alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree}); p != nil && p.Spec.Owner == spec.Owner &&
+		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
 			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
 			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv)) && !p.Busy() && !p.Held() {
@@ -1241,7 +1243,7 @@ func (a *App) routePatches(served []servedModel) map[string]map[string]any {
 // ensureForPlugin is runtime.ensure for sidecars with the background
 // capability. A plugin may only run profiles it was installed into that are
 // not workspace profiles, e.g. "daily".
-func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind string, env []string) (sidecar.RuntimeHandle, error) {
+func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, generation string, env []string) (sidecar.RuntimeHandle, error) {
 	var handle sidecar.RuntimeHandle
 	recs, err := a.Plugins.List()
 	if err != nil {
@@ -1264,7 +1266,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind strin
 	if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() || !filepath.IsAbs(cwd) {
 		return handle, fmt.Errorf("runtime.ensure: %q is not an existing absolute directory", cwd)
 	}
-	rc := runtimeCmd{kind: kind}
+	rc := runtimeCmd{kind: kind, routeGeneration: generation}
 	handle.Kind = kind
 	switch kind {
 	case alrt.KindIndex:
@@ -1304,6 +1306,15 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind strin
 		if kind != alrt.KindDSH && envValue(ownerEnv, "PRECINCT_GATEWAY_URL") != "" {
 			env = append(env, orgCustomEnv(ownerEnv, pr.Model)...)
 			pr.Route = "custom"
+		}
+		rc.readOnly = envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1"
+		if rc.readOnly {
+			if kind == alrt.KindDSH {
+				// The requesting plugin's env must not override its owner's policy.
+				env = append(env, "PRECINCT_READ_ONLY=1")
+			} else {
+				env = append(env, "ALCOVE_READ_ONLY=1")
+			}
 		}
 		route = &pr
 	}

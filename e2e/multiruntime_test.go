@@ -856,7 +856,7 @@ func TestMultiRuntime(t *testing.T) {
 	pluginSkillFile = filepath.Join(skillRoot, "mr-plugin-plain", "SKILL.md")
 	// A parent variable must not turn a profile-scoped mount into global context.
 	t.Setenv("ALCOVE_PLUGIN_SKILL_DIRS", filepath.Join(work, "inherited-wrong-skills"))
-	dailyHandle, dailyErr := a.Sidecars.Services.EnsureRuntime(ctx, e2ePlugin, "daily", wsDir, alrt.KindIndex, nil)
+	dailyHandle, dailyErr := a.Sidecars.Services.EnsureRuntime(ctx, e2ePlugin, "daily", wsDir, alrt.KindIndex, "", nil)
 	if dailyErr == nil {
 		p := a.Runtimes.Get(alrt.Key{Profile: "daily", Cwd: wsDir, Kind: alrt.KindIndex})
 		want := "ALCOVE_PLUGIN_SKILL_DIRS=" + strings.Join([]string{
@@ -1044,7 +1044,7 @@ func TestMultiRuntime(t *testing.T) {
 				rerr = fmt.Errorf("resumed session request did not carry earlier turn history (REMEMBER-TOKEN-%s)", kind)
 			}
 		}
-		r.step(fmt.Sprintf("[%s] 重启进程后 session/resume 恢复多轮对话上下文", kind), rerr, proc2.ID)
+		r.step(fmt.Sprintf("[%s] 重启进程后 session/resume 恢复多轮对话上下文", kind), rerr, sid)
 	}
 
 	// Missing store folders are defects and must be reported on launch.

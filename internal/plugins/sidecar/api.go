@@ -32,7 +32,7 @@ type Services struct {
 	// (background cap), with env (KEY=value, already checked against the
 	// reserved names) added to its environment, and returns the runtime id.
 	// The host decides which profiles a plugin may run.
-	EnsureRuntime func(ctx context.Context, plugin, profile, cwd, kind string, env []string) (RuntimeHandle, error)
+	EnsureRuntime func(ctx context.Context, plugin, profile, cwd, kind, generation string, env []string) (RuntimeHandle, error)
 	PromptRuntime func(ctx context.Context, plugin, runtimeID, sessionID, text string, opts alrt.PromptOptions) (alrt.PromptResult, error)
 	CancelRuntime func(ctx context.Context, plugin, runtimeID, sessionID string) (bool, error)
 	// Attach makes plugin the owner of a workspace and adds the plugin's
@@ -680,10 +680,11 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		return map[string]any{}, nil
 	case "runtime.ensure":
 		var q struct {
-			Kind    *string           `json:"kind"`
-			Profile string            `json:"profile"`
-			Cwd     string            `json:"cwd"`
-			Env     map[string]string `json:"env"`
+			RouteGeneration string            `json:"routeGeneration"`
+			Kind            *string           `json:"kind"`
+			Profile         string            `json:"profile"`
+			Cwd             string            `json:"cwd"`
+			Env             map[string]string `json:"env"`
 		}
 		if err := json.Unmarshal(raw, &q); err != nil || q.Profile == "" || q.Cwd == "" {
 			return nil, invalid(errors.New("runtime.ensure needs profile and cwd"))
@@ -702,7 +703,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		if kind != alrt.KindIndex && kind != alrt.KindDSH {
 			return nil, invalid(errors.New("runtime kind must be index or dsh"))
 		}
-		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, env)
+		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, q.RouteGeneration, env)
 		if errors.Is(err, ErrNotPermitted) {
 			return nil, notGranted("%v", err)
 		}
