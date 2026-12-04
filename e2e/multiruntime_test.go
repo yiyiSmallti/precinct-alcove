@@ -39,6 +39,17 @@
 //     leaks to an org workspace;
 //  7. Uninstalling a runtime plugin silently downgrades existing tasks bound
 //     to that runtime back to dsh.
+//  8. Plugin skill directories are lost from install records, resolved from
+//     the store instead of the launch profile, or ordered inconsistently;
+//  9. A runtime omits the plain plugin skill from its first model request,
+//     exposes a disable-model-invocation skill, or cannot read the plain
+//     skill's relative playbooks/x.md reference;
+//  10. Plugin skills leak into a profile without the plugin or native mode,
+//     or runtime.ensure misses them in the daily profile;
+//  11. Missing declared folders abort launch or disappear without a named
+//     plugins.log diagnostic, or plugin skills override personal skills;
+//  12. Empty, absolute, parent-traversing or duplicate skillDirs pass the
+//     package installation check.
 //
 // Writes e2e/report/multiruntime.md.
 package e2e
@@ -59,8 +70,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -356,6 +369,7 @@ func TestMultiRuntime(t *testing.T) {
 	}
 	defer modelSrv.Close()
 
+	var pluginSkillFile string
 	modelSrv.Turn = func(msgs []fakeopenai.Message) *fakeopenai.ToolCall {
 		bodies := modelSrv.Bodies()
 		if len(bodies) == 0 {
@@ -417,6 +431,27 @@ func TestMultiRuntime(t *testing.T) {
 		}
 
 		switch {
+		case strings.Contains(promptText, "STEP-PLUGIN-SKILL") && toolResultsAfter < 2:
+			// Resolve the reference against SKILL.md, never against the workspace.
+			target := pluginSkillFile
+			if toolResultsAfter == 1 {
+				target = filepath.Join(filepath.Dir(pluginSkillFile), "playbooks", "x.md")
+			}
+			if props, ok := toolProps["read"]; ok {
+				key := "path"
+				if _, ok := props["file_path"]; ok {
+					key = "file_path"
+				}
+				return &fakeopenai.ToolCall{Name: "read", Args: map[string]any{key: target}}
+			}
+			if hasExecCmd {
+				cmd := fmt.Sprintf("cat %q", pluginSkillFile)
+				if toolResultsAfter == 1 {
+					cmd = fmt.Sprintf("cd %q && cat playbooks/x.md", filepath.Dir(pluginSkillFile))
+				}
+				return &fakeopenai.ToolCall{Name: "exec_command", Args: map[string]any{"cmd": cmd, "sandbox_permissions": "use_default"}}
+			}
+
 		case strings.Contains(promptText, "STEP-WRITE-IN:") && toolResultsAfter == 0:
 			target := extractArg("STEP-WRITE-IN:")
 			if hasWrite {
@@ -644,14 +679,71 @@ func TestMultiRuntime(t *testing.T) {
 	a.Sidecars.Env = append(a.Sidecars.Env, "FAKE_PLUGIN_CALLS="+string(helperCalls), "FAKE_PLUGIN_HOOK_FILE="+hookFile)
 	helperTgz := pack(t, work, "1.0.0", buildFakePlugin(t, work), func(pj map[string]any) {
 		al := pj["alcove"].(map[string]any)
-		al["capabilities"] = []any{"runtime_launch_hook", "workspace_task", "provider_endpoint"}
-		al["profiles"] = []any{"worker"}
+		al["capabilities"] = []any{"runtime_launch_hook", "workspace_task", "provider_endpoint", "background"}
+		al["profiles"] = []any{"worker", "daily"}
 		al["sidecar"] = map[string]any{runtime.GOOS: "bin/alcove-e2e.exe"}
 	})
 	if _, err := signAndInstall(helperTgz); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitFor(func() bool { _, ok := rec.has("calls done"); return ok }, 15*time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	const skillPlugin = "@precinct/skills-e2e"
+	skillPackage := func(dirs []string) string {
+		return pack(t, work, "1.0.0", nil, func(pj map[string]any) {
+			pj["name"] = skillPlugin
+			al := pj["alcove"].(map[string]any)
+			al["capabilities"] = []string{}
+			al["sidecar"] = map[string]string{}
+			al["profiles"] = []string{"daily"}
+			al["skillDirs"] = dirs
+		}, map[string]string{
+			"skills/mr-plugin-plain/SKILL.md":       "---\nname: mr-plugin-plain\ndescription: PLUGIN-SKILL-MARK plain plugin skill\n---\nRead [the playbook](playbooks/x.md) relative to this skill directory.\n",
+			"skills/mr-plugin-plain/playbooks/x.md": "PLUGIN-PLAYBOOK-RESOLVED\n",
+			"skills/mr-plugin-disabled/SKILL.md":    "---\nname: mr-plugin-disabled\ndescription: PLUGIN-DISABLED-MARK\ndisable-model-invocation: true\n---\nManual invocation only.\n",
+		})
+	}
+	for _, dirs := range [][]string{{""}, {" "}, {"/skills"}, {`C:\skills`}, {`\\server\skills`}, {"../skills"}, {"skills/../other"}, {`skills\..\other`}, {"skills", "skills"}, {"skills", "./skills/"}} {
+		tgz := skillPackage(dirs)
+		signature, serr := sig.Sign(tgz, priv)
+		if serr != nil {
+			t.Fatal(serr)
+		}
+		if err := os.WriteFile(tgz+".sig", []byte(signature), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		plan, cerr := a.Plugins.Prepare(ctx, tgz)
+		if cerr == nil {
+			found := false
+			for _, problem := range plan.Problems {
+				found = found || problem.Code == "skill-dirs"
+			}
+			if !found {
+				cerr = fmt.Errorf("skillDirs %q not rejected: %v", dirs, plan.Problems)
+			}
+		}
+		r.step(fmt.Sprintf("插件技能声明拒绝非法目录 %q", dirs), cerr, "skill-dirs")
+	}
+	skillRec, err := signAndInstall(skillPackage([]string{"skills"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(skillRec.SkillDirs, ",") != "skills" {
+		t.Fatal("skillDirs not persisted in install record")
+	}
+
+	// Install in reverse name order and declare roots in reverse lexical order.
+	orderTgz := pack(t, work, "1.0.0", nil, func(pj map[string]any) {
+		pj["name"] = "@precinct/aaa-skills-e2e"
+		al := pj["alcove"].(map[string]any)
+		al["capabilities"] = []string{}
+		al["sidecar"] = map[string]string{}
+		al["profiles"] = []string{"daily"}
+		al["skillDirs"] = []string{"z-skills", "a-skills"}
+	}, map[string]string{"z-skills/.keep": "", "a-skills/.keep": ""})
+	if _, err := signAndInstall(orderTgz); err != nil {
 		t.Fatal(err)
 	}
 
@@ -739,6 +831,46 @@ func TestMultiRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := a.Plugins.AddToProfile(ctx, skillPlugin, ws.Profile); err != nil {
+		t.Fatal(err)
+	}
+	skillRoot := filepath.Join(a.CLI.PackageDir(ws.Profile, skillPlugin), "skills")
+	pluginSkillFile = filepath.Join(skillRoot, "mr-plugin-plain", "SKILL.md")
+	// A parent variable must not turn a profile-scoped mount into global context.
+	t.Setenv("ALCOVE_PLUGIN_SKILL_DIRS", filepath.Join(work, "inherited-wrong-skills"))
+	dailyID, dailyErr := a.Sidecars.Services.EnsureRuntime(ctx, e2ePlugin, "daily", wsDir, nil)
+	if dailyErr == nil {
+		p := a.Runtimes.Get(alrt.Key{Profile: "daily", Cwd: wsDir})
+		want := "ALCOVE_PLUGIN_SKILL_DIRS=" + strings.Join([]string{
+			filepath.Join(a.CLI.PackageDir("daily", "@precinct/aaa-skills-e2e"), "z-skills"),
+			filepath.Join(a.CLI.PackageDir("daily", "@precinct/aaa-skills-e2e"), "a-skills"),
+			filepath.Join(a.CLI.PackageDir("daily", skillPlugin), "skills"),
+		}, string(filepath.ListSeparator))
+		if p == nil || !slices.Contains(p.Spec.Env, want) {
+			dailyErr = fmt.Errorf("daily runtime %s missing %s", dailyID, want)
+		}
+	}
+	r.step("插件技能 runtime.ensure：daily 按插件名、声明顺序使用自身 profile 的安装路径", dailyErr, "")
+
+	fakeBin := filepath.Join(work, "fakeruntime")
+	build := exec.Command("go", "build", "-o", fakeBin, "./fakeruntime")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build fakeruntime: %v: %s", err, out)
+	}
+	dump := filepath.Join(work, "native-env.txt")
+	if err := a.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "skill-native", Title: "native skill check", Plugin: skillPlugin, Command: fakeBin, Mode: "native", Env: []string{"FAKE_RUNTIME_ENV_DUMP=" + dump, "ALCOVE_PLUGIN_SKILL_DIRS=provider-wrong-skills"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, nativeErr := a.OpenWorkspaceRuntime(ctx, ws.ID, "skill-native")
+	if nativeErr == nil {
+		b, err := os.ReadFile(dump)
+		nativeErr = err
+		if strings.Contains(string(b), "ALCOVE_PLUGIN_SKILL_DIRS=") {
+			nativeErr = errors.New("plugin roots leaked into native process")
+		}
+	}
+	r.step("插件技能 native 隔离：已装插件的 profile 也不注入，父进程/provider 变量不泄漏", nativeErr, "")
+
 	for _, kind := range []string{alrt.KindDSH, alrt.KindIndex, "pi", "codex"} {
 		if kind == alrt.KindDSH {
 			a.RefreshBridge(ctx, ws.ID)
@@ -749,6 +881,44 @@ func TestMultiRuntime(t *testing.T) {
 			continue
 		}
 		sid := fmt.Sprintf("chat-%s-%d", kind, time.Now().UnixNano())
+
+		beforeSkills := len(modelSrv.Bodies())
+		_, skillErr := proc.PromptText(ctx, sid, "STEP-PLUGIN-SKILL")
+		if skillErr == nil {
+			skillErr = proc.Wait(ctx, sid)
+		}
+		catalogErr, readErr := skillErr, skillErr
+		bodies := modelSrv.Bodies()[beforeSkills:]
+		if skillErr == nil {
+			os.MkdirAll("report", 0o755)
+			var requests []json.RawMessage
+			for _, body := range bodies {
+				requests = append(requests, json.RawMessage(body))
+			}
+			evidence, _ := json.MarshalIndent(requests, "", "  ")
+			if err := os.WriteFile(filepath.Join("report", "plugin-skills-"+kind+".json"), evidence, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if len(bodies) == 0 {
+				catalogErr = errors.New("no first model request")
+			} else {
+				first := bodies[0]
+				quotedPath, _ := json.Marshal(pluginSkillFile)
+				if !strings.Contains(first, "mr-plugin-plain") || !strings.Contains(first, "PLUGIN-SKILL-MARK") || (kind != alrt.KindDSH && !strings.Contains(first, strings.Trim(string(quotedPath), `"`))) {
+					catalogErr = errors.New("first request missing plain plugin skill catalog/path")
+				} else if strings.Contains(first, "mr-plugin-disabled") || strings.Contains(first, "PLUGIN-DISABLED-MARK") {
+					catalogErr = errors.New("disabled plugin skill exposed to model")
+				}
+			}
+			if !slices.Contains(proc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS="+skillRoot) {
+				catalogErr = errors.New("launch env is not the profile-installed skill directory")
+			}
+			if len(bodies) < 3 || !strings.Contains(bodies[1], "playbooks/x.md") || !strings.Contains(bodies[len(bodies)-1], "PLUGIN-PLAYBOOK-RESOLVED") {
+				readErr = errors.New("skill instructions or relative playbook read did not reach model; see plugin-skills-" + kind + ".json")
+			}
+		}
+		r.step(fmt.Sprintf("[%s] 插件技能：首请求含普通技能绝对路径/目录项，隐藏禁用技能", kind), catalogErr, "profile-installed skills/mr-plugin-plain/SKILL.md")
+		r.step(fmt.Sprintf("[%s] 插件技能：脚本读取 SKILL.md 并解析相对 playbooks/x.md", kind), readErr, "PLUGIN-PLAYBOOK-RESOLVED")
 
 		// (a) In-workspace file write without approval + context verification.
 		inFile := filepath.Join(wsDir, "in-"+kind+".txt")
@@ -857,6 +1027,66 @@ func TestMultiRuntime(t *testing.T) {
 			}
 		}
 		r.step(fmt.Sprintf("[%s] 重启进程后 session/resume 恢复多轮对话上下文", kind), rerr, proc2.ID)
+	}
+
+	// Missing installed folders are defects, not permission to use the store copy.
+	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: alrt.KindDSH}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(skillRoot, skillRoot+"-missing"); err != nil {
+		t.Fatal(err)
+	}
+	missingProc, missingErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindDSH)
+	if err := os.Rename(skillRoot+"-missing", skillRoot); err != nil {
+		t.Fatal(err)
+	}
+	if missingErr == nil {
+		for _, kv := range missingProc.Spec.Env {
+			if strings.HasPrefix(kv, "ALCOVE_PLUGIN_SKILL_DIRS=") {
+				missingErr = errors.New("missing root remained in launch env")
+			}
+		}
+		logs, err := os.ReadFile(filepath.Join(a.Layout.Logs(), "plugins.log"))
+		if err != nil {
+			missingErr = err
+		} else {
+			found := false
+			for _, line := range strings.Split(string(logs), "\n") {
+				var entry map[string]string
+				if json.Unmarshal([]byte(line), &entry) == nil && entry["plugin"] == skillPlugin && strings.Contains(entry["msg"], "skillDirs entry") && strings.Contains(entry["msg"], ws.Profile) {
+					found = true
+				}
+			}
+			if !found {
+				missingErr = errors.New("plugins.log has no named missing-folder diagnostic")
+			}
+		}
+	}
+	r.step("插件技能缺失目录：启动成功、目录排除、plugins.log 标明插件及 profile", missingErr, "")
+
+	if err := a.Personal.PutSkill(personal.Skill{Name: "mr-plugin-plain", Description: "PERSONAL-PLUGIN-PRIORITY", Body: "Personal wins.", Source: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: alrt.KindDSH}); err != nil {
+		t.Fatal(err)
+	}
+	priorityProc, priorityErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindDSH)
+	priorityStart := len(modelSrv.Bodies())
+	if priorityErr == nil {
+		_, priorityErr = priorityProc.PromptText(ctx, "skill-priority", "CHECK-SKILL-PRIORITY")
+	}
+	if priorityErr == nil {
+		priorityErr = priorityProc.Wait(ctx, "skill-priority")
+	}
+	if priorityErr == nil {
+		bodies := modelSrv.Bodies()
+		if len(bodies) <= priorityStart || !strings.Contains(bodies[priorityStart], "PERSONAL-PLUGIN-PRIORITY") || strings.Contains(bodies[priorityStart], "PLUGIN-SKILL-MARK") {
+			priorityErr = errors.New("dsh customSkillDirs did not prefer personal skill")
+		}
+	}
+	r.step("[dsh] 插件技能同名优先级：个人目录排在前面，首请求只含个人版本", priorityErr, "custom rank 300; provider localOrder breaks ties")
+	if err := a.Personal.RemoveSkill("mr-plugin-plain"); err != nil {
+		t.Fatal(err)
 	}
 
 	// Check decisions.jsonl audit log contains approval records and zero API keys exist on disk.
@@ -969,6 +1199,25 @@ func TestMultiRuntime(t *testing.T) {
 			}
 		}
 	}
+	var orgSkillsErr error
+	if orgProc == nil {
+		orgSkillsErr = orgErr
+	} else {
+		for _, kv := range orgProc.Spec.Env {
+			if strings.HasPrefix(kv, "ALCOVE_PLUGIN_SKILL_DIRS=") {
+				orgSkillsErr = errors.New("profile without skill plugin received its variable")
+			}
+		}
+		orgMu.Lock()
+		for _, body := range orgBodies {
+			if strings.Contains(body, "mr-plugin-plain") || strings.Contains(body, "mr-plugin-disabled") {
+				orgSkillsErr = errors.New("plugin catalog leaked into org model")
+			}
+		}
+		orgMu.Unlock()
+	}
+	r.step("插件技能组织隔离：profile 未安装技能插件，不设置变量且模型无插件技能", orgSkillsErr, "")
+
 	r.step("组织工作区边界：执行者按组织路由跑，不泄露个人自定义 SOUL.md 正文与「关于我」", orgErr, "")
 
 	// Uninstall @precinct/pi: verify immediate unregister and explicit refusal (NO silent downgrade to dsh!),
