@@ -45,11 +45,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
 // cloudStretch is what the stretch uses of TestOrgChain's state.
@@ -69,8 +71,8 @@ const cloudTaskTitle = "整理季度材料，发出前请 approve"
 
 // stretch names, also for the report when it cannot run.
 var cloudSteps = []string{
-	"在企微里让 bot 派一件事：bot 在企微里答应，本机弹出确认卡，可以选本机运行，也可以派到云端",
-	"在确认卡上选「派到云端」：先同步，工作区交给云端任务（真实沙盒），本机只读，模型写不进去也不问人",
+	"在企微里让 bot 派一件事：bot 在企微里答应，本机任务面板上出现待确认的任务，可以选本机运行，也可以派到云端",
+	"在任务面板上选「派到云端」：先同步，工作区交给云端任务（真实沙盒），本机只读，模型写不进去也不问人",
 	"云端任务要人批准：经 bot 转达到企微，提示到客户端的任务卡片上处理",
 	"在任务卡片上暂停：云端留下快照，写入权回到本机，任务写的东西拉回文件夹；bot 知道任务暂停了",
 	"继续在云端运行：同一个会话接着跑，结束后结果拉回本机，bot 在企微里报告结果",
@@ -98,7 +100,27 @@ func runCloudStretch(ctx context.Context, r *report, c cloudStretch) bool {
 
 	// ---------- the bot takes the work and asks the device ----------
 	_, err := adminCall(http.MethodPost, c.wecom+"/_fake/say", "", map[string]string{"userid": c.member, "text": "派到云端：" + cloudTaskTitle}, nil)
-	var ack, offer string
+	// The offer is a row of the task panel (ADR 0008: the panel is where
+	// members confirm work), pushed by the cloister plugin.
+	offerTitle := "云端 bot 想在本机运行：" + cloudTaskTitle
+	offer := func() (app.PanelTask, bool) {
+		for _, t := range c.a.PanelTasks() {
+			if t.Plugin == cloisterPlugin && t.Title == offerTitle {
+				return t, true
+			}
+		}
+		return app.PanelTask{}, false
+	}
+	buttons := func() string {
+		t, _ := offer()
+		var ids []string
+		for _, a := range t.Actions {
+			ids = append(ids, a.ID)
+		}
+		return strings.Join(ids, " ")
+	}
+	toCloud := "cloud-" + c.wsID
+	var ack string
 	if err == nil {
 		err = waitFor(func() bool { ack = wecomWith("交给工作任务去做"); return ack != "" }, 3*time.Minute)
 		if err != nil {
@@ -107,14 +129,14 @@ func runCloudStretch(ctx context.Context, r *report, c cloudStretch) bool {
 	}
 	if err == nil {
 		err = waitFor(func() bool {
-			offer = c.view.cardTitled("云端 bot 想在本机运行：" + cloudTaskTitle)
-			return offer != "" && strings.Contains(c.view.actions(offer), "cloud:"+c.wsID)
+			t, ok := offer()
+			return ok && t.State == "awaiting_start" && slices.ContainsFunc(t.Actions, func(a sidecar.PanelAction) bool { return a.ID == toCloud })
 		}, 2*time.Minute)
 		if err != nil {
-			err = fmt.Errorf("no card offering the cloud: card %q, actions %q; inbox %v", offer, c.view.actions(offer), c.view.texts())
+			err = fmt.Errorf("no panel task offering the cloud: buttons %q; panel %+v", buttons(), c.a.PanelTasks())
 		}
 	}
-	r.step(cloudSteps[0], err, fmt.Sprintf("企微：%s；卡片按钮：%s", ack, c.view.actions(offer)))
+	r.step(cloudSteps[0], err, fmt.Sprintf("企微：%s；任务按钮：%s", ack, buttons()))
 	if err != nil {
 		return false
 	}
@@ -122,12 +144,13 @@ func runCloudStretch(ctx context.Context, r *report, c cloudStretch) bool {
 	// ---------- sent to the cloud from the card ----------
 	os.WriteFile(filepath.Join(c.dir, "材料.md"), []byte("# 季度材料\n收入、成本\n"), 0o644)
 	exists := func(name string) bool { _, err := os.Stat(filepath.Join(c.dir, name)); return err == nil }
-	err = click(offer, "cloud:"+c.wsID)
+	row, _ := offer()
+	err = c.a.EditPanelTask(ctx, cloisterPlugin, row.ID, map[string]any{"action": toCloud})
 	if err == nil && waitFor(func() bool { return strings.Contains(pageText(c.page()), "云端任务运行中，本机只读") }, time.Minute) != nil {
 		err = fmt.Errorf("the settings page never showed the workspace held by a cloud task: %s", lineWith(pageText(c.page()), "本机"))
 	}
 	// The workspace is the task's before Cloister has taken the answer; the card says so after.
-	if err == nil && waitFor(func() bool { return c.view.cardHas(offer, "已派到云端") }, time.Minute) != nil {
+	if err == nil && waitFor(func() bool { t, _ := offer(); return strings.Contains(t.Detail, "已派到云端") }, time.Minute) != nil {
 		err = fmt.Errorf("the card does not say it went to the cloud: %v", c.view.texts())
 	}
 	if err == nil {
