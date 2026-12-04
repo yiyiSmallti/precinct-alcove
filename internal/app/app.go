@@ -230,8 +230,9 @@ type App struct {
 	life   map[string]*lifecycle
 	// ownMu serializes workspace.attach and workspace.detach, so an owner
 	// check and the change it allows cannot interleave with another.
-	ownMu  sync.Mutex
-	cancel context.CancelFunc
+	ownMu   sync.Mutex
+	wsEpoch map[string]uint64
+	cancel  context.CancelFunc
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
 	// grants are the workspace tasks the user agreed to (task.start),
@@ -638,6 +639,7 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 	// runtime against the workspace afterwards and start again if they
 	// differ.
 	for try := 0; ; try++ {
+		epoch := a.workspaceEpoch(id)
 		w, err := a.Workspaces.Find(id)
 		if err != nil {
 			return nil, err
@@ -647,6 +649,9 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 		effKind := kind
 		p, err := a.openOnce(ctx, w, effKind, wt)
 		if err != nil {
+			if errors.Is(err, alrt.ErrRestarted) && try < 2 {
+				continue
+			}
 			return nil, err
 		}
 		wtName := ""
@@ -659,7 +664,7 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 			a.Runtimes.Stop(k)
 			return nil, err
 		}
-		if p.Spec.Owner == ownerKey(now) && now.Dir == w.Dir {
+		if p.Spec.Owner == ownerKey(now) && now.Dir == w.Dir && a.workspaceEpoch(id) == epoch && !p.Stopping() {
 			a.opened(p, k, sidecarViewWt(now, wt))
 			return p, nil
 		}
@@ -1295,6 +1300,19 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd string, env
 	return p.ID, nil
 }
 
+func (a *App) workspaceEpoch(id string) uint64 {
+	a.ownMu.Lock()
+	defer a.ownMu.Unlock()
+	return a.wsEpoch[id]
+}
+
+func (a *App) bumpWorkspaceEpochLocked(id string) {
+	if a.wsEpoch == nil {
+		a.wsEpoch = map[string]uint64{}
+	}
+	a.wsEpoch[id]++
+}
+
 // attachWorkspace is workspace.attach: plugin becomes the workspace's owner
 // and its package joins the workspace profile. A runtime already open is
 // stopped, so the next open uses the owner's route.
@@ -1318,6 +1336,7 @@ func (a *App) attachWorkspace(ctx context.Context, plugin, id string) error {
 	if err := a.Plugins.CanAdd(plugin, w.Profile); err != nil {
 		return err
 	}
+	a.bumpWorkspaceEpochLocked(id)
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
 	// Owner first: if adding the package fails, launches still refuse the
 	// personal credential, and detach cleans up.
@@ -1346,6 +1365,7 @@ func (a *App) detachWorkspace(ctx context.Context, plugin, id string) error {
 		}
 		return fmt.Errorf("%w: workspace %s belongs to %s", sidecar.ErrNotPermitted, w.ID, o)
 	}
+	a.bumpWorkspaceEpochLocked(id)
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
 	personal := false
 	recs, err := a.Plugins.List()
