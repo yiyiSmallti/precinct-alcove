@@ -327,7 +327,7 @@ func New(cfg Config) (*App, error) {
 		listenAddr = curSettings.Remote.ListenAddr
 	}
 	if listenAddr == "" {
-		listenAddr = ":0"
+		listenAddr = ":29443"
 	}
 	if listenAddr == "-" {
 		listenAddr = ""

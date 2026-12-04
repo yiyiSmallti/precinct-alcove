@@ -203,6 +203,12 @@ func (s *Server) serveControl(c net.Conn, br *bufio.Reader, reg ctrlMsg) {
 	}
 	s.mu.Lock()
 	if old, ok := s.agents[reg.DeviceID]; ok && old.conn != c {
+		if old.presence.PublicKey != "" && reg.PublicKey != old.presence.PublicKey {
+			s.mu.Unlock()
+			_ = writeJSONLine(c, ctrlMsg{Type: "registered", OK: false, Error: "deviceId already registered with a different public key"})
+			_ = c.Close()
+			return
+		}
 		_ = old.conn.Close()
 	}
 	s.agents[reg.DeviceID] = ag
@@ -590,6 +596,8 @@ func Dial(ctx context.Context, relayAddr, fromDeviceID, fromDeviceName, targetDe
 	if err != nil {
 		return nil, err
 	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopCancel()
 	if err := writeJSONLine(conn, ctrlMsg{
 		Type:           "dial",
 		FromDeviceID:   fromDeviceID,

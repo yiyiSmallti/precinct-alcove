@@ -208,6 +208,10 @@ func (m *Manager) Start(ctx context.Context) error {
 
 	if listenAddr != "" {
 		ln, err := net.Listen("tcp", listenAddr)
+		if err != nil && listenAddr != ":0" && listenAddr != "127.0.0.1:0" {
+			// Fall back to an ephemeral port if the default fixed port is occupied.
+			ln, err = net.Listen("tcp", ":0")
+		}
 		if err != nil {
 			return fmt.Errorf("mesh direct listen %s: %w", listenAddr, err)
 		}

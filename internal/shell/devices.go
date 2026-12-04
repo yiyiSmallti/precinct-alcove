@@ -486,10 +486,20 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				return
 			}
 			sid := events.SessionOf(p.Event.Params)
+			tk := v.tasks[sid]
+			if tk == nil && !taskSession(sid) {
+				// Route subagent.started / subagent.finished and child-session
+				// progress into the parent task that spawned the subagent.
+				for _, cand := range v.tasks {
+					if cand.session.Apply(p.Event.Method, p.Event.Params) {
+						return
+					}
+				}
+				return
+			}
 			if sid == "" {
 				return
 			}
-			tk := v.tasks[sid]
 			if tk == nil {
 				tk = &taskView{
 					meta:    tasks.Task{ID: sid, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()},

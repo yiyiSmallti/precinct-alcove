@@ -451,6 +451,10 @@ func (s *Shell) forget(v *wsView, t *taskView) {
 }
 
 func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
+	if s.isRemote() {
+		s.notice = "暂不支持在远程镜像视图中删除远程任务，请在该设备本机操作。"
+		return
+	}
 	if t.session.Running() {
 		return
 	}
@@ -499,6 +503,10 @@ func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 
 // mergeTask merges the task's worktree branch into the workspace.
 func (s *Shell) mergeTask(v *wsView, t *taskView) {
+	if s.isRemote() {
+		s.notice = "暂不支持在远程镜像视图中合并远程工作树分支，请在该设备本机操作。"
+		return
+	}
 	t.merging, t.err = true, ""
 	w := v.ws
 	meta := t.meta
