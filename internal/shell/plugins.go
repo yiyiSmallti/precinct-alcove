@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
@@ -554,6 +555,26 @@ func (s *Shell) installPlan() {
 func (s *Shell) uninstall(name string) {
 	s.confirm = ""
 	s.busy[name] = true
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		go func() {
+			var err error
+			if rc != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				err = rc.Call(ctx, mesh.MethodPluginUninstall, mesh.PluginNameRequest{Name: name}, nil)
+				cancel()
+			}
+			s.post(func() {
+				delete(s.busy, name)
+				if err != nil {
+					s.notice = "远程卸载失败：" + describe(err)
+					return
+				}
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		err := s.App.UninstallPlugin(context.Background(), name)
 		s.reloadPlugins()
@@ -585,6 +606,26 @@ func (s *Shell) uninstall(name string) {
 
 func (s *Shell) restart(name string) {
 	s.busy[name] = true
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		go func() {
+			var err error
+			if rc != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				err = rc.Call(ctx, mesh.MethodPluginRestart, mesh.PluginNameRequest{Name: name}, nil)
+				cancel()
+			}
+			s.post(func() {
+				delete(s.busy, name)
+				if err != nil {
+					s.notice = "远程重启 " + displayName(name) + " 失败：" + describe(err)
+					return
+				}
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		err := s.App.RestartPlugin(context.Background(), name)
 		s.post(func() {

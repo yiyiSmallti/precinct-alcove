@@ -27,6 +27,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -91,6 +92,9 @@ type Config struct {
 	// TaskEditTimeout is how long the panel waits for the next upsert
 	// after an accepted edit; zero is DefaultTaskEditTimeout.
 	TaskEditTimeout time.Duration
+	// MeshListenAddr overrides the multi-device E2EE direct TCP listen address
+	// (default ":0" when empty). Set "-" to disable the direct listener.
+	MeshListenAddr string
 }
 
 // Settings are Alcove's own preferences (settings.json).
@@ -125,6 +129,8 @@ type Settings struct {
 	// WebSearchEarlier is each choice's model or address as last set, by
 	// WebSearch.Key, so switching back to a choice brings them back.
 	WebSearchEarlier map[string]WebSearch `json:"webSearchEarlier,omitempty"`
+	// Remote configures built-in multi-device E2EE and remote control.
+	Remote RemoteSettings `json:"remote,omitempty"`
 }
 
 // ToolModel is a fast, cheap model plugins' engines do background work
@@ -212,6 +218,8 @@ type App struct {
 	Sidecars *sidecar.Manager
 	// Catalog is what the bundled runtime knows of each model.
 	Catalog *catalog.Catalog
+	// Mesh is Alcove's core multi-device E2EE and remote-control manager.
+	Mesh *mesh.Manager
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
@@ -252,12 +260,14 @@ type App struct {
 	// OnPanelTasks is called after the panel's tasks changed (the UI's
 	// redraw hook); set it before Start.
 	OnPanelTasks func()
+	// remote bridges local approvals/questions with connected remote controllers.
+	remote *remoteBroker
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
 func New(cfg Config) (*App, error) {
 	l := paths.Layout{Root: cfg.DataDir}
-	for _, d := range []string{l.Root, l.Logs(), l.Plugins(), l.DSHHome(), l.IndexHome(), l.RunDir()} {
+	for _, d := range []string{l.Root, l.Logs(), l.Plugins(), l.DSHHome(), l.IndexHome(), l.RunDir(), l.MeshDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
@@ -268,6 +278,10 @@ func New(cfg Config) (*App, error) {
 	}
 	if cfg.Secrets == nil {
 		cfg.Secrets = credentials.MygoSecrets{}
+	}
+	devKey, err := id.EnsureKey(l.Identity(), l.DeviceKey(), cfg.Secrets)
+	if err != nil {
+		return nil, err
 	}
 	cli := &dsh.CLI{Node: cfg.Node, Bin: cfg.DSHBin, Home: l.DSHHome(), ToolDirs: cfg.ToolDirs}
 	a := &App{Layout: l, Identity: id, CLI: cli, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
@@ -287,7 +301,8 @@ func New(cfg Config) (*App, error) {
 	}
 	a.Profiles = &profile.Assembler{DSH: cli, Bridge: cfg.BridgeTgz, Plugins: a.Plugins}
 	a.Plugins.PrepareProfile = a.Profiles.Base
-	a.Bridge = &alrt.Bridge{Answerer: cfg.Answerer, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a}}
+	a.remote = newRemoteBroker(a, cfg.Answerer)
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a}}
 	a.Runtimes = &alrt.Manager{
 		CLI: cli, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
@@ -301,10 +316,37 @@ func New(cfg Config) (*App, error) {
 	}
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		a.tapEvent(id, e)
+		a.broadcastEvent(id, e)
 		if a.OnEvent != nil {
 			a.OnEvent(id, e)
 		}
 	}
+	curSettings, _ := a.Settings()
+	listenAddr := cfg.MeshListenAddr
+	if listenAddr == "" {
+		listenAddr = curSettings.Remote.ListenAddr
+	}
+	if listenAddr == "" {
+		listenAddr = ":29443"
+	}
+	if listenAddr == "-" {
+		listenAddr = ""
+	}
+	m, err := mesh.NewManager(mesh.Config{
+		Identity:     id,
+		PrivateKey:   devKey,
+		Secrets:      cfg.Secrets,
+		PeersPath:    l.MeshPeers(),
+		AuthPath:     l.MeshAuth(),
+		ListenAddr:   listenAddr,
+		RelayAddr:    curSettings.Remote.RelayAddr,
+		AllowControl: !curSettings.Remote.Disabled,
+	})
+	if err != nil {
+		return nil, err
+	}
+	m.Handler = a
+	a.Mesh = m
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.Sidecars = &sidecar.Manager{
 		OnState:       a.sidecarState,
@@ -368,6 +410,11 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.prunePluginVersions()
+	if a.Mesh != nil {
+		if err := a.Mesh.Start(ctx); err != nil {
+			a.pluginLog("mesh", "warn", fmt.Sprintf("start mesh listener: %v", err))
+		}
+	}
 	recs, err := a.Plugins.List()
 	if err != nil {
 		return err
@@ -386,6 +433,9 @@ func (a *App) Start(ctx context.Context) error {
 // Close stops sidecars and runtimes.
 func (a *App) Close() {
 	ctx := context.Background()
+	if a.Mesh != nil {
+		a.Mesh.Close()
+	}
 	a.queueClose()
 	a.Sidecars.StopAll(ctx)
 	a.Runtimes.StopAll()
@@ -895,6 +945,7 @@ func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 		a.closeLocked(l)
 	}
 	a.lifeMu.Unlock()
+	a.broadcastRuntimeExit(k, runtimeID, err)
 	if a.OnRuntimeExit != nil {
 		a.OnRuntimeExit(k, runtimeID, err)
 	}
@@ -1503,8 +1554,12 @@ func (a *App) SaveSettings(s Settings) error {
 		return err
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	return fsutil.WriteJSON(a.Layout.Settings(), s, 0o600)
+	err := fsutil.WriteJSON(a.Layout.Settings(), s, 0o600)
+	a.mu.Unlock()
+	if err == nil && a.Mesh != nil {
+		a.Mesh.Configure(context.Background(), !s.Remote.Disabled, s.Remote.RelayAddr)
+	}
+	return err
 }
 
 func (a *App) pluginLog(plugin, level, msg string) {

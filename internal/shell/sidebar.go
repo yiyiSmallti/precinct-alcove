@@ -46,6 +46,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			ui.Image(c, logo).Size(24, 24).Shrink(0)
 			ui.Text(c, "Alcove").Font(pal.display).FontSize(20).FontWeight(600).LetterSpacing(0.2)
 		})
+		s.deviceSwitcher(c, pal)
 		ui.Box(c).Height(4)
 		if v != nil && s.newTaskButton(c, pal) {
 			s.newTask(v.ws.ID)

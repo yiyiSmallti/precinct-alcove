@@ -1,0 +1,236 @@
+package mesh
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+)
+
+// RPC method names for alcove-remote/1 (over alcove-e2ee/1).
+const (
+	MethodSnapshot           = "remote.snapshot"
+	MethodTranscriptGet      = "remote.transcript.get"
+	MethodWorkspaceCreate    = "remote.workspace.create"
+	MethodWorkspaceRemove    = "remote.workspace.remove"
+	MethodWorkspaceRename    = "remote.workspace.rename"
+	MethodTaskSend           = "remote.task.send"
+	MethodTaskCancel         = "remote.task.cancel"
+	MethodApprovalAnswer     = "remote.approval.answer"
+	MethodQuestionAnswer     = "remote.question.answer"
+	MethodTaskAskAnswer      = "remote.taskAsk.answer"
+	MethodRuntimeStop        = "remote.runtime.stop"
+	MethodRuntimePin         = "remote.runtime.pin"
+	MethodSettingsSave       = "remote.settings.save"
+	MethodCredentialAdd      = "remote.credential.add"
+	MethodCredentialRemove   = "remote.credential.remove"
+	MethodCredentialDefault  = "remote.credential.setDefault"
+	MethodCredentialSetModel = "remote.credential.setModel"
+	MethodSoulSave           = "remote.soul.save"
+	MethodPluginRestart      = "remote.plugin.restart"
+	MethodPluginUninstall    = "remote.plugin.uninstall"
+
+	// Server -> Controller push notifications.
+	NotifyEvent            = "remote.event"
+	NotifyRuntimeExit      = "remote.runtimeExit"
+	NotifyApprovalNew      = "remote.approval.new"
+	NotifyApprovalResolved = "remote.approval.resolved"
+	NotifyQuestionNew      = "remote.question.new"
+	NotifyQuestionResolved = "remote.question.resolved"
+	NotifyStateChanged     = "remote.stateChanged"
+)
+
+// IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.
+func IsReadOnlyMethod(method string) bool {
+	switch method {
+	case MethodSnapshot, MethodTranscriptGet:
+		return true
+	default:
+		return false
+	}
+}
+
+// DeviceInfo describes a remote Alcove instance.
+type DeviceInfo struct {
+	DeviceID      string `json:"deviceId"`
+	DeviceName    string `json:"deviceName"`
+	AlcoveVersion string `json:"alcoveVersion"`
+	GOOS          string `json:"goos"`
+	GOARCH        string `json:"goarch"`
+	Fingerprint   string `json:"fingerprint"`
+}
+
+// PendingApproval is an active approval request waiting on the remote host.
+type PendingApproval struct {
+	WorkspaceID string               `json:"workspaceId"`
+	RuntimeID   string               `json:"runtimeId"`
+	Request     alrt.ApprovalRequest `json:"request"`
+}
+
+// PendingQuestion is an active question form waiting on the remote host.
+type PendingQuestion struct {
+	WorkspaceID string               `json:"workspaceId"`
+	RuntimeID   string               `json:"runtimeId"`
+	Request     alrt.QuestionRequest `json:"request"`
+}
+
+// PluginSnapshot captures an installed plugin and its sidecar status on the remote host.
+type PluginSnapshot struct {
+	Installed host.Installed `json:"installed"`
+	Status    sidecar.Status `json:"status"`
+}
+
+// Snapshot is the full state of a remote Alcove instance for mirrored UI control.
+// Sensitive secrets (API keys, private keys) are NEVER included.
+type Snapshot struct {
+	Device            DeviceInfo               `json:"device"`
+	Role              string                   `json:"role"` // RoleFull or RoleReadOnly
+	ScratchID         string                   `json:"scratchId"`
+	Workspaces        []workspace.Workspace    `json:"workspaces"`
+	Tasks             map[string][]tasks.Task  `json:"tasks"` // workspaceID -> tasks
+	PendingApprovals  []PendingApproval        `json:"pendingApprovals,omitempty"`
+	PendingQuestions  []PendingQuestion        `json:"pendingQuestions,omitempty"`
+	RunningRuntimes   []alrt.Info              `json:"runningRuntimes,omitempty"`
+	AvailableRuntimes []alrt.ProviderInfo      `json:"availableRuntimes,omitempty"`
+	Credentials       []credentials.Credential `json:"credentials,omitempty"` // metadata only, never keys
+	Settings          json.RawMessage          `json:"settings"`              // app.Settings JSON
+	Plugins           []PluginSnapshot         `json:"plugins,omitempty"`
+	Soul              personal.Soul            `json:"soul"`
+	CapturedAt        time.Time                `json:"capturedAt"`
+}
+
+// TranscriptRequest fetches one task's saved transcript snapshot.
+type TranscriptRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	TaskID      string `json:"taskId"`
+}
+
+// TranscriptResponse returns the restored events snapshot.
+type TranscriptResponse struct {
+	Snapshot events.Snapshot `json:"snapshot"`
+	Found    bool            `json:"found"`
+}
+
+// WorkspaceCreateRequest creates a workspace on the remote host.
+type WorkspaceCreateRequest struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+}
+
+// WorkspaceIDRequest identifies a workspace.
+type WorkspaceIDRequest struct {
+	ID string `json:"id"`
+}
+
+// WorkspaceRenameRequest renames a workspace.
+type WorkspaceRenameRequest struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// TaskSendRequest starts or continues a task session on the remote host.
+type TaskSendRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId,omitempty"` // empty creates a new chat-* task
+	Text        string `json:"text"`
+	RuntimeKind string `json:"runtimeKind,omitempty"`
+}
+
+// TaskSendResponse identifies the session and runtime that accepted the message.
+type TaskSendResponse struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	RuntimeID   string `json:"runtimeId"`
+}
+
+// TaskCancelRequest cancels an in-flight turn on the remote host.
+type TaskCancelRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+}
+
+// ApprovalAnswerRequest answers a pending approval on the remote host.
+type ApprovalAnswerRequest struct {
+	RequestID string `json:"requestId"`
+	Outcome   string `json:"outcome"` // allowed-once | rejected | cancelled
+}
+
+// QuestionAnswerRequest answers a pending question form on the remote host.
+type QuestionAnswerRequest struct {
+	RequestID string        `json:"requestId"`
+	Answers   []alrt.Answer `json:"answers"`
+}
+
+// RuntimeStopRequest stops a running runtime.
+type RuntimeStopRequest struct {
+	Key alrt.Key `json:"key"`
+}
+
+// RuntimePinRequest pins or unpins a runtime.
+type RuntimePinRequest struct {
+	Key alrt.Key `json:"key"`
+	Pin bool     `json:"pin"`
+}
+
+// CredentialAddRequest adds a model credential on the remote host.
+// Transmitted strictly over the E2EE channel; stored in the remote OS keychain.
+type CredentialAddRequest struct {
+	Provider string `json:"provider"`
+	Protocol string `json:"protocol,omitempty"`
+	Label    string `json:"label"`
+	BaseURL  string `json:"baseURL,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Key      string `json:"key"`
+}
+
+// CredentialIDRequest identifies a credential.
+type CredentialIDRequest struct {
+	ID string `json:"id"`
+}
+
+// CredentialSetModelRequest selects a credential and its active model on the remote host.
+type CredentialSetModelRequest struct {
+	ID    string `json:"id"`
+	Model string `json:"model"`
+}
+
+// SoulSaveRequest updates SOUL.md on the remote host.
+type SoulSaveRequest struct {
+	Text string `json:"text"`
+}
+
+// PluginNameRequest identifies an installed plugin.
+type PluginNameRequest struct {
+	Name string `json:"name"`
+}
+
+// EventPush is pushed from Host to Controller on runtime events.
+type EventPush struct {
+	WorkspaceID string     `json:"workspaceId"`
+	RuntimeID   string     `json:"runtimeId"`
+	Event       alrt.Event `json:"event"`
+}
+
+// RuntimeExitPush is pushed when a runtime exits on the Host.
+type RuntimeExitPush struct {
+	Key       alrt.Key `json:"key"`
+	RuntimeID string   `json:"runtimeId"`
+	Error     string   `json:"error,omitempty"`
+}
+
+// ResolvedPush notifies controllers that an approval/question was answered.
+type ResolvedPush struct {
+	RequestID string `json:"requestId"`
+}
+
+// StateChangedPush notifies controllers to refresh their mirrored state.
+type StateChangedPush struct {
+	Reason string `json:"reason"`
+}
