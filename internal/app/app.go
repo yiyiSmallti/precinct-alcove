@@ -188,11 +188,12 @@ type Appearance struct {
 // App is one running Alcove.
 type App struct {
 	// claims are runtimes of plugins' own profiles other plugins hold.
-	claims          claims
-	noDSH           sync.Once
-	proxyNotice     sync.Once
-	proxyReadNotice sync.Once
-	profileMu       sync.Mutex
+	claims           claims
+	noDSH            sync.Once
+	proxyNotice      sync.Once
+	proxyReadNotice  sync.Once
+	profileMu        sync.Mutex
+	pluginVersionsMu sync.RWMutex // launch preparation must finish before version reclamation
 
 	Layout     paths.Layout
 	Identity   *identity.Identity
@@ -353,6 +354,7 @@ func (a *App) Start(ctx context.Context) error {
 	if err := a.Plugins.Migrate(); err != nil {
 		return err
 	}
+	a.prunePluginVersions()
 	recs, err := a.Plugins.List()
 	if err != nil {
 		return err
@@ -863,6 +865,7 @@ func (a *App) closeWorkspace(profile, cwd string) {
 // runtimeExited tells workspace_hook plugins that a workspace's runtime is
 // gone (closed: idle exit, crash or stop), then the UI.
 func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
+	defer a.prunePluginVersions()
 	a.lifeMu.Lock()
 	// A runtime not seen yet exited before OpenWorkspace got it back;
 	// opened closes it then.
@@ -884,6 +887,8 @@ func (a *App) launch(ctx context.Context, prof, cwd string, extra []string, rout
 }
 
 func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, extra []string, route *sidecar.Provider, owner string, tool bool, wtName, dir string, native bool) (*alrt.Process, error) {
+	a.pluginVersionsMu.RLock()
+	defer a.pluginVersionsMu.RUnlock()
 	s, err := a.Settings()
 	if err != nil {
 		return nil, err
@@ -1334,6 +1339,7 @@ func (a *App) detachWorkspace(ctx context.Context, plugin, id string) error {
 
 // InstallPlugin installs a checked plan and starts its sidecar.
 func (a *App) InstallPlugin(ctx context.Context, plan *host.Plan) (*host.Installed, error) {
+	defer a.prunePluginVersions()
 	if plan.Replaces != nil {
 		// An update: the old sidecar and the runtimes of the plugin's own
 		// profiles stop while the versions are swapped.
@@ -1370,7 +1376,11 @@ func (a *App) UninstallPlugin(ctx context.Context, name string) error {
 	if err := a.forgetPluginSecrets(name); err != nil {
 		return fmt.Errorf("remove %s's secrets: %w", name, err)
 	}
-	return a.Plugins.Uninstall(ctx, name)
+	if err := a.Plugins.Uninstall(ctx, name); err != nil {
+		return err
+	}
+	a.prunePluginVersions()
+	return nil
 }
 
 // stopOwnRuntimes stops the runtimes plugin name ran in its own profiles

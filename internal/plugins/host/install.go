@@ -59,24 +59,28 @@ type Host struct {
 
 // Installed is one install record.
 type Installed struct {
-	Name         string    `json:"name"`
-	Version      string    `json:"version"`
-	SHA256       string    `json:"sha256"`
-	StoreDir     string    `json:"storeDir,omitempty"`
-	DshBundle    bool      `json:"dshBundle,omitempty"`
-	DshStore     bool      `json:"dshStore,omitempty"`
-	DshPending   bool      `json:"dshPending,omitempty"`
-	Stored       string    `json:"stored"`   // .tgz inside the package store
-	Profiles     []string  `json:"profiles"` // target profiles it was added to (store profile excluded)
-	Targets      []string  `json:"targets"`  // alcove.profiles as declared, e.g. personal, daily
-	Capabilities []string  `json:"capabilities"`
-	Sidecar      string    `json:"sidecar,omitempty"` // relative path for this OS
-	Title        string    `json:"title,omitempty"`
-	Avatar       string    `json:"avatar,omitempty"`    // relative path of a PNG
-	Previews     []string  `json:"previews,omitempty"`  // alcove.previews: extensions it previews in the pane
-	SkillDirs    []string  `json:"skillDirs,omitempty"` // package-relative roots, kept for launches without reading the manifest
-	SignedBy     int       `json:"signedBy"`            // index into TrustedKeys, -1 when unsigned
-	InstalledAt  time.Time `json:"installedAt"`
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	SHA256     string `json:"sha256"`
+	StoreDir   string `json:"storeDir,omitempty"`
+	DshBundle  bool   `json:"dshBundle,omitempty"`
+	DshStore   bool   `json:"dshStore,omitempty"`
+	DshPending bool   `json:"dshPending,omitempty"`
+	// A non-nil list distinguishes migrated per-profile validation from the old bool.
+	DshPendingProfiles   []string  `json:"dshPendingProfiles"`
+	Removing             bool      `json:"removing,omitempty"`
+	LegacyCheckedVersion string    `json:"legacyCheckedVersion,omitempty"`
+	Stored               string    `json:"stored"`   // .tgz inside the package store
+	Profiles             []string  `json:"profiles"` // target profiles it was added to (store profile excluded)
+	Targets              []string  `json:"targets"`  // alcove.profiles as declared, e.g. personal, daily
+	Capabilities         []string  `json:"capabilities"`
+	Sidecar              string    `json:"sidecar,omitempty"` // relative path for this OS
+	Title                string    `json:"title,omitempty"`
+	Avatar               string    `json:"avatar,omitempty"`    // relative path of a PNG
+	Previews             []string  `json:"previews,omitempty"`  // alcove.previews: extensions it previews in the pane
+	SkillDirs            []string  `json:"skillDirs,omitempty"` // package-relative roots, kept for launches without reading the manifest
+	SignedBy             int       `json:"signedBy"`            // index into TrustedKeys, -1 when unsigned
+	InstalledAt          time.Time `json:"installedAt"`
 	// Incomplete marks a failed install whose rollback did not finish: the
 	// archive and Profiles are what is left behind. Uninstall cleans it up.
 	Incomplete bool `json:"incomplete,omitempty"`
@@ -178,7 +182,7 @@ func (h *Host) Prepare(ctx context.Context, tgz string) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cur, ok := installed[p.Name]; ok && !cur.Incomplete && cur.Version != p.Version {
+	if cur, ok := installed[p.Name]; ok && (!cur.Incomplete || cur.Removing) && (cur.Version != p.Version || cur.Removing) {
 		plan.Replaces = &cur
 		plan.Problems = append(plan.Problems, dependentProblems(p, installed)...)
 	}
@@ -227,7 +231,7 @@ func (h *Host) Discard(plan *Plan) {
 // in a satisfying version.
 func stateProblems(p *pkg.Package, installed map[string]Installed, replaces *Installed) []pkg.Problem {
 	var out []pkg.Problem
-	if cur, ok := installed[p.Name]; ok && (replaces == nil || cur.Incomplete || cur.SHA256 != replaces.SHA256) {
+	if cur, ok := installed[p.Name]; ok && (replaces == nil || cur.Incomplete && !cur.Removing || cur.SHA256 != replaces.SHA256) {
 		msg := fmt.Sprintf("%s %s is installed; uninstall it first", cur.Name, cur.Version)
 		if cur.Incomplete {
 			msg = fmt.Sprintf("%s %s is left over from a failed install; uninstall it first", cur.Name, cur.Version)
@@ -346,7 +350,7 @@ func (h *Host) Install(ctx context.Context, plan *Plan) (*Installed, error) {
 		probs = append(probs, h.profileConflicts(p.Name, plan.Profiles, plan.Replaces)...)
 	}
 	if r := plan.Replaces; r != nil {
-		if cur, ok := installed[p.Name]; !ok || cur.Incomplete || cur.SHA256 != r.SHA256 {
+		if cur, ok := installed[p.Name]; !ok || cur.Incomplete && !cur.Removing || cur.SHA256 != r.SHA256 {
 			probs = append(probs, pkg.Problem{Code: "already-installed", Message: fmt.Sprintf("%s %s is no longer the installed version", r.Name, r.Version)})
 		}
 		// A plugin installed since Prepare may need the version replaced.
@@ -382,6 +386,7 @@ func (h *Host) Install(ctx context.Context, plan *Plan) (*Installed, error) {
 		return nil, &StepError{Step: "inspect", Err: errors.New("package file changed after it was checked")}
 	}
 
+	_, existingErr := os.Stat(h.storeDir(p.Name, p.Version))
 	dir, err := h.extract(ctx, stored, p.Name, p.Version)
 	if err != nil {
 		h.discardStored(plan, stored)
@@ -389,7 +394,7 @@ func (h *Host) Install(ctx context.Context, plan *Plan) (*Installed, error) {
 	}
 	committed := false
 	defer func() {
-		if !committed {
+		if !committed && errors.Is(existingErr, os.ErrNotExist) {
 			os.RemoveAll(dir)
 			os.Remove(filepath.Dir(dir))
 		}
@@ -415,9 +420,6 @@ func (h *Host) Install(ctx context.Context, plan *Plan) (*Installed, error) {
 		return nil, err
 	}
 	committed = true
-	if old := plan.Replaces; old != nil && old.StoreDir != "" && old.StoreDir != dir {
-		os.RemoveAll(old.StoreDir)
-	}
 	return rec, nil
 }
 
@@ -594,6 +596,7 @@ func (h *Host) record(plan *Plan, stored string, profiles []string) (*Installed,
 		rec.Previews = p.Alcove.Previews
 		rec.SkillDirs = p.Alcove.SkillDirs
 	}
+	h.migratePending(&rec)
 	all, err := h.load()
 	if err == nil {
 		all[p.Name] = rec
@@ -651,29 +654,52 @@ func (h *Host) Uninstall(ctx context.Context, name string) error {
 	if !ok {
 		return fmt.Errorf("%s is not installed", name)
 	}
-	// From here on the package stops being usable as a prerequisite: record
-	// that first, so any later failure leaves an incomplete record behind.
-	if !rec.Incomplete {
-		rec.Incomplete = true
-		all[name] = rec
-		if err := h.save(all); err != nil {
+	if rec.StoreDir != "" {
+		if err := h.checkVersionDir(name, rec.StoreDir); err != nil {
 			return err
 		}
 	}
-	if err := h.undo(ctx, name, h.bundleProfiles(rec)); err != nil {
+	rec.Incomplete = true
+	// Offline removal hides the plugin but retains bundle ownership. Ordinary
+	// cleanup failures remain visible as incomplete installs so the UI can retry.
+	rec.Removing = rec.Removing || !h.DSH.Available() && (len(rec.Profiles) != 0 || h.ownsStore(rec))
+	all[name] = rec
+	if err := h.save(all); err != nil {
 		return err
 	}
-	if h.DSH.Available() || !h.hasBundle(rec) || len(rec.Profiles) == 0 && rec.DshPending {
-		if err := os.Remove(rec.Stored); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+	return h.finishRemoval(ctx, all, rec)
+}
+
+// FinishRemovals retains ownership while dsh is absent and retries all owned
+// profiles before any lazy bundle install can mistake them for manual packages.
+func (h *Host) FinishRemovals(ctx context.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	all, err := h.load()
+	if err != nil {
+		return err
+	}
+	for _, rec := range all {
+		if rec.Removing {
+			if err := h.finishRemoval(ctx, all, rec); err != nil {
+				return err
+			}
 		}
 	}
-	if rec.StoreDir != "" {
-		if err := os.RemoveAll(filepath.Dir(rec.StoreDir)); err != nil {
-			return err
-		}
+	return nil
+}
+
+func (h *Host) finishRemoval(ctx context.Context, all map[string]Installed, rec Installed) error {
+	if !h.DSH.Available() && (len(rec.Profiles) != 0 || h.ownsStore(rec)) {
+		return nil
 	}
-	delete(all, name)
+	if err := h.undo(ctx, rec.Name, h.bundleProfiles(rec)); err != nil {
+		return err
+	}
+	if err := os.Remove(rec.Stored); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	delete(all, rec.Name)
 	return h.save(all)
 }
 
@@ -712,9 +738,25 @@ func (h *Host) AddToProfile(ctx context.Context, name, profile string) error {
 		}
 		rec.DshStore = false
 		rec.Profiles = withoutProfile(rec.Profiles, profile)
-		rec.DshPending = len(rec.Profiles) != 0
+		rec.DshPendingProfiles = withoutProfile(rec.DshPendingProfiles, profile)
+		rec.DshPendingProfiles = withoutProfile(rec.DshPendingProfiles, StoreProfile)
+		rec.DshPending = len(rec.DshPendingProfiles) != 0
 		all[name] = rec
 		return h.save(all)
+	}
+	if contains(rec.DshPendingProfiles, StoreProfile) {
+		if err := h.undo(ctx, name, []string{StoreProfile}); err != nil {
+			return err
+		}
+		if _, err := h.DSH.PluginAdd(ctx, StoreProfile, rec.Stored); err != nil {
+			return err
+		}
+		rec.DshPendingProfiles = withoutProfile(rec.DshPendingProfiles, StoreProfile)
+		rec.DshPending = len(rec.DshPendingProfiles) != 0
+		all[name] = rec
+		if err := h.save(all); err != nil {
+			return err
+		}
 	}
 	old := rec
 	previous := ""
@@ -725,7 +767,7 @@ func (h *Host) AddToProfile(ctx context.Context, name, profile string) error {
 		}
 		if err == nil {
 			previous = m.Dependencies[name]
-			if !rec.DshPending && m.HasBundle(name) && previous == "file:"+rec.Stored {
+			if !contains(rec.DshPendingProfiles, profile) && m.HasBundle(name) && previous == "file:"+rec.Stored {
 				return nil
 			}
 		}
@@ -738,6 +780,9 @@ func (h *Host) AddToProfile(ctx context.Context, name, profile string) error {
 	// Keep ownership and unfinished validation recorded across a process exit.
 	// An update made without dsh may still have the previous archive here.
 	rec.DshPending = true
+	if !contains(rec.DshPendingProfiles, profile) {
+		rec.DshPendingProfiles = append(append([]string{}, rec.DshPendingProfiles...), profile)
+	}
 	all[name] = rec
 	if err := h.save(all); err != nil {
 		return err
@@ -772,14 +817,8 @@ func (h *Host) AddToProfile(ctx context.Context, name, profile string) error {
 	if err != nil {
 		return rollback(err)
 	}
-	rec.DshPending = false
-	for _, target := range append(h.targets(rec.Targets), rec.Profiles...) {
-		m, err := h.DSH.ReadProfile(target)
-		if err != nil || !m.HasBundle(name) || m.Dependencies[name] != "file:"+rec.Stored {
-			rec.DshPending = true
-			break
-		}
-	}
+	rec.DshPendingProfiles = withoutProfile(rec.DshPendingProfiles, profile)
+	rec.DshPending = len(rec.DshPendingProfiles) != 0
 	all[name] = rec
 	if err := h.save(all); err != nil {
 		return rollback(err)
@@ -851,6 +890,8 @@ func (h *Host) RemoveFromProfile(ctx context.Context, name, profile string) erro
 		return err
 	}
 	rec.Profiles = keep
+	rec.DshPendingProfiles = withoutProfile(rec.DshPendingProfiles, profile)
+	rec.DshPending = len(rec.DshPendingProfiles) != 0
 	all[name] = rec
 	return h.save(all)
 }
@@ -872,6 +913,8 @@ func (h *Host) ForgetProfile(profile string) error {
 			}
 		}
 		rec.Profiles = keep
+		rec.DshPendingProfiles = withoutProfile(rec.DshPendingProfiles, profile)
+		rec.DshPending = len(rec.DshPendingProfiles) != 0
 		all[n] = rec
 	}
 	return h.save(all)
@@ -887,6 +930,9 @@ func (h *Host) List() ([]Installed, error) {
 	}
 	out := make([]Installed, 0, len(all))
 	for _, r := range all {
+		if r.Removing {
+			continue
+		}
 		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -992,7 +1038,30 @@ func (h *Host) load() (map[string]Installed, error) {
 			all[name] = current
 		}
 	}
+	for name, rec := range all {
+		h.migratePending(&rec)
+		all[name] = rec
+	}
 	return all, nil
+}
+
+func (h *Host) migratePending(rec *Installed) {
+	if rec.DshPendingProfiles != nil {
+		return
+	}
+	rec.DshPendingProfiles = []string{}
+	if !rec.DshPending {
+		return
+	}
+	targets := append(append([]string{}, rec.Profiles...), h.targets(rec.Targets)...)
+	if h.ownsStore(*rec) {
+		targets = append(targets, StoreProfile)
+	}
+	for _, profile := range targets {
+		if !contains(rec.DshPendingProfiles, profile) {
+			rec.DshPendingProfiles = append(rec.DshPendingProfiles, profile)
+		}
+	}
 }
 
 func (h *Host) save(all map[string]Installed) error {
@@ -1035,6 +1104,16 @@ func (h *Host) save(all map[string]Installed) error {
 				return errors.Join(err, os.Remove(h.recordsPath()))
 			}
 			return errors.Join(err, atomicBytes(h.recordsPath(), old))
+		}
+	}
+	for name := range previous {
+		if _, ok := all[name]; !ok {
+			if !pkg.ValidName(name) {
+				return fmt.Errorf("invalid store name %q", name)
+			}
+			if err := os.Remove(h.currentPath(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	return nil
@@ -1099,7 +1178,7 @@ func copyFile(src, dst string) error {
 }
 
 func withoutProfile(profiles []string, profile string) []string {
-	var keep []string
+	keep := []string{}
 	for _, p := range profiles {
 		if p != profile {
 			keep = append(keep, p)

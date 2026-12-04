@@ -1,6 +1,15 @@
 //go:build e2e
 
 // Standalone plugin store failure modes:
+//   - Reopening a validated dsh profile mutates it while another profile is pending.
+//   - Windows path aliases or device names reach the store; a corrupt uninstall
+//     record removes shared archives or the plugin root.
+//   - Updating or uninstalling removes files referenced by a held runtime, or
+//     leaves retired versions behind after that runtime exits.
+//   - Offline uninstall loses dsh ownership, still enables the plugin, or makes
+//     reinstall conflict with its own bundle; lazy launch never finishes removal.
+//   - Legacy migration extracts unbundled dependencies and retries every start
+//     instead of preserving the working legacy path with a diagnostic.
 //   - A signed Alcove-only plugin needs dsh or pnpm, even when dsh is present.
 //   - The host lists a plugin without a complete version directory and current
 //     record, or resolves its executable or avatar through a dsh profile.
@@ -106,6 +115,7 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index. 
 		standaloneStoreMust(t, h.AddToProfile(ctx, e2ePlugin, "ws-tripwire"))
 		standaloneStoreMust(t, h.RemoveFromProfile(ctx, e2ePlugin, "ws-tripwire"))
 		standaloneStoreMust(t, h.Uninstall(ctx, e2ePlugin))
+		standaloneStoreMust(t, h.PruneVersions(func(string) bool { return false }))
 		standaloneStoreAbsent(t, standaloneStoreRoot(h), rec.Stored)
 		standaloneStoreMust(t, noProfiles(h.DSH.Home))
 	})
@@ -309,12 +319,59 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index. 
 		standaloneStoreMust(t, err)
 		standaloneStoreMust(t, proc.Wait(ctx, session))
 		standaloneStoreFirstRequest(t, model.Bodies(), prompt, filepath.Join(skillDir, standaloneStoreSkill, "SKILL.md"))
+		standaloneStoreCase(t, r, "held-runtime-version-gc", func(t *testing.T) {
+			proc.Hold(true)
+			v2 := standaloneStoreInstall(t, ctx, a, standaloneStorePack(t, work, standaloneStoreV2, key, exe, standaloneStoreArchive{}), standaloneStoreV1)
+			standaloneStoreSidecar(t, a, inbox, standaloneStoreV2)
+			skillFile := filepath.Join(skillDir, standaloneStoreSkill, "SKILL.md")
+			content, err := os.ReadFile(skillFile)
+			standaloneStoreMust(t, err)
+			if !strings.Contains(string(content), standaloneStoreV1) || !proc.Held() {
+				t.Fatal("held v1 lost its original skill files")
+			}
+			select {
+			case <-proc.Exited():
+				t.Fatal("update killed held workspace runtime")
+			default:
+			}
+			_, err = proc.PromptText(ctx, session, "READ-RETAINED-V1")
+			standaloneStoreMust(t, err)
+			standaloneStoreMust(t, proc.Wait(ctx, session))
+			proc.Hold(false)
+			standaloneStoreMust(t, proc.Stop(0))
+			standaloneStoreWaitAbsent(t, rec.StoreDir)
+			_, err = os.Stat(v2.StoreDir)
+			standaloneStoreMust(t, err)
+			proc, err = a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
+			standaloneStoreMust(t, err)
+			proc.Hold(true)
+			if !slices.Contains(proc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS="+filepath.Join(v2.StoreDir, "skills")) {
+				t.Fatal("new runtime did not pick v2")
+			}
+			standaloneStoreMust(t, a.UninstallPlugin(ctx, e2ePlugin))
+			standaloneStoreEmpty(t, a.Plugins)
+			standaloneStoreAbsent(t, standaloneStoreCurrent(a.Plugins))
+			content, err = os.ReadFile(filepath.Join(v2.StoreDir, "skills", standaloneStoreSkill, "SKILL.md"))
+			standaloneStoreMust(t, err)
+			if !strings.Contains(string(content), standaloneStoreV2) {
+				t.Fatal("uninstall lost held v2 skills")
+			}
+			select {
+			case <-proc.Exited():
+				t.Fatal("uninstall killed held workspace runtime")
+			default:
+			}
+			proc.Hold(false)
+			standaloneStoreMust(t, proc.Stop(0))
+			standaloneStoreWaitAbsent(t, v2.StoreDir)
+		})
+
 		closeApp()
 		calls, err := os.ReadFile(starts)
 		standaloneStoreMust(t, err)
 		lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
-		if len(lines) != 1 || !strings.HasPrefix(lines[0], index+" --home ") {
-			t.Fatalf("expected exactly one Node launch (Index), got %q", lines)
+		if len(lines) != 2 || !strings.HasPrefix(lines[0], index+" --home ") || !strings.HasPrefix(lines[1], index+" --home ") {
+			t.Fatalf("expected exactly two Node launches (Index before/after update), got %q", lines)
 		}
 		standaloneStoreMust(t, noProfiles(a.CLI.Home))
 	})
@@ -377,11 +434,21 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index. 
 		standaloneStoreMust(t, noProfiles(a.CLI.Home))
 	})
 
+	standaloneStoreCase(t, r, "windows-store-boundaries", func(t *testing.T) {
+		standaloneStoreBoundaries(t, pub, key, exe)
+	})
+	standaloneStoreCase(t, r, "legacy-dependency-stays-legacy", func(t *testing.T) {
+		for _, unlisted := range []bool{false, true} {
+			standaloneStoreCase(t, r, fmt.Sprintf("unlisted-%t", unlisted), func(t *testing.T) {
+				standaloneStoreLegacyDependency(t, pub, key, exe, unlisted)
+			})
+		}
+	})
 	standaloneStoreCase(t, r, "missing-legacy-archive", func(t *testing.T) {
 		standaloneStoreMissingArchive(t, pub, key, exe)
 	})
 	standaloneStoreCase(t, r, "pending-bundle-lazy-profile", func(t *testing.T) {
-		standaloneStorePendingBundle(t, pub, key, exe)
+		standaloneStorePendingBundle(t, r, pub, key, exe)
 	})
 	standaloneStoreCase(t, r, "case-insensitive-version-alias", func(t *testing.T) {
 		standaloneStoreVersionAlias(t, pub, key, exe)
@@ -411,6 +478,9 @@ func standaloneStoreResult(t *testing.T, r *report) {
 type standaloneStoreArchive struct {
 	bundle, engines, slow, dependency, bundled bool
 	invalid                                    *tar.Header
+	name                                       string
+	previews                                   bool
+	unlisted                                   bool
 }
 
 func standaloneStorePack(t *testing.T, work, version string, key ed25519.PrivateKey, exe []byte, opts standaloneStoreArchive) string {
@@ -434,6 +504,12 @@ func standaloneStorePack(t *testing.T, work, version string, key ed25519.Private
 			"sidecar": map[string]string{"darwin": standaloneStoreExe, "linux": standaloneStoreExe},
 		},
 	}
+	if opts.name != "" {
+		manifest["name"] = opts.name
+	}
+	if opts.previews {
+		manifest["alcove"].(map[string]any)["previews"] = []string{".docx"}
+	}
 	if opts.bundle {
 		manifest["dsh"] = map[string]any{"bundle": map[string]string{"patch": "./cordis.patch.yml"}}
 	}
@@ -443,6 +519,9 @@ func standaloneStorePack(t *testing.T, work, version string, key ed25519.Private
 	if opts.dependency {
 		manifest["dependencies"] = map[string]string{"fixture-dep": "1.0.0"}
 		manifest["bundleDependencies"] = []string{"fixture-dep"}
+	}
+	if opts.unlisted {
+		delete(manifest, "bundleDependencies")
 	}
 	data, err := json.Marshal(manifest)
 	standaloneStoreMust(t, err)
@@ -650,7 +729,7 @@ func standaloneStoreInstalled(t *testing.T, h *host.Host, rec host.Installed, ve
 func standaloneStoreSameRecord(a, b host.Installed) bool {
 	return a.Name == b.Name && a.Version == b.Version && a.StoreDir == b.StoreDir && a.SHA256 == b.SHA256 &&
 		a.DshBundle == b.DshBundle && a.DshPending == b.DshPending && a.Stored == b.Stored &&
-		a.SignedBy == b.SignedBy && a.Incomplete == b.Incomplete && slices.Equal(a.SkillDirs, b.SkillDirs)
+		a.SignedBy == b.SignedBy && a.Incomplete == b.Incomplete && a.Removing == b.Removing && slices.Equal(a.DshPendingProfiles, b.DshPendingProfiles) && slices.Equal(a.SkillDirs, b.SkillDirs)
 }
 
 func standaloneStoreSidecar(t *testing.T, a *app.App, inbox <-chan standaloneStoreInbox, version string) int {
@@ -665,7 +744,14 @@ func standaloneStoreSidecar(t *testing.T, a *app.App, inbox <-chan standaloneSto
 		st, _ := a.Sidecars.Status(e2ePlugin)
 		t.Fatalf("sidecar %s did not call inbox.post: %+v", version, st)
 	}
+	// inbox.post can arrive before the asynchronous preinstall handshake
+	// returns. Wait for the same Running assertion, without accepting Starting.
+	deadline := time.Now().Add(5 * time.Second)
 	st, ok := a.Sidecars.Status(e2ePlugin)
+	for ok && st.State == sidecar.Starting && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		st, ok = a.Sidecars.Status(e2ePlugin)
+	}
 	pid := a.Sidecars.PID(e2ePlugin)
 	if !ok || st.State != sidecar.Running || pid <= 0 {
 		t.Fatalf("sidecar %s did not stay running: %+v (PID %d)", version, st, pid)
@@ -974,7 +1060,7 @@ func standaloneStoreMissingArchive(t *testing.T, pub ed25519.PublicKey, key ed25
 	}
 }
 
-func standaloneStorePendingBundle(t *testing.T, pub ed25519.PublicKey, key ed25519.PrivateKey, exe []byte) {
+func standaloneStorePendingBundle(t *testing.T, r *report, pub ed25519.PublicKey, key ed25519.PrivateKey, exe []byte) {
 	t.Helper()
 	node, dshBin := os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_E2E_DSH")
 	if node == "" || dshBin == "" {
@@ -999,23 +1085,39 @@ func standaloneStorePendingBundle(t *testing.T, pub ed25519.PublicKey, key ed255
 	standaloneStoreMust(t, os.Mkdir(workspace, 0o700))
 	ws, err := a.CreateWorkspace(ctx, "Existing standalone workspace", workspace)
 	standaloneStoreMust(t, err)
-	archive := standaloneStorePack(t, work, standaloneStoreV1, key, exe, standaloneStoreArchive{bundle: true})
+	workspace2 := filepath.Join(work, "workspace2")
+	standaloneStoreMust(t, os.Mkdir(workspace2, 0700))
+	ws2, err := a.CreateWorkspace(ctx, "Second standalone workspace", workspace2)
+	standaloneStoreMust(t, err)
+	archive := standaloneStorePack(t, work, standaloneStoreV1, key, exe, standaloneStoreArchive{bundle: true, previews: true})
 	rec := standaloneStoreInstall(t, ctx, a, archive, "")
 	standaloneStoreInstalled(t, a.Plugins, *rec, standaloneStoreV1, true)
 	standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
 	standaloneStoreMust(t, noProfiles(a.CLI.Home))
 	standaloneStoreMust(t, os.Remove(archive))
 	closeApp()
+	// Old releases stored only the plugin bool. Read/migration must seed both
+	// concrete profiles, then persist completion individually.
+	raw, err := os.ReadFile(standaloneStoreCurrent(a.Plugins))
+	standaloneStoreMust(t, err)
+	var oldRecord map[string]any
+	standaloneStoreMust(t, json.Unmarshal(raw, &oldRecord))
+	delete(oldRecord, "dshPendingProfiles")
+	raw, err = json.Marshal(oldRecord)
+	standaloneStoreMust(t, err)
+	standaloneStoreMust(t, os.WriteFile(standaloneStoreCurrent(a.Plugins), raw, 0600))
 
 	t.Setenv("PATH", systemPath)
-	cfg.Node, cfg.DSHBin = node, dshBin
+	var nodeCalls string
+	cfg.Node, nodeCalls = standaloneNode(t, work, node)
+	cfg.DSHBin = dshBin
 	cfg.ToolDirs = nil
 	if toolDir := os.Getenv("ALCOVE_E2E_TOOLDIR"); toolDir != "" {
 		cfg.ToolDirs = []string{toolDir}
 	}
 	cfg.BridgeTgz, err = packDir(filepath.Join("..", "bridge"), work)
 	standaloneStoreMust(t, err)
-	a, _ = standaloneStoreStart(t, ctx, cfg)
+	a, closeApp = standaloneStoreStart(t, ctx, cfg)
 	standaloneStoreInstalled(t, a.Plugins, *rec, standaloneStoreV1, true)
 	standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
 	standaloneStoreMust(t, noProfiles(a.CLI.Home))
@@ -1031,9 +1133,38 @@ func standaloneStorePendingBundle(t *testing.T, pub ed25519.PublicKey, key ed255
 	standaloneStoreMust(t, err)
 	current, err := standaloneStoreReadCurrent(a.Plugins)
 	standaloneStoreMust(t, err)
-	if len(list) != 1 || !standaloneStoreSameRecord(list[0], current) || !current.DshBundle || current.DshPending ||
+	if len(list) != 1 || !standaloneStoreSameRecord(list[0], current) || !current.DshBundle || !current.DshPending || !slices.Equal(current.DshPendingProfiles, []string{ws2.Profile}) ||
 		!slices.Equal(current.Profiles, []string{ws.Profile}) || !slices.Equal(list[0].Profiles, current.Profiles) || current.StoreDir != rec.StoreDir {
-		t.Fatalf("lazy attachment did not clear pending for the same stored payload: current=%+v list=%+v", current, list)
+		t.Fatalf("lazy attachment did not retain only the second pending profile: current=%+v list=%+v", current, list)
+	}
+	profileManifest := filepath.Join(a.CLI.ProfileDir(ws.Profile), "package.json")
+	before, err := os.Stat(profileManifest)
+	standaloneStoreMust(t, err)
+	marker, err := os.ReadFile(standaloneStoreCurrent(a.Plugins))
+	standaloneStoreMust(t, err)
+	callsBefore, err := os.ReadFile(nodeCalls)
+	standaloneStoreMust(t, err)
+	proc.Hold(true)
+	reopened, err := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindDSH)
+	standaloneStoreMust(t, err)
+	after, err := os.Stat(profileManifest)
+	standaloneStoreMust(t, err)
+	afterMarker, err := os.ReadFile(standaloneStoreCurrent(a.Plugins))
+	standaloneStoreMust(t, err)
+	callsAfter, err := os.ReadFile(nodeCalls)
+	standaloneStoreMust(t, err)
+	if !bytes.Equal(callsBefore, callsAfter) {
+		t.Fatal("reopening validated profile invoked dsh/Node again")
+	}
+	if reopened != proc || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) || !bytes.Equal(marker, afterMarker) {
+		t.Fatal("reopening validated profile changed its installation while second profile was pending")
+	}
+	_, err = a.OpenWorkspaceRuntime(ctx, ws2.ID, alrt.KindDSH)
+	standaloneStoreMust(t, err)
+	current, err = standaloneStoreReadCurrent(a.Plugins)
+	standaloneStoreMust(t, err)
+	if current.DshPending || len(current.DshPendingProfiles) != 0 || !slices.Contains(current.Profiles, ws2.Profile) {
+		t.Fatalf("second launch did not finish pending profiles: %+v", current)
 	}
 	standaloneStoreAbsent(t, a.CLI.ProfileDir(host.StoreProfile))
 	const prompt = "STANDALONE-PENDING-BUNDLE-FIRST-TURN"
@@ -1045,8 +1176,102 @@ func standaloneStorePendingBundle(t *testing.T, pub ed25519.PublicKey, key ed255
 	if len(bodies) == 0 || !strings.Contains(bodies[0], prompt) {
 		t.Fatal("newly attached dsh runtime did not send the first model prompt")
 	}
-	// A bundle installed lazily never owned alcove-plugins. Uninstall must
-	// preserve a same-name package subsequently installed there by its user.
+	closeApp()
+	standaloneStoreCase(t, r, "offline-removal-reinstall-and-resume", func(t *testing.T) {
+		cfg.DSHBin = ""
+		cfg.IndexBin, cfg.RuntimeModules = os.Getenv("ALCOVE_E2E_INDEX_BIN"), os.Getenv("ALCOVE_RUNTIME_MODULES")
+		a, closeApp = standaloneStoreStart(t, ctx, cfg)
+		standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
+		standaloneStoreMust(t, a.UninstallPlugin(ctx, e2ePlugin))
+		removing, err := standaloneStoreReadCurrent(a.Plugins)
+		standaloneStoreMust(t, err)
+		if !removing.Removing || !removing.Incomplete || len(removing.Profiles) != 2 {
+			t.Fatalf("offline uninstall lost ownership: %+v", removing)
+		}
+		standaloneStoreEmpty(t, a.Plugins)
+		if a.Sidecars.PID(e2ePlugin) != 0 || a.Previews(ws.ID, "document.docx") || a.RestartPlugin(ctx, e2ePlugin) == nil {
+			t.Fatal("pending removal still enables plugin services")
+		}
+		closeApp()
+		a, closeApp = standaloneStoreStart(t, ctx, cfg)
+		standaloneStoreEmpty(t, a.Plugins)
+		if a.Sidecars.PID(e2ePlugin) != 0 || a.Previews(ws.ID, "document.docx") {
+			t.Fatal("restart enabled a removing plugin")
+		}
+		indexProc, err := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
+		standaloneStoreMust(t, err)
+		for _, value := range indexProc.Spec.Env {
+			if strings.Contains(value, rec.StoreDir) {
+				t.Fatal("pending removal still mounts plugin skills")
+			}
+		}
+		standaloneStoreMust(t, indexProc.Stop(0))
+		// Identical archive bytes allow the same version to resume; use the retained
+		// signed archive to avoid changing a version's immutable payload.
+		signature, err := sig.Sign(rec.Stored, key)
+		standaloneStoreMust(t, err)
+		standaloneStoreMust(t, os.WriteFile(rec.Stored+".sig", []byte(signature), 0600))
+		plan, err := a.PreparePlugin(ctx, rec.Stored)
+		standaloneStoreMust(t, err)
+		if !plan.OK() || plan.Replaces == nil || !plan.Replaces.Removing {
+			t.Fatalf("offline reinstall cannot take ownership: %+v", plan)
+		}
+		_, err = a.InstallPlugin(ctx, plan)
+		standaloneStoreMust(t, err)
+		standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
+		standaloneStoreMust(t, a.UninstallPlugin(ctx, e2ePlugin))
+		closeApp()
+		cfg.DSHBin = dshBin
+		a, closeApp = standaloneStoreStart(t, ctx, cfg)
+		standaloneStoreEmpty(t, a.Plugins)
+		plan, err = a.PreparePlugin(ctx, rec.Stored)
+		standaloneStoreMust(t, err)
+		if !plan.OK() || plan.Replaces == nil || !plan.Replaces.Removing {
+			t.Fatalf("online reinstall mistakes owned profiles for manual packages: %+v", plan)
+		}
+		_, err = a.InstallPlugin(ctx, plan)
+		standaloneStoreMust(t, err)
+		standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
+		current, err = standaloneStoreReadCurrent(a.Plugins)
+		standaloneStoreMust(t, err)
+		if current.Removing || current.Incomplete || current.DshPending || !current.DshStore {
+			t.Fatalf("online reinstall did not finish: %+v", current)
+		}
+		closeApp()
+		cfg.DSHBin = ""
+		a, closeApp = standaloneStoreStart(t, ctx, cfg)
+		standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
+		standaloneStoreMust(t, a.UninstallPlugin(ctx, e2ePlugin))
+		closeApp()
+		cfg.DSHBin = dshBin
+		a, closeApp = standaloneStoreStart(t, ctx, cfg)
+		standaloneStoreEmpty(t, a.Plugins)
+		_, err = a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindDSH)
+		standaloneStoreMust(t, err)
+		for _, profile := range []string{ws.Profile, ws2.Profile, host.StoreProfile} {
+			manifest, err := a.CLI.ReadProfile(profile)
+			standaloneStoreMust(t, err)
+			if manifest.HasBundle(e2ePlugin) || manifest.HasDependency(e2ePlugin) {
+				t.Fatalf("lazy removal left bundle in %s", profile)
+			}
+		}
+		standaloneStoreEmpty(t, a.Plugins)
+		standaloneStoreAbsent(t, standaloneStoreCurrent(a.Plugins), rec.StoreDir, rec.Stored)
+		closeApp()
+	})
+	// A fresh lazy install owns only workspace profiles. Preserve a manual
+	// same-name package later put into the compatibility store.
+	cfg.DSHBin = ""
+	a, closeApp = standaloneStoreStart(t, ctx, cfg)
+	fresh := standaloneStorePack(t, work, standaloneStoreV1, key, exe, standaloneStoreArchive{bundle: true})
+	standaloneStoreInstall(t, ctx, a, fresh, "")
+	standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
+	closeApp()
+	cfg.DSHBin = dshBin
+	a, _ = standaloneStoreStart(t, ctx, cfg)
+	standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
+	_, err = a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindDSH)
+	standaloneStoreMust(t, err)
 	manual := []byte(`{"dependencies":{"@precinct/alcove-e2e":"manual-reference"},"dsh":{"profile":{"bundles":["@precinct/alcove-e2e"]}}}`)
 	manualPath := filepath.Join(a.CLI.ProfileDir(host.StoreProfile), "package.json")
 	standaloneStoreMust(t, os.MkdirAll(filepath.Dir(manualPath), 0755))
@@ -1057,7 +1282,6 @@ func standaloneStorePendingBundle(t *testing.T, pub ed25519.PublicKey, key ed255
 	if !bytes.Equal(manual, stillManual) {
 		t.Fatal("uninstall changed the unowned compatibility profile")
 	}
-
 }
 
 func standaloneStoreVersionAlias(t *testing.T, pub ed25519.PublicKey, key ed25519.PrivateKey, exe []byte) {
@@ -1100,4 +1324,116 @@ func standaloneStoreVersionAlias(t *testing.T, pub ed25519.PublicKey, key ed2551
 	}
 	standaloneStoreInstalled(t, a.Plugins, *old, activeVersion, false)
 	standaloneStoreSidecar(t, a, inbox, activeVersion)
+}
+
+func standaloneStoreWaitAbsent(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("runtime exit did not reclaim %s", path)
+}
+
+func standaloneStoreBoundaries(t *testing.T, pub ed25519.PublicKey, key ed25519.PrivateKey, exe []byte) {
+	ctx := standaloneStoreContext(t)
+	work := shortTemp(t)
+	cfg, _ := standaloneStoreConfig(t, work, pub)
+	a, _ := standaloneStoreStart(t, ctx, cfg)
+	names := []string{"packages.", "packages ", "@scope./name", "@scope /name", "@scope/name.", "@scope/name "}
+	for _, base := range []string{"CON", "PRN", "AUX", "NUL", "COM1", "COM9", "LPT1", "LPT9"} {
+		names = append(names, base, strings.ToLower(base)+".txt", "@"+base+"/name", "@scope/"+base+".json")
+	}
+	for _, name := range names {
+		archive := standaloneStorePack(t, work, standaloneStoreV1, key, exe, standaloneStoreArchive{name: name})
+		plan, err := a.PreparePlugin(ctx, archive)
+		standaloneStoreMust(t, err)
+		standaloneStoreMust(t, expectProblem(plan, "name"))
+		if _, err := a.InstallPlugin(ctx, plan); err == nil {
+			t.Fatalf("accepted Windows alias %q", name)
+		}
+	}
+	for _, version := range []string{"1.0.0.", "1.0.0 ", "CON", "nul.json", "COM1", "LPT9.txt"} {
+		plan, err := a.PreparePlugin(ctx, standaloneStorePack(t, work, version, key, exe, standaloneStoreArchive{}))
+		standaloneStoreMust(t, err)
+		standaloneStoreMust(t, expectProblem(plan, "version"))
+		if _, err := a.InstallPlugin(ctx, plan); err == nil {
+			t.Fatalf("accepted directory version %q", version)
+		}
+	}
+	standaloneStoreEmpty(t, a.Plugins)
+	rec := standaloneStoreInstall(t, ctx, a, standaloneStorePack(t, work, standaloneStoreV1, key, exe, standaloneStoreArchive{}), "")
+	original, err := os.ReadFile(standaloneStoreCurrent(a.Plugins))
+	standaloneStoreMust(t, err)
+	archive, err := os.ReadFile(rec.Stored)
+	standaloneStoreMust(t, err)
+	for _, outside := range []string{filepath.Join(a.Plugins.Dir, "packages", "1.0.0"), filepath.Join(a.Plugins.Dir, "1.0.0"), standaloneStoreRoot(a.Plugins)} {
+		corrupt := *rec
+		corrupt.StoreDir = outside
+		raw, err := json.Marshal(corrupt)
+		standaloneStoreMust(t, err)
+		standaloneStoreMust(t, os.WriteFile(standaloneStoreCurrent(a.Plugins), raw, 0600))
+		err = a.Plugins.Uninstall(ctx, e2ePlugin)
+		if err == nil || !strings.Contains(err.Error(), "refusing store deletion") {
+			t.Fatalf("unsafe uninstall path %s: %v", outside, err)
+		}
+		after, err := os.ReadFile(rec.Stored)
+		standaloneStoreMust(t, err)
+		if !bytes.Equal(archive, after) {
+			t.Fatal("unsafe uninstall changed shared archive")
+		}
+		_, err = os.Stat(filepath.Join(rec.StoreDir, standaloneStoreTail))
+		standaloneStoreMust(t, err)
+	}
+	standaloneStoreMust(t, os.WriteFile(standaloneStoreCurrent(a.Plugins), original, 0600))
+	standaloneStoreMust(t, a.UninstallPlugin(ctx, e2ePlugin))
+	standaloneStoreEmpty(t, a.Plugins)
+}
+
+func standaloneStoreLegacyDependency(t *testing.T, pub ed25519.PublicKey, key ed25519.PrivateKey, exe []byte, unlisted bool) {
+	ctx := standaloneStoreContext(t)
+	work := shortTemp(t)
+	cfg, inbox := standaloneStoreConfig(t, work, pub)
+	a, closeApp := standaloneStoreStart(t, ctx, cfg)
+	closeApp()
+	keptDir := filepath.Join(a.Plugins.Dir, "packages")
+	standaloneStoreMust(t, os.MkdirAll(keptDir, 0755))
+	kept := standaloneStorePack(t, keptDir, standaloneStoreV1, key, exe, standaloneStoreArchive{bundle: true, dependency: true, bundled: unlisted, unlisted: unlisted})
+	digest, err := sig.Digest(kept)
+	standaloneStoreMust(t, err)
+	standaloneStoreWriteLegacy(t, a.Plugins.Dir, kept, digest)
+	legacyDir := a.CLI.PackageDir(host.StoreProfile, e2ePlugin)
+	standaloneStoreMust(t, os.MkdirAll(filepath.Join(legacyDir, "bin"), 0755))
+	standaloneStoreMust(t, os.WriteFile(filepath.Join(legacyDir, standaloneStoreExe), standaloneStoreLauncher(standaloneStoreV1), 0755))
+	standaloneStoreMust(t, os.WriteFile(filepath.Join(legacyDir, "bin", "sidecar-fixture"), exe, 0755))
+	a, closeApp = standaloneStoreStart(t, ctx, cfg)
+	recs, err := a.Plugins.List()
+	standaloneStoreMust(t, err)
+	if len(recs) != 1 || recs[0].StoreDir != "" || recs[0].LegacyCheckedVersion != standaloneStoreV1 || a.Plugins.PackageDir(recs[0]) != legacyDir {
+		t.Fatalf("migration lost legacy dependency state: %+v", recs)
+	}
+	standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
+	standaloneStoreAbsent(t, standaloneStoreRoot(a.Plugins))
+	logPath := filepath.Join(a.Layout.Logs(), "plugins.log")
+	raw, err := os.ReadFile(logPath)
+	standaloneStoreMust(t, err)
+	if !strings.Contains(string(raw), e2ePlugin) || !strings.Contains(string(raw), "fixture-dep") || !strings.Contains(string(raw), "self-contained dependency check") {
+		t.Fatalf("missing dependency migration diagnostic: %s", raw)
+	}
+	before, err := os.ReadFile(filepath.Join(a.Plugins.Dir, "installed.json"))
+	standaloneStoreMust(t, err)
+	closeApp()
+	a, _ = standaloneStoreStart(t, ctx, cfg)
+	standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
+	after, err := os.ReadFile(filepath.Join(a.Plugins.Dir, "installed.json"))
+	standaloneStoreMust(t, err)
+	raw, err = os.ReadFile(logPath)
+	standaloneStoreMust(t, err)
+	if !bytes.Equal(before, after) || strings.Count(string(raw), "self-contained dependency check") != 1 {
+		t.Fatal("restart repeated failed dependency migration")
+	}
+	standaloneStoreAbsent(t, standaloneStoreRoot(a.Plugins))
 }

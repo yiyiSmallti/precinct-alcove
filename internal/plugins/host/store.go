@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
@@ -40,7 +41,7 @@ func (h *Host) currentPath(name string) string {
 // extract never writes through archive links. The private tree is published
 // only after every entry has been checked and written, including executable bits.
 func (h *Host) extract(ctx context.Context, archive, name, version string) (dir string, err error) {
-	if !pkg.ValidName(name) || filepath.Base(version) != version || version == "." || version == ".." {
+	if !pkg.ValidName(name) || !pkg.ValidSegment(version) {
 		return "", errors.New("invalid store name or version")
 	}
 	parent := filepath.Dir(h.storeDir(name, version))
@@ -134,8 +135,19 @@ func (h *Host) extract(ctx context.Context, archive, name, version string) (dir 
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	digest, err := sig.Digest(archive)
+	if err != nil {
+		return "", err
+	}
+	stamp := []byte(hex.EncodeToString(digest))
+	if err := os.WriteFile(filepath.Join(tmp, ".alcove-archive-sha256"), stamp, 0600); err != nil {
+		return "", err
+	}
 	dir = h.storeDir(name, version)
 	if _, err := os.Stat(dir); err == nil {
+		if raw, err := os.ReadFile(filepath.Join(dir, ".alcove-archive-sha256")); err == nil && bytes.Equal(raw, stamp) {
+			return dir, nil
+		}
 		// A process may have died after publishing an uncommitted version.
 		var current Installed
 		raw, readErr := os.ReadFile(h.currentPath(name))
@@ -153,11 +165,24 @@ func (h *Host) extract(ctx context.Context, archive, name, version string) (dir 
 					return "", candidateErr
 				}
 				if os.SameFile(active, candidate) {
+					// Pre-per-profile releases did not stamp extracted trees. An exact
+					// retained archive can resume their pending removal without replacing
+					// any files underneath a runtime.
+					if current.Name == name && current.Version == version && current.SHA256 == string(stamp) {
+						return dir, nil
+					}
 					return "", fmt.Errorf("version %s aliases the current store", version)
 				}
 			}
 		} else if !errors.Is(readErr, os.ErrNotExist) {
 			return "", readErr
+		}
+		// Never overwrite a published version which a runtime may still use.
+		if _, err := os.Stat(filepath.Join(dir, ".alcove-archive-sha256")); err == nil {
+			return "", fmt.Errorf("version %s already contains a different archive", version)
+		}
+		if err := h.checkVersionDir(name, dir); err != nil {
+			return "", err
 		}
 		if err := os.RemoveAll(dir); err != nil {
 			return "", err
@@ -207,37 +232,17 @@ func (h *Host) Migrate() error {
 	if err != nil {
 		return err
 	}
-	if raw, err := os.ReadFile(h.recordsPath()); err == nil {
-		data, err := json.MarshalIndent(all, "", "  ")
-		if err != nil {
+	if _, err := os.Stat(h.recordsPath()); err == nil {
+		// The index can already contain migrated fields while an interrupted
+		// write left the authoritative current marker in the old format.
+		if err := h.save(all); err != nil {
 			return err
-		}
-		if !bytes.Equal(raw, data) {
-			if err := atomicBytes(h.recordsPath(), data); err != nil {
-				return err
-			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	for name, rec := range all {
-		if rec.StoreDir != "" {
-			// An interrupted extraction/switch may leave a staging or old version
-			// directory. Only the committed version can be used after restart.
-			entries, err := os.ReadDir(filepath.Dir(rec.StoreDir))
-			if err != nil {
-				return err
-			}
-			for _, entry := range entries {
-				if entry.IsDir() && entry.Name() != rec.Version {
-					if err := os.RemoveAll(filepath.Join(filepath.Dir(rec.StoreDir), entry.Name())); err != nil {
-						return err
-					}
-				}
-			}
-			continue
-		}
-		if rec.Incomplete {
+		if rec.StoreDir != "" || rec.Incomplete || rec.LegacyCheckedVersion == rec.Version {
 			continue
 		}
 		old := rec
@@ -256,6 +261,14 @@ func (h *Host) Migrate() error {
 			if p.Name != rec.Name || p.Version != rec.Version {
 				return errors.New("kept archive identity differs from install record")
 			}
+			if problems := p.DependencyProblems(); len(problems) != 0 {
+				rec.LegacyCheckedVersion = rec.Version
+				all[name] = rec
+				if err := h.save(all); err != nil {
+					return err
+				}
+				return fmt.Errorf("self-contained dependency check: %v", problems)
+			}
 			dir, err := h.extract(context.Background(), rec.Stored, rec.Name, rec.Version)
 			if err != nil {
 				return err
@@ -263,6 +276,8 @@ func (h *Host) Migrate() error {
 			rec.StoreDir, rec.DshBundle = dir, p.Dsh.Bundle != nil
 			rec.DshStore = true // every legacy install went through alcove-plugins
 			rec.DshPending = rec.DshBundle && !h.DSH.Available()
+			rec.DshPendingProfiles = nil
+			h.migratePending(&rec)
 			if p.Alcove != nil {
 				rec.SkillDirs = p.Alcove.SkillDirs
 			}
@@ -281,6 +296,128 @@ func (h *Host) Migrate() error {
 			}
 		} else if h.Log != nil {
 			h.Log(fmt.Sprintf("plugin %s: migrated kept archive to %s", name, rec.StoreDir))
+		}
+	}
+	return nil
+}
+
+// checkVersionDir refuses metadata aliases, traversal and symlinked parents.
+// Every recursive deletion is confined to a version strictly inside Dir/name.
+func (h *Host) checkVersionDir(name, dir string) error {
+	if !pkg.ValidName(name) {
+		return fmt.Errorf("invalid store name %q", name)
+	}
+	root, err := filepath.Abs(h.Dir)
+	if err != nil {
+		return err
+	}
+	parent := filepath.Join(root, filepath.FromSlash(name))
+	candidate, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(parent, candidate)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) || strings.ContainsAny(rel, `/\`) || (!pkg.ValidSegment(rel) && !strings.HasPrefix(rel, ".extract-")) {
+		return fmt.Errorf("refusing store deletion outside plugin %q: %s", name, dir)
+	}
+	for path := candidate; path != root; path = filepath.Dir(path) {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlinked plugin store: %s", path)
+		}
+	}
+	return nil
+}
+
+// PruneVersions reclaims retired versions, including those left after uninstall.
+// The app supplies live runtime references; a nil callback conservatively keeps
+// everything. Host operations never retire files underneath running processes.
+func (h *Host) PruneVersions(inUse func(dir string) bool) error {
+	if inUse == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	all, err := h.load()
+	if err != nil {
+		return err
+	}
+	roots, err := os.ReadDir(h.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, entry := range roots {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, "@") {
+			scoped, err := os.ReadDir(filepath.Join(h.Dir, name))
+			if err != nil {
+				return err
+			}
+			for _, child := range scoped {
+				if child.IsDir() && pkg.ValidName(name+"/"+child.Name()) {
+					names = append(names, name+"/"+child.Name())
+				}
+			}
+		} else if pkg.ValidName(name) {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		parent := filepath.Join(h.Dir, filepath.FromSlash(name))
+		entries, err := os.ReadDir(parent)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			dir := filepath.Join(parent, entry.Name())
+			if rec, ok := all[name]; ok && filepath.Clean(rec.StoreDir) == filepath.Clean(dir) {
+				continue
+			}
+			if err := h.checkVersionDir(name, dir); err != nil {
+				return err
+			}
+			// Settings and inbox also live below plugins/. Only an extracted
+			// package identity (or its abandoned extraction) is a version tree.
+			if !strings.HasPrefix(entry.Name(), ".extract-") {
+				raw, err := os.ReadFile(filepath.Join(dir, "package.json"))
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				var identity struct{ Name, Version string }
+				if json.Unmarshal(raw, &identity) != nil || identity.Name != name || identity.Version != entry.Name() {
+					continue
+				}
+			}
+			if inUse(dir) {
+				continue
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+		}
+		// Remove only empty package/scope directories, never their other contents.
+		_ = os.Remove(parent)
+		if strings.HasPrefix(name, "@") {
+			_ = os.Remove(filepath.Dir(parent))
 		}
 	}
 	return nil

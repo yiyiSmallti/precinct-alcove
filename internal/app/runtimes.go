@@ -99,6 +99,10 @@ func (a *App) ensureDSHProfile(ctx context.Context, profile string) error {
 	if !a.CLI.Available() {
 		return errors.New("dsh 运行时未安装或尚未就绪")
 	}
+	if err := a.Plugins.FinishRemovals(ctx); err != nil {
+		return err
+	}
+	a.prunePluginVersions()
 	_, err := os.Stat(a.CLI.ProfileDir(profile))
 	if errors.Is(err, os.ErrNotExist) {
 		if err = a.Profiles.Base(ctx, profile); err != nil {

@@ -177,7 +177,7 @@ func (p *Package) Check(env Env) []Problem {
 	if !ValidName(p.Name) {
 		add("name", "invalid or reserved package name %q", p.Name)
 	}
-	if !safeRel(p.Version) || strings.ContainsAny(p.Version, `/\`) {
+	if !ValidSegment(p.Version) {
 		add("version", "invalid version %q", p.Version)
 	} else if _, err := semver.NewVersion(p.Version); err != nil {
 		add("version", "invalid version %q", p.Version)
@@ -194,15 +194,7 @@ func (p *Package) Check(env Env) []Problem {
 			}
 		}
 	}
-	bundled := map[string]bool{}
-	for _, name := range p.BundleDependencies {
-		bundled[name] = true
-	}
-	for name := range p.Dependencies {
-		if !ValidName(name) || !bundled[name] || !p.files["node_modules/"+name+"/package.json"] {
-			add("dependencies", "dependency %q must be listed in bundleDependencies and included in node_modules", name)
-		}
-	}
+	out = append(out, p.DependencyProblems()...)
 	for _, s := range installScripts {
 		if _, ok := p.Scripts[s]; ok {
 			add("scripts", "package declares a %q script; Alcove does not run install scripts", s)
@@ -340,8 +332,49 @@ func safeRel(p string) bool {
 	return true
 }
 
+// DependencyProblems is shared by new installs and retained-archive migration.
+func (p *Package) DependencyProblems() []Problem {
+	var out []Problem
+	bundled := map[string]bool{}
+	for _, name := range p.BundleDependencies {
+		bundled[name] = true
+	}
+	for name := range p.Dependencies {
+		if !ValidName(name) || !bundled[name] || !p.files["node_modules/"+name+"/package.json"] {
+			out = append(out, Problem{Code: "dependencies", Message: fmt.Sprintf("dependency %q must be listed in bundleDependencies and included in node_modules", name)})
+		}
+	}
+	return out
+}
+
+// ValidSegment rejects Win32 aliases even when the host is not Windows.
+func ValidSegment(segment string) bool {
+	if segment == "" || segment == "." || segment == ".." || strings.ContainsAny(segment, `/\:<>"|?*`) || strings.HasSuffix(segment, ".") || strings.HasSuffix(segment, " ") {
+		return false
+	}
+	for _, r := range segment {
+		if r < 32 {
+			return false
+		}
+	}
+	base, _, _ := strings.Cut(strings.ToUpper(segment), ".")
+	switch base {
+	case "CON", "PRN", "AUX", "NUL":
+		return false
+	}
+	if len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '1' && base[3] <= '9' {
+		return false
+	}
+	return true
+}
+
 // ValidName also keeps package directories away from the installer's metadata.
 func ValidName(name string) bool {
+	for _, part := range strings.Split(strings.TrimPrefix(name, "@"), "/") {
+		if !ValidSegment(part) {
+			return false
+		}
+	}
 	lower := strings.ToLower(name)
 	return nameRe.MatchString(name) && lower != "packages" && lower != "staging" && lower != "installed.json" && lower != "preinstalled.json"
 }

@@ -118,12 +118,12 @@ package.json
 
 1. 选择 `.tgz`（同目录需有 `.sig`）→ 先复制一份快照到 `plugins\staging\`，对快照算摘要、按摘要校验签名，之后的检查与安装都只用这份快照，源文件再改也不影响。
 2. 检查 `alcove`、协议、`alcove.host`、能力、依赖和包内路径；`engines.dsh`、`dsh.bundle` 可省略，声明后仍校验。未随包提供的运行时依赖以 `dependencies` 问题码拒绝。签名算法、信任公钥与开发例外不变。
-3. 展示能力清单，用户确认；锁内重查安装状态、`alcove.requires` 与需要操作的 dsh profile 冲突。同名同版本拒绝，不同版本视为更新；不接管用户手工装入 dsh 的同名包。
-4. 保留已校验归档于 `plugins/packages/`，用 Go tar/gzip 解到临时目录，再重命名到 `<数据目录>/plugins/<name>/<version>/`（作用域名保留 `@scope/name`）。拒绝绝对路径、`..`、符号链接、硬链接、设备、FIFO 和越界条目，保留普通文件执行位。
-5. 只有声明 `dsh.bundle` 且 dsh 可用时，额外沿用 `dsh plugin --profile <p> add`、bundle 选择与 `--dump-config` 校验，包含兼容包仓 `alcove-plugins`。失败按原流程撤销、恢复旧版；回滚失败保留归档与 `incomplete` 记录。没有 dsh 时仅记 `dshPending`，下次 dsh 启动创建 profile 后补装；无 bundle 的包不调用 dsh（移除先前版本的 bundle 除外）。离线更新保留旧 profile 引用的归档，失败不会删除复用归档。
-6. 全部成功后原子替换插件目录的 `current`（完整安装记录），再删旧版本。`plugins/installed.json` 保存索引，读取以 `current` 为提交点恢复，半途退出仍用旧版；更新失败不改旧 store。边车、头像、技能从 `storeDir` 读取，预览声明与 `targets` 一起保存在记录中；`targets` 是启用的工作区种类，`profiles` 只记录实际装过的 dsh profile，`dshStore` 单独记录兼容包仓归属，延迟安装不接管手工同名包。
-7. 卸载先停边车和插件运行时，标记 `incomplete`，清理实际 dsh 安装（有 dsh 时）、归档和 store，再删记录；失败保留可重试记录。
-8. 启动时将没有 `storeDir` 的旧记录按保留归档重解包一次，核对已记录的摘要，记日志；归档丢失或校验失败则记日志并继续使用旧 dsh 路径，不破坏旧安装。
+3. 展示能力清单，用户确认；锁内重查安装状态、`alcove.requires` 与需要操作的 dsh profile 冲突。同名同版本拒绝（待卸载记录允许重装），不同版本视为更新；不接管用户手工装入 dsh 的同名包。
+4. 保留已校验归档于 `plugins/packages/`，用 Go tar/gzip 解到临时目录，再重命名到 `<数据目录>/plugins/<name>/<version>/`（作用域名保留 `@scope/name`）。名称的每一段及版本目录名拒绝末尾句点、空格和 Windows 设备名（大小写不敏感，含扩展名）；删除前验证目录严格位于对应插件目录内，拒绝符号链接父目录。拒绝绝对路径、`..`、符号链接、硬链接、设备、FIFO 和越界条目，保留普通文件执行位。
+5. 只有声明 `dsh.bundle` 且 dsh 可用时，额外沿用 `dsh plugin --profile <p> add`、bundle 选择与 `--dump-config` 校验，包含兼容包仓 `alcove-plugins`。失败按原流程撤销、恢复旧版；回滚失败保留归档与 `incomplete` 记录。没有 dsh 时记录 `dshPendingProfiles`，旧 `dshPending` 布尔记录在读取时迁移；下次 dsh 启动创建 profile 后逐个补装和校验，已完成的 profile 重开不重复修改，待处理列表清空后清除插件级 pending；无 bundle 的包不调用 dsh（移除先前版本的 bundle 除外）。离线更新保留旧 profile 引用的归档，失败不会删除复用归档。
+6. 全部成功后原子替换插件目录的 `current`（完整安装记录），保留旧版本目录。应用在启动恢复/迁移后、安装/更新/卸载后及运行时退出时触发回收：仅删除非当前且无运行中进程的 `Spec.Env`、命令或参数引用的版本；启动中的运行时也阻止回收。`plugins/installed.json` 保存索引，读取以 `current` 为提交点恢复，半途退出仍用旧版；更新失败不改旧 store。边车、头像、技能从 `storeDir` 读取，预览声明与 `targets` 一起保存在记录中；`targets` 是启用的工作区种类，`profiles` 只记录实际装过的 dsh profile，`dshStore` 单独记录兼容包仓归属，延迟安装不接管手工同名包。
+7. 卸载先停边车和插件自身运行时，标记 `incomplete`。dsh 不可用且仍拥有 profile 安装时另记 `removing` 并保留记录及归档，插件从安装列表隐藏、停止启用技能/边车/预览；首次 dsh 启动清理所有记录的 profile 后删除记录。同名重装可接管该记录，不误判为手工包冲突。store 目录按运行时引用延迟回收；失败保留可重试记录。
+8. 启动时将没有 `storeDir` 的旧记录按保留归档重解包一次，核对已记录的摘要，并执行与新安装相同的自包含依赖检查（`bundleDependencies` 声明且归档中存在）。依赖不满足时不设置 `storeDir`，保留旧 dsh 路径，在 `plugins.log` 记录插件名和原因，并保存 `legacyCheckedVersion` 避免每次启动重试该版本；归档丢失或校验失败则记日志并继续使用旧 dsh 路径，不破坏旧安装。
 9. 预装 `cfg.Preinstall`（`runtime/plugins/*.tgz` 与 `.sig`）走同一安装/更新入口，按 `alcove.requires` 排序；`plugins/preinstalled.json` 仍保证用户卸载后不再装回。
 
 实现：`internal/plugins/host`、`internal/plugins/pkg`、`internal/app`；e2e：`e2e/standalone_plugins_test.go`、`e2e/plugininstall_test.go`；市场、更新与预装：`internal/app/market.go`。
@@ -200,7 +200,7 @@ package.json
 
 **边车运行（实现：`internal/plugins/sidecar`；e2e：`e2e/sidecar_test.go`）**
 
-- 拉起：可执行文件取包仓 profile `node_modules/<name>/` 下 `alcove.sidecar[<GOOS>]`，工作目录为其所在目录，独立进程组（Windows 按进程树结束，macOS 按进程组结束）。包里缺当前平台的边车即安装被拒（`sidecar` 问题）。pnpm 解包的文件不带 `com.apple.quarantine`，不触发 Gatekeeper；第一方边车仍用 Developer ID 签名，社区包至少要 ad-hoc 签名（Apple Silicon 不跑未签名代码，Go 链接器默认会 ad-hoc 签）。
+- 拉起：可执行文件取 `storeDir` 下的 `alcove.sidecar[<GOOS>]`；仅未完成迁移的旧记录回退到包仓 profile 的 `node_modules/<name>/`。工作目录为其所在目录，独立进程组（Windows 按进程树结束，macOS 按进程组结束）。包里缺当前平台的边车即安装被拒（`sidecar` 问题）。宿主解包保留执行位，不复制归档扩展属性；第一方边车仍用 Developer ID 签名，社区包至少要 ad-hoc 签名（Apple Silicon 不跑未签名代码，Go 链接器默认会 ad-hoc 签）。
 - 握手：宿主发请求 `hello{ protocol, alcoveVersion, dshVersion, grantedCaps[] }`，插件以结果 `ready{ name, version, uiContributions[] }` 应答；10 秒内未应答、`name` 与包名不符、或 ready 里的界面贡献未获授权，都算握手失败。
 - 把关：`session.prompt`、`session.cancel` 需 `workspace_session`（只对自己 attach 的工作区，或用户经 task.start 同意过的那个会话），`task.start` 需 `workspace_task`，`runtime.registerLaunchHook` 需 `runtime_launch_hook`，`runtime.ensure` 需 `background`，`inbox.post` 需 `inbox`，`plugins.*` 需 `plugin_install`，`browser.*` 需 `browser`，`personal.history` 需 `personal_history`，其余 `personal.*` 需 `personal_context`；界面贡献 `settings_page`、`sidebar_item` 需同名能力，`card`、`inbox_intro` 需 `inbox`；`ui.update` 只能改自己登记过的贡献；ready 里带的贡献在握手结束时登记，握手结束前到达的 `ui.update` 会等到握手结束再处理。设置命名空间：插件拥有与包名同名的命名空间及其下 `<name>/...`；`policy` 段人人可读，只有 `policy_write` 可写；其他插件的命名空间一律拒绝。
 - 错误码：`-32030` 能力或命名空间未授权；`-32031` 宿主暂未提供该服务（如 `keychain.resolveForRuntime`，随凭据 PR 提供）；`-32602` 参数错误；`-32601` 未知方法。`log` 既可作请求也可作通知。

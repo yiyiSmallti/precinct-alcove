@@ -799,20 +799,28 @@ func TestPreview(t *testing.T) {
 	}
 	r.step("等待中运行时退出：立刻退回（A19）", err, why)
 
-	// ---- A workspace whose profile lacks the plugin (A15).
-	err = a.Plugins.RemoveFromProfile(ctx, previewPlugin, w2.Profile)
+	// ---- A workspace the plugin is not enabled in (A15). Alcove enables a plugin by the
+	// workspace kinds it targets (ADR 0009); one owned by another plugin is another kind.
+	dir3 := filepath.Join(work, "proj-3")
+	doc3 := filepath.Join(dir3, "c.docx")
+	os.MkdirAll(dir3, 0o755)
+	os.WriteFile(doc3, []byte("e2e"), 0o644)
+	w3, err := a.CreateWorkspace(ctx, "项目三", dir3)
 	if err == nil {
-		_, err = a.OpenPreview(ctx, w2.ID, doc2)
+		err = a.Workspaces.SetOwner(w3.ID, "@precinct/e2e-other-owner")
+	}
+	if err == nil {
+		_, err = a.OpenPreview(ctx, w3.ID, doc3)
 		switch {
 		case !errors.Is(err, app.ErrNoPreview):
 			err = fmt.Errorf("want ErrNoPreview, got %v", err)
-		case a.Runtimes.Get(k2) != nil:
+		case a.Runtimes.Get(alrt.Key{Profile: w3.Profile, Cwd: w3.Dir}) != nil:
 			err = errors.New("the runtime was started")
 		default:
 			err = nil
 		}
 	}
-	r.step("插件不在这个工作区的 profile 里时照旧（A15）", err, "")
+	r.step("插件没在这个工作区启用时照旧（A15）", err, "")
 
 	// ---- The registration ends with its runtime (A20).
 	a.StopRuntime(k1)
