@@ -119,7 +119,7 @@ func runCloudStretch(ctx context.Context, r *report, c cloudStretch) bool {
 		}
 		return strings.Join(ids, " ")
 	}
-	toCloud := "cloud-" + c.wsID
+	toCloud := "cloud_" + c.wsID
 	var ack string
 	if err == nil {
 		err = waitFor(func() bool { ack = wecomWith("交给工作任务去做"); return ack != "" }, 3*time.Minute)
