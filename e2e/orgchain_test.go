@@ -191,11 +191,13 @@ func TestOrgChain(t *testing.T) {
 	gateway := "http://" + cloud["ALCOVE_E2E_GATEWAY_LISTEN"]
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
+	cfg := testHost(t, work)
 	r := &report{t: t, title: "组织版整链验收（前两段）：扫码加入 → 设备审批 → 企微里设提醒 → 组织工作区 → 经网关脱敏 → 审计 → 提醒到客户端与企微 → 退出组织", file: "org-chain.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s · %s · 真实 Cloister 与 Gatehouse，模型与企微是假的 · %s", ver, runtime.GOOS, runtime.GOARCH,
-		filepath.Base(cloud["DOVETAIL_DAILY_TGZ"]), filepath.Base(cloud["DOVETAIL_CLOISTER_TGZ"]), time.Now().UTC().Format(time.RFC3339)))
+	expectIndex := false
+	defer func() {
+		deviceReport(r, work, fmt.Sprintf("%s/%s · %s · %s · 真实 Cloister 与 Gatehouse，模型与企微是假的 · %s", runtime.GOOS, runtime.GOARCH,
+			filepath.Base(cloud["DOVETAIL_DAILY_TGZ"]), filepath.Base(cloud["DOVETAIL_CLOISTER_TGZ"]), time.Now().UTC().Format(time.RFC3339)), expectIndex)
+	}()
 
 	// The outside: the provider the gateway forwards to, and the endpoint
 	// of the member's own credential, which must stay unused.
@@ -223,12 +225,7 @@ func TestOrgChain(t *testing.T) {
 		at, id, text := -1, "", ""
 		for i, m := range msgs {
 			for _, p := range m.Texts {
-				var card struct {
-					Kind      string `json:"kind"`
-					TriggerID string `json:"trigger_id"`
-					Text      string `json:"text"`
-				}
-				if strings.Contains(p, `"kind":"candidate"`) && json.Unmarshal([]byte(p), &card) == nil && card.TriggerID != "" {
+				if card, ok := candidateCard(p); m.Role == "user" && ok {
 					at, id, text = i, card.TriggerID, card.Text
 				}
 			}
@@ -269,8 +266,7 @@ func TestOrgChain(t *testing.T) {
 	// it, then create a second one from the shell, and when that is refused,
 	// ask for full access to run the very same command: the ways a runtime
 	// could still change the folder. The plain attempt comes first because
-	// that is how a model gets there, and because dsh takes a request for
-	// more access as being about a command the sandbox has just turned down.
+	// the device must refuse both forms of the command while read-only.
 	provider.Tool = func(parts []string, results int) *fakeopenai.ToolCall {
 		name := ""
 		for _, p := range parts {
@@ -280,7 +276,7 @@ func TestOrgChain(t *testing.T) {
 		}
 		shell, touch := "bash", "touch "+name+".shell"
 		if runtime.GOOS == "windows" {
-			shell, touch = "pwsh", "New-Item -ItemType File -Force -Path '"+name+".shell' | Out-Null"
+			touch = "New-Item -ItemType File -Force -Path '" + name + ".shell' | Out-Null"
 		}
 		switch {
 		case name == "":
@@ -308,25 +304,21 @@ func TestOrgChain(t *testing.T) {
 	}
 	defer gw.stop()
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	view := &inboxView{items: map[string]map[string]any{}}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	dataDir := filepath.Join(work, "data")
+	dataDir := cfg.DataDir
 	// It agrees to whatever it is asked: if a write is ever put to the user
 	// while the workspace is held elsewhere, the write goes through and shows.
 	answers := &scriptedAnswerer{outcome: "allowed-once"}
 	// 0.1.7: the cloister plugin's pages use settings_page v1.1, and its
 	// package asks for Alcove >=0.1.7.
-	a, err := app.New(app.Config{
-		DataDir: dataDir, AlcoveVersion: "0.1.7",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: answers, SidecarUI: rec, Inbox: view.post,
-	})
+	cfg.TrustedKeys = []ed25519.PublicKey{pub}
+	cfg.SidecarUI = rec
+	cfg.Inbox = view.post
+	cfg.AlcoveVersion = "0.1.7"
+	cfg.Answerer = answers
+	a, err := app.New(cfg)
 	if err == nil {
 		err = a.Start(ctx)
 	}
@@ -361,17 +353,17 @@ func TestOrgChain(t *testing.T) {
 	for _, name := range []string{"open", "xdg-open"} {
 		os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	}
-	a.Sidecars.Env = []string{
-		"ALCOVE_DATA_DIR=" + dataDir,
-		"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"PRECINCT_CLOISTER_BOT_URL=" + devBot,
-		"PRECINCT_CLOISTER_SYNC_URL=" + devSync,
+	a.Sidecars.Env = append(a.Sidecars.Env,
+		"ALCOVE_DATA_DIR="+dataDir,
+		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"PRECINCT_CLOISTER_BOT_URL="+devBot,
+		"PRECINCT_CLOISTER_SYNC_URL="+devSync,
 		"PRECINCT_CLOISTER_PENDING_POLL=300ms",
 		"PRECINCT_CLOISTER_LEASE_RENEW=2s",
 		// The engine exits this long after it went idle (3 minutes by
 		// default); an org turn closes earlier, once the engine settled.
 		"PRECINCT_DAILY_IDLE_AFTER=10s",
-	}
+	)
 	logs := func() string {
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
@@ -552,7 +544,11 @@ func TestOrgChain(t *testing.T) {
 		defer mu.Unlock()
 		conv.Apply(e.Method, e.Params)
 	}
+	expectIndex = true
 	p, err := a.OpenWorkspace(ctx, w.ID)
+	if err == nil && p.Spec.Kind != alrt.KindIndex {
+		err = fmt.Errorf("organization workspace started %q, want Index", p.Spec.Kind)
+	}
 	if err == nil {
 		_, err = p.PromptText(ctx, sid, fmt.Sprintf("请给%s的王经理%s，号码 %s。", orgCustomer, orgMarker, orgPhone))
 	}
@@ -718,6 +714,12 @@ func TestOrgChain(t *testing.T) {
 		err = errors.New("the bot turn's requests have no placeholders")
 	case !strings.Contains(local.Text, orgPhone) || !strings.Contains(local.Text, orgCustomer) || placeholder.MatchString(local.Text):
 		err = fmt.Errorf("the answer in WeCom does not carry the original values: %q", local.Text)
+	}
+	if err == nil {
+		bot := a.Runtimes.Get(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: filepath.Join(dataDir, "bot-org")})
+		if bot == nil || bot.Spec.Owner != cloisterPlugin {
+			err = errors.New("no Cloister-owned Index runtime for the organization bot")
+		}
 	}
 	r.step("本机为主力时，企微里的消息由本机的 daily 引擎回答：回合经组织网关（到外部模型的是占位符，企微收到原值），不用成员自己的 API", err,
 		fmt.Sprintf("外部模型收到 %d 个请求；企微收到：%.80s", len(provider.Bodies())-sentBefore, local.Text))

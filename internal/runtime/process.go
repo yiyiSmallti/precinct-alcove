@@ -322,13 +322,33 @@ func (p *Process) Held() bool {
 	return p.held
 }
 
-// Prompt queues a user message on session id (created on first use).
-func (p *Process) Prompt(ctx context.Context, sessionID string, blocks []any) (messageID string, err error) {
-	var res struct {
-		MessageID string `json:"messageId"`
-	}
-	err = p.conn.Call(ctx, "session/prompt", map[string]any{"sessionId": sessionID, "contentBlocks": blocks}, &res)
+type PromptOptions struct {
+	MessageID string            `json:"messageId,omitempty"`
+	Mode      string            `json:"mode,omitempty"`
+	Agent     json.RawMessage   `json:"agent,omitempty"`
+	Source    map[string]string `json:"source,omitempty"`
+}
+
+type PromptResult struct {
+	MessageID string `json:"messageId"`
+	Duplicate bool   `json:"duplicate"`
+}
+
+func (p *Process) PromptWith(ctx context.Context, sessionID string, blocks []any, opts PromptOptions) (PromptResult, error) {
+	params := struct {
+		SessionID string `json:"sessionId"`
+		Blocks    []any  `json:"contentBlocks"`
+		PromptOptions
+	}{sessionID, blocks, opts}
+	var res PromptResult
+	err := p.conn.Call(ctx, "session/prompt", params, &res)
 	p.touch()
+	return res, err
+}
+
+// Prompt queues a user message on session id (created on first use).
+func (p *Process) Prompt(ctx context.Context, sessionID string, blocks []any) (string, error) {
+	res, err := p.PromptWith(ctx, sessionID, blocks, PromptOptions{})
 	return res.MessageID, err
 }
 

@@ -37,9 +37,12 @@ type pluginSession struct {
 	queueSlots     []*queueSlot
 }
 
+type runtimeGrant struct{ plugin, id string }
+
 type pluginSessions struct {
-	mu   sync.Mutex
-	byID map[string]*pluginSession // ws + "\x00" + session id
+	handles map[runtimeGrant]*alrt.Process
+	mu      sync.Mutex
+	byID    map[string]*pluginSession // ws + "\x00" + session id
 }
 
 func (ps *pluginSessions) get(ws, id string) *pluginSession {
@@ -60,7 +63,7 @@ func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string,
 	if w.OwnerName() == plugin {
 		// The owner's own sessions run on the executor their task
 		// record names (dsh when unset), not on a fixed one.
-		kind := alrt.KindDSH
+		kind := alrt.KindIndex
 		if meta, ok := a.Tasks.Get(wsID, session); ok {
 			kind = meta.RuntimeKind()
 		}
@@ -155,6 +158,97 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	return msg, nil
 }
 
+func (a *App) livePluginRuntime(p *alrt.Process) bool {
+	if p == nil || p.Stopping() {
+		return false
+	}
+	select {
+	case <-p.Exited():
+		return false
+	default:
+	}
+	return a.Runtimes.Get(alrt.Key{Profile: p.Spec.Profile, Cwd: p.Spec.Cwd, Kind: p.Spec.Kind}) == p
+}
+
+func (a *App) forgetPluginRuntime(id string) {
+	a.sessions.mu.Lock()
+	defer a.sessions.mu.Unlock()
+	for g := range a.sessions.handles {
+		if g.id == id {
+			delete(a.sessions.handles, g)
+		}
+	}
+	for key, s := range a.sessions.byID {
+		if s.ws == "" && s.runtime == id {
+			delete(a.sessions.byID, key)
+		}
+	}
+}
+
+func (a *App) pluginRuntime(plugin, id string) (*alrt.Process, error) {
+	p := a.sessions.handles[runtimeGrant{plugin, id}]
+	if !a.livePluginRuntime(p) {
+		return nil, fmt.Errorf("%w: unknown or replaced runtime", sidecar.ErrNotPermitted)
+	}
+	return p, nil
+}
+
+func (a *App) promptPluginRuntime(ctx context.Context, plugin, id, session, text string, opts alrt.PromptOptions) (alrt.PromptResult, error) {
+	a.sessions.mu.Lock()
+	p, err := a.pluginRuntime(plugin, id)
+	if err != nil {
+		a.sessions.mu.Unlock()
+		return alrt.PromptResult{}, err
+	}
+	if p.Spec.Kind != alrt.KindIndex {
+		a.sessions.mu.Unlock()
+		return alrt.PromptResult{}, invalidParams("runtime-addressed prompts require Index")
+	}
+	// Register before sending so fast runtime events reach the view.
+	key := "\x00" + id + "\x00" + plugin + "\x00" + session
+	if a.sessions.byID == nil {
+		a.sessions.byID = make(map[string]*pluginSession)
+	}
+	s := a.sessions.byID[key]
+	if s == nil {
+		s = &pluginSession{plugin: plugin, id: session, runtime: id, view: events.NewSession(session)}
+		a.sessions.byID[key] = s
+	}
+	a.sessions.mu.Unlock()
+	result, err := p.PromptWith(ctx, session, []any{map[string]string{"type": "text", "text": text}}, opts)
+	if err != nil && !a.livePluginRuntime(p) {
+		return result, sidecar.ErrNotPermitted
+	}
+	if err == nil && opts.Mode != "inject" && !result.Duplicate {
+		a.sessions.mu.Lock()
+		s.gen++
+		watch := !s.waiting
+		s.waiting = true
+		a.sessions.mu.Unlock()
+		if watch {
+			go a.watchSession(p, s)
+		}
+	}
+	return result, err
+}
+
+func (a *App) cancelPluginRuntime(ctx context.Context, plugin, id, session string) (bool, error) {
+	a.sessions.mu.Lock()
+	p, err := a.pluginRuntime(plugin, id)
+	a.sessions.mu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	var result struct {
+		Cancelled bool `json:"cancelled"`
+	}
+	err = a.Bridge.Call(ctx, id, "session.cancel", map[string]string{"sessionId": session}, &result)
+	if err != nil && !a.livePluginRuntime(p) {
+		return false, sidecar.ErrNotPermitted
+	}
+	return result.Cancelled, err
+}
+
 // watchSession waits for the session to go idle and tells the plugin. A
 // prompt that arrived while it waited is waited for too.
 func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
@@ -177,14 +271,23 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 		s.queueSlots = nil
 		text, failed := lastAnswer(s.view)
 		a.sessions.mu.Unlock()
-		ev := map[string]any{"workspaceId": s.ws, "sessionId": s.id, "text": text}
+		ev := map[string]any{"sessionId": s.id, "text": text}
+		if s.ws == "" {
+			ev["runtimeId"] = s.runtime
+		} else {
+			ev["workspaceId"] = s.ws
+		}
 		switch {
 		case err != nil:
 			ev["error"] = "the session did not finish: " + err.Error()
 		case failed != "":
 			ev["error"] = failed
 		}
-		a.Sidecars.Notify(s.plugin, "onSessionIdle", ev)
+		if s.ws == "" {
+			a.Sidecars.NotifyGranted(s.plugin, "background", "onSessionIdle", ev)
+		} else {
+			a.Sidecars.Notify(s.plugin, "onSessionIdle", ev)
+		}
 		for _, slot := range slots {
 			a.queueRelease(slot)
 		}
@@ -259,7 +362,7 @@ func (a *App) cancelForPlugin(ctx context.Context, plugin, wsID, sessionID strin
 // to.
 func (a *App) tapEvent(runtimeID string, e alrt.Event) {
 	id := events.SessionOf(e.Params)
-	if id == "" || !pluginSessionID.MatchString(id) {
+	if id == "" {
 		return
 	}
 	a.sessions.mu.Lock()

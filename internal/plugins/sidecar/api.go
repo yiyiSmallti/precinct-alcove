@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // Error codes the host answers sidecar calls with (SPEC 3.2).
@@ -27,11 +28,13 @@ type Services struct {
 	UI         UISink
 	// Inbox shows an item in the general conversation view (inbox cap).
 	Inbox func(plugin string, item json.RawMessage) error
-	// EnsureRuntime starts dsh for profile in cwd if it is not running
+	// EnsureRuntime starts the requested runtime for profile in cwd if it is not running
 	// (background cap), with env (KEY=value, already checked against the
 	// reserved names) added to its environment, and returns the runtime id.
 	// The host decides which profiles a plugin may run.
-	EnsureRuntime func(ctx context.Context, plugin, profile, cwd string, env []string) (string, error)
+	EnsureRuntime func(ctx context.Context, plugin, profile, cwd, kind string, env []string) (RuntimeHandle, error)
+	PromptRuntime func(ctx context.Context, plugin, runtimeID, sessionID, text string, opts alrt.PromptOptions) (alrt.PromptResult, error)
+	CancelRuntime func(ctx context.Context, plugin, runtimeID, sessionID string) (bool, error)
 	// Attach makes plugin the owner of a workspace and adds the plugin's
 	// package to its profile; Detach undoes that (provider_endpoint cap).
 	// Detach of an unknown workspace succeeds.
@@ -75,6 +78,14 @@ type Services struct {
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 }
+
+type RuntimeHandle struct {
+	ID   string `json:"runtimeId"`
+	Kind string `json:"kind"`
+	Home string `json:"home,omitempty"`
+}
+
+var runtimeSessionID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,140}$`)
 
 // RuntimeRegistration describes a selectable personal-workspace runtime
 // contributed by a plugin holding runtime_provider.
@@ -357,15 +368,13 @@ var (
 	panelActionID = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 )
 
-// methodCaps gates host methods; methods not listed need no capability.
+// Session calls select their capability by address in Request.
 var methodCaps = map[string]string{
 	"runtime.registerLaunchHook": "runtime_launch_hook",
 	"runtime.ensure":             "background",
 	"inbox.post":                 "inbox",
 	"workspace.attach":           "provider_endpoint",
 	"workspace.detach":           "provider_endpoint",
-	"session.prompt":             "workspace_session",
-	"session.cancel":             "workspace_session",
 	"task.start":                 "workspace_task",
 	"plugins.list":               "plugin_install",
 	"plugins.trustedKeys":        "plugin_install",
@@ -465,16 +474,63 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		return map[string]any{}, nil
 	case "session.prompt", "session.cancel":
 		var q struct {
-			WorkspaceID string `json:"workspaceId"`
-			SessionID   string `json:"sessionId"`
-			Text        string `json:"text"`
+			WorkspaceID string          `json:"workspaceId"`
+			RuntimeID   string          `json:"runtimeId"`
+			SessionID   string          `json:"sessionId"`
+			Text        string          `json:"text"`
+			MessageID   *string         `json:"messageId"`
+			Mode        *string         `json:"mode"`
+			Agent       json.RawMessage `json:"agent"`
 		}
-		if err := json.Unmarshal(raw, &q); err != nil || q.WorkspaceID == "" || q.SessionID == "" || (method == "session.prompt" && q.Text == "") {
-			return nil, invalid(fmt.Errorf("%s needs workspaceId, sessionId%s", method, map[bool]string{true: " and text"}[method == "session.prompt"]))
+		if err := json.Unmarshal(raw, &q); err != nil || (q.WorkspaceID == "") == (q.RuntimeID == "") || q.SessionID == "" || (method == "session.prompt" && q.Text == "") {
+			return nil, invalid(fmt.Errorf("%s needs one address, sessionId and (for prompts) text", method))
+		}
+		cap := "workspace_session"
+		if q.RuntimeID != "" {
+			cap = "background"
+		}
+		if !p.has(cap) {
+			return nil, notGranted("%s needs the %s capability", method, cap)
+		}
+		runtimePrompt := q.RuntimeID != "" && method == "session.prompt"
+		if !runtimePrompt && (q.Mode != nil || q.Agent != nil || q.MessageID != nil) {
+			return nil, invalid(errors.New("prompt options need a runtime-addressed prompt"))
 		}
 		var res any
 		var err error
-		if method == "session.prompt" {
+		if q.RuntimeID != "" {
+			if !runtimeSessionID.MatchString(q.SessionID) {
+				return nil, invalid(errors.New("invalid runtime sessionId"))
+			}
+			if runtimePrompt {
+				if svc.PromptRuntime == nil {
+					return nil, unavailable(method)
+				}
+				opts := alrt.PromptOptions{Agent: q.Agent, Source: map[string]string{"kind": "plugin", "plugin": p.name}}
+				if q.MessageID != nil {
+					if *q.MessageID == "" {
+						return nil, invalid(errors.New("messageId must be nonempty"))
+					}
+					opts.MessageID = *q.MessageID
+				}
+				if q.Mode != nil {
+					switch *q.Mode {
+					case "queue", "steer", "inject":
+						opts.Mode = *q.Mode
+					default:
+						return nil, invalid(errors.New("invalid prompt mode"))
+					}
+				}
+				res, err = svc.PromptRuntime(ctx, p.name, q.RuntimeID, q.SessionID, q.Text, opts)
+			} else {
+				if svc.CancelRuntime == nil {
+					return nil, unavailable(method)
+				}
+				var ok bool
+				ok, err = svc.CancelRuntime(ctx, p.name, q.RuntimeID, q.SessionID)
+				res = map[string]any{"cancelled": ok}
+			}
+		} else if method == "session.prompt" {
 			if svc.PromptSession == nil {
 				return nil, unavailable(method)
 			}
@@ -624,6 +680,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		return map[string]any{}, nil
 	case "runtime.ensure":
 		var q struct {
+			Kind    *string           `json:"kind"`
 			Profile string            `json:"profile"`
 			Cwd     string            `json:"cwd"`
 			Env     map[string]string `json:"env"`
@@ -638,14 +695,21 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		if svc.EnsureRuntime == nil {
 			return nil, unavailable(method)
 		}
-		id, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, env)
+		kind := alrt.KindIndex
+		if q.Kind != nil {
+			kind = *q.Kind
+		}
+		if kind != alrt.KindIndex && kind != alrt.KindDSH {
+			return nil, invalid(errors.New("runtime kind must be index or dsh"))
+		}
+		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, env)
 		if errors.Is(err, ErrNotPermitted) {
 			return nil, notGranted("%v", err)
 		}
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"runtimeId": id}, nil
+		return handle, nil
 	case "ui.register":
 		return map[string]any{}, p.register(raw)
 	case "ui.update":
@@ -1029,11 +1093,23 @@ func (m *Manager) ProvidersChanged(result RuntimeProvidersResult) {
 // Notify sends one plugin a notification (e.g. onSessionIdle), in order
 // with its other notifications. A plugin that is not running misses it.
 func (m *Manager) Notify(plugin, method string, params any) {
+	m.NotifyGranted(plugin, "", method, params)
+}
+
+// NotifyGranted checks the receiving sidecar's current capability because a
+// runtime may finish after the plugin has been updated.
+func (m *Manager) NotifyGranted(plugin, capability, method string, params any) {
 	p := m.get(plugin)
 	if p == nil {
 		return
 	}
-	if c := p.conn(); c != nil {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.proc == nil || (capability != "" && !p.caps[capability]) {
+		return
+	}
+	c := p.proc.conn
+	if c != nil {
 		p.enqueue(func() { c.Notify(context.Background(), method, params) })
 	}
 }

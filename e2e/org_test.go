@@ -22,6 +22,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 )
@@ -53,6 +54,11 @@ func TestOrgWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	// This suite exercises the dsh profile and bridge with an owner hook.
+	st, err := a.Settings()
+	standaloneStoreMust(t, err)
+	st.DefaultRuntime = "dsh"
+	standaloneStoreMust(t, a.SaveSettings(st))
 	a.Sidecars.Services.Log = rec.log
 
 	personal, err := fakemodel.Start(1)
@@ -180,6 +186,10 @@ func TestOrgWorkspace(t *testing.T) {
 		var ev map[string]any
 		json.Unmarshal([]byte(strings.TrimPrefix(line, "sessionIdle ")), &ev)
 		return ev, nil
+	}
+	// Legacy task records with no Runtime retain the dsh route.
+	for _, id := range []string{"task-asg1", "task-asg2"} {
+		standaloneStoreMust(t, a.Tasks.Put(w.ID, tasks.Task{ID: id}))
 	}
 	_, err = a.Sidecars.Services.PromptSession(ctx, e2ePlugin, w.ID, "task-asg1", "把 hello.txt 写好")
 	var ev map[string]any

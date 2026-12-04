@@ -42,21 +42,17 @@ import (
 )
 
 func TestPersonal(t *testing.T) {
-	src := os.Getenv("DOVETAIL_DAILY_TGZ")
-	if src == "" {
-		t.Skip("set DOVETAIL_DAILY_TGZ to a packed @precinct/daily")
-	}
+	src := dailyArchive(t)
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
+	cfg := testHost(t, work)
 	pcap := os.Getenv("ALCOVE_E2E_PCAP")
 	captured := "没有抓包"
 	if pcap != "" {
 		captured = "抓包 " + filepath.Base(pcap)
 	}
 	r := &report{t: t, title: "个人版整链验收：配置 API → 日常 bot 设提醒 → 个人工作区任务 → 空闲退出 → 提醒弹出 → 只有模型端点的流量", file: "personal.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s · %s · %s", ver, runtime.GOOS, runtime.GOARCH, filepath.Base(src), captured, time.Now().UTC().Format(time.RFC3339)))
+	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s · %s · %s", runtime.GOOS, runtime.GOARCH, filepath.Base(src), captured, time.Now().UTC().Format(time.RFC3339)), true)
 
 	listen := os.Getenv("ALCOVE_E2E_MODEL_LISTEN")
 	if listen == "" {
@@ -74,22 +70,18 @@ func TestPersonal(t *testing.T) {
 	// is exactly when an unexpected call is worth seeing.
 	defer trafficStep(r, pcap, model.URL)
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	view := &inboxView{items: map[string]map[string]any{}}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	answers := &scriptedAnswerer{outcome: "allowed-once"}
-	dataDir := filepath.Join(work, "data")
+	dataDir := cfg.DataDir
 	const idle = 10 * time.Second
-	a, err := app.New(app.Config{
-		DataDir: dataDir, AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: answers, SidecarUI: rec, Inbox: view.post, RuntimeIdle: idle,
-	})
+	cfg.TrustedKeys = []ed25519.PublicKey{pub}
+	cfg.SidecarUI = rec
+	cfg.Inbox = view.post
+	cfg.Answerer = answers
+	cfg.RuntimeIdle = idle
+	a, err := app.New(cfg)
 	if err == nil {
 		err = a.Start(ctx)
 	}
@@ -100,7 +92,7 @@ func TestPersonal(t *testing.T) {
 	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
-	a.Sidecars.Env = []string{"ALCOVE_DATA_DIR=" + dataDir, "PRECINCT_DAILY_IDLE_AFTER=" + idle.String()}
+	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER="+idle.String())
 	sidecarLog := func() string {
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
@@ -217,7 +209,7 @@ func TestPersonal(t *testing.T) {
 	var alive []string
 	var psErr error
 	err = waitFor(func() bool {
-		alive, psErr = runtimeProcesses(base.Node)
+		alive, psErr = runtimeProcesses(os.Getenv("ALCOVE_E2E_NODE"))
 		return strings.Contains(sidecarLog(), "exited after idle") && len(a.Runtimes.List()) == 0 && (psErr != nil || len(alive) == 0)
 	}, 60*time.Second)
 	if err != nil && len(alive) > 0 {
@@ -238,7 +230,7 @@ func TestPersonal(t *testing.T) {
 	launches := strings.Count(sidecarLog(), "turn process attached")
 	err = waitFor(func() bool { return view.has("该喝水了") }, 3*time.Minute)
 	took := time.Since(asked)
-	alive, psErr = runtimeProcesses(base.Node)
+	alive, psErr = runtimeProcesses(os.Getenv("ALCOVE_E2E_NODE"))
 	switch {
 	case err != nil:
 	case took < 110*time.Second || took > 150*time.Second:
@@ -276,8 +268,7 @@ func processDetail(err error) string {
 	return "进程层面没查成"
 }
 
-// runtimeProcesses lists the Node processes under this one (a dsh runtime is
-// a Node process started from node): the operating system's view, next to
+// runtimeProcesses lists the Node processes under this one, next to
 // what the runtime manager believes. It is an error when ps cannot be run or
 // its output does not show this very process, since then an empty answer
 // would mean nothing; errNoProcessList on Windows, which has no ps.
@@ -336,7 +327,7 @@ type personalModel struct {
 func (m *personalModel) task(outside string) {
 	shell, cmd := "bash", "touch "+outside
 	if runtime.GOOS == "windows" {
-		shell, cmd = "pwsh", "New-Item -ItemType File -Force -Path '"+outside+"' | Out-Null"
+		cmd = "New-Item -ItemType File -Force -Path '" + outside + "' | Out-Null"
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -369,11 +360,7 @@ func (m *personalModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	}
 	done := 0
 	for _, msg := range req.Messages {
-		var blocks []msgBlock
-		if json.Unmarshal(msg.Content, &blocks) != nil {
-			continue
-		}
-		for _, b := range blocks {
+		for _, b := range messageBlocks(msg.Content) {
 			if b.Type == "tool_result" {
 				done++
 			}
