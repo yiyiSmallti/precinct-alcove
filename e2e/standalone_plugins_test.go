@@ -1198,14 +1198,19 @@ func standaloneStorePendingBundle(t *testing.T, r *report, pub ed25519.PublicKey
 		if a.Sidecars.PID(e2ePlugin) != 0 || a.Previews(ws.ID, "document.docx") {
 			t.Fatal("restart enabled a removing plugin")
 		}
-		indexProc, err := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
-		standaloneStoreMust(t, err)
-		for _, value := range indexProc.Spec.Env {
-			if strings.Contains(value, rec.StoreDir) {
-				t.Fatal("pending removal still mounts plugin skills")
+		// Without dsh, Index is the only runtime that could mount the skills.
+		if cfg.IndexBin != "" && cfg.RuntimeModules != "" {
+			indexProc, err := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
+			standaloneStoreMust(t, err)
+			for _, value := range indexProc.Spec.Env {
+				if strings.Contains(value, rec.StoreDir) {
+					t.Fatal("pending removal still mounts plugin skills")
+				}
 			}
+			standaloneStoreMust(t, indexProc.Stop(0))
+		} else {
+			t.Log("ALCOVE_E2E_INDEX_BIN or ALCOVE_RUNTIME_MODULES unset: skill-mount check skipped")
 		}
-		standaloneStoreMust(t, indexProc.Stop(0))
 		// Identical archive bytes allow the same version to resume; use the retained
 		// signed archive to avoid changing a version's immutable payload.
 		signature, err := sig.Sign(rec.Stored, key)
@@ -1343,7 +1348,9 @@ func standaloneStoreBoundaries(t *testing.T, pub ed25519.PublicKey, key ed25519.
 	work := shortTemp(t)
 	cfg, _ := standaloneStoreConfig(t, work, pub)
 	a, _ := standaloneStoreStart(t, ctx, cfg)
-	names := []string{"packages.", "packages ", "@scope./name", "@scope /name", "@scope/name.", "@scope/name "}
+	names := []string{"packages.", "packages ", "@scope./name", "@scope /name", "@scope/name.", "@scope/name ",
+		// Entries Alcove keeps under plugins/ itself.
+		"packages", "staging", "installed.json", "preinstalled.json", "task-grants.json", "Task-Grants.json", "inbox", "settings"}
 	for _, base := range []string{"CON", "PRN", "AUX", "NUL", "COM1", "COM9", "LPT1", "LPT9"} {
 		names = append(names, base, strings.ToLower(base)+".txt", "@"+base+"/name", "@scope/"+base+".json")
 	}

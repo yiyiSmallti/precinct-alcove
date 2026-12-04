@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -368,6 +369,11 @@ func ValidSegment(segment string) bool {
 	return true
 }
 
+// reservedNames are entries Alcove itself keeps directly under plugins/
+// (installer metadata, task grants, inbox, plugin settings); a package
+// directory of the same name would collide with them.
+var reservedNames = []string{"packages", "staging", "installed.json", "preinstalled.json", "task-grants.json", "inbox", "settings"}
+
 // ValidName also keeps package directories away from the installer's metadata.
 func ValidName(name string) bool {
 	for _, part := range strings.Split(strings.TrimPrefix(name, "@"), "/") {
@@ -376,7 +382,7 @@ func ValidName(name string) bool {
 		}
 	}
 	lower := strings.ToLower(name)
-	return nameRe.MatchString(name) && lower != "packages" && lower != "staging" && lower != "installed.json" && lower != "preinstalled.json"
+	return nameRe.MatchString(name) && !slices.Contains(reservedNames, lower)
 }
 
 var nameRe = regexp.MustCompile(`^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
