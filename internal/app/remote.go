@@ -1,0 +1,581 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+)
+
+// RemoteSettings controls this device's built-in multi-device E2EE mesh.
+type RemoteSettings struct {
+	// Disabled turns off inbound remote control when true. By default
+	// multi-device E2EE listening is enabled, but only explicitly paired or
+	// same-account trusted devices may connect.
+	Disabled bool `json:"disabled,omitempty"`
+	// ListenAddr overrides the direct TCP listen address (default ":0").
+	ListenAddr string `json:"listenAddr,omitempty"`
+	// RelayAddr is an optional blind-forwarding relay address (e.g. "relay.example.com:9443").
+	RelayAddr string `json:"relayAddr,omitempty"`
+}
+
+// remoteBroker wraps the local UI Answerer so pending approvals and questions
+// are mirrored to connected E2EE remote controllers and can be answered from
+// either the local window or any authorized remote device (first answer wins).
+type remoteBroker struct {
+	a     *App
+	local alrt.Answerer
+
+	mu        sync.Mutex
+	approvals map[string]*pendingApprovalEntry
+	questions map[string]*pendingQuestionEntry
+}
+
+type pendingApprovalEntry struct {
+	info   mesh.PendingApproval
+	answer chan string
+}
+
+type pendingQuestionEntry struct {
+	info   mesh.PendingQuestion
+	answer chan []alrt.Answer
+}
+
+func newRemoteBroker(a *App, local alrt.Answerer) *remoteBroker {
+	return &remoteBroker{
+		a:         a,
+		local:     local,
+		approvals: map[string]*pendingApprovalEntry{},
+		questions: map[string]*pendingQuestionEntry{},
+	}
+}
+
+func (b *remoteBroker) Approve(ctx context.Context, runtimeID string, req alrt.ApprovalRequest) (string, error) {
+	wsID := b.a.RuntimeWorkspace(runtimeID)
+	entry := &pendingApprovalEntry{
+		info:   mesh.PendingApproval{WorkspaceID: wsID, RuntimeID: runtimeID, Request: req},
+		answer: make(chan string, 1),
+	}
+	b.mu.Lock()
+	b.approvals[req.RequestID] = entry
+	b.mu.Unlock()
+
+	defer func() {
+		b.mu.Lock()
+		delete(b.approvals, req.RequestID)
+		b.mu.Unlock()
+		if b.a.Mesh != nil {
+			b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalResolved, mesh.ResolvedPush{RequestID: req.RequestID})
+		}
+	}()
+
+	if b.a.Mesh != nil {
+		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
+	}
+
+	if b.local == nil {
+		select {
+		case out := <-entry.answer:
+			return out, nil
+		case <-ctx.Done():
+			return alrt.Cancelled, ctx.Err()
+		}
+	}
+
+	localCtx, cancelLocal := context.WithCancel(ctx)
+	defer cancelLocal()
+
+	type localRes struct {
+		out string
+		err error
+	}
+	localCh := make(chan localRes, 1)
+	go func() {
+		out, err := b.local.Approve(localCtx, runtimeID, req)
+		localCh <- localRes{out: out, err: err}
+	}()
+
+	select {
+	case out := <-entry.answer:
+		cancelLocal()
+		return out, nil
+	case res := <-localCh:
+		return res.out, res.err
+	case <-ctx.Done():
+		cancelLocal()
+		return alrt.Cancelled, ctx.Err()
+	}
+}
+
+func (b *remoteBroker) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.QuestionRequest) ([]alrt.Answer, error) {
+	wsID := b.a.RuntimeWorkspace(runtimeID)
+	entry := &pendingQuestionEntry{
+		info:   mesh.PendingQuestion{WorkspaceID: wsID, RuntimeID: runtimeID, Request: req},
+		answer: make(chan []alrt.Answer, 1),
+	}
+	b.mu.Lock()
+	b.questions[req.RequestID] = entry
+	b.mu.Unlock()
+
+	defer func() {
+		b.mu.Lock()
+		delete(b.questions, req.RequestID)
+		b.mu.Unlock()
+		if b.a.Mesh != nil {
+			b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionResolved, mesh.ResolvedPush{RequestID: req.RequestID})
+		}
+	}()
+
+	if b.a.Mesh != nil {
+		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
+	}
+
+	if b.local == nil {
+		select {
+		case ans := <-entry.answer:
+			return ans, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	localCtx, cancelLocal := context.WithCancel(ctx)
+	defer cancelLocal()
+
+	type localRes struct {
+		ans []alrt.Answer
+		err error
+	}
+	localCh := make(chan localRes, 1)
+	go func() {
+		ans, err := b.local.AnswerQuestions(localCtx, runtimeID, req)
+		localCh <- localRes{ans: ans, err: err}
+	}()
+
+	select {
+	case ans := <-entry.answer:
+		cancelLocal()
+		return ans, nil
+	case res := <-localCh:
+		return res.ans, res.err
+	case <-ctx.Done():
+		cancelLocal()
+		return nil, ctx.Err()
+	}
+}
+
+func (b *remoteBroker) AnswerApproval(requestID, outcome string) error {
+	b.mu.Lock()
+	entry, ok := b.approvals[requestID]
+	b.mu.Unlock()
+	if !ok {
+		return errors.New("审批请求已结束或不存在")
+	}
+	select {
+	case entry.answer <- outcome:
+		return nil
+	default:
+		return errors.New("审批请求已被处理")
+	}
+}
+
+func (b *remoteBroker) AnswerQuestion(requestID string, answers []alrt.Answer) error {
+	b.mu.Lock()
+	entry, ok := b.questions[requestID]
+	b.mu.Unlock()
+	if !ok {
+		return errors.New("提问请求已结束或不存在")
+	}
+	select {
+	case entry.answer <- answers:
+		return nil
+	default:
+		return errors.New("提问请求已被处理")
+	}
+}
+
+func (b *remoteBroker) pending() ([]mesh.PendingApproval, []mesh.PendingQuestion) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var apps []mesh.PendingApproval
+	for _, e := range b.approvals {
+		apps = append(apps, e.info)
+	}
+	var qs []mesh.PendingQuestion
+	for _, e := range b.questions {
+		qs = append(qs, e.info)
+	}
+	return apps, qs
+}
+
+// BuildSnapshot returns the full mirrored state of this local Alcove instance.
+// Secrets (API keys, device private keys) are never included.
+func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
+	wss, _ := a.Workspaces.All()
+	scratchID := ""
+	if sw, err := a.ScratchWorkspace(); err == nil && sw != nil {
+		scratchID = sw.ID
+	}
+	taskMap := map[string][]tasks.Task{}
+	for _, w := range wss {
+		if list, err := a.Tasks.List(w.ID); err == nil {
+			taskMap[w.ID] = list
+		}
+	}
+	creds, _ := a.Creds.List()
+	settings, _ := a.Settings()
+	settingsJSON, _ := json.Marshal(settings)
+	soul, _ := a.Personal.Soul()
+
+	var plugins []mesh.PluginSnapshot
+	if installed, err := a.Plugins.List(); err == nil {
+		for _, r := range installed {
+			st, _ := a.Sidecars.Status(r.Name)
+			plugins = append(plugins, mesh.PluginSnapshot{Installed: r, Status: st})
+		}
+	}
+
+	var apps []mesh.PendingApproval
+	var qs []mesh.PendingQuestion
+	if a.remote != nil {
+		apps, qs = a.remote.pending()
+	}
+
+	fp := ""
+	if a.Mesh != nil {
+		fp = a.Mesh.Fingerprint()
+	}
+	return &mesh.Snapshot{
+		Device: mesh.DeviceInfo{
+			DeviceID:      a.Identity.ID,
+			DeviceName:    a.Identity.Device,
+			AlcoveVersion: a.cfg.AlcoveVersion,
+			GOOS:          runtime.GOOS,
+			GOARCH:        runtime.GOARCH,
+			Fingerprint:   fp,
+		},
+		Role:              role,
+		ScratchID:         scratchID,
+		Workspaces:        wss,
+		Tasks:             taskMap,
+		PendingApprovals:  apps,
+		PendingQuestions:  qs,
+		RunningRuntimes:   a.RunningRuntimes(),
+		AvailableRuntimes: a.AvailableRuntimes(),
+		Credentials:       creds,
+		Settings:          settingsJSON,
+		Plugins:           plugins,
+		Soul:              soul,
+		CapturedAt:        time.Now().UTC(),
+	}, nil
+}
+
+// HandleRemoteRequest serves full-mirror remote control RPCs over E2EE.
+func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
+	switch method {
+	case mesh.MethodSnapshot:
+		return a.BuildSnapshot(peer.Role)
+
+	case mesh.MethodTranscriptGet:
+		var req mesh.TranscriptRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		var snap events.Snapshot
+		if err := a.Tasks.LoadTranscript(req.WorkspaceID, req.TaskID, &snap); err != nil {
+			return mesh.TranscriptResponse{Found: false}, nil
+		}
+		return mesh.TranscriptResponse{Snapshot: snap, Found: true}, nil
+
+	case mesh.MethodWorkspaceCreate:
+		var req mesh.WorkspaceCreateRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		w, err := a.CreateWorkspace(ctx, req.Name, req.Dir)
+		if err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("workspace.created")
+		return w, nil
+
+	case mesh.MethodWorkspaceRemove:
+		var req mesh.WorkspaceIDRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.RemoveWorkspace(ctx, req.ID); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("workspace.removed")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodWorkspaceRename:
+		var req mesh.WorkspaceRenameRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.Workspaces.Rename(req.ID, req.Name); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("workspace.renamed")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodTaskSend:
+		var req mesh.TaskSendRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if strings.TrimSpace(req.Text) == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "message text is required"}
+		}
+		ws, err := a.Workspaces.Find(req.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		sid := req.SessionID
+		isNew := false
+		if sid == "" {
+			sid = "chat-" + shortRandHex(6)
+			isNew = true
+		}
+		rtKind := req.RuntimeKind
+		if rtKind == "" {
+			rtKind = a.DefaultRuntimeFor("")
+		}
+		proc, err := a.OpenWorkspaceRuntime(ctx, ws.ID, rtKind)
+		if err != nil {
+			return nil, err
+		}
+		if isNew {
+			now := time.Now().UTC()
+			_ = a.Tasks.Put(ws.ID, tasks.Task{
+				ID:        sid,
+				Title:     truncateTitle(req.Text),
+				Runtime:   rtKind,
+				CreatedAt: now,
+				UpdatedAt: now,
+			})
+			a.broadcastStateChanged("task.created")
+		}
+		if _, err := proc.PromptText(ctx, sid, req.Text); err != nil {
+			return nil, err
+		}
+		return mesh.TaskSendResponse{
+			WorkspaceID: ws.ID,
+			SessionID:   sid,
+			RuntimeID:   proc.ID,
+		}, nil
+
+	case mesh.MethodTaskCancel:
+		var req mesh.TaskCancelRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		for _, info := range a.RunningRuntimes() {
+			if a.RuntimeWorkspace(info.ID) == req.WorkspaceID {
+				if err := a.CancelSession(ctx, info.ID, req.SessionID); err == nil {
+					return map[string]bool{"cancelled": true}, nil
+				}
+			}
+		}
+		return map[string]bool{"cancelled": false}, nil
+
+	case mesh.MethodApprovalAnswer:
+		var req mesh.ApprovalAnswerRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if a.remote == nil {
+			return nil, errors.New("remote approval broker unavailable")
+		}
+		if err := a.remote.AnswerApproval(req.RequestID, req.Outcome); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodQuestionAnswer:
+		var req mesh.QuestionAnswerRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if a.remote == nil {
+			return nil, errors.New("remote question broker unavailable")
+		}
+		if err := a.remote.AnswerQuestion(req.RequestID, req.Answers); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodRuntimeStop:
+		var req mesh.RuntimeStopRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.StopRuntime(req.Key); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("runtime.stopped")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodRuntimePin:
+		var req mesh.RuntimePinRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		a.PinRuntime(req.Key, req.Pin)
+		a.broadcastStateChanged("runtime.pinned")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodSettingsSave:
+		var s Settings
+		if err := json.Unmarshal(params, &s); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.SaveSettings(s); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("settings.saved")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodCredentialAdd:
+		var req mesh.CredentialAddRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		var cr *credentials.Credential
+		var err error
+		if req.Provider == credentials.Custom {
+			cr, err = a.Creds.AddCustom(req.Label, req.BaseURL, req.Protocol, req.Key, req.Model)
+		} else {
+			cr, err = a.Creds.Add(req.Label, req.Provider, req.BaseURL, req.Key, req.Model)
+		}
+		if err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("credentials.added")
+		return cr, nil
+
+	case mesh.MethodCredentialRemove:
+		var req mesh.CredentialIDRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.Creds.Remove(req.ID); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("credentials.removed")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodCredentialDefault:
+		var req mesh.CredentialIDRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		s, _ := a.Settings()
+		s.DefaultCredential = req.ID
+		if err := a.SaveSettings(s); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("credentials.default")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodSoulSave:
+		var req mesh.SoulSaveRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.Personal.SetSoul(req.Text); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("soul.saved")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodPluginRestart:
+		var req mesh.PluginNameRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.RestartPlugin(ctx, req.Name); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("plugin.restarted")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodPluginUninstall:
+		var req mesh.PluginNameRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.UninstallPlugin(ctx, req.Name); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("plugin.uninstalled")
+		return map[string]bool{"ok": true}, nil
+
+	default:
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: fmt.Sprintf("unknown remote method %q", method)}
+	}
+}
+
+func (a *App) broadcastEvent(runtimeID string, e alrt.Event) {
+	if a.Mesh == nil {
+		return
+	}
+	wsID := a.RuntimeWorkspace(runtimeID)
+	a.Mesh.BroadcastNotification(mesh.NotifyEvent, mesh.EventPush{
+		WorkspaceID: wsID,
+		RuntimeID:   runtimeID,
+		Event:       e,
+	})
+}
+
+func (a *App) broadcastRuntimeExit(k alrt.Key, runtimeID string, err error) {
+	if a.Mesh == nil {
+		return
+	}
+	errStr := ""
+	if err != nil {
+		errStr = err.Error()
+	}
+	a.Mesh.BroadcastNotification(mesh.NotifyRuntimeExit, mesh.RuntimeExitPush{
+		Key:       k,
+		RuntimeID: runtimeID,
+		Error:     errStr,
+	})
+}
+
+func (a *App) broadcastStateChanged(reason string) {
+	if a.Mesh == nil {
+		return
+	}
+	a.Mesh.BroadcastNotification(mesh.NotifyStateChanged, mesh.StateChangedPush{Reason: reason})
+}
+
+func shortRandHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func truncateTitle(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
+	r := []rune(s)
+	if len(r) > 40 {
+		return string(r[:40]) + "…"
+	}
+	return s
+}

@@ -82,3 +82,9 @@ func (l Layout) PersonalHome() string { return filepath.Join(l.Root, "personal")
 func (l Layout) PluginSettings() string {
 	return filepath.Join(l.Root, "plugins", "settings")
 }
+
+// MeshDir holds multi-device E2EE trust, pairing, and identity binding state.
+func (l Layout) MeshDir() string   { return filepath.Join(l.Root, "mesh") }
+func (l Layout) MeshPeers() string { return filepath.Join(l.Root, "mesh", "peers.json") }
+func (l Layout) MeshAuth() string  { return filepath.Join(l.Root, "mesh", "auth.json") }
+func (l Layout) DeviceKey() string { return filepath.Join(l.Root, "mesh", "device.key") }

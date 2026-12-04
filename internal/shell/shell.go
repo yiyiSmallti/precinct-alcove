@@ -26,6 +26,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -125,6 +126,7 @@ type Shell struct {
 	runtimes     runtimesState
 	saves        transcriptSaves
 	prefs        prefsState
+	remote       remoteState
 	sidecarCalls sidecarCalls // nil: App.Sidecars
 }
 
@@ -235,7 +237,13 @@ func (s *Shell) now(fn func()) {
 // meanwhile, and falls back to the first workspace or the settings page if
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
+	if s.App != nil && s.App.Mesh != nil {
+		s.App.Mesh.OnPeersChanged = s.refreshPeers
+		s.App.Mesh.OnNotification = s.OnMeshNotification
+		s.App.Mesh.OnPeerConnected = s.OnMeshPeerConnected
+	}
 	s.reload()
+	s.refreshPeers()
 	s.post(func() {
 		s.preparing = s.scratchID == ""
 		s.openFirst()
@@ -622,6 +630,11 @@ func (s *Shell) Unregister(plugin, id string) {
 
 // createWorkspace asks for a folder and adds it.
 func (s *Shell) createWorkspace() {
+	if s.isRemote() {
+		s.remote.newWSOpen = true
+		s.remote.newWSErr = ""
+		return
+	}
 	if s.PickFolder == nil {
 		return
 	}
@@ -673,6 +686,30 @@ func (s *Shell) setScratchDir(dir string) {
 }
 
 func (s *Shell) removeWorkspace(id string) {
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			err := rc.Call(ctx, mesh.MethodWorkspaceRemove, mesh.WorkspaceIDRequest{ID: id}, nil)
+			s.post(func() {
+				if err != nil {
+					s.notice = "无法移除远程工作区：" + describe(err)
+					return
+				}
+				delete(s.views, id)
+				if s.page == pageWS+id {
+					s.page = ""
+					s.openFirst()
+				}
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		err := s.App.RemoveWorkspace(context.Background(), id)
 		s.reload()
@@ -696,6 +733,34 @@ func (s *Shell) removeWorkspace(id string) {
 
 func (s *Shell) addCredential() {
 	f := s.form
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			p, _ := providerNamed(f.provider)
+			err := rc.Call(ctx, mesh.MethodCredentialAdd, mesh.CredentialAddRequest{
+				Provider: p.ID,
+				Protocol: protocolNamed(f.protocol),
+				Label:    f.label,
+				BaseURL:  strings.TrimSpace(f.baseURL),
+				Model:    f.model,
+				Key:      f.key,
+			}, nil)
+			s.post(func() {
+				if err != nil {
+					s.form.err = describe(err)
+					return
+				}
+				s.form = credForm{}
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		var c *credentials.Credential
 		var err error
@@ -725,6 +790,25 @@ func (s *Shell) addCredential() {
 }
 
 func (s *Shell) removeCredential(id string) {
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			err := rc.Call(ctx, mesh.MethodCredentialRemove, mesh.CredentialIDRequest{ID: id}, nil)
+			s.post(func() {
+				if err != nil {
+					s.notice = "无法删除远程凭据：" + describe(err)
+					return
+				}
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		err := s.App.Creds.Remove(id)
 		st, _ := s.App.Settings()
@@ -747,6 +831,26 @@ func (s *Shell) removeCredential(id string) {
 }
 
 func (s *Shell) saveSettings(st app.Settings) {
+	if s.isRemote() {
+		rc := s.remote.activeClient
+		if rc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			err := rc.Call(ctx, mesh.MethodSettingsSave, st, nil)
+			s.post(func() {
+				if err != nil {
+					s.notice = "无法保存远程设置：" + describe(err)
+					return
+				}
+				s.settings = st
+				s.refreshActiveRemote()
+			})
+		}()
+		return
+	}
 	go func() {
 		err := s.App.SaveSettings(st)
 		s.reload()
