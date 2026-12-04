@@ -3,8 +3,11 @@
 package host
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,8 +45,8 @@ func TestIncompleteRollbackKeepsRecord(t *testing.T) {
 	h := &Host{DSH: cli, Dir: filepath.Join(dir, "plugins"), AlcoveVersion: "0.1.0", GOOS: "linux"}
 
 	tgz := filepath.Join(dir, "p.tgz")
-	os.WriteFile(tgz, []byte("archive"), 0o644)
-	plan := &Plan{Path: tgz, Package: &pkg.Package{Name: "@x/p", Version: "1.0.0"}, Profiles: []string{"ok", "broken"}, SignedBy: -1}
+	manifest := rollbackArchive(t, tgz)
+	plan := &Plan{Path: tgz, Package: manifest, Profiles: []string{"ok", "broken"}, SignedBy: -1}
 	d, err := sig.Digest(tgz)
 	if err != nil {
 		t.Fatal(err)
@@ -96,9 +99,9 @@ func TestPreexistingProfilePackageIsLeftAlone(t *testing.T) {
 	os.WriteFile(filepath.Join(cli.ProfileDir("ok"), "package.json"), []byte(manual), 0o644)
 
 	tgz := filepath.Join(dir, "p.tgz")
-	os.WriteFile(tgz, []byte("archive"), 0o644)
+	manifest := rollbackArchive(t, tgz)
 	d, _ := sig.Digest(tgz)
-	plan := &Plan{Path: tgz, Package: &pkg.Package{Name: "@x/p", Version: "1.0.0"}, Profiles: []string{"ok"}, SignedBy: -1, SHA256: hex.EncodeToString(d)}
+	plan := &Plan{Path: tgz, Package: manifest, Profiles: []string{"ok"}, SignedBy: -1, SHA256: hex.EncodeToString(d)}
 	_, err := h.Install(context.Background(), plan)
 	if se, ok := err.(*StepError); !ok || se.Step != "check" {
 		t.Fatalf("want a check error, got %v", err)
@@ -106,4 +109,37 @@ func TestPreexistingProfilePackageIsLeftAlone(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(cli.ProfileDir("ok"), "package.json")); string(got) != manual {
 		t.Fatalf("manual install changed: %s", got)
 	}
+}
+
+// The rollback tests reach profile operations only after extracting a real
+// archive; a placeholder byte string would fail before their failure point.
+func rollbackArchive(t *testing.T, tgz string) *pkg.Package {
+	t.Helper()
+	archive, err := os.Create(tgz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(archive)
+	tw := tar.NewWriter(gz)
+	data := []byte(`{"name":"@x/p","version":"1.0.0","dsh":{"bundle":{"patch":"patch.yml"}}}`)
+	if err := tw.WriteHeader(&tar.Header{Name: "package/package.json", Mode: 0644, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var manifest pkg.Package
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	return &manifest
 }

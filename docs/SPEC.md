@@ -83,50 +83,50 @@ e2e/                       端到端脚本与报告模板
 
 ### 3.2 插件包与宿主扩展协议 v1
 
-插件包遵循 dsh 官方插件协议（Charter ADR 0001）：每个 Alcove 插件都是一个标准 dsh 插件 npm 包，宿主侧能力另在 `package.json` 的 `alcove` 字段声明。
+插件包由 Alcove 自己安装（Charter ADR 0009，取代 ADR 0001）：npm `.tgz`，必须在 `package.json` 声明 `alcove`；没有 dsh、pnpm 也能安装和使用宿主能力。
 
 **包格式**
 
 ```
-<name>-<version>.tgz          标准 npm 包，可直接 dsh plugin add
+<name>-<version>.tgz          npm pack 布局，条目都在 package/ 下
 <name>-<version>.tgz.sig      Ed25519 分离签名：一行标准 base64，内容为对 .tgz 的 32 字节 SHA-256 摘要的 64 字节签名
 package.json
   name, version, description
-  engines.dsh                 dsh 原生兼容校验，与随包 dsh 版本比对
-  dsh.bundle.patch            组合包 patch 路径（验证周核实）；无运行时内能力也声明空 patch `[]`
-  dependencies                其它 dsh 包（如 daily-tools），pnpm 解析
+  engines.dsh                 可选；声明时校验范围，带 bundle 且有 dsh 时比对版本
+  dsh.bundle.patch            可选；只有 dsh bundle 声明，指向包内组合包 patch 文件
+  dependencies                必须为空，除非每项都列入 bundleDependencies 且随包包含 node_modules/<依赖>/package.json
   alcove:
     protocol: 1
     host: "<Alcove SemVer 范围>"
     requires: ["<插件名>@<范围>"]          宿主侧依赖，安装前检查
     capabilities: [...]                   见 internal/plugins/caps
-    profiles: ["personal" | "daily" | "worker" | ...]   装入哪些 profile；personal 指所有个人工作区
+    profiles: ["personal" | "daily" | "worker" | ...]   启用的工作区种类；personal 指个人工作区，其余为 daily 或组织名
     sidecar: { windows: "bin/<name>.exe", darwin: "bin/<name>" }  可选；键是 GOOS，macOS 边车须为 arm64+amd64 通用二进制并签名
     ui: [...]                             声明式 UI schema v1
     skillDirs: ["skills"]                 可选；包内相对目录，每个目录含 <name>/SKILL.md 及其引用文件
     previews: [".docx"]                   可选；它在窗格里预览哪几种文件（小写扩展名，带点），装包时记进安装记录
 ```
 
-- 技能目录：`alcove.skillDirs` 不得为空项、绝对路径、含 `..` 路径段或重复目录；声明随安装记录保存，旧记录没有此字段即无插件技能目录。
+- 技能目录：`alcove.skillDirs` 不得为空项、绝对路径、含 `..` 路径段或重复目录；声明随安装记录保存；按工作区归属（personal / daily / 组织）选出启用的插件，从 store 解析路径，工作区所属插件也启用。迁移失败的旧记录继续使用旧包目录。
 
-- 预览：在「文件」、任务改动的文件、工具调用的路径这三处点文件都走 `shell.openPath(工作区, 路径)`。这个工作区的 profile 里有插件声明了它的扩展名时，走 `app.OpenPreview`：运行时没起来就先拉起，等插件登记了地址（`preview.register`）再把窗格开到那一页，这段时间窗格显示「正在启动预览」；运行时就绪后 20 秒（`app.DefaultPreviewWait`）内没登记，或者运行时中途退出，就改用系统默认程序打开并在顶上说明原因。没有插件声明的类型、工作区外的文件照旧用默认程序打开。预览页不是 Agent 在操作浏览器，窗格上不出现「Agent 正在操作」和「接手」。
+- 预览：在「文件」、任务改动的文件、工具调用的路径这三处点文件都走 `shell.openPath(工作区, 路径)`。这个工作区启用的插件声明了它的扩展名时，走 `app.OpenPreview`：运行时没起来就先拉起，等插件登记了地址（`preview.register`）再把窗格开到那一页，这段时间窗格显示「正在启动预览」；运行时就绪后 20 秒（`app.DefaultPreviewWait`）内没登记，或者运行时中途退出，就改用系统默认程序打开并在顶上说明原因。没有插件声明的类型、工作区外的文件照旧用默认程序打开。预览页不是 Agent 在操作浏览器，窗格上不出现「Agent 正在操作」和「接手」。
 
-- 首期第一方包不带 install/postinstall 脚本；Alcove 调用 dsh 时不批准任何构建脚本。
+- 所有包禁止 preinstall、install、postinstall、prepare 脚本；Alcove 不运行安装脚本，也不调用 pnpm 解依赖。
 - 签名：Ed25519，公钥随 Alcove 内置（`cmd/alcove/trusted-keys.txt`，构建时嵌入；一方密钥 key id `bb9bc560f011a603`，私钥只在发版用的 Mac 上），可由策略追加组织公钥。开发构建（版本以 `-dev` 结尾）另读 `ALCOVE_DEV_TRUSTED_KEYS`（逗号分隔）和 `ALCOVE_DEV_ALLOW_UNSIGNED=1`，正式构建忽略这两个变量。dsh/pnpm 不验发布者签名，签名只由 Alcove 校验。
 
 **安装流程（F5）**
 
 1. 选择 `.tgz`（同目录需有 `.sig`）→ 先复制一份快照到 `plugins\staging\`，对快照算摘要、按摘要校验签名，之后的检查与安装都只用这份快照，源文件再改也不影响。
-2. 读包内 `package.json`：没有 `dsh.bundle.patch` 即拒绝（dsh CLI 对这种包不回滚，只当普通依赖装上）；`engines.dsh` 不覆盖随包 dsh 版本即拒绝（不走 dsh 的版本豁免；dsh 安装时会再判一次，以 dsh 为准）；`alcove.host` 不覆盖当前 Alcove 版本即拒绝；带 install 类脚本即拒绝；`alcove.requires` 未满足即提示先装依赖；同名同版本已安装、或有上次失败留下的未完成记录即提示先卸载；同名不同版本视为更新（计划带 `replaces`），已装的其他包 `alcove.requires` 不接受新版本即拒绝；包仓或目标 profile 里已有用户手工装的同名包即拒绝（不接管，回滚也不会动它）。
-3. 展示能力清单，用户确认。
-4. 确认后在锁内重查已装记录、依赖与 profile 冲突；把快照复制到 `<数据目录>/plugins/packages/<name>-<version>-<摘要前缀>.tgz` 并核对摘要，后续一律用这份副本安装（profile 记录的是 `.tgz` 绝对路径，原文件被挪走后该 profile 的后续安装都会失败），卸载时才删除。
-5. `dsh plugin --profile alcove-plugins add <副本>`：保留 profile，只作包仓，永不启动；边车从这里的 `node_modules/<name>/` 拉起。
-6. 对 `alcove.profiles` 覆盖的每个 profile 执行 `dsh plugin --profile <p> add <副本>`，确认已选入 `dsh.profile.bundles`，再 `--dump-config` 校验。
-7. 任一步失败：已动过的 profile（含失败的那个）逐个 `dsh plugin remove`，包仓同样移除，删除副本，界面展示 dsh 诊断原文。回滚本身失败时保留副本，写一条 `incomplete` 记录，列表可见，可经卸载重试清理；未完成记录不满足其他包的 `requires`。dsh 子进程超时按进程树结束。
-8. 卸载顺序相反：停边车 → 记录先标 `incomplete` → 各 profile remove → 包仓 remove → 删除副本 → 删记录。中途失败则留下 `incomplete` 记录；profile 清单读不出不算已移除。pnpm 留下的空作用域目录一并删除。
-9. 更新（计划带 `replaces`）：停该插件的边车与它拉起的运行时 → 旧版本从所有 profile（含包仓）remove → 新副本 add 到包仓、新版本的目标 profile 与旧版本装过的 profile → 删旧副本、换记录 → 按装上的版本重启边车。任一步失败：撤掉已加的新版本，把旧副本按原 profile 重新装回，旧记录不变；装回也失败时留 `incomplete` 记录。
-10. 预装：安装包 `runtime/plugins/*.tgz`（带 `.sig`，第一方密钥签）在每次启动时检查：没装过就装，已装的旧于随包版本就更新；装过一次的包名记在 `plugins/preinstalled.json`，用户卸载后不再装回；未完成记录不动。不弹确认（随 Alcove 一起由用户安装）。目前预装 `@precinct/dovetail`、`@precinct/daily`、`@precinct/cloister`，由 `installer/stage-market.sh` 构建、打包、签名后放进安装包；按 `alcove.requires` 排序，被依赖的先装（daily 先于 cloister）。
-11. 安装记录在 `plugins\installed.json`。实现：`internal/plugins/host`、`internal/plugins/pkg`、`internal/plugins/sig`、`internal/dsh`；e2e：`e2e/plugininstall_test.go`；市场、更新与预装：`internal/app/market.go`，e2e：`e2e/market_test.go`。
+2. 检查 `alcove`、协议、`alcove.host`、能力、依赖和包内路径；`engines.dsh`、`dsh.bundle` 可省略，声明后仍校验。未随包提供的运行时依赖以 `dependencies` 问题码拒绝。签名算法、信任公钥与开发例外不变。
+3. 展示能力清单，用户确认；锁内重查安装状态、`alcove.requires` 与需要操作的 dsh profile 冲突。同名同版本拒绝，不同版本视为更新；不接管用户手工装入 dsh 的同名包。
+4. 保留已校验归档于 `plugins/packages/`，用 Go tar/gzip 解到临时目录，再重命名到 `<数据目录>/plugins/<name>/<version>/`（作用域名保留 `@scope/name`）。拒绝绝对路径、`..`、符号链接、硬链接、设备、FIFO 和越界条目，保留普通文件执行位。
+5. 只有声明 `dsh.bundle` 且 dsh 可用时，额外沿用 `dsh plugin --profile <p> add`、bundle 选择与 `--dump-config` 校验，包含兼容包仓 `alcove-plugins`。失败按原流程撤销、恢复旧版；回滚失败保留归档与 `incomplete` 记录。没有 dsh 时仅记 `dshPending`，下次 dsh 启动创建 profile 后补装；无 bundle 的包不调用 dsh（移除先前版本的 bundle 除外）。离线更新保留旧 profile 引用的归档，失败不会删除复用归档。
+6. 全部成功后原子替换插件目录的 `current`（完整安装记录），再删旧版本。`plugins/installed.json` 保存索引，读取以 `current` 为提交点恢复，半途退出仍用旧版；更新失败不改旧 store。边车、头像、技能从 `storeDir` 读取，预览声明与 `targets` 一起保存在记录中；`targets` 是启用的工作区种类，`profiles` 只记录实际装过的 dsh profile，`dshStore` 单独记录兼容包仓归属，延迟安装不接管手工同名包。
+7. 卸载先停边车和插件运行时，标记 `incomplete`，清理实际 dsh 安装（有 dsh 时）、归档和 store，再删记录；失败保留可重试记录。
+8. 启动时将没有 `storeDir` 的旧记录按保留归档重解包一次，核对已记录的摘要，记日志；归档丢失或校验失败则记日志并继续使用旧 dsh 路径，不破坏旧安装。
+9. 预装 `cfg.Preinstall`（`runtime/plugins/*.tgz` 与 `.sig`）走同一安装/更新入口，按 `alcove.requires` 排序；`plugins/preinstalled.json` 仍保证用户卸载后不再装回。
+
+实现：`internal/plugins/host`、`internal/plugins/pkg`、`internal/app`；e2e：`e2e/standalone_plugins_test.go`、`e2e/plugininstall_test.go`；市场、更新与预装：`internal/app/market.go`。
 
 **宿主扩展协议 v1（边车，JSON-RPC 2.0 over stdio）**
 

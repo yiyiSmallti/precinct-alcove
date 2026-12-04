@@ -6,7 +6,7 @@
 //   - Index or the catalog still resolves pi-ai through the dsh tree;
 //   - the UI sends no real request to the fake model or never shows its reply;
 //   - missing dsh is advertised as ready, or profile/plugin setup is attempted;
-//   - a plugin install without dsh gives an opaque subprocess failure;
+//   - a plugin install without dsh is refused before inspecting the archive;
 //   - the optional-dsh notice repeats for each workspace/refresh;
 //   - daily/scheduled fallback changes, or old empty-runtime tasks are rewritten
 //     or launched on Index when dsh is present.
@@ -16,6 +16,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -144,7 +145,7 @@ func TestStandalone(t *testing.T) {
 			check(mode+": official DeepSeek facts retained", ok && deep.Context == 1048576, "deepseek-flash context=1048576")
 			check(mode+": phase-one defaults", a.DefaultRuntimeFor("") == "index" && a.DefaultRuntimeFor("daily") == "dsh" && a.DefaultRuntimeFor("schedule") == "dsh", "personal=index; daily/schedule=dsh")
 			_, err = a.Plugins.Prepare(ctx, filepath.Join(work, "plugin.tgz"))
-			check(mode+": plugin install explains dsh requirement", err != nil && strings.Contains(err.Error(), "插件安装目前需要 dsh"), fmt.Sprint(err))
+			check(mode+": plugin install inspects archive without dsh", errors.Is(err, os.ErrNotExist), fmt.Sprint(err))
 			sh.Load()
 			tt := ui.NewTester(sh.View, 1280, 1000)
 			pump := func(cond func() bool) error {

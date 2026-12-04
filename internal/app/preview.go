@@ -192,7 +192,7 @@ func (a *App) previewed(w *workspace.Workspace, ext string) bool {
 		return false
 	}
 	for _, r := range recs {
-		if !r.Incomplete && slices.Contains(r.Previews, ext) && slices.Contains(r.Profiles, w.Profile) {
+		if pluginEnabled(r, w.OwnerName()) && slices.Contains(r.Previews, ext) {
 			return true
 		}
 	}

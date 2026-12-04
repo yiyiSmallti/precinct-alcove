@@ -744,7 +744,8 @@ func TestMultiRuntime(t *testing.T) {
 		al["profiles"] = []string{"daily"}
 		al["skillDirs"] = []string{"z-skills", "a-skills"}
 	}, map[string]string{"z-skills/.keep": "", "a-skills/.keep": ""})
-	if _, err := signAndInstall(orderTgz); err != nil {
+	orderRec, err := signAndInstall(orderTgz)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -837,7 +838,7 @@ func TestMultiRuntime(t *testing.T) {
 	if err := a.Plugins.AddToProfile(ctx, skillPlugin, ws.Profile); err != nil {
 		t.Fatal(err)
 	}
-	skillRoot := filepath.Join(a.CLI.PackageDir(ws.Profile, skillPlugin), "skills")
+	skillRoot := filepath.Join(a.Plugins.PackageDir(*skillRec), "skills")
 	if staleErr == nil {
 		var fresh *alrt.Process
 		fresh, staleErr = a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
@@ -853,15 +854,15 @@ func TestMultiRuntime(t *testing.T) {
 	if dailyErr == nil {
 		p := a.Runtimes.Get(alrt.Key{Profile: "daily", Cwd: wsDir})
 		want := "ALCOVE_PLUGIN_SKILL_DIRS=" + strings.Join([]string{
-			filepath.Join(a.CLI.PackageDir("daily", "@precinct/aaa-skills-e2e"), "z-skills"),
-			filepath.Join(a.CLI.PackageDir("daily", "@precinct/aaa-skills-e2e"), "a-skills"),
-			filepath.Join(a.CLI.PackageDir("daily", skillPlugin), "skills"),
+			filepath.Join(a.Plugins.PackageDir(*orderRec), "z-skills"),
+			filepath.Join(a.Plugins.PackageDir(*orderRec), "a-skills"),
+			filepath.Join(a.Plugins.PackageDir(*skillRec), "skills"),
 		}, string(filepath.ListSeparator))
 		if p == nil || !slices.Contains(p.Spec.Env, want) {
 			dailyErr = fmt.Errorf("daily runtime %s missing %s", dailyID, want)
 		}
 	}
-	r.step("插件技能 runtime.ensure：daily 按插件名、声明顺序使用自身 profile 的安装路径", dailyErr, "")
+	r.step("插件技能 runtime.ensure：daily 按插件名、声明顺序使用启用插件的 Alcove store 路径", dailyErr, "")
 
 	fakeBin := filepath.Join(work, "fakeruntime")
 	build := exec.Command("go", "build", "-o", fakeBin, "./fakeruntime")
@@ -1040,7 +1041,7 @@ func TestMultiRuntime(t *testing.T) {
 		r.step(fmt.Sprintf("[%s] 重启进程后 session/resume 恢复多轮对话上下文", kind), rerr, proc2.ID)
 	}
 
-	// Missing installed folders are defects, not permission to use the store copy.
+	// Missing store folders are defects and must be reported on launch.
 	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: alrt.KindDSH}); err != nil {
 		t.Fatal(err)
 	}
