@@ -220,7 +220,11 @@ func (s *Shell) saveChat(plugin string, c *chat) {
 	}
 	c.saved++
 	seq := c.saved
-	go s.App.SaveInbox(plugin, c.gen, seq, data)
+	s.inboxSaves.Add(1)
+	go func() {
+		defer s.inboxSaves.Done()
+		s.App.SaveInbox(plugin, c.gen, seq, data)
+	}()
 }
 
 // Inbox is the sidecars' inbox.post: it shows item in the plugin's
