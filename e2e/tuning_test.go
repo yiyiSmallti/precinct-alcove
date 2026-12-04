@@ -53,7 +53,9 @@ func TestModelTuning(t *testing.T) {
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
+		// The catalog reads Alcove's runtime payload; here that is the pi-ai dsh was installed with.
+		RuntimeModules: filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(base.Bin)))),
+		Secrets:        &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
 	})
 	if err == nil {
 		err = a.Start(ctx)
