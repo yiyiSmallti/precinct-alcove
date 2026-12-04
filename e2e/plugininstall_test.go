@@ -113,7 +113,7 @@ func TestPluginInstall(t *testing.T) {
 		edit       func(pj map[string]any)
 	}{
 		{"engines.dsh 不覆盖随包 dsh 时拒绝", "engines", func(pj map[string]any) { pj["engines"] = map[string]any{"dsh": ">=99.0.0"} }},
-		{"没有 dsh.bundle.patch 时拒绝", "not-bundle", func(pj map[string]any) { delete(pj, "dsh") }},
+		{"声明 dsh.bundle 但缺少 patch 时拒绝", "not-bundle", func(pj map[string]any) { pj["dsh"] = map[string]any{"bundle": map[string]any{}} }},
 		{"alcove.host 不覆盖当前 Alcove 时拒绝", "host-range", func(pj map[string]any) { pj["alcove"].(map[string]any)["host"] = ">=2.0.0" }},
 		{"带 postinstall 脚本时拒绝", "scripts", func(pj map[string]any) { pj["scripts"] = map[string]any{"postinstall": "echo hi"} }},
 		{"缺依赖插件时提示先装", "requires", func(pj map[string]any) { pj["alcove"].(map[string]any)["requires"] = []any{"@precinct/daily@^1"} }},

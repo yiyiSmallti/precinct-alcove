@@ -188,11 +188,12 @@ type Appearance struct {
 // App is one running Alcove.
 type App struct {
 	// claims are runtimes of plugins' own profiles other plugins hold.
-	claims          claims
-	noDSH           sync.Once
-	proxyNotice     sync.Once
-	proxyReadNotice sync.Once
-	profileMu       sync.Mutex
+	claims           claims
+	noDSH            sync.Once
+	proxyNotice      sync.Once
+	proxyReadNotice  sync.Once
+	profileMu        sync.Mutex
+	pluginVersionsMu sync.RWMutex // launch preparation must finish before version reclamation
 
 	Layout     paths.Layout
 	Identity   *identity.Identity
@@ -277,6 +278,7 @@ func New(cfg Config) (*App, error) {
 		DSH: cli, Dir: l.Plugins(), AlcoveVersion: cfg.AlcoveVersion, GOOS: runtime.GOOS,
 		TrustedKeys: cfg.TrustedKeys, AllowUnsigned: cfg.AllowUnsigned,
 		ResolveProfiles: a.resolveProfiles,
+		Log:             func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.Profiles = &profile.Assembler{DSH: cli, Bridge: cfg.BridgeTgz, Plugins: a.Plugins}
 	a.Plugins.PrepareProfile = a.Profiles.Base
@@ -349,6 +351,10 @@ func (a *App) Start(ctx context.Context) error {
 	if err := a.Bridge.Start(ctx, "alcove-"+a.Identity.ID[:8]); err != nil {
 		return err
 	}
+	if err := a.Plugins.Migrate(); err != nil {
+		return err
+	}
+	a.prunePluginVersions()
 	recs, err := a.Plugins.List()
 	if err != nil {
 		return err
@@ -389,7 +395,9 @@ func (a *App) resolveProfiles(name string) []string {
 	all, _ := a.Workspaces.All()
 	out := make([]string, 0, len(all))
 	for _, w := range all {
-		out = append(out, w.Profile)
+		if w.OwnerName() == workspace.Personal {
+			out = append(out, w.Profile)
+		}
 	}
 	return out
 }
@@ -857,6 +865,7 @@ func (a *App) closeWorkspace(profile, cwd string) {
 // runtimeExited tells workspace_hook plugins that a workspace's runtime is
 // gone (closed: idle exit, crash or stop), then the UI.
 func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
+	defer a.prunePluginVersions()
 	a.lifeMu.Lock()
 	// A runtime not seen yet exited before OpenWorkspace got it back;
 	// opened closes it then.
@@ -878,6 +887,8 @@ func (a *App) launch(ctx context.Context, prof, cwd string, extra []string, rout
 }
 
 func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, extra []string, route *sidecar.Provider, owner string, tool bool, wtName, dir string, native bool) (*alrt.Process, error) {
+	a.pluginVersionsMu.RLock()
+	defer a.pluginVersionsMu.RUnlock()
 	s, err := a.Settings()
 	if err != nil {
 		return nil, err
@@ -991,20 +1002,24 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	})
 }
 
-// pluginSkillDirs uses the launch profile, including runtime.ensure's daily
-// profile: the store copy alone does not make a plugin available there.
+// Targets are workspace kinds; a plugin is available before any dsh profile
+// exists. Attached organisation plugins also belong to their own workspaces.
 func (a *App) pluginSkillDirs(prof string) (string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
 		return "", err
 	}
+	kind, err := a.pluginWorkspaceKind(prof)
+	if err != nil {
+		return "", err
+	}
 	var dirs []string
 	for _, rec := range recs {
-		if rec.Incomplete || !slices.Contains(rec.Profiles, prof) {
+		if !pluginEnabled(rec, kind) {
 			continue
 		}
 		for _, rel := range rec.SkillDirs {
-			dir, err := filepath.Abs(filepath.Join(a.CLI.PackageDir(prof, rec.Name), filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))))
+			dir, err := filepath.Abs(filepath.Join(a.Plugins.PackageDir(rec), filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))))
 			if err == nil {
 				var fi os.FileInfo
 				fi, err = os.Stat(dir)
@@ -1205,8 +1220,8 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd string, env
 		if r.Name != plugin || r.Incomplete {
 			continue
 		}
-		for _, p := range r.Profiles {
-			if p == prof && !strings.HasPrefix(p, "ws-") {
+		for _, p := range r.Targets {
+			if p == prof && p != profile.Personal && !strings.HasPrefix(p, "ws-") {
 				allowed = true
 			}
 		}
@@ -1216,6 +1231,9 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd string, env
 	}
 	if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() || !filepath.IsAbs(cwd) {
 		return "", fmt.Errorf("runtime.ensure: %q is not an existing absolute directory", cwd)
+	}
+	if err := a.ensureDSHProfile(ctx, prof); err != nil {
+		return "", err
 	}
 	// As for a workspace (RefreshBridge): a profile made by an older Alcove
 	// gets the shipped bridge before its runtime starts.
@@ -1321,6 +1339,7 @@ func (a *App) detachWorkspace(ctx context.Context, plugin, id string) error {
 
 // InstallPlugin installs a checked plan and starts its sidecar.
 func (a *App) InstallPlugin(ctx context.Context, plan *host.Plan) (*host.Installed, error) {
+	defer a.prunePluginVersions()
 	if plan.Replaces != nil {
 		// An update: the old sidecar and the runtimes of the plugin's own
 		// profiles stop while the versions are swapped.
@@ -1357,7 +1376,11 @@ func (a *App) UninstallPlugin(ctx context.Context, name string) error {
 	if err := a.forgetPluginSecrets(name); err != nil {
 		return fmt.Errorf("remove %s's secrets: %w", name, err)
 	}
-	return a.Plugins.Uninstall(ctx, name)
+	if err := a.Plugins.Uninstall(ctx, name); err != nil {
+		return err
+	}
+	a.prunePluginVersions()
+	return nil
 }
 
 // stopOwnRuntimes stops the runtimes plugin name ran in its own profiles
@@ -1367,7 +1390,7 @@ func (a *App) stopOwnRuntimes(name string) {
 	own := map[string]bool{}
 	for _, r := range recs {
 		if r.Name == name {
-			for _, p := range r.Profiles {
+			for _, p := range r.Targets {
 				if !strings.HasPrefix(p, "ws-") {
 					own[p] = true
 				}

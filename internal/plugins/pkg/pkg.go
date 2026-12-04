@@ -1,10 +1,7 @@
 // Package pkg reads an Alcove plugin package before anything is installed.
 //
-// An Alcove plugin package is a standard dsh plugin npm package (.tgz) with an
-// `alcove` field in package.json (Charter ADR 0001, Alcove SPEC 3.2). Inspect
-// reads package/package.json straight out of the tarball; Check applies the
-// host-side rules. dsh itself re-checks engines.dsh on install and is the
-// authority for it; the pre-check here only makes the refusal early and cheap.
+// Packages are self-contained npm archives with an alcove declaration. dsh
+// metadata is optional; when present its constraints still apply (ADR 0009).
 package pkg
 
 import (
@@ -17,6 +14,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -38,8 +36,11 @@ type Package struct {
 			Patch string `json:"patch"`
 		} `json:"bundle"`
 	} `json:"dsh"`
-	Scripts map[string]string `json:"scripts"`
-	Alcove  *Alcove           `json:"alcove"`
+	Dependencies       map[string]string `json:"dependencies"`
+	BundleDependencies []string          `json:"bundleDependencies"`
+	files              map[string]bool
+	Scripts            map[string]string `json:"scripts"`
+	Alcove             *Alcove           `json:"alcove"`
 }
 
 // Alcove is the host-side declaration (SPEC 3.2).
@@ -93,8 +94,8 @@ var KnownCapabilities = map[string]bool{
 	"runtime_provider":    true,
 }
 
-// installScripts are lifecycle scripts pnpm would run; first-party packages
-// carry none (ADR 0001 point 6) and Alcove never approves builds.
+// Lifecycle scripts would make installation depend on a package manager and
+// executable build hooks; self-contained archives must not need either.
 var installScripts = []string{"preinstall", "install", "postinstall", "prepare"}
 
 // Inspect reads package/package.json from a .tgz without extracting anything else.
@@ -108,36 +109,55 @@ func Inspect(tgz string) (*Package, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: not a gzip tarball: %w", tgz, err)
 	}
+	defer gz.Close()
 	tr := tar.NewReader(gz)
+	var p *Package
+	files := map[string]bool{}
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("%s: no package/package.json", tgz)
+			if p == nil {
+				return nil, fmt.Errorf("%s: no package/package.json", tgz)
+			}
+			if _, err := io.Copy(io.Discard, gz); err != nil {
+				return nil, err
+			}
+			p.files = files
+			return p, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", tgz, err)
 		}
-		if h.Name != "package/package.json" {
+		rel, err := ArchivePath(h)
+		if err != nil {
+			return nil, err
+		}
+		if h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeRegA {
+			files[rel] = true
+		}
+		if rel != "package.json" {
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, 1<<20))
 		if err != nil {
 			return nil, err
 		}
-		var p Package
-		if err := json.Unmarshal(data, &p); err != nil {
+		if p != nil || h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA {
+			return nil, fmt.Errorf("duplicate or non-file package.json")
+		}
+		p = &Package{}
+		if err := json.Unmarshal(data, p); err != nil {
 			return nil, fmt.Errorf("%s: package.json: %w", tgz, err)
 		}
 		if p.Name == "" || p.Version == "" {
 			return nil, fmt.Errorf("%s: package.json has no name or version", tgz)
 		}
-		return &p, nil
 	}
 }
 
 // Problem is one reason a package cannot be installed.
 type Problem struct {
-	Code    string // stable id for the UI: not-alcove, protocol, host-range, engines, not-bundle, scripts, capability, sidecar, profiles, previews, skill-dirs
+	Code    string // stable id for the UI: not-alcove, protocol, host-range, engines, not-bundle, scripts, capability, sidecar, profiles, previews, skill-dirs, dependencies, name, version
 	Message string
 }
 
@@ -155,17 +175,27 @@ func (p *Package) Check(env Env) []Problem {
 	var out []Problem
 	add := func(code, format string, a ...any) { out = append(out, Problem{code, fmt.Sprintf(format, a...)}) }
 
-	if p.Dsh.Bundle == nil || p.Dsh.Bundle.Patch == "" {
-		// dsh's CLI would install it as a plain dependency without rolling back.
-		add("not-bundle", "package.json has no dsh.bundle.patch; declare one (an empty patch `[]` is fine)")
+	if !ValidName(p.Name) {
+		add("name", "invalid or reserved package name %q", p.Name)
 	}
-	if p.Engines.Dsh == "" {
-		add("engines", "package.json has no engines.dsh range")
-	} else if ok, err := satisfies(env.DshVersion, p.Engines.Dsh); err != nil {
-		add("engines", "engines.dsh %q: %v", p.Engines.Dsh, err)
-	} else if !ok {
-		add("engines", "requires dsh %s, this Alcove ships dsh %s", p.Engines.Dsh, env.DshVersion)
+	if !ValidSegment(p.Version) {
+		add("version", "invalid version %q", p.Version)
+	} else if _, err := semver.NewVersion(p.Version); err != nil {
+		add("version", "invalid version %q", p.Version)
 	}
+	if p.Dsh.Bundle != nil && (!safeRel(p.Dsh.Bundle.Patch) || !p.files[path.Clean(p.Dsh.Bundle.Patch)]) {
+		add("not-bundle", "dsh.bundle.patch must name a file inside the package")
+	}
+	if p.Engines.Dsh != "" {
+		if _, err := semver.NewConstraint(p.Engines.Dsh); err != nil {
+			add("engines", "engines.dsh %q: %v", p.Engines.Dsh, err)
+		} else if env.DshVersion != "" {
+			if ok, err := satisfies(env.DshVersion, p.Engines.Dsh); err != nil || !ok {
+				add("engines", "requires dsh %s, this Alcove ships dsh %s", p.Engines.Dsh, env.DshVersion)
+			}
+		}
+	}
+	out = append(out, p.DependencyProblems()...)
 	for _, s := range installScripts {
 		if _, ok := p.Scripts[s]; ok {
 			add("scripts", "package declares a %q script; Alcove does not run install scripts", s)
@@ -301,4 +331,77 @@ func safeRel(p string) bool {
 		}
 	}
 	return true
+}
+
+// DependencyProblems is shared by new installs and retained-archive migration.
+func (p *Package) DependencyProblems() []Problem {
+	var out []Problem
+	bundled := map[string]bool{}
+	for _, name := range p.BundleDependencies {
+		bundled[name] = true
+	}
+	for name := range p.Dependencies {
+		if !ValidName(name) || !bundled[name] || !p.files["node_modules/"+name+"/package.json"] {
+			out = append(out, Problem{Code: "dependencies", Message: fmt.Sprintf("dependency %q must be listed in bundleDependencies and included in node_modules", name)})
+		}
+	}
+	return out
+}
+
+// ValidSegment rejects Win32 aliases even when the host is not Windows.
+func ValidSegment(segment string) bool {
+	if segment == "" || segment == "." || segment == ".." || strings.ContainsAny(segment, `/\:<>"|?*`) || strings.HasSuffix(segment, ".") || strings.HasSuffix(segment, " ") {
+		return false
+	}
+	for _, r := range segment {
+		if r < 32 {
+			return false
+		}
+	}
+	base, _, _ := strings.Cut(strings.ToUpper(segment), ".")
+	switch base {
+	case "CON", "PRN", "AUX", "NUL":
+		return false
+	}
+	if len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '1' && base[3] <= '9' {
+		return false
+	}
+	return true
+}
+
+// reservedNames are entries Alcove itself keeps directly under plugins/
+// (installer metadata, task grants, inbox, plugin settings); a package
+// directory of the same name would collide with them.
+var reservedNames = []string{"packages", "staging", "installed.json", "preinstalled.json", "task-grants.json", "inbox", "settings"}
+
+// ValidName also keeps package directories away from the installer's metadata.
+func ValidName(name string) bool {
+	for _, part := range strings.Split(strings.TrimPrefix(name, "@"), "/") {
+		if !ValidSegment(part) {
+			return false
+		}
+	}
+	lower := strings.ToLower(name)
+	return nameRe.MatchString(name) && !slices.Contains(reservedNames, lower)
+}
+
+var nameRe = regexp.MustCompile(`^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// ArchivePath is shared by inspection and extraction so validation cannot
+// accept an entry that the extractor interprets differently on another OS.
+func ArchivePath(h *tar.Header) (string, error) {
+	if !safeRel(h.Name) || strings.Contains(h.Name, `\`) || !(h.Name == "package" || strings.HasPrefix(h.Name, "package/")) {
+		return "", fmt.Errorf("unsafe archive path %q", h.Name)
+	}
+	switch h.Typeflag {
+	case tar.TypeReg, tar.TypeRegA, tar.TypeDir:
+	default:
+		return "", fmt.Errorf("unsafe archive entry %q: only regular files and directories are allowed", h.Name)
+	}
+	rel := strings.TrimPrefix(strings.TrimPrefix(h.Name, "package"), "/")
+	rel = path.Clean(rel)
+	if rel == "." && h.Typeflag != tar.TypeDir {
+		return "", fmt.Errorf("invalid package root %q", h.Name)
+	}
+	return rel, nil
 }

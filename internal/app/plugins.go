@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
@@ -37,11 +40,9 @@ func (a *App) RestartPlugin(ctx context.Context, name string) error {
 	return fmt.Errorf("%s has no sidecar to start", name)
 }
 
-// rebuildingStore is dsh.CLI.Rebuilding: sidecars run from the store
-// profile's node_modules, which a rebuild removes (and Windows will not
-// remove while they run), so the running ones stop first and start again
-// after. It runs inside the plugin host's install and uninstall, under its
-// lock, so it goes by the sidecars' own specs, not the host's records.
+// Legacy sidecars whose kept archive was lost still run from dsh's store.
+// Rebuilding that profile must release their executables on Windows. This
+// callback runs under the host lock, so it uses the sidecars' own specs.
 func (a *App) rebuildingStore(ctx context.Context, profile string) func() {
 	if profile != host.StoreProfile {
 		return nil
@@ -118,4 +119,69 @@ func (a *App) forgetPluginSecrets(plugin string) error {
 	}
 	delete(idx, plugin)
 	return fsutil.WriteJSON(a.pluginSecretsIndex(), idx, 0o600)
+}
+
+// A named background profile (daily or an organisation) is already its kind;
+// workspace profiles get their kind from ownership, never from dsh files.
+func (a *App) pluginWorkspaceKind(prof string) (string, error) {
+	all, err := a.Workspaces.All()
+	if err != nil {
+		return "", err
+	}
+	for _, w := range all {
+		if w.Profile == prof {
+			return w.OwnerName(), nil
+		}
+	}
+	return prof, nil
+}
+
+func pluginEnabled(rec host.Installed, kind string) bool {
+	return !rec.Incomplete && (slices.Contains(rec.Targets, kind) || rec.Name == kind)
+}
+
+// Runtime launch specs are immutable. Keep every old version while a start is
+// in flight, and otherwise retain paths mentioned in environment or argv.
+func (a *App) prunePluginVersions() {
+	a.pluginVersionsMu.Lock()
+	defer a.pluginVersionsMu.Unlock()
+	if err := a.Plugins.PruneVersions(func(dir string) bool {
+		for _, key := range a.Runtimes.Keys() {
+			proc := a.Runtimes.Get(key)
+			if proc == nil {
+				return true
+			}
+			select {
+			case <-proc.Exited():
+				continue
+			default:
+			}
+			values := append([]string{proc.Spec.Command}, proc.Spec.Args...)
+			values = append(values, proc.Spec.Env...)
+			path := filepath.ToSlash(filepath.Clean(dir))
+			for _, value := range values {
+				value = strings.ReplaceAll(value, `\`, "/")
+				if runtime.GOOS == "windows" {
+					value = strings.ToLower(value)
+					path = strings.ToLower(path)
+				}
+				// Values may be path lists, JSON arrays, or command flags. Requiring
+				// the following separator avoids confusing versions 1.0 and 1.0.1.
+				for rest := value; ; {
+					i := strings.Index(rest, path)
+					if i < 0 {
+						break
+					}
+					tail := rest[i+len(path):]
+					if tail == "" || strings.ContainsRune("/\"' :;,]}", rune(tail[0])) {
+						return true
+					}
+					rest = tail
+				}
+			}
+		}
+		return false
+	}); err != nil {
+		a.pluginLog("host", "error", "plugin version cleanup: "+err.Error())
+	}
 }

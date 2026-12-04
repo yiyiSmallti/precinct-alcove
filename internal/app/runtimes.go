@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -84,7 +86,7 @@ func (a *App) dshAvailable() bool {
 		return true
 	}
 	a.noDSH.Do(func() {
-		a.pluginLog("host", "info", "dsh 未安装；跳过工作区 dsh profile、bridge 和个人插件安装")
+		a.pluginLog("host", "info", "dsh 未安装；跳过工作区 dsh profile 和 bridge；插件由 Alcove 安装")
 	})
 	return false
 }
@@ -94,9 +96,36 @@ func (a *App) dshAvailable() bool {
 func (a *App) ensureDSHProfile(ctx context.Context, profile string) error {
 	a.profileMu.Lock()
 	defer a.profileMu.Unlock()
+	if !a.CLI.Available() {
+		return errors.New("dsh 运行时未安装或尚未就绪")
+	}
+	if err := a.Plugins.FinishRemovals(ctx); err != nil {
+		return err
+	}
+	a.prunePluginVersions()
 	_, err := os.Stat(a.CLI.ProfileDir(profile))
 	if errors.Is(err, os.ErrNotExist) {
-		return a.Profiles.Workspace(ctx, profile)
+		if err = a.Profiles.Base(ctx, profile); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
 	}
-	return err
+	kind, err := a.pluginWorkspaceKind(profile)
+	if err != nil {
+		return err
+	}
+	recs, err := a.Plugins.List()
+	if err != nil {
+		return err
+	}
+	sort.SliceStable(recs, func(i, j int) bool { return recs[i].InstalledAt.Before(recs[j].InstalledAt) })
+	for _, rec := range recs {
+		if pluginEnabled(rec, kind) || !rec.Incomplete && rec.DshPending && (slices.Contains(rec.Profiles, profile) || !rec.DshBundle && rec.DshStore) {
+			if err := a.Plugins.AddToProfile(ctx, rec.Name, profile); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

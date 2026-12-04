@@ -388,6 +388,10 @@ func TestSidecar(t *testing.T) {
 	// 8. Uninstall leaves nothing behind.
 	err = h.Uninstall(ctx, e2ePlugin)
 	if err == nil {
+		// The app reclaims unreferenced versions after uninstall; no runtime runs here.
+		err = h.PruneVersions(func(string) bool { return false })
+	}
+	if err == nil {
 		if _, serr := os.Stat(exe); serr == nil {
 			err = errors.New("sidecar still on disk")
 		}
