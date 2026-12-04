@@ -673,4 +673,3 @@ func TestPluginMCP(t *testing.T) {
 	}
 	r.step("卸载后宿主通道断开、令牌作废，下一个运行时不再拿到 ALCOVE_MCP_CONFIG", err, "")
 }
-
