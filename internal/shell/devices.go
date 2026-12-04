@@ -532,7 +532,33 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				}
 			}
 
-		case mesh.NotifyRuntimeExit, mesh.NotifyStateChanged:
+		case mesh.NotifyRuntimeExit:
+			var p mesh.RuntimeExitPush
+			if json.Unmarshal(n.Params, &p) == nil {
+				exitedKind := alrt.NormalizeKind(p.Key.Kind)
+				for _, v := range s.views {
+					if v.ws.Profile != p.Key.Profile && v.runtimeID != p.RuntimeID {
+						continue
+					}
+					if v.runtimeID == p.RuntimeID {
+						v.runtimeID = ""
+					}
+					for _, tk := range v.tasks {
+						if tk.runtimeID != p.RuntimeID && !(tk.runtimeID == "" && tk.meta.RuntimeKind() == exitedKind) {
+							continue
+						}
+						tk.runtimeID = ""
+						tk.session.Exited()
+						if tk.session.Running() {
+							tk.session.Status = "idle"
+						}
+						tk.stopping = false
+					}
+				}
+			}
+			s.refreshActiveRemote()
+
+		case mesh.NotifyStateChanged:
 			s.refreshActiveRemote()
 		}
 	})
@@ -542,7 +568,8 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 func (s *Shell) OnMeshPeerConnected(deviceID, transport string, connected bool) {
 	s.post(func() {
 		if s.remote.activeID == deviceID && !connected {
-			s.notice = "与远程设备「" + s.remote.activeName + "」的加密连接已断开，可点击「重连」或切回本机。"
+			s.remote.activeClient = nil
+			s.notice = "与远程设备「" + s.remote.activeName + "」的加密连接已断开，可点击「刷新」重连或切回本机。"
 		}
 	})
 	s.refreshPeers()
@@ -592,7 +619,11 @@ func (s *Shell) fetchRemoteTranscript(wsID, taskID string) {
 			}
 			if v := s.views[wsID]; v != nil {
 				if tk := v.tasks[taskID]; tk != nil {
-					tk.session.Restore(resp.Snapshot)
+					// Do not overwrite live events that have already streamed in
+					// while the asynchronous transcript fetch was in flight.
+					if len(tk.session.Entries) == 0 && !tk.session.Running() {
+						tk.session.Restore(resp.Snapshot)
+					}
 				}
 			}
 		})
@@ -805,7 +836,11 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 				s.remote.activeName, tr, roleLabel, s.remote.activeSafety)
 			ui.Text(c, info).FontSize(12.5).FontWeight(500).TextColor(t.Text).Grow(1).SingleLine().Ellipsis("…")
 			if ui.Button(c, "刷新").Clicked() {
-				s.refreshActiveRemote()
+				if s.remote.activeClient == nil && s.remote.activeID != "" {
+					s.switchToDeviceLocked(s.remote.activeID)
+				} else {
+					s.refreshActiveRemote()
+				}
 			}
 			if ui.PrimaryButton(c, "切回本机").Clicked() {
 				s.switchToDeviceLocked("")

@@ -710,7 +710,7 @@ func (m *Manager) BroadcastNotification(method string, params any) {
 	}
 }
 
-func (m *Manager) handshakeAuthClaim() json.RawMessage {
+func (m *Manager) handshakeAuthClaim(includeProof bool) json.RawMessage {
 	m.mu.Lock()
 	b := m.binding
 	tok := m.proofToken
@@ -719,7 +719,11 @@ func (m *Manager) handshakeAuthClaim() json.RawMessage {
 		return nil
 	}
 	c := b.Claim
-	c.ProofToken = tok
+	if includeProof {
+		c.ProofToken = tok
+	} else {
+		c.ProofToken = ""
+	}
 	raw, _ := json.Marshal(c)
 	return raw
 }
@@ -738,7 +742,7 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		DeviceName:  m.Identity.Device,
 		PrivateKey:  m.PrivateKey,
 		PairToken:   pairToken,
-		AuthClaim:   m.handshakeAuthClaim(),
+		AuthClaim:   m.handshakeAuthClaim(true),
 		DirectAddrs: m.DirectAddrs(),
 	}
 	sc, err := meshcrypto.HandshakeClient(raw, local, func(peer meshcrypto.RemotePeer) error {
@@ -883,11 +887,14 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	hsCtx, hsCancel := context.WithTimeout(ctx, 15*time.Second)
 	stopCancel := context.AfterFunc(hsCtx, func() { _ = raw.Close() })
 
+	// Never include reusable ProofToken in ServerAuth before the caller is
+	// authenticated; only the client presents ProofToken after verifying the
+	// server's expected Ed25519 public key.
 	local := meshcrypto.LocalPeer{
 		DeviceID:    m.Identity.ID,
 		DeviceName:  m.Identity.Device,
 		PrivateKey:  m.PrivateKey,
-		AuthClaim:   m.handshakeAuthClaim(),
+		AuthClaim:   m.handshakeAuthClaim(false),
 		DirectAddrs: m.DirectAddrs(),
 	}
 
