@@ -1,7 +1,10 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -28,7 +31,7 @@ func (a *App) PinRuntime(k alrt.Key, on bool) { a.Runtimes.Pin(k, on) }
 func (a *App) DefaultRuntimeFor(origin string) string {
 	st, err := a.Settings()
 	if err != nil {
-		return alrt.KindDSH
+		return (Settings{}).RuntimeFor(origin)
 	}
 	return st.RuntimeFor(origin)
 }
@@ -47,6 +50,9 @@ func (s Settings) RuntimeFor(origin string) string {
 		if s.DailyTaskRuntime != "" {
 			return alrt.NormalizeKind(s.DailyTaskRuntime)
 		}
+	}
+	if origin == "" && s.DefaultRuntime == "" {
+		return alrt.KindIndex
 	}
 	return alrt.NormalizeKind(s.DefaultRuntime)
 }
@@ -70,4 +76,27 @@ func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) er
 
 func (a *App) unregisterRuntime(plugin, kind string) error {
 	return a.Runtimes.UnregisterProvider(plugin, kind)
+}
+
+// Missing dsh is normal for personal Index workspaces; report it once per app.
+func (a *App) dshAvailable() bool {
+	if a.CLI.Available() {
+		return true
+	}
+	a.noDSH.Do(func() {
+		a.pluginLog("host", "info", "dsh 未安装；跳过工作区 dsh profile、bridge 和个人插件安装")
+	})
+	return false
+}
+
+// A workspace made without dsh needs its profile on the first dsh launch.
+// Serialize the check and assembly: two old tasks may be resumed together.
+func (a *App) ensureDSHProfile(ctx context.Context, profile string) error {
+	a.profileMu.Lock()
+	defer a.profileMu.Unlock()
+	_, err := os.Stat(a.CLI.ProfileDir(profile))
+	if errors.Is(err, os.ErrNotExist) {
+		return a.Profiles.Workspace(ctx, profile)
+	}
+	return err
 }

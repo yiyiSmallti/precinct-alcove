@@ -38,6 +38,7 @@ type prefsState struct {
 	soulSaving       bool
 	soulErr          string
 	soulSaved        bool
+	proxyDraft       appProxyDraft
 }
 
 var zooms = []struct {

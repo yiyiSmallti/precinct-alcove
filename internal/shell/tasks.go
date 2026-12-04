@@ -306,6 +306,9 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			rtKind = alrt.NormalizeKind(v.draftRuntime)
 		} else {
 			rtKind = s.settings.RuntimeFor("")
+			if v.ws.OwnerName() != workspace.Personal && s.settings.DefaultRuntime == "" {
+				rtKind = alrt.KindDSH
+			}
 		}
 		storedRt := ""
 		if rtKind != alrt.KindDSH {

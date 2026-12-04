@@ -37,6 +37,15 @@ type CLI struct {
 	Rebuilding func(ctx context.Context, profile string) (resume func())
 }
 
+// Available checks the configured entry without spawning Node.
+func (c *CLI) Available() bool {
+	if c == nil || c.Bin == "" {
+		return false
+	}
+	st, err := os.Stat(c.Bin)
+	return err == nil && !st.IsDir()
+}
+
 // Result is one finished dsh call.
 type Result struct {
 	Args     []string
@@ -122,6 +131,9 @@ func (r Result) IncompatibleVersion() bool {
 
 // Run executes dsh with args and returns its result; a non-zero exit is an *Error.
 func (c *CLI) Run(ctx context.Context, args ...string) (Result, error) {
+	if !c.Available() {
+		return Result{Args: args}, errors.New("dsh 运行时未安装或尚未就绪")
+	}
 	timeout := c.Timeout
 	if timeout == 0 {
 		timeout = 5 * time.Minute

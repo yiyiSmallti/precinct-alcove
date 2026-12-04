@@ -9,6 +9,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 	"io"
 	"io/fs"
 	"os"
@@ -150,6 +151,8 @@ func readTail(path string) ([]byte, bool, error) {
 var patterns = []*regexp.Regexp{
 	// "apiKey": "…", "token":"…", "password": "…" and similar JSON fields.
 	regexp.MustCompile(`(?i)("[a-z0-9_.-]*(?:api[_-]?key|token|secret|password|passwd|authorization|cookie)[a-z0-9_.-]*"\s*:\s*)"(?:[^"\\]|\\.)*"`),
+	// Proxy URL userinfo (both username and password), including JSON/log env dumps.
+	netproxy.UserinfoPattern,
 	// Authorization headers.
 	regexp.MustCompile(`(?i)\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}`),
 	// KEY=value and key: value in logs and env dumps.

@@ -1,8 +1,7 @@
 // Package catalog reads what the bundled runtime knows about each model:
 // its context window and the reasoning efforts dsh accepts for it. The
-// facts come from the same files dsh resolves models with (pi-ai's provider
-// catalog, and dsh-llm-deepseek's fixed facts for the official route), so a
-// level offered here is one initialize accepts.
+// facts come from Alcove's own pi-ai provider catalog, with the fixed
+// dsh-llm-deepseek facts retained for the official route.
 package catalog
 
 import (
@@ -53,6 +52,14 @@ func FromDSHBin(bin string) *Catalog {
 		return &Catalog{}
 	}
 	modules := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(bin))))
+	return FromModules(modules)
+}
+
+// FromModules reads Alcove's runtime payload, independently of dsh.
+func FromModules(modules string) *Catalog {
+	if modules == "" {
+		return &Catalog{}
+	}
 	return &Catalog{Dir: filepath.Join(modules, "@earendil-works", "pi-ai", "dist", "providers", "data")}
 }
 

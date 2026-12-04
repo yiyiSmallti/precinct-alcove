@@ -209,6 +209,7 @@ func TestCrossRuntimePins(t *testing.T) {
 		Node:            base.Node,
 		DSHBin:          base.Bin,
 		IndexBin:        indexBin,
+		RuntimeModules:  os.Getenv("ALCOVE_RUNTIME_MODULES"),
 		ToolDirs:        base.ToolDirs,
 		BridgeTgz:       bridgeTgz,
 		TrustedKeys:     []ed25519.PublicKey{pub},

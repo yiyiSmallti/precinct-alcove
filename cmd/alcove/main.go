@@ -9,6 +9,7 @@
 //	ALCOVE_NODE        node executable
 //	ALCOVE_DSH         dsh entry script (node_modules/@deepseek-ai/dsh/lib/bin.js)
 //	ALCOVE_INDEX       Index runtime entry script (index/bin.js)
+//	ALCOVE_RUNTIME_MODULES  Alcove node_modules containing pi-ai
 //	ALCOVE_TOOLDIR     directory with pnpm, put first on PATH for dsh
 //	ALCOVE_BRIDGE_TGZ  the alcove-bridge package
 //	ALCOVE_DATA_DIR    data directory (default: the platform's)
@@ -63,14 +64,21 @@ func main() {
 			indexBin = abs
 		}
 	}
+	modules := env("ALCOVE_RUNTIME_MODULES", filepath.Join(rt, "node_modules"))
+	if os.Getenv("ALCOVE_RUNTIME_MODULES") == "" && !exists(modules) {
+		if dev := filepath.Join(filepath.Dir(indexBin), "node_modules"); exists(dev) {
+			modules, _ = filepath.Abs(dev)
+		}
+	}
 	cfg := app.Config{
-		DataDir:       data,
-		AlcoveVersion: Version,
-		Node:          env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
-		DSHBin:        env("ALCOVE_DSH", filepath.Join(rt, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js")),
-		IndexBin:      indexBin,
-		ToolDirs:      []string{env("ALCOVE_TOOLDIR", filepath.Join(rt, "bin")), rt},
-		BridgeTgz:     env("ALCOVE_BRIDGE_TGZ", filepath.Join(rt, "alcove-bridge.tgz")),
+		DataDir:        data,
+		AlcoveVersion:  Version,
+		Node:           env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
+		DSHBin:         env("ALCOVE_DSH", filepath.Join(rt, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js")),
+		IndexBin:       indexBin,
+		RuntimeModules: modules,
+		ToolDirs:       []string{env("ALCOVE_TOOLDIR", filepath.Join(rt, "bin")), rt},
+		BridgeTgz:      env("ALCOVE_BRIDGE_TGZ", filepath.Join(rt, "alcove-bridge.tgz")),
 	}
 	// Tasks outside a project (最近会话) live in ~/Alcove, where Finder shows what its tasks made;
 	// workspaces may not be inside the data directory.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"sync"
@@ -285,7 +286,13 @@ func (a *App) RuntimeWorkspace(runtimeID string) string {
 // bridge: session.cancel (stopping a task) needs bridge 0.1.1, and profiles
 // made before it still have an older one.
 func (a *App) RefreshBridge(ctx context.Context, wsID string) {
+	if !a.dshAvailable() {
+		return
+	}
 	if w, err := a.Workspaces.Find(wsID); err == nil && a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir}) == nil {
+		if _, err := os.Stat(a.CLI.ProfileDir(w.Profile)); errors.Is(err, os.ErrNotExist) {
+			return
+		}
 		if _, err := a.Profiles.RefreshBridge(ctx, w.Profile); err != nil {
 			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: updating the bridge: %v", wsID, err))
 		}
