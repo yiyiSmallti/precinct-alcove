@@ -140,6 +140,7 @@ func firstOf(list []string) string {
 // otherSettings is the settings tab of updates and diagnostics.
 func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
+	s.networkProxySettings(c, pal)
 	if def := s.App.DefaultScratchDir(); def != "" {
 		settingsGroup(c, pal, "会话", func() {
 			prefRow(c, pal, "默认文件夹", "不属于任何工作区的会话在这里进行，侧栏的「最近会话」列出它们。换文件夹时会话记录跟着走，正在运行的会停下。", func() {

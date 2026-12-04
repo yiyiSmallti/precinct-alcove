@@ -121,6 +121,9 @@ func (e *StepError) Unwrap() error { return e.Err }
 // Prepare checks a package file without changing anything: signature,
 // package.json rules, host-side requirements, and target profiles.
 func (h *Host) Prepare(ctx context.Context, tgz string) (*Plan, error) {
+	if !h.DSH.Available() {
+		return nil, errors.New("插件安装目前需要 dsh；请安装 dsh 后重试")
+	}
 	tgz, err := filepath.Abs(tgz)
 	if err != nil {
 		return nil, err
@@ -304,6 +307,9 @@ func (h *Host) profileConflicts(name string, targets []string, replaces *Install
 // is undone and the returned *StepError says where it stopped.
 func (h *Host) Install(ctx context.Context, plan *Plan) (*Installed, error) {
 	defer h.Discard(plan)
+	if !h.DSH.Available() {
+		return nil, errors.New("插件安装目前需要 dsh；请安装 dsh 后重试")
+	}
 	if !plan.OK() {
 		return nil, &StepError{Step: "check", Err: fmt.Errorf("%d problem(s): %s", len(plan.Problems), plan.Problems[0])}
 	}

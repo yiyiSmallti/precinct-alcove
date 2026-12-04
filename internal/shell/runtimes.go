@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -36,9 +37,6 @@ func (s *Shell) readyRuntimes() []alrt.ProviderInfo {
 		if r.Ready {
 			out = append(out, r)
 		}
-	}
-	if len(out) == 0 {
-		out = append(out, alrt.ProviderInfo{Kind: alrt.KindDSH, Title: "dsh", Builtin: true, Ready: true})
 	}
 	return out
 }
@@ -85,14 +83,14 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 	}
 	normCur := cur
 	if followLabel == "" {
-		normCur = alrt.NormalizeKind(cur)
+		normCur = (app.Settings{DefaultRuntime: cur}).RuntimeFor("")
 	} else if cur != "" {
 		normCur = alrt.NormalizeKind(cur)
 	}
 	foundCur := normCur == ""
 	for _, r := range s.readyRuntimes() {
 		lbl := r.Title
-		if followLabel == "" && r.Kind == alrt.KindDSH {
+		if followLabel == "" && r.Kind == alrt.KindIndex {
 			lbl += "（内置默认）"
 		}
 		if r.Kind == normCur {
@@ -117,7 +115,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 
 	settingsGroup(c, pal, "默认运行时", func() {
-		prefRow(c, pal, "新建会话", "在个人工作区发起新对话时默认选中的运行时；发第一条消息前也可以在输入框下方直接切换。组织工作区固定使用 dsh。", func() {
+		prefRow(c, pal, "新建会话", "未设置时使用 Index。在个人工作区发起新对话时默认选中的运行时；发第一条消息前也可以在输入框下方直接切换。组织工作区固定使用 dsh。", func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
@@ -128,9 +126,6 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 					if o.label == pick {
 						st := s.settings
 						st.DefaultRuntime = o.kind
-						if st.DefaultRuntime == alrt.KindDSH {
-							st.DefaultRuntime = ""
-						}
 						s.saveSettings(st)
 						break
 					}
@@ -138,7 +133,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		prefRow(c, pal, "日常任务", "日常助手（daily）在个人工作区为你发起任务时使用的运行时。", func() {
-			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话")
+			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话（未设置时 dsh）")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
 				labels[i] = o.label

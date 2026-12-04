@@ -72,10 +72,11 @@ type ProviderInfo struct {
 
 // Manager starts runtimes on demand and keeps at most one per Key.
 type Manager struct {
-	CLI       *dsh.CLI
-	IndexBin  string
-	IndexHome string
-	Bridge    *Bridge
+	CLI            *dsh.CLI
+	IndexBin       string
+	RuntimeModules string
+	IndexHome      string
+	Bridge         *Bridge
 	// LocalEnabled reports policy executors.local.enabled; nil means enabled.
 	LocalEnabled func() bool
 	// OnEvent receives every runtime notification; nil drops them.
@@ -192,7 +193,7 @@ func (m *Manager) Providers() []ProviderInfo {
 		}
 	}
 	out := []ProviderInfo{
-		{Kind: KindDSH, Title: "dsh", Builtin: true, Ready: true, ReadOnly: true},
+		{Kind: KindDSH, Title: "dsh", Builtin: true, Ready: m.CLI.Available(), ReadOnly: true},
 		{Kind: KindIndex, Title: "Index", Builtin: true, Ready: indexReady, ReadOnly: true},
 	}
 	m.mu.Lock()
@@ -287,6 +288,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			if spec.Bridge == nil {
 				spec.Bridge = m.Bridge
 			}
+			spec.RuntimeModules = m.RuntimeModules
 			p, err := Launch(ctx, m.CLI, spec)
 			var revoked bool
 			m.mu.Lock()

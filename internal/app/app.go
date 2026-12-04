@@ -27,6 +27,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/profile"
@@ -35,17 +36,20 @@ import (
 
 // Config is what the entry point knows before anything is loaded.
 type Config struct {
-	DataDir       string // <数据目录>
-	AlcoveVersion string
-	Node, DSHBin  string   // bundled Node and dsh entry script
-	IndexBin      string   // bundled Index runtime entry script (index/bin.js)
-	ToolDirs      []string // bundled pnpm etc., prepended to PATH for dsh
-	BridgeTgz     string   // the shipped alcove-bridge package
-	TrustedKeys   []ed25519.PublicKey
-	AllowUnsigned bool
-	Secrets       credentials.SecretStore // nil: the system credential store
-	Answerer      alrt.Answerer           // approval cards and question forms
-	SidecarUI     sidecar.UISink
+	// ReadSystemProxy permits platform-reader injection without changing OS settings.
+	ReadSystemProxy netproxy.Reader
+	DataDir         string // <数据目录>
+	AlcoveVersion   string
+	Node, DSHBin    string   // bundled Node and dsh entry script
+	RuntimeModules  string   // Alcove-owned node_modules containing pi-ai
+	IndexBin        string   // bundled Index runtime entry script (index/bin.js)
+	ToolDirs        []string // bundled pnpm etc., prepended to PATH for dsh
+	BridgeTgz       string   // the shipped alcove-bridge package
+	TrustedKeys     []ed25519.PublicKey
+	AllowUnsigned   bool
+	Secrets         credentials.SecretStore // nil: the system credential store
+	Answerer        alrt.Answerer           // approval cards and question forms
+	SidecarUI       sidecar.UISink
 	// Browser is the window's browser (browser capability); nil: none.
 	Browser sidecar.Browser
 	Inbox   func(plugin string, item json.RawMessage) error
@@ -91,7 +95,8 @@ type Config struct {
 
 // Settings are Alcove's own preferences (settings.json).
 type Settings struct {
-	DefaultCredential string `json:"defaultCredential,omitempty"`
+	NetworkProxy      netproxy.Settings `json:"networkProxy"`
+	DefaultCredential string            `json:"defaultCredential,omitempty"`
 	// ReasoningEffort is the effort tasks run at (catalog.Efforts); ""
 	// and one the model does not take leave the provider's default.
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
@@ -110,7 +115,8 @@ type Settings struct {
 	ToolModel ToolModel `json:"toolModel"`
 	// DefaultRuntime, DailyTaskRuntime and ScheduledTaskRuntime select the
 	// runtime kind for new conversations, daily-launched tasks and scheduled
-	// tasks in personal workspaces ("" and "dsh" mean built-in dsh).
+	// tasks in personal workspaces. An unset conversation default means Index;
+	// daily/scheduled defaults retain their dsh fallback in phase one.
 	DefaultRuntime       string `json:"defaultRuntime,omitempty"`
 	DailyTaskRuntime     string `json:"dailyTaskRuntime,omitempty"`
 	ScheduledTaskRuntime string `json:"scheduledTaskRuntime,omitempty"`
@@ -182,7 +188,11 @@ type Appearance struct {
 // App is one running Alcove.
 type App struct {
 	// claims are runtimes of plugins' own profiles other plugins hold.
-	claims claims
+	claims          claims
+	noDSH           sync.Once
+	proxyNotice     sync.Once
+	proxyReadNotice sync.Once
+	profileMu       sync.Mutex
 
 	Layout     paths.Layout
 	Identity   *identity.Identity
@@ -254,7 +264,7 @@ func New(cfg Config) (*App, error) {
 		cfg.Secrets = credentials.MygoSecrets{}
 	}
 	cli := &dsh.CLI{Node: cfg.Node, Bin: cfg.DSHBin, Home: l.DSHHome(), ToolDirs: cfg.ToolDirs}
-	a := &App{Layout: l, Identity: id, CLI: cli, cfg: cfg, Catalog: catalog.FromDSHBin(cfg.DSHBin)}
+	a := &App{Layout: l, Identity: id, CLI: cli, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
 	cli.Rebuilding = a.rebuildingStore
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
 	if err := a.migrateModel(); err != nil {
@@ -272,7 +282,7 @@ func New(cfg Config) (*App, error) {
 	a.Plugins.PrepareProfile = a.Profiles.Base
 	a.Bridge = &alrt.Bridge{Answerer: cfg.Answerer, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a}}
 	a.Runtimes = &alrt.Manager{
-		CLI: cli, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(),
+		CLI: cli, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
 		OnExit: a.runtimeExited,
 		OnProvidersChanged: func() {
@@ -329,8 +339,10 @@ func New(cfg Config) (*App, error) {
 // does not stop Alcove.
 func (a *App) Start(ctx context.Context) error {
 	ctx, a.cancel = context.WithCancel(ctx)
-	if v, err := a.CLI.Version(ctx); err == nil {
-		a.Sidecars.DSHVersion = v
+	if a.dshAvailable() {
+		if v, err := a.CLI.Version(ctx); err == nil {
+			a.Sidecars.DSHVersion = v
+		}
 	}
 	// A short name: the endpoint lands in the temp dir (macOS caps socket
 	// paths at 104 bytes) or becomes \\.\pipe\<name> on Windows.
@@ -382,16 +394,18 @@ func (a *App) resolveProfiles(name string) []string {
 	return out
 }
 
-// CreateWorkspace records a workspace and builds its profile; if the profile
-// cannot be built, the record is removed again.
+// CreateWorkspace records a workspace and, when dsh is installed, builds its
+// profile. A failed profile build rolls back the record.
 func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace.Workspace, error) {
 	w, err := a.Workspaces.Create(name, dir)
 	if err != nil {
 		return nil, err
 	}
-	if err := a.Profiles.Workspace(ctx, w.Profile); err != nil {
-		a.Workspaces.Remove(w.ID)
-		return nil, err
+	if a.dshAvailable() {
+		if err := a.Profiles.Workspace(ctx, w.Profile); err != nil {
+			a.Workspaces.Remove(w.ID)
+			return nil, err
+		}
 	}
 	a.Sidecars.WorkspaceEvent(ctx, "created", sidecarView(w))
 	return w, nil
@@ -657,6 +671,12 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	provTitle := ""
 	switch rc.kind {
 	case alrt.KindDSH:
+		if !a.dshAvailable() {
+			return nil, errors.New("dsh 运行时未安装或尚未就绪；请安装 dsh 后重试，或新建 Index 任务")
+		}
+		if err := a.ensureDSHProfile(ctx, w.Profile); err != nil {
+			return nil, err
+		}
 		provReadOnly = true // read-only via the owner hook's DSH_PERMISSION_MODE
 		provTitle = "dsh"
 	case alrt.KindIndex:
@@ -885,6 +905,24 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if skillDirs != "" {
 		extra = append(extra, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs)
 	}
+	readProxy := a.cfg.ReadSystemProxy
+	if readProxy == nil {
+		readProxy = netproxy.ReadSystem
+	}
+	proxy, notice, err := netproxy.Resolve(ctx, s.NetworkProxy, os.Environ(), readProxy)
+	if notice != "" {
+		once := &a.proxyReadNotice
+		if notice == netproxy.PACNotice {
+			once = &a.proxyNotice
+		}
+		once.Do(func() { a.pluginLog("host", "warn", notice) })
+	}
+	if err != nil {
+		return nil, err
+	}
+	// User network settings also apply to org routes; no plugin may revive an
+	// inherited proxy after the user's explicit choice.
+	extra = append(netproxy.Strip(extra), proxy.Env()...)
 	soulFile, soulHash, soulCleanup, err := a.prepareSoulFile(owner != "")
 	if err != nil {
 		return nil, err
@@ -898,11 +936,12 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
-			Tuning:    effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash,
-			Owner:     owner,
-			ReadOnly:  rc.readOnly,
-			Env:       append(append(append([]string(nil), extra...), soulEnv...), tuning...),
-			OnCleanup: soulCleanup,
+			Tuning:        effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
+			Owner:         owner,
+			ReadOnly:      rc.readOnly,
+			Env:           append(append(append([]string(nil), extra...), soulEnv...), tuning...),
+			OnCleanup:     soulCleanup,
+			ClearProxyEnv: true,
 		})
 	}
 	credID := s.DefaultCredential
@@ -943,11 +982,12 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
-		Tuning:     effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP,
+		Tuning:     effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
 		Credential: credID,
 		// Plugin variables first: the credentials always win.
-		Env:       append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
-		OnCleanup: soulCleanup,
+		Env:           append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
+		OnCleanup:     soulCleanup,
+		ClearProxyEnv: true,
 	})
 }
 
@@ -1384,6 +1424,9 @@ func (a *App) migrateModel() error {
 
 // SaveSettings writes settings.json.
 func (a *App) SaveSettings(s Settings) error {
+	if err := s.NetworkProxy.Validate(); err != nil {
+		return err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return fsutil.WriteJSON(a.Layout.Settings(), s, 0o600)
@@ -1397,7 +1440,7 @@ func (a *App) pluginLog(plugin, level, msg string) {
 		return
 	}
 	defer f.Close()
-	b, _ := json.Marshal(map[string]string{"plugin": plugin, "level": level, "msg": msg})
+	b, _ := json.Marshal(map[string]string{"plugin": plugin, "level": level, "msg": netproxy.Redact(msg)})
 	f.Write(append(b, '\n'))
 }
 

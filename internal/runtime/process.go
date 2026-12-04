@@ -15,13 +15,13 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 )
 
 // Defaults from SPEC 3.1. The ready timeout allows for a cold first start:
@@ -50,8 +50,9 @@ func NormalizeKind(kind string) string {
 
 // LaunchSpec says what to start.
 type LaunchSpec struct {
-	Kind    string // "" and "dsh" are dsh; "index" or a plugin runtime kind otherwise
-	Profile string
+	Kind           string // "" and "dsh" are dsh; "index" or a plugin runtime kind otherwise
+	Profile        string
+	RuntimeModules string // Alcove-owned node_modules, independent of dsh
 	// Command and Args override the default dsh command when non-empty
 	// (Index and plugin runtimes).
 	Command string
@@ -68,6 +69,8 @@ type LaunchSpec struct {
 	// resolved from the keychain, bridge endpoint and token, and whatever
 	// launch hooks add. Never written to disk.
 	Env []string
+	// ClearProxyEnv removes inherited proxies before applying Env. Native leaves it false.
+	ClearProxyEnv bool
 	// Provider and Model select the SDK route at initialize.
 	Provider, Model string
 	// ReasoningEffort is optional.
@@ -141,6 +144,12 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 	if spec.IdleTimeout == 0 {
 		spec.IdleTimeout = DefaultIdleTimeout
 	}
+	if spec.Command == "" && !cli.Available() {
+		if spec.OnCleanup != nil {
+			spec.OnCleanup()
+		}
+		return nil, errors.New("dsh 运行时未安装或尚未就绪")
+	}
 	var cmd *exec.Cmd
 	if spec.Command != "" {
 		cmd = exec.Command(spec.Command, spec.Args...)
@@ -164,13 +173,13 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 			baseEnv = append(baseEnv[:i], baseEnv[i+1:]...)
 		}
 	}
+	if spec.ClearProxyEnv {
+		baseEnv = netproxy.Strip(baseEnv)
+	}
 	if cli != nil && cli.Node != "" {
 		baseEnv = append(baseEnv, "ALCOVE_NODE="+cli.Node)
 	}
-	if cli != nil && cli.Bin != "" {
-		modules := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(cli.Bin))))
-		baseEnv = append(baseEnv, "ALCOVE_RUNTIME_MODULES="+modules)
-	}
+	baseEnv = append(baseEnv, "ALCOVE_RUNTIME_MODULES="+spec.RuntimeModules)
 	cmd.Env = append(baseEnv, spec.Env...)
 	if spec.Bridge != nil {
 		cmd.Env = append(cmd.Env, spec.Bridge.launchEnv(id)...)
@@ -244,7 +253,7 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 	if err := p.conn.Call(rctx, "initialize", params, &res); err != nil {
 		p.kill()
 		<-p.exited
-		return nil, fmt.Errorf("%w: %v; stderr: %s", ErrNotReady, err, p.stderr.Tail(10))
+		return nil, fmt.Errorf("%w: %v; stderr: %s", ErrNotReady, netproxy.Redact(err.Error()), p.Stderr(10))
 	}
 	p.Started = time.Now()
 	p.touch()
@@ -261,7 +270,7 @@ func (p *Process) Exited() <-chan struct{} { return p.exited }
 func (p *Process) ExitErr() error { return p.exitErr }
 
 // Stderr returns the last lines the runtime wrote to stderr.
-func (p *Process) Stderr(lines int) string { return p.stderr.Tail(lines) }
+func (p *Process) Stderr(lines int) string { return netproxy.Redact(p.stderr.Tail(lines)) }
 
 // Busy reports whether a session of the process is running.
 func (p *Process) Busy() bool {

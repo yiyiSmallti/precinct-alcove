@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 )
 
 type handler struct {
@@ -137,8 +138,8 @@ func main() {
 		var b strings.Builder
 		for _, kv := range os.Environ() {
 			k, _, _ := strings.Cut(kv, "=")
-			if strings.HasPrefix(k, "ALCOVE_") || strings.HasPrefix(k, "PRECINCT_") || strings.HasPrefix(k, "DSH_") || strings.HasPrefix(k, "ORIEL_") {
-				b.WriteString(kv + "\n")
+			if strings.HasPrefix(k, "ALCOVE_") || strings.HasPrefix(k, "PRECINCT_") || strings.HasPrefix(k, "DSH_") || strings.HasPrefix(k, "ORIEL_") || netproxy.IsVariable(k) {
+				b.WriteString(netproxy.Redact(kv) + "\n")
 			}
 		}
 		os.WriteFile(f, []byte(b.String()), 0o600)

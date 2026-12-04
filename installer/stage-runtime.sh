@@ -6,6 +6,7 @@
 #   runtime/node_modules/@deepseek-ai/dsh    dsh, locked version, and pnpm
 #   runtime/bin/pnpm[.cmd]                   pnpm shim (bundled node + pnpm),
 #                                            for dsh's plugin installs
+#   runtime/node_modules/@earendil-works/pi-ai  Alcove-owned model payload
 #   runtime/index/                           built-in Index runtime (@precinct/index)
 #   runtime/alcove-bridge.tgz                the bridge bundle
 #
@@ -21,6 +22,8 @@ set -euo pipefail
 
 NODE_VERSION=${NODE_VERSION:-24.11.1}
 DSH_VERSION=0.2.1-rc.5
+# Exact version resolved by dsh 0.2.1-rc.5 for this phase.
+PI_AI_VERSION=1.8.0
 PNPM_VERSION=10.28.0
 # The zod dsh's packages pin exactly. Other packages take the newest 4.x,
 # so npm would give each of some 50 dsh packages its own copy (310 MB);
@@ -60,9 +63,13 @@ node_exe() {
 # modules <os> <cpu> <dest dir>: dsh and pnpm for that OS and CPU.
 modules() {
   mkdir -p "$3"
+  # Index's own dependencies (web_fetch's HTML converter and address table) resolve
+  # through ALCOVE_RUNTIME_MODULES too, so they install here beside pi-ai.
+  local index_deps
+  index_deps=$(node -p 'Object.entries(require(process.argv[1]).dependencies || {}).map(([k, v]) => `, ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join("")' "${PRECINCT_INDEX_DIR:-$root/../precinct-index}/package.json")
   cat > "$3/package.json" <<JSON
 { "name": "alcove-runtime", "private": true,
-  "dependencies": { "@deepseek-ai/dsh": "$DSH_VERSION", "pnpm": "$PNPM_VERSION" },
+  "dependencies": { "@deepseek-ai/dsh": "$DSH_VERSION", "pnpm": "$PNPM_VERSION", "@earendil-works/pi-ai": "$PI_AI_VERSION"$index_deps },
   "overrides": { "zod": "$ZOD_VERSION" } }
 JSON
   # Install scripts would run for the build machine (koffi and node-pty
