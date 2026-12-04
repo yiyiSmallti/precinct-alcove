@@ -204,7 +204,10 @@ func TestNetworkProxy(t *testing.T) {
 	check("changed settings restart idle Index", off.ID != p.ID, "new process ID after manual → off")
 	check("off removes every inherited proxy variable", strings.TrimSpace(readEnv()) == "", "actual child environment contains zero proxy variables")
 	turn(off, "chat-proxy-off")
-	check("off fetch rejects fake-IP as non-public", strings.Contains(proxyToolResults(model.Bodies()), "web_fetch only reaches public internet addresses (pages.invalid)"), "same pages.invalid URL resolves to 198.18.0.1 and is refused")
+	// pages.invalid resolves to a fake IP behind a TUN-mode proxy (refused as non-public) and not at all elsewhere,
+	// e.g. on CI runners (ENOTFOUND); either way the fetch is local and fails.
+	offText := proxyToolResults(model.Bodies())
+	check("off fetch resolves locally and fails", strings.Contains(offText, "web_fetch only reaches public internet addresses (pages.invalid)") || strings.Contains(offText, "ENOTFOUND pages.invalid"), "pages.invalid is refused as non-public (fake IP) or does not resolve")
 	mu.Lock()
 	count := len(gets)
 	mu.Unlock()
