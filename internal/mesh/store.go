@@ -99,10 +99,61 @@ func DecodeInvite(code string) (PairingInvite, error) {
 	return inv, nil
 }
 
-// PeerStore persists trusted peers on disk.
+// PeerStore persists trusted peers and explicit revocations on disk.
 type PeerStore struct {
 	Path string
 	mu   sync.Mutex
+}
+
+func (s *PeerStore) revokedPath() string {
+	if s.Path == "" {
+		return ""
+	}
+	return strings.TrimSuffix(s.Path, ".json") + "-revoked.json"
+}
+
+// IsRevoked reports whether deviceID was explicitly revoked and must not be
+// automatically re-trusted.
+func (s *PeerStore) IsRevoked(deviceID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.loadRevokedLocked()
+	return m[deviceID]
+}
+
+// MarkRevoked persists an explicit revocation for deviceID.
+func (s *PeerStore) MarkRevoked(deviceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.revokedPath() == "" {
+		return nil
+	}
+	m := s.loadRevokedLocked()
+	m[deviceID] = true
+	return fsutil.WriteJSON(s.revokedPath(), m, 0o600)
+}
+
+// ClearRevoked lifts an explicit revocation after manual re-pairing.
+func (s *PeerStore) ClearRevoked(deviceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.revokedPath() == "" {
+		return nil
+	}
+	m := s.loadRevokedLocked()
+	if !m[deviceID] {
+		return nil
+	}
+	delete(m, deviceID)
+	return fsutil.WriteJSON(s.revokedPath(), m, 0o600)
+}
+
+func (s *PeerStore) loadRevokedLocked() map[string]bool {
+	m := map[string]bool{}
+	if p := s.revokedPath(); p != "" {
+		_ = fsutil.ReadJSON(p, &m)
+	}
+	return m
 }
 
 // List returns all trusted peers sorted by name.

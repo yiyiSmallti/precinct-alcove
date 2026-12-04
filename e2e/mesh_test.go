@@ -423,6 +423,45 @@ func TestMeshMultiDeviceE2EEAndRemoteControl(t *testing.T) {
 	}
 	record("权限控制与撤销即断连", "只读角色拒绝写入 RPC；撤销信任后活跃 E2EE 会话在 3 秒内被立刻切断")
 
+	// Verify forged self-signed claim (without valid IdP proof token) is rejected.
+	forgedClaim := auth.SignClaim(auth.ProviderGitHub, fakeGitHub.URL, "10001", "alice", "forged-dev", roguePriv)
+	forgedRaw, _ := json.Marshal(forgedClaim)
+	rawForge, err := net.DialTimeout("tcp", devA.Mesh.DirectAddrs()[0], 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial devA for forge test: %v", err)
+	}
+	_, forgeErr := meshcrypto.HandshakeClient(rawForge, meshcrypto.LocalPeer{
+		DeviceID:   "forged-dev",
+		DeviceName: "Forged",
+		PrivateKey: roguePriv,
+		AuthClaim:  forgedRaw,
+	}, nil)
+	_ = rawForge.Close()
+	if forgeErr == nil {
+		t.Fatalf("SECURITY VIOLATION: forged self-signed account claim without valid IdP token was accepted!")
+	}
+
+	// Verify devC revoking devA persists revocation so devA cannot silently rejoin via auto-trust.
+	if err := devC.Mesh.RevokePeer(devA.Identity.ID); err != nil {
+		t.Fatalf("devC RevokePeer(devA): %v", err)
+	}
+	select {
+	case <-rcAC.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatalf("expected relayed session to close on devC RevokePeer")
+	}
+	if _, err := devA.Mesh.PairAccountPeer(ctx, discovered[0]); err == nil {
+		t.Fatalf("SECURITY VIOLATION: revoked device rejoined via same-account auto-trust!")
+	}
+	// Re-pair devA -> devC via explicit one-time pairing code to restore access for UI test.
+	codeC, _, err := devC.Mesh.GeneratePairingCode(5 * time.Minute)
+	if err != nil {
+		t.Fatalf("GeneratePairingCode(devC): %v", err)
+	}
+	if _, err := devA.Mesh.PairWithCode(ctx, codeC); err != nil {
+		t.Fatalf("explicit re-pair after revocation failed: %v", err)
+	}
+
 	// 8. Shell UI headless rendering: switch between local and remote Alcove in the page!
 	sh := shell.New(devA)
 	sh.Load()

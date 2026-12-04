@@ -104,6 +104,12 @@ type SignedAccountClaim struct {
 	DevicePubKey string    `json:"devicePubKey"` // base64 Ed25519 pubkey
 	IssuedAt     time.Time `json:"issuedAt"`
 	Signature    string    `json:"signature"` // base64 Ed25519 signature by DevicePubKey
+	// ProofToken is an OAuth access token presented ONLY inside the encrypted
+	// E2EE handshake so the responder can independently verify account ownership
+	// with the identity provider. It is never persisted in auth.json or sent to relays.
+	ProofToken string `json:"proofToken,omitempty"`
+	// ProofClientID optionally carries WeCom CorpID needed during independent verification.
+	ProofClientID string `json:"proofClientId,omitempty"`
 }
 
 // AccountKeyFor computes a privacy-preserving deterministic key for an account
@@ -196,10 +202,41 @@ type LoginRequest struct {
 
 // VerifiedIdentity is returned after verifying an account with an identity provider.
 type VerifiedIdentity struct {
-	Provider string
-	Issuer   string
-	Subject  string
-	Display  string
+	Provider      string
+	Issuer        string
+	Subject       string
+	Display       string
+	ProofToken    string // verified access token (stored in OS keychain, never in auth.json)
+	ProofClientID string
+}
+
+// VerifyClaimOwnership checks the claim's Ed25519 signature AND independently
+// verifies account ownership against the identity provider using the peer's
+// ProofToken (presented inside the E2EE handshake). This prevents a forged
+// self-signed claim with a public user ID from gaining automatic trust.
+func VerifyClaimOwnership(ctx context.Context, c SignedAccountClaim, expectedDeviceID string, expectedPub ed25519.PublicKey, expectedAccountKey string) error {
+	if err := VerifyClaim(c, expectedDeviceID, expectedPub); err != nil {
+		return err
+	}
+	if c.AccountKey != expectedAccountKey {
+		return errors.New("account key mismatch")
+	}
+	if strings.TrimSpace(c.ProofToken) == "" {
+		return errors.New("missing independently verifiable identity proof token")
+	}
+	v, err := VerifyWithToken(ctx, LoginRequest{
+		Provider:    c.Provider,
+		Issuer:      c.Issuer,
+		ClientID:    c.ProofClientID,
+		AccessToken: c.ProofToken,
+	})
+	if err != nil {
+		return fmt.Errorf("independent identity verification failed: %w", err)
+	}
+	if AccountKeyFor(v.Provider, v.Issuer, v.Subject) != expectedAccountKey {
+		return errors.New("verified identity does not match expected account")
+	}
+	return nil
 }
 
 // VerifyWithToken verifies an access token against GitHub, Google, or an OIDC
@@ -489,10 +526,11 @@ func verifyGitHubToken(ctx context.Context, client *http.Client, apiBase, issuer
 		disp = u.Login + " (" + u.Email + ")"
 	}
 	return &VerifiedIdentity{
-		Provider: ProviderGitHub,
-		Issuer:   issuer,
-		Subject:  fmt.Sprintf("%d", u.ID),
-		Display:  disp,
+		Provider:   ProviderGitHub,
+		Issuer:     issuer,
+		Subject:    fmt.Sprintf("%d", u.ID),
+		Display:    disp,
+		ProofToken: token,
 	}, nil
 }
 
@@ -529,10 +567,11 @@ func verifyOIDCUserInfo(ctx context.Context, client *http.Client, provider, issu
 		disp = u.Sub
 	}
 	return &VerifiedIdentity{
-		Provider: provider,
-		Issuer:   issuer,
-		Subject:  u.Sub,
-		Display:  disp,
+		Provider:   provider,
+		Issuer:     issuer,
+		Subject:    u.Sub,
+		Display:    disp,
+		ProofToken: token,
 	}, nil
 }
 
@@ -548,12 +587,15 @@ func LoadBinding(path string) (*AccountBinding, error) {
 	return &b, nil
 }
 
-// SaveBinding persists b to path with 0600 permissions.
+// SaveBinding persists b to path with 0600 permissions, stripping any in-memory
+// proof token so raw OAuth tokens are never written to disk in auth.json.
 func SaveBinding(path string, b *AccountBinding) error {
 	if b == nil {
 		return fsutil.WriteJSON(path, struct{}{}, 0o600)
 	}
-	return fsutil.WriteJSON(path, b, 0o600)
+	sanitized := *b
+	sanitized.Claim.ProofToken = ""
+	return fsutil.WriteJSON(path, &sanitized, 0o600)
 }
 
 func randBase64URL(n int) string {

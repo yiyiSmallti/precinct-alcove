@@ -341,6 +341,7 @@ func (s *Server) splice(sid string, a, b net.Conn) {
 	wg.Add(2)
 	pipe := func(dir string, dst, src net.Conn) {
 		defer wg.Done()
+		defer dst.Close()
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := src.Read(buf)

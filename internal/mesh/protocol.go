@@ -16,25 +16,26 @@ import (
 
 // RPC method names for alcove-remote/1 (over alcove-e2ee/1).
 const (
-	MethodSnapshot          = "remote.snapshot"
-	MethodTranscriptGet     = "remote.transcript.get"
-	MethodWorkspaceCreate   = "remote.workspace.create"
-	MethodWorkspaceRemove   = "remote.workspace.remove"
-	MethodWorkspaceRename   = "remote.workspace.rename"
-	MethodTaskSend          = "remote.task.send"
-	MethodTaskCancel        = "remote.task.cancel"
-	MethodApprovalAnswer    = "remote.approval.answer"
-	MethodQuestionAnswer    = "remote.question.answer"
-	MethodTaskAskAnswer     = "remote.taskAsk.answer"
-	MethodRuntimeStop       = "remote.runtime.stop"
-	MethodRuntimePin        = "remote.runtime.pin"
-	MethodSettingsSave      = "remote.settings.save"
-	MethodCredentialAdd     = "remote.credential.add"
-	MethodCredentialRemove  = "remote.credential.remove"
-	MethodCredentialDefault = "remote.credential.setDefault"
-	MethodSoulSave          = "remote.soul.save"
-	MethodPluginRestart     = "remote.plugin.restart"
-	MethodPluginUninstall   = "remote.plugin.uninstall"
+	MethodSnapshot           = "remote.snapshot"
+	MethodTranscriptGet      = "remote.transcript.get"
+	MethodWorkspaceCreate    = "remote.workspace.create"
+	MethodWorkspaceRemove    = "remote.workspace.remove"
+	MethodWorkspaceRename    = "remote.workspace.rename"
+	MethodTaskSend           = "remote.task.send"
+	MethodTaskCancel         = "remote.task.cancel"
+	MethodApprovalAnswer     = "remote.approval.answer"
+	MethodQuestionAnswer     = "remote.question.answer"
+	MethodTaskAskAnswer      = "remote.taskAsk.answer"
+	MethodRuntimeStop        = "remote.runtime.stop"
+	MethodRuntimePin         = "remote.runtime.pin"
+	MethodSettingsSave       = "remote.settings.save"
+	MethodCredentialAdd      = "remote.credential.add"
+	MethodCredentialRemove   = "remote.credential.remove"
+	MethodCredentialDefault  = "remote.credential.setDefault"
+	MethodCredentialSetModel = "remote.credential.setModel"
+	MethodSoulSave           = "remote.soul.save"
+	MethodPluginRestart      = "remote.plugin.restart"
+	MethodPluginUninstall    = "remote.plugin.uninstall"
 
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
@@ -89,20 +90,20 @@ type PluginSnapshot struct {
 // Snapshot is the full state of a remote Alcove instance for mirrored UI control.
 // Sensitive secrets (API keys, private keys) are NEVER included.
 type Snapshot struct {
-	Device            DeviceInfo                 `json:"device"`
-	Role              string                     `json:"role"` // RoleFull or RoleReadOnly
-	ScratchID         string                     `json:"scratchId"`
-	Workspaces        []workspace.Workspace      `json:"workspaces"`
-	Tasks             map[string][]tasks.Task    `json:"tasks"` // workspaceID -> tasks
-	PendingApprovals  []PendingApproval          `json:"pendingApprovals,omitempty"`
-	PendingQuestions  []PendingQuestion          `json:"pendingQuestions,omitempty"`
-	RunningRuntimes   []alrt.Info                `json:"runningRuntimes,omitempty"`
-	AvailableRuntimes []alrt.ProviderInfo        `json:"availableRuntimes,omitempty"`
-	Credentials       []credentials.Credential   `json:"credentials,omitempty"` // metadata only, never keys
-	Settings          json.RawMessage            `json:"settings"`              // app.Settings JSON
-	Plugins           []PluginSnapshot           `json:"plugins,omitempty"`
-	Soul              personal.Soul              `json:"soul"`
-	CapturedAt        time.Time                  `json:"capturedAt"`
+	Device            DeviceInfo               `json:"device"`
+	Role              string                   `json:"role"` // RoleFull or RoleReadOnly
+	ScratchID         string                   `json:"scratchId"`
+	Workspaces        []workspace.Workspace    `json:"workspaces"`
+	Tasks             map[string][]tasks.Task  `json:"tasks"` // workspaceID -> tasks
+	PendingApprovals  []PendingApproval        `json:"pendingApprovals,omitempty"`
+	PendingQuestions  []PendingQuestion        `json:"pendingQuestions,omitempty"`
+	RunningRuntimes   []alrt.Info              `json:"runningRuntimes,omitempty"`
+	AvailableRuntimes []alrt.ProviderInfo      `json:"availableRuntimes,omitempty"`
+	Credentials       []credentials.Credential `json:"credentials,omitempty"` // metadata only, never keys
+	Settings          json.RawMessage          `json:"settings"`              // app.Settings JSON
+	Plugins           []PluginSnapshot         `json:"plugins,omitempty"`
+	Soul              personal.Soul            `json:"soul"`
+	CapturedAt        time.Time                `json:"capturedAt"`
 }
 
 // TranscriptRequest fetches one task's saved transcript snapshot.
@@ -192,6 +193,12 @@ type CredentialAddRequest struct {
 // CredentialIDRequest identifies a credential.
 type CredentialIDRequest struct {
 	ID string `json:"id"`
+}
+
+// CredentialSetModelRequest selects a credential and its active model on the remote host.
+type CredentialSetModelRequest struct {
+	ID    string `json:"id"`
+	Model string `json:"model"`
 }
 
 // SoulSaveRequest updates SOUL.md on the remote host.

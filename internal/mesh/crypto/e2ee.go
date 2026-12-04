@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/identity"
 )
@@ -47,6 +48,9 @@ type LocalPeer struct {
 	// AuthClaim is an optional signed identity claim (e.g. OIDC/OAuth binding)
 	// presented inside the encrypted handshake payload.
 	AuthClaim json.RawMessage
+	// DirectAddrs are this device's reachable direct TCP addresses exchanged
+	// inside the encrypted handshake so both sides can dial each other directly.
+	DirectAddrs []string
 }
 
 // RemotePeer is the authenticated identity of the peer after a successful handshake.
@@ -58,6 +62,7 @@ type RemotePeer struct {
 	SafetyNumber string
 	PairToken    string
 	AuthClaim    json.RawMessage
+	DirectAddrs  []string
 }
 
 // Authorizer decides whether an authenticated peer is allowed to complete
@@ -66,18 +71,19 @@ type RemotePeer struct {
 type Authorizer func(peer RemotePeer) error
 
 type helloWire struct {
-	Protocol string `json:"p"`
+	Protocol  string `json:"p"`
 	Ephemeral []byte `json:"e"` // 32-byte X25519 public key
 	Nonce     []byte `json:"n"` // 32-byte random nonce
 }
 
 type authPayload struct {
-	DeviceID   string          `json:"deviceId"`
-	DeviceName string          `json:"deviceName"`
-	PublicKey  []byte          `json:"pubKey"` // 32-byte Ed25519 public key
-	Signature  []byte          `json:"sig"`    // 64-byte Ed25519 signature over transcript
-	PairToken  string          `json:"pairToken,omitempty"`
-	AuthClaim  json.RawMessage `json:"authClaim,omitempty"`
+	DeviceID    string          `json:"deviceId"`
+	DeviceName  string          `json:"deviceName"`
+	PublicKey   []byte          `json:"pubKey"` // 32-byte Ed25519 public key
+	Signature   []byte          `json:"sig"`    // 64-byte Ed25519 signature over transcript
+	PairToken   string          `json:"pairToken,omitempty"`
+	AuthClaim   json.RawMessage `json:"authClaim,omitempty"`
+	DirectAddrs []string        `json:"directAddrs,omitempty"`
 }
 
 // SecureConn wraps an underlying stream with AES-256-GCM authenticated encryption.
@@ -87,17 +93,17 @@ type SecureConn struct {
 	raw  io.ReadWriteCloser
 	peer RemotePeer
 
-	rmu    sync.Mutex
-	rAEAD  cipher.AEAD
-	rSalt  [4]byte
-	rSeq   uint64
-	rBuf   []byte // leftover decrypted bytes from last frame
+	rmu   sync.Mutex
+	rAEAD cipher.AEAD
+	rSalt [4]byte
+	rSeq  uint64
+	rBuf  []byte // leftover decrypted bytes from last frame
 
 	wmu    sync.Mutex
 	wAEAD  cipher.AEAD
 	wSalt  [4]byte
 	wSeq   uint64
-	closed bool
+	closed atomic.Bool
 }
 
 // Peer returns the cryptographically verified remote peer identity.
@@ -183,12 +189,13 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	localPub := local.PrivateKey.Public().(ed25519.PublicKey)
 	sig := ed25519.Sign(local.PrivateKey, signInput("client", transcript))
 	cAuth := authPayload{
-		DeviceID:   local.DeviceID,
-		DeviceName: local.DeviceName,
-		PublicKey:  localPub,
-		Signature:  sig,
-		PairToken:  local.PairToken,
-		AuthClaim:  local.AuthClaim,
+		DeviceID:    local.DeviceID,
+		DeviceName:  local.DeviceName,
+		PublicKey:   localPub,
+		Signature:   sig,
+		PairToken:   local.PairToken,
+		AuthClaim:   local.AuthClaim,
+		DirectAddrs: local.DirectAddrs,
 	}
 	cAuthPlain, err := json.Marshal(cAuth)
 	if err != nil {
@@ -280,11 +287,12 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	localPub := local.PrivateKey.Public().(ed25519.PublicKey)
 	sig := ed25519.Sign(local.PrivateKey, signInput("server", transcript))
 	sAuth := authPayload{
-		DeviceID:   local.DeviceID,
-		DeviceName: local.DeviceName,
-		PublicKey:  localPub,
-		Signature:  sig,
-		AuthClaim:  local.AuthClaim,
+		DeviceID:    local.DeviceID,
+		DeviceName:  local.DeviceName,
+		PublicKey:   localPub,
+		Signature:   sig,
+		AuthClaim:   local.AuthClaim,
+		DirectAddrs: local.DirectAddrs,
 	}
 	sAuthPlain, err := json.Marshal(sAuth)
 	if err != nil {
@@ -349,6 +357,7 @@ func verifyPeerAuth(role string, p authPayload, transcript []byte, localPub ed25
 		SafetyNumber: identity.SafetyNumber(localPub, pub),
 		PairToken:    p.PairToken,
 		AuthClaim:    p.AuthClaim,
+		DirectAddrs:  p.DirectAddrs,
 	}, nil
 }
 
@@ -477,9 +486,12 @@ func (c *SecureConn) Read(p []byte) (int, error) {
 
 // Write encrypts and frames p for the peer.
 func (c *SecureConn) Write(p []byte) (int, error) {
+	if c.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return 0, io.ErrClosedPipe
 	}
 	written := 0
@@ -502,11 +514,10 @@ func (c *SecureConn) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-// Close closes the underlying transport stream.
+// Close closes the underlying transport stream immediately without waiting on
+// a blocked writer, so stalled peers can always be disconnected cleanly.
 func (c *SecureConn) Close() error {
-	c.wmu.Lock()
-	c.closed = true
-	c.wmu.Unlock()
+	c.closed.Store(true)
 	return c.raw.Close()
 }
 

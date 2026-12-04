@@ -60,10 +60,11 @@ func verifyFeishuToken(ctx context.Context, client *http.Client, apiBase, token 
 		disp = name + " (" + out.Data.Email + ")"
 	}
 	return &VerifiedIdentity{
-		Provider: ProviderFeishu,
-		Issuer:   apiBase,
-		Subject:  sub,
-		Display:  disp,
+		Provider:   ProviderFeishu,
+		Issuer:     apiBase,
+		Subject:    sub,
+		Display:    disp,
+		ProofToken: strings.TrimSpace(token),
 	}, nil
 }
 
@@ -221,11 +222,17 @@ func verifyWeComToken(ctx context.Context, client *http.Client, apiBase, corpID,
 			}
 		}
 	}
+	proof := token
+	if code != "" {
+		proof = token + ":" + code
+	}
 	return &VerifiedIdentity{
-		Provider: ProviderWeCom,
-		Issuer:   apiBase,
-		Subject:  sub,
-		Display:  disp,
+		Provider:      ProviderWeCom,
+		Issuer:        apiBase,
+		Subject:       sub,
+		Display:       disp,
+		ProofToken:    proof,
+		ProofClientID: effectiveCorp,
 	}, nil
 }
 

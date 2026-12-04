@@ -335,6 +335,7 @@ func New(cfg Config) (*App, error) {
 	m, err := mesh.NewManager(mesh.Config{
 		Identity:     id,
 		PrivateKey:   devKey,
+		Secrets:      cfg.Secrets,
 		PeersPath:    l.MeshPeers(),
 		AuthPath:     l.MeshAuth(),
 		ListenAddr:   listenAddr,

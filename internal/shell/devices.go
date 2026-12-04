@@ -67,16 +67,16 @@ type remoteState struct {
 	newWSErr  string
 
 	// Settings › 设备 state.
-	peers         []mesh.PeerStatus
-	pairCode      string
-	pairExpires   time.Time
-	pairInput     string
-	pairBusy      bool
-	pairErr       string
-	pairMsg       string
-	relayInput    string
-	relayLoaded   bool
-	relayMsg      string
+	peers            []mesh.PeerStatus
+	pairCode         string
+	pairExpires      time.Time
+	pairInput        string
+	pairBusy         bool
+	pairErr          string
+	pairMsg          string
+	relayInput       string
+	relayLoaded      bool
+	relayMsg         string
 	authProvider     string
 	authIssuer       string
 	authToken        string
@@ -85,16 +85,37 @@ type remoteState struct {
 	authClientSecret string
 	authAgentID      string
 	authAutoTrust    bool
-	authBusy      bool
-	authErr       string
-	authMsg       string
-	discovered    []relay.PeerPresence
-	discoverBusy  bool
-	discoverErr   string
+	authBusy         bool
+	authErr          string
+	authMsg          string
+	discovered       []relay.PeerPresence
+	discoverBusy     bool
+	discoverErr      string
 }
 
 func (s *Shell) isRemote() bool {
 	return s.remote.activeID != ""
+}
+
+// withLocalState runs fn against the local device's workspace/task maps even
+// while the window is mirroring a remote device, so local runtime events,
+// exits, approvals, and questions are never dropped or applied to remote views.
+// Caller must hold s.mu.
+func (s *Shell) withLocalState(fn func()) {
+	if !s.isRemote() || s.remote.local == nil {
+		fn()
+		return
+	}
+	loc := s.remote.local
+	s.views, loc.views = loc.views, s.views
+	s.byRuntime, loc.byRuntime = loc.byRuntime, s.byRuntime
+	s.index, loc.index = loc.index, s.index
+	defer func() {
+		s.views, loc.views = loc.views, s.views
+		s.byRuntime, loc.byRuntime = loc.byRuntime, s.byRuntime
+		s.index, loc.index = loc.index, s.index
+	}()
+	fn()
 }
 
 // ActiveDeviceID returns "" when controlling the local device, or the active
@@ -462,8 +483,12 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				}
 				v.tasks[sid] = tk
 			}
+			wasRunning := tk.session.Running()
 			tk.starting = false
 			tk.session.Apply(p.Event.Method, p.Event.Params)
+			if wasRunning && !tk.session.Running() {
+				tk.stopping = false
+			}
 			if tk.session.Title != "" && tk.meta.Title != tk.session.Title {
 				tk.meta.Title = tk.session.Title
 			}
@@ -590,6 +615,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 	rtKind := v.draftRuntime
 	if t != nil {
 		sid = t.meta.ID
+		rtKind = t.meta.RuntimeKind()
 		t.starting = true
 		t.err = ""
 	} else {
@@ -1086,14 +1112,14 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			desc := fmt.Sprintf("指纹 %s · 安全码 %s · %s · 权限：%s", p.Fingerprint, p.SafetyNumber, stateText, roleText)
 			prefRow(c, pal, p.DeviceName, desc, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if ui.PrimaryButton(c, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {
+					if ui.PrimaryButton(c, "切换到此设备").Key("sw:" + p.DeviceID).Clicked() {
 						s.switchToDeviceLocked(p.DeviceID)
 					}
-					if ui.Button(c, nextRoleLabel).Key("role:"+p.DeviceID).Clicked() {
+					if ui.Button(c, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {
 						_ = m.SetPeerRole(p.DeviceID, nextRole)
 						s.refreshPeers()
 					}
-					if ui.Button(c, "撤销信任").Key("rev:"+p.DeviceID).Clicked() {
+					if ui.Button(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
 						if s.remote.activeID == p.DeviceID {
 							s.switchToDeviceLocked("")
 						}

@@ -370,6 +370,10 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				UpdatedAt: now,
 			})
 			a.broadcastStateChanged("task.created")
+		} else {
+			// Restore persisted conversation history when the runtime process was
+			// freshly launched after idle exit, stop, or restart.
+			_ = proc.Resume(ctx, sid)
 		}
 		if _, err := proc.PromptText(ctx, sid, req.Text); err != nil {
 			return nil, err
@@ -477,6 +481,22 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := a.Creds.Remove(req.ID); err != nil {
 			return nil, err
 		}
+		st, _ := a.Settings()
+		changed := false
+		if st.DefaultCredential == req.ID {
+			st.DefaultCredential = ""
+			changed = true
+		}
+		if st.WebSearch.Credential == req.ID {
+			delete(st.WebSearchEarlier, st.WebSearch.Key())
+			st.WebSearch = WebSearch{}
+			changed = true
+		}
+		if changed {
+			if err := a.SaveSettings(st); err != nil {
+				return nil, err
+			}
+		}
 		a.broadcastStateChanged("credentials.removed")
 		return map[string]bool{"ok": true}, nil
 
@@ -491,6 +511,22 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, err
 		}
 		a.broadcastStateChanged("credentials.default")
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodCredentialSetModel:
+		var req mesh.CredentialSetModelRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.Creds.SetModel(req.ID, req.Model); err != nil {
+			return nil, err
+		}
+		s, _ := a.Settings()
+		s.DefaultCredential = req.ID
+		if err := a.SaveSettings(s); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("credentials.model")
 		return map[string]bool{"ok": true}, nil
 
 	case mesh.MethodSoulSave:
