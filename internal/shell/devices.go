@@ -48,6 +48,7 @@ type localSnapshot struct {
 type remoteState struct {
 	switcherOpen bool
 	switching    bool
+	switchGen    uint64
 	local        *localSnapshot
 
 	activeID        string
@@ -84,6 +85,7 @@ type remoteState struct {
 	authClientID     string
 	authClientSecret string
 	authAgentID      string
+	authPassphrase   string
 	authAutoTrust    bool
 	authBusy         bool
 	authErr          string
@@ -174,12 +176,16 @@ func (s *Shell) SwitchToDevice(deviceID string) {
 // switchToDeviceLocked switches devices while the caller already holds s.mu
 // (such as UI click handlers inside View).
 func (s *Shell) switchToDeviceLocked(deviceID string) {
+	s.remote.switchGen++
+	gen := s.remote.switchGen
 	if deviceID == "" {
+		s.remote.switching = false
 		s.restoreLocalLocked()
 		s.remote.switcherOpen = false
 		return
 	}
 	if s.remote.activeID == deviceID && s.remote.activeClient != nil {
+		s.remote.switching = false
 		s.remote.switcherOpen = false
 		return
 	}
@@ -198,6 +204,9 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 		rc, err := m.Connect(ctx, deviceID)
 		if err != nil {
 			s.post(func() {
+				if s.remote.switchGen != gen {
+					return
+				}
 				s.remote.switching = false
 				s.notice = "无法连接到目标设备：" + describe(err)
 			})
@@ -207,12 +216,18 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 		var snap mesh.Snapshot
 		if err := rc.Call(ctx, mesh.MethodSnapshot, nil, &snap); err != nil {
 			s.post(func() {
+				if s.remote.switchGen != gen {
+					return
+				}
 				s.remote.switching = false
 				s.notice = "无法同步目标设备状态：" + describe(err)
 			})
 			return
 		}
 		s.post(func() {
+			if s.remote.switchGen != gen {
+				return
+			}
 			s.remote.switching = false
 			s.applyRemoteSnapshotLocked(rc, &snap)
 		})
@@ -1096,6 +1111,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					if s.remote.authProvider == auth.ProviderWeCom {
 						ui.TextInput(c, &s.remote.authAgentID).Placeholder("企业微信 AgentID（扫码登录）")
 					}
+					ui.TextInput(c, &s.remote.authPassphrase).Placeholder("同账号设备互信口令（开启自动信任时必填，仅用于本地零知识认证）").Password()
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						toggle(c, &s.remote.authAutoTrust)
 						ui.Text(c, "允许同账号设备自动建立 E2EE 信任").FontSize(12.5)
@@ -1170,13 +1186,14 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 func (s *Shell) runAccountBind(usePKCE bool) {
 	m := s.App.Mesh
 	req := auth.LoginRequest{
-		Provider:     s.remote.authProvider,
-		Issuer:       strings.TrimSpace(s.remote.authIssuer),
-		AccessToken:  strings.TrimSpace(s.remote.authToken),
-		AuthCode:     strings.TrimSpace(s.remote.authCode),
-		ClientID:     strings.TrimSpace(s.remote.authClientID),
-		ClientSecret: strings.TrimSpace(s.remote.authClientSecret),
-		AgentID:      strings.TrimSpace(s.remote.authAgentID),
+		Provider:        s.remote.authProvider,
+		Issuer:          strings.TrimSpace(s.remote.authIssuer),
+		AccessToken:     strings.TrimSpace(s.remote.authToken),
+		AuthCode:        strings.TrimSpace(s.remote.authCode),
+		ClientID:        strings.TrimSpace(s.remote.authClientID),
+		ClientSecret:    strings.TrimSpace(s.remote.authClientSecret),
+		AgentID:         strings.TrimSpace(s.remote.authAgentID),
+		TrustPassphrase: strings.TrimSpace(s.remote.authPassphrase),
 		BrowserOpener: func(u string) error {
 			return mygo.Shell.OpenExternal(u)
 		},
@@ -1197,6 +1214,7 @@ func (s *Shell) runAccountBind(usePKCE bool) {
 			}
 			s.remote.authToken = ""
 			s.remote.authClientSecret = ""
+			s.remote.authPassphrase = ""
 			s.remote.authMsg = "已绑定账号：" + b.Display
 		})
 		s.refreshPeers()

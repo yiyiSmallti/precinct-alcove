@@ -14,6 +14,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -51,18 +52,24 @@ type LocalPeer struct {
 	// DirectAddrs are this device's reachable direct TCP addresses exchanged
 	// inside the encrypted handshake so both sides can dial each other directly.
 	DirectAddrs []string
+	// AccountSecret is an optional shared secret derived from the user's bound
+	// account + trust passphrase. It is NEVER transmitted; only a per-transcript
+	// HMAC-SHA256 proof is exchanged so malicious relays or peers cannot steal
+	// any reusable credentials.
+	AccountSecret []byte
 }
 
 // RemotePeer is the authenticated identity of the peer after a successful handshake.
 type RemotePeer struct {
-	DeviceID     string
-	DeviceName   string
-	PublicKey    ed25519.PublicKey
-	Fingerprint  string
-	SafetyNumber string
-	PairToken    string
-	AuthClaim    json.RawMessage
-	DirectAddrs  []string
+	DeviceID        string
+	DeviceName      string
+	PublicKey       ed25519.PublicKey
+	Fingerprint     string
+	SafetyNumber    string
+	PairToken       string
+	AuthClaim       json.RawMessage
+	DirectAddrs     []string
+	AccountVerified bool // true when peer proved knowledge of AccountSecret for this transcript
 }
 
 // Authorizer decides whether an authenticated peer is allowed to complete
@@ -84,6 +91,7 @@ type authPayload struct {
 	PairToken   string          `json:"pairToken,omitempty"`
 	AuthClaim   json.RawMessage `json:"authClaim,omitempty"`
 	DirectAddrs []string        `json:"directAddrs,omitempty"`
+	AccountMAC  []byte          `json:"accountMac,omitempty"`
 }
 
 // SecureConn wraps an underlying stream with AES-256-GCM authenticated encryption.
@@ -175,7 +183,7 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	if err := json.Unmarshal(sAuthPlain, &sAuth); err != nil {
 		return nil, fmt.Errorf("decode server auth: %w", err)
 	}
-	peer, err := verifyPeerAuth("server", sAuth, transcript, local.PrivateKey.Public().(ed25519.PublicKey))
+	peer, err := verifyPeerAuth("server", sAuth, transcript, local.PrivateKey.Public().(ed25519.PublicKey), local.AccountSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +204,7 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 		PairToken:   local.PairToken,
 		AuthClaim:   local.AuthClaim,
 		DirectAddrs: local.DirectAddrs,
+		AccountMAC:  computeAccountMAC(local.AccountSecret, "client", transcript),
 	}
 	cAuthPlain, err := json.Marshal(cAuth)
 	if err != nil {
@@ -293,6 +302,7 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 		Signature:   sig,
 		AuthClaim:   local.AuthClaim,
 		DirectAddrs: local.DirectAddrs,
+		AccountMAC:  computeAccountMAC(local.AccountSecret, "server", transcript),
 	}
 	sAuthPlain, err := json.Marshal(sAuth)
 	if err != nil {
@@ -315,7 +325,7 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	if err := json.Unmarshal(cAuthPlain, &cAuth); err != nil {
 		return nil, fmt.Errorf("decode client auth: %w", err)
 	}
-	peer, err := verifyPeerAuth("client", cAuth, transcript, localPub)
+	peer, err := verifyPeerAuth("client", cAuth, transcript, localPub, local.AccountSecret)
 	if err != nil {
 		sendServerAck(raw, hsS2C, transcript, false, err.Error())
 		return nil, err
@@ -341,7 +351,7 @@ func sendServerAck(raw io.Writer, hsS2C cipher.AEAD, transcript []byte, ok bool,
 	return writeRawFrame(raw, sealHandshake(hsS2C, 2, b, transcript))
 }
 
-func verifyPeerAuth(role string, p authPayload, transcript []byte, localPub ed25519.PublicKey) (RemotePeer, error) {
+func verifyPeerAuth(role string, p authPayload, transcript []byte, localPub ed25519.PublicKey, accountSecret []byte) (RemotePeer, error) {
 	if p.DeviceID == "" || len(p.PublicKey) != ed25519.PublicKeySize || len(p.Signature) != ed25519.SignatureSize {
 		return RemotePeer{}, errors.New("malformed peer auth payload")
 	}
@@ -349,16 +359,34 @@ func verifyPeerAuth(role string, p authPayload, transcript []byte, localPub ed25
 	if !ed25519.Verify(pub, signInput(role, transcript), p.Signature) {
 		return RemotePeer{}, errors.New("peer Ed25519 signature verification failed")
 	}
+	acctOK := false
+	if len(accountSecret) > 0 && len(p.AccountMAC) > 0 {
+		want := computeAccountMAC(accountSecret, role, transcript)
+		acctOK = hmac.Equal(p.AccountMAC, want)
+	}
 	return RemotePeer{
-		DeviceID:     p.DeviceID,
-		DeviceName:   p.DeviceName,
-		PublicKey:    pub,
-		Fingerprint:  identity.Fingerprint(pub),
-		SafetyNumber: identity.SafetyNumber(localPub, pub),
-		PairToken:    p.PairToken,
-		AuthClaim:    p.AuthClaim,
-		DirectAddrs:  p.DirectAddrs,
+		DeviceID:        p.DeviceID,
+		DeviceName:      p.DeviceName,
+		PublicKey:       pub,
+		Fingerprint:     identity.Fingerprint(pub),
+		SafetyNumber:    identity.SafetyNumber(localPub, pub),
+		PairToken:       p.PairToken,
+		AuthClaim:       p.AuthClaim,
+		DirectAddrs:     p.DirectAddrs,
+		AccountVerified: acctOK,
 	}, nil
+}
+
+func computeAccountMAC(secret []byte, role string, transcript []byte) []byte {
+	if len(secret) == 0 {
+		return nil
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("alcove-acct-v1:"))
+	mac.Write([]byte(role))
+	mac.Write([]byte{':'})
+	mac.Write(transcript)
+	return mac.Sum(nil)
 }
 
 func handshakeTranscript(cHello, sHello []byte) []byte {

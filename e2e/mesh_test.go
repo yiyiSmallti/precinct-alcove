@@ -340,19 +340,20 @@ func TestMeshMultiDeviceE2EEAndRemoteControl(t *testing.T) {
 	}))
 	defer fakeGitHub.Close()
 
-	// Bind devA and devC to Alice's GitHub account; bind devB to Bob's account.
+	// Bind devA and devC to Alice's GitHub account with a shared trust passphrase; bind devB to Bob's account.
+	const alicePass = "alice-e2ee-trust-passphrase-2026"
 	if _, err := devA.Mesh.BindAccount(ctx, auth.LoginRequest{
-		Provider: auth.ProviderGitHub, Issuer: fakeGitHub.URL, AccessToken: "gh-token-alice",
+		Provider: auth.ProviderGitHub, Issuer: fakeGitHub.URL, AccessToken: "gh-token-alice", TrustPassphrase: alicePass,
 	}, false, true); err != nil {
 		t.Fatalf("BindAccount devA: %v", err)
 	}
 	if _, err := devC.Mesh.BindAccount(ctx, auth.LoginRequest{
-		Provider: auth.ProviderGitHub, Issuer: fakeGitHub.URL, AccessToken: "gh-token-alice",
+		Provider: auth.ProviderGitHub, Issuer: fakeGitHub.URL, AccessToken: "gh-token-alice", TrustPassphrase: alicePass,
 	}, false, true); err != nil {
 		t.Fatalf("BindAccount devC: %v", err)
 	}
 	if _, err := devB.Mesh.BindAccount(ctx, auth.LoginRequest{
-		Provider: auth.ProviderGitHub, Issuer: fakeGitHub.URL, AccessToken: "gh-token-bob",
+		Provider: auth.ProviderGitHub, Issuer: fakeGitHub.URL, AccessToken: "gh-token-bob", TrustPassphrase: "bob-pass",
 	}, false, true); err != nil {
 		t.Fatalf("BindAccount devB: %v", err)
 	}
@@ -616,12 +617,14 @@ func TestMeshWeComAndFeishuAuth(t *testing.T) {
 	}
 
 	// Verify WeCom browser SSO login + token shorthand ("access_token:code") yield the exact same AccountKey.
+	const wecomPass = "wecom-e2ee-trust-pass-2026"
 	wb1, err := dev1.Mesh.BindAccount(ctx, auth.LoginRequest{
-		Provider:     auth.ProviderWeCom,
-		Issuer:       fakeWeCom.URL,
-		ClientID:     "ww_corp_001",
-		ClientSecret: "sec_001",
-		AgentID:      "1000002",
+		Provider:        auth.ProviderWeCom,
+		Issuer:          fakeWeCom.URL,
+		ClientID:        "ww_corp_001",
+		ClientSecret:    "sec_001",
+		AgentID:         "1000002",
+		TrustPassphrase: wecomPass,
 		BrowserOpener: func(authURL string) error {
 			go func() {
 				req, _ := http.NewRequest(http.MethodGet, authURL, nil)
@@ -640,10 +643,11 @@ func TestMeshWeComAndFeishuAuth(t *testing.T) {
 	}
 
 	wb2, err := dev2.Mesh.BindAccount(ctx, auth.LoginRequest{
-		Provider:    auth.ProviderWeCom,
-		Issuer:      fakeWeCom.URL,
-		ClientID:    "ww_corp_001",
-		AccessToken: "wecom-corp-tok-ok:wecom-code-456",
+		Provider:        auth.ProviderWeCom,
+		Issuer:          fakeWeCom.URL,
+		ClientID:        "ww_corp_001",
+		AccessToken:     "wecom-corp-tok-ok:wecom-code-456",
+		TrustPassphrase: wecomPass,
 	}, false, true)
 	if err != nil {
 		t.Fatalf("WeCom token bind: %v", err)

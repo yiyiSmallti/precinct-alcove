@@ -26,7 +26,7 @@ const (
 	TransportRelay  = "relay"
 )
 
-const accountProofSecretName = "alcove/mesh-account-proof"
+const accountSecretName = "alcove/mesh-account-secret"
 
 // Config configures the local device's mesh manager.
 type Config struct {
@@ -82,20 +82,20 @@ type Manager struct {
 	OnNotification  func(RemoteNotification)
 	OnPeerConnected func(deviceID, transport string, connected bool)
 
-	mu           sync.Mutex
-	allowControl bool
-	listenAddr   string
-	relayAddr    string
-	ln           net.Listener
-	relayClient  *relay.Client
-	binding      *auth.AccountBinding
-	proofToken   string // verified OAuth token kept in memory / OS keychain only
-	activePair   *pendingPair
-	inbound      map[string][]*inboundSession // peerDeviceID -> active inbound sessions
-	outbound     map[string]*RemoteClient     // peerDeviceID -> active outbound client
-	lastErr      map[string]string
-	closed       bool
-	cancel       context.CancelFunc
+	mu            sync.Mutex
+	allowControl  bool
+	listenAddr    string
+	relayAddr     string
+	ln            net.Listener
+	relayClient   *relay.Client
+	binding       *auth.AccountBinding
+	accountSecret []byte // 32-byte derived secret kept in memory / OS keychain only; NEVER sent on the wire
+	activePair    *pendingPair
+	inbound       map[string][]*inboundSession // peerDeviceID -> active inbound sessions
+	outbound      map[string]*RemoteClient     // peerDeviceID -> active outbound client
+	lastErr       map[string]string
+	closed        bool
+	cancel        context.CancelFunc
 }
 
 type notifyItem struct {
@@ -189,8 +189,8 @@ func NewManager(cfg Config) (*Manager, error) {
 		}
 	}
 	if cfg.Secrets != nil {
-		if tok, err := cfg.Secrets.Get(accountProofSecretName); err == nil && len(tok) > 0 {
-			m.proofToken = string(tok)
+		if sec, err := cfg.Secrets.Get(accountSecretName); err == nil && len(sec) == 32 {
+			m.accountSecret = sec
 		}
 	}
 	return m, nil
@@ -403,7 +403,12 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 		return nil, err
 	}
 	claim := auth.SignClaim(verified.Provider, verified.Issuer, verified.Subject, verified.Display, m.Identity.ID, m.PrivateKey)
-	claim.ProofClientID = verified.ProofClientID
+	acctSec := auth.DeriveAccountSecret(claim.AccountKey, req.TrustPassphrase)
+	if autoTrust && len(acctSec) == 0 {
+		// Require a shared trust passphrase before enabling same-account auto-trust
+		// so public account IDs alone can never grant automatic access.
+		autoTrust = false
+	}
 	binding := &auth.AccountBinding{
 		Provider:             verified.Provider,
 		Issuer:               verified.Issuer,
@@ -419,12 +424,16 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 			return nil, err
 		}
 	}
-	if m.Secrets != nil && verified.ProofToken != "" {
-		_ = m.Secrets.Set(accountProofSecretName, []byte(verified.ProofToken))
+	if m.Secrets != nil {
+		if len(acctSec) > 0 {
+			_ = m.Secrets.Set(accountSecretName, acctSec)
+		} else {
+			_ = m.Secrets.Delete(accountSecretName)
+		}
 	}
 	m.mu.Lock()
 	m.binding = binding
-	m.proofToken = verified.ProofToken
+	m.accountSecret = acctSec
 	relayAddr := m.relayAddr
 	oldRelay := m.relayClient
 	m.relayClient = nil
@@ -448,11 +457,11 @@ func (m *Manager) UnbindAccount() error {
 		}
 	}
 	if m.Secrets != nil {
-		_ = m.Secrets.Delete(accountProofSecretName)
+		_ = m.Secrets.Delete(accountSecretName)
 	}
 	m.mu.Lock()
 	m.binding = nil
-	m.proofToken = ""
+	m.accountSecret = nil
 	relayAddr := m.relayAddr
 	oldRelay := m.relayClient
 	m.relayClient = nil
@@ -510,7 +519,7 @@ func (m *Manager) PairWithCode(ctx context.Context, code string) (*RemoteClient,
 		return nil, errors.New("配对码中的设备公钥无效")
 	}
 
-	rc, err := m.dialAndHandshake(ctx, inv.DeviceID, inv.Addrs, inv.RelayAddr, inv.Token, ed25519.PublicKey(expectedPub))
+	rc, err := m.dialAndHandshake(ctx, inv.DeviceID, inv.Addrs, inv.RelayAddr, inv.Token, ed25519.PublicKey(expectedPub), false)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +560,7 @@ func (m *Manager) PairAccountPeer(ctx context.Context, presence relay.PeerPresen
 		return nil, errors.New("目标设备公钥无效")
 	}
 	relayAddr := m.RelayAddr()
-	rc, err := m.dialAndHandshake(ctx, presence.DeviceID, presence.Addrs, relayAddr, "", ed25519.PublicKey(expectedPub))
+	rc, err := m.dialAndHandshake(ctx, presence.DeviceID, presence.Addrs, relayAddr, "", ed25519.PublicKey(expectedPub), true)
 	if err != nil {
 		return nil, err
 	}
@@ -605,7 +614,7 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	if relayAddr == "" {
 		relayAddr = fallbackRelay
 	}
-	rc, err := m.dialAndHandshake(ctx, peer.DeviceID, peer.DirectAddrs, relayAddr, "", expectedPub)
+	rc, err := m.dialAndHandshake(ctx, peer.DeviceID, peer.DirectAddrs, relayAddr, "", expectedPub, false)
 	if err != nil {
 		m.mu.Lock()
 		m.lastErr[deviceID] = err.Error()
@@ -710,25 +719,23 @@ func (m *Manager) BroadcastNotification(method string, params any) {
 	}
 }
 
-func (m *Manager) handshakeAuthClaim(includeProof bool) json.RawMessage {
+func (m *Manager) handshakeAuthInfo() (claimRaw json.RawMessage, accountSecret []byte) {
 	m.mu.Lock()
 	b := m.binding
-	tok := m.proofToken
+	if len(m.accountSecret) > 0 {
+		accountSecret = append([]byte(nil), m.accountSecret...)
+	}
 	m.mu.Unlock()
 	if b == nil {
-		return nil
+		return nil, accountSecret
 	}
 	c := b.Claim
-	if includeProof {
-		c.ProofToken = tok
-	} else {
-		c.ProofToken = ""
-	}
-	raw, _ := json.Marshal(c)
-	return raw
+	c.ProofToken = "" // never transmit reusable OAuth tokens on the wire
+	claimRaw, _ = json.Marshal(c)
+	return claimRaw, accountSecret
 }
 
-func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr, pairToken string, expectedPub ed25519.PublicKey) (*RemoteClient, error) {
+func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr, pairToken string, expectedPub ed25519.PublicKey, requireAccountProof bool) (*RemoteClient, error) {
 	raw, transport, err := m.dialBestTransport(ctx, targetDeviceID, directAddrs, relayAddr)
 	if err != nil {
 		return nil, err
@@ -737,13 +744,20 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 	// Ensure caller context cancellation/timeout interrupts a stalled handshake.
 	stopCancel := context.AfterFunc(ctx, func() { _ = raw.Close() })
 
+	claimRaw, acctSec := m.handshakeAuthInfo()
+	if requireAccountProof && len(acctSec) == 0 {
+		stopCancel()
+		_ = raw.Close()
+		return nil, errors.New("同账号自动信任需要先设置账号互信口令，否则请使用一次性配对码")
+	}
 	local := meshcrypto.LocalPeer{
-		DeviceID:    m.Identity.ID,
-		DeviceName:  m.Identity.Device,
-		PrivateKey:  m.PrivateKey,
-		PairToken:   pairToken,
-		AuthClaim:   m.handshakeAuthClaim(true),
-		DirectAddrs: m.DirectAddrs(),
+		DeviceID:      m.Identity.ID,
+		DeviceName:    m.Identity.Device,
+		PrivateKey:    m.PrivateKey,
+		PairToken:     pairToken,
+		AuthClaim:     claimRaw,
+		DirectAddrs:   m.DirectAddrs(),
+		AccountSecret: acctSec,
 	}
 	sc, err := meshcrypto.HandshakeClient(raw, local, func(peer meshcrypto.RemotePeer) error {
 		if peer.DeviceID != targetDeviceID {
@@ -751,6 +765,9 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		}
 		if len(expectedPub) == ed25519.PublicKeySize && subtle.ConstantTimeCompare(peer.PublicKey, expectedPub) != 1 {
 			return errors.New("remote device public key fingerprint mismatch (possible MITM)")
+		}
+		if requireAccountProof && !peer.AccountVerified {
+			return errors.New("target device failed zero-knowledge account proof (possible relay spoofing)")
 		}
 		return nil
 	})
@@ -887,15 +904,14 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	hsCtx, hsCancel := context.WithTimeout(ctx, 15*time.Second)
 	stopCancel := context.AfterFunc(hsCtx, func() { _ = raw.Close() })
 
-	// Never include reusable ProofToken in ServerAuth before the caller is
-	// authenticated; only the client presents ProofToken after verifying the
-	// server's expected Ed25519 public key.
+	claimRaw, acctSec := m.handshakeAuthInfo()
 	local := meshcrypto.LocalPeer{
-		DeviceID:    m.Identity.ID,
-		DeviceName:  m.Identity.Device,
-		PrivateKey:  m.PrivateKey,
-		AuthClaim:   m.handshakeAuthClaim(false),
-		DirectAddrs: m.DirectAddrs(),
+		DeviceID:      m.Identity.ID,
+		DeviceName:    m.Identity.Device,
+		PrivateKey:    m.PrivateKey,
+		AuthClaim:     claimRaw,
+		DirectAddrs:   m.DirectAddrs(),
+		AccountSecret: acctSec,
 	}
 
 	var authorizedPeer TrustedPeer
@@ -996,15 +1012,15 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 	}
 
 	// 3. Same bound identity account (OIDC/OAuth) with AutoTrustSameAccount enabled.
-	//    Explicitly revoked peers cannot silently rejoin, and the peer's account
-	//    ownership MUST be independently verified against the identity provider.
-	if b := m.AccountBinding(); b != nil && b.AutoTrustSameAccount && len(remote.AuthClaim) > 0 {
+	//    Explicitly revoked peers cannot silently rejoin, and the peer MUST prove
+	//    knowledge of the shared zero-knowledge AccountSecret via per-transcript HMAC.
+	if b := m.AccountBinding(); b != nil && b.AutoTrustSameAccount && remote.AccountVerified && len(remote.AuthClaim) > 0 {
 		if m.Peers.IsRevoked(remote.DeviceID) {
 			return TrustedPeer{}, errors.New("device trust was revoked; re-pair explicitly to restore access")
 		}
 		var claim auth.SignedAccountClaim
 		if err := json.Unmarshal(remote.AuthClaim, &claim); err == nil {
-			if err := auth.VerifyClaimOwnership(ctx, claim, remote.DeviceID, remote.PublicKey, b.AccountKey); err == nil {
+			if err := auth.VerifyClaim(claim, remote.DeviceID, remote.PublicKey); err == nil && claim.AccountKey == b.AccountKey {
 				peer := makeTrustedPeer(
 					m.PrivateKey.Public().(ed25519.PublicKey),
 					remote.DeviceID,

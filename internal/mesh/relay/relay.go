@@ -222,6 +222,7 @@ func (s *Server) serveControl(c net.Conn, br *bufio.Reader, reg ctrlMsg) {
 	}
 
 	for {
+		_ = c.SetReadDeadline(time.Now().Add(90 * time.Second))
 		line, err := readLine(br, maxControlLine)
 		if err != nil {
 			return
@@ -633,14 +634,21 @@ func writeJSONLine(w io.Writer, v any) error {
 }
 
 func readLine(br *bufio.Reader, maxLen int) ([]byte, error) {
-	line, err := br.ReadBytes('\n')
-	if err != nil {
+	var out []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(out)+len(frag) > maxLen {
+			return nil, errors.New("control line too large")
+		}
+		out = append(out, frag...)
+		if err == nil {
+			return out, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
 		return nil, err
 	}
-	if len(line) > maxLen {
-		return nil, errors.New("control line too large")
-	}
-	return line, nil
 }
 
 func randHex(nBytes int) string {

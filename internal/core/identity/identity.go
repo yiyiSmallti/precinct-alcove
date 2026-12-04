@@ -68,8 +68,11 @@ func LoadOrCreate(path string) (*Identity, error) {
 // EnsureKey loads or creates this device's persistent Ed25519 private key.
 // It prefers the OS credential store (secrets) and falls back to fallbackPath
 // with 0600 permissions when secrets is nil or unavailable.
+// If identity already records a PublicKey, a transient read error never
+// generates a replacement key (which would silently break existing pairings).
 func (id *Identity) EnsureKey(identityPath, fallbackPath string, secrets SecretStore) (ed25519.PrivateKey, error) {
-	if priv, err := loadPrivateKey(fallbackPath, secrets); err == nil {
+	priv, err := loadPrivateKey(fallbackPath, secrets)
+	if err == nil {
 		pubB64 := base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
 		if id.PublicKey != pubB64 {
 			id.PublicKey = pubB64
@@ -78,6 +81,9 @@ func (id *Identity) EnsureKey(identityPath, fallbackPath string, secrets SecretS
 			}
 		}
 		return priv, nil
+	}
+	if id.PublicKey != "" || !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("load existing device key (refusing to overwrite): %w", err)
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -96,20 +102,47 @@ func (id *Identity) EnsureKey(identityPath, fallbackPath string, secrets SecretS
 }
 
 func loadPrivateKey(fallbackPath string, secrets SecretStore) (ed25519.PrivateKey, error) {
+	var secretErr error
 	if secrets != nil {
-		if raw, err := secrets.Get(deviceKeySecretName); err == nil && len(raw) == ed25519.PrivateKeySize {
-			return ed25519.PrivateKey(raw), nil
+		raw, err := secrets.Get(deviceKeySecretName)
+		if err == nil {
+			if len(raw) == ed25519.PrivateKeySize {
+				return ed25519.PrivateKey(raw), nil
+			}
+			return nil, errors.New("stored device key has invalid length")
+		}
+		if !isSecretNotFound(err) {
+			secretErr = err
 		}
 	}
 	if fallbackPath != "" {
-		if raw, err := os.ReadFile(fallbackPath); err == nil {
-			dec, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-			if err == nil && len(dec) == ed25519.PrivateKeySize {
+		raw, err := os.ReadFile(fallbackPath)
+		if err == nil {
+			dec, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
+			if derr == nil && len(dec) == ed25519.PrivateKeySize {
 				return ed25519.PrivateKey(dec), nil
 			}
+			return nil, errors.New("fallback device key file is damaged")
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
 		}
 	}
+	if secretErr != nil {
+		return nil, secretErr
+	}
 	return nil, os.ErrNotExist
+}
+
+func isSecretNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") || strings.Contains(msg, "no such")
 }
 
 func savePrivateKey(priv ed25519.PrivateKey, fallbackPath string, secrets SecretStore) error {

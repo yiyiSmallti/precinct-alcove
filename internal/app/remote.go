@@ -401,10 +401,41 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
+		saved, hasSaved := a.Tasks.Get(req.WorkspaceID, req.SessionID)
+		ws, wsErr := a.Workspaces.Find(req.WorkspaceID)
+		wantDir := ""
+		wantKind := ""
+		if hasSaved {
+			wantKind = saved.RuntimeKind()
+			if saved.Worktree != nil && saved.Worktree.Dir() != "" {
+				wantDir = saved.Worktree.Dir()
+			} else if wsErr == nil && ws != nil {
+				wantDir = ws.Dir
+			}
+		}
+		// Match the exact runtime owning this task (worktree dir + runtime kind)
+		// first so we never stop early on a shared runtime that doesn't own it.
 		for _, info := range a.RunningRuntimes() {
-			if a.RuntimeWorkspace(info.ID) == req.WorkspaceID {
-				if err := a.CancelSession(ctx, info.ID, req.SessionID); err == nil {
-					return map[string]bool{"cancelled": true}, nil
+			if a.RuntimeWorkspace(info.ID) != req.WorkspaceID {
+				continue
+			}
+			if wantDir != "" && info.Cwd != wantDir {
+				continue
+			}
+			if wantKind != "" && alrt.NormalizeKind(info.Kind) != wantKind {
+				continue
+			}
+			if err := a.CancelSession(ctx, info.ID, req.SessionID); err == nil {
+				return map[string]bool{"cancelled": true}, nil
+			}
+		}
+		// Fallback if task metadata was not saved yet: try workspace runtimes.
+		if !hasSaved {
+			for _, info := range a.RunningRuntimes() {
+				if a.RuntimeWorkspace(info.ID) == req.WorkspaceID {
+					if err := a.CancelSession(ctx, info.ID, req.SessionID); err == nil {
+						return map[string]bool{"cancelled": true}, nil
+					}
 				}
 			}
 		}

@@ -194,10 +194,30 @@ type LoginRequest struct {
 	// for browser OAuth code exchange).
 	ClientSecret string
 	// AgentID is the WeCom CorpApp AgentID for SSO QR login.
-	AgentID       string
-	BrowserOpener func(authURL string) error
+	AgentID string
+	// TrustPassphrase is a user-chosen secret shared across the user's own
+	// devices to derive a zero-knowledge AccountSecret for same-account
+	// auto-trust. Neither the passphrase nor any OAuth token is ever sent on
+	// the wire; only a per-session transcript HMAC is exchanged.
+	TrustPassphrase string
+	BrowserOpener   func(authURL string) error
 	// HTTPClient overrides http.DefaultClient when non-nil.
 	HTTPClient *http.Client
+}
+
+// DeriveAccountSecret derives a 32-byte key from accountKey and a user-chosen
+// trust passphrase. Returns nil when passphrase is empty.
+func DeriveAccountSecret(accountKey, passphrase string) []byte {
+	passphrase = strings.TrimSpace(passphrase)
+	if accountKey == "" || passphrase == "" {
+		return nil
+	}
+	h := sha256.New()
+	h.Write([]byte("alcove-account-secret-v1|"))
+	h.Write([]byte(accountKey))
+	h.Write([]byte("|"))
+	h.Write([]byte(passphrase))
+	return h.Sum(nil)
 }
 
 // VerifiedIdentity is returned after verifying an account with an identity provider.
