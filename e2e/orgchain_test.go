@@ -477,6 +477,24 @@ func TestOrgChain(t *testing.T) {
 		return
 	}
 
+	// ADR 0008 决定 4: with daily_bot.default_primary left at its default
+	// (device), a member's first approved device registers as the bot's
+	// primary. The chain starts with the cloud bot, so the member then moves
+	// it to the cloud on this settings page; it comes back here further down.
+	err = waitFor(func() bool { return strings.Contains(pageText(page()), "（本机）：主力") }, 30*time.Second)
+	r.step("首台批准的设备登记为日常 bot 的主力（ADR 0008：default_primary 默认 device）", err, lineWith(pageText(page()), "主力"))
+	if err != nil {
+		return
+	}
+	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"bot_primary": "cloud"}))
+	if err == nil {
+		err = waitFor(func() bool { return strings.Contains(pageText(page()), "云端：主力") }, 60*time.Second)
+	}
+	r.step("在设置页把日常 bot 的主力切到云端：插件显示云端为主力", err, lineWith(pageText(page()), "主力"))
+	if err != nil {
+		return
+	}
+
 	// In WeCom the member asks their bot for a reminder. The bot answers there;
 	// the reminder comes due while the rest of the chain runs and is looked
 	// for further down.
