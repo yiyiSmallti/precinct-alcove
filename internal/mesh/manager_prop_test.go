@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -62,20 +64,35 @@ func tokenOf(t *rapid.T, code string) string {
 // pairing token), the host lets a device in exactly when the model says so:
 // a trusted device only with its recorded key; an untrusted one by a fresh
 // pairing token, or by same-account trust only with a verified account proof
-// and only if it was never explicitly revoked — revocations surviving restarts
-// until the device is re-paired by code.
+// and an identity-provider token for that same account, and only if it was
+// never explicitly revoked — revocations surviving restarts until the device
+// is re-paired by code.
 //
 // Covers a77aa00 (#73): "同账号自动信任……持久化撤销记录（mesh/peers-revoked.json）";
-// "改用零知识 HMAC 账号互信" (an unverified account proof must not admit).
+// "改用零知识 HMAC 账号互信" (an unverified account proof must not admit);
+// d735f6e: "同账号信任向 IdP 核验" (a self-signed claim alone must not admit).
 func TestProp_TrustSurvivesRevocationAndRestart(t *testing.T) {
 	outer := t
+	// A stand-in GitHub API: tok-42 belongs to account 42, tok-43 to 43,
+	// anything else is rejected.
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer tok-42":
+			_, _ = w.Write([]byte(`{"id":42,"login":"u"}`))
+		case "Bearer tok-43":
+			_, _ = w.Write([]byte(`{"id":43,"login":"x"}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer idp.Close()
 	rapid.Check(t, func(t *rapid.T) {
 		dir, err := os.MkdirTemp(outer.TempDir(), "trust")
 		if err != nil {
 			t.Fatal(err)
 		}
 		hostKey := propKey(t)
-		binding := &auth.AccountBinding{AccountKey: auth.AccountKeyFor("github", "https://github.com", "42"), AutoTrustSameAccount: true}
+		binding := &auth.AccountBinding{AccountKey: auth.AccountKeyFor("github", idp.URL, "42"), AutoTrustSameAccount: true}
 		open := func() *Manager {
 			m := propManager(t, dir, "host", "", hostKey)
 			m.binding = binding
@@ -143,11 +160,13 @@ func TestProp_TrustSurvivesRevocationAndRestart(t *testing.T) {
 			case "account":
 				verified := rapid.Bool().Draw(t, "proofVerified")
 				subject := rapid.SampledFrom([]string{"42", "43"}).Draw(t, "subject")
-				claim := auth.SignClaim("github", "https://github.com", subject, "someone", dev, priv)
+				token := rapid.SampledFrom([]string{"tok-42", "tok-43", "tok-bad", ""}).Draw(t, "idpToken")
+				claim := auth.SignClaim("github", idp.URL, subject, "someone", dev, priv)
+				claim.ProofToken = token
 				remote.AuthClaim, _ = json.Marshal(claim)
 				remote.AccountVerified = verified
 				if _, trusted := trustedKey[dev]; !trusted {
-					want = verified && subject == "42" && !revoked[dev]
+					want = verified && subject == "42" && token == "tok-42" && !revoked[dev]
 				}
 			}
 			_, err := host.authorizeInbound(context.Background(), remote)
@@ -230,6 +249,7 @@ func TestProp_BroadcastNeverWaitsForAStalledController(t *testing.T) {
 		var sessions []*inboundSession
 		var recorders []*recordNotes
 		var closers []io.Closer
+		var served sync.WaitGroup // host-side rpc loops; Serve ends the rpc writer
 		var release sync.Once
 		releaseAll := func() {
 			release.Do(func() {
@@ -239,6 +259,7 @@ func TestProp_BroadcastNeverWaitsForAStalledController(t *testing.T) {
 				for _, s := range sessions {
 					close(s.done)
 				}
+				served.Wait()
 			})
 		}
 		defer releaseAll()
@@ -247,6 +268,11 @@ func TestProp_BroadcastNeverWaitsForAStalledController(t *testing.T) {
 			closers = append(closers, hs, cs)
 			s := &inboundSession{peer: TrustedPeer{DeviceID: fmt.Sprint("ctrl-", i)}, sc: hs, notifyCh: make(chan notifyItem, 128), done: make(chan struct{})}
 			s.rpc = jsonrpc.New(hs, hs, nil)
+			served.Add(1)
+			go func() {
+				defer served.Done()
+				_ = s.rpc.Serve(context.Background())
+			}()
 			go s.runNotifier()
 			if i >= stalled {
 				rec := &recordNotes{closed: make(chan struct{})}
