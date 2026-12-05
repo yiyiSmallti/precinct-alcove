@@ -761,35 +761,48 @@ func (m *Manager) BroadcastNotification(method string, params any) {
 	}
 }
 
-// handshakeAuthInfo returns the account claim and secret presented in a
-// handshake. withProof attaches the identity provider proof token to the
-// claim; it is only set on the initiator side of an explicit same-account
-// pairing (PairAccountPeer), never in ServerAuth (which any unauthenticated
-// client receives) and never for ordinary connections.
-func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw json.RawMessage, accountSecret []byte) {
+// handshakeAuthInfo returns, from one snapshot under m.mu, the account claim
+// presented in a handshake, the account secret and, when withProof is set,
+// a proof claim that also carries the identity provider token. The proof
+// claim is only used by the initiator of an explicit same-account pairing
+// (PairAccountPeer); the handshake releases it only after the target proved
+// the secret returned alongside it. Taking all three together keeps a
+// concurrent BindAccount from pairing one account's secret with another
+// account's token. The plain claim never carries the token, so ServerAuth
+// (which any unauthenticated client receives) and ordinary connections
+// never do.
+func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw, proofClaim json.RawMessage, accountSecret []byte) {
 	m.mu.Lock()
 	b := m.binding
 	proof := m.accountProof
+	var c auth.SignedAccountClaim
+	if b != nil {
+		c = b.Claim
+	}
 	if len(m.accountSecret) > 0 {
 		accountSecret = append([]byte(nil), m.accountSecret...)
 	}
 	m.mu.Unlock()
 	if b == nil {
-		return nil, accountSecret
+		return nil, nil, accountSecret
 	}
-	c := b.Claim
 	c.ProofToken = "" // never transmit reusable OAuth tokens unless explicitly pairing
 	c.ProofClientID = ""
+	claimRaw, _ = json.Marshal(c)
 	if withProof {
 		c.ProofToken = proof.Token
 		c.ProofClientID = proof.ClientID
+		proofClaim, _ = json.Marshal(c)
 	}
-	claimRaw, _ = json.Marshal(c)
-	return claimRaw, accountSecret
+	return claimRaw, proofClaim, accountSecret
 }
 
 func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr, pairToken string, expectedPub ed25519.PublicKey, requireAccountProof bool) (*RemoteClient, error) {
-	claimRaw, acctSec := m.handshakeAuthInfo(requireAccountProof)
+	// The claim carrying the reusable IdP proof token is handed to the
+	// handshake separately: it is sent only after the target device has
+	// proven the account secret, never to a device that merely claims to be
+	// on the same account.
+	claimRaw, proofClaim, acctSec := m.handshakeAuthInfo(requireAccountProof)
 	if requireAccountProof && len(acctSec) == 0 {
 		return nil, errors.New("同账号自动信任需要先设置账号互信口令，否则请使用一次性配对码")
 	}
@@ -799,6 +812,7 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		PrivateKey:    m.PrivateKey,
 		PairToken:     pairToken,
 		AuthClaim:     claimRaw,
+		ProofClaim:    proofClaim,
 		DirectAddrs:   m.DirectAddrs(),
 		AccountSecret: acctSec,
 	}
@@ -1023,7 +1037,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	hsCtx, hsCancel := context.WithTimeout(ctx, 15*time.Second)
 	stopCancel := context.AfterFunc(hsCtx, func() { _ = raw.Close() })
 
-	claimRaw, acctSec := m.handshakeAuthInfo(false)
+	claimRaw, _, acctSec := m.handshakeAuthInfo(false)
 	local := meshcrypto.LocalPeer{
 		DeviceID:      m.Identity.ID,
 		DeviceName:    m.Identity.Device,

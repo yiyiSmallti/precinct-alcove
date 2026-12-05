@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
@@ -254,5 +255,161 @@ func TestFix_ClientAcceptsLegacyServerAccountMAC(t *testing.T) {
 	_ = sc.Close()
 	if calls != 1 {
 		t.Fatalf("authorizer called %d times", calls)
+	}
+}
+
+// fakeServer 跑服务端一侧的握手到 ClientAuth 为止：legacyMAC 为真时像旧版服务端那样在
+// ServerAuth 里带 AccountMAC；之后回一个声称要令牌的中间 ack（MAC 由 ackMAC 给出），
+// 再把客户端随后发来的所有解密明文交给 got。
+func fakeServer(t *testing.T, b net.Conn, secret []byte, legacyMAC bool, ackMAC func(tr []byte) []byte, got chan<- []string) {
+	defer b.Close()
+	var plains []string
+	defer func() { got <- plains }()
+	srvKey := newKey(t)
+	chb, err := readRawFrame(b, maxHandshakeFrame)
+	if err != nil {
+		return
+	}
+	var cHello helloWire
+	_ = json.Unmarshal(chb, &cHello)
+	cpub, _ := ecdh.X25519().NewPublicKey(cHello.Ephemeral)
+	eph, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	nonce := make([]byte, 32)
+	_, _ = rand.Read(nonce)
+	sh, _ := json.Marshal(helloWire{Protocol: ProtocolVersion, Ephemeral: eph.PublicKey().Bytes(), Nonce: nonce})
+	_ = writeRawFrame(b, sh)
+	shared, _ := eph.ECDH(cpub)
+	tr := handshakeTranscript(chb, sh)
+	c2s, s2c, _ := deriveHandshakeAEADs(shared, tr)
+	sa := authPayload{DeviceID: "host", PublicKey: srvKey.Public().(ed25519.PublicKey), Signature: ed25519.Sign(srvKey, signInput("server", tr))}
+	if legacyMAC {
+		sa.AccountMAC = computeAccountMAC(secret, "server", tr)
+	}
+	sAuth, _ := json.Marshal(sa)
+	_ = writeRawFrame(b, sealHandshake(s2c, 1, sAuth, tr))
+	for seq := uint64(1); seq <= 2; seq++ {
+		enc, err := readRawFrame(b, maxHandshakeFrame)
+		if err != nil {
+			return
+		}
+		p, err := openHandshake(c2s, seq, enc, tr)
+		if err != nil {
+			return
+		}
+		plains = append(plains, string(p))
+		if seq == 1 {
+			ack, _ := json.Marshal(ackWire{OK: true, AccountMAC: ackMAC(tr), ClaimWanted: true})
+			_ = writeRawFrame(b, sealHandshake(s2c, 2, ack, tr))
+		}
+	}
+}
+
+// 带令牌的身份声明（ProofClaim）只在服务端证明了账号口令之后才离开客户端：
+// 冒充的服务端伪造中间 ack（没有 MAC 或 MAC 不对）时，客户端中止握手、令牌从未发出；
+// 旧版服务端在 ServerAuth 里已经证明了口令，令牌照旧随 ClientAuth 发出（兼容）。
+func TestFix_ProofClaimOnlyAfterServerAccountProof(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	local := func() LocalPeer {
+		return LocalPeer{DeviceID: "lap", PrivateKey: newKey(t), AccountSecret: secret,
+			AuthClaim: json.RawMessage(`{"proofToken":""}`), ProofClaim: json.RawMessage(`{"proofToken":"tok-reusable"}`)}
+	}
+	for _, tc := range []struct {
+		name   string
+		mac    func(tr []byte) []byte
+		legacy bool
+		leak   bool
+	}{
+		{"forged-interim-ack-no-mac", func([]byte) []byte { return nil }, false, false},
+		{"forged-interim-ack-wrong-mac", func(tr []byte) []byte { return computeAccountMAC([]byte("guess"), "server", tr) }, false, false},
+		{"legacy-server-proved-in-server-auth", func([]byte) []byte { return nil }, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := net.Pipe()
+			got := make(chan []string, 1)
+			go fakeServer(t, b, secret, tc.legacy, tc.mac, got)
+			sc, err := HandshakeClient(a, local(), nil)
+			if sc != nil {
+				_ = sc.Close()
+			}
+			_ = a.Close()
+			sent := strings.Join(<-got, "\n")
+			if !strings.Contains(sent, `"deviceId":"lap"`) {
+				t.Fatalf("fake server never read ClientAuth: %q", sent)
+			}
+			if leaked := strings.Contains(sent, "tok-reusable"); leaked != tc.leak {
+				t.Fatalf("token sent=%v, want %v (err=%v): %s", leaked, tc.leak, err, sent)
+			}
+			if !tc.legacy && err == nil {
+				t.Fatal("handshake with a server that failed its account proof succeeded")
+			}
+		})
+	}
+}
+
+// 真服务端（同一口令）：客户端先收到并核验服务端的口令证明，再补发带令牌的声明；
+// 服务端的授权回调只看到带令牌的那份，并且只调用一次。口令不同则授权回调看不到令牌。
+func TestFix_ProofClaimDeliveredToProvenServer(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	for _, tc := range []struct {
+		name      string
+		srvSecret []byte
+		wantTok   bool
+	}{
+		{"same-secret", secret, true},
+		{"other-secret", []byte("fedcba9876543210fedcba9876543210"), false},
+		{"no-secret", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer a.Close()
+			type res struct {
+				claims []string
+				err    error
+			}
+			done := make(chan res, 1)
+			go func() {
+				defer b.Close()
+				var claims []string
+				sc, err := HandshakeServer(b, LocalPeer{DeviceID: "host", PrivateKey: newKey(t), AccountSecret: tc.srvSecret}, func(p RemotePeer) error {
+					claims = append(claims, string(p.AuthClaim))
+					if !strings.Contains(string(p.AuthClaim), "tok-reusable") {
+						return errors.New("no proof token")
+					}
+					return nil
+				})
+				if sc != nil {
+					_ = sc.Close()
+				}
+				done <- res{claims, err}
+			}()
+			clientCalls := 0
+			sc, cerr := HandshakeClient(a, LocalPeer{DeviceID: "lap", PrivateKey: newKey(t), AccountSecret: secret,
+				AuthClaim: json.RawMessage(`{"proofToken":""}`), ProofClaim: json.RawMessage(`{"proofToken":"tok-reusable"}`)},
+				func(p RemotePeer) error {
+					clientCalls++
+					if !p.AccountVerified && !p.AccountProofPending {
+						return errors.New("server not proven")
+					}
+					return nil
+				})
+			if sc != nil {
+				_ = sc.Close()
+			}
+			_ = a.Close()
+			r := <-done
+			if len(r.claims) != 1 {
+				t.Fatalf("server authorizer called %d times: %v", len(r.claims), r.claims)
+			}
+			gotTok := strings.Contains(r.claims[0], "tok-reusable")
+			if gotTok != tc.wantTok {
+				t.Fatalf("server saw token=%v, want %v", gotTok, tc.wantTok)
+			}
+			if tc.wantTok && (cerr != nil || r.err != nil || clientCalls != 2) {
+				t.Fatalf("pairing failed: client=%v server=%v clientAuthCalls=%d", cerr, r.err, clientCalls)
+			}
+			if !tc.wantTok && cerr == nil {
+				t.Fatal("client handshake succeeded although the server rejected it")
+			}
+		})
 	}
 }

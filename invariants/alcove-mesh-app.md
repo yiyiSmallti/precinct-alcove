@@ -49,7 +49,7 @@ go test ./internal/mesh/crypto/ -run '^$' -fuzz FuzzReadRawFrame -fuzztime 60s  
 | INV-T2 | 降级最终性：SetPeerRole(readonly) 返回后，信任库与所有活动会话都是只读 | manager.go:597-633、677-690、901-948 | TLA+ + 真实代码反例 | 已修复（反例测试转正） | `internal/mesh/mesh_invariant_fixed_test.go`：`TestCex_RoleDowngradeLostForInflightSession`、`TestCex_ConnectUpsertRevertsRole`；TLC `MeshTrust_Fixed.cfg` | CEX-M3/M4：在途会话仍为 full；Connect 的 Upsert 把磁盘角色改回 full |
 | INV-M9 | 会话 Role 的读写互斥（无数据竞争） | manager.go:683（写，持 m.mu）vs 1071（读，不持锁） | -race | 已修复（反例测试转正） | `internal/mesh/mesh_invariant_fixed_test.go`：`TestCex_PeerRoleDataRace`（`-race`） | CEX-M5：race detector 报告 |
 | INV-M10 | Manager.Close 之后不存在可用会话 | manager.go:230-260、922-948 | 闸门注入测试 | 已修复（反例测试转正） | `internal/mesh/mesh_invariant_fixed_test.go`：`TestCex_SessionSurvivesClose` | CEX-M6：握手中的会话在 Close 后登记，仍能执行写方法 |
-| INV-M11 | 同账号自动信任需要对账号所有权的、不可离线猜测的证明 | manager.go:1021-1044、auth.go:149、237 | 端到端反例 | 已修复（反例测试转正） | `internal/mesh/mesh_invariant_fixed_test.go`：`TestCex_ForgedClaimPlusGuessedPassphraseGetsFullControl`（现走“被拒”分支）、`TestFix_SameAccountPairingVerifiedWithIdP`、`TestFix_ProofTokenOnlyOnExplicitAccountPairing` | CEX-M7：自签名声明 + CEX-C2 得到的口令 ⇒ 全新设备被写入信任库并获 full 控制 |
+| INV-M11 | 同账号自动信任需要对账号所有权的、不可离线猜测的证明 | manager.go:1021-1044、auth.go:149、237 | 端到端反例 | 已修复（反例测试转正） | `internal/mesh/mesh_invariant_fixed_test.go`：`TestCex_ForgedClaimPlusGuessedPassphraseGetsFullControl`（现走“被拒”分支）、`TestFix_SameAccountPairingVerifiedWithIdP`、`TestFix_ProofTokenOnlyOnExplicitAccountPairing`、`TestFix_ImpersonatingDeviceGetsNoProofToken`；`internal/mesh/crypto/e2ee_invariant_fixed_test.go`：`TestFix_ProofClaimOnlyAfterServerAccountProof`、`TestFix_ProofClaimDeliveredToProvenServer` | CEX-M7：自签名声明 + CEX-C2 得到的口令 ⇒ 全新设备被写入信任库并获 full 控制 |
 | INV-M12 | Upsert 更新已有记录时保留原 PairedAt | store.go:201-230（207 行先填 now，217 行保留分支为死代码） | 测试 | 已修复（反例测试转正） | `internal/mesh/mesh_invariant_fixed_test.go`：`TestCex_UpsertDoesNotPreservePairedAt` | CEX-M8：配对时间被改成现在 |
 | INV-M13 | 吊销表读/解析失败时 fail-closed（不把被吊销设备当作未吊销），MarkRevoked 不丢旧记录 | store.go:117-157 | 测试 | 已修复（反例测试转正） | `internal/mesh/mesh_invariant_fixed_test.go`：`TestCex_CorruptRevokedFileFailsOpen` | CEX-M9：IsRevoked 吞错返回 false；MarkRevoked 覆盖旧吊销 |
 | INV-M14 | 配对单向：仅加入方信任发起方，发起方需另行确认 | manager.go:511-548、986-1000 | 审查 | 不变量不成立（设计如此） | 注释 manager.go:511-512 “saves both sides as trusted peers” | 配对码一用，双方互相以 full 角色信任——文档化行为 |
@@ -109,10 +109,14 @@ go test ./internal/mesh/crypto/ -run '^$' -fuzz FuzzReadRawFrame -fuzztime 60s  
 
 - INV-C11 / INV-M11：服务端不再在 ServerAuth 里发 AccountMAC，只在最终 ack 里、且只发给已用同一口令证明过自己的客户端；
   同账号自动信任（authorizeInbound 路径 3）改为调用 `auth.VerifyClaimOwnership`，向身份提供方独立核验发起方出示的令牌。
-  令牌存于系统密钥库（`alcove/mesh-account-proof`），只在 `PairAccountPeer` 发起方的 ClientAuth 里出示，ServerAuth 与普通连接一律不带。
+  令牌存于系统密钥库（`alcove/mesh-account-proof`），只在 `PairAccountPeer` 发起方出示，ServerAuth 与普通连接一律不带。
+- 令牌出示顺序（Codex 在 alcove#78 指出）：发起方先在 ClientAuth 里只带不含令牌的声明并置 `claimFollows`；
+  服务端核验客户端口令后回一个中间 ack（`claimWanted` + 自己的 `accountMac`），客户端核验这份 MAC、再跑一次授权回调，
+  之后才用第 2 帧补发带令牌的声明，服务端据此授权并用第 3 帧回最终 ack。冒充设备（中继上用公开的账号摘要登记自己的公钥）
+  没有口令就给不出 MAC，拿不到令牌。旧版服务端在 ServerAuth 里已经证明了口令，令牌照旧随 ClientAuth 发出。
   残余风险（需要协议重设计，未做）：口令派生仍是无慢哈希的 SHA-256，HMAC 仍可离线验证——用户主动对一个伪造的“同账号设备”
-  发起 `PairAccountPeer` 时，对方仍能拿到发起方的 MAC（以及它出示的令牌）。根治需要 PAKE（如 CPace/SPAKE2）或在令牌出示前多一轮相互证明。
+  发起 `PairAccountPeer` 时，对方仍能拿到发起方的 MAC（可离线猜口令），但拿不到令牌。根治需要 PAKE（如 CPace/SPAKE2）。
 - 兼容性：旧客户端 ↔ 新服务端时，旧客户端在 ServerAuth 里收不到 MAC，它发起的 `PairAccountPeer` 会失败（配对码与已信任设备连接不受影响）；
   新客户端 ↔ 旧服务端照旧工作。旧版设备发来的同账号自动信任请求不带令牌，新服务端拒绝——需两端都升级并重新绑定账号（以便保存令牌）。
-  ack 新增可选字段 `accountMac`；中继注册新增可选字段 `proofTime`/`proofSig`；`AccountKeyFor`/`claimPayload` 对不含 `|` 的字段逐字节不变。
+  ack 新增可选字段 `accountMac`、`claimWanted`，ClientAuth 新增可选字段 `claimFollows`（只在新服务端核验过口令时才多走一轮）；中继注册新增可选字段 `proofTime`/`proofSig`；`AccountKeyFor`/`claimPayload` 对不含 `|` 的字段逐字节不变。
 

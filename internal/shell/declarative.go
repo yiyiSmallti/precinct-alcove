@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -254,18 +255,27 @@ func (s *Shell) submit(plugin, id string, f *settingsForm, action string) {
 
 // optionLabels are the labels the select shows, made unique (a repeated
 // label gets its value appended) so the chosen label maps back to exactly
-// one option.
+// one option. A label that still repeats, because a plugin's own label
+// already reads "<label>（<value>）" or two options are the same, gets a
+// number after it.
 func optionLabels(opts []fieldOption) []string {
 	count := map[string]int{}
 	for _, o := range opts {
 		count[o.Label]++
 	}
 	out := make([]string, len(opts))
+	seen := make(map[string]bool, len(opts))
 	for i, o := range opts {
-		out[i] = o.Label
+		l := o.Label
 		if count[o.Label] > 1 {
-			out[i] = o.Label + "（" + o.Value + "）"
+			l = o.Label + "（" + o.Value + "）"
 		}
+		base := l
+		for n := 2; seen[l]; n++ {
+			l = base + "（" + strconv.Itoa(n) + "）"
+		}
+		seen[l] = true
+		out[i] = l
 	}
 	return out
 }

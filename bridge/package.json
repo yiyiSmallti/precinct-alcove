@@ -12,5 +12,6 @@
   },
   "files": ["lib/index.js", "cordis.patch.yml"],
   "engines": { "dsh": ">=0.2.1-rc.5 <0.3.0" },
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "devDependencies": { "fast-check": "4.11.0" }
 }

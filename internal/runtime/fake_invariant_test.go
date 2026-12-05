@@ -28,6 +28,11 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// The property tests (manager_prop_test.go) run their own fake runtime.
+	if os.Getenv("ALCOVE_PROP_FAKE_RUNTIME") == "1" {
+		propFakeRuntime()
+		os.Exit(0)
+	}
 	if os.Getenv("INV_FAKE_RT") == "1" {
 		fakeRuntime()
 		os.Exit(0)

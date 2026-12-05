@@ -50,6 +50,12 @@ type LocalPeer struct {
 	// AuthClaim is an optional signed identity claim (e.g. OIDC/OAuth binding)
 	// presented inside the encrypted handshake payload.
 	AuthClaim json.RawMessage
+	// ProofClaim is an optional client-side variant of AuthClaim that carries
+	// a reusable identity-provider proof token. It replaces AuthClaim only
+	// after the server has proven knowledge of AccountSecret for this
+	// transcript, so a device that merely claims to be on the same account
+	// never receives the token. Servers ignore it.
+	ProofClaim json.RawMessage
 	// DirectAddrs are this device's reachable direct TCP addresses exchanged
 	// inside the encrypted handshake so both sides can dial each other directly.
 	DirectAddrs []string
@@ -92,6 +98,16 @@ type ackWire struct {
 	// AccountMAC is the server's account proof. It is only sent to clients
 	// that already proved knowledge of the same AccountSecret (see INV-C11).
 	AccountMAC []byte `json:"accountMac,omitempty"`
+	// ClaimWanted marks an interim ack: the client announced ClaimFollows and
+	// proved the account secret, so the server has sent its own proof above
+	// and now waits for the client's proof claim before authorizing.
+	ClaimWanted bool `json:"claimWanted,omitempty"`
+}
+
+// claimWire is the client's follow-up frame carrying its proof claim, sent
+// only after it has verified the server's AccountMAC.
+type claimWire struct {
+	AuthClaim json.RawMessage `json:"authClaim"`
 }
 
 type helloWire struct {
@@ -109,6 +125,9 @@ type authPayload struct {
 	AuthClaim   json.RawMessage `json:"authClaim,omitempty"`
 	DirectAddrs []string        `json:"directAddrs,omitempty"`
 	AccountMAC  []byte          `json:"accountMac,omitempty"`
+	// ClaimFollows (client only) asks the server to prove the account secret
+	// first; the client then sends its proof claim in a follow-up frame.
+	ClaimFollows bool `json:"claimFollows,omitempty"`
 }
 
 // SecureConn wraps an underlying stream with AES-256-GCM authenticated encryption.
@@ -220,18 +239,32 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 		}
 	}
 
-	// Build and send encrypted ClientAuth.
+	// Build and send encrypted ClientAuth. A proof claim (reusable IdP token)
+	// goes out only to a server that has already proven the account secret:
+	// a legacy server proves it in ServerAuth; otherwise the claim is
+	// deferred until the server's proof in the interim ack has been checked.
 	localPub := local.PrivateKey.Public().(ed25519.PublicKey)
 	sig := ed25519.Sign(local.PrivateKey, signInput("client", transcript))
+	claim := local.AuthClaim
+	deferClaim := false
+	if len(local.ProofClaim) > 0 {
+		switch {
+		case peer.AccountVerified:
+			claim = local.ProofClaim
+		case peer.AccountProofPending:
+			deferClaim = true
+		}
+	}
 	cAuth := authPayload{
-		DeviceID:    local.DeviceID,
-		DeviceName:  local.DeviceName,
-		PublicKey:   localPub,
-		Signature:   sig,
-		PairToken:   local.PairToken,
-		AuthClaim:   local.AuthClaim,
-		DirectAddrs: local.DirectAddrs,
-		AccountMAC:  computeAccountMAC(local.AccountSecret, "client", transcript),
+		DeviceID:     local.DeviceID,
+		DeviceName:   local.DeviceName,
+		PublicKey:    localPub,
+		Signature:    sig,
+		PairToken:    local.PairToken,
+		AuthClaim:    claim,
+		DirectAddrs:  local.DirectAddrs,
+		AccountMAC:   computeAccountMAC(local.AccountSecret, "client", transcript),
+		ClaimFollows: deferClaim,
 	}
 	cAuthPlain, err := json.Marshal(cAuth)
 	if err != nil {
@@ -257,6 +290,47 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 			return nil, fmt.Errorf("remote rejected connection: %s", ack.Error)
 		}
 		return nil, errors.New("remote rejected connection")
+	}
+	if ack.ClaimWanted {
+		// Interim ack: verify the server's account proof and re-authorize it
+		// BEFORE the proof claim leaves this device.
+		if !deferClaim {
+			return nil, errors.New("server requested a proof claim that was not offered")
+		}
+		want := computeAccountMAC(local.AccountSecret, "server", transcript)
+		if len(ack.AccountMAC) == 0 || !hmac.Equal(ack.AccountMAC, want) {
+			return nil, errors.New("server failed account proof; proof claim withheld")
+		}
+		peer.AccountProofPending = false
+		peer.AccountVerified = true
+		if auth != nil {
+			if err := auth(peer); err != nil {
+				return nil, fmt.Errorf("authorize server: %w", err)
+			}
+		}
+		claimPlain, err := json.Marshal(claimWire{AuthClaim: local.ProofClaim})
+		if err != nil {
+			return nil, err
+		}
+		if err := writeRawFrame(raw, sealHandshake(hsC2S, 2, claimPlain, transcript)); err != nil {
+			return nil, fmt.Errorf("send proof claim: %w", err)
+		}
+		finEnc, err := readRawFrame(raw, maxHandshakeFrame)
+		if err != nil {
+			return nil, fmt.Errorf("read server ack: %w", err)
+		}
+		finPlain, err := openHandshake(hsS2C, 3, finEnc, transcript)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt server ack: %w", err)
+		}
+		var fin ackWire
+		if err := json.Unmarshal(finPlain, &fin); err != nil || !fin.OK || fin.ClaimWanted {
+			if fin.Error != "" {
+				return nil, fmt.Errorf("remote rejected connection: %s", fin.Error)
+			}
+			return nil, errors.New("remote rejected connection")
+		}
+		return newSecureConn(raw, peer, shared, transcript, true)
 	}
 	if peer.AccountProofPending {
 		peer.AccountProofPending = false
@@ -369,17 +443,39 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 		sendServerAck(raw, hsS2C, transcript, false, err.Error())
 		return nil, err
 	}
-	if auth != nil {
-		if err := auth(peer); err != nil {
-			sendServerAck(raw, hsS2C, transcript, false, err.Error())
-			return nil, fmt.Errorf("authorize client: %w", err)
-		}
-	}
 	var ackMAC []byte
 	if peer.AccountVerified {
 		ackMAC = computeAccountMAC(local.AccountSecret, "server", transcript)
 	}
-	if err := writeServerAck(raw, hsS2C, transcript, ackWire{OK: true, AccountMAC: ackMAC}); err != nil {
+	ackSeq := uint64(2)
+	if cAuth.ClaimFollows && peer.AccountVerified {
+		// The client proved the account secret and holds back its proof claim
+		// until we prove it too: send our proof, then read the claim.
+		if err := writeServerAck(raw, hsS2C, 2, transcript, ackWire{OK: true, AccountMAC: ackMAC, ClaimWanted: true}); err != nil {
+			return nil, fmt.Errorf("send server ack: %w", err)
+		}
+		clEnc, err := readRawFrame(raw, maxHandshakeFrame)
+		if err != nil {
+			return nil, fmt.Errorf("read proof claim: %w", err)
+		}
+		clPlain, err := openHandshake(hsC2S, 2, clEnc, transcript)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt proof claim: %w", err)
+		}
+		var cl claimWire
+		if err := json.Unmarshal(clPlain, &cl); err != nil {
+			return nil, fmt.Errorf("decode proof claim: %w", err)
+		}
+		peer.AuthClaim = cl.AuthClaim
+		ackSeq, ackMAC = 3, nil
+	}
+	if auth != nil {
+		if err := auth(peer); err != nil {
+			writeServerAck(raw, hsS2C, ackSeq, transcript, ackWire{OK: false, Error: err.Error()})
+			return nil, fmt.Errorf("authorize client: %w", err)
+		}
+	}
+	if err := writeServerAck(raw, hsS2C, ackSeq, transcript, ackWire{OK: true, AccountMAC: ackMAC}); err != nil {
 		return nil, fmt.Errorf("send server ack: %w", err)
 	}
 
@@ -387,12 +483,12 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 }
 
 func sendServerAck(raw io.Writer, hsS2C cipher.AEAD, transcript []byte, ok bool, errMsg string) error {
-	return writeServerAck(raw, hsS2C, transcript, ackWire{OK: ok, Error: errMsg})
+	return writeServerAck(raw, hsS2C, 2, transcript, ackWire{OK: ok, Error: errMsg})
 }
 
-func writeServerAck(raw io.Writer, hsS2C cipher.AEAD, transcript []byte, ack ackWire) error {
+func writeServerAck(raw io.Writer, hsS2C cipher.AEAD, seq uint64, transcript []byte, ack ackWire) error {
 	b, _ := json.Marshal(ack)
-	return writeRawFrame(raw, sealHandshake(hsS2C, 2, b, transcript))
+	return writeRawFrame(raw, sealHandshake(hsS2C, seq, b, transcript))
 }
 
 func verifyPeerAuth(role string, p authPayload, transcript []byte, localPub ed25519.PublicKey, accountSecret []byte) (RemotePeer, error) {
@@ -642,6 +738,11 @@ func readRawFrame(r io.Reader, maxLen int) ([]byte, error) {
 	}
 	buf := make([]byte, n)
 	if _, err := io.ReadFull(r, buf); err != nil {
+		// The length came in, so the stream ended inside a frame: it was cut
+		// short, not closed. Only an end between frames reads as io.EOF.
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
 	return buf, nil

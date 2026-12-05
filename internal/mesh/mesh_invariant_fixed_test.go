@@ -369,13 +369,23 @@ func TestFix_ProofTokenOnlyOnExplicitAccountPairing(t *testing.T) {
 		Claim: auth.SignClaim("github", "https://github.com", "1", "", "dev", m.PrivateKey)}
 	m.accountProof = accountProof{Token: "tok-secret", ClientID: "corp"}
 	for _, withProof := range []bool{false, true} {
-		raw, _ := m.handshakeAuthInfo(withProof)
+		raw, proofRaw, _ := m.handshakeAuthInfo(withProof)
 		var c auth.SignedAccountClaim
 		if err := json.Unmarshal(raw, &c); err != nil {
 			t.Fatal(err)
 		}
-		if got := c.ProofToken != ""; got != withProof {
-			t.Fatalf("withProof=%v: claim carries token=%v", withProof, got)
+		if c.ProofToken != "" {
+			t.Fatalf("withProof=%v: plain claim carries the token", withProof)
+		}
+		if !withProof {
+			if proofRaw != nil {
+				t.Fatal("proof claim returned for an ordinary connection")
+			}
+			continue
+		}
+		var pc auth.SignedAccountClaim
+		if err := json.Unmarshal(proofRaw, &pc); err != nil || pc.ProofToken != "tok-secret" {
+			t.Fatalf("proof claim missing the token: %s", proofRaw)
 		}
 	}
 }
@@ -405,4 +415,88 @@ func TestFix_ConnectAfterRevokeNotRegistered(t *testing.T) {
 	if st, _ := local.PeerStatuses(); len(st) != 0 {
 		t.Fatalf("revoked peer listed: %+v", st)
 	}
+}
+
+// 同账号配对时，冒充的设备（在中继上用同一个公开的账号摘要登记自己的公钥）拿不到发起方的
+// 身份提供方令牌：令牌只在对方先证明了账号口令之后才发出。没有口令或猜错口令的冒充者，
+// 在握手里看到的身份声明都不带令牌，配对失败。
+func TestFix_ImpersonatingDeviceGetsNoProofToken(t *testing.T) {
+	key := auth.AccountKeyFor("github", "https://github.com", "583231")
+	for _, tc := range []struct{ name, pass string }{
+		{"no-passphrase", ""},
+		{"wrong-passphrase", "dragon43"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			evilKey := invKey(t)
+			evil := meshcrypto.LocalPeer{DeviceID: "host", PrivateKey: evilKey,
+				AuthClaim: mustJSON(t, auth.SignClaim("github", "https://github.com", "583231", "u", "host", evilKey))}
+			if tc.pass != "" {
+				evil.AccountSecret = auth.DeriveAccountSecret(key, tc.pass)
+			}
+			var mu sync.Mutex
+			var seen []string
+			go func() {
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go func() {
+						defer c.Close()
+						_, _ = meshcrypto.HandshakeServer(c, evil, func(p meshcrypto.RemotePeer) error {
+							mu.Lock()
+							seen = append(seen, string(p.AuthClaim))
+							mu.Unlock()
+							return nil // 冒充者什么都接受，只想拿令牌
+						})
+					}()
+				}
+			}()
+
+			lap, _ := newInvManager(t, "lap")
+			lap.binding = &auth.AccountBinding{Provider: "github", Issuer: "https://github.com", Subject: "583231", Display: "u",
+				AccountKey: key, AutoTrustSameAccount: true,
+				Claim: auth.SignClaim("github", "https://github.com", "583231", "u", "lap", lap.PrivateKey)}
+			lap.accountSecret = auth.DeriveAccountSecret(key, "dragon42")
+			lap.accountProof = accountProof{Token: "tok-lap-reusable", ClientID: "corp"}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			rc, err := lap.PairAccountPeer(ctx, relay.PeerPresence{
+				DeviceID:  "host",
+				PublicKey: base64.StdEncoding.EncodeToString(invPub(evilKey)),
+				Addrs:     []string{ln.Addr().String()},
+			})
+			if err == nil {
+				_ = rc.Close()
+				t.Fatal("pairing with an impersonating device succeeded")
+			}
+			if _, trusted, _ := lap.Peers.Get("host"); trusted {
+				t.Fatal("impersonating device was recorded as trusted")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(seen) == 0 {
+				t.Fatal("impersonator never saw the client's auth payload; test is not exercising the handshake")
+			}
+			for _, c := range seen {
+				if strings.Contains(c, "tok-lap-reusable") {
+					t.Fatalf("impersonating device received the reusable IdP token: %s", c)
+				}
+			}
+		})
+	}
+}
+
+func mustJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
