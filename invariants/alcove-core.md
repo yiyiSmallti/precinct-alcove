@@ -7,6 +7,7 @@ internal/hostipc、internal/jsonrpc、internal/update、internal/netproxy、inte
 状态取值：
 - **已证明**：Z3，或对完整有限域的穷举/模型检验（写明域与模型↔代码对应）。
 - **反例**：在真实代码上复现，有失败的 `*_invariant_cex_test.go`（`-tags invariants_cex`）。
+- **已修复（反例测试转正）**：代码已修，原反例测试移到同包不带 tag 的 `*_invariant_fixed_test.go`，`go test ./...` 就跑并通过。
 - **仅测试未证伪**：属性测试、差分测试、模糊测试、`-race` 随机交错。
 - **未处理**：只有模型反例或只读代码得出的疑点，未在真实代码上确认。
 
@@ -67,4 +68,10 @@ internal/hostipc、internal/jsonrpc、internal/update、internal/netproxy、inte
 | INV-DIAG-2 | 凭据库中的每个秘密都不出现在诊断包里 | diag/diag.go:170-180；core/credentials/credentials.go:181-200 | 测试 | 已修复（反例测试转正） | `diag_invariant_fixed_test.go`：`TestCexSecretWithTrailingNewlineLeaks` | CEX-DIAG-1：秘密带尾随换行时登记原值，日志里不带换行的密钥原样导出 |
 | INV-DSH-1 | setEnv 后与 key 不分大小写同名的变量恰一个、在末尾，其余原样保序，不改调用方切片 | dsh/cli.go:250-259 | PBT（2 万例） | 仅测试未证伪 | `TestInvSetEnvSingleCaseInsensitive` | — |
 
-统计：共 52 条；已证明 4；反例 16；仅测试未证伪 30；未处理 2。
+统计：共 52 条；已证明 4；反例 2（INV-UPD-4、INV-UPD-5，均在依赖 mygo 内部，见下）；已修复（反例测试转正）14；仅测试未证伪 30；未处理 2。
+
+未修的两条：
+- INV-UPD-4（CEX-UPD-1，降级）：mygo 的签名只覆盖归档的 SHA-256，清单里的 version 不在签名内，Alcove 拿不到
+  归档与版本之间的任何绑定（下载、验签、安装都在 mygo 的 `Update.Install` 内部完成）。要修须改 mygo 的发布与
+  签名格式（例如签 `版本 || SHA-256`，或在归档里放签名的版本并在安装前核对），属上游的协议级改动。
+- INV-UPD-5（CEX-UPD-2，超长数字段）：比较在 mygo 的 `internal/update.Compare` 里，Alcove 无法替换；须上游修。
