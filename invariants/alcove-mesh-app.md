@@ -74,7 +74,7 @@ go test ./internal/mesh/crypto/ -run '^$' -fuzz FuzzReadRawFrame -fuzztime 60s  
 | INV-A5 | SaveBinding 永不把 ProofToken 写盘、不改调用方对象；解绑后读回 nil | auth.go:600-630 | 测试 | 仅测试未证伪 | `TestInv_BindingNeverPersistsProofToken` | — |
 | INV-A6 | AccountKeyFor 单射：不同 (provider, issuer, subject) ⇒ 不同 AccountKey | auth.go:117-126 | Z3 字符串 + 测试 | 已修复（反例测试转正） | `internal/mesh/auth/auth_invariant_fixed_test.go`：`TestCex_AccountKeyNotInjective`（字段不含 `\|` 时编码与旧版逐字节相同） | `proofs/.../account_key.py`、`TestCex_AccountKeyNotInjective` | CEX-A1：`("https://idp\|x","u")` 与 `("https://idp","x\|u")` 撞键 |
 | INV-A7 | claimPayload 编码单射（签名不能在不同声明间搬运） | auth.go:173-176 | 测试 | 已修复（反例测试转正） | `internal/mesh/auth/auth_invariant_fixed_test.go`：`TestCex_ClaimSignatureTransplant` | CEX-A2：同一签名验证通过另一组 issuer/subject |
-| INV-A8 | 企业微信 Subject 的 corp 前缀来自 IdP 应答 | wecom_feishu.go:159-215（211 行 `firstNonEmpty(corpID, out.CorpID)`） | httptest 反例 | 已修复（反例测试转正） | `internal/mesh/auth/auth_invariant_fixed_test.go`：`TestCex_WeComCorpFromCaller` | CEX-A3：调用方传入的 corpID 覆盖 IdP 的 corpid |
+| INV-A8 | 企业微信 Subject 的 corp 前缀来自 IdP 应答 | wecom_feishu.go:159-215（211 行 `firstNonEmpty(corpID, out.CorpID)`） | httptest 反例 | 已修复（反例测试转正） | `internal/mesh/auth/auth_invariant_fixed_test.go`：`TestCex_WeComCorpFromCaller`。IdP 给出 corpid 时以 IdP 为准；真实企业微信的 auth/getuserinfo 不返回 corpid，此时仍回退到声明里的 corp（令牌本身按企业签发），不另外拒绝，否则同账号信任在企业微信上无法使用（`e2e/mesh_test.go` 的 TestMeshWeComAndFeishuAuth） | CEX-A3：调用方传入的 corpID 覆盖 IdP 的 corpid |
 | INV-A9 | OAuth 回环回调只接受 state 正确的请求，其他请求不影响登录 | wecom_feishu.go:355-411（auth.go:323 起 LoginPKCE 同样模式） | 测试 | 已修复（反例测试转正） | `internal/mesh/auth/auth_invariant_fixed_test.go`：`TestCex_LoopbackCallbackAbortedByForeignRequest` | CEX-A4：本机任意进程/网页一个错 state 请求即终止登录 |
 
 ## 五、应用层 internal/app

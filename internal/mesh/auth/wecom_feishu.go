@@ -211,7 +211,6 @@ func verifyWeComToken(ctx context.Context, client *http.Client, apiBase, corpID,
 	// The corp namespace must come from the identity provider's answer; the
 	// caller-supplied corpID is only a fallback when the IdP omits it.
 	effectiveCorp := firstNonEmpty(out.CorpID, corpID)
-	corpFromCaller := strings.TrimSpace(out.CorpID) == "" && effectiveCorp != ""
 	if effectiveCorp != "" {
 		sub = effectiveCorp + "/" + sub
 	}
@@ -230,13 +229,12 @@ func verifyWeComToken(ctx context.Context, client *http.Client, apiBase, corpID,
 		proof = token + ":" + code
 	}
 	return &VerifiedIdentity{
-		Provider:       ProviderWeCom,
-		Issuer:         apiBase,
-		Subject:        sub,
-		Display:        disp,
-		ProofToken:     proof,
-		ProofClientID:  effectiveCorp,
-		corpFromCaller: corpFromCaller,
+		Provider:      ProviderWeCom,
+		Issuer:        apiBase,
+		Subject:       sub,
+		Display:       disp,
+		ProofToken:    proof,
+		ProofClientID: effectiveCorp,
 	}, nil
 }
 

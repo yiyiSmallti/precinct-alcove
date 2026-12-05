@@ -267,10 +267,6 @@ type VerifiedIdentity struct {
 	Display       string
 	ProofToken    string // verified access token (stored in OS keychain, never in auth.json)
 	ProofClientID string
-
-	// corpFromCaller is set when the WeCom corp namespace of Subject was taken
-	// from the caller-supplied ClientID because the IdP did not return one.
-	corpFromCaller bool
 }
 
 // VerifyClaimOwnership checks the claim's Ed25519 signature AND independently
@@ -296,11 +292,10 @@ func VerifyClaimOwnership(ctx context.Context, c SignedAccountClaim, expectedDev
 	if err != nil {
 		return fmt.Errorf("independent identity verification failed: %w", err)
 	}
-	if v.corpFromCaller {
-		// ProofClientID comes from the peer's own claim; a namespace the IdP
-		// did not confirm proves nothing.
-		return errors.New("identity provider did not confirm the WeCom corp ID")
-	}
+	// A WeCom access token is issued per corp, but auth/getuserinfo does not
+	// echo the corp ID, so when the IdP omits it the namespace falls back to
+	// the claim's ProofClientID (as the binding device's own login did).
+	// Whenever the IdP does name a corp, that one is used.
 	if AccountKeyFor(v.Provider, v.Issuer, v.Subject) != expectedAccountKey {
 		return errors.New("verified identity does not match expected account")
 	}
