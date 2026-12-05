@@ -1,8 +1,7 @@
-//go:build invariants_cex
-
 package auth
 
-// 反例测试（预期失败）：go test -tags invariants_cex ./internal/mesh/auth/ -run Cex -v
+// 已修复的反例测试（原 *_invariant_cex_test.go，带 invariants_cex 标签；修复后转为普通测试）。
+// 断言的是不变量本身，见 invariants/alcove-mesh-app.md。
 
 import (
 	"context"

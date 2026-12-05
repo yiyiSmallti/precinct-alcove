@@ -1,8 +1,7 @@
-//go:build invariants_cex
-
 package app
 
-// 反例测试（预期失败）：go test -tags invariants_cex ./internal/app/ -run Cex -v
+// 已修复的反例测试（原 *_invariant_cex_test.go，带 invariants_cex 标签；修复后转为普通测试）。
+// 断言的是不变量本身，见 invariants/alcove-mesh-app.md。
 
 import (
 	"encoding/json"
@@ -131,3 +130,40 @@ var (
 	_ = time.Second
 	_ alrt.ApprovalRequest
 )
+
+// ---------- 修复后的补充回归测试 ----------
+
+// 修复 CEX-P3 后，完全控制的对端拿到的是脱敏的代理 URL；它把设置原样存回时口令不丢，
+// 改成新的代理 URL（含新口令）时按新的保存。
+func TestFix_RemoteSettingsSaveKeepsRedactedProxyPassword(t *testing.T) {
+	a := invApp(t)
+	st, _ := a.Settings()
+	st.NetworkProxy = netproxy.Settings{Mode: "manual", URL: "http://corpuser:S3cr3t-Pa55@proxy.corp:8080"}
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := a.BuildSnapshot(mesh.RoleFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(snap.Settings), "S3cr3t-Pa55") {
+		t.Fatalf("full peer snapshot contains proxy password: %s", snap.Settings)
+	}
+	peer := mesh.TrustedPeer{DeviceID: "p", Role: mesh.RoleFull}
+	if _, err := a.HandleRemoteRequest(t.Context(), peer, mesh.MethodSettingsSave, snap.Settings); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := a.Settings(); got.NetworkProxy.URL != "http://corpuser:S3cr3t-Pa55@proxy.corp:8080" {
+		t.Fatalf("round trip through a remote device lost the proxy password: %q", got.NetworkProxy.URL)
+	}
+	var edited Settings
+	_ = json.Unmarshal(snap.Settings, &edited)
+	edited.NetworkProxy.URL = "http://other:n3w@proxy2.corp:8080"
+	raw, _ := json.Marshal(edited)
+	if _, err := a.HandleRemoteRequest(t.Context(), peer, mesh.MethodSettingsSave, raw); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := a.Settings(); got.NetworkProxy.URL != "http://other:n3w@proxy2.corp:8080" {
+		t.Fatalf("new proxy URL from remote not saved: %q", got.NetworkProxy.URL)
+	}
+}

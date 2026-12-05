@@ -1,16 +1,16 @@
-//go:build invariants_cex
-
 package mesh
 
-// 反例测试（预期失败）：
-//   go test -tags invariants_cex ./internal/mesh/ -run Cex -v
-//   go test -tags invariants_cex -race ./internal/mesh/ -run TestCex_PeerRoleDataRace -v   （数据竞争需 -race）
+// 已修复的反例测试（原 *_invariant_cex_test.go，带 invariants_cex 标签；修复后转为普通测试）。
+// 断言的是不变量本身，见 invariants/alcove-mesh-app.md。
 
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -19,6 +19,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
 	meshcrypto "github.com/yiyiSmallti/precinct-alcove/internal/mesh/crypto"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
 )
 
 // gatedRemote 在 127.0.0.1 上监听，作为“远端设备”跑真实 HandshakeServer；
@@ -282,5 +283,126 @@ func TestCex_RevokeVsAuthorizeInboundStress(t *testing.T) {
 		if _, ok, _ := host.Peers.Get("lap"); ok {
 			t.Fatalf("iteration %d: RevokePeer returned but peer is back in trust store (IsRevoked=%v)", i, host.Peers.IsRevoked("lap"))
 		}
+	}
+}
+
+// ---------- 修复后的补充回归测试 ----------
+
+// 修复 CEX-M7/CEX-C2 之后，同账号配对仍然可用：发起方在握手里出示身份提供方令牌，
+// 响应方用 VerifyClaimOwnership 向 IdP 独立核验；口令 MAC 由响应方在确认发起方之后才发出。
+// 令牌错误/属于别的账号/缺失、或口令不同，都不能获得信任。
+func TestFix_SameAccountPairingVerifiedWithIdP(t *testing.T) {
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer tok-host", "Bearer tok-lap":
+			_, _ = w.Write([]byte(`{"id":583231,"login":"u"}`))
+		case "Bearer tok-other":
+			_, _ = w.Write([]byte(`{"id":999,"login":"x"}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer idp.Close()
+	bind := func(m *Manager, tok, pass string) {
+		key := auth.AccountKeyFor("github", idp.URL, "583231")
+		m.binding = &auth.AccountBinding{Provider: "github", Issuer: idp.URL, Subject: "583231", Display: "u",
+			AccountKey: key, AutoTrustSameAccount: true,
+			Claim: auth.SignClaim("github", idp.URL, "583231", "u", m.Identity.ID, m.PrivateKey)}
+		m.accountSecret = auth.DeriveAccountSecret(key, pass)
+		m.accountProof = accountProof{Token: tok}
+	}
+	for _, tc := range []struct {
+		name, tok, pass string
+		ok              bool
+	}{
+		{"valid", "tok-lap", "dragon42", true},
+		{"other-account-token", "tok-other", "dragon42", false},
+		{"bad-token", "tok-bad", "dragon42", false},
+		{"no-token", "", "dragon42", false},
+		{"wrong-passphrase", "tok-lap", "dragon43", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, _ := newInvManager(t, "host")
+			host.listenAddr = "127.0.0.1:0"
+			bind(host, "tok-host", "dragon42")
+			if err := host.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			defer host.Close()
+			lap, _ := newInvManager(t, "lap")
+			bind(lap, tc.tok, tc.pass)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			rc, err := lap.PairAccountPeer(ctx, relay.PeerPresence{
+				DeviceID:  "host",
+				PublicKey: base64.StdEncoding.EncodeToString(invPub(host.PrivateKey)),
+				Addrs:     host.DirectAddrs(),
+			})
+			_, hostTrustsLap, _ := host.Peers.Get("lap")
+			_, lapTrustsHost, _ := lap.Peers.Get("host")
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("same-account pairing failed: %v", err)
+				}
+				defer rc.Close()
+				if !hostTrustsLap || !lapTrustsHost {
+					t.Fatalf("trust not recorded: host->lap=%v lap->host=%v", hostTrustsLap, lapTrustsHost)
+				}
+				return
+			}
+			if err == nil || hostTrustsLap || lapTrustsHost {
+				t.Fatalf("pairing must fail: err=%v host->lap=%v lap->host=%v", err, hostTrustsLap, lapTrustsHost)
+			}
+		})
+	}
+}
+
+// 修复 CEX-M7 时新增的令牌只在显式同账号配对的发起方出示：服务端（ServerAuth 发给任何
+// 未认证客户端）和普通连接都不带令牌。
+func TestFix_ProofTokenOnlyOnExplicitAccountPairing(t *testing.T) {
+	m, _ := newInvManager(t, "dev")
+	m.binding = &auth.AccountBinding{Provider: "github", Issuer: "https://github.com", Subject: "1",
+		Claim: auth.SignClaim("github", "https://github.com", "1", "", "dev", m.PrivateKey)}
+	m.accountProof = accountProof{Token: "tok-secret", ClientID: "corp"}
+	for _, withProof := range []bool{false, true} {
+		raw, _ := m.handshakeAuthInfo(withProof)
+		var c auth.SignedAccountClaim
+		if err := json.Unmarshal(raw, &c); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.ProofToken != ""; got != withProof {
+			t.Fatalf("withProof=%v: claim carries token=%v", withProof, got)
+		}
+	}
+}
+
+// 连接在被吊销期间完成握手时，Connect 不登记出站连接，返回的连接已关闭。
+func TestFix_ConnectAfterRevokeNotRegistered(t *testing.T) {
+	local, _ := newInvManager(t, "local")
+	addr, rk, entered, release := gatedRemote(t, "phone")
+	trustPeer(t, local, "phone", rk, []string{addr})
+	done := make(chan *RemoteClient, 1)
+	go func() {
+		rc, _ := local.Connect(context.Background(), "phone")
+		done <- rc
+	}()
+	<-entered
+	if err := local.RevokePeer("phone"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if rc := <-done; rc != nil {
+		select {
+		case <-rc.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("connection to a device revoked during the handshake is still open")
+		}
+	}
+	if st, _ := local.PeerStatuses(); len(st) != 0 {
+		t.Fatalf("revoked peer listed: %+v", st)
 	}
 }

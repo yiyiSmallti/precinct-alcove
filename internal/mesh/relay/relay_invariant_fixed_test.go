@@ -1,11 +1,12 @@
-//go:build invariants_cex
-
 package relay
 
-// 反例测试（预期失败）：go test -tags invariants_cex ./internal/mesh/relay/ -run Cex -v
+// 已修复的反例测试（原 *_invariant_cex_test.go，带 invariants_cex 标签；修复后转为普通测试）。
+// 断言的是不变量本身，见 invariants/alcove-mesh-app.md。
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"testing"
 	"time"
 )
@@ -67,5 +68,65 @@ func TestCex_RelayListAnyAccount(t *testing.T) {
 	resp := snoop.read(t)
 	if len(resp.Peers) > 0 {
 		t.Fatalf("unbound client enumerated another account's devices: %+v", resp.Peers)
+	}
+}
+
+// ---------- 修复后的补充回归测试 ----------
+
+// 修复 CEX-R1 后，真正持有私钥的设备（带签名证明）仍能在旧控制连接未断开时重新注册、
+// 取回自己的在线身份；过期的证明、换了公钥的证明都不行。
+func TestFix_RelayProvenRegistrationReclaimsPresence(t *testing.T) {
+	_, addr := startRelay(t)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+	reg := func(at time.Time, key ed25519.PrivateKey, pubKey string) ctrlMsg {
+		m := ctrlMsg{Type: "register", DeviceID: "dev", PublicKey: pubKey}
+		signRegistration(&m, key, at)
+		return m
+	}
+	stale, ack := dialCtrl(t, addr, reg(time.Now(), priv, pubB64))
+	if !ack.OK {
+		t.Fatal(ack)
+	}
+	if _, ack := dialCtrl(t, addr, reg(time.Now().Add(-10*time.Minute), priv, pubB64)); ack.OK {
+		t.Fatal("expired proof accepted")
+	}
+	_, other, _ := ed25519.GenerateKey(nil)
+	otherPub := base64.StdEncoding.EncodeToString(other.Public().(ed25519.PublicKey))
+	if _, ack := dialCtrl(t, addr, reg(time.Now(), other, otherPub)); ack.OK {
+		t.Fatal("proof for a different key took over the device id")
+	}
+	fresh, ack := dialCtrl(t, addr, reg(time.Now(), priv, pubB64))
+	if !ack.OK {
+		t.Fatalf("owner could not reclaim its presence: %+v", ack)
+	}
+	if got := stale.read(t); got.Type != "eof" {
+		t.Fatalf("stale control connection not replaced: %+v", got)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = Dial(ctx, addr, "friend", "", "dev")
+	}()
+	if got := fresh.read(t); got.Type != "incoming" {
+		t.Fatalf("dial not delivered to the reclaimed presence: %+v", got)
+	}
+}
+
+// 修复 CEX-R2 后，绑定了账号的设备仍能列出同账号的其他设备。
+func TestFix_RelayListOwnAccount(t *testing.T) {
+	_, addr := startRelay(t)
+	if _, ack := dialCtrl(t, addr, ctrlMsg{Type: "register", DeviceID: "a", PublicKey: "pa", AccountKey: "K"}); !ack.OK {
+		t.Fatal(ack)
+	}
+	b, ack := dialCtrl(t, addr, ctrlMsg{Type: "register", DeviceID: "b", PublicKey: "pb", AccountKey: "K"})
+	if !ack.OK {
+		t.Fatal(ack)
+	}
+	if err := writeJSONLine(b.c, ctrlMsg{Type: "list_account", AccountKey: "K"}); err != nil {
+		t.Fatal(err)
+	}
+	if resp := b.read(t); len(resp.Peers) != 1 || resp.Peers[0].DeviceID != "a" {
+		t.Fatalf("own account listing broken: %+v", resp)
 	}
 }

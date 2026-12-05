@@ -27,14 +27,15 @@ InvOneAlive 除外（窗口太窄，未复现，不计为反例）。
 ## gdb 固定调度（真实代码，CEX-SC-1 / CEX-SC-2）
 
 ```sh
-INV_GDB=1 invariants/proofs/alcove-core/gdb/run.sh stuck_starting      # 期望 FAIL：state is "starting"
-INV_GDB=1 invariants/proofs/alcove-core/gdb/run.sh running_after_stop  # 期望 FAIL：state is "running" with pid 0
+INV_GDB=1 invariants/proofs/alcove-core/gdb/run.sh stuck_starting      # 修复前 FAIL：state is "starting"；修复后 PASS
+INV_GDB=1 invariants/proofs/alcove-core/gdb/run.sh running_after_stop  # 修复前 FAIL：state is "running" with pid 0；修复后 PASS
 ```
 
-`run.sh` 以 `-tags invariants_cex -gcflags='all=-N -l'` 编译 sidecar 的测试二进制，在 gdb non-stop 模式下把
-`(*plugin).launch` 的 goroutine 停在 `manager.go:203`（setState(Starting) 之前）或 `manager.go:235`
-（判定成功并解锁之后、setState(Running) 之前），让 Stop 在窗口内跑完，再放行。每次都复现（确定性调度）。
-需要 gdb（/usr/bin/gdb）。
+`run.sh` 以 `-gcflags='all=-N -l'` 编译 sidecar 的测试二进制，在 gdb non-stop 模式下把
+`(*plugin).launch` 的 goroutine 停在设置 Starting 之前（修复前 `manager.go:203`，修复后 `:205`）或判定成功并解锁之后
+（修复前 `:235`，在 setState(Running) 之前；修复后 Running 已在判定的锁内设置，取解锁后最近的 `:243`），
+让 Stop 在窗口内跑完，再放行。确定性调度。修复（fix-A）之后两个调度都 PASS：Stop 之后状态为 stopped，可以再次 Start。
+需要 gdb（/usr/bin/gdb）。改动 manager.go 时要同步 .gdb 里的行号。
 
 ## Z3（python3 -I）
 
@@ -59,6 +60,7 @@ go test -race -tags invariants_cex -run TestCex -v ./internal/runtime/ ./interna
   ./internal/plugins/... ./internal/update/ ./internal/diag/
 ```
 
-这些测试按设计失败（每个失败就是一个反例）。不加 tag 时不编译，`go test ./...` 保持全绿。
+修复之后，已修好的反例测试移到同包的 `*_invariant_fixed_test.go`（不带 tag，`go test ./...` 就跑，应当通过）；
+仍带 `invariants_cex` tag 的只剩没修的（目前是 `internal/update` 的 CEX-UPD-1、CEX-UPD-2，见清单），它们按设计失败。
 pkg 的 semver 差分测试与反例需要 node 与 node-semver（默认 `/opt/node22/bin/node`、
 `/opt/node-tools/node_modules`，可用 `INV_NODE`、`INV_NODE_PATH` 改），缺失时跳过。

@@ -200,7 +200,11 @@ func (m *Manager) Start(ctx context.Context, spec Spec) error {
 
 // launch runs one attempt; on failure it hands over to the crash path.
 func (p *plugin) launch(ctx context.Context, gen int) error {
-	p.setState(Starting, "")
+	// A Stop since Start (or the backoff) let go of p.mu has already set
+	// the state for this generation; starting it again would stick.
+	if !p.setStateFor(gen, Starting, "") {
+		return ErrNotRunning
+	}
 	pr, err := p.spawn()
 	if err == nil {
 		// Published before the handshake so Stop can end a start in progress.
@@ -231,8 +235,14 @@ func (p *plugin) launch(ctx context.Context, gen int) error {
 		return ErrNotRunning
 	}
 	if err == nil {
+		// Under the same lock as the check above, so a Stop cannot come
+		// between them and be overwritten.
+		p.state = Running
+		status := p.statusLocked()
 		p.mu.Unlock()
-		p.setState(Running, "")
+		if p.m.OnState != nil {
+			p.m.OnState(p.name, status)
+		}
 		go p.supervise(pr, gen)
 		return nil
 	}
@@ -552,7 +562,7 @@ func (m *Manager) running(cap string) []*plugin {
 		out = append(out, p)
 	}
 	m.mu.Unlock()
-	sort.Slice(out, func(i, j int) bool { return out[i].spec.Name < out[j].spec.Name })
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name }) // spec changes under p.mu
 	keep := out[:0]
 	for _, p := range out {
 		p.mu.Lock()

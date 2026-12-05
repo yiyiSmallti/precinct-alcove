@@ -1,8 +1,8 @@
-//go:build invariants_cex && !windows
+//go:build !windows
 
 package sidecar
 
-// 反例测试：go test -race -tags invariants_cex -run TestCex ./internal/plugins/sidecar/
+// 原反例测试（CEX-SC-1/2/3），修复后转正：go test -race -run TestCex ./internal/plugins/sidecar/
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 // CEX-SC-1 / CEX-SC-2 的窗口只有几条指令宽：Start 解锁后到 launch 的 setState(Starting)
 // 加锁之间、launch 判定解锁后到 setState(Running) 之间。并发压测 30 万次未撞上，
 // 因此用 gdb 固定调度复现（见文件末尾的 *Sched 测试与 invariants/proofs/alcove-core/gdb/）。
+// 修复后：Starting 按代号在锁内设置（Stop 之后不再设置），Running 与判定在同一把锁内设置。
 
 // CEX-SC-3：running() 在不持 p.mu 的情况下读 p.spec.Name 排序，
 // 而 Start 在 p.mu 下整体写 p.spec。-race 下报数据竞争。
@@ -40,7 +41,7 @@ func TestCexSidecarSpecRace(t *testing.T) {
 }
 
 // CEX-SC-1 的固定调度版：在 gdb non-stop 模式下把 Start 的 goroutine 冻结在
-// manager.go:203（launch 的 setState(Starting) 之前），其间跑完 Stop，再放行。
+// launch 设置 Starting 之前（修复后 manager.go:205），其间跑完 Stop，再放行。
 // 运行：invariants/proofs/alcove-core/gdb/run.sh stuck_starting
 func TestCexSidecarStuckStartingSched(t *testing.T) {
 	if os.Getenv("INV_GDB") != "1" {
@@ -60,7 +61,8 @@ func TestCexSidecarStuckStartingSched(t *testing.T) {
 	}
 }
 
-// CEX-SC-2 的固定调度版：冻结在 manager.go:235（判定成功并解锁之后、setState(Running) 之前）。
+// CEX-SC-2 的固定调度版：修复前冻结在 manager.go:235（判定成功并解锁之后、setState(Running) 之前）；
+// 修复后 Running 在判定的锁内设置，冻结点取解锁之后最近的一行（manager.go:243，通知 OnState 之前）。
 // 运行：invariants/proofs/alcove-core/gdb/run.sh running_after_stop
 func TestCexSidecarRunningAfterStopSched(t *testing.T) {
 	if os.Getenv("INV_GDB") != "1" {
