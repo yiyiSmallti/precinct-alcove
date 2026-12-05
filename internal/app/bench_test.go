@@ -1,10 +1,17 @@
 package app
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
 // BenchmarkStartup is the core's cold start to ready, without a window:
@@ -43,4 +50,86 @@ func BenchmarkStartup(b *testing.B) {
 			}
 		})
 	}
+}
+
+// BenchmarkStartupSidecars is a restart with four installed plugins that
+// each run a Node sidecar (a minimal one: what is measured is Alcove's
+// side, process start and handshake). Needs ALCOVE_E2E_NODE.
+func BenchmarkStartupSidecars(b *testing.B) {
+	node := os.Getenv("ALCOVE_E2E_NODE")
+	if node == "" {
+		b.Skip("ALCOVE_E2E_NODE not set")
+	}
+	data := filepath.Join(b.TempDir(), "data")
+	sec := &memSecrets{m: map[string][]byte{}}
+	cfg := Config{DataDir: data, AlcoveVersion: "0.1.0", Node: node, Secrets: sec, MeshListenAddr: "127.0.0.1:0", AllowUnsigned: true}
+	a, err := New(cfg)
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	const plugins = 4
+	for i := 0; i < plugins; i++ {
+		name := fmt.Sprintf("@bench/side%d", i)
+		tgz := sidecarPackage(b, b.TempDir(), name)
+		plan, err := a.Plugins.Prepare(ctx, tgz)
+		if err != nil || !plan.OK() {
+			b.Fatalf("prepare: %v %v", err, plan)
+		}
+		if _, err := a.Plugins.Install(ctx, plan); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		a, err := New(cfg)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := a.Start(ctx); err != nil {
+			b.Fatal(err)
+		}
+		for i := 0; i < plugins; i++ {
+			name := fmt.Sprintf("@bench/side%d", i)
+			if st, _ := a.Sidecars.Status(name); st.State != sidecar.Running {
+				b.Fatalf("%s: %+v", name, st)
+			}
+		}
+		b.StopTimer()
+		a.Close()
+		b.StartTimer()
+	}
+}
+
+// sidecarPackage writes a plugin package whose Node sidecar answers hello.
+func sidecarPackage(b *testing.B, dir, name string) string {
+	b.Helper()
+	script := `const rl = require("readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.method === "hello") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { name: ` + strconv.Quote(name) + `, version: "1.0.0", uiContributions: [] } }) + "\n");
+  else if (m.method === "shutdown") { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }) + "\n"); process.exit(0); }
+  else if (m.id !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "no" } }) + "\n");
+});
+`
+	manifest, _ := json.Marshal(map[string]any{"name": name, "version": "1.0.0",
+		"alcove": map[string]any{"protocol": 1, "host": ">=0.1.0", "sidecar": map[string]string{"node": "side.cjs"}}})
+	tgz := filepath.Join(dir, "p.tgz")
+	f, err := os.Create(tgz)
+	if err != nil {
+		b.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{{"package.json", manifest}, {"side.cjs", []byte(script)}} {
+		tw.WriteHeader(&tar.Header{Name: "package/" + file.name, Mode: 0o644, Size: int64(len(file.data)), Typeflag: tar.TypeReg})
+		tw.Write(file.data)
+	}
+	tw.Close()
+	gz.Close()
+	f.Close()
+	return tgz
 }

@@ -419,11 +419,16 @@ func (a *App) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Sidecars are separate processes: start them side by side, so a
+	// start waits for the slowest handshake, not for their sum.
+	var started sync.WaitGroup
 	for _, r := range recs {
 		if !r.Incomplete && r.Sidecar != "" {
-			a.Sidecars.Start(ctx, a.sidecarSpec(r))
+			spec := a.sidecarSpec(r)
+			started.Go(func() { a.Sidecars.Start(ctx, spec) })
 		}
 	}
+	started.Wait()
 	if len(a.cfg.Preinstall) > 0 {
 		go a.preinstall(ctx)
 	}
