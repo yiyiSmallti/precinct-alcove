@@ -111,6 +111,10 @@ type workspacePinBucket struct {
 	inFlight  uint64
 	items     []storedPin
 	acked     map[string]ackedPin
+	// seenAck is ackSeq as of the snapshot rev describes: acknowledgements
+	// with a later gen were committed after that view, so a repeated or
+	// delayed frame of the same rev must not prune them.
+	seenAck uint64
 }
 
 func pinImageDigest(b64 string) string {
@@ -623,6 +627,7 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 		h.a.preview.pins = map[string]*workspacePinBucket{}
 	}
 	var prevInFlight uint64
+	seenAck := entryAckSeq
 	if cur := h.a.preview.pins[w.ID]; cur != nil {
 		if cur.runtimeID == runtimeID {
 			if rev < cur.rev {
@@ -630,11 +635,16 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 				return nil
 			}
 			prevInFlight = cur.inFlight
-			// Merge ONLY acknowledgements committed while SyncPins was hashing (ap.gen > entryAckSeq);
-			// acknowledgements from before SyncPins started that have disappeared from items stay pruned!
+			// Merge ONLY acknowledgements committed while SyncPins was hashing (ap.gen > entryAckSeq),
+			// or, for a repeat of the stored rev, after that rev was first seen (ap.gen > cur.seenAck);
+			// acknowledgements older than the view this snapshot describes that have disappeared from
+			// items stay pruned!
+			if rev == cur.rev {
+				seenAck = cur.seenAck
+			}
 			var concurrentAck bool
 			for id, ap := range cur.acked {
-				if ap.gen > entryAckSeq {
+				if ap.gen > entryAckSeq || (rev == cur.rev && ap.gen > cur.seenAck) {
 					stillPresentAcked[id] = ap
 					concurrentAck = true
 				}
@@ -660,9 +670,29 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 			}
 			return errors.New("这个工作区还有别处的标注没发出")
 		} else {
-			if old := h.a.preview.prior[w.ID][runtimeID]; old != nil && rev < old.rev {
-				h.a.preview.mu.Unlock()
-				return nil
+			if old := h.a.preview.prior[w.ID][runtimeID]; old != nil {
+				if rev < old.rev {
+					h.a.preview.mu.Unlock()
+					return nil
+				}
+				if rev == old.rev {
+					// A repeat of the rev this owner last stored: keep what
+					// was acknowledged after that view.
+					seenAck = old.seenAck
+					for id, ap := range old.acked {
+						if ap.gen > old.seenAck {
+							stillPresentAcked[id] = ap
+						}
+					}
+					filtered := stored[:0]
+					for _, sp := range stored {
+						if ack, ok := stillPresentAcked[sp.ID]; ok && matchesAckedPin(sp, ack) {
+							continue
+						}
+						filtered = append(filtered, sp)
+					}
+					stored = filtered
+				}
 			}
 			// Taking over: remember the previous owner's acknowledgements.
 			if h.a.preview.prior == nil {
@@ -671,7 +701,7 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 			if h.a.preview.prior[w.ID] == nil {
 				h.a.preview.prior[w.ID] = map[string]*workspacePinBucket{}
 			}
-			h.a.preview.prior[w.ID][cur.runtimeID] = &workspacePinBucket{runtimeID: cur.runtimeID, rev: cur.rev, acked: cur.acked}
+			h.a.preview.prior[w.ID][cur.runtimeID] = &workspacePinBucket{runtimeID: cur.runtimeID, rev: cur.rev, acked: cur.acked, seenAck: cur.seenAck}
 		}
 	}
 	delete(h.a.preview.prior[w.ID], runtimeID)
@@ -681,6 +711,7 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 		inFlight:  prevInFlight,
 		items:     stored,
 		acked:     stillPresentAcked,
+		seenAck:   seenAck,
 	}
 	h.a.preview.mu.Unlock()
 	return nil
