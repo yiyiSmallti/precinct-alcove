@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 
@@ -146,7 +147,7 @@ func (a *Assembler) Workspace(ctx context.Context, profile string) (err error) {
 		// precedence is the same in new and old workspaces.
 		sort.SliceStable(recs, func(i, j int) bool { return recs[i].InstalledAt.Before(recs[j].InstalledAt) })
 		for _, r := range recs {
-			if r.Incomplete || !has(r.Targets, Personal) {
+			if r.Incomplete || !slices.Contains(r.Targets, Personal) {
 				continue
 			}
 			if err := a.Plugins.AddToProfile(ctx, r.Name, profile); err != nil {
@@ -167,13 +168,4 @@ func (a *Assembler) Delete(profile string) error {
 		return errors.New("refusing to delete this profile")
 	}
 	return os.RemoveAll(dir)
-}
-
-func has(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }

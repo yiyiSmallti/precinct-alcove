@@ -131,13 +131,6 @@ func hostOf(addr string) string {
 	return addr
 }
 
-func firstOf(list []string) string {
-	if len(list) == 0 {
-		return ""
-	}
-	return list[0]
-}
-
 // otherSettings is the settings tab of updates and diagnostics.
 func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()

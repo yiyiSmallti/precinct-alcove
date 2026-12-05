@@ -634,17 +634,6 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	return rc, nil
 }
 
-// Disconnect closes an outbound connection to deviceID without revoking trust.
-func (m *Manager) Disconnect(deviceID string) {
-	m.mu.Lock()
-	rc := m.outbound[deviceID]
-	delete(m.outbound, deviceID)
-	m.mu.Unlock()
-	if rc != nil {
-		_ = rc.Close()
-	}
-}
-
 // RevokePeer removes deviceID from the trust store, persists an explicit
 // revocation so same-account auto-trust cannot silently rejoin, and immediately
 // terminates all inbound and outbound E2EE sessions with that device.

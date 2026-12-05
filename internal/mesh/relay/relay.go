@@ -130,16 +130,6 @@ func (s *Server) Serve(ln net.Listener) error {
 	}
 }
 
-// Addr returns the listening address after Serve/ListenAndServe starts.
-func (s *Server) Addr() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ln == nil {
-		return ""
-	}
-	return s.ln.Addr().String()
-}
-
 // Close shuts down the relay listener and active control connections.
 func (s *Server) Close() error {
 	s.mu.Lock()

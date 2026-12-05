@@ -118,17 +118,6 @@ func (r Result) StderrTail(n int) []string {
 	return lines
 }
 
-// IncompatibleVersion reports whether dsh refused a package because its
-// engines.dsh (or dsh peer) range does not cover the runtime version.
-func (r Result) IncompatibleVersion() bool {
-	for _, d := range r.Diagnostics() {
-		if strings.Contains(d, "is incompatible with dsh") {
-			return true
-		}
-	}
-	return false
-}
-
 // Run executes dsh with args and returns its result; a non-zero exit is an *Error.
 func (c *CLI) Run(ctx context.Context, args ...string) (Result, error) {
 	if !c.Available() {

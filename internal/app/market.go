@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
@@ -132,7 +133,7 @@ func (a *App) preinstallOne(ctx context.Context, path string) (bool, error) {
 		}
 	}
 	switch {
-	case cur == nil && contains(offered, p.Name):
+	case cur == nil && slices.Contains(offered, p.Name):
 		return false, nil // uninstalled by the user
 	case cur != nil && cur.Incomplete:
 		return false, nil // the plugin page offers the cleanup
@@ -159,7 +160,7 @@ func (a *App) preinstallOne(ctx context.Context, path string) (bool, error) {
 
 // offer adds name to the shipped packages installed once (preinstalled.json).
 func offer(listPath string, offered []string, name string) error {
-	if contains(offered, name) {
+	if slices.Contains(offered, name) {
 		return nil
 	}
 	return fsutil.WriteJSON(listPath, append(offered, name), 0o600)
@@ -203,13 +204,4 @@ func requiredFirst(paths []string) []string {
 		place(path, map[string]bool{})
 	}
 	return out
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }

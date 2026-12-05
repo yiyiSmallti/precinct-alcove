@@ -692,7 +692,7 @@ func (s *Session) applyLive(params json.RawMessage) bool {
 		if t.Done {
 			return false // the result has it all
 		}
-		t.Output = tail(t.Output+d.Text, outputMax)
+		t.Output = Tail(t.Output+d.Text, outputMax)
 		return true
 	case "compaction":
 		if d.Compaction == "" || s.closed[d.Compaction] {
@@ -709,8 +709,8 @@ func (s *Session) applyLive(params json.RawMessage) bool {
 	return false
 }
 
-// tail is the last max bytes of text, cut on a rune boundary.
-func tail(text string, max int) string {
+// Tail is the last max bytes of text, cut on a rune boundary.
+func Tail(text string, max int) string {
 	if len(text) <= max {
 		return text
 	}

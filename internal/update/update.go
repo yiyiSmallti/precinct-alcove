@@ -47,9 +47,6 @@ type Updater interface {
 	Relaunch()
 }
 
-// ErrDisabled is returned by Check in builds that cannot update themselves.
-var ErrDisabled = mygo.ErrUpdatesDisabled
-
 // MyGo is the Updater of a real build.
 type MyGo struct {
 	mu   sync.Mutex

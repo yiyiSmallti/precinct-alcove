@@ -452,7 +452,7 @@ func (h *Host) rollbackAdd(ctx context.Context, plan *Plan, stored string, done 
 	if all, err := h.load(); err == nil {
 		all[p.Name] = Installed{
 			Name: p.Name, Version: p.Version, SHA256: plan.SHA256, Stored: stored,
-			DshBundle: p.Dsh.Bundle != nil, DshStore: contains(done, StoreProfile), Profiles: withoutStore(done), SignedBy: plan.SignedBy, InstalledAt: time.Now().UTC(), Incomplete: true,
+			DshBundle: p.Dsh.Bundle != nil, DshStore: slices.Contains(done, StoreProfile), Profiles: withoutStore(done), SignedBy: plan.SignedBy, InstalledAt: time.Now().UTC(), Incomplete: true,
 		}
 		h.save(all)
 	}
@@ -503,7 +503,7 @@ func (h *Host) replace(ctx context.Context, plan *Plan, stored string) (*Install
 	profiles := append([]string(nil), plan.Profiles...)
 	if h.DSH.Available() && p.Dsh.Bundle != nil {
 		for _, prof := range old.Profiles {
-			if _, err := os.Stat(h.DSH.ProfileDir(prof)); err == nil && !contains(profiles, prof) {
+			if _, err := os.Stat(h.DSH.ProfileDir(prof)); err == nil && !slices.Contains(profiles, prof) {
 				profiles = append(profiles, prof)
 			}
 		}
@@ -536,7 +536,7 @@ func (h *Host) replace(ctx context.Context, plan *Plan, stored string) (*Install
 			if all, err := h.load(); err == nil {
 				rec := old
 				rec.Profiles, rec.Incomplete = withoutStore(append(oldAt, profiles...)), true
-				rec.DshStore = h.ownsStore(old) || contains(done, StoreProfile)
+				rec.DshStore = h.ownsStore(old) || slices.Contains(done, StoreProfile)
 				all[p.Name] = rec
 				h.save(all)
 			}
@@ -646,20 +646,11 @@ func stepError(step, profile string, err error) *StepError {
 func withoutStore(profiles []string) []string {
 	var out []string
 	for _, prof := range profiles {
-		if prof != StoreProfile && !contains(out, prof) {
+		if prof != StoreProfile && !slices.Contains(out, prof) {
 			out = append(out, prof)
 		}
 	}
 	return out
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // Uninstall removes the package from every target profile, then from the
@@ -752,7 +743,7 @@ func (h *Host) AddToProfile(ctx context.Context, name, profile string) error {
 		if rec.DshStore {
 			targets = append(targets, StoreProfile)
 		}
-		if contains(rec.Profiles, profile) {
+		if slices.Contains(rec.Profiles, profile) {
 			targets = append(targets, profile)
 		}
 		if err := h.undo(ctx, name, targets); err != nil {
@@ -766,7 +757,7 @@ func (h *Host) AddToProfile(ctx context.Context, name, profile string) error {
 		all[name] = rec
 		return h.save(all)
 	}
-	if contains(rec.DshPendingProfiles, StoreProfile) {
+	if slices.Contains(rec.DshPendingProfiles, StoreProfile) {
 		if err := h.undo(ctx, name, []string{StoreProfile}); err != nil {
 			return err
 		}
@@ -782,14 +773,14 @@ func (h *Host) AddToProfile(ctx context.Context, name, profile string) error {
 	}
 	old := rec
 	previous := ""
-	if contains(rec.Profiles, profile) {
+	if slices.Contains(rec.Profiles, profile) {
 		m, err := h.DSH.ReadProfile(profile)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		if err == nil {
 			previous = m.Dependencies[name]
-			if !contains(rec.DshPendingProfiles, profile) && m.HasBundle(name) && previous == "file:"+rec.Stored {
+			if !slices.Contains(rec.DshPendingProfiles, profile) && m.HasBundle(name) && previous == "file:"+rec.Stored {
 				return nil
 			}
 		}
@@ -802,7 +793,7 @@ func (h *Host) AddToProfile(ctx context.Context, name, profile string) error {
 	// Keep ownership and unfinished validation recorded across a process exit.
 	// An update made without dsh may still have the previous archive here.
 	rec.DshPending = true
-	if !contains(rec.DshPendingProfiles, profile) {
+	if !slices.Contains(rec.DshPendingProfiles, profile) {
 		rec.DshPendingProfiles = append(append([]string{}, rec.DshPendingProfiles...), profile)
 	}
 	all[name] = rec
@@ -1080,7 +1071,7 @@ func (h *Host) migratePending(rec *Installed) {
 		targets = append(targets, StoreProfile)
 	}
 	for _, profile := range targets {
-		if !contains(rec.DshPendingProfiles, profile) {
+		if !slices.Contains(rec.DshPendingProfiles, profile) {
 			rec.DshPendingProfiles = append(rec.DshPendingProfiles, profile)
 		}
 	}
