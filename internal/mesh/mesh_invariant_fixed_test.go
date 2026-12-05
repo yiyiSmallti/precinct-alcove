@@ -369,13 +369,23 @@ func TestFix_ProofTokenOnlyOnExplicitAccountPairing(t *testing.T) {
 		Claim: auth.SignClaim("github", "https://github.com", "1", "", "dev", m.PrivateKey)}
 	m.accountProof = accountProof{Token: "tok-secret", ClientID: "corp"}
 	for _, withProof := range []bool{false, true} {
-		raw, _ := m.handshakeAuthInfo(withProof)
+		raw, proofRaw, _ := m.handshakeAuthInfo(withProof)
 		var c auth.SignedAccountClaim
 		if err := json.Unmarshal(raw, &c); err != nil {
 			t.Fatal(err)
 		}
-		if got := c.ProofToken != ""; got != withProof {
-			t.Fatalf("withProof=%v: claim carries token=%v", withProof, got)
+		if c.ProofToken != "" {
+			t.Fatalf("withProof=%v: plain claim carries the token", withProof)
+		}
+		if !withProof {
+			if proofRaw != nil {
+				t.Fatal("proof claim returned for an ordinary connection")
+			}
+			continue
+		}
+		var pc auth.SignedAccountClaim
+		if err := json.Unmarshal(proofRaw, &pc); err != nil || pc.ProofToken != "tok-secret" {
+			t.Fatalf("proof claim missing the token: %s", proofRaw)
 		}
 	}
 }
