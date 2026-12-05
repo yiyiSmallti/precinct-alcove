@@ -13,9 +13,11 @@ import (
 	"io"
 	"os"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -202,13 +204,70 @@ func Inspect(tgz string) (*Package, error) {
 			return nil, fmt.Errorf("duplicate or non-file package.json")
 		}
 		p = &Package{}
-		if err := json.Unmarshal(data, p); err != nil {
+		if err := json.Unmarshal(exactKeys(data, reflect.TypeOf(p)), p); err != nil {
 			return nil, fmt.Errorf("%s: package.json: %w", tgz, err)
 		}
 		if p.Name == "" || p.Version == "" {
 			return nil, fmt.Errorf("%s: package.json has no name or version", tgz)
 		}
 	}
+}
+
+// exactKeys drops, from every object decoded into a struct of type t, the
+// keys that name a field only up to case folding ("Scripts", "ſcripts" for
+// "scripts"). encoding/json would let such a key overwrite the field;
+// npm, pnpm and Node read package.json keys exactly, so the checks must
+// see what they see. Anything that is not an object of the expected shape
+// is left for json.Unmarshal to report.
+func exactKeys(data []byte, t reflect.Type) []byte {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	var obj map[string]json.RawMessage
+	switch t.Kind() {
+	case reflect.Struct:
+		if json.Unmarshal(data, &obj) != nil || obj == nil {
+			return data
+		}
+		fields := map[string]reflect.Type{}
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if !f.IsExported() || name == "-" {
+				continue
+			}
+			if name == "" {
+				name = f.Name
+			}
+			fields[name] = f.Type
+		}
+		for k, v := range obj {
+			if ft, ok := fields[k]; ok {
+				obj[k] = exactKeys(v, ft)
+				continue
+			}
+			for name := range fields {
+				if strings.EqualFold(k, name) {
+					delete(obj, k)
+					break
+				}
+			}
+		}
+	case reflect.Map:
+		if json.Unmarshal(data, &obj) != nil || obj == nil {
+			return data
+		}
+		for k, v := range obj {
+			obj[k] = exactKeys(v, t.Elem())
+		}
+	default:
+		return data
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return data
+	}
+	return out
 }
 
 // Problem is one reason a package cannot be installed.
@@ -357,6 +416,7 @@ func satisfies(version, rng string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("version %q: %w", version, err)
 	}
+	rng = npmComparators(rng)
 	c, err := semver.NewConstraint(rng)
 	if err != nil {
 		return false, err
@@ -368,7 +428,11 @@ func satisfies(version, rng string) (bool, error) {
 	// names a prerelease of the same major.minor.patch (">=0.2.1-rc.5 <0.3.0"
 	// admits 0.2.1-rc.7 but not 0.2.2-rc.1; "1.0.0 - 2.0.0" admits none).
 	// Masterminds is looser, so check only those sets, prereleases enabled.
-	for _, set := range strings.Split(rng, "||") {
+	sets := strings.Split(rng, "||")
+	if slices.ContainsFunc(sets, anySet) {
+		return false, nil
+	}
+	for _, set := range sets {
 		eligible := false
 		for _, m := range prereleaseRe.FindAllStringSubmatch(set, -1) {
 			if pv, err := semver.NewVersion(m[1]); err == nil &&
@@ -379,7 +443,10 @@ func satisfies(version, rng string) (bool, error) {
 		if !eligible {
 			continue
 		}
-		sc, err := semver.NewConstraint(set)
+		// node-semver drops comparators that admit every version; with
+		// prereleases enabled Masterminds would hold 0.0.0's back.
+		fields := slices.DeleteFunc(strings.Fields(set), anySet)
+		sc, err := semver.NewConstraint(strings.Join(fields, " "))
 		if err != nil {
 			return false, err
 		}
@@ -389,6 +456,144 @@ func satisfies(version, rng string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// comparatorRe is one comparator of a range: operator, partial version
+// (major, minor, patch, each a number or x), prerelease, build.
+var comparatorRe = regexp.MustCompile(`^(>=|<=|>|<|=|~>|~|\^)?v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+
+// npmComparators rewrites the comparators Masterminds reads differently
+// from node-semver into node-semver's own expansion: an operator on "*"
+// (">=*" is any version, ">*" none), ">=0.0.0" (any), ">" on a partial
+// version (">1.1" is ">=1.2.0", which no 1.2.0 prerelease meets), "<" and
+// "<=" on one ("<1.1" is "<1.1.0-0", which no 1.1.0 prerelease meets), "~0.0.0"
+// (">=0.0.0 <0.1.0-0"; Masterminds sets no upper bound) and hyphen ranges
+// ("1.2 - 2" is ">=1.2.0 <3.0.0-0", "1 - *" is ">=1.0.0"). Anything it does
+// not recognise is left as it is.
+func npmComparators(rng string) string {
+	sets := strings.Split(rng, "||")
+	for i, set := range sets {
+		if m := hyphenRe.FindStringSubmatch(set); m != nil {
+			sets[i] = npmHyphen(m[1:6], m[6:11])
+			continue
+		}
+		if strings.Contains(set, " - ") {
+			continue
+		}
+		fields := strings.Fields(set)
+		for j, f := range fields {
+			m := comparatorRe.FindStringSubmatch(f)
+			if m == nil || m[1] == "" || m[6] != "" {
+				continue
+			}
+			op, major, minor, patch, pre := m[1], m[2], m[3], m[4], m[5]
+			isX := isXPart
+			switch {
+			case isX(major):
+				if pre != "" {
+					continue
+				}
+				if op == ">" || op == "<" {
+					fields[j] = "<0.0.0-0"
+				} else {
+					fields[j] = "*"
+				}
+			case op == ">=" && pre == "" && major == "0" && (isX(minor) || minor == "0") && (isX(patch) || patch == "0"):
+				fields[j] = "*" // node-semver drops ">=0.0.0": it holds back no prerelease
+			case op == ">" && pre == "" && (isX(minor) || isX(patch)):
+				M, _ := strconv.Atoi(major)
+				if isX(minor) {
+					fields[j] = fmt.Sprintf(">=%d.0.0", M+1)
+				} else {
+					n, _ := strconv.Atoi(minor)
+					fields[j] = fmt.Sprintf(">=%d.%d.0", M, n+1)
+				}
+			case (op == "<" || op == "<=") && pre == "" && (isX(minor) || isX(patch)):
+				// "<1.1" is "<1.1.0-0" and "<=1.1" is "<1.2.0-0": no
+				// prerelease of the bound itself.
+				M, _ := strconv.Atoi(major)
+				n, _ := strconv.Atoi(minor)
+				switch {
+				case op == "<" && isX(minor):
+					fields[j] = fmt.Sprintf("<%d.0.0-0", M)
+				case op == "<":
+					fields[j] = fmt.Sprintf("<%d.%d.0-0", M, n)
+				case isX(minor):
+					fields[j] = fmt.Sprintf("<%d.0.0-0", M+1)
+				default:
+					fields[j] = fmt.Sprintf("<%d.%d.0-0", M, n+1)
+				}
+			case (op == "~" || op == "~>") && major == "0" && minor == "0" && patch == "0":
+				fields[j] = "<0.1.0-0"
+				if pre != "" {
+					fields[j] = ">=0.0.0" + pre + " <0.1.0-0"
+				}
+			}
+		}
+		sets[i] = strings.Join(fields, " ")
+	}
+	return strings.Join(sets, " || ")
+}
+
+// hyphenRe is a hyphen range "A - B" of two (partial) versions.
+var hyphenRe = regexp.MustCompile(`^\s*[v=]*` + hyphenSide + `\s+-\s+[v=]*` + hyphenSide + `\s*$`)
+
+const hyphenSide = `(\d+|[xX*])(?:\.(\d+|[xX*])(?:\.(\d+|[xX*])(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)?)?`
+
+func isXPart(s string) bool { return s == "" || s == "x" || s == "X" || s == "*" }
+
+// npmHyphen is node-semver's expansion of "from - to" (major, minor, patch,
+// prerelease, build of each side): a partial lower bound starts at its .0,
+// a partial upper bound excludes the next minor or major, an x side is open.
+func npmHyphen(from, to []string) string {
+	var out []string
+	switch {
+	case isXPart(from[0]):
+	case isXPart(from[1]):
+		out = append(out, ">="+from[0]+".0.0")
+	case isXPart(from[2]):
+		out = append(out, ">="+from[0]+"."+from[1]+".0")
+	default:
+		out = append(out, ">="+from[0]+"."+from[1]+"."+from[2]+from[3])
+	}
+	switch {
+	case isXPart(to[0]):
+	case isXPart(to[1]):
+		M, _ := strconv.Atoi(to[0])
+		out = append(out, fmt.Sprintf("<%d.0.0-0", M+1))
+	case isXPart(to[2]):
+		n, _ := strconv.Atoi(to[1])
+		out = append(out, fmt.Sprintf("<%s.%d.0-0", to[0], n+1))
+	default:
+		out = append(out, "<="+to[0]+"."+to[1]+"."+to[2]+to[3])
+	}
+	if len(out) == 0 {
+		return "*"
+	}
+	return strings.Join(out, " ")
+}
+
+// anySet reports whether a "||" set (after npmComparators) admits every
+// version: node-semver then reduces the whole range to "*", which admits
+// no prerelease.
+func anySet(set string) bool {
+	fields := strings.Fields(set)
+	if len(fields) == 0 {
+		return false
+	}
+	for _, f := range fields {
+		m := comparatorRe.FindStringSubmatch(f)
+		if m == nil || m[5] != "" {
+			return false
+		}
+		switch op := m[1]; {
+		case isXPart(m[2]) && (op == "" || op == "="):
+		case op == ">=" && m[2] == "0" && (isXPart(m[3]) || m[3] == "0") && (isXPart(m[4]) || m[4] == "0"):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // prereleaseRe finds versions carrying a prerelease tag ("0.2.1-rc.5"); the
@@ -472,8 +677,12 @@ func ArchivePath(h *tar.Header) (string, error) {
 	default:
 		return "", fmt.Errorf("unsafe archive entry %q: only regular files and directories are allowed", h.Name)
 	}
-	rel := strings.TrimPrefix(strings.TrimPrefix(h.Name, "package"), "/")
-	rel = path.Clean(rel)
+	// Clean before dropping the leading "/": "package//package.json" is
+	// package.json to npm and pnpm, not "/package.json".
+	rel := strings.TrimPrefix(path.Clean(strings.TrimPrefix(h.Name, "package")), "/")
+	if rel == "" {
+		rel = "."
+	}
 	if rel == "." && h.Typeflag != tar.TypeDir {
 		return "", fmt.Errorf("invalid package root %q", h.Name)
 	}

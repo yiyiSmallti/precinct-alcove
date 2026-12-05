@@ -44,6 +44,14 @@ const PluginHostProtocol = "alcove-plugin"
 // MCPConfigEnv points a runtime at its MCP servers.
 const MCPConfigEnv = "ALCOVE_MCP_CONFIG"
 
+// mcpWithheldEnv are credentials a runtime's environment may carry under
+// names the runtime's own strip (Charter protocols.md: names ending in
+// _API_KEY or starting with ALCOVE_CUSTOM_) does not cover: the web search
+// key (webSearchEnv) and an organisation's gateway token (launch hooks).
+// The runtime lays a server's env over what it inherited, so each server
+// gets them set empty unless its plugin sets them itself.
+var mcpWithheldEnv = []string{"ALCOVE_WEB_SEARCH_KEY", "PRECINCT_GATEWAY_TOKEN"}
+
 const (
 	pluginOwnerPrefix = "plugin:"
 	mcpOwnerPrefix    = "mcp:"
@@ -386,6 +394,11 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 			if readOnly {
 				env["ALCOVE_READ_ONLY"] = "1"
 			}
+			for _, k := range mcpWithheldEnv {
+				if _, ok := env[k]; !ok {
+					env[k] = ""
+				}
+			}
 			if wsID != "" {
 				env["ALCOVE_WORKSPACE_ID"] = wsID
 				for _, kv := range a.pluginChan.env(rec.Name, wsID) {
@@ -442,17 +455,25 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 }
 
 // mcpServerKey is "<package name without scope>-<server>", unique in taken.
+// The runtime names a clashing tool "<key>__<tool>", which model APIs take
+// only in [a-zA-Z0-9_-]: a "." of the package name becomes "-".
 func mcpServerKey(rec host.Installed, srv host.MCPServer, taken map[string]mcpConfigServer) string {
 	base := rec.Name
 	if i := strings.LastIndex(base, "/"); i >= 0 {
 		base = base[i+1:]
 	}
-	key := strings.ToLower(base) + "-" + srv.Name
+	base = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			return r
+		}
+		return '-'
+	}, strings.ToLower(base))
+	key := base + "-" + srv.Name
 	for n := 2; ; n++ {
 		if _, ok := taken[key]; !ok {
 			return key
 		}
-		key = fmt.Sprintf("%s-%s-%d", strings.ToLower(base), srv.Name, n)
+		key = fmt.Sprintf("%s-%s-%d", base, srv.Name, n)
 	}
 }
 

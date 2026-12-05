@@ -114,15 +114,46 @@ type SignedAccountClaim struct {
 
 // AccountKeyFor computes a privacy-preserving deterministic key for an account
 // so the relay can group devices of the same user without learning emails or names.
+//
+// The historical encoding joins the fields with '|' and is kept unchanged for
+// fields that contain no '|' (every key computed so far stays the same). When
+// a field contains '|', that encoding is ambiguous, so a length-prefixed
+// encoding under a different domain prefix is used instead; the two domains
+// never collide, so the mapping is injective.
 func AccountKeyFor(provider, issuer, subject string) string {
+	fields := []string{
+		strings.ToLower(strings.TrimSpace(provider)),
+		strings.TrimRight(strings.TrimSpace(issuer), "/"),
+		strings.TrimSpace(subject),
+	}
 	h := sha256.New()
-	h.Write([]byte("alcove-account-v1:"))
-	h.Write([]byte(strings.ToLower(strings.TrimSpace(provider))))
-	h.Write([]byte("|"))
-	h.Write([]byte(strings.TrimRight(strings.TrimSpace(issuer), "/")))
-	h.Write([]byte("|"))
-	h.Write([]byte(strings.TrimSpace(subject)))
+	if !anyContains(fields, "|") {
+		h.Write([]byte("alcove-account-v1:"))
+		h.Write([]byte(strings.Join(fields, "|")))
+	} else {
+		h.Write([]byte("alcove-account-v2:"))
+		h.Write(lengthPrefixed(fields...))
+	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func anyContains(fields []string, sep string) bool {
+	for _, f := range fields {
+		if strings.Contains(f, sep) {
+			return true
+		}
+	}
+	return false
+}
+
+// lengthPrefixed is an unambiguous concatenation: each field is preceded by
+// its decimal byte length and a ':'.
+func lengthPrefixed(fields ...string) []byte {
+	var b []byte
+	for _, f := range fields {
+		b = fmt.Appendf(b, "%d:%s", len(f), f)
+	}
+	return b
 }
 
 // SignClaim creates a device-signed claim binding this device's Ed25519 key to
@@ -170,9 +201,17 @@ func VerifyClaim(c SignedAccountClaim, expectedDeviceID string, expectedPub ed25
 	return nil
 }
 
+// claimPayload is the signed encoding of a claim. The historical '|'-joined
+// form is kept for claims whose fields contain no '|' (existing signatures
+// stay valid); otherwise a length-prefixed form under a different domain is
+// signed so a signature cannot be moved to a claim that splits differently.
 func claimPayload(c SignedAccountClaim) []byte {
-	return []byte(fmt.Sprintf("alcove-claim-v1|%s|%s|%s|%s|%s|%s|%d",
-		c.Provider, c.Issuer, c.Subject, c.AccountKey, c.DeviceID, c.DevicePubKey, c.IssuedAt.Unix()))
+	fields := []string{c.Provider, c.Issuer, c.Subject, c.AccountKey, c.DeviceID, c.DevicePubKey}
+	if !anyContains(fields, "|") {
+		return []byte(fmt.Sprintf("alcove-claim-v1|%s|%s|%s|%s|%s|%s|%d",
+			c.Provider, c.Issuer, c.Subject, c.AccountKey, c.DeviceID, c.DevicePubKey, c.IssuedAt.Unix()))
+	}
+	return fmt.Appendf([]byte("alcove-claim-v2|"), "%s%d", lengthPrefixed(fields...), c.IssuedAt.Unix())
 }
 
 // LoginRequest holds parameters for authenticating with a supported identity provider.
@@ -253,6 +292,10 @@ func VerifyClaimOwnership(ctx context.Context, c SignedAccountClaim, expectedDev
 	if err != nil {
 		return fmt.Errorf("independent identity verification failed: %w", err)
 	}
+	// A WeCom access token is issued per corp, but auth/getuserinfo does not
+	// echo the corp ID, so when the IdP omits it the namespace falls back to
+	// the claim's ProofClientID (as the binding device's own login did).
+	// Whenever the IdP does name a corp, that one is used.
 	if AccountKeyFor(v.Provider, v.Issuer, v.Subject) != expectedAccountKey {
 		return errors.New("verified identity does not match expected account")
 	}
@@ -394,24 +437,25 @@ func LoginPKCE(ctx context.Context, req LoginRequest) (*VerifiedIdentity, error)
 			}
 			q := r.URL.Query()
 			if q.Get("state") != state {
+				// Any local process or web page can hit the loopback port; a
+				// request without the right state must not affect the login.
 				http.Error(w, "state mismatch", http.StatusBadRequest)
-				errCh <- errors.New("OAuth state mismatch")
 				return
 			}
 			if e := q.Get("error"); e != "" {
 				http.Error(w, "authorization failed: "+e, http.StatusBadRequest)
-				errCh <- fmt.Errorf("OAuth error: %s", e)
+				sendOnce(errCh, fmt.Errorf("OAuth error: %s", e))
 				return
 			}
 			code := q.Get("code")
 			if code == "" {
 				http.Error(w, "missing code", http.StatusBadRequest)
-				errCh <- errors.New("missing OAuth code")
+				sendOnce(errCh, errors.New("missing OAuth code"))
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = io.WriteString(w, "<html><body><h3>Alcove 设备认证已完成，可关闭此页面。</h3></body></html>")
-			codeCh <- code
+			sendOnce(codeCh, code)
 		}),
 	}
 	go srv.Serve(ln)

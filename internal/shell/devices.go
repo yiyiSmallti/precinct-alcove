@@ -184,7 +184,7 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 		s.remote.switcherOpen = false
 		return
 	}
-	if s.remote.activeID == deviceID && s.remote.activeClient != nil {
+	if s.remote.activeID == deviceID && clientAlive(s.remote.activeClient) {
 		s.remote.switching = false
 		s.remote.switcherOpen = false
 		return
@@ -229,11 +229,68 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 				return
 			}
 			s.remote.switching = false
+			if !clientAlive(rc) {
+				// The connection dropped after the snapshot arrived; its
+				// disconnect was handled before this result (while another
+				// device was active), so mirroring now would leave a dead
+				// client that is never reconnected.
+				s.notice = "与目标设备的加密连接已断开，请重新选择该设备重连。"
+				return
+			}
 			s.applyRemoteSnapshotLocked(rc, &snap)
 		})
 		s.refreshPeers()
 	}()
 }
+
+// clientAlive reports whether rc is a connection that has not terminated.
+// The mesh closes rc.Done() before it reports the disconnect.
+func clientAlive(rc *mesh.RemoteClient) bool {
+	if rc == nil {
+		return false
+	}
+	select {
+	case <-rc.Done():
+		return false
+	default:
+		return true
+	}
+}
+
+// retirePromptsLocked drops the remote approvals and questions of views for
+// which keep returns false and ends the goroutines waiting for their answers.
+func retirePromptsLocked(views map[string]*wsView, keepApproval, keepQuestion func(id string) bool) {
+	for _, v := range views {
+		kept := v.approvals[:0]
+		for _, a := range v.approvals {
+			if a.cancel == nil || keepApproval(a.req.RequestID) {
+				kept = append(kept, a)
+				continue
+			}
+			closeOnce(a.cancel)
+		}
+		v.approvals = kept
+		keptQ := v.questions[:0]
+		for _, q := range v.questions {
+			if q.cancel == nil || keepQuestion(q.req.RequestID) {
+				keptQ = append(keptQ, q)
+				continue
+			}
+			closeOnce(q.cancel)
+		}
+		v.questions = keptQ
+	}
+}
+
+func closeOnce(ch chan struct{}) {
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
+func never(string) bool { return false }
 
 // saveLocalLocked snapshots the local device's Shell state before entering
 // remote control mode (only once per remote session).
@@ -268,6 +325,7 @@ func (s *Shell) restoreLocalLocked() {
 	}
 	loc := s.remote.local
 	s.remote.local = nil
+	retirePromptsLocked(s.views, never, never)
 	s.remote.activeID = ""
 	s.remote.activeName = ""
 	s.remote.activeTransport = ""
@@ -296,6 +354,7 @@ func (s *Shell) restoreLocalLocked() {
 }
 
 func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snapshot) {
+	wasRemote := s.remote.local != nil // s.views are mirrored views, not local ones
 	s.saveLocalLocked()
 
 	prevViews := map[string]*wsView{}
@@ -305,6 +364,30 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		// Switching to a different remote device creates fresh task views, so
 		// clear fetched-transcript markers from the previous device.
 		s.remote.transcriptSeen = map[string]bool{}
+	}
+	// Pending prompts still pending in the new snapshot keep their view
+	// state and answer goroutine if they were attached through this same
+	// connection; every other mirrored prompt is retired, so refreshing does
+	// not leave goroutines waiting for answers that can never come.
+	if wasRemote {
+		sameClient := s.remote.activeClient == rc && s.remote.activeID == rc.DeviceID
+		inSnap := map[string]bool{}
+		for _, w := range snap.Workspaces {
+			inSnap[w.ID] = true
+		}
+		pendingA, pendingQ := map[string]bool{}, map[string]bool{}
+		for _, pa := range snap.PendingApprovals {
+			pendingA[pa.Request.RequestID] = true
+		}
+		for _, pq := range snap.PendingQuestions {
+			pendingQ[pq.Request.RequestID] = true
+		}
+		for id, v := range s.views {
+			keep := sameClient && inSnap[id] && prevViews[id] == v
+			retirePromptsLocked(map[string]*wsView{id: v},
+				func(rid string) bool { return keep && pendingA[rid] },
+				func(rid string) bool { return keep && pendingQ[rid] })
+		}
 	}
 	s.remote.activeID = rc.DeviceID
 	s.remote.activeName = snap.Device.DeviceName
@@ -335,8 +418,6 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 			v = &wsView{ws: w, tasks: map[string]*taskView{}}
 		} else {
 			v.ws = w
-			v.approvals = nil
-			v.questions = nil
 		}
 		for _, tk := range snap.Tasks[w.ID] {
 			if v.tasks[tk.ID] == nil {
@@ -402,12 +483,18 @@ func (s *Shell) attachRemoteApprovalLocked(pa mesh.PendingApproval) {
 		runtimeID: pa.RuntimeID,
 		req:       pa.Request,
 		answer:    make(chan string, 1),
+		cancel:    make(chan struct{}),
 	}
 	v.approvals = append(v.approvals, a)
 	rc := s.remote.activeClient
 	reqID := pa.Request.RequestID
 	go func() {
-		outcome := <-a.answer
+		var outcome string
+		select {
+		case outcome = <-a.answer:
+		case <-a.cancel:
+			return
+		}
 		if rc == nil {
 			return
 		}
@@ -534,6 +621,9 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				for _, v := range s.views {
 					for i, a := range v.approvals {
 						if a.req.RequestID == r.RequestID {
+							if a.cancel != nil {
+								closeOnce(a.cancel)
+							}
 							v.approvals = append(v.approvals[:i], v.approvals[i+1:]...)
 							break
 						}
@@ -553,7 +643,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				for _, v := range s.views {
 					for i, q := range v.questions {
 						if q.req.RequestID == r.RequestID {
-							close(q.cancel)
+							closeOnce(q.cancel)
 							v.questions = append(v.questions[:i], v.questions[i+1:]...)
 							break
 						}
@@ -617,7 +707,10 @@ func (s *Shell) refreshActiveRemote() {
 			return
 		}
 		s.post(func() {
-			if s.remote.activeID == rc.DeviceID {
+			// Only refresh through the connection that is still the active
+			// one: a disconnect handled meanwhile cleared activeClient and
+			// must not be undone with the dead client.
+			if s.remote.activeID == rc.DeviceID && s.remote.activeClient == rc && clientAlive(rc) {
 				s.applyRemoteSnapshotLocked(rc, &snap)
 			}
 		})

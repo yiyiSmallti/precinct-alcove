@@ -240,14 +240,21 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 	}
 	s := h.s
 	s.mu.Lock()
-	var target string
+	// Requests run concurrently: a second hello sent before the first was
+	// answered also saw no attachment in Request. Check again under s.mu,
+	// which every attach holds, before it spends a token.
+	h.mu.Lock()
+	attached := h.att != nil
+	h.mu.Unlock()
+	if attached {
+		s.mu.Unlock()
+		return nil, &jsonrpc.Error{Code: CodeAlreadyAttached, Message: "already attached"}
+	}
+	var target, token string
 	found := false
 	for tok, tg := range s.tokens {
 		if subtle.ConstantTimeCompare([]byte(tok), []byte(hello.Token)) == 1 {
-			target, found = tg, true
-			if !s.Reusable {
-				delete(s.tokens, tok) // one-time
-			}
+			target, token, found = tg, tok, true
 			break
 		}
 	}
@@ -271,7 +278,11 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 			list = append(list, s.Protocol+"/"+m)
 		}
 		data, _ := json.Marshal(map[string]any{"supported": list})
+		// The token stays: the peer may hello again in a listed version.
 		return nil, &jsonrpc.Error{Code: CodeProtocolMismatch, Message: fmt.Sprintf("protocol %q not supported", hello.Protocol), Data: data}
+	}
+	if !s.Reusable {
+		delete(s.tokens, token) // one-time
 	}
 	if !s.Reusable && s.attached[target] != nil {
 		s.mu.Unlock()
