@@ -117,7 +117,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 
 	settingsGroup(c, pal, "默认运行时", func() {
-		prefRow(c, pal, "新建会话", "未设置时使用 Index。在个人工作区发起新对话时默认选中的运行时；发第一条消息前也可以在输入框下方直接切换。组织工作区固定使用 dsh。", func() {
+		prefRow(c, pal, "新建会话", "未设置时使用 Index。新建工作区会话时默认选中此运行时，发第一条消息前可以在输入框下方切换。", func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
@@ -135,7 +135,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		prefRow(c, pal, "日常任务", "日常助手（daily）在个人工作区为你发起任务时使用的运行时。", func() {
-			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话（未设置时 dsh）")
+			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话（未设置时 Index）")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
 				labels[i] = o.label

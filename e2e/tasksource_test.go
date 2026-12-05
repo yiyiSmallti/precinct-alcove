@@ -655,14 +655,7 @@ func TestTaskSource(t *testing.T) {
 	// here the test calls that entry point directly, the answerer being
 	// the real shell.
 	// Personal workspaces default to Index now (ADR 0009); these two are dsh tasks on purpose.
-	if st, serr := a.Settings(); serr == nil {
-		st.DefaultRuntime = alrt.KindDSH
-		if serr = a.SaveSettings(st); serr != nil {
-			t.Fatal(serr)
-		}
-	} else {
-		t.Fatal(serr)
-	}
+	useDSH(t, a)
 	nd1 := cmd("task.start", map[string]any{"id": "d1", "title": "dsh 带 worktree", "prompt": "write something", "worktree": "dshwt"})
 	err = waitLog("cmd "+nd1+" ok ", 20*time.Second)
 	nd2 := cmd("task.start", map[string]any{"id": "d2", "title": "dsh 不带 worktree", "prompt": "write more"})

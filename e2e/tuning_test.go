@@ -64,6 +64,7 @@ func TestModelTuning(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 
 	// The fake model keeps what each request asked for.
 	var mu sync.Mutex

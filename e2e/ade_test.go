@@ -23,7 +23,7 @@
 //
 // Approvals of out-of-scope writes by native executors are covered with the
 // real Codex and Claude Code adapters in precinct-runtimes (fake runtimes do
-// not ask). Needs DOVETAIL_DAILY_TGZ, ALCOVE_E2E_NODE, ALCOVE_E2E_DSH.
+// not ask). Needs DOVETAIL_DAILY_TGZ, ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES.
 // Writes e2e/report/ade.md.
 package e2e
 
@@ -65,6 +65,7 @@ func (m *adeModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	defer m.mu.Unlock()
 	var req struct {
 		Messages []struct {
+			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
@@ -72,20 +73,15 @@ func (m *adeModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	var trigger, text, ticket string
 	calls := 0
 	for _, msg := range req.Messages {
-		var blocks []msgBlock
-		if json.Unmarshal(msg.Content, &blocks) != nil {
-			continue
-		}
-		for _, b := range blocks {
+		for _, b := range messageBlocks(msg.Content) {
 			switch b.Type {
 			case "text":
-				var raw map[string]any
-				if strings.Contains(b.Text, `"kind":"candidate"`) && json.Unmarshal([]byte(b.Text), &raw) == nil {
-					id, _ := raw["trigger_id"].(string)
-					if id != "" && id != trigger {
-						trigger, calls, ticket = id, 0, ""
-						text, _ = raw["text"].(string)
-					}
+				if msg.Role != "user" {
+					continue
+				}
+				if card, ok := candidateCard(b.Text); ok && card.TriggerID != trigger {
+					trigger, text, calls = card.TriggerID, card.Text, 0
+					ticket = ""
 				}
 			case "tool_use":
 				if trigger != "" {
@@ -122,15 +118,12 @@ func (m *adeModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 }
 
 func TestADE(t *testing.T) {
-	src := os.Getenv("DOVETAIL_DAILY_TGZ")
-	if src == "" {
-		t.Skip("set DOVETAIL_DAILY_TGZ to a packed @precinct/daily")
-	}
+	src := dailyArchive(t)
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
+	cfg := testHost(t, work)
 	r := &report{t: t, title: "A6 单人 ADE：个人请求拆成两个并行子 Ticket，各用本机模式执行者与 worktree，面板改派与 diff", file: "ade.md"}
-	defer r.write(fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)), true)
 
 	model, err := fakemodel.Start(0)
 	if err != nil {
@@ -154,31 +147,25 @@ func TestADE(t *testing.T) {
 	git("add", "-A")
 	git("commit", "-m", "init")
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	view := &inboxView{items: map[string]map[string]any{}}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	dataDir := filepath.Join(work, "data")
+	dataDir := cfg.DataDir
 	var wsID string
 	var confirmMu sync.Mutex
 	confirms := 0
 	var asked []string
-	a, err := app.New(app.Config{
-		DataDir: dataDir, AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec, Inbox: view.post,
-		ConfirmTask: func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool) {
-			confirmMu.Lock()
-			confirms++
-			asked = append(asked, req.Title+"/"+req.ReuseOf)
-			confirmMu.Unlock()
-			return wsID, true
-		},
-	})
+	cfg.TrustedKeys = []ed25519.PublicKey{pub}
+	cfg.SidecarUI = rec
+	cfg.Inbox = view.post
+	cfg.ConfirmTask = func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool) {
+		confirmMu.Lock()
+		confirms++
+		asked = append(asked, req.Title+"/"+req.ReuseOf)
+		confirmMu.Unlock()
+		return wsID, true
+	}
+	a, err := app.New(cfg)
 	if err == nil {
 		err = a.Start(ctx)
 	}
@@ -189,7 +176,7 @@ func TestADE(t *testing.T) {
 	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
-	a.Sidecars.Env = []string{"ALCOVE_DATA_DIR=" + dataDir}
+	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir)
 	if _, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e-ade", ""); err != nil {
 		t.Fatal(err)
 	}

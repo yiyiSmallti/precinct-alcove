@@ -1,7 +1,7 @@
 //go:build e2e
 
 // The daily assistant beyond the conversation, in a real Alcove core with
-// real dsh and the packed @precinct/daily (DOVETAIL_DAILY_TGZ, as for
+// real Index and the packed @precinct/daily (DOVETAIL_DAILY_TGZ, as for
 // TestDaily): its introduction and pages, memories and reminders removed
 // from the pages, the daily briefing, and work handed to a workspace the
 // user picks (task.start). Writes e2e/report/daily-manage.md.
@@ -39,16 +39,12 @@ import (
 )
 
 func TestDailyManage(t *testing.T) {
-	src := os.Getenv("DOVETAIL_DAILY_TGZ")
-	if src == "" {
-		t.Skip("set DOVETAIL_DAILY_TGZ to a packed @precinct/daily")
-	}
+	src := dailyArchive(t)
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
+	cfg := testHost(t, work)
 	r := &report{t: t, title: "日常助手：开场、提醒与记忆管理、每日简报、在工作区里干活 e2e", file: "daily-manage.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)), true)
 
 	model, err := fakemodel.Start(0)
 	if err != nil {
@@ -58,10 +54,6 @@ func TestDailyManage(t *testing.T) {
 	bot := &manageModel{t: t}
 	model.Respond = bot.respond
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	view := &inboxView{items: map[string]map[string]any{}}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
@@ -69,19 +61,17 @@ func TestDailyManage(t *testing.T) {
 	var askMu sync.Mutex
 	var asked []sidecar.TaskRequest
 	var pick string
-	dataDir := filepath.Join(work, "data")
-	a, err := app.New(app.Config{
-		DataDir: dataDir, AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec, Inbox: view.post,
-		ConfirmTask: func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool) {
-			askMu.Lock()
-			defer askMu.Unlock()
-			asked = append(asked, req)
-			return pick, pick != ""
-		},
-	})
+	dataDir := cfg.DataDir
+	cfg.TrustedKeys = []ed25519.PublicKey{pub}
+	cfg.SidecarUI = rec
+	cfg.Inbox = view.post
+	cfg.ConfirmTask = func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool) {
+		askMu.Lock()
+		defer askMu.Unlock()
+		asked = append(asked, req)
+		return pick, pick != ""
+	}
+	a, err := app.New(cfg)
 	if err == nil {
 		err = a.Start(ctx)
 	}
@@ -91,7 +81,7 @@ func TestDailyManage(t *testing.T) {
 	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
-	a.Sidecars.Env = []string{"ALCOVE_DATA_DIR=" + dataDir, "PRECINCT_DAILY_IDLE_AFTER=20s"}
+	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER=20s")
 	if _, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e-daily", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -325,32 +315,27 @@ func (m *manageModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, "好"
 	}
-	if len(req.Messages) > 0 && strings.Contains(string(req.Messages[0].Content), "你在替用户的日常助手执行一个任务") {
-		m.worker = true
-		return nil, "README 待办已整理：1. 补安装说明"
+	for _, msg := range req.Messages {
+		if msg.Role == "user" && strings.Contains(string(msg.Content), "你在替用户的日常助手执行一个任务") {
+			m.worker = true
+			return nil, "README 待办已整理：1. 补安装说明"
+		}
 	}
 	var trigger, text, lastResult, report string
 	calls, sinceReport := 0, 0
 	for _, msg := range req.Messages {
-		var blocks []msgBlock
-		if json.Unmarshal(msg.Content, &blocks) != nil {
-			var s string
-			if json.Unmarshal(msg.Content, &s) == nil {
-				blocks = []msgBlock{{Type: "text", Text: s}}
-			}
-		}
-		for _, b := range blocks {
+		for _, b := range messageBlocks(msg.Content) {
 			switch b.Type {
 			case "text":
-				var raw map[string]any
-				if strings.Contains(b.Text, `"kind":"candidate"`) && json.Unmarshal([]byte(b.Text), &raw) == nil {
-					id, _ := raw["trigger_id"].(string)
-					if id != "" && id != trigger {
-						trigger, calls = id, 0
-						text, _ = raw["text"].(string)
-					}
+				if msg.Role != "user" {
+					continue
 				}
-				if strings.Contains(b.Text, `"kind":"worker_report"`) {
+				if card, ok := candidateCard(b.Text); ok && card.TriggerID != trigger {
+					trigger, text, calls = card.TriggerID, card.Text, 0
+					report = ""
+				}
+				var notice struct{ Kind string }
+				if json.Unmarshal([]byte(b.Text), &notice) == nil && notice.Kind == "worker_report" {
 					report, sinceReport = b.Text, 0
 				}
 			case "tool_use":
