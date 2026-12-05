@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -44,14 +45,43 @@ type remoteBroker struct {
 	questions map[string]*pendingQuestionEntry
 }
 
+// The answered flags are guarded by remoteBroker.mu. Exactly one party
+// (a remote controller, the local window, or cancellation) claims an entry;
+// a remote answer is only accepted, and only reported as accepted, if it
+// claims the entry first.
 type pendingApprovalEntry struct {
-	info   mesh.PendingApproval
-	answer chan string
+	info     mesh.PendingApproval
+	answer   chan string
+	answered bool
 }
 
 type pendingQuestionEntry struct {
-	info   mesh.PendingQuestion
-	answer chan []alrt.Answer
+	info     mesh.PendingQuestion
+	answer   chan []alrt.Answer
+	answered bool
+}
+
+// claimApproval marks entry as resolved by the local side (local window or
+// cancellation). If a remote answer already claimed it, that answer is
+// returned instead and must be used.
+func (b *remoteBroker) claimApproval(entry *pendingApprovalEntry) (remote string, remoteWon bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if entry.answered {
+		return <-entry.answer, true // sent under b.mu by the claiming AnswerApproval
+	}
+	entry.answered = true
+	return "", false
+}
+
+func (b *remoteBroker) claimQuestion(entry *pendingQuestionEntry) (remote []alrt.Answer, remoteWon bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if entry.answered {
+		return <-entry.answer, true
+	}
+	entry.answered = true
+	return nil, false
 }
 
 func newRemoteBroker(a *App, local alrt.Answerer) *remoteBroker {
@@ -91,6 +121,9 @@ func (b *remoteBroker) Approve(ctx context.Context, runtimeID string, req alrt.A
 		case out := <-entry.answer:
 			return out, nil
 		case <-ctx.Done():
+			if out, ok := b.claimApproval(entry); ok {
+				return out, nil
+			}
 			return alrt.Cancelled, ctx.Err()
 		}
 	}
@@ -113,9 +146,15 @@ func (b *remoteBroker) Approve(ctx context.Context, runtimeID string, req alrt.A
 		cancelLocal()
 		return out, nil
 	case res := <-localCh:
+		if out, ok := b.claimApproval(entry); ok {
+			return out, nil
+		}
 		return res.out, res.err
 	case <-ctx.Done():
 		cancelLocal()
+		if out, ok := b.claimApproval(entry); ok {
+			return out, nil
+		}
 		return alrt.Cancelled, ctx.Err()
 	}
 }
@@ -148,6 +187,9 @@ func (b *remoteBroker) AnswerQuestions(ctx context.Context, runtimeID string, re
 		case ans := <-entry.answer:
 			return ans, nil
 		case <-ctx.Done():
+			if ans, ok := b.claimQuestion(entry); ok {
+				return ans, nil
+			}
 			return nil, ctx.Err()
 		}
 	}
@@ -170,41 +212,47 @@ func (b *remoteBroker) AnswerQuestions(ctx context.Context, runtimeID string, re
 		cancelLocal()
 		return ans, nil
 	case res := <-localCh:
+		if ans, ok := b.claimQuestion(entry); ok {
+			return ans, nil
+		}
 		return res.ans, res.err
 	case <-ctx.Done():
 		cancelLocal()
+		if ans, ok := b.claimQuestion(entry); ok {
+			return ans, nil
+		}
 		return nil, ctx.Err()
 	}
 }
 
 func (b *remoteBroker) AnswerApproval(requestID, outcome string) error {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	entry, ok := b.approvals[requestID]
-	b.mu.Unlock()
 	if !ok {
 		return errors.New("审批请求已结束或不存在")
 	}
-	select {
-	case entry.answer <- outcome:
-		return nil
-	default:
+	if entry.answered {
 		return errors.New("审批请求已被处理")
 	}
+	entry.answered = true
+	entry.answer <- outcome // buffered (cap 1) and only the claimant sends
+	return nil
 }
 
 func (b *remoteBroker) AnswerQuestion(requestID string, answers []alrt.Answer) error {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	entry, ok := b.questions[requestID]
-	b.mu.Unlock()
 	if !ok {
 		return errors.New("提问请求已结束或不存在")
 	}
-	select {
-	case entry.answer <- answers:
-		return nil
-	default:
+	if entry.answered {
 		return errors.New("提问请求已被处理")
 	}
+	entry.answered = true
+	entry.answer <- answers // buffered (cap 1) and only the claimant sends
+	return nil
 }
 
 func (b *remoteBroker) pending() ([]mesh.PendingApproval, []mesh.PendingQuestion) {
@@ -237,7 +285,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 	}
 	creds, _ := a.Creds.List()
 	settings, _ := a.Settings()
-	settingsJSON, _ := json.Marshal(settings)
+	settingsJSON, _ := json.Marshal(redactSettingsSecrets(settings))
 	soul, _ := a.Personal.Soul()
 
 	var plugins []mesh.PluginSnapshot
@@ -492,6 +540,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &s); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
+		if cur, err := a.Settings(); err == nil {
+			s = restoreSettingsSecrets(s, cur)
+		}
 		if err := a.SaveSettings(s); err != nil {
 			return nil, err
 		}
@@ -655,6 +706,61 @@ func truncateTitle(s string) string {
 	r := []rune(s)
 	if len(r) > 40 {
 		return string(r[:40]) + "…"
+	}
+	return s
+}
+
+// redactedSecret replaces passwords embedded in URLs of the settings that
+// are mirrored to remote devices (snapshots never carry secrets).
+const redactedSecret = "redacted"
+
+// redactURLSecret replaces the password of a URL's userinfo
+// (http://user:pass@host) with redactedSecret.
+func redactURLSecret(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	if _, has := u.User.Password(); !has {
+		return raw
+	}
+	u.User = url.UserPassword(u.User.Username(), redactedSecret)
+	return u.String()
+}
+
+// restoreURLSecret undoes redactURLSecret when a remote device saves back a
+// URL it received redacted and did not change, so the password is kept.
+func restoreURLSecret(incoming, current string) string {
+	if incoming != current && redactURLSecret(current) == incoming {
+		return current
+	}
+	return incoming
+}
+
+func redactSettingsSecrets(s Settings) Settings {
+	s.NetworkProxy.URL = redactURLSecret(s.NetworkProxy.URL)
+	s.UpdateSource = redactURLSecret(s.UpdateSource)
+	s.WebSearch.BaseURL = redactURLSecret(s.WebSearch.BaseURL)
+	if len(s.WebSearchEarlier) > 0 {
+		earlier := make(map[string]WebSearch, len(s.WebSearchEarlier))
+		for k, w := range s.WebSearchEarlier {
+			w.BaseURL = redactURLSecret(w.BaseURL)
+			earlier[k] = w
+		}
+		s.WebSearchEarlier = earlier
+	}
+	return s
+}
+
+func restoreSettingsSecrets(s, cur Settings) Settings {
+	s.NetworkProxy.URL = restoreURLSecret(s.NetworkProxy.URL, cur.NetworkProxy.URL)
+	s.UpdateSource = restoreURLSecret(s.UpdateSource, cur.UpdateSource)
+	s.WebSearch.BaseURL = restoreURLSecret(s.WebSearch.BaseURL, cur.WebSearch.BaseURL)
+	for k, w := range s.WebSearchEarlier {
+		if c, ok := cur.WebSearchEarlier[k]; ok {
+			w.BaseURL = restoreURLSecret(w.BaseURL, c.BaseURL)
+			s.WebSearchEarlier[k] = w
+		}
 	}
 	return s
 }

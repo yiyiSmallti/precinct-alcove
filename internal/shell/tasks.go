@@ -70,7 +70,7 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	if !s.indexed(v.ws.ID, meta.ID) {
 		s.index[v.ws.ID] = append(s.index[v.ws.ID], meta)
 		ws := v.ws.ID
-		go s.App.Tasks.Put(ws, meta)
+		s.indexWrites.do(func() { s.App.Tasks.Put(ws, meta) })
 	}
 	return t
 }
@@ -118,12 +118,12 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	if title != "" && title != t.meta.Title {
 		t.meta.Title = title
 		ws, id := v.ws.ID, t.meta.ID
-		go s.App.Tasks.Rename(ws, id, title)
+		s.indexWrites.do(func() { s.App.Tasks.Rename(ws, id, title) })
 	}
 	if running := t.session.Running(); running != wasRunning {
 		t.meta.UpdatedAt = time.Now().UTC()
 		ws, id, at := v.ws.ID, t.meta.ID, t.meta.UpdatedAt
-		go s.App.Tasks.Touch(ws, id, at)
+		s.indexWrites.do(func() { s.App.Tasks.Touch(ws, id, at) })
 		if !running {
 			s.staleFiles(v.ws.Dir)
 			t.stopping = false
@@ -140,6 +140,43 @@ func (s *Shell) saveTranscript(v *wsView, t *taskView) {
 	ws, id := v.ws.ID, t.meta.ID
 	gen := s.saves.next()
 	go s.saves.write(ws+"\x00"+id, gen, func() { s.App.Tasks.SaveTranscript(ws, id, snap) })
+}
+
+// indexWrites runs task index writes (Put, Rename, Touch) in the
+// background, one at a time and in the order they were issued. Separate
+// goroutines per write let a Rename run before the Put that adds the task;
+// Rename leaves an unknown task alone, so the title was lost.
+type indexWrites struct {
+	mu      sync.Mutex
+	q       []func()
+	running bool
+}
+
+func (w *indexWrites) do(write func()) {
+	w.mu.Lock()
+	w.q = append(w.q, write)
+	if w.running {
+		w.mu.Unlock()
+		return
+	}
+	w.running = true
+	w.mu.Unlock()
+	go w.drain()
+}
+
+func (w *indexWrites) drain() {
+	for {
+		w.mu.Lock()
+		if len(w.q) == 0 {
+			w.running = false
+			w.mu.Unlock()
+			return
+		}
+		write := w.q[0]
+		w.q = w.q[1:]
+		w.mu.Unlock()
+		write()
+	}
 }
 
 // transcriptSaves orders transcript writes.
@@ -334,7 +371,7 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 	t.wantWorktree = false
 	meta := t.meta
 	wsRec := v.ws
-	go s.App.Tasks.Touch(id, sid, at)
+	s.indexWrites.do(func() { s.App.Tasks.Touch(id, sid, at) })
 	go func() {
 		ctx := context.Background()
 		if wantWorktree {
@@ -356,7 +393,7 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 					}
 				}
 			})
-			go s.App.Tasks.Put(id, meta)
+			s.indexWrites.do(func() { s.App.Tasks.Put(id, meta) })
 		}
 		if rtKind == alrt.KindDSH {
 			s.App.RefreshBridge(ctx, id)

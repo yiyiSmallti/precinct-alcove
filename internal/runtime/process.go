@@ -127,7 +127,9 @@ type Process struct {
 	held      bool
 	prompting int             // session/prompt requests awaiting acknowledgement
 	busy      map[string]bool // sessions currently running
+	inflight  int             // requests Alcove is waiting on (prompts included)
 	idle      *time.Timer
+	idleGen   int       // bumps whenever the idle timer is reset or dropped
 	idleExit  time.Time // when the idle timer fires
 	stopping  bool
 	exited    chan struct{}
@@ -216,7 +218,21 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 	}
 	dsh.Contain(cmd)
 	p.conn = jsonrpc.New(stdout, stdin, p)
-	go p.conn.Serve(context.Background())
+	go func() {
+		// Once the connection has ended nothing can talk to the runtime:
+		// end it, so no caller keeps getting a runtime that only fails. A
+		// read error (not EOF) means it is still writing; after EOF give
+		// it the stop grace to exit by itself.
+		if err := p.conn.Serve(context.Background()); err != nil {
+			p.kill()
+			return
+		}
+		select {
+		case <-p.exited:
+		case <-time.After(DefaultStopGrace):
+			p.kill()
+		}
+	}()
 	go func() {
 		// Wait must follow the last read from stdout; Serve returns at EOF.
 		<-p.conn.Done()
@@ -282,7 +298,8 @@ func (p *Process) Busy() bool {
 }
 
 // IdleExit is when the process exits unless something happens first;
-// zero while it is pinned, held, busy or never exits idle.
+// zero while it is pinned, held, busy, answering a request or never exits
+// idle.
 func (p *Process) IdleExit() time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -338,18 +355,18 @@ type PromptResult struct {
 }
 
 func (p *Process) PromptWith(ctx context.Context, sessionID string, blocks []any, opts PromptOptions) (PromptResult, error) {
+	// Refusing a stopping process and counting the prompt happen under one
+	// lock, so neither a restart in Ensure (which checks prompting) nor the
+	// idle timer (which checks inflight via idleGen) can slip in between.
 	p.mu.Lock()
 	if p.stopping {
 		p.mu.Unlock()
 		return PromptResult{}, ErrRestarted
 	}
 	p.prompting++
+	p.inflight++
+	p.touchLocked()
 	p.mu.Unlock()
-	defer func() {
-		p.mu.Lock()
-		p.prompting--
-		p.mu.Unlock()
-	}()
 	params := struct {
 		SessionID string `json:"sessionId"`
 		Blocks    []any  `json:"contentBlocks"`
@@ -357,7 +374,11 @@ func (p *Process) PromptWith(ctx context.Context, sessionID string, blocks []any
 	}{sessionID, blocks, opts}
 	var res PromptResult
 	err := p.conn.Call(ctx, "session/prompt", params, &res)
-	p.touch()
+	p.mu.Lock()
+	p.prompting--
+	p.inflight--
+	p.touchLocked()
+	p.mu.Unlock()
 	return res, err
 }
 
@@ -374,12 +395,12 @@ func (p *Process) PromptText(ctx context.Context, sessionID, text string) (strin
 
 // Wait blocks until the session is idle with no progressing descendants.
 func (p *Process) Wait(ctx context.Context, sessionID string) error {
-	return p.conn.Call(ctx, "session/wait", map[string]any{"sessionId": sessionID}, nil)
+	return p.call(ctx, "session/wait", map[string]any{"sessionId": sessionID}, nil)
 }
 
 // Resume restores a persisted session into this process.
 func (p *Process) Resume(ctx context.Context, sessionID string) error {
-	return p.conn.Call(ctx, "session/resume", map[string]any{"sessionId": sessionID}, nil)
+	return p.call(ctx, "session/resume", map[string]any{"sessionId": sessionID}, nil)
 }
 
 // SetWorkingDirectory sets a session's cwd (one process can serve several
@@ -388,7 +409,7 @@ func (p *Process) SetWorkingDirectory(ctx context.Context, sessionID, path strin
 	var res struct {
 		Cwd string `json:"cwd"`
 	}
-	err := p.conn.Call(ctx, "session/working-directory/set", map[string]any{"sessionId": sessionID, "path": path}, &res)
+	err := p.call(ctx, "session/working-directory/set", map[string]any{"sessionId": sessionID, "path": path}, &res)
 	return res.Cwd, err
 }
 
@@ -453,20 +474,85 @@ func (p *Process) kill() {
 	p.stdout.Close()
 }
 
+// call is a request Alcove waits on; while it is out the process does not
+// exit idle, and its answer counts as activity.
+func (p *Process) call(ctx context.Context, method string, params, out any) error {
+	p.mu.Lock()
+	p.inflight++
+	p.touchLocked()
+	p.mu.Unlock()
+	err := p.conn.Call(ctx, method, params, out)
+	p.mu.Lock()
+	p.inflight--
+	p.touchLocked()
+	p.mu.Unlock()
+	return err
+}
+
+// reuse claims p for another caller of Manager.Ensure: false when p is
+// stopping or its connection has ended; otherwise the use counts as
+// activity, so p serves the caller for at least an idle period.
+func (p *Process) reuse() bool {
+	select {
+	case <-p.conn.Done():
+		return false
+	default:
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopping {
+		return false
+	}
+	p.touchLocked()
+	return true
+}
+
+// alive reports whether p is neither stopping nor cut off.
+func (p *Process) alive() bool {
+	select {
+	case <-p.conn.Done():
+		return false
+	default:
+	}
+	return !p.Stopping()
+}
+
 // touch restarts the idle timer unless pinned, held or a session is running.
 func (p *Process) touch() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.touchLocked()
+}
+
+func (p *Process) touchLocked() {
 	if p.idle != nil {
 		p.idle.Stop()
 		p.idle = nil
 	}
+	p.idleGen++
 	p.idleExit = time.Time{}
-	if p.pinned || p.held || p.stopping || len(p.busy) > 0 || p.Spec.IdleTimeout < 0 {
+	if p.pinned || p.held || p.stopping || len(p.busy) > 0 || p.inflight > 0 || p.Spec.IdleTimeout < 0 {
 		return
 	}
+	gen := p.idleGen
 	p.idleExit = time.Now().Add(p.Spec.IdleTimeout)
-	p.idle = time.AfterFunc(p.Spec.IdleTimeout, func() { p.Stop(0) })
+	p.idle = time.AfterFunc(p.Spec.IdleTimeout, func() { p.idleStop(gen) })
+}
+
+// idleStop is the idle timer firing: it stops p only if nothing reset or
+// dropped the timer since (Stop on a timer that already fired cannot hold
+// it back), deciding under p.mu as reuse does.
+func (p *Process) idleStop(gen int) {
+	p.mu.Lock()
+	if gen != p.idleGen || p.stopping {
+		p.mu.Unlock()
+		return
+	}
+	p.stopping = true
+	p.idle = nil
+	p.idleExit = time.Time{}
+	p.mu.Unlock()
+	_ = p.shutdown(0)
 }
 
 // Request implements jsonrpc.Handler: the SDK server sends no requests.

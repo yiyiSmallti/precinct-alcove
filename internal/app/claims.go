@@ -27,19 +27,29 @@ type claims struct {
 	m    map[string]string // profile + "\x00" + cwd → plugin
 }
 
+// load reads the claims once. c.m is only set after a successful read, so a
+// read or parse error is reported again on every call (fail closed) instead
+// of leaving an empty map that would let a claimed runtime fall back to the
+// personal credential.
 func (c *claims) load() error {
 	if c.m != nil {
 		return nil
 	}
-	c.m = map[string]string{}
+	m := map[string]string{}
 	b, err := os.ReadFile(c.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return json.Unmarshal(b, &c.m)
+	if err == nil {
+		if err := json.Unmarshal(b, &m); err != nil {
+			return err
+		}
+		if m == nil {
+			m = map[string]string{}
+		}
+	}
+	c.m = m
+	return nil
 }
 
 func (c *claims) save() error {
