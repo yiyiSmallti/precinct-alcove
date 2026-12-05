@@ -20,18 +20,12 @@ root=$(pwd)
 staged=resources/windows-amd64/runtime
 if [ "${ALCOVE_RESTAGE:-1}" != 0 ] || [ ! -d "$staged" ]; then
   installer/stage-runtime.sh windows-amd64
-else
-  # The bridge is Alcove's own code, not part of the downloaded runtime: a
-  # kept runtime still gets the bridge as it is now (as in build.sh).
-  tmp=$(mktemp -d)
-  (cd bridge && npm pack --silent --pack-destination "$tmp" >/dev/null)
-  mv "$tmp"/precinct-alcove-bridge-*.tgz "$staged/alcove-bridge.tgz"
-  rm -rf "$tmp"
 fi
 if [ "${ALCOVE_MARKET:-1}" != 0 ]; then
-  installer/stage-market.sh windows-amd64
+  installer/stage-plugins.sh windows-amd64
 fi
 
+installer/check-no-dsh.sh "$staged"
 go_version=$(awk '/^go /{print $2}' go.mod)
 docker run --rm -v "$root:/src" -v "$(go env GOMODCACHE):/go/pkg/mod" -w /src \
   -e GOTOOLCHAIN=local "golang:$go_version" bash -c '

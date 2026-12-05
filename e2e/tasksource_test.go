@@ -72,10 +72,8 @@ func TestTaskSource(t *testing.T) {
 	if real, err := filepath.EvalSymlinks(work); err == nil {
 		work = real
 	}
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "task_source 与任务面板 e2e（ADR 0008 · M6 block 2）", file: "tasksource.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	// A git workspace and a non-git one.
 	repoDir := filepath.Join(work, "repo")
@@ -99,9 +97,7 @@ func TestTaskSource(t *testing.T) {
 	var wsRepo, wsPlain, wsSecondRepo string
 	var confirmMu sync.Mutex
 	confirms := 0
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node:        base.Node,
+	a := testApp(t, work, app.Config{
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: sh, SidecarUI: rec,
 		TaskEditTimeout: 1500 * time.Millisecond,
@@ -122,15 +118,11 @@ func TestTaskSource(t *testing.T) {
 			return wsRepo, true
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	sh.App = a
 	a.OnEvent, a.OnRuntimeExit = sh.OnEvent, sh.OnExit
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 	a.Sidecars.Env = []string{
-		"ALCOVE_NODE=" + base.Node,
 		"FAKE_PLUGIN_CMDDIR=" + cmdDir,
 		"FAKE_PLUGIN_EDIT_FILE=" + editFile,
 	}
@@ -644,21 +636,19 @@ func TestTaskSource(t *testing.T) {
 	}
 
 	// (A13) Pending approvals of two runtime processes (the worktree
-	// task's own dsh process and the shared workspace one) both appear in
+	// task's own Index process and the shared workspace one) both appear in
 	// 等你处理, labelled with the task title and the worktree branch. The
 	// bridge calls the answerer's Approve with exactly these arguments;
 	// here the test calls that entry point directly, the answerer being
 	// the real shell.
-	// Personal workspaces default to Index now (ADR 0009); these two are dsh tasks on purpose.
-	useDSH(t, a)
-	nd1 := cmd("task.start", map[string]any{"id": "d1", "title": "dsh 带 worktree", "prompt": "write something", "worktree": "dshwt"})
+	nd1 := cmd("task.start", map[string]any{"id": "d1", "title": "Index 带 worktree", "prompt": "write something", "worktree": "indexwt"})
 	err = waitLog("cmd "+nd1+" ok ", 20*time.Second)
-	nd2 := cmd("task.start", map[string]any{"id": "d2", "title": "dsh 不带 worktree", "prompt": "write more"})
+	nd2 := cmd("task.start", map[string]any{"id": "d2", "title": "Index 不带 worktree", "prompt": "write more"})
 	if err == nil {
 		err = waitLog("cmd "+nd2+" ok ", 20*time.Second)
 	}
 	if err != nil {
-		r.step("两个 dsh 任务启动", err, "")
+		r.step("两个 Index 任务启动", err, "")
 		return
 	}
 	tt := ui.NewTester(sh.View, 1280, 1600)
@@ -687,7 +677,7 @@ func TestTaskSource(t *testing.T) {
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		targets = map[string]string{}
 		for _, info := range a.RunningRuntimes() {
-			if info.Key.Cwd != repoDir {
+			if info.Key.Cwd != repoDir || info.Key.Kind != alrt.KindIndex {
 				continue
 			}
 			if info.Key.Worktree != "" {
@@ -725,7 +715,7 @@ func TestTaskSource(t *testing.T) {
 			tt.Frame()
 		}
 		err = see(func() bool {
-			return tt.HasText("dsh 带 worktree") && tt.HasText("dsh 不带 worktree") && tt.HasText("alcove/precinct-alcove-e2e--dshwt")
+			return tt.HasText("Index 带 worktree") && tt.HasText("Index 不带 worktree") && tt.HasText("alcove/precinct-alcove-e2e--indexwt")
 		}, 20*time.Second)
 		if err != nil {
 			// Diagnose: did the page navigate at all?

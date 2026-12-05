@@ -26,10 +26,6 @@ import (
 )
 
 func TestPluginRuntimeIndex(t *testing.T) {
-	node, index, modules := os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_E2E_INDEX_BIN"), os.Getenv("ALCOVE_RUNTIME_MODULES")
-	if node == "" || index == "" || modules == "" {
-		t.Skip("set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES")
-	}
 	ctx, work := standaloneStoreContext(t), shortTemp(t)
 	pub, key, err := ed25519.GenerateKey(nil)
 	standaloneStoreMust(t, err)
@@ -37,7 +33,9 @@ func TestPluginRuntimeIndex(t *testing.T) {
 	t.Setenv("MCPE2E_SIDECAR_LOG", log)
 	hook := filepath.Join(work, "hook.json")
 	t.Setenv("MCPE2E_LAUNCH_HOOK", hook)
-	a, _ := standaloneStoreStart(t, ctx, app.Config{DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0", Node: node, IndexBin: index, RuntimeModules: modules, TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}}})
+	a := testApp(t, work, app.Config{TrustedKeys: []ed25519.PublicKey{pub}})
+	defer a.Close()
+	standaloneStoreMust(t, a.Start(ctx))
 	model, err := fakeopenai.Start()
 	standaloneStoreMust(t, err)
 	defer model.Close()
@@ -201,12 +199,9 @@ func TestRuntimePromptWire(t *testing.T) {
 	})
 	t.Run("Index_inject", func(t *testing.T) {
 		work := shortTemp(t)
-		node, index, modules := os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_E2E_INDEX_BIN"), os.Getenv("ALCOVE_RUNTIME_MODULES")
-		if node == "" || index == "" || modules == "" {
-			t.Skip("set the Index e2e environment")
-		}
-		home := filepath.Join(work, ".alcove-index")
-		p, err := alrt.Launch(ctx, alrt.LaunchSpec{Command: node, Kind: alrt.KindIndex, Args: []string{index, "--home", home}, Cwd: work, RuntimeModules: modules, Node: node})
+		cfg := testConfig(t, work, app.Config{})
+		home := filepath.Join(cfg.DataDir, "index")
+		p, err := alrt.Launch(ctx, indexLaunchSpec(cfg, alrt.LaunchSpec{Cwd: work}))
 		standaloneStoreMust(t, err)
 		defer p.Stop(0)
 		system := "wire system instruction"

@@ -43,13 +43,8 @@ func TestMarketDefault(t *testing.T) {
 	names := []string{"github", "gitlab", "feishu", "wecom", "tmeet", "dingtalk"}
 	ctx := t.Context()
 	work := shortTemp(t)
-	dsh := testCLI(t, work)
-	ver, err := dsh.Version(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
 	r := &report{t: t, title: "Alcove 默认插件市场验收", file: "market-default.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Alcove · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 	var customCalls atomic.Int64
 	custom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		customCalls.Add(1)
@@ -60,18 +55,15 @@ func TestMarketDefault(t *testing.T) {
 	checkDefault := func(data string, seed string) error {
 		ui := &pages{m: map[string]string{}}
 		cfg := app.Config{
-			DataDir: data, AlcoveVersion: "0.1.3",
-			Node:        dsh.Node,
+			DataDir:     data,
 			TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 			SidecarUI: ui, Preinstall: []string{marketPackage},
 		}
 		if seed != "" {
 			previous := cfg
 			previous.AlcoveVersion = "0.1.2"
-			old, err := app.New(previous)
-			if err != nil {
-				return err
-			}
+			old := testApp(t, work, previous)
+			defer old.Close()
 			// Establish the previous app's installed package on disk without
 			// starting the sidecar or supplying any effective default.
 			plan, err := old.Plugins.Prepare(ctx, marketPackage)
@@ -89,13 +81,10 @@ func TestMarketDefault(t *testing.T) {
 				return err
 			}
 		}
-		a, err := app.New(cfg)
-		if err != nil {
-			return err
-		}
+		a := testApp(t, work, cfg)
 		defer a.Close()
 		a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+data)
-		if err = a.Start(ctx); err != nil {
+		if err := a.Start(ctx); err != nil {
 			return err
 		}
 		page := func() string { return ui.get(marketPlugin + "#market") }

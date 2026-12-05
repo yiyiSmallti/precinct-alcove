@@ -15,55 +15,38 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/e2e/fakeopenai"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
-
-// useDSH retains the historical bridge-suite runtime choice pending A2.
-func useDSH(t *testing.T, a *app.App) {
-	t.Helper()
-	st, err := a.Settings()
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.DefaultRuntime = "dsh"
-	if err := a.SaveSettings(st); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestApp(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "Alcove 核心装配 e2e：工作区、插件后台运行时、清理（SPEC 3.3）", file: "app.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node:        base.Node,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
+	a := testApp(t, work, app.Config{
+		TrustedKeys: []ed25519.PublicKey{pub},
+		Answerer:    &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
 	})
-	if err == nil {
-		err = a.Start(ctx)
-	}
+	defer a.Close()
+	err := a.Start(ctx)
 	r.step("首次启动：建数据目录、身份，打开桥接端点", err, "")
 	if err != nil {
 		return
 	}
-	defer a.Close()
-	useDSH(t, a)
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 
@@ -97,9 +80,13 @@ func TestApp(t *testing.T) {
 	}
 	r.step("打开工作区：用默认凭据拉起运行时并完成一个回合", err, "")
 
-	// 2b. A custom endpoint: the bridge registers the route from the
-	// launch variables, and a turn reaches it with its own key.
-	cc, err := a.Creds.AddCustom("自定义假模型", model.URL, "anthropic-messages", "sk-e2e-custom", "fake-custom")
+	// 2b. Index reaches a custom Chat Completions endpoint with its own key.
+	custom, err := fakeopenai.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer custom.Close()
+	cc, err := a.Creds.AddCustom("自定义假模型", custom.URL+"/v1", "openai-completions", "sk-e2e-custom", "fake-custom")
 	st, settingsErr := a.Settings()
 	if settingsErr != nil {
 		t.Fatal(settingsErr)
@@ -121,7 +108,7 @@ func TestApp(t *testing.T) {
 	if err == nil {
 		err = turn(ctx, p, "custom-"+fmt.Sprint(time.Now().UnixNano()))
 	}
-	if err == nil && !model.SawKey("sk-e2e-custom") {
+	if err == nil && !slices.Contains(custom.Authorizations(), "Bearer sk-e2e-custom") {
 		err = errors.New("model did not get the custom endpoint's key")
 	}
 	if err == nil {
@@ -136,7 +123,7 @@ func TestApp(t *testing.T) {
 	botDir := filepath.Join(work, "bot")
 	os.MkdirAll(botDir, 0o755)
 	calls, _ := json.Marshal([]map[string]any{
-		{"method": "runtime.ensure", "params": map[string]any{"profile": "daily", "cwd": botDir, "kind": "dsh", "env": map[string]string{"DAILY_TOOLS_HOST": "e2e-endpoint"}}},
+		{"method": "runtime.ensure", "params": map[string]any{"profile": "daily", "cwd": botDir, "kind": alrt.KindIndex, "env": map[string]string{"DAILY_TOOLS_HOST": "e2e-endpoint"}}},
 		{"method": "runtime.ensure", "params": map[string]any{"profile": w1.Profile, "cwd": dir1}},
 		{"method": "runtime.ensure", "params": map[string]any{"profile": "daily", "cwd": botDir, "env": map[string]string{"ALCOVE_BRIDGE_HOST": "x"}}},
 		{"method": "runtime.ensure", "params": map[string]any{"profile": "daily", "cwd": botDir}},
@@ -171,15 +158,15 @@ func TestApp(t *testing.T) {
 			err = fmt.Errorf("daily ensure: %s", got[0])
 		case got[1] != "result 1 err -32030":
 			err = fmt.Errorf("workspace profile: %s", got[1])
-		case got[3] != "result 3 err -32021":
-			err = fmt.Errorf("missing Index: %s", got[3])
+		case !strings.HasPrefix(got[3], `result 3 ok {"runtimeId":`):
+			err = fmt.Errorf("daily ensure with default kind: %s", got[3])
 		case got[2] != "result 2 err -32602":
 			err = fmt.Errorf("reserved env: %s", got[2])
 		}
 	}
 	daily := false
 	for _, info := range a.Runtimes.List() {
-		if info.Profile == "daily" && info.Cwd == botDir {
+		if info.Profile == "daily" && info.Cwd == botDir && info.Kind == alrt.KindIndex {
 			daily = true
 		}
 	}

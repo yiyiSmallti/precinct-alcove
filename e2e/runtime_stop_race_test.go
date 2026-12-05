@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -25,7 +26,7 @@ import (
 //     the process that Stop is about to shut down.
 func TestRuntimeStopRace(t *testing.T) {
 	work := shortTemp(t)
-	cli := testCLI(t, work)
+	cfg := testConfig(t, work, app.Config{})
 	ctx := context.Background()
 	model, err := fakemodel.Start(1)
 	if err != nil {
@@ -37,7 +38,7 @@ func TestRuntimeStopRace(t *testing.T) {
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	m := &alrt.Manager{Node: cli.Node}
+	m := &alrt.Manager{Node: cfg.Node, DataDir: cfg.DataDir, RuntimeModules: cfg.RuntimeModules}
 	defer m.StopAll()
 
 	spec := alrt.LaunchSpec{
@@ -48,8 +49,8 @@ func TestRuntimeStopRace(t *testing.T) {
 		Env:         []string{"DEEPSEEK_API_KEY=sk-e2e-not-a-real-key", "DEEPSEEK_BASE_URL=" + model.URL},
 		IdleTimeout: -1,
 	}
-	spec = cli.launchSpec(spec)
-	key := alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd}
+	spec = indexLaunchSpec(cfg, spec)
+	key := alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind}
 
 	t.Run("ensure_while_stopping", func(t *testing.T) {
 		for iter := range 5 {

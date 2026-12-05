@@ -96,9 +96,11 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index.
 			Dir: filepath.Join(work, "plugins"), AlcoveVersion: "0.1.0", GOOS: runtime.GOOS,
 			TrustedKeys: []ed25519.PublicKey{pub},
 		}
-		_, err := os.Stat(traps.dsh)
+		command, err := exec.LookPath("dsh")
 		standaloneStoreMust(t, err)
-		t.Setenv("ALCOVE_E2E_DSH", traps.dsh)
+		if command != traps.dsh {
+			t.Fatalf("dsh trap was not found on PATH: %s", command)
+		}
 		archive := standaloneStorePack(t, work, standaloneStoreV1, key, exe, standaloneStoreArchive{engines: true})
 		plan, err := h.Prepare(ctx, archive)
 		standaloneStoreMust(t, err)
@@ -240,7 +242,11 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index.
 		standaloneStoreSidecar(t, a, inbox, standaloneStoreV1)
 		second := standaloneStoreInstall(t, ctx, a, standaloneStorePack(t, work, standaloneStoreV2, key, exe, standaloneStoreArchive{bundle: true}), standaloneStoreV1)
 		standaloneStoreSidecar(t, a, inbox, standaloneStoreV2)
-		before, err := sig.Digest(first.Stored)
+		// Upgrading retires the replaced archive; only the current one is kept.
+		if _, err := os.Stat(first.Stored); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("upgrade kept the replaced archive %s: %v", first.Stored, err)
+		}
+		before, err := sig.Digest(second.Stored)
 		standaloneStoreMust(t, err)
 		plan, err := a.PreparePlugin(ctx, firstArchive)
 		standaloneStoreMust(t, err)
@@ -251,29 +257,27 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index.
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected cancelled extraction, got %v", err)
 		}
-		after, err := sig.Digest(first.Stored)
+		after, err := sig.Digest(second.Stored)
 		standaloneStoreMust(t, err)
 		if !bytes.Equal(before, after) {
-			t.Fatal("failed downgrade changed a kept archive")
+			t.Fatal("failed downgrade changed the kept archive")
+		}
+		if _, err := os.Stat(first.Stored); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("cancelled downgrade left its archive %s: %v", first.Stored, err)
 		}
 		standaloneStoreInstalled(t, a.Plugins, *second, standaloneStoreV2)
 	})
 
 	standaloneStoreCase(t, r, "first-index-request", func(t *testing.T) {
-		node, index, modules := os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_E2E_INDEX_BIN"), os.Getenv("ALCOVE_RUNTIME_MODULES")
-		if node == "" || index == "" || modules == "" {
-			t.Skip("set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES")
-		}
-		for _, path := range []string{node, index, filepath.Join(modules, "@earendil-works", "pi-ai", "package.json")} {
-			_, err := os.Stat(path)
-			standaloneStoreMust(t, err)
-		}
 		ctx := standaloneStoreContext(t)
 		work := shortTemp(t)
+		indexCfg := testConfig(t, work, app.Config{})
+		_, err := os.Stat(filepath.Join(indexCfg.RuntimeModules, "@earendil-works", "pi-ai", "package.json"))
+		standaloneStoreMust(t, err)
 		cfg, inbox := standaloneStoreConfig(t, work, pub)
 		var starts string
-		cfg.Node, starts = standaloneNode(t, work, node)
-		cfg.IndexBin, cfg.RuntimeModules = index, modules
+		cfg.Node, starts = standaloneNode(t, work, indexCfg.Node)
+		cfg.IndexBin, cfg.RuntimeModules = indexCfg.IndexBin, indexCfg.RuntimeModules
 		t.Setenv("ALCOVE_RUNTIME_MODULES", filepath.Join(work, "invalid-inherited-modules"))
 
 		model, err := fakeopenai.Start()
@@ -359,7 +363,7 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index.
 		calls, err := os.ReadFile(starts)
 		standaloneStoreMust(t, err)
 		lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
-		if len(lines) != 2 || !strings.HasPrefix(lines[0], index+" --home ") || !strings.HasPrefix(lines[1], index+" --home ") {
+		if len(lines) != 2 || !strings.HasPrefix(lines[0], indexCfg.IndexBin+" --home ") || !strings.HasPrefix(lines[1], indexCfg.IndexBin+" --home ") {
 			t.Fatalf("expected exactly two Node launches (Index before/after update), got %q", lines)
 		}
 		standaloneStoreMust(t, noProfiles(a.Layout.LegacyDSHHome()))

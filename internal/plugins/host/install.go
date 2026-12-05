@@ -390,6 +390,12 @@ func (h *Host) Uninstall(ctx context.Context, name string) error {
 	if !ok {
 		return fmt.Errorf("%s is not installed", name)
 	}
+	// A corrupted record must not point removal at shared or foreign trees.
+	if rec.StoreDir != "" {
+		if err := h.checkVersionDir(name, rec.StoreDir); err != nil {
+			return err
+		}
+	}
 	if err := os.Remove(rec.Stored); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

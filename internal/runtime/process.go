@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -249,10 +250,16 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 }
 
 // launchEnv removes inherited profile roots and applies host values last.
-// Case-insensitive replacement also prevents aliases bypassing the Windows
-// environment rules when a provider was registered on another platform.
+// Keys are replaced case-insensitively only on Windows, where the environment
+// is case-insensitive; elsewhere HTTP_PROXY and http_proxy are distinct twins.
 func launchEnv(spec LaunchSpec) []string {
 	var env []string
+	same := func(a, b string) bool {
+		if goruntime.GOOS == "windows" {
+			return strings.EqualFold(a, b)
+		}
+		return a == b
+	}
 	add := func(kv string) {
 		key, _, ok := strings.Cut(kv, "=")
 		if !ok {
@@ -260,7 +267,7 @@ func launchEnv(spec LaunchSpec) []string {
 		}
 		for i := len(env) - 1; i >= 0; i-- {
 			k, _, _ := strings.Cut(env[i], "=")
-			if strings.EqualFold(k, key) {
+			if same(k, key) {
 				env = append(env[:i], env[i+1:]...)
 			}
 		}

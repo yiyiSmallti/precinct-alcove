@@ -1,36 +1,16 @@
 //go:build e2e
 
-// End-to-end checks for web search (settings, 模型 › 联网搜索): the search a
-// task's web_search tool runs on can be a model that searches (an Anthropic
-// Messages endpoint with the web_search server tool) or a search API (Exa,
-// Tavily), each with its own key, in a real dsh runtime started by Alcove.
-//
-// Ways this can fail, each checked below:
-//   - the bridge's patch is not applied and web_search still goes to
-//     DeepSeek's default endpoint (or nowhere: the tool is missing);
-//   - the patch's config is malformed and the web plugins do not activate;
-//   - the search model's request carries the wrong model, key or address,
-//     or no web_search server tool;
-//   - the search key reaches the chat model's service, or the chat key the
-//     search service;
-//   - the results never reach the conversation (the model's next request
-//     has no tool result with the found URL);
-//   - a change of choice does not restart the idle runtime, so the old
-//     search goes on;
-//   - a search API key is left in the environment a shell command sees;
-//   - Exa's or Tavily's request is not the one its API takes (path, header,
-//     body), or their answer is not read into sources;
-//   - a choice that cannot run (credential deleted, no key, an address
-//     with no scheme) fails the launch instead of falling back, is not
-//     reported, or keeps the last choice that ran;
-//   - the settings page's 试一下 says a model searches when it does not.
-//
-// Same environment as plugininstall_test.go. Writes e2e/report/websearch.md.
+// End-to-end checks for Index search and the host settings probe. A change
+// might leave the old search runtime running, expose a key to a shell,
+// send the wrong provider request, or drop results from the conversation.
+// Invalid settings must still allow a chat turn. The settings probe must
+// distinguish a model that returns search results from one that cannot search.
 package e2e
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -45,6 +25,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // searchService is a fake search endpoint: an Anthropic Messages server
@@ -125,34 +106,21 @@ func (s *searchService) take() []searchRequest {
 	return out
 }
 
-func TestWebSearch(t *testing.T) {
-	ctx := context.Background()
-	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
-	r := &report{t: t, title: "联网搜索 e2e：模型搜索、Exa、Tavily 进真实的 dsh 运行时", file: "websearch.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+type searchChat struct {
+	model                *fakemodel.Server
+	set                  func(func(*app.Settings))
+	send                 func() (string, error)
+	lastBody, takeBodies func() string
+	setShell             func(string)
+}
 
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node:    base.Node,
-		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
-	})
-	if err == nil {
-		err = a.Start(ctx)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	useDSH(t, a)
-
-	search := startSearchService(t)
+func startSearchChat(t *testing.T, ctx context.Context, a *app.App, work, kind string) searchChat {
+	t.Helper()
 	chat, err := fakemodel.Start(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer chat.Close()
+	t.Cleanup(chat.Close)
 	// The chat model searches once with web_search, then (when asked to)
 	// runs one shell command, then answers; it keeps each request body.
 	var mu sync.Mutex
@@ -210,12 +178,12 @@ func TestWebSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	searchCred, err := a.Creds.AddCustom("搜索网关", search.URL, "anthropic-messages", "sk-search-model-e2e", "claude-haiku-5-5")
-	if err != nil {
-		t.Fatal(err)
-	}
 	set := func(f func(*app.Settings)) {
-		st, _ := a.Settings()
+		t.Helper()
+		st, err := a.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
 		f(&st)
 		st.DefaultCredential = chatCred.ID
 		if err := a.SaveSettings(st); err != nil {
@@ -229,14 +197,12 @@ func TestWebSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	turn := 0
-	runtimes := map[string]bool{}
 	send := func() (string, error) {
 		turn++
-		p, err := a.OpenWorkspace(ctx, w.ID)
+		p, err := a.OpenWorkspaceRuntime(ctx, w.ID, kind)
 		if err != nil {
 			return "", err
 		}
-		runtimes[p.ID] = true
 		sid := fmt.Sprintf("search-%d-%d", turn, time.Now().UnixNano())
 		if _, err := p.PromptText(ctx, sid, "查一下 OceanStor 5310"); err != nil {
 			return p.ID, err
@@ -244,84 +210,64 @@ func TestWebSearch(t *testing.T) {
 		wctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
 		err = p.Wait(wctx, sid)
-		if tail := p.Stderr(200); err == nil && strings.Contains(tail, "did not activate") {
-			err = fmt.Errorf("a plugin did not activate: %s", tail)
-		}
 		return p.ID, err
 	}
-	toolResult := func(body, want string) error {
-		if !strings.Contains(body, `"tool_result"`) {
-			return fmt.Errorf("the model's last request has no tool result")
-		}
-		if !strings.Contains(body, want) {
-			return fmt.Errorf("the tool result does not carry %q: %s", want, clipTail(body, 600))
-		}
-		return nil
+	return searchChat{
+		model: chat, set: set, send: send, lastBody: lastBody, takeBodies: allBodies,
+		setShell: func(command string) {
+			mu.Lock()
+			shellCmd = command
+			mu.Unlock()
+		},
 	}
+}
 
-	// 1. A model that searches: dsh's DeepSeek provider goes to the custom
-	// Anthropic endpoint with the chosen model (not the credential's own,
-	// claude-haiku-5-5) and its key, and the result comes back.
-	set(func(s *app.Settings) {
-		s.WebSearch = app.WebSearch{Kind: app.SearchModel, Credential: searchCred.ID, Model: "claude-sonnet-search"}
-	})
-	id1, err := send()
-	reqs := search.take()
-	body := lastBody()
-	if err == nil && strings.Contains(body, "NO_WEB_SEARCH_TOOL") {
-		err = fmt.Errorf("the runtime offers no web_search tool")
+func searchToolResult(body, want string) error {
+	if !strings.Contains(body, `"tool_result"`) {
+		return fmt.Errorf("the model's last request has no tool result")
 	}
-	var got string
-	if err == nil {
-		err = fmt.Errorf("the search service got no Messages request (got %d requests)", len(reqs))
-		for _, q := range reqs {
-			if q.Path != "/v1/messages" {
-				continue
-			}
-			tools, _ := json.Marshal(q.Body["tools"])
-			got = fmt.Sprintf("%s model=%v key=%s tools=%s", q.Path, q.Body["model"], q.Key, tools)
-			switch {
-			case q.Body["model"] != "claude-sonnet-search":
-				err = fmt.Errorf("search model %v", q.Body["model"])
-			case q.Key != "sk-search-model-e2e":
-				err = fmt.Errorf("search key %q", q.Key)
-			case !strings.Contains(string(tools), "web_search_20250305"):
-				err = fmt.Errorf("no web_search server tool: %s", tools)
-			default:
-				err = toolResult(body, "https://e.huawei.com/fake/5310")
-			}
-			break
-		}
+	if !strings.Contains(body, want) {
+		return fmt.Errorf("the tool result does not carry %q: %s", want, clipTail(body, 600))
 	}
-	r.step("用模型搜索：web_search 走自定义 Anthropic 兼容地址，带选的模型、它自己的 key 和 web_search 服务端工具；结果回到对话", err, got)
+	return nil
+}
 
-	// 2. Each key stays with its own service.
-	err = nil
-	if chat.SawKey("sk-search-model-e2e") {
-		err = fmt.Errorf("the chat service saw the search key")
+func TestWebSearch(t *testing.T) {
+	ctx := context.Background()
+	work := shortTemp(t)
+	r := &report{t: t, title: "Index 联网搜索 e2e：Exa 与 Tavily", file: "websearch.md"}
+	defer r.write(fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	a := testApp(t, work, app.Config{Answerer: &scriptedAnswerer{outcome: "allowed-once"}})
+	defer a.Close()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
 	}
-	for _, q := range reqs {
-		if strings.Contains(q.Key+q.Auth, "sk-chat-e2e") {
-			err = fmt.Errorf("the search service saw the chat key")
-		}
-	}
-	r.step("搜索的 key 不进对话服务，对话的 key 不进搜索服务", err, "")
+	search := startSearchService(t)
+	chat := startSearchChat(t, ctx, a, work, alrt.KindIndex)
 
-	// 3. Exa: the idle runtime restarts on the change; the bridge's
-	// provider posts Exa's request; the key is not in a shell's
-	// environment.
+	chat.set(func(s *app.Settings) { s.WebSearch = app.WebSearch{} })
+	id1, err := chat.send()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chat.model.Requests()) == 0 || strings.Contains(chat.lastBody(), `"name":"web_search"`) {
+		t.Fatal("Index should answer without offering search when no search API is configured")
+	}
+	// Exa must replace the idle runtime and keep its key out of child shells.
 	if err := a.Creds.SetSearchKey("exa", "exa-key-e2e"); err != nil {
 		t.Fatal(err)
 	}
-	set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: "exa", BaseURL: search.URL} })
-	mu.Lock()
-	shellCmd = `echo "KEY=[${ALCOVE_WEB_SEARCH_KEY}]"`
-	mu.Unlock()
-	allBodies()
-	id2, err := send()
-	reqs = search.take()
-	all := allBodies()
-	got = ""
+	chat.set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: "exa", BaseURL: search.URL} })
+	command := `echo "KEY=[${ALCOVE_WEB_SEARCH_KEY}]"`
+	if runtime.GOOS == "windows" {
+		command = `Write-Output "KEY=[$env:ALCOVE_WEB_SEARCH_KEY]"`
+	}
+	chat.setShell(command)
+	chat.takeBodies()
+	id2, err := chat.send()
+	reqs := search.take()
+	all := chat.takeBodies()
+	got := ""
 	if err == nil && id2 == id1 {
 		err = fmt.Errorf("runtime %s was not restarted", id1)
 	}
@@ -329,14 +275,14 @@ func TestWebSearch(t *testing.T) {
 		err = fmt.Errorf("Exa got no /search request (got %d requests)", len(reqs))
 		for _, q := range reqs {
 			if q.Path == "/search" && q.Key != "" {
-				got = fmt.Sprintf("x-api-key=%s query=%v numResults=%v", q.Key, q.Body["query"], q.Body["numResults"])
+				got = fmt.Sprintf("query=%v numResults=%v", q.Body["query"], q.Body["numResults"])
 				switch {
 				case q.Key != "exa-key-e2e":
-					err = fmt.Errorf("Exa key %q", q.Key)
+					err = errors.New("wrong Exa key")
 				case q.Body["query"] != "OceanStor 5310":
 					err = fmt.Errorf("Exa query %v", q.Body["query"])
 				default:
-					err = toolResult(all, "https://exa.example/fake/OceanStor-5310")
+					err = searchToolResult(all, "https://exa.example/fake/OceanStor-5310")
 				}
 				break
 			}
@@ -348,37 +294,37 @@ func TestWebSearch(t *testing.T) {
 	// What the shell printed: KEY=[…] other than the command's own text.
 	printed := ""
 	for _, part := range strings.Split(all, "KEY=[")[1:] {
-		if v, _, ok := strings.Cut(part, "]"); ok && !strings.HasPrefix(v, "${") {
+		if v, _, ok := strings.Cut(part, "]"); ok && !strings.HasPrefix(v, "${") && !strings.HasPrefix(v, "$env:") {
 			printed = "KEY=[" + v + "]"
 		}
 	}
-	if err == nil && printed != "KEY=[]" {
-		err = fmt.Errorf("a shell command saw the search key, or did not run: printed %q", printed)
+	if err == nil && (printed != "KEY=[]" || chat.model.SawKey("exa-key-e2e")) {
+		err = errors.New("the Exa key reached the model or shell, or the shell did not run")
 	}
-	got += "；shell 打印 " + printed
+	if printed == "KEY=[]" {
+		got += "；shell 打印 KEY=[]"
+	}
 	r.step("Exa：换设置后空闲运行时重启；按 Exa 的接口发请求（/search、x-api-key）；结果和摘要回到对话；shell 里看不到搜索的 key", err, got)
 
 	// 4. Tavily.
-	mu.Lock()
-	shellCmd = ""
-	mu.Unlock()
+	chat.setShell("")
 	if err := a.Creds.SetSearchKey("tavily", "tvly-key-e2e"); err != nil {
 		t.Fatal(err)
 	}
-	set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: "tavily", BaseURL: search.URL} })
-	_, err = send()
+	chat.set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: "tavily", BaseURL: search.URL} })
+	_, err = chat.send()
 	reqs = search.take()
-	all = allBodies()
+	all = chat.takeBodies()
 	got = ""
 	if err == nil {
 		err = fmt.Errorf("Tavily got no /search request (got %d requests)", len(reqs))
 		for _, q := range reqs {
 			if q.Path == "/search" && q.Auth != "" {
-				got = fmt.Sprintf("authorization=%s max_results=%v", q.Auth, q.Body["max_results"])
+				got = fmt.Sprintf("max_results=%v", q.Body["max_results"])
 				if q.Auth != "Bearer tvly-key-e2e" {
-					err = fmt.Errorf("Tavily auth %q", q.Auth)
+					err = errors.New("wrong Tavily key")
 				} else {
-					err = toolResult(all, "https://tavily.example/fake/OceanStor-5310")
+					err = searchToolResult(all, "https://tavily.example/fake/OceanStor-5310")
 				}
 				break
 			}
@@ -387,18 +333,21 @@ func TestWebSearch(t *testing.T) {
 	if err == nil && !strings.Contains(all, "tavily answer") {
 		err = fmt.Errorf("Tavily's answer is not in the tool result")
 	}
+	if err == nil && chat.model.SawKey("tvly-key-e2e") {
+		err = errors.New("the Tavily key reached the chat model")
+	}
 	r.step("Tavily：按 Tavily 的接口发请求（/search、Bearer）；结果和它的回答回到对话", err, got)
 
 	// 5. A choice that cannot run is reported and does not stop tasks.
 	search.take()
 	err = nil
-	set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: "exa", BaseURL: "api.exa.ai"} })
+	chat.set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: "exa", BaseURL: "api.exa.ai"} })
 	problem := a.WebSearchProblem()
 	if !strings.Contains(problem, "接口地址") {
 		err = fmt.Errorf("an address with no scheme: problem %q", problem)
 	}
 	if err == nil {
-		set(func(s *app.Settings) {
+		chat.set(func(s *app.Settings) {
 			s.WebSearch = app.WebSearch{Kind: app.SearchModel, Credential: "deleted-credential"}
 		})
 		if p := a.WebSearchProblem(); !strings.Contains(p, "删除") {
@@ -411,7 +360,7 @@ func TestWebSearch(t *testing.T) {
 		if a.Creds.SetSearchKey("exa", "") != nil {
 			err = fmt.Errorf("cannot remove the Exa key")
 		}
-		set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: "exa"} })
+		chat.set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: "exa"} })
 		if p2 := a.WebSearchProblem(); !strings.Contains(p2, "Exa") {
 			err = fmt.Errorf("no key: problem %q", p2)
 		} else {
@@ -419,21 +368,27 @@ func TestWebSearch(t *testing.T) {
 		}
 	}
 	if err == nil {
-		// The task still starts (web_search then falls back to dsh's own,
-		// which has no key here and fails as a tool error, not a launch).
-		// Nothing goes to the search service any more: the last choice that
-		// ran (Tavily, step 4) is not kept on.
-		set(func(s *app.Settings) {
+		// The task still starts and Index no longer offers search.
+		// The previous choice (Tavily) receives no requests.
+		chat.set(func(s *app.Settings) {
 			s.WebSearch = app.WebSearch{Kind: app.SearchModel, Credential: "deleted-credential"}
 		})
-		_, err = send()
+		chat.takeBodies()
+		_, err = chat.send()
+		if err == nil && strings.Contains(chat.lastBody(), `"name":"web_search"`) {
+			err = errors.New("Index still offers web_search with invalid settings")
+		}
 		if reqs := search.take(); err == nil && len(reqs) != 0 {
 			err = fmt.Errorf("the search service still got %d requests, first %s", len(reqs), reqs[0].Path)
 		}
 	}
 	r.step("选的搜索用不了（地址不对、服务已删、没填 key）：设置页说明原因，任务照常启动，也不再发给原来的搜索服务", err, problem)
 
-	// 6. 试一下 on the settings page.
+	// 6. 试一下 on the settings page uses the host's Messages client.
+	searchCred, err := a.Creds.AddCustom("搜索网关", search.URL, "anthropic-messages", "sk-search-model-e2e", "claude-haiku-5-5")
+	if err != nil {
+		t.Fatal(err)
+	}
 	hits, err := a.TestWebSearch(ctx, app.WebSearch{Kind: app.SearchModel, Credential: searchCred.ID}, "OceanStor 5310")
 	got = fmt.Sprint(hits)
 	if err == nil && (len(hits) != 1 || hits[0].URL != "https://e.huawei.com/fake/5310") {
@@ -470,7 +425,6 @@ func TestWebSearch(t *testing.T) {
 		}
 	}
 	r.step("设置页「试一下」：能搜的模型列出结果；不会搜的模型说明没有联网搜索；DeepSeek 写明地址时走它的 /anthropic", err, got)
-	_ = runtimes
 }
 
 func clipTail(s string, n int) string {

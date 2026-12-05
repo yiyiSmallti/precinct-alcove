@@ -115,10 +115,8 @@ func TestMarket(t *testing.T) {
 	dovetail, _ = filepath.Abs(dovetail)
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "插件市场 e2e：预装、浏览签名索引、安装与更新、篡改拒绝、卸载后不重装（SPEC 3.2 plugin_install）", file: "market.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Alcove · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	// The Dovetail CLI, a signing key, and the market package signed with it.
 	run := func(dir string, name string, args ...string) error {
@@ -180,24 +178,22 @@ func TestMarket(t *testing.T) {
 	user := &confirmer{}
 	var logMu sync.Mutex
 	var logs []string
+	// One keychain across restarts, as on a real device: identity.json names a key it holds.
+	secrets := &memSecrets{m: map[string][]byte{}}
 	cfgFor := func() app.Config {
 		return app.Config{
-			DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-			Node:        base.Node,
-			TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
+			TrustedKeys: []ed25519.PublicKey{pub}, Secrets: secrets,
 			Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: ui,
 			ConfirmInstall: user.confirm, Preinstall: marketTgz,
 		}
 	}
-	a, err := app.New(cfgFor())
-	if err == nil {
-		a.Sidecars.Services.Log = func(plugin, level, msg string) {
-			logMu.Lock()
-			logs = append(logs, plugin+" "+level+" "+msg)
-			logMu.Unlock()
-		}
-		err = a.Start(ctx)
+	a := testApp(t, work, cfgFor())
+	a.Sidecars.Services.Log = func(plugin, level, msg string) {
+		logMu.Lock()
+		logs = append(logs, plugin+" "+level+" "+msg)
+		logMu.Unlock()
 	}
+	err = a.Start(ctx)
 	if err != nil {
 		r.step("启动", err, "")
 		return
@@ -364,7 +360,7 @@ func TestMarket(t *testing.T) {
 	err = a.UninstallPlugin(ctx, marketPlugin)
 	a.Close()
 	if err == nil {
-		a, err = app.New(cfgFor())
+		a = testApp(t, work, cfgFor())
 	}
 	if err == nil {
 		err = a.Start(ctx)

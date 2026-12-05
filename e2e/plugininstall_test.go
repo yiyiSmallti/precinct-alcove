@@ -1,14 +1,7 @@
 //go:build e2e
 
-// End-to-end checks for the plugin-package install path (acceptance A3, the
-// install and uninstall half) against the real dsh CLI.
-//
-//	ALCOVE_E2E_NODE=/path/to/node \
-//	ALCOVE_E2E_DSH=/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js \
-//	go test -tags e2e ./e2e/ -run PluginInstall -v
-//
-// pnpm must be on PATH (or in ALCOVE_E2E_TOOLDIR). Each run writes
-// e2e/report/plugin-install.md.
+// End-to-end checks for signed plugin installation and removal, including
+// invalid bundle declarations. Writes e2e/report/plugin-install.md.
 package e2e
 
 import (
@@ -20,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,7 +82,7 @@ func TestPluginInstall(t *testing.T) {
 		os.WriteFile(tgz+".sig", []byte(s), 0o644)
 	}
 
-	// 1. Unsigned, wrongly signed and tampered packages never reach dsh.
+	// 1. Reject unsigned and untrusted packages before installation.
 	good := mk("1.0.0", nil)
 	_, err := h.Prepare(ctx, good)
 	r.step("拒绝无签名的包", expectStep(err, "signature", sig.ErrUnsigned), "")
@@ -118,7 +110,7 @@ func TestPluginInstall(t *testing.T) {
 		r.step(c.name, err, "")
 	}
 
-	// 3. A good package installs into the store profile and both targets.
+	// 3. Install a valid signed package into Alcove's store.
 	plan, err := h.Prepare(ctx, good)
 	if err == nil && !plan.OK() {
 		err = fmt.Errorf("unexpected problems: %v", plan.Problems)
@@ -189,7 +181,6 @@ func TestPluginInstall(t *testing.T) {
 		err = errors.New("stored .tgz still there")
 	}
 	r.step("包目录里的 .tgz 已删除", err, "")
-
 }
 
 func expectStep(err error, step string, target error) error {
@@ -246,8 +237,6 @@ func pack(t *testing.T, work, version string, sidecar []byte, edit func(map[stri
 		"name":        "@precinct/alcove-e2e",
 		"version":     version,
 		"description": "Alcove e2e test plugin",
-		"engines":     map[string]any{"dsh": ">=0.2.1-rc.5 <0.3.0"},
-		"dsh":         map[string]any{"bundle": map[string]any{"patch": "./cordis.patch.yml"}},
 		"alcove": map[string]any{
 			"protocol": 1, "host": ">=0.1.0", "capabilities": []any{"settings_page"},
 			"profiles": []any{"personal"}, "sidecar": map[string]any{"windows": "bin/alcove-e2e.exe"},
@@ -266,7 +255,6 @@ func pack(t *testing.T, work, version string, sidecar []byte, edit func(map[stri
 		tw.Write(data)
 	}
 	add("package.json", 0o644, pjBytes)
-	add("cordis.patch.yml", 0o644, []byte("[]\n"))
 	add("bin/alcove-e2e.exe", 0o755, sidecar)
 	for _, group := range files {
 		for name, data := range group {
@@ -280,26 +268,4 @@ func pack(t *testing.T, work, version string, sidecar []byte, edit func(map[stri
 		t.Fatal(err)
 	}
 	return out
-}
-
-// keepPluginLogs copies dsh's plugin-manager logs out of the temporary dsh
-// home into report/plugin-logs, which outlives the test, so a failed install
-// on a test machine can be diagnosed afterwards.
-func keepPluginLogs(t *testing.T, home string) {
-	dst := filepath.Join("report", "plugin-logs")
-	os.RemoveAll(dst)
-	filepath.WalkDir(filepath.Join(home, "profiles"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.Contains(filepath.ToSlash(path), "/.plugin-manager/") {
-			return nil
-		}
-		rel, _ := filepath.Rel(home, path)
-		b, err := os.ReadFile(path)
-		if err == nil {
-			out := filepath.Join(dst, rel)
-			os.MkdirAll(filepath.Dir(out), 0o755)
-			os.WriteFile(out, b, 0o644)
-		}
-		return nil
-	})
-	t.Logf("plugin-manager files copied to %s", dst)
 }

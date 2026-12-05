@@ -425,6 +425,7 @@ func (a *App) Close() {
 	a.Sidecars.StopAll(ctx)
 	a.Runtimes.StopAll()
 	_ = os.RemoveAll(filepath.Join(a.Layout.RunDir(), "pins"))
+	a.pluginChan.close()
 	if a.cancel != nil {
 		a.cancel()
 	}

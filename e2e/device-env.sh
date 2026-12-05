@@ -19,7 +19,11 @@ device_runtime() {
 }
 
 device_env() {
-  unset ALCOVE_E2E_DSH ALCOVE_E2E_TOOLDIR DSH_NODE_MODULES CLOISTER_E2E_DAILY_TGZ
+  unset ALCOVE_E2E_DSH ALCOVE_E2E_TOOLDIR DSH_NODE_MODULES ALCOVE_E2E_DSH_COMMAND ALCOVE_E2E_DSH_PLUGIN CLOISTER_E2E_DAILY_TGZ
+  device_path
+}
+
+device_path() {
   local dirs dir clean="" filtered file n=0
   IFS=: read -r -a dirs <<< "$PATH"
   for dir in "${dirs[@]}"; do

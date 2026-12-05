@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
-	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 )
@@ -101,15 +100,13 @@ func TestDaily(t *testing.T) {
 	cfg.TrustedKeys = []ed25519.PublicKey{pub}
 	cfg.SidecarUI = rec
 	cfg.Inbox = view.post
-	a, err := app.New(cfg)
-	if err == nil {
-		err = a.Start(ctx)
-	}
+	a := testApp(t, work, cfg)
+	defer a.Close()
+	err = a.Start(ctx)
 	r.step("启动 Alcove 核心", err, "")
 	if err != nil {
 		return
 	}
-	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER=10s")

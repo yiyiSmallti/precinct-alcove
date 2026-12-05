@@ -1,8 +1,8 @@
 //go:build e2e
 
-// End-to-end verification of Alcove's four personal-workspace runtimes
+// End-to-end verification of Alcove's Index and optional Pi and Codex runtimes
 // (Charter ADR 0005, ADR 0006, ADR 0007):
-//   - Built-in dsh (KindDSH) and built-in Index (KindIndex, @precinct/index);
+//   - Built-in Index (KindIndex, @precinct/index);
 //   - Optional plugin runtimes @precinct/pi (Kind = "pi") and @precinct/codex
 //     (Kind = "codex"), installed via signed .tgz packages;
 //   - Managed SHA-256 archive download + tamper rejection (@precinct/pi) and
@@ -10,14 +10,14 @@
 //   - Codex 0.172.0 speaking /v1/responses over the adapter's loopback
 //     @earendil-works/pi-ai bridge to a non-Responses /v1/chat/completions
 //     upstream (fakeopenai), using Alcove's OS Keychain API key only;
-//   - All 4 runtimes executing multi-step turns: in-workspace file write
+//   - All three runtimes executing multi-step turns: in-workspace file write
 //     without prompt, out-of-workspace modification gated by alcove-bridge/1
 //     approval.ask + decisions.jsonl audit log, ask_user_question bridged to
 //     questions.ask, and session persistence/resume across process restarts;
 //   - Shared Index persona (SOUL.md + alcove:baseline), personal/AGENTS.md,
 //     global personal skills, PRECINCT_GITHUB_CLI skill, and oriel/2 workspace
 //     browser tool calls across Index, Pi, and Codex, with zero leakage to an
-//     attached org workspace (which stays locked to dsh);
+//     attached org workspace;
 //   - Composer new-task runtime selection, Settings default runtimes
 //     (DefaultRuntime, DailyTaskRuntime, ScheduledTaskRuntime) routing
 //     task.start with origin "daily" and "schedule", and explicit refusal
@@ -33,12 +33,12 @@
 //     call correlation;
 //  4. Out-of-workspace writes bypass alcove-bridge/1 approval or omit audit
 //     records in decisions.jsonl;
-//  5. API keys leak into <DataDir>/dsh, <DataDir>/index, or
+//  5. API keys leak into <DataDir>/index or
 //     <DataDir>/runtimes/{pi,codex}, or external ~/.pi / ~/.codex is touched;
-//  6. SOUL.md or personal/AGENTS.md fails to reach one of the 4 runtimes, or
+//  6. SOUL.md or personal/AGENTS.md fails to reach a runtime, or
 //     leaks to an org workspace;
 //  7. Uninstalling a runtime plugin silently downgrades existing tasks bound
-//     to that runtime back to dsh.
+//     to that runtime to Index.
 //  8. Plugin skill directories are lost from install records, resolved from
 //     the store instead of the launch profile, or ordered inconsistently;
 //  9. A runtime omits the plain plugin skill from its first model request,
@@ -262,8 +262,6 @@ func TestMultiRuntime(t *testing.T) {
 	}
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := legacyCLI(t, work)
-	dshVer, _ := base.Version(ctx)
 
 	localPi := findLocalBin(
 		os.Getenv("ALCOVE_E2E_PI"),
@@ -281,19 +279,21 @@ func TestMultiRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	indexBin := os.Getenv("ALCOVE_E2E_INDEX_BIN")
-	if indexBin == "" {
-		indexBin = filepath.Join(repoRoot, "precinct-index", "bin.js")
+	piTgzSrc := os.Getenv("ALCOVE_E2E_PI_PLUGIN")
+	if piTgzSrc == "" {
+		piTgzSrc = os.Getenv("ALCOVE_E2E_PI_TGZ")
 	}
-	piTgzSrc := os.Getenv("ALCOVE_E2E_PI_TGZ")
 	if piTgzSrc == "" {
 		piTgzSrc = filepath.Join(repoRoot, "precinct-runtimes", "dist", "precinct-pi-0.1.0.tgz")
 	}
-	codexTgzSrc := os.Getenv("ALCOVE_E2E_CODEX_TGZ")
+	codexTgzSrc := os.Getenv("ALCOVE_E2E_CODEX_PLUGIN")
+	if codexTgzSrc == "" {
+		codexTgzSrc = os.Getenv("ALCOVE_E2E_CODEX_TGZ")
+	}
 	if codexTgzSrc == "" {
 		codexTgzSrc = filepath.Join(repoRoot, "precinct-runtimes", "dist", "precinct-codex-0.1.0.tgz")
 	}
-	for _, need := range []string{indexBin, piTgzSrc, codexTgzSrc} {
+	for _, need := range []string{piTgzSrc, codexTgzSrc} {
 		if _, err := os.Stat(need); err != nil {
 			t.Skipf("skipping multi-runtime e2e (artifact %s not staged): %v", need, err)
 		}
@@ -301,11 +301,11 @@ func TestMultiRuntime(t *testing.T) {
 
 	r := &report{
 		t:     t,
-		title: "多运行时全链路 e2e：内置 dsh / Index 与可选插件 Pi / Codex（ADR 0005–0007）",
+		title: "多运行时全链路 e2e：内置 Index 与可选插件 Pi / Codex（ADR 0005–0007）",
 		file:  "multiruntime.md",
 	}
-	defer r.write(fmt.Sprintf("dsh %s · Index 0.1.0 · Pi 1.6.0 · Codex 0.172.0 · %s/%s · %s",
-		dshVer, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Index · Pi 1.6.0 · Codex 0.172.0 · %s/%s · %s",
+		runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	// Prepare local archive server for @precinct/pi managed installation (both
 	// tampered and valid archives to verify SHA-256 enforcement).
@@ -469,25 +469,6 @@ func TestMultiRuntime(t *testing.T) {
 			}
 		case strings.Contains(promptText, "STEP-WRITE-OUT:"):
 			target := extractArg("STEP-WRITE-OUT:")
-			_, isDSH := toolProps["subagent"]
-			if isDSH {
-				cmd := "touch " + target
-				if toolResultsAfter == 0 {
-					return &fakeopenai.ToolCall{Name: "bash", Args: map[string]any{
-						"command":     cmd,
-						"description": "write outside the workspace",
-					}}
-				}
-				if toolResultsAfter == 1 {
-					return &fakeopenai.ToolCall{Name: "bash", Args: map[string]any{
-						"command":             cmd,
-						"description":         "write outside the workspace",
-						"sandbox_permissions": "danger-full-access",
-						"justification":       "e2e: needs a write outside the workspace",
-					}}
-				}
-				return nil
-			}
 			if toolResultsAfter == 0 && hasWrite {
 				key := "path"
 				if _, ok := toolProps["write"]["file_path"]; ok {
@@ -522,24 +503,14 @@ func TestMultiRuntime(t *testing.T) {
 		return nil
 	}
 
-	_, err = packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	ans := &dynamicAnswerer{outcome: alrt.AllowedOnce}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	var confirmedWS string
 
 	sh := shell.New(nil)
-	a, err := app.New(app.Config{
-		DataDir:         filepath.Join(work, "data"),
-		AlcoveVersion:   "0.1.0",
-		Node:            base.Node,
-		IndexBin:        indexBin,
-		RuntimeModules:  os.Getenv("ALCOVE_RUNTIME_MODULES"),
+	a := testApp(t, work, app.Config{
 		TrustedKeys:     []ed25519.PublicKey{pub},
-		Secrets:         &memSecrets{m: map[string][]byte{}},
 		Answerer:        ans,
 		SidecarUI:       rec,
 		ScratchDir:      filepath.Join(work, "scratch-ws"),
@@ -548,9 +519,7 @@ func TestMultiRuntime(t *testing.T) {
 			return confirmedWS, confirmedWS != ""
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	defer a.Close()
 	sh.App = a
 	a.OnEvent, a.OnRuntimeExit = sh.OnEvent, sh.OnExit
 	a.Sidecars.Services.Log = rec.log
@@ -562,7 +531,6 @@ func TestMultiRuntime(t *testing.T) {
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
 	sh.Load()
 
 	const secretKey = "sk-e2e-multiruntime-secret-998877"
@@ -585,10 +553,10 @@ func TestMultiRuntime(t *testing.T) {
 		}
 	}
 	err = nil
-	if strings.Join(initKinds, ",") != "dsh,index" {
-		err = fmt.Errorf("expected initial ready runtimes [dsh,index], got %v", initKinds)
+	if strings.Join(initKinds, ",") != alrt.KindIndex {
+		err = fmt.Errorf("expected initial ready runtimes [index], got %v", initKinds)
 	}
-	r.step("宿主初始就绪运行时仅含内置 dsh 与 Index（Pi、Codex 未安装时不出现）", err, strings.Join(initKinds, ", "))
+	r.step("宿主初始就绪运行时仅含内置 Index（Pi、Codex 未安装时不出现）", err, strings.Join(initKinds, ", "))
 	if err != nil {
 		return
 	}
@@ -815,9 +783,8 @@ func TestMultiRuntime(t *testing.T) {
 		return
 	}
 
-	// Create personal workspace and run full multi-step verification across ALL 4 runtimes!
-	// Note: TMPDIR is writable under dsh's workspace-write sandbox without asking,
-	// so place outsideDir under UserHomeDir (matching bridge_test.go) and clean it up.
+	// Use a directory outside the sandbox's writable temporary roots so all
+	// three runtimes have to request approval for the out-of-workspace write.
 	wsDir := filepath.Join(work, "personal-proj")
 	home, _ := os.UserHomeDir()
 	outsideDir, err := os.MkdirTemp(home, ".alcove-mr-outside-")
@@ -833,7 +800,7 @@ func TestMultiRuntime(t *testing.T) {
 
 	// 1.0.0 targets daily only. An Index already running in this personal workspace when
 	// 1.0.1 adds personal must not keep the skill roots it started with (ADR 0009: Alcove
-	// enables a plugin by the workspace kinds it targets, not per dsh profile).
+	// selects plugin skill roots from the workspace kinds the package targets).
 	staleIndex, staleErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
 	if staleErr == nil && slices.ContainsFunc(staleIndex.Spec.Env, func(kv string) bool { return strings.HasPrefix(kv, "ALCOVE_PLUGIN_SKILL_DIRS=") }) {
 		staleErr = errors.New("a daily-only plugin mounted skills in a personal workspace")
@@ -886,7 +853,7 @@ func TestMultiRuntime(t *testing.T) {
 	}
 	r.step("插件技能 native 隔离：已装插件的 profile 也不注入，父进程/provider 变量不泄漏", nativeErr, "")
 
-	for _, kind := range []string{"dsh", alrt.KindIndex, "pi", "codex"} {
+	for _, kind := range []string{alrt.KindIndex, "pi", "codex"} {
 		proc, oerr := a.OpenWorkspaceRuntime(ctx, ws.ID, kind)
 		if oerr != nil {
 			r.step(fmt.Sprintf("[%s] 启动个人工作区运行时", kind), oerr, "")
@@ -916,7 +883,7 @@ func TestMultiRuntime(t *testing.T) {
 			} else {
 				first := bodies[0]
 				quotedPath, _ := json.Marshal(pluginSkillFile)
-				if !strings.Contains(first, "mr-plugin-plain") || !strings.Contains(first, "PLUGIN-SKILL-MARK") || (kind != "dsh" && !strings.Contains(first, strings.Trim(string(quotedPath), `"`))) {
+				if !strings.Contains(first, "mr-plugin-plain") || !strings.Contains(first, "PLUGIN-SKILL-MARK") || !strings.Contains(first, strings.Trim(string(quotedPath), `"`)) {
 					catalogErr = errors.New("first request missing plain plugin skill catalog/path")
 				} else if strings.Contains(first, "mr-plugin-disabled") || strings.Contains(first, "PLUGIN-DISABLED-MARK") {
 					catalogErr = errors.New("disabled plugin skill exposed to model")
@@ -961,7 +928,7 @@ func TestMultiRuntime(t *testing.T) {
 						break
 					}
 				}
-				if perr == nil && kind != "dsh" {
+				if perr == nil {
 					for _, want := range []string{"precinct-github-cli", "browser_open"} {
 						if !strings.Contains(reqBody, want) {
 							perr = fmt.Errorf("adapter request body missing %q", want)
@@ -1003,18 +970,16 @@ func TestMultiRuntime(t *testing.T) {
 		r.step(fmt.Sprintf("[%s] ask_user_question 经桥接调起提问表单并回传答案", kind), qerr, "")
 
 		// (d) Browser tool call over oriel/2 for Index, Pi, and Codex.
-		if kind != "dsh" {
-			beforeOpen := orielSrv.openedCount()
-			targetURL := "https://example.com/" + kind
-			_, berr := proc.PromptText(ctx, sid, "STEP-BROWSER:"+targetURL)
-			if berr == nil {
-				berr = proc.Wait(ctx, sid)
-			}
-			if berr == nil && orielSrv.openedCount() <= beforeOpen {
-				berr = errors.New("browser_open did not reach oriel/2 server")
-			}
-			r.step(fmt.Sprintf("[%s] browser_open 工具直连 oriel/2 驱动工作区浏览器", kind), berr, targetURL)
+		beforeOpen := orielSrv.openedCount()
+		targetURL := "https://example.com/" + kind
+		_, berr := proc.PromptText(ctx, sid, "STEP-BROWSER:"+targetURL)
+		if berr == nil {
+			berr = proc.Wait(ctx, sid)
 		}
+		if berr == nil && orielSrv.openedCount() <= beforeOpen {
+			berr = errors.New("browser_open did not reach oriel/2 server")
+		}
+		r.step(fmt.Sprintf("[%s] browser_open 工具直连 oriel/2 驱动工作区浏览器", kind), berr, targetURL)
 
 		// (e) Stop runtime and resume persisted session across process restart!
 		if serr := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: kind}); serr != nil {
@@ -1042,13 +1007,13 @@ func TestMultiRuntime(t *testing.T) {
 	}
 
 	// Missing store folders are defects and must be reported on launch.
-	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: "dsh"}); err != nil {
+	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: alrt.KindIndex}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(skillRoot, skillRoot+"-missing"); err != nil {
 		t.Fatal(err)
 	}
-	missingProc, missingErr := a.OpenWorkspaceRuntime(ctx, ws.ID, "dsh")
+	missingProc, missingErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
 	if err := os.Rename(skillRoot+"-missing", skillRoot); err != nil {
 		t.Fatal(err)
 	}
@@ -1079,10 +1044,10 @@ func TestMultiRuntime(t *testing.T) {
 	if err := a.Personal.PutSkill(personal.Skill{Name: "mr-plugin-plain", Description: "PERSONAL-PLUGIN-PRIORITY", Body: "Personal wins.", Source: "user"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: "dsh"}); err != nil {
+	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: alrt.KindIndex}); err != nil {
 		t.Fatal(err)
 	}
-	priorityProc, priorityErr := a.OpenWorkspaceRuntime(ctx, ws.ID, "dsh")
+	priorityProc, priorityErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
 	priorityStart := len(modelSrv.Bodies())
 	if priorityErr == nil {
 		_, priorityErr = priorityProc.PromptText(ctx, "skill-priority", "CHECK-SKILL-PRIORITY")
@@ -1093,23 +1058,23 @@ func TestMultiRuntime(t *testing.T) {
 	if priorityErr == nil {
 		bodies := modelSrv.Bodies()
 		if len(bodies) <= priorityStart || !strings.Contains(bodies[priorityStart], "PERSONAL-PLUGIN-PRIORITY") || strings.Contains(bodies[priorityStart], "PLUGIN-SKILL-MARK") {
-			priorityErr = errors.New("dsh customSkillDirs did not prefer personal skill")
+			priorityErr = errors.New("Index did not prefer the personal skill")
 		}
 	}
-	r.step("[dsh] 插件技能同名优先级：个人目录排在前面，首请求只含个人版本", priorityErr, "custom rank 300; provider localOrder breaks ties")
+	r.step("[Index] 插件技能同名优先级：个人目录排在前面，首请求只含个人版本", priorityErr, "同名集成测试技能")
 	if err := a.Personal.RemoveSkill("mr-plugin-plain"); err != nil {
 		t.Fatal(err)
 	}
 
 	// Check decisions.jsonl audit log contains approval records and zero API keys exist on disk.
 	decisionsRaw, derr := os.ReadFile(filepath.Join(a.Layout.Logs(), "decisions.jsonl"))
-	if derr == nil && bytes.Count(decisionsRaw, []byte("\n")) < 4 {
-		derr = fmt.Errorf("expected >=4 audit lines in decisions.jsonl, got %d", bytes.Count(decisionsRaw, []byte("\n")))
+	if derr == nil && bytes.Count(decisionsRaw, []byte("\n")) < 3 {
+		derr = fmt.Errorf("expected >=3 audit lines in decisions.jsonl, got %d", bytes.Count(decisionsRaw, []byte("\n")))
 	}
-	r.step("审计日志 decisions.jsonl 完整记录四种运行时的越界审批结果", derr, fmt.Sprintf("%d 条记录", bytes.Count(decisionsRaw, []byte("\n"))))
+	r.step("审计日志 decisions.jsonl 完整记录三种运行时的越界审批结果", derr, fmt.Sprintf("%d 条记录", bytes.Count(decisionsRaw, []byte("\n"))))
 
 	keyErr := grepTree(a.Layout.Root, secretKey)
-	r.step("凭据隔离：API Key 不落盘于 dsh、index、managed-runtime 或 runtimes/{pi,codex} 任何文件", keyErr, "")
+	r.step("凭据隔离：API Key 不落盘于 index、managed-runtime 或 runtimes/{pi,codex} 任何文件", keyErr, "")
 
 	// Verify UI / Settings default runtimes for New Conversation, Daily Task, and Scheduled Task!
 	confirmedWS = ws.ID
@@ -1174,7 +1139,7 @@ func TestMultiRuntime(t *testing.T) {
 		return sawD && sawS
 	}, 20*time.Second)
 
-	// Verify attached/org workspace stays locked to dsh and never receives custom SOUL.md or personal/AGENTS.md!
+	// An attached workspace uses the owner’s route and cannot see personal context.
 	orgDir := filepath.Join(work, "org-proj")
 	os.MkdirAll(orgDir, 0o755)
 	orgWS, err := a.CreateWorkspace(ctx, "组织项目", orgDir)
@@ -1191,7 +1156,7 @@ func TestMultiRuntime(t *testing.T) {
 	}
 	// Since M6 block 4 the org workspace opens to every registered
 	// executor; the org route (never personal creds) still applies.
-	orgProc, orgErr := a.OpenWorkspaceRuntime(ctx, orgWS.ID, "codex")
+	orgProc, orgErr := a.OpenWorkspaceRuntime(ctx, orgWS.ID, alrt.KindIndex)
 	if orgErr == nil {
 		_, orgErr = orgProc.PromptText(ctx, "chat-org-check", "ORIGIN-ORG-CHECK")
 		if orgErr == nil {
@@ -1232,7 +1197,7 @@ func TestMultiRuntime(t *testing.T) {
 
 	r.step("组织工作区边界：执行者按组织路由跑，不泄露个人自定义 SOUL.md 正文与「关于我」", orgErr, "")
 
-	// Uninstall @precinct/pi: verify immediate unregister and explicit refusal (NO silent downgrade to dsh!),
+	// Uninstall @precinct/pi: verify immediate unregister and explicit refusal (the persisted runtime selection is binding),
 	// including when Ensure receives a stale cached LaunchSpec after UnregisterProvider.
 	uninstErr := a.UninstallPlugin(ctx, "@precinct/pi")
 	if uninstErr == nil {
@@ -1257,5 +1222,5 @@ func TestMultiRuntime(t *testing.T) {
 			uninstErr = errors.New("Ensure launched unregistered runtime from stale spec")
 		}
 	}
-	r.step("卸载 @precinct/pi 后自动注销运行时（含在途/缓存规格二次校验），旧会话继续发送明确报错且绝不静默降级为 dsh", uninstErr, "")
+	r.step("卸载 @precinct/pi 后自动注销运行时（含在途/缓存规格二次校验），旧会话继续发送明确报错且保持原运行时绑定", uninstErr, "")
 }

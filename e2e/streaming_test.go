@@ -1,7 +1,7 @@
 //go:build e2e
 
 // End-to-end checks for what the conversation shows while it is still being
-// written, against a real dsh runtime with the bridge bundle and a fake model
+// written, against Index and a fake model
 // that streams in paced pieces: the model's reasoning, a tool call's
 // arguments, what the call's command prints while it runs, and the summary a
 // context compaction is writing.
@@ -12,13 +12,11 @@
 //   - tool-call-delta chunks are dropped, so a call shows only once the
 //     model has finished writing it; or a streamed call is left behind as a
 //     second entry beside the one the final message makes;
-//   - the bundle does not tie the command's job to its call (no
-//     job/registered event, or a call id that differs from the message's),
+//   - the runtime does not tie the command output to its call,
 //     so no output reaches the call before its result;
-//   - output arrives only at the end (the job ring is read once), or keeps
+//   - output arrives only at the end, or keeps
 //     arriving after the result and overwrites it;
-//   - the compaction's summary call is not seen by the bundle's llm/stream
-//     listener, so the summary appears only whole with compaction/summary;
+//   - the compaction's summary call does not stream, so the summary appears only whole with compaction/summary;
 //     or the compaction never closes (stays "正在压缩").
 //
 // Same environment as plugininstall_test.go. Writes e2e/report/streaming.md
@@ -49,63 +47,56 @@ func TestStreaming(t *testing.T) {
 	}
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "流式输出 e2e：思考、工具参数、命令输出、压缩摘要", file: "streaming.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node:    base.Node,
+	a := testApp(t, work, app.Config{
 		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
 	})
-	if err == nil {
-		err = a.Start(ctx)
-	}
-	if err != nil {
+	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	useDSH(t, a)
 
 	const (
 		command = "for i in 1 2 3 4; do echo tick-$i; sleep 1; done"
 		summary = "## 目标\n- 运行 tick 命令并汇报\n## 进展\n- 命令已运行，打印了 tick-1 到 tick-4\n## 下一步\n- 汇报结果\n"
 	)
-	// A long request, then long reasoning, under a small context (below):
-	// the step after the reasoning is past the compaction threshold, the
-	// reasoning is the tail a compaction keeps, and the request before it
-	// is what gets summarized. (A long command output would not do: dsh
-	// prunes tool results first.)
-	prompt := "请运行 tick 命令。\n" + strings.Repeat("背景资料：这一段只是为了让对话足够长。\n", 2000)
-	thinking := "先看看要做什么。\n要跑一个会分几次打印的命令。\n" + strings.Repeat("补充思考：确认命令和输出的格式。\n", 600) + "最后汇报结果。\n"
-	compactionReq := func(body []byte) bool { return strings.Contains(string(body), "acting as a compaction engine") }
+	const prompt = "请运行 tick 命令。"
+	const followUp = "核对上一轮结果。"
+	const thinking = "先看看要做什么。\n要跑一个会分几次打印的命令。\n最后汇报结果。"
+	compactionReq := func(body []byte) bool {
+		var req struct{ Tools []json.RawMessage }
+		if err := json.Unmarshal(body, &req); err != nil {
+			return false
+		}
+		return len(req.Tools) == 0
+	}
 	model, err := fakemodel.Start(0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer model.Close()
+	model.InputTokens = 15000
 	model.Pace = 150 * time.Millisecond
 	model.Respond = func(body []byte) (*fakemodel.ToolCall, string) {
 		switch {
 		case compactionReq(body):
 			return nil, summary
-		case strings.Count(string(body), `"tool_result"`) == 0:
+		case !strings.Contains(string(body), followUp) && !strings.Contains(string(body), `"tool_result"`):
 			return &fakemodel.ToolCall{Name: "bash", Input: map[string]any{"description": "打印 tick", "command": command}}, ""
 		}
 		return nil, "命令跑完了：tick-1 到 tick-4。"
 	}
 	model.Think = func(body []byte) string {
-		if compactionReq(body) || strings.Contains(string(body), `"tool_result"`) {
+		if compactionReq(body) || strings.Contains(string(body), followUp) || strings.Contains(string(body), `"tool_result"`) {
 			return ""
 		}
 		return thinking
 	}
 	cred, err := a.Creds.Add("假 DeepSeek", "deepseek-official", model.URL, "sk-e2e-streaming", "deepseek-v4-pro")
 	if err == nil {
-		// A small context (sized above SOUL.md + base system prompt + retained
-		// reasoning), so the step after the command's output compacts what came
-		// before it without re-compacting the summary itself.
+		// Reported usage crosses the threshold once Index has six history messages.
 		err = a.Creds.SetContext(cred.ID, "deepseek-v4-pro", 16000)
 	}
 	if err != nil {
@@ -173,16 +164,19 @@ func TestStreaming(t *testing.T) {
 	}()
 
 	p, err := a.OpenWorkspace(ctx, w.ID)
-	if err == nil {
-		_, err = p.PromptText(ctx, sid, prompt)
-	}
-	if err == nil {
-		wctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		err = p.Wait(wctx, sid)
-		cancel()
-	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	wctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	// Index checks for compaction at the beginning of each user turn.
+	for _, text := range []string{prompt, followUp, followUp} {
+		if _, err = p.PromptText(wctx, sid, text); err != nil {
+			t.Fatal(err)
+		}
+		if err = p.Wait(wctx, sid); err != nil {
+			t.Fatal(err)
+		}
 	}
 	time.Sleep(500 * time.Millisecond) // live notes on the other connection may trail
 
@@ -231,15 +225,16 @@ func TestStreaming(t *testing.T) {
 		err = fmt.Errorf("the bridge sent no session.live notification")
 	case outLive == "":
 		err = fmt.Errorf("no output seen on the call before tick-4")
-	case len(call) != 1 || !call[0].Done || !strings.Contains(call[0].Result, "tick-4"):
+	case len(call) != 1:
+		err = fmt.Errorf("got %d calls, want one", len(call))
+	case !call[0].Done || !strings.Contains(call[0].Result, "tick-4"):
 		err = fmt.Errorf("final result %q", call[0].Result)
 	case outAfterDone:
 		err = fmt.Errorf("a live note changed the call after its result")
 	}
 	r.step("命令运行中输出实时出现在调用下，结果到达后不再被覆盖", err, fmt.Sprintf("中途输出末尾 %q，session.live %d 条", tailOf(outLive, 40), liveNotes))
 
-	// 4. The compaction's summary. dsh may compact more than once to get
-	// under the threshold; each must close with the whole summary.
+	// 4. Each compaction closes with the whole streamed summary.
 	err = nil
 	switch {
 	case len(comp) == 0:

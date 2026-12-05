@@ -59,14 +59,12 @@ func TestDailyTidy(t *testing.T) {
 	cfg.TrustedKeys = []ed25519.PublicKey{pub}
 	cfg.SidecarUI = rec
 	cfg.Inbox = view.post
-	a, err := app.New(cfg)
-	if err == nil {
-		err = a.Start(ctx)
-	}
+	a := testApp(t, work, cfg)
+	defer a.Close()
+	err = a.Start(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 	const quiet = 8 * time.Second

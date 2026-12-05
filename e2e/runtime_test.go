@@ -1,8 +1,8 @@
 //go:build e2e
 
-// End-to-end checks for the dsh runtime lifecycle (SPEC 3.1; acceptance A1's
-// runtime half) against the real dsh and a local fake model endpoint.
-// Same environment as plugininstall_test.go. Writes e2e/report/runtime.md.
+// End-to-end checks for the Index runtime lifecycle (SPEC 3.1; acceptance A1's
+// runtime half) against the real Index and a local fake model endpoint.
+// Writes e2e/report/runtime.md.
 package e2e
 
 import (
@@ -18,39 +18,45 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
-// Keep the historical external dsh fixture contract until A2 converts a case.
-func testCLI(t *testing.T, work string) *legacyRuntime { return legacyCLI(t, work) }
+func indexLaunchSpec(cfg app.Config, spec alrt.LaunchSpec) alrt.LaunchSpec {
+	spec.Kind = alrt.KindIndex
+	spec.Command, spec.Args = cfg.Node, []string{cfg.IndexBin, "--home", filepath.Join(cfg.DataDir, "index")}
+	spec.Node, spec.RuntimeModules, spec.DataDir = cfg.Node, cfg.RuntimeModules, cfg.DataDir
+	return spec
+}
 
 func TestRuntime(t *testing.T) {
 	work := shortTemp(t)
-	cli := testCLI(t, work)
-	ctx := context.Background()
+	cfg := testConfig(t, work, app.Config{})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
 	model, err := fakemodel.Start(3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer model.Close()
 
-	r := &report{t: t, title: "dsh 运行时生命周期 e2e（SPEC 3.1）", file: "runtime.md"}
-	ver, _ := cli.Version(ctx)
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	r := &report{t: t, title: "Index 运行时生命周期 e2e（SPEC 3.1）", file: "runtime.md"}
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	wsA, wsB := filepath.Join(work, "ws-a"), filepath.Join(work, "ws-b")
 	os.MkdirAll(wsA, 0o755)
 	os.MkdirAll(wsB, 0o755)
-	spec := alrt.LaunchSpec{
+	const fixtureKey = "fixture-index-lifecycle"
+	spec := indexLaunchSpec(cfg, alrt.LaunchSpec{
 		Profile: "sdk", Cwd: wsA, Provider: "deepseek-official", Model: "deepseek-v4-flash",
 		// The key exists only in this process's environment.
-		Env:         []string{"DEEPSEEK_API_KEY=sk-e2e-not-a-real-key", "DEEPSEEK_BASE_URL=" + model.URL},
+		Env:         []string{"DEEPSEEK_API_KEY=" + fixtureKey, "DEEPSEEK_BASE_URL=" + model.URL},
 		IdleTimeout: 3 * time.Second,
-	}
+	})
 
 	// 1. Launch and readiness.
 	t0 := time.Now()
-	p, err := launchLegacyRuntime(ctx, cli, spec)
+	p, err := alrt.Launch(ctx, spec)
 	r.step("拉起并在 initialize 应答后就绪", err, fmt.Sprintf("%d ms", time.Since(t0).Milliseconds()))
 	if err != nil {
 		return
@@ -118,11 +124,18 @@ func TestRuntime(t *testing.T) {
 	r.step("收到工具调用、结果、助手消息与回合结束事件", err, fmt.Sprintf("%d 条通知", len(events)))
 
 	// 4. The key never reaches disk.
-	err = grepTree(cli.Home, "sk-e2e-not-a-real-key")
-	r.step("API key 不出现在 dsh home 的任何文件里", err, "")
+	for _, sid := range []string{sa, sb} {
+		if _, err = os.Stat(filepath.Join(cfg.DataDir, "index", "sessions", sid, "events.jsonl")); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = grepTree(work, fixtureKey)
+	}
+	r.step("API key 不出现在 测试数据和两个工作区的任何文件里", err, "")
 
 	// 5. Pinned process does not idle out; Stop shuts it down.
-	p2, err := launchLegacyRuntime(ctx, cli, spec)
+	p2, err := alrt.Launch(ctx, spec)
 	if err != nil {
 		r.step("钉住：拉起", err, "")
 		return
@@ -138,23 +151,22 @@ func TestRuntime(t *testing.T) {
 	err = p2.Stop(0)
 	r.step("手动停止（shutdown，5 s 后强杀）", err, fmt.Sprintf("%d ms", time.Since(t1).Milliseconds()))
 
-	// 6. A profile that cannot boot fails readiness with the stderr tail.
+	// 6. A Node process failing before initialize returns its stderr tail.
 	bad := spec
-	bad.Profile = "desktop" // reserved by dsh; the CLI refuses to boot it
+	const diagnostic = "index readiness fixture"
+	bad.Args = []string{"-e", "console.error('index readiness fixture'); process.exit(1)"}
 	bad.ReadyTimeout = 10 * time.Second
-	_, err = launchLegacyRuntime(ctx, cli, bad)
+	broken, err := alrt.Launch(ctx, bad)
 	switch {
 	case err == nil:
-		err = errors.New("launched a reserved profile")
-	case !errors.Is(err, alrt.ErrNotReady):
-		err = fmt.Errorf("not ErrNotReady: %w", err)
+		_ = broken.Stop(0)
+		err = errors.New("launch succeeded despite child startup failure")
+	case !errors.Is(err, alrt.ErrNotReady) || !strings.Contains(err.Error(), diagnostic):
+		err = fmt.Errorf("want ErrNotReady with stderr, got %w", err)
 	default:
-		r.step("无法启动时报未就绪并带 stderr 尾部", nil, firstLine(err.Error()))
 		err = nil
 	}
-	if err != nil {
-		r.step("无法启动时报未就绪并带 stderr 尾部", err, "")
-	}
+	r.step("无法启动时报未就绪并带 stderr 尾部", err, "")
 
 	// 7. Only the configured endpoint was contacted.
 	var other []string
@@ -164,7 +176,7 @@ func TestRuntime(t *testing.T) {
 		}
 	}
 	var routeErr error
-	if len(other) > 0 {
+	if len(model.Requests()) == 0 || len(other) > 0 {
 		routeErr = fmt.Errorf("unexpected model requests: %v", other)
 	}
 	r.step("模型请求只打到配置的端点", routeErr, fmt.Sprintf("%d 次 /v1/messages，其他路径：%v", len(model.Requests())-len(other), other))
@@ -183,23 +195,8 @@ func grepTree(root, needle string) error {
 	})
 }
 
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
-}
-
-// shortTemp is t.TempDir() with a short name directly in the temp root.
-// macOS's $TMPDIR is already ~49 characters; t.TempDir() adds the test name,
-// and pnpm's store index file for a local tarball embeds the whole tarball
-// path in one file name, which then passes macOS's 255-byte limit
-// (ERR_PNPM_ENAMETOOLONG).
-//
-// On Windows the root is TEMP's long form: TEMP is often an 8.3 short name
-// (C:\Users\ADMINI~1\...), while Node reports module paths by their long
-// name, so dsh's path-prefix checks miss and plugin peers do not resolve
-// (ERR_MODULE_NOT_FOUND).
+// shortTemp keeps the fixture root short for Unix socket and profile paths.
+// Resolving the root also expands Windows' 8.3 spelling before Node sees it.
 func shortTemp(t *testing.T) string {
 	root := os.TempDir()
 	if long, err := filepath.EvalSymlinks(root); err == nil {

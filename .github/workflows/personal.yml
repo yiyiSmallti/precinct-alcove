@@ -11,8 +11,7 @@ on:
       - '**.go'
       - 'go.mod'
       - 'go.sum'
-      - 'bridge/**'
-      - 'e2e/personal.sh'
+      - 'e2e/*.sh'
       - '.github/workflows/personal.yml'
   workflow_dispatch:
 
@@ -69,7 +68,7 @@ jobs:
           node-version: 24
       # The device side runs Index on the model payload Alcove ships
       # (installer/stage-runtime.sh): pi-ai at its locked version plus
-      # Index's own dependencies. No dsh on the device.
+      # Index's own dependencies.
       - name: Install the Index runtime modules
         run: |
           mkdir -p "$RUNNER_TEMP/modules" && cd "$RUNNER_TEMP/modules"

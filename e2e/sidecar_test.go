@@ -1,7 +1,7 @@
 //go:build e2e
 
 // End-to-end checks for sidecars and host extension protocol v1 (SPEC 3.2):
-// a signed package with a sidecar is installed through dsh, its sidecar runs
+// a signed package with a sidecar is installed in the host store, its sidecar runs
 // from the store profile, calls are gated by granted capabilities, and
 // crashes are rate limited. Writes e2e/report/sidecar.md.
 package e2e

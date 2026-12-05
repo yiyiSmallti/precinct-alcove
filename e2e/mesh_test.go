@@ -89,15 +89,12 @@ func newMeshTestApp(t *testing.T, name, listenAddr, relayAddr string) (*app.App,
 	t.Helper()
 	dir := t.TempDir()
 	sec := newMemSecrets()
-	a, err := app.New(app.Config{
+	a := testApp(t, dir, app.Config{
 		DataDir:        dir,
 		AlcoveVersion:  "0.1.7-e2e",
 		Secrets:        sec,
 		MeshListenAddr: listenAddr,
 	})
-	if err != nil {
-		t.Fatalf("app.New(%s): %v", name, err)
-	}
 	a.Identity.Device = name
 	if relayAddr != "" {
 		st, _ := a.Settings()
@@ -256,9 +253,6 @@ func TestMeshMultiDeviceE2EEAndRemoteControl(t *testing.T) {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	// Note: CreateWorkspace builds a dsh profile only when dsh is configured;
-	// use Workspaces.Create directly on devB + test remote rename/settings/soul
-	// to stay independent of external dsh binaries.
 	wsSeed, err := devB.Workspaces.Create("RemoteProjectAlpha", remoteWSDir)
 	if err != nil {
 		t.Fatalf("seed workspace on devB: %v", err)

@@ -318,10 +318,8 @@ func TestOrgChain(t *testing.T) {
 	cfg.Inbox = view.post
 	cfg.AlcoveVersion = "0.1.7"
 	cfg.Answerer = answers
-	a, err := app.New(cfg)
-	if err == nil {
-		err = a.Start(ctx)
-	}
+	a := testApp(t, work, cfg)
+	err = a.Start(ctx)
 	const personalKey = "sk-e2e-org-personal"
 	if err == nil {
 		_, err = a.Creds.Add("我的 API", "deepseek-official", personal.URL, personalKey, "")

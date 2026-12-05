@@ -121,6 +121,7 @@ type pluginChannel struct {
 	a       *App
 	srv     hostipc.Server
 	started bool
+	closing sync.Once
 	mu      sync.Mutex
 	tokens  map[string]string // mcpOwner → token
 }
@@ -133,8 +134,16 @@ func (c *pluginChannel) start(ctx context.Context, name string) error {
 	}
 	c.started = true
 	go c.srv.Serve(ctx)
-	go func() { <-ctx.Done(); c.srv.Close() }()
+	go func() { <-ctx.Done(); c.close() }()
 	return nil
+}
+
+// close stops listening once. App.Close calls it synchronously so that a
+// restarted Alcove binding the same socket name never races the old unlink.
+func (c *pluginChannel) close() {
+	if c.started {
+		c.closing.Do(func() { c.srv.Close() })
+	}
 }
 
 // env is the channel's pair for plugin's MCP servers in workspace wsID.

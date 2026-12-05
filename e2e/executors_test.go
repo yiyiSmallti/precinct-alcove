@@ -41,29 +41,23 @@ import (
 func TestExecutors(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "执行者与组织工作区 e2e：两种模式、只读与封锁、task.start 复核（SPEC 3.1/3.4）", file: "executors.md"}
-	defer r.write(fmt.Sprintf("alcove %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Alcove · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	var uiChanges atomic.Int32
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node:        base.Node,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
+	a := testApp(t, work, app.Config{
+		TrustedKeys: []ed25519.PublicKey{pub},
+		Answerer:    &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
 		RuntimesChanged: func() { uiChanges.Add(1) },
 		// No ConfirmTask: any confirmation card fails the owner start.
 	})
-	if err == nil {
-		err = a.Start(ctx)
-	}
+	defer a.Close()
+	err := a.Start(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 
 	// Three fake runtimes: managed+readOnly, native+readOnly, managed without readOnly.
