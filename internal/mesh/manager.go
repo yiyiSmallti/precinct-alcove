@@ -853,12 +853,16 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		}
 		m.mu.Unlock()
 		// Done is closed before the disconnect is reported, so a consumer
-		// that has seen the disconnect callback can rely on rc.Done().
+		// that has seen the disconnect callback can rely on rc.Done(). The
+		// callbacks are read before that, as they were before Done closed.
+		onConnected, onPeersChanged := m.OnPeerConnected, m.OnPeersChanged
 		close(rc.done)
-		if m.OnPeerConnected != nil {
-			m.OnPeerConnected(rc.DeviceID, rc.Transport, false)
+		if onConnected != nil {
+			onConnected(rc.DeviceID, rc.Transport, false)
 		}
-		m.notifyPeersChanged()
+		if onPeersChanged != nil {
+			onPeersChanged()
+		}
 	}()
 	return rc, nil
 }

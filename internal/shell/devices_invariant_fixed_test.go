@@ -193,6 +193,9 @@ func TestCex_SwitchAppliesDeadClient(t *testing.T) {
 // 期望：事件处理完、后台写盘结束后，持久化索引里的标题 = 内存里的标题。
 // 复现：GOMAXPROCS=1 时 Go 调度器的 runnext 让后创建的 goroutine（Rename）先运行。
 func TestCex_TaskTitleLostByUnorderedIndexWrites(t *testing.T) {
+	if raceEnabled {
+		t.Skip("压力复现在 -race 下超过 go test 默认 10 分钟超时；普通 go test 中完整运行")
+	}
 	// 用忙等 goroutine 制造调度压力（等价于 `go test ./...` 时多个包并行），重复回放同一轮事件。
 	stop := make(chan struct{})
 	defer close(stop)

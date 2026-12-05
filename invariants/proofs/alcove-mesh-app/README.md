@@ -12,7 +12,7 @@
 | `DeviceSwitch.tla` + `DeviceSwitch.cfg` | INV-S4 静止时 activeClient 是活连接 | TLA+ / TLC | 违反（7 步轨迹，真实代码复现 CEX-S2） |
 | `DeviceSwitch.tla` + `DeviceSwitch_Match.cfg` | INV-S3 过期切换不生效（client 属于 active 设备） | TLA+ / TLC | 有界穷举通过（26,297,663 个不同状态，深度 29） |
 | `MeshTrust.tla` + `MeshTrust_Fixed.cfg` | INV-T1 + INV-T2，fix-B 修复后的代码 | TLA+ / TLC | 无违反（977 个不同状态） |
-| `DeviceSwitchFixed.tla` + `DeviceSwitchFixed.cfg` | INV-S3 + INV-S4，fix-B 修复后的代码 | TLA+ / TLC | 见下方运行记录 |
+| `DeviceSwitchFixed.tla` + `DeviceSwitchFixed.cfg` | INV-S3 + INV-S4，fix-B 修复后的代码 | TLA+ / TLC | 有界穷举无违反（31,062,071 个不同状态，深度 28，约 8 分钟） |
 
 ## 运行
 
@@ -33,7 +33,7 @@ $TLC -metadir <META>/f -config DeviceSwitch_Match.cfg DeviceSwitch.tla   # 期�
 
 # fix-B 修复后的模型
 $TLC -metadir <META>/g -config MeshTrust_Fixed.cfg    MeshTrust.tla          # 期望：No error（977 个不同状态）
-$TLC -metadir <META>/h -config DeviceSwitchFixed.cfg DeviceSwitchFixed.tla   # 期望：No error（两条不变量）
+$TLC -metadir <META>/h -config DeviceSwitchFixed.cfg DeviceSwitchFixed.tla   # 期望：No error（3106 万个不同状态，约 8 分钟）
 ```
 
 `MeshTrust_Fixed.cfg` 与代码的对应：I2/C3 = `PeerStore.Touch`（只刷新已存在记录的连接元数据，不回写 Role、不新建）；
