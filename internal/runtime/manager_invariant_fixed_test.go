@@ -1,12 +1,14 @@
-//go:build invariants_cex && !windows
+//go:build !windows
 
 package runtime
 
-// 反例测试：go test -tags invariants_cex -run TestCex ./internal/runtime/
+// 原反例测试（CEX-RT-1/2/3），修复后转正：go test -race -run 'TestCex|TestInvDeadConnection' ./internal/runtime/
 
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -25,11 +27,13 @@ func TestCexStopAllReturnsWhileStoppedStartStillRuns(t *testing.T) {
 	go func() { _, err := m.Ensure(context.Background(), spec); ensured <- err }()
 	time.Sleep(100 * time.Millisecond)
 	go m.Stop(keyOf(spec)) // 第一个 Stop：设置 st.stopped 并等待
-	// 等到启动完成、启动方已把 Key 移出 starting、正在锁外停进程
+	// 等到启动完成、启动方正在停进程（INV_IGNORE_SHUTDOWN：最长 5 s）。修复前的标志是
+	// 启动方已把 Key 移出 starting（Keys() 为空）；修复后 Key 留在 starting 直到进程退出，
+	// 所以也以“initialize 已回应”（假运行时写 pid 文件后 300 ms 回应，取 400 ms）为准。
 	var pid string
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if s := startedPIDs(pids); len(s) == 1 && len(m.Keys()) == 0 && aliveNow(s[0]) {
+		if s := startedPIDs(pids); len(s) == 1 && aliveNow(s[0]) && (len(m.Keys()) == 0 || pastInit(pids, s[0], 400*time.Millisecond)) {
 			pid = s[0]
 			break
 		}
@@ -90,10 +94,10 @@ func TestCexOversizeLineLeavesDeadConnectionRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 修复后（CEX-JR-2）超长行被跳过、连接不再因此关闭；无论关没关，下面的断言都要成立。
 	select {
 	case <-p1.conn.Done():
-	case <-time.After(10 * time.Second):
-		t.Skip("connection did not close")
+	case <-time.After(3 * time.Second):
 	}
 	time.Sleep(500 * time.Millisecond)
 	p2, err := m.Ensure(context.Background(), spec)
@@ -108,4 +112,45 @@ func TestCexOversizeLineLeavesDeadConnectionRuntime(t *testing.T) {
 			t.Errorf("Ensure keeps returning runtime %s whose JSON-RPC connection is closed (prompt err: %v, pids started: %v, process exited: no)", p1.ID, perr, startedPIDs(pids))
 		}
 	}
+}
+
+// pastInit reports whether the fake runtime pid wrote its pid file at least d ago.
+func pastInit(dir, pid string, d time.Duration) bool {
+	fi, err := os.Stat(filepath.Join(dir, pid))
+	return err == nil && time.Since(fi.ModTime()) >= d
+}
+
+// INV-RT-7 的另一种触发（不依赖 jsonrpc 的行长上限）：运行时关掉 stdout 但进程不退出。
+// 连接结束即视为运行时结束：下一次 Ensure 不返回它，旧进程在停止宽限内被结束，新进程能服务请求。
+func TestInvDeadConnectionRuntimeReplaced(t *testing.T) {
+	spec, pids := invFake(t, "INV_CLOSE_STDOUT=1")
+	m := invManager()
+	defer m.StopAll()
+	p1, err := m.Ensure(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p1.conn.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection did not end after the runtime closed stdout")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*DefaultStopGrace)
+	defer cancel()
+	p2, err := m.Ensure(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2 == p1 {
+		t.Fatalf("Ensure returned runtime %s whose connection has ended", p1.ID)
+	}
+	select {
+	case <-p1.Exited():
+	default:
+		t.Fatalf("runtime %s with an ended connection is still running", p1.ID)
+	}
+	if len(startedPIDs(pids)) != 2 {
+		t.Fatalf("pids: %v", startedPIDs(pids))
+	}
+	// 新进程同样会关 stdout，所以这里只检查它不是旧的那个。
 }
