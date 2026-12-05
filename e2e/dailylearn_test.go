@@ -7,7 +7,7 @@
 // agent reads, and can be taken out again; a change of how the bot talks
 // and a timed task wait for the person to take them from a card; a skill
 // taken is also given to the personal workspaces. Real Alcove core, real
-// dsh and the packed @precinct/daily (DOVETAIL_DAILY_TGZ); the model is
+// Index and the packed @precinct/daily (DOVETAIL_DAILY_TGZ); the model is
 // scripted. Writes e2e/report/daily-learn.md.
 //
 // Ways this can fail, each checked below:
@@ -45,16 +45,12 @@ import (
 )
 
 func TestDailyLearn(t *testing.T) {
-	src := os.Getenv("DOVETAIL_DAILY_TGZ")
-	if src == "" {
-		t.Skip("set DOVETAIL_DAILY_TGZ to a packed @precinct/daily")
-	}
+	src := dailyArchive(t)
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
+	cfg := testHost(t, work)
 	r := &report{t: t, title: "日常助手：从个人工作区学习用户并结晶（画像、人设、定时任务、技能）e2e", file: "daily-learn.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)), true)
 
 	model, err := fakemodel.Start(0)
 	if err != nil {
@@ -64,20 +60,14 @@ func TestDailyLearn(t *testing.T) {
 	bot := &learnModel{}
 	model.Respond = bot.respond
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	view := &inboxView{items: map[string]map[string]any{}}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	dataDir := filepath.Join(work, "data")
-	a, err := app.New(app.Config{
-		DataDir: dataDir, AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec, Inbox: view.post,
-	})
+	dataDir := cfg.DataDir
+	cfg.TrustedKeys = []ed25519.PublicKey{pub}
+	cfg.SidecarUI = rec
+	cfg.Inbox = view.post
+	a, err := app.New(cfg)
 	if err == nil {
 		err = a.Start(ctx)
 	}
@@ -88,7 +78,7 @@ func TestDailyLearn(t *testing.T) {
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 	const quiet = 8 * time.Second
-	a.Sidecars.Env = []string{"ALCOVE_DATA_DIR=" + dataDir, "PRECINCT_DAILY_IDLE_AFTER=60s", "PRECINCT_DAILY_TIDY_IDLE=" + quiet.String()}
+	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER=60s", "PRECINCT_DAILY_TIDY_IDLE="+quiet.String())
 	if _, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e-daily", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -388,9 +378,7 @@ func (m *learnModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	json.Unmarshal(body, &req)
 	calls, results := 0, 0
 	for _, msg := range req.Messages {
-		var blocks []msgBlock
-		json.Unmarshal(msg.Content, &blocks)
-		for _, b := range blocks {
+		for _, b := range messageBlocks(msg.Content) {
 			switch b.Type {
 			case "tool_use":
 				calls++

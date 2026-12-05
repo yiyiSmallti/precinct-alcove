@@ -1,8 +1,8 @@
 //go:build e2e
 
 // D2 (Dovetail PRD): the @precinct/daily plugin in a real Alcove core with
-// real dsh. Installs the signed package (DOVETAIL_DAILY_TGZ, built by
-// precinct-dovetail's plugins/alcove/daily/build.sh and `dovetail pack`),
+// real Index. Installs the signed package (DOVETAIL_DAILY_TGZ, built by
+// precinct-dovetail's plugins/alcove/daily/build.sh),
 // then: three conversation turns → a reminder two minutes out → idle exit of
 // the daily turn process → the reminder shown by the sidecar alone → one
 // more turn that still sees what was remembered. A scripted model stands in
@@ -79,16 +79,12 @@ func (v *inboxView) has(sub string) bool {
 }
 
 func TestDaily(t *testing.T) {
-	src := os.Getenv("DOVETAIL_DAILY_TGZ")
-	if src == "" {
-		t.Skip("set DOVETAIL_DAILY_TGZ to a packed @precinct/daily")
-	}
+	src := dailyArchive(t)
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
-	r := &report{t: t, title: "D2 日常 bot e2e：daily 插件在真 Alcove 核心与 dsh 里跑通（Dovetail PRD D2）", file: "daily.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	cfg := testHost(t, work)
+	r := &report{t: t, title: "D2 日常 bot e2e：daily 插件在真 Alcove 核心与 Index 里跑通（Dovetail PRD D2）", file: "daily.md"}
+	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)), true)
 
 	model, err := fakemodel.Start(0)
 	if err != nil {
@@ -98,20 +94,14 @@ func TestDaily(t *testing.T) {
 	bot := &dailyModel{t: t}
 	model.Respond = bot.respond
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	view := &inboxView{items: map[string]map[string]any{}}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	dataDir := filepath.Join(work, "data")
-	a, err := app.New(app.Config{
-		DataDir: dataDir, AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec, Inbox: view.post,
-	})
+	dataDir := cfg.DataDir
+	cfg.TrustedKeys = []ed25519.PublicKey{pub}
+	cfg.SidecarUI = rec
+	cfg.Inbox = view.post
+	a, err := app.New(cfg)
 	if err == nil {
 		err = a.Start(ctx)
 	}
@@ -122,7 +112,7 @@ func TestDaily(t *testing.T) {
 	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
-	a.Sidecars.Env = []string{"ALCOVE_DATA_DIR=" + dataDir, "PRECINCT_DAILY_IDLE_AFTER=10s"}
+	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER=10s")
 	_, err = a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e-daily", "")
 	r.step("录入凭据（假模型）", err, "")
 
@@ -146,13 +136,13 @@ func TestDaily(t *testing.T) {
 		}
 	}
 	if err == nil {
-		err = profileHas(a, "daily", "@deepseek-ai/dsh-sdk-app", dailyPlugin)
+		err = dailyInstalled(a)
 	}
 	if err == nil {
 		err = waitFor(func() bool { st, ok := a.Sidecars.Status(dailyPlugin); return ok && st.State == sidecar.Running }, 30*time.Second)
 	}
 	st, _ := a.Sidecars.Status(dailyPlugin)
-	r.step("安装 daily：建 daily profile、装包、边车握手", err, fmt.Sprintf("%+v", st))
+	r.step("安装 daily：安装记录含 daily、边车握手", err, fmt.Sprintf("%+v", st))
 	if err != nil {
 		rec.mu.Lock()
 		t.Logf("sidecar log:\n%s", strings.Join(rec.logs, "\n"))
@@ -178,8 +168,15 @@ func TestDaily(t *testing.T) {
 		r.step(fmt.Sprintf("第 %d 轮：%s", n, text), err, "回复含「"+want+"」")
 		return err == nil
 	}
-	if !turn(1, "in-1", "你好", "你好，我在") ||
-		!turn(2, "in-2", "记住我喜欢喝美式", "记住了") ||
+	if !turn(1, "in-1", "你好", "你好，我在") {
+		return
+	}
+	err = dailyMCP(a, filepath.Join(dataDir, "bot"))
+	r.step("daily 的 Index 进程收到 daily-engine MCP 配置", err, "")
+	if err != nil {
+		return
+	}
+	if !turn(2, "in-2", "记住我喜欢喝美式", "记住了") ||
 		!turn(3, "in-3", "两分钟后提醒我喝水", "两分钟后提醒你") {
 		return
 	}
@@ -252,21 +249,15 @@ func (m *dailyModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	var trigger, text, lastResult string
 	calls := 0
 	for _, msg := range req.Messages {
-		var blocks []msgBlock
-		if json.Unmarshal(msg.Content, &blocks) != nil {
-			continue
-		}
-		for _, b := range blocks {
+		for _, b := range messageBlocks(msg.Content) {
 			switch b.Type {
 			case "text":
-				var card struct{ Kind, TriggerID, Text string }
-				var raw map[string]any
-				if strings.Contains(b.Text, `"kind":"candidate"`) && json.Unmarshal([]byte(b.Text), &raw) == nil {
-					card.TriggerID, _ = raw["trigger_id"].(string)
-					card.Text, _ = raw["text"].(string)
-					if card.TriggerID != "" && card.TriggerID != trigger {
-						trigger, text, calls = card.TriggerID, card.Text, 0
-					}
+				if msg.Role != "user" {
+					continue
+				}
+				if card, ok := candidateCard(b.Text); ok && card.TriggerID != trigger {
+					trigger, text, calls = card.TriggerID, card.Text, 0
+					lastResult = ""
 				}
 			case "tool_use":
 				if trigger != "" {
@@ -323,4 +314,31 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return os.WriteFile(dst, b, 0o644)
+}
+
+// Index's Anthropic adapter uses either a string or an array of content blocks.
+func messageBlocks(content json.RawMessage) []msgBlock {
+	var blocks []msgBlock
+	if json.Unmarshal(content, &blocks) == nil {
+		return blocks
+	}
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		return []msgBlock{{Type: "text", Text: text}}
+	}
+	return nil
+}
+
+type dailyCandidate struct {
+	Kind      string `json:"kind"`
+	TriggerID string `json:"trigger_id"`
+	Text      string `json:"text"`
+}
+
+// Notices and candidates both arrive as user messages. Only a top-level
+// candidate starts a new scripted plan; quoted earlier cards never do.
+func candidateCard(text string) (dailyCandidate, bool) {
+	var c dailyCandidate
+	err := json.Unmarshal([]byte(text), &c)
+	return c, err == nil && c.Kind == "candidate" && c.TriggerID != ""
 }
