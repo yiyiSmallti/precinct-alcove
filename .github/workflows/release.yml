@@ -1,0 +1,207 @@
+name: release
+
+# A v<version> tag on main publishes that version of Alcove: the macOS
+# builds and their signed update manifests, then the Windows installer, all
+# in one draft release that is checked and published at the end, then
+# mirrored to yiyiSmallti/alcove-releases for 0.1.5 and older.
+#
+# Secrets:
+#   MYGO_UPDATER_PRIVATE_KEY  the update key of `go tool mygo keygen`; without
+#                             it installed apps cannot verify the update
+#   PRECINCT_SIGNING_KEY      the first-party plugin key (the key file's
+#                             content), which signs the preinstalled plugins
+#   ALCOVE_SIGN_P12           the code signing certificate and its key, a
+#                             base64 .p12 exported from Keychain Access
+#   ALCOVE_SIGN_P12_PASSWORD  the password the .p12 was exported with
+#   ALCOVE_RELEASES_TOKEN     a token that may write releases of
+#                             yiyiSmallti/alcove-releases
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag is on main and matches mygo.json and CHANGELOG.md
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME version=${GITHUB_REF_NAME#v}
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$tag is not on main"; exit 1; }
+          [ "$(jq -r .version mygo.json)" = "$version" ] \
+            || { echo "::error::mygo.json says $(jq -r .version mygo.json), the tag says $version"; exit 1; }
+          grep -qxF "## $version" CHANGELOG.md \
+            || { echo "::error::CHANGELOG.md has no '## $version' section"; exit 1; }
+          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) && [ "$draft" != true ]; then
+            echo "::error::$tag is already published"; exit 1
+          fi
+          prerelease=false
+          [[ $version == *-* ]] && prerelease=true
+          printf 'version=%s\nprerelease=%s\n' "$version" "$prerelease" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: gate
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      PRECINCT_INDEX_DIR: ${{ github.workspace }}/.deps/precinct-index
+      DOVETAIL_DIR: ${{ github.workspace }}/.deps/precinct-dovetail
+      RUNTIMES_DIR: ${{ github.workspace }}/.deps/precinct-runtimes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yiyiSmallti/precinct-index
+          path: .deps/precinct-index
+      - uses: actions/checkout@v4
+        with:
+          repository: yiyiSmallti/precinct-dovetail
+          path: .deps/precinct-dovetail
+      - uses: actions/checkout@v4
+        with:
+          repository: yiyiSmallti/precinct-runtimes
+          path: .deps/precinct-runtimes
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: .deps/precinct-dovetail/bundles/daily-tools/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Signed with the same certificate as before, the Keychain keeps the
+      # access users granted; an ad hoc signature asks for it again.
+      - name: Import the code signing certificate
+        env:
+          P12: ${{ secrets.ALCOVE_SIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.ALCOVE_SIGN_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${P12:?Missing the ALCOVE_SIGN_P12 secret}"
+          keychain="$RUNNER_TEMP/signing.keychain-db" password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *1) [0-9A-F]* "\(.*\)"$/\1/p')
+          [ -n "$identity" ] || { echo "::error::No code signing identity in ALCOVE_SIGN_P12"; exit 1; }
+          echo "ALCOVE_SIGN=$identity" >> "$GITHUB_ENV"
+      - name: Build the macOS apps and upload them to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          SIGNING_KEY: ${{ secrets.PRECINCT_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          : "${MYGO_UPDATER_PRIVATE_KEY:?Missing the MYGO_UPDATER_PRIVATE_KEY secret}"
+          : "${SIGNING_KEY:?Missing the PRECINCT_SIGNING_KEY secret}"
+          export PRECINCT_SIGNING_KEY="$RUNNER_TEMP/precinct-first-party.key"
+          printf '%s\n' "$SIGNING_KEY" > "$PRECINCT_SIGNING_KEY"
+          ALCOVE_UPLOAD=1 installer/build.sh darwin-arm64 darwin-amd64
+          # The Windows installer is built on Linux, where NSIS works; its
+          # runtime and the signed plugins are staged here with the key.
+          installer/stage-runtime.sh windows-amd64
+          installer/stage-plugins.sh windows-amd64
+          installer/check-no-dsh.sh resources/windows-amd64/runtime
+          rm -f "$PRECINCT_SIGNING_KEY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-amd64-resources
+          path: resources/windows-amd64/
+          if-no-files-found: error
+
+  windows:
+    needs: macos
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-amd64-resources
+          path: resources/windows-amd64/
+      - name: Build the Windows installer and upload it to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
+          installer/check-no-dsh.sh resources/windows-amd64/runtime
+          go tool mygo build -platform windows/amd64 -upload
+
+  publish:
+    needs: [gate, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check the uploaded files against SHA256SUMS, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          PRERELEASE: ${{ needs.gate.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          tag=v$VERSION
+          dir=$(mktemp -d)
+          gh release download "$tag" --dir "$dir" --pattern SHA256SUMS
+          for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" \
+            "alcove-setup-$VERSION-amd64.exe" update-darwin-arm64.json update-darwin-amd64.json; do
+            gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$name" \
+              || { echo "::error::$tag has no $name"; exit 1; }
+          done
+          id=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          actual=$(gh api "repos/$GH_REPO/releases/$id/assets" --paginate \
+            --jq '.[] | select(.state == "uploaded") | "\(.digest | ltrimstr("sha256:"))  \(.name)"' | sort)
+          missing=$(comm -23 <(sort "$dir/SHA256SUMS") <(printf '%s\n' "$actual"))
+          if [ -n "$missing" ]; then
+            echo "::error::Uploaded files differ from SHA256SUMS:"; echo "$missing"; exit 1
+          fi
+          gh release edit "$tag" --draft=false --prerelease="$PRERELEASE" --latest="$([ "$PRERELEASE" = true ] && echo false || echo true)"
+
+  mirror-legacy:
+    needs: [gate, publish]
+    if: needs.gate.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mirror the release to yiyiSmallti/alcove-releases
+        env:
+          GH_TOKEN: ${{ secrets.ALCOVE_RELEASES_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Missing the ALCOVE_RELEASES_TOKEN secret}"
+          installer/mirror-legacy.sh "${{ needs.gate.outputs.version }}"
