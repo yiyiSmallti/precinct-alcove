@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 )
 
@@ -179,7 +180,12 @@ func (c *Conn) write(ctx context.Context, m message) error {
 	if err != nil {
 		return err
 	}
-	req := writeReq{b: append(b, '\n'), res: make(chan error, 1)}
+	return c.send(ctx, append(b, '\n'))
+}
+
+// send hands one framed line to the writer.
+func (c *Conn) send(ctx context.Context, b []byte) error {
+	req := writeReq{b: b, res: make(chan error, 1)}
 	select {
 	case c.wq <- req:
 	case <-ctx.Done():
@@ -208,16 +214,11 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
 	c.pending[id] = ch
 	c.mu.Unlock()
 
-	raw := json.RawMessage(fmt.Sprint(id))
-	req := message{ID: &raw, Method: method}
-	if params != nil {
-		b, err := json.Marshal(params)
-		if err != nil {
-			return err
-		}
-		req.Params = b
+	frame, err := request(id, method, params)
+	if err == nil {
+		err = c.send(ctx, frame)
 	}
-	if err := c.write(ctx, req); err != nil {
+	if err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
@@ -245,13 +246,59 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
 
 // Notify sends a notification; ctx bounds the write.
 func (c *Conn) Notify(ctx context.Context, method string, params any) error {
-	m := message{Method: method}
-	if params != nil {
-		b, err := json.Marshal(params)
-		if err != nil {
-			return err
-		}
-		m.Params = b
+	frame, err := request(-1, method, params)
+	if err != nil {
+		return err
 	}
-	return c.write(ctx, m)
+	return c.send(ctx, frame)
+}
+
+// request frames a request (id >= 0) or a notification (id < 0): the bytes
+// json.Marshal gives the message, written directly, so params, already
+// compact JSON from json.Marshal, are not scanned and copied a second time.
+func request(id int64, method string, params any) ([]byte, error) {
+	var p []byte
+	if params != nil {
+		var err error
+		if p, err = json.Marshal(params); err != nil {
+			return nil, err
+		}
+	}
+	if !plainName(method) {
+		// Rare: let json.Marshal quote and escape it.
+		m := message{JSONRPC: "2.0", Method: method, Params: p}
+		if id >= 0 {
+			raw := json.RawMessage(strconv.FormatInt(id, 10))
+			m.ID = &raw
+		}
+		b, err := json.Marshal(m)
+		return append(b, '\n'), err
+	}
+	b := make([]byte, 0, len(`{"jsonrpc":"2.0","id":,"method":"","params":}`)+20+len(method)+len(p)+1)
+	b = append(b, `{"jsonrpc":"2.0"`...)
+	if id >= 0 {
+		b = append(b, `,"id":`...)
+		b = strconv.AppendInt(b, id, 10)
+	}
+	if method != "" {
+		b = append(b, `,"method":"`...)
+		b = append(b, method...)
+		b = append(b, '"')
+	}
+	if len(p) > 0 {
+		b = append(b, `,"params":`...)
+		b = append(b, p...)
+	}
+	return append(b, '}', '\n'), nil
+}
+
+// plainName reports whether json.Marshal writes method as is in quotes.
+func plainName(method string) bool {
+	for i := 0; i < len(method); i++ {
+		c := method[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '/' || c == '.' || c == '_' || c == '-' || c == ':' || c == '$') {
+			return false
+		}
+	}
+	return true
 }
