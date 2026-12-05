@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -67,7 +68,8 @@ var stagedNote = regexp.MustCompile(`：([ab]-p\d-v\d)`)
 // in any order. Then:
 //   - a malformed pins.sync is refused and changes nothing;
 //   - a staged annotation was never delivered before, unless the owner's
-//     newest snapshot dropped it after that delivery (the preview removed it);
+//     newest snapshot dropped it after that delivery (the preview removed it)
+//     or a later version of the same pin was delivered since;
 //   - while one stage is in flight, another stages nothing;
 //   - with one owner, a stage carries exactly the annotations of the owner's
 //     newest snapshot that were not delivered (edits made while a stage was
@@ -219,6 +221,15 @@ func checkPins(t *rapid.T, outer *testing.T, twoOwners bool, prefix [][2]string)
 				}
 				commit()
 				for _, note := range inFlight {
+					// The host remembers one delivered version per pin: a
+					// later version supersedes the earlier one, and going
+					// back to the earlier text is a new edit.
+					pin := note[:strings.LastIndex(note, "-v")]
+					for d := range delivered {
+						if strings.HasPrefix(d, pin+"-v") {
+							delete(delivered, d)
+						}
+					}
 					delivered[note] = true
 				}
 				inFlight = nil
@@ -231,4 +242,34 @@ func checkPins(t *rapid.T, outer *testing.T, twoOwners bool, prefix [][2]string)
 			}
 		}
 	}
+}
+
+// TestRepeatedSnapshotKeepsLaterAcknowledgement: an owner's snapshot that
+// arrived while its annotation was in flight, delivered again after the
+// annotation went out, must not drop that acknowledgement; otherwise the
+// owner's next snapshot showing the annotation sends it a second time.
+func TestRepeatedSnapshotKeepsLaterAcknowledgement(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		a, w := pinApp(rt, t)
+		doc := filepath.Join(w.Dir, "doc.md")
+		pin := []alrt.SyncedPin{{ID: "a-p1", Path: doc, Where: "第 1 段", Note: "a-p1-v1"}}
+		sync := func(rev int64, items []alrt.SyncedPin) {
+			raw, _ := json.Marshal(map[string]any{"rev": rev, "items": items})
+			if _, err := a.workspaceCall(context.Background(), "@prop/a", mcpOwner("@prop/a", w.ID), w.ID, "pins.sync", raw); err != nil {
+				rt.Fatal(err)
+			}
+		}
+		sync(1, pin)
+		_, n, commit, _ := a.StageWorkspacePins(w.ID)
+		if n != 1 {
+			rt.Fatalf("staged %d, want 1", n)
+		}
+		sync(2, []alrt.SyncedPin{})
+		commit()
+		sync(2, []alrt.SyncedPin{}) // the same frame again
+		sync(3, pin)
+		if _, n, _, _ := a.StageWorkspacePins(w.ID); n != 0 {
+			rt.Fatalf("delivered annotation staged again (%d)", n)
+		}
+	})
 }
