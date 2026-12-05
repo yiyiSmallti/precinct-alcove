@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
@@ -47,6 +48,9 @@ func BenchmarkStartup(b *testing.B) {
 					b.Fatal(err)
 				}
 				a.Close()
+				b.StopTimer()
+				awaitClosed(b, a)
+				b.StartTimer()
 			}
 		})
 	}
@@ -97,8 +101,30 @@ func BenchmarkStartupSidecars(b *testing.B) {
 		}
 		b.StopTimer()
 		a.Close()
+		awaitClosed(b, a)
 		b.StartTimer()
 	}
+}
+
+// awaitClosed waits for a closed App's IPC listeners to go: Close returns
+// before they close, and a listener that closes after the next start has
+// bound the same path (same identity) unlinks the new socket.
+func awaitClosed(b *testing.B, a *App) {
+	b.Helper()
+	id := a.Identity.ID[:8]
+	paths := []string{filepath.Join(os.TempDir(), "alcove-p-"+id+".sock"), filepath.Join(os.TempDir(), "alcove-"+id+".sock")}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		gone := true
+		for _, p := range paths {
+			if _, err := os.Stat(p); err == nil {
+				gone = false
+			}
+		}
+		if gone {
+			return
+		}
+	}
+	b.Fatalf("sockets still bound after Close: %v", paths)
 }
 
 // sidecarPackage writes a plugin package whose Node sidecar answers hello.
