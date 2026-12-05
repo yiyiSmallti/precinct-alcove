@@ -609,9 +609,6 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		return
 	}
 	defKind := s.settings.RuntimeFor("")
-	if v.ws.OwnerName() != workspace.Personal && s.settings.DefaultRuntime == "" {
-		defKind = alrt.KindDSH
-	}
 	curKind := v.draftRuntime
 	if curKind == "" {
 		curKind = defKind

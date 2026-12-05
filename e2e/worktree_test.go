@@ -132,7 +132,7 @@ func TestWorktree(t *testing.T) {
 		if err != nil {
 			return tasks.Task{}, err
 		}
-		tk := tasks.Task{ID: id, Title: "任务 " + id, Worktree: wt, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+		tk := tasks.Task{ID: id, Runtime: alrt.KindDSH, Title: "任务 " + id, Worktree: wt, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 		return tk, a.Tasks.Put(w.ID, tk)
 	}
 	run := fmt.Sprint(time.Now().UnixNano())
@@ -250,8 +250,8 @@ func TestWorktree(t *testing.T) {
 
 	// A plain task shares the workspace runtime: deleting it must not
 	// stop the process another plain task is using.
-	plain1 := tasks.Task{ID: "chat-plain1-" + run, Title: "plain1", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
-	plain2 := tasks.Task{ID: "chat-plain2-" + run, Title: "plain2", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	plain1 := tasks.Task{ID: "chat-plain1-" + run, Runtime: alrt.KindDSH, Title: "plain1", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	plain2 := tasks.Task{ID: "chat-plain2-" + run, Runtime: alrt.KindDSH, Title: "plain2", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	err = a.Tasks.Put(w.ID, plain1)
 	if err == nil {
 		err = a.Tasks.Put(w.ID, plain2)

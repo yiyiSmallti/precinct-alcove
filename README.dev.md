@@ -29,6 +29,19 @@ DOVETAIL_DAILY_TGZ=$(ls /tmp/daily/precinct-daily-*.tgz) go test -tags e2e -run 
 ALCOVE_E2E_QUIRE=/path/to/quire/plugin go test -tags e2e -run TestPreview ./e2e/ -count=1 -v   # 加上面两个变量
 ```
 
+## 生成旧 dsh 续聊种子
+
+在仍内置 dsh 的版本上，从仓库根目录运行。输出目录须为空或尚未创建。
+
+```sh
+ALCOVE_E2E_NODE=$(command -v node) \
+ALCOVE_E2E_DSH=/tmp/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js \
+ALCOVE_E2E_SEED_OUT=/tmp/alcove-legacy-seed \
+go test -tags e2e ./e2e/ -run '^TestSeedLegacyDSH$' -count=1 -v
+```
+
+保留整个目录并在原路径续测，工作区记录使用绝对路径。`data/` 是交给新版本的 Alcove 数据目录。`manifest.json` 记录工作区、任务和会话 ID、首轮提问与回复及已安装的 bridge 版本。续测时需配置新的假模型端点，生成时的端点随测试退出而关闭。
+
 # 打包
 
 在 Mac 上（`.app`、签名与 `.dmg` 需要 macOS；Windows 安装包另需 NSIS：`brew install makensis`，Linux 上 `apt install nsis` 也能打 Windows 安装包。Homebrew 的 makensis 3.13 在开发机上连空脚本都会崩，这时用 `installer/build-windows.sh`：运行时和预装插件在本机备好（签名密钥在这里），只把 `mygo build` 放进 Linux 容器跑，需要一个能跑 Linux 容器的 docker，比如 colima。2026-11-17 这样打出的安装包 85.5 MB，装好后约 310 MB，瘦身前是 120 MB 和 852 MB）：

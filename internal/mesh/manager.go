@@ -789,18 +789,8 @@ func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw json.RawMessage, a
 }
 
 func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr, pairToken string, expectedPub ed25519.PublicKey, requireAccountProof bool) (*RemoteClient, error) {
-	raw, transport, err := m.dialBestTransport(ctx, targetDeviceID, directAddrs, relayAddr)
-	if err != nil {
-		return nil, err
-	}
-
-	// Ensure caller context cancellation/timeout interrupts a stalled handshake.
-	stopCancel := context.AfterFunc(ctx, func() { _ = raw.Close() })
-
 	claimRaw, acctSec := m.handshakeAuthInfo(requireAccountProof)
 	if requireAccountProof && len(acctSec) == 0 {
-		stopCancel()
-		_ = raw.Close()
 		return nil, errors.New("同账号自动信任需要先设置账号互信口令，否则请使用一次性配对码")
 	}
 	local := meshcrypto.LocalPeer{
@@ -812,7 +802,7 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		DirectAddrs:   m.DirectAddrs(),
 		AccountSecret: acctSec,
 	}
-	sc, err := meshcrypto.HandshakeClient(raw, local, func(peer meshcrypto.RemotePeer) error {
+	authFn := func(peer meshcrypto.RemotePeer) error {
 		if peer.DeviceID != targetDeviceID {
 			return fmt.Errorf("device ID mismatch: got %s, want %s", peer.DeviceID, targetDeviceID)
 		}
@@ -826,11 +816,74 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 			return errors.New("target device failed zero-knowledge account proof (possible relay spoofing)")
 		}
 		return nil
-	})
-	stopCancel()
-	if err != nil {
-		_ = raw.Close()
-		return nil, err
+	}
+
+	handshakeOne := func(attemptCtx context.Context, raw net.Conn) (*meshcrypto.SecureConn, error) {
+		stopCancel := context.AfterFunc(attemptCtx, func() { _ = raw.Close() })
+		sc, err := meshcrypto.HandshakeClient(raw, local, authFn)
+		stopCancel()
+		if err != nil {
+			_ = raw.Close()
+			return nil, err
+		}
+		return sc, nil
+	}
+
+	var (
+		sc        *meshcrypto.SecureConn
+		transport string
+		lastErr   error
+	)
+
+	// Try each direct address first. If TCP connects to an unrelated listener
+	// (e.g. our own 127.0.0.1:29443 on another network) and E2EE handshake fails,
+	// continue to the remaining addresses and fall back to the blind relay.
+	for _, addr := range directAddrs {
+		if addr == "" {
+			continue
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, 4*time.Second)
+		d := &net.Dialer{Timeout: 2 * time.Second}
+		raw, err := d.DialContext(attemptCtx, "tcp", addr)
+		if err != nil {
+			attemptCancel()
+			lastErr = err
+			continue
+		}
+		sc, err = handshakeOne(attemptCtx, raw)
+		attemptCancel()
+		if err == nil {
+			transport = TransportDirect
+			break
+		}
+		lastErr = err
+	}
+
+	if sc == nil && relayAddr != "" {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		raw, err := relay.Dial(ctx, relayAddr, m.Identity.ID, m.Identity.Device, targetDeviceID)
+		if err != nil {
+			lastErr = err
+		} else {
+			sc, err = handshakeOne(ctx, raw)
+			if err == nil {
+				transport = TransportRelay
+			} else {
+				lastErr = err
+			}
+		}
+	}
+
+	if sc == nil {
+		if lastErr == nil {
+			lastErr = errors.New("没有可用的直连地址或中继服务")
+		}
+		return nil, lastErr
 	}
 
 	peerInfo := sc.Peer()
@@ -865,34 +918,6 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		}
 	}()
 	return rc, nil
-}
-
-// dialBestTransport tries direct addresses first (fast timeout), then falls
-// back to the blind relay if configured.
-func (m *Manager) dialBestTransport(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr string) (net.Conn, string, error) {
-	var lastErr error
-	for _, addr := range directAddrs {
-		if addr == "" {
-			continue
-		}
-		d := &net.Dialer{Timeout: 2 * time.Second}
-		c, err := d.DialContext(ctx, "tcp", addr)
-		if err == nil {
-			return c, TransportDirect, nil
-		}
-		lastErr = err
-	}
-	if relayAddr != "" {
-		c, err := relay.Dial(ctx, relayAddr, m.Identity.ID, m.Identity.Device, targetDeviceID)
-		if err == nil {
-			return c, TransportRelay, nil
-		}
-		lastErr = err
-	}
-	if lastErr == nil {
-		lastErr = errors.New("没有可用的直连地址或中继服务")
-	}
-	return nil, "", lastErr
 }
 
 // errNoLongerTrusted is returned when a connection finished its handshake

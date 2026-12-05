@@ -71,6 +71,7 @@ func TestPersonalContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 	a.Sidecars.Services.Log = rec.log
 
 	// Each fake model keeps the bodies it was sent.
@@ -229,10 +230,11 @@ func TestPersonalContext(t *testing.T) {
 
 	// 3. A personal workspace's request carries the profile and the skill.
 	p, err := a.OpenWorkspace(ctx, pw)
-	sid := fmt.Sprintf("ctx-%d", time.Now().UnixNano())
-	if err == nil {
-		err = turn(ctx, p, sid)
+	if err != nil {
+		t.Fatal(err)
 	}
+	sid := fmt.Sprintf("ctx-%d", time.Now().UnixNano())
+	err = turn(ctx, p, sid)
 	if err == nil && strings.Contains(p.Stderr(400), "did not activate") {
 		err = fmt.Errorf("a plugin did not activate: %s", p.Stderr(400))
 	}
