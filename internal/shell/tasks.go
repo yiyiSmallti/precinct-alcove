@@ -187,6 +187,23 @@ func (ts *transcriptSaves) write(key string, gen uint64, save func()) {
 	ts.written[key] = gen
 }
 
+// remove runs a deletion in the same order as the writes and leaves a
+// tombstone on each key, so a save queued before it cannot recreate the task.
+func (ts *transcriptSaves) remove(keys []string, gen uint64, del func() error) error {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.written == nil {
+		ts.written = map[string]uint64{}
+	}
+	err := del()
+	if err == nil {
+		for _, key := range keys {
+			ts.written[key] = max(ts.written[key], gen)
+		}
+	}
+	return err
+}
+
 // titleFrom makes a task title from what the user typed: its first line,
 // cut to about 40 characters.
 func titleFrom(text string) string {
@@ -472,7 +489,11 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 	w := v.ws
 	meta := t.meta
 	done := make(chan error, 1)
-	go func() { done <- s.App.DeleteTask(&w, &meta, discard) }()
+	gen := s.saves.next()
+	keys := []string{w.ID + "\x00" + meta.ID, w.ID + "\x00" + meta.ID + "\x00meta"}
+	go func() {
+		done <- s.saves.remove(keys, gen, func() error { return s.App.DeleteTask(&w, &meta, discard) })
+	}()
 	select {
 	case err := <-done:
 		if err != nil {

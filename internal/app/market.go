@@ -116,6 +116,24 @@ func (a *App) ReinstallBundledPlugin(ctx context.Context, name string) (*host.In
 	if !pkg.ValidName(name) {
 		return nil, fmt.Errorf("invalid plugin name %q", name)
 	}
+	// Already installed but its sidecar stopped or crashed: installing the same
+	// version again is refused as already-installed, so start it instead.
+	recs, err := a.Plugins.List()
+	if err != nil {
+		return nil, err
+	}
+	for i := range recs {
+		if r := recs[i]; r.Name == name && !r.Incomplete && r.Sidecar != "" {
+			err := a.RestartPlugin(ctx, name)
+			if a.cfg.PluginsChanged != nil {
+				a.cfg.PluginsChanged()
+			}
+			if err != nil {
+				return nil, err
+			}
+			return &r, nil
+		}
+	}
 	prefix := strings.ReplaceAll(strings.TrimPrefix(name, "@"), "/", "-") + "-"
 	// Select by npm archive filename: a damaged matching file must fail
 	// Prepare with its real diagnostics, rather than look like a missing package.
