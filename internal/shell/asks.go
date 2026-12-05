@@ -99,7 +99,7 @@ func (s *Shell) askWorkspaces() []workspace.Workspace {
 func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
 	t := c.Theme()
 	name := s.pluginTitle(ask.plugin)
-	slip(c, pal, key, pal.waiting).Children(func() {
+	slip(c, pal, key).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			s.pluginMark(c, ask.plugin, 26)
 			ui.Text(c, "需要你确认").FontSize(13.5).Bold()
@@ -122,13 +122,13 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
 				if i == 0 {
 					b = ui.PrimaryButton(c, label)
 				} else {
-					b = ui.Button(c, label)
+					b = flatButton(c, label)
 				}
 				if b.Key(w.ID).Clicked() {
 					s.answerAsk(ask, w.ID)
 				}
 			}
-			if ui.Button(c, "拒绝").Key("decline").Clicked() {
+			if flatButton(c, "拒绝").Key("decline").Clicked() {
 				s.answerAsk(ask, "")
 			}
 		})

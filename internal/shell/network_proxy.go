@@ -40,7 +40,7 @@ func (s *Shell) networkProxySettings(c *ui.Context, pal *palette) {
 		}
 		prefRow(c, pal, "保存", "跟随系统不执行 PAC；TUN 模式可手动填写代理监听地址。", func() {
 			ui.Column(c).Gap(6).Children(func() {
-				if ui.Button(c, "保存网络代理").Clicked() {
+				if flatButton(c, "保存网络代理").Clicked() {
 					no := d.noProxy
 					p := netproxy.Settings{Mode: []string{"", "manual", "off"}[d.mode], URL: d.url, NoProxy: &no}
 					if err := p.Validate(); err != nil {

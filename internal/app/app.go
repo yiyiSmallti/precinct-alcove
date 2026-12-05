@@ -163,21 +163,12 @@ const DefaultThreshold = 80
 type Appearance struct {
 	// Mode is "light" or "dark"; "" follows the system.
 	Mode string `json:"mode,omitempty"`
-	// Tone tints the neutrals: "zinc" (""), "slate", "linen", "warm",
-	// "neutral", "cool" or "forest".
-	Tone string `json:"tone,omitempty"`
-	// Wallpaper is the scene painted behind the window: "" (the clean
-	// default), "afternoon", "harbor", "library", "circuit" or "summer", in
-	// its day or night painting as the mode is light or dark; "custom" is
-	// the user's own picture (paths.Layout.Wallpaper), and "none" no
-	// painting.
-	Wallpaper string `json:"wallpaper,omitempty"`
-	// Accent colors primary buttons, the chosen row and running tasks: a
-	// preset name ("" is the tone's own) or a #rrggbb color.
+	// Accent is the institution's color, a #rrggbb that primary buttons,
+	// running tasks and links take, made fit for light and dark paper; ""
+	// (and a preset name older versions kept) is 石青.
 	Accent string `json:"accent,omitempty"`
-	// Font and CodeFont are font families; "" is the system's and its
-	// monospace.
-	Font     string `json:"font,omitempty"`
+	// CodeFont is the font family of code and commands; "" is the system's
+	// monospace. The interface takes the system's font.
 	CodeFont string `json:"codeFont,omitempty"`
 	// Zoom scales the whole window; 0 is 1.
 	Zoom float32 `json:"zoom,omitempty"`

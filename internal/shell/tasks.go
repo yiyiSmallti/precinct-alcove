@@ -145,7 +145,7 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 		}
 	}
 	gen := s.saves.next()
-	go s.saves.write(ws+"\x00"+meta.ID+"\x00meta", gen, func() {
+	s.saves.background(ws+"\x00"+meta.ID+"\x00meta", gen, func() {
 		if err := s.App.Tasks.Put(ws, meta); err != nil {
 			s.post(func() { t.err = "无法保存任务：" + describe(err) })
 		}
@@ -159,7 +159,7 @@ func (s *Shell) saveTranscript(v *wsView, t *taskView) {
 	snap := t.session.Snapshot()
 	ws, id := v.ws.ID, t.meta.ID
 	gen := s.saves.next()
-	go s.saves.write(ws+"\x00"+id, gen, func() { s.App.Tasks.SaveTranscript(ws, id, snap) })
+	s.saves.background(ws+"\x00"+id, gen, func() { s.App.Tasks.SaveTranscript(ws, id, snap) })
 }
 
 // transcriptSaves orders task metadata and transcript writes by snapshot.
@@ -167,11 +167,23 @@ type transcriptSaves struct {
 	gen     uint64 // the last snapshot taken (UI thread)
 	mu      sync.Mutex
 	written map[string]uint64 // the newest snapshot written, by task
+	// pending counts writes still running, so tests can wait for them
+	// before their data directory goes.
+	pending sync.WaitGroup
 }
 
 func (ts *transcriptSaves) next() uint64 {
 	ts.gen++
 	return ts.gen
+}
+
+// background runs write off the UI thread, counted in pending.
+func (ts *transcriptSaves) background(key string, gen uint64, save func()) {
+	ts.pending.Add(1)
+	go func() {
+		defer ts.pending.Done()
+		ts.write(key, gen, save)
+	}()
 }
 
 func (ts *transcriptSaves) write(key string, gen uint64, save func()) {

@@ -38,22 +38,22 @@ func stateText(r host.Installed, st sidecar.Status, known bool) string {
 }
 
 // stateColor is the dot beside stateText.
-func stateColor(c *ui.Context, pal *palette, r host.Installed, st sidecar.Status, known bool) ui.Color {
+func stateMarkOf(r host.Installed, st sidecar.Status, known bool) mark {
 	switch {
 	case r.Incomplete:
-		return c.Theme().Danger
+		return markFail
 	case r.Sidecar == "" || !known:
-		return pal.subtle
+		return markRest
 	}
 	switch st.State {
 	case sidecar.Running:
-		return pal.done
+		return markDone
 	case sidecar.Starting, sidecar.Backoff:
-		return pal.waiting
+		return markRun
 	case sidecar.Crashed:
-		return c.Theme().Danger
+		return markFail
 	}
-	return pal.subtle
+	return markRest
 }
 
 // pluginMark is a plugin's picture beside its name: its avatar, or the
@@ -95,7 +95,7 @@ func (s *Shell) pluginsView(c *ui.Context, pal *palette) {
 		if s.planBusy {
 			ui.Spinner(c)
 		}
-		if ui.Button(c, "从文件安装…").Disabled(s.planBusy).Clicked() && !s.planBusy {
+		if flatButton(c, "从文件安装…").Disabled(s.planBusy).Clicked() && !s.planBusy {
 			s.pickPlugin()
 		}
 	})
@@ -162,7 +162,7 @@ func (s *Shell) planCard(c *ui.Context, pal *palette, plan *host.Plan) {
 			errorNote(c, pr.Message)
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "取消").Disabled(s.planBusy).Clicked() && !s.planBusy {
+			if flatButton(c, "取消").Disabled(s.planBusy).Clicked() && !s.planBusy {
 				s.cancelPlan()
 			}
 			if primaryButton(c, verb, plan.OK() && !s.planBusy) {
@@ -193,14 +193,14 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 					tag(c, pal, r.Version)
 				})
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					dot(c, stateColor(c, pal, r, st, known))
+					stateMark(c, pal, stateMarkOf(r, st, known))
 					ui.Text(c, stateText(r, st, known)+" · "+r.Name).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 				})
 			})
 			if s.busy[r.Name] {
 				ui.Spinner(c)
 			}
-			if ui.Button(c, "打开").Clicked() {
+			if flatButton(c, "打开").Clicked() {
 				s.page = pagePlugin + r.Name
 			}
 			s.pluginActions(c, r, st, known)
@@ -216,18 +216,18 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 func (s *Shell) pluginActions(c *ui.Context, r host.Installed, st sidecar.Status, known bool) {
 	busy := s.busy[r.Name]
 	if r.Sidecar != "" && known && (st.State == sidecar.Crashed || st.State == sidecar.Stopped) {
-		if ui.Button(c, "重新启动").Disabled(busy).Clicked() && !busy {
+		if flatButton(c, "重新启动").Disabled(busy).Clicked() && !busy {
 			s.restart(r.Name)
 		}
 	}
 	if s.confirm == r.Name {
-		if ui.Button(c, "不卸载").Clicked() {
+		if flatButton(c, "不卸载").Clicked() {
 			s.confirm = ""
 		}
 		if styledButton(c, "确认卸载", "danger").Clicked() {
 			s.uninstall(r.Name)
 		}
-	} else if ui.Button(c, "卸载").Disabled(busy).Clicked() && !busy {
+	} else if flatButton(c, "卸载").Disabled(busy).Clicked() && !busy {
 		s.confirm = r.Name
 	}
 }
@@ -279,7 +279,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				prefRow(c, pal, "状态", "", func() {
 					ui.Column(c).Gap(8).Grow(1).MinWidth(0).Padding(4, 0, 0).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							dot(c, stateColor(c, pal, r, st, known))
+							stateMark(c, pal, stateMarkOf(r, st, known))
 							ui.Text(c, stateText(r, st, known)).FontSize(13)
 						})
 						if known && st.LastError != "" && st.State != sidecar.Running {
@@ -720,7 +720,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		ui.Text(c, s.pluginTitle(name)).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		if !known || st.State != sidecar.Running {
-			status(c, stateColor(c, pal, r, st, known), stateText(r, st, known))
+			status(c, pal, stateMarkOf(r, st, known), stateText(r, st, known))
 			ui.Box(c).Width(8)
 		}
 		// The plugin's own pages (reminders, memory…) are a click away.
@@ -920,7 +920,7 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 		case outFailed:
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "未送达").FontSize(12).TextColor(t.Danger)
-				if ui.Button(c, "重发").Clicked() {
+				if flatButton(c, "重发").Clicked() {
 					s.deliver(plugin, o)
 				}
 			})
@@ -961,7 +961,7 @@ func styledButton(c *ui.Context, label, style string) ui.Element {
 	case "primary":
 		return ui.PrimaryButton(c, label)
 	case "danger":
-		return ui.Button(c, label).TextColor(c.Theme().Danger)
+		return dangerButton(c, label)
 	}
-	return ui.Button(c, label)
+	return flatButton(c, label)
 }

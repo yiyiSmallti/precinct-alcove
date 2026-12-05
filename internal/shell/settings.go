@@ -2,6 +2,7 @@ package shell
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -13,7 +14,6 @@ import (
 // and diagnostics).
 
 const (
-	sysFont     = "系统默认"
 	sysMono     = "默认等宽字体"
 	tabLook     = 0
 	tabModel    = 1
@@ -25,21 +25,20 @@ const (
 
 // prefsState is the settings page's own state.
 type prefsState struct {
-	tab              int
-	fonts, monos     []string // font families, once listed
-	listing          bool
-	fontPick         string // the font fields' text
-	codePick         string
-	fontSet, codeSet string // what the fields were last filled from
-	custom           ui.Color
-	picking          bool // the custom accent's picker is open
-	picked           bool // and a color was picked, not saved yet
-	soulDraft        string
-	soulLoaded       string
-	soulSaving       bool
-	soulErr          string
-	soulSaved        bool
-	proxyDraft       appProxyDraft
+	tab        int
+	monos      []string // monospaced font families, once listed
+	listing    bool
+	codePick   string // the code font field's text
+	codeSet    string // what the field was last filled from
+	custom     ui.Color
+	picking    bool // the custom accent's picker is open
+	picked     bool // and a color was picked, not saved yet
+	soulDraft  string
+	soulLoaded string
+	soulSaving bool
+	soulErr    string
+	soulSaved  bool
+	proxyDraft appProxyDraft
 }
 
 var zooms = []struct {
@@ -50,7 +49,7 @@ var zooms = []struct {
 func (s *Shell) settingsTabs() []struct{ label, about string } {
 	name := s.agentName()
 	return []struct{ label, about string }{
-		{"外观", "画、色调、主题色、字体、缩放，以及思考强度控件的样式。"},
+		{"外观", "模式、机构色、代码字体、界面大小，以及思考强度控件的样式。"},
 		{"模型", "模型服务与密钥、任务用的模型，以及上下文压缩。"},
 		{"运行时", "默认运行时、已安装的运行时，以及正在运行的进程。"},
 		{"通用", "默认文件夹、更新与诊断。"},
@@ -124,28 +123,22 @@ func (s *Shell) setAppearance(ap app.Appearance) {
 	s.saveSettings(s.settings)
 }
 
-// listFonts asks the system for its font families, once, off the UI
-// thread (it can take a while with many fonts).
+// listFonts asks the system for its monospaced font families, once, off
+// the UI thread (it can take a while with many fonts).
 func (s *Shell) listFonts() {
-	if s.prefs.listing || s.prefs.fonts != nil {
+	if s.prefs.listing || s.prefs.monos != nil {
 		return
 	}
 	s.prefs.listing = true
 	go func() {
-		all := ui.FontFamilies()
-		fonts, monos := []string{sysFont}, []string{sysMono}
-		for _, f := range all {
-			if f.Name == "" || f.Name[0] == '.' {
-				continue
-			}
-			fonts = append(fonts, f.Name)
-			if f.Monospaced {
+		monos := []string{sysMono}
+		for _, f := range ui.FontFamilies() {
+			if f.Name != "" && f.Name[0] != '.' && f.Monospaced {
 				monos = append(monos, f.Name)
 			}
 		}
-		sort.Strings(fonts[1:])
 		sort.Strings(monos[1:])
-		s.post(func() { s.prefs.fonts, s.prefs.monos, s.prefs.listing = fonts, monos, false })
+		s.post(func() { s.prefs.monos, s.prefs.listing = monos, false })
 	}()
 }
 
@@ -155,37 +148,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	s.listFonts()
 
 	settingsGroup(c, pal, "主题", func() {
-		hint := "一幅画配一套色调和主题色。每幅画有白天和夜晚两版，跟着浅色或深色切换。"
-		if s.PickImage != nil {
-			hint += "自定义用你自己的图片，色调和主题色不变；选中后再点一次换一张。"
-		}
-		prefRow(c, pal, "壁纸", hint, func() {
-			ui.Row(c).Gap(12).Wrap().Grow(1).MinWidth(0).Children(func() {
-				cur, _ := sceneFor(ap)
-				if sceneCard(c, pal, ap, scene{name: "无"}, ap.Wallpaper == noWallpaper, nil) {
-					ap.Wallpaper = noWallpaper
-					s.setAppearance(ap)
-				}
-				for _, sc := range scenes {
-					if sceneCard(c, pal, ap, sc, cur.id == sc.id, thumbOf(sc.id, t.Dark)) {
-						s.setAppearance(withScene(ap, sc))
-					}
-				}
-				if s.PickImage != nil {
-					thumb := customThumb(s.customWallpaper())
-					sel := cur.id == customScene.id
-					if sceneCard(c, pal, ap, customScene, sel, thumb) {
-						if sel || thumb == nil {
-							s.pickWallpaper()
-						} else {
-							ap.Wallpaper = customScene.id
-							s.setAppearance(ap)
-						}
-					}
-				}
-			})
-		})
-		prefRow(c, pal, "模式", "跟随系统且没有壁纸时，Mac 侧栏使用系统半透明材质。", func() {
+		prefRow(c, pal, "模式", "窗口底和侧栏用系统材质：Mac 是液态玻璃，Windows 是云母。模式和系统不同时改用石色底。", func() {
 			ui.Row(c).Gap(12).Children(func() {
 				for _, m := range []struct{ id, label string }{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}} {
 					if modeCard(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
@@ -195,30 +158,19 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		})
-		prefRow(c, pal, "色调", "背景和文字的底色；每种色调带一个默认主题色。", func() {
-			ui.Row(c).Gap(8).Wrap().Grow(1).MinWidth(0).Children(func() {
-				for _, tn := range tones {
-					sel := toneOf(ap.Tone).id == tn.id
-					if toneChip(c, pal, tn, t.Dark, sel) {
-						ap.Tone = tn.id
-						if tn.id == tones[0].id {
-							ap.Tone = ""
-						}
-						s.setAppearance(ap)
-					}
-				}
-			})
-		})
-		prefRow(c, pal, "主题色", "用在主按钮、选中的任务和运行中的状态上。", func() {
+		prefRow(c, pal, "机构色", "主按钮、运行中的状态和链接用这个颜色。浅色和深色下各自调到在纸面上看得清的深浅。", func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0).Children(func() {
-				for _, a := range accents {
-					sel := accentID(ap) == a.id
-					col, _ := accentColor(app.Appearance{Tone: ap.Tone, Accent: a.id}, t.Dark)
-					if swatch(c, pal, "accent-"+a.id, a.name, col, sel) {
-						// The tone's own accent is stored as "", so it
-						// follows a later change of tone.
-						ap.Accent = a.id
-						if a.id == toneOf(ap.Tone).accent {
+				cur := institutionHex(ap)
+				for i, in := range institutions {
+					d := derive(in.hex)
+					col := d.light
+					if t.Dark {
+						col = d.dark
+					}
+					if swatch(c, pal, "accent-"+in.hex, in.name, col, cur == in.hex) {
+						// 石青 is the default, stored as "".
+						ap.Accent = in.hex
+						if i == 0 {
 							ap.Accent = ""
 						}
 						s.setAppearance(ap)
@@ -231,16 +183,6 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	})
 
 	settingsGroup(c, pal, "文字", func() {
-		prefRow(c, pal, "界面字体", "", func() {
-			if ap.Font != s.prefs.fontSet || s.prefs.fontPick == "" {
-				s.prefs.fontSet, s.prefs.fontPick = ap.Font, orDefault(ap.Font, sysFont)
-			}
-			if fontField(c, &s.prefs.fontPick, s.prefs.fonts, "界面字体") {
-				ap.Font = fromDefault(s.prefs.fontPick, sysFont)
-				s.prefs.fontSet = ap.Font
-				s.setAppearance(ap)
-			}
-		})
 		prefRow(c, pal, "代码字体", "工具调用的命令、参数和输出。", func() {
 			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
 				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, sysMono)
@@ -300,7 +242,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 
 	if ap != (app.Appearance{}) {
 		ui.Row(c).Children(func() {
-			if ui.Button(c, "恢复默认外观").Clicked() {
+			if flatButton(c, "恢复默认外观").Clicked() {
 				s.prefs.custom = ui.Color{}
 				s.setAppearance(app.Appearance{})
 			}
@@ -395,8 +337,8 @@ func modeCard(c *ui.Context, pal *palette, ap app.Appearance, mode, label string
 	return col.Clicked()
 }
 
-// miniWindow draws a window of the look in w×66 without a painting: the
-// sidebar's rows on the window's ground, and the page on its sheet.
+// miniWindow draws a window of the look in w×66: the sidebar's rows on the
+// window's ground, and the page on its sheet.
 func miniWindow(c *ui.Context, l *look, w float32) {
 	p := &l.pal
 	ui.Row(c).Size(w, 66).Shrink(0).Background(p.canvas).Padding(4).Gap(4).Children(func() {
@@ -434,32 +376,6 @@ func miniSheet(c *ui.Context, l *look, col ui.Element) {
 	})
 }
 
-// toneChip is a choice of neutrals, shown by its colors.
-func toneChip(c *ui.Context, pal *palette, tn tone, dark bool, sel bool) bool {
-	t := c.Theme()
-	n := tn.light
-	if dark {
-		n = tn.dark
-	}
-	r := ui.Row(c).Key("tone-"+tn.id).Height(30).Padding(0, 12, 0, 6).Gap(8).AlignItems(ui.Center).Radius(15).Cursor(ui.CursorPointer).Focusable().Label(tn.name).BorderWidth(1)
-	switch {
-	case sel:
-		r.BorderColor(t.Accent).Background(pal.selected)
-	case r.Hovered():
-		r.BorderColor(pal.hairline).Background(pal.hover)
-	default:
-		r.BorderColor(pal.hairline)
-	}
-	r.Children(func() {
-		ui.Row(c).Size(20, 20).Radius(10).Clip().Border(1, pal.hairline).Children(func() {
-			ui.Box(c).Size(10, 20).Background(ui.Hex(n.surface))
-			ui.Box(c).Size(10, 20).Background(ui.Hex(n.muted))
-		})
-		ui.Text(c, tn.name).FontSize(12.5)
-	})
-	return r.Clicked()
-}
-
 // swatch is a round color to choose, ringed when chosen.
 func swatch(c *ui.Context, pal *palette, key, name string, col ui.Color, sel bool) bool {
 	ring := ui.Row(c).Key(key).Size(26, 26).Radius(13).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(name).Tooltip(name).BorderWidth(2)
@@ -482,10 +398,13 @@ func swatch(c *ui.Context, pal *palette, key, name string, col ui.Color, sel boo
 func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 	t := c.Theme()
 	cur, custom := parseHex(ap.Accent)
+	if custom && isInstitution(ap.Accent) {
+		custom = false
+	}
 	if !custom {
 		cur = s.prefs.custom
 	}
-	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 10, 0, 4).Gap(6).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义主题色").BorderWidth(1)
+	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 10, 0, 4).Gap(6).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义机构色").BorderWidth(1)
 	switch {
 	case custom:
 		ring.BorderColor(cur).Background(pal.selected)
@@ -506,7 +425,7 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 	if ring.Clicked() {
 		s.prefs.picking = !s.prefs.picking
 		if s.prefs.custom == (ui.Color{}) {
-			s.prefs.custom = ui.Hex("#2f6fe4")
+			s.prefs.custom = ui.Hex(defaultInstitution)
 			if custom {
 				s.prefs.custom = cur
 			}
@@ -526,4 +445,15 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 		s.prefs.picked = false
 		s.saveSettings(s.settings)
 	}
+}
+
+// isInstitution reports whether a color is one of the preset institution
+// colors.
+func isInstitution(hex string) bool {
+	for _, in := range institutions {
+		if strings.EqualFold(in.hex, hex) {
+			return true
+		}
+	}
+	return false
 }

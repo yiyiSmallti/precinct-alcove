@@ -21,11 +21,10 @@ import (
 // runs it with what (an organization workspace's own pages from its owner
 // plugin, such as sync and cloud runs).
 
-// panelState is the state of the alcove and of the file tree.
+// panelState is the state of the file tree.
 type panelState struct {
-	hidden bool                   // the alcove is hidden
-	dirs   map[string]*dirListing // by absolute path
-	open   map[string]bool        // folders opened in the file tree
+	dirs map[string]*dirListing // by absolute path
+	open map[string]bool        // folders opened in the file tree
 }
 
 type dirListing struct {
@@ -48,7 +47,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		if v.ws.ID == s.scratchID {
 			ui.Icon(c, icHome).Size(16, 16).TextColor(t.TextMuted)
 		} else {
-			archTile(c, pal, initial(name), 22, pal.avatar)
+			wsTile(c, pal, initial(name), 22)
 		}
 		ui.Text(c, name).FontSize(14).Bold().SingleLine().Shrink(0)
 		if v.ws.OwnerName() != workspace.Personal {
@@ -57,9 +56,6 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		ui.Text(c, shortDir(v.ws.Dir)).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		s.browserToggle(c, pal, v)
-		if !v.browsing { // the browser stands where the alcove would
-			s.bandToggle(c, pal)
-		}
 	})
 	scrollFading(c, pal, nil, func() {
 		ui.Column(c).Padding(44, 32, 28).AlignItems(ui.Center).Children(func() {
@@ -302,7 +298,7 @@ func (s *Shell) workspaceCard(c *ui.Context, pal *palette, v *wsView) {
 		}
 		fact("位置", func() {
 			ui.Text(c, v.ws.Dir).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Selectable()
-			if s.Reveal != nil && ui.Button(c, "在文件夹中显示").Clicked() {
+			if s.Reveal != nil && flatButton(c, "在文件夹中显示").Clicked() {
 				go s.Reveal(v.ws.Dir)
 			}
 		})
@@ -322,7 +318,7 @@ func (s *Shell) workspaceCard(c *ui.Context, pal *palette, v *wsView) {
 				} else {
 					ui.Text(c, "还没有模型凭据").FontSize(12.5).TextColor(t.TextMuted).Grow(1)
 				}
-				if ui.Button(c, "模型设置").Clicked() {
+				if flatButton(c, "模型设置").Clicked() {
 					s.page, s.prefs.tab = PageSettings, tabModel
 				}
 			})
@@ -333,7 +329,7 @@ func (s *Shell) workspaceCard(c *ui.Context, pal *palette, v *wsView) {
 		ui.Row(c).Padding(10, 14).Gap(8).AlignItems(ui.Center).Margin(0, 0, -1, 0).Children(func() {
 			if v.confirmRemove {
 				ui.Text(c, "从 Alcove 移除这个工作区？文件夹里的文件会保留。").FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
-				if ui.Button(c, "取消").Clicked() {
+				if flatButton(c, "取消").Clicked() {
 					v.confirmRemove = false
 				}
 				if styledButton(c, "确认移除", "danger").Clicked() {
@@ -343,7 +339,7 @@ func (s *Shell) workspaceCard(c *ui.Context, pal *palette, v *wsView) {
 				return
 			}
 			ui.Text(c, "任务记录跟着工作区；移除后文件夹本身不受影响。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
-			if ui.Button(c, "移除工作区…").TextColor(t.Danger).Clicked() {
+			if dangerButton(c, "移除工作区…").Clicked() {
 				v.confirmRemove = true
 			}
 		})

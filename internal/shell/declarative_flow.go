@@ -68,13 +68,16 @@ func chips(c *ui.Context, pal *palette, list []chip) {
 	}
 }
 
-// person is a name's first letter in the alcove's arch.
+// person is a name's first letter on a round of 笺: people are round,
+// workspaces square.
 func person(c *ui.Context, pal *palette, name string, size float32) {
 	r, _ := utf8.DecodeRuneInString(strings.TrimSpace(name))
 	if r == utf8.RuneError {
 		r = '?'
 	}
-	archTile(c, pal, strings.ToUpper(string(r)), size, pal.avatar)
+	ui.Column(c).Size(size, size).Radius(size / 2).Background(pal.avatar).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+		ui.Text(c, strings.ToUpper(string(r))).FontSize(size * 0.5).FontWeight(600).TextColor(c.Theme().TextMuted)
+	})
 }
 
 func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct sidecar.Contribution, f *settingsForm, narrow bool, title string) {
