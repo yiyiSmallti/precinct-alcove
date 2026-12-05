@@ -11,6 +11,7 @@ package runtime
 //   INV_IGNORE_SHUTDOWN=1 收到 shutdown 不回应也不退出（只能被杀）
 //   INV_BIG_LINE          initialize 回应之后再写一条这么多字节的通知
 //   INV_CRASH_AFTER_MS    就绪后这么久自行以 3 退出
+//   INV_CLOSE_STDOUT=1    initialize 回应之后关掉 stdout，进程继续运行（只读 stdin）
 
 import (
 	"bufio"
@@ -71,6 +72,11 @@ func fakeRuntime() {
 					os.Stdout.Write([]byte(big + "\n"))
 					wmu.Unlock()
 				}()
+			}
+			if os.Getenv("INV_CLOSE_STDOUT") == "1" {
+				wmu.Lock()
+				os.Stdout.Close()
+				wmu.Unlock()
 			}
 			if d := envMS("INV_CRASH_AFTER_MS"); d > 0 {
 				go func() { time.Sleep(d); os.Exit(3) }()

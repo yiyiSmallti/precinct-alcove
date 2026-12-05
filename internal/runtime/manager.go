@@ -258,21 +258,9 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				// Stopped or crashed, and watch has not evicted it yet.
 				delete(m.procs, k)
 			default:
-				if p.Stopping() {
-					m.mu.Unlock()
-					select {
-					case <-p.Exited():
-					case <-ctx.Done():
-						if spec.OnCleanup != nil {
-							spec.OnCleanup()
-						}
-						return nil, ctx.Err()
-					}
-					continue
-				}
 				// Check at reuse, including after waiting for a concurrent
 				// launch. The process environment cannot change in place.
-				if p.Spec.ReadOnly != spec.ReadOnly {
+				if p.Spec.ReadOnly != spec.ReadOnly && p.alive() {
 					if p.Busy() || p.Held() {
 						m.mu.Unlock()
 						if spec.OnCleanup != nil {
@@ -286,6 +274,20 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 						_ = p.shutdown(0)
 					} else {
 						<-p.Exited()
+					}
+					continue
+				}
+				if !p.reuse() {
+					// Stopping, about to exit idle, or its connection
+					// ended: wait for it to go, then start a new one.
+					m.mu.Unlock()
+					select {
+					case <-p.Exited():
+					case <-ctx.Done():
+						if spec.OnCleanup != nil {
+							spec.OnCleanup()
+						}
+						return nil, ctx.Err()
 					}
 					continue
 				}
@@ -320,7 +322,6 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			p, err := Launch(ctx, m.CLI, spec)
 			var revoked, stopped bool
 			m.mu.Lock()
-			delete(m.starting, k)
 			stopped = st.stopped
 			if err == nil {
 				if spec.Kind != KindDSH && spec.Kind != KindIndex {
@@ -335,11 +336,20 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					}
 				}
 			}
+			// A start that is to be dropped stays in m.starting until its
+			// process has exited, so a Stop or StopAll meanwhile waits for it.
+			drop := err == nil && (revoked || stopped)
+			if !drop {
+				delete(m.starting, k)
+			}
 			m.mu.Unlock()
 			if revoked || stopped {
-				if err == nil {
+				if drop {
 					_ = p.Stop(DefaultStopGrace)
 					<-p.Exited()
+					m.mu.Lock()
+					delete(m.starting, k)
+					m.mu.Unlock()
 				}
 				close(st.done)
 				if revoked {
