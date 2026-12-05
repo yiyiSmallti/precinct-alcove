@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -52,4 +53,44 @@ func gone(pid string) bool {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return false
+}
+
+// CatchUp returns once every notification sent before a call's answer has
+// been handled, however far behind the handler is.
+func TestCatchUp(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-runtime.sh")
+	os.WriteFile(script, []byte(`while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+  *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+  *'"session/wait"'*)
+    i=0; while [ $i -lt 50 ]; do printf '{"jsonrpc":"2.0","method":"session.event","params":{"n":%s}}\n' $i; i=$((i+1)); done
+    printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+  *'"shutdown"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"; exit 0 ;;
+  esac
+done
+`), 0o755)
+	p, err := Launch(context.Background(), LaunchSpec{Profile: "p", Cwd: dir, Command: "/bin/sh", Args: []string{script}, IdleTimeout: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop(time.Second)
+	var handled atomic.Int64
+	go func() {
+		for range p.Events() {
+			time.Sleep(2 * time.Millisecond) // a slow handler
+			handled.Add(1)
+			p.markDelivered()
+		}
+	}()
+	if err := p.Wait(context.Background(), "s"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p.CatchUp(ctx)
+	if n := handled.Load(); n != 50 || ctx.Err() != nil {
+		t.Fatalf("handled %d of 50 notifications (%v)", n, ctx.Err())
+	}
 }

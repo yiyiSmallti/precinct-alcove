@@ -511,8 +511,15 @@ func (h *Host) save(all map[string]Installed) error {
 			}
 		}
 	}
-	if err := atomicJSON(h.recordsPath(), all); err != nil {
+	index, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
 		return err
+	}
+	// An unchanged index (every start's Migrate) is not written again.
+	if !bytes.Equal(index, old) {
+		if err := atomicBytes(h.recordsPath(), index); err != nil {
+			return err
+		}
 	}
 	for name, rec := range all {
 		if rec.StoreDir == "" {

@@ -258,7 +258,7 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 		a.sessions.mu.Unlock()
 		err := p.Wait(ctx, s.id)
 		if err == nil {
-			a.settle(s)
+			a.settle(p, s)
 		}
 		a.sessions.mu.Lock()
 		if err == nil && s.gen != gen {
@@ -294,11 +294,17 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 	}
 }
 
-// settle gives the event goroutine time to apply the turn's last events:
-// session/wait is answered on the connection's reader, notifications are
-// applied on another goroutine.
-func (a *App) settle(s *pluginSession) {
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+// settle waits until the event goroutine has applied the turn's last
+// events: session/wait is answered on the connection's reader,
+// notifications are applied on another goroutine. It waits for exactly the
+// notifications that came before the answer, then (as before, at most 3 s
+// in all) for the view to leave running.
+func (a *App) settle(p *alrt.Process, s *pluginSession) {
+	end := time.Now().Add(3 * time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), end)
+	defer cancel()
+	p.CatchUp(ctx)
+	for ; time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		a.sessions.mu.Lock()
 		running := s.view.Running()
 		a.sessions.mu.Unlock()
@@ -306,7 +312,6 @@ func (a *App) settle(s *pluginSession) {
 			break
 		}
 	}
-	time.Sleep(200 * time.Millisecond)
 }
 
 // lastAnswer is the last turn's final assistant text, or why it ended

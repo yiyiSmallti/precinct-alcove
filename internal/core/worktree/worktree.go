@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -60,6 +61,14 @@ func Available(dir string) (repoRoot string, err error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return "", errors.New("本机没有 git")
 	}
+	// One git process answers both questions in the usual case (the
+	// workspace opening waits for it); a failure asks them one at a time
+	// to tell which reason applies.
+	if out, err := git(dir, "rev-parse", "--show-toplevel", "--verify", "HEAD"); err == nil {
+		if i := strings.LastIndexByte(out, '\n'); i > 0 && isHex(out[i+1:]) {
+			return strings.TrimSpace(out[:i]), nil
+		}
+	}
 	root, err := git(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", errors.New("不是 git 仓库")
@@ -68,6 +77,28 @@ func Available(dir string) (repoRoot string, err error) {
 		return "", errors.New("仓库还没有提交")
 	}
 	return root, nil
+}
+
+func isHex(s string) bool {
+	if len(s) < 40 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// together runs fns at once and returns when all are done: independent git
+// calls overlap their process starts.
+func together(fns ...func()) {
+	var wg sync.WaitGroup
+	for _, fn := range fns {
+		wg.Go(fn)
+	}
+	wg.Wait()
 }
 
 // Rel is dir's path relative to repoRoot, in slash form; "." at the root.
@@ -93,11 +124,16 @@ func Create(repoRoot, rootDir, name, branch string) (*Info, error) {
 	if err := os.MkdirAll(rootDir, 0o700); err != nil {
 		return nil, err
 	}
-	base, err := git(repoRoot, "rev-parse", "HEAD")
+	var base string
+	var err, exists error
+	together(
+		func() { base, err = git(repoRoot, "rev-parse", "HEAD") },
+		func() { _, exists = git(repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch) },
+	)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := git(repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+	if exists == nil {
 		return nil, fmt.Errorf("分支已存在：%s", branch)
 	}
 	path := filepath.Join(rootDir, name)
@@ -314,16 +350,20 @@ func commonDir(dir string) (string, error) {
 // Status reports whether the worktree has changes and how many commits its
 // branch has beyond the repository's checked-out HEAD.
 func Status(info *Info, repoRoot string) (dirty bool, unmerged int, err error) {
-	out, err := git(info.Path, "status", "--porcelain")
-	if err != nil {
-		return false, 0, err
+	var status, count string
+	var statusErr, countErr error
+	together(
+		func() { status, statusErr = git(info.Path, "status", "--porcelain") },
+		func() { count, countErr = git(repoRoot, "rev-list", "--count", "HEAD.."+info.Branch) },
+	)
+	if statusErr != nil {
+		return false, 0, statusErr
 	}
-	dirty = out != ""
-	out, err = git(repoRoot, "rev-list", "--count", "HEAD.."+info.Branch)
-	if err != nil {
-		return dirty, 0, err
+	dirty = status != ""
+	if countErr != nil {
+		return dirty, 0, countErr
 	}
-	fmt.Sscanf(out, "%d", &unmerged)
+	fmt.Sscanf(count, "%d", &unmerged)
 	return dirty, unmerged, nil
 }
 

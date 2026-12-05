@@ -50,7 +50,7 @@ func TestCex_NonceReuseAfterFailedWrite(t *testing.T) {
 	tr := make([]byte, 32)
 	_, _ = rand.Read(shared)
 	_, _ = rand.Read(tr)
-	raw := &failOnceRaw{failAt: 2, k: 20} // 第 1 次 Write=头，第 2 次=体（只写出 20 字节后报错）
+	raw := &failOnceRaw{failAt: 1, k: 24} // 头和体一次写出：第 1 次 Write 只写出头 4 字节 + 体 20 字节后报错
 	w, err := newSecureConn(raw, RemotePeer{}, shared, tr, true)
 	if err != nil {
 		t.Fatal(err)

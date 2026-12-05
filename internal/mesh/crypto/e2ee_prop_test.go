@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -226,6 +227,7 @@ func TestProp_FramingRejectsReplayReorderAndTampering(t *testing.T) {
 			}
 		}
 		sc.raw = &memRaw{in: bytes.NewReader(bytes.Join(frames, nil))}
+		sc.rRaw = bufio.NewReader(sc.raw) // reads go through the read-ahead buffer, so point it at the new stream too
 
 		var got []byte
 		var rerr error

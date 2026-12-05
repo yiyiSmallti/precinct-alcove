@@ -19,6 +19,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -141,6 +142,13 @@ type Process struct {
 	stopping  bool
 	exited    chan struct{}
 	exitErr   error
+
+	// queued counts the notifications put on events; delivered those the
+	// Manager has handed to OnEvent (CatchUp waits for it to reach queued).
+	queued    atomic.Int64
+	dmu       sync.Mutex
+	delivered int64
+	dwake     chan struct{}
 }
 
 // ErrNotReady wraps a launch that did not answer initialize in time.
@@ -631,9 +639,49 @@ func (p *Process) Notify(method string, params json.RawMessage) {
 	p.touch()
 	select {
 	case p.events <- Event{Method: method, Params: params}:
+		p.queued.Add(1)
 	default:
 		// A UI that stops reading must not stall the runtime; the session
 		// log on disk stays complete.
+	}
+}
+
+// markDelivered records that one more notification from Events has been
+// handled (the Manager calls it after OnEvent).
+func (p *Process) markDelivered() {
+	p.dmu.Lock()
+	p.delivered++
+	if p.dwake != nil {
+		close(p.dwake)
+		p.dwake = nil
+	}
+	p.dmu.Unlock()
+}
+
+// CatchUp waits until every notification the runtime sent before the call
+// has been handed to the Manager's OnEvent: a call's answer (session/wait)
+// is read on the connection's reader, notifications are applied on another
+// goroutine. It returns early when ctx ends or the process exits.
+func (p *Process) CatchUp(ctx context.Context) {
+	target := p.queued.Load()
+	for {
+		p.dmu.Lock()
+		if p.delivered >= target {
+			p.dmu.Unlock()
+			return
+		}
+		if p.dwake == nil {
+			p.dwake = make(chan struct{})
+		}
+		wake := p.dwake
+		p.dmu.Unlock()
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return
+		case <-p.exited:
+			return
+		}
 	}
 }
 

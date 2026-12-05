@@ -9,6 +9,7 @@
 package crypto
 
 import (
+	"bufio"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -137,17 +138,23 @@ type SecureConn struct {
 	peer RemotePeer
 
 	rmu   sync.Mutex
+	rRaw  *bufio.Reader // raw, read ahead: a frame's header and body in one read
 	rAEAD cipher.AEAD
 	rSalt [4]byte
 	rSeq  uint64
 	rBuf  []byte // leftover decrypted bytes from last frame
+	rMem  []byte // frame buffer reused across frames, decrypted in place
 
 	wmu    sync.Mutex
 	wAEAD  cipher.AEAD
 	wSalt  [4]byte
 	wSeq   uint64
+	wMem   []byte // frame buffer reused across writes
 	closed atomic.Bool
 }
+
+// frameReuse bounds the frame buffers a connection keeps between frames.
+const frameReuse = 64 << 10
 
 // Peer returns the cryptographically verified remote peer identity.
 func (c *SecureConn) Peer() RemotePeer { return c.peer }
@@ -585,7 +592,9 @@ func newSecureConn(raw io.ReadWriteCloser, peer RemotePeer, shared, transcript [
 	copy(c2sSalt[:], c2sMat[32:36])
 	copy(s2cSalt[:], s2cMat[32:36])
 
-	sc := &SecureConn{raw: raw, peer: peer}
+	// Nothing past the handshake has been read from raw yet (handshake
+	// frames are read exactly), so reading ahead from here loses nothing.
+	sc := &SecureConn{raw: raw, peer: peer, rRaw: bufio.NewReaderSize(raw, 8<<10)}
 	if isClient {
 		sc.wAEAD, sc.wSalt = c2sAEAD, c2sSalt
 		sc.rAEAD, sc.rSalt = s2cAEAD, s2cSalt
@@ -626,22 +635,41 @@ func (c *SecureConn) Read(p []byte) (int, error) {
 		c.rBuf = c.rBuf[n:]
 		return n, nil
 	}
-	ct, err := readRawFrame(c.raw, maxDataFrame)
-	if err != nil {
+	var hdr [4]byte
+	if _, err := io.ReadFull(c.rRaw, hdr[:]); err != nil {
+		return 0, err
+	}
+	size := binary.BigEndian.Uint32(hdr[:])
+	if size > uint32(maxDataFrame) {
+		return 0, fmt.Errorf("frame length %d exceeds limit %d", size, maxDataFrame)
+	}
+	// The previous frame is used up (rBuf is empty): its buffer is free.
+	ct := c.rMem
+	if int(size) > cap(ct) {
+		ct = make([]byte, size)
+		if size <= frameReuse {
+			c.rMem = ct
+		}
+	}
+	ct = ct[:size]
+	if _, err := io.ReadFull(c.rRaw, ct); err != nil {
+		// The length came in, so the stream ended inside a frame: it was cut
+		// short, not closed (same as readRawFrame).
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return 0, err
 	}
 	var nonce [12]byte
 	copy(nonce[:4], c.rSalt[:])
 	binary.BigEndian.PutUint64(nonce[4:], c.rSeq)
-	plain, err := c.rAEAD.Open(nil, nonce[:], ct, nil)
+	plain, err := c.rAEAD.Open(ct[:0], nonce[:], ct, nil)
 	if err != nil {
 		return 0, fmt.Errorf("e2ee decrypt frame %d: %w", c.rSeq, err)
 	}
 	c.rSeq++
 	n := copy(p, plain)
-	if n < len(plain) {
-		c.rBuf = append(c.rBuf[:0], plain[n:]...)
-	}
+	c.rBuf = plain[n:]
 	return n, nil
 }
 
@@ -664,13 +692,19 @@ func (c *SecureConn) Write(p []byte) (int, error) {
 		var nonce [12]byte
 		copy(nonce[:4], c.wSalt[:])
 		binary.BigEndian.PutUint64(nonce[4:], c.wSeq)
-		ct := c.wAEAD.Seal(nil, nonce[:], chunk, nil)
+		// Header and ciphertext go out in one write: one segment, not
+		// two, per frame on the socket. Same bytes as writeRawFrame.
+		if need := 4 + len(chunk) + c.wAEAD.Overhead(); cap(c.wMem) < need {
+			c.wMem = make([]byte, 0, max(need, min(frameReuse, 4+maxChunkSize+c.wAEAD.Overhead())))
+		}
+		frame := c.wAEAD.Seal(c.wMem[:4], nonce[:], chunk, nil)
+		binary.BigEndian.PutUint32(frame[:4], uint32(len(frame)-4))
 		// The nonce is consumed as soon as it has been used to seal, even if
 		// the frame never fully reaches the wire: a partially written frame
 		// already leaks ciphertext, so retrying with the same (key, nonce)
 		// would be catastrophic nonce reuse.
 		c.wSeq++
-		if err := writeRawFrame(c.raw, ct); err != nil {
+		if _, err := c.raw.Write(frame); err != nil {
 			return written, err
 		}
 		written += len(chunk)

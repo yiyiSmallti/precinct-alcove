@@ -2,7 +2,9 @@ package jsonrpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"runtime"
 	"testing"
@@ -43,5 +45,45 @@ func TestWriterExitsOnClose(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if after := runtime.NumGoroutine(); after > before+5 {
 		t.Fatalf("goroutines: %d before, %d after 50 closed connections", before, after)
+	}
+}
+
+// Requests and notifications are framed byte for byte as json.Marshal
+// frames the message.
+func TestRequestFrameMatchesMarshal(t *testing.T) {
+	var nilMap map[string]any
+	params := []any{nil, nilMap, map[string]any{}, []int{}, "<a&b>", map[string]any{"x": "é\u2028<\x00>", "n": 1.5e300, "b": []byte{1, 2}},
+		json.RawMessage(` { "a" : [ 1 , 2 ] } `), struct {
+			A string `json:"a,omitempty"`
+			B *int   `json:"b"`
+		}{}}
+	for _, method := range []string{"session/prompt", "hello", "", "a<b", "é", "x\"y", "$/cancel"} {
+		for _, id := range []int64{-1, 0, 7, 1 << 40} {
+			for _, p := range params {
+				got, err := request(id, method, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				m := message{JSONRPC: "2.0", Method: method}
+				if id >= 0 {
+					raw := json.RawMessage(fmt.Sprint(id))
+					m.ID = &raw
+				}
+				if p != nil {
+					b, err := json.Marshal(p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					m.Params = b
+				}
+				want, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != string(want)+"\n" {
+					t.Errorf("%q %d %#v:\n got %s\nwant %s", method, id, p, got, want)
+				}
+			}
+		}
 	}
 }
