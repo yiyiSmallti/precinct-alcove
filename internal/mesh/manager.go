@@ -763,9 +763,11 @@ func (m *Manager) BroadcastNotification(method string, params any) {
 
 // handshakeAuthInfo returns the account claim and secret presented in a
 // handshake. withProof attaches the identity provider proof token to the
-// claim; it is only set on the initiator side of an explicit same-account
-// pairing (PairAccountPeer), never in ServerAuth (which any unauthenticated
-// client receives) and never for ordinary connections.
+// claim; it is only used for the initiator's ProofClaim in an explicit
+// same-account pairing (PairAccountPeer), which the handshake releases only
+// after the target proved the account secret. It is never in ServerAuth
+// (which any unauthenticated client receives) and never for ordinary
+// connections.
 func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw json.RawMessage, accountSecret []byte) {
 	m.mu.Lock()
 	b := m.binding
@@ -789,9 +791,17 @@ func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw json.RawMessage, a
 }
 
 func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr, pairToken string, expectedPub ed25519.PublicKey, requireAccountProof bool) (*RemoteClient, error) {
-	claimRaw, acctSec := m.handshakeAuthInfo(requireAccountProof)
+	claimRaw, acctSec := m.handshakeAuthInfo(false)
 	if requireAccountProof && len(acctSec) == 0 {
 		return nil, errors.New("同账号自动信任需要先设置账号互信口令，否则请使用一次性配对码")
+	}
+	// The claim carrying the reusable IdP proof token is handed to the
+	// handshake separately: it is sent only after the target device has
+	// proven the account secret, never to a device that merely claims to be
+	// on the same account.
+	var proofClaim json.RawMessage
+	if requireAccountProof {
+		proofClaim, _ = m.handshakeAuthInfo(true)
 	}
 	local := meshcrypto.LocalPeer{
 		DeviceID:      m.Identity.ID,
@@ -799,6 +809,7 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		PrivateKey:    m.PrivateKey,
 		PairToken:     pairToken,
 		AuthClaim:     claimRaw,
+		ProofClaim:    proofClaim,
 		DirectAddrs:   m.DirectAddrs(),
 		AccountSecret: acctSec,
 	}
