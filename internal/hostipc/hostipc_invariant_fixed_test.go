@@ -1,8 +1,9 @@
-//go:build invariants_cex && !windows
+//go:build !windows
 
 package hostipc
 
-// 反例测试：go test -tags invariants_cex -run TestCex ./internal/hostipc/
+// 原反例测试（CEX-HI-1）修复后转正，另有跨仓库 X-HC-6（C-X1）在 Alcove 一侧的等价测试：
+// go test -run 'TestCex|TestInvProtocolMismatch' ./internal/hostipc/
 
 import (
 	"encoding/json"
@@ -55,5 +56,32 @@ func TestCexConcurrentHelloLeaksAttachment(t *testing.T) {
 		if ok == 2 || live != 0 || stale {
 			t.Errorf("reusable=%v: %d hellos accepted on one connection; after it closed: OnAttach %d, OnDetach %d, still registered: %v", reusable, ok, at, de, stale)
 		}
+	}
+}
+
+// X-HC-6（precinct-charter invariants/cross-repo.md，C-X1）：Charter 让 -32011 带上 data.supported，
+// 客户端可以改讲列出的版本再握手；宿主一次拉起只发一个一次性令牌，所以版本不符不消耗令牌。
+// 版本不符时也不放过错令牌（仍是 -32012）；成功握手之后令牌照旧作废。
+func TestInvProtocolMismatchKeepsToken(t *testing.T) {
+	s, _ := invServer(t, false)
+	tok := s.Issue("rt")
+	c := dial(t, s)
+	code, data := c.call(1, "host.hello", hello("p/3", tok))
+	if code != CodeProtocolMismatch {
+		t.Fatalf("p/3: code %d, want %d", code, CodeProtocolMismatch)
+	}
+	var d struct{ Supported []string }
+	json.Unmarshal(data, &d)
+	if len(d.Supported) == 0 {
+		t.Fatalf("no data.supported: %s", data)
+	}
+	if code, _ := c.call(2, "host.hello", hello(d.Supported[0], tok)); code != 0 {
+		t.Fatalf("hello again in %s (from data.supported) with the same token: code %d", d.Supported[0], code)
+	}
+	if code, _ := dial(t, s).call(1, "host.hello", hello("p/1", tok)); code != CodeUnauthorized {
+		t.Fatalf("token reused after a successful hello: code %d", code)
+	}
+	if code, _ := dial(t, s).call(1, "host.hello", hello("p/3", "wrong")); code != CodeUnauthorized {
+		t.Fatalf("wrong token, wrong protocol: code %d, want %d", code, CodeUnauthorized)
 	}
 }

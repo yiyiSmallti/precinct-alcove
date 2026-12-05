@@ -45,7 +45,7 @@ internal/hostipc、internal/jsonrpc、internal/update、internal/netproxy、inte
 | INV-HI-3 | 协议被接受 ⇔ hello.protocol == Protocol + "/" + m（m ∈ Majors）；不接受时列出支持版本 | hostipc/hostipc.go:254-269 | Z3（strings.Cut 关系式编码）+ 测试 | **已证明**（前提：Protocol 不含 "/"、m 非空；真实配置满足） | `hostipc_protocol_z3.py`；`TestInvProtocolWhitelistExact` | （前提必要性：m 为空时 "P" 也被接受，真实配置无此情形） |
 | INV-HI-4 | 顺序使用时 OnAttach/OnDetach 成对；可复用令牌 Revoke 后连接关闭、Shared 为空、再握手被拒 | hostipc/hostipc.go:112-140、177-202 | 测试 | 仅测试未证伪 | `TestInvAttachDetachPairedAndRevoke` | — |
 | INV-HI-5 | 已握手的连接再发 host.hello（顺序）回 -32010 | hostipc/hostipc.go:209-213 | 测试 | 仅测试未证伪 | `TestInvSecondHelloSequentialRefused` | — |
-| INV-HI-6 | 每条连接至多一个 Attachment；连接关闭后不再被 Attachment()/Shared() 返回 | hostipc/hostipc.go:204-213、270-290 | 固定调度（测试持 s.mu） | **反例** | `TestCexConcurrentHelloLeaksAttachment`（5/5） | CEX-HI-1：两条不等回应的 host.hello 都握手成功，第一个 Attachment 永不 OnDetach |
+| INV-HI-6 | 每条连接至多一个 Attachment；连接关闭后不再被 Attachment()/Shared() 返回 | hostipc/hostipc.go:204-213、270-290 | 固定调度（测试持 s.mu） | 已修复（反例测试转正） | `hostipc_invariant_fixed_test.go`：`TestCexConcurrentHelloLeaksAttachment` | CEX-HI-1：两条不等回应的 host.hello 都握手成功，第一个 Attachment 永不 OnDetach |
 | INV-PKG-1 | Inspect 拒绝符号链接、硬链接、设备、FIFO 与任何逃出 package/ 的路径；拒绝重复 package.json | plugins/pkg/pkg.go:158-212、466-482 | 测试 | 仅测试未证伪 | `TestInvInspectRejectsUnsafeEntries` | — |
 | INV-PKG-2 | ArchivePath 接受的只有普通文件/目录；结果 Join 到任意根下不逃出根，不含 `\` 与 `:` | plugins/pkg/pkg.go:466-482 | Fuzz | 仅测试未证伪 | `FuzzInvArchivePath` | — |
 | INV-PKG-3 | 声明任一安装脚本的包不可安装；未知能力一律报 capability（能力只能取 KnownCapabilities） | plugins/pkg/pkg.go:133、155、255-279 | PBT | 仅测试未证伪 | `TestInvCheckScriptsAndCapabilities` | — |
