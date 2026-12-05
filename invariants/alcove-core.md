@@ -64,7 +64,7 @@ internal/hostipc、internal/jsonrpc、internal/update、internal/netproxy、inte
 | INV-NP-2 | Strip 去掉代理变量一切大小写写法，其余条目原样保序 | netproxy/proxy.go:136-152 | PBT | 仅测试未证伪 | `TestInvStripCaseInsensitive` | — |
 | INV-NP-3 | Resolve 的结果要么为空、要么每个地址都通过 validateURL；off 恒为空 | netproxy/proxy.go:63-133 | PBT + 种子组合 | 仅测试未证伪 | `TestInvResolveOnlyValidProxies` | — |
 | INV-DIAG-1 | 登记的秘密（两端无空白）以原样或 JSON 转义形式出现时，redact 后都不再出现 | diag/diag.go:170-198 | PBT（2 万例） | 仅测试未证伪 | `TestInvRegisteredSecretsNeverSurvive` | — |
-| INV-DIAG-2 | 凭据库中的每个秘密都不出现在诊断包里 | diag/diag.go:170-180；core/credentials/credentials.go:181-200 | 测试 | **反例** | `TestCexSecretWithTrailingNewlineLeaks` | CEX-DIAG-1：秘密带尾随换行时登记原值，日志里不带换行的密钥原样导出 |
+| INV-DIAG-2 | 凭据库中的每个秘密都不出现在诊断包里 | diag/diag.go:170-180；core/credentials/credentials.go:181-200 | 测试 | 已修复（反例测试转正） | `diag_invariant_fixed_test.go`：`TestCexSecretWithTrailingNewlineLeaks` | CEX-DIAG-1：秘密带尾随换行时登记原值，日志里不带换行的密钥原样导出 |
 | INV-DSH-1 | setEnv 后与 key 不分大小写同名的变量恰一个、在末尾，其余原样保序，不改调用方切片 | dsh/cli.go:250-259 | PBT（2 万例） | 仅测试未证伪 | `TestInvSetEnvSingleCaseInsensitive` | — |
 
 统计：共 52 条；已证明 4；反例 16；仅测试未证伪 30；未处理 2。

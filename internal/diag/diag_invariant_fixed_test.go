@@ -1,8 +1,6 @@
-//go:build invariants_cex
-
 package diag
 
-// 反例测试：go test -tags invariants_cex -run TestCex -v ./internal/diag/
+// 原反例测试（CEX-DIAG-1），修复后转正：go test -run TestCex -v ./internal/diag/
 
 import (
 	"bytes"
