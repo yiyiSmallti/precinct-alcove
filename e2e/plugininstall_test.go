@@ -64,7 +64,7 @@ func TestPluginInstall(t *testing.T) {
 	_, otherPriv, _ := ed25519.GenerateKey(nil)
 
 	h := &host.Host{
-		Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: "0.1.0", GOOS: "windows",
+		Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: alcoveVersion, GOOS: "windows",
 		TrustedKeys: []ed25519.PublicKey{pub},
 	}
 	r := &report{t: t, title: "插件包安装链路 e2e（A3 安装与卸载部分）", file: "plugin-install.md"}

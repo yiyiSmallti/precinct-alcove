@@ -116,7 +116,7 @@ func (r *recorder) count(prefix string) int {
 
 func newManager(rec *recorder, work string, env ...string) *sidecar.Manager {
 	return &sidecar.Manager{
-		AlcoveVersion: "0.1.0",
+		AlcoveVersion: alcoveVersion,
 		Services:      sidecar.Services{UI: rec, Log: rec.log, Inbox: rec.inbox},
 		Settings:      &sidecar.Settings{Dir: filepath.Join(work, "alcove", "settings")},
 		Env:           env,
@@ -132,7 +132,7 @@ func TestSidecar(t *testing.T) {
 
 	// 1. Install a signed package whose sidecar is built for this OS.
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	h := &host.Host{Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: "0.1.0", GOOS: runtime.GOOS, TrustedKeys: []ed25519.PublicKey{pub}}
+	h := &host.Host{Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: alcoveVersion, GOOS: runtime.GOOS, TrustedKeys: []ed25519.PublicKey{pub}}
 	tgz := pack(t, work, "1.0.0", buildFakePlugin(t, work), func(pj map[string]any) {
 		a := pj["alcove"].(map[string]any)
 		a["capabilities"] = []any{"settings_page", "runtime_launch_hook", "inbox"}

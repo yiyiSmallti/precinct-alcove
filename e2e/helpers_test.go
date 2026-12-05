@@ -16,7 +16,7 @@ func testConfig(t *testing.T, work string, opts app.Config) app.Config {
 		opts.DataDir = filepath.Join(work, "data")
 	}
 	if opts.AlcoveVersion == "" {
-		opts.AlcoveVersion = "0.1.7"
+		opts.AlcoveVersion = alcoveVersion
 	}
 	if opts.Secrets == nil {
 		opts.Secrets = &memSecrets{m: map[string][]byte{}}
