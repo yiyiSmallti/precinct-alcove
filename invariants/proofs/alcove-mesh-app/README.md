@@ -11,6 +11,8 @@
 | `MeshTrust.tla` + 4 个 `.cfg` | INV-T1 吊销最终性、INV-T2 降级最终性 | TLA+ / TLC | 原码（Fixed=FALSE）两条都被违反；建议修复（Fixed=TRUE）全部状态通过 |
 | `DeviceSwitch.tla` + `DeviceSwitch.cfg` | INV-S4 静止时 activeClient 是活连接 | TLA+ / TLC | 违反（7 步轨迹，真实代码复现 CEX-S2） |
 | `DeviceSwitch.tla` + `DeviceSwitch_Match.cfg` | INV-S3 过期切换不生效（client 属于 active 设备） | TLA+ / TLC | 有界穷举通过（26,297,663 个不同状态，深度 29） |
+| `MeshTrust.tla` + `MeshTrust_Fixed.cfg` | INV-T1 + INV-T2，fix-B 修复后的代码 | TLA+ / TLC | 无违反（977 个不同状态） |
+| `DeviceSwitchFixed.tla` + `DeviceSwitchFixed.cfg` | INV-S3 + INV-S4，fix-B 修复后的代码 | TLA+ / TLC | 见下方运行记录 |
 
 ## 运行
 
@@ -28,7 +30,18 @@ $TLC -metadir <META>/c -config MeshTrust_DowngradeIsFinal_FALSE.cfg MeshTrust.tl
 $TLC -metadir <META>/d -config MeshTrust_DowngradeIsFinal_TRUE.cfg  MeshTrust.tla   # 期望：No error（977 个不同状态）
 $TLC -metadir <META>/e -config DeviceSwitch.cfg       DeviceSwitch.tla   # 期望：Invariant ClientLiveWhenQuiet is violated（7 个状态）
 $TLC -metadir <META>/f -config DeviceSwitch_Match.cfg DeviceSwitch.tla   # 期望：No error（约 4 分钟，2630 万个不同状态）
+
+# fix-B 修复后的模型
+$TLC -metadir <META>/g -config MeshTrust_Fixed.cfg    MeshTrust.tla          # 期望：No error（977 个不同状态）
+$TLC -metadir <META>/h -config DeviceSwitchFixed.cfg DeviceSwitchFixed.tla   # 期望：No error（两条不变量）
 ```
+
+`MeshTrust_Fixed.cfg` 与代码的对应：I2/C3 = `PeerStore.Touch`（只刷新已存在记录的连接元数据，不回写 Role、不新建）；
+I4 = `handleInbound` 在 `m.mu` 下用 `stillTrustedLocked` 重新读信任库、按当前记录的 Role 登记会话；C4 = `storeOutbound` 同样在 `m.mu` 下重新核对。
+代码里 I4/C4 的“读信任库 + 登记”在 `m.mu` 内，而 R2（`Peers.Remove`）、S1（`Peers.SetRole`）不持 `m.mu`、可能插在两者之间；
+但 R3/S2 都要拿 `m.mu`、必在登记之后执行并关闭/降级该会话，所以这种交错等价于模型里 I4 先于 R2/S1 发生。
+`DeviceSwitchFixed.tla` 是 `DeviceSwitch.tla` 的修复版：切换闭包只在连接仍活着时生效（`mesh` 先关闭 `rc.Done()` 再上报断开），
+刷新闭包只在 activeClient 仍是同一条活连接时生效，“已在该设备”的短路要求连接活着。
 
 `-deadlock` 关掉死锁检查：两个模型都是有限步的“各参与者跑完即停”，终态不是错误。
 
