@@ -56,10 +56,10 @@ internal/hostipc、internal/jsonrpc、internal/update、internal/netproxy、inte
 | INV-HOST-1 | Prepare 的签名关卡（AllowUnsigned=false）：缺/空/他包/他钥/签后改包都在 signature 步失败；签名绑定私有快照的摘要 | plugins/host/install.go:143-176 | 测试 | 仅测试未证伪 | `TestInvPrepareSignatureGate` | — |
 | INV-UPD-1 | mygo 的版本比较 Compare 是全预序（反对称一致、传递） | mygo@v0.7.4 internal/update/update.go:115-170 | 穷举（go:linkname 调真实实现） | **已证明**（域：字母表 {0,1,9,a,.,-,+,v}、长度 ≤5，37,449 串、14 亿对） | `TestInvCompareIsTotalPreorder`（`INV_COMPARE_LEN=5`） | — |
 | INV-UPD-2 | Compare 的语义化版本要点：数字按数值、预发布先于正式、构建元数据不参与 | 同上 | 测试 | 仅测试未证伪 | `TestInvCompareSemverBasics` | — |
-| INV-UPD-3 | 更新源只接受 https（http 仅限本机）；Mirror.Open 只请求 Base 下的单个文件名 | update/update.go:107-143 | PBT | 仅测试未证伪（".." 例外见 INV-UPD-6） | `TestInvMirrorStaysUnderBase` | — |
+| INV-UPD-3 | 更新源只接受 https（http 仅限本机）；Mirror.Open 只请求 Base 下的单个文件名 | update/update.go:107-143 | PBT | 仅测试未证伪（".." 例外见 INV-UPD-6，已修复） | `TestInvMirrorStaysUnderBase` | — |
 | INV-UPD-4 | 更新源不能让应用装上比当前更旧的版本（包注释："a mirror can serve updates but not change them"） | update/update.go:1-8、97-143；mygo updater.go:187-205、349-391 | 真实代码（Mirror → checkUpdate → download） | **反例** | `TestCexMirrorCanDowngrade` | CEX-UPD-1：清单 version 未签名，旧版签名归档标成 99.0.0 即被提供并验签通过 |
 | INV-UPD-5 | Compare 对任意长度的数字段按数值排序 | mygo internal/update/update.go:142-160 | 测试 | **反例** | `TestCexCompareHugeNumbers` | CEX-UPD-2：超 int 的数字段按字典序，1e20 < 99999999999999999999 |
-| INV-UPD-6 | Mirror.Open 不会请求 Base 之外 | update/update.go:130-140 | 测试 | **反例** | `TestCexMirrorOpenDotDot` | CEX-UPD-3：URL 以 ".." 结尾时请求 Base/.. |
+| INV-UPD-6 | Mirror.Open 不会请求 Base 之外 | update/update.go:130-140 | 测试 | 已修复（反例测试转正） | `update_invariant_fixed_test.go`：`TestCexMirrorOpenDotDot` | CEX-UPD-3：URL 以 ".." 结尾时请求 Base/.. |
 | INV-NP-1 | validateURL 接受的带 userinfo 的代理地址，在原样、u.String()、JSON、%q、env 行里经 Redact 后不再含 userinfo | netproxy/proxy.go:166-173 | PBT（2 万个合法 URL） | 仅测试未证伪 | `TestInvRedactRemovesUserinfo` | — |
 | INV-NP-2 | Strip 去掉代理变量一切大小写写法，其余条目原样保序 | netproxy/proxy.go:136-152 | PBT | 仅测试未证伪 | `TestInvStripCaseInsensitive` | — |
 | INV-NP-3 | Resolve 的结果要么为空、要么每个地址都通过 validateURL；off 恒为空 | netproxy/proxy.go:63-133 | PBT + 种子组合 | 仅测试未证伪 | `TestInvResolveOnlyValidProxies` | — |
