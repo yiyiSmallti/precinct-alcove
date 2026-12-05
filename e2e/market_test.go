@@ -186,7 +186,7 @@ func TestMarket(t *testing.T) {
 	var logs []string
 	cfgFor := func() app.Config {
 		return app.Config{
-			DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+			DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 			Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 			TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 			Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: ui,

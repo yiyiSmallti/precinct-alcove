@@ -66,7 +66,7 @@ func testHost(t *testing.T, work string) app.Config {
 		node = launcher
 	}
 	return app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: node, IndexBin: index, RuntimeModules: modules,
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, Secrets: &memSecrets{m: map[string][]byte{}},
 	}

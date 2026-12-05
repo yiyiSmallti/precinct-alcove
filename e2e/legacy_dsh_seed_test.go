@@ -61,7 +61,7 @@ func TestSeedLegacyDSH(t *testing.T) {
 	model.Respond = func([]byte) (*fakemodel.ToolCall, string) { return nil, reply }
 	bridge, err := packDir(filepath.Join("..", "bridge"), out)
 	must(err)
-	a, err := app.New(app.Config{DataDir: filepath.Join(out, "data"), Node: cli.Node, DSHBin: cli.Bin, ToolDirs: cli.ToolDirs, BridgeTgz: bridge, AlcoveVersion: "0.1.0", Secrets: &memSecrets{m: map[string][]byte{}}})
+	a, err := app.New(app.Config{DataDir: filepath.Join(out, "data"), Node: cli.Node, DSHBin: cli.Bin, ToolDirs: cli.ToolDirs, BridgeTgz: bridge, AlcoveVersion: alcoveVersion, Secrets: &memSecrets{m: map[string][]byte{}}})
 	must(err)
 	defer a.Close()
 	must(a.Start(ctx))

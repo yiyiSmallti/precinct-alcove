@@ -98,7 +98,7 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index. 
 		work := shortTemp(t)
 		traps := standaloneStoreTraps(t, work)
 		h := &host.Host{
-			Dir: filepath.Join(work, "plugins"), AlcoveVersion: "0.1.0", GOOS: runtime.GOOS,
+			Dir: filepath.Join(work, "plugins"), AlcoveVersion: alcoveVersion, GOOS: runtime.GOOS,
 			TrustedKeys: []ed25519.PublicKey{pub},
 			DSH:         &dsh.CLI{Node: traps.command, Bin: traps.dsh, Home: filepath.Join(work, "dsh-home"), ToolDirs: []string{traps.dir}},
 		}
@@ -603,7 +603,7 @@ func standaloneStoreConfig(t *testing.T, work string, pub ed25519.PublicKey) (ap
 	traps := standaloneStoreTraps(t, work)
 	inbox := make(chan standaloneStoreInbox, 8)
 	return app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0", Node: traps.command,
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion, Node: traps.command,
 		ToolDirs: []string{traps.dir}, TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Inbox: func(plugin string, raw json.RawMessage) error {
 			var msg struct{ ID, Text string }
@@ -886,7 +886,7 @@ func TestStandalonePluginInstallerProcess(t *testing.T) {
 	}
 	pub, err := hex.DecodeString(os.Getenv("ALCOVE_E2E_STORE_KEY"))
 	standaloneStoreMust(t, err)
-	h := &host.Host{Dir: dir, AlcoveVersion: "0.1.0", GOOS: runtime.GOOS, TrustedKeys: []ed25519.PublicKey{ed25519.PublicKey(pub)}}
+	h := &host.Host{Dir: dir, AlcoveVersion: alcoveVersion, GOOS: runtime.GOOS, TrustedKeys: []ed25519.PublicKey{ed25519.PublicKey(pub)}}
 	ctx := standaloneStoreContext(t)
 	plan, err := h.Prepare(ctx, os.Getenv("ALCOVE_E2E_STORE_ARCHIVE"))
 	standaloneStoreMust(t, err)
