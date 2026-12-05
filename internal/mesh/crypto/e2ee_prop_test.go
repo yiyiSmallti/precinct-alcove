@@ -244,8 +244,10 @@ func TestProp_FramingRejectsReplayReorderAndTampering(t *testing.T) {
 		if mut == "none" && !bytes.Equal(got, plain) {
 			t.Fatalf("clean stream: got %d bytes, want %d", len(got), len(plain))
 		}
-		if !cleanEOFok && errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) && len(got) == len(plain) {
-			t.Fatalf("mutation %s ended in a clean EOF after the whole message", mut)
+		// A detectable mutation never reads as a stream that simply ended,
+		// however much of the message came out before it.
+		if !cleanEOFok && (rerr == nil || errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF)) {
+			t.Fatalf("mutation %s ended in a clean EOF after %d of %d bytes (err %v)", mut, len(got), len(plain), rerr)
 		}
 	})
 }

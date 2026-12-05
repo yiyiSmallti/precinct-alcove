@@ -570,6 +570,11 @@ func readRawFrame(r io.Reader, maxLen int) ([]byte, error) {
 	}
 	buf := make([]byte, n)
 	if _, err := io.ReadFull(r, buf); err != nil {
+		// The length came in, so the stream ended inside a frame: it was cut
+		// short, not closed. Only an end between frames reads as io.EOF.
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
 	return buf, nil

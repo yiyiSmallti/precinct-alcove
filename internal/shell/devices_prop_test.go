@@ -238,6 +238,17 @@ func (h *gatedHost) release(pick func(n int) int) bool {
 	return true
 }
 
+// openUp answers every held request and from now on answers at once.
+func (h *gatedHost) openUp() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.open = true
+	for _, gate := range h.held {
+		close(gate)
+	}
+	h.held = nil
+}
+
 func (h *gatedHost) settled() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -356,7 +367,9 @@ func TestProp_LastDeviceSwitchWins(t *testing.T) {
 			time.Sleep(time.Duration(rapid.IntRange(0, 3).Draw(t, "waitMs")) * time.Millisecond)
 			h.release(func(n int) int { return rapid.IntRange(0, n-1).Draw(t, "which") })
 		}
-		// Everything still outstanding answers, in a drawn order.
+		// Everything still outstanding answers, in a drawn order. A switch's
+		// request goes out asynchronously and may reach its host only after
+		// this, so the hosts then answer at once whatever is still to come.
 		for done := false; !done; {
 			time.Sleep(5 * time.Millisecond)
 			done = true
@@ -365,6 +378,9 @@ func TestProp_LastDeviceSwitchWins(t *testing.T) {
 					done = false
 				}
 			}
+		}
+		for _, h := range hosts {
+			h.openUp()
 		}
 		quiet(t, s, hosts)
 		s.mu.Lock()

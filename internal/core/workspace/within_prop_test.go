@@ -48,7 +48,8 @@ func TestProp_WithinCaseInsensitive(t *testing.T) {
 		base, p = filepath.Clean(base), filepath.Clean(p)
 		mask := rapid.SliceOfN(rapid.Bool(), 0, 40).Draw(t, "mask")
 		mask2 := rapid.SliceOfN(rapid.Bool(), 0, 40).Draw(t, "mask2")
-		lp, lb := strings.ToLower(p), strings.ToLower(base)
+		// filepath.Clean uses the platform's separator; the oracle reads slashes.
+		lp, lb := strings.ToLower(filepath.ToSlash(p)), strings.ToLower(filepath.ToSlash(base))
 		want := lp == lb || lb == "/" || strings.HasPrefix(lp, lb+"/")
 		if got := within(flipCase(p, mask), flipCase(base, mask2)); got != want {
 			t.Fatalf("within(%q, %q) = %v, want %v", flipCase(p, mask), flipCase(base, mask2), got, want)

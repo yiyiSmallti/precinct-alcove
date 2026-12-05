@@ -167,7 +167,7 @@
 
 ## 新发现的 bug（已修）
 
-这四条属性在修复前的 main 上会失败。四条都已修好，测试去掉了 Skip，修复见下表最后一列。
+这五条属性在修复前的 main 上会失败。五条都已修好，测试去掉了 Skip，修复见下表最后一列。
 
 | id | 位置 | 问题 | 测试 | 反例 | 修复 |
 |---|---|---|---|---|---|
@@ -175,6 +175,7 @@
 | NB2 | `internal/hostipc/hostipc.go` `hello` 第 289 行 / `serveConn` 第 201 行 | hello 释放锁之后才调 `OnAttach`。在这个间隙里，断开处理可能先调 `OnDetach`，handler 看到的顺序变成先 detach 后 attach。目前两个 handler 的 OnAttach 都是空的，所以暂时没有可见后果 | `hostipc_prop_test.go` `TestProp_DetachNeverPrecedesAttach` | 客户端发 hello 后立即断开；在 `-race -rapid.checks=300` 下约 3000 次出现 2 次，回调顺序为 `detach rt2 0x…` 再 `attach rt2 0x…` | 断开处理等 `OnAttach` 返回后再调 `OnDetach`；修后 `-race -rapid.checks=300` 连跑 10 次通过 |
 | NB3 | `internal/shell/declarative.go` `optionLabels` | 插件自己的标签恰好写成 `<标签>（<值>）` 时，去重后出现两个相同的标签，提交时保存了错误的值 | `shell_prop_test.go` `TestProp_OptionLabelsRoundTripAnyLabel` | 选项 `{x,"B"} {y,"B"} {z,"B（x）"}` 生成标签 `B（x） B（y） B（x）`，选第三项时保存成 `x` | 加值之后仍重复的标签再加序号 `（2）`、`（3）`… |
 | NB4 | `internal/app/preview.go` `syncPins` | 标注送出途中收到的快照（不再显示这条标注），在送出确认之后又被重复送来一次（同一个 rev）时，会按那次旧视图把刚记下的确认删掉；之后快照再显示这条标注，就会再发一次 | `pins_prop_test.go` `TestProp_PinHandoverKeepsAcknowledgements`（3000 轮约第 700 轮），`TestRepeatedSnapshotKeepsLaterAcknowledgement` | rev 1 显示 p1，暂存；rev 2 为空；送出；rev 2 再来一次；rev 3 显示 p1 → p1 被第二次暂存 | 每个 bucket 记下收到这个 rev 时的确认序号 `seenAck`；同一个 rev 再来时保留在那之后记下的确认（交接后的 prior 也一样） |
+| NB5 | `internal/mesh/crypto/e2ee.go` `readRawFrame` | 帧在长度头之后被截断（正文一个字节都没到）时，读端返回 `io.EOF`，看起来像对端正常关闭，截断不被发现。原属性只在读出全部明文时才检查干净 EOF，漏掉了这种情形（评审指出后放宽断言才测出） | `e2ee_prop_test.go` `TestProp_FramingRejectsReplayReorderAndTampering`（3000 轮约第 380 轮） | 一条 4 字节消息，帧截到只剩 4 字节长度头 → 读出 0 字节，`io.EOF` | 读到长度头之后，正文读不全一律返回 `io.ErrUnexpectedEOF`；只有帧与帧之间结束才是 `io.EOF` |
 
 ## 在 main 上但没写属性的修复
 
