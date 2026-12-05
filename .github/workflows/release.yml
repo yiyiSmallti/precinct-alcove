@@ -81,6 +81,13 @@ jobs:
         with:
           repository: yiyiSmallti/precinct-runtimes
           path: .deps/precinct-runtimes
+      # precinct-runtimes' go.mod replaces precinct-dovetail with the sibling
+      # ../precinct-dovetail-runtimes, pinned to the commit ci.yml uses.
+      - uses: actions/checkout@v4
+        with:
+          repository: yiyiSmallti/precinct-dovetail
+          ref: ab5acf19b7472921815eae4a52e27a2c17e53789
+          path: .deps/precinct-dovetail-runtimes
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
