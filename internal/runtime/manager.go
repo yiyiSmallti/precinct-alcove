@@ -371,6 +371,7 @@ func (m *Manager) watch(k Key, p *Process) {
 		if m.OnEvent != nil {
 			m.OnEvent(p.ID, e)
 		}
+		p.markDelivered()
 	}
 	<-p.Exited()
 	m.mu.Lock()
