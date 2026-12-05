@@ -332,6 +332,22 @@ func readPreviewInfo(dir string) (previewInfo, error) {
 	return in, json.Unmarshal(b, &in)
 }
 
+// waitPreviewInfo waits for the plugin's .e2e-preview.json to satisfy cond.
+// The plugin rewrites the file after registerPreview resolves, which can be
+// just after Alcove already answered OpenPreview, so read it until it has
+// caught up rather than once.
+func waitPreviewInfo(dir string, cond func(previewInfo) bool) (previewInfo, error) {
+	var in previewInfo
+	var rerr error
+	if waitFor(func() bool {
+		in, rerr = readPreviewInfo(dir)
+		return rerr == nil && cond(in)
+	}, 5*time.Second) != nil && rerr != nil {
+		return in, rerr
+	}
+	return in, nil
+}
+
 // hostCall has the fake plugin make one alcoveHost call and returns what the
 // call resolved to. A call that threw is an error: the contract is a result.
 func hostCall(port int, method string, args any) (ok bool, reason string, err error) {
@@ -566,7 +582,7 @@ func TestPreview(t *testing.T) {
 	}
 	r.step("运行时已在：直接给出同一个地址", err, fmt.Sprintf("%d ms", time.Since(t0).Milliseconds()))
 
-	in1, err := readPreviewInfo(dir1)
+	in1, err := waitPreviewInfo(dir1, func(in previewInfo) bool { return in.Registered != nil })
 	if err == nil && (!in1.Host || in1.Port == 0 || in1.Registered == nil || !in1.Registered.OK) {
 		err = fmt.Errorf("plugin state %+v", in1)
 	}
@@ -828,7 +844,7 @@ func TestPreview(t *testing.T) {
 	url2, err := a.OpenPreview(ctx, w1.ID, doc1)
 	var in1b previewInfo
 	if err == nil {
-		in1b, err = readPreviewInfo(dir1)
+		in1b, err = waitPreviewInfo(dir1, func(in previewInfo) bool { return in.PID != in1.PID && in.Registered != nil })
 	}
 	if err == nil {
 		switch {

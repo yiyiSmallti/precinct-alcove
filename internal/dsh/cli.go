@@ -9,12 +9,16 @@ package dsh
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -185,12 +189,109 @@ func (c *CLI) Environ() []string {
 
 // Version returns the runtime version `dsh --version` prints, the version
 // engines.dsh ranges are checked against.
+//
+// Booting Node only to ask takes a noticeable part of a start (seconds on a
+// cold Windows install), so the answer is remembered, in memory and in
+// Home, for the exact runtime that gave it: the entry script's and dsh's
+// package.json's contents, the node executable and the extra environment.
+// Any change to them asks dsh again. Without dsh's package.json next to the
+// entry script nothing is remembered.
 func (c *CLI) Version(ctx context.Context) (string, error) {
+	key := c.versionKey()
+	if key != "" {
+		if v, ok := versionMemo.Load(key); ok {
+			return v.(string), nil
+		}
+		if v, ok := c.readVersionCache(key); ok {
+			versionMemo.Store(key, v)
+			return v, nil
+		}
+	}
 	res, err := c.Run(ctx, "--version")
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(res.Stdout), nil
+	v := strings.TrimSpace(res.Stdout)
+	if key != "" {
+		versionMemo.Store(key, v)
+		c.writeVersionCache(key, v)
+	}
+	return v, nil
+}
+
+// versionMemo maps versionKey to the version dsh printed for it.
+var versionMemo sync.Map
+
+const versionCacheFile = ".alcove-dsh-version.json"
+
+type versionCache struct {
+	Key     string `json:"key"`
+	Version string `json:"version"`
+}
+
+// versionKey identifies what `dsh --version` depends on, or "" when it
+// cannot be told (no dsh package.json beside lib/bin.js).
+func (c *CLI) versionKey() string {
+	if c == nil || c.Bin == "" || c.Node == "" {
+		return ""
+	}
+	bin, err := os.ReadFile(c.Bin)
+	if err != nil {
+		return ""
+	}
+	manifest, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(c.Bin)), "package.json"))
+	if err != nil {
+		return ""
+	}
+	node, err := os.Stat(c.Node)
+	if err != nil {
+		return ""
+	}
+	h := sha256.New()
+	for _, part := range [][]byte{[]byte(c.Node), []byte(fmt.Sprint(node.Size(), node.ModTime().UnixNano())),
+		[]byte(c.Bin), bin, manifest, []byte(strings.Join(c.Env, "\x00"))} {
+		fmt.Fprintf(h, "%d:", len(part))
+		h.Write(part)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (c *CLI) readVersionCache(key string) (string, bool) {
+	if c.Home == "" {
+		return "", false
+	}
+	raw, err := os.ReadFile(filepath.Join(c.Home, versionCacheFile))
+	if err != nil {
+		return "", false
+	}
+	var vc versionCache
+	if json.Unmarshal(raw, &vc) != nil || vc.Key != key || vc.Version == "" {
+		return "", false
+	}
+	return vc.Version, true
+}
+
+// writeVersionCache records the answer, best effort: a lost or torn file
+// only means asking dsh again.
+func (c *CLI) writeVersionCache(key, version string) {
+	if c.Home == "" || version == "" {
+		return
+	}
+	raw, err := json.Marshal(versionCache{Key: key, Version: version})
+	if err != nil || os.MkdirAll(c.Home, 0o700) != nil {
+		return
+	}
+	f, err := os.CreateTemp(c.Home, versionCacheFile+".*")
+	if err != nil {
+		return
+	}
+	_, err = f.Write(raw)
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = os.Rename(f.Name(), filepath.Join(c.Home, versionCacheFile))
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
 }
 
 // PluginAdd installs spec (here always an absolute .tgz path inside Alcove's

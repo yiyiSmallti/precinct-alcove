@@ -170,7 +170,10 @@ type redactor struct {
 func newRedactor(secrets [][]byte, home string) *redactor {
 	r := &redactor{home: home}
 	for _, s := range secrets {
-		if len(bytes.TrimSpace(s)) >= 4 {
+		// Logs carry a key without the newline or spaces pasted with it
+		// (headers and environment variables drop them): register what
+		// is left, which every padded occurrence contains too.
+		if s = bytes.TrimSpace(s); len(s) >= 4 {
 			r.secrets = append(r.secrets, s)
 		}
 	}

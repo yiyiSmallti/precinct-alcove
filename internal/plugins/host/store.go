@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
@@ -82,9 +83,18 @@ func (h *Host) extract(ctx context.Context, archive, name, version string) (dir 
 		return "", err
 	}
 	defer gz.Close()
+	// Files are synced by a few workers while the archive is read on: one
+	// fsync after another costs a journal commit each. Every file is synced
+	// before anything is published, as before; wait runs before the tree is
+	// removed on failure.
+	syncer := newSyncer()
+	defer syncer.wait()
 	tr := tar.NewReader(gz)
 	for {
 		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if err := syncer.err(); err != nil {
 			return "", err
 		}
 		entry, err := tr.Next()
@@ -120,13 +130,13 @@ func (h *Host) extract(ctx context.Context, archive, name, version string) (dir 
 		if copyErr == nil {
 			copyErr = out.Chmod(0o644 | os.FileMode(entry.Mode)&0o111)
 		}
-		if copyErr == nil {
-			copyErr = out.Sync()
+		if copyErr != nil {
+			return "", errors.Join(copyErr, out.Close())
 		}
-		closeErr := out.Close()
-		if err := errors.Join(copyErr, closeErr); err != nil {
-			return "", err
-		}
+		syncer.syncAndClose(out)
+	}
+	if err := syncer.wait(); err != nil {
+		return "", err
 	}
 	// Read through gzip's trailer as well: truncated/corrupt streams cannot commit.
 	if _, err := io.Copy(io.Discard, gz); err != nil {
@@ -421,4 +431,60 @@ func (h *Host) PruneVersions(inUse func(dir string) bool) error {
 		}
 	}
 	return nil
+}
+
+// syncer syncs and closes files on a few goroutines; the first error wins.
+type syncer struct {
+	files chan *os.File
+	done  sync.WaitGroup
+	mu    sync.Mutex
+	first error
+	once  sync.Once
+}
+
+// syncWorkers bounds the files being synced, and so the open descriptors.
+const syncWorkers = 8
+
+func newSyncer() *syncer {
+	s := &syncer{files: make(chan *os.File, syncWorkers)}
+	for range syncWorkers {
+		s.done.Add(1)
+		go func() {
+			defer s.done.Done()
+			for f := range s.files {
+				s.fail(errors.Join(f.Sync(), f.Close()))
+			}
+		}()
+	}
+	return s
+}
+
+func (s *syncer) fail(err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.first == nil {
+		s.first = err
+	}
+	s.mu.Unlock()
+}
+
+func (s *syncer) err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.first
+}
+
+// syncAndClose hands f over; it is synced and closed in the background.
+func (s *syncer) syncAndClose(f *os.File) { s.files <- f }
+
+// wait returns once every file handed over is synced and closed, with the
+// first error. It may be called more than once.
+func (s *syncer) wait() error {
+	s.once.Do(func() {
+		close(s.files)
+		s.done.Wait()
+	})
+	return s.err()
 }

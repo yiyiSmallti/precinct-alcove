@@ -256,8 +256,8 @@ func TestSubagentAndRuntimePanel(t *testing.T) {
 	}
 	if err == nil {
 		m.Pin(sk, false)
-		time.Sleep(4 * time.Second)
-		if n := len(m.List()); n != 0 {
+		// Within 4 seconds, done as soon as it has exited.
+		if waitFor(func() bool { return len(m.List()) == 0 }, 4*time.Second) != nil {
 			err = fmt.Errorf("unpinned runtime still running")
 		}
 	}

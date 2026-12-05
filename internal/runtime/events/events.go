@@ -17,7 +17,7 @@ package events
 
 import (
 	"encoding/json"
-	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -117,6 +117,52 @@ type Session struct {
 	// subagent, it maps to a stand-in that is not shown.
 	agents     map[string]*Entry
 	agentCalls map[string]bool // subagent tool calls counted, by session/call id
+
+	// growing holds the buffers streamed text fields grow in, by field:
+	// a reply arrives in thousands of small deltas, and appending each to
+	// a string would copy the whole text every time.
+	growing map[*string]*growBuf
+}
+
+// growBuf is the buffer one streamed field grows in: the field is the text
+// of b after its first skip bytes, sharing b's memory.
+type growBuf struct {
+	b    strings.Builder
+	skip int
+}
+
+// appendText sets *field to *field+add, or to its last max bytes cut on a
+// rune boundary (tail) when max > 0, in time proportional to add.
+func (s *Session) appendText(field *string, add string, max int) {
+	g := s.growing[field]
+	if g == nil || g.b.String()[g.skip:] != *field {
+		// New, or set by something else since (a final message, a retry):
+		// start over from what the field holds.
+		g = &growBuf{}
+		g.b.WriteString(*field)
+		s.growing[field] = g
+	}
+	g.b.WriteString(add)
+	v := g.b.String()[g.skip:]
+	if max > 0 {
+		v = Tail(v, max)
+	}
+	g.skip = g.b.Len() - len(v)
+	if g.skip > len(v) && g.skip > 4<<10 {
+		// Mostly cut-off output: keep only the text shown.
+		g.b = strings.Builder{}
+		g.b.WriteString(v)
+		g.skip = 0
+		v = g.b.String()
+	}
+	*field = v
+}
+
+// settle drops the growth buffers of en: it is done streaming.
+func (s *Session) settle(en *Entry) {
+	delete(s.growing, &en.Text)
+	delete(s.growing, &en.Args)
+	delete(s.growing, &en.Output)
 }
 
 // Usage splits a reply's tokens: the request's input not read from the
@@ -141,6 +187,7 @@ func (s *Session) reset() {
 	s.attempts, s.settled = map[string]string{}, map[string]bool{}
 	s.compactions, s.closed, s.compactCall = map[string]*Entry{}, map[string]bool{}, map[string]int{}
 	s.agents, s.agentCalls = map[string]*Entry{}, map[string]bool{}
+	s.growing = map[*string]*growBuf{}
 }
 
 // Running reports whether a turn is in progress.
@@ -293,7 +340,7 @@ func (s *Session) applyEvent(e event) bool {
 		if u := d.Usage; u != nil {
 			s.Context, s.Usage = u.Input+u.CacheRead+u.CacheWrite+u.Output, *u
 		}
-		prefix := fmt.Sprintf("%d/%d/", d.Turn, d.Step)
+		prefix := stepPrefix(d.Turn, d.Step)
 		s.settled[prefix] = true
 		delete(s.attempts, prefix)
 		thinks := s.dropStreamed(s.think, prefix)
@@ -386,6 +433,7 @@ func (s *Session) applyEvent(e event) bool {
 			s.Finished++
 		}
 		t.Result, t.IsError, t.Done = textOf(d.Message.Content), d.Message.IsError, true
+		s.settle(t)
 		if id := startedAgent(t.Result); id != "" && !t.IsError {
 			s.link(t, id)
 		}
@@ -398,10 +446,12 @@ func (s *Session) applyEvent(e event) bool {
 		// Anything still streaming is as final as it gets.
 		for k, en := range s.live {
 			en.Streaming = false
+			s.settle(en)
 			delete(s.live, k)
 		}
 		for k, en := range s.think {
 			en.Streaming = false
+			s.settle(en)
 			delete(s.think, k)
 		}
 		for k, en := range s.calls {
@@ -411,6 +461,7 @@ func (s *Session) applyEvent(e event) bool {
 		for id, en := range s.compactions {
 			if !s.closed[id] {
 				en.Streaming, s.closed[id] = false, true
+				s.settle(en)
 			}
 		}
 		if d.Reason.Kind == "" || d.Reason.Kind == "completed" {
@@ -433,8 +484,10 @@ func (s *Session) applyEvent(e event) bool {
 		if json.Unmarshal(e.Data, &d) != nil {
 			return false
 		}
-		s.compaction(d.ID).Text = textOf(d.Summary)
+		en := s.compaction(d.ID)
+		en.Text = textOf(d.Summary)
 		s.closed[d.ID] = true
+		s.settle(en)
 		return true
 	case "compaction/end":
 		var d struct {
@@ -444,6 +497,7 @@ func (s *Session) applyEvent(e event) bool {
 		json.Unmarshal(e.Data, &d)
 		en := s.compaction(d.ID)
 		en.Streaming, s.closed[d.ID] = false, true
+		s.settle(en)
 		if len(d.Error) > 0 && string(d.Error) != "null" {
 			en.IsError = true
 			var v any
@@ -468,11 +522,12 @@ func (s *Session) applyEvent(e event) bool {
 
 func (s *Session) add(en *Entry) {
 	s.next++
-	en.Key = fmt.Sprintf("%s#%d", s.ID, s.next)
+	en.Key = s.ID + "#" + strconv.Itoa(s.next)
 	s.Entries = append(s.Entries, en)
 }
 
 func (s *Session) remove(en *Entry) {
+	s.settle(en)
 	for i, x := range s.Entries {
 		if x == en {
 			s.Entries = append(s.Entries[:i], s.Entries[i+1:]...)
@@ -518,7 +573,7 @@ func (s *Session) stream(m map[string]*Entry, key string, kind Kind, text string
 		s.add(en)
 		m[key] = en
 	}
-	en.Text += text
+	s.appendText(&en.Text, text, 0)
 }
 
 // dropStreamed forgets the streamed entries of one turn/step and returns the
@@ -529,6 +584,7 @@ func (s *Session) dropStreamed(m map[string]*Entry, prefix string) []*Entry {
 		if strings.HasPrefix(k, prefix) {
 			delete(m, k)
 			en.Streaming = false
+			s.settle(en)
 			out = append(out, en)
 		}
 	}
@@ -555,13 +611,18 @@ type chunk struct {
 	ArgumentsDelta string `json:"argumentsDelta"`
 }
 
+// stepPrefix is the key prefix of turn/step's streamed entries: "turn/step/".
+func stepPrefix(turn, step int) string {
+	return strconv.Itoa(turn) + "/" + strconv.Itoa(step) + "/"
+}
+
 // liveChunk folds one streamed chunk of turn/step's reply.
 func (s *Session) liveChunk(turn, step int, c chunk) bool {
-	prefix := fmt.Sprintf("%d/%d/", turn, step)
+	prefix := stepPrefix(turn, step)
 	if s.settled[prefix] {
 		return false
 	}
-	key := fmt.Sprintf("%s%d", prefix, c.Index)
+	key := prefix + strconv.Itoa(c.Index)
 	switch c.Type {
 	case "text-delta":
 		s.stream(s.live, key, Assistant, c.Text)
@@ -611,7 +672,7 @@ func (s *Session) streamCall(key, id, name, delta string) {
 	if name != "" {
 		en.ToolName = name
 	}
-	en.Args += delta
+	s.appendText(&en.Args, delta, 0)
 }
 
 // dropCall removes a streamed tool call that was never made.
@@ -661,7 +722,7 @@ func (s *Session) applyLive(params json.RawMessage) bool {
 	if json.Unmarshal(params, &d) != nil || d.SessionID != s.ID {
 		return false
 	}
-	prefix := fmt.Sprintf("%d/%d/", d.Turn, d.Step)
+	prefix := stepPrefix(d.Turn, d.Step)
 	switch d.Kind {
 	case "chunk":
 		if s.settled[prefix] {
@@ -692,7 +753,7 @@ func (s *Session) applyLive(params json.RawMessage) bool {
 		if t.Done {
 			return false // the result has it all
 		}
-		t.Output = Tail(t.Output+d.Text, outputMax)
+		s.appendText(&t.Output, d.Text, outputMax)
 		return true
 	case "compaction":
 		if d.Compaction == "" || s.closed[d.Compaction] {
@@ -703,7 +764,7 @@ func (s *Session) applyLive(params json.RawMessage) bool {
 			en.Text = "" // the summary call was retried
 		}
 		s.compactCall[d.Compaction] = d.Call
-		en.Text += d.Text
+		s.appendText(&en.Text, d.Text, 0)
 		return true
 	}
 	return false

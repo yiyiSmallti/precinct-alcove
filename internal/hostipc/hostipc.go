@@ -171,7 +171,10 @@ type connHandler struct {
 	mu    sync.Mutex
 	att   *Attachment
 	ended bool // serveConn finished; no more attaching
-	conn  *jsonrpc.Conn
+	// attached is closed once Handler.OnAttach has returned for att, so
+	// that OnDetach never runs before it.
+	attached chan struct{}
+	conn     *jsonrpc.Conn
 }
 
 func (s *Server) serveConn(ctx context.Context, c net.Conn) {
@@ -188,6 +191,7 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn) {
 	s.mu.Lock()
 	h.mu.Lock()
 	att := h.att
+	attached := h.attached
 	h.ended = true
 	h.mu.Unlock()
 	if att != nil && s.attached[att.Target] == att {
@@ -198,6 +202,8 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn) {
 	}
 	s.mu.Unlock()
 	if att != nil {
+		// hello calls OnAttach after releasing the locks; wait for it.
+		<-attached
 		s.Handler.OnDetach(att)
 	}
 }
@@ -234,14 +240,21 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 	}
 	s := h.s
 	s.mu.Lock()
-	var target string
+	// Requests run concurrently: a second hello sent before the first was
+	// answered also saw no attachment in Request. Check again under s.mu,
+	// which every attach holds, before it spends a token.
+	h.mu.Lock()
+	attached := h.att != nil
+	h.mu.Unlock()
+	if attached {
+		s.mu.Unlock()
+		return nil, &jsonrpc.Error{Code: CodeAlreadyAttached, Message: "already attached"}
+	}
+	var target, token string
 	found := false
 	for tok, tg := range s.tokens {
 		if subtle.ConstantTimeCompare([]byte(tok), []byte(hello.Token)) == 1 {
-			target, found = tg, true
-			if !s.Reusable {
-				delete(s.tokens, tok) // one-time
-			}
+			target, token, found = tg, tok, true
 			break
 		}
 	}
@@ -265,7 +278,11 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 			list = append(list, s.Protocol+"/"+m)
 		}
 		data, _ := json.Marshal(map[string]any{"supported": list})
+		// The token stays: the peer may hello again in a listed version.
 		return nil, &jsonrpc.Error{Code: CodeProtocolMismatch, Message: fmt.Sprintf("protocol %q not supported", hello.Protocol), Data: data}
+	}
+	if !s.Reusable {
+		delete(s.tokens, token) // one-time
 	}
 	if !s.Reusable && s.attached[target] != nil {
 		s.mu.Unlock()
@@ -284,8 +301,13 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 		s.attached[target] = att
 	}
 	h.att = att
+	attachDone := make(chan struct{})
+	h.attached = attachDone
 	h.mu.Unlock()
 	s.mu.Unlock()
-	s.Handler.OnAttach(att)
+	func() {
+		defer close(attachDone)
+		s.Handler.OnAttach(att)
+	}()
 	return map[string]any{"protocol": hello.Protocol}, nil
 }

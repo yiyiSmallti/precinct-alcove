@@ -49,17 +49,25 @@ func DiffWorktree(info *Info) (*Diff, error) {
 	if st, err := os.Stat(info.Path); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("任务的 worktree 文件夹已不存在：%s", info.Path)
 	}
-	raw, err := gitBytes(info.Path, "diff", "--no-color", "--find-renames", info.Base)
+	// The four reads are independent: run them at once.
+	var raw []byte
+	var short, status, names string
+	var err, shortErr, namesErr error
+	together(
+		func() { raw, err = gitBytes(info.Path, "diff", "--no-color", "--find-renames", info.Base) },
+		func() { short, shortErr = git(info.Path, "rev-parse", "--short", info.Base) },
+		func() { status, _ = git(info.Path, "status", "--porcelain") },
+		func() { names, namesErr = git(info.Path, "ls-files", "--others", "--exclude-standard", "-z") },
+	)
 	if err != nil {
 		return nil, err
 	}
 	out := &Diff{}
-	if short, err := git(info.Path, "rev-parse", "--short", info.Base); err == nil {
+	if shortErr == nil {
 		out.BaseShort = short
 	} else {
 		out.BaseShort = info.Base
 	}
-	status, _ := git(info.Path, "status", "--porcelain")
 	out.Uncommitted = status != ""
 	total := 0
 	for _, f := range parseGitDiff(string(raw)) {
@@ -67,8 +75,7 @@ func DiffWorktree(info *Info) (*Diff, error) {
 		out.Files = append(out.Files, f)
 	}
 	// Untracked, non-ignored files show as added.
-	names, err := git(info.Path, "ls-files", "--others", "--exclude-standard", "-z")
-	if err == nil {
+	if namesErr == nil {
 		for _, name := range strings.Split(names, "\x00") {
 			if name == "" {
 				continue

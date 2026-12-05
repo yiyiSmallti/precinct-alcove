@@ -130,7 +130,7 @@ func (m *Mirror) Open(ctx context.Context, fileURL string) (io.ReadCloser, error
 		return nil, err
 	}
 	name := path.Base(u.Path)
-	if name == "" || name == "." || name == "/" {
+	if name == "" || name == "." || name == ".." || name == "/" {
 		return nil, fmt.Errorf("manifest names no file: %q", fileURL)
 	}
 	return m.get(ctx, m.Base+"/"+url.PathEscape(name))

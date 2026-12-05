@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -58,18 +59,65 @@ type Store struct {
 }
 
 func (s *Store) transcript(ws, id string) string {
-	return filepath.Join(s.Dir, safe(ws), safe(id)+".json")
+	p := filepath.Join(s.Dir, safe(ws), safe(id)+".json")
+	if s.Dir != "" {
+		s.migrateTranscript(ws, id, p)
+	}
+	return p
 }
 
-// safe makes an id one path element, distinct ids staying distinct: bytes
-// other than letters, digits, '-' and '_' are written as %XX. A name that
+// migrateTranscript moves a transcript saved under its name from before
+// upper-case letters were escaped to p, the first time p is used. It moves
+// only a file whose directory entries carry exactly the old names: on a file
+// system that ignores case, the old name of "A" also opens the transcript of
+// task "a", which must stay where it is.
+func (s *Store) migrateTranscript(ws, id, p string) {
+	oldDir, oldName := legacySafe(ws), legacySafe(id)+".json"
+	if oldDir == safe(ws) && oldName == filepath.Base(p) {
+		return
+	}
+	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if !hasEntry(s.Dir, oldDir) || !hasEntry(filepath.Join(s.Dir, oldDir), oldName) {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(p), 0o700) == nil {
+		_ = os.Rename(filepath.Join(s.Dir, oldDir, oldName), p)
+	}
+}
+
+// hasEntry reports whether dir has an entry named exactly name.
+func hasEntry(dir, name string) bool {
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range es {
+		if e.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
+// safe makes an id one path element, distinct ids staying distinct even on
+// a file system that ignores case (macOS, Windows): bytes other than
+// lower-case letters, digits, '-' and '_' are written as %XX, whose hex
+// digits are always upper case. A name that
 // would grow long keeps its start and ends in "~" and a hash of the whole
 // id ('~' is never written plain, so the two forms cannot meet).
-func safe(id string) string {
+func safe(id string) string { return escapeName(id, false) }
+
+// legacySafe is safe as it was before upper-case letters were escaped; it is
+// kept to find transcripts saved under those names.
+func legacySafe(id string) string { return escapeName(id, true) }
+
+func escapeName(id string, keepUpper bool) string {
 	var b strings.Builder
 	for i := 0; i < len(id); i++ {
 		c := id[i]
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+		if c >= 'a' && c <= 'z' || keepUpper && c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
 			b.WriteByte(c)
 		} else {
 			fmt.Fprintf(&b, "%%%02X", c)
@@ -253,6 +301,9 @@ func (s *Store) RemoveWorkspace(ws string) error {
 		delete(f.Migrated, ws)
 		if s.Dir != "" {
 			os.RemoveAll(filepath.Join(s.Dir, safe(ws)))
+			if old := legacySafe(ws); old != safe(ws) && hasEntry(s.Dir, old) {
+				os.RemoveAll(filepath.Join(s.Dir, old))
+			}
 		}
 	})
 }
