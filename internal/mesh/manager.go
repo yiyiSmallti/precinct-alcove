@@ -28,6 +28,18 @@ const (
 
 const accountSecretName = "alcove/mesh-account-secret"
 
+// accountProofName stores the identity provider access token returned when
+// the account was bound. It is kept only in the OS secret store and presented
+// inside the encrypted handshake when explicitly pairing with a same-account
+// device, so the responder can verify account ownership with the provider
+// (auth.VerifyClaimOwnership) instead of trusting a self-signed claim.
+const accountProofName = "alcove/mesh-account-proof"
+
+type accountProof struct {
+	Token    string `json:"token"`
+	ClientID string `json:"clientId,omitempty"`
+}
+
 // Config configures the local device's mesh manager.
 type Config struct {
 	Identity     *identity.Identity
@@ -90,6 +102,7 @@ type Manager struct {
 	relayClient   *relay.Client
 	binding       *auth.AccountBinding
 	accountSecret []byte // 32-byte derived secret kept in memory / OS keychain only; NEVER sent on the wire
+	accountProof  accountProof
 	activePair    *pendingPair
 	inbound       map[string][]*inboundSession // peerDeviceID -> active inbound sessions
 	outbound      map[string]*RemoteClient     // peerDeviceID -> active outbound client
@@ -191,6 +204,12 @@ func NewManager(cfg Config) (*Manager, error) {
 	if cfg.Secrets != nil {
 		if sec, err := cfg.Secrets.Get(accountSecretName); err == nil && len(sec) == 32 {
 			m.accountSecret = sec
+		}
+		if raw, err := cfg.Secrets.Get(accountProofName); err == nil && len(raw) > 0 {
+			var ap accountProof
+			if json.Unmarshal(raw, &ap) == nil {
+				m.accountProof = ap
+			}
 		}
 	}
 	return m, nil
@@ -428,16 +447,25 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 			return nil, err
 		}
 	}
+	proof := accountProof{Token: verified.ProofToken, ClientID: verified.ProofClientID}
 	if m.Secrets != nil {
 		if len(acctSec) > 0 {
 			_ = m.Secrets.Set(accountSecretName, acctSec)
 		} else {
 			_ = m.Secrets.Delete(accountSecretName)
 		}
+		if proof.Token != "" {
+			if raw, err := json.Marshal(proof); err == nil {
+				_ = m.Secrets.Set(accountProofName, raw)
+			}
+		} else {
+			_ = m.Secrets.Delete(accountProofName)
+		}
 	}
 	m.mu.Lock()
 	m.binding = binding
 	m.accountSecret = acctSec
+	m.accountProof = proof
 	relayAddr := m.relayAddr
 	oldRelay := m.relayClient
 	m.relayClient = nil
@@ -462,10 +490,12 @@ func (m *Manager) UnbindAccount() error {
 	}
 	if m.Secrets != nil {
 		_ = m.Secrets.Delete(accountSecretName)
+		_ = m.Secrets.Delete(accountProofName)
 	}
 	m.mu.Lock()
 	m.binding = nil
 	m.accountSecret = nil
+	m.accountProof = accountProof{}
 	relayAddr := m.relayAddr
 	oldRelay := m.relayClient
 	m.relayClient = nil
@@ -546,7 +576,9 @@ func (m *Manager) PairWithCode(ctx context.Context, code string) (*RemoteClient,
 		_ = rc.Close()
 		return nil, err
 	}
-	m.storeOutbound(rc)
+	if err := m.storeOutbound(rc); err != nil {
+		return nil, err
+	}
 	m.notifyPeersChanged()
 	return rc, nil
 }
@@ -587,7 +619,9 @@ func (m *Manager) PairAccountPeer(ctx context.Context, presence relay.PeerPresen
 		_ = rc.Close()
 		return nil, err
 	}
-	m.storeOutbound(rc)
+	if err := m.storeOutbound(rc); err != nil {
+		return nil, err
+	}
 	m.notifyPeersChanged()
 	return rc, nil
 }
@@ -625,12 +659,16 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 		m.mu.Unlock()
 		return nil, err
 	}
-	peer.LastSeen = time.Now().UTC()
-	if rc.DeviceName != "" {
-		peer.DeviceName = rc.DeviceName
+	// Only refresh connection metadata of the record as it is NOW: writing
+	// back the snapshot read before the handshake would resurrect a peer
+	// revoked meanwhile or undo a concurrent role change (INV-T1/T2).
+	_, _ = m.Peers.Touch(peer.DeviceID, peer.PublicKey, rc.DeviceName, nil, time.Now().UTC())
+	if err := m.storeOutbound(rc); err != nil {
+		// Trust was revoked (or the manager closed) while the handshake was in
+		// flight. The connection linearizes before that revocation, which
+		// has already closed it; it is never registered.
+		return rc, nil
 	}
-	_ = m.Peers.Upsert(*peer)
-	m.storeOutbound(rc)
 	return rc, nil
 }
 
@@ -723,9 +761,15 @@ func (m *Manager) BroadcastNotification(method string, params any) {
 	}
 }
 
-func (m *Manager) handshakeAuthInfo() (claimRaw json.RawMessage, accountSecret []byte) {
+// handshakeAuthInfo returns the account claim and secret presented in a
+// handshake. withProof attaches the identity provider proof token to the
+// claim; it is only set on the initiator side of an explicit same-account
+// pairing (PairAccountPeer), never in ServerAuth (which any unauthenticated
+// client receives) and never for ordinary connections.
+func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw json.RawMessage, accountSecret []byte) {
 	m.mu.Lock()
 	b := m.binding
+	proof := m.accountProof
 	if len(m.accountSecret) > 0 {
 		accountSecret = append([]byte(nil), m.accountSecret...)
 	}
@@ -734,7 +778,12 @@ func (m *Manager) handshakeAuthInfo() (claimRaw json.RawMessage, accountSecret [
 		return nil, accountSecret
 	}
 	c := b.Claim
-	c.ProofToken = "" // never transmit reusable OAuth tokens on the wire
+	c.ProofToken = "" // never transmit reusable OAuth tokens unless explicitly pairing
+	c.ProofClientID = ""
+	if withProof {
+		c.ProofToken = proof.Token
+		c.ProofClientID = proof.ClientID
+	}
 	claimRaw, _ = json.Marshal(c)
 	return claimRaw, accountSecret
 }
@@ -748,7 +797,7 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 	// Ensure caller context cancellation/timeout interrupts a stalled handshake.
 	stopCancel := context.AfterFunc(ctx, func() { _ = raw.Close() })
 
-	claimRaw, acctSec := m.handshakeAuthInfo()
+	claimRaw, acctSec := m.handshakeAuthInfo(requireAccountProof)
 	if requireAccountProof && len(acctSec) == 0 {
 		stopCancel()
 		_ = raw.Close()
@@ -770,7 +819,10 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		if len(expectedPub) == ed25519.PublicKeySize && subtle.ConstantTimeCompare(peer.PublicKey, expectedPub) != 1 {
 			return errors.New("remote device public key fingerprint mismatch (possible MITM)")
 		}
-		if requireAccountProof && !peer.AccountVerified {
+		// The server's account proof arrives with its final ack (it is never
+		// disclosed to unauthenticated clients); the authorizer runs again
+		// once it has been checked.
+		if requireAccountProof && !peer.AccountVerified && !peer.AccountProofPending {
 			return errors.New("target device failed zero-knowledge account proof (possible relay spoofing)")
 		}
 		return nil
@@ -793,7 +845,6 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 	}
 	rc.rpc = jsonrpc.New(sc, sc, clientNotifyHandler{m: m, deviceID: peerInfo.DeviceID})
 	go func() {
-		defer close(rc.done)
 		_ = rc.rpc.Serve(context.Background())
 		_ = sc.Close()
 		m.mu.Lock()
@@ -801,6 +852,9 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 			delete(m.outbound, rc.DeviceID)
 		}
 		m.mu.Unlock()
+		// Done is closed before the disconnect is reported, so a consumer
+		// that has seen the disconnect callback can rely on rc.Done().
+		close(rc.done)
 		if m.OnPeerConnected != nil {
 			m.OnPeerConnected(rc.DeviceID, rc.Transport, false)
 		}
@@ -837,8 +891,21 @@ func (m *Manager) dialBestTransport(ctx context.Context, targetDeviceID string, 
 	return nil, "", lastErr
 }
 
-func (m *Manager) storeOutbound(rc *RemoteClient) {
+// errNoLongerTrusted is returned when a connection finished its handshake
+// after the device was revoked or the manager was closed.
+var errNoLongerTrusted = errors.New("设备已不再受信任或连接管理器已关闭")
+
+// storeOutbound registers rc as the active outbound connection. The trust
+// store is re-checked under m.mu (RevokePeer removes the record before it
+// takes m.mu to close sessions), so a connection whose device was revoked
+// during the handshake is closed instead of registered.
+func (m *Manager) storeOutbound(rc *RemoteClient) error {
 	m.mu.Lock()
+	if _, ok := m.stillTrustedLocked(rc.DeviceID, rc.sc.Peer().PublicKey); !ok {
+		m.mu.Unlock()
+		_ = rc.Close()
+		return errNoLongerTrusted
+	}
 	old := m.outbound[rc.DeviceID]
 	m.outbound[rc.DeviceID] = rc
 	delete(m.lastErr, rc.DeviceID)
@@ -849,6 +916,24 @@ func (m *Manager) storeOutbound(rc *RemoteClient) {
 	if m.OnPeerConnected != nil {
 		m.OnPeerConnected(rc.DeviceID, rc.Transport, true)
 	}
+	return nil
+}
+
+// stillTrustedLocked reports whether deviceID is currently in the trust store
+// with public key pub and the manager is open. Caller holds m.mu.
+func (m *Manager) stillTrustedLocked(deviceID string, pub ed25519.PublicKey) (rec *TrustedPeer, ok bool) {
+	if m.closed {
+		return nil, false
+	}
+	p, found, err := m.Peers.Get(deviceID)
+	if err != nil || !found {
+		return nil, false
+	}
+	want, err := p.PubKey()
+	if err != nil || subtle.ConstantTimeCompare(want, pub) != 1 {
+		return nil, false
+	}
+	return p, true
 }
 
 func (m *Manager) acceptLoop(ctx context.Context, ln net.Listener) {
@@ -882,8 +967,9 @@ func (m *Manager) startRelayLocked(ctx context.Context, relayAddr string) {
 		pres.AccountKey = b.AccountKey
 	}
 	rc := &relay.Client{
-		RelayAddr: relayAddr,
-		Presence:  pres,
+		RelayAddr:  relayAddr,
+		Presence:   pres,
+		PrivateKey: m.PrivateKey,
 		OnStream: func(stream net.Conn, fromDeviceID string) {
 			go m.handleInbound(ctx, stream, TransportRelay)
 		},
@@ -908,7 +994,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	hsCtx, hsCancel := context.WithTimeout(ctx, 15*time.Second)
 	stopCancel := context.AfterFunc(hsCtx, func() { _ = raw.Close() })
 
-	claimRaw, acctSec := m.handshakeAuthInfo()
+	claimRaw, acctSec := m.handshakeAuthInfo(false)
 	local := meshcrypto.LocalPeer{
 		DeviceID:      m.Identity.ID,
 		DeviceName:    m.Identity.Device,
@@ -941,11 +1027,22 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		done:     make(chan struct{}),
 	}
 	sess.rpc = jsonrpc.New(sc, sc, &inboundHandler{m: m, sess: sess})
-	go sess.runNotifier()
 
+	// Register the session against the trust store as it is NOW, not the
+	// snapshot taken during authorization: RevokePeer/SetPeerRole/Close/
+	// Configure may have run while the ack was being sent (INV-T1/T2, M10).
 	m.mu.Lock()
+	rec, ok := m.stillTrustedLocked(authorizedPeer.DeviceID, sc.Peer().PublicKey)
+	if !ok || !m.allowControl {
+		m.mu.Unlock()
+		_ = sc.Close()
+		log.Printf("mesh inbound (%s) dropped: %s is no longer authorized", transport, authorizedPeer.DeviceID)
+		return
+	}
+	sess.peer = *rec
 	m.inbound[authorizedPeer.DeviceID] = append(m.inbound[authorizedPeer.DeviceID], sess)
 	m.mu.Unlock()
+	go sess.runNotifier()
 
 	defer func() {
 		close(sess.done)
@@ -971,14 +1068,13 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 		if err != nil || subtle.ConstantTimeCompare(pub, remote.PublicKey) != 1 {
 			return TrustedPeer{}, errors.New("public key does not match trusted record")
 		}
-		existing.LastSeen = time.Now().UTC()
-		if remote.DeviceName != "" {
-			existing.DeviceName = remote.DeviceName
+		// Refresh connection metadata only if the record still exists; never
+		// write the snapshot back (that would resurrect a concurrently revoked
+		// device or revert a role change).
+		found, err := m.Peers.Touch(existing.DeviceID, existing.PublicKey, remote.DeviceName, remote.DirectAddrs, time.Now().UTC())
+		if err != nil || !found {
+			return TrustedPeer{}, errors.New("device is not trusted")
 		}
-		if len(remote.DirectAddrs) > 0 {
-			existing.DirectAddrs = remote.DirectAddrs
-		}
-		_ = m.Peers.Upsert(*existing)
 		return *existing, nil
 	}
 
@@ -1016,15 +1112,21 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 	}
 
 	// 3. Same bound identity account (OIDC/OAuth) with AutoTrustSameAccount enabled.
-	//    Explicitly revoked peers cannot silently rejoin, and the peer MUST prove
-	//    knowledge of the shared zero-knowledge AccountSecret via per-transcript HMAC.
+	//    Explicitly revoked peers cannot silently rejoin, the peer MUST prove
+	//    knowledge of the shared zero-knowledge AccountSecret via per-transcript HMAC,
+	//    AND its claim must be independently verified with the identity provider:
+	//    a self-signed claim only needs the (public) account ID, and the
+	//    passphrase is low-entropy, so neither alone may grant control.
 	if b := m.AccountBinding(); b != nil && b.AutoTrustSameAccount && remote.AccountVerified && len(remote.AuthClaim) > 0 {
 		if m.Peers.IsRevoked(remote.DeviceID) {
 			return TrustedPeer{}, errors.New("device trust was revoked; re-pair explicitly to restore access")
 		}
 		var claim auth.SignedAccountClaim
 		if err := json.Unmarshal(remote.AuthClaim, &claim); err == nil {
-			if err := auth.VerifyClaim(claim, remote.DeviceID, remote.PublicKey); err == nil && claim.AccountKey == b.AccountKey {
+			if err := auth.VerifyClaimOwnership(ctx, claim, remote.DeviceID, remote.PublicKey, b.AccountKey); err != nil {
+				return TrustedPeer{}, fmt.Errorf("account claim not verified: %w", err)
+			}
+			if claim.AccountKey == b.AccountKey {
 				peer := makeTrustedPeer(
 					m.PrivateKey.Public().(ed25519.PublicKey),
 					remote.DeviceID,
@@ -1062,13 +1164,17 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	if !h.m.AllowControl() {
 		return nil, &jsonrpc.Error{Code: -32040, Message: "remote control is disabled on this device"}
 	}
-	if h.sess.peer.Role == RoleReadOnly && !IsReadOnlyMethod(method) {
+	// SetPeerRole updates sess.peer under m.mu; read it under the same lock.
+	h.m.mu.Lock()
+	peer := h.sess.peer
+	h.m.mu.Unlock()
+	if peer.Role == RoleReadOnly && !IsReadOnlyMethod(method) {
 		return nil, &jsonrpc.Error{Code: -32041, Message: "peer has read-only permission"}
 	}
 	if h.m.Handler == nil {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "remote handler not ready"}
 	}
-	return h.m.Handler.HandleRemoteRequest(ctx, h.sess.peer, method, params)
+	return h.m.Handler.HandleRemoteRequest(ctx, peer, method, params)
 }
 
 func (h *inboundHandler) Notify(string, json.RawMessage) {}
