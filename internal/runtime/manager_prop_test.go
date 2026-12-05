@@ -21,21 +21,13 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 )
 
-// TestMain lets the test binary stand in for dsh's SDK server: with
+// propFakeRuntime lets the test binary stand in for dsh's SDK server (TestMain in fake_invariant_test.go): with
 // ALCOVE_PROP_FAKE_RUNTIME set it answers initialize after FAKE_INIT_MS,
 // then sends one notification, and on shutdown replies and exits after
 // FAKE_EXIT_MS. With FAKE_INIT_GATE set it first waits for that file to
 // exist, so a test can hold a launch until it is ready. (GORACE=atexit_sleep_ms=0 spares a -race build's 1 s pause
 // at exit.)
-func TestMain(m *testing.M) {
-	if os.Getenv("ALCOVE_PROP_FAKE_RUNTIME") == "1" {
-		fakeRuntime()
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
-func fakeRuntime() {
+func propFakeRuntime() {
 	initMS, _ := strconv.Atoi(os.Getenv("FAKE_INIT_MS"))
 	exitMS, _ := strconv.Atoi(os.Getenv("FAKE_EXIT_MS"))
 	gate := os.Getenv("FAKE_INIT_GATE")

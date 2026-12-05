@@ -16,9 +16,9 @@ import (
 	"pgregory.net/rapid"
 )
 
-// handshakePair runs both sides of alcove-e2ee/1 over an in-memory pipe and
+// propHandshakePair runs both sides of alcove-e2ee/1 over an in-memory pipe and
 // records every byte either side put on the wire.
-func handshakePair(t *rapid.T, client, server LocalPeer) (cc, sc *SecureConn, wire []byte) {
+func propHandshakePair(t *rapid.T, client, server LocalPeer) (cc, sc *SecureConn, wire []byte) {
 	a, b := net.Pipe()
 	var mu sync.Mutex
 	var rec bytes.Buffer
@@ -60,7 +60,7 @@ func (c *tapConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-func newKey(t *rapid.T) ed25519.PrivateKey {
+func propNewKey(t *rapid.T) ed25519.PrivateKey {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func genPeer(t *rapid.T, who string) LocalPeer {
 	return LocalPeer{
 		DeviceID:      rapid.StringMatching(`dev-[a-f0-9]{4,8}`).Draw(t, who+"ID"),
 		DeviceName:    rapid.StringMatching(`[A-Za-z ]{0,10}`).Draw(t, who+"Name"),
-		PrivateKey:    newKey(t),
+		PrivateKey:    propNewKey(t),
 		PairToken:     rapid.SampledFrom([]string{"", "PAIR-" + rapid.StringMatching(`[A-Z2-7]{12}`).Draw(t, who+"Tok")}).Draw(t, who+"Pair"),
 		DirectAddrs:   addrs,
 		AccountSecret: rapid.SampledFrom([][]byte{nil, secretA, secretB}).Draw(t, who+"Secret"),
@@ -102,7 +102,7 @@ func TestProp_HandshakeDisclosesNoSecretsAndExchangesAddrs(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		client := genPeer(t, "client")
 		server := genPeer(t, "server")
-		cc, sc, wire := handshakePair(t, client, server)
+		cc, sc, wire := propHandshakePair(t, client, server)
 		defer cc.Close()
 		defer sc.Close()
 
@@ -148,7 +148,7 @@ func (m *memRaw) Read(p []byte) (int, error) {
 func (m *memRaw) Write(p []byte) (int, error) { return m.out.Write(p) }
 func (m *memRaw) Close() error                { return nil }
 
-func splitFrames(t *rapid.T, b []byte) [][]byte {
+func propSplitFrames(t *rapid.T, b []byte) [][]byte {
 	var out [][]byte
 	for len(b) > 0 {
 		if len(b) < 4 {
@@ -171,7 +171,7 @@ func splitFrames(t *rapid.T, b []byte) [][]byte {
 // strictly monotonic nonces") and the chunked writes above 32 KiB.
 func TestProp_FramingRejectsReplayReorderAndTampering(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		cc, sc, _ := handshakePair(t, LocalPeer{DeviceID: "c", PrivateKey: newKey(t)}, LocalPeer{DeviceID: "s", PrivateKey: newKey(t)})
+		cc, sc, _ := propHandshakePair(t, LocalPeer{DeviceID: "c", PrivateKey: propNewKey(t)}, LocalPeer{DeviceID: "s", PrivateKey: propNewKey(t)})
 		wr := &memRaw{}
 		cc.raw = wr
 
@@ -191,7 +191,7 @@ func TestProp_FramingRejectsReplayReorderAndTampering(t *testing.T) {
 			}
 			plain = append(plain, m...)
 		}
-		frames := splitFrames(t, wr.out.Bytes())
+		frames := propSplitFrames(t, wr.out.Bytes())
 
 		mut := rapid.SampledFrom([]string{"none", "replay", "swap", "drop", "truncate", "flip"}).Draw(t, "mutation")
 		cleanEOFok := true

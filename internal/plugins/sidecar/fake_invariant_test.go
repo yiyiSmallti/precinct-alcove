@@ -17,6 +17,11 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// The property tests (handshake_prop_test.go) run their own fake sidecar.
+	if s := os.Getenv("ALCOVE_PROP_FAKE_SIDECAR"); s != "" {
+		propFakeSidecar(s)
+		os.Exit(0)
+	}
 	if os.Getenv("INV_FAKE_SC") == "1" {
 		fakeSidecar()
 		os.Exit(0)

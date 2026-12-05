@@ -1,0 +1,21 @@
+# 2026/12/05 10:44:31.191243 [TestProp_DeviceIDStaysWithItsKey] [rapid] draw ops: 2
+# 2026/12/05 10:44:31.191250 [TestProp_DeviceIDStaysWithItsKey] [rapid] draw dev: "dev-a"
+# 2026/12/05 10:44:31.191253 [TestProp_DeviceIDStaysWithItsKey] [rapid] draw key: "key-2"
+# 2026/12/05 10:44:31.191532 [TestProp_DeviceIDStaysWithItsKey] [rapid] draw dev: "dev-a"
+# 2026/12/05 10:44:31.191536 [TestProp_DeviceIDStaysWithItsKey] [rapid] draw disconnect: false
+# 2026/12/05 10:44:31.191538 [TestProp_DeviceIDStaysWithItsKey] [rapid] draw key: "key-2"
+# 2026/12/05 10:44:31.191823 [TestProp_DeviceIDStaysWithItsKey] register dev-a with key-2 while owner=true: ok=false, want true
+# 
+v0.4.8#13155430934764952945
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x1

@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -82,7 +85,7 @@ func TestProp_ControlLineBounded(t *testing.T) {
 	})
 }
 
-func startRelay(t interface {
+func propStartRelay(t interface {
 	Fatalf(string, ...any)
 	Cleanup(func())
 }) (*Server, string) {
@@ -121,16 +124,17 @@ func eventually(cond func() bool) bool {
 
 // TestProp_DeviceIDStaysWithItsKey: over any sequence of registrations and
 // disconnects by devices that share ids but not keys, an online deviceId is
-// only ever taken over by the same public key; a different key is refused
-// and the owner stays registered, a same-key re-registration replaces the
-// old control connection, and a closed owner frees the id.
+// only ever taken over by the same public key with a proof of possession of
+// its private key; a different key, or the same key without that proof, is
+// refused and the owner stays registered, a proven same-key re-registration
+// replaces the old control connection, and a closed owner frees the id.
 //
 // Covers a77aa00 (#73): "relay.Server 拒绝不同公钥顶替同一活跃 deviceId 注册".
 func TestProp_DeviceIDStaysWithItsKey(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		t := &relayT{T: rt}
 		defer t.done()
-		srv, addr := startRelay(t)
+		srv, addr := propStartRelay(t)
 
 		type owner struct {
 			key  string
@@ -154,6 +158,18 @@ func TestProp_DeviceIDStaysWithItsKey(t *testing.T) {
 			return a.presence.PublicKey, true
 		}
 
+		// Public keys are public, so taking over an online id also needs a
+		// signature by the private key (registrationProven).
+		privs := map[string]ed25519.PrivateKey{}
+		pubs := map[string]string{}
+		for _, k := range []string{"key-1", "key-2"} {
+			pub, priv, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatalf("key: %v", err)
+			}
+			privs[k], pubs[k] = priv, base64.StdEncoding.EncodeToString(pub)
+		}
+
 		ops := rapid.IntRange(1, 12).Draw(t.T, "ops")
 		for i := 0; i < ops; i++ {
 			dev := rapid.SampledFrom([]string{"dev-a", "dev-b"}).Draw(t.T, "dev")
@@ -171,7 +187,12 @@ func TestProp_DeviceIDStaysWithItsKey(t *testing.T) {
 				t.Fatalf("dial: %v", err)
 			}
 			conns = append(conns, c)
-			if err := writeJSONLine(c, ctrlMsg{Type: "register", DeviceID: dev, PublicKey: key}); err != nil {
+			proof := rapid.Bool().Draw(t.T, "proof")
+			reg := ctrlMsg{Type: "register", DeviceID: dev, PublicKey: pubs[key]}
+			if proof {
+				signRegistration(&reg, privs[key], time.Now())
+			}
+			if err := writeJSONLine(c, reg); err != nil {
 				t.Fatalf("register: %v", err)
 			}
 			br := bufio.NewReader(c)
@@ -185,9 +206,9 @@ func TestProp_DeviceIDStaysWithItsKey(t *testing.T) {
 			json.Unmarshal(line, &ack)
 
 			prev := owners[dev]
-			wantOK := prev == nil || prev.key == key
+			wantOK := prev == nil || (prev.key == key && proof)
 			if ack.OK != wantOK {
-				t.Fatalf("register %s with %s while owner=%v: ok=%v, want %v", dev, key, prev != nil, ack.OK, wantOK)
+				t.Fatalf("register %s with %s (proof=%v) while owner=%v: ok=%v, want %v", dev, key, proof, prev != nil, ack.OK, wantOK)
 			}
 			if wantOK {
 				owners[dev] = &owner{key: key, conn: c, br: br}
@@ -199,8 +220,8 @@ func TestProp_DeviceIDStaysWithItsKey(t *testing.T) {
 				}
 			}
 			for d, o := range owners {
-				if k, ok := agentKey(d); !ok || k != o.key {
-					t.Fatalf("relay has %s -> %q (online %v), model says %q", d, k, ok, o.key)
+				if k, ok := agentKey(d); !ok || k != pubs[o.key] {
+					t.Fatalf("relay has %s -> %q (online %v), model says %q", d, k, ok, pubs[o.key])
 				}
 			}
 		}
@@ -217,7 +238,7 @@ func TestProp_SpliceClosesPeerWhenOneEndExits(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		t := &relayT{T: rt}
 		defer t.done()
-		_, addr := startRelay(t)
+		_, addr := propStartRelay(t)
 		streams := make(chan net.Conn, 1)
 		callee := &Client{RelayAddr: addr, Presence: PeerPresence{DeviceID: "callee", PublicKey: "k"},
 			OnStream: func(s net.Conn, _ string) { streams <- s }}

@@ -301,12 +301,12 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 		s.attached[target] = att
 	}
 	h.att = att
-	attached := make(chan struct{})
-	h.attached = attached
+	attachDone := make(chan struct{})
+	h.attached = attachDone
 	h.mu.Unlock()
 	s.mu.Unlock()
 	func() {
-		defer close(attached)
+		defer close(attachDone)
 		s.Handler.OnAttach(att)
 	}()
 	return map[string]any{"protocol": hello.Protocol}, nil

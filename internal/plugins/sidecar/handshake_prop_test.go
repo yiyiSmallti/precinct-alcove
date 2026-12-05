@@ -19,18 +19,10 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 )
 
-// TestMain lets the test binary stand in for a sidecar: started with
+// The test binary stands in for a sidecar (TestMain in fake_invariant_test.go): started with
 // ALCOVE_PROP_FAKE_SIDECAR set to a script, it answers hello and at once
 // (possibly before its answer is even written) makes the script's calls on
 // the host, logging each outcome and then "done".
-func TestMain(m *testing.M) {
-	if s := os.Getenv("ALCOVE_PROP_FAKE_SIDECAR"); s != "" {
-		fakeSidecar(s)
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
 type fakeCall struct {
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
@@ -48,7 +40,7 @@ type fakeSide struct {
 	conn *jsonrpc.Conn
 }
 
-func fakeSidecar(raw string) {
+func propFakeSidecar(raw string) {
 	h := &fakeSide{}
 	if err := json.Unmarshal([]byte(raw), &h.sc); err != nil {
 		os.Exit(3)
