@@ -3,7 +3,7 @@
 // Tidying while idle: after the person talked to the daily assistant and
 // things were quiet for a while, the engine is asked to tidy its memories
 // and to offer skills drafted from repeated requests. Real Alcove core, real
-// dsh and the packed @precinct/daily (DOVETAIL_DAILY_TGZ); the model is
+// Index and the packed @precinct/daily (DOVETAIL_DAILY_TGZ); the model is
 // scripted. Writes e2e/report/daily-tidy.md.
 //
 // Ways this can fail, each checked below:
@@ -37,16 +37,12 @@ import (
 )
 
 func TestDailyTidy(t *testing.T) {
-	src := os.Getenv("DOVETAIL_DAILY_TGZ")
-	if src == "" {
-		t.Skip("set DOVETAIL_DAILY_TGZ to a packed @precinct/daily")
-	}
+	src := dailyArchive(t)
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
+	cfg := testHost(t, work)
 	r := &report{t: t, title: "日常助手：闲时整理记忆与沉淀技能 e2e", file: "daily-tidy.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)), true)
 
 	model, err := fakemodel.Start(0)
 	if err != nil {
@@ -56,20 +52,14 @@ func TestDailyTidy(t *testing.T) {
 	bot := &tidyModel{}
 	model.Respond = bot.respond
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	view := &inboxView{items: map[string]map[string]any{}}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	dataDir := filepath.Join(work, "data")
-	a, err := app.New(app.Config{
-		DataDir: dataDir, AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec, Inbox: view.post,
-	})
+	dataDir := cfg.DataDir
+	cfg.TrustedKeys = []ed25519.PublicKey{pub}
+	cfg.SidecarUI = rec
+	cfg.Inbox = view.post
+	a, err := app.New(cfg)
 	if err == nil {
 		err = a.Start(ctx)
 	}
@@ -80,16 +70,24 @@ func TestDailyTidy(t *testing.T) {
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 	const quiet = 8 * time.Second
-	a.Sidecars.Env = []string{"ALCOVE_DATA_DIR=" + dataDir, "PRECINCT_DAILY_IDLE_AFTER=60s", "PRECINCT_DAILY_TIDY_IDLE=" + quiet.String()}
-	if _, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e-daily", ""); err != nil {
+	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER=60s", "PRECINCT_DAILY_TIDY_IDLE="+quiet.String())
+	main, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e-daily", "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	// The tool model: another service (a custom one) with a key of its own,
 	// which the daily runtime takes next to the default credential's.
-	small, err := a.Creds.AddCustom("小模型", model.URL, "anthropic-messages", "sk-e2e-small", "fake-small")
+	toolEndpoint, err := fakemodel.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer toolEndpoint.Close()
+	toolEndpoint.Respond = bot.respond
+	small, err := a.Creds.AddCustom("小模型", toolEndpoint.URL, "anthropic-messages", "sk-e2e-small", "fake-small")
 	if err == nil {
 		var st app.Settings
 		if st, err = a.Settings(); err == nil {
+			st.DefaultCredential = main.ID
 			st.ToolModel = app.ToolModel{Credential: small.ID}
 			err = a.SaveSettings(st)
 		}
@@ -198,6 +196,9 @@ func TestDailyTidy(t *testing.T) {
 	}
 	if err == nil {
 		err = bot.modelsUsed("fake-small")
+		if err == nil && (!toolEndpoint.SawKey("sk-e2e-small") || toolEndpoint.SawKey("sk-e2e-daily") || model.SawKey("sk-e2e-small")) {
+			err = fmt.Errorf("unexpected credential routing between chat and housekeeping endpoints")
+		}
 	}
 	r.step("安静一段时间后自动整理：两条咖啡合并成「美式咖啡，不加糖」、过期体检删掉，「记忆」页列出改动并可撤销，对话里不出消息；整理在单独的会话里用工具模型（另一个服务的小模型）跑，对话仍用主模型", err, fmt.Sprintf("安静 %s 后开始；%s", waited, bot.modelSummary()))
 	if err != nil {
@@ -292,17 +293,14 @@ func housekeepingJob(body []byte) string {
 	if json.Unmarshal(body, &req) != nil || len(req.Messages) == 0 {
 		return ""
 	}
-	first := req.Messages[0].Content
-	var blocks []msgBlock
-	if json.Unmarshal(first, &blocks) != nil {
-		var s string
-		if json.Unmarshal(first, &s) == nil {
-			blocks = []msgBlock{{Type: "text", Text: s}}
+	for _, msg := range req.Messages {
+		if msg.Role != "user" {
+			continue
 		}
-	}
-	for _, b := range blocks {
-		if b.Type == "text" && strings.Contains(b.Text, "（闲时整理）") && !strings.Contains(b.Text, `"kind":"candidate"`) {
-			return b.Text[strings.Index(b.Text, "（闲时整理）"):]
+		for _, b := range messageBlocks(msg.Content) {
+			if b.Type == "text" && strings.HasPrefix(b.Text, "（闲时整理）") {
+				return b.Text
+			}
 		}
 	}
 	return ""
@@ -383,6 +381,7 @@ func (m *tidyModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	m.note(body, "chat")
 	var req struct {
 		Messages []struct {
+			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
@@ -392,23 +391,14 @@ func (m *tidyModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	var trigger, text string
 	calls := 0
 	for _, msg := range req.Messages {
-		var blocks []msgBlock
-		if json.Unmarshal(msg.Content, &blocks) != nil {
-			var s string
-			if json.Unmarshal(msg.Content, &s) == nil {
-				blocks = []msgBlock{{Type: "text", Text: s}}
-			}
-		}
-		for _, b := range blocks {
+		for _, b := range messageBlocks(msg.Content) {
 			switch b.Type {
 			case "text":
-				var raw map[string]any
-				if strings.Contains(b.Text, `"kind":"candidate"`) && json.Unmarshal([]byte(b.Text), &raw) == nil {
-					id, _ := raw["trigger_id"].(string)
-					if id != "" && id != trigger {
-						trigger, calls = id, 0
-						text, _ = raw["text"].(string)
-					}
+				if msg.Role != "user" {
+					continue
+				}
+				if card, ok := candidateCard(b.Text); ok && card.TriggerID != trigger {
+					trigger, text, calls = card.TriggerID, card.Text, 0
 				}
 			case "tool_use":
 				calls++
@@ -455,9 +445,7 @@ func (m *tidyModel) tidy(body []byte) (*fakemodel.ToolCall, string) {
 	json.Unmarshal(body, &req)
 	calls, memories := 0, ""
 	for _, msg := range req.Messages {
-		var blocks []msgBlock
-		json.Unmarshal(msg.Content, &blocks)
-		for _, b := range blocks {
+		for _, b := range messageBlocks(msg.Content) {
 			switch {
 			case b.Type == "tool_use":
 				calls++
@@ -473,14 +461,8 @@ func (m *tidyModel) tidy(body []byte) (*fakemodel.ToolCall, string) {
 	var res struct {
 		Memories []struct{ ID, Label string } `json:"memories"`
 	}
-	var blocks []msgBlock
-	var text string
-	if json.Unmarshal([]byte(memories), &blocks) == nil {
-		for _, b := range blocks {
-			json.Unmarshal([]byte(b.Text), &res)
-		}
-	} else if json.Unmarshal([]byte(memories), &text) == nil {
-		json.Unmarshal([]byte(text), &res)
+	for _, b := range messageBlocks(json.RawMessage(memories)) {
+		json.Unmarshal([]byte(b.Text), &res)
 	}
 	if len(res.Memories) == 0 {
 		return nil, "读不出记忆：" + memories

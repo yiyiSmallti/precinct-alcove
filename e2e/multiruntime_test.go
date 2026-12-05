@@ -856,16 +856,16 @@ func TestMultiRuntime(t *testing.T) {
 	pluginSkillFile = filepath.Join(skillRoot, "mr-plugin-plain", "SKILL.md")
 	// A parent variable must not turn a profile-scoped mount into global context.
 	t.Setenv("ALCOVE_PLUGIN_SKILL_DIRS", filepath.Join(work, "inherited-wrong-skills"))
-	dailyID, dailyErr := a.Sidecars.Services.EnsureRuntime(ctx, e2ePlugin, "daily", wsDir, nil)
+	dailyHandle, dailyErr := a.Sidecars.Services.EnsureRuntime(ctx, e2ePlugin, "daily", wsDir, alrt.KindIndex, "", nil)
 	if dailyErr == nil {
-		p := a.Runtimes.Get(alrt.Key{Profile: "daily", Cwd: wsDir})
+		p := a.Runtimes.Get(alrt.Key{Profile: "daily", Cwd: wsDir, Kind: alrt.KindIndex})
 		want := "ALCOVE_PLUGIN_SKILL_DIRS=" + strings.Join([]string{
 			filepath.Join(a.Plugins.PackageDir(*orderRec), "z-skills"),
 			filepath.Join(a.Plugins.PackageDir(*orderRec), "a-skills"),
 			filepath.Join(a.Plugins.PackageDir(*skillRec), "skills"),
 		}, string(filepath.ListSeparator))
 		if p == nil || !slices.Contains(p.Spec.Env, want) {
-			dailyErr = fmt.Errorf("daily runtime %s missing %s", dailyID, want)
+			dailyErr = fmt.Errorf("daily runtime %s missing %s", dailyHandle.ID, want)
 		}
 	}
 	r.step("插件技能 runtime.ensure：daily 按插件名、声明顺序使用启用插件的 Alcove store 路径", dailyErr, "")
@@ -1044,7 +1044,7 @@ func TestMultiRuntime(t *testing.T) {
 				rerr = fmt.Errorf("resumed session request did not carry earlier turn history (REMEMBER-TOKEN-%s)", kind)
 			}
 		}
-		r.step(fmt.Sprintf("[%s] 重启进程后 session/resume 恢复多轮对话上下文", kind), rerr, proc2.ID)
+		r.step(fmt.Sprintf("[%s] 重启进程后 session/resume 恢复多轮对话上下文", kind), rerr, sid)
 	}
 
 	// Missing store folders are defects and must be reported on launch.

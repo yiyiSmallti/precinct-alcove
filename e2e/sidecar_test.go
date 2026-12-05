@@ -176,6 +176,8 @@ func TestSidecar(t *testing.T) {
 		{"method": "runtime.registerLaunchHook"},
 		{"method": "workspace.list"},
 		{"method": "inbox.post", "params": map[string]any{"kind": "message", "text": "no id"}},
+		{"method": "session.prompt", "params": map[string]any{"runtimeId": "r", "sessionId": "master", "text": "ping"}},
+		{"method": "session.cancel", "params": map[string]any{"runtimeId": "r", "sessionId": "master"}},
 	}
 	cb, _ := json.Marshal(calls)
 	ui := `[{"type":"settings_page","id":"e2e","sections":[]}]`
@@ -209,6 +211,8 @@ func TestSidecar(t *testing.T) {
 		`result 8 ok {}`,
 		`result 9 err -32031`,
 		`result 10 err -32602`,
+		`result 11 err -32030`,
+		`result 12 err -32030`,
 	}
 	for i, w := range want {
 		if err != nil {

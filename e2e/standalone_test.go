@@ -8,7 +8,7 @@
 //   - missing dsh is advertised as ready, or profile/plugin setup is attempted;
 //   - a plugin install without dsh is refused before inspecting the archive;
 //   - the optional-dsh notice repeats for each workspace/refresh;
-//   - daily/scheduled fallback changes, or old empty-runtime tasks are rewritten
+//   - new daily/scheduled tasks do not inherit the Index default, or old empty-runtime tasks are rewritten
 //     or launched on Index when dsh is present.
 //
 // Writes e2e/report/standalone.md. No real credentials or external model calls.
@@ -143,7 +143,7 @@ func TestStandalone(t *testing.T) {
 			check(mode+": catalog from independent modules", ok && m.Context == 128000, fmt.Sprintf("openai/gpt-4o context=%d", m.Context))
 			deep, ok := a.Catalog.Lookup("deepseek-official", "deepseek-flash")
 			check(mode+": official DeepSeek facts retained", ok && deep.Context == 1048576, "deepseek-flash context=1048576")
-			check(mode+": phase-one defaults", a.DefaultRuntimeFor("") == "index" && a.DefaultRuntimeFor("daily") == "dsh" && a.DefaultRuntimeFor("schedule") == "dsh", "personal=index; daily/schedule=dsh")
+			check(mode+": new task defaults", a.DefaultRuntimeFor("") == "index" && a.DefaultRuntimeFor("daily") == "index" && a.DefaultRuntimeFor("schedule") == "index", "personal/daily/schedule=index")
 			_, err = a.Plugins.Prepare(ctx, filepath.Join(work, "plugin.tgz"))
 			check(mode+": plugin install inspects archive without dsh", errors.Is(err, os.ErrNotExist), fmt.Sprint(err))
 			sh.Load()

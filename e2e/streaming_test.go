@@ -70,6 +70,7 @@ func TestStreaming(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 
 	const (
 		command = "for i in 1 2 3 4; do echo tick-$i; sleep 1; done"

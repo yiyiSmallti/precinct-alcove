@@ -50,9 +50,10 @@ func NormalizeKind(kind string) string {
 
 // LaunchSpec says what to start.
 type LaunchSpec struct {
-	Kind           string // "" and "dsh" are dsh; "index" or a plugin runtime kind otherwise
-	Profile        string
-	RuntimeModules string // Alcove-owned node_modules, independent of dsh
+	RouteGeneration string // optional plugin route generation for runtime.ensure
+	Kind            string // "" and "dsh" are dsh; "index" or a plugin runtime kind otherwise
+	Profile         string
+	RuntimeModules  string // Alcove-owned node_modules, independent of dsh
 	// Command and Args override the default dsh command when non-empty
 	// (Index and plugin runtimes).
 	Command string
@@ -123,15 +124,16 @@ type Process struct {
 	pinned bool
 	// held: the window shows a page a plugin serves from this process
 	// (Hold). Apart from pinned, which is the user's own choice.
-	held     bool
-	busy     map[string]bool // sessions currently running
-	inflight int             // requests Alcove is waiting on
-	idle     *time.Timer
-	idleGen  int       // bumps whenever the idle timer is reset or dropped
-	idleExit time.Time // when the idle timer fires
-	stopping bool
-	exited   chan struct{}
-	exitErr  error
+	held      bool
+	prompting int             // session/prompt requests awaiting acknowledgement
+	busy      map[string]bool // sessions currently running
+	inflight  int             // requests Alcove is waiting on (prompts included)
+	idle      *time.Timer
+	idleGen   int       // bumps whenever the idle timer is reset or dropped
+	idleExit  time.Time // when the idle timer fires
+	stopping  bool
+	exited    chan struct{}
+	exitErr   error
 }
 
 // ErrNotReady wraps a launch that did not answer initialize in time.
@@ -339,12 +341,50 @@ func (p *Process) Held() bool {
 	return p.held
 }
 
-// Prompt queues a user message on session id (created on first use).
-func (p *Process) Prompt(ctx context.Context, sessionID string, blocks []any) (messageID string, err error) {
-	var res struct {
-		MessageID string `json:"messageId"`
+type PromptOptions struct {
+	MessageID string            `json:"messageId,omitempty"`
+	Mode      string            `json:"mode,omitempty"`
+	Agent     json.RawMessage   `json:"agent,omitempty"`
+	Source    map[string]string `json:"source,omitempty"`
+}
+
+type PromptResult struct {
+	MessageID string `json:"messageId"`
+	Duplicate bool   `json:"duplicate"`
+	Running   bool   `json:"running"`
+}
+
+func (p *Process) PromptWith(ctx context.Context, sessionID string, blocks []any, opts PromptOptions) (PromptResult, error) {
+	// Refusing a stopping process and counting the prompt happen under one
+	// lock, so neither a restart in Ensure (which checks prompting) nor the
+	// idle timer (which checks inflight via idleGen) can slip in between.
+	p.mu.Lock()
+	if p.stopping {
+		p.mu.Unlock()
+		return PromptResult{}, ErrRestarted
 	}
-	err = p.call(ctx, "session/prompt", map[string]any{"sessionId": sessionID, "contentBlocks": blocks}, &res)
+	p.prompting++
+	p.inflight++
+	p.touchLocked()
+	p.mu.Unlock()
+	params := struct {
+		SessionID string `json:"sessionId"`
+		Blocks    []any  `json:"contentBlocks"`
+		PromptOptions
+	}{sessionID, blocks, opts}
+	var res PromptResult
+	err := p.conn.Call(ctx, "session/prompt", params, &res)
+	p.mu.Lock()
+	p.prompting--
+	p.inflight--
+	p.touchLocked()
+	p.mu.Unlock()
+	return res, err
+}
+
+// Prompt queues a user message on session id (created on first use).
+func (p *Process) Prompt(ctx context.Context, sessionID string, blocks []any) (string, error) {
+	res, err := p.PromptWith(ctx, sessionID, blocks, PromptOptions{})
 	return res.MessageID, err
 }
 
