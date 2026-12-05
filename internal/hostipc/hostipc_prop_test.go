@@ -58,12 +58,10 @@ func (h *recHandler) Request(ctx context.Context, _ *Attachment, _ string, _ jso
 func TestProp_NoAttachmentOutlivesItsConnection(t *testing.T) { checkAttachments(t, false) }
 
 // TestProp_DetachNeverPrecedesAttach: the handler sees OnAttach before
-// OnDetach for every attachment. It does not on main: hello registers the
-// attachment, releases the locks and only then calls OnAttach, while the
-// connection's teardown can run OnDetach in between. Both handlers in the
-// tree have empty OnAttach methods today, so nothing visible breaks yet.
+// OnDetach for every attachment (found by this test: hello registered the
+// attachment, released the locks and only then called OnAttach, while the
+// connection's teardown could run OnDetach in between).
 func TestProp_DetachNeverPrecedesAttach(t *testing.T) {
-	t.Skip(`NEW BUG: hostipc hello calls Handler.OnAttach after releasing s.mu/h.mu, so serveConn's teardown can call OnDetach for the same attachment first; counterexample: one client sends host.hello and closes at once (seen about 2 times in 3000 runs with -race -rapid.checks=300), callbacks "detach rt2 0xc0003a4000" then "attach rt2 0xc0003a4000"`)
 	checkAttachments(t, true)
 }
 
