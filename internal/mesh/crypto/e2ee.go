@@ -49,6 +49,12 @@ type LocalPeer struct {
 	// AuthClaim is an optional signed identity claim (e.g. OIDC/OAuth binding)
 	// presented inside the encrypted handshake payload.
 	AuthClaim json.RawMessage
+	// ProofClaim is an optional client-side variant of AuthClaim that carries
+	// a reusable identity-provider proof token. It replaces AuthClaim only
+	// after the server has proven knowledge of AccountSecret for this
+	// transcript, so a device that merely claims to be on the same account
+	// never receives the token. Servers ignore it.
+	ProofClaim json.RawMessage
 	// DirectAddrs are this device's reachable direct TCP addresses exchanged
 	// inside the encrypted handshake so both sides can dial each other directly.
 	DirectAddrs []string
@@ -70,12 +76,38 @@ type RemotePeer struct {
 	AuthClaim       json.RawMessage
 	DirectAddrs     []string
 	AccountVerified bool // true when peer proved knowledge of AccountSecret for this transcript
+	// AccountProofPending is set on the client side while the server's account
+	// proof has not been received yet: servers only reveal their AccountMAC in
+	// the final ack, after the client has proven knowledge of the same secret,
+	// so unauthenticated clients never obtain an offline passphrase oracle.
+	// The client Authorizer is invoked a second time with the final
+	// AccountVerified value once the ack has been processed.
+	AccountProofPending bool
 }
 
 // Authorizer decides whether an authenticated peer is allowed to complete
 // the connection (e.g., already trusted, valid pairing token, or matching
 // OIDC/OAuth account).
 type Authorizer func(peer RemotePeer) error
+
+// ackWire is the server's final encrypted handshake message.
+type ackWire struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	// AccountMAC is the server's account proof. It is only sent to clients
+	// that already proved knowledge of the same AccountSecret (see INV-C11).
+	AccountMAC []byte `json:"accountMac,omitempty"`
+	// ClaimWanted marks an interim ack: the client announced ClaimFollows and
+	// proved the account secret, so the server has sent its own proof above
+	// and now waits for the client's proof claim before authorizing.
+	ClaimWanted bool `json:"claimWanted,omitempty"`
+}
+
+// claimWire is the client's follow-up frame carrying its proof claim, sent
+// only after it has verified the server's AccountMAC.
+type claimWire struct {
+	AuthClaim json.RawMessage `json:"authClaim"`
+}
 
 type helloWire struct {
 	Protocol  string `json:"p"`
@@ -92,6 +124,9 @@ type authPayload struct {
 	AuthClaim   json.RawMessage `json:"authClaim,omitempty"`
 	DirectAddrs []string        `json:"directAddrs,omitempty"`
 	AccountMAC  []byte          `json:"accountMac,omitempty"`
+	// ClaimFollows (client only) asks the server to prove the account secret
+	// first; the client then sends its proof claim in a follow-up frame.
+	ClaimFollows bool `json:"claimFollows,omitempty"`
 }
 
 // SecureConn wraps an underlying stream with AES-256-GCM authenticated encryption.
@@ -187,24 +222,42 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	if err != nil {
 		return nil, err
 	}
+	// Servers no longer disclose their AccountMAC before authenticating the
+	// client; the proof (if any) arrives with the ack. Older servers still send
+	// it in ServerAuth and are verified above.
+	peer.AccountProofPending = len(local.AccountSecret) > 0 && len(sAuth.AccountMAC) == 0
 	if auth != nil {
 		if err := auth(peer); err != nil {
 			return nil, fmt.Errorf("authorize server: %w", err)
 		}
 	}
 
-	// Build and send encrypted ClientAuth.
+	// Build and send encrypted ClientAuth. A proof claim (reusable IdP token)
+	// goes out only to a server that has already proven the account secret:
+	// a legacy server proves it in ServerAuth; otherwise the claim is
+	// deferred until the server's proof in the interim ack has been checked.
 	localPub := local.PrivateKey.Public().(ed25519.PublicKey)
 	sig := ed25519.Sign(local.PrivateKey, signInput("client", transcript))
+	claim := local.AuthClaim
+	deferClaim := false
+	if len(local.ProofClaim) > 0 {
+		switch {
+		case peer.AccountVerified:
+			claim = local.ProofClaim
+		case peer.AccountProofPending:
+			deferClaim = true
+		}
+	}
 	cAuth := authPayload{
-		DeviceID:    local.DeviceID,
-		DeviceName:  local.DeviceName,
-		PublicKey:   localPub,
-		Signature:   sig,
-		PairToken:   local.PairToken,
-		AuthClaim:   local.AuthClaim,
-		DirectAddrs: local.DirectAddrs,
-		AccountMAC:  computeAccountMAC(local.AccountSecret, "client", transcript),
+		DeviceID:     local.DeviceID,
+		DeviceName:   local.DeviceName,
+		PublicKey:    localPub,
+		Signature:    sig,
+		PairToken:    local.PairToken,
+		AuthClaim:    claim,
+		DirectAddrs:  local.DirectAddrs,
+		AccountMAC:   computeAccountMAC(local.AccountSecret, "client", transcript),
+		ClaimFollows: deferClaim,
 	}
 	cAuthPlain, err := json.Marshal(cAuth)
 	if err != nil {
@@ -224,15 +277,65 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	if err != nil {
 		return nil, fmt.Errorf("decrypt server ack: %w", err)
 	}
-	var ack struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error,omitempty"`
-	}
+	var ack ackWire
 	if err := json.Unmarshal(ackPlain, &ack); err != nil || !ack.OK {
 		if ack.Error != "" {
 			return nil, fmt.Errorf("remote rejected connection: %s", ack.Error)
 		}
 		return nil, errors.New("remote rejected connection")
+	}
+	if ack.ClaimWanted {
+		// Interim ack: verify the server's account proof and re-authorize it
+		// BEFORE the proof claim leaves this device.
+		if !deferClaim {
+			return nil, errors.New("server requested a proof claim that was not offered")
+		}
+		want := computeAccountMAC(local.AccountSecret, "server", transcript)
+		if len(ack.AccountMAC) == 0 || !hmac.Equal(ack.AccountMAC, want) {
+			return nil, errors.New("server failed account proof; proof claim withheld")
+		}
+		peer.AccountProofPending = false
+		peer.AccountVerified = true
+		if auth != nil {
+			if err := auth(peer); err != nil {
+				return nil, fmt.Errorf("authorize server: %w", err)
+			}
+		}
+		claimPlain, err := json.Marshal(claimWire{AuthClaim: local.ProofClaim})
+		if err != nil {
+			return nil, err
+		}
+		if err := writeRawFrame(raw, sealHandshake(hsC2S, 2, claimPlain, transcript)); err != nil {
+			return nil, fmt.Errorf("send proof claim: %w", err)
+		}
+		finEnc, err := readRawFrame(raw, maxHandshakeFrame)
+		if err != nil {
+			return nil, fmt.Errorf("read server ack: %w", err)
+		}
+		finPlain, err := openHandshake(hsS2C, 3, finEnc, transcript)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt server ack: %w", err)
+		}
+		var fin ackWire
+		if err := json.Unmarshal(finPlain, &fin); err != nil || !fin.OK || fin.ClaimWanted {
+			if fin.Error != "" {
+				return nil, fmt.Errorf("remote rejected connection: %s", fin.Error)
+			}
+			return nil, errors.New("remote rejected connection")
+		}
+		return newSecureConn(raw, peer, shared, transcript, true)
+	}
+	if peer.AccountProofPending {
+		peer.AccountProofPending = false
+		if len(ack.AccountMAC) > 0 {
+			want := computeAccountMAC(local.AccountSecret, "server", transcript)
+			peer.AccountVerified = hmac.Equal(ack.AccountMAC, want)
+		}
+		if auth != nil {
+			if err := auth(peer); err != nil {
+				return nil, fmt.Errorf("authorize server: %w", err)
+			}
+		}
 	}
 
 	return newSecureConn(raw, peer, shared, transcript, true)
@@ -302,7 +405,10 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 		Signature:   sig,
 		AuthClaim:   local.AuthClaim,
 		DirectAddrs: local.DirectAddrs,
-		AccountMAC:  computeAccountMAC(local.AccountSecret, "server", transcript),
+		// AccountMAC is deliberately withheld here: ServerAuth goes to any
+		// unauthenticated client, and the MAC over a low-entropy passphrase
+		// would be an offline dictionary oracle. It is sent with the ack once
+		// the client has proven knowledge of the same secret.
 	}
 	sAuthPlain, err := json.Marshal(sAuth)
 	if err != nil {
@@ -330,13 +436,39 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 		sendServerAck(raw, hsS2C, transcript, false, err.Error())
 		return nil, err
 	}
+	var ackMAC []byte
+	if peer.AccountVerified {
+		ackMAC = computeAccountMAC(local.AccountSecret, "server", transcript)
+	}
+	ackSeq := uint64(2)
+	if cAuth.ClaimFollows && peer.AccountVerified {
+		// The client proved the account secret and holds back its proof claim
+		// until we prove it too: send our proof, then read the claim.
+		if err := writeServerAck(raw, hsS2C, 2, transcript, ackWire{OK: true, AccountMAC: ackMAC, ClaimWanted: true}); err != nil {
+			return nil, fmt.Errorf("send server ack: %w", err)
+		}
+		clEnc, err := readRawFrame(raw, maxHandshakeFrame)
+		if err != nil {
+			return nil, fmt.Errorf("read proof claim: %w", err)
+		}
+		clPlain, err := openHandshake(hsC2S, 2, clEnc, transcript)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt proof claim: %w", err)
+		}
+		var cl claimWire
+		if err := json.Unmarshal(clPlain, &cl); err != nil {
+			return nil, fmt.Errorf("decode proof claim: %w", err)
+		}
+		peer.AuthClaim = cl.AuthClaim
+		ackSeq, ackMAC = 3, nil
+	}
 	if auth != nil {
 		if err := auth(peer); err != nil {
-			sendServerAck(raw, hsS2C, transcript, false, err.Error())
+			writeServerAck(raw, hsS2C, ackSeq, transcript, ackWire{OK: false, Error: err.Error()})
 			return nil, fmt.Errorf("authorize client: %w", err)
 		}
 	}
-	if err := sendServerAck(raw, hsS2C, transcript, true, ""); err != nil {
+	if err := writeServerAck(raw, hsS2C, ackSeq, transcript, ackWire{OK: true, AccountMAC: ackMAC}); err != nil {
 		return nil, fmt.Errorf("send server ack: %w", err)
 	}
 
@@ -344,11 +476,12 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 }
 
 func sendServerAck(raw io.Writer, hsS2C cipher.AEAD, transcript []byte, ok bool, errMsg string) error {
-	b, _ := json.Marshal(struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error,omitempty"`
-	}{OK: ok, Error: errMsg})
-	return writeRawFrame(raw, sealHandshake(hsS2C, 2, b, transcript))
+	return writeServerAck(raw, hsS2C, 2, transcript, ackWire{OK: ok, Error: errMsg})
+}
+
+func writeServerAck(raw io.Writer, hsS2C cipher.AEAD, seq uint64, transcript []byte, ack ackWire) error {
+	b, _ := json.Marshal(ack)
+	return writeRawFrame(raw, sealHandshake(hsS2C, seq, b, transcript))
 }
 
 func verifyPeerAuth(role string, p authPayload, transcript []byte, localPub ed25519.PublicKey, accountSecret []byte) (RemotePeer, error) {
@@ -532,10 +665,14 @@ func (c *SecureConn) Write(p []byte) (int, error) {
 		copy(nonce[:4], c.wSalt[:])
 		binary.BigEndian.PutUint64(nonce[4:], c.wSeq)
 		ct := c.wAEAD.Seal(nil, nonce[:], chunk, nil)
+		// The nonce is consumed as soon as it has been used to seal, even if
+		// the frame never fully reaches the wire: a partially written frame
+		// already leaks ciphertext, so retrying with the same (key, nonce)
+		// would be catastrophic nonce reuse.
+		c.wSeq++
 		if err := writeRawFrame(c.raw, ct); err != nil {
 			return written, err
 		}
-		c.wSeq++
 		written += len(chunk)
 		p = p[len(chunk):]
 	}
@@ -565,7 +702,9 @@ func readRawFrame(r io.Reader, maxLen int) ([]byte, error) {
 		return nil, err
 	}
 	n := binary.BigEndian.Uint32(hdr[:])
-	if int(n) > maxLen {
+	// Compare in 64 bits: on 32-bit platforms int(n) wraps negative for
+	// n >= 2^31 and would bypass the limit.
+	if maxLen < 0 || uint64(n) > uint64(maxLen) {
 		return nil, fmt.Errorf("frame length %d exceeds limit %d", n, maxLen)
 	}
 	buf := make([]byte, n)
