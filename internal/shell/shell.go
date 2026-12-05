@@ -125,6 +125,7 @@ type Shell struct {
 	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
 	saves        transcriptSaves
+	indexWrites  indexWrites
 	prefs        prefsState
 	remote       remoteState
 	sidecarCalls sidecarCalls // nil: App.Sidecars
@@ -181,6 +182,9 @@ type approval struct {
 	runtimeID string
 	req       alrt.ApprovalRequest
 	answer    chan string
+	// cancel, for an approval mirrored from a remote device, ends the
+	// goroutine waiting for its answer when it is dropped unanswered.
+	cancel chan struct{}
 }
 
 type question struct {

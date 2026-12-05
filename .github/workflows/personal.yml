@@ -30,11 +30,34 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      # Until the phase-4 branches merge, use the same-named branch of a
+      # sibling repository when there is one, else its main.
       - uses: actions/checkout@v4
+        id: dovetail_branch
+        continue-on-error: true
+        with:
+          repository: yiyiSmallti/precinct-dovetail
+          ssh-key: ${{ secrets.DOVETAIL_DEPLOY_KEY }}
+          ref: ${{ github.head_ref }}
+          path: .deps/precinct-dovetail
+      - uses: actions/checkout@v4
+        if: steps.dovetail_branch.outcome == 'failure'
         with:
           repository: yiyiSmallti/precinct-dovetail
           ssh-key: ${{ secrets.DOVETAIL_DEPLOY_KEY }}
           path: .deps/precinct-dovetail
+      - uses: actions/checkout@v4
+        id: index_branch
+        continue-on-error: true
+        with:
+          repository: yiyiSmallti/precinct-index
+          ref: ${{ github.head_ref }}
+          path: .deps/precinct-index
+      - uses: actions/checkout@v4
+        if: steps.index_branch.outcome == 'failure'
+        with:
+          repository: yiyiSmallti/precinct-index
+          path: .deps/precinct-index
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -44,27 +67,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # The runtime under test is what the installer ships (installer/
-      # stage-runtime.sh): dsh and pnpm at their locked versions. The pnpm
-      # set up above is the one precinct-dovetail builds with, and only
-      # builds the daily package; the chain runs dsh with the shipped one.
-      - name: Cache the shipped runtime (dsh 0.2.1-rc.5, pnpm 10.28.0)
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/runtime
-          key: personal-runtime-dsh-0.2.1-rc.5-pnpm-10.28.0
-      - name: Install the shipped runtime and the capture tools
+      # The device side runs Index on the model payload Alcove ships
+      # (installer/stage-runtime.sh): pi-ai at its locked version plus
+      # Index's own dependencies. No dsh on the device.
+      - name: Install the Index runtime modules
         run: |
-          if [ ! -x "$RUNNER_TEMP/runtime/node_modules/.bin/pnpm" ]; then
-            mkdir -p "$RUNNER_TEMP/runtime" && cd "$RUNNER_TEMP/runtime"
-            npm init -y >/dev/null
-            npm i --no-audit --no-fund @deepseek-ai/dsh@0.2.1-rc.5 pnpm@10.28.0
-          fi
-          sudo apt-get install -y --no-install-recommends tcpdump socat >/dev/null
+          mkdir -p "$RUNNER_TEMP/modules" && cd "$RUNNER_TEMP/modules"
+          npm init -y >/dev/null
+          deps=$(node -p 'Object.entries(require(process.argv[1]).dependencies || {}).map(([k, v]) => k + "@" + v).join(" ")' "$GITHUB_WORKSPACE/.deps/precinct-index/package.json")
+          npm i --no-audit --no-fund @earendil-works/pi-ai@$(sed -n 's/^PI_AI_VERSION=//p' "$GITHUB_WORKSPACE/installer/stage-runtime.sh") $deps
+      - name: Install the capture tools
+        run: sudo apt-get install -y --no-install-recommends tcpdump socat >/dev/null
       - name: Personal chain with a capture of everything it sends
         env:
-          ALCOVE_E2E_DSH: ${{ runner.temp }}/runtime/node_modules/@deepseek-ai/dsh/lib/bin.js
-          ALCOVE_E2E_TOOLDIR: ${{ runner.temp }}/runtime/node_modules/.bin
+          ALCOVE_E2E_INDEX_BIN: ${{ github.workspace }}/.deps/precinct-index/bin.js
+          ALCOVE_RUNTIME_MODULES: ${{ runner.temp }}/modules/node_modules
           DOVETAIL_DIR: ${{ github.workspace }}/.deps/precinct-dovetail
           # When the traffic step fails, PERSONAL_NETTRACE: 1 here names the
           # process and the code that sent it (e2e/report/personal-nettrace.log).

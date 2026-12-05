@@ -10,13 +10,13 @@ import (
 	"testing"
 )
 
-type echoHandler struct{ notes atomic.Int64 }
+type benchEchoHandler struct{ notes atomic.Int64 }
 
-func (h *echoHandler) Request(ctx context.Context, method string, params json.RawMessage) (any, error) {
+func (h *benchEchoHandler) Request(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	return params, nil
 }
 
-func (h *echoHandler) Notify(method string, params json.RawMessage) { h.notes.Add(1) }
+func (h *benchEchoHandler) Notify(method string, params json.RawMessage) { h.notes.Add(1) }
 
 // pair connects two Conns over in-memory pipes, as a host and a sidecar.
 func pair(b *testing.B, h Handler) (client *Conn, stop func()) {
@@ -34,7 +34,7 @@ func pair(b *testing.B, h Handler) (client *Conn, stop func()) {
 // BenchmarkCall is one request and its response through both ends' framing:
 // the per-message overhead of every host↔runtime and host↔sidecar call.
 func BenchmarkCall(b *testing.B) {
-	c, stop := pair(b, &echoHandler{})
+	c, stop := pair(b, &benchEchoHandler{})
 	defer stop()
 	params := map[string]any{"sessionId": "s1", "contentBlocks": []any{map[string]string{"type": "text", "text": strings.Repeat("hello ", 40)}}}
 	ctx := context.Background()
@@ -56,7 +56,7 @@ func BenchmarkServeNotifications(b *testing.B) {
 	b.SetBytes(int64(len(stream)))
 	b.ReportAllocs()
 	for b.Loop() {
-		h := &echoHandler{}
+		h := &benchEchoHandler{}
 		c := New(bytes.NewReader(stream), io.Discard, h)
 		c.Serve(context.Background())
 		if h.notes.Load() != n {

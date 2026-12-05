@@ -100,6 +100,10 @@ rl.on('line', async (line) => {
     resolve(m.error ? { error: m.error } : { result: m.result })
     return
   }
+  if (m.method === 'launchHook') {
+    send({ id: m.id, result: JSON.parse(fs.readFileSync(process.env.MCPE2E_LAUNCH_HOOK, 'utf8')) })
+    return
+  }
   if (m.method === 'hello') {
     send({ id: m.id, result: { name: '@precinct/alcove-e2e-mcp', version: '1.0.0', uiContributions: [] } })
     while (!server.address()) await new Promise((r) => setTimeout(r, 10))
@@ -380,6 +384,29 @@ func notOK(m map[string]any, err error) error {
 	return nil
 }
 
+func mcpHostCall(sidecarURL, method string, params map[string]any) (map[string]any, error) {
+	body, _ := json.Marshal(map[string]any{"method": method, "params": params})
+	resp, err := http.Post(sidecarURL+"/do", "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var reply struct {
+		Result map[string]any
+		Error  *struct {
+			Code    int
+			Message string
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil {
+		return nil, err
+	}
+	if reply.Error != nil {
+		return nil, fmt.Errorf("host error %d: %s", reply.Error.Code, reply.Error.Message)
+	}
+	return reply.Result, nil
+}
+
 func TestPluginMCP(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fixture uses Unix sockets through Node; Windows named pipes are covered by hostipc")
@@ -447,26 +474,7 @@ func TestPluginMCP(t *testing.T) {
 	standaloneStoreMust(t, err)
 	sidecarURL := fmt.Sprintf("http://127.0.0.1:%v", portLine["port"])
 	do := func(method string, params map[string]any) (map[string]any, error) {
-		body, _ := json.Marshal(map[string]any{"method": method, "params": params})
-		resp, err := http.Post(sidecarURL+"/do", "application/json", strings.NewReader(string(body)))
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		var reply struct {
-			Result map[string]any
-			Error  *struct {
-				Code    int
-				Message string
-			}
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil {
-			return nil, err
-		}
-		if reply.Error != nil {
-			return nil, fmt.Errorf("host error %d: %s", reply.Error.Code, reply.Error.Message)
-		}
-		return reply.Result, nil
+		return mcpHostCall(sidecarURL, method, params)
 	}
 
 	wsDir := filepath.Join(work, "workspace")

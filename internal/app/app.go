@@ -27,6 +27,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
@@ -119,8 +120,8 @@ type Settings struct {
 	ToolModel ToolModel `json:"toolModel"`
 	// DefaultRuntime, DailyTaskRuntime and ScheduledTaskRuntime select the
 	// runtime kind for new conversations, daily-launched tasks and scheduled
-	// tasks in personal workspaces. An unset conversation default means Index;
-	// daily/scheduled defaults retain their dsh fallback in phase one.
+	// tasks in personal workspaces. Scheduled tasks inherit the daily default, daily
+	// tasks inherit the conversation default, and an unset default means Index.
 	DefaultRuntime       string `json:"defaultRuntime,omitempty"`
 	DailyTaskRuntime     string `json:"dailyTaskRuntime,omitempty"`
 	ScheduledTaskRuntime string `json:"scheduledTaskRuntime,omitempty"`
@@ -363,6 +364,8 @@ func New(cfg Config) (*App, error) {
 			UI:                cfg.SidecarUI,
 			Inbox:             cfg.Inbox,
 			EnsureRuntime:     a.ensureForPlugin,
+			PromptRuntime:     a.promptPluginRuntime,
+			CancelRuntime:     a.cancelPluginRuntime,
 			Attach:            a.attachWorkspace,
 			Detach:            a.detachWorkspace,
 			PromptSession:     a.promptForPlugin,
@@ -641,16 +644,16 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 	return nil
 }
 
-// OpenWorkspace returns the workspace's dsh runtime, starting it with the
+// OpenWorkspace returns the workspace's configured runtime, starting it with the
 // default credential and the plugins' launch hooks. An attached workspace
 // runs only on its owner's route.
 func (a *App) OpenWorkspace(ctx context.Context, id string) (*alrt.Process, error) {
-	return a.OpenWorkspaceRuntime(ctx, id, alrt.KindDSH)
+	return a.OpenWorkspaceRuntime(ctx, id, a.DefaultRuntimeFor(""))
 }
 
 // OpenWorkspaceRuntime returns the workspace's runtime of kind, starting it
 // with the default credential and the plugins' launch hooks. An attached
-// workspace always runs on its owner's dsh route.
+// workspace always runs on its owner's route.
 func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.Process, error) {
 	return a.openRuntime(ctx, id, kind, nil)
 }
@@ -739,10 +742,11 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
-	kind     string
-	command  string
-	args     []string
-	readOnly bool // effective owner policy for this launch
+	routeGeneration string
+	kind            string
+	command         string
+	args            []string
+	readOnly        bool // effective owner policy for this launch
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -943,6 +947,7 @@ func (a *App) closeWorkspace(profile, cwd string) {
 // gone (closed: idle exit, crash or stop), then the UI.
 func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 	defer a.prunePluginVersions()
+	a.forgetPluginRuntime(runtimeID)
 	a.lifeMu.Lock()
 	// A runtime not seen yet exited before OpenWorkspace got it back;
 	// opened closes it then.
@@ -954,14 +959,6 @@ func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 	if a.OnRuntimeExit != nil {
 		a.OnRuntimeExit(k, runtimeID, err)
 	}
-}
-
-// launch starts (or returns) the runtime of prof in cwd with the plugin
-// variables extra. With a route, the runtime uses it and gets no personal
-// credential; otherwise it uses the default credential, and with tool the
-// tool model too (a plugin's runtime: its engine does background work).
-func (a *App) launch(ctx context.Context, prof, cwd string, extra []string, route *sidecar.Provider, owner string, tool bool) (*alrt.Process, error) {
-	return a.launchWith(ctx, runtimeCmd{kind: alrt.KindDSH}, prof, cwd, extra, route, owner, tool, "", "", false)
 }
 
 func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, extra []string, route *sidecar.Provider, owner string, tool bool, wtName, dir string, native bool) (*alrt.Process, error) {
@@ -980,7 +977,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// Native mode: no SOUL, no credential, no tuning or route env,
 		// no provider/model in initialize — the executor works as itself.
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args,
+			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
 			Owner:    owner,
 			ReadOnly: rc.readOnly,
@@ -1035,7 +1032,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if route != nil {
 		effort, tuning := a.tuning(s, route.Route, route.Model, 0, nil)
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args,
+			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			Tuning:        effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
 			Owner:         owner,
@@ -1078,7 +1075,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	effort, tuning := a.tuning(s, provider, model, cr.Context[model], tr)
 	search, searchFP := a.webSearchEnv(s)
 	return a.ensure(ctx, alrt.LaunchSpec{
-		Kind: rc.kind, Command: rc.command, Args: rc.args,
+		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
@@ -1134,6 +1131,7 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 // held for a page the pane shows (PaneShows), until the page goes.
 func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, error) {
 	if p := a.Runtimes.Get(alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree}); p != nil && p.Spec.Owner == spec.Owner &&
+		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
 			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
 			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv)) && !p.Busy() && !p.Held() {
@@ -1301,10 +1299,11 @@ func (a *App) routePatches(served []servedModel) map[string]map[string]any {
 // ensureForPlugin is runtime.ensure for sidecars with the background
 // capability. A plugin may only run profiles it was installed into that are
 // not workspace profiles, e.g. "daily".
-func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd string, env []string) (string, error) {
+func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, generation string, env []string) (sidecar.RuntimeHandle, error) {
+	var handle sidecar.RuntimeHandle
 	recs, err := a.Plugins.List()
 	if err != nil {
-		return "", err
+		return handle, err
 	}
 	allowed := false
 	for _, r := range recs {
@@ -1318,20 +1317,34 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd string, env
 		}
 	}
 	if !allowed {
-		return "", fmt.Errorf("%w: %s may not run profile %q", sidecar.ErrNotPermitted, plugin, prof)
+		return handle, fmt.Errorf("%w: %s may not run profile %q", sidecar.ErrNotPermitted, plugin, prof)
 	}
 	if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() || !filepath.IsAbs(cwd) {
-		return "", fmt.Errorf("runtime.ensure: %q is not an existing absolute directory", cwd)
+		return handle, fmt.Errorf("runtime.ensure: %q is not an existing absolute directory", cwd)
 	}
-	if err := a.ensureDSHProfile(ctx, prof); err != nil {
-		return "", err
-	}
-	// As for a workspace (RefreshBridge): a profile made by an older Alcove
-	// gets the shipped bridge before its runtime starts.
-	if a.Runtimes.Get(alrt.Key{Profile: prof, Cwd: cwd}) == nil {
-		if _, err := a.Profiles.RefreshBridge(ctx, prof); err != nil {
-			a.pluginLog("host", "warn", fmt.Sprintf("profile %s: updating the bridge: %v", prof, err))
+	rc := runtimeCmd{kind: kind, routeGeneration: generation}
+	handle.Kind = kind
+	switch kind {
+	case alrt.KindIndex:
+		if a.cfg.IndexBin == "" || a.cfg.Node == "" {
+			return handle, &jsonrpc.Error{Code: -32021, Message: "内置 Index 运行时未配置"}
 		}
+		handle.Home = filepath.Join(cwd, ".alcove-index")
+		rc.command = a.cfg.Node
+		rc.args = []string{a.cfg.IndexBin, "--home", handle.Home}
+	case alrt.KindDSH:
+		if err := a.ensureDSHProfile(ctx, prof); err != nil {
+			return handle, err
+		}
+		// As for a workspace (RefreshBridge): a profile made by an older Alcove
+		// gets the shipped bridge before its runtime starts.
+		if a.Runtimes.Get(alrt.Key{Profile: prof, Cwd: cwd}) == nil {
+			if _, err := a.Profiles.RefreshBridge(ctx, prof); err != nil {
+				a.pluginLog("host", "warn", fmt.Sprintf("profile %s: updating the bridge: %v", prof, err))
+			}
+		}
+	default:
+		return handle, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "unsupported runtime kind"}
 	}
 	// Another plugin may hold this runtime: an organisation's, say, for the
 	// daily bot of a member. It then runs on that plugin's route or not at
@@ -1339,21 +1352,43 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd string, env
 	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{Plugin: plugin, Profile: prof, Cwd: cwd})
 	owner, err := a.runtimeOwner(prof, cwd, hooks)
 	if err != nil {
-		return "", err
+		return handle, err
 	}
-	var p *alrt.Process
-	if owner == "" {
-		p, err = a.launch(ctx, prof, cwd, env, nil, "", true)
-	} else {
-		route := hooks.Providers[owner]
-		// The plugin's own variables last: its endpoint and token for the
-		// runtime are not the owner's to change.
-		p, err = a.launch(ctx, prof, cwd, append(hooks.EnvFor(owner), env...), &route, owner, false)
+	var route *sidecar.Provider
+	if owner != "" {
+		pr := hooks.Providers[owner]
+		env = append(hooks.EnvFor(owner), env...)
+		ownerEnv := hooks.EnvBy[owner]
+		if kind != alrt.KindDSH && envValue(ownerEnv, "PRECINCT_GATEWAY_URL") != "" {
+			env = append(env, orgCustomEnv(ownerEnv, pr.Model)...)
+			pr.Route = "custom"
+		}
+		rc.readOnly = envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1"
+		if rc.readOnly {
+			if kind == alrt.KindDSH {
+				// The requesting plugin's env must not override its owner's policy.
+				env = append(env, "PRECINCT_READ_ONLY=1")
+			} else {
+				env = append(env, "ALCOVE_READ_ONLY=1")
+			}
+		}
+		route = &pr
 	}
+	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {
-		return "", err
+		return handle, err
 	}
-	return p.ID, nil
+	a.sessions.mu.Lock()
+	defer a.sessions.mu.Unlock()
+	if p.Spec.Owner != owner || !a.livePluginRuntime(p) {
+		return handle, sidecar.ErrNotPermitted
+	}
+	if a.sessions.handles == nil {
+		a.sessions.handles = make(map[runtimeGrant]*alrt.Process)
+	}
+	a.sessions.handles[runtimeGrant{plugin, p.ID}] = p
+	handle.ID = p.ID
+	return handle, nil
 }
 
 func (a *App) workspaceEpoch(id string) uint64 {

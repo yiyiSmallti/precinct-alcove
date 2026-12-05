@@ -71,12 +71,28 @@ type RemotePeer struct {
 	AuthClaim       json.RawMessage
 	DirectAddrs     []string
 	AccountVerified bool // true when peer proved knowledge of AccountSecret for this transcript
+	// AccountProofPending is set on the client side while the server's account
+	// proof has not been received yet: servers only reveal their AccountMAC in
+	// the final ack, after the client has proven knowledge of the same secret,
+	// so unauthenticated clients never obtain an offline passphrase oracle.
+	// The client Authorizer is invoked a second time with the final
+	// AccountVerified value once the ack has been processed.
+	AccountProofPending bool
 }
 
 // Authorizer decides whether an authenticated peer is allowed to complete
 // the connection (e.g., already trusted, valid pairing token, or matching
 // OIDC/OAuth account).
 type Authorizer func(peer RemotePeer) error
+
+// ackWire is the server's final encrypted handshake message.
+type ackWire struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	// AccountMAC is the server's account proof. It is only sent to clients
+	// that already proved knowledge of the same AccountSecret (see INV-C11).
+	AccountMAC []byte `json:"accountMac,omitempty"`
+}
 
 type helloWire struct {
 	Protocol  string `json:"p"`
@@ -194,6 +210,10 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	if err != nil {
 		return nil, err
 	}
+	// Servers no longer disclose their AccountMAC before authenticating the
+	// client; the proof (if any) arrives with the ack. Older servers still send
+	// it in ServerAuth and are verified above.
+	peer.AccountProofPending = len(local.AccountSecret) > 0 && len(sAuth.AccountMAC) == 0
 	if auth != nil {
 		if err := auth(peer); err != nil {
 			return nil, fmt.Errorf("authorize server: %w", err)
@@ -231,15 +251,24 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	if err != nil {
 		return nil, fmt.Errorf("decrypt server ack: %w", err)
 	}
-	var ack struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error,omitempty"`
-	}
+	var ack ackWire
 	if err := json.Unmarshal(ackPlain, &ack); err != nil || !ack.OK {
 		if ack.Error != "" {
 			return nil, fmt.Errorf("remote rejected connection: %s", ack.Error)
 		}
 		return nil, errors.New("remote rejected connection")
+	}
+	if peer.AccountProofPending {
+		peer.AccountProofPending = false
+		if len(ack.AccountMAC) > 0 {
+			want := computeAccountMAC(local.AccountSecret, "server", transcript)
+			peer.AccountVerified = hmac.Equal(ack.AccountMAC, want)
+		}
+		if auth != nil {
+			if err := auth(peer); err != nil {
+				return nil, fmt.Errorf("authorize server: %w", err)
+			}
+		}
 	}
 
 	return newSecureConn(raw, peer, shared, transcript, true)
@@ -309,7 +338,10 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 		Signature:   sig,
 		AuthClaim:   local.AuthClaim,
 		DirectAddrs: local.DirectAddrs,
-		AccountMAC:  computeAccountMAC(local.AccountSecret, "server", transcript),
+		// AccountMAC is deliberately withheld here: ServerAuth goes to any
+		// unauthenticated client, and the MAC over a low-entropy passphrase
+		// would be an offline dictionary oracle. It is sent with the ack once
+		// the client has proven knowledge of the same secret.
 	}
 	sAuthPlain, err := json.Marshal(sAuth)
 	if err != nil {
@@ -343,7 +375,11 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 			return nil, fmt.Errorf("authorize client: %w", err)
 		}
 	}
-	if err := sendServerAck(raw, hsS2C, transcript, true, ""); err != nil {
+	var ackMAC []byte
+	if peer.AccountVerified {
+		ackMAC = computeAccountMAC(local.AccountSecret, "server", transcript)
+	}
+	if err := writeServerAck(raw, hsS2C, transcript, ackWire{OK: true, AccountMAC: ackMAC}); err != nil {
 		return nil, fmt.Errorf("send server ack: %w", err)
 	}
 
@@ -351,10 +387,11 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 }
 
 func sendServerAck(raw io.Writer, hsS2C cipher.AEAD, transcript []byte, ok bool, errMsg string) error {
-	b, _ := json.Marshal(struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error,omitempty"`
-	}{OK: ok, Error: errMsg})
+	return writeServerAck(raw, hsS2C, transcript, ackWire{OK: ok, Error: errMsg})
+}
+
+func writeServerAck(raw io.Writer, hsS2C cipher.AEAD, transcript []byte, ack ackWire) error {
+	b, _ := json.Marshal(ack)
 	return writeRawFrame(raw, sealHandshake(hsS2C, 2, b, transcript))
 }
 
@@ -507,7 +544,7 @@ func (c *SecureConn) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	size := binary.BigEndian.Uint32(hdr[:])
-	if int(size) > maxDataFrame {
+	if size > uint32(maxDataFrame) {
 		return 0, fmt.Errorf("frame length %d exceeds limit %d", size, maxDataFrame)
 	}
 	// The previous frame is used up (rBuf is empty): its buffer is free.
@@ -561,10 +598,14 @@ func (c *SecureConn) Write(p []byte) (int, error) {
 		}
 		frame := c.wAEAD.Seal(c.wMem[:4], nonce[:], chunk, nil)
 		binary.BigEndian.PutUint32(frame[:4], uint32(len(frame)-4))
+		// The nonce is consumed as soon as it has been used to seal, even if
+		// the frame never fully reaches the wire: a partially written frame
+		// already leaks ciphertext, so retrying with the same (key, nonce)
+		// would be catastrophic nonce reuse.
+		c.wSeq++
 		if _, err := c.raw.Write(frame); err != nil {
 			return written, err
 		}
-		c.wSeq++
 		written += len(chunk)
 		p = p[len(chunk):]
 	}
@@ -594,7 +635,9 @@ func readRawFrame(r io.Reader, maxLen int) ([]byte, error) {
 		return nil, err
 	}
 	n := binary.BigEndian.Uint32(hdr[:])
-	if int(n) > maxLen {
+	// Compare in 64 bits: on 32-bit platforms int(n) wraps negative for
+	// n >= 2^31 and would bypass the limit.
+	if maxLen < 0 || uint64(n) > uint64(maxLen) {
 		return nil, fmt.Errorf("frame length %d exceeds limit %d", n, maxLen)
 	}
 	buf := make([]byte, n)

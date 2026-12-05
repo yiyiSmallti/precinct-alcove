@@ -258,7 +258,38 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				// Stopped or crashed, and watch has not evicted it yet.
 				delete(m.procs, k)
 			default:
-				if p.Stopping() {
+				// Check at reuse, including after waiting for a concurrent
+				// launch. The process environment cannot change in place.
+				// Only a live process is restarted here; one that is stopping
+				// or cut off is waited out below, as reuse refuses it.
+				routeChanged := p.Spec.RouteGeneration != spec.RouteGeneration
+				if (routeChanged || p.Spec.ReadOnly != spec.ReadOnly) && p.alive() {
+					p.mu.Lock()
+					if len(p.busy) != 0 || p.held || p.prompting != 0 {
+						p.mu.Unlock()
+						m.mu.Unlock()
+						if spec.OnCleanup != nil {
+							spec.OnCleanup()
+						}
+						if routeChanged {
+							return nil, errors.New("模型路由已变更，等待旧运行时空闲后重试")
+						}
+						return nil, errors.New("工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试")
+					}
+					first := !p.stopping
+					p.stopping = true
+					p.mu.Unlock()
+					m.mu.Unlock()
+					if first {
+						_ = p.shutdown(0)
+					} else {
+						<-p.Exited()
+					}
+					continue
+				}
+				if !p.reuse() {
+					// Stopping, about to exit idle, or its connection
+					// ended: wait for it to go, then start a new one.
 					m.mu.Unlock()
 					select {
 					case <-p.Exited():
@@ -267,25 +298,6 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 							spec.OnCleanup()
 						}
 						return nil, ctx.Err()
-					}
-					continue
-				}
-				// Check at reuse, including after waiting for a concurrent
-				// launch. The process environment cannot change in place.
-				if p.Spec.ReadOnly != spec.ReadOnly {
-					if p.Busy() || p.Held() {
-						m.mu.Unlock()
-						if spec.OnCleanup != nil {
-							spec.OnCleanup()
-						}
-						return nil, errors.New("工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试")
-					}
-					first := p.markStopping()
-					m.mu.Unlock()
-					if first {
-						_ = p.shutdown(0)
-					} else {
-						<-p.Exited()
 					}
 					continue
 				}
@@ -320,7 +332,6 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			p, err := Launch(ctx, m.CLI, spec)
 			var revoked, stopped bool
 			m.mu.Lock()
-			delete(m.starting, k)
 			stopped = st.stopped
 			if err == nil {
 				if spec.Kind != KindDSH && spec.Kind != KindIndex {
@@ -335,11 +346,20 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					}
 				}
 			}
+			// A start that is to be dropped stays in m.starting until its
+			// process has exited, so a Stop or StopAll meanwhile waits for it.
+			drop := err == nil && (revoked || stopped)
+			if !drop {
+				delete(m.starting, k)
+			}
 			m.mu.Unlock()
 			if revoked || stopped {
-				if err == nil {
+				if drop {
 					_ = p.Stop(DefaultStopGrace)
 					<-p.Exited()
+					m.mu.Lock()
+					delete(m.starting, k)
+					m.mu.Unlock()
 				}
 				close(st.done)
 				if revoked {

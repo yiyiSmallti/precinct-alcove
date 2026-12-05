@@ -116,7 +116,7 @@ func (r *recorder) count(prefix string) int {
 
 func newManager(rec *recorder, work string, env ...string) *sidecar.Manager {
 	return &sidecar.Manager{
-		AlcoveVersion: "0.1.0", DSHVersion: "e2e",
+		AlcoveVersion: alcoveVersion, DSHVersion: "e2e",
 		Services: sidecar.Services{UI: rec, Log: rec.log, Inbox: rec.inbox},
 		Settings: &sidecar.Settings{Dir: filepath.Join(work, "alcove", "settings")},
 		Env:      env,
@@ -134,7 +134,7 @@ func TestSidecar(t *testing.T) {
 
 	// 1. Install a signed package whose sidecar is built for this OS.
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	h := &host.Host{DSH: cli, Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: "0.1.0", GOOS: runtime.GOOS, TrustedKeys: []ed25519.PublicKey{pub}}
+	h := &host.Host{DSH: cli, Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: alcoveVersion, GOOS: runtime.GOOS, TrustedKeys: []ed25519.PublicKey{pub}}
 	tgz := pack(t, work, "1.0.0", buildFakePlugin(t, work), func(pj map[string]any) {
 		a := pj["alcove"].(map[string]any)
 		a["capabilities"] = []any{"settings_page", "runtime_launch_hook", "inbox"}
@@ -176,6 +176,8 @@ func TestSidecar(t *testing.T) {
 		{"method": "runtime.registerLaunchHook"},
 		{"method": "workspace.list"},
 		{"method": "inbox.post", "params": map[string]any{"kind": "message", "text": "no id"}},
+		{"method": "session.prompt", "params": map[string]any{"runtimeId": "r", "sessionId": "master", "text": "ping"}},
+		{"method": "session.cancel", "params": map[string]any{"runtimeId": "r", "sessionId": "master"}},
 	}
 	cb, _ := json.Marshal(calls)
 	ui := `[{"type":"settings_page","id":"e2e","sections":[]}]`
@@ -209,6 +211,8 @@ func TestSidecar(t *testing.T) {
 		`result 8 ok {}`,
 		`result 9 err -32031`,
 		`result 10 err -32602`,
+		`result 11 err -32030`,
+		`result 12 err -32030`,
 	}
 	for i, w := range want {
 		if err != nil {

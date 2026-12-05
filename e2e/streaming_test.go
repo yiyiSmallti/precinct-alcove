@@ -59,7 +59,7 @@ func TestStreaming(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
 	})
@@ -70,6 +70,7 @@ func TestStreaming(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 
 	const (
 		command = "for i in 1 2 3 4; do echo tick-$i; sleep 1; done"

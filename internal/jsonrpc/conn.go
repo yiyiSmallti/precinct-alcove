@@ -6,6 +6,7 @@ package jsonrpc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -99,14 +100,23 @@ func (c *Conn) writer() {
 	}
 }
 
+// MaxLine is the longest line Serve reads; a longer one is skipped whole,
+// like any other malformed line.
+const MaxLine = 64 * 1024 * 1024
+
 // Serve reads until r ends or fails, then fails every pending call. It
 // returns nil on a clean EOF.
 func (c *Conn) Serve(ctx context.Context) error {
-	sc := bufio.NewScanner(c.r)
-	sc.Buffer(make([]byte, 64*1024), 64*1024*1024)
-	for sc.Scan() {
+	br := bufio.NewReaderSize(c.r, 64*1024)
+	var line []byte
+	var err error
+	for {
+		line, err = readLine(br, line[:0])
+		if err != nil {
+			break
+		}
 		var m message
-		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+		if err := json.Unmarshal(line, &m); err != nil {
 			continue
 		}
 		switch {
@@ -130,9 +140,44 @@ func (c *Conn) Serve(ctx context.Context) error {
 			}
 		}
 	}
-	err := sc.Err()
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
 	c.close(err)
 	return err
+}
+
+// readLine reads the next line into buf, without its "\n" (or "\r\n").
+// A line longer than MaxLine is read to its end and returned as nil, so
+// the caller skips it. A last line without a newline still counts; err is
+// io.EOF only once nothing is left.
+func readLine(br *bufio.Reader, buf []byte) ([]byte, error) {
+	tooLong := false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if !tooLong {
+			if len(buf)+len(chunk) > MaxLine+2 {
+				tooLong, buf = true, buf[:0]
+			} else {
+				buf = append(buf, chunk...)
+			}
+		}
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case err != nil && (len(buf) == 0 && !tooLong || !errors.Is(err, io.EOF)):
+			return nil, err
+		}
+		if tooLong {
+			return nil, nil
+		}
+		buf = bytes.TrimSuffix(buf, []byte("\n"))
+		buf = bytes.TrimSuffix(buf, []byte("\r"))
+		if len(buf) > MaxLine {
+			return nil, nil
+		}
+		return buf, nil
+	}
 }
 
 // Done is closed when the connection stops reading.
@@ -203,6 +248,15 @@ func (c *Conn) send(ctx context.Context, b []byte) error {
 
 // Call sends a request and decodes the result into out (which may be nil).
 func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
+	// Encode before registering, so a failure leaves nothing pending.
+	var pb json.RawMessage
+	if params != nil {
+		b, err := json.Marshal(params)
+		if err != nil {
+			return err
+		}
+		pb = b
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -214,11 +268,7 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
 	c.pending[id] = ch
 	c.mu.Unlock()
 
-	frame, err := request(id, method, params)
-	if err == nil {
-		err = c.send(ctx, frame)
-	}
-	if err != nil {
+	if err := c.send(ctx, frame(id, method, pb)); err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
@@ -264,6 +314,11 @@ func request(id int64, method string, params any) ([]byte, error) {
 			return nil, err
 		}
 	}
+	return frame(id, method, p), nil
+}
+
+// frame is request for params already encoded by json.Marshal (nil: none).
+func frame(id int64, method string, p []byte) []byte {
 	if !plainName(method) {
 		// Rare: let json.Marshal quote and escape it.
 		m := message{JSONRPC: "2.0", Method: method, Params: p}
@@ -271,8 +326,9 @@ func request(id int64, method string, params any) ([]byte, error) {
 			raw := json.RawMessage(strconv.FormatInt(id, 10))
 			m.ID = &raw
 		}
-		b, err := json.Marshal(m)
-		return append(b, '\n'), err
+		// p is json.Marshal output and method a string: this cannot fail.
+		b, _ := json.Marshal(m)
+		return append(b, '\n')
 	}
 	b := make([]byte, 0, len(`{"jsonrpc":"2.0","id":,"method":"","params":}`)+20+len(method)+len(p)+1)
 	b = append(b, `{"jsonrpc":"2.0"`...)
@@ -289,7 +345,7 @@ func request(id int64, method string, params any) ([]byte, error) {
 		b = append(b, `,"params":`...)
 		b = append(b, p...)
 	}
-	return append(b, '}', '\n'), nil
+	return append(b, '}', '\n')
 }
 
 // plainName reports whether json.Marshal writes method as is in quotes.

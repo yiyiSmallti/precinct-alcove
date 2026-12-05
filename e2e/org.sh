@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 组织版整链验收（Charter 架构文档第 7 节第 8 条的组织那条）：跑 e2e 的 TestOrgChain。
 # 真实的：Alcove 核心、daily 与 cloister 两个插件、Cloister（access、sync、bothost）、成员在云端的 bot
-# （daily-tools 引擎，从 DOVETAIL_DIR 现打，跑在随包的 dsh 里）、Gatehouse（org 模式）与它的 gatehouse-cloister
+# （daily-tools 引擎，从 DOVETAIL_DIR 打包，跑在单独安装的云端 dsh 里）、Gatehouse（org 模式）与它的 gatehouse-cloister
 # 插件。假的：两个模型提供方、企业微信；云沙盒编排默认也是假的，云端任务一段记为没验。
 # ALCOVE_E2E_SANDBOX=1 时云端任务跑在真实沙盒里（Cloister 的编排服务，containerd，沙盒里是它的替身 runner）：
 # 云要 root，经 sudo 起（要免密 sudo、containerd 在 CONTAINERD_ADDRESS，默认 /run/containerd/containerd.sock）。
@@ -10,8 +10,9 @@
 # 用法：e2e/org.sh        要 DATABASE_URL（一个能 CREATE DATABASE 的 Postgres）、go、node ≥ 22.18、pnpm
 #   DOVETAIL_DIR、CLOISTER_DIR、GATEHOUSE_DIR   三个仓库的检出，默认是本仓库旁边的 precinct-*；
 #                                              precinct-cloister 里要先装好依赖（npm ci）
-#   DOVETAIL_DAILY_TGZ、DOVETAIL_CLOISTER_TGZ   打好的两个插件包；不给就从 DOVETAIL_DIR 现打
-#   ALCOVE_E2E_NODE、ALCOVE_E2E_DSH、ALCOVE_E2E_TOOLDIR
+#   DOVETAIL_DAILY_TGZ、DOVETAIL_CLOISTER_TGZ   打好的两个插件包；不给就从 DOVETAIL_DIR 取包，缺包时构建
+#   CLOISTER_E2E_DAILY_TGZ   云端 dsh 版 daily 包，默认取同一版本的 dist/precinct-daily-dsh-<ver>.tgz
+#   ALCOVE_E2E_NODE、ALCOVE_E2E_INDEX_BIN、ALCOVE_RUNTIME_MODULES
 #                                              随包运行时；不给就用 resources/<平台>/runtime
 #
 # 启动顺序绕不开一个环：Cloister 起来时就得知道网关地址（它把地址连同令牌发给设备），而网关要等 Cloister
@@ -37,24 +38,16 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # 调用者给的路径可以是相对的；下面会切目录，先按当前目录定成绝对路径。
 abs() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
-for v in DOVETAIL_DAILY_TGZ DOVETAIL_CLOISTER_TGZ ALCOVE_E2E_NODE ALCOVE_E2E_DSH ALCOVE_E2E_TOOLDIR; do
+for v in DOVETAIL_DAILY_TGZ DOVETAIL_CLOISTER_TGZ ALCOVE_E2E_NODE ALCOVE_E2E_INDEX_BIN ALCOVE_RUNTIME_MODULES CLOISTER_E2E_DAILY_TGZ; do
   if [ -n "${!v:-}" ]; then export "$v=$(abs "${!v}")"; fi
 done
 
-case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) PLAT=darwin-arm64 ;;
-  Darwin-x86_64) PLAT=darwin-amd64 ;;
-  *) PLAT="" ;;
-esac
-RT="$ROOT/resources/$PLAT/runtime"
-export ALCOVE_E2E_NODE="${ALCOVE_E2E_NODE:-$RT/node}"
-export ALCOVE_E2E_DSH="${ALCOVE_E2E_DSH:-$RT/node_modules/@deepseek-ai/dsh/lib/bin.js}"
-if [ -z "${ALCOVE_E2E_TOOLDIR:-}" ] && [ -d "$RT/bin" ]; then export ALCOVE_E2E_TOOLDIR="$RT/bin"; fi
-[ -x "$ALCOVE_E2E_NODE" ] && [ -f "$ALCOVE_E2E_DSH" ] || fail "no runtime: set ALCOVE_E2E_NODE and ALCOVE_E2E_DSH, or stage one with installer/stage-runtime.sh"
+. "$ROOT/e2e/device-env.sh"
+device_runtime
 [ -n "${DATABASE_URL:-}" ] || fail "DATABASE_URL is needed (a Postgres that may CREATE DATABASE)"
 
 repo() { (cd "${1:-$ROOT/../$2}" 2>/dev/null && pwd) || fail "no $2 checkout: set $3"; }
-DOVETAIL=$(repo "${DOVETAIL_DIR:-}" precinct-dovetail DOVETAIL_DIR)
+DOVETAIL=$(repo "${DOVETAIL_DIR:-}" "${DOVETAIL_SIBLING}" DOVETAIL_DIR)
 CLOISTER=$(repo "${CLOISTER_DIR:-}" precinct-cloister CLOISTER_DIR)
 GATEHOUSE=$(repo "${GATEHOUSE_DIR:-}" precinct-gatehouse GATEHOUSE_DIR)
 [ -d "$CLOISTER/node_modules" ] || fail "precinct-cloister has no node_modules: run npm ci there first"
@@ -68,7 +61,7 @@ pack() { # pack <plugin folder name>：打包并把包的路径留在 PACKED 里
   "$W/dovetail" pack "$DOVETAIL/plugins/alcove/$1" -o "$W/out" >/dev/null || fail "packing the $1 plugin failed"
   PACKED=$(ls "$W"/out/precinct-"$1"-*.tgz) || fail "no $1 package came out of the pack"
 }
-if [ -z "${DOVETAIL_DAILY_TGZ:-}" ]; then pack daily; DOVETAIL_DAILY_TGZ=$PACKED; fi
+daily_packages org
 if [ -z "${DOVETAIL_CLOISTER_TGZ:-}" ]; then pack cloister; DOVETAIL_CLOISTER_TGZ=$PACKED; fi
 for f in "$DOVETAIL_DAILY_TGZ" "$DOVETAIL_CLOISTER_TGZ"; do [ -f "$f" ] || fail "no plugin package at $f"; done
 export DOVETAIL_DAILY_TGZ DOVETAIL_CLOISTER_TGZ
@@ -83,11 +76,11 @@ printf '\n== 编译 e2e\n'
 printf '\n== 起 Cloister（%s）\n' "$CLOISTER"
 PORT=$("$ALCOVE_E2E_NODE" -e 's=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
 export ALCOVE_E2E_GATEWAY_LISTEN="127.0.0.1:$PORT"
-# 云端的 bot 用随包的 dsh：ALCOVE_E2E_DSH 是 <node_modules>/@deepseek-ai/dsh/lib/bin.js。
-DSH_MODULES=$(cd "$(dirname "$ALCOVE_E2E_DSH")/../../.." && pwd)
+npm install --prefix "$W/cloud-dsh" --no-audit --no-fund --silent @deepseek-ai/dsh@0.2.1-rc.5
+DSH_MODULES="$W/cloud-dsh/node_modules"
 # 云端的引擎闲 10 秒就退：本机设的提醒在云端到点时没有引擎在跑，云端自己发出（引擎还没听说），切回本机时要先交给引擎。
 # 云端的引擎装的是上面打好的 daily 包（以 root 起的云不在调用者的检出里构建）。
-CLOUD_ENV=(CLOISTER_E2E_GATEWAY_URL="http://127.0.0.1:$PORT" CLOISTER_E2E_ENGINE=1 CLOISTER_E2E_DAILY_IDLE_S=10 DOVETAIL_DIR="$DOVETAIL" DSH_NODE_MODULES="$DSH_MODULES" CLOISTER_E2E_DAILY_TGZ="$DOVETAIL_DAILY_TGZ")
+CLOUD_ENV=(CLOISTER_E2E_GATEWAY_URL="http://127.0.0.1:$PORT" CLOISTER_E2E_ENGINE=1 CLOISTER_E2E_DAILY_IDLE_S=10 DOVETAIL_DIR="$DOVETAIL" DSH_NODE_MODULES="$DSH_MODULES" CLOISTER_E2E_DAILY_TGZ="$CLOUD_DAILY")
 if [ -n "$SUDO" ]; then
   # sudo 不带调用者的环境：要的变量逐个交过去（HOME 不交，root 的 Go 与 npm 缓存不写进调用者的家目录）。
   CLOUD_ENV+=(CLOISTER_E2E_SANDBOX=1 "PATH=$PATH" "DATABASE_URL=$DATABASE_URL" "CONTAINERD_ADDRESS=${CONTAINERD_ADDRESS:-/run/containerd/containerd.sock}")
@@ -109,7 +102,8 @@ done
 . "$W/cloud.env"
 
 printf '\n== 跑整链（网关 %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN"
-# 失败时也要往下走：pipefail 加 set -e 会在这一行直接退出，云端的日志就打不出来了。
+# 失败时也要往下走：pipefail 加 set -e 会在管道失败时直接退出，云端的日志就打不出来了。
+device_env
 (cd "$ROOT/e2e" && "$W/e2e.test" -test.run '^TestOrgChain$' -test.count=1 -test.v) 2>&1 | tee "$W/test.log" || true
 # 测试自己会在缺东西时跳过，跳过的退出码也是 0：这里只认它真的跑过并通过。
 grep -q -- '^--- PASS: TestOrgChain' "$W/test.log" || { tail -150 "$W/cloud.log" >&2; fail "TestOrgChain did not run to a pass (skipped or not run)"; }

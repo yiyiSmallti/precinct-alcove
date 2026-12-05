@@ -208,7 +208,9 @@ func verifyWeComToken(ctx context.Context, client *http.Client, apiBase, corpID,
 	if sub == "" {
 		return nil, errors.New("企业微信用户信息缺少 userid / open_userid")
 	}
-	effectiveCorp := firstNonEmpty(corpID, out.CorpID)
+	// The corp namespace must come from the identity provider's answer; the
+	// caller-supplied corpID is only a fallback when the IdP omits it.
+	effectiveCorp := firstNonEmpty(out.CorpID, corpID)
 	if effectiveCorp != "" {
 		sub = effectiveCorp + "/" + sub
 	}
@@ -368,24 +370,25 @@ func startLoopbackCallback(state string) (redirectURI string, waitCode func(cont
 			}
 			q := r.URL.Query()
 			if q.Get("state") != state {
+				// Any local process or web page can hit the loopback port; a
+				// request without the right state must not affect the login.
 				http.Error(w, "state mismatch", http.StatusBadRequest)
-				errCh <- errors.New("OAuth state mismatch")
 				return
 			}
 			if e := q.Get("error"); e != "" {
 				http.Error(w, "authorization failed: "+e, http.StatusBadRequest)
-				errCh <- fmt.Errorf("OAuth error: %s", e)
+				sendOnce(errCh, fmt.Errorf("OAuth error: %s", e))
 				return
 			}
 			code := q.Get("code")
 			if code == "" {
 				http.Error(w, "missing code", http.StatusBadRequest)
-				errCh <- errors.New("missing OAuth code")
+				sendOnce(errCh, errors.New("missing OAuth code"))
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = io.WriteString(w, "<html><body><h3>Alcove 设备认证已完成，可关闭此页面。</h3></body></html>")
-			codeCh <- code
+			sendOnce(codeCh, code)
 		}),
 	}
 	go srv.Serve(ln)
@@ -406,6 +409,15 @@ func startLoopbackCallback(state string) (redirectURI string, waitCode func(cont
 		}
 	}
 	return redirectURI, waitCode, cleanup, nil
+}
+
+// sendOnce delivers v without blocking the callback handler if a result is
+// already pending (repeated callbacks are ignored).
+func sendOnce[T any](ch chan T, v T) {
+	select {
+	case ch <- v:
+	default:
+	}
 }
 
 func firstNonEmpty(vals ...string) string {

@@ -375,8 +375,13 @@ func TestMeshMultiDeviceE2EEAndRemoteControl(t *testing.T) {
 		t.Fatalf("expected devA to discover only same-account devC, got %+v", discovered)
 	}
 
-	// Pair devA -> devC using the discovered same-account presence (must fall back to blind relay since devC has no direct listener).
-	rcAC, err := devA.Mesh.PairAccountPeer(ctx, discovered[0])
+	// Pair devA -> devC using the discovered same-account presence.
+	// Also inject devA's own listener address into presence.Addrs to simulate
+	// hitting our own 127.0.0.1:29443 on another network; dialAndHandshake must
+	// reject the self-connection on device-ID mismatch and fall back to the relay.
+	presC := discovered[0]
+	presC.Addrs = append([]string{devA.Mesh.DirectAddrs()[0]}, presC.Addrs...)
+	rcAC, err := devA.Mesh.PairAccountPeer(ctx, presC)
 	if err != nil {
 		t.Fatalf("PairAccountPeer(A->C): %v", err)
 	}

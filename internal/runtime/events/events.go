@@ -314,7 +314,7 @@ func (s *Session) applyEvent(e event) bool {
 	switch e.Type {
 	case "user/message":
 		var m message
-		if json.Unmarshal(e.Data, &m) != nil || m.Source.Kind != "user" {
+		if json.Unmarshal(e.Data, &m) != nil || (m.Source.Kind != "user" && m.Source.Kind != "plugin") {
 			return false // runtime context and other injected messages
 		}
 		s.add(&Entry{Kind: User, Text: textOf(m.Content)})
