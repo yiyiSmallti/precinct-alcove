@@ -145,7 +145,7 @@ func (s *Session) appendText(field *string, add string, max int) {
 	g.b.WriteString(add)
 	v := g.b.String()[g.skip:]
 	if max > 0 {
-		v = tail(v, max)
+		v = Tail(v, max)
 	}
 	g.skip = g.b.Len() - len(v)
 	if g.skip > len(v) && g.skip > 4<<10 {
@@ -770,8 +770,8 @@ func (s *Session) applyLive(params json.RawMessage) bool {
 	return false
 }
 
-// tail is the last max bytes of text, cut on a rune boundary.
-func tail(text string, max int) string {
+// Tail is the last max bytes of text, cut on a rune boundary.
+func Tail(text string, max int) string {
 	if len(text) <= max {
 		return text
 	}

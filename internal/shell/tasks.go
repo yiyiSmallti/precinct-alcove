@@ -291,17 +291,6 @@ func (v *wsView) waitWord(t *taskView) string {
 	return "回答"
 }
 
-// waitingCount is how many tasks of the workspace wait on the user.
-func (v *wsView) waitingCount() int {
-	n := 0
-	for _, t := range v.tasks {
-		if v.waiting(t) {
-			n++
-		}
-	}
-	return n
-}
-
 // newTask shows the new-task page of workspace id.
 func (s *Shell) newTask(id string) {
 	if v := s.view(id); v != nil {

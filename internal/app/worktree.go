@@ -10,7 +10,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // WorktreeAvailable reports whether the workspace can grow task worktrees;
@@ -85,16 +84,6 @@ func worktreeWritableEnv(wt *worktree.Info) (string, error) {
 		paths[i] = canonical(p)
 	}
 	return "ALCOVE_WORKTREE_GIT_WRITABLE=" + strings.Join(paths, string(os.PathListSeparator)), nil
-}
-
-// TaskRuntimeBusy reports whether the task's runtime has a session running.
-func (a *App) TaskRuntimeBusy(w *workspace.Workspace, task *tasks.Task) bool {
-	k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: alrt.NormalizeKind(task.RuntimeKind())}
-	if task.Worktree != nil {
-		k.Worktree = task.Worktree.Name
-	}
-	p := a.Runtimes.Get(k)
-	return p != nil && p.Busy()
 }
 
 // worktreeBusy reports whether any executor in the workspace's worktree

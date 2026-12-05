@@ -161,15 +161,6 @@ func savePrivateKey(priv ed25519.PrivateKey, fallbackPath string, secrets Secret
 	return os.WriteFile(fallbackPath, []byte(encoded), 0o600)
 }
 
-// PubKey decodes the identity's Ed25519 public key.
-func (id *Identity) PubKey() (ed25519.PublicKey, error) {
-	b, err := base64.StdEncoding.DecodeString(id.PublicKey)
-	if err != nil || len(b) != ed25519.PublicKeySize {
-		return nil, errors.New("invalid device public key")
-	}
-	return ed25519.PublicKey(b), nil
-}
-
 // Fingerprint returns a human-readable 16-hex-char fingerprint (XXXX-XXXX-XXXX-XXXX)
 // derived from the SHA-256 hash of an Ed25519 public key.
 func Fingerprint(pub ed25519.PublicKey) string {

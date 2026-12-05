@@ -7,7 +7,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 )
+
+func umask(mask int) int { return syscall.Umask(mask) }
 
 // listen opens a Unix socket at name (an absolute path, or a file name placed
 // in the temp directory) with mode 0600. A stale socket file is replaced.
