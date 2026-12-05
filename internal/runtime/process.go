@@ -254,8 +254,10 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 // is case-insensitive; elsewhere HTTP_PROXY and http_proxy are distinct twins.
 func launchEnv(spec LaunchSpec) []string {
 	var env []string
+	// Names fold case only on Windows, so HTTP_PROXY and http_proxy both
+	// survive elsewhere; host-owned ALCOVE_* names are reserved in any case.
 	same := func(a, b string) bool {
-		if goruntime.GOOS == "windows" {
+		if goruntime.GOOS == "windows" || len(b) >= 7 && strings.EqualFold(b[:7], "ALCOVE_") {
 			return strings.EqualFold(a, b)
 		}
 		return a == b
