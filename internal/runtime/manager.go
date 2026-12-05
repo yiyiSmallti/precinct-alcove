@@ -272,15 +272,23 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				}
 				// Check at reuse, including after waiting for a concurrent
 				// launch. The process environment cannot change in place.
-				if p.Spec.ReadOnly != spec.ReadOnly {
-					if p.Busy() || p.Held() {
+				routeChanged := p.Spec.RouteGeneration != spec.RouteGeneration
+				if routeChanged || p.Spec.ReadOnly != spec.ReadOnly {
+					p.mu.Lock()
+					if len(p.busy) != 0 || p.held || p.prompting != 0 {
+						p.mu.Unlock()
 						m.mu.Unlock()
 						if spec.OnCleanup != nil {
 							spec.OnCleanup()
 						}
+						if routeChanged {
+							return nil, errors.New("模型路由已变更，等待旧运行时空闲后重试")
+						}
 						return nil, errors.New("工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试")
 					}
-					first := p.markStopping()
+					first := !p.stopping
+					p.stopping = true
+					p.mu.Unlock()
 					m.mu.Unlock()
 					if first {
 						_ = p.shutdown(0)

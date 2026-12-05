@@ -22,6 +22,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 )
@@ -41,7 +42,7 @@ func TestOrgWorkspace(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
@@ -53,6 +54,7 @@ func TestOrgWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 	a.Sidecars.Services.Log = rec.log
 
 	personal, err := fakemodel.Start(1)
@@ -148,9 +150,10 @@ func TestOrgWorkspace(t *testing.T) {
 	pdir := filepath.Join(work, "personal-ws")
 	os.MkdirAll(pdir, 0o755)
 	pw, err := a.CreateWorkspace(ctx, "个人", pdir)
-	if err == nil {
-		p, err = a.OpenWorkspace(ctx, pw.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
+	p, err = a.OpenWorkspace(ctx, pw.ID)
 	if err == nil {
 		err = turn(ctx, p, "personal-"+fmt.Sprint(time.Now().UnixNano()))
 	}
@@ -180,6 +183,10 @@ func TestOrgWorkspace(t *testing.T) {
 		var ev map[string]any
 		json.Unmarshal([]byte(strings.TrimPrefix(line, "sessionIdle ")), &ev)
 		return ev, nil
+	}
+	// Legacy task records with no Runtime retain the dsh route.
+	for _, id := range []string{"task-asg1", "task-asg2"} {
+		standaloneStoreMust(t, a.Tasks.Put(w.ID, tasks.Task{ID: id}))
 	}
 	_, err = a.Sidecars.Services.PromptSession(ctx, e2ePlugin, w.ID, "task-asg1", "把 hello.txt 写好")
 	var ev map[string]any

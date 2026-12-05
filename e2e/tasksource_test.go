@@ -105,7 +105,7 @@ func TestTaskSource(t *testing.T) {
 	var confirmMu sync.Mutex
 	confirms := 0
 	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: sh, SidecarUI: rec,
@@ -655,14 +655,7 @@ func TestTaskSource(t *testing.T) {
 	// here the test calls that entry point directly, the answerer being
 	// the real shell.
 	// Personal workspaces default to Index now (ADR 0009); these two are dsh tasks on purpose.
-	if st, serr := a.Settings(); serr == nil {
-		st.DefaultRuntime = alrt.KindDSH
-		if serr = a.SaveSettings(st); serr != nil {
-			t.Fatal(serr)
-		}
-	} else {
-		t.Fatal(serr)
-	}
+	useDSH(t, a)
 	nd1 := cmd("task.start", map[string]any{"id": "d1", "title": "dsh 带 worktree", "prompt": "write something", "worktree": "dshwt"})
 	err = waitLog("cmd "+nd1+" ok ", 20*time.Second)
 	nd2 := cmd("task.start", map[string]any{"id": "d2", "title": "dsh 不带 worktree", "prompt": "write more"})

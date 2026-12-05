@@ -53,10 +53,10 @@ func (s Settings) RuntimeFor(origin string) string {
 			return alrt.NormalizeKind(s.DailyTaskRuntime)
 		}
 	}
-	if origin == "" && s.DefaultRuntime == "" {
+	if s.DefaultRuntime == "" {
 		return alrt.KindIndex
 	}
-	return alrt.NormalizeKind(s.DefaultRuntime)
+	return s.DefaultRuntime
 }
 
 func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) error {
