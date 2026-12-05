@@ -59,7 +59,7 @@ func TestStreaming(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
 	})
