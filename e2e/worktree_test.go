@@ -95,7 +95,7 @@ func TestWorktree(t *testing.T) {
 	newApp := func() (*app.App, error) {
 		pub, _, _ := ed25519.GenerateKey(nil)
 		a, err := app.New(app.Config{
-			DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+			DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 			Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 			TrustedKeys: []ed25519.PublicKey{pub}, Secrets: secrets,
 			Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: &recorder{ui: map[string]sidecar.Contribution{}},
