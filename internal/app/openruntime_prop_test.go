@@ -1,0 +1,179 @@
+//go:build !windows
+
+package app
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"pgregory.net/rapid"
+
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+)
+
+// TestMain lets the test binary stand in for a runtime executor: started
+// with ALCOVE_PROP_FAKE_RUNTIME=1 it speaks just enough of the runtime
+// protocol (initialize after FAKE_INIT_MS, shutdown).
+func TestMain(m *testing.M) {
+	if os.Getenv("ALCOVE_PROP_FAKE_RUNTIME") == "1" {
+		fakeRuntime()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func fakeRuntime() {
+	initMS, _ := strconv.Atoi(os.Getenv("FAKE_INIT_MS"))
+	out := bufio.NewWriter(os.Stdout)
+	send := func(v any) {
+		b, _ := json.Marshal(v)
+		out.Write(append(b, '\n'))
+		out.Flush()
+	}
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 1<<20), 1<<20)
+	for in.Scan() {
+		var req struct {
+			ID     *json.RawMessage `json:"id"`
+			Method string           `json:"method"`
+		}
+		if json.Unmarshal(in.Bytes(), &req) != nil || req.ID == nil {
+			continue
+		}
+		switch req.Method {
+		case "initialize":
+			time.Sleep(time.Duration(initMS) * time.Millisecond)
+			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"serverInfo": map[string]string{"name": "fake", "version": "0"}}})
+		case "shutdown":
+			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": nil})
+			return
+		default:
+			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32601, "message": "no"}})
+		}
+	}
+}
+
+// TestProp_OpenRuntimeSurvivesOwnerFlips: a plugin attaching a personal
+// workspace and detaching it again (workspace.attach / workspace.detach,
+// each stopping the workspace's runtimes) at any moment while a task opens
+// its runtime never makes the open hand back a runtime that is being
+// stopped, or fail because a launch it raced with was stopped; it either
+// fails because it saw the workspace owned at that moment, or returns the
+// live runtime the manager holds for the workspace.
+//
+// Covers cce1efe (#72), app part: "App 增加 wsEpoch，attachWorkspace/
+// detachWorkspace 递增，openRuntime 发现期间发生变更或进程已在停止则重试";
+// "App.openRuntime 捕获 ErrRestarted 后重走 LaunchHook 重试".
+func TestProp_OpenRuntimeSurvivesOwnerFlips(t *testing.T) {
+	if f := flag.Lookup("rapid.checks"); f != nil && f.Value.String() == "100" {
+		f.Value.Set("25") // each check launches processes
+		defer f.Value.Set("100")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := t
+	rapid.Check(t, func(t *rapid.T) {
+		dir, err := os.MkdirTemp(outer.TempDir(), "app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := New(Config{DataDir: filepath.Join(dir, "data"), Secrets: &memSecrets{m: map[string][]byte{}}, MeshListenAddr: "-"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		// The owner plugin, recorded as installed (no package, no sidecar).
+		const owner = "@prop/owner"
+		if err := os.MkdirAll(a.Plugins.Dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rec, _ := json.Marshal(map[string]any{owner: map[string]any{"name": owner, "version": "1.0.0"}})
+		if err := os.WriteFile(filepath.Join(a.Plugins.Dir, "installed.json"), rec, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		initMS := rapid.IntRange(0, 40).Draw(t, "initMs")
+		if err := a.Runtimes.RegisterProvider(alrt.ProviderSpec{
+			Kind: "fake", Command: exe, Mode: "native",
+			// Should the variables ever not reach the child, it runs no
+			// tests instead of the whole suite (which would launch more).
+			Args: []string{"-test.run=^$"},
+			Env:  []string{"ALCOVE_PROP_FAKE_RUNTIME=1", "FAKE_INIT_MS=" + strconv.Itoa(initMS), "GORACE=atexit_sleep_ms=0"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		wsDir := filepath.Join(dir, "ws")
+		if err := os.MkdirAll(wsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		w, err := a.CreateWorkspace(context.Background(), "ws", wsDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		attachAfter := time.Duration(rapid.IntRange(0, initMS+10).Draw(t, "attachAfterMs")) * time.Millisecond
+		heldFor := time.Duration(rapid.IntRange(0, 15).Draw(t, "ownedForMs")) * time.Millisecond
+		flip := rapid.Bool().Draw(t, "flip")
+
+		type res struct {
+			p   *alrt.Process
+			err error
+			// whether p was already being stopped when the open returned
+			stoppingAtReturn bool
+		}
+		ch := make(chan res, 1)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		go func() {
+			p, err := a.openRuntime(ctx, w.ID, "fake", nil)
+			r := res{p: p, err: err}
+			if p != nil {
+				r.stoppingAtReturn = p.Stopping()
+			}
+			ch <- r
+		}()
+		var r res
+		if flip {
+			time.Sleep(attachAfter)
+			if err := a.attachWorkspace(ctx, owner, w.ID); err != nil {
+				t.Fatalf("attach: %v", err)
+			}
+			time.Sleep(heldFor)
+			if err := a.detachWorkspace(ctx, owner, w.ID); err != nil {
+				t.Fatalf("detach: %v", err)
+			}
+		}
+		r = <-ch
+		if r.err != nil {
+			if strings.Contains(r.err.Error(), "belongs to") {
+				return // it read the workspace while the plugin owned it
+			}
+			t.Fatalf("open failed (flip=%v after %v, owned %v): %v (restarted: %v)", flip, attachAfter, heldFor, r.err, errors.Is(r.err, alrt.ErrRestarted))
+		}
+		if r.stoppingAtReturn {
+			t.Fatalf("open returned a runtime that was already being stopped (flip after %v, owned %v)", attachAfter, heldFor)
+		}
+		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: "fake"}
+		if cur := a.Runtimes.Get(k); cur != r.p {
+			// The open finished before the flip stopped it: that is a later
+			// change, not a stale result. Only a runtime stopped before the
+			// open returned is wrong, checked above.
+			if !flip {
+				t.Fatalf("open returned a runtime the manager does not hold")
+			}
+		}
+	})
+}
