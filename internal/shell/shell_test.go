@@ -54,7 +54,11 @@ func (s *memSecrets) Delete(k string) error {
 
 func newShell(t *testing.T) (*Shell, *ui.Tester) {
 	t.Helper()
-	a, err := app.New(app.Config{DataDir: t.TempDir(), AlcoveVersion: "0.1.0", Secrets: &memSecrets{m: map[string][]byte{}}})
+	index := filepath.Join(t.TempDir(), "index.js")
+	if err := os.WriteFile(index, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.New(app.Config{DataDir: t.TempDir(), AlcoveVersion: "0.1.0", IndexBin: index, Secrets: &memSecrets{m: map[string][]byte{}}})
 	if err != nil {
 		t.Fatal(err)
 	}

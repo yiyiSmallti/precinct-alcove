@@ -46,11 +46,6 @@ func TestDiff(t *testing.T) {
 	r := &report{t: t, title: "diff 查看 e2e（ADR 0008 · M6 block 3）", file: "diff.md"}
 	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	// The workspace is a git repository with an ignored dependency dir.
 	wsDir := filepath.Join(work, "repo")
 	os.MkdirAll(filepath.Join(wsDir, "node_modules", "pkg"), 0o755)
@@ -68,7 +63,7 @@ func TestDiff(t *testing.T) {
 	pub, _, _ := ed25519.GenerateKey(nil)
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		Node:        base.Node,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: &recorder{ui: map[string]sidecar.Contribution{}},
 	})

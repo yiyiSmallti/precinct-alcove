@@ -22,7 +22,6 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakeopenai"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
-	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -189,7 +188,7 @@ func TestRuntimePromptWire(t *testing.T) {
 		if out, err := exec.Command("go", "build", "-o", exe, "./fakeruntime").CombinedOutput(); err != nil {
 			t.Fatalf("build fakeruntime: %v: %s", err, out)
 		}
-		p, err := alrt.Launch(ctx, &dsh.CLI{Home: work}, alrt.LaunchSpec{Command: exe, Cwd: work, Env: []string{"FAKE_RUNTIME_WRITE=1"}})
+		p, err := alrt.Launch(ctx, alrt.LaunchSpec{Command: exe, Cwd: work, Env: []string{"FAKE_RUNTIME_WRITE=1"}})
 		standaloneStoreMust(t, err)
 		defer p.Stop(0)
 		id, err := p.PromptText(ctx, "legacy", "legacy text")
@@ -207,7 +206,7 @@ func TestRuntimePromptWire(t *testing.T) {
 			t.Skip("set the Index e2e environment")
 		}
 		home := filepath.Join(work, ".alcove-index")
-		p, err := alrt.Launch(ctx, &dsh.CLI{Home: work, Node: node}, alrt.LaunchSpec{Command: node, Kind: alrt.KindIndex, Args: []string{index, "--home", home}, Cwd: work, RuntimeModules: modules})
+		p, err := alrt.Launch(ctx, alrt.LaunchSpec{Command: node, Kind: alrt.KindIndex, Args: []string{index, "--home", home}, Cwd: work, RuntimeModules: modules, Node: node})
 		standaloneStoreMust(t, err)
 		defer p.Stop(0)
 		system := "wire system instruction"

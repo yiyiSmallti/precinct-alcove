@@ -3,7 +3,6 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -156,9 +155,6 @@ func (s *Shell) planCard(c *ui.Context, pal *palette, plan *host.Plan) {
 				ui.Text(c, "它会").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 				for _, cp := range p.Alcove.Capabilities {
 					capLine(c, cp)
-				}
-				if len(plan.Profiles) > 0 {
-					ui.Text(c, "装入 profile："+strings.Join(plan.Profiles, "、")).FontSize(11.5).TextColor(t.TextMuted).Padding(2, 0, 0)
 				}
 			})
 		}

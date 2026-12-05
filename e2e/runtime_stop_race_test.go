@@ -37,7 +37,7 @@ func TestRuntimeStopRace(t *testing.T) {
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	m := &alrt.Manager{CLI: cli}
+	m := &alrt.Manager{Node: cli.Node}
 	defer m.StopAll()
 
 	spec := alrt.LaunchSpec{
@@ -48,6 +48,7 @@ func TestRuntimeStopRace(t *testing.T) {
 		Env:         []string{"DEEPSEEK_API_KEY=sk-e2e-not-a-real-key", "DEEPSEEK_BASE_URL=" + model.URL},
 		IdleTimeout: -1,
 	}
+	spec = cli.launchSpec(spec)
 	key := alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd}
 
 	t.Run("ensure_while_stopping", func(t *testing.T) {

@@ -30,7 +30,7 @@ func (a *App) orgStartCheck(ctx context.Context, w *workspace.Workspace, rtKind 
 	}
 	// Read-only period: the executor must enforce read-only.
 	switch alrt.NormalizeKind(rtKind) {
-	case alrt.KindDSH, alrt.KindIndex:
+	case alrt.KindIndex:
 		return ""
 	}
 	prov, ok := a.Runtimes.Provider(rtKind)

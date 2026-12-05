@@ -262,7 +262,7 @@ func TestMultiRuntime(t *testing.T) {
 	}
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
+	base := legacyCLI(t, work)
 	dshVer, _ := base.Version(ctx)
 
 	localPi := findLocalBin(
@@ -522,7 +522,7 @@ func TestMultiRuntime(t *testing.T) {
 		return nil
 	}
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
+	_, err = packDir(filepath.Join("..", "bridge"), work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,11 +536,8 @@ func TestMultiRuntime(t *testing.T) {
 		DataDir:         filepath.Join(work, "data"),
 		AlcoveVersion:   "0.1.0",
 		Node:            base.Node,
-		DSHBin:          base.Bin,
 		IndexBin:        indexBin,
 		RuntimeModules:  os.Getenv("ALCOVE_RUNTIME_MODULES"),
-		ToolDirs:        base.ToolDirs,
-		BridgeTgz:       bridgeTgz,
 		TrustedKeys:     []ed25519.PublicKey{pub},
 		Secrets:         &memSecrets{m: map[string][]byte{}},
 		Answerer:        ans,
@@ -889,10 +886,7 @@ func TestMultiRuntime(t *testing.T) {
 	}
 	r.step("插件技能 native 隔离：已装插件的 profile 也不注入，父进程/provider 变量不泄漏", nativeErr, "")
 
-	for _, kind := range []string{alrt.KindDSH, alrt.KindIndex, "pi", "codex"} {
-		if kind == alrt.KindDSH {
-			a.RefreshBridge(ctx, ws.ID)
-		}
+	for _, kind := range []string{"dsh", alrt.KindIndex, "pi", "codex"} {
 		proc, oerr := a.OpenWorkspaceRuntime(ctx, ws.ID, kind)
 		if oerr != nil {
 			r.step(fmt.Sprintf("[%s] 启动个人工作区运行时", kind), oerr, "")
@@ -922,7 +916,7 @@ func TestMultiRuntime(t *testing.T) {
 			} else {
 				first := bodies[0]
 				quotedPath, _ := json.Marshal(pluginSkillFile)
-				if !strings.Contains(first, "mr-plugin-plain") || !strings.Contains(first, "PLUGIN-SKILL-MARK") || (kind != alrt.KindDSH && !strings.Contains(first, strings.Trim(string(quotedPath), `"`))) {
+				if !strings.Contains(first, "mr-plugin-plain") || !strings.Contains(first, "PLUGIN-SKILL-MARK") || (kind != "dsh" && !strings.Contains(first, strings.Trim(string(quotedPath), `"`))) {
 					catalogErr = errors.New("first request missing plain plugin skill catalog/path")
 				} else if strings.Contains(first, "mr-plugin-disabled") || strings.Contains(first, "PLUGIN-DISABLED-MARK") {
 					catalogErr = errors.New("disabled plugin skill exposed to model")
@@ -967,7 +961,7 @@ func TestMultiRuntime(t *testing.T) {
 						break
 					}
 				}
-				if perr == nil && kind != alrt.KindDSH {
+				if perr == nil && kind != "dsh" {
 					for _, want := range []string{"precinct-github-cli", "browser_open"} {
 						if !strings.Contains(reqBody, want) {
 							perr = fmt.Errorf("adapter request body missing %q", want)
@@ -1009,7 +1003,7 @@ func TestMultiRuntime(t *testing.T) {
 		r.step(fmt.Sprintf("[%s] ask_user_question 经桥接调起提问表单并回传答案", kind), qerr, "")
 
 		// (d) Browser tool call over oriel/2 for Index, Pi, and Codex.
-		if kind != alrt.KindDSH {
+		if kind != "dsh" {
 			beforeOpen := orielSrv.openedCount()
 			targetURL := "https://example.com/" + kind
 			_, berr := proc.PromptText(ctx, sid, "STEP-BROWSER:"+targetURL)
@@ -1048,13 +1042,13 @@ func TestMultiRuntime(t *testing.T) {
 	}
 
 	// Missing store folders are defects and must be reported on launch.
-	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: alrt.KindDSH}); err != nil {
+	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: "dsh"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(skillRoot, skillRoot+"-missing"); err != nil {
 		t.Fatal(err)
 	}
-	missingProc, missingErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindDSH)
+	missingProc, missingErr := a.OpenWorkspaceRuntime(ctx, ws.ID, "dsh")
 	if err := os.Rename(skillRoot+"-missing", skillRoot); err != nil {
 		t.Fatal(err)
 	}
@@ -1085,10 +1079,10 @@ func TestMultiRuntime(t *testing.T) {
 	if err := a.Personal.PutSkill(personal.Skill{Name: "mr-plugin-plain", Description: "PERSONAL-PLUGIN-PRIORITY", Body: "Personal wins.", Source: "user"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: alrt.KindDSH}); err != nil {
+	if err := a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: "dsh"}); err != nil {
 		t.Fatal(err)
 	}
-	priorityProc, priorityErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindDSH)
+	priorityProc, priorityErr := a.OpenWorkspaceRuntime(ctx, ws.ID, "dsh")
 	priorityStart := len(modelSrv.Bodies())
 	if priorityErr == nil {
 		_, priorityErr = priorityProc.PromptText(ctx, "skill-priority", "CHECK-SKILL-PRIORITY")

@@ -44,10 +44,6 @@ func TestMarketDefault(t *testing.T) {
 	ctx := t.Context()
 	work := shortTemp(t)
 	dsh := testCLI(t, work)
-	bridge, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	ver, err := dsh.Version(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +61,7 @@ func TestMarketDefault(t *testing.T) {
 		ui := &pages{m: map[string]string{}}
 		cfg := app.Config{
 			DataDir: data, AlcoveVersion: "0.1.3",
-			Node: dsh.Node, DSHBin: dsh.Bin, ToolDirs: dsh.ToolDirs, BridgeTgz: bridge,
+			Node:        dsh.Node,
 			TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 			SidecarUI: ui, Preinstall: []string{marketPackage},
 		}

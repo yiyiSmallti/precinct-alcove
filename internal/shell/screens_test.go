@@ -294,7 +294,7 @@ func TestScreens(t *testing.T) {
 		s.settings.DefaultCredential = "c2"
 		s.settings.ReasoningEffort = "high"
 		// Model facts from the runtime's catalog, when one is given.
-		s.App.Catalog = catalog.FromDSHBin(os.Getenv("ALCOVE_E2E_DSH"))
+		s.App.Catalog = catalog.FromModules(os.Getenv("ALCOVE_RUNTIME_MODULES"))
 
 		s.form = credForm{open: true, provider: "Kimi（月之暗面）", protocol: credentials.Protocols[0].Name}
 		s.mu.Unlock()
@@ -412,7 +412,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.plan = &host.Plan{Package: &pkg.Package{Name: "@precinct/dovetail", Version: "0.1.1", Description: "插件市场：从签名索引浏览、安装和更新 Alcove 插件",
 			Alcove: &pkg.Alcove{Capabilities: []string{"settings_page", "sidebar_item", "plugin_install"}}},
-			Profiles: []string{"alcove-plugins"}, Replaces: &host.Installed{Name: "@precinct/dovetail", Version: "0.1.0"}}
+			Replaces: &host.Installed{Name: "@precinct/dovetail", Version: "0.1.0"}}
 		s.planFrom = "@precinct/dovetail"
 		s.mu.Unlock()
 		shot("plugin-plan")

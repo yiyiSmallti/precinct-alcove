@@ -52,15 +52,11 @@ func TestPersonalContext(t *testing.T) {
 	r := &report{t: t, title: "个人上下文 e2e：画像与全局技能只进个人工作区，插件读取个人对话（SPEC 3.1、3.2）", file: "personal-context.md"}
 	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		Node:        base.Node,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
 	})

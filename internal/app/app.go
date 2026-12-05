@@ -26,13 +26,11 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
-	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
-	"github.com/yiyiSmallti/precinct-alcove/internal/profile"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -42,12 +40,10 @@ type Config struct {
 	ReadSystemProxy netproxy.Reader
 	DataDir         string // <数据目录>
 	AlcoveVersion   string
-	Node, DSHBin    string   // bundled Node and dsh entry script
-	RuntimeModules  string   // Alcove-owned node_modules containing pi-ai
-	IndexBin        string   // bundled Index runtime entry script (index/bin.js)
-	ToolDirs        []string // bundled pnpm etc., prepended to PATH for dsh
-	BridgeTgz       string   // the shipped alcove-bridge package
-	TrustedKeys     []ed25519.PublicKey
+	Node            string
+	RuntimeModules  string              // Alcove-owned node_modules containing pi-ai
+	IndexBin        string              // bundled Index runtime entry script (index/bin.js)
+	TrustedKeys     []ed25519.PublicKey // first entry is the built-in first-party key
 	AllowUnsigned   bool
 	Secrets         credentials.SecretStore // nil: the system credential store
 	Answerer        alrt.Answerer           // approval cards and question forms
@@ -196,24 +192,20 @@ type Appearance struct {
 type App struct {
 	// claims are runtimes of plugins' own profiles other plugins hold.
 	claims           claims
-	noDSH            sync.Once
 	proxyNotice      sync.Once
 	proxyReadNotice  sync.Once
-	profileMu        sync.Mutex
 	pluginVersionsMu sync.RWMutex // launch preparation must finish before version reclamation
 	// pluginChan is alcove-plugin/1, the host channel of plugins' MCP servers.
 	pluginChan pluginChannel
 
 	Layout     paths.Layout
 	Identity   *identity.Identity
-	CLI        *dsh.CLI
 	Creds      *credentials.Store
 	Workspaces *workspace.Store
 	Tasks      *tasks.Store
 	// Personal is the personal context (paths.Layout.PersonalHome).
 	Personal *personal.Store
 	Plugins  *host.Host
-	Profiles *profile.Assembler
 	Bridge   *alrt.Bridge
 	Runtimes *alrt.Manager
 	Sidecars *sidecar.Manager
@@ -268,7 +260,7 @@ type App struct {
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
 func New(cfg Config) (*App, error) {
 	l := paths.Layout{Root: cfg.DataDir}
-	for _, d := range []string{l.Root, l.Logs(), l.Plugins(), l.DSHHome(), l.IndexHome(), l.RunDir(), l.MeshDir()} {
+	for _, d := range []string{l.Root, l.Logs(), l.Plugins(), l.IndexHome(), l.RunDir(), l.MeshDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
@@ -284,9 +276,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	cli := &dsh.CLI{Node: cfg.Node, Bin: cfg.DSHBin, Home: l.DSHHome(), ToolDirs: cfg.ToolDirs}
-	a := &App{Layout: l, Identity: id, CLI: cli, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
-	cli.Rebuilding = a.rebuildingStore
+	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
 	if err := a.migrateModel(); err != nil {
 		a.pluginLog("host", "warn", fmt.Sprintf("moving the saved model onto its credential: %v", err))
@@ -295,17 +285,14 @@ func New(cfg Config) (*App, error) {
 	a.Tasks = &tasks.Store{Path: l.Tasks(), Dir: l.Transcripts()}
 	a.Personal = &personal.Store{Dir: l.PersonalHome()}
 	a.Plugins = &host.Host{
-		DSH: cli, Dir: l.Plugins(), AlcoveVersion: cfg.AlcoveVersion, GOOS: runtime.GOOS,
+		Dir: l.Plugins(), AlcoveVersion: cfg.AlcoveVersion, GOOS: runtime.GOOS,
 		TrustedKeys: cfg.TrustedKeys, AllowUnsigned: cfg.AllowUnsigned,
-		ResolveProfiles: a.resolveProfiles,
-		Log:             func(msg string) { a.pluginLog("host", "info", msg) },
+		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
-	a.Profiles = &profile.Assembler{DSH: cli, Bridge: cfg.BridgeTgz, Plugins: a.Plugins}
-	a.Plugins.PrepareProfile = a.Profiles.Base
 	a.remote = newRemoteBroker(a, cfg.Answerer)
 	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a}}
 	a.Runtimes = &alrt.Manager{
-		CLI: cli, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
+		Node: cfg.Node, DataDir: l.Root, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
 		OnExit: a.runtimeExited,
 		OnProvidersChanged: func() {
@@ -352,7 +339,7 @@ func New(cfg Config) (*App, error) {
 	a.Sidecars = &sidecar.Manager{
 		OnState:       a.sidecarState,
 		AlcoveVersion: cfg.AlcoveVersion,
-		Env:           []string{"ALCOVE_NODE=" + cfg.Node},
+		Env:           []string{"ALCOVE_NODE=" + cfg.Node, "ALCOVE_DATA_DIR=" + l.Root},
 		Settings: &sidecar.Settings{
 			Dir: l.PluginSettings(),
 			Defaults: map[string]func(json.RawMessage) json.RawMessage{
@@ -395,11 +382,6 @@ func New(cfg Config) (*App, error) {
 // does not stop Alcove.
 func (a *App) Start(ctx context.Context) error {
 	ctx, a.cancel = context.WithCancel(ctx)
-	if a.dshAvailable() {
-		if v, err := a.CLI.Version(ctx); err == nil {
-			a.Sidecars.DSHVersion = v
-		}
-	}
 	// A short name: the endpoint lands in the temp dir (macOS caps socket
 	// paths at 104 bytes) or becomes \\.\pipe\<name> on Windows.
 	a.clearMCPConfigs()
@@ -457,34 +439,10 @@ func (a *App) sidecarSpec(r host.Installed) sidecar.Spec {
 	return spec
 }
 
-// resolveProfiles maps alcove.profiles entries to dsh profiles: "personal"
-// is every workspace profile; any other name is a profile of that name.
-func (a *App) resolveProfiles(name string) []string {
-	if name != profile.Personal {
-		return []string{name}
-	}
-	all, _ := a.Workspaces.All()
-	out := make([]string, 0, len(all))
-	for _, w := range all {
-		if w.OwnerName() == workspace.Personal {
-			out = append(out, w.Profile)
-		}
-	}
-	return out
-}
-
-// CreateWorkspace records a workspace and, when dsh is installed, builds its
-// profile. A failed profile build rolls back the record.
 func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace.Workspace, error) {
 	w, err := a.Workspaces.Create(name, dir)
 	if err != nil {
 		return nil, err
-	}
-	if a.dshAvailable() {
-		if err := a.Profiles.Workspace(ctx, w.Profile); err != nil {
-			a.Workspaces.Remove(w.ID)
-			return nil, err
-		}
 	}
 	a.Sidecars.WorkspaceEvent(ctx, "created", sidecarView(w))
 	return w, nil
@@ -623,14 +581,6 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
 	a.closeWorkspace(w.Profile, w.Dir)
 	a.removeWorkspaceWorktrees(w)
-	// Delete first: if that fails, the plugin records still list the
-	// profile, so a later uninstall can clean it up.
-	if err := a.Profiles.Delete(w.Profile); err != nil {
-		return err
-	}
-	if err := a.Plugins.ForgetProfile(w.Profile); err != nil {
-		return err
-	}
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
 	}
@@ -639,11 +589,11 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 	return nil
 }
 
-// OpenWorkspace returns the workspace's configured runtime, starting it with the
+// OpenWorkspace returns the workspace's Index runtime, starting it with the
 // default credential and the plugins' launch hooks. An attached workspace
 // runs only on its owner's route.
 func (a *App) OpenWorkspace(ctx context.Context, id string) (*alrt.Process, error) {
-	return a.OpenWorkspaceRuntime(ctx, id, a.DefaultRuntimeFor(""))
+	return a.OpenWorkspaceRuntime(ctx, id, alrt.KindIndex)
 }
 
 // OpenWorkspaceRuntime returns the workspace's runtime of kind, starting it
@@ -699,8 +649,7 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 		}
 		// Attached workspaces may run any registered executor (ADR 0008
 		// 决定 8); the org rules are in openOnce.
-		effKind := kind
-		p, err := a.openOnce(ctx, w, effKind, wt)
+		p, err := a.openOnce(ctx, w, kind, wt)
 		if err != nil {
 			if errors.Is(err, alrt.ErrRestarted) && try < 2 {
 				continue
@@ -711,7 +660,7 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 		if wt != nil {
 			wtName = wt.Name
 		}
-		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: effKind, Worktree: wtName}
+		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: kind, Worktree: wtName}
 		now, err := a.Workspaces.Find(id)
 		if err != nil {
 			a.Runtimes.Stop(k)
@@ -754,15 +703,6 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	provReadOnly := false
 	provTitle := ""
 	switch rc.kind {
-	case alrt.KindDSH:
-		if !a.dshAvailable() {
-			return nil, errors.New("dsh 运行时未安装或尚未就绪；请安装 dsh 后重试，或新建 Index 任务")
-		}
-		if err := a.ensureDSHProfile(ctx, w.Profile); err != nil {
-			return nil, err
-		}
-		provReadOnly = true // read-only via the owner hook's DSH_PERMISSION_MODE
-		provTitle = "dsh"
 	case alrt.KindIndex:
 		provReadOnly = true // refuses write/edit/bash under ALCOVE_READ_ONLY
 		provTitle = "Index"
@@ -824,7 +764,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 				return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook gave no model route", w.Name, owner)
 			}
 			route = &pr
-			if rc.kind != alrt.KindDSH && envValue(ownerEnv, "PRECINCT_GATEWAY_URL") != "" {
+			if envValue(ownerEnv, "PRECINCT_GATEWAY_URL") != "" {
 				// Index and managed plugin runtimes read the org gateway
 				// route through the custom-provider translation (SPEC 3.1):
 				// the gateway base, the renewing credentials file and
@@ -838,9 +778,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 			if !provReadOnly {
 				return nil, fmt.Errorf("执行者 %s 做不到只读，工作区只读期间不在组织工作区里拉起", provTitle)
 			}
-			if rc.kind != alrt.KindDSH {
-				customEnv = append(customEnv, "ALCOVE_READ_ONLY=1")
-			}
+			customEnv = append(customEnv, "ALCOVE_READ_ONLY=1")
 		}
 	} else if len(hooks.Providers) > 0 {
 		a.pluginLog("host", "warn", fmt.Sprintf("workspace %s is personal: launch-hook model routes ignored", w.ID))
@@ -862,10 +800,10 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	if wti != nil {
 		wtName = wti.Name
 		dir = wti.Dir()
-		// dsh and Index draw their writable boundary at the session cwd
+		// Index draws their writable boundary at the session cwd
 		// and cannot be widened per path; other runtimes get the git
 		// paths a commit inside the worktree writes (the spike's set).
-		if rc.kind != alrt.KindDSH && rc.kind != alrt.KindIndex {
+		if rc.kind != alrt.KindIndex {
 			if wtEnv, err := worktreeWritableEnv(wti); err == nil {
 				env = append(env, wtEnv)
 			} else {
@@ -966,7 +904,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, MCPConfigEnv)
+		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, MCPConfigEnv)
 	})
 	if native {
 		// Native mode: no SOUL, no credential, no tuning or route env,
@@ -979,6 +917,11 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Env:      append([]string(nil), extra...),
 		})
 	}
+	packages, err := a.pluginPackageDirs(prof)
+	if err != nil {
+		return nil, err
+	}
+	hostEnv := []string{"ALCOVE_PLUGIN_PACKAGES=" + packages}
 	skillDirs, err := a.pluginSkillDirs(prof)
 	if err != nil {
 		return nil, err
@@ -1033,6 +976,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
 			Env:           append(append(append([]string(nil), extra...), soulEnv...), tuning...),
+			HostEnv:       hostEnv,
 			OnCleanup:     soulCleanup,
 			ClearProxyEnv: true,
 		})
@@ -1079,6 +1023,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		Credential: credID,
 		// Plugin variables first: the credentials always win.
 		Env:           append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
+		HostEnv:       hostEnv,
 		OnCleanup:     soulCleanup,
 		ClearProxyEnv: true,
 	})
@@ -1086,6 +1031,34 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 
 // Targets are workspace kinds; a plugin is available before any dsh profile
 // exists. Attached organisation plugins also belong to their own workspaces.
+func (a *App) pluginPackageDirs(prof string) (string, error) {
+	recs, err := a.Plugins.List()
+	if err != nil {
+		return "", err
+	}
+	kind, err := a.pluginWorkspaceKind(prof)
+	if err != nil {
+		return "", err
+	}
+	slices.SortStableFunc(recs, func(left, right host.Installed) int { return left.InstalledAt.Compare(right.InstalledAt) })
+	var dirs []string
+	for _, rec := range recs {
+		if !pluginEnabled(rec, kind) {
+			continue
+		}
+		dir := a.Plugins.PackageDir(rec)
+		if dir == "" {
+			continue
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return "", err
+		}
+		dirs = append(dirs, abs)
+	}
+	return strings.Join(dirs, string(os.PathListSeparator)), nil
+}
+
 func (a *App) pluginSkillDirs(prof string) (string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
@@ -1100,8 +1073,12 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 		if !pluginEnabled(rec, kind) {
 			continue
 		}
+		root := a.Plugins.PackageDir(rec)
+		if root == "" {
+			continue
+		}
 		for _, rel := range rec.SkillDirs {
-			dir, err := filepath.Abs(filepath.Join(a.Plugins.PackageDir(rec), filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))))
+			dir, err := filepath.Abs(filepath.Join(root, filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))))
 			if err == nil {
 				var fi os.FileInfo
 				fi, err = os.Stat(dir)
@@ -1129,6 +1106,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
 			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
+			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") ||
 			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv)) && !p.Busy() && !p.Held() {
 		p.Stop(0)
 	} else if p != nil && p.Spec.Owner != spec.Owner {
@@ -1306,7 +1284,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 			continue
 		}
 		for _, p := range r.Targets {
-			if p == prof && p != profile.Personal && !strings.HasPrefix(p, "ws-") {
+			if p == prof && p != workspace.Personal && !strings.HasPrefix(p, "ws-") {
 				allowed = true
 			}
 		}
@@ -1327,17 +1305,13 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		handle.Home = filepath.Join(cwd, ".alcove-index")
 		rc.command = a.cfg.Node
 		rc.args = []string{a.cfg.IndexBin, "--home", handle.Home}
-	case alrt.KindDSH:
-		if err := a.ensureDSHProfile(ctx, prof); err != nil {
-			return handle, err
+	case "dsh":
+		provider, ok := a.Runtimes.Provider(kind)
+		if !ok {
+			return handle, &jsonrpc.Error{Code: -32021, Message: "dsh 运行时未安装或尚未就绪"}
 		}
-		// As for a workspace (RefreshBridge): a profile made by an older Alcove
-		// gets the shipped bridge before its runtime starts.
-		if a.Runtimes.Get(alrt.Key{Profile: prof, Cwd: cwd}) == nil {
-			if _, err := a.Profiles.RefreshBridge(ctx, prof); err != nil {
-				a.pluginLog("host", "warn", fmt.Sprintf("profile %s: updating the bridge: %v", prof, err))
-			}
-		}
+		rc.command, rc.args = provider.Command, slices.Clone(provider.Args)
+		env = append(slices.Clone(provider.Env), env...)
 	default:
 		return handle, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "unsupported runtime kind"}
 	}
@@ -1354,18 +1328,16 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		pr := hooks.Providers[owner]
 		env = append(hooks.EnvFor(owner), env...)
 		ownerEnv := hooks.EnvBy[owner]
-		if kind != alrt.KindDSH && envValue(ownerEnv, "PRECINCT_GATEWAY_URL") != "" {
+		if envValue(ownerEnv, "PRECINCT_GATEWAY_URL") != "" {
 			env = append(env, orgCustomEnv(ownerEnv, pr.Model)...)
 			pr.Route = "custom"
 		}
 		rc.readOnly = envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1"
 		if rc.readOnly {
-			if kind == alrt.KindDSH {
-				// The requesting plugin's env must not override its owner's policy.
-				env = append(env, "PRECINCT_READ_ONLY=1")
-			} else {
-				env = append(env, "ALCOVE_READ_ONLY=1")
+			if kind != alrt.KindIndex {
+				return handle, fmt.Errorf("执行者 %s 不支持组织只读工作区", kind)
 			}
+			env = append(env, "ALCOVE_READ_ONLY=1")
 		}
 		route = &pr
 	}
@@ -1417,19 +1389,9 @@ func (a *App) attachWorkspace(ctx context.Context, plugin, id string) error {
 	if o := w.OwnerName(); o != workspace.Personal && o != plugin {
 		return fmt.Errorf("%w: workspace %s belongs to %s", sidecar.ErrNotPermitted, w.ID, o)
 	}
-	// A package of the same name the user put there themselves is not
-	// ours to take over (or later remove).
-	if err := a.Plugins.CanAdd(plugin, w.Profile); err != nil {
-		return err
-	}
 	a.bumpWorkspaceEpochLocked(id)
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
-	// Owner first: if adding the package fails, launches still refuse the
-	// personal credential, and detach cleans up.
-	if err := a.Workspaces.SetOwner(id, plugin); err != nil {
-		return err
-	}
-	return a.Plugins.AddToProfile(ctx, plugin, w.Profile)
+	return a.Workspaces.SetOwner(id, plugin)
 }
 
 // detachWorkspace is workspace.detach: the workspace goes back to personal
@@ -1453,23 +1415,6 @@ func (a *App) detachWorkspace(ctx context.Context, plugin, id string) error {
 	}
 	a.bumpWorkspaceEpochLocked(id)
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
-	personal := false
-	recs, err := a.Plugins.List()
-	if err != nil {
-		return err
-	}
-	for _, r := range recs {
-		if r.Name == plugin {
-			for _, t := range r.Targets {
-				personal = personal || t == profile.Personal
-			}
-		}
-	}
-	if !personal {
-		if err := a.Plugins.RemoveFromProfile(ctx, plugin, w.Profile); err != nil {
-			return err
-		}
-	}
 	return a.Workspaces.SetOwner(id, workspace.Personal)
 }
 

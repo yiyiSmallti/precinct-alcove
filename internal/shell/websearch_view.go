@@ -44,10 +44,14 @@ type searchChoice struct {
 // searchChoices: dsh's own, each connected service whose models can
 // search (credentials.SearchEndpoint), and each search API.
 func (s *Shell) searchChoices() []searchChoice {
-	out := []searchChoice{{label: "DeepSeek 自带（默认，要 DeepSeek 的 key）"}}
+	out := []searchChoice{{label: "不联网搜索（dsh 运行时用 DeepSeek 搜索）"}}
 	for _, cr := range s.creds {
 		if _, ok := credentials.SearchEndpoint(cr); ok {
-			out = append(out, searchChoice{label: "用模型搜索 · " + cr.Label, ws: app.WebSearch{Kind: app.SearchModel, Credential: cr.ID}})
+			label := "用模型搜索 · " + cr.Label
+			if cr.Provider == "deepseek-official" {
+				label += "（仅 dsh 运行时）"
+			}
+			out = append(out, searchChoice{label: label, ws: app.WebSearch{Kind: app.SearchModel, Credential: cr.ID}})
 		}
 	}
 	for _, api := range credentials.SearchAPIs {
@@ -72,7 +76,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 	cur := s.settings.WebSearch
 	f := &s.search
 	settingsGroup(c, pal, "联网搜索", func() {
-		prefRow(c, pal, "搜索方式", "任务里的 web_search 用它。模型搜索走 Anthropic 兼容（Messages）的服务，要选支持 web_search 工具的模型；搜索 API 用你自己的 key。修改从任务下次启动开始生效。", func() {
+		prefRow(c, pal, "搜索方式", "任务里的 web_search 用它。DeepSeek 自带搜索仅 dsh 运行时可用；其它模型搜索走 Anthropic 兼容（Messages）的服务，要选支持 web_search 工具的模型；搜索 API 用你自己的 key。修改从任务下次启动开始生效。", func() {
 			choices := s.searchChoices()
 			pick := ""
 			for _, ch := range choices {
@@ -192,7 +196,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			switch {
 			case f.problem != "":
-				ui.Text(c, f.problem+"。任务暂时用 DeepSeek 自带的搜索。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅 dsh 运行时可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.err != "":
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.result != "":

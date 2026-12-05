@@ -1,15 +1,14 @@
 //go:build e2e
 
 // Standalone phase-one failure modes (listed before implementation):
-//   - startup, workspace creation or bridge refresh spawns missing dsh/pnpm;
+//   - startup or workspace creation spawns missing dsh/pnpm;
 //   - an unselected personal conversation is saved as dsh instead of Index;
 //   - Index or the catalog still resolves pi-ai through the dsh tree;
 //   - the UI sends no real request to the fake model or never shows its reply;
 //   - missing dsh is advertised as ready, or profile/plugin setup is attempted;
 //   - a plugin install without dsh is refused before inspecting the archive;
-//   - the optional-dsh notice repeats for each workspace/refresh;
 //   - new daily/scheduled tasks do not inherit the Index default, or old empty-runtime tasks are rewritten
-//     or launched on Index when dsh is present.
+//     or silently launched on Index.
 //
 // Writes e2e/report/standalone.md. No real credentials or external model calls.
 package e2e
@@ -29,7 +28,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakeopenai"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 )
 
@@ -79,6 +77,7 @@ func TestStandalone(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(trapDir, "pnpm"), []byte(fmt.Sprintf("#!/bin/sh\necho called >> %q\nexit 99\n", pnpmLog)), 0700); err != nil {
 				t.Fatal(err)
 			}
+			t.Setenv("PATH", trapDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			model, err := fakeopenai.Start()
 			if err != nil {
 				t.Fatal(err)
@@ -93,7 +92,7 @@ func TestStandalone(t *testing.T) {
 				return "missing standalone prompt"
 			}
 			sh := shell.New(nil)
-			a, err := app.New(app.Config{DataDir: filepath.Join(work, "data"), Node: recorder, DSHBin: bin, IndexBin: index, RuntimeModules: modules, ToolDirs: []string{trapDir}, Secrets: &memSecrets{m: map[string][]byte{}}})
+			a, err := app.New(app.Config{DataDir: filepath.Join(work, "data"), Node: recorder, IndexBin: index, RuntimeModules: modules, Secrets: &memSecrets{m: map[string][]byte{}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -123,22 +122,10 @@ func TestStandalone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a.RefreshBridge(ctx, ws.ID)
-			a.RefreshBridge(ctx, ws.ID)
-			_, profileErr := os.Stat(a.CLI.ProfileDir(ws.Profile))
-			check(mode+": no profile assembled", os.IsNotExist(profileErr), "profile absent after create and repeated RefreshBridge")
-			logBytes, _ := os.ReadFile(filepath.Join(a.Layout.Logs(), "plugins.log"))
-			check(mode+": missing-dsh notice once", strings.Count(string(logBytes), "dsh 未安装；跳过") == 1, "one notice across startup/create/refresh")
-			var dshReady, indexReady, hasDSH bool
-			for _, p := range a.AvailableRuntimes() {
-				if p.Kind == "dsh" {
-					hasDSH, dshReady = true, p.Ready
-				}
-				if p.Kind == "index" {
-					indexReady = p.Ready
-				}
-			}
-			check(mode+": runtime readiness", hasDSH && !dshReady && indexReady, "dsh present in list, ready=false; Index ready=true")
+			_, profileErr := os.Stat(filepath.Join(a.Layout.LegacyDSHHome(), "profiles", ws.Profile))
+			check(mode+": no profile assembled", os.IsNotExist(profileErr), "profile absent after workspace creation")
+			providers := a.AvailableRuntimes()
+			check(mode+": runtime readiness", len(providers) == 1 && providers[0].Kind == "index" && providers[0].Ready, "only Index is built in and ready")
 			m, ok := a.Catalog.Lookup("openai", "gpt-4o")
 			check(mode+": catalog from independent modules", ok && m.Context == 128000, fmt.Sprintf("openai/gpt-4o context=%d", m.Context))
 			deep, ok := a.Catalog.Lookup("deepseek-official", "deepseek-flash")
@@ -203,18 +190,18 @@ func TestStandalone(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		work := shortTemp(t)
-		base := testCLI(t, work)
+		base := legacyCLI(t, work)
 		ver, err := base.Version(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		check("compatibility runtime pinned", ver == "0.2.1-rc.5", ver)
 		recorder, starts := standaloneNode(t, work, node)
-		bridge, err := packDir(filepath.Join("..", "bridge"), work)
+		_, err = packDir(filepath.Join("..", "bridge"), work)
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := app.New(app.Config{DataDir: filepath.Join(work, "data"), Node: recorder, DSHBin: base.Bin, IndexBin: index, RuntimeModules: modules, ToolDirs: base.ToolDirs, BridgeTgz: bridge, Secrets: &memSecrets{m: map[string][]byte{}}})
+		a, err := app.New(app.Config{DataDir: filepath.Join(work, "data"), Node: recorder, IndexBin: index, RuntimeModules: modules, Secrets: &memSecrets{m: map[string][]byte{}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -264,7 +251,7 @@ func TestStandalone(t *testing.T) {
 			t.Fatal(err)
 		}
 		stored, _ = a.Tasks.Get(ws.ID, old.ID)
-		check("old record unchanged", stored.Runtime == "" && p.Spec.Kind == alrt.KindDSH, "Runtime remains empty; launched kind=dsh")
+		check("old record unchanged", stored.Runtime == "" && p.Spec.Kind == "dsh", "Runtime remains empty; launched kind=dsh")
 		check("legacy model request received", strings.Contains(strings.Join(model.Bodies(), "\n"), "LEGACY-DSH-TURN"), "real request reached local fake model")
 		a.Close()
 		calls, _ := os.ReadFile(starts)

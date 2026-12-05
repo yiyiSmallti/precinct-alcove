@@ -6,10 +6,9 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
-
-	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 )
 
 // ErrLocalDisabled is returned while policy executors.local.enabled is false
@@ -27,11 +26,11 @@ type startState struct {
 
 // Key identifies one runtime: a profile and runtime kind run in a directory.
 // Workspaces may have one per Kind (ADR 0005, ADR 0007); plugins with
-// background ensure their own dsh profile.
+// background ensure their own profile.
 type Key struct {
 	Profile string
 	Cwd     string
-	Kind    string // "" and "dsh" both mean KindDSH
+	Kind    string // "" normalizes to KindIndex
 	// Worktree is the task worktree name; "" is the workspace directory
 	// itself. Cwd stays the workspace directory either way, so
 	// StopWorkspace still stops every process of the workspace.
@@ -39,15 +38,11 @@ type Key struct {
 }
 
 func (k Key) norm() Key {
-	kind := NormalizeKind(k.Kind)
-	if kind == KindDSH {
-		kind = ""
-	}
-	k.Kind = kind
+	k.Kind = NormalizeKind(k.Kind)
 	return k
 }
 
-// ProviderSpec describes how to launch a non-dsh runtime registered by a
+// ProviderSpec describes how to launch a runtime registered by a
 // plugin (ADR 0007).
 type ProviderSpec struct {
 	Kind    string
@@ -81,7 +76,8 @@ type ProviderInfo struct {
 
 // Manager starts runtimes on demand and keeps at most one per Key.
 type Manager struct {
-	CLI            *dsh.CLI
+	Node           string
+	DataDir        string
 	IndexBin       string
 	RuntimeModules string
 	IndexHome      string
@@ -122,8 +118,13 @@ type Info struct {
 // RegisterProvider registers or updates a plugin-contributed runtime.
 func (m *Manager) RegisterProvider(spec ProviderSpec) error {
 	kind := NormalizeKind(spec.Kind)
-	if kind == KindDSH || kind == KindIndex {
+	if kind == KindIndex {
 		return fmt.Errorf("runtime kind %q is reserved by Alcove", kind)
+	}
+	// Legacy tasks and their credentials must only reach the dsh package.
+	// The app also verifies the installed package and its signing identity.
+	if kind == "dsh" && spec.Plugin != "@precinct/dsh" {
+		return fmt.Errorf("runtime kind %q is reserved for plugin @precinct/dsh", kind)
 	}
 	if _, err := os.Stat(spec.Command); err != nil {
 		return fmt.Errorf("runtime command %q is not accessible: %w", spec.Command, err)
@@ -197,12 +198,11 @@ func (m *Manager) Provider(kind string) (ProviderSpec, bool) {
 func (m *Manager) Providers() []ProviderInfo {
 	indexReady := false
 	if m.IndexBin != "" {
-		if _, err := os.Stat(m.IndexBin); err == nil {
+		if st, err := os.Stat(m.IndexBin); err == nil && !st.IsDir() {
 			indexReady = true
 		}
 	}
 	out := []ProviderInfo{
-		{Kind: KindDSH, Title: "dsh", Builtin: true, Ready: m.CLI.Available(), ReadOnly: true},
 		{Kind: KindIndex, Title: "Index", Builtin: true, Ready: indexReady, ReadOnly: true},
 	}
 	m.mu.Lock()
@@ -273,7 +273,8 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				// Check at reuse, including after waiting for a concurrent
 				// launch. The process environment cannot change in place.
 				routeChanged := p.Spec.RouteGeneration != spec.RouteGeneration
-				if routeChanged || p.Spec.ReadOnly != spec.ReadOnly {
+				packagesChanged := p.Spec.Mode != "native" && hostPluginPackages(p.Spec.HostEnv) != hostPluginPackages(spec.HostEnv)
+				if routeChanged || packagesChanged || p.Spec.ReadOnly != spec.ReadOnly {
 					p.mu.Lock()
 					if len(p.busy) != 0 || p.held || p.prompting != 0 {
 						p.mu.Unlock()
@@ -283,6 +284,9 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 						}
 						if routeChanged {
 							return nil, errors.New("模型路由已变更，等待旧运行时空闲后重试")
+						}
+						if packagesChanged {
+							return nil, errors.New("工作区插件包已变更，请在当前任务结束并关闭占用运行时的页面后重试")
 						}
 						return nil, errors.New("工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试")
 					}
@@ -306,7 +310,8 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 		}
 		st, busy := m.starting[k]
 		if !busy {
-			if spec.Kind != KindDSH && spec.Kind != KindIndex {
+			spec.Mode = "managed"
+			if spec.Kind != KindIndex {
 				sp, ok := m.providers[spec.Kind]
 				if !ok {
 					m.mu.Unlock()
@@ -317,6 +322,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				}
 				spec.Command = sp.Command
 				spec.Args = append([]string(nil), sp.Args...)
+				spec.Mode = sp.Mode
 			}
 			st = &startState{done: make(chan struct{})}
 			m.starting[k] = st
@@ -324,14 +330,16 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			if spec.Bridge == nil {
 				spec.Bridge = m.Bridge
 			}
+			spec.Node = m.Node
+			spec.DataDir = m.DataDir
 			spec.RuntimeModules = m.RuntimeModules
-			p, err := Launch(ctx, m.CLI, spec)
+			p, err := Launch(ctx, spec)
 			var revoked, stopped bool
 			m.mu.Lock()
 			delete(m.starting, k)
 			stopped = st.stopped
 			if err == nil {
-				if spec.Kind != KindDSH && spec.Kind != KindIndex {
+				if spec.Kind != KindIndex {
 					if _, ok := m.providers[spec.Kind]; !ok {
 						revoked = true
 					}
@@ -372,6 +380,17 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// Match launchEnv's case-insensitive, last-value-wins environment handling.
+func hostPluginPackages(env []string) string {
+	for i := len(env) - 1; i >= 0; i-- {
+		key, value, ok := strings.Cut(env[i], "=")
+		if ok && strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") {
+			return value
+		}
+	}
+	return ""
 }
 
 func (m *Manager) watch(k Key, p *Process) {
@@ -509,11 +528,7 @@ func (m *Manager) StopAll() {
 
 // String is for logs and UI keys.
 func (k Key) String() string {
-	kind := NormalizeKind(k.Kind)
-	base := fmt.Sprintf("%s@%s", k.Profile, k.Cwd)
-	if kind != KindDSH {
-		base = fmt.Sprintf("%s[%s]@%s", k.Profile, kind, k.Cwd)
-	}
+	base := fmt.Sprintf("%s[%s]@%s", k.Profile, NormalizeKind(k.Kind), k.Cwd)
 	if k.Worktree != "" {
 		base += "#" + k.Worktree
 	}

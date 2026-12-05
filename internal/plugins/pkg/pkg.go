@@ -1,7 +1,7 @@
 // Package pkg reads an Alcove plugin package before anything is installed.
 //
 // Packages are self-contained npm archives with an alcove declaration. dsh
-// metadata is optional; when present its constraints still apply (ADR 0009).
+// metadata is optional; Alcove checks its syntax and patch path (ADR 0009).
 package pkg
 
 import (
@@ -221,7 +221,6 @@ func (p Problem) String() string { return p.Code + ": " + p.Message }
 
 // Env is what the package is checked against.
 type Env struct {
-	DshVersion    string // `dsh --version`
 	AlcoveVersion string
 	GOOS          string // sidecar key: windows, darwin, linux
 }
@@ -245,10 +244,6 @@ func (p *Package) Check(env Env) []Problem {
 	if p.Engines.Dsh != "" {
 		if _, err := semver.NewConstraint(p.Engines.Dsh); err != nil {
 			add("engines", "engines.dsh %q: %v", p.Engines.Dsh, err)
-		} else if env.DshVersion != "" {
-			if ok, err := satisfies(env.DshVersion, p.Engines.Dsh); err != nil || !ok {
-				add("engines", "requires dsh %s, this Alcove ships dsh %s", p.Engines.Dsh, env.DshVersion)
-			}
 		}
 	}
 	out = append(out, p.DependencyProblems()...)
@@ -259,7 +254,7 @@ func (p *Package) Check(env Env) []Problem {
 	}
 	a := p.Alcove
 	if a == nil {
-		add("not-alcove", "package.json has no alcove field; install it as a dsh bundle instead")
+		add("not-alcove", "package.json has no alcove field")
 		return out
 	}
 	if a.Protocol != Protocol {

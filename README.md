@@ -1,14 +1,14 @@
 # Alcove
 
-Precinct 系列 · 每个人的 agent 工位（ADE）：拉起和监管本机 agent 的桌面客户端 + 插件宿主，内置 dsh（DeepSeek Harness）与 Index 两种运行时。
+Precinct 系列 · 每个人的 agent 工位（ADE）：拉起和监管本机 agent 的桌面客户端 + 插件宿主，内置默认运行时 Index，dsh（DeepSeek Harness）、Pi 与 Codex 由随安装包预装的运行时插件提供。
 
 ## 定位
 
 Alcove 的定位按 [ADR 0008](https://github.com/yiyiSmallti/precinct-charter/blob/main/docs/adr/0008-three-tiers-and-alcove-as-ade.md)（草稿，2026-12-02）从「基于 dsh 的轻量桌面客户端」改为 ADE：每个人的 agent 工位。设计上它拉起和监管本机的 agent（dsh、Index 运行时、Pi、Codex、Claude Code），再加任务面板、审批收件箱、每个任务一个 git worktree 和 diff 查看。任务面板与 worktree 管理放在核心里，不做成插件；不装插件时它就是一个纯个人的 ADE，仍不依赖任何服务端。裸装没有 Index 这个调度角色（它在 `daily` 插件里），面板上只有用户自己开的任务，由用户直接选执行者。这些新增部分目前只是设计，没有实现，见下面「状态」里的「还没做」和 [SPEC 3.4](docs/SPEC.md)。
 
-一个人自己的角落：常驻的 Go 进程（MyGo 原生 UI + 客户端核心）、按需拉起的完整 dsh 运行时、按需拉起的插件子进程。安装包为完整构建，运行时随包签名发布，与客户端同版本号。
+一个人自己的角落：常驻的 Go 进程（MyGo 原生 UI + 客户端核心）、按需拉起的运行时、按需拉起的插件子进程。核心不依赖 dsh；安装包携带 Node、Index 与预装插件，托管插件运行时的载荷按锁定版本下载并校验。
 
-**裸装只有 dsh 基础功能**：个人身份与 API 凭据（钥匙串，注入 dsh 进程）、工作区、对话与本机任务执行（dsh 完整能力：工具、审批、提问表单、子代理、skills、MCP）、运行时生命周期、每工作区 profile 的 dsh bundle 管理（dsh 原生机制，用户可装任意社区 bundle）、只有"从文件安装插件包"一个入口的插件宿主。没有日常 bot、记忆、日程、组织功能，也没有市场。不依赖任何服务端，模型调用直连 OpenAI 兼容端点；需要路由或脱敏时可指向单独运行的本机 [Gatehouse](https://github.com/yiyiSmallti/precinct-gatehouse)。
+**不装插件也能使用 Index**：个人身份与 API 凭据（钥匙串）、工作区、对话与本机任务执行、运行时生命周期，以及从文件安装插件包的插件宿主。日常 bot、记忆、日程、组织功能和市场由插件提供。不依赖任何服务端，模型调用直连配置的端点；需要路由或脱敏时可指向单独运行的本机 [Gatehouse](https://github.com/yiyiSmallti/precinct-gatehouse)。
 
 其余一切都是 Alcove 插件，由 [Dovetail](https://github.com/yiyiSmallti/precinct-dovetail) 提供（只上第一方插件）：
 
@@ -21,13 +21,23 @@ Alcove 的定位按 [ADR 0008](https://github.com/yiyiSmallti/precinct-charter/b
 
 ## 插件机制
 
-- 插件包就是标准 dsh 插件 npm 包（`.tgz` + Ed25519 签名），遵循 dsh 官方插件协议：`engines.dsh` 版本范围、组合包 patch，经 `dsh plugin add` 安装（[ADR 0001](https://github.com/yiyiSmallti/precinct-charter/blob/main/docs/adr/0001-plugin-packages-are-dsh-packages.md)）。
+- 插件包使用 npm `.tgz` + Ed25519 签名，由 Alcove 自行校验、解包和安装（[ADR 0009](https://github.com/yiyiSmallti/precinct-charter/blob/main/docs/adr/0009-alcove-without-dsh.md)）。宿主安装插件不需要 dsh 或 pnpm。
 - 宿主侧能力在 `package.json` 的 `alcove` 字段声明：Alcove 版本范围、能力（设置页、工作区钩子、运行时启动钩子、provider 端点、后台、信箱、深链，以及设计中的任务来源 `task_source`）、目标 profile、声明式 UI、可选边车可执行文件。
 - 边车是子进程，JSON-RPC over stdio；宿主握手校验协议版本，按声明的能力授权。
 - UI 为声明式贡献（设置页、侧栏项、卡片模板），由 Alcove 用 MyGo 渲染，插件不画像素。
 - 边车的参考模式：hashicorp/go-plugin（子进程 + RPC、握手、版本协商），改用 JSON-RPC over stdio 与 dsh 运行时一致。
 
-两层插件：Alcove 插件（子进程，第一方）管宿主侧能力；dsh bundle（Node 内，开放生态）管运行时内能力。profile 在每次拉起 dsh 时按工作区归属组装，组织工作区只载入策略白名单内的 bundle。
+两层插件：Alcove 插件（子进程，第一方）管宿主侧能力；dsh bundle（Node 内）由 `@precinct/dsh` 在启动时同步到工作区 profile。首版不支持带 npm 依赖的社区 dsh bundle。
+
+### dsh 旧任务与离线使用
+
+旧任务中空的 `runtime` 仍表示 dsh，安装并注册 `@precinct/dsh` 后继续原会话；已安装但尚未注册时显示“dsh 运行时正在准备”。插件未安装、已停用或安装不完整时，任务只读，已保存转录仍可查看。任务页提供“重新安装 dsh 运行时”和“新建任务”，不会自动修改旧任务绑定或默认运行时。新任务始终保存显式的运行时名称；默认运行时缺失时，选择器保留该项并标明“未安装”，由用户选择其它运行时。
+
+“重新安装”从安装包内的 `runtime/plugins/precinct-dsh-*.tgz`（`Config.Preinstall`）读取，执行正常的签名与包校验，再安装和启动边车。此操作不受“预装只执行一次”的记录限制，离线也可重装插件本身；源码启动若未配置随包 tgz，会明确报告缺少插件包。
+
+重装插件不会附带下载 dsh 托管载荷。离线机器需要先前已缓存的锁定载荷，或在插件设置页选择“本机命令”并提供支持版本的本地 dsh。首版不提供“从文件导入 dsh 归档”。卸载插件不会删除旧 dsh 会话数据。
+
+首版 dsh 运行时不支持插件 MCP；需要该能力时显式新建使用支持 MCP 的运行时的任务。首版组织工作区不支持 dsh，默认使用 Index；dsh 的只读能力尚未支持，组织只读期会拒绝启动 dsh。网页搜索设置的空选项表示“不联网搜索（dsh 运行时用 DeepSeek 搜索）”；DeepSeek 自带搜索及 DeepSeek 模型搜索仅适用于 dsh，其它运行时应显式配置支持的搜索方式。
 
 Alcove 核心不含任何 Cloister 代码，也不含日常 bot。
 

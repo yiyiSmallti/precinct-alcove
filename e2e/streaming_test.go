@@ -54,13 +54,9 @@ func TestStreaming(t *testing.T) {
 	r := &report{t: t, title: "流式输出 e2e：思考、工具参数、命令输出、压缩摘要", file: "streaming.md"}
 	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		Node:    base.Node,
 		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
 	})
 	if err == nil {

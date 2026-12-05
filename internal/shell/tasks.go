@@ -16,7 +16,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// Tasks (the sidebar's list): each is a dsh session of the workspace. The
+// Tasks (the sidebar's list): each is a runtime session of the workspace. The
 // user's start as "chat-<id>"; a plugin's (the cloud bot's local tasks)
 // are "task-<id>"; "main-<workspace>" is the one conversation a workspace
 // had before tasks.
@@ -69,8 +69,7 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	v.tasks[meta.ID] = t
 	if !s.indexed(v.ws.ID, meta.ID) {
 		s.index[v.ws.ID] = append(s.index[v.ws.ID], meta)
-		ws := v.ws.ID
-		go s.App.Tasks.Put(ws, meta)
+		s.saveTask(v, t)
 	}
 	return t
 }
@@ -115,21 +114,42 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 			}
 		}
 	}
+	changed := false
 	if title != "" && title != t.meta.Title {
 		t.meta.Title = title
-		ws, id := v.ws.ID, t.meta.ID
-		go s.App.Tasks.Rename(ws, id, title)
+		changed = true
 	}
 	if running := t.session.Running(); running != wasRunning {
 		t.meta.UpdatedAt = time.Now().UTC()
-		ws, id, at := v.ws.ID, t.meta.ID, t.meta.UpdatedAt
-		go s.App.Tasks.Touch(ws, id, at)
+		changed = true
 		if !running {
 			s.staleFiles(v.ws.Dir)
 			t.stopping = false
 			s.saveTranscript(v, t)
 		}
 	}
+	if changed {
+		s.saveTask(v, t)
+	}
+}
+
+// Creation, title and timestamp changes share a versioned snapshot. Separate
+// Put/Rename/Touch goroutines can otherwise rename before creation or let an
+// older Put overwrite a title/worktree saved by a later event.
+func (s *Shell) saveTask(v *wsView, t *taskView) {
+	ws, meta := v.ws.ID, t.meta
+	for i := range s.index[ws] {
+		if s.index[ws][i].ID == meta.ID {
+			s.index[ws][i] = meta
+			break
+		}
+	}
+	gen := s.saves.next()
+	go s.saves.write(ws+"\x00"+meta.ID+"\x00meta", gen, func() {
+		if err := s.App.Tasks.Put(ws, meta); err != nil {
+			s.post(func() { t.err = "无法保存任务：" + describe(err) })
+		}
+	})
 }
 
 // saveTranscript writes what the task shows, for after a restart. Writes
@@ -142,7 +162,7 @@ func (s *Shell) saveTranscript(v *wsView, t *taskView) {
 	go s.saves.write(ws+"\x00"+id, gen, func() { s.App.Tasks.SaveTranscript(ws, id, snap) })
 }
 
-// transcriptSaves orders transcript writes.
+// transcriptSaves orders task metadata and transcript writes by snapshot.
 type transcriptSaves struct {
 	gen     uint64 // the last snapshot taken (UI thread)
 	mu      sync.Mutex
@@ -313,20 +333,24 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 		if v.draftRuntime != "" {
 			rtKind = alrt.NormalizeKind(v.draftRuntime)
 		}
-		storedRt := ""
-		if rtKind != alrt.KindDSH {
-			storedRt = rtKind
+		if !s.isRuntimeReady(rtKind) {
+			v.err = s.runtimeTitle(rtKind) + " 运行时未安装或未就绪，请安装该运行时或显式选择其它运行时。"
+			return
 		}
-		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: storedRt})
+		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind})
 		v.current = t.meta.ID
 		if v.draftWorktree && v.ws.OwnerName() == workspace.Personal {
 			t.wantWorktree = true
 		}
 		v.draftWorktree = false
 	}
+	if t.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady {
+		t.err = s.legacyDSHMessage()
+		return
+	}
 	t.starting, t.err = true, ""
 	t.meta.UpdatedAt = time.Now().UTC()
-	id, sid, at := v.ws.ID, t.meta.ID, t.meta.UpdatedAt
+	id, sid := v.ws.ID, t.meta.ID
 	rtKind := t.meta.RuntimeKind()
 	// Everything the goroutine needs of the task view is captured here:
 	// mutating t off the UI thread races with it.
@@ -334,7 +358,7 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 	t.wantWorktree = false
 	meta := t.meta
 	wsRec := v.ws
-	go s.App.Tasks.Touch(id, sid, at)
+	s.saveTask(v, t)
 	go func() {
 		ctx := context.Background()
 		if wantWorktree {
@@ -350,16 +374,8 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			meta.Worktree = wt
 			s.post(func() {
 				t.meta.Worktree = wt
-				for i := range s.index[id] {
-					if s.index[id][i].ID == sid {
-						s.index[id][i].Worktree = wt
-					}
-				}
+				s.saveTask(v, t)
 			})
-			go s.App.Tasks.Put(id, meta)
-		}
-		if rtKind == alrt.KindDSH {
-			s.App.RefreshBridge(ctx, id)
 		}
 		var p *alrt.Process
 		var err error

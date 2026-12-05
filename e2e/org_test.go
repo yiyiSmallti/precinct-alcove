@@ -35,15 +35,11 @@ func TestOrgWorkspace(t *testing.T) {
 	r := &report{t: t, title: "组织工作区 e2e：workspace.attach、owner 的模型路由、无路由拒绝拉起（SPEC 3.2）", file: "org.md"}
 	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		Node:        base.Node,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
 	})
@@ -116,9 +112,6 @@ func TestOrgWorkspace(t *testing.T) {
 	}
 	if err == nil {
 		err = owner(a, w.ID, e2ePlugin)
-	}
-	if err == nil {
-		err = profileHas(a, w.Profile, e2ePlugin)
 	}
 	r.step("workspace.attach：工作区归插件，插件包进入工作区 profile；未知工作区 detach 无害", err, strings.Join(got, " / "))
 
@@ -234,11 +227,6 @@ func TestOrgWorkspace(t *testing.T) {
 	err = a.Sidecars.Services.Detach(ctx, e2ePlugin, w.ID)
 	if err == nil {
 		err = owner(a, w.ID, "personal")
-	}
-	if err == nil {
-		if m, rerr := a.CLI.ReadProfile(w.Profile); rerr == nil && m.HasBundle(e2ePlugin) {
-			err = errors.New("plugin still in the workspace profile")
-		}
 	}
 	for _, info := range a.Runtimes.List() {
 		if err == nil && info.Profile == w.Profile {

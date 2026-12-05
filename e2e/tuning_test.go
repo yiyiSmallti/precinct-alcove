@@ -46,13 +46,9 @@ func TestModelTuning(t *testing.T) {
 	r := &report{t: t, title: "模型调参 e2e：思考强度、压缩、未收录模型、档位一致性", file: "tuning.md"}
 	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		Node: base.Node,
 		// The catalog reads Alcove's runtime payload; here that is the pi-ai dsh was installed with.
 		RuntimeModules: filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(base.Bin)))),
 		Secrets:        &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
@@ -188,7 +184,7 @@ func TestModelTuning(t *testing.T) {
 	// model is declared, and the catalog's levels are dsh's.
 	cat := a.Catalog
 	init := func(provider, mdl, effort string, env ...string) error {
-		p, err := alrt.Launch(ctx, a.CLI, alrt.LaunchSpec{
+		p, err := launchLegacyRuntime(ctx, base, alrt.LaunchSpec{
 			Profile: w.Profile, Cwd: dir, Provider: provider, Model: mdl, ReasoningEffort: effort,
 			Env: append([]string{"OPENAI_API_KEY=sk-e2e", "ANTHROPIC_API_KEY=sk-e2e", "GEMINI_API_KEY=sk-e2e"}, env...),
 		})
@@ -256,7 +252,7 @@ func TestModelTuning(t *testing.T) {
 		"baseURL":        model.URL,
 		"modelOverrides": map[string]any{"claude-sonnet-5-5": map[string]any{"contextWindow": wide}},
 	}})
-	window, err := requestWindow(ctx, a, w.Profile, dir, "anthropic", "claude-sonnet-5-5", "ANTHROPIC_API_KEY=sk-e2e", "ALCOVE_ROUTE_PATCH="+string(patch))
+	window, err := requestWindow(ctx, base, w.Profile, dir, "anthropic", "claude-sonnet-5-5", "ANTHROPIC_API_KEY=sk-e2e", "ALCOVE_ROUTE_PATCH="+string(patch))
 	if err == nil && window != wide {
 		err = fmt.Errorf("request ran with window %d, want %d (catalog %d)", window, wide, claude.Context)
 	}
@@ -269,8 +265,8 @@ func TestModelTuning(t *testing.T) {
 
 // requestWindow runs one turn of model on route and returns the context
 // window the runtime recorded for its request.
-func requestWindow(ctx context.Context, a *app.App, profile, dir, route, model string, env ...string) (int, error) {
-	p, err := alrt.Launch(ctx, a.CLI, alrt.LaunchSpec{Profile: profile, Cwd: dir, Provider: route, Model: model, Env: env})
+func requestWindow(ctx context.Context, base *legacyRuntime, profile, dir, route, model string, env ...string) (int, error) {
+	p, err := launchLegacyRuntime(ctx, base, alrt.LaunchSpec{Profile: profile, Cwd: dir, Provider: route, Model: model, Env: env})
 	if err != nil {
 		return 0, err
 	}

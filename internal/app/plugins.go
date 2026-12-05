@@ -40,16 +40,6 @@ func (a *App) RestartPlugin(ctx context.Context, name string) error {
 	return fmt.Errorf("%s has no sidecar to start", name)
 }
 
-// Legacy sidecars whose kept archive was lost still run from dsh's store.
-// Rebuilding that profile must release their executables on Windows. This
-// callback runs under the host lock, so it uses the sidecars' own specs.
-func (a *App) rebuildingStore(ctx context.Context, profile string) func() {
-	if profile != host.StoreProfile {
-		return nil
-	}
-	return a.Sidecars.StopActive(ctx)
-}
-
 // Plugin secrets are what a plugin's settings page collects in secretRef
 // fields. The value goes to the system credential store; the plugin only
 // ever gets the reference (keychain.ref), never the value.
@@ -158,6 +148,7 @@ func (a *App) prunePluginVersions() {
 			}
 			values := append([]string{proc.Spec.Command}, proc.Spec.Args...)
 			values = append(values, proc.Spec.Env...)
+			values = append(values, proc.Spec.HostEnv...)
 			// MCP servers run from the version directories their file names.
 			values = append(values, mcpConfigValues(proc.Spec.Env)...)
 			path := filepath.ToSlash(filepath.Clean(dir))

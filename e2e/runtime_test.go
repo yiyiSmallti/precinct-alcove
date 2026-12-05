@@ -18,21 +18,11 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
-	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
-func testCLI(t *testing.T, work string) *dsh.CLI {
-	node, bin := os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_E2E_DSH")
-	if node == "" || bin == "" {
-		t.Skip("set ALCOVE_E2E_NODE and ALCOVE_E2E_DSH")
-	}
-	cli := &dsh.CLI{Node: node, Bin: bin, Home: filepath.Join(work, "dsh-home"), Timeout: 3 * time.Minute}
-	if d := os.Getenv("ALCOVE_E2E_TOOLDIR"); d != "" {
-		cli.ToolDirs = []string{d}
-	}
-	return cli
-}
+// Keep the historical external dsh fixture contract until A2 converts a case.
+func testCLI(t *testing.T, work string) *legacyRuntime { return legacyCLI(t, work) }
 
 func TestRuntime(t *testing.T) {
 	work := shortTemp(t)
@@ -60,7 +50,7 @@ func TestRuntime(t *testing.T) {
 
 	// 1. Launch and readiness.
 	t0 := time.Now()
-	p, err := alrt.Launch(ctx, cli, spec)
+	p, err := launchLegacyRuntime(ctx, cli, spec)
 	r.step("拉起并在 initialize 应答后就绪", err, fmt.Sprintf("%d ms", time.Since(t0).Milliseconds()))
 	if err != nil {
 		return
@@ -132,7 +122,7 @@ func TestRuntime(t *testing.T) {
 	r.step("API key 不出现在 dsh home 的任何文件里", err, "")
 
 	// 5. Pinned process does not idle out; Stop shuts it down.
-	p2, err := alrt.Launch(ctx, cli, spec)
+	p2, err := launchLegacyRuntime(ctx, cli, spec)
 	if err != nil {
 		r.step("钉住：拉起", err, "")
 		return
@@ -152,7 +142,7 @@ func TestRuntime(t *testing.T) {
 	bad := spec
 	bad.Profile = "desktop" // reserved by dsh; the CLI refuses to boot it
 	bad.ReadyTimeout = 10 * time.Second
-	_, err = alrt.Launch(ctx, cli, bad)
+	_, err = launchLegacyRuntime(ctx, cli, bad)
 	switch {
 	case err == nil:
 		err = errors.New("launched a reserved profile")

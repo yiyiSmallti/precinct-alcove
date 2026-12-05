@@ -676,6 +676,17 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 		t.err = ""
 	} else {
 		v.err = ""
+		if rtKind == "" {
+			rtKind = s.settings.RuntimeFor("")
+		}
+		if !s.isRuntimeReady(rtKind) {
+			v.err = s.runtimeTitle(rtKind) + " 运行时未安装或未就绪，请安装该运行时或显式选择其它运行时。"
+			return
+		}
+	}
+	if t != nil && rtKind == "dsh" && s.legacyDSHState() != legacyReady {
+		t.starting, t.err = false, s.legacyDSHMessage()
+		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -705,7 +716,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 				if tk == nil {
 					now := time.Now().UTC()
 					tk = &taskView{
-						meta:    tasks.Task{ID: resp.SessionID, Title: titleFrom(text), CreatedAt: now, UpdatedAt: now},
+						meta:    tasks.Task{ID: resp.SessionID, Title: titleFrom(text), Runtime: rtKind, CreatedAt: now, UpdatedAt: now},
 						session: events.NewSession(resp.SessionID),
 						open:    map[string]bool{},
 					}

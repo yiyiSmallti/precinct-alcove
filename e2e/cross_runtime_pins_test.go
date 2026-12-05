@@ -93,7 +93,7 @@ var pinImgLineRe = regexp.MustCompile(`（框选区域截图：([^）]+)）`)
 func TestCrossRuntimePins(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
+	base := legacyCLI(t, work)
 	dshVer, _ := base.Version(ctx)
 
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
@@ -178,7 +178,7 @@ func TestCrossRuntimePins(t *testing.T) {
 	quireOut := filepath.Join(work, "quire-pack")
 	_ = os.MkdirAll(bridgeOut, 0o755)
 	_ = os.MkdirAll(quireOut, 0o755)
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), bridgeOut)
+	_, err = packDir(filepath.Join("..", "bridge"), bridgeOut)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,11 +207,8 @@ func TestCrossRuntimePins(t *testing.T) {
 		DataDir:         filepath.Join(work, "data"),
 		AlcoveVersion:   "0.1.3",
 		Node:            base.Node,
-		DSHBin:          base.Bin,
 		IndexBin:        indexBin,
 		RuntimeModules:  os.Getenv("ALCOVE_RUNTIME_MODULES"),
-		ToolDirs:        base.ToolDirs,
-		BridgeTgz:       bridgeTgz,
 		TrustedKeys:     []ed25519.PublicKey{pub},
 		Secrets:         &memSecrets{m: map[string][]byte{}},
 		Answerer:        ans,
@@ -500,7 +497,7 @@ rl.on('close', () => child.stdin.end())
 		running := a.RunningRuntimes()
 		var hasDSH, hasIndex bool
 		for _, info := range running {
-			if alrt.NormalizeKind(info.Kind) == alrt.KindDSH && info.Held {
+			if alrt.NormalizeKind(info.Kind) == "dsh" && info.Held {
 				hasDSH = true
 			}
 			if info.Kind == alrt.KindIndex {
@@ -681,7 +678,7 @@ rl.on('close', () => child.stdin.end())
 	//     and editing an existing pin via SyncPins before commit() must keep the edited note pending!
 	var previewRTID string
 	for _, info := range a.RunningRuntimes() {
-		if alrt.NormalizeKind(info.Kind) == alrt.KindDSH {
+		if alrt.NormalizeKind(info.Kind) == "dsh" {
 			previewRTID = info.ID
 			break
 		}
@@ -733,7 +730,7 @@ rl.on('close', () => child.stdin.end())
 	err = chromeDrv.call("pin", map[string]any{"find": "申请表填报单", "note": "庚：预览进程退出后应自动作废", "expectCount": 1})
 	if err == nil {
 		a.PaneShows(ws.ID, "")
-		err = a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: alrt.KindDSH})
+		err = a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: "dsh"})
 	}
 	if err == nil {
 		// Wait briefly for bridge OnDetach -> RuntimeGone.

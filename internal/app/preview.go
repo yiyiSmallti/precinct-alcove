@@ -233,15 +233,34 @@ func (a *App) OpenPreview(ctx context.Context, wsID, path string) (string, error
 	if ext == "" || !inside || !a.previewed(w, ext) {
 		return "", ErrNoPreview
 	}
-	if tmpl, expect := a.sidecarPreview(w, ext); tmpl != "" {
+	tmpl, expect := a.sidecarPreview(w, ext)
+	if tmpl != "" {
 		return fillPreview(tmpl, w.ID, rel), nil
-	} else if expect {
+	}
+	for _, info := range a.Runtimes.List() {
+		if info.Profile != w.Profile || info.Cwd != w.Dir || info.Worktree != "" {
+			continue
+		}
+		a.preview.mu.Lock()
+		if sv := a.preview.byRT[info.ID]; sv != nil {
+			tmpl = sv.templates[ext]
+		}
+		a.preview.mu.Unlock()
+		if tmpl != "" && a.ownerLive(info.ID) {
+			return fillPreview(tmpl, w.ID, rel), nil
+		}
+		tmpl = ""
+	}
+	if expect {
 		// The page comes from a plugin's sidecar, which runs anyway: wait for
 		// it to register, without starting the workspace's runtime.
 		return a.awaitSidecarPreview(ctx, w, ext, rel)
 	}
-	a.RefreshBridge(ctx, wsID)
-	p, err := a.OpenWorkspace(ctx, wsID)
+	kind := alrt.KindIndex
+	if w.OwnerName() == workspace.Personal {
+		kind = a.DefaultRuntimeFor("")
+	}
+	p, err := a.OpenWorkspaceRuntime(ctx, wsID, kind)
 	if err != nil {
 		return "", err
 	}
@@ -347,26 +366,34 @@ func (a *App) PaneShows(wsID, shown string) bool {
 	if err != nil {
 		return false
 	}
-	p := a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir})
-	if p == nil {
-		return false
-	}
-	hold := false
-	if u, err := alrt.LoopbackPage(shown); err == nil {
-		a.preview.mu.Lock()
-		sv := a.preview.byRT[p.ID]
-		hold = sv != nil && sv.origins[u.Host]
-		// Pages an MCP server opened belong to this runtime too: the
-		// server is its child and stops with it.
-		for owner, sv := range a.preview.byRT {
-			if _, ws, ok := splitMCPOwner(owner); ok && ws == wsID && sv.origins[u.Host] {
-				hold = true
-			}
+	u, pageErr := alrt.LoopbackPage(shown)
+	held := false
+	for _, info := range a.Runtimes.List() {
+		if info.Profile != w.Profile || info.Cwd != w.Dir {
+			continue
 		}
-		a.preview.mu.Unlock()
+		p := a.Runtimes.Get(info.Key)
+		if p == nil || p.ID != info.ID {
+			continue
+		}
+		hold := false
+		if pageErr == nil {
+			a.preview.mu.Lock()
+			sv := a.preview.byRT[p.ID]
+			hold = sv != nil && sv.origins[u.Host]
+			// Pages an MCP server opened belong to this runtime too: the
+			// server is its child and stops with it.
+			for owner, sv := range a.preview.byRT {
+				if _, ws, ok := splitMCPOwner(owner); ok && ws == wsID && sv.origins[u.Host] && envValue(p.Spec.Env, MCPConfigEnv) != "" {
+					hold = true
+				}
+			}
+			a.preview.mu.Unlock()
+		}
+		p.Hold(hold)
+		held = held || hold
 	}
-	p.Hold(hold)
-	return hold
+	return held
 }
 
 // pluginHost is the bridge's PluginHost.
@@ -585,15 +612,18 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 
 	// Revalidate runtime lifecycle and workspace binding before acquiring preview.mu.
 	if isRuntimeOwner(runtimeID) {
-		curWS := h.a.RuntimeWorkspace(runtimeID)
-		var replacedByOther bool
-		if h.a.Runtimes != nil {
-			if curProc := h.a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir}); curProc != nil && curProc.ID != runtimeID {
-				replacedByOther = true
-			}
-		}
-		if curWS != w.ID || replacedByOther {
+		h.a.lifeMu.Lock()
+		life := h.a.life[runtimeID]
+		if life == nil || life.closed || life.ws.ID != w.ID {
+			h.a.lifeMu.Unlock()
 			return nil
+		}
+		key := life.key
+		h.a.lifeMu.Unlock()
+		if h.a.Runtimes != nil {
+			if curProc := h.a.Runtimes.Get(key); curProc != nil && curProc.ID != runtimeID {
+				return nil
+			}
 		}
 	}
 	if ctx.Err() != nil || !h.a.ownerLive(runtimeID) {

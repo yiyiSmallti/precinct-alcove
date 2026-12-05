@@ -1,12 +1,7 @@
 package app
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"os"
-	"slices"
-	"sort"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -64,6 +59,25 @@ func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) er
 	if kind == "" {
 		return fmt.Errorf("runtime kind is empty")
 	}
+	if kind == "dsh" {
+		if plugin != "@precinct/dsh" {
+			return fmt.Errorf("runtime kind dsh is reserved for @precinct/dsh")
+		}
+		records, err := a.Plugins.List()
+		if err != nil {
+			return err
+		}
+		verified := false
+		for _, rec := range records {
+			if rec.Name == plugin && !rec.Incomplete && (a.cfg.AllowUnsigned || (rec.SignedBy == 0 && len(a.cfg.TrustedKeys) != 0)) {
+				verified = true
+				break
+			}
+		}
+		if !verified {
+			return fmt.Errorf("dsh 运行时需要已安装的第一方签名插件")
+		}
+	}
 	return a.Runtimes.RegisterProvider(alrt.ProviderSpec{
 		Kind:     kind,
 		Title:    reg.Title,
@@ -78,54 +92,4 @@ func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) er
 
 func (a *App) unregisterRuntime(plugin, kind string) error {
 	return a.Runtimes.UnregisterProvider(plugin, kind)
-}
-
-// Missing dsh is normal for personal Index workspaces; report it once per app.
-func (a *App) dshAvailable() bool {
-	if a.CLI.Available() {
-		return true
-	}
-	a.noDSH.Do(func() {
-		a.pluginLog("host", "info", "dsh 未安装；跳过工作区 dsh profile 和 bridge；插件由 Alcove 安装")
-	})
-	return false
-}
-
-// A workspace made without dsh needs its profile on the first dsh launch.
-// Serialize the check and assembly: two old tasks may be resumed together.
-func (a *App) ensureDSHProfile(ctx context.Context, profile string) error {
-	a.profileMu.Lock()
-	defer a.profileMu.Unlock()
-	if !a.CLI.Available() {
-		return errors.New("dsh 运行时未安装或尚未就绪")
-	}
-	if err := a.Plugins.FinishRemovals(ctx); err != nil {
-		return err
-	}
-	a.prunePluginVersions()
-	_, err := os.Stat(a.CLI.ProfileDir(profile))
-	if errors.Is(err, os.ErrNotExist) {
-		if err = a.Profiles.Base(ctx, profile); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	kind, err := a.pluginWorkspaceKind(profile)
-	if err != nil {
-		return err
-	}
-	recs, err := a.Plugins.List()
-	if err != nil {
-		return err
-	}
-	sort.SliceStable(recs, func(i, j int) bool { return recs[i].InstalledAt.Before(recs[j].InstalledAt) })
-	for _, rec := range recs {
-		if pluginEnabled(rec, kind) || !rec.Incomplete && rec.DshPending && (slices.Contains(rec.Profiles, profile) || !rec.DshBundle && rec.DshStore) {
-			if err := a.Plugins.AddToProfile(ctx, rec.Name, profile); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

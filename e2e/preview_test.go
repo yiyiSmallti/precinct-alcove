@@ -411,7 +411,7 @@ func samePath(a, b string) bool {
 func TestPreview(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
+	base := legacyCLI(t, work)
 	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "插件预览 e2e：alcoveHost 服务、previews 声明、点文件开预览、预览拉住运行时", file: "preview.md"}
 	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
@@ -435,7 +435,7 @@ func TestPreview(t *testing.T) {
 	const wait, idle = 2 * time.Second, 3 * time.Second
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		Node:        base.Node,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: ans, Pane: pane, PreviewWait: wait, RuntimeIdle: idle,
 	})
@@ -995,7 +995,7 @@ func TestPreview(t *testing.T) {
 		Env:    []string{"DEEPSEEK_API_KEY=sk-e2e", "DEEPSEEK_BASE_URL=" + model.URL},
 		Bridge: bridge, IdleTimeout: -1,
 	}
-	po, err := alrt.Launch(ctx, base, spec)
+	po, err := launchLegacyRuntime(ctx, base, spec)
 	var ino previewInfo
 	if err == nil {
 		err = waitFor(func() bool { return host.reg(po.ID) != "" }, 15*time.Second)
@@ -1022,7 +1022,7 @@ func TestPreview(t *testing.T) {
 	noHostDir := filepath.Join(work, "nohost")
 	os.MkdirAll(noHostDir, 0o755)
 	spec.Cwd, spec.Bridge = noHostDir, nil
-	pn, err := alrt.Launch(ctx, base, spec)
+	pn, err := launchLegacyRuntime(ctx, base, spec)
 	if err == nil {
 		defer pn.Stop(0)
 		time.Sleep(2500 * time.Millisecond)
@@ -1141,12 +1141,12 @@ fs.writeFileSync(process.argv[3], buffer)
 func TestPreviewClick(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
+	base := legacyCLI(t, work)
 	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "插件预览 e2e：在窗口里点文件", file: "preview-click.md"}
 	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
+	_, err := packDir(filepath.Join("..", "bridge"), work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1183,7 +1183,7 @@ func TestPreviewClick(t *testing.T) {
 	const wait = 2 * time.Second
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		Node:        base.Node,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: s, SidecarUI: s, Inbox: s.Inbox, Browser: s, Pane: s,
 		ScratchDir: dir, PreviewWait: wait,

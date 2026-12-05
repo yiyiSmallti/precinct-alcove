@@ -31,7 +31,7 @@ func (a *App) MigrateTasks(wss []workspace.Workspace) error {
 		return nil
 	}
 	found := map[string]time.Time{}
-	root := filepath.Join(a.Layout.DSHHome(), "sessions")
+	root := filepath.Join(a.Layout.LegacyDSHHome(), "sessions")
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if path == root {

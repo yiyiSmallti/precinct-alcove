@@ -700,7 +700,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		if q.Kind != nil {
 			kind = *q.Kind
 		}
-		if kind != alrt.KindIndex && kind != alrt.KindDSH {
+		if kind != alrt.KindIndex && kind != "dsh" {
 			return nil, invalid(errors.New("runtime kind must be index or dsh"))
 		}
 		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, q.RouteGeneration, env)

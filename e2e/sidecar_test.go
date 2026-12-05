@@ -116,25 +116,23 @@ func (r *recorder) count(prefix string) int {
 
 func newManager(rec *recorder, work string, env ...string) *sidecar.Manager {
 	return &sidecar.Manager{
-		AlcoveVersion: "0.1.0", DSHVersion: "e2e",
-		Services: sidecar.Services{UI: rec, Log: rec.log, Inbox: rec.inbox},
-		Settings: &sidecar.Settings{Dir: filepath.Join(work, "alcove", "settings")},
-		Env:      env,
-		Backoff:  100 * time.Millisecond, HelloTimeout: 2 * time.Second, StopTimeout: 500 * time.Millisecond,
+		AlcoveVersion: "0.1.0",
+		Services:      sidecar.Services{UI: rec, Log: rec.log, Inbox: rec.inbox},
+		Settings:      &sidecar.Settings{Dir: filepath.Join(work, "alcove", "settings")},
+		Env:           env,
+		Backoff:       100 * time.Millisecond, HelloTimeout: 2 * time.Second, StopTimeout: 500 * time.Millisecond,
 	}
 }
 
 func TestSidecar(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	cli := testCLI(t, work)
-	ver, _ := cli.Version(ctx)
 	r := &report{t: t, title: "边车与宿主扩展协议 v1 e2e（A3 运行部分，SPEC 3.2）", file: "sidecar.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	// 1. Install a signed package whose sidecar is built for this OS.
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	h := &host.Host{DSH: cli, Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: "0.1.0", GOOS: runtime.GOOS, TrustedKeys: []ed25519.PublicKey{pub}}
+	h := &host.Host{Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: "0.1.0", GOOS: runtime.GOOS, TrustedKeys: []ed25519.PublicKey{pub}}
 	tgz := pack(t, work, "1.0.0", buildFakePlugin(t, work), func(pj map[string]any) {
 		a := pj["alcove"].(map[string]any)
 		a["capabilities"] = []any{"settings_page", "runtime_launch_hook", "inbox"}
@@ -155,7 +153,7 @@ func TestSidecar(t *testing.T) {
 		exe = h.SidecarPath(*rec0)
 		_, err = os.Stat(exe)
 	}
-	r.step("安装带边车的签名包，边车在包仓 profile 里", err, filepath.Base(filepath.Dir(filepath.Dir(exe))))
+	r.step("安装带边车的签名包，边车在版本目录里", err, filepath.Base(filepath.Dir(filepath.Dir(exe))))
 	if err != nil {
 		return
 	}

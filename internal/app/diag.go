@@ -25,15 +25,11 @@ func (a *App) ExportDiagnostics(ctx context.Context, w io.Writer) (*diag.Manifes
 	rel := func(p string) string { r, _ := filepath.Rel(a.Layout.Root, p); return r }
 	about := map[string]any{
 		"alcoveVersion": a.cfg.AlcoveVersion,
-		"dshVersion":    a.Sidecars.DSHVersion,
 		"os":            runtime.GOOS,
 		"arch":          runtime.GOARCH,
 		"goVersion":     runtime.Version(),
 		"exportedAt":    time.Now().UTC(),
 		"localEnabled":  a.localEnabled(),
-	}
-	if v, err := a.CLI.Version(ctx); err == nil {
-		about["dshVersion"] = v
 	}
 	var runtimes []map[string]string
 	for _, info := range a.Runtimes.List() {

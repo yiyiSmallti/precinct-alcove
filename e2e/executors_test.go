@@ -46,16 +46,12 @@ func TestExecutors(t *testing.T) {
 	r := &report{t: t, title: "执行者与组织工作区 e2e：两种模式、只读与封锁、task.start 复核（SPEC 3.1/3.4）", file: "executors.md"}
 	defer r.write(fmt.Sprintf("alcove %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	var uiChanges atomic.Int32
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		Node:        base.Node,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
 		RuntimesChanged: func() { uiChanges.Add(1) },
@@ -366,7 +362,7 @@ func TestExecutors(t *testing.T) {
 			if !ok {
 				return false
 			}
-			for _, want := range []string{`"localEnabled":true`, `"kind":"dsh"`, `"kind":"index"`, `"kind":"fake"`, `"kind":"fakenat"`, `"mode":"native"`, `"readOnly":true`, `"ready":true`, `"builtin":true`} {
+			for _, want := range []string{`"localEnabled":true`, `"kind":"index"`, `"kind":"fake"`, `"kind":"fakenat"`, `"mode":"native"`, `"readOnly":true`, `"ready":true`, `"builtin":true`} {
 				if !strings.Contains(line, want) {
 					return false
 				}
@@ -388,7 +384,7 @@ func TestExecutors(t *testing.T) {
 		} else {
 			err = waitFor(func() bool {
 				line, ok := rec.has("providersChanged ")
-				return ok && strings.Contains(line, `"kind":"fakelate"`) && strings.Contains(line, `"kind":"dsh"`)
+				return ok && strings.Contains(line, `"kind":"fakelate"`) && strings.Contains(line, `"kind":"index"`)
 			}, 15*time.Second)
 		}
 	}

@@ -155,7 +155,7 @@ func TestCore(t *testing.T) {
 	provider, _, env, err := creds.LaunchEnv(c.ID)
 	var p *alrt.Process
 	if err == nil {
-		p, err = alrt.Launch(ctx, cli, alrt.LaunchSpec{Profile: "sdk", Cwd: w.Dir, Provider: provider, Model: "deepseek-v4-flash", Env: env, IdleTimeout: -1})
+		p, err = launchLegacyRuntime(ctx, cli, alrt.LaunchSpec{Profile: "sdk", Cwd: w.Dir, Provider: provider, Model: "deepseek-v4-flash", Env: env, IdleTimeout: -1})
 	}
 	if err == nil {
 		go func() {
@@ -174,7 +174,7 @@ func TestCore(t *testing.T) {
 	if err == nil {
 		err = noFileContains(data, key)
 	}
-	r.step("用凭据拉起运行时完成一个回合；退出后数据目录与 dsh home 都没有 key", err, "")
+	r.step("用凭据拉起运行时完成一个回合；退出后数据目录与 Index home 都没有 key", err, "")
 
 	// 5. Rename and remove; the folder stays.
 	err = ws.Rename(w.ID, "项目 A")

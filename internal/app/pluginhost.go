@@ -300,8 +300,7 @@ func (a *App) dropSidecarPreviews(plugin string) {
 }
 
 // sidecarPreview is the page a live sidecar registered for ext among the
-// plugins enabled in w; expect says such a plugin has a sidecar and no dsh
-// bundle, so its page comes from the sidecar and no runtime need start.
+// plugins enabled in w; expect says such a plugin has a sidecar, so its page comes from the sidecar and no runtime need start.
 func (a *App) sidecarPreview(w *workspace.Workspace, ext string) (tmpl string, expect bool) {
 	recs, err := a.Plugins.List()
 	if err != nil {
@@ -321,7 +320,7 @@ func (a *App) sidecarPreview(w *workspace.Workspace, ext string) (tmpl string, e
 			return tmpl, true
 		}
 		tmpl = ""
-		if r.Sidecar != "" && !r.DshBundle {
+		if r.Sidecar != "" {
 			expect = true
 		}
 	}

@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -26,8 +27,69 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/proctree"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
+
+// These external-CLI helpers retain the historical bridge fixtures until A2
+// installs @precinct/dsh. They do not assemble profiles through Alcove's Go API.
+type legacyRuntime struct{ Node, Bin, Home, ToolDir string }
+
+func legacyCLI(t *testing.T, work string) *legacyRuntime {
+	t.Helper()
+	node, bin := os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_E2E_DSH")
+	if node == "" || bin == "" {
+		t.Skip("set ALCOVE_E2E_NODE and ALCOVE_E2E_DSH")
+	}
+	return &legacyRuntime{node, bin, filepath.Join(work, "dsh-home"), os.Getenv("ALCOVE_E2E_TOOLDIR")}
+}
+
+func (c *legacyRuntime) env() []string {
+	path := os.Getenv("PATH")
+	if c.ToolDir != "" {
+		path = c.ToolDir + string(os.PathListSeparator) + path
+	}
+	return []string{"PATH=" + path, "DSH_HOME=" + c.Home, "DSH_TELEMETRY_DISABLED=1", "NO_UPDATE_NOTIFIER=1", "npm_config_update_notifier=false", "npm_config_store_dir=" + filepath.Join(c.Home, "pnpm", "store"), "npm_config_cache_dir=" + filepath.Join(c.Home, "pnpm", "cache")}
+}
+
+func (c *legacyRuntime) Run(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.Node, append([]string{c.Bin}, args...)...)
+	cmd.Env = append(os.Environ(), c.env()...)
+	proctree.OwnProcessGroup(cmd)
+	cmd.Cancel = func() error { return proctree.KillTree(cmd) }
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return out, fmt.Errorf("legacy dsh %v: %w: %s", args, err, out)
+	}
+	return out, nil
+}
+
+func (c *legacyRuntime) Version(ctx context.Context) (string, error) {
+	out, err := c.Run(ctx, "--version")
+	return strings.TrimSpace(string(out)), err
+}
+
+func (c *legacyRuntime) PluginAdd(ctx context.Context, profile, archive string) ([]byte, error) {
+	return c.Run(ctx, "plugin", "--profile", profile, "add", archive)
+}
+
+func (c *legacyRuntime) DumpConfig(ctx context.Context, profile string) ([]byte, error) {
+	return c.Run(ctx, "--profile", profile, "--dump-config")
+}
+
+func (c *legacyRuntime) launchSpec(spec alrt.LaunchSpec) alrt.LaunchSpec {
+	spec.Node, spec.Command = c.Node, c.Node
+	spec.Args = []string{c.Bin, "--profile", spec.Profile}
+	spec.Env = append(c.env(), spec.Env...)
+	return spec
+}
+
+func launchLegacyRuntime(ctx context.Context, c *legacyRuntime, spec alrt.LaunchSpec) (*alrt.Process, error) {
+	return alrt.Launch(ctx, c.launchSpec(spec))
+}
 
 // scriptedAnswerer answers approvals with a fixed outcome and questions with
 // the last option of each question, recording what it was asked.
@@ -62,7 +124,7 @@ func (a *scriptedAnswerer) AnswerQuestions(ctx context.Context, runtimeID string
 
 func TestBridge(t *testing.T) {
 	work := shortTemp(t)
-	cli := testCLI(t, work)
+	cli := legacyCLI(t, work)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	r := &report{t: t, title: "桥接 bundle e2e：审批卡与提问表单（SPEC 3.1）", file: "bridge.md"}
@@ -114,7 +176,7 @@ func TestBridge(t *testing.T) {
 	defer model.Close()
 	ws := filepath.Join(work, "ws")
 	os.MkdirAll(ws, 0o755)
-	p, err := alrt.Launch(ctx, cli, alrt.LaunchSpec{
+	p, err := launchLegacyRuntime(ctx, cli, alrt.LaunchSpec{
 		Profile: profile, Cwd: ws, Provider: "deepseek-official", Model: "deepseek-v4-flash",
 		Env:    []string{"DEEPSEEK_API_KEY=sk-e2e", "DEEPSEEK_BASE_URL=" + model.URL},
 		Bridge: bridge, IdleTimeout: -1,

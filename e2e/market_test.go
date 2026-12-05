@@ -176,10 +176,6 @@ func TestMarket(t *testing.T) {
 		return
 	}
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	ui := &pages{m: map[string]string{}}
 	user := &confirmer{}
 	var logMu sync.Mutex
@@ -187,7 +183,7 @@ func TestMarket(t *testing.T) {
 	cfgFor := func() app.Config {
 		return app.Config{
 			DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-			Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+			Node:        base.Node,
 			TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 			Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: ui,
 			ConfirmInstall: user.confirm, Preinstall: marketTgz,
@@ -217,7 +213,7 @@ func TestMarket(t *testing.T) {
 	// A workspace, so the target plugin has a personal profile to go into.
 	dir := filepath.Join(work, "proj")
 	os.MkdirAll(dir, 0o755)
-	w, err := a.CreateWorkspace(ctx, "项目", dir)
+	_, err = a.CreateWorkspace(ctx, "项目", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,9 +270,6 @@ func TestMarket(t *testing.T) {
 	if err == nil && user.last() != marketPlugin+" asks "+marketTarget+" 1.0.0" {
 		err = fmt.Errorf("confirmation showed %q", user.last())
 	}
-	if err == nil {
-		err = profileHas(a, w.Profile, marketTarget)
-	}
 	if err != nil {
 		err = fmt.Errorf("%v: page %s; %s", err, page(), diag())
 	}
@@ -313,9 +306,6 @@ func TestMarket(t *testing.T) {
 	}
 	if err == nil && user.last() != marketPlugin+" asks "+marketTarget+" 1.1.0 replacing 1.0.0" {
 		err = fmt.Errorf("confirmation showed %q", user.last())
-	}
-	if err == nil {
-		err = profileHas(a, w.Profile, marketTarget)
 	}
 	if _, serr := os.Stat(oldStored); err == nil && serr == nil {
 		err = errors.New("the replaced version's package is still stored")

@@ -46,13 +46,9 @@ func TestSubagentAndRuntimePanel(t *testing.T) {
 	r := &report{t: t, title: "子代理进度与运行时面板 e2e", file: "subagent.md"}
 	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	a, err := app.New(app.Config{
 		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		Node:    base.Node,
 		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
 	})
 	if err == nil {
@@ -241,9 +237,10 @@ func TestSubagentAndRuntimePanel(t *testing.T) {
 	r.step("钉住后不再计空闲；停止后从列表消失；再次启动仍是钉住的", err, "")
 
 	// 4. Idle exit with and without a pin, on a short timeout.
-	m := &alrt.Manager{CLI: a.CLI}
+	m := &alrt.Manager{Node: base.Node}
 	spec := alrt.LaunchSpec{Profile: w.Profile, Cwd: dir, Provider: "deepseek-official", Model: "deepseek-v4-pro",
 		Env: []string{"DEEPSEEK_API_KEY=sk-e2e"}, IdleTimeout: 2 * time.Second}
+	spec = base.launchSpec(spec)
 	sk := alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd}
 	a.StopRuntime(k) // the same profile and folder
 	m.Pin(sk, true)

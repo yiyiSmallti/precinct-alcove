@@ -1,5 +1,17 @@
-//go:build e2e
+//go:build e2e && legacyseed
 
+// Historical generator: this body needs the pre-P5 App.CLI/profile APIs.
+// Do not run it against the P5 worktree. Use the actual seed-generator commit:
+//
+//	git worktree add --detach /tmp/alcove-pre-p5-seed 841ae3e14adbbfd8afb2422f4976dad399683ddc
+//	cd /tmp/alcove-pre-p5-seed
+//	ALCOVE_E2E_NODE=/path/to/node ALCOVE_E2E_DSH=/path/to/dsh/lib/bin.js \
+//	  ALCOVE_E2E_SEED_OUT=/tmp/alcove-legacy-seed go test -tags e2e ./e2e -run '^TestSeedLegacyDSH$' -count=1
+//
+// That commit contains this generator under the original e2e tag and retains
+// its bridge resources. The legacyseed tag here preserves the historical body
+// without importing removed APIs into the P5 e2e build.
+//
 // Seed failures: wrong runtime or bridge, missing session log, an unfinished
 // exchange, or an index/transcript that cannot be read back after the turn.
 package e2e

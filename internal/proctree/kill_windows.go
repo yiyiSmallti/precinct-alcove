@@ -1,4 +1,4 @@
-package dsh
+package proctree
 
 import (
 	"os/exec"
