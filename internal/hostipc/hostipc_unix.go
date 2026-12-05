@@ -31,9 +31,32 @@ func listen(name string) (net.Listener, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
+	// Another listener on the same name (an Alcove restarted in the same process, or a quick restart) may still be
+	// closing; Go's default unlink-on-close would then delete this socket. Remove the file on Close only while it is
+	// still ours.
+	ul := ln.(*net.UnixListener)
+	ul.SetUnlinkOnClose(false)
+	info, err := os.Stat(path)
+	if err == nil {
+		err = os.Chmod(path, 0o600)
+	}
+	if err != nil {
+		ul.Close()
 		return nil, "", err
 	}
-	return ln, path, nil
+	return &ownedListener{UnixListener: ul, path: path, info: info}, path, nil
+}
+
+type ownedListener struct {
+	*net.UnixListener
+	path string
+	info os.FileInfo
+}
+
+func (l *ownedListener) Close() error {
+	err := l.UnixListener.Close()
+	if cur, statErr := os.Stat(l.path); statErr == nil && os.SameFile(cur, l.info) {
+		os.Remove(l.path)
+	}
+	return err
 }

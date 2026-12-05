@@ -4,8 +4,8 @@
 # 抓到的包留在 e2e/report/personal.pcap。
 #
 # 用法：e2e/personal.sh
-#   DOVETAIL_DAILY_TGZ   打好的 @precinct/daily；不给就从 DOVETAIL_DIR（默认 ../precinct-dovetail）现打
-#   ALCOVE_E2E_NODE、ALCOVE_E2E_DSH、ALCOVE_E2E_TOOLDIR
+#   DOVETAIL_DAILY_TGZ   打好的 @precinct/daily；不给就从 DOVETAIL_DIR（默认 ../precinct-dovetail）取包，缺包时构建
+#   ALCOVE_E2E_NODE、ALCOVE_E2E_INDEX_BIN、ALCOVE_RUNTIME_MODULES
 #                        随包运行时；不给就用 resources/<平台>/runtime（installer/stage-runtime.sh 备出来的）
 #   PERSONAL_CAPTURE=0   不抓包（报告里那一步记为 SKIP）
 #   PERSONAL_NETTRACE=1  排查用：给每个 Node 进程挂上 e2e/nettrace.cjs，把每次对外的域名解析与连接连同
@@ -38,30 +38,18 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # 调用者给的路径可以是相对的；下面会切目录，先按当前目录定成绝对路径。
 abs() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
-for v in DOVETAIL_DAILY_TGZ ALCOVE_E2E_NODE ALCOVE_E2E_DSH ALCOVE_E2E_TOOLDIR; do
+for v in DOVETAIL_DAILY_TGZ ALCOVE_E2E_NODE ALCOVE_E2E_INDEX_BIN ALCOVE_RUNTIME_MODULES CLOISTER_E2E_DAILY_TGZ; do
   if [ -n "${!v:-}" ]; then export "$v=$(abs "${!v}")"; fi
 done
 
-case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) PLAT=darwin-arm64 ;;
-  Darwin-x86_64) PLAT=darwin-amd64 ;;
-  *) PLAT="" ;;
-esac
-RT="$ROOT/resources/$PLAT/runtime"
-export ALCOVE_E2E_NODE="${ALCOVE_E2E_NODE:-$RT/node}"
-export ALCOVE_E2E_DSH="${ALCOVE_E2E_DSH:-$RT/node_modules/@deepseek-ai/dsh/lib/bin.js}"
-if [ -z "${ALCOVE_E2E_TOOLDIR:-}" ] && [ -d "$RT/bin" ]; then export ALCOVE_E2E_TOOLDIR="$RT/bin"; fi
-[ -x "$ALCOVE_E2E_NODE" ] && [ -f "$ALCOVE_E2E_DSH" ] || fail "no runtime: set ALCOVE_E2E_NODE and ALCOVE_E2E_DSH, or stage one with installer/stage-runtime.sh"
+. "$ROOT/e2e/device-env.sh"
+device_runtime
 
 if [ -z "${DOVETAIL_DAILY_TGZ:-}" ]; then
-  DOVETAIL=$(cd "${DOVETAIL_DIR:-$ROOT/../precinct-dovetail}" 2>/dev/null && pwd) || fail "no precinct-dovetail checkout: set DOVETAIL_DIR or DOVETAIL_DAILY_TGZ"
-  printf '\n== 打 @precinct/daily（%s）\n' "$DOVETAIL"
-  "$DOVETAIL/plugins/alcove/daily/build.sh" >/dev/null
-  (cd "$DOVETAIL" && go build -o "$W/dovetail" ./registry/cli)
-  "$W/dovetail" pack "$DOVETAIL/plugins/alcove/daily" -o "$W/out" >/dev/null
-  DOVETAIL_DAILY_TGZ=$(ls "$W"/out/precinct-daily-*.tgz)
+  DOVETAIL=$(cd "${DOVETAIL_DIR:-$ROOT/../$DOVETAIL_SIBLING}" && pwd)
+  daily_packages personal
 fi
-[ -f "$DOVETAIL_DAILY_TGZ" ] || fail "no plugin package at $DOVETAIL_DAILY_TGZ"
+[ -f "$DOVETAIL_DAILY_TGZ" ] || fail "missing device package: $DOVETAIL_DAILY_TGZ"
 export DOVETAIL_DAILY_TGZ
 
 # 先在命名空间外面把测试编好：进去之后 go 工具链不该再有任何理由碰网络。
@@ -76,6 +64,7 @@ if [ "${PERSONAL_NETTRACE:-0}" = 1 ]; then
   : > "$NETTRACE_LOG"
 fi
 
+device_env
 if [ "${PERSONAL_CAPTURE:-1}" = 0 ] || [ "$(uname -s)" != Linux ]; then
   printf '\n== 跑整链（不抓包：%s）\n' "$([ "$(uname -s)" = Linux ] && echo 'PERSONAL_CAPTURE=0' || echo '只有 Linux 上抓')"
   (cd "$ROOT/e2e" && "${RUN[@]}") 2>&1 | tee "$W/test.log"
@@ -113,7 +102,7 @@ socat "TCP-LISTEN:$RELAY_PORT,bind=$HOSTIP,fork,reuseaddr" "TCP:$NSIP:$MODEL_POR
 printf '\n== 跑整链（命名空间 %s，出口 %s，%s）\n' "$NS" "$HOSTIF" "$MAC"
 sudo ip netns exec "$NS" sudo -u "$ME" env \
   PATH="$PATH" HOME="$HOME" NODE_OPTIONS="${NODE_OPTIONS:-}" NETTRACE_LOG="${NETTRACE_LOG:-}" \
-  ALCOVE_E2E_NODE="$ALCOVE_E2E_NODE" ALCOVE_E2E_DSH="$ALCOVE_E2E_DSH" ALCOVE_E2E_TOOLDIR="${ALCOVE_E2E_TOOLDIR:-}" \
+  ALCOVE_E2E_NODE="$ALCOVE_E2E_NODE" ALCOVE_E2E_INDEX_BIN="$ALCOVE_E2E_INDEX_BIN" ALCOVE_RUNTIME_MODULES="$ALCOVE_RUNTIME_MODULES" \
   DOVETAIL_DAILY_TGZ="$DOVETAIL_DAILY_TGZ" \
   ALCOVE_E2E_PCAP="$W/personal.pcap" ALCOVE_E2E_PCAP_MAC="$MAC" \
   ALCOVE_E2E_MODEL_LISTEN="$NSIP:$MODEL_PORT" ALCOVE_E2E_MODEL_URL="http://$HOSTIP:$RELAY_PORT" \

@@ -1,7 +1,7 @@
 //go:build e2e
 
 // The daily assistant's to-dos, reminder cards, persona, skills, web tools
-// and Feishu channel, in a real Alcove core with real dsh and the packed
+// and Feishu channel, in a real Alcove core with real Index and the packed
 // @precinct/daily (DOVETAIL_DAILY_TGZ, as for TestDaily). Feishu is a fake
 // lark-cli script: events are lines appended to a file, what the plugin
 // sends is logged. Writes e2e/report/daily-more.md.
@@ -60,16 +60,12 @@ esac
 `
 
 func TestDailyMore(t *testing.T) {
-	src := os.Getenv("DOVETAIL_DAILY_TGZ")
-	if src == "" {
-		t.Skip("set DOVETAIL_DAILY_TGZ to a packed @precinct/daily")
-	}
+	src := dailyArchive(t)
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
+	cfg := testHost(t, work)
 	r := &report{t: t, title: "日常助手：待办、提醒卡片与稍后提醒、人设、技能、联网工具、飞书通道 e2e", file: "daily-more.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)), true)
 
 	model, err := fakemodel.Start(0)
 	if err != nil {
@@ -79,24 +75,18 @@ func TestDailyMore(t *testing.T) {
 	bot := &moreModel{}
 	model.Respond = bot.respond
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	view := &inboxView{items: map[string]map[string]any{}}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	dataDir := filepath.Join(work, "data")
+	dataDir := cfg.DataDir
 	events, sent := filepath.Join(work, "lark-events.ndjson"), filepath.Join(work, "lark-sent.log")
 	os.WriteFile(events, nil, 0o644)
 	cli := filepath.Join(work, "lark-cli")
 	os.WriteFile(cli, []byte(fakeLark), 0o755)
-	a, err := app.New(app.Config{
-		DataDir: dataDir, AlcoveVersion: "0.1.0",
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec, Inbox: view.post,
-	})
+	cfg.TrustedKeys = []ed25519.PublicKey{pub}
+	cfg.SidecarUI = rec
+	cfg.Inbox = view.post
+	a, err := app.New(cfg)
 	if err == nil {
 		err = a.Start(ctx)
 	}
@@ -106,8 +96,21 @@ func TestDailyMore(t *testing.T) {
 	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
-	a.Sidecars.Env = []string{"ALCOVE_DATA_DIR=" + dataDir, "PRECINCT_DAILY_IDLE_AFTER=60s", "LARK_EVENTS=" + events, "LARK_SENT=" + sent}
+	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER=60s", "LARK_EVENTS="+events, "LARK_SENT="+sent)
 	if _, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e-daily", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Index registers both web tools when the personal search provider is configured.
+	settings, err := a.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Creds.SetSearchKey("exa", t.Name()); err != nil {
+		t.Fatal(err)
+	}
+	settings.WebSearch = app.WebSearch{Kind: "exa", BaseURL: model.URL}
+	if err := a.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
 
@@ -214,8 +217,8 @@ func TestDailyMore(t *testing.T) {
 			err = fmt.Errorf("the default persona is not in the prompt")
 		case !bot.saw("weekly-report") || !bot.saw("用于: 我让你写周报时"):
 			err = fmt.Errorf("the skill (with its description) is not offered to the model")
-		case !bot.saw(`"web_fetch"`) && !bot.saw(`"web_search"`):
-			err = fmt.Errorf("the main session has no web tools")
+		case !bot.saw(`"web_fetch"`) || !bot.saw(`"web_search"`):
+			err = fmt.Errorf("the main session did not offer both web_fetch and web_search")
 		}
 	}
 	r.step("首个回合：模型请求里有人设（## Persona，含默认人设全文）、新技能 weekly-report 和联网工具", err, "")
@@ -558,6 +561,7 @@ func (m *moreModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	m.mu.Unlock()
 	var req struct {
 		Messages []struct {
+			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
@@ -567,23 +571,15 @@ func (m *moreModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	var trigger, text, todos string
 	calls, sinceTodos := 0, 0
 	for _, msg := range req.Messages {
-		var blocks []msgBlock
-		if json.Unmarshal(msg.Content, &blocks) != nil {
-			var s string
-			if json.Unmarshal(msg.Content, &s) == nil {
-				blocks = []msgBlock{{Type: "text", Text: s}}
-			}
-		}
-		for _, b := range blocks {
+		for _, b := range messageBlocks(msg.Content) {
 			switch b.Type {
 			case "text":
-				var raw map[string]any
-				if strings.Contains(b.Text, `"kind":"candidate"`) && json.Unmarshal([]byte(b.Text), &raw) == nil {
-					id, _ := raw["trigger_id"].(string)
-					if id != "" && id != trigger {
-						trigger, calls, todos = id, 0, ""
-						text, _ = raw["text"].(string)
-					}
+				if msg.Role != "user" {
+					continue
+				}
+				if card, ok := candidateCard(b.Text); ok && card.TriggerID != trigger {
+					trigger, text, calls = card.TriggerID, card.Text, 0
+					todos = ""
 				}
 			case "tool_use":
 				calls++
@@ -613,12 +609,10 @@ func (m *moreModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 			}
 			return &fakemodel.ToolCall{Name: "todo_list", Input: map[string]any{}}, ""
 		}
-		var blocks []msgBlock
-		json.Unmarshal([]byte(todos), &blocks)
 		var res struct {
 			Todos []struct{ Text, DoneAt string } `json:"todos"`
 		}
-		for _, b := range blocks {
+		for _, b := range messageBlocks(json.RawMessage(todos)) {
 			json.Unmarshal([]byte(b.Text), &res)
 		}
 		var open []string

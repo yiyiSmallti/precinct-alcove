@@ -51,7 +51,7 @@ func TestModelTuning(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		// The catalog reads Alcove's runtime payload; here that is the pi-ai dsh was installed with.
 		RuntimeModules: filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(base.Bin)))),
@@ -64,6 +64,7 @@ func TestModelTuning(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 
 	// The fake model keeps what each request asked for.
 	var mu sync.Mutex

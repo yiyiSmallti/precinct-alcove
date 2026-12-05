@@ -28,6 +28,18 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/profile"
 )
 
+func useDSH(t *testing.T, a *app.App) {
+	t.Helper()
+	st, err := a.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.DefaultRuntime = "dsh"
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestApp(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
@@ -43,7 +55,7 @@ func TestApp(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
@@ -56,6 +68,7 @@ func TestApp(t *testing.T) {
 		return
 	}
 	defer a.Close()
+	useDSH(t, a)
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 
@@ -95,7 +108,10 @@ func TestApp(t *testing.T) {
 	// 2b. A custom endpoint: the bridge registers the route from the
 	// launch variables, and a turn reaches it with its own key.
 	cc, err := a.Creds.AddCustom("自定义假模型", model.URL, "anthropic-messages", "sk-e2e-custom", "fake-custom")
-	st, _ := a.Settings()
+	st, settingsErr := a.Settings()
+	if settingsErr != nil {
+		t.Fatal(settingsErr)
+	}
 	prev := st.DefaultCredential
 	if err == nil {
 		st.DefaultCredential = cc.ID
@@ -128,9 +144,10 @@ func TestApp(t *testing.T) {
 	botDir := filepath.Join(work, "bot")
 	os.MkdirAll(botDir, 0o755)
 	calls, _ := json.Marshal([]map[string]any{
-		{"method": "runtime.ensure", "params": map[string]any{"profile": "daily", "cwd": botDir, "env": map[string]string{"DAILY_TOOLS_HOST": "e2e-endpoint"}}},
+		{"method": "runtime.ensure", "params": map[string]any{"profile": "daily", "cwd": botDir, "kind": "dsh", "env": map[string]string{"DAILY_TOOLS_HOST": "e2e-endpoint"}}},
 		{"method": "runtime.ensure", "params": map[string]any{"profile": w1.Profile, "cwd": dir1}},
 		{"method": "runtime.ensure", "params": map[string]any{"profile": "daily", "cwd": botDir, "env": map[string]string{"ALCOVE_BRIDGE_HOST": "x"}}},
+		{"method": "runtime.ensure", "params": map[string]any{"profile": "daily", "cwd": botDir}},
 	})
 	a.Sidecars.Env = []string{"FAKE_PLUGIN_CALLS=" + string(calls)}
 	tgz := pack(t, work, "1.0.0", buildFakePlugin(t, work), func(pj map[string]any) {
@@ -158,7 +175,7 @@ func TestApp(t *testing.T) {
 
 	err = waitFor(func() bool { _, ok := rec.has("calls done"); return ok }, 30*time.Second)
 	var got []string
-	for i := 0; i < 3 && err == nil; i++ {
+	for i := 0; i < 4 && err == nil; i++ {
 		l, _ := rec.has(fmt.Sprintf("result %d ", i))
 		got = append(got, l)
 	}
@@ -168,6 +185,8 @@ func TestApp(t *testing.T) {
 			err = fmt.Errorf("daily ensure: %s", got[0])
 		case got[1] != "result 1 err -32030":
 			err = fmt.Errorf("workspace profile: %s", got[1])
+		case got[3] != "result 3 err -32021":
+			err = fmt.Errorf("missing Index: %s", got[3])
 		case got[2] != "result 2 err -32602":
 			err = fmt.Errorf("reserved env: %s", got[2])
 		}

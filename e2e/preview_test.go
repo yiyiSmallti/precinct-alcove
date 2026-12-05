@@ -434,7 +434,7 @@ func TestPreview(t *testing.T) {
 	// time, or a runtime waiting for its plugin would exit idle first.
 	const wait, idle = 2 * time.Second, 3 * time.Second
 	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: ans, Pane: pane, PreviewWait: wait, RuntimeIdle: idle,
@@ -446,6 +446,7 @@ func TestPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 	model, err := fakemodel.Start(1)
 	if err != nil {
 		t.Fatal(err)
@@ -1181,7 +1182,7 @@ func TestPreviewClick(t *testing.T) {
 	}
 	const wait = 2 * time.Second
 	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: s, SidecarUI: s, Inbox: s.Inbox, Browser: s, Pane: s,
@@ -1197,6 +1198,7 @@ func TestPreviewClick(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	useDSH(t, a)
 	model, err := fakemodel.Start(1)
 	if err != nil {
 		t.Fatal(err)
