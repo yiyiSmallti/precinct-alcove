@@ -171,7 +171,10 @@ type connHandler struct {
 	mu    sync.Mutex
 	att   *Attachment
 	ended bool // serveConn finished; no more attaching
-	conn  *jsonrpc.Conn
+	// attached is closed once Handler.OnAttach has returned for att, so
+	// that OnDetach never runs before it.
+	attached chan struct{}
+	conn     *jsonrpc.Conn
 }
 
 func (s *Server) serveConn(ctx context.Context, c net.Conn) {
@@ -188,6 +191,7 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn) {
 	s.mu.Lock()
 	h.mu.Lock()
 	att := h.att
+	attached := h.attached
 	h.ended = true
 	h.mu.Unlock()
 	if att != nil && s.attached[att.Target] == att {
@@ -198,6 +202,8 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn) {
 	}
 	s.mu.Unlock()
 	if att != nil {
+		// hello calls OnAttach after releasing the locks; wait for it.
+		<-attached
 		s.Handler.OnDetach(att)
 	}
 }
@@ -284,8 +290,13 @@ func (h *connHandler) hello(params json.RawMessage) (any, error) {
 		s.attached[target] = att
 	}
 	h.att = att
+	attached := make(chan struct{})
+	h.attached = attached
 	h.mu.Unlock()
 	s.mu.Unlock()
-	s.Handler.OnAttach(att)
+	func() {
+		defer close(attached)
+		s.Handler.OnAttach(att)
+	}()
 	return map[string]any{"protocol": hello.Protocol}, nil
 }

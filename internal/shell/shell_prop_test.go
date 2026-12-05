@@ -105,9 +105,9 @@ func TestProp_OptionLabelsRoundTrip(t *testing.T) {
 }
 
 // TestProp_OptionLabelsRoundTripAnyLabel: as above, with labels that may
-// themselves look like a disambiguated label.
+// themselves look like a disambiguated label (found by this test: options
+// "A", "A" and "A（x）" showed "A（x）" twice).
 func TestProp_OptionLabelsRoundTripAnyLabel(t *testing.T) {
-	t.Skip(`NEW BUG: optionLabels can produce two equal labels when a plugin's label already reads "<label>（<value>）"; counterexample: options {x,"A"}, {y,"A"}, {z,"A（x）"} give labels "A（x）","A（y）","A（x）", so choosing the third option saves "x"`)
 	rapid.Check(t, func(t *rapid.T) {
 		label := rapid.Custom(func(t *rapid.T) string {
 			l := rapid.SampledFrom([]string{"A", "B"}).Draw(t, "base")
