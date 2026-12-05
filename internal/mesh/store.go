@@ -113,22 +113,31 @@ func (s *PeerStore) revokedPath() string {
 }
 
 // IsRevoked reports whether deviceID was explicitly revoked and must not be
-// automatically re-trusted.
+// automatically re-trusted. If the revocation list cannot be read or parsed
+// it fails closed and reports every device as revoked.
 func (s *PeerStore) IsRevoked(deviceID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := s.loadRevokedLocked()
+	m, err := s.loadRevokedLocked()
+	if err != nil {
+		return true
+	}
 	return m[deviceID]
 }
 
-// MarkRevoked persists an explicit revocation for deviceID.
+// MarkRevoked persists an explicit revocation for deviceID. A damaged
+// revocation list is never silently replaced: the entries that can still be
+// recovered are kept and the damaged file is preserved next to it.
 func (s *PeerStore) MarkRevoked(deviceID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.revokedPath() == "" {
 		return nil
 	}
-	m := s.loadRevokedLocked()
+	m, err := s.loadRevokedLocked()
+	if err != nil {
+		m = s.salvageRevokedLocked()
+	}
 	m[deviceID] = true
 	return fsutil.WriteJSON(s.revokedPath(), m, 0o600)
 }
@@ -140,7 +149,10 @@ func (s *PeerStore) ClearRevoked(deviceID string) error {
 	if s.revokedPath() == "" {
 		return nil
 	}
-	m := s.loadRevokedLocked()
+	m, err := s.loadRevokedLocked()
+	if err != nil {
+		return fmt.Errorf("read revoked devices: %w", err)
+	}
 	if !m[deviceID] {
 		return nil
 	}
@@ -148,10 +160,52 @@ func (s *PeerStore) ClearRevoked(deviceID string) error {
 	return fsutil.WriteJSON(s.revokedPath(), m, 0o600)
 }
 
-func (s *PeerStore) loadRevokedLocked() map[string]bool {
+// loadRevokedLocked reads the revocation list. A missing file is an empty
+// list; any other read or parse error is returned so callers can fail closed.
+func (s *PeerStore) loadRevokedLocked() (map[string]bool, error) {
 	m := map[string]bool{}
 	if p := s.revokedPath(); p != "" {
-		_ = fsutil.ReadJSON(p, &m)
+		if err := fsutil.ReadJSON(p, &m); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if m == nil {
+		m = map[string]bool{}
+	}
+	return m, nil
+}
+
+// salvageRevokedLocked recovers every complete `"id": true` entry from a
+// damaged revocation list (e.g. a truncated write) and keeps a copy of the
+// damaged file as <name>.corrupt.
+func (s *PeerStore) salvageRevokedLocked() map[string]bool {
+	m := map[string]bool{}
+	p := s.revokedPath()
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return m
+	}
+	_ = os.WriteFile(p+".corrupt", raw, 0o600)
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return m
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			break
+		}
+		valTok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		if v, ok := valTok.(bool); ok && v {
+			m[key] = true
+		}
 	}
 	return m
 }
@@ -204,9 +258,6 @@ func (s *PeerStore) Upsert(peer TrustedPeer) error {
 	if peer.Role == "" {
 		peer.Role = RoleFull
 	}
-	if peer.PairedAt.IsZero() {
-		peer.PairedAt = time.Now().UTC()
-	}
 	peers, err := s.listLocked()
 	if err != nil {
 		return err
@@ -223,9 +274,44 @@ func (s *PeerStore) Upsert(peer TrustedPeer) error {
 		}
 	}
 	if !replaced {
+		if peer.PairedAt.IsZero() {
+			peer.PairedAt = time.Now().UTC()
+		}
 		peers = append(peers, peer)
 	}
 	return fsutil.WriteJSON(s.Path, peers, 0o600)
+}
+
+// Touch updates the connection metadata (LastSeen, DeviceName, DirectAddrs)
+// of an existing trusted peer whose public key still equals publicKey. It
+// never creates a record and never changes its role, key or pairing data, so
+// a connection that was authorized from an older snapshot cannot resurrect a
+// revoked device or undo a concurrent role change. It reports whether the
+// record was found.
+func (s *PeerStore) Touch(deviceID, publicKey, deviceName string, directAddrs []string, lastSeen time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	peers, err := s.listLocked()
+	if err != nil {
+		return false, err
+	}
+	for i := range peers {
+		if peers[i].DeviceID != deviceID {
+			continue
+		}
+		if peers[i].PublicKey != publicKey {
+			return false, nil
+		}
+		peers[i].LastSeen = lastSeen
+		if deviceName != "" {
+			peers[i].DeviceName = deviceName
+		}
+		if len(directAddrs) > 0 {
+			peers[i].DirectAddrs = directAddrs
+		}
+		return true, fsutil.WriteJSON(s.Path, peers, 0o600)
+	}
+	return false, nil
 }
 
 // Remove deletes a trusted peer (revoking its access).

@@ -10,7 +10,9 @@ package relay
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +27,10 @@ import (
 const (
 	defaultAcceptTimeout = 15 * time.Second
 	maxControlLine       = 64 * 1024
+
+	// registerProofSkew bounds how far a registration proof's timestamp may be
+	// from the relay's clock.
+	registerProofSkew = 2 * time.Minute
 )
 
 // PeerPresence is the public metadata a device advertises on the relay.
@@ -53,6 +59,44 @@ type ctrlMsg struct {
 	OK             bool            `json:"ok,omitempty"`
 	Error          string          `json:"error,omitempty"`
 	Peers          []PeerPresence  `json:"peers,omitempty"`
+	// ProofTime / ProofSig prove possession of the Ed25519 private key for
+	// PublicKey on "register" (see registerProofInput). Optional for
+	// compatibility: an unproven registration can never displace a device
+	// that is already online.
+	ProofTime int64  `json:"proofTime,omitempty"`
+	ProofSig  []byte `json:"proofSig,omitempty"`
+}
+
+// registerProofInput is the message a device signs to prove that it holds the
+// private key for the public key it registers under deviceID.
+func registerProofInput(deviceID, pubKey string, ts int64) []byte {
+	return fmt.Appendf(nil, "alcove-relay-register-v1\x00%s\x00%s\x00%d", deviceID, pubKey, ts)
+}
+
+// signRegistration fills the registration proof fields of reg with priv.
+func signRegistration(reg *ctrlMsg, priv ed25519.PrivateKey, now time.Time) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return
+	}
+	reg.ProofTime = now.Unix()
+	reg.ProofSig = ed25519.Sign(priv, registerProofInput(reg.DeviceID, reg.PublicKey, reg.ProofTime))
+}
+
+// registrationProven reports whether reg carries a fresh, valid proof of
+// possession of the private key for reg.PublicKey.
+func registrationProven(reg ctrlMsg, now time.Time) bool {
+	if len(reg.ProofSig) != ed25519.SignatureSize || reg.ProofTime == 0 {
+		return false
+	}
+	skew := now.Sub(time.Unix(reg.ProofTime, 0))
+	if skew > registerProofSkew || skew < -registerProofSkew {
+		return false
+	}
+	pub, err := base64.StdEncoding.DecodeString(reg.PublicKey)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return false
+	}
+	return ed25519.Verify(ed25519.PublicKey(pub), registerProofInput(reg.DeviceID, reg.PublicKey, reg.ProofTime), reg.ProofSig)
 }
 
 // Server is a blind-forwarding relay server.
@@ -201,11 +245,23 @@ func (s *Server) serveControl(c net.Conn, br *bufio.Reader, reg ctrlMsg) {
 		},
 		conn: c,
 	}
+	proven := registrationProven(reg, time.Now())
 	s.mu.Lock()
 	if old, ok := s.agents[reg.DeviceID]; ok && old.conn != c {
-		if old.presence.PublicKey != "" && reg.PublicKey != old.presence.PublicKey {
+		// Public keys are public (pairing codes, account_peers lists), so
+		// presenting the same key proves nothing. Only a registration that
+		// proves possession of the private key for the key the device is
+		// already registered under may take over its presence.
+		var reason string
+		switch {
+		case old.presence.PublicKey == "" || reg.PublicKey != old.presence.PublicKey:
+			reason = "deviceId already registered with a different public key"
+		case !proven:
+			reason = "deviceId already online; registration lacks proof of key possession"
+		}
+		if reason != "" {
 			s.mu.Unlock()
-			_ = writeJSONLine(c, ctrlMsg{Type: "registered", OK: false, Error: "deviceId already registered with a different public key"})
+			_ = writeJSONLine(c, ctrlMsg{Type: "registered", OK: false, Error: reason})
 			_ = c.Close()
 			return
 		}
@@ -243,7 +299,12 @@ func (s *Server) serveControl(c net.Conn, br *bufio.Reader, reg ctrlMsg) {
 				return
 			}
 		case "list_account":
-			peers := s.listByAccount(m.AccountKey, reg.DeviceID)
+			// Only the account this connection registered under may be
+			// listed; the key in the request is ignored unless it matches.
+			var peers []PeerPresence
+			if m.AccountKey == "" || m.AccountKey == reg.AccountKey {
+				peers = s.listByAccount(reg.AccountKey, reg.DeviceID)
+			}
 			if err := ag.send(ctrlMsg{Type: "account_peers", OK: true, Peers: peers}); err != nil {
 				return
 			}
@@ -378,6 +439,10 @@ type Client struct {
 	RelayAddr string
 	Presence  PeerPresence
 	OnStream  func(stream net.Conn, fromDeviceID string)
+	// PrivateKey, when set, is used to prove possession of Presence.PublicKey
+	// on registration so this device can reclaim its presence after a
+	// reconnect while a stale control connection is still registered.
+	PrivateKey ed25519.PrivateKey
 
 	mu        sync.Mutex
 	conn      net.Conn
@@ -470,6 +535,7 @@ func (c *Client) runOnce(ctx context.Context) error {
 		AccountKey: c.Presence.AccountKey,
 		AuthClaim:  c.Presence.AuthClaim,
 	}
+	signRegistration(&reg, c.PrivateKey, time.Now())
 	if err := writeJSONLine(conn, reg); err != nil {
 		return err
 	}
