@@ -1,8 +1,6 @@
-//go:build invariants_cex
-
 package pkg
 
-// 反例测试：go test -tags invariants_cex -run TestCex -v ./internal/plugins/pkg/
+// 原反例测试（CEX-PKG-1/2/3），修复后转正：go test -run TestCex -v ./internal/plugins/pkg/
 
 import (
 	"archive/tar"
@@ -101,5 +99,32 @@ func TestCexArchivePathDoubleSlash(t *testing.T) {
 		entry{name: "package/package.json", typ: tar.TypeReg, body: b}))
 	if err == nil {
 		t.Errorf("Inspect accepted two package.json entries and checked %q; pnpm installs the first one", p.Description)
+	}
+}
+
+// CEX-PKG-1 的同类：只写一个大小写变体键（不与真键并存）。Go 曾把 "BundleDependencies"
+// 读成 bundleDependencies，于是认为依赖已打包；npm/pnpm 不认这个键，会去注册表装 left-pad。
+func TestCexCaseFoldedKeyAloneIsIgnored(t *testing.T) {
+	env := Env{AlcoveVersion: "0.1.0", GOOS: "linux"}
+	manifest := `{"name":"inv-p","version":"1.0.0","alcove":{"protocol":1,"host":"*"},"dependencies":{"left-pad":"^1"},"BundleDependencies":["left-pad"]}`
+	p, err := Inspect(mkTgz(t,
+		entry{name: "package/package.json", typ: tar.TypeReg, body: manifest},
+		entry{name: "package/node_modules/left-pad/package.json", typ: tar.TypeReg, body: `{"name":"left-pad","version":"1.0.0"}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasCode(p.Check(env), "dependencies") {
+		t.Errorf("Check reports no dependencies problem; Go sees bundleDependencies %v, node/pnpm see %s", p.BundleDependencies, nodeSees(t, manifest, "p.bundleDependencies"))
+	}
+	// 精确键照常读取。
+	ok := `{"name":"inv-p","version":"1.0.0","alcove":{"protocol":1,"host":"*"},"dependencies":{"left-pad":"^1"},"bundleDependencies":["left-pad"]}`
+	p, err = Inspect(mkTgz(t,
+		entry{name: "package/package.json", typ: tar.TypeReg, body: ok},
+		entry{name: "package/node_modules/left-pad/package.json", typ: tar.TypeReg, body: `{"name":"left-pad","version":"1.0.0"}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := p.Check(env); len(ps) != 0 {
+		t.Errorf("exact keys: %v", ps)
 	}
 }

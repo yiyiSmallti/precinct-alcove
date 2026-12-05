@@ -240,40 +240,18 @@ func goSatisfies(v, r string) string {
 	return "F"
 }
 
-// knownSemverCex 标出已作为反例单独记录的两类差异（CEX-PKG-2，见 *_cex_test.go），
-// 其余任何差异都让本测试失败。
-func knownSemverCex(v, r string) bool {
-	if strings.Contains(r, "~0.0.0") {
-		return true // A 类：Masterminds 把 ~0.0.0 当成不设上界
-	}
-	if strings.Contains(v, "-") {
-		for _, f := range strings.Fields(r) {
-			if strings.HasPrefix(f, ">") && !strings.HasPrefix(f, ">=") {
-				if base := strings.TrimPrefix(f, ">"); strings.Count(base, ".") < 2 || strings.Contains(base, "x") {
-					return true // B 类：">1.1" / ">1.1.x" 放进了 1.2.0 的预发布
-				}
-			}
-		}
-	}
-	return false
-}
-
 // INV-PKG-4（差分测试）：Satisfies（engines.dsh 与 alcove.host 的判定）与 npm 的
-// node-semver 一致。2 万对随机输入；不含带运算符的 "*"（见报告“未覆盖”）。
+// node-semver 一致。2 万对不含带运算符的 "*"，另 2 万对含（CEX-PKG-2 修复后不再有已知差异类）。
+// 修复时另跑过 28 个种子 × 两种 × 2 万对（112 万对）无差异。
 func TestInvSatisfiesMatchesNodeSemver(t *testing.T) {
-	pairs := semverPairs(1, 20000, false)
+	pairs := append(semverPairs(1, 20000, false), semverPairs(2, 20000, true)...)
 	want := nodeSatisfies(t, pairs)
-	known := 0
+	diff := 0
 	for i, p := range pairs {
-		got := goSatisfies(p[0], p[1])
-		if got == want[i] {
-			continue
+		if got := goSatisfies(p[0], p[1]); got != want[i] {
+			diff++
+			t.Errorf("Satisfies(%q, %q) = %s, node-semver = %s", p[0], p[1], got, want[i])
 		}
-		if knownSemverCex(p[0], p[1]) {
-			known++
-			continue
-		}
-		t.Errorf("Satisfies(%q, %q) = %s, node-semver = %s", p[0], p[1], got, want[i])
 	}
-	t.Logf("%d pairs, %d differences in the two classes recorded as CEX-PKG-2", len(pairs), known)
+	t.Logf("%d pairs, %d differences", len(pairs), diff)
 }
