@@ -222,6 +222,8 @@ func TestCrossRuntimePins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The workspace previews through Quire's dsh bundle; personal workspaces default to Index now (ADR 0009).
+	useDSH(t, a)
 	sh.App = a
 	a.OnEvent, a.OnRuntimeExit = sh.OnEvent, sh.OnExit
 	if err := a.Start(ctx); err != nil {
@@ -539,7 +541,7 @@ rl.on('close', () => child.stdin.end())
 		r.step("在预览页新增第 4 条框选标注供 dsh 会话消费", err, "")
 		return
 	}
-	dshPrompt, err := sendInRuntime(true, "dsh", "在 dsh 处理这条标注 [ROUND-DSH-1]", "[ROUND-DSH-1]")
+	dshPrompt, err := sendInRuntime(true, "dsh（默认）", "在 dsh 处理这条标注 [ROUND-DSH-1]", "[ROUND-DSH-1]")
 	if err == nil {
 		cIntro := strings.Count(dshPrompt, e2ePinIntro)
 		cNote := strings.Count(dshPrompt, "丁：补充前 30 页模块重排说明")
