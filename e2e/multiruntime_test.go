@@ -284,14 +284,14 @@ func TestMultiRuntime(t *testing.T) {
 		piTgzSrc = os.Getenv("ALCOVE_E2E_PI_TGZ")
 	}
 	if piTgzSrc == "" {
-		piTgzSrc = filepath.Join(repoRoot, "precinct-runtimes", "dist", "precinct-pi-0.1.0.tgz")
+		piTgzSrc = filepath.Join(repoRoot, "precinct-runtimes", "dist", "precinct-pi-0.2.0.tgz")
 	}
 	codexTgzSrc := os.Getenv("ALCOVE_E2E_CODEX_PLUGIN")
 	if codexTgzSrc == "" {
 		codexTgzSrc = os.Getenv("ALCOVE_E2E_CODEX_TGZ")
 	}
 	if codexTgzSrc == "" {
-		codexTgzSrc = filepath.Join(repoRoot, "precinct-runtimes", "dist", "precinct-codex-0.1.0.tgz")
+		codexTgzSrc = filepath.Join(repoRoot, "precinct-runtimes", "dist", "precinct-codex-0.2.0.tgz")
 	}
 	for _, need := range []string{piTgzSrc, codexTgzSrc} {
 		if _, err := os.Stat(need); err != nil {
