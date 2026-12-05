@@ -230,6 +230,35 @@ type VerifiedIdentity struct {
 	ProofClientID string
 }
 
+// VerifyClaimOwnership checks the claim's Ed25519 signature AND independently
+// verifies account ownership against the identity provider using the peer's
+// ProofToken (presented inside the E2EE handshake). This prevents a forged
+// self-signed claim with a public user ID from gaining automatic trust.
+func VerifyClaimOwnership(ctx context.Context, c SignedAccountClaim, expectedDeviceID string, expectedPub ed25519.PublicKey, expectedAccountKey string) error {
+	if err := VerifyClaim(c, expectedDeviceID, expectedPub); err != nil {
+		return err
+	}
+	if c.AccountKey != expectedAccountKey {
+		return errors.New("account key mismatch")
+	}
+	if strings.TrimSpace(c.ProofToken) == "" {
+		return errors.New("missing independently verifiable identity proof token")
+	}
+	v, err := VerifyWithToken(ctx, LoginRequest{
+		Provider:    c.Provider,
+		Issuer:      c.Issuer,
+		ClientID:    c.ProofClientID,
+		AccessToken: c.ProofToken,
+	})
+	if err != nil {
+		return fmt.Errorf("independent identity verification failed: %w", err)
+	}
+	if AccountKeyFor(v.Provider, v.Issuer, v.Subject) != expectedAccountKey {
+		return errors.New("verified identity does not match expected account")
+	}
+	return nil
+}
+
 // VerifyWithToken verifies an access token against GitHub, Google, or an OIDC
 // provider's userinfo endpoint and returns the canonical account identity.
 func VerifyWithToken(ctx context.Context, req LoginRequest) (*VerifiedIdentity, error) {

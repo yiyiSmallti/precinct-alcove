@@ -38,6 +38,23 @@ func Digest(path string) ([]byte, error) {
 	return h.Sum(nil), nil
 }
 
+// Verify checks tgz against sigPath with any of keys and returns the index of
+// the key that verified it.
+func Verify(tgz, sigPath string, keys []ed25519.PublicKey) (int, error) {
+	raw, err := os.ReadFile(sigPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return -1, ErrUnsigned
+	}
+	if err != nil {
+		return -1, err
+	}
+	digest, err := Digest(tgz)
+	if err != nil {
+		return -1, err
+	}
+	return VerifyDigest(digest, raw, sigPath, keys)
+}
+
 // VerifyDigest checks a .sig file's contents (sigRaw, read from sigPath)
 // against an already computed digest, so the caller can bind the signature
 // to the exact bytes it hashed.
