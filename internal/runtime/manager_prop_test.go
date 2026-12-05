@@ -24,7 +24,8 @@ import (
 // TestMain lets the test binary stand in for dsh's SDK server: with
 // ALCOVE_PROP_FAKE_RUNTIME set it answers initialize after FAKE_INIT_MS,
 // then sends one notification, and on shutdown replies and exits after
-// FAKE_EXIT_MS. (GORACE=atexit_sleep_ms=0 spares a -race build's 1 s pause
+// FAKE_EXIT_MS. With FAKE_INIT_GATE set it first waits for that file to
+// exist, so a test can hold a launch until it is ready. (GORACE=atexit_sleep_ms=0 spares a -race build's 1 s pause
 // at exit.)
 func TestMain(m *testing.M) {
 	if os.Getenv("ALCOVE_PROP_FAKE_RUNTIME") == "1" {
@@ -37,6 +38,7 @@ func TestMain(m *testing.M) {
 func fakeRuntime() {
 	initMS, _ := strconv.Atoi(os.Getenv("FAKE_INIT_MS"))
 	exitMS, _ := strconv.Atoi(os.Getenv("FAKE_EXIT_MS"))
+	gate := os.Getenv("FAKE_INIT_GATE")
 	out := bufio.NewWriter(os.Stdout)
 	send := func(v any) {
 		b, _ := json.Marshal(v)
@@ -55,6 +57,12 @@ func fakeRuntime() {
 		}
 		switch req.Method {
 		case "initialize":
+			for gate != "" {
+				if _, err := os.Stat(gate); err == nil {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
 			time.Sleep(time.Duration(initMS) * time.Millisecond)
 			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"serverInfo": map[string]string{"name": "fake", "version": "0"}}})
 			send(map[string]any{"jsonrpc": "2.0", "method": "session.status", "params": map[string]string{"sessionId": "s", "status": "idle"}})
@@ -103,6 +111,7 @@ func TestProp_EnsureNeverReturnsStoppedRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	initGates := 0 // init gate files stay in the shared root, so their names never repeat
 	rapid.Check(t, func(t *rapid.T) {
 		// holdNext holds the watcher of the next runtime in OnEvent (so it
 		// cannot evict that runtime) until released; entered says it is held.
@@ -138,11 +147,13 @@ func TestProp_EnsureNeverReturnsStoppedRuntime(t *testing.T) {
 		}
 		kinds := rapid.SampledFrom([]string{"", "dsh"})
 		readOnly := false
+		initGate := ""
 		spec := func(initMS, exitMS int) LaunchSpec {
 			return LaunchSpec{
 				Profile: "p", Cwd: cwd, Kind: kinds.Draw(t, "ensureKind"), ReadOnly: readOnly,
 				Command: exe, IdleTimeout: -1, ReadyTimeout: 10 * time.Second,
-				Env: []string{"ALCOVE_PROP_FAKE_RUNTIME=1", "GORACE=atexit_sleep_ms=0", "FAKE_INIT_MS=" + strconv.Itoa(initMS), "FAKE_EXIT_MS=" + strconv.Itoa(exitMS)},
+				Env: []string{"ALCOVE_PROP_FAKE_RUNTIME=1", "GORACE=atexit_sleep_ms=0", "FAKE_INIT_MS=" + strconv.Itoa(initMS), "FAKE_EXIT_MS=" + strconv.Itoa(exitMS),
+					"FAKE_INIT_GATE=" + initGate},
 			}
 		}
 		key := func() Key { return Key{Profile: "p", Cwd: cwd, Kind: kinds.Draw(t, "stopKind")} }
@@ -204,10 +215,16 @@ func TestProp_EnsureNeverReturnsStoppedRuntime(t *testing.T) {
 			case "stop-during-launch":
 				m.Stop(key())
 				initMS := rapid.IntRange(60, 120).Draw(t, "initMS")
+				// The runtime answers initialize only once Stop has marked
+				// the launch stopped, so Ensure cannot finish first.
+				initGates++
+				gate := filepath.Join(cwd, fmt.Sprintf("init-gate-%d", initGates))
+				initGate = gate
 				specs := make([]LaunchSpec, callers)
 				for j := range specs {
 					specs[j] = spec(initMS, exitMS)
 				}
+				initGate = ""
 				got := make([]*Process, callers)
 				errs := make([]error, callers)
 				var wg sync.WaitGroup
@@ -216,11 +233,31 @@ func TestProp_EnsureNeverReturnsStoppedRuntime(t *testing.T) {
 					go func(j int) { defer wg.Done(); got[j], errs[j] = m.Ensure(ctx, specs[j]) }(j)
 				}
 				k := key()
-				for len(m.Keys()) == 0 {
+				launching := func() *startState {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					return m.starting[k.norm()]
+				}
+				for launching() == nil {
 					time.Sleep(time.Millisecond)
 				}
-				m.Stop(k)
+				stopDone := make(chan struct{})
+				go func() { m.Stop(k); close(stopDone) }()
+				for {
+					m.mu.Lock()
+					st := m.starting[k.norm()]
+					marked := st == nil || st.stopped
+					m.mu.Unlock()
+					if marked {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+				if err := os.WriteFile(gate, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
 				wg.Wait()
+				<-stopDone
 				for j := range got {
 					if errs[j] != nil {
 						if !errors.Is(errs[j], ErrRestarted) {

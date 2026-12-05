@@ -312,10 +312,22 @@ func TestProp_DialHonoursContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
 	var mu sync.Mutex
 	var held []net.Conn
+	// closeHeld closes the relay ends accepted so far, so a check's socket
+	// does not outlive it (1000 checks would otherwise run out of
+	// descriptors and stop the accept loop).
+	closeHeld := func() {
+		mu.Lock()
+		for _, c := range held {
+			c.Close()
+		}
+		held = nil
+		mu.Unlock()
+	}
+	accepting := make(chan struct{})
 	go func() {
+		defer close(accepting)
 		for {
 			c, err := ln.Accept()
 			if err != nil {
@@ -327,13 +339,12 @@ func TestProp_DialHonoursContext(t *testing.T) {
 		}
 	}()
 	defer func() {
-		mu.Lock()
-		for _, c := range held {
-			c.Close()
-		}
-		mu.Unlock()
+		ln.Close()
+		<-accepting
+		closeHeld()
 	}()
 	rapid.Check(t, func(t *rapid.T) {
+		t.Cleanup(closeHeld)
 		after := time.Duration(rapid.IntRange(0, 30).Draw(t, "cancelAfterMs")) * time.Millisecond
 		useDeadline := rapid.Bool().Draw(t, "deadline")
 		var ctx context.Context
@@ -359,11 +370,7 @@ func TestProp_DialHonoursContext(t *testing.T) {
 				t.Fatalf("Dial succeeded against a silent relay")
 			}
 		case <-time.After(after + 2*time.Second):
-			mu.Lock()
-			for _, c := range held {
-				c.Close()
-			}
-			mu.Unlock()
+			closeHeld()
 			<-res
 			t.Fatalf("Dial still blocked 2s after the context ended (%v)", after)
 		}
