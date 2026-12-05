@@ -28,9 +28,9 @@ internal/hostipc、internal/jsonrpc、internal/update、internal/netproxy、inte
 | INV-SC-3 | methodCaps 里每个方法，未授予对应能力一律 CodeNotGranted | plugins/sidecar/api.go:361 | 穷举 methodCaps | 仅测试未证伪 | `TestInvMethodCapsGate` | — |
 | INV-SC-4 | UI 贡献只能注册到已授予对应能力的类型 | plugins/sidecar/api.go:348、826-840 | 穷举 contributionCaps | 仅测试未证伪 | `TestInvContributionCapsGate` | — |
 | INV-SC-5 | 设置命名空间：不同合法插件名的名下命名空间不相交；无 policy_write 者（含名为 policy 的包）不能写 policy | plugins/sidecar/api.go:804-823；pkg/pkg.go:462 | Z3（nameRe 逐字翻译成 Z3 正则）+ PBT | **已证明** | `settings_ns_z3.py` P1–P4；`TestInvSettingsNamespaceIsolation`（2 万例） | — |
-| INV-SC-6 | Stop 返回后不会停在 starting，可以再次 Start | plugins/sidecar/manager.go:182-203、219-231 | TLC + gdb | **反例** | `SidecarLifecycle.cfg`；`gdb/run.sh stuck_starting` | CEX-SC-1：Stop 落在 Start 解锁与 setState(Starting) 之间，状态永久 starting，Start 报 already starting |
-| INV-SC-7 | Stop 返回后状态不是 running | plugins/sidecar/manager.go:232-236 | TLC + gdb | **反例** | `SidecarLifecycle_running.cfg`；`gdb/run.sh running_after_stop` | CEX-SC-2：Stop 落在解锁与 setState(Running) 之间，状态 running、PID 0 |
-| INV-SC-8 | 边车管理器无数据竞争 | plugins/sidecar/manager.go:187、555 | -race | **反例** | `TestCexSidecarSpecRace` | CEX-SC-3：running() 不持 p.mu 读 p.spec.Name，Start 在 p.mu 下写 p.spec |
+| INV-SC-6 | Stop 返回后不会停在 starting，可以再次 Start | plugins/sidecar/manager.go:182-203、219-231 | TLC + gdb | 已修复（反例测试转正） | `lifecycle_invariant_fixed_test.go`：`TestCexSidecarStuckStartingSched`（`gdb/run.sh stuck_starting`，修复后 PASS） | CEX-SC-1：Stop 落在 Start 解锁与 setState(Starting) 之间，状态永久 starting，Start 报 already starting |
+| INV-SC-7 | Stop 返回后状态不是 running | plugins/sidecar/manager.go:232-236 | TLC + gdb | 已修复（反例测试转正） | `lifecycle_invariant_fixed_test.go`：`TestCexSidecarRunningAfterStopSched`（`gdb/run.sh running_after_stop`，修复后 PASS） | CEX-SC-2：Stop 落在解锁与 setState(Running) 之间，状态 running、PID 0 |
+| INV-SC-8 | 边车管理器无数据竞争 | plugins/sidecar/manager.go:187、555 | -race | 已修复（反例测试转正） | `lifecycle_invariant_fixed_test.go`：`TestCexSidecarSpecRace`（-race） | CEX-SC-3：running() 不持 p.mu 读 p.spec.Name，Start 在 p.mu 下写 p.spec |
 | INV-SC-9 | 插件可设的环境变量保留集在 MCP 与运行时注册之间一致 | plugins/sidecar/api.go:917-943；pkg/pkg.go:95-98 | 读代码 | 未处理 | — | runtime.register/ensure 允许 PATH、NODE_OPTIONS，alcove.mcp 禁止；注册方本就自选命令，疑似设计如此，未写测试 |
 | INV-JR-1 | 并发 Call 的 id 唯一；乱序回应时每个 Call 拿到自己的结果；全部返回后 pending 为空 | jsonrpc/conn.go:199-243 | -race，300 并发乱序 | 仅测试未证伪 | `TestInvCallIDsUniqueAndPaired` | — |
 | INV-JR-2 | 连接结束时所有挂起 Call 被唤醒得 ErrClosed，之后的 Call 立即 ErrClosed | jsonrpc/conn.go:103-140 | -race | 仅测试未证伪 | `TestInvCloseWakesPendingCalls` | — |
