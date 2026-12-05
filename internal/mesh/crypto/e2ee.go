@@ -653,6 +653,11 @@ func (c *SecureConn) Read(p []byte) (int, error) {
 	}
 	ct = ct[:size]
 	if _, err := io.ReadFull(c.rRaw, ct); err != nil {
+		// The length came in, so the stream ended inside a frame: it was cut
+		// short, not closed (same as readRawFrame).
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return 0, err
 	}
 	var nonce [12]byte
