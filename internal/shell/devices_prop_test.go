@@ -279,7 +279,7 @@ func pairHosts(t *rapid.T, outer *testing.T, s *Shell, names ...string) []*gated
 		if err := m.Start(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		outer.Cleanup(m.Close)
+		t.Cleanup(m.Close)
 		code, _, err := m.GeneratePairingCode(time.Minute)
 		if err != nil {
 			t.Fatal(err)
@@ -292,7 +292,7 @@ func pairHosts(t *rapid.T, outer *testing.T, s *Shell, names ...string) []*gated
 		}
 		hosts = append(hosts, h)
 	}
-	outer.Cleanup(s.App.Mesh.Close)
+	t.Cleanup(s.App.Mesh.Close)
 	return hosts
 }
 

@@ -131,17 +131,27 @@ func TestProp_OpenRuntimeSurvivesOwnerFlips(t *testing.T) {
 		type res struct {
 			p   *alrt.Process
 			err error
-			// whether p was already being stopped when the open returned
+			// whether p was being stopped when the open returned, by no
+			// owner flip at all (see below)
 			stoppingAtReturn bool
 		}
 		ch := make(chan res, 1)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
+		before := a.workspaceEpoch(w.ID)
 		go func() {
 			p, err := a.openRuntime(ctx, w.ID, "fake", nil)
 			r := res{p: p, err: err}
 			if p != nil {
-				r.stoppingAtReturn = p.Stopping()
+				// attach/detach bump the epoch and stop the runtime under
+				// ownMu, so reading both under it tells a flip that already
+				// stopped p from none: with the epoch unmoved no flip has
+				// stopped anything yet, and p must not be stopping. With it
+				// moved, the flip may have stopped p after the open checked
+				// it, which is a later change, not a stale result.
+				a.ownMu.Lock()
+				r.stoppingAtReturn = p.Stopping() && a.wsEpoch[w.ID] == before
+				a.ownMu.Unlock()
 			}
 			ch <- r
 		}()
