@@ -1,8 +1,11 @@
 package crypto
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/ed25519"
+	"encoding/binary"
+	"errors"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -62,5 +65,16 @@ func TestSecureConnStream(t *testing.T) {
 	}
 	if !bytes.Equal(got.Bytes(), sent.Bytes()) {
 		t.Fatalf("read %d bytes, sent %d, or they differ", got.Len(), sent.Len())
+	}
+}
+
+// A frame header followed by end of stream is a truncated frame: Read must
+// report io.ErrUnexpectedEOF, not a clean io.EOF that io.ReadAll would accept.
+func TestReadHeaderThenEOFIsUnexpected(t *testing.T) {
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], 20)
+	sc := &SecureConn{rRaw: bufio.NewReader(bytes.NewReader(hdr[:]))}
+	if _, err := sc.Read(make([]byte, 64)); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("Read after a bare header = %v, want io.ErrUnexpectedEOF", err)
 	}
 }
