@@ -26,30 +26,24 @@ var deviceProbe []byte
 
 func testHost(t *testing.T, work string) app.Config {
 	t.Helper()
-	node, index, modules := os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_E2E_INDEX_BIN"), os.Getenv("ALCOVE_RUNTIME_MODULES")
-	if node == "" || index == "" || modules == "" {
-		t.Skip("set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES")
-	}
+	cfg := testConfig(t, work, app.Config{
+		Answerer: &scriptedAnswerer{outcome: alrt.AllowedOnce},
+	})
 	if path, err := exec.LookPath("dsh"); err == nil {
 		t.Fatalf("remove dsh from device PATH: %s", path)
 	}
 	if os.Getenv("ALCOVE_E2E_DSH") != "" || os.Getenv("ALCOVE_E2E_TOOLDIR") != "" {
 		t.Fatal("unset ALCOVE_E2E_DSH and ALCOVE_E2E_TOOLDIR on the device")
 	}
-	for _, path := range []string{node, index, filepath.Join(modules, "@earendil-works", "pi-ai", "dist", "index.js")} {
-		if _, err := os.Stat(path); err != nil {
-			t.Fatal(err)
-		}
-		if !filepath.IsAbs(path) {
-			t.Fatalf("use an absolute runtime path: %s", path)
-		}
+	if _, err := os.Stat(filepath.Join(cfg.RuntimeModules, "@earendil-works", "pi-ai", "dist", "index.js")); err != nil {
+		t.Fatal(err)
 	}
 	// Record at Node startup so a dsh CLI that exits between ps samples is visible.
 	probe := filepath.Join(work, "device-start.cjs")
 	if err := os.WriteFile(probe, deviceProbe, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(work, "index-path"), []byte(index), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "index-path"), []byte(cfg.IndexBin), 0600); err != nil {
 		t.Fatal(err)
 	}
 	require := "--require " + strconv.Quote(filepath.ToSlash(probe))
@@ -59,17 +53,13 @@ func testHost(t *testing.T, work string) app.Config {
 		// Node still goes through this launcher, as do its children via NODE_OPTIONS.
 		launcher := filepath.Join(work, "node")
 		quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-		script := "#!/bin/sh\nif [ -z \"$NODE_OPTIONS\" ]; then export NODE_OPTIONS=" + quote(require) + "; fi\nexec " + quote(node) + " --require " + quote(probe) + " \"$@\"\n"
+		script := "#!/bin/sh\nif [ -z \"$NODE_OPTIONS\" ]; then export NODE_OPTIONS=" + quote(require) + "; fi\nexec " + quote(cfg.Node) + " --require " + quote(probe) + " \"$@\"\n"
 		if err := os.WriteFile(launcher, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
-		node = launcher
+		cfg.Node = launcher
 	}
-	return app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
-		Node: node, IndexBin: index, RuntimeModules: modules,
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, Secrets: &memSecrets{m: map[string][]byte{}},
-	}
+	return cfg
 }
 
 func deviceReport(r *report, work, detail string, expectIndex bool) {

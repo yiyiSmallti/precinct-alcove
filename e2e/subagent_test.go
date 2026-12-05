@@ -1,13 +1,13 @@
 //go:build e2e
 
 // End-to-end checks for subagent progress and the runtime panel (PRD 3.4
-// 子代理进度, 3.5 运行中列表、手动停止、钉住) against a real dsh runtime.
+// 子代理进度, 3.5 运行中列表、手动停止、钉住) against a real Index runtime.
 //
 // Ways this can fail, each checked below:
 //   - the subagent tool is not offered in a workspace profile, so nothing
 //     ever delegates;
-//   - the call's result is not recognized as a started subagent (dsh
-//     changed its wording), and the call shows done while the child runs;
+//   - the call's result is not recognized as a started subagent, and the
+//     call shows done while the child runs;
 //   - the child's tool calls are not tied to the call (subagent.started is
 //     missing, or child events arrive under an id the parent never named);
 //   - subagent.finished's answer has a shape the view does not read, so
@@ -41,28 +41,16 @@ import (
 func TestSubagentAndRuntimePanel(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "子代理进度与运行时面板 e2e", file: "subagent.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+	a := testApp(t, work, app.Config{
 		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
 	})
-	if err == nil {
-		err = a.Start(ctx)
-	}
-	if err != nil {
+	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	useDSH(t, a)
 
 	// The parent delegates; the subagent (its first message is the
 	// delegated prompt) runs one command and answers.
@@ -103,7 +91,7 @@ func TestSubagentAndRuntimePanel(t *testing.T) {
 		case child:
 			return nil, "child answer 42"
 		case results == 0:
-			return &fakemodel.ToolCall{Name: "subagent", Input: map[string]any{"description": "run the probe", "prompt": childPrompt}}, ""
+			return &fakemodel.ToolCall{Name: "subagent", Input: map[string]any{"prompt": childPrompt}}, ""
 		}
 		return nil, "parent done"
 	}
@@ -117,7 +105,7 @@ func TestSubagentAndRuntimePanel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := alrt.Key{Profile: w.Profile, Cwd: w.Dir}
+	k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: alrt.KindIndex}
 
 	// The view folds every notification the way the shell does; the raw
 	// stream is kept for inspection.
@@ -241,10 +229,12 @@ func TestSubagentAndRuntimePanel(t *testing.T) {
 	r.step("钉住后不再计空闲；停止后从列表消失；再次启动仍是钉住的", err, "")
 
 	// 4. Idle exit with and without a pin, on a short timeout.
-	m := &alrt.Manager{CLI: a.CLI}
+	cfg := testConfig(t, work, app.Config{})
+	m := &alrt.Manager{Node: cfg.Node, DataDir: cfg.DataDir, RuntimeModules: cfg.RuntimeModules}
 	spec := alrt.LaunchSpec{Profile: w.Profile, Cwd: dir, Provider: "deepseek-official", Model: "deepseek-v4-pro",
 		Env: []string{"DEEPSEEK_API_KEY=sk-e2e"}, IdleTimeout: 2 * time.Second}
-	sk := alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd}
+	spec = indexLaunchSpec(cfg, spec)
+	sk := alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind}
 	a.StopRuntime(k) // the same profile and folder
 	m.Pin(sk, true)
 	_, err = m.Ensure(ctx, spec)

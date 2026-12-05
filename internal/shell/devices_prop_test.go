@@ -66,7 +66,8 @@ func TestProp_MirrorKeepsLocalAndRemoteApart(t *testing.T) {
 		remoteWS := workspace.Workspace{ID: "ws-remote", Name: "remote", Profile: "ws-remote"}
 		s.applyRemoteSnapshotLocked(&mesh.RemoteClient{DeviceID: "peer", DeviceName: "Peer"}, &mesh.Snapshot{
 			Workspaces: []workspace.Workspace{remoteWS},
-			Tasks:      map[string][]tasks.Task{remoteWS.ID: {{ID: "chat-R1"}, {ID: "chat-R2"}}},
+			// New tasks store their runtime; an empty one is a legacy dsh task.
+			Tasks: map[string][]tasks.Task{remoteWS.ID: {{ID: "chat-R1", Runtime: alrt.KindIndex}, {ID: "chat-R2", Runtime: alrt.KindIndex}}},
 		})
 		// The test's client has no connection: a refresh after an exit is a no-op.
 		s.remote.activeClient = nil

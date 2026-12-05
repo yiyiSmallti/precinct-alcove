@@ -165,15 +165,13 @@ func TestADE(t *testing.T) {
 		confirmMu.Unlock()
 		return wsID, true
 	}
-	a, err := app.New(cfg)
-	if err == nil {
-		err = a.Start(ctx)
-	}
+	a := testApp(t, work, cfg)
+	defer a.Close()
+	err = a.Start(ctx)
 	r.step("启动 Alcove 核心", err, "")
 	if err != nil {
 		return
 	}
-	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir)

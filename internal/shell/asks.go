@@ -10,6 +10,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // Workspace task requests (task.start): a plugin asks to run a task in one
@@ -59,7 +60,11 @@ func (s *Shell) answerAsk(ask *taskAsk, ws string) {
 		if v := s.view(ws); v != nil {
 			sid := app.TaskSessionID(ask.plugin, ask.req.ID)
 			if v.tasks[sid] == nil {
-				s.addTask(v, tasks.Task{ID: sid, Title: ask.req.Title, Source: ask.plugin})
+				kind := s.settings.RuntimeFor(ask.req.Origin)
+				if ask.req.Executor != "" {
+					kind = alrt.NormalizeKind(ask.req.Executor)
+				}
+				s.addTask(v, tasks.Task{ID: sid, Title: ask.req.Title, Source: ask.plugin, Runtime: kind})
 			}
 		}
 	}

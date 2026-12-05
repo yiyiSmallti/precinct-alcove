@@ -41,15 +41,8 @@ func TestDiff(t *testing.T) {
 	if real, err := filepath.EvalSymlinks(work); err == nil {
 		work = real
 	}
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "diff 查看 e2e（ADR 0008 · M6 block 3）", file: "diff.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
-
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	// The workspace is a git repository with an ignored dependency dir.
 	wsDir := filepath.Join(work, "repo")
@@ -66,20 +59,15 @@ func TestDiff(t *testing.T) {
 
 	sh := shell.New(nil)
 	pub, _, _ := ed25519.GenerateKey(nil)
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
-		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: &recorder{ui: map[string]sidecar.Contribution{}},
+	a := testApp(t, work, app.Config{
+		TrustedKeys: []ed25519.PublicKey{pub},
+		Answerer:    &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: &recorder{ui: map[string]sidecar.Contribution{}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	defer a.Close()
 	sh.App = a
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
 
 	w, err := a.CreateWorkspace(ctx, "仓库", wsDir)
 	if err != nil {
@@ -92,7 +80,7 @@ func TestDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tk := tasks.Task{ID: tkID, Title: "diff 任务", Worktree: wt, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	tk := tasks.Task{ID: tkID, Title: "diff 任务", Runtime: "index", Worktree: wt, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	if err := a.Tasks.Put(w.ID, tk); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +230,7 @@ func TestDiff(t *testing.T) {
 
 	// (D5) A task without a worktree.
 	plainID := "chat-plain-" + fmt.Sprint(time.Now().UnixNano())
-	plain := tasks.Task{ID: plainID, Title: "普通任务", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	plain := tasks.Task{ID: plainID, Title: "普通任务", Runtime: "index", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	if err := a.Tasks.Put(w.ID, plain); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 个人版整链验收（Charter 架构文档第 7 节第 8 条的个人那条）：跑 e2e 的 TestPersonal，
-# 并抓下被测进程发出的全部流量，由测试判定是否只有模型端点。写出 e2e/report/personal.md，
+# 并抓下被测进程发出的全部流量，由测试核对 Index 运行期间的流量是否只到达模型端点。写出 e2e/report/personal.md，
 # 抓到的包留在 e2e/report/personal.pcap。
 #
 # 用法：e2e/personal.sh
@@ -38,7 +38,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # 调用者给的路径可以是相对的；下面会切目录，先按当前目录定成绝对路径。
 abs() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
-for v in DOVETAIL_DAILY_TGZ ALCOVE_E2E_NODE ALCOVE_E2E_INDEX_BIN ALCOVE_RUNTIME_MODULES CLOISTER_E2E_DAILY_TGZ; do
+for v in DOVETAIL_DAILY_TGZ ALCOVE_E2E_NODE ALCOVE_E2E_INDEX_BIN ALCOVE_RUNTIME_MODULES; do
   if [ -n "${!v:-}" ]; then export "$v=$(abs "${!v}")"; fi
 done
 

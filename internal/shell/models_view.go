@@ -617,7 +617,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	ready := s.readyRuntimes()
 	label := s.runtimeTitle(curKind)
 	if !s.isRuntimeReady(curKind) {
-		label += "（未就绪）"
+		label += s.runtimeUnavailableSuffix(curKind)
 	}
 	chip := ui.Row(c).Key("rt-pick").Height(26).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
 		Cursor(ui.CursorPointer).Focusable().Label("运行时").Shrink(0).Transition(fade)
@@ -629,6 +629,9 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 	})
 	chip.PopoverMenuButton(func(mn *ui.Menu) {
+		if !s.isRuntimeReady(curKind) {
+			mn.Item(label).Radio(true).Disabled(true)
+		}
 		for _, rt := range ready {
 			itemLabel := rt.Title
 			if rt.Kind == defKind {

@@ -36,7 +36,6 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
-	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 )
@@ -81,10 +80,8 @@ func TestPersonal(t *testing.T) {
 	cfg.Inbox = view.post
 	cfg.Answerer = answers
 	cfg.RuntimeIdle = idle
-	a, err := app.New(cfg)
-	if err == nil {
-		err = a.Start(ctx)
-	}
+	a := testApp(t, work, cfg)
+	err = a.Start(ctx)
 	r.step("首次启动：全新的数据目录", err, "")
 	if err != nil {
 		return
@@ -176,6 +173,9 @@ func TestPersonal(t *testing.T) {
 	if err == nil {
 		p, perr := a.OpenWorkspace(ctx, w.ID)
 		err = perr
+		if err == nil && p.Spec.Kind != "index" {
+			err = fmt.Errorf("personal task launched %q, want index", p.Spec.Kind)
+		}
 		if err == nil {
 			err = turn(ctx, p, "personal-"+fmt.Sprint(time.Now().UnixNano()))
 		}
@@ -198,7 +198,7 @@ func TestPersonal(t *testing.T) {
 			err = fmt.Errorf("the approved command did not run: %v", serr)
 		}
 	}
-	r.step("打开个人工作区完成一个任务：worker 写文件；越出工作区的写入先问用户，批准后执行", err, fmt.Sprintf("%s；审批 %d 次。%s", personalFile, approvals, approvalDetail(answers)))
+	r.step("打开个人工作区完成一个任务：Index 写文件；越出工作区的写入先问用户，批准后执行", err, fmt.Sprintf("%s；审批 %d 次。%s", personalFile, approvals, approvalDetail(answers)))
 	if err != nil {
 		return
 	}

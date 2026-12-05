@@ -129,6 +129,7 @@ type pluginChannel struct {
 	a       *App
 	srv     hostipc.Server
 	started bool
+	closing sync.Once
 	mu      sync.Mutex
 	tokens  map[string]string // mcpOwner → token
 }
@@ -141,8 +142,16 @@ func (c *pluginChannel) start(ctx context.Context, name string) error {
 	}
 	c.started = true
 	go c.srv.Serve(ctx)
-	go func() { <-ctx.Done(); c.srv.Close() }()
+	go func() { <-ctx.Done(); c.close() }()
 	return nil
+}
+
+// close stops listening once. App.Close calls it synchronously so that a
+// restarted Alcove binding the same socket name never races the old unlink.
+func (c *pluginChannel) close() {
+	if c.started {
+		c.closing.Do(func() { c.srv.Close() })
+	}
 }
 
 // env is the channel's pair for plugin's MCP servers in workspace wsID.
@@ -308,8 +317,7 @@ func (a *App) dropSidecarPreviews(plugin string) {
 }
 
 // sidecarPreview is the page a live sidecar registered for ext among the
-// plugins enabled in w; expect says such a plugin has a sidecar and no dsh
-// bundle, so its page comes from the sidecar and no runtime need start.
+// plugins enabled in w; expect says such a plugin has a sidecar, so its page comes from the sidecar and no runtime need start.
 func (a *App) sidecarPreview(w *workspace.Workspace, ext string) (tmpl string, expect bool) {
 	recs, err := a.Plugins.List()
 	if err != nil {
@@ -329,7 +337,7 @@ func (a *App) sidecarPreview(w *workspace.Workspace, ext string) (tmpl string, e
 			return tmpl, true
 		}
 		tmpl = ""
-		if r.Sidecar != "" && !r.DshBundle {
+		if r.Sidecar != "" {
 			expect = true
 		}
 	}

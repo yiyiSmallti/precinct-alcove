@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"sync"
@@ -70,6 +69,9 @@ func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string,
 		return false, kind, nil
 	}
 	if g, ok := a.grantFor(plugin, session); ok && w.OwnerName() == workspace.Personal && g.Workspace == wsID {
+		if meta, ok := a.Tasks.Get(wsID, session); ok {
+			return true, meta.RuntimeKind(), nil
+		}
 		return true, alrt.NormalizeKind(g.Runtime), nil
 	}
 	return false, "", fmt.Errorf("%w: workspace %s does not belong to %s", sidecar.ErrNotPermitted, wsID, plugin)
@@ -99,9 +101,6 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 				return queuedMsgID(), nil
 			}
 		}
-	}
-	if rtKind == alrt.KindDSH {
-		a.RefreshBridge(ctx, wsID)
 	}
 	var p *alrt.Process
 	task, recorded := a.Tasks.Get(wsID, sessionID)
@@ -388,21 +387,4 @@ func (a *App) RuntimeWorkspace(runtimeID string) string {
 		return l.ws.ID
 	}
 	return ""
-}
-
-// RefreshBridge gives a workspace whose runtime is not running the shipped
-// bridge: session.cancel (stopping a task) needs bridge 0.1.1, and profiles
-// made before it still have an older one.
-func (a *App) RefreshBridge(ctx context.Context, wsID string) {
-	if !a.dshAvailable() {
-		return
-	}
-	if w, err := a.Workspaces.Find(wsID); err == nil && a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir}) == nil {
-		if _, err := os.Stat(a.CLI.ProfileDir(w.Profile)); errors.Is(err, os.ErrNotExist) {
-			return
-		}
-		if _, err := a.Profiles.RefreshBridge(ctx, w.Profile); err != nil {
-			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: updating the bridge: %v", wsID, err))
-		}
-	}
 }

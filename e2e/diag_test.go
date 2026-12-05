@@ -29,36 +29,37 @@ import (
 func TestDiagnostics(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "A4 诊断包：日志与设置齐全、不含任何 key（PRD 8）", file: "diag.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	const key = "sk-e2e-diag-0123456789abcdef"
 	const pluginSecret = "plugin-secret-value-42"
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
-		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
+	a := testApp(t, work, app.Config{
+		Answerer: &scriptedAnswerer{outcome: "allowed-once"},
 	})
-	if err == nil {
-		err = a.Start(ctx)
-	}
+	defer a.Close()
+	err := a.Start(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
 	model, err := fakemodel.Start(1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer model.Close()
-	a.Creds.Add("假模型", "deepseek-official", model.URL, key, "")
-	useDSH(t, a)
+	cred, err := a.Creds.Add("假模型", "deepseek-official", model.URL, key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Choosing the default credential writes settings.json, which the bundle must carry.
+	st, err := a.Settings()
+	if err == nil {
+		st.DefaultCredential = cred.ID
+		err = a.SaveSettings(st)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// A real turn, so there are decisions and runtime logs to export.
 	dir := filepath.Join(work, "proj")
@@ -121,8 +122,8 @@ func TestDiagnostics(t *testing.T) {
 		if shape.MatchString(body) {
 			leaks = append(leaks, name+": key-shaped "+shape.FindString(body))
 		}
-		if strings.HasPrefix(name, "dsh/") {
-			leaks = append(leaks, name+": dsh home included")
+		if strings.HasPrefix(name, "index/") || strings.HasPrefix(name, "tasks/") || strings.HasPrefix(name, "dsh/") {
+			leaks = append(leaks, name+": conversation data included")
 		}
 	}
 	err = nil
@@ -133,5 +134,5 @@ func TestDiagnostics(t *testing.T) {
 	if m != nil {
 		detail = fmt.Sprintf("脱敏 %d 处", m.Redactions)
 	}
-	r.step("扫描：不含存过的 key 与插件密钥、不含 sk- 形状、不含 dsh 会话目录", err, detail)
+	r.step("扫描：不含存过的 key 与插件密钥、不含 sk- 形状、不含会话和转录目录", err, detail)
 }

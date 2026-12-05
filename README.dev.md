@@ -1,50 +1,60 @@
 # 开发
 
-- Go 1.27+（`go.mod` 锁定；MyGo 需要）。纯 Go，`CGO_ENABLED=0` 交叉编译 Windows。
-- e2e 需要 Node 24、pnpm 与锁定版本的 dsh：
+Go 1.27+（版本见 `go.mod`）。纯 Go，Windows 交叉编译使用 `CGO_ENABLED=0`。
+
+## Index 端到端测试
+
+从 Alcove 仓库根目录执行，需要 Node 24 和旁边的 Index 源码。下面用临时目录安装 Index 依赖和 Alcove 锁定的 pi-ai。
 
 ```sh
-mkdir -p /tmp/dsh && cd /tmp/dsh && npm init -y && npm i @deepseek-ai/dsh@0.2.1-rc.5
-ALCOVE_E2E_NODE=$(command -v node) \
-ALCOVE_E2E_DSH=/tmp/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js \
-go test -tags e2e ./e2e/ -count=1 -v
+export ALCOVE_E2E_NODE=$(command -v node)
+export ALCOVE_E2E_INDEX_BIN="$(cd ../precinct-index && pwd)/bin.js"
+index_modules=$(mktemp -d)
+deps=$("$ALCOVE_E2E_NODE" -p 'Object.entries(require(process.argv[1]).dependencies || {}).map(([k,v]) => k + "@" + v).join(" ")' "$(dirname "$ALCOVE_E2E_INDEX_BIN")/package.json")
+npm install --prefix "$index_modules" --no-audit --no-fund @earendil-works/pi-ai@1.8.0 $deps
+export ALCOVE_RUNTIME_MODULES="$index_modules/node_modules"
+go test -tags e2e ./e2e -count=1 -v
 ```
 
-报告写到 `e2e/report/*.md`，CI 每次运行都作为构件上传。
+各场景的报告写入 `e2e/report/`。Daily 测试需要 Dovetail 的 `plugins/alcove/daily/build.sh` 产出的 `precinct-daily-<版本>.tgz`，通过 `DOVETAIL_DAILY_TGZ` 指定。`DAILY_E2E_MODEL_LOG=<文件>` 可记录假模型的请求。
 
-Windows 上 `TEMP` 常是 8.3 短名（`C:\Users\ADMINI~1\...`），Node 报的模块路径是长名，dsh 按路径前缀比对时对不上，插件的 peer 包（`@deepseek-ai/*`）解析失败（`ERR_MODULE_NOT_FOUND`）。e2e 的临时根目录因此取 `TEMP` 的长名（`filepath.EvalSymlinks`）；在别处手动跑 dsh 时，也把 `TMP`/`TEMP` 设成长路径。
-
-`TestDaily`（Dovetail D2：daily 插件在真核心与 dsh 里跑通）要一个打好的 `@precinct/daily` 包，没设就跳过，CI 不跑它（约 2.5 分钟，含一个两分钟的提醒）。在 precinct-dovetail 里构建：
+在设置好上述 Index 变量后，用以下入口复跑个人版和组织版。`e2e/personal.sh` 在 Linux 网络命名空间内抓包，核对 Index 运行期间的流量只到达假模型端点。macOS 执行同一业务链路，报告中的抓包步骤为跳过。组织版还需要完成 `npm ci` 的 Cloister 源码、Gatehouse 源码和能创建测试库的 PostgreSQL。Linux CI 通过 `ALCOVE_E2E_SANDBOX=1` 使用真实 containerd 沙盒。
 
 ```sh
-plugins/alcove/daily/build.sh && go run ./registry/cli pack -o /tmp/daily plugins/alcove/daily
-DOVETAIL_DAILY_TGZ=$(ls /tmp/daily/precinct-daily-*.tgz) go test -tags e2e -run TestDaily ./e2e/ -count=1 -v   # 加上面两个变量
+DOVETAIL_DIR=/path/to/precinct-dovetail bash e2e/personal.sh
+DOVETAIL_DIR=/path/to/precinct-dovetail \
+CLOISTER_DIR=/path/to/precinct-cloister \
+GATEHOUSE_DIR=/path/to/precinct-gatehouse \
+DATABASE_URL=postgres://postgres@127.0.0.1:54329/postgres \
+bash e2e/org.sh
 ```
 
-`DAILY_E2E_MODEL_LOG=<文件>` 把每次发给假模型的请求按行记下，排查脚本化回合时用。
+## dsh 兼容套件
 
-`TestPreview`（插件预览：bridge 给别的插件的 `alcoveHost` 服务、`alcove.previews` 声明、点文件开预览、预览页拉住运行时）用测试里现写的假预览插件，可能失败的方式列在 `e2e/preview_test.go` 开头，逐条对应步骤。设了 `ALCOVE_E2E_QUIRE`（Quire 仓库的 `plugin` 目录）时，最后再装上真实的 Quire 走一遍安装、登记和打开，没设就跳过这一步，CI 不跑它。`TestPreviewClick` 不开窗口地驱动界面代码，在「文件」里点文件。
+在 macOS 上，沿用上述 Index 环境。将带 dsh provider 的 `precinct-runtimes` 与其 `go.mod` 指定的 Dovetail SDK 检出放在相邻目录。当前 replace 路径要求 SDK 目录名为 `precinct-dovetail-runtimes`，对应版本见 runtimes 的 CI。
 
 ```sh
-ALCOVE_E2E_QUIRE=/path/to/quire/plugin go test -tags e2e -run TestPreview ./e2e/ -count=1 -v   # 加上面两个变量
+PRECINCT_RUNTIMES_DIR="$(cd ../precinct-runtimes && pwd)" bash e2e/dsh.sh
 ```
 
-## 生成旧 dsh 续聊种子
+脚本构建 pi、codex、dsh 的 tgz 和对应 macOS 架构的 dsh 归档，解包后生成运行该归档的本机命令。随后从 `841ae3e` 的临时 worktree 生成旧会话，运行 `go test -tags 'e2e dsh'` 并检查两条升级验收均通过。可设置 `ALCOVE_E2E_LEGACY_SEED` 复用一份已生成的种子。工作区路径必须与生成时相同。测试复制 `data/`，沿用种子登记的工作区绝对路径。
 
-在仍内置 dsh 的版本上，从仓库根目录运行。输出目录须为空或尚未创建。
+已有构件时也可用下面的命令。插件文件保持 npm pack 生成的原名，`ALCOVE_E2E_DSH_COMMAND` 要指向可执行文件。
 
 ```sh
-ALCOVE_E2E_NODE=$(command -v node) \
-ALCOVE_E2E_DSH=/tmp/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js \
-ALCOVE_E2E_SEED_OUT=/tmp/alcove-legacy-seed \
-go test -tags e2e ./e2e/ -run '^TestSeedLegacyDSH$' -count=1 -v
+ALCOVE_E2E_DSH_PLUGIN=/path/to/precinct-dsh-0.1.0.tgz \
+ALCOVE_E2E_PI_PLUGIN=/path/to/precinct-pi-0.2.0.tgz \
+ALCOVE_E2E_CODEX_PLUGIN=/path/to/precinct-codex-0.2.0.tgz \
+ALCOVE_E2E_DSH_COMMAND=/path/to/dsh-command \
+ALCOVE_E2E_LEGACY_SEED=/path/to/legacy-seed \
+go test -tags 'e2e dsh' ./e2e -count=1 -v
 ```
 
-保留整个目录并在原路径续测，工作区记录使用绝对路径。`data/` 是交给新版本的 Alcove 数据目录。`manifest.json` 记录工作区、任务和会话 ID、首轮提问与回复及已安装的 bridge 版本。续测时需配置新的假模型端点，生成时的端点随测试退出而关闭。
+预览套件中的 `TestPreviewClick` 测试文件面板点击，`TestPreviewDSH` 测试 bridge 的 `alcoveHost` 接口。后者可设置 `ALCOVE_E2E_QUIRE` 指向 Quire 仓库的 `plugin` 目录，追加真实插件的安装、登记和打开验证。
 
 # 打包
 
-在 Mac 上（`.app`、签名与 `.dmg` 需要 macOS；Windows 安装包另需 NSIS：`brew install makensis`，Linux 上 `apt install nsis` 也能打 Windows 安装包。Homebrew 的 makensis 3.13 在开发机上连空脚本都会崩，这时用 `installer/build-windows.sh`：运行时和预装插件在本机备好（签名密钥在这里），只把 `mygo build` 放进 Linux 容器跑，需要一个能跑 Linux 容器的 docker，比如 colima。2026-11-17 这样打出的安装包 85.5 MB，装好后约 310 MB，瘦身前是 120 MB 和 852 MB）：
+在 Mac 上（`.app`、签名与 `.dmg` 需要 macOS；Windows 安装包另需 NSIS：`brew install makensis`，Linux 上 `apt install nsis` 也能打 Windows 安装包。Homebrew 的 makensis 3.13 在开发机上连空脚本都会崩，这时用 `installer/build-windows.sh`：运行时和预装插件在本机备好（签名密钥在这里），只把 `mygo build` 放进 Linux 容器跑，需要一个能跑 Linux 容器的 docker，比如 colima）：
 
 ```sh
 installer/build.sh                    # macOS arm64 与 amd64 各一个 .app/.dmg + Windows x64 安装包，产物在 build/
@@ -55,15 +65,11 @@ ALCOVE_SIGN="Apple Development: …" installer/build.sh   # 用固定证书签�
 
 本机自用的构建建议设 `ALCOVE_SIGN`（`security find-identity -v -p codesigning` 列出可用证书）。ad hoc 签名按哈希认应用，每次重新构建在钥匙串看来都是新应用，启动读凭据时会再要登录密码；用证书签名后重新构建也沿用已授予的访问。
 
-`installer/stage-runtime.sh` 把随包运行时（Node 24 官方构建，按 SHASUMS256 校验；锁版本的 dsh 与 pnpm；Index；Alcove 直接依赖的 pi-ai 1.8.0；pnpm 垫片；bridge 包）放进 `resources/`，`mygo build` 再把它装进应用的资源目录（Windows 在 exe 旁，macOS 在 `Contents/Resources`）。npm 按目标平台装原生可选包，不跑安装脚本（它们会为构建机编译）。每个平台一份，放 `resources/<平台>/runtime`，约 300 MB，不进仓库。为了体积（通用版 `.app` 1170 MB、`.dmg` 256 MB，现在 arm64 为 308 MB、60 MB，amd64 为 315 MB、80 MB）：
+每个平台的运行时位于 `resources/<平台>/runtime/`。执行 `installer/stage-runtime.sh` 时，脚本校验官方 Node 24 归档的 SHA-256，把 Index 复制到 `index/`，并按目标平台将 `@earendil-works/pi-ai@1.8.0` 和 Index 的依赖安装到 `node_modules/`。可用 `PRECINCT_INDEX_DIR` 指定 Index 源码，默认取相邻的 `../precinct-index`。开发时可用 `ALCOVE_RUNTIME_MODULES` 指定运行时依赖目录。
 
-`runtime/index/` 与 `runtime/node_modules/` 同级，后者直接安装 `@earendil-works/pi-ai@1.8.0`（本期与 `dsh@0.2.1-rc.5` 当前解析出的版本一致）。Index 和模型目录读取该目录，不从 dsh 入口推导；开发时可设 `ALCOVE_RUNTIME_MODULES`，未设置且没有暂存目录时使用 Index 源码旁的 `node_modules`。无 dsh 的个人工作区默认使用 Index，插件安装本期仍需 dsh。
+`installer/stage-plugins.sh` 从 `DOVETAIL_DIR` 构建 dovetail、daily、cloister，从 `RUNTIMES_DIR` 构建 pi、codex、dsh。两者默认取相邻的 `../precinct-dovetail` 和 `../precinct-runtimes`。六个 tgz 使用同一把第一方私钥签名，随各自的 `.tgz.sig` 放入 `runtime/plugins/`。dsh 插件只带适配器、边车和 bridge，首次使用时可下载校验后的 dsh 本体或选择已安装的本机命令。
 
-- macOS 不打通用版，arm64 与 amd64 各一个包，各自只带本 CPU 的 node 与原生包。
-- dsh 的子包把 zod 锁死在一个版本，npm `overrides` 让全树共用这一份，否则每个子包各装一份（约 310 MB）；升级 dsh 时跟着改 `ZOD_VERSION`。
-- `prune` 删掉运行时不加载的东西：sourcemap、类型声明、README 与 CHANGELOG、别的平台的预编译文件，以及 sdk profile 之外的实验插件用的语音识别引擎（sherpa-onnx）与 inspector。
-- `untelemetry` 去掉 dsh 的遥测：删掉 llm-deepseek 每次请求带的匿名用户 ID 头（`x-deepseek-harness-user-id`，dsh 没有开关），以及 OTLP 上报与 OpenTelemetry、产品分析、消息与会话反馈、模型请求附带会话日志、插件包清单这些包。升级 dsh 后头部位置变了会让构建失败。bridge 的 `cordis.patch.yml` 同时把这几行插件关掉，Alcove 启动 dsh 时还设了 `DSH_TELEMETRY_DISABLED=1`。
-- 不带 LibreOffice Kit 的引擎（单个 CPU 约 150 MB）。dsh 的 Office skill 在任务第一次要转换 Office 文档时问用户，同意后用随包的 node 与 pnpm 把引擎装进任务目录（约 20 秒）。没有网络或 npm 源时这项不可用，内网要配 npm 镜像。
+`mygo build` 将资源装入 macOS 应用的 `Contents/Resources` 或 Windows exe 旁。macOS arm64 和 amd64 分别打包。运行 `installer/check-no-dsh.sh` 可检查各平台暂存目录中是否残留 dsh 依赖、pnpm 或旧 bridge 包。
 
 配置在 `mygo.json`：`alcove://` 链接注册（`urlSchemes`）、macOS 13+、随包 node 的 JIT entitlement（`installer/node.entitlements.plist`）。
 

@@ -1,4 +1,4 @@
-//go:build e2e
+//go:build e2e && dsh
 
 // End-to-end checks for cross-runtime preview annotations (Alcove + Quire,
 // CONTRACTS.md §5, alcove-copyright-plugin-design.md §8, FM-D6).
@@ -93,26 +93,18 @@ var pinImgLineRe = regexp.MustCompile(`（框选区域截图：([^）]+)）`)
 func TestCrossRuntimePins(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	dshVer, _ := base.Version(ctx)
 
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	indexBin := os.Getenv("ALCOVE_E2E_INDEX_BIN")
-	if indexBin == "" {
-		indexBin = filepath.Join(repoRoot, "precinct-index", "bin.js")
-	}
+
 	quireRoot := os.Getenv("ALCOVE_E2E_QUIRE_ROOT")
 	if quireRoot == "" {
 		cand := filepath.Join(filepath.Dir(repoRoot), "quire-colophon")
 		if _, err := os.Stat(cand); err == nil {
 			quireRoot = cand
 		}
-	}
-	if _, err := os.Stat(indexBin); err != nil {
-		t.Skipf("Index runtime entry %s not found: %v", indexBin, err)
 	}
 	if quireRoot == "" {
 		t.Skip("quire-colophon root not found; set ALCOVE_E2E_QUIRE_ROOT")
@@ -132,14 +124,14 @@ func TestCrossRuntimePins(t *testing.T) {
 	}
 	defer func() {
 		repPath := filepath.Join("report", r.file)
-		extra := "\n## 复现命令\n\n```sh\nexport PATH=\"/opt/homebrew/bin:/Users/a1/node-v24.17.0-darwin-arm64/bin:$PATH\"\ncd /Volumes/OpenClawSSD/Projects/precinct/precinct-alcove-colophon\nRT=\"/Volumes/OpenClawSSD/Projects/precinct/precinct-alcove/resources/darwin-arm64/runtime\"\nALCOVE_E2E_NODE=\"$RT/node\" \\\nALCOVE_E2E_DSH=\"$RT/node_modules/@deepseek-ai/dsh/lib/bin.js\" \\\nALCOVE_E2E_TOOLDIR=\"$RT/bin\" \\\nALCOVE_E2E_QUIRE_ROOT=\"/Volumes/OpenClawSSD/Projects/quire-colophon\" \\\ngo test -tags e2e -run TestCrossRuntimePins ./e2e/ -count=1 -v\n```\n"
+		extra := "\n## 复现命令\n\n配置 Index、@precinct/dsh 插件和本地运行时归档后运行。\n\n```sh\ngo test -tags \"e2e dsh\" -run '^TestCrossRuntimePins$' ./e2e -count=1 -v\n```\n"
 		if f, oerr := os.OpenFile(repPath, os.O_APPEND|os.O_WRONLY, 0o644); oerr == nil {
 			_, _ = f.WriteString(extra)
 			_ = f.Close()
 		}
 	}()
-	defer r.write(fmt.Sprintf("dsh %s · Index 0.1.0 · Pi / Codex SDK · Quire 0.2.0 · %s/%s · %s",
-		dshVer, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("@precinct/dsh · Index · Pi / Codex SDK · Quire 0.2.0 · %s/%s · %s",
+		runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	modelSrv, err := fakeopenai.Start()
 	if err != nil {
@@ -174,12 +166,8 @@ func TestCrossRuntimePins(t *testing.T) {
 		return "", false
 	}
 
-	bridgeOut := filepath.Join(work, "bridge-pack")
 	quireOut := filepath.Join(work, "quire-pack")
-	_ = os.MkdirAll(bridgeOut, 0o755)
-	_ = os.MkdirAll(quireOut, 0o755)
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), bridgeOut)
-	if err != nil {
+	if err := os.MkdirAll(quireOut, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	quireTgz, err := packDir(quirePluginDir, quireOut)
@@ -203,15 +191,8 @@ func TestCrossRuntimePins(t *testing.T) {
 	sh := shell.New(nil)
 	ans := &scriptedAnswerer{outcome: alrt.AllowedOnce}
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	a, err := app.New(app.Config{
-		DataDir:         filepath.Join(work, "data"),
-		AlcoveVersion:   "0.1.3",
-		Node:            base.Node,
-		DSHBin:          base.Bin,
-		IndexBin:        indexBin,
-		RuntimeModules:  os.Getenv("ALCOVE_RUNTIME_MODULES"),
-		ToolDirs:        base.ToolDirs,
-		BridgeTgz:       bridgeTgz,
+	cfg := testConfig(t, work, app.Config{
+		AllowUnsigned:   true,
 		TrustedKeys:     []ed25519.PublicKey{pub},
 		Secrets:         &memSecrets{m: map[string][]byte{}},
 		Answerer:        ans,
@@ -219,21 +200,23 @@ func TestCrossRuntimePins(t *testing.T) {
 		Pane:            sh,
 		RuntimesChanged: sh.RuntimesChanged,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The workspace previews through Quire's dsh bundle; personal workspaces default to Index now (ADR 0009).
-	useDSH(t, a)
+	a := testApp(t, work, cfg)
+	defer a.Close()
 	sh.App = a
 	a.OnEvent, a.OnRuntimeExit = sh.OnEvent, sh.OnExit
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	needDSHPlugin(t, a)
 
 	cred, err := a.Creds.AddCustom("本地网关", modelSrv.URL+"/v1", "openai-completions", "sk-e2e-pins", "e2e-pins-model")
 	if err == nil {
-		st, _ := a.Settings()
+		var st app.Settings
+		st, err = a.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.DefaultRuntime = "dsh"
 		st.DefaultCredential = cred.ID
 		err = a.SaveSettings(st)
 	}
@@ -289,7 +272,7 @@ rl.on('line', (line) => {
   child.stdin.write(line + '\n')
 })
 rl.on('close', () => child.stdin.end())
-`, base.Node, indexBin, rtHome, func() string {
+`, cfg.Node, cfg.IndexBin, rtHome, func() string {
 			if ext.kind == "codex" {
 				return failPromptFlag
 			}
@@ -300,7 +283,7 @@ rl.on('close', () => child.stdin.end())
 			break
 		}
 		rtScript := filepath.Join(work, ext.kind+"-sdk-wrapper.sh")
-		wrapper := fmt.Sprintf("#!/bin/sh\nexec %q %q \"$@\"\n", base.Node, proxyMjs)
+		wrapper := fmt.Sprintf("#!/bin/sh\nexec %q %q \"$@\"\n", cfg.Node, proxyMjs)
 		if werr := os.WriteFile(rtScript, []byte(wrapper), 0o755); werr != nil {
 			err = werr
 			break
@@ -327,7 +310,7 @@ rl.on('close', () => child.stdin.end())
 	// Generate a realistic .docx manual draft in the workspace using Quire's docx engine.
 	docRel := "软著草稿/文档鉴别材料-审阅稿.docx"
 	docAbs := filepath.Join(ws.Dir, filepath.FromSlash(docRel))
-	err = runQuireDocOp(base.Node, quireRoot, work, "make", ws.Dir, docRel, "")
+	err = runQuireDocOp(cfg.Node, quireRoot, work, "make", ws.Dir, docRel, "")
 	r.step("生成待审阅 Word 文档（含多章节段落与内嵌配图）", err, docRel)
 	if err != nil {
 		return
@@ -346,7 +329,7 @@ rl.on('close', () => child.stdin.end())
 	}
 
 	// Start real headless Chrome driver on the Quire preview page.
-	chromeDrv, err := startQuireChromeDriver(t, base.Node, quireChromeMjs, work)
+	chromeDrv, err := startQuireChromeDriver(t, cfg.Node, quireChromeMjs, work)
 	if err != nil {
 		r.step("启动无头 Chrome 预览窗格驱动", err, "")
 		return
@@ -372,7 +355,7 @@ rl.on('close', () => child.stdin.end())
 		return
 	}
 
-	err = runQuireDocOp(base.Node, quireRoot, work, "replace", ws.Dir, docRel, "初稿版本->修订二稿")
+	err = runQuireDocOp(cfg.Node, quireRoot, work, "replace", ws.Dir, docRel, "初稿版本->修订二稿")
 	if err == nil {
 		err = chromeDrv.call("waitText", map[string]any{"text": "修订二稿"})
 	}
@@ -500,7 +483,7 @@ rl.on('close', () => child.stdin.end())
 		running := a.RunningRuntimes()
 		var hasDSH, hasIndex bool
 		for _, info := range running {
-			if alrt.NormalizeKind(info.Kind) == alrt.KindDSH && info.Held {
+			if alrt.NormalizeKind(info.Kind) == "dsh" && info.Held {
 				hasDSH = true
 			}
 			if info.Kind == alrt.KindIndex {
@@ -681,7 +664,7 @@ rl.on('close', () => child.stdin.end())
 	//     and editing an existing pin via SyncPins before commit() must keep the edited note pending!
 	var previewRTID string
 	for _, info := range a.RunningRuntimes() {
-		if alrt.NormalizeKind(info.Kind) == alrt.KindDSH {
+		if alrt.NormalizeKind(info.Kind) == "dsh" {
 			previewRTID = info.ID
 			break
 		}
@@ -733,7 +716,7 @@ rl.on('close', () => child.stdin.end())
 	err = chromeDrv.call("pin", map[string]any{"find": "申请表填报单", "note": "庚：预览进程退出后应自动作废", "expectCount": 1})
 	if err == nil {
 		a.PaneShows(ws.ID, "")
-		err = a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: alrt.KindDSH})
+		err = a.StopRuntime(alrt.Key{Profile: ws.Profile, Cwd: ws.Dir, Kind: "dsh"})
 	}
 	if err == nil {
 		// Wait briefly for bridge OnDetach -> RuntimeGone.

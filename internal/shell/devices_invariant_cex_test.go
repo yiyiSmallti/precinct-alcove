@@ -4,7 +4,7 @@ package shell
 
 // 反例测试（预期失败）：go test -tags invariants_cex ./internal/shell/ -run Cex -v
 //
-// CEX-S3 已在 shell 里修复（任务索引写入改为按发出顺序串行执行，见 tasks.go 的 indexWrites），
+// CEX-S3 已在 shell 里修复（任务索引写入改为按发出顺序串行执行，见 tasks.go 的 saveTask：创建、改名、时间戳共用按快照排序的 Put），
 // 压力复现 TestCex_TaskTitleLostByUnorderedIndexWrites 已转正到 devices_invariant_fixed_test.go。
 // 下面这个确定性形式直接按 “Rename 先于 Put” 的顺序调用 tasks.Store，测的是 Store 本身
 // 能否容忍这种乱序；修复后 shell 不再产生这种顺序，而 Store（internal/core/tasks，

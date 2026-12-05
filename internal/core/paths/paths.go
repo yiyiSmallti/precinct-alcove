@@ -66,11 +66,13 @@ func (l Layout) PluginInbox() string { return filepath.Join(l.Root, "plugins", "
 // workspaces (task.start).
 func (l Layout) TaskGrants() string { return filepath.Join(l.Root, "plugins", "task-grants.json") }
 
-func (l Layout) Logs() string      { return filepath.Join(l.Root, "logs") }
-func (l Layout) DSHHome() string   { return filepath.Join(l.Root, "dsh") }
-func (l Layout) IndexHome() string { return filepath.Join(l.Root, "index") }
-func (l Layout) RunDir() string    { return filepath.Join(l.Root, "run") }
-func (l Layout) Worktrees() string { return filepath.Join(l.Root, "worktrees") }
+func (l Layout) Logs() string { return filepath.Join(l.Root, "logs") }
+
+// LegacyDSHHome is owned by @precinct/dsh; Alcove reads it to discover old sessions.
+func (l Layout) LegacyDSHHome() string { return filepath.Join(l.Root, "dsh") }
+func (l Layout) IndexHome() string     { return filepath.Join(l.Root, "index") }
+func (l Layout) RunDir() string        { return filepath.Join(l.Root, "run") }
+func (l Layout) Worktrees() string     { return filepath.Join(l.Root, "worktrees") }
 
 // Wallpaper is the user's own picture behind the window, a copy made when
 // they pick it, with its thumbnail beside it (wallpaper-thumb.jpg).

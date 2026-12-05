@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/identity"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
@@ -63,14 +64,12 @@ func (s *memSecrets) Delete(k string) error {
 func TestCore(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	cli := testCLI(t, work)
-	ver, _ := cli.Version(ctx)
+	cfg := testConfig(t, work, app.Config{})
 	r := &report{t: t, title: "本地核心 e2e：身份、凭据、工作区（PRD 3.2、3.3、F2）", file: "core.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	data := filepath.Join(work, "alcove-data")
-	os.Setenv("ALCOVE_DATA_DIR", data)
-	defer os.Unsetenv("ALCOVE_DATA_DIR")
+	t.Setenv("ALCOVE_DATA_DIR", data)
 	root, err := paths.DataDir()
 	if err == nil && root != data {
 		err = fmt.Errorf("data dir %s", root)
@@ -152,10 +151,16 @@ func TestCore(t *testing.T) {
 
 	// 4. A runtime started with the credential reaches the model and leaves
 	// no key on disk after it exits.
-	provider, _, env, err := creds.LaunchEnv(c.ID)
+	indexHome := l.IndexHome()
+	provider, modelID, env, err := creds.LaunchEnv(c.ID)
 	var p *alrt.Process
 	if err == nil {
-		p, err = alrt.Launch(ctx, cli, alrt.LaunchSpec{Profile: "sdk", Cwd: w.Dir, Provider: provider, Model: "deepseek-v4-flash", Env: env, IdleTimeout: -1})
+		p, err = alrt.Launch(ctx, alrt.LaunchSpec{
+			Kind: alrt.KindIndex, Profile: w.Profile, Cwd: w.Dir,
+			Command: cfg.Node, Args: []string{cfg.IndexBin, "--home", indexHome},
+			Node: cfg.Node, RuntimeModules: cfg.RuntimeModules, DataDir: data,
+			Provider: provider, Model: modelID, Env: env, IdleTimeout: -1,
+		})
 	}
 	if err == nil {
 		go func() {
@@ -169,12 +174,9 @@ func TestCore(t *testing.T) {
 		err = errors.New("model endpoint did not receive the key")
 	}
 	if err == nil {
-		err = noFileContains(cli.Home, key)
-	}
-	if err == nil {
 		err = noFileContains(data, key)
 	}
-	r.step("用凭据拉起运行时完成一个回合；退出后数据目录与 dsh home 都没有 key", err, "")
+	r.step("用凭据拉起运行时完成一个回合；退出后数据目录与 Index home 都没有 key", err, "")
 
 	// 5. Rename and remove; the folder stays.
 	err = ws.Rename(w.ID, "项目 A")

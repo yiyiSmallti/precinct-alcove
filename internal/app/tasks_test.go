@@ -13,7 +13,7 @@ func TestMigrateTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := a.Layout.DSHHome()
+	root := a.Layout.LegacyDSHHome()
 	os.MkdirAll(filepath.Join(root, "sessions", "--Users-me-proj--", "main-w1"), 0o700)
 	os.MkdirAll(filepath.Join(root, "profiles", "ws-w2", "main-w2"), 0o700) // not a session
 	wss := []workspace.Workspace{{ID: "w1"}, {ID: "w2"}}

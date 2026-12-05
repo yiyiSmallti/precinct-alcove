@@ -45,16 +45,6 @@ type Catalog struct {
 	widest map[string]int // by bare model id, over every provider file
 }
 
-// FromDSHBin is the catalog beside the dsh entry script bin
-// (node_modules/@deepseek-ai/dsh/lib/bin.js).
-func FromDSHBin(bin string) *Catalog {
-	if bin == "" {
-		return &Catalog{}
-	}
-	modules := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(bin))))
-	return FromModules(modules)
-}
-
 // FromModules reads Alcove's runtime payload, independently of dsh.
 func FromModules(modules string) *Catalog {
 	if modules == "" {

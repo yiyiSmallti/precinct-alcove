@@ -44,15 +44,11 @@ import (
 )
 
 func TestNetworkProxy(t *testing.T) {
-	node, index, modules := os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_E2E_INDEX_BIN"), os.Getenv("ALCOVE_RUNTIME_MODULES")
-	if node == "" || index == "" || modules == "" {
-		t.Skip("set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES")
-	}
+	work := shortTemp(t)
+	cfg := testConfig(t, work, app.Config{})
 	if runtime.GOOS == "windows" {
 		t.Skip("standaloneNode recorder uses a POSIX shell")
 	}
-	index, _ = filepath.Abs(index)
-	modules, _ = filepath.Abs(modules)
 	r := &report{t: t, title: "Alcove 网络代理：设置 → 启动环境 → real Index web_fetch", file: "network-proxy.md"}
 	defer r.write(fmt.Sprintf("%s/%s · %s\n\n复现：临时 npm prefix 安装 @earendil-works/pi-ai@1.8.0、turndown、@joplin/turndown-plugin-gfm、ipaddr.js；设置 ALCOVE_E2E_NODE、ALCOVE_E2E_INDEX_BIN（绝对路径）、ALCOVE_RUNTIME_MODULES，运行 `go test -tags e2e ./e2e -run '^TestNetworkProxy$' -count=1 -v`。仅 pages.invalid 的 DNS 由 Node preload 固定为 198.18.0.1，以复现 TUN fake-IP；没有修改系统 DNS 或代理。", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 	check := func(name string, ok bool, detail string) {
@@ -72,7 +68,6 @@ func TestNetworkProxy(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	work := shortTemp(t)
 	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
 		t.Setenv(k, "http://inherited.invalid:9191")
 	}
@@ -104,7 +99,7 @@ func TestNetworkProxy(t *testing.T) {
 		}
 		return nil
 	}
-	recorder, _ := standaloneNode(t, work, node)
+	recorder, _ := standaloneNode(t, work, cfg.Node)
 	// The recorder captures the actual child environment, not just LaunchSpec.
 	envFile := filepath.Join(work, "proxy-env")
 	wrapper, err := os.ReadFile(recorder)
@@ -112,8 +107,9 @@ func TestNetworkProxy(t *testing.T) {
 	wrapper = bytes.Replace(wrapper, []byte("exec "), []byte(fmt.Sprintf("env | /usr/bin/grep -iE '^(http_proxy|https_proxy|all_proxy|no_proxy)=' > %q\nexec ", envFile)), 1)
 	must(os.WriteFile(recorder, wrapper, 0700))
 	system := netproxy.System{}
-	a, err := app.New(app.Config{DataDir: filepath.Join(work, "data"), Node: recorder, IndexBin: index, RuntimeModules: modules, Secrets: &memSecrets{m: map[string][]byte{}}, ReadSystemProxy: func(context.Context) (netproxy.System, error) { return system, nil }})
-	must(err)
+	cfg.Node = recorder
+	cfg.ReadSystemProxy = func(context.Context) (netproxy.System, error) { return system, nil }
+	a := testApp(t, work, cfg)
 	defer a.Close()
 	must(a.Start(ctx))
 	// Exercise the real settings page before installing a model credential.

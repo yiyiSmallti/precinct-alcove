@@ -167,7 +167,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	rtKind := a.DefaultRuntimeFor(req.Origin)
 	if req.Executor != "" {
 		kind := alrt.NormalizeKind(req.Executor)
-		if kind != alrt.KindDSH && kind != alrt.KindIndex {
+		if kind != alrt.KindIndex {
 			if _, ok := a.Runtimes.Provider(kind); !ok {
 				return sidecar.TaskStart{Reason: fmt.Sprintf("执行者 %s 未登记", req.Executor)}, nil
 			}
@@ -271,11 +271,7 @@ func (a *App) recordGrantedTask(g TaskGrant, title string) error {
 	if _, ok := a.Tasks.Get(g.Workspace, g.Session); ok {
 		return nil
 	}
-	var stored string
-	if g.Runtime != alrt.KindDSH {
-		stored = g.Runtime
-	}
-	t := tasks.Task{ID: g.Session, Title: title, Source: g.Plugin, Runtime: stored, Worktree: g.WorktreeInfo, CreatedAt: g.At, UpdatedAt: g.At}
+	t := tasks.Task{ID: g.Session, Title: title, Source: g.Plugin, Runtime: alrt.NormalizeKind(g.Runtime), Worktree: g.WorktreeInfo, CreatedAt: g.At, UpdatedAt: g.At}
 	if err := a.Tasks.Put(g.Workspace, t); err != nil {
 		return fmt.Errorf("recording the task: %w", err)
 	}

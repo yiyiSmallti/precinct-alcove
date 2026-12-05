@@ -30,7 +30,7 @@ func (s *Shell) runtimeList() []alrt.ProviderInfo {
 	if s.App != nil {
 		return s.App.AvailableRuntimes()
 	}
-	return []alrt.ProviderInfo{{Kind: alrt.KindDSH, Title: "dsh", Builtin: true, Ready: true}}
+	return []alrt.ProviderInfo{{Kind: alrt.KindIndex, Title: "Index", Builtin: true, Ready: true}}
 }
 
 func (s *Shell) readyRuntimes() []alrt.ProviderInfo {
@@ -53,6 +53,20 @@ func (s *Shell) isRuntimeReady(kind string) bool {
 	return false
 }
 
+func (s *Shell) runtimeUnavailableSuffix(kind string) string {
+	for _, rt := range s.runtimeList() {
+		if rt.Kind == kind {
+			return "（未就绪）"
+		}
+	}
+	for _, rec := range s.plugins {
+		if rec.Name == "@precinct/"+kind && !rec.Incomplete {
+			return "（未就绪）"
+		}
+	}
+	return "（未安装）"
+}
+
 func (s *Shell) runtimeTitle(kind string) string {
 	kind = alrt.NormalizeKind(kind)
 	for _, r := range s.runtimeList() {
@@ -61,8 +75,6 @@ func (s *Shell) runtimeTitle(kind string) string {
 		}
 	}
 	switch kind {
-	case alrt.KindDSH:
-		return "dsh"
 	case alrt.KindIndex:
 		return "Index"
 	case "pi":
@@ -101,7 +113,7 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 		opts = append(opts, rtOption{kind: r.Kind, label: lbl})
 	}
 	if !foundCur && normCur != "" {
-		opts = append(opts, rtOption{kind: normCur, label: s.runtimeTitle(normCur) + "（未安装或未就绪）"})
+		opts = append(opts, rtOption{kind: normCur, label: s.runtimeTitle(normCur) + s.runtimeUnavailableSuffix(normCur)})
 	}
 	picked := opts[0].label
 	for _, o := range opts {
@@ -185,8 +197,6 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 					})
 					desc := "Alcove 宿主内置运行时"
 					switch rt.Kind {
-					case alrt.KindDSH:
-						desc = "内置 DeepSeek Harness 运行时，支持工作区插件与完整会话工具链。"
 					case alrt.KindIndex:
 						desc = "内置轻量自研运行时（@precinct/index），共享系统凭据、审批与个人上下文。"
 					default:
@@ -202,7 +212,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 			})
 		}
 	})
-	ui.Text(c, "Pi（@precinct/pi）与 Codex（@precinct/codex）可在侧栏「插件」页按需安装；卸载后已绑定该运行时的旧任务会明确提示未安装，不会静默降级到其它运行时。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 2)
+	ui.Text(c, "dsh（@precinct/dsh）、Pi（@precinct/pi）与 Codex（@precinct/codex）由插件提供；卸载后旧任务保留原运行时绑定，不会静默切换。旧 dsh 任务可从随包插件重新安装运行时。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 2)
 
 	var list []alrt.Info
 	if s.isRemote() {

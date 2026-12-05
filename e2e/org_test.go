@@ -1,8 +1,7 @@
 //go:build e2e
 
 // End-to-end check of workspaces attached to a plugin with
-// provider_endpoint (SPEC 3.2): the plugin's package joins the workspace
-// profile, the runtime uses the route the owner's launch hook gives and
+// provider_endpoint (SPEC 3.2): Index uses the route the owner's launch hook gives and
 // never the personal credential, launches fail closed without a route,
 // and detach returns the workspace to personal. Writes e2e/report/org.md.
 package e2e
@@ -30,31 +29,19 @@ import (
 func TestOrgWorkspace(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "组织工作区 e2e：workspace.attach、owner 的模型路由、无路由拒绝拉起（SPEC 3.2）", file: "org.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+	a := testApp(t, work, app.Config{
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
 	})
-	if err == nil {
-		err = a.Start(ctx)
-	}
-	if err != nil {
+	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	useDSH(t, a)
 	a.Sidecars.Services.Log = rec.log
 
 	personal, err := fakemodel.Start(1)
@@ -117,10 +104,7 @@ func TestOrgWorkspace(t *testing.T) {
 	if err == nil {
 		err = owner(a, w.ID, e2ePlugin)
 	}
-	if err == nil {
-		err = profileHas(a, w.Profile, e2ePlugin)
-	}
-	r.step("workspace.attach：工作区归插件，插件包进入工作区 profile；未知工作区 detach 无害", err, strings.Join(got, " / "))
+	r.step("workspace.attach：工作区归插件，未知工作区 detach 无害", err, strings.Join(got, " / "))
 
 	_, err = a.OpenWorkspace(ctx, w.ID)
 	if err == nil {
@@ -184,9 +168,9 @@ func TestOrgWorkspace(t *testing.T) {
 		json.Unmarshal([]byte(strings.TrimPrefix(line, "sessionIdle ")), &ev)
 		return ev, nil
 	}
-	// Legacy task records with no Runtime retain the dsh route.
+	// Plugin-created tasks retain the runtime selected at creation.
 	for _, id := range []string{"task-asg1", "task-asg2"} {
-		standaloneStoreMust(t, a.Tasks.Put(w.ID, tasks.Task{ID: id}))
+		standaloneStoreMust(t, a.Tasks.Put(w.ID, tasks.Task{ID: id, Runtime: "index"}))
 	}
 	_, err = a.Sidecars.Services.PromptSession(ctx, e2ePlugin, w.ID, "task-asg1", "把 hello.txt 写好")
 	var ev map[string]any
@@ -209,13 +193,18 @@ func TestOrgWorkspace(t *testing.T) {
 	}
 	r.step("session.prompt 拒绝：工作区自己的对话（main-…）、不归插件的工作区", err, "")
 
-	org.ToolCalls, org.ShellCommand = 2, "sleep 30"
+	org.ToolCalls, org.ShellCommand = 2, "echo started > cancel-marker; sleep 30"
+	if runtime.GOOS == "windows" {
+		org.ShellCommand = "Set-Content cancel-marker started; Start-Sleep 30"
+	}
 	start := time.Now()
 	_, err = a.Sidecars.Services.PromptSession(ctx, e2ePlugin, w.ID, "task-asg2", "跑个长命令")
 	if err == nil {
-		err = waitFor(func() bool { return len(org.Requests()) >= 3 }, 30*time.Second) // write, then the shell call
+		err = waitFor(func() bool {
+			_, err := os.Stat(filepath.Join(dir, "cancel-marker"))
+			return err == nil
+		}, 30*time.Second)
 	}
-	time.Sleep(2 * time.Second)
 	var cancelled bool
 	if err == nil {
 		cancelled, err = a.Sidecars.Services.CancelSession(ctx, e2ePlugin, w.ID, "task-asg2")
@@ -235,17 +224,12 @@ func TestOrgWorkspace(t *testing.T) {
 	if err == nil {
 		err = owner(a, w.ID, "personal")
 	}
-	if err == nil {
-		if m, rerr := a.CLI.ReadProfile(w.Profile); rerr == nil && m.HasBundle(e2ePlugin) {
-			err = errors.New("plugin still in the workspace profile")
-		}
-	}
 	for _, info := range a.Runtimes.List() {
 		if err == nil && info.Profile == w.Profile {
 			err = errors.New("runtime still running after detach")
 		}
 	}
-	r.step("workspace.detach：停掉运行时，工作区回到个人，插件包移出 profile", err, "")
+	r.step("workspace.detach：停掉运行时，工作区回到个人", err, "")
 
 	// A runtime started before an ownership change (as when attach lands
 	// while an open is in flight) is not handed out: OpenWorkspace checks

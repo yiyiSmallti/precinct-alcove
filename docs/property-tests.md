@@ -8,7 +8,7 @@
   - `go test -race ./internal/...` 会把这些测试一起跑。
   - 想多跑几轮可以加 `-rapid.checks=1000`。
   - 运行时管理器的属性默认只跑 12 轮，因为每轮都要起几个假运行时进程。
-  - 第二轮新增的几条也会起进程，默认轮数同样调低：`TestProp_OpenRuntimeSurvivesOwnerFlips` 25 轮、`TestProp_EnsureFollowsTheLatestSpec` 30 轮、`TestProp_SidecarCallsRightAfterHelloLand` 40 轮、`TestProp_LastDeviceSwitchWins` 等 shell 的设备切换属性 40 轮、`TestProp_InstallRollsBackOrKeepsAnIncompleteRecord` 50 轮。显式传 `-rapid.checks` 时按传入的值跑。
+  - 第二轮新增的几条也会起进程，默认轮数同样调低：`TestProp_OpenRuntimeSurvivesOwnerFlips` 25 轮、`TestProp_EnsureFollowsTheLatestSpec` 30 轮、`TestProp_SidecarCallsRightAfterHelloLand` 40 轮、`TestProp_LastDeviceSwitchWins` 等 shell 的设备切换属性 40 轮。显式传 `-rapid.checks` 时按传入的值跑。
 - 假进程：`internal/app` 与 `internal/plugins/sidecar` 的测试二进制自己充当假运行时和假边车（`TestMain` 看到 `ALCOVE_PROP_FAKE_RUNTIME` / `ALCOVE_PROP_FAKE_SIDECAR` 时只说协议，不跑测试）。插件安装的属性沿用 `rollback_test.go` 的做法，用一个 `/bin/sh` 脚本冒充 dsh，并能注入故障。这几条只在非 Windows 上编译（`//go:build !windows`）。
 - JS：bridge 用 `node:test` 加 fast-check（devDependency），命令是 `cd bridge && npm ci && node --test`。
   - `npm pack` 只打包 `lib/index.js`，所以测试文件不会随包发出去。
@@ -132,6 +132,8 @@
 | P07 | pins.sync 缺 rev 或 items 时当成空快照，清掉全部标注 | 两条都查 | 是：`{"rev":2}` 被接受 |
 
 ### 插件安装与回滚（沿用 rollback_test.go 的假 dsh）
+
+ADR 0009 第 5 期删除了 dsh profile 安装路径，`install_prop_test.go` 随之删除；下表 I01–I05 只作历史记录。
 
 | id | 来源 | 错误行为（修复前） | 属性测试 | 回退 |
 |---|---|---|---|---|

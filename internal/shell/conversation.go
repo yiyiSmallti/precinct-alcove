@@ -69,6 +69,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	sess := tk.session
 	running := sess.Running() || tk.starting
+	readOnly := tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	as, qs := v.pending(tk)
 	short := endedShort(sess)
 	topBar(c, pal, func() {
@@ -80,6 +81,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
 		switch {
+		case readOnly:
+			statusPill(c, pal.subtle, "只读", false)
 		case len(as)+len(qs) > 0 || v.waiting(tk):
 			statusPill(c, pal.waiting, "等你"+v.waitWord(tk), false)
 		case tk.err != "":
@@ -136,6 +139,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					if tk.legacy {
 						msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
 					}
+					if readOnly {
+						msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在 dsh 数据目录中。"
+					}
 					ui.Text(c, msg).TextColor(t.TextMuted)
 				}
 				s.entries(c, pal, v, tk, as)
@@ -158,6 +164,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	})
 	ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
+			if readOnly {
+				s.legacyTaskNotice(c, pal, v)
+				s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
+				return
+			}
 			for _, a := range as {
 				s.approvalCard(c, pal, v, a)
 			}
@@ -290,12 +301,26 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 // round send (and stop) button in its corner. tk is nil for a task not
 // started yet.
 func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send func(string), stop func()) {
-	messageBox(c, pal, input, placeholder, lines, busy, send, stop, func() { s.runControls(c, pal, v, tk) })
+	disabled, unavailable := false, false
+	if tk == nil {
+		kind := s.settings.RuntimeFor("")
+		if v.draftRuntime != "" {
+			kind = v.draftRuntime
+		}
+		unavailable = !s.isRuntimeReady(kind)
+	} else {
+		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
+	}
+	messageBoxState(c, pal, input, placeholder, lines, busy || unavailable, send, stop, func() { s.runControls(c, pal, v, tk) }, disabled)
 }
 
 // messageBox is the rounded input with its send (and stop) button, shared
 // by tasks and plugin conversations; controls, if any, lead its foot.
 func messageBox(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), controls func()) {
+	messageBoxState(c, pal, input, placeholder, lines, busy, send, stop, controls, false)
+}
+
+func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), controls func(), disabled bool) {
 	t := c.Theme()
 	box := ui.Column(c).Padding(12, 10, 10, 14).Gap(8).Radius(16).Background(pal.content).Transition(fade)
 	// Typing lights the box in the accent.
@@ -309,12 +334,12 @@ func messageBox(c *ui.Context, pal *palette, input *string, placeholder string, 
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
 		// own Enter never reaches it.
-		ui.TextArea(c, input).Placeholder(placeholder).Label("消息").Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(14).Lines(lines, 10).MinHeight(0).
+		ui.TextArea(c, input).Placeholder(placeholder).Label("消息").Disabled(disabled).Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(14).Lines(lines, 10).MinHeight(0).
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Key != ui.KeyEnter || k.Mods != 0 {
 					return false
 				}
-				if text := strings.TrimSpace(k.Text()); text != "" && !busy {
+				if text := strings.TrimSpace(k.Text()); text != "" && !busy && !disabled {
 					k.SetText("")
 					send(text)
 				}
@@ -334,7 +359,7 @@ func messageBox(c *ui.Context, pal *palette, input *string, placeholder string, 
 				stop()
 			}
 			text := strings.TrimSpace(*input)
-			off := text == "" || busy
+			off := text == "" || busy || disabled
 			if roundButton(c, pal, icSend, "发送", true, off) && !off {
 				*input = ""
 				send(text)

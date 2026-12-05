@@ -66,15 +66,8 @@ func TestWorktree(t *testing.T) {
 	if real, err := filepath.EvalSymlinks(work); err == nil {
 		work = real
 	}
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "ADE worktree 任务 e2e（ADR 0008 · M6 block 1）", file: "worktree.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
-
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
 	// The workspace is a git repository with an ignored dependency
 	// directory and an ignored .env.
@@ -94,15 +87,10 @@ func TestWorktree(t *testing.T) {
 	secrets := &memSecrets{m: map[string][]byte{}}
 	newApp := func() (*app.App, error) {
 		pub, _, _ := ed25519.GenerateKey(nil)
-		a, err := app.New(app.Config{
-			DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
-			Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+		a := testApp(t, work, app.Config{
 			TrustedKeys: []ed25519.PublicKey{pub}, Secrets: secrets,
 			Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: &recorder{ui: map[string]sidecar.Contribution{}},
 		})
-		if err != nil {
-			return nil, err
-		}
 		return a, a.Start(ctx)
 	}
 	a, err := newApp()
@@ -110,6 +98,12 @@ func TestWorktree(t *testing.T) {
 	if err != nil {
 		return
 	}
+	closeStartup := true
+	defer func() {
+		if closeStartup {
+			a.Close()
+		}
+	}()
 
 	model, err := fakemodel.Start(1)
 	if err != nil {
@@ -132,7 +126,7 @@ func TestWorktree(t *testing.T) {
 		if err != nil {
 			return tasks.Task{}, err
 		}
-		tk := tasks.Task{ID: id, Runtime: alrt.KindDSH, Title: "任务 " + id, Worktree: wt, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+		tk := tasks.Task{ID: id, Runtime: alrt.KindIndex, Title: "任务 " + id, Worktree: wt, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 		return tk, a.Tasks.Put(w.ID, tk)
 	}
 	run := fmt.Sprint(time.Now().UnixNano())
@@ -250,21 +244,21 @@ func TestWorktree(t *testing.T) {
 
 	// A plain task shares the workspace runtime: deleting it must not
 	// stop the process another plain task is using.
-	plain1 := tasks.Task{ID: "chat-plain1-" + run, Runtime: alrt.KindDSH, Title: "plain1", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
-	plain2 := tasks.Task{ID: "chat-plain2-" + run, Runtime: alrt.KindDSH, Title: "plain2", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	plain1 := tasks.Task{ID: "chat-plain1-" + run, Runtime: alrt.KindIndex, Title: "plain1", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	plain2 := tasks.Task{ID: "chat-plain2-" + run, Runtime: alrt.KindIndex, Title: "plain2", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	err = a.Tasks.Put(w.ID, plain1)
 	if err == nil {
 		err = a.Tasks.Put(w.ID, plain2)
 	}
 	var shared *alrt.Process
 	if err == nil {
-		shared, err = a.OpenWorkspaceRuntime(ctx, w.ID, "dsh")
+		shared, err = a.OpenWorkspaceRuntime(ctx, w.ID, alrt.KindIndex)
 	}
 	if err == nil {
 		err = a.DeleteTask(w, &plain1, false)
 	}
 	if err == nil {
-		cur := a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: ""})
+		cur := a.Runtimes.Get(alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: alrt.KindIndex})
 		if cur == nil {
 			err = errors.New("shared runtime stopped by a plain task's delete")
 		} else if cur.ID != shared.ID {
@@ -281,6 +275,7 @@ func TestWorktree(t *testing.T) {
 
 	// (f) Restart: the task keeps its worktree and resumes in that dir.
 	a.Close()
+	closeStartup = false
 	a2, err := newApp()
 	if err == nil {
 		defer a2.Close()

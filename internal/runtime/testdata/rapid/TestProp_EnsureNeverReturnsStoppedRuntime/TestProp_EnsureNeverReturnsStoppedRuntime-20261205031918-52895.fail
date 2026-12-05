@@ -1,0 +1,28 @@
+# 2026/12/05 03:19:18.713299 [TestProp_EnsureNeverReturnsStoppedRuntime] [rapid] draw cwd: 0
+# 2026/12/05 03:19:18.713310 [TestProp_EnsureNeverReturnsStoppedRuntime] [rapid] draw steps: 1
+# 2026/12/05 03:19:18.713311 [TestProp_EnsureNeverReturnsStoppedRuntime] [rapid] draw step: "readonly-flip"
+# 2026/12/05 03:19:18.713312 [TestProp_EnsureNeverReturnsStoppedRuntime] [rapid] draw callers: 1
+# 2026/12/05 03:19:18.713312 [TestProp_EnsureNeverReturnsStoppedRuntime] [rapid] draw exitMS: 0
+# 2026/12/05 03:19:18.713313 [TestProp_EnsureNeverReturnsStoppedRuntime] [rapid] draw ensureKind: ""
+# 2026/12/05 03:19:18.719053 [TestProp_EnsureNeverReturnsStoppedRuntime] [rapid] draw ensureKind: "dsh"
+# 2026/12/05 03:19:18.719069 [TestProp_EnsureNeverReturnsStoppedRuntime] readonly-flip: 运行时 "dsh" 未安装或尚未就绪，请在插件设置中安装或检查后再试
+# 
+v0.4.8#8304977953922717916
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x38e38e38e38e4
+0x3
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1

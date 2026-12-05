@@ -111,6 +111,66 @@ func (a *App) preinstall(ctx context.Context) {
 	}
 }
 
+// ReinstallBundledPlugin is an explicit user request, so it bypasses the
+// offered-once marker without bypassing package or signature validation.
+func (a *App) ReinstallBundledPlugin(ctx context.Context, name string) (*host.Installed, error) {
+	if !pkg.ValidName(name) {
+		return nil, fmt.Errorf("invalid plugin name %q", name)
+	}
+	// Already installed but its sidecar stopped or crashed: installing the same
+	// version again is refused as already-installed, so start it instead.
+	recs, err := a.Plugins.List()
+	if err != nil {
+		return nil, err
+	}
+	for i := range recs {
+		if r := recs[i]; r.Name == name && !r.Incomplete && r.Sidecar != "" {
+			err := a.RestartPlugin(ctx, name)
+			if a.cfg.PluginsChanged != nil {
+				a.cfg.PluginsChanged()
+			}
+			if err != nil {
+				return nil, err
+			}
+			return &r, nil
+		}
+	}
+	prefix := strings.ReplaceAll(strings.TrimPrefix(name, "@"), "/", "-") + "-"
+	// Select by npm archive filename: a damaged matching file must fail
+	// Prepare with its real diagnostics, rather than look like a missing package.
+	for _, path := range a.cfg.Preinstall {
+		file := filepath.Base(path)
+		if !strings.HasPrefix(file, prefix) || !strings.HasSuffix(file, ".tgz") {
+			continue
+		}
+		version := strings.TrimSuffix(strings.TrimPrefix(file, prefix), ".tgz")
+		if _, err := pkg.Satisfies(version, "*"); err != nil {
+			continue
+		}
+		plan, err := a.Plugins.Prepare(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		defer a.Plugins.Discard(plan)
+		if plan.Package.Name != name {
+			return nil, fmt.Errorf("随包插件已改变：需要 %s，校验后得到 %s", name, plan.Package.Name)
+		}
+		if !plan.OK() {
+			var messages []string
+			for _, problem := range plan.Problems {
+				messages = append(messages, problem.Message)
+			}
+			return nil, errors.New(strings.Join(messages, "; "))
+		}
+		rec, err := a.InstallPlugin(ctx, plan)
+		if a.cfg.PluginsChanged != nil {
+			a.cfg.PluginsChanged()
+		}
+		return rec, err
+	}
+	return nil, fmt.Errorf("安装包中没有可用的 %s 插件包，请重新安装完整版 Alcove 或从文件安装插件", name)
+}
+
 func (a *App) preinstallOne(ctx context.Context, path string) (bool, error) {
 	p, err := pkg.Inspect(path)
 	if err != nil {

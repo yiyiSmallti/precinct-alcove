@@ -17,8 +17,6 @@ import (
 	"time"
 
 	"pgregory.net/rapid"
-
-	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 )
 
 // propFakeRuntime lets the test binary stand in for dsh's SDK server (TestMain in fake_invariant_test.go): with
@@ -110,7 +108,7 @@ func TestProp_EnsureNeverReturnsStoppedRuntime(t *testing.T) {
 		var gateMu sync.Mutex
 		var holdNext, entered chan struct{}
 		gates := map[string]chan struct{}{}
-		m := &Manager{CLI: &dsh.CLI{Home: root}}
+		m := &Manager{DataDir: root}
 		m.OnEvent = func(id string, e Event) {
 			gateMu.Lock()
 			g := gates[id]
@@ -137,7 +135,7 @@ func TestProp_EnsureNeverReturnsStoppedRuntime(t *testing.T) {
 		if err := os.MkdirAll(cwd, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		kinds := rapid.SampledFrom([]string{"", "dsh"})
+		kinds := rapid.SampledFrom([]string{"", KindIndex}) // the built-in runtime under both spellings
 		readOnly := false
 		initGate := ""
 		spec := func(initMS, exitMS int) LaunchSpec {
@@ -159,7 +157,7 @@ func TestProp_EnsureNeverReturnsStoppedRuntime(t *testing.T) {
 			return p
 		}
 		checkKeys := func(step string) {
-			want := Key{Profile: "p", Cwd: cwd}
+			want := Key{Profile: "p", Cwd: cwd, Kind: KindIndex}
 			for _, k := range m.Keys() {
 				if k != want {
 					t.Fatalf("%s: Keys() reports %#v, want %#v", step, k, want)

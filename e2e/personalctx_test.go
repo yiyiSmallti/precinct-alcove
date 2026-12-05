@@ -3,21 +3,19 @@
 // End-to-end check of the personal context (SPEC 3.1 个人上下文, 3.2
 // personal_*): a plugin with personal_context writes the profile and a
 // skill, and a plugin with personal_history reads the user's conversations
-// in personal workspaces; a real dsh in a personal workspace then sends
+// in personal workspaces; real Index in a personal workspace then sends
 // both to the model, and one in an org workspace sends neither.
 //
 // Ways this can fail, each checked below:
-//   - the bridge rows do not reach dsh (the profile or the skill never
+//   - Index omits personal context (the profile or the skill never
 //     shows in the personal workspace's request);
-//   - the rows replace dsh-base's config badly and a plugin does not
-//     activate (instructions lose maxBytes, skills lose their roots);
 //   - the personal context leaks into an org workspace, whose requests go
 //     out through the org's route;
 //   - a profile edited while the runtime runs is not what the next turn
 //     sends;
 //   - history returns tasks a plugin ran, an org workspace's tasks, or
 //     ignores its limit;
-//   - a skill with a name dsh would not take is written anyway.
+//   - a skill with an invalid name is written anyway.
 //
 // Writes e2e/report/personal-context.md.
 package e2e
@@ -47,31 +45,19 @@ import (
 func TestPersonalContext(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	base := testCLI(t, work)
-	ver, _ := base.Version(ctx)
 	r := &report{t: t, title: "个人上下文 e2e：画像与全局技能只进个人工作区，插件读取个人对话（SPEC 3.1、3.2）", file: "personal-context.md"}
-	defer r.write(fmt.Sprintf("dsh %s · %s/%s · %s", ver, runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 
-	bridgeTgz, err := packDir(filepath.Join("..", "bridge"), work)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
-		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
+	a := testApp(t, work, app.Config{
 		TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}},
 		Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec,
 	})
-	if err == nil {
-		err = a.Start(ctx)
-	}
-	if err != nil {
+	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	useDSH(t, a)
 	a.Sidecars.Services.Log = rec.log
 
 	// Each fake model keeps the bodies it was sent.
@@ -179,7 +165,7 @@ func TestPersonalContext(t *testing.T) {
 	}
 	result := func(i int) string { l, _ := rec.has(fmt.Sprintf("result %d ", i)); return l }
 
-	// 1. Writes through the host: the files are where dsh looks, a bad name
+	// 1. Writes through the host: the files are where Index looks, a bad name
 	// is refused.
 	skillFile := filepath.Join(a.Layout.PersonalHome(), "skills", "weekly-report", "SKILL.md")
 	body, ferr := os.ReadFile(skillFile)
@@ -196,7 +182,7 @@ func TestPersonalContext(t *testing.T) {
 	case !strings.Contains(result(5), "PROFILE-MARK-1") || !strings.Contains(result(5), `"name":"weekly-report"`):
 		err = fmt.Errorf("personal.get: %s", result(5))
 	}
-	r.step("personal.setProfile / putSkill 写进个人上下文（AGENTS.md、skills/<name>/SKILL.md），dsh 不收的技能名被拒，personal.get 读得回", err, result(5))
+	r.step("personal.setProfile / putSkill 写进个人上下文（AGENTS.md、skills/<name>/SKILL.md），不合法的技能名被拒，personal.get 读得回", err, result(5))
 
 	// 2. History: only what the user started in personal workspaces, oldest
 	// first, text only, limit honoured.
@@ -235,9 +221,6 @@ func TestPersonalContext(t *testing.T) {
 	}
 	sid := fmt.Sprintf("ctx-%d", time.Now().UnixNano())
 	err = turn(ctx, p, sid)
-	if err == nil && strings.Contains(p.Stderr(400), "did not activate") {
-		err = fmt.Errorf("a plugin did not activate: %s", p.Stderr(400))
-	}
 	got := personalLast()
 	if err == nil && (!strings.Contains(got, "PROFILE-MARK-1") || !strings.Contains(got, "SKILL-MARK")) {
 		err = fmt.Errorf("profile in request %v, skill %v", strings.Contains(got, "PROFILE-MARK-1"), strings.Contains(got, "SKILL-MARK"))

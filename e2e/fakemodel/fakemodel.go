@@ -1,5 +1,5 @@
 // Package fakemodel is a local stand-in for a model endpoint in e2e runs.
-// It speaks the Anthropic Messages API that dsh's DeepSeek adapter uses
+// It speaks the Anthropic Messages API used by the deepseek-official route
 // (POST <base>/v1/messages, SSE). While the conversation holds fewer than
 // ToolCalls tool results it answers with one tool call (a `write` of
 // hello.txt first, then shell commands), then with plain text.
@@ -20,6 +20,8 @@ import (
 type Server struct {
 	URL       string
 	ToolCalls int
+	// InputTokens is the usage reported to the runtime (zero selects 10).
+	InputTokens int
 	// ShellCommand overrides the shell tool's command.
 	ShellCommand string
 	// Script, when set, replaces the default turn: call i answers with
@@ -164,9 +166,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": index, "delta": map[string]any{"type": kind, field: p}})
 		}
 	}
+	inputTokens := s.InputTokens
+	if inputTokens == 0 {
+		inputTokens = 10
+	}
 	ev("message_start", map[string]any{"type": "message_start", "message": map[string]any{
 		"id": fmt.Sprintf("msg_%d", time.Now().UnixNano()), "type": "message", "role": "assistant", "model": req.Model,
-		"content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": 10, "output_tokens": 0},
+		"content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": inputTokens, "output_tokens": 0},
 	}})
 	index := 0
 	if think != nil {

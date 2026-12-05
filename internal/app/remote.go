@@ -405,15 +405,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			rtKind = a.DefaultRuntimeFor("")
 		}
 		var proc *alrt.Process
-		if !isNew {
-			if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.Worktree != nil {
-				proc, err = a.OpenTaskRuntime(ctx, ws.ID, &saved)
-			} else {
-				if ok && saved.Runtime != "" {
-					rtKind = saved.RuntimeKind()
-				}
-				proc, err = a.OpenWorkspaceRuntime(ctx, ws.ID, rtKind)
-			}
+		if saved, ok := a.Tasks.Get(ws.ID, sid); !isNew && ok {
+			proc, err = a.OpenTaskRuntime(ctx, ws.ID, &saved)
 		} else {
 			proc, err = a.OpenWorkspaceRuntime(ctx, ws.ID, rtKind)
 		}

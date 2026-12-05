@@ -1,0 +1,114 @@
+# 2026/12/05 03:21:11.763116 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw ops: 19
+# 2026/12/05 03:21:11.763267 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "local"
+# 2026/12/05 03:21:11.763269 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw localStatus: "idle"
+# 2026/12/05 03:21:11.763281 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "local"
+# 2026/12/05 03:21:11.763281 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw localStatus: "idle"
+# 2026/12/05 03:21:11.763284 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "remote"
+# 2026/12/05 03:21:11.763284 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw task: "chat-R2"
+# 2026/12/05 03:21:11.763285 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw remoteStatus: "idle"
+# 2026/12/05 03:21:11.763293 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "subagent"
+# 2026/12/05 03:21:11.763294 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw parent: "chat-R2"
+# 2026/12/05 03:21:11.763299 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "remote"
+# 2026/12/05 03:21:11.763300 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw task: "chat-R2"
+# 2026/12/05 03:21:11.763300 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw remoteStatus: "idle"
+# 2026/12/05 03:21:11.763303 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "subagent"
+# 2026/12/05 03:21:11.763304 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw parent: "chat-R2"
+# 2026/12/05 03:21:11.763307 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "subagent"
+# 2026/12/05 03:21:11.763308 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw parent: "chat-R2"
+# 2026/12/05 03:21:11.763311 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "agentEvent"
+# 2026/12/05 03:21:11.763312 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw agent: 2
+# 2026/12/05 03:21:11.763324 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "remote"
+# 2026/12/05 03:21:11.763324 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw task: "chat-R1"
+# 2026/12/05 03:21:11.763325 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw remoteStatus: "running"
+# 2026/12/05 03:21:11.763328 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "stop"
+# 2026/12/05 03:21:11.763328 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw task: "chat-R2"
+# 2026/12/05 03:21:11.763329 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "local"
+# 2026/12/05 03:21:11.763329 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw localStatus: "idle"
+# 2026/12/05 03:21:11.763331 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "local"
+# 2026/12/05 03:21:11.763331 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw localStatus: "running"
+# 2026/12/05 03:21:11.763336 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "remote"
+# 2026/12/05 03:21:11.763336 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw task: "chat-R2"
+# 2026/12/05 03:21:11.763337 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw remoteStatus: "running"
+# 2026/12/05 03:21:11.763340 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "subagent"
+# 2026/12/05 03:21:11.763345 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw parent: "chat-R1"
+# 2026/12/05 03:21:11.763350 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "agentEvent"
+# 2026/12/05 03:21:11.763350 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw agent: 1
+# 2026/12/05 03:21:11.763358 [TestProp_MirrorKeepsLocalAndRemoteApart] [rapid] draw op: "exit"
+# 2026/12/05 03:21:11.763362 [TestProp_MirrorKeepsLocalAndRemoteApart] remote chat-R1 running=true, want false
+# 
+v0.4.8#8783621846999054000
+0x123b02e437203
+0xcbbdee16af8a8
+0x12
+0x15c01d6f99d02f
+0x0
+0x4a30662494838
+0x1
+0x32d631b803e1
+0x0
+0x90629d1a32027
+0x1
+0xbf27c61736464
+0x1
+0x9431df3f4173c
+0x1
+0x1ee2d57f800fe2
+0x1
+0x1efed568d5439c
+0x3
+0x1b775841dac48f
+0x1
+0x21d070090e064
+0x1
+0x7013a0fa68639
+0x1
+0x1d40695f49090a
+0x1
+0x1b5c7db31713a9
+0x3
+0x28ed281896d2e
+0x1
+0x1a46bb644cc825
+0x3
+0x1b0085f5a4a6f
+0x1
+0x16cc56ec10d911
+0x4
+0x32e0fe4e4793a
+0x5f3188d3d0b4
+0x1
+0x9ec90386244c2
+0x1
+0x17df57442c08d1
+0x0
+0x482f42e608978
+0x0
+0x60d7f5d4df445
+0x2
+0x90ee86400ed84
+0x1
+0x3bde976becde
+0x0
+0x11e23d99ec692f
+0x1
+0x39eeca46feb55
+0x0
+0xb8e008c1aa99e
+0x0
+0x623831e1c220a
+0x1
+0xb2cb755e78e28
+0x1
+0x350095b4f14a4
+0x0
+0xba823bdfc7790
+0x3
+0x137234f94cd3ea
+0x0
+0xb5559062a7e29
+0x4
+0x4b34448de9465
+0x3ae362f3098c4
+0x0
+0x9b2f7fa53c6a7
+0x5

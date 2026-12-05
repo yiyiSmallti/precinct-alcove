@@ -71,14 +71,12 @@ func TestDailyManage(t *testing.T) {
 		asked = append(asked, req)
 		return pick, pick != ""
 	}
-	a, err := app.New(cfg)
-	if err == nil {
-		err = a.Start(ctx)
-	}
+	a := testApp(t, work, cfg)
+	defer a.Close()
+	err = a.Start(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER=20s")

@@ -23,17 +23,9 @@ func (h *Host) storeDir(name, version string) string {
 	return filepath.Join(h.Dir, filepath.FromSlash(name), version)
 }
 
-// PackageDir keeps the legacy location usable when an archive was lost before
-// migration. Newly installed plugins never depend on dsh's node_modules.
-func (h *Host) PackageDir(rec Installed) string {
-	if rec.StoreDir != "" {
-		return rec.StoreDir
-	}
-	if h.DSH == nil {
-		return ""
-	}
-	return h.DSH.PackageDir(StoreProfile, rec.Name)
-}
+// PackageDir is the extracted, versioned package directory. An empty result
+// means a legacy archive could not be migrated and must be reinstalled.
+func (h *Host) PackageDir(rec Installed) string { return rec.StoreDir }
 
 func (h *Host) currentPath(name string) string {
 	return filepath.Join(h.Dir, filepath.FromSlash(name), "current")
@@ -175,9 +167,8 @@ func (h *Host) extract(ctx context.Context, archive, name, version string) (dir 
 					return "", candidateErr
 				}
 				if os.SameFile(active, candidate) {
-					// Pre-per-profile releases did not stamp extracted trees. An exact
-					// retained archive can resume their pending removal without replacing
-					// any files underneath a runtime.
+					// Older releases did not stamp extracted trees. The exact
+					// retained archive can be reused without replacing live files.
 					if current.Name == name && current.Version == version && current.SHA256 == string(stamp) {
 						return dir, nil
 					}
@@ -234,7 +225,9 @@ func atomicBytes(path string, data []byte) error {
 }
 
 // Migrate trusts the recorded digest of an already accepted archive, not an
-// unsigned replacement downloaded later. Missing archives keep the old path.
+// unsigned replacement downloaded later. Missing archives keep the record
+// for reinstallation without falling back to a dsh profile. Legacy pending
+// removals are discarded when the cleaned index and current markers are saved.
 func (h *Host) Migrate() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -283,11 +276,7 @@ func (h *Host) Migrate() error {
 			if err != nil {
 				return err
 			}
-			rec.StoreDir, rec.DshBundle = dir, p.Dsh.Bundle != nil
-			rec.DshStore = true // every legacy install went through alcove-plugins
-			rec.DshPending = rec.DshBundle && !h.DSH.Available()
-			rec.DshPendingProfiles = nil
-			h.migratePending(&rec)
+			rec.StoreDir = dir
 			if p.Alcove != nil {
 				rec.SkillDirs = p.Alcove.SkillDirs
 			}
@@ -302,7 +291,7 @@ func (h *Host) Migrate() error {
 		}
 		if err := migrate(); err != nil {
 			if h.Log != nil {
-				h.Log(fmt.Sprintf("plugin %s: store migration skipped; keeping legacy dsh path: %v", name, err))
+				h.Log(fmt.Sprintf("plugin %s: store migration skipped; reinstall required: %v", name, err))
 			}
 		} else if h.Log != nil {
 			h.Log(fmt.Sprintf("plugin %s: migrated kept archive to %s", name, rec.StoreDir))

@@ -23,8 +23,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 )
 
 func TestMain(m *testing.M) {
@@ -121,7 +119,7 @@ func invFake(t *testing.T, env ...string) (LaunchSpec, string) {
 	}, pids
 }
 
-func invManager() *Manager { return &Manager{CLI: &dsh.CLI{}} }
+func invManager() *Manager { return &Manager{} }
 
 // startedPIDs lists every fake runtime started with this pid dir.
 func startedPIDs(dir string) []string {

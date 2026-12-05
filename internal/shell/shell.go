@@ -119,13 +119,15 @@ type Shell struct {
 	paneMu        sync.Mutex             // one paneChanged report at a time
 	updates       updatesState
 
+	legacyInstalling bool
+	legacyInstallErr string
+
 	pluginsState
 	panels       panelState
 	panelDetails map[string]bool // expandable task details open in the task panel
 	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
 	saves        transcriptSaves
-	indexWrites  indexWrites
 	prefs        prefsState
 	remote       remoteState
 	sidecarCalls sidecarCalls // nil: App.Sidecars
@@ -236,8 +238,8 @@ func (s *Shell) now(fn func()) {
 }
 
 // Load reads workspaces, credentials and settings and opens 最近会话, the
-// workspace of tasks outside a project. Without it, it adds it (slow: its
-// profile installs the bridge plugin), showing that it is being prepared
+// workspace of tasks outside a project. Without it, it adds it in the
+// background, showing that it is being prepared
 // meanwhile, and falls back to the first workspace or the settings page if
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
@@ -400,8 +402,14 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 				if !taskSession(sid) {
 					return // subagents and sessions Alcove did not start
 				}
-				meta := tasks.Task{ID: sid, Source: s.sourceOf(v.ws, sid)}
+				meta := tasks.Task{ID: sid, Source: s.sourceOf(v.ws, sid), Runtime: alrt.KindIndex}
 				if s.App != nil {
+					for _, rt := range s.App.RunningRuntimes() {
+						if rt.ID == runtimeID {
+							meta.Runtime = alrt.NormalizeKind(rt.Kind)
+							break
+						}
+					}
 					if saved, ok := s.App.Tasks.Get(v.ws.ID, sid); ok {
 						meta = saved
 					}

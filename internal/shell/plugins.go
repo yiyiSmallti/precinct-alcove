@@ -531,10 +531,8 @@ func (s *Shell) installPlan() {
 		return
 	}
 	s.planBusy, s.planErr = true, ""
-	// Install updates the plan's targets: give it a copy, the card keeps
-	// showing the original under mu.
+	// Keep the install card's plan separate from the in-flight install.
 	work := *plan
-	work.Profiles = append([]string(nil), plan.Profiles...)
 	go func() {
 		rec, err := s.App.InstallPlugin(context.Background(), &work)
 		s.reloadPlugins()
@@ -637,7 +635,7 @@ func (s *Shell) restart(name string) {
 	}()
 }
 
-// describeInstall spells out an install step failure with dsh's diagnostics.
+// describeInstall spells out an install step failure.
 func describeInstall(err error) string {
 	var se *host.StepError
 	if !errors.As(err, &se) {
@@ -645,21 +643,14 @@ func describeInstall(err error) string {
 	}
 	step := map[string]string{
 		"signature": "签名校验", "inspect": "读取插件包", "check": "兼容性检查", "store": "保存插件包",
-		"add": "装入 profile", "verify": "校验 profile", "dump-config": "校验 profile 配置",
 	}[se.Step]
 	if step == "" {
 		step = se.Step
 	}
 	msg := step + "失败"
-	if se.Profile != "" {
-		msg += "（" + se.Profile + "）"
-	}
 	msg += "：" + fmt.Sprint(se.Err)
 	if se.RolledBack {
 		msg += "。已回滚，没有留下改动"
-	}
-	if len(se.Diagnostics) > 0 {
-		msg += "\n" + strings.Join(se.Diagnostics, "\n")
 	}
 	return msg
 }

@@ -1,8 +1,8 @@
-// Package runtime starts and stops dsh runtime processes and talks to them
-// over the SDK JSON-RPC protocol (dsh-sdk-app, stdio).
+// Package runtime starts and stops runtime processes and talks to them
+// over the Alcove runtime protocol v1 (JSON-RPC over stdio).
 //
 // A process is launched on demand for one profile, is ready once `initialize`
-// answers (15 s budget, stderr tail shown on failure), exits after an idle
+// answers (60 s budget, stderr tail shown on failure), exits after an idle
 // period without session events unless pinned or held, and on stop gets
 // `shutdown` followed by a kill after 5 s (SPEC 3.1).
 package runtime
@@ -14,15 +14,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
+	"github.com/yiyiSmallti/precinct-alcove/internal/proctree"
 )
 
 // Defaults from SPEC 3.1. The ready timeout allows for a cold first start:
@@ -35,16 +37,13 @@ const (
 	DefaultStopGrace    = 5 * time.Second
 )
 
-// Built-in runtime kinds (ADR 0005, ADR 0007).
-const (
-	KindDSH   = "dsh"
-	KindIndex = "index"
-)
+// KindIndex is the only built-in runtime kind (ADR 0009).
+const KindIndex = "index"
 
-// NormalizeKind maps "" to KindDSH.
+// NormalizeKind maps "" to KindIndex.
 func NormalizeKind(kind string) string {
 	if kind == "" {
-		return KindDSH
+		return KindIndex
 	}
 	return kind
 }
@@ -52,11 +51,14 @@ func NormalizeKind(kind string) string {
 // LaunchSpec says what to start.
 type LaunchSpec struct {
 	RouteGeneration string // optional plugin route generation for runtime.ensure
-	Kind            string // "" and "dsh" are dsh; "index" or a plugin runtime kind otherwise
+	Kind            string // "" defaults to Index; other kinds are plugin providers
 	Profile         string
-	RuntimeModules  string // Alcove-owned node_modules, independent of dsh
-	// Command and Args override the default dsh command when non-empty
-	// (Index and plugin runtimes).
+	Node            string // host-owned Node executable
+	DataDir         string // host-owned Alcove data directory
+	RuntimeModules  string // host-owned node_modules
+	// Mode comes from the registered provider; native excludes plugin roots.
+	Mode string
+	// Command is required for every runtime; Args are passed unchanged.
 	Command string
 	Args    []string
 	// Cwd is the workspace directory the process belongs to.
@@ -71,6 +73,11 @@ type LaunchSpec struct {
 	// resolved from the keychain, bridge endpoint and token, and whatever
 	// launch hooks add. Never written to disk.
 	Env []string
+	// HostEnv holds environment computed by Alcove, applied after plugin Env.
+	// ALCOVE_PLUGIN_PACKAGES is accepted only here; native excludes package
+	// and skill roots even when supplied here. Node, data, modules and profile
+	// always come from the dedicated fields above.
+	HostEnv []string
 	// ClearProxyEnv removes inherited proxies before applying Env. Native leaves it false.
 	ClearProxyEnv bool
 	// Provider and Model select the SDK route at initialize.
@@ -106,7 +113,7 @@ type Event struct {
 	Params json.RawMessage // raw payload
 }
 
-// Process is a running dsh runtime.
+// Process is a running runtime.
 type Process struct {
 	Spec LaunchSpec
 	// ID names this launch (bridge token target, audit records).
@@ -145,10 +152,10 @@ type Process struct {
 }
 
 // ErrNotReady wraps a launch that did not answer initialize in time.
-var ErrNotReady = errors.New("dsh runtime did not become ready")
+var ErrNotReady = errors.New("runtime did not become ready")
 
 // Launch starts the runtime process for spec and waits until it is ready.
-func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error) {
+func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	spec.Kind = NormalizeKind(spec.Kind)
 	if spec.ReadyTimeout == 0 {
 		spec.ReadyTimeout = DefaultReadyTimeout
@@ -156,43 +163,23 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 	if spec.IdleTimeout == 0 {
 		spec.IdleTimeout = DefaultIdleTimeout
 	}
-	if spec.Command == "" && !cli.Available() {
+	if spec.Command == "" {
 		if spec.OnCleanup != nil {
 			spec.OnCleanup()
 		}
-		return nil, errors.New("dsh 运行时未安装或尚未就绪")
+		return nil, errors.New("runtime command is required")
 	}
-	var cmd *exec.Cmd
-	if spec.Command != "" {
-		cmd = exec.Command(spec.Command, spec.Args...)
-	} else {
-		cmd = exec.Command(cli.Node, cli.Bin, "--profile", spec.Profile)
-	}
+	cmd := exec.Command(spec.Command, spec.Args...)
 	cmd.Dir = spec.Dir
 	if cmd.Dir == "" {
 		cmd.Dir = spec.Cwd
 	}
 	// Own process group, so a kill also ends tool subprocesses; and bound the
 	// wait for stderr a stray descendant may still hold.
-	dsh.OwnProcessGroup(cmd)
+	proctree.OwnProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	id := randomID()
-	baseEnv := cli.Environ()
-	// Plugin roots belong to this launch's profile, not the parent process.
-	for i := len(baseEnv) - 1; i >= 0; i-- {
-		key, _, _ := strings.Cut(baseEnv[i], "=")
-		if strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") {
-			baseEnv = append(baseEnv[:i], baseEnv[i+1:]...)
-		}
-	}
-	if spec.ClearProxyEnv {
-		baseEnv = netproxy.Strip(baseEnv)
-	}
-	if cli != nil && cli.Node != "" {
-		baseEnv = append(baseEnv, "ALCOVE_NODE="+cli.Node)
-	}
-	baseEnv = append(baseEnv, "ALCOVE_RUNTIME_MODULES="+spec.RuntimeModules)
-	cmd.Env = append(baseEnv, spec.Env...)
+	cmd.Env = launchEnv(spec)
 	if spec.Bridge != nil {
 		cmd.Env = append(cmd.Env, spec.Bridge.launchEnv(id)...)
 	}
@@ -224,7 +211,7 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 		}
 		return nil, fmt.Errorf("start %s: %w", spec.Kind, err)
 	}
-	dsh.Contain(cmd)
+	proctree.Contain(cmd)
 	p.conn = jsonrpc.New(stdout, stdin, p)
 	go func() {
 		// Once the connection has ended nothing can talk to the runtime:
@@ -247,7 +234,7 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 		p.exitErr = cmd.Wait()
 		// End what the runtime left running (tool subprocesses), and on Windows
 		// release its job object.
-		dsh.KillTree(cmd)
+		proctree.KillTree(cmd)
 		p.mu.Lock()
 		if p.idle != nil {
 			p.idle.Stop()
@@ -284,6 +271,69 @@ func Launch(ctx context.Context, cli *dsh.CLI, spec LaunchSpec) (*Process, error
 	p.Started = time.Now()
 	p.touch()
 	return p, nil
+}
+
+// launchEnv removes inherited profile roots and applies host values last.
+// Keys are replaced case-insensitively only on Windows, where the environment
+// is case-insensitive; elsewhere HTTP_PROXY and http_proxy are distinct twins.
+func launchEnv(spec LaunchSpec) []string {
+	var env []string
+	// Names fold case only on Windows, so HTTP_PROXY and http_proxy both
+	// survive elsewhere; host-owned ALCOVE_* names are reserved in any case.
+	same := func(a, b string) bool {
+		if goruntime.GOOS == "windows" || len(b) >= 7 && strings.EqualFold(b[:7], "ALCOVE_") {
+			return strings.EqualFold(a, b)
+		}
+		return a == b
+	}
+	add := func(kv string) {
+		key, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			return
+		}
+		for i := len(env) - 1; i >= 0; i-- {
+			k, _, _ := strings.Cut(env[i], "=")
+			if same(k, key) {
+				env = append(env[:i], env[i+1:]...)
+			}
+		}
+		env = append(env, kv)
+	}
+	roots := func(key string) bool {
+		return strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS")
+	}
+	base := os.Environ()
+	if spec.ClearProxyEnv {
+		base = netproxy.Strip(base)
+	}
+	for _, kv := range base {
+		key, _, _ := strings.Cut(kv, "=")
+		if !roots(key) {
+			add(kv)
+		}
+	}
+	for _, kv := range spec.Env {
+		key, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || (spec.Mode == "native" && roots(key)) {
+			continue
+		}
+		add(kv)
+	}
+	for _, kv := range spec.HostEnv {
+		key, _, _ := strings.Cut(kv, "=")
+		if spec.Mode != "native" || !roots(key) {
+			add(kv)
+		}
+	}
+	for _, kv := range []string{
+		"ALCOVE_NODE=" + spec.Node,
+		"ALCOVE_DATA_DIR=" + spec.DataDir,
+		"ALCOVE_RUNTIME_MODULES=" + spec.RuntimeModules,
+		"ALCOVE_PROFILE=" + spec.Profile,
+	} {
+		add(kv)
+	}
+	return env
 }
 
 // Events delivers runtime notifications in order; closed when the process exits.
@@ -459,7 +509,7 @@ func (p *Process) shutdown(grace time.Duration) error {
 	case <-ctx.Done():
 		p.kill()
 		<-p.exited
-		return fmt.Errorf("dsh did not exit within %s; killed", grace)
+		return fmt.Errorf("runtime did not exit within %s; killed", grace)
 	}
 }
 
@@ -476,7 +526,7 @@ func (p *Process) Stop(grace time.Duration) error {
 // reader stops even if a descendant that escaped the tree still holds them.
 func (p *Process) kill() {
 	if p.cmd.Process != nil {
-		dsh.KillTree(p.cmd)
+		proctree.KillTree(p.cmd)
 	}
 	p.stdin.Close()
 	p.stdout.Close()

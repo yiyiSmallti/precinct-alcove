@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/dsh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/proctree"
 )
 
 // Protocol is the host extension protocol version this host speaks.
@@ -71,7 +71,6 @@ type Status struct {
 // Manager runs sidecars. Fill the exported fields before the first Start.
 type Manager struct {
 	AlcoveVersion string
-	DSHVersion    string
 	Services      Services
 	// Settings backs settings.read/write; nil makes both unavailable.
 	Settings *Settings
@@ -266,7 +265,7 @@ func (p *plugin) spawn() (*proc, error) {
 		cmd.Dir = filepath.Dir(spec.Exe)
 	}
 	cmd.Env = append(os.Environ(), p.m.Env...)
-	dsh.OwnProcessGroup(cmd)
+	proctree.OwnProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -284,7 +283,7 @@ func (p *plugin) spawn() (*proc, error) {
 	if p.m.OnSpawn != nil {
 		p.m.OnSpawn(p.name)
 	}
-	dsh.Contain(cmd)
+	proctree.Contain(cmd)
 	pr.conn = jsonrpc.New(stdout, stdin, &api{p: p, pr: pr})
 	go pr.conn.Serve(context.Background())
 	go func() {
@@ -303,7 +302,6 @@ func (p *plugin) spawn() (*proc, error) {
 type hello struct {
 	Protocol      int      `json:"protocol"`
 	AlcoveVersion string   `json:"alcoveVersion"`
-	DSHVersion    string   `json:"dshVersion"`
 	GrantedCaps   []string `json:"grantedCaps"`
 }
 
@@ -319,7 +317,7 @@ func (p *plugin) handshake(ctx context.Context, pr *proc) error {
 	caps := append([]string(nil), p.specCopy().Caps...)
 	sort.Strings(caps)
 	var r ready
-	err := pr.conn.Call(ctx, "hello", hello{Protocol: Protocol, AlcoveVersion: p.m.AlcoveVersion, DSHVersion: p.m.DSHVersion, GrantedCaps: caps}, &r)
+	err := pr.conn.Call(ctx, "hello", hello{Protocol: Protocol, AlcoveVersion: p.m.AlcoveVersion, GrantedCaps: caps}, &r)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrHandshake, err)
 	}
@@ -599,7 +597,7 @@ func (p *plugin) conn() *jsonrpc.Conn {
 
 func (pr *proc) kill() {
 	if pr.cmd.Process != nil {
-		dsh.KillTree(pr.cmd)
+		proctree.KillTree(pr.cmd)
 	}
 	pr.stdin.Close()
 	pr.stdout.Close()
