@@ -1,12 +1,12 @@
-//go:build invariants_cex
-
 package jsonrpc
 
-// 反例测试：go test -tags invariants_cex -run TestCex ./internal/jsonrpc/
+// 原反例测试（CEX-JR-1/2），修复后转正：go test -run TestCex ./internal/jsonrpc/
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -59,5 +59,36 @@ func TestCexOversizeLineKillsConnection(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("call never returned")
+	}
+}
+
+// CEX-JR-2 的修复保持分帧原样：CRLF、空行、末行不带换行都照旧；超长行无论在中间还是在末尾都整行跳过。
+func TestInvReadLineEdges(t *testing.T) {
+	big := strings.Repeat("y", MaxLine+1)
+	in := "a\r\n\n" + big + "\nb\n" + strings.Repeat("z", MaxLine) + "\nc\n" + big
+	br := bufio.NewReaderSize(strings.NewReader(in), 64*1024)
+	var got []string
+	var line []byte
+	for {
+		var err error
+		line, err = readLine(br, line[:0])
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(line) > 16 {
+			got = append(got, fmt.Sprintf("<%d bytes>", len(line)))
+			continue
+		}
+		got = append(got, string(line))
+	}
+	want := fmt.Sprint([]string{"a", "", "", "b", fmt.Sprintf("<%d bytes>", MaxLine), "c", ""})
+	if fmt.Sprint(got) != want {
+		t.Fatalf("lines %v, want %v", got, want)
+	}
+	if line, err := readLine(bufio.NewReader(strings.NewReader("last")), nil); err != nil || string(line) != "last" {
+		t.Fatalf("last line without newline: %q, %v", line, err)
 	}
 }

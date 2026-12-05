@@ -38,8 +38,8 @@ internal/hostipc、internal/jsonrpc、internal/update、internal/netproxy、inte
 | INV-JR-4 | 对端请求的响应原样回送 id（数字、字符串、大整数、负数、小数），每请求恰一响应 | jsonrpc/conn.go | 测试 | 仅测试未证伪 | `TestInvResponseEchoesRequestID` | — |
 | INV-JR-5 | 分帧往返：任意参数编码成恰好一行并能解回原值 | jsonrpc/conn.go:176 | Fuzz 60 s（40,763 次） | 仅测试未证伪 | `FuzzInvFrameRoundTrip` | — |
 | INV-JR-6 | 超时的 Call 删掉自己的 pending；迟到响应不错配给后来的 Call | jsonrpc/conn.go:237-242 | -race | 仅测试未证伪 | `TestInvTimedOutCallCleansUp` | — |
-| INV-JR-7 | Call 返回后 pending 中不再有它的 id | jsonrpc/conn.go:207-216 | 测试 | **反例** | `TestCexCallLeaksPendingOnMarshalError` | CEX-JR-1：params 编码失败直接 return，pending[id] 泄漏 |
-| INV-JR-8 | 单条坏行不影响其后的合法帧（包注释 "Malformed lines are ignored"） | jsonrpc/conn.go:4、103-110 | 测试 | **反例** | `TestCexOversizeLineKillsConnection` | CEX-JR-2：>64 MiB 的一行让 Serve 以 ErrTooLong 结束，整条连接关闭 |
+| INV-JR-7 | Call 返回后 pending 中不再有它的 id | jsonrpc/conn.go:207-216 | 测试 | 已修复（反例测试转正） | `conn_invariant_fixed_test.go`：`TestCexCallLeaksPendingOnMarshalError` | CEX-JR-1：params 编码失败直接 return，pending[id] 泄漏 |
+| INV-JR-8 | 单条坏行不影响其后的合法帧（包注释 "Malformed lines are ignored"） | jsonrpc/conn.go:4、103-110 | 测试 | 已修复（反例测试转正） | `conn_invariant_fixed_test.go`：`TestCexOversizeLineKillsConnection`、`TestInvReadLineEdges` | CEX-JR-2：>64 MiB 的一行让 Serve 以 ErrTooLong 结束，整条连接关闭 |
 | INV-HI-1 | 一次性令牌只能握手一次；错令牌回 -32012 并断开 | hostipc/hostipc.go:230-250 | 测试 | 仅测试未证伪 | `TestInvOneTimeToken` | — |
 | INV-HI-2 | 握手前的请求一律 -32012，通知不送到 Handler | hostipc/hostipc.go:204-227 | 测试 | 仅测试未证伪 | `TestInvNothingBeforeHello` | — |
 | INV-HI-3 | 协议被接受 ⇔ hello.protocol == Protocol + "/" + m（m ∈ Majors）；不接受时列出支持版本 | hostipc/hostipc.go:254-269 | Z3（strings.Cut 关系式编码）+ 测试 | **已证明**（前提：Protocol 不含 "/"、m 非空；真实配置满足） | `hostipc_protocol_z3.py`；`TestInvProtocolWhitelistExact` | （前提必要性：m 为空时 "P" 也被接受，真实配置无此情形） |

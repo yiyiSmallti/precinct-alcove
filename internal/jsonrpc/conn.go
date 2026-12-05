@@ -6,6 +6,7 @@ package jsonrpc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,14 +99,23 @@ func (c *Conn) writer() {
 	}
 }
 
+// MaxLine is the longest line Serve reads; a longer one is skipped whole,
+// like any other malformed line.
+const MaxLine = 64 * 1024 * 1024
+
 // Serve reads until r ends or fails, then fails every pending call. It
 // returns nil on a clean EOF.
 func (c *Conn) Serve(ctx context.Context) error {
-	sc := bufio.NewScanner(c.r)
-	sc.Buffer(make([]byte, 64*1024), 64*1024*1024)
-	for sc.Scan() {
+	br := bufio.NewReaderSize(c.r, 64*1024)
+	var line []byte
+	var err error
+	for {
+		line, err = readLine(br, line[:0])
+		if err != nil {
+			break
+		}
 		var m message
-		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+		if err := json.Unmarshal(line, &m); err != nil {
 			continue
 		}
 		switch {
@@ -129,9 +139,44 @@ func (c *Conn) Serve(ctx context.Context) error {
 			}
 		}
 	}
-	err := sc.Err()
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
 	c.close(err)
 	return err
+}
+
+// readLine reads the next line into buf, without its "\n" (or "\r\n").
+// A line longer than MaxLine is read to its end and returned as nil, so
+// the caller skips it. A last line without a newline still counts; err is
+// io.EOF only once nothing is left.
+func readLine(br *bufio.Reader, buf []byte) ([]byte, error) {
+	tooLong := false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if !tooLong {
+			if len(buf)+len(chunk) > MaxLine+2 {
+				tooLong, buf = true, buf[:0]
+			} else {
+				buf = append(buf, chunk...)
+			}
+		}
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case err != nil && (len(buf) == 0 && !tooLong || !errors.Is(err, io.EOF)):
+			return nil, err
+		}
+		if tooLong {
+			return nil, nil
+		}
+		buf = bytes.TrimSuffix(buf, []byte("\n"))
+		buf = bytes.TrimSuffix(buf, []byte("\r"))
+		if len(buf) > MaxLine {
+			return nil, nil
+		}
+		return buf, nil
+	}
 }
 
 // Done is closed when the connection stops reading.
@@ -197,6 +242,15 @@ func (c *Conn) write(ctx context.Context, m message) error {
 
 // Call sends a request and decodes the result into out (which may be nil).
 func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
+	// Encode before registering, so a failure leaves nothing pending.
+	var pb json.RawMessage
+	if params != nil {
+		b, err := json.Marshal(params)
+		if err != nil {
+			return err
+		}
+		pb = b
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -209,14 +263,7 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
 	c.mu.Unlock()
 
 	raw := json.RawMessage(fmt.Sprint(id))
-	req := message{ID: &raw, Method: method}
-	if params != nil {
-		b, err := json.Marshal(params)
-		if err != nil {
-			return err
-		}
-		req.Params = b
-	}
+	req := message{ID: &raw, Method: method, Params: pb}
 	if err := c.write(ctx, req); err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
