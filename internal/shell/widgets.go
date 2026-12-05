@@ -4,45 +4,27 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
 // Small pieces shared by the window's panes.
 
-// The window's frame: the gutters between the panes over the painting,
-// the sidebar's and the alcove's widths, the radii of the panes and of the
-// sheet, and how narrow the sheet may get before the alcove steps aside.
+// The window's frame: the gutters between the sidebar and the sheet over
+// the window's ground, the sidebar's width and the sheet's radius.
 const (
-	gutter    = 8
-	sideW     = 256
-	bandW     = 280
-	paneR     = 18
-	sheetR    = 16
-	minSheetW = 620
+	gutter = 8
+	sideW  = 256
+	sheetR = 14
 )
 
 // fade eases a control's colors between rest, hover and chosen.
 var fade = ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}
 
-// glassPane fills a pane laid over the painting with Liquid Glass, tinted
-// toward the tone's sidebar; without a painting the pane is clear, over
-// the window's ground or its material.
-func glassPane(pal *palette, e ui.Element) ui.Element {
-	if pal.wall != nil {
-		return e.Radius(paneR).Material(glass.Glass{Clarity: 0.35, Tint: pal.sidebar.Alpha(0.3)})
-	}
-	return e
-}
-
-// sheet lays a page on paper: opaque, rounded and lifted off the window by
-// a soft shadow, so it reads as paper on a desk.
+// sheet lays a page on paper: opaque, rounded, edged by a hairline and
+// lifted off the window's ground by a soft shadow.
 func sheet(pal *palette, e ui.Element) ui.Element {
-	e.Background(pal.content).Radius(sheetR).Clip()
-	if pal.wall != nil {
-		return e.Shadow(0, 12, 36, -8, pal.shadow.Alpha(2)).Shadow(0, 1, 3, 0, pal.shadow)
-	}
-	return e.Border(1, pal.hairline).Shadow(0, 2, 10, 0, pal.shadow)
+	return e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.hairline).
+		Shadow(0, 1, 2, 0, pal.shadow).Shadow(0, 8, 24, -10, pal.shadow)
 }
 
 // listRow is a clickable row of a side list, highlighted when chosen or
@@ -178,28 +160,6 @@ func dot(c *ui.Context, color ui.Color) {
 	ui.Box(c).Size(7, 7).Radius(3.5).Background(color).Shrink(0)
 }
 
-// status is a dot and a word: 运行中, 等你确认, 已完成.
-func status(c *ui.Context, color ui.Color, text string) {
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		dot(c, color)
-		ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
-	})
-}
-
-// statusPill is a state as a word on a capsule tinted in its color, with
-// its dot, or a spinner while it runs.
-func statusPill(c *ui.Context, color ui.Color, text string, spinning bool) {
-	ink := color.Mix(c.Theme().Text, 0.25)
-	ui.Row(c).Height(24).Padding(0, 10, 0, 8).Gap(6).AlignItems(ui.Center).Radius(12).Background(color.Alpha(0.12)).Shrink(0).Children(func() {
-		if spinning {
-			ui.Spinner(c).Size(11, 11).TextColor(color)
-		} else {
-			dot(c, color)
-		}
-		ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
-	})
-}
-
 // sectionLabel is the small title over a group of a side list.
 func sectionLabel(c *ui.Context, title string) {
 	ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted).Padding(14, 8, 4)
@@ -218,27 +178,19 @@ func sectionHead(c *ui.Context, pal *palette, title string, ic *ui.SVG, action s
 	return clicked
 }
 
-// archTile is a workspace's initial in an arch, the alcove's own shape.
-func archTile(c *ui.Context, pal *palette, text string, size float32, bg ui.Color) {
-	r := size / 2
-	ui.Column(c).Size(size, size).Radius(r, r, size*0.2, size*0.2).Background(bg).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(size*0.52).FontWeight(600).Font(pal.display).Padding(size*0.1, 0, 0)
-	})
-}
-
 // display is text in the serif of titles.
 func display(c *ui.Context, pal *palette, text string, size float32) ui.Element {
 	return ui.Text(c, text).Font(pal.display).FontSize(size).FontWeight(600).LetterSpacing(0.3)
 }
 
-// emptyState stands in for a page or list with nothing to show: an icon in
-// an arch of its color, a title in the serif, a line on what will appear,
-// and an optional action.
+// emptyState stands in for a page or list with nothing to show: an icon on
+// a rounded square of its color, a title in the serif, a line on what will
+// appear, and an optional action.
 func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, action func()) {
 	t := c.Theme()
 	ui.Column(c).Padding(56, 24).AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Column(c).Size(56, 64).Radius(28, 28, 12, 12).Background(color.Alpha(0.1)).Border(1, color.Alpha(0.18)).AlignItems(ui.Center).Justify(ui.Center).Margin(0, 0, 8).Children(func() {
-			ui.Icon(c, ic).Size(24, 24).TextColor(color).Margin(6, 0, 0)
+		ui.Column(c).Size(56, 56).Radius(16).Background(color.Alpha(0.1)).AlignItems(ui.Center).Justify(ui.Center).Margin(0, 0, 8).Children(func() {
+			ui.Icon(c, ic).Size(24, 24).TextColor(color)
 		})
 		ui.Text(c, title).Font(displayFont).FontSize(19).FontWeight(600).LetterSpacing(0.3)
 		ui.Text(c, body).FontSize(13).TextColor(t.TextMuted).MaxWidth(400).TextAlign(ui.Center).LineHeight(1.5)
@@ -304,10 +256,31 @@ func cardHead(c *ui.Context, pal *palette, ic *ui.SVG, title string, trailing fu
 // plain one while it cannot: a dimmed ink face reads as a muddy gray.
 func primaryButton(c *ui.Context, label string, enabled bool) bool {
 	if !enabled {
-		ui.Button(c, label).Disabled(true)
+		flatButton(c, label).Disabled(true)
 		return false
 	}
 	return ui.PrimaryButton(c, label).Clicked()
+}
+
+// flatButton is a button that is not the primary one: a flat fill of ink,
+// darker under the pointer and pressed, without an edge, so that buttons
+// differ by color alone.
+func flatButton(c *ui.Context, label string) ui.Element {
+	return ui.Button(c, label).BorderWidth(0)
+}
+
+// dangerButton is a flat button for what removes or cannot be undone: a
+// light fill of 朱砂, with 朱砂 words.
+func dangerButton(c *ui.Context, label string) ui.Element {
+	d := c.Theme().Danger
+	b := ui.Button(c, label).BorderWidth(0).TextColor(d).Transition(fade)
+	switch {
+	case b.Pressed():
+		return b.Background(d.Alpha(0.2))
+	case b.Hovered():
+		return b.Background(d.Alpha(0.14))
+	}
+	return b.Background(d.Alpha(0.09))
 }
 
 // tag is a quiet word beside a name, such as 组织.

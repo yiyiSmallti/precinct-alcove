@@ -161,7 +161,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 					ui.Spinner(c)
 				}
 				busy := u.checking || u.installing
-				if ui.Button(c, "检查更新").Disabled(busy).Clicked() && !busy {
+				if flatButton(c, "检查更新").Disabled(busy).Clicked() && !busy {
 					go s.checkUpdates(context.Background())
 				}
 			})
@@ -206,7 +206,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				ui.Row(c).Gap(8).Children(func() {
 					in := ui.TextInput(c, &u.source).Placeholder("https://…").Grow(1)
 					changed := strings.TrimSpace(u.source) != s.settings.UpdateSource
-					if (ui.Button(c, "保存").Disabled(!changed).Clicked() || in.Submitted()) && changed {
+					if (flatButton(c, "保存").Disabled(!changed).Clicked() || in.Submitted()) && changed {
 						s.saveUpdateSource()
 					}
 				})

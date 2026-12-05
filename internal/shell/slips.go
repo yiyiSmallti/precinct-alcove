@@ -2,7 +2,9 @@ package shell
 
 import (
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -29,7 +31,7 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		call = tk.session.Call(a.req.CallID)
 	}
 	ink := pal.waiting
-	slip(c, pal, "ask:"+a.req.RequestID, ink).Children(func() {
+	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
 			ui.Text(c, "需要你确认").FontSize(13.5).Bold()
@@ -49,7 +51,7 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			if ui.PrimaryButton(c, "允许这一次").Clicked() {
 				answer(a, alrt.AllowedOnce)
 			}
-			if ui.Button(c, "拒绝").Clicked() {
+			if flatButton(c, "拒绝").Clicked() {
 				answer(a, alrt.Rejected)
 			}
 		})
@@ -86,7 +88,7 @@ func questionCard(c *ui.Context, pal *palette, q *question) {
 	if pal.inkAccent {
 		mark, sign = ink, t.AccentText
 	}
-	slip(c, pal, "ask:"+q.req.RequestID, ink).Children(func() {
+	slip(c, pal, "ask:"+q.req.RequestID).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().Font(pal.display).TextColor(sign) })
 			ui.Text(c, "想先问你").FontSize(13.5).Bold()
@@ -145,18 +147,60 @@ func questionCard(c *ui.Context, pal *palette, q *question) {
 	})
 }
 
-// slip is the paper of a slip: tinted in ink, edged and lifted in it.
-// In the window's own ink (an accent that is the ink) a tint is only gray,
-// which reads as disabled, and its shadow as smudge: the slip stays paper,
-// edged in the ink and lifted by the plain shadow.
-func slip(c *ui.Context, pal *palette, key any, ink ui.Color) ui.Element {
-	e := ui.Column(c).Key(key).Gap(10).Padding(14, 16).Radius(14).
-		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 8}})
-	if pal.inkAccent && ink == c.Theme().Accent {
-		return e.Background(pal.content).Border(1, ink.Alpha(0.24)).
-			Shadow(0, 12, 32, -12, pal.shadow.Alpha(3)).Shadow(0, 1, 2, 0, pal.shadow)
+// slip is the paper of a slip, the one large card in the window that
+// waits on the user: paper lifted off the sheet, edged in metal. Its mark
+// carries the slip's color; its edge is lit at the top left, in shade at
+// the bottom right, and a streak of light goes round it once in 8 seconds
+// (still when the system asks for less motion).
+func slip(c *ui.Context, pal *palette, key any) ui.Element {
+	still := c.Preferences().ReduceMotion
+	return ui.Column(c).Key(key).Gap(10).Padding(14, 16).Radius(slipR).Background(pal.content).
+		Shadow(0, 14, 36, -14, pal.shadow.Alpha(3)).Shadow(0, 1, 2, 0, pal.shadow).
+		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 8}}).
+		Draw(func(p *ui.Painter, r ui.Rect) { metalEdge(p, pal, r, still) })
+}
+
+// slipR is a slip's radius.
+const slipR = 14
+
+// sweepTurn is how long the streak of light takes to go round a slip.
+const sweepTurn = 8 * time.Second
+
+// metalEdge paints a 1 DIP metal edge round r: the bevel, the streak of
+// light and, half as bright, its counterpart across, then the paper inside.
+func metalEdge(p *ui.Painter, pal *palette, r ui.Rect, still bool) {
+	turn := float32(0.92) // where a still streak rests: by the top left corner
+	if !still {
+		turn = float32(p.Now().UnixNano()%int64(sweepTurn)) / float32(sweepTurn)
+		p.AnimationFrameRate(30)
 	}
-	return e.Background(ink.Alpha(0.07).Over(pal.content)).Border(1, ink.Alpha(0.38)).Shadow(0, 10, 28, -10, ink.Alpha(0.4))
+	p.FillConicGradient(r, bevelGradient(pal), slipR)
+	p.FillConicGradient(r, ui.ConicGradient{Angle: turn * 360, Stops: streakStops(pal.streak)}, slipR)
+	p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, pal.content, slipR-1)
+}
+
+// bevelGradient is the edge's metal round its middle: lightest toward the
+// top left, darkest toward the bottom right.
+func bevelGradient(pal *palette) ui.ConicGradient {
+	const n = 24
+	stops := make([]ui.GradientStop, n+1)
+	for i := range stops {
+		at := float32(i) / n
+		lit := (cosf(2*math.Pi*(at-0.875)) + 1) / 2
+		stops[i] = ui.GradientStop{Color: pal.bevelLo.Mix(pal.bevelHi, lit), At: at}
+	}
+	return ui.ConicGradient{Stops: stops}
+}
+
+// streakStops is the streak at the turn's start, fading out to either
+// side, and its counterpart, half as bright, half a turn on.
+func streakStops(c ui.Color) []ui.GradientStop {
+	clear := c.Alpha(0)
+	return []ui.GradientStop{
+		{Color: c, At: 0}, {Color: c.Alpha(0.35), At: 0.025}, {Color: clear, At: 0.07},
+		{Color: clear, At: 0.43}, {Color: c.Alpha(0.5), At: 0.5}, {Color: clear, At: 0.57},
+		{Color: clear, At: 0.93}, {Color: c.Alpha(0.35), At: 0.975}, {Color: c, At: 1},
+	}
 }
 
 // slipMark is the round mark that leads a slip's title, on bg.

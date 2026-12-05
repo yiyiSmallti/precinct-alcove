@@ -12,20 +12,25 @@ func TestAppearanceLooks(t *testing.T) {
 	if !isDark(app.Appearance{}, true) || isDark(app.Appearance{Mode: "light"}, true) || !isDark(app.Appearance{Mode: "dark"}, false) {
 		t.Fatal("mode")
 	}
-	if c, ink := accentColor(app.Appearance{}, false); !ink || hexOf(c) != "#18181b" {
-		t.Fatalf("default: %s %v", hexOf(c), ink)
+	// 石青 keeps its documented pair; a preset name older versions kept is 石青.
+	if d := derive(institutionHex(app.Appearance{Accent: "violet"})); hexOf(d.light) != "#1d5c99" || hexOf(d.dark) != "#7aaee4" || d.ink {
+		t.Fatalf("default: %s %s %v", hexOf(d.light), hexOf(d.dark), d.ink)
 	}
-	if c, ink := accentColor(app.Appearance{Tone: "warm"}, false); !ink || hexOf(c) != "#26221d" {
-		t.Fatalf("graphite: %s %v", hexOf(c), ink)
+	// Every preset reads on its paper in both modes, and so does its text.
+	for _, in := range institutions {
+		d := derive(in.hex)
+		if contrast(d.light, ui.Hex(lightNeutrals.paper)) < 4.5 || contrast(d.dark, ui.Hex(darkNeutrals.paper)) < 4.5 ||
+			contrast(d.onLight, d.light) < 4.5 || contrast(d.onDark, d.dark) < 4.5 {
+			t.Fatalf("%s does not read: %s %s", in.name, hexOf(d.light), hexOf(d.dark))
+		}
 	}
-	if c, _ := accentColor(app.Appearance{Tone: "linen", Accent: "graphite"}, false); hexOf(c) != "#1f1d1a" {
-		t.Fatalf("chosen graphite: %s", hexOf(c))
+	// A light color of the user's own is darkened until it reads on paper.
+	if d := derive("#f5c84c"); contrast(d.light, ui.Hex(lightNeutrals.paper)) < 4.5 {
+		t.Fatalf("custom: %s", hexOf(d.light))
 	}
-	if c, ink := accentColor(app.Appearance{Accent: "#123456"}, false); ink || hexOf(c) != "#123456" {
-		t.Fatalf("custom: %s", hexOf(c))
-	}
-	l := lookFor(app.Appearance{Tone: "cool", Accent: "violet", CodeFont: "Menlo"}, true)
-	if l.theme.Accent != l.pal.running || l.pal.mono != "Menlo" || hexOf(l.pal.content) != "#141922" {
+	// 松烟 is ink: links and running tasks take 石青.
+	l := lookFor(app.Appearance{Accent: "#172027", CodeFont: "Menlo"}, true)
+	if !l.pal.inkAccent || hexOf(l.pal.link) != "#7aaee4" || l.pal.mono != "Menlo" || hexOf(l.pal.content) != "#161b1f" {
 		t.Fatal("look")
 	}
 	if lookFor(app.Appearance{}, false).pal.mono != "monospace" {
@@ -40,14 +45,14 @@ func TestAppearanceSaved(t *testing.T) {
 	tt.Frame()
 	tt.Click("深色")
 	tt.Frame()
-	reveal(t, tt, "紫藤")
-	if err := tt.Click("紫藤"); err != nil {
+	reveal(t, tt, "黛紫")
+	if err := tt.Click("黛紫"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	until(t, tt, s, func() bool {
 		st, err := s.App.Settings()
-		return err == nil && st.Appearance.Mode == "dark" && st.Appearance.Accent == "violet"
+		return err == nil && st.Appearance.Mode == "dark" && st.Appearance.Accent == "#5A3F8E"
 	})
 }
 

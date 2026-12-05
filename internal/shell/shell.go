@@ -52,9 +52,6 @@ type Shell struct {
 	PickFolder func() (string, error)
 	// PickFile asks the user for a plugin package (.tgz); "" means cancelled.
 	PickFile func() (string, error)
-	// PickImage asks the user for a picture for the wallpaper; "" means
-	// cancelled. Nil hides the custom wallpaper.
-	PickImage func() (string, error)
 	// SaveFile asks where to save a file named name; "" means cancelled.
 	SaveFile func(name string) (string, error)
 	// OpenPath opens a file with its default application; Reveal shows it
@@ -88,7 +85,6 @@ type Shell struct {
 	scratchID     string                  // the workspace of tasks outside a project (最近会话)
 	wsOpen        map[string]bool         // workspaces opened or folded in the sidebar's tree, by id
 	wsAll         map[string]bool         // workspaces listing all their tasks, by id
-	moods         moodTrack               // how Index's mood last changed, for her hop
 	runMenu       bool                    // the run panel (model, effort, context) is open
 	ctxMenu       bool                    // the context panel (what the task's context holds) is open
 	filesMenu     bool                    // the list of the files the shown task changed is open

@@ -119,11 +119,11 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 		if d.loading {
 			ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 		}
-		if ui.Button(c, "刷新").Clicked() {
+		if flatButton(c, "刷新").Clicked() {
 			s.reloadDiff()
 		}
 		if d.ws != "" {
-			if ui.Button(c, "合并到工作区").Disabled(d.merging).Clicked() {
+			if flatButton(c, "合并到工作区").Disabled(d.merging).Clicked() {
 				s.mergeDiff(d)
 			}
 		}

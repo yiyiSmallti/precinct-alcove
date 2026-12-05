@@ -74,10 +74,6 @@ func (l Layout) IndexHome() string     { return filepath.Join(l.Root, "index") }
 func (l Layout) RunDir() string        { return filepath.Join(l.Root, "run") }
 func (l Layout) Worktrees() string     { return filepath.Join(l.Root, "worktrees") }
 
-// Wallpaper is the user's own picture behind the window, a copy made when
-// they pick it, with its thumbnail beside it (wallpaper-thumb.jpg).
-func (l Layout) Wallpaper() string { return filepath.Join(l.Root, "wallpaper.jpg") }
-
 // PersonalHome is the user's personal context: AGENTS.md (what the agent
 // should know about them) and skills/, which only personal workspaces read.
 func (l Layout) PersonalHome() string { return filepath.Join(l.Root, "personal") }

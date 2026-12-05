@@ -205,9 +205,9 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 					ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
 				})
 				if rt.Ready {
-					status(c, pal.done, "已就绪")
+					status(c, pal, markDone, "已就绪")
 				} else {
-					status(c, pal.subtle, "未就绪")
+					status(c, pal, markRest, "未就绪")
 				}
 			})
 		}
@@ -261,16 +261,16 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 		ui.Column(c).Width(150).Shrink(0).Gap(2).Children(func() {
 			switch {
 			case stopping:
-				status(c, pal.subtle, "正在停止")
+				status(c, pal, markRest, "正在停止")
 			case info.Busy:
-				status(c, pal.running, "运行中")
+				status(c, pal, markRun, "运行中")
 			case info.Held:
 				// The pane shows a page a plugin serves from it (a preview).
-				status(c, pal.done, "空闲 · 预览中")
+				status(c, pal, markDone, "空闲 · 预览中")
 			case info.Pinned:
-				status(c, pal.done, "空闲 · 已钉住")
+				status(c, pal, markDone, "空闲 · 已钉住")
 			default:
-				status(c, pal.done, "空闲")
+				status(c, pal, markDone, "空闲")
 			}
 			sub := "启动于 " + when(info.Started)
 			if !info.IdleExit.IsZero() && !stopping {
@@ -298,7 +298,7 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 		if st.confirm == key {
 			b = styledButton(c, "确认停止", "danger")
 		} else {
-			b = ui.Button(c, "停止")
+			b = flatButton(c, "停止")
 		}
 		if b.Disabled(stopping).Clicked() && !stopping {
 			if info.Busy && st.confirm != key {

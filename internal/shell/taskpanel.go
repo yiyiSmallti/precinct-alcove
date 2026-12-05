@@ -184,14 +184,14 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
-		if row.branch != "" && ui.Button(c, "查看改动").Clicked() {
+		if row.branch != "" && flatButton(c, "查看改动").Clicked() {
 			s.openTaskDiff(row.ws, row.id)
 		}
 		switch {
 		case row.queued:
-			statusPill(c, pal.waiting, "排队中", false)
+			statusPill(c, pal, markRest, "排队中")
 		case row.running:
-			statusPill(c, pal.running, "进行中", true)
+			statusPill(c, pal, markRun, "进行中")
 		}
 	})
 	if card.Clicked() {
@@ -235,11 +235,11 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 				state = task.State
 			}
 			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
-				if ui.Button(c, "查看改动").Clicked() {
+				if flatButton(c, "查看改动").Clicked() {
 					s.openPanelDiff(task.Title, wt)
 				}
 			}
-			statusPill(c, pal.subtle, state, task.State == "running")
+			statusPill(c, pal, panelTaskMark(task.State), state)
 		})
 		if task.Offline {
 			ui.Row(c).Children(func() {
@@ -264,7 +264,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 		if task.Deliverable != nil {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, task.Deliverable.Summary).FontSize(12).TextColor(th.Text).Grow(1).MinWidth(0)
-				if task.Deliverable.URL != "" && ui.Button(c, "打开链接").Clicked() {
+				if task.Deliverable.URL != "" && flatButton(c, "打开链接").Clicked() {
 					openURL(task.Deliverable.URL)
 				}
 			})
@@ -293,7 +293,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 			if open {
 				label = "详情 ▾"
 			}
-			if ui.Button(c, label).Clicked() {
+			if flatButton(c, label).Clicked() {
 				s.panelDetails[key] = !open
 			}
 			if open {
@@ -325,13 +325,13 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 				}
 			}
 		})
-		if ui.Button(c, "取消").Clicked() {
+		if flatButton(c, "取消").Clicked() {
 			s.PanelCancelClick(task.Plugin, task.ID)
 		}
-		if ui.Button(c, "上移").Clicked() {
+		if flatButton(c, "上移").Clicked() {
 			s.PanelMoveClick(task, -1)
 		}
-		if ui.Button(c, "下移").Clicked() {
+		if flatButton(c, "下移").Clicked() {
 			s.PanelMoveClick(task, +1)
 		}
 	})
@@ -352,4 +352,19 @@ func openURL(raw string) {
 		cmd = exec.Command("xdg-open", raw)
 	}
 	_ = cmd.Start()
+}
+
+// panelTaskMark is the mark of a panel task's state.
+func panelTaskMark(state string) mark {
+	switch state {
+	case "running", "planning":
+		return markRun
+	case "waiting", "awaiting_start":
+		return markWait
+	case "done":
+		return markDone
+	case "failed":
+		return markFail
+	}
+	return markRest
 }
