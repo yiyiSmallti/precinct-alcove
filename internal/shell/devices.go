@@ -301,6 +301,10 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	prevViews := map[string]*wsView{}
 	if s.remote.activeID == rc.DeviceID {
 		prevViews = s.views
+	} else {
+		// Switching to a different remote device creates fresh task views, so
+		// clear fetched-transcript markers from the previous device.
+		s.remote.transcriptSeen = map[string]bool{}
 	}
 	s.remote.activeID = rc.DeviceID
 	s.remote.activeName = snap.Device.DeviceName
