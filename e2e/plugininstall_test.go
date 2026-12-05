@@ -79,7 +79,7 @@ func TestPluginInstall(t *testing.T) {
 
 	targets := []string{"ws-e2e-1", "ws-e2e-2"}
 	h := &host.Host{
-		DSH: cli, Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: "0.1.0", GOOS: "windows",
+		DSH: cli, Dir: filepath.Join(work, "alcove", "plugins"), AlcoveVersion: alcoveVersion, GOOS: "windows",
 		TrustedKeys:     []ed25519.PublicKey{pub},
 		ResolveProfiles: func(name string) []string { return map[string][]string{"personal": targets}[name] },
 	}

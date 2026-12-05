@@ -534,7 +534,7 @@ func TestMultiRuntime(t *testing.T) {
 	sh := shell.New(nil)
 	a, err := app.New(app.Config{
 		DataDir:         filepath.Join(work, "data"),
-		AlcoveVersion:   "0.1.0",
+		AlcoveVersion:   alcoveVersion,
 		Node:            base.Node,
 		DSHBin:          base.Bin,
 		IndexBin:        indexBin,

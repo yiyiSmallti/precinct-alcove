@@ -41,7 +41,7 @@ func TestDiagnostics(t *testing.T) {
 	const key = "sk-e2e-diag-0123456789abcdef"
 	const pluginSecret = "plugin-secret-value-42"
 	a, err := app.New(app.Config{
-		DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0",
+		DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
 		Node: base.Node, DSHBin: base.Bin, ToolDirs: base.ToolDirs, BridgeTgz: bridgeTgz,
 		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: &scriptedAnswerer{outcome: "allowed-once"},
 	})

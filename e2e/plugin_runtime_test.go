@@ -38,7 +38,7 @@ func TestPluginRuntimeIndex(t *testing.T) {
 	t.Setenv("MCPE2E_SIDECAR_LOG", log)
 	hook := filepath.Join(work, "hook.json")
 	t.Setenv("MCPE2E_LAUNCH_HOOK", hook)
-	a, _ := standaloneStoreStart(t, ctx, app.Config{DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.0", Node: node, IndexBin: index, RuntimeModules: modules, TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}}})
+	a, _ := standaloneStoreStart(t, ctx, app.Config{DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion, Node: node, IndexBin: index, RuntimeModules: modules, TrustedKeys: []ed25519.PublicKey{pub}, Secrets: &memSecrets{m: map[string][]byte{}}})
 	model, err := fakeopenai.Start()
 	standaloneStoreMust(t, err)
 	defer model.Close()
