@@ -54,38 +54,9 @@ func (s *Shell) openTaskDiff(wsID, taskID string) {
 	s.reloadDiff()
 }
 
-// OpenPanelDiff opens the diff of a panel row's worktree.
-func (s *Shell) OpenPanelDiff(plugin, id string) {
-	s.post(func() {
-		for _, t := range s.App.PanelTasks() {
-			if t.Plugin == plugin && t.ID == id {
-				if wt := s.App.PanelTaskWorktree(plugin, t.WorkspaceID, t.Worktree); wt != nil {
-					s.openPanelDiff(t.Title, wt)
-				}
-				return
-			}
-		}
-	})
-}
-
 func (s *Shell) openPanelDiff(title string, wt *worktree.Info) {
 	s.diff = &diffState{title: title, info: *wt}
 	s.reloadDiff()
-}
-
-// CloseDiff closes the overlay.
-func (s *Shell) CloseDiff() {
-	s.post(func() { s.diff = nil })
-}
-
-// RefreshDiff recomputes the open diff.
-func (s *Shell) RefreshDiff() { s.post(s.reloadDiff) }
-
-// DiffOpen reports whether the diff overlay is up (tests).
-func (s *Shell) DiffOpen() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.diff != nil
 }
 
 // reloadDiff starts one read for the open overlay. The caller holds s.mu.

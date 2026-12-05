@@ -589,7 +589,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e
 			if e.Args != "" && (!complete || len(args) > 1) {
 				label("参数")
 				if e.Streaming {
-					codeBox(c, pal, "…"+tailText(e.Args, 2000), true)
+					codeBox(c, pal, "…"+events.Tail(e.Args, 2000), true)
 				} else {
 					codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)
 				}
@@ -918,7 +918,7 @@ var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
 // colors dropped, and a line rewritten with carriage returns (a progress
 // bar) shown as its last state.
 func tailLines(text string, n int) string {
-	text = ansi.ReplaceAllString(tailText(text, 8<<10), "")
+	text = ansi.ReplaceAllString(events.Tail(text, 8<<10), "")
 	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n"), "\n")
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
@@ -929,18 +929,6 @@ func tailLines(text string, n int) string {
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-// tailText is the last max bytes of text, cut on a rune boundary.
-func tailText(text string, max int) string {
-	if len(text) <= max {
-		return text
-	}
-	i := len(text) - max
-	for i < len(text) && text[i]&0xC0 == 0x80 {
-		i++
-	}
-	return text[i:]
 }
 
 // partialStrings reads the string fields of a JSON object that may be cut

@@ -19,7 +19,7 @@ func TestAppendTextMatchesConcat(t *testing.T) {
 			}
 			want += p
 			if max > 0 {
-				want = tail(want, max)
+				want = Tail(want, max)
 			}
 			s.appendText(&field, p, max)
 			if field != want {
