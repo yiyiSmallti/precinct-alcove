@@ -186,6 +186,15 @@ func TestConversationFromRuntimeEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	// The two calls are over and the reply came after them: they fold into
+	// one line, which opens on a click.
+	if tt.HasText("运行命令") || !tt.HasText("写了 hello.txt，运行了 echo step 1") {
+		t.Errorf("finished steps not folded; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("做完的 2 步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	for _, want := range []string{"写入文件", "运行命令", "echo step 1", "done after 2 tool calls"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q; texts: %v", want, tt.Texts())

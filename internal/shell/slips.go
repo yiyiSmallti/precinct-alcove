@@ -27,15 +27,23 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		reason = a.req.Reason
 	}
 	var call *events.Entry
+	stopped := ""
 	if tk := v.tasks[a.req.SessionID]; tk != nil {
 		call = tk.session.Call(a.req.CallID)
+		if n := stepOfTurn(tk.session.Entries, call); n > 0 {
+			stopped = fmt.Sprintf("%s 停在第 %d 步", s.executorName(tk), n)
+		}
 	}
 	ink := pal.waiting
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-			ui.Text(c, "需要你确认").FontSize(13.5).Bold()
+			ui.Text(c, "需要你确认").FontSize(13.5).Bold().Shrink(0)
 			ui.Text(c, toolVerb(a.req.ToolName)).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			if stopped != "" {
+				ui.Spacer(c)
+				ui.Text(c, stopped).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).SingleLine().Shrink(0)
+			}
 		})
 		if reason != "" {
 			ui.Text(c, reason).FontSize(13.5).LineHeight(1.5).Selectable()
@@ -56,6 +64,27 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			}
 		})
 	})
+}
+
+// stepOfTurn is which step of its turn call is, counting the tool calls
+// since the user's last message; 0 when call is not among them.
+func stepOfTurn(es []*events.Entry, call *events.Entry) int {
+	if call == nil {
+		return 0
+	}
+	n := 0
+	for _, e := range es {
+		switch {
+		case e.Kind == events.User:
+			n = 0
+		case e.Kind == events.Tool:
+			n++
+			if e == call {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 // firstString is the first of keys that is a non-empty string field of
