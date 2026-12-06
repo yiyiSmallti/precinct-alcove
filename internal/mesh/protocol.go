@@ -143,9 +143,11 @@ type TranscriptResponse struct {
 type WorkspaceCreateRequest struct {
 	Name string `json:"name"`
 	Dir  string `json:"dir"`
-	// MakeDir creates Dir first: its parent must exist and Dir must not.
-	// The new folder is removed again when the workspace cannot be added.
-	MakeDir bool `json:"makeDir,omitempty"`
+	// NewFolder, when set, is the name of a folder made in Dir first (Dir
+	// must exist, the folder must not); the workspace goes on it. The host
+	// joins the path in its own format. The new folder is removed again
+	// when the workspace cannot be added.
+	NewFolder string `json:"newFolder,omitempty"`
 }
 
 // DirsRequest lists the folders in Path on the remote host, for a

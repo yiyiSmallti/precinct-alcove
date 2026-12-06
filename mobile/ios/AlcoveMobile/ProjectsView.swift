@@ -181,18 +181,15 @@ struct NewProjectSheet: View {
     private func create(makeDir: Bool) async {
         guard let l = listing else { return }
         let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        var dir = l.path
-        if makeDir {
-            if let problem = problem(name, in: l) {
-                createError = problem
-                return
-            }
-            dir = (l.path as NSString).appendingPathComponent(name)
+        if makeDir, let problem = problem(name, in: l) {
+            createError = problem
+            return
         }
         creating = true
         createError = nil
         do {
-            let w = try await model.createProject(name: makeDir ? name : "", dir: dir, makeDir: makeDir)
+            // The desktop joins the path: its separator may not be "/".
+            let w = try await model.createProject(name: makeDir ? name : "", dir: l.path, newFolder: makeDir ? name : nil)
             created(w)
             dismiss()
         } catch {
@@ -204,7 +201,7 @@ struct NewProjectSheet: View {
     /// What is wrong with a new folder's name, before asking the desktop.
     private func problem(_ name: String, in l: DirsListing) -> String? {
         if name.isEmpty { return "请填写文件夹名称" }
-        if name.contains("/") || name.contains(":") { return "文件夹名称里不能有 / 或 :" }
+        if name.contains(where: { "/\\:".contains($0) }) { return "文件夹名称里不能有 /、\\ 或 :" }
         if name.hasPrefix(".") { return "文件夹名称不能以 . 开头" }
         if l.dirs.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return "这里已经有「\(name)」" }
         return nil

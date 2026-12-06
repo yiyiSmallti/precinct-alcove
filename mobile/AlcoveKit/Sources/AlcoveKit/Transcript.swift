@@ -79,6 +79,12 @@ public final class TranscriptSession {
     private var closed: Set<String> = []
     private var compactCall: [String: Int] = [:]
     private var seq = -1
+    /// The seq of the saved transcript restored last: events up to it are
+    /// already among the entries.
+    private var savedSeq = -1
+    /// Calls the restored transcript has; their streamed copies are not
+    /// shown again.
+    private var savedCalls: Set<String> = []
     private var next = 0
     private var agents: [String: TranscriptEntry] = [:]
     private var agentCalls: Set<String> = []
@@ -106,6 +112,8 @@ public final class TranscriptSession {
         entries = []
         next = 0
         seq = -1
+        savedSeq = -1
+        savedCalls = []
         tools = [:]; live = [:]; think = [:]; calls = [:]
         attempts = [:]; settled = []
         compactions = [:]; closed = []; compactCall = [:]
@@ -162,7 +170,7 @@ public final class TranscriptSession {
             let s = field(e, "seq").double ?? 0
             let n = Int(s)
             if Double(n) == s {
-                if n <= seq { return false }
+                if n <= seq { return n <= savedSeq && settleSaved(type, field(e, "data")) }
                 seq = n
             }
         }
@@ -302,6 +310,60 @@ public final class TranscriptSession {
         }
     }
 
+    /// An event the restored transcript already has. What streamed for it
+    /// before the restore (a reply, a call and its output, a compaction
+    /// summary, as when a finished conversation's buffered notifications
+    /// are folded after its saved copy) duplicates a restored entry: it
+    /// goes, and its late chunks are ignored.
+    private func settleSaved(_ type: String, _ data: JSONValue) -> Bool {
+        var changed = false
+        func discard(_ en: TranscriptEntry) {
+            if entries.contains(where: { $0 === en }) { remove(en); changed = true }
+        }
+        func savedCall(_ id: String) {
+            if id.isEmpty { return }
+            savedCalls.insert(id)
+            if let t = tools[id] { discard(t); dropCall(t) }
+        }
+        func savedCompaction(_ cid: String, closing: Bool) {
+            if let en = compactions[cid] {
+                discard(en)
+            } else {
+                compactions[cid] = TranscriptEntry(kind: .compaction) // stands for the restored one, unshown
+            }
+            if closing { closed.insert(cid) }
+        }
+        switch type {
+        case "assistant/message":
+            let prefix = stepPrefix(field(data, "turn").int, field(data, "step").int)
+            settled.insert(prefix)
+            attempts[prefix] = nil
+            changed = dropAttempt(prefix)
+            for b in field(field(data, "message"), "content").array where field(b, "type").string == "tool-call" {
+                savedCall(field(b, "id").string)
+            }
+        case "tool/call":
+            savedCall(field(data, "callId").string)
+        case "tool/result":
+            savedCall(field(field(data, "message"), "toolCallId").string)
+        case "turn/end":
+            for en in Array(live.values) + Array(think.values) { discard(en) }
+            for en in calls.values { discard(en); dropCall(en) }
+            live = [:]; think = [:]; calls = [:]
+            for (cid, en) in compactions where !closed.contains(cid) {
+                discard(en)
+                closed.insert(cid)
+            }
+        case "compaction/start":
+            savedCompaction(field(data, "compactionId").string, closing: false)
+        case "compaction/summary", "compaction/end":
+            savedCompaction(field(data, "compactionId").string, closing: true)
+        default:
+            break
+        }
+        return changed
+    }
+
     private func add(_ en: TranscriptEntry) {
         next += 1
         en.key = next
@@ -382,7 +444,7 @@ public final class TranscriptSession {
     private func streamCall(_ key: String, _ id: String, _ name: String, _ delta: String) {
         var en = calls[key]
         if en == nil {
-            if !id.isEmpty, tools[id] != nil { return } // already settled
+            if !id.isEmpty, tools[id] != nil || savedCalls.contains(id) { return } // already settled
             let e = TranscriptEntry(kind: .tool)
             e.streaming = true
             add(e)
@@ -438,7 +500,7 @@ public final class TranscriptSession {
         switch kind {
         case "tool-output":
             let callID = field(p, "callId").string
-            if callID.isEmpty { return false }
+            if callID.isEmpty || savedCalls.contains(callID) && tools[callID] == nil { return false }
             let t = tool(callID, "", "")
             if t.done { return false }
             t.output = Self.tail(t.output + text, max: Self.outputMax)
@@ -551,6 +613,7 @@ public final class TranscriptSession {
         reset()
         title = snap.title ?? ""
         seq = snap.seq
+        savedSeq = snap.seq
         context = snap.context ?? 0
         for d in snap.entries ?? [] {
             let e = TranscriptEntry(kind: TranscriptEntry.Kind(rawValue: d.kind) ?? .notice, text: d.text ?? "")

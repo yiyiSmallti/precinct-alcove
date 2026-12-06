@@ -20,7 +20,12 @@
 //  5. A task started on the phone: its live events do not reach the phone,
 //     an approval cannot be answered there (the desktop waits forever), a
 //     rejection still runs the command, or the saved transcript differs
-//     from what the phone folded live.
+//     from what the phone folded live. A conversation opened after it
+//     finished (its saved copy, then the notifications the phone heard
+//     meanwhile) shows a reply twice or still streaming. The snapshot does
+//     not list the session among the running ones while it runs, or still
+//     does once it ended, so a phone back from the background cannot tell
+//     the turn ended.
 //  6. A desktop without a direct listener is unreachable from the phone
 //     (relay fallback), or the relay sees plaintext.
 //  7. A read-only phone can still start tasks.
@@ -29,9 +34,11 @@
 //     hidden folders or files are listed, or a folder that is already a
 //     project is not marked with its name.
 //  10. A project in a new folder: the folder is not made or the project not
-//     added; the same name again reuses the folder; a name with ".." or a
-//     leading "." reaches outside the parent; a folder made where no
-//     project can be (inside the data directory) stays behind.
+//     added; the same name again reuses the folder; a name with "..", a
+//     path separator or a leading "." reaches outside the parent; a folder
+//     made where no project can be (inside the data directory) stays
+//     behind. The desktop, not the phone, joins the path (a phone's "/"
+//     is not a Windows desktop's separator).
 //  11. The same existing folder becomes two projects.
 //  12. Renaming or removing a project on the phone does not reach the
 //     desktop, or removing deletes the folder's files.
@@ -106,6 +113,16 @@ type probeOut struct {
 	Saved      []probeRow `json:"saved"`
 	SavedFound bool       `json:"savedFound"`
 	TaskListed bool       `json:"taskListed"`
+	// The saved copy with every notification heard folded after it, as
+	// the app shows a conversation opened after it finished; how many
+	// streamed reply chunks were among them.
+	Replayed   []probeRow     `json:"replayed"`
+	LiveChunks int            `json:"liveChunks"`
+	Heard      map[string]int `json:"heard"`
+	// The session among the runtimes' running ones while its approval
+	// waited, and after the turn ended.
+	RunningWhileAsked bool `json:"runningWhileAsked"`
+	RunningAfter      bool `json:"runningAfter"`
 	// Folders (dirs), a project made (create-project), the settings,
 	// credentials and models (snapshot, settings, set-model).
 	Path        string                                   `json:"path"`
@@ -130,12 +147,13 @@ type probeOut struct {
 }
 
 type probeRow struct {
-	Kind     string `json:"kind"`
-	Text     string `json:"text"`
-	ToolName string `json:"toolName"`
-	Result   string `json:"result"`
-	IsError  bool   `json:"isError"`
-	Done     bool   `json:"done"`
+	Kind      string `json:"kind"`
+	Text      string `json:"text"`
+	ToolName  string `json:"toolName"`
+	Result    string `json:"result"`
+	IsError   bool   `json:"isError"`
+	Done      bool   `json:"done"`
+	Streaming bool   `json:"streaming"`
 }
 
 func (p probe) run(ctx context.Context, args ...string) (probeOut, error) {
@@ -382,10 +400,14 @@ func TestMobileClient(t *testing.T) {
 			err = errors.New("phone did not see the turn end")
 		case !chat.TaskListed:
 			err = errors.New("task missing from the desktop's task list")
+		case !chat.RunningWhileAsked:
+			err = errors.New("snapshot did not list the session running while its approval waited")
+		case chat.RunningAfter:
+			err = errors.New("snapshot still lists the session running after the turn ended")
 		}
 		detail = fmt.Sprintf("审批原因：%s；实时事件 %d 条", firstReason(chat), chat.Events)
 	}
-	r.step("手机新建任务，工具调用的审批在手机上批准后执行", err, detail)
+	r.step("手机新建任务，工具调用的审批在手机上批准后执行；快照里运行中的会话随之进出", err, detail)
 
 	err = nil
 	if !chat.SavedFound {
@@ -396,6 +418,26 @@ func TestMobileClient(t *testing.T) {
 		err = fmt.Errorf("live rows %s", rowsSummary(chat.Live))
 	}
 	r.step("手机实时折叠的对话与电脑保存的转录一致", err, rowsSummary(chat.Live))
+
+	// The conversation opened after it finished: the saved copy, then
+	// every notification heard meanwhile (all already in it).
+	err = nil
+	streaming := 0
+	for _, row := range chat.Replayed {
+		if row.Streaming || row.Kind == "tool" && !row.Done {
+			streaming++
+		}
+	}
+	switch {
+	case !chat.SavedFound:
+		err = errors.New("desktop saved no transcript")
+	case chat.LiveChunks == 0:
+		err = fmt.Errorf("no streamed reply chunks heard, nothing to replay: %v", chat.Heard)
+	case streaming > 0 || !sameRows(chat.Replayed, chat.Saved):
+		err = fmt.Errorf("replayed %s (%d still streaming)\nsaved %s", rowsSummary(chat.Replayed), streaming, rowsSummary(chat.Saved))
+	}
+	r.step("对话结束后才打开：保存的转录加上期间收到的通知，回复不重复、不停在输出中", err,
+		fmt.Sprintf("重放 %d 个流式片段，%s", chat.LiveChunks, rowsSummary(chat.Replayed)))
 
 	// 5b. Rejected on the phone.
 	model.SetScript(shell("rejected.txt"))
@@ -474,7 +516,7 @@ func TestMobileClient(t *testing.T) {
 		before, _ := desk.Settings()
 		for _, call := range [][]string{
 			{"dirs"},
-			{"create-project", "--dir", filepath.Join(shortTemp(t), "ro"), "--make-dir"},
+			{"create-project", "--dir", shortTemp(t), "--folder", "ro"},
 			{"rename-project", "--id", ws.ID, "--title", "只读改名"},
 			{"settings", "--effort", "low"},
 			{"set-context", "--credential", "x", "--model", "x", "--tokens", "0"},
@@ -553,9 +595,10 @@ func mobileProjectsAndSettings(t *testing.T, ctx context.Context, r *report, des
 	}
 	r.step("手机浏览电脑上的文件夹：按名称排序，不列隐藏文件夹和文件，已是项目的标出项目名", err, detail)
 
-	// 10. A new folder as a project.
+	// 10. A new folder as a project: the phone sends the parent and the
+	// name, the desktop joins them in its own path format.
 	fresh := filepath.Join(root, "新项目")
-	made, err := phone.run(ctx, "create-project", "--dir", fresh, "--title", "新项目", "--make-dir")
+	made, err := phone.run(ctx, "create-project", "--dir", root, "--folder", "新项目", "--title", "新项目")
 	if err == nil {
 		fi, statErr := os.Stat(fresh)
 		w, findErr := desk.Workspaces.Find(made.Workspace.ID)
@@ -569,15 +612,15 @@ func mobileProjectsAndSettings(t *testing.T, ctx context.Context, r *report, des
 		}
 	}
 	if err == nil {
-		again, againErr := phone.run(ctx, "create-project", "--dir", fresh, "--make-dir")
+		again, againErr := phone.run(ctx, "create-project", "--dir", root, "--folder", "新项目")
 		if againErr == nil || again.Error != "这里已经有同名的文件夹" {
 			err = fmt.Errorf("same folder again: %v (%q)", againErr, again.Error)
 		}
 	}
 	if err == nil {
-		for _, bad := range []string{root + "/../escape", filepath.Join(root, ".secret")} {
-			out, badErr := phone.run(ctx, "create-project", "--dir", bad, "--make-dir")
-			_, statErr := os.Stat(filepath.Clean(bad))
+		for _, bad := range []string{"../escape", ".secret", "sub/escape", `sub\escape`} {
+			out, badErr := phone.run(ctx, "create-project", "--dir", root, "--folder", bad)
+			_, statErr := os.Stat(filepath.Join(root, bad))
 			if badErr == nil || out.Error != "文件夹名称不能用" || statErr == nil {
 				err = fmt.Errorf("%s: %v (%q), made: %v", bad, badErr, out.Error, statErr == nil)
 				break
@@ -586,13 +629,13 @@ func mobileProjectsAndSettings(t *testing.T, ctx context.Context, r *report, des
 	}
 	if err == nil {
 		inData := filepath.Join(desk.Workspaces.DataDir, "phone-made")
-		out, dataErr := phone.run(ctx, "create-project", "--dir", inData, "--make-dir")
+		out, dataErr := phone.run(ctx, "create-project", "--dir", desk.Workspaces.DataDir, "--folder", "phone-made")
 		_, statErr := os.Stat(inData)
 		if dataErr == nil || out.Error != "不能用 Alcove 数据目录所在的文件夹" || statErr == nil {
 			err = fmt.Errorf("inside the data directory: %v (%q), left behind: %v", dataErr, out.Error, statErr == nil)
 		}
 	}
-	r.step("手机新建文件夹作为项目：同名、含 ..、隐藏名被拒，数据目录里建的文件夹会删回去", err, made.Workspace.Dir)
+	r.step("手机新建文件夹作为项目（电脑拼接路径）：同名、含 ..、路径分隔符、隐藏名被拒，数据目录里建的文件夹会删回去", err, made.Workspace.Dir)
 
 	// 11. An existing folder.
 	alpha, err := phone.run(ctx, "create-project", "--dir", filepath.Join(root, "Alpha"))

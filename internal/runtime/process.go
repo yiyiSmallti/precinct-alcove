@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	goruntime "runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -353,6 +354,21 @@ func (p *Process) Busy() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.busy) > 0
+}
+
+// Running lists the sessions of the process that are running, sorted.
+func (p *Process) Running() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.busy) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(p.busy))
+	for id := range p.busy {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // IdleExit is when the process exits unless something happens first;

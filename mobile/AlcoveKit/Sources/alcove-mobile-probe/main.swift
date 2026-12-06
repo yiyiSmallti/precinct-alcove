@@ -7,7 +7,7 @@
 //   alcove-mobile-probe --state DIR snapshot
 //   alcove-mobile-probe --state DIR chat --workspace ID --text TEXT [--approve OUTCOME] [--timeout SECONDS]
 //   alcove-mobile-probe --state DIR dirs [--path PATH]
-//   alcove-mobile-probe --state DIR create-project --dir DIR [--title NAME] [--make-dir]
+//   alcove-mobile-probe --state DIR create-project --dir DIR [--title NAME] [--folder NAME]
 //   alcove-mobile-probe --state DIR rename-project --id ID --title NAME
 //   alcove-mobile-probe --state DIR remove-project --id ID
 //   alcove-mobile-probe --state DIR settings [--effort E] [--runtime KIND] [--compaction on|off] [--threshold N]
@@ -109,7 +109,12 @@ func modelJSON(_ m: ModelChoice) -> [String: Any] {
 
 func rowJSON(_ r: TranscriptRow) -> [String: Any] {
     ["kind": r.kind.rawValue, "text": r.text, "toolName": r.toolName, "args": r.args,
-     "result": r.result, "isError": r.isError, "done": r.done]
+     "result": r.result, "isError": r.isError, "done": r.done, "streaming": r.streaming]
+}
+
+/// The sessions the desktop's runtimes are running.
+func runningSessions(_ snap: RemoteSnapshot) -> Set<String> {
+    Set((snap.runningRuntimes ?? []).flatMap(\.running))
 }
 
 /// Collects notifications on a queue the probe can wait on.
@@ -193,9 +198,8 @@ do {
     case "create-project":
         guard let dir = option("--dir") else { throw ProbeError(message: "create-project needs --dir") }
         let name = option("--title") ?? ""
-        let make = args.contains("--make-dir")
         let session = try await connectFirst(local)
-        let w = try await session.createWorkspace(name: name, dir: dir, makeDir: make)
+        let w = try await session.createWorkspace(name: name, dir: dir, newFolder: option("--folder"))
         session.close()
         emit(["ok": true, "workspace": ["id": w.id, "name": w.name, "dir": w.dir]])
 
@@ -267,16 +271,25 @@ do {
         var approvals: [[String: Any]] = []
         var events = 0
         var sawRunning = false
+        // Everything heard, to fold again after the saved copy as the app
+        // does for a conversation opened after it finished.
+        var heard: [(String, JSONValue)] = []
+        var runningWhileAsked: Bool?
         let deadline = Date().addingTimeInterval(timeout)
         waitLoop: while Date() < deadline {
             guard let n = await inbox.next(timeout: deadline.timeIntervalSinceNow) else { break }
             switch n {
             case .event(let e):
                 events += 1
+                heard.append((e.method, e.params))
                 live.apply(method: e.method, params: e.params)
                 if live.running { sawRunning = true }
                 if sawRunning, !live.running, live.status == "idle" { break waitLoop }
             case .approvalNew(let pa) where pa.request.sessionId == sent.sessionId:
+                if runningWhileAsked == nil {
+                    let snap = try await session.snapshot()
+                    runningWhileAsked = runningSessions(snap).contains(sent.sessionId)
+                }
                 try await session.answerApproval(requestID: pa.request.requestId, outcome: approve)
                 approvals.append(["tool": pa.request.toolName, "reason": pa.request.shownReason,
                                   "workspaceId": pa.workspaceId, "outcome": approve])
@@ -298,7 +311,18 @@ do {
             try await Task.sleep(nanoseconds: 250_000_000)
         }
         let restored = TranscriptSession(id: sent.sessionId)
-        if let s = saved { restored.restore(s.snapshot) }
+        let replayed = TranscriptSession(id: sent.sessionId)
+        if let s = saved {
+            restored.restore(s.snapshot)
+            replayed.restore(s.snapshot)
+            for (m, p) in heard { replayed.apply(method: m, params: p) }
+        }
+        // Reply chunks come from the bridge (session.live) or, from older
+        // runtimes, as unsaved events.
+        let chunks = heard.filter { m, p in
+            m == "session.live" ? p["kind"].string == "chunk" : p["event"]["type"].string == "assistant/live-chunk"
+        }.count
+        let kinds = Dictionary(heard.map { m, p in (m == "session.event" ? p["event"]["type"].string : m + ":" + p["kind"].string, 1) }, uniquingKeysWith: +)
         let snap = try await session.snapshot()
         session.close()
         emit(["ok": true, "sessionId": sent.sessionId, "runtimeId": sent.runtimeId,
@@ -306,6 +330,9 @@ do {
               "finishedIdle": sawRunning && live.status == "idle",
               "approvals": approvals, "live": live.rows.map(rowJSON),
               "saved": restored.rows.map(rowJSON), "savedFound": saved != nil,
+              "replayed": replayed.rows.map(rowJSON), "liveChunks": chunks, "heard": kinds,
+              "runningWhileAsked": runningWhileAsked ?? false,
+              "runningAfter": runningSessions(snap).contains(sent.sessionId),
               "taskListed": (snap.tasks[ws] ?? []).contains { $0.id == sent.sessionId }])
 
     default:

@@ -192,11 +192,11 @@ public final class RemoteSession: @unchecked Sendable {
         return try await rpc.call(RemoteMethod.dirs, P(path: path), as: DirsListing.self)
     }
 
-    /// Adds a project on dir. makeDir creates dir first (its parent must
-    /// exist, dir must not).
-    public func createWorkspace(name: String, dir: String, makeDir: Bool = false) async throws -> Workspace {
-        struct P: Encodable { var name: String; var dir: String; var makeDir: Bool }
-        return try await rpc.call(RemoteMethod.workspaceCreate, P(name: name, dir: dir, makeDir: makeDir), as: Workspace.self)
+    /// Adds a project on dir, or on a folder newFolder the desktop makes in
+    /// dir first (the desktop joins the path in its own format).
+    public func createWorkspace(name: String, dir: String, newFolder: String? = nil) async throws -> Workspace {
+        struct P: Encodable { var name: String; var dir: String; var newFolder: String? }
+        return try await rpc.call(RemoteMethod.workspaceCreate, P(name: name, dir: dir, newFolder: newFolder), as: Workspace.self)
     }
 
     public func renameWorkspace(id: String, name: String) async throws {

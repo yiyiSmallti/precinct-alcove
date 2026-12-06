@@ -38,6 +38,9 @@ final class AppModel {
     /// shows the turn so far. The saved transcript plus these, deduplicated
     /// by seq, is the whole conversation.
     private var buffers: [String: [(String, JSONValue)]] = [:]
+    /// Sessions whose status arrived since connecting, until the first
+    /// snapshot: theirs is newer than the snapshot's.
+    private var statusSeen: Set<String>?
     private var generation = 0
     private var retry: Task<Void, Never>?
     private var retryDelay: Double = 1
@@ -221,12 +224,14 @@ final class AppModel {
         s.onClose { [weak self] err in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.closed(err, generation: gen) } }
         }
-        // Open tasks may have missed events while away: refold them.
-        for t in transcripts.values {
-            t.gapped = true
-            Task { await load(t) }
+        // Statuses and events may have been missed while away: take the
+        // running sessions from the snapshot, then refold open tasks.
+        statusSeen = []
+        for t in transcripts.values { t.gapped = true }
+        Task {
+            await refresh()
+            for t in transcripts.values { Task { await load(t) } }
         }
-        Task { await refresh() }
     }
 
     private func closed(_ err: Error?, generation gen: Int) {
@@ -247,9 +252,25 @@ final class AppModel {
             snapshot = snap
             approvals = snap.pendingApprovals ?? []
             questions = snap.pendingQuestions ?? []
+            if let seen = statusSeen {
+                statusSeen = nil
+                reconcileStatus(snap, seen: seen)
+            }
         } catch {
             report(error)
         }
+    }
+
+    /// A session that stopped while the phone was away told nobody: the
+    /// snapshot's running sessions say which still run. A status that
+    /// arrived since connecting is newer and stays.
+    private func reconcileStatus(_ snap: RemoteSnapshot, seen: Set<String>) {
+        let running = Set((snap.runningRuntimes ?? []).flatMap(\.running))
+        for (sid, st) in liveStatus where st == "running" && !running.contains(sid) && !seen.contains(sid) {
+            liveStatus[sid] = "idle"
+            buffers[sid] = nil // the desktop saved the whole turn when it ended
+        }
+        for sid in running where !seen.contains(sid) { liveStatus[sid] = "running" }
     }
 
     /// Coalesces refreshes asked for by a burst of notifications.
@@ -375,6 +396,7 @@ final class AppModel {
             let st = e.params["status"].string
             let was = liveStatus[sid]
             liveStatus[sid] = st
+            statusSeen?.insert(sid)
             if st != was { scheduleRefresh() } // a new task, a new title, a finished turn
             if st != "running", transcripts[sid] == nil {
                 // The desktop saves the transcript at the end of a turn.
@@ -502,10 +524,10 @@ final class AppModel {
         try await live().dirs(path: path)
     }
 
-    /// Adds a project on dir (made first when makeDir); throws so the sheet
-    /// can say what went wrong where it was asked.
-    func createProject(name: String, dir: String, makeDir: Bool) async throws -> Workspace {
-        let w = try await live().createWorkspace(name: name, dir: dir, makeDir: makeDir)
+    /// Adds a project on dir, or on a new folder in dir; throws so the
+    /// sheet can say what went wrong where it was asked.
+    func createProject(name: String, dir: String, newFolder: String? = nil) async throws -> Workspace {
+        let w = try await live().createWorkspace(name: name, dir: dir, newFolder: newFolder)
         await refresh()
         return w
     }
@@ -607,7 +629,9 @@ final class TaskTranscript {
         }
         for (m, p) in buffered + queued { _ = fold.apply(method: m, params: p) }
         queued = []
-        if fold.status.isEmpty, let liveStatus { fold.status = liveStatus }
+        // The app's status survives reconnects (reconcileStatus); the
+        // fold's may predate a turn that ended while away.
+        if let liveStatus { fold.status = liveStatus }
         loading = false
         sync()
         // Opened or refolded mid-turn: the start of the turn may be missing

@@ -110,6 +110,9 @@ type Info struct {
 	Held bool
 	// Busy is set while a session (or a subagent's) is running.
 	Busy bool
+	// Running lists the sessions (subagents' included) that are running,
+	// so a client that missed their status can tell which have stopped.
+	Running []string `json:",omitempty"`
 	// IdleExit is when the runtime exits if left idle; zero while it is
 	// pinned, held or busy.
 	IdleExit time.Time
@@ -437,7 +440,7 @@ func (m *Manager) List() []Info {
 	defer m.mu.Unlock()
 	out := make([]Info, 0, len(m.procs))
 	for k, p := range m.procs {
-		out = append(out, Info{Key: k, ID: p.ID, Started: p.Started, Pinned: p.Pinned(), Held: p.Held(), Busy: p.Busy(), IdleExit: p.IdleExit()})
+		out = append(out, Info{Key: k, ID: p.ID, Started: p.Started, Pinned: p.Pinned(), Held: p.Held(), Busy: p.Busy(), Running: p.Running(), IdleExit: p.IdleExit()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Profile != out[j].Profile {

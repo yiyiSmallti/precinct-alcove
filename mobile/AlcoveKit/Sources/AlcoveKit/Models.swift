@@ -174,8 +174,10 @@ public struct RuntimeInfo: Codable, Sendable, Identifiable, Equatable {
     public var started: Date?
     public var pinned: Bool
     public var busy: Bool
+    /// Its sessions (subagents' included) that are running.
+    public var running: [String]
 
-    enum CodingKeys: String, CodingKey { case ID, Started, Pinned, Busy }
+    enum CodingKeys: String, CodingKey { case ID, Started, Pinned, Busy, Running }
 
     public init(from decoder: Decoder) throws {
         key = try RuntimeKey(from: decoder)
@@ -184,6 +186,7 @@ public struct RuntimeInfo: Codable, Sendable, Identifiable, Equatable {
         started = try c.decodeIfPresent(Date.self, forKey: .Started)
         pinned = try c.decodeIfPresent(Bool.self, forKey: .Pinned) ?? false
         busy = try c.decodeIfPresent(Bool.self, forKey: .Busy) ?? false
+        running = try c.decodeIfPresent([String].self, forKey: .Running) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -192,6 +195,7 @@ public struct RuntimeInfo: Codable, Sendable, Identifiable, Equatable {
         try c.encode(id, forKey: .ID)
         try c.encode(pinned, forKey: .Pinned)
         try c.encode(busy, forKey: .Busy)
+        try c.encode(running, forKey: .Running)
     }
 }
 

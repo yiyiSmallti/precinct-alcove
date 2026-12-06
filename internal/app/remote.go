@@ -376,15 +376,18 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if req.MakeDir {
-			if err := makeWorkspaceDir(req.Dir); err != nil {
+		dir := req.Dir
+		if req.NewFolder != "" {
+			made, err := makeWorkspaceDir(req.Dir, req.NewFolder)
+			if err != nil {
 				return nil, err
 			}
+			dir = made
 		}
-		w, err := a.CreateWorkspace(ctx, req.Name, req.Dir)
+		w, err := a.CreateWorkspace(ctx, req.Name, dir)
 		if err != nil {
-			if req.MakeDir {
-				os.Remove(req.Dir) // only if still empty
+			if req.NewFolder != "" {
+				os.Remove(dir) // only if still empty
 			}
 			return nil, err
 		}
@@ -723,18 +726,24 @@ var errFolderExists = errors.New("folder already exists")
 
 // makeWorkspaceDir creates the folder of a workspace a controller adds
 // with a new folder: one new folder, not hidden, in a parent that exists.
-func makeWorkspaceDir(dir string) error {
-	name := filepath.Base(dir)
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || name == "." || name == ".." || name == string(filepath.Separator) || strings.HasPrefix(name, ".") {
-		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("not a folder name: %q", dir)}
+// The controller sends the name alone, so the path is joined in this
+// host's format; it returns the folder's path.
+func makeWorkspaceDir(parent, name string) (string, error) {
+	if !filepath.IsAbs(parent) || filepath.Clean(parent) != parent {
+		return "", &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("not an absolute folder path: %q", parent)}
 	}
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") || strings.ContainsAny(name, `/\`) ||
+		filepath.Base(name) != name || filepath.VolumeName(name) != "" {
+		return "", &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("not a folder name: %q", name)}
+	}
+	dir := filepath.Join(parent, name)
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("%w: %s", errFolderExists, name)
+			return "", fmt.Errorf("%w: %s", errFolderExists, name)
 		}
-		return err
+		return "", err
 	}
-	return nil
+	return dir, nil
 }
 
 // listDirs lists the folders in dir ("" is the home folder) for a
