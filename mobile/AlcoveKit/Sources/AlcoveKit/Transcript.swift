@@ -162,6 +162,9 @@ public final class TranscriptSession {
     /// still streaming or a call or subagent not finished.
     public var busy: Bool { running || entries.contains { $0.streaming || $0.busy } }
 
+    /// Whether a subagent session's notifications belong to this one.
+    public func hasAgent(_ sessionID: String) -> Bool { agents[sessionID] != nil }
+
     /// The sessions of the subagents still running.
     public var runningAgents: [String] {
         entries.filter { !$0.agent.isEmpty && $0.agentStatus == "running" }.map(\.agent)

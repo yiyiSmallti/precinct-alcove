@@ -125,6 +125,9 @@ type ModelChoice struct {
 	Max     int   `json:"max,omitempty"`
 	Context int   `json:"context,omitempty"`
 	Sizes   []int `json:"sizes,omitempty"`
+	// Current marks the model the credential runs (credentials.ModelOf:
+	// its provider's default when it names none).
+	Current bool `json:"current,omitempty"`
 }
 
 // TranscriptRequest fetches one task's saved transcript snapshot.

@@ -238,6 +238,9 @@ public struct ModelChoice: Codable, Sendable, Equatable {
     public var context: Int?
     /// The sizes offered, smallest first, 0 among them (app.ContextSizes).
     public var sizes: [Int]?
+    /// The model its credential runs, as the desktop resolves it (the
+    /// provider's default when the credential names none).
+    public var current: Bool?
 
     /// The context a conversation gets: the size chosen while the model
     /// takes it, else the runtime's window (the desktop's runModel).
@@ -384,12 +387,13 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         credentials.first { $0.id == settings.defaultCredential } ?? credentials.first
     }
 
-    /// The model tasks run on: the current credential's, or the first it
-    /// switches between when it names none.
+    /// The model tasks run on: the one the desktop marks current for the
+    /// current credential (it resolves a provider's default; the first
+    /// picked model need not be it).
     public var currentModel: ModelChoice? {
         guard let cr = currentCredential else { return nil }
         let mine = models.filter { $0.credential == cr.id }
-        return mine.first { $0.model == (cr.model ?? "") } ?? mine.first
+        return mine.first { $0.current == true } ?? mine.first { $0.model == (cr.model ?? "") } ?? mine.first
     }
 
     enum CodingKeys: String, CodingKey {

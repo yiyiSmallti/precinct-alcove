@@ -557,6 +557,9 @@ final class AppModel {
         if var snap = snapshot {
             snap.settings = snap.settings.setting("defaultCredential", .string(m.credential))
             if let i = snap.credentials.firstIndex(where: { $0.id == m.credential }) { snap.credentials[i].model = m.model }
+            for i in snap.models.indices where snap.models[i].credential == m.credential {
+                snap.models[i].current = snap.models[i].model == m.model
+            }
             snapshot = snap
         }
         do { try await live().setModel(credentialID: m.credential, model: m.model) } catch { report(error) }
@@ -593,6 +596,8 @@ final class TaskTranscript {
 
     private let fold: TranscriptSession
     @ObservationIgnored private var queued: [(String, JSONValue)] = []
+    /// Subagents started while loading, before the fold knows them.
+    @ObservationIgnored private var loadingAgents: Set<String> = []
     @ObservationIgnored private var syncScheduled = false
 
     init(workspaceID: String, sessionID: String) {
@@ -619,6 +624,7 @@ final class TaskTranscript {
         }
         for (m, p) in buffered + queued { _ = fold.apply(method: m, params: p) }
         queued = []
+        loadingAgents = []
         // The app's status is corrected by each snapshot; the
         // fold's may predate a turn that ended while away.
         if let liveStatus { fold.status = liveStatus }
@@ -634,6 +640,7 @@ final class TaskTranscript {
         loading = false
         for (m, p) in queued { _ = fold.apply(method: m, params: p) }
         queued = []
+        loadingAgents = []
         sync()
     }
 
@@ -641,12 +648,27 @@ final class TaskTranscript {
     @discardableResult
     func receive(_ method: String, _ params: JSONValue) -> Bool {
         if loading {
-            if TranscriptSession.sessionOf(params) == sessionID { queued.append((method, params)); return true }
-            return false
+            guard claims(method, params) else { return false }
+            queued.append((method, params))
+            return true
         }
         guard fold.apply(method: method, params: params) else { return false }
         scheduleSync(immediate: method != "session.live")
         return true
+    }
+
+    /// Whether a notification heard while loading is this conversation's:
+    /// its session's, or a subagent's it started (whose lifecycle carries
+    /// parent and child, not sessionId) and that subagent's progress.
+    private func claims(_ method: String, _ params: JSONValue) -> Bool {
+        let ours = { (sid: String) in sid == self.sessionID || self.loadingAgents.contains(sid) || self.fold.hasAgent(sid) }
+        if method == "subagent.started" || method == "subagent.finished" {
+            let child = params["childSessionId"].string
+            guard ours(params["parentSessionId"].string) || ours(child) else { return false }
+            if method == "subagent.started" { loadingAgents.insert(child) }
+            return true
+        }
+        return ours(TranscriptSession.sessionOf(params))
     }
 
     func exited() {

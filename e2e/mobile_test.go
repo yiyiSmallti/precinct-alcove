@@ -52,7 +52,9 @@
 //     effort, default runtime or compaction do not reach the desktop; two
 //     settings changed in quick succession save over one another.
 //  14. Switching the model on the phone does not change what the desktop
-//     runs tasks on, or the models and their efforts do not reach it.
+//     runs tasks on, or the models and their efforts do not reach it. A
+//     credential that names no model shows another than the provider's
+//     default the desktop runs (the first one picked).
 //  15. A read-only phone can browse folders, change projects, settings or a
 //     model's context.
 //  16. The phone offers other context sizes than the desktop's menu
@@ -85,6 +87,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
@@ -869,9 +872,32 @@ func mobileProjectsAndSettings(t *testing.T, ctx context.Context, r *report, des
 	}
 	r.step("手机改电脑设置（思考强度、新会话默认运行时、自动压缩），手机看不到的设置和代理密码保持不变，连着改两项都保留", err, "")
 
-	// 14. The model.
+	// 14. The model. A credential that names none runs its provider's
+	// default, which need not be the first model picked: the phone shows
+	// what the desktop runs.
+	runs := ""
+	if crs, _ := desk.Creds.List(); len(crs) > 0 {
+		c := crs[0]
+		if err := desk.Creds.SetModel(c.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		c.Model = ""
+		runs = credentials.ModelOf(c)
+		var picked []string
+		for _, m := range credentials.EnabledModels(c) {
+			if m != runs {
+				picked = append(picked, m)
+			}
+		}
+		if err := desk.Creds.SetModels(c.ID, append(picked, runs)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	snap, err := phone.run(ctx, "snapshot")
 	target, cred := "", ""
+	if err == nil && (runs == "" || snap.Settings.Model != runs) {
+		err = fmt.Errorf("phone shows model %q, the desktop runs %q (the provider's default, picked last)", snap.Settings.Model, runs)
+	}
 	if err == nil {
 		thinking := false
 		for _, m := range snap.Models {
@@ -900,7 +926,7 @@ func mobileProjectsAndSettings(t *testing.T, ctx context.Context, r *report, des
 			}
 		}
 	}
-	r.step("手机切换电脑运行任务的模型，模型列表带各自的思考强度", err, snap.Settings.Model+" → "+target)
+	r.step("手机认出电脑实际运行的模型（凭据没指定时是服务商默认），切换运行任务的模型，模型列表带各自的思考强度", err, snap.Settings.Model+" → "+target)
 
 	// 15. The context size of the model now running.
 	err = mobileContextSize(ctx, desk, phone, cred, target)

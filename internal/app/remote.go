@@ -293,6 +293,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 	creds, _ := a.Creds.List()
 	var models []mesh.ModelChoice
 	for _, cr := range creds {
+		runs := credentials.ModelOf(cr)
 		for _, m := range credentials.EnabledModels(cr) {
 			info := a.ModelInfo(cr, m)
 			sizes, cur := ContextSizes(cr, info)
@@ -302,7 +303,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 			}
 			models = append(models, mesh.ModelChoice{
 				Credential: cr.ID, Model: m, Efforts: info.Efforts,
-				Window: window, Max: info.Max, Context: cur, Sizes: sizes,
+				Window: window, Max: info.Max, Context: cur, Sizes: sizes, Current: m == runs,
 			})
 		}
 	}
