@@ -463,11 +463,24 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 			fold := j < len(es) && len(steps) >= 2 && settled(steps, asked)
 			key := "fold:" + e.Key
 			open := !fold || tk.open[key]
+			// A turn that failed or was stopped says so under the fold, with
+			// why: the fold's line counts only what the steps did.
+			var ended []*events.Entry
+			if fold {
+				for _, st := range steps {
+					if st.Kind == events.Notice {
+						ended = append(ended, st)
+					}
+				}
+			}
 			ui.Column(c).Key("trace:" + e.Key).Children(func() {
-				if fold && foldStep(c, pal, key, steps, open) {
+				if fold && foldStep(c, pal, key, steps, open, len(ended) == 0) {
 					tk.open[key] = !open
 				}
 				if !open {
+					for k, st := range ended {
+						noticeStep(c, pal, st, false, k == len(ended)-1)
+					}
 					return
 				}
 				for k, st := range steps {
@@ -577,15 +590,16 @@ func settled(steps []*events.Entry, asked map[*events.Entry]bool) bool {
 // foldStep is a run of finished steps folded into one line on the thread:
 // a done mark, what the run did, and how many steps it took. A click opens
 // it, its steps then following on the thread under this line; it reports
-// the click.
-func foldStep(c *ui.Context, pal *palette, key string, steps []*events.Entry, open bool) bool {
+// the click. Closed, it ends the thread when alone (nothing kept in view
+// under it).
+func foldStep(c *ui.Context, pal *palette, key string, steps []*events.Entry, open, alone bool) bool {
 	t := c.Theme()
 	what, calls, failed := foldSummary(steps)
 	count := fmt.Sprintf("%d 步", calls)
 	if failed > 0 {
 		count += fmt.Sprintf("，%d 步出错", failed)
 	}
-	return step(c, pal, key, "做完的 "+count, true, !open, open, true, func() {
+	return step(c, pal, key, "做完的 "+count, true, !open && alone, open, true, func() {
 		node(c, pal, pal.done.Alpha(0.45), ui.Transparent, func() { stateMark(c, pal, markDone) })
 	}, func() {
 		ui.Text(c, what).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
