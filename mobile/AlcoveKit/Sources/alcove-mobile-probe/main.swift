@@ -277,6 +277,14 @@ do {
         session.onNotification { inbox.push($0) }
         session.onClose { _ in inbox.close() }
 
+        // Snapshots answered late, as the app may see them: one asked for
+        // before the approval came, one while it was open.
+        var pending = PendingRequests()
+        let markBefore = pending.mark
+        let snapBefore = try await session.snapshot()
+        var markOpen = 0
+        var snapOpen: RemoteSnapshot?
+        var keptNew = false
         let sent = try await session.send(workspaceID: ws, sessionID: nil, text: text)
         let live = TranscriptSession(id: sent.sessionId)
         var approvals: [[String: Any]] = []
@@ -297,13 +305,22 @@ do {
                 if live.running { sawRunning = true }
                 if sawRunning, !live.running, live.status == "idle" { break waitLoop }
             case .approvalNew(let pa) where pa.request.sessionId == sent.sessionId:
+                pending.opened(pa)
                 if runningWhileAsked == nil {
+                    var late = pending
+                    late.apply(snapBefore, mark: markBefore)
+                    keptNew = late.approvals.contains { $0.id == pa.id }
+                    markOpen = pending.mark
                     let snap = try await session.snapshot()
+                    snapOpen = snap
                     runningWhileAsked = runningSessions(snap).contains(sent.sessionId)
                 }
                 try await session.answerApproval(requestID: pa.request.requestId, outcome: approve)
+                pending.resolved(pa.id)
                 approvals.append(["tool": pa.request.toolName, "reason": pa.request.shownReason,
                                   "workspaceId": pa.workspaceId, "outcome": approve])
+            case .approvalResolved(let id):
+                pending.resolved(id)
             case .questionNew(let pq) where pq.request.sessionId == sent.sessionId:
                 let answers = pq.request.questions.map { q in
                     QuestionAnswer(id: q.id, selected: q.options?.first.map { [$0.label] } ?? [])
@@ -336,7 +353,14 @@ do {
         let kinds = Dictionary(heard.map { m, p in (m == "session.event" ? p["event"]["type"].string : m + ":" + p["kind"].string, 1) }, uniquingKeysWith: +)
         let snap = try await session.snapshot()
         session.close()
+        // The snapshot from while the approval was open, answered after it
+        // was: it must not bring the approval back.
+        let asked = snapOpen.map { s in (s.pendingApprovals ?? []).filter { $0.request.sessionId == sent.sessionId }.map(\.id) } ?? []
+        var late = pending
+        if let s = snapOpen { late.apply(s, mark: markOpen) }
         emit(["ok": true, "sessionId": sent.sessionId, "runtimeId": sent.runtimeId,
+              "pendingKeptNew": keptNew, "pendingStaleHadIt": !asked.isEmpty,
+              "pendingBroughtBack": late.approvals.contains { asked.contains($0.id) },
               "transport": transportJSON(session.transport), "events": events,
               "finishedIdle": sawRunning && live.status == "idle",
               "approvals": approvals, "live": live.rows.map(rowJSON),

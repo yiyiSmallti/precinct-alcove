@@ -21,8 +21,9 @@ final class AppModel {
     private(set) var activeID: String?
     private(set) var link: Link = .idle
     private(set) var snapshot: RemoteSnapshot?
-    private(set) var approvals: [PendingApproval] = []
-    private(set) var questions: [PendingQuestion] = []
+    private(set) var pending = PendingRequests()
+    var approvals: [PendingApproval] { pending.approvals }
+    var questions: [PendingQuestion] { pending.questions }
     /// Status per session ("running", "idle", …): as reported, corrected
     /// by each snapshot.
     private(set) var statuses = SessionStatuses()
@@ -146,8 +147,7 @@ final class AppModel {
         activeID = id
         defaults.set(id, forKey: Self.activeKey)
         snapshot = nil
-        approvals = []
-        questions = []
+        pending = PendingRequests()
         statuses = SessionStatuses()
         transcripts = [:]
         buffers = [:]
@@ -243,13 +243,12 @@ final class AppModel {
 
     func refresh() async {
         guard let s = session else { return }
-        let mark = statuses.mark
+        let mark = statuses.mark, asked = pending.mark
         do {
             let snap = try await s.snapshot()
             guard s === session else { return }
             snapshot = snap
-            approvals = snap.pendingApprovals ?? []
-            questions = snap.pendingQuestions ?? []
+            pending.apply(snap, mark: asked)
             // A session that stopped unheard (the phone was away, or its
             // runtime exited mid-turn) shows as stopped, then as saved.
             for sid in statuses.reconcile(snap, mark: mark) {
@@ -366,19 +365,11 @@ final class AppModel {
             // snapshot no longer lists them running (refresh settles them).
             scheduleRefresh()
         case .approvalNew(let a):
-            if !approvals.contains(where: { $0.id == a.id }) {
-                approvals.append(a)
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            }
-        case .approvalResolved(let id):
-            approvals.removeAll { $0.id == id }
+            if pending.opened(a) { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+        case .approvalResolved(let id), .questionResolved(let id):
+            pending.resolved(id)
         case .questionNew(let q):
-            if !questions.contains(where: { $0.id == q.id }) {
-                questions.append(q)
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            }
-        case .questionResolved(let id):
-            questions.removeAll { $0.id == id }
+            if pending.opened(q) { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
         case .stateChanged:
             scheduleRefresh()
         }
@@ -478,7 +469,7 @@ final class AppModel {
     func answer(_ a: PendingApproval, allow: Bool) async {
         do {
             try await live().answerApproval(requestID: a.id, outcome: allow ? "allowed-once" : "rejected")
-            approvals.removeAll { $0.id == a.id }
+            pending.resolved(a.id)
         } catch {
             report(error)
         }
@@ -487,7 +478,7 @@ final class AppModel {
     func answer(_ q: PendingQuestion, _ answers: [QuestionAnswer]) async -> Bool {
         do {
             try await live().answerQuestion(requestID: q.id, answers: answers)
-            questions.removeAll { $0.id == q.id }
+            pending.resolved(q.id)
             return true
         } catch {
             report(error)
@@ -615,9 +606,10 @@ final class TaskTranscript {
     }
 
     func finishLoad(saved: TranscriptSnapshot?, buffered: [(String, JSONValue)], status liveStatus: String?) {
-        // After a reconnect, keep what is shown unless the desktop's copy
-        // is at least as new.
-        if let saved, !gapped || saved.seq >= fold.lastSeq {
+        // Keep what is shown unless the desktop's copy is at least as new:
+        // mid-turn it is the previous turn's, and what was heard since
+        // before this load is in neither buffered nor queued.
+        if let saved, saved.seq >= fold.lastSeq {
             fold.restore(saved)
         }
         for (m, p) in buffered + queued { _ = fold.apply(method: m, params: p) }

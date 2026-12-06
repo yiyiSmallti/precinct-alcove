@@ -356,9 +356,16 @@ struct Composer: View {
     }
 
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let submitted = draft
+        let text = submitted.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         sending = true
+        // Clears what was sent; anything typed while it went stays.
+        func clearSent() {
+            if draft.hasPrefix(submitted) {
+                draft = String(draft.dropFirst(submitted.count).drop { $0.isWhitespace })
+            }
+        }
         Task {
             do {
                 switch mode {
@@ -366,12 +373,12 @@ struct Composer: View {
                     guard let ws = target.wrappedValue.workspace ?? model.scratchID ?? model.workspaces.first?.id else { break }
                     let kind = target.wrappedValue.kind
                     let sid = try await model.send(workspace: ws, session: nil, text: text, runtimeKind: kind.isEmpty ? nil : kind)
-                    draft = ""
-                    focused.wrappedValue = false
+                    clearSent()
+                    if draft.isEmpty { focused.wrappedValue = false }
                     sent(ws, sid)
                 case .follow(let t):
                     try await model.send(workspace: t.workspaceID, session: t.sessionID, text: text)
-                    draft = ""
+                    clearSent()
                     sent(t.workspaceID, t.sessionID)
                 }
             } catch {

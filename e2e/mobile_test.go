@@ -26,7 +26,9 @@
 //     not list the session among the running ones while it runs, or still
 //     does once it ended, so a phone back from the background cannot tell
 //     the turn ended. A runtime that dies mid-turn sends no status: the
-//     phone keeps showing the conversation running.
+//     phone keeps showing the conversation running. A snapshot answered
+//     after an approval came (or was answered) drops it (or brings it
+//     back).
 //  6. A desktop without a direct listener is unreachable from the phone
 //     (relay fallback), or the relay sees plaintext.
 //  7. A read-only phone can still start tasks.
@@ -129,6 +131,12 @@ type probeOut struct {
 	// waited, and after the turn ended.
 	RunningWhileAsked bool `json:"runningWhileAsked"`
 	RunningAfter      bool `json:"runningAfter"`
+	// Snapshots answered late: one asked for before the approval came
+	// still leaves it on the phone; one from while it was open (it had
+	// it) does not bring it back once answered.
+	PendingKeptNew     bool `json:"pendingKeptNew"`
+	PendingStaleHadIt  bool `json:"pendingStaleHadIt"`
+	PendingBroughtBack bool `json:"pendingBroughtBack"`
 	// interrupt: a status heard after the runtime exited; whether the
 	// conversation showed as running before and after the snapshot.
 	StoppedHeard bool   `json:"stoppedHeard"`
@@ -458,10 +466,16 @@ func TestMobileClient(t *testing.T) {
 			err = errors.New("snapshot did not list the session running while its approval waited")
 		case chat.RunningAfter:
 			err = errors.New("snapshot still lists the session running after the turn ended")
+		case !chat.PendingKeptNew:
+			err = errors.New("a snapshot asked for before the approval came dropped it")
+		case !chat.PendingStaleHadIt:
+			err = errors.New("the snapshot taken while the approval was open did not list it")
+		case chat.PendingBroughtBack:
+			err = errors.New("a snapshot from before the answer brought the approval back")
 		}
 		detail = fmt.Sprintf("审批原因：%s；实时事件 %d 条", firstReason(chat), chat.Events)
 	}
-	r.step("手机新建任务，工具调用的审批在手机上批准后执行；快照里运行中的会话随之进出", err, detail)
+	r.step("手机新建任务，工具调用的审批在手机上批准后执行；快照里运行中的会话随之进出，迟到的快照不吞掉也不带回审批", err, detail)
 
 	err = nil
 	if !chat.SavedFound {
