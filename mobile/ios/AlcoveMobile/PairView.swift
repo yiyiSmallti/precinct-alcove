@@ -39,7 +39,7 @@ struct PairView: View {
         VStack(alignment: .leading, spacing: 24) {
             hero
             DesktopPath()
-            QRScanBox(ratio: 1.2) { scanned in
+            QRScanBox(ratio: 1.2, paused: busy) { scanned in
                 code = scanned
                 Task { await pair() }
             }

@@ -162,6 +162,10 @@ type DirsResponse struct {
 	Parent string     `json:"parent,omitempty"` // "" at the root
 	Home   string     `json:"home"`
 	Dirs   []DirEntry `json:"dirs"`
+	// Crumbs are the folders from the top down to Path, Path last: the
+	// home folder (named "~") when Path is in it, else the root. The host
+	// builds them in its own path format (a drive letter, "\\").
+	Crumbs []DirEntry `json:"crumbs"`
 	// Truncated is set when Path holds more folders than one listing
 	// returns (MaxDirs); the rest are left out.
 	Truncated bool `json:"truncated,omitempty"`

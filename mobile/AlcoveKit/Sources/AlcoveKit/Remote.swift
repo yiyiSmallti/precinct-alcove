@@ -81,6 +81,10 @@ public final class RemoteSession: @unchecked Sendable {
     private var handlers: [UUID: @Sendable (RemoteNotification) -> Void] = [:]
     private var closeHandlers: [UUID: @Sendable (Error?) -> Void] = [:]
     private var ended: Error??
+    /// Settings writes run one at a time: each reads the desktop's settings
+    /// and saves them whole, so two at once would undo one another.
+    private var settingsBusy = false
+    private var settingsWaiting: [CheckedContinuation<Void, Never>] = []
 
     init(peer: RemotePeer, transport: TransportKind, rpc: RPCConnection) {
         self.peer = peer
@@ -218,16 +222,40 @@ public final class RemoteSession: @unchecked Sendable {
 
     /// Changes the desktop's settings on a copy read just before, so what
     /// was changed on the desktop since the phone's last snapshot stays.
+    /// Changes from this phone wait for the one before to be saved.
     public func updateSettings(_ change: (DesktopSettings) -> DesktopSettings) async throws {
+        await settingsTurn()
+        defer { settingsDone() }
         let fresh = try await snapshot().settings
         try await saveSettings(change(fresh))
     }
 
     /// Runs tasks on model of credential id (it also becomes the default
-    /// credential).
+    /// credential, a settings write: it waits its turn like updateSettings).
     public func setModel(credentialID: String, model: String) async throws {
         struct P: Encodable { var id: String; var model: String }
+        await settingsTurn()
+        defer { settingsDone() }
         _ = try await rpc.call(RemoteMethod.credentialSetModel, P(id: credentialID, model: model), as: RPCConnection.Empty.self)
+    }
+
+    private func settingsTurn() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let now: Bool = lock.withLock {
+                if settingsBusy { settingsWaiting.append(c); return false }
+                settingsBusy = true
+                return true
+            }
+            if now { c.resume() }
+        }
+    }
+
+    private func settingsDone() {
+        let next: CheckedContinuation<Void, Never>? = lock.withLock {
+            if settingsWaiting.isEmpty { settingsBusy = false; return nil }
+            return settingsWaiting.removeFirst()
+        }
+        next?.resume()
     }
 
     /// Gives model of credential id the context size tokens, one of its

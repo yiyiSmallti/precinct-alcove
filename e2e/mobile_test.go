@@ -25,14 +25,17 @@
 //     meanwhile) shows a reply twice or still streaming. The snapshot does
 //     not list the session among the running ones while it runs, or still
 //     does once it ended, so a phone back from the background cannot tell
-//     the turn ended.
+//     the turn ended. A runtime that dies mid-turn sends no status: the
+//     phone keeps showing the conversation running.
 //  6. A desktop without a direct listener is unreachable from the phone
 //     (relay fallback), or the relay sees plaintext.
 //  7. A read-only phone can still start tasks.
 //  8. A revoked phone can still connect.
 //  9. Browsing the desktop's folders for a project: a folder is missing,
 //     hidden folders or files are listed, or a folder that is already a
-//     project is not marked with its name.
+//     project is not marked with its name. The breadcrumbs are split on
+//     the phone (a Windows path is one component there) or one of them
+//     does not list.
 //  10. A project in a new folder: the folder is not made or the project not
 //     added; the same name again reuses the folder; a name with "..", a
 //     path separator or a leading "." reaches outside the parent; a folder
@@ -44,7 +47,8 @@
 //     desktop, or removing deletes the folder's files.
 //  13. Settings saved from the phone drop keys the phone does not show (the
 //     relay address) or the proxy password the snapshot redacts; the
-//     effort, default runtime or compaction do not reach the desktop.
+//     effort, default runtime or compaction do not reach the desktop; two
+//     settings changed in quick succession save over one another.
 //  14. Switching the model on the phone does not change what the desktop
 //     runs tasks on, or the models and their efforts do not reach it.
 //  15. A read-only phone can browse folders, change projects, settings or a
@@ -57,6 +61,7 @@
 package e2e
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -78,6 +83,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
@@ -123,12 +129,19 @@ type probeOut struct {
 	// waited, and after the turn ended.
 	RunningWhileAsked bool `json:"runningWhileAsked"`
 	RunningAfter      bool `json:"runningAfter"`
+	// interrupt: a status heard after the runtime exited; whether the
+	// conversation showed as running before and after the snapshot.
+	StoppedHeard bool   `json:"stoppedHeard"`
+	BusyBefore   bool   `json:"busyBefore"`
+	BusyAfter    bool   `json:"busyAfter"`
+	Status       string `json:"status"`
 	// Folders (dirs), a project made (create-project), the settings,
 	// credentials and models (snapshot, settings, set-model).
 	Path        string                                   `json:"path"`
 	Parent      string                                   `json:"parent"`
 	Home        string                                   `json:"home"`
 	Dirs        []struct{ Name, Path, Workspace string } `json:"dirs"`
+	Crumbs      []struct{ Name, Path string }            `json:"crumbs"`
 	Workspace   struct{ ID, Name, Dir string }           `json:"workspace"`
 	Credentials []struct{ ID, Label string }             `json:"credentials"`
 	Models      []struct {
@@ -188,6 +201,47 @@ func rowsSummary(rows []probeRow) string {
 		parts = append(parts, k)
 	}
 	return strings.Join(parts, " → ")
+}
+
+// interruptOnPhone runs the probe's interrupt command and calls cut when
+// the task's approval reaches the phone.
+func interruptOnPhone(ctx context.Context, p probe, out *probeOut, cut func() error, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, p.bin, append([]string{"--state", p.state, "interrupt"}, args...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	var last string
+	var cutErr error
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		if sc.Text() == "asked" {
+			if cutErr = cut(); cutErr != nil {
+				cmd.Process.Kill()
+			}
+			continue
+		}
+		last = sc.Text()
+	}
+	runErr := cmd.Wait()
+	if cutErr != nil {
+		return cutErr
+	}
+	if err := json.Unmarshal([]byte(last), out); err != nil {
+		return fmt.Errorf("probe interrupt: %v (stdout %q, stderr %q)", runErr, last, stderr.String())
+	}
+	if !out.OK {
+		return errors.New(out.Error)
+	}
+	return nil
 }
 
 func sameRows(a, b []probeRow) bool {
@@ -459,6 +513,39 @@ func TestMobileClient(t *testing.T) {
 	}
 	r.step("手机上拒绝审批：命令不执行，对话里显示被拒", err, rowsSummary(chat.Live))
 
+	// 5c. The runtime goes away mid-turn, as in a crash: no status comes,
+	// and the phone settles the conversation from the next snapshot.
+	model.SetScript(shell("interrupted.txt"))
+	var cut probeOut
+	err = interruptOnPhone(ctx, phone, &cut, func() error {
+		for _, info := range desk.RunningRuntimes() {
+			if workspace.SamePath(info.Cwd, wsDir) && len(info.Running) > 0 {
+				if p := desk.Runtimes.Get(info.Key); p != nil {
+					p.Stop(time.Nanosecond) // no time to say goodbye: killed
+					return nil
+				}
+			}
+		}
+		return fmt.Errorf("no runtime of %s running a session: %+v", wsDir, desk.RunningRuntimes())
+	}, "--workspace", ws.ID, "--text", "这次运行时会中途退出")
+	if err == nil {
+		toolFailed := false
+		for _, row := range cut.Live {
+			toolFailed = toolFailed || row.Kind == "tool" && row.Done && row.IsError
+		}
+		switch {
+		case cut.StoppedHeard:
+			err = errors.New("the runtime said the session stopped: not the case under test")
+		case !cut.BusyBefore:
+			err = errors.New("conversation did not show as running before the snapshot")
+		case cut.BusyAfter || cut.Status != "idle":
+			err = fmt.Errorf("still running after the snapshot: status %q, %s", cut.Status, rowsSummary(cut.Live))
+		case !toolFailed:
+			err = fmt.Errorf("the call cut off is not shown as failed: %s", rowsSummary(cut.Live))
+		}
+	}
+	r.step("任务进行中运行时退出（没有任何状态通知）：手机按下一份快照把对话标为已停止，未完成的调用显示失败", err, rowsSummary(cut.Live))
+
 	mobileProjectsAndSettings(t, ctx, r, desk, phone, relayAddr)
 
 	// 6. A desktop behind NAT: relay only.
@@ -591,9 +678,28 @@ func mobileProjectsAndSettings(t *testing.T, ctx context.Context, r *report, des
 		var h probeOut
 		if h, err = phone.run(ctx, "dirs"); err == nil && (h.Home != home || h.Path == "") {
 			err = fmt.Errorf("home listing at %q, home %q, want %q", h.Path, h.Home, home)
+		} else if err == nil && (len(h.Crumbs) != 1 || h.Crumbs[0].Name != "~" || h.Crumbs[0].Path != h.Path) {
+			err = fmt.Errorf("home crumbs %+v", h.Crumbs)
 		}
 	}
-	r.step("手机浏览电脑上的文件夹：按名称排序，不列隐藏文件夹和文件，已是项目的标出项目名", err, detail)
+	if err == nil {
+		// The desktop builds the crumbs (a phone cannot split a Windows
+		// path): from the root down to the folder, each one listable.
+		c := listing.Crumbs
+		if len(c) < 2 || c[0].Path != "/" || c[len(c)-1].Path != root {
+			err = fmt.Errorf("crumbs %+v for %q", c, root)
+		}
+		for i := 1; err == nil && i < len(c); i++ {
+			if c[i].Path != filepath.Join(c[i-1].Path, c[i].Name) {
+				err = fmt.Errorf("crumb %+v after %+v", c[i], c[i-1])
+				break
+			}
+			if at, listErr := phone.run(ctx, "dirs", "--path", c[i].Path); listErr != nil || at.Path != c[i].Path {
+				err = fmt.Errorf("crumb %q lists %q: %v", c[i].Path, at.Path, listErr)
+			}
+		}
+	}
+	r.step("手机浏览电脑上的文件夹：按名称排序，不列隐藏文件夹和文件，已是项目的标出项目名，路径导航由电脑按自己的格式给出", err, detail)
 
 	// 10. A new folder as a project: the phone sends the parent and the
 	// name, the desktop joins them in its own path format.
@@ -712,7 +818,16 @@ func mobileProjectsAndSettings(t *testing.T, ctx context.Context, r *report, des
 			}
 		}
 	}
-	r.step("手机改电脑设置（思考强度、新会话默认运行时、自动压缩），手机看不到的设置和代理密码保持不变", err, "")
+	if err == nil {
+		// Two controls changed in quick succession: separate writes, sent
+		// at once.
+		if _, err = phone.run(ctx, "settings", "--each", "--effort", "medium", "--compaction", "on"); err == nil {
+			if got, _ := desk.Settings(); got.ReasoningEffort != "medium" || got.Compaction.Off || got.Compaction.Threshold != 60 {
+				err = fmt.Errorf("after two changes at once: effort %q, compaction %+v", got.ReasoningEffort, got.Compaction)
+			}
+		}
+	}
+	r.step("手机改电脑设置（思考强度、新会话默认运行时、自动压缩），手机看不到的设置和代理密码保持不变，连着改两项都保留", err, "")
 
 	// 14. The model.
 	snap, err := phone.run(ctx, "snapshot")

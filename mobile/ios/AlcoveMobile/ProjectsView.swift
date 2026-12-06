@@ -61,7 +61,7 @@ struct NewProjectSheet: View {
     private func browser(_ l: DirsListing) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Crumbs(path: l.path, home: l.home, go: { p in Task { await go(p) } })
+                Crumbs(path: l.path, crumbs: l.crumbs, go: { p in Task { await go(p) } })
                     .padding(.top, 4)
                 if let loadError {
                     Banner(tone: .failed, text: loadError) { EmptyView() }
@@ -209,9 +209,10 @@ struct NewProjectSheet: View {
 }
 
 /// The folders from the top down to the one on screen; each takes you there.
+/// The desktop lists them: its paths may be Windows ones.
 private struct Crumbs: View {
     var path: String
-    var home: String
+    var crumbs: [DirEntry]
     var go: (String) -> Void
 
     var body: some View {
@@ -246,26 +247,6 @@ private struct Crumbs: View {
                 DispatchQueue.main.async { withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(last, anchor: .trailing) } }
             }
         }
-    }
-
-    private var crumbs: [(name: String, path: String)] {
-        var out: [(String, String)] = []
-        var rest: Substring
-        var at: String
-        if !home.isEmpty, path == home || path.hasPrefix(home + "/") {
-            out.append(("~", home))
-            rest = path.dropFirst(home.count)
-            at = home
-        } else {
-            out.append(("/", "/"))
-            rest = Substring(path)
-            at = ""
-        }
-        for part in rest.split(separator: "/") {
-            at += "/" + part
-            out.append((String(part), at))
-        }
-        return out
     }
 }
 

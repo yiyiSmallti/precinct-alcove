@@ -282,8 +282,11 @@ public struct DirsListing: Codable, Sendable, Equatable {
     public var home: String
     public var dirs: [DirEntry]
     public var truncated: Bool?
+    /// The folders from the top down to path ("~" for home), built by the
+    /// desktop in its own path format.
+    public var crumbs: [DirEntry]
 
-    enum CodingKeys: String, CodingKey { case path, parent, home, dirs, truncated }
+    enum CodingKeys: String, CodingKey { case path, parent, home, dirs, truncated, crumbs }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -292,6 +295,7 @@ public struct DirsListing: Codable, Sendable, Equatable {
         home = try c.decodeIfPresent(String.self, forKey: .home) ?? ""
         dirs = try c.decodeIfPresent([DirEntry].self, forKey: .dirs) ?? []
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated)
+        crumbs = try c.decodeIfPresent([DirEntry].self, forKey: .crumbs) ?? []
     }
 }
 

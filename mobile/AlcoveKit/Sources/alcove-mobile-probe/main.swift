@@ -6,11 +6,12 @@
 //   alcove-mobile-probe --state DIR [--name NAME] pair CODE
 //   alcove-mobile-probe --state DIR snapshot
 //   alcove-mobile-probe --state DIR chat --workspace ID --text TEXT [--approve OUTCOME] [--timeout SECONDS]
+//   alcove-mobile-probe --state DIR interrupt --workspace ID --text TEXT [--timeout SECONDS]
 //   alcove-mobile-probe --state DIR dirs [--path PATH]
 //   alcove-mobile-probe --state DIR create-project --dir DIR [--title NAME] [--folder NAME]
 //   alcove-mobile-probe --state DIR rename-project --id ID --title NAME
 //   alcove-mobile-probe --state DIR remove-project --id ID
-//   alcove-mobile-probe --state DIR settings [--effort E] [--runtime KIND] [--compaction on|off] [--threshold N]
+//   alcove-mobile-probe --state DIR settings [--effort E] [--runtime KIND] [--compaction on|off] [--threshold N] [--each]
 //   alcove-mobile-probe --state DIR set-model --credential ID --model MODEL
 //   alcove-mobile-probe --state DIR set-context --credential ID --model MODEL --tokens N
 import AlcoveKit
@@ -193,7 +194,8 @@ do {
         let l = try await session.dirs(path: path)
         session.close()
         emit(["ok": true, "path": l.path, "parent": l.parent ?? "", "home": l.home, "truncated": l.truncated ?? false,
-              "dirs": l.dirs.map { ["name": $0.name, "path": $0.path, "workspace": $0.workspace ?? ""] }])
+              "dirs": l.dirs.map { ["name": $0.name, "path": $0.path, "workspace": $0.workspace ?? ""] },
+              "crumbs": l.crumbs.map { ["name": $0.name, "path": $0.path] }])
 
     case "create-project":
         guard let dir = option("--dir") else { throw ProbeError(message: "create-project needs --dir") }
@@ -222,16 +224,25 @@ do {
     case "settings":
         let effort = option("--effort"), runtime = option("--runtime")
         let compaction = option("--compaction"), threshold = option("--threshold").flatMap { Int($0) }
-        let session = try await connectFirst(local)
-        try await session.updateSettings { s in
-            var s = s
-            if let effort { s = s.withEffort(effort) }
-            if let runtime { s = s.withDefaultRuntime(runtime) }
-            if compaction != nil || threshold != nil {
+        var changes: [@Sendable (DesktopSettings) -> DesktopSettings] = []
+        if let effort { changes.append { $0.withEffort(effort) } }
+        if let runtime { changes.append { $0.withDefaultRuntime(runtime) } }
+        if compaction != nil || threshold != nil {
+            changes.append { s in
                 let cur = s.compactionThreshold == 0 ? DesktopSettings.defaultThreshold : s.compactionThreshold
-                s = s.withCompaction(off: compaction.map { $0 == "off" } ?? s.compactionOff, threshold: threshold ?? cur)
+                return s.withCompaction(off: compaction.map { $0 == "off" } ?? s.compactionOff, threshold: threshold ?? cur)
             }
-            return s
+        }
+        let session = try await connectFirst(local)
+        if args.contains("--each") {
+            // One write per change, all at once, as quick taps on the
+            // phone's controls send them.
+            try await withThrowingTaskGroup(of: Void.self) { g in
+                for c in changes { g.addTask { try await session.updateSettings(c) } }
+                try await g.waitForAll()
+            }
+        } else {
+            try await session.updateSettings { s in changes.reduce(s) { $1($0) } }
         }
         let snap = try await session.snapshot()
         session.close()
@@ -334,6 +345,63 @@ do {
               "runningWhileAsked": runningWhileAsked ?? false,
               "runningAfter": runningSessions(snap).contains(sent.sessionId),
               "taskListed": (snap.tasks[ws] ?? []).contains { $0.id == sent.sessionId }])
+
+    case "interrupt":
+        // A turn whose runtime goes away mid-call: when its approval comes
+        // the probe prints "asked" and waits; the test kills the runtime.
+        // Then it settles the conversation as the app does: the statuses
+        // heard, corrected by a snapshot.
+        guard let ws = option("--workspace"), let text = option("--text") else {
+            throw ProbeError(message: "interrupt needs --workspace and --text")
+        }
+        let timeout = Double(option("--timeout") ?? "120") ?? 120
+        let session = try await connectFirst(local)
+        let inbox = Inbox()
+        session.onNotification { inbox.push($0) }
+        session.onClose { _ in inbox.close() }
+        let sent = try await session.send(workspaceID: ws, sessionID: nil, text: text)
+        let sid = sent.sessionId
+        let fold = TranscriptSession(id: sid)
+        var statuses = SessionStatuses()
+        var asked = false, exited = false, stoppedHeard = false
+        func take(_ e: RuntimeEventPush) {
+            if e.method == "session.status" {
+                let s = TranscriptSession.sessionOf(e.params)
+                statuses.note(s, e.params["status"].string)
+                if exited, s == sid, e.params["status"].string != "running" { stoppedHeard = true }
+            }
+            fold.apply(method: e.method, params: e.params)
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while !exited, Date() < deadline {
+            guard let n = await inbox.next(timeout: deadline.timeIntervalSinceNow) else { break }
+            switch n {
+            case .event(let e):
+                take(e)
+            case .approvalNew(let pa) where pa.request.sessionId == sid && !asked:
+                asked = true
+                print("asked")
+                fflush(stdout)
+            case .runtimeExit:
+                exited = asked
+                fold.exited()
+            default:
+                break
+            }
+        }
+        guard exited else { throw ProbeError(message: asked ? "the runtime did not exit" : "no approval came") }
+        // Anything the runtime said on its way out.
+        while let n = await inbox.next(timeout: 1) {
+            if case .event(let e) = n { take(e) }
+        }
+        let before = fold.busy
+        let mark = statuses.mark
+        let snap = try await session.snapshot()
+        let stopped = statuses.reconcile(snap, mark: mark)
+        if stopped.contains(sid) { fold.stopped() }
+        session.close()
+        emit(["ok": true, "sessionId": sid, "stoppedHeard": stoppedHeard, "busyBefore": before,
+              "busyAfter": fold.busy, "status": statuses[sid] ?? "", "live": fold.rows.map(rowJSON)])
 
     default:
         throw ProbeError(message: "unknown command \(command)")

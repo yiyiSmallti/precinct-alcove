@@ -133,6 +133,35 @@ public final class TranscriptSession {
         return any
     }
 
+    /// The session stopped without its turn's end reaching the phone (its
+    /// runtime exited, or the phone was away): nothing streams any more and
+    /// a call without a result never gets one, as the saved copy shows it.
+    @discardableResult
+    public func stopped() -> Bool {
+        var changed = false
+        if status == "running" { status = "idle"; changed = true }
+        for en in Array(live.values) + Array(think.values) { en.streaming = false; changed = true }
+        live = [:]; think = [:]
+        for en in calls.values { dropCall(en); changed = true } // never made
+        calls = [:]
+        for (cid, en) in compactions where !closed.contains(cid) {
+            en.streaming = false
+            closed.insert(cid)
+            changed = true
+        }
+        for e in entries where e.kind == .tool && !e.done {
+            e.done = true
+            e.isError = true
+            if e.result.isEmpty { e.result = "没有结果（运行时已退出）" }
+            changed = true
+        }
+        return changed
+    }
+
+    /// Whether the conversation shows as running: its status, or a reply
+    /// still streaming or a call or subagent not finished.
+    public var busy: Bool { running || entries.contains { $0.streaming || $0.busy } }
+
     public var agentsRunning: Int { entries.filter { !$0.agent.isEmpty && $0.agentStatus == "running" }.count }
 
     /// Folds one runtime notification and reports whether anything visible

@@ -774,7 +774,7 @@ func (a *App) listDirs(dir string) (*mesh.DirsResponse, error) {
 		}
 		return ""
 	}
-	out := &mesh.DirsResponse{Path: dir, Home: home, Dirs: []mesh.DirEntry{}}
+	out := &mesh.DirsResponse{Path: dir, Home: home, Dirs: []mesh.DirEntry{}, Crumbs: dirCrumbs(dir, home)}
 	if parent := filepath.Dir(dir); parent != dir {
 		out.Parent = parent
 	}
@@ -800,6 +800,31 @@ func (a *App) listDirs(dir string) (*mesh.DirsResponse, error) {
 		out.Dirs, out.Truncated = out.Dirs[:mesh.MaxDirs], true
 	}
 	return out, nil
+}
+
+// dirCrumbs lists the folders from the top down to dir: the home folder
+// ("~") when dir is in it, else the root (a drive's on Windows), each
+// with its path in this host's format.
+func dirCrumbs(dir, home string) []mesh.DirEntry {
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	var out []mesh.DirEntry
+	for d := dir; ; {
+		if home != "" && workspace.SamePath(d, home) {
+			out = append(out, mesh.DirEntry{Name: "~", Path: d})
+			break
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			out = append(out, mesh.DirEntry{Name: d, Path: d})
+			break
+		}
+		out = append(out, mesh.DirEntry{Name: filepath.Base(d), Path: d})
+		d = parent
+	}
+	slices.Reverse(out)
+	return out
 }
 
 func (a *App) broadcastEvent(runtimeID string, e alrt.Event) {

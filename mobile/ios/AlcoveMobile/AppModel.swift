@@ -23,8 +23,9 @@ final class AppModel {
     private(set) var snapshot: RemoteSnapshot?
     private(set) var approvals: [PendingApproval] = []
     private(set) var questions: [PendingQuestion] = []
-    /// Last reported status per session ("running", "idle", …).
-    private(set) var liveStatus: [String: String] = [:]
+    /// Status per session ("running", "idle", …): as reported, corrected
+    /// by each snapshot.
+    private(set) var statuses = SessionStatuses()
     private(set) var startupError: String?
     /// The first pairing stays on screen until its safety number is
     /// acknowledged, instead of jumping home as soon as it is trusted.
@@ -38,9 +39,6 @@ final class AppModel {
     /// shows the turn so far. The saved transcript plus these, deduplicated
     /// by seq, is the whole conversation.
     private var buffers: [String: [(String, JSONValue)]] = [:]
-    /// Sessions whose status arrived since connecting, until the first
-    /// snapshot: theirs is newer than the snapshot's.
-    private var statusSeen: Set<String>?
     private var generation = 0
     private var retry: Task<Void, Never>?
     private var retryDelay: Double = 1
@@ -150,7 +148,7 @@ final class AppModel {
         snapshot = nil
         approvals = []
         questions = []
-        liveStatus = [:]
+        statuses = SessionStatuses()
         transcripts = [:]
         buffers = [:]
         if connect { self.connect() }
@@ -226,7 +224,6 @@ final class AppModel {
         }
         // Statuses and events may have been missed while away: take the
         // running sessions from the snapshot, then refold open tasks.
-        statusSeen = []
         for t in transcripts.values { t.gapped = true }
         Task {
             await refresh()
@@ -246,31 +243,26 @@ final class AppModel {
 
     func refresh() async {
         guard let s = session else { return }
+        let mark = statuses.mark
         do {
             let snap = try await s.snapshot()
             guard s === session else { return }
             snapshot = snap
             approvals = snap.pendingApprovals ?? []
             questions = snap.pendingQuestions ?? []
-            if let seen = statusSeen {
-                statusSeen = nil
-                reconcileStatus(snap, seen: seen)
+            // A session that stopped unheard (the phone was away, or its
+            // runtime exited mid-turn) shows as stopped, then as saved.
+            for sid in statuses.reconcile(snap, mark: mark) {
+                buffers[sid] = nil
+                if let t = transcripts[sid] {
+                    t.stopped()
+                    t.gapped = true
+                    Task { await load(t) }
+                }
             }
         } catch {
             report(error)
         }
-    }
-
-    /// A session that stopped while the phone was away told nobody: the
-    /// snapshot's running sessions say which still run. A status that
-    /// arrived since connecting is newer and stays.
-    private func reconcileStatus(_ snap: RemoteSnapshot, seen: Set<String>) {
-        let running = Set((snap.runningRuntimes ?? []).flatMap(\.running))
-        for (sid, st) in liveStatus where st == "running" && !running.contains(sid) && !seen.contains(sid) {
-            liveStatus[sid] = "idle"
-            buffers[sid] = nil // the desktop saved the whole turn when it ended
-        }
-        for sid in running where !seen.contains(sid) { liveStatus[sid] = "running" }
     }
 
     /// Coalesces refreshes asked for by a burst of notifications.
@@ -343,7 +335,7 @@ final class AppModel {
     func task(_ ws: String, _ id: String) -> TaskMeta? { snapshot?.tasks[ws]?.first { $0.id == id } }
 
     func isRunning(_ sessionID: String) -> Bool {
-        transcripts[sessionID]?.running ?? (liveStatus[sessionID] == "running")
+        transcripts[sessionID]?.running ?? (statuses[sessionID] == "running")
     }
 
     var runtimes: [RuntimeInfo] { snapshot?.runningRuntimes ?? [] }
@@ -370,6 +362,8 @@ final class AppModel {
             for t in transcripts.values where workspace(t.workspaceID)?.dir == x.key.Cwd {
                 t.exited()
             }
+            // Its sessions stop without a status of their own: the
+            // snapshot no longer lists them running (refresh settles them).
             scheduleRefresh()
         case .approvalNew(let a):
             if !approvals.contains(where: { $0.id == a.id }) {
@@ -394,16 +388,15 @@ final class AppModel {
         let sid = TranscriptSession.sessionOf(e.params)
         if e.method == "session.status" {
             let st = e.params["status"].string
-            let was = liveStatus[sid]
-            liveStatus[sid] = st
-            statusSeen?.insert(sid)
+            let was = statuses[sid]
+            statuses.note(sid, st)
             if st != was { scheduleRefresh() } // a new task, a new title, a finished turn
             if st != "running", transcripts[sid] == nil {
                 // The desktop saves the transcript at the end of a turn.
                 let key = sid
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(10))
-                    if self?.liveStatus[key] != "running" { self?.buffers[key] = nil }
+                    if self?.statuses[key] != "running" { self?.buffers[key] = nil }
                 }
             }
         }
@@ -453,7 +446,7 @@ final class AppModel {
             let r = try await s.transcript(workspaceID: t.workspaceID, taskID: t.sessionID)
             guard s === session else { return }
             let pending = buffers.removeValue(forKey: t.sessionID) ?? []
-            t.finishLoad(saved: r.found ? r.snapshot : nil, buffered: pending, status: liveStatus[t.sessionID])
+            t.finishLoad(saved: r.found ? r.snapshot : nil, buffered: pending, status: statuses[t.sessionID])
         } catch {
             t.failLoad(error.localizedDescription)
         }
@@ -629,7 +622,7 @@ final class TaskTranscript {
         }
         for (m, p) in buffered + queued { _ = fold.apply(method: m, params: p) }
         queued = []
-        // The app's status survives reconnects (reconcileStatus); the
+        // The app's status is corrected by each snapshot; the
         // fold's may predate a turn that ended while away.
         if let liveStatus { fold.status = liveStatus }
         loading = false
@@ -661,6 +654,11 @@ final class TaskTranscript {
 
     func exited() {
         if fold.exited() { sync() }
+    }
+
+    /// The session stopped without its turn's end reaching the phone.
+    func stopped() {
+        if fold.stopped() { sync() }
     }
 
     /// Streaming chunks arrive many times a second; redraw at most ~20 fps.

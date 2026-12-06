@@ -1,11 +1,13 @@
 import AVFoundation
 import SwiftUI
 
-/// The camera box on the pairing page: asks for the camera, then reads the
-/// first Alcove pairing QR code it sees.
+/// The camera box on the pairing page: asks for the camera, then hands
+/// over each new Alcove pairing QR code it sees while not paused.
 struct QRScanBox: View {
     /// Width over height.
     var ratio: CGFloat = 1
+    /// Set while a code is being tried.
+    var paused = false
     var onCode: (String) -> Void
     @State private var state: CameraState = .checking
 
@@ -15,7 +17,7 @@ struct QRScanBox: View {
         ZStack {
             switch state {
             case .ready:
-                QRScannerView(onCode: onCode)
+                QRScannerView(paused: paused, onCode: onCode)
                 Viewfinder()
             case .checking:
                 Spinner(size: 22, color: Pc.termInk)
@@ -92,16 +94,21 @@ private struct Brackets: Shape {
 }
 
 private struct QRScannerView: UIViewRepresentable {
+    var paused: Bool
     var onCode: (String) -> Void
 
     func makeUIView(context: Context) -> ScannerView {
         let v = ScannerView()
         v.onCode = onCode
+        v.paused = paused
         v.start()
         return v
     }
 
-    func updateUIView(_ v: ScannerView, context: Context) { v.onCode = onCode }
+    func updateUIView(_ v: ScannerView, context: Context) {
+        v.onCode = onCode
+        v.paused = paused
+    }
 
     static func dismantleUIView(_ v: ScannerView, coordinator: ()) { v.stop() }
 }
@@ -109,8 +116,11 @@ private struct QRScannerView: UIViewRepresentable {
 private final class ScannerView: UIView, AVCaptureMetadataOutputObjectsDelegate {
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     var onCode: ((String) -> Void)?
+    var paused = false
     private let session = AVCaptureSession()
-    private var delivered = false
+    /// The code handed over last. It stays in view after a failed try; the
+    /// page has it in its field to try again, so only a new code goes.
+    private var last: String?
 
     func start() {
         guard let device = AVCaptureDevice.default(for: .video),
@@ -137,8 +147,8 @@ private final class ScannerView: UIView, AVCaptureMetadataOutputObjectsDelegate 
         let code = objects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }.first { $0.hasPrefix("alcove-pair:") }
         guard let code else { return }
         MainActor.assumeIsolated {
-            guard !delivered else { return }
-            delivered = true
+            guard !paused, code != last else { return }
+            last = code
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             onCode?(code)
         }
