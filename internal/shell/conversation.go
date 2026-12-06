@@ -463,23 +463,28 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 			fold := j < len(es) && len(steps) >= 2 && settled(steps, asked)
 			key := "fold:" + e.Key
 			open := !fold || tk.open[key]
-			// A turn that failed or was stopped says so under the fold, with
-			// why: the fold's line counts only what the steps did.
-			var ended []*events.Entry
+			// What went wrong outside the calls stays in view under the fold,
+			// with why: a turn that failed or was stopped, a compaction that
+			// failed. The fold's line counts only the calls.
+			var kept []*events.Entry
 			if fold {
 				for _, st := range steps {
-					if st.Kind == events.Notice {
-						ended = append(ended, st)
+					if st.Kind == events.Notice || st.Kind == events.Compaction && st.IsError {
+						kept = append(kept, st)
 					}
 				}
 			}
 			ui.Column(c).Key("trace:" + e.Key).Children(func() {
-				if fold && foldStep(c, pal, key, steps, open, len(ended) == 0) {
+				if fold && foldStep(c, pal, key, steps, open, len(kept) == 0) {
 					tk.open[key] = !open
 				}
 				if !open {
-					for k, st := range ended {
-						noticeStep(c, pal, st, false, k == len(ended)-1)
+					for k, st := range kept {
+						if last := k == len(kept)-1; st.Kind == events.Compaction {
+							s.compactionStep(c, pal, tk, st, false, last)
+						} else {
+							noticeStep(c, pal, st, false, last)
+						}
 					}
 					return
 				}
@@ -594,10 +599,13 @@ func settled(steps []*events.Entry, asked map[*events.Entry]bool) bool {
 // under it).
 func foldStep(c *ui.Context, pal *palette, key string, steps []*events.Entry, open, alone bool) bool {
 	t := c.Theme()
-	what, calls, failed := foldSummary(steps)
+	what, calls, failed, stopped := foldSummary(steps)
 	count := fmt.Sprintf("%d 步", calls)
 	if failed > 0 {
 		count += fmt.Sprintf("，%d 步出错", failed)
+	}
+	if stopped > 0 {
+		count += fmt.Sprintf("，%d 步已停止", stopped)
 	}
 	return step(c, pal, key, "做完的 "+count, true, !open && alone, open, true, func() {
 		node(c, pal, pal.done.Alpha(0.45), ui.Transparent, func() { stateMark(c, pal, markDone) })
@@ -609,8 +617,9 @@ func foldStep(c *ui.Context, pal *palette, key string, steps []*events.Entry, op
 
 // foldSummary says what a run of steps did, a phrase for each kind of call
 // in the order they first came (读了 2026-07.csv，写了 report/Q3.md，运行了 3
-// 条命令), with how many calls it made and how many of them failed.
-func foldSummary(steps []*events.Entry) (what string, calls, failed int) {
+// 条命令), with how many calls it made, how many of them failed and how many
+// subagents were stopped before they finished.
+func foldSummary(steps []*events.Entry) (what string, calls, failed, stopped int) {
 	type kind struct {
 		verb, last string
 		n          int
@@ -622,8 +631,11 @@ func foldSummary(steps []*events.Entry) (what string, calls, failed int) {
 			continue
 		}
 		calls++
-		if e.IsError || e.AgentStatus == "error" {
+		switch {
+		case e.IsError || e.AgentStatus == "error":
 			failed++
+		case e.AgentStatus == "stopped":
+			stopped++
 		}
 		verb := toolVerb(e.ToolName)
 		k := seen[verb]
@@ -639,7 +651,7 @@ func foldSummary(steps []*events.Entry) (what string, calls, failed int) {
 	for _, k := range kinds {
 		parts = append(parts, foldPhrase(k.verb, k.n, k.last))
 	}
-	return strings.Join(parts, "，"), calls, failed
+	return strings.Join(parts, "，"), calls, failed, stopped
 }
 
 // foldWords are, for the calls a fold sums up, the verb in the past and
