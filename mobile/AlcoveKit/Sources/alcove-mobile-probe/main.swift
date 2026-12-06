@@ -195,7 +195,8 @@ do {
         session.close()
         emit(["ok": true, "path": l.path, "parent": l.parent ?? "", "home": l.home, "truncated": l.truncated ?? false,
               "dirs": l.dirs.map { ["name": $0.name, "path": $0.path, "workspace": $0.workspace ?? ""] },
-              "crumbs": l.crumbs.map { ["name": $0.name, "path": $0.path] }])
+              "crumbs": l.crumbs.map { ["name": $0.name, "path": $0.path] },
+              "places": l.places.map { ["name": $0.name, "path": $0.path] }])
 
     case "create-project":
         guard let dir = option("--dir") else { throw ProbeError(message: "create-project needs --dir") }
@@ -387,8 +388,9 @@ do {
         let sid = sent.sessionId
         let fold = TranscriptSession(id: sid)
         var statuses = SessionStatuses()
-        var asked = false, exited = false, stoppedHeard = false
+        var asked = false, exited = false, stoppedHeard = false, owned = false
         func take(_ e: RuntimeEventPush) {
+            statuses.ran(TranscriptSession.sessionOf(e.params), on: e.runtimeID)
             if e.method == "session.status" {
                 let s = TranscriptSession.sessionOf(e.params)
                 statuses.note(s, e.params["status"].string)
@@ -406,9 +408,11 @@ do {
                 asked = true
                 print("asked")
                 fflush(stdout)
-            case .runtimeExit:
+            case .runtimeExit(let x):
                 exited = asked
-                fold.exited()
+                // As the app: only the exited runtime's conversations.
+                owned = statuses.runs(sid, on: x.runtimeId)
+                if owned { fold.exited() }
             default:
                 break
             }
@@ -424,7 +428,7 @@ do {
         let stopped = statuses.reconcile(snap, mark: mark)
         if stopped.contains(sid) { fold.stopped() }
         session.close()
-        emit(["ok": true, "sessionId": sid, "stoppedHeard": stoppedHeard, "busyBefore": before,
+        emit(["ok": true, "sessionId": sid, "stoppedHeard": stoppedHeard, "owned": owned, "busyBefore": before,
               "busyAfter": fold.busy, "status": statuses[sid] ?? "", "live": fold.rows.map(rowJSON)])
 
     default:

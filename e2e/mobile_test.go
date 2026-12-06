@@ -35,9 +35,9 @@
 //  8. A revoked phone can still connect.
 //  9. Browsing the desktop's folders for a project: a folder is missing,
 //     hidden folders or files are listed, or a folder that is already a
-//     project is not marked with its name. The breadcrumbs are split on
-//     the phone (a Windows path is one component there) or one of them
-//     does not list.
+//     project is not marked with its name. The breadcrumbs or the common
+//     locations are taken apart on the phone (a Windows path is one
+//     component there), or a breadcrumb does not list.
 //  10. A project in a new folder: the folder is not made or the project not
 //     added; the same name again reuses the folder; a name with "..", a
 //     path separator or a leading "." reaches outside the parent; a folder
@@ -140,6 +140,7 @@ type probeOut struct {
 	// interrupt: a status heard after the runtime exited; whether the
 	// conversation showed as running before and after the snapshot.
 	StoppedHeard bool   `json:"stoppedHeard"`
+	Owned        bool   `json:"owned"`
 	BusyBefore   bool   `json:"busyBefore"`
 	BusyAfter    bool   `json:"busyAfter"`
 	Status       string `json:"status"`
@@ -150,6 +151,7 @@ type probeOut struct {
 	Home        string                                   `json:"home"`
 	Dirs        []struct{ Name, Path, Workspace string } `json:"dirs"`
 	Crumbs      []struct{ Name, Path string }            `json:"crumbs"`
+	Places      []struct{ Name, Path string }            `json:"places"`
 	Workspace   struct{ ID, Name, Dir string }           `json:"workspace"`
 	Credentials []struct{ ID, Label string }             `json:"credentials"`
 	Models      []struct {
@@ -550,6 +552,8 @@ func TestMobileClient(t *testing.T) {
 		switch {
 		case cut.StoppedHeard:
 			err = errors.New("the runtime said the session stopped: not the case under test")
+		case !cut.Owned:
+			err = errors.New("the phone did not tie the session to the runtime that exited")
 		case !cut.BusyBefore:
 			err = errors.New("conversation did not show as running before the snapshot")
 		case cut.BusyAfter || cut.Status != "idle":
@@ -694,6 +698,28 @@ func mobileProjectsAndSettings(t *testing.T, ctx context.Context, r *report, des
 			err = fmt.Errorf("home listing at %q, home %q, want %q", h.Path, h.Home, home)
 		} else if err == nil && (len(h.Crumbs) != 1 || h.Crumbs[0].Name != "~" || h.Crumbs[0].Path != h.Path) {
 			err = fmt.Errorf("home crumbs %+v", h.Crumbs)
+		} else if err == nil {
+			// Common locations: the folders holding projects, from the
+			// desktop (a phone cannot take a Windows path apart).
+			want := map[string]bool{}
+			wss, _ := desk.Workspaces.All()
+			for _, w := range wss {
+				if p := filepath.Dir(w.Dir); p != home && filepath.Dir(p) != p {
+					want[p] = true
+				}
+			}
+			got := map[string]bool{}
+			for _, p := range h.Places {
+				got[p.Path] = p.Name == filepath.Base(p.Path)
+			}
+			for p := range want {
+				if !got[p] && len(want) <= 4 {
+					err = fmt.Errorf("common locations %+v, missing %q", h.Places, p)
+				}
+			}
+			if err == nil && (len(h.Places) == 0 || !got[root]) {
+				err = fmt.Errorf("common locations %+v, want %q among them", h.Places, root)
+			}
 		}
 	}
 	if err == nil {

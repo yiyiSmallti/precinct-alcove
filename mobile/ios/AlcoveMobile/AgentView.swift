@@ -82,7 +82,7 @@ struct AgentView: View {
         NavigationStack(path: $path) {
             Group {
                 if let c = current {
-                    ConversationScreen(conversation: c, answering: $answering).id(c)
+                    ConversationScreen(conversation: c, answering: $answering) { path.append(.pair) }.id(c)
                 } else {
                     AgentHome(target: $target, answering: $answering, open: open, showAll: { setDrawer(true) }) { path.append(.pair) }
                 }

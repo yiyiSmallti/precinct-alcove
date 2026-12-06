@@ -20,12 +20,14 @@ struct ConversationScreen: View {
     @Environment(AppModel.self) private var model
     var conversation: OpenConversation
     @Binding var answering: PendingQuestion?
+    /// Opens pairing, for when the desktop no longer trusts this phone.
+    var onRepair: () -> Void
     @State private var transcript: TaskTranscript?
 
     var body: some View {
         Group {
             if let transcript {
-                Conversation(transcript: transcript, agent: agent, answering: $answering)
+                Conversation(transcript: transcript, agent: agent, answering: $answering, onRepair: onRepair)
             } else {
                 Spinner(size: 22).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -47,6 +49,7 @@ private struct Conversation: View {
     var transcript: TaskTranscript
     var agent: String
     @Binding var answering: PendingQuestion?
+    var onRepair: () -> Void
     @State private var atBottom = true
     /// Set by sending: the list keeps up with the reply until you scroll.
     @State private var following = false
@@ -63,7 +66,7 @@ private struct Conversation: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    LinkStatus(onRepair: {})
+                    LinkStatus(onRepair: onRepair)
                     ConversationIntro(workspace: transcript.workspaceID, session: transcript.sessionID, agent: agent)
                         .padding(.bottom, 6)
                     if transcript.loading, transcript.rows.isEmpty {

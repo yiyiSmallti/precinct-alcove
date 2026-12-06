@@ -162,6 +162,11 @@ public final class TranscriptSession {
     /// still streaming or a call or subagent not finished.
     public var busy: Bool { running || entries.contains { $0.streaming || $0.busy } }
 
+    /// The sessions of the subagents still running.
+    public var runningAgents: [String] {
+        entries.filter { !$0.agent.isEmpty && $0.agentStatus == "running" }.map(\.agent)
+    }
+
     public var agentsRunning: Int { entries.filter { !$0.agent.isEmpty && $0.agentStatus == "running" }.count }
 
     /// Folds one runtime notification and reports whether anything visible

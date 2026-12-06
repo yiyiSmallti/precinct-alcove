@@ -66,18 +66,18 @@ struct NewProjectSheet: View {
                 if let loadError {
                     Banner(tone: .failed, text: loadError) { EmptyView() }
                 }
-                if l.path == l.home, !places(l).isEmpty {
+                if l.path == l.home, !l.places.isEmpty {
                     SectionTitle("常用位置")
                     PaperGroup {
-                        ForEach(Array(places(l).enumerated()), id: \.offset) { i, p in
+                        ForEach(Array(l.places.enumerated()), id: \.offset) { i, p in
                             if i > 0 { GroupDivider(inset: 60) }
-                            FolderRow(icon: "folder.badge.gearshape", name: (p as NSString).lastPathComponent, detail: display(p)) {
-                                Task { await go(p) }
+                            FolderRow(icon: "folder.badge.gearshape", name: p.name, detail: display(p.path)) {
+                                Task { await go(p.path) }
                             }
                         }
                     }
                 }
-                SectionTitle(l.path == l.home ? "主目录" : (l.path as NSString).lastPathComponent)
+                SectionTitle(l.path == l.home ? "主目录" : l.crumbs.last?.name ?? l.path)
                 PaperGroup {
                     if let parent = l.parent {
                         FolderRow(icon: "arrow.turn.left.up", name: "上一级", detail: display(parent), quiet: true) {
@@ -147,21 +147,12 @@ struct NewProjectSheet: View {
         .overlay(alignment: .top) { Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale) }
     }
 
-    /// Where projects already are (their parent folders), most used first.
-    private func places(_ l: DirsListing) -> [String] {
-        var count: [String: Int] = [:]
-        for w in model.projects {
-            let parent = (w.dir as NSString).deletingLastPathComponent
-            if parent != l.home, parent != "/" { count[parent, default: 0] += 1 }
-        }
-        return count.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(4).map(\.key)
-    }
-
-    /// A desktop path as the phone shows it: the home folder as ~.
+    /// A desktop path as the phone shows it: the home folder as ~ (a
+    /// Windows desktop separates with a backslash).
     private func display(_ path: String) -> String {
         guard let home = listing?.home, !home.isEmpty else { return path }
         if path == home { return "~" }
-        if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+        if path.hasPrefix(home + "/") || path.hasPrefix(home + "\\") { return "~" + path.dropFirst(home.count) }
         return path
     }
 

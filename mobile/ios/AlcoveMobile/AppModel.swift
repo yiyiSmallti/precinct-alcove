@@ -358,7 +358,9 @@ final class AppModel {
         case .event(let e):
             route(e)
         case .runtimeExit(let x):
-            for t in transcripts.values where workspace(t.workspaceID)?.dir == x.key.Cwd {
+            // Only its own conversations: another runtime of the same
+            // folder may still be running subagents.
+            for t in transcripts.values where t.runs(on: x.runtimeId, statuses) {
                 t.exited()
             }
             // Its sessions stop without a status of their own: the
@@ -377,6 +379,9 @@ final class AppModel {
 
     private func route(_ e: RuntimeEventPush) {
         let sid = TranscriptSession.sessionOf(e.params)
+        // Checked first: an observed write on every streamed chunk would
+        // redraw whatever reads statuses.
+        if !e.runtimeID.isEmpty, !statuses.runs(sid, on: e.runtimeID) { statuses.ran(sid, on: e.runtimeID) }
         if e.method == "session.status" {
             let st = e.params["status"].string
             let was = statuses[sid]
@@ -646,6 +651,12 @@ final class TaskTranscript {
 
     func exited() {
         if fold.exited() { sync() }
+    }
+
+    /// Whether the conversation or one of its running subagents is on
+    /// runtimeID.
+    func runs(on runtimeID: String, _ statuses: SessionStatuses) -> Bool {
+        statuses.runs(sessionID, on: runtimeID) || fold.runningAgents.contains { statuses.runs($0, on: runtimeID) }
     }
 
     /// The session stopped without its turn's end reaching the phone.

@@ -774,7 +774,7 @@ func (a *App) listDirs(dir string) (*mesh.DirsResponse, error) {
 		}
 		return ""
 	}
-	out := &mesh.DirsResponse{Path: dir, Home: home, Dirs: []mesh.DirEntry{}, Crumbs: dirCrumbs(dir, home)}
+	out := &mesh.DirsResponse{Path: dir, Home: home, Dirs: []mesh.DirEntry{}, Crumbs: dirCrumbs(dir, home), Places: workspaceParents(wss, home)}
 	if parent := filepath.Dir(dir); parent != dir {
 		out.Parent = parent
 	}
@@ -800,6 +800,34 @@ func (a *App) listDirs(dir string) (*mesh.DirsResponse, error) {
 		out.Dirs, out.Truncated = out.Dirs[:mesh.MaxDirs], true
 	}
 	return out, nil
+}
+
+// workspaceParents lists the folders that hold workspaces, most first
+// (then by path), leaving out home and the root, at most four: in this
+// host's path format, which a controller cannot take apart itself.
+func workspaceParents(wss []workspace.Workspace, home string) []mesh.DirEntry {
+	count := map[string]int{}
+	for _, w := range wss {
+		parent := filepath.Dir(w.Dir)
+		if parent == w.Dir || filepath.Dir(parent) == parent || home != "" && workspace.SamePath(parent, home) {
+			continue
+		}
+		count[parent]++
+	}
+	out := make([]mesh.DirEntry, 0, len(count))
+	for p := range count {
+		out = append(out, mesh.DirEntry{Name: filepath.Base(p), Path: p})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if count[out[i].Path] != count[out[j].Path] {
+			return count[out[i].Path] > count[out[j].Path]
+		}
+		return out[i].Path < out[j].Path
+	})
+	if len(out) > 4 {
+		out = out[:4]
+	}
+	return out
 }
 
 // dirCrumbs lists the folders from the top down to dir: the home folder
