@@ -112,11 +112,15 @@ func main() {
 	})
 	mygo.App.WhenReady(func() {
 		opts := mygo.WindowOptions{Title: "Alcove", Width: 1280, Height: 800, MinWidth: 960, MinHeight: 600, Content: ui.View(s.View)}
-		if runtime.GOOS == "darwin" {
-			// The sidebar sits on the window's material, with the traffic
-			// lights over it, as native Mac apps do.
+		// The window's ground is the system's material, as the Precinct
+		// design system has it: Liquid Glass on the Mac, with the sidebar
+		// on it and the traffic lights over it; Mica on Windows 11.
+		switch runtime.GOOS {
+		case "darwin":
 			opts.TitleBarStyle = mygo.TitleBarHidden
 			opts.Vibrancy = mygo.VibrancySidebar
+		case "windows":
+			opts.Vibrancy = mygo.VibrancyMica
 		}
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
@@ -159,14 +163,6 @@ func main() {
 		s.SaveFile = func(name string) (string, error) {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出诊断包", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Zip", Extensions: []string{"zip"}}}})
-		}
-		s.PickImage = func() (string, error) {
-			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择壁纸图片",
-				Filters: []mygo.FileFilter{{Name: "图片", Extensions: []string{"jpg", "jpeg", "png", "webp", "gif"}}}})
-			if err != nil || len(files) == 0 {
-				return "", err
-			}
-			return files[0], nil
 		}
 		s.PickFile = func() (string, error) {
 			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择插件包",

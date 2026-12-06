@@ -968,7 +968,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 			info := fmt.Sprintf("正在远程控制「%s」 · 端到端加密（%s · %s） · 安全码 %s",
 				s.remote.activeName, tr, roleLabel, s.remote.activeSafety)
 			ui.Text(c, info).FontSize(12.5).FontWeight(500).TextColor(t.Text).Grow(1).SingleLine().Ellipsis("…")
-			if ui.Button(c, "刷新").Clicked() {
+			if flatButton(c, "刷新").Clicked() {
 				if s.remote.activeClient == nil && s.remote.activeID != "" {
 					s.switchToDeviceLocked(s.remote.activeID)
 				} else {
@@ -987,7 +987,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 				if ui.PrimaryButton(c, "创建").Clicked() {
 					s.remoteCreateWorkspace(s.remote.newWSName, s.remote.newWSDir)
 				}
-				if ui.Button(c, "取消").Clicked() {
+				if flatButton(c, "取消").Clicked() {
 					s.remote.newWSOpen = false
 					s.remote.newWSErr = ""
 				}
@@ -1074,7 +1074,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		prefRow(c, pal, "生成本机配对码", "配对码包含本机公钥指纹、可达地址和 10 分钟有效的一次性口令，用完即失效。", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if ui.Button(c, "生成配对码").Clicked() {
+					if flatButton(c, "生成配对码").Clicked() {
 						code, exp, err := m.GeneratePairingCode(10 * time.Minute)
 						if err != nil {
 							s.remote.pairErr = describe(err)
@@ -1137,7 +1137,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Text(c, binding.Display).FontSize(13).FontWeight(600).Selectable()
 					ui.Row(c).Gap(8).Children(func() {
-						if ui.Button(c, "发现同账号在线设备").Disabled(s.remote.discoverBusy).Clicked() && !s.remote.discoverBusy {
+						if flatButton(c, "发现同账号在线设备").Disabled(s.remote.discoverBusy).Clicked() && !s.remote.discoverBusy {
 							s.remote.discoverBusy = true
 							s.remote.discoverErr = ""
 							go func() {
@@ -1154,7 +1154,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 								})
 							}()
 						}
-						if ui.Button(c, "解除绑定").Clicked() {
+						if flatButton(c, "解除绑定").Clicked() {
 							_ = m.UnbindAccount()
 							s.remote.discovered = nil
 						}
@@ -1238,7 +1238,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						if ui.PrimaryButton(c, "验证令牌并绑定").Disabled(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == "").Clicked() && !s.remote.authBusy {
 							s.runAccountBind(false)
 						}
-						if ui.Button(c, browserBtnLabel).Disabled(s.remote.authBusy || strings.TrimSpace(s.remote.authClientID) == "").Clicked() && !s.remote.authBusy {
+						if flatButton(c, browserBtnLabel).Disabled(s.remote.authBusy || strings.TrimSpace(s.remote.authClientID) == "").Clicked() && !s.remote.authBusy {
 							s.runAccountBind(true)
 						}
 					})
@@ -1284,11 +1284,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					if ui.PrimaryButton(c, "切换到此设备").Key("sw:" + p.DeviceID).Clicked() {
 						s.switchToDeviceLocked(p.DeviceID)
 					}
-					if ui.Button(c, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {
+					if flatButton(c, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {
 						_ = m.SetPeerRole(p.DeviceID, nextRole)
 						s.refreshPeers()
 					}
-					if ui.Button(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
+					if flatButton(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
 						if s.remote.activeID == p.DeviceID {
 							s.switchToDeviceLocked("")
 						}

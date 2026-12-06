@@ -100,7 +100,7 @@ func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqI
 	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
 		ui.Icon(c, icFolder).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, v.ws.Name+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-		if tk != nil && ui.Button(c, "打开任务").Clicked() {
+		if tk != nil && flatButton(c, "打开任务").Clicked() {
 			s.openTask(v, sid)
 		}
 	})

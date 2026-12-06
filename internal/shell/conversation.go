@@ -32,14 +32,7 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 	})
 	if v.browsing {
 		s.browserPane(c, pal, v)
-		return
 	}
-	m := s.moodOf(v, tk)
-	key := "home:" + v.ws.ID
-	if tk != nil {
-		key = tk.meta.ID
-	}
-	s.band(c, pal, m, key, moodWord(v, tk, m), nowLine(v, tk, m))
 }
 
 // topBar is a page's title bar on the sheet: 52 DIPs, draggable where the
@@ -82,28 +75,25 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		switch {
 		case readOnly:
-			statusPill(c, pal.subtle, "只读", false)
+			statusPill(c, pal, markRest, "只读")
 		case len(as)+len(qs) > 0 || v.waiting(tk):
-			statusPill(c, pal.waiting, "等你"+v.waitWord(tk), false)
+			statusPill(c, pal, markWait, "等你"+v.waitWord(tk))
 		case tk.err != "":
-			statusPill(c, t.Danger, "出错", false)
+			statusPill(c, pal, markFail, "出错")
 		case running:
-			statusPill(c, pal.running, "运行中", true)
+			statusPill(c, pal, markRun, "运行中")
 		case sess.AgentsRunning() > 0:
-			statusPill(c, pal.running, "子代理运行中", true)
+			statusPill(c, pal, markRun, "子代理运行中")
 		case short != nil && short.IsError:
-			statusPill(c, t.Danger, "出错", false)
+			statusPill(c, pal, markFail, "出错")
 		case short != nil:
-			statusPill(c, pal.subtle, "已停止", false)
+			statusPill(c, pal, markRest, "已停止")
 		case len(sess.Entries) > 0:
-			statusPill(c, pal.done, "已完成", false)
+			statusPill(c, pal, markDone, "已完成")
 		}
 		ui.Spacer(c)
 		s.filesChip(c, pal, v, tk)
 		s.browserToggle(c, pal, v)
-		if !v.browsing { // the browser stands where the alcove would
-			s.bandToggle(c, pal)
-		}
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
 			if tk.meta.Worktree != nil {
@@ -145,11 +135,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					ui.Text(c, msg).TextColor(t.TextMuted)
 				}
 				s.entries(c, pal, v, tk, as)
-				if tk.starting && !sess.Running() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Spinner(c).Size(13, 13).TextColor(pal.running)
-						ui.Text(c, "正在启动…").FontSize(13).TextColor(t.TextMuted)
-					})
+				// Index at the foot while she works or waits on the user.
+				if m := s.moodOf(v, tk); m == moodWorking || m == moodAsking {
+					s.indexLine(c, pal, v, tk, m)
 				}
 				// Only a turn that completed is summed up as done; one that
 				// failed or was stopped ends on its notice.

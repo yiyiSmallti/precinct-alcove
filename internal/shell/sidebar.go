@@ -1,7 +1,6 @@
 package shell
 
 import (
-	_ "embed"
 	"fmt"
 	"strings"
 	"time"
@@ -11,17 +10,27 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 )
 
-//go:embed logo.png
-var logoPNG []byte
+// Alcove's mark in the Precinct series: a niche in the wall, an arch
+// within an arch, with Index's light inside. It is drawn in two layers, as
+// an icon takes one color: the ink (the lines and a 13% tone) and the
+// institution's color (her light and particles).
+var (
+	alcoveMarkInk = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">` +
+		`<path d="M7.7 20.5v-9.3a4.3 4.3 0 0 1 8.6 0v9.3z" fill="currentColor" fill-opacity=".13" stroke="none"/>` +
+		`<path d="M5.5 20.5V11a6.5 6.5 0 0 1 13 0v9.5M3 20.5h18" stroke-width="1.35"/>` +
+		`<path d="M7.7 20.5v-9.3a4.3 4.3 0 0 1 8.6 0v9.3M12 4.5v2.4M7.4 6.4l1.56 1.76M16.6 6.4l-1.56 1.76" stroke-width=".8"/></svg>`))
+	alcoveMarkLight = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none">` +
+		`<circle cx="12" cy="15.6" r="2.7" fill-opacity=".22"/><circle cx="12" cy="15.6" r="1.55"/>` +
+		`<circle cx="9.9" cy="12.9" r=".5"/><circle cx="14.2" cy="12.3" r=".42"/><circle cx="12.7" cy="10.5" r=".34"/></svg>`))
+)
 
-// logo is the app's mark, the icon's tile without its padding.
-var logo = func() *ui.Bitmap {
-	b, err := ui.DecodeBitmap(logoPNG)
-	if err != nil {
-		panic(err)
-	}
-	return b
-}()
+// alcoveMark is Alcove's mark, size DIPs square.
+func alcoveMark(c *ui.Context, pal *palette, size float32) {
+	ui.Box(c).Size(size, size).Shrink(0).Children(func() {
+		ui.Icon(c, alcoveMarkInk).Size(size, size).TextColor(c.Theme().Text).Absolute().Top(0).Left(0)
+		ui.Icon(c, alcoveMarkLight).Size(size, size).TextColor(pal.running).Absolute().Top(0).Left(0)
+	})
+}
 
 // maxTreeTasks is how many tasks a workspace lists before 显示更多; tasks
 // that run or wait on the user, and the one shown, are always listed.
@@ -43,7 +52,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	}
 	ui.Column(c).Padding(0, 10, 4).Gap(1).Children(func() {
 		ui.Row(c).Height(40).Padding(0, 6).Gap(10).AlignItems(ui.Center).DragWindow().Children(func() {
-			ui.Image(c, logo).Size(24, 24).Shrink(0)
+			alcoveMark(c, pal, 26)
 			ui.Text(c, "Alcove").Font(pal.display).FontSize(20).FontWeight(600).LetterSpacing(0.2)
 		})
 		s.deviceSwitcher(c, pal)
@@ -114,14 +123,18 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	})
 }
 
-// newTaskButton is the sidebar's 新任务: a raised card, in the workspace
-// new tasks go to.
+// newTaskButton is the sidebar's 新任务, a new task in the workspace new
+// tasks go to: a flat fill of ink, as the other buttons.
 func (s *Shell) newTaskButton(c *ui.Context, pal *palette) bool {
 	t := c.Theme()
 	b := ui.Row(c).Key("new").Height(36).Padding(0, 10).Gap(9).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().Label("新任务").Transition(fade)
-	b.Background(pal.content.Alpha(0.72)).Border(1, pal.hairline).Shadow(0, 1, 2, 0, pal.shadow)
-	if b.Hovered() {
-		b.Background(pal.content).Shadow(0, 4, 12, -2, pal.shadow.Alpha(1.6))
+	switch {
+	case b.Pressed():
+		b.Background(pal.btnPress)
+	case b.Hovered():
+		b.Background(pal.btnHover)
+	default:
+		b.Background(pal.btn)
 	}
 	b.Children(func() {
 		ui.Icon(c, icCompose).Size(15, 15).TextColor(t.Accent)
@@ -182,7 +195,7 @@ func (s *Shell) workspaceRow(c *ui.Context, pal *palette, v *wsView) {
 	home := s.page == pageWS+v.ws.ID && v.current == ""
 	running, waiting := activity(v)
 	if listRow(c, pal, "ws:"+v.ws.ID, v.ws.Name, home, func() {
-		archTile(c, pal, initial(v.ws.Name), 20, pal.avatar)
+		wsTile(c, pal, initial(v.ws.Name), 20)
 		ui.Text(c, v.ws.Name).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
 		if v.ws.OwnerName() != workspace.Personal {
 			tag(c, pal, "组织")
@@ -194,7 +207,7 @@ func (s *Shell) workspaceRow(c *ui.Context, pal *palette, v *wsView) {
 		case waiting > 0:
 			countBadge(c, pal.waiting, waiting)
 		case running > 0 && !open:
-			ui.Spinner(c).Size(11, 11).TextColor(pal.running)
+			stateMark(c, pal, markRun)
 		}
 		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
 		target := float32(0)
@@ -366,11 +379,11 @@ func (s *Shell) taskGlyph(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 	ui.Row(c).Width(12).Justify(ui.Center).Shrink(0).Children(func() {
 		switch {
 		case v.waiting(tk):
-			dot(c, pal.waiting)
+			stateMark(c, pal, markWait)
 		case tk.session.Running() || tk.starting:
-			ui.Spinner(c).Size(11, 11).TextColor(pal.running)
+			stateMark(c, pal, markRun)
 		case tk.err != "" || short != nil && short.IsError:
-			dot(c, c.Theme().Danger)
+			stateMark(c, pal, markFail)
 		case tk.meta.Source != "" && s.avatars[tk.meta.Source] != nil && tk.meta.Source != v.ws.OwnerName():
 			avatar(c, s.avatars[tk.meta.Source], 14)
 		case tk.meta.Source != "":

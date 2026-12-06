@@ -4,16 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"image/png"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -80,7 +81,7 @@ func TestScreens(t *testing.T) {
 		s.filesMenu = true
 		s.mu.Unlock()
 		shot("task-files")
-		// The browser on its own sheet, in place of the alcove.
+		// The browser on its own sheet, beside the task.
 		s.mu.Lock()
 		s.filesMenu = false
 		v.browsing = true
@@ -97,13 +98,8 @@ func TestScreens(t *testing.T) {
 		shot("home-files")
 		time.Sleep(100 * time.Millisecond)
 		shot("home-files")
+		// A narrow window.
 		s.mu.Lock()
-		s.panels.hidden = true
-		s.mu.Unlock()
-		shot("home-band-hidden")
-		// A narrow window: the alcove steps aside for the sheet.
-		s.mu.Lock()
-		s.panels.hidden = false
 		v.current = "chat-report"
 		s.mu.Unlock()
 		tt.SetSize(1000, 720)
@@ -122,34 +118,29 @@ func TestScreens(t *testing.T) {
 		v.current = ""
 		s.mu.Unlock()
 		s.mu.Lock()
-		s.panels.hidden = false
 		s.page = PageSettings
 		s.mu.Unlock()
 		shot("settings")
 		time.Sleep(300 * time.Millisecond)
 		shot("settings")
 		s.mu.Lock()
-		s.settings.Appearance = app.Appearance{Tone: "cool", Accent: "violet", Wallpaper: noWallpaper}
+		s.settings.Appearance = app.Appearance{Accent: "#5A3F8E"}
 		s.mu.Unlock()
-		shot("settings-violet")
+		shot("settings-daizi")
 		s.mu.Lock()
 		s.page, v.current = pageWS+v.ws.ID, "chat-report"
 		s.mu.Unlock()
-		shot("task-violet")
-		s.mu.Lock()
-		s.settings.Appearance = app.Appearance{Accent: "amber", Wallpaper: noWallpaper}
-		s.mu.Unlock()
-		shot("task-amber")
-		for _, tn := range []string{"zinc", "slate", "linen", "warm", "neutral", "cool", "forest"} {
+		// The task in each institution color.
+		for _, in := range institutions {
 			s.mu.Lock()
-			s.settings.Appearance = app.Appearance{Tone: tn, Wallpaper: noWallpaper}
+			s.settings.Appearance = app.Appearance{Accent: in.hex}
 			s.mu.Unlock()
-			shot("tone-" + tn)
+			shot("accent-" + strings.ToLower(strings.TrimPrefix(in.hex, "#")))
 		}
-		// The default tone and accent without a painting: the window in
-		// black and white, on each kind of page.
+		// 松烟, the institution color that is ink: the window in black and
+		// white, on each kind of page.
 		s.mu.Lock()
-		s.settings.Appearance = app.Appearance{Wallpaper: noWallpaper}
+		s.settings.Appearance = app.Appearance{Accent: "#172027"}
 		for _, e := range tk.session.Entries {
 			if e.ToolName == "edit" || e.ToolName == "read" {
 				tk.open[e.Key] = true
@@ -182,49 +173,10 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.page, v.current = pageWS+v.ws.ID, "chat-report"
 		s.mu.Unlock()
-		// Each theme's painting on the new-task page, under a task and
-		// behind its own settings.
-		for _, sc := range scenes {
-			s.mu.Lock()
-			s.settings.Appearance = withScene(app.Appearance{}, sc)
-			s.page, v.current = pageWS+v.ws.ID, ""
-			s.mu.Unlock()
-			shot("theme-" + sc.id + "-new")
-			s.mu.Lock()
-			v.current = "chat-report"
-			s.mu.Unlock()
-			shot("theme-" + sc.id + "-task")
-			s.mu.Lock()
-			s.page, s.prefs.tab = PageSettings, tabLook
-			s.mu.Unlock()
-			shot("theme-" + sc.id + "-settings")
-		}
-		// The user's own picture, kept as a copy the size the window needs.
-		photo := filepath.Join(t.TempDir(), "photo.jpg")
-		if data, err := paintings.ReadFile("wallpapers/summer-day.jpg"); err != nil {
-			t.Fatal(err)
-		} else if err := os.WriteFile(photo, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := saveWallpaper(photo, s.customWallpaper()); err != nil {
-			t.Fatal(err)
-		}
-		wallpapers.Delete(customKey)
-		thumbs.Delete(customKey)
+		// Index at the foot of the conversation, in each mood: ready on the
+		// new-task page, at work, waiting on the user, done, and stuck.
 		s.mu.Lock()
-		s.PickImage = func() (string, error) { return "", nil }
-		s.settings.Appearance = app.Appearance{Wallpaper: customScene.id}
-		s.page, v.current = pageWS+v.ws.ID, "chat-report"
-		s.mu.Unlock()
-		shot("theme-custom-task")
-		s.mu.Lock()
-		s.page, s.prefs.tab = PageSettings, tabLook
-		s.mu.Unlock()
-		shot("theme-custom-settings")
-		// Index in the panel, in each mood: ready on the new-task page, at
-		// work, waiting on the user, done, and stuck.
-		s.mu.Lock()
-		s.settings.Appearance = withScene(app.Appearance{}, scenes[0])
+		s.settings.Appearance = app.Appearance{}
 		s.page, v.current = pageWS+v.ws.ID, ""
 		s.mu.Unlock()
 		for _, m := range []struct{ name, task, err string }{

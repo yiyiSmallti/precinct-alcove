@@ -61,12 +61,12 @@ func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView) {
 					if s.legacyInstalling {
 						label = "正在重新安装…"
 					}
-					if ui.Button(c, label).Disabled(s.legacyInstalling).Clicked() && !s.legacyInstalling {
+					if flatButton(c, label).Disabled(s.legacyInstalling).Clicked() && !s.legacyInstalling {
 						s.reinstallLegacyDSH()
 					}
 				}
 			}
-			if ui.Button(c, "新建任务").Clicked() {
+			if flatButton(c, "新建任务").Clicked() {
 				s.newTask(v.ws.ID)
 			}
 		})

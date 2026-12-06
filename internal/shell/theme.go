@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 
@@ -11,17 +12,20 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
-// palette is the window's look beyond what ui.Theme names. The window is a
-// desk by a window: the theme's painting fills it, the sidebar is glass
-// over the painting, and the page is a sheet of paper laid on it, opaque so
-// that reading is easy. Color is kept for state (running, waiting on you,
-// done, failed) and one accent for primary actions. Settings → 外观 changes
-// the light or dark mode, the neutrals' tone, the accent, the fonts and the
-// window's zoom.
+// palette is the window's look beyond what ui.Theme names, after the
+// Precinct design system. The window's ground is the system's material
+// (Liquid Glass on macOS, Mica on Windows) or 石 where there is none; the
+// sidebar lies on it, and the page is a sheet of paper, opaque so that
+// reading is easy. Buttons are flat fills told apart by color alone. Color
+// is kept for state (running, waiting on you, done, failed) and the
+// institution's color for primary actions; the slips that wait on the
+// user are the only things edged in metal. Settings → 外观 changes the
+// mode, the institution's color, the code font, the effort control's look
+// and the window's zoom.
 type palette struct {
-	content  ui.Color // the sheet's paper
-	canvas   ui.Color // the window's ground where there is no painting
-	sidebar  ui.Color // the sidebar's ground where there is no glass
+	content  ui.Color // 纸: the sheet's paper
+	canvas   ui.Color // 石: the window's ground where there is no material
+	sidebar  ui.Color // the sidebar's ground where there is no material
 	selected ui.Color // the chosen row in a list
 	hover    ui.Color // a row under the pointer
 	userMsg  ui.Color // the user's message bubble
@@ -32,136 +36,173 @@ type palette struct {
 	waiting  ui.Color // a task waiting on the user
 	done     ui.Color // a finished task
 	shadow   ui.Color // under floating cards and the composer
-	avatar   ui.Color // the workspace's letter tile
-	rim      ui.Color // the lit edge of glass and of the alcove's arch
+	avatar   ui.Color // a workspace's tile
 	term     ui.Color // a command's output, as a terminal shows it
 	termText ui.Color
-	link     ui.Color // links in replies: the accent, or ink blue when the accent is the ink
+	link     ui.Color // links in replies: the accent, or 石青 when the accent is the ink
 
-	// inkAccent is an accent that is the tone's ink (石墨): black on paper,
-	// white in the dark. What the accent would light (a link, the agent at
-	// work in the browser, a glow under a button) takes another color then.
+	// The flat fill of a button at rest, under the pointer and pressed.
+	btn, btnHover, btnPress ui.Color
+	// The metal edge of a slip: lit at its top left, in shade at its
+	// bottom right, and the streak of light that goes round it.
+	bevelHi, bevelLo, streak ui.Color
+
+	// inkAccent is an institution color that is ink (松烟): black on paper,
+	// near white in the dark. What the accent would light (a link, the
+	// agent at work in the browser, a glow under a button) takes 石青 then.
 	inkAccent bool
 	md        *markdown.Options // how replies render: their links in link
 
-	mono    string     // the code font
-	display string     // the serif of titles and the wordmark
-	vibrant bool       // the side columns show the window's material
-	wall    *wallpaper // the theme's painting behind the window, or nil
-	win     ui.Rect    // where the painting lies, in window coordinates
+	mono    string // the code font
+	display string // the serif of titles and the wordmark
+	vibrant bool   // the side columns show the window's material
 }
 
 // displayFont is the serif of page titles, the new-task question, empty
-// states and the wordmark: Latin from Georgia, Chinese from Songti.
-const displayFont = "Georgia, Songti SC, STSong, Source Han Serif SC, Noto Serif CJK SC, Noto Serif SC, SimSun, serif"
+// states and the wordmark: 思源宋体, with the system's Song as fallback.
+const displayFont = "Noto Serif SC, Source Han Serif SC, Noto Serif CJK SC, Songti SC, STSong, SimSun, serif"
 
-// tone is one set of neutrals, for light and for dark, and the accent it
-// comes with until the user picks another.
-type tone struct {
-	id, name    string
-	light, dark neutrals
-	accent      string
-}
-
+// neutrals are the design system's 石、纸、笺、线、墨 and the state pigments, in
+// light or dark.
 type neutrals struct {
-	bg, surface, hover, pressed, border, text, muted, sidebar, subtle, code, avatar, userMsg string
+	ground, paper, well, line, lineStrong, ink, ink2, ink3 string
+	done, wait, danger, term, termInk                      string
 }
 
-// The tones differ most where the eye rests: the sidebar, the user's
-// bubbles, controls and the muted text; the middle column stays near white
-// (or near black) so reading is easy. The first is the default.
-var tones = []tone{
-	// Paper and ink, the default: white paper, black ink, and the grays
-	// between them with the least chill of zinc, so they read as black and
-	// white rather than blue. Its accent is the ink itself, so color is
-	// left to what means something: running, waiting on you, done, failed,
-	// and links. By night the paper is ink-dark on a near-black desk.
-	{"zinc", "纸墨",
-		neutrals{"#ffffff", "#f4f4f5", "#ececee", "#e4e4e7", "#e4e4e7", "#18181b", "#6b6b74", "#f3f3f4", "#9d9da6", "#f6f6f7", "#ebebed", "#f0f0f2"},
-		neutrals{"#161618", "#1f1f22", "#27272a", "#2f2f33", "#2a2a2e", "#ececee", "#a1a1aa", "#0c0c0d", "#77777f", "#111113", "#28282c", "#232326"}, "graphite"},
-	{"slate", "石板",
-		neutrals{"#ffffff", "#f1f5f9", "#e9eef4", "#e2e8f0", "#e2e8f0", "#0f172a", "#64748b", "#f6f8fb", "#94a3b8", "#f8fafc", "#e2e8f0", "#eef3fa"},
-		neutrals{"#0d1424", "#172136", "#1d2940", "#24314b", "#1f2a3f", "#e2e8f0", "#94a3b8", "#090f1c", "#64748b", "#111a2c", "#1f2a3f", "#18243c"}, "blue"},
-	{"linen", "米白",
-		neutrals{"#fdfcfa", "#f2efea", "#ebe7e0", "#e3ded5", "#e7e2da", "#1f1d1a", "#706a62", "#f6f4f0", "#a59f96", "#f7f5f1", "#ece6dc", "#f3eee7"},
-		neutrals{"#1a1816", "#272421", "#302c28", "#38342f", "#33302b", "#efebe5", "#a59e94", "#141210", "#7a746b", "#211f1c", "#36312b", "#2b2723"}, "terracotta"},
-	{"warm", "暖灰",
-		neutrals{"#fffdfa", "#f1ece3", "#e9e3d8", "#dfd8cb", "#e5ded2", "#26221d", "#7a7064", "#f3eee5", "#a69d90", "#f8f5ef", "#e8e0d2", "#f1ebe1"},
-		neutrals{"#1e1b17", "#2d2923", "#36312a", "#3f3931", "#3a352e", "#ede8e0", "#a39a8d", "#27231e", "#7b7368", "#25221d", "#3d372f", "#2f2a24"}, "graphite"},
-	{"neutral", "中性",
-		neutrals{"#ffffff", "#f2f2f2", "#e9e9e9", "#dedede", "#e2e2e2", "#1c1c1c", "#6f6f6f", "#f4f4f4", "#a3a3a3", "#f7f7f7", "#e6e6e6", "#f0f0f0"},
-		neutrals{"#1b1b1b", "#2a2a2a", "#333333", "#3c3c3c", "#373737", "#ececec", "#9c9c9c", "#222222", "#767676", "#232323", "#383838", "#2b2b2b"}, "graphite"},
-	{"cool", "冷灰",
-		neutrals{"#fbfcfe", "#e9eef6", "#dfe6f0", "#d3dce9", "#d9e1ec", "#18202e", "#5d6a80", "#edf1f7", "#93a0b4", "#f3f6fa", "#dce4f0", "#e6edf7"},
-		neutrals{"#141922", "#212836", "#29313f", "#323b4b", "#2e3646", "#e4e9f2", "#93a0b6", "#1a202b", "#6c788c", "#1b212c", "#323b4c", "#232b39"}, "graphite"},
-	{"forest", "青苔",
-		neutrals{"#fcfcf8", "#eef0e7", "#e6e9de", "#dce0d3", "#e0e4d8", "#1b231d", "#636d5f", "#f3f5ee", "#9aa292", "#f6f7f1", "#e2e8da", "#eef1e6"},
-		neutrals{"#121915", "#1d2620", "#252f29", "#2d3831", "#28332c", "#e8ede5", "#99a596", "#0d130f", "#6c786a", "#171f1a", "#2a362e", "#1f2a23"}, "burgundy"},
+var (
+	lightNeutrals = neutrals{"#ECEFEF", "#FCFDFD", "#F2F5F5", "#DFE4E5", "#C8D0D2", "#172027", "#4D5961", "#69747B",
+		"#1E7A52", "#9A5B00", "#C2361F", "#121A1F", "#D5DEE2"}
+	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1C2227", "#272F35", "#38424A", "#E3E9EC", "#A6B1B8", "#7D8991",
+		"#5CC08E", "#E4AF4C", "#F27C63", "#0A0F12", "#D5DEE2"}
+)
+
+// defaultInstitution is 石青, the series' own color.
+const defaultInstitution = "#1D5C99"
+
+// institution is a preset institution color.
+type institution struct{ name, hex string }
+
+// institutions are the presets; the first is the default, stored as "".
+var institutions = []institution{
+	{"石青", defaultInstitution}, {"铜青", "#0F6E73"}, {"黛紫", "#5A3F8E"}, {"胭脂", "#9E2F4D"}, {"松烟", "#172027"},
 }
 
-// accent is a preset accent color, for light and for dark.
-type accent struct {
-	id, name    string
-	light, dark string // "" is the tone's ink
+// institutionHex is the institution color an appearance shows: its own
+// "#rrggbb", or 石青 for "" and for the preset names older versions kept.
+func institutionHex(ap app.Appearance) string {
+	if _, ok := parseHex(ap.Accent); ok {
+		return strings.ToUpper(ap.Accent)
+	}
+	return defaultInstitution
 }
 
-var accents = []accent{
-	{"graphite", "石墨", "", ""},
-	{"ink", "墨蓝", "#2c4fc0", "#8ea6ff"},
-	{"indigo", "靛蓝", "#4f46e5", "#818cf8"},
-	{"blue", "海蓝", "#2563eb", "#60a5fa"},
-	{"violet", "紫藤", "#6e56cf", "#9d8bf0"},
-	{"teal", "青碧", "#0f8a83", "#3cc0b5"},
-	{"green", "松绿", "#2f8a57", "#55b97e"},
-	{"amber", "琥珀", "#c9620c", "#f0913a"},
-	{"rose", "玫红", "#c2416b", "#ef6f96"},
-	{"terracotta", "赤陶", "#c4532d", "#e07a55"},
-	{"cyan", "海青", "#0e7490", "#38c9e6"},
-	{"burgundy", "酒红", "#9b2c45", "#e0758c"},
-	{"lime", "荧绿", "#4f7a12", "#a6e23c"},
+// derived is an institution color made fit for paper in light and dark,
+// as the design system derives it.
+type derived struct {
+	light, dark     ui.Color
+	onLight, onDark ui.Color
+	ink             bool // 松烟 and the like: links take 石青
 }
 
-func toneOf(id string) tone {
-	for _, t := range tones {
-		if t.id == id {
-			return t
+// derive darkens an institution color until it reads on light paper
+// (contrast 4.5), lightens and calms it for dark paper (contrast 6.5),
+// and picks the text that reads on each. 石青 keeps its documented dark.
+func derive(hex string) derived {
+	c, ok := parseHex(hex)
+	if !ok {
+		c = ui.Hex(defaultInstitution)
+	}
+	paperL, paperD := ui.Hex(lightNeutrals.paper), ui.Hex(darkNeutrals.paper)
+	onInk := ui.Hex("#0B1722")
+	h, s, l := toHSL(c)
+	d := derived{ink: s < 0.3 && l < 0.22}
+	light, adjusted := c, false
+	for i := 0; contrast(light, paperL) < 4.5 && i < 100; i++ {
+		l = math.Max(0, l-0.01)
+		light, adjusted = fromHSL(h, s, l), true
+	}
+	d.light = light
+	switch {
+	case strings.EqualFold(hex, defaultInstitution) && !adjusted:
+		d.dark = ui.Hex("#7AAEE4")
+	case d.ink:
+		d.dark = ui.Hex(darkNeutrals.ink)
+	default:
+		h2, s2, l2 := toHSL(light)
+		s2, l2 = math.Min(s2, 0.72), math.Max(l2, 0.6)
+		d.dark = fromHSL(h2, s2, l2)
+		for i := 0; contrast(d.dark, paperD) < 6.5 && i < 100; i++ {
+			l2 = math.Min(0.92, l2+0.01)
+			d.dark = fromHSL(h2, s2, l2)
 		}
 	}
-	return tones[0]
+	d.onLight = ui.RGB(255, 255, 255)
+	if contrast(d.onLight, d.light) < 4.5 {
+		d.onLight = onInk
+	}
+	d.onDark = onInk
+	if contrast(onInk, d.dark) < 4.5 {
+		d.onDark = ui.RGB(255, 255, 255)
+	}
+	if d.ink {
+		d.onDark = paperD
+	}
+	return d
 }
 
-// accentID is the preset accent an appearance shows: the chosen one, or
-// the tone's own.
-func accentID(ap app.Appearance) string {
-	if ap.Accent != "" {
-		return ap.Accent
+// luminance is a color's relative luminance, as WCAG defines it.
+func luminance(c ui.Color) float64 {
+	ch := func(v uint8) float64 {
+		x := float64(v) / 255
+		if x <= 0.03928 {
+			return x / 12.92
+		}
+		return math.Pow((x+0.055)/1.055, 2.4)
 	}
-	return toneOf(ap.Tone).accent
+	return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
 }
 
-// accentColor is the accent of the appearance in light or dark, and
-// whether it is the tone's ink (graphite).
-func accentColor(ap app.Appearance, dark bool) (ui.Color, bool) {
-	if c, ok := parseHex(ap.Accent); ok {
-		if dark {
-			c = c.Mix(ui.RGB(255, 255, 255), 0.18)
+// contrast is the WCAG contrast ratio of two colors.
+func contrast(a, b ui.Color) float64 {
+	x, y := luminance(a), luminance(b)
+	return (math.Max(x, y) + 0.05) / (math.Min(x, y) + 0.05)
+}
+
+func toHSL(c ui.Color) (h, s, l float64) {
+	r, g, b := float64(c.R)/255, float64(c.G)/255, float64(c.B)/255
+	mx, mn := math.Max(r, math.Max(g, b)), math.Min(r, math.Min(g, b))
+	l = (mx + mn) / 2
+	if mx == mn {
+		return 0, 0, l
+	}
+	d := mx - mn
+	if l > 0.5 {
+		s = d / (2 - mx - mn)
+	} else {
+		s = d / (mx + mn)
+	}
+	switch mx {
+	case r:
+		h = (g - b) / d
+		if g < b {
+			h += 6
 		}
-		return c, false
+	case g:
+		h = (b-r)/d + 2
+	default:
+		h = (r-g)/d + 4
 	}
-	id := accentID(ap)
-	for _, a := range accents {
-		if a.id == id && a.light != "" {
-			if dark {
-				return ui.Hex(a.dark), false
-			}
-			return ui.Hex(a.light), false
-		}
+	return h * 60, s, l
+}
+
+func fromHSL(h, s, l float64) ui.Color {
+	f := func(n float64) uint8 {
+		k := math.Mod(n+h/30, 12)
+		a := s * math.Min(l, 1-l)
+		v := l - a*math.Max(-1, math.Min(k-3, math.Min(9-k, 1)))
+		return uint8(math.Round(math.Max(0, math.Min(255, 255*v))))
 	}
-	n := toneOf(ap.Tone).light
-	if dark {
-		n = toneOf(ap.Tone).dark
-	}
-	return ui.Hex(n.text), true
+	return ui.RGB(f(0), f(8), f(4))
 }
 
 // parseHex reads a "#rrggbb" color.
@@ -178,13 +219,12 @@ func parseHex(s string) (ui.Color, bool) {
 
 func hexOf(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
 
-// onAccent is the text color that reads on an accent.
+// onAccent is the text color that reads on a color.
 func onAccent(c ui.Color) ui.Color {
-	l := 0.2126*float32(c.R) + 0.7152*float32(c.G) + 0.0722*float32(c.B)
-	if l > 160 {
-		return ui.Hex("#141414")
+	if contrast(ui.RGB(255, 255, 255), c) >= 4.5 {
+		return ui.RGB(255, 255, 255)
 	}
-	return ui.RGB(255, 255, 255)
+	return ui.Hex("#0B1722")
 }
 
 type look struct {
@@ -197,81 +237,60 @@ var looks sync.Map // look key → *look
 // lookFor builds (once) the theme and palette of an appearance in light
 // or dark.
 func lookFor(ap app.Appearance, dark bool) *look {
-	key := fmt.Sprintf("%s|%s|%s|%s|%v", ap.Tone, ap.Accent, ap.Font, ap.CodeFont, dark)
+	inst := institutionHex(ap)
+	key := fmt.Sprintf("%s|%s|%v", inst, ap.CodeFont, dark)
 	if l, ok := looks.Load(key); ok {
 		return l.(*look)
 	}
-	n := toneOf(ap.Tone).light
-	t := ui.LightTheme()
-	if dark {
-		n = toneOf(ap.Tone).dark
-		t = ui.DarkTheme()
-	}
 	hx := ui.Hex
-	t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = hx(n.bg), hx(n.surface), hx(n.hover), hx(n.pressed)
-	t.Border, t.Text, t.TextMuted = hx(n.border), hx(n.text), hx(n.muted)
-	acc, ink := accentColor(ap, dark)
-	t.Accent, t.AccentText = acc, onAccent(acc)
-	// State colors: 藤黄 for what waits on the user, pine for done,
-	// vermilion for failures.
+	d := derive(inst)
+	n, t := lightNeutrals, ui.LightTheme()
+	acc, on := d.light, d.onLight
+	ink := hx(n.ink)
 	white, black := ui.RGB(255, 255, 255), ui.RGB(0, 0, 0)
 	if dark {
-		t.AccentHover, t.AccentPressed = acc.Mix(white, 0.12), acc.Mix(black, 0.1)
-		t.Warning, t.Success, t.Danger = hx("#e8a94e"), hx("#62c08a"), hx("#f2806f")
-	} else {
-		t.AccentHover, t.AccentPressed = acc.Mix(white, 0.14), acc.Mix(black, 0.15)
-		t.Warning, t.Success, t.Danger = hx("#b86e00"), hx("#2e7d55"), hx("#c4382b")
+		n, t = darkNeutrals, ui.DarkTheme()
+		acc, on = d.dark, d.onDark
+		ink = hx(n.ink)
 	}
-	// Ink can go no blacker, nor white whiter: a black button lightens
-	// under the pointer and a white one dims, and pressing comes back
-	// part of the way.
-	switch {
-	case ink && dark:
-		t.AccentHover, t.AccentPressed = acc.Mix(black, 0.08), acc.Mix(black, 0.16)
-	case ink:
-		t.AccentHover, t.AccentPressed = acc.Mix(white, 0.14), acc.Mix(white, 0.06)
-	}
-	t.Radius, t.FontSize, t.Font = 8, 13.5, ap.Font
-
-	// Shadows are the tone's ink, faint, and a command's output is set in
-	// a terminal of the same ink: warm under 米白, black under 纸墨.
-	text := hx(n.text)
-	tone := toneOf(ap.Tone)
+	text := hx(n.ink)
 	p := palette{
-		content: hx(n.bg), canvas: hx(n.sidebar), sidebar: hx(n.sidebar),
+		content: hx(n.paper), canvas: hx(n.ground), sidebar: hx(n.ground),
 		selected: text.Alpha(0.075), hover: text.Alpha(0.045),
-		userMsg: hx(n.userMsg), code: hx(n.code), hairline: text.Alpha(0.09),
-		subtle: hx(n.subtle), avatar: hx(n.avatar),
-		running: hx("#2f6fe4"), waiting: t.Warning, done: t.Success,
-		shadow: text.Alpha(0.09), rim: ui.RGBA(255, 255, 255, 0.55),
-		term: hx(tone.light.text).Mix(ui.RGB(255, 255, 255), 0.04), termText: hx(tone.dark.text),
-		link: acc, inkAccent: ink,
+		userMsg: hx(n.well), code: hx(n.well), hairline: hx(n.line),
+		subtle: hx(n.ink3), avatar: hx(n.well),
+		running: acc, waiting: hx(n.wait), done: hx(n.done),
+		shadow: text.Alpha(0.09), term: hx(n.term), termText: hx(n.termInk),
+		link: acc, inkAccent: d.ink,
+		btn: ink.Alpha(0.06), btnHover: ink.Alpha(0.095), btnPress: ink.Alpha(0.14),
+		bevelHi: white.Alpha(0.95), bevelLo: text.Alpha(0.2), streak: acc.Mix(white, 0.28),
 		mono: ap.CodeFont, display: displayFont,
 	}
+	t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = p.content, p.btn, p.btnHover, p.btnPress
+	t.Border, t.Text, t.TextMuted = hx(n.lineStrong), text, hx(n.ink2)
+	t.Accent, t.AccentText = acc, on
+	t.AccentHover, t.AccentPressed = acc.Mix(black, 0.14), acc.Mix(black, 0.26)
+	t.Warning, t.Success, t.Danger = p.waiting, p.done, hx(n.danger)
 	if dark {
-		p.selected, p.hover, p.hairline = text.Alpha(0.09), text.Alpha(0.05), text.Alpha(0.1)
-		p.running, p.shadow, p.rim = hx("#6ea2ff"), ui.RGBA(0, 0, 0, 0.42), ui.RGBA(255, 255, 255, 0.14)
-		p.term = hx(n.bg).Mix(ui.RGB(0, 0, 0), 0.38)
+		t.AccentHover, t.AccentPressed = acc.Mix(white, 0.14), acc.Mix(black, 0.1)
+		p.selected, p.hover = text.Alpha(0.09), text.Alpha(0.05)
+		p.btn, p.btnHover, p.btnPress = ink.Alpha(0.08), ink.Alpha(0.115), ink.Alpha(0.16)
+		t.Surface, t.SurfaceHover, t.SurfacePressed = p.btn, p.btnHover, p.btnPress
+		p.shadow = ui.RGBA(0, 0, 0, 0.42)
+		p.bevelHi, p.bevelLo, p.streak = white.Alpha(0.32), white.Alpha(0.04), acc.Mix(white, 0.45)
 	}
-	if ink {
-		// Black (or white) links would be lost among the words: they take
-		// 墨蓝, and the focus ring the blue of what runs.
-		for _, a := range accents {
-			if a.id == "ink" {
-				p.link = hx(a.light)
-				if dark {
-					p.link = hx(a.dark)
-				}
-			}
+	if d.ink {
+		// Ink links would be lost among the words, and an ink streak or
+		// ring in the dark: they take 石青.
+		stone := derive(defaultInstitution)
+		p.link, p.running = stone.light, stone.light
+		if dark {
+			p.link, p.running = stone.dark, stone.dark
 		}
-	} else {
-		// A colored accent tints what is chosen and what runs.
-		p.selected, p.running = acc.Alpha(0.13), acc
-		p.userMsg = acc.Alpha(0.09).Over(hx(n.bg))
-		p.avatar = acc.Alpha(0.16).Over(hx(n.bg))
+		p.streak = p.running.Mix(white, 0.28)
 	}
-	focus := p.running
-	t.Selection, t.Focus = focus.Alpha(0.25), focus.Alpha(0.5)
+	t.Selection, t.Focus = p.running.Alpha(0.22), p.running.Alpha(0.5)
+	t.Radius, t.FontSize, t.Font = 8, 13, ""
 	p.md = &markdown.Options{Theme: &markdown.Theme{Link: p.link}}
 	if p.mono == "" {
 		p.mono = "monospace"
@@ -292,10 +311,10 @@ func isDark(ap app.Appearance, system bool) bool {
 }
 
 // useTheme switches the frame to the user's look and returns its palette.
-// Over a window material (macOS vibrancy) the root stays clear, so the
-// sidebar shows it, while the look's mode is the system's (the material
-// follows the system).
-func useTheme(c *ui.Context, ap app.Appearance, custom string) *palette {
+// Over a window material (Liquid Glass on macOS, Mica on Windows) the root
+// stays clear, so the sidebar shows it, while the look's mode is the
+// system's (the material follows the system).
+func useTheme(c *ui.Context, ap app.Appearance) *palette {
 	system := c.Theme().Dark
 	dark := isDark(ap, system)
 	l := lookFor(ap, dark)
@@ -308,9 +327,7 @@ func useTheme(c *ui.Context, ap app.Appearance, custom string) *palette {
 		c.SetZoom(z)
 	}
 	pal := l.pal
-	// A painting takes the place of the window's material.
-	pal.wall = wallpaperFor(ap, dark, custom)
-	pal.vibrant = c.Vibrancy() && dark == system && pal.wall == nil
+	pal.vibrant = c.Vibrancy() && dark == system
 	if pal.vibrant {
 		c.Root().Background(ui.Transparent)
 	}
@@ -359,7 +376,6 @@ var (
 
 	// The window's own.
 	icCompose = icon(`<path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/><path d="M18.4 2.6a2 2 0 0 1 3 3L12 15l-4 1 1-4z"/>`)
-	icArch    = icon(`<path d="M5 21V11a7 7 0 0 1 14 0v10"/><circle cx="12" cy="12" r="2.25"/><path d="M8.5 21a3.5 3.5 0 0 1 7 0"/>`)
 	icOpen    = icon(`<path d="M7 17 17 7M9 7h8v8"/>`)
 	icHome    = icon(`<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/>`)
 	icSparkle = icon(`<path d="M12 3c.6 4.4 2.6 6.4 7 7-4.4.6-6.4 2.6-7 7-.6-4.4-2.6-6.4-7-7 4.4-.6 6.4-2.6 7-7z"/>`)

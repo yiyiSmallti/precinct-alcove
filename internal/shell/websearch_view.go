@@ -140,7 +140,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 			}
 			prefRow(c, pal, "搜索用的模型", "留空用这个服务连接时的模型。", func() {
 				ui.TextInput(c, &f.model).Placeholder(def).Grow(1)
-				if strings.TrimSpace(f.model) != cur.Model && ui.Button(c, "保存").Clicked() {
+				if strings.TrimSpace(f.model) != cur.Model && flatButton(c, "保存").Clicked() {
 					st := s.settings
 					st.WebSearch.Model = strings.TrimSpace(f.model)
 					s.saveSettings(st)
@@ -164,7 +164,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 			}
 			prefRow(c, pal, "API key", hint, func() {
 				ui.TextInput(c, &f.key).Password().Placeholder(api.Name + " 的 API key").Grow(1)
-				if strings.TrimSpace(f.key) != "" && ui.Button(c, "保存").Clicked() {
+				if strings.TrimSpace(f.key) != "" && flatButton(c, "保存").Clicked() {
 					key := strings.TrimSpace(f.key)
 					f.key, f.confirmDrop = "", false
 					setKey(key)
@@ -174,7 +174,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					if f.confirmDrop {
 						label = "确认删除"
 					}
-					if ui.Button(c, label).Clicked() {
+					if flatButton(c, label).Clicked() {
 						if f.confirmDrop {
 							f.confirmDrop = false
 							setKey("")
@@ -186,7 +186,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 			})
 			prefRow(c, pal, "接口地址", "可选，留空用 "+api.Base+"。", func() {
 				ui.TextInput(c, &f.baseURL).Placeholder(api.Base).Grow(1)
-				if strings.TrimSpace(f.baseURL) != cur.BaseURL && ui.Button(c, "保存").Clicked() {
+				if strings.TrimSpace(f.baseURL) != cur.BaseURL && flatButton(c, "保存").Clicked() {
 					st := s.settings
 					st.WebSearch.BaseURL = strings.TrimRight(strings.TrimSpace(f.baseURL), "/")
 					s.saveSettings(st)

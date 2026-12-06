@@ -1,47 +1,33 @@
 package shell
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// View builds the window: the theme's painting filling it, the sidebar on
-// glass over the painting, the page chosen there laid on a sheet of paper,
-// and beside it the alcove where Index stands (a task, a workspace's home,
-// what waits on the user, a conversation). Without a painting the window's
-// ground (or its material) takes its place.
+// View builds the window: the sidebar on the window's ground (the system's
+// material, Liquid Glass on the Mac and Mica on Windows, or 石 where there
+// is none) and the page chosen there laid on a sheet of paper beside it.
 func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pal := useTheme(c, s.settings.Appearance, s.customWallpaper())
+	pal := useTheme(c, s.settings.Appearance)
 	root := ui.Box(c).Fill()
-	pal.win = root.LayoutBounds()
-	if pal.win.W == 0 {
-		// The panes size themselves from the window: draw again once known.
-		c.Invalidate()
-	}
-	if pal.wall == nil && !pal.vibrant {
+	if !pal.vibrant {
 		root.Background(pal.canvas)
 	}
-	// Absolute children paint after those in flow, in order: the painting
-	// first, then the window over it.
 	root.Children(func() {
-		if pal.wall != nil {
-			paint(c, pal.wall.sharp)
-		}
-		s.window(c, pal, ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0))
+		s.window(c, pal, ui.Row(c).Fill())
 	})
 }
 
 // window is the sidebar and the chosen page side by side, apart by the
-// gutters that show the painting.
+// gutters that show the window's ground.
 func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
-		side := ui.Column(c).Width(sideW).Shrink(0)
-		glassPane(pal, side).Children(func() { s.sidebar(c, pal) })
+		ui.Column(c).Width(sideW).Shrink(0).Children(func() { s.sidebar(c, pal) })
 		if d := s.diff; d != nil {
 			s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
 			return
@@ -55,11 +41,6 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.welcomeView(c) })
 		case s.page == PageWaiting:
 			s.onSheet(c, pal, func() { s.waitingView(c, pal) })
-			m, now := moodIdle, "没有要你处理的事"
-			if n := s.waitingTotal(); n > 0 {
-				m, now = moodAsking, fmt.Sprintf("有 %d 件事等你处理", n)
-			}
-			s.band(c, pal, m, "waiting", moodNames[m], now)
 		case s.page == PageTasks:
 			s.onSheet(c, pal, func() { s.tasksView(c, pal) })
 		case s.page == PagePlugins:
@@ -72,7 +53,6 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		case strings.HasPrefix(s.page, pageInbox):
 			name := strings.TrimPrefix(s.page, pageInbox)
 			s.onSheet(c, pal, func() { s.inboxView(c, pal, name) })
-			s.band(c, pal, moodIdle, "inbox:"+name, moodNames[moodIdle], "陪你和「"+s.pluginTitle(name)+"」聊天")
 		default:
 			s.onSheet(c, pal, func() { s.settingsView(c, pal) })
 		}
@@ -100,7 +80,7 @@ func (s *Shell) noticeBar(c *ui.Context, pal *palette) {
 	ui.Row(c).Padding(8, 12, 8, 16).Gap(8).AlignItems(ui.Center).Background(t.Danger.Alpha(0.08)).BorderWidth(0, 0, 1, 0).BorderColor(t.Danger.Alpha(0.16)).Children(func() {
 		ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
 		ui.Text(c, s.notice).FontSize(13).TextColor(t.Danger).Grow(1).Selectable()
-		if ui.Button(c, "关闭").Clicked() {
+		if flatButton(c, "关闭").Clicked() {
 			s.notice = ""
 		}
 	})
@@ -148,10 +128,10 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
 					})
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if ui.Button(c, "更改…").Disabled(s.scratchBusy).Clicked() && !s.scratchBusy {
+						if flatButton(c, "更改…").Disabled(s.scratchBusy).Clicked() && !s.scratchBusy {
 							s.pickScratchDir()
 						}
-						if s.settings.ScratchDir != "" && ui.Button(c, "恢复默认").Disabled(s.scratchBusy).Clicked() && !s.scratchBusy {
+						if s.settings.ScratchDir != "" && flatButton(c, "恢复默认").Disabled(s.scratchBusy).Clicked() && !s.scratchBusy {
 							s.setScratchDir("")
 						}
 						if s.scratchBusy {
@@ -167,7 +147,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 		prefRow(c, pal, "诊断包", "把日志和设置打包成 zip，发给支持人员。key、token 和对话内容都不会包含在内。", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if ui.Button(c, "导出诊断包…").Disabled(s.diagBusy).Clicked() && !s.diagBusy {
+					if flatButton(c, "导出诊断包…").Disabled(s.diagBusy).Clicked() && !s.diagBusy {
 						s.exportDiagnostics()
 					}
 					if s.diagBusy {

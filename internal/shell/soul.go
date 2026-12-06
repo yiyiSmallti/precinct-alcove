@@ -55,12 +55,12 @@ func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
 					ui.Spacer(c)
 				}
 				if s.soul.Custom {
-					if ui.Button(c, "恢复默认").Disabled(s.prefs.soulSaving).Clicked() {
+					if flatButton(c, "恢复默认").Disabled(s.prefs.soulSaving).Clicked() {
 						s.saveSoul("")
 					}
 				}
 				if dirty {
-					if ui.Button(c, "还原修改").Disabled(s.prefs.soulSaving).Clicked() {
+					if flatButton(c, "还原修改").Disabled(s.prefs.soulSaving).Clicked() {
 						s.prefs.soulDraft = raw
 						s.prefs.soulErr = ""
 					}
