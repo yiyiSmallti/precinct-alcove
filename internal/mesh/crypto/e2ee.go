@@ -84,6 +84,10 @@ type RemotePeer struct {
 	// The client Authorizer is invoked a second time with the final
 	// AccountVerified value once the ack has been processed.
 	AccountProofPending bool
+	// Controller is set by a device that only controls others and never
+	// accepts connections (the mobile app), so it is not offered as a
+	// device to switch to.
+	Controller bool
 }
 
 // Authorizer decides whether an authenticated peer is allowed to complete
@@ -128,6 +132,9 @@ type authPayload struct {
 	// ClaimFollows (client only) asks the server to prove the account secret
 	// first; the client then sends its proof claim in a follow-up frame.
 	ClaimFollows bool `json:"claimFollows,omitempty"`
+	// Controller (client only) marks a controller-only device; see
+	// RemotePeer.Controller.
+	Controller bool `json:"controller,omitempty"`
 }
 
 // SecureConn wraps an underlying stream with AES-256-GCM authenticated encryption.
@@ -514,6 +521,7 @@ func verifyPeerAuth(role string, p authPayload, transcript []byte, localPub ed25
 		AuthClaim:       p.AuthClaim,
 		DirectAddrs:     p.DirectAddrs,
 		AccountVerified: acctOK,
+		Controller:      role == "client" && p.Controller,
 	}, nil
 }
 

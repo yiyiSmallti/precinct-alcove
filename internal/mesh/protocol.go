@@ -21,6 +21,7 @@ const (
 	MethodWorkspaceCreate    = "remote.workspace.create"
 	MethodWorkspaceRemove    = "remote.workspace.remove"
 	MethodWorkspaceRename    = "remote.workspace.rename"
+	MethodDirs               = "remote.fs.dirs"
 	MethodTaskSend           = "remote.task.send"
 	MethodTaskCancel         = "remote.task.cancel"
 	MethodApprovalAnswer     = "remote.approval.answer"
@@ -33,9 +34,12 @@ const (
 	MethodCredentialRemove   = "remote.credential.remove"
 	MethodCredentialDefault  = "remote.credential.setDefault"
 	MethodCredentialSetModel = "remote.credential.setModel"
-	MethodSoulSave           = "remote.soul.save"
-	MethodPluginRestart      = "remote.plugin.restart"
-	MethodPluginUninstall    = "remote.plugin.uninstall"
+	// MethodCredentialSetContext sets how much context a model of a
+	// credential gets before conversations are compacted.
+	MethodCredentialSetContext = "remote.credential.setContext"
+	MethodSoulSave             = "remote.soul.save"
+	MethodPluginRestart        = "remote.plugin.restart"
+	MethodPluginUninstall      = "remote.plugin.uninstall"
 
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
@@ -103,7 +107,24 @@ type Snapshot struct {
 	Settings          json.RawMessage          `json:"settings"`              // app.Settings JSON
 	Plugins           []PluginSnapshot         `json:"plugins,omitempty"`
 	Soul              personal.Soul            `json:"soul"`
-	CapturedAt        time.Time                `json:"capturedAt"`
+	// Models are the models each credential switches between and the
+	// reasoning efforts each takes, so a controller can offer them.
+	Models     []ModelChoice `json:"models,omitempty"`
+	CapturedAt time.Time     `json:"capturedAt"`
+}
+
+// ModelChoice is one model a credential can run tasks on.
+type ModelChoice struct {
+	Credential string   `json:"credential"`
+	Model      string   `json:"model"`
+	Efforts    []string `json:"efforts,omitempty"` // catalog.Efforts it takes; none takes no effort
+	// Window is the context the runtime gives the model (size 0), Max the
+	// widest a catalog states, Context the size chosen (0: Window), and
+	// Sizes the ones offered (app.ContextSizes), all in tokens.
+	Window  int   `json:"window,omitempty"`
+	Max     int   `json:"max,omitempty"`
+	Context int   `json:"context,omitempty"`
+	Sizes   []int `json:"sizes,omitempty"`
 }
 
 // TranscriptRequest fetches one task's saved transcript snapshot.
@@ -122,6 +143,37 @@ type TranscriptResponse struct {
 type WorkspaceCreateRequest struct {
 	Name string `json:"name"`
 	Dir  string `json:"dir"`
+	// MakeDir creates Dir first: its parent must exist and Dir must not.
+	// The new folder is removed again when the workspace cannot be added.
+	MakeDir bool `json:"makeDir,omitempty"`
+}
+
+// DirsRequest lists the folders in Path on the remote host, for a
+// controller choosing a workspace folder; "" is the home folder.
+type DirsRequest struct {
+	Path string `json:"path,omitempty"`
+}
+
+// DirsResponse is the folders in Path, hidden ones left out, by name.
+type DirsResponse struct {
+	Path   string     `json:"path"`
+	Parent string     `json:"parent,omitempty"` // "" at the root
+	Home   string     `json:"home"`
+	Dirs   []DirEntry `json:"dirs"`
+	// Truncated is set when Path holds more folders than one listing
+	// returns (MaxDirs); the rest are left out.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// MaxDirs caps one DirsResponse.
+const MaxDirs = 500
+
+// DirEntry is one folder of a DirsResponse.
+type DirEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	// Workspace is the name of the workspace on this folder, if any.
+	Workspace string `json:"workspace,omitempty"`
 }
 
 // WorkspaceIDRequest identifies a workspace.
@@ -199,6 +251,14 @@ type CredentialIDRequest struct {
 type CredentialSetModelRequest struct {
 	ID    string `json:"id"`
 	Model string `json:"model"`
+}
+
+// CredentialSetContextRequest sets the context of a credential's model:
+// one of its ModelChoice.Sizes, 0 for the runtime's window.
+type CredentialSetContextRequest struct {
+	ID      string `json:"id"`
+	Model   string `json:"model"`
+	Context int    `json:"context"`
 }
 
 // SoulSaveRequest updates SOUL.md on the remote host.

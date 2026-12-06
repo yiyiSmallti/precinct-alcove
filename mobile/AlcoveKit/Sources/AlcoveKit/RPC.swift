@@ -1,0 +1,156 @@
+import Foundation
+
+/// Newline-delimited JSON-RPC 2.0 over an E2EE channel, as internal/jsonrpc
+/// frames it: one message per line; id+method is a request, id alone a
+/// response, method alone a notification.
+final class RPCConnection: @unchecked Sendable {
+    private let channel: SecureChannel
+    private let lock = NSLock()
+    private var nextID: Int64 = 0
+    private var pending: [Int64: CheckedContinuation<Data, Error>] = [:]
+    private var closedError: Error?
+    private var readTask: Task<Void, Never>?
+
+    /// Called for each notification, on the reader task, in arrival order.
+    var onNotification: (@Sendable (String, Data) -> Void)?
+    /// Called once when the connection ends.
+    var onClose: (@Sendable (Error?) -> Void)?
+
+    init(channel: SecureChannel) { self.channel = channel }
+
+    func start() {
+        readTask = Task.detached { [weak self] in await self?.readLoop() }
+    }
+
+    private struct Head: Decodable {
+        var id: Int64?
+        var method: String?
+        var error: RPCErrorBody?
+    }
+
+    private struct RPCErrorBody: Decodable {
+        var code: Int
+        var message: String
+    }
+
+    private func readLoop() async {
+        var buf = Data()
+        var endErr: Error?
+        do {
+            while true {
+                let chunk = try await channel.receive()
+                buf.append(chunk)
+                while let nl = buf.firstIndex(of: 0x0A) {
+                    var line = buf.subdata(in: buf.startIndex..<nl)
+                    buf = buf.subdata(in: (nl + 1)..<buf.endIndex)
+                    if line.last == 0x0D { line.removeLast() }
+                    if !line.isEmpty { dispatch(line) }
+                }
+            }
+        } catch {
+            endErr = error
+        }
+        finish(endErr ?? AlcoveError.closed)
+    }
+
+    private func dispatch(_ line: Data) {
+        // Requests may carry a non-numeric id; read the method first.
+        guard let root = JSONValue.parse(line) else { return }
+        let method = root["method"].stringValue
+        let hasID = !root["id"].isNull
+        switch (hasID, method) {
+        case (true, .some):
+            // The desktop sends controllers no requests; answer as Go's
+            // clientNotifyHandler does.
+            let id = root["id"]
+            if let idJSON = try? JSONEncoder().encode(id) {
+                var resp = Data(#"{"jsonrpc":"2.0","id":"#.utf8)
+                resp.append(idJSON)
+                resp.append(Data(#","error":{"code":-32601,"message":"unsupported"}}"#.utf8))
+                resp.append(0x0A)
+                try? channel.send(resp)
+            }
+        case (true, nil):
+            guard let id = root["id"].double.map({ Int64($0) }) else { return }
+            lock.lock()
+            let cont = pending.removeValue(forKey: id)
+            lock.unlock()
+            cont?.resume(returning: line)
+        case (false, .some(let m)):
+            onNotification?(m, line)
+        default:
+            break
+        }
+    }
+
+    private func finish(_ err: Error) {
+        lock.lock()
+        if closedError != nil { lock.unlock(); return }
+        closedError = err
+        let waiting = pending
+        pending = [:]
+        lock.unlock()
+        for (_, c) in waiting { c.resume(throwing: AlcoveError.closed) }
+        channel.close()
+        onClose?(err)
+    }
+
+    private struct Request<P: Encodable>: Encodable {
+        var jsonrpc = "2.0"
+        var id: Int64
+        var method: String
+        var params: P?
+    }
+
+    private struct ResultEnvelope<R: Decodable>: Decodable { var result: R }
+
+    struct Empty: Codable {}
+
+    /// Sends a request and decodes its result. A call still unanswered after
+    /// timeout fails (the connection stays up).
+    func call<P: Encodable, R: Decodable>(_ method: String, _ params: P?, as: R.Type, timeout: TimeInterval = 30) async throws -> R {
+        let line: Data = try await withCheckedThrowingContinuation { cont in
+            lock.lock()
+            if closedError != nil {
+                lock.unlock()
+                cont.resume(throwing: AlcoveError.closed)
+                return
+            }
+            nextID += 1
+            let id = nextID
+            pending[id] = cont
+            lock.unlock()
+            do {
+                var b = try GoJSON.encoder.encode(Request(id: id, method: method, params: params))
+                b.append(0x0A)
+                try channel.send(b)
+            } catch {
+                lock.lock()
+                let c = pending.removeValue(forKey: id)
+                lock.unlock()
+                c?.resume(throwing: error)
+                return
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                let c = self.pending.removeValue(forKey: id)
+                self.lock.unlock()
+                c?.resume(throwing: AlcoveError.timeout("请求 \(method) "))
+            }
+        }
+        let head = try JSONDecoder().decode(Head.self, from: line)
+        if let e = head.error { throw AlcoveError.rpc(code: e.code, message: e.message) }
+        if R.self == Empty.self { return Empty() as! R }
+        do {
+            return try GoJSON.decoder.decode(ResultEnvelope<R>.self, from: line).result
+        } catch {
+            throw AlcoveError.protocolError("\(method) 的返回无法解析：\(error)")
+        }
+    }
+
+    func close() {
+        finish(AlcoveError.closed)
+        readTask?.cancel()
+    }
+}

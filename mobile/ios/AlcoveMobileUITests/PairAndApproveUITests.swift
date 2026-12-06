@@ -1,0 +1,228 @@
+import XCTest
+
+/// Drives the app the way a person does, against a real Alcove core that
+/// e2e/mobile_ui_test.go starts: paste the pairing code, check the safety
+/// number, find the desktop's project in the drawer, start a conversation in
+/// it from the agent page, allow its command on the phone, read the reply,
+/// send a follow-up; then make a project in a new folder, rename one, pick
+/// the model, effort and context over the composer, turn compaction off in
+/// 设置 and remove a project.
+///
+/// Failure modes checked (the Go side checks the desktop's half):
+///  1. Pairing from the app fails or shows no safety number.
+///  2. The phone does not open on the agent, or the drawer or the
+///     composer's folder picker does not show the desktop's workspace.
+///  3. A new conversation does not start, or its approval never reaches
+///     the phone.
+///  4. Allowing on the phone does not resume the turn: no reply appears.
+///  5. A follow-up from the composer is not delivered.
+///  6. The new-project sheet does not offer the folder where projects are,
+///     or making a folder there does not open a conversation in it.
+///  7. A rename from the drawer does not show.
+///  8. The composer offers no model, effort or context to pick, a pick
+///     does not show on the chip, or 设置 does not offer compaction.
+///  9. A removed project stays in the list.
+///
+/// Inputs come from the Go harness through TEST_RUNNER_ environment
+/// variables; screenshots and observed.json go to ALCOVE_UI_OUT.
+final class PairAndApproveUITests: XCTestCase {
+    private var out: URL?
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testPairStartTaskApproveAndFollowUp() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let code = env["ALCOVE_PAIR_CODE"], !code.isEmpty else {
+            throw XCTSkip("由 e2e/mobile_ui_test.go 启动电脑核心并提供配对码")
+        }
+        let workspace = env["ALCOVE_WORKSPACE"] ?? ""
+        let prompt = env["ALCOVE_PROMPT"] ?? "在手机上发起的任务"
+        let reply = env["ALCOVE_REPLY"] ?? "done after"
+        out = env["ALCOVE_UI_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        var observed: [String: Any] = [:]
+
+        app = XCUIApplication()
+        app.launch()
+
+        // 1. Pair.
+        let codeField = element("pair-code")
+        XCTAssertTrue(codeField.waitForExistence(timeout: 30), "配对页没有出现")
+        shot("0-pair")
+        codeField.tap()
+        codeField.typeText(code)
+        element("pair-submit").tap()
+        let safety = element("pair-safety")
+        XCTAssertTrue(safety.waitForExistence(timeout: 30), "配对后没有显示安全码")
+        observed["safetyNumber"] = safety.label
+        shot("1-safety")
+        element("pair-confirm").tap()
+
+        // 2. After pairing the phone opens on the agent; the desktop's
+        // workspace is a project in the drawer.
+        let composer = element("composer")
+        XCTAssertTrue(composer.waitForExistence(timeout: 30), "配对后没有进入 Index 的对话页")
+        shot("2-agent")
+        element("drawer").tap()
+        let project = app.buttons.matching(NSPredicate(format: "label == %@", workspace)).firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 30), "侧栏里没有电脑上的工作区「\(workspace)」")
+        observed["homeShowsWorkspace"] = true
+        shot("3-drawer")
+        element("drawer-new").tap()
+
+        // 3. A new conversation in that project, picked under the composer.
+        let picker = element("task-workspace")
+        XCTAssertTrue(picker.waitForExistence(timeout: 15))
+        picker.tap()
+        let choice = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", workspace)).firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 15), "输入框的文件夹菜单里没有「\(workspace)」")
+        choice.tap()
+        let picked = expectation(for: NSPredicate(format: "label CONTAINS %@", workspace), evaluatedWith: picker)
+        wait(for: [picked], timeout: 10)
+        composer.tap()
+        composer.typeText(prompt)
+        element("composer-send").tap()
+
+        let allow = element("approval-allow")
+        XCTAssertTrue(allow.waitForExistence(timeout: 120), "审批没有到手机上")
+        observed["approvalShown"] = true
+        shot("4-approval")
+        allow.tap()
+
+        // 4. The reply after the command ran.
+        let replies = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", reply))
+        XCTAssertTrue(replies.firstMatch.waitForExistence(timeout: 120), "批准后没有看到回复")
+        XCTAssertFalse(element("approval-allow").exists, "审批卡片没有消失")
+        observed["replyShown"] = true
+        shot("5-reply")
+
+        // 5. A follow-up from the composer gets a second reply.
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        composer.tap()
+        composer.typeText("谢谢，再确认一次")
+        element("composer-send").tap()
+        let second = expectation(for: NSPredicate(format: "count >= 2"), evaluatedWith: replies)
+        wait(for: [second], timeout: 120)
+        observed["followUpReplies"] = replies.count
+        shot("6-follow-up")
+
+        // 6. A project in a new folder, next to the desktop's projects.
+        let place = env["ALCOVE_PLACE"] ?? ""
+        let newProject = env["ALCOVE_NEW_PROJECT"] ?? "手机建的项目"
+        let renamed = env["ALCOVE_RENAMED"] ?? "改名后的项目"
+        let removed = env["ALCOVE_REMOVE"] ?? "待移除的项目"
+        element("drawer").tap()
+        element("drawer-new-project").tap()
+        let placeRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", place)).firstMatch
+        XCTAssertTrue(placeRow.waitForExistence(timeout: 30), "新建项目里没有「常用位置」\(place)")
+        shot("7-new-project")
+        placeRow.tap()
+        XCTAssertTrue(element("dir-phone-ws").waitForExistence(timeout: 15), "没有列出项目所在文件夹里的文件夹")
+        element("project-new-folder").tap()
+        let nameField = element("project-folder-name")
+        XCTAssertTrue(nameField.waitForExistence(timeout: 10))
+        nameField.typeText(newProject)
+        app.alerts.buttons["新建"].tap()
+        let target = element("task-workspace")
+        let moved = expectation(for: NSPredicate(format: "label CONTAINS %@", newProject), evaluatedWith: target)
+        wait(for: [moved], timeout: 30)
+        observed["projectCreated"] = newProject
+        shot("8-project-made")
+
+        // 7. Rename the project the task ran in, from the drawer.
+        element("drawer").tap()
+        let row = app.buttons.matching(NSPredicate(format: "label == %@", workspace)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.press(forDuration: 1.0)
+        app.buttons["改名…"].tap()
+        let renameField = element("project-rename-field")
+        XCTAssertTrue(renameField.waitForExistence(timeout: 10))
+        renameField.clearAndType(renamed)
+        app.alerts.buttons["保存"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", renamed)).firstMatch.waitForExistence(timeout: 15), "改名没有显示")
+        observed["projectRenamed"] = renamed
+
+        // 8. How the desktop runs: model, effort and context over the
+        // composer, compaction in 设置.
+        let runModel = env["ALCOVE_RUN_MODEL"] ?? "deepseek-v4-pro"
+        let runContext = Int(env["ALCOVE_RUN_CONTEXT"] ?? "") ?? 128000
+        element("drawer-new").tap()
+        let chip = element("run-chip")
+        XCTAssertTrue(chip.waitForExistence(timeout: 15), "输入框下面没有模型")
+        chip.tap()
+        let modelRow = element("run-model-\(runModel)")
+        XCTAssertTrue(modelRow.waitForExistence(timeout: 15), "模型面板里没有 \(runModel)")
+        shot("9-run-sheet")
+        modelRow.tap()
+        app.segmentedControls.buttons["高"].tap()
+        element("run-context").tap()
+        app.buttons["\(runContext / 1000)K"].tap()
+        XCTAssertTrue(element("run-context").waitForLabel(containing: "\(runContext / 1000)K", timeout: 10))
+        shot("10-run-picked")
+        element("run-done").tap()
+        XCTAssertTrue(chip.waitForLabel(containing: runModel, timeout: 10), "输入框下面的模型没有变")
+        observed["model"] = runModel
+        observed["effort"] = "high"
+        observed["context"] = runContext
+        element("drawer").tap()
+        element("drawer-settings").tap()
+        let compaction = element("settings-compaction")
+        XCTAssertTrue(compaction.waitForExistence(timeout: 10))
+        compaction.switches.firstMatch.exists ? compaction.switches.firstMatch.tap() : compaction.tap()
+        XCTAssertFalse(element("settings-threshold").waitForExistence(timeout: 3), "关掉自动压缩后还显示压缩时机")
+        observed["compactionOff"] = true
+
+        // 9. Remove a project from the settings page.
+        let menu = element("project-menu-\(removed)")
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        app.buttons["移除项目"].firstMatch.tap()
+        app.sheets.buttons["移除项目"].firstMatch.tap()
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: menu)
+        wait(for: [gone], timeout: 30)
+        observed["projectRemoved"] = removed
+        shot("11-settings-after")
+
+        try write(observed)
+    }
+
+    private func element(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func shot(_ name: String) {
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        let a = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+        if let out { try? png.write(to: out.appendingPathComponent("\(name).png")) }
+    }
+
+    private func write(_ observed: [String: Any]) throws {
+        guard let out else { return }
+        let data = try JSONSerialization.data(withJSONObject: observed, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: out.appendingPathComponent("observed.json"))
+    }
+}
+
+private extension XCUIElement {
+    func clearAndType(_ text: String) {
+        tap()
+        if let current = value as? String, !current.isEmpty {
+            typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
+        typeText(text)
+    }
+
+    func waitForLabel(containing text: String, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if label.contains(text) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return false
+    }
+}

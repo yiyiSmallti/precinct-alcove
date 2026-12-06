@@ -1,0 +1,642 @@
+import Foundation
+
+/// Folds a runtime session's notifications into the conversation the phone
+/// draws. A port of internal/runtime/events (events.Session): user messages,
+/// replies and reasoning streamed in from live chunks and then replaced by the
+/// final message, tool calls with their running output and results, context
+/// compactions, subagents, and how each turn ended. The desktop pushes the
+/// same raw notifications it folds itself (remote.event), so both sides show
+/// the same thing. Not thread-safe: apply events on one thread.
+public final class TranscriptEntry {
+    public enum Kind: String, Sendable {
+        case user, assistant, reasoning, tool, notice, compaction
+    }
+
+    public fileprivate(set) var key = 0
+    public var kind: Kind
+    public var text = ""
+    public var streaming = false
+    public var toolName = ""
+    public var args = ""
+    public var result = ""
+    public var isError = false
+    public var done = false
+    public var output = ""
+    public var agent = ""
+    public var agentStatus = ""
+    public var agentSteps = 0
+    public var agentTool = ""
+    public var agentArgs = ""
+    public var agentResult = ""
+
+    init(kind: Kind, text: String = "") {
+        self.kind = kind
+        self.text = text
+    }
+
+    public var busy: Bool { kind == .tool && (!done || agentStatus == "running") }
+}
+
+/// A value copy of an entry for views.
+public struct TranscriptRow: Identifiable, Equatable, Sendable {
+    public var id: Int
+    public var kind: TranscriptEntry.Kind
+    public var text: String
+    public var streaming: Bool
+    public var toolName: String
+    public var args: String
+    public var result: String
+    public var isError: Bool
+    public var done: Bool
+    public var output: String
+    public var agent: String
+    public var agentStatus: String
+    public var agentSteps: Int
+    public var agentTool: String
+    public var agentResult: String
+
+    public var busy: Bool { kind == .tool && (!done || agentStatus == "running") }
+}
+
+public final class TranscriptSession {
+    public let id: String
+    public var title = ""
+    /// running | idle | …
+    public var status = ""
+    /// Tokens the conversation took as of the latest reply.
+    public var context = 0
+    public private(set) var entries: [TranscriptEntry] = []
+    /// Tool calls and subagents that finished (they may have changed files).
+    public private(set) var finished = 0
+
+    private var tools: [String: TranscriptEntry] = [:]
+    private var live: [String: TranscriptEntry] = [:]
+    private var think: [String: TranscriptEntry] = [:]
+    private var calls: [String: TranscriptEntry] = [:]
+    private var attempts: [String: String] = [:]
+    private var settled: Set<String> = []
+    private var compactions: [String: TranscriptEntry] = [:]
+    private var closed: Set<String> = []
+    private var compactCall: [String: Int] = [:]
+    private var seq = -1
+    private var next = 0
+    private var agents: [String: TranscriptEntry] = [:]
+    private var agentCalls: Set<String> = []
+
+    static let outputMax = 32 << 10
+
+    public init(id: String) { self.id = id }
+
+    public var running: Bool { status == "running" }
+
+    /// The newest persisted event folded in; a saved transcript with a
+    /// lower seq is older than what is shown.
+    public var lastSeq: Int { seq }
+
+    public var rows: [TranscriptRow] {
+        entries.map {
+            TranscriptRow(id: $0.key, kind: $0.kind, text: $0.text, streaming: $0.streaming, toolName: $0.toolName,
+                          args: $0.args, result: $0.result, isError: $0.isError, done: $0.done, output: $0.output,
+                          agent: $0.agent, agentStatus: $0.agentStatus, agentSteps: $0.agentSteps,
+                          agentTool: $0.agentTool, agentResult: $0.agentResult)
+        }
+    }
+
+    private func reset() {
+        entries = []
+        next = 0
+        seq = -1
+        tools = [:]; live = [:]; think = [:]; calls = [:]
+        attempts = [:]; settled = []
+        compactions = [:]; closed = []; compactCall = [:]
+        agents = [:]; agentCalls = []
+    }
+
+    /// The session a runtime notification is about, or "".
+    public static func sessionOf(_ params: JSONValue) -> String { params["sessionId"].string }
+
+    /// Marks running subagents stopped: their runtime is gone.
+    @discardableResult
+    public func exited() -> Bool {
+        var any = false
+        for e in entries where !e.agent.isEmpty && e.agentStatus == "running" {
+            e.agentStatus = "stopped"; e.agentTool = ""; e.agentArgs = ""; any = true
+        }
+        return any
+    }
+
+    public var agentsRunning: Int { entries.filter { !$0.agent.isEmpty && $0.agentStatus == "running" }.count }
+
+    /// Folds one runtime notification and reports whether anything visible
+    /// changed. Other sessions' notifications are ignored.
+    @discardableResult
+    public func apply(method: String, params: JSONValue) -> Bool {
+        if method == "subagent.started" || method == "subagent.finished" {
+            return applySubagent(method, params)
+        }
+        let sid = params["sessionId"].string
+        if sid != id {
+            if let a = agents[sid], method == "session.event" {
+                return applyAgentEvent(a, sid, params["event"])
+            }
+            return false
+        }
+        switch method {
+        case "session.live":
+            return applyLive(params)
+        case "session.status":
+            let st = params["status"].string
+            if st == status { return false }
+            status = st
+            return true
+        case "session.event":
+            return applyEvent(params["event"])
+        default:
+            return false
+        }
+    }
+
+    private func applyEvent(_ e: JSONValue) -> Bool {
+        let type = field(e, "type").string
+        if type != "assistant/live-chunk" {
+            let s = field(e, "seq").double ?? 0
+            let n = Int(s)
+            if Double(n) == s {
+                if n <= seq { return false }
+                seq = n
+            }
+        }
+        let data = field(e, "data")
+        switch type {
+        case "user/message":
+            let kind = field(field(data, "source"), "kind").string
+            guard data.isObject, kind == "user" || kind == "plugin" else { return false }
+            add(TranscriptEntry(kind: .user, text: textOf(field(data, "content"))))
+            return true
+        case "assistant/live-chunk":
+            guard data.isObject else { return false }
+            return liveChunk(field(data, "turn").int, field(data, "step").int, field(data, "chunk"))
+        case "assistant/message":
+            guard data.isObject else { return false }
+            let u = field(data, "usage")
+            if u.isObject {
+                context = field(u, "inputTokens").int + field(u, "cacheReadTokens").int
+                    + field(u, "cacheWriteTokens").int + field(u, "outputTokens").int
+            }
+            let prefix = stepPrefix(field(data, "turn").int, field(data, "step").int)
+            settled.insert(prefix)
+            attempts[prefix] = nil
+            var thinks = dropStreamed(&think, prefix)
+            var liveTexts = dropStreamed(&live, prefix)
+            var callList = dropStreamed(&calls, prefix)
+            // Entries follow the final message's block order: streamed text
+            // keeps its place, every other block goes right after the
+            // previous one (or before the first remaining streamed text).
+            var prev: TranscriptEntry?
+            func place(_ en: TranscriptEntry) {
+                if let p = prev { moveAfter(p, en) } else if let first = liveTexts.first { moveBefore(first, en) }
+                prev = en
+            }
+            for b in field(field(data, "message"), "content").array {
+                switch field(b, "type").string {
+                case "text":
+                    let t = field(b, "text").string
+                    if t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+                    if !liveTexts.isEmpty {
+                        let en = liveTexts.removeFirst()
+                        en.text = t; en.streaming = false
+                        prev = en
+                        continue
+                    }
+                    let en = TranscriptEntry(kind: .assistant, text: t)
+                    add(en)
+                    place(en)
+                case "reasoning":
+                    let t = field(b, "text").string
+                    if t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+                    if !thinks.isEmpty {
+                        let en = thinks.removeFirst()
+                        en.text = t
+                        prev = en
+                        continue
+                    }
+                    let en = TranscriptEntry(kind: .reasoning, text: t)
+                    add(en)
+                    place(en)
+                case "tool-call":
+                    let t = tool(field(b, "id").string, field(b, "name").string, field(b, "arguments").string)
+                    t.streaming = false
+                    callList.removeAll { $0 === t }
+                    place(t)
+                default:
+                    break
+                }
+            }
+            for en in liveTexts { remove(en) } // streamed text the final message no longer has
+            for en in callList { dropCall(en) } // a call the final message does not make
+            return true
+        case "tool/call":
+            let callID = field(data, "callId").string
+            guard !callID.isEmpty else { return false }
+            tool(callID, field(data, "name").string, field(data, "arguments").string)
+            return true
+        case "tool/result":
+            let m = field(data, "message")
+            let callID = field(m, "toolCallId").string
+            guard !callID.isEmpty else { return false }
+            let t = tool(callID, "", "")
+            if !t.done { finished += 1 }
+            t.result = textOf(field(m, "content"))
+            t.isError = field(m, "isError").bool
+            t.done = true
+            t.output = ""
+            if let agentID = startedAgent(t.result), !t.isError { link(t, agentID) }
+            return true
+        case "turn/end":
+            let reason = field(data, "reason")
+            for (_, en) in live { en.streaming = false }
+            live = [:]
+            for (_, en) in think { en.streaming = false }
+            think = [:]
+            for (_, en) in calls { dropCall(en) } // never made: the turn ended while it was written
+            calls = [:]
+            for (cid, en) in compactions where !closed.contains(cid) {
+                en.streaming = false
+                closed.insert(cid)
+            }
+            let kind = field(reason, "kind").string
+            if kind.isEmpty || kind == "completed" { return true }
+            let en = TranscriptEntry(kind: .notice, text: Self.notice(reason))
+            en.isError = kind == "error"
+            add(en)
+            return true
+        case "compaction/start":
+            compaction(field(data, "compactionId").string)
+            return true
+        case "compaction/summary":
+            guard data.isObject else { return false }
+            let cid = field(data, "compactionId").string
+            let en = compaction(cid)
+            en.text = textOf(field(data, "summary"))
+            closed.insert(cid)
+            return true
+        case "compaction/end":
+            let cid = field(data, "compactionId").string
+            let en = compaction(cid)
+            en.streaming = false
+            closed.insert(cid)
+            let err = field(data, "error")
+            if !err.isNull {
+                en.isError = true
+                en.result = Self.firstMessage(err)
+                if en.result.isEmpty, let b = try? JSONEncoder().encode(err) { en.result = String(decoding: b, as: UTF8.self) }
+            }
+            return true
+        case "session/title":
+            let t = field(data, "title").string
+            guard data.isObject, t != title else { return false }
+            title = t
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func add(_ en: TranscriptEntry) {
+        next += 1
+        en.key = next
+        entries.append(en)
+    }
+
+    private func remove(_ en: TranscriptEntry) {
+        entries.removeAll { $0 === en }
+    }
+
+    private func moveAfter(_ at: TranscriptEntry, _ en: TranscriptEntry) {
+        if at === en { return }
+        remove(en)
+        if let i = entries.firstIndex(where: { $0 === at }) {
+            entries.insert(en, at: i + 1)
+        } else {
+            entries.append(en)
+        }
+    }
+
+    private func moveBefore(_ at: TranscriptEntry, _ en: TranscriptEntry) {
+        if at === en { return }
+        remove(en)
+        if let i = entries.firstIndex(where: { $0 === at }) {
+            entries.insert(en, at: i)
+        } else {
+            entries.append(en)
+        }
+    }
+
+    private func stream(_ m: inout [String: TranscriptEntry], _ key: String, _ kind: TranscriptEntry.Kind, _ text: String) {
+        let en: TranscriptEntry
+        if let e = m[key] {
+            en = e
+        } else {
+            en = TranscriptEntry(kind: kind)
+            en.streaming = true
+            add(en)
+            m[key] = en
+        }
+        en.text += text
+    }
+
+    /// Forgets the streamed entries of one turn/step; returns them in display order.
+    private func dropStreamed(_ m: inout [String: TranscriptEntry], _ prefix: String) -> [TranscriptEntry] {
+        var out: [TranscriptEntry] = []
+        for (k, en) in m where k.hasPrefix(prefix) {
+            m[k] = nil
+            en.streaming = false
+            out.append(en)
+        }
+        return entries.filter { e in out.contains { $0 === e } }
+    }
+
+    private func stepPrefix(_ turn: Int, _ step: Int) -> String { "\(turn)/\(step)/" }
+
+    private func liveChunk(_ turn: Int, _ step: Int, _ c: JSONValue) -> Bool {
+        let prefix = stepPrefix(turn, step)
+        if settled.contains(prefix) { return false }
+        let key = prefix + String(field(c, "index").int)
+        switch field(c, "type").string {
+        case "text-delta": stream(&live, key, .assistant, field(c, "text").string)
+        case "reasoning-delta": stream(&think, key, .reasoning, field(c, "text").string)
+        case "tool-call-delta": streamCall(key, field(c, "id").string, field(c, "name").string, field(c, "argumentsDelta").string)
+        default: return false
+        }
+        return true
+    }
+
+    private func dropAttempt(_ prefix: String) -> Bool {
+        var changed = false
+        for en in dropStreamed(&live, prefix) { remove(en); changed = true }
+        for en in dropStreamed(&think, prefix) { remove(en); changed = true }
+        for en in dropStreamed(&calls, prefix) { dropCall(en); changed = true }
+        return changed
+    }
+
+    private func streamCall(_ key: String, _ id: String, _ name: String, _ delta: String) {
+        var en = calls[key]
+        if en == nil {
+            if !id.isEmpty, tools[id] != nil { return } // already settled
+            let e = TranscriptEntry(kind: .tool)
+            e.streaming = true
+            add(e)
+            calls[key] = e
+            en = e
+        }
+        guard let en else { return }
+        if !id.isEmpty, tools[id] == nil { tools[id] = en }
+        if !name.isEmpty { en.toolName = name }
+        en.args += delta
+    }
+
+    private func dropCall(_ en: TranscriptEntry) {
+        for (k, t) in tools where t === en { tools[k] = nil }
+        remove(en)
+    }
+
+    @discardableResult
+    private func compaction(_ cid: String) -> TranscriptEntry {
+        if let en = compactions[cid] { return en }
+        let en = TranscriptEntry(kind: .compaction)
+        en.streaming = true
+        add(en)
+        compactions[cid] = en
+        return en
+    }
+
+    /// Folds the bridge's session.live notification: a reply chunk (with
+    /// its attempt), an abandoned attempt, a call's command output or a
+    /// compaction summary delta. Either may come before or after the event
+    /// it belongs to.
+    private func applyLive(_ p: JSONValue) -> Bool {
+        guard p["sessionId"].string == id else { return false }
+        let prefix = stepPrefix(field(p, "turn").int, field(p, "step").int)
+        let attempt = field(p, "attempt").string
+        let kind = field(p, "kind").string
+        switch kind {
+        case "chunk":
+            if settled.contains(prefix) { return false }
+            var changed = false
+            if let a = attempts[prefix], a != attempt { changed = dropAttempt(prefix) } // a retry starts over
+            attempts[prefix] = attempt
+            return liveChunk(field(p, "turn").int, field(p, "step").int, field(p, "chunk")) || changed
+        case "abandon":
+            if settled.contains(prefix) || attempts[prefix] != attempt { return false }
+            attempts[prefix] = nil
+            return dropAttempt(prefix)
+        default:
+            break
+        }
+        let text = field(p, "text").string
+        if text.isEmpty { return false }
+        switch kind {
+        case "tool-output":
+            let callID = field(p, "callId").string
+            if callID.isEmpty { return false }
+            let t = tool(callID, "", "")
+            if t.done { return false }
+            t.output = Self.tail(t.output + text, max: Self.outputMax)
+            return true
+        case "compaction":
+            let cid = field(p, "compactionId").string
+            if cid.isEmpty || closed.contains(cid) { return false }
+            let en = compaction(cid)
+            let call = field(p, "call").int
+            if let c = compactCall[cid], c != call { en.text = "" } // the summary call was retried
+            compactCall[cid] = call
+            en.text += text
+            return true
+        default:
+            return false
+        }
+    }
+
+    @discardableResult
+    private func tool(_ callID: String, _ name: String, _ args: String) -> TranscriptEntry {
+        let t: TranscriptEntry
+        if let e = tools[callID] {
+            t = e
+        } else {
+            t = TranscriptEntry(kind: .tool)
+            add(t)
+            tools[callID] = t
+        }
+        if !name.isEmpty { t.toolName = name }
+        if !args.isEmpty { t.args = args }
+        return t
+    }
+
+    private func startedAgent(_ result: String) -> String? {
+        let r = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard r.hasPrefix("started subagent ") else { return nil }
+        let id = String(r.dropFirst("started subagent ".count))
+        if id.isEmpty || id.contains(" ") || id.contains("\n") { return nil }
+        return id
+    }
+
+    private func link(_ t: TranscriptEntry, _ agentID: String) {
+        if !t.agent.isEmpty { return }
+        t.agent = agentID
+        t.agentStatus = "running"
+        if let p = agents[agentID], p !== t {
+            t.agentStatus = p.agentStatus; t.agentSteps = p.agentSteps
+            t.agentTool = p.agentTool; t.agentArgs = p.agentArgs; t.agentResult = p.agentResult
+            for (k, v) in agents where v === p { agents[k] = t }
+        }
+        agents[agentID] = t
+    }
+
+    private func applySubagent(_ method: String, _ p: JSONValue) -> Bool {
+        let parent = field(p, "parentSessionId").string
+        let child = field(p, "childSessionId").string
+        if child.isEmpty { return false }
+        let a = agents[child]
+        if method == "subagent.started" {
+            if a != nil {
+            } else if parent == id {
+                let stand = TranscriptEntry(kind: .tool)
+                stand.agent = child
+                stand.agentStatus = "running"
+                agents[child] = stand
+            } else if let pa = agents[parent] {
+                agents[child] = pa // a subagent's own subagents count toward it
+            }
+            return false
+        }
+        guard let a, a.agent == child, a.agentStatus == "running" else { return false }
+        finished += 1
+        a.agentStatus = field(p, "status").string
+        a.agentTool = ""; a.agentArgs = ""
+        if a.agentStatus.isEmpty { a.agentStatus = "ok" }
+        a.agentResult = textOf(field(p, "lastAssistantMessage"))
+        return a.key != 0
+    }
+
+    private func applyAgentEvent(_ a: TranscriptEntry, _ session: String, _ e: JSONValue) -> Bool {
+        if a.agentStatus != "running" { return false }
+        func call(_ cid: String, _ name: String, _ args: String) -> Bool {
+            let k = session + "/" + cid
+            if cid.isEmpty || agentCalls.contains(k) { return false }
+            agentCalls.insert(k)
+            if a.agentSteps > 0 { finished += 1 }
+            a.agentSteps += 1
+            a.agentTool = name
+            a.agentArgs = args
+            return a.key != 0
+        }
+        let data = field(e, "data")
+        switch field(e, "type").string {
+        case "tool/call":
+            return call(field(data, "callId").string, field(data, "name").string, field(data, "arguments").string)
+        case "assistant/message":
+            var changed = false
+            for b in field(field(data, "message"), "content").array where field(b, "type").string == "tool-call" {
+                if call(field(b, "id").string, field(b, "name").string, field(b, "arguments").string) { changed = true }
+            }
+            return changed
+        default:
+            return false
+        }
+    }
+
+    /// Replaces the entries with a saved transcript. Calls that never
+    /// finished show as such.
+    public func restore(_ snap: TranscriptSnapshot) {
+        reset()
+        title = snap.title ?? ""
+        seq = snap.seq
+        context = snap.context ?? 0
+        for d in snap.entries ?? [] {
+            let e = TranscriptEntry(kind: TranscriptEntry.Kind(rawValue: d.kind) ?? .notice, text: d.text ?? "")
+            e.toolName = d.toolName ?? ""
+            e.args = d.args ?? ""
+            e.result = d.result ?? ""
+            e.isError = d.isError ?? false
+            e.done = d.done ?? false
+            e.agent = d.agent ?? ""
+            e.agentStatus = d.agentStatus ?? ""
+            e.agentSteps = d.agentSteps ?? 0
+            e.agentResult = d.agentResult ?? ""
+            if e.kind == .tool, !e.done {
+                e.done = true
+                e.isError = true
+                if e.result.isEmpty { e.result = "没有结果（运行时已退出）" }
+            }
+            if e.agentStatus == "running" { e.agentStatus = "stopped" }
+            add(e)
+        }
+    }
+
+    // MARK: helpers
+
+    /// Go matches JSON keys to untagged fields case-insensitively.
+    private func field(_ v: JSONValue, _ name: String) -> JSONValue {
+        guard case .object(let o) = v else { return .null }
+        if let x = o[name] { return x }
+        let lower = name.lowercased()
+        for (k, x) in o where k.lowercased() == lower { return x }
+        return .null
+    }
+
+    private func textOf(_ blocks: JSONValue) -> String {
+        blocks.array.compactMap { b -> String? in
+            guard field(b, "type").string == "text" else { return nil }
+            let t = field(b, "text").string
+            return t.isEmpty ? nil : t
+        }.joined(separator: "\n")
+    }
+
+    static func tail(_ s: String, max: Int) -> String {
+        let u = Array(s.utf8)
+        if u.count <= max { return s }
+        var i = u.count - max
+        while i < u.count, u[i] & 0xC0 == 0x80 { i += 1 }
+        return String(decoding: u[i...], as: UTF8.self)
+    }
+
+    static func firstMessage(_ v: JSONValue) -> String {
+        switch v {
+        case .object(let o):
+            if case .string(let m)? = o["message"], !m.isEmpty { return m }
+            for (_, y) in o { let m = firstMessage(y); if !m.isEmpty { return m } }
+        case .array(let a):
+            for y in a { let m = firstMessage(y); if !m.isEmpty { return m } }
+        case .string(let s):
+            return s
+        default:
+            break
+        }
+        return ""
+    }
+
+    /// What a turn that ended other than completed says (turnEnd.notice).
+    static func notice(_ r: JSONValue) -> String {
+        let kind = r["kind"].string
+        var head = "回合结束：" + kind
+        var why = r["message"].string
+        switch kind {
+        case "error":
+            head = "这一轮出错了"
+            for w in [r["error"]["message"].string, r["error"]["code"].string] where why.isEmpty { why = w }
+        case "aborted":
+            let by = r["reason"]
+            switch by["kind"].string {
+            case "user": head = "你停下了这一轮"
+            case "parent": head = "上级任务停下了这一轮"
+            case "disposed": head = "会话关闭，这一轮停了"
+            case "hook": head = "插件拦下了这一轮"; why = by["reason"].string
+            default: head = "这一轮中途停了"
+            }
+        default:
+            break
+        }
+        why = why.trimmingCharacters(in: .whitespacesAndNewlines)
+        return why.isEmpty ? head : head + "（" + why + "）"
+    }
+}

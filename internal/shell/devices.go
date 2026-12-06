@@ -70,6 +70,7 @@ type remoteState struct {
 	// Settings › 设备 state.
 	peers            []mesh.PeerStatus
 	pairCode         string
+	pairQR           ui.ImageSource
 	pairExpires      time.Time
 	pairInput        string
 	pairBusy         bool
@@ -913,6 +914,9 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 		}
 		for _, ps := range s.remote.peers {
 			p := ps.Peer
+			if p.ControllerOnly {
+				continue // a phone controls this device; there is nothing to switch to
+			}
 			sel := s.remote.activeID == p.DeviceID
 			dot := pal.subtle
 			tag := "离线/按需连"
@@ -1071,7 +1075,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 
 	// 3. One-time pairing code.
 	settingsGroup(c, pal, "快速配对（一次性配对码）", func() {
-		prefRow(c, pal, "生成本机配对码", "配对码包含本机公钥指纹、可达地址和 10 分钟有效的一次性口令，用完即失效。", func() {
+		prefRow(c, pal, "生成本机配对码", "配对码包含本机公钥指纹、可达地址和 10 分钟有效的一次性口令，用完即失效。手机上的 Alcove 扫二维码即可配对。", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					if flatButton(c, "生成配对码").Clicked() {
@@ -1082,6 +1086,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 							s.remote.pairCode = code
 							s.remote.pairExpires = exp
 							s.remote.pairErr = ""
+							s.remote.pairQR, _ = pairQR(code) // the text code below still works without it
 						}
 					}
 					if s.remote.pairCode != "" {
@@ -1089,6 +1094,9 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					}
 				})
 				if s.remote.pairCode != "" {
+					if s.remote.pairQR != nil {
+						ui.Image(c, s.remote.pairQR).Fit(ui.Contain).Size(220, 220).Radius(8)
+					}
 					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 10).Radius(8).Selectable()
 				}
 			})
@@ -1269,6 +1277,12 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				} else {
 					stateText = "已连接 · 直连 · E2EE"
 				}
+			} else if ps.Inbound {
+				stateText = "正在控制本机 · E2EE"
+			}
+			name := p.DeviceName
+			if p.ControllerOnly {
+				name += "（手机）"
 			}
 			roleText := "完全控制"
 			nextRole := mesh.RoleReadOnly
@@ -1279,9 +1293,9 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				nextRoleLabel = "改为完全控制"
 			}
 			desc := fmt.Sprintf("指纹 %s · 安全码 %s · %s · 权限：%s", p.Fingerprint, p.SafetyNumber, stateText, roleText)
-			prefRow(c, pal, p.DeviceName, desc, func() {
+			prefRow(c, pal, name, desc, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if ui.PrimaryButton(c, "切换到此设备").Key("sw:" + p.DeviceID).Clicked() {
+					if !p.ControllerOnly && ui.PrimaryButton(c, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {
 						s.switchToDeviceLocked(p.DeviceID)
 					}
 					if flatButton(c, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {

@@ -65,7 +65,7 @@ func (s *Store) Create(name, dir string) (*Workspace, error) {
 		return nil, err
 	}
 	for _, w := range all {
-		if samePath(w.Dir, dir) {
+		if SamePath(w.Dir, dir) {
 			return nil, fmt.Errorf("%w: %s", ErrTaken, w.Name)
 		}
 	}
@@ -96,7 +96,7 @@ func (s *Store) Move(id, dir string) error {
 		switch {
 		case w.ID == id:
 			at = i
-		case samePath(w.Dir, dir):
+		case SamePath(w.Dir, dir):
 			return fmt.Errorf("%w: %s", ErrTaken, w.Name)
 		}
 	}
@@ -121,7 +121,7 @@ func (s *Store) ByDir(dir string) (*Workspace, error) {
 		return nil, err
 	}
 	for _, w := range all {
-		if samePath(w.Dir, abs) {
+		if SamePath(w.Dir, abs) {
 			return &w, nil
 		}
 	}
@@ -249,9 +249,9 @@ func within(p, base string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// samePath compares paths, case-insensitively on Windows and macOS, whose
+// SamePath compares paths, case-insensitively on Windows and macOS, whose
 // default file systems ignore case.
-func samePath(a, b string) bool {
+func SamePath(a, b string) bool {
 	return a == b || (caseInsensitiveFS && strings.EqualFold(a, b))
 }
 

@@ -1,0 +1,658 @@
+import AlcoveKit
+import Foundation
+import Observation
+import UIKit
+
+/// The phone's state: its identity, the desktops it trusts, and the one
+/// session it keeps with the desktop it is looking at. Everything shown is
+/// mirrored from that desktop; the phone stores no tasks of its own.
+@MainActor @Observable
+final class AppModel {
+    enum Link: Equatable {
+        case idle
+        case connecting
+        case online(TransportKind)
+        /// Will retry by itself unless `rejected`.
+        case offline(String, rejected: Bool)
+    }
+
+    private(set) var identity: DeviceIdentity?
+    private(set) var desktops: [TrustedDesktop] = []
+    private(set) var activeID: String?
+    private(set) var link: Link = .idle
+    private(set) var snapshot: RemoteSnapshot?
+    private(set) var approvals: [PendingApproval] = []
+    private(set) var questions: [PendingQuestion] = []
+    /// Last reported status per session ("running", "idle", …).
+    private(set) var liveStatus: [String: String] = [:]
+    private(set) var startupError: String?
+    /// The first pairing stays on screen until its safety number is
+    /// acknowledged, instead of jumping home as soon as it is trusted.
+    private(set) var onboarding = false
+    /// A short message for the latest failed action.
+    var notice: String?
+
+    private var session: RemoteSession?
+    private var transcripts: [String: TaskTranscript] = [:]
+    /// Events of sessions nobody opened yet, so opening one mid-turn still
+    /// shows the turn so far. The saved transcript plus these, deduplicated
+    /// by seq, is the whole conversation.
+    private var buffers: [String: [(String, JSONValue)]] = [:]
+    private var generation = 0
+    private var retry: Task<Void, Never>?
+    private var retryDelay: Double = 1
+    private var refreshing: Task<Void, Never>?
+    private var foreground = true
+
+    private let defaults = UserDefaults.standard
+    private static let deviceIDKey = "alcove.deviceID"
+    private static let nameKey = "alcove.phoneName"
+    private static let activeKey = "alcove.activeDesktop"
+
+    init() {
+        do {
+            let key = try TrustStore.loadOrCreateKey()
+            var id = defaults.string(forKey: Self.deviceIDKey) ?? ""
+            if id.isEmpty {
+                id = DeviceIdentity.generate(name: "").deviceID
+                defaults.set(id, forKey: Self.deviceIDKey)
+            }
+            identity = DeviceIdentity(deviceID: id, deviceName: Self.storedName(defaults), signingKey: key)
+        } catch {
+            startupError = "无法读取钥匙串里的设备密钥：\(error.localizedDescription)"
+        }
+        desktops = (try? TrustStore.decode(Data(contentsOf: Self.desktopsURL))) ?? []
+        activeID = defaults.string(forKey: Self.activeKey)
+        if activeID.flatMap({ id in desktops.first { $0.id == id } }) == nil {
+            activeID = desktops.first?.id
+        }
+        onboarding = desktops.isEmpty
+    }
+
+    func finishPairing() { onboarding = false }
+
+    // MARK: identity and trust
+
+    var phoneName: String { identity?.deviceName ?? Self.storedName(defaults) }
+
+    /// Takes effect on the next connection: the desktop learns the name from
+    /// the handshake.
+    func rename(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        defaults.set(n, forKey: Self.nameKey)
+        identity?.deviceName = n
+    }
+
+    private static func storedName(_ d: UserDefaults) -> String {
+        if let n = d.string(forKey: nameKey), !n.isEmpty { return n }
+        return UIDevice.current.userInterfaceIdiom == .pad ? "我的 iPad" : "我的 iPhone"
+    }
+
+    var active: TrustedDesktop? { activeID.flatMap { id in desktops.first { $0.id == id } } }
+
+    var readOnly: Bool { snapshot?.readOnly ?? false }
+
+    var online: Bool { if case .online = link { return true } else { return false } }
+
+    private static var desktopsURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("desktops.json")
+    }
+
+    private func saveDesktops() {
+        do {
+            try TrustStore.encode(desktops).write(to: Self.desktopsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            notice = "保存已配对的电脑失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func remember(_ desk: TrustedDesktop) {
+        if let i = desktops.firstIndex(where: { $0.id == desk.id }) {
+            desktops[i] = desk
+        } else {
+            desktops.append(desk)
+        }
+        saveDesktops()
+    }
+
+    /// Pairs with a desktop from its one-time code and switches to it.
+    func pair(code: String) async throws -> TrustedDesktop {
+        guard let identity else { throw AlcoveError.notConnected }
+        let (desk, s) = try await Connector.pair(code: code.trimmingCharacters(in: .whitespacesAndNewlines), local: identity)
+        remember(desk)
+        select(desk.id, connect: false)
+        attach(s, desk: desk, generation: generation)
+        return desk
+    }
+
+    /// Forgets a desktop on this phone. The desktop keeps trusting the phone
+    /// until it is revoked there.
+    func forget(_ id: String) {
+        desktops.removeAll { $0.id == id }
+        saveDesktops()
+        if desktops.isEmpty { onboarding = true }
+        if activeID == id {
+            select(desktops.first?.id, connect: true)
+        }
+    }
+
+    func select(_ id: String?, connect: Bool = true) {
+        guard id != activeID || !connect else { return }
+        disconnect()
+        activeID = id
+        defaults.set(id, forKey: Self.activeKey)
+        snapshot = nil
+        approvals = []
+        questions = []
+        liveStatus = [:]
+        transcripts = [:]
+        buffers = [:]
+        if connect { self.connect() }
+    }
+
+    // MARK: connection
+
+    func connect() {
+        guard let desk = active, let identity, foreground else { return }
+        disconnect()
+        let gen = generation
+        link = .connecting
+        Task {
+            do {
+                let (updated, s) = try await Connector.connect(desk, local: identity)
+                guard gen == generation else { s.close(); return }
+                var kept = updated
+                kept.pairedAt = desk.pairedAt
+                remember(kept)
+                attach(s, desk: kept, generation: gen)
+            } catch {
+                guard gen == generation else { return }
+                var rejected = false
+                if case AlcoveError.rejected = error { rejected = true }
+                link = .offline(error.localizedDescription, rejected: rejected)
+                if !rejected { scheduleRetry(gen) }
+            }
+        }
+    }
+
+    /// Drops the session; the next connect starts a new generation so late
+    /// callbacks of the old one are ignored.
+    func disconnect() {
+        generation += 1
+        retry?.cancel()
+        retry = nil
+        refreshing?.cancel()
+        session?.close()
+        session = nil
+        link = .idle
+    }
+
+    func setForeground(_ on: Bool) {
+        foreground = on
+        if on {
+            if !online, link != .connecting { connect() }
+        } else {
+            // iOS suspends the app soon anyway; let the desktop know now.
+            disconnect()
+        }
+    }
+
+    private func scheduleRetry(_ gen: Int) {
+        let delay = retryDelay
+        retryDelay = min(retryDelay * 2, 30)
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled, gen == self.generation, self.foreground else { return }
+            self.connect()
+        }
+    }
+
+    private func attach(_ s: RemoteSession, desk: TrustedDesktop, generation gen: Int) {
+        session = s
+        link = .online(s.transport)
+        retryDelay = 1
+        s.onNotification { [weak self] n in
+            // One FIFO queue keeps the desktop's order.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(n, generation: gen) } }
+        }
+        s.onClose { [weak self] err in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.closed(err, generation: gen) } }
+        }
+        // Open tasks may have missed events while away: refold them.
+        for t in transcripts.values {
+            t.gapped = true
+            Task { await load(t) }
+        }
+        Task { await refresh() }
+    }
+
+    private func closed(_ err: Error?, generation gen: Int) {
+        guard gen == generation else { return }
+        session = nil
+        link = .offline(err?.localizedDescription ?? "连接已断开", rejected: false)
+        generation += 1
+        scheduleRetry(generation)
+    }
+
+    // MARK: mirrored state
+
+    func refresh() async {
+        guard let s = session else { return }
+        do {
+            let snap = try await s.snapshot()
+            guard s === session else { return }
+            snapshot = snap
+            approvals = snap.pendingApprovals ?? []
+            questions = snap.pendingQuestions ?? []
+        } catch {
+            report(error)
+        }
+    }
+
+    /// Coalesces refreshes asked for by a burst of notifications.
+    private func scheduleRefresh() {
+        refreshing?.cancel()
+        refreshing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            await self?.refresh()
+        }
+    }
+
+    /// The agent's name from the desktop's SOUL.md (Index unless renamed).
+    var agentName: String {
+        let n = snapshot?.soul?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return n.isEmpty ? "Index" : n
+    }
+
+    /// The workspace of conversations outside a project (最近会话).
+    /// The desktop's default folder; nil when it has none (an empty id).
+    var scratchID: String? { snapshot?.scratchId.flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// The workspaces but 最近会话's, by name.
+    var projects: [Workspace] { workspaces.filter { $0.id != scratchID } }
+
+    /// Conversations running now, newest first, across all workspaces.
+    var runningConversations: [(workspace: String, task: TaskMeta)] {
+        guard let snap = snapshot else { return [] }
+        return snap.tasks.flatMap { ws, ts in ts.filter { isRunning($0.id) }.map { (ws, $0) } }
+            .sorted { ($0.task.updatedAt ?? .distantPast) > ($1.task.updatedAt ?? .distantPast) }
+    }
+
+    /// The conversations that moved last, across all workspaces: running
+    /// ones first, then by when they last moved.
+    func recentConversations(limit: Int) -> [(workspace: String, task: TaskMeta)] {
+        guard let snap = snapshot else { return [] }
+        let all = snap.tasks.flatMap { ws, ts in ts.map { (workspace: ws, task: $0) } }
+        return Array(all.sorted { a, b in
+            let ra = isRunning(a.task.id), rb = isRunning(b.task.id)
+            if ra != rb { return ra }
+            return (a.task.updatedAt ?? .distantPast) > (b.task.updatedAt ?? .distantPast)
+        }.prefix(limit))
+    }
+
+    /// Where a conversation is, as the phone names it.
+    func place(_ ws: String) -> String {
+        ws == scratchID ? "默认文件夹" : workspace(ws)?.name ?? ""
+    }
+
+    /// Whether a conversation waits on the user (an approval or a question).
+    func waiting(_ sessionID: String) -> Bool {
+        approvals.contains { $0.request.sessionId == sessionID } || questions.contains { $0.request.sessionId == sessionID }
+    }
+
+    var workspaces: [Workspace] {
+        guard let snap = snapshot else { return [] }
+        // 最近会话 (tasks outside a project) first, then the rest by name.
+        return snap.workspaces.sorted { a, b in
+            if (a.id == snap.scratchId) != (b.id == snap.scratchId) { return a.id == snap.scratchId }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+
+    func workspace(_ id: String) -> Workspace? { snapshot?.workspaces.first { $0.id == id } }
+
+    func tasks(in ws: String) -> [TaskMeta] {
+        (snapshot?.tasks[ws] ?? []).sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+    }
+
+    func task(_ ws: String, _ id: String) -> TaskMeta? { snapshot?.tasks[ws]?.first { $0.id == id } }
+
+    func isRunning(_ sessionID: String) -> Bool {
+        transcripts[sessionID]?.running ?? (liveStatus[sessionID] == "running")
+    }
+
+    var runtimes: [RuntimeInfo] { snapshot?.runningRuntimes ?? [] }
+
+    var providers: [RuntimeProvider] { (snapshot?.availableRuntimes ?? []).filter { $0.ready } }
+
+    /// The workspace a runtime works in, by its directory.
+    func workspace(of r: RuntimeInfo) -> Workspace? {
+        snapshot?.workspaces.first { $0.dir == r.key.Cwd } ?? snapshot?.workspaces.first { r.key.Cwd.hasPrefix($0.dir + "/") }
+    }
+
+    func runtimeTitle(_ kind: String) -> String {
+        snapshot?.availableRuntimes?.first { $0.kind == kind }?.title ?? kind
+    }
+
+    // MARK: notifications
+
+    private func handle(_ n: RemoteNotification, generation gen: Int) {
+        guard gen == generation else { return }
+        switch n {
+        case .event(let e):
+            route(e)
+        case .runtimeExit(let x):
+            for t in transcripts.values where workspace(t.workspaceID)?.dir == x.key.Cwd {
+                t.exited()
+            }
+            scheduleRefresh()
+        case .approvalNew(let a):
+            if !approvals.contains(where: { $0.id == a.id }) {
+                approvals.append(a)
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            }
+        case .approvalResolved(let id):
+            approvals.removeAll { $0.id == id }
+        case .questionNew(let q):
+            if !questions.contains(where: { $0.id == q.id }) {
+                questions.append(q)
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            }
+        case .questionResolved(let id):
+            questions.removeAll { $0.id == id }
+        case .stateChanged:
+            scheduleRefresh()
+        }
+    }
+
+    private func route(_ e: RuntimeEventPush) {
+        let sid = TranscriptSession.sessionOf(e.params)
+        if e.method == "session.status" {
+            let st = e.params["status"].string
+            let was = liveStatus[sid]
+            liveStatus[sid] = st
+            if st != was { scheduleRefresh() } // a new task, a new title, a finished turn
+            if st != "running", transcripts[sid] == nil {
+                // The desktop saves the transcript at the end of a turn.
+                let key = sid
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(10))
+                    if self?.liveStatus[key] != "running" { self?.buffers[key] = nil }
+                }
+            }
+        }
+        if let t = transcripts[sid] {
+            t.receive(e.method, e.params)
+            if e.method == "session.status", !t.running, t.gapped {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    if let self { await self.load(t) }
+                }
+            }
+            return
+        }
+        if isTaskSession(sid) {
+            var b = buffers[sid] ?? []
+            b.append((e.method, e.params))
+            if b.count > 4000 { b.removeFirst(b.count - 4000) }
+            buffers[sid] = b
+            return
+        }
+        // A subagent's progress goes to the task that started it.
+        for t in transcripts.values where t.workspaceID == e.workspaceID {
+            if t.receive(e.method, e.params) { return }
+        }
+    }
+
+    private func isTaskSession(_ id: String) -> Bool {
+        id.hasPrefix("chat-") || id.hasPrefix("task-") || id.hasPrefix("main-")
+    }
+
+    // MARK: transcripts
+
+    func transcript(workspace ws: String, session sid: String) -> TaskTranscript {
+        if let t = transcripts[sid] { return t }
+        let t = TaskTranscript(workspaceID: ws, sessionID: sid)
+        transcripts[sid] = t
+        Task { await load(t) }
+        return t
+    }
+
+    /// Restores the desktop's saved transcript, then folds what arrived
+    /// since. Events during the fetch queue on the transcript.
+    func load(_ t: TaskTranscript) async {
+        guard let s = session else { return }
+        t.beginLoad()
+        do {
+            let r = try await s.transcript(workspaceID: t.workspaceID, taskID: t.sessionID)
+            guard s === session else { return }
+            let pending = buffers.removeValue(forKey: t.sessionID) ?? []
+            t.finishLoad(saved: r.found ? r.snapshot : nil, buffered: pending, status: liveStatus[t.sessionID])
+        } catch {
+            t.failLoad(error.localizedDescription)
+        }
+    }
+
+    // MARK: actions
+
+    private func live() throws -> RemoteSession {
+        guard let s = session else { throw AlcoveError.notConnected }
+        return s
+    }
+
+    /// Starts a task (sessionID nil) or sends a follow-up. Returns the
+    /// session the message went to.
+    @discardableResult
+    func send(workspace ws: String, session sid: String?, text: String, runtimeKind: String? = nil) async throws -> String {
+        let r = try await live().send(workspaceID: ws, sessionID: sid, text: text, runtimeKind: runtimeKind)
+        if transcripts[r.sessionId] == nil {
+            _ = transcript(workspace: r.workspaceId, session: r.sessionId)
+        }
+        scheduleRefresh()
+        return r.sessionId
+    }
+
+    func cancel(workspace ws: String, session sid: String) async {
+        do { _ = try await live().cancel(workspaceID: ws, sessionID: sid) } catch { report(error) }
+    }
+
+    func answer(_ a: PendingApproval, allow: Bool) async {
+        do {
+            try await live().answerApproval(requestID: a.id, outcome: allow ? "allowed-once" : "rejected")
+            approvals.removeAll { $0.id == a.id }
+        } catch {
+            report(error)
+        }
+    }
+
+    func answer(_ q: PendingQuestion, _ answers: [QuestionAnswer]) async -> Bool {
+        do {
+            try await live().answerQuestion(requestID: q.id, answers: answers)
+            questions.removeAll { $0.id == q.id }
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    func stop(_ r: RuntimeInfo) async {
+        do {
+            try await live().stopRuntime(r.key)
+            scheduleRefresh()
+        } catch {
+            report(error)
+        }
+    }
+
+    // MARK: projects and desktop settings
+
+    var settings: DesktopSettings? { snapshot?.settings }
+    var credentials: [CredentialInfo] { snapshot?.credentials ?? [] }
+    var models: [ModelChoice] { snapshot?.models ?? [] }
+    /// The model tasks run on, as the desktop picks it.
+    var currentModel: ModelChoice? { snapshot?.currentModel }
+
+    /// The folders in path on the desktop; nil is its home folder.
+    func dirs(_ path: String?) async throws -> DirsListing {
+        try await live().dirs(path: path)
+    }
+
+    /// Adds a project on dir (made first when makeDir); throws so the sheet
+    /// can say what went wrong where it was asked.
+    func createProject(name: String, dir: String, makeDir: Bool) async throws -> Workspace {
+        let w = try await live().createWorkspace(name: name, dir: dir, makeDir: makeDir)
+        await refresh()
+        return w
+    }
+
+    func renameProject(_ id: String, to name: String) async {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, var snap = snapshot, let i = snap.workspaces.firstIndex(where: { $0.id == id }) else { return }
+        snap.workspaces[i].name = name
+        snapshot = snap
+        do { try await live().renameWorkspace(id: id, name: name) } catch { report(error) }
+        await refresh()
+    }
+
+    /// Forgets a project on the desktop: its runtimes stop and its
+    /// conversations go; the folder stays.
+    func removeProject(_ id: String) async {
+        do {
+            try await live().removeWorkspace(id: id)
+            transcripts = transcripts.filter { $0.value.workspaceID != id }
+        } catch {
+            report(error)
+        }
+        await refresh()
+    }
+
+    /// Changes the desktop's settings; the phone shows the change at once.
+    func changeSettings(_ change: @escaping (DesktopSettings) -> DesktopSettings) async {
+        if var snap = snapshot {
+            snap.settings = change(snap.settings)
+            snapshot = snap
+        }
+        do { try await live().updateSettings(change) } catch { report(error) }
+        await refresh()
+    }
+
+    /// Runs tasks on m (its credential becomes the default one).
+    func setModel(_ m: ModelChoice) async {
+        if var snap = snapshot {
+            snap.settings = snap.settings.setting("defaultCredential", .string(m.credential))
+            if let i = snap.credentials.firstIndex(where: { $0.id == m.credential }) { snap.credentials[i].model = m.model }
+            snapshot = snap
+        }
+        do { try await live().setModel(credentialID: m.credential, model: m.model) } catch { report(error) }
+        await refresh()
+    }
+
+    /// Gives m the context size tokens, one of its sizes; 0 is automatic.
+    func setContext(_ m: ModelChoice, tokens: Int) async {
+        if var snap = snapshot, let i = snap.models.firstIndex(where: { $0.credential == m.credential && $0.model == m.model }) {
+            snap.models[i].context = tokens
+            snapshot = snap
+        }
+        do { try await live().setContext(credentialID: m.credential, model: m.model, tokens: tokens) } catch { report(error) }
+        await refresh()
+    }
+
+    func report(_ error: Error) {
+        notice = error.localizedDescription
+    }
+}
+
+/// One task's conversation, folded on the phone the way the desktop folds it.
+@MainActor @Observable
+final class TaskTranscript {
+    let workspaceID: String
+    let sessionID: String
+    private(set) var rows: [TranscriptRow] = []
+    private(set) var title = ""
+    private(set) var status = ""
+    private(set) var loading = true
+    private(set) var loadError: String?
+    /// Events may have been missed (reconnect): refetch when the turn ends.
+    var gapped = false
+
+    private let fold: TranscriptSession
+    @ObservationIgnored private var queued: [(String, JSONValue)] = []
+    @ObservationIgnored private var syncScheduled = false
+
+    init(workspaceID: String, sessionID: String) {
+        self.workspaceID = workspaceID
+        self.sessionID = sessionID
+        fold = TranscriptSession(id: sessionID)
+    }
+
+    var running: Bool {
+        status == "running" || rows.contains { $0.streaming || $0.busy }
+    }
+
+    func beginLoad() {
+        loading = true
+        loadError = nil
+    }
+
+    func finishLoad(saved: TranscriptSnapshot?, buffered: [(String, JSONValue)], status liveStatus: String?) {
+        // After a reconnect, keep what is shown unless the desktop's copy
+        // is at least as new.
+        if let saved, !gapped || saved.seq >= fold.lastSeq {
+            fold.restore(saved)
+        }
+        for (m, p) in buffered + queued { _ = fold.apply(method: m, params: p) }
+        queued = []
+        if fold.status.isEmpty, let liveStatus { fold.status = liveStatus }
+        loading = false
+        sync()
+        // Opened or refolded mid-turn: the start of the turn may be missing
+        // until the desktop saves it at the end.
+        gapped = running
+    }
+
+    func failLoad(_ message: String) {
+        loadError = message
+        loading = false
+        for (m, p) in queued { _ = fold.apply(method: m, params: p) }
+        queued = []
+        sync()
+    }
+
+    /// Folds one live event; true if it was this task's.
+    @discardableResult
+    func receive(_ method: String, _ params: JSONValue) -> Bool {
+        if loading {
+            if TranscriptSession.sessionOf(params) == sessionID { queued.append((method, params)); return true }
+            return false
+        }
+        guard fold.apply(method: method, params: params) else { return false }
+        scheduleSync(immediate: method != "session.live")
+        return true
+    }
+
+    func exited() {
+        if fold.exited() { sync() }
+    }
+
+    /// Streaming chunks arrive many times a second; redraw at most ~20 fps.
+    private func scheduleSync(immediate: Bool) {
+        if immediate { sync(); return }
+        guard !syncScheduled else { return }
+        syncScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            MainActor.assumeIsolated { self?.sync() }
+        }
+    }
+
+    private func sync() {
+        syncScheduled = false
+        rows = fold.rows
+        title = fold.title
+        status = fold.status
+    }
+}

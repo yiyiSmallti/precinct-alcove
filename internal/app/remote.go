@@ -7,14 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -284,6 +291,21 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		}
 	}
 	creds, _ := a.Creds.List()
+	var models []mesh.ModelChoice
+	for _, cr := range creds {
+		for _, m := range credentials.EnabledModels(cr) {
+			info := a.ModelInfo(cr, m)
+			sizes, cur := ContextSizes(cr, info)
+			window := info.Context
+			if window <= 0 {
+				window = catalog.DefaultContext
+			}
+			models = append(models, mesh.ModelChoice{
+				Credential: cr.ID, Model: m, Efforts: info.Efforts,
+				Window: window, Max: info.Max, Context: cur, Sizes: sizes,
+			})
+		}
+	}
 	settings, _ := a.Settings()
 	settingsJSON, _ := json.Marshal(redactSettingsSecrets(settings))
 	soul, _ := a.Personal.Soul()
@@ -327,6 +349,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		Settings:          settingsJSON,
 		Plugins:           plugins,
 		Soul:              soul,
+		Models:            models,
 		CapturedAt:        time.Now().UTC(),
 	}, nil
 }
@@ -353,12 +376,29 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
+		if req.MakeDir {
+			if err := makeWorkspaceDir(req.Dir); err != nil {
+				return nil, err
+			}
+		}
 		w, err := a.CreateWorkspace(ctx, req.Name, req.Dir)
 		if err != nil {
+			if req.MakeDir {
+				os.Remove(req.Dir) // only if still empty
+			}
 			return nil, err
 		}
 		a.broadcastStateChanged("workspace.created")
 		return w, nil
+
+	case mesh.MethodDirs:
+		var req mesh.DirsRequest
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+			}
+		}
+		return a.listDirs(req.Path)
 
 	case mesh.MethodWorkspaceRemove:
 		var req mesh.WorkspaceIDRequest
@@ -616,6 +656,29 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		a.broadcastStateChanged("credentials.model")
 		return map[string]bool{"ok": true}, nil
 
+	case mesh.MethodCredentialSetContext:
+		var req mesh.CredentialSetContextRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		cr, err := a.Creds.Get(req.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(credentials.EnabledModels(cr), req.Model) {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("no model %q on credential %s", req.Model, req.ID)}
+		}
+		// Only the sizes a menu offers: anything else would be a window
+		// no runtime was asked to keep to.
+		if sizes, _ := ContextSizes(cr, a.ModelInfo(cr, req.Model)); !slices.Contains(sizes, req.Context) {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("context size not offered: %d", req.Context)}
+		}
+		if err := a.Creds.SetContext(req.ID, req.Model, req.Context); err != nil {
+			return nil, err
+		}
+		a.broadcastStateChanged("credentials.context")
+		return map[string]bool{"ok": true}, nil
+
 	case mesh.MethodSoulSave:
 		var req mesh.SoulSaveRequest
 		if err := json.Unmarshal(params, &req); err != nil {
@@ -652,6 +715,82 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 	default:
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: fmt.Sprintf("unknown remote method %q", method)}
 	}
+}
+
+// errFolderExists is a new workspace folder's name already taken in its
+// parent.
+var errFolderExists = errors.New("folder already exists")
+
+// makeWorkspaceDir creates the folder of a workspace a controller adds
+// with a new folder: one new folder, not hidden, in a parent that exists.
+func makeWorkspaceDir(dir string) error {
+	name := filepath.Base(dir)
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || name == "." || name == ".." || name == string(filepath.Separator) || strings.HasPrefix(name, ".") {
+		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("not a folder name: %q", dir)}
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("%w: %s", errFolderExists, name)
+		}
+		return err
+	}
+	return nil
+}
+
+// listDirs lists the folders in dir ("" is the home folder) for a
+// controller choosing a workspace folder: hidden ones left out, by name
+// ignoring case, each with the workspace already on it.
+func (a *App) listDirs(dir string) (*mesh.DirsResponse, error) {
+	home, _ := os.UserHomeDir()
+	if dir == "" {
+		dir = home
+	}
+	if !filepath.IsAbs(dir) {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("not an absolute path: %q", dir)}
+	}
+	dir = filepath.Clean(dir)
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	wss, _ := a.Workspaces.All()
+	onDir := func(p string) string {
+		for _, w := range wss {
+			if workspace.SamePath(w.Dir, p) {
+				return w.Name
+			}
+		}
+		return ""
+	}
+	out := &mesh.DirsResponse{Path: dir, Home: home, Dirs: []mesh.DirEntry{}}
+	if parent := filepath.Dir(dir); parent != dir {
+		out.Parent = parent
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		isDir := e.IsDir()
+		if e.Type()&fs.ModeSymlink != 0 {
+			fi, err := os.Stat(p)
+			isDir = err == nil && fi.IsDir()
+		}
+		if isDir {
+			out.Dirs = append(out.Dirs, mesh.DirEntry{Name: name, Path: p, Workspace: onDir(p)})
+		}
+	}
+	sort.SliceStable(out.Dirs, func(i, j int) bool {
+		return strings.ToLower(out.Dirs[i].Name) < strings.ToLower(out.Dirs[j].Name)
+	})
+	if len(out.Dirs) > mesh.MaxDirs {
+		out.Dirs, out.Truncated = out.Dirs[:mesh.MaxDirs], true
+	}
+	return out, nil
 }
 
 func (a *App) broadcastEvent(runtimeID string, e alrt.Event) {

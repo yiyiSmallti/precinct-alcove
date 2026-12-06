@@ -1175,6 +1175,28 @@ func (a *App) ModelInfo(cr credentials.Credential, model string) catalog.Model {
 	return m
 }
 
+// ContextCaps are the context sizes offered besides a model's own
+// windows, in tokens.
+var ContextCaps = []int{32000, 64000, 128000, 200000, 256000, 400000, 500000}
+
+// ContextSizes are the sizes offered for m's context on cr, smallest
+// first: 0 follows the runtime's window (ModelInfo: the one the service
+// states, else the catalog's), then caps below it, the window itself and
+// the widest a catalog states. The cap chosen on cr stays in the list even
+// when a newer window has made it moot, so a menu shows what was chosen.
+func ContextSizes(cr credentials.Credential, m catalog.Model) (sizes []int, cur int) {
+	sizes = []int{0, m.Context, m.Max}
+	for _, n := range ContextCaps {
+		if n < m.Max {
+			sizes = append(sizes, n)
+		}
+	}
+	cur = max(0, cr.Context[m.ID])
+	sizes = append(sizes, cur)
+	slices.Sort(sizes)
+	return slices.Compact(sizes), cur
+}
+
 // served is model as a runtime on cr's route runs it, in its window
 // (ModelInfo) until a cap changes it.
 func (a *App) served(cr credentials.Credential, model string) servedModel {

@@ -1,0 +1,530 @@
+import Foundation
+
+/// alcove-remote/1 method and notification names (internal/mesh/protocol.go).
+public enum RemoteMethod {
+    public static let snapshot = "remote.snapshot"
+    public static let transcriptGet = "remote.transcript.get"
+    public static let taskSend = "remote.task.send"
+    public static let taskCancel = "remote.task.cancel"
+    public static let approvalAnswer = "remote.approval.answer"
+    public static let questionAnswer = "remote.question.answer"
+    public static let runtimeStop = "remote.runtime.stop"
+    public static let workspaceCreate = "remote.workspace.create"
+    public static let workspaceRename = "remote.workspace.rename"
+    public static let workspaceRemove = "remote.workspace.remove"
+    public static let dirs = "remote.fs.dirs"
+    public static let settingsSave = "remote.settings.save"
+    public static let credentialSetModel = "remote.credential.setModel"
+    public static let credentialSetContext = "remote.credential.setContext"
+
+    public static let notifyEvent = "remote.event"
+    public static let notifyRuntimeExit = "remote.runtimeExit"
+    public static let notifyApprovalNew = "remote.approval.new"
+    public static let notifyApprovalResolved = "remote.approval.resolved"
+    public static let notifyQuestionNew = "remote.question.new"
+    public static let notifyQuestionResolved = "remote.question.resolved"
+    public static let notifyStateChanged = "remote.stateChanged"
+}
+
+public struct DeviceInfo: Codable, Sendable, Equatable {
+    public var deviceId: String
+    public var deviceName: String
+    public var alcoveVersion: String?
+    public var goos: String?
+    public var goarch: String?
+    public var fingerprint: String?
+}
+
+public struct Workspace: Codable, Sendable, Identifiable, Equatable {
+    public var id: String
+    public var name: String
+    public var dir: String
+    public var profile: String?
+    public var owner: String?
+    public var createdAt: Date?
+}
+
+public struct WorktreeInfo: Codable, Sendable, Equatable {
+    public var name: String
+    public var path: String?
+    public var branch: String?
+    public var base: String?
+}
+
+public struct TaskMeta: Codable, Sendable, Identifiable, Equatable {
+    public var id: String
+    public var title: String
+    public var source: String?
+    public var runtime: String?
+    public var worktree: WorktreeInfo?
+    public var createdAt: Date?
+    public var updatedAt: Date?
+
+    public var runtimeKind: String { (runtime ?? "").isEmpty ? "dsh" : runtime! }
+}
+
+/// dsh localized text: a plain string or a map of language tag to text.
+public struct LocalText: Codable, Sendable, Equatable {
+    public var values: [String: String]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) { values = ["": s] } else { values = try c.decode([String: String].self) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(values)
+    }
+
+    public func text(_ lang: String = "zh") -> String {
+        for k in [lang, "en", ""] { if let v = values[k] { return v } }
+        return values.values.first ?? ""
+    }
+}
+
+public struct ApprovalRequest: Codable, Sendable, Equatable {
+    public var requestId: String
+    public var sessionId: String
+    public var toolName: String
+    public var callId: String?
+    public var reason: String
+    public var displayReason: LocalText?
+
+    public var shownReason: String {
+        let d = displayReason?.text() ?? ""
+        return d.isEmpty ? reason : d
+    }
+}
+
+public struct PendingApproval: Codable, Sendable, Identifiable, Equatable {
+    public var workspaceId: String
+    public var runtimeId: String
+    public var request: ApprovalRequest
+    public var id: String { request.requestId }
+}
+
+public struct QuestionOption: Codable, Sendable, Equatable, Hashable {
+    public var label: String
+    public var description: String?
+}
+
+public struct Question: Codable, Sendable, Identifiable, Equatable {
+    public var id: String
+    public var question: String
+    public var header: String?
+    public var detail: String?
+    public var options: [QuestionOption]?
+    public var multiSelect: Bool?
+}
+
+public struct QuestionRequest: Codable, Sendable, Equatable {
+    public var requestId: String
+    public var sessionId: String
+    public var callId: String?
+    public var questions: [Question]
+}
+
+public struct PendingQuestion: Codable, Sendable, Identifiable, Equatable {
+    public var workspaceId: String
+    public var runtimeId: String
+    public var request: QuestionRequest
+    public var id: String { request.requestId }
+}
+
+public struct QuestionAnswer: Codable, Sendable, Equatable {
+    public var id: String
+    public var selected: [String]
+    public var custom: String?
+
+    public init(id: String, selected: [String], custom: String? = nil) {
+        self.id = id
+        self.selected = selected
+        self.custom = custom
+    }
+}
+
+/// A runtime's key (Go struct without JSON tags: capitalized names).
+public struct RuntimeKey: Codable, Sendable, Equatable, Hashable {
+    public var Profile: String
+    public var Cwd: String
+    public var Kind: String
+    public var Worktree: String
+
+    public init(profile: String, cwd: String, kind: String, worktree: String) {
+        Profile = profile
+        Cwd = cwd
+        Kind = kind
+        Worktree = worktree
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        Profile = try c.decodeIfPresent(String.self, forKey: .Profile) ?? ""
+        Cwd = try c.decodeIfPresent(String.self, forKey: .Cwd) ?? ""
+        Kind = try c.decodeIfPresent(String.self, forKey: .Kind) ?? ""
+        Worktree = try c.decodeIfPresent(String.self, forKey: .Worktree) ?? ""
+    }
+}
+
+/// A running runtime (alrt.Info, Key embedded).
+public struct RuntimeInfo: Codable, Sendable, Identifiable, Equatable {
+    public var key: RuntimeKey
+    public var id: String
+    public var started: Date?
+    public var pinned: Bool
+    public var busy: Bool
+
+    enum CodingKeys: String, CodingKey { case ID, Started, Pinned, Busy }
+
+    public init(from decoder: Decoder) throws {
+        key = try RuntimeKey(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .ID)
+        started = try c.decodeIfPresent(Date.self, forKey: .Started)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .Pinned) ?? false
+        busy = try c.decodeIfPresent(Bool.self, forKey: .Busy) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try key.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .ID)
+        try c.encode(pinned, forKey: .Pinned)
+        try c.encode(busy, forKey: .Busy)
+    }
+}
+
+public struct RuntimeProvider: Codable, Sendable, Identifiable, Equatable {
+    public var kind: String
+    public var title: String
+    public var builtin: Bool?
+    public var plugin: String?
+    public var ready: Bool
+    public var readOnly: Bool?
+    public var id: String { kind }
+}
+
+/// The agent's persona from SOUL.md (personal.Soul); the phone only shows
+/// her name.
+public struct AgentSoul: Codable, Sendable, Equatable {
+    public var name: String
+}
+
+/// A model service on the desktop (credentials.Credential, never its key).
+public struct CredentialInfo: Codable, Sendable, Identifiable, Equatable {
+    public var id: String
+    public var label: String
+    public var provider: String
+    /// The model it runs; nil or "" is the provider's default.
+    public var model: String?
+}
+
+/// A model a credential can run tasks on, the reasoning efforts it takes
+/// and its context sizes (mesh.ModelChoice).
+public struct ModelChoice: Codable, Sendable, Equatable {
+    public var credential: String
+    public var model: String
+    public var efforts: [String]?
+    /// The context the runtime gives the model, in tokens (size 0).
+    public var window: Int?
+    /// The widest context a catalog states.
+    public var max: Int?
+    /// The size chosen; nil or 0 follows window.
+    public var context: Int?
+    /// The sizes offered, smallest first, 0 among them (app.ContextSizes).
+    public var sizes: [Int]?
+
+    /// The context a conversation gets: the size chosen while the model
+    /// takes it, else the runtime's window (the desktop's runModel).
+    public var limit: Int {
+        let w = window ?? 0
+        if let n = context, n > 0, n <= (max ?? 0) { return n }
+        return w
+    }
+
+    /// How the desktop names size n of this model in its menu (sizeName).
+    public func sizeName(_ n: Int) -> String {
+        let m = max ?? 0
+        switch true {
+        case n == 0: return "自动（\(Self.tokens(window ?? 0))）"
+        case n > m: return "\(Self.tokens(n))（大于窗口）"
+        case n == m: return "\(Self.tokens(n))（最大）"
+        default: return Self.tokens(n)
+        }
+    }
+
+    /// A token count the way services state windows: 272K, 1M (also 2^20,
+    /// as DeepSeek's 1,048,576), 1.05M (the desktop's tokens).
+    public static func tokens(_ n: Int) -> String {
+        if n >= 1_000_000 && (n % 1_000_000 == 0 || n % (1 << 20) == 0) {
+            return "\(Swift.max(n / 1_000_000, n >> 20))M"
+        }
+        if n >= 1_000_000 {
+            var s = String(format: "%.2f", Double(n) / 1_000_000)
+            while s.hasSuffix("0") { s.removeLast() }
+            if s.hasSuffix(".") { s.removeLast() }
+            return s + "M"
+        }
+        if n >= 1000 { return "\((n + 500) / 1000)K" }
+        return "\(n)"
+    }
+}
+
+/// The folders in one desktop folder (mesh.DirsResponse).
+public struct DirsListing: Codable, Sendable, Equatable {
+    public var path: String
+    public var parent: String?
+    public var home: String
+    public var dirs: [DirEntry]
+    public var truncated: Bool?
+
+    enum CodingKeys: String, CodingKey { case path, parent, home, dirs, truncated }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        parent = try c.decodeIfPresent(String.self, forKey: .parent)
+        home = try c.decodeIfPresent(String.self, forKey: .home) ?? ""
+        dirs = try c.decodeIfPresent([DirEntry].self, forKey: .dirs) ?? []
+        truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated)
+    }
+}
+
+public struct DirEntry: Codable, Sendable, Identifiable, Equatable {
+    public var name: String
+    public var path: String
+    /// The name of the workspace already on this folder, if any.
+    public var workspace: String?
+    public var id: String { path }
+}
+
+/// The desktop's settings.json as it arrives (app.Settings, secrets
+/// redacted). The phone changes a few keys and saves the whole object
+/// back, so keys it does not know survive.
+public struct DesktopSettings: Sendable, Equatable {
+    public var raw: JSONValue
+
+    public init(raw: JSONValue) { self.raw = raw.isObject ? raw : .object([:]) }
+
+    public var defaultCredential: String { raw["defaultCredential"].string }
+    /// One of catalog.Efforts; "" is the service's default.
+    public var reasoningEffort: String { raw["reasoningEffort"].string }
+    /// The runtime kind of new conversations; "" is Index.
+    public var defaultRuntime: String { raw["defaultRuntime"].string }
+    public var compactionOff: Bool { raw["compaction"]["off"].bool }
+    /// Percent of the window; 0 is the desktop's default (80).
+    public var compactionThreshold: Int { raw["compaction"]["threshold"].int }
+
+    /// The settings with key set to value.
+    public func setting(_ key: String, _ value: JSONValue) -> DesktopSettings {
+        guard case .object(var o) = raw else { return self }
+        o[key] = value
+        return DesktopSettings(raw: .object(o))
+    }
+
+    public func withEffort(_ effort: String) -> DesktopSettings { setting("reasoningEffort", .string(effort)) }
+
+    public func withDefaultRuntime(_ kind: String) -> DesktopSettings { setting("defaultRuntime", .string(kind)) }
+
+    /// Compaction on or off at threshold percent; the default threshold
+    /// is saved as 0, as the desktop does.
+    public func withCompaction(off: Bool, threshold: Int) -> DesktopSettings {
+        var c: [String: JSONValue] = [:]
+        if case .object(let o) = raw["compaction"] { c = o }
+        c["off"] = .bool(off)
+        c["threshold"] = .number(Double(threshold == Self.defaultThreshold ? 0 : threshold))
+        return setting("compaction", .object(c))
+    }
+
+    /// The desktop's compaction threshold when none is set (app.DefaultThreshold).
+    public static let defaultThreshold = 80
+    /// The thresholds the desktop offers.
+    public static let thresholds = [50, 60, 70, 80, 90]
+    /// The desktop's words for catalog.Efforts; "" is the service's default.
+    public static func effortName(_ effort: String) -> String {
+        ["": "默认", "off": "关闭", "minimal": "最少", "low": "低", "medium": "中", "high": "高", "xhigh": "超高", "max": "极限"][effort] ?? effort
+    }
+}
+
+/// Mirrored state of the desktop (mesh.Snapshot). Plugins also arrive but
+/// the phone does not manage them.
+public struct RemoteSnapshot: Codable, Sendable, Equatable {
+    public var device: DeviceInfo
+    public var role: String
+    public var scratchId: String?
+    public var workspaces: [Workspace]
+    public var tasks: [String: [TaskMeta]]
+    public var pendingApprovals: [PendingApproval]?
+    public var pendingQuestions: [PendingQuestion]?
+    public var runningRuntimes: [RuntimeInfo]?
+    public var availableRuntimes: [RuntimeProvider]?
+    public var soul: AgentSoul?
+    public var credentials: [CredentialInfo]
+    public var models: [ModelChoice]
+    public var settings: DesktopSettings
+    public var capturedAt: Date?
+
+    public var readOnly: Bool { role == "readonly" }
+
+    /// The credential tasks run on: the default one, else the first, as
+    /// the desktop picks it.
+    public var currentCredential: CredentialInfo? {
+        credentials.first { $0.id == settings.defaultCredential } ?? credentials.first
+    }
+
+    /// The model tasks run on: the current credential's, or the first it
+    /// switches between when it names none.
+    public var currentModel: ModelChoice? {
+        guard let cr = currentCredential else { return nil }
+        let mine = models.filter { $0.credential == cr.id }
+        return mine.first { $0.model == (cr.model ?? "") } ?? mine.first
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case device, role, scratchId, workspaces, tasks, pendingApprovals, pendingQuestions
+        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, capturedAt
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(device, forKey: .device)
+        try c.encode(role, forKey: .role)
+        try c.encodeIfPresent(scratchId, forKey: .scratchId)
+        try c.encode(workspaces, forKey: .workspaces)
+        try c.encode(tasks, forKey: .tasks)
+        try c.encodeIfPresent(pendingApprovals, forKey: .pendingApprovals)
+        try c.encodeIfPresent(pendingQuestions, forKey: .pendingQuestions)
+        try c.encodeIfPresent(runningRuntimes, forKey: .runningRuntimes)
+        try c.encodeIfPresent(availableRuntimes, forKey: .availableRuntimes)
+        try c.encodeIfPresent(soul, forKey: .soul)
+        try c.encode(credentials, forKey: .credentials)
+        try c.encode(models, forKey: .models)
+        try c.encode(settings.raw, forKey: .settings)
+        try c.encodeIfPresent(capturedAt, forKey: .capturedAt)
+    }
+
+    // Go writes nil slices as null (a workspace without tasks), so every
+    // list may be null.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        device = try c.decode(DeviceInfo.self, forKey: .device)
+        role = try c.decodeIfPresent(String.self, forKey: .role) ?? ""
+        scratchId = try c.decodeIfPresent(String.self, forKey: .scratchId)
+        workspaces = try c.decodeIfPresent([Workspace].self, forKey: .workspaces) ?? []
+        let raw = try c.decodeIfPresent([String: [TaskMeta]?].self, forKey: .tasks) ?? [:]
+        tasks = raw.mapValues { $0 ?? [] }
+        pendingApprovals = try c.decodeIfPresent([PendingApproval].self, forKey: .pendingApprovals)
+        pendingQuestions = try c.decodeIfPresent([PendingQuestion].self, forKey: .pendingQuestions)
+        runningRuntimes = try c.decodeIfPresent([RuntimeInfo].self, forKey: .runningRuntimes)
+        availableRuntimes = try c.decodeIfPresent([RuntimeProvider].self, forKey: .availableRuntimes)
+        soul = try? c.decodeIfPresent(AgentSoul.self, forKey: .soul)
+        credentials = (try? c.decodeIfPresent([CredentialInfo].self, forKey: .credentials)) ?? []
+        models = (try? c.decodeIfPresent([ModelChoice].self, forKey: .models)) ?? []
+        settings = DesktopSettings(raw: (try? c.decodeIfPresent(JSONValue.self, forKey: .settings)) ?? .null)
+        capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt)
+    }
+}
+
+/// One entry of a saved transcript (events.Entry).
+public struct TranscriptEntryData: Codable, Sendable, Equatable {
+    public var kind: String
+    public var text: String?
+    public var toolName: String?
+    public var args: String?
+    public var result: String?
+    public var isError: Bool?
+    public var done: Bool?
+    public var agent: String?
+    public var agentStatus: String?
+    public var agentSteps: Int?
+    public var agentResult: String?
+}
+
+public struct TranscriptUsage: Codable, Sendable, Equatable {
+    public var inputTokens: Int?
+    public var outputTokens: Int?
+    public var cacheReadTokens: Int?
+    public var cacheWriteTokens: Int?
+}
+
+public struct TranscriptSnapshot: Codable, Sendable, Equatable {
+    public var title: String?
+    public var seq: Int
+    public var context: Int?
+    public var usage: TranscriptUsage?
+    public var entries: [TranscriptEntryData]?
+}
+
+public struct TranscriptResponse: Codable, Sendable {
+    public var snapshot: TranscriptSnapshot
+    public var found: Bool
+}
+
+public struct TaskSendResponse: Codable, Sendable, Equatable {
+    public var workspaceId: String
+    public var sessionId: String
+    public var runtimeId: String
+}
+
+/// A runtime notification pushed by the desktop (remote.event).
+public struct RuntimeEventPush: Sendable {
+    public var workspaceID: String
+    public var runtimeID: String
+    public var method: String
+    public var params: JSONValue
+}
+
+public struct RuntimeExitPush: Codable, Sendable {
+    public var key: RuntimeKey
+    public var runtimeId: String
+    public var error: String?
+}
+
+public struct ResolvedPush: Codable, Sendable {
+    public var requestId: String
+}
+
+public struct StateChangedPush: Codable, Sendable {
+    public var reason: String
+}
+
+/// What the desktop pushed, decoded.
+public enum RemoteNotification: Sendable {
+    case event(RuntimeEventPush)
+    case runtimeExit(RuntimeExitPush)
+    case approvalNew(PendingApproval)
+    case approvalResolved(String)
+    case questionNew(PendingQuestion)
+    case questionResolved(String)
+    case stateChanged(String)
+
+    /// Decodes one JSON-RPC notification line from the desktop.
+    static func decode(method: String, line: Data) -> RemoteNotification? {
+        struct P<T: Decodable>: Decodable { var params: T }
+        func params<T: Decodable>(_: T.Type) -> T? { try? GoJSON.decoder.decode(P<T>.self, from: line).params }
+        switch method {
+        case RemoteMethod.notifyEvent:
+            guard let root = JSONValue.parse(line) else { return nil }
+            let p = root["params"]
+            let ev = p["event"]
+            return .event(RuntimeEventPush(
+                workspaceID: p["workspaceId"].string, runtimeID: p["runtimeId"].string,
+                method: ev["Method"].string, params: ev["Params"]))
+        case RemoteMethod.notifyRuntimeExit:
+            return params(RuntimeExitPush.self).map { .runtimeExit($0) }
+        case RemoteMethod.notifyApprovalNew:
+            return params(PendingApproval.self).map { .approvalNew($0) }
+        case RemoteMethod.notifyApprovalResolved:
+            return params(ResolvedPush.self).map { .approvalResolved($0.requestId) }
+        case RemoteMethod.notifyQuestionNew:
+            return params(PendingQuestion.self).map { .questionNew($0) }
+        case RemoteMethod.notifyQuestionResolved:
+            return params(ResolvedPush.self).map { .questionResolved($0.requestId) }
+        case RemoteMethod.notifyStateChanged:
+            return params(StateChangedPush.self).map { .stateChanged($0.reason) }
+        default:
+            return nil
+        }
+    }
+}

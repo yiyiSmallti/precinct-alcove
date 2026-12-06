@@ -2,8 +2,6 @@ package shell
 
 import (
 	"fmt"
-	"slices"
-	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -35,10 +33,6 @@ var providerGroups = []struct {
 var effortNames = map[string]string{
 	"off": "关闭", "minimal": "最少", "low": "低", "medium": "中", "high": "高", "xhigh": "超高", "max": "极限",
 }
-
-// contextCaps are the sizes offered besides a model's own windows, in
-// tokens.
-var contextCaps = []int{32000, 64000, 128000, 200000, 256000, 400000, 500000}
 
 // thresholds are the compaction points offered, in percent.
 var thresholds = []int{50, 60, 70, 80, 90}
@@ -217,24 +211,6 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 	}
 }
 
-// contextSizes are the sizes offered for m's context on cr, smallest
-// first: 0 follows the runtime's window (ModelInfo: the one the service
-// states, else the catalog's), then caps below it, the window itself and
-// the widest a catalog states. The cap chosen on cr stays in the list even
-// when a newer window has made it moot, so the menu shows what was chosen.
-func contextSizes(cr credentials.Credential, m catalog.Model) (sizes []int, cur int) {
-	sizes = []int{0, m.Context, m.Max}
-	for _, n := range contextCaps {
-		if n < m.Max {
-			sizes = append(sizes, n)
-		}
-	}
-	cur = max(0, cr.Context[m.ID])
-	sizes = append(sizes, cur)
-	sort.Ints(sizes)
-	return slices.Compact(sizes), cur
-}
-
 // sizeName names a context size of m in a list of them.
 func sizeName(m catalog.Model, n int) string {
 	switch {
@@ -249,9 +225,9 @@ func sizeName(m catalog.Model, n int) string {
 }
 
 // contextSelect sets how much context a conversation of m gets before it
-// is compacted (contextSizes).
+// is compacted (app.ContextSizes).
 func (s *Shell) contextSelect(c *ui.Context, cr credentials.Credential, m catalog.Model) {
-	sizes, cur := contextSizes(cr, m)
+	sizes, cur := app.ContextSizes(cr, m)
 	var options []string
 	for _, n := range sizes {
 		options = append(options, sizeName(m, n))
@@ -815,7 +791,7 @@ func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential
 			ui.Text(c, "上下文").FontSize(12.5).FontWeight(600).Grow(1)
 			ui.Text(c, tokens(used)+" /").FontSize(12).TextColor(t.TextMuted)
 			// The size itself is a menu of the sizes the model takes.
-			sizes, cur := contextSizes(def, m)
+			sizes, cur := app.ContextSizes(def, m)
 			menuChip(c, pal, tokens(limit), "上下文大小").PopoverMenuButton(func(mn *ui.Menu) {
 				for _, n := range sizes {
 					if mn.Item(sizeName(m, n)).Radio(n == cur).Chosen() && n != cur {
