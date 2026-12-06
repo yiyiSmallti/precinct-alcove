@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 // How a service lists its models (Provider.Listing).
@@ -46,28 +49,83 @@ func CanList(c Credential) bool {
 }
 
 // RemoteModels asks credential id's service which models its key may use,
-// sorted by id. It reads the key from the secret store.
+// sorted by id, and keeps the windows the list advertises in the record's
+// ReportedContext (only those it states; a failed request keeps the last).
+// The user's own caps (Context) are left as they are. It reads the key
+// from the secret store.
 func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
-	s.mu.Lock()
-	all, err := s.load()
-	s.mu.Unlock()
+	c, err := s.Get(id)
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range all {
-		if c.ID != id {
-			continue
-		}
-		key, err := s.Secrets.Get(secretKey(id))
-		if err != nil {
-			return nil, fmt.Errorf("read key for %s: %w", c.Label, err)
-		}
-		return listModels(ctx, c, string(key))
+	key, err := s.Secrets.Get(secretKey(id))
+	if err != nil {
+		return nil, fmt.Errorf("read key for %s: %w", c.Label, err)
 	}
-	return nil, fmt.Errorf("no credential %s", id)
+	models, err := listModels(ctx, c, string(key))
+	if err != nil {
+		return nil, err
+	}
+	windows := map[string]int{}
+	for m, n := range models {
+		if n > 0 {
+			windows[m] = n
+		}
+	}
+	if len(windows) == 0 {
+		windows = nil
+	}
+	// Load again under the lock: a pick or a cap may have changed while the
+	// request was out, or the credential may be gone.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(all, func(x Credential) bool { return x.ID == id })
+	if i < 0 {
+		return nil, fmt.Errorf("no credential %s", id)
+	}
+	if !maps.Equal(all[i].ReportedContext, windows) {
+		all[i].ReportedContext = windows
+		if err := fsutil.WriteJSON(s.Path, all, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	return slices.Sorted(maps.Keys(models)), nil
 }
 
-func listModels(ctx context.Context, c Credential, key string) ([]string, error) {
+// modelCard is one entry of an OpenAI- or Anthropic-style list. Services
+// that state a window put it under one of these names; a field that is
+// missing or malformed leaves the model listed without a window.
+type modelCard struct {
+	ID               string          `json:"id"`
+	ContextWindow    json.RawMessage `json:"context_window"`
+	CamelWindow      json.RawMessage `json:"contextWindow"`
+	ContextLength    json.RawMessage `json:"context_length"`
+	MaxModelLen      json.RawMessage `json:"max_model_len"`
+	MaxContextLength json.RawMessage `json:"max_context_length"`
+	MaxInputTokens   json.RawMessage `json:"max_input_tokens"`
+	Limit            struct {
+		Context json.RawMessage `json:"context"`
+	} `json:"limit"`
+}
+
+// tokenLimit is the first of fields that is a positive token count, or 0.
+func tokenLimit(fields ...json.RawMessage) int {
+	for _, raw := range fields {
+		var n int64
+		if len(raw) != 0 && json.Unmarshal(raw, &n) == nil && n > 0 && n <= 1<<40 {
+			return int(n)
+		}
+	}
+	return 0
+}
+
+// listModels is the models c's service lists for key, each with the window
+// the list states for it (0: none).
+func listModels(ctx context.Context, c Credential, key string) (map[string]int, error) {
 	base, how, ok := listing(c)
 	if !ok {
 		return nil, errors.New("this service does not list its models")
@@ -102,7 +160,18 @@ func listModels(ctx context.Context, c Credential, key string) ([]string, error)
 		return nil, err
 	}
 	req.Header = header
-	res, err := http.DefaultClient.Do(req)
+	// The key rides in the headers: follow a redirect only within the
+	// same origin, never to another host.
+	client := &http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if next.URL.Scheme != req.URL.Scheme || !strings.EqualFold(next.URL.Host, req.URL.Host) {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 10 {
+			return errors.New("too many redirects fetching the model list")
+		}
+		return nil
+	}}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -115,34 +184,32 @@ func listModels(ctx context.Context, c Credential, key string) ([]string, error)
 		return nil, fmt.Errorf("%s: %s", res.Status, errorText(body))
 	}
 	var list struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data   []modelCard `json:"data"`
 		Models []struct {
-			Name    string   `json:"name"`
-			Methods []string `json:"supportedGenerationMethods"`
+			Name       string          `json:"name"`
+			Methods    []string        `json:"supportedGenerationMethods"`
+			InputLimit json.RawMessage `json:"inputTokenLimit"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, fmt.Errorf("the model list is not JSON: %w", err)
 	}
-	var out []string
+	if list.Data == nil && list.Models == nil {
+		return nil, errors.New("the service's answer has no model list")
+	}
+	out := map[string]int{}
 	for _, m := range list.Data {
 		if m.ID != "" {
-			out = append(out, m.ID)
+			out[m.ID] = tokenLimit(m.MaxModelLen, m.ContextWindow, m.CamelWindow, m.ContextLength, m.MaxContextLength, m.MaxInputTokens, m.Limit.Context)
 		}
 	}
 	for _, m := range list.Models {
 		// Gemini lists embedding and other models too; only those that
 		// generate content can run a task.
-		for _, how := range m.Methods {
-			if how == "generateContent" {
-				out = append(out, strings.TrimPrefix(m.Name, "models/"))
-				break
-			}
+		if m.Name != "" && slices.Contains(m.Methods, "generateContent") {
+			out[strings.TrimPrefix(m.Name, "models/")] = tokenLimit(m.InputLimit)
 		}
 	}
-	sort.Strings(out)
 	return out, nil
 }
 

@@ -4,7 +4,10 @@
 // and Feishu channel, in a real Alcove core with real Index and the packed
 // @precinct/daily (DOVETAIL_DAILY_TGZ, as for TestDaily). Feishu is a fake
 // lark-cli script: events are lines appended to a file, what the plugin
-// sends is logged. Writes e2e/report/daily-more.md.
+// sends is logged. Writes e2e/report/daily-more.md; with
+// DOVETAIL_E2E_MANAGED_FEISHU=1 the channel is left without a lark-cli path
+// and must use the managed Feishu CLI (the one @precinct/feishu-cli
+// installs), and the report is daily-more-managed.md.
 //
 // Ways this can fail, each checked below:
 //   - the new pages are not registered, or do not follow the engine
@@ -22,7 +25,9 @@
 //   - a skill made on the page is not where the engine looks for skills;
 //   - the main session has no web tools;
 //   - Feishu takes messages from anyone, binds without the code, does not
-//     answer in Feishu, or does not mirror reminders there.
+//     answer in Feishu, or does not mirror reminders there;
+//   - a lark-cli path set on the page loses to the managed CLI, or with
+//     none set the managed one is not used.
 package e2e
 
 import (
@@ -65,6 +70,10 @@ func TestDailyMore(t *testing.T) {
 	work := shortTemp(t)
 	cfg := testHost(t, work)
 	r := &report{t: t, title: "日常助手：待办、提醒卡片与稍后提醒、人设、技能、联网工具、飞书通道 e2e", file: "daily-more.md"}
+	managedFeishu := os.Getenv("DOVETAIL_E2E_MANAGED_FEISHU") == "1"
+	if managedFeishu {
+		r.file = "daily-more-managed.md"
+	}
 	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)), true)
 
 	model, err := fakemodel.Start(0)
@@ -82,7 +91,28 @@ func TestDailyMore(t *testing.T) {
 	events, sent := filepath.Join(work, "lark-events.ndjson"), filepath.Join(work, "lark-sent.log")
 	os.WriteFile(events, nil, 0o644)
 	cli := filepath.Join(work, "lark-cli")
-	os.WriteFile(cli, []byte(fakeLark), 0o755)
+	if err := os.WriteFile(cli, []byte(fakeLark), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A managed Feishu CLI, as @precinct/feishu-cli leaves it: one that
+	// fails unless it is the one meant to be used.
+	managedDir := filepath.Join(dataDir, "managed-cli", "feishu")
+	managedExecutable := filepath.Join(managedDir, "1.0.100", "lark-cli")
+	if err := os.MkdirAll(filepath.Dir(managedExecutable), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := "#!/bin/sh\nexit 99\n"
+	cliDetail := "页上填的 lark-cli 路径优先于已安装的受管 CLI"
+	if managedFeishu {
+		body, cli = fakeLark, ""
+		cliDetail = "路径留空，用受管 CLI"
+	}
+	if err := os.WriteFile(managedExecutable, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(managedDir, "current.json"), []byte(`{"version":"1.0.100","executable":"1.0.100/lark-cli"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cfg.TrustedKeys = []ed25519.PublicKey{pub}
 	cfg.SidecarUI = rec
 	cfg.Inbox = view.post
@@ -390,7 +420,7 @@ func TestDailyMore(t *testing.T) {
 		}
 		code = strings.TrimPrefix(code, "绑定码 ")
 	}
-	r.step("在「消息通道」页启用飞书：lark-cli 检查通过、事件连接就绪，页上显示 6 位绑定码", err, "绑定码 "+code)
+	r.step("在「消息通道」页启用飞书：lark-cli 检查通过、事件连接就绪，页上显示 6 位绑定码", err, cliDetail+" · 绑定码 "+code)
 	if err != nil {
 		return
 	}

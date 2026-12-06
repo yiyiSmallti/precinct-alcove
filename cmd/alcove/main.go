@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -67,9 +68,12 @@ func main() {
 			modules, _ = filepath.Abs(dev)
 		}
 	}
+	// A -dev build keeps the plugin contract of its base version (a
+	// plugin's alcove.host range would treat 0.1.8-dev as before 0.1.8);
+	// the full version stays for display and development trust.
 	cfg := app.Config{
 		DataDir:        data,
-		AlcoveVersion:  Version,
+		AlcoveVersion:  strings.TrimSuffix(Version, "-dev"),
 		Node:           env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
 		IndexBin:       indexBin,
 		RuntimeModules: modules,

@@ -49,10 +49,18 @@ func (r *report) skip(name, why string) {
 	r.lines = append(r.lines, fmt.Sprintf("| %s | SKIP | %s |", name, strings.ReplaceAll(why, "|", "/")))
 }
 
+// write saves the report under e2e/report, or ALCOVE_E2E_REPORT_DIR.
 func (r *report) write(env string) {
-	os.MkdirAll("report", 0o755)
+	dir := os.Getenv("ALCOVE_E2E_REPORT_DIR")
+	if dir == "" {
+		dir = "report"
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		r.t.Log(err)
+		return
+	}
 	body := "# " + r.title + "\n\n" + env + "\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n" + strings.Join(r.lines, "\n") + "\n"
-	if err := os.WriteFile(filepath.Join("report", r.file), []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, r.file), []byte(body), 0o644); err != nil {
 		r.t.Log(err)
 	}
 }
