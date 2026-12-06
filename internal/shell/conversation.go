@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -45,6 +47,72 @@ func topBar(c *ui.Context, pal *palette, fn func()) {
 	r.Children(fn)
 }
 
+// titleBar is a task's title bar, in two lines: its title in the display
+// face and how it is going (head), and under them where and by whom it
+// runs (meta); end holds the bar's buttons. 64 DIPs, draggable as topBar.
+func titleBar(c *ui.Context, pal *palette, head, meta, end func()) {
+	r := ui.Row(c).Height(64).Shrink(0).Padding(0, 12, 0, 24).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	if c.TitleBar().Height > 0 {
+		r.DragWindow()
+	}
+	r.Children(func() {
+		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(head)
+			ui.Row(c).Gap(7).AlignItems(ui.Center).MinWidth(0).Children(meta)
+		})
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(end)
+	})
+}
+
+// taskMeta is the title bar's second line: the workspace, the device the
+// task runs on, when it started, and its executor, then the plugin that
+// started it and its worktree's branch, if any.
+func (s *Shell) taskMeta(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	device := s.localDeviceName()
+	if s.isRemote() {
+		device = s.remote.activeName
+	}
+	started := ""
+	if !tk.meta.CreatedAt.IsZero() {
+		started = when(tk.meta.CreatedAt) + " 开始"
+	}
+	var parts []string
+	for _, p := range []string{v.ws.Name, device, started, s.runtimeTitle(tk.meta.RuntimeKind())} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	dot := threadColor(c, pal)
+	for i, p := range parts {
+		if i > 0 {
+			ui.Box(c).Size(3, 3).Radius(1.5).Background(dot).Shrink(0)
+		}
+		txt := ui.Text(c, p).FontSize(12).TextColor(pal.subtle).SingleLine()
+		if i == 0 {
+			// The workspace's name gives way first in a narrow window.
+			txt.Ellipsis("…").Shrink(1).MinWidth(0)
+		} else {
+			txt.FontFeatures("tnum").Shrink(0)
+		}
+	}
+	if tk.meta.Source != "" {
+		tag(c, pal, s.sourceLabel(v.ws, tk.meta.Source))
+	}
+	if tk.meta.Worktree != nil {
+		tag(c, pal, tk.meta.Worktree.Branch)
+	}
+}
+
+// executorName is who carries a task out, as its slips name them: Index
+// by the name the user gave her, any other executor by its title.
+func (s *Shell) executorName(tk *taskView) string {
+	kind := tk.meta.RuntimeKind()
+	if kind == "dsh" || alrt.NormalizeKind(kind) == alrt.KindIndex {
+		return s.agentName()
+	}
+	return s.runtimeTitle(kind)
+}
+
 // jsonString is one string field of a JSON object, or "".
 func jsonString(raw, key string) string {
 	var m map[string]any
@@ -65,14 +133,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	readOnly := tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	as, qs := v.pending(tk)
 	short := endedShort(sess)
-	topBar(c, pal, func() {
-		ui.Text(c, taskTitle(tk)).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
-		if tk.meta.Source != "" {
-			tag(c, pal, s.sourceLabel(v.ws, tk.meta.Source))
-		}
-		if tk.meta.Worktree != nil {
-			tag(c, pal, tk.meta.Worktree.Branch)
-		}
+	titleBar(c, pal, func() {
+		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().Font(pal.display).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		switch {
 		case readOnly:
 			statusPill(c, pal, markRest, "只读")
@@ -91,7 +153,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		case len(sess.Entries) > 0:
 			statusPill(c, pal, markDone, "已完成")
 		}
-		ui.Spacer(c)
+	}, func() {
+		s.taskMeta(c, pal, v, tk)
+	}, func() {
 		s.filesChip(c, pal, v, tk)
 		s.browserToggle(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
@@ -135,8 +199,10 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					ui.Text(c, msg).TextColor(t.TextMuted)
 				}
 				s.entries(c, pal, v, tk, as)
-				// Index at the foot while she works or waits on the user.
-				if m := s.moodOf(v, tk); m == moodWorking || m == moodAsking {
+				// Index at the foot while she works. When she waits on the
+				// user the slip over the composer says so, and where she
+				// stopped, so the foot does not say it again.
+				if m := s.moodOf(v, tk); m == moodWorking {
 					s.indexLine(c, pal, v, tk, m)
 				}
 				// Only a turn that completed is summed up as done; one that
@@ -391,9 +457,21 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 				j++
 			}
 			steps := es[i:j]
+			// A run of steps that is over, with the conversation gone on past
+			// it, folds into one line; what is still going on, or waits on
+			// the user, stays open.
+			fold := j < len(es) && len(steps) >= 2 && settled(steps, asked)
+			key := "fold:" + e.Key
+			open := !fold || tk.open[key]
 			ui.Column(c).Key("trace:" + e.Key).Children(func() {
+				if fold && foldStep(c, pal, key, steps, open) {
+					tk.open[key] = !open
+				}
+				if !open {
+					return
+				}
 				for k, st := range steps {
-					first, last := k == 0, k == len(steps)-1
+					first, last := k == 0 && !fold, k == len(steps)-1
 					switch st.Kind {
 					case events.Tool:
 						s.toolStep(c, pal, v, tk, st, first, last, asked[st])
@@ -479,6 +557,105 @@ func step(c *ui.Context, pal *palette, key, label string, first, last, open, ope
 // ringed and tinted in a state's color, with its mark.
 func node(c *ui.Context, pal *palette, ring, tint ui.Color, mark func()) {
 	ui.Column(c).Size(nodeD, nodeD).Radius(nodeD/2).Background(tint.Over(pal.content)).Border(1, ring).AlignItems(ui.Center).Justify(ui.Center).Children(mark)
+}
+
+// settled reports whether a run of steps is over: it made a tool call,
+// and none of them still runs, streams, or waits on the user.
+func settled(steps []*events.Entry, asked map[*events.Entry]bool) bool {
+	calls := 0
+	for _, st := range steps {
+		if st.Busy() || st.Streaming || asked[st] {
+			return false
+		}
+		if st.Kind == events.Tool {
+			calls++
+		}
+	}
+	return calls > 0
+}
+
+// foldStep is a run of finished steps folded into one line on the thread:
+// a done mark, what the run did, and how many steps it took. A click opens
+// it, its steps then following on the thread under this line; it reports
+// the click.
+func foldStep(c *ui.Context, pal *palette, key string, steps []*events.Entry, open bool) bool {
+	t := c.Theme()
+	what, calls, failed := foldSummary(steps)
+	count := fmt.Sprintf("%d 步", calls)
+	if failed > 0 {
+		count += fmt.Sprintf("，%d 步出错", failed)
+	}
+	return step(c, pal, key, "做完的 "+count, true, !open, open, true, func() {
+		node(c, pal, pal.done.Alpha(0.45), ui.Transparent, func() { stateMark(c, pal, markDone) })
+	}, func() {
+		ui.Text(c, what).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, count).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+	}, nil)
+}
+
+// foldSummary says what a run of steps did, a phrase for each kind of call
+// in the order they first came (读了 2026-07.csv，写了 report/Q3.md，运行了 3
+// 条命令), with how many calls it made and how many of them failed.
+func foldSummary(steps []*events.Entry) (what string, calls, failed int) {
+	type kind struct {
+		verb, last string
+		n          int
+	}
+	var kinds []*kind
+	seen := map[string]*kind{}
+	for _, e := range steps {
+		if e.Kind != events.Tool {
+			continue
+		}
+		calls++
+		if e.IsError || e.AgentStatus == "error" {
+			failed++
+		}
+		verb := toolVerb(e.ToolName)
+		k := seen[verb]
+		if k == nil {
+			k = &kind{verb: verb}
+			seen[verb] = k
+			kinds = append(kinds, k)
+		}
+		k.n++
+		k.last = entrySummary(*e)
+	}
+	parts := make([]string, 0, len(kinds))
+	for _, k := range kinds {
+		parts = append(parts, foldPhrase(k.verb, k.n, k.last))
+	}
+	return strings.Join(parts, "，"), calls, failed
+}
+
+// foldWords are, for the calls a fold sums up, the verb in the past and
+// what one of them is counted in.
+var foldWords = map[string][2]string{
+	"运行命令": {"运行了", "条命令"}, "读取文件": {"读了", "个文件"}, "写入文件": {"写了", "个文件"},
+	"修改文件": {"改了", "个文件"}, "查看目录": {"查看了", "个目录"}, "搜索": {"搜索了", "次"},
+	"访问网页": {"访问了", "个网页"}, "打开网页": {"打开了", "个网页"}, "子代理": {"派了", "个子代理"},
+}
+
+// foldPhrase is one kind of call in a fold's line: what the one call was
+// done to (a file by its name), or how many there were.
+func foldPhrase(verb string, n int, what string) string {
+	w, known := foldWords[verb]
+	if n == 1 && what != "" {
+		switch verb {
+		case "读取文件", "写入文件", "修改文件":
+			what = filepath.Base(what)
+		case "子代理":
+			return "派子代理" + what
+		}
+		if known {
+			return w[0] + " " + what
+		}
+		return verb + " " + what
+	}
+	if known {
+		return fmt.Sprintf("%s %d %s", w[0], n, w[1])
+	}
+	return fmt.Sprintf("%s %d 次", verb, n)
 }
 
 func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, first, last, asked bool) {

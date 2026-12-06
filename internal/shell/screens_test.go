@@ -60,11 +60,13 @@ func TestScreens(t *testing.T) {
 		v.current = "chat-report"
 		s.mu.Unlock()
 		shot("task")
-		// The commands that finished, the file read and the edit, opened; then
-		// the top of the conversation, where they are.
+		// The commands that finished, the file read and the edit, opened (and
+		// the finished runs folded round them); then the top of the
+		// conversation, where they are.
 		s.mu.Lock()
 		tk := v.tasks["chat-report"]
 		for _, e := range tk.session.Entries {
+			tk.open["fold:"+e.Key] = true
 			if e.ToolName == "edit" || e.ToolName == "read" || e.ToolName == "bash" && !e.Busy() {
 				tk.open[e.Key] = true
 			}
@@ -142,6 +144,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.settings.Appearance = app.Appearance{Accent: "#172027"}
 		for _, e := range tk.session.Entries {
+			tk.open["fold:"+e.Key] = true
 			if e.ToolName == "edit" || e.ToolName == "read" {
 				tk.open[e.Key] = true
 			}
