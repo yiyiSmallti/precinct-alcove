@@ -91,7 +91,7 @@ func until(t *testing.T, tt *ui.Tester, s *Shell, cond func() bool) {
 func TestSettingsAddCredential(t *testing.T) {
 	// The service's model listing, local.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"data":[{"id":"deepseek-v4-pro"},{"id":"deepseek-v4-flash"}]}`))
+		w.Write([]byte(`{"data":[{"id":"deepseek-v4-pro","context_window":96000},{"id":"deepseek-v4-flash"}]}`))
 	}))
 	defer srv.Close()
 	s, tt := newShell(t)
@@ -132,6 +132,11 @@ func TestSettingsAddCredential(t *testing.T) {
 	})
 	if !tt.HasText("服务提供 2 个模型，已选 2 个。勾选的模型会出现在对话框的模型菜单里。") {
 		t.Errorf("picker not filled from the listing: %v", tt.Texts())
+	}
+	// The window the listing states replaces the catalog's 1M for this
+	// credential; the model it does not state one for keeps the catalog's.
+	if !tt.HasText("上下文 96K（服务返回） · 可调思考强度") || !tt.HasText("上下文 1M · 可调思考强度") {
+		t.Errorf("reported window not shown: %v", tt.Texts())
 	}
 }
 

@@ -102,6 +102,7 @@ type Shell struct {
 	search        searchForm
 	searchGen     int                   // counts 搜索方式 switches; a 试一下 from before one is dropped
 	picks         map[string]*modelPick // credential id → its open model picker
+	modelLists    map[string]bool       // credential ids whose service is being asked for its models
 	notice        string                // one line shown at the top, e.g. an error
 	startErr      string                // why Alcove could not start; tasks are refused
 	preparing     bool                  // 最近会话's workspace is being added on first start
@@ -249,6 +250,11 @@ func (s *Shell) Load() {
 	s.post(func() {
 		s.preparing = s.scratchID == ""
 		s.openFirst()
+		// The windows services state change with their deployments: ask
+		// again on every start, in the background.
+		for _, cr := range s.creds {
+			s.fetchModels(cr)
+		}
 	})
 	w, err := s.App.EnsureWorkspace(context.Background())
 	if w != nil {
@@ -918,21 +924,52 @@ func (s *Shell) openPick(cr credentials.Credential) {
 	if s.picks == nil {
 		s.picks = map[string]*modelPick{}
 	}
-	m := &modelPick{picked: append([]string(nil), credentials.EnabledModels(cr)...)}
-	s.picks[cr.ID] = m
+	s.picks[cr.ID] = &modelPick{picked: append([]string(nil), credentials.EnabledModels(cr)...)}
+	s.fetchModels(cr)
+}
+
+// fetchModels asks cr's service for its models in the background (on
+// start, and when its picker opens): the open picker lists them, and the
+// windows the list states (ReportedContext) are kept on the credential for
+// the model rows and the next runtime. One request per credential at a
+// time; a picker opened meanwhile takes the answer of the one out.
+func (s *Shell) fetchModels(cr credentials.Credential) {
 	if !credentials.CanList(cr) {
 		return
 	}
-	m.fetching = true
+	if m := s.picks[cr.ID]; m != nil {
+		m.fetching = true
+	}
+	if s.modelLists[cr.ID] {
+		return
+	}
+	if s.modelLists == nil {
+		s.modelLists = map[string]bool{}
+	}
+	s.modelLists[cr.ID] = true
 	go func() {
 		list, err := s.App.Creds.RemoteModels(context.Background(), cr.ID)
+		var saved credentials.Credential
+		if err == nil {
+			saved, err = s.App.Creds.Get(cr.ID)
+		}
 		s.post(func() {
-			m.fetching = false
-			if err != nil {
-				m.err = describe(err)
-				return
+			delete(s.modelLists, cr.ID)
+			if err == nil {
+				for i := range s.creds {
+					if s.creds[i].ID == cr.ID {
+						s.creds[i].ReportedContext = saved.ReportedContext
+					}
+				}
 			}
-			m.remote = list
+			if m := s.picks[cr.ID]; m != nil {
+				m.fetching = false
+				if err != nil {
+					m.err = describe(err)
+				} else {
+					m.remote = list
+				}
+			}
 		})
 	}()
 }

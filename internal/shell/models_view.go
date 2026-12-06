@@ -189,14 +189,17 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 					ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
 				}
 			})
-			m, listed := s.App.Catalog.Lookup(cr.Provider, model)
+			m := s.App.ModelInfo(cr, model)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, model).FontSize(13).SingleLine().Ellipsis("…").Selectable()
 				meta := "上下文 " + tokens(m.Context)
 				if m.Max > m.Context {
 					meta += "，最大 " + tokens(m.Max)
 				}
-				if !listed {
+				switch {
+				case cr.ReportedContext[model] > 0:
+					meta += "（服务返回）"
+				case !m.Listed:
 					meta += "（运行时未收录，按默认值）"
 				}
 				if len(m.Efforts) > 0 {
@@ -214,20 +217,19 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 	}
 }
 
-// contextSizes are the sizes offered for m's context, smallest first, with
-// the one chosen on cr: the runtime's window (the default), less, or more
-// up to the widest window a catalog states for the model.
+// contextSizes are the sizes offered for m's context on cr, smallest
+// first: 0 follows the runtime's window (ModelInfo: the one the service
+// states, else the catalog's), then caps below it, the window itself and
+// the widest a catalog states. The cap chosen on cr stays in the list even
+// when a newer window has made it moot, so the menu shows what was chosen.
 func contextSizes(cr credentials.Credential, m catalog.Model) (sizes []int, cur int) {
-	sizes = []int{m.Context, m.Max}
+	sizes = []int{0, m.Context, m.Max}
 	for _, n := range contextCaps {
 		if n < m.Max {
 			sizes = append(sizes, n)
 		}
 	}
-	cur = cr.Context[m.ID]
-	if cur <= 0 || cur > m.Max {
-		cur = m.Context
-	}
+	cur = max(0, cr.Context[m.ID])
 	sizes = append(sizes, cur)
 	sort.Ints(sizes)
 	return slices.Compact(sizes), cur
@@ -236,20 +238,14 @@ func contextSizes(cr credentials.Credential, m catalog.Model) (sizes []int, cur 
 // sizeName names a context size of m in a list of them.
 func sizeName(m catalog.Model, n int) string {
 	switch {
-	case n == m.Context:
-		return tokens(n) + "（默认）"
+	case n == 0:
+		return "自动（" + tokens(m.Context) + "）"
+	case n > m.Max:
+		return tokens(n) + "（大于窗口）"
 	case n == m.Max:
 		return tokens(n) + "（最大）"
 	}
 	return tokens(n)
-}
-
-// setSize chooses n tokens of context for m on cr.
-func (s *Shell) setSize(cr credentials.Credential, m catalog.Model, n int) {
-	if n == m.Context {
-		n = 0
-	}
-	s.setContext(cr.ID, m.ID, n)
 }
 
 // contextSelect sets how much context a conversation of m gets before it
@@ -264,7 +260,7 @@ func (s *Shell) contextSelect(c *ui.Context, cr credentials.Credential, m catalo
 	if ui.Select(c, &pick, options).Label("上下文上限").Width(132).Shrink(0).Changed() {
 		for _, n := range sizes {
 			if sizeName(m, n) == pick {
-				s.setSize(cr, m, n)
+				s.setContext(cr.ID, m.ID, n)
 			}
 		}
 	}
@@ -689,10 +685,11 @@ func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 	}
 }
 
-// runModel is what the runtime knows of cr's current model and the context
-// a task gets with it: the runtime's window, or the size chosen for it.
+// runModel is what the runtime knows of cr's current model (ModelInfo) and
+// the context a task gets with it: the runtime's window, or the size chosen
+// for it.
 func (s *Shell) runModel(cr credentials.Credential) (catalog.Model, int) {
-	m, _ := s.App.Catalog.Lookup(cr.Provider, credentials.ModelOf(cr))
+	m := s.App.ModelInfo(cr, credentials.ModelOf(cr))
 	limit := m.Context
 	if limit <= 0 {
 		limit = catalog.DefaultContext
@@ -822,7 +819,7 @@ func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential
 			menuChip(c, pal, tokens(limit), "上下文大小").PopoverMenuButton(func(mn *ui.Menu) {
 				for _, n := range sizes {
 					if mn.Item(sizeName(m, n)).Radio(n == cur).Chosen() && n != cur {
-						s.setSize(def, m, n)
+						s.setContext(def.ID, m.ID, n)
 					}
 				}
 			})

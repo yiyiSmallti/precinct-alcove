@@ -965,7 +965,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		soulEnv = append(soulEnv, "ALCOVE_ORG_BASELINE=1")
 	}
 	if route != nil {
-		effort, tuning := a.tuning(s, route.Route, route.Model, 0, nil)
+		effort, tuning := a.tuning(s, credentials.Credential{Provider: route.Route}, route.Model, nil)
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
@@ -1008,7 +1008,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			env = append(env, toolEnv...)
 		}
 	}
-	effort, tuning := a.tuning(s, provider, model, cr.Context[model], tr)
+	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s)
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
@@ -1136,17 +1136,21 @@ func (a *App) toolRoute(s Settings, main credentials.Credential) (*toolRoute, []
 		model = credentials.ModelOf(tc)
 	}
 	if tc.ID == main.ID {
-		return &toolRoute{cred: tc.ID, route: tc.Provider, model: model}, nil
+		return &toolRoute{cred: tc, model: model}, nil
 	}
-	route, _, env, err := a.Creds.LaunchEnv(id)
+	_, _, env, err := a.Creds.LaunchEnv(id)
 	if err != nil {
 		return nil, nil
 	}
-	return &toolRoute{cred: tc.ID, route: route, model: model}, env
+	return &toolRoute{cred: tc, model: model}, env
 }
 
-// toolRoute is the credential, route and model of a runtime's tool model.
-type toolRoute struct{ cred, route, model string }
+// toolRoute is the credential (whose Provider is the route) and model of a
+// runtime's tool model.
+type toolRoute struct {
+	cred  credentials.Credential
+	model string
+}
 
 // fingerprint is the tool credential's id for LaunchSpec.Tuning, which
 // ALCOVE_TOOL_MODEL alone leaves out: two credentials of one service and
@@ -1155,35 +1159,57 @@ func (t *toolRoute) fingerprint() string {
 	if t == nil {
 		return ""
 	}
-	return "\ntool-credential:" + t.cred
+	return "\ntool-credential:" + t.cred.ID
 }
 
-// tuning is how the settings reach a runtime of model on route: the
-// reasoning effort it takes (none when the model takes no such effort),
-// and the variables bridge/cordis.patch.yml reads (the compaction settings,
-// a route patch, the default model) and the tool model (tool, if any) a
-// plugin's engine reads. limit is the context chosen for the model in
-// tokens (0: the runtime's window).
-func (a *App) tuning(s Settings, route, model string, limit int, tool *toolRoute) (effort string, env []string) {
-	m, listed := a.Catalog.Lookup(route, model)
-	if m.Supports(s.ReasoningEffort) {
+// ModelInfo is what a runtime on cr's route knows of model: the bundled
+// catalog's facts, with the window cr's service states in its model list
+// (ReportedContext) in place of the catalog's. A gateway may serve a model
+// id at another capacity than its maker; what it reports is also the
+// widest a cap can take it to.
+func (a *App) ModelInfo(cr credentials.Credential, model string) catalog.Model {
+	m, _ := a.Catalog.Lookup(cr.Provider, model)
+	if n := cr.ReportedContext[model]; n > 0 {
+		m.Context, m.Max = n, n
+	}
+	return m
+}
+
+// served is model as a runtime on cr's route runs it, in its window
+// (ModelInfo) until a cap changes it.
+func (a *App) served(cr credentials.Credential, model string) servedModel {
+	base, _ := a.Catalog.Lookup(cr.Provider, model)
+	m := a.ModelInfo(cr, model)
+	return servedModel{route: cr.Provider, model: m, base: base.Context, window: m.Context}
+}
+
+// tuning is how the settings reach a runtime of model on cr's route (cr's
+// Provider): the reasoning effort it takes (none when the model takes no
+// such effort), and the variables the runtime reads (the compaction
+// settings, a route patch, the default model) and the tool model (tool, if
+// any) a plugin's engine reads. cr's Context is the cap chosen for the
+// model, its ReportedContext the window its service states (ModelInfo); an
+// org route passes a bare Credential, with neither.
+func (a *App) tuning(s Settings, cr credentials.Credential, model string, tool *toolRoute) (effort string, env []string) {
+	route := cr.Provider
+	main := a.served(cr, model)
+	if main.model.Supports(s.ReasoningEffort) {
 		effort = s.ReasoningEffort
 	}
 	// A cap past the runtime's window, up to the widest a catalog states,
 	// widens it; one below scales the compaction ratios, so a conversation
 	// is compacted before it outgrows the cap.
-	window, scale := m.Context, 1.0
-	switch {
-	case limit > window && limit <= m.Max:
-		window = limit
-	case limit > 0 && window > 0 && limit < window:
-		scale = float64(limit) / float64(window)
+	scale := 1.0
+	switch limit := cr.Context[model]; {
+	case limit > main.window && limit <= main.model.Max:
+		main.window = limit
+	case limit > 0 && main.window > 0 && limit < main.window:
+		scale = float64(limit) / float64(main.window)
 	}
-	served := []servedModel{{route: route, model: m, listed: listed, window: window}}
+	served := []servedModel{main}
 	if tool != nil {
-		tm, tlisted := a.Catalog.Lookup(tool.route, tool.model)
-		served = append(served, servedModel{route: tool.route, model: tm, listed: tlisted, window: tm.Context})
-		b, _ := json.Marshal(map[string]string{"provider": tool.route, "model": tool.model})
+		served = append(served, a.served(tool.cred, tool.model))
+		b, _ := json.Marshal(map[string]string{"provider": tool.cred.Provider, "model": tool.model})
 		env = append(env, "ALCOVE_TOOL_MODEL="+string(b))
 	}
 	if patches := a.routePatches(served); len(patches) > 0 {
@@ -1211,11 +1237,12 @@ func (a *App) tuning(s Settings, route, model string, limit int, tool *toolRoute
 }
 
 // servedModel is a model a runtime runs on route, in a window of window
-// tokens; listed is whether the route's catalog lists it.
+// tokens; base is the window the runtime gives it unless told (the bundled
+// catalog's).
 type servedModel struct {
 	route  string
 	model  catalog.Model
-	listed bool
+	base   int
 	window int
 }
 
@@ -1238,14 +1265,14 @@ func (a *App) routePatches(served []servedModel) map[string]map[string]any {
 		for _, o := range served {
 			if o.route == route && !slices.ContainsFunc(on, func(x servedModel) bool { return x.model.ID == o.model.ID }) {
 				on = append(on, o)
-				declare = declare || (!o.listed && a.Catalog.Routes(route))
+				declare = declare || (!o.model.Listed && a.Catalog.Routes(route))
 			}
 		}
 		if declare {
 			var models []any
 			for _, o := range on {
 				entry := map[string]any{"id": o.model.ID}
-				if o.window != o.model.Context {
+				if o.window != o.base {
 					entry["contextWindow"] = o.window
 				}
 				models = append(models, entry)
@@ -1255,7 +1282,7 @@ func (a *App) routePatches(served []servedModel) map[string]map[string]any {
 		}
 		overrides := map[string]any{}
 		for _, o := range on {
-			if o.window != o.model.Context {
+			if o.window != o.base {
 				overrides[o.model.ID] = map[string]any{"contextWindow": o.window}
 			}
 		}

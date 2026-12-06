@@ -134,9 +134,14 @@ type Credential struct {
 	// it is compacted, in tokens by model: below the runtime's window it
 	// caps it, above it widens it (up to the widest a catalog states);
 	// none is the runtime's window.
-	Context   map[string]int `json:"context,omitempty"`
-	API       string         `json:"api,omitempty"` // a Custom endpoint's protocol
-	CreatedAt time.Time      `json:"createdAt"`
+	Context map[string]int `json:"context,omitempty"`
+	// ReportedContext is the window the service last advertised in its
+	// model list, in tokens by exact model id (RemoteModels). It overrides
+	// the bundled catalog for this credential: a gateway can serve one
+	// model id at another capacity than the official service.
+	ReportedContext map[string]int `json:"reportedContext,omitempty"`
+	API             string         `json:"api,omitempty"` // a Custom endpoint's protocol
+	CreatedAt       time.Time      `json:"createdAt"`
 }
 
 // Store keeps credential records in Path and keys in Secrets.
