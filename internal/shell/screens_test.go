@@ -321,7 +321,7 @@ func TestScreens(t *testing.T) {
 		s.creds = nil
 		s.mu.Unlock()
 		s.mu.Lock()
-		s.page = PagePlugins
+		s.openPlugins()
 		s.mu.Unlock()
 		shot("plugins")
 		market := `{"id":"market","type":"settings_page","title":"插件市场","submit":false,"sections":[

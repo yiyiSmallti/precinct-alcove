@@ -40,7 +40,7 @@ const maxTreeTasks = 5
 // you, the plugins' own entries (the market, their conversations) and the
 // assistants (plugins with a picture and a conversation view), every
 // workspace with its tasks as a tree, 最近会话 (the tasks outside a
-// project), and the way to plugins and settings.
+// project), and the way to the settings (the installed plugins among them).
 func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	v := s.view(s.curWS)
@@ -113,14 +113,37 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		})
 	})
 	ui.Column(c).Padding(6, 10, 10).Gap(1).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		plugins := s.page == PagePlugins || strings.HasPrefix(s.page, pagePlugin)
-		if navRow(c, pal, "plugins", icPuzzle, "插件", plugins) {
-			s.page = PagePlugins
-		}
-		if navRow(c, pal, "settings", icGear, "设置", s.page == PageSettings) {
+		// The installed plugins are a tab of the settings, a plugin's own
+		// page under it; a plugin market's install or update waits there on
+		// the user too.
+		asking := s.planAnswer != nil
+		if listRow(c, pal, "settings", "设置", s.page == PageSettings || s.underSettings(), func() {
+			ui.Icon(c, icGear).Size(15, 15).TextColor(t.TextMuted)
+			ui.Text(c, "设置").FontSize(13).SingleLine().Grow(1).MinWidth(0)
+			if asking {
+				countBadge(c, pal.waiting, 1)
+			}
+		}) {
 			s.page = PageSettings
+			if asking {
+				s.prefs.tab = tabPlugins
+			}
 		}
 	})
+}
+
+// underSettings reports whether the page shown is a plugin's own page that
+// the sidebar has no entry of: one opened from the settings' 插件 tab.
+func (s *Shell) underSettings() bool {
+	if !strings.HasPrefix(s.page, pagePlugin) {
+		return false
+	}
+	for _, n := range s.pluginNav() {
+		if n.page == s.page {
+			return false
+		}
+	}
+	return true
 }
 
 // newTaskButton is the sidebar's 新任务, a new task in the workspace new

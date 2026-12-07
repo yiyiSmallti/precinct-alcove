@@ -1176,18 +1176,24 @@ func (a *App) ModelInfo(cr credentials.Credential, model string) catalog.Model {
 }
 
 // ContextCaps are the context sizes offered besides a model's own
-// windows, in tokens.
-var ContextCaps = []int{32000, 64000, 128000, 200000, 256000, 400000, 500000}
+// windows, in tokens: a few, each about twice the one before, so that the
+// menu stays short.
+var ContextCaps = []int{64000, 128000, 256000, 500000}
 
 // ContextSizes are the sizes offered for m's context on cr, smallest
 // first: 0 follows the runtime's window (ModelInfo: the one the service
-// states, else the catalog's), then caps below it, the window itself and
-// the widest a catalog states. The cap chosen on cr stays in the list even
-// when a newer window has made it moot, so a menu shows what was chosen.
+// states, else the catalog's), then the caps below the widest a catalog
+// states, and that widest when it is past the window. A cap within a
+// quarter of the window or the widest is left out, as is the window
+// itself: 自动 already is it. The cap chosen on cr stays in the list even
+// when it is not offered (any more), so a menu shows what was chosen.
 func ContextSizes(cr credentials.Credential, m catalog.Model) (sizes []int, cur int) {
-	sizes = []int{0, m.Context, m.Max}
+	sizes = []int{0}
+	if m.Max > m.Context {
+		sizes = append(sizes, m.Max)
+	}
 	for _, n := range ContextCaps {
-		if n < m.Max {
+		if n < m.Max && !near(n, m.Context) && !near(n, m.Max) {
 			sizes = append(sizes, n)
 		}
 	}
@@ -1196,6 +1202,9 @@ func ContextSizes(cr credentials.Credential, m catalog.Model) (sizes []int, cur 
 	slices.Sort(sizes)
 	return slices.Compact(sizes), cur
 }
+
+// near reports whether n is within a quarter of w either way.
+func near(n, w int) bool { return w > 0 && n*5 > w*4 && n*4 < w*5 }
 
 // served is model as a runtime on cr's route runs it, in its window
 // (ModelInfo) until a cap changes it.
