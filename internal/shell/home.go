@@ -2,7 +2,6 @@ package shell
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,9 +16,9 @@ import (
 
 // A workspace's home is where a new task starts: the question, and the
 // composer at the foot, where a task's composer is, so that sending the
-// first message changes the page over it and not the composer. Under the
-// question are its recent tasks; the workspace's files are in a panel on
-// the right that folds away. Where the workspace is, whose it is and the
+// first message changes the page over it and not the composer. Its tasks
+// are in the sidebar, not repeated here; the workspace's files are in a
+// panel on the right that folds away. Where the workspace is, whose it is and the
 // model show in the title bar and the composer; the title bar's 更多 opens
 // an organization workspace's pages from its owner plugin (sync, cloud
 // runs) and removes the workspace.
@@ -76,9 +75,6 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 							where := "在「" + name + "」里"
 							ui.Text(c, "描述一个任务，Alcove 会"+where+"动手完成；越界的操作会先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(520).LineHeight(1.5)
 						})
-						if recent := ordered(v); len(recent) > 0 {
-							s.recentCard(c, pal, v, recent)
-						}
 					})
 				})
 			})
@@ -219,39 +215,6 @@ func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 		if ui.PrimaryButton(c, "去添加").Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabModel
 		}
-	})
-}
-
-// recentCard lists the workspace's latest tasks, each opening on a click.
-func (s *Shell) recentCard(c *ui.Context, pal *palette, v *wsView, recent []*taskView) {
-	paperCard(c, pal).Key("recent").Grow(1).Basis(300).MinWidth(0).Children(func() {
-		cardHead(c, pal, icChat, "最近任务", func() {
-			ui.Text(c, fmt.Sprint(len(recent))).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle)
-		})
-		ui.Column(c).Padding(6).Gap(1).Children(func() {
-			for i, tk := range recent {
-				if i == 6 {
-					break
-				}
-				title := taskTitle(tk)
-				r := ui.Row(c).Key(tk.meta.ID).Height(34).Padding(0, 8).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
-				if r.Hovered() {
-					r.Background(pal.hover)
-				}
-				r.Children(func() {
-					s.taskGlyph(c, pal, v, tk)
-					ui.Text(c, title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-					if v.waiting(tk) {
-						ui.Text(c, "待"+v.waitWord(tk)).FontSize(11.5).FontWeight(500).TextColor(pal.waiting).Shrink(0)
-					} else {
-						ui.Text(c, when(tk.meta.UpdatedAt)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
-					}
-				})
-				if r.Clicked() {
-					s.openTask(v, tk.meta.ID)
-				}
-			}
-		})
 	})
 }
 
