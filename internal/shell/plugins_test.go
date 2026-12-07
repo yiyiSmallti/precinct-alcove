@@ -191,7 +191,7 @@ func TestPluginsPagePlan(t *testing.T) {
 	s, tt := newShell(t)
 	withPlugin(s, "inbox")
 	s.mu.Lock()
-	s.page = PagePlugins
+	s.openPlugins()
 	s.sidecars["@precinct/daily"] = sidecar.Status{State: sidecar.Crashed, LastError: "exit status 2", Stderr: "panic: boom"}
 	p := &pkg.Package{Name: "@precinct/dovetail", Version: "0.1.0", Description: "插件市场"}
 	p.Alcove = &pkg.Alcove{Capabilities: []string{"background"}}
@@ -213,7 +213,7 @@ func TestPluginsPagePlan(t *testing.T) {
 		t.Errorf("plugin page lacks stderr: %v", tt.Texts())
 	}
 	s.mu.Lock()
-	s.page = PagePlugins
+	s.openPlugins()
 	s.mu.Unlock()
 	tt.Frame()
 	// A plan with problems cannot be installed.
