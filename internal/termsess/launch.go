@@ -1,0 +1,359 @@
+package termsess
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Env names Alcove gives the program (ADR 0014「拉起」).
+const (
+	EnvSession = "ALCOVE_TERMINAL_SESSION"
+	EnvSocket  = "ALCOVE_TERMINAL_SOCKET"
+)
+
+// ClaudeHooks are the hooks a claude session gets, in its --settings file;
+// CodexHooks the same set for codex, given with -c.
+var (
+	ClaudeHooks = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "PreToolUse", "PostToolUse"}
+	CodexHooks  = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"}
+)
+
+// TerminalTools are the tools claude asks the user about in its own
+// dialogs (a choice, a plan to approve), which phase 1 leaves to the
+// terminal: PreToolUse and PostToolUse run for them alone.
+const TerminalTools = "AskUserQuestion|ExitPlanMode"
+
+// permissionWait is how long the agent lets a permission hook wait for the
+// user, in seconds: as long as the user takes, within a day.
+const permissionWait = 86400
+
+// Launch is how a terminal session's program starts.
+type Launch struct {
+	Program string // Claude, Codex or Shell
+	Dir     string // its working directory
+	// ID is Alcove's id of the session; Socket its hook socket.
+	ID, Socket string
+	// Node and HookFile run the hook script; "" leaves the hooks out.
+	Node, HookFile string
+	// SettingsFile is where claude's hook settings are written.
+	SettingsFile string
+	// AgentSession is the agent's session id: the new one claude is to
+	// take (--session-id), or the one to resume.
+	AgentSession string
+	Resume       bool
+	// LoginShell is the user's shell ($SHELL when empty).
+	LoginShell string
+}
+
+// LoginShell is the user's login shell: $SHELL, else the platform's.
+func LoginShell() string {
+	if s := os.Getenv("SHELL"); s != "" && runtime.GOOS != "windows" {
+		return s
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return "powershell.exe"
+	case "darwin":
+		return "/bin/zsh"
+	}
+	return "/bin/sh"
+}
+
+// hookCommand is the command line that runs the hook for event.
+func (l Launch) hookCommand(event string) string {
+	if runtime.GOOS == "windows" {
+		return fmt.Sprintf(`"%s" "%s" %s`, l.Node, l.HookFile, event)
+	}
+	return shQuote(l.Node) + " " + shQuote(l.HookFile) + " " + event
+}
+
+// ClaudeSettings is the --settings file of a claude session: its hooks
+// alone, so that the user's own settings stay as they are.
+func (l Launch) ClaudeSettings() []byte {
+	hooks := map[string]any{}
+	for _, ev := range ClaudeHooks {
+		h := map[string]any{"type": "command", "command": l.hookCommand(ev)}
+		if ev == "PermissionRequest" {
+			h["timeout"] = permissionWait
+		} else {
+			h["timeout"] = 15
+		}
+		matcher := ""
+		if ev == "PreToolUse" || ev == "PostToolUse" {
+			matcher = TerminalTools
+		}
+		hooks[ev] = []any{map[string]any{"matcher": matcher, "hooks": []any{h}}}
+	}
+	b, _ := json.MarshalIndent(map[string]any{"hooks": hooks}, "", "  ")
+	return b
+}
+
+// codexConfig is the -c overrides that give codex the hooks.
+func (l Launch) codexConfig() []string {
+	var out []string
+	for _, ev := range CodexHooks {
+		timeout := 15
+		if ev == "PermissionRequest" {
+			timeout = permissionWait
+		}
+		out = append(out, "-c", fmt.Sprintf(`hooks.%s=[{hooks=[{type="command",command=%s,timeout=%d}]}]`, ev, tomlString(l.hookCommand(ev)), timeout))
+	}
+	return out
+}
+
+// Args is the program's own command line.
+func (l Launch) Args() []string {
+	hooks := l.Node != "" && l.HookFile != ""
+	switch l.Program {
+	case Claude:
+		args := []string{"claude"}
+		if l.Resume {
+			args = append(args, "--resume", l.AgentSession)
+		} else if l.AgentSession != "" {
+			args = append(args, "--session-id", l.AgentSession)
+		}
+		if hooks && l.SettingsFile != "" {
+			args = append(args, "--settings", l.SettingsFile)
+		}
+		return args
+	case Codex:
+		args := []string{"codex"}
+		if hooks {
+			args = append(args, l.codexConfig()...)
+		}
+		if l.Resume && l.AgentSession != "" {
+			args = append(args, "resume", l.AgentSession)
+		}
+		return args
+	}
+	return nil
+}
+
+// Command is what the pseudo-terminal runs: the program through the
+// user's login shell, so that their profile's PATH holds, with Alcove's
+// own variables and API keys taken out of its environment.
+func (l Launch) Command() []string {
+	sh := l.LoginShell
+	if sh == "" {
+		sh = LoginShell()
+	}
+	drop := Dropped(os.Environ())
+	args := l.Args()
+	if runtime.GOOS == "windows" {
+		var b strings.Builder
+		for _, k := range drop {
+			fmt.Fprintf(&b, "Remove-Item Env:%s -ErrorAction SilentlyContinue; ", k)
+		}
+		if args == nil {
+			return []string{sh, "-NoLogo", "-NoExit", "-Command", b.String()}
+		}
+		b.WriteString("& ")
+		for i, a := range args {
+			if i > 0 {
+				b.WriteByte(' ')
+			}
+			b.WriteString("'" + strings.ReplaceAll(a, "'", "''") + "'")
+		}
+		return []string{sh, "-NoLogo", "-Command", b.String()}
+	}
+	var b strings.Builder
+	if len(drop) > 0 {
+		b.WriteString("unset " + strings.Join(drop, " ") + "; ")
+	}
+	if args == nil {
+		// The login shell itself, as a terminal app starts it.
+		b.WriteString("exec " + shQuote(sh) + " -l")
+	} else {
+		b.WriteString("exec")
+		for _, a := range args {
+			b.WriteString(" " + shQuote(a))
+		}
+	}
+	return []string{sh, "-l", "-c", b.String()}
+}
+
+// Env is what Alcove adds to the program's environment.
+func (l Launch) Env() []string {
+	return []string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}
+}
+
+// Dropped are the variables of env a terminal session does not inherit:
+// Alcove's own (ALCOVE_*, but the two it gives) and API keys (*_API_KEY).
+func Dropped(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == EnvSession || k == EnvSocket || !validName(k) {
+			continue
+		}
+		if strings.HasPrefix(k, "ALCOVE_") || strings.HasSuffix(k, "_API_KEY") {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func validName(k string) bool {
+	if k == "" {
+		return false
+	}
+	for i, r := range k {
+		if !(r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func shQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:@,+", r))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func tomlString(s string) string {
+	b, _ := json.Marshal(s) // a JSON string is a TOML basic string
+	return string(b)
+}
+
+// Find looks program up as the user's login shell does, and returns its
+// path, or "" when the shell does not find it (ADR 0014 待拍板 2).
+func Find(ctx context.Context, program string) string {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-Command", "(Get-Command "+program+" -ErrorAction SilentlyContinue).Source")
+	} else {
+		cmd = exec.CommandContext(ctx, LoginShell(), "-l", "-c", "command -v "+shQuote(program))
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	sc := bufio.NewScanner(strings.NewReader(string(out)))
+	path := ""
+	for sc.Scan() {
+		if l := strings.TrimSpace(sc.Text()); l != "" {
+			path = l // the last line: profiles may print before it
+		}
+	}
+	return path
+}
+
+// ClaudeHome is Claude Code's configuration directory.
+func ClaudeHome() string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude")
+}
+
+// CodexHome is Codex's.
+func CodexHome() string {
+	if d := os.Getenv("CODEX_HOME"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".codex")
+}
+
+// ClaudeTranscript is where claude writes session id's transcript when it
+// runs in dir: projects/<dir, every other character than letters and
+// digits made '-'>/<id>.jsonl.
+func ClaudeTranscript(dir, id string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	enc := []rune(dir)
+	for i, r := range enc {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			enc[i] = '-'
+		}
+	}
+	return filepath.Join(ClaudeHome(), "projects", string(enc), id+".jsonl")
+}
+
+// FindCodexTranscript is the rollout codex started in dir at or after
+// since, or "" (ADR 0014: when the session_start hook does not name it):
+// the newest rollout under sessions/ whose session_meta names dir, and
+// the session's id.
+func FindCodexTranscript(dir string, since time.Time) (path, id string) {
+	want := dir
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		want = real
+	}
+	root := filepath.Join(CodexHome(), "sessions")
+	var best time.Time
+	for _, day := range []time.Time{since.Local(), since.UTC(), time.Now(), time.Now().UTC()} {
+		d := filepath.Join(root, day.Format("2006"), day.Format("01"), day.Format("02"))
+		es, _ := os.ReadDir(d)
+		for _, e := range es {
+			if !strings.HasPrefix(e.Name(), "rollout-") || !strings.HasSuffix(e.Name(), ".jsonl") {
+				continue
+			}
+			fi, err := e.Info()
+			if err != nil || fi.ModTime().Before(since.Add(-2*time.Second)) || !fi.ModTime().After(best) {
+				continue
+			}
+			p := filepath.Join(d, e.Name())
+			cwd, sid := codexMeta(p)
+			if real, err := filepath.EvalSymlinks(cwd); err == nil {
+				cwd = real
+			}
+			if cwd == want && sid != "" {
+				path, id, best = p, sid, fi.ModTime()
+			}
+		}
+	}
+	return path, id
+}
+
+func codexMeta(path string) (cwd, id string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 8<<20)
+	for i := 0; i < 5 && sc.Scan(); i++ {
+		var l struct {
+			Type    string `json:"type"`
+			Payload struct {
+				ID  string `json:"id"`
+				Cwd string `json:"cwd"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Type == "session_meta" {
+			return l.Payload.Cwd, l.Payload.ID
+		}
+	}
+	return "", ""
+}
+
+// PermissionAnswer is a permission hook's output: allow, or deny with why.
+func PermissionAnswer(allow bool, message string) []byte {
+	d := map[string]any{"behavior": "deny"}
+	if allow {
+		d = map[string]any{"behavior": "allow"}
+	} else if message != "" {
+		d["message"] = message
+	}
+	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": d}})
+	return b
+}

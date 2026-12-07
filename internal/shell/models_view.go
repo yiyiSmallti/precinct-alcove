@@ -12,6 +12,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The 模型 settings tab: one box per connected service with the models it
@@ -585,10 +586,12 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	if curKind == "" {
 		curKind = defKind
 	}
-	curKind = alrt.NormalizeKind(curKind)
+	if !strings.HasPrefix(curKind, draftTerminal) {
+		curKind = alrt.NormalizeKind(curKind)
+	}
 	ready := s.readyRuntimes()
 	label := s.runtimeTitle(curKind)
-	if !s.isRuntimeReady(curKind) {
+	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
 		label += s.runtimeUnavailableSuffix(curKind)
 	}
 	chip := ui.Row(c).Key("rt-pick").Height(26).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
@@ -601,7 +604,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 	})
 	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		if !s.isRuntimeReady(curKind) {
+		if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
 			mn.Item(label).Radio(true).Disabled(true)
 		}
 		for _, rt := range ready {
@@ -615,6 +618,15 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 				} else {
 					v.draftRuntime = rt.Kind
 				}
+			}
+		}
+		// The user's own Claude Code and Codex, in a terminal session
+		// (ADR 0014「入口」).
+		mn.Separator()
+		for _, p := range []string{termsess.Claude, termsess.Codex} {
+			k := draftTerminal + p
+			if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
+				v.draftRuntime = k
 			}
 		}
 		mn.Separator()

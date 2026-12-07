@@ -1,0 +1,24 @@
+[
+  {
+    "kind": "user",
+    "text": "跑命令再改文件"
+  },
+  {
+    "kind": "tool",
+    "toolName": "shell",
+    "args": "{\"command\":\"echo hi from codex\"}",
+    "result": "hi from codex",
+    "done": true
+  },
+  {
+    "kind": "tool",
+    "toolName": "apply_patch",
+    "args": "{\"patch\":\"*** Begin Patch\\n*** Update File: /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd2224696565/001/个人项目/README.md\\n@@\\n-hello\\n+hello from codex\\n*** End Patch\"}",
+    "result": "Success. Updated the following files:\nM README.md",
+    "done": true
+  },
+  {
+    "kind": "assistant",
+    "text": "收到：跑命令再改文件"
+  }
+]

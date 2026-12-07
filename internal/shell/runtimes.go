@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -10,6 +11,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The runtime panel (settings, 运行时): default runtimes for personal tasks,
@@ -81,6 +83,11 @@ func (s *Shell) runtimeTitle(kind string) string {
 		return "Pi"
 	case "codex":
 		return "Codex"
+	case "terminal":
+		return "终端会话"
+	}
+	if p, ok := strings.CutPrefix(kind, draftTerminal); ok {
+		return termsess.Title(p) + "（我的账号）"
 	}
 	return kind
 }

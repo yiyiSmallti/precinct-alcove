@@ -1,0 +1,2 @@
+{"time":"2026-12-07T21:19:22.168582Z","workspaceId":"9147d88d818d","sessionId":"f7b2a038-2d84-4b31-95e4-5d9945f67ad5","requestId":"term-ask-a6957c7b67ab","tool":"Bash","input":{"command":"rm -rf build"},"outcome":"allow","answeredIn":"alcove","device":"1deMac-mini-2.local"}
+{"time":"2026-12-07T21:19:22.566507Z","workspaceId":"9147d88d818d","sessionId":"f7b2a038-2d84-4b31-95e4-5d9945f67ad5","requestId":"term-ask-59f763333472","tool":"Bash","input":{"command":"rm -rf build"},"outcome":"allow","answeredIn":"terminal","device":"1deMac-mini-2.local"}

@@ -1,0 +1,65 @@
+package termsess
+
+import (
+	"bytes"
+	"io"
+	"os"
+)
+
+// Tail reads a transcript as it grows: each Read returns the complete lines
+// written since the last one. A file that does not exist yet reads as
+// empty; one that shrank (rewritten) starts over, with reset set.
+type Tail struct {
+	Path string
+	off  int64
+	part []byte
+}
+
+// maxRead bounds one Read, so a long transcript is taken in a few steps
+// rather than all in memory at once.
+const maxRead = 8 << 20
+
+// Read returns the new complete lines. reset reports that the file was
+// rewritten: the lines are then from its start.
+func (t *Tail) Read() (lines [][]byte, reset bool, err error) {
+	f, err := os.Open(t.Path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	if fi.Size() < t.off {
+		t.off, t.part, reset = 0, nil, true
+	}
+	if fi.Size() == t.off {
+		return nil, reset, nil
+	}
+	if _, err := f.Seek(t.off, io.SeekStart); err != nil {
+		return nil, reset, err
+	}
+	buf, err := io.ReadAll(io.LimitReader(f, maxRead))
+	if err != nil {
+		return nil, reset, err
+	}
+	t.off += int64(len(buf))
+	data := append(t.part, buf...)
+	t.part = nil
+	for {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			break
+		}
+		lines = append(lines, data[:i])
+		data = data[i+1:]
+	}
+	if len(data) > 0 {
+		t.part = append([]byte(nil), data...)
+	}
+	return lines, reset, nil
+}

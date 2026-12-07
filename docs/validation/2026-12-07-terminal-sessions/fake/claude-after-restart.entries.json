@@ -1,0 +1,98 @@
+[
+  {
+    "kind": "user",
+    "text": "慢一点：跑命令再改文件"
+  },
+  {
+    "kind": "tool",
+    "toolName": "Bash",
+    "args": "{\"command\":\"echo hi from claude\"}",
+    "result": "hi from claude",
+    "done": true
+  },
+  {
+    "kind": "tool",
+    "toolName": "Edit",
+    "args": "{\"file_path\":\"/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd2224696565/001/个人项目/README.md\",\"new_string\":\"hello from claude\",\"old_string\":\"hello\"}",
+    "result": "The file /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd2224696565/001/个人项目/README.md has been updated.",
+    "done": true
+  },
+  {
+    "kind": "assistant",
+    "text": "收到：慢一点：跑命令再改文件"
+  },
+  {
+    "kind": "user",
+    "text": "慢 第一句"
+  },
+  {
+    "kind": "assistant",
+    "text": "收到：慢 第一句"
+  },
+  {
+    "kind": "user",
+    "text": "第二句"
+  },
+  {
+    "kind": "assistant",
+    "text": "收到：第二句"
+  },
+  {
+    "kind": "user",
+    "text": "慢 要停下的一句"
+  },
+  {
+    "kind": "user",
+    "text": "要权限的一步"
+  },
+  {
+    "kind": "tool",
+    "toolName": "Bash",
+    "args": "{\"command\":\"rm -rf build\"}",
+    "result": "removed build/",
+    "done": true
+  },
+  {
+    "kind": "assistant",
+    "text": "收到：要权限的一步"
+  },
+  {
+    "kind": "user",
+    "text": "再要一次权限"
+  },
+  {
+    "kind": "tool",
+    "toolName": "Bash",
+    "args": "{\"command\":\"rm -rf build\"}",
+    "result": "removed build/",
+    "done": true
+  },
+  {
+    "kind": "assistant",
+    "text": "收到：再要一次权限"
+  },
+  {
+    "kind": "user",
+    "text": "终端里打的话"
+  },
+  {
+    "kind": "assistant",
+    "text": "收到：终端里打的话"
+  },
+  {
+    "kind": "user",
+    "text": "等待一下"
+  },
+  {
+    "kind": "assistant",
+    "text": "收到：等待一下"
+  },
+  {
+    "kind": "user",
+    "text": "提问一下"
+  },
+  {
+    "kind": "assistant",
+    "text": "收到：提问一下"
+  }
+]

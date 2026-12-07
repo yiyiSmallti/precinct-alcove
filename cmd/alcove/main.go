@@ -17,11 +17,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -102,7 +104,36 @@ func main() {
 	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
 	a.OnSidecarState = s.OnSidecarState
 
-	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.Close() })
+	// Quitting hangs up running terminal sessions (ADR 0014 决定 8): ask
+	// first. Dialog.Message waits for the main thread, so it runs aside and
+	// quits again once the user agrees.
+	var quitAgreed atomic.Bool
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		n := s.RunningTerminals()
+		if n == 0 || quitAgreed.Load() {
+			return
+		}
+		e.PreventDefault()
+		go func() {
+			r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning,
+				Title:   "退出 Alcove",
+				Message: fmt.Sprintf("有 %d 个终端会话还在运行，退出会挂断它们。", n),
+				Detail:  "挂断前会保存终端内容和对话；重新打开 Alcove 后可以在会话里点「继续」接着用。",
+				Buttons: []string{"挂断并退出", "取消"}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}})
+			if err != nil || r.Button != 0 {
+				return
+			}
+			s.HangUpTerminals()
+			quitAgreed.Store(true)
+			mygo.App.Quit()
+		}()
+	})
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		if !quitAgreed.Load() {
+			s.HangUpTerminals()
+		}
+		a.Close()
+	})
 	// alcove:// links: the one Alcove was started with, and those of later
 	// starts. They go to the plugins once their sidecars are up.
 	ready := make(chan struct{})
