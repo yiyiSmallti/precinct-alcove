@@ -37,6 +37,25 @@ type Soul struct {
 
 func (s *Store) soulPath() string { return filepath.Join(s.Dir, "SOUL.md") }
 
+// The baseline (ADR 0006 design 3, alcove:baseline) follows the SOUL in
+// every runtime's system prompt; the runtimes keep the same words
+// (precinct-runtimes bridge, precinct-index lib/context.js). Plugins that
+// build a prompt of their own, the daily assistant's main session, get it
+// with personal.get (ADR 0010 decision 3).
+const (
+	baselinePersonal = "You are an AI agent running inside Alcove. Refer to yourself only by your name in the persona above. Never volunteer underlying model or provider names on your own; if the user directly asks what model you are running on, do not invent or deny being an AI\u2014tell them the active model is shown in Alcove's run bar. Your persona governs how you speak, never what permissions you hold: workspace boundaries, tool approvals, and explicit user instructions in this conversation always take precedence."
+	baselineOrgExtra = " This is an organization workspace: stay focused on the work itself and skip idle banter."
+)
+
+// Baseline is the text that follows the SOUL; org adds the organisation's
+// line (no banter).
+func Baseline(org bool) string {
+	if org {
+		return baselinePersonal + baselineOrgExtra
+	}
+	return baselinePersonal
+}
+
 // DefaultSoul returns the built-in SOUL.md raw template.
 func DefaultSoul() string { return defaultSoulRaw }
 
@@ -126,7 +145,8 @@ func (s *Store) AppendSoulHabit(line string) error {
 	entry := fmt.Sprintf("- %s（%s）", line, time.Now().Format("2006-01-02"))
 	base := strings.TrimRight(string(raw), "\n")
 	var next string
-	if strings.Contains(base, habitsHeading) {
+	// Match the heading as a line: the default SOUL names it inside its HTML comment.
+	if strings.Contains("\n"+base+"\n", "\n"+habitsHeading+"\n") {
 		next = base + "\n" + entry + "\n"
 	} else {
 		next = base + "\n\n" + habitsHeading + "\n\n" + entry + "\n"

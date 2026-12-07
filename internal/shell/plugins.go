@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -657,11 +659,50 @@ func describeInstall(err error) string {
 
 // pluginTitle is the name a plugin goes by in the window: its alcove.title,
 // or its package name without the scope.
+// pluginTitle names a plugin in the window: Index's assistant by the SOUL's
+// name (Charter ADR 0010), others by alcove.title.
 func (s *Shell) pluginTitle(name string) string {
+	if name != "" && name == s.assistantPlugin() {
+		return s.agentName()
+	}
+	return s.packageTitle(name)
+}
+
+// packageTitle is alcove.title, what the plugin page lists a plugin as.
+func (s *Shell) packageTitle(name string) string {
 	if r, ok := s.installed(name); ok && r.Title != "" {
 		return r.Title
 	}
 	return displayName(name)
+}
+
+// assistantPlugin is the plugin that is Index's assistant side, "" when
+// none is installed.
+func (s *Shell) assistantPlugin() string { return host.Assistant(s.plugins) }
+
+//go:embed index-avatar.png
+var indexAvatarPNG []byte
+
+// indexAvatar is Index's picture (Charter docs/brand/index), which the
+// assistant plugin is shown with whatever its package carries.
+var indexAvatar = sync.OnceValue(func() *ui.Bitmap {
+	b, err := ui.DecodeBitmap(indexAvatarPNG)
+	if err != nil {
+		panic(err)
+	}
+	return b
+})
+
+// SoulChanged rereads SOUL.md after a plugin rewrote it.
+func (s *Shell) SoulChanged() {
+	if s.App == nil {
+		return
+	}
+	soul, err := s.App.Personal.Soul()
+	if err != nil {
+		return
+	}
+	s.post(func() { s.soul = soul })
 }
 
 // displayName is a package name without its scope.
@@ -785,7 +826,7 @@ func (s *Shell) pluginNav() []navItem {
 				out = append(out, navItem{page: page, title: it.Title, icon: ic})
 			}
 		}
-		if hasCap(r, "inbox") && !toInbox && s.avatars[r.Name] == nil {
+		if hasCap(r, "inbox") && !toInbox && s.avatars[r.Name] == nil && r.Name != s.assistantPlugin() {
 			out = append(out, navItem{page: pageInbox + r.Name, title: displayName(r.Name), icon: icChat})
 		}
 	}
@@ -794,11 +835,16 @@ func (s *Shell) pluginNav() []navItem {
 
 // assistants lists the plugins holding inbox that have an avatar: the
 // sidebar shows them apart, by picture and title, each opening its
-// conversation view.
+// conversation view. Index's assistant comes first, with her picture and
+// the SOUL's name.
 func (s *Shell) assistants() []navItem {
 	var out []navItem
+	index := s.assistantPlugin()
+	if index != "" {
+		out = append(out, navItem{page: pageInbox + index, title: s.agentName(), avatar: indexAvatar()})
+	}
 	for _, r := range s.plugins {
-		if b := s.avatars[r.Name]; b != nil && !r.Incomplete && hasCap(r, "inbox") {
+		if b := s.avatars[r.Name]; b != nil && !r.Incomplete && hasCap(r, "inbox") && r.Name != index {
 			out = append(out, navItem{page: pageInbox + r.Name, title: s.pluginTitle(r.Name), avatar: b})
 		}
 	}

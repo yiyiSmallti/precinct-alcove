@@ -36,6 +36,7 @@ type prefsState struct {
 	picking    bool // the custom accent's picker is open
 	picked     bool // and a color was picked, not saved yet
 	soulDraft  string
+	soulPreset string // 从预设开始's pick
 	soulLoaded string
 	soulSaving bool
 	soulErr    string
