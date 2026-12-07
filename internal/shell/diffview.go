@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -16,13 +17,16 @@ import (
 
 type diffState struct {
 	ws, taskID string // the task's identity, for merging
-	title      string
-	info       worktree.Info
-	res        *worktree.Diff
-	err        string
-	loading    bool
-	merging    bool
-	mergeErr   string
+	// layerWS and layerSession name a session layer whose changes are
+	// shown against its folder (ADR 0015); merged at each turn's end.
+	layerWS, layerSession string
+	title                 string
+	info                  worktree.Info
+	res                   *worktree.Diff
+	err                   string
+	loading               bool
+	merging               bool
+	mergeErr              string
 }
 
 // diffStatusLabels are the file statuses in the file list.
@@ -62,12 +66,18 @@ func (s *Shell) openPanelDiff(title string, wt *worktree.Info) {
 // reloadDiff starts one read for the open overlay. The caller holds s.mu.
 func (s *Shell) reloadDiff() {
 	d := s.diff
-	if d == nil || d.info.Path == "" || d.loading {
+	if d == nil || d.info.Path == "" && d.layerSession == "" || d.loading {
 		return
 	}
 	d.loading, d.err = true, ""
 	go func() {
-		res, err := worktree.DiffWorktree(&d.info)
+		var res *worktree.Diff
+		var err error
+		if d.layerSession != "" {
+			res, err = s.App.LayerDiff(context.Background(), d.layerWS, d.layerSession)
+		} else {
+			res, err = worktree.DiffWorktree(&d.info)
+		}
 		s.post(func() {
 			if s.diff != d {
 				return

@@ -452,7 +452,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if saved, ok := a.Tasks.Get(ws.ID, sid); !isNew && ok {
 			proc, err = a.OpenTaskRuntime(ctx, ws.ID, &saved)
 		} else {
-			proc, err = a.OpenWorkspaceRuntime(ctx, ws.ID, rtKind)
+			proc, err = a.OpenSessionRuntime(ctx, ws.ID, sid, rtKind)
 		}
 		if err != nil {
 			return nil, err

@@ -1,0 +1,638 @@
+package app
+
+// Session layers (Charter ADR 0015, phase 1): in a workspace folder that is
+// not a git repository, each session (a task, a plugin's session) works in
+// its own LayerFS branch mounted at its own folder, and what it wrote is
+// merged back into the folder at the end of each turn. Write permission of
+// an org file workspace only gates that merge back. git repositories keep
+// their worktrees; the 最近会话 folder keeps running as it did.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+)
+
+// layerPrefix marks a runtime key's worktree name as a session layer.
+const layerPrefix = "layer-"
+
+func isLayer(wt *worktree.Info) bool {
+	return wt != nil && wt.Branch == "" && strings.HasPrefix(wt.Name, layerPrefix)
+}
+
+func (a *App) newLayers() *layers.Manager {
+	bin, daemon := a.cfg.LayerFS, ""
+	if bin != "" {
+		if _, err := os.Stat(bin); err != nil {
+			bin = ""
+		} else if d := filepath.Join(filepath.Dir(bin), "layerfs-daemon"); fileExists(d) {
+			daemon = d
+		}
+	}
+	return &layers.Manager{
+		DataDir: a.Layout.Root, Bin: bin, Daemon: daemon, Limits: a.cfg.LayerLimits,
+		Gate: a.layerGate,
+		Log:  func(level, msg string) { a.pluginLog("layers", level, msg) },
+		OnChange: func(wsID, sid string) {
+			if a.OnLayers != nil {
+				a.OnLayers(wsID, sid)
+			}
+		},
+	}
+}
+
+// withoutEnv drops the named variables from a KEY=value list.
+func withoutEnv(env []string, names ...string) []string {
+	out := env[:0:0]
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		drop := false
+		for _, n := range names {
+			if k == n {
+				drop = true
+			}
+		}
+		if !drop {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func layerWorkspace(w *workspace.Workspace) layers.Workspace {
+	return layers.Workspace{ID: w.ID, Dir: w.Dir, Org: w.OwnerName() != workspace.Personal}
+}
+
+// layerPlan says whether sessions of w get layers. use false with a reason
+// is a fallback the user is told about (Windows, no LayerFS, too big);
+// with none, layers do not apply (a git repository, 最近会话).
+func (a *App) layerPlan(w *workspace.Workspace) (use bool, why string) {
+	if w.Missing() {
+		return false, ""
+	}
+	if d := a.ScratchDir(); d != "" && filepath.Clean(d) == filepath.Clean(w.Dir) {
+		return false, ""
+	}
+	if _, err := worktree.Available(w.Dir); err == nil {
+		return false, "" // a git repository: worktrees, as before
+	}
+	goos := a.Layers.GOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if a.Layers.Bin == "" && goos != "windows" {
+		// No LayerFS shipped with this Alcove (until LayerFS 2.0.0): the
+		// feature is off, nothing to tell the user. A shipped one that
+		// fails says why.
+		return false, ""
+	}
+	if why := a.Layers.Unavailable(layerWorkspace(w)); why != "" {
+		return false, why
+	}
+	return true, ""
+}
+
+// layerEligible is "" when sessions of w run in layers.
+func (a *App) layerEligible(w *workspace.Workspace) string {
+	use, why := a.layerPlan(w)
+	if use {
+		return ""
+	}
+	if why == "" {
+		why = "not applicable"
+	}
+	return why
+}
+
+// layerNotes are why a session runs without a layer although its folder
+// would have one (the top bar says so).
+type layerNotes struct {
+	mu sync.Mutex
+	m  map[string]string
+	// ending marks sessions whose turn-end merge is running; again, that
+	// another turn ended meanwhile.
+	ending map[string]bool
+	again  map[string]bool
+}
+
+var notes layerNotes
+
+func (a *App) setLayerNote(wsID, sid, why string) {
+	notes.mu.Lock()
+	if notes.m == nil {
+		notes.m = map[string]string{}
+	}
+	if why == "" {
+		delete(notes.m, wsID+"\x00"+sid)
+	} else {
+		notes.m[wsID+"\x00"+sid] = why
+	}
+	notes.mu.Unlock()
+	if a.OnLayers != nil {
+		a.OnLayers(wsID, sid)
+	}
+}
+
+// LayerState is what the top bar, the task list and the conflict card show
+// of a session's layer.
+type LayerState struct {
+	// Layer is set when the session runs in a session layer.
+	Layer *layers.Session
+	// Fallback says why it runs without one although its folder would
+	// have one ("" when it does, or layers do not apply).
+	Fallback string
+}
+
+// LayerStatus is the layer state of a session.
+func (a *App) LayerStatus(wsID, sid string) LayerState {
+	var st LayerState
+	if s, ok := a.Layers.Get(wsID, sid); ok {
+		st.Layer = &s
+	}
+	notes.mu.Lock()
+	st.Fallback = notes.m[wsID+"\x00"+sid]
+	notes.mu.Unlock()
+	return st
+}
+
+// OpenSessionRuntime opens the runtime a session runs on: its git
+// worktree's when it has one; in a folder that gets session layers, its
+// own layer's (opened, and what changed in the folder brought in, first);
+// else the workspace's shared runtime. A layer that cannot be opened falls
+// back to the shared runtime, read-only in an org workspace without write
+// permission, as before layers; LayerStatus says why.
+func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*alrt.Process, error) {
+	if task, ok := a.Tasks.Get(wsID, sid); ok {
+		if task.Worktree != nil {
+			return a.OpenTaskRuntime(ctx, wsID, &task)
+		}
+		kind = task.RuntimeKind()
+	}
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return nil, err
+	}
+	use, why := a.layerPlan(w)
+	if use {
+		var p *alrt.Process
+		if p, err = a.openLayerRuntime(ctx, w, sid, kind); err == nil {
+			a.setLayerNote(wsID, sid, "")
+			return p, nil
+		}
+		why = "会话层开不了：" + err.Error()
+		a.pluginLog("layers", "warn", fmt.Sprintf("workspace %s session %s: %v", wsID, sid, err))
+	}
+	if why != "" {
+		a.setLayerNote(wsID, sid, why)
+	}
+	return a.openRuntime(ctx, wsID, kind, nil)
+}
+
+func (a *App) openLayerRuntime(ctx context.Context, w *workspace.Workspace, sid, kind string) (*alrt.Process, error) {
+	if w.OwnerName() != workspace.Personal {
+		// An org layer is mounted only once the owner's launch hook lets
+		// the workspace run at all (a key past not_after keeps it off).
+		if why := a.orgBlocked(ctx, w); why != "" {
+			return nil, errors.New(why)
+		}
+	}
+	lw := layerWorkspace(w)
+	s, err := a.Layers.Open(ctx, lw, sid)
+	if err != nil {
+		return nil, err
+	}
+	wt := &worktree.Info{Name: layerPrefix + sid, Path: s.Mount}
+	k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: alrt.NormalizeKind(kind), Worktree: wt.Name}
+	if p := a.Runtimes.Get(k); p == nil || !p.Busy() {
+		// A new turn: bring in what changed in the folder (带入). A
+		// prompt queued on a running turn does not start one.
+		if err := a.Layers.TurnStart(ctx, lw, sid); err != nil {
+			a.pluginLog("layers", "warn", fmt.Sprintf("bringing %s into session %s: %v", w.Dir, sid, err))
+		}
+	}
+	return a.openRuntime(ctx, w.ID, kind, wt)
+}
+
+// orgBlocked asks the owner's launch hook whether an org workspace may run
+// at all; "" when it may.
+func (a *App) orgBlocked(ctx context.Context, w *workspace.Workspace) string {
+	owner := w.OwnerName()
+	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir})
+	if err := hooks.Failed[owner]; err != nil {
+		return fmt.Sprintf("启动钩子失败：%v", err)
+	}
+	if !hooks.Answered[owner] {
+		return "组织插件的启动钩子未应答"
+	}
+	return envValue(hooks.EnvBy[owner], "PRECINCT_ORG_BLOCKED")
+}
+
+// layerGate is the merge back's write permission: an org workspace's owner
+// hook says read-only while another device or a cloud task holds the
+// lease (PRECINCT_LEASE_HOLDER names it when the plugin knows).
+func (a *App) layerGate(ctx context.Context, lw layers.Workspace) (bool, string) {
+	w, err := a.Workspaces.Find(lw.ID)
+	if err != nil {
+		return false, ""
+	}
+	owner := w.OwnerName()
+	if owner == workspace.Personal {
+		return true, ""
+	}
+	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir})
+	if hooks.Failed[owner] != nil || !hooks.Answered[owner] {
+		return false, "组织插件"
+	}
+	env := hooks.EnvBy[owner]
+	if envValue(env, "PRECINCT_ORG_BLOCKED") != "" {
+		return false, "组织"
+	}
+	if envValue(env, "PRECINCT_READ_ONLY") == "1" {
+		holder := envValue(env, "PRECINCT_LEASE_HOLDER")
+		if holder == "" {
+			holder = "另一台设备或云端任务"
+		}
+		return false, holder
+	}
+	return true, ""
+}
+
+// layerEvent ends a layered session's turn when its runtime says the
+// session went idle.
+func (a *App) layerEvent(runtimeID string, e alrt.Event) {
+	if e.Method != "session.status" {
+		return
+	}
+	var st struct {
+		SessionID string `json:"sessionId"`
+		Status    string `json:"status"`
+	}
+	if json.Unmarshal(e.Params, &st) != nil || st.Status != "idle" || st.SessionID == "" {
+		return
+	}
+	wsID := a.RuntimeWorkspace(runtimeID)
+	if wsID == "" {
+		return
+	}
+	if _, ok := a.Layers.Get(wsID, st.SessionID); ok {
+		go a.LayerTurnEnded(wsID, st.SessionID)
+	}
+}
+
+// LayerTurnEnded merges a layered session's turn back into its folder: a
+// task's runtime going idle, or a terminal session's Stop hook (ADR 0014).
+// A turn that ends while the previous one's merge runs is merged after it.
+func (a *App) LayerTurnEnded(wsID, sid string) {
+	k := wsID + "\x00" + sid
+	notes.mu.Lock()
+	if notes.ending == nil {
+		notes.ending, notes.again = map[string]bool{}, map[string]bool{}
+	}
+	if notes.ending[k] {
+		notes.again[k] = true
+		notes.mu.Unlock()
+		return
+	}
+	notes.ending[k] = true
+	notes.mu.Unlock()
+	for {
+		a.layerTurnEnd(wsID, sid)
+		notes.mu.Lock()
+		if !notes.again[k] {
+			delete(notes.ending, k)
+			notes.mu.Unlock()
+			return
+		}
+		delete(notes.again, k)
+		notes.mu.Unlock()
+	}
+}
+
+func (a *App) layerTurnEnd(wsID, sid string) {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	s, err := a.Layers.TurnEnd(ctx, layerWorkspace(w), sid)
+	a.layerEventOut(wsID, sid, s, err)
+}
+
+// OnLayerEvent, when set, is told each merge outcome of a layered
+// session (wsID, the task id): ADR 0013's session record takes them as its
+// `layer` events (S1's exportLayer sets type and seq). The fields:
+//
+//	kind      "merge"
+//	result    merged | waiting | conflict | resolved | error
+//	files     the paths written into the folder (merged)
+//	holder    who holds write permission (waiting)
+//	conflicts [{path, kind}] (conflict)
+//	path, choice  the settled path and workspace | session | both (resolved)
+//	message   why it failed (error)
+func (a *App) layerEventOut(wsID, sid string, s layers.Session, err error) {
+	if a.OnLayerEvent == nil {
+		return
+	}
+	ev := map[string]any{"kind": "merge"}
+	switch {
+	case err != nil:
+		ev["result"], ev["message"] = "error", err.Error()
+	case s.State == layers.StateMerged:
+		files := s.Files
+		if files == nil {
+			files = []string{}
+		}
+		ev["result"], ev["files"] = "merged", files
+	case s.State == layers.StateWaiting:
+		ev["result"], ev["holder"] = "waiting", s.Holder
+	case s.State == layers.StateConflict:
+		ev["result"], ev["conflicts"] = "conflict", s.Conflicts
+	default:
+		return
+	}
+	a.OnLayerEvent(wsID, sid, ev)
+}
+
+// ResolveLayerConflict settles one conflicting path of a session's layer
+// with the user's choice (layers.KeepWorkspace, UseSession, KeepBoth).
+func (a *App) ResolveLayerConflict(ctx context.Context, wsID, sid, path, choice string) error {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return err
+	}
+	s, err := a.Layers.Resolve(ctx, layerWorkspace(w), sid, path, choice)
+	if err == nil && a.OnLayerEvent != nil {
+		a.OnLayerEvent(wsID, sid, map[string]any{"kind": "merge", "result": "resolved", "path": path, "choice": choice})
+		a.layerEventOut(wsID, sid, s, nil)
+	}
+	return err
+}
+
+// resumeLayers reconciles, after a start, what a crash of LayerFS's daemon
+// or of Alcove left (dead mounts, mount holders), then finishes the merges
+// a quit or crash left: personal layers merge now, org ones when their
+// owner's hook allows. It then keeps checkpointing running turns.
+func (a *App) resumeLayers(ctx context.Context) {
+	seen := map[string]bool{}
+	for _, s := range a.Layers.List("") {
+		if seen[s.Workspace] {
+			continue
+		}
+		seen[s.Workspace] = true
+		if w, err := a.Workspaces.Find(s.Workspace); err == nil {
+			a.Layers.Recover(ctx, layerWorkspace(w))
+		}
+	}
+	go a.checkpointLayers(ctx)
+	for _, s := range a.Layers.List("") {
+		if s.State != layers.StateWaiting && s.State != layers.StateError {
+			continue
+		}
+		w, err := a.Workspaces.Find(s.Workspace)
+		if err != nil {
+			continue
+		}
+		if s.Org && a.orgBlocked(ctx, w) != "" {
+			continue
+		}
+		out, err := a.Layers.MergeBack(ctx, layerWorkspace(w), s.ID)
+		a.layerEventOut(s.Workspace, s.ID, out, err)
+	}
+}
+
+// checkpointEvery is how often a running turn's layer is committed (ADR
+// 0015 决定 4: a daemon crash loses what was not committed).
+var checkpointEvery = 3 * time.Minute
+
+func (a *App) checkpointLayers(ctx context.Context) {
+	t := time.NewTicker(checkpointEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done(): // Close cancels Start's context
+			return
+		case <-t.C:
+		}
+		for _, k := range a.Runtimes.Keys() {
+			sid, ok := strings.CutPrefix(k.Worktree, layerPrefix)
+			p := a.Runtimes.Get(k)
+			if !ok || p == nil || !p.Busy() {
+				continue
+			}
+			wsID := a.RuntimeWorkspace(p.ID)
+			w, err := a.Workspaces.Find(wsID)
+			if err != nil {
+				continue
+			}
+			if err := a.Layers.Checkpoint(ctx, layerWorkspace(w), sid); err != nil {
+				a.pluginLog("layers", "warn", fmt.Sprintf("checkpoint of session %s: %v", sid, err))
+			}
+		}
+	}
+}
+
+// removeTaskLayer ends a deleted task's layer: refused while it holds
+// changes not merged back, unless discard.
+func (a *App) removeTaskLayer(w *workspace.Workspace, sid string, discard bool) error {
+	if _, ok := a.Layers.Get(w.ID, sid); !ok {
+		return nil
+	}
+	ctx := context.Background()
+	lw := layerWorkspace(w)
+	if !discard {
+		un, err := a.Layers.Unmerged(ctx, lw, sid)
+		if err != nil {
+			return err
+		}
+		if un {
+			return layers.ErrUnmerged
+		}
+	}
+	if err := a.stopWorktreeRuntimes(w, layerPrefix+sid); err != nil {
+		return err
+	}
+	return a.Layers.Remove(ctx, lw, sid, true)
+}
+
+// OnPurgeSessions, when set, hangs up a workspace's sessions the runtime
+// manager does not hold (ADR 0014 terminal sessions) before an org purge.
+
+// purgeLayers is layers.purge (ADR 0015 决定 8): every session of the org
+// workspace stopped, its mounts forced off, its LayerFS root and mount
+// folder deleted.
+func (a *App) purgeLayers(ctx context.Context, w *workspace.Workspace) error {
+	for _, s := range a.Layers.List(w.ID) {
+		a.queueCancelTask(w.ID, s.ID)
+	}
+	if a.OnPurgeSessions != nil {
+		a.OnPurgeSessions(w.ID)
+	}
+	var errs []error
+	for _, key := range a.Runtimes.Keys() {
+		if key.Cwd == w.Dir && strings.HasPrefix(key.Worktree, layerPrefix) {
+			errs = append(errs, a.Runtimes.Stop(key))
+		}
+	}
+	errs = append(errs, a.Layers.Purge(ctx, w.ID))
+	if a.OnLayers != nil {
+		a.OnLayers(w.ID, "")
+	}
+	return errors.Join(errs...)
+}
+
+// layersCall serves the owner plugin's layers.* host calls.
+func (a *App) layersCall(ctx context.Context, plugin, method string, raw json.RawMessage) (any, error) {
+	var q struct {
+		WorkspaceID string `json:"workspaceId"`
+	}
+	if err := json.Unmarshal(raw, &q); err != nil || q.WorkspaceID == "" {
+		return nil, badParams(fmt.Errorf("%s needs workspaceId", method))
+	}
+	w, err := a.Workspaces.Find(q.WorkspaceID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return map[string]any{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if w.OwnerName() != plugin {
+		return nil, fmt.Errorf("%w: workspace %s does not belong to %s", sidecar.ErrNotPermitted, w.ID, plugin)
+	}
+	switch method {
+	case "layers.purge":
+		if err := a.purgeLayers(ctx, w); err != nil {
+			return nil, err
+		}
+		return map[string]any{}, nil
+	case "layers.flush":
+		n, err := a.Layers.Flush(ctx, layerWorkspace(w))
+		for _, s := range a.Layers.List(w.ID) {
+			a.layerEventOut(w.ID, s.ID, s, nil)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"merged": n}, nil
+	case "layers.state":
+		use, why := a.layerPlan(w)
+		return map[string]any{"layers": use, "reason": why, "waiting": len(a.Layers.Waiting(w.ID))}, nil
+	}
+	return nil, badParams(fmt.Errorf("unknown method %s", method))
+}
+
+// LayerSpace is the disk a workspace's session layers take (personal
+// folders share one store).
+func (a *App) LayerSpace(wsID string) (int64, error) {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return 0, err
+	}
+	return a.Layers.Size(layerWorkspace(w)), nil
+}
+
+// CompactLayers reclaims the space of removed session layers (清理). The
+// Store must have no mount, so the workspace's idle layered sessions stop
+// (their layers are mounted again when they next run); a running one
+// refuses.
+func (a *App) CompactLayers(ctx context.Context, wsID string) error {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return err
+	}
+	var stop []alrt.Key
+	for _, k := range a.Runtimes.Keys() {
+		if k.Cwd != w.Dir || !strings.HasPrefix(k.Worktree, layerPrefix) {
+			continue
+		}
+		if p := a.Runtimes.Get(k); p != nil && p.Busy() {
+			return errors.New("这个工作区有会话正在跑，等它这一轮结束再清理")
+		}
+		stop = append(stop, k)
+	}
+	for _, k := range stop {
+		if err := a.Runtimes.Stop(k); err != nil {
+			return err
+		}
+	}
+	return a.Layers.Compact(ctx, layerWorkspace(w))
+}
+
+// LayerDiff is a layered session's changes since its last merge back, as
+// the diff view shows a worktree's: each file of the layer against the
+// folder's, with conflicting files first.
+func (a *App) LayerDiff(ctx context.Context, wsID, sid string) (*worktree.Diff, error) {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return nil, err
+	}
+	paths, err := a.Layers.Changed(ctx, layerWorkspace(w), sid)
+	if err != nil {
+		return nil, err
+	}
+	s, _ := a.Layers.Get(wsID, sid)
+	out := &worktree.Diff{BaseShort: "工作区"}
+	total := 0
+	for _, rel := range paths {
+		f := fileDiff(filepath.Join(w.Dir, filepath.FromSlash(rel)), filepath.Join(s.Mount, filepath.FromSlash(rel)), rel)
+		total += len(f.Text)
+		if total > worktree.MaxTotalBytes {
+			f.Text, f.TooBig = "", true
+		}
+		out.Files = append(out.Files, f)
+	}
+	return out, nil
+}
+
+// fileDiff compares the folder's file with the layer's one with git's
+// no-index diff.
+func fileDiff(old, cur, rel string) worktree.FileDiff {
+	f := worktree.FileDiff{Path: rel, Status: "modified"}
+	_, oerr := os.Stat(old)
+	_, cerr := os.Stat(cur)
+	switch {
+	case oerr != nil && cerr == nil:
+		f.Status, old = "added", os.DevNull
+	case oerr == nil && cerr != nil:
+		f.Status, cur = "deleted", os.DevNull
+	case oerr != nil && cerr != nil:
+		return f
+	}
+	raw, _ := exec.Command("git", "diff", "--no-index", "--no-color", "--", old, cur).Output()
+	text := string(raw)
+	if strings.Contains(text, "Binary files") {
+		f.Binary = true
+		return f
+	}
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"):
+		case strings.HasPrefix(line, "+"):
+			f.Added++
+		case strings.HasPrefix(line, "-"):
+			f.Removed++
+		}
+	}
+	if strings.Count(text, "\n") > worktree.MaxFileLines {
+		f.TooBig = true
+		return f
+	}
+	f.Text = text
+	return f
+}

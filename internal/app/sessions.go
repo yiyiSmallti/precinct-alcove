@@ -111,7 +111,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	if recorded && task.Worktree != nil {
 		p, err = a.OpenTaskRuntime(ctx, wsID, &task)
 	} else {
-		p, err = a.OpenWorkspaceRuntime(ctx, wsID, rtKind)
+		p, err = a.OpenSessionRuntime(ctx, wsID, sessionID, rtKind)
 	}
 	if err != nil {
 		return "", err

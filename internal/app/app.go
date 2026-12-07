@@ -21,6 +21,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/identity"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -89,6 +90,13 @@ type Config struct {
 	// TaskEditTimeout is how long the panel waits for the next upsert
 	// after an accepted edit; zero is DefaultTaskEditTimeout.
 	TaskEditTimeout time.Duration
+	// LayerFS is the layerfs command for session layers (ADR 0015); its
+	// daemon is layerfs-daemon beside it. "" or a missing file: no session
+	// layers, folders that are not git repositories run as before.
+	LayerFS string
+	// LayerLimits bounds the folders that get session layers; zero is
+	// layers.DefaultLimits.
+	LayerLimits layers.Limits
 	// MeshListenAddr overrides the multi-device E2EE direct TCP listen address
 	// (default ":0" when empty). Set "-" to disable the direct listener.
 	MeshListenAddr string
@@ -204,6 +212,17 @@ type App struct {
 	Catalog *catalog.Catalog
 	// Mesh is Alcove's core multi-device E2EE and remote-control manager.
 	Mesh *mesh.Manager
+	// Layers are the session layers of folders that are not git
+	// repositories (ADR 0015).
+	Layers *layers.Manager
+	// OnLayers is called after a session layer's state changed (the UI's
+	// redraw hook); set it before Start.
+	OnLayers func(wsID, sessionID string)
+	// OnLayerEvent is told each merge back's outcome (layerEventOut).
+	OnLayerEvent func(wsID, sessionID string, ev map[string]any)
+	// OnPurgeSessions hangs up an org workspace's sessions the runtime
+	// manager does not hold (terminal sessions) before its layers go.
+	OnPurgeSessions func(wsID string)
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
@@ -293,8 +312,10 @@ func New(cfg Config) (*App, error) {
 			a.Sidecars.ProvidersChanged(a.runtimeProviders())
 		},
 	}
+	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		a.tapEvent(id, e)
+		a.layerEvent(id, e)
 		a.broadcastEvent(id, e)
 		if a.OnEvent != nil {
 			a.OnEvent(id, e)
@@ -360,6 +381,7 @@ func New(cfg Config) (*App, error) {
 			UpsertTask:        a.upsertTask,
 			RemoveTask:        a.removeTask,
 			HostCall:          a.pluginHostCall,
+			Layers:            a.layersCall,
 		},
 	}
 	a.pluginChan.a = a
@@ -408,6 +430,7 @@ func (a *App) Start(ctx context.Context) error {
 	if len(a.cfg.Preinstall) > 0 {
 		go a.preinstall(ctx)
 	}
+	go a.resumeLayers(ctx)
 	return nil
 }
 
@@ -603,6 +626,9 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
+	if task != nil && task.Worktree == nil {
+		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())
+	}
 	wt, err := a.taskWorktree(id, task)
 	if err != nil {
 		return nil, err
@@ -754,7 +780,10 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		if why := envValue(ownerEnv, "PRECINCT_ORG_BLOCKED"); why != "" {
 			return nil, fmt.Errorf("workspace %s belongs to %s, and it is blocked: %s", w.Name, owner, why)
 		}
-		rc.readOnly = envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1"
+		// In a session layer the session writes its own layer, not the
+		// folder: write permission only gates the merge back (ADR 0015
+		// 决定 5), so the executor launches writable.
+		rc.readOnly = envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1" && !isLayer(wti)
 		if !native {
 			pr, ok := hooks.Providers[owner]
 			if !ok {
@@ -788,6 +817,12 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		env = provEnv
 	}
 	env = append(env, customEnv...)
+	if isLayer(wti) {
+		// The session writes its own layer: the owner's read-only
+		// variables (and the dsh sandbox mode that goes with them) are
+		// for the folder, which only the merge back touches.
+		env = withoutEnv(env, "PRECINCT_READ_ONLY", "DSH_PERMISSION_MODE")
+	}
 	if owner == "" && !native {
 		// Only a personal workspace reads the personal context: an org
 		// workspace's sessions go out through the org's gateway.
@@ -800,7 +835,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		// Index draws their writable boundary at the session cwd
 		// and cannot be widened per path; other runtimes get the git
 		// paths a commit inside the worktree writes (the spike's set).
-		if rc.kind != alrt.KindIndex {
+		if rc.kind != alrt.KindIndex && !isLayer(wti) {
 			if wtEnv, err := worktreeWritableEnv(wti); err == nil {
 				env = append(env, wtEnv)
 			} else {
@@ -1469,6 +1504,13 @@ func (a *App) detachWorkspace(ctx context.Context, plugin, id string) error {
 		return fmt.Errorf("%w: workspace %s belongs to %s", sidecar.ErrNotPermitted, w.ID, o)
 	}
 	a.bumpWorkspaceEpochLocked(id)
+	if a.Layers.Leftover(id) {
+		// The plugin's purge did not finish (it crashed while deleting
+		// the folder): the org's session layers go now (ADR 0015 决定 8).
+		if err := a.purgeLayers(ctx, w); err != nil {
+			a.pluginLog("layers", "error", fmt.Sprintf("purging the session layers of %s on detach: %v", id, err))
+		}
+	}
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
 	return a.Workspaces.SetOwner(id, workspace.Personal)
 }

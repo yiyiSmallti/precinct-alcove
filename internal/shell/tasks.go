@@ -400,12 +400,12 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 		if meta.Worktree != nil {
 			p, err = s.App.OpenTaskRuntime(ctx, id, &meta)
 		} else {
-			p, err = s.App.OpenWorkspaceRuntime(ctx, id, rtKind)
+			p, err = s.App.OpenSessionRuntime(ctx, id, sid, rtKind) // its own session layer in a non-git folder (ADR 0015)
 		}
 		if err == nil {
 			s.post(func() {
 				t.runtimeID = p.ID
-				if meta.Worktree == nil {
+				if p.Spec.Worktree == "" {
 					// v.runtimeID is the workspace's shared process
 					// (previews use it); a worktree runtime is the task's own.
 					v.runtimeID = p.ID

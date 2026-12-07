@@ -138,6 +138,9 @@ package.json
   workspace.list() / workspace.get(id)     结果含 owner："personal" 或 attach 了它的插件名
   workspace.attach({workspaceId})          需要 provider_endpoint；工作区归本插件，本插件包装进该工作区 profile（卸载插件时一并移除）；已打开的运行时被停掉，下次打开按新归属拉起；已归别的插件 → -32030
   workspace.detach({workspaceId})          需要 provider_endpoint；工作区回到 personal，插件包移出 profile（插件本身声明了 personal 的除外），停掉已打开的运行时；未知或已移除的工作区直接成功
+  layers.state({workspaceId}) → { layers, reason, waiting }  需要 provider_endpoint，限本插件 attach 的工作区；layers 表示这个工作区的会话跑在会话层里（Charter ADR 0015：macOS、非 git 文件夹、有 LayerFS、没超上限），否则 reason 说明为什么；waiting 是等写入权的合回数
+  layers.flush({workspaceId}) → { merged }  同上；按一轮结束的先后合回等写入权的会话层（插件拿回租约并拉取之后调），合回前仍先问钩子，又只读了就停下
+  layers.purge({workspaceId}) → {}  同上；停掉这个工作区的所有会话，强制卸掉会话层，删掉 <数据目录>/layerfs-org/<id> 和 layers-org/<id>，没合回的改动一并丢弃，个人的会话层不受影响。插件删组织工作区文件夹前调；插件没调完就退出时，workspace.detach 补清
   session.prompt({workspaceId, sessionId, text}) → { messageId }  需要 workspace_session；在本插件 attach 的工作区里给插件自己的会话（id 形如 task-<id>，不能是工作区自己的 main-… 对话）排一条消息，按正常路径拉起该工作区运行时（launch hook、owner 路由）；审批与提问照常弹在该工作区。会话空闲后宿主发 onSessionIdle。不归本插件的工作区或别的 id → -32030
   session.cancel({workspaceId, sessionId}) → { cancelled }  需要 workspace_session；经 alcove-bridge 取消该会话正在跑的回合并丢掉排队的消息；会话不在运行回 cancelled:false
   session.prompt({runtimeId, sessionId, text, messageId?, mode?, agent?}) → { messageId, duplicate, running }  需要 background，限本插件 ensure 的 Index 进程。sessionId 匹配 ^[A-Za-z0-9._:-]{1,140}$。mode 可用 queue、steer、inject；agent 可设 systemPrompt、tools（字符串数组）、model（default 或 tool）。宿主填入 source={kind:"plugin",plugin:包名}。重复 messageId 不重复排队。running 表示 Index 应答时该会话还有执行中或排队回合。为 true 时宿主会跟踪到 onSessionIdle，包括重放和并入回合的 inject。空闲时 inject 只写入历史。workspaceId 与 runtimeId 二选一，工作区形式不接受这些选项；参数错误或对其他种类发 runtimeId prompt 回 -32602，未知、未获授或已替换的进程回 -32030。

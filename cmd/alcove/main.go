@@ -77,6 +77,11 @@ func main() {
 		Node:           env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
 		IndexBin:       indexBin,
 		RuntimeModules: modules,
+		// Session layers (ADR 0015): the layerfs command shipped beside the
+		// runtime, or one named by ALCOVE_LAYERFS until the bundle carries
+		// it; without one, folders that are not git repositories run as
+		// before.
+		LayerFS: env("ALCOVE_LAYERFS", filepath.Join(rt, "layerfs", "layerfs")),
 	}
 	// Tasks outside a project (最近会话) live in ~/Alcove, where Finder shows what its tasks made;
 	// workspaces may not be inside the data directory.
@@ -129,6 +134,7 @@ func main() {
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
 		a.OnPanelTasks = win.Invalidate
+		a.OnLayers = func(string, string) { win.Invalidate() }
 		// The browser's pages keep their sign-ins and site data apart from
 		// the user's browsers and from Alcove's own.
 		browsing := mygo.NewSession("browser")

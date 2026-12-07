@@ -77,6 +77,9 @@ type Services struct {
 	// MCP 与宿主调用"): pane.open, file.open, file.preview, pins.sync (each
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
+	// Layers serves the owner plugin's session-layer calls (ADR 0015):
+	// layers.purge, layers.flush and layers.state, each with workspaceId.
+	Layers func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 }
 
 type RuntimeHandle struct {
@@ -375,6 +378,9 @@ var methodCaps = map[string]string{
 	"inbox.post":                 "inbox",
 	"workspace.attach":           "provider_endpoint",
 	"workspace.detach":           "provider_endpoint",
+	"layers.purge":               "provider_endpoint",
+	"layers.flush":               "provider_endpoint",
+	"layers.state":               "provider_endpoint",
 	"task.start":                 "workspace_task",
 	"plugins.list":               "plugin_install",
 	"plugins.trustedKeys":        "plugin_install",
@@ -804,6 +810,15 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		p.log(q.Level, q.Msg)
 		return map[string]any{}, nil
+	case "layers.purge", "layers.flush", "layers.state":
+		if svc.Layers == nil {
+			return nil, unavailable(method)
+		}
+		res, err := svc.Layers(ctx, p.name, method, raw)
+		if errors.Is(err, ErrNotPermitted) {
+			return nil, notGranted("%v", err)
+		}
+		return res, err
 	case "pane.open", "file.open", "file.preview", "pins.sync", "preview.register":
 		if svc.HostCall == nil {
 			return nil, unavailable(method)

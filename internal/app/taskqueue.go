@@ -58,6 +58,11 @@ func (a *App) queueKey(plugin, wsID, sessionID string) string {
 	if g.WorktreeInfo != nil {
 		return wsID + "\x00wt\x00" + g.Worktree
 	}
+	if w, err := a.Workspaces.Find(wsID); err == nil {
+		if use, _ := a.layerPlan(w); use {
+			return "" // each session has its own layer (ADR 0015)
+		}
+	}
 	return wsID + "\x00nongit"
 }
 

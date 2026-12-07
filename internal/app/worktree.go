@@ -120,6 +120,9 @@ func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
 	// A prompt still queued for the task must not run once it is gone.
 	a.queueCancelTask(w.ID, task.ID)
+	if err := a.removeTaskLayer(w, task.ID, discard); err != nil {
+		return err
+	}
 	if task.Worktree != nil {
 		a.wtMu.Lock()
 		defer a.wtMu.Unlock()
