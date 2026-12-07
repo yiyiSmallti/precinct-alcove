@@ -8,9 +8,10 @@ name: release
 # older. The builds upload nothing themselves: two uploads to one release
 # at once would both create the draft and overwrite each other's SHA256SUMS.
 #
-# Run by hand (workflow_dispatch), it builds the version in mygo.json and
-# checks the files the same way, but leaves the releases alone: a dry run of
-# a change to the build or to this workflow.
+# Run by hand (workflow_dispatch), even on a tag, it builds the version in
+# mygo.json and checks the files the same way, but leaves the releases
+# alone: a dry run of a change to the build or to this workflow. Only the
+# push of a tag uploads and publishes.
 #
 # Secrets:
 #   MYGO_UPDATER_PRIVATE_KEY  the update key of `go tool mygo keygen`; without
@@ -52,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(jq -r .version mygo.json)
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
             tag=$GITHUB_REF_NAME
             git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
               || { echo "::error::$tag is not on main"; exit 1; }
@@ -218,7 +219,7 @@ jobs:
           done
           ls -l "$out"
       - name: Upload the files to the draft release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         run: |
           set -euo pipefail
           tag=v$VERSION out=$RUNNER_TEMP/release
@@ -239,7 +240,7 @@ jobs:
           gh release upload "$tag" --clobber "${files[@]}"
           gh release upload "$tag" --clobber "${manifests[@]}"
       - name: Check the uploaded files against SHA256SUMS, then publish
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         run: |
           set -euo pipefail
           tag=v$VERSION
@@ -261,7 +262,7 @@ jobs:
 
   mirror-legacy:
     needs: [gate, publish]
-    if: github.ref_type == 'tag' && needs.gate.outputs.prerelease == 'false'
+    if: github.event_name == 'push' && needs.gate.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
