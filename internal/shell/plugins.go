@@ -20,14 +20,14 @@ import (
 )
 
 // Plugin pages (PRD 3.4, SPEC 3.2): the plugin list with install and
-// uninstall, one page per plugin with its declarative settings pages, a
-// settings page of its own when a sidebar item opens it ("view:<plugin>#<id>"),
-// and the conversation view of each plugin that holds inbox.
+// uninstall (a tab of the settings, openPlugins), one page per plugin with
+// its declarative settings pages, a settings page of its own when a sidebar
+// item opens it ("view:<plugin>#<id>"), and the conversation view of each
+// plugin that holds inbox.
 const (
-	PagePlugins = "plugins"
-	pagePlugin  = "plugin:"
-	pageInbox   = "inbox:"
-	pageView    = "view:"
+	pagePlugin = "plugin:"
+	pageInbox  = "inbox:"
+	pageView   = "view:"
 )
 
 // sidecarCalls is what the shell asks of running sidecars: App.Sidecars, or
@@ -596,7 +596,7 @@ func (s *Shell) uninstall(name string) {
 				}
 			}
 			if s.page == pagePlugin+name || s.page == pageInbox+name || strings.HasPrefix(s.page, pageView+name+"#") {
-				s.page = PagePlugins
+				s.openPlugins()
 			}
 		})
 	}()

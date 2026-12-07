@@ -10,17 +10,19 @@ import (
 )
 
 // The settings page: 外观 (the window's look), 模型 (credentials and the
-// model), 运行时 (the running runtimes) and 通用 (最近会话's folder, updates
-// and diagnostics).
+// model), 运行时 (the running runtimes), 插件 (the installed plugins and
+// the install card), 通用 (最近会话's folder, updates and diagnostics), the
+// agent's soul and 设备.
 
 const (
 	sysMono     = "默认等宽字体"
 	tabLook     = 0
 	tabModel    = 1
 	tabRuntimes = 2
-	tabOther    = 3
-	tabSoul     = 4
-	tabDevices  = 5
+	tabPlugins  = 3
+	tabOther    = 4
+	tabSoul     = 5
+	tabDevices  = 6
 )
 
 // prefsState is the settings page's own state.
@@ -52,6 +54,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{"外观", "模式、机构色、代码字体、界面大小，以及思考强度控件的样式。"},
 		{"模型", "模型服务与密钥、任务用的模型，以及上下文压缩。"},
 		{"运行时", "默认运行时、已安装的运行时，以及正在运行的进程。"},
+		{"插件", "已安装的插件：打开、重新启动或卸载，也可以从文件安装。在插件市场点安装或更新后，也在这里确认。"},
 		{"通用", "默认文件夹、更新与诊断。"},
 		{name, name + " 的名字与说话气质（SOUL.md），在所有运行时之间共用。"},
 		{"设备", "多设备端到端加密、直连与中继、身份认证绑定，以及跨设备远程控制。"},
@@ -85,6 +88,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 			s.modelSettings(c, pal)
 		case tabRuntimes:
 			s.runtimeSettings(c, pal)
+		case tabPlugins:
+			s.pluginSettings(c, pal)
 		case tabSoul:
 			s.soulSettings(c, pal)
 		case tabDevices:

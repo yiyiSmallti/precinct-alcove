@@ -87,37 +87,40 @@ func errorNote(c *ui.Context, text string) {
 	ui.Text(c, text).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(10, 14).Radius(8).Background(t.Danger.Alpha(0.08))
 }
 
-// pluginsView is the plugin list with the install flow.
-func (s *Shell) pluginsView(c *ui.Context, pal *palette) {
-	topBar(c, pal, func() {
-		ui.Icon(c, icPuzzle).Size(15, 15).TextColor(c.Theme().TextMuted)
-		ui.Text(c, "插件").FontSize(14).Bold().Grow(1)
-		if s.planBusy {
-			ui.Spinner(c)
-		}
-		if flatButton(c, "从文件安装…").Disabled(s.planBusy).Clicked() && !s.planBusy {
-			s.pickPlugin()
-		}
-	})
-	title := "插件"
-	if n := len(s.plugins); n > 0 {
-		title = fmt.Sprintf("已安装 %d 个插件", n)
+// openPlugins shows the installed plugins: the 插件 tab of the settings.
+func (s *Shell) openPlugins() {
+	s.page, s.prefs.tab = PageSettings, tabPlugins
+}
+
+// pluginSettings is the settings tab of the installed plugins, with the
+// install card: of a picked file, or of what a plugin market asks to
+// install or update (also on the market's own page).
+func (s *Shell) pluginSettings(c *ui.Context, pal *palette) {
+	if s.planErr != "" {
+		errorNote(c, s.planErr)
 	}
-	pageColumn(c, pal, title, "安装、更新和管理插件；安装前会列出插件要用到的能力。", func() {
-		if s.planErr != "" {
-			errorNote(c, s.planErr)
-		}
-		if s.plan != nil {
-			s.planCard(c, pal, s.plan)
-		}
-		if len(s.plugins) == 0 {
-			emptyState(c, icPuzzle, c.Theme().Accent, "还没有安装插件", "插件包是 .tgz 文件，旁边带同名 .sig 签名文件。", nil)
-			return
-		}
-		settingsGroup(c, pal, "已安装", func() {
+	if s.plan != nil {
+		s.planCard(c, pal, s.plan)
+	}
+	if len(s.plugins) == 0 {
+		emptyState(c, icPuzzle, c.Theme().Accent, "还没有安装插件", "可以在侧栏的「插件市场」里安装，或者从文件安装。", nil)
+	} else {
+		settingsGroup(c, pal, fmt.Sprintf("已安装 · %d", len(s.plugins)), func() {
 			for _, r := range s.plugins {
 				s.pluginRow(c, pal, r)
 			}
+		})
+	}
+	settingsGroup(c, pal, "从文件安装", func() {
+		prefRow(c, pal, "插件包", "插件包是 .tgz 文件，旁边带同名 .sig 签名文件；安装前会列出插件要用到的能力。", func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if flatButton(c, "从文件安装…").Disabled(s.planBusy).Clicked() && !s.planBusy {
+					s.pickPlugin()
+				}
+				if s.planBusy {
+					ui.Spinner(c)
+				}
+			})
 		})
 	})
 }
@@ -237,21 +240,23 @@ func (s *Shell) pluginActions(c *ui.Context, r host.Installed, st sidecar.Status
 func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	r, ok := s.installed(name)
 	if !ok {
-		s.pluginsView(c, pal)
+		s.openPlugins()
+		s.settingsView(c, pal)
 		return
 	}
 	t := c.Theme()
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
-		back := ui.Row(c).Cursor(ui.CursorPointer).Label("插件")
+		// 设置 / 插件 / the plugin: the plugins are a tab of the settings.
+		back := ui.Row(c).Cursor(ui.CursorPointer).Label("设置 › 插件")
 		back.Children(func() {
-			txt := ui.Text(c, "插件").FontSize(14).TextColor(t.TextMuted)
+			txt := ui.Text(c, "设置 › 插件").FontSize(14).TextColor(t.TextMuted)
 			if back.Hovered() {
 				txt.TextColor(t.Text)
 			}
 		})
 		if back.Clicked() {
-			s.page = PagePlugins
+			s.openPlugins()
 		}
 		ui.Text(c, "/").FontSize(14).TextColor(pal.subtle)
 		ui.Text(c, s.pluginTitle(name)).FontSize(14).Bold().Grow(1).SingleLine()
@@ -384,15 +389,26 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		}
 		s.pageLinkBar(c, pal, name, others, "插件详情")
 	})
+	// What the plugin (a market) asks to install or update waits on the
+	// user over its page, not scrolled away above the button clicked. A
+	// card asking for many capabilities scrolls in its own region, so its
+	// buttons stay reachable in a short window.
+	if s.plan != nil && s.planFrom == name {
+		ui.Column(c).Key("plan").Shrink(0).MaxHeightPercent(70).Children(func() {
+			ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
+				ui.Column(c).Padding(16, 40, 4).Children(func() {
+					// The width of the page's column under it (760 less its padding).
+					ui.Column(c).MaxWidth(680).Children(func() { s.planCard(c, pal, s.plan) })
+				})
+			})
+		})
+	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		col := ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(760)
 		if f.page.Layout == "wide" {
 			col.Padding(24, 28, 36).FillWidth().MaxWidth(1440)
 		}
 		col.Children(func() {
-			if s.plan != nil && s.planFrom == name {
-				s.planCard(c, pal, s.plan)
-			}
 			s.settingsPageView(c, pal, name, *ct, false, false)
 		})
 	})
@@ -709,7 +725,8 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	t := c.Theme()
 	r, ok := s.installed(name)
 	if !ok {
-		s.pluginsView(c, pal)
+		s.openPlugins()
+		s.settingsView(c, pal)
 		return
 	}
 	ch := s.chat(name)
