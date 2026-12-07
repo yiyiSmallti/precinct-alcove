@@ -30,6 +30,9 @@ type Server struct {
 	// Respond, when set, decides each answer from the raw request body:
 	// a tool call when it returns one, else the returned text.
 	Respond func(body []byte) (*ToolCall, string)
+	// Reply, when set, writes the closing text after done tool calls in
+	// place of "done after N tool calls".
+	Reply func(done int) string
 	// Think, when set, gives reasoning to stream before an answer ("" for
 	// none).
 	Think func(body []byte) string
@@ -191,6 +194,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var name string
 	var input map[string]any
 	text := fmt.Sprintf("done after %d tool calls", done)
+	if s.Reply != nil {
+		text = s.Reply(done)
+	}
 	respond := s.Respond
 	switch {
 	case respond != nil:

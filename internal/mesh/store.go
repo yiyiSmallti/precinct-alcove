@@ -41,6 +41,10 @@ type TrustedPeer struct {
 	AccountLabel string    `json:"accountLabel,omitempty"`
 	PairedAt     time.Time `json:"pairedAt"`
 	LastSeen     time.Time `json:"lastSeen,omitempty"`
+	// ControllerOnly marks a device that only controls this one (the mobile
+	// app): it dials in and never listens, so it is never dialed or offered
+	// as a device to switch to.
+	ControllerOnly bool `json:"controllerOnly,omitempty"`
 }
 
 // PubKey decodes the peer's Ed25519 public key.

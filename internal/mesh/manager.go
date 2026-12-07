@@ -71,7 +71,13 @@ type PeerStatus struct {
 	Connected bool
 	Transport string // TransportDirect, TransportRelay, or ""
 	LastError string
+	// Inbound is set while the peer controls this device over at least one
+	// session it opened (a phone has no other kind).
+	Inbound bool
 }
+
+// errControllerOnly is returned when asked to dial a controller-only peer.
+var errControllerOnly = errors.New("这是一部只做控制端的设备（手机），只能由它连接本机")
 
 type pendingPair struct {
 	token     string
@@ -644,6 +650,9 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	if !ok {
 		return nil, fmt.Errorf("未受信任的设备：%s", deviceID)
 	}
+	if peer.ControllerOnly {
+		return nil, errControllerOnly
+	}
 	expectedPub, err := peer.PubKey()
 	if err != nil {
 		return nil, err
@@ -735,7 +744,7 @@ func (m *Manager) PeerStatuses() ([]PeerStatus, error) {
 	defer m.mu.Unlock()
 	out := make([]PeerStatus, 0, len(peers))
 	for _, p := range peers {
-		st := PeerStatus{Peer: p, LastError: m.lastErr[p.DeviceID]}
+		st := PeerStatus{Peer: p, LastError: m.lastErr[p.DeviceID], Inbound: len(m.inbound[p.DeviceID]) > 0}
 		if rc, ok := m.outbound[p.DeviceID]; ok {
 			st.Connected = true
 			st.Transport = rc.Transport
@@ -1086,6 +1095,8 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	m.inbound[authorizedPeer.DeviceID] = append(m.inbound[authorizedPeer.DeviceID], sess)
 	m.mu.Unlock()
 	go sess.runNotifier()
+	// The device list shows who is controlling this device right now.
+	m.notifyPeersChanged()
 
 	defer func() {
 		close(sess.done)
@@ -1097,8 +1108,12 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 				break
 			}
 		}
+		if len(m.inbound[authorizedPeer.DeviceID]) == 0 {
+			delete(m.inbound, authorizedPeer.DeviceID)
+		}
 		m.mu.Unlock()
 		_ = sc.Close()
+		m.notifyPeersChanged()
 	}()
 
 	_ = sess.rpc.Serve(ctx)
@@ -1144,6 +1159,7 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 				"pairing-code",
 				"",
 			)
+			peer.ControllerOnly = remote.Controller
 			_ = m.Peers.ClearRevoked(remote.DeviceID)
 			if err := m.Peers.Upsert(peer); err != nil {
 				return TrustedPeer{}, err
@@ -1180,6 +1196,7 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 					claim.Provider,
 					claim.Display,
 				)
+				peer.ControllerOnly = remote.Controller
 				if err := m.Peers.Upsert(peer); err != nil {
 					return TrustedPeer{}, err
 				}

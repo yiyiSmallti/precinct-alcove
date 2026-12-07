@@ -1,0 +1,19 @@
+// swift-tools-version: 6.0
+// AlcoveKit is the iOS app's client side of Alcove's multi-device protocol
+// (alcove-e2ee/1 + alcove-remote/1). alcove-mobile-probe drives it from the
+// command line so e2e/mobile_test.go can check it against a real Alcove core.
+import PackageDescription
+
+let package = Package(
+    name: "AlcoveKit",
+    platforms: [.iOS(.v17), .macOS(.v14)],
+    products: [
+        .library(name: "AlcoveKit", targets: ["AlcoveKit"]),
+        .executable(name: "alcove-mobile-probe", targets: ["alcove-mobile-probe"]),
+    ],
+    targets: [
+        .target(name: "AlcoveKit"),
+        .executableTarget(name: "alcove-mobile-probe", dependencies: ["AlcoveKit"]),
+    ],
+    swiftLanguageModes: [.v5]
+)

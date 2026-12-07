@@ -1,0 +1,5 @@
+AlcoveKit/.build/
+AlcoveKit/.swiftpm/
+ios/build/
+xcuserdata/
+*.xcresult

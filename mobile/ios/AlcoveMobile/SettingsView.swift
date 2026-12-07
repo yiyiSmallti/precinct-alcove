@@ -1,0 +1,262 @@
+import AlcoveKit
+import SwiftUI
+
+/// The desktop's settings and projects the phone can change, this phone,
+/// the desktops it trusts, and how the link is protected.
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Binding var path: [Route]
+    @State private var name = ""
+    @State private var forgetting: TrustedDesktop?
+    @State private var creating = false
+    @State private var renaming: Workspace?
+    @State private var removing: Workspace?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                linkCard.padding(.top, 8)
+                if model.snapshot != nil {
+                    SectionTitle("电脑上的设置")
+                    DesktopSettingsGroup()
+
+                    SectionTitle("项目", count: nil)
+                    PaperGroup {
+                        ForEach(model.projects) { w in
+                            ProjectRow(workspace: w, rename: { renaming = w }, remove: { removing = w })
+                                .projectRemoval(w, removing: $removing)
+                            GroupDivider(inset: 60)
+                        }
+                        Button { creating = true } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "folder.badge.plus")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(width: 32, height: 32)
+                                    .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                                Text("新建项目")
+                            }
+                            .foregroundStyle(model.readOnly ? Pc.ink3 : Pc.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 52)
+                        }
+                        .buttonStyle(RowButtonStyle())
+                        .disabled(model.readOnly || !model.online)
+                        .accessibilityIdentifier("settings-new-project")
+                    }
+                }
+
+                SectionTitle("这部手机")
+                PaperGroup {
+                    ValueRow(title: "名字", icon: "iphone") {
+                        TextField("名字", text: $name)
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(Pc.ink)
+                            .submitLabel(.done)
+                            .onSubmit { model.rename(name) }
+                    }
+                    GroupDivider()
+                    ValueRow(title: "指纹", icon: "touchid") {
+                        Text(model.identity?.fingerprint ?? "").font(.pcMonoSmall).foregroundStyle(Pc.ink2).textSelection(.enabled)
+                    }
+                }
+
+                if !model.runtimes.isEmpty {
+                    SectionTitle("正在运行", count: nil)
+                    PaperGroup {
+                        ForEach(Array(model.runtimes.enumerated()), id: \.offset) { i, r in
+                            if i > 0 { GroupDivider() }
+                            RuntimeRow(runtime: r)
+                        }
+                    }
+                }
+
+                SectionTitle("已配对的电脑")
+                PaperGroup {
+                    ForEach(model.desktops) { d in
+                        DesktopRow(desk: d, active: d.id == model.activeID) {
+                            model.select(d.id)
+                            path = []
+                        } forget: {
+                            forgetting = d
+                        }
+                        GroupDivider()
+                    }
+                    Button { path.append(.pair) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "plus")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(width: 32, height: 32)
+                                .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                            Text("添加电脑")
+                        }
+                        .foregroundStyle(Pc.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 52)
+                    }
+                    .buttonStyle(RowButtonStyle())
+                }
+
+                SectionTitle("关于")
+                PaperGroup {
+                    ValueRow(title: "加密", icon: "lock") { Text("alcove-e2ee/1").font(.pcMonoSmall).foregroundStyle(Pc.ink2) }
+                    GroupDivider()
+                    ValueRow(title: "密钥交换", icon: "key") { Text("X25519 临时密钥").foregroundStyle(Pc.ink2) }
+                    GroupDivider()
+                    ValueRow(title: "身份认证", icon: "signature") { Text("Ed25519 双向签名").foregroundStyle(Pc.ink2) }
+                    GroupDivider()
+                    ValueRow(title: "版本", icon: "info.circle") {
+                        Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "").foregroundStyle(Pc.ink2)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+        .pcGround()
+        .navigationTitle("设置")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { name = model.phoneName }
+        .onDisappear { model.rename(name) }
+        .sheet(isPresented: $creating) { NewProjectSheet { _ in } }
+        .projectEditing(renaming: $renaming)
+        .confirmationDialog("忘记「\(forgetting?.deviceName ?? "")」？", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible) {
+            Button("忘记这台电脑", role: .destructive) {
+                if let d = forgetting { model.forget(d.id) }
+                forgetting = nil
+            }
+        } message: {
+            Text("电脑上仍会信任这部手机")
+        }
+    }
+}
+
+extension SettingsView {
+    /// Index, and where she is reached from this phone.
+    private var linkCard: some View {
+        let phase: IndexMark.Phase = model.online ? .idle : .stopped
+        return VStack(spacing: 12) {
+            ZStack {
+                MarkGlow(phase: phase, size: 120)
+                IndexMark(phase: phase, size: 52)
+            }
+            .frame(height: 60)
+            VStack(spacing: 5) {
+                Text(model.agentName).font(.system(size: 24, weight: .semibold, design: .serif)).foregroundStyle(Pc.ink)
+                HStack(spacing: 6) {
+                    LinkDot()
+                    Text(linkLine).font(.footnote).foregroundStyle(Pc.ink2).lineLimit(1)
+                }
+            }
+            if !model.runtimes.isEmpty || model.readOnly {
+                HStack(spacing: 8) {
+                    if model.readOnly { StatusChip(text: "只读", tone: .quiet) }
+                    if !model.runtimes.isEmpty { StatusChip(text: "\(model.runtimes.count) 个在运行", tone: .quiet) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 22)
+        .background(Pc.paper, in: RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous).strokeBorder(Pc.line, lineWidth: 1 / UIScreen.main.scale))
+    }
+
+    private var linkLine: String {
+        let desk = model.active?.deviceName ?? "电脑"
+        switch model.link {
+        case .online(let t): return "已连接「\(desk)」· \(t.label)"
+        case .connecting: return "正在连接「\(desk)」…"
+        case .offline, .idle: return "没连上「\(desk)」"
+        }
+    }
+}
+
+/// A project on the desktop: its name and folder, with renaming and
+/// removing it.
+private struct ProjectRow: View {
+    @Environment(AppModel.self) private var model
+    var workspace: Workspace
+    var rename: () -> Void
+    var remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            WorkspaceAvatar(name: workspace.name)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(workspace.name).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
+                Text(workspace.dir).font(.pcMonoSmall).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.head)
+            }
+            Spacer(minLength: 4)
+            if !model.readOnly {
+                Menu {
+                    Button("改名", systemImage: "pencil", action: rename)
+                    Button("移除项目", systemImage: "trash", role: .destructive, action: remove)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Pc.ink2)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(workspace.name) 的操作")
+                .accessibilityIdentifier("project-menu-\(workspace.name)")
+                .disabled(!model.online)
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 10)
+    }
+}
+
+private struct DesktopRow: View {
+    @Environment(AppModel.self) private var model
+    var desk: TrustedDesktop
+    var active: Bool
+    var select: () -> Void
+    var forget: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "desktopcomputer")
+                .font(.subheadline)
+                .foregroundStyle(Pc.ink2)
+                .frame(width: 32, height: 32)
+                .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(desk.deviceName).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
+                    if active {
+                        StatusChip(text: model.online ? "已连接" : "当前", tone: model.online ? .done : .quiet)
+                    }
+                }
+                Text("安全码 \(desk.safetyNumber)").font(.pcMonoSmall).foregroundStyle(Pc.ink2).textSelection(.enabled)
+                Text(detail).font(.footnote).foregroundStyle(Pc.ink3)
+            }
+            Spacer(minLength: 4)
+            Menu {
+                if !active { Button("切换到这台", systemImage: "arrow.left.arrow.right", action: select) }
+                Button("忘记这台电脑", systemImage: "trash", role: .destructive, action: forget)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Pc.ink2)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(desk.deviceName) 的操作")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onTapGesture { if !active { select() } }
+    }
+
+    private var detail: String {
+        var parts = ["配对于 \(When.day(desk.pairedAt))"]
+        if let seen = desk.lastSeen { parts.append("最近连接 \(When.ago(seen))") }
+        return parts.joined(separator: " · ")
+    }
+}

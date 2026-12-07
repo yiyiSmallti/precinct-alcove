@@ -52,6 +52,8 @@ go test -tags 'e2e dsh' ./e2e -count=1 -v
 
 预览套件中的 `TestPreviewClick` 测试文件面板点击，`TestPreviewDSH` 测试 bridge 的 `alcoveHost` 接口。后者可设置 `ALCOVE_E2E_QUIRE` 指向 Quire 仓库的 `plugin` 目录，追加真实插件的安装、登记和打开验证。
 
+手机端有两条 e2e，都只在 macOS 上运行：`TestMobileClient` 需要 `ALCOVE_E2E_MOBILE_PROBE`，`TestMobileAppUI` 需要 `ALCOVE_E2E_IOS_DEVICE` 和完整的 Xcode。做法见 `mobile/README.md`。
+
 # 打包
 
 在 Mac 上（`.app`、签名与 `.dmg` 需要 macOS；Windows 安装包另需 NSIS：`brew install makensis`，Linux 上 `apt install nsis` 也能打 Windows 安装包。Homebrew 的 makensis 3.13 在开发机上连空脚本都会崩，这时用 `installer/build-windows.sh`：运行时和预装插件在本机备好（签名密钥在这里），只把 `mygo build` 放进 Linux 容器跑，需要一个能跑 Linux 容器的 docker，比如 colima）：

@@ -1,0 +1,335 @@
+import AlcoveKit
+import SwiftUI
+
+/// Pairs the phone with a desktop from the one-time code in the desktop's
+/// 设置 › 设备 › 快速配对: scan its QR code or paste the text.
+struct PairView: View {
+    var onboarding = false
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var code = ""
+    @State private var name = ""
+    @State private var busy = false
+    @State private var error: String?
+    @State private var paired: TrustedDesktop?
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        ScrollView {
+            if let paired {
+                SafetyCheck(desk: paired, phone: model.identity?.fingerprint ?? "")
+            } else {
+                form
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .pcGround()
+        .safeAreaInset(edge: .bottom) { bottomBar }
+        .navigationTitle(onboarding ? "" : paired == nil ? "添加电脑" : "核对安全码")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(onboarding ? .hidden : .automatic, for: .navigationBar)
+        .navigationBarBackButtonHidden(busy || paired != nil)
+        .onAppear { if name.isEmpty { name = model.phoneName } }
+        .animation(.snappy(duration: 0.3), value: paired?.id)
+    }
+
+    // MARK: the form
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            hero
+            DesktopPath()
+            QRScanBox(ratio: 1.2, paused: busy) { scanned in
+                code = scanned
+                Task { await pair() }
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Rectangle().fill(Pc.line).frame(height: 1)
+                    Text("或者粘贴配对码").font(.footnote).foregroundStyle(Pc.ink3).fixedSize()
+                    Rectangle().fill(Pc.line).frame(height: 1)
+                }
+                HStack(spacing: 8) {
+                    TextField("alcove-pair:v1:…", text: $code)
+                        .font(.pcMono)
+                        .truncationMode(.middle)
+                        .focused($typing)
+                        .accessibilityIdentifier("pair-code")
+                        // Pinyin and other IMEs hold typed Latin text as
+                        // uncommitted input and turn ':' into '：'.
+                        .keyboardType(.asciiCapable)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 11)
+                        .background(Pc.paper, in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous).strokeBorder(typing ? Pc.accent : Pc.line, lineWidth: 1))
+                    PasteControl { code = $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("手机名字").font(.footnote).foregroundStyle(Pc.ink2)
+                    HStack(spacing: 10) {
+                        Image(systemName: "iphone").font(.system(size: 15)).foregroundStyle(Pc.ink3)
+                        TextField("我的 iPhone", text: $name)
+                            .submitLabel(.done)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 44)
+                    .background(Pc.paper, in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous).strokeBorder(Pc.line, lineWidth: 1))
+                }
+            }
+            if let error {
+                Banner(tone: .failed, text: error) {}
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, onboarding ? 28 : 12)
+        .padding(.bottom, 12)
+    }
+
+    @ViewBuilder
+    private var hero: some View {
+        if onboarding {
+            VStack(alignment: .leading, spacing: 14) {
+                ZStack {
+                    MarkGlow(phase: .idle, size: 120)
+                    IndexMark(phase: .idle, size: 56)
+                }
+                .frame(width: 64, height: 64)
+                .padding(.leading, -4)
+                Text("连接你的电脑").font(.pcGreeting).foregroundStyle(Pc.ink)
+            }
+        }
+    }
+
+    // MARK: the bottom bar
+
+    @ViewBuilder
+    private var bottomBar: some View {
+        VStack(spacing: 4) {
+            if let paired {
+                Button("一致，开始使用") {
+                    if !onboarding { dismiss() }
+                    model.finishPairing()
+                }
+                .buttonStyle(.pcPrimary)
+                .accessibilityIdentifier("pair-confirm")
+                MismatchButton(desk: paired) {
+                    model.forget(paired.id)
+                    self.paired = nil
+                    code = ""
+                    error = "已取消配对 · 也请在电脑上撤销这部手机"
+                }
+            } else {
+                Button {
+                    typing = false
+                    Task { await pair() }
+                } label: {
+                    if busy {
+                        HStack(spacing: 8) { Spinner(size: 16, color: Pc.ink3); Text("正在建立加密连接…") }
+                    } else {
+                        Text("配对")
+                    }
+                }
+                .buttonStyle(.pcPrimary)
+                .disabled(busy || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("pair-submit")
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background {
+            LinearGradient(colors: [Pc.ground.opacity(0), Pc.ground], startPoint: .top, endPoint: .init(x: 0.5, y: 0.3))
+                .ignoresSafeArea()
+        }
+    }
+
+    private func pair() async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        model.rename(name)
+        do {
+            paired = try await model.pair(code: code)
+        } catch {
+            self.error = "配对失败：\(error.localizedDescription)"
+        }
+        busy = false
+    }
+}
+
+/// Where the pairing code is made on the desktop.
+private struct DesktopPath: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "desktopcomputer")
+                .font(.subheadline)
+                .foregroundStyle(Pc.accent)
+                .frame(width: 32, height: 32)
+                .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+            Text("设置 › 设备 › 生成配对码")
+                .font(.subheadline)
+                .foregroundStyle(Pc.ink)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Pc.paper, in: RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous).strokeBorder(Pc.line, lineWidth: 1 / UIScreen.main.scale))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("在电脑上打开 设置 › 设备 › 生成配对码")
+    }
+}
+
+/// After pairing: both ends show the same safety number when nobody sits in
+/// the middle.
+private struct SafetyCheck: View {
+    var desk: TrustedDesktop
+    var phone: String
+    @State private var showPrints = false
+
+    var body: some View {
+        let groups = desk.safetyNumber.split(separator: "-").map(String.init)
+        VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 14) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 26))
+                    .foregroundStyle(Pc.done)
+                    .frame(width: 56, height: 56)
+                    .background(Pc.done.opacity(0.12), in: Circle())
+                Text("已和「\(desk.deviceName)」配对").font(.pcGreeting).foregroundStyle(Pc.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                Text("安全码").font(.footnote.weight(.semibold)).foregroundStyle(Pc.ink3)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
+                        Text(g)
+                            .font(.system(size: 22, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Pc.ink)
+                            .tracking(1.5)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 56)
+                            .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(desk.safetyNumber)
+                .accessibilityIdentifier("pair-safety")
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "desktopcomputer").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                    Text("电脑：设置 › 设备 › 已信任设备")
+                        .font(.footnote)
+                        .foregroundStyle(Pc.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) { showPrints.toggle() }
+                } label: {
+                    HStack {
+                        Text("设备指纹").font(.footnote.weight(.medium)).foregroundStyle(Pc.ink2)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Pc.ink3)
+                            .rotationEffect(.degrees(showPrints ? 90 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if showPrints {
+                    VStack(alignment: .leading, spacing: 10) {
+                        fingerprint("电脑", desk.fingerprint)
+                        fingerprint("这部手机", phone)
+                    }
+                }
+            }
+            .padding(16)
+            .background(Pc.paper, in: RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous).strokeBorder(Pc.line, lineWidth: 1 / UIScreen.main.scale))
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 28)
+        .padding(.bottom, 12)
+    }
+
+    private func fingerprint(_ who: String, _ fp: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(who).font(.caption).foregroundStyle(Pc.ink3)
+            Text(fp).font(.pcMonoSmall).foregroundStyle(Pc.ink2).textSelection(.enabled)
+        }
+    }
+}
+
+/// The way out when the numbers differ: forget this desktop on the phone.
+private struct MismatchButton: View {
+    var desk: TrustedDesktop
+    var cancel: () -> Void
+    @State private var asking = false
+
+    var body: some View {
+        Button("不一致，取消配对") { asking = true }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Pc.danger)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .confirmationDialog("取消和「\(desk.deviceName)」的配对？", isPresented: $asking, titleVisibility: .visible) {
+                Button("取消配对", role: .destructive, action: cancel)
+            } message: {
+                Text("也请在电脑上撤销这部手机")
+            }
+    }
+}
+
+/// The system paste control: it reads the clipboard without the "allow
+/// paste" prompt a programmatic read triggers. Drawn as a 淡墨 block with ink
+/// text (SwiftUI's PasteButton forces white on a filled tint), so 配对 stays
+/// the one filled accent.
+private struct PasteControl: UIViewRepresentable {
+    var onPaste: (String) -> Void
+
+    func makeCoordinator() -> Target { Target() }
+
+    func makeUIView(context: Context) -> UIPasteControl {
+        let c = UIPasteControl.Configuration()
+        c.displayMode = .labelOnly
+        c.cornerStyle = .fixed
+        c.cornerRadius = Pc.rCard
+        c.baseBackgroundColor = Pc.btnOnPaperUI
+        c.baseForegroundColor = Pc.inkUI
+        let v = UIPasteControl(configuration: c)
+        v.target = context.coordinator
+        v.accessibilityIdentifier = "pair-paste"
+        context.coordinator.onPaste = onPaste
+        return v
+    }
+
+    func updateUIView(_ v: UIPasteControl, context: Context) {
+        context.coordinator.onPaste = onPaste
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIPasteControl, context: Context) -> CGSize? {
+        let s = uiView.intrinsicContentSize
+        return CGSize(width: max(s.width, 64), height: max(s.height, 44))
+    }
+
+    final class Target: UIResponder {
+        var onPaste: ((String) -> Void)?
+
+        override init() {
+            super.init()
+            pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
+        }
+
+        override func paste(itemProviders: [NSItemProvider]) {
+            guard let p = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
+            _ = p.loadObject(ofClass: NSString.self) { [weak self] s, _ in
+                guard let s = s as? String else { return }
+                DispatchQueue.main.async { self?.onPaste?(s) }
+            }
+        }
+    }
+}
