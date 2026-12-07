@@ -75,7 +75,7 @@ jobs:
       # forbids unprivileged user namespaces unless relaxed.
       - name: Install bubblewrap for the bot sandbox
         run: |
-          sudo apt-get install -y -qq bubblewrap
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Index e2e
         env:
