@@ -475,6 +475,54 @@ func Prune(repoRoot string) {
 	_, _ = git(repoRoot, "worktree", "prune")
 }
 
+// GitPaths are the git common-dir paths a commit inside a linked worktree
+// writes (the spike's narrowest clean set), all canonical.
+type GitPaths struct {
+	Common string   // the shared .git directory
+	Paths  []string // writable: Dirs then Files
+	Dirs   []string // objects, refs/heads/alcove, logs/refs/heads/alcove, worktrees/<name>
+	Files  []string // packed-refs.lock (may not exist yet)
+}
+
+// GitWritable lists the git paths a commit inside the worktree at path
+// writes, for executors and bot sandboxes that confine writes per path.
+func GitWritable(path string) (GitPaths, error) {
+	common, err := CommonDir(path)
+	if err != nil {
+		return GitPaths{}, err
+	}
+	name, err := GitWorktreeName(path)
+	if err != nil {
+		return GitPaths{}, err
+	}
+	common = canonical(common)
+	g := GitPaths{Common: common}
+	for _, p := range []string{
+		filepath.Join(common, "objects"),
+		filepath.Join(common, "refs", "heads", "alcove"),
+		filepath.Join(common, "logs", "refs", "heads", "alcove"),
+		filepath.Join(common, "worktrees", name),
+	} {
+		g.Dirs = append(g.Dirs, canonical(p))
+	}
+	g.Files = []string{canonical(filepath.Join(common, "packed-refs.lock"))}
+	g.Paths = append(append([]string(nil), g.Dirs...), g.Files...)
+	return g, nil
+}
+
+// canonical resolves symlinks; a path that does not exist yet resolves its
+// parent instead (the lock file of a commit).
+func canonical(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	dir, base := filepath.Split(path)
+	if r, err := filepath.EvalSymlinks(strings.TrimSuffix(dir, string(filepath.Separator))); err == nil {
+		return filepath.Join(r, base)
+	}
+	return path
+}
+
 // GitWorktreeName is the administrative name git gave the worktree at path.
 func GitWorktreeName(path string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(path, ".git"))

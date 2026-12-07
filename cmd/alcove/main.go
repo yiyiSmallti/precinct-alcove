@@ -28,6 +28,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
@@ -36,6 +37,10 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
+	// Inside a Linux bot sandbox this binary is the sandbox's init process.
+	if sandbox.IsInit(os.Args) {
+		sandbox.InitMain(os.Args)
+	}
 	data, err := paths.DataDir()
 	if err != nil {
 		log.Fatal(err)

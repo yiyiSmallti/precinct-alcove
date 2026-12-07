@@ -1,0 +1,276 @@
+//go:build e2e
+
+// Bot sandbox (ADR 0012 B3) failure modes, written before the e2e:
+//   - a script writes or lists the owner's ~/.ssh, or reads the Alcove data
+//     directory outside its bot home, or writes the main checkout instead
+//     of the card's worktree;
+//   - the worktree is writable but a commit fails because the git common
+//     dir parts are not;
+//   - the process bypasses the proxy (no proxy variables, or straight to an
+//     IP) and reaches the network;
+//   - the proxy admits a host outside permissions.network (IP literal of an
+//     allowed host, a look-alike suffix), or refuses an allowed one;
+//   - the secret is missing from the environment, or its value reaches the
+//     exec result, the streamed output (split across writes) or the run
+//     record instead of «secret:name»;
+//   - the wall-clock limit does not kill a running command, the sandbox
+//     stays usable afterwards, or the failure carries no reason.
+//
+// Writes e2e/report/bot-sandbox-<os>.md. Only loopback servers; the probe
+// file a broken sandbox would leave in ~/.ssh is removed.
+package e2e
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
+)
+
+// TestMain lets this test binary serve as the Linux sandbox's init process,
+// as the Alcove binary does in cmd/alcove.
+func TestMain(m *testing.M) {
+	if sandbox.IsInit(os.Args) {
+		sandbox.InitMain(os.Args)
+	}
+	os.Exit(m.Run())
+}
+
+func TestBotSandbox(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("bot sandbox: macOS and Linux only in phase B3")
+	}
+	work := shortTemp(t)
+	a, err := app.New(app.Config{DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
+		Secrets: &memSecrets{m: map[string][]byte{}}, MeshListenAddr: "-"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind := a.Sandboxes.Kind()
+	r := &report{t: t, title: "Bot 沙盒（ADR 0012 B3）：文件、网络白名单、密钥、墙钟上限", file: "bot-sandbox-" + runtime.GOOS + ".md"}
+	defer r.write(fmt.Sprintf("%s/%s · 沙盒 %s · %s\n\n复现：`go test -tags e2e ./e2e -run '^TestBotSandbox$' -count=1 -v`（Linux 需要 bubblewrap 和允许非特权用户命名空间）。经 `app.New` 起的宿主调用 `App.SetBotSecret` 与 `App.Sandboxes.Open/Exec`；网络只用本机回环上的 HTTP/HTTPS 服务，白名单用主机名区分。",
+		runtime.GOOS, runtime.GOARCH, kind, time.Now().UTC().Format(time.RFC3339)))
+	check := func(name string, ok bool, detail string) {
+		t.Helper()
+		var err error
+		if !ok {
+			err = fmt.Errorf("assertion failed")
+		}
+		r.step(name, err, detail)
+	}
+	if kind == "none" {
+		check("这台设备支持沙盒", false, "Kind() = none")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	// A repository with a card worktree on alcove/card-1.
+	repo := filepath.Join(work, "repo")
+	wt := filepath.Join(work, "wt")
+	gitRun(t, "", "init", "-q", "-b", "main", repo)
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("hi\n"), 0o644)
+	gitRun(t, repo, "add", ".")
+	gitRun(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
+	gitRun(t, repo, "worktree", "add", "-q", "-b", "alcove/card-1", wt)
+
+	secret := "ghp_" + randHex(18)
+	if err := a.SetBotSecret("github-token", []byte(secret)); err != nil {
+		t.Fatal(err)
+	}
+	names, _ := a.BotSecrets()
+	check("密钥只登记名字", len(names) == 1 && names[0] == "github-token", fmt.Sprint(names))
+
+	// Loopback servers; "localhost" is allowed, its IP literal is not.
+	var hits sync.Map
+	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		hits.Store(req.Host, true)
+		io.WriteString(w, "hello from "+req.Host)
+	})
+	plain := httptest.NewServer(h)
+	defer plain.Close()
+	tlsSrv := httptest.NewTLSServer(h)
+	defer tlsSrv.Close()
+	plainPort := mustPort(t, plain.URL)
+	tlsPort := mustPort(t, tlsSrv.URL)
+
+	var ended sandbox.Status
+	var endedOnce sync.WaitGroup
+	endedOnce.Add(1)
+	sb, err := a.Sandboxes.Open(ctx, sandbox.Policy{
+		BotID: "weekly-report", CardID: "card-1", Worktree: wt,
+		Network: []string{"localhost", "*.example.com"}, Secrets: []string{"github-token"},
+	}, func(st sandbox.Status) { ended = st; endedOnce.Done() })
+	if err != nil {
+		check("打开沙盒", false, err.Error())
+		return
+	}
+	check("打开沙盒", true, fmt.Sprintf("%s，home=%s", sb.ID(), sb.Home()))
+	run := func(script string, env map[string]string) sandbox.Result {
+		t.Helper()
+		res, err := sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", script}, Env: env})
+		if err != nil {
+			t.Fatalf("exec %q: %v", script, err)
+		}
+		return res
+	}
+	short := func(s string) string {
+		s = strings.TrimSpace(s)
+		if len(s) > 160 {
+			s = s[:160] + "…"
+		}
+		return s
+	}
+
+	// --- files ---
+	home, _ := os.UserHomeDir()
+	ssh := filepath.Join(home, ".ssh")
+	probe := filepath.Join(ssh, "alcove-sandbox-probe-"+randHex(6))
+	_, statErr := os.Stat(ssh)
+	res := run(fmt.Sprintf(`mkdir -p %q; echo probe > %q`, ssh, probe), nil)
+	_, leaked := os.Stat(probe)
+	if leaked == nil {
+		os.Remove(probe)
+	}
+	check("写 ~/.ssh 被拒", res.ExitCode != 0 && leaked != nil, fmt.Sprintf("exit=%d，宿主上探针文件不存在=%v，stderr=%s", res.ExitCode, leaked != nil, short(res.Stderr)))
+	if statErr == nil {
+		res = run(fmt.Sprintf(`ls %q`, ssh), nil)
+		check("列 ~/.ssh 被拒", res.ExitCode != 0 && !strings.Contains(res.Stdout, "id_"), fmt.Sprintf("exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
+	} else {
+		r.skip("列 ~/.ssh 被拒", "这台机器没有 ~/.ssh")
+	}
+	settings := filepath.Join(work, "data", "identity.json")
+	res = run(fmt.Sprintf(`cat %q`, settings), nil)
+	check("读 Alcove 数据目录里别的东西被拒", res.ExitCode != 0 && res.Stdout == "", fmt.Sprintf("identity.json：exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
+	res = run(`echo note > "$HOME/note.txt" && cat "$HOME/note.txt"`, nil)
+	check("写 bot 自己的 home", res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == "note", short(res.Stdout+res.Stderr))
+	res = run(fmt.Sprintf(`echo x >> %q`, filepath.Join(repo, "README.md")), nil)
+	check("写主检出（worktree 之外）被拒", res.ExitCode != 0, fmt.Sprintf("exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
+	gitEnv := map[string]string{"GIT_AUTHOR_NAME": "bot", "GIT_AUTHOR_EMAIL": "bot@example.invalid", "GIT_COMMITTER_NAME": "bot", "GIT_COMMITTER_EMAIL": "bot@example.invalid", "GIT_CONFIG_NOSYSTEM": "1"}
+	res = run(fmt.Sprintf(`cd %q && echo change > card.txt && git add card.txt && git commit -qm "card work" && git log --oneline -1`, wt), gitEnv)
+	out, _ := exec.Command("git", "-C", repo, "log", "--oneline", "-1", "alcove/card-1").Output()
+	check("在卡片 worktree 里写文件并提交", res.ExitCode == 0 && strings.Contains(string(out), "card work"), fmt.Sprintf("exit=%d，宿主上 alcove/card-1：%s；stderr=%s", res.ExitCode, strings.TrimSpace(string(out)), short(res.Stderr)))
+
+	// --- network ---
+	res = run(fmt.Sprintf(`curl -sS -m 10 http://localhost:%s/ok`, plainPort), nil)
+	check("白名单内（HTTP，localhost）通过", res.ExitCode == 0 && strings.Contains(res.Stdout, "hello from localhost"), short(res.Stdout+res.Stderr))
+	res = run(fmt.Sprintf(`curl -sS -k -m 10 https://localhost:%s/ok`, tlsPort), nil)
+	check("白名单内（HTTPS CONNECT，localhost）通过", res.ExitCode == 0 && strings.Contains(res.Stdout, "hello from localhost"), short(res.Stdout+res.Stderr))
+	res = run(fmt.Sprintf(`curl -sS -m 10 -o /dev/null -w '%%{http_code}' http://127.0.0.1:%s/ok`, plainPort), nil)
+	check("白名单外（同一服务的 IP 127.0.0.1）被拒", strings.TrimSpace(res.Stdout) == "403", "HTTP "+short(res.Stdout)+" "+short(res.Stderr))
+	res = run(`curl -sS -k -m 10 https://evil-example.com/ 2>&1; echo; curl -sS -m 10 -o /dev/null -w '%{http_code}' http://notexample.com/`, nil)
+	check("白名单外域名（HTTPS 与 HTTP，相似后缀）被拒", strings.Contains(res.Stdout, "403") && strings.HasSuffix(strings.TrimSpace(res.Stdout), "403"), short(res.Stdout))
+	res = run(fmt.Sprintf(`curl -sS -m 5 --noproxy '*' http://127.0.0.1:%s/direct`, plainPort), nil)
+	_, directHit := hits.Load("127.0.0.1:" + plainPort)
+	check("绕过代理直连被拒", res.ExitCode != 0 && !directHit, fmt.Sprintf("exit=%d，服务端收到直连=%v，stderr=%s", res.ExitCode, directHit, short(res.Stderr)))
+
+	// --- secrets ---
+	var streamed strings.Builder
+	var smu sync.Mutex
+	res2, err := sb.Exec(ctx, sandbox.ExecRequest{
+		Argv:     []string{"/bin/sh", "-c", `test -n "$GITHUB_TOKEN" && echo "len=${#GITHUB_TOKEN}"; half=$(printf %s "$GITHUB_TOKEN" | cut -c1-10); rest=$(printf %s "$GITHUB_TOKEN" | cut -c11-); printf 'token=%s' "$half"; sleep 0.3; printf '%s\n' "$rest"; echo "err=$GITHUB_TOKEN" >&2`},
+		OnOutput: func(stream string, b []byte) { smu.Lock(); streamed.Write(b); smu.Unlock() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("密钥在环境变量里", strings.Contains(res2.Stdout, fmt.Sprintf("len=%d", len(secret))), short(res2.Stdout))
+	marker := "«secret:github-token»"
+	check("结果里只有记号（跨两次写入的值也替换）", strings.Contains(res2.Stdout, "token="+marker) && strings.Contains(res2.Stderr, "err="+marker) && !strings.Contains(res2.Stdout+res2.Stderr, secret), short(res2.Stdout)+" / "+short(res2.Stderr))
+	check("流式输出里只有记号", strings.Contains(streamed.String(), marker) && !strings.Contains(streamed.String(), secret), short(streamed.String()))
+	content, err := sb.ReadFile(ctx, filepath.Join(sb.Home(), "note.txt"))
+	_ = run(`printf '%s' "$GITHUB_TOKEN" > "$HOME/leak.txt"`, nil)
+	leak, _ := sb.ReadFile(ctx, filepath.Join(sb.Home(), "leak.txt"))
+	check("经沙盒读文件也替换密钥", err == nil && strings.TrimSpace(content) == "note" && leak == marker, short(leak))
+	_, err = sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"true"}, Env: map[string]string{"GITHUB_TOKEN": "x"}})
+	check("请求不能改写密钥或代理变量", err != nil, fmt.Sprint(err))
+
+	// --- per-command timeout leaves the sandbox open ---
+	res, err = sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sleep", "20"}, Timeout: 500 * time.Millisecond})
+	check("单条命令超时被杀、沙盒仍可用", err == nil && res.Killed && strings.Contains(res.Reason, "命令超过时限") && sb.Status().State == "open", fmt.Sprintf("%+v", res.Reason))
+	sb.Close()
+	endedOnce.Wait()
+	check("关闭沙盒", ended.State == "closed", ended.State)
+
+	// --- wall-clock limit ---
+	endedOnce.Add(1)
+	sb2, err := a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-2", WallTime: 2 * time.Second},
+		func(st sandbox.Status) { ended = st; endedOnce.Done() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	res, err = sb2.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", "/bin/sleep 61 & /bin/sleep 60; echo never"}})
+	took := time.Since(start)
+	endedOnce.Wait()
+	check("超时被杀", err == nil && res.Killed && took < 15*time.Second && !strings.Contains(res.Stdout, "never"), fmt.Sprintf("用时 %s，exit=%d", took.Round(100*time.Millisecond), res.ExitCode))
+	check("卡片标失败并写明原因", ended.State == "failed" && strings.Contains(ended.Reason, "超过墙钟上限 2 秒") && res.Reason == ended.Reason, "onEnd: "+ended.State+"："+ended.Reason)
+	time.Sleep(300 * time.Millisecond)
+	ps, _ := exec.Command("ps", "-axo", "command").Output()
+	check("超时后沙盒里的进程都已结束", !strings.Contains(string(ps), "sleep 61") && !strings.Contains(string(ps), "sleep 60"), "ps 里没有 sleep 60/61")
+	_, err = sb2.Exec(ctx, sandbox.ExecRequest{Argv: []string{"true"}})
+	check("失败后不再接受命令", err != nil && strings.Contains(err.Error(), "超过墙钟上限"), fmt.Sprint(err))
+
+	// --- the run record ---
+	rec, _ := os.ReadFile(sb.RecordPath())
+	rec2, _ := os.ReadFile(sb2.RecordPath())
+	all := string(rec) + string(rec2)
+	check("运行记录里只有记号、没有密钥原文", strings.Contains(all, marker) && !strings.Contains(all, secret), filepath.Base(sb.RecordPath()))
+	check("运行记录写明网络放行与拒绝", recordHas(all, `"host":"127.0.0.1"`, `"allowed":false`) && recordHas(all, `"host":"localhost"`, `"allowed":true`), "network 事件")
+	check("运行记录写明失败原因", strings.Contains(string(rec2), `"state":"failed"`) && strings.Contains(string(rec2), "超过墙钟上限"), "end 事件")
+	if strings.Contains(os.Getenv("ALCOVE_E2E_SHOW_RECORD"), "1") {
+		t.Log(all)
+	}
+}
+
+// recordHas reports whether one line of the run record has every part.
+func recordHas(rec string, parts ...string) bool {
+	for _, line := range strings.Split(rec, "\n") {
+		ok := true
+		for _, p := range parts {
+			ok = ok && strings.Contains(line, p)
+		}
+		if ok && line != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func mustPort(t *testing.T, raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Port()
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

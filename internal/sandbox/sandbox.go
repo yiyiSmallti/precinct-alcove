@@ -1,0 +1,746 @@
+// Package sandbox runs a bot's commands inside the device's system sandbox
+// (ADR 0012 §5, phase B3): Seatbelt on macOS, bubblewrap with seccomp on
+// Linux. A sandbox may write only the bot's home and the card's worktree
+// (with the git common-dir parts a commit needs), reaches the network only
+// through a per-sandbox HTTP(S) proxy that admits the bot's allow-listed
+// domains, receives named secrets as environment variables and has every
+// known secret value replaced by «secret:<name>» in what it gives back, and
+// is killed once the card's wall-clock limit runs out.
+//
+// The package is a host component on its own: the bot engine (B1), the board
+// (B2) and the remote protocol (B4) call Manager.Open / Sandbox.Exec, the
+// local form of sandbox.open / sandbox.exec in the ADR.
+package sandbox
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
+	"github.com/yiyiSmallti/precinct-alcove/internal/proctree"
+)
+
+// DefaultWallTime is a card's wall-clock limit when the bot sets none.
+const DefaultWallTime = 2 * time.Hour
+
+// SecretKeyPrefix is how bot secrets are named in the system credential
+// store (service "Alcove"): bot-secret/<name>. Secrets never leave the
+// device they are stored on.
+const SecretKeyPrefix = "bot-secret/"
+
+// Policy is what one sandbox may do (sandbox.open's policy).
+type Policy struct {
+	BotID  string `json:"botId"`
+	CardID string `json:"cardId"`
+	// Worktree is the card's git worktree, writable together with the
+	// common-dir parts a commit inside it writes; "" when none.
+	Worktree string `json:"worktree,omitempty"`
+	// ReadOnly are extra paths the sandbox may read (the runtime a script
+	// needs). The bot's scripts/ and skills/ are always readable.
+	ReadOnly []string `json:"readOnly,omitempty"`
+	// Network is permissions.network: host names, "*.example.com" for its
+	// subdomains, or "*" for any host (only after the owner ticked it).
+	Network []string `json:"network,omitempty"`
+	// Secrets are permissions.secrets: names looked up in this device's
+	// credential store and handed to processes as environment variables.
+	Secrets []string `json:"secrets,omitempty"`
+	// WallTime is budget.wallTime; 0 means DefaultWallTime.
+	WallTime time.Duration `json:"wallTime,omitempty"`
+}
+
+// Config wires a Manager into the host.
+type Config struct {
+	// DataDir is <数据目录>; bots live in <DataDir>/bots/<id>/.
+	DataDir string
+	// RunDir holds per-sandbox sockets and profiles.
+	RunDir string
+	// Secrets is the device's credential store.
+	Secrets credentials.SecretStore
+	// Upstream returns the user's HTTP proxy for outbound traffic and
+	// whether a host bypasses it; nil connects directly.
+	Upstream func(ctx context.Context) (proxy *url.URL, bypass func(host string) bool, err error)
+	// InitExe is the executable that runs InitMain inside a Linux sandbox
+	// (the Alcove binary itself); "" uses os.Executable.
+	InitExe string
+}
+
+// Manager opens sandboxes on this device.
+type Manager struct {
+	cfg Config
+	mu  sync.Mutex
+	all map[string]*Sandbox
+}
+
+// NewManager returns a Manager for cfg.
+func NewManager(cfg Config) *Manager { return &Manager{cfg: cfg, all: map[string]*Sandbox{}} }
+
+// Kind is this device's sandbox for the placement facts: seatbelt, bwrap or
+// none. It probes the system once.
+func (m *Manager) Kind() string { return platformKind() }
+
+// BotDir is <数据目录>/bots/<id>.
+func (m *Manager) BotDir(botID string) string { return filepath.Join(m.cfg.DataDir, "bots", botID) }
+
+// Home is the bot's writable home on this device.
+func (m *Manager) Home(botID string) string { return filepath.Join(m.BotDir(botID), "home") }
+
+// Get returns an open or ended sandbox by id.
+func (m *Manager) Get(id string) *Sandbox {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.all[id]
+}
+
+// Status is a sandbox's lifecycle. State is open, closed or failed; a
+// failed sandbox carries the reason the card shows.
+type Status struct {
+	ID       string    `json:"sandboxId"`
+	BotID    string    `json:"botId"`
+	CardID   string    `json:"cardId"`
+	Platform string    `json:"platform"`
+	State    string    `json:"state"`
+	Reason   string    `json:"reason,omitempty"`
+	OpenedAt time.Time `json:"openedAt"`
+	EndedAt  time.Time `json:"endedAt,omitempty"`
+}
+
+// Sandbox is one open sandbox: a bot working on one card.
+type Sandbox struct {
+	m        *Manager
+	pol      Policy
+	plat     platform
+	home     string
+	readable []string // canonical, read-only
+	writable []string // canonical directories, read-write
+	wfiles   []string // canonical files that may be created (lock files)
+	env      []string
+	secrets  []secretValue
+	proxy    *proxy
+	record   *record
+	onEnd    func(Status)
+
+	mu      sync.Mutex
+	status  Status
+	running map[*exec.Cmd]struct{}
+	timer   *time.Timer
+	ended   chan struct{}
+}
+
+type secretValue struct{ name, env, value string }
+
+var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// Open starts a sandbox for pol. onEnd (may be nil) runs once when the
+// sandbox closes or fails; the board marks the card failed with
+// Status.Reason when the wall-clock limit kills it.
+func (m *Manager) Open(ctx context.Context, pol Policy, onEnd func(Status)) (*Sandbox, error) {
+	if !idPattern.MatchString(pol.BotID) || !idPattern.MatchString(pol.CardID) {
+		return nil, errors.New("botId 和 cardId 只能用字母、数字、点、横线和下划线")
+	}
+	plat, err := newPlatform(m.cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateNetwork(pol.Network); err != nil {
+		return nil, err
+	}
+	if pol.WallTime <= 0 {
+		pol.WallTime = DefaultWallTime
+	}
+	id := newID()
+	s := &Sandbox{m: m, pol: pol, plat: plat, onEnd: onEnd, running: map[*exec.Cmd]struct{}{}, ended: make(chan struct{})}
+	s.status = Status{ID: id, BotID: pol.BotID, CardID: pol.CardID, Platform: plat.kind(), State: "open", OpenedAt: time.Now().UTC()}
+
+	bot := m.BotDir(pol.BotID)
+	s.home = filepath.Join(bot, "home")
+	for _, d := range []string{s.home, filepath.Join(s.home, ".tmp"), filepath.Join(bot, "runs")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	s.home = canonical(s.home)
+	s.writable = []string{s.home}
+	for _, d := range []string{"scripts", "skills"} {
+		if p := filepath.Join(bot, d); exists(p) {
+			s.readable = append(s.readable, canonical(p))
+		}
+	}
+	for _, p := range pol.ReadOnly {
+		if !filepath.IsAbs(p) || !exists(p) {
+			return nil, fmt.Errorf("只读路径必须是存在的绝对路径：%s", p)
+		}
+		s.readable = append(s.readable, canonical(p))
+	}
+	if pol.Worktree != "" {
+		g, err := worktree.GitWritable(pol.Worktree)
+		if err != nil {
+			return nil, fmt.Errorf("卡片的 worktree 不可用：%w", err)
+		}
+		s.writable = append(s.writable, canonical(pol.Worktree))
+		for _, d := range g.Dirs {
+			// A bind mount needs the directory to exist; git creates
+			// these lazily otherwise.
+			_ = os.MkdirAll(d, 0o755)
+		}
+		s.writable = append(s.writable, g.Dirs...)
+		s.wfiles = append(s.wfiles, g.Files...)
+		s.readable = append(s.readable, g.Common)
+	}
+	if err := s.loadSecrets(); err != nil {
+		return nil, err
+	}
+	rec, err := openRecord(filepath.Join(bot, "runs", pol.CardID+"-"+id+".jsonl"), s.redact)
+	if err != nil {
+		return nil, err
+	}
+	s.record = rec
+	runDir := filepath.Join(m.cfg.RunDir, "sandbox", id)
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		rec.close()
+		return nil, err
+	}
+	p, err := startProxy(ctx, runDir, pol.Network, m.cfg.Upstream, func(host string, allowed bool, why string) {
+		rec.write(map[string]any{"event": "network", "host": host, "allowed": allowed, "detail": why})
+	}, plat.proxyOverUnix())
+	if err != nil {
+		rec.close()
+		os.RemoveAll(runDir)
+		return nil, err
+	}
+	s.proxy = p
+	s.env = s.baseEnv()
+	if err := plat.prepare(s, runDir); err != nil {
+		p.close()
+		rec.close()
+		os.RemoveAll(runDir)
+		return nil, err
+	}
+	names := make([]string, len(s.secrets))
+	for i, v := range s.secrets {
+		names[i] = v.name + "→$" + v.env
+	}
+	rec.write(map[string]any{"event": "open", "sandboxId": id, "botId": pol.BotID, "cardId": pol.CardID, "platform": plat.kind(),
+		"home": s.home, "worktree": pol.Worktree, "network": pol.Network, "secrets": names, "wallTime": pol.WallTime.String()})
+	s.timer = time.AfterFunc(pol.WallTime, func() {
+		s.end("failed", fmt.Sprintf("超过墙钟上限 %s，已终止沙盒里的全部进程", humanDuration(pol.WallTime)))
+	})
+	m.mu.Lock()
+	m.all[id] = s
+	m.mu.Unlock()
+	return s, nil
+}
+
+// ID is the sandboxId.
+func (s *Sandbox) ID() string { return s.status.ID }
+
+// Home is the sandbox's writable home (canonical).
+func (s *Sandbox) Home() string { return s.home }
+
+// Status returns the current lifecycle state.
+func (s *Sandbox) Status() Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status
+}
+
+// Done is closed when the sandbox has ended.
+func (s *Sandbox) Done() <-chan struct{} { return s.ended }
+
+// Close stops every process and the proxy. Closing an ended sandbox is a no-op.
+func (s *Sandbox) Close() error {
+	s.end("closed", "")
+	return nil
+}
+
+func (s *Sandbox) end(state, reason string) {
+	s.mu.Lock()
+	if s.status.State != "open" {
+		s.mu.Unlock()
+		return
+	}
+	s.status.State, s.status.Reason, s.status.EndedAt = state, reason, time.Now().UTC()
+	st := s.status
+	for cmd := range s.running {
+		if cmd.Process != nil {
+			_ = proctree.KillTree(cmd)
+		}
+	}
+	s.mu.Unlock()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.proxy.close()
+	s.record.write(map[string]any{"event": "end", "state": state, "reason": reason})
+	s.record.close()
+	os.RemoveAll(filepath.Join(s.m.cfg.RunDir, "sandbox", st.ID))
+	close(s.ended)
+	if s.onEnd != nil {
+		s.onEnd(st)
+	}
+}
+
+// ExecRequest is sandbox.exec.
+type ExecRequest struct {
+	Argv []string `json:"argv"`
+	// Cwd must be a writable path of the sandbox; "" is the bot's home.
+	Cwd string `json:"cwd,omitempty"`
+	// Env adds variables; it may not override what the sandbox sets.
+	Env map[string]string `json:"env,omitempty"`
+	// Timeout ends this command only; 0 leaves it to the wall-clock limit.
+	Timeout time.Duration `json:"timeout,omitempty"`
+	Stdin   io.Reader     `json:"-"`
+	// OnOutput receives redacted output as it arrives; stream is stdout or stderr.
+	OnOutput func(stream string, data []byte) `json:"-"`
+}
+
+// Result is how a command ended. Output and Stderr are redacted and keep the
+// last MaxOutput bytes each.
+type Result struct {
+	ExitCode int           `json:"exitCode"`
+	Stdout   string        `json:"stdout"`
+	Stderr   string        `json:"stderr"`
+	Duration time.Duration `json:"duration"`
+	// Killed is set when the command did not end by itself; Reason says why.
+	Killed bool   `json:"killed,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// MaxOutput bounds each stream kept in a Result.
+const MaxOutput = 1 << 20
+
+var reservedEnv = map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "USER": true, "LOGNAME": true, "SHELL": true}
+
+// Exec runs argv inside the sandbox and waits for it.
+func (s *Sandbox) Exec(ctx context.Context, req ExecRequest) (Result, error) {
+	if len(req.Argv) == 0 {
+		return Result{}, errors.New("argv 不能为空")
+	}
+	cwd := s.home
+	if req.Cwd != "" {
+		c := canonical(req.Cwd)
+		if !s.writablePath(c) {
+			return Result{}, fmt.Errorf("工作目录不在沙盒可写范围内：%s", req.Cwd)
+		}
+		cwd = c
+	}
+	env := append([]string(nil), s.env...)
+	keys := make([]string, 0, len(req.Env))
+	for k := range req.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if !envName.MatchString(k) || reservedEnv[k] || isProxyVar(k) || strings.HasPrefix(k, "ALCOVE_") || s.secretEnv(k) {
+			return Result{}, fmt.Errorf("不能设置环境变量 %s", k)
+		}
+		env = append(env, k+"="+req.Env[k])
+	}
+	cmd, cleanup, err := s.plat.command(s, req.Argv, cwd, env)
+	if err != nil {
+		return Result{}, err
+	}
+	defer cleanup()
+	proctree.OwnProcessGroup(cmd)
+	cmd.Stdin = req.Stdin
+	out := newCapture("stdout", s, req.OnOutput)
+	errw := newCapture("stderr", s, req.OnOutput)
+	cmd.Stdout, cmd.Stderr = out, errw
+
+	s.mu.Lock()
+	if s.status.State != "open" {
+		st := s.status
+		s.mu.Unlock()
+		return Result{}, fmt.Errorf("沙盒已结束：%s", firstNonEmpty(st.Reason, st.State))
+	}
+	start := time.Now()
+	if err := cmd.Start(); err != nil {
+		s.mu.Unlock()
+		return Result{}, fmt.Errorf("沙盒启动失败：%w", err)
+	}
+	s.running[cmd] = struct{}{}
+	s.mu.Unlock()
+	s.record.write(map[string]any{"event": "exec", "argv": req.Argv, "cwd": cwd})
+
+	var killReason string
+	var killMu sync.Mutex
+	kill := func(why string) {
+		killMu.Lock()
+		if killReason == "" {
+			killReason = why
+		}
+		killMu.Unlock()
+		_ = proctree.KillTree(cmd)
+	}
+	waitDone := make(chan struct{})
+	go func() {
+		var tc <-chan time.Time
+		if req.Timeout > 0 {
+			t := time.NewTimer(req.Timeout)
+			defer t.Stop()
+			tc = t.C
+		}
+		select {
+		case <-waitDone:
+		case <-ctx.Done():
+			kill("调用方取消")
+		case <-tc:
+			kill(fmt.Sprintf("命令超过时限 %s，已终止", humanDuration(req.Timeout)))
+		case <-s.ended:
+		}
+	}()
+	werr := cmd.Wait()
+	close(waitDone)
+	s.mu.Lock()
+	delete(s.running, cmd)
+	st := s.status
+	s.mu.Unlock()
+	out.flush()
+	errw.flush()
+
+	res := Result{Stdout: out.String(), Stderr: errw.String(), Duration: time.Since(start), ExitCode: -1}
+	if cmd.ProcessState != nil {
+		res.ExitCode = cmd.ProcessState.ExitCode()
+	}
+	killMu.Lock()
+	res.Reason = killReason
+	killMu.Unlock()
+	if res.Reason == "" && st.State != "open" {
+		res.Reason = firstNonEmpty(st.Reason, "沙盒已关闭")
+	}
+	res.Killed = res.Reason != ""
+	if werr != nil && cmd.ProcessState == nil {
+		return res, werr
+	}
+	s.record.write(map[string]any{"event": "exit", "argv": req.Argv, "exitCode": res.ExitCode, "killed": res.Killed, "reason": res.Reason,
+		"durationMs": res.Duration.Milliseconds(), "stdout": tail(res.Stdout, 4096), "stderr": tail(res.Stderr, 4096)})
+	return res, nil
+}
+
+// ReadFile reads a file the sandbox can see, from inside the sandbox, so
+// the system sandbox decides what is visible. The content is redacted.
+func (s *Sandbox) ReadFile(ctx context.Context, path string) (string, error) {
+	r, err := s.Exec(ctx, ExecRequest{Argv: []string{"/bin/cat", "--", path}})
+	if err != nil {
+		return "", err
+	}
+	if r.ExitCode != 0 {
+		return "", fmt.Errorf("读取 %s 失败：%s", path, strings.TrimSpace(r.Stderr))
+	}
+	return r.Stdout, nil
+}
+
+// WriteFile writes data to path from inside the sandbox.
+func (s *Sandbox) WriteFile(ctx context.Context, path string, data []byte) error {
+	r, err := s.Exec(ctx, ExecRequest{Argv: []string{"/bin/sh", "-c", `cat > "$1"`, "sh", path}, Stdin: strings.NewReader(string(data))})
+	if err != nil {
+		return err
+	}
+	if r.ExitCode != 0 {
+		return fmt.Errorf("写入 %s 失败：%s", path, strings.TrimSpace(r.Stderr))
+	}
+	return nil
+}
+
+// List lists a directory from inside the sandbox; directories end in "/".
+func (s *Sandbox) List(ctx context.Context, path string) ([]string, error) {
+	r, err := s.Exec(ctx, ExecRequest{Argv: []string{"/bin/ls", "-1Ap", "--", path}})
+	if err != nil {
+		return nil, err
+	}
+	if r.ExitCode != 0 {
+		return nil, fmt.Errorf("列出 %s 失败：%s", path, strings.TrimSpace(r.Stderr))
+	}
+	return strings.Fields(r.Stdout), nil
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// SecretEnv is the environment variable a secret named name arrives in:
+// upper case, other characters as "_" (github-token → GITHUB_TOKEN).
+func SecretEnv(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(name) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	e := b.String()
+	if e == "" || (e[0] >= '0' && e[0] <= '9') {
+		e = "_" + e
+	}
+	return e
+}
+
+func (s *Sandbox) loadSecrets() error {
+	seen := map[string]bool{}
+	for _, name := range s.pol.Secrets {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		env := SecretEnv(name)
+		if reservedEnv[env] || isProxyVar(env) || strings.HasPrefix(env, "ALCOVE_") {
+			return fmt.Errorf("密钥名 %s 和沙盒保留的环境变量冲突", name)
+		}
+		if s.m.cfg.Secrets == nil {
+			return fmt.Errorf("这台设备没有密钥 %s", name)
+		}
+		v, err := s.m.cfg.Secrets.Get(SecretKeyPrefix + name)
+		if errors.Is(err, credentials.ErrNotFound) {
+			return fmt.Errorf("这台设备没有密钥 %s", name)
+		}
+		if err != nil {
+			return fmt.Errorf("读取密钥 %s 失败：%w", name, err)
+		}
+		if len(v) == 0 {
+			return fmt.Errorf("密钥 %s 是空的", name)
+		}
+		s.secrets = append(s.secrets, secretValue{name: name, env: env, value: string(v)})
+	}
+	// Longer values first, so a secret containing another is replaced whole.
+	sort.Slice(s.secrets, func(i, j int) bool { return len(s.secrets[i].value) > len(s.secrets[j].value) })
+	return nil
+}
+
+func (s *Sandbox) secretEnv(k string) bool {
+	for _, v := range s.secrets {
+		if v.env == k {
+			return true
+		}
+	}
+	return false
+}
+
+// redact replaces every known secret value with «secret:<name>».
+func (s *Sandbox) redact(text string) string {
+	for _, v := range s.secrets {
+		text = strings.ReplaceAll(text, v.value, "«secret:"+v.name+"»")
+	}
+	return text
+}
+
+func (s *Sandbox) baseEnv() []string {
+	proxyURL := s.proxy.url()
+	env := []string{
+		"PATH=" + s.plat.path(),
+		"HOME=" + s.home,
+		"TMPDIR=" + filepath.Join(s.home, ".tmp"),
+		"LANG=en_US.UTF-8",
+		"ALCOVE_SANDBOX=1",
+		"ALCOVE_BOT_ID=" + s.pol.BotID,
+		"ALCOVE_CARD_ID=" + s.pol.CardID,
+		"NO_PROXY=", "no_proxy=",
+	}
+	if s.pol.Worktree != "" {
+		env = append(env, "ALCOVE_WORKTREE="+canonical(s.pol.Worktree))
+	}
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		env = append(env, k+"="+proxyURL)
+	}
+	for _, v := range s.secrets {
+		env = append(env, v.env+"="+v.value)
+	}
+	return env
+}
+
+func isProxyVar(k string) bool {
+	switch strings.ToUpper(k) {
+	case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
+		return true
+	}
+	return false
+}
+
+func (s *Sandbox) writablePath(p string) bool {
+	for _, w := range s.writable {
+		if p == w || strings.HasPrefix(p, w+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// capture keeps the tail of one stream and streams redacted chunks. It
+// holds back as many bytes as the longest secret minus one, so a value
+// split across writes is still replaced.
+type capture struct {
+	stream string
+	s      *Sandbox
+	on     func(string, []byte)
+	mu     sync.Mutex
+	hold   []byte
+	keep   strings.Builder
+	cut    bool
+}
+
+func newCapture(stream string, s *Sandbox, on func(string, []byte)) *capture {
+	return &capture{stream: stream, s: s, on: on}
+}
+
+func (c *capture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.hold = append(c.hold, p...)
+	text := c.s.redact(string(c.hold))
+	h := 0
+	for _, v := range c.s.secrets {
+		if n := len(v.value) - 1; n > h {
+			h = n
+		}
+	}
+	if h > len(text) {
+		h = len(text)
+	}
+	// Do not split a UTF-8 sequence or a marker between emit and hold.
+	cut := len(text) - h
+	for cut > 0 && cut < len(text) && text[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	c.emit(text[:cut])
+	c.hold = []byte(text[cut:])
+	return len(p), nil
+}
+
+func (c *capture) flush() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.emit(c.s.redact(string(c.hold)))
+	c.hold = nil
+}
+
+func (c *capture) emit(text string) {
+	if text == "" {
+		return
+	}
+	if c.on != nil {
+		c.on(c.stream, []byte(text))
+	}
+	c.keep.WriteString(text)
+	if c.keep.Len() > 2*MaxOutput {
+		t := c.keep.String()
+		c.keep.Reset()
+		c.keep.WriteString(t[len(t)-MaxOutput:])
+		c.cut = true
+	}
+}
+
+func (c *capture) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return tail(c.keep.String(), MaxOutput)
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	for len(s) > 0 && s[0]&0xC0 == 0x80 {
+		s = s[1:]
+	}
+	return s
+}
+
+// record is the sandbox's run log under <bot>/runs/, outside what the
+// sandbox can see. Everything written is redacted.
+type record struct {
+	mu     sync.Mutex
+	f      *os.File
+	redact func(string) string
+}
+
+func openRecord(path string, redact func(string) string) (*record, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	return &record{f: f, redact: redact}, nil
+}
+
+func (r *record) write(v map[string]any) {
+	v["at"] = time.Now().UTC().Format(time.RFC3339Nano)
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	line := r.redact(string(b))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f != nil {
+		_, _ = r.f.WriteString(line + "\n")
+	}
+}
+
+func (r *record) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f != nil {
+		r.f.Close()
+		r.f = nil
+	}
+}
+
+// RecordPath is where the sandbox's run log is kept.
+func (s *Sandbox) RecordPath() string {
+	return filepath.Join(s.m.BotDir(s.pol.BotID), "runs", s.pol.CardID+"-"+s.status.ID+".jsonl")
+}
+
+func newID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "sb-" + hex.EncodeToString(b[:])
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// canonical resolves symlinks; a path that does not exist yet resolves its
+// parent instead.
+func canonical(path string) string {
+	path = filepath.Clean(path)
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	dir, base := filepath.Split(path)
+	if r, err := filepath.EvalSymlinks(strings.TrimSuffix(dir, string(filepath.Separator))); err == nil {
+		return filepath.Join(r, base)
+	}
+	return path
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func humanDuration(d time.Duration) string {
+	switch {
+	case d >= time.Hour && d%time.Hour == 0:
+		return fmt.Sprintf("%d 小时", d/time.Hour)
+	case d >= time.Minute && d%time.Minute == 0:
+		return fmt.Sprintf("%d 分钟", d/time.Minute)
+	case d >= time.Second && d%time.Second == 0:
+		return fmt.Sprintf("%d 秒", d/time.Second)
+	}
+	return d.String()
+}

@@ -32,6 +32,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 )
 
 // Config is what the entry point knows before anything is loaded.
@@ -204,6 +205,8 @@ type App struct {
 	Catalog *catalog.Catalog
 	// Mesh is Alcove's core multi-device E2EE and remote-control manager.
 	Mesh *mesh.Manager
+	// Sandboxes opens bot sandboxes on this device (ADR 0012 §5).
+	Sandboxes *sandbox.Manager
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
@@ -269,6 +272,7 @@ func New(cfg Config) (*App, error) {
 	}
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
+	a.Sandboxes = a.newSandboxes()
 	if err := a.migrateModel(); err != nil {
 		a.pluginLog("host", "warn", fmt.Sprintf("moving the saved model onto its credential: %v", err))
 	}
