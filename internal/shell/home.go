@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,18 +10,19 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 // A workspace's home is where a new task starts: the question, and the
 // composer at the foot, where a task's composer is, so that sending the
 // first message changes the page over it and not the composer. Under the
-// question are its recent tasks; the workspace itself, its files and who
-// runs it with what (an organization workspace's own pages from its owner
-// plugin, such as sync and cloud runs), is in a panel on the right that
-// folds away.
+// question are its recent tasks; the workspace's files are in a panel on
+// the right that folds away. Where the workspace is, whose it is and the
+// model show in the title bar and the composer; the title bar's 更多 opens
+// an organization workspace's pages from its owner plugin (sync, cloud
+// runs) and removes the workspace.
 
 // homePanelW is the width of the home's side panel.
 const homePanelW = 320
@@ -62,6 +64,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		ui.Spacer(c)
 		s.homePanelToggle(c, pal, v)
 		s.browserToggle(c, pal, v)
+		s.homeMenu(c, pal, v)
 	})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
@@ -81,6 +84,9 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 			})
 			ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
+					if v.confirmRemove {
+						s.removeConfirm(c, pal, v)
+					}
 					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
 						s.credentialHint(c, pal)
 					}
@@ -115,9 +121,9 @@ func (s *Shell) homePanelShown(v *wsView) bool {
 // panel; showing it hides the browser pane, which takes the same place.
 func (s *Shell) homePanelToggle(c *ui.Context, pal *palette, v *wsView) {
 	shown := s.homePanelShown(v)
-	label := "显示文件与工作区"
+	label := "显示文件"
 	if shown {
-		label = "收起文件与工作区"
+		label = "收起文件"
 	}
 	if !iconButton(c, pal, icPanel, label, shown).Clicked() {
 		return
@@ -134,27 +140,70 @@ func (s *Shell) homePanelToggle(c *ui.Context, pal *palette, v *wsView) {
 	}
 }
 
-// homePanel is the home's side panel: the workspace's files as a tree over
-// the workspace itself.
+// homePanel is the home's side panel: the workspace's files as a tree.
 func (s *Shell) homePanel(c *ui.Context, pal *palette, v *wsView) {
 	ui.Column(c).Key("home-panel").Width(homePanelW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Key("files").Grow(1).Basis(0).MinHeight(160).Children(func() {
-			cardHead(c, pal, icFolder, "文件", func() {
-				if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
-					s.panels.dirs = nil
-				}
-				if s.Reveal != nil && iconButton(c, pal, icOpen, "在文件夹中显示", false).Size(26, 26).Clicked() {
-					go s.Reveal(v.ws.Dir)
-				}
-			})
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, v.ws.Dir, 0) })
-			})
+		cardHead(c, pal, icFolder, "文件", func() {
+			if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
+				s.panels.dirs = nil
+			}
+			if s.Reveal != nil && iconButton(c, pal, icOpen, "在文件夹中显示", false).Size(26, 26).Clicked() {
+				go s.Reveal(v.ws.Dir)
+			}
 		})
-		ui.Column(c).Key("workspace").Shrink(0).MaxHeightPercent(60).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			cardHead(c, pal, icHome, "工作区", nil)
-			ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() { s.workspaceFacts(c, pal, v) })
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, v.ws.Dir, 0) })
 		})
+	})
+}
+
+// homeMenu is the title bar's 更多: an organization workspace's pages from
+// its owner plugin, and removing the workspace, which asks once more over
+// the composer. The default folder is moved in settings, not removed.
+func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
+	owner := v.ws.OwnerName()
+	var pages []sidecar.Contribution
+	if owner != workspace.Personal {
+		pages = s.contributions(owner, "settings_page")
+	}
+	removable := v.ws.ID != s.scratchID
+	if len(pages) == 0 && !removable {
+		return
+	}
+	iconButton(c, pal, icMore, "更多", false).PopoverMenuButton(func(m *ui.Menu) {
+		for _, ct := range pages {
+			var pg struct {
+				Title string `json:"title"`
+			}
+			if json.Unmarshal(ct.Raw, &pg) != nil || pg.Title == "" {
+				pg.Title = "设置"
+			}
+			if m.Item(displayName(owner) + " · " + pg.Title).Chosen() {
+				s.page = pageView + owner + "#" + ct.ID
+			}
+		}
+		if removable && m.Item("移除工作区…").Chosen() {
+			v.confirmRemove = true
+		}
+	})
+}
+
+// removeConfirm asks once more before removing the workspace from Alcove.
+func (s *Shell) removeConfirm(c *ui.Context, pal *palette, v *wsView) {
+	t := c.Theme()
+	ui.Row(c).Key("remove-ws").Gap(12).Padding(12, 14).Radius(12).AlignItems(ui.Center).Background(t.Danger.Alpha(0.06).Over(pal.content)).Border(1, t.Danger.Alpha(0.25)).Children(func() {
+		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Danger)
+		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
+			ui.Text(c, "从 Alcove 移除这个工作区？").FontSize(13).FontWeight(600)
+			ui.Text(c, "它的任务记录一并移除，文件夹里的文件保留。").FontSize(12.5).TextColor(t.TextMuted)
+		})
+		if flatButton(c, "取消").Clicked() {
+			v.confirmRemove = false
+		}
+		if styledButton(c, "确认移除", "danger").Clicked() {
+			v.confirmRemove = false
+			s.removeWorkspace(v.ws.ID)
+		}
 	})
 }
 
@@ -321,83 +370,6 @@ func (s *Shell) staleFiles(dir string) {
 			l.stale = true
 		}
 	}
-}
-
-// workspaceFacts is the side panel's 工作区: where it is, who runs it and
-// with which model, the way to remove it (asking once more before it acts),
-// and the pages its owner plugin adds (an organization workspace's sync and
-// cloud runs), narrow as the panel is.
-func (s *Shell) workspaceFacts(c *ui.Context, pal *palette, v *wsView) {
-	t := c.Theme()
-	owner := v.ws.OwnerName()
-	fact := func(label string, value func()) {
-		ui.Column(c).Padding(10, 14).Gap(5).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(value)
-		})
-	}
-	ui.Column(c).Children(func() {
-		fact("位置", func() {
-			ui.Text(c, v.ws.Dir).FontSize(12).Font(pal.mono).Selectable().Grow(1).MinWidth(0)
-		})
-		fact("归属", func() {
-			if owner == workspace.Personal {
-				tag(c, pal, "个人")
-				ui.Text(c, "用你自己的模型凭据").FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-			} else {
-				tag(c, pal, "组织")
-				ui.Text(c, "由 "+displayName(owner)+" 管理，模型走组织网关").FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-			}
-		})
-		if owner == workspace.Personal {
-			fact("模型", func() {
-				if cr := s.defaultCred(); cr != nil {
-					ui.Text(c, providerName(cr.Provider)+" · "+credentials.ModelOf(*cr)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				} else {
-					ui.Text(c, "还没有模型凭据").FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-				}
-				if quietButton(c, pal, "模型设置").Shrink(0).Clicked() {
-					s.page, s.prefs.tab = PageSettings, tabModel
-				}
-			})
-		}
-		if v.ws.ID != s.scratchID { // the default folder is moved in settings, not removed
-			ui.Column(c).Padding(10, 14, 12).Gap(8).Children(func() {
-				if v.confirmRemove {
-					ui.Text(c, "从 Alcove 移除这个工作区？文件夹里的文件会保留。").FontSize(12.5).TextColor(t.Danger)
-					ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-						if flatButton(c, "取消").Clicked() {
-							v.confirmRemove = false
-						}
-						if styledButton(c, "确认移除", "danger").Clicked() {
-							v.confirmRemove = false
-							s.removeWorkspace(v.ws.ID)
-						}
-					})
-					return
-				}
-				ui.Text(c, "任务记录跟着工作区；移除后文件夹本身不受影响。").FontSize(12).TextColor(pal.subtle)
-				ui.Row(c).Children(func() {
-					if dangerButton(c, "移除工作区…").Clicked() {
-						v.confirmRemove = true
-					}
-				})
-			})
-		}
-		if owner == workspace.Personal {
-			return
-		}
-		ui.Column(c).Padding(4, 10, 12).Gap(12).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			pages := s.contributions(owner, "settings_page")
-			if len(pages) == 0 {
-				ui.Text(c, displayName(owner)+" 没有为这个工作区提供设置；它没在运行时这里是空的。").FontSize(12.5).TextColor(t.TextMuted).Padding(8, 4, 0)
-				return
-			}
-			for _, ct := range pages {
-				s.settingsPageView(c, pal, owner, ct, true, true)
-			}
-		})
-	})
 }
 
 // changedFiles lists the files a task's tool calls wrote or edited, in the
