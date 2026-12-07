@@ -684,6 +684,7 @@ var capNames = map[string]string{
 	"workspace_session":   "在自己管理的工作区里运行任务",
 	"workspace_task":      "请你选一个工作区来运行它的任务（每次都由你确认）",
 	"task_source":         "把任务推进任务面板，并接收你在面板上的改动",
+	"session_export":      "读取它管理的组织工作区里的会话（已在本机脱敏），上传到组织的会话仓库",
 	"deep_link":           "处理 alcove:// 链接",
 	"policy_write":        "修改策略设置（例如关闭本地执行）",
 	"plugin_install":      "从插件市场安装和更新插件（每次都由你确认）",

@@ -95,6 +95,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 					for _, q := range qs {
 						questionCard(c, pal, q)
 					}
+					s.sessionNotice(c, v)
 					s.composer(c, pal, v, nil, &v.draft, "例如：把 data/ 下的报表汇总成季度报告", 3, false, func(text string) {
 						s.send(v, nil, text)
 					}, nil)

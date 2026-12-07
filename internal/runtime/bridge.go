@@ -34,6 +34,11 @@ type Bridge struct {
 	// alcoveHost service (pane.open, file.open, preview.register); nil
 	// refuses them.
 	Host PluginHost
+	// Annotate, if set, adds fields (workspaceId, the repository's
+	// sessionId) to a decision's record before it is written; OnDecision
+	// hears each record once it is written (ADR 0013 §3).
+	Annotate   func(runtimeID, sessionID string) map[string]any
+	OnDecision func(runtimeID string, rec map[string]any)
 
 	srv     hostipc.Server
 	mu      sync.Mutex
@@ -262,8 +267,17 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		}
 		// No record, no grant (PRD F3): the bundle turns an error into
 		// "unavailable", which dsh treats as not allowed.
-		if err := b.audit(map[string]any{"kind": "approval", "runtime": a.Target, "request": req, "outcome": outcome}); err != nil {
+		rec := map[string]any{"kind": "approval", "runtime": a.Target, "request": req, "outcome": outcome}
+		if b.Annotate != nil {
+			for k, v := range b.Annotate(a.Target, req.SessionID) {
+				rec[k] = v
+			}
+		}
+		if err := b.audit(rec); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternal, Message: "cannot record the decision: " + err.Error()}
+		}
+		if b.OnDecision != nil {
+			b.OnDecision(a.Target, rec)
 		}
 		return map[string]string{"outcome": outcome}, nil
 	case "questions.ask":
@@ -277,7 +291,13 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		if err != nil {
 			return nil, err
 		}
-		if err := b.audit(map[string]any{"kind": "questions", "runtime": a.Target, "request": req, "answers": answers}); err != nil {
+		rec := map[string]any{"kind": "questions", "runtime": a.Target, "request": req, "answers": answers}
+		if b.Annotate != nil {
+			for k, v := range b.Annotate(a.Target, req.SessionID) {
+				rec[k] = v
+			}
+		}
+		if err := b.audit(rec); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternal, Message: "cannot record the answers: " + err.Error()}
 		}
 		return map[string]any{"answers": answers}, nil

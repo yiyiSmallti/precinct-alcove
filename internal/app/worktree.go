@@ -108,6 +108,7 @@ func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 	if a.worktreeBusy(w, task.Worktree.Name) {
 		return errors.New("任务还在运行，等它结束后再合并")
 	}
+	a.exportDiff(w, task, "merge")
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
 		return err
@@ -120,6 +121,19 @@ func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
 	// A prompt still queued for the task must not run once it is gone.
 	a.queueCancelTask(w.ID, task.ID)
+	if err := a.deleteTask(w, task, discard); err != nil {
+		return err
+	}
+	a.exportEnd(w, task)
+	return nil
+}
+
+func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
+	if task.Worktree != nil {
+		// What the worktree holds goes with the conversation before it
+		// is removed (ADR 0013 §3).
+		a.exportDiff(w, task, "end")
+	}
 	if task.Worktree != nil {
 		a.wtMu.Lock()
 		defer a.wtMu.Unlock()

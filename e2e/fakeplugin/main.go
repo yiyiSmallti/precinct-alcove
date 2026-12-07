@@ -123,6 +123,10 @@ func (h *handler) Notify(method string, params json.RawMessage) {
 		h.conn.Notify(context.Background(), "log", map[string]string{"level": "info", "msg": "sessionIdle " + string(params)})
 		return
 	}
+	if method == "onSessionChanged" {
+		h.conn.Notify(context.Background(), "log", map[string]string{"level": "info", "msg": "sessionChanged " + string(params)})
+		return
+	}
 	if method == "onProvidersChanged" {
 		h.conn.Notify(context.Background(), "log", map[string]string{"level": "info", "msg": "providersChanged " + string(params)})
 		return
