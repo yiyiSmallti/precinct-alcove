@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,8 +58,15 @@ func newPlatform(cfg Config) (platform, error) {
 	}
 	init := cfg.InitExe
 	if init == "" {
-		if init, err = os.Executable(); err != nil {
+		self, err := os.Executable()
+		if err != nil {
 			return nil, err
+		}
+		// The small init binary next to Alcove; else Alcove itself, whose
+		// main dispatches on InitArg.
+		init = self
+		if p := filepath.Join(filepath.Dir(self), InitBinary); exists(p) {
+			init = p
 		}
 	}
 	return &bwrap{bin: bin, init: canonical(init)}, nil
@@ -105,13 +114,33 @@ func (b *bwrap) prepare(s *Sandbox, runDir string) error {
 	}
 	a = append(a, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/run/alcove",
 		"--ro-bind", b.init, innerInit, "--bind", s.proxy.socket(), innerProxy)
-	// Read-only first: a writable path inside a read-only one (the git
-	// objects inside the common dir) is bound over it afterwards.
+	// Parents before children, so a path inside another (the git objects
+	// inside the read-only common dir) is bound over it and stays as
+	// declared; at equal depth read-only goes first.
+	type mount struct {
+		path string
+		rw   bool
+	}
+	var ms []mount
 	for _, p := range s.readable {
-		a = append(a, "--ro-bind", p, p)
+		ms = append(ms, mount{p, false})
 	}
 	for _, p := range s.writable {
-		a = append(a, "--bind", p, p)
+		ms = append(ms, mount{p, true})
+	}
+	sort.SliceStable(ms, func(i, j int) bool {
+		di, dj := strings.Count(ms[i].path, "/"), strings.Count(ms[j].path, "/")
+		if di != dj {
+			return di < dj
+		}
+		return !ms[i].rw && ms[j].rw
+	})
+	for _, m := range ms {
+		if m.rw {
+			a = append(a, "--bind", m.path, m.path)
+		} else {
+			a = append(a, "--ro-bind", m.path, m.path)
+		}
 	}
 	// Lock files that do not exist yet cannot be bound; git falls back
 	// where it needs them (packed-refs rewrites fail, commits do not).
@@ -133,11 +162,19 @@ func (b *bwrap) command(s *Sandbox, argv []string, cwd string, env []string) (*e
 		w.Write(b.filter)
 		w.Close()
 	}()
-	args := append(append([]string(nil), b.args...), "--chdir", cwd, "--seccomp", "3", "--",
+	// bwrap itself runs with a fixed minimal environment, so no loader
+	// variable reaches it before the namespaces exist; the sandbox's
+	// environment is set for the inner process only.
+	args := append(append([]string(nil), b.args...), "--clearenv")
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		args = append(args, "--setenv", k, v)
+	}
+	args = append(args, "--chdir", cwd, "--seccomp", "3", "--",
 		innerInit, InitArg, strconv.Itoa(innerProxyPort), innerProxy, "--")
 	args = append(args, argv...)
 	cmd := exec.Command(b.bin, args...)
-	cmd.Env = env
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.ExtraFiles = []*os.File{r}
 	return cmd, func() { r.Close() }, nil
 }

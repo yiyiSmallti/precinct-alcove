@@ -1,9 +1,15 @@
 package sandbox
 
-// InitArg is the first argument with which the Alcove binary runs as the
-// init process of a Linux sandbox (InitMain). main dispatches on it before
-// anything else starts.
-const InitArg = "__alcove-sandbox-init"
+import "github.com/yiyiSmallti/precinct-alcove/internal/sandbox/sbinit"
+
+// InitArg, InitBinary, IsInit and InitMain are sbinit's, for cmd/alcove.
+const (
+	InitArg    = sbinit.InitArg
+	InitBinary = sbinit.InitBinary
+)
 
 // IsInit reports whether args ask for InitMain.
-func IsInit(args []string) bool { return len(args) > 1 && args[1] == InitArg }
+func IsInit(args []string) bool { return sbinit.IsInit(args) }
+
+// InitMain runs the sandbox's init process and exits.
+func InitMain(args []string) { sbinit.InitMain(args) }

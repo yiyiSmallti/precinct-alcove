@@ -26,6 +26,7 @@ func (a *App) newSandboxes() *sandbox.Manager {
 		RunDir:   a.Layout.RunDir(),
 		Secrets:  a.cfg.Secrets,
 		Upstream: a.sandboxUpstream,
+		InitExe:  a.cfg.SandboxInit,
 	})
 }
 

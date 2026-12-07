@@ -74,8 +74,8 @@ type Config struct {
 	// Upstream returns the user's HTTP proxy for outbound traffic and
 	// whether a host bypasses it; nil connects directly.
 	Upstream func(ctx context.Context) (proxy *url.URL, bypass func(host string) bool, err error)
-	// InitExe is the executable that runs InitMain inside a Linux sandbox
-	// (the Alcove binary itself); "" uses os.Executable.
+	// InitExe is the executable that runs InitMain inside a Linux sandbox;
+	// "" uses alcove-sandbox-init next to Alcove, else Alcove itself.
 	InitExe string
 }
 
@@ -99,11 +99,24 @@ func (m *Manager) BotDir(botID string) string { return filepath.Join(m.cfg.DataD
 // Home is the bot's writable home on this device.
 func (m *Manager) Home(botID string) string { return filepath.Join(m.BotDir(botID), "home") }
 
-// Get returns an open or ended sandbox by id.
+// Get returns an open sandbox by id; ended ones are forgotten.
 func (m *Manager) Get(id string) *Sandbox {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.all[id]
+}
+
+// CloseAll ends every open sandbox (the host is quitting).
+func (m *Manager) CloseAll() {
+	m.mu.Lock()
+	open := make([]*Sandbox, 0, len(m.all))
+	for _, s := range m.all {
+		open = append(open, s)
+	}
+	m.mu.Unlock()
+	for _, s := range open {
+		s.end("closed", "Alcove 退出")
+	}
 }
 
 // Status is a sandbox's lifecycle. State is open, closed or failed; a
@@ -137,6 +150,7 @@ type Sandbox struct {
 	mu      sync.Mutex
 	status  Status
 	running map[*exec.Cmd]struct{}
+	execs   sync.WaitGroup
 	timer   *time.Timer
 	ended   chan struct{}
 }
@@ -236,12 +250,14 @@ func (m *Manager) Open(ctx context.Context, pol Policy, onEnd func(Status)) (*Sa
 	}
 	rec.write(map[string]any{"event": "open", "sandboxId": id, "botId": pol.BotID, "cardId": pol.CardID, "platform": plat.kind(),
 		"home": s.home, "worktree": pol.Worktree, "network": pol.Network, "secrets": names, "wallTime": pol.WallTime.String()})
-	s.timer = time.AfterFunc(pol.WallTime, func() {
-		s.end("failed", fmt.Sprintf("超过墙钟上限 %s，已终止沙盒里的全部进程", humanDuration(pol.WallTime)))
-	})
 	m.mu.Lock()
 	m.all[id] = s
 	m.mu.Unlock()
+	s.mu.Lock()
+	s.timer = time.AfterFunc(pol.WallTime, func() {
+		s.end("failed", fmt.Sprintf("超过墙钟上限 %s，已终止沙盒里的全部进程", humanDuration(pol.WallTime)))
+	})
+	s.mu.Unlock()
 	return s, nil
 }
 
@@ -280,14 +296,28 @@ func (s *Sandbox) end(state, reason string) {
 			_ = proctree.KillTree(cmd)
 		}
 	}
+	timer := s.timer
 	s.mu.Unlock()
-	if s.timer != nil {
-		s.timer.Stop()
+	if timer != nil {
+		timer.Stop()
 	}
 	s.proxy.close()
+	// Let the killed commands write their exit before the record closes.
+	waited := make(chan struct{})
+	go func() { s.execs.Wait(); close(waited) }()
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+	}
 	s.record.write(map[string]any{"event": "end", "state": state, "reason": reason})
 	s.record.close()
 	os.RemoveAll(filepath.Join(s.m.cfg.RunDir, "sandbox", st.ID))
+	s.mu.Lock()
+	s.env = nil
+	s.mu.Unlock()
+	s.m.mu.Lock()
+	delete(s.m.all, st.ID)
+	s.m.mu.Unlock()
 	close(s.ended)
 	if s.onEnd != nil {
 		s.onEnd(st)
@@ -338,14 +368,16 @@ func (s *Sandbox) Exec(ctx context.Context, req ExecRequest) (Result, error) {
 		}
 		cwd = c
 	}
+	s.mu.Lock()
 	env := append([]string(nil), s.env...)
+	s.mu.Unlock()
 	keys := make([]string, 0, len(req.Env))
 	for k := range req.Env {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if !envName.MatchString(k) || reservedEnv[k] || isProxyVar(k) || strings.HasPrefix(k, "ALCOVE_") || s.secretEnv(k) {
+		if !envName.MatchString(k) || reservedEnv[k] || isProxyVar(k) || loaderVar(k) || strings.HasPrefix(k, "ALCOVE_") || s.secretEnv(k) {
 			return Result{}, fmt.Errorf("不能设置环境变量 %s", k)
 		}
 		env = append(env, k+"="+req.Env[k])
@@ -373,7 +405,9 @@ func (s *Sandbox) Exec(ctx context.Context, req ExecRequest) (Result, error) {
 		return Result{}, fmt.Errorf("沙盒启动失败：%w", err)
 	}
 	s.running[cmd] = struct{}{}
+	s.execs.Add(1)
 	s.mu.Unlock()
+	defer s.execs.Done()
 	s.record.write(map[string]any{"event": "exec", "argv": req.Argv, "cwd": cwd})
 
 	var killReason string
@@ -496,8 +530,8 @@ func (s *Sandbox) loadSecrets() error {
 		}
 		seen[name] = true
 		env := SecretEnv(name)
-		if reservedEnv[env] || isProxyVar(env) || strings.HasPrefix(env, "ALCOVE_") {
-			return fmt.Errorf("密钥名 %s 和沙盒保留的环境变量冲突", name)
+		if reservedEnv[env] || isProxyVar(env) || loaderVar(env) || strings.HasPrefix(env, "ALCOVE_") || s.secretEnv(env) {
+			return fmt.Errorf("密钥名 %s 和沙盒保留的或另一把密钥的环境变量冲突", name)
 		}
 		if s.m.cfg.Secrets == nil {
 			return fmt.Errorf("这台设备没有密钥 %s", name)
@@ -560,6 +594,13 @@ func (s *Sandbox) baseEnv() []string {
 	return env
 }
 
+// loaderVar names variables the dynamic loader of the sandbox launcher or
+// a process inside would act on.
+func loaderVar(k string) bool {
+	u := strings.ToUpper(k)
+	return strings.HasPrefix(u, "LD_") || strings.HasPrefix(u, "DYLD_")
+}
+
 func isProxyVar(k string) bool {
 	switch strings.ToUpper(k) {
 	case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
@@ -587,7 +628,6 @@ type capture struct {
 	mu     sync.Mutex
 	hold   []byte
 	keep   strings.Builder
-	cut    bool
 }
 
 func newCapture(stream string, s *Sandbox, on func(string, []byte)) *capture {
@@ -597,24 +637,50 @@ func newCapture(stream string, s *Sandbox, on func(string, []byte)) *capture {
 func (c *capture) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// hold is raw output not emitted yet. Emit up to a cut that no secret
+	// occurrence spans, keeping as many bytes as a secret could still
+	// complete; redaction runs on whole occurrences only.
 	c.hold = append(c.hold, p...)
-	text := c.s.redact(string(c.hold))
+	raw := string(c.hold)
 	h := 0
 	for _, v := range c.s.secrets {
 		if n := len(v.value) - 1; n > h {
 			h = n
 		}
 	}
-	if h > len(text) {
-		h = len(text)
+	cut := len(raw) - h
+	if cut < 0 {
+		cut = 0
 	}
-	// Do not split a UTF-8 sequence or a marker between emit and hold.
-	cut := len(text) - h
-	for cut > 0 && cut < len(text) && text[cut]&0xC0 == 0x80 {
+	for moved := true; moved && cut > 0; {
+		moved = false
+		for _, v := range c.s.secrets {
+			lo := cut - len(v.value) + 1
+			if lo < 0 {
+				lo = 0
+			}
+			hi := cut + len(v.value) - 1
+			if hi > len(raw) {
+				hi = len(raw)
+			}
+			for off := lo; off < hi; {
+				i := strings.Index(raw[off:hi], v.value)
+				if i < 0 {
+					break
+				}
+				if at := off + i; at < cut && at+len(v.value) > cut {
+					cut, moved = at, true
+					break
+				}
+				off += i + 1
+			}
+		}
+	}
+	for cut > 0 && cut < len(raw) && raw[cut]&0xC0 == 0x80 {
 		cut--
 	}
-	c.emit(text[:cut])
-	c.hold = []byte(text[cut:])
+	c.emit(c.s.redact(raw[:cut]))
+	c.hold = []byte(raw[cut:])
 	return len(p), nil
 }
 
@@ -637,7 +703,6 @@ func (c *capture) emit(text string) {
 		t := c.keep.String()
 		c.keep.Reset()
 		c.keep.WriteString(t[len(t)-MaxOutput:])
-		c.cut = true
 	}
 }
 
@@ -675,17 +740,35 @@ func openRecord(path string, redact func(string) string) (*record, error) {
 }
 
 func (r *record) write(v map[string]any) {
+	for k, x := range v {
+		v[k] = r.clean(x)
+	}
 	v["at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	b, err := json.Marshal(v)
 	if err != nil {
 		return
 	}
-	line := r.redact(string(b))
+	// Values were redacted before encoding, so JSON escapes cannot hide one.
+	line := string(b)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.f != nil {
 		_, _ = r.f.WriteString(line + "\n")
 	}
+}
+
+func (r *record) clean(x any) any {
+	switch t := x.(type) {
+	case string:
+		return r.redact(t)
+	case []string:
+		out := make([]string, len(t))
+		for i, v := range t {
+			out[i] = r.redact(v)
+		}
+		return out
+	}
+	return x
 }
 
 func (r *record) close() {

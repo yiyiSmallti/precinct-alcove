@@ -1,41 +1,43 @@
 # Bot 沙盒（ADR 0012 B3）：文件、网络白名单、密钥、墙钟上限
 
-darwin/arm64 · 沙盒 seatbelt · 2026-12-07T18:48:43Z
+darwin/arm64 · 沙盒 seatbelt · 2026-12-07T18:59:51Z
 
 复现：`go test -tags e2e ./e2e -run '^TestBotSandbox$' -count=1 -v`（Linux 需要 bubblewrap 和允许非特权用户命名空间）。经 `app.New` 起的宿主调用 `App.SetBotSecret` 与 `App.Sandboxes.Open/Exec`；网络只用本机回环上的 HTTP/HTTPS 服务，白名单用主机名区分。
 
 | 步骤 | 结果 | 说明 |
 | --- | --- | --- |
 | 密钥只登记名字 | PASS | [github-token] |
-| 打开沙盒 | PASS | sb-2670df90107269ef，home=/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae3950083123/data/bots/weekly-report/home |
-| 写 ~/.ssh 被拒 | PASS | exit=1，宿主上探针文件不存在=true，stderr=/bin/sh: /Users/a1/.ssh/alcove-sandbox-probe-5c3126a350c3: Operation not permitted |
+| 打开沙盒 | PASS | sb-6ae96d9e7e9ebe18，home=/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae1425456830/data/bots/weekly-report/home |
+| 沙盒里的命令能跑 | PASS | sandbox-ok |
+| 写 ~/.ssh 被拒 | PASS | exit=1，宿主上探针文件不存在=true，stderr=/bin/sh: /Users/a1/.ssh/alcove-sandbox-probe-a637c469dced: Operation not permitted |
 | 列 ~/.ssh 被拒 | PASS | exit=1，stderr=ls: /Users/a1/.ssh: Operation not permitted |
-| 读 Alcove 数据目录里别的东西被拒 | PASS | identity.json：exit=1，stderr=cat: /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae3950083123/data/identity.json: Operation not permitted |
+| 读 Alcove 数据目录里别的东西被拒 | PASS | identity.json：exit=1，stderr=cat: /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae1425456830/data/identity.json: Operation not permitted |
 | 写 bot 自己的 home | PASS | note |
-| 写主检出（worktree 之外）被拒 | PASS | exit=1，stderr=/bin/sh: /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae3950083123/repo/README.md: Operation not permitted |
-| 在卡片 worktree 里写文件并提交 | PASS | exit=0，宿主上 alcove/card-1：a137b34 card work；stderr= |
-| 白名单内（HTTP，localhost）通过 | PASS | hello from localhost:49370 |
-| 白名单内（HTTPS CONNECT，localhost）通过 | PASS | hello from localhost:49371 |
+| 写主检出（worktree 之外）被拒 | PASS | exit=1，stderr=/bin/sh: /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae1425456830/repo/README.md: Operation not permitted |
+| 在卡片 worktree 里写文件并提交 | PASS | exit=0，宿主上 alcove/card-1：171f699 card work；stderr= |
+| 白名单内（HTTP，localhost）通过 | PASS | hello from localhost:65173 |
+| 白名单内（HTTPS CONNECT，localhost）通过 | PASS | hello from localhost:65174 |
 | 白名单外（同一服务的 IP 127.0.0.1）被拒 | PASS | HTTP 403  |
 | 白名单外域名（HTTPS 与 HTTP，相似后缀）被拒 | PASS | curl: (56) CONNECT tunnel failed, response 403
 
 403 |
-| 绕过代理直连被拒 | PASS | exit=7，服务端收到直连=false，stderr=curl: (7) Failed to connect to 127.0.0.1 port 49370 after 0 ms: Couldn't connect to server |
+| 绕过代理直连被拒 | PASS | exit=7，服务端收到直连=false，stderr=curl: (7) Failed to connect to 127.0.0.1 port 65173 after 0 ms: Couldn't connect to server |
 | 密钥在环境变量里 | PASS | len=40
 token=«secret:github-token» |
 | 结果里只有记号（跨两次写入的值也替换） | PASS | len=40
 token=«secret:github-token» / err=«secret:github-token» |
 | 流式输出里只有记号 | PASS | len=40
-token=«secret:github-token»
-err=«secret:github-token» |
+token=err=«secret:github-token»
+«secret:github-token» |
 | 经沙盒读文件也替换密钥 | PASS | «secret:github-token» |
 | 请求不能改写密钥或代理变量 | PASS | 不能设置环境变量 GITHUB_TOKEN |
+| 请求不能设置加载器变量（LD_*、DYLD_*） | PASS | 不能设置环境变量 LD_PRELOAD |
 | 单条命令超时被杀、沙盒仍可用 | PASS | 命令超过时限 500ms，已终止 |
 | 关闭沙盒 | PASS | closed |
 | 超时被杀 | PASS | 用时 2s，exit=-1 |
 | 卡片标失败并写明原因 | PASS | onEnd: failed：超过墙钟上限 2 秒，已终止沙盒里的全部进程 |
 | 超时后沙盒里的进程都已结束 | PASS | ps 里没有 sleep 60/61 |
 | 失败后不再接受命令 | PASS | 沙盒已结束：超过墙钟上限 2 秒，已终止沙盒里的全部进程 |
-| 运行记录里只有记号、没有密钥原文 | PASS | card-1-sb-2670df90107269ef.jsonl |
+| 运行记录里只有记号、没有密钥原文 | PASS | card-1-sb-6ae96d9e7e9ebe18.jsonl |
 | 运行记录写明网络放行与拒绝 | PASS | network 事件 |
 | 运行记录写明失败原因 | PASS | end 事件 |

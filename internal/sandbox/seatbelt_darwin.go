@@ -74,7 +74,6 @@ func (sb *seatbelt) prepare(s *Sandbox, runDir string) error {
 		}
 	}
 	w("(allow file-read* %s)", subpaths(read))
-	w("(deny file-read* file-write* %s)", subpaths(systemDeny))
 	w("(allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/ptmx\") (regex #\"^/dev/ttys[0-9]+$\") (regex #\"^/dev/fd/\"))")
 	if len(s.readable) > 0 {
 		w("(allow file-read* %s)", subpaths(s.readable))
@@ -87,6 +86,8 @@ func (sb *seatbelt) prepare(s *Sandbox, runDir string) error {
 		}
 		w("(allow file-read* file-write* %s)", strings.Join(lits, " "))
 	}
+	// Last, so no allow above can reopen them.
+	w("(deny file-read* file-write* %s)", subpaths(systemDeny))
 	// No direct network: only the host proxy's loopback port.
 	w("(allow system-socket)")
 	w("(allow network-outbound (remote ip \"localhost:%d\"))", s.proxy.port())
@@ -98,6 +99,8 @@ func (sb *seatbelt) command(s *Sandbox, argv []string, cwd string, env []string)
 	args := append([]string{"-f", sb.profile, "--"}, argv...)
 	cmd := exec.Command(sandboxExec, args...)
 	cmd.Dir = cwd
+	// sandbox-exec is a platform binary: the loader ignores DYLD_* for it,
+	// and Exec refuses them for what runs inside.
 	cmd.Env = env
 	return cmd, func() {}, nil
 }

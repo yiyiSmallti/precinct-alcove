@@ -55,6 +55,23 @@ func allowed(list []string, host string) bool {
 	return false
 }
 
+// exactly reports whether host is listed by name, not through a wildcard.
+func exactly(list []string, host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	for _, e := range list {
+		if strings.ToLower(e) == host {
+			return true
+		}
+	}
+	return false
+}
+
+// internal reports addresses a wildcard or "*" entry must not reach: the
+// device itself and its local networks.
+func internal(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast()
+}
+
 // proxy is the per-sandbox HTTP(S) proxy on the host: CONNECT for HTTPS and
 // absolute-form requests for plain HTTP, admitted by host name only.
 type proxy struct {
@@ -75,6 +92,9 @@ func startProxy(ctx context.Context, runDir string, allow []string, up func(cont
 		u, bypass, err := up(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("读取网络代理设置失败：%w", err)
+		}
+		if u != nil && u.Scheme != "http" {
+			return nil, errors.New("沙盒的上游网络代理只支持 http://")
 		}
 		p.upstream, p.bypass = u, bypass
 	}
@@ -157,7 +177,13 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, h := range []string{"Proxy-Connection", "Proxy-Authorization", "Connection", "Keep-Alive", "Te", "Trailer", "Upgrade"} {
 		out.Header.Del(h)
 	}
-	tr := &http.Transport{DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 30 * time.Second}).DialContext}
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+		h, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		return p.direct(ctx, h, port)
+	}}
 	if p.upstream != nil && (p.bypass == nil || !p.bypass(host)) {
 		tr.Proxy = http.ProxyURL(p.upstream)
 	}
@@ -184,7 +210,7 @@ func (p *proxy) connect(w http.ResponseWriter, r *http.Request) {
 		p.deny(w, host)
 		return
 	}
-	target, err := p.dial(r.Context(), net.JoinHostPort(host, port), host)
+	target, err := p.dial(r.Context(), host, port)
 	if err != nil {
 		p.log(host, true, "连接失败："+err.Error())
 		http.Error(w, "alcove sandbox: "+err.Error(), http.StatusBadGateway)
@@ -213,22 +239,68 @@ func (p *proxy) connect(w http.ResponseWriter, r *http.Request) {
 	if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
 		return
 	}
+	// Pass half-closes on, so a response after the client's EOF arrives.
 	done := make(chan struct{}, 2)
-	go func() { io.Copy(target, buf); done <- struct{}{} }()
-	go func() { io.Copy(client, target); done <- struct{}{} }()
+	go func() { io.Copy(target, buf); closeWrite(target); done <- struct{}{} }()
+	go func() { io.Copy(client, target); closeWrite(client); done <- struct{}{} }()
+	<-done
 	<-done
 }
 
-// dial reaches addr directly or through the user's HTTP proxy.
-func (p *proxy) dial(ctx context.Context, addr, host string) (net.Conn, error) {
-	d := &net.Dialer{Timeout: 30 * time.Second}
-	if p.upstream == nil || (p.bypass != nil && p.bypass(host)) {
-		return d.DialContext(ctx, "tcp", addr)
+func closeWrite(c net.Conn) {
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		cw.CloseWrite()
+	} else {
+		c.Close()
 	}
+}
+
+// direct connects to host:port itself. A host admitted only through a
+// wildcard or "*" may not resolve to this device or its local networks;
+// the checked address is the one dialled.
+func (p *proxy) direct(ctx context.Context, host, port string) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 30 * time.Second}
+	if ip := net.ParseIP(host); ip != nil {
+		return d.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	if len(addrs) == 0 {
+		return nil, errors.New("解析不到地址")
+	}
+	if !exactly(p.allow, host) {
+		for _, a := range addrs {
+			if internal(a.IP) {
+				p.log(host, false, "解析到本机或内网地址 "+a.IP.String())
+				return nil, fmt.Errorf("%s 解析到本机或内网地址，只有按名字列进白名单才放行", host)
+			}
+		}
+	}
+	var last error
+	for _, a := range addrs {
+		c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(a.IP.String(), port))
+		if err == nil {
+			return c, nil
+		}
+		last = err
+	}
+	return nil, last
+}
+
+// dial reaches host:port directly or through the user's HTTP proxy.
+func (p *proxy) dial(ctx context.Context, host, port string) (net.Conn, error) {
+	if p.upstream == nil || (p.bypass != nil && p.bypass(host)) {
+		return p.direct(ctx, host, port)
+	}
+	addr := net.JoinHostPort(host, port)
+	d := &net.Dialer{Timeout: 30 * time.Second}
 	c, err := d.DialContext(ctx, "tcp", p.upstream.Host)
 	if err != nil {
 		return nil, err
 	}
+	c.SetDeadline(time.Now().Add(30 * time.Second))
 	req := "CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n"
 	if u := p.upstream.User; u != nil {
 		pw, _ := u.Password()
@@ -249,6 +321,7 @@ func (p *proxy) dial(ctx context.Context, addr, host string) (net.Conn, error) {
 		c.Close()
 		return nil, errors.New("上游代理拒绝：" + resp.Status)
 	}
+	c.SetDeadline(time.Time{})
 	if br.Buffered() > 0 {
 		return &bufConn{Conn: c, r: br}, nil
 	}

@@ -42,22 +42,23 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 )
 
-// TestMain lets this test binary serve as the Linux sandbox's init process,
-// as the Alcove binary does in cmd/alcove.
-func TestMain(m *testing.M) {
-	if sandbox.IsInit(os.Args) {
-		sandbox.InitMain(os.Args)
-	}
-	os.Exit(m.Run())
-}
-
 func TestBotSandbox(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("bot sandbox: macOS and Linux only in phase B3")
 	}
 	work := shortTemp(t)
+	// Linux: the stand-alone init binary that ships next to Alcove.
+	initExe := ""
+	if runtime.GOOS == "linux" {
+		initExe = filepath.Join(work, sandbox.InitBinary)
+		build := exec.Command("go", "build", "-o", initExe, "../cmd/alcove-sandbox-init")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", sandbox.InitBinary, err, out)
+		}
+	}
 	a, err := app.New(app.Config{DataDir: filepath.Join(work, "data"), AlcoveVersion: alcoveVersion,
-		Secrets: &memSecrets{m: map[string][]byte{}}, MeshListenAddr: "-"})
+		Secrets: &memSecrets{m: map[string][]byte{}}, MeshListenAddr: "-", SandboxInit: initExe})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,30 +138,42 @@ func TestBotSandbox(t *testing.T) {
 		return s
 	}
 
+	// A denial only counts when the sandbox ran the command and the system
+	// refused the operation, not when the command never started.
+	res := run(`echo sandbox-ok`, nil)
+	if !check2(r, "沙盒里的命令能跑", res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == "sandbox-ok", short(res.Stdout+res.Stderr)) {
+		t.FailNow()
+	}
+	refused := func(res sandbox.Result) bool {
+		e := strings.ToLower(res.Stderr + res.Stdout)
+		return res.ExitCode != 0 && (strings.Contains(e, "operation not permitted") || strings.Contains(e, "permission denied") ||
+			strings.Contains(e, "read-only file system") || strings.Contains(e, "no such file or directory"))
+	}
+
 	// --- files ---
 	home, _ := os.UserHomeDir()
 	ssh := filepath.Join(home, ".ssh")
 	probe := filepath.Join(ssh, "alcove-sandbox-probe-"+randHex(6))
 	_, statErr := os.Stat(ssh)
-	res := run(fmt.Sprintf(`mkdir -p %q; echo probe > %q`, ssh, probe), nil)
+	res = run(fmt.Sprintf(`mkdir -p %q; echo probe > %q`, ssh, probe), nil)
 	_, leaked := os.Stat(probe)
 	if leaked == nil {
 		os.Remove(probe)
 	}
-	check("写 ~/.ssh 被拒", res.ExitCode != 0 && leaked != nil, fmt.Sprintf("exit=%d，宿主上探针文件不存在=%v，stderr=%s", res.ExitCode, leaked != nil, short(res.Stderr)))
+	check("写 ~/.ssh 被拒", refused(res) && leaked != nil, fmt.Sprintf("exit=%d，宿主上探针文件不存在=%v，stderr=%s", res.ExitCode, leaked != nil, short(res.Stderr)))
 	if statErr == nil {
 		res = run(fmt.Sprintf(`ls %q`, ssh), nil)
-		check("列 ~/.ssh 被拒", res.ExitCode != 0 && !strings.Contains(res.Stdout, "id_"), fmt.Sprintf("exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
+		check("列 ~/.ssh 被拒", refused(res) && !strings.Contains(res.Stdout, "id_"), fmt.Sprintf("exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
 	} else {
 		r.skip("列 ~/.ssh 被拒", "这台机器没有 ~/.ssh")
 	}
 	settings := filepath.Join(work, "data", "identity.json")
 	res = run(fmt.Sprintf(`cat %q`, settings), nil)
-	check("读 Alcove 数据目录里别的东西被拒", res.ExitCode != 0 && res.Stdout == "", fmt.Sprintf("identity.json：exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
+	check("读 Alcove 数据目录里别的东西被拒", refused(res) && res.Stdout == "", fmt.Sprintf("identity.json：exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
 	res = run(`echo note > "$HOME/note.txt" && cat "$HOME/note.txt"`, nil)
 	check("写 bot 自己的 home", res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == "note", short(res.Stdout+res.Stderr))
 	res = run(fmt.Sprintf(`echo x >> %q`, filepath.Join(repo, "README.md")), nil)
-	check("写主检出（worktree 之外）被拒", res.ExitCode != 0, fmt.Sprintf("exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
+	check("写主检出（worktree 之外）被拒", refused(res), fmt.Sprintf("exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
 	gitEnv := map[string]string{"GIT_AUTHOR_NAME": "bot", "GIT_AUTHOR_EMAIL": "bot@example.invalid", "GIT_COMMITTER_NAME": "bot", "GIT_COMMITTER_EMAIL": "bot@example.invalid", "GIT_CONFIG_NOSYSTEM": "1"}
 	res = run(fmt.Sprintf(`cd %q && echo change > card.txt && git add card.txt && git commit -qm "card work" && git log --oneline -1`, wt), gitEnv)
 	out, _ := exec.Command("git", "-C", repo, "log", "--oneline", "-1", "alcove/card-1").Output()
@@ -177,7 +190,7 @@ func TestBotSandbox(t *testing.T) {
 	check("白名单外域名（HTTPS 与 HTTP，相似后缀）被拒", strings.Contains(res.Stdout, "403") && strings.HasSuffix(strings.TrimSpace(res.Stdout), "403"), short(res.Stdout))
 	res = run(fmt.Sprintf(`curl -sS -m 5 --noproxy '*' http://127.0.0.1:%s/direct`, plainPort), nil)
 	_, directHit := hits.Load("127.0.0.1:" + plainPort)
-	check("绕过代理直连被拒", res.ExitCode != 0 && !directHit, fmt.Sprintf("exit=%d，服务端收到直连=%v，stderr=%s", res.ExitCode, directHit, short(res.Stderr)))
+	check("绕过代理直连被拒", res.ExitCode != 0 && strings.Contains(res.Stderr, "curl:") && !directHit, fmt.Sprintf("exit=%d，服务端收到直连=%v，stderr=%s", res.ExitCode, directHit, short(res.Stderr)))
 
 	// --- secrets ---
 	var streamed strings.Builder
@@ -199,6 +212,9 @@ func TestBotSandbox(t *testing.T) {
 	check("经沙盒读文件也替换密钥", err == nil && strings.TrimSpace(content) == "note" && leak == marker, short(leak))
 	_, err = sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"true"}, Env: map[string]string{"GITHUB_TOKEN": "x"}})
 	check("请求不能改写密钥或代理变量", err != nil, fmt.Sprint(err))
+	_, err = sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"true"}, Env: map[string]string{"LD_PRELOAD": filepath.Join(sb.Home(), "x.so")}})
+	_, err2 := sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"true"}, Env: map[string]string{"DYLD_INSERT_LIBRARIES": filepath.Join(sb.Home(), "x.dylib")}})
+	check("请求不能设置加载器变量（LD_*、DYLD_*）", err != nil && err2 != nil, fmt.Sprint(err))
 
 	// --- per-command timeout leaves the sandbox open ---
 	res, err = sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sleep", "20"}, Timeout: 500 * time.Millisecond})
@@ -236,6 +252,15 @@ func TestBotSandbox(t *testing.T) {
 	if strings.Contains(os.Getenv("ALCOVE_E2E_SHOW_RECORD"), "1") {
 		t.Log(all)
 	}
+}
+
+func check2(r *report, name string, ok bool, detail string) bool {
+	var err error
+	if !ok {
+		err = fmt.Errorf("assertion failed")
+	}
+	r.step(name, err, detail)
+	return ok
 }
 
 // recordHas reports whether one line of the run record has every part.

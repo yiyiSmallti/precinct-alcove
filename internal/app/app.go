@@ -47,8 +47,11 @@ type Config struct {
 	TrustedKeys     []ed25519.PublicKey // first entry is the built-in first-party key
 	AllowUnsigned   bool
 	Secrets         credentials.SecretStore // nil: the system credential store
-	Answerer        alrt.Answerer           // approval cards and question forms
-	SidecarUI       sidecar.UISink
+	// SandboxInit is the Linux bot sandbox's init executable; "" finds it
+	// next to Alcove (sandbox.Config.InitExe).
+	SandboxInit string
+	Answerer    alrt.Answerer // approval cards and question forms
+	SidecarUI   sidecar.UISink
 	// Browser is the window's browser (browser capability); nil: none.
 	Browser sidecar.Browser
 	Inbox   func(plugin string, item json.RawMessage) error
@@ -415,7 +418,7 @@ func (a *App) Start(ctx context.Context) error {
 	return nil
 }
 
-// Close stops sidecars and runtimes.
+// Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
 	ctx := context.Background()
 	if a.Mesh != nil {
@@ -424,6 +427,7 @@ func (a *App) Close() {
 	a.queueClose()
 	a.Sidecars.StopAll(ctx)
 	a.Runtimes.StopAll()
+	a.Sandboxes.CloseAll()
 	_ = os.RemoveAll(filepath.Join(a.Layout.RunDir(), "pins"))
 	a.pluginChan.close()
 	if a.cancel != nil {
