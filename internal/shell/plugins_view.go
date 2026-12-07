@@ -390,11 +390,17 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		s.pageLinkBar(c, pal, name, others, "插件详情")
 	})
 	// What the plugin (a market) asks to install or update waits on the
-	// user over its page, not scrolled away above the button clicked.
+	// user over its page, not scrolled away above the button clicked. A
+	// card asking for many capabilities scrolls in its own region, so its
+	// buttons stay reachable in a short window.
 	if s.plan != nil && s.planFrom == name {
-		ui.Column(c).Key("plan").Padding(16, 40, 4).Shrink(0).Children(func() {
-			// The width of the page's column under it (760 less its padding).
-			ui.Column(c).MaxWidth(680).Children(func() { s.planCard(c, pal, s.plan) })
+		ui.Column(c).Key("plan").Shrink(0).MaxHeightPercent(70).Children(func() {
+			ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
+				ui.Column(c).Padding(16, 40, 4).Children(func() {
+					// The width of the page's column under it (760 less its padding).
+					ui.Column(c).MaxWidth(680).Children(func() { s.planCard(c, pal, s.plan) })
+				})
+			})
 		})
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
