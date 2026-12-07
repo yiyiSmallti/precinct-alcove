@@ -1,0 +1,1325 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+)
+
+// Bots are contacts and the board gives them work (ADR 0012, B1–B2). A bot's
+// brain lives on its home device; this file keeps the host's side: the
+// registry, each conversation as this device shows it, the cards kept here,
+// what the other devices last said of their bots and cards, and what waits
+// for a home device that is offline.
+
+// BoardPlugin is the panel source of workspace cards (task panel rows).
+const BoardPlugin = "alcove/board"
+
+// DefaultBotRetry is how often the host retries what waits: a home device
+// offline, a brain not running.
+const DefaultBotRetry = 15 * time.Second
+
+type botsState struct {
+	mu sync.Mutex
+	// peers is what each other device last reported (snapshot).
+	peers map[string]*peerBots
+	// online is whether a home device answered last time.
+	online map[string]bool
+	// outbox waits for homes that were offline.
+	outbox []botOut
+	// fired is when each schedule trigger last made a card.
+	fired map[string]time.Time
+	kick  chan struct{}
+	// pumping serializes the pump.
+	pumping sync.Mutex
+}
+
+type peerBots struct {
+	DeviceName string            `json:"deviceName"`
+	Bots       []mesh.BotSummary `json:"bots"`
+	Cards      []board.Card      `json:"cards"`
+	Seen       time.Time         `json:"seen"`
+	Dirty      bool              `json:"-"`
+}
+
+// botOut is one call waiting for its home device.
+type botOut struct {
+	Home   string                  `json:"home"`
+	Bot    string                  `json:"bot,omitempty"`
+	Send   *mesh.BotSendRequest    `json:"send,omitempty"`
+	Create *mesh.CardCreateRequest `json:"create,omitempty"`
+	Update *mesh.CardUpdateRequest `json:"update,omitempty"`
+	At     time.Time               `json:"at"`
+}
+
+func (a *App) contactsDir() string { return filepath.Join(a.Layout.Root, "contacts") }
+
+func (a *App) botRetry() time.Duration {
+	if a.cfg.BotRetry > 0 {
+		return a.cfg.BotRetry
+	}
+	return DefaultBotRetry
+}
+
+func (a *App) now() time.Time {
+	if a.cfg.Clock != nil {
+		return a.cfg.Clock().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (a *App) initBots() {
+	a.Bots = &bots.Store{Dir: filepath.Join(a.Layout.Root, "bots"), Device: a.Identity.ID}
+	a.Board = &board.Store{Path: filepath.Join(a.Layout.Root, "board", "cards.json")}
+	a.Chats = &bots.Chats{Dir: a.contactsDir()}
+	st := &a.bots
+	st.peers = map[string]*peerBots{}
+	st.online = map[string]bool{}
+	st.fired = map[string]time.Time{}
+	st.kick = make(chan struct{}, 1)
+	_ = fsutil.ReadJSON(filepath.Join(a.contactsDir(), "peers.json"), &st.peers)
+	_ = fsutil.ReadJSON(filepath.Join(a.contactsDir(), "outbox.json"), &st.outbox)
+	_ = fsutil.ReadJSON(filepath.Join(a.Layout.Root, "board", "schedule.json"), &st.fired)
+	if st.peers == nil {
+		st.peers = map[string]*peerBots{}
+	}
+	if st.fired == nil {
+		st.fired = map[string]time.Time{}
+	}
+	if err := a.Bots.Seed(); err != nil {
+		a.pluginLog("host", "warn", "adding the first-party bots: "+err.Error())
+	}
+	a.Mesh.HostNotification = a.meshBotNotification
+	a.Mesh.HostPeerConnected = func(id string, connected bool) {
+		a.bots.mu.Lock()
+		a.bots.online[id] = connected
+		if p := a.bots.peers[id]; p != nil && connected {
+			p.Dirty = true
+		}
+		a.bots.mu.Unlock()
+		if connected {
+			a.kickBots()
+		}
+		a.botsChanged()
+	}
+}
+
+func (a *App) saveBotsLocked() {
+	st := &a.bots
+	if err := fsutil.WriteJSON(filepath.Join(a.contactsDir(), "peers.json"), st.peers, 0o600); err != nil {
+		a.pluginLog("host", "warn", "saving contacts: "+err.Error())
+	}
+	if err := fsutil.WriteJSON(filepath.Join(a.contactsDir(), "outbox.json"), st.outbox, 0o600); err != nil {
+		a.pluginLog("host", "warn", "saving the bots' outbox: "+err.Error())
+	}
+}
+
+func (a *App) kickBots() {
+	select {
+	case a.bots.kick <- struct{}{}:
+	default:
+	}
+}
+
+// botsChanged tells the window (OnBots) and other devices that contacts,
+// conversations or cards changed.
+func (a *App) botsChanged() {
+	if a.OnBots != nil {
+		a.OnBots()
+	}
+}
+
+func (a *App) boardChanged() {
+	a.panelChanged()
+	a.botsChanged()
+	a.broadcastStateChanged("cards")
+}
+
+// runBots is the pump: it delivers what waits, refreshes what other devices
+// said and fires schedule triggers, every botRetry and when kicked.
+func (a *App) runBots(ctx context.Context) {
+	t := time.NewTicker(a.botRetry())
+	defer t.Stop()
+	a.pumpBots(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-a.bots.kick:
+		}
+		a.pumpBots(ctx)
+	}
+}
+
+func (a *App) pumpBots(ctx context.Context) {
+	a.bots.pumping.Lock()
+	defer a.bots.pumping.Unlock()
+	a.fireSchedules()
+	a.deliverLocal(ctx)
+	a.syncPeers(ctx)
+	a.flushOutbox(ctx)
+}
+
+// ---- registry and contacts
+
+// BotInfos are the local bots as their brain gets them.
+func (a *App) BotInfos() ([]sidecar.BotInfo, error) {
+	list, err := a.Bots.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]sidecar.BotInfo, 0, len(list))
+	for _, b := range list {
+		info := sidecar.BotInfo{ID: b.ID, Name: b.SoulName, Signature: b.Signature, Source: b.Source, Home: b.Home, Dir: b.Dir, Persona: b.Persona(), Triggers: b.Triggers}
+		info.Permissions.Assign = append([]string{}, b.Permissions.Assign...)
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// PutBot adds or changes a bot whose home is here.
+func (a *App) PutBot(d bots.Def, soul string) (bots.Bot, error) {
+	b, err := a.Bots.Put(d, soul)
+	if err != nil {
+		return b, err
+	}
+	a.registryChanged()
+	return b, nil
+}
+
+// RemoveBot deletes a contact; withMemory deletes its memory too.
+func (a *App) RemoveBot(id string, withMemory bool) error {
+	if err := a.Bots.Remove(id, withMemory); err != nil {
+		return err
+	}
+	a.registryChanged()
+	return nil
+}
+
+func (a *App) registryChanged() {
+	if list, err := a.BotInfos(); err == nil {
+		a.Sidecars.BotsChanged(list)
+	}
+	a.botsChanged()
+	a.broadcastStateChanged("bots")
+}
+
+// Contact is one row of the contact list.
+type Contact struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Signature string `json:"signature,omitempty"`
+	Avatar    string `json:"avatar,omitempty"`
+	Source    string `json:"source"`
+	Home      string `json:"home"`
+	HomeName  string `json:"homeName"`
+	Pinned    bool   `json:"pinned,omitempty"` // Index
+	// Status is online, busy or offline (design 2); Busy counts cards in
+	// progress, on the devices in BusyOn.
+	Status string        `json:"status"`
+	Busy   int           `json:"busy,omitempty"`
+	BusyOn []string      `json:"busyOn,omitempty"`
+	Last   *bots.Message `json:"last,omitempty"`
+	Unread int           `json:"unread,omitempty"`
+	Queued int           `json:"queued,omitempty"` // the owner's messages waiting for the home
+	Assign []string      `json:"assign,omitempty"`
+}
+
+// localSummaries are this device's bots as contacts see them.
+func (a *App) localSummaries() []mesh.BotSummary {
+	list, _ := a.Bots.List()
+	cards, _ := a.Board.List()
+	out := make([]mesh.BotSummary, 0, len(list))
+	for _, b := range list {
+		s := mesh.BotSummary{ID: b.ID, Name: b.SoulName, Signature: b.Signature, Avatar: b.Avatar, Source: b.Source, Home: b.Home, HomeName: a.Identity.Device, Status: "online", Assign: b.Permissions.Assign}
+		on := map[string]bool{}
+		for _, c := range cards {
+			if c.Assignee == b.ID && (c.State == board.Running || c.State == board.Planning) {
+				s.Busy++
+				dev := c.Device
+				if dev == "" || dev == "auto" || dev == a.Identity.ID {
+					dev = a.Identity.Device
+				}
+				on[dev] = true
+			}
+		}
+		if s.Busy > 0 {
+			s.Status = "busy"
+			for d := range on {
+				s.BusyOn = append(s.BusyOn, d)
+			}
+			sort.Strings(s.BusyOn)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// Contacts is the contact list: Index first, then by latest message.
+func (a *App) Contacts() []Contact {
+	var out []Contact
+	soul, _ := a.Personal.Soul()
+	idx := Contact{ID: bots.IndexID, Name: soul.Name, Signature: "你的助手", Source: bots.SourceFirstParty, Home: a.Identity.ID, HomeName: a.Identity.Device, Pinned: true, Status: "online"}
+	cards, _ := a.Board.List()
+	for _, c := range cards {
+		if c.Assignee == bots.IndexID && (c.State == board.Running || c.State == board.Planning) {
+			idx.Busy++
+		}
+	}
+	if idx.Busy > 0 {
+		idx.Status = "busy"
+	}
+	add := func(s mesh.BotSummary, status string) Contact {
+		c := Contact{ID: s.ID, Name: s.Name, Signature: s.Signature, Avatar: s.Avatar, Source: s.Source, Home: s.Home, HomeName: s.HomeName, Status: status, Busy: s.Busy, BusyOn: s.BusyOn, Assign: s.Assign}
+		if conv, err := a.Chats.Get(s.Home, s.ID); err == nil {
+			c.Last, c.Unread = conv.Last(), conv.Unread()
+			for _, m := range conv.Messages {
+				if m.From == "me" && m.Status == "queued" {
+					c.Queued++
+				}
+			}
+		}
+		return c
+	}
+	var rest []Contact
+	for _, s := range a.localSummaries() {
+		rest = append(rest, add(s, s.Status))
+	}
+	a.bots.mu.Lock()
+	peers := map[string]peerBots{}
+	online := map[string]bool{}
+	for id, p := range a.bots.peers {
+		peers[id] = *p
+		online[id] = a.bots.online[id]
+	}
+	a.bots.mu.Unlock()
+	for id, p := range peers {
+		for _, s := range p.Bots {
+			s.Home, s.HomeName = id, p.DeviceName
+			status := s.Status
+			if !online[id] {
+				status, s.Busy, s.BusyOn = "offline", 0, nil
+			}
+			rest = append(rest, add(s, status))
+		}
+	}
+	sort.SliceStable(rest, func(i, j int) bool {
+		ti, tj := time.Time{}, time.Time{}
+		if rest[i].Last != nil {
+			ti = rest[i].Last.TS
+		}
+		if rest[j].Last != nil {
+			tj = rest[j].Last.TS
+		}
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return rest[i].Name < rest[j].Name
+	})
+	out = append(out, idx)
+	return append(out, rest...)
+}
+
+// findContact resolves a bot id to its home: here first, then the other
+// devices (home narrows it when two devices have bots of one id).
+func (a *App) findContact(id, home string) (mesh.BotSummary, bool) {
+	if id == bots.IndexID {
+		return mesh.BotSummary{ID: id, Home: a.Identity.ID}, true
+	}
+	if home == "" || home == a.Identity.ID {
+		for _, s := range a.localSummaries() {
+			if s.ID == id {
+				return s, true
+			}
+		}
+	}
+	a.bots.mu.Lock()
+	defer a.bots.mu.Unlock()
+	ids := make([]string, 0, len(a.bots.peers))
+	for d := range a.bots.peers {
+		ids = append(ids, d)
+	}
+	sort.Strings(ids)
+	for _, d := range ids {
+		if home != "" && d != home {
+			continue
+		}
+		for _, s := range a.bots.peers[d].Bots {
+			if s.ID == id {
+				s.Home, s.HomeName = d, a.bots.peers[d].DeviceName
+				return s, true
+			}
+		}
+	}
+	return mesh.BotSummary{}, false
+}
+
+// ---- conversations
+
+// BotConversation is one conversation as this device keeps it.
+func (a *App) BotConversation(home, bot string) (bots.Conversation, error) {
+	if home == "" {
+		home = a.Identity.ID
+	}
+	return a.Chats.Get(home, bot)
+}
+
+// MarkBotRead marks a conversation read.
+func (a *App) MarkBotRead(home, bot string) error {
+	if home == "" {
+		home = a.Identity.ID
+	}
+	err := a.Chats.MarkRead(home, bot)
+	a.botsChanged()
+	return err
+}
+
+// SendToBot is the owner's message to a bot (home "" finds it). A bot
+// whose home is offline gets it when the home is back: the message stays
+// queued here (排队). It returns the message id.
+func (a *App) SendToBot(ctx context.Context, home, bot, text string) (string, error) {
+	if strings.TrimSpace(text) == "" {
+		return "", errors.New("消息是空的")
+	}
+	if bot == bots.IndexID {
+		return "", errors.New("和 Index 的对话走她自己的对话视图")
+	}
+	s, ok := a.findContact(bot, home)
+	if !ok {
+		return "", fmt.Errorf("联系人里没有 %q", bot)
+	}
+	id := "m-" + shortRandHex(8)
+	now := a.now()
+	if _, err := a.Chats.Upsert(s.Home, bot, bots.Message{ID: id, From: "me", Kind: "message", Text: text, TS: now, Status: "queued"}); err != nil {
+		return "", err
+	}
+	if s.Home == a.Identity.ID {
+		a.broadcastBotMessage(bot, bots.Message{ID: id, From: "me", Kind: "message", Text: text, TS: now})
+		a.deliverInput(ctx, bot, id, text, now)
+	} else {
+		req := &mesh.BotSendRequest{BotID: bot, ID: id, Text: text, TS: now}
+		a.bots.mu.Lock()
+		a.bots.outbox = append(a.bots.outbox, botOut{Home: s.Home, Bot: bot, Send: req, At: now})
+		a.saveBotsLocked()
+		a.bots.mu.Unlock()
+		a.flushHome(ctx, s.Home)
+	}
+	a.botsChanged()
+	return id, nil
+}
+
+// deliverInput hands a message to the local brain; on failure it stays
+// queued for the pump.
+func (a *App) deliverInput(ctx context.Context, bot, id, text string, ts time.Time) {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := a.Sidecars.BotInput(cctx, bot, id, text, ts); err != nil {
+		return
+	}
+	_ = a.Chats.SetStatus(a.Identity.ID, bot, id, "sent")
+}
+
+// botPost is the brain's bots.post: a line of the bot's conversation,
+// shown here and pushed to every connected device.
+func (a *App) botPost(bot string, item json.RawMessage) error {
+	if _, err := a.Bots.Get(bot); err != nil {
+		return fmt.Errorf("bot %q is not at home here", bot)
+	}
+	var it struct {
+		ID   string          `json:"id"`
+		Kind string          `json:"kind"`
+		Text string          `json:"text"`
+		TS   string          `json:"ts"`
+		Card json.RawMessage `json:"card"`
+	}
+	if err := json.Unmarshal(item, &it); err != nil {
+		return invalidParams("bots.post item: %v", err)
+	}
+	ts, _ := time.Parse(time.RFC3339Nano, it.TS)
+	if ts.IsZero() {
+		ts = a.now()
+	}
+	m := bots.Message{ID: it.ID, From: "bot", Kind: it.Kind, Text: it.Text, Card: it.Card, TS: ts.UTC()}
+	if _, err := a.Chats.Upsert(a.Identity.ID, bot, m); err != nil {
+		return err
+	}
+	a.broadcastBotMessage(bot, m)
+	a.botsChanged()
+	return nil
+}
+
+func (a *App) broadcastBotMessage(bot string, m bots.Message) {
+	if a.Mesh == nil {
+		return
+	}
+	a.Mesh.BroadcastNotification(mesh.NotifyEvent, mesh.EventPush{BotID: bot, Home: a.Identity.ID, BotMessage: &m})
+}
+
+// meshBotNotification takes what a home device pushes: a bot's line, or a
+// change of its bots and cards.
+func (a *App) meshBotNotification(n mesh.RemoteNotification) {
+	switch n.Method {
+	case mesh.NotifyEvent:
+		var ev mesh.EventPush
+		if json.Unmarshal(n.Params, &ev) != nil || ev.BotMessage == nil || ev.BotID == "" {
+			return
+		}
+		// A device speaks only for its own bots.
+		if ev.Home != n.DeviceID {
+			return
+		}
+		m := *ev.BotMessage
+		if m.From == "me" {
+			m.Status = "sent"
+		}
+		if _, err := a.Chats.Upsert(n.DeviceID, ev.BotID, m); err == nil {
+			a.botsChanged()
+		}
+	case mesh.NotifyStateChanged:
+		var sc mesh.StateChangedPush
+		if json.Unmarshal(n.Params, &sc) == nil && (sc.Reason == "bots" || sc.Reason == "cards") {
+			a.bots.mu.Lock()
+			if p := a.bots.peers[n.DeviceID]; p != nil {
+				p.Dirty = true
+			} else {
+				a.bots.peers[n.DeviceID] = &peerBots{Dirty: true}
+			}
+			a.bots.mu.Unlock()
+			a.kickBots()
+		}
+	}
+}
+
+// ---- other devices
+
+// syncPeers refreshes what the full-control desktop peers say of their
+// bots and cards: a peer that does not answer is offline.
+func (a *App) syncPeers(ctx context.Context) {
+	if a.Mesh == nil {
+		return
+	}
+	peers, err := a.Mesh.PeerStatuses()
+	if err != nil {
+		return
+	}
+	for _, ps := range peers {
+		p := ps.Peer
+		if p.ControllerOnly || p.DeviceID == a.Identity.ID {
+			continue
+		}
+		a.bots.mu.Lock()
+		known := a.bots.peers[p.DeviceID]
+		stale := known == nil || known.Dirty || a.now().Sub(known.Seen) > 5*a.botRetry()
+		a.bots.mu.Unlock()
+		if ps.Connected && !stale {
+			a.setOnline(p.DeviceID, true)
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		rc, err := a.Mesh.Connect(cctx, p.DeviceID)
+		if err != nil {
+			cancel()
+			a.setOnline(p.DeviceID, false)
+			continue
+		}
+		var snap mesh.Snapshot
+		err = rc.Call(cctx, mesh.MethodSnapshot, nil, &snap)
+		cancel()
+		if err != nil {
+			a.setOnline(p.DeviceID, false)
+			continue
+		}
+		a.bots.mu.Lock()
+		a.bots.peers[p.DeviceID] = &peerBots{DeviceName: snap.Device.DeviceName, Bots: snap.Bots, Cards: snap.Cards, Seen: a.now()}
+		a.bots.online[p.DeviceID] = true
+		a.saveBotsLocked()
+		a.bots.mu.Unlock()
+		a.botsChanged()
+	}
+}
+
+func (a *App) setOnline(id string, on bool) {
+	a.bots.mu.Lock()
+	was := a.bots.online[id]
+	a.bots.online[id] = on
+	a.bots.mu.Unlock()
+	if was != on {
+		a.botsChanged()
+	}
+}
+
+// flushOutbox sends what waits, home by home, in order.
+func (a *App) flushOutbox(ctx context.Context) {
+	a.bots.mu.Lock()
+	homes := map[string]bool{}
+	for _, o := range a.bots.outbox {
+		homes[o.Home] = true
+	}
+	a.bots.mu.Unlock()
+	for h := range homes {
+		a.flushHome(ctx, h)
+	}
+}
+
+// flushHome sends home's waiting calls in order and stops at the first
+// failure. A call the home refuses (not a transport error) is dropped and
+// written into the conversation or onto the card.
+func (a *App) flushHome(ctx context.Context, home string) {
+	if a.Mesh == nil {
+		return
+	}
+	a.bots.mu.Lock()
+	var mine []botOut
+	for _, o := range a.bots.outbox {
+		if o.Home == home {
+			mine = append(mine, o)
+		}
+	}
+	a.bots.mu.Unlock()
+	if len(mine) == 0 {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	rc, err := a.Mesh.Connect(cctx, home)
+	if err != nil {
+		a.setOnline(home, false)
+		return
+	}
+	a.setOnline(home, true)
+	for _, o := range mine {
+		var callErr error
+		switch {
+		case o.Send != nil:
+			callErr = rc.Call(cctx, mesh.MethodBotSend, o.Send, nil)
+		case o.Create != nil:
+			callErr = rc.Call(cctx, mesh.MethodCardCreate, o.Create, nil)
+		case o.Update != nil:
+			callErr = rc.Call(cctx, mesh.MethodCardUpdate, o.Update, nil)
+		}
+		var rpcErr *jsonrpc.Error
+		if callErr != nil && !errors.As(callErr, &rpcErr) {
+			a.setOnline(home, false)
+			return // transport: keep it and the rest
+		}
+		a.bots.mu.Lock()
+		for i, x := range a.bots.outbox {
+			if x.Home == o.Home && x.At.Equal(o.At) && x.Send == o.Send && x.Create == o.Create && x.Update == o.Update {
+				a.bots.outbox = slices.Delete(a.bots.outbox, i, i+1)
+				break
+			}
+		}
+		a.saveBotsLocked()
+		a.bots.mu.Unlock()
+		switch {
+		case o.Send != nil && callErr == nil:
+			_ = a.Chats.SetStatus(home, o.Send.BotID, o.Send.ID, "sent")
+		case o.Send != nil:
+			_ = a.Chats.SetStatus(home, o.Send.BotID, o.Send.ID, "refused: "+callErr.Error())
+		case o.Create != nil && callErr == nil:
+			_ = a.Board.Delete(o.Create.ID) // the home keeps it now
+		case o.Create != nil:
+			_, _ = a.Board.Update(o.Create.ID, func(c *board.Card) error {
+				c.Pending, c.State, c.Note = false, board.Failed, "住处拒收："+callErr.Error()
+				return nil
+			})
+		}
+		a.bots.mu.Lock()
+		if p := a.bots.peers[home]; p != nil {
+			p.Dirty = true
+		}
+		a.bots.mu.Unlock()
+	}
+	a.botsChanged()
+	a.kickBots()
+}
+
+// ---- local delivery to the brain
+
+// deliverLocal hands the brain what it does not have yet: the owner's
+// messages to local bots, queued cards, answers.
+func (a *App) deliverLocal(ctx context.Context) {
+	if !a.Sidecars.HasBotsBrain() {
+		return
+	}
+	list, _ := a.Bots.List()
+	for _, b := range list {
+		conv, err := a.Chats.Get(a.Identity.ID, b.ID)
+		if err != nil {
+			continue
+		}
+		for _, m := range conv.Messages {
+			if m.From == "me" && m.Status == "queued" {
+				a.deliverInput(ctx, b.ID, m.ID, m.Text, m.TS)
+			}
+		}
+	}
+	cards, _ := a.Board.List()
+	for _, c := range cards {
+		if c.Pending || c.Home != a.Identity.ID {
+			continue
+		}
+		if !c.Delivered && !board.Terminal(c.State) && c.State != board.Proposed {
+			a.deliverCard(ctx, c)
+		}
+		for _, an := range c.Answers {
+			if !an.Delivered && c.Delivered {
+				a.deliverAnswer(ctx, c.ID, an)
+			}
+		}
+	}
+}
+
+func (a *App) deliverCard(ctx context.Context, c board.Card) {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := a.Sidecars.CardAssigned(cctx, c); err != nil {
+		return
+	}
+	_, _ = a.Board.Update(c.ID, func(x *board.Card) error {
+		if x.Assignee == c.Assignee {
+			x.Delivered = true
+		}
+		return nil
+	})
+}
+
+func (a *App) deliverAnswer(ctx context.Context, cardID string, an board.Answer) {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := a.Sidecars.CardAnswer(cctx, cardID, an.ID, an.Text); err != nil {
+		return
+	}
+	_, _ = a.Board.Update(cardID, func(x *board.Card) error {
+		for i := range x.Answers {
+			if x.Answers[i].ID == an.ID {
+				x.Answers[i].Delivered = true
+			}
+		}
+		return nil
+	})
+}
+
+// ---- cards
+
+// CardInput is a card the owner makes.
+type CardInput struct {
+	Title       string     `json:"title"`
+	Body        string     `json:"body,omitempty"`
+	Assignee    string     `json:"assignee"`
+	Home        string     `json:"home,omitempty"`
+	ParentID    string     `json:"parentId,omitempty"`
+	WorkspaceID string     `json:"workspaceId,omitempty"`
+	Device      string     `json:"device,omitempty"`
+	Due         *time.Time `json:"due,omitempty"`
+}
+
+// errCard is a card refused by the board's rules.
+func errCard(format string, args ...any) error {
+	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf(format, args...)}
+}
+
+// findCard is a card here or on another device as last reported.
+func (a *App) findCard(id string) (board.Card, bool) {
+	if c, err := a.Board.Get(id); err == nil {
+		return c, true
+	}
+	a.bots.mu.Lock()
+	defer a.bots.mu.Unlock()
+	for d, p := range a.bots.peers {
+		for _, c := range p.Cards {
+			if c.ID == id {
+				c.Home = d
+				return c, true
+			}
+		}
+	}
+	return board.Card{}, false
+}
+
+// CreateCard is the owner making a card ("me").
+func (a *App) CreateCard(ctx context.Context, in CardInput) (board.Card, error) {
+	return a.createCard(ctx, in, "me")
+}
+
+// createCard applies the board's rules (design 3): who may give whom a
+// card, proposals of bots, depth, and where it is kept.
+func (a *App) createCard(ctx context.Context, in CardInput, origin string) (board.Card, error) {
+	if err := board.CheckText(in.Title, in.Body); err != nil {
+		return board.Card{}, errCard("%v", err)
+	}
+	to, ok := a.findContact(in.Assignee, in.Home)
+	if !ok {
+		return board.Card{}, errCard("联系人里没有 %q", in.Assignee)
+	}
+	state := board.Queued
+	if by, isBot := strings.CutPrefix(origin, "bot:"); isBot {
+		b, err := a.Bots.Get(by)
+		if err != nil {
+			return board.Card{}, errCard("bot %q 不在本机", by)
+		}
+		if !b.CanAssign(to.ID) {
+			return board.Card{}, errCard("assign: 「%s」不能给「%s」派卡（permissions.assign 里没有它）", b.SoulName, to.ID)
+		}
+		state = board.Proposed // the owner dispatches it
+	}
+	depth := 1
+	if in.ParentID != "" {
+		parent, ok := a.findCard(in.ParentID)
+		if !ok {
+			return board.Card{}, errCard("父卡片 %q 不在看板上", in.ParentID)
+		}
+		depth = max(parent.Depth, 1) + 1
+	}
+	if depth > board.MaxDepth {
+		return board.Card{}, errCard("depth: 卡片链最多 %d 层，这张是第 %d 层", board.MaxDepth, depth)
+	}
+	c := board.Card{
+		ID: board.NewID(), Title: strings.TrimSpace(in.Title), Body: in.Body, Assignee: to.ID, Home: to.Home, Origin: origin,
+		WorkspaceID: in.WorkspaceID, Device: in.Device, State: state, ParentID: in.ParentID, Depth: depth, Due: in.Due,
+	}
+	if c.Device == "" {
+		c.Device = "auto"
+	}
+	if to.Home == a.Identity.ID {
+		return a.storeCard(ctx, c)
+	}
+	req := &mesh.CardCreateRequest{ID: c.ID, Title: c.Title, Body: c.Body, Assignee: c.Assignee, Origin: c.Origin, ParentID: c.ParentID,
+		Depth: c.Depth, WorkspaceID: c.WorkspaceID, Device: c.Device, Due: c.Due}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if rc, err := a.Mesh.Connect(cctx, to.Home); err == nil {
+		var out board.Card
+		err = rc.Call(cctx, mesh.MethodCardCreate, req, &out)
+		var rpcErr *jsonrpc.Error
+		if err == nil {
+			a.markPeerDirty(to.Home)
+			a.kickBots()
+			return out, nil
+		}
+		if errors.As(err, &rpcErr) {
+			return board.Card{}, err
+		}
+	}
+	// The home is offline: the card waits here (待送达).
+	a.setOnline(to.Home, false)
+	c.Pending = true
+	c.CreatedAt = a.now()
+	if _, err := a.Board.Put(c); err != nil {
+		return board.Card{}, err
+	}
+	a.bots.mu.Lock()
+	a.bots.outbox = append(a.bots.outbox, botOut{Home: to.Home, Create: req, At: a.now()})
+	a.saveBotsLocked()
+	a.bots.mu.Unlock()
+	a.boardChanged()
+	return c, nil
+}
+
+func (a *App) markPeerDirty(id string) {
+	a.bots.mu.Lock()
+	if p := a.bots.peers[id]; p != nil {
+		p.Dirty = true
+	}
+	a.bots.mu.Unlock()
+}
+
+// storeCard keeps a card whose bot is at home here and hands it on.
+func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
+	if c.Home == "" {
+		c.Home = a.Identity.ID
+	}
+	if existing, err := a.Board.Get(c.ID); err == nil {
+		return existing, nil // a resend
+	}
+	c.CreatedAt = a.now()
+	out, err := a.Board.Put(c)
+	if err != nil {
+		return board.Card{}, err
+	}
+	a.boardChanged()
+	if out.State == board.Queued {
+		go a.deliverCard(context.WithoutCancel(ctx), out)
+	}
+	return out, nil
+}
+
+// cardsCreate is the brain's cards.create: by is "index" or "bot:<id>".
+func (a *App) cardsCreate(ctx context.Context, by string, in sidecar.CardInput) (any, error) {
+	if bot, ok := strings.CutPrefix(by, "bot:"); ok {
+		if _, err := a.Bots.Get(bot); err != nil {
+			return nil, errCard("bot %q 不在本机", bot)
+		}
+	}
+	return a.createCard(ctx, CardInput{Title: in.Title, Body: in.Body, Assignee: in.Assignee, ParentID: in.ParentID, WorkspaceID: in.WorkspaceID, Due: in.Due}, by)
+}
+
+// CardAction is one owner action on a card, wherever it is kept.
+func (a *App) CardAction(ctx context.Context, req mesh.CardUpdateRequest) (board.Card, error) {
+	c, ok := a.findCard(req.ID)
+	if !ok {
+		return board.Card{}, board.ErrNotFound
+	}
+	if c.Home == a.Identity.ID || c.Home == "" {
+		return a.applyCardAction(ctx, req)
+	}
+	if req.Action == "answer" && req.AnswerID == "" {
+		req.AnswerID = "a-" + shortRandHex(6)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if rc, err := a.Mesh.Connect(cctx, c.Home); err == nil {
+		var out board.Card
+		err = rc.Call(cctx, mesh.MethodCardUpdate, req, &out)
+		var rpcErr *jsonrpc.Error
+		if err == nil || errors.As(err, &rpcErr) {
+			a.markPeerDirty(c.Home)
+			a.kickBots()
+			return out, err
+		}
+	}
+	a.setOnline(c.Home, false)
+	a.bots.mu.Lock()
+	r := req
+	a.bots.outbox = append(a.bots.outbox, botOut{Home: c.Home, Update: &r, At: a.now()})
+	a.saveBotsLocked()
+	a.bots.mu.Unlock()
+	c.Note = "待送达：住处离线"
+	return c, nil
+}
+
+// applyCardAction runs an owner action on a card kept here.
+func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (board.Card, error) {
+	var stop, deliver bool
+	var oldAssignee string
+	var answer *board.Answer
+	out, err := a.Board.Update(req.ID, func(c *board.Card) error {
+		switch req.Action {
+		case "assign":
+			to, ok := a.findContact(req.Assignee, a.Identity.ID)
+			if !ok || to.Home != a.Identity.ID {
+				return errCard("改派只能改给住处在同一台设备上的 bot")
+			}
+			if (c.State == board.Running || c.State == board.Planning) && !req.Force {
+				return errCard("running: 卡片正在进行，确认停下来再改派")
+			}
+			if board.Terminal(c.State) {
+				return errCard("卡片已经结束")
+			}
+			oldAssignee, stop = c.Assignee, c.Delivered
+			c.Assignee, c.Delivered, c.Question = to.ID, false, ""
+			if c.State != board.Proposed {
+				c.State, deliver = board.Queued, true
+			}
+		case "dispatch":
+			if c.State != board.Proposed {
+				return errCard("只有「提议」的卡片能派出")
+			}
+			c.State, deliver = board.Queued, true
+		case "answer":
+			if strings.TrimSpace(req.Text) == "" {
+				return errCard("回答是空的")
+			}
+			id := req.AnswerID
+			if id == "" {
+				id = "a-" + shortRandHex(6)
+			}
+			for _, an := range c.Answers {
+				if an.ID == id {
+					return nil // a resend
+				}
+			}
+			an := board.Answer{ID: id, Text: req.Text, At: a.now()}
+			c.Answers = append(c.Answers, an)
+			answer = &an
+		case "cancel":
+			if board.Terminal(c.State) {
+				return nil
+			}
+			stop, oldAssignee = c.Delivered, c.Assignee
+			c.State, c.Question = board.Cancelled, ""
+		default:
+			return errCard("未知的卡片操作 %q", req.Action)
+		}
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	a.boardChanged()
+	bg := context.WithoutCancel(ctx)
+	go func() {
+		if stop {
+			cctx, cancel := context.WithTimeout(bg, 10*time.Second)
+			_ = a.Sidecars.CardStopped(cctx, out.ID, "reassigned from "+oldAssignee)
+			cancel()
+		}
+		if deliver {
+			a.deliverCard(bg, out)
+		}
+		if answer != nil && out.Delivered {
+			a.deliverAnswer(bg, out.ID, *answer)
+		}
+	}()
+	return out, nil
+}
+
+// cardsUpdate is the brain moving a card it holds: its Ticket's state, an
+// open question, what it delivered.
+func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) {
+	if u.State != "" && !board.ValidState(u.State) {
+		return nil, errCard("unknown state %q", u.State)
+	}
+	var dl *board.Deliverable
+	if len(u.Deliverable) > 0 && string(u.Deliverable) != "null" {
+		d, err := cardDeliverable(u.Deliverable)
+		if err != nil {
+			return nil, errCard("%v", err)
+		}
+		dl = d
+	}
+	now := a.now()
+	out, err := a.Board.Update(u.ID, func(c *board.Card) error {
+		if c.Home != a.Identity.ID && c.Home != "" {
+			return errCard("卡片 %s 不在本机", c.ID)
+		}
+		if board.Terminal(c.State) && c.State == board.Cancelled {
+			return nil // the owner cancelled; a late report does not revive it
+		}
+		if u.State != "" && u.State != c.State {
+			live := u.State == board.Running || u.State == board.Planning
+			if live && (len(c.Runs) == 0 || !c.Runs[len(c.Runs)-1].Ended.IsZero()) {
+				c.Runs = append(c.Runs, board.Run{Device: a.Identity.Device, Reason: "住处", Started: now})
+			}
+			if board.Terminal(u.State) && len(c.Runs) > 0 && c.Runs[len(c.Runs)-1].Ended.IsZero() {
+				c.Runs[len(c.Runs)-1].Ended, c.Runs[len(c.Runs)-1].Result = now, u.State
+			}
+			c.State = u.State
+		}
+		if u.Question != nil {
+			c.Question = *u.Question
+		}
+		if board.Terminal(c.State) {
+			c.Question = ""
+		}
+		if dl != nil {
+			c.Deliverable = dl
+		}
+		if u.Note != "" {
+			c.Note = u.Note
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.boardChanged()
+	return out, nil
+}
+
+// cardDeliverable takes the panel's kinds as they are and maps the
+// engine's (file, code, answer) as daily-tools 9.8 does.
+func cardDeliverable(raw json.RawMessage) (*board.Deliverable, error) {
+	var d struct {
+		Kind     string   `json:"kind"`
+		Summary  string   `json:"summary"`
+		URL      string   `json:"url"`
+		Text     string   `json:"text"`
+		Paths    []string `json:"paths"`
+		Revision string   `json:"revision"`
+		PR       int      `json:"pr"`
+		Repo     string   `json:"repo"`
+	}
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, err
+	}
+	out := &board.Deliverable{Kind: d.Kind, Summary: d.Summary, URL: d.URL}
+	switch d.Kind {
+	case "diff", "files", "pr", "revision", "text":
+	case "answer":
+		out.Kind = "text"
+		if out.Summary == "" {
+			out.Summary = d.Text
+		}
+	case "code":
+		out.Kind = "pr"
+		if out.Summary == "" {
+			out.Summary = fmt.Sprintf("%s #%d", d.Repo, d.PR)
+		}
+	case "file":
+		out.Kind = "files"
+		if d.Revision != "" {
+			out.Kind = "revision"
+		}
+		if out.Summary == "" {
+			out.Summary = strings.Join(d.Paths, "\n")
+		}
+	default:
+		return nil, fmt.Errorf("未知的交付物 %q", d.Kind)
+	}
+	if out.URL != "" && !strings.HasPrefix(out.URL, "http://") && !strings.HasPrefix(out.URL, "https://") {
+		return nil, errors.New("交付物的链接只能是 http 或 https")
+	}
+	if out.Summary == "" {
+		out.Summary = out.Kind
+	}
+	return out, nil
+}
+
+// BoardItem is one card on the board view, with its column.
+type BoardItem struct {
+	board.Card
+	Column       string `json:"column"`
+	AssigneeName string `json:"assigneeName"`
+	// ReadOnly rows are tasks of the task panel (Index's, plugins'): on
+	// the board, not reassignable there (design 3).
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	Plugin   string `json:"plugin,omitempty"`
+}
+
+// BoardView is the whole board: cards here and on the other devices, then
+// the task panel's own rows.
+func (a *App) BoardView() []BoardItem {
+	names := map[string]string{}
+	for _, c := range a.Contacts() {
+		names[c.Home+"/"+c.ID] = c.Name
+		if c.ID == bots.IndexID {
+			names[bots.IndexID] = c.Name
+		}
+	}
+	name := func(c board.Card) string {
+		if c.Assignee == bots.IndexID {
+			return names[bots.IndexID]
+		}
+		if n := names[c.Home+"/"+c.Assignee]; n != "" {
+			return n
+		}
+		return c.Assignee
+	}
+	var out []BoardItem
+	seen := map[string]bool{}
+	local, _ := a.Board.List()
+	for _, c := range local {
+		seen[c.ID] = true
+		out = append(out, BoardItem{Card: c, Column: c.Column(), AssigneeName: name(c)})
+	}
+	a.bots.mu.Lock()
+	for d, p := range a.bots.peers {
+		for _, c := range p.Cards {
+			if seen[c.ID] {
+				continue
+			}
+			seen[c.ID] = true
+			c.Home = d
+			out = append(out, BoardItem{Card: c, Column: c.Column()})
+		}
+	}
+	a.bots.mu.Unlock()
+	for i := range out {
+		if out[i].AssigneeName == "" {
+			out[i].AssigneeName = name(out[i].Card)
+		}
+	}
+	for _, t := range a.PanelTasks() {
+		if t.Plugin == BoardPlugin {
+			continue
+		}
+		c := board.Card{ID: t.ID, Title: t.Title, State: t.State, Origin: t.Origin, WorkspaceID: t.WorkspaceID, Worktree: t.Worktree, Assignee: bots.IndexID, Home: a.Identity.ID}
+		out = append(out, BoardItem{Card: c, Column: board.Column(t.State), AssigneeName: names[bots.IndexID], ReadOnly: true, Plugin: t.Plugin})
+	}
+	return out
+}
+
+// boardPanelTasks are the workspace cards kept here as task panel rows.
+func (a *App) boardPanelTasks() []PanelTask {
+	cards, _ := a.Board.List()
+	var out []PanelTask
+	for _, c := range cards {
+		if c.WorkspaceID == "" {
+			continue
+		}
+		t := PanelTask{Plugin: BoardPlugin, PanelTask: sidecar.PanelTask{
+			ID: c.ID, Title: c.Title, State: c.State, Origin: c.Origin, WorkspaceID: c.WorkspaceID, Worktree: c.Worktree,
+			Detail: "交给 " + c.Assignee + "（看板卡片）",
+		}}
+		if c.Deliverable != nil {
+			t.Deliverable = &sidecar.Deliverable{Kind: c.Deliverable.Kind, Summary: c.Deliverable.Summary, URL: c.Deliverable.URL}
+		}
+		switch c.State {
+		case board.Proposed:
+			t.Actions = []sidecar.PanelAction{{ID: "dispatch", Label: "派出", Style: "primary"}, {ID: "cancel", Label: "取消"}}
+		case board.Queued, board.Planning, board.Running, board.Waiting, board.AwaitingStart:
+			t.Actions = []sidecar.PanelAction{{ID: "cancel", Label: "取消", Style: "danger"}}
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// botsService is sidecar.BotService.
+type botsService struct{ a *App }
+
+func (s botsService) List(context.Context) ([]sidecar.BotInfo, error) { return s.a.BotInfos() }
+func (s botsService) Post(_ context.Context, _ string, bot string, item json.RawMessage) error {
+	return s.a.botPost(bot, item)
+}
+func (s botsService) CreateCard(ctx context.Context, _ string, by string, in sidecar.CardInput) (any, error) {
+	return s.a.cardsCreate(ctx, by, in)
+}
+func (s botsService) UpdateCard(ctx context.Context, _ string, u sidecar.CardUpdate) (any, error) {
+	return s.a.cardsUpdate(ctx, u)
+}
+func (s botsService) ListCards(_ context.Context, assignee string) (any, error) {
+	cards, err := s.a.Board.List()
+	if err != nil {
+		return nil, err
+	}
+	out := []board.Card{}
+	for _, c := range cards {
+		if assignee == "" || c.Assignee == assignee {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// ---- schedule triggers
+
+// fireSchedules makes the cards of local bots' schedule triggers that came
+// due (design 1: at the time, a card given to the bot itself). A trigger
+// seen for the first time starts counting from now; times missed while
+// Alcove was closed fire once.
+func (a *App) fireSchedules() {
+	list, _ := a.Bots.List()
+	now := a.now()
+	changed := false
+	for _, b := range list {
+		for i, tr := range b.Triggers {
+			if tr.Kind != "schedule" {
+				continue
+			}
+			key := fmt.Sprintf("%s#%d#%s#%s", b.ID, i, tr.Cron, tr.TZ)
+			a.bots.mu.Lock()
+			last, seen := a.bots.fired[key]
+			if !seen {
+				a.bots.fired[key] = now
+				changed = true
+			}
+			a.bots.mu.Unlock()
+			if !seen {
+				continue
+			}
+			cr, err := bots.ParseCron(tr.Cron, tr.TZ)
+			if err != nil {
+				continue
+			}
+			next := cr.Next(last)
+			if next.IsZero() || next.After(now) {
+				continue
+			}
+			if _, err := a.storeCard(context.Background(), board.Card{
+				ID: board.NewID(), Title: tr.Card, Assignee: b.ID, Home: a.Identity.ID, Origin: "schedule",
+				State: board.Queued, Depth: 1, Device: "auto", Body: "定时触发：" + tr.Cron + " " + tr.TZ + "，原定 " + next.Format(time.RFC3339),
+			}); err != nil {
+				a.pluginLog("host", "warn", "schedule card of "+b.ID+": "+err.Error())
+				continue
+			}
+			a.bots.mu.Lock()
+			a.bots.fired[key] = now
+			a.bots.mu.Unlock()
+			changed = true
+		}
+	}
+	if changed {
+		a.bots.mu.Lock()
+		_ = fsutil.WriteJSON(filepath.Join(a.Layout.Root, "board", "schedule.json"), a.bots.fired, 0o600)
+		a.bots.mu.Unlock()
+	}
+}
+
+// PumpBots runs one round of the pump now (for the window's "retry" and
+// tests).
+func (a *App) PumpBots(ctx context.Context) { a.pumpBots(ctx) }
+
+// localCards are the cards kept here, for snapshots.
+func (a *App) localCards() []board.Card {
+	list, _ := a.Board.List()
+	var out []board.Card
+	for _, c := range list {
+		if !c.Pending {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// remoteBotSend is remote.bot.send on the bot's home: the message joins
+// the conversation here (and every connected device's) and goes to the
+// brain; the sender marks it sent once this answers.
+func (a *App) remoteBotSend(ctx context.Context, req mesh.BotSendRequest) (any, error) {
+	if _, err := a.Bots.Get(req.BotID); err != nil {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("bot %q 的住处不是这台设备", req.BotID)}
+	}
+	ts := req.TS
+	if ts.IsZero() {
+		ts = a.now()
+	}
+	isNew, err := a.Chats.Upsert(a.Identity.ID, req.BotID, bots.Message{ID: req.ID, From: "me", Kind: "message", Text: req.Text, TS: ts, Status: "queued"})
+	if err != nil {
+		return nil, err
+	}
+	if isNew {
+		a.broadcastBotMessage(req.BotID, bots.Message{ID: req.ID, From: "me", Kind: "message", Text: req.Text, TS: ts})
+		a.deliverInput(ctx, req.BotID, req.ID, req.Text, ts)
+		a.botsChanged()
+	}
+	return map[string]bool{"accepted": true}, nil
+}
+
+// remoteCardCreate is remote.card.create on the assignee's home: the
+// board's rules again here, with the depth the caller worked out.
+func (a *App) remoteCardCreate(ctx context.Context, req mesh.CardCreateRequest) (any, error) {
+	if c, err := a.Board.Get(req.ID); err == nil {
+		return c, nil
+	}
+	if err := board.CheckText(req.Title, req.Body); err != nil {
+		return nil, errCard("%v", err)
+	}
+	to, ok := a.findContact(req.Assignee, a.Identity.ID)
+	if !ok || to.Home != a.Identity.ID {
+		return nil, errCard("bot %q 的住处不是这台设备", req.Assignee)
+	}
+	depth := max(req.Depth, 1)
+	if req.ParentID != "" {
+		if parent, ok := a.findCard(req.ParentID); ok {
+			depth = max(depth, parent.Depth+1)
+		}
+	}
+	if depth > board.MaxDepth {
+		return nil, errCard("depth: 卡片链最多 %d 层", board.MaxDepth)
+	}
+	state := board.Queued
+	if strings.HasPrefix(req.Origin, "bot:") {
+		state = board.Proposed
+	}
+	if req.Origin == "" {
+		req.Origin = "me"
+	}
+	return a.storeCard(ctx, board.Card{ID: req.ID, Title: strings.TrimSpace(req.Title), Body: req.Body, Assignee: to.ID, Home: a.Identity.ID,
+		Origin: req.Origin, ParentID: req.ParentID, Depth: depth, WorkspaceID: req.WorkspaceID, Device: req.Device, Due: req.Due, State: state})
+}

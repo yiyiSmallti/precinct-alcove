@@ -691,6 +691,7 @@ var capNames = map[string]string{
 	"personal_history":    "读取你个人工作区里的对话（只读你自己发起的，不含组织工作区），在本机用来了解你的习惯",
 	"personal_context":    "改写个人工作区共用的「关于我」和全局技能（只有个人工作区读取）",
 	"runtime_provider":    "在个人工作区提供可选的运行时",
+	"bots":                "作为联系人里各个 bot 的大脑：替它们收发消息、接看板上派给它们的卡片",
 }
 
 func capName(c string) string {
