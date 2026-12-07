@@ -180,6 +180,15 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	if req.Branch != "" && !issueBranch.MatchString(req.Branch) {
 		return sidecar.TaskStart{}, invalidParams("branch 必须是 issue- 开头的分支名")
 	}
+	switch req.Base {
+	case "", baseHead:
+	case baseRemoteDefault:
+		if req.Worktree == "" {
+			return sidecar.TaskStart{}, invalidParams("base remote-default 要和 worktree 一起用")
+		}
+	default:
+		return sidecar.TaskStart{}, invalidParams("base 只能是 head 或 remote-default")
+	}
 	// Asked again after the plugin restarted: the answer stands, and a
 	// start that failed is tried again.
 	if g, ok := a.grantFor(plugin, sid); ok {
@@ -246,7 +255,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	// the grants and race for one branch.
 	a.wtMu.Lock()
 	if req.Worktree != "" {
-		wtInfo, werr := a.taskWorktreeFor(w, plugin, req.Worktree, req.Branch)
+		wtInfo, werr := a.taskWorktreeFor(w, plugin, req.Worktree, req.Branch, req.Base)
 		if werr != nil {
 			a.wtMu.Unlock()
 			return sidecar.TaskStart{Reason: werr.Error()}, nil
@@ -284,9 +293,16 @@ func grantStart(g TaskGrant, sid string) sidecar.TaskStart {
 	if g.WorktreeInfo != nil {
 		out.WorktreePath = g.WorktreeInfo.Path
 		out.Branch = g.WorktreeInfo.Branch
+		out.BaseSHA = g.WorktreeInfo.Base
 	}
 	return out
 }
+
+// The bases of a task.start worktree.
+const (
+	baseHead          = "head"
+	baseRemoteDefault = "remote-default"
+)
 
 // taskWorktreeFor creates or reuses the worktree (plugin, workspace, name)
 // of a task.start, under a.wtMu. Reuse is by the grants file: a later task
@@ -296,7 +312,7 @@ func grantStart(g TaskGrant, sid string) sidecar.TaskStart {
 // no git) yields (nil, nil): the task runs in the workspace dir and is
 // queued instead. A creation failure in a usable repository is an error:
 // the task must not run unisolated.
-func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue string) (*worktree.Info, error) {
+func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue, base string) (*worktree.Info, error) {
 	previous := a.PanelTaskWorktree(plugin, w.ID, name)
 	if previous != nil {
 		st, err := os.Stat(previous.Path)
@@ -311,7 +327,25 @@ func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue string
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
+		if base == baseRemoteDefault {
+			// A coding task needs a repository (ADR 0011 决定 3): say why
+			// rather than run it in the plain folder.
+			return nil, fmt.Errorf("工作区「%s」%v，编码任务只在 git 仓库里做", w.Name, err)
+		}
 		return nil, nil
+	}
+	at := "HEAD"
+	if base == baseRemoteDefault {
+		// The remote's default branch, so the pull request carries none of
+		// the workspace's unpushed changes; HEAD only without a remote.
+		sha, _, rerr := worktree.RemoteBase(root)
+		switch {
+		case rerr == nil:
+			at = sha
+		case errors.Is(rerr, worktree.ErrNoRemote):
+		default:
+			return nil, rerr
+		}
 	}
 	pathName := pluginSlug(plugin) + "--" + name
 	branch := "alcove/" + pathName
@@ -325,7 +359,7 @@ func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue string
 			return previous, err
 		}
 	}
-	info, err := worktree.Create(root, filepath.Join(a.Layout.Worktrees(), w.ID), pathName, branch)
+	info, err := worktree.CreateAt(root, filepath.Join(a.Layout.Worktrees(), w.ID), pathName, branch, at)
 	if err != nil {
 		return nil, fmt.Errorf("creating worktree %s: %w", name, err)
 	}

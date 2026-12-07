@@ -349,6 +349,7 @@ func New(cfg Config) (*App, error) {
 			PromptSession:     a.promptForPlugin,
 			CancelSession:     a.cancelForPlugin,
 			StartTask:         a.startTask,
+			Delivery:          &codeDelivery{a: a},
 			KeychainRef:       a.keychainRef,
 			Log:               a.pluginLog,
 			Market:            market{a},
