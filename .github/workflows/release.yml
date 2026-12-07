@@ -1,9 +1,17 @@
 name: release
 
-# A v<version> tag on main publishes that version of Alcove: the macOS
-# builds and their signed update manifests, then the Windows installer, all
-# in one draft release that is checked and published at the end, then
-# mirrored to yiyiSmallti/alcove-releases for 0.1.5 and older.
+# A v<version> tag on main publishes that version of Alcove. The macOS app
+# of each CPU and the Windows installer build side by side, each with its
+# signed update files and SHA256SUMS; publish then puts them all in one
+# draft release, checks it against the merged SHA256SUMS and publishes it,
+# and mirror-legacy copies it to yiyiSmallti/alcove-releases for 0.1.5 and
+# older. The builds upload nothing themselves: two uploads to one release
+# at once would both create the draft and overwrite each other's SHA256SUMS.
+#
+# Run by hand (workflow_dispatch), even on a tag, it builds the version in
+# mygo.json and checks the files the same way, but leaves the releases
+# alone: a dry run of a change to the build or to this workflow. Only the
+# push of a tag uploads and publishes.
 #
 # Secrets:
 #   MYGO_UPDATER_PRIVATE_KEY  the update key of `go tool mygo keygen`; without
@@ -18,6 +26,7 @@ name: release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,26 +52,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=$GITHUB_REF_NAME version=${GITHUB_REF_NAME#v}
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
-            || { echo "::error::$tag is not on main"; exit 1; }
-          [ "$(jq -r .version mygo.json)" = "$version" ] \
-            || { echo "::error::mygo.json says $(jq -r .version mygo.json), the tag says $version"; exit 1; }
+          version=$(jq -r .version mygo.json)
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tag=$GITHUB_REF_NAME
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+              || { echo "::error::$tag is not on main"; exit 1; }
+            [ "$version" = "${tag#v}" ] \
+              || { echo "::error::mygo.json says $version, the tag says ${tag#v}"; exit 1; }
+            if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) && [ "$draft" != true ]; then
+              echo "::error::$tag is already published"; exit 1
+            fi
+          fi
           grep -qxF "## $version" CHANGELOG.md \
             || { echo "::error::CHANGELOG.md has no '## $version' section"; exit 1; }
-          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) && [ "$draft" != true ]; then
-            echo "::error::$tag is already published"; exit 1
-          fi
           prerelease=false
           [[ $version == *-* ]] && prerelease=true
           printf 'version=%s\nprerelease=%s\n' "$version" "$prerelease" >> "$GITHUB_OUTPUT"
 
-  macos:
+  # The Windows installer builds on Linux, where NSIS works.
+  build:
+    name: build (${{ matrix.target }})
     needs: gate
-    runs-on: macos-15
-    timeout-minutes: 60
-    permissions:
-      contents: write
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - { target: darwin-arm64, os: macos-15 }
+          - { target: darwin-amd64, os: macos-15 }
+          - { target: windows-amd64, os: ubuntu-latest }
     env:
       PRECINCT_INDEX_DIR: ${{ github.workspace }}/.deps/precinct-index
       DOVETAIL_DIR: ${{ github.workspace }}/.deps/precinct-dovetail
@@ -100,6 +118,7 @@ jobs:
       # Signed with the same certificate as before, the Keychain keeps the
       # access users granted; an ad hoc signature asks for it again.
       - name: Import the code signing certificate
+        if: runner.os == 'macOS'
         env:
           P12: ${{ secrets.ALCOVE_SIGN_P12 }}
           P12_PASSWORD: ${{ secrets.ALCOVE_SIGN_P12_PASSWORD }}
@@ -118,75 +137,117 @@ jobs:
           identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *1) [0-9A-F]* "\(.*\)"$/\1/p')
           [ -n "$identity" ] || { echo "::error::No code signing identity in ALCOVE_SIGN_P12"; exit 1; }
           echo "ALCOVE_SIGN=$identity" >> "$GITHUB_ENV"
-      - name: Build the macOS apps and upload them to the draft release
+      - name: Install NSIS
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
+      - name: Build ${{ matrix.target }}
         env:
+          # mygo finds the published versions to make delta updates from.
           GH_TOKEN: ${{ github.token }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           SIGNING_KEY: ${{ secrets.PRECINCT_SIGNING_KEY }}
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           : "${MYGO_UPDATER_PRIVATE_KEY:?Missing the MYGO_UPDATER_PRIVATE_KEY secret}"
           : "${SIGNING_KEY:?Missing the PRECINCT_SIGNING_KEY secret}"
           export PRECINCT_SIGNING_KEY="$RUNNER_TEMP/precinct-first-party.key"
           printf '%s\n' "$SIGNING_KEY" > "$PRECINCT_SIGNING_KEY"
-          ALCOVE_UPLOAD=1 installer/build.sh darwin-arm64 darwin-amd64
-          # The Windows installer is built on Linux, where NSIS works; its
-          # runtime and the signed plugins are staged here with the key.
-          installer/stage-runtime.sh windows-amd64
-          installer/stage-plugins.sh windows-amd64
-          installer/check-no-dsh.sh resources/windows-amd64/runtime
+          installer/build.sh "$TARGET"
           rm -f "$PRECINCT_SIGNING_KEY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-amd64-resources
-          path: resources/windows-amd64/
-          if-no-files-found: error
-
-  windows:
-    needs: macos
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-amd64-resources
-          path: resources/windows-amd64/
-      - name: Build the Windows installer and upload it to the draft release
+      # What mygo build -upload would upload: the files SHA256SUMS lists and
+      # the update manifests.
+      - name: Gather the files to publish
         env:
-          GH_TOKEN: ${{ github.token }}
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
-          installer/check-no-dsh.sh resources/windows-amd64/runtime
-          go tool mygo build -platform windows/amd64 -upload
+          mkdir -p "$RUNNER_TEMP/release"
+          cp build/SHA256SUMS build/"$TARGET"/update-*.json "$RUNNER_TEMP/release/"
+          awk '{print $2}' build/SHA256SUMS | while read -r name; do
+            cp "build/$TARGET/$name" "$RUNNER_TEMP/release/"
+          done
+          ls -l "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
   publish:
-    needs: [gate, windows]
+    needs: [gate, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.gate.outputs.version }}
+      PRERELEASE: ${{ needs.gate.outputs.prerelease }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: ${{ runner.temp }}/builds
+      - name: Merge the builds and check them against their SHA256SUMS
+        run: |
+          set -euo pipefail
+          builds=$RUNNER_TEMP/builds out=$RUNNER_TEMP/release
+          mkdir -p "$out"
+          # install.sh comes from both macOS builds, the same file.
+          for f in "$builds"/*/*; do
+            name=$(basename "$f")
+            [ "$name" = SHA256SUMS ] && continue
+            if [ -e "$out/$name" ]; then
+              cmp -s "$f" "$out/$name" || { echo "::error::The builds made two different $name"; exit 1; }
+            else
+              cp "$f" "$out/"
+            fi
+          done
+          merged=$(sort -u "$builds"/*/SHA256SUMS)
+          dup=$(awk '{print $2}' <<<"$merged" | sort | uniq -d)
+          [ -z "$dup" ] || { echo "::error::The builds list different sums for $dup"; exit 1; }
+          sort -k2 <<<"$merged" > "$out/SHA256SUMS"
+          (cd "$out" && sha256sum --quiet -c SHA256SUMS)
+          for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe" \
+            update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
+            [ -f "$out/$name" ] || { echo "::error::No build made $name"; exit 1; }
+          done
+          ls -l "$out"
+      - name: Upload the files to the draft release
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          tag=v$VERSION out=$RUNNER_TEMP/release
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            # The notes are the version's section of CHANGELOG.md, as mygo
+            # writes them.
+            notes=$(awk -v h="## $VERSION" '$0 == h { f = 1; next } f && /^## / { exit } f && (p || NF) { p = 1; print }' CHANGELOG.md)
+            gh release create "$tag" --draft --title "$tag" --notes "$notes"
+          fi
+          # The manifests go last, so that they never point at a missing file.
+          files=() manifests=()
+          for f in "$out"/*; do
+            case $(basename "$f") in
+              update-*.json) manifests+=("$f") ;;
+              *) files+=("$f") ;;
+            esac
+          done
+          gh release upload "$tag" --clobber "${files[@]}"
+          gh release upload "$tag" --clobber "${manifests[@]}"
       - name: Check the uploaded files against SHA256SUMS, then publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.gate.outputs.version }}
-          PRERELEASE: ${{ needs.gate.outputs.prerelease }}
+        if: github.event_name == 'push'
         run: |
           set -euo pipefail
           tag=v$VERSION
           dir=$(mktemp -d)
           gh release download "$tag" --dir "$dir" --pattern SHA256SUMS
-          for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" \
-            "alcove-setup-$VERSION-amd64.exe" update-darwin-arm64.json update-darwin-amd64.json; do
+          for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe" \
+            update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
             gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$name" \
               || { echo "::error::$tag has no $name"; exit 1; }
           done
@@ -201,7 +262,7 @@ jobs:
 
   mirror-legacy:
     needs: [gate, publish]
-    if: needs.gate.outputs.prerelease == 'false'
+    if: github.event_name == 'push' && needs.gate.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
