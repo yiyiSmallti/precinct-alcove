@@ -42,16 +42,15 @@ type searchChoice struct {
 }
 
 // searchChoices: dsh's own, each connected service whose models can
-// search (credentials.SearchEndpoint), and each search API.
+// search (an Anthropic Messages or OpenAI Responses service), and each
+// search API.
 func (s *Shell) searchChoices() []searchChoice {
 	out := []searchChoice{{label: "不联网搜索（dsh 运行时用 DeepSeek 搜索）"}}
 	for _, cr := range s.creds {
-		if _, ok := credentials.SearchEndpoint(cr); ok {
-			label := "用模型搜索 · " + cr.Label
-			if cr.Provider == "deepseek-official" {
-				label += "（仅 dsh 运行时）"
-			}
-			out = append(out, searchChoice{label: label, ws: app.WebSearch{Kind: app.SearchModel, Credential: cr.ID}})
+		_, messages := credentials.SearchEndpoint(cr)
+		_, responses := credentials.ResponsesSearchEndpoint(cr)
+		if messages || responses {
+			out = append(out, searchChoice{label: "用模型搜索 · " + cr.Label, ws: app.WebSearch{Kind: app.SearchModel, Credential: cr.ID}})
 		}
 	}
 	for _, api := range credentials.SearchAPIs {
@@ -76,7 +75,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 	cur := s.settings.WebSearch
 	f := &s.search
 	settingsGroup(c, pal, "联网搜索", func() {
-		prefRow(c, pal, "搜索方式", "任务里的 web_search 用它。DeepSeek 自带搜索仅 dsh 运行时可用；其它模型搜索走 Anthropic 兼容（Messages）的服务，要选支持 web_search 工具的模型；搜索 API 用你自己的 key。修改从任务下次启动开始生效。", func() {
+		prefRow(c, pal, "搜索方式", "任务里的 web_search 用它。可以选一个自带联网搜索的模型：Anthropic 兼容（Messages）或 OpenAI Responses 的服务里支持 web_search 工具的模型，每次搜索调用它一次，按它的价格计费；也可以用搜索 API 和你自己的 key。修改从任务下次启动开始生效。", func() {
 			choices := s.searchChoices()
 			pick := ""
 			for _, ch := range choices {
@@ -138,7 +137,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					def = credentials.ModelOf(cr)
 				}
 			}
-			prefRow(c, pal, "搜索用的模型", "留空用这个服务连接时的模型。", func() {
+			prefRow(c, pal, "搜索用的模型", "留空用这个服务连接时的模型。能不能联网搜索，用下面的「试一下」确认。", func() {
 				ui.TextInput(c, &f.model).Placeholder(def).Grow(1)
 				if strings.TrimSpace(f.model) != cur.Model && flatButton(c, "保存").Clicked() {
 					st := s.settings

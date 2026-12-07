@@ -18,13 +18,15 @@ import (
 )
 
 // WebSearch is where a task's web_search tool searches (settings, 模型 ›
-// 联网搜索). dsh's own is DeepSeek's search, which needs a DeepSeek key;
-// the user may instead pick a model whose service searches the web itself
-// (an Anthropic Messages endpoint with the web_search server tool), or a
-// search API. It reaches a runtime on the personal credentials only, as
-// ALCOVE_WEB_SEARCH and ALCOVE_WEB_SEARCH_KEY, which the bridge reads
-// (bridge/cordis.patch.yml, bridge/lib/index.js); a runtime on a plugin's
-// or an organisation's route gets none of the user's keys.
+// 联网搜索). Without one, Index has no web_search and dsh uses DeepSeek's
+// own search, which needs a DeepSeek key. The user may pick a search API,
+// or a model whose service searches the web itself: an Anthropic Messages
+// endpoint with the web_search server tool, or an OpenAI Responses endpoint
+// with the web_search tool. It reaches a runtime on the personal
+// credentials only, as ALCOVE_WEB_SEARCH and ALCOVE_WEB_SEARCH_KEY, which
+// Index (lib/web.js) and dsh's bridge (bridge/cordis.patch.yml,
+// bridge/lib/index.js) read; a runtime on a plugin's or an organisation's
+// route gets none of the user's keys.
 type WebSearch struct {
 	// Kind is "" (dsh's own), SearchModel or a credentials.SearchAPIs id.
 	Kind string `json:"kind,omitempty"`
@@ -50,10 +52,14 @@ type webSearchSpec struct {
 	Model    string `json:"model,omitempty"`
 }
 
-// The dsh search providers the bridge selects: dsh's own DeepSeek provider
-// (an Anthropic Messages call with web_search), pointed elsewhere, and the
-// bridge's own for each search API.
-const deepseekSearch = "deepseek-official"
+// The search providers ALCOVE_WEB_SEARCH names: dsh's own DeepSeek
+// provider (an Anthropic Messages call with web_search), pointed elsewhere,
+// which Index takes by the same name; an OpenAI Responses call with
+// web_search, which only Index has; and one for each search API.
+const (
+	deepseekSearch  = "deepseek-official"
+	responsesSearch = "alcove-model-responses"
+)
 
 func searchProviderOf(api string) string { return "alcove-" + api }
 
@@ -69,9 +75,14 @@ func (a *App) resolveSearch(w WebSearch) (*webSearchSpec, string, error) {
 		if err != nil {
 			return nil, "", errors.New("选的搜索模型所在的服务已经删除")
 		}
+		provider := deepseekSearch
 		base, ok := credentials.SearchEndpoint(cr)
 		if !ok {
-			return nil, "", fmt.Errorf("「%s」不是 Anthropic 兼容（Messages）的服务，不能用模型搜索", cr.Label)
+			provider = responsesSearch
+			base, ok = credentials.ResponsesSearchEndpoint(cr)
+		}
+		if !ok {
+			return nil, "", fmt.Errorf("「%s」不是 Anthropic 兼容（Messages）或 OpenAI Responses 的服务，不能用模型搜索", cr.Label)
 		}
 		key, err := a.Creds.Key(cr.ID)
 		if err != nil {
@@ -81,7 +92,7 @@ func (a *App) resolveSearch(w WebSearch) (*webSearchSpec, string, error) {
 		if model == "" {
 			model = credentials.ModelOf(cr)
 		}
-		return &webSearchSpec{Provider: deepseekSearch, BaseURL: base, Model: model}, key, nil
+		return &webSearchSpec{Provider: provider, BaseURL: base, Model: model}, key, nil
 	}
 	api, ok := credentials.SearchAPIOf(w.Kind)
 	if !ok {
@@ -116,14 +127,15 @@ func (a *App) WebSearchProblem() string {
 	return ""
 }
 
-// webSearchEnv is the variables a runtime on the personal credentials
-// searches by, and a fingerprint for LaunchSpec.Tuning, so a change of
-// choice or key restarts an idle runtime (the key enters only as a hash).
-// A choice that cannot run leaves dsh's own search (WebSearchProblem says
-// why).
-func (a *App) webSearchEnv(s Settings) (env []string, fingerprint string) {
+// webSearchEnv is the variables a runtime of kind on the personal
+// credentials searches by, and a fingerprint for LaunchSpec.Tuning, so a
+// change of choice or key restarts an idle runtime (the key enters only as
+// a hash). A choice that cannot run leaves the runtime's own (WebSearchProblem
+// says why), as does a Responses model for dsh, whose bridge searches only
+// with a Messages model or a search API.
+func (a *App) webSearchEnv(s Settings, kind string) (env []string, fingerprint string) {
 	spec, key, err := a.resolveSearch(s.WebSearch)
-	if err != nil || spec == nil {
+	if err != nil || spec == nil || spec.Provider == responsesSearch && kind == "dsh" {
 		return nil, ""
 	}
 	b, _ := json.Marshal(spec)
@@ -205,6 +217,60 @@ func (a *App) TestWebSearch(ctx context.Context, w WebSearch, query string) ([]S
 		}
 		if !searched {
 			return nil, fmt.Errorf("模型 %s 没有联网搜索（回答里没有搜索结果），换一个支持 web_search 的模型", spec.Model)
+		}
+	case responsesSearch:
+		out, err := post(spec.BaseURL+"/responses", map[string]any{
+			"model": spec.Model,
+			"input": "Search the web for: " + query + "\nAnswer briefly from what you find, citing the pages.",
+			"tools": []any{map[string]any{"type": "web_search"}},
+			// Without it a web_search_call lists no sources, only what the answer cites.
+			"include": []any{"web_search_call.action.sources"},
+		}, map[string]string{"authorization": "Bearer " + key})
+		if err != nil {
+			return nil, err
+		}
+		var res struct {
+			Output []struct {
+				Type, Status string
+				Action       struct{ Sources []struct{ URL, Title string } }
+				Content      []struct {
+					Type        string
+					Annotations []struct{ Type, URL, Title string }
+				}
+			}
+		}
+		if err := json.Unmarshal(out, &res); err != nil {
+			return nil, fmt.Errorf("返回的不是 Responses 的格式：%s", clip(string(out), 200))
+		}
+		// The pages it cited, then the others it searched, each once.
+		var cited, found []SearchHit
+		searched := false
+		for _, it := range res.Output {
+			switch it.Type {
+			case "web_search_call":
+				searched = true
+				for _, src := range it.Action.Sources {
+					found = append(found, SearchHit{Title: src.Title, URL: src.URL})
+				}
+			case "message":
+				for _, part := range it.Content {
+					for _, an := range part.Annotations {
+						if an.Type == "url_citation" {
+							cited = append(cited, SearchHit{Title: an.Title, URL: an.URL})
+						}
+					}
+				}
+			}
+		}
+		if !searched {
+			return nil, fmt.Errorf("模型 %s 没有联网搜索（回答里没有搜索），换一个支持 web_search 的模型", spec.Model)
+		}
+		seen := map[string]bool{}
+		for _, h := range append(cited, found...) {
+			if h.URL != "" && !seen[h.URL] {
+				seen[h.URL] = true
+				hits = append(hits, h)
+			}
 		}
 	case searchProviderOf("exa"):
 		out, err := post(spec.BaseURL+"/search", map[string]any{"query": query, "numResults": 5}, map[string]string{"x-api-key": key})

@@ -346,6 +346,26 @@ func SearchEndpoint(c Credential) (string, bool) {
 	return "", false
 }
 
+// ResponsesSearchEndpoint is the OpenAI Responses address (/responses goes
+// after it) at which credential c's service runs a model with the hosted
+// web_search tool, for 联网搜索 › 用模型搜索; false for a service that has
+// none: OpenAI's and xAI's own, and a custom endpoint speaking OpenAI
+// Responses (whose base, as pi-ai takes it, is the one /responses follows).
+// Whether the chosen model searches, 试一下 tells.
+func ResponsesSearchEndpoint(c Credential) (string, bool) {
+	switch {
+	case c.Provider == "openai" || c.Provider == "xai":
+		base := c.BaseURL
+		if p, ok := ProviderOf(c.Provider); ok && base == "" {
+			base = p.Base
+		}
+		return strings.TrimRight(base, "/"), base != ""
+	case c.Provider == Custom && c.API == "openai-responses" && c.BaseURL != "":
+		return strings.TrimRight(c.BaseURL, "/"), true
+	}
+	return "", false
+}
+
 // SetModel changes the model credential id runs; "" is its provider's
 // default, which a Custom endpoint does not have.
 func (s *Store) SetModel(id, model string) error {

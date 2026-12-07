@@ -94,7 +94,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # As in check: Index's same-named branch when there is one, else main.
       - uses: actions/checkout@v4
+        id: index_branch
+        continue-on-error: true
+        with:
+          repository: yiyiSmallti/precinct-index
+          ref: ${{ github.head_ref }}
+          path: .deps/precinct-index
+      - uses: actions/checkout@v4
+        if: steps.index_branch.outcome == 'failure'
         with:
           repository: yiyiSmallti/precinct-index
           ref: main

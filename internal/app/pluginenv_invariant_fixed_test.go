@@ -112,7 +112,7 @@ func TestInvMCPServerEnvWithholdsCredentials(t *testing.T) {
 
 	var runtimeEnvs [][]string
 	for _, w := range []WebSearch{{Kind: SearchModel, Credential: cr.ID}, {Kind: "tavily"}} {
-		env, _ := a.webSearchEnv(Settings{WebSearch: w})
+		env, _ := a.webSearchEnv(Settings{WebSearch: w}, "index")
 		if !slicesHasPrefix(env, "ALCOVE_WEB_SEARCH_KEY=") {
 			t.Fatalf("web search %q: the runtime no longer gets its key: %v", w.Kind, env)
 		}
