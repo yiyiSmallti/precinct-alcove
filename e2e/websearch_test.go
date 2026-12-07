@@ -89,9 +89,13 @@ func (s *searchService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					map[string]any{"type": "output_text", "text": "I cannot search the web.", "annotations": []any{}}}}}})
 			return
 		}
+		// Like OpenAI's: a web_search_call lists its sources only when include asks.
+		action := map[string]any{"type": "search", "query": "OceanStor 5310"}
+		if inc, _ := body["include"].([]any); len(inc) > 0 && inc[0] == "web_search_call.action.sources" {
+			action["sources"] = []any{map[string]any{"type": "url", "url": "https://e.huawei.com/fake/5310-spec"}}
+		}
 		json.NewEncoder(w).Encode(map[string]any{"object": "response", "status": "completed", "output": []any{
-			map[string]any{"type": "web_search_call", "id": "ws_1", "status": "completed", "action": map[string]any{"type": "search", "query": "OceanStor 5310", "sources": []any{
-				map[string]any{"type": "url", "url": "https://e.huawei.com/fake/5310-spec"}}}},
+			map[string]any{"type": "web_search_call", "id": "ws_1", "status": "completed", "action": action},
 			map[string]any{"type": "message", "role": "assistant", "content": []any{
 				map[string]any{"type": "output_text", "text": "Responses: up to 128 controllers.", "annotations": []any{
 					map[string]any{"type": "url_citation", "url": "https://e.huawei.com/fake/5310", "title": "OceanStor 5310", "start_index": 0, "end_index": 9}}}}},

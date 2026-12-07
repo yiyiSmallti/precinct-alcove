@@ -223,6 +223,8 @@ func (a *App) TestWebSearch(ctx context.Context, w WebSearch, query string) ([]S
 			"model": spec.Model,
 			"input": "Search the web for: " + query + "\nAnswer briefly from what you find, citing the pages.",
 			"tools": []any{map[string]any{"type": "web_search"}},
+			// Without it a web_search_call lists no sources, only what the answer cites.
+			"include": []any{"web_search_call.action.sources"},
 		}, map[string]string{"authorization": "Bearer " + key})
 		if err != nil {
 			return nil, err
