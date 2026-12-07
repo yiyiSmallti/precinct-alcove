@@ -29,14 +29,14 @@ import (
 )
 
 // searchService is a fake search endpoint: an Anthropic Messages server
-// whose model searches (POST /v1/messages), Exa (POST /search with
-// x-api-key) and Tavily (POST /search with a bearer token), by path and
-// header. It keeps every request.
+// and an OpenAI Responses server whose models search (POST /v1/messages,
+// POST /v1/responses), Exa (POST /search with x-api-key) and Tavily (POST
+// /search with a bearer token), by path and header. It keeps every request.
 type searchService struct {
 	URL      string
 	mu       sync.Mutex
 	requests []searchRequest
-	// noSearch makes the Messages model answer without searching.
+	// noSearch makes the models answer without searching.
 	noSearch bool
 	srv      *http.Server
 }
@@ -81,6 +81,20 @@ func (s *searchService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				map[string]any{"type": "web_search_result", "url": "https://e.huawei.com/fake/5310", "title": "OceanStor 5310 (model)", "encrypted_content": "x", "page_age": "2026-11-01"}}},
 			map[string]any{"type": "text", "text": "Up to 128 controllers.", "citations": []any{
 				map[string]any{"type": "web_search_result_location", "url": "https://e.huawei.com/fake/5310", "title": "OceanStor 5310", "cited_text": "supporting up to 128 controllers", "encrypted_index": "x"}}},
+		}})
+	case strings.HasSuffix(r.URL.Path, "/responses"):
+		if noSearch {
+			json.NewEncoder(w).Encode(map[string]any{"object": "response", "status": "completed", "output": []any{
+				map[string]any{"type": "message", "role": "assistant", "content": []any{
+					map[string]any{"type": "output_text", "text": "I cannot search the web.", "annotations": []any{}}}}}})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"object": "response", "status": "completed", "output": []any{
+			map[string]any{"type": "web_search_call", "id": "ws_1", "status": "completed", "action": map[string]any{"type": "search", "query": "OceanStor 5310", "sources": []any{
+				map[string]any{"type": "url", "url": "https://e.huawei.com/fake/5310-spec"}}}},
+			map[string]any{"type": "message", "role": "assistant", "content": []any{
+				map[string]any{"type": "output_text", "text": "Responses: up to 128 controllers.", "annotations": []any{
+					map[string]any{"type": "url_citation", "url": "https://e.huawei.com/fake/5310", "title": "OceanStor 5310", "start_index": 0, "end_index": 9}}}}},
 		}})
 	case r.URL.Path == "/search" && r.Header.Get("X-Api-Key") != "":
 		query, _ = body["query"].(string)
@@ -235,7 +249,7 @@ func searchToolResult(body, want string) error {
 func TestWebSearch(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
-	r := &report{t: t, title: "Index 联网搜索 e2e：Exa 与 Tavily", file: "websearch.md"}
+	r := &report{t: t, title: "Index 联网搜索 e2e：Exa、Tavily 与会搜索的模型", file: "websearch.md"}
 	defer r.write(fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 	a := testApp(t, work, app.Config{Answerer: &scriptedAnswerer{outcome: "allowed-once"}})
 	defer a.Close()
@@ -338,6 +352,60 @@ func TestWebSearch(t *testing.T) {
 	}
 	r.step("Tavily：按 Tavily 的接口发请求（/search、Bearer）；结果和它的回答回到对话", err, got)
 
+	// 4b. A model that searches, on an Anthropic Messages service and on an
+	// OpenAI Responses one: Index asks it once per query with its own key,
+	// and its answer and pages come back to the conversation.
+	chat.setShell("")
+	searchCred, err := a.Creds.AddCustom("搜索网关", search.URL, "anthropic-messages", "sk-search-model-e2e", "claude-haiku-5-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	responsesCred, err := a.Creds.AddCustom("Responses 网关", search.URL+"/v1", "openai-responses", "sk-responses-e2e", "gpt-6.1-sol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []struct{ name, cred, path, key, model, answer string }{
+		{"Anthropic Messages", searchCred.ID, "/v1/messages", "sk-search-model-e2e", "claude-haiku-5-5", "Up to 128 controllers."},
+		{"OpenAI Responses", responsesCred.ID, "/v1/responses", "sk-responses-e2e", "gpt-6.1-sol", "Responses: up to 128 controllers."},
+	} {
+		search.take()
+		chat.set(func(s *app.Settings) { s.WebSearch = app.WebSearch{Kind: app.SearchModel, Credential: m.cred} })
+		chat.takeBodies()
+		_, err = chat.send()
+		reqs := search.take()
+		all := chat.takeBodies()
+		got := ""
+		if err == nil {
+			err = fmt.Errorf("the search model got no %s request (got %v)", m.path, reqs)
+			for _, q := range reqs {
+				if q.Path != m.path {
+					continue
+				}
+				got = fmt.Sprintf("%s model=%v", q.Path, q.Body["model"])
+				key := q.Key
+				if m.path == "/v1/responses" {
+					key = strings.TrimPrefix(q.Auth, "Bearer ")
+				}
+				switch {
+				case key != m.key:
+					err = fmt.Errorf("wrong key at %s", m.path)
+				case q.Body["model"] != m.model:
+					err = fmt.Errorf("model %v at %s", q.Body["model"], m.path)
+				default:
+					err = searchToolResult(all, "https://e.huawei.com/fake/5310")
+				}
+				break
+			}
+		}
+		if err == nil && !strings.Contains(all, m.answer) {
+			err = fmt.Errorf("the model's answer is not in the tool result")
+		}
+		if err == nil && chat.model.SawKey(m.key) {
+			err = errors.New("the search model's key reached the chat model")
+		}
+		r.step("用模型搜索（"+m.name+"）：Index 带这个服务的 key 和模型调它的 web_search；模型的回答和网页回到对话；key 不进对话模型", err, got)
+	}
+
 	// 5. A choice that cannot run is reported and does not stop tasks.
 	search.take()
 	err = nil
@@ -384,11 +452,7 @@ func TestWebSearch(t *testing.T) {
 	}
 	r.step("选的搜索用不了（地址不对、服务已删、没填 key）：设置页说明原因，任务照常启动，也不再发给原来的搜索服务", err, problem)
 
-	// 6. 试一下 on the settings page uses the host's Messages client.
-	searchCred, err := a.Creds.AddCustom("搜索网关", search.URL, "anthropic-messages", "sk-search-model-e2e", "claude-haiku-5-5")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// 6. 试一下 on the settings page makes the requests Index makes.
 	hits, err := a.TestWebSearch(ctx, app.WebSearch{Kind: app.SearchModel, Credential: searchCred.ID}, "OceanStor 5310")
 	got = fmt.Sprint(hits)
 	if err == nil && (len(hits) != 1 || hits[0].URL != "https://e.huawei.com/fake/5310") {
@@ -424,7 +488,30 @@ func TestWebSearch(t *testing.T) {
 			got += "；DeepSeek 写明地址时请求 " + reqs[0].Path
 		}
 	}
-	r.step("设置页「试一下」：能搜的模型列出结果；不会搜的模型说明没有联网搜索；DeepSeek 写明地址时走它的 /anthropic", err, got)
+	if err == nil {
+		// An OpenAI Responses model: the pages it cited first, then the
+		// others it searched; one that does not search fails.
+		hits, e := a.TestWebSearch(ctx, app.WebSearch{Kind: app.SearchModel, Credential: responsesCred.ID}, "OceanStor 5310")
+		switch {
+		case e != nil:
+			err = fmt.Errorf("Responses: %v", e)
+		case len(hits) != 2 || hits[0].URL != "https://e.huawei.com/fake/5310" || hits[1].URL != "https://e.huawei.com/fake/5310-spec":
+			err = fmt.Errorf("Responses hits %v", hits)
+		default:
+			got += "；Responses：" + fmt.Sprint(hits)
+			search.mu.Lock()
+			search.noSearch = true
+			search.mu.Unlock()
+			_, e = a.TestWebSearch(ctx, app.WebSearch{Kind: app.SearchModel, Credential: responsesCred.ID}, "OceanStor 5310")
+			search.mu.Lock()
+			search.noSearch = false
+			search.mu.Unlock()
+			if e == nil || !strings.Contains(e.Error(), "没有联网搜索") {
+				err = fmt.Errorf("a Responses model that does not search passed 试一下: %v", e)
+			}
+		}
+	}
+	r.step("设置页「试一下」：能搜的模型（Messages、Responses）列出结果；不会搜的模型说明没有联网搜索；DeepSeek 写明地址时走它的 /anthropic", err, got)
 }
 
 func clipTail(s string, n int) string {
