@@ -173,7 +173,10 @@ func TestBotSandbox(t *testing.T) {
 	res = run(`echo note > "$HOME/note.txt" && cat "$HOME/note.txt"`, nil)
 	check("写 bot 自己的 home", res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == "note", short(res.Stdout+res.Stderr))
 	res = run(fmt.Sprintf(`echo x >> %q`, filepath.Join(repo, "README.md")), nil)
-	check("写主检出（worktree 之外）被拒", refused(res), fmt.Sprintf("exit=%d，stderr=%s", res.ExitCode, short(res.Stderr)))
+	// Linux mounts a private tmpfs on /tmp, where the write may land on a
+	// throwaway copy; what counts is that the owner's file is unchanged.
+	readme, _ := os.ReadFile(filepath.Join(repo, "README.md"))
+	check("写主检出（worktree 之外）被拒", string(readme) == "hi\n" && (refused(res) || runtime.GOOS == "linux"), fmt.Sprintf("宿主上 README.md 未变=%v，exit=%d，stderr=%s", string(readme) == "hi\n", res.ExitCode, short(res.Stderr)))
 	gitEnv := map[string]string{"GIT_AUTHOR_NAME": "bot", "GIT_AUTHOR_EMAIL": "bot@example.invalid", "GIT_COMMITTER_NAME": "bot", "GIT_COMMITTER_EMAIL": "bot@example.invalid", "GIT_CONFIG_NOSYSTEM": "1"}
 	res = run(fmt.Sprintf(`cd %q && echo change > card.txt && git add card.txt && git commit -qm "card work" && git log --oneline -1`, wt), gitEnv)
 	out, _ := exec.Command("git", "-C", repo, "log", "--oneline", "-1", "alcove/card-1").Output()
