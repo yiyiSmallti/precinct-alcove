@@ -376,9 +376,10 @@ func TestScreens(t *testing.T) {
 		s.page = pagePlugin + "@precinct/daily"
 		s.mu.Unlock()
 		shot("plugin-crashed")
-		// The daily assistant: its introduction, a workspace task request
-		// and its reminders page.
-		logo, _ := os.ReadFile("logo.png")
+		// The daily assistant, Index's (alcove.assistant): its
+		// introduction, a workspace task request and its reminders page.
+		// Its package's own picture is the one the plugin list shows.
+		logo, _ := os.ReadFile("testdata/daily-avatar.png")
 		face, _ := ui.DecodeBitmap(logo)
 		intro := `{"id":"intro","type":"inbox_intro","title":"你好，我是日常助手","body":"我帮你记事、定提醒，每天早上给你一份简报。需要改文件或跑命令的事，我会先问你在哪个工作区里做，你同意了才开始。\n\n已经定好的提醒和我记住的事，随时可以在上方的「提醒与日程」「记忆」里查看和删除。","suggestions":[
 			{"label":"定个提醒","text":"明天早上 9 点提醒我交周报"},{"label":"每天重复","text":"每个工作日下午 6 点提醒我写日报"},
@@ -409,7 +410,7 @@ func TestScreens(t *testing.T) {
 			s.Register("@precinct/daily", sidecar.Contribution{ID: pg[0], Type: "settings_page", Raw: json.RawMessage(`{"id":"` + pg[0] + `","type":"settings_page","title":"` + pg[1] + `","sections":[]}`)})
 		}
 		s.mu.Lock()
-		s.plugins[2] = host.Installed{Name: "@precinct/daily", Version: "0.1.0-alpha.2", Title: "日常助手", Sidecar: "bin/daily", Capabilities: []string{"settings_page", "inbox", "background", "workspace_session", "workspace_task"}}
+		s.plugins[2] = host.Installed{Name: "@precinct/daily", Version: "0.1.0-alpha.2", Title: "日常助手", Assistant: true, Sidecar: "bin/daily", Capabilities: []string{"settings_page", "inbox", "background", "workspace_session", "workspace_task"}}
 		s.sidecars["@precinct/daily"] = sidecar.Status{State: sidecar.Running}
 		s.avatars = map[string]*ui.Bitmap{"@precinct/daily": face}
 		s.page = pageInbox + "@precinct/daily"
@@ -453,6 +454,20 @@ func TestScreens(t *testing.T) {
 		s.page = pagePlugin + "@precinct/daily"
 		s.mu.Unlock()
 		shot("daily-detail")
+		// Index's tasks on the task panel. No sidecar runs here, so they
+		// show as 来源离线.
+		for i, tk := range [][2]string{{"整理 README 待办", "running"}, {"每周五提醒交周报", "done"}} {
+			s.App.Sidecars.Services.UpsertTask("@precinct/daily", sidecar.PanelTask{ID: fmt.Sprint("p", i), Title: tk[0], State: tk[1], Order: i})
+		}
+		s.mu.Lock()
+		s.page = PageTasks
+		s.mu.Unlock()
+		tt.SetSize(1280, 1280) // tall enough for the plugin groups under the user's tasks
+		shot("tasks-index")
+		tt.SetSize(1280, 800)
+		for i := range 2 {
+			s.App.Sidecars.Services.RemoveTask("@precinct/daily", fmt.Sprint("p", i))
+		}
 		s.mu.Lock()
 		s.plugins, s.sidecars, s.avatars = nil, nil, nil
 		s.mu.Unlock()

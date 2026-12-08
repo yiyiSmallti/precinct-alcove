@@ -56,8 +56,19 @@ func stateMarkOf(r host.Installed, st sidecar.Status, known bool) mark {
 	return markRest
 }
 
-// pluginMark is a plugin's picture beside its name: its avatar, or the
-// puzzle-piece mark.
+// speakerMark is a plugin's picture beside the name it goes by
+// (pluginTitle): Index's, cropped round, for her assistant, else
+// pluginMark.
+func (s *Shell) speakerMark(c *ui.Context, name string, size float32) {
+	if b := s.face(name); b != nil {
+		avatar(c, b, size)
+		return
+	}
+	s.pluginMark(c, name, size)
+}
+
+// pluginMark is a plugin's picture beside its package name: its avatar, or
+// the puzzle-piece mark.
 func (s *Shell) pluginMark(c *ui.Context, name string, size float32) {
 	if b := s.avatars[name]; b != nil {
 		avatar(c, b, size)
@@ -361,7 +372,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 	topBar(c, pal, func() {
 		// 日常助手 / 提醒与日程: the plugin's name leads back to its
 		// conversation (or its page when it has none).
-		s.pluginMark(c, name, 22)
+		s.speakerMark(c, name, 22)
 		back := ui.Row(c).Cursor(ui.CursorPointer).Label(s.pluginTitle(name))
 		back.Children(func() {
 			txt := ui.Text(c, s.pluginTitle(name)).FontSize(14).TextColor(t.TextMuted).SingleLine()
@@ -733,7 +744,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	s.markRead(name)
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
-		s.pluginMark(c, name, 22)
+		s.speakerMark(c, name, 22)
 		ui.Text(c, s.pluginTitle(name)).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		if !known || st.State != sidecar.Running {
@@ -892,7 +903,7 @@ func (s *Shell) inboxIntro(plugin string) *inboxIntroSpec {
 func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxIntroSpec, ch *chat) {
 	t := c.Theme()
 	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
-		s.pluginMark(c, name, 44)
+		s.speakerMark(c, name, 44)
 		if in == nil {
 			ui.Text(c, "在下面输入，消息会交给 "+s.pluginTitle(name)+"。").FontSize(14).TextColor(t.TextMuted)
 			return

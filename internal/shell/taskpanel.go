@@ -204,7 +204,16 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			if g.origin != "" {
 				label += " · " + g.origin
 			}
-			sectionLabel(c, label)
+			if b := s.face(g.plugin); b != nil {
+				// A plugin's group under its picture (Index's for her
+				// assistant), as in the sidebar.
+				ui.Row(c).Padding(14, 8, 4).Gap(6).AlignItems(ui.Center).Children(func() {
+					avatar(c, b, 16)
+					ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
+				})
+			} else {
+				sectionLabel(c, label)
+			}
 			for i := range g.tasks {
 				s.panelTaskRow(c, pal, &g.tasks[i])
 			}
