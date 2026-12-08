@@ -211,8 +211,9 @@ func (a *App) hostOpen(ctx context.Context, home, homeName string, req mesh.Sand
 	a.hands.mu.Lock()
 	a.hands.hosted[req.CardID] = h
 	a.hands.mu.Unlock()
-	if wall, _ := parseWallTime(req.WallTime); !req.Sandbox && wall > 0 {
-		// No sandbox to carry the limit: the hand keeps it itself.
+	if wall, _ := parseWallTime(req.WallTime); wall > 0 {
+		// The hand keeps the limit itself: there may be no sandbox, or it
+		// may be closed while the executors go on.
 		card := req.CardID
 		time.AfterFunc(wall, func() {
 			a.hands.mu.Lock()
