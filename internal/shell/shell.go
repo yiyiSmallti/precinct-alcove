@@ -762,13 +762,14 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 		s.page = ""
 		s.openFirst()
 	}
-	s.offerUndo("已移除工作区「"+clipRunes(name, 30)+"」", func() {
+	restore := func() {
 		delete(s.hiddenWS, id)
 		if at >= 0 && s.find(id) == nil {
 			at = min(at, len(s.workspaces))
 			s.workspaces = append(s.workspaces[:at:at], append([]workspace.Workspace{v.ws}, s.workspaces[at:]...)...)
 		}
-	}, func() {
+	}
+	s.offerUndo("已移除工作区「"+clipRunes(name, 30)+"」", restore, func() {
 		delete(s.hiddenWS, id)
 		// Only on the device it was removed from: removeWorkspace acts on
 		// whichever device the window shows when it runs.
@@ -776,7 +777,14 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 			s.notice = "已切换设备，工作区「" + clipRunes(name, 30) + "」没有移除。"
 			return
 		}
-		s.removeWorkspace(id)
+		s.removeWorkspace(id, func() {
+			// Not removed: back in the sidebar, if the window still shows
+			// that device, and the device asked again for what it holds.
+			if s.isRemote() == remote && s.remote.activeClient == rc {
+				restore()
+				s.refreshActiveRemote()
+			}
+		})
 	})
 }
 
@@ -811,7 +819,10 @@ func (s *Shell) shownTasks(idx map[string][]tasks.Task) map[string][]tasks.Task 
 	return idx
 }
 
-func (s *Shell) removeWorkspace(id string) {
+// removeWorkspace removes a workspace from Alcove on the device shown (its
+// task records go, its folder stays); failed runs on the UI thread when a
+// remote device could not remove it (a local failure reloads instead).
+func (s *Shell) removeWorkspace(id string, failed func()) {
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -824,6 +835,7 @@ func (s *Shell) removeWorkspace(id string) {
 			s.post(func() {
 				if err != nil {
 					s.notice = "无法移除远程工作区：" + describe(err)
+					failed()
 					return
 				}
 				delete(s.views, id)

@@ -123,7 +123,11 @@ func (s *Shell) firstSlip() any {
 		if v == nil {
 			return nil
 		}
-		as, qs := v.pending(v.tasks[v.current])
+		tk := v.tasks[v.current]
+		if tk.isTerminal() && (tk.term == nil || tk.term.missing || termView(tk) == viewTerminal) {
+			return nil // the terminal (or install card) shows, not its slips
+		}
+		as, qs := v.pending(tk)
 		if len(as) > 0 {
 			return as[0]
 		}
@@ -197,6 +201,9 @@ type paletteState struct {
 	open  bool
 	query string
 	sel   int
+	// reveal asks the chosen line to scroll into view, in the frame the
+	// arrows moved it and not after, so the wheel can still scroll away.
+	reveal bool
 }
 
 func (s *Shell) openPalette() {
@@ -324,11 +331,11 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 				Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(15).Grow(1).AutoFocus()
 			switch {
 			case in.Changed():
-				s.palette.sel = 0
+				s.palette.sel, s.palette.reveal = 0, true
 			case in.Shortcut(0, ui.KeyDown):
-				s.palette.sel = min(s.palette.sel+1, len(list)-1)
+				s.palette.sel, s.palette.reveal = min(s.palette.sel+1, len(list)-1), true
 			case in.Shortcut(0, ui.KeyUp):
-				s.palette.sel = max(s.palette.sel-1, 0)
+				s.palette.sel, s.palette.reveal = max(s.palette.sel-1, 0), true
 			}
 			if in.Submitted() && len(list) > 0 {
 				run = list[s.palette.sel].run
@@ -341,10 +348,12 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 						ui.Text(c, "没有匹配的任务、工作区或命令").FontSize(13).TextColor(t.TextMuted).Padding(14, 10)
 					}
 					for i, cmd := range list {
-						if paletteRow(c, pal, cmd, i == s.palette.sel) {
+						sel := i == s.palette.sel
+						if paletteRow(c, pal, cmd, sel, sel && s.palette.reveal) {
 							run = cmd.run
 						}
 					}
+					s.palette.reveal = false
 				})
 			})
 		})
@@ -362,10 +371,14 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 	}
 }
 
-// paletteRow is one command of the palette; it reports a click.
-func paletteRow(c *ui.Context, pal *palette, cmd command, sel bool) bool {
+// paletteRow is one command of the palette, scrolled into view when reveal;
+// it reports a click.
+func paletteRow(c *ui.Context, pal *palette, cmd command, sel, reveal bool) bool {
 	t := c.Theme()
 	r := ui.Row(c).Key(cmd.key).Height(38).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label(cmd.title).Transition(fade)
+	if reveal {
+		r.ScrollIntoView()
+	}
 	switch {
 	case sel:
 		r.Background(pal.selected)
