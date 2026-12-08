@@ -102,6 +102,9 @@ type termState struct {
 	started   time.Time
 	// sessionStarted is set once the program's SessionStart hook came.
 	sessionStarted bool
+	// nextSend is when a message may be pasted: after the Enter of the
+	// one before.
+	nextSend time.Time
 	// needsTerminal is set while the TUI waits on the user for something
 	// the conversation cannot draw; why says what, as far as Alcove knows.
 	needsTerminal bool
@@ -127,6 +130,11 @@ type termState struct {
 	changesAt   time.Time
 	changesBusy bool
 	patches     map[string]string
+	// commands are the 「/」 menu's, read once (cmdLoading meanwhile).
+	commands   []termsess.Command
+	cmdLoading bool
+	// attach are the images to go with the next message.
+	attach []string
 }
 
 type termPending struct {
@@ -322,6 +330,7 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 				ts.launching = false
 				ts.err = msg
 				keep()
+				s.releaseHold(v, tk) // a task it was to take is the task's again
 			})
 		}
 		ctx := context.Background()
@@ -333,6 +342,7 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 			s.post(func() {
 				ts.launching, ts.missing = false, true
 				keep()
+				s.releaseHold(v, tk)
 			})
 			return
 		}
@@ -358,6 +368,12 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	ts.launching = false
+	defer func() {
+		if ts.term == nil {
+			// It did not start: a task it was to take is the task's again.
+			s.releaseHold(v, tk)
+		}
+	}()
 	meta := tk.meta.Terminal
 	ts.dir = terminalDir(v, tk)
 	dir := s.App.TerminalDir(tk.meta.ID)
@@ -690,7 +706,11 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 			ts.why = msg
 		}
 	case "PreToolUse":
-		// A dialog of the TUI's own (TerminalTools): answered there.
+		// A choice is answered on a card (phase 2); a plan to approve, or
+		// a choice the card cannot show, in a dialog of the TUI's own.
+		if h.Field("tool_name") == "AskUserQuestion" && termView(tk) == viewConversation && s.terminalQuestion(v, tk, h) {
+			return
+		}
 		h.Abstain()
 		ts.needsTerminal = true
 		switch h.Field("tool_name") {
@@ -764,6 +784,11 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out strin
 func (s *Shell) termAsking(v *wsView, tk *taskView) bool {
 	for _, a := range v.approvals {
 		if a.term != nil && a.term.tk == tk && !a.answered {
+			return true
+		}
+	}
+	for _, q := range v.questions {
+		if q.term != nil && q.term.tk == tk {
 			return true
 		}
 	}
@@ -906,6 +931,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		kept = append(kept, a)
 	}
 	v.approvals = kept
+	dropTermQuestions(v, tk)
 	for _, p := range ts.pending {
 		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
 			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
@@ -920,6 +946,18 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	s.saveTerminalManifest(v, tk)
 	s.saveTerminalConversation(tk)
 	s.staleFiles(ts.dir)
+	// A task it held (在终端里打开) is the task's again, once the program
+	// let go of the agent session.
+	go func() {
+		<-term.Done()
+		s.post(func() {
+			s.withLocalState(func() {
+				if tk.term.term == nil {
+					s.releaseHold(v, tk)
+				}
+			})
+		})
+	}()
 }
 
 // terminalSend types text into the TUI's input as a bracketed paste and
@@ -930,10 +968,41 @@ func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
 	if ts.term == nil || ts.needsTerminal || !ts.sessionStarted {
 		return
 	}
-	ts.term.Paste(text)
-	// Enter apart from the paste, as typed after it.
+	images, err := s.sendAttachments(tk)
+	if err != nil {
+		ts.err = describe(err)
+		tk.input = text
+		return
+	}
+	// Each image's path first, a paste of its own as a drop is: both
+	// programs take a pasted path alone as the image; then the text.
+	pastes := append(images, text)
+	ts.err = ""
+	if len(images) == 0 && termsess.OpensTerminal(tk.meta.Terminal.Program, text) {
+		// A picker or a screen of the TUI's own: shown in the terminal.
+		s.setTermView(v, tk, viewTerminal)
+	}
+	// Enter apart from the paste, as typed after it; a message sent before
+	// the last one's Enter went waits for it, not to be pasted into it.
 	term := ts.term
-	time.AfterFunc(80*time.Millisecond, func() { term.Send([]byte("\r")) })
+	now := time.Now()
+	at := max(ts.nextSend.Sub(now), 0)
+	paste := func() {
+		for i, p := range pastes {
+			if i > 0 {
+				time.Sleep(40 * time.Millisecond)
+			}
+			term.Paste(p)
+		}
+	}
+	if at == 0 && len(pastes) == 1 {
+		paste()
+	} else {
+		time.AfterFunc(at, paste)
+	}
+	enterAt := at + 80*time.Millisecond + time.Duration(len(pastes)-1)*40*time.Millisecond
+	ts.nextSend = now.Add(enterAt + 70*time.Millisecond)
+	time.AfterFunc(enterAt, func() { term.Send([]byte("\r")) })
 	tk.meta.UpdatedAt = time.Now().UTC()
 }
 
@@ -1040,6 +1109,10 @@ func (s *Shell) saveTerminalManifest(v *wsView, tk *taskView) {
 		Device: s.localDeviceName(), Transcript: t.Transcript, StartedAt: tk.meta.CreatedAt, EndedAt: t.EndedAt, Status: "running"}
 	if t.Exited {
 		m.Status = "ended"
+	}
+	if t.Task != "" {
+		// The task it was turned into or opened from: one conversation.
+		m.Tasks = append(m.Tasks, t.Task)
 	}
 	if t.AgentSession != "" {
 		m.AgentSessions = []string{t.AgentSession}

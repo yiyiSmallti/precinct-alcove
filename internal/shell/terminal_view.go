@@ -89,11 +89,29 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.setTermView(v, tk, to)
 			}
 		}
-		if ts.term != nil {
+		if why := s.convertBlocked(v, tk); why != "-" {
+			// 转成任务 (ADR 0014 决定 6): the same agent session goes on
+			// as a task of the user's own executor.
+			b := flatButton(c, "转成任务").Tooltip("挂断终端，由本机执行者接着这个会话做")
+			if why != "" {
+				b.Tooltip(why)
+			}
+			if b.Clicked() {
+				s.convertToTask(v, tk)
+			}
+		}
+		switch {
+		case ts.term != nil:
 			if flatButton(c, "结束").Clicked() {
 				s.hangUp(v, tk)
 			}
-		} else if meta.Exited && !ts.launching {
+		case meta.Exited && !ts.launching && s.linkedTask(v, tk) != nil:
+			// The session went on as a task: it comes back to the
+			// terminal from there, the hold moving with it.
+			if ui.PrimaryButton(c, "在终端里打开").Clicked() {
+				s.openInTerminal(v, s.linkedTask(v, tk))
+			}
+		case meta.Exited && !ts.launching:
 			if ui.PrimaryButton(c, "继续").Clicked() {
 				s.launchTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
 			}
@@ -187,7 +205,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	t := c.Theme()
 	ts := tk.term
 	meta := tk.meta.Terminal
-	as, _ := v.pending(tk)
+	as, qs := v.pending(tk)
 	if tk.scroll.Y >= tk.scroll.MaxY-1 {
 		tk.scroll.Y = math.MaxFloat32
 	}
@@ -226,11 +244,24 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			for _, a := range as {
 				s.approvalCard(c, pal, v, a)
 			}
-			if ts.term == nil && meta.Exited {
+			for _, q := range qs {
+				s.questionCard(c, pal, q)
+			}
+			linked := s.linkedTask(v, tk)
+			switch {
+			case ts.term == nil && meta.Exited && linked != nil:
+				noteBar(c, pal, icAlert, fmt.Sprintf("这个会话已转成任务「%s」，由本机执行者接着做。要回到终端，点「在终端里打开」。", taskTitle(linked)), "打开任务", func() {
+					s.openTask(v, linked.meta.ID)
+				})
+			case ts.term == nil && meta.Exited:
 				noteBar(c, pal, icAlert, "程序已退出。「继续」会用 resume 接着这个会话往下。", "继续", func() {
 					s.launchTerminal(v, tk, meta.AgentSession != "", false, "")
 				})
+			case linked != nil && linked.meta.HeldBy == tk.meta.ID:
+				noteBar(c, pal, icTerminal, fmt.Sprintf("你在终端里接手了任务「%s」：期间它不接收别的输入。结束或「转成任务」后交还给它。", taskTitle(linked)), "", nil)
 			}
+			s.slashMenu(c, pal, tk)
+			s.attachments(c, pal, tk)
 			var onStop func()
 			if tk.session.Running() && ts.term != nil {
 				onStop = func() { s.terminalStop(tk) }
@@ -248,7 +279,10 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			messageBoxState(c, pal, &tk.input, placeholder, 1, false, func(text string) {
 				s.terminalSend(v, tk, text)
 			}, onStop, func() {
-				ui.Text(c, "这是你自己的 "+termsess.Title(meta.Program)+"，用你的账号和设置运行；模型流量不经 Alcove。").FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
+				if iconButton(c, pal, icImage, "添加图片", false).Size(26, 26).Clicked() {
+					s.pickImages(tk)
+				}
+				ui.Text(c, "这是你自己的 "+termsess.Title(meta.Program)+"，用你的账号和设置运行；模型流量不经 Alcove。输入 / 看命令。").FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
 			}, paused)
 		})
 	})

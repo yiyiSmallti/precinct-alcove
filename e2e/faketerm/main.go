@@ -23,6 +23,16 @@
 //   - 命令: runs a command (a tool step with its output);
 //   - 退出: exits with code 3.
 //
+// A question (提问) answered by the hook (PreToolUse's updatedInput with
+// answers, ADR 0014 phase 2) is not asked in the terminal; the answers go
+// to <name>.input as "ANSWER {...}". Image paths pasted before a message
+// (as a drop puts them) become image blocks of the user's message.
+//
+// With -p (claude -p --resume <id> <prompt>, as a native executor runs it)
+// it answers the one prompt into the same transcript and exits. Every run
+// notes "start|end <session> <pid> <unix-nano>" in <name>.holders, so a
+// test can tell that no two processes held a session at once.
+//
 // What arrives while a turn works waits for the next turn, as in the real
 // TUIs. With FAKE_TERM_FORMAT=garbage the transcript is in a format no
 // reader knows.
@@ -31,15 +41,18 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -60,10 +73,13 @@ func main() {
 	cwd, _ = os.Getwd()
 	appendFile(name+".pid", fmt.Sprintf("%d\n", os.Getpid()))
 	args := os.Args[1:]
-	resume := false
+	resume, print := false, false
+	var rest []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
+		case a == "-p":
+			print = true
 		case a == "--session-id" && i+1 < len(args):
 			sid = args[i+1]
 			i++
@@ -79,6 +95,8 @@ func main() {
 		case a == "resume" && i+1 < len(args):
 			sid, resume = args[i+1], true
 			i++
+		case !strings.HasPrefix(a, "-"):
+			rest = append(rest, a)
 		}
 	}
 	appendFile(name+".args", strings.Join(os.Args, " ")+"\n")
@@ -86,6 +104,22 @@ func main() {
 		sid = uuid()
 	}
 	openTranscript(resume)
+	holder("start")
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-sig
+		exit(0)
+	}()
+	if print {
+		// One prompt, answered into the session's transcript.
+		text := strings.Join(rest, " ")
+		appendFile(name+".input", "PRINT "+text+"\n")
+		writeUser(text)
+		writeAssistant("收到：" + text)
+		fmt.Println("收到：" + text)
+		exit(0)
+	}
 
 	old, err := unix.IoctlGetTermios(0, getTermios)
 	if err == nil {
@@ -127,7 +161,7 @@ func main() {
 	for {
 		c, ok := next(in)
 		if !ok {
-			return
+			exit(0)
 		}
 		switch c {
 		case 0x1b:
@@ -159,13 +193,13 @@ func main() {
 			if strings.TrimSpace(text) != "" {
 				if code, quit := turn(text, in); quit {
 					out("\x1b[?2004l")
-					os.Exit(code)
+					exit(code)
 				}
 			}
 			out("> ")
 		case 3: // Ctrl+C
 			appendFile(name+".input", "CTRL-C\n")
-			return
+			exit(0)
 		default:
 			appendFile(name+".input", "KEY "+string(c)+"\n")
 			line = append(line, c)
@@ -229,7 +263,8 @@ func readEscIn(in chan byte) string {
 // turn answers one message; quit reports that the program exits.
 func turn(text string, in chan byte) (code int, quit bool) {
 	hook("UserPromptSubmit", map[string]any{"prompt": text})
-	writeUser(text)
+	images, text := pastedImages(text)
+	writeUserImages(text, images)
 	if strings.Contains(text, "退出") {
 		writeAssistant("再见")
 		return 3, true
@@ -294,8 +329,27 @@ func turn(text string, in chan byte) (code int, quit bool) {
 		writeTool("Bash", input, behavior == "allow", map[bool]string{true: "removed build/", false: "The user doesn't want to proceed with this tool use. The tool use was rejected."}[behavior == "allow"])
 	}
 	if strings.Contains(text, "提问") {
-		input := map[string]any{"questions": []any{map[string]any{"question": "红色还是蓝色？"}}}
-		hook("PreToolUse", map[string]any{"tool_name": "AskUserQuestion", "tool_input": input})
+		input := map[string]any{"questions": []any{map[string]any{"question": "红色还是蓝色？", "header": "颜色", "multiSelect": false,
+			"options": []any{map[string]any{"label": "红色", "description": "暖色"}, map[string]any{"label": "蓝色", "description": "冷色"}}}}}
+		reply := hook("PreToolUse", map[string]any{"tool_name": "AskUserQuestion", "tool_input": input})
+		var r struct {
+			Out struct {
+				Decision string         `json:"permissionDecision"`
+				Updated  map[string]any `json:"updatedInput"`
+			} `json:"hookSpecificOutput"`
+		}
+		json.Unmarshal(reply, &r)
+		if answers, ok := r.Out.Updated["answers"]; ok && r.Out.Decision == "allow" {
+			b, _ := json.Marshal(answers)
+			appendFile(name+".input", "ANSWER "+string(b)+"\n")
+			hook("PostToolUse", map[string]any{"tool_name": "AskUserQuestion", "tool_input": r.Out.Updated})
+			writeTool("AskUserQuestion", r.Out.Updated, true, "User has answered your questions: "+string(b))
+			reply := "收到：" + text
+			out("%s\r\n", reply)
+			writeAssistant(reply)
+			hook("Stop", map[string]any{"stop_hook_active": false})
+			return 0, false
+		}
 		out("红色还是蓝色？ 1. 红色 2. 蓝色 ")
 		c, ok := <-in
 		if !ok {
@@ -394,6 +448,59 @@ func claudeLine(typ string, content any) {
 
 func codexLine(typ string, payload map[string]any) {
 	writeLine(map[string]any{"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "type": typ, "payload": payload})
+}
+
+// pastedImages takes the image files pasted ahead of a message (paths,
+// spaces escaped with a backslash, as a drop writes them) off its text.
+func pastedImages(text string) (images [][]byte, rest string) {
+	for {
+		text = strings.TrimLeft(text, " ")
+		var path strings.Builder
+		i := 0
+		for i < len(text) && text[i] != ' ' {
+			if text[i] == '\\' && i+1 < len(text) {
+				i++
+			}
+			path.WriteByte(text[i])
+			i++
+		}
+		p := path.String()
+		ext := strings.ToLower(filepath.Ext(p))
+		if !filepath.IsAbs(p) || ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".gif" && ext != ".webp" {
+			return images, text
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return images, text
+		}
+		appendFile(name+".input", "IMAGE "+p+"\n")
+		images = append(images, b)
+		text = text[i:]
+	}
+}
+
+func writeUserImages(text string, images [][]byte) {
+	if len(images) == 0 {
+		writeUser(text)
+		return
+	}
+	if name == "codex" {
+		content := []any{}
+		for _, b := range images {
+			content = append(content, map[string]any{"type": "input_image", "image_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(b)})
+		}
+		content = append(content, map[string]any{"type": "input_text", "text": text})
+		codexLine("event_msg", map[string]any{"type": "task_started"})
+		codexLine("response_item", map[string]any{"type": "message", "role": "user", "content": content})
+		codexLine("event_msg", map[string]any{"type": "user_message", "message": text})
+		return
+	}
+	content := []any{}
+	for _, b := range images {
+		content = append(content, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(b)}})
+	}
+	content = append(content, map[string]any{"type": "text", "text": text})
+	claudeLine("user", content)
 }
 
 func writeUser(text string) {
@@ -512,6 +619,19 @@ func hookIn(dir, event string, extra map[string]any) []byte {
 
 // Helpers.
 
+// holder notes that this process starts or stops holding its session.
+func holder(what string) {
+	appendFile(name+".holders", fmt.Sprintf("%s %s %d %d\n", what, sid, os.Getpid(), time.Now().UnixNano()))
+}
+
+var exitOnce sync.Once
+
+// exit notes the end of the hold, then exits.
+func exit(code int) {
+	exitOnce.Do(func() { holder("end") })
+	os.Exit(code)
+}
+
 func out(format string, a ...any) {
 	outMu.Lock()
 	defer outMu.Unlock()
@@ -541,5 +661,5 @@ func uuid() string {
 
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, name+":", err)
-	os.Exit(1)
+	exit(1)
 }

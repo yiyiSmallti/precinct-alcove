@@ -278,6 +278,7 @@ type App struct {
 	// conversations of plugin-owned workspaces into it.
 	Export *sessexport.Store
 	exp    exporter
+	held   holds
 	// OnSessionNotice, if set, hears that a workspace's upload notice
 	// changed (sessions.configure).
 	OnSessionNotice func(wsID string)

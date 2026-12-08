@@ -28,8 +28,9 @@ var (
 )
 
 // TerminalTools are the tools claude asks the user about in its own
-// dialogs (a choice, a plan to approve), which phase 1 leaves to the
-// terminal: PreToolUse and PostToolUse run for them alone.
+// dialogs (a choice, a plan to approve): PreToolUse and PostToolUse run for
+// them alone. A choice (AskUserQuestion) is answered in the conversation
+// view through PreToolUse (QuestionAnswer); a plan is left to the terminal.
 const TerminalTools = "AskUserQuestion|ExitPlanMode"
 
 // permissionWait is how long the agent lets a permission hook wait for the
@@ -82,7 +83,9 @@ func (l Launch) ClaudeSettings() []byte {
 	hooks := map[string]any{}
 	for _, ev := range ClaudeHooks {
 		h := map[string]any{"type": "command", "command": l.hookCommand(ev)}
-		if ev == "PermissionRequest" {
+		if ev == "PermissionRequest" || ev == "PreToolUse" {
+			// PreToolUse runs for TerminalTools alone, and waits for the
+			// user's answer to a choice (QuestionAnswer).
 			h["timeout"] = permissionWait
 		} else {
 			h["timeout"] = 15
@@ -370,4 +373,34 @@ func PermissionAnswer(allow bool, message string) []byte {
 	}
 	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": d}})
 	return b
+}
+
+// QuestionAnswer is a PreToolUse hook's output that answers claude's
+// AskUserQuestion with the user's picks, so the TUI asks nothing: the call
+// is allowed with its input plus answers, question text → the chosen
+// labels (several joined by ", "), as Claude Code's own dialog fills them.
+func QuestionAnswer(input json.RawMessage, answers map[string]string) []byte {
+	in := map[string]any{}
+	json.Unmarshal(input, &in)
+	in["answers"] = answers
+	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName": "PreToolUse", "permissionDecision": "allow",
+		"permissionDecisionReason": "用户在 Alcove 里回答了", "updatedInput": in}})
+	return b
+}
+
+// CodexTranscriptByID is the rollout of codex session id under sessions/,
+// or "": the file codex resumes ("rollout-<time>-<id>.jsonl").
+func CodexTranscriptByID(id string) string {
+	if id == "" {
+		return ""
+	}
+	found := ""
+	filepath.WalkDir(filepath.Join(CodexHome(), "sessions"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), "rollout-") && strings.HasSuffix(d.Name(), "-"+id+".jsonl") {
+			found = p
+		}
+		return nil
+	})
+	return found
 }

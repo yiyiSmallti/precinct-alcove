@@ -65,6 +65,10 @@ type Entry struct {
 	AgentTool   string `json:"-"`
 	AgentArgs   string `json:"-"`
 	AgentResult string `json:"agentResult,omitempty"`
+	// Images are the pictures a user message carried, as their files'
+	// bytes (a terminal session's transcript holds them), for thumbnails;
+	// not saved nor exported.
+	Images [][]byte `json:"-"`
 }
 
 // Busy reports whether the entry is still at work: a tool call without its

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -255,6 +256,10 @@ func (a *App) exportMeta(ws, task, runtimeID string) sessexport.Meta {
 	var m sessexport.Meta
 	if t, ok := a.Tasks.Get(ws, task); ok {
 		m.Title, m.Source, m.Runtime = t.Title, t.Source, t.RuntimeKind()
+		m.SessionID = t.RepoSession
+		if t.Terminal != nil {
+			m.SessionID = t.Terminal.RepoSession
+		}
 		if t.Worktree != nil {
 			m.Worktree, m.Branch, m.Base = t.Worktree.Name, t.Worktree.Branch, t.Worktree.Base
 		}
@@ -598,7 +603,7 @@ func (a *App) sessionsCall(ctx context.Context, plugin, method string, raw json.
 		}
 		evs = append(evs, ev)
 	}
-	man := map[string]any{"id": rec.SessionID, "workspace": rec.Workspace, "tasks": []string{rec.Task}, "agentSessions": []string{},
+	man := map[string]any{"id": rec.SessionID, "workspace": rec.Workspace, "tasks": recordTasks(rec), "agentSessions": []string{},
 		"kind": "task", "runtime": rec.Runtime, "executor": rec.Runtime, "mode": "local", "status": rec.Status,
 		"startedAt": rec.StartedAt.Format(time.RFC3339Nano), "title": red.Text(rec.Title)}
 	if strings.HasPrefix(rec.Task, "task-") && rec.Source != "" {
@@ -614,4 +619,16 @@ func (a *App) sessionsCall(ctx context.Context, plugin, method string, raw json.
 	}
 	return map[string]any{"manifest": man, "events": evs, "lastSeq": rec.Seq, "more": more,
 		"redaction": map[string]any{"version": sessexport.Version, "hits": red.Hits}}, nil
+}
+
+// recordTasks are the task ids a conversation had, oldest first, each once:
+// a terminal session and the task it was turned into (ADR 0014 决定 6).
+func recordTasks(rec sessexport.Record) []string {
+	out := []string{}
+	for _, t := range append(append([]string{}, rec.Earlier...), rec.Task) {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
