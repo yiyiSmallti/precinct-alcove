@@ -84,7 +84,7 @@ func TestUpdates(t *testing.T) {
 	}
 
 	// No button before there is something to restart into.
-	if tt.HasText("重启更新到 0.1.0") || tt.HasText("重启更新") {
+	if tt.HasText("重启更新到") || hasExact(tt, "重启更新") {
 		t.Fatalf("restart offered with nothing downloaded: %q", tt.Texts())
 	}
 
@@ -97,18 +97,10 @@ func TestUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { return s.updates.installed == "0.2.0" })
-	if !tt.HasText("修了托盘图标") || !tt.HasText("重启更新到 0.2.0") || !tt.HasText("重启更新") {
+	if !tt.HasText("修了托盘图标") || !tt.HasText("重启更新到 0.2.0") || !hasExact(tt, "重启更新") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	// With $ALCOVE_SCREENS set, keep what the user sees for review.
-	if dir := os.Getenv("ALCOVE_SCREENS"); dir != "" {
-		f, err := os.Create(filepath.Join(dir, "update-ready-light.png"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		png.Encode(f, tt.Image())
-		f.Close()
-	}
+	shot(t, tt, "update-ready")
 	if err := tt.Click("重启更新到 0.2.0"); err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +135,29 @@ func TestUpdates(t *testing.T) {
 		t.Fatalf("retry not done: %q", tt.Texts())
 	}
 
+	// 自动下载更新 off: a new version waits for 下载, and the setting is
+	// saved; turned on again, the waiting version downloads.
+	if err := tt.Click("自动下载新版本"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.ManualUpdates })
+	f.mu.Lock()
+	f.release = &update.Release{Version: "0.4.0"}
+	f.mu.Unlock()
+	if err := tt.Click("检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return s.updates.release != nil && s.updates.release.Version == "0.4.0" })
+	if s.updates.installing || s.updates.installed == "0.4.0" || !hasExact(tt, "下载") {
+		t.Fatalf("downloaded with 自动下载更新 off: %q", tt.Texts())
+	}
+	shot(t, tt, "update-manual")
+	if err := tt.Click("自动下载新版本"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return s.updates.installed == "0.4.0" })
+	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !st.ManualUpdates })
+
 	// 更新源: a bad URL is refused and not saved; a mirror is saved and used.
 	s.mu.Lock()
 	s.updates.source = "http://example.com/rel"
@@ -162,5 +177,36 @@ func TestUpdates(t *testing.T) {
 	f.mu.Unlock()
 	if st, _ := s.App.Settings(); st.UpdateSource != "https://mirror.example.com/alcove/" || src != st.UpdateSource {
 		t.Fatalf("saved %q, updater uses %q", st.UpdateSource, src)
+	}
+}
+
+// hasExact reports whether a text on screen is exactly text (HasText also
+// matches it inside a longer one).
+func hasExact(tt *ui.Tester, text string) bool {
+	for _, x := range tt.Texts() {
+		if x == text {
+			return true
+		}
+	}
+	return false
+}
+
+// shot saves what tt shows into $ALCOVE_SCREENS as <name>-light.png, for
+// reviewing the look; nothing without it.
+func shot(t *testing.T, tt *ui.Tester, name string) {
+	dir := os.Getenv("ALCOVE_SCREENS")
+	if dir == "" {
+		return
+	}
+	// Let animations (the switch's knob) finish on the tester's clock.
+	tt.Advance(time.Second)
+	tt.Frame()
+	f, err := os.Create(filepath.Join(dir, name+"-light.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
 	}
 }

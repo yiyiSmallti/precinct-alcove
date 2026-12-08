@@ -33,6 +33,7 @@ type updatesState struct {
 	source     string  // the 更新源 field being edited
 	sourceErr  string
 	retrying   bool // a download is to be tried again after RetryAfter
+	manual     bool // 自动下载更新 is off (this device's Settings.ManualUpdates)
 }
 
 // StartUpdates applies the saved update source and checks for a new version
@@ -46,7 +47,7 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 	if err := s.Updater.SetSource(st.UpdateSource); err != nil {
 		log.Printf("update source %q: %v", st.UpdateSource, err)
 	}
-	s.post(func() { s.updates.source = st.UpdateSource })
+	s.post(func() { s.updates.source, s.updates.manual = st.UpdateSource, st.ManualUpdates })
 	go func() {
 		t := time.NewTicker(CheckEvery)
 		defer t.Stop()
@@ -62,8 +63,9 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 }
 
 // checkUpdates asks for a newer version (blocking; the UI calls it in a
-// goroutine) and downloads it right away: what is left to the user is the
-// restart, from the sidebar or the 更新 settings.
+// goroutine) and, unless the 自动下载更新 setting is off, downloads it
+// right away: what is left to the user is the restart, from the sidebar or
+// the 更新 settings.
 func (s *Shell) checkUpdates(ctx context.Context) {
 	s.post(func() { s.updates.checking, s.updates.err = true, "" })
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -80,10 +82,19 @@ func (s *Shell) checkUpdates(ctx context.Context) {
 			return
 		}
 		u.release, u.checked = rel, time.Now()
-		if rel != nil && !u.installing && u.installed != rel.Version {
-			s.installUpdate()
+		if rel != nil && !u.manual {
+			s.autoInstall()
 		}
 	})
+}
+
+// autoInstall downloads the release found, unless it is downloading or
+// downloaded already.
+func (s *Shell) autoInstall() {
+	u := &s.updates
+	if u.release != nil && !u.installing && u.installed != u.release.Version {
+		s.installUpdate()
+	}
 }
 
 func (s *Shell) installUpdate() {
@@ -103,7 +114,7 @@ func (s *Shell) installUpdate() {
 			u.installing = false
 			if err != nil {
 				u.err = "下载更新失败：" + describe(err)
-				if !u.retrying {
+				if !u.retrying && !u.manual {
 					u.retrying = true
 					time.AfterFunc(RetryAfter, func() {
 						s.post(func() { s.updates.retrying = false })
@@ -114,6 +125,25 @@ func (s *Shell) installUpdate() {
 			}
 			u.installed = version
 		})
+	}()
+}
+
+// setAutoDownload turns 自动下载更新 on or off. Updates are this device's,
+// so it saves this device's settings even while another one is controlled.
+func (s *Shell) setAutoDownload(on bool) {
+	s.updates.manual = !on
+	if on {
+		s.autoInstall()
+	}
+	go func() {
+		st, err := s.App.Settings()
+		if err == nil {
+			st.ManualUpdates = !on
+			err = s.App.SaveSettings(st)
+		}
+		if err != nil {
+			s.post(func() { s.updates.err = "保存设置失败：" + describe(err) })
+		}
 	}()
 }
 
@@ -206,9 +236,14 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 						ui.Text(c, fmt.Sprintf("正在下载 %d%%", int(u.progress*100)))
 					})
 				default:
-					// Downloads start on their own; this is for one that failed.
+					// Downloads start on their own unless 自动下载更新 is off;
+					// then, or after one failed, the user starts it here.
+					label := "下载"
+					if u.err != "" {
+						label = "重新下载"
+					}
 					ui.Row(c).Children(func() {
-						if ui.PrimaryButton(c, "重新下载").Clicked() {
+						if ui.PrimaryButton(c, label).Clicked() {
 							s.installUpdate()
 						}
 					})
@@ -218,6 +253,12 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 		if u.err != "" {
 			ui.Text(c, u.err).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(10, 16)
 		}
+		prefRow(c, pal, "自动下载更新", "发现新版本就在后台下载，下好后点「重启更新」生效。关掉后在这里手动下载。", func() {
+			on := !u.manual
+			if toggle(c, &on).Label("自动下载新版本").Changed() {
+				s.setAutoDownload(on)
+			}
+		})
 		prefRow(c, pal, "更新源", "留空用官方源；企业镜像填放更新文件的 https 目录。", func() {
 			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).Children(func() {
