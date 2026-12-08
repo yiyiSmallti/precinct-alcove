@@ -53,6 +53,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -127,6 +128,8 @@ func TestSessionLayers(t *testing.T) {
 	}
 	ctx := context.Background()
 	work := shortTemp(t)
+	// Runs before shortTemp's removal (cleanups run last first).
+	t.Cleanup(func() { stopLayerDaemons(work) })
 	r := &report{t: t, title: "会话层 e2e：开层、并行、冲突、写入权、重启、清理、退回、组织清除（ADR 0015 第 1 期，验收 1–10、13）", file: "session-layers.md"}
 	ver, _ := exec.Command(lfs, "--version").Output()
 	defer r.write(fmt.Sprintf("Alcove · %s/%s · layerfs %s · %s", runtime.GOOS, runtime.GOARCH, strings.TrimSpace(string(ver)), time.Now().UTC().Format(time.RFC3339)))
@@ -1134,6 +1137,29 @@ func TestSessionLayers(t *testing.T) {
 		_, err = hostCall("layers.purge", map[string]any{"workspaceId": ow3.ID})
 	}
 	r.step("13 组织清除：密钥过了 not_after 时组织会话层不挂载，插件删文件夹前 layers.purge 照常成功", err, fmt.Sprint(openErr))
+}
+
+// stopLayerDaemons takes off the mounts the test left under work and ends
+// the layerfs daemons configured there. Layers outlive Alcove by design (a
+// restart finds them mounted), so nothing else stops them: a daemon left
+// behind keeps running once its config directory is deleted.
+func stopLayerDaemons(work string) {
+	out, _ := exec.Command("mount").Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		_, rest, ok := strings.Cut(line, " on "+work+"/")
+		if !ok {
+			continue
+		}
+		if p, _, ok := strings.Cut(rest, " ("); ok {
+			exec.Command("umount", "-f", work+"/"+p).Run()
+		}
+	}
+	out, _ = exec.Command("pgrep", "-f", "layerfs-daemon --config "+work+"/").Output()
+	for _, f := range strings.Fields(string(out)) {
+		if pid, err := strconv.Atoi(f); err == nil {
+			syscall.Kill(pid, syscall.SIGTERM)
+		}
+	}
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
