@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -41,6 +42,19 @@ func TestStepScreens(t *testing.T) {
 			}
 			png.Encode(f, tt.Image())
 			f.Close()
+		}
+		// frames saves n frames dt apart, for the motion of Index's 圆相.
+		frames := func(name string, n int, dt time.Duration) {
+			for i := 0; i < n; i++ {
+				tt.Advance(dt)
+				tt.Frame()
+				f, err := os.Create(filepath.Join(dir, fmt.Sprintf("%s-f%d-%s.png", name, i, suffix)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				png.Encode(f, tt.Image())
+				f.Close()
+			}
 		}
 
 		r := &ev{sid: "chat-steps"}
@@ -85,10 +99,12 @@ func TestStepScreens(t *testing.T) {
 		// Index at the foot: working on a command (above), thinking, and
 		// waiting on the user.
 		shot("index-work")
+		frames("index-work", 6, 180*time.Millisecond)
 		s.mu.Lock()
 		v.current = "task-c"
 		s.mu.Unlock()
 		shot("index-think")
+		frames("index-think", 6, 180*time.Millisecond)
 		go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r9", SessionID: "chat-steps", ToolName: "bash", CallID: "b6",
 			Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外的目录"}})
 		until(t, tt, s, func() bool { return len(v.approvals) == 2 })

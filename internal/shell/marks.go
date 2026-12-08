@@ -95,7 +95,7 @@ func wsTile(c *ui.Context, pal *palette, text string, size float32) {
 	})
 }
 
-// sparkMode is what Index is doing, as her pulse at the foot shows it:
+// sparkMode is what Index is doing, as her 圆相 at the foot shows it:
 // think, work (a tool runs), reply, wait (on the user), or rest.
 type sparkMode int
 
@@ -131,7 +131,7 @@ func sparkOf(tk *taskView, m mood) sparkMode {
 }
 
 // sparkLevel is the effort intensity tasks run at (effortLevels), which
-// Index's pulse follows: quicker the more she thinks.
+// Index's 圆相 follows: a fuller stroke, drawn faster, the more she thinks.
 func (s *Shell) sparkLevel() (float32, string) {
 	def := s.defaultCred()
 	if def == nil {
@@ -147,38 +147,46 @@ func (s *Shell) sparkLevel() (float32, string) {
 	return effortLevels(stops)[i], name
 }
 
-// pulsePeriod is, at each intensity (as effortLevels), the seconds a
-// wave takes to cross Index's three dots: slow at the default and off,
-// quicker the more she thinks.
-var pulsePeriod = []float32{1.9, 2.2, 1.7, 1.3, 0.95}
+// What Index's 圆相 does at each intensity (as effortLevels: the
+// service's default, off, then the least to the most thinking): how many
+// ink motes its stroke has, how much of the circle the stroke spans, and
+// how many turns it makes a second. More thinking is a longer, fuller
+// stroke, drawn faster.
+var (
+	ensoCount = []float32{16, 12, 18, 24, 32}
+	ensoSpan  = []float32{0.58, 0.5, 0.62, 0.74, 0.86}
+	ensoTurns = []float32{0.32, 0.24, 0.4, 0.58, 0.82}
+)
+
+// ensoR is the radius of Index's 圆相, in DIPs; ensoBox the square it is
+// drawn in, wider than the thread's column, centered on it.
+const (
+	ensoR   = 8.6
+	ensoBox = 30
+)
 
 // indexLine is Index at the foot of a conversation while she is at work
-// or waits on the user: her pulse on the thread's column, her name, and
-// what is going on. The pulse is three dots a soft wave crosses, quicker
-// the harder she thinks; waiting, it is the 藤黄 diamond, breathing. With
-// reduced motion both are still.
+// or waits on the user: her 圆相 on the thread's column, her name, and
+// what is going on, with the thinking effort she runs at.
 func (s *Shell) indexLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, m mood) {
 	t := c.Theme()
 	mode := sparkOf(tk, m)
 	lv, effort := s.sparkLevel()
-	col := t.TextMuted // one ink, as the thread of steps above it
+	ink := t.Text.Mix(t.TextMuted, 0.2) // one ink, as the thread above it
 	still := c.Preferences().ReduceMotion
 	tip := "Index " + moodWord(v, tk, m)
 	if effort != "" {
-		tip += " · 思考强度：" + effort
+		tip += "，思考强度：" + effort
 	}
 	ui.Row(c).Key("index-line").Height(stepH).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(nodeD, nodeD).Shrink(0).Tooltip(tip).Draw(func(p *ui.Painter, r ui.Rect) {
+		pad := float32(nodeD-ensoBox) / 2
+		ui.Box(c).Size(ensoBox, ensoBox).Margin(0, pad, 0, pad).Shrink(0).Tooltip(tip).Draw(func(p *ui.Painter, r ui.Rect) {
 			now := float32(0)
 			if !still {
 				now = effortSeconds(p.Now())
 				p.AnimationFrameRate(30)
 			}
-			if mode == sparkWait {
-				paintWaitPulse(p, r, now, still, pal.waiting)
-				return
-			}
-			paintPulse(p, r, levelAt(pulsePeriod, lv), now, still, col)
+			paintEnso(p, r, mode, lv, now, still, ink, pal.content)
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Padding(0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, s.agentName()).FontSize(13).FontWeight(600).Shrink(0)
@@ -194,48 +202,94 @@ func (s *Shell) indexLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	})
 }
 
-// paintPulse paints three dots across the middle of r, a wave of light
-// crossing them every period seconds and resting a beat between; still,
-// they stand lit from the first, dimmer on.
-func paintPulse(p *ui.Painter, r ui.Rect, period, t float32, still bool, col ui.Color) {
+// paintEnso paints Index's 圆相 in r at t seconds: a brush stroke of ink
+// motes going round a circle, its head a dense round drop and its tail
+// breaking up into dry-brush specks (飞白) that fade into the paper, over
+// the faint trace of the whole circle. Working (a tool, the reply) the
+// circle faces you and the stroke draws round it steadily; thinking it
+// tilts back into an orbit, the motes on its far side smaller and paler;
+// waiting on the user the stroke stops near closed and breathes. Each
+// mote's place comes from its index, hashed, so nothing is kept between
+// frames. Still (reduced motion), it is the stroke at rest, opening to
+// the upper right.
+func paintEnso(p *ui.Painter, r ui.Rect, mode sparkMode, lv, t float32, still bool, ink, paper ui.Color) {
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	const gap, rad = 5.5, 1.9
-	cycle := period * 1.6 // the wave, then a rest
-	ph := float32(math.Mod(float64(t), float64(cycle))) / period
-	for i := 0; i < 3; i++ {
-		x := cx + float32(i-1)*gap
-		a := []float32{0.95, 0.6, 0.35}[i]
+	n := int(levelAt(ensoCount, lv) + 0.5)
+	span := levelAt(ensoSpan, lv) * 2 * math.Pi
+	head := -math.Pi/3 + t*levelAt(ensoTurns, lv)*2*math.Pi
+	breath := float32(1)
+	tilt := mode == sparkThink
+	switch {
+	case mode == sparkWait:
+		// Stopped near closed, breathing once every 2.8 seconds.
+		head, span = -math.Pi/3, 0.9*2*math.Pi
 		if !still {
-			// Each dot lights as the wave's crest, at (i+0.5)/3 of the way,
-			// passes it: a raised cosine a third of the way wide.
-			d := (ph - (float32(i)+0.5)/3) * 3
-			k := float32(0)
-			if d > -1 && d < 1 {
-				k = 0.5 + 0.5*cosf(d*math.Pi)
-			}
-			a = 0.28 + 0.72*k
-			fillDot(p, x, cy-1.2*k, rad+0.35*k, col.Alpha(a))
-			continue
+			breath = 0.5 + 0.5*cosf(t*2*math.Pi/2.8)
 		}
-		fillDot(p, x, cy, rad, col.Alpha(a))
+	case still:
+		head = -math.Pi / 3
 	}
-}
+	sinT, cosT := sinf(-0.42), cosf(-0.42) // the orbit's tilt, thinking
+	at := func(a, rr float32) (x, y, z float32) {
+		ex, ey := cosf(a)*rr, sinf(a)*rr
+		if !tilt {
+			return cx + ex, cy + ey, 1
+		}
+		ey *= 0.46
+		return cx + ex*cosT - ey*sinT, cy + ex*sinT + ey*cosT, 0.5 + 0.5*sinf(a)
+	}
 
-// paintWaitPulse paints the waiting mark, the 藤黄 diamond, breathing
-// slowly while she waits; still, it rests at full.
-func paintWaitPulse(p *ui.Painter, r ui.Rect, t float32, still bool, col ui.Color) {
-	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	k := float32(1)
-	if !still {
-		k = 0.5 + 0.5*cosf(t*2*math.Pi/2.6)
+	// The trace of the whole circle, a breath of ink.
+	const seg = 48
+	trace := make([][2]float32, 0, seg+1)
+	for i := 0; i <= seg; i++ {
+		x, y, _ := at(float32(i)/seg*2*math.Pi, ensoR)
+		trace = append(trace, [2]float32{x, y})
 	}
-	glowAt(p, cx, cy, 9, col.Alpha(0.18*k))
-	d := float32(4.4)
-	var path ui.Path
-	path.MoveTo(cx, cy-d)
-	path.LineTo(cx+d, cy)
-	path.LineTo(cx, cy+d)
-	path.LineTo(cx-d, cy)
-	path.Close()
-	p.FillPath(&path, col.Alpha(0.75+0.25*k))
+	p.StrokePolyline(trace, 0.8, ink.Alpha(0.09))
+
+	// The stroke's body: a solid line from the head, thinning as it
+	// goes, drawn in short pieces so its width and ink can taper.
+	body := span * 0.5
+	const pieces = 22
+	prevX, prevY, _ := at(head, ensoR)
+	for i := 1; i <= pieces; i++ {
+		u := float32(i) / pieces
+		x, y, z := at(head-u*body, ensoR)
+		w := 2.3 - 1.4*u
+		a := 0.92 - 0.42*u
+		if tilt {
+			w *= 0.7 + 0.45*z
+			a *= 0.45 + 0.55*z
+		}
+		p.StrokePolyline([][2]float32{{prevX, prevY}, {x, y}}, w, ink.Alpha(a*(0.55+0.45*breath)))
+		prevX, prevY = x, y
+	}
+	// The tail: the stroke breaks into dry-brush specks that stray off the
+	// circle and fade into the paper; the more effort, the more of them.
+	for i := 0; i < n; i++ {
+		u := (float32(i) + hash01(i, 4)*0.8) / float32(n) // along the tail, 0 to 1
+		a := head - body - u*(span-body)
+		rr := ensoR + (hash01(i, 1)-0.5)*3.2*u + 0.4*u
+		if !still {
+			rr += sinf(t*2.1+float32(i)*1.9) * 0.45 * u
+		}
+		x, y, z := at(a, rr)
+		size := (0.9 - 0.5*u) * (0.75 + 0.5*hash01(i, 3))
+		alpha := (0.62 - 0.52*u) * (0.7 + 0.3*hash01(i, 5))
+		if tilt {
+			size *= 0.7 + 0.45*z
+			alpha *= 0.45 + 0.55*z
+		}
+		fillDot(p, x, y, max(size, 0.4), ink.Alpha(alpha*(0.55+0.45*breath)))
+	}
+	// The head: a round drop of ink, a breath of it soaking round.
+	hx, hy, hz := at(head, ensoR)
+	hs := float32(1.7)
+	if tilt {
+		hs *= 0.7 + 0.45*hz
+	}
+	glowAt(p, hx, hy, 5, ink.Alpha(0.12*breath))
+	fillDot(p, hx, hy, hs, ink.Alpha(0.95))
+	_ = paper
 }
