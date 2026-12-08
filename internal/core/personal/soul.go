@@ -16,6 +16,15 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
+// defaultSoulRaw is Index's default SOUL.md (Charter ADR 0006): the Poke
+// personality prompt the author chose, adapted to Alcove, with the name as
+// {{name}}. Users see and edit this text in settings, so it carries no notes.
+// How a SOUL.md is read (ParseSoul): the frontmatter name is the displayed
+// name and replaces {{name}} in the body; HTML comments are dropped; the body
+// goes first in the system prompt, at most MaxProfile bytes; Alcove's own
+// rules always follow it and win. Habits learned in the daily assistant are
+// appended one per line under habitsHeading, the only part the program edits.
+//
 //go:embed SOUL.md
 var defaultSoulRaw string
 
