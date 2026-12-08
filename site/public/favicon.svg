@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72">
+  <!-- Alcove 应用图标：墨底、纸白线、浅石青点睛（设计系统「标识」一节） -->
+  <rect width="72" height="72" rx="18" fill="#172027"/>
+  <g transform="translate(17 17.5) scale(1.58333)" fill="none" stroke="#FCFDFD" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7.7 20.5v-9.3a4.3 4.3 0 0 1 8.6 0v9.3z" fill="#FCFDFD" fill-opacity=".13" stroke="none"/>
+    <path d="M5.5 20.5V11a6.5 6.5 0 0 1 13 0v9.5M3 20.5h18" stroke-width="1.35"/>
+    <path d="M7.7 20.5v-9.3a4.3 4.3 0 0 1 8.6 0v9.3M12 4.5v2.4M7.4 6.4l1.56 1.76M16.6 6.4l-1.56 1.76" stroke-width=".8"/>
+    <circle cx="12" cy="15.6" r="2.7" fill="#7AAEE4" fill-opacity=".22" stroke="none"/>
+    <circle cx="12" cy="15.6" r="1.55" fill="#7AAEE4" stroke="none"/>
+    <circle cx="9.9" cy="12.9" r=".5" fill="#7AAEE4" stroke="none"/>
+    <circle cx="14.2" cy="12.3" r=".42" fill="#7AAEE4" stroke="none"/>
+    <circle cx="12.7" cy="10.5" r=".34" fill="#7AAEE4" stroke="none"/>
+  </g>
+</svg>

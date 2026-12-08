@@ -1,0 +1,163 @@
+---
+import { Image } from 'astro:assets';
+import Base from '../layouts/Base.astro';
+import { path } from '../lib/paths';
+import avatar from '../assets/index-avatar.png';
+import { latestRelease, formatDate } from '../lib/release';
+import { market } from '../lib/market';
+
+const release = await latestRelease();
+const { plugins } = await market();
+
+// 首页只挑几个有代表性的；下架了的自然不显示，全部列表在 /plugins/。
+const featuredNames = ['@precinct/daily', '@precinct/github-cli', '@precinct/feishu-cli', '@precinct/wecom-cli', '@precinct/quire', '@precinct/muniment'];
+const featured = featuredNames.flatMap((n) => plugins.filter((p) => p.name === n));
+
+const flow = [
+  { icon: 'i-plus', title: '开一个任务', text: '在任务面板里写下要做的事，选一个执行者：Index、Codex、Claude Code、Pi 或 dsh。' },
+  { icon: 'i-folder', title: '给它单独的 worktree', text: '需要时，Alcove 为任务建一个独立的 git worktree。几个任务同时跑，互不碰对方的文件。' },
+  { icon: 'i-inbox', title: '越界先问你', text: '执行者在工作区里可以读写、跑命令；要碰工作区以外的东西，会停下来进审批收件箱，等你确认。' },
+  { icon: 'i-check', title: '看过改动再合并', text: '做完后点「查看改动」看 diff，满意就「合并到工作区」，不要就丢掉。' },
+];
+
+const runtimes = [
+  { name: 'Index', source: '内置', text: '随安装包，装好就能用。' },
+  { name: 'Codex', source: '预装插件', text: '用 Alcove 下载的锁定版本，或你电脑上已装的 codex。' },
+  { name: 'Pi', source: '预装插件', text: '同样可选锁定版本或本机命令。' },
+  { name: 'dsh', source: '预装插件', text: 'DeepSeek Harness。用过 dsh 的旧任务可以接着做。' },
+  { name: 'Claude Code', source: '另外安装', text: '需要单独安装这个运行时插件。' },
+];
+
+const local = [
+  { icon: 'i-globe', title: '不依赖服务端', text: '对话、任务和工作区都在你的电脑上。模型请求直接发给你配置的端点，不经过我们。' },
+  { icon: 'i-key', title: '凭据进钥匙串', text: 'API Key 存在系统钥匙串里，由 Alcove 在启动运行时的时候交给它。' },
+  { icon: 'i-seal', title: '插件带签名', text: '插件包和市场索引都有 Ed25519 签名。Alcove 自己校验，对不上就不装。' },
+  { icon: 'i-reload', title: '更新也校验', text: '自动更新校验签名后再替换，多数时候只下载增量包。' },
+];
+---
+<Base description="Alcove 是每个人的 agent 工位：在本机拉起和照看 Index、Codex、Claude Code 等 agent，每个任务一个 git worktree，看过改动再合并。不依赖服务端。">
+  <section class="hero">
+    <div>
+      <p class="plan-label">Agent Development Environment</p>
+      <h1>每个人的 agent 工位</h1>
+      <p class="thesis">Alcove（壁龛）是一个桌面客户端。它在你的电脑上拉起和照看 Index、Codex、Claude Code 这些 agent：每个任务可以有自己的 git worktree，越界的操作先问你，看过改动再合并。它不依赖任何服务端，模型直接连你配置的端点。</p>
+      <div class="hero-actions">
+        <a class="btn primary" href={path('/download/')}><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>下载 Alcove</a>
+        <a class="btn quiet" href={path('/plugins/')}>看看插件<svg class="ic" aria-hidden="true"><use href="#i-next" /></svg></a>
+      </div>
+      <p class="hero-meta">
+        <span>版本 {release.version} · {formatDate(release.publishedAt)}</span>
+        <span>macOS 13+ · Windows 10+ x64</span>
+        <span>MIT 开源</span>
+      </p>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <span class="app-tile lg"><svg class="mark"><use href="#m-alcove" /></svg></span>
+    </div>
+  </section>
+
+  <section class="room" aria-labelledby="flow-title">
+    <div class="room-head">
+      <p class="plan-label">How it works</p>
+      <h2 id="flow-title">一个任务是怎么做完的</h2>
+      <p class="lead">Alcove 管的是 agent 在哪里干活、守什么规矩；活由你选的执行者来干。</p>
+    </div>
+    <ol class="flow">
+      {flow.map((s, i) => (
+        <li>
+          <span class="flow-top">
+            <svg class="ic" aria-hidden="true"><use href={`#${s.icon}`} /></svg>
+            <span class="plan-label">{String(i + 1).padStart(2, '0')}</span>
+          </span>
+          <h4>{s.title}</h4>
+          <p>{s.text}</p>
+        </li>
+      ))}
+    </ol>
+  </section>
+
+  <section class="her" aria-labelledby="index-title">
+    <div class="room-head">
+      <div class="her-head">
+        <Image src={avatar} alt="Index 的头像" width={192} height={192} class="avatar" />
+        <div>
+          <p class="plan-label">Index</p>
+          <h2 id="index-title">Index 是她</h2>
+        </div>
+      </div>
+      <div class="prose" style="margin-top: 18px">
+        <p>Index 是 Alcove 内置的 agent，跑在安装包自带的 Node 上。装好 Alcove 就能用，不用另装别的。</p>
+        <p>她能读写工作区、跑命令；事情大一点，她会开子代理分头去查，查完再汇总给你。配好联网搜索，她也会上网找资料。</p>
+        <p>装上 daily 插件，她就成了你的日常助手：记得你的工作偏好，到点提醒你，替你收信。</p>
+      </div>
+    </div>
+    <ul class="bullets">
+      <li><b>先问再动。</b>工作区以外的写入和命令，她会先停下来等你确认。</li>
+      <li><b>用你的模型。</b>她走你在 Alcove 里配置的 API，凭据只存在你的系统钥匙串里。</li>
+      <li><b>会用你的工具。</b>装上 CLI 插件，她能用 GitHub、GitLab、飞书、企业微信、钉钉和腾讯会议的官方命令行。</li>
+      <li><b>停得下来。</b>你随时可以停掉一个任务，她和她开的子代理会一起停，等着的审批也一并撤回。</li>
+    </ul>
+  </section>
+
+  <section class="room" aria-labelledby="runtimes-title">
+    <div class="room-head">
+      <p class="plan-label">Runtimes</p>
+      <h2 id="runtimes-title">也能请别的 agent 来干</h2>
+      <p class="lead">Index 之外的执行者都是运行时插件。每个运行时按锁定的版本下载并校验，也可以改用你电脑上已经装好的命令。</p>
+    </div>
+    <div class="scroll">
+      <table class="tbl">
+        <thead><tr><th>执行者</th><th>怎么来</th><th>说明</th></tr></thead>
+        <tbody>
+          {runtimes.map((r) => (
+            <tr><td>{r.name}</td><td class="nowrap">{r.source}</td><td>{r.text}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="room" aria-labelledby="local-title">
+    <div class="room-head">
+      <p class="plan-label">Local first</p>
+      <h2 id="local-title">东西留在你这里</h2>
+    </div>
+    <div class="rules">
+      {local.map((r) => (
+        <div class="rule">
+          <svg class="ic" aria-hidden="true"><use href={`#${r.icon}`} /></svg>
+          <h4>{r.title}</h4>
+          <p>{r.text}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="room" aria-labelledby="plugins-title">
+    <div class="room-head">
+      <p class="plan-label">Plugins</p>
+      <h2 id="plugins-title">插件</h2>
+      <p class="lead">日常助手、办公工具、文档引擎都是插件，在 Alcove 的插件市场里安装。市场现在有 {plugins.length} 个插件，都是第一方插件。</p>
+    </div>
+    <div class="cards">
+      {featured.map((p) => (
+        <article class="pcard">
+          <div class="pcard-head">
+            <span class="tile"><svg class="mark" aria-hidden="true"><use href={`#${p.mark}`} /></svg></span>
+            <div><h4>{p.title}</h4><span class="pkg">{p.name}</span></div>
+          </div>
+          <p>{p.summary}</p>
+        </article>
+      ))}
+    </div>
+    <a class="more" href={path('/plugins/')}>看全部 {plugins.length} 个插件<svg class="ic" aria-hidden="true"><use href="#i-next" /></svg></a>
+  </section>
+
+  <section class="cta" aria-labelledby="cta-title">
+    <div>
+      <h2 id="cta-title">下载 Alcove {release.version}</h2>
+      <p class="lead">支持 macOS 13 或更新（Apple 芯片和 Intel），以及 Windows 10 或更新（x64）。</p>
+    </div>
+    <a class="btn primary" href={path('/download/')}><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>去下载</a>
+  </section>
+</Base>
