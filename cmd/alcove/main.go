@@ -224,6 +224,9 @@ func main() {
 			}
 			return files[0], nil
 		}
+		s.PickFiles = func() ([]string, error) {
+			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "添加附件", Multiple: true})
+		}
 		go func() {
 			if err := a.Start(context.Background()); err != nil {
 				log.Printf("start: %v", err)

@@ -52,6 +52,9 @@ type Shell struct {
 	PickFolder func() (string, error)
 	// PickFile asks the user for a plugin package (.tgz); "" means cancelled.
 	PickFile func() (string, error)
+	// PickFiles asks the user for files to attach to a message; none means
+	// cancelled.
+	PickFiles func() ([]string, error)
 	// SaveFile asks where to save a file named name; "" means cancelled.
 	SaveFile func(name string) (string, error)
 	// OpenPath opens a file with its default application; Reveal shows it

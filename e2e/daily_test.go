@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -333,9 +334,19 @@ type dailyCandidate struct {
 }
 
 // Notices and candidates both arrive as user messages. Only a top-level
-// candidate starts a new scripted plan; quoted earlier cards never do.
+// candidate starts a new scripted plan; quoted earlier cards never do. The
+// person's own messages come as a conversation instead (ADR 0010 决定 4): a
+// header line "[Alcove · 12-07 21:03 · trigger_id chat-x]" and the text; that
+// counts as a candidate of kind "conversation".
 func candidateCard(text string) (dailyCandidate, bool) {
+	if m := conversationHeader.FindStringSubmatch(text); m != nil {
+		return dailyCandidate{Kind: "conversation", TriggerID: m[1], Text: strings.TrimSpace(text[len(m[0]):])}, true
+	}
 	var c dailyCandidate
 	err := json.Unmarshal([]byte(text), &c)
 	return c, err == nil && c.Kind == "candidate" && c.TriggerID != ""
 }
+
+// conversationHeader is the line the main Session's conversation messages
+// start with.
+var conversationHeader = regexp.MustCompile(`^\[[^\]\n·]+ · [^\]\n]+ · trigger_id ([^\]\s]+)\]\n`)
