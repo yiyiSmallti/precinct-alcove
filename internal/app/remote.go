@@ -760,8 +760,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil || req.ID == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.card.update needs id"}
 		}
-		_, c, ok := a.cardStore(req.ID)
-		if !ok || (isOrgBot(c.Assignee) && !a.orgCaller(peer.DeviceID, req.OrgID)) {
+		store, c, ok := a.cardStore(req.ID)
+		if !ok || ((store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer.DeviceID, req.OrgID)) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "卡片不在这台设备上"}
 		}
 		return a.applyCardAction(ctx, req)

@@ -901,6 +901,16 @@ func TestBotsB6(t *testing.T) {
 	if err == nil {
 		sendErr2 = rc.Call(cctx, mesh.MethodBotSend, mesh.BotSendRequest{BotID: "org:standup", ID: "m-intruder", Text: "你好", TS: time.Now(), OrgID: "org-e2e"}, nil)
 	}
+	// remote.card.create answers an existing card id with the card itself:
+	// not the organisation's to 乙, with or without an organisation id.
+	var createErr error
+	var gotCard map[string]any
+	if err == nil {
+		createErr = rc.Call(cctx, mesh.MethodCardCreate, mesh.CardCreateRequest{ID: orgCard.ID}, &gotCard)
+		if createErr == nil {
+			createErr = rc.Call(cctx, mesh.MethodCardCreate, mesh.CardCreateRequest{ID: orgCard.ID, OrgID: "org-e2e"}, &gotCard)
+		}
+	}
 	cancel()
 	leaked := snapB.OrgID != ""
 	for _, s := range snapB.Bots {
@@ -922,9 +932,11 @@ func TestBotsB6(t *testing.T) {
 			err = fmt.Errorf("乙's message to 站会: %v", sendErr2)
 		case lineErr == nil:
 			err = errors.New("乙 got the organisation's conversation lines")
+		case createErr == nil || len(gotCard) > 0:
+			err = fmt.Errorf("乙 read the organisation's card through remote.card.create: %v %v", createErr, gotCard)
 		}
 	}
-	r.step("只配对、自称同一组织 id 的乙：快照里没有组织的 bot 和卡片，联系人和看板里都没有，直接发 remote.bot.send 给「站会」被拒，也收不到「站会」的对话行", err, fmt.Sprint(sendErr2))
+	r.step("只配对、自称同一组织 id 的乙：快照里没有组织的 bot 和卡片，联系人和看板里都没有，直接发 remote.bot.send 给「站会」被拒，也收不到「站会」的对话行；拿组织卡片的 id 调 remote.card.create 也拿不到卡片", err, fmt.Sprintf("%v · %v", sendErr2, createErr))
 
 	// devices: own — 乙 is only paired with a code, not the same account.
 	policy["alcove_bots"].(map[string]any)["devices"] = "own"

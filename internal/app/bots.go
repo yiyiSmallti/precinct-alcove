@@ -1789,7 +1789,12 @@ func (a *App) remoteBotSend(ctx context.Context, peer string, req mesh.BotSendRe
 // remoteCardCreate is remote.card.create on the assignee's home: the
 // board's rules again here, with the depth the caller worked out.
 func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCreateRequest) (any, error) {
-	if _, c, ok := a.cardStore(req.ID); ok {
+	if store, c, ok := a.cardStore(req.ID); ok {
+		// The idempotent answer is the card itself: an organisation's card
+		// only for the member's devices, as everywhere else.
+		if (store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer, req.OrgID) {
+			return nil, errCard("组织的 bot 只接同一个组织的设备上主人派的卡")
+		}
 		return c, nil
 	}
 	if err := board.CheckText(req.Title, req.Body); err != nil {

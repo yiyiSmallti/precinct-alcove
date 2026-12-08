@@ -1,12 +1,12 @@
 # ADR 0012 B6：导出导入、组织下发、编码 bot 作为联系人（卡片在仓库所在设备上开 worktree）、编码的组织实例
 
-darwin/arm64 · 2026-12-08T18:53:30Z
+darwin/arm64 · 2026-12-08T19:37:20Z
 
 复现：`go test -tags e2e ./e2e -run '^TestBotsB6$' -count=1 -v`（要 DOVETAIL_DAILY_TGZ 或 DOVETAIL_DIR，ALCOVE_E2E_NODE、ALCOVE_E2E_INDEX_BIN、ALCOVE_RUNTIME_MODULES；本机回环）。甲、乙是两个隔离数据目录的 Alcove 实例，各装一份打好的 @precinct/daily 做 bot 的大脑，经本机盲转发中继配对；模型是脚本化的假模型；乙上的 Codex 是登记为 codex 的假运行时进程，按提示词回固定的阶段报告；仓库的远端是本机裸仓库。
 
 | 步骤 | 结果 | 说明 |
 | --- | --- | --- |
-| 甲、乙各自隔离数据目录，各装 daily 做 bot 的大脑；甲住着「周报」（自建，甲上勾过外发飞书 auto 和网络 *）和「编码」（主人改过 SOUL） | PASS | 甲=31a2b202 乙=07281f27 |
+| 甲、乙各自隔离数据目录，各装 daily 做 bot 的大脑；甲住着「周报」（自建，甲上勾过外发飞书 auto 和网络 *）和「编码」（主人改过 SOUL） | PASS | 甲=6048b1cf 乙=645aeb39 |
 | 甲上「周报」记下一条记忆（暗号），再问时从记忆里答出 | PASS |  |
 | 甲导出「周报」：文件名是 <名字>.alcovebot，压缩包里只有定义、SOUL 和试跑用例，没有 memory/、home/、住处和记忆内容 | PASS | 周报.alcovebot：bot.json、SOUL.md、examples/hello.md |
 | 乙导入：同一张「添加联系人」确认页，来源「导入」，外发 auto 和网络 * 是逐个勾选的框、缺省都不勾，检查全过 | PASS | 来源 imported · 来自 周报.alcovebot · network:*=false，send:lark=false |
@@ -14,19 +14,19 @@ darwin/arm64 · 2026-12-08T18:53:30Z
 | 乙上的「周报」可用：在乙的联系人里（来源导入），回「你好」；问暗号答不知道（甲的记忆没带过来） | PASS |  |
 | 乙的组织策略 alcove_bots.enabled: false：导入的「周报」还在联系人里、标「停用」，发消息被拒并说明原因，也不再交给大脑运行 | PASS | 状态 disabled · 组织策略停用了主人自建和导入的 bot（alcove_bots.enabled: false） |
 | 乙的组织策略改成 alcove_bots.import: deny：再导入同一个文件被拒 | PASS |  |
-| 乙经中继和甲配对，打开「允许 bot 在这台设备上运行」；乙上有工作区「登录页」（git，远端是裸仓库，origin/main 比本地 HEAD 多一个别人的提交）和 Codex | PASS | origin/main d49143de，本地 HEAD 31e6fc6f |
-| 甲上建卡「登录页：空密码要提示」交给「编码」，绑定乙上的工作区；「编码」（主人改过的 SOUL 加底线）用 code_task 开工，卡片进「等你」带着计划 | PASS | card-c77fba994e79 · 计划等你开工：阶段：计划 |
+| 乙经中继和甲配对，打开「允许 bot 在这台设备上运行」；乙上有工作区「登录页」（git，远端是裸仓库，origin/main 比本地 HEAD 多一个别人的提交）和 Codex | PASS | origin/main 93613060，本地 HEAD e80d044c |
+| 甲上建卡「登录页：空密码要提示」交给「编码」，绑定乙上的工作区；「编码」（主人改过的 SOUL 加底线）用 code_task 开工，卡片进「等你」带着计划 | PASS | card-0d88652ca166 · 计划等你开工：阶段：计划 |
 | 在仓库所在的乙上做，并三处告知：「编码」对话里一句话说设备和理由、卡片设备标签「设备乙」、乙上有横幅 | PASS | 这件事我在『设备乙』上做：工作区「登录页」在那台上，它插着电、现在空闲。要换就点「换一台」。 |
-| worktree 开在乙的数据目录里，基线是 origin/main（不是乙的本地 HEAD）；计划的说明在乙的 Codex 里跑，回报经 remote.hand.idle 回到甲的引擎 | PASS | hand-31a2b202e62642004d0c9e55f51ab7af-code--code-921ced21 @ d49143de |
-| 在乙上点「编码」对话里的「开工」：乙上的那份对话里有开工卡，点击经 remote.bot.action 送到住处甲 | PASS | codegate:code-921ced21:5 |
+| worktree 开在乙的数据目录里，基线是 origin/main（不是乙的本地 HEAD）；计划的说明在乙的 Codex 里跑，回报经 remote.hand.idle 回到甲的引擎 | PASS | hand-6048b1cf0a83db40e78bd14489e420fc-code--code-0240c25f @ 93613060 |
+| 在乙上点「编码」对话里的「开工」：乙上的那份对话里有开工卡，点击经 remote.bot.action 送到住处甲 | PASS | codegate:code-0240c25f:5 |
 | 实现那一轮在乙上结束时甲断网：这一轮的回报存进乙的 board/hand-idle.json、反复重试，没有丢 | PASS | 等着送的回报 1 条 |
-| 甲回来：乙送出存着的回报，编码任务接着走；提交、独立审查都在乙上做，乙用自己的 git 凭据把分支推到远端（没装 GitHub 插件，只推分支）；远端 main 没动；乙上没有剩下没送的回报 | PASS | feat/login-empty-password = 792d9ed3 |
-| 甲加入组织：策略下发两个 bot，用组织密钥签名的「站会」出确认页（来源「组织」），签名对不上的「冒名」不出现；确认后联系人里来源「组织」，文件夹在 bot-org/bots/ 下，交给大脑时标 org | PASS | 组织 · /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae2499640394/a/data/bot-org/bots/standup |
+| 甲回来：乙送出存着的回报，编码任务接着走；提交、独立审查都在乙上做，乙用自己的 git 凭据把分支推到远端（没装 GitHub 插件，只推分支）；远端 main 没动；乙上没有剩下没送的回报 | PASS | feat/login-empty-password = 81e2edd6 |
+| 甲加入组织：策略下发两个 bot，用组织密钥签名的「站会」出确认页（来源「组织」），签名对不上的「冒名」不出现；确认后联系人里来源「组织」，文件夹在 bot-org/bots/ 下，交给大脑时标 org | PASS | 组织 · /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae1411119026/a/data/bot-org/bots/standup |
 | 主人自己的「编码」记下一条记忆（暗号） | PASS |  |
 | 组织 Index 把代码类 Issue 派给编码的组织实例：请求里是第一方默认 SOUL 加底线、没有主人改的 SOUL；它查暗号查不到主人「编码」的记忆 | PASS | 我不知道暗号。 |
 | 看板上这张卡片的负责人是「编码（组织）」、只读；联系人里没有它；卡片存在 bot-org/ 下而不是主人的看板文件里 | PASS | 编码（组织） |
-| 丙用主人的同一账号（假 GitHub 身份）与甲配对，也是组织成员；乙只用配对码配对 | PASS | 丙=71534153 |
+| 丙用主人的同一账号（假 GitHub 身份）与甲配对，也是组织成员；乙只用配对码配对 | PASS | 丙=d5706c31 |
 | 跨设备：主人同账号、同一组织的丙上，联系人里有甲上的「站会」（来源组织），在丙上发「你好」、回复回到丙，对话存在丙的 bot-org/ 下；看板上也有那张「编码（组织）」的只读卡片 | PASS | 站会 @ 设备甲 · 编码（组织） |
-| 只配对、自称同一组织 id 的乙：快照里没有组织的 bot 和卡片，联系人和看板里都没有，直接发 remote.bot.send 给「站会」被拒，也收不到「站会」的对话行 | PASS | jsonrpc -32602: 组织的 bot 只和同一个组织的设备往来 |
+| 只配对、自称同一组织 id 的乙：快照里没有组织的 bot 和卡片，联系人和看板里都没有，直接发 remote.bot.send 给「站会」被拒，也收不到「站会」的对话行；拿组织卡片的 id 调 remote.card.create 也拿不到卡片 | PASS | jsonrpc -32602: 组织的 bot 只和同一个组织的设备往来 · jsonrpc -32602: 组织的 bot 只接同一个组织的设备上主人派的卡 |
 | 甲的组织策略 alcove_bots.devices: own：只配对、不同账号的乙不再是候选，绑定乙上工作区的编码卡片不开手，「编码」说明原因 | PASS | 编码任务「登录页加空密码校验」· 受理 |
-| 结束：两台实例关闭，乙上的 Codex 进程都已退出 | PASS | [79637] |
+| 结束：两台实例关闭，乙上的 Codex 进程都已退出 | PASS | [26664] |
