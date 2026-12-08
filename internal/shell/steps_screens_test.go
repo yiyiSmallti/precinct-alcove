@@ -100,6 +100,19 @@ func TestStepScreens(t *testing.T) {
 		// waiting on the user.
 		shot("index-work")
 		frames("index-work", 6, 180*time.Millisecond)
+		// Each of the ring's figures, then each change into the next.
+		at := func(real float64) {
+			s.mu.Lock()
+			s.ring = ringClock{real: real, motion: real}
+			s.mu.Unlock()
+		}
+		for i, name := range []string{"a", "b", "c", "d"} {
+			at(float64(i)*ringDwell + 1.5)
+			frames("ring-"+name, 6, 180*time.Millisecond)
+			at(float64(i+1)*ringDwell - ringMorph - 0.12)
+			frames("ring-morph-"+name, 9, 120*time.Millisecond)
+		}
+		at(0)
 		s.mu.Lock()
 		v.current = "task-c"
 		s.mu.Unlock()
