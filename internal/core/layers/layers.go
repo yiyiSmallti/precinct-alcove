@@ -833,6 +833,9 @@ func (m *Manager) mergeLocked(ctx context.Context, w Workspace, s Session) ([]st
 			}
 		}
 		for _, rel := range goneFiles {
+			if err := insideDir(w.Dir, rel); err != nil {
+				return nil, nil, err
+			}
 			if err := os.Remove(filepath.Join(w.Dir, filepath.FromSlash(rel))); err != nil && !os.IsNotExist(err) {
 				return nil, nil, err
 			}
@@ -840,6 +843,9 @@ func (m *Manager) mergeLocked(ctx context.Context, w Workspace, s Session) ([]st
 		}
 		sort.Slice(goneDirs, func(i, j int) bool { return len(goneDirs[i]) > len(goneDirs[j]) })
 		for _, d := range goneDirs {
+			if err := insideDir(w.Dir, d); err != nil {
+				return nil, nil, err
+			}
 			if err := os.Remove(filepath.Join(w.Dir, filepath.FromSlash(d))); err != nil && !os.IsNotExist(err) {
 				return nil, nil, fmt.Errorf("会话删掉了目录 %s，但工作区里它还有别的文件：%w", d, err)
 			}
@@ -892,6 +898,10 @@ func replaced(dir, rel string, goneDirs, goneFiles []string) bool {
 func (m *Manager) place(dir, mount, rel string) (*Entry, error) {
 	src := filepath.Join(mount, filepath.FromSlash(rel))
 	dst := filepath.Join(dir, filepath.FromSlash(rel))
+	guard := func() error { return insideDir(dir, rel) }
+	if err := guard(); err != nil {
+		return nil, err
+	}
 	info, err := os.Lstat(src)
 	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 		// Gone from the mount, or its folder became a file there.
@@ -906,17 +916,51 @@ func (m *Manager) place(dir, mount, rel string) (*Entry, error) {
 	if !info.Mode().IsRegular() {
 		return nil, nil
 	}
-	e, err := copyFile(src, dst, info.Mode().Perm())
+	e, err := copyFile(src, dst, info.Mode().Perm(), guard)
 	if err != nil {
 		return nil, err
 	}
 	return &e, nil
 }
 
+// ErrOutside refuses a folder write whose path leaves the folder through a
+// symbolic link.
+var ErrOutside = errors.New("路径经符号链接指到工作区文件夹外面，不写")
+
+// insideDir checks that no folder on rel's way down from root is a
+// symbolic link (or not a folder): a write there would land outside root.
+// Missing folders are fine (they are made as real folders).
+func insideDir(root, rel string) error {
+	p := root
+	parts := strings.Split(path.Dir(rel), "/")
+	for _, part := range parts {
+		if part == "." || part == "" {
+			continue
+		}
+		p = filepath.Join(p, part)
+		info, err := os.Lstat(p)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("%w：%s", ErrOutside, rel)
+		}
+	}
+	return nil
+}
+
 // copyFile writes src to dst through a temporary file and a rename, and
 // answers the entry of what it wrote: taken from the temporary file before
 // the rename, so a later save to dst does not count as written.
-func copyFile(src, dst string, perm os.FileMode) (Entry, error) {
+// guard, when set, is checked again once the temporary file is there and
+// right before the rename (the folder may change meanwhile).
+func copyFile(src, dst string, perm os.FileMode, guard func() error) (Entry, error) {
+	if guard == nil {
+		guard = func() error { return nil }
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return Entry{}, err
@@ -934,6 +978,9 @@ func copyFile(src, dst string, perm os.FileMode) (Entry, error) {
 		os.Remove(tmp.Name())
 		return Entry{}, err
 	}
+	if err := guard(); err != nil {
+		return fail(err)
+	}
 	h := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(tmp, h), in); err != nil {
 		return fail(err)
@@ -950,6 +997,10 @@ func copyFile(src, dst string, perm os.FileMode) (Entry, error) {
 	}
 	e := entryOf(info)
 	e.SHA256 = hex.EncodeToString(h.Sum(nil))
+	if err := guard(); err != nil {
+		os.Remove(tmp.Name())
+		return Entry{}, err
+	}
 	if err := os.Rename(tmp.Name(), dst); err != nil {
 		os.Remove(tmp.Name())
 		return Entry{}, err
@@ -1068,6 +1119,9 @@ func (m *Manager) Resolve(ctx context.Context, w Workspace, sid, path, choice st
 				return err
 			}
 		case UseSession:
+			if err := insideDir(w.Dir, rel); err != nil {
+				return err
+			}
 			if err := mirror(layer, folder); err != nil {
 				return err
 			}
@@ -1130,7 +1184,7 @@ func mirror(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, err = copyFile(src, dst, info.Mode().Perm())
+	_, err = copyFile(src, dst, info.Mode().Perm(), nil)
 	return err
 }
 

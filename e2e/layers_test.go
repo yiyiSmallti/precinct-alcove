@@ -10,7 +10,8 @@
 //  2. Two sessions in one folder: changes to different files or different
 //     paragraphs are lost; two turns ending at once are not merged one
 //     after the other (the second against the first's main); a directory
-//     replaced by a file (or a file by a directory) never merges.
+//     replaced by a file (or a file by a directory) never merges; a merge
+//     writes through a symbolic link out of the folder.
 //  3. A conflict overwrites the folder's version, or one of 留工作区的 /
 //     用会话的 / 两份都留 leaves the wrong content (no 名字.会话修改-… copy),
 //     or writes the folder without write permission.
@@ -604,6 +605,23 @@ func TestSessionLayers(t *testing.T) {
 		err = fmt.Errorf("event %v 资料=%q 笔记/一.txt=%q", ev, inFolder(ws, "资料"), inFolder(ws, "笔记/一.txt"))
 	}
 	r.step("2 合回：会话把目录换成同名文件、把文件换成同名目录，合回后文件夹一致", err, fmt.Sprintf("事件 %v", ev))
+
+	// A folder the session adds is made a symbolic link to elsewhere in the
+	// workspace folder meanwhile: the merge back must not write through it.
+	outside := filepath.Join(work, "外面")
+	os.MkdirAll(outside, 0o755)
+	newTask(ws, "t7", "fakelayer")
+	p7, err := open(ws, "t7")
+	if err == nil {
+		os.Symlink(outside, filepath.Join(ws.Dir, "新目录"))
+		ev, err = prompt(p7, "t7", script(write("新目录/新.txt", "会话写的\n")))
+	}
+	msg, _ := ev["message"].(string)
+	if err == nil && (action(ev) != "error" || !strings.Contains(msg, "符号链接") || fileExists(filepath.Join(outside, "新.txt"))) {
+		err = fmt.Errorf("event %v, outside has 新.txt: %v", ev, fileExists(filepath.Join(outside, "新.txt")))
+	}
+	os.Remove(filepath.Join(ws.Dir, "新目录"))
+	r.step("2 合回：会话新建的目录在工作区里被换成指向外面的符号链接，合回拒绝写，外面没有文件", err, msg)
 
 	// ================= 6. 执行者写不到工作区 =================
 	if codex, lerr := exec.LookPath("codex"); lerr != nil {
