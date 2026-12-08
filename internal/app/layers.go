@@ -433,12 +433,24 @@ func (a *App) resumeLayers(ctx context.Context) {
 	}
 }
 
-// checkpointEvery is how often a running turn's layer is committed (ADR
-// 0015 决定 4: a daemon crash loses what was not committed).
-var checkpointEvery = 3 * time.Minute
+// DefaultLayerCheckpoint is how often a running turn's layer is committed
+// (ADR 0015 决定 4: a daemon crash loses what was not committed).
+const DefaultLayerCheckpoint = 3 * time.Minute
+
+func (a *App) layerCheckpointInterval() time.Duration {
+	if a.cfg.LayerCheckpoint > 0 {
+		return a.cfg.LayerCheckpoint
+	}
+	if s := strings.TrimSpace(os.Getenv("ALCOVE_LAYER_CHECKPOINT")); s != "" {
+		if d, err := time.ParseDuration(s); err == nil && d > 0 {
+			return d
+		}
+	}
+	return DefaultLayerCheckpoint
+}
 
 func (a *App) checkpointLayers(ctx context.Context) {
-	t := time.NewTicker(checkpointEvery)
+	t := time.NewTicker(a.layerCheckpointInterval())
 	defer t.Stop()
 	for {
 		select {
@@ -553,6 +565,32 @@ func (a *App) layersCall(ctx context.Context, plugin, method string, raw json.Ra
 	return nil, badParams(fmt.Errorf("unknown method %s", method))
 }
 
+// LayerInfo summarizes a workspace's session-layer status for the UI.
+type LayerInfo struct {
+	Eligible    bool // sessions in this workspace use session layers
+	Initialized bool // the folder was already imported at least once
+	Shared      bool // personal folders share one LayerFS store root
+}
+
+// LayerWorkspaceInfo reports whether session layers apply to wsID and
+// whether its folder has already been imported.
+func (a *App) LayerWorkspaceInfo(wsID string) LayerInfo {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return LayerInfo{}
+	}
+	use, _ := a.layerPlan(w)
+	if !use {
+		return LayerInfo{}
+	}
+	lw := layerWorkspace(w)
+	return LayerInfo{
+		Eligible:    true,
+		Initialized: a.Layers.Initialized(lw),
+		Shared:      !lw.Org,
+	}
+}
+
 // LayerSpace is the disk a workspace's session layers take (personal
 // folders share one store).
 func (a *App) LayerSpace(wsID string) (int64, error) {
@@ -587,7 +625,11 @@ func (a *App) CompactLayers(ctx context.Context, wsID string) error {
 			return err
 		}
 	}
-	return a.Layers.Compact(ctx, layerWorkspace(w))
+	err = a.Layers.Compact(ctx, layerWorkspace(w))
+	if err == nil && a.OnLayers != nil {
+		a.OnLayers(w.ID, "")
+	}
+	return err
 }
 
 // LayerDiff is a layered session's changes since its last merge back, as

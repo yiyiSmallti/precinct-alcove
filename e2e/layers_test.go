@@ -22,7 +22,9 @@
 //     or layers.flush does not merge once allowed.
 //  6. A sandboxed executor (local Codex, workspace-write) can write the
 //     workspace folder through its absolute path.
-//  7. After a restart the layer is gone or its unmerged changes are lost.
+//  7. After a restart or a mid-turn layerfs-daemon kill, the layer is gone,
+//     a checkpointed change or earlier committed turn is lost, dead mount
+//     holders remain, or store compact fails.
 //  8. A deleted session leaves its mount or branch, a layer with unmerged
 //     changes is deleted without discard, or compact reclaims nothing.
 //  9. Windows, a folder past the limits or no layerfs still opens a layer
@@ -137,7 +139,7 @@ func TestSessionLayers(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	// One secrets store across the restart (the device key lives there).
-	cfg := app.Config{TrustedKeys: []ed25519.PublicKey{pub}, Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec, Secrets: &memSecrets{m: map[string][]byte{}}}
+	cfg := app.Config{TrustedKeys: []ed25519.PublicKey{pub}, Answerer: &scriptedAnswerer{outcome: "allowed-once"}, SidecarUI: rec, Secrets: &memSecrets{m: map[string][]byte{}}, LayerCheckpoint: 2 * time.Second}
 	events := &layerEvents{}
 	a := layerApp(t, work, lfs, cfg)
 	start := func(a *app.App) {
@@ -172,7 +174,7 @@ func TestSessionLayers(t *testing.T) {
 		for _, k := range []struct {
 			kind string
 			ms   int
-		}{{"fakelayer", 300}, {"fakeslow", 2500}} {
+		}{{"fakelayer", 300}, {"fakeslow", 2500}, {"fakelong", 30000}} {
 			spec := alrt.ProviderSpec{
 				Kind: k.kind, Title: k.kind, Plugin: "@precinct/e2e", Command: fakeBin,
 				Env:  []string{"FAKE_RUNTIME_STATUS=1", fmt.Sprintf("FAKE_RUNTIME_BUSY_MS=%d", k.ms), "FAKE_RUNTIME_LOG=" + rtLog},
@@ -341,9 +343,11 @@ func TestSessionLayers(t *testing.T) {
 	for _, id := range []string{"t1", "t2"} {
 		newTask(ws, id, "fakelayer")
 	}
+	infoBefore := a.LayerWorkspaceInfo(ws.ID)
 	p1, err := open(ws, "t1")
 	s1 := session(ws, "t1")
-	sizeAfterFirst := a.Layers.Size(layers.Workspace{ID: ws.ID, Dir: ws.Dir})
+	infoAfter := a.LayerWorkspaceInfo(ws.ID)
+	sizeAfterFirst, _ := a.LayerSpace(ws.ID)
 	var ev map[string]any
 	if err == nil {
 		ev, err = prompt(p1, "t1", script(write("a.txt", "a1 由 t1 改\n"), write("new/one.txt", "t1 新建\n")))
@@ -352,6 +356,10 @@ func TestSessionLayers(t *testing.T) {
 	if err == nil {
 		detail = fmt.Sprintf("cwd=%s；mount=%s；事件=%v；文件夹清单：%s", cwdOf("t1"), s1.Mount, ev, manifest(ws))
 		switch {
+		case !infoBefore.Eligible || infoBefore.Initialized:
+			err = fmt.Errorf("before first open info=%+v, want eligible & uninitialized", infoBefore)
+		case !infoAfter.Eligible || !infoAfter.Initialized || sizeAfterFirst <= 0:
+			err = fmt.Errorf("after first open info=%+v space=%d", infoAfter, sizeAfterFirst)
 		case cwdOf("t1") != s1.Mount:
 			err = fmt.Errorf("executor cwd %q, want the mount %q", cwdOf("t1"), s1.Mount)
 		case !mounted(s1.Mount):
@@ -740,35 +748,149 @@ func TestSessionLayers(t *testing.T) {
 	}
 	r.step("7 重启：一轮进行中退出 Alcove，会话层还在；重开后继续，没合回的改动照常合回", err, manifest(ws))
 
-	// ================= 7. 守护进程崩溃（第 0 期的条件 1） =================
-	// LayerFS's daemon for the personal root is killed while t4's layer is
-	// mounted: the committed turns survive, the dead mount and its holder
-	// are cleared, the session runs and merges again.
-	var killed []string
-	if out, perr := exec.Command("pgrep", "-f", "layerfs-daemon").Output(); perr == nil {
-		for _, pid := range strings.Fields(string(out)) {
-			files, _ := exec.Command("lsof", "-p", pid).Output()
-			if strings.Contains(string(files), a.Layers.PersonalRoot()) {
-				exec.Command("kill", "-9", pid).Run()
-				killed = append(killed, pid)
-			}
-		}
-	}
-	err = nil
-	if len(killed) == 0 {
-		err = fmt.Errorf("found no layerfs-daemon serving %s", a.Layers.PersonalRoot())
+	// ================= 7. 守护进程崩溃（一轮进行中 + 检查点恢复，第 0 期条件 1） =================
+	// A long turn writes a file, waits past one periodic checkpoint (2s), and
+	// while the turn is still running layerfs-daemon is kill -9'd. After
+	// reopening Alcove, the dead mount and its mount holders are cleared
+	// (no holder points to a dead PID, store compact succeeds), and both the
+	// earlier committed turns and the checkpointed file survive and merge back.
+	a.Tasks.Put(ws.ID, tasks.Task{ID: "t4", Title: "t4", Runtime: "fakelong", CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	p4, err = open(ws, "t4")
+	s4 := session(ws, "t4")
+	var headBefore, headAfter string
+	if err == nil {
+		headBefore, err = cliOf(ws).Head(ctx, s4.Project, s4.Branch)
 	}
 	if err == nil {
-		time.Sleep(time.Second)
+		_, err = p4.PromptText(ctx, "t4", script(write("检查点.txt", "检查点保住的改动\n")))
+	}
+	if err == nil {
+		err = waitFor(func() bool { return p4.Busy() && fileExists(filepath.Join(s4.Mount, "检查点.txt")) }, 10*time.Second)
+	}
+	if err == nil && fileExists(filepath.Join(ws.Dir, "检查点.txt")) {
+		err = fmt.Errorf("检查点.txt reached the folder before the turn ended")
+	}
+	if err == nil {
+		err = waitFor(func() bool {
+			h, herr := cliOf(ws).Head(ctx, s4.Project, s4.Branch)
+			if herr == nil && h != "" && h != headBefore {
+				headAfter = h
+				return true
+			}
+			return false
+		}, 20*time.Second)
+	}
+	if err == nil && !p4.Busy() {
+		err = fmt.Errorf("t4 turn ended before the daemon was killed")
+	}
+	var killed []string
+	if err == nil {
+		seenPID := map[string]bool{}
+		if out, perr := exec.Command("pgrep", "-f", "layerfs-daemon --config "+a.Layers.PersonalRoot()).Output(); perr == nil {
+			for _, pid := range strings.Fields(string(out)) {
+				seenPID[pid] = true
+			}
+		}
+		if len(seenPID) == 0 {
+			if out, perr := exec.Command("pgrep", "-f", "layerfs-daemon").Output(); perr == nil {
+				for _, pid := range strings.Fields(string(out)) {
+					files, _ := exec.Command("lsof", "-p", pid).Output()
+					if strings.Contains(string(files), a.Layers.PersonalRoot()) {
+						seenPID[pid] = true
+					}
+				}
+			}
+		}
+		for pid := range seenPID {
+			exec.Command("kill", "-9", pid).Run()
+			killed = append(killed, pid)
+		}
+		sort.Strings(killed)
+		if len(killed) == 0 {
+			err = fmt.Errorf("found no layerfs-daemon serving %s", a.Layers.PersonalRoot())
+		}
+	}
+	if err == nil {
+		_ = waitFor(func() bool {
+			for _, p := range killed {
+				if pid, perr := strconv.Atoi(p); perr == nil {
+					if serr := syscall.Kill(pid, 0); serr == nil || errors.Is(serr, syscall.EPERM) {
+						return false
+					}
+				}
+			}
+			return true
+		}, 5*time.Second)
+		// Reopen Alcove so startup recovery and remounting run against the
+		// dead mounts and holders.
+		a.Close()
+		a = layerApp(t, work, lfs, cfg)
+		start(a)
+		register(a)
+		ws, _ = a.Workspaces.Find(ws.ID)
+		a.Tasks.Put(ws.ID, tasks.Task{ID: "t4", Title: "t4", Runtime: "fakelayer", CreatedAt: time.Now(), UpdatedAt: time.Now()})
 		p4, err = open(ws, "t4")
+	}
+	var holderErr error
+	if err == nil {
+		s4 = session(ws, "t4")
+		switch {
+		case read(filepath.Join(s4.Mount, "检查点.txt")) != "检查点保住的改动\n":
+			err = fmt.Errorf("checkpointed file missing from layer after crash: %q", read(filepath.Join(s4.Mount, "检查点.txt")))
+		case read(filepath.Join(s4.Mount, "重启后.txt")) != "重开后写的\n":
+			err = fmt.Errorf("earlier committed file missing from layer after crash: %q", read(filepath.Join(s4.Mount, "重启后.txt")))
+		case fileExists(filepath.Join(ws.Dir, "检查点.txt")):
+			err = fmt.Errorf("检查点.txt reached the folder before merge")
+		}
+	}
+	// Assert no mount holder in any session of ws still points to a dead PID.
+	checkDeadHolders := func() error {
+		c := cliOf(ws)
+		for _, s := range a.Layers.List(ws.ID) {
+			var list struct {
+				Items []struct {
+					Operation string `json:"operation"`
+					Owner     string `json:"owner_runtime"`
+				} `json:"items"`
+			}
+			if rerr := c.Run(ctx, &list, "store", "repair-mount-holders", s.Project, s.Branch, "list", "--detail"); rerr != nil {
+				return fmt.Errorf("repair-mount-holders list %s: %w", s.Branch, rerr)
+			}
+			for _, it := range list.Items {
+				if rest, ok := strings.CutPrefix(it.Owner, "pid:"); ok {
+					pidStr, _, _ := strings.Cut(rest, "@")
+					if pid, perr := strconv.Atoi(pidStr); perr == nil && pid > 0 {
+						if serr := syscall.Kill(pid, 0); serr != nil && !errors.Is(serr, syscall.EPERM) {
+							return fmt.Errorf("branch %s still has dead mount holder %s (%s)", s.Branch, it.Operation, it.Owner)
+						}
+					}
+				}
+			}
+		}
+		return nil
+	}
+	if err == nil {
+		err = waitFor(func() bool {
+			holderErr = checkDeadHolders()
+			return holderErr == nil
+		}, 15*time.Second)
+		if err != nil && holderErr != nil {
+			err = holderErr
+		}
 	}
 	if err == nil {
 		ev, err = prompt(p4, "t4", script(write("崩溃后.txt", "守护进程重启后写的\n")))
 	}
-	if err == nil && (action(ev) != "merged" || inFolder(ws, "崩溃后.txt") != "守护进程重启后写的\n" || inFolder(ws, "重启后.txt") != "重开后写的\n") {
-		err = fmt.Errorf("event %v; 崩溃后=%q", ev, inFolder(ws, "崩溃后.txt"))
+	if err == nil && (action(ev) != "merged" || inFolder(ws, "检查点.txt") != "检查点保住的改动\n" || inFolder(ws, "崩溃后.txt") != "守护进程重启后写的\n" || inFolder(ws, "重启前.txt") != "退出前写的\n" || inFolder(ws, "重启后.txt") != "重开后写的\n") {
+		err = fmt.Errorf("event %v; 检查点=%q 崩溃后=%q 重启前=%q 重启后=%q", ev, inFolder(ws, "检查点.txt"), inFolder(ws, "崩溃后.txt"), inFolder(ws, "重启前.txt"), inFolder(ws, "重启后.txt"))
 	}
-	r.step("7 守护进程被杀：死挂载强制卸掉、挂载持有者释放，重开后照常干活、合回，已提交的轮都在", err, fmt.Sprintf("杀掉 layerfs-daemon %v", killed))
+	if err == nil {
+		if cerr := a.CompactLayers(ctx, ws.ID); cerr != nil {
+			err = fmt.Errorf("store compact after daemon crash failed: %w", cerr)
+		}
+	}
+	r.step("7 守护进程被杀（一轮进行中 + 2s 检查点）：死挂载强制卸掉、死进程挂载持有者释放、store compact 成功，已提交的轮和检查点改动都在并能合回", err,
+		fmt.Sprintf("检查点提交 %s → %s；一轮进行中 kill -9 layerfs-daemon %v；无死进程持有者；store compact 成功", short(headBefore), short(headAfter), killed))
 
 	// ================= 8. 清理 =================
 	lw := layers.Workspace{ID: ws.ID, Dir: ws.Dir}

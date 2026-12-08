@@ -564,9 +564,11 @@ func (m *Manager) ensureMounted(ctx context.Context, c *CLI, s *Session) error {
 	}
 	s.Handle = "host:" + name
 	m.update(s.Workspace, s.ID, func(r *Session) { r.Handle = s.Handle })
-	// The holder a dead daemon left blocks compact and branch remove
+	// The holders a dead daemon left block compact and branch remove
 	// (phase 0): released now that a live daemon holds the branch.
-	m.repairHolders(ctx, c, *s)
+	for _, r := range m.List(s.Workspace) {
+		m.repairHolders(ctx, c, r)
+	}
 	return nil
 }
 
@@ -1459,6 +1461,7 @@ func (m *Manager) repairHolders(ctx context.Context, c *CLI, s Session) {
 		Items []struct {
 			Operation string `json:"operation"`
 			Status    string `json:"status"`
+			Liveness  string `json:"liveness"`
 			Owner     string `json:"owner_runtime"`
 		} `json:"items"`
 	}
@@ -1469,7 +1472,7 @@ func (m *Manager) repairHolders(ctx context.Context, c *CLI, s Session) {
 		if it.Operation == "" || pidAlive(it.Owner) {
 			continue
 		}
-		if it.Status != "uncertain" {
+		if it.Status != "uncertain" || it.Liveness == "live" {
 			if err := c.Run(ctx, nil, "store", "repair-mount-holders", s.Project, s.Branch, "settle", "--op", it.Operation); err != nil {
 				// "still looks live": its daemon is gone (checked above).
 				_ = c.Run(ctx, nil, "store", "repair-mount-holders", s.Project, s.Branch, "settle", "--op", it.Operation, "--force")
@@ -1481,6 +1484,16 @@ func (m *Manager) repairHolders(ctx context.Context, c *CLI, s Session) {
 			m.log("info", fmt.Sprintf("released mount holder %s of %s (its daemon is gone)", it.Operation, s.Branch))
 		}
 	}
+}
+
+// Initialized reports whether workspace w has already been imported into
+// LayerFS (its first layer was opened).
+func (m *Manager) Initialized(w Workspace) bool {
+	if len(m.List(w.ID)) > 0 {
+		return true
+	}
+	_, err := os.Stat(m.manifestPath(w))
+	return err == nil
 }
 
 // Size is the bytes the workspace's LayerFS root takes on disk (for
