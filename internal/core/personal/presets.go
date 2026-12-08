@@ -181,6 +181,7 @@ func FromPreset(id, cur string) (string, error) {
 		return "", fmt.Errorf("没有叫 %q 的预设", id)
 	}
 	text := strings.TrimSpace(p.Raw)
+	cur = strings.ReplaceAll(cur, "\r\n", "\n")
 	name, _ := parseSoul(cur)
 	if cur != "" && !isPresetName(name) {
 		text = WithName(text, name)

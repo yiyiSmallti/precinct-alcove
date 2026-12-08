@@ -702,7 +702,15 @@ func (s *Shell) SoulChanged() {
 	if err != nil {
 		return
 	}
-	s.post(func() { s.soul = soul })
+	s.post(func() {
+		// While the window shows another device, s.soul is that device's:
+		// the local SOUL goes to the saved local state.
+		if s.isRemote() && s.remote.local != nil {
+			s.remote.local.soul = soul
+			return
+		}
+		s.soul = soul
+	})
 }
 
 // displayName is a package name without its scope.

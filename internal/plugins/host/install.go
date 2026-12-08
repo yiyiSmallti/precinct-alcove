@@ -348,6 +348,11 @@ func (h *Host) record(plan *Plan, stored string) (*Installed, error) {
 		StoreDir: h.storeDir(p.Name, p.Version),
 		SignedBy: plan.SignedBy, InstalledAt: time.Now().UTC(),
 	}
+	// An update keeps when the package was first installed: Assistant picks
+	// the first-installed assistant, which an update must not change.
+	if r := plan.Replaces; r != nil && !r.InstalledAt.IsZero() {
+		rec.InstalledAt = r.InstalledAt
+	}
 	if p.Alcove != nil {
 		rec.Capabilities = p.Alcove.Capabilities
 		if rel, node, ok := p.Alcove.SidecarFor(h.GOOS); ok {

@@ -146,7 +146,7 @@ func (s *Store) AppendSoulHabit(line string) error {
 	base := strings.TrimRight(string(raw), "\n")
 	var next string
 	// Match the heading as a line: the default SOUL names it inside its HTML comment.
-	if strings.Contains("\n"+base+"\n", "\n"+habitsHeading+"\n") {
+	if strings.Contains("\n"+strings.ReplaceAll(base, "\r\n", "\n")+"\n", "\n"+habitsHeading+"\n") {
 		next = base + "\n" + entry + "\n"
 	} else {
 		next = base + "\n\n" + habitsHeading + "\n\n" + entry + "\n"
