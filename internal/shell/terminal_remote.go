@@ -17,6 +17,7 @@ import (
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -89,6 +90,8 @@ func (s *Shell) termRemoteInfo(v *wsView, tk *taskView) mesh.TerminalSessionInfo
 	info.Ready = ts.term != nil && ts.sessionStarted && !ts.needsTerminal
 	if ts.term != nil {
 		info.Cols, info.Rows = ts.term.Size()
+	} else if len(ts.exitHistory) > 0 {
+		info.HasHistory = true
 	} else if s.App != nil {
 		_, info.HasHistory = s.App.LoadTerminalHistory(tk.meta.ID)
 	}
@@ -257,16 +260,57 @@ func (s *Shell) RemoteTerminalStop(_ context.Context, wsID, sessionID string) (b
 	return stopped, nil
 }
 
+// termWatchTurn is one watch or unwatch request of a key: gen counts them,
+// order is where the request came on its connection.
+type termWatchTurn struct {
+	gen   uint64
+	order jsonrpc.Order
+}
+
+// errWatchSuperseded answers a watch that a later watch or unwatch of the
+// same peer and session overtook.
+var errWatchSuperseded = errors.New("这次画面订阅已被之后的订阅或取消取代")
+
+// claimTerminalWatch makes the request ctx answers key's latest, unless a
+// request the peer sent after it was already taken (requests are answered
+// concurrently, so an unwatch can be handled before the watch sent ahead
+// of it).
+func (s *Shell) claimTerminalWatch(ctx context.Context, key termWatcherKey) (termWatchTurn, bool) {
+	order := jsonrpc.RequestOrder(ctx)
+	s.termWatchMu.Lock()
+	defer s.termWatchMu.Unlock()
+	t := s.termWatchTurns[key]
+	if order.Before(t.order) {
+		return t, false
+	}
+	t = termWatchTurn{gen: t.gen + 1, order: order}
+	if s.termWatchTurns == nil {
+		s.termWatchTurns = map[termWatcherKey]termWatchTurn{}
+	}
+	s.termWatchTurns[key] = t
+	return t, true
+}
+
 // RemoteTerminalWatch implements app.TerminalHost: subscribes or unsubscribes a
-// remote peer to read-only Mirror VT frames of a terminal session.
-func (s *Shell) RemoteTerminalWatch(_ context.Context, peerID, wsID, sessionID string, watch bool) (mesh.TerminalWatchResponse, error) {
+// remote peer to read-only Mirror VT frames of a terminal session. A peer's
+// watch and unwatch requests of a session take effect in the order it sent
+// them.
+func (s *Shell) RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID string, watch bool) (mesh.TerminalWatchResponse, error) {
 	key := termWatcherKey{peerID: peerID, wsID: wsID, sessionID: sessionID}
-	s.stopTerminalWatcher(key)
+	turn, latest := s.claimTerminalWatch(ctx, key)
 	if !watch {
+		if latest {
+			s.stopTerminalWatcher(key)
+		}
 		return mesh.TerminalWatchResponse{WorkspaceID: wsID, SessionID: sessionID}, nil
 	}
+	if !latest {
+		return mesh.TerminalWatchResponse{}, errWatchSuperseded
+	}
+	s.stopTerminalWatcher(key)
 
 	var term *vterm.Terminal
+	var hist []byte
 	var found bool
 	s.now(func() {
 		s.withLocalState(func() {
@@ -274,7 +318,7 @@ func (s *Shell) RemoteTerminalWatch(_ context.Context, peerID, wsID, sessionID s
 				if tk := v.tasks[sessionID]; tk != nil && tk.isTerminal() {
 					found = true
 					if tk.term != nil {
-						term = tk.term.term
+						term, hist = tk.term.term, tk.term.exitHistory
 					}
 				}
 			}
@@ -290,8 +334,9 @@ func (s *Shell) RemoteTerminalWatch(_ context.Context, peerID, wsID, sessionID s
 	}
 
 	if term == nil {
-		var hist []byte
-		if s.App != nil {
+		// The scrollback kept at exit is the last screen even while it is
+		// still being saved over the previous run's history.vt.
+		if len(hist) == 0 && s.App != nil {
 			hist, _ = s.App.LoadTerminalHistory(sessionID)
 		}
 		return mesh.TerminalWatchResponse{
@@ -320,6 +365,12 @@ func (s *Shell) RemoteTerminalWatch(_ context.Context, peerID, wsID, sessionID s
 
 	w := &termWatcher{mirror: m, stop: make(chan struct{})}
 	s.termWatchMu.Lock()
+	if s.termWatchTurns[key] != turn {
+		// An unwatch (or a newer watch) came while this one was prepared.
+		s.termWatchMu.Unlock()
+		w.close()
+		return mesh.TerminalWatchResponse{}, errWatchSuperseded
+	}
 	if s.termWatchers == nil {
 		s.termWatchers = map[termWatcherKey]*termWatcher{}
 	}
@@ -417,6 +468,11 @@ func (s *Shell) stopTerminalWatchersForPeer(peerID string) {
 		if k.peerID == peerID {
 			closing = append(closing, w)
 			delete(s.termWatchers, k)
+		}
+	}
+	for k := range s.termWatchTurns {
+		if k.peerID == peerID {
+			delete(s.termWatchTurns, k)
 		}
 	}
 	s.termWatchMu.Unlock()

@@ -561,9 +561,10 @@ final class AppModel {
         let mark = terminalInfoClock
         let ws = state.workspaceID
         let sid = state.sessionID
+        let watching = s.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
         Task { [weak self] in
             do {
-                let res = try await s.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
+                let res = try await watching.value
                 guard let self, self.session === s, self.terminalMirrors[sid] === state else { return }
                 state.applyInitial(res, gen: gen)
                 if !res.alive, (self.terminalInfoMarks[sid] ?? 0) > mark, self.terminalInfos[sid]?.alive == true {
@@ -579,10 +580,8 @@ final class AppModel {
     /// Stops watching a terminal session's raw VT frames so desktop frees the Mirror.
     func stopWatchingTerminal(workspace ws: String, session sid: String) {
         terminalMirrors[sid] = nil
-        guard let s = session else { return }
-        Task {
-            _ = try? await s.watchTerminal(workspaceID: ws, sessionID: sid, watch: false)
-        }
+        // Sent at once, after any watch still waiting on its answer.
+        _ = session?.watchTerminal(workspaceID: ws, sessionID: sid, watch: false)
     }
 
     // MARK: actions
@@ -766,7 +765,7 @@ final class TaskTranscript {
         let replace = force || forceNextLoad
         forceNextLoad = false
         if let saved, replace || saved.seq >= fold.lastSeq {
-            fold.restore(saved, alive: alive)
+            fold.restore(saved, alive: TranscriptSession.callsLive(alive: alive, status: liveStatus))
         }
         for (m, p) in buffered + queued { _ = fold.apply(method: m, params: p) }
         queued = []
@@ -784,7 +783,7 @@ final class TaskTranscript {
     func applyTerminalSnapshot(_ snap: TranscriptSnapshot, alive: Bool, status liveStatus: String) {
         if forceNextLoad || snap.seq >= fold.lastSeq || rows.isEmpty {
             forceNextLoad = false
-            fold.restore(snap, alive: alive)
+            fold.restore(snap, alive: TranscriptSession.callsLive(alive: alive, status: liveStatus))
         }
         fold.status = liveStatus
         loading = false
@@ -794,7 +793,7 @@ final class TaskTranscript {
 
     func applyTerminalStatus(_ liveStatus: String, alive: Bool) {
         fold.status = liveStatus
-        if !alive { _ = fold.stopped() }
+        if !TranscriptSession.callsLive(alive: alive, status: liveStatus) { _ = fold.stopped(alive: alive) }
         sync()
     }
 

@@ -88,16 +88,20 @@ const codexWaits = "Codex 在终端里等你确认（信任文件夹、hooks 或
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
-	term   *vterm.Terminal // the running program; nil once it ended
-	hist   *vterm.Terminal // the scrollback of a session that ended
-	hooks  *termsess.Server
-	conv   *termsess.Conversation
-	tail   *termsess.Tail
-	rec    *termsess.Records
-	dir    string // where the program runs
-	stop   chan struct{}
-	gen    int // counts launches; callbacks of an earlier one are dropped
-	starts int // programs started, for the e2e's pid check
+	term *vterm.Terminal // the running program; nil once it ended
+	hist *vterm.Terminal // the scrollback of a session that ended
+	// exitHistory is the scrollback taken when the program last ended, the
+	// same history.vt gets: remote controllers read it while the save is
+	// still under way.
+	exitHistory []byte
+	hooks       *termsess.Server
+	conv        *termsess.Conversation
+	tail        *termsess.Tail
+	rec         *termsess.Records
+	dir         string // where the program runs
+	stop        chan struct{}
+	gen         int // counts launches; callbacks of an earlier one are dropped
+	starts      int // programs started, for the e2e's pid check
 
 	launching bool
 	started   time.Time
@@ -886,6 +890,8 @@ func (s *Shell) resolvePending(v *wsView, tk *taskView) {
 		outcome := ""
 		switch {
 		case done == nil:
+		case done.IsError && done.Result == termsess.InterruptedResult:
+			outcome = "unknown"
 		case done.IsError && refused(done.Result):
 			outcome = "deny"
 		default:
@@ -974,8 +980,15 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		history = term.Snapshot()
 	}
 	ts.hist = nil
+	if len(history) > 0 {
+		ts.exitHistory = history
+	}
 	rec := ts.rec
-	s.termWrite(func() { rec.SaveHistory(history) })
+	delay := historySaveDelay()
+	s.termWrite(func() {
+		time.Sleep(delay)
+		rec.SaveHistory(history)
+	})
 	term.Close()
 	if ts.hooks != nil {
 		ts.hooks.Close()
@@ -1027,6 +1040,17 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 			})
 		})
 	}()
+}
+
+// historySaveDelay holds back the save of an ended session's history.vt
+// by ALCOVE_E2E_HISTORY_SAVE_DELAY (a duration; unset or invalid is none).
+// Only the e2e sets it, to keep the window between a program's exit and
+// its saved scrollback open for as long as a check needs.
+func historySaveDelay() time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv("ALCOVE_E2E_HISTORY_SAVE_DELAY"))); err == nil && d > 0 {
+		return d
+	}
+	return 0
 }
 
 // terminalSend types text (and any staged desktop image attachments) into the
@@ -1221,11 +1245,15 @@ func (s *Shell) saveTerminalConversation(tk *taskView) {
 }
 
 // historyTerminal is a terminal that shows a session's saved scrollback,
-// read-only, after its program ended.
-func historyTerminal(dir string, font vterm.Font) *vterm.Terminal {
-	b, err := os.ReadFile(filepath.Join(dir, termsess.HistoryName))
-	if err != nil || len(b) == 0 {
-		return nil
+// read-only, after its program ended: kept, the scrollback taken at its
+// exit (history.vt may still be saving), or else history.vt in dir.
+func historyTerminal(dir string, kept []byte, font vterm.Font) *vterm.Terminal {
+	b := kept
+	if len(b) == 0 {
+		var err error
+		if b, err = os.ReadFile(filepath.Join(dir, termsess.HistoryName)); err != nil || len(b) == 0 {
+			return nil
+		}
 	}
 	t, err := vterm.New(vterm.Options{Conn: &replay{data: b, done: make(chan struct{})}, Font: font})
 	if err != nil {

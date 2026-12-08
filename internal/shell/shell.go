@@ -145,8 +145,11 @@ type Shell struct {
 	pendingUndo  *undoState      // a removal that can still be undone
 	hiddenWS     map[string]bool // workspaces removed on screen, waiting on their undo
 	hiddenTasks  map[string]bool // tasks so removed, by workspace id + "\x00" + task id
-	termWatchMu  sync.Mutex      // guards termWatchers
+	termWatchMu  sync.Mutex      // guards termWatchers and termWatchTurns
 	termWatchers map[termWatcherKey]*termWatcher
+	// termWatchTurns is the latest watch or unwatch request of each key,
+	// so an earlier one still being answered does not undo it.
+	termWatchTurns map[termWatcherKey]termWatchTurn
 }
 
 // wsView is one workspace: its tasks, the runtime they run in, and the

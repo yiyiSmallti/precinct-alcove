@@ -450,6 +450,8 @@ do {
         let choice = option("--choice")
         let expectNeeds = args.contains("--expect-needs-terminal")
         let expectExit = args.contains("--expect-exit")
+        let watchOnExit = args.contains("--watch-on-exit")
+        var exitWatch: TerminalWatchResponse?
         let timeout = Double(option("--timeout") ?? "30") ?? 30
         let session = try await connectFirst(local)
         let inbox = Inbox()
@@ -479,14 +481,19 @@ do {
                 lastInfo = u.info
                 if u.info.status == "running" { sawRunning = true }
                 if let snap = u.snapshot {
-                    fold.restore(snap, alive: u.info.alive)
+                    fold.restore(snap, alive: TranscriptSession.callsLive(alive: u.info.alive, status: u.info.status))
                     if snap.seq > beforeSeq,
                        (snap.entries ?? []).contains(where: { $0.kind == "assistant" && ($0.text ?? "").contains(text) || ($0.text ?? "").contains("再见") }) {
                         sawNewReply = true
                     }
                 }
                 if expectNeeds, u.info.needsTerminal == true { break waitTerm }
-                if expectExit, !u.info.alive { break waitTerm }
+                if expectExit, !u.info.alive {
+                    // As the phone opening the raw screen the moment it
+                    // hears of the exit: one read, no retry.
+                    if watchOnExit { exitWatch = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true).value }
+                    break waitTerm
+                }
                 if !expectNeeds, !expectExit, (sawRunning || sawNewReply), u.info.status == "idle", sawNewReply {
                     break waitTerm
                 }
@@ -511,9 +518,16 @@ do {
         }
         let saved = try await session.transcript(workspaceID: ws, taskID: sid)
         let restored = TranscriptSession(id: sid)
-        if saved.found { restored.restore(saved.snapshot, alive: lastInfo?.alive ?? false) }
+        if saved.found { restored.restore(saved.snapshot, alive: TranscriptSession.callsLive(alive: lastInfo?.alive ?? false, status: lastInfo?.status)) }
         session.close()
+        var exitScreen = ""
+        if let w = exitWatch {
+            let screen = TerminalScreen(cols: max(w.cols, 1), rows: max(w.rows, 1))
+            if let d = w.data { screen.feed(d) }
+            exitScreen = screen.plainText
+        }
         emit(["ok": true, "sessionId": sent.sessionId, "runtimeId": sent.runtimeId,
+              "exitWatched": exitWatch != nil, "exitWatchAlive": exitWatch?.alive ?? false, "exitWatchText": exitScreen,
               "transport": transportJSON(session.transport),
               "updates": updates, "sawRunning": sawRunning,
               "status": lastInfo?.status ?? "", "alive": lastInfo?.alive ?? false,
@@ -532,7 +546,26 @@ do {
         let inbox = Inbox()
         session.onNotification { inbox.push($0) }
         session.onClose { _ in inbox.close() }
+        // With --wait-call, stops only once the turn's call shows, as one
+        // stopped between a call and its output.
+        let waitCall = args.contains("--wait-call")
         _ = try await session.send(workspaceID: ws, sessionID: sid, text: text)
+        // The conversation as the app keeps it: each pushed snapshot
+        // restored, each status-only update settled (TaskTranscript).
+        let fold = TranscriptSession(id: sid)
+        var lastInfo: TerminalSessionInfo?
+        var lastSnap: TranscriptSnapshot?
+        func take(_ u: TerminalUpdatePush) {
+            lastInfo = u.info
+            let live = TranscriptSession.callsLive(alive: u.info.alive, status: u.info.status)
+            if let snap = u.snapshot {
+                lastSnap = snap
+                fold.restore(snap, alive: live)
+            } else if !live {
+                fold.stopped(alive: u.info.alive)
+            }
+            fold.status = u.info.status
+        }
         var cancelled = false
         var sawRunning = false
         var finishedIdle = false
@@ -540,7 +573,9 @@ do {
         while Date() < deadline {
             guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
             if case .terminalUpdate(let u) = n, u.sessionId == sid {
-                if u.info.status == "running" && !sawRunning {
+                take(u)
+                let called = !waitCall || fold.rows.contains { $0.kind == .tool && !$0.done }
+                if u.info.status == "running" && !cancelled && called {
                     sawRunning = true
                     cancelled = try await session.cancel(workspaceID: ws, sessionID: sid)
                 } else if sawRunning && u.info.status == "idle" {
@@ -549,8 +584,46 @@ do {
                 }
             }
         }
+        // What the desktop says on the way out of the turn.
+        while let n = await inbox.next(timeout: 1) {
+            if case .terminalUpdate(let u) = n, u.sessionId == sid { take(u) }
+        }
+        // Reopened (or the app relaunched): the saved transcript restored as
+        // TaskTranscript.finishLoad does.
+        let saved = try await session.transcript(workspaceID: ws, taskID: sid)
+        let reloaded = TranscriptSession(id: sid)
+        let live = TranscriptSession.callsLive(alive: lastInfo?.alive ?? false, status: lastInfo?.status)
+        if saved.found { reloaded.restore(saved.snapshot, alive: live) }
+        reloaded.status = lastInfo?.status ?? ""
+        // The same transcript as a desktop that left the stopped call open
+        // sends it: the phone must still not show the turn running, from
+        // the turn's end notice after the call even while the session
+        // counts as live (legacyBusy), and from the idle status when the
+        // notice is not read yet either (staleBusy).
+        var legacyBusy = false, staleBusy = false
+        if var old = saved.found ? saved.snapshot : lastSnap {
+            old.entries = old.entries?.map { d in
+                var d = d
+                if d.kind == "tool", d.isError == true, (d.result ?? "").contains("中断") {
+                    d.done = false; d.isError = false; d.result = nil
+                }
+                return d
+            }
+            let legacy = TranscriptSession(id: sid)
+            legacy.restore(old, alive: true)
+            legacy.status = lastInfo?.status ?? ""
+            legacyBusy = legacy.busy
+            old.entries = old.entries?.filter { $0.kind != "notice" }
+            let stale = TranscriptSession(id: sid)
+            stale.restore(old, alive: live)
+            stale.status = lastInfo?.status ?? ""
+            staleBusy = stale.busy
+        }
         session.close()
-        emit(["ok": true, "sawRunning": sawRunning, "cancelled": cancelled, "finishedIdle": finishedIdle])
+        emit(["ok": true, "sawRunning": sawRunning, "cancelled": cancelled, "finishedIdle": finishedIdle,
+              "status": lastInfo?.status ?? "", "alive": lastInfo?.alive ?? false,
+              "busyAfter": fold.busy, "reloadBusy": reloaded.busy, "legacyBusy": legacyBusy, "staleBusy": staleBusy,
+              "live": fold.rows.map(rowJSON), "saved": reloaded.rows.map(rowJSON), "savedFound": saved.found])
 
     case "term-watch":
         guard let ws = option("--workspace"), let sid = option("--session") else {
@@ -564,7 +637,7 @@ do {
         session.onNotification { inbox.push($0) }
         session.onClose { _ in inbox.close() }
 
-        let initial = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
+        let initial = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true).value
         let screen = TerminalScreen(cols: max(initial.cols, 1), rows: max(initial.rows, 1))
         if let d = initial.data { screen.feed(d) }
         let initialText = screen.plainText
@@ -591,13 +664,56 @@ do {
                 }
             }
         }
-        _ = try? await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false)
+        _ = try? await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false).value
         let finalText = screen.plainText
         session.close()
         emit(["ok": true, "transport": transportJSON(session.transport),
               "alive": initial.alive, "cols": initial.cols, "rows": initial.rows,
               "initialSeq": initial.seq, "lastSeq": lastSeq, "frames": frames,
               "exitedSeen": exitedSeen, "initialText": initialText, "finalText": finalText])
+
+    case "term-leave":
+        // Leaves the raw screen before its first watch is answered, --count
+        // times: each watch goes out with its unwatch right behind it. Then
+        // the turn of --text puts output on the terminal; no frame may come.
+        guard let ws = option("--workspace"), let sid = option("--session"), let text = option("--text") else {
+            throw ProbeError(message: "term-leave needs --workspace, --session and --text")
+        }
+        let count = Int(option("--count") ?? "20") ?? 20
+        let timeout = Double(option("--timeout") ?? "30") ?? 30
+        let session = try await connectFirst(local)
+        let inbox = Inbox()
+        session.onNotification { inbox.push($0) }
+        session.onClose { _ in inbox.close() }
+        var superseded = 0
+        for _ in 0..<count {
+            let watching = session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
+            let leaving = session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false)
+            if (try? await watching.value) == nil { superseded += 1 }
+            _ = try await leaving.value
+        }
+        _ = try await session.send(workspaceID: ws, sessionID: sid, text: text)
+        var frames = 0
+        var replied = false
+        var deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
+            switch n {
+            case .terminalFrame(let f) where f.sessionId == sid:
+                frames += 1
+            case .terminalUpdate(let u) where u.sessionId == sid && !replied:
+                if (u.snapshot?.entries ?? []).contains(where: { $0.kind == "assistant" && ($0.text ?? "").contains(text) }) {
+                    // A watcher left behind sends a frame every 60ms of
+                    // change; give it time to show.
+                    replied = true
+                    deadline = Date().addingTimeInterval(1)
+                }
+            default:
+                break
+            }
+        }
+        session.close()
+        emit(["ok": true, "frames": frames, "replied": replied, "superseded": superseded])
 
     case "term-readonly":
         guard let ws = option("--workspace"), let sid = option("--session") else {
@@ -607,10 +723,10 @@ do {
         let session = try await connectFirst(local)
         let snap = try await session.snapshot()
         let tr = try await session.transcript(workspaceID: ws, taskID: sid)
-        let watched = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
+        let watched = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true).value
         let screen = TerminalScreen(cols: max(watched.cols, 1), rows: max(watched.rows, 1))
         if let d = watched.data { screen.feed(d) }
-        _ = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false)
+        _ = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false).value
 
         func rpcCodeOf(_ op: () async throws -> Void) async -> Int {
             do {

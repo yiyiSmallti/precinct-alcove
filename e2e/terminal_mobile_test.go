@@ -14,7 +14,8 @@
 //  5. Stopping an in-flight turn from mobile (Esc interrupt).
 //  6. Watching the raw terminal screen read-only via MyGo terminal.Mirror
 //     (initial VT frame + live incremental frames decoded by AlcoveKit's
-//     TerminalScreen).
+//     TerminalScreen); leaving it before the first watch is answered
+//     leaves no watcher sending frames (6b).
 //  7. Blocking mobile sends while TUI waits on the user (needsTerminal) while
 //     still letting mobile inspect the raw terminal screen.
 //  8. Enforcing read-only mobile permissions: can read snapshot, conversation,
@@ -22,8 +23,11 @@
 //  9. Blind relay E2EE: Mirror VT frames and terminal messages over the relay
 //     expose zero plaintext to the relay.
 //
-// 10. Exited terminal session: mobile sees exited state and saved history.vt.
+// 10. Exited terminal session: mobile sees exited state and the last screen at once.
 // 11. Codex terminal session: conversation view + Mirror raw screen on mobile.
+//
+// A Codex turn stopped between a call and its output ends the call and no
+// longer shows running on the phone, live or reloaded (10b).
 //
 // Writes e2e/report/terminal-mobile.md.
 package e2e
@@ -50,6 +54,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -124,6 +129,15 @@ type termProbeOut struct {
 	CancelCode        int        `json:"cancelCode"`
 	ApproveCode       int        `json:"approveCode"`
 	QuestionCode      int        `json:"questionCode"`
+	BusyAfter         bool       `json:"busyAfter"`
+	ReloadBusy        bool       `json:"reloadBusy"`
+	LegacyBusy        bool       `json:"legacyBusy"`
+	StaleBusy         bool       `json:"staleBusy"`
+	Replied           bool       `json:"replied"`
+	Superseded        int        `json:"superseded"`
+	ExitWatched       bool       `json:"exitWatched"`
+	ExitWatchAlive    bool       `json:"exitWatchAlive"`
+	ExitWatchText     string     `json:"exitWatchText"`
 }
 
 func runTermProbe(ctx context.Context, bin, state string, args ...string) (termProbeOut, error) {
@@ -436,6 +450,22 @@ func TestMobileTerminalSessions(t *testing.T) {
 	r.step("6. 手机按需订阅 Mirror 原样画面，初始帧与实时增量帧经 mesh 加密送达", err,
 		fmt.Sprintf("%dx%d · 收到 %d 帧增量", watchOut.Cols, watchOut.Rows, watchOut.Frames))
 
+	// 6b. Leaving the raw screen before the first watch is answered: the
+	// unwatch right behind each watch must win, so no watcher is left
+	// sending frames while the terminal prints.
+	leaveOut, err := runTermProbe(ctx, bin, phoneState, "term-leave", "--workspace", wsID, "--session", claudeSID,
+		"--text", "离开画面测试", "--count", "20")
+	if err == nil {
+		switch {
+		case !leaveOut.Replied:
+			err = errors.New("turn after leaving the raw screen did not reply")
+		case leaveOut.Frames != 0:
+			err = fmt.Errorf("watcher left behind after unwatch: %d frames arrived (superseded watches %d/20)", leaveOut.Frames, leaveOut.Superseded)
+		}
+	}
+	r.step("6b. 初次订阅还没回来就离开原样画面，取消订阅不落空，桌面不再生成和发送帧", err,
+		fmt.Sprintf("20 次订阅后立即取消 · 被取代 %d 次 · 之后收到 %d 帧", leaveOut.Superseded, leaveOut.Frames))
+
 	// 7. Waiting-in-terminal (needsTerminal): composer blocked while raw terminal screen shows prompt.
 	waitOut, err := runTermProbe(ctx, bin, phoneState, "term-send", "--workspace", wsID, "--session", claudeSID, "--text", "等待一下", "--expect-needs-terminal")
 	if err == nil {
@@ -506,29 +536,51 @@ func TestMobileTerminalSessions(t *testing.T) {
 	// Restore full role for exit test.
 	_ = desk.Mesh.SetPeerRole(paired.PhoneID, mesh.RoleFull)
 
-	// 9. Exited terminal session: status becomes exited and Mirror returns saved history.vt.
-	exitOut, err := runTermProbe(ctx, bin, phoneState, "term-send", "--workspace", wsID, "--session", claudeSID, "--text", "退出", "--expect-exit")
+	// 9. Exited terminal session: status becomes exited and Mirror returns
+	// the last screen at once: opened the moment the exit is heard, and
+	// once more, each a single read while history.vt is still being saved
+	// (the e2e holds the save back so both reads land before it).
+	const saveDelay = 4 * time.Second
+	t.Setenv("ALCOVE_E2E_HISTORY_SAVE_DELAY", saveDelay.String())
+	exitOut, err := runTermProbe(ctx, bin, phoneState, "term-send", "--workspace", wsID, "--session", claudeSID, "--text", "退出", "--expect-exit", "--watch-on-exit")
+	exitAt := time.Now()
+	t.Setenv("ALCOVE_E2E_HISTORY_SAVE_DELAY", "")
 	if err == nil {
-		if exitOut.Alive {
+		lastScreen := func(text string) bool {
+			return strings.Contains(text, "画面同步测试") && strings.Contains(text, "退出")
+		}
+		switch {
+		case exitOut.Alive:
 			err = errors.New("expected alive=false after exit")
-		} else {
-			// Give background SaveHistory a moment to flush history.vt.
-			var histOut termProbeOut
-			deadline := time.Now().Add(5 * time.Second)
-			for time.Now().Before(deadline) {
-				tt.Frame()
-				histOut, err = runTermProbe(ctx, bin, phoneState, "term-watch", "--workspace", wsID, "--session", claudeSID)
-				if err == nil && !histOut.Alive && strings.Contains(histOut.InitialText, "画面同步测试") {
-					break
-				}
-				time.Sleep(100 * time.Millisecond)
-			}
-			if err == nil && (histOut.Alive || !strings.Contains(histOut.InitialText, "画面同步测试")) {
+		case !exitOut.ExitWatched || exitOut.ExitWatchAlive || !lastScreen(exitOut.ExitWatchText):
+			err = fmt.Errorf("raw screen opened on exit: watched=%v alive=%v text=%q", exitOut.ExitWatched, exitOut.ExitWatchAlive, exitOut.ExitWatchText)
+		default:
+			histOut, hErr := runTermProbe(ctx, bin, phoneState, "term-watch", "--workspace", wsID, "--session", claudeSID)
+			_, savedEarly := desk.LoadTerminalHistory(claudeSID)
+			switch {
+			case hErr != nil:
+				err = hErr
+			case histOut.Alive || !lastScreen(histOut.InitialText):
 				err = fmt.Errorf("exited history watch alive=%v text=%q", histOut.Alive, histOut.InitialText)
+			case savedEarly:
+				err = fmt.Errorf("history.vt was saved %v after the exit, before the reads were done: the check proved nothing", time.Since(exitAt))
 			}
 		}
 	}
-	r.step("9. 终端退出后手机收到已退出状态，仍可查看保存的终端最后画面（history.vt）", err, "")
+	if err == nil {
+		// The held-back save still lands.
+		saved := false
+		for deadline := time.Now().Add(saveDelay + 5*time.Second); !saved && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			var b []byte
+			b, saved = desk.LoadTerminalHistory(claudeSID)
+			saved = saved && strings.Contains(string(b), "画面同步测试")
+		}
+		if !saved {
+			err = errors.New("history.vt never saved after the exit")
+		}
+	}
+	r.step("9. 终端退出后手机收到已退出状态，history.vt 还没存完（e2e 推迟保存）也能一次读到终端最后画面，之后照常存盘", err,
+		fmt.Sprintf("保存推迟 %v", saveDelay))
 
 	// 10. Codex terminal session on mobile.
 	codexSID, err := openTerminal("Codex")
@@ -555,6 +607,53 @@ func TestMobileTerminalSessions(t *testing.T) {
 		}
 	}
 	r.step("10. Codex 终端会话在手机端显示对话视图、可发消息并可看原样画面", err, fmt.Sprintf("session=%s", codexSID))
+
+	// 10b. Codex turn stopped between a function_call and its output: the
+	// program keeps running, the call is ended on the desktop, and the
+	// phone shows the turn over, live, reloaded, and from a desktop that
+	// left the call open.
+	var stopOut termProbeOut
+	if err == nil {
+		stopOut, err = runTermProbe(ctx, bin, phoneState, "term-cancel", "--workspace", wsID, "--session", codexSID, "--text", "慢命令", "--wait-call")
+	}
+	if err == nil {
+		var call *events.Entry
+		alive := false
+		deadline := time.Now().Add(5 * time.Second)
+		for call == nil && time.Now().Before(deadline) {
+			tt.Frame()
+			if snap, ok := sh.RemoteTerminalSnapshot(wsID, codexSID); ok && len(snap.Entries) > 0 && snap.Entries[len(snap.Entries)-1].Kind == events.Notice {
+				for i := range snap.Entries {
+					if e := snap.Entries[i]; e.Kind == events.Tool && strings.Contains(e.Args, "sleep 6") {
+						call = &snap.Entries[i]
+					}
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		for _, info := range sh.RemoteTerminalInfos() {
+			if info.SessionID == codexSID {
+				alive = info.Alive
+			}
+		}
+		switch {
+		case !stopOut.SawRunning || !stopOut.Cancelled || !stopOut.FinishedIdle:
+			err = fmt.Errorf("stop mid-call: %+v", stopOut)
+		case !alive:
+			err = errors.New("codex exited on Esc; the case needs it still running")
+		case call == nil:
+			err = errors.New("desktop conversation has no interrupted call and turn notice")
+		case !call.Done || !call.IsError || call.Result != termsess.InterruptedResult:
+			err = fmt.Errorf("desktop left the interrupted call open: done=%v error=%v result=%q", call.Done, call.IsError, call.Result)
+		case stopOut.Status != "idle" || stopOut.BusyAfter:
+			err = fmt.Errorf("phone shows the stopped turn running: status=%q busy=%v rows=%s", stopOut.Status, stopOut.BusyAfter, rowsSummary(stopOut.Live))
+		case !stopOut.SavedFound || stopOut.ReloadBusy:
+			err = fmt.Errorf("reloaded conversation shows the stopped turn running: found=%v rows=%s", stopOut.SavedFound, rowsSummary(stopOut.Saved))
+		case stopOut.LegacyBusy || stopOut.StaleBusy:
+			err = fmt.Errorf("call left open by the desktop keeps the phone running: after notice=%v idle without notice=%v", stopOut.LegacyBusy, stopOut.StaleBusy)
+		}
+	}
+	r.step("10b. Codex 回合在工具调用后、输出前被手机停止：终端进程仍在，桌面把调用结掉，手机实时、重载后都不再显示运行中", err, rowsSummary(stopOut.Live))
 
 	// 11. Blind relay E2EE verification for Mirror VT stream & terminal message.
 	relaySrv := relay.NewServer()

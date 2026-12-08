@@ -74,6 +74,27 @@ type writeReq struct {
 	res chan error
 }
 
+// Order is where a request came on its connection. Requests are answered
+// concurrently, each on its own goroutine, but read in the order the peer
+// sent them; a handler that must apply them in that order compares Orders.
+type Order struct {
+	c *Conn
+	n uint64
+}
+
+type orderKey struct{}
+
+// RequestOrder is the Order of the request ctx answers; the zero Order
+// outside a request.
+func RequestOrder(ctx context.Context) Order {
+	o, _ := ctx.Value(orderKey{}).(Order)
+	return o
+}
+
+// Before reports whether o came before p on the same connection. Orders of
+// different connections, or zero ones, are not before each other.
+func (o Order) Before(p Order) bool { return o.c != nil && o.c == p.c && o.n < p.n }
+
 // New wraps r and w. Nothing is read until Serve runs. Writes go through one
 // goroutine so a peer that stops reading cannot block callers past their
 // context; closing the transport ends a stuck write.
@@ -110,6 +131,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 	br := bufio.NewReaderSize(c.r, 64*1024)
 	var line []byte
 	var err error
+	var read uint64
 	for {
 		line, err = readLine(br, line[:0])
 		if err != nil {
@@ -121,7 +143,8 @@ func (c *Conn) Serve(ctx context.Context) error {
 		}
 		switch {
 		case m.ID != nil && m.Method != "":
-			go c.answer(ctx, m)
+			read++
+			go c.answer(context.WithValue(ctx, orderKey{}, Order{c, read}), m)
 		case m.ID != nil:
 			var id int64
 			if json.Unmarshal(*m.ID, &id) != nil {

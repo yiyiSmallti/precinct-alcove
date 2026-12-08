@@ -189,10 +189,14 @@ public final class RemoteSession: @unchecked Sendable {
     }
 
     /// Subscribes or unsubscribes to read-only Mirror VT frames of a terminal
-    /// session (ADR 0014 phase 3).
-    public func watchTerminal(workspaceID: String, sessionID: String, watch: Bool) async throws -> TerminalWatchResponse {
+    /// session (ADR 0014 phase 3). The request leaves before this returns,
+    /// so a watch and the unwatch called after it reach the desktop in that
+    /// order; await the task's value for the answer.
+    public func watchTerminal(workspaceID: String, sessionID: String, watch: Bool) -> Task<TerminalWatchResponse, Error> {
         struct P: Encodable { var workspaceId: String; var sessionId: String; var watch: Bool }
-        return try await rpc.call(RemoteMethod.terminalWatch, P(workspaceId: workspaceID, sessionId: sessionID, watch: watch), as: TerminalWatchResponse.self)
+        let rpc = rpc
+        let reply = rpc.send(RemoteMethod.terminalWatch, P(workspaceId: workspaceID, sessionId: sessionID, watch: watch))
+        return Task { try rpc.decode(await reply.line, RemoteMethod.terminalWatch, as: TerminalWatchResponse.self) }
     }
 
     // MARK: projects and settings
