@@ -444,7 +444,7 @@ func (s *Shell) undoToast(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).Key("undo").Absolute().Right(gutter + 16).Top(gutter + 72).Width(360).Gap(10).Padding(10, 8, 10, 14).AlignItems(ui.Center).
+	ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(10).Padding(10, 8, 10, 14).AlignItems(ui.Center).
 		Radius(12).Background(t.Background).Border(1, t.Border).Shadow(0, 12, 32, -6, ui.RGBA(0, 0, 0, 0.22)).
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 14}}).Children(func() {
 		ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done).Shrink(0)
