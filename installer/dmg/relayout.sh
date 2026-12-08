@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Rebuilds the disk images mygo made with Alcove's own window: background.tiff
-# behind the icons, laid out by settings.py. mygo's images have a plain white
-# window and no option for a background, so build.sh runs this right after
-# `mygo build`:
+# Makes the disk image of each macOS build with Alcove's own window:
+# background.tiff behind the icons, laid out by settings.py. mygo's images
+# have a plain white window and no option for a background, so build.sh runs
+# mygo with -skip-dmg and then this:
 #
-#   installer/dmg/relayout.sh build/darwin-arm64/alcove-0.1.13-arm64.dmg ...
+#   installer/dmg/relayout.sh darwin-arm64 darwin-amd64
 #
-# For each image it copies the signed app out unchanged (ditto), builds the
-# new image with dmgbuild, signs it like mygo does when ALCOVE_SIGN is set,
-# and puts its SHA-256 in build/SHA256SUMS in place of the old one. The app,
-# its signature and the update files are untouched.
+# For each platform it takes the signed app mygo left in build/<platform>,
+# builds <slug>-<version>-<arch>.dmg next to it with dmgbuild (the name mygo
+# gives its images), signs it like mygo does when ALCOVE_SIGN is set, and
+# adds its SHA-256 to build/SHA256SUMS. The app, its signature and the update
+# files are untouched.
 #
 # dmgbuild (pinned below) is installed into a virtualenv under
 # ${ALCOVE_DMGBUILD_VENV:-$HOME/.cache/alcove-dmgbuild}.
@@ -23,33 +24,26 @@ if [ ! -x "$venv/bin/dmgbuild" ] || [ "$("$venv/bin/python" -c 'import importlib
   "$venv/bin/pip" install --quiet --disable-pip-version-check "dmgbuild==$DMGBUILD_VERSION"
 fi
 
+read -r slug version < <(python3 -c 'import json; c = json.load(open("mygo.json")); print(c.get("slug") or c["name"].lower(), c["version"])')
 sums=build/SHA256SUMS
-for dmg in "$@"; do
-  [ -f "$dmg" ] || { echo "relayout: no $dmg" >&2; exit 1; }
-  name=$(basename "$dmg")
-  echo "relayout: $name"
-  work=$(mktemp -d "${TMPDIR:-/tmp}/alcove-dmg.XXXXXX")
-  mnt="$work/mnt"
-  mkdir "$mnt"
-  hdiutil attach -readonly -noverify -noautoopen -nobrowse -mountpoint "$mnt" "$dmg" >/dev/null
-  app=$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)
-  [ -n "$app" ] || { hdiutil detach -force "$mnt" >/dev/null; echo "relayout: no app in $name" >&2; exit 1; }
-  ditto --noclone "$app" "$work/$(basename "$app")"
-  hdiutil detach "$mnt" >/dev/null
-  app="$work/$(basename "$app")"
+for plat in "$@"; do
+  case $plat in darwin-*) ;; *) echo "relayout: $plat is not a macOS platform" >&2; exit 1 ;; esac
+  app=$(find "build/$plat" -maxdepth 1 -name '*.app' -print -quit)
+  [ -n "$app" ] || { echo "relayout: no app in build/$plat" >&2; exit 1; }
   codesign --verify --strict --deep "$app"
-
-  volume=$(basename "$app" .app)
-  "$venv/bin/dmgbuild" -s installer/dmg/settings.py -D app="$app" -D background="$PWD/installer/dmg/background.tiff" "$volume" "$work/$name" >/dev/null
+  name=$slug-$version-${plat#darwin-}.dmg
+  dmg=build/$plat/$name
+  echo "relayout: $name"
+  "$venv/bin/dmgbuild" -s installer/dmg/settings.py -D app="$PWD/$app" -D background="$PWD/installer/dmg/background.tiff" \
+    "$(basename "$app" .app)" "$dmg" >/dev/null
   if [ -n "${ALCOVE_SIGN:-}" ]; then
-    codesign --force --timestamp --sign "$ALCOVE_SIGN" "$work/$name"
+    codesign --force --timestamp --sign "$ALCOVE_SIGN" "$dmg"
   fi
-  mv -f "$work/$name" "$dmg"
-  rm -rf "$work"
 
-  if [ -f "$sums" ] && grep -q "  $name\$" "$sums"; then
+  # SHA256SUMS lists the files to publish, sorted by name as mygo writes it.
+  if [ -f "$sums" ]; then
     sum=$(shasum -a 256 "$dmg" | awk '{print $1}')
-    awk -v n="$name" -v s="$sum" '{ if ($2 == n) print s "  " n; else print }' "$sums" > "$sums.tmp"
+    { awk -v n="$name" '$2 != n' "$sums"; printf '%s  %s\n' "$sum" "$name"; } | sort -k2 > "$sums.tmp"
     mv "$sums.tmp" "$sums"
   fi
 done

@@ -9,7 +9,8 @@
   "urlSchemes": ["alcove"],
   "updates": {
     "publicKey": "FCP9MQiqlsoVRrTUToEOlzaXRcdxfUT46kISENaGaL0=",
-    "github": "yiyiSmallti/precinct-alcove"
+    "github": "yiyiSmallti/precinct-alcove",
+    "deltas": 2
   },
   "macos": {
     "minimumSystemVersion": "13.0",
