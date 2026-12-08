@@ -57,6 +57,7 @@ const year = new Date().getFullYear();
       </div>
     </header>
     <main class="wrap">
+      <slot name="hero" />
       <div class="sheet">
         <slot />
       </div>
@@ -64,7 +65,7 @@ const year = new Date().getFullYear();
     <footer class="wrap foot">
       <span class="foot-brand">
         <svg class="mark" aria-hidden="true"><use href="#m-precinct" /></svg>
-        <span>Alcove 属于 Precinct 系列 · MIT 许可 · {year}</span>
+        <span>Alcove 属于 Precinct 系列，MIT 许可，{year}</span>
       </span>
       <span class="foot-links">
         <a href="/download/">下载</a>

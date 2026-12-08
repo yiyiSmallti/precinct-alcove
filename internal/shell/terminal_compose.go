@@ -122,6 +122,7 @@ func (s *Shell) terminalQuestionAnswered(v *wsView, tk *taskView, q *question, o
 		if len(picked) == 0 {
 			// Nothing picked (a multiple choice left empty): claude would
 			// go on with an empty answer; the card stays.
+			q.answered = false
 			v.questions = append(v.questions, q)
 			s.watchTermQuestion(v, tk, q)
 			return

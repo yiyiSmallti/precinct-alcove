@@ -285,12 +285,12 @@ func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 		return v.tasks[sid] == nil && (t == nil && v.current == "" || t != nil && v.current == t.meta.ID)
 	}
 	for _, a := range v.approvals {
-		if mine(a.req.SessionID) {
+		if !a.answered && mine(a.req.SessionID) {
 			as = append(as, a)
 		}
 	}
 	for _, q := range v.questions {
-		if mine(q.req.SessionID) {
+		if !q.answered && mine(q.req.SessionID) {
 			qs = append(qs, q)
 		}
 	}
@@ -303,12 +303,12 @@ func (v *wsView) waiting(t *taskView) bool {
 		return true
 	}
 	for _, a := range v.approvals {
-		if a.req.SessionID == t.meta.ID {
+		if !a.answered && a.req.SessionID == t.meta.ID {
 			return true
 		}
 	}
 	for _, q := range v.questions {
-		if q.req.SessionID == t.meta.ID {
+		if !q.answered && q.req.SessionID == t.meta.ID {
 			return true
 		}
 	}
@@ -510,6 +510,64 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 			}
 		})
 	}()
+}
+
+// removeTask takes a task off the list at once, with 撤销 for a few
+// seconds before it is deleted (as forget). A worktree task with unmerged
+// changes that cannot go comes back, with why and the way to discard them.
+func (s *Shell) removeTask(v *wsView, t *taskView) {
+	// A queued task goes at once: its queued prompt must be cancelled
+	// before it can start, not after the undo window.
+	if s.isRemote() || t.session.Running() || s.App.TaskQueued(v.ws.ID, t.meta.ID) {
+		s.forget(v, t)
+		return
+	}
+	key := v.ws.ID + "\x00" + t.meta.ID
+	var meta tasks.Task
+	at := -1
+	for i, m := range s.index[v.ws.ID] {
+		if m.ID == t.meta.ID {
+			meta, at = m, i
+		}
+	}
+	if s.hiddenTasks == nil {
+		s.hiddenTasks = map[string]bool{}
+	}
+	s.hiddenTasks[key] = true
+	s.removeTaskView(v, t)
+	title := taskTitle(t)
+	restore := func() {
+		delete(s.hiddenTasks, key)
+		if v.tasks[t.meta.ID] != nil {
+			return
+		}
+		v.tasks[t.meta.ID] = t
+		if at >= 0 && !s.indexed(v.ws.ID, meta.ID) {
+			idx := s.index[v.ws.ID]
+			at = min(at, len(idx))
+			s.index[v.ws.ID] = append(idx[:at:at], append([]tasks.Task{meta}, idx[at:]...)...)
+		}
+	}
+	s.offerUndo("已移除「"+clipRunes(title, 30)+"」", restore, func() {
+		w, m := v.ws, t.meta
+		gen := s.saves.next()
+		keys := []string{w.ID + "\x00" + m.ID, w.ID + "\x00" + m.ID + "\x00meta"}
+		go func() {
+			err := s.saves.remove(keys, gen, func() error { return s.App.DeleteTask(&w, &m, false) })
+			s.post(func() {
+				if err == nil {
+					delete(s.hiddenTasks, key)
+					return
+				}
+				// On the local device's state, even if the window has since
+				// moved to a remote one.
+				s.withLocalState(restore)
+				t.err = describe(err)
+				t.confirmDiscard = true
+				s.notice = "没能移除「" + clipRunes(title, 30) + "」：" + describe(err)
+			})
+		}()
+	})
 }
 
 // forget removes a task from the list. A worktree task keeps its worktree's
