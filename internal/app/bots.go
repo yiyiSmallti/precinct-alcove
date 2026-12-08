@@ -110,6 +110,7 @@ func (a *App) initBots() {
 	st.kick = make(chan struct{}, 1)
 	_ = fsutil.ReadJSON(filepath.Join(a.contactsDir(), "peers.json"), &st.peers)
 	_ = fsutil.ReadJSON(filepath.Join(a.contactsDir(), "outbox.json"), &st.outbox)
+	a.loadOrgBotsState()
 	_ = fsutil.ReadJSON(filepath.Join(a.Layout.Root, "board", "schedule.json"), &st.fired)
 	if st.peers == nil {
 		st.peers = map[string]*peerBots{}
@@ -135,13 +136,95 @@ func (a *App) initBots() {
 	}
 }
 
+// org reports whether a waiting call is about an organisation's bot.
+func (o botOut) org() bool {
+	return isOrgBot(o.Bot) || (o.Send != nil && isOrgBot(o.Send.BotID)) || (o.Create != nil && isOrgBot(o.Create.Assignee))
+}
+
+// splitPeer is what a peer said of its bots and cards, the owner's apart
+// from the organisation's.
+func splitPeer(p peerBots) (own, org peerBots) {
+	own, org = p, peerBots{OrgID: p.OrgID, Seen: p.Seen}
+	own.Bots, own.Cards, own.OrgID = nil, nil, ""
+	for _, b := range p.Bots {
+		if isOrgBot(b.ID) {
+			org.Bots = append(org.Bots, b)
+		} else {
+			own.Bots = append(own.Bots, b)
+		}
+	}
+	for _, c := range p.Cards {
+		if isOrgBot(c.Assignee) {
+			org.Cards = append(org.Cards, c)
+		} else {
+			own.Cards = append(own.Cards, c)
+		}
+	}
+	return own, org
+}
+
+func (a *App) orgContactsDir() string { return filepath.Join(a.Layout.Root, OrgBotDir, "contacts") }
+
+// saveBotsLocked keeps the peers' bots and cards and the waiting calls:
+// the organisation's under bot-org/contacts/, apart from the owner's.
 func (a *App) saveBotsLocked() {
 	st := &a.bots
-	if err := fsutil.WriteJSON(filepath.Join(a.contactsDir(), "peers.json"), st.peers, 0o600); err != nil {
-		a.pluginLog("host", "warn", "saving contacts: "+err.Error())
+	own, org := map[string]*peerBots{}, map[string]*peerBots{}
+	for id, p := range st.peers {
+		o, g := splitPeer(*p)
+		own[id] = &o
+		if len(g.Bots)+len(g.Cards) > 0 || g.OrgID != "" {
+			org[id] = &g
+		}
 	}
-	if err := fsutil.WriteJSON(filepath.Join(a.contactsDir(), "outbox.json"), st.outbox, 0o600); err != nil {
-		a.pluginLog("host", "warn", "saving the bots' outbox: "+err.Error())
+	var ownOut, orgOut []botOut
+	for _, o := range st.outbox {
+		if o.org() {
+			orgOut = append(orgOut, o)
+		} else {
+			ownOut = append(ownOut, o)
+		}
+	}
+	save := func(path string, v any, what string) {
+		if err := fsutil.WriteJSON(path, v, 0o600); err != nil {
+			a.pluginLog("host", "warn", what+": "+err.Error())
+		}
+	}
+	save(filepath.Join(a.contactsDir(), "peers.json"), own, "saving contacts")
+	save(filepath.Join(a.contactsDir(), "outbox.json"), ownOut, "saving the bots' outbox")
+	orgPeers, orgBox := filepath.Join(a.orgContactsDir(), "peers.json"), filepath.Join(a.orgContactsDir(), "outbox.json")
+	if len(org) == 0 {
+		_ = os.Remove(orgPeers)
+	} else {
+		save(orgPeers, org, "saving the organisation's contacts")
+	}
+	if len(orgOut) == 0 {
+		_ = os.Remove(orgBox)
+	} else {
+		save(orgBox, orgOut, "saving the organisation's outbox")
+	}
+}
+
+// loadOrgBotsState joins what bot-org/contacts/ keeps to the owner's.
+func (a *App) loadOrgBotsState() {
+	st := &a.bots
+	org := map[string]*peerBots{}
+	_ = fsutil.ReadJSON(filepath.Join(a.orgContactsDir(), "peers.json"), &org)
+	for id, g := range org {
+		p := st.peers[id]
+		if p == nil {
+			p = &peerBots{Seen: g.Seen}
+			st.peers[id] = p
+		}
+		p.OrgID = g.OrgID
+		p.Bots = append(p.Bots, g.Bots...)
+		p.Cards = append(p.Cards, g.Cards...)
+	}
+	var orgOut []botOut
+	_ = fsutil.ReadJSON(filepath.Join(a.orgContactsDir(), "outbox.json"), &orgOut)
+	if len(orgOut) > 0 {
+		st.outbox = append(st.outbox, orgOut...)
+		sort.SliceStable(st.outbox, func(i, j int) bool { return st.outbox[i].At.Before(st.outbox[j].At) })
 	}
 }
 
@@ -898,8 +981,7 @@ func (a *App) withOrg(snap *mesh.Snapshot, peer mesh.TrustedPeer, params json.Ra
 	}
 	snap.OrgID = pol.OrgID
 	snap.Bots = append(snap.Bots, a.orgSummaries()...)
-	org, _ := a.OrgBoard.List()
-	snap.Cards = append(snap.Cards, org...)
+	snap.Cards = append(snap.Cards, a.orgHomeCards()...)
 }
 
 func (a *App) setOnline(id string, on bool) {
@@ -981,9 +1063,9 @@ func (a *App) flushHome(ctx context.Context, home string) {
 		case o.Send != nil:
 			_ = a.setMessageStatus(home, o.Send.BotID, o.Send.ID, "refused: "+callErr.Error())
 		case o.Create != nil && callErr == nil:
-			_ = a.Board.Delete(o.Create.ID) // the home keeps it now
+			_ = a.boardFor(o.Create.Assignee).Delete(o.Create.ID) // the home keeps it now
 		case o.Create != nil:
-			_, _ = a.Board.Update(o.Create.ID, func(c *board.Card) error {
+			_, _ = a.boardFor(o.Create.Assignee).Update(o.Create.ID, func(c *board.Card) error {
 				c.Pending, c.State, c.Note = false, board.Failed, "住处拒收："+callErr.Error()
 				return nil
 			})
@@ -1191,15 +1273,16 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 			return board.Card{}, err
 		}
 	}
-	// The home is offline: the card waits here (待送达).
+	// The home is offline: the card waits here (待送达), an organisation
+	// bot's in the organisation's store, never in the owner's board.
 	a.setOnline(to.Home, false)
 	c.Pending = true
 	c.CreatedAt = a.now()
-	if _, err := a.Board.Put(c); err != nil {
+	if _, err := a.boardFor(c.Assignee).Put(c); err != nil {
 		return board.Card{}, err
 	}
 	a.bots.mu.Lock()
-	a.bots.outbox = append(a.bots.outbox, botOut{Home: to.Home, Create: req, At: a.now()})
+	a.bots.outbox = append(a.bots.outbox, botOut{Home: to.Home, Bot: c.Assignee, Create: req, At: a.now()})
 	a.saveBotsLocked()
 	a.bots.mu.Unlock()
 	a.boardChanged()
@@ -1297,7 +1380,7 @@ func (a *App) CardAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 	if behind {
 		a.bots.mu.Lock()
 		r := req
-		a.bots.outbox = append(a.bots.outbox, botOut{Home: c.Home, Update: &r, At: a.now()})
+		a.bots.outbox = append(a.bots.outbox, botOut{Home: c.Home, Bot: c.Assignee, Update: &r, At: a.now()})
 		a.saveBotsLocked()
 		a.bots.mu.Unlock()
 		a.kickBots()
@@ -1317,7 +1400,7 @@ func (a *App) CardAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 	a.setOnline(c.Home, false)
 	a.bots.mu.Lock()
 	r := req
-	a.bots.outbox = append(a.bots.outbox, botOut{Home: c.Home, Update: &r, At: a.now()})
+	a.bots.outbox = append(a.bots.outbox, botOut{Home: c.Home, Bot: c.Assignee, Update: &r, At: a.now()})
 	a.saveBotsLocked()
 	a.bots.mu.Unlock()
 	c.Note = "待送达：住处离线"
@@ -1744,12 +1827,27 @@ func (a *App) fireSchedules() {
 // tests).
 func (a *App) PumpBots(ctx context.Context) { a.pumpBots(ctx) }
 
-// localCards are the cards kept here, for snapshots.
+// localCards are the owner's cards kept here, for every peer's snapshot:
+// none of an organisation's bot, whichever store it is in (withOrg adds
+// those for the member's devices).
 func (a *App) localCards() []board.Card {
 	list, _ := a.Board.List()
 	var out []board.Card
 	for _, c := range list {
-		if !c.Pending {
+		if !c.Pending && !isOrgBot(c.Assignee) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// orgHomeCards are the organisation's cards whose home is here, for the
+// member's devices: not those waiting for (or refused by) another home.
+func (a *App) orgHomeCards() []board.Card {
+	list, _ := a.OrgBoard.List()
+	var out []board.Card
+	for _, c := range list {
+		if !c.Pending && (c.Home == "" || c.Home == a.Identity.ID) {
 			out = append(out, c)
 		}
 	}

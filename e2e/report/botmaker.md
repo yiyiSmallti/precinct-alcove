@@ -1,6 +1,6 @@
 # dsh：未安装 · ADR 0012 B5：造 bot（访谈、规格书、组装、生成、检查、试跑、确认页、加为联系人、维护）
 
-darwin/arm64 · 2026-12-08T18:52:30Z
+darwin/arm64 · 2026-12-08T20:53:49Z
 
 | 步骤 | 结果 | 说明 |
 | --- | --- | --- |
@@ -19,17 +19,17 @@ darwin/arm64 · 2026-12-08T18:52:30Z
 | 规格书：spec 把 BOT.md、bot.json 草稿、SOUL.md 和访谈记录写进草稿区，对话里出「按这个做 / 再改改」 | PASS | 规格书：「早安待办」（morning-todo） |
 | 待确认：主人回「按这个做」之前，generate 被宿主拒绝 | PASS | "{\"error\":\"规格书还没确认：等主人回「按这个做」\"}" |
 | 组装：tools 列出可复用的内置工具与已装插件 | PASS | "{\"builtin\":[{\"name\":\"web_search\",\"what\":\"联网搜索\"},{\"name\":\"web_fetch\",\"what\":\"读网页\"},{\"name\":\"browser_*\",\"what\":\"操作浏览器（打开、点击、截图）\"},{\"na… |
-| 生成与检查：按这个做之后 generate 写技能、试跑用例和部件表，第 9 节检查全过 | PASS | "{\"check\":{\"ok\":true},\"commit\":\"f02230c\",\"draft\":\"morning-todo\",\"next\":\"检查全过，开始试跑；结果我会发在对话里\",\"stage\":\"trial\"}" |
+| 生成与检查：按这个做之后 generate 写技能、试跑用例和部件表，第 9 节检查全过 | PASS | "{\"check\":{\"ok\":true},\"commit\":\"a1effc1\",\"draft\":\"morning-todo\",\"next\":\"检查全过，开始试跑；结果我会发在对话里\",\"stage\":\"trial\"}" |
 | 草稿区 git 管版本：规格书、生成、试跑各一次提交；部件表注明每个部件的来源 | PASS | 试跑第 1 轮：2/2 ← 生成 r1.1 ← 规格书 r1 |
 | 试跑：草稿作为临时 bot（自己的 SOUL、空记忆、外发打桩）逐个跑用例，定时用例立即触发，2/2 通过，报告写 trial.md | PASS | 「早安待办」试跑全过（2/2）。 |
 | 试跑结束后临时 bot 的文件夹清掉、不进联系人 | PASS |  |
 | 确认页：头像、名字、签名、来源和权限清单（触发、工具、插件、设备、工作区、网络、密钥、外发、派卡、预算）；确认前不是联系人 | PASS | 触发=对话里叫它、定时 0 9 * * 1-5 Asia/Shanghai：整理今天的待办；工具=todo_list、memory_read；要的插件=无；能去哪些设备=只在住处；沙盒=不开沙盒；执行者=无；能不能碰工作区=不碰；网络=不联网；密钥=无；外发目标=不外发；能给谁派卡=不派；预算=每天 2 张卡 |
 | 过期的确认页（页面版本对不上）确认不了 | PASS | 确认页已经过期：草稿 morning-todo 在这期间变了，请重新打开确认页 |
-| 加为联系人：主人确认后 bot 文件夹装进 bots/morning-todo（来源「自己做的」，第 1 版），造 bot 在对话里说一句 | PASS | /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae1130732703/data/bots/morning-todo |
+| 加为联系人：主人确认后 bot 文件夹装进 bots/morning-todo（来源「自己做的」，第 1 版），造 bot 在对话里说一句 | PASS | /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae233515139/data/bots/morning-todo |
 | 首次运行：给新联系人发「今天有什么待办？」，它自己的大脑（SOUL 加底线）调 todo_list 后回答 | PASS |  |
 | 要 * 网络的 bot：确认页上「网络：放开全部（*）」单独一项，缺省不勾 | PASS | {"key":"network-all","label":"网络：放开全部（*）","value":"任何网站","tick":"network:*","checked":false} |
 | 不勾就确认：装好的 bot.json 里没有 *，网络只走白名单（这里为空） | PASS | network [] |
-| 超过 200 行的脚本：不写进草稿，变成一张派给「编码」的卡片（造 bot 提议，主人点派出才开工），草稿停在等编码；卡片绑定草稿的工作区，派出后执行者有处可跑 | PASS | card-26a4b2ad0274「为 bot「网页巡检」写脚本 scripts/pdf_extract.py」proposed origin bot:maker workspace 911dd9af2a33 |
+| 超过 200 行的脚本：不写进草稿，变成一张派给「编码」的卡片（造 bot 提议，主人点派出才开工），草稿停在等编码；卡片绑定草稿的工作区，派出后执行者有处可跑 | PASS | card-542029d7f783「为 bot「网页巡检」写脚本 scripts/pdf_extract.py」proposed origin bot:maker workspace 992172935ba3 |
 | 维护：open 打开已有的 bot，重写规格书、生成、试跑；确认页只列变化（工具、网络），扩大的标红 | PASS | 工具=todo_list、memory_read、web_fetch(expanded=true)；网络=api.github.com(expanded=true) |
 | 确认后更新到第 2 版，记忆目录留着 | PASS | v2 network [api.github.com] |
 | 设备全程未起过 dsh 进程 | PASS | 按 Node 启动入口记录 |
@@ -62,18 +62,18 @@ darwin/arm64 · 2026-12-08T18:52:30Z
 ```markdown
 # 访谈记录
 
-- **造 bot**（12-08 10:51）：（1/5）什么时候提醒你？
+- **造 bot**（12-08 12:53）：（1/5）什么时候提醒你？
   1. 每天早上 9 点
   2. 工作日早上 9 点
-- **主人**（12-08 10:51）：工作日早上 9 点
-- **造 bot**（12-08 10:51）：（2/5）提醒发到哪里？
+- **主人**（12-08 12:53）：工作日早上 9 点
+- **造 bot**（12-08 12:53）：（2/5）提醒发到哪里？
   1. 就在我们的对话里
   2. 发飞书
-- **主人**（12-08 10:51）：就在我们的对话里
-- **造 bot**（12-08 10:51）：（3/5）要用哪些工具？
+- **主人**（12-08 12:53）：就在我们的对话里
+- **造 bot**（12-08 12:53）：（3/5）要用哪些工具？
   1. 只看我的待办
   2. 还要联网查天气
-- **主人**（12-08 10:51）：只看我的待办
+- **主人**（12-08 12:53）：只看我的待办
 ```
 
 ## 部件表 parts.md
@@ -95,8 +95,8 @@ darwin/arm64 · 2026-12-08T18:52:30Z
 # 试跑报告：早安待办（morning-todo）第 1 轮
 
 - 设备：设备A（住处：试跑在造 bot 的住处做）
-- 开始：2026-12-08T18:51:54Z
-- 结束：2026-12-08T18:51:55Z
+- 开始：2026-12-08T20:53:14Z
+- 结束：2026-12-08T20:53:14Z
 - 结果：2/2 通过
 - 打桩：外发（飞书、QQ、微信）：试跑 bot 没有外部通道
 - 打桩：派卡：试跑 bot 建卡一律被拒
@@ -113,7 +113,7 @@ darwin/arm64 · 2026-12-08T18:52:30Z
 
 ```json
 {
-  "stamp": "r1.1.2026-12-08T18:51:55.202086Z",
+  "stamp": "r1.1.2026-12-08T20:53:14.684475Z",
   "draft": "morning-todo",
   "id": "morning-todo",
   "name": "早安待办",
@@ -201,8 +201,8 @@ darwin/arm64 · 2026-12-08T18:52:30Z
     "round": 1,
     "device": "设备A",
     "deviceWhy": "住处：试跑在造 bot 的住处做",
-    "started": "2026-12-08T18:51:54.849809Z",
-    "ended": "2026-12-08T18:51:55.202086Z",
+    "started": "2026-12-08T20:53:14.321414Z",
+    "ended": "2026-12-08T20:53:14.684475Z",
     "cases": [
       {
         "file": "examples/chat.md",
@@ -494,7 +494,7 @@ x249 = 249  # 解析 PDF 的第 249 步
 
 ```
 - 估计 251 行；不装依赖
-- 工作区：`/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae1130732703/scratch/造 bot/web-watch`（草稿区的克隆，卡片已绑定它）
+- 工作区：`/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae233515139/scratch/造 bot/web-watch`（草稿区的克隆，卡片已绑定它）
 - 网络白名单：*
 
 交付：合进这个工作区的 `scripts/pdf_extract.py`，合并前主人确认（ADR 0011 第 3 节）；造 bot 再 op=generate 时把它取回草稿区。脚本只在 bot 的沙盒里跑。
@@ -504,7 +504,7 @@ x249 = 249  # 解析 PDF 的第 249 步
 
 ```json
 {
-  "stamp": "r2.1.2026-12-08T18:52:30.000612Z",
+  "stamp": "r2.1.2026-12-08T20:53:49.40682Z",
   "draft": "morning-todo",
   "id": "morning-todo",
   "name": "早安待办",
@@ -537,8 +537,8 @@ x249 = 249  # 解析 PDF 的第 249 步
     "round": 1,
     "device": "设备A",
     "deviceWhy": "住处：试跑在造 bot 的住处做",
-    "started": "2026-12-08T18:51:59.132347Z",
-    "ended": "2026-12-08T18:52:30.000612Z",
+    "started": "2026-12-08T20:53:18.559797Z",
+    "ended": "2026-12-08T20:53:49.40682Z",
     "cases": [
       {
         "file": "examples/chat.md",

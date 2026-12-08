@@ -129,6 +129,21 @@ func sameAccount(peer *mesh.TrustedPeer) bool {
 // one and the same-account ones), not on devices only paired.
 const devicesOwnWhy = "组织策略只允许在本人同账号的设备上跑 bot（alcove_bots.devices: own）"
 
+// devicesOwnRefuses is why this device's organisation (alcove_bots.devices:
+// own) keeps its bots off device now, "" when device may run them: this
+// device, or one the mesh trusts through the owner's account.
+func (a *App) devicesOwnRefuses(device string) string {
+	if device == a.Identity.ID || !a.botPolicy().DevicesOwn {
+		return ""
+	}
+	if a.Mesh != nil {
+		if p, ok, err := a.Mesh.Peers.Get(device); err == nil && ok && sameAccount(p) {
+			return ""
+		}
+	}
+	return devicesOwnWhy
+}
+
 // HandNeeds is what a card's work needs of a device beyond the bot's own
 // definition: the executors it will start.
 type HandNeeds struct {

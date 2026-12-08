@@ -80,6 +80,17 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 		return refuse("「%s」没有可用的执行者（hands.executors 是空的）", b.SoulName)
 	}
 	kind := kinds[0]
+	// The organisation's devices: own may have come after the hand opened:
+	// it stops there first, and the card is placed again (or told why not).
+	if why := a.leaveRefusedDevice(c); why != "" {
+		name := c.Hand.DeviceName
+		if !a.stopHand(ctx, c.ID, why) {
+			return refuse("『%s』%s；等那里的执行者确认停下", name, why)
+		}
+		if c, b, err = a.cardForHand(req.Bot, req.CardID); err != nil {
+			return refuse("%v", err)
+		}
+	}
 	if c.Hand == nil {
 		var why []string
 		var pick *CandidateDevice
@@ -388,6 +399,81 @@ const codeHandIdleLater = -32050
 type handIdleIn struct {
 	Pending []mesh.HandIdleRequest `json:"pending"`
 	Seen    []string               `json:"seen"`
+	// Ended are the executor sessions whose hand went for good
+	// (endHandSessions), with why.
+	Ended []endedSession `json:"ended,omitempty"`
+}
+
+type endedSession struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Why         string `json:"why"`
+}
+
+// endedKeep caps the ended sessions remembered.
+const endedKeep = 200
+
+// endHandSessions is a card's hand gone for good from under its executors
+// (its device no longer takes the card's bot, or the hand ended there):
+// each executor's session ends for the brain as a failed turn, through the
+// same reports as a turn's end on another device (hand-idle-in.json), so
+// the coding task waits for the owner with why. What the brain sends such
+// a session later ends the same way at once (promptSession) instead of
+// failing to be retried; a cancel of it is done (cancelSession).
+func (a *App) endHandSessions(execs []board.HandExec, why string) {
+	if len(execs) == 0 {
+		return
+	}
+	a.handIdle.mu.Lock()
+	a.loadHandIdleInLocked()
+	for _, e := range execs {
+		if a.endedWhyLocked(e.WorkspaceID, e.SessionID) == "" {
+			a.handIdle.in.Ended = append(a.handIdle.in.Ended, endedSession{WorkspaceID: e.WorkspaceID, SessionID: e.SessionID, Why: why})
+		}
+		a.queueEndedTurnLocked(e.WorkspaceID, e.SessionID, why)
+	}
+	if n := len(a.handIdle.in.Ended); n > endedKeep {
+		a.handIdle.in.Ended = a.handIdle.in.Ended[n-endedKeep:]
+	}
+	if err := a.saveHandIdleInLocked(); err != nil {
+		a.pluginLog("host", "warn", "saving the coding cards' reports: "+err.Error())
+	}
+	a.handIdle.mu.Unlock()
+	go a.deliverHandIdleIn()
+}
+
+func (a *App) endedWhyLocked(ws, sid string) string {
+	for _, e := range a.handIdle.in.Ended {
+		if e.SessionID == sid && (ws == "" || e.WorkspaceID == ws) {
+			return e.Why
+		}
+	}
+	return ""
+}
+
+func (a *App) queueEndedTurnLocked(ws, sid, why string) {
+	id := fmt.Sprintf("ended:%s@%d", sid, a.now().UnixNano())
+	a.handIdle.in.Pending = append(a.handIdle.in.Pending, mesh.HandIdleRequest{ID: id, WorkspaceID: ws, SessionID: sid, Error: why})
+}
+
+// sessionEnded is why endHandSessions ended the session (ws, sid), "" when
+// it did not; with turn, the brain's new turn of it ends at once with why.
+func (a *App) sessionEnded(ws, sid string, turn bool) string {
+	a.handIdle.mu.Lock()
+	a.loadHandIdleInLocked()
+	why := a.endedWhyLocked(ws, sid)
+	if why != "" && turn {
+		a.queueEndedTurnLocked(ws, sid, why)
+		if err := a.saveHandIdleInLocked(); err != nil {
+			a.pluginLog("host", "warn", "saving the coding cards' reports: "+err.Error())
+		}
+	}
+	a.handIdle.mu.Unlock()
+	if why != "" && turn {
+		a.pluginLog("host", "info", "ended-hand prompt "+sid+": the turn ends at once ("+why+")")
+		go a.deliverHandIdleIn()
+	}
+	return why
 }
 
 func (a *App) handIdleInFile() string {
@@ -470,6 +556,9 @@ func (a *App) cardExec(plugin, ws, sid string) (board.Card, bool) {
 // promptSession is session.prompt of a plugin: a card's executor goes to
 // its device.
 func (a *App) promptSession(ctx context.Context, plugin, ws, sid, text string) (string, error) {
+	if a.Sidecars.IsBotsBrain(plugin) && a.sessionEnded(ws, sid, true) != "" {
+		return "", nil
+	}
 	if c, ok := a.cardExec(plugin, ws, sid); ok {
 		out, err := a.handInput(ctx, c, mesh.TaskInputRequest{WorkspaceID: ws, SessionID: sid, Text: text})
 		msg, _ := out["messageId"].(string)
@@ -480,6 +569,9 @@ func (a *App) promptSession(ctx context.Context, plugin, ws, sid, text string) (
 
 // cancelSession is session.cancel of a plugin, likewise.
 func (a *App) cancelSession(ctx context.Context, plugin, ws, sid string) (bool, error) {
+	if a.Sidecars.IsBotsBrain(plugin) && a.sessionEnded(ws, sid, false) != "" {
+		return true, nil // stopped with its hand
+	}
 	if c, ok := a.cardExec(plugin, ws, sid); ok {
 		out, err := a.handInput(ctx, c, mesh.TaskInputRequest{WorkspaceID: ws, SessionID: sid, Cancel: true})
 		done, _ := out["cancelled"].(bool)
@@ -492,6 +584,15 @@ func (a *App) handInput(ctx context.Context, c board.Card, req mesh.TaskInputReq
 	req.HandRef = mesh.HandRef{BotID: c.Assignee, CardID: c.ID}
 	raw, err := a.handCall(ctx, c, mesh.MethodTaskInput, req, func() (any, error) { return a.hostTaskInput(ctx, a.Identity.ID, req) })
 	if err != nil {
+		// The hand stopped from under it just now (handCall): this turn
+		// ended already, as endHandSessions reported.
+		if a.sessionEnded(req.WorkspaceID, req.SessionID, false) != "" {
+			if req.Cancel {
+				return map[string]any{"cancelled": true}, nil
+			}
+			a.pluginLog("host", "info", "ended-hand prompt "+req.SessionID+": the turn ends at once (its hand stopped)")
+			return map[string]any{"messageId": ""}, nil
+		}
 		return nil, err
 	}
 	return asMap(raw)

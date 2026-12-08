@@ -938,15 +938,219 @@ func TestBotsB6(t *testing.T) {
 	}
 	r.step("只配对、自称同一组织 id 的乙：快照里没有组织的 bot 和卡片，联系人和看板里都没有，直接发 remote.bot.send 给「站会」被拒，也收不到「站会」的对话行；拿组织卡片的 id 调 remote.card.create 也拿不到卡片", err, fmt.Sprintf("%v · %v", sendErr2, createErr))
 
-	// devices: own — 乙 is only paired with a code, not the same account.
+	// An organisation card queued on 丙 while 甲 is away, refused when 甲 is
+	// back (the organisation withdrew 站会 meanwhile): it stays in 丙's
+	// organisation store throughout, and 乙, paired with 丙 by a code, never
+	// gets it in 丙's snapshot.
+	const queuedBody = "组织周会议题：" + standupCanary + "-queued"
+	err = nil
+	for i := 0; i < 20; i++ {
+		var code string
+		code, _, err = devC.Mesh.GeneratePairingCode(5 * time.Minute)
+		if err == nil {
+			pctx, pcancel := context.WithTimeout(ctx, 20*time.Second)
+			_, err = devB.Mesh.PairWithCode(pctx, code)
+			pcancel()
+		}
+		if err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if err == nil {
+		if p, ok, gerr := devB.Mesh.Peers.Get(C); gerr != nil || !ok || p.AuthProvider != "pairing-code" {
+			err = fmt.Errorf("丙 on 乙: %v %v", p, gerr)
+		} else {
+			p.RelayAddr = cableB.addr
+			err = devB.Mesh.Peers.Upsert(*p)
+			devB.Mesh.Disconnect(C)
+		}
+	}
+	var queued board.Card
+	if err == nil {
+		cableA.cut()
+		queued, err = devC.CreateCard(ctx, app.CardInput{Title: "站会：整理组织周会议题", Body: queuedBody, Assignee: "org:standup", Home: A})
+	}
+	if err == nil {
+		_, inOrg := devC.OrgBoard.Get(queued.ID)
+		_, inOwn := devC.Board.Get(queued.ID)
+		ownBox, _ := os.ReadFile(filepath.Join(devC.Layout.Root, "contacts", "outbox.json"))
+		orgBox, _ := os.ReadFile(filepath.Join(devC.Layout.Root, app.OrgBotDir, "contacts", "outbox.json"))
+		switch {
+		case !queued.Pending:
+			err = fmt.Errorf("not queued: %+v", queued)
+		case inOrg != nil || inOwn == nil:
+			err = fmt.Errorf("queued card: org store %v, owner's board %v", inOrg, inOwn)
+		case strings.Contains(string(ownBox), queued.ID) || !strings.Contains(string(orgBox), queued.ID):
+			err = fmt.Errorf("queued call: owner's outbox %s; org outbox %s", ownBox, orgBox)
+		}
+	}
+	revoked := map[string]any{"_snapshot": policy["_snapshot"], "alcove_plugins": policy["alcove_plugins"], "alcove_bots": map[string]any{"bots": []any{}}}
+	writePolicy(devA, revoked)
+	devA.PumpBots(ctx)
+	if rerr := cableA.restore(); err == nil {
+		err = rerr
+	}
+	var refused board.Card
+	if err == nil {
+		err = waitFor(func() bool {
+			devC.PumpBots(ctx)
+			refused, _ = devC.OrgBoard.Get(queued.ID)
+			return refused.State == board.Failed && strings.HasPrefix(refused.Note, "住处拒收")
+		}, 90*time.Second)
+		if err != nil {
+			err = fmt.Errorf("%w: %+v", err, refused)
+		}
+	}
+	if err == nil {
+		raw, _ := os.ReadFile(filepath.Join(devC.Layout.Root, "board", "cards.json"))
+		if strings.Contains(string(raw), queued.ID) {
+			err = errors.New("the refused org card is in 丙's own board file")
+		}
+	}
+	var snapC mesh.Snapshot
+	if err == nil {
+		sctx, scancel := context.WithTimeout(ctx, 20*time.Second)
+		rc, cerr := devB.Mesh.Connect(sctx, C)
+		if cerr == nil {
+			cerr = rc.Call(sctx, mesh.MethodSnapshot, mesh.SnapshotRequest{OrgID: "org-e2e"}, &snapC)
+		}
+		scancel()
+		raw, _ := json.Marshal(snapC)
+		devB.PumpBots(ctx)
+		onBoard := false
+		for _, x := range devB.BoardView() {
+			onBoard = onBoard || x.ID == queued.ID
+		}
+		switch {
+		case cerr != nil:
+			err = fmt.Errorf("乙's snapshot of 丙: %v", cerr)
+		case strings.Contains(string(raw), queued.ID) || strings.Contains(string(raw), queuedBody):
+			err = errors.New("丙's snapshot to 乙 carries the refused org card")
+		case onBoard:
+			err = errors.New("the refused org card is on 乙's board")
+		}
+	}
+	r.step("丙上给甲的「站会」派卡时甲离线：卡片排队在丙的 bot-org/ 下（看板文件和待发队列都不在主人的那份里）；组织撤了「站会」，甲回来后拒收，卡片在丙的组织存储里标失败；只配对的乙拿丙的快照（自称同组织）也没有这张卡片和它的正文，看板上也没有", err,
+		fmt.Sprintf("%s · %s", refused.State, b6FirstLine(refused.Note)))
+
+	// A coding card whose hand opened on 乙 before devices: own: once the
+	// policy says own, nothing more runs there and the hand stops.
+	codeGates := func() []string {
+		conv, _ := devA.BotConversation(A, "code")
+		var ids []string
+		for _, m := range conv.Messages {
+			if strings.HasPrefix(m.ID, "codegate:") {
+				ids = append(ids, m.ID)
+			}
+		}
+		return ids
+	}
+	gatesBefore := len(codeGates())
+	held, err := devA.CreateCard(ctx, app.CardInput{Title: "登录页：密码框加「显示」按钮", Body: "密码框旁边加一个显示密码的按钮。", Assignee: "code", WorkspaceID: wsB.ID})
+	var heldCard board.Card
+	gate2 := ""
+	if err == nil {
+		err = waitFor(func() bool {
+			heldCard, _ = devA.Board.Get(held.ID)
+			if g := codeGates(); len(g) > gatesBefore {
+				gate2 = g[len(g)-1]
+			}
+			return heldCard.State == board.AwaitingStart && heldCard.Hand != nil && gate2 != ""
+		}, 180*time.Second)
+	}
+	if err == nil && heldCard.Hand.Device != B {
+		err = fmt.Errorf("hand on %s", heldCard.Hand.DeviceName)
+	}
+	implTurns := func() int {
+		raw, _ := os.ReadFile(runLog)
+		return strings.Count(string(raw), "阶段：实现与自检")
+	}
+	turnsBefore := implTurns()
 	policy["alcove_bots"].(map[string]any)["devices"] = "own"
-	writePolicy(devA, policy)
+	if err == nil {
+		writePolicy(devA, policy)
+		err = devA.BotCardAction(ctx, A, "code", gate2, "start")
+	}
+	hostedOnB := func() (bool, error) {
+		hctx, hcancel := context.WithTimeout(ctx, 10*time.Second)
+		defer hcancel()
+		rc, err := devA.Mesh.Connect(hctx, B)
+		if err != nil {
+			return false, err
+		}
+		var list []mesh.HostedHand
+		if err := rc.Call(hctx, mesh.MethodHandsList, nil, &list); err != nil {
+			return false, err
+		}
+		for _, h := range list {
+			if h.CardID == held.ID {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	if err == nil {
+		err = waitFor(func() bool {
+			heldCard, _ = devA.Board.Get(held.ID)
+			on, herr := hostedOnB()
+			return heldCard.Hand == nil && herr == nil && !on
+		}, 120*time.Second)
+		if err != nil {
+			err = fmt.Errorf("%w: card %+v", err, heldCard.Hand)
+		}
+	}
+	// The coding task then waits for the owner with why (the engine holds
+	// it): the turn ended as failed through the hand's report.
+	if err == nil {
+		err = waitFor(func() bool {
+			heldCard, _ = devA.Board.Get(held.ID)
+			return heldCard.State == board.Waiting && strings.Contains(heldCard.Question, "alcove_bots.devices: own")
+		}, 60*time.Second)
+		if err != nil {
+			err = fmt.Errorf("%w: card %s question %q note %q", err, heldCard.State, heldCard.Question, heldCard.Note)
+		}
+	}
+	// The engine asks nothing more of the session: the turns 乙's Codex got
+	// and the brain's prompts of the session (task.input reaching Alcove)
+	// stay where they are.
+	prompts := func() int {
+		raw, _ := os.ReadFile(filepath.Join(devA.Layout.Logs(), "plugins.log"))
+		return strings.Count(string(raw), "ended-hand prompt ")
+	}
+	stopSaid := ""
+	var promptsAt, promptsLater int
+	if err == nil {
+		promptsAt = prompts()
+		time.Sleep(15 * time.Second)
+		promptsLater = prompts()
+		conv, _ := devA.BotConversation(A, "code")
+		for _, m := range conv.Messages {
+			if strings.Contains(m.Text, "不再能做这张卡片") && strings.Contains(m.Text, "alcove_bots.devices: own") {
+				stopSaid = m.Text
+			}
+		}
+		switch {
+		case implTurns() != turnsBefore:
+			err = fmt.Errorf("乙's Codex got an implementation turn after devices: own (%d → %d)", turnsBefore, implTurns())
+		case promptsAt != 1 || promptsLater != promptsAt:
+			err = fmt.Errorf("the brain's task.input of the stopped session: %d, 15 s later %d", promptsAt, promptsLater)
+		case stopSaid == "":
+			err = errors.New("编码 did not say why the hand on 乙 stopped")
+		}
+	}
+	r.step("编码卡片的手已开在乙上（计划等你开工）时甲的策略改成 alcove_bots.devices: own：点「开工」后不再在乙上跑实现那一轮，乙上那只手和执行者都停下，「编码」说明原因；编码任务进「等你」带着原因，引擎不再重试 task.input（15 秒内乙上 Codex 的轮数和这个会话收到的 task.input 都不再增长）", err,
+		fmt.Sprintf("%s · %s · task.input %d→%d", heldCard.State, b6FirstLine(heldCard.Question), promptsAt, promptsLater))
+
+	// devices: own — 乙 is only paired with a code, not the same account.
+	convBefore, _ := devA.BotConversation(A, "code")
+	ownFrom := len(convBefore.Messages)
 	own, err := devA.CreateCard(ctx, app.CardInput{Title: "登录页：再查一次", Assignee: "code", WorkspaceID: wsB.ID})
 	var said string
 	if err == nil {
 		err = waitFor(func() bool {
 			conv, _ := devA.BotConversation(A, "code")
-			for _, m := range conv.Messages {
+			for _, m := range conv.Messages[min(ownFrom, len(conv.Messages)):] {
 				if strings.Contains(m.Text, "alcove_bots.devices: own") {
 					said = m.Text
 					return true
@@ -961,6 +1165,27 @@ func TestBotsB6(t *testing.T) {
 		}
 	}
 	r.step("甲的组织策略 alcove_bots.devices: own：只配对、不同账号的乙不再是候选，绑定乙上工作区的编码卡片不开手，「编码」说明原因", err, b6FirstLine(said))
+
+	// The receiving side: 乙's own organisation says own too, and takes no
+	// task from 甲 (only paired with a code), whatever 甲's policy says.
+	writePolicy(devB, map[string]any{"_snapshot": map[string]any{"org_id": "org-e2e"}, "alcove_bots": map[string]any{"devices": "own"}})
+	ref := mesh.HandRef{BotID: "code", CardID: held.ID}
+	var startErr, inputErr error
+	rctx, rcancel := context.WithTimeout(ctx, 20*time.Second)
+	rcB, err := devA.Mesh.Connect(rctx, B)
+	if err == nil {
+		startErr = rcB.Call(rctx, mesh.MethodTaskStart, mesh.TaskStartRequest{HandRef: ref, WorkspaceID: wsB.ID, Executor: "codex", Brief: "x", TaskID: "t-own"}, nil)
+		inputErr = rcB.Call(rctx, mesh.MethodTaskInput, mesh.TaskInputRequest{HandRef: ref, WorkspaceID: wsB.ID, SessionID: "s", Text: "x"}, nil)
+	}
+	rcancel()
+	if err == nil {
+		for _, e := range []error{startErr, inputErr} {
+			if e == nil || !strings.Contains(e.Error(), "alcove_bots.devices: own") {
+				err = errors.Join(err, fmt.Errorf("乙 took it: %v", e))
+			}
+		}
+	}
+	r.step("乙自己的组织策略也是 alcove_bots.devices: own：只配对的甲直接发来的 remote.task.start 和 remote.task.input 都被乙拒收", err, fmt.Sprint(startErr))
 
 	// The executors are processes of 乙: none outlives the instances.
 	devA.Close()
