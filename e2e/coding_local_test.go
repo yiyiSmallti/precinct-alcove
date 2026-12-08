@@ -25,7 +25,9 @@
 //
 // Needs, beyond TestCoding's: the `claude` and `codex` CLIs logged in, and
 // ALCOVE_E2E_RUNTIMES_DIR (a precinct-runtimes checkout with the native
-// skills change) and ALCOVE_E2E_PSTACK_TGZ (the @precinct/pstack package).
+// skills change) and ALCOVE_E2E_PSTACK_DIR (a precinct-pstack checkout: its
+// plugin/ is packed here, so no stale build output is installed) or
+// ALCOVE_E2E_PSTACK_TGZ (an @precinct/pstack package already packed).
 // Spends real model turns: about 20–40 minutes. Writes
 // e2e/report/coding-local.md.
 package e2e
@@ -92,9 +94,9 @@ func (g *guardAnswerer) counts() (int, []string) {
 
 func TestCodingLocal(t *testing.T) {
 	runtimes := os.Getenv("ALCOVE_E2E_RUNTIMES_DIR")
-	pstackTgz := os.Getenv("ALCOVE_E2E_PSTACK_TGZ")
-	if runtimes == "" || pstackTgz == "" {
-		t.Skip("set ALCOVE_E2E_RUNTIMES_DIR and ALCOVE_E2E_PSTACK_TGZ (real claude and codex CLIs, real model turns)")
+	pstackTgz, pstackCheckout := os.Getenv("ALCOVE_E2E_PSTACK_TGZ"), os.Getenv("ALCOVE_E2E_PSTACK_DIR")
+	if runtimes == "" || (pstackTgz == "" && pstackCheckout == "") {
+		t.Skip("set ALCOVE_E2E_RUNTIMES_DIR and ALCOVE_E2E_PSTACK_DIR or ALCOVE_E2E_PSTACK_TGZ (real claude and codex CLIs, real model turns)")
 	}
 	claudeBin, cerr := exec.LookPath("claude")
 	codexBin, xerr := exec.LookPath("codex")
@@ -104,6 +106,9 @@ func TestCodingLocal(t *testing.T) {
 	src := dailyArchive(t)
 	ctx := context.Background()
 	work := shortTemp(t)
+	if pstackTgz == "" {
+		pstackTgz = packPstack(t, pstackCheckout, work)
+	}
 	cfg := testHost(t, work)
 	guard := &guardAnswerer{}
 	cfg.Answerer = guard
@@ -641,4 +646,22 @@ func userTurns(file string) int {
 		}
 	}
 	return n
+}
+
+// packPstack packs the @precinct/pstack plugin of a precinct-pstack checkout
+// into dir: what the marketplace ships, not whatever an old build left in out/.
+func packPstack(t *testing.T, checkout, dir string) string {
+	t.Helper()
+	cmd := exec.Command("npm", "pack", filepath.Join(checkout, "plugin"), "--pack-destination", dir, "--json")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("npm pack %s/plugin: %v", checkout, err)
+	}
+	var packed []struct {
+		Filename string `json:"filename"`
+	}
+	if err := json.Unmarshal(out, &packed); err != nil || len(packed) == 0 {
+		t.Fatalf("npm pack %s/plugin: %v: %s", checkout, err, out)
+	}
+	return filepath.Join(dir, filepath.Base(packed[0].Filename))
 }
