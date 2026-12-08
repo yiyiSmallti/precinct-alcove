@@ -1,7 +1,7 @@
 //go:build e2e
 
-// End-to-end check of session layers (Charter ADR 0015 phase 1, 验收
-// 1–10 and 13) with a scripted fake executor and a real `layerfs`
+// End-to-end check of session layers (Charter ADR 0015 phases 1 and 2,
+// 验收 1–13) with a scripted fake executor and a real `layerfs`
 // (ALCOVE_E2E_LAYERFS_BIN, a 2.0.0-rc.2 release build; skipped without it,
 // as on CI). Failure list:
 //  1. The executor's working directory is the workspace folder instead of
@@ -31,6 +31,11 @@
 //     or does not say why; a task that fell back runs beside another in
 //     the folder instead of after it.
 //  10. A git workspace's task gets a layer.
+//  11. 撤销这一轮 leaves the folder or the layer as the turn left them, or
+//     overwrites a file the folder changed since (no conflict card), or
+//     undoes a turn twice; a waiting turn undone still waits to merge.
+//  12. A delivered session (a file Issue's copy) is merged back into the
+//     folder, or its snapshot is not exactly the branch's latest commit.
 //  13. layers.purge leaves a session running, a mount, the org's LayerFS
 //     root or mount folder, or touches the personal root; a detach after a
 //     plugin died mid-purge leaves them; a blocked org (key past not_after)
@@ -132,7 +137,7 @@ func TestSessionLayers(t *testing.T) {
 	work := shortTemp(t)
 	// Runs before shortTemp's removal (cleanups run last first).
 	t.Cleanup(func() { stopLayerDaemons(work) })
-	r := &report{t: t, title: "会话层 e2e：开层、并行、冲突、写入权、重启、清理、退回、组织清除（ADR 0015 第 1 期，验收 1–10、13）", file: "session-layers.md"}
+	r := &report{t: t, title: "会话层 e2e：开层、并行、冲突、写入权、重启、清理、退回、撤销这一轮、文件类 Issue 交付、组织清除（ADR 0015 第 1–2 期，验收 1–13）", file: "session-layers.md"}
 	ver, _ := exec.Command(lfs, "--version").Output()
 	defer r.write(fmt.Sprintf("Alcove · %s/%s · layerfs %s · %s", runtime.GOOS, runtime.GOARCH, strings.TrimSpace(string(ver)), time.Now().UTC().Format(time.RFC3339)))
 
@@ -600,6 +605,85 @@ func TestSessionLayers(t *testing.T) {
 		}
 	}
 	r.step("4 用户同时改：下一轮开始时，用户的改动已带进会话层", err, "")
+
+	// ================= 11. 撤销这一轮（第 2 期） =================
+	os.WriteFile(filepath.Join(ws.Dir, "撤销甲.txt"), []byte("甲 原文\n"), 0o644)
+	os.WriteFile(filepath.Join(ws.Dir, "撤销乙.txt"), []byte("乙 第一行\n乙 原文\n乙 末行\n"), 0o644)
+	os.WriteFile(filepath.Join(ws.Dir, "撤销丙.txt"), []byte("丙 会被这一轮删\n"), 0o644)
+	newTask(ws, "u1", "fakelayer")
+	pu, err := open(ws, "u1")
+	var before string
+	if err == nil {
+		before = manifest(ws)
+		ev, err = prompt(pu, "u1", script(write("撤销甲.txt", "甲 会话改\n"), write("撤销新/新.txt", "这一轮新建\n"), "rm 撤销丙.txt"))
+	}
+	if err == nil && (action(ev) != "merged" || inFolder(ws, "撤销甲.txt") != "甲 会话改\n") {
+		err = fmt.Errorf("u1 turn event %v", ev)
+	}
+	var undoDetail string
+	if err == nil {
+		n := events.count("u1")
+		if err = a.UndoLayerTurn(ctx, ws.ID, "u1"); err == nil {
+			_, err = waitEvent("u1", n)
+		}
+		u := session(ws, "u1")
+		after := manifest(ws)
+		undoDetail = fmt.Sprintf("撤销前 %s；撤销后 %s；事件 %v", before, after, events.last("u1"))
+		switch {
+		case err != nil:
+		case after != before:
+			err = fmt.Errorf("the folder is not back to before the turn:\nbefore %s\nafter  %s", before, after)
+		case fileExists(filepath.Join(ws.Dir, "撤销新")):
+			err = fmt.Errorf("the folder the turn made is still there")
+		case read(filepath.Join(u.Mount, "撤销甲.txt")) != "甲 原文\n" || fileExists(filepath.Join(u.Mount, "撤销新/新.txt")) || read(filepath.Join(u.Mount, "撤销丙.txt")) != "丙 会被这一轮删\n":
+			err = fmt.Errorf("the layer is not back to before the turn")
+		case len(u.Old) != 1 || u.Branch == s1.Branch || u.Undoable():
+			err = fmt.Errorf("session after undo: branch %s old %v turns %v", u.Branch, u.Old, u.Turns)
+		}
+	}
+	r.step("11 撤销这一轮：一轮已合回（改、新建、删除），撤销后工作区回到这一轮之前，会话层也回去", err, undoDetail)
+
+	// Each prompt opens the session's runtime first, as the window and the
+	// plugins' session.prompt do: that starts the turn (带入, its start).
+	if err == nil {
+		pu, err = open(ws, "u1")
+	}
+	if err == nil {
+		ev, err = prompt(pu, "u1", script(write("撤销乙.txt", "乙 第一行\n乙 会话改\n乙 末行\n")))
+	}
+	if err == nil && action(ev) != "merged" {
+		err = fmt.Errorf("u1 second turn %v", ev)
+	}
+	var cs []layers.Conflict
+	if err == nil {
+		// The folder changes the same line after the merge back.
+		os.WriteFile(filepath.Join(ws.Dir, "撤销乙.txt"), []byte("乙 第一行\n乙 用户后改\n乙 末行\n"), 0o644)
+		n := events.count("u1")
+		if err = a.UndoLayerTurn(ctx, ws.ID, "u1"); err == nil {
+			ev, err = waitEvent("u1", n+1) // undone, then the merge back's
+		}
+		cs = session(ws, "u1").Conflicts
+		switch {
+		case err != nil:
+		case action(ev) != "conflict" || len(cs) != 1 || cs[0].Path != "/撤销乙.txt":
+			err = fmt.Errorf("event %v conflicts %v, want a conflict on 撤销乙.txt", ev, cs)
+		case inFolder(ws, "撤销乙.txt") != "乙 第一行\n乙 用户后改\n乙 末行\n":
+			err = fmt.Errorf("the folder's later change was overwritten: %q", inFolder(ws, "撤销乙.txt"))
+		}
+	}
+	if err == nil {
+		err = a.ResolveLayerConflict(ctx, ws.ID, "u1", "/撤销乙.txt", layers.KeepWorkspace)
+		if st := session(ws, "u1"); err == nil && (st.State != layers.StateMerged || inFolder(ws, "撤销乙.txt") != "乙 第一行\n乙 用户后改\n乙 末行\n") {
+			err = fmt.Errorf("after 留工作区的: state %s 撤销乙=%q", st.State, inFolder(ws, "撤销乙.txt"))
+		}
+	}
+	r.step("11 撤销这一轮：工作区后来又改过的文件出冲突卡，工作区的版本留在原处；选「留工作区的」后合回完成", err, fmt.Sprintf("冲突 %v", cs))
+	if err == nil {
+		if uerr := a.UndoLayerTurn(ctx, ws.ID, "u1"); !errors.Is(uerr, layers.ErrNothingToUndo) {
+			err = fmt.Errorf("a third undo answered %v, want nothing to undo", uerr)
+		}
+	}
+	r.step("11 撤销这一轮：撤销过的轮不能再撤（只撤最后结束的一轮）", err, "")
 
 	// A directory replaced by a file of the same name, and a file by a
 	// directory: the merge back's preflight must not take them for changes
@@ -1130,6 +1214,116 @@ func TestSessionLayers(t *testing.T) {
 		}
 	}
 	r.step("3/5 拿回写入权后 layers.flush：删除和「两份都留」的会话版本一起合回文件夹", err, "layers.flush → "+answer)
+
+	// ---- 11: undoing a turn whose merge waits for write permission ----
+	setHook(readOnly)
+	newTask(ow, "o7", "fakelayer")
+	po7, err := open(ow, "o7")
+	if err == nil {
+		ev, err = prompt(po7, "o7", script(write("合同.md", "甲方\n乙方：会话加的\n丙方：等写入权时加的\n")))
+	}
+	if err == nil && action(ev) != "waiting" {
+		err = fmt.Errorf("o7 event %v, want waiting", ev)
+	}
+	if err == nil {
+		err = a.UndoLayerTurn(ctx, ow.ID, "o7")
+	}
+	if err == nil {
+		st := session(ow, "o7")
+		un, uerr := a.Layers.Unmerged(ctx, layers.Workspace{ID: ow.ID, Dir: ow.Dir, Org: true}, "o7")
+		switch {
+		case uerr != nil:
+			err = uerr
+		case st.State != layers.StateActive || un:
+			err = fmt.Errorf("after undo: state %s, unmerged %v", st.State, un)
+		case read(filepath.Join(st.Mount, "合同.md")) != "甲方\n乙方：会话加的\n" || inFolder(ow, "合同.md") != "甲方\n乙方：会话加的\n":
+			err = fmt.Errorf("layer %q folder %q", read(filepath.Join(st.Mount, "合同.md")), inFolder(ow, "合同.md"))
+		}
+	}
+	setHook(nil)
+	r.step("11 撤销这一轮：还在等写入权的一轮撤销后，会话层回到这一轮之前、不再等合回，工作区文件夹没动过", err, "")
+
+	// ================= 12. 文件类 Issue 用会话层交付（第 2 期） =================
+	// The owner plugin's file workspace: the folder is the project
+	// workspace's base revision it pulled; the hook says the sessions are
+	// delivered, never merged back. The plugin takes the session's latest
+	// commit (layers.snapshot) and submits it as the proposed revision with
+	// the base as parent (precinct-dovetail cloister, filelocal.go).
+	setHook(map[string]string{"PRECINCT_LAYER_DELIVER": "1"})
+	fw := newWS("file-issue", map[string]string{"说明.md": "基线 第一行\n基线 第二行\n", "附件/旧.txt": "要删\n"})
+	os.WriteFile(filepath.Join(fw.Dir, "图.bin"), randomBytes(64<<10), 0o644)
+	_, err = hostCall("workspace.attach", map[string]any{"workspaceId": fw.ID})
+	if err == nil {
+		err = owner(a, fw.ID, e2ePlugin)
+	}
+	fw, _ = a.Workspaces.Find(fw.ID)
+	baseManifest := manifest(fw)
+	newTask(fw, "d1", "fakelayer")
+	var pd *alrt.Process
+	if err == nil {
+		pd, err = open(fw, "d1")
+	}
+	if err == nil {
+		ev, err = prompt(pd, "d1", script(write("说明.md", "基线 第一行\n会话 改了第二行\n"), write("交付/新.md", "新文件\n"), "rm 附件/旧.txt"))
+	}
+	var snap struct {
+		Commit, Branch, Dir string
+	}
+	var snapDetail string
+	if err == nil {
+		switch {
+		case action(ev) != "committed" || ev["commit"] == "":
+			err = fmt.Errorf("d1 event %v, want committed with its commit", ev)
+		case manifest(fw) != baseManifest:
+			err = fmt.Errorf("a delivered session was merged back into the folder: %s", manifest(fw))
+		}
+	}
+	if err == nil {
+		answer, err = hostCall("layers.snapshot", map[string]any{"workspaceId": fw.ID, "sessionId": "d1"})
+		if err == nil {
+			err = json.Unmarshal([]byte(answer), &snap)
+		}
+	}
+	if err == nil {
+		d := session(fw, "d1")
+		head, herr := cliOf(fw).Head(ctx, d.Project, d.Branch)
+		got := manifest(&workspace.Workspace{Dir: snap.Dir})
+		want := manifest(&workspace.Workspace{Dir: d.Mount})
+		var listed []string
+		changes, derr := cliOf(fw).Diff(ctx, d.Project, snap.Commit, "main")
+		for _, ch := range changes {
+			if ch.Type != "dir" {
+				listed = append(listed, ch.Change+" "+ch.Path)
+			}
+		}
+		sort.Strings(listed)
+		snapDetail = fmt.Sprintf("commit %s；清单 %s；相对 base（main）%v", short(snap.Commit), got, listed)
+		switch {
+		case herr != nil || derr != nil:
+			err = errors.Join(herr, derr)
+		case snap.Commit != head || snap.Branch != d.Branch || ev["commit"] != head:
+			err = fmt.Errorf("snapshot %s of %s, branch head %s, turn commit %v", snap.Commit, snap.Branch, head, ev["commit"])
+		case got != want:
+			err = fmt.Errorf("the snapshot differs from the session's latest commit:\nsnapshot %s\nlayer    %s", got, want)
+		case strings.Join(listed, ",") != "added /交付/新.md,modified /说明.md,removed /附件/旧.txt":
+			err = fmt.Errorf("the commit against the base: %v", listed)
+		}
+	}
+	r.step("12 文件类 Issue：会话层不合回工作区（工作区是拉下来的 base_revision）；交付取会话分支的最新提交，导出的清单等于这个提交", err, snapDetail)
+	if err == nil {
+		err = a.UndoLayerTurn(ctx, fw.ID, "d1")
+	}
+	if err == nil {
+		answer, err = hostCall("layers.snapshot", map[string]any{"workspaceId": fw.ID, "sessionId": "d1"})
+		var again struct{ Dir string }
+		json.Unmarshal([]byte(answer), &again)
+		if err == nil && (manifest(&workspace.Workspace{Dir: again.Dir}) != baseManifest || fileExists(snap.Dir)) {
+			err = fmt.Errorf("after undo the snapshot is %s, want the base %s (old snapshot left: %v)", manifest(&workspace.Workspace{Dir: again.Dir}), baseManifest, fileExists(snap.Dir))
+		}
+	}
+	r.step("12 文件类 Issue：撤销这一轮后再取交付，清单回到 base；旧的导出删掉", err, "")
+	a.Runtimes.StopWorkspace(fw.Profile, fw.Dir)
+	setHook(nil)
 
 	// ---- 9: a fallback keeps the folder's FIFO queue ----
 	os.WriteFile(filepath.Join(ow.Dir, "多余.txt"), []byte("多\n"), 0o644)

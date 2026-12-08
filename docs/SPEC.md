@@ -141,6 +141,7 @@ package.json
   workspace.detach({workspaceId})          需要 provider_endpoint；工作区回到 personal，插件包移出 profile（插件本身声明了 personal 的除外），停掉已打开的运行时；未知或已移除的工作区直接成功
   layers.state({workspaceId}) → { layers, reason, waiting }  需要 provider_endpoint，限本插件 attach 的工作区；layers 表示这个工作区的会话跑在会话层里（Charter ADR 0015：macOS、非 git 文件夹、有 LayerFS、没超上限），否则 reason 说明为什么；waiting 是等写入权的合回数
   layers.flush({workspaceId}) → { merged }  同上；按一轮结束的先后合回等写入权的会话层（插件拿回租约并拉取之后调），合回前仍先问钩子，又只读了就停下
+  layers.snapshot({workspaceId, sessionId}) → { commit, branch, dir }  同上；提交这个会话的会话层，把会话分支的最新提交整份导出到 dir（只含这个提交的文件，留到这个会话下一次 snapshot 或会话删除），文件类 Issue 交付用（ADR 0015 决定 7）。钩子给 PRECINCT_LAYER_DELIVER=1 的工作区，会话层开层时记为「交付」：每轮结束只提交、不合回文件夹，也不带入文件夹的变化
   layers.purge({workspaceId}) → {}  同上；停掉这个工作区的所有会话，强制卸掉会话层，删掉 <数据目录>/layerfs-org/<id> 和 layers-org/<id>，没合回的改动一并丢弃，个人的会话层不受影响。插件删组织工作区文件夹前调；插件没调完就退出时，workspace.detach 补清
   session.prompt({workspaceId, sessionId, text}) → { messageId }  需要 workspace_session；在本插件 attach 的工作区里给插件自己的会话（id 形如 task-<id>，不能是工作区自己的 main-… 对话）排一条消息，按正常路径拉起该工作区运行时（launch hook、owner 路由）；审批与提问照常弹在该工作区。会话空闲后宿主发 onSessionIdle。不归本插件的工作区或别的 id → -32030
   session.cancel({workspaceId, sessionId}) → { cancelled }  需要 workspace_session；经 alcove-bridge 取消该会话正在跑的回合并丢掉排队的消息；会话不在运行回 cancelled:false

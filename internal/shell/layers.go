@@ -378,20 +378,21 @@ func (s *Shell) layerSlips(c *ui.Context, pal *palette, v *wsView, tk *taskView)
 	}
 	l := st.Layer
 	switch l.State {
-	case layers.StateMerged:
-		if l.Merged > 0 {
-			ui.Text(c, fmt.Sprintf("已合回 %d 个文件", l.Merged)).FontSize(12.5).TextColor(t.TextMuted)
-		}
+	case layers.StateMerged, layers.StateActive:
+		s.layerTurnLine(c, v, tk, l)
 	case layers.StateWaiting:
 		holder := l.Holder
 		if holder == "" {
 			holder = "持有者"
 		}
 		ui.Text(c, "改动在本会话里，等 "+holder+" 交还写入权后合回").FontSize(12.5).TextColor(t.TextMuted)
+		s.layerTurnLine(c, v, tk, l)
 	case layers.StateError:
 		errorNote(c, "合回工作区失败："+l.Err)
+		s.layerTurnLine(c, v, tk, l)
 	case layers.StateConflict:
 		s.conflictCard(c, pal, v, tk, l)
+		s.layerTurnLine(c, v, tk, l)
 	}
 }
 
@@ -456,4 +457,50 @@ func (s *Shell) resolveConflict(v *wsView, tk *taskView, path, choice string) {
 func (s *Shell) openLayerDiff(wsID, sid, title string) {
 	s.diff = &diffState{title: title, layerWS: wsID, layerSession: sid}
 	s.reloadDiff()
+}
+
+// layerTurnLine sits under the last turn: what its merge back wrote and
+// 撤销这一轮 (ADR 0015 决定 6), offered once the turn ended.
+func (s *Shell) layerTurnLine(c *ui.Context, v *wsView, tk *taskView, l *layers.Session) {
+	t := c.Theme()
+	running := tk.session.Running() || tk.starting
+	undo := l.Undoable() && !running
+	if (l.State != layers.StateMerged || l.Merged == 0) && !undo && !tk.undoing && tk.undoErr == "" {
+		return
+	}
+	ui.Row(c).Key("layer-turn:" + tk.meta.ID).Gap(10).AlignItems(ui.Center).Children(func() {
+		if l.State == layers.StateMerged && l.Merged > 0 {
+			ui.Text(c, fmt.Sprintf("已合回 %d 个文件", l.Merged)).FontSize(12.5).TextColor(t.TextMuted)
+		}
+		ui.Row(c).Grow(1)
+		switch {
+		case tk.undoing:
+			ui.Spinner(c).Size(12, 12)
+			ui.Text(c, "正在撤销这一轮…").FontSize(12.5).TextColor(t.TextMuted)
+		case undo:
+			if flatButton(c, "撤销这一轮").Clicked() {
+				s.undoLayerTurn(v, tk)
+			}
+		}
+	})
+	if tk.undoErr != "" {
+		errorNote(c, tk.undoErr)
+	}
+}
+
+func (s *Shell) undoLayerTurn(v *wsView, tk *taskView) {
+	tk.undoing, tk.undoErr = true, ""
+	wsID, sid, dir := v.ws.ID, tk.meta.ID, v.ws.Dir
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		err := s.App.UndoLayerTurn(ctx, wsID, sid)
+		s.post(func() {
+			tk.undoing = false
+			if err != nil {
+				tk.undoErr = describe(err)
+			}
+			s.staleFiles(dir)
+		})
+	}()
 }

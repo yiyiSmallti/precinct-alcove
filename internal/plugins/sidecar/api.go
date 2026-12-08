@@ -84,7 +84,8 @@ type Services struct {
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 	// Layers serves the owner plugin's session-layer calls (ADR 0015):
-	// layers.purge, layers.flush and layers.state, each with workspaceId.
+	// layers.purge, layers.flush, layers.state and layers.snapshot (with
+	// sessionId too), each with workspaceId.
 	Layers func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 	// Sessions serves the session_export capability (Charter ADR 0013):
 	// sessions.configure, sessions.list and sessions.read on the
@@ -548,6 +549,7 @@ var methodCaps = map[string]string{
 	"layers.purge":               "provider_endpoint",
 	"layers.flush":               "provider_endpoint",
 	"layers.state":               "provider_endpoint",
+	"layers.snapshot":            "provider_endpoint",
 	"task.start":                 "workspace_task",
 	"worktree.commit":            "workspace_task",
 	"worktree.publish":           "workspace_task",
@@ -1046,7 +1048,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		p.log(q.Level, q.Msg)
 		return map[string]any{}, nil
-	case "layers.purge", "layers.flush", "layers.state":
+	case "layers.purge", "layers.flush", "layers.state", "layers.snapshot":
 		if svc.Layers == nil {
 			return nil, unavailable(method)
 		}

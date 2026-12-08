@@ -51,6 +51,11 @@ type Workspace struct {
 	// Org marks an organization file workspace: its LayerFS root and
 	// mounts are kept apart, so an org purge removes them whole.
 	Org bool
+	// Deliver marks a folder whose sessions are never merged back: the
+	// owner plugin delivers each session's latest commit elsewhere (a file
+	// Issue's proposed revision, ADR 0015 决定 7). The folder is only the
+	// base the plugin pulled, recorded as main.
+	Deliver bool
 }
 
 // The states a session layer shows in the task's top bar.
@@ -79,8 +84,46 @@ type Session struct {
 	Holder    string     `json:"holder,omitempty"` // who holds write permission while waiting
 	Err       string     `json:"err,omitempty"`
 	// Queued orders waiting merges by when their turn ended.
-	Queued    int64     `json:"queued,omitempty"`
+	Queued int64 `json:"queued,omitempty"`
+	// Deliver: the session is delivered by its owner plugin, never merged
+	// back (Workspace.Deliver, fixed when the layer opens).
+	Deliver bool `json:"deliver,omitempty"`
+	// Turns are the session's turns, oldest first (at most maxTurns): what
+	// 撤销这一轮 goes back to (ADR 0015 决定 6).
+	Turns []Turn `json:"turns,omitempty"`
+	// Old are the branches the session stood on before an undo: their
+	// commits are kept until the session is removed.
+	Old       []string  `json:"old,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// Turn is one turn of a session's layer: the branch's head when it started
+// (after what the folder brought in) and when it ended, and main's head once
+// its changes were merged back.
+type Turn struct {
+	Base string `json:"base,omitempty"`
+	End  string `json:"end,omitempty"`
+	Pub  string `json:"pub,omitempty"`
+}
+
+// maxTurns bounds the turns a session record keeps.
+const maxTurns = 50
+
+// Undoable reports whether the session's last ended turn can be undone.
+func (s Session) Undoable() bool {
+	t, ok := s.lastTurn()
+	return ok && t.Base != "" && t.End != ""
+}
+
+// lastTurn is the last ended turn; an open turn after it (started, nothing
+// ended yet) is passed over.
+func (s Session) lastTurn() (Turn, bool) {
+	for i := len(s.Turns) - 1; i >= 0; i-- {
+		if s.Turns[i].End != "" {
+			return s.Turns[i], true
+		}
+	}
+	return Turn{}, false
 }
 
 // Gate says whether this device may write the workspace folder now (holds
@@ -234,6 +277,8 @@ func (m *Manager) Get(wsID, sid string) (Session, bool) {
 	}
 	c := *s
 	c.Conflicts = append([]Conflict(nil), s.Conflicts...)
+	c.Turns = append([]Turn(nil), s.Turns...)
+	c.Old = append([]string(nil), s.Old...)
 	return c, true
 }
 
@@ -514,7 +559,7 @@ func (m *Manager) Open(ctx context.Context, w Workspace, sid string) (Session, e
 		if _, _, err := m.recordMain(ctx, w); err != nil {
 			return Session{}, err
 		}
-		s = Session{ID: sid, Workspace: w.ID, Org: w.Org, Project: project, Branch: branchOf(sid, time.Now()), Mount: m.mountPath(w, sid), State: StateActive}
+		s = Session{ID: sid, Workspace: w.ID, Org: w.Org, Project: project, Branch: branchOf(sid, time.Now()), Mount: m.mountPath(w, sid), State: StateActive, Deliver: w.Deliver}
 		if err := c.Run(ctx, nil, "branch", "fork", project, s.Branch, "main"); err != nil && !errors.Is(err, ErrExists) {
 			return Session{}, err
 		}
@@ -593,7 +638,9 @@ func mountedAt(path string) bool {
 
 // TurnStart brings what changed in the folder since the session last saw
 // it into the layer (带入). A conflicting change is left for the merge back
-// at the end of the turn.
+// at the end of the turn. A delivered session brings nothing in: its
+// delivery's parent is the base its owner pulled. It then records where the
+// turn starts (what 撤销这一轮 goes back to).
 func (m *Manager) TurnStart(ctx context.Context, w Workspace, sid string) error {
 	s, ok := m.Get(w.ID, sid)
 	if !ok {
@@ -614,35 +661,104 @@ func (m *Manager) TurnStart(ctx context.Context, w Workspace, sid string) error 
 	if err := m.ensureMounted(ctx, c, &s); err != nil {
 		return err
 	}
-	if _, _, err := m.recordMain(ctx, w); err != nil {
-		return err
+	if !s.Deliver {
+		if _, _, err := m.recordMain(ctx, w); err != nil {
+			return err
+		}
 	}
 	// What the session wrote outside a turn (a user's edit in the mount)
 	// is committed first, so the merge sees it.
 	if err := c.Run(ctx, nil, "workspace", "commit", s.Handle, "-m", "带入前"); err != nil && !errors.Is(err, ErrConflict) {
 		return err
 	}
-	var res Commit
-	err := c.Run(ctx, &res, "branch", "merge", s.Project, s.Branch, "main", "-m", "带入工作区")
-	if errors.Is(err, ErrConflict) {
-		return nil
+	if !s.Deliver {
+		var res Commit
+		err := c.Run(ctx, &res, "branch", "merge", s.Project, s.Branch, "main", "-m", "带入工作区")
+		switch {
+		case errors.Is(err, ErrConflict):
+		case err != nil:
+			return err
+		case !res.Unchanged:
+			// The mount shows the branch's new head after a commit.
+			if err := c.Run(ctx, nil, "workspace", "commit", s.Handle); err != nil && !errors.Is(err, ErrConflict) {
+				return err
+			}
+		}
 	}
+	head, err := c.Head(ctx, s.Project, s.Branch)
 	if err != nil {
 		return err
 	}
-	if !res.Unchanged {
-		// The mount shows the branch's new head after a commit.
-		return c.Run(ctx, nil, "workspace", "commit", s.Handle)
+	m.update(w.ID, sid, func(r *Session) {
+		// A turn that started and never ended (its prompt never went out)
+		// starts again here.
+		if n := len(r.Turns); n > 0 && r.Turns[n-1].End == "" {
+			r.Turns[n-1].Base = head
+			return
+		}
+		r.Turns = append(r.Turns, Turn{Base: head})
+		if len(r.Turns) > maxTurns {
+			r.Turns = r.Turns[len(r.Turns)-maxTurns:]
+		}
+	})
+	return nil
+}
+
+// endTurn commits the turn's changes and records where it ended. ws lock
+// held. An unmounted layer (an org layer waiting for its owner's hook) is
+// left as it is.
+func (m *Manager) endTurn(ctx context.Context, w Workspace, s Session) error {
+	if err := m.ensureHome(ctx, w); err != nil {
+		return err
 	}
+	c := m.cli(w)
+	err := c.Run(ctx, nil, "workspace", "commit", s.Handle, "-m", "一轮结束")
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrUnavailable) {
+		return nil
+	}
+	if err != nil && !errors.Is(err, ErrConflict) {
+		return err
+	}
+	head, err := c.Head(ctx, s.Project, s.Branch)
+	if err != nil {
+		return err
+	}
+	m.update(w.ID, s.ID, func(r *Session) {
+		n := len(r.Turns)
+		if n == 0 || r.Turns[n-1].End != "" {
+			// A turn whose start was not recorded (before this record
+			// kept turns): it ends, but cannot be undone.
+			r.Turns = append(r.Turns, Turn{})
+			n++
+		}
+		r.Turns[n-1].End = head
+	})
 	return nil
 }
 
 // TurnEnd commits the turn's changes (its checkpoint) and merges them back
 // into the folder when this device may write it; else the merge waits for
-// Flush.
+// Flush. A delivered session's turn is only committed.
 func (m *Manager) TurnEnd(ctx context.Context, w Workspace, sid string) (Session, error) {
 	if _, ok := m.Get(w.ID, sid); !ok {
 		return Session{}, nil
+	}
+	l := m.wsLock(w.ID)
+	if err := l.lock(ctx); err != nil {
+		return Session{}, err
+	}
+	s, ok := m.Get(w.ID, sid)
+	var err error
+	if ok {
+		err = m.endTurn(ctx, w, s)
+	}
+	l.unlock()
+	if !ok || err != nil {
+		return s, err
+	}
+	if s.Deliver {
+		out, _ := m.Get(w.ID, sid)
+		return out, nil
 	}
 	m.mu.Lock()
 	m.seq++
@@ -674,8 +790,8 @@ func (m *Manager) MergeBack(ctx context.Context, w Workspace, sid string) (Sessi
 	// A Purge or Remove that ran while this waited for the lock left no
 	// record: nothing of the layer may be recreated.
 	s, ok := m.Get(w.ID, sid)
-	if !ok {
-		return Session{}, nil
+	if !ok || s.Deliver {
+		return s, nil
 	}
 	if ok, holder := m.mayWrite(ctx, w); !ok {
 		m.update(w.ID, sid, func(s *Session) { s.State, s.Holder, s.Err = StateWaiting, holder, "" })
@@ -687,7 +803,22 @@ func (m *Manager) MergeBack(ctx context.Context, w Workspace, sid string) (Sessi
 		return out, nil
 	}
 	files, conflicts, err := m.mergeLocked(ctx, w, s)
+	pub := ""
+	if err == nil && len(conflicts) == 0 {
+		// The turns merged so far are in main now: main's head is the
+		// session branch's (published, or nothing to publish).
+		if s, ok := m.Get(w.ID, sid); ok {
+			pub, _ = m.cli(w).Head(ctx, s.Project, s.Branch)
+		}
+	}
 	m.update(w.ID, sid, func(s *Session) {
+		if pub != "" {
+			for i := range s.Turns {
+				if s.Turns[i].End != "" && s.Turns[i].Pub == "" {
+					s.Turns[i].Pub = pub
+				}
+			}
+		}
 		s.Holder, s.Err = "", ""
 		switch {
 		case err != nil:
@@ -1208,6 +1339,10 @@ func (m *Manager) Unmerged(ctx context.Context, w Workspace, sid string) (bool, 
 	if !ok {
 		return false, nil
 	}
+	if s.Deliver {
+		// Its owner plugin delivers what it holds; nothing goes back here.
+		return false, nil
+	}
 	if s.State == StateWaiting || s.State == StateConflict || s.State == StateError {
 		return true, nil
 	}
@@ -1334,9 +1469,12 @@ func (m *Manager) Remove(ctx context.Context, w Workspace, sid string, discard b
 	if mountedAt(s.Mount) {
 		_ = exec.CommandContext(ctx, "umount", "-f", s.Mount).Run()
 	}
-	if err := c.Run(ctx, nil, "branch", "remove", s.Project, s.Branch); err != nil && !errors.Is(err, ErrNotFound) {
-		return err
+	for _, b := range append(append([]string(nil), s.Old...), s.Branch) {
+		if err := c.Run(ctx, nil, "branch", "remove", s.Project, b); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
 	}
+	m.removeExports(w, sid, "")
 	if err := os.Remove(s.Mount); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("删除会话层目录 %s：%w", s.Mount, err)
 	}

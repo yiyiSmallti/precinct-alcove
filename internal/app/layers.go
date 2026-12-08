@@ -216,14 +216,18 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 }
 
 func (a *App) openLayerRuntime(ctx context.Context, w *workspace.Workspace, sid, kind string) (*alrt.Process, error) {
+	lw := layerWorkspace(w)
 	if w.OwnerName() != workspace.Personal {
 		// An org layer is mounted only once the owner's launch hook lets
 		// the workspace run at all (a key past not_after keeps it off).
-		if why := a.orgBlocked(ctx, w); why != "" {
+		env, why := a.orgHook(ctx, w)
+		if why != "" {
 			return nil, errors.New(why)
 		}
+		// The owner delivers the sessions itself (a file Issue's copy of
+		// a project workspace): never merged back into the folder.
+		lw.Deliver = envValue(env, "PRECINCT_LAYER_DELIVER") == "1"
 	}
-	lw := layerWorkspace(w)
 	s, err := a.Layers.Open(ctx, lw, sid)
 	if err != nil {
 		return nil, err
@@ -243,15 +247,23 @@ func (a *App) openLayerRuntime(ctx context.Context, w *workspace.Workspace, sid,
 // orgBlocked asks the owner's launch hook whether an org workspace may run
 // at all; "" when it may.
 func (a *App) orgBlocked(ctx context.Context, w *workspace.Workspace) string {
+	_, why := a.orgHook(ctx, w)
+	return why
+}
+
+// orgHook is the owner's launch hook answer for an org workspace, and why
+// the workspace may not run ("" when it may).
+func (a *App) orgHook(ctx context.Context, w *workspace.Workspace) ([]string, string) {
 	owner := w.OwnerName()
 	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir})
 	if err := hooks.Failed[owner]; err != nil {
-		return fmt.Sprintf("启动钩子失败：%v", err)
+		return nil, fmt.Sprintf("启动钩子失败：%v", err)
 	}
 	if !hooks.Answered[owner] {
-		return "组织插件的启动钩子未应答"
+		return nil, "组织插件的启动钩子未应答"
 	}
-	return envValue(hooks.EnvBy[owner], "PRECINCT_ORG_BLOCKED")
+	env := hooks.EnvBy[owner]
+	return env, envValue(env, "PRECINCT_ORG_BLOCKED")
 }
 
 // layerGate is the merge back's write permission: an org workspace's owner
@@ -351,8 +363,11 @@ func (a *App) layerTurnEnd(wsID, sid string) {
 // sets type and seq) and tells OnLayerEvent, when set. The fields:
 //
 //	kind      "merge"
-//	result    merged | waiting | conflict | resolved | error
-//	files     the paths written into the folder (merged)
+//	result    merged | waiting | conflict | resolved | error | committed | undone
+//	files     the paths written into the folder (merged); the paths the
+//	          undone turn had changed (undone)
+//	merged    whether the undone turn had been merged back (undone)
+//	commit    the turn's commit of a delivered session (committed)
 //	holder    who holds write permission (waiting)
 //	conflicts [{path, kind}] (conflict)
 //	path, choice  the settled path and workspace | session | both (resolved)
@@ -362,6 +377,13 @@ func (a *App) layerEventOut(wsID, sid string, s layers.Session, err error) {
 	switch {
 	case err != nil:
 		ev["result"], ev["message"] = "error", err.Error()
+	case s.Deliver:
+		// Delivered by its owner plugin: the turn only became a commit.
+		commit := ""
+		if n := len(s.Turns); n > 0 {
+			commit = s.Turns[n-1].End
+		}
+		ev["result"], ev["commit"] = "committed", commit
 	case s.State == layers.StateMerged:
 		files := s.Files
 		if files == nil {
@@ -558,6 +580,17 @@ func (a *App) layersCall(ctx context.Context, plugin, method string, raw json.Ra
 			return nil, err
 		}
 		return map[string]any{"merged": n}, nil
+	case "layers.snapshot":
+		var q struct {
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(raw, &q); q.SessionID == "" {
+			return nil, badParams(fmt.Errorf("%s needs sessionId", method))
+		}
+		if _, ok := a.Layers.Get(w.ID, q.SessionID); !ok {
+			return nil, fmt.Errorf("session %s of workspace %s has no session layer", q.SessionID, w.ID)
+		}
+		return a.Layers.Snapshot(ctx, layerWorkspace(w), q.SessionID)
 	case "layers.state":
 		use, why := a.layerPlan(w)
 		return map[string]any{"layers": use, "reason": why, "waiting": len(a.Layers.Waiting(w.ID))}, nil
@@ -693,4 +726,64 @@ func fileDiff(old, cur, rel string) worktree.FileDiff {
 	}
 	f.Text = text
 	return f
+}
+
+// UndoLayerTurn takes a layered session's last turn back (撤销这一轮, ADR
+// 0015 决定 6): the layer goes back to where the turn started; a turn
+// already merged back has its reverse merged into the folder, and a file
+// the folder changed since shows on the conflict card. Refused while the
+// turn runs or its merge back is under way.
+func (a *App) UndoLayerTurn(ctx context.Context, wsID, sid string) error {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return err
+	}
+	notes.mu.Lock()
+	ending := notes.ending[wsID+"\x00"+sid]
+	notes.mu.Unlock()
+	if ending || a.layerBusy(w, sid) {
+		return layers.ErrTurnRunning
+	}
+	lw := layerWorkspace(w)
+	u, err := a.Layers.Undo(ctx, lw, sid)
+	if err != nil {
+		return err
+	}
+	paths := u.Paths
+	if paths == nil {
+		paths = []string{}
+	}
+	ev := map[string]any{"kind": "merge", "result": "undone", "files": paths, "merged": u.Merged}
+	a.exportLayer(wsID, sid, ev)
+	if a.OnLayerEvent != nil {
+		a.OnLayerEvent(wsID, sid, ev)
+	}
+	if u.Session.Deliver {
+		return nil
+	}
+	switch u.Session.State {
+	case layers.StateActive:
+		if !u.Merged {
+			return nil
+		}
+	case layers.StateWaiting, layers.StateConflict, layers.StateError:
+	default:
+		return nil
+	}
+	s, err := a.Layers.MergeBack(ctx, lw, sid)
+	a.layerEventOut(wsID, sid, s, err)
+	return err
+}
+
+// layerBusy reports whether a turn of the layered session runs now.
+func (a *App) layerBusy(w *workspace.Workspace, sid string) bool {
+	for _, k := range a.Runtimes.Keys() {
+		if k.Cwd != w.Dir || k.Worktree != layerPrefix+sid {
+			continue
+		}
+		if p := a.Runtimes.Get(k); p != nil && p.Busy() {
+			return true
+		}
+	}
+	return false
 }
