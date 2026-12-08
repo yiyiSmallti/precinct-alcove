@@ -409,7 +409,8 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	}
 
 	s.scratchID = snap.ScratchID
-	s.workspaces = snap.Workspaces
+	// A workspace waiting on its undo stays off the sidebar through a refresh.
+	s.workspaces = s.shownWorkspaces(snap.Workspaces)
 	s.index = map[string][]tasks.Task{}
 	for wsID, list := range snap.Tasks {
 		s.index[wsID] = list

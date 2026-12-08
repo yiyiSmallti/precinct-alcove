@@ -550,7 +550,9 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 					delete(s.hiddenTasks, key)
 					return
 				}
-				restore()
+				// On the local device's state, even if the window has since
+				// moved to a remote one.
+				s.withLocalState(restore)
 				t.err = describe(err)
 				t.confirmDiscard = true
 				s.notice = "没能移除「" + clipRunes(title, 30) + "」：" + describe(err)
