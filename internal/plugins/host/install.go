@@ -66,6 +66,7 @@ type Installed struct {
 	Sidecar              string   `json:"sidecar,omitempty"` // relative path for this OS
 	Title                string   `json:"title,omitempty"`
 	Avatar               string   `json:"avatar,omitempty"`    // relative path of a PNG
+	Assistant            bool     `json:"assistant,omitempty"` // alcove.assistant
 	Previews             []string `json:"previews,omitempty"`  // alcove.previews: extensions it previews in the pane
 	SkillDirs            []string `json:"skillDirs,omitempty"` // package-relative roots, kept for launches without reading the manifest
 	// SidecarNode: Sidecar is a script run with Alcove's Node (alcove.sidecar.node).
@@ -347,6 +348,11 @@ func (h *Host) record(plan *Plan, stored string) (*Installed, error) {
 		StoreDir: h.storeDir(p.Name, p.Version),
 		SignedBy: plan.SignedBy, InstalledAt: time.Now().UTC(),
 	}
+	// An update keeps when the package was first installed: Assistant picks
+	// the first-installed assistant, which an update must not change.
+	if r := plan.Replaces; r != nil && !r.InstalledAt.IsZero() {
+		rec.InstalledAt = r.InstalledAt
+	}
 	if p.Alcove != nil {
 		rec.Capabilities = p.Alcove.Capabilities
 		if rel, node, ok := p.Alcove.SidecarFor(h.GOOS); ok {
@@ -358,7 +364,7 @@ func (h *Host) record(plan *Plan, stored string) (*Installed, error) {
 			rec.MCP = append(rec.MCP, MCPServer{Name: name, Command: cmd, Args: srv.Args, Env: srv.Env})
 		}
 		rec.Targets = p.Alcove.Profiles
-		rec.Title, rec.Avatar = p.Alcove.Title, p.Alcove.Avatar
+		rec.Title, rec.Avatar, rec.Assistant = p.Alcove.Title, p.Alcove.Avatar, p.Alcove.Assistant
 		rec.Previews = p.Alcove.Previews
 		rec.SkillDirs = p.Alcove.SkillDirs
 	}
@@ -594,4 +600,24 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return os.Rename(tmp, dst)
+}
+
+// Assistant is the name of the plugin that is Index's assistant side
+// (alcove.assistant, Charter ADR 0010): of the complete installs declaring
+// it and holding inbox, the first installed; "" when there is none.
+func Assistant(recs []Installed) string {
+	var best *Installed
+	for i := range recs {
+		r := &recs[i]
+		if !r.Assistant || r.Incomplete || !slices.Contains(r.Capabilities, "inbox") {
+			continue
+		}
+		if best == nil || r.InstalledAt.Before(best.InstalledAt) || r.InstalledAt.Equal(best.InstalledAt) && r.Name < best.Name {
+			best = r
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.Name
 }

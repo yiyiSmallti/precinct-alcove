@@ -31,8 +31,11 @@ type Services struct {
 	// EnsureRuntime starts the requested runtime for profile in cwd if it is not running
 	// (background cap), with env (KEY=value, already checked against the
 	// reserved names) added to its environment, and returns the runtime id.
-	// The host decides which profiles a plugin may run.
-	EnsureRuntime func(ctx context.Context, plugin, profile, cwd, kind, generation string, env []string) (RuntimeHandle, error)
+	// The host decides which profiles a plugin may run. personal asks for
+	// the personal context (关于我) in the runtime, for a plugin holding
+	// personal_context whose runtime no organisation holds (ADR 0010: the
+	// assistant's personal main session).
+	EnsureRuntime func(ctx context.Context, plugin, profile, cwd, kind, generation string, env []string, personal bool) (RuntimeHandle, error)
 	PromptRuntime func(ctx context.Context, plugin, runtimeID, sessionID, text string, opts alrt.PromptOptions) (alrt.PromptResult, error)
 	CancelRuntime func(ctx context.Context, plugin, runtimeID, sessionID string) (bool, error)
 	// Attach makes plugin the owner of a workspace and adds the plugin's
@@ -80,6 +83,59 @@ type Services struct {
 	// MCP 与宿主调用"): pane.open, file.open, file.preview, pins.sync (each
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
+	// Bots serves the bots capability (ADR 0012): the plugin that is the
+	// bots' brain lists them, posts their messages and keeps their cards.
+	Bots BotService
+}
+
+// BotService is the host side of the bots capability.
+type BotService interface {
+	// List is the bots whose home is this device (not Index).
+	List(ctx context.Context) ([]BotInfo, error)
+	// Post adds or replaces a message in bot's conversation (an inbox item).
+	Post(ctx context.Context, plugin, bot string, item json.RawMessage) error
+	// CreateCard makes a card on behalf of by: "index" or "bot:<id>".
+	CreateCard(ctx context.Context, plugin, by string, card CardInput) (any, error)
+	// UpdateCard is the brain moving a card it holds.
+	UpdateCard(ctx context.Context, plugin string, u CardUpdate) (any, error)
+	ListCards(ctx context.Context, assignee string) (any, error)
+}
+
+// BotInfo is a bot as its brain sees it.
+type BotInfo struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Signature string   `json:"signature,omitempty"`
+	Source    string   `json:"source"`
+	Home      string   `json:"home"`
+	Dir       string   `json:"dir"`
+	Persona   string   `json:"persona"`
+	Triggers  any      `json:"triggers,omitempty"`
+	Assign    []string `json:"-"`
+	// Permissions carries what the brain needs of them (assign).
+	Permissions struct {
+		Assign []string `json:"assign"`
+	} `json:"permissions"`
+}
+
+// CardInput is a card a brain makes.
+type CardInput struct {
+	Title       string     `json:"title"`
+	Body        string     `json:"body,omitempty"`
+	Assignee    string     `json:"assignee"`
+	ParentID    string     `json:"parentId,omitempty"`
+	WorkspaceID string     `json:"workspaceId,omitempty"`
+	Due         *time.Time `json:"due,omitempty"`
+}
+
+// CardUpdate is a brain's change of a card: the state its Ticket is in, an
+// open question (nil leaves it, "" clears it) and what it delivered.
+type CardUpdate struct {
+	ID          string          `json:"id"`
+	State       string          `json:"state,omitempty"`
+	Question    *string         `json:"question,omitempty"`
+	Deliverable json.RawMessage `json:"deliverable,omitempty"`
+	Note        string          `json:"note,omitempty"`
 }
 
 type RuntimeHandle struct {
@@ -506,6 +562,11 @@ var methodCaps = map[string]string{
 	"runtime.providers":          "workspace_task",
 	"tasks.upsert":               "task_source",
 	"tasks.remove":               "task_source",
+	"bots.list":                  "bots",
+	"bots.post":                  "bots",
+	"cards.create":               "bots",
+	"cards.update":               "bots",
+	"cards.list":                 "bots",
 }
 
 type api struct {
@@ -836,9 +897,13 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			Profile         string            `json:"profile"`
 			Cwd             string            `json:"cwd"`
 			Env             map[string]string `json:"env"`
+			Personal        bool              `json:"personal"`
 		}
 		if err := json.Unmarshal(raw, &q); err != nil || q.Profile == "" || q.Cwd == "" {
 			return nil, invalid(errors.New("runtime.ensure needs profile and cwd"))
+		}
+		if q.Personal && !p.has("personal_context") {
+			return nil, notGranted("runtime.ensure personal needs the personal_context capability")
 		}
 		env, err := checkEnv(q.Env)
 		if err != nil {
@@ -854,7 +919,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		if kind != alrt.KindIndex && kind != "dsh" {
 			return nil, invalid(errors.New("runtime kind must be index or dsh"))
 		}
-		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, q.RouteGeneration, env)
+		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, q.RouteGeneration, env, q.Personal)
 		if errors.Is(err, ErrNotPermitted) {
 			return nil, notGranted("%v", err)
 		}
@@ -982,6 +1047,11 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return personalRequest(ctx, svc.Personal, p.name, method, raw)
+	case "bots.list", "bots.post", "cards.create", "cards.update", "cards.list":
+		if svc.Bots == nil {
+			return nil, unavailable(method)
+		}
+		return botsRequest(ctx, svc.Bots, p.name, method, raw)
 	case "plugins.list", "plugins.trustedKeys", "plugins.install":
 		if svc.Market == nil {
 			return nil, unavailable(method)

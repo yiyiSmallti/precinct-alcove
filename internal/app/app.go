@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
@@ -66,6 +68,9 @@ type Config struct {
 	// PluginsChanged is called after plugins were installed or updated
 	// without the plugin page's own buttons (a market, a preinstall).
 	PluginsChanged func()
+	// SoulChanged is called after a plugin rewrote SOUL.md (personal.setSoul,
+	// personal.appendSoulHabit).
+	SoulChanged func()
 	// RuntimesChanged is called when a runtime_provider plugin registers or
 	// unregisters a runtime.
 	RuntimesChanged func()
@@ -92,6 +97,12 @@ type Config struct {
 	// MeshListenAddr overrides the multi-device E2EE direct TCP listen address
 	// (default ":0" when empty). Set "-" to disable the direct listener.
 	MeshListenAddr string
+	// BotRetry is how often what waits for a bot's home or brain is
+	// retried; zero is DefaultBotRetry.
+	BotRetry time.Duration
+	// Clock is the time the board's schedule triggers go by; nil is the
+	// wall clock.
+	Clock func() time.Time
 }
 
 // Settings are Alcove's own preferences (settings.json).
@@ -248,6 +259,16 @@ type App struct {
 	OnPanelTasks func()
 	// remote bridges local approvals/questions with connected remote controllers.
 	remote *remoteBroker
+
+	// Bots is the bot registry, Board the cards kept here, Chats the
+	// conversations with bots as this device shows them (ADR 0012).
+	Bots  *bots.Store
+	Board *board.Store
+	Chats *bots.Chats
+	bots  botsState
+	// OnBots is called after contacts, conversations or cards changed (the
+	// UI's redraw hook); set it before Start.
+	OnBots func()
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -328,6 +349,7 @@ func New(cfg Config) (*App, error) {
 	}
 	m.Handler = a
 	a.Mesh = m
+	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.delivery = &codeDelivery{a: a}
 	a.Sidecars = &sidecar.Manager{
@@ -364,10 +386,15 @@ func New(cfg Config) (*App, error) {
 			UpsertTask:        a.upsertTask,
 			RemoveTask:        a.removeTask,
 			HostCall:          a.pluginHostCall,
+			Bots:              botsService{a},
 		},
 	}
 	a.pluginChan.a = a
-	a.Sidecars.OnHandshake = a.dropPluginTasks
+	a.Sidecars.OnHandshake = func(plugin string) {
+		a.dropPluginTasks(plugin)
+		// A brain that (re)started gets what waits for it.
+		a.kickBots()
+	}
 	a.Sidecars.OnSpawn = a.dropSidecarPreviews
 	return a, nil
 }
@@ -409,6 +436,7 @@ func (a *App) Start(ctx context.Context) error {
 		}
 	}
 	started.Wait()
+	go a.runBots(ctx)
 	if len(a.cfg.Preinstall) > 0 {
 		go a.preinstall(ctx)
 	}
@@ -1331,7 +1359,7 @@ func (a *App) routePatches(served []servedModel) map[string]map[string]any {
 // ensureForPlugin is runtime.ensure for sidecars with the background
 // capability. A plugin may only run profiles it was installed into that are
 // not workspace profiles, e.g. "daily".
-func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, generation string, env []string) (sidecar.RuntimeHandle, error) {
+func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, generation string, env []string, personalCtx bool) (sidecar.RuntimeHandle, error) {
 	var handle sidecar.RuntimeHandle
 	recs, err := a.Plugins.List()
 	if err != nil {
@@ -1399,6 +1427,11 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 			env = append(env, "ALCOVE_READ_ONLY=1")
 		}
 		route = &pr
+	} else if personalCtx {
+		// The assistant's personal bot reads 关于我 like a personal
+		// workspace (ADR 0010 decision 4); a runtime an organisation holds
+		// never does, whatever the plugin asked.
+		env = append(env, PersonalHomeEnv+"="+a.Layout.PersonalHome())
 	}
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {

@@ -229,8 +229,9 @@ func TestDailyLearn(t *testing.T) {
 		return
 	}
 
-	// 4. A persona change waits for 收下, then goes into SOUL.md.
-	soulFile := filepath.Join(dataDir, "bot", "SOUL.md")
+	// 4. A persona change waits for 收下, then goes into Alcove's SOUL.md
+	// (Charter ADR 0010), under 学到的说话习惯.
+	soulFile := filepath.Join(a.Layout.PersonalHome(), "SOUL.md")
 	var persona string
 	err = waitFor(func() bool {
 		persona = view.cardWith("💡 说话方式建议", "少用感叹号")
@@ -251,10 +252,10 @@ func TestDailyLearn(t *testing.T) {
 		err = waitFor(func() bool { return view.cardHas(persona, "已收下") && view.actions(persona) == "" }, 10*time.Second)
 	}
 	soul, _ := os.ReadFile(soulFile)
-	if err == nil && !strings.Contains(string(soul), "## 从相处中学到的说话方式\n- 少用感叹号") {
+	if err == nil && !strings.Contains(string(soul), "## 学到的说话习惯\n\n- 少用感叹号") {
 		err = fmt.Errorf("SOUL.md: %q", soul)
 	}
-	r.step("说话方式建议卡片（收下 / 不要）：收下前 SOUL.md 不变，收下后加进「从相处中学到的说话方式」", err, "")
+	r.step("说话方式建议卡片（收下 / 不要）：收下前 SOUL 不变，收下后加进 Alcove SOUL 的「学到的说话习惯」", err, "")
 	if err != nil {
 		return
 	}

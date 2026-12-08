@@ -60,18 +60,25 @@ type HistoryMessage struct {
 	Text string `json:"text"`
 }
 
-// PersonalSoul is the resolved SOUL.md persona (ADR 0006).
+// PersonalSoul is the resolved SOUL.md persona (ADR 0006). Text is what a
+// prompt starts with and Baseline what follows it (ADR 0010 decision 3);
+// Raw is the file as written (frontmatter and comments), for a plugin that
+// keeps a copy of it.
 type PersonalSoul struct {
-	Name   string `json:"name"`
-	Text   string `json:"text"`
-	Custom bool   `json:"custom"`
+	Name     string `json:"name"`
+	Text     string `json:"text"`
+	Custom   bool   `json:"custom"`
+	Raw      string `json:"raw,omitempty"`
+	Baseline string `json:"baseline,omitempty"`
 }
 
 // PersonalContext is the profile (AGENTS.md), SOUL.md and the skills, without
-// their bodies.
+// their bodies. OrgSoul is the SOUL an organisation's agent uses: the
+// default with the user's name only, and the organisation's baseline.
 type PersonalContext struct {
 	Profile string          `json:"profile"`
 	Soul    PersonalSoul    `json:"soul"`
+	OrgSoul PersonalSoul    `json:"orgSoul"`
 	Skills  []PersonalSkill `json:"skills"`
 }
 

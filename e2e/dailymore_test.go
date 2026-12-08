@@ -16,12 +16,11 @@
 //     sync, or never reaches the engine, so the model sees the old list;
 //   - a due reminder is plain text without buttons, a snooze is not kept
 //     (or not listed, or cannot be cancelled), or the card keeps its buttons;
-//   - the persona never reaches the prompt, or a change made while the
-//     engine runs (persona.set) waits for the next start;
-//   - a new bot starts without the default persona, or it cannot be had
-//     back after being cleared;
-//   - SOUL.md saved on the page or edited by hand does not reach the next
-//     turn, or an over-long one is taken (or cut) silently;
+//   - Alcove's SOUL and the baseline never reach the prompt, or a change
+//     made while the engine runs (persona.set) waits for the next start,
+//     or the default is not back after the SOUL is reset;
+//   - the retired persona page is still there, or a new bot still writes a
+//     SOUL.md of its own;
 //   - a skill made on the page is not where the engine looks for skills;
 //   - the main session has no web tools;
 //   - Feishu takes messages from anyone, binds without the code, does not
@@ -45,6 +44,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 )
@@ -69,7 +69,7 @@ func TestDailyMore(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
 	cfg := testHost(t, work)
-	r := &report{t: t, title: "日常助手：待办、提醒卡片与稍后提醒、人设、技能、联网工具、飞书通道 e2e", file: "daily-more.md"}
+	r := &report{t: t, title: "日常助手：待办、提醒卡片与稍后提醒、SOUL、技能、联网工具、飞书通道 e2e", file: "daily-more.md"}
 	managedFeishu := os.Getenv("DOVETAIL_E2E_MANAGED_FEISHU") == "1"
 	if managedFeishu {
 		r.file = "daily-more-managed.md"
@@ -189,34 +189,45 @@ func TestDailyMore(t *testing.T) {
 		return err
 	}
 
-	// 1. The new pages come with the handshake.
+	// 1. The new pages come with the handshake; the 人设与风格 page is
+	// gone (Charter ADR 0010: the bot speaks as Alcove's SOUL).
 	err = nil
-	for _, id := range []string{"todos", "persona", "skills", "channels"} {
+	for _, id := range []string{"todos", "skills", "channels"} {
 		if !strings.Contains(page(id), `"type":"settings_page"`) {
 			err = fmt.Errorf("page %s: %q", id, page(id))
 		}
 	}
-	r.step("握手时登记「待办」「人设与风格」「技能」「消息通道」四页", err, "")
+	if err == nil && page("persona") != "" {
+		err = fmt.Errorf("the retired persona page is still registered: %q", page("persona"))
+	}
+	r.step("握手时登记「待办」「技能」「消息通道」三页，没有「人设与风格」页", err, "")
 	if err != nil {
 		return
 	}
 	soulFile := filepath.Join(dataDir, "bot", "SOUL.md")
-	if b, rerr := os.ReadFile(soulFile); rerr != nil || !strings.Contains(string(b), "这是默认人设") {
-		err = fmt.Errorf("SOUL.md %q %v", b, rerr)
-	} else if !strings.Contains(page("persona"), "这是默认人设") || !strings.Contains(page("persona"), "恢复默认人设") {
-		err = fmt.Errorf("the persona page: %q", page("persona"))
+	if _, serr := os.Stat(soulFile); !os.IsNotExist(serr) {
+		err = fmt.Errorf("a new bot wrote bot/SOUL.md: %v", serr)
+	} else if !strings.Contains(page("intro"), "你好，我是 Index") {
+		err = fmt.Errorf("the intro: %q", page("intro"))
 	}
-	r.step("新 bot 带默认人设：首次启动写出 SOUL.md，「人设与风格」页显示它和「恢复默认人设」按钮", err, "")
+	r.step("新 bot 不再写 bot/SOUL.md，开场标题取 SOUL 的名字「你好，我是 Index」", err, "")
 	if err != nil {
 		return
 	}
 
-	// 2. Before the engine first starts: a persona and a skill.
-	err = action("persona", "submit", map[string]any{"name": "小日", "call": "老王", "tone": "warm", "length": "short", "emoji": false, "extra": ""})
-	if err == nil {
-		err = waitFor(func() bool { return strings.Contains(page("intro"), "你好，我是小日") }, 10*time.Second)
+	// 2. Before the engine first starts: a name in the SOUL, and a skill.
+	setSoul := func(name, extra string) error {
+		raw := personal.WithName(personal.DefaultSoul(), name)
+		if extra != "" {
+			raw += "\n\n## 口头禅\n\n" + extra + "\n"
+		}
+		return a.Personal.SetSoul(raw)
 	}
-	r.step("在「人设与风格」页设名字和称呼，开场标题随之改成「你好，我是小日」", err, "")
+	err = setSoul("小日", "")
+	if err == nil {
+		err = waitFor(func() bool { return strings.Contains(page("intro"), "你好，我是 小日") }, 15*time.Second)
+	}
+	r.step("在设置的 SOUL 里改名字为「小日」，开场标题随之改成「你好，我是 小日」", err, "")
 	if err != nil {
 		return
 	}
@@ -235,118 +246,45 @@ func TestDailyMore(t *testing.T) {
 		return
 	}
 
-	// 3. The first turn: persona, skill and web tools reach the model.
+	// 3. The first turn: SOUL and baseline, skill and web tools reach the model.
 	err = turn("in-1", "你好", "收到：你好")
 	if err == nil {
 		switch {
-		case !bot.saw("称呼用户为「老王」"):
-			err = fmt.Errorf("the persona is not in the prompt")
-		case !bot.saw("这是默认人设"):
-			err = fmt.Errorf("the default persona is not in the prompt")
+		case !bot.saw("You are 小日, the user's sharp-tongued but dependable friend"):
+			err = fmt.Errorf("the SOUL is not in the prompt")
+		case !bot.saw("You are an AI agent running inside Alcove."):
+			err = fmt.Errorf("the baseline is not in the prompt")
 		case !bot.saw("weekly-report") || !bot.saw("用于: 我让你写周报时"):
 			err = fmt.Errorf("the skill (with its description) is not offered to the model")
 		case !bot.saw(`"web_fetch"`) || !bot.saw(`"web_search"`):
 			err = fmt.Errorf("the main session did not offer both web_fetch and web_search")
 		}
 	}
-	r.step("首个回合：模型请求里有人设（## Persona，含默认人设全文）、新技能 weekly-report 和联网工具", err, "")
+	r.step("首个回合：模型请求里有 Alcove 的 SOUL（名字小日）加底线、新技能 weekly-report 和联网工具", err, "")
 	if err != nil {
 		return
 	}
 	// Changed while the engine runs: persona.set.
-	err = action("persona", "submit", map[string]any{"name": "小月", "call": "老王", "tone": "warm", "length": "short", "emoji": false, "extra": ""})
+	err = setSoul("小月", "整挺好")
+	if err == nil {
+		err = waitFor(func() bool { return strings.Contains(page("intro"), "你好，我是 小月") }, 15*time.Second)
+	}
 	if err == nil {
 		err = waitFor(func() bool { return hostState(dataDir, `"personaPending"`) == "" }, 30*time.Second)
 	}
 	if err == nil {
 		err = turn("in-2", "你好呀", "收到：你好呀")
 	}
-	if err == nil && !bot.sawLast("你叫「小月」") {
-		err = fmt.Errorf("the changed persona did not reach the running engine")
+	if err == nil && !(bot.sawLast("You are 小月,") && bot.sawLast("整挺好")) {
+		err = fmt.Errorf("the changed SOUL did not reach the running engine")
 	}
-	r.step("引擎在跑时改人设（persona.set），下一个回合就用新名字「小月」", err, "")
+	r.step("引擎在跑时改 SOUL（persona.set），下一个回合就用新名字「小月」和新加的口头禅", err, "")
 	if err != nil {
 		return
 	}
-
-	// The long persona, SOUL.md: saved on the page, then edited by hand.
-	persona := map[string]any{"name": "小月", "call": "老王", "tone": "warm", "length": "short", "emoji": false, "extra": ""}
-	withSoul := func(text string) map[string]any {
-		m := map[string]any{"soul": text}
-		for k, v := range persona {
-			m[k] = v
-		}
-		return m
-	}
-	err = action("persona", "submit", withSoul("你说话带一点东北味儿，口头禅是「整挺好」。"))
+	err = a.Personal.SetSoul("")
 	if err == nil {
-		err = waitFor(func() bool { return hostState(dataDir, `"personaPending"`) == "" }, 30*time.Second)
-	}
-	if err == nil {
-		if b, rerr := os.ReadFile(soulFile); rerr != nil || !strings.Contains(string(b), "整挺好") {
-			err = fmt.Errorf("SOUL.md %q %v", b, rerr)
-		}
-	}
-	if err == nil {
-		err = turn("in-2s", "在吗", "收到：在吗")
-	}
-	if err == nil && !(bot.sawLast("SOUL.md") && bot.sawLast("整挺好") && bot.sawLast("你叫「小月」")) {
-		err = fmt.Errorf("the page's SOUL.md is not in the next turn's prompt")
-	}
-	r.step("在「人设与风格」页写人设全文：存成 bot 工作区 SOUL.md，下一个回合的提示词里有它（和名字一起）", err, "")
-	if err != nil {
-		return
-	}
-	err = os.WriteFile(soulFile, []byte("你说话干脆利落，口头禅是「妥妥的」。\n"), 0o600)
-	if err == nil {
-		err = waitFor(func() bool { return strings.Contains(page("persona"), "妥妥的") }, 15*time.Second)
-	}
-	if err == nil {
-		err = waitFor(func() bool { return hostState(dataDir, `"personaPending"`) == "" }, 30*time.Second)
-	}
-	if err == nil {
-		err = turn("in-2h", "还在吗", "收到：还在吗")
-	}
-	if err == nil && !(bot.sawLast("妥妥的") && !bot.sawLast("整挺好")) {
-		err = fmt.Errorf("the hand-edited SOUL.md did not replace the old one in the prompt")
-	}
-	r.step("手改 SOUL.md：几秒内页面显示新内容，下一个回合的提示词换成新人设", err, "")
-	if err != nil {
-		return
-	}
-	err = action("persona", "submit", withSoul(strings.Repeat("长", 8001)))
-	switch {
-	case err == nil:
-		err = fmt.Errorf("an 8001-character SOUL.md was accepted")
-	case !strings.Contains(err.Error(), "最多 8000 个字"):
-		err = fmt.Errorf("unexpected refusal: %v", err)
-	default:
-		err = nil
-		if b, _ := os.ReadFile(soulFile); !strings.Contains(string(b), "妥妥的") {
-			err = fmt.Errorf("SOUL.md changed by a refused save: %q", b)
-		}
-	}
-	if err == nil {
-		os.WriteFile(soulFile, []byte(strings.Repeat("长", 8001)), 0o600)
-		err = waitFor(func() bool { return strings.Contains(page("persona"), "超过 8000 字上限") }, 15*time.Second)
-	}
-	if err == nil {
-		err = action("persona", "submit", withSoul(""))
-	}
-	if err == nil {
-		if _, serr := os.Stat(soulFile); !os.IsNotExist(serr) {
-			err = fmt.Errorf("an empty save left SOUL.md: %v", serr)
-		}
-	}
-	r.step("超过 8000 字：页面保存被拒、文件不变；手写超长时页面提示只用了前 8000 字；清空后删除 SOUL.md", err, "")
-	if err != nil {
-		return
-	}
-	err = action("persona", "default", withSoul(""))
-	if err == nil {
-		if b, rerr := os.ReadFile(soulFile); rerr != nil || !strings.Contains(string(b), "这是默认人设") {
-			err = fmt.Errorf("SOUL.md %q %v", b, rerr)
-		}
+		err = waitFor(func() bool { return strings.Contains(page("intro"), "你好，我是 Index") }, 15*time.Second)
 	}
 	if err == nil {
 		err = waitFor(func() bool { return hostState(dataDir, `"personaPending"`) == "" }, 30*time.Second)
@@ -354,10 +292,10 @@ func TestDailyMore(t *testing.T) {
 	if err == nil {
 		err = turn("in-2d", "回来了", "收到：回来了")
 	}
-	if err == nil && !(bot.sawLast("这是默认人设") && bot.sawLast("你叫「小月」")) {
-		err = fmt.Errorf("the restored default persona is not in the next turn's prompt")
+	if err == nil && !(bot.sawLast("You are Index,") && !bot.sawLast("整挺好")) {
+		err = fmt.Errorf("the restored default SOUL is not in the next turn's prompt")
 	}
-	r.step("「恢复默认人设」：SOUL.md 写回默认人设，下一个回合的提示词里有它（名字仍是「小月」）", err, "")
+	r.step("SOUL 恢复默认：下一个回合的提示词换回默认 SOUL（名字 Index）", err, "")
 	if err != nil {
 		return
 	}
