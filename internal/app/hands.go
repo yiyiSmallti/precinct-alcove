@@ -1302,6 +1302,11 @@ func (a *App) remoteHand(ctx context.Context, peer mesh.TrustedPeer, method stri
 			a.handLog(home, method, req.HandRef, "refused: bots not allowed here")
 			return nil, errCard("这台设备没有打开「允许 bot 在这台设备上运行」")
 		}
+		// This device's organisation keeps bots to the member's own devices.
+		if !sameAccount(&peer) && a.botPolicy().DevicesOwn {
+			a.handLog(home, method, req.HandRef, "refused: alcove_bots.devices own")
+			return nil, errCard("%s", devicesOwnWhy)
+		}
 		return a.hostOpen(ctx, home, peer.DeviceName, req)
 	case mesh.MethodSandboxExec:
 		var req mesh.SandboxExecRequest

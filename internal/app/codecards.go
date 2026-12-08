@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -239,29 +243,98 @@ func (a *App) notifySessionIdle(plugin string, ev map[string]any) {
 		}
 		return
 	}
-	// The home may be away for a while: tried again until it takes it or
-	// the card's hand here is gone.
-	go func() {
-		for wait := 2 * time.Second; ; wait = min(wait*2, time.Minute) {
-			if _, still := a.hostedExec(home, bot, ws, sid); !still {
-				return
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			rc, err := a.Mesh.Connect(ctx, home)
-			if err == nil {
-				err = rc.Call(ctx, mesh.MethodHandIdle, req, nil)
-			}
-			cancel()
-			var rpcErr *jsonrpc.Error
-			if err == nil || errors.As(err, &rpcErr) {
-				if err != nil {
-					a.pluginLog("host", "warn", "the home refused a coding card's turn: "+err.Error())
-				}
-				return
-			}
-			time.Sleep(wait)
+	// The home may be away for a while: the report is kept on disk and sent
+	// until the home takes or refuses it, after a restart of either device
+	// too (the pump tries again; flushHandIdle).
+	now := a.now()
+	req.ID = fmt.Sprintf("%s@%d", sid, now.UnixNano())
+	a.handIdle.mu.Lock()
+	a.loadHandIdleLocked()
+	a.handIdle.out = append(a.handIdle.out, handIdleOut{Home: home, Req: req, At: now})
+	a.saveHandIdleLocked()
+	a.handIdle.mu.Unlock()
+	go a.flushHandIdle(context.Background())
+}
+
+// handIdleState is the turn reports of this device's hand executors that
+// their card's home has not taken yet, kept in board/hand-idle.json.
+type handIdleState struct {
+	mu       sync.Mutex
+	loaded   bool
+	out      []handIdleOut
+	flushing sync.Mutex
+	// seen are the report ids the home took lately: a report sent again
+	// after its answer was lost reaches the brain once.
+	seen []string
+}
+
+type handIdleOut struct {
+	Home string               `json:"home"`
+	Req  mesh.HandIdleRequest `json:"req"`
+	At   time.Time            `json:"at"`
+}
+
+func (a *App) handIdleFile() string { return filepath.Join(a.Layout.Root, "board", "hand-idle.json") }
+
+func (a *App) loadHandIdleLocked() {
+	if a.handIdle.loaded {
+		return
+	}
+	a.handIdle.loaded = true
+	_ = fsutil.ReadJSON(a.handIdleFile(), &a.handIdle.out)
+}
+
+func (a *App) saveHandIdleLocked() {
+	if err := os.MkdirAll(filepath.Dir(a.handIdleFile()), 0o700); err == nil {
+		err = fsutil.WriteJSON(a.handIdleFile(), a.handIdle.out, 0o600)
+		if err != nil {
+			a.pluginLog("host", "warn", "saving a coding card's turn for its home: "+err.Error())
 		}
-	}()
+	}
+}
+
+// flushHandIdle sends the waiting turn reports in order, home by home; a
+// home it cannot reach keeps its reports for the next try, one that
+// refuses a report (the card ended or moved) drops that one.
+func (a *App) flushHandIdle(ctx context.Context) {
+	if a.Mesh == nil {
+		return
+	}
+	a.handIdle.flushing.Lock()
+	defer a.handIdle.flushing.Unlock()
+	a.handIdle.mu.Lock()
+	a.loadHandIdleLocked()
+	pending := append([]handIdleOut(nil), a.handIdle.out...)
+	a.handIdle.mu.Unlock()
+	away := map[string]bool{}
+	for _, o := range pending {
+		if away[o.Home] {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		rc, err := a.Mesh.Connect(cctx, o.Home)
+		if err == nil {
+			err = rc.Call(cctx, mesh.MethodHandIdle, o.Req, nil)
+		}
+		cancel()
+		var rpcErr *jsonrpc.Error
+		if err != nil && !errors.As(err, &rpcErr) {
+			away[o.Home] = true // later ones of this home wait behind it
+			continue
+		}
+		if err != nil {
+			a.pluginLog("host", "warn", "the home refused a coding card's turn: "+err.Error())
+		}
+		a.handIdle.mu.Lock()
+		for i, x := range a.handIdle.out {
+			if x.Home == o.Home && x.At.Equal(o.At) && x.Req.SessionID == o.Req.SessionID {
+				a.handIdle.out = slices.Delete(a.handIdle.out, i, i+1)
+				break
+			}
+		}
+		a.saveHandIdleLocked()
+		a.handIdle.mu.Unlock()
+	}
 }
 
 // handIdleHome is the home hearing that an executor of one of its cards
@@ -274,6 +347,20 @@ func (a *App) handIdleHome(device string, req mesh.HandIdleRequest) error {
 	// The executor itself may not be on the card yet: its first turn can end
 	// before remote.task.start's answer is recorded here. The device holds
 	// the card's hand, and it ran the executor for this card.
+	if req.ID != "" {
+		a.handIdle.mu.Lock()
+		dup := slices.Contains(a.handIdle.seen, req.ID)
+		if !dup {
+			a.handIdle.seen = append(a.handIdle.seen, req.ID)
+			if n := len(a.handIdle.seen); n > 500 {
+				a.handIdle.seen = a.handIdle.seen[n-500:]
+			}
+		}
+		a.handIdle.mu.Unlock()
+		if dup {
+			return nil // sent again after its answer was lost
+		}
+	}
 	ev := map[string]any{"workspaceId": req.WorkspaceID, "sessionId": req.SessionID, "text": req.Text}
 	if req.Error != "" {
 		ev["error"] = req.Error

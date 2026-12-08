@@ -47,6 +47,9 @@ const (
 	MethodBotSend    = "remote.bot.send"
 	MethodCardCreate = "remote.card.create"
 	MethodCardUpdate = "remote.card.update"
+	// MethodBotAction is a click on a card in a bot's conversation (the
+	// coding bot's 开工 / 退回) made on another device than the bot's home.
+	MethodBotAction = "remote.bot.action"
 	// A card's hands on the called device (ADR 0012 design 4): a sandbox
 	// for a bot whose home is the caller, the executors it starts there,
 	// and what the called device holds for the caller's cards. The
@@ -229,6 +232,9 @@ type WorktreeRequest struct {
 // calling device finished a turn.
 type HandIdleRequest struct {
 	HandRef
+	// ID names this report, so one sent again (its answer lost) is taken
+	// once.
+	ID          string `json:"id,omitempty"`
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId"`
 	Text        string `json:"text"`
@@ -321,9 +327,29 @@ type Snapshot struct {
 	Models []ModelChoice `json:"models,omitempty"`
 	// Bots are the bots whose home is this device, Index first (ADR 0012
 	// design 2); Cards are the cards kept here (design 3).
-	Bots       []BotSummary `json:"bots,omitempty"`
-	Cards      []board.Card `json:"cards,omitempty"`
-	CapturedAt time.Time    `json:"capturedAt"`
+	Bots  []BotSummary `json:"bots,omitempty"`
+	Cards []board.Card `json:"cards,omitempty"`
+	// OrgID is set when the requester said it is a member of this device's
+	// organisation (SnapshotRequest): Bots and Cards then hold the
+	// organisation's too (ADR 0012 design 8), ids org:<id>.
+	OrgID      string    `json:"orgId,omitempty"`
+	CapturedAt time.Time `json:"capturedAt"`
+}
+
+// SnapshotRequest is remote.snapshot's optional parameter: the
+// organisation the calling device is a member of.
+type SnapshotRequest struct {
+	OrgID string `json:"orgId,omitempty"`
+}
+
+// BotActionRequest is a click on a card in a bot's conversation, for the
+// bot's home (remote.bot.action).
+type BotActionRequest struct {
+	BotID     string `json:"botId"`
+	MessageID string `json:"messageId"`
+	Action    string `json:"action"`
+	// OrgID is the calling device's organisation (see BotSendRequest).
+	OrgID string `json:"orgId,omitempty"`
 }
 
 // BotSummary is a contact as other devices see it.
@@ -351,6 +377,10 @@ type BotSendRequest struct {
 	ID    string    `json:"id"`
 	Text  string    `json:"text"`
 	TS    time.Time `json:"ts"`
+	// OrgID is the organisation the sending device is a member of: the
+	// organisation's bots (org:<id>) take messages from its member
+	// devices only.
+	OrgID string `json:"orgId,omitempty"`
 }
 
 // CardCreateRequest makes a card on the called device, the home of its
@@ -366,6 +396,8 @@ type CardCreateRequest struct {
 	WorkspaceID string     `json:"workspaceId,omitempty"`
 	Device      string     `json:"device,omitempty"`
 	Due         *time.Time `json:"due,omitempty"`
+	// OrgID is the calling device's organisation (see BotSendRequest).
+	OrgID string `json:"orgId,omitempty"`
 }
 
 // CardUpdateRequest is one owner action on a card kept on the called
@@ -382,6 +414,8 @@ type CardUpdateRequest struct {
 	Text     string `json:"text,omitempty"`
 	AnswerID string `json:"answerId,omitempty"`
 	Device   string `json:"device,omitempty"`
+	// OrgID is the calling device's organisation (see BotSendRequest).
+	OrgID string `json:"orgId,omitempty"`
 }
 
 // ModelChoice is one model a credential can run tasks on.
@@ -569,6 +603,9 @@ type EventPush struct {
 	BotID      string        `json:"botId,omitempty"`
 	Home       string        `json:"home,omitempty"`
 	BotMessage *bots.Message `json:"botMessage,omitempty"`
+	// OrgID is set on a line of an organisation's bot: a device keeps it
+	// only when it is a member of that organisation too.
+	OrgID string `json:"orgId,omitempty"`
 }
 
 // RuntimeExitPush is pushed when a runtime exits on the Host.

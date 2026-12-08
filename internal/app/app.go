@@ -341,6 +341,9 @@ type App struct {
 	OrgChats    *bots.Chats
 	imports     *bots.Workshop
 	orgIncoming *bots.Workshop
+	// handIdle is the coding cards' turn reports waiting for their home
+	// (codecards.go).
+	handIdle handIdleState
 	// hands are cards' hands: the ones this device runs (for its own cards
 	// or another device's) and the stops waiting for a device (hands.go).
 	hands handsState

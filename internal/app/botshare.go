@@ -52,6 +52,11 @@ const OrgBotDir = "bot-org"
 // contact; its cards show 编码（组织）.
 const OrgCodeID = orgKey + "code"
 
+// MaxOrgPackage caps one bot the organisation distributes: the packages
+// travel in the policy, which Alcove keeps within 1 MiB (Cloister's contract
+// alcove_bots.bots[].package).
+const MaxOrgPackage = 512 << 10
+
 // OrgCodeName is how the board names it.
 const OrgCodeName = "编码（组织）"
 
@@ -64,6 +69,14 @@ type botPolicy struct {
 	Import bool
 	Bots   []orgBotEntry
 	Keys   []ed25519.PublicKey
+	// OrgID is the organisation's id; DevicesOwn is alcove_bots.devices:
+	// own (bots run only on the member's own devices).
+	OrgID      string
+	DevicesOwn bool
+	// Problem is why the organisation's bots did not come with the policy
+	// (alcove_bots.bots_error, set by the cloister plugin when they did not
+	// fit the policy's 1 MiB).
+	Problem string
 	// Broken is set when the policy could not be read: nothing is imported
 	// or distributed until it can.
 	Broken bool
@@ -90,7 +103,9 @@ func (a *App) botPolicy() botPolicy {
 		Bots struct {
 			Enabled *bool         `json:"enabled"`
 			Import  string        `json:"import"`
+			Devices string        `json:"devices"`
 			Bots    []orgBotEntry `json:"bots"`
+			Error   string        `json:"bots_error"`
 		} `json:"alcove_bots"`
 		Plugins struct {
 			Keys []string `json:"org_public_keys"`
@@ -99,15 +114,18 @@ func (a *App) botPolicy() botPolicy {
 	if err := json.Unmarshal(raw, &pol); err != nil {
 		return botPolicy{Member: true, Broken: true}
 	}
-	out.Member = pol.Snapshot.OrgID != ""
+	out.Member, out.OrgID = pol.Snapshot.OrgID != "", pol.Snapshot.OrgID
+	// enabled: false stops the member's own brains (self-made and imported
+	// bots, and importing more); the organisation's bots are not those.
 	if pol.Bots.Enabled != nil && !*pol.Bots.Enabled {
 		out.Own, out.Import = false, false
 	}
 	if pol.Bots.Import == "deny" {
 		out.Import = false
 	}
-	if out.Member && out.Own {
-		out.Bots = pol.Bots.Bots
+	out.DevicesOwn = pol.Bots.Devices == "own"
+	if out.Member {
+		out.Bots, out.Problem = pol.Bots.Bots, pol.Bots.Error
 	}
 	for _, k := range pol.Plugins.Keys {
 		if pk, err := sig.ParsePublicKey(k); err == nil {
@@ -116,6 +134,11 @@ func (a *App) botPolicy() botPolicy {
 	}
 	return out
 }
+
+// OrgBotsProblem is why the organisation's bots did not come with its
+// policy this time ("" when they did): shown where the add-contact pages
+// of distributed bots are.
+func (a *App) OrgBotsProblem() string { return a.botPolicy().Problem }
 
 // ownBotsOff reports whether the policy keeps the member's own bots from
 // running here.
@@ -348,6 +371,10 @@ func (a *App) orgPackages(pol botPolicy) map[string]bots.Package {
 			a.pluginLog("host", "warn", fmt.Sprintf("组织下发的第 %d 个 bot 不是 base64", i+1))
 			continue
 		}
+		if len(data) > MaxOrgPackage {
+			a.pluginLog("host", "warn", fmt.Sprintf("组织下发的第 %d 个 bot 有 %d 字节，超过策略里一个 bot 包的上限 %d 字节（策略整体只能有 1 MiB）", i+1, len(data), MaxOrgPackage))
+			continue
+		}
 		sum := sha256.Sum256(data)
 		if _, err := sig.VerifyDigest(sum[:], []byte(e.Sig), fmt.Sprintf("alcove_bots.bots[%d].sig", i), pol.Keys); err != nil {
 			a.pluginLog("host", "warn", fmt.Sprintf("组织下发的第 %d 个 bot 验签不过：%v", i+1, err))
@@ -408,30 +435,37 @@ func (a *App) syncOrgBots() {
 		}
 		changed = true
 	}
-	list, _ := a.OrgBots.List()
-	for _, b := range list {
-		if _, ok := want[b.ID]; ok {
-			continue
+	// Packages held back because they did not fit the policy are not
+	// withdrawn: the bots already here stay until the policy says so.
+	if pol.Problem == "" {
+		list, _ := a.OrgBots.List()
+		for _, b := range list {
+			if _, ok := want[b.ID]; ok {
+				continue
+			}
+			if err := a.OrgBots.Remove(b.ID, true); err == nil {
+				a.setDistributed(b.ID, "")
+				changed = true
+			}
 		}
-		if err := a.OrgBots.Remove(b.ID, true); err == nil {
-			a.setDistributed(b.ID, "")
-			changed = true
-		}
-	}
-	drafts, _ := a.orgIncoming.Drafts()
-	for _, st := range drafts {
-		if _, ok := want[st.ID]; !ok {
-			_ = a.orgIncoming.Discard(st.ID)
-			changed = true
+		drafts, _ := a.orgIncoming.Drafts()
+		for _, st := range drafts {
+			if _, ok := want[st.ID]; !ok {
+				_ = a.orgIncoming.Discard(st.ID)
+				changed = true
+			}
 		}
 	}
 	// Joining or leaving the organisation, or its policy turning the
 	// member's own bots on or off, changes which bots the brain runs.
-	key := fmt.Sprintf("%t/%t", pol.Member, pol.Own)
+	key := fmt.Sprintf("%t/%t/%s", pol.Member, pol.Own, pol.Problem)
 	a.bots.mu.Lock()
 	moved := a.bots.policy != key
 	a.bots.policy = key
 	a.bots.mu.Unlock()
+	if moved && pol.Problem != "" {
+		a.pluginLog("host", "warn", "组织下发的 bot 这次没有下发："+pol.Problem)
+	}
 	if changed || moved {
 		a.registryChanged()
 	}

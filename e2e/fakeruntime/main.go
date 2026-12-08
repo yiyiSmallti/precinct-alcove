@@ -83,6 +83,15 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 		json.Unmarshal(params, &req)
 		now := time.Now()
 		busy, _ := strconv.Atoi(os.Getenv("FAKE_RUNTIME_BUSY_MS"))
+		// FAKE_RUNTIME_BUSY_FILE, when it holds a number, is the busy time
+		// of the prompts from now on: a test slows one turn down.
+		if f := os.Getenv("FAKE_RUNTIME_BUSY_FILE"); f != "" {
+			if raw, err := os.ReadFile(f); err == nil {
+				if n, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil {
+					busy = n
+				}
+			}
+		}
 		h.mu.Lock()
 		if h.busy == nil {
 			h.busy = map[string]time.Time{}
