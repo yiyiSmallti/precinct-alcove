@@ -296,6 +296,10 @@ type TaskRequest struct {
 	// read-only, ask, workspace or full; "" is the user's default for new
 	// tasks. It only narrows: one looser than the default is refused.
 	Permission string `json:"permission,omitempty"`
+	// Device is a paired device of the user's that runs the task instead
+	// of this one (ADR 0019 决定 3); "" is this device. It runs in that
+	// device's workspace of the same git repository.
+	Device string `json:"device,omitempty"`
 }
 
 // Worktree delivery of coding tasks (ADR 0011 设计 3). A worktree is named

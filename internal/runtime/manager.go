@@ -251,6 +251,18 @@ func (m *Manager) Pin(k Key, on bool) {
 	}
 }
 
+// ByID is the running runtime with id, nil when none.
+func (m *Manager) ByID(id string) *Process {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.procs {
+		if p.ID == id {
+			return p
+		}
+	}
+	return nil
+}
+
 // PinnedKeys lists the keys Pin keeps up.
 func (m *Manager) PinnedKeys() []Key {
 	m.mu.Lock()

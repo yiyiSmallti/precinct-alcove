@@ -155,6 +155,9 @@ type Settings struct {
 	// DefaultPermission is the tier new tasks get (ADR 0018); "" is
 	// permission.Workspace. Full is never a default.
 	DefaultPermission string `json:"defaultPermission,omitempty"`
+	// AcceptRemoteTasks lets other paired devices hand this one plugins'
+	// tasks (ADR 0019 决定 3); off by default.
+	AcceptRemoteTasks bool `json:"acceptRemoteTasks,omitempty"`
 	// ScratchDir is the folder of tasks outside a project (最近会话); ""
 	// is Config.ScratchDir.
 	ScratchDir string `json:"scratchDir,omitempty"`
@@ -308,6 +311,7 @@ type App struct {
 	cancel  context.CancelFunc
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
+	dispatch dispatchState
 	// grants are the workspace tasks the user agreed to (task.start),
 	// loaded on first use.
 	grantsMu sync.Mutex

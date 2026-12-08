@@ -68,6 +68,9 @@ const (
 	MethodReviewList        = "remote.review.list"
 	MethodReviewSend        = "remote.review.send"
 	MethodTaskPermissionSet = "remote.task.permission.set"
+	// ADR 0019 决定 3: a plugin's task handed to another device.
+	MethodDispatchStart = "remote.dispatch.start"
+	MethodDispatchWait  = "remote.dispatch.wait"
 
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
@@ -320,6 +323,26 @@ type DiffRequest struct {
 type ReviewSendRequest struct {
 	DiffRequest
 	Add []review.Comment `json:"add,omitempty"`
+}
+
+// DispatchStartRequest hands a plugin's task.start to this device: it runs
+// in its workspace whose git remote is Repo.
+type DispatchStartRequest struct {
+	Plugin  string              `json:"plugin"`
+	Request sidecar.TaskRequest `json:"request"`
+	Repo    string              `json:"repo"`
+}
+
+// DispatchWaitRequest waits for a handed-over task's turn to end.
+type DispatchWaitRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+}
+
+// DispatchWaitResponse is the turn's last reply, or why it failed.
+type DispatchWaitResponse struct {
+	Text  string `json:"text,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // TaskPermissionRequest sets a task's tier (ADR 0018).

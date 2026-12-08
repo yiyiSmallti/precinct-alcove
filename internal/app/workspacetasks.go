@@ -165,6 +165,11 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	if !pluginSessionID.MatchString(sid) {
 		return sidecar.TaskStart{}, fmt.Errorf("%w: a task id may hold letters, digits and . _ : - only", sidecar.ErrNotPermitted)
 	}
+	// Another device of the user's runs it (ADR 0019 决定 3); the executor
+	// and the tier are that device's to check.
+	if req.Device != "" && req.Device != a.Identity.ID {
+		return a.dispatchStart(ctx, plugin, req, sid)
+	}
 	// The executor must exist before anything is asked: never downgrade.
 	rtKind := a.DefaultRuntimeFor(req.Origin)
 	if req.Executor != "" {
@@ -249,6 +254,12 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 			return sidecar.TaskStart{Reason: reason}, nil
 		}
 	}
+	return a.startIn(ctx, plugin, req, sid, rtKind, tier, ws, orgOwner)
+}
+
+// startIn runs a plugin's task.start in workspace ws, chosen by the user, the
+// plugin's own org workspace (orgOwner), or a device that sent it (dispatch).
+func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskRequest, sid, rtKind, tier, ws string, orgOwner bool) (sidecar.TaskStart, error) {
 	w, err := a.Workspaces.Find(ws)
 	if err != nil {
 		return sidecar.TaskStart{}, err

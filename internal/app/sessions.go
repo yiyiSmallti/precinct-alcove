@@ -87,6 +87,10 @@ func (a *App) promptForPlugin(ctx context.Context, plugin, wsID, sessionID, text
 func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *queueSlot) (string, error) {
 	defer func() { a.queueRelease(slot) }()
 	plugin, wsID, sessionID := entry.plugin, entry.ws, entry.session
+	// A task another device runs takes its follow-ups there (ADR 0019).
+	if msg, ok, err := a.dispatchedPrompt(ctx, sessionID, entry.prompt); ok {
+		return msg, err
+	}
 	if !pluginSessionID.MatchString(sessionID) {
 		return "", fmt.Errorf("%w: plugin session ids look like task-<id>", sidecar.ErrNotPermitted)
 	}
