@@ -123,15 +123,21 @@ func Rel(repoRoot, dir string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-// Create branches base as branch in a new worktree named name under rootDir.
+// Create branches HEAD as branch in a new worktree named name under rootDir.
 func Create(repoRoot, rootDir, name, branch string) (*Info, error) {
+	return CreateAt(repoRoot, rootDir, name, branch, "HEAD")
+}
+
+// CreateAt branches the commit at as branch in a new worktree named name
+// under rootDir.
+func CreateAt(repoRoot, rootDir, name, branch, at string) (*Info, error) {
 	if err := os.MkdirAll(rootDir, 0o700); err != nil {
 		return nil, err
 	}
 	var base string
 	var err, exists error
 	together(
-		func() { base, err = git(repoRoot, "rev-parse", "HEAD") },
+		func() { base, err = git(repoRoot, "rev-parse", "--verify", at+"^{commit}") },
 		func() { _, exists = git(repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch) },
 	)
 	if err != nil {

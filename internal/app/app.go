@@ -259,7 +259,9 @@ type App struct {
 	// task.start, so two concurrent same-name tasks share one worktree.
 	wtMu   sync.Mutex
 	grants []TaskGrant
-	inbox  inboxFiles
+	// delivery is the coding tasks' commit/publish service (codedelivery.go).
+	delivery *codeDelivery
+	inbox    inboxFiles
 	// preview is what plugins registered with the window (preview.go).
 	preview previewState
 	// panel is the task_source plugins' pushed tasks (paneltasks.go).
@@ -367,6 +369,7 @@ func New(cfg Config) (*App, error) {
 	a.Mesh = m
 	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
+	a.delivery = &codeDelivery{a: a}
 	a.Sidecars = &sidecar.Manager{
 		OnState:       a.sidecarState,
 		AlcoveVersion: cfg.AlcoveVersion,
@@ -389,6 +392,7 @@ func New(cfg Config) (*App, error) {
 			PromptSession:     a.promptForPlugin,
 			CancelSession:     a.cancelForPlugin,
 			StartTask:         a.startTask,
+			Delivery:          a.delivery,
 			KeychainRef:       a.keychainRef,
 			Log:               a.pluginLog,
 			Market:            market{a},
