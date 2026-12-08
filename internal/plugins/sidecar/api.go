@@ -84,7 +84,8 @@ type Services struct {
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 	// Layers serves the owner plugin's session-layer calls (ADR 0015):
-	// layers.purge, layers.flush and layers.state, each with workspaceId.
+	// layers.purge, layers.flush, layers.state and layers.snapshot (with
+	// sessionId too), each with workspaceId.
 	Layers func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 	// Sessions serves the session_export capability (Charter ADR 0013):
 	// sessions.configure, sessions.list and sessions.read on the
@@ -276,6 +277,13 @@ type TaskRequest struct {
 	// its workspace is reused without asking the user again (ADR 0008:
 	// sub-Tickets reuse the first confirmation).
 	ReuseOf string `json:"reuseOf,omitempty"`
+	// LayerFrom is the id of an earlier accepted task.start of this
+	// plugin in the same workspace: where the workspace runs sessions in
+	// session layers, the new task's layer goes on from that task's latest
+	// commit with the folder as it is now brought in (ADR 0015 决定 7, a
+	// file Issue redone on a new base). A conflict between them, or that
+	// layer gone, starts from the folder; the session record says which.
+	LayerFrom string `json:"layerFrom,omitempty"`
 	// WorkspaceID is the caller's own attached workspace to run in: the
 	// owner needs no confirmation (ADR 0008 决定 8). Others' workspaces
 	// still go through the user.
@@ -554,6 +562,7 @@ var methodCaps = map[string]string{
 	"layers.purge":               "provider_endpoint",
 	"layers.flush":               "provider_endpoint",
 	"layers.state":               "provider_endpoint",
+	"layers.snapshot":            "provider_endpoint",
 	"task.start":                 "workspace_task",
 	"worktree.commit":            "workspace_task",
 	"worktree.publish":           "workspace_task",
@@ -1053,7 +1062,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		p.log(q.Level, q.Msg)
 		return map[string]any{}, nil
-	case "layers.purge", "layers.flush", "layers.state":
+	case "layers.purge", "layers.flush", "layers.state", "layers.snapshot":
 		if svc.Layers == nil {
 			return nil, unavailable(method)
 		}
