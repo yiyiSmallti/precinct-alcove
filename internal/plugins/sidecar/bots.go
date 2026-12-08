@@ -55,6 +55,15 @@ func botsRequest(ctx context.Context, svc BotService, plugin, method string, raw
 			return nil, err
 		}
 		return map[string]any{"card": c}, nil
+	case "bots.make":
+		var q struct {
+			Bot string `json:"bot"`
+			Op  string `json:"op"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || q.Bot == "" || q.Op == "" {
+			return nil, invalid(errors.New("bots.make needs bot and op"))
+		}
+		return svc.Make(ctx, plugin, q.Bot, raw)
 	case "cards.list":
 		var q struct {
 			Assignee string `json:"assignee"`

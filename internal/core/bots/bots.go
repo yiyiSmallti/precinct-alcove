@@ -355,6 +355,28 @@ func (s *Store) Seed() error {
 		done = append(done, id)
 		changed = true
 	}
+	// A first-party bot seeded by an older Alcove takes the newer bot.json
+	// (造 bot's bot_make came in B5); its SOUL, which the owner may have
+	// changed, stays.
+	for _, e := range entries {
+		id := e.Name()
+		raw, err := firstParty.ReadFile("firstparty/" + id + "/bot.json")
+		if err != nil {
+			continue
+		}
+		var d Def
+		if json.Unmarshal(raw, &d) != nil {
+			continue
+		}
+		cur, err := s.Get(id)
+		if err != nil || cur.Source != SourceFirstParty || cur.Version >= d.Version {
+			continue
+		}
+		d.Home = cur.Home
+		if _, err := s.Put(d, ""); err != nil {
+			return err
+		}
+	}
 	if changed {
 		return fsutil.WriteJSON(seeded, done, 0o600)
 	}
