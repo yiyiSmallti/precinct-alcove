@@ -193,6 +193,9 @@ type approval struct {
 	cancel chan struct{}
 	// term is set on a terminal session's permission request.
 	term *termAsk
+	// answered is set the moment the user answers: the slip leaves at
+	// once, before the runtime (or the remote device) takes the answer.
+	answered bool
 }
 
 type question struct {
@@ -203,6 +206,7 @@ type question struct {
 	custom    []string
 	answer    chan []alrt.Answer
 	cancel    chan struct{}
+	answered  bool // as approval's
 }
 
 type credForm struct {

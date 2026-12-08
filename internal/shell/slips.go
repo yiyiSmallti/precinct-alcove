@@ -102,10 +102,12 @@ func firstString(raw string, keys ...string) string {
 	return ""
 }
 
-// answer gives an approval its outcome, once.
+// answer gives an approval its outcome, once. The slip leaves at once
+// (answered); the request itself goes when the runtime takes the answer.
 func answer(a *approval, outcome string) {
 	select {
 	case a.answer <- outcome:
+		a.answered = true
 	default: // already answered
 	}
 }
@@ -174,6 +176,7 @@ func questionCard(c *ui.Context, pal *palette, q *question) {
 			}
 			select {
 			case q.answer <- out:
+				q.answered = true
 			default:
 			}
 		})

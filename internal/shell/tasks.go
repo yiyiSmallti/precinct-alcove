@@ -281,12 +281,12 @@ func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 		return v.tasks[sid] == nil && (t == nil && v.current == "" || t != nil && v.current == t.meta.ID)
 	}
 	for _, a := range v.approvals {
-		if mine(a.req.SessionID) {
+		if !a.answered && mine(a.req.SessionID) {
 			as = append(as, a)
 		}
 	}
 	for _, q := range v.questions {
-		if mine(q.req.SessionID) {
+		if !q.answered && mine(q.req.SessionID) {
 			qs = append(qs, q)
 		}
 	}
@@ -299,12 +299,12 @@ func (v *wsView) waiting(t *taskView) bool {
 		return true
 	}
 	for _, a := range v.approvals {
-		if a.req.SessionID == t.meta.ID {
+		if !a.answered && a.req.SessionID == t.meta.ID {
 			return true
 		}
 	}
 	for _, q := range v.questions {
-		if q.req.SessionID == t.meta.ID {
+		if !q.answered && q.req.SessionID == t.meta.ID {
 			return true
 		}
 	}

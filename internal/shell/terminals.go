@@ -763,7 +763,7 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out strin
 // termAsking reports whether a permission card of tk is open.
 func (s *Shell) termAsking(v *wsView, tk *taskView) bool {
 	for _, a := range v.approvals {
-		if a.term != nil && a.term.tk == tk {
+		if a.term != nil && a.term.tk == tk && !a.answered {
 			return true
 		}
 	}

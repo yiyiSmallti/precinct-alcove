@@ -490,22 +490,31 @@ func (s *Shell) attachRemoteApprovalLocked(pa mesh.PendingApproval) {
 	rc := s.remote.activeClient
 	reqID := pa.Request.RequestID
 	go func() {
-		var outcome string
-		select {
-		case outcome = <-a.answer:
-		case <-a.cancel:
-			return
-		}
-		if rc == nil {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := rc.Call(ctx, mesh.MethodApprovalAnswer, mesh.ApprovalAnswerRequest{
-			RequestID: reqID,
-			Outcome:   outcome,
-		}, nil); err != nil {
-			s.post(func() { s.notice = "远程审批提交失败：" + describe(err) })
+		// The slip left when the user answered; if the device does not take
+		// the answer it comes back, to be answered again.
+		for {
+			var outcome string
+			select {
+			case outcome = <-a.answer:
+			case <-a.cancel:
+				return
+			}
+			if rc == nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			err := rc.Call(ctx, mesh.MethodApprovalAnswer, mesh.ApprovalAnswerRequest{
+				RequestID: reqID,
+				Outcome:   outcome,
+			}, nil)
+			cancel()
+			if err == nil {
+				return
+			}
+			s.post(func() {
+				a.answered = false
+				s.notice = "远程审批提交失败：" + describe(err)
+			})
 		}
 	}()
 }
@@ -542,20 +551,28 @@ func (s *Shell) attachRemoteQuestionLocked(pq mesh.PendingQuestion) {
 	rc := s.remote.activeClient
 	reqID := pq.Request.RequestID
 	go func() {
-		select {
-		case answers := <-q.answer:
-			if rc == nil {
+		for {
+			select {
+			case answers := <-q.answer:
+				if rc == nil {
+					return
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				err := rc.Call(ctx, mesh.MethodQuestionAnswer, mesh.QuestionAnswerRequest{
+					RequestID: reqID,
+					Answers:   answers,
+				}, nil)
+				cancel()
+				if err == nil {
+					return
+				}
+				s.post(func() {
+					q.answered = false
+					s.notice = "远程回答提交失败：" + describe(err)
+				})
+			case <-q.cancel:
 				return
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := rc.Call(ctx, mesh.MethodQuestionAnswer, mesh.QuestionAnswerRequest{
-				RequestID: reqID,
-				Answers:   answers,
-			}, nil); err != nil {
-				s.post(func() { s.notice = "远程回答提交失败：" + describe(err) })
-			}
-		case <-q.cancel:
 		}
 	}()
 }
