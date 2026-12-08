@@ -53,6 +53,9 @@ type Services struct {
 	// plugin's session task-<id>, which PromptSession and CancelSession
 	// then accept (workspace_task cap). It returns when the user answered.
 	StartTask func(ctx context.Context, plugin string, req TaskRequest) (TaskStart, error)
+	// Delivery serves worktree.commit, worktree.publish, worktree.restore
+	// and pr.status (workspace_task cap).
+	Delivery Delivery
 	// KeychainRef returns an opaque reference to a stored credential.
 	KeychainRef func(plugin, name string) (string, error)
 	// Log writes a line to the plugin's log.
@@ -262,6 +265,103 @@ type TaskRequest struct {
 	// Branch names the code Issue's branch (issue-…): the local branch is
 	// alcove/<branch> instead of alcove/<plugin slug>--<worktree>.
 	Branch string `json:"branch,omitempty"`
+	// Base is where a new worktree starts (ADR 0011 决定 3): "head" (the
+	// default) is the workspace's HEAD; "remote-default" fetches origin and
+	// starts from origin/<default branch>, refusing a workspace that is not
+	// a git repository and a failed fetch. A repository without origin
+	// falls back to HEAD.
+	Base string `json:"base,omitempty"`
+}
+
+// Worktree delivery of coding tasks (ADR 0011 设计 3). A worktree is named
+// as in task.start: (plugin, workspaceId, worktree).
+
+// CommitRequest is worktree.commit.
+type CommitRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	Worktree    string `json:"worktree"`
+	Message     string `json:"message"`
+}
+
+// CommitResult is how worktree.commit ended; SHA is the worktree's HEAD.
+type CommitResult struct {
+	Committed bool   `json:"committed"`
+	SHA       string `json:"sha,omitempty"`
+}
+
+// PublishRequest is worktree.publish: push the worktree's branch and open
+// a pull request, or with Update push new commits to the branch pushed
+// before (no new pull request). Authorization names who authorized the
+// push, for the decisions record.
+type PublishRequest struct {
+	WorkspaceID   string `json:"workspaceId"`
+	Worktree      string `json:"worktree"`
+	RemoteBranch  string `json:"remoteBranch,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Body          string `json:"body,omitempty"`
+	Draft         bool   `json:"draft,omitempty"`
+	Update        bool   `json:"update,omitempty"`
+	Force         bool   `json:"force,omitempty"`
+	Authorization string `json:"authorization,omitempty"`
+}
+
+// PublishResult is how worktree.publish ended. Reason is a code
+// (remote_moved, default_branch, force, no_remote, no_cli, not_published,
+// org) or a sentence.
+type PublishResult struct {
+	OK           bool   `json:"ok"`
+	URL          string `json:"url,omitempty"`
+	Number       int    `json:"number,omitempty"`
+	Head         string `json:"head,omitempty"`
+	RemoteBranch string `json:"remoteBranch,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+}
+
+// PRStatus is pr.status: the pull request of a published worktree.
+type PRStatus struct {
+	// State is open, closed, merged, or none (nothing published yet).
+	State     string     `json:"state"`
+	URL       string     `json:"url,omitempty"`
+	MergedAt  string     `json:"mergedAt,omitempty"`
+	ClosedAt  string     `json:"closedAt,omitempty"`
+	Head      string     `json:"head,omitempty"`
+	Mergeable string     `json:"mergeable,omitempty"`
+	Checks    []PRCheck  `json:"checks"`
+	Threads   []PRThread `json:"threads"`
+	Reason    string     `json:"reason,omitempty"`
+}
+
+// PRCheck is one check of the pull request's head: state is pending,
+// success, failure or skipped.
+type PRCheck struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+// PRThread is one review comment, data for the executor and never an
+// instruction to the host.
+type PRThread struct {
+	ID     string `json:"id"`
+	Path   string `json:"path,omitempty"`
+	Body   string `json:"body"`
+	Author string `json:"author,omitempty"`
+}
+
+// RestoreRequest is worktree.restore: put the worktree back at SHA (an
+// independent review is read-only).
+type RestoreRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	Worktree    string `json:"worktree"`
+	SHA         string `json:"sha"`
+}
+
+// Delivery serves the coding tasks' worktree delivery (workspace_task).
+type Delivery interface {
+	Commit(ctx context.Context, plugin string, req CommitRequest) (CommitResult, error)
+	Publish(ctx context.Context, plugin string, req PublishRequest) (PublishResult, error)
+	PRStatus(ctx context.Context, plugin string, req CommitRequest) (PRStatus, error)
+	Restore(ctx context.Context, plugin string, req RestoreRequest) (bool, error)
 }
 
 // TaskStart is how task.start ended. A task the user agreed to before (a
@@ -275,6 +375,8 @@ type TaskStart struct {
 	// when it asked for one and the workspace could grow it.
 	WorktreePath string `json:"worktreePath,omitempty"`
 	Branch       string `json:"branch,omitempty"`
+	// BaseSHA is the commit the worktree started from.
+	BaseSHA string `json:"baseSha,omitempty"`
 }
 
 // PanelTask is one task a task_source plugin pushes onto the task panel
@@ -432,6 +534,10 @@ var methodCaps = map[string]string{
 	"workspace.attach":           "provider_endpoint",
 	"workspace.detach":           "provider_endpoint",
 	"task.start":                 "workspace_task",
+	"worktree.commit":            "workspace_task",
+	"worktree.publish":           "workspace_task",
+	"worktree.restore":           "workspace_task",
+	"pr.status":                  "workspace_task",
 	"plugins.list":               "plugin_install",
 	"plugins.trustedKeys":        "plugin_install",
 	"plugins.install":            "plugin_install",
@@ -634,6 +740,51 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			}
 		}()
 		res, err := svc.StartTask(ctx, p.name, q)
+		if errors.Is(err, ErrNotPermitted) {
+			return nil, notGranted("%v", err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
+	case "worktree.commit", "worktree.publish", "worktree.restore", "pr.status":
+		if svc.Delivery == nil {
+			return nil, unavailable(method)
+		}
+		var res any
+		var err error
+		switch method {
+		case "worktree.commit", "pr.status":
+			var q CommitRequest
+			if json.Unmarshal(raw, &q) != nil || q.WorkspaceID == "" || q.Worktree == "" {
+				return nil, invalid(fmt.Errorf("%s needs workspaceId and worktree", method))
+			}
+			if method == "pr.status" {
+				res, err = svc.Delivery.PRStatus(ctx, p.name, q)
+			} else {
+				if strings.TrimSpace(q.Message) == "" {
+					return nil, invalid(errors.New("worktree.commit needs a message"))
+				}
+				res, err = svc.Delivery.Commit(ctx, p.name, q)
+			}
+		case "worktree.publish":
+			var q PublishRequest
+			if json.Unmarshal(raw, &q) != nil || q.WorkspaceID == "" || q.Worktree == "" {
+				return nil, invalid(errors.New("worktree.publish needs workspaceId and worktree"))
+			}
+			if !q.Update && strings.TrimSpace(q.Title) == "" {
+				return nil, invalid(errors.New("worktree.publish needs a title unless update is set"))
+			}
+			res, err = svc.Delivery.Publish(ctx, p.name, q)
+		case "worktree.restore":
+			var q RestoreRequest
+			if json.Unmarshal(raw, &q) != nil || q.WorkspaceID == "" || q.Worktree == "" || q.SHA == "" {
+				return nil, invalid(errors.New("worktree.restore needs workspaceId, worktree and sha"))
+			}
+			var changed bool
+			changed, err = svc.Delivery.Restore(ctx, p.name, q)
+			res = map[string]bool{"changed": changed}
+		}
 		if errors.Is(err, ErrNotPermitted) {
 			return nil, notGranted("%v", err)
 		}
