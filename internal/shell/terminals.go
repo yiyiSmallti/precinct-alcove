@@ -1,0 +1,1204 @@
+package shell
+
+// Terminal sessions (ADR 0014): the user's own claude, codex or login shell
+// in a pseudo-terminal of the MyGo terminal plugin, listed with the tasks.
+// Under them is always the real TUI process; over it two views, the
+// conversation (from the agent's transcript and hooks, drawn as a task's)
+// and the terminal itself, one button apart.
+//
+// Ways this can go wrong, and what guards against each:
+//   - the view's entries and the TUI disagree: the conversation is only ever
+//     the transcript's lines and the hooks' events, never the screen;
+//   - a message typed in the conversation lands in a dialog of the TUI:
+//     while the TUI waits on the user (a notification, OSC 9, the bell, no
+//     SessionStart after launch) the composer is paused;
+//   - a permission is decided by Alcove when the user did not: the hook
+//     waits for the user's click; no click, no answer, and the TUI asks;
+//   - two processes write one agent session: a session resumes only once
+//     its own process is gone (one terminal per session record);
+//   - Alcove's own variables or API keys leak into the user's program:
+//     termsess.Launch unsets them before exec;
+//   - quitting Alcove leaves programs running: quitting asks, then hangs up
+//     every session (SIGHUP), keeping each terminal's scrollback;
+//   - the transcript is in a format this version does not read: the view
+//     says so and the session falls back to the terminal view.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	vterm "github.com/egoist/mygo/plugins/terminal"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
+)
+
+// Views of a terminal session.
+const (
+	viewConversation = "conversation"
+	viewTerminal     = "terminal"
+)
+
+// draftTerminal marks a destination of the new task page that opens a
+// terminal session: "terminal:claude", "terminal:codex".
+const draftTerminal = "terminal:"
+
+// startupGrace is how long after launch a program has to start its
+// session (SessionStart) before Alcove takes it that the TUI waits on the
+// user: a first login, trusting the folder or Alcove's hooks.
+var startupGrace = 8 * time.Second
+
+// codexReady tells from codex's screen that its TUI is ready for a
+// message: the foot of its input shows, and no dialog of its startup
+// (trusting the folder, reviewing hooks, which draw over the input) waits
+// for a key. Codex (0.174) runs no SessionStart hook for its session until
+// the first turn, so its session counts as started at this, or at its
+// first hook.
+func codexReady(screen string) bool {
+	return strings.Contains(screen, "for shortcuts") && !codexDialog(screen)
+}
+
+// codexDialog tells that one of codex's own dialogs waits for a key: its
+// startup dialogs, which may come after the input shows (reviewing hooks),
+// and those of a turn. The conversation view cannot answer them.
+func codexDialog(screen string) bool {
+	return strings.Contains(screen, "enter confirm") || strings.Contains(screen, "enter continue")
+}
+
+// codexSettle is how long codex's input has to show with no dialog over
+// it before its session counts as started.
+var codexSettle = 3 * time.Second
+
+// codexWaits is why a session waits while codexDialog holds.
+const codexWaits = "Codex 在终端里等你确认（信任文件夹、hooks 或它自己的提问）"
+
+// termState is a terminal session's live state, on its task view.
+type termState struct {
+	term   *vterm.Terminal // the running program; nil once it ended
+	hist   *vterm.Terminal // the scrollback of a session that ended
+	hooks  *termsess.Server
+	conv   *termsess.Conversation
+	tail   *termsess.Tail
+	rec    *termsess.Records
+	dir    string // where the program runs
+	stop   chan struct{}
+	gen    int // counts launches; callbacks of an earlier one are dropped
+	starts int // programs started, for the e2e's pid check
+
+	launching bool
+	started   time.Time
+	// sessionStarted is set once the program's SessionStart hook came.
+	sessionStarted bool
+	// needsTerminal is set while the TUI waits on the user for something
+	// the conversation cannot draw; why says what, as far as Alcove knows.
+	needsTerminal bool
+	why           string
+	// lastStop is when the latest turn ended: a bell or notification just
+	// after it is the turn's own, not a TUI waiting.
+	lastStop time.Time
+	// unreadable is why the transcript cannot be shown, "" when it can.
+	unreadable string
+	// missing is set when the login shell does not find the program: the
+	// view shows how to install it.
+	missing  bool
+	checking bool
+	// installing runs the install command in this session's terminal.
+	installing bool
+	// pending are the permission requests answered in the terminal, to be
+	// resolved from the transcript (ADR 0013 §3).
+	pending []termPending
+	err     string
+	// changes is the side panel's 改动: git's view of the session's
+	// folder, and the patch of each file opened in it.
+	changes     []termChange
+	changesAt   time.Time
+	changesBusy bool
+	patches     map[string]string
+}
+
+type termPending struct {
+	reqID, tool string
+	input       json.RawMessage
+	after       int // entries the conversation had when it was asked
+	// entry is the tool call asked about when the conversation already
+	// had it; its result decides, not a later call's.
+	entry *events.Entry
+}
+
+type termChange struct{ code, path string }
+
+// termAsk is a permission request of a terminal session's hook, on an
+// approval card.
+type termAsk struct {
+	tk    *taskView
+	hook  *termsess.Hook
+	tool  string
+	input json.RawMessage
+	asked int // entries when asked
+	// entry is the unfinished call of tool the conversation already had
+	// when asked, or nil.
+	entry *events.Entry
+}
+
+// isTerminal reports whether tk is a terminal session.
+func (tk *taskView) isTerminal() bool { return tk != nil && tk.meta.Terminal != nil }
+
+// termView is the view the session shows: the conversation unless the user
+// last chose the terminal, a shell (no transcript) or an unreadable
+// transcript.
+func termView(tk *taskView) string {
+	if tk.meta.Terminal.Program == termsess.Shell {
+		return viewTerminal
+	}
+	if tk.meta.Terminal.View == viewTerminal || tk.term != nil && tk.term.unreadable != "" {
+		return viewTerminal
+	}
+	return viewConversation
+}
+
+// attachTerminal gives a terminal session's view its state, from what was
+// saved: the conversation as last seen (re-read from the transcript when
+// shown) and, for a session that was running when Alcove quit, that it
+// ended then.
+func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
+	ts := &termState{dir: terminalDir(v, tk), rec: &termsess.Records{Dir: s.App.TerminalDir(tk.meta.ID)}, patches: map[string]string{}}
+	tk.term = ts
+	ts.conv = termsess.NewConversation(tk.meta.Terminal.Program)
+	if !tk.meta.Terminal.Exited {
+		// Alcove quit (or crashed) with it running: it was hung up then.
+		tk.meta.Terminal.Exited = true
+		if tk.meta.Terminal.EndedAt.IsZero() {
+			tk.meta.Terminal.EndedAt = tk.meta.UpdatedAt
+		}
+		s.saveTask(v, tk)
+	}
+	tk.session.Status = "idle"
+	s.reloadTranscript(v, tk)
+}
+
+// terminalDir is where a session's program runs: its worktree, or the
+// workspace's folder.
+func terminalDir(v *wsView, tk *taskView) string {
+	return taskDir(v, tk)
+}
+
+// transcriptPath is where the session's agent writes its transcript, as
+// far as Alcove knows yet.
+func transcriptPath(tk *taskView, dir string) string {
+	t := tk.meta.Terminal
+	switch {
+	case t.Transcript != "":
+		return t.Transcript
+	case t.Program == termsess.Claude && t.AgentSession != "":
+		return termsess.ClaudeTranscript(dir, t.AgentSession)
+	}
+	return ""
+}
+
+// reloadTranscript reads the whole transcript again, in the background,
+// into a fresh conversation (a session reopened after a restart).
+func (s *Shell) reloadTranscript(v *wsView, tk *taskView) {
+	ts := tk.term
+	path := transcriptPath(tk, ts.dir)
+	if path == "" {
+		return
+	}
+	program := tk.meta.Terminal.Program
+	go func() {
+		conv := termsess.NewConversation(program)
+		tail := &termsess.Tail{Path: path}
+		for {
+			lines, _, err := tail.Read()
+			if err != nil {
+				s.post(func() { ts.unreadable = "读不了这个会话的转录：" + describe(err) })
+				return
+			}
+			if len(lines) == 0 {
+				break
+			}
+			for _, l := range lines {
+				conv.Feed(l)
+			}
+		}
+		s.post(func() {
+			s.withLocalState(func() {
+				if tk.term != ts || ts.term != nil {
+					return // a launch took over
+				}
+				ts.conv, ts.tail = conv, tail
+				s.showConversation(v, tk)
+			})
+		})
+	}()
+}
+
+// showConversation puts the conversation's entries on the task view.
+func (s *Shell) showConversation(v *wsView, tk *taskView) {
+	ts := tk.term
+	tk.session.Entries = ts.conv.Entries
+	if ts.conv.Unreadable() && ts.unreadable == "" {
+		ts.unreadable = fmt.Sprintf("这个 %s 版本的转录格式 Alcove 读不懂，已换成终端视图；终端照常可用。", termsess.Title(tk.meta.Terminal.Program))
+	}
+	if ts.conv.Program == termsess.Codex && ts.term != nil {
+		if ts.conv.Running {
+			tk.session.Status = "running"
+		} else if tk.session.Status == "running" && ts.conv.Known > 0 {
+			tk.session.Status = "idle"
+		}
+	}
+	title := ts.conv.Title
+	if title == "" {
+		for _, e := range ts.conv.Entries {
+			if e.Kind == events.User {
+				title = titleFrom(e.Text)
+				break
+			}
+		}
+	}
+	if title != "" && title != tk.meta.Title {
+		tk.meta.Title = title
+		s.saveTask(v, tk)
+	}
+	s.resolvePending(v, tk)
+}
+
+// newTerminal adds a terminal session running program to v and starts it;
+// first, when set, is its first message.
+func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first string) *taskView {
+	id := "term-" + newID()[:16]
+	meta := tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
+		Terminal: &tasks.Terminal{Program: program, RepoSession: uuid4(), View: viewConversation}}
+	if program == termsess.Claude {
+		meta.Terminal.AgentSession = uuid4()
+	}
+	if program == termsess.Shell {
+		meta.Terminal.View = viewTerminal
+	}
+	tk := s.addTask(v, meta)
+	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id)}, patches: map[string]string{}}
+	tk.term.conv = termsess.NewConversation(program)
+	v.current = id
+	s.focus(v.ws.ID)
+	s.launchTerminal(v, tk, false, worktree, first)
+	return tk
+}
+
+// launchTerminal starts the session's program: new, or resuming the agent's
+// session. It checks the organization's rules and that the login shell
+// finds the program first; a new session in its own worktree gets it.
+func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, first string) {
+	ts := tk.term
+	if ts.term != nil || ts.launching {
+		return
+	}
+	ts.launching, ts.err, ts.missing = true, "", false
+	ts.gen++
+	gen := ts.gen
+	wsRec, meta := v.ws, *tk.meta.Terminal
+	id := tk.meta.ID
+	go func() {
+		// The first message stays in the input when the program does not
+		// start, to send once it does.
+		keep := func() {
+			if first != "" && tk.input == "" {
+				tk.input = first
+			}
+		}
+		fail := func(msg string) {
+			s.post(func() {
+				ts.launching = false
+				ts.err = msg
+				keep()
+			})
+		}
+		ctx := context.Background()
+		if why := s.App.TerminalCheck(ctx, wsRec.ID, meta.Program); why != "" {
+			fail(why)
+			return
+		}
+		if meta.Program != termsess.Shell && termsess.Find(ctx, meta.Program) == "" {
+			s.post(func() {
+				ts.launching, ts.missing = false, true
+				keep()
+			})
+			return
+		}
+		if worktree && wsRec.OwnerName() == workspace.Personal {
+			wt, err := s.App.PrepareWorktree(&wsRec, id)
+			if err != nil {
+				fail("创建 worktree 失败：" + describe(err))
+				return
+			}
+			s.post(func() {
+				tk.meta.Worktree = wt
+				s.saveTask(v, tk)
+			})
+		}
+		s.post(func() { s.withLocalState(func() { s.startProgram(v, tk, gen, resume, first) }) })
+	}()
+}
+
+// startProgram makes the pseudo-terminal and the hook socket (UI thread).
+func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, first string) {
+	ts := tk.term
+	if ts.gen != gen {
+		return
+	}
+	ts.launching = false
+	meta := tk.meta.Terminal
+	ts.dir = terminalDir(v, tk)
+	dir := s.App.TerminalDir(tk.meta.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		ts.err = "无法准备会话目录：" + describe(err)
+		return
+	}
+	server, err := termsess.Listen(dir, func(h *termsess.Hook) {
+		s.post(func() { s.withLocalState(func() { s.terminalHook(v, tk, gen, h) }) })
+	})
+	if err != nil {
+		ts.err = "无法打开 hook 套接字：" + describe(err)
+		return
+	}
+	node, hookFile, err := s.App.TerminalHook()
+	if err != nil {
+		node, hookFile = "", ""
+	}
+	l := termsess.Launch{Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
+		SettingsFile: filepath.Join(dir, termsess.SettingsName), AgentSession: meta.AgentSession, Resume: resume}
+	if meta.Program == termsess.Claude && hookFile != "" {
+		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
+			server.Close()
+			ts.err = "无法写入 hook 设置：" + describe(err)
+			return
+		}
+	}
+	var font vterm.Font
+	if s.settings.Appearance.CodeFont != "" {
+		font.Family = s.settings.Appearance.CodeFont
+	}
+	var term *vterm.Terminal
+	term, err = vterm.New(vterm.Options{
+		Command: l.Command(), Dir: ts.dir, Env: l.Env(), Font: font,
+		OnNotify: func(title, body string) {
+			s.post(func() {
+				s.withLocalState(func() { s.terminalAttention(v, tk, gen, strings.TrimSpace(title+" "+body)) })
+			})
+		},
+		OnBell: func() {
+			s.post(func() { s.withLocalState(func() { s.terminalAttention(v, tk, gen, "") }) })
+		},
+		OnTitle: func(title string) {
+			s.post(func() {
+				s.withLocalState(func() {
+					if ts.gen == gen && meta.Program == termsess.Shell && strings.TrimSpace(title) != "" && tk.meta.Title != title {
+						tk.meta.Title = clip(strings.TrimSpace(title), 60)
+						s.saveTask(v, tk)
+					}
+				})
+			})
+		},
+		OnExit: func(code int) {
+			s.post(func() { s.withLocalState(func() { s.terminalExited(v, tk, gen, code) }) })
+		},
+		OpenLink: func(link string) bool {
+			if strings.Contains(link, "://") || strings.HasPrefix(link, "mailto:") {
+				return false // the system opens URLs
+			}
+			s.post(func() { s.openPath(v.ws.ID, absIn(ts.dir, stripLine(link))) })
+			return true
+		},
+	})
+	if err != nil {
+		server.Close()
+		ts.err = "无法打开终端：" + describe(err)
+		return
+	}
+	ts.term, ts.hooks, ts.hist = term, server, nil
+	ts.starts++
+	ts.started = time.Now()
+	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
+	ts.stop = make(chan struct{})
+	meta.Exited, meta.ExitCode, meta.EndedAt = false, 0, time.Time{}
+	if !resume {
+		ts.conv = termsess.NewConversation(meta.Program)
+		ts.tail = nil
+		tk.session.Entries = nil
+	}
+	tk.session.Status = "idle"
+	tk.meta.UpdatedAt = time.Now().UTC()
+	s.saveTask(v, tk)
+	s.saveTerminalManifest(v, tk)
+	if meta.Program != termsess.Shell {
+		go s.followTranscript(v, tk, gen, ts.stop)
+		go func(stop chan struct{}) {
+			startup := fmt.Sprintf("%s 还没准备好：可能要先登录，或确认信任这个文件夹、Alcove 的 hooks。请在终端里完成，完成后切回对话。", termsess.Title(meta.Program))
+			grace := time.After(startupGrace)
+			var readySince time.Time // codex's input up, no dialog over it
+			tick := time.NewTicker(500 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-grace:
+					grace = nil
+					s.post(func() {
+						s.withLocalState(func() {
+							if ts.gen == gen && ts.term != nil && !ts.sessionStarted && !ts.needsTerminal {
+								ts.needsTerminal, ts.why = true, startup
+							}
+						})
+					})
+				case <-tick.C:
+				}
+				done := false
+				s.now(func() {
+					if ts.gen != gen || ts.term == nil {
+						done = true
+						return
+					}
+					if meta.Program != termsess.Codex {
+						// Claude Code says it all with hooks.
+						done = ts.sessionStarted
+						return
+					}
+					// Codex is watched for as long as it runs.
+					screen := ts.term.Text()
+					// Its review of new hooks comes a moment after the input
+					// shows, and would take a message sent then: the input
+					// has to stay up a while.
+					if !codexReady(screen) {
+						readySince = time.Time{}
+					} else if readySince.IsZero() {
+						readySince = time.Now()
+					}
+					if !ts.sessionStarted && !readySince.IsZero() && time.Since(readySince) >= codexSettle {
+						ts.sessionStarted = true
+						if ts.needsTerminal && ts.why == startup {
+							ts.needsTerminal, ts.why = false, ""
+						}
+					}
+					switch dialog := codexDialog(screen); {
+					case dialog && !ts.needsTerminal && !s.termAsking(v, tk):
+						ts.needsTerminal, ts.why = true, codexWaits
+					case !dialog && ts.needsTerminal && ts.why == codexWaits:
+						ts.needsTerminal, ts.why = false, ""
+					}
+				})
+				if done {
+					return
+				}
+			}
+		}(ts.stop)
+	}
+	if first != "" {
+		// The first message goes once the program has started its
+		// session and draws its input.
+		go func(stop chan struct{}) {
+			deadline := time.Now().Add(30 * time.Second)
+			for time.Now().Before(deadline) {
+				ready := false
+				s.now(func() { ready = ts.gen == gen && ts.sessionStarted })
+				if ready {
+					time.Sleep(300 * time.Millisecond)
+					s.post(func() { s.withLocalState(func() { s.terminalSend(v, tk, first) }) })
+					return
+				}
+				select {
+				case <-stop:
+					return
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+			s.post(func() {
+				tk.input = first
+				ts.err = "程序没有在 30 秒内准备好，第一句话留在了输入框里。"
+			})
+		}(ts.stop)
+	}
+}
+
+// stripLine drops a path's :line:col.
+func stripLine(p string) string {
+	for i := 0; i < 2; i++ {
+		j := strings.LastIndexByte(p, ':')
+		if j <= 0 || strings.Trim(p[j+1:], "0123456789") != "" || j == len(p)-1 {
+			break
+		}
+		p = p[:j]
+	}
+	return p
+}
+
+// followTranscript reads the transcript as it grows, until the session
+// ends (and then once more).
+func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan struct{}) {
+	ts := tk.term
+	var program, dir string
+	var since time.Time
+	s.now(func() { program, dir, since = tk.meta.Terminal.Program, ts.dir, ts.started })
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	var tail *termsess.Tail
+	read := func() {
+		var path string
+		s.now(func() {
+			if ts.gen == gen {
+				path = transcriptPath(tk, dir)
+				if ts.tail != nil && ts.tail.Path == path {
+					tail = ts.tail
+				}
+			}
+		})
+		if path == "" && program == termsess.Codex {
+			if p, id := termsess.FindCodexTranscript(dir, since); p != "" {
+				path = p
+				s.post(func() {
+					if ts.gen == gen && tk.meta.Terminal.Transcript == "" {
+						tk.meta.Terminal.Transcript, tk.meta.Terminal.AgentSession = p, id
+						s.saveTask(v, tk)
+						s.saveTerminalManifest(v, tk)
+					}
+				})
+			}
+		}
+		if path == "" {
+			return
+		}
+		if tail == nil || tail.Path != path {
+			tail = &termsess.Tail{Path: path}
+		}
+		lines, reset, err := tail.Read()
+		if err != nil || len(lines) == 0 && !reset {
+			return
+		}
+		t := tail
+		s.post(func() {
+			s.withLocalState(func() {
+				if ts.gen != gen {
+					return
+				}
+				if ts.tail != t || reset {
+					if reset || ts.tail != nil && ts.tail.Path != t.Path {
+						ts.conv = termsess.NewConversation(program)
+					}
+					ts.tail = t
+				}
+				changed := false
+				for _, l := range lines {
+					if ts.conv.Feed(l) {
+						changed = true
+					}
+				}
+				if changed || reset {
+					s.showConversation(v, tk)
+					s.saveTerminalConversation(tk)
+				} else if ts.conv.Unreadable() && ts.unreadable == "" {
+					// Lines none of which this version reads change no
+					// entry: say so and show the terminal.
+					s.showConversation(v, tk)
+					s.saveTerminalManifest(v, tk)
+				}
+			})
+		})
+	}
+	for {
+		select {
+		case <-stop:
+			read()
+			return
+		case <-tick.C:
+			read()
+		}
+	}
+}
+
+// terminalHook handles a call of the session's hooks (UI thread).
+func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook) {
+	ts := tk.term
+	if ts.gen != gen || ts.term == nil {
+		h.Abstain()
+		return
+	}
+	meta := tk.meta.Terminal
+	// The program's own agents in other folders (codex's memory agent) run
+	// the same hooks: they are not this session's.
+	if cwd := h.Field("cwd"); cwd != "" && !sameDir(cwd, ts.dir) {
+		h.Abstain()
+		return
+	}
+	if h.Event != "SessionStart" && meta.Transcript == "" && meta.AgentSession == "" {
+		// Codex names its session at its first hook after startup.
+		if p, id := h.Field("transcript_path"), h.Field("session_id"); p != "" && id != "" {
+			meta.Transcript, meta.AgentSession = p, id
+			s.saveTask(v, tk)
+			s.saveTerminalManifest(v, tk)
+		}
+	}
+	switch h.Event {
+	case "SessionStart":
+		ts.sessionStarted = true
+		ts.needsTerminal, ts.why = false, ""
+		if p := h.Field("transcript_path"); p != "" && p != meta.Transcript {
+			meta.Transcript = p
+		}
+		if id := h.Field("session_id"); id != "" && meta.AgentSession != id {
+			meta.AgentSession = id
+		}
+		s.saveTask(v, tk)
+		s.saveTerminalManifest(v, tk)
+		h.Abstain()
+	case "UserPromptSubmit":
+		ts.sessionStarted = true
+		ts.needsTerminal, ts.why = false, ""
+		tk.session.Status = "running"
+		tk.meta.UpdatedAt = time.Now().UTC()
+		s.saveTask(v, tk)
+		h.Abstain()
+	case "Stop":
+		tk.session.Status = "idle"
+		ts.lastStop = time.Now()
+		tk.meta.UpdatedAt = time.Now().UTC()
+		s.saveTask(v, tk)
+		s.staleFiles(ts.dir)
+		ts.changesAt = time.Time{}
+		h.Abstain()
+	case "Notification":
+		typ := h.Field("notification_type")
+		msg := h.Field("message")
+		h.Abstain()
+		switch {
+		case typ == "idle_prompt":
+			// Waiting for the next message: the composer is there for it.
+		case typ == "permission_prompt" && s.termAsking(v, tk):
+			// The approval card asks.
+		default:
+			ts.needsTerminal = true
+			ts.why = msg
+		}
+	case "PreToolUse":
+		// A dialog of the TUI's own (TerminalTools): answered there.
+		h.Abstain()
+		ts.needsTerminal = true
+		switch h.Field("tool_name") {
+		case "ExitPlanMode":
+			ts.why = "在终端里确认计划"
+		default:
+			ts.why = "在终端里回答它的提问"
+		}
+	case "PostToolUse":
+		h.Abstain()
+		ts.needsTerminal, ts.why = false, ""
+	case "PermissionRequest":
+		tool := h.Field("tool_name")
+		var p struct {
+			Input json.RawMessage `json:"tool_input"`
+		}
+		json.Unmarshal(h.Payload, &p)
+		reqID := "term-ask-" + newID()[:12]
+		a := &approval{runtimeID: "terminal:" + tk.meta.ID, answer: make(chan string, 1), cancel: make(chan struct{}),
+			req:  alrt.ApprovalRequest{RequestID: reqID, SessionID: tk.meta.ID, ToolName: tool, Reason: permissionReason(tool, p.Input)},
+			term: &termAsk{tk: tk, hook: h, tool: tool, input: p.Input, asked: len(ts.conv.Entries), entry: openCall(ts.conv.Entries, tool)}}
+		v.approvals = append(v.approvals, a)
+		go func() {
+			select {
+			case out := <-a.answer:
+				s.post(func() { s.withLocalState(func() { s.terminalAnswered(v, tk, a, out) }) })
+			case <-a.cancel:
+			}
+		}()
+	default:
+		h.Abstain()
+	}
+}
+
+// answerInTerminal is the outcome of 在终端里回答.
+const answerInTerminal = "terminal"
+
+// terminalAnswered gives a permission request the user's answer (UI
+// thread): the hook's output, a decision row, and the card gone.
+func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out string) {
+	ta := a.term
+	for i, x := range v.approvals {
+		if x == a {
+			v.approvals = append(v.approvals[:i], v.approvals[i+1:]...)
+			break
+		}
+	}
+	d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: a.req.RequestID, Tool: ta.tool, Input: ta.input, Device: s.localDeviceName()}
+	switch out {
+	case alrt.AllowedOnce:
+		ta.hook.Answer(termsess.PermissionAnswer(true, ""))
+		d.Outcome, d.AnsweredIn = "allow", "alcove"
+	case alrt.Rejected:
+		ta.hook.Answer(termsess.PermissionAnswer(false, "用户在 Alcove 里拒绝了这一步"))
+		d.Outcome, d.AnsweredIn = "deny", "alcove"
+	default:
+		// In the terminal (or the program went away): no answer, and the
+		// TUI asks itself.
+		ta.hook.Abstain()
+		if tk.term != nil && tk.term.term != nil {
+			tk.term.pending = append(tk.term.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, after: ta.asked, entry: ta.entry})
+			s.setTermView(v, tk, viewTerminal)
+		}
+		return
+	}
+	rec := tk.term.rec
+	s.termWrite(func() { rec.Decide(d) })
+}
+
+// termAsking reports whether a permission card of tk is open.
+func (s *Shell) termAsking(v *wsView, tk *taskView) bool {
+	for _, a := range v.approvals {
+		if a.term != nil && a.term.tk == tk {
+			return true
+		}
+	}
+	return false
+}
+
+// resolvePending decides the requests answered in the terminal from what
+// the transcript shows after them (ADR 0013 §3): the tool ran → allow, it
+// was refused → deny.
+func (s *Shell) resolvePending(v *wsView, tk *taskView) {
+	ts := tk.term
+	if len(ts.pending) == 0 {
+		return
+	}
+	kept := ts.pending[:0]
+	for _, p := range ts.pending {
+		var done *events.Entry
+		if p.entry != nil {
+			if p.entry.Done {
+				done = p.entry
+			}
+		} else {
+			es := ts.conv.Entries
+			for i := min(p.after, len(es)); i < len(es); i++ {
+				if e := es[i]; e.Kind == events.Tool && e.ToolName == p.tool && e.Done {
+					done = e
+					break
+				}
+			}
+		}
+		outcome := ""
+		switch {
+		case done == nil:
+		case done.IsError && refused(done.Result):
+			outcome = "deny"
+		default:
+			outcome = "allow"
+		}
+		if outcome == "" {
+			kept = append(kept, p)
+			continue
+		}
+		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
+			Input: p.input, Outcome: outcome, AnsweredIn: "terminal", Device: s.localDeviceName()}
+		rec := ts.rec
+		s.termWrite(func() { rec.Decide(d) })
+	}
+	ts.pending = kept
+}
+
+// openCall is the newest unfinished call of tool among es, or nil: the
+// one a permission request arriving after it is about.
+func openCall(es []*events.Entry, tool string) *events.Entry {
+	for i := len(es) - 1; i >= 0; i-- {
+		if e := es[i]; e.Kind == events.Tool && e.ToolName == tool && !e.Done {
+			return e
+		}
+	}
+	return nil
+}
+
+// refused reports whether a tool's error result is the user's refusal.
+func refused(result string) bool {
+	r := strings.ToLower(result)
+	for _, w := range []string{"doesn't want to proceed", "does not want to proceed", "rejected", "denied", "declined", "拒绝"} {
+		if strings.Contains(r, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// permissionReason is the card's line for a request: what the tool wants
+// to do.
+func permissionReason(tool string, input json.RawMessage) string {
+	var m map[string]any
+	json.Unmarshal(input, &m)
+	for _, k := range []string{"description", "reason", "justification"} {
+		if s, _ := m[k].(string); strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// terminalAttention is OSC 9/777 or the bell (UI thread): the TUI may
+// wait on the user. Right after a turn ended, or while a card asks, it is
+// the program's own notice of that.
+func (s *Shell) terminalAttention(v *wsView, tk *taskView, gen int, what string) {
+	ts := tk.term
+	if ts.gen != gen || ts.term == nil || tk.meta.Terminal.Program == termsess.Shell {
+		return
+	}
+	if time.Since(ts.lastStop) < 2*time.Second || s.termAsking(v, tk) {
+		return
+	}
+	ts.needsTerminal = true
+	ts.why = what
+}
+
+// terminalExited is the program's end (UI thread).
+func (s *Shell) terminalExited(v *wsView, tk *taskView, gen int, code int) {
+	ts := tk.term
+	if ts.gen != gen || ts.term == nil {
+		return
+	}
+	s.endTerminal(v, tk, code)
+}
+
+// endTerminal records that the session's program ended with code, keeping
+// its scrollback, and drops what waited on it.
+func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
+	ts := tk.term
+	term := ts.term
+	ts.term = nil
+	history := term.History()
+	if len(history) == 0 {
+		history = term.Snapshot()
+	}
+	ts.hist = nil
+	rec := ts.rec
+	s.termWrite(func() { rec.SaveHistory(history) })
+	term.Close()
+	if ts.hooks != nil {
+		ts.hooks.Close()
+		ts.hooks = nil
+	}
+	if ts.stop != nil {
+		close(ts.stop)
+		ts.stop = nil
+	}
+	ts.needsTerminal, ts.why = false, ""
+	kept := v.approvals[:0]
+	for _, a := range v.approvals {
+		if a.term != nil && a.term.tk == tk {
+			close(a.cancel)
+			a.term.hook.Abstain()
+			continue
+		}
+		kept = append(kept, a)
+	}
+	v.approvals = kept
+	for _, p := range ts.pending {
+		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
+			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
+		s.termWrite(func() { rec.Decide(d) })
+	}
+	ts.pending = nil
+	meta := tk.meta.Terminal
+	meta.Exited, meta.ExitCode, meta.EndedAt = true, code, time.Now().UTC()
+	tk.session.Status = "idle"
+	tk.meta.UpdatedAt = time.Now().UTC()
+	s.saveTask(v, tk)
+	s.saveTerminalManifest(v, tk)
+	s.saveTerminalConversation(tk)
+	s.staleFiles(ts.dir)
+}
+
+// terminalSend types text into the TUI's input as a bracketed paste and
+// sends it with Enter (ADR 0014 决定 4). A TUI at work queues it for the
+// next turn.
+func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
+	ts := tk.term
+	if ts.term == nil || ts.needsTerminal || !ts.sessionStarted {
+		return
+	}
+	ts.term.Paste(text)
+	// Enter apart from the paste, as typed after it.
+	term := ts.term
+	time.AfterFunc(80*time.Millisecond, func() { term.Send([]byte("\r")) })
+	tk.meta.UpdatedAt = time.Now().UTC()
+}
+
+// terminalStop sends the TUI its interrupt key: Esc, for claude and codex.
+func (s *Shell) terminalStop(tk *taskView) {
+	if ts := tk.term; ts.term != nil {
+		ts.term.Send([]byte{0x1b})
+	}
+}
+
+// hangUp ends the session's program (SIGHUP).
+func (s *Shell) hangUp(v *wsView, tk *taskView) {
+	if tk.term == nil || tk.term.term == nil {
+		return
+	}
+	s.endTerminal(v, tk, -1)
+}
+
+// setTermView switches the session's view and remembers it.
+func (s *Shell) setTermView(v *wsView, tk *taskView, view string) {
+	if tk.meta.Terminal.View == view {
+		return
+	}
+	if view == viewConversation && tk.term != nil {
+		// Back from the terminal: what it waited on is taken to be done,
+		// startup too.
+		tk.term.needsTerminal, tk.term.why = false, ""
+		if tk.term.term != nil {
+			tk.term.sessionStarted = true
+		}
+	}
+	tk.meta.Terminal.View = view
+	s.saveTask(v, tk)
+}
+
+// RunningTerminals counts the terminal sessions whose program runs, for
+// the quit confirmation (ADR 0014 决定 8).
+func (s *Shell) RunningTerminals() int {
+	n := 0
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.withLocalState(func() {
+		for _, v := range s.views {
+			for _, tk := range v.tasks {
+				if tk.term != nil && tk.term.term != nil {
+					n++
+				}
+			}
+		}
+	})
+	return n
+}
+
+// HangUpTerminals ends every running terminal session, keeping each one's
+// scrollback and record, before Alcove quits.
+func (s *Shell) HangUpTerminals() {
+	s.mu.Lock()
+	s.withLocalState(func() {
+		for _, v := range s.views {
+			for _, tk := range v.tasks {
+				if tk.term != nil && tk.term.term != nil {
+					s.endTerminal(v, tk, -1)
+				}
+			}
+		}
+	})
+	s.mu.Unlock()
+	s.saves.pending.Wait()
+}
+
+// termWrite writes a session record off the UI thread, counted in the
+// saves HangUpTerminals waits for before Alcove quits.
+func (s *Shell) termWrite(write func()) {
+	s.saves.pending.Add(1)
+	go func() {
+		defer s.saves.pending.Done()
+		write()
+	}()
+}
+
+// termWriteLatest writes a session record that a newer one replaces: a
+// write scheduled before another of the same key never lands after it.
+func (s *Shell) termWriteLatest(key string, write func()) {
+	s.saves.background("term\x00"+key, s.saves.next(), write)
+}
+
+// hangUpWorkspace ends the running terminal sessions of a workspace that
+// goes, keeping their records.
+func (s *Shell) hangUpWorkspace(v *wsView) {
+	if v == nil {
+		return
+	}
+	for _, tk := range v.tasks {
+		if tk.term != nil && tk.term.term != nil {
+			s.endTerminal(v, tk, -1)
+		}
+	}
+}
+
+// saveTerminalManifest writes the session's manifest.json (ADR 0013).
+func (s *Shell) saveTerminalManifest(v *wsView, tk *taskView) {
+	t := *tk.meta.Terminal
+	m := termsess.Manifest{ID: t.RepoSession, Workspace: v.ws.ID, Tasks: []string{tk.meta.ID}, Runtime: t.Program, Title: tk.meta.Title,
+		Device: s.localDeviceName(), Transcript: t.Transcript, StartedAt: tk.meta.CreatedAt, EndedAt: t.EndedAt, Status: "running"}
+	if t.Exited {
+		m.Status = "ended"
+	}
+	if t.AgentSession != "" {
+		m.AgentSessions = []string{t.AgentSession}
+	}
+	if tk.term != nil {
+		m.Unreadable = tk.term.unreadable != ""
+	}
+	if t.Exited && t.ExitCode >= 0 {
+		code := t.ExitCode
+		m.ExitCode = &code
+	}
+	rec := tk.term.rec
+	s.termWriteLatest(tk.meta.ID+"\x00manifest", func() { rec.SaveManifest(m) })
+}
+
+// saveTerminalConversation writes conversation.json: the entries, the
+// format ADR 0013 uploads, seq being their count.
+func (s *Shell) saveTerminalConversation(tk *taskView) {
+	ts := tk.term
+	if ts == nil || len(ts.conv.Entries) == 0 {
+		return
+	}
+	snap := events.Snapshot{Title: tk.meta.Title, Seq: len(ts.conv.Entries)}
+	for _, e := range ts.conv.Entries {
+		c := *e
+		c.Key = ""
+		snap.Entries = append(snap.Entries, c)
+	}
+	rec := ts.rec
+	s.termWriteLatest(tk.meta.ID+"\x00conversation", func() { rec.SaveConversation(snap) })
+}
+
+// historyTerminal is a terminal that shows a session's saved scrollback,
+// read-only, after its program ended.
+func historyTerminal(dir string, font vterm.Font) *vterm.Terminal {
+	b, err := os.ReadFile(filepath.Join(dir, termsess.HistoryName))
+	if err != nil || len(b) == 0 {
+		return nil
+	}
+	t, err := vterm.New(vterm.Options{Conn: &replay{data: b, done: make(chan struct{})}, Font: font})
+	if err != nil {
+		return nil
+	}
+	return t
+}
+
+// replay is a Conn that reads data once, then nothing until closed; what
+// is typed goes nowhere.
+type replay struct {
+	data []byte
+	mu   sync.Mutex
+	done chan struct{}
+	once sync.Once
+}
+
+func (r *replay) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	if len(r.data) > 0 {
+		n := copy(p, r.data)
+		r.data = r.data[n:]
+		r.mu.Unlock()
+		return n, nil
+	}
+	r.mu.Unlock()
+	<-r.done
+	return 0, io.EOF
+}
+
+func (r *replay) Write(p []byte) (int, error) { return len(p), nil }
+func (r *replay) Close() error {
+	r.once.Do(func() { close(r.done) })
+	return nil
+}
+
+// refreshChanges reads git's view of the session's folder for the side
+// panel's 改动, in the background.
+func (s *Shell) refreshChanges(tk *taskView) {
+	ts := tk.term
+	if ts.changesBusy || time.Since(ts.changesAt) < 3*time.Second {
+		return
+	}
+	ts.changesBusy = true
+	dir := ts.dir
+	go func() {
+		// -z: paths as they are, not quoted and escaped.
+		out, err := exec.Command("git", "-C", dir, "status", "--porcelain=v1", "-z", "-uall", "--", ".").Output()
+		var list []termChange
+		if err == nil {
+			list = parseStatusZ(string(out))
+		}
+		s.post(func() {
+			ts.changes, ts.changesAt, ts.changesBusy = list, time.Now(), false
+			ts.patches = map[string]string{}
+		})
+	}()
+}
+
+// parseStatusZ reads `git status --porcelain=v1 -z`: "XY path" records,
+// a rename or copy followed by a record with its old path.
+func parseStatusZ(out string) []termChange {
+	var list []termChange
+	recs := strings.Split(out, "\x00")
+	for i := 0; i < len(recs); i++ {
+		r := recs[i]
+		if len(r) < 4 {
+			continue
+		}
+		code := r[:2]
+		list = append(list, termChange{code: strings.TrimSpace(code), path: r[3:]})
+		if code[0] == 'R' || code[0] == 'C' {
+			i++ // the old path
+		}
+	}
+	return list
+}
+
+// loadPatch reads one changed file's diff for the side panel.
+func (s *Shell) loadPatch(tk *taskView, path string) {
+	ts := tk.term
+	dir := ts.dir
+	ts.patches[path] = "…"
+	go func() {
+		out, err := exec.Command("git", "-C", dir, "diff", "HEAD", "--", path).Output()
+		text := string(out)
+		if err != nil || text == "" {
+			if b, rerr := os.ReadFile(filepath.Join(dir, path)); rerr == nil {
+				text = "+++ " + path + "\n" + addLines(string(b))
+			}
+		}
+		s.post(func() { ts.patches[path] = text })
+	}()
+}
+
+func addLines(text string) string {
+	var b strings.Builder
+	for _, l := range strings.Split(strings.TrimRight(headLines(text, 200), "\n"), "\n") {
+		b.WriteString("+" + l + "\n")
+	}
+	return b.String()
+}
+
+// uuid4 is a random UUID (version 4).
+func uuid4() string {
+	r := make([]byte, 16)
+	rand.Read(r)
+	r[6] = r[6]&0x0f | 0x40
+	r[8] = r[8]&0x3f | 0x80
+	b := hex.EncodeToString(r)
+	return b[:8] + "-" + b[8:12] + "-" + b[12:16] + "-" + b[16:20] + "-" + b[20:]
+}
+
+// sameDir reports whether a and b are the same directory, symbolic links
+// resolved (macOS's /var is /private/var).
+func sameDir(a, b string) bool {
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		a = ra
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}

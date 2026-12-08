@@ -242,6 +242,18 @@ func TestExecutors(t *testing.T) {
 	}
 	r.step("只读期间：没声明 readOnly 的执行者被拒绝「执行者 假读写 做不到只读…」", err, msg)
 
+	// Terminal sessions (ADR 0014 验收 9) while read-only: the login shell
+	// cannot be read-only; claude and codex wait for ADR 0015's session
+	// layer.
+	shellWhy, claudeWhy := a.TerminalCheck(ctx, w.ID, "shell"), a.TerminalCheck(ctx, w.ID, "claude")
+	err = nil
+	if !strings.Contains(shellWhy, "做不到只读") {
+		err = fmt.Errorf("read-only shell terminal: %q", shellWhy)
+	} else if claudeWhy == "" {
+		err = fmt.Errorf("read-only claude terminal opened before ADR 0015")
+	}
+	r.step("只读期间：终端会话的登录 shell 被拒绝；Claude Code 等会话层（ADR 0015）上线", err, shellWhy+" / "+claudeWhy)
+
 	// 4. Org blocked refuses everything, native included.
 	setHook(func() map[string]any {
 		h := orgHook(map[string]string{"PRECINCT_ORG_BLOCKED": "租约被收回"})
@@ -259,6 +271,13 @@ func TestExecutors(t *testing.T) {
 		}
 	}
 	r.step("PRECINCT_ORG_BLOCKED：每个执行者（含本机）都带着原因被拒绝", err, "")
+	err = nil
+	for _, prog := range []string{"claude", "codex", "shell"} {
+		if why := a.TerminalCheck(ctx, w.ID, prog); !strings.Contains(why, "租约被收回") {
+			err = fmt.Errorf("%s terminal session with PRECINCT_ORG_BLOCKED: %q", prog, why)
+		}
+	}
+	r.step("PRECINCT_ORG_BLOCKED：终端会话（Claude Code、Codex、终端）的入口带着原因不可用", err, a.TerminalCheck(ctx, w.ID, "claude"))
 
 	// 5. Hook failure refuses everything, native included.
 	os.Remove(hookFile)
@@ -270,7 +289,18 @@ func TestExecutors(t *testing.T) {
 		}
 	}
 	r.step("钩子失败：每个执行者（含本机）都被拒绝", err, "")
+	termWhy := a.TerminalCheck(ctx, w.ID, "claude")
+	err = nil
+	if termWhy == "" {
+		err = fmt.Errorf("terminal session opened despite hook failure")
+	}
+	r.step("钩子失败：终端会话的入口不可用", err, termWhy)
 	setHook(orgHook(nil))
+	err = nil
+	if why := a.TerminalCheck(ctx, w.ID, "claude"); why != "" {
+		err = fmt.Errorf("allowed org workspace refused a terminal session: %q", why)
+	}
+	r.step("组织允许时：组织工作区里可以开终端会话", err, "")
 
 	// 6. Owner task.start into its attached workspace: no card, issue branch.
 	gitInit := exec.Command("git", "init")
@@ -345,8 +375,14 @@ func TestExecutors(t *testing.T) {
 			}
 		}
 	}
+	termWhy = a.TerminalCheck(ctx, w.ID, "codex")
 	a.Sidecars.Settings.Write("policy", json.RawMessage(`{}`))
 	r.step("executors.local.enabled=false：每个执行者（含本机）都被拒绝", err, "")
+	err = nil
+	if !strings.Contains(termWhy, "executors.local.enabled=false") {
+		err = fmt.Errorf("terminal session with executors.local.enabled=false: %q", termWhy)
+	}
+	r.step("executors.local.enabled=false：终端会话的入口不可用并说明原因", err, termWhy)
 
 	// runtime.providers: the sidecar asks what the host can run (workspace_task cap).
 	if err == nil {

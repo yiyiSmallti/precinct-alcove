@@ -59,6 +59,11 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	if meta.UpdatedAt.IsZero() {
 		meta.UpdatedAt = now
 	}
+	if meta.Terminal != nil {
+		tc := *meta.Terminal
+		meta.Terminal = &tc
+	}
+	saved := s.indexed(v.ws.ID, meta.ID)
 	t := &taskView{meta: meta, session: events.NewSession(meta.ID), open: map[string]bool{}}
 	var snap events.Snapshot
 	if err := s.App.Tasks.LoadTranscript(v.ws.ID, meta.ID, &snap); err == nil {
@@ -67,6 +72,9 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 		t.legacy = meta.ID == app.LegacySessionID(v.ws.ID)
 	}
 	v.tasks[meta.ID] = t
+	if meta.Terminal != nil && saved && s.App != nil {
+		s.attachTerminal(v, t)
+	}
 	if !s.indexed(v.ws.ID, meta.ID) {
 		s.index[v.ws.ID] = append(s.index[v.ws.ID], meta)
 		s.saveTask(v, t)
@@ -138,6 +146,12 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 // older Put overwrite a title/worktree saved by a later event.
 func (s *Shell) saveTask(v *wsView, t *taskView) {
 	ws, meta := v.ws.ID, t.meta
+	if meta.Terminal != nil {
+		// The view goes on changing its own; the index and the save
+		// get a copy.
+		tc := *meta.Terminal
+		meta.Terminal = &tc
+	}
 	for i := range s.index[ws] {
 		if s.index[ws][i].ID == meta.ID {
 			s.index[ws][i] = meta
@@ -281,6 +295,9 @@ func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 
 // waiting reports whether a task has an approval or question open.
 func (v *wsView) waiting(t *taskView) bool {
+	if t.term != nil && t.term.needsTerminal {
+		return true
+	}
 	for _, a := range v.approvals {
 		if a.req.SessionID == t.meta.ID {
 			return true
@@ -299,6 +316,9 @@ func (v *wsView) waiting(t *taskView) bool {
 func (v *wsView) waitWord(t *taskView) string {
 	if as, _ := v.pending(t); len(as) > 0 {
 		return "确认"
+	}
+	if t.term != nil && t.term.needsTerminal {
+		return "操作"
 	}
 	return "回答"
 }
@@ -343,6 +363,16 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 		} else {
 			t.err = msg
 		}
+		return
+	}
+	if t == nil && strings.HasPrefix(v.draftRuntime, draftTerminal) {
+		v.err = ""
+		s.newTerminal(v, strings.TrimPrefix(v.draftRuntime, draftTerminal), v.draftWorktree && v.ws.OwnerName() == workspace.Personal, text)
+		v.draftWorktree = false
+		return
+	}
+	if t != nil && t.isTerminal() {
+		s.terminalSend(v, t, text)
 		return
 	}
 	if t == nil {

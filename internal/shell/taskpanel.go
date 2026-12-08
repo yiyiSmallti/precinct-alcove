@@ -12,6 +12,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The task panel (SPEC 3.4): everything the user runs, in one place. The
@@ -23,6 +24,9 @@ import (
 
 // PageTasks is the sidebar's 任务 page.
 const PageTasks = "tasks"
+
+// panelFilterTerminal shows only terminal sessions in the task panel.
+const panelFilterTerminal = "terminal"
 
 // panelExecutorLabel names an executor: the registered runtime's title, or
 // the raw kind marked 未登记.
@@ -114,7 +118,16 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 			if v != nil {
 				if tk := v.tasks[meta.ID]; tk != nil {
 					row.running = tk.session.Running() || tk.starting
+					if tk.term != nil {
+						row.term = true
+						row.program = tk.meta.Terminal.Program
+						row.mark, row.state = s.termStatus(v, tk)
+						row.running = tk.term.term != nil
+					}
 				}
+			}
+			if s.panelFilter == panelFilterTerminal && !row.term {
+				continue
 			}
 			row.queued = s.App.TaskQueued(w.ID, meta.ID)
 			out = append(out, row)
@@ -132,7 +145,11 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 type panelBuiltinRow struct {
 	ws, wsName, id, title, runtime, branch string
 	running, queued                        bool
-	updated                                time.Time
+	// A terminal session: its program and state.
+	term           bool
+	program, state string
+	mark           mark
+	updated        time.Time
 }
 
 // tasksView is the panel page.
@@ -144,13 +161,34 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	})
 	builtin := s.panelBuiltin()
 	groups := s.panelPluginGroups()
-	if len(builtin) == 0 && len(groups) == 0 {
+	if s.panelFilter == panelFilterTerminal {
+		groups = nil // plugins' tasks are not terminal sessions
+	}
+	// With a filter on, its chips stay even when nothing passes it.
+	if len(builtin) == 0 && len(groups) == 0 && s.panelFilter == "" {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "你开的任务、助手和云端 bot 的计划会出现在这里。", nil)
 		})
 		return
 	}
 	pageColumn(c, pal, "", "", func() {
+		ui.Row(c).Gap(6).Children(func() {
+			for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterTerminal, "终端会话"}} {
+				chip := ui.Row(c).Key("pf:"+f.key).Height(26).Padding(0, 12).AlignItems(ui.Center).Radius(13).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("筛选 " + f.label)
+				if s.panelFilter == f.key {
+					chip.Background(pal.selected)
+				} else if chip.Hovered() {
+					chip.Background(pal.hover)
+				}
+				chip.Children(func() { ui.Text(c, f.label).FontSize(12) })
+				if chip.Clicked() {
+					s.panelFilter = f.key
+				}
+			}
+		})
+		if len(builtin) == 0 && len(groups) == 0 {
+			ui.Text(c, "还没有终端会话。").TextColor(c.Theme().TextMuted)
+		}
 		if len(builtin) > 0 {
 			sectionLabel(c, "我开的任务")
 			for _, row := range builtin {
@@ -176,9 +214,15 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 	card := ui.Row(c).Key("pb:"+row.ws+row.id).Padding(8, 10).Gap(8).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Label(row.title)
 	card.Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
 	card.Children(func() {
+		if row.term {
+			ui.Icon(c, icTerminal).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
+		}
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, row.title).FontSize(13).FontWeight(500).SingleLine()
 			meta := row.wsName + " · " + s.panelExecutorLabel(row.runtime)
+			if row.term {
+				meta = row.wsName + " · 终端会话 · " + termsess.Title(row.program) + " · " + when(row.updated)
+			}
 			if row.branch != "" {
 				meta += " · " + row.branch
 			}
@@ -188,6 +232,8 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			s.openTaskDiff(row.ws, row.id)
 		}
 		switch {
+		case row.term:
+			statusPill(c, pal, row.mark, row.state)
 		case row.queued:
 			statusPill(c, pal, markRest, "排队中")
 		case row.running:

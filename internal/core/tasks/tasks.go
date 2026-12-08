@@ -29,10 +29,43 @@ type Task struct {
 	Source  string `json:"source,omitempty"`  // "" for the user, else the plugin that started it
 	Runtime string `json:"runtime,omitempty"` // "" means "dsh"
 	// Worktree is the task's own git worktree; nil runs in the workspace.
-	Worktree  *worktree.Info `json:"worktree,omitempty"`
-	CreatedAt time.Time      `json:"createdAt"`
-	UpdatedAt time.Time      `json:"updatedAt"`
+	Worktree *worktree.Info `json:"worktree,omitempty"`
+	// Terminal is set on a terminal session (ADR 0014): the user's own
+	// claude, codex or login shell in a pseudo-terminal, listed with the
+	// tasks but run by no executor. Its Runtime is RuntimeTerminal.
+	Terminal  *Terminal `json:"terminal,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
+
+// RuntimeTerminal is the Runtime of a terminal session: no runtime runs it.
+const RuntimeTerminal = "terminal"
+
+// Terminal is what Alcove keeps of a terminal session (ADR 0014「任务面板」).
+type Terminal struct {
+	// Program is "claude", "codex" or "shell" (the login shell).
+	Program string `json:"program"`
+	// AgentSession is the agent's own session id: the one Alcove gave
+	// claude (--session-id), or the one codex reported; "" for a shell or
+	// before codex reported it.
+	AgentSession string `json:"agentSession,omitempty"`
+	// RepoSession is the session repository's sessionId (ADR 0013 §1): a
+	// UUID made when the session first started, kept across resumes.
+	RepoSession string `json:"repoSession"`
+	// Transcript is the agent's transcript file, once known.
+	Transcript string `json:"transcript,omitempty"`
+	// View is the view the session was last shown in: "conversation"
+	// (the default) or "terminal".
+	View string `json:"view,omitempty"`
+	// Exited is set once the program ended (or Alcove quit, hanging it
+	// up); ExitCode is its code.
+	Exited   bool      `json:"exited,omitempty"`
+	ExitCode int       `json:"exitCode,omitempty"`
+	EndedAt  time.Time `json:"endedAt,omitempty"`
+}
+
+// IsTerminal reports whether t is a terminal session.
+func (t Task) IsTerminal() bool { return t.Terminal != nil }
 
 // RuntimeKind returns the runtime kind this task runs on ("dsh" when unset).
 func (t Task) RuntimeKind() string {

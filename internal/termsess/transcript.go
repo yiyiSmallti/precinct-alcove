@@ -1,0 +1,562 @@
+// Package termsess is what Alcove needs of a terminal session (ADR 0014)
+// apart from drawing it: reading the agent's own transcript into the
+// conversation's entries, the hooks' local socket, how the program is
+// started, and the records kept for the session repository (ADR 0013).
+//
+// It knows nothing of the UI toolkit nor of the pseudo-terminal, so it is
+// tested on transcripts and hook payloads alone.
+package termsess
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+)
+
+// Programs a terminal session runs.
+const (
+	Claude = "claude"
+	Codex  = "codex"
+	Shell  = "shell"
+)
+
+// Title is what the window calls a program.
+func Title(program string) string {
+	switch program {
+	case Claude:
+		return "Claude Code"
+	case Codex:
+		return "Codex"
+	}
+	return "终端"
+}
+
+// Conversation is a transcript folded into the conversation's entries. Feed
+// it the transcript's lines in order; it is not safe for concurrent use.
+type Conversation struct {
+	Program string
+	// Entries in the order the conversation shows them.
+	Entries []*events.Entry
+	// Title is the session's title as the transcript names it ("" until it
+	// does).
+	Title string
+	// SessionID is the agent's session id as the transcript gives it.
+	SessionID string
+	// Cwd is the working directory the transcript names (codex's
+	// session_meta).
+	Cwd string
+	// Running is set while a turn is under way, as far as the transcript
+	// tells (codex's task_started and task_complete); claude's transcript
+	// does not, and its hooks do.
+	Running bool
+	// Lines counts the lines fed; Typed those that are JSON objects with a
+	// type, the shape of either program's lines; Known those of a type this
+	// version reads or knowingly skips.
+	Lines, Typed, Known int
+
+	tools map[string]*events.Entry // by call id
+	agent *events.Entry            // claude's subagent call whose sidechain lines come
+	n     int
+}
+
+// NewConversation returns an empty conversation of program's transcript.
+func NewConversation(program string) *Conversation {
+	return &Conversation{Program: program, tools: map[string]*events.Entry{}}
+}
+
+// Unreadable reports whether the transcript is not one this version reads:
+// several lines, none of them in its shape (ADR 0014 决定 3). Line types
+// it does not know are not enough: each version adds some (claude 2.1
+// starts its transcripts with mode, permission-mode, session-owner…).
+func (c *Conversation) Unreadable() bool { return c.Lines >= 3 && c.Typed == 0 }
+
+// Call is the tool call with id, or nil.
+func (c *Conversation) Call(id string) *events.Entry { return c.tools[id] }
+
+func (c *Conversation) add(e *events.Entry) *events.Entry {
+	c.n++
+	e.Key = fmt.Sprintf("t%d", c.n)
+	c.Entries = append(c.Entries, e)
+	return e
+}
+
+// Feed folds one line of the transcript in; it reports whether the
+// conversation changed.
+func (c *Conversation) Feed(line []byte) bool {
+	line = []byte(strings.TrimSpace(string(line)))
+	if len(line) == 0 {
+		return false
+	}
+	c.Lines++
+	var head struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(line, &head) != nil || head.Type == "" {
+		return false
+	}
+	c.Typed++
+	switch c.Program {
+	case Claude:
+		return c.claude(head.Type, line)
+	case Codex:
+		return c.codex(head.Type, line)
+	}
+	return false
+}
+
+// claudeTypes are the line types Claude Code writes that the conversation
+// either shows or knowingly skips.
+var claudeTypes = map[string]bool{"user": true, "assistant": true, "summary": true, "custom-title": true, "system": true,
+	"attachment": true, "file-history-snapshot": true, "queue-operation": true, "last-prompt": true, "agent-name": true}
+
+type claudeBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	Thinking  string          `json:"thinking"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	Content   json.RawMessage `json:"content"`
+	IsError   bool            `json:"is_error"`
+}
+
+func (c *Conversation) claude(typ string, line []byte) bool {
+	if claudeTypes[typ] {
+		c.Known++
+	}
+	var l struct {
+		SessionID        string `json:"sessionId"`
+		IsSidechain      bool   `json:"isSidechain"`
+		IsMeta           bool   `json:"isMeta"`
+		IsCompactSummary bool   `json:"isCompactSummary"`
+		CustomTitle      string `json:"customTitle"`
+		Summary          string `json:"summary"`
+		Message          struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return false
+	}
+	if l.SessionID != "" && c.SessionID == "" {
+		c.SessionID = l.SessionID
+	}
+	switch typ {
+	case "custom-title":
+		if l.CustomTitle != "" && l.CustomTitle != c.Title {
+			c.Title = l.CustomTitle
+			return true
+		}
+		return false
+	case "summary":
+		if c.Title == "" && l.Summary != "" {
+			c.Title = l.Summary
+			return true
+		}
+		return false
+	case "user", "assistant":
+	default:
+		return false
+	}
+	var text string
+	var blocks []claudeBlock
+	if json.Unmarshal(l.Message.Content, &text) != nil {
+		if json.Unmarshal(l.Message.Content, &blocks) != nil {
+			return false
+		}
+	} else {
+		blocks = []claudeBlock{{Type: "text", Text: text}}
+	}
+	if l.IsSidechain {
+		return c.sidechain(blocks)
+	}
+	if l.IsCompactSummary {
+		c.add(&events.Entry{Kind: events.Compaction, Text: textOfClaude(blocks), Done: true})
+		return true
+	}
+	changed := false
+	if typ == "user" {
+		var said []string
+		for _, b := range blocks {
+			switch b.Type {
+			case "text":
+				if t := userText(b.Text, l.IsMeta); t != "" {
+					said = append(said, t)
+				}
+			case "image":
+				said = append(said, "［图片］")
+			case "tool_result":
+				if t := c.tools[b.ToolUseID]; t != nil {
+					t.Result, t.IsError, t.Done = claudeResult(b.Content), b.IsError, true
+					if t.Agent != "" {
+						t.AgentStatus, t.AgentResult = "ok", t.Result
+						if b.IsError {
+							t.AgentStatus = "error"
+						}
+						if c.agent == t {
+							c.agent = nil
+						}
+					}
+					changed = true
+				}
+			}
+		}
+		if len(said) > 0 {
+			c.add(&events.Entry{Kind: events.User, Text: strings.Join(said, "\n")})
+			changed = true
+		}
+		return changed
+	}
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			if strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			c.add(&events.Entry{Kind: events.Assistant, Text: b.Text})
+			changed = true
+		case "thinking":
+			// Thinking kept only as a signature has no text to show.
+			if strings.TrimSpace(b.Thinking) == "" {
+				continue
+			}
+			c.add(&events.Entry{Kind: events.Reasoning, Text: b.Thinking, Done: true})
+			changed = true
+		case "tool_use":
+			t := c.add(&events.Entry{Kind: events.Tool, ToolName: b.Name, Args: string(b.Input)})
+			if b.ID != "" {
+				c.tools[b.ID] = t
+			}
+			if b.Name == "Task" || b.Name == "Agent" {
+				t.Agent, t.AgentStatus = b.ID, "running"
+				c.agent = t
+			}
+			changed = true
+		}
+	}
+	return changed
+}
+
+// sidechain counts a subagent's own steps toward the call that started it.
+func (c *Conversation) sidechain(blocks []claudeBlock) bool {
+	a := c.agent
+	if a == nil {
+		return false
+	}
+	changed := false
+	for _, b := range blocks {
+		if b.Type == "tool_use" {
+			a.AgentSteps++
+			a.AgentTool, a.AgentArgs = b.Name, string(b.Input)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// userText is what a user line says, as the user said it: Claude Code
+// writes the slash commands typed in its TUI as tags, and its own notes
+// (meta lines, command output, reminders) as user lines too.
+func userText(text string, meta bool) string {
+	t := strings.TrimSpace(text)
+	if meta || t == "" {
+		return ""
+	}
+	if name, ok := between(t, "<command-name>", "</command-name>"); ok {
+		args, _ := between(t, "<command-args>", "</command-args>")
+		return strings.TrimSpace(name + " " + args)
+	}
+	for _, p := range []string{"<local-command-stdout>", "<local-command-stderr>", "<system-reminder>", "<command-message>", "Caveat: "} {
+		if strings.HasPrefix(t, p) {
+			return ""
+		}
+	}
+	if strings.HasPrefix(t, "[Request interrupted by user") {
+		return ""
+	}
+	return t
+}
+
+func between(s, open, close string) (string, bool) {
+	_, rest, ok := strings.Cut(s, open)
+	if !ok {
+		return "", false
+	}
+	in, _, ok := strings.Cut(rest, close)
+	return in, ok
+}
+
+func textOfClaude(blocks []claudeBlock) string {
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// claudeResult is a tool_result's content as text: a string, or text
+// blocks.
+func claudeResult(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []claudeBlock
+	if json.Unmarshal(raw, &blocks) == nil {
+		var parts []string
+		for _, b := range blocks {
+			switch b.Type {
+			case "text":
+				parts = append(parts, b.Text)
+			case "image":
+				parts = append(parts, "［图片］")
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return string(raw)
+}
+
+// codexTypes are the line types Codex writes.
+var codexTypes = map[string]bool{"session_meta": true, "response_item": true, "event_msg": true, "turn_context": true,
+	"compacted": true, "world_state": true, "token_usage_record": true}
+
+func (c *Conversation) codex(typ string, line []byte) bool {
+	if codexTypes[typ] {
+		c.Known++
+	}
+	var l struct {
+		Payload json.RawMessage `json:"payload"`
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return false
+	}
+	var p struct {
+		Type      string          `json:"type"`
+		ID        string          `json:"id"`
+		Cwd       string          `json:"cwd"`
+		Role      string          `json:"role"`
+		Content   json.RawMessage `json:"content"`
+		Summary   json.RawMessage `json:"summary"`
+		Name      string          `json:"name"`
+		Arguments string          `json:"arguments"`
+		Input     string          `json:"input"`
+		CallID    string          `json:"call_id"`
+		Output    json.RawMessage `json:"output"`
+		Message   string          `json:"message"`
+		Reason    string          `json:"reason"`
+		Phase     string          `json:"phase"`
+		Meta      struct {
+			Kinds []string `json:"content_item_kinds"`
+		} `json:"internal_chat_message_metadata_passthrough"`
+	}
+	json.Unmarshal(l.Payload, &p)
+	switch typ {
+	case "session_meta":
+		if p.ID != "" {
+			c.SessionID = p.ID
+		}
+		c.Cwd = p.Cwd
+		return false
+	case "compacted":
+		c.add(&events.Entry{Kind: events.Compaction, Text: p.Message, Done: true})
+		return true
+	case "event_msg":
+		switch p.Type {
+		case "user_message":
+			return c.codexUser(p.Message)
+		case "task_started":
+			c.Running = true
+			return true
+		case "task_complete":
+			c.Running = false
+			return true
+		case "turn_aborted":
+			c.Running = false
+			why := "这一轮已中断"
+			if p.Reason != "" && p.Reason != "interrupted" {
+				why += "：" + p.Reason
+			}
+			c.add(&events.Entry{Kind: events.Notice, Text: why, Done: true})
+			return true
+		}
+		return false
+	case "response_item":
+	default:
+		return false
+	}
+	switch p.Type {
+	case "message":
+		text := codexText(p.Content)
+		switch p.Role {
+		case "user":
+			// The instructions and context Codex puts in user messages
+			// are not the user's words.
+			for _, k := range p.Meta.Kinds {
+				if strings.Contains(k, "instructions") || strings.Contains(k, "context") {
+					return false
+				}
+			}
+			return c.codexUser(text)
+		case "assistant":
+			if strings.TrimSpace(text) == "" {
+				return false
+			}
+			c.add(&events.Entry{Kind: events.Assistant, Text: text})
+			return true
+		}
+	case "reasoning":
+		var sum []struct {
+			Text string `json:"text"`
+		}
+		json.Unmarshal(p.Summary, &sum)
+		var parts []string
+		for _, s := range sum {
+			if strings.TrimSpace(s.Text) != "" {
+				parts = append(parts, s.Text)
+			}
+		}
+		if len(parts) == 0 {
+			return false
+		}
+		c.add(&events.Entry{Kind: events.Reasoning, Text: strings.Join(parts, "\n\n"), Done: true})
+		return true
+	case "function_call", "custom_tool_call", "local_shell_call":
+		args := p.Arguments
+		if p.Type == "custom_tool_call" {
+			key := "input"
+			if p.Name == "apply_patch" {
+				key = "patch"
+			}
+			b, _ := json.Marshal(map[string]string{key: p.Input})
+			args = string(b)
+		}
+		t := c.add(&events.Entry{Kind: events.Tool, ToolName: p.Name, Args: codexArgs(p.Name, args)})
+		if p.CallID != "" {
+			c.tools[p.CallID] = t
+		}
+		return true
+	case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
+		t := c.tools[p.CallID]
+		if t == nil {
+			return false
+		}
+		t.Result, t.IsError = codexOutput(p.Output)
+		t.Done = true
+		return true
+	case "compaction":
+		c.add(&events.Entry{Kind: events.Compaction, Done: true})
+		return true
+	}
+	return false
+}
+
+// codexUser adds what the user said, once: Codex writes it both as a
+// response item and as an event.
+func (c *Conversation) codexUser(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" || strings.HasPrefix(text, "<environment_context>") || strings.HasPrefix(text, "<user_instructions>") || strings.HasPrefix(text, "# AGENTS.md") {
+		return false
+	}
+	for i := len(c.Entries) - 1; i >= 0; i-- {
+		e := c.Entries[i]
+		if e.Kind == events.User {
+			if e.Text == text {
+				return false
+			}
+			break
+		}
+		if e.Kind == events.Assistant || e.Kind == events.Tool {
+			break
+		}
+	}
+	c.add(&events.Entry{Kind: events.User, Text: text})
+	return true
+}
+
+func codexText(raw json.RawMessage) string {
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		var s string
+		json.Unmarshal(raw, &s)
+		return s
+	}
+	var parts []string
+	for _, b := range blocks {
+		switch b.Type {
+		case "input_text", "output_text", "text":
+			parts = append(parts, b.Text)
+		case "input_image":
+			parts = append(parts, "［图片］")
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// codexArgs gives a command call its command as one string (Codex's shell
+// tool takes an argv), so the step shows it as a command.
+func codexArgs(name, args string) string {
+	var m map[string]any
+	if json.Unmarshal([]byte(args), &m) != nil {
+		return args
+	}
+	argv, ok := m["command"].([]any)
+	if !ok {
+		return args
+	}
+	var parts []string
+	for _, a := range argv {
+		s, _ := a.(string)
+		parts = append(parts, s)
+	}
+	// bash -lc "<script>" is the script.
+	if len(parts) == 3 && (parts[1] == "-lc" || parts[1] == "-c") {
+		m["command"] = parts[2]
+	} else {
+		m["command"] = strings.Join(parts, " ")
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return args
+	}
+	return string(b)
+}
+
+// codexOutput is a call's output as text and whether it failed: a string,
+// a JSON string holding {"output", "metadata": {"exit_code"}}, or content
+// items.
+func codexOutput(raw json.RawMessage) (string, bool) {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		if t := codexText(raw); t != "" {
+			return t, false
+		}
+		var o struct {
+			Content string `json:"content"`
+			Success *bool  `json:"success"`
+		}
+		if json.Unmarshal(raw, &o) == nil && o.Content != "" {
+			return o.Content, o.Success != nil && !*o.Success
+		}
+		return string(raw), false
+	}
+	var o struct {
+		Output   string `json:"output"`
+		Metadata struct {
+			ExitCode *int `json:"exit_code"`
+		} `json:"metadata"`
+	}
+	if strings.HasPrefix(strings.TrimSpace(s), "{") && json.Unmarshal([]byte(s), &o) == nil && (o.Output != "" || o.Metadata.ExitCode != nil) {
+		return o.Output, o.Metadata.ExitCode != nil && *o.Metadata.ExitCode != 0
+	}
+	return s, false
+}

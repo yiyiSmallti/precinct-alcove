@@ -21,6 +21,10 @@ import (
 // what it runs. Only the call the request names is shown, never a guess at
 // which it might be.
 func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
+	if a.term != nil {
+		s.terminalApprovalCard(c, pal, v, a)
+		return
+	}
 	t := c.Theme()
 	reason := a.req.DisplayReason.Text(s.Lang)
 	if reason == "" {

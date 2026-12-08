@@ -1,0 +1,20 @@
+{
+  "id": "4da98aaf-405b-4e57-ae8f-bb58c825771f",
+  "workspace": "8b01101c57f5",
+  "tasks": [
+    "term-093b70313002ca74"
+  ],
+  "agentSessions": [
+    "d838a147-9319-4a94-b999-df98d3640d54"
+  ],
+  "kind": "terminal",
+  "runtime": "claude",
+  "executor": "local",
+  "mode": "native",
+  "title": "慢一点：跑命令再改文件",
+  "startedAt": "2026-12-08T03:07:09.177898Z",
+  "endedAt": "0001-01-01T00:00:00Z",
+  "status": "running",
+  "device": "1deMac-mini-2.local",
+  "transcript": "/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd535195727/001/claude-home/projects/-private-var-folders-gn-wvr5dzpd4hs7hl3v5gh9mcj00000gn-T-TestTerminalSessionsEndToEnd535195727-001-----/d838a147-9319-4a94-b999-df98d3640d54.jsonl"
+}
