@@ -76,7 +76,7 @@ e2e/                       端到端脚本与报告模板
   - 宿主不可达或握手失败时监听器交给下一个（即 dsh 默认的 `unavailable`），不放行。
   - 每个审批结果与回答追加一行到 `<数据目录>/logs/decisions.jsonl`（PRD F3）。组织工作区里的那一行另带 `workspaceId`，插件持 `session_export` 时再带会话仓库的 `sessionId`（ADR 0013）。
 - 模型端点：dsh 自带 DeepSeek 适配器讲 Anthropic Messages API。指向 OpenAI 兼容端点（含本机 Gatehouse，`http://127.0.0.1:7788/v1`）时，在 profile patch 里配 `@deepseek-ai/dsh-llm-pi-ai` 的 `openai-completions` 路由，静态请求头 `X-Gatehouse-Source: alcove`。
-- 个人上下文：所有个人工作区共用一份「关于我」和一组全局技能，放在 `<数据目录>/personal/`（`AGENTS.md`，最多 16 KiB；`skills/<name>/SKILL.md`，最多 200 个）。只有拉起个人工作区的运行时才注入 `ALCOVE_PERSONAL_HOME`；组织工作区（归插件的）和插件用 `runtime.ensure` 拉起的运行时都没有，它们的请求走组织的路由。bridge 据此做两件事：patch 给 `skill-filesystem` 加一个 `customSkillDirs`（技能随改随生效）；bridge 插件按 mtime 与大小缓存读取 `AGENTS.md`，经 `systemPrompt.context`（`alcove:personal-profile`，order 130）放进每一步的运行时上下文，位于缓存的历史之后，改了下一回合就生效，也不破坏提示缓存。不走 dsh 的 `agent-instructions`：它只读进程 home 下的用户级 `AGENTS.md`，配置里的 `dshHome` 按设计被忽略。内容由持 `personal_context` 的插件写（见 3.2）。实现：`internal/core/personal`、`internal/app/personal.go`、`bridge/lib/index.js`；e2e：`e2e/personalctx_test.go`。
+- 个人上下文：所有个人工作区共用一份「关于我」和一组全局技能，放在 `<数据目录>/personal/`（`AGENTS.md`，最多 16 KiB；`skills/<name>/SKILL.md`，最多 200 个）。只有拉起个人工作区的运行时才注入 `ALCOVE_PERSONAL_HOME`；组织工作区（归插件的）没有；插件用 `runtime.ensure` 拉起的运行时只在传 `personal: true`（需要 `personal_context`）且没被别的插件认领时才有，例如个人的 Index 助手（Charter ADR 0010）。bridge 据此做两件事：patch 给 `skill-filesystem` 加一个 `customSkillDirs`（技能随改随生效）；bridge 插件按 mtime 与大小缓存读取 `AGENTS.md`，经 `systemPrompt.context`（`alcove:personal-profile`，order 130）放进每一步的运行时上下文，位于缓存的历史之后，改了下一回合就生效，也不破坏提示缓存。不走 dsh 的 `agent-instructions`：它只读进程 home 下的用户级 `AGENTS.md`，配置里的 `dshHome` 按设计被忽略。内容由持 `personal_context` 的插件写（见 3.2）。实现：`internal/core/personal`、`internal/app/personal.go`、`bridge/lib/index.js`；e2e：`e2e/personalctx_test.go`。
 - 空闲：最后一个会话事件后计时，默认 600 s；钉住则不退。窗格正显示这个运行时里的插件供的页面（预览）时也不退，换模型时也先不重启它：窗格每次显示、隐藏或换页都告诉 `app.PaneShows`，页面的主机和端口是这个运行时登记过或开过的就拉住，和用户的钉住是两个标志，互不影响，不跨重启。`app.Config.RuntimeIdle` 可以改这个时长，目前只有整链验收用它（缩到 10 s），界面和策略里还没有入口。
 - 退出：先 `shutdown` RPC，5 s 后强杀；记录会话 JSONL 是否完整（文件尾校验）。
 
@@ -106,6 +106,7 @@ package.json
     ui: [...]                             声明式 UI schema v1
     skillDirs: ["skills"]                 可选；包内相对目录，每个目录含 <name>/SKILL.md 及其引用文件
     previews: [".docx"]                   可选；它在窗格里预览哪几种文件（小写扩展名，带点），装包时记进安装记录
+    assistant: true                       可选；Index 的助手那一面（Charter ADR 0010），要同时有 inbox 能力；装了几个时取最早装的那个。侧栏第一项用 SOUL 的名字和 Index 头像，不进插件那一组
 ```
 
 - 技能目录：`alcove.skillDirs` 不得为空项、绝对路径、含 `..` 路径段或重复目录；声明随安装记录保存；按工作区归属（personal / daily / 组织）选出启用的插件，从 store 解析路径，工作区所属插件也启用。迁移失败的旧记录继续使用旧包目录。
@@ -152,7 +153,7 @@ package.json
   tasks.remove({ id })                    需要 task_source（同上）；把任务从面板撤下
   runtime.providers() → { localEnabled, providers: [{ kind, title, mode?, readOnly?, ready, builtin }] }  需要 workspace_task；宿主这一刻能为任务拉起的执行者清单（内置与已登记的插件运行时，含就绪状态）与 executors.local.enabled 总开关。清单变化（插件登记或撤销运行时）时宿主给持 workspace_task 的边车推 onProvidersChanged 通知，参数是同形状的全量结果；首个用例：daily 边车据此组 host.hello 的 executors（ADR 0008）
   runtime.registerLaunchHook()            需要 runtime_launch_hook；之后宿主在每次拉起前调 plugin.launchHook(ctx) 取 env/profilePatch
-  runtime.ensure({profile, cwd, env?, kind?, routeGeneration?}) → { runtimeId, kind, home? }  需要 background。省略 kind 使用 index；显式 dsh 使用 dsh profile，其他值回 -32602。Index 通过 Node 启动，home 为 <cwd>/.alcove-index；未配置 Index 回 -32021。只允许插件自己装入的非工作区 profile（如 daily），cwd 须为已存在的绝对目录；env 是插件给的变量（如 DAILY_TOOLS_HOST/_TOKEN），保留名（ALCOVE_*、DSH_HOME）被拒（-32602）；凭据由宿主注入，拉起前同样问拉起钩子（ctx 带 `plugin`，见下文"认领"）。插件可用 routeGeneration（字符串）标记当前模型路由。同一认领者下代次变更时，忙碌或被页面占用的旧进程令 ensure 失败，可稍后重试。空闲后重新拉起进程并返回新句柄。认领归属变更仍立即停用旧进程。卸载插件时一并停掉这些运行时。
+  runtime.ensure({profile, cwd, env?, kind?, routeGeneration?, personal?}) → { runtimeId, kind, home? }  需要 background；personal:true 另需 personal_context，没被认领时注入 `ALCOVE_PERSONAL_HOME`（「关于我」与全局技能），被认领时忽略。省略 kind 使用 index；显式 dsh 使用 dsh profile，其他值回 -32602。Index 通过 Node 启动，home 为 <cwd>/.alcove-index；未配置 Index 回 -32021。只允许插件自己装入的非工作区 profile（如 daily），cwd 须为已存在的绝对目录；env 是插件给的变量（如 DAILY_TOOLS_HOST/_TOKEN），保留名（ALCOVE_*、DSH_HOME）被拒（-32602）；凭据由宿主注入，拉起前同样问拉起钩子（ctx 带 `plugin`，见下文"认领"）。插件可用 routeGeneration（字符串）标记当前模型路由。同一认领者下代次变更时，忙碌或被页面占用的旧进程令 ensure 失败，可稍后重试。空闲后重新拉起进程并返回新句柄。认领归属变更仍立即停用旧进程。卸载插件时一并停掉这些运行时。
   ui.register(contribution)               需要 settings_page 等能力；contribution 为声明式 schema
   ui.update(id, data)                      刷新卡片/侧栏数据
   settings.read(ns) / settings.write(ns, v) 命名空间隔离，策略段只有带 policy_write 能力的插件可写
@@ -166,7 +167,7 @@ package.json
   browser.state / browser.close({workspaceId}) → BrowserState  需要 browser；state 不创建页面（没有时 open:false），close 销毁页面并收起窗格
   BrowserState = { open, url, title, loading, canGoBack, canGoForward, error? }。浏览器是工作区页右侧的窗格（地球按钮开关，占右栏的位置），用户可在里面自己浏览、随时接手；页面用独立的持久数据存储（mygo.NewSession("browser")），不与用户的浏览器或 Alcove 自身共享 Cookie；新窗口在同一页打开，相机、麦克风、定位等权限一律拒绝。Agent 操作过的两分钟内，窗格工具栏有“接手”：用户接手后该工作区除 state 外的 `browser.*` 一律报错（"the user has taken over the browser…"），直到用户点“交还给 Agent”。加载中工具栏显示停止按钮和细进度条；对话里浏览器工具显示为“打开网页 / 阅读页面 / 点击 / 输入…”，点击和输入显示点到的元素。实现：`internal/shell/browser.go`
   personal.history({after?, limit?}) → { conversations[]{ workspaceId, workspace, taskId, title, updatedAt, cursor, messages[]{ role, text }, cut? }, next?, more }  需要 personal_history；用户在个人工作区里自己发起的对话（不含组织工作区，不含插件跑的任务），按对话视图保存的时间从旧到新（不按任务自己的时间：任务的时间先变、视图后存，按它翻页会跳过还没存的那一版），同一时刻保存的再按工作区与任务 id 排；after 是上一页的 next，或某段对话的 cursor（只收了一页的前几段时从那里接着读），格式 `<RFC 3339 时间>|<工作区>|<任务>`，只给时间的旧游标也收。只有用户与助手的正文，不含工具输出和推理；每条最多 4000 字，每段对话只留最后约 24 KB（cut:true），一页最多 50 段（默认 20）、约 96 KB
-  personal.get() → { profile, skills[]{ name, description, source? } }  需要 personal_context
+  personal.get() → { profile, skills[]{ name, description, source? }, soul{ name, text, custom, raw, baseline }, orgSoul{ name, text, baseline } }  需要 personal_context；soul 是设置 › SOUL（text 为渲染后的人设，raw 为原文，baseline 为 Alcove 附在人设后的底线），orgSoul 是组织工作区用的默认 SOUL 加上名字和组织底线
   personal.getSkill({name}) → { name, description, body, source? }  需要 personal_context
   personal.setProfile({text})               需要 personal_context；整份替换「关于我」，空串即删除
   personal.putSkill({skill{ name, description, body }}) / personal.removeSkill({name})  需要 personal_context；name 为小写字母、数字与连字符（≤64），dsh 不收的名字回 -32602；写入时记下来源插件

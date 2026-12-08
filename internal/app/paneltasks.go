@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
@@ -169,7 +170,8 @@ func (a *App) PanelTasks() []PanelTask {
 		st, ok := a.Sidecars.Status(out[i].Plugin)
 		out[i].Offline = !ok || st.State != sidecar.Running
 	}
-	return out
+	// Workspace cards are kept by the host itself (ADR 0012 design 3).
+	return append(out, a.boardPanelTasks()...)
 }
 
 func (a *App) panelChanged() {
@@ -182,6 +184,12 @@ func (a *App) panelChanged() {
 // (onTaskEdit). The panel never applies it locally: after an accepted edit
 // the task is marked 已提交，等待采纳 until the plugin's next upsert.
 func (a *App) EditPanelTask(ctx context.Context, plugin, id string, change map[string]any) error {
+	if plugin == BoardPlugin {
+		action, _ := change["action"].(string)
+		text, _ := change["text"].(string)
+		_, err := a.CardAction(ctx, mesh.CardUpdateRequest{ID: id, Action: action, Text: text})
+		return err
+	}
 	a.panel.mu.Lock()
 	t := a.panel.byPlug[plugin][id]
 	a.panel.mu.Unlock()

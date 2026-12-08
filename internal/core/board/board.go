@@ -1,0 +1,303 @@
+// Package board keeps the cards of ADR 0012's board: each card is one
+// thing given to one bot. Cards live on the home device of the bot they
+// are given to (<data dir>/board/cards.json); other devices see them in
+// snapshots and change them through remote.card.*.
+package board
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+)
+
+// States are the task panel's nine (ADR 0008).
+const (
+	Proposed      = "proposed"
+	Planning      = "planning"
+	AwaitingStart = "awaiting_start"
+	Queued        = "queued"
+	Running       = "running"
+	Waiting       = "waiting"
+	Done          = "done"
+	Failed        = "failed"
+	Cancelled     = "cancelled"
+)
+
+// Columns of the board (design 3).
+const (
+	ColTodo   = "todo"    // 待办
+	ColDoing  = "doing"   // 进行中
+	ColYours  = "waiting" // 等你
+	ColFinish = "done"    // 完成
+)
+
+// Column is the board column of a state.
+func Column(state string) string {
+	switch state {
+	case Proposed, Queued:
+		return ColTodo
+	case Planning, Running:
+		return ColDoing
+	case AwaitingStart, Waiting:
+		return ColYours
+	default:
+		return ColFinish
+	}
+}
+
+// Terminal reports whether a state ends the card.
+func Terminal(state string) bool {
+	return state == Done || state == Failed || state == Cancelled
+}
+
+// ValidState reports whether s is one of the nine.
+func ValidState(s string) bool {
+	switch s {
+	case Proposed, Planning, AwaitingStart, Queued, Running, Waiting, Done, Failed, Cancelled:
+		return true
+	}
+	return false
+}
+
+// Limits of a card (design 3).
+const (
+	MaxTitle = 200
+	MaxBody  = 16 << 10
+	MaxDepth = 3
+)
+
+// Deliverable is the panel's deliverable (diff, files, pr, revision, text).
+type Deliverable struct {
+	Kind    string `json:"kind"`
+	Summary string `json:"summary"`
+	URL     string `json:"url,omitempty"`
+}
+
+// Run is one time the card ran.
+type Run struct {
+	Device  string    `json:"device"`
+	Reason  string    `json:"reason,omitempty"`
+	Started time.Time `json:"startedAt"`
+	Ended   time.Time `json:"endedAt,omitzero"`
+	Tokens  int       `json:"tokens,omitempty"`
+	Result  string    `json:"result,omitempty"`
+}
+
+// Answer is the owner's answer to a card's question.
+type Answer struct {
+	ID        string    `json:"id"`
+	Text      string    `json:"text"`
+	At        time.Time `json:"at"`
+	Delivered bool      `json:"delivered,omitempty"`
+}
+
+// Card is one card.
+type Card struct {
+	ID          string       `json:"id"`
+	Title       string       `json:"title"`
+	Body        string       `json:"body,omitempty"`
+	Assignee    string       `json:"assignee"`
+	Home        string       `json:"home"` // the assignee's home device
+	Origin      string       `json:"origin"`
+	WorkspaceID string       `json:"workspaceId,omitempty"`
+	Worktree    string       `json:"worktree,omitempty"`
+	Device      string       `json:"device,omitempty"` // "auto" or a deviceId
+	State       string       `json:"state"`
+	Question    string       `json:"question,omitempty"`
+	ParentID    string       `json:"parentId,omitempty"`
+	Depth       int          `json:"depth"`
+	Order       int          `json:"order,omitempty"`
+	Due         *time.Time   `json:"due,omitempty"`
+	Deliverable *Deliverable `json:"deliverable,omitempty"`
+	Runs        []Run        `json:"runs,omitempty"`
+	// Pending is set on a card made on this device for a bot whose home is
+	// offline: it waits here and goes there when the home comes back (待送达).
+	Pending bool `json:"pending,omitempty"`
+	// Delivered is set once the bot's brain has the card (onCardAssigned);
+	// Answers are the owner's answers to its questions, each delivered
+	// once the brain has it.
+	Delivered bool      `json:"delivered,omitempty"`
+	Answers   []Answer  `json:"answers,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// Column is the card's column.
+func (c Card) Column() string { return Column(c.State) }
+
+// ErrNotFound is a card not on this board.
+var ErrNotFound = errors.New("no such card")
+
+// Store is the cards on this device.
+type Store struct {
+	Path string
+
+	mu    sync.Mutex
+	cards map[string]*Card
+}
+
+func (s *Store) loadLocked() error {
+	if s.cards != nil {
+		return nil
+	}
+	var list []Card
+	if err := fsutil.ReadJSON(s.Path, &list); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	s.cards = map[string]*Card{}
+	for i := range list {
+		c := list[i]
+		s.cards[c.ID] = &c
+	}
+	return nil
+}
+
+func (s *Store) saveLocked() error {
+	list := make([]Card, 0, len(s.cards))
+	for _, c := range s.cards {
+		list = append(list, *c)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].CreatedAt.Before(list[j].CreatedAt) })
+	return fsutil.WriteJSON(s.Path, list, 0o600)
+}
+
+// List returns the cards, oldest first.
+func (s *Store) List() ([]Card, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(); err != nil {
+		return nil, err
+	}
+	out := make([]Card, 0, len(s.cards))
+	for _, c := range s.cards {
+		out = append(out, *c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Order != out[j].Order {
+			return out[i].Order < out[j].Order
+		}
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+// Get returns one card.
+func (s *Store) Get(id string) (Card, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(); err != nil {
+		return Card{}, err
+	}
+	c, ok := s.cards[id]
+	if !ok {
+		return Card{}, ErrNotFound
+	}
+	return *c, nil
+}
+
+// NewID makes a card id.
+func NewID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return "card-" + hex.EncodeToString(b)
+}
+
+// CheckText checks a card's title and body.
+func CheckText(title, body string) error {
+	title = strings.TrimSpace(title)
+	if title == "" || utf8.RuneCountInString(title) > MaxTitle {
+		return fmt.Errorf("卡片标题 1 到 %d 字", MaxTitle)
+	}
+	if len(body) > MaxBody {
+		return fmt.Errorf("卡片说明最多 %d KiB", MaxBody>>10)
+	}
+	return nil
+}
+
+// Put stores c (new or replaced).
+func (s *Store) Put(c Card) (Card, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(); err != nil {
+		return Card{}, err
+	}
+	if !ValidState(c.State) {
+		return Card{}, fmt.Errorf("unknown state %q", c.State)
+	}
+	if c.ID == "" {
+		c.ID = NewID()
+	}
+	now := time.Now().UTC()
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = now
+	}
+	c.UpdatedAt = now
+	prev, had := s.cards[c.ID]
+	cp := c
+	s.cards[c.ID] = &cp
+	if err := s.saveLocked(); err != nil {
+		if had {
+			s.cards[c.ID] = prev
+		} else {
+			delete(s.cards, c.ID)
+		}
+		return Card{}, err
+	}
+	return c, nil
+}
+
+// Update changes one card under the store's lock.
+func (s *Store) Update(id string, fn func(*Card) error) (Card, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(); err != nil {
+		return Card{}, err
+	}
+	c, ok := s.cards[id]
+	if !ok {
+		return Card{}, ErrNotFound
+	}
+	next := *c
+	if err := fn(&next); err != nil {
+		return Card{}, err
+	}
+	if !ValidState(next.State) {
+		return Card{}, fmt.Errorf("unknown state %q", next.State)
+	}
+	next.UpdatedAt = time.Now().UTC()
+	s.cards[id] = &next
+	if err := s.saveLocked(); err != nil {
+		s.cards[id] = c
+		return Card{}, err
+	}
+	return next, nil
+}
+
+// Delete removes a card.
+func (s *Store) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(); err != nil {
+		return err
+	}
+	c, ok := s.cards[id]
+	if !ok {
+		return ErrNotFound
+	}
+	delete(s.cards, id)
+	if err := s.saveLocked(); err != nil {
+		s.cards[id] = c
+		return err
+	}
+	return nil
+}

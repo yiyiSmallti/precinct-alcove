@@ -192,7 +192,7 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 			s.pluginMark(c, r.Name, 32)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.pluginTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
+					ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
 					tag(c, pal, r.Version)
 				})
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -259,7 +259,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 			s.openPlugins()
 		}
 		ui.Text(c, "/").FontSize(14).TextColor(pal.subtle)
-		ui.Text(c, s.pluginTitle(name)).FontSize(14).Bold().Grow(1).SingleLine()
+		ui.Text(c, s.packageTitle(name)).FontSize(14).Bold().Grow(1).SingleLine()
 		if s.busy[name] {
 			ui.Spinner(c)
 		}
@@ -275,7 +275,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 					s.pluginMark(c, name, 40)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, s.pluginTitle(name)).FontSize(15).FontWeight(600).SingleLine()
+							ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
 							tag(c, pal, r.Version)
 						})
 						ui.Text(c, name).FontSize(11.5).TextColor(t.TextMuted).Selectable()

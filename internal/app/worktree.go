@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -47,43 +46,19 @@ func (a *App) PrepareWorktree(w *workspace.Workspace, taskID string) (*worktree.
 	return info, nil
 }
 
-// canonical resolves symlinks; a path that does not exist yet resolves its
-// parent instead (the lock file of a commit).
-func canonical(path string) string {
-	if r, err := filepath.EvalSymlinks(path); err == nil {
-		return r
-	}
-	dir, base := filepath.Split(path)
-	if r, err := filepath.EvalSymlinks(strings.TrimSuffix(dir, string(filepath.Separator))); err == nil {
-		return filepath.Join(r, base)
-	}
-	return path
-}
-
 // worktreeWritableEnv is ALCOVE_WORKTREE_GIT_WRITABLE for executors that
 // sandbox per path: the git common-dir paths a commit inside the worktree
-// writes (the spike's narrowest clean set), joined by os.PathListSeparator.
-func worktreeWritableEnv(wt *worktree.Info) (string, error) {
-	common, err := worktree.CommonDir(wt.Path)
+// writes, joined by os.PathListSeparator.
+func worktreeWritableEnv(wt *worktree.Info, repoDir string) (string, error) {
+	common, err := worktree.CommonDir(repoDir)
 	if err != nil {
 		return "", err
 	}
-	name, err := worktree.GitWorktreeName(wt.Path)
+	g, err := worktree.GitWritable(wt.Path, common)
 	if err != nil {
 		return "", err
 	}
-	common = canonical(common)
-	paths := []string{
-		filepath.Join(common, "objects"),
-		filepath.Join(common, "refs", "heads", "alcove"),
-		filepath.Join(common, "logs", "refs", "heads", "alcove"),
-		filepath.Join(common, "worktrees", name),
-		filepath.Join(common, "packed-refs.lock"),
-	}
-	for i, p := range paths {
-		paths[i] = canonical(p)
-	}
-	return "ALCOVE_WORKTREE_GIT_WRITABLE=" + strings.Join(paths, string(os.PathListSeparator)), nil
+	return "ALCOVE_WORKTREE_GIT_WRITABLE=" + strings.Join(g.Paths, string(os.PathListSeparator)), nil
 }
 
 // worktreeBusy reports whether any executor in the workspace's worktree

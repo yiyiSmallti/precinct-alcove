@@ -28,6 +28,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
@@ -36,6 +37,10 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
+	// Inside a Linux bot sandbox this binary is the sandbox's init process.
+	if sandbox.IsInit(os.Args) {
+		sandbox.InitMain(os.Args)
+	}
 	data, err := paths.DataDir()
 	if err != nil {
 		log.Fatal(err)
@@ -91,6 +96,7 @@ func main() {
 	cfg.Answerer, cfg.SidecarUI, cfg.Inbox, cfg.Browser, cfg.Pane = s, s, s.Inbox, s, s
 	cfg.ConfirmInstall, cfg.PluginsChanged = s.ConfirmInstall, s.PluginsChanged
 	cfg.RuntimesChanged = s.RuntimesChanged
+	cfg.SoulChanged = s.SoulChanged
 	cfg.ConfirmTask = s.ConfirmTask
 	// The plugin market ships with Alcove (installer/stage-market.sh).
 	cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))
