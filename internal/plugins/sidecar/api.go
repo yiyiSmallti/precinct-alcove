@@ -111,19 +111,25 @@ type BotService interface {
 	// sandbox.exec, sandbox.read/write/list, sandbox.close,
 	// card.task.start); every call names bot and cardId.
 	Hands(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
+	// Make is one step of the first-party 造 bot (bots.make, ADR 0012
+	// design 7): bot is the calling bot, which must hold bot_make.
+	Make(ctx context.Context, plugin, bot string, params json.RawMessage) (any, error)
 }
 
 // BotInfo is a bot as its brain sees it.
 type BotInfo struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Signature string   `json:"signature,omitempty"`
-	Source    string   `json:"source"`
-	Home      string   `json:"home"`
-	Dir       string   `json:"dir"`
-	Persona   string   `json:"persona"`
-	Triggers  any      `json:"triggers,omitempty"`
-	Assign    []string `json:"-"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Signature string `json:"signature,omitempty"`
+	Source    string `json:"source"`
+	Home      string `json:"home"`
+	Dir       string `json:"dir"`
+	Persona   string `json:"persona"`
+	Triggers  any    `json:"triggers,omitempty"`
+	// Tools is bot.json's tools whitelist; bot_make in it gives the brain
+	// the botmaker capability.
+	Tools  []string `json:"tools,omitempty"`
+	Assign []string `json:"-"`
 	// Permissions carries what the brain needs of them (assign).
 	Permissions struct {
 		Assign []string `json:"assign"`
@@ -592,6 +598,7 @@ var methodCaps = map[string]string{
 	"sandbox.write":              "bots",
 	"sandbox.list":               "bots",
 	"sandbox.close":              "bots",
+	"bots.make":                  "bots",
 	"card.task.start":            "bots",
 }
 
@@ -1097,7 +1104,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return personalRequest(ctx, svc.Personal, p.name, method, raw)
-	case "bots.list", "bots.post", "cards.create", "cards.update", "cards.list",
+	case "bots.list", "bots.post", "bots.make", "cards.create", "cards.update", "cards.list",
 		"devices.candidates", "sandbox.open", "sandbox.exec", "sandbox.read", "sandbox.write", "sandbox.list", "sandbox.close", "card.task.start":
 		if svc.Bots == nil {
 			return nil, unavailable(method)

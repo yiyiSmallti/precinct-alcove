@@ -1,0 +1,1035 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
+)
+
+// 造 bot (ADR 0012 design 7): the first-party bot's brain asks the host,
+// step by step, through bots.make; the host keeps the drafts, holds the
+// gates the brain cannot skip (the owner's 按这个做, the folder check, the
+// trial run, the add-contact page) and installs the new contact.
+
+// Defaults of a trial case's wait.
+const (
+	DefaultTrialWait  = 3 * time.Minute
+	DefaultTrialQuiet = 20 * time.Second
+)
+
+type makerState struct {
+	mu sync.Mutex
+	// trials are the trial bots running now, by their bot id.
+	trials map[string]*trialRun
+	// busy marks drafts whose step is being taken, so two steps of one
+	// draft do not interleave.
+	busy map[string]bool
+}
+
+// trialRun is a draft test-run as a temporary bot: its own folder, empty
+// memory, the draft's SOUL; nothing it says leaves the trial.
+type trialRun struct {
+	draft   string
+	info    sidecar.BotInfo
+	mu      sync.Mutex
+	said    []bots.Message
+	changed chan struct{}
+}
+
+func (a *App) trialWait() (time.Duration, time.Duration) {
+	w, q := a.cfg.TrialWait, a.cfg.TrialQuiet
+	if w <= 0 {
+		w = DefaultTrialWait
+	}
+	if q <= 0 {
+		q = DefaultTrialQuiet
+	}
+	return w, q
+}
+
+// trialInfos are the trial bots for the brain, after the contacts.
+func (a *App) trialInfos() []sidecar.BotInfo {
+	a.maker.mu.Lock()
+	defer a.maker.mu.Unlock()
+	out := make([]sidecar.BotInfo, 0, len(a.maker.trials))
+	for _, t := range a.maker.trials {
+		out = append(out, t.info)
+	}
+	slices.SortFunc(out, func(x, y sidecar.BotInfo) int { return strings.Compare(x.ID, y.ID) })
+	return out
+}
+
+// trialPost takes what a trial bot says; false when bot is not one.
+func (a *App) trialPost(bot string, item json.RawMessage) bool {
+	if !strings.HasPrefix(bot, bots.TrialPrefix) {
+		return false
+	}
+	a.maker.mu.Lock()
+	t := a.maker.trials[bot]
+	a.maker.mu.Unlock()
+	if t == nil {
+		return true // a trial that ended: dropped
+	}
+	var it struct {
+		ID   string `json:"id"`
+		Kind string `json:"kind"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(item, &it) != nil {
+		return true
+	}
+	t.mu.Lock()
+	replaced := false
+	for i := range t.said {
+		if t.said[i].ID == it.ID {
+			t.said[i].Text, replaced = it.Text, true
+		}
+	}
+	if !replaced {
+		t.said = append(t.said, bots.Message{ID: it.ID, From: "bot", Kind: it.Kind, Text: it.Text, TS: a.now()})
+	}
+	t.mu.Unlock()
+	select {
+	case t.changed <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func makeErr(format string, args ...any) error {
+	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf(format, args...)}
+}
+
+// makeParams are bots.make's parameters (the engine's bot_make).
+type makeParams struct {
+	Bot      string            `json:"bot"`
+	Op       string            `json:"op"`
+	ID       string            `json:"id"`
+	Question string            `json:"question"`
+	Options  []string          `json:"options"`
+	Spec     string            `json:"spec"`
+	Def      json.RawMessage   `json:"bot_json"`
+	Soul     string            `json:"soul"`
+	Files    map[string]string `json:"files"`
+	Parts    []makePart        `json:"parts"`
+	Scripts  []scriptAsk       `json:"scripts"`
+}
+
+type makePart struct {
+	Part   string `json:"part"`
+	Source string `json:"source"`
+	What   string `json:"what"`
+}
+
+// scriptAsk is a script too big for 造 bot: a card for the coding bot.
+type scriptAsk struct {
+	Path    string   `json:"path"`
+	Purpose string   `json:"purpose"`
+	Lines   int      `json:"lines"`
+	Deps    []string `json:"deps"`
+}
+
+// Make is bots.make: bot is the calling bot.
+func (s botsService) Make(ctx context.Context, _ string, bot string, raw json.RawMessage) (any, error) {
+	return s.a.makeBot(ctx, bot, raw)
+}
+
+func (a *App) makeBot(ctx context.Context, maker string, raw json.RawMessage) (any, error) {
+	m, err := a.Bots.Get(maker)
+	if err != nil {
+		return nil, makeErr("bot %q 不在本机", maker)
+	}
+	if m.Source != bots.SourceFirstParty || !bots.Allowed(m.Tools, bots.MakeTool) {
+		return nil, makeErr("只有第一方「造 bot」能造 bot")
+	}
+	// The engine's bot_make sends bot.json as bot_json; bot is the caller.
+	var q makeParams
+	if err := json.Unmarshal(raw, &q); err != nil {
+		return nil, makeErr("bots.make: %v", err)
+	}
+	q.Bot = maker
+	switch q.Op {
+	case "tools":
+		return a.makeTools()
+	case "ask":
+		return a.makeAsk(maker, q)
+	case "status":
+		return a.makeStatus(q.ID)
+	}
+	if err := bots.ValidID(q.ID); err != nil {
+		return nil, makeErr("%v", err)
+	}
+	unlock, err := a.lockDraft(q.ID)
+	if err != nil {
+		return nil, makeErr("%v", err)
+	}
+	defer unlock()
+	switch q.Op {
+	case "spec":
+		return a.makeSpec(ctx, maker, q)
+	case "open":
+		return a.makeOpen(maker, q.ID)
+	case "generate":
+		return a.makeGenerate(ctx, maker, q)
+	}
+	return nil, makeErr("未知的 op %q", q.Op)
+}
+
+// lockDraft keeps one step of a draft at a time: 造 bot's ops and the
+// owner's confirm or decline.
+func (a *App) lockDraft(id string) (func(), error) {
+	a.maker.mu.Lock()
+	defer a.maker.mu.Unlock()
+	if a.maker.busy == nil {
+		a.maker.busy = map[string]bool{}
+	}
+	if a.maker.busy[id] {
+		return nil, fmt.Errorf("草稿 %s 正在处理上一步", id)
+	}
+	a.maker.busy[id] = true
+	return func() {
+		a.maker.mu.Lock()
+		delete(a.maker.busy, id)
+		a.maker.mu.Unlock()
+	}, nil
+}
+
+// ---- tools
+
+func (a *App) makeTools() (any, error) {
+	type plugin struct {
+		Name         string   `json:"name"`
+		Title        string   `json:"title,omitempty"`
+		Capabilities []string `json:"capabilities,omitempty"`
+		ToolPrefix   string   `json:"toolPrefix"`
+	}
+	var plugins []plugin
+	if a.Plugins != nil {
+		list, err := a.Plugins.List()
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range list {
+			plugins = append(plugins, plugin{Name: p.Name, Title: p.Title, Capabilities: p.Capabilities, ToolPrefix: strings.NewReplacer("-", "_", ".", "_", "@", "", "/", "_").Replace(strings.ToLower(p.Name)) + "_*"})
+		}
+	}
+	builtin := slices.DeleteFunc(slices.Clone(bots.BuiltinTools), func(t bots.Tool) bool { return t.Name == bots.MakeTool })
+	return map[string]any{
+		"builtin": builtin,
+		"plugins": plugins,
+		"rule":    "能复用就不新写：①已装插件的工具（tools 里写 <插件>_*，requires.plugins 写插件名）②内置工具 ③新写 SOUL、技能 ④沙盒小脚本（≤200 行、只用标准库）⑤更大的代码交给编码 bot。缺插件要主人去插件页装。",
+	}, nil
+}
+
+func (a *App) installedPlugins() []string {
+	if a.Plugins == nil {
+		return nil
+	}
+	list, err := a.Plugins.List()
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, p := range list {
+		out = append(out, p.Name)
+	}
+	return out
+}
+
+// ---- interview
+
+// interview is the interview a maker has open: when it started and how
+// many questions it asked.
+type interview struct {
+	Started time.Time `json:"started"`
+	Asks    int       `json:"asks"`
+}
+
+func (a *App) interviewPath(maker string) string {
+	return filepath.Join(a.Workshop.DraftsDir(), ".interview-"+maker+".json")
+}
+
+func (a *App) makeAsk(maker string, q makeParams) (any, error) {
+	if strings.TrimSpace(q.Question) == "" {
+		return nil, makeErr("ask 需要 question")
+	}
+	if len(q.Options) > 6 {
+		return nil, makeErr("一张提问卡最多 6 个选项")
+	}
+	var iv interview
+	_ = fsutil.ReadJSON(a.interviewPath(maker), &iv)
+	if iv.Started.IsZero() {
+		iv.Started = a.now()
+	}
+	if iv.Asks >= bots.MaxInterview {
+		return nil, makeErr("访谈最多 %d 轮，已经问完了：用 op=spec 写规格书，没着落的部件在规格书里写明", bots.MaxInterview)
+	}
+	iv.Asks++
+	if err := os.MkdirAll(a.Workshop.DraftsDir(), 0o700); err != nil {
+		return nil, err
+	}
+	if err := fsutil.WriteJSON(a.interviewPath(maker), iv, 0o600); err != nil {
+		return nil, err
+	}
+	card, _ := json.Marshal(map[string]any{"kind": "choice", "question": q.Question, "options": q.Options, "round": iv.Asks, "of": bots.MaxInterview})
+	id := fmt.Sprintf("ask-%d-%s", iv.Asks, shortRandHex(4))
+	text := fmt.Sprintf("（%d/%d）%s", iv.Asks, bots.MaxInterview, q.Question)
+	if len(q.Options) > 0 {
+		text += "\n" + strings.Join(numbered(q.Options), "\n")
+	}
+	if err := a.makerSay(maker, id, "question", text, card); err != nil {
+		return nil, err
+	}
+	return map[string]any{"asked": iv.Asks, "left": bots.MaxInterview - iv.Asks}, nil
+}
+
+func numbered(xs []string) []string {
+	out := make([]string, len(xs))
+	for i, x := range xs {
+		out[i] = fmt.Sprintf("%d. %s", i+1, x)
+	}
+	return out
+}
+
+// makerSay is a line of 造 bot in its conversation, from the host.
+func (a *App) makerSay(maker, id, kind, text string, card json.RawMessage) error {
+	item := map[string]any{"id": id, "kind": kind, "text": text, "ts": a.now().Format(time.RFC3339Nano)}
+	if card != nil {
+		item["card"] = card
+	}
+	raw, _ := json.Marshal(item)
+	return a.botPost(maker, raw)
+}
+
+// transcript is the maker's conversation since the interview started.
+func (a *App) transcript(maker string, since time.Time) string {
+	conv, err := a.Chats.Get(a.Identity.ID, maker)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("# 访谈记录\n\n")
+	for _, m := range conv.Messages {
+		if m.TS.Before(since) {
+			continue
+		}
+		who := "造 bot"
+		if m.From == "me" {
+			who = "主人"
+		}
+		fmt.Fprintf(&b, "- **%s**（%s）：%s\n", who, m.TS.Local().Format("01-02 15:04"), strings.ReplaceAll(strings.TrimSpace(m.Text), "\n", "\n  "))
+	}
+	return b.String()
+}
+
+// ---- spec
+
+func (a *App) makeSpec(ctx context.Context, maker string, q makeParams) (any, error) {
+	if strings.TrimSpace(q.Spec) == "" || len(q.Def) == 0 || strings.TrimSpace(q.Soul) == "" {
+		return nil, makeErr("spec 需要 spec（BOT.md）、bot（bot.json）和 soul（SOUL.md）")
+	}
+	var d bots.Def
+	if err := json.Unmarshal(q.Def, &d); err != nil {
+		return nil, makeErr("bot.json: %v", err)
+	}
+	if d.ID == "" {
+		d.ID = q.ID
+	}
+	if d.ID != q.ID {
+		return nil, makeErr("bot.json 的 id %q 和 id %q 不一样", d.ID, q.ID)
+	}
+	if q.ID == maker {
+		return nil, makeErr("造 bot 不改自己")
+	}
+	st, err := a.Workshop.State(q.ID)
+	if err != nil && !errors.Is(err, bots.ErrNotFound) {
+		return nil, err
+	}
+	existing, getErr := a.Bots.Get(q.ID)
+	switch {
+	case getErr == nil && (st.ID == "" || st.Stage == bots.StageAdded || st.Stage == bots.StageDeclined) && st.Base != existing.Version:
+		return nil, makeErr("联系人里已经有 %q（%s）；要改它先用 op=open", q.ID, existing.Name)
+	case st.Stage == bots.StageTrial:
+		return nil, makeErr("草稿 %s 正在试跑，等结果出来再改", q.ID)
+	}
+	if st.ID == "" || st.Stage == bots.StageAdded || st.Stage == bots.StageDeclined {
+		base := 0
+		if getErr == nil {
+			base = existing.Version
+		}
+		st = bots.DraftState{ID: q.ID, Maker: maker, Base: base, Revision: st.Revision}
+	}
+	d.Home = a.Identity.ID
+	d.Version = st.Base + 1
+	switch {
+	case getErr == nil:
+		d.Source = existing.Source // 维护 keeps where it came from
+	default:
+		d.Source = bots.SourceSelf
+	}
+	if err := bots.Validate(d); err != nil {
+		return nil, makeErr("bot.json: %v", err)
+	}
+	var iv interview
+	_ = fsutil.ReadJSON(a.interviewPath(maker), &iv)
+	record := ""
+	if !iv.Started.IsZero() {
+		record = a.transcript(maker, iv.Started)
+	} else if prev, err := os.ReadFile(filepath.Join(a.Workshop.Dir(q.ID), "interview.md")); err == nil {
+		record = string(prev)
+	}
+	if err := a.Workshop.WriteSpec(d, q.Spec, q.Soul, record); err != nil {
+		return nil, makeErr("%v", err)
+	}
+	_ = os.Remove(a.interviewPath(maker))
+	st.Maker, st.Stage, st.Revision, st.SpecAt, st.Rounds, st.Check, st.Trial = maker, bots.StageSpec, st.Revision+1, a.now(), 0, nil, nil
+	st.SpecCard = fmt.Sprintf("spec-%s-r%d", q.ID, st.Revision)
+	st.Updated = a.now()
+	if err := a.Workshop.SaveState(st); err != nil {
+		return nil, err
+	}
+	commit, err := a.Workshop.Commit(ctx, q.ID, fmt.Sprintf("规格书 r%d", st.Revision))
+	if err != nil {
+		a.pluginLog("host", "warn", "draft "+q.ID+": "+err.Error())
+	}
+	card, _ := json.Marshal(map[string]any{"kind": "choice", "draft": q.ID, "options": []string{bots.ConfirmWords, "再改改"}})
+	text := fmt.Sprintf("规格书：「%s」（%s）\n\n%s\n\n回「%s」我就动手；要改哪里直接说。", d.Name, q.ID, strings.TrimSpace(q.Spec), bots.ConfirmWords)
+	if err := a.makerSay(maker, st.SpecCard, "question", text, card); err != nil {
+		return nil, err
+	}
+	return map[string]any{"draft": q.ID, "stage": st.Stage, "revision": st.Revision, "commit": commit,
+		"next": "等主人回「" + bots.ConfirmWords + "」，然后 op=generate"}, nil
+}
+
+// specConfirmed reports whether the owner said 按这个做 after the spec was
+// last written.
+func (a *App) specConfirmed(maker string, st bots.DraftState) bool {
+	conv, err := a.Chats.Get(a.Identity.ID, maker)
+	if err != nil {
+		return false
+	}
+	// The other specs of this maker: a 按这个做 answers the latest spec
+	// written before it, so one answer never confirms two drafts.
+	var others []time.Time
+	if list, err := a.Workshop.Drafts(); err == nil {
+		for _, o := range list {
+			if o.ID != st.ID && o.Maker == maker && !o.SpecAt.IsZero() {
+				others = append(others, o.SpecAt)
+			}
+		}
+	}
+	for _, m := range conv.Messages {
+		if m.From != "me" || st.SpecAt.IsZero() || !m.TS.After(st.SpecAt) {
+			continue
+		}
+		if strings.TrimRight(strings.TrimSpace(m.Text), "。！!. ") != bots.ConfirmWords {
+			continue
+		}
+		latest := true
+		for _, t := range others {
+			if t.After(st.SpecAt) && t.Before(m.TS) {
+				latest = false
+			}
+		}
+		if latest {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- open (维护)
+
+func (a *App) makeOpen(maker, id string) (any, error) {
+	if id == maker {
+		return nil, makeErr("造 bot 不改自己")
+	}
+	if st, err := a.Workshop.State(id); err == nil && st.Stage == bots.StageTrial {
+		return nil, makeErr("草稿 %s 正在试跑", id)
+	}
+	st, err := a.Workshop.Open(id, maker, a.now())
+	if errors.Is(err, bots.ErrNotFound) {
+		return nil, makeErr("联系人里没有住在本机的 %q", id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	d, _ := a.Workshop.Def(id)
+	spec, _ := os.ReadFile(filepath.Join(a.Workshop.Dir(id), "BOT.md"))
+	defJSON, _ := json.Marshal(d)
+	return map[string]any{"draft": id, "base": st.Base, "bot": json.RawMessage(defJSON), "soul": a.Workshop.Soul(id), "spec": string(spec),
+		"next": "按主人的要求改，再 op=spec 写新的规格书给主人确认"}, nil
+}
+
+// ---- generate, check, trial
+
+func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any, error) {
+	st, err := a.Workshop.State(q.ID)
+	if errors.Is(err, bots.ErrNotFound) {
+		return nil, makeErr("没有草稿 %s：先 op=spec", q.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch st.Stage {
+	case bots.StageOpened:
+		return nil, makeErr("草稿 %s 刚打开：先按主人的要求改，op=spec 写规格书给主人确认", q.ID)
+	case bots.StageSpec:
+		if !a.specConfirmed(maker, st) {
+			return nil, makeErr("规格书还没确认：等主人回「%s」", bots.ConfirmWords)
+		}
+		st.Stage = bots.StageConfirmed
+	case bots.StageConfirmed, bots.StageFailed, bots.StageCoding:
+	case bots.StageTrial:
+		return nil, makeErr("正在试跑，等结果")
+	case bots.StageProposed:
+		if st.Rounds >= bots.MaxTrialRounds {
+			return nil, makeErr("已经试跑 %d 轮，交给主人在确认页上定", bots.MaxTrialRounds)
+		}
+	default:
+		return nil, makeErr("草稿 %s 已经%s；要再改先 op=open", q.ID, map[string]string{bots.StageAdded: "加为联系人", bots.StageDeclined: "被主人拒了"}[st.Stage])
+	}
+	if st.Rounds >= bots.MaxTrialRounds {
+		return nil, makeErr("已经试跑 %d 轮，交给主人定", bots.MaxTrialRounds)
+	}
+	d, err := a.Workshop.Def(q.ID)
+	if err != nil {
+		return nil, err
+	}
+	// Big scripts are the coding bot's (design 7, 写代码的界线).
+	files := map[string]string{}
+	var asks []scriptAsk
+	for p, content := range q.Files {
+		if strings.HasPrefix(p, "scripts/") {
+			if why := bots.ScriptTooBig(p, content); why != "" {
+				asks = append(asks, scriptAsk{Path: p, Purpose: why + "。造 bot 写的草稿如下，照它的意思重写：\n\n```\n" + truncate(content, 12000) + "\n```", Lines: strings.Count(content, "\n") + 1})
+				continue
+			}
+		}
+		files[p] = content
+	}
+	for _, s := range q.Scripts {
+		if s.Lines <= bots.MaxScriptLines && len(s.Deps) == 0 {
+			return nil, makeErr("脚本 %s 不超过 %d 行、不装依赖：自己写进 files", s.Path, bots.MaxScriptLines)
+		}
+		asks = append(asks, s)
+	}
+	if err := a.Workshop.WriteFiles(q.ID, files); err != nil {
+		return nil, makeErr("%v", err)
+	}
+	if len(q.Parts) > 0 {
+		if err := fsutil.WriteFile(filepath.Join(a.Workshop.Dir(q.ID), "parts.md"), []byte(partsTable(q.Parts, asks)), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	var delegated []map[string]string
+	for _, s := range asks {
+		c, err := a.createCard(ctx, CardInput{Title: fmt.Sprintf("为 bot「%s」写脚本 %s", d.Name, s.Path), Assignee: "code", Body: scriptCardBody(a.Workshop.Dir(q.ID), d, s)}, "bot:"+maker)
+		if err != nil {
+			return nil, makeErr("给编码 bot 建卡：%v", err)
+		}
+		st.Delegated = append(st.Delegated, c.ID)
+		if !slices.Contains(st.Coded, s.Path) {
+			st.Coded = append(st.Coded, s.Path)
+		}
+		delegated = append(delegated, map[string]string{"card": c.ID, "state": c.State, "path": s.Path})
+	}
+	commit, err := a.Workshop.Commit(ctx, q.ID, fmt.Sprintf("生成 r%d.%d", st.Revision, st.Rounds+1))
+	if err != nil {
+		a.pluginLog("host", "warn", "draft "+q.ID+": "+err.Error())
+	}
+	check := a.Workshop.Check(q.ID, a.installedPlugins(), d.Source == bots.SourceFirstParty, st.Coded)
+	st.Check, st.Updated = &check, a.now()
+	out := map[string]any{"draft": q.ID, "commit": commit, "check": check}
+	switch {
+	case len(delegated) > 0:
+		st.Stage = bots.StageCoding
+		out["delegated"] = delegated
+		out["next"] = "脚本交给编码 bot 了（卡片在「提议」，主人点派出才开工）；它交付合进草稿区后再 op=generate"
+	case !check.OK:
+		st.Stage = bots.StageConfirmed
+		out["next"] = "检查没过：按 errors 改好再 op=generate"
+	default:
+		st.Stage, st.Rounds = bots.StageTrial, st.Rounds+1
+		out["next"] = "检查全过，开始试跑；结果我会发在对话里"
+	}
+	out["stage"] = st.Stage
+	if err := a.Workshop.SaveState(st); err != nil {
+		return nil, err
+	}
+	if st.Stage == bots.StageTrial {
+		go a.runTrial(context.WithoutCancel(ctx), q.ID)
+	}
+	return out, nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "\n…（截断）"
+}
+
+func partsTable(parts []makePart, asks []scriptAsk) string {
+	var b strings.Builder
+	b.WriteString("# 部件表\n\n| 部件 | 来源 | 说明 |\n| --- | --- | --- |\n")
+	label := map[string]string{"plugin": "已装插件的工具", "builtin": "内置工具", "soul": "新写 SOUL", "skill": "新写技能", "script": "沙盒小脚本", "coding": "编码 bot"}
+	for _, p := range parts {
+		fmt.Fprintf(&b, "| %s | %s | %s |\n", p.Part, label[p.Source], strings.ReplaceAll(p.What, "|", "\\|"))
+	}
+	for _, s := range asks {
+		fmt.Fprintf(&b, "| %s | 编码 bot | 超出 200 行或要装依赖，开卡片交给编码 bot |\n", s.Path)
+	}
+	return b.String()
+}
+
+func scriptCardBody(dir string, d bots.Def, s scriptAsk) string {
+	deps := "不装依赖"
+	if len(s.Deps) > 0 {
+		deps = "要装：" + strings.Join(s.Deps, "、")
+	}
+	return fmt.Sprintf("「造 bot」在做 bot「%s」（%s），它要的脚本 `%s` 超出造 bot 自己写的界线（≤ %d 行、只用标准库、不装依赖），交给你写。\n\n"+
+		"- 要做什么：%s\n- 估计 %d 行；%s\n- 草稿区：`%s`（git 管版本，没有远端）\n- 网络白名单：%s\n\n"+
+		"交付：合进草稿区仓库的 `%s`，合并前主人确认（ADR 0011 第 3 节）。脚本只在 bot 的沙盒里跑。",
+		d.Name, d.ID, s.Path, bots.MaxScriptLines, s.Purpose, s.Lines, deps, dir, strings.Join(d.Permissions.Network, "、"), s.Path)
+}
+
+// runTrial test-runs a draft: the draft as a temporary bot (empty memory,
+// sends stubbed: it has no outside channel and may give nobody a card),
+// each example once, schedule cases fired now; scripts in a sandbox here.
+func (a *App) runTrial(ctx context.Context, id string) {
+	st, err := a.Workshop.State(id)
+	if err != nil {
+		return
+	}
+	d, _ := a.Workshop.Def(id)
+	examples, _ := a.Workshop.Examples(id)
+	trialID := bots.TrialPrefix + id
+	dir := filepath.Join(a.Bots.Dir, trialID)
+	rep := &bots.TrialReport{Round: st.Rounds, Device: a.Identity.Device, DeviceWhy: "住处：试跑在造 bot 的住处做", Started: a.now(),
+		StubbedOut: []string{"外发（飞书、QQ、微信）：试跑 bot 没有外部通道", "派卡：试跑 bot 建卡一律被拒", "记忆：空库", "密钥：主人确认前不注入"}}
+	finish := func() {
+		a.maker.mu.Lock()
+		delete(a.maker.trials, trialID)
+		a.maker.mu.Unlock()
+		a.registryChanged()
+		go a.removeTrialDir(trialID, dir)
+	}
+	_ = os.RemoveAll(dir)
+	if err := a.Workshop.CopyForTrial(id, dir); err != nil {
+		a.trialDone(ctx, st, d, rep, "准备试跑："+err.Error())
+		return
+	}
+	t := &trialRun{draft: id, changed: make(chan struct{}, 1), info: sidecar.BotInfo{ID: trialID, Name: d.Name + "（试跑）", Signature: d.Signature, Source: bots.SourceSelf,
+		Home: a.Identity.ID, Dir: dir, Persona: bots.Persona(a.Workshop.Soul(id)), Triggers: d.Triggers, Tools: slices.DeleteFunc(slices.Clone(d.Tools), func(s string) bool { return s == bots.MakeTool })}}
+	a.maker.mu.Lock()
+	a.maker.trials[trialID] = t
+	a.maker.mu.Unlock()
+	a.registryChanged()
+	_ = a.makerSay(st.Maker, fmt.Sprintf("trial-%s-r%d-%d-start", id, st.Revision, st.Rounds), "message",
+		fmt.Sprintf("开始试跑「%s」第 %d 轮，共 %d 个用例。在『%s』上做：这是我的住处。外发全部打桩，记忆是空的，定时用例立即触发。", d.Name, st.Rounds, len(examples), a.Identity.Device), nil)
+	wait, quiet := a.trialWait()
+	for i, ex := range examples {
+		c := bots.TrialCase{File: ex.File, Trigger: ex.Trigger, Input: ex.Input}
+		var said string
+		var runErr error
+		if ex.Trigger == "script" {
+			said, runErr = a.trialScript(ctx, trialID, d, ex)
+		} else {
+			said, runErr = a.trialChat(ctx, t, fmt.Sprintf("x%d-%d-%d", st.Revision, st.Rounds, i), trialInput(d, ex), ex.Expect, wait, quiet)
+		}
+		c.Evidence = strings.TrimSpace(said)
+		if runErr != nil {
+			c.Evidence = strings.TrimSpace(c.Evidence + "\n（" + runErr.Error() + "）")
+		}
+		for _, e := range ex.Expect {
+			if !strings.Contains(said, e) {
+				c.Missing = append(c.Missing, e)
+			}
+		}
+		c.Pass = runErr == nil && len(c.Missing) == 0
+		if c.Pass {
+			rep.Passed++
+		}
+		rep.Cases = append(rep.Cases, c)
+	}
+	finish()
+	a.trialDone(ctx, st, d, rep, "")
+}
+
+// removeTrialDir removes a trial bot's folder: the brain closes its engine
+// after onBotsChanged and may write into the folder until then, so this
+// tries again for a while.
+func (a *App) removeTrialDir(trialID, dir string) {
+	for i := 0; i < 10; i++ {
+		a.maker.mu.Lock()
+		again := a.maker.trials[trialID] != nil // the next round took the folder
+		a.maker.mu.Unlock()
+		if again {
+			return
+		}
+		_ = os.RemoveAll(dir)
+		time.Sleep(2 * time.Second)
+		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+	}
+}
+
+// sweepTrials removes trial folders a closed Alcove left behind.
+func (a *App) sweepTrials() {
+	dirs, _ := filepath.Glob(filepath.Join(a.Bots.Dir, bots.TrialPrefix+"*"))
+	for _, d := range dirs {
+		_ = os.RemoveAll(d)
+	}
+	// A trial cut off by closing Alcove did not finish: 造 bot runs it again
+	// with generate.
+	list, _ := a.Workshop.Drafts()
+	for _, st := range list {
+		if st.Stage == bots.StageTrial {
+			st.Stage, st.Rounds, st.Updated = bots.StageFailed, max(st.Rounds-1, 0), a.now()
+			_ = a.Workshop.SaveState(st)
+		}
+	}
+}
+
+// trialInput is what the trial bot is told for a case.
+func trialInput(d bots.Def, ex bots.Example) string {
+	if ex.Trigger != "schedule" {
+		return ex.Input
+	}
+	title := ""
+	for _, t := range d.Triggers {
+		if t.Kind == "schedule" {
+			title = t.Card
+			break
+		}
+	}
+	text := "定时触发：" + title
+	if ex.Input != "" {
+		text += "\n\n" + ex.Input
+	}
+	return text
+}
+
+// trialChat says text to the trial bot and gathers what it answers: until
+// every expected piece came, answers stop for quiet, or wait runs out.
+func (a *App) trialChat(ctx context.Context, t *trialRun, id, text string, expect []string, wait, quiet time.Duration) (string, error) {
+	deadline := time.Now().Add(wait)
+	t.mu.Lock()
+	from := len(t.said)
+	t.mu.Unlock()
+	for {
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := a.Sidecars.BotInput(cctx, t.info.ID, id, text, a.now())
+		cancel()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("试跑 bot 没起来：%v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	gathered := func() string {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		var parts []string
+		for _, m := range t.said[from:] {
+			if strings.TrimSpace(m.Text) != "" {
+				parts = append(parts, m.Text)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	last := time.Now()
+	seen := ""
+	for {
+		said := gathered()
+		if said != seen {
+			seen, last = said, time.Now()
+		}
+		done := said != ""
+		for _, e := range expect {
+			done = done && strings.Contains(said, e)
+		}
+		if done {
+			return said, nil
+		}
+		if time.Now().After(deadline) {
+			return said, errors.New("等回答超时")
+		}
+		if said != "" && time.Since(last) > quiet {
+			return said, nil
+		}
+		select {
+		case <-ctx.Done():
+			return said, ctx.Err()
+		case <-t.changed:
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// trialScript runs a script case in a sandbox here with the draft's
+// network ("*" is not ticked yet, so it is left out) and no secrets: the
+// owner has not approved the bot, so a trial never holds a real key.
+func (a *App) trialScript(ctx context.Context, trialID string, d bots.Def, ex bots.Example) (string, error) {
+	if a.Sandboxes == nil || a.Sandboxes.Kind() == "none" {
+		return "", errors.New("这台设备不支持沙盒，脚本用例跑不了")
+	}
+	network := slices.DeleteFunc(slices.Clone(d.Permissions.Network), func(n string) bool { return n == "*" })
+	sb, err := a.Sandboxes.Open(ctx, sandbox.Policy{BotID: trialID, CardID: "trial", Network: network, WallTime: 5 * time.Minute}, nil)
+	if err != nil {
+		return "", err
+	}
+	defer sb.Close()
+	script := filepath.Join(a.Bots.Dir, trialID, filepath.FromSlash(ex.Script))
+	argv := []string{script}
+	switch filepath.Ext(script) {
+	case ".py":
+		argv = []string{"python3", script}
+	case ".sh":
+		argv = []string{"/bin/sh", script}
+	case ".js", ".mjs":
+		argv = []string{"node", script}
+	}
+	res, err := sb.Exec(ctx, sandbox.ExecRequest{Argv: argv, Stdin: strings.NewReader(ex.Input), Timeout: 2 * time.Minute})
+	if err != nil {
+		return "", err
+	}
+	out := res.Stdout
+	if res.ExitCode != 0 {
+		return out + res.Stderr, fmt.Errorf("退出码 %d %s", res.ExitCode, res.Reason)
+	}
+	return out, nil
+}
+
+// trialDone writes the report and moves the draft on: all passed → the
+// add-contact page; failed → back to 造 bot, or to the owner after the
+// last round.
+func (a *App) trialDone(ctx context.Context, st bots.DraftState, d bots.Def, rep *bots.TrialReport, failure string) {
+	rep.Ended = a.now()
+	if failure != "" {
+		rep.Cases = append(rep.Cases, bots.TrialCase{File: "-", Evidence: failure})
+	}
+	if cur, err := a.Workshop.State(st.ID); err == nil {
+		st = cur
+	}
+	st.Trial, st.Updated = rep, a.now()
+	_ = fsutil.WriteFile(filepath.Join(a.Workshop.Dir(st.ID), "trial.md"), []byte(trialMarkdown(d, rep)), 0o600)
+	if _, err := a.Workshop.Commit(ctx, st.ID, fmt.Sprintf("试跑第 %d 轮：%d/%d", rep.Round, rep.Passed, len(rep.Cases))); err != nil {
+		a.pluginLog("host", "warn", "draft "+st.ID+": "+err.Error())
+	}
+	passed := failure == "" && rep.Passed == len(rep.Cases) && len(rep.Cases) > 0
+	summary := trialSummary(rep)
+	switch {
+	case passed:
+		st.Stage = bots.StageProposed
+		_ = a.Workshop.SaveState(st)
+		card, _ := json.Marshal(map[string]any{"kind": "add-contact", "draft": st.ID})
+		_ = a.makerSay(st.Maker, fmt.Sprintf("trial-%s-r%d-%d-done", st.ID, st.Revision, rep.Round), "message",
+			fmt.Sprintf("「%s」试跑全过（%d/%d）。\n%s\n「添加联系人」确认页备好了，你看一下权限，确认了它就进联系人。", d.Name, rep.Passed, len(rep.Cases), summary), card)
+	case st.Rounds >= bots.MaxTrialRounds:
+		st.Stage = bots.StageProposed
+		_ = a.Workshop.SaveState(st)
+		card, _ := json.Marshal(map[string]any{"kind": "add-contact", "draft": st.ID})
+		_ = a.makerSay(st.Maker, fmt.Sprintf("trial-%s-r%d-%d-done", st.ID, st.Revision, rep.Round), "message",
+			fmt.Sprintf("「%s」试跑了 %d 轮还没全过（这轮 %d/%d），交给你定：确认页上有每个用例的证据。\n%s", d.Name, rep.Round, rep.Passed, len(rep.Cases), summary), card)
+	default:
+		st.Stage = bots.StageFailed
+		_ = a.Workshop.SaveState(st)
+		_ = a.makerSay(st.Maker, fmt.Sprintf("trial-%s-r%d-%d-done", st.ID, st.Revision, rep.Round), "message",
+			fmt.Sprintf("「%s」试跑第 %d 轮 %d/%d，我改一下再跑。\n%s", d.Name, rep.Round, rep.Passed, len(rep.Cases), summary), nil)
+		// 造 bot's brain takes the report as its next turn.
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_ = a.Sidecars.BotInput(cctx, st.Maker, fmt.Sprintf("trial-report-%s-r%d-%d", st.ID, st.Revision, rep.Round),
+			fmt.Sprintf("［试跑报告］草稿 %s 第 %d 轮没全过（%d/%d）：\n%s\n按没过的用例改好，再 bot_make op=generate id=%s。", st.ID, rep.Round, rep.Passed, len(rep.Cases), summary, st.ID), a.now())
+		cancel()
+	}
+	a.botsChanged()
+}
+
+func trialSummary(rep *bots.TrialReport) string {
+	var lines []string
+	for _, c := range rep.Cases {
+		mark := "通过"
+		if !c.Pass {
+			mark = "不通过"
+			if len(c.Missing) > 0 {
+				mark += "（缺：" + strings.Join(c.Missing, "、") + "）"
+			}
+		}
+		lines = append(lines, fmt.Sprintf("- %s：%s", c.File, mark))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func trialMarkdown(d bots.Def, rep *bots.TrialReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# 试跑报告：%s（%s）第 %d 轮\n\n", d.Name, d.ID, rep.Round)
+	fmt.Fprintf(&b, "- 设备：%s（%s）\n- 开始：%s\n- 结束：%s\n- 结果：%d/%d 通过\n", rep.Device, rep.DeviceWhy, rep.Started.Format(time.RFC3339), rep.Ended.Format(time.RFC3339), rep.Passed, len(rep.Cases))
+	for _, s := range rep.StubbedOut {
+		fmt.Fprintf(&b, "- 打桩：%s\n", s)
+	}
+	b.WriteString("\n| 用例 | 触发 | 结果 | 证据 |\n| --- | --- | --- | --- |\n")
+	for _, c := range rep.Cases {
+		res := "通过"
+		if !c.Pass {
+			res = "不通过"
+			if len(c.Missing) > 0 {
+				res += "：缺 " + strings.Join(c.Missing, "、")
+			}
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", c.File, c.Trigger, res, strings.ReplaceAll(strings.ReplaceAll(c.Evidence, "|", "\\|"), "\n", "<br>"))
+	}
+	return b.String()
+}
+
+// ---- status and the add-contact page
+
+func (a *App) makeStatus(id string) (any, error) {
+	if id == "" {
+		list, err := a.Workshop.Drafts()
+		return map[string]any{"drafts": list}, err
+	}
+	st, err := a.Workshop.State(id)
+	if errors.Is(err, bots.ErrNotFound) {
+		return nil, makeErr("没有草稿 %s", id)
+	}
+	return map[string]any{"draft": st}, err
+}
+
+// BotDraftPage is a draft's add-contact page, when it waits for the owner.
+func (a *App) BotDraftPage(id string) (bots.Page, error) {
+	st, err := a.Workshop.State(id)
+	if err != nil {
+		return bots.Page{}, err
+	}
+	if st.Stage != bots.StageProposed {
+		return bots.Page{}, fmt.Errorf("草稿 %s 还没到确认页（%s）", id, st.Stage)
+	}
+	d, err := a.Workshop.Def(id)
+	if err != nil {
+		return bots.Page{}, err
+	}
+	var old *bots.Def
+	if st.Base > 0 {
+		if b, err := a.Bots.Get(id); err == nil {
+			old = &b.Def
+		}
+	}
+	spec, _ := os.ReadFile(filepath.Join(a.Workshop.Dir(id), "BOT.md"))
+	return bots.BuildPage(st, d, old, string(spec)), nil
+}
+
+// BotDraftPages are the add-contact pages waiting for the owner.
+func (a *App) BotDraftPages() []bots.Page {
+	list, _ := a.Workshop.Drafts()
+	var out []bots.Page
+	for _, st := range list {
+		if st.Stage == bots.StageProposed {
+			if p, err := a.BotDraftPage(st.ID); err == nil {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// ConfirmBotDraft is the owner's 确认 on the add-contact page: the folder
+// is checked once more, network "*" and auto sends keep only the boxes
+// ticked, and the bot becomes a contact (a new version for 维护).
+func (a *App) ConfirmBotDraft(ctx context.Context, id, stamp string, ticks map[string]bool) (bots.Bot, error) {
+	unlock, err := a.lockDraft(id)
+	if err != nil {
+		return bots.Bot{}, err
+	}
+	defer unlock()
+	st, err := a.Workshop.State(id)
+	if err != nil {
+		return bots.Bot{}, err
+	}
+	if st.Stage != bots.StageProposed {
+		return bots.Bot{}, fmt.Errorf("草稿 %s 不在确认页（%s）", id, st.Stage)
+	}
+	if stamp != bots.PageStamp(st) {
+		return bots.Bot{}, fmt.Errorf("确认页已经过期：草稿 %s 在这期间变了，请重新打开确认页", id)
+	}
+	d, err := a.Workshop.Def(id)
+	if err != nil {
+		return bots.Bot{}, err
+	}
+	check := a.Workshop.Check(id, a.installedPlugins(), d.Source == bots.SourceFirstParty, st.Coded)
+	if !check.OK {
+		st.Check = &check
+		_ = a.Workshop.SaveState(st)
+		return bots.Bot{}, fmt.Errorf("加为联系人前的检查没过：%s", strings.Join(check.Errors, "；"))
+	}
+	if st.Base > 0 {
+		if cur, err := a.Bots.Get(id); err == nil && cur.Version != st.Base {
+			return bots.Bot{}, fmt.Errorf("「%s」在这期间变了（版本 %d → %d），请让造 bot 重新打开", cur.Name, st.Base, cur.Version)
+		}
+	} else if _, err := a.Bots.Get(id); err == nil {
+		return bots.Bot{}, fmt.Errorf("联系人里已经有 %q", id)
+	}
+	d = bots.ApplyTicks(d, ticks)
+	d.Home, d.Version = a.Identity.ID, st.Base+1
+	b, err := a.Workshop.Install(d)
+	if err != nil {
+		return bots.Bot{}, err
+	}
+	st.Stage, st.Updated = bots.StageAdded, a.now()
+	_ = a.Workshop.SaveState(st)
+	_ = fsutil.WriteJSON(filepath.Join(a.Workshop.Dir(id), "bot.json"), d, 0o600)
+	if _, err := a.Workshop.Commit(ctx, id, fmt.Sprintf("加为联系人 v%d", d.Version)); err != nil {
+		a.pluginLog("host", "warn", "draft "+id+": "+err.Error())
+	}
+	a.registryChanged()
+	verb := "加为联系人"
+	if st.Base > 0 {
+		verb = fmt.Sprintf("更新到第 %d 版", d.Version)
+	}
+	_ = a.makerSay(st.Maker, fmt.Sprintf("added-%s-%d", id, d.Version), "message", fmt.Sprintf("「%s」已经%s，去联系人里跟它说句话试试。", b.SoulName, verb), nil)
+	return b, nil
+}
+
+// DeclineBotDraft is the owner turning the add-contact page down.
+func (a *App) DeclineBotDraft(id string) error {
+	unlock, err := a.lockDraft(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st, err := a.Workshop.State(id)
+	if err != nil {
+		return err
+	}
+	if st.Stage != bots.StageProposed {
+		return fmt.Errorf("草稿 %s 不在确认页（%s）", id, st.Stage)
+	}
+	st.Stage, st.Updated = bots.StageDeclined, a.now()
+	if err := a.Workshop.SaveState(st); err != nil {
+		return err
+	}
+	_ = a.makerSay(st.Maker, fmt.Sprintf("declined-%s-%d", id, st.Revision), "message", "好，这个先不加。要改的话跟我说。", nil)
+	a.botsChanged()
+	return nil
+}

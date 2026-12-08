@@ -146,8 +146,8 @@ var ErrNotFound = errors.New("no such bot")
 // Validate checks bot.json (design 9, the parts the registry can check).
 func Validate(d Def) error {
 	switch {
-	case !idRe.MatchString(d.ID) || d.ID == IndexID:
-		return fmt.Errorf("bot id %q: lower case letters, digits and -, at most 40, not %q", d.ID, IndexID)
+	case !idRe.MatchString(d.ID) || d.ID == IndexID || strings.HasPrefix(d.ID, TrialPrefix):
+		return fmt.Errorf("bot id %q: lower case letters, digits and -, at most 40, not %q, not starting with %q", d.ID, IndexID, TrialPrefix)
 	case strings.TrimSpace(d.Name) == "" || len([]rune(d.Name)) > 40:
 		return fmt.Errorf("bot %s: a name of 1 to 40 characters", d.ID)
 	case len([]rune(d.Signature)) > 80:
@@ -354,6 +354,28 @@ func (s *Store) Seed() error {
 		}
 		done = append(done, id)
 		changed = true
+	}
+	// A first-party bot seeded by an older Alcove takes the newer bot.json
+	// (造 bot's bot_make came in B5); its SOUL, which the owner may have
+	// changed, stays.
+	for _, e := range entries {
+		id := e.Name()
+		raw, err := firstParty.ReadFile("firstparty/" + id + "/bot.json")
+		if err != nil {
+			continue
+		}
+		var d Def
+		if json.Unmarshal(raw, &d) != nil {
+			continue
+		}
+		cur, err := s.Get(id)
+		if err != nil || cur.Source != SourceFirstParty || cur.Version >= d.Version {
+			continue
+		}
+		d.Home = cur.Home
+		if _, err := s.Put(d, ""); err != nil {
+			return err
+		}
 	}
 	if changed {
 		return fsutil.WriteJSON(seeded, done, 0o600)
