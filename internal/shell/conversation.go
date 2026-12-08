@@ -180,7 +180,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				}
 			}
 			if m.Item("从列表移除").Disabled(sess.Running()).Chosen() {
-				s.forget(v, tk)
+				s.removeTask(v, tk)
 			}
 			if tk.confirmDiscard {
 				if m.Item("丢弃改动并删除").Disabled(sess.Running()).Chosen() {

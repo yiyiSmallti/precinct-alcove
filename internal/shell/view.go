@@ -20,6 +20,8 @@ func (s *Shell) View(c *ui.Context) {
 	}
 	root.Children(func() {
 		s.window(c, pal, ui.Row(c).Fill())
+		s.undoToast(c, pal)
+		s.undoToast(c, pal)
 	})
 }
 

@@ -105,7 +105,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.openTaskDiff(v.ws.ID, tk.meta.ID)
 			}
 			if mn.Item("从列表移除").Disabled(ts.term != nil).Chosen() {
-				s.forget(v, tk)
+				s.removeTask(v, tk)
 			}
 		})
 	})

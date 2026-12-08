@@ -129,6 +129,10 @@ type Shell struct {
 	prefs        prefsState
 	remote       remoteState
 	sidecarCalls sidecarCalls // nil: App.Sidecars
+
+	pendingUndo *undoState      // a removal that can still be undone
+	hiddenWS    map[string]bool // workspaces removed on screen, waiting on their undo
+	hiddenTasks map[string]bool // tasks so removed, by workspace id + "\x00" + task id
 }
 
 // wsView is one workspace: its tasks, the runtime they run in, and the
@@ -146,7 +150,6 @@ type wsView struct {
 	err           string               // why a new task did not start
 	approvals     []*approval
 	questions     []*question
-	confirmRemove bool
 	browsing      bool // the browser pane shows
 	// previewing names the file whose preview is starting in the pane; ""
 	// when none is. previewSeq and previewCancel invalidate an in-flight
@@ -338,11 +341,11 @@ func (s *Shell) reload() {
 		}
 	}
 	s.post(func() {
-		s.workspaces, s.creds, s.settings = wss, creds, st
+		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
 		if err1 == nil {
-			s.index = idx
+			s.index = s.shownTasks(idx)
 		}
 		for _, w := range wss {
 			if v := s.views[w.ID]; v != nil {
@@ -724,6 +727,79 @@ func (s *Shell) setScratchDir(dir string) {
 			}
 		})
 	}()
+}
+
+// removeWorkspaceUndoable takes a workspace off the sidebar at once, with
+// 撤销 for a few seconds before it is removed from Alcove for good (its
+// task records go, its folder stays): the design system's undo in place
+// of asking first.
+func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	id, name := v.ws.ID, v.ws.Name
+	at := -1
+	for i, w := range s.workspaces {
+		if w.ID == id {
+			at = i
+		}
+	}
+	if s.hiddenWS == nil {
+		s.hiddenWS = map[string]bool{}
+	}
+	s.hiddenWS[id] = true
+	s.workspaces = s.shownWorkspaces(s.workspaces)
+	if s.curWS == id {
+		s.curWS = s.scratchID
+	}
+	if s.curProj == id {
+		s.curProj = ""
+		if ps := s.projects(); len(ps) > 0 {
+			s.curProj = ps[0].ID
+		}
+	}
+	if s.page == pageWS+id {
+		s.page = ""
+		s.openFirst()
+	}
+	s.offerUndo("已移除工作区「"+clipRunes(name, 30)+"」", func() {
+		delete(s.hiddenWS, id)
+		if at >= 0 && s.find(id) == nil {
+			at = min(at, len(s.workspaces))
+			s.workspaces = append(s.workspaces[:at:at], append([]workspace.Workspace{v.ws}, s.workspaces[at:]...)...)
+		}
+	}, func() {
+		delete(s.hiddenWS, id)
+		s.removeWorkspace(id)
+	})
+}
+
+// shownWorkspaces leaves out the workspaces waiting on their undo.
+func (s *Shell) shownWorkspaces(wss []workspace.Workspace) []workspace.Workspace {
+	if len(s.hiddenWS) == 0 {
+		return wss
+	}
+	out := make([]workspace.Workspace, 0, len(wss))
+	for _, w := range wss {
+		if !s.hiddenWS[w.ID] {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// shownTasks leaves out of a task index the tasks waiting on their undo.
+func (s *Shell) shownTasks(idx map[string][]tasks.Task) map[string][]tasks.Task {
+	if len(s.hiddenTasks) == 0 {
+		return idx
+	}
+	for ws, list := range idx {
+		kept := list[:0:0]
+		for _, t := range list {
+			if !s.hiddenTasks[ws+"\x00"+t.ID] {
+				kept = append(kept, t)
+			}
+		}
+		idx[ws] = kept
+	}
+	return idx
 }
 
 func (s *Shell) removeWorkspace(id string) {

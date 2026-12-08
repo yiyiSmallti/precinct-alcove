@@ -80,9 +80,6 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 			})
 			ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
-					if v.confirmRemove {
-						s.removeConfirm(c, pal, v)
-					}
 					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
 						s.credentialHint(c, pal)
 					}
@@ -155,8 +152,8 @@ func (s *Shell) homePanel(c *ui.Context, pal *palette, v *wsView) {
 }
 
 // homeMenu is the title bar's 更多: an organization workspace's pages from
-// its owner plugin, and removing the workspace, which asks once more over
-// the composer. The default folder is moved in settings, not removed.
+// its owner plugin, and removing the workspace, which goes at once with
+// 撤销 for a few seconds. The default folder is moved in settings, not removed.
 func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	owner := v.ws.OwnerName()
 	var pages []sidecar.Contribution
@@ -179,27 +176,8 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 				s.page = pageView + owner + "#" + ct.ID
 			}
 		}
-		if removable && m.Item("移除工作区…").Chosen() {
-			v.confirmRemove = true
-		}
-	})
-}
-
-// removeConfirm asks once more before removing the workspace from Alcove.
-func (s *Shell) removeConfirm(c *ui.Context, pal *palette, v *wsView) {
-	t := c.Theme()
-	ui.Row(c).Key("remove-ws").Gap(12).Padding(12, 14).Radius(12).AlignItems(ui.Center).Background(t.Danger.Alpha(0.06).Over(pal.content)).Border(1, t.Danger.Alpha(0.25)).Children(func() {
-		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Danger)
-		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, "从 Alcove 移除这个工作区？").FontSize(13).FontWeight(600)
-			ui.Text(c, "它的任务记录一并移除，文件夹里的文件保留。").FontSize(12.5).TextColor(t.TextMuted)
-		})
-		if flatButton(c, "取消").Clicked() {
-			v.confirmRemove = false
-		}
-		if styledButton(c, "确认移除", "danger").Clicked() {
-			v.confirmRemove = false
-			s.removeWorkspace(v.ws.ID)
+		if removable && m.Item("移除工作区").Chosen() {
+			s.removeWorkspaceUndoable(v)
 		}
 	})
 }
