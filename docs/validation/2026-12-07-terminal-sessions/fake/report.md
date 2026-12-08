@@ -1,6 +1,6 @@
 # 终端会话 e2e（ADR 0014 验收 1–7、10）
 
-darwin/arm64 · 2026-12-08T01:15:11Z · 假 `claude`、`codex`（e2e/faketerm）经假登录 shell 拉起。
+darwin/arm64 · 2026-12-08T01:34:50Z · 假 `claude`、`codex`（e2e/faketerm）经假登录 shell 拉起。
 
 | 验收 | 步骤 | 结果 | 证据 |
 |---|---|---|---|
@@ -16,7 +16,7 @@ darwin/arm64 · 2026-12-08T01:15:11Z · 假 `claude`、`codex`（e2e/faketerm）
 | 3 | 点「允许」后假程序收到同意（hook 输出 behavior=allow） | 通过 | [13-claude-allowed.png](13-claude-allowed.png) [fake/claude.decisions](fake/claude.decisions) |
 | 3 | 点「在终端里回答」后 hook 不给结论，视图切到终端，在终端里答 y | 通过 | [14-claude-answer-in-terminal.png](14-claude-answer-in-terminal.png) [fake/claude.decisions](fake/claude.decisions) |
 | 3 | decisions.jsonl 两行：alcove/allow、terminal/allow（ADR 0013 answeredIn） | 通过 | [claude.decisions.jsonl](claude.decisions.jsonl) |
-| 4 | 对话、终端来回切三次，pid 不变（90934）；终端里打的一句话在对话视图里 | 通过 | [15-claude-switch.png](15-claude-switch.png) [16-claude-typed-in-terminal.png](16-claude-typed-in-terminal.png) [17-claude-typed-shown.png](17-claude-typed-shown.png) [fake/claude.pid](fake/claude.pid) |
+| 4 | 对话、终端来回切三次，pid 不变（34233）；终端里打的一句话在对话视图里 | 通过 | [15-claude-switch.png](15-claude-switch.png) [16-claude-typed-in-terminal.png](16-claude-typed-in-terminal.png) [17-claude-typed-shown.png](17-claude-typed-shown.png) [fake/claude.pid](fake/claude.pid) |
 | 5 | Notification hook 和 OSC 9 后出「需要在终端里操作」，输入框暂停发送 | 通过 | [18-claude-needs-terminal.png](18-claude-needs-terminal.png) |
 | 5 | 「去终端」处理后回到对话视图，提示消失 | 通过 | [19-claude-banner-cleared.png](19-claude-banner-cleared.png) |
 | 5 | TUI 自己的选择题（AskUserQuestion 的 PreToolUse）出「需要在终端里操作」，在终端里答完（PostToolUse）提示消失 | 通过 | [20-claude-question-needs-terminal.png](20-claude-question-needs-terminal.png) [21-claude-question-answered.png](21-claude-question-answered.png) |

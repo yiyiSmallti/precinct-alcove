@@ -310,10 +310,18 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 	wsRec, meta := v.ws, *tk.meta.Terminal
 	id := tk.meta.ID
 	go func() {
+		// The first message stays in the input when the program does not
+		// start, to send once it does.
+		keep := func() {
+			if first != "" && tk.input == "" {
+				tk.input = first
+			}
+		}
 		fail := func(msg string) {
 			s.post(func() {
 				ts.launching = false
 				ts.err = msg
+				keep()
 			})
 		}
 		ctx := context.Background()
@@ -324,6 +332,7 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 		if meta.Program != termsess.Shell && termsess.Find(ctx, meta.Program) == "" {
 			s.post(func() {
 				ts.launching, ts.missing = false, true
+				keep()
 			})
 			return
 		}
@@ -1005,6 +1014,25 @@ func (s *Shell) termWrite(write func()) {
 	}()
 }
 
+// termWriteLatest writes a session record that a newer one replaces: a
+// write scheduled before another of the same key never lands after it.
+func (s *Shell) termWriteLatest(key string, write func()) {
+	s.saves.background("term\x00"+key, s.saves.next(), write)
+}
+
+// hangUpWorkspace ends the running terminal sessions of a workspace that
+// goes, keeping their records.
+func (s *Shell) hangUpWorkspace(v *wsView) {
+	if v == nil {
+		return
+	}
+	for _, tk := range v.tasks {
+		if tk.term != nil && tk.term.term != nil {
+			s.endTerminal(v, tk, -1)
+		}
+	}
+}
+
 // saveTerminalManifest writes the session's manifest.json (ADR 0013).
 func (s *Shell) saveTerminalManifest(v *wsView, tk *taskView) {
 	t := *tk.meta.Terminal
@@ -1024,7 +1052,7 @@ func (s *Shell) saveTerminalManifest(v *wsView, tk *taskView) {
 		m.ExitCode = &code
 	}
 	rec := tk.term.rec
-	s.termWrite(func() { rec.SaveManifest(m) })
+	s.termWriteLatest(tk.meta.ID+"\x00manifest", func() { rec.SaveManifest(m) })
 }
 
 // saveTerminalConversation writes conversation.json: the entries, the
@@ -1041,7 +1069,7 @@ func (s *Shell) saveTerminalConversation(tk *taskView) {
 		snap.Entries = append(snap.Entries, c)
 	}
 	rec := ts.rec
-	s.termWrite(func() { rec.SaveConversation(snap) })
+	s.termWriteLatest(tk.meta.ID+"\x00conversation", func() { rec.SaveConversation(snap) })
 }
 
 // historyTerminal is a terminal that shows a session's saved scrollback,

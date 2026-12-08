@@ -755,6 +755,7 @@ func (s *Shell) removeWorkspace(id string) {
 				s.notice = "无法移除工作区：" + describe(err)
 				return
 			}
+			s.hangUpWorkspace(s.views[id])
 			delete(s.views, id)
 			if s.page == pageWS+id {
 				s.page = ""

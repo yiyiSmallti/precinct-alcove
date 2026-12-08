@@ -165,15 +165,21 @@ func (l Launch) Command() []string {
 		}
 		return []string{sh, "-NoLogo", "-Command", b.String()}
 	}
+	// env -u, not the shell's unset: the login shell may be fish or
+	// another that has no unset, and exec plus quoted words is common to
+	// them all.
 	var b strings.Builder
+	b.WriteString("exec")
 	if len(drop) > 0 {
-		b.WriteString("unset " + strings.Join(drop, " ") + "; ")
+		b.WriteString(" env")
+		for _, k := range drop {
+			b.WriteString(" -u " + k)
+		}
 	}
 	if args == nil {
 		// The login shell itself, as a terminal app starts it.
-		b.WriteString("exec " + shQuote(sh) + " -l")
+		b.WriteString(" " + shQuote(sh) + " -l")
 	} else {
-		b.WriteString("exec")
 		for _, a := range args {
 			b.WriteString(" " + shQuote(a))
 		}
