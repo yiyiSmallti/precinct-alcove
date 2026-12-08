@@ -112,7 +112,7 @@ func (s *Shell) toolModelSettings(c *ui.Context, pal *palette) {
 	def := s.defaultCred()
 	cur := s.settings.ToolModel
 	settingsGroup(c, pal, "工具模型", func() {
-		prefRow(c, pal, "后台活用的模型", "日常助手闲时整理记忆、从对话里学习时用它，选一个快又便宜的小模型更省。和对话用的服务相同但 key 不同的连接不能同时用，不在列表里。修改从助手下次启动开始生效。", func() {
+		prefRow(c, pal, "后台活用的模型", s.agentName()+"闲时整理记忆、从对话里学习时用它，选一个快又便宜的小模型更省。和对话用的服务相同但 key 不同的连接不能同时用，不在列表里。修改从助手下次启动开始生效。", func() {
 			choices := s.toolChoices(def)
 			var options []string
 			pick := choices[0].label

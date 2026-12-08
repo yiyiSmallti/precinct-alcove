@@ -55,13 +55,18 @@ func (p personalService) Context(context.Context) (sidecar.PersonalContext, erro
 	if err != nil {
 		return sidecar.PersonalContext{}, err
 	}
+	org, err := p.store().OrgSoul()
+	if err != nil {
+		return sidecar.PersonalContext{}, err
+	}
 	list, err := p.store().Skills()
 	if err != nil {
 		return sidecar.PersonalContext{}, err
 	}
 	out := sidecar.PersonalContext{
 		Profile: prof,
-		Soul:    sidecar.PersonalSoul{Name: soul.Name, Text: soul.Text, Custom: soul.Custom},
+		Soul:    sidecar.PersonalSoul{Name: soul.Name, Text: soul.Text, Custom: soul.Custom, Raw: soul.Raw, Baseline: personal.Baseline(false)},
+		OrgSoul: sidecar.PersonalSoul{Name: org.Name, Text: org.Text, Baseline: personal.Baseline(true)},
 		Skills:  make([]sidecar.PersonalSkill, 0, len(list)),
 	}
 	for _, s := range list {
@@ -110,6 +115,7 @@ func (p personalService) SetSoul(_ context.Context, plugin, text string) error {
 		return sidecar.InvalidPersonal{Err: err}
 	}
 	p.a.pluginLog(plugin, "info", fmt.Sprintf("updated SOUL.md (%d bytes)", len(text)))
+	p.a.soulChanged()
 	return nil
 }
 
@@ -118,7 +124,16 @@ func (p personalService) AppendSoulHabit(_ context.Context, plugin, line string)
 		return sidecar.InvalidPersonal{Err: err}
 	}
 	p.a.pluginLog(plugin, "info", "appended a learned habit to SOUL.md")
+	p.a.soulChanged()
 	return nil
+}
+
+// soulChanged tells the window that a plugin rewrote SOUL.md: the name the
+// sidebar shows comes from it.
+func (a *App) soulChanged() {
+	if a.cfg.SoulChanged != nil {
+		a.cfg.SoulChanged()
+	}
 }
 
 // prepareSoulFile writes the resolved SOUL.md for one runtime launch into

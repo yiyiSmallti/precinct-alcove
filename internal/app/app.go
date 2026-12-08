@@ -70,6 +70,9 @@ type Config struct {
 	// PluginsChanged is called after plugins were installed or updated
 	// without the plugin page's own buttons (a market, a preinstall).
 	PluginsChanged func()
+	// SoulChanged is called after a plugin rewrote SOUL.md (personal.setSoul,
+	// personal.appendSoulHabit).
+	SoulChanged func()
 	// RuntimesChanged is called when a runtime_provider plugin registers or
 	// unregisters a runtime.
 	RuntimesChanged func()
@@ -1335,7 +1338,7 @@ func (a *App) routePatches(served []servedModel) map[string]map[string]any {
 // ensureForPlugin is runtime.ensure for sidecars with the background
 // capability. A plugin may only run profiles it was installed into that are
 // not workspace profiles, e.g. "daily".
-func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, generation string, env []string) (sidecar.RuntimeHandle, error) {
+func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, generation string, env []string, personalCtx bool) (sidecar.RuntimeHandle, error) {
 	var handle sidecar.RuntimeHandle
 	recs, err := a.Plugins.List()
 	if err != nil {
@@ -1403,6 +1406,11 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 			env = append(env, "ALCOVE_READ_ONLY=1")
 		}
 		route = &pr
+	} else if personalCtx {
+		// The assistant's personal bot reads 关于我 like a personal
+		// workspace (ADR 0010 decision 4); a runtime an organisation holds
+		// never does, whatever the plugin asked.
+		env = append(env, PersonalHomeEnv+"="+a.Layout.PersonalHome())
 	}
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {

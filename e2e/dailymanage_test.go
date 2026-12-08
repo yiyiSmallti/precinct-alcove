@@ -232,7 +232,7 @@ func TestDailyManage(t *testing.T) {
 		askMu.Lock()
 		req = asked[0]
 		askMu.Unlock()
-		if req.Title != "整理 README 待办" || !strings.Contains(req.Prompt, "日常助手") {
+		if req.Title != "整理 README 待办" || !strings.Contains(req.Prompt, "助手（Index）") {
 			err = fmt.Errorf("asked %+v", req)
 		}
 	}
@@ -314,7 +314,7 @@ func (m *manageModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 		return nil, "好"
 	}
 	for _, msg := range req.Messages {
-		if msg.Role == "user" && strings.Contains(string(msg.Content), "你在替用户的日常助手执行一个任务") {
+		if msg.Role == "user" && strings.Contains(string(msg.Content), "你在替用户的助手（Index）执行一个任务") {
 			m.worker = true
 			return nil, "README 待办已整理：1. 补安装说明"
 		}
