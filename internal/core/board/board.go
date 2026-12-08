@@ -125,11 +125,72 @@ type Card struct {
 	// Delivered is set once the bot's brain has the card (onCardAssigned);
 	// Answers are the owner's answers to its questions, each delivered
 	// once the brain has it.
-	Delivered bool      `json:"delivered,omitempty"`
-	Answers   []Answer  `json:"answers,omitempty"`
-	Note      string    `json:"note,omitempty"`
+	Delivered bool     `json:"delivered,omitempty"`
+	Answers   []Answer `json:"answers,omitempty"`
+	Note      string   `json:"note,omitempty"`
+	// Hand is where the card's work is running now (ADR 0012 design 4):
+	// the device the bot chose, why, and what it started there. nil while
+	// nothing runs on any device.
+	Hand      *Hand     `json:"hand,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// Hand states.
+const (
+	HandOpen     = "open"     // the sandbox or executors are running there
+	HandStopping = "stopping" // stop asked, not yet confirmed by the device (停止中)
+	HandOffline  = "offline"  // the device went away while it worked
+)
+
+// Hand is a card's hands on one device: the sandbox the bot opened there
+// and the executors it started, kept on the card's home.
+type Hand struct {
+	Device     string `json:"device"`
+	DeviceName string `json:"deviceName"`
+	Reason     string `json:"reason"`
+	// Candidates are the devices the bot chose from, and the ones left out
+	// with why (the card's device label opens them).
+	Candidates []Candidate `json:"candidates,omitempty"`
+	SandboxID  string      `json:"sandboxId,omitempty"`
+	Executors  []HandExec  `json:"executors,omitempty"`
+	State      string      `json:"state"`
+	Since      time.Time   `json:"since"`
+	// Switch is set while a "换一台" waits for the stop it needs.
+	Switch bool `json:"switch,omitempty"`
+	// SwitchTo is the device the owner named for it ("" lets the bot pick).
+	SwitchTo string `json:"switchTo,omitempty"`
+}
+
+// HandExec is one executor started for the card.
+type HandExec struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Executor    string `json:"executor"`
+}
+
+// Candidate is one device as the placement saw it: OK ones could take the
+// card; the rest say which hard condition they failed.
+type Candidate struct {
+	Device     string   `json:"device"`
+	DeviceName string   `json:"deviceName"`
+	OK         bool     `json:"ok"`
+	Why        []string `json:"why,omitempty"`
+}
+
+// Label is the card's device label: the device and, while a stop waits,
+// 停止中.
+func (c Card) Label() string {
+	if c.Hand == nil {
+		return ""
+	}
+	switch c.Hand.State {
+	case HandStopping:
+		return "停止中 · " + c.Hand.DeviceName
+	case HandOffline:
+		return c.Hand.DeviceName + "（离线）"
+	}
+	return c.Hand.DeviceName
 }
 
 // Column is the card's column.

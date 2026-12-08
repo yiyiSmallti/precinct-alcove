@@ -116,6 +116,12 @@ type Config struct {
 	// Clock is the time the board's schedule triggers go by; nil is the
 	// wall clock.
 	Clock func() time.Time
+	// Notify shows a system notification (a bot started working on this
+	// device for another one); nil shows none.
+	Notify func(title, body string)
+	// HandStopWait is how long an executor of a card gets to stop before
+	// its process is ended; zero is DefaultHandStopWait.
+	HandStopWait time.Duration
 }
 
 // Settings are Alcove's own preferences (settings.json).
@@ -152,6 +158,17 @@ type Settings struct {
 	WebSearchEarlier map[string]WebSearch `json:"webSearchEarlier,omitempty"`
 	// Remote configures built-in multi-device E2EE and remote control.
 	Remote RemoteSettings `json:"remote,omitempty"`
+	// Bots is this device's part in bots' work (ADR 0012 design 4).
+	Bots BotsSettings `json:"bots,omitzero"`
+}
+
+// BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
+// labels the owner gave it.
+type BotsSettings struct {
+	// Allow is "on", "off" or "" (default: on for this device and
+	// same-account desktops, off for devices only paired).
+	Allow  string   `json:"allow,omitempty"`
+	Labels []string `json:"labels,omitempty"`
 }
 
 // ToolModel is a fast, cheap model plugins' engines do background work
@@ -300,8 +317,12 @@ type App struct {
 	Board *board.Store
 	Chats *bots.Chats
 	bots  botsState
-	// OnBots is called after contacts, conversations or cards changed (the
-	// UI's redraw hook); set it before Start.
+	// hands are cards' hands: the ones this device runs (for its own cards
+	// or another device's) and the stops waiting for a device (hands.go).
+	hands handsState
+	// OnBots is called after contacts, conversations, cards or the banners
+	// of bots working on this device changed (the UI's redraw hook); set
+	// it before Start.
 	OnBots func()
 }
 
