@@ -107,6 +107,10 @@ type BotService interface {
 	// UpdateCard is the brain moving a card it holds.
 	UpdateCard(ctx context.Context, plugin string, u CardUpdate) (any, error)
 	ListCards(ctx context.Context, assignee string) (any, error)
+	// Hands serves a card's hands (devices.candidates, sandbox.open,
+	// sandbox.exec, sandbox.read/write/list, sandbox.close,
+	// card.task.start); every call names bot and cardId.
+	Hands(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 }
 
 // BotInfo is a bot as its brain sees it.
@@ -581,6 +585,14 @@ var methodCaps = map[string]string{
 	"cards.create":               "bots",
 	"cards.update":               "bots",
 	"cards.list":                 "bots",
+	"devices.candidates":         "bots",
+	"sandbox.open":               "bots",
+	"sandbox.exec":               "bots",
+	"sandbox.read":               "bots",
+	"sandbox.write":              "bots",
+	"sandbox.list":               "bots",
+	"sandbox.close":              "bots",
+	"card.task.start":            "bots",
 }
 
 type api struct {
@@ -1085,7 +1097,8 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return personalRequest(ctx, svc.Personal, p.name, method, raw)
-	case "bots.list", "bots.post", "cards.create", "cards.update", "cards.list":
+	case "bots.list", "bots.post", "cards.create", "cards.update", "cards.list",
+		"devices.candidates", "sandbox.open", "sandbox.exec", "sandbox.read", "sandbox.write", "sandbox.list", "sandbox.close", "card.task.start":
 		if svc.Bots == nil {
 			return nil, unavailable(method)
 		}

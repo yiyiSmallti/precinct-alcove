@@ -47,6 +47,19 @@ const (
 	MethodBotSend    = "remote.bot.send"
 	MethodCardCreate = "remote.card.create"
 	MethodCardUpdate = "remote.card.update"
+	// A card's hands on the called device (ADR 0012 design 4): a sandbox
+	// for a bot whose home is the caller, the executors it starts there,
+	// and what the called device holds for the caller's cards. The
+	// executors of a card stop through remote.task.cancel with cardId.
+	MethodSandboxOpen  = "remote.sandbox.open"
+	MethodSandboxExec  = "remote.sandbox.exec"
+	MethodSandboxRead  = "remote.sandbox.fs.read"
+	MethodSandboxWrite = "remote.sandbox.fs.write"
+	MethodSandboxList  = "remote.sandbox.fs.list"
+	MethodSandboxClose = "remote.sandbox.close"
+	MethodTaskStart    = "remote.task.start"
+	MethodHandsList    = "remote.hands.list"
+	MethodHandEnded    = "remote.hand.ended"
 
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
@@ -76,6 +89,148 @@ type DeviceInfo struct {
 	GOOS          string `json:"goos"`
 	GOARCH        string `json:"goarch"`
 	Fingerprint   string `json:"fingerprint"`
+	// Placement is what the device can do for bots (ADR 0012 design 4).
+	Placement *Placement `json:"placement,omitempty"`
+}
+
+// Placement are the facts a bot's home chooses a device by.
+type Placement struct {
+	// Switch is the device's own "允许 bot 在这台设备上运行": "on", "off",
+	// or "" (the default: on for same-account desktops and the device
+	// itself, off for devices only paired).
+	Switch     string          `json:"botsSwitch,omitempty"`
+	Sandbox    string          `json:"sandbox"` // seatbelt, bwrap or none
+	Executors  []ExecutorFact  `json:"executors,omitempty"`
+	Workspaces []WorkspaceFact `json:"workspaces,omitempty"`
+	// Secrets are the names of the bot secrets on the device.
+	Secrets  []string `json:"secrets,omitempty"`
+	Power    string   `json:"power,omitempty"` // ac, battery or unknown
+	Load     float64  `json:"load"`            // 1-minute load per CPU
+	FreeDisk int64    `json:"freeDisk,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
+}
+
+// ExecutorFact is one executor installed on a device.
+type ExecutorFact struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title,omitempty"`
+	Ready bool   `json:"ready"` // installed and signed in
+}
+
+// WorkspaceFact is one workspace of a device.
+type WorkspaceFact struct {
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	Path   string `json:"path"`
+	Remote string `json:"remote,omitempty"`
+}
+
+// HandRef names the card a hand works for: every hand call carries the
+// bot and the card, and the called device logs them.
+type HandRef struct {
+	BotID  string `json:"botId"`
+	CardID string `json:"cardId"`
+}
+
+// SandboxOpenRequest opens a sandbox on the called device for a bot whose
+// home is the caller. Secrets are names: their values are this device's.
+type SandboxOpenRequest struct {
+	HandRef
+	BotName   string   `json:"botName"`
+	CardTitle string   `json:"cardTitle"`
+	HomeName  string   `json:"homeName"`
+	Reason    string   `json:"reason"`
+	Sandbox   bool     `json:"sandbox"` // false: executors only, no bot sandbox
+	Network   []string `json:"network,omitempty"`
+	Secrets   []string `json:"secrets,omitempty"`
+	WallTime  string   `json:"wallTime,omitempty"`
+	Executors []string `json:"executors,omitempty"` // what the work needs
+	Workspace string   `json:"workspaceId,omitempty"`
+}
+
+// SandboxOpenResponse is the opened hand.
+type SandboxOpenResponse struct {
+	SandboxID string `json:"sandboxId,omitempty"`
+	Platform  string `json:"platform,omitempty"`
+}
+
+// SandboxExecRequest runs a command in a card's sandbox.
+type SandboxExecRequest struct {
+	HandRef
+	Argv      []string          `json:"argv"`
+	Cwd       string            `json:"cwd,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	TimeoutMs int64             `json:"timeoutMs,omitempty"`
+}
+
+// SandboxFSRequest reads, writes or lists a path the sandbox sees.
+type SandboxFSRequest struct {
+	HandRef
+	Path string `json:"path"`
+	Data string `json:"data,omitempty"`
+}
+
+// TaskStartRequest starts an executor on the called device for a card.
+type TaskStartRequest struct {
+	HandRef
+	WorkspaceID string `json:"workspaceId"`
+	Executor    string `json:"executor"`
+	Worktree    string `json:"worktree,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Brief       string `json:"brief"`
+}
+
+// TaskStartResponse is the executor started.
+type TaskStartResponse struct {
+	WorkspaceID  string `json:"workspaceId"`
+	SessionID    string `json:"sessionId"`
+	RuntimeID    string `json:"runtimeId,omitempty"`
+	WorktreePath string `json:"worktreePath,omitempty"`
+}
+
+// ExecutorStopped is how one executor of a card stopped.
+type ExecutorStopped struct {
+	SessionID string `json:"sessionId"`
+	Stopped   bool   `json:"stopped"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+// TaskCancelResponse answers remote.task.cancel; Executors are set when
+// the request named a card.
+type TaskCancelResponse struct {
+	Cancelled     bool              `json:"cancelled"`
+	Executors     []ExecutorStopped `json:"executors,omitempty"`
+	SandboxClosed bool              `json:"sandboxClosed,omitempty"`
+}
+
+// HostedHand is what the called device runs for one card of the caller.
+type HostedHand struct {
+	HandRef
+	Home      string     `json:"home"`
+	HomeName  string     `json:"homeName"`
+	BotName   string     `json:"botName"`
+	CardTitle string     `json:"cardTitle"`
+	SandboxID string     `json:"sandboxId,omitempty"`
+	Executors []HostExec `json:"executors,omitempty"`
+	Since     time.Time  `json:"since"`
+	LastUse   time.Time  `json:"lastUse"`
+}
+
+// HostExec is one executor a device runs for a card.
+type HostExec struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Executor    string `json:"executor"`
+	Worktree    string `json:"worktree,omitempty"`
+	Profile     string `json:"profile,omitempty"`
+	Cwd         string `json:"cwd,omitempty"`
+}
+
+// HandEndedRequest tells a card's home that its hand on the calling device
+// ended by itself (the sandbox's wall-clock limit).
+type HandEndedRequest struct {
+	HandRef
+	Reason string `json:"reason"`
 }
 
 // PendingApproval is an active approval request waiting on the remote host.
@@ -169,7 +324,9 @@ type CardCreateRequest struct {
 // CardUpdateRequest is one owner action on a card kept on the called
 // device: "assign" (to Assignee; Force stops a running card first),
 // "dispatch" (a proposal goes out), "answer" (Text answers its question,
-// AnswerID the sender's id) or "cancel".
+// AnswerID the sender's id), "cancel", "stop" (the card's hands stop; it
+// returns to 等你 once the device confirmed) or "switch" (换一台: stop, then
+// reopen on another device, Device if the owner names one).
 type CardUpdateRequest struct {
 	ID       string `json:"id"`
 	Action   string `json:"action"`
@@ -177,6 +334,7 @@ type CardUpdateRequest struct {
 	Force    bool   `json:"force,omitempty"`
 	Text     string `json:"text,omitempty"`
 	AnswerID string `json:"answerId,omitempty"`
+	Device   string `json:"device,omitempty"`
 }
 
 // ModelChoice is one model a credential can run tasks on.
@@ -284,6 +442,10 @@ type TaskSendResponse struct {
 type TaskCancelRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId"`
+	// CardID, when set, stops every executor the called device started
+	// for that card (each confirmed, killed after 30 s) and closes its
+	// sandbox; WorkspaceID and SessionID are then ignored.
+	CardID string `json:"cardId,omitempty"`
 }
 
 // ApprovalAnswerRequest answers a pending approval on the remote host.
