@@ -17,6 +17,10 @@ import (
 // CheckEvery is how often Alcove looks for a new version while it runs.
 const CheckEvery = 24 * time.Hour
 
+// RetryAfter is how long Alcove waits to download a new version again after
+// a download failed.
+var RetryAfter = 30 * time.Minute
+
 // updatesState is the 更新 section of the settings page (A5).
 type updatesState struct {
 	checking   bool
@@ -28,6 +32,7 @@ type updatesState struct {
 	installed  string  // the version installed, waiting for the restart
 	source     string  // the 更新源 field being edited
 	sourceErr  string
+	retrying   bool // a download is to be tried again after RetryAfter
 }
 
 // StartUpdates applies the saved update source and checks for a new version
@@ -57,7 +62,8 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 }
 
 // checkUpdates asks for a newer version (blocking; the UI calls it in a
-// goroutine).
+// goroutine) and downloads it right away: what is left to the user is the
+// restart, from the sidebar or the 更新 settings.
 func (s *Shell) checkUpdates(ctx context.Context) {
 	s.post(func() { s.updates.checking, s.updates.err = true, "" })
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -74,6 +80,9 @@ func (s *Shell) checkUpdates(ctx context.Context) {
 			return
 		}
 		u.release, u.checked = rel, time.Now()
+		if rel != nil && !u.installing && u.installed != rel.Version {
+			s.installUpdate()
+		}
 	})
 }
 
@@ -93,7 +102,14 @@ func (s *Shell) installUpdate() {
 			u := &s.updates
 			u.installing = false
 			if err != nil {
-				u.err = "安装更新失败：" + describe(err)
+				u.err = "下载更新失败：" + describe(err)
+				if !u.retrying {
+					u.retrying = true
+					time.AfterFunc(RetryAfter, func() {
+						s.post(func() { s.updates.retrying = false })
+						s.checkUpdates(context.Background())
+					})
+				}
 				return
 			}
 			u.installed = version
@@ -179,8 +195,8 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				switch {
 				case u.installed == r.Version:
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "已下载并装好，重启后生效。").Grow(1)
-						if ui.PrimaryButton(c, "立即重启").Clicked() {
+						ui.Text(c, "已下载好，重启后生效。").Grow(1)
+						if ui.PrimaryButton(c, "重启更新").Clicked() {
 							s.Updater.Relaunch()
 						}
 					})
@@ -190,8 +206,9 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 						ui.Text(c, fmt.Sprintf("正在下载 %d%%", int(u.progress*100)))
 					})
 				default:
+					// Downloads start on their own; this is for one that failed.
 					ui.Row(c).Children(func() {
-						if ui.PrimaryButton(c, "下载并安装").Clicked() {
+						if ui.PrimaryButton(c, "重新下载").Clicked() {
 							s.installUpdate()
 						}
 					})
@@ -215,5 +232,29 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				}
 			})
 		})
+	})
+}
+
+// updateReady is the version downloaded and waiting for a restart, "" when
+// there is none.
+func (s *Shell) updateReady() string {
+	if s.Updater == nil {
+		return ""
+	}
+	return s.updates.installed
+}
+
+// relaunchButton is the sidebar's button for a downloaded update: shown only
+// once there is one, it restarts Alcove into it. Quitting asks first when
+// terminal sessions are running, as any quit does.
+func (s *Shell) relaunchButton(c *ui.Context) {
+	v := s.updateReady()
+	if v == "" {
+		return
+	}
+	ui.Row(c).Padding(2, 0, 6).Children(func() {
+		if ui.PrimaryButton(c, "重启更新到 "+v).Key("relaunch-update").Grow(1).Tooltip("Alcove " + v + " 已下载好，重启后生效").Clicked() {
+			s.Updater.Relaunch()
+		}
 	})
 }
