@@ -138,6 +138,11 @@ type termProbeOut struct {
 	ExitWatched       bool       `json:"exitWatched"`
 	ExitWatchAlive    bool       `json:"exitWatchAlive"`
 	ExitWatchText     string     `json:"exitWatchText"`
+	Answered          bool       `json:"answered"`
+	FirstFrames       int        `json:"firstFrames"`
+	Foreign           int        `json:"foreign"`
+	WaitedFrames      int        `json:"waitedFrames"`
+	FreshFrames       int        `json:"freshFrames"`
 }
 
 func runTermProbe(ctx context.Context, bin, state string, args ...string) (termProbeOut, error) {
@@ -466,6 +471,45 @@ func TestMobileTerminalSessions(t *testing.T) {
 	r.step("6b. 初次订阅还没回来就离开原样画面，取消订阅不落空，桌面不再生成和发送帧", err,
 		fmt.Sprintf("20 次订阅后立即取消 · 被取代 %d 次 · 之后收到 %d 帧", leaveOut.Superseded, leaveOut.Frames))
 
+	// 6c. Closing and reopening the raw screen at once (watch, unwatch,
+	// watch): the unwatch, held back after it took its turn until the
+	// reopening watch has its watcher, must not take that watcher down.
+	t.Setenv("ALCOVE_E2E_WATCH_DELAY", "300ms")
+	t.Setenv("ALCOVE_E2E_UNWATCH_DELAY", "900ms")
+	reopenOut, err := runTermProbe(ctx, bin, phoneState, "term-reopen", "--workspace", wsID, "--session", claudeSID, "--text", "重开画面测试")
+	t.Setenv("ALCOVE_E2E_WATCH_DELAY", "")
+	t.Setenv("ALCOVE_E2E_UNWATCH_DELAY", "")
+	if err == nil {
+		switch {
+		case !reopenOut.Replied:
+			err = errors.New("turn after reopening the raw screen did not reply")
+		case reopenOut.Frames == 0:
+			err = errors.New("reopened raw screen is frozen: the unwatch before it took its watcher down (0 frames)")
+		}
+	}
+	r.step("6c. 关闭后立刻重开原样画面（订阅、取消、订阅交错，取消被推迟到重开装好之后），重开的画面仍收到帧", err,
+		fmt.Sprintf("重开后收到 %d 帧", reopenOut.Frames))
+
+	// 6d. Watching again while output flows (as a reconnect does), the
+	// second watch held back before its turn so the first one's frames
+	// keep coming after it was sent: those are dropped as another watch's
+	// and the second watch's own frames still show.
+	t.Setenv("ALCOVE_E2E_WATCH_DELAY", "800ms")
+	rewatchOut, err := runTermProbe(ctx, bin, phoneState, "term-rewatch", "--workspace", wsID, "--session", claudeSID, "--text", "慢 重订阅测试")
+	t.Setenv("ALCOVE_E2E_WATCH_DELAY", "")
+	if err == nil {
+		switch {
+		case !rewatchOut.Answered || rewatchOut.FirstFrames < 3 || !rewatchOut.Replied:
+			err = fmt.Errorf("rewatch did not run through: %+v", rewatchOut)
+		case rewatchOut.Foreign == 0:
+			err = fmt.Errorf("no frame of the first watch was told apart from the second's (taken in: %d)", rewatchOut.WaitedFrames)
+		case rewatchOut.FreshFrames == 0:
+			err = fmt.Errorf("second watch's frames refused after the first watch's took their place (taken in: %d)", rewatchOut.WaitedFrames)
+		}
+	}
+	r.step("6d. 输出进行中重新订阅，旧订阅还在路上的帧按订阅代次丢弃，新订阅的增量帧照常显示", err,
+		fmt.Sprintf("丢弃旧代次 %d 帧 · 新订阅收到 %d 帧", rewatchOut.Foreign, rewatchOut.FreshFrames))
+
 	// 7. Waiting-in-terminal (needsTerminal): composer blocked while raw terminal screen shows prompt.
 	waitOut, err := runTermProbe(ctx, bin, phoneState, "term-send", "--workspace", wsID, "--session", claudeSID, "--text", "等待一下", "--expect-needs-terminal")
 	if err == nil {
@@ -614,7 +658,7 @@ func TestMobileTerminalSessions(t *testing.T) {
 	// left the call open.
 	var stopOut termProbeOut
 	if err == nil {
-		stopOut, err = runTermProbe(ctx, bin, phoneState, "term-cancel", "--workspace", wsID, "--session", codexSID, "--text", "慢命令", "--wait-call")
+		stopOut, err = runTermProbe(ctx, bin, phoneState, "term-cancel", "--workspace", wsID, "--session", codexSID, "--text", "长命令", "--wait-call")
 	}
 	if err == nil {
 		var call *events.Entry

@@ -393,6 +393,9 @@ type TerminalWatchResponse struct {
 	Rows        int    `json:"rows"`
 	Data        []byte `json:"data,omitempty"`
 	Seq         uint64 `json:"seq"`
+	// Watch numbers this watch among the peer's watches of the session;
+	// its frames carry the same number, and Seq counts within it.
+	Watch uint64 `json:"watch,omitempty"`
 }
 
 // TerminalUpdatePush pushes a terminal session's live state and optional
@@ -414,6 +417,9 @@ type TerminalFramePush struct {
 	Data        []byte `json:"data,omitempty"`
 	Seq         uint64 `json:"seq"`
 	Exited      bool   `json:"exited,omitempty"`
+	// Watch is the number of the watch this frame belongs to (see
+	// TerminalWatchResponse.Watch): a frame of another is stale.
+	Watch uint64 `json:"watch,omitempty"`
 }
 
 // BotSummary is a contact as other devices see it.

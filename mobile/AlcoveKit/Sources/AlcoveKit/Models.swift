@@ -121,6 +121,9 @@ public struct TerminalWatchResponse: Codable, Sendable, Equatable {
     public var rows: Int
     public var data: Data?
     public var seq: UInt64
+    /// The watch's number; its frames carry it (nil from a desktop that
+    /// does not number watches).
+    public var watch: UInt64?
 }
 
 /// Pushed when a terminal session's state or conversation entries change (remote.terminal.update).
@@ -140,6 +143,8 @@ public struct TerminalFramePush: Codable, Sendable, Equatable {
     public var data: Data?
     public var seq: UInt64
     public var exited: Bool?
+    /// The number of the watch the frame belongs to.
+    public var watch: UInt64?
 }
 
 /// dsh localized text: a plain string or a map of language tag to text.

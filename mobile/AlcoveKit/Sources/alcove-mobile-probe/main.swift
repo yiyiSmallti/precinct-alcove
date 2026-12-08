@@ -715,6 +715,119 @@ do {
         session.close()
         emit(["ok": true, "frames": frames, "replied": replied, "superseded": superseded])
 
+    case "term-reopen":
+        // Closes the raw screen and opens it again before either is
+        // answered: watch, unwatch, watch, in that order. Then the turn of
+        // --text puts output on the terminal; the reopened screen must get
+        // frames.
+        guard let ws = option("--workspace"), let sid = option("--session"), let text = option("--text") else {
+            throw ProbeError(message: "term-reopen needs --workspace, --session and --text")
+        }
+        let timeout = Double(option("--timeout") ?? "30") ?? 30
+        let session = try await connectFirst(local)
+        let inbox = Inbox()
+        session.onNotification { inbox.push($0) }
+        session.onClose { _ in inbox.close() }
+        var gate = TerminalFrameGate()
+        let first = session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
+        let leaving = session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false)
+        gate.begin()
+        let reopened = session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
+        _ = try? await first.value
+        _ = try await leaving.value
+        let answer = try await reopened.value
+        var frames = 0
+        // Frames that came meanwhile were the gate's to keep or drop.
+        while let n = await inbox.next(timeout: 0.05) {
+            if case .terminalFrame(let f) = n, f.sessionId == sid, gate.frame(f) != nil { frames += 1 }
+        }
+        frames += gate.answer(answer).count
+        _ = try await session.send(workspaceID: ws, sessionID: sid, text: text)
+        var replied = false
+        var deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
+            switch n {
+            case .terminalFrame(let f) where f.sessionId == sid:
+                if gate.frame(f) != nil { frames += 1 }
+            case .terminalUpdate(let u) where u.sessionId == sid && !replied:
+                if (u.snapshot?.entries ?? []).contains(where: { $0.kind == "assistant" && ($0.text ?? "").contains(text) }) {
+                    replied = true
+                    deadline = Date().addingTimeInterval(1)
+                }
+            default:
+                break
+            }
+        }
+        _ = try? await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false).value
+        session.close()
+        emit(["ok": true, "frames": frames, "replied": replied, "alive": answer.alive])
+
+    case "term-rewatch":
+        // Watches while output flows, then watches again (as a reconnect
+        // does): frames of the first watch still coming after the second
+        // was sent must be dropped, and the second watch's frames shown.
+        // --text is a slow turn (慢) that prints for a few seconds.
+        guard let ws = option("--workspace"), let sid = option("--session"), let text = option("--text") else {
+            throw ProbeError(message: "term-rewatch needs --workspace, --session and --text")
+        }
+        let session = try await connectFirst(local)
+        let inbox = Inbox()
+        session.onNotification { inbox.push($0) }
+        session.onClose { _ in inbox.close() }
+        var gate = TerminalFrameGate()
+        gate.begin()
+        _ = gate.answer(try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true).value)
+        _ = try await session.send(workspaceID: ws, sessionID: sid, text: text)
+        var firstFrames = 0
+        var deadline = Date().addingTimeInterval(10)
+        while firstFrames < 3, Date() < deadline {
+            guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
+            if case .terminalFrame(let f) = n, f.sessionId == sid, gate.frame(f) != nil { firstFrames += 1 }
+        }
+        // The second watch, answered on its own task while frames keep
+        // coming in, as the app takes them.
+        final class Answer: @unchecked Sendable {
+            let lock = NSLock()
+            var result: Result<TerminalWatchResponse, Error>?
+        }
+        let box = Answer()
+        gate.begin()
+        let second = session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
+        Task {
+            let r: Result<TerminalWatchResponse, Error>
+            do { r = .success(try await second.value) } catch { r = .failure(error) }
+            box.lock.withLock { box.result = r }
+        }
+        var answered = false
+        var fresh = 0, waited = 0
+        deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if !answered {
+                if let r = box.lock.withLock({ box.result }) {
+                    answered = true
+                    waited = gate.answer(try r.get()).count
+                    deadline = Date().addingTimeInterval(1.5)
+                }
+            }
+            guard let n = await inbox.next(timeout: 0.02) else { continue }
+            if case .terminalFrame(let f) = n, f.sessionId == sid, gate.frame(f) != nil, answered { fresh += 1 }
+        }
+        // Let the slow turn finish before the next step.
+        var replied = false
+        deadline = Date().addingTimeInterval(15)
+        while !replied, Date() < deadline {
+            guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
+            if case .terminalUpdate(let u) = n, u.sessionId == sid,
+               (u.snapshot?.entries ?? []).contains(where: { $0.kind == "assistant" && ($0.text ?? "").contains(text) }) {
+                replied = true
+            }
+        }
+        _ = try? await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false).value
+        session.close()
+        emit(["ok": true, "answered": answered, "firstFrames": firstFrames, "foreign": gate.foreign,
+              "waitedFrames": waited, "freshFrames": fresh, "replied": replied])
+
     case "term-readonly":
         guard let ws = option("--workspace"), let sid = option("--session") else {
             throw ProbeError(message: "term-readonly needs --workspace and --session")

@@ -33,6 +33,7 @@ type termWatcher struct {
 	mirror *vterm.Mirror
 	stop   chan struct{}
 	once   sync.Once
+	watch  uint64 // the watch's number (termWatchTurn.gen), on each frame
 }
 
 func (w *termWatcher) close() {
@@ -274,13 +275,15 @@ var errWatchSuperseded = errors.New("这次画面订阅已被之后的订阅或�
 // claimTerminalWatch makes the request ctx answers key's latest, unless a
 // request the peer sent after it was already taken (requests are answered
 // concurrently, so an unwatch can be handled before the watch sent ahead
-// of it).
+// of it). Taking the turn takes key's watcher out under the same lock, so
+// the caller stops only the watcher of the turns before its own: one a
+// later watch installs is that watch's.
 func (s *Shell) claimTerminalWatch(ctx context.Context, key termWatcherKey) (termWatchTurn, bool) {
 	order := jsonrpc.RequestOrder(ctx)
 	s.termWatchMu.Lock()
-	defer s.termWatchMu.Unlock()
 	t := s.termWatchTurns[key]
 	if order.Before(t.order) {
+		s.termWatchMu.Unlock()
 		return t, false
 	}
 	t = termWatchTurn{gen: t.gen + 1, order: order}
@@ -288,26 +291,33 @@ func (s *Shell) claimTerminalWatch(ctx context.Context, key termWatcherKey) (ter
 		s.termWatchTurns = map[termWatcherKey]termWatchTurn{}
 	}
 	s.termWatchTurns[key] = t
+	prev := s.termWatchers[key]
+	delete(s.termWatchers, key)
+	s.termWatchMu.Unlock()
+	if prev != nil {
+		prev.close()
+	}
 	return t, true
 }
 
 // RemoteTerminalWatch implements app.TerminalHost: subscribes or unsubscribes a
 // remote peer to read-only Mirror VT frames of a terminal session. A peer's
 // watch and unwatch requests of a session take effect in the order it sent
-// them.
+// them. The answer and every frame of a watch carry its number (Watch), so
+// the peer tells a newer watch's frames from those of one before.
 func (s *Shell) RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID string, watch bool) (mesh.TerminalWatchResponse, error) {
 	key := termWatcherKey{peerID: peerID, wsID: wsID, sessionID: sessionID}
+	if watch {
+		time.Sleep(e2eDelay("ALCOVE_E2E_WATCH_DELAY"))
+	}
 	turn, latest := s.claimTerminalWatch(ctx, key)
 	if !watch {
-		if latest {
-			s.stopTerminalWatcher(key)
-		}
+		time.Sleep(e2eDelay("ALCOVE_E2E_UNWATCH_DELAY"))
 		return mesh.TerminalWatchResponse{WorkspaceID: wsID, SessionID: sessionID}, nil
 	}
 	if !latest {
 		return mesh.TerminalWatchResponse{}, errWatchSuperseded
 	}
-	s.stopTerminalWatcher(key)
 
 	var term *vterm.Terminal
 	var hist []byte
@@ -347,6 +357,7 @@ func (s *Shell) RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID
 			Rows:        24,
 			Data:        hist,
 			Seq:         1,
+			Watch:       turn.gen,
 		}, nil
 	}
 
@@ -363,7 +374,7 @@ func (s *Shell) RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID
 	}
 	frame, _ := m.Frame()
 
-	w := &termWatcher{mirror: m, stop: make(chan struct{})}
+	w := &termWatcher{mirror: m, stop: make(chan struct{}), watch: turn.gen}
 	s.termWatchMu.Lock()
 	if s.termWatchTurns[key] != turn {
 		// An unwatch (or a newer watch) came while this one was prepared.
@@ -374,9 +385,7 @@ func (s *Shell) RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID
 	if s.termWatchers == nil {
 		s.termWatchers = map[termWatcherKey]*termWatcher{}
 	}
-	if prev := s.termWatchers[key]; prev != nil {
-		prev.close()
-	}
+	// No other watcher of key: a turn after this one would have changed it.
 	s.termWatchers[key] = w
 	s.termWatchMu.Unlock()
 
@@ -390,6 +399,7 @@ func (s *Shell) RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID
 		Rows:        rows,
 		Data:        frame,
 		Seq:         1,
+		Watch:       turn.gen,
 	}, nil
 }
 
@@ -424,6 +434,7 @@ func (s *Shell) runTerminalWatcher(key termWatcherKey, w *termWatcher, term *vte
 			Data:        data,
 			Seq:         seq,
 			Exited:      exited,
+			Watch:       w.watch,
 		})
 	}
 	for {
@@ -440,16 +451,6 @@ func (s *Shell) runTerminalWatcher(key termWatcherKey, w *termWatcher, term *vte
 				return
 			}
 		}
-	}
-}
-
-func (s *Shell) stopTerminalWatcher(key termWatcherKey) {
-	s.termWatchMu.Lock()
-	w := s.termWatchers[key]
-	delete(s.termWatchers, key)
-	s.termWatchMu.Unlock()
-	if w != nil {
-		w.close()
 	}
 }
 
@@ -470,9 +471,12 @@ func (s *Shell) stopTerminalWatchersForPeer(peerID string) {
 			delete(s.termWatchers, k)
 		}
 	}
-	for k := range s.termWatchTurns {
+	// The peer's next connection numbers its requests anew; watch numbers
+	// go on, so a frame still under way from a watch of this connection
+	// is never taken for one of the next.
+	for k, t := range s.termWatchTurns {
 		if k.peerID == peerID {
-			delete(s.termWatchTurns, k)
+			s.termWatchTurns[k] = termWatchTurn{gen: t.gen}
 		}
 	}
 	s.termWatchMu.Unlock()

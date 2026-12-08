@@ -17,9 +17,10 @@
 //   - 等待: rings OSC 9 and waits for a key in the terminal;
 //   - 提问: asks a choice in the terminal, between the PreToolUse and
 //     PostToolUse hooks of AskUserQuestion, as claude does;
-//   - 慢: works for a while before answering, so Esc can stop it; with
-//     命令 too, the command's call is written before that work and its
-//     output after, so Esc stops the turn between them;
+//   - 慢: works for a while before answering, so Esc can stop it;
+//   - 长命令: works as 慢 does inside a command: the call is written
+//     before the work and its output after, so Esc stops the turn
+//     between them;
 //   - 改文件: edits README.md in its working directory ("hello" becomes
 //     "hello from <name>");
 //   - 命令: runs a command (a tool step with its output);
@@ -271,13 +272,13 @@ func turn(text string, in chan byte) (code int, quit bool) {
 		writeAssistant("再见")
 		return 3, true
 	}
-	ran := false // the command (命令) was run while working slowly
-	if strings.Contains(text, "慢") {
-		// A slow command's call is written before its work, so Esc stops
+	long := strings.Contains(text, "长命令") // the command (命令) runs during the slow work
+	if strings.Contains(text, "慢") || long {
+		// A long command's call is written before the work, so Esc stops
 		// the turn between the call and its output.
 		var call string
 		input := map[string]any{"command": "sleep 6"}
-		if strings.Contains(text, "命令") {
+		if long {
 			call = writeCall("Bash", input)
 		}
 		out("working")
@@ -305,7 +306,6 @@ func turn(text string, in chan byte) (code int, quit bool) {
 		out("\r\n")
 		if call != "" {
 			writeResult(call, "Bash", true, "slept")
-			ran = true
 		}
 	}
 	if strings.Contains(text, "权限") {
@@ -373,7 +373,7 @@ func turn(text string, in chan byte) (code int, quit bool) {
 		hook("PostToolUse", map[string]any{"tool_name": "AskUserQuestion", "tool_input": input})
 		out("\r\n")
 	}
-	if strings.Contains(text, "命令") && !ran {
+	if strings.Contains(text, "命令") && !long {
 		writeTool("Bash", map[string]any{"command": "echo hi from " + name}, true, "hi from "+name)
 	}
 	if strings.Contains(text, "等待") {

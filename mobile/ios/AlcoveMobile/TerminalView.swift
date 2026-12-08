@@ -14,9 +14,8 @@ final class TerminalMirrorState {
     private(set) var alive = true
     private(set) var loading = true
     private(set) var error: String?
-    private var lastSeq: UInt64 = 0
-    private var initialized = false
-    private var pendingFrames: [TerminalFramePush] = []
+    /// Lets through only the current watch's frames, in order.
+    private var gate = TerminalFrameGate()
     private var watchGen = 0
 
     init(workspaceID: String, sessionID: String) {
@@ -26,15 +25,14 @@ final class TerminalMirrorState {
     }
 
     /// Marks the start of a new watch request (initial open or reconnect) so
-    /// frames arriving before the initial screen response are queued in order.
+    /// frames arriving before the initial screen response are queued in order
+    /// and frames of the watch before are dropped.
     @discardableResult
     func beginWatch() -> Int {
         watchGen += 1
-        initialized = false
         loading = true
         error = nil
-        lastSeq = 0
-        pendingFrames = []
+        gate.begin()
         return watchGen
     }
 
@@ -45,36 +43,23 @@ final class TerminalMirrorState {
         alive = r.alive
         cols = max(r.cols, 1)
         rows = max(r.rows, 1)
-        lastSeq = r.seq
         screen = TerminalScreen(cols: cols, rows: rows)
         if let data = r.data, !data.isEmpty {
             screen.feed(data)
         }
-        initialized = true
-        let queued = pendingFrames.filter { $0.seq > lastSeq }.sorted { $0.seq < $1.seq }
-        pendingFrames = []
-        for f in queued {
+        for f in gate.answer(r) {
             feedFrame(f)
         }
         lines = screen.lines
     }
 
     func applyFrame(_ f: TerminalFramePush) {
-        if !initialized {
-            pendingFrames.append(f)
-            if pendingFrames.count > 512 {
-                pendingFrames.removeFirst(pendingFrames.count - 512)
-            }
-            return
-        }
-        guard f.seq > lastSeq else { return }
+        guard let f = gate.frame(f) else { return }
         feedFrame(f)
         lines = screen.lines
     }
 
     private func feedFrame(_ f: TerminalFramePush) {
-        guard f.seq > lastSeq else { return }
-        lastSeq = f.seq
         if f.cols > 0, f.rows > 0 {
             cols = f.cols
             rows = f.rows

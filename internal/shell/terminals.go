@@ -984,7 +984,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		ts.exitHistory = history
 	}
 	rec := ts.rec
-	delay := historySaveDelay()
+	delay := e2eDelay("ALCOVE_E2E_HISTORY_SAVE_DELAY")
 	s.termWrite(func() {
 		time.Sleep(delay)
 		rec.SaveHistory(history)
@@ -1042,12 +1042,14 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	}()
 }
 
-// historySaveDelay holds back the save of an ended session's history.vt
-// by ALCOVE_E2E_HISTORY_SAVE_DELAY (a duration; unset or invalid is none).
-// Only the e2e sets it, to keep the window between a program's exit and
-// its saved scrollback open for as long as a check needs.
-func historySaveDelay() time.Duration {
-	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv("ALCOVE_E2E_HISTORY_SAVE_DELAY"))); err == nil && d > 0 {
+// e2eDelay is how long the e2e holds a step back, from the environment
+// variable name (a duration; unset or invalid is none). Only the e2e sets
+// these, to keep a race's window open for as long as a check needs:
+// ALCOVE_E2E_HISTORY_SAVE_DELAY the save of an ended session's history.vt,
+// ALCOVE_E2E_WATCH_DELAY a raw-screen watch before it takes its turn,
+// ALCOVE_E2E_UNWATCH_DELAY an unwatch after it took its turn.
+func e2eDelay(name string) time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(name))); err == nil && d > 0 {
 		return d
 	}
 	return 0
