@@ -387,9 +387,9 @@ func (a *App) exportDiff(w *workspace.Workspace, task *tasks.Task, why string) {
 }
 
 // exportLayer records a session layer's merge-back event (ADR 0015) in the
-// conversation of taskID: {type:"layer", action: merged|waiting|conflict|
-// resolved|error, ...}; seq and at come from the ledger. ADR 0015's
-// App.OnLayerEvent is wired to it.
+// conversation of taskID: {type:"layer", kind:"merge", result: merged|
+// waiting|conflict|resolved|error, ...} (layerEventOut); seq and at come
+// from the ledger.
 func (a *App) exportLayer(wsID, taskID string, ev map[string]any) {
 	w, err := a.Workspaces.Find(wsID)
 	if err != nil || w.OwnerName() == workspace.Personal || !a.pluginHas(w.OwnerName(), sessionExportCap) {

@@ -114,6 +114,10 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 			row := panelBuiltinRow{ws: w.ID, wsName: w.Name, id: meta.ID, title: meta.Title, runtime: meta.RuntimeKind(), updated: meta.UpdatedAt}
 			if meta.Worktree != nil {
 				row.branch = meta.Worktree.Branch
+			} else if s.layerUnmerged(w.ID, meta.ID) {
+				// Marked as a worktree's branch is: changes not yet in the
+				// folder (ADR 0015 「界面」).
+				row.branch = "会话层未合回"
 			}
 			if v != nil {
 				if tk := v.tasks[meta.ID]; tk != nil {

@@ -50,16 +50,26 @@ func (a *App) queueClose() {
 }
 
 // queueKey is the slot a plugin session competes for; "" runs unqueued.
-func (a *App) queueKey(plugin, wsID, sessionID string) string {
+// layered is set, with key "", when the session should get its own layer
+// (ADR 0015) instead of the folder's slot: the caller takes nongitKey once
+// the layer fails to open and the session falls back to the shared folder.
+func (a *App) queueKey(plugin, wsID, sessionID string) (key string, layered bool) {
 	g, ok := a.grantFor(plugin, sessionID)
 	if !ok || g.Workspace != wsID || g.Worktree == "" {
-		return ""
+		return "", false
 	}
 	if g.WorktreeInfo != nil {
-		return wsID + "\x00wt\x00" + g.Worktree
+		return wsID + "\x00wt\x00" + g.Worktree, false
 	}
-	return wsID + "\x00nongit"
+	if w, err := a.Workspaces.Find(wsID); err == nil {
+		if use, _ := a.layerPlan(w); use {
+			return "", true
+		}
+	}
+	return nongitKey(wsID), false
 }
+
+func nongitKey(wsID string) string { return wsID + "\x00nongit" }
 
 // queueAcquire shares the holder's slot with its follow-up prompts.
 // Other prompts wait behind the existing queue.

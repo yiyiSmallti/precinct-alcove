@@ -8,7 +8,10 @@
 // busy for FAKE_RUNTIME_BUSY_MS; session/wait answers when it goes idle.
 // FAKE_RUNTIME_STATUS reports session.status running and idle as dsh does.
 // With FAKE_RUNTIME_WRITE set, each prompt also writes out-<session>.txt
-// (the prompt text) into the session's working directory.
+// (the prompt text) into the session's working directory. A prompt that
+// starts with "#script" is a list of file operations done in the working
+// directory before the turn (runScript): the scripted executor of the
+// session-layer e2e (ADR 0015).
 package main
 
 import (
@@ -76,8 +79,17 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 			}
 			os.WriteFile(filepath.Join(dir, "out-"+req.SessionID+".txt"), []byte(text), 0o644)
 		}
+		if strings.HasPrefix(text, "#script\n") {
+			h.mu.Lock()
+			dir := h.cwd
+			h.mu.Unlock()
+			runScript(dir, text)
+		}
 		if f := os.Getenv("FAKE_RUNTIME_LOG"); f != "" {
-			line := fmt.Sprintf("prompt %s %d %s\n", req.SessionID, now.UnixNano(), text)
+			h.mu.Lock()
+			cwd := h.cwd
+			h.mu.Unlock()
+			line := fmt.Sprintf("prompt %s %d %s\ncwd %s %s\n", req.SessionID, now.UnixNano(), strings.ReplaceAll(text, "\n", "\\n"), req.SessionID, cwd)
 			if fh, err := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 				fh.WriteString(line)
 				fh.Close()
@@ -150,5 +162,64 @@ func main() {
 	if err := conn.Serve(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+// runScript carries out a "#script" prompt, one operation a line:
+//
+//	write <rel> <go-quoted text>     replace a file
+//	append <rel> <go-quoted text>    add to a file
+//	rm <rel>                         remove a file
+//	copy <abs source> <rel>          copy a file in (a binary one)
+//	abswrite <abs> <go-quoted text>  write outside the working directory
+//
+// A failed operation is noted on stderr and in <dir>/.script-errors.
+func runScript(dir, text string) {
+	var errs []string
+	for _, line := range strings.Split(text, "\n")[1:] {
+		op, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		path, arg, _ := strings.Cut(rest, " ")
+		var err error
+		target := filepath.Join(dir, filepath.FromSlash(path))
+		switch op {
+		case "":
+			continue
+		case "write", "append", "abswrite":
+			var body string
+			if body, err = strconv.Unquote(arg); err != nil {
+				break
+			}
+			if op == "abswrite" {
+				target = path
+			}
+			os.MkdirAll(filepath.Dir(target), 0o755)
+			flag := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+			if op == "append" {
+				flag = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+			}
+			var f *os.File
+			if f, err = os.OpenFile(target, flag, 0o644); err == nil {
+				_, err = f.WriteString(body)
+				f.Close()
+			}
+		case "rm":
+			err = os.Remove(target)
+		case "copy":
+			var raw []byte
+			if raw, err = os.ReadFile(path); err == nil {
+				target = filepath.Join(dir, filepath.FromSlash(arg))
+				os.MkdirAll(filepath.Dir(target), 0o755)
+				err = os.WriteFile(target, raw, 0o644)
+			}
+		default:
+			err = fmt.Errorf("unknown operation %q", op)
+		}
+		if err != nil {
+			errs = append(errs, line+": "+err.Error())
+			fmt.Fprintln(os.Stderr, "script:", line, err)
+		}
+	}
+	if len(errs) > 0 {
+		os.WriteFile(filepath.Join(dir, ".script-errors"), []byte(strings.Join(errs, "\n")+"\n"), 0o644)
 	}
 }

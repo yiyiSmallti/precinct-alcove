@@ -28,6 +28,11 @@ func (a *App) orgStartCheck(ctx context.Context, w *workspace.Workspace, rtKind 
 	if envValue(ownerEnv, "PRECINCT_READ_ONLY") != "1" {
 		return ""
 	}
+	if a.layerEligible(w) == "" {
+		// Its sessions write their own layers: write permission only
+		// gates the merge back (ADR 0015 决定 5).
+		return ""
+	}
 	// Read-only period: the executor must enforce read-only.
 	switch alrt.NormalizeKind(rtKind) {
 	case alrt.KindIndex:

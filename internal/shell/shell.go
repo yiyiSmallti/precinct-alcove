@@ -171,8 +171,12 @@ type taskView struct {
 	// unmerged worktree: the menu then offers to discard the changes.
 	confirmDiscard bool
 	merging        bool
-	open           map[string]bool // tool entries shown in full, by entry key
-	legacy         bool            // the conversation from before tasks; no transcript
+	// resolving are the conflicting paths of the task's session layer
+	// whose choice is being carried out; resolveErr why one failed.
+	resolving  map[string]bool
+	resolveErr string
+	open       map[string]bool // tool entries shown in full, by entry key
+	legacy     bool            // the conversation from before tasks; no transcript
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState

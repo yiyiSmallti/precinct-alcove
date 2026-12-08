@@ -157,6 +157,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		case len(sess.Entries) > 0:
 			statusPill(c, pal, markDone, "已完成")
 		}
+		s.layerPill(c, pal, v, tk)
 	}, func() {
 		s.taskMeta(c, pal, v, tk)
 	}, func() {
@@ -164,6 +165,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.browserToggle(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
+			if tk.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
+				if m.Item("查看改动").Chosen() {
+					s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
+				}
+			}
 			if tk.meta.Worktree != nil {
 				if m.Item("查看改动").Chosen() {
 					s.openTaskDiff(v.ws.ID, tk.meta.ID)
@@ -227,6 +233,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
 				return
 			}
+			s.layerSlips(c, pal, v, tk)
 			for _, a := range as {
 				s.approvalCard(c, pal, v, a)
 			}

@@ -104,6 +104,9 @@ func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 }
 
 func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
+	if err := a.removeTaskLayer(w, task.ID, discard); err != nil {
+		return err
+	}
 	if task.Worktree != nil {
 		// What the worktree holds goes with the conversation before it
 		// is removed (ADR 0013 §3).
