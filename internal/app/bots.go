@@ -86,6 +86,9 @@ func (a *App) initBots() {
 	a.Bots = &bots.Store{Dir: filepath.Join(a.Layout.Root, "bots"), Device: a.Identity.ID}
 	a.Board = &board.Store{Path: filepath.Join(a.Layout.Root, "board", "cards.json")}
 	a.Chats = &bots.Chats{Dir: a.contactsDir()}
+	a.Workshop = &bots.Workshop{Store: a.Bots}
+	a.maker.trials = map[string]*trialRun{}
+	a.sweepTrials()
 	st := &a.bots
 	st.peers = map[string]*peerBots{}
 	st.online = map[string]bool{}
@@ -188,9 +191,10 @@ func (a *App) BotInfos() ([]sidecar.BotInfo, error) {
 	for _, b := range list {
 		info := sidecar.BotInfo{ID: b.ID, Name: b.SoulName, Signature: b.Signature, Source: b.Source, Home: b.Home, Dir: b.Dir, Persona: b.Persona(), Triggers: b.Triggers}
 		info.Permissions.Assign = append([]string{}, b.Permissions.Assign...)
+		info.Tools = append([]string{}, b.Tools...)
 		out = append(out, info)
 	}
-	return out, nil
+	return append(out, a.trialInfos()...), nil
 }
 
 // PutBot adds or changes a bot whose home is here.
@@ -438,6 +442,9 @@ func (a *App) deliverInput(ctx context.Context, bot, id, text string, ts time.Ti
 // botPost is the brain's bots.post: a line of the bot's conversation,
 // shown here and pushed to every connected device.
 func (a *App) botPost(bot string, item json.RawMessage) error {
+	if a.trialPost(bot, item) {
+		return nil // a trial bot speaks only to its trial (botmaker.go)
+	}
 	if _, err := a.Bots.Get(bot); err != nil {
 		return fmt.Errorf("bot %q is not at home here", bot)
 	}

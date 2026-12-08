@@ -243,6 +243,9 @@ func (s *Shell) commands() []command {
 		}
 		add(command{key: "files", icon: icPanel, title: label, run: func() { s.panels.folded = !s.panels.folded }})
 	}
+	if v := s.updateReady(); v != "" {
+		add(command{key: "relaunch-update", icon: icReload, title: "重启更新到 " + v, sub: "新版本已下载好", run: s.Updater.Relaunch})
+	}
 	if s.pendingUndo != nil {
 		add(command{key: "undo", icon: icBack, title: "撤销：" + s.pendingUndo.text, hint: keyHint("Z", false), run: s.undoNow})
 	}

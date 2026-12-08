@@ -8,6 +8,7 @@
 package termsess
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -121,6 +122,11 @@ type claudeBlock struct {
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"`
 	IsError   bool            `json:"is_error"`
+	// Source is an image's: base64 data of a media type.
+	Source struct {
+		Type string `json:"type"`
+		Data string `json:"data"`
+	} `json:"source"`
 }
 
 func (c *Conversation) claude(typ string, line []byte) bool {
@@ -181,6 +187,7 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 	changed := false
 	if typ == "user" {
 		var said []string
+		var images [][]byte
 		for _, b := range blocks {
 			switch b.Type {
 			case "text":
@@ -188,7 +195,11 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 					said = append(said, t)
 				}
 			case "image":
-				said = append(said, "［图片］")
+				if img := decodeImage(b.Source.Type, b.Source.Data); img != nil {
+					images = append(images, img)
+				} else {
+					said = append(said, "［图片］")
+				}
 			case "tool_result":
 				if t := c.tools[b.ToolUseID]; t != nil {
 					t.Result, t.IsError, t.Done = claudeResult(b.Content), b.IsError, true
@@ -205,8 +216,8 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 				}
 			}
 		}
-		if len(said) > 0 {
-			c.add(&events.Entry{Kind: events.User, Text: strings.Join(said, "\n")})
+		if len(said) > 0 || len(images) > 0 {
+			c.add(&events.Entry{Kind: events.User, Text: strings.Join(said, "\n"), Images: images})
 			changed = true
 		}
 		return changed
@@ -403,7 +414,7 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 					return false
 				}
 			}
-			return c.codexUser(text)
+			return c.codexUser(text, codexImages(p.Content))
 		case "assistant":
 			if strings.TrimSpace(text) == "" {
 				return false
@@ -459,8 +470,12 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 
 // codexUser adds what the user said, once: Codex writes it both as a
 // response item and as an event.
-func (c *Conversation) codexUser(text string) bool {
+func (c *Conversation) codexUser(text string, images ...[][]byte) bool {
 	text = strings.TrimSpace(text)
+	var imgs [][]byte
+	if len(images) > 0 {
+		imgs = images[0]
+	}
 	if text == "" || strings.HasPrefix(text, "<environment_context>") || strings.HasPrefix(text, "<user_instructions>") || strings.HasPrefix(text, "# AGENTS.md") {
 		return false
 	}
@@ -476,8 +491,43 @@ func (c *Conversation) codexUser(text string) bool {
 			break
 		}
 	}
-	c.add(&events.Entry{Kind: events.User, Text: text})
+	c.add(&events.Entry{Kind: events.User, Text: text, Images: imgs})
 	return true
+}
+
+// codexImages are the pictures of a Codex user message (input_image with
+// a data URL).
+func codexImages(raw json.RawMessage) [][]byte {
+	var blocks []struct {
+		Type     string `json:"type"`
+		ImageURL string `json:"image_url"`
+	}
+	json.Unmarshal(raw, &blocks)
+	var out [][]byte
+	for _, b := range blocks {
+		if b.Type != "input_image" {
+			continue
+		}
+		if _, data, ok := strings.Cut(b.ImageURL, ";base64,"); ok && strings.HasPrefix(b.ImageURL, "data:") {
+			if img := decodeImage("base64", data); img != nil {
+				out = append(out, img)
+			}
+		}
+	}
+	return out
+}
+
+// decodeImage is an image block's bytes, or nil (a URL, bad data, or one
+// too large to keep for a thumbnail).
+func decodeImage(typ, data string) []byte {
+	if typ != "base64" || data == "" || len(data) > 16<<20 {
+		return nil
+	}
+	b, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 func codexText(raw json.RawMessage) string {

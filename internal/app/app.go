@@ -126,6 +126,11 @@ type Config struct {
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
+	// TrialWait is how long a test-run case of 造 bot waits for the
+	// trial bot's answer; TrialQuiet ends the wait once answers stop
+	// coming. Zero is DefaultTrialWait, DefaultTrialQuiet.
+	TrialWait  time.Duration
+	TrialQuiet time.Duration
 }
 
 // Settings are Alcove's own preferences (settings.json).
@@ -140,6 +145,9 @@ type Settings struct {
 	// UpdateSource is a mirror of the release files (an https directory);
 	// "" is the feed built into the app.
 	UpdateSource string `json:"updateSource,omitempty"`
+	// ManualUpdates turns off downloading a new version as soon as it is
+	// found; the user then downloads it from the 更新 settings.
+	ManualUpdates bool `json:"manualUpdates,omitempty"`
 	// ScratchDir is the folder of tasks outside a project (最近会话); ""
 	// is Config.ScratchDir.
 	ScratchDir string `json:"scratchDir,omitempty"`
@@ -282,6 +290,7 @@ type App struct {
 	// conversations of plugin-owned workspaces into it.
 	Export *sessexport.Store
 	exp    exporter
+	held   holds
 	// OnSessionNotice, if set, hears that a workspace's upload notice
 	// changed (sessions.configure).
 	OnSessionNotice func(wsID string)
@@ -320,6 +329,10 @@ type App struct {
 	Board *board.Store
 	Chats *bots.Chats
 	bots  botsState
+	// Workshop is 造 bot's draft area; maker its interviews and trials
+	// (botmaker.go).
+	Workshop *bots.Workshop
+	maker    makerState
 	// hands are cards' hands: the ones this device runs (for its own cards
 	// or another device's) and the stops waiting for a device (hands.go).
 	hands handsState

@@ -33,7 +33,16 @@ type Task struct {
 	// Terminal is set on a terminal session (ADR 0014): the user's own
 	// claude, codex or login shell in a pseudo-terminal, listed with the
 	// tasks but run by no executor. Its Runtime is RuntimeTerminal.
-	Terminal  *Terminal `json:"terminal,omitempty"`
+	Terminal *Terminal `json:"terminal,omitempty"`
+	// RepoSession is the session repository's sessionId (ADR 0013 §1) a
+	// task took over from the terminal session it was turned from (ADR
+	// 0014 决定 6): the conversation stays one session there. "" lets the
+	// ledger make one.
+	RepoSession string `json:"repoSession,omitempty"`
+	// HeldBy is the terminal session that holds the task's agent session
+	// while the user works on it in the terminal (ADR 0011「在终端里接手」):
+	// meanwhile nothing is sent to the task.
+	HeldBy    string    `json:"heldBy,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -57,6 +66,11 @@ type Terminal struct {
 	// View is the view the session was last shown in: "conversation"
 	// (the default) or "terminal".
 	View string `json:"view,omitempty"`
+	// Task is the structured task this session is linked to (ADR 0014
+	// 决定 6): the one it was turned into (转成任务), or the one it opened
+	// in the terminal (在终端里打开). Both share the agent's session and the
+	// repository's sessionId; one of them holds it at a time.
+	Task string `json:"task,omitempty"`
 	// Exited is set once the program ended (or Alcove quit, hanging it
 	// up); ExitCode is its code.
 	Exited   bool      `json:"exited,omitempty"`

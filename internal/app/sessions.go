@@ -94,6 +94,11 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	if err != nil {
 		return "", err
 	}
+	if err := a.heldError(wsID, sessionID); err != nil {
+		// In the user's hands in a terminal: nothing goes in, not even
+		// queued (ADR 0011「在终端里接手」).
+		return "", err
+	}
 	layered := false
 	if slot == nil {
 		var key string

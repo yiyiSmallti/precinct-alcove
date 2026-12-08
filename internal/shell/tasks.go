@@ -75,6 +75,10 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	if meta.Terminal != nil && saved && s.App != nil {
 		s.attachTerminal(v, t)
 	}
+	if meta.HeldBy != "" && saved && s.App != nil {
+		// Read back after a restart: no terminal runs to hold it.
+		s.dropStaleHold(v, t)
+	}
 	if !s.indexed(v.ws.ID, meta.ID) {
 		s.index[v.ws.ID] = append(s.index[v.ws.ID], meta)
 		s.saveTask(v, t)
@@ -373,6 +377,11 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 	}
 	if t != nil && t.isTerminal() {
 		s.terminalSend(v, t, text)
+		return
+	}
+	if t != nil && t.meta.HeldBy != "" {
+		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
+		t.input = text
 		return
 	}
 	if t == nil {
