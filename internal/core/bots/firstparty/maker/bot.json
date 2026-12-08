@@ -1,0 +1,12 @@
+{
+  "id": "maker",
+  "version": 1,
+  "name": "造 bot",
+  "signature": "跟我聊聊你想要什么样的 bot，我把它做出来、试跑好再交给你",
+  "source": "first-party",
+  "brain": { "runtime": "index", "credential": "default", "model": "default" },
+  "tools": ["web_search", "web_fetch", "memory_*", "card_*"],
+  "triggers": [{ "kind": "chat" }, { "kind": "card" }],
+  "hands": { "sandbox": true, "devices": "home", "workspaces": "none", "concurrency": 1 },
+  "permissions": { "assign": ["code"] }
+}

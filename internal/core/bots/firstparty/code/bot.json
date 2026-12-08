@@ -1,0 +1,12 @@
+{
+  "id": "code",
+  "version": 1,
+  "name": "编码",
+  "signature": "写代码、改 bug、开 PR：仓库在哪台设备上就去哪台做",
+  "source": "first-party",
+  "brain": { "runtime": "index", "credential": "default", "model": "default" },
+  "tools": ["web_search", "web_fetch", "memory_*", "card_*"],
+  "triggers": [{ "kind": "chat" }, { "kind": "card" }],
+  "hands": { "sandbox": false, "executors": ["claude-code", "codex"], "devices": "any", "workspaces": "ask", "concurrency": 1 },
+  "permissions": { "assign": [] }
+}

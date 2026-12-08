@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -40,6 +42,11 @@ const (
 	MethodSoulSave             = "remote.soul.save"
 	MethodPluginRestart        = "remote.plugin.restart"
 	MethodPluginUninstall      = "remote.plugin.uninstall"
+	// Bots and the board (ADR 0012): a message to a bot whose home is the
+	// called device, and cards made or changed there.
+	MethodBotSend    = "remote.bot.send"
+	MethodCardCreate = "remote.card.create"
+	MethodCardUpdate = "remote.card.update"
 
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
@@ -109,8 +116,67 @@ type Snapshot struct {
 	Soul              personal.Soul            `json:"soul"`
 	// Models are the models each credential switches between and the
 	// reasoning efforts each takes, so a controller can offer them.
-	Models     []ModelChoice `json:"models,omitempty"`
-	CapturedAt time.Time     `json:"capturedAt"`
+	Models []ModelChoice `json:"models,omitempty"`
+	// Bots are the bots whose home is this device, Index first (ADR 0012
+	// design 2); Cards are the cards kept here (design 3).
+	Bots       []BotSummary `json:"bots,omitempty"`
+	Cards      []board.Card `json:"cards,omitempty"`
+	CapturedAt time.Time    `json:"capturedAt"`
+}
+
+// BotSummary is a contact as other devices see it.
+type BotSummary struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Signature string `json:"signature,omitempty"`
+	Avatar    string `json:"avatar,omitempty"`
+	Source    string `json:"source"`
+	Home      string `json:"home"`
+	HomeName  string `json:"homeName,omitempty"`
+	// Status is "online" or "busy" (a device that answers is not offline);
+	// Busy counts its cards in progress, on the devices in BusyOn.
+	Status string   `json:"status"`
+	Busy   int      `json:"busy,omitempty"`
+	BusyOn []string `json:"busyOn,omitempty"`
+	// Assign is who it may propose cards for.
+	Assign []string `json:"assign,omitempty"`
+}
+
+// BotSendRequest is the owner's message to a bot whose home is the called
+// device; ID is the sender's, so a resend is the same message.
+type BotSendRequest struct {
+	BotID string    `json:"botId"`
+	ID    string    `json:"id"`
+	Text  string    `json:"text"`
+	TS    time.Time `json:"ts"`
+}
+
+// CardCreateRequest makes a card on the called device, the home of its
+// assignee. ID is the caller's, so a resend makes no second card.
+type CardCreateRequest struct {
+	ID          string     `json:"id"`
+	Title       string     `json:"title"`
+	Body        string     `json:"body,omitempty"`
+	Assignee    string     `json:"assignee"`
+	Origin      string     `json:"origin"`
+	ParentID    string     `json:"parentId,omitempty"`
+	Depth       int        `json:"depth,omitempty"`
+	WorkspaceID string     `json:"workspaceId,omitempty"`
+	Device      string     `json:"device,omitempty"`
+	Due         *time.Time `json:"due,omitempty"`
+}
+
+// CardUpdateRequest is one owner action on a card kept on the called
+// device: "assign" (to Assignee; Force stops a running card first),
+// "dispatch" (a proposal goes out), "answer" (Text answers its question,
+// AnswerID the sender's id) or "cancel".
+type CardUpdateRequest struct {
+	ID       string `json:"id"`
+	Action   string `json:"action"`
+	Assignee string `json:"assignee,omitempty"`
+	Force    bool   `json:"force,omitempty"`
+	Text     string `json:"text,omitempty"`
+	AnswerID string `json:"answerId,omitempty"`
 }
 
 // ModelChoice is one model a credential can run tasks on.
@@ -288,6 +354,12 @@ type EventPush struct {
 	WorkspaceID string     `json:"workspaceId"`
 	RuntimeID   string     `json:"runtimeId"`
 	Event       alrt.Event `json:"event"`
+	// BotID and BotMessage carry a line of a bot's conversation instead of
+	// a runtime event (ADR 0012 design 2): the bot's reply reaches every
+	// device the same way runtime events do. Home is the bot's home.
+	BotID      string        `json:"botId,omitempty"`
+	Home       string        `json:"home,omitempty"`
+	BotMessage *bots.Message `json:"botMessage,omitempty"`
 }
 
 // RuntimeExitPush is pushed when a runtime exits on the Host.

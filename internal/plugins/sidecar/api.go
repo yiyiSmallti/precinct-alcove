@@ -31,8 +31,11 @@ type Services struct {
 	// EnsureRuntime starts the requested runtime for profile in cwd if it is not running
 	// (background cap), with env (KEY=value, already checked against the
 	// reserved names) added to its environment, and returns the runtime id.
-	// The host decides which profiles a plugin may run.
-	EnsureRuntime func(ctx context.Context, plugin, profile, cwd, kind, generation string, env []string) (RuntimeHandle, error)
+	// The host decides which profiles a plugin may run. personal asks for
+	// the personal context (关于我) in the runtime, for a plugin holding
+	// personal_context whose runtime no organisation holds (ADR 0010: the
+	// assistant's personal main session).
+	EnsureRuntime func(ctx context.Context, plugin, profile, cwd, kind, generation string, env []string, personal bool) (RuntimeHandle, error)
 	PromptRuntime func(ctx context.Context, plugin, runtimeID, sessionID, text string, opts alrt.PromptOptions) (alrt.PromptResult, error)
 	CancelRuntime func(ctx context.Context, plugin, runtimeID, sessionID string) (bool, error)
 	// Attach makes plugin the owner of a workspace and adds the plugin's
@@ -50,6 +53,9 @@ type Services struct {
 	// plugin's session task-<id>, which PromptSession and CancelSession
 	// then accept (workspace_task cap). It returns when the user answered.
 	StartTask func(ctx context.Context, plugin string, req TaskRequest) (TaskStart, error)
+	// Delivery serves worktree.commit, worktree.publish, worktree.restore
+	// and pr.status (workspace_task cap).
+	Delivery Delivery
 	// KeychainRef returns an opaque reference to a stored credential.
 	KeychainRef func(plugin, name string) (string, error)
 	// Log writes a line to the plugin's log.
@@ -77,6 +83,59 @@ type Services struct {
 	// MCP 与宿主调用"): pane.open, file.open, file.preview, pins.sync (each
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
+	// Bots serves the bots capability (ADR 0012): the plugin that is the
+	// bots' brain lists them, posts their messages and keeps their cards.
+	Bots BotService
+}
+
+// BotService is the host side of the bots capability.
+type BotService interface {
+	// List is the bots whose home is this device (not Index).
+	List(ctx context.Context) ([]BotInfo, error)
+	// Post adds or replaces a message in bot's conversation (an inbox item).
+	Post(ctx context.Context, plugin, bot string, item json.RawMessage) error
+	// CreateCard makes a card on behalf of by: "index" or "bot:<id>".
+	CreateCard(ctx context.Context, plugin, by string, card CardInput) (any, error)
+	// UpdateCard is the brain moving a card it holds.
+	UpdateCard(ctx context.Context, plugin string, u CardUpdate) (any, error)
+	ListCards(ctx context.Context, assignee string) (any, error)
+}
+
+// BotInfo is a bot as its brain sees it.
+type BotInfo struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Signature string   `json:"signature,omitempty"`
+	Source    string   `json:"source"`
+	Home      string   `json:"home"`
+	Dir       string   `json:"dir"`
+	Persona   string   `json:"persona"`
+	Triggers  any      `json:"triggers,omitempty"`
+	Assign    []string `json:"-"`
+	// Permissions carries what the brain needs of them (assign).
+	Permissions struct {
+		Assign []string `json:"assign"`
+	} `json:"permissions"`
+}
+
+// CardInput is a card a brain makes.
+type CardInput struct {
+	Title       string     `json:"title"`
+	Body        string     `json:"body,omitempty"`
+	Assignee    string     `json:"assignee"`
+	ParentID    string     `json:"parentId,omitempty"`
+	WorkspaceID string     `json:"workspaceId,omitempty"`
+	Due         *time.Time `json:"due,omitempty"`
+}
+
+// CardUpdate is a brain's change of a card: the state its Ticket is in, an
+// open question (nil leaves it, "" clears it) and what it delivered.
+type CardUpdate struct {
+	ID          string          `json:"id"`
+	State       string          `json:"state,omitempty"`
+	Question    *string         `json:"question,omitempty"`
+	Deliverable json.RawMessage `json:"deliverable,omitempty"`
+	Note        string          `json:"note,omitempty"`
 }
 
 type RuntimeHandle struct {
@@ -206,6 +265,103 @@ type TaskRequest struct {
 	// Branch names the code Issue's branch (issue-…): the local branch is
 	// alcove/<branch> instead of alcove/<plugin slug>--<worktree>.
 	Branch string `json:"branch,omitempty"`
+	// Base is where a new worktree starts (ADR 0011 决定 3): "head" (the
+	// default) is the workspace's HEAD; "remote-default" fetches origin and
+	// starts from origin/<default branch>, refusing a workspace that is not
+	// a git repository and a failed fetch. A repository without origin
+	// falls back to HEAD.
+	Base string `json:"base,omitempty"`
+}
+
+// Worktree delivery of coding tasks (ADR 0011 设计 3). A worktree is named
+// as in task.start: (plugin, workspaceId, worktree).
+
+// CommitRequest is worktree.commit.
+type CommitRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	Worktree    string `json:"worktree"`
+	Message     string `json:"message"`
+}
+
+// CommitResult is how worktree.commit ended; SHA is the worktree's HEAD.
+type CommitResult struct {
+	Committed bool   `json:"committed"`
+	SHA       string `json:"sha,omitempty"`
+}
+
+// PublishRequest is worktree.publish: push the worktree's branch and open
+// a pull request, or with Update push new commits to the branch pushed
+// before (no new pull request). Authorization names who authorized the
+// push, for the decisions record.
+type PublishRequest struct {
+	WorkspaceID   string `json:"workspaceId"`
+	Worktree      string `json:"worktree"`
+	RemoteBranch  string `json:"remoteBranch,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Body          string `json:"body,omitempty"`
+	Draft         bool   `json:"draft,omitempty"`
+	Update        bool   `json:"update,omitempty"`
+	Force         bool   `json:"force,omitempty"`
+	Authorization string `json:"authorization,omitempty"`
+}
+
+// PublishResult is how worktree.publish ended. Reason is a code
+// (remote_moved, default_branch, force, no_remote, no_cli, not_published,
+// org) or a sentence.
+type PublishResult struct {
+	OK           bool   `json:"ok"`
+	URL          string `json:"url,omitempty"`
+	Number       int    `json:"number,omitempty"`
+	Head         string `json:"head,omitempty"`
+	RemoteBranch string `json:"remoteBranch,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+}
+
+// PRStatus is pr.status: the pull request of a published worktree.
+type PRStatus struct {
+	// State is open, closed, merged, or none (nothing published yet).
+	State     string     `json:"state"`
+	URL       string     `json:"url,omitempty"`
+	MergedAt  string     `json:"mergedAt,omitempty"`
+	ClosedAt  string     `json:"closedAt,omitempty"`
+	Head      string     `json:"head,omitempty"`
+	Mergeable string     `json:"mergeable,omitempty"`
+	Checks    []PRCheck  `json:"checks"`
+	Threads   []PRThread `json:"threads"`
+	Reason    string     `json:"reason,omitempty"`
+}
+
+// PRCheck is one check of the pull request's head: state is pending,
+// success, failure or skipped.
+type PRCheck struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+// PRThread is one review comment, data for the executor and never an
+// instruction to the host.
+type PRThread struct {
+	ID     string `json:"id"`
+	Path   string `json:"path,omitempty"`
+	Body   string `json:"body"`
+	Author string `json:"author,omitempty"`
+}
+
+// RestoreRequest is worktree.restore: put the worktree back at SHA (an
+// independent review is read-only).
+type RestoreRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	Worktree    string `json:"worktree"`
+	SHA         string `json:"sha"`
+}
+
+// Delivery serves the coding tasks' worktree delivery (workspace_task).
+type Delivery interface {
+	Commit(ctx context.Context, plugin string, req CommitRequest) (CommitResult, error)
+	Publish(ctx context.Context, plugin string, req PublishRequest) (PublishResult, error)
+	PRStatus(ctx context.Context, plugin string, req CommitRequest) (PRStatus, error)
+	Restore(ctx context.Context, plugin string, req RestoreRequest) (bool, error)
 }
 
 // TaskStart is how task.start ended. A task the user agreed to before (a
@@ -219,6 +375,8 @@ type TaskStart struct {
 	// when it asked for one and the workspace could grow it.
 	WorktreePath string `json:"worktreePath,omitempty"`
 	Branch       string `json:"branch,omitempty"`
+	// BaseSHA is the commit the worktree started from.
+	BaseSHA string `json:"baseSha,omitempty"`
 }
 
 // PanelTask is one task a task_source plugin pushes onto the task panel
@@ -376,6 +534,10 @@ var methodCaps = map[string]string{
 	"workspace.attach":           "provider_endpoint",
 	"workspace.detach":           "provider_endpoint",
 	"task.start":                 "workspace_task",
+	"worktree.commit":            "workspace_task",
+	"worktree.publish":           "workspace_task",
+	"worktree.restore":           "workspace_task",
+	"pr.status":                  "workspace_task",
 	"plugins.list":               "plugin_install",
 	"plugins.trustedKeys":        "plugin_install",
 	"plugins.install":            "plugin_install",
@@ -400,6 +562,11 @@ var methodCaps = map[string]string{
 	"runtime.providers":          "workspace_task",
 	"tasks.upsert":               "task_source",
 	"tasks.remove":               "task_source",
+	"bots.list":                  "bots",
+	"bots.post":                  "bots",
+	"cards.create":               "bots",
+	"cards.update":               "bots",
+	"cards.list":                 "bots",
 }
 
 type api struct {
@@ -580,6 +747,51 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, err
 		}
 		return res, nil
+	case "worktree.commit", "worktree.publish", "worktree.restore", "pr.status":
+		if svc.Delivery == nil {
+			return nil, unavailable(method)
+		}
+		var res any
+		var err error
+		switch method {
+		case "worktree.commit", "pr.status":
+			var q CommitRequest
+			if json.Unmarshal(raw, &q) != nil || q.WorkspaceID == "" || q.Worktree == "" {
+				return nil, invalid(fmt.Errorf("%s needs workspaceId and worktree", method))
+			}
+			if method == "pr.status" {
+				res, err = svc.Delivery.PRStatus(ctx, p.name, q)
+			} else {
+				if strings.TrimSpace(q.Message) == "" {
+					return nil, invalid(errors.New("worktree.commit needs a message"))
+				}
+				res, err = svc.Delivery.Commit(ctx, p.name, q)
+			}
+		case "worktree.publish":
+			var q PublishRequest
+			if json.Unmarshal(raw, &q) != nil || q.WorkspaceID == "" || q.Worktree == "" {
+				return nil, invalid(errors.New("worktree.publish needs workspaceId and worktree"))
+			}
+			if !q.Update && strings.TrimSpace(q.Title) == "" {
+				return nil, invalid(errors.New("worktree.publish needs a title unless update is set"))
+			}
+			res, err = svc.Delivery.Publish(ctx, p.name, q)
+		case "worktree.restore":
+			var q RestoreRequest
+			if json.Unmarshal(raw, &q) != nil || q.WorkspaceID == "" || q.Worktree == "" || q.SHA == "" {
+				return nil, invalid(errors.New("worktree.restore needs workspaceId, worktree and sha"))
+			}
+			var changed bool
+			changed, err = svc.Delivery.Restore(ctx, p.name, q)
+			res = map[string]bool{"changed": changed}
+		}
+		if errors.Is(err, ErrNotPermitted) {
+			return nil, notGranted("%v", err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
 	case "tasks.upsert":
 		// Tasks re-pushed right after hello must land after the
 		// handshake drops the previous process's tasks.
@@ -685,9 +897,13 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			Profile         string            `json:"profile"`
 			Cwd             string            `json:"cwd"`
 			Env             map[string]string `json:"env"`
+			Personal        bool              `json:"personal"`
 		}
 		if err := json.Unmarshal(raw, &q); err != nil || q.Profile == "" || q.Cwd == "" {
 			return nil, invalid(errors.New("runtime.ensure needs profile and cwd"))
+		}
+		if q.Personal && !p.has("personal_context") {
+			return nil, notGranted("runtime.ensure personal needs the personal_context capability")
 		}
 		env, err := checkEnv(q.Env)
 		if err != nil {
@@ -703,7 +919,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		if kind != alrt.KindIndex && kind != "dsh" {
 			return nil, invalid(errors.New("runtime kind must be index or dsh"))
 		}
-		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, q.RouteGeneration, env)
+		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, q.RouteGeneration, env, q.Personal)
 		if errors.Is(err, ErrNotPermitted) {
 			return nil, notGranted("%v", err)
 		}
@@ -831,6 +1047,11 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return personalRequest(ctx, svc.Personal, p.name, method, raw)
+	case "bots.list", "bots.post", "cards.create", "cards.update", "cards.list":
+		if svc.Bots == nil {
+			return nil, unavailable(method)
+		}
+		return botsRequest(ctx, svc.Bots, p.name, method, raw)
 	case "plugins.list", "plugins.trustedKeys", "plugins.install":
 		if svc.Market == nil {
 			return nil, unavailable(method)
