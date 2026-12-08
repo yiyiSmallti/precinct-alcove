@@ -71,7 +71,7 @@ func TestMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer model.Close()
-	bot := &memModel{reminders: map[string]string{}, bodies: map[string][]string{}, results: map[string]string{}}
+	bot := &memModel{reminders: map[string]string{}, bodies: map[string][]string{}, results: map[string]string{}, failed: map[string]bool{}}
 	model.Respond = bot.respond
 
 	pub, priv, _ := ed25519.GenerateKey(nil)
@@ -238,6 +238,8 @@ func TestMemory(t *testing.T) {
 	gone := bot.result(trigger())
 	switch {
 	case err != nil:
+	case !bot.searched(trigger()):
+		err = fmt.Errorf("history_search did not answer after the forget: %s", gone)
 	case strings.Contains(gone, "QUOTE-77"):
 		err = fmt.Errorf("the search still finds the forgotten day: %s", gone)
 	case strings.Contains(after, "QUOTE-77") || strings.Contains(after, "周三下午不开会"):
@@ -245,7 +247,7 @@ func TestMemory(t *testing.T) {
 	case !strings.Contains(after, forgotten):
 		err = fmt.Errorf("the next request has no placeholder for the forgotten day")
 	}
-	r.step("忘掉之后再查：history_search 查不到；下一次发给模型的请求（历史、运行时上下文）里没有那天的原话和记忆，只有一行「这段已按主人要求忘掉」", err, clip(gone, 160))
+	r.step("忘掉之后再查：history_search 查不到；这一轮发给模型的每个请求（历史、运行时上下文）里都没有那天的原话和记忆，只有一行「这段已按主人要求忘掉」", err, clip(gone, 160))
 	if err != nil {
 		return
 	}
@@ -286,13 +288,6 @@ func memoryPart(ctx string) string {
 		ctx = strings.TrimSuffix(strings.TrimSpace(ctx[i:]), "</system-reminder>")
 	}
 	return strings.Join(strings.Fields(ctx), " ")
-}
-
-func clip(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return s
 }
 
 // mainLog is the daily main Session's Index log.
@@ -340,6 +335,7 @@ type memModel struct {
 	reminders map[string]string
 	bodies    map[string][]string
 	results   map[string]string
+	failed    map[string]bool
 	problems  []string
 	notesList []string
 }
@@ -352,14 +348,23 @@ func (m *memModel) reminder(id string) string {
 	return m.reminders[id]
 }
 
+// body is every request the model got for the trigger, joined: forgotten
+// words must be in none of them.
 func (m *memModel) body(id string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b := m.bodies[id]
-	if len(b) == 0 {
-		return ""
+	return strings.Join(m.bodies[id], "\n")
+}
+
+// searched is whether the trigger's last tool result was a history_search
+// answer (not an error): an empty one then means nothing was found.
+func (m *memModel) searched(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var r struct {
+		Hits *[]json.RawMessage `json:"hits"`
 	}
-	return b[len(b)-1]
+	return !m.failed[id] && json.Unmarshal([]byte(m.results[id]), &r) == nil && r.Hits != nil
 }
 
 func (m *memModel) result(id string) string {
@@ -397,7 +402,7 @@ func (m *memModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	}
 	var cur dailyCandidate
 	var result, reminder string
-	calls := 0
+	calls, failed := 0, false
 	for _, msg := range req.Messages {
 		for _, b := range messageBlocks(msg.Content) {
 			switch b.Type {
@@ -410,12 +415,12 @@ func (m *memModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 					continue
 				}
 				if c, ok := candidateCard(b.Text); ok && c.TriggerID != cur.TriggerID {
-					cur, calls, result = c, 0, ""
+					cur, calls, result, failed = c, 0, "", false
 				}
 			case "tool_use":
 				calls++
 			case "tool_result":
-				result = blockText(b.Content)
+				result, failed = blockText(b.Content), b.IsError
 				if b.IsError {
 					m.notesList = append(m.notesList, "tool error: "+result)
 				}
@@ -431,7 +436,7 @@ func (m *memModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	}
 	m.bodies[id] = append(m.bodies[id], string(body))
 	if result != "" {
-		m.results[id] = result
+		m.results[id], m.failed[id] = result, failed
 	}
 	text := cur.Text
 	switch {
