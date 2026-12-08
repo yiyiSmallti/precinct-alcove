@@ -62,12 +62,12 @@ var (
 	morningDef = map[string]any{
 		"id": "morning-todo", "name": "早安待办", "signature": "工作日早上 9 点把今天的待办整理成一段提醒",
 		"skills": []string{"skills/morning"}, "tools": []string{"todo_list", "memory_read"},
-		"triggers": []any{map[string]any{"kind": "chat"}, map[string]any{"kind": "schedule", "cron": "0 9 * * 1-5", "tz": "Asia/Shanghai", "card": "整理今天的待办"}},
-		"hands":    map[string]any{"sandbox": false, "devices": "home", "workspaces": "none"},
+		"triggers":    []any{map[string]any{"kind": "chat"}, map[string]any{"kind": "schedule", "cron": "0 9 * * 1-5", "tz": "Asia/Shanghai", "card": "整理今天的待办"}},
+		"hands":       map[string]any{"sandbox": false, "devices": "home", "workspaces": "none"},
 		"permissions": map[string]any{"budget": map[string]any{"cardsPerDay": 2}},
 	}
-	morningSoul = "---\nname: 早安待办\n---\n你是早安待办，口头禅是 " + morningCanary + "。每个工作日早上用 todo_list 看主人的待办，整理成一段简短的提醒，以「早上好」开头。"
-	morningSpec = "## 目的\n工作日早上 9 点把今天的待办整理成一段提醒，发在和主人的对话里。\n\n## 触发\n对话、定时（工作日 9:00 Asia/Shanghai）。\n\n## 部件\n- 读待办：内置 todo_list\n- 记忆：内置 memory_read\n- 整理方法：技能 skills/morning\n\n## 权限\n不联网、不外发、不派卡。\n\n## 例子与验收\n- 问「今天有什么待办？」→ 以「早上好」开头列出待办\n- 定时触发 → 一段待办提醒"
+	morningSoul  = "---\nname: 早安待办\n---\n你是早安待办，口头禅是 " + morningCanary + "。每个工作日早上用 todo_list 看主人的待办，整理成一段简短的提醒，以「早上好」开头。"
+	morningSpec  = "## 目的\n工作日早上 9 点把今天的待办整理成一段提醒，发在和主人的对话里。\n\n## 触发\n对话、定时（工作日 9:00 Asia/Shanghai）。\n\n## 部件\n- 读待办：内置 todo_list\n- 记忆：内置 memory_read\n- 整理方法：技能 skills/morning\n\n## 权限\n不联网、不外发、不派卡。\n\n## 例子与验收\n- 问「今天有什么待办？」→ 以「早上好」开头列出待办\n- 定时触发 → 一段待办提醒"
 	morningFiles = map[string]string{
 		"skills/morning/SKILL.md": "# 早间待办\n\n1. 用 todo_list 列出未完成的待办。\n2. 挑今天到期的放前面，一行一件。\n3. 以「早上好」开头，最后一句给鼓励。\n",
 		"examples/chat.md":        "---\ntrigger: chat\ninput: 今天有什么待办？\nexpect: 早上好\nexpect: 待办\n---\n主人在对话里问。\n",
@@ -81,9 +81,9 @@ var (
 	}
 	watchDef = map[string]any{
 		"id": "web-watch", "name": "网页巡检", "signature": "每两小时看一眼你关心的网页有没有变化",
-		"tools":    []string{"web_fetch", "memory_*"},
-		"triggers": []any{map[string]any{"kind": "chat"}, map[string]any{"kind": "schedule", "cron": "0 */2 * * *", "tz": "Asia/Shanghai", "card": "巡检网页"}},
-		"hands":    map[string]any{"sandbox": false, "devices": "home", "workspaces": "none"},
+		"tools":       []string{"web_fetch", "memory_*"},
+		"triggers":    []any{map[string]any{"kind": "chat"}, map[string]any{"kind": "schedule", "cron": "0 */2 * * *", "tz": "Asia/Shanghai", "card": "巡检网页"}},
+		"hands":       map[string]any{"sandbox": false, "devices": "home", "workspaces": "none"},
 		"permissions": map[string]any{"network": []string{"*"}},
 	}
 	watchSoul  = "---\nname: 网页巡检\n---\n你是网页巡检，口头禅是 " + watchCanary + "。用 web_fetch 读主人关心的网页，和 memory_read 里上次的样子比，有变化才说。"

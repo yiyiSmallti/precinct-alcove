@@ -401,6 +401,9 @@ func (a *App) makeSpec(ctx context.Context, maker string, q makeParams) (any, er
 	if err := a.Workshop.SaveState(st); err != nil {
 		return nil, err
 	}
+	if err := a.logSpec(maker, specEvent{Draft: q.ID, Revision: st.Revision, At: st.SpecAt}); err != nil {
+		return nil, err
+	}
 	commit, err := a.Workshop.Commit(ctx, q.ID, fmt.Sprintf("规格书 r%d", st.Revision))
 	if err != nil {
 		a.pluginLog("host", "warn", "draft "+q.ID+": "+err.Error())
@@ -421,16 +424,10 @@ func (a *App) specConfirmed(maker string, st bots.DraftState) bool {
 	if err != nil {
 		return false
 	}
-	// The other specs of this maker: a 按这个做 answers the latest spec
-	// written before it, so one answer never confirms two drafts.
-	var others []time.Time
-	if list, err := a.Workshop.Drafts(); err == nil {
-		for _, o := range list {
-			if o.ID != st.ID && o.Maker == maker && !o.SpecAt.IsZero() {
-				others = append(others, o.SpecAt)
-			}
-		}
-	}
+	// A 按这个做 answers the latest spec this maker wrote before it (the
+	// spec log keeps every one), so one answer confirms one spec revision.
+	var log []specEvent
+	_ = fsutil.ReadJSON(a.specLogPath(maker), &log)
 	for _, m := range conv.Messages {
 		if m.From != "me" || st.SpecAt.IsZero() || !m.TS.After(st.SpecAt) {
 			continue
@@ -438,17 +435,39 @@ func (a *App) specConfirmed(maker string, st bots.DraftState) bool {
 		if strings.TrimRight(strings.TrimSpace(m.Text), "。！!. ") != bots.ConfirmWords {
 			continue
 		}
-		latest := true
-		for _, t := range others {
-			if t.After(st.SpecAt) && t.Before(m.TS) {
-				latest = false
+		var last *specEvent
+		for i := range log {
+			if log[i].At.Before(m.TS) && (last == nil || log[i].At.After(last.At)) {
+				last = &log[i]
 			}
 		}
-		if latest {
+		if last != nil && last.Draft == st.ID && last.Revision == st.Revision {
 			return true
 		}
 	}
 	return false
+}
+
+// specEvent is one spec a maker wrote, in its spec log.
+type specEvent struct {
+	Draft    string    `json:"draft"`
+	Revision int       `json:"revision"`
+	At       time.Time `json:"at"`
+}
+
+func (a *App) specLogPath(maker string) string {
+	return filepath.Join(a.Workshop.DraftsDir(), ".specs-"+maker+".json")
+}
+
+// logSpec appends to the spec log, keeping the last 200.
+func (a *App) logSpec(maker string, ev specEvent) error {
+	var log []specEvent
+	_ = fsutil.ReadJSON(a.specLogPath(maker), &log)
+	log = append(log, ev)
+	if len(log) > 200 {
+		log = log[len(log)-200:]
+	}
+	return fsutil.WriteJSON(a.specLogPath(maker), log, 0o600)
 }
 
 // ---- open (维护)

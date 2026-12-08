@@ -38,9 +38,9 @@ const (
 	// MaxTrialRounds is how often generate → trial goes round before the
 	// owner decides.
 	MaxTrialRounds = 3
-	// TrialPrefix names the temporary bot a draft is test-run as; no bot
-	// may take an id starting with it.
-	TrialPrefix = "trial-"
+	// TrialPrefix names the temporary bot a draft is test-run as: a
+	// leading dot no bot id can have, and the registry skips its folder.
+	TrialPrefix = ".trial-"
 	// MakeTool is the tool that lets a bot make bots: only first-party.
 	MakeTool = "bot_make"
 )
@@ -254,8 +254,8 @@ func (w *Workshop) Dir(id string) string { return filepath.Join(w.DraftsDir(), i
 
 // ValidID checks a draft's id the way bot ids are checked.
 func ValidID(id string) error {
-	if !idRe.MatchString(id) || id == IndexID || strings.HasPrefix(id, TrialPrefix) {
-		return fmt.Errorf("bot id %q: lower case letters, digits and -, at most 40, not %q, not starting with %q", id, IndexID, TrialPrefix)
+	if !idRe.MatchString(id) || id == IndexID {
+		return fmt.Errorf("bot id %q: lower case letters, digits and -, at most 40, not %q", id, IndexID)
 	}
 	return nil
 }

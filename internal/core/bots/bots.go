@@ -146,8 +146,8 @@ var ErrNotFound = errors.New("no such bot")
 // Validate checks bot.json (design 9, the parts the registry can check).
 func Validate(d Def) error {
 	switch {
-	case !idRe.MatchString(d.ID) || d.ID == IndexID || strings.HasPrefix(d.ID, TrialPrefix):
-		return fmt.Errorf("bot id %q: lower case letters, digits and -, at most 40, not %q, not starting with %q", d.ID, IndexID, TrialPrefix)
+	case !idRe.MatchString(d.ID) || d.ID == IndexID:
+		return fmt.Errorf("bot id %q: lower case letters, digits and -, at most 40, not %q", d.ID, IndexID)
 	case strings.TrimSpace(d.Name) == "" || len([]rune(d.Name)) > 40:
 		return fmt.Errorf("bot %s: a name of 1 to 40 characters", d.ID)
 	case len([]rune(d.Signature)) > 80:
