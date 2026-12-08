@@ -1017,17 +1017,30 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, MCPConfigEnv)
+		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") ||
+			strings.EqualFold(key, PluginReadDirsEnv) || strings.EqualFold(key, MCPConfigEnv)
 	})
 	if native {
 		// Native mode: no SOUL, no credential, no tuning or route env,
 		// no provider/model in initialize — the executor works as itself.
+		// It does get the skills of the plugins the workspace enables, which
+		// load only on the user's (or the coding bot's) `/name`, and may read
+		// their packages (Charter ADR 0011 决定 7: pstack for a coding task).
+		skillDirs, readDirs, err := a.pluginSkillRoots(prof)
+		if err != nil {
+			return nil, err
+		}
+		var hostEnv []string
+		if skillDirs != "" {
+			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
+		}
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
 			Owner:    owner,
 			ReadOnly: rc.readOnly,
 			Env:      append([]string(nil), extra...),
+			HostEnv:  hostEnv,
 		})
 	}
 	packages, err := a.pluginPackageDirs(prof)
@@ -1172,6 +1185,41 @@ func (a *App) pluginPackageDirs(prof string) (string, error) {
 	return strings.Join(dirs, string(os.PathListSeparator)), nil
 }
 
+// PluginReadDirsEnv lists the plugin package directories a native executor
+// may read (its runtime adapter makes them readable and not writable).
+const PluginReadDirsEnv = "ALCOVE_PLUGIN_READ_DIRS"
+
+// pluginSkillRoots is pluginSkillDirs for a native executor, and the
+// package directories those skills live in.
+func (a *App) pluginSkillRoots(prof string) (skillDirs, readDirs string, err error) {
+	skillDirs, err = a.pluginSkillDirs(prof)
+	if err != nil || skillDirs == "" {
+		return "", "", err
+	}
+	recs, err := a.Plugins.List()
+	if err != nil {
+		return "", "", err
+	}
+	var roots []string
+	for _, rec := range recs {
+		root := a.Plugins.PackageDir(rec)
+		if root == "" || len(rec.SkillDirs) == 0 {
+			continue
+		}
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		for _, dir := range filepath.SplitList(skillDirs) {
+			if rel, err := filepath.Rel(abs, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				roots = append(roots, abs)
+				break
+			}
+		}
+	}
+	return skillDirs, strings.Join(roots, string(filepath.ListSeparator)), nil
+}
+
 func (a *App) pluginSkillDirs(prof string) (string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
@@ -1219,6 +1267,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
 			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
+			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") ||
 			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") ||
 			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv)) && !p.Busy() && !p.Held() {
 		p.Stop(0)
