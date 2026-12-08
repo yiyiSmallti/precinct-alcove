@@ -108,6 +108,11 @@ func main() {
 	}
 	s.App = a
 	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
+	a.OnSessionNotice = func(string) {
+		if p := s.Post; p != nil {
+			p(func() {})
+		}
+	}
 	a.OnSidecarState = s.OnSidecarState
 
 	// Quitting hangs up running terminal sessions (ADR 0014 决定 8): ask

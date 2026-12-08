@@ -233,6 +233,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			for _, q := range qs {
 				questionCard(c, pal, q)
 			}
+			s.sessionNotice(c, v)
 			var onStop func()
 			if sess.Running() && !tk.stopping {
 				onStop = func() { s.stop(v, tk) }
@@ -1388,4 +1389,17 @@ func prettyArgs(args string) string {
 		return args
 	}
 	return string(b)
+}
+
+// sessionNotice is the standing line over an organization workspace's
+// composer: its conversations go up to the organization (ADR 0013 §3).
+func (s *Shell) sessionNotice(c *ui.Context, v *wsView) {
+	text, pending := s.App.SessionNotice(v.ws.ID)
+	if text == "" {
+		return
+	}
+	if pending > 0 {
+		text += fmt.Sprintf(" · 待上传 %d 条", pending)
+	}
+	ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
 }

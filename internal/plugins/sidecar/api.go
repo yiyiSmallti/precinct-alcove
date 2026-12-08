@@ -83,6 +83,11 @@ type Services struct {
 	// MCP 与宿主调用"): pane.open, file.open, file.preview, pins.sync (each
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
+	// Sessions serves the session_export capability (Charter ADR 0013):
+	// sessions.configure, sessions.list and sessions.read on the
+	// conversations of a workspace the plugin owns. Results are JSON
+	// values; a workspace the plugin does not own is ErrNotPermitted.
+	Sessions func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 	// Bots serves the bots capability (ADR 0012): the plugin that is the
 	// bots' brain lists them, posts their messages and keeps their cards.
 	Bots BotService
@@ -562,6 +567,9 @@ var methodCaps = map[string]string{
 	"runtime.providers":          "workspace_task",
 	"tasks.upsert":               "task_source",
 	"tasks.remove":               "task_source",
+	"sessions.configure":         "session_export",
+	"sessions.list":              "session_export",
+	"sessions.read":              "session_export",
 	"bots.list":                  "bots",
 	"bots.post":                  "bots",
 	"cards.create":               "bots",
@@ -1020,6 +1028,21 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		p.log(q.Level, q.Msg)
 		return map[string]any{}, nil
+	case "sessions.configure", "sessions.list", "sessions.read":
+		var q struct {
+			WorkspaceID string `json:"workspaceId"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || q.WorkspaceID == "" {
+			return nil, invalid(fmt.Errorf("%s needs workspaceId", method))
+		}
+		if svc.Sessions == nil {
+			return nil, unavailable(method)
+		}
+		res, err := svc.Sessions(ctx, p.name, method, raw)
+		if errors.Is(err, ErrNotPermitted) {
+			return nil, notGranted("%v", err)
+		}
+		return res, err
 	case "pane.open", "file.open", "file.preview", "pins.sync", "preview.register":
 		if svc.HostCall == nil {
 			return nil, unavailable(method)

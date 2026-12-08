@@ -35,6 +35,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
 )
 
 // Config is what the entry point knows before anything is loaded.
@@ -237,6 +238,13 @@ type App struct {
 	// workspace runtime gets one opened and one closed, in that order.
 	lifeMu sync.Mutex
 	life   map[string]*lifecycle
+	// Export is the session repository ledger (ADR 0013); exp folds the
+	// conversations of plugin-owned workspaces into it.
+	Export *sessexport.Store
+	exp    exporter
+	// OnSessionNotice, if set, hears that a workspace's upload notice
+	// changed (sessions.configure).
+	OnSessionNotice func(wsID string)
 	// ownMu serializes workspace.attach and workspace.detach, so an owner
 	// check and the change it allows cannot interleave with another.
 	ownMu   sync.Mutex
@@ -311,7 +319,9 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a}}
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
+	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
 		Node: cfg.Node, DataDir: l.Root, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
@@ -325,6 +335,7 @@ func New(cfg Config) (*App, error) {
 	}
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		a.tapEvent(id, e)
+		a.exportEvent(id, e)
 		a.broadcastEvent(id, e)
 		if a.OnEvent != nil {
 			a.OnEvent(id, e)
@@ -393,6 +404,7 @@ func New(cfg Config) (*App, error) {
 			UpsertTask:        a.upsertTask,
 			RemoveTask:        a.removeTask,
 			HostCall:          a.pluginHostCall,
+			Sessions:          a.sessionsCall,
 			Bots:              botsService{a},
 		},
 	}
@@ -622,6 +634,9 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 		return err
 	}
 	a.Tasks.RemoveWorkspace(id)
+	// Conversations of an organization workspace are organization data:
+	// they do not stay once the workspace is gone (ADR 0013 §5).
+	a.exportRemove(id)
 	a.Sidecars.WorkspaceEvent(ctx, "removed", sidecarView(w))
 	return nil
 }
@@ -918,6 +933,7 @@ func (a *App) closeWorkspace(profile, cwd string) {
 func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 	defer a.prunePluginVersions()
 	a.forgetPluginRuntime(runtimeID)
+	a.exportRuntimeExited(runtimeID)
 	a.lifeMu.Lock()
 	// A runtime not seen yet exited before OpenWorkspace got it back;
 	// opened closes it then.
@@ -1515,7 +1531,11 @@ func (a *App) detachWorkspace(ctx context.Context, plugin, id string) error {
 	}
 	a.bumpWorkspaceEpochLocked(id)
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
-	return a.Workspaces.SetOwner(id, workspace.Personal)
+	if err := a.Workspaces.SetOwner(id, workspace.Personal); err != nil {
+		return err
+	}
+	a.exportRemove(id)
+	return nil
 }
 
 // InstallPlugin installs a checked plan and starts its sidecar.
