@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -43,9 +44,12 @@ const (
 // conversation is first seen; Task is the Alcove task (runtime session)
 // id, kept as a link.
 type Record struct {
-	SessionID string     `json:"sessionId"`
-	Workspace string     `json:"workspace"`
-	Task      string     `json:"task"`
+	SessionID string `json:"sessionId"`
+	Workspace string `json:"workspace"`
+	Task      string `json:"task"`
+	// Earlier are the task ids the conversation had before Task, oldest
+	// first: a terminal session and the task it was turned into.
+	Earlier   []string   `json:"earlier,omitempty"`
 	Runtime   string     `json:"runtime,omitempty"`
 	Source    string     `json:"source,omitempty"`
 	Title     string     `json:"title,omitempty"`
@@ -68,6 +72,10 @@ type Record struct {
 
 // Meta is what the caller knows about a conversation when it exports.
 type Meta struct {
+	// SessionID, when set, is the repository id a conversation seen the
+	// first time takes: the one it carries over from the terminal session
+	// it was turned from (ADR 0013 §1, ADR 0014 决定 6).
+	SessionID                     string
 	Runtime, Source, Title, Model string
 	Worktree, Branch, Base        string
 	Tokens                        int
@@ -130,7 +138,27 @@ func newID() string {
 func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Record {
 	r := idx.Sessions[task]
 	if r == nil {
-		r = &Record{SessionID: newID(), Workspace: ws, Task: task, Status: StatusRunning, StartedAt: now, UpdatedAt: now}
+		id := m.SessionID
+		if id == "" {
+			id = newID()
+		}
+		r = &Record{SessionID: id, Workspace: ws, Task: task, Status: StatusRunning, StartedAt: now, UpdatedAt: now}
+		// The same repository session under another task id before (a
+		// terminal session turned into this task, or back): it goes on
+		// from there, its seq continuing, instead of a second record.
+		for k, o := range idx.Sessions {
+			if m.SessionID != "" && o.SessionID == m.SessionID {
+				r = o
+				delete(idx.Sessions, k)
+				if !slices.Contains(r.Earlier, k) {
+					r.Earlier = append(r.Earlier, k)
+				}
+				r.Task, r.Status, r.EndedAt, r.UpdatedAt = task, StatusRunning, nil, now
+				// The entries of this task's view count from its own start.
+				r.Hashes, r.EntrySeq = nil, nil
+				break
+			}
+		}
 		idx.Sessions[task] = r
 	}
 	if m.Runtime != "" {

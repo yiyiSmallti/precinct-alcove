@@ -477,6 +477,31 @@ func (p *Process) Resume(ctx context.Context, sessionID string) error {
 	return p.call(ctx, "session/resume", map[string]any{"sessionId": sessionID}, nil)
 }
 
+// ResumeAgent restores a session and tells the agent's own session id
+// behind it (runtime protocol v1, optional fields): with agentSessionID
+// set, the runtime first takes that agent session for sessionID, so the
+// next prompt resumes it (ADR 0014 决定 6). The answer's agentSessionId is
+// "" from a runtime that does not tell it.
+func (p *Process) ResumeAgent(ctx context.Context, sessionID, agentSessionID string) (string, error) {
+	params := map[string]any{"sessionId": sessionID}
+	if agentSessionID != "" {
+		params["agentSessionId"] = agentSessionID
+	}
+	var res struct {
+		AgentSessionID string `json:"agentSessionId"`
+	}
+	err := p.call(ctx, "session/resume", params, &res)
+	return res.AgentSessionID, err
+}
+
+// Release makes the runtime let go of the agent's session behind
+// sessionID (session/release): its process for it ends, and a later
+// prompt resumes it again from what the agent saved, so that another
+// process (the user's terminal) may hold it meanwhile.
+func (p *Process) Release(ctx context.Context, sessionID string) error {
+	return p.call(ctx, "session/release", map[string]any{"sessionId": sessionID}, nil)
+}
+
 // SetWorkingDirectory sets a session's cwd (one process can serve several
 // workspaces of the same profile; validation report section 2).
 func (p *Process) SetWorkingDirectory(ctx context.Context, sessionID, path string) (string, error) {

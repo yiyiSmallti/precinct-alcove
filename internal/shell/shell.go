@@ -42,7 +42,10 @@ const (
 // Shell is the window's state and Alcove's UI services (approval answerer,
 // sidecar UI sink, inbox).
 type Shell struct {
-	App *app.App
+	// thumbs are decoded pictures: of an image file by its path, of a
+	// user message's images by its entry.
+	thumbs map[any][]ui.ImageSource
+	App    *app.App
 	// inboxSaves counts conversation views still being written, so tests can
 	// wait for them before their data directory goes.
 	inboxSaves sync.WaitGroup
@@ -52,6 +55,9 @@ type Shell struct {
 	PickFolder func() (string, error)
 	// PickFile asks the user for a plugin package (.tgz); "" means cancelled.
 	PickFile func() (string, error)
+	// PickImages asks the user for images to attach (a terminal session's
+	// message); none means cancelled.
+	PickImages func() ([]string, error)
 	// PickFiles asks the user for files to attach to a message; none means
 	// cancelled.
 	PickFiles func() ([]string, error)
@@ -214,7 +220,11 @@ type question struct {
 	custom    []string
 	answer    chan []alrt.Answer
 	cancel    chan struct{}
-	answered  bool // as approval's
+	// term is set on a terminal session's question (claude's
+	// AskUserQuestion, through its PreToolUse hook); a nil answer leaves
+	// it to the terminal.
+	term     *termQuestion
+	answered bool // as approval's
 }
 
 type credForm struct {

@@ -177,6 +177,17 @@ func (a *App) LayerStatus(wsID, sid string) LayerState {
 // else the workspace's shared runtime. A layer that cannot be opened falls
 // back to the shared runtime, read-only in an org workspace without write
 // permission, as before layers; LayerStatus says why.
+// UsesLayers reports whether a task of the workspace without a worktree
+// runs in a session layer of its own (ADR 0015).
+func (a *App) UsesLayers(wsID string) bool {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return false
+	}
+	use, _ := a.layerPlan(w)
+	return use
+}
+
 func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*alrt.Process, error) {
 	if task, ok := a.Tasks.Get(wsID, sid); ok {
 		if task.Worktree != nil {

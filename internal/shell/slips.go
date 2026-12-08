@@ -157,6 +157,19 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 			})
 		}
 		ui.Row(c).Padding(2, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+			if q.term != nil {
+				// A terminal session's: its own dialog can take it instead.
+				defer func() {
+					ui.Spacer(c)
+					if flatButton(c, "在终端里回答").Clicked() {
+						select {
+						case q.answer <- nil:
+							q.answered = true
+						default:
+						}
+					}
+				}()
+			}
 			if ui.PrimaryButton(c, "提交").Tooltip(s.keyTip(q, "提交")).Clicked() {
 				submitAnswers(q)
 			}

@@ -446,6 +446,10 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if sid == "" {
 			sid = "chat-" + shortRandHex(6)
 			isNew = true
+		} else if err := a.heldError(ws.ID, sid); err != nil {
+			// In the user's hands in a terminal on this device: nothing
+			// goes in from another either (ADR 0011).
+			return nil, err
 		}
 		rtKind := req.RuntimeKind
 		if rtKind == "" {
