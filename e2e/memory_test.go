@@ -88,7 +88,11 @@ func TestMemory(t *testing.T) {
 	}
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
-	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER=60s")
+	exportDir := filepath.Join(work, "export")
+	if err := os.MkdirAll(exportDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+dataDir, "PRECINCT_DAILY_IDLE_AFTER=60s", "PRECINCT_DAILY_EXPORT_DIR="+exportDir)
 	if _, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e-daily", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +189,29 @@ func TestMemory(t *testing.T) {
 		err = fmt.Errorf("the pinned memory is not in the runtime context: %s", pinned)
 	}
 	r.step("在记忆页把这条改成「……（固定）」并打开常记：引擎写新的一条、旧的忘掉（页面上换了 id），之后无关的请求也在「常记」里带着它", err, clip(memoryPart(pinned), 200))
+	if err != nil {
+		return
+	}
+
+	// 3b. 导出: one Markdown file with the memories, 关于我 and the diary.
+	var exported string
+	err = action("export", map[string]any{})
+	if err == nil {
+		err = waitFor(func() bool {
+			files, _ := filepath.Glob(filepath.Join(exportDir, "*.md"))
+			if len(files) == 0 {
+				return false
+			}
+			b, _ := os.ReadFile(files[0])
+			exported = string(b)
+			return strings.Contains(page(), "上次导出："+files[0])
+		}, 30*time.Second)
+	}
+	if err == nil && !(strings.Contains(exported, "## 常记\n\n- **周三下午**："+wedMemory+"（固定）") && strings.Contains(exported, "## 关于我") &&
+		strings.Contains(exported, "### "+time.Now().Format(time.DateOnly))) {
+		err = fmt.Errorf("the export lacks the pinned memory or the diary: %s", exported)
+	}
+	r.step("记忆页「导出」：下载文件夹里多一个 Markdown 文件，有常记（这条）、记忆、关于我和日记（今天），页面写明导出到哪", err, clip(strings.Join(strings.Fields(exported), " "), 200))
 	if err != nil {
 		return
 	}
