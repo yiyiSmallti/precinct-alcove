@@ -1,0 +1,77 @@
+---
+// 全站外框：石色页头、圆角纸面、页脚。字体自托管，不依赖 Google Fonts（国内打不开）。
+import '@fontsource/noto-serif-sc/600.css';
+import '@fontsource/noto-serif-sc/700.css';
+import '@fontsource/source-serif-4/400.css';
+import '@fontsource/source-serif-4/400-italic.css';
+import '@fontsource/source-serif-4/600.css';
+import '@fontsource/jetbrains-mono/400.css';
+import '../styles/global.css';
+import Sprite from '../components/Sprite.astro';
+import { REPO_URL } from '../lib/release';
+
+interface Props {
+  /** 页面名；首页不传。 */
+  title?: string;
+  description: string;
+  current?: 'plugins' | 'download';
+}
+
+const { title, description, current } = Astro.props;
+const fullTitle = title ? `${title} · Alcove` : 'Alcove · 每个人的 agent 工位';
+const nav = [
+  { key: 'plugins', href: '/plugins/', label: '插件' },
+  { key: 'download', href: '/download/', label: '下载' },
+] as const;
+const year = new Date().getFullYear();
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ECEFEF" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0E1215" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+  </head>
+  <body>
+    <Sprite />
+    <header class="top">
+      <div class="wrap top-in">
+        <a class="brand" href="/" aria-label="Alcove 首页">
+          <span class="app-tile sm"><svg class="mark" aria-hidden="true"><use href="#m-alcove" /></svg></span>
+          <span class="wordmark">Alcove</span>
+        </a>
+        <nav class="nav" aria-label="主导航">
+          {nav.map((n) => (
+            <a href={n.href} aria-current={current === n.key ? 'page' : undefined}>{n.label}</a>
+          ))}
+          <a href={REPO_URL} rel="noopener"><span class="gh-label">GitHub</span><svg class="ic" aria-hidden="true"><use href="#i-open" /></svg></a>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="sheet">
+        <slot />
+      </div>
+    </main>
+    <footer class="wrap foot">
+      <span class="foot-brand">
+        <svg class="mark" aria-hidden="true"><use href="#m-precinct" /></svg>
+        <span>Alcove 属于 Precinct 系列 · MIT 许可 · {year}</span>
+      </span>
+      <span class="foot-links">
+        <a href="/download/">下载</a>
+        <a href="/plugins/">插件</a>
+        <a href={`${REPO_URL}/releases`} rel="noopener">更新记录</a>
+        <a href={`${REPO_URL}/issues`} rel="noopener">反馈问题</a>
+      </span>
+    </footer>
+  </body>
+</html>

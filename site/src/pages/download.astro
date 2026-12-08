@@ -1,0 +1,126 @@
+---
+import Base from '../layouts/Base.astro';
+import {
+  latestRelease,
+  formatDate,
+  formatSize,
+  INSTALL_MAC,
+  INSTALL_WIN,
+  RELEASES_URL,
+} from '../lib/release';
+
+const release = await latestRelease();
+const ext = (file: string) => file.slice(file.lastIndexOf('.'));
+---
+<Base title="下载" current="download" description={`下载 Alcove ${release.version}：macOS（Apple 芯片、Intel）与 Windows x64 安装包，以及一行命令安装。`}>
+  <section class="room" aria-labelledby="dl-title">
+    <div class="room-head">
+      <p class="plan-label">Download</p>
+      <h1 id="dl-title">下载 Alcove</h1>
+      <p class="lead">
+        版本 {release.version}，{formatDate(release.publishedAt)} 发布。需要 macOS 13 或更新，或 Windows 10 或更新（x64）。
+        <a href={RELEASES_URL} rel="noopener">所有版本</a>
+      </p>
+    </div>
+    <div class="dl">
+      {release.downloads.map((d) => (
+        <div class="dl-card" data-platform={d.platform}>
+          <h3>{d.label}<small>{d.detail}</small></h3>
+          <p class="dl-meta">
+            <span class="mono">{d.file}</span> · {formatSize(d.size)}<br />
+            SHA-256 <span class="mono" title={d.sha256}>{d.sha256.slice(0, 16)}…</span>
+          </p>
+          <a class="btn" href={d.url}><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>下载 {ext(d.file)}</a>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="room" aria-labelledby="cmd-title">
+    <div class="room-head">
+      <p class="plan-label">Install from the terminal</p>
+      <h2 id="cmd-title">用一行命令安装</h2>
+      <p class="lead">装到当前用户，不需要管理员权限。macOS 的脚本校验签名后装进「应用程序」；Windows 的脚本按 SHA256SUMS 校验安装程序后静默安装。</p>
+    </div>
+    <div class="cmds">
+      <div class="cmd-group">
+        <span class="cmd-label">macOS 终端</span>
+        <div class="cmd"><code>{INSTALL_MAC}</code><button type="button" data-copy={INSTALL_MAC}><svg class="ic" aria-hidden="true"><use href="#i-copy" /></svg><span>复制</span></button></div>
+      </div>
+      <div class="cmd-group">
+        <span class="cmd-label">Windows PowerShell</span>
+        <div class="cmd"><code>{INSTALL_WIN}</code><button type="button" data-copy={INSTALL_WIN}><svg class="ic" aria-hidden="true"><use href="#i-copy" /></svg><span>复制</span></button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="room" aria-labelledby="first-title">
+    <div class="room-head">
+      <p class="plan-label">First launch</p>
+      <h2 id="first-title">第一次打开</h2>
+    </div>
+    <div class="two">
+      <div class="sub">
+        <h3>macOS</h3>
+        <p class="prose">安装包还没有经过 Apple 公证。用 .dmg 安装时，第一次打开会提示无法验证开发者：到「系统设置 › 隐私与安全性」，点「仍要打开」。用上面的命令安装不会遇到这一步。</p>
+      </div>
+      <div class="sub">
+        <h3>Windows</h3>
+        <p class="prose">安装程序还没有代码签名，SmartScreen 可能会拦下它：点「更多信息」，再点「仍要运行」。</p>
+      </div>
+    </div>
+    <p class="note">装好以后 Alcove 会自己检查更新，校验签名后替换。每个文件的 SHA-256 都在 <a href={release.checksumsUrl} rel="noopener">SHA256SUMS</a> 里。</p>
+  </section>
+
+  {release.notes.length > 0 && (
+    <section class="room" aria-labelledby="notes-title">
+      <div class="room-head">
+        <p class="plan-label">What's new</p>
+        <h2 id="notes-title">{release.version} 的变化</h2>
+      </div>
+      <ul class="notes">
+        {release.notes.map((n) => <li>{n}</li>)}
+      </ul>
+      <a class="more" href={release.pageUrl} rel="noopener">在 GitHub 上查看这一版<svg class="ic" aria-hidden="true"><use href="#i-next" /></svg></a>
+    </section>
+  )}
+</Base>
+
+<script>
+  // 认出当前系统时，把对应的下载按钮设为本页唯一的主要动作。
+  // Safari 不给出芯片架构，Mac 上认不出 Apple 芯片还是 Intel 时两个都保持普通样式。
+  type UAData = { getHighEntropyValues?: (h: string[]) => Promise<{ architecture?: string }> };
+
+  async function pickPlatform(): Promise<string | null> {
+    const ua = navigator.userAgent;
+    if (/Windows/.test(ua)) return 'win-x64';
+    if (!/Macintosh|Mac OS X/.test(ua)) return null;
+    const uad = (navigator as Navigator & { userAgentData?: UAData }).userAgentData;
+    if (!uad?.getHighEntropyValues) return null;
+    const { architecture } = await uad.getHighEntropyValues(['architecture']);
+    if (architecture === 'arm') return 'mac-arm64';
+    if (architecture === 'x86') return 'mac-x64';
+    return null;
+  }
+
+  pickPlatform().then((p) => {
+    if (p) document.querySelector(`[data-platform="${p}"] .btn`)?.classList.add('primary');
+  });
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('button[data-copy]')) {
+    btn.addEventListener('click', async () => {
+      const label = btn.querySelector('span');
+      if (!label) return;
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copy ?? '');
+        label.textContent = '已复制';
+      } catch {
+        // 浏览器不让写剪贴板时，把命令选中，用户按一下复制键就行。
+        const code = btn.parentElement?.querySelector('code');
+        if (code) getSelection()?.selectAllChildren(code);
+        label.textContent = '已选中';
+      }
+      setTimeout(() => (label.textContent = '复制'), 2000);
+    });
+  }
+</script>

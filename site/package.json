@@ -1,0 +1,19 @@
+{
+  "name": "precinct-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/noto-serif-sc": "^5.3.2",
+    "@fontsource/source-serif-4": "^5.3.2",
+    "astro": "^7.4.14"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.1"
+  }
+}

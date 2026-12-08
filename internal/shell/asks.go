@@ -101,7 +101,7 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
 	name := s.pluginTitle(ask.plugin)
 	slip(c, pal, key).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			s.pluginMark(c, ask.plugin, 26)
+			s.speakerMark(c, ask.plugin, 26)
 			ui.Text(c, "需要你确认").FontSize(13.5).Bold()
 			ui.Text(c, name+" 想在工作区里运行任务").FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 		})

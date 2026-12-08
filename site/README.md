@@ -1,0 +1,50 @@
+# Alcove 官网
+
+Alcove 的官网 <https://alcove.precinct.cloud>：首页、下载页、插件页。Astro 静态站，由 `.github/workflows/site.yml` 构建后按 `wrangler.jsonc` 发布到 Cloudflare（只托管静态文件的 Worker `alcove`，没有服务端代码）。视觉按 Precinct 设计系统（`precinct-charter` 的 `docs/design-system/index.html`）。
+
+## 数据从哪来
+
+页面里的版本、安装包和插件不手写，构建时读取：
+
+| 内容 | 来源 | 代码 |
+| --- | --- | --- |
+| 最新版本、发布日期、更新说明 | 本仓库 Releases 的 `update-darwin-arm64.json` | `src/lib/release.ts` |
+| 安装包文件名与 SHA-256 | 同一版本的 `SHA256SUMS` | `src/lib/release.ts` |
+| 安装包大小 | 对下载地址发 HEAD 请求 | `src/lib/release.ts` |
+| 插件列表 | 插件市场正式签名索引 `plugins/index.json`（与 `internal/app/market.go` 同一地址） | `src/lib/market.ts` |
+
+都走 Releases 的下载地址，不调用 GitHub API。任何一项读不到或对不上，构建直接失败，线上继续是上一次成功发布的版本。安装包改名时，要同步改 `src/lib/release.ts` 里的文件名规则。
+
+插件的中文名、标识和分组在 `src/lib/market.ts` 的 `DISPLAY` 里。索引里新出现、这里没写的插件会显示在「其它」组。
+
+## 什么时候重建
+
+见 `.github/workflows/site.yml`：`site/` 合进 main、`release` 流水线发布成功之后、每天一次（带上插件市场的更新），也可以在 Actions 页手动运行。改 `site/` 的 PR 只构建不发布；只有 main 会发布。
+
+## 本地运行
+
+需要 Node 22.23 或更新（`.node-version` 写的是 24）。
+
+```sh
+cd site
+npm install
+npm run dev      # http://localhost:4321
+npm run build    # 产物在 dist/
+```
+
+## Cloudflare 设置
+
+域名 `precinct.cloud` 的 DNS 在 Cloudflare。`wrangler.jsonc` 里的 `routes` 把 `alcove.precinct.cloud` 设为 Worker 的自定义域，每次发布时同步，DNS 记录和证书由 Cloudflare 自动管理；不开 `*.workers.dev` 地址（国内常连不上）。根域 `precinct.cloud` 在控制台 › 规则 › 重定向规则里 301 到 `alcove.precinct.cloud`，保留路径和查询串。
+
+流水线发布要两个机密，在本仓库 Settings › Secrets and variables › Actions 里加：
+
+- `CLOUDFLARE_API_TOKEN`：控制台 › 我的个人资料 › API 令牌 › 创建令牌，选「编辑 Cloudflare Workers」模板，账户资源只选这个账户，区域资源只选 `precinct.cloud`。
+- `CLOUDFLARE_ACCOUNT_ID`：控制台首页右侧栏或地址栏里的 32 位账户 ID。
+
+本机手动发布（用自己的 Cloudflare 账号登录一次）：
+
+```sh
+cd site
+npx wrangler login
+npm run build && npx wrangler deploy
+```
