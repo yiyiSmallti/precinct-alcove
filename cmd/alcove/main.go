@@ -91,6 +91,7 @@ func main() {
 	cfg.Answerer, cfg.SidecarUI, cfg.Inbox, cfg.Browser, cfg.Pane = s, s, s.Inbox, s, s
 	cfg.ConfirmInstall, cfg.PluginsChanged = s.ConfirmInstall, s.PluginsChanged
 	cfg.RuntimesChanged = s.RuntimesChanged
+	cfg.SoulChanged = s.SoulChanged
 	cfg.ConfirmTask = s.ConfirmTask
 	// The plugin market ships with Alcove (installer/stage-market.sh).
 	cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))

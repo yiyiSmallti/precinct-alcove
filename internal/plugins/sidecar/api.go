@@ -31,8 +31,11 @@ type Services struct {
 	// EnsureRuntime starts the requested runtime for profile in cwd if it is not running
 	// (background cap), with env (KEY=value, already checked against the
 	// reserved names) added to its environment, and returns the runtime id.
-	// The host decides which profiles a plugin may run.
-	EnsureRuntime func(ctx context.Context, plugin, profile, cwd, kind, generation string, env []string) (RuntimeHandle, error)
+	// The host decides which profiles a plugin may run. personal asks for
+	// the personal context (关于我) in the runtime, for a plugin holding
+	// personal_context whose runtime no organisation holds (ADR 0010: the
+	// assistant's personal main session).
+	EnsureRuntime func(ctx context.Context, plugin, profile, cwd, kind, generation string, env []string, personal bool) (RuntimeHandle, error)
 	PromptRuntime func(ctx context.Context, plugin, runtimeID, sessionID, text string, opts alrt.PromptOptions) (alrt.PromptResult, error)
 	CancelRuntime func(ctx context.Context, plugin, runtimeID, sessionID string) (bool, error)
 	// Attach makes plugin the owner of a workspace and adds the plugin's
@@ -743,9 +746,13 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			Profile         string            `json:"profile"`
 			Cwd             string            `json:"cwd"`
 			Env             map[string]string `json:"env"`
+			Personal        bool              `json:"personal"`
 		}
 		if err := json.Unmarshal(raw, &q); err != nil || q.Profile == "" || q.Cwd == "" {
 			return nil, invalid(errors.New("runtime.ensure needs profile and cwd"))
+		}
+		if q.Personal && !p.has("personal_context") {
+			return nil, notGranted("runtime.ensure personal needs the personal_context capability")
 		}
 		env, err := checkEnv(q.Env)
 		if err != nil {
@@ -761,7 +768,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		if kind != alrt.KindIndex && kind != "dsh" {
 			return nil, invalid(errors.New("runtime kind must be index or dsh"))
 		}
-		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, q.RouteGeneration, env)
+		handle, err := svc.EnsureRuntime(ctx, p.name, q.Profile, q.Cwd, kind, q.RouteGeneration, env, q.Personal)
 		if errors.Is(err, ErrNotPermitted) {
 			return nil, notGranted("%v", err)
 		}

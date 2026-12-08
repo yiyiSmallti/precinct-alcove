@@ -96,7 +96,7 @@ func TestSidecarRuntimeProtocolProcess(t *testing.T) {
 		AlcoveVersion: "1.0.0", Env: []string{"ALCOVE_A1_SIDECAR_HELPER=1"},
 		HelloTimeout: 2 * time.Second, StopTimeout: time.Second,
 		Services: Services{
-			EnsureRuntime: func(_ context.Context, _, _, _, kind, _ string, _ []string) (RuntimeHandle, error) {
+			EnsureRuntime: func(_ context.Context, _, _, _, kind, _ string, _ []string, _ bool) (RuntimeHandle, error) {
 				ensured <- kind
 				return RuntimeHandle{ID: "runtime-" + kind, Kind: kind}, nil
 			},
