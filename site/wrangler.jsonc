@@ -1,0 +1,16 @@
+// Cloudflare Worker "alcove": serves only the static files in dist/, with no
+// server code, so requests never run a Worker. `npx wrangler deploy` uploads
+// dist/ and keeps the custom domain below in sync.
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "alcove",
+	"compatibility_date": "2026-12-01",
+	"assets": {
+		"directory": "./dist",
+		"not_found_handling": "404-page"
+	},
+	"routes": [{ "pattern": "alcove.precinct.cloud", "custom_domain": true }],
+	// Only the custom domain: no *.workers.dev or preview addresses.
+	"workers_dev": false,
+	"preview_urls": false
+}
