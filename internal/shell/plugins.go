@@ -709,6 +709,11 @@ func (s *Shell) SoulChanged() {
 			s.remote.local.soul = soul
 			return
 		}
+		// Unsaved edits in 设置 › SOUL stay: noting the new file as loaded
+		// keeps soulSettings from replacing the draft with it.
+		if strings.TrimSpace(s.prefs.soulDraft) != strings.TrimSpace(s.prefs.soulLoaded) {
+			s.prefs.soulLoaded = soul.Raw
+		}
 		s.soul = soul
 	})
 }
