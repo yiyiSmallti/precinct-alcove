@@ -1,14 +1,18 @@
 name: site
 
-# The website in site/ (Astro, static), published to GitHub Pages. It reads
-# the latest release and the plugin market index while it builds, so it is
-# rebuilt whenever either may have changed:
+# The website in site/ (Astro, static), published to Cloudflare Pages
+# (project "alcove"). It reads the latest release and the plugin market
+# index while it builds, so it is rebuilt whenever either may have changed:
 #   - site/ changes on main;
 #   - the release workflow published a version (a release made with
 #     github.token raises no release event, hence workflow_run);
 #   - once a day, for plugins published from other repositories;
 #   - by hand.
-# Pull requests that touch site/ only build it.
+# Pull requests that touch site/ only build it. Only main is published.
+#
+# Secrets:
+#   CLOUDFLARE_API_TOKEN   an API token with Account › Cloudflare Pages › Edit
+#   CLOUDFLARE_ACCOUNT_ID  the account the Pages project "alcove" is in
 on:
   push:
     branches: [main]
@@ -26,11 +30,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: site-${{ github.event_name == 'pull_request' && github.head_ref || 'pages' }}
+  group: site-${{ github.event_name == 'pull_request' && github.head_ref || 'publish' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  site:
     # After a release, only when it was a published (pushed tag) run that succeeded.
     if: >-
       github.event_name != 'workflow_run' ||
@@ -47,32 +51,11 @@ jobs:
           node-version-file: site/.node-version
           cache: npm
           cache-dependency-path: site/package-lock.json
-      - name: Pages base path and URL
-        id: pages
-        if: github.event_name != 'pull_request'
-        uses: actions/configure-pages@v6
       - run: npm ci
-      - name: Build
+      - run: npm run build
+      - name: Publish to Cloudflare Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
-          SITE_URL: ${{ steps.pages.outputs.origin }}
-          SITE_BASE: ${{ steps.pages.outputs.base_path }}
-        run: npm run build
-      - if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: site/dist
-
-  deploy:
-    needs: build
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 pages deploy dist --project-name alcove --branch main --commit-hash "$GITHUB_SHA"

@@ -1,6 +1,5 @@
 ---
 import Base from '../layouts/Base.astro';
-import { path } from '../lib/paths';
 ---
 <Base title="找不到这个页面" description="这个地址没有页面。">
   <section class="room">
@@ -10,8 +9,8 @@ import { path } from '../lib/paths';
       <p class="lead">地址可能写错了，或者页面已经移走。</p>
     </div>
     <div class="hero-actions" style="margin-top: 0">
-      <a class="btn primary" href={path('/')}>回到首页</a>
-      <a class="btn quiet" href={path('/download/')}>下载 Alcove</a>
+      <a class="btn primary" href="/">回到首页</a>
+      <a class="btn quiet" href="/download/">下载 Alcove</a>
     </div>
   </section>
 </Base>

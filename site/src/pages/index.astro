@@ -1,7 +1,6 @@
 ---
 import { Image } from 'astro:assets';
 import Base from '../layouts/Base.astro';
-import { path } from '../lib/paths';
 import avatar from '../assets/index-avatar.png';
 import { latestRelease, formatDate } from '../lib/release';
 import { market } from '../lib/market';
@@ -42,8 +41,8 @@ const local = [
       <h1>每个人的 agent 工位</h1>
       <p class="thesis">Alcove（壁龛）是一个桌面客户端。它在你的电脑上拉起和照看 Index、Codex、Claude Code 这些 agent：每个任务可以有自己的 git worktree，越界的操作先问你，看过改动再合并。它不依赖任何服务端，模型直接连你配置的端点。</p>
       <div class="hero-actions">
-        <a class="btn primary" href={path('/download/')}><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>下载 Alcove</a>
-        <a class="btn quiet" href={path('/plugins/')}>看看插件<svg class="ic" aria-hidden="true"><use href="#i-next" /></svg></a>
+        <a class="btn primary" href="/download/"><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>下载 Alcove</a>
+        <a class="btn quiet" href="/plugins/">看看插件<svg class="ic" aria-hidden="true"><use href="#i-next" /></svg></a>
       </div>
       <p class="hero-meta">
         <span>版本 {release.version} · {formatDate(release.publishedAt)}</span>
@@ -150,7 +149,7 @@ const local = [
         </article>
       ))}
     </div>
-    <a class="more" href={path('/plugins/')}>看全部 {plugins.length} 个插件<svg class="ic" aria-hidden="true"><use href="#i-next" /></svg></a>
+    <a class="more" href="/plugins/">看全部 {plugins.length} 个插件<svg class="ic" aria-hidden="true"><use href="#i-next" /></svg></a>
   </section>
 
   <section class="cta" aria-labelledby="cta-title">
@@ -158,6 +157,6 @@ const local = [
       <h2 id="cta-title">下载 Alcove {release.version}</h2>
       <p class="lead">支持 macOS 13 或更新（Apple 芯片和 Intel），以及 Windows 10 或更新（x64）。</p>
     </div>
-    <a class="btn primary" href={path('/download/')}><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>去下载</a>
+    <a class="btn primary" href="/download/"><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>去下载</a>
   </section>
 </Base>
