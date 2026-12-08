@@ -94,8 +94,10 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	if err != nil {
 		return "", err
 	}
+	layered := false
 	if slot == nil {
-		if key := a.queueKey(plugin, wsID, sessionID); key != "" {
+		var key string
+		if key, layered = a.queueKey(plugin, wsID, sessionID); key != "" {
 			slot = a.queueAcquire(key, entry)
 			if slot == nil {
 				return queuedMsgID(), nil
@@ -115,6 +117,13 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	}
 	if err != nil {
 		return "", err
+	}
+	if layered && a.LayerStatus(wsID, sessionID).Fallback != "" {
+		// The layer did not open: the session shares the folder, so it
+		// waits its turn there as before layers.
+		if slot = a.queueAcquire(nongitKey(wsID), entry); slot == nil {
+			return queuedMsgID(), nil
+		}
 	}
 	// A detach between the check above and the open gives a runtime on
 	// another route: never send the plugin's task there.

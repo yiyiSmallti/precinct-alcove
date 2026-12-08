@@ -9,20 +9,24 @@
 //     opening a second layer copies the folder (disk grows with it).
 //  2. Two sessions in one folder: changes to different files or different
 //     paragraphs are lost; two turns ending at once are not merged one
-//     after the other (the second against the first's main).
+//     after the other (the second against the first's main); a directory
+//     replaced by a file (or a file by a directory) never merges.
 //  3. A conflict overwrites the folder's version, or one of 留工作区的 /
-//     用会话的 / 两份都留 leaves the wrong content (no 名字.会话修改-… copy).
+//     用会话的 / 两份都留 leaves the wrong content (no 名字.会话修改-… copy),
+//     or writes the folder without write permission.
 //  4. A user's edit during a turn is overwritten, or not brought into the
 //     layer at the next turn.
 //  5. An org workspace without write permission: the folder changes, the
-//     state is not 等写入权, or layers.flush does not merge once allowed.
+//     state is not 等写入权, a waiting deletion is missing from the diff,
+//     or layers.flush does not merge once allowed.
 //  6. A sandboxed executor (local Codex, workspace-write) can write the
 //     workspace folder through its absolute path.
 //  7. After a restart the layer is gone or its unmerged changes are lost.
 //  8. A deleted session leaves its mount or branch, a layer with unmerged
 //     changes is deleted without discard, or compact reclaims nothing.
 //  9. Windows, a folder past the limits or no layerfs still opens a layer
-//     or does not say why.
+//     or does not say why; a task that fell back runs beside another in
+//     the folder instead of after it.
 //  10. A git workspace's task gets a layer.
 //  13. layers.purge leaves a session running, a mount, the org's LayerFS
 //     root or mount folder, or touches the personal root; a detach after a
@@ -55,6 +59,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -245,6 +250,19 @@ func TestSessionLayers(t *testing.T) {
 			}
 		}
 		return last
+	}
+	// promptAt is when session sid's first prompt reached its executor
+	// (UnixNano), 0 before.
+	promptAt := func(sid string) int64 {
+		raw, _ := os.ReadFile(rtLog)
+		for _, line := range strings.Split(string(raw), "\n") {
+			if rest, ok := strings.CutPrefix(line, "prompt "+sid+" "); ok {
+				at, _, _ := strings.Cut(rest, " ")
+				n, _ := strconv.ParseInt(at, 10, 64)
+				return n
+			}
+		}
+		return 0
 	}
 	// openCwd opens a session that gets no layer and answers the working
 	// directory its executor saw on a first prompt.
@@ -571,6 +589,22 @@ func TestSessionLayers(t *testing.T) {
 	}
 	r.step("4 用户同时改：下一轮开始时，用户的改动已带进会话层", err, "")
 
+	// A directory replaced by a file of the same name, and a file by a
+	// directory: the merge back's preflight must not take them for changes
+	// from elsewhere.
+	os.MkdirAll(filepath.Join(ws.Dir, "资料"), 0o755)
+	os.WriteFile(filepath.Join(ws.Dir, "资料", "旧.txt"), []byte("旧\n"), 0o644)
+	os.WriteFile(filepath.Join(ws.Dir, "笔记"), []byte("原来是文件\n"), 0o644)
+	newTask(ws, "t5", "fakelayer")
+	p5, err := open(ws, "t5")
+	if err == nil {
+		ev, err = prompt(p5, "t5", script("rm 资料/旧.txt", "rm 资料", write("资料", "现在是文件\n"), "rm 笔记", write("笔记/一.txt", "现在是目录\n")))
+	}
+	if err == nil && (action(ev) != "merged" || inFolder(ws, "资料") != "现在是文件\n" || inFolder(ws, "笔记/一.txt") != "现在是目录\n") {
+		err = fmt.Errorf("event %v 资料=%q 笔记/一.txt=%q", ev, inFolder(ws, "资料"), inFolder(ws, "笔记/一.txt"))
+	}
+	r.step("2 合回：会话把目录换成同名文件、把文件换成同名目录，合回后文件夹一致", err, fmt.Sprintf("事件 %v", ev))
+
 	// ================= 6. 执行者写不到工作区 =================
 	if codex, lerr := exec.LookPath("codex"); lerr != nil {
 		r.skip("6 本机 Codex 沙盒拒绝写工作区文件夹的绝对路径", "PATH 上没有 codex")
@@ -631,7 +665,6 @@ func TestSessionLayers(t *testing.T) {
 		r.step("9 没带 LayerFS 的 Alcove（2.0.0 之前的版本）：不开层，也不提示，照旧在文件夹里跑", err, "")
 		a.Runtimes.StopWorkspace(w.Profile, w.Dir)
 	}
-	r.skip("9 退回：任务按顺序执行", "退回时走原来的非 git 队列（taskqueue.queueKey），已有 e2e 覆盖；这里只核对不开层和原因")
 
 	// ================= 10. git 仓库不变 =================
 	gw := newWS("gitrepo", map[string]string{"README.md": "x\n"})
@@ -792,7 +825,7 @@ func TestSessionLayers(t *testing.T) {
 	a.Sidecars.Env = []string{"FAKE_PLUGIN_CALLS=" + string(calls), "FAKE_PLUGIN_HOOK_FILE=" + hookFile, "FAKE_PLUGIN_CMDDIR=" + cmdDir}
 	tgz := pack(t, work, "1.0.0", buildFakePlugin(t, work), func(pj map[string]any) {
 		al := pj["alcove"].(map[string]any)
-		al["capabilities"] = []any{"runtime_launch_hook", "provider_endpoint", "workspace_session"}
+		al["capabilities"] = []any{"runtime_launch_hook", "provider_endpoint", "workspace_session", "workspace_task"}
 		al["profiles"] = []any{"worker"}
 		al["sidecar"] = map[string]any{runtime.GOOS: "bin/alcove-e2e.exe"}
 	})
@@ -866,6 +899,125 @@ func TestSessionLayers(t *testing.T) {
 		err = fmt.Errorf("after flush 合同.md=%q event %v", inFolder(ow, "合同.md"), events.last("o1"))
 	}
 	r.step("5 没有写入权：拿到写入权后插件调 layers.flush，排队的改动合回文件夹", err, "layers.flush → "+answer)
+	// ---- a deletion while waiting; a conflict card while read-only ----
+	os.WriteFile(filepath.Join(ow.Dir, "待删.md"), []byte("要删\n"), 0o644)
+	os.WriteFile(filepath.Join(ow.Dir, "条款.md"), []byte("第一条\n"), 0o644)
+	newTask(ow, "o5", "fakelayer")
+	po5, err := open(ow, "o5") // brings 条款.md in
+	if err == nil {
+		os.WriteFile(filepath.Join(ow.Dir, "条款.md"), []byte("第一条 工作区改\n"), 0o644)
+		ev, err = prompt(po5, "o5", script(write("条款.md", "第一条 会话改\n")))
+		if err == nil && action(ev) != "conflict" {
+			err = fmt.Errorf("o5 event %v, want conflict", ev)
+		}
+	}
+	setHook(readOnly)
+	newTask(ow, "o6", "fakelayer")
+	var po6 *alrt.Process
+	if err == nil {
+		po6, err = open(ow, "o6")
+	}
+	if err == nil {
+		ev, err = prompt(po6, "o6", script("rm 待删.md"))
+		if err == nil && action(ev) != "waiting" {
+			err = fmt.Errorf("o6 event %v, want waiting", ev)
+		}
+	}
+	var deleted string
+	if err == nil {
+		var d *worktree.Diff
+		if d, err = a.LayerDiff(ctx, ow.ID, "o6"); err == nil {
+			for _, f := range d.Files {
+				if f.Path == "待删.md" {
+					deleted = f.Status
+				}
+			}
+			if deleted != "deleted" || inFolder(ow, "待删.md") != "要删\n" {
+				err = fmt.Errorf("diff %+v, folder 待删.md=%q", d.Files, inFolder(ow, "待删.md"))
+			}
+		}
+	}
+	r.step("5 没有写入权：只删了文件的一轮在等写入权时，会话的 diff 列出这次删除，文件夹不动", err, "待删.md → "+deleted)
+	var sides []string
+	if err == nil {
+		if rerr := a.ResolveLayerConflict(ctx, ow.ID, "o5", "/条款.md", layers.UseSession); rerr == nil {
+			err = fmt.Errorf("「用会话的」 was taken without write permission")
+		} else if inFolder(ow, "条款.md") != "第一条 工作区改\n" {
+			err = fmt.Errorf("the folder changed: %q", inFolder(ow, "条款.md"))
+		}
+	}
+	if err == nil {
+		err = a.ResolveLayerConflict(ctx, ow.ID, "o5", "/条款.md", layers.KeepBoth)
+	}
+	if err == nil {
+		ents, _ := os.ReadDir(ow.Dir)
+		for _, e := range ents {
+			if strings.Contains(e.Name(), ".会话修改-") {
+				sides = append(sides, e.Name())
+			}
+		}
+		st := a.LayerStatus(ow.ID, "o5")
+		switch {
+		case len(sides) > 0 || inFolder(ow, "条款.md") != "第一条 工作区改\n":
+			err = fmt.Errorf("the folder changed without write permission: %v %q", sides, inFolder(ow, "条款.md"))
+		case st.Layer == nil || st.Layer.State != layers.StateWaiting:
+			err = fmt.Errorf("o5 status %+v, want waiting", st.Layer)
+		}
+	}
+	r.step("3 冲突卡在没有写入权时：「用会话的」被拒、文件夹不变；「两份都留」只记进会话层，合回等写入权", err, "")
+	setHook(nil)
+	if err == nil {
+		answer, err = hostCall("layers.flush", map[string]any{"workspaceId": ow.ID})
+	}
+	if err == nil {
+		ents, _ := os.ReadDir(ow.Dir)
+		sides = nil
+		for _, e := range ents {
+			if strings.Contains(e.Name(), ".会话修改-") {
+				sides = append(sides, e.Name())
+			}
+		}
+		switch {
+		case !strings.Contains(answer, `"merged":2`):
+			err = fmt.Errorf("layers.flush answered %s", answer)
+		case fileExists(filepath.Join(ow.Dir, "待删.md")):
+			err = fmt.Errorf("待删.md is still there")
+		case len(sides) != 1 || inFolder(ow, sides[0]) != "第一条 会话改\n" || inFolder(ow, "条款.md") != "第一条 工作区改\n":
+			err = fmt.Errorf("side copies %v 条款.md=%q", sides, inFolder(ow, "条款.md"))
+		}
+	}
+	r.step("3/5 拿回写入权后 layers.flush：删除和「两份都留」的会话版本一起合回文件夹", err, "layers.flush → "+answer)
+
+	// ---- 9: a fallback keeps the folder's FIFO queue ----
+	os.WriteFile(filepath.Join(ow.Dir, "多余.txt"), []byte("多\n"), 0o644)
+	a.Layers.Limits = layers.Limits{MaxFiles: 1}
+	startQ := func(id string) error {
+		_, err := hostCall("task.start", map[string]any{"id": id, "title": id, "workspaceId": ow.ID, "executor": "fakeslow", "worktree": "q", "prompt": script(write(id+".txt", id+"\n"))})
+		return err
+	}
+	q1, q2 := app.TaskSessionID(e2ePlugin, "q1"), app.TaskSessionID(e2ePlugin, "q2")
+	err = startQ("q1")
+	if err == nil {
+		err = startQ("q2")
+	}
+	var t1, t2 int64
+	if err == nil {
+		err = waitFor(func() bool { t1, t2 = promptAt(q1), promptAt(q2); return t1 > 0 && t2 > 0 }, 30*time.Second)
+	}
+	st := a.LayerStatus(ow.ID, q2)
+	a.Layers.Limits = layers.Limits{}
+	if err == nil {
+		switch {
+		case st.Layer != nil || st.Fallback == "":
+			err = fmt.Errorf("q2 layer %v fallback %q, want a fallback", st.Layer, st.Fallback)
+		case t2-t1 < int64(2*time.Second):
+			err = fmt.Errorf("q2 started %d ms after q1, want after q1 ended (2.5 s)", (t2-t1)/int64(time.Millisecond))
+		}
+	}
+	r.step("9 退回：没开成层的任务回到文件夹的先进先出队列，一个跑完下一个才开始", err, fmt.Sprintf("q2 比 q1 晚 %d ms；%s", (t2-t1)/int64(time.Millisecond), st.Fallback))
+	time.Sleep(3 * time.Second) // q2's turn ends
+	os.Remove(filepath.Join(ow.Dir, "多余.txt"))
+
 	r.skip("5 新 revision 的 parent 是对方最后提交的 revision", "要真 Cloister 和第二个 Alcove 实例：在 precinct-dovetail 的 Cloister e2e 里核对（拉取后再 layers.flush，再同步）")
 
 	// ================= 13. 组织清除 =================

@@ -11,11 +11,14 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -427,18 +430,38 @@ func (m *Manager) recordMain(ctx context.Context, w Workspace) (string, Manifest
 		return "", nil, err
 	}
 	defer c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", project, ing)
+	// Removals first: a file replaced by a folder of the same name makes
+	// way for the folder's files.
+	for _, p := range d.Removed {
+		if err := c.Run(ctx, nil, "file", "rm", project, ing, "/"+p, "-m", "工作区文件夹"); err != nil && !errors.Is(err, ErrNotFound) {
+			return "", nil, err
+		}
+	}
 	for _, p := range d.Written {
 		src := filepath.Join(w.Dir, filepath.FromSlash(p))
 		if _, err := os.Stat(src); err != nil {
 			continue // gone since the scan: the next record removes it
 		}
 		mode := fmt.Sprintf("%04o", cur[p].Mode)
-		if err := c.Run(ctx, nil, "file", "write", project, ing, "/"+p, "--from", src, "--mode", mode, "-m", "工作区文件夹"); err != nil {
-			return "", nil, err
+		write := func() error {
+			return c.Run(ctx, nil, "file", "write", project, ing, "/"+p, "--from", src, "--mode", mode, "-m", "工作区文件夹")
 		}
-	}
-	for _, p := range d.Removed {
-		if err := c.Run(ctx, nil, "file", "rm", project, ing, "/"+p, "-m", "工作区文件夹"); err != nil && !errors.Is(err, ErrNotFound) {
+		err := write()
+		switch {
+		case err == nil:
+		case errors.Is(err, ErrNotFound) && path.Dir(p) != ".":
+			// A new folder: made first, with its missing parents.
+			if err = c.Run(ctx, nil, "file", "mkdir", project, ing, "/"+path.Dir(p), "-m", "工作区文件夹"); err == nil || errors.Is(err, ErrExists) {
+				err = write()
+			}
+		case underDir(prev, p):
+			// A folder replaced by a file of the same name: main still
+			// has the (now empty) folder there.
+			if err = c.Run(ctx, nil, "file", "rm", project, ing, "/"+p, "--recursive", "-m", "工作区文件夹"); err == nil || errors.Is(err, ErrNotFound) {
+				err = write()
+			}
+		}
+		if err != nil {
 			return "", nil, err
 		}
 	}
@@ -447,6 +470,16 @@ func (m *Manager) recordMain(ctx context.Context, w Workspace) (string, Manifest
 		return "", nil, err
 	}
 	return pub.Commit, cur, saveManifest(mpath, cur)
+}
+
+// underDir reports whether man has files under the folder rel.
+func underDir(man Manifest, rel string) bool {
+	for k := range man {
+		if strings.HasPrefix(k, rel+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) limits() Limits {
@@ -569,6 +602,9 @@ func (m *Manager) TurnStart(ctx context.Context, w Workspace, sid string) error 
 		return err
 	}
 	defer l.unlock()
+	if s, ok = m.Get(w.ID, sid); !ok {
+		return nil // purged or removed meanwhile
+	}
 	if err := m.ensureHome(ctx, w); err != nil {
 		return err
 	}
@@ -625,26 +661,29 @@ func (m *Manager) TurnEnd(ctx context.Context, w Workspace, sid string) (Session
 //     elsewhere starts again at 2), through a temporary file and a rename;
 //  5. publish the result as main.
 func (m *Manager) MergeBack(ctx context.Context, w Workspace, sid string) (Session, error) {
-	s, ok := m.Get(w.ID, sid)
-	if !ok {
+	if _, ok := m.Get(w.ID, sid); !ok {
 		return Session{}, nil
-	}
-	if w.Org && m.Gate != nil {
-		if ok, holder := m.Gate(ctx, w); !ok {
-			m.update(w.ID, sid, func(s *Session) { s.State, s.Holder, s.Err = StateWaiting, holder, "" })
-			// The checkpoint is taken even while the merge waits.
-			if err := m.commitOnly(ctx, w, s); err != nil {
-				return Session{}, err
-			}
-			out, _ := m.Get(w.ID, sid)
-			return out, nil
-		}
 	}
 	l := m.wsLock(w.ID)
 	if err := l.lock(ctx); err != nil {
 		return Session{}, err
 	}
 	defer l.unlock()
+	// A Purge or Remove that ran while this waited for the lock left no
+	// record: nothing of the layer may be recreated.
+	s, ok := m.Get(w.ID, sid)
+	if !ok {
+		return Session{}, nil
+	}
+	if ok, holder := m.mayWrite(ctx, w); !ok {
+		m.update(w.ID, sid, func(s *Session) { s.State, s.Holder, s.Err = StateWaiting, holder, "" })
+		// The checkpoint is taken even while the merge waits.
+		if err := m.commitOnly(ctx, w, s); err != nil {
+			return Session{}, err
+		}
+		out, _ := m.Get(w.ID, sid)
+		return out, nil
+	}
 	files, conflicts, err := m.mergeLocked(ctx, w, s)
 	m.update(w.ID, sid, func(s *Session) {
 		s.Holder, s.Err = "", ""
@@ -663,6 +702,15 @@ func (m *Manager) MergeBack(ctx context.Context, w Workspace, sid string) (Sessi
 		m.log("warn", fmt.Sprintf("merging session %s back into %s: %v", sid, w.Dir, err))
 	}
 	return out, err
+}
+
+// mayWrite is the merge back's write permission (Gate), always given for a
+// personal folder.
+func (m *Manager) mayWrite(ctx context.Context, w Workspace) (bool, string) {
+	if !w.Org || m.Gate == nil {
+		return true, ""
+	}
+	return m.Gate(ctx, w)
 }
 
 func (m *Manager) commitOnly(ctx context.Context, w Workspace, s Session) error {
@@ -693,6 +741,7 @@ func (m *Manager) mergeLocked(ctx context.Context, w Workspace, s Session) ([]st
 	if err := c.Run(ctx, nil, "workspace", "commit", s.Handle, "-m", "一轮结束"); err != nil && !errors.Is(err, ErrConflict) {
 		return nil, nil, err
 	}
+	staleAt := ""
 	for try := 0; try < 5; try++ {
 		head, man, err := m.recordMain(ctx, w)
 		if err != nil {
@@ -717,44 +766,98 @@ func (m *Manager) mergeLocked(ctx context.Context, w Workspace, s Session) ([]st
 		if err != nil {
 			return nil, nil, err
 		}
+		// LayerFS reports a path whose kind changed as modified, with its
+		// new type: a file that became a folder (dir), a folder that
+		// became a file (file, where main recorded a folder).
 		var files []Change
+		var goneDirs []string  // folders the session removed or made a file
+		var goneFiles []string // files the session made a folder
 		for _, ch := range changes {
-			if ch.Type != "dir" {
+			rel := strings.TrimPrefix(ch.Path, "/")
+			switch {
+			case ch.Type == "dir" && ch.Change == "removed":
+				goneDirs = append(goneDirs, rel)
+			case ch.Type == "dir" && ch.Change == "modified":
+				goneFiles = append(goneFiles, rel)
+			case ch.Type == "dir":
+			default:
 				files = append(files, ch)
+				if _, had := man[rel]; !had && ch.Change == "modified" && underDir(man, rel) {
+					goneDirs = append(goneDirs, rel)
+				}
 			}
 		}
-		if len(files) == 0 {
+		if len(files) == 0 && len(goneFiles) == 0 {
 			return nil, nil, nil
 		}
 		// Check every file first: the folder must still hold what main
 		// recorded, else someone changed it meanwhile.
 		stale := false
+		check := func(rel string, ok bool) {
+			if !ok && !stale {
+				stale, staleAt = true, rel
+			}
+		}
+		for _, rel := range goneFiles {
+			e, had := man[rel]
+			check(rel, had && Unchanged(w.Dir, rel, &e))
+		}
 		for _, ch := range files {
 			rel := strings.TrimPrefix(ch.Path, "/")
 			var e *Entry
 			if x, ok := man[rel]; ok {
 				e = &x
 			}
-			if !Unchanged(w.Dir, rel, e) {
-				stale = true
-				break
-			}
+			check(rel, Unchanged(w.Dir, rel, e) || e == nil && replaced(w.Dir, rel, goneDirs, goneFiles))
 		}
 		if stale {
 			continue
 		}
-		for _, ch := range files {
+		// What goes away first (files, the files that became folders, then
+		// the removed folders deepest first), so a path whose kind changed
+		// makes way before the new one is placed.
+		placed := map[string]Entry{} // what was written, as written
+		put := func(ch Change) error {
 			rel := strings.TrimPrefix(ch.Path, "/")
-			if err := m.place(w.Dir, s.Mount, rel); err != nil {
+			e, err := m.place(w.Dir, s.Mount, rel)
+			if e != nil {
+				placed[rel] = *e
+			}
+			return err
+		}
+		for _, ch := range files {
+			if ch.Change == "removed" {
+				if err := put(ch); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		for _, rel := range goneFiles {
+			if err := os.Remove(filepath.Join(w.Dir, filepath.FromSlash(rel))); err != nil && !os.IsNotExist(err) {
 				return nil, nil, err
+			}
+			files = append(files, Change{Path: "/" + rel, Change: "removed", Type: "file"})
+		}
+		sort.Slice(goneDirs, func(i, j int) bool { return len(goneDirs[i]) > len(goneDirs[j]) })
+		for _, d := range goneDirs {
+			if err := os.Remove(filepath.Join(w.Dir, filepath.FromSlash(d))); err != nil && !os.IsNotExist(err) {
+				return nil, nil, fmt.Errorf("会话删掉了目录 %s，但工作区里它还有别的文件：%w", d, err)
+			}
+		}
+		for _, ch := range files {
+			if ch.Change != "removed" {
+				if err := put(ch); err != nil {
+					return nil, nil, err
+				}
 			}
 		}
 		removeEmptyDirs(w.Dir, files)
 		if err := c.Run(ctx, nil, "branch", "publish", s.Project, s.Branch, "--expected", head); err != nil {
 			return nil, nil, err
 		}
-		// main now matches the folder: record the written files.
-		if err := m.refreshManifest(w, man, files); err != nil {
+		// main now holds the written files: record them as written, so a
+		// save from elsewhere since then shows up in the next record.
+		if err := m.refreshManifest(w, man, files, placed); err != nil {
 			return nil, nil, err
 		}
 		paths := make([]string, len(files))
@@ -763,58 +866,95 @@ func (m *Manager) mergeLocked(ctx context.Context, w Workspace, s Session) ([]st
 		}
 		return paths, nil, nil
 	}
-	return nil, nil, errors.New("工作区文件夹一直在变，合回重试了 5 次仍没完成；下一轮结束时再合")
+	return nil, nil, fmt.Errorf("工作区文件夹一直在变，合回重试了 5 次仍没完成（最后变的是 %s）；下一轮结束时再合", staleAt)
+}
+
+// replaced reports whether what stands at rel in the folder, where main
+// recorded nothing, is in the way only because the session removes it: a
+// folder the session removed or made a file (its files are checked on
+// their own), or a file the session made a folder where rel's parent goes.
+func replaced(dir, rel string, goneDirs, goneFiles []string) bool {
+	info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err == nil {
+		return info.IsDir() && slices.Contains(goneDirs, rel)
+	}
+	for p := path.Dir(rel); p != "." && p != "/"; p = path.Dir(p) {
+		if slices.Contains(goneFiles, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // place makes the folder's rel what the mount holds: copied through a
-// temporary file and a rename, or removed when the mount has none.
-func (m *Manager) place(dir, mount, rel string) error {
+// temporary file and a rename, or removed when the mount has none. It
+// answers the entry of the file it wrote (nil when it wrote none).
+func (m *Manager) place(dir, mount, rel string) (*Entry, error) {
 	src := filepath.Join(mount, filepath.FromSlash(rel))
 	dst := filepath.Join(dir, filepath.FromSlash(rel))
 	info, err := os.Lstat(src)
-	if os.IsNotExist(err) {
-		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
-			return err
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+		// Gone from the mount, or its folder became a file there.
+		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
+			return nil, err
 		}
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil
+		return nil, nil
 	}
-	return copyFile(src, dst, info.Mode().Perm())
+	e, err := copyFile(src, dst, info.Mode().Perm())
+	if err != nil {
+		return nil, err
+	}
+	return &e, nil
 }
 
-func copyFile(src, dst string, perm os.FileMode) error {
+// copyFile writes src to dst through a temporary file and a rename, and
+// answers the entry of what it wrote: taken from the temporary file before
+// the rename, so a later save to dst does not count as written.
+func copyFile(src, dst string, perm os.FileMode) (Entry, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return Entry{}, err
 	}
 	defer in.Close()
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+		return Entry{}, err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), tmpPrefix+"*")
 	if err != nil {
-		return err
+		return Entry{}, err
 	}
-	if _, err := io.Copy(tmp, in); err != nil {
+	fail := func(err error) (Entry, error) {
 		tmp.Close()
 		os.Remove(tmp.Name())
-		return err
+		return Entry{}, err
+	}
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, h), in); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
+		return fail(err)
 	}
-	os.Chmod(tmp.Name(), perm)
+	info, err := os.Lstat(tmp.Name())
+	if err != nil {
+		return fail(err)
+	}
+	e := entryOf(info)
+	e.SHA256 = hex.EncodeToString(h.Sum(nil))
 	if err := os.Rename(tmp.Name(), dst); err != nil {
 		os.Remove(tmp.Name())
-		return err
+		return Entry{}, err
 	}
-	return nil
+	return e, nil
 }
 
 func removeEmptyDirs(dir string, files []Change) {
@@ -823,31 +963,28 @@ func removeEmptyDirs(dir string, files []Change) {
 			continue
 		}
 		for p := filepath.Dir(filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(ch.Path, "/")))); strings.HasPrefix(p, dir+string(filepath.Separator)); p = filepath.Dir(p) {
-			if os.Remove(p) != nil {
+			// Only an empty folder: a file may stand there now.
+			if info, err := os.Lstat(p); err != nil || !info.IsDir() || os.Remove(p) != nil {
 				break
 			}
 		}
 	}
 }
 
-func (m *Manager) refreshManifest(w Workspace, man Manifest, files []Change) error {
+// refreshManifest records the merge's files as main now holds them: the
+// entries of what was written, and none for what was removed.
+func (m *Manager) refreshManifest(w Workspace, man Manifest, files []Change, placed map[string]Entry) error {
 	next := Manifest{}
 	for k, v := range man {
 		next[k] = v
 	}
 	for _, ch := range files {
 		rel := strings.TrimPrefix(ch.Path, "/")
-		p := filepath.Join(w.Dir, filepath.FromSlash(rel))
-		info, err := os.Lstat(p)
-		if err != nil || !info.Mode().IsRegular() {
+		if e, ok := placed[rel]; ok {
+			next[rel] = e
+		} else {
 			delete(next, rel)
-			continue
 		}
-		e := entryOf(info)
-		if e.SHA256, err = hashFile(p); err != nil {
-			return err
-		}
-		next[rel] = e
 	}
 	return saveManifest(m.manifestPath(w), next)
 }
@@ -908,6 +1045,16 @@ func (m *Manager) Resolve(ctx context.Context, w Workspace, sid, path, choice st
 		return Session{}, err
 	}
 	err := func() error {
+		if s, ok = m.Get(w.ID, sid); !ok {
+			return fmt.Errorf("会话 %s 没有会话层", sid)
+		}
+		if choice == UseSession {
+			// The only choice that writes the folder: like the merge back,
+			// only with write permission.
+			if ok, holder := m.mayWrite(ctx, w); !ok {
+				return fmt.Errorf("%s 持有写入权，现在不能用会话的版本覆盖工作区；拿回写入权后再选", holder)
+			}
+		}
 		if err := m.ensureHome(ctx, w); err != nil {
 			return err
 		}
@@ -925,11 +1072,10 @@ func (m *Manager) Resolve(ctx context.Context, w Workspace, sid, path, choice st
 				return err
 			}
 		case KeepBoth:
+			// The session's version goes beside the file in the layer only;
+			// the merge back writes it into the folder (with permission).
 			if _, err := os.Stat(layer); err == nil {
 				side := SessionCopyName(rel, time.Now())
-				if err := mirror(layer, filepath.Join(w.Dir, filepath.FromSlash(side))); err != nil {
-					return err
-				}
 				if err := mirror(layer, filepath.Join(s.Mount, filepath.FromSlash(side))); err != nil {
 					return err
 				}
@@ -984,7 +1130,8 @@ func mirror(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	return copyFile(src, dst, info.Mode().Perm())
+	_, err = copyFile(src, dst, info.Mode().Perm())
+	return err
 }
 
 // SessionCopyName is where 「两份都留」 puts the session's version:
@@ -1016,10 +1163,7 @@ func (m *Manager) Unmerged(ctx context.Context, w Workspace, sid string) (bool, 
 	} else if errors.Is(err, ErrConflict) {
 		return true, nil
 	}
-	// What main would gain from the session: main merged with the
-	// session's branch into a probe Branch, compared with main.
-	probe := fmt.Sprintf("probe-%d", time.Now().UnixNano())
-	err := c.Run(ctx, nil, "branch", "merge", s.Project, s.Branch, "main", "--into", probe)
+	changes, err := m.gain(ctx, c, s)
 	if errors.Is(err, ErrConflict) {
 		return true, nil
 	}
@@ -1029,17 +1173,24 @@ func (m *Manager) Unmerged(ctx context.Context, w Workspace, sid string) (bool, 
 	if err != nil {
 		return false, err
 	}
-	defer c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", s.Project, probe)
-	changes, err := c.Diff(ctx, s.Project, probe, "main")
-	if err != nil {
-		return false, err
-	}
 	for _, ch := range changes {
 		if ch.Type != "dir" {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// gain is what main would gain from the session's committed changes,
+// deletions included: main merged with the session's branch into a probe
+// Branch, compared with main. A conflict answers ErrConflict.
+func (m *Manager) gain(ctx context.Context, c *CLI, s Session) ([]Change, error) {
+	probe := fmt.Sprintf("probe-%d", time.Now().UnixNano())
+	if err := c.Run(ctx, nil, "branch", "merge", s.Project, s.Branch, "main", "--into", probe); err != nil {
+		return nil, err
+	}
+	defer c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", s.Project, probe)
+	return c.Diff(ctx, s.Project, probe, "main")
 }
 
 // Changed lists the files a session's layer holds that differ from main
@@ -1069,6 +1220,17 @@ func (m *Manager) Changed(ctx context.Context, w Workspace, sid string) ([]strin
 			}
 		}
 	}
+	if changes, err := m.gain(ctx, c, s); err == nil {
+		// Committed deletions count (a turn whose merge waits).
+		for _, ch := range changes {
+			if ch.Type != "dir" {
+				add(ch.Path)
+			}
+		}
+		return out, nil
+	}
+	// A conflict: the branch against main, without what reads as removed
+	// there (files main gained since the session last brought it in).
 	changes, err := c.Diff(ctx, s.Project, s.Branch, "main")
 	if err != nil {
 		return out, nil
@@ -1106,6 +1268,9 @@ func (m *Manager) Remove(ctx context.Context, w Workspace, sid string, discard b
 		return err
 	}
 	defer l.unlock()
+	if s, ok = m.Get(w.ID, sid); !ok {
+		return nil
+	}
 	c := m.cli(w)
 	if err := c.Run(ctx, nil, "workspace", "unmount", s.Handle, "--discard", "--force"); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
@@ -1189,6 +1354,9 @@ func (m *Manager) Checkpoint(ctx context.Context, w Workspace, sid string) error
 		return err
 	}
 	defer l.unlock()
+	if s, ok = m.Get(w.ID, sid); !ok {
+		return nil
+	}
 	err := m.cli(w).Run(ctx, nil, "workspace", "commit", s.Handle, "-m", "检查点")
 	if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrUnavailable) {
 		return nil
@@ -1279,8 +1447,15 @@ func (m *Manager) Size(w Workspace) int64 {
 // Purge removes an org workspace's layers whole (ADR 0015 决定 8): every
 // mount forced off, then its LayerFS root and its mount folder deleted.
 // Stopping the sessions is the caller's, before this. Unmerged changes go
-// with it.
+// with it. It takes the workspace's merge lock, so a merge under way ends
+// first; one waiting for the lock finds no record after it and does
+// nothing.
 func (m *Manager) Purge(ctx context.Context, wsID string) error {
+	l := m.wsLock(wsID)
+	if err := l.lock(ctx); err != nil {
+		return err
+	}
+	defer l.unlock()
 	w := Workspace{ID: wsID, Org: true}
 	c := m.cli(w)
 	var errs []error
