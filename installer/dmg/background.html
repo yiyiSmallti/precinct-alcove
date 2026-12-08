@@ -1,0 +1,52 @@
+<!doctype html>
+<!--
+  The background of the disk image window, 660 × 400 points (settings.py
+  lays the icons out on it). render-background.sh renders it at 1x and 2x
+  into background.tiff. The fonts come from site/node_modules (npm ci in site/).
+  Colors are the Precinct design system's: stone ground, ink, 石青 accent.
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../site/node_modules/@fontsource/noto-serif-sc/600.css">
+<style>
+  html, body { margin: 0; width: 660px; height: 400px; overflow: hidden; }
+  body { background: #ECEFEF; font-family: "Noto Serif SC", serif; -webkit-font-smoothing: antialiased; }
+  svg { position: absolute; inset: 0; }
+  p { position: absolute; left: 0; right: 0; top: 338px; margin: 0; text-align: center;
+      font-weight: 600; font-size: 15px; letter-spacing: 0.04em; color: #4D5961; }
+</style>
+</head>
+<body>
+<svg width="660" height="400" viewBox="0 0 660 400" aria-hidden="true">
+  <defs>
+    <linearGradient id="inside" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#D9E0E2" />
+      <stop offset="0.55" stop-color="#E3E8E9" />
+      <stop offset="1" stop-color="#E6EBEC" />
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7AAEE4" stop-opacity="0.55" />
+      <stop offset="1" stop-color="#7AAEE4" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <!-- 左：Alcove 所在的壁龛（图标中心 180,190） -->
+  <path d="M90 312 V150 A90 90 0 0 1 270 150 V312 Z" fill="url(#inside)" />
+  <path d="M90 312 V150 A90 90 0 0 1 270 150 V312" fill="none" stroke="#C8D0D2" stroke-width="1" />
+  <circle cx="180" cy="86" r="22" fill="url(#glow)" />
+  <circle cx="180" cy="86" r="4.5" fill="#1D5C99" />
+
+  <!-- 右：要去的地方，虚线拱（「应用程序」中心 480,190） -->
+  <path d="M390 312 V150 A90 90 0 0 1 570 150 V312" fill="none" stroke="#B4BEC2" stroke-width="1.2" stroke-dasharray="4 5" stroke-linecap="round" />
+
+  <!-- 中间：从左拱到右拱的弧线 -->
+  <path d="M276 168 C 330 118, 370 118, 412 160" fill="none" stroke="#1D5C99" stroke-width="1.6" stroke-dasharray="1 6" stroke-linecap="round" />
+  <path d="M402.3 157.4 L412 160 L409.4 150.3" fill="none" stroke="#1D5C99" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- 地面线 -->
+  <line x1="60" y1="312" x2="600" y2="312" stroke="#C8D0D2" stroke-width="1" />
+</svg>
+<p>把 Alcove 拖进「应用程序」</p>
+</body>
+</html>

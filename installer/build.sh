@@ -58,4 +58,14 @@ if [ "${ALCOVE_UPLOAD:-0}" != 0 ]; then
   if [ -z "${GH_TOKEN:-}" ]; then GH_TOKEN=$(gh auth token); export GH_TOKEN; fi
 fi
 go tool mygo build -platform "$(IFS=,; echo "${targets[*]}")" ${sign[@]+"${sign[@]}"} ${upload[@]+"${upload[@]}"}
+# mygo's disk images have a plain white window; lay them out over Alcove's
+# background (installer/dmg). With -upload mygo has already published them,
+# so those keep mygo's window.
+if [ ${#upload[@]} -eq 0 ]; then
+  dmgs=()
+  for p in "${plats[@]}"; do
+    case $p in darwin-*) dmgs+=(build/"$p"/*.dmg) ;; esac
+  done
+  [ ${#dmgs[@]} -eq 0 ] || installer/dmg/relayout.sh "${dmgs[@]}"
+fi
 installer/check-no-dsh.sh
