@@ -93,7 +93,10 @@ type Session struct {
 	Turns []Turn `json:"turns,omitempty"`
 	// Old are the branches the session stood on before an undo: their
 	// commits are kept until the session is removed.
-	Old       []string  `json:"old,omitempty"`
+	Old []string `json:"old,omitempty"`
+	// Carried is the session whose layer this one went on from (Carry),
+	// brought onto the folder's new base when it opened.
+	Carried   string    `json:"carried,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
@@ -104,8 +107,29 @@ type Turn struct {
 	Base string `json:"base,omitempty"`
 	End  string `json:"end,omitempty"`
 	Pub  string `json:"pub,omitempty"`
+	// Pre is the branch's head right before the merge back that published
+	// the turn (End plus what its conflict cards settled): main's history
+	// holds it, so a reverse written on it merges with what main gained
+	// since, line by line.
+	Pre string `json:"pre,omitempty"`
+	// Settled are the turn's conflict cards, in the order they were
+	// settled.
+	Settled []Settled `json:"settled,omitempty"`
 	// At is when the turn started.
 	At time.Time `json:"at,omitempty"`
+}
+
+// Settled is one conflict card of a turn as the user settled it.
+type Settled struct {
+	Path   string `json:"path"`
+	Choice string `json:"choice"`
+	// SHA256 is what 用会话的 wrote into the folder ("" for a removal);
+	// Before is a copy of what the folder held there until then ("" when
+	// it held no file), which an undo of the turn puts back. Side is where
+	// 两份都留 put the session's version.
+	SHA256 string `json:"sha256,omitempty"`
+	Before string `json:"before,omitempty"`
+	Side   string `json:"side,omitempty"`
 }
 
 // maxTurns bounds the turns a session record keeps.
@@ -151,6 +175,37 @@ type Manager struct {
 	locks  map[string]*fifo    // per workspace
 	homes  map[string]bool     // LayerFS roots made ready this run
 	seq    int64
+	carry  map[string]string // ws + "\x00" + new session: the session it goes on from
+}
+
+// Carry makes the layer session sid of workspace wsID opens (when it has
+// none yet) go on from session from's layer: from's latest commit with the
+// folder's new base brought in (ADR 0015 决定 7, a file Issue redone on a new
+// base). A conflict between them, or from's layer gone, opens a fresh one.
+func (m *Manager) Carry(wsID, sid, from string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.carry == nil {
+		m.carry = map[string]string{}
+	}
+	m.carry[key(wsID, sid)] = from
+}
+
+func (m *Manager) takeCarry(wsID, sid string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	from := m.carry[key(wsID, sid)]
+	delete(m.carry, key(wsID, sid))
+	return from
+}
+
+// Carrying is how Open went with a Carry: Carried says the layer went on from
+// From; else Why says why it started from the folder.
+type Carrying struct {
+	From      string
+	Carried   bool
+	Why       string
+	Conflicts []Conflict
 }
 
 // ---------- paths ----------
@@ -280,6 +335,9 @@ func (m *Manager) Get(wsID, sid string) (Session, bool) {
 	c := *s
 	c.Conflicts = append([]Conflict(nil), s.Conflicts...)
 	c.Turns = append([]Turn(nil), s.Turns...)
+	for i := range c.Turns {
+		c.Turns[i].Settled = append([]Settled(nil), c.Turns[i].Settled...)
+	}
 	c.Old = append([]string(nil), s.Old...)
 	return c, true
 }
@@ -541,29 +599,44 @@ func (m *Manager) limits() Limits {
 // Open gives session sid of w its layer: its branch forked from main (with
 // the folder recorded first) and mounted at its own folder, which is the
 // session's working directory. An existing layer is mounted again when it
-// is not (after a restart that lost the mount).
-func (m *Manager) Open(ctx context.Context, w Workspace, sid string) (Session, error) {
+// is not (after a restart that lost the mount). A new layer asked to go on
+// from another session's (Carry) says how that went (nil when none was
+// asked).
+func (m *Manager) Open(ctx context.Context, w Workspace, sid string) (Session, *Carrying, error) {
 	if why := m.Unavailable(w); why != "" {
-		return Session{}, errors.New(why)
+		return Session{}, nil, errors.New(why)
 	}
 	l := m.wsLock(w.ID)
 	if err := l.lock(ctx); err != nil {
-		return Session{}, err
+		return Session{}, nil, err
 	}
 	defer l.unlock()
 	if err := m.ensureHome(ctx, w); err != nil {
-		return Session{}, err
+		return Session{}, nil, err
 	}
 	c := m.cli(w)
 	project := projectOf(w)
 	s, ok := m.Get(w.ID, sid)
+	from := m.takeCarry(w.ID, sid)
+	var carrying *Carrying
 	if !ok {
 		if _, _, err := m.recordMain(ctx, w); err != nil {
-			return Session{}, err
+			return Session{}, nil, err
 		}
 		s = Session{ID: sid, Workspace: w.ID, Org: w.Org, Project: project, Branch: branchOf(sid, time.Now()), Mount: m.mountPath(w, sid), State: StateActive, Deliver: w.Deliver}
-		if err := c.Run(ctx, nil, "branch", "fork", project, s.Branch, "main"); err != nil && !errors.Is(err, ErrExists) {
-			return Session{}, err
+		if from != "" {
+			carrying = m.carryFrom(ctx, c, w, s.Branch, from)
+			if carrying.Carried {
+				s.Carried = from
+			} else {
+				// A removed Branch's name stays taken until compaction.
+				s.Branch = branchOf(sid, time.Now())
+			}
+		}
+		if s.Carried == "" {
+			if err := c.Run(ctx, nil, "branch", "fork", project, s.Branch, "main"); err != nil && !errors.Is(err, ErrExists) {
+				return Session{}, nil, err
+			}
 		}
 		s.Handle = "host:" + s.Branch
 		s.UpdatedAt = time.Now().UTC()
@@ -573,14 +646,48 @@ func (m *Manager) Open(ctx context.Context, w Workspace, sid string) (Session, e
 		err := m.saveLocked()
 		m.mu.Unlock()
 		if err != nil {
-			return Session{}, err
+			return Session{}, nil, err
 		}
 	}
 	if err := m.ensureMounted(ctx, c, &s); err != nil {
-		return Session{}, err
+		return Session{}, nil, err
 	}
 	s, _ = m.Get(w.ID, sid)
-	return s, nil
+	return s, carrying, nil
+}
+
+// carryFrom makes branch nb session from's latest commit with main (the
+// folder's new base, just recorded) merged in. On a conflict, or with from's
+// layer gone, nb is not made. ws lock held.
+func (m *Manager) carryFrom(ctx context.Context, c *CLI, w Workspace, nb, from string) *Carrying {
+	out := &Carrying{From: from}
+	fs, ok := m.Get(w.ID, from)
+	if !ok {
+		out.Why = "要接着改的会话层已经不在了"
+		return out
+	}
+	// What from's mount holds and did not commit yet goes with it.
+	if err := c.Run(ctx, nil, "workspace", "commit", fs.Handle, "-m", "带到新基线前"); err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrUnavailable) {
+		out.Why = err.Error()
+		return out
+	}
+	if err := c.Run(ctx, nil, "branch", "fork", fs.Project, nb, fs.Branch); err != nil {
+		out.Why = err.Error()
+		return out
+	}
+	err := c.Run(ctx, nil, "branch", "merge", fs.Project, nb, "main", "-m", "带入新基线", "--detail")
+	if err == nil {
+		out.Carried = true
+		return out
+	}
+	_ = c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", fs.Project, nb)
+	if errors.Is(err, ErrConflict) {
+		out.Conflicts = MergeConflicts(err)
+		out.Why = "旧会话层的改动和新基线冲突"
+	} else {
+		out.Why = err.Error()
+	}
+	return out
 }
 
 // ensureMounted mounts the session's branch at its folder unless it is.
@@ -804,7 +911,7 @@ func (m *Manager) MergeBack(ctx context.Context, w Workspace, sid string) (Sessi
 		out, _ := m.Get(w.ID, sid)
 		return out, nil
 	}
-	files, conflicts, err := m.mergeLocked(ctx, w, s)
+	files, conflicts, pre, err := m.mergeLocked(ctx, w, s)
 	pub := ""
 	if err == nil && len(conflicts) == 0 {
 		// The turns merged so far are in main now: main's head is the
@@ -815,10 +922,16 @@ func (m *Manager) MergeBack(ctx context.Context, w Workspace, sid string) (Sessi
 	}
 	m.update(w.ID, sid, func(s *Session) {
 		if pub != "" {
+			last := -1
 			for i := range s.Turns {
 				if s.Turns[i].End != "" && s.Turns[i].Pub == "" {
-					s.Turns[i].Pub = pub
+					s.Turns[i].Pub, s.Turns[i].Pre = pub, s.Turns[i].End
+					last = i
 				}
+			}
+			if last >= 0 && pre != "" {
+				// The last one's Pre holds what its conflict cards settled.
+				s.Turns[last].Pre = pre
 			}
 		}
 		s.Holder, s.Err = "", ""
@@ -865,41 +978,46 @@ func (m *Manager) commitOnly(ctx context.Context, w Workspace, s Session) error 
 // maxFiles bounds the paths a session record keeps of its last merge.
 const maxFiles = 200
 
-func (m *Manager) mergeLocked(ctx context.Context, w Workspace, s Session) ([]string, []Conflict, error) {
+func (m *Manager) mergeLocked(ctx context.Context, w Workspace, s Session) ([]string, []Conflict, string, error) {
 	if err := m.ensureHome(ctx, w); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	c := m.cli(w)
 	if err := m.ensureMounted(ctx, c, &s); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	if err := c.Run(ctx, nil, "workspace", "commit", s.Handle, "-m", "一轮结束"); err != nil && !errors.Is(err, ErrConflict) {
-		return nil, nil, err
+		return nil, nil, "", err
+	}
+	// The head before main comes in: the last turn's Pre.
+	pre, err := c.Head(ctx, s.Project, s.Branch)
+	if err != nil {
+		return nil, nil, "", err
 	}
 	staleAt := ""
 	for try := 0; try < 5; try++ {
 		head, man, err := m.recordMain(ctx, w)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		var res Commit
 		err = c.Run(ctx, &res, "branch", "merge", s.Project, s.Branch, "main", "-m", "合回工作区", "--detail")
 		if errors.Is(err, ErrConflict) {
-			return nil, MergeConflicts(err), nil
+			return nil, MergeConflicts(err), "", nil
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		if !res.Unchanged {
 			// The mount shows the merged head after a commit; the files
 			// written into the folder are read from it.
 			if err := c.Run(ctx, nil, "workspace", "commit", s.Handle); err != nil && !errors.Is(err, ErrConflict) {
-				return nil, nil, err
+				return nil, nil, "", err
 			}
 		}
 		changes, err := c.Diff(ctx, s.Project, s.Branch, head)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		// LayerFS reports a path whose kind changed as modified, with its
 		// new type: a file that became a folder (dir), a folder that
@@ -923,7 +1041,7 @@ func (m *Manager) mergeLocked(ctx context.Context, w Workspace, s Session) ([]st
 			}
 		}
 		if len(files) == 0 && len(goneFiles) == 0 {
-			return nil, nil, nil
+			return nil, nil, pre, nil
 		}
 		// Check every file first: the folder must still hold what main
 		// recorded, else someone changed it meanwhile.
@@ -963,51 +1081,51 @@ func (m *Manager) mergeLocked(ctx context.Context, w Workspace, s Session) ([]st
 		for _, ch := range files {
 			if ch.Change == "removed" {
 				if err := put(ch); err != nil {
-					return nil, nil, err
+					return nil, nil, "", err
 				}
 			}
 		}
 		for _, rel := range goneFiles {
 			if err := insideDir(w.Dir, rel); err != nil {
-				return nil, nil, err
+				return nil, nil, "", err
 			}
 			if err := os.Remove(filepath.Join(w.Dir, filepath.FromSlash(rel))); err != nil && !os.IsNotExist(err) {
-				return nil, nil, err
+				return nil, nil, "", err
 			}
 			files = append(files, Change{Path: "/" + rel, Change: "removed", Type: "file"})
 		}
 		sort.Slice(goneDirs, func(i, j int) bool { return len(goneDirs[i]) > len(goneDirs[j]) })
 		for _, d := range goneDirs {
 			if err := insideDir(w.Dir, d); err != nil {
-				return nil, nil, err
+				return nil, nil, "", err
 			}
 			if err := os.Remove(filepath.Join(w.Dir, filepath.FromSlash(d))); err != nil && !os.IsNotExist(err) {
-				return nil, nil, fmt.Errorf("会话删掉了目录 %s，但工作区里它还有别的文件：%w", d, err)
+				return nil, nil, "", fmt.Errorf("会话删掉了目录 %s，但工作区里它还有别的文件：%w", d, err)
 			}
 		}
 		for _, ch := range files {
 			if ch.Change != "removed" {
 				if err := put(ch); err != nil {
-					return nil, nil, err
+					return nil, nil, "", err
 				}
 			}
 		}
 		removeEmptyDirs(w.Dir, files)
 		if err := c.Run(ctx, nil, "branch", "publish", s.Project, s.Branch, "--expected", head); err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		// main now holds the written files: record them as written, so a
 		// save from elsewhere since then shows up in the next record.
 		if err := m.refreshManifest(w, man, files, placed); err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		paths := make([]string, len(files))
 		for i, f := range files {
 			paths[i] = strings.TrimPrefix(f.Path, "/")
 		}
-		return paths, nil, nil
+		return paths, nil, pre, nil
 	}
-	return nil, nil, fmt.Errorf("工作区文件夹一直在变，合回重试了 5 次仍没完成（最后变的是 %s）；下一轮结束时再合", staleAt)
+	return nil, nil, "", fmt.Errorf("工作区文件夹一直在变，合回重试了 5 次仍没完成（最后变的是 %s）；下一轮结束时再合", staleAt)
 }
 
 // replaced reports whether what stands at rel in the folder, where main
@@ -1248,6 +1366,7 @@ func (m *Manager) Resolve(ctx context.Context, w Workspace, sid, path, choice st
 		if err := m.ensureMounted(ctx, c, &s); err != nil {
 			return err
 		}
+		settled := Settled{Path: rel, Choice: choice}
 		switch choice {
 		case KeepWorkspace:
 			if err := mirror(folder, layer); err != nil {
@@ -1257,9 +1376,24 @@ func (m *Manager) Resolve(ctx context.Context, w Workspace, sid, path, choice st
 			if err := insideDir(w.Dir, rel); err != nil {
 				return err
 			}
+			// What the folder holds goes aside first: an undo of the turn
+			// puts it back.
+			if _, err := os.Lstat(folder); err == nil {
+				dir := m.keptDir(w, sid)
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					return err
+				}
+				settled.Before = filepath.Join(dir, fmt.Sprintf("%x", time.Now().UnixNano()))
+				if err := mirror(folder, settled.Before); err != nil {
+					return err
+				}
+			}
 			if err := mirror(layer, folder); err != nil {
 				return err
 			}
+			// What went into the folder: an undo of the turn takes it back
+			// while the folder still holds it.
+			settled.SHA256, _ = hashFile(folder)
 		case KeepBoth:
 			// The session's version goes beside the file in the layer only;
 			// the merge back writes it into the folder (with permission).
@@ -1268,6 +1402,7 @@ func (m *Manager) Resolve(ctx context.Context, w Workspace, sid, path, choice st
 				if err := mirror(layer, filepath.Join(s.Mount, filepath.FromSlash(side))); err != nil {
 					return err
 				}
+				settled.Side = side
 			}
 			if err := mirror(folder, layer); err != nil {
 				return err
@@ -1276,10 +1411,18 @@ func (m *Manager) Resolve(ctx context.Context, w Workspace, sid, path, choice st
 			return fmt.Errorf("unknown choice %q", choice)
 		}
 		err := c.Run(ctx, nil, "workspace", "commit", s.Handle, "-m", "冲突："+choice+" "+rel)
-		if errors.Is(err, ErrConflict) {
-			return nil
+		if err != nil && !errors.Is(err, ErrConflict) {
+			return err
 		}
-		return err
+		m.update(w.ID, sid, func(r *Session) {
+			for i := len(r.Turns) - 1; i >= 0; i-- {
+				if r.Turns[i].End != "" {
+					r.Turns[i].Settled = append(append([]Settled(nil), r.Turns[i].Settled...), settled)
+					return
+				}
+			}
+		})
+		return nil
 	}()
 	l.unlock()
 	if err != nil {
@@ -1484,6 +1627,7 @@ func (m *Manager) Remove(ctx context.Context, w Workspace, sid string, discard b
 		}
 	}
 	m.removeExports(w, sid, "")
+	os.RemoveAll(m.keptDir(w, sid))
 	if err := os.Remove(s.Mount); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("删除会话层目录 %s：%w", s.Mount, err)
 	}

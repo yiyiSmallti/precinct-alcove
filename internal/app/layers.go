@@ -239,9 +239,23 @@ func (a *App) openLayerRuntime(ctx context.Context, w *workspace.Workspace, sid,
 		// a project workspace): never merged back into the folder.
 		lw.Deliver = envValue(env, "PRECINCT_LAYER_DELIVER") == "1"
 	}
-	s, err := a.Layers.Open(ctx, lw, sid)
+	s, carrying, err := a.Layers.Open(ctx, lw, sid)
 	if err != nil {
 		return nil, err
+	}
+	if carrying != nil {
+		ev := map[string]any{"kind": "carry", "from": carrying.From, "result": "carried"}
+		if !carrying.Carried {
+			ev["result"], ev["message"] = "fresh", carrying.Why
+			if len(carrying.Conflicts) > 0 {
+				ev["conflicts"] = carrying.Conflicts
+			}
+			a.pluginLog("layers", "info", fmt.Sprintf("session %s starts from the folder, not %s: %s", sid, carrying.From, carrying.Why))
+		}
+		a.exportLayer(w.ID, sid, ev)
+		if a.OnLayerEvent != nil {
+			a.OnLayerEvent(w.ID, sid, ev)
+		}
 	}
 	wt := &worktree.Info{Name: layerPrefix + sid, Path: s.Mount}
 	k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: alrt.NormalizeKind(kind), Worktree: wt.Name}
@@ -383,6 +397,10 @@ func (a *App) layerTurnEnd(wsID, sid string) {
 //	conflicts [{path, kind}] (conflict)
 //	path, choice  the settled path and workspace | session | both (resolved)
 //	message   why it failed (error)
+//
+// A layer opened to go on from another session's (task.start layerFrom)
+// records {kind: "carry", from, result: carried | fresh}; fresh adds message
+// and, when they conflicted, conflicts.
 func (a *App) layerEventOut(wsID, sid string, s layers.Session, err error) {
 	ev := map[string]any{"kind": "merge"}
 	switch {
@@ -786,6 +804,12 @@ func (a *App) UndoLayerTurn(ctx context.Context, wsID, sid string) error {
 		a.OnLayerEvent(wsID, sid, ev)
 	}
 	if u.Session.Deliver {
+		return nil
+	}
+	if len(u.Contested) > 0 {
+		// Files 用会话的 wrote that the folder changed since: the conflict
+		// card settles them, then the merge back runs (Resolve).
+		a.layerEventOut(wsID, sid, u.Session, nil)
 		return nil
 	}
 	switch u.Session.State {

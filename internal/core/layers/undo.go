@@ -30,6 +30,10 @@ type Undone struct {
 	Merged bool
 	// Paths are the files the turn changed, now as they were before it.
 	Paths []string
+	// Contested are the files 用会话的 wrote into the folder for a turn
+	// not merged back yet that the folder changed since (or that cannot be
+	// written back now): they wait on the session's conflict card.
+	Contested []Conflict
 }
 
 // Undo takes the session's last ended turn back (撤销这一轮): the session
@@ -108,7 +112,12 @@ func (m *Manager) Undo(ctx context.Context, w Workspace, sid string) (Undone, er
 			paths = append(paths, strings.TrimPrefix(ch.Path, "/"))
 		}
 	}
-	if merged && len(changes) > 0 {
+	var contested []Conflict
+	if !merged {
+		// What 用会话的 already wrote into the folder goes back there too.
+		contested = m.restoreWritten(ctx, w, s, t)
+	}
+	if merged && (len(changes) > 0 || len(t.Settled) > 0) {
 		if err := m.revertOnto(ctx, c, s, t, changes); err != nil {
 			// Back on the old branch, the turn still recorded: nothing was
 			// undone.
@@ -120,10 +129,6 @@ func (m *Manager) Undo(ctx context.Context, w Workspace, sid string) (Undone, er
 					r.Old = r.Old[:len(r.Old)-1]
 				})
 				_ = c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", s.Project, nb)
-			}
-			var rc *RevertConflict
-			if errors.As(err, &rc) {
-				return Undone{}, err
 			}
 			return Undone{}, fmt.Errorf("写撤销这一轮的反向改动：%w", err)
 		}
@@ -141,9 +146,50 @@ func (m *Manager) Undo(ctx context.Context, w Workspace, sid string) (Undone, er
 			// back (the reverse) is the merge back's to say.
 			r.State, r.Conflicts, r.Err, r.Holder, r.Merged, r.Files = StateActive, nil, "", "", 0, nil
 		}
+		if len(contested) > 0 {
+			r.State, r.Conflicts = StateConflict, append(r.Conflicts, contested...)
+		}
 	})
 	out, _ := m.Get(w.ID, sid)
-	return Undone{Session: out, Merged: merged, Paths: paths}, nil
+	return Undone{Session: out, Merged: merged, Paths: paths, Contested: contested}, nil
+}
+
+// restoreWritten puts back into the folder what the files 用会话的 wrote
+// there for turn t (not merged back) held until then. A file the folder changed since,
+// or one that cannot be written now (no write permission, a symbolic link
+// on its way), is left as it is and answered: the conflict card settles it
+// (留工作区的 keeps the folder's, 用会话的 writes the turn's start). ws lock
+// held.
+// putBefore makes dst what the folder held before 用会话的 settled x.
+func putBefore(x Settled, dst string) error {
+	if x.Before == "" {
+		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	return mirror(x.Before, dst)
+}
+
+func (m *Manager) restoreWritten(ctx context.Context, w Workspace, s Session, t Turn) []Conflict {
+	var out []Conflict
+	may, _ := m.mayWrite(ctx, w)
+	for _, x := range t.Settled {
+		if x.Choice != UseSession {
+			continue
+		}
+		folder := filepath.Join(w.Dir, filepath.FromSlash(x.Path))
+		now, _ := hashFile(folder)
+		if now != x.SHA256 || !may || insideDir(w.Dir, x.Path) != nil {
+			out = append(out, Conflict{Path: "/" + x.Path, Kind: "undo"})
+			continue
+		}
+		if err := putBefore(x, folder); err != nil {
+			m.log("warn", fmt.Sprintf("putting %s back after an undo: %v", x.Path, err))
+			out = append(out, Conflict{Path: "/" + x.Path, Kind: "undo"})
+		}
+	}
+	return out
 }
 
 // switchBranch mounts branch nb where the session's layer is mounted now.
@@ -172,36 +218,60 @@ func (m *Manager) switchBranch(ctx context.Context, c *CLI, s *Session, nb strin
 // counts as running (its prompt may be on its way).
 var openTurnGrace = 30 * time.Second
 
-// RevertConflict refuses an undo whose reverse overlaps what was merged
-// with the turn: the same lines changed elsewhere meanwhile.
-type RevertConflict struct{ Conflicts []Conflict }
-
-func (e *RevertConflict) Error() string {
-	paths := make([]string, len(e.Conflicts))
-	for i, c := range e.Conflicts {
-		paths[i] = strings.TrimPrefix(c.Path, "/")
-	}
-	return "这一轮改过的地方后来又被别处改了（" + strings.Join(paths, "、") + "），撤销不了；没有改动任何文件"
-}
-
-// revertOnto writes the reverse of a merged turn on top of what it was
-// merged into. On a branch at the turn's end, each path the turn changed
-// becomes what the mount, standing on the turn's start, holds; then t.Pub
-// (main's head once the turn was merged, which holds the turn's end) is
-// merged in, so only the turn's own lines go back and what was merged with
-// it stays. The result is brought into the session's branch, which then
-// holds main's history, and the mount refreshed.
+// revertOnto writes the reverse of a merged turn on top of what its merge
+// back published. On a branch at t.Pre (the head that merge started from,
+// which main's history holds), each path the turn changed becomes what the
+// mount, standing on the turn's start, holds; a path a conflict card kept as
+// the folder's stays, and the copy 两份都留 put beside one goes. The result
+// is brought into the session's branch, and the mount refreshed: the merge
+// back that follows merges it with main three ways from t.Pre, so only the
+// turn's own lines go back, and a line the folder changed since is a
+// conflict card.
 func (m *Manager) revertOnto(ctx context.Context, c *CLI, s Session, t Turn, changes []Change) error {
+	at := t.Pre
+	if at == "" {
+		at = t.End // recorded before Pre was
+	}
 	rv := fmt.Sprintf("revert-%d", time.Now().UnixNano())
-	if err := c.Run(ctx, nil, "branch", "fork", s.Project, rv, t.End); err != nil {
+	if err := c.Run(ctx, nil, "branch", "fork", s.Project, rv, at); err != nil {
 		return err
 	}
 	defer c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", s.Project, rv)
 	const msg = "撤销这一轮"
+	kept := map[string]bool{}
+	before := map[string]Settled{}
+	var sides []string
+	for _, x := range t.Settled {
+		switch x.Choice {
+		case KeepWorkspace, KeepBoth:
+			kept[x.Path] = true
+		case UseSession:
+			// The folder had its own version, which 用会话的 replaced:
+			// that one comes back, not the turn's start.
+			before[x.Path] = x
+		}
+		if x.Side != "" {
+			sides = append(sides, x.Side)
+		}
+	}
+	src := func(rel string) string {
+		if x, ok := before[rel]; ok {
+			return x.Before
+		}
+		return filepath.Join(s.Mount, filepath.FromSlash(rel))
+	}
 	var gone, dirs, files []string
 	for _, ch := range changes {
 		rel := strings.TrimPrefix(ch.Path, "/")
-		info, err := os.Lstat(filepath.Join(s.Mount, filepath.FromSlash(rel)))
+		if kept[rel] {
+			continue
+		}
+		p := src(rel)
+		var info os.FileInfo
+		err := os.ErrNotExist
+		if p != "" {
+			info, err = os.Lstat(p)
+		}
 		switch {
 		case err != nil:
 			gone = append(gone, rel)
@@ -211,6 +281,7 @@ func (m *Manager) revertOnto(ctx context.Context, c *CLI, s Session, t Turn, cha
 			files = append(files, rel)
 		}
 	}
+	gone = append(gone, sides...)
 	// Deepest first, so a folder goes after what is in it.
 	sort.Slice(gone, func(i, j int) bool { return len(gone[i]) > len(gone[j]) })
 	for _, rel := range gone {
@@ -232,7 +303,7 @@ func (m *Manager) revertOnto(ctx context.Context, c *CLI, s Session, t Turn, cha
 		}
 	}
 	for _, rel := range files {
-		src := filepath.Join(s.Mount, filepath.FromSlash(rel))
+		src := src(rel)
 		info, err := os.Stat(src)
 		if err != nil {
 			return err
@@ -254,21 +325,6 @@ func (m *Manager) revertOnto(ctx context.Context, c *CLI, s Session, t Turn, cha
 			if err := write(); err != nil {
 				return err
 			}
-		}
-	}
-	if t.Pub != t.End {
-		// merge takes a Branch to merge from: one at t.Pub.
-		pb := rv + "-pub"
-		if err := c.Run(ctx, nil, "branch", "fork", s.Project, pb, t.Pub); err != nil {
-			return err
-		}
-		defer c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", s.Project, pb)
-		err := c.Run(ctx, nil, "branch", "merge", s.Project, rv, pb, "-m", msg, "--detail")
-		if errors.Is(err, ErrConflict) {
-			return &RevertConflict{Conflicts: MergeConflicts(err)}
-		}
-		if err != nil {
-			return err
 		}
 	}
 	// The session's branch stands on the turn's start, which rv's history
@@ -334,6 +390,11 @@ func (m *Manager) exportsDir(w Workspace) string {
 		return filepath.Join(m.OrgMounts(w.ID), ".exports")
 	}
 	return filepath.Join(m.DataDir, "layers-exports")
+}
+
+// keptDir holds what 用会话的 replaced in the folder, per session.
+func (m *Manager) keptDir(w Workspace, sid string) string {
+	return filepath.Join(m.exportsDir(w), short("k", sid))
 }
 
 // removeExports deletes the session's snapshots but keep.

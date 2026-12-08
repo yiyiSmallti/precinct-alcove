@@ -33,9 +33,14 @@
 //  10. A git workspace's task gets a layer.
 //  11. 撤销这一轮 leaves the folder or the layer as the turn left them, or
 //     overwrites a file the folder changed since (no conflict card), or
-//     undoes a turn twice; a waiting turn undone still waits to merge.
+//     undoes a turn twice; a waiting turn undone still waits to merge; an
+//     undo takes back another writer's line merged with the turn, or a
+//     turn settled on conflict cards cannot be undone, or leaves what
+//     用会话的 wrote into the folder instead of the folder's own version.
 //  12. A delivered session (a file Issue's copy) is merged back into the
-//     folder, or its snapshot is not exactly the branch's latest commit.
+//     folder, or its snapshot is not exactly the branch's latest commit; a
+//     redo on a new base (layerFrom) loses the old layer's changes or the
+//     new base, or carries a layer that conflicts with the new base.
 //  13. layers.purge leaves a session running, a mount, the org's LayerFS
 //     root or mount folder, or touches the personal root; a detach after a
 //     plugin died mid-purge leaves them; a blocked org (key past not_after)
@@ -93,6 +98,12 @@ func (e *layerEvents) count(sid string) int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return len(e.list[sid])
+}
+
+func (e *layerEvents) all(sid string) []map[string]any {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]map[string]any(nil), e.list[sid]...)
 }
 
 func (e *layerEvents) last(sid string) map[string]any {
@@ -709,6 +720,101 @@ func TestSessionLayers(t *testing.T) {
 		err = fmt.Errorf("after undo 撤销丁=%q, want the turn's line back and the user's kept", inFolder(ws, "撤销丁.txt"))
 	}
 	r.step("11 撤销这一轮：同一文件里与这一轮一起合回的别处改动（用户改的另一行）撤销后还在，只撤这一轮自己的行", err, strconv.Quote(inFolder(ws, "撤销丁.txt")))
+
+	// A turn whose merge back met conflict cards, settled 用会话的 on one
+	// file and 留工作区的 on another: undoing it gives the first back what the
+	// folder held before 用会话的 (the user's version), leaves the second as
+	// the folder kept it, and takes the turn's other change back.
+	for name, body := range map[string]string{"撤销戊.txt": "戊 原文\n", "撤销庚.txt": "庚 原文\n", "撤销己.txt": "己 原文\n"} {
+		os.WriteFile(filepath.Join(ws.Dir, name), []byte(body), 0o644)
+	}
+	newTask(ws, "u3", "fakeslow")
+	pu3, err := open(ws, "u3")
+	if err == nil {
+		n := events.count("u3")
+		if _, err = pu3.PromptText(ctx, "u3", script(write("撤销戊.txt", "戊 会话改\n"), write("撤销庚.txt", "庚 会话改\n"), write("撤销己.txt", "己 会话改\n"))); err == nil {
+			time.Sleep(500 * time.Millisecond) // the turn is running
+			os.WriteFile(filepath.Join(ws.Dir, "撤销戊.txt"), []byte("戊 用户改\n"), 0o644)
+			os.WriteFile(filepath.Join(ws.Dir, "撤销庚.txt"), []byte("庚 用户改\n"), 0o644)
+			ev, err = waitEvent("u3", n)
+		}
+	}
+	if err == nil && (action(ev) != "conflict" || len(session(ws, "u3").Conflicts) != 2) {
+		err = fmt.Errorf("u3 turn %v conflicts %v, want 撤销戊 and 撤销庚", ev, session(ws, "u3").Conflicts)
+	}
+	if err == nil {
+		err = a.ResolveLayerConflict(ctx, ws.ID, "u3", "/撤销戊.txt", layers.UseSession)
+	}
+	if err == nil {
+		err = a.ResolveLayerConflict(ctx, ws.ID, "u3", "/撤销庚.txt", layers.KeepWorkspace)
+	}
+	if st := session(ws, "u3"); err == nil && (st.State != layers.StateMerged || inFolder(ws, "撤销戊.txt") != "戊 会话改\n" || inFolder(ws, "撤销己.txt") != "己 会话改\n") {
+		err = fmt.Errorf("after the cards: state %s 戊=%q 己=%q", st.State, inFolder(ws, "撤销戊.txt"), inFolder(ws, "撤销己.txt"))
+	}
+	if err == nil {
+		err = a.UndoLayerTurn(ctx, ws.ID, "u3")
+	}
+	settledDetail := fmt.Sprintf("戊=%q 庚=%q 己=%q", inFolder(ws, "撤销戊.txt"), inFolder(ws, "撤销庚.txt"), inFolder(ws, "撤销己.txt"))
+	if st := session(ws, "u3"); err == nil && (inFolder(ws, "撤销戊.txt") != "戊 用户改\n" || inFolder(ws, "撤销庚.txt") != "庚 用户改\n" || inFolder(ws, "撤销己.txt") != "己 原文\n" || st.State != layers.StateMerged) {
+		err = fmt.Errorf("after undo %s state %s conflicts %v", settledDetail, st.State, st.Conflicts)
+	}
+	r.step("11 撤销这一轮：合回时出过冲突卡的一轮也能撤销：「用会话的」那份换回当时工作区的版本，「留工作区的」不动，这一轮别的改动撤回", err, settledDetail)
+
+	// A turn not merged back yet whose conflict card wrote 用会话的 into the
+	// folder for two of its three files: undoing it puts the folder's own
+	// version back where the folder did not change since, and shows a
+	// conflict card where it did.
+	for _, x := range []string{"辛", "壬", "癸"} {
+		os.WriteFile(filepath.Join(ws.Dir, "撤销"+x+".txt"), []byte(x+" 原文\n"), 0o644)
+	}
+	newTask(ws, "u4", "fakeslow")
+	pu4, err := open(ws, "u4")
+	if err == nil {
+		n := events.count("u4")
+		if _, err = pu4.PromptText(ctx, "u4", script(write("撤销辛.txt", "辛 会话改\n"), write("撤销壬.txt", "壬 会话改\n"), write("撤销癸.txt", "癸 会话改\n"))); err == nil {
+			time.Sleep(500 * time.Millisecond)
+			for _, x := range []string{"辛", "壬", "癸"} {
+				os.WriteFile(filepath.Join(ws.Dir, "撤销"+x+".txt"), []byte(x+" 用户改\n"), 0o644)
+			}
+			ev, err = waitEvent("u4", n)
+		}
+	}
+	if err == nil && (action(ev) != "conflict" || len(session(ws, "u4").Conflicts) != 3) {
+		err = fmt.Errorf("u4 turn %v conflicts %v, want three", ev, session(ws, "u4").Conflicts)
+	}
+	for _, x := range []string{"辛", "癸"} {
+		if err == nil {
+			err = a.ResolveLayerConflict(ctx, ws.ID, "u4", "/撤销"+x+".txt", layers.UseSession)
+		}
+	}
+	if st := session(ws, "u4"); err == nil && (st.State != layers.StateConflict || inFolder(ws, "撤销辛.txt") != "辛 会话改\n") {
+		err = fmt.Errorf("after two cards: state %s 辛=%q", st.State, inFolder(ws, "撤销辛.txt"))
+	}
+	if err == nil {
+		// The user changes one of them again before the undo.
+		os.WriteFile(filepath.Join(ws.Dir, "撤销癸.txt"), []byte("癸 用户再改\n"), 0o644)
+		err = a.UndoLayerTurn(ctx, ws.ID, "u4")
+	}
+	var cs4 []layers.Conflict
+	if err == nil {
+		st := session(ws, "u4")
+		cs4 = st.Conflicts
+		switch {
+		case inFolder(ws, "撤销辛.txt") != "辛 用户改\n" || inFolder(ws, "撤销壬.txt") != "壬 用户改\n" || inFolder(ws, "撤销癸.txt") != "癸 用户再改\n":
+			err = fmt.Errorf("after undo 辛=%q 壬=%q 癸=%q", inFolder(ws, "撤销辛.txt"), inFolder(ws, "撤销壬.txt"), inFolder(ws, "撤销癸.txt"))
+		case st.State != layers.StateConflict || len(cs4) != 1 || cs4[0].Path != "/撤销癸.txt" || cs4[0].Kind != "undo":
+			err = fmt.Errorf("after undo state %s conflicts %v, want one on 撤销癸.txt", st.State, cs4)
+		case read(filepath.Join(st.Mount, "撤销辛.txt")) != "辛 原文\n":
+			err = fmt.Errorf("the layer is not back to the turn's start")
+		}
+	}
+	if err == nil {
+		err = a.ResolveLayerConflict(ctx, ws.ID, "u4", "/撤销癸.txt", layers.KeepWorkspace)
+	}
+	if st := session(ws, "u4"); err == nil && (st.State != layers.StateMerged || inFolder(ws, "撤销癸.txt") != "癸 用户再改\n" || inFolder(ws, "撤销辛.txt") != "辛 用户改\n") {
+		err = fmt.Errorf("after 留工作区的: state %s 癸=%q 辛=%q", st.State, inFolder(ws, "撤销癸.txt"), inFolder(ws, "撤销辛.txt"))
+	}
+	r.step("11 撤销这一轮：还没合回、冲突卡上已「用会话的」写进工作区的一轮，撤销后工作区换回自己的版本；之后又改过的出冲突卡，选「留工作区的」后合回完成", err, fmt.Sprintf("冲突 %v", cs4))
 
 	// A directory replaced by a file of the same name, and a file by a
 	// directory: the merge back's preflight must not take them for changes
@@ -1347,6 +1453,84 @@ func TestSessionLayers(t *testing.T) {
 		}
 	}
 	r.step("12 文件类 Issue：撤销这一轮后再取交付，清单回到 base；旧的导出删掉", err, "")
+
+	// An approved conflict sends the Issue back: the plugin pulls the new
+	// base into the folder and starts the redo with layerFrom, so the new
+	// task's layer goes on from the delivered one with the new base brought
+	// in (ADR 0015 决定 7).
+	startF := func(id, from, prompt string) (string, error) {
+		q := map[string]any{"id": id, "title": id, "workspaceId": fw.ID, "executor": "fakelayer", "prompt": prompt}
+		if from != "" {
+			q["layerFrom"] = from
+		}
+		sid := app.TaskSessionID(e2ePlugin, id)
+		if _, err := hostCall("task.start", q); err != nil {
+			return sid, err
+		}
+		return sid, waitFor(func() bool { return action(events.last(sid)) == "committed" }, 90*time.Second)
+	}
+	carryOf := func(sid string) map[string]any {
+		for _, ev := range events.all(sid) {
+			if ev["kind"] == "carry" {
+				return ev
+			}
+		}
+		return nil
+	}
+	f1, err := startF("f1", "", script(write("说明.md", "基线 第一行\n基线 第二行\n会话 加的第三行\n"), write("交付/甲.md", "甲\n")))
+	if err == nil {
+		// The new base: another revision changed the first line and added a file.
+		os.WriteFile(filepath.Join(fw.Dir, "说明.md"), []byte("新基线 第一行\n基线 第二行\n"), 0o644)
+		os.WriteFile(filepath.Join(fw.Dir, "别人.md"), []byte("别人加的\n"), 0o644)
+	}
+	var f2 string
+	var carryDetail string
+	if err == nil {
+		f2, err = startF("f2", "f1", script(write("交付/乙.md", "乙\n")))
+	}
+	if err == nil {
+		d := session(fw, f2)
+		var listed []string
+		changes, derr := cliOf(fw).Diff(ctx, d.Project, d.Branch, "main")
+		for _, ch := range changes {
+			if ch.Type != "dir" {
+				listed = append(listed, ch.Change+" "+ch.Path)
+			}
+		}
+		sort.Strings(listed)
+		carryDetail = fmt.Sprintf("事件 %v；相对新基线 %v", carryOf(f2), listed)
+		switch {
+		case derr != nil:
+			err = derr
+		case action(carryOf(f2)) != "carried" || d.Carried != f1:
+			err = fmt.Errorf("carry event %v carried %q", carryOf(f2), d.Carried)
+		case read(filepath.Join(d.Mount, "说明.md")) != "新基线 第一行\n基线 第二行\n会话 加的第三行\n" || read(filepath.Join(d.Mount, "别人.md")) != "别人加的\n" || read(filepath.Join(d.Mount, "交付/甲.md")) != "甲\n":
+			err = fmt.Errorf("f2's layer: 说明=%q", read(filepath.Join(d.Mount, "说明.md")))
+		case strings.Join(listed, ",") != "added /交付/乙.md,added /交付/甲.md,modified /说明.md":
+			err = fmt.Errorf("f2 against the new base: %v", listed)
+		case inFolder(fw, "说明.md") != "新基线 第一行\n基线 第二行\n":
+			err = fmt.Errorf("the folder changed: %q", inFolder(fw, "说明.md"))
+		}
+	}
+	r.step("12 文件类 Issue 在新基线上重做（layerFrom）：新会话层接着旧会话层改、新基线带进来，相对新基线只有会话自己的改动；文件夹不动", err, carryDetail)
+	if err == nil {
+		// The next base adds a different third line where the session added its own.
+		os.WriteFile(filepath.Join(fw.Dir, "说明.md"), []byte("新基线 第一行\n基线 第二行\n别人 加的第三行\n"), 0o644)
+		var f3 string
+		f3, err = startF("f3", "f2", script(write("交付/丙.md", "丙\n")))
+		ev := carryOf(f3)
+		d := session(fw, f3)
+		carryDetail = fmt.Sprintf("事件 %v", ev)
+		cs, _ := ev["conflicts"].([]layers.Conflict)
+		switch {
+		case err != nil:
+		case action(ev) != "fresh" || d.Carried != "" || len(cs) != 1 || cs[0].Path != "/说明.md":
+			err = fmt.Errorf("carry event %v carried %q", ev, d.Carried)
+		case read(filepath.Join(d.Mount, "说明.md")) != "新基线 第一行\n基线 第二行\n别人 加的第三行\n" || fileExists(filepath.Join(d.Mount, "交付/甲.md")):
+			err = fmt.Errorf("f3 did not start from the folder")
+		}
+	}
+	r.step("12 文件类 Issue 在新基线上重做：旧会话层和新基线改了同一处时从新基线重新开层，会话记录说明冲突的文件", err, carryDetail)
 	a.Runtimes.StopWorkspace(fw.Profile, fw.Dir)
 	setHook(nil)
 

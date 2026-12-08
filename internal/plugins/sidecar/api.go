@@ -277,6 +277,13 @@ type TaskRequest struct {
 	// its workspace is reused without asking the user again (ADR 0008:
 	// sub-Tickets reuse the first confirmation).
 	ReuseOf string `json:"reuseOf,omitempty"`
+	// LayerFrom is the id of an earlier accepted task.start of this
+	// plugin in the same workspace: where the workspace runs sessions in
+	// session layers, the new task's layer goes on from that task's latest
+	// commit with the folder as it is now brought in (ADR 0015 决定 7, a
+	// file Issue redone on a new base). A conflict between them, or that
+	// layer gone, starts from the folder; the session record says which.
+	LayerFrom string `json:"layerFrom,omitempty"`
 	// WorkspaceID is the caller's own attached workspace to run in: the
 	// owner needs no confirmation (ADR 0008 决定 8). Others' workspaces
 	// still go through the user.

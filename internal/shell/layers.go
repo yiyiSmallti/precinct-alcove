@@ -315,6 +315,7 @@ var layerKinds = map[string]string{
 	"content": "两边改了同一处",
 	"binary":  "二进制文件两边都改了",
 	"delete":  "一边删了、一边改了",
+	"undo":    "撤销时工作区已经又改过",
 }
 
 func conflictKind(k string) string {
