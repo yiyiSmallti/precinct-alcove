@@ -188,6 +188,11 @@ func termView(tk *taskView) string {
 // ended then.
 func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
 	ts := &termState{dir: terminalDir(v, tk), rec: &termsess.Records{Dir: s.App.TerminalDir(tk.meta.ID)}, patches: map[string]string{}}
+	if s.App != nil {
+		if saved, ok := s.App.LoadTerminalConversation(tk.meta.ID); ok && saved.Seq > 0 {
+			ts.convSeq = saved.Seq
+		}
+	}
 	tk.term = ts
 	ts.conv = termsess.NewConversation(tk.meta.Terminal.Program)
 	if !tk.meta.Terminal.Exited {
@@ -1024,9 +1029,8 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	}()
 }
 
-// terminalSend types text into the TUI's input as a bracketed paste and
-// sends it with Enter (ADR 0014 决定 4). A TUI at work queues it for the
-// next turn.
+// terminalSend types text (and any staged desktop image attachments) into the
+// TUI's input as bracketed paste and sends Enter (ADR 0014 决定 4).
 func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
 	ts := tk.term
 	if ts.term == nil || ts.needsTerminal || !ts.sessionStarted {
@@ -1042,7 +1046,17 @@ func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
 	// programs take a pasted path alone as the image; then the text.
 	pastes := append(images, text)
 	ts.err = ""
-	if len(images) == 0 && termsess.OpensTerminal(tk.meta.Terminal.Program, text) {
+	s.terminalPaste(v, tk, pastes, len(images) == 0)
+}
+
+// terminalPaste writes pastes into the TUI's PTY as bracketed paste followed by
+// Enter, without touching desktop draft state (staged attachments or input).
+func (s *Shell) terminalPaste(v *wsView, tk *taskView, pastes []string, switchIfPicker bool) {
+	ts := tk.term
+	if ts == nil || ts.term == nil || ts.needsTerminal || !ts.sessionStarted || len(pastes) == 0 {
+		return
+	}
+	if switchIfPicker && len(pastes) == 1 && termsess.OpensTerminal(tk.meta.Terminal.Program, pastes[0]) {
 		// A picker or a screen of the TUI's own: shown in the terminal.
 		s.setTermView(v, tk, viewTerminal)
 	}
@@ -1195,18 +1209,13 @@ func (s *Shell) saveTerminalManifest(v *wsView, tk *taskView) {
 }
 
 // saveTerminalConversation writes conversation.json: the entries, the
-// format ADR 0013 uploads, seq being their count.
+// format ADR 0013 uploads, with the monotonic seq kept across restarts.
 func (s *Shell) saveTerminalConversation(tk *taskView) {
 	ts := tk.term
 	if ts == nil || len(ts.conv.Entries) == 0 {
 		return
 	}
-	snap := events.Snapshot{Title: tk.meta.Title, Seq: len(ts.conv.Entries)}
-	for _, e := range ts.conv.Entries {
-		c := *e
-		c.Key = ""
-		snap.Entries = append(snap.Entries, c)
-	}
+	snap := s.termConversationSnapshot(tk)
 	rec := ts.rec
 	s.termWriteLatest(tk.meta.ID+"\x00conversation", func() { rec.SaveConversation(snap) })
 }

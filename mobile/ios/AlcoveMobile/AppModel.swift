@@ -38,7 +38,8 @@ final class AppModel {
     private var transcripts: [String: TaskTranscript] = [:]
     private(set) var terminalInfos: [String: TerminalSessionInfo] = [:]
     private var terminalMirrors: [String: TerminalMirrorState] = [:]
-    private var latestTerminalSnapshots: [String: (TranscriptSnapshot, Bool)] = [:]
+    private var terminalSnapClock = 0
+    private var latestTerminalSnapshots: [String: (snap: TranscriptSnapshot, alive: Bool, clock: Int)] = [:]
     /// Events of sessions nobody opened yet, so opening one mid-turn still
     /// shows the turn so far. The saved transcript plus these, deduplicated
     /// by seq, is the whole conversation.
@@ -229,8 +230,19 @@ final class AppModel {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.closed(err, generation: gen) } }
         }
         // Statuses and events may have been missed while away: take the
-        // running sessions from the snapshot, then refold open tasks.
-        for t in transcripts.values { t.gapped = true }
+        // running sessions from the snapshot, reset cached terminal snapshots
+        // (the desktop may have restarted), refold open tasks, and re-subscribe
+        // any open raw terminal mirror views.
+        latestTerminalSnapshots = [:]
+        for t in transcripts.values {
+            t.gapped = true
+            if isTerminal(t.workspaceID, t.sessionID) || t.sessionID.hasPrefix("term-") {
+                t.resetForReload()
+            }
+        }
+        for state in terminalMirrors.values {
+            resubscribeTerminalMirror(state, on: s)
+        }
         Task {
             await refresh()
             for t in transcripts.values { Task { await load(t) } }
@@ -414,7 +426,8 @@ final class AppModel {
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
             }
             if let snap = u.snapshot {
-                latestTerminalSnapshots[u.sessionId] = (snap, u.info.alive)
+                terminalSnapClock += 1
+                latestTerminalSnapshots[u.sessionId] = (snap, u.info.alive, terminalSnapClock)
                 if let t = transcripts[u.sessionId] {
                     t.applyTerminalSnapshot(snap, alive: u.info.alive, status: u.info.status)
                 }
@@ -489,16 +502,21 @@ final class AppModel {
     /// since. Events during the fetch queue on the transcript.
     func load(_ t: TaskTranscript) async {
         guard let s = session else { return }
+        let snapMark = terminalSnapClock
         t.beginLoad()
         do {
             let r = try await s.transcript(workspaceID: t.workspaceID, taskID: t.sessionID)
             guard s === session else { return }
             let pending = buffers.removeValue(forKey: t.sessionID) ?? []
+            let isTerm = isTerminal(t.workspaceID, t.sessionID) || t.sessionID.hasPrefix("term-")
             let alive = terminalInfos[t.sessionID]?.alive ?? false
+            // Only let a pushed terminal snapshot beat the RPC response if it
+            // arrived while this fetch was in flight (clock > snapMark).
             let liveSnap = latestTerminalSnapshots[t.sessionID]
-            let chosen = (liveSnap != nil && (!r.found || liveSnap!.0.seq >= r.snapshot.seq)) ? liveSnap!.0 : (r.found ? r.snapshot : nil)
+            let useLive = liveSnap != nil && liveSnap!.clock > snapMark && (!r.found || liveSnap!.snap.seq >= r.snapshot.seq)
+            let chosen = useLive ? liveSnap!.snap : (r.found ? r.snapshot : nil)
             let liveStatus = terminalInfos[t.sessionID]?.status ?? statuses[t.sessionID]
-            t.finishLoad(saved: chosen, buffered: pending, status: liveStatus, alive: alive)
+            t.finishLoad(saved: chosen, buffered: pending, status: liveStatus, alive: alive, force: isTerm)
         } catch {
             t.failLoad(error.localizedDescription)
         }
@@ -512,17 +530,24 @@ final class AppModel {
             state.fail("尚未连接到电脑")
             return state
         }
+        resubscribeTerminalMirror(state, on: s)
+        return state
+    }
+
+    private func resubscribeTerminalMirror(_ state: TerminalMirrorState, on s: RemoteSession) {
+        let gen = state.beginWatch()
+        let ws = state.workspaceID
+        let sid = state.sessionID
         Task { [weak self] in
             do {
                 let res = try await s.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
                 guard let self, self.session === s, self.terminalMirrors[sid] === state else { return }
-                state.applyInitial(res)
+                state.applyInitial(res, gen: gen)
             } catch {
-                guard let self, self.terminalMirrors[sid] === state else { return }
-                state.fail(error.localizedDescription)
+                guard let self, self.session === s, self.terminalMirrors[sid] === state else { return }
+                state.fail(error.localizedDescription, gen: gen)
             }
         }
-        return state
     }
 
     /// Stops watching a terminal session's raw VT frames so desktop frees the Mirror.
@@ -685,6 +710,9 @@ final class TaskTranscript {
     /// Subagents started while loading, before the fold knows them.
     @ObservationIgnored private var loadingAgents: Set<String> = []
     @ObservationIgnored private var syncScheduled = false
+    /// Set on reconnect so a restarted desktop's fresh terminal snapshot is
+    /// accepted even if its sequence started lower than the previous session's.
+    @ObservationIgnored private var forceNextLoad = false
 
     init(workspaceID: String, sessionID: String) {
         self.workspaceID = workspaceID
@@ -696,16 +724,22 @@ final class TaskTranscript {
         status == "running" || rows.contains { $0.streaming || $0.busy }
     }
 
+    func resetForReload() {
+        forceNextLoad = true
+    }
+
     func beginLoad() {
         loading = true
         loadError = nil
     }
 
-    func finishLoad(saved: TranscriptSnapshot?, buffered: [(String, JSONValue)], status liveStatus: String?, alive: Bool = false) {
+    func finishLoad(saved: TranscriptSnapshot?, buffered: [(String, JSONValue)], status liveStatus: String?, alive: Bool = false, force: Bool = false) {
         // Keep what is shown unless the desktop's copy is at least as new:
         // mid-turn it is the previous turn's, and what was heard since
         // before this load is in neither buffered nor queued.
-        if let saved, saved.seq >= fold.lastSeq {
+        let replace = force || forceNextLoad
+        forceNextLoad = false
+        if let saved, replace || saved.seq >= fold.lastSeq {
             fold.restore(saved, alive: alive)
         }
         for (m, p) in buffered + queued { _ = fold.apply(method: m, params: p) }
@@ -722,7 +756,8 @@ final class TaskTranscript {
     }
 
     func applyTerminalSnapshot(_ snap: TranscriptSnapshot, alive: Bool, status liveStatus: String) {
-        if snap.seq >= fold.lastSeq || rows.isEmpty {
+        if forceNextLoad || snap.seq >= fold.lastSeq || rows.isEmpty {
+            forceNextLoad = false
             fold.restore(snap, alive: alive)
         }
         fold.status = liveStatus

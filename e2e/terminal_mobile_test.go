@@ -21,6 +21,7 @@
 //     and Mirror raw screen, but cannot send, stop, approve, or answer.
 //  9. Blind relay E2EE: Mirror VT frames and terminal messages over the relay
 //     expose zero plaintext to the relay.
+//
 // 10. Exited terminal session: mobile sees exited state and saved history.vt.
 // 11. Codex terminal session: conversation view + Mirror raw screen on mobile.
 //
@@ -54,15 +55,15 @@ import (
 )
 
 type termProbeOut struct {
-	OK                bool                        `json:"ok"`
-	Error             string                      `json:"error"`
-	RPCCode           int                         `json:"rpcCode"`
-	DeviceID          string                      `json:"deviceId"`
-	SafetyNumber      string                      `json:"safetyNumber"`
-	PhoneID           string                      `json:"phoneId"`
-	Role              string                      `json:"role"`
-	Transport         struct{ Kind, Addr string } `json:"transport"`
-	Tasks             map[string][]struct {
+	OK           bool                        `json:"ok"`
+	Error        string                      `json:"error"`
+	RPCCode      int                         `json:"rpcCode"`
+	DeviceID     string                      `json:"deviceId"`
+	SafetyNumber string                      `json:"safetyNumber"`
+	PhoneID      string                      `json:"phoneId"`
+	Role         string                      `json:"role"`
+	Transport    struct{ Kind, Addr string } `json:"transport"`
+	Tasks        map[string][]struct {
 		ID         string `json:"id"`
 		Title      string `json:"title"`
 		Runtime    string `json:"runtime"`
@@ -89,18 +90,18 @@ type termProbeOut struct {
 		Tool      string `json:"tool"`
 		Reason    string `json:"reason"`
 	} `json:"pendingApprovals"`
-	SessionID         string     `json:"sessionId"`
-	RuntimeID         string     `json:"runtimeId"`
-	Updates           int        `json:"updates"`
-	SawRunning        bool       `json:"sawRunning"`
-	Cancelled         bool       `json:"cancelled"`
-	FinishedIdle      bool       `json:"finishedIdle"`
-	Status            string     `json:"status"`
-	Alive             bool       `json:"alive"`
-	NeedsTerminal     bool       `json:"needsTerminal"`
-	Why               string     `json:"why"`
+	SessionID         string                                              `json:"sessionId"`
+	RuntimeID         string                                              `json:"runtimeId"`
+	Updates           int                                                 `json:"updates"`
+	SawRunning        bool                                                `json:"sawRunning"`
+	Cancelled         bool                                                `json:"cancelled"`
+	FinishedIdle      bool                                                `json:"finishedIdle"`
+	Status            string                                              `json:"status"`
+	Alive             bool                                                `json:"alive"`
+	NeedsTerminal     bool                                                `json:"needsTerminal"`
+	Why               string                                              `json:"why"`
 	Approvals         []struct{ RequestID, Tool, Reason, Outcome string } `json:"approvals"`
-	ResolvedApprovals []string   `json:"resolvedApprovals"`
+	ResolvedApprovals []string                                            `json:"resolvedApprovals"`
 	Questions         []struct {
 		RequestID string `json:"requestId"`
 		Count     int    `json:"count"`

@@ -228,7 +228,9 @@ func (s *Shell) RemoteTerminalSend(_ context.Context, wsID, sessionID, text stri
 				err = fmt.Errorf("%s 正在启动，准备好就能发", termsess.Title(tk.meta.Terminal.Program))
 				return
 			}
-			s.terminalSend(v, tk, text)
+			// Paste remote text directly without touching desktop draft
+			// attachments or input state.
+			s.terminalPaste(v, tk, []string{text}, false)
 		})
 	})
 	return err

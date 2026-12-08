@@ -7,7 +7,7 @@ import UIKit
 final class TerminalMirrorState {
     let workspaceID: String
     let sessionID: String
-    let screen: TerminalScreen
+    private(set) var screen: TerminalScreen
     private(set) var lines: [TerminalLine] = []
     private(set) var cols = 80
     private(set) var rows = 24
@@ -15,6 +15,9 @@ final class TerminalMirrorState {
     private(set) var loading = true
     private(set) var error: String?
     private var lastSeq: UInt64 = 0
+    private var initialized = false
+    private var pendingFrames: [TerminalFramePush] = []
+    private var watchGen = 0
 
     init(workspaceID: String, sessionID: String) {
         self.workspaceID = workspaceID
@@ -22,21 +25,54 @@ final class TerminalMirrorState {
         self.screen = TerminalScreen(cols: 80, rows: 24)
     }
 
-    func applyInitial(_ r: TerminalWatchResponse) {
+    /// Marks the start of a new watch request (initial open or reconnect) so
+    /// frames arriving before the initial screen response are queued in order.
+    @discardableResult
+    func beginWatch() -> Int {
+        watchGen += 1
+        initialized = false
+        loading = true
+        error = nil
+        lastSeq = 0
+        pendingFrames = []
+        return watchGen
+    }
+
+    func applyInitial(_ r: TerminalWatchResponse, gen: Int) {
+        guard gen == watchGen else { return }
         loading = false
         error = nil
         alive = r.alive
         cols = max(r.cols, 1)
         rows = max(r.rows, 1)
         lastSeq = r.seq
-        screen.resize(cols: cols, rows: rows)
+        screen = TerminalScreen(cols: cols, rows: rows)
         if let data = r.data, !data.isEmpty {
             screen.feed(data)
+        }
+        initialized = true
+        let queued = pendingFrames.filter { $0.seq > lastSeq }.sorted { $0.seq < $1.seq }
+        pendingFrames = []
+        for f in queued {
+            feedFrame(f)
         }
         lines = screen.lines
     }
 
     func applyFrame(_ f: TerminalFramePush) {
+        if !initialized {
+            pendingFrames.append(f)
+            if pendingFrames.count > 512 {
+                pendingFrames.removeFirst(pendingFrames.count - 512)
+            }
+            return
+        }
+        guard f.seq > lastSeq else { return }
+        feedFrame(f)
+        lines = screen.lines
+    }
+
+    private func feedFrame(_ f: TerminalFramePush) {
         guard f.seq > lastSeq else { return }
         lastSeq = f.seq
         if f.cols > 0, f.rows > 0 {
@@ -50,10 +86,10 @@ final class TerminalMirrorState {
         if f.exited == true {
             alive = false
         }
-        lines = screen.lines
     }
 
-    func fail(_ message: String) {
+    func fail(_ message: String, gen: Int? = nil) {
+        if let gen, gen != watchGen { return }
         loading = false
         error = message
     }
@@ -139,12 +175,14 @@ struct TerminalMirrorView: View {
         }
     }
 
+    @ViewBuilder
     private var footer: some View {
+        let liveOnline = model.online && mirror?.alive == true
         HStack(spacing: 10) {
             Circle()
-                .fill(mirror?.alive == true ? Pc.done : Pc.ink3)
+                .fill(liveOnline ? Pc.done : Pc.ink3)
                 .frame(width: 7, height: 7)
-            Text(mirror?.alive == true ? "终端原样画面（只看）" : "程序已退出，显示最后的终端内容")
+            Text(!model.online ? "连接已断开，重连后将自动刷新画面" : mirror?.alive == true ? "终端原样画面（只看）" : "程序已退出，显示最后的终端内容")
                 .font(.caption)
                 .foregroundStyle(Self.surfaceFg.opacity(0.75))
                 .lineLimit(1)
