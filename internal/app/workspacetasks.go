@@ -366,6 +366,11 @@ func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue, base 
 	if rel, err := worktree.Rel(root, w.Dir); err == nil {
 		info.Rel = rel
 	}
+	// A fresh checkout is new work: it must not inherit the pull request an
+	// earlier checkout of the same name was published to.
+	if err := a.delivery.forget(plugin, w.ID, name); err != nil {
+		a.pluginLog("host", "warn", "forgetting the published branch of "+name+": "+err.Error())
+	}
 	return info, nil
 }
 

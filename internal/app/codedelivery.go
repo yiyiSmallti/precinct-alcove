@@ -81,6 +81,26 @@ func (d *codeDelivery) record(plugin, ws, name string, p publishedBranch) error 
 	return writeFileAtomic(d.file(), b)
 }
 
+// forget drops the worktree's published branch, for a checkout created anew.
+func (d *codeDelivery) forget(plugin, ws, name string) error {
+	if d == nil {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	all := d.loadLocked()
+	key := deliveryKey(plugin, ws, name)
+	if _, ok := all[key]; !ok {
+		return nil
+	}
+	delete(all, key)
+	b, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(d.file(), b)
+}
+
 func writeFileAtomic(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -276,7 +296,54 @@ func (d *codeDelivery) PRStatus(ctx context.Context, plugin string, req sidecar.
 	if err != nil {
 		return sidecar.PRStatus{}, fmt.Errorf("gh pr view: %w", err)
 	}
-	return parsePRView([]byte(raw))
+	out, err := parsePRView([]byte(raw))
+	if err != nil || prev.Number == 0 {
+		return out, err
+	}
+	// Review comments on lines of the diff are not in pr view's reviews.
+	inline, err := runCLI(ctx, gh, env, info.Path, "api", "--paginate",
+		fmt.Sprintf("repos/{owner}/{repo}/pulls/%d/comments", prev.Number))
+	if err != nil {
+		return sidecar.PRStatus{}, fmt.Errorf("gh api pulls/%d/comments: %w", prev.Number, err)
+	}
+	threads, err := parseReviewComments([]byte(inline))
+	if err != nil {
+		return sidecar.PRStatus{}, err
+	}
+	out.Threads = append(out.Threads, threads...)
+	return out, nil
+}
+
+// parseReviewComments maps the REST pulls/{n}/comments list (gh api
+// --paginate concatenates pages as adjacent arrays) onto threads.
+func parseReviewComments(raw []byte) ([]sidecar.PRThread, error) {
+	var out []sidecar.PRThread
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	for dec.More() {
+		var page []struct {
+			ID   int64  `json:"id"`
+			Path string `json:"path"`
+			Line int    `json:"line"`
+			Body string `json:"body"`
+			User struct {
+				Login string `json:"login"`
+			} `json:"user"`
+		}
+		if err := dec.Decode(&page); err != nil {
+			return nil, fmt.Errorf("gh api pulls/comments answered no JSON: %w", err)
+		}
+		for _, c := range page {
+			if strings.TrimSpace(c.Body) == "" {
+				continue
+			}
+			path := c.Path
+			if path != "" && c.Line > 0 {
+				path = fmt.Sprintf("%s:%d", c.Path, c.Line)
+			}
+			out = append(out, sidecar.PRThread{ID: "rc-" + strconv.FormatInt(c.ID, 10), Path: path, Body: c.Body, Author: c.User.Login})
+		}
+	}
+	return out, nil
 }
 
 // githubCLI is the managed gh a GitHub CLI plugin's launch hook names, with

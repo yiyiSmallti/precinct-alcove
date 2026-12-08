@@ -7,6 +7,8 @@
 //	                    default https://github.com/acme/greet/pull/1)
 //	pr view <url> ...   prints $FAKE_GH_DIR/view.json, which the test rewrites
 //	                    to move the pull request's checks and comments along
+//	api .../pulls/N/comments  prints $FAKE_GH_DIR/inline.json (default []),
+//	                    the inline review comments
 //
 // Anything else fails, as an unexpected call should.
 package main
@@ -45,6 +47,12 @@ func main() {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "fakegh: no view.json yet")
 			os.Exit(1)
+		}
+		os.Stdout.Write(b)
+	case strings.HasPrefix(args, "api ") && strings.HasSuffix(args, "/comments") && strings.Contains(args, "/pulls/"):
+		b, err := os.ReadFile(filepath.Join(dir, "inline.json"))
+		if err != nil {
+			b = []byte("[]")
 		}
 		os.Stdout.Write(b)
 	default:
