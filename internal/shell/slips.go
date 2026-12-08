@@ -54,7 +54,7 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		}
 		if call != nil {
 			if cmd := firstString(call.Args, "command", "cmd"); cmd != "" {
-				terminal(c, pal, clip(cmd, 2000), "", false)
+				terminal(c, pal, clip(cmd, 2000), "")
 			} else if what := toolSummary(call.Args); what != "" {
 				codeBox(c, pal, what, true)
 			}

@@ -115,7 +115,33 @@ func botsAllowed(sw string, self bool, peer *mesh.TrustedPeer) bool {
 	if self {
 		return true
 	}
+	return sameAccount(peer)
+}
+
+// sameAccount reports whether a peer is trusted through the owner's own
+// account, not only paired with a code.
+func sameAccount(peer *mesh.TrustedPeer) bool {
 	return peer != nil && peer.AuthProvider != "" && peer.AuthProvider != "pairing-code"
+}
+
+// devicesOwnWhy is the hard condition of the organisation's policy
+// alcove_bots.devices: own: bots run only on the member's own devices (this
+// one and the same-account ones), not on devices only paired.
+const devicesOwnWhy = "组织策略只允许在本人同账号的设备上跑 bot（alcove_bots.devices: own）"
+
+// devicesOwnRefuses is why this device's organisation (alcove_bots.devices:
+// own) keeps its bots off device now, "" when device may run them: this
+// device, or one the mesh trusts through the owner's account.
+func (a *App) devicesOwnRefuses(device string) string {
+	if device == a.Identity.ID || !a.botPolicy().DevicesOwn {
+		return ""
+	}
+	if a.Mesh != nil {
+		if p, ok, err := a.Mesh.Peers.Get(device); err == nil && ok && sameAccount(p) {
+			return ""
+		}
+	}
+	return devicesOwnWhy
 }
 
 // HandNeeds is what a card's work needs of a device beyond the bot's own
@@ -225,6 +251,9 @@ func (a *App) whyNot(dv deviceView, b bots.Bot, c board.Card, needs HandNeeds) [
 		return []string{"这台设备的 Alcove 版本不报告设备事实"}
 	}
 	f := dv.facts
+	if !dv.self && !sameAccount(dv.peer) && a.botPolicy().DevicesOwn {
+		why = append(why, devicesOwnWhy)
+	}
 	if !botsAllowed(f.Switch, dv.self, dv.peer) {
 		if f.Switch == "off" {
 			why = append(why, "「允许 bot 在这台设备上运行」关着")

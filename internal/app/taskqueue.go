@@ -145,7 +145,7 @@ func (a *App) queueDispatch(key string) {
 		a.pluginLog(next.plugin, "warn", fmt.Sprintf("starting queued task %s: %v", next.session, err))
 		// task.start answered accepted long ago: the plugin learns the
 		// outcome only from onSessionIdle.
-		a.Sidecars.Notify(next.plugin, "onSessionIdle", map[string]any{
+		a.notifySessionIdle(next.plugin, map[string]any{
 			"workspaceId": next.ws, "sessionId": next.session, "text": "",
 			"error": "the queued task did not start: " + err.Error(),
 		})

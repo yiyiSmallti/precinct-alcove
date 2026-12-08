@@ -210,8 +210,12 @@ type DraftState struct {
 	Coded []string `json:"coded,omitempty"`
 	// Workspace is the folder of the workspace the coding cards are bound
 	// to: a clone of the draft, outside the data directory.
-	Workspace string    `json:"workspace,omitempty"`
-	Updated   time.Time `json:"updated"`
+	Workspace string `json:"workspace,omitempty"`
+	// Digest and Origin are an imported or distributed package's: its
+	// SHA-256 and where it came from (the file name, 组织).
+	Digest  string    `json:"digest,omitempty"`
+	Origin  string    `json:"origin,omitempty"`
+	Updated time.Time `json:"updated"`
 }
 
 // CheckResult is the folder check (design 9): errors block, warnings are
@@ -247,10 +251,19 @@ type TrialReport struct {
 // Workshop is the draft area on this device.
 type Workshop struct {
 	Store *Store
+	// Area is the folder under the store the drafts are in: ".drafts" (the
+	// default) for 造 bot's, ".imports" for packages waiting on the
+	// add-contact page.
+	Area string
 }
 
-// DraftsDir is <data dir>/bots/.drafts.
-func (w *Workshop) DraftsDir() string { return filepath.Join(w.Store.Dir, ".drafts") }
+// DraftsDir is <data dir>/bots/.drafts (or the workshop's area).
+func (w *Workshop) DraftsDir() string {
+	if w.Area != "" {
+		return filepath.Join(w.Store.Dir, w.Area)
+	}
+	return filepath.Join(w.Store.Dir, ".drafts")
+}
 
 // Dir is a draft's folder.
 func (w *Workshop) Dir(id string) string { return filepath.Join(w.DraftsDir(), id) }
@@ -839,6 +852,8 @@ type Page struct {
 	Check     CheckResult  `json:"check"`
 	Trial     *TrialReport `json:"trial,omitempty"`
 	Spec      string       `json:"spec"`
+	// Origin is where an imported or distributed bot came from.
+	Origin string `json:"origin,omitempty"`
 }
 
 // PageStamp names the draft version a page shows.
