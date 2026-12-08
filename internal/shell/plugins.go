@@ -896,7 +896,7 @@ func (s *Shell) assistants() []navItem {
 	var out []navItem
 	index := s.assistantPlugin()
 	if index != "" {
-		out = append(out, navItem{page: pageInbox + index, title: s.agentName(), avatar: indexAvatar()})
+		out = append(out, navItem{page: pageInbox + index, title: s.agentName(), avatar: s.face(index)})
 	}
 	for _, r := range s.plugins {
 		if b := s.avatars[r.Name]; b != nil && !r.Incomplete && hasCap(r, "inbox") && r.Name != index {
@@ -904,6 +904,16 @@ func (s *Shell) assistants() []navItem {
 		}
 	}
 	return out
+}
+
+// face is the picture a plugin goes by where it speaks (its conversation,
+// its requests, the tasks it started), nil without one: Index's for her
+// assistant whatever its package carries, the package's avatar for others.
+func (s *Shell) face(name string) *ui.Bitmap {
+	if name != "" && name == s.assistantPlugin() {
+		return indexAvatar()
+	}
+	return s.avatars[name]
 }
 
 // avatar is a plugin's picture cropped to a circle size across.
