@@ -195,8 +195,9 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	pageColumn(c, pal, "", "", func() {
 		ui.Row(c).Gap(6).Children(func() {
 			for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterTerminal, "终端会话"}} {
+				shown := f.label
 				if n := s.panelCount(f.key); n > 0 {
-					f.label += fmt.Sprintf(" %d", n)
+					shown += fmt.Sprintf(" %d", n)
 				}
 				chip := ui.Row(c).Key("pf:"+f.key).Height(26).Padding(0, 12).AlignItems(ui.Center).Radius(13).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("筛选 " + f.label)
 				if s.panelFilter == f.key {
@@ -204,7 +205,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 				} else if chip.Hovered() {
 					chip.Background(pal.hover)
 				}
-				chip.Children(func() { ui.Text(c, f.label).FontSize(12) })
+				chip.Children(func() { ui.Text(c, shown).FontSize(12) })
 				if chip.Clicked() {
 					s.panelFilter = f.key
 				}
