@@ -133,6 +133,9 @@ type termPending struct {
 	reqID, tool string
 	input       json.RawMessage
 	after       int // entries the conversation had when it was asked
+	// entry is the tool call asked about when the conversation already
+	// had it; its result decides, not a later call's.
+	entry *events.Entry
 }
 
 type termChange struct{ code, path string }
@@ -145,6 +148,9 @@ type termAsk struct {
 	tool  string
 	input json.RawMessage
 	asked int // entries when asked
+	// entry is the unfinished call of tool the conversation already had
+	// when asked, or nil.
+	entry *events.Entry
 }
 
 // isTerminal reports whether tk is a terminal session.
@@ -696,7 +702,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		reqID := "term-ask-" + newID()[:12]
 		a := &approval{runtimeID: "terminal:" + tk.meta.ID, answer: make(chan string, 1), cancel: make(chan struct{}),
 			req:  alrt.ApprovalRequest{RequestID: reqID, SessionID: tk.meta.ID, ToolName: tool, Reason: permissionReason(tool, p.Input)},
-			term: &termAsk{tk: tk, hook: h, tool: tool, input: p.Input, asked: len(tk.session.Entries)}}
+			term: &termAsk{tk: tk, hook: h, tool: tool, input: p.Input, asked: len(ts.conv.Entries), entry: openCall(ts.conv.Entries, tool)}}
 		v.approvals = append(v.approvals, a)
 		go func() {
 			select {
@@ -736,13 +742,13 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out strin
 		// TUI asks itself.
 		ta.hook.Abstain()
 		if tk.term != nil && tk.term.term != nil {
-			tk.term.pending = append(tk.term.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, after: ta.asked})
+			tk.term.pending = append(tk.term.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, after: ta.asked, entry: ta.entry})
 			s.setTermView(v, tk, viewTerminal)
 		}
 		return
 	}
 	rec := tk.term.rec
-	go rec.Decide(d)
+	s.termWrite(func() { rec.Decide(d) })
 }
 
 // termAsking reports whether a permission card of tk is open.
@@ -765,28 +771,49 @@ func (s *Shell) resolvePending(v *wsView, tk *taskView) {
 	}
 	kept := ts.pending[:0]
 	for _, p := range ts.pending {
+		var done *events.Entry
+		if p.entry != nil {
+			if p.entry.Done {
+				done = p.entry
+			}
+		} else {
+			es := ts.conv.Entries
+			for i := min(p.after, len(es)); i < len(es); i++ {
+				if e := es[i]; e.Kind == events.Tool && e.ToolName == p.tool && e.Done {
+					done = e
+					break
+				}
+			}
+		}
 		outcome := ""
-		es := ts.conv.Entries
-		for i := min(p.after, len(es)); i < len(es); i++ {
-			e := es[i]
-			if e.Kind != events.Tool || e.ToolName != p.tool || !e.Done {
-				continue
-			}
-			if e.IsError && refused(e.Result) {
-				outcome = "deny"
-			} else {
-				outcome = "allow"
-			}
-			break
+		switch {
+		case done == nil:
+		case done.IsError && refused(done.Result):
+			outcome = "deny"
+		default:
+			outcome = "allow"
 		}
 		if outcome == "" {
 			kept = append(kept, p)
 			continue
 		}
-		go ts.rec.Decide(termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
-			Input: p.input, Outcome: outcome, AnsweredIn: "terminal", Device: s.localDeviceName()})
+		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
+			Input: p.input, Outcome: outcome, AnsweredIn: "terminal", Device: s.localDeviceName()}
+		rec := ts.rec
+		s.termWrite(func() { rec.Decide(d) })
 	}
 	ts.pending = kept
+}
+
+// openCall is the newest unfinished call of tool among es, or nil: the
+// one a permission request arriving after it is about.
+func openCall(es []*events.Entry, tool string) *events.Entry {
+	for i := len(es) - 1; i >= 0; i-- {
+		if e := es[i]; e.Kind == events.Tool && e.ToolName == tool && !e.Done {
+			return e
+		}
+	}
+	return nil
 }
 
 // refused reports whether a tool's error result is the user's refusal.
@@ -848,7 +875,8 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		history = term.Snapshot()
 	}
 	ts.hist = nil
-	go ts.rec.SaveHistory(history)
+	rec := ts.rec
+	s.termWrite(func() { rec.SaveHistory(history) })
 	term.Close()
 	if ts.hooks != nil {
 		ts.hooks.Close()
@@ -870,8 +898,9 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	}
 	v.approvals = kept
 	for _, p := range ts.pending {
-		go ts.rec.Decide(termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
-			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()})
+		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
+			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
+		s.termWrite(func() { rec.Decide(d) })
 	}
 	ts.pending = nil
 	meta := tk.meta.Terminal
@@ -889,7 +918,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 // next turn.
 func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
 	ts := tk.term
-	if ts.term == nil || ts.needsTerminal {
+	if ts.term == nil || ts.needsTerminal || !ts.sessionStarted {
 		return
 	}
 	ts.term.Paste(text)
@@ -920,8 +949,12 @@ func (s *Shell) setTermView(v *wsView, tk *taskView, view string) {
 		return
 	}
 	if view == viewConversation && tk.term != nil {
-		// Back from the terminal: what it waited on is taken to be done.
+		// Back from the terminal: what it waited on is taken to be done,
+		// startup too.
 		tk.term.needsTerminal, tk.term.why = false, ""
+		if tk.term.term != nil {
+			tk.term.sessionStarted = true
+		}
 	}
 	tk.meta.Terminal.View = view
 	s.saveTask(v, tk)
@@ -962,6 +995,16 @@ func (s *Shell) HangUpTerminals() {
 	s.saves.pending.Wait()
 }
 
+// termWrite writes a session record off the UI thread, counted in the
+// saves HangUpTerminals waits for before Alcove quits.
+func (s *Shell) termWrite(write func()) {
+	s.saves.pending.Add(1)
+	go func() {
+		defer s.saves.pending.Done()
+		write()
+	}()
+}
+
 // saveTerminalManifest writes the session's manifest.json (ADR 0013).
 func (s *Shell) saveTerminalManifest(v *wsView, tk *taskView) {
 	t := *tk.meta.Terminal
@@ -981,7 +1024,7 @@ func (s *Shell) saveTerminalManifest(v *wsView, tk *taskView) {
 		m.ExitCode = &code
 	}
 	rec := tk.term.rec
-	go rec.SaveManifest(m)
+	s.termWrite(func() { rec.SaveManifest(m) })
 }
 
 // saveTerminalConversation writes conversation.json: the entries, the
@@ -998,7 +1041,7 @@ func (s *Shell) saveTerminalConversation(tk *taskView) {
 		snap.Entries = append(snap.Entries, c)
 	}
 	rec := ts.rec
-	go rec.SaveConversation(snap)
+	s.termWrite(func() { rec.SaveConversation(snap) })
 }
 
 // historyTerminal is a terminal that shows a session's saved scrollback,
@@ -1053,20 +1096,36 @@ func (s *Shell) refreshChanges(tk *taskView) {
 	ts.changesBusy = true
 	dir := ts.dir
 	go func() {
-		out, err := exec.Command("git", "-C", dir, "status", "--porcelain=v1", "-uall", "--", ".").Output()
+		// -z: paths as they are, not quoted and escaped.
+		out, err := exec.Command("git", "-C", dir, "status", "--porcelain=v1", "-z", "-uall", "--", ".").Output()
 		var list []termChange
 		if err == nil {
-			for _, l := range strings.Split(string(out), "\n") {
-				if len(l) > 3 {
-					list = append(list, termChange{code: strings.TrimSpace(l[:2]), path: strings.TrimSpace(l[3:])})
-				}
-			}
+			list = parseStatusZ(string(out))
 		}
 		s.post(func() {
 			ts.changes, ts.changesAt, ts.changesBusy = list, time.Now(), false
 			ts.patches = map[string]string{}
 		})
 	}()
+}
+
+// parseStatusZ reads `git status --porcelain=v1 -z`: "XY path" records,
+// a rename or copy followed by a record with its old path.
+func parseStatusZ(out string) []termChange {
+	var list []termChange
+	recs := strings.Split(out, "\x00")
+	for i := 0; i < len(recs); i++ {
+		r := recs[i]
+		if len(r) < 4 {
+			continue
+		}
+		code := r[:2]
+		list = append(list, termChange{code: strings.TrimSpace(code), path: r[3:]})
+		if code[0] == 'R' || code[0] == 'C' {
+			i++ // the old path
+		}
+	}
+	return list
 }
 
 // loadPatch reads one changed file's diff for the side panel.

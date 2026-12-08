@@ -161,7 +161,11 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	})
 	builtin := s.panelBuiltin()
 	groups := s.panelPluginGroups()
-	if len(builtin) == 0 && len(groups) == 0 {
+	if s.panelFilter == panelFilterTerminal {
+		groups = nil // plugins' tasks are not terminal sessions
+	}
+	// With a filter on, its chips stay even when nothing passes it.
+	if len(builtin) == 0 && len(groups) == 0 && s.panelFilter == "" {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "你开的任务、助手和云端 bot 的计划会出现在这里。", nil)
 		})
@@ -182,6 +186,9 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 				}
 			}
 		})
+		if len(builtin) == 0 && len(groups) == 0 {
+			ui.Text(c, "还没有终端会话。").TextColor(c.Theme().TextMuted)
+		}
 		if len(builtin) > 0 {
 			sectionLabel(c, "我开的任务")
 			for _, row := range builtin {

@@ -235,10 +235,15 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			if tk.session.Running() && ts.term != nil {
 				onStop = func() { s.terminalStop(tk) }
 			}
-			paused := ts.term == nil || ts.needsTerminal
+			// Until the program is ready a message could go to a login or
+			// trust dialog, or nowhere.
+			paused := ts.term == nil || ts.needsTerminal || !ts.sessionStarted
 			placeholder := "发给 " + termsess.Title(meta.Program) + "…"
-			if ts.needsTerminal {
+			switch {
+			case ts.needsTerminal:
 				placeholder = "程序在终端里等你操作，处理完再发"
+			case ts.term != nil && !ts.sessionStarted:
+				placeholder = termsess.Title(meta.Program) + " 正在启动，准备好就能发"
 			}
 			messageBoxState(c, pal, &tk.input, placeholder, 1, false, func(text string) {
 				s.terminalSend(v, tk, text)

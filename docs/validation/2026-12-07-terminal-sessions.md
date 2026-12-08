@@ -46,3 +46,14 @@
 - **TUI 自己的选择题和计划确认没有可靠的 Notification 信号。** 现在加了 PreToolUse/PostToolUse hook，只匹配 `AskUserQuestion|ExitPlanMode`：开始时出「需要在终端里操作」，答完收起。
 - **继承宿主会话的环境变量会让 claude 不写转录。** Alcove 若是在 Claude Code 的终端里启动的，子进程会继承 `CLAUDECODE`、`CLAUDE_CODE_SIMPLE` 等变量，claude 就把自己当成子会话，既不写转录，也不跑 Alcove 的 hooks。从 Dock 打开时没有这些变量。见 PR 的剩余风险。
 - **Codex 首次信任 hooks 要在终端里点「Trust all and continue」。** Codex 按 hook 命令记信任，而所有会话共用同一个 `<数据目录>/terminal/hook.cjs`，所以每台机器只需信任一次。启动宽限期（8 秒）一过，对话视图就提示到终端里完成。
+
+## 代码审查（Codex Review）改出来的问题
+
+PR #110 上的 6 条 P2 都已核实成立，都修了：
+
+- **在终端里答的确认，结果判错。** 确认请求到达时，转录里可能已经有这次工具调用。它的结果会就地写进同一个条目，可原来只看确认之后新增的条目，于是一直悬着，退出时记成 `unknown`，或者算到后面同名的那次调用上。现在请求到达时记下转录里同名、还没完成的那次调用，用它自己的结果判定。
+- **退出时会话记录可能没写完。** 退出前挂断时，回滚、manifest、conversation、decisions 是在不计数的 goroutine 里写的。现在都计入 `HangUpTerminals` 等待的同一组写盘。
+- **程序没准备好就能发消息。** 从侧栏开的会话，PTY 一建好输入框就能用，消息可能落到登录或信任对话框里。现在 `sessionStarted` 之前输入框暂停，占位文字写「正在启动」，`terminalSend` 里也挡住。用户从终端切回对话视图，就当启动已经处理完。
+- **Codex 转录可能认成同目录里另一个旧会话的。** 原来按文件修改时间找，同目录里还在写的旧会话也满足条件。现在改看 `session_meta.timestamp`，也就是会话的创建时间。
+- **「终端会话」筛选结果为空时，筛选按钮跟着消失。** 筛选按钮不再随空状态一起隐藏，空时写「还没有终端会话」；这个筛选下也不再列插件任务。
+- **中文文件名的改动打不开 diff。** 改用 `git status --porcelain=v1 -z` 并按 NUL 分隔解析（重命名、复制记录后面跟旧路径），路径不再带引号和转义。

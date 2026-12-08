@@ -290,8 +290,9 @@ func ClaudeTranscript(dir, id string) string {
 
 // FindCodexTranscript is the rollout codex started in dir at or after
 // since, or "" (ADR 0014: when the session_start hook does not name it):
-// the newest rollout under sessions/ whose session_meta names dir, and
-// the session's id.
+// the newest rollout under sessions/ whose session_meta names dir and was
+// created then, and the session's id. Creation, not the file's last
+// write: an older session still running in dir writes to its own.
 func FindCodexTranscript(dir string, since time.Time) (path, id string) {
 	want := dir
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
@@ -307,26 +308,31 @@ func FindCodexTranscript(dir string, since time.Time) (path, id string) {
 				continue
 			}
 			fi, err := e.Info()
-			if err != nil || fi.ModTime().Before(since.Add(-2*time.Second)) || !fi.ModTime().After(best) {
+			if err != nil || fi.ModTime().Before(since.Add(-2*time.Second)) {
 				continue
 			}
 			p := filepath.Join(d, e.Name())
-			cwd, sid := codexMeta(p)
+			cwd, sid, created := codexMeta(p)
+			if created.Before(since.Add(-2*time.Second)) || !created.After(best) {
+				continue
+			}
 			if real, err := filepath.EvalSymlinks(cwd); err == nil {
 				cwd = real
 			}
 			if cwd == want && sid != "" {
-				path, id, best = p, sid, fi.ModTime()
+				path, id, best = p, sid, created
 			}
 		}
 	}
 	return path, id
 }
 
-func codexMeta(path string) (cwd, id string) {
+// codexMeta reads a rollout's session_meta: the session's folder, id and
+// when it was created (zero when it does not say).
+func codexMeta(path string) (cwd, id string, created time.Time) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", ""
+		return "", "", time.Time{}
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -335,15 +341,17 @@ func codexMeta(path string) (cwd, id string) {
 		var l struct {
 			Type    string `json:"type"`
 			Payload struct {
-				ID  string `json:"id"`
-				Cwd string `json:"cwd"`
+				ID        string `json:"id"`
+				Cwd       string `json:"cwd"`
+				Timestamp string `json:"timestamp"`
 			} `json:"payload"`
 		}
 		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Type == "session_meta" {
-			return l.Payload.Cwd, l.Payload.ID
+			created, _ = time.Parse(time.RFC3339Nano, l.Payload.Timestamp)
+			return l.Payload.Cwd, l.Payload.ID, created
 		}
 	}
-	return "", ""
+	return "", "", time.Time{}
 }
 
 // PermissionAnswer is a permission hook's output: allow, or deny with why.
