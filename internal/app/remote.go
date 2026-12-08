@@ -362,7 +362,11 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case mesh.MethodSnapshot:
-		return a.BuildSnapshot(peer.Role)
+		snap, err := a.BuildSnapshot(peer.Role)
+		if err == nil && snap != nil {
+			a.withOrg(snap, peer, params)
+		}
+		return snap, err
 
 	case mesh.MethodTranscriptGet:
 		var req mesh.TranscriptRequest
@@ -735,27 +739,36 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" || req.ID == "" || strings.TrimSpace(req.Text) == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.send needs botId, id and text"}
 		}
-		return a.remoteBotSend(ctx, req)
+		return a.remoteBotSend(ctx, peer.DeviceID, req)
+
+	case mesh.MethodBotAction:
+		var req mesh.BotActionRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" || req.MessageID == "" || req.Action == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.action needs botId, messageId and action"}
+		}
+		return a.remoteBotAction(ctx, peer.DeviceID, req)
 
 	case mesh.MethodCardCreate:
 		var req mesh.CardCreateRequest
 		if err := json.Unmarshal(params, &req); err != nil || req.ID == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.card.create needs id"}
 		}
-		return a.remoteCardCreate(ctx, req)
+		return a.remoteCardCreate(ctx, peer.DeviceID, req)
 
 	case mesh.MethodCardUpdate:
 		var req mesh.CardUpdateRequest
 		if err := json.Unmarshal(params, &req); err != nil || req.ID == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.card.update needs id"}
 		}
-		if _, err := a.Board.Get(req.ID); err != nil {
+		store, c, ok := a.cardStore(req.ID)
+		if !ok || ((store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer.DeviceID, req.OrgID)) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "卡片不在这台设备上"}
 		}
 		return a.applyCardAction(ctx, req)
 
 	case mesh.MethodSandboxOpen, mesh.MethodSandboxExec, mesh.MethodSandboxRead, mesh.MethodSandboxWrite,
-		mesh.MethodSandboxList, mesh.MethodSandboxClose, mesh.MethodTaskStart, mesh.MethodHandsList, mesh.MethodHandEnded:
+		mesh.MethodSandboxList, mesh.MethodSandboxClose, mesh.MethodTaskStart, mesh.MethodHandsList, mesh.MethodHandEnded,
+		mesh.MethodTaskInput, mesh.MethodWorktree, mesh.MethodHandIdle:
 		return a.remoteHand(ctx, peer, method, params)
 
 	default:

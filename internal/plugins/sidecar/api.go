@@ -129,7 +129,15 @@ type BotInfo struct {
 	Triggers  any    `json:"triggers,omitempty"`
 	// Tools is bot.json's tools whitelist; bot_make in it gives the brain
 	// the botmaker capability.
-	Tools  []string `json:"tools,omitempty"`
+	Tools []string `json:"tools,omitempty"`
+	// Org marks the organisation's bots (ADR 0012 design 8): their id is
+	// org:<id>, their folder is under bot-org/bots/, and the brain runs
+	// them as the organisation's (its model route), never the person's.
+	Org bool `json:"org,omitempty"`
+	// Coding marks the coding bot (编码 and its organisation instance):
+	// its cards are coding tasks (ADR 0011), the worktree on the device
+	// the card's workspace is on.
+	Coding bool     `json:"coding,omitempty"`
 	Assign []string `json:"-"`
 	// Permissions carries what the brain needs of them (assign).
 	Permissions struct {
@@ -297,6 +305,12 @@ type TaskRequest struct {
 	// a git repository and a failed fetch. A repository without origin
 	// falls back to HEAD.
 	Base string `json:"base,omitempty"`
+	// CardID and Bot name a board card the task works on, held by that bot
+	// of the bots' brain (ADR 0012 B6): the card's workspace is where it
+	// runs, without asking (the owner bound it), on the device the
+	// workspace is on; the owner is told there in three places.
+	CardID string `json:"cardId,omitempty"`
+	Bot    string `json:"bot,omitempty"`
 }
 
 // Worktree delivery of coding tasks (ADR 0011 设计 3). A worktree is named
