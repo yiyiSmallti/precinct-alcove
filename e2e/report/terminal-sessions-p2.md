@@ -1,6 +1,6 @@
 # 终端会话第 2 期 e2e（ADR 0014 第 2 期、验收 8；ADR 0011 在终端里接手）
 
-darwin/arm64 · 2026-12-08T08:49:30Z · 假 `claude`（e2e/faketerm）在终端里跑；假本机执行者（e2e/fakeruntime，kind claude-code-native）每轮跑 `claude -p --resume <id>`。
+darwin/arm64 · 2026-12-08T08:59:34Z · 假 `claude`（e2e/faketerm）在终端里跑；假本机执行者（e2e/fakeruntime，kind claude-code-native）每轮跑 `claude -p --resume <id>`。
 
 截图、假程序日志、台账和 manifest 在本机 `e2e/report/terminal-sessions-p2/`（不进版本库），按上面的命令可复现。
 

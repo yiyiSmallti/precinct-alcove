@@ -142,19 +142,23 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 	}
 	// What the task shows is the whole conversation, as the transcript has
 	// it: the turns of both sides.
-	// The runtime's own event watermark stays: a new task starts at 0.
-	snap := events.Snapshot{Title: tk.meta.Title, Seq: k.session.Snapshot().Seq}
-	for _, e := range ts.conv.Entries {
-		c := *e
-		c.Key = ""
-		snap.Entries = append(snap.Entries, c)
-	}
-	k.session = events.NewSession(k.meta.ID)
-	k.session.Restore(snap)
-	s.saveTranscript(v, k)
 	term := ts.term
 	if term != nil {
-		s.endTerminal(v, tk, -1) // gives k back too, if it held it
+		s.endTerminal(v, tk, -1) // gives k back too, once its program is gone
+	}
+	// The runtime's own event watermark stays: a new task starts at 0.
+	// A transcript not yet read in full (a terminal opened a moment ago)
+	// does not replace the longer history the task has.
+	if len(ts.conv.Entries) >= len(k.session.Entries) {
+		snap := events.Snapshot{Title: tk.meta.Title, Seq: k.session.Snapshot().Seq}
+		for _, e := range ts.conv.Entries {
+			c := *e
+			c.Key = ""
+			snap.Entries = append(snap.Entries, c)
+		}
+		k.session = events.NewSession(k.meta.ID)
+		k.session.Restore(snap)
+		s.saveTranscript(v, k)
 	}
 	s.saveTask(v, tk)
 	s.saveTerminalManifest(v, tk)
