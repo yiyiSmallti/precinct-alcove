@@ -18,13 +18,17 @@ import (
 //	C 陀螺  two arcs turning opposite ways, growing and shrinking;
 //	D 聚散  eight dots on a circle, turning slowly, gathering and spreading.
 //
-// From one figure to the next (the last ringMorph seconds of one), the
-// dots of the one (C's are the ends of its arcs) move round the center
-// out to an even ring of as many dots as the larger figure has, then on
-// from it to the places of the next, while the lines of the one (orbits,
-// arcs) fade out, shrinking a little, and those of the next fade in,
-// growing into place: halfway, the figure is that ring, so that it is
-// regular all the way through. Thinking (or waiting) it plays the same figures,
+// From one figure to the next (the last ringMorph seconds of one), its
+// dots (C's are the ends of its arcs) go out, all together on one eased
+// curve, to an even ring of as many dots as the larger figure has off its
+// center, turned to meet them; the ring turns as a whole to where the
+// next's dots are; and its dots go on to them. Each dot is paired with
+// one of the next by their order round the center, so that no paths
+// cross, and moves round the center, never across it, its size and ink
+// in step with its place. Meanwhile the one's lines (orbits, arcs) and
+// dot at the center fade out, its lines shrinking a little, and the
+// next's fade in, growing into place, so that it is regular all the way
+// through. Thinking (or waiting) it plays the same figures,
 // slower and paler. With reduced motion it is A, still.
 
 // ringSize is the ring's side in DIPs, about the height of the text.
@@ -156,53 +160,140 @@ func paintRing(p *ui.Painter, r ui.Rect, f ringFrame) {
 	k := float32(into / ringMorph)
 	j := (i + 1) % 4
 	to := ringFigureAt(j, t)
-	// Which dot goes to which is settled as the figures stood when the
-	// change began, so that it holds while they turn.
+	// Which dot goes to which, and how the ring between stands, are
+	// settled as the figures stood when the change began, so that they
+	// hold while the figures turn.
 	t0 := t - float32(into)*f.rate
-	fo, tord := angleOrder(ringFigureAt(i, t0).dots), angleOrder(ringFigureAt(j, t0).dots)
-	n := max(len(from.dots), len(to.dots))
-	// Halfway the dots stand as an even ring, turning slowly: the one's go
-	// out to it in the first half, while its lines fade, shrinking a
-	// little; in the second, the ring's go on to the next's places, while
-	// its lines fade in, growing into place. Every dot moves round the
-	// center (its angle and distance), never across it.
-	spin := 0.5 * t
-	if k < 0.5 {
-		e := easeInOutCubic(k * 2)
+	m := newMorphPlan(ringFigureAt(i, t0).dots, ringFigureAt(j, t0).dots)
+	switch {
+	case k < ringGather:
+		// The one's dots go out to the ring, all together on one curve,
+		// its dot at the center fading where it is, its lines fading and
+		// shrinking a little.
+		e := easeInOutCubic(k / ringGather)
 		paintRingLines(p, r, f, from.lines, 1-e, 1-0.08*e)
-		for s := 0; s < n; s++ {
-			d := from.dots[fo[s*len(from.dots)/n]]
-			paintRingDot(p, r, f, polarLerp(d, ringWay(s, n, spin), e), 1)
+		for _, c := range m.centerFrom {
+			paintRingDot(p, r, f, from.dots[c], 1-e)
 		}
-		return
-	}
-	e := easeInOutCubic(k*2 - 1)
-	paintRingLines(p, r, f, to.lines, e, 0.92+0.08*e)
-	for s := 0; s < n; s++ {
-		d := to.dots[tord[s*len(to.dots)/n]]
-		paintRingDot(p, r, f, polarLerp(ringWay(s, n, spin), d, e), 1)
+		for s := 0; s < m.n; s++ {
+			way := m.way(s, m.phaseFrom)
+			d := polarLerp(from.dots[m.from[s]], way, e)
+			if !m.fromLead[s] {
+				// A ring dot the one has no dot of its own for comes up in
+				// its place on the ring.
+				d = way
+				d.r *= e
+			}
+			paintRingDot(p, r, f, d, 1)
+		}
+	case k < 1-ringGather:
+		// The ring turns, as a whole, to where the next's dots are.
+		e := easeInOutCubic((k - ringGather) / (1 - 2*ringGather))
+		for s := 0; s < m.n; s++ {
+			paintRingDot(p, r, f, m.way(s, lerp(m.phaseFrom, m.phaseTurned, e)), 1)
+		}
+	default:
+		// The ring's dots go on to the next's places, its dot at the center
+		// coming up where it is, its lines fading in, growing into place.
+		e := easeInOutCubic((k - (1 - ringGather)) / ringGather)
+		paintRingLines(p, r, f, to.lines, e, 0.92+0.08*e)
+		for _, c := range m.centerTo {
+			paintRingDot(p, r, f, to.dots[c], e)
+		}
+		for s := 0; s < m.n; s++ {
+			way := m.way(s, m.phaseTurned)
+			d := polarLerp(way, to.dots[m.to[s]], e)
+			if !m.toLead[s] {
+				// One the next has no dot for goes down in its place.
+				d = way
+				d.r *= 1 - e
+			}
+			paintRingDot(p, r, f, d, 1)
+		}
 	}
 }
 
-// ringWay is the place of dot s of n on the even ring the dots pass
-// through from one figure to the next.
-func ringWay(s, n int, spin float32) ringDot {
-	a := -math.Pi/2 + float32(s)/float32(n)*2*math.Pi + spin
+// ringGather is the share of a change the dots take to go out to the
+// even ring, and again to go on from it; the ring turns between.
+const ringGather = 0.4
+
+// morphPlan is how one figure's dots go over to the next's: n dots on an
+// even ring stand between them, n the more dots either figure has off its
+// center. Ring dot s comes from dot from[s] of the one and goes to dot
+// to[s] of the next; both lists are in order round the center, so that
+// no paths cross; where a figure has fewer dots, neighbors share one,
+// the first of them moving and the rest coming up (or going down) in
+// their places on the ring.
+// phaseFrom is where the ring stands as the one's dots arrive, turned to
+// be as near their places as it can; phaseTurned where it turns to, as
+// near the next's, by less than a step of the ring.
+type morphPlan struct {
+	n                      int
+	from, to               []int
+	fromLead, toLead       []bool // the one ring dot of each dot shared that moves
+	centerFrom, centerTo   []int
+	phaseFrom, phaseTurned float32
+}
+
+func newMorphPlan(from, to []ringDot) morphPlan {
+	fo, fc := angleOrder(from)
+	tord, tc := angleOrder(to)
+	m := morphPlan{n: max(len(fo), len(tord)), centerFrom: fc, centerTo: tc}
+	for s := 0; s < m.n; s++ {
+		m.from = append(m.from, fo[s*len(fo)/m.n])
+		m.to = append(m.to, tord[s*len(tord)/m.n])
+	}
+	step := 2 * math.Pi / float32(m.n)
+	m.phaseFrom = bestPhase(from, m.from, step)
+	phaseTo := bestPhase(to, m.to, step)
+	// The ring is the same turned a step, so it turns by less than one and
+	// its dots take the next's places that many steps on.
+	turn := float32(math.Remainder(float64(phaseTo-m.phaseFrom), float64(step)))
+	m.phaseTurned = m.phaseFrom + turn
+	q := int(math.Round(float64((phaseTo - m.phaseTurned) / step)))
+	shifted := make([]int, m.n)
+	for s := range shifted {
+		shifted[s] = m.to[((s-q)%m.n+m.n)%m.n]
+	}
+	m.to = shifted
+	m.fromLead, m.toLead = leads(m.from), leads(m.to)
+	return m
+}
+
+// leads marks, of ring dots that share a figure's dot, the first.
+func leads(idx []int) []bool {
+	seen := map[int]bool{}
+	out := make([]bool, len(idx))
+	for s, i := range idx {
+		out[s] = !seen[i]
+		seen[i] = true
+	}
+	return out
+}
+
+// way is the place of ring dot s with the ring turned to phase.
+func (m morphPlan) way(s int, phase float32) ringDot {
+	a := phase + float32(s)*2*math.Pi/float32(m.n)
 	return ringDot{0.3 * cosf(a), 0.3 * sinf(a), 0.05, 0.8}
 }
 
+// bestPhase is the turn of an even ring, a step between its dots, that
+// puts ring dot s nearest dots[idx[s]]: the mean of their differences.
+func bestPhase(dots []ringDot, idx []int, step float32) float32 {
+	var sx, sy float64
+	for s, i := range idx {
+		d := math.Atan2(float64(dots[i].y), float64(dots[i].x)) - float64(float32(s)*step)
+		sx += math.Cos(d)
+		sy += math.Sin(d)
+	}
+	return float32(math.Atan2(sy, sx))
+}
+
 // polarLerp is the dot k of the way from a to b round the center: its
-// angle the short way round, and its distance, size and ink, in step. A
-// dot at the center takes the other's angle.
+// angle the short way round, and its distance, size and ink, in step.
 func polarLerp(a, b ringDot, k float32) ringDot {
 	ra, rb := float32(math.Hypot(float64(a.x), float64(a.y))), float32(math.Hypot(float64(b.x), float64(b.y)))
 	aa, ab := float32(math.Atan2(float64(a.y), float64(a.x))), float32(math.Atan2(float64(b.y), float64(b.x)))
-	switch {
-	case ra < 0.01:
-		aa = ab
-	case rb < 0.01:
-		ab = aa
-	}
 	d := float32(math.Remainder(float64(ab-aa), 2*math.Pi))
 	ang, rad := aa+d*k, lerp(ra, rb, k)
 	return ringDot{rad * cosf(ang), rad * sinf(ang), lerp(a.r, b.r, k), lerp(a.a, b.a, k)}
@@ -244,21 +335,21 @@ func paintRingDot(p *ui.Painter, r ui.Rect, f ringFrame, d ringDot, a float32) {
 	fillDot(p, r.X+r.W/2+d.x*w, r.Y+r.H/2+d.y*w, d.r*w, f.ink.Alpha(d.a*a*f.alpha))
 }
 
-// angleOrder is the indexes of dots in order of their angle round the
-// center from the top, clockwise, those at the center first.
-func angleOrder(dots []ringDot) []int {
+// angleOrder is the indexes of the dots off the center in order of
+// their angle round it from the top, clockwise, and those at the center.
+func angleOrder(dots []ringDot) (round, center []int) {
 	key := func(d ringDot) float64 {
-		if d.x*d.x+d.y*d.y < 1e-4 {
-			return -1
-		}
 		return math.Mod(math.Atan2(float64(d.y), float64(d.x))+math.Pi/2+4*math.Pi, 2*math.Pi)
 	}
-	idx := make([]int, len(dots))
-	for i := range idx {
-		idx[i] = i
+	for i, d := range dots {
+		if d.x*d.x+d.y*d.y < 1e-4 {
+			center = append(center, i)
+		} else {
+			round = append(round, i)
+		}
 	}
-	sort.SliceStable(idx, func(a, b int) bool { return key(dots[idx[a]]) < key(dots[idx[b]]) })
-	return idx
+	sort.SliceStable(round, func(a, b int) bool { return key(dots[round[a]]) < key(dots[round[b]]) })
+	return round, center
 }
 
 func easeInOutCubic(x float32) float32 {

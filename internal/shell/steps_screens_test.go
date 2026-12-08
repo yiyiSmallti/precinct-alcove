@@ -109,8 +109,8 @@ func TestStepScreens(t *testing.T) {
 		for i, name := range []string{"a", "b", "c", "d"} {
 			at(float64(i)*ringDwell + 1.5)
 			frames("ring-"+name, 6, 180*time.Millisecond)
-			at(float64(i+1)*ringDwell - ringMorph - 0.12)
-			frames("ring-morph-"+name, 9, 120*time.Millisecond)
+			at(float64(i+1)*ringDwell - ringMorph - 0.05)
+			frames("ring-morph-"+name, 24, 50*time.Millisecond)
 		}
 		at(0)
 		s.mu.Lock()
