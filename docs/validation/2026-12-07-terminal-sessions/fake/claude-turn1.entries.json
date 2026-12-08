@@ -13,8 +13,8 @@
   {
     "kind": "tool",
     "toolName": "Edit",
-    "args": "{\"file_path\":\"/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd2179163377/001/个人项目/README.md\",\"new_string\":\"hello from claude\",\"old_string\":\"hello\"}",
-    "result": "The file /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd2179163377/001/个人项目/README.md has been updated.",
+    "args": "{\"file_path\":\"/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd535195727/001/个人项目/README.md\",\"new_string\":\"hello from claude\",\"old_string\":\"hello\"}",
+    "result": "The file /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd535195727/001/个人项目/README.md has been updated.",
     "done": true
   },
   {

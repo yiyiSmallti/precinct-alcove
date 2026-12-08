@@ -13,7 +13,7 @@
   {
     "kind": "tool",
     "toolName": "apply_patch",
-    "args": "{\"patch\":\"*** Begin Patch\\n*** Update File: /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd2179163377/001/个人项目/README.md\\n@@\\n-hello\\n+hello from codex\\n*** End Patch\"}",
+    "args": "{\"patch\":\"*** Begin Patch\\n*** Update File: /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd535195727/001/个人项目/README.md\\n@@\\n-hello\\n+hello from codex\\n*** End Patch\"}",
     "result": "Success. Updated the following files:\nM README.md",
     "done": true
   },
