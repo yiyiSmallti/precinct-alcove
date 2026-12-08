@@ -5,8 +5,14 @@ name: release
 # signed update files and SHA256SUMS; publish then puts them all in one
 # draft release, checks it against the merged SHA256SUMS and publishes it,
 # and mirror-legacy copies it to yiyiSmallti/alcove-releases for 0.1.5 and
-# older. The builds upload nothing themselves: two uploads to one release
-# at once would both create the draft and overwrite each other's SHA256SUMS.
+# older. gate creates the draft, so that the builds never race to create
+# it; each build checks its files against its own SHA256SUMS and uploads
+# its installers, archives and deltas to the draft as soon as it is done.
+# The files the builds share or that point at others wait for publish:
+# SHA256SUMS, merged from the builds', the install scripts, and the update
+# manifests, which go last so that they never point at a missing file. The
+# release stays a draft until all of it is there, so users see all the
+# platforms of a version at once or none.
 #
 # Run by hand (workflow_dispatch), even on a tag, it builds the version in
 # mygo.json and checks the files the same way, but leaves the releases
@@ -39,6 +45,8 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.check.outputs.version }}
       prerelease: ${{ steps.check.outputs.prerelease }}
@@ -68,6 +76,20 @@ jobs:
           prerelease=false
           [[ $version == *-* ]] && prerelease=true
           printf 'version=%s\nprerelease=%s\n' "$version" "$prerelease" >> "$GITHUB_OUTPUT"
+      - name: Create the draft release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag=v$VERSION
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            # The notes are the version's section of CHANGELOG.md, as mygo
+            # writes them.
+            notes=$(awk -v h="## $VERSION" '$0 == h { f = 1; next } f && /^## / { exit } f && (p || NF) { p = 1; print }' CHANGELOG.md)
+            gh release create "$tag" --draft --title "$tag" --notes "$notes"
+          fi
 
   # The Windows installer builds on Linux, where NSIS works.
   build:
@@ -75,6 +97,8 @@ jobs:
     needs: gate
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    permissions:
+      contents: write
     strategy:
       matrix:
         include:
@@ -156,24 +180,39 @@ jobs:
           installer/build.sh "$TARGET"
           rm -f "$PRECINCT_SIGNING_KEY"
       # What mygo build -upload would upload: the files SHA256SUMS lists and
-      # the update manifests.
-      - name: Gather the files to publish
+      # the update manifests. This build's own files go to the draft now;
+      # SHA256SUMS, the manifests and the install scripts, which the builds
+      # share, go to publish.
+      - name: Check the files against SHA256SUMS and upload them to the draft
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TARGET: ${{ matrix.target }}
+          TAG: v${{ needs.gate.outputs.version }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/release"
-          cp build/SHA256SUMS build/"$TARGET"/update-*.json "$RUNNER_TEMP/release/"
-          awk '{print $2}' build/SHA256SUMS | while read -r name; do
-            cp "build/$TARGET/$name" "$RUNNER_TEMP/release/"
-          done
-          ls -l "$RUNNER_TEMP/release"
+          shared=$RUNNER_TEMP/shared
+          mkdir -p "$shared"
+          cp build/SHA256SUMS build/"$TARGET"/update-*.json "$shared/"
+          own=()
+          while read -r sum name; do
+            f=build/$TARGET/$name
+            [ -f "$f" ] || { echo "::error::SHA256SUMS lists $name, which the build did not make"; exit 1; }
+            [ "$(shasum -a 256 "$f" | awk '{print $1}')" = "$sum" ] || { echo "::error::$name differs from SHA256SUMS"; exit 1; }
+            case $name in
+              install.sh | install.ps1) cp "$f" "$shared/" ;;
+              *) own+=("$f") ;;
+            esac
+          done < build/SHA256SUMS
+          ls -l "${own[@]}" "$shared"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release upload "$TAG" --clobber "${own[@]}"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.target }}
-          path: ${{ runner.temp }}/release/
+          path: ${{ runner.temp }}/shared/
           if-no-files-found: error
-          compression-level: 0
           retention-days: 3
 
   publish:
@@ -193,7 +232,7 @@ jobs:
         with:
           pattern: release-*
           path: ${{ runner.temp }}/builds
-      - name: Merge the builds and check them against their SHA256SUMS
+      - name: Merge the SHA256SUMS, install scripts and manifests of the builds
         run: |
           set -euo pipefail
           builds=$RUNNER_TEMP/builds out=$RUNNER_TEMP/release
@@ -212,23 +251,22 @@ jobs:
           dup=$(awk '{print $2}' <<<"$merged" | sort | uniq -d)
           [ -z "$dup" ] || { echo "::error::The builds list different sums for $dup"; exit 1; }
           sort -k2 <<<"$merged" > "$out/SHA256SUMS"
-          (cd "$out" && sha256sum --quiet -c SHA256SUMS)
-          for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe" \
-            update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
+          for name in install.sh install.ps1; do
+            [ ! -f "$out/$name" ] || grep -qxF "$(cd "$out" && sha256sum "$name")" "$out/SHA256SUMS" \
+              || { echo "::error::$name differs from SHA256SUMS"; exit 1; }
+          done
+          for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe"; do
+            awk '{print $2}' "$out/SHA256SUMS" | grep -qxF "$name" || { echo "::error::No build made $name"; exit 1; }
+          done
+          for name in update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
             [ -f "$out/$name" ] || { echo "::error::No build made $name"; exit 1; }
           done
           ls -l "$out"
-      - name: Upload the files to the draft release
+      - name: Upload them to the draft release
         if: github.event_name == 'push'
         run: |
           set -euo pipefail
-          tag=v$VERSION out=$RUNNER_TEMP/release
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            # The notes are the version's section of CHANGELOG.md, as mygo
-            # writes them.
-            notes=$(awk -v h="## $VERSION" '$0 == h { f = 1; next } f && /^## / { exit } f && (p || NF) { p = 1; print }' CHANGELOG.md)
-            gh release create "$tag" --draft --title "$tag" --notes "$notes"
-          fi
+          out=$RUNNER_TEMP/release
           # The manifests go last, so that they never point at a missing file.
           files=() manifests=()
           for f in "$out"/*; do
@@ -237,8 +275,8 @@ jobs:
               *) files+=("$f") ;;
             esac
           done
-          gh release upload "$tag" --clobber "${files[@]}"
-          gh release upload "$tag" --clobber "${manifests[@]}"
+          gh release upload "v$VERSION" --clobber "${files[@]}"
+          gh release upload "v$VERSION" --clobber "${manifests[@]}"
       - name: Check the uploaded files against SHA256SUMS, then publish
         if: github.event_name == 'push'
         run: |
