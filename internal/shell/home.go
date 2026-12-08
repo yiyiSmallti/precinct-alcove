@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -74,6 +75,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 							display(c, pal, "要做什么？", 32)
 							where := "在「" + name + "」里"
 							ui.Text(c, "描述一个任务，Alcove 会"+where+"动手完成；越界的操作会先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(520).LineHeight(1.5)
+							s.waitingHere(c, pal, v)
 						})
 					})
 				})
@@ -103,6 +105,44 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 			s.homePanel(c, pal, v)
 		}
 	})
+}
+
+// waitingHere is, on the new-task page, the workspace's tasks that wait
+// on the user, as one line that opens the first: what is here to pick up
+// before starting anew.
+func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
+	var first *taskView
+	n := 0
+	for _, tk := range ordered(v) {
+		if v.waiting(tk) {
+			if first == nil {
+				first = tk
+			}
+			n++
+		}
+	}
+	if first == nil {
+		return
+	}
+	label := "「" + clipRunes(taskTitle(first), 24) + "」等你" + v.waitWord(first)
+	if n > 1 {
+		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
+	}
+	b := ui.Row(c).Key("waiting-here").Margin(6, 0, 0).Height(30).Padding(0, 12, 0, 10).Gap(8).AlignItems(ui.Center).Radius(15).
+		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	if b.Hovered() {
+		b.Background(pal.waiting.Alpha(0.16))
+	} else {
+		b.Background(pal.waiting.Alpha(0.09))
+	}
+	b.Children(func() {
+		stateMark(c, pal, markWait)
+		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
+		ui.Icon(c, icForward).Size(12, 12).TextColor(c.Theme().TextMuted)
+	})
+	if b.Clicked() {
+		s.openTask(v, first.meta.ID)
+	}
 }
 
 // homePanelShown reports whether the home's side panel shows: unless the

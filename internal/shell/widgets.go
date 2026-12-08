@@ -237,12 +237,17 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(30, 40, 48).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
-				ui.Column(c).Gap(6).Padding(0, 2, 6).Children(func() {
-					display(c, pal, title, 28)
-					if about != "" {
-						ui.Text(c, about).FontSize(13).LineHeight(1.5).TextColor(c.Theme().TextMuted)
-					}
-				})
+				// A page whose title bar names it has no title here.
+				if title != "" || about != "" {
+					ui.Column(c).Gap(6).Padding(0, 2, 6).Children(func() {
+						if title != "" {
+							display(c, pal, title, 28)
+						}
+						if about != "" {
+							ui.Text(c, about).FontSize(13).LineHeight(1.5).TextColor(c.Theme().TextMuted)
+						}
+					})
+				}
 				body()
 			})
 		})
