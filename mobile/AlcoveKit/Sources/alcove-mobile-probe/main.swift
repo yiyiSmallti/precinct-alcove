@@ -182,7 +182,18 @@ do {
         emit(["ok": true, "transport": transportJSON(session.transport), "role": snap.role,
               "device": snap.device.deviceName,
               "workspaces": snap.workspaces.map { ["id": $0.id, "name": $0.name] },
-              "tasks": snap.tasks.mapValues { $0.map { ["id": $0.id, "title": $0.title, "runtime": $0.runtimeKind] } },
+              "tasks": snap.tasks.mapValues { $0.map { ["id": $0.id, "title": $0.title, "runtime": $0.runtimeKind, "isTerminal": $0.isTerminal, "program": $0.terminal?.program ?? ""] } },
+              "terminalSessions": (snap.terminalSessions ?? []).map {
+                  ["workspaceId": $0.workspaceId, "sessionId": $0.sessionId, "program": $0.program,
+                   "status": $0.status, "alive": $0.alive, "ready": $0.ready,
+                   "needsTerminal": $0.needsTerminal ?? false, "why": $0.why ?? "",
+                   "unreadable": $0.unreadable ?? "", "cols": $0.cols ?? 0, "rows": $0.rows ?? 0,
+                   "hasHistory": $0.hasHistory ?? false]
+              },
+              "pendingApprovals": (snap.pendingApprovals ?? []).map {
+                  ["requestId": $0.request.requestId, "sessionId": $0.request.sessionId,
+                   "tool": $0.request.toolName, "reason": $0.request.shownReason]
+              },
               "runtimes": (snap.availableRuntimes ?? []).map { ["kind": $0.kind, "ready": $0.ready] },
               "credentials": snap.credentials.map { ["id": $0.id, "label": $0.label] },
               "models": snap.models.map { modelJSON($0) },
@@ -430,6 +441,199 @@ do {
         session.close()
         emit(["ok": true, "sessionId": sid, "stoppedHeard": stoppedHeard, "owned": owned, "busyBefore": before,
               "busyAfter": fold.busy, "status": statuses[sid] ?? "", "live": fold.rows.map(rowJSON)])
+
+    case "term-send":
+        guard let ws = option("--workspace"), let sid = option("--session"), let text = option("--text") else {
+            throw ProbeError(message: "term-send needs --workspace, --session and --text")
+        }
+        let approve = option("--approve") ?? "allowed-once"
+        let choice = option("--choice")
+        let expectNeeds = args.contains("--expect-needs-terminal")
+        let expectExit = args.contains("--expect-exit")
+        let timeout = Double(option("--timeout") ?? "30") ?? 30
+        let session = try await connectFirst(local)
+        let inbox = Inbox()
+        session.onNotification { inbox.push($0) }
+        session.onClose { _ in inbox.close() }
+
+        let before = try await session.transcript(workspaceID: ws, taskID: sid)
+        let beforeSeq = before.found ? before.snapshot.seq : 0
+
+        let sent = try await session.send(workspaceID: ws, sessionID: sid, text: text)
+        let fold = TranscriptSession(id: sid)
+        if before.found { fold.restore(before.snapshot, alive: true) }
+        var approvals: [[String: Any]] = []
+        var resolvedApprovals: [String] = []
+        var questionsAnswered: [[String: Any]] = []
+        var resolvedQuestions: [String] = []
+        var updates = 0
+        var lastInfo: TerminalSessionInfo?
+        var sawRunning = false
+        var sawNewReply = false
+        let deadline = Date().addingTimeInterval(timeout)
+        waitTerm: while Date() < deadline {
+            guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
+            switch n {
+            case .terminalUpdate(let u) where u.sessionId == sid:
+                updates += 1
+                lastInfo = u.info
+                if u.info.status == "running" { sawRunning = true }
+                if let snap = u.snapshot {
+                    fold.restore(snap, alive: u.info.alive)
+                    if snap.seq > beforeSeq,
+                       (snap.entries ?? []).contains(where: { $0.kind == "assistant" && ($0.text ?? "").contains(text) || ($0.text ?? "").contains("再见") }) {
+                        sawNewReply = true
+                    }
+                }
+                if expectNeeds, u.info.needsTerminal == true { break waitTerm }
+                if expectExit, !u.info.alive { break waitTerm }
+                if !expectNeeds, !expectExit, (sawRunning || sawNewReply), u.info.status == "idle", sawNewReply {
+                    break waitTerm
+                }
+            case .approvalNew(let pa) where pa.request.sessionId == sid:
+                try await session.answerApproval(requestID: pa.request.requestId, outcome: approve)
+                approvals.append(["requestId": pa.request.requestId, "tool": pa.request.toolName,
+                                  "reason": pa.request.shownReason, "outcome": approve])
+            case .approvalResolved(let id):
+                resolvedApprovals.append(id)
+            case .questionNew(let pq) where pq.request.sessionId == sid:
+                let answers = pq.request.questions.map { q in
+                    let pick = choice.map { [$0] } ?? (q.options?.first.map { [$0.label] } ?? [])
+                    return QuestionAnswer(id: q.id, selected: pick)
+                }
+                try await session.answerQuestion(requestID: pq.request.requestId, answers: answers)
+                questionsAnswered.append(["requestId": pq.request.requestId, "count": pq.request.questions.count])
+            case .questionResolved(let id):
+                resolvedQuestions.append(id)
+            default:
+                break
+            }
+        }
+        let saved = try await session.transcript(workspaceID: ws, taskID: sid)
+        let restored = TranscriptSession(id: sid)
+        if saved.found { restored.restore(saved.snapshot, alive: lastInfo?.alive ?? false) }
+        session.close()
+        emit(["ok": true, "sessionId": sent.sessionId, "runtimeId": sent.runtimeId,
+              "transport": transportJSON(session.transport),
+              "updates": updates, "sawRunning": sawRunning,
+              "status": lastInfo?.status ?? "", "alive": lastInfo?.alive ?? false,
+              "needsTerminal": lastInfo?.needsTerminal ?? false, "why": lastInfo?.why ?? "",
+              "approvals": approvals, "resolvedApprovals": resolvedApprovals,
+              "questions": questionsAnswered, "resolvedQuestions": resolvedQuestions,
+              "live": fold.rows.map(rowJSON), "saved": restored.rows.map(rowJSON),
+              "savedFound": saved.found])
+
+    case "term-cancel":
+        guard let ws = option("--workspace"), let sid = option("--session"), let text = option("--text") else {
+            throw ProbeError(message: "term-cancel needs --workspace, --session and --text")
+        }
+        let timeout = Double(option("--timeout") ?? "30") ?? 30
+        let session = try await connectFirst(local)
+        let inbox = Inbox()
+        session.onNotification { inbox.push($0) }
+        session.onClose { _ in inbox.close() }
+        _ = try await session.send(workspaceID: ws, sessionID: sid, text: text)
+        var cancelled = false
+        var sawRunning = false
+        var finishedIdle = false
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
+            if case .terminalUpdate(let u) = n, u.sessionId == sid {
+                if u.info.status == "running" && !sawRunning {
+                    sawRunning = true
+                    cancelled = try await session.cancel(workspaceID: ws, sessionID: sid)
+                } else if sawRunning && u.info.status == "idle" {
+                    finishedIdle = true
+                    break
+                }
+            }
+        }
+        session.close()
+        emit(["ok": true, "sawRunning": sawRunning, "cancelled": cancelled, "finishedIdle": finishedIdle])
+
+    case "term-watch":
+        guard let ws = option("--workspace"), let sid = option("--session") else {
+            throw ProbeError(message: "term-watch needs --workspace and --session")
+        }
+        let sendText = option("--send")
+        let expectSub = option("--expect")
+        let timeout = Double(option("--timeout") ?? "20") ?? 20
+        let session = try await connectFirst(local)
+        let inbox = Inbox()
+        session.onNotification { inbox.push($0) }
+        session.onClose { _ in inbox.close() }
+
+        let initial = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
+        let screen = TerminalScreen(cols: max(initial.cols, 1), rows: max(initial.rows, 1))
+        if let d = initial.data { screen.feed(d) }
+        let initialText = screen.plainText
+        var frames = 0
+        var lastSeq = initial.seq
+        var exitedSeen = false
+        if let text = sendText {
+            _ = try await session.send(workspaceID: ws, sessionID: sid, text: text)
+        }
+        if expectSub != nil {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                if let sub = expectSub, screen.plainText.contains(sub), (sendText == nil || frames > 0) {
+                    break
+                }
+                guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
+                if case .terminalFrame(let f) = n, f.sessionId == sid, f.seq > lastSeq {
+                    lastSeq = f.seq
+                    frames += 1
+                    if f.cols > 0 && f.rows > 0 { screen.resize(cols: f.cols, rows: f.rows) }
+                    if let d = f.data { screen.feed(d) }
+                    if f.exited == true { exitedSeen = true }
+                    if let sub = expectSub, screen.plainText.contains(sub) { break }
+                }
+            }
+        }
+        _ = try? await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false)
+        let finalText = screen.plainText
+        session.close()
+        emit(["ok": true, "transport": transportJSON(session.transport),
+              "alive": initial.alive, "cols": initial.cols, "rows": initial.rows,
+              "initialSeq": initial.seq, "lastSeq": lastSeq, "frames": frames,
+              "exitedSeen": exitedSeen, "initialText": initialText, "finalText": finalText])
+
+    case "term-readonly":
+        guard let ws = option("--workspace"), let sid = option("--session") else {
+            throw ProbeError(message: "term-readonly needs --workspace and --session")
+        }
+        let approvalID = option("--approval-id")
+        let session = try await connectFirst(local)
+        let snap = try await session.snapshot()
+        let tr = try await session.transcript(workspaceID: ws, taskID: sid)
+        let watched = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
+        let screen = TerminalScreen(cols: max(watched.cols, 1), rows: max(watched.rows, 1))
+        if let d = watched.data { screen.feed(d) }
+        _ = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false)
+
+        func rpcCodeOf(_ op: () async throws -> Void) async -> Int {
+            do {
+                try await op()
+                return 0
+            } catch AlcoveError.rpc(let code, _) {
+                return code
+            } catch {
+                return -1
+            }
+        }
+        let sendCode = await rpcCodeOf { _ = try await session.send(workspaceID: ws, sessionID: sid, text: "forbidden") }
+        let cancelCode = await rpcCodeOf { _ = try await session.cancel(workspaceID: ws, sessionID: sid) }
+        let approveCode = await rpcCodeOf {
+            try await session.answerApproval(requestID: approvalID ?? "term-ask-fake", outcome: "allowed-once")
+        }
+        let questionCode = await rpcCodeOf {
+            try await session.answerQuestion(requestID: "term-q-fake", answers: [QuestionAnswer(id: "0", selected: ["x"])])
+        }
+        session.close()
+        emit(["ok": true, "role": snap.role, "transcriptFound": tr.found,
+              "watchText": screen.plainText, "sendCode": sendCode,
+              "cancelCode": cancelCode, "approveCode": approveCode, "questionCode": questionCode])
 
     default:
         throw ProbeError(message: "unknown command \(command)")

@@ -39,6 +39,7 @@ import (
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -135,6 +136,10 @@ type termState struct {
 	cmdLoading bool
 	// attach are the images to go with the next message.
 	attach []string
+	// convSeq increases monotonically whenever conv.Entries changes, so
+	// remote controllers can tell a newer snapshot from an older one even
+	// when a tool result updates an existing entry in place.
+	convSeq int
 }
 
 type termPending struct {
@@ -256,6 +261,10 @@ func (s *Shell) reloadTranscript(v *wsView, tk *taskView) {
 // showConversation puts the conversation's entries on the task view.
 func (s *Shell) showConversation(v *wsView, tk *taskView) {
 	ts := tk.term
+	ts.convSeq++
+	if ts.convSeq < len(ts.conv.Entries) {
+		ts.convSeq = len(ts.conv.Entries)
+	}
 	tk.session.Entries = ts.conv.Entries
 	if ts.conv.Unreadable() && ts.unreadable == "" {
 		ts.unreadable = fmt.Sprintf("这个 %s 版本的转录格式 Alcove 读不懂，已换成终端视图；终端照常可用。", termsess.Title(tk.meta.Terminal.Program))
@@ -276,11 +285,17 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 			}
 		}
 	}
+	titleChanged := false
 	if title != "" && title != tk.meta.Title {
 		tk.meta.Title = title
 		s.saveTask(v, tk)
+		titleChanged = true
 	}
 	s.resolvePending(v, tk)
+	s.notifyTerminalRemote(v, tk, true)
+	if titleChanged && s.App != nil {
+		s.App.BroadcastTerminalStateChanged("terminal.title")
+	}
 }
 
 // newTerminal adds a terminal session running program to v and starts it;
@@ -300,6 +315,9 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 	tk.term.conv = termsess.NewConversation(program)
 	v.current = id
 	s.focus(v.ws.ID)
+	if s.App != nil {
+		s.App.BroadcastTerminalStateChanged("terminal.created")
+	}
 	s.launchTerminal(v, tk, false, worktree, first)
 	return tk
 }
@@ -457,6 +475,10 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	tk.meta.UpdatedAt = time.Now().UTC()
 	s.saveTask(v, tk)
 	s.saveTerminalManifest(v, tk)
+	s.notifyTerminalRemote(v, tk, true)
+	if s.App != nil {
+		s.App.BroadcastTerminalStateChanged("terminal.started")
+	}
 	if meta.Program != termsess.Shell {
 		go s.followTranscript(v, tk, gen, ts.stop)
 		go func(stop chan struct{}) {
@@ -506,12 +528,15 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 						if ts.needsTerminal && ts.why == startup {
 							ts.needsTerminal, ts.why = false, ""
 						}
+						s.notifyTerminalRemote(v, tk, false)
 					}
 					switch dialog := codexDialog(screen); {
 					case dialog && !ts.needsTerminal && !s.termAsking(v, tk):
 						ts.needsTerminal, ts.why = true, codexWaits
+						s.notifyTerminalRemote(v, tk, false)
 					case !dialog && ts.needsTerminal && ts.why == codexWaits:
 						ts.needsTerminal, ts.why = false, ""
+						s.notifyTerminalRemote(v, tk, false)
 					}
 				})
 				if done {
@@ -676,6 +701,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		}
 		s.saveTask(v, tk)
 		s.saveTerminalManifest(v, tk)
+		s.notifyTerminalRemote(v, tk, false)
 		h.Abstain()
 	case "UserPromptSubmit":
 		ts.sessionStarted = true
@@ -683,6 +709,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		tk.session.Status = "running"
 		tk.meta.UpdatedAt = time.Now().UTC()
 		s.saveTask(v, tk)
+		s.notifyTerminalRemote(v, tk, false)
 		h.Abstain()
 	case "Stop":
 		tk.session.Status = "idle"
@@ -691,6 +718,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		s.saveTask(v, tk)
 		s.staleFiles(ts.dir)
 		ts.changesAt = time.Time{}
+		s.notifyTerminalRemote(v, tk, false)
 		h.Abstain()
 	case "Notification":
 		typ := h.Field("notification_type")
@@ -704,11 +732,13 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		default:
 			ts.needsTerminal = true
 			ts.why = msg
+			s.notifyTerminalRemote(v, tk, false)
 		}
 	case "PreToolUse":
 		// A choice is answered on a card (phase 2); a plan to approve, or
 		// a choice the card cannot show, in a dialog of the TUI's own.
 		if h.Field("tool_name") == "AskUserQuestion" && termView(tk) == viewConversation && s.terminalQuestion(v, tk, h) {
+			s.notifyTerminalRemote(v, tk, false)
 			return
 		}
 		h.Abstain()
@@ -719,9 +749,11 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		default:
 			ts.why = "在终端里回答它的提问"
 		}
+		s.notifyTerminalRemote(v, tk, false)
 	case "PostToolUse":
 		h.Abstain()
 		ts.needsTerminal, ts.why = false, ""
+		s.notifyTerminalRemote(v, tk, false)
 	case "PermissionRequest":
 		tool := h.Field("tool_name")
 		var p struct {
@@ -733,11 +765,33 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 			req:  alrt.ApprovalRequest{RequestID: reqID, SessionID: tk.meta.ID, ToolName: tool, Reason: permissionReason(tool, p.Input)},
 			term: &termAsk{tk: tk, hook: h, tool: tool, input: p.Input, asked: len(ts.conv.Entries), entry: openCall(ts.conv.Entries, tool)}}
 		v.approvals = append(v.approvals, a)
+		remoteReq := a.req
+		remoteReq.Reason = remotePermissionReason(meta.Program, tool, p.Input)
+		var remoteCh <-chan app.RemoteApprovalAnswer
+		var finishRemote func() (app.RemoteApprovalAnswer, bool)
+		if s.App != nil {
+			remoteCh, finishRemote = s.App.TrackExternalApproval(v.ws.ID, a.runtimeID, remoteReq)
+		}
+		s.notifyTerminalRemote(v, tk, false)
 		go func() {
 			select {
 			case out := <-a.answer:
-				s.post(func() { s.withLocalState(func() { s.terminalAnswered(v, tk, a, out) }) })
+				device := ""
+				if finishRemote != nil {
+					if ans, remoteWon := finishRemote(); remoteWon {
+						out, device = ans.Outcome, ans.DeviceName
+					}
+				}
+				s.post(func() { s.withLocalState(func() { s.terminalAnswered(v, tk, a, out, device) }) })
+			case ans := <-remoteCh:
+				if finishRemote != nil {
+					finishRemote()
+				}
+				s.post(func() { s.withLocalState(func() { s.terminalAnswered(v, tk, a, ans.Outcome, ans.DeviceName) }) })
 			case <-a.cancel:
+				if finishRemote != nil {
+					finishRemote()
+				}
 			}
 		}()
 	default:
@@ -750,7 +804,7 @@ const answerInTerminal = "terminal"
 
 // terminalAnswered gives a permission request the user's answer (UI
 // thread): the hook's output, a decision row, and the card gone.
-func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out string) {
+func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, device string) {
 	ta := a.term
 	for i, x := range v.approvals {
 		if x == a {
@@ -758,7 +812,10 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out strin
 			break
 		}
 	}
-	d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: a.req.RequestID, Tool: ta.tool, Input: ta.input, Device: s.localDeviceName()}
+	if device == "" {
+		device = s.localDeviceName()
+	}
+	d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: a.req.RequestID, Tool: ta.tool, Input: ta.input, Device: device}
 	switch out {
 	case alrt.AllowedOnce:
 		ta.hook.Answer(termsess.PermissionAnswer(true, ""))
@@ -774,8 +831,10 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out strin
 			tk.term.pending = append(tk.term.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, after: ta.asked, entry: ta.entry})
 			s.setTermView(v, tk, viewTerminal)
 		}
+		s.notifyTerminalRemote(v, tk, false)
 		return
 	}
+	s.notifyTerminalRemote(v, tk, false)
 	rec := tk.term.rec
 	s.termWrite(func() { rec.Decide(d) })
 }
@@ -887,6 +946,7 @@ func (s *Shell) terminalAttention(v *wsView, tk *taskView, gen int, what string)
 	}
 	ts.needsTerminal = true
 	ts.why = what
+	s.notifyTerminalRemote(v, tk, false)
 }
 
 // terminalExited is the program's end (UI thread).
@@ -945,6 +1005,10 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	s.saveTask(v, tk)
 	s.saveTerminalManifest(v, tk)
 	s.saveTerminalConversation(tk)
+	s.notifyTerminalRemote(v, tk, true)
+	if s.App != nil {
+		s.App.BroadcastTerminalStateChanged("terminal.exited")
+	}
 	s.staleFiles(ts.dir)
 	// A task it held (在终端里打开) is the task's again, once the program
 	// let go of the agent session.
@@ -1036,6 +1100,7 @@ func (s *Shell) setTermView(v *wsView, tk *taskView, view string) {
 	}
 	tk.meta.Terminal.View = view
 	s.saveTask(v, tk)
+	s.notifyTerminalRemote(v, tk, false)
 }
 
 // RunningTerminals counts the terminal sessions whose program runs, for
@@ -1059,6 +1124,7 @@ func (s *Shell) RunningTerminals() int {
 // HangUpTerminals ends every running terminal session, keeping each one's
 // scrollback and record, before Alcove quits.
 func (s *Shell) HangUpTerminals() {
+	s.stopAllTerminalWatchers()
 	s.mu.Lock()
 	s.withLocalState(func() {
 		for _, v := range s.views {

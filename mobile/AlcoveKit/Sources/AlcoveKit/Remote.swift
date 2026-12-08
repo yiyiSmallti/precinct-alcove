@@ -188,6 +188,13 @@ public final class RemoteSession: @unchecked Sendable {
         _ = try await rpc.call(RemoteMethod.runtimeStop, P(key: key), as: RPCConnection.Empty.self)
     }
 
+    /// Subscribes or unsubscribes to read-only Mirror VT frames of a terminal
+    /// session (ADR 0014 phase 3).
+    public func watchTerminal(workspaceID: String, sessionID: String, watch: Bool) async throws -> TerminalWatchResponse {
+        struct P: Encodable { var workspaceId: String; var sessionId: String; var watch: Bool }
+        return try await rpc.call(RemoteMethod.terminalWatch, P(workspaceId: workspaceID, sessionId: sessionID, watch: watch), as: TerminalWatchResponse.self)
+    }
+
     // MARK: projects and settings
 
     /// The folders in path on the desktop; nil is its home folder.

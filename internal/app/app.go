@@ -340,6 +340,9 @@ type App struct {
 	// of bots working on this device changed (the UI's redraw hook); set
 	// it before Start.
 	OnBots func()
+	// Terminals bridges live terminal sessions (owned by the UI shell) with
+	// remote-control RPCs and snapshots (ADR 0014 phase 3).
+	Terminals TerminalHost
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.

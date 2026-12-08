@@ -141,9 +141,11 @@ type Shell struct {
 
 	palette     paletteState    // the command palette (⌘K)
 	slipTarget  any             // the slip ⌘↵ answers on the page shown: *approval or *question
-	pendingUndo *undoState      // a removal that can still be undone
-	hiddenWS    map[string]bool // workspaces removed on screen, waiting on their undo
-	hiddenTasks map[string]bool // tasks so removed, by workspace id + "\x00" + task id
+	pendingUndo  *undoState                    // a removal that can still be undone
+	hiddenWS     map[string]bool               // workspaces removed on screen, waiting on their undo
+	hiddenTasks  map[string]bool               // tasks so removed, by workspace id + "\x00" + task id
+	termWatchMu  sync.Mutex                    // guards termWatchers
+	termWatchers map[termWatcherKey]*termWatcher
 }
 
 // wsView is one workspace: its tasks, the runtime they run in, and the
@@ -238,10 +240,14 @@ type credForm struct {
 
 // New returns a shell for a; call Load once a is started.
 func New(a *app.App) *Shell {
-	return &Shell{App: a, Lang: "zh", views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{}, panelDetails: map[string]bool{},
+	s := &Shell{App: a, Lang: "zh", views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{}, panelDetails: map[string]bool{},
 		contribs: map[string]sidecar.Contribution{}, browsers: map[string]*browserTab{},
 		pluginsState: pluginsState{sidecars: map[string]sidecar.Status{}, busy: map[string]bool{},
 			forms: map[string]*settingsForm{}, chats: map[string]*chat{}, cards: map[string]*contribCard{}}}
+	if a != nil {
+		a.Terminals = s
+	}
+	return s
 }
 
 func (s *Shell) post(fn func()) {
@@ -272,10 +278,14 @@ func (s *Shell) now(fn func()) {
 // meanwhile, and falls back to the first workspace or the settings page if
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
+	if s.App != nil {
+		s.App.Terminals = s
+	}
 	if s.App != nil && s.App.Mesh != nil {
 		s.App.Mesh.OnPeersChanged = s.refreshPeers
 		s.App.Mesh.OnNotification = s.OnMeshNotification
 		s.App.Mesh.OnPeerConnected = s.OnMeshPeerConnected
+		s.App.Mesh.OnInboundClosed = s.stopTerminalWatchersForPeer
 	}
 	s.reload()
 	s.refreshPeers()

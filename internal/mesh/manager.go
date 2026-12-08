@@ -99,6 +99,10 @@ type Manager struct {
 	OnPeersChanged  func()
 	OnNotification  func(RemoteNotification)
 	OnPeerConnected func(deviceID, transport string, connected bool)
+	// OnInboundClosed is called when a peer has no remaining active inbound
+	// sessions, so host-side per-peer subscriptions (such as terminal mirrors)
+	// can be cleaned up.
+	OnInboundClosed func(deviceID string)
 	// HostNotification and HostPeerConnected are the host's own hooks
 	// (bots and the board, ADR 0012), called before the UI's above; set
 	// them before Start.
@@ -775,6 +779,18 @@ func (m *Manager) BroadcastNotification(method string, params any) {
 	}
 }
 
+// NotifyPeer enqueues a live notification to all active inbound sessions of
+// deviceID and reports whether at least one inbound session existed.
+func (m *Manager) NotifyPeer(deviceID, method string, params any) bool {
+	m.mu.Lock()
+	sessions := append([]*inboundSession(nil), m.inbound[deviceID]...)
+	m.mu.Unlock()
+	for _, s := range sessions {
+		s.enqueue(method, params)
+	}
+	return len(sessions) > 0
+}
+
 // handshakeAuthInfo returns, from one snapshot under m.mu, the account claim
 // presented in a handshake, the account secret and, when withProof is set,
 // a proof claim that also carries the identity provider token. The proof
@@ -1119,11 +1135,17 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 				break
 			}
 		}
+		closedAll := false
 		if len(m.inbound[authorizedPeer.DeviceID]) == 0 {
 			delete(m.inbound, authorizedPeer.DeviceID)
+			closedAll = true
 		}
+		onClosed := m.OnInboundClosed
 		m.mu.Unlock()
 		_ = sc.Close()
+		if closedAll && onClosed != nil {
+			onClosed(authorizedPeer.DeviceID)
+		}
 		m.notifyPeersChanged()
 	}()
 

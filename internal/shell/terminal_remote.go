@@ -1,0 +1,437 @@
+package shell
+
+// Terminal sessions over the encrypted mesh channel (ADR 0014 phase 3):
+// exposes live terminal sessions to remote controllers (mobile) so they can
+// read the conversation view, answer PermissionRequest/AskUserQuestion hooks,
+// send messages or stop a turn, and watch the raw terminal screen read-only
+// via MyGo's terminal.Mirror over alcove-e2ee/1.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	vterm "github.com/egoist/mygo/plugins/terminal"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
+)
+
+type termWatcherKey struct {
+	peerID    string
+	wsID      string
+	sessionID string
+}
+
+type termWatcher struct {
+	mirror *vterm.Mirror
+	stop   chan struct{}
+	once   sync.Once
+}
+
+func (w *termWatcher) close() {
+	w.once.Do(func() {
+		close(w.stop)
+		if w.mirror != nil {
+			w.mirror.Close()
+		}
+	})
+}
+
+// termConversationSnapshot returns an events.Snapshot for tk's conversation
+// with a monotonically increasing Seq (must be called under s.mu).
+func (s *Shell) termConversationSnapshot(tk *taskView) events.Snapshot {
+	ts := tk.term
+	seq := 0
+	if ts != nil {
+		seq = ts.convSeq
+		if seq < len(ts.conv.Entries) {
+			seq = len(ts.conv.Entries)
+		}
+	}
+	snap := events.Snapshot{Title: tk.meta.Title, Seq: seq}
+	if ts != nil && ts.conv != nil {
+		for _, e := range ts.conv.Entries {
+			c := *e
+			c.Key = ""
+			snap.Entries = append(snap.Entries, c)
+		}
+	}
+	return snap
+}
+
+// termRemoteInfo summarizes a terminal session's live state for remote
+// controllers (must be called under s.mu).
+func (s *Shell) termRemoteInfo(v *wsView, tk *taskView) mesh.TerminalSessionInfo {
+	meta := tk.meta.Terminal
+	ts := tk.term
+	info := mesh.TerminalSessionInfo{
+		WorkspaceID: v.ws.ID,
+		SessionID:   tk.meta.ID,
+		Program:     meta.Program,
+		Status:      "exited",
+	}
+	if ts == nil {
+		if s.App != nil {
+			_, info.HasHistory = s.App.LoadTerminalHistory(tk.meta.ID)
+		}
+		return info
+	}
+	info.Alive = ts.term != nil
+	info.NeedsTerminal = ts.needsTerminal
+	info.Why = ts.why
+	info.Unreadable = ts.unreadable
+	info.Ready = ts.term != nil && ts.sessionStarted && !ts.needsTerminal
+	if ts.term != nil {
+		info.Cols, info.Rows = ts.term.Size()
+	} else if s.App != nil {
+		_, info.HasHistory = s.App.LoadTerminalHistory(tk.meta.ID)
+	}
+	switch {
+	case ts.launching:
+		info.Status = "launching"
+	case ts.term == nil:
+		info.Status = "exited"
+	case v.waiting(tk):
+		info.Status = "waiting"
+	case tk.session.Running():
+		info.Status = "running"
+	default:
+		info.Status = "idle"
+	}
+	return info
+}
+
+// notifyTerminalRemote pushes a terminal session's current state (and, when
+// includeSnapshot is set, its conversation entries) to connected controllers.
+// Must be called under s.mu.
+func (s *Shell) notifyTerminalRemote(v *wsView, tk *taskView, includeSnapshot bool) {
+	if s.App == nil || v == nil || tk == nil || !tk.isTerminal() {
+		return
+	}
+	info := s.termRemoteInfo(v, tk)
+	var snap *events.Snapshot
+	if includeSnapshot && tk.meta.Terminal.Program != termsess.Shell {
+		cp := s.termConversationSnapshot(tk)
+		snap = &cp
+	}
+	s.App.BroadcastTerminalUpdate(v.ws.ID, tk.meta.ID, info, snap)
+}
+
+// remotePermissionReason formats a terminal PermissionRequest's reason for
+// remote controllers (mobile ApprovalCard splits on "：" into summary + code).
+func remotePermissionReason(program, tool string, input json.RawMessage) string {
+	base := permissionReason(tool, input)
+	var m map[string]any
+	_ = json.Unmarshal(input, &m)
+	str := func(k string) string { x, _ := m[k].(string); return strings.TrimSpace(x) }
+	detail := ""
+	switch {
+	case str("command") != "":
+		detail = clip(str("command"), 2000)
+	case str("file_path") != "":
+		detail = str("file_path")
+	case str("plan") != "":
+		detail = clip(str("plan"), 2000)
+	}
+	if base != "" && detail != "" {
+		return base + "：" + detail
+	}
+	if detail != "" {
+		return termsess.Title(program) + " 在终端里请求：" + detail
+	}
+	if base != "" {
+		return base
+	}
+	return termsess.Title(program) + " 在终端里请求权限"
+}
+
+// RemoteTerminalInfos implements app.TerminalHost.
+func (s *Shell) RemoteTerminalInfos() []mesh.TerminalSessionInfo {
+	var out []mesh.TerminalSessionInfo
+	s.now(func() {
+		s.withLocalState(func() {
+			for _, v := range s.views {
+				for _, tk := range v.tasks {
+					if tk.isTerminal() {
+						out = append(out, s.termRemoteInfo(v, tk))
+					}
+				}
+			}
+		})
+	})
+	return out
+}
+
+// RemoteTerminalSnapshot implements app.TerminalHost.
+func (s *Shell) RemoteTerminalSnapshot(wsID, sessionID string) (events.Snapshot, bool) {
+	var snap events.Snapshot
+	found := false
+	s.now(func() {
+		s.withLocalState(func() {
+			v := s.views[wsID]
+			if v == nil {
+				return
+			}
+			tk := v.tasks[sessionID]
+			if tk == nil || !tk.isTerminal() || tk.term == nil || tk.term.conv == nil {
+				return
+			}
+			if len(tk.term.conv.Entries) == 0 && tk.term.term == nil {
+				return // fall back to saved conversation.json if not loaded yet
+			}
+			snap = s.termConversationSnapshot(tk)
+			found = true
+		})
+	})
+	return snap, found
+}
+
+// RemoteTerminalSend implements app.TerminalHost: pastes text + Enter into a
+// live terminal session's TUI, obeying the same guards as desktop's composer.
+func (s *Shell) RemoteTerminalSend(_ context.Context, wsID, sessionID, text string) error {
+	var err error
+	s.now(func() {
+		s.withLocalState(func() {
+			v := s.views[wsID]
+			if v == nil {
+				err = errors.New("找不到工作区")
+				return
+			}
+			tk := v.tasks[sessionID]
+			if tk == nil || !tk.isTerminal() {
+				err = errors.New("找不到终端会话")
+				return
+			}
+			if tk.meta.Terminal.Program == termsess.Shell {
+				err = errors.New("普通终端暂不支持从手机发送输入")
+				return
+			}
+			ts := tk.term
+			switch {
+			case ts == nil || ts.term == nil:
+				err = errors.New("终端会话已退出，请在电脑上点「继续」重新打开")
+				return
+			case ts.needsTerminal:
+				why := "终端正在等待操作，请在电脑终端里处理"
+				if ts.why != "" {
+					why += "：" + ts.why
+				}
+				err = errors.New(why)
+				return
+			case !ts.sessionStarted:
+				err = fmt.Errorf("%s 正在启动，准备好就能发", termsess.Title(tk.meta.Terminal.Program))
+				return
+			}
+			s.terminalSend(v, tk, text)
+		})
+	})
+	return err
+}
+
+// RemoteTerminalStop implements app.TerminalHost: sends the interrupt key (Esc)
+// to a live terminal session.
+func (s *Shell) RemoteTerminalStop(_ context.Context, wsID, sessionID string) (bool, error) {
+	stopped := false
+	s.now(func() {
+		s.withLocalState(func() {
+			v := s.views[wsID]
+			if v == nil {
+				return
+			}
+			tk := v.tasks[sessionID]
+			if tk == nil || !tk.isTerminal() || tk.term == nil || tk.term.term == nil {
+				return
+			}
+			s.terminalStop(tk)
+			stopped = true
+		})
+	})
+	return stopped, nil
+}
+
+// RemoteTerminalWatch implements app.TerminalHost: subscribes or unsubscribes a
+// remote peer to read-only Mirror VT frames of a terminal session.
+func (s *Shell) RemoteTerminalWatch(_ context.Context, peerID, wsID, sessionID string, watch bool) (mesh.TerminalWatchResponse, error) {
+	key := termWatcherKey{peerID: peerID, wsID: wsID, sessionID: sessionID}
+	s.stopTerminalWatcher(key)
+	if !watch {
+		return mesh.TerminalWatchResponse{WorkspaceID: wsID, SessionID: sessionID}, nil
+	}
+
+	var term *vterm.Terminal
+	var found bool
+	s.now(func() {
+		s.withLocalState(func() {
+			if v := s.views[wsID]; v != nil {
+				if tk := v.tasks[sessionID]; tk != nil && tk.isTerminal() {
+					found = true
+					if tk.term != nil {
+						term = tk.term.term
+					}
+				}
+			}
+		})
+	})
+	if !found && s.App != nil {
+		if saved, ok := s.App.Tasks.Get(wsID, sessionID); ok && saved.IsTerminal() {
+			found = true
+		}
+	}
+	if !found {
+		return mesh.TerminalWatchResponse{}, errors.New("找不到终端会话")
+	}
+
+	if term == nil {
+		var hist []byte
+		if s.App != nil {
+			hist, _ = s.App.LoadTerminalHistory(sessionID)
+		}
+		return mesh.TerminalWatchResponse{
+			WorkspaceID: wsID,
+			SessionID:   sessionID,
+			Alive:       false,
+			Cols:        80,
+			Rows:        24,
+			Data:        hist,
+			Seq:         1,
+		}, nil
+	}
+
+	m, err := term.NewMirror()
+	if err != nil {
+		return mesh.TerminalWatchResponse{}, fmt.Errorf("打开终端镜像失败：%w", err)
+	}
+	cols, rows := term.Size()
+	if cols <= 0 {
+		cols = 80
+	}
+	if rows <= 0 {
+		rows = 24
+	}
+	frame, _ := m.Frame()
+
+	w := &termWatcher{mirror: m, stop: make(chan struct{})}
+	s.termWatchMu.Lock()
+	if s.termWatchers == nil {
+		s.termWatchers = map[termWatcherKey]*termWatcher{}
+	}
+	if prev := s.termWatchers[key]; prev != nil {
+		prev.close()
+	}
+	s.termWatchers[key] = w
+	s.termWatchMu.Unlock()
+
+	go s.runTerminalWatcher(key, w, term)
+
+	return mesh.TerminalWatchResponse{
+		WorkspaceID: wsID,
+		SessionID:   sessionID,
+		Alive:       true,
+		Cols:        cols,
+		Rows:        rows,
+		Data:        frame,
+		Seq:         1,
+	}, nil
+}
+
+func (s *Shell) runTerminalWatcher(key termWatcherKey, w *termWatcher, term *vterm.Terminal) {
+	defer func() {
+		s.removeTerminalWatcher(key, w)
+		w.close()
+	}()
+	tick := time.NewTicker(60 * time.Millisecond)
+	defer tick.Stop()
+	seq := uint64(1)
+	sendFrame := func(data []byte, exited bool) bool {
+		if len(data) == 0 && !exited {
+			return true
+		}
+		cols, rows := term.Size()
+		if cols <= 0 {
+			cols = 80
+		}
+		if rows <= 0 {
+			rows = 24
+		}
+		seq++
+		if s.App == nil {
+			return false
+		}
+		return s.App.NotifyTerminalFrame(key.peerID, mesh.TerminalFramePush{
+			WorkspaceID: key.wsID,
+			SessionID:   key.sessionID,
+			Cols:        cols,
+			Rows:        rows,
+			Data:        data,
+			Seq:         seq,
+			Exited:      exited,
+		})
+	}
+	for {
+		select {
+		case <-w.stop:
+			return
+		case <-term.Done():
+			final, _ := w.mirror.Frame()
+			sendFrame(final, true)
+			return
+		case <-tick.C:
+			frame, _ := w.mirror.Frame()
+			if len(frame) > 0 && !sendFrame(frame, false) {
+				return
+			}
+		}
+	}
+}
+
+func (s *Shell) stopTerminalWatcher(key termWatcherKey) {
+	s.termWatchMu.Lock()
+	w := s.termWatchers[key]
+	delete(s.termWatchers, key)
+	s.termWatchMu.Unlock()
+	if w != nil {
+		w.close()
+	}
+}
+
+func (s *Shell) removeTerminalWatcher(key termWatcherKey, w *termWatcher) {
+	s.termWatchMu.Lock()
+	if s.termWatchers[key] == w {
+		delete(s.termWatchers, key)
+	}
+	s.termWatchMu.Unlock()
+}
+
+func (s *Shell) stopTerminalWatchersForPeer(peerID string) {
+	var closing []*termWatcher
+	s.termWatchMu.Lock()
+	for k, w := range s.termWatchers {
+		if k.peerID == peerID {
+			closing = append(closing, w)
+			delete(s.termWatchers, k)
+		}
+	}
+	s.termWatchMu.Unlock()
+	for _, w := range closing {
+		w.close()
+	}
+}
+
+func (s *Shell) stopAllTerminalWatchers() {
+	var closing []*termWatcher
+	s.termWatchMu.Lock()
+	for k, w := range s.termWatchers {
+		closing = append(closing, w)
+		delete(s.termWatchers, k)
+	}
+	s.termWatchMu.Unlock()
+	for _, w := range closing {
+		w.close()
+	}
+}

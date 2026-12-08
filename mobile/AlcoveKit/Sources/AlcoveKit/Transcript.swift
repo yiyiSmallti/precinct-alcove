@@ -645,8 +645,9 @@ public final class TranscriptSession {
     }
 
     /// Replaces the entries with a saved transcript. Calls that never
-    /// finished show as such.
-    public func restore(_ snap: TranscriptSnapshot) {
+    /// finished show as such unless alive is true (a live terminal session
+    /// whose tool call is still in progress or awaiting confirmation).
+    public func restore(_ snap: TranscriptSnapshot, alive: Bool = false) {
         reset()
         title = snap.title ?? ""
         seq = snap.seq
@@ -663,12 +664,14 @@ public final class TranscriptSession {
             e.agentStatus = d.agentStatus ?? ""
             e.agentSteps = d.agentSteps ?? 0
             e.agentResult = d.agentResult ?? ""
-            if e.kind == .tool, !e.done {
-                e.done = true
-                e.isError = true
-                if e.result.isEmpty { e.result = "没有结果（运行时已退出）" }
+            if !alive {
+                if e.kind == .tool, !e.done {
+                    e.done = true
+                    e.isError = true
+                    if e.result.isEmpty { e.result = "没有结果（运行时已退出）" }
+                }
+                if e.agentStatus == "running" { e.agentStatus = "stopped" }
             }
-            if e.agentStatus == "running" { e.agentStatus = "stopped" }
             add(e)
         }
     }
