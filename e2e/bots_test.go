@@ -721,6 +721,39 @@ func TestBots(t *testing.T) {
 		r.skip("链深度上限", "没有提议卡片可挂")
 	}
 
+	// B2 · 4: the owner reassigns a card to another bot here (not Index):
+	// the action returns, and the board still answers after it.
+	if proposal.ID != "" {
+		type res struct {
+			c   board.Card
+			err error
+		}
+		done := make(chan res, 1)
+		go func() {
+			c, err := devA.CardAction(ctx, mesh.CardUpdateRequest{ID: proposal.ID, Action: "assign", Assignee: "alpha"})
+			done <- res{c, err}
+		}()
+		var got board.Card
+		select {
+		case x := <-done:
+			got, err = x.c, x.err
+			if err == nil && (got.Assignee != "alpha" || got.State != board.Proposed) {
+				err = fmt.Errorf("reassigned %+v", got)
+			}
+		case <-time.After(10 * time.Second):
+			err = fmt.Errorf("assign did not return in 10s")
+		}
+		if err == nil {
+			if c, gerr := devA.Board.Get(proposal.ID); gerr != nil || c.Assignee != "alpha" {
+				err = fmt.Errorf("board after assign: %+v %v", c, gerr)
+			}
+		}
+		r.step("主人把 beta 的提议卡片改派给 alpha（非 Index 的 bot）：操作即时返回，卡片改到 alpha、仍在「提议」，看板读写不卡住", err, got.Assignee)
+		if err != nil {
+			return
+		}
+	}
+
 	// B2 · 8: a schedule trigger makes its card once its time has come.
 	before, _ := devA.Board.List()
 	clockOffset.Store(int64(2 * time.Hour))

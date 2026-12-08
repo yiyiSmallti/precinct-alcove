@@ -148,17 +148,26 @@ func (c *Cron) dayMatches(t time.Time) bool {
 func (c *Cron) Next(t time.Time) time.Time {
 	t = t.In(c.loc).Truncate(time.Minute).Add(time.Minute)
 	end := t.AddDate(4, 0, 0)
+	// A local time in a daylight-saving gap normalizes to one before it
+	// (02:00 on a spring-forward day may come back as 01:00): step on by a
+	// minute then, so the search always moves forward.
+	step := func(n time.Time) time.Time {
+		if !n.After(t) {
+			return t.Add(time.Minute)
+		}
+		return n
+	}
 	for t.Before(end) {
 		if c.mon&(1<<uint(t.Month())) == 0 {
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, c.loc)
+			t = step(time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, c.loc))
 			continue
 		}
 		if !c.dayMatches(t) {
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, c.loc)
+			t = step(time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, c.loc))
 			continue
 		}
 		if c.hour&(1<<uint(t.Hour())) == 0 {
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, c.loc)
+			t = step(time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, c.loc))
 			continue
 		}
 		if c.min&(1<<uint(t.Minute())) == 0 {

@@ -120,7 +120,7 @@ func (c *Chats) Upsert(home, bot string, m Message) (bool, error) {
 	}
 	conv.Messages = append(conv.Messages, m)
 	if len(conv.Messages) > MaxMessages {
-		conv.Messages = conv.Messages[len(conv.Messages)-MaxMessages:]
+		conv.Messages = trimHistory(conv.Messages, MaxMessages)
 	}
 	return true, c.saveLocked(conv)
 }
@@ -160,4 +160,19 @@ func (c *Chats) saveLocked(conv Conversation) error {
 		return err
 	}
 	return fsutil.WriteJSON(p, conv, 0o600)
+}
+
+// trimHistory drops the oldest messages down to max, except the owner's
+// messages not yet delivered: a local bot's have no outbox but this list.
+func trimHistory(msgs []Message, max int) []Message {
+	drop := len(msgs) - max
+	out := make([]Message, 0, len(msgs))
+	for _, m := range msgs {
+		if drop > 0 && !(m.From == "me" && m.Status == "queued") {
+			drop--
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }

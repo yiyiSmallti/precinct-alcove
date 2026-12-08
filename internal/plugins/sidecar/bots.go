@@ -123,7 +123,8 @@ func (m *Manager) CardAnswer(ctx context.Context, cardID, id, text string) error
 	return m.callBots(ctx, "onCardAnswer", map[string]any{"cardId": cardID, "id": id, "text": text})
 }
 
-// CardStopped tells the brain a card was taken from its bot or cancelled.
-func (m *Manager) CardStopped(ctx context.Context, cardID, reason string) error {
-	return m.callBots(ctx, "onCardStopped", map[string]any{"cardId": cardID, "reason": reason})
+// CardStopped tells the brain a card was taken from its bot or cancelled;
+// bot is the assignee whose Ticket stops.
+func (m *Manager) CardStopped(ctx context.Context, cardID, bot, reason string) error {
+	return m.callBots(ctx, "onCardStopped", map[string]any{"cardId": cardID, "bot": bot, "reason": reason})
 }

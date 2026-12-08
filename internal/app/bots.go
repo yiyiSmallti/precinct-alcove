@@ -691,12 +691,21 @@ func (a *App) deliverCard(ctx context.Context, c board.Card) {
 	if err := a.Sidecars.CardAssigned(cctx, c); err != nil {
 		return
 	}
+	// The owner may have cancelled or reassigned the card while it was on its
+	// way: its cancel or reassign saw it undelivered and sent no stop, so the
+	// brain that now has it is told to stop here.
+	stale := false
 	_, _ = a.Board.Update(c.ID, func(x *board.Card) error {
-		if x.Assignee == c.Assignee {
+		if x.Assignee == c.Assignee && !board.Terminal(x.State) {
 			x.Delivered = true
+		} else {
+			stale = true
 		}
 		return nil
 	})
+	if stale {
+		_ = a.Sidecars.CardStopped(cctx, c.ID, c.Assignee, "卡片已改派或取消")
+	}
 }
 
 func (a *App) deliverAnswer(ctx context.Context, cardID string, an board.Answer) {
@@ -908,13 +917,19 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	var stop, deliver bool
 	var oldAssignee string
 	var answer *board.Answer
+	// The assignee is resolved before the board's lock: findContact reads the
+	// board (localSummaries) and would wait on the lock Update holds.
+	var to mesh.BotSummary
+	if req.Action == "assign" {
+		var ok bool
+		to, ok = a.findContact(req.Assignee, a.Identity.ID)
+		if !ok || to.Home != a.Identity.ID {
+			return board.Card{}, errCard("改派只能改给住处在同一台设备上的 bot")
+		}
+	}
 	out, err := a.Board.Update(req.ID, func(c *board.Card) error {
 		switch req.Action {
 		case "assign":
-			to, ok := a.findContact(req.Assignee, a.Identity.ID)
-			if !ok || to.Home != a.Identity.ID {
-				return errCard("改派只能改给住处在同一台设备上的 bot")
-			}
 			if (c.State == board.Running || c.State == board.Planning) && !req.Force {
 				return errCard("running: 卡片正在进行，确认停下来再改派")
 			}
@@ -966,7 +981,7 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	go func() {
 		if stop {
 			cctx, cancel := context.WithTimeout(bg, 10*time.Second)
-			_ = a.Sidecars.CardStopped(cctx, out.ID, "reassigned from "+oldAssignee)
+			_ = a.Sidecars.CardStopped(cctx, out.ID, oldAssignee, "reassigned from "+oldAssignee)
 			cancel()
 		}
 		if deliver {
