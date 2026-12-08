@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -75,15 +76,13 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 							display(c, pal, "要做什么？", 32)
 							where := "在「" + name + "」里"
 							ui.Text(c, "描述一个任务，Alcove 会"+where+"动手完成；越界的操作会先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(520).LineHeight(1.5)
+							s.waitingHere(c, pal, v)
 						})
 					})
 				})
 			})
 			ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
-					if v.confirmRemove {
-						s.removeConfirm(c, pal, v)
-					}
 					s.homeLayerCompactCard(c, pal, v)
 					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
 						s.credentialHint(c, pal)
@@ -95,7 +94,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 						s.approvalCard(c, pal, v, a)
 					}
 					for _, q := range qs {
-						questionCard(c, pal, q)
+						s.questionCard(c, pal, q)
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
@@ -109,6 +108,44 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 			s.homePanel(c, pal, v)
 		}
 	})
+}
+
+// waitingHere is, on the new-task page, the workspace's tasks that wait
+// on the user, as one line that opens the first: what is here to pick up
+// before starting anew.
+func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
+	var first *taskView
+	n := 0
+	for _, tk := range ordered(v) {
+		if v.waiting(tk) {
+			if first == nil {
+				first = tk
+			}
+			n++
+		}
+	}
+	if first == nil {
+		return
+	}
+	label := "「" + clipRunes(taskTitle(first), 24) + "」等你" + v.waitWord(first)
+	if n > 1 {
+		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
+	}
+	b := ui.Row(c).Key("waiting-here").Margin(6, 0, 0).Height(30).Padding(0, 12, 0, 10).Gap(8).AlignItems(ui.Center).Radius(15).
+		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	if b.Hovered() {
+		b.Background(pal.waiting.Alpha(0.16))
+	} else {
+		b.Background(pal.waiting.Alpha(0.09))
+	}
+	b.Children(func() {
+		stateMark(c, pal, markWait)
+		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
+		ui.Icon(c, icForward).Size(12, 12).TextColor(c.Theme().TextMuted)
+	})
+	if b.Clicked() {
+		s.openTask(v, first.meta.ID)
+	}
 }
 
 // homePanelShown reports whether the home's side panel shows: unless the
@@ -160,8 +197,8 @@ func (s *Shell) homePanel(c *ui.Context, pal *palette, v *wsView) {
 
 // homeMenu is the title bar's 更多: an organization workspace's pages from
 // its owner plugin, session-layer cleanup, and removing the workspace,
-// which asks once more over the composer. The default folder is moved in
-// settings, not removed.
+// which goes at once with 撤销 for a few seconds. The default folder is
+// moved in settings, not removed.
 func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	owner := v.ws.OwnerName()
 	var pages []sidecar.Contribution
@@ -196,27 +233,8 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 				v.layer.compactNote = ""
 			}
 		}
-		if removable && m.Item("移除工作区…").Chosen() {
-			v.confirmRemove = true
-		}
-	})
-}
-
-// removeConfirm asks once more before removing the workspace from Alcove.
-func (s *Shell) removeConfirm(c *ui.Context, pal *palette, v *wsView) {
-	t := c.Theme()
-	ui.Row(c).Key("remove-ws").Gap(12).Padding(12, 14).Radius(12).AlignItems(ui.Center).Background(t.Danger.Alpha(0.06).Over(pal.content)).Border(1, t.Danger.Alpha(0.25)).Children(func() {
-		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Danger)
-		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, "从 Alcove 移除这个工作区？").FontSize(13).FontWeight(600)
-			ui.Text(c, "它的任务记录一并移除，文件夹里的文件保留。").FontSize(12.5).TextColor(t.TextMuted)
-		})
-		if flatButton(c, "取消").Clicked() {
-			v.confirmRemove = false
-		}
-		if styledButton(c, "确认移除", "danger").Clicked() {
-			v.confirmRemove = false
-			s.removeWorkspace(v.ws.ID)
+		if removable && m.Item("移除工作区").Chosen() {
+			s.removeWorkspaceUndoable(v)
 		}
 	})
 }

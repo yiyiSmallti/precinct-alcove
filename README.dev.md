@@ -71,6 +71,10 @@ ALCOVE_SIGN="Apple Development: …" installer/build.sh   # 用固定证书签�
 
 `installer/stage-plugins.sh` 从 `DOVETAIL_DIR` 构建 dovetail、daily、cloister，从 `RUNTIMES_DIR` 构建 pi、codex、dsh。两者默认取相邻的 `../precinct-dovetail` 和 `../precinct-runtimes`。六个 tgz 使用同一把第一方私钥签名，随各自的 `.tgz.sig` 放入 `runtime/plugins/`。dsh 插件只带适配器、边车和 bridge，首次使用时可下载校验后的 dsh 本体或选择已安装的本机命令。
 
+mygo 打出的 `.dmg` 窗口是白底，所以 `installer/build.sh` 让 mygo 跳过 `.dmg`（`-skip-dmg`），再用 `installer/dmg/relayout.sh` 从 `build/<平台>/Alcove.app` 按 `installer/dmg/settings.py` 打 `.dmg`：背景是 `installer/dmg/background.tiff`（改 `background.html` 后跑 `installer/dmg/render-background.sh` 重新渲染，需要 Chrome 和 `site/` 的依赖），应用本身和签名不动，SHA-256 写进 `build/SHA256SUMS`。用到的 dmgbuild 装在 `~/.cache/alcove-dmgbuild`。`ALCOVE_UPLOAD=1` 时 mygo 在打包中就上传，仍由 mygo 打 `.dmg`，保留它的窗口。
+
+增量更新包（`mygo.json` 的 `updates.deltas`）只给最近 2 个版本做：每个旧版本要下载它的完整包再逐个文件做 bsdiff，在 CI 上一个要 1.5–2.5 分钟；更旧的版本下载完整包。
+
 `mygo build` 将资源装入 macOS 应用的 `Contents/Resources` 或 Windows exe 旁。macOS arm64 和 amd64 分别打包。运行 `installer/check-no-dsh.sh` 可检查各平台暂存目录中是否残留 dsh 依赖、pnpm 或旧 bridge 包。
 
 配置在 `mygo.json`：`alcove://` 链接注册（`urlSchemes`）、macOS 13+、随包 node 的 JIT entitlement（`installer/node.entitlements.plist`）。

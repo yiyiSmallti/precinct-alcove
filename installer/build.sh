@@ -57,5 +57,15 @@ if [ "${ALCOVE_UPLOAD:-0}" != 0 ]; then
   # mygo finds the newest published release through the GitHub API.
   if [ -z "${GH_TOKEN:-}" ]; then GH_TOKEN=$(gh auth token); export GH_TOKEN; fi
 fi
-go tool mygo build -platform "$(IFS=,; echo "${targets[*]}")" ${sign[@]+"${sign[@]}"} ${upload[@]+"${upload[@]}"}
+# mygo's disk images have a plain white window, so without -upload mygo
+# makes none and installer/dmg makes them over Alcove's background. -upload
+# publishes during the build, so those keep mygo's image and window.
+skipdmg=()
+macs=()
+for p in "${plats[@]}"; do
+  case $p in darwin-*) macs+=("$p") ;; esac
+done
+[ ${#upload[@]} -eq 0 ] && [ ${#macs[@]} -gt 0 ] && skipdmg=(-skip-dmg)
+go tool mygo build -platform "$(IFS=,; echo "${targets[*]}")" ${sign[@]+"${sign[@]}"} ${upload[@]+"${upload[@]}"} ${skipdmg[@]+"${skipdmg[@]}"}
+[ ${#skipdmg[@]} -eq 0 ] || installer/dmg/relayout.sh "${macs[@]}"
 installer/check-no-dsh.sh

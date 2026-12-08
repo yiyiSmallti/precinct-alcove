@@ -145,7 +145,7 @@ func (s *Shell) homeLayerBar(c *ui.Context, pal *palette, v *wsView) {
 }
 
 // homeLayerCompactCard shows the cleanup confirmation or progress over the
-// workspace home's composer, alongside removeConfirm.
+// workspace home's composer.
 func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	switch {

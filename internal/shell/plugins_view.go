@@ -3,6 +3,7 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -56,8 +57,19 @@ func stateMarkOf(r host.Installed, st sidecar.Status, known bool) mark {
 	return markRest
 }
 
-// pluginMark is a plugin's picture beside its name: its avatar, or the
-// puzzle-piece mark.
+// speakerMark is a plugin's picture beside the name it goes by
+// (pluginTitle): Index's, cropped round, for her assistant, else
+// pluginMark.
+func (s *Shell) speakerMark(c *ui.Context, name string, size float32) {
+	if b := s.face(name); b != nil {
+		avatar(c, b, size)
+		return
+	}
+	s.pluginMark(c, name, size)
+}
+
+// pluginMark is a plugin's picture beside its package name: its avatar, or
+// the puzzle-piece mark.
 func (s *Shell) pluginMark(c *ui.Context, name string, size float32) {
 	if b := s.avatars[name]; b != nil {
 		avatar(c, b, size)
@@ -361,7 +373,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 	topBar(c, pal, func() {
 		// 日常助手 / 提醒与日程: the plugin's name leads back to its
 		// conversation (or its page when it has none).
-		s.pluginMark(c, name, 22)
+		s.speakerMark(c, name, 22)
 		back := ui.Row(c).Cursor(ui.CursorPointer).Label(s.pluginTitle(name))
 		back.Children(func() {
 			txt := ui.Text(c, s.pluginTitle(name)).FontSize(14).TextColor(t.TextMuted).SingleLine()
@@ -733,7 +745,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	s.markRead(name)
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
-		s.pluginMark(c, name, 22)
+		s.speakerMark(c, name, 22)
 		ui.Text(c, s.pluginTitle(name)).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		if !known || st.State != sidecar.Running {
@@ -794,9 +806,27 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					}
 				})
 			}
+			// The assistant reads files: they go with the next message.
+			var controls func()
+			if s.PickFiles != nil && name == s.assistantPlugin() {
+				controls = func() {
+					if iconButton(c, pal, icClip, "添加附件", false).Clicked() {
+						s.attachFiles(name)
+					}
+					drop := -1
+					for i, f := range ch.attached {
+						if fileChip(c, pal, f.Name, i, true) {
+							drop = i
+						}
+					}
+					if drop >= 0 {
+						ch.attached = slices.Delete(ch.attached, drop, drop+1)
+					}
+				}
+			}
 			messageBox(c, pal, &ch.input, "给"+s.pluginTitle(name)+"发消息…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
-			}, nil, nil)
+			}, nil, controls)
 		})
 	})
 }
@@ -892,7 +922,7 @@ func (s *Shell) inboxIntro(plugin string) *inboxIntroSpec {
 func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxIntroSpec, ch *chat) {
 	t := c.Theme()
 	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
-		s.pluginMark(c, name, 44)
+		s.speakerMark(c, name, 44)
 		if in == nil {
 			ui.Text(c, "在下面输入，消息会交给 "+s.pluginTitle(name)+"。").FontSize(14).TextColor(t.TextMuted)
 			return
@@ -931,6 +961,13 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 	t := c.Theme()
 	ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
 		ui.Text(c, o.text).FontSize(14).Selectable().Padding(10, 15).Radius(18).Background(pal.userMsg).MaxWidth(540)
+		if len(o.files) > 0 {
+			ui.Row(c).Gap(6).Wrap().Justify(ui.End).MaxWidth(540).Children(func() {
+				for i, f := range o.files {
+					fileChip(c, pal, f.Name, i, false)
+				}
+			})
+		}
 		switch o.state {
 		case outSending:
 			ui.Text(c, "发送中…").FontSize(12).TextColor(t.TextMuted)
@@ -943,6 +980,21 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 			})
 		}
 	})
+}
+
+// fileChip is an attached file's name, with a button to drop it when
+// removable; it reports that button's click.
+func fileChip(c *ui.Context, pal *palette, name string, key int, removable bool) bool {
+	t := c.Theme()
+	removed := false
+	ui.Row(c).Key(key).Gap(5).Padding(3, 8).Radius(10).Border(1, t.Border).Background(pal.content).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+		ui.Icon(c, icFile).Size(12, 12).TextColor(t.TextMuted)
+		ui.Text(c, name).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(180).Tooltip(name)
+		if removable && smallIconButton(c, pal, icX, "移除 "+name).Clicked() {
+			removed = true
+		}
+	})
+	return removed
 }
 
 func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxItem, key any) {
