@@ -277,6 +277,13 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	if err != nil {
 		return sidecar.TaskStart{}, err
 	}
+	if req.LayerFrom != "" && req.Worktree == "" {
+		// Only a task of this plugin's in the same workspace.
+		from := TaskSessionID(plugin, req.LayerFrom)
+		if g2, ok := a.grantFor(plugin, from); ok && g2.Workspace == ws {
+			a.Layers.Carry(ws, sid, from)
+		}
+	}
 	return a.firstPrompt(ctx, g, req.Prompt)
 }
 

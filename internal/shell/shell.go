@@ -99,6 +99,7 @@ type Shell struct {
 	filesMenu     bool                    // the list of the files the shown task changed is open
 	effortPos     float64                 // the effort control's position
 	effortClock   effortClock             // how far its particles have gone
+	ring          ringClock               // how far Index's ring at the foot has gone
 	index         map[string][]tasks.Task // tasks by workspace, as last read
 	workspaces    []workspace.Workspace
 	views         map[string]*wsView // by workspace id
@@ -190,8 +191,11 @@ type taskView struct {
 	// whose choice is being carried out; resolveErr why one failed.
 	resolving  map[string]bool
 	resolveErr string
-	open       map[string]bool // tool entries shown in full, by entry key
-	legacy     bool            // the conversation from before tasks; no transcript
+	// undoing is set while 撤销这一轮 runs; undoErr says why it failed.
+	undoing bool
+	undoErr string
+	open    map[string]bool // tool entries shown in full, by entry key
+	legacy  bool            // the conversation from before tasks; no transcript
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState
