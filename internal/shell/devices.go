@@ -177,6 +177,9 @@ func (s *Shell) SwitchToDevice(deviceID string) {
 // switchToDeviceLocked switches devices while the caller already holds s.mu
 // (such as UI click handlers inside View).
 func (s *Shell) switchToDeviceLocked(deviceID string) {
+	// A removal still waiting on its undo is carried out on the device it
+	// was made on, before the window shows another.
+	s.commitUndo()
 	s.remote.switchGen++
 	gen := s.remote.switchGen
 	if deviceID == "" {

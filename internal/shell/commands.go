@@ -114,10 +114,13 @@ func (s *Shell) stepTask(d int) {
 // (else question) of the task or new-task page shown, or of 等你处理, in
 // the order the page lists them. nil when there is none.
 func (s *Shell) firstSlip() any {
+	if s.diff != nil {
+		return nil // the diff overlay covers the page and its slips
+	}
 	switch {
 	case strings.HasPrefix(s.page, pageWS):
 		v := s.view(strings.TrimPrefix(s.page, pageWS))
-		if v == nil || s.diff != nil {
+		if v == nil {
 			return nil
 		}
 		as, qs := v.pending(v.tasks[v.current])

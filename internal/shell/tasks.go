@@ -507,7 +507,9 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 // seconds before it is deleted (as forget). A worktree task with unmerged
 // changes that cannot go comes back, with why and the way to discard them.
 func (s *Shell) removeTask(v *wsView, t *taskView) {
-	if s.isRemote() || t.session.Running() {
+	// A queued task goes at once: its queued prompt must be cancelled
+	// before it can start, not after the undo window.
+	if s.isRemote() || t.session.Running() || s.App.TaskQueued(v.ws.ID, t.meta.ID) {
 		s.forget(v, t)
 		return
 	}

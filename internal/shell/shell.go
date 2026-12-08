@@ -737,6 +737,7 @@ func (s *Shell) setScratchDir(dir string) {
 // of asking first.
 func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 	id, name := v.ws.ID, v.ws.Name
+	remote, rc := s.isRemote(), s.remote.activeClient
 	at := -1
 	for i, w := range s.workspaces {
 		if w.ID == id {
@@ -769,6 +770,12 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 		}
 	}, func() {
 		delete(s.hiddenWS, id)
+		// Only on the device it was removed from: removeWorkspace acts on
+		// whichever device the window shows when it runs.
+		if s.isRemote() != remote || remote && s.remote.activeClient != rc {
+			s.notice = "已切换设备，工作区「" + clipRunes(name, 30) + "」没有移除。"
+			return
+		}
 		s.removeWorkspace(id)
 	})
 }
