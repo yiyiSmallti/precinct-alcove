@@ -34,6 +34,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 )
 
 // Config is what the entry point knows before anything is loaded.
@@ -48,8 +49,11 @@ type Config struct {
 	TrustedKeys     []ed25519.PublicKey // first entry is the built-in first-party key
 	AllowUnsigned   bool
 	Secrets         credentials.SecretStore // nil: the system credential store
-	Answerer        alrt.Answerer           // approval cards and question forms
-	SidecarUI       sidecar.UISink
+	// SandboxInit is the Linux bot sandbox's init executable; "" finds it
+	// next to Alcove (sandbox.Config.InitExe).
+	SandboxInit string
+	Answerer    alrt.Answerer // approval cards and question forms
+	SidecarUI   sidecar.UISink
 	// Browser is the window's browser (browser capability); nil: none.
 	Browser sidecar.Browser
 	Inbox   func(plugin string, item json.RawMessage) error
@@ -215,6 +219,8 @@ type App struct {
 	Catalog *catalog.Catalog
 	// Mesh is Alcove's core multi-device E2EE and remote-control manager.
 	Mesh *mesh.Manager
+	// Sandboxes opens bot sandboxes on this device (ADR 0012 §5).
+	Sandboxes *sandbox.Manager
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
@@ -290,6 +296,7 @@ func New(cfg Config) (*App, error) {
 	}
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
+	a.Sandboxes = a.newSandboxes()
 	if err := a.migrateModel(); err != nil {
 		a.pluginLog("host", "warn", fmt.Sprintf("moving the saved model onto its credential: %v", err))
 	}
@@ -439,7 +446,7 @@ func (a *App) Start(ctx context.Context) error {
 	return nil
 }
 
-// Close stops sidecars and runtimes.
+// Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
 	ctx := context.Background()
 	if a.Mesh != nil {
@@ -448,6 +455,7 @@ func (a *App) Close() {
 	a.queueClose()
 	a.Sidecars.StopAll(ctx)
 	a.Runtimes.StopAll()
+	a.Sandboxes.CloseAll()
 	_ = os.RemoveAll(filepath.Join(a.Layout.RunDir(), "pins"))
 	a.pluginChan.close()
 	if a.cancel != nil {
@@ -829,7 +837,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		// and cannot be widened per path; other runtimes get the git
 		// paths a commit inside the worktree writes (the spike's set).
 		if rc.kind != alrt.KindIndex {
-			if wtEnv, err := worktreeWritableEnv(wti); err == nil {
+			if wtEnv, err := worktreeWritableEnv(wti, w.Dir); err == nil {
 				env = append(env, wtEnv)
 			} else {
 				a.pluginLog("host", "warn", "worktree git writable paths: "+err.Error())
