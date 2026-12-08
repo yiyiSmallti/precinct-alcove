@@ -353,7 +353,14 @@ func (s *Shell) repoSessionOf(v *wsView, k *taskView) string {
 // the terminal's program is gone (UI thread).
 func (s *Shell) releaseHold(v *wsView, t *taskView) {
 	k := s.linkedTask(v, t)
-	if k == nil || k.meta.HeldBy != t.meta.ID {
+	if k == nil {
+		// The task was removed meanwhile: its hold goes all the same.
+		if id := t.meta.Terminal.Task; id != "" && s.App.HeldBy(v.ws.ID, id) == t.meta.ID {
+			s.App.SetHeld(v.ws.ID, id, "")
+		}
+		return
+	}
+	if k.meta.HeldBy != t.meta.ID {
 		return
 	}
 	k.meta.HeldBy = ""
