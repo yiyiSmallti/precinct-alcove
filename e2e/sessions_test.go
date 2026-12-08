@@ -29,6 +29,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
 )
 
 func TestSessionExport(t *testing.T) {
@@ -327,6 +328,68 @@ func TestSessionExport(t *testing.T) {
 	}
 	r.step("分页与对账：fromSeq/limit 翻页带 more，sessions.list 给出会话与最新 seq", err, "")
 
+	// The ledger holds no known secret even on disk, and a runtime that
+	// exited (its injected token no longer in any running process) still
+	// reads back masked.
+	ledger := filepath.Join(a.Layout.Root, "session-export", w.ID, sessionID+".jsonl")
+	err = nil
+	if b, rerr := os.ReadFile(ledger); rerr != nil {
+		err = rerr
+	} else if strings.Contains(string(b), orgKey) || !strings.Contains(string(b), "«secret:DEEPSEEK_API_KEY»") {
+		err = errors.New("the ledger on disk holds the injected token")
+	}
+	if err == nil {
+		a.Runtimes.StopWorkspace(w.Profile, w.Dir)
+		err = waitFor(func() bool { return len(a.Runtimes.Keys()) == 0 }, 15*time.Second)
+	}
+	if err == nil {
+		out, err = call("sessions.read", map[string]any{"workspaceId": w.ID, "sessionId": sessionID, "fromSeq": 1, "redaction": redaction})
+		if err == nil && strings.Contains(string(out), orgKey) {
+			err = errors.New("read after the runtime exited shows the injected token")
+		}
+	}
+	r.step("账本落盘前已按名字替换钩子注入的密钥；运行时退出后再读仍不出现原文", err, "")
+
+	// A crash between the ledger write and the index write: the ledger has
+	// an event the index does not count, and a torn last line. After a
+	// restart (a new Store on the same folder) the next event takes the
+	// seq after the ledger's, never one already there.
+	err = nil
+	lines := func() []int {
+		b, _ := os.ReadFile(ledger)
+		var seqs []int
+		for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			var h struct {
+				Seq int `json:"seq"`
+			}
+			if json.Unmarshal([]byte(l), &h) != nil {
+				return append(seqs, -1)
+			}
+			seqs = append(seqs, h.Seq)
+		}
+		return seqs
+	}
+	before := lines()
+	last := before[len(before)-1]
+	f, ferr := os.OpenFile(ledger, os.O_APPEND|os.O_WRONLY, 0)
+	if ferr != nil {
+		t.Fatal(ferr)
+	}
+	fmt.Fprintf(f, "{\"seq\":%d,\"type\":\"notice\",\"text\":\"written before the crash\"}\n{\"seq\":%d,\"ty", last+1, last+2)
+	f.Close()
+	restarted := &sessexport.Store{Dir: filepath.Join(a.Layout.Root, "session-export")}
+	got2, aerr := restarted.AppendEvent(w.ID, "task-s1", map[string]any{"type": "notice", "text": "after the restart"}, sessexport.Meta{})
+	after := lines()
+	switch {
+	case aerr != nil:
+		err = aerr
+	case got2.Seq != last+2:
+		err = fmt.Errorf("new event seq %d, want %d", got2.Seq, last+2)
+	case len(after) != len(before)+2 || after[len(after)-2] != last+1 || after[len(after)-1] != last+2:
+		err = fmt.Errorf("ledger seqs %v", after[len(before)-1:])
+	}
+	r.step("崩溃恢复：账本已写、索引未写时，重启后接着账本尾的 seq 编号，残行截掉，不重号", err, fmt.Sprintf("账本尾 %v", after[max(len(after)-3, 0):]))
+
 	// A personal workspace's task is never folded or written.
 	// A personal workspace runs on the member's own credential.
 	if _, err := a.Creds.Add("个人模型", "deepseek-official", model.URL, "sk-e2e-personal", ""); err != nil {
@@ -348,4 +411,16 @@ func TestSessionExport(t *testing.T) {
 		}
 	}
 	r.step("个人工作区的会话不进账本、不发通知", err, "")
+
+	// Detaching the organization workspace drops its ledger, and nothing
+	// written late (the runtime's last events) brings it back.
+	orgLedger := filepath.Join(a.Layout.Root, "session-export", w.ID)
+	_, err = call("workspace.detach", map[string]any{"workspaceId": w.ID})
+	if err == nil {
+		time.Sleep(2 * time.Second)
+		if _, serr := os.Stat(orgLedger); serr == nil {
+			err = errors.New("the ledger is still there after detach")
+		}
+	}
+	r.step("工作区脱离组织：账本删除，之后迟到的写入不会把它建回来", err, "")
 }

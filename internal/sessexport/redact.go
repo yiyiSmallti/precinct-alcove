@@ -22,6 +22,10 @@ const (
 	keepEdge  = 8 << 10
 )
 
+// minSecret is the shortest value masked as a known secret: shorter ones
+// would mask ordinary words.
+const minSecret = 8
+
 // Secret is a value Alcove knows to be secret (a stored key, a token it
 // injected into a runtime), replaced verbatim by «secret:Name».
 type Secret struct {
@@ -55,8 +59,7 @@ func NewRedactor(secrets []Secret, p Policy) (*Redactor, error) {
 	}
 	var ss []Secret
 	for _, s := range secrets {
-		// Short values would mask ordinary words.
-		if len(s.Value) >= 8 {
+		if len(s.Value) >= minSecret {
 			ss = append(ss, s)
 		}
 	}
@@ -135,6 +138,9 @@ func (r *Redactor) walk(v any) any {
 func (r *Redactor) Text(s string) string {
 	// Known secrets first, then the rules over the text between them: a
 	// marker is never scanned again (its name could look like a key).
+	// Markers the ledger already holds (masked when written) are kept as
+	// they are when they name a secret Alcove knows; anything else that
+	// only looks like one goes through the rules like other text.
 	var b strings.Builder
 	for len(s) > 0 {
 		at, which := -1, -1
@@ -142,6 +148,13 @@ func (r *Redactor) Text(s string) string {
 			if j := strings.Index(s, sec.Value); j >= 0 && (at < 0 || j < at) {
 				at, which = j, i
 			}
+		}
+		if j, n := r.marker(s); n > 0 && (at < 0 || j < at) {
+			r.rules(&b, s[:j])
+			b.WriteString(s[j : j+n])
+			r.Hits["KNOWN_SECRET"]++
+			s = s[j+n:]
+			continue
 		}
 		if at < 0 {
 			r.rules(&b, s)
@@ -153,6 +166,29 @@ func (r *Redactor) Text(s string) string {
 		s = s[at+len(r.Secrets[which].Value):]
 	}
 	return b.String()
+}
+
+// marker finds the first «secret:Name» in s whose Name is a known secret's,
+// returning where and how long; n is 0 when there is none.
+func (r *Redactor) marker(s string) (at, n int) {
+	for off := 0; ; {
+		j := strings.Index(s[off:], "«secret:")
+		if j < 0 {
+			return 0, 0
+		}
+		j += off
+		end := strings.Index(s[j:], "»")
+		if end < 0 {
+			return 0, 0
+		}
+		name := s[j+len("«secret:") : j+end]
+		for _, sec := range r.Secrets {
+			if sec.Name == name {
+				return j, end + len("»")
+			}
+		}
+		off = j + len("«secret:")
+	}
 }
 
 // rules masks what the Gatehouse rules find in s.

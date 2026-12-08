@@ -76,7 +76,15 @@ type Meta struct {
 // Store is the ledger of every organization workspace.
 type Store struct {
 	Dir string
-	mu  sync.Mutex
+	// Secrets, when set, lists the values Alcove knows to be secret; they
+	// are replaced by «secret:Name» before an event reaches the disk, so the
+	// ledger never holds one, whether or not the runtime that knew it still
+	// runs when the ledger is read.
+	Secrets func() []Secret
+	mu      sync.Mutex
+	// checked lists the ledgers whose tail was reconciled with the index
+	// since the process started.
+	checked map[string]bool
 }
 
 type index struct {
@@ -169,6 +177,9 @@ func (s *Store) AppendEntries(ws, task string, base int, entries []events.Entry,
 	}
 	now := time.Now().UTC()
 	r := s.ensure(idx, ws, task, m, now)
+	if err := s.reconcile(ws, r); err != nil {
+		return Record{}, 0, err
+	}
 	var lines []map[string]any
 	for i, e := range entries {
 		at := base + i
@@ -212,6 +223,9 @@ func (s *Store) AppendEvent(ws, task string, ev map[string]any, m Meta) (Record,
 	}
 	now := time.Now().UTC()
 	r := s.ensure(idx, ws, task, m, now)
+	if err := s.reconcile(ws, r); err != nil {
+		return Record{}, err
+	}
 	r.Seq++
 	ev["seq"] = r.Seq
 	r.UpdatedAt = now
@@ -336,7 +350,60 @@ func (s *Store) Read(ws, sessionID string, from, limit, maxBytes int) ([]json.Ra
 func (s *Store) Remove(ws string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for k := range s.checked {
+		if strings.HasPrefix(k, ws+"\x00") {
+			delete(s.checked, k)
+		}
+	}
 	return os.RemoveAll(s.wsDir(ws))
+}
+
+// reconcile makes r's seq follow its ledger once per process: the ledger
+// is written before the index, so a crash between the two leaves events the
+// index does not count. Their seqs are taken over (never handed out twice);
+// a torn last line is cut off. The entries those events carried may be
+// exported again, as new events: a copy, never a lost or reused seq.
+func (s *Store) reconcile(ws string, r *Record) error {
+	key := ws + "\x00" + r.SessionID
+	if s.checked[key] {
+		return nil
+	}
+	path := filepath.Join(s.wsDir(ws), safe(r.SessionID)+".jsonl")
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		b, err = nil, nil
+	}
+	if err != nil {
+		return err
+	}
+	last, good := 0, 0
+	for off := 0; off < len(b); {
+		nl := bytes.IndexByte(b[off:], '\n')
+		if nl < 0 {
+			break // no newline: a torn write
+		}
+		var head struct {
+			Seq int `json:"seq"`
+		}
+		if json.Unmarshal(b[off:off+nl], &head) != nil {
+			break
+		}
+		last, off = max(last, head.Seq), off+nl+1
+		good = off
+	}
+	if good < len(b) {
+		if err := os.Truncate(path, int64(good)); err != nil {
+			return err
+		}
+	}
+	if last > r.Seq {
+		r.Seq = last
+	}
+	if s.checked == nil {
+		s.checked = map[string]bool{}
+	}
+	s.checked[key] = true
+	return nil
 }
 
 func (s *Store) appendLines(ws, sessionID string, lines []map[string]any, now time.Time) error {
@@ -355,7 +422,7 @@ func (s *Store) appendLines(ws, sessionID string, lines []map[string]any, now ti
 		if err != nil {
 			return err
 		}
-		buf.Write(b)
+		buf.Write(s.mask(b))
 		buf.WriteByte('\n')
 	}
 	f, err := os.OpenFile(filepath.Join(s.wsDir(ws), safe(sessionID)+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -371,6 +438,25 @@ func (s *Store) appendLines(ws, sessionID string, lines []map[string]any, now ti
 		return err
 	}
 	return f.Close()
+}
+
+// mask replaces the known secrets in one marshalled event (as they appear
+// JSON-encoded) by their markers.
+func (s *Store) mask(line []byte) []byte {
+	if s.Secrets == nil {
+		return line
+	}
+	secs := s.Secrets()
+	sort.SliceStable(secs, func(i, j int) bool { return len(secs[i].Value) > len(secs[j].Value) })
+	for _, sec := range secs {
+		if len(sec.Value) < minSecret {
+			continue
+		}
+		v, _ := json.Marshal(sec.Value)
+		m, _ := json.Marshal("«secret:" + sec.Name + "»")
+		line = bytes.ReplaceAll(line, v[1:len(v)-1], m[1:len(m)-1])
+	}
+	return line
 }
 
 func entryHash(e events.Entry) string {

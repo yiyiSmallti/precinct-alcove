@@ -34,6 +34,14 @@ type exporter struct {
 	mu    sync.Mutex
 	views map[string]*expView     // runtime id + "\x00" + session id
 	cfg   map[string]exportConfig // by workspace id
+	// secrets are the secret-looking values seen injected into runtimes
+	// (value → variable name), kept for the life of the process: a runtime
+	// that exited, or a token that was rotated, is still masked.
+	secrets map[string]string
+	secMu   sync.Mutex // guards secrets; taken last, after Store's lock too
+	// wmu orders ledger writes against a workspace's ledger being removed:
+	// writers hold it shared and check the owner, removal holds it alone.
+	wmu sync.RWMutex
 }
 
 type expView struct {
@@ -117,6 +125,7 @@ func orgOwned(ws sidecar.Workspace) bool {
 func (a *App) exportEvent(runtimeID string, e alrt.Event) {
 	sid := events.SessionOf(e.Params)
 	if sid == "" || !exportable(sid) {
+		a.exportSubagentEvent(runtimeID, e)
 		return
 	}
 	ws, ok := a.runtimeWorkspace(runtimeID)
@@ -133,6 +142,7 @@ func (a *App) exportEvent(runtimeID string, e alrt.Event) {
 		v = &expView{ws: ws.ID, owner: ws.Owner, task: sid, runtime: runtimeID, view: events.NewSession(sid),
 			base: a.Export.Exported(ws.ID, sid)}
 		a.exp.views[key] = v
+		a.rememberSecrets(a.processByID(runtimeID))
 	}
 	was := v.view.Running()
 	v.view.Apply(e.Method, e.Params)
@@ -147,6 +157,52 @@ func (a *App) exportEvent(runtimeID string, e alrt.Event) {
 	if reason != "" {
 		a.exportFlush(v, reason)
 	}
+}
+
+// exportSubagentEvent routes what a subagent sends (subagent.started and
+// .finished, which name the parent and child sessions, and the child
+// session's own events) to the conversations of the runtime that started
+// it, as the window does. A subagent that finishes after its parent's turn
+// ended is written at once (a revise of its entry).
+func (a *App) exportSubagentEvent(runtimeID string, e alrt.Event) {
+	a.exp.mu.Lock()
+	var flush []*expView
+	for _, v := range a.exp.views {
+		if v.runtime != runtimeID {
+			continue
+		}
+		finished := v.view.Finished
+		applied := v.view.Apply(e.Method, e.Params)
+		if (applied || v.view.Finished != finished) && e.Method == "subagent.finished" && !v.view.Running() {
+			flush = append(flush, v)
+		}
+	}
+	a.exp.mu.Unlock()
+	for _, v := range flush {
+		a.exportFlush(v, "turn")
+	}
+}
+
+// exportWrite runs a ledger write for workspace ws only while ws still
+// belongs to owner, and keeps the workspace's ledger from being removed
+// meanwhile: a write that comes late (a runtime's last events, after the
+// workspace was detached or removed) is dropped instead of recreating it.
+func (a *App) exportWrite(ws, owner string, write func()) {
+	a.exp.wmu.RLock()
+	defer a.exp.wmu.RUnlock()
+	w, err := a.Workspaces.Find(ws)
+	if err != nil || w.OwnerName() != owner || owner == workspace.Personal {
+		return
+	}
+	write()
+}
+
+// exportRemove drops a workspace's ledger once no write is under way. The
+// caller has already taken the workspace from its owner.
+func (a *App) exportRemove(ws string) {
+	a.exp.wmu.Lock()
+	defer a.exp.wmu.Unlock()
+	a.Export.Remove(ws)
 }
 
 func finishedCompactions(s *events.Session) int {
@@ -182,14 +238,16 @@ func (a *App) exportFlush(v *expView, reason string) {
 	if !a.pluginHas(v.owner, sessionExportCap) {
 		return
 	}
-	rec, n, err := a.Export.AppendEntries(v.ws, v.task, v.base, entries, a.exportMeta(v.ws, v.task, v.runtime), status)
-	if err != nil {
-		a.pluginLog("host", "warn", "session export: "+err.Error())
-		return
-	}
-	if n > 0 {
-		a.notifySession(v.owner, rec, reason)
-	}
+	a.exportWrite(v.ws, v.owner, func() {
+		rec, n, err := a.Export.AppendEntries(v.ws, v.task, v.base, entries, a.exportMeta(v.ws, v.task, v.runtime), status)
+		if err != nil {
+			a.pluginLog("host", "warn", "session export: "+err.Error())
+			return
+		}
+		if n > 0 {
+			a.notifySession(v.owner, rec, reason)
+		}
+	})
 }
 
 func (a *App) exportMeta(ws, task, runtimeID string) sessexport.Meta {
@@ -247,10 +305,11 @@ func (a *App) annotateDecision(runtimeID, session string) map[string]any {
 	}
 	out := map[string]any{"workspaceId": ws.ID}
 	if orgOwned(ws) && exportable(session) && a.pluginHas(ws.Owner, sessionExportCap) {
-		rec, err := a.Export.Ensure(ws.ID, session, a.exportMeta(ws.ID, session, runtimeID))
-		if err == nil {
-			out["sessionId"] = rec.SessionID
-		}
+		a.exportWrite(ws.ID, ws.Owner, func() {
+			if rec, err := a.Export.Ensure(ws.ID, session, a.exportMeta(ws.ID, session, runtimeID)); err == nil {
+				out["sessionId"] = rec.SessionID
+			}
+		})
 	}
 	return out
 }
@@ -275,12 +334,14 @@ func (a *App) exportDecision(runtimeID string, rec map[string]any) {
 	if ev["reason"] == "" {
 		ev["reason"] = req.Reason
 	}
-	r, err := a.Export.AppendEvent(ws.ID, req.SessionID, ev, a.exportMeta(ws.ID, req.SessionID, runtimeID))
-	if err != nil {
-		a.pluginLog("host", "warn", "session export: "+err.Error())
-		return
-	}
-	a.notifySession(ws.Owner, r, "approval")
+	a.exportWrite(ws.ID, ws.Owner, func() {
+		r, err := a.Export.AppendEvent(ws.ID, req.SessionID, ev, a.exportMeta(ws.ID, req.SessionID, runtimeID))
+		if err != nil {
+			a.pluginLog("host", "warn", "session export: "+err.Error())
+			return
+		}
+		a.notifySession(ws.Owner, r, "approval")
+	})
 }
 
 // exportDiff records a task worktree's diff against its base as an
@@ -304,12 +365,14 @@ func (a *App) exportDiff(w *workspace.Workspace, task *tasks.Task, why string) {
 	}
 	ev := map[string]any{"type": "artifact", "kind": "diff", "reason": why, "base": task.Worktree.Base,
 		"branch": task.Worktree.Branch, "uncommitted": d.Uncommitted, "files": files}
-	rec, err := a.Export.AppendEvent(w.ID, task.ID, ev, sessexport.Meta{})
-	if err != nil {
-		a.pluginLog("host", "warn", "session export: "+err.Error())
-		return
-	}
-	a.notifySession(w.OwnerName(), rec, "turn")
+	a.exportWrite(w.ID, w.OwnerName(), func() {
+		rec, err := a.Export.AppendEvent(w.ID, task.ID, ev, sessexport.Meta{})
+		if err != nil {
+			a.pluginLog("host", "warn", "session export: "+err.Error())
+			return
+		}
+		a.notifySession(w.OwnerName(), rec, "turn")
+	})
 }
 
 // exportLayer records a session layer's merge-back event (ADR 0015) in the
@@ -331,12 +394,14 @@ func (a *App) exportLayer(wsID, taskID string, ev map[string]any) {
 		}
 	}
 	out["type"] = "layer"
-	rec, err := a.Export.AppendEvent(w.ID, taskID, out, sessexport.Meta{})
-	if err != nil {
-		a.pluginLog("host", "warn", "session export: "+err.Error())
-		return
-	}
-	a.notifySession(w.OwnerName(), rec, "turn")
+	a.exportWrite(w.ID, w.OwnerName(), func() {
+		rec, err := a.Export.AppendEvent(w.ID, taskID, out, sessexport.Meta{})
+		if err != nil {
+			a.pluginLog("host", "warn", "session export: "+err.Error())
+			return
+		}
+		a.notifySession(w.OwnerName(), rec, "turn")
+	})
 }
 
 // exportEnd marks a deleted task's conversation over.
@@ -344,11 +409,13 @@ func (a *App) exportEnd(w *workspace.Workspace, task *tasks.Task) {
 	if w.OwnerName() == workspace.Personal {
 		return
 	}
-	rec, ok, err := a.Export.End(w.ID, task.ID, sessexport.StatusDone)
-	if err != nil || !ok {
-		return
-	}
-	a.notifySession(w.OwnerName(), rec, "end")
+	a.exportWrite(w.ID, w.OwnerName(), func() {
+		rec, ok, err := a.Export.End(w.ID, task.ID, sessexport.StatusDone)
+		if err != nil || !ok {
+			return
+		}
+		a.notifySession(w.OwnerName(), rec, "end")
+	})
 }
 
 // SessionNotice is the line over an organization workspace's composer
@@ -368,7 +435,9 @@ func (a *App) SessionNotice(wsID string) (string, int) {
 }
 
 // knownSecrets are the values Alcove holds as secrets: stored credential
-// keys and the secret-looking variables injected into running runtimes.
+// keys and the secret-looking variables injected into runtimes, running
+// ones and those seen since the process started. The ledger is masked with
+// them as it is written, and each read again.
 func (a *App) knownSecrets() []sessexport.Secret {
 	var out []sessexport.Secret
 	if cs, err := a.Creds.List(); err == nil {
@@ -378,19 +447,39 @@ func (a *App) knownSecrets() []sessexport.Secret {
 			}
 		}
 	}
+	procs := []*alrt.Process{}
 	for _, k := range a.Runtimes.Keys() {
-		p := a.Runtimes.Get(k)
-		if p == nil {
-			continue
-		}
-		for _, kv := range append(append([]string(nil), p.Spec.Env...), p.Spec.HostEnv...) {
-			name, val, _ := strings.Cut(kv, "=")
-			if secretEnvName(name) && val != "" {
-				out = append(out, sessexport.Secret{Name: name, Value: val})
-			}
+		if p := a.Runtimes.Get(k); p != nil {
+			procs = append(procs, p)
 		}
 	}
+	for _, p := range procs {
+		a.rememberSecrets(p)
+	}
+	a.exp.secMu.Lock()
+	defer a.exp.secMu.Unlock()
+	for val, name := range a.exp.secrets {
+		out = append(out, sessexport.Secret{Name: name, Value: val})
+	}
 	return out
+}
+
+// rememberSecrets keeps the secret-looking variables of a runtime.
+func (a *App) rememberSecrets(p *alrt.Process) {
+	if p == nil {
+		return
+	}
+	a.exp.secMu.Lock()
+	defer a.exp.secMu.Unlock()
+	for _, kv := range append(append([]string(nil), p.Spec.Env...), p.Spec.HostEnv...) {
+		name, val, _ := strings.Cut(kv, "=")
+		if secretEnvName(name) && val != "" {
+			if a.exp.secrets == nil {
+				a.exp.secrets = map[string]string{}
+			}
+			a.exp.secrets[val] = name
+		}
+	}
 }
 
 func secretEnvName(name string) bool {

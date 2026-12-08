@@ -291,7 +291,7 @@ func New(cfg Config) (*App, error) {
 	a.remote = newRemoteBroker(a, cfg.Answerer)
 	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
-	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export")}
+	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
 		Node: cfg.Node, DataDir: l.Root, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
@@ -596,7 +596,7 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 	a.Tasks.RemoveWorkspace(id)
 	// Conversations of an organization workspace are organization data:
 	// they do not stay once the workspace is gone (ADR 0013 §5).
-	a.Export.Remove(id)
+	a.exportRemove(id)
 	a.Sidecars.WorkspaceEvent(ctx, "removed", sidecarView(w))
 	return nil
 }
@@ -1489,7 +1489,7 @@ func (a *App) detachWorkspace(ctx context.Context, plugin, id string) error {
 	if err := a.Workspaces.SetOwner(id, workspace.Personal); err != nil {
 		return err
 	}
-	a.Export.Remove(id)
+	a.exportRemove(id)
 	return nil
 }
 
