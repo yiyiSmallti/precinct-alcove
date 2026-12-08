@@ -489,6 +489,9 @@ func TestCoding(t *testing.T) {
 	if _, serr := os.Stat(scratch); err == nil && serr == nil {
 		err = fmt.Errorf("the reviewer's file is still in the worktree")
 	}
+	if _, serr := os.Stat(filepath.Join(path, ".env")); err == nil && serr != nil {
+		err = fmt.Errorf("restoring after the review removed the copied .env: %v", serr)
+	}
 	if err == nil && (bot.seen("你是独立审查者") < 2 || !strings.Contains(bot.brief("阶段：修正"), "多一个空格")) {
 		err = fmt.Errorf("reviews %d, fix brief %q", bot.seen("你是独立审查者"), bot.brief("阶段：修正"))
 	}
@@ -508,7 +511,7 @@ func TestCoding(t *testing.T) {
 	if err == nil && lsRemote("refs/heads/main") != remoteMain {
 		err = fmt.Errorf("main moved on the remote")
 	}
-	r.step("点「开工」：实现 → 审查报问题（审查者写的文件被恢复）→ 修正 → 再审通过（标「同模型审查」）→ 宿主推 feat/greet-name（不含从工作区拷进来的 .env）并 gh pr create", err,
+	r.step("点「开工」：实现 → 审查报问题（审查者写的文件被恢复）→ 修正 → 再审通过（标「同模型审查」）→ 宿主推 feat/greet-name（不含从工作区拷进来的 .env，恢复也没删掉它）并 gh pr create", err,
 		fmt.Sprintf("远端 feat/greet-name = %.8s；main 未动；gh：%v", h1, calls))
 	if err != nil {
 		return

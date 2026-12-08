@@ -33,6 +33,10 @@ func RemoteBase(repoRoot string) (sha, branch string, err error) {
 	if err != nil {
 		return "", "", err
 	}
+	// A single-branch clone's configured fetch skips the default branch: fetch it by name.
+	if _, err := git(repoRoot, "fetch", "--quiet", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
+		return "", "", fmt.Errorf("git fetch %s 失败：%w", branch, err)
+	}
 	sha, err = git(repoRoot, "rev-parse", "--verify", "refs/remotes/origin/"+branch+"^{commit}")
 	if err != nil {
 		return "", "", fmt.Errorf("远端没有默认分支 %s：%w", branch, err)
@@ -141,14 +145,24 @@ func onBranch(info *Info) error {
 }
 
 // Restore puts the worktree back at sha, dropping what was changed or
-// committed since (an independent review is read-only). It reports whether
-// anything had changed.
-func Restore(info *Info, sha string) (bool, error) {
+// committed since (an independent review is read-only); the .env files
+// copied in from the workspace stay. It reports whether anything had
+// changed.
+func Restore(info *Info, repoRoot, sha string) (bool, error) {
 	head, err := Head(info)
 	if err != nil {
 		return false, err
 	}
-	status, err := git(info.Path, "status", "--porcelain")
+	copied, err := copiedEnvFiles(info, repoRoot)
+	if err != nil {
+		return false, err
+	}
+	statusArgs, cleanArgs := []string{"status", "--porcelain", "--", "."}, []string{"clean", "-fdq"}
+	for _, rel := range copied {
+		statusArgs = append(statusArgs, ":(exclude,literal)"+rel)
+		cleanArgs = append(cleanArgs, "-e", "/"+rel)
+	}
+	status, err := git(info.Path, statusArgs...)
 	if err != nil {
 		return false, err
 	}
@@ -158,7 +172,7 @@ func Restore(info *Info, sha string) (bool, error) {
 	if _, err := git(info.Path, "reset", "--hard", "--quiet", sha); err != nil {
 		return true, err
 	}
-	if _, err := git(info.Path, "clean", "-fdq"); err != nil {
+	if _, err := git(info.Path, cleanArgs...); err != nil {
 		return true, err
 	}
 	return true, nil

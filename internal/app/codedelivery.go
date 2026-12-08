@@ -169,13 +169,13 @@ func (d *codeDelivery) Commit(_ context.Context, plugin string, req sidecar.Comm
 }
 
 func (d *codeDelivery) Restore(_ context.Context, plugin string, req sidecar.RestoreRequest) (bool, error) {
-	_, _, info, err := d.target(plugin, req.WorkspaceID, req.Worktree)
+	_, root, info, err := d.target(plugin, req.WorkspaceID, req.Worktree)
 	if err != nil {
 		return false, err
 	}
 	d.a.wtMu.Lock()
 	defer d.a.wtMu.Unlock()
-	return worktree.Restore(info, req.SHA)
+	return worktree.Restore(info, root, req.SHA)
 }
 
 func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.PublishRequest) (sidecar.PublishResult, error) {
