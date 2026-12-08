@@ -129,6 +129,12 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 	}
 	agent := meta.AgentSession
 	k := s.linkedTask(v, tk)
+	if tk.meta.Worktree == nil && s.App.UsesLayers(v.ws.ID) {
+		// The task would run in a session layer, not in the folder the
+		// terminal worked in.
+		ts.err = "这个工作区的任务在会话层里跑，终端会话还不能转成任务"
+		return
+	}
 	if k == nil {
 		k = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: tk.meta.Title, Runtime: nativeKind(meta.Program),
 			Worktree: tk.meta.Worktree, RepoSession: meta.RepoSession})
@@ -136,7 +142,8 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 	}
 	// What the task shows is the whole conversation, as the transcript has
 	// it: the turns of both sides.
-	snap := events.Snapshot{Title: tk.meta.Title, Seq: len(ts.conv.Entries)}
+	// The runtime's own event watermark stays: a new task starts at 0.
+	snap := events.Snapshot{Title: tk.meta.Title, Seq: k.session.Snapshot().Seq}
 	for _, e := range ts.conv.Entries {
 		c := *e
 		c.Key = ""
@@ -240,6 +247,12 @@ func (s *Shell) openInTerminal(v *wsView, k *taskView) {
 		}
 		return
 	}
+	if k.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, k.meta.ID).Layer != nil {
+		// Its files are in the layer's mount, not the folder a terminal
+		// would open in.
+		k.err = "这个任务在会话层里跑，暂不支持在终端里接手"
+		return
+	}
 	program := programOfKind(k.meta.RuntimeKind())
 	known := ""
 	if t := s.linkedTerminal(v, k); t != nil {
@@ -314,11 +327,7 @@ func (s *Shell) handOver(v *wsView, k *taskView, program, agent string) {
 	s.saveTask(v, t)
 	v.current = t.meta.ID
 	s.focus(v.ws.ID)
-	s.launchTerminal(v, t, true, false, "")
-	if t.term.term == nil && !t.term.launching {
-		// It did not start (its program is missing, a policy refused it).
-		s.releaseHold(v, t)
-	}
+	s.launchTerminal(v, t, true, false, "") // a start that fails gives k back
 }
 
 // repoSessionOf is the repository sessionId of task k: the one it carries,

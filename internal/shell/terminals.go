@@ -330,6 +330,7 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 				ts.launching = false
 				ts.err = msg
 				keep()
+				s.releaseHold(v, tk) // a task it was to take is the task's again
 			})
 		}
 		ctx := context.Background()
@@ -341,6 +342,7 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 			s.post(func() {
 				ts.launching, ts.missing = false, true
 				keep()
+				s.releaseHold(v, tk)
 			})
 			return
 		}
@@ -366,6 +368,12 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	ts.launching = false
+	defer func() {
+		if ts.term == nil {
+			// It did not start: a task it was to take is the task's again.
+			s.releaseHold(v, tk)
+		}
+	}()
 	meta := tk.meta.Terminal
 	ts.dir = terminalDir(v, tk)
 	dir := s.App.TerminalDir(tk.meta.ID)
