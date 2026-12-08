@@ -3,8 +3,12 @@ package shell
 import (
 	"context"
 	"errors"
+	"image/png"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -17,6 +21,7 @@ type fakeUpdater struct {
 	release    *update.Release
 	installed  bool
 	relaunched bool
+	fail       int // Install fails this many times first
 }
 
 func (f *fakeUpdater) Enabled() bool { return true }
@@ -44,6 +49,10 @@ func (f *fakeUpdater) Install(_ context.Context, progress func(done, total int64
 	progress(100, 100)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail > 0 {
+		f.fail--
+		return errors.New("connection reset")
+	}
 	if f.release == nil {
 		return errors.New("nothing to install")
 	}
@@ -74,41 +83,80 @@ func TestUpdates(t *testing.T) {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 
+	// No button before there is something to restart into.
+	if tt.HasText("重启更新到") || hasExact(tt, "重启更新") {
+		t.Fatalf("restart offered with nothing downloaded: %q", tt.Texts())
+	}
+
+	// A new version found is downloaded on its own; the sidebar and the
+	// settings then offer the restart.
 	f.mu.Lock()
 	f.release = &update.Release{Version: "0.2.0", Notes: "- 修了托盘图标"}
 	f.mu.Unlock()
 	if err := tt.Click("检查更新"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, tt, s, func() bool { return s.updates.release != nil })
-	if !tt.HasText("修了托盘图标") {
-		t.Fatalf("notes not shown: %q", tt.Texts())
-	}
-	if err := tt.Click("下载并安装"); err != nil {
-		t.Fatal(err)
-	}
 	until(t, tt, s, func() bool { return s.updates.installed == "0.2.0" })
-	if err := tt.Click("立即重启"); err != nil {
+	if !tt.HasText("修了托盘图标") || !tt.HasText("重启更新到 0.2.0") || !hasExact(tt, "重启更新") {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+	shot(t, tt, "update-ready")
+	if err := tt.Click("重启更新到 0.2.0"); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
 	ok := f.installed && f.relaunched
+	f.installed, f.relaunched = false, false
 	f.mu.Unlock()
 	if !ok {
 		t.Fatal("not installed and relaunched")
 	}
-	// A newer release found while the restart is pending is offered for
-	// download, not shown as installed.
+
+	// A download that fails says why, offers to try again, and tries again
+	// by itself after RetryAfter.
+	RetryAfter = 50 * time.Millisecond
+	defer func() { RetryAfter = 30 * time.Minute }()
 	f.mu.Lock()
-	f.release = &update.Release{Version: "0.3.0"}
+	f.release, f.fail = &update.Release{Version: "0.3.0"}, 1
 	f.mu.Unlock()
 	if err := tt.Click("检查更新"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, tt, s, func() bool { return s.updates.release != nil && s.updates.release.Version == "0.3.0" })
-	if !tt.HasText("下载并安装") || tt.HasText("立即重启") {
-		t.Fatalf("0.3.0 shown as installed: %q", tt.Texts())
+	until(t, tt, s, func() bool { return s.updates.err != "" })
+	if !tt.HasText("下载更新失败：connection reset") || !tt.HasText("重新下载") {
+		t.Fatalf("failure not shown: %q", tt.Texts())
 	}
+	// The 0.2.0 already downloaded stays restartable meanwhile.
+	if !tt.HasText("重启更新到 0.2.0") {
+		t.Fatalf("0.2.0 restart gone: %q", tt.Texts())
+	}
+	until(t, tt, s, func() bool { return s.updates.installed == "0.3.0" })
+	if !tt.HasText("重启更新到 0.3.0") || tt.HasText("重新下载") {
+		t.Fatalf("retry not done: %q", tt.Texts())
+	}
+
+	// 自动下载更新 off: a new version waits for 下载, and the setting is
+	// saved; turned on again, the waiting version downloads.
+	if err := tt.Click("自动下载新版本"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.ManualUpdates })
+	f.mu.Lock()
+	f.release = &update.Release{Version: "0.4.0"}
+	f.mu.Unlock()
+	if err := tt.Click("检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return s.updates.release != nil && s.updates.release.Version == "0.4.0" })
+	if s.updates.installing || s.updates.installed == "0.4.0" || !hasExact(tt, "下载") {
+		t.Fatalf("downloaded with 自动下载更新 off: %q", tt.Texts())
+	}
+	shot(t, tt, "update-manual")
+	if err := tt.Click("自动下载新版本"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return s.updates.installed == "0.4.0" })
+	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !st.ManualUpdates })
 
 	// 更新源: a bad URL is refused and not saved; a mirror is saved and used.
 	s.mu.Lock()
@@ -129,5 +177,36 @@ func TestUpdates(t *testing.T) {
 	f.mu.Unlock()
 	if st, _ := s.App.Settings(); st.UpdateSource != "https://mirror.example.com/alcove/" || src != st.UpdateSource {
 		t.Fatalf("saved %q, updater uses %q", st.UpdateSource, src)
+	}
+}
+
+// hasExact reports whether a text on screen is exactly text (HasText also
+// matches it inside a longer one).
+func hasExact(tt *ui.Tester, text string) bool {
+	for _, x := range tt.Texts() {
+		if x == text {
+			return true
+		}
+	}
+	return false
+}
+
+// shot saves what tt shows into $ALCOVE_SCREENS as <name>-light.png, for
+// reviewing the look; nothing without it.
+func shot(t *testing.T, tt *ui.Tester, name string) {
+	dir := os.Getenv("ALCOVE_SCREENS")
+	if dir == "" {
+		return
+	}
+	// Let animations (the switch's knob) finish on the tester's clock.
+	tt.Advance(time.Second)
+	tt.Frame()
+	f, err := os.Create(filepath.Join(dir, name+"-light.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
 	}
 }

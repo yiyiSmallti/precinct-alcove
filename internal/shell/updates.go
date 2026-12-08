@@ -17,6 +17,10 @@ import (
 // CheckEvery is how often Alcove looks for a new version while it runs.
 const CheckEvery = 24 * time.Hour
 
+// RetryAfter is how long Alcove waits to download a new version again after
+// a download failed.
+var RetryAfter = 30 * time.Minute
+
 // updatesState is the 更新 section of the settings page (A5).
 type updatesState struct {
 	checking   bool
@@ -28,6 +32,8 @@ type updatesState struct {
 	installed  string  // the version installed, waiting for the restart
 	source     string  // the 更新源 field being edited
 	sourceErr  string
+	retrying   bool // a download is to be tried again after RetryAfter
+	manual     bool // 自动下载更新 is off (this device's Settings.ManualUpdates)
 }
 
 // StartUpdates applies the saved update source and checks for a new version
@@ -41,7 +47,7 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 	if err := s.Updater.SetSource(st.UpdateSource); err != nil {
 		log.Printf("update source %q: %v", st.UpdateSource, err)
 	}
-	s.post(func() { s.updates.source = st.UpdateSource })
+	s.post(func() { s.updates.source, s.updates.manual = st.UpdateSource, st.ManualUpdates })
 	go func() {
 		t := time.NewTicker(CheckEvery)
 		defer t.Stop()
@@ -57,7 +63,9 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 }
 
 // checkUpdates asks for a newer version (blocking; the UI calls it in a
-// goroutine).
+// goroutine) and, unless the 自动下载更新 setting is off, downloads it
+// right away: what is left to the user is the restart, from the sidebar or
+// the 更新 settings.
 func (s *Shell) checkUpdates(ctx context.Context) {
 	s.post(func() { s.updates.checking, s.updates.err = true, "" })
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -74,7 +82,19 @@ func (s *Shell) checkUpdates(ctx context.Context) {
 			return
 		}
 		u.release, u.checked = rel, time.Now()
+		if rel != nil && !u.manual {
+			s.autoInstall()
+		}
 	})
+}
+
+// autoInstall downloads the release found, unless it is downloading or
+// downloaded already.
+func (s *Shell) autoInstall() {
+	u := &s.updates
+	if u.release != nil && !u.installing && u.installed != u.release.Version {
+		s.installUpdate()
+	}
 }
 
 func (s *Shell) installUpdate() {
@@ -93,11 +113,37 @@ func (s *Shell) installUpdate() {
 			u := &s.updates
 			u.installing = false
 			if err != nil {
-				u.err = "安装更新失败：" + describe(err)
+				u.err = "下载更新失败：" + describe(err)
+				if !u.retrying && !u.manual {
+					u.retrying = true
+					time.AfterFunc(RetryAfter, func() {
+						s.post(func() { s.updates.retrying = false })
+						s.checkUpdates(context.Background())
+					})
+				}
 				return
 			}
 			u.installed = version
 		})
+	}()
+}
+
+// setAutoDownload turns 自动下载更新 on or off. Updates are this device's,
+// so it saves this device's settings even while another one is controlled.
+func (s *Shell) setAutoDownload(on bool) {
+	s.updates.manual = !on
+	if on {
+		s.autoInstall()
+	}
+	go func() {
+		st, err := s.App.Settings()
+		if err == nil {
+			st.ManualUpdates = !on
+			err = s.App.SaveSettings(st)
+		}
+		if err != nil {
+			s.post(func() { s.updates.err = "保存设置失败：" + describe(err) })
+		}
 	}()
 }
 
@@ -179,8 +225,8 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				switch {
 				case u.installed == r.Version:
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "已下载并装好，重启后生效。").Grow(1)
-						if ui.PrimaryButton(c, "立即重启").Clicked() {
+						ui.Text(c, "已下载好，重启后生效。").Grow(1)
+						if ui.PrimaryButton(c, "重启更新").Clicked() {
 							s.Updater.Relaunch()
 						}
 					})
@@ -190,8 +236,14 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 						ui.Text(c, fmt.Sprintf("正在下载 %d%%", int(u.progress*100)))
 					})
 				default:
+					// Downloads start on their own unless 自动下载更新 is off;
+					// then, or after one failed, the user starts it here.
+					label := "下载"
+					if u.err != "" {
+						label = "重新下载"
+					}
 					ui.Row(c).Children(func() {
-						if ui.PrimaryButton(c, "下载并安装").Clicked() {
+						if ui.PrimaryButton(c, label).Clicked() {
 							s.installUpdate()
 						}
 					})
@@ -201,6 +253,12 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 		if u.err != "" {
 			ui.Text(c, u.err).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(10, 16)
 		}
+		prefRow(c, pal, "自动下载更新", "发现新版本就在后台下载，下好后点「重启更新」生效。关掉后在这里手动下载。", func() {
+			on := !u.manual
+			if toggle(c, &on).Label("自动下载新版本").Changed() {
+				s.setAutoDownload(on)
+			}
+		})
 		prefRow(c, pal, "更新源", "留空用官方源；企业镜像填放更新文件的 https 目录。", func() {
 			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).Children(func() {
@@ -215,5 +273,29 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				}
 			})
 		})
+	})
+}
+
+// updateReady is the version downloaded and waiting for a restart, "" when
+// there is none.
+func (s *Shell) updateReady() string {
+	if s.Updater == nil {
+		return ""
+	}
+	return s.updates.installed
+}
+
+// relaunchButton is the sidebar's button for a downloaded update: shown only
+// once there is one, it restarts Alcove into it. Quitting asks first when
+// terminal sessions are running, as any quit does.
+func (s *Shell) relaunchButton(c *ui.Context) {
+	v := s.updateReady()
+	if v == "" {
+		return
+	}
+	ui.Row(c).Padding(2, 0, 6).Children(func() {
+		if ui.PrimaryButton(c, "重启更新到 "+v).Key("relaunch-update").Grow(1).Tooltip("Alcove " + v + " 已下载好，重启后生效").Clicked() {
+			s.Updater.Relaunch()
+		}
 	})
 }

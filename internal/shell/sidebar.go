@@ -121,6 +121,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		// The installed plugins are a tab of the settings, a plugin's own
 		// page under it; a plugin market's install or update waits there on
 		// the user too.
+		s.relaunchButton(c)
 		asking := s.planAnswer != nil
 		if hintRow(c, pal, "settings", "设置", ",", s.page == PageSettings || s.underSettings(), func() {
 			ui.Icon(c, icGear).Size(15, 15).TextColor(t.TextMuted)
