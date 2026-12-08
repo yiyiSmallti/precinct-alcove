@@ -136,6 +136,9 @@ type Settings struct {
 	// UpdateSource is a mirror of the release files (an https directory);
 	// "" is the feed built into the app.
 	UpdateSource string `json:"updateSource,omitempty"`
+	// ManualUpdates turns off downloading a new version as soon as it is
+	// found; the user then downloads it from the 更新 settings.
+	ManualUpdates bool `json:"manualUpdates,omitempty"`
 	// ScratchDir is the folder of tasks outside a project (最近会话); ""
 	// is Config.ScratchDir.
 	ScratchDir string `json:"scratchDir,omitempty"`
