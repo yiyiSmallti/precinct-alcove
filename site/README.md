@@ -1,6 +1,6 @@
 # Alcove 官网
 
-Alcove 的官网：首页、下载页、插件页。Astro 静态站，由 `.github/workflows/site.yml` 构建后发布到 Cloudflare Pages（项目名 `alcove`）。视觉按 Precinct 设计系统（`precinct-charter` 的 `docs/design-system/index.html`）。
+Alcove 的官网 <https://alcove.precinct.cloud>：首页、下载页、插件页。Astro 静态站，由 `.github/workflows/site.yml` 构建后按 `wrangler.jsonc` 发布到 Cloudflare（只托管静态文件的 Worker `alcove`，没有服务端代码）。视觉按 Precinct 设计系统（`precinct-charter` 的 `docs/design-system/index.html`）。
 
 ## 数据从哪来
 
@@ -32,20 +32,19 @@ npm run dev      # http://localhost:4321
 npm run build    # 产物在 dist/
 ```
 
-## Cloudflare 一次性设置
+## Cloudflare 设置
 
-1. 建 Pages 项目（只需一次，用自己的 Cloudflare 账号登录）：
+域名 `precinct.cloud` 的 DNS 在 Cloudflare。`wrangler.jsonc` 里的 `routes` 把 `alcove.precinct.cloud` 设为 Worker 的自定义域，每次发布时同步，DNS 记录和证书由 Cloudflare 自动管理；不开 `*.workers.dev` 地址（国内常连不上）。根域 `precinct.cloud` 在控制台 › 规则 › 重定向规则里 301 到 `alcove.precinct.cloud`，保留路径和查询串。
 
-   ```sh
-   cd site
-   npx wrangler login
-   npx wrangler pages project create alcove --production-branch main
-   ```
+流水线发布要两个机密，在本仓库 Settings › Secrets and variables › Actions 里加：
 
-2. 在 Cloudflare 控制台 › 账户 › API 令牌，用「自定义令牌」建一个只有 *Account › Cloudflare Pages › Edit* 权限的令牌。
-3. 在本仓库 Settings › Secrets and variables › Actions 里加两个机密：`CLOUDFLARE_API_TOKEN`（上一步的令牌）和 `CLOUDFLARE_ACCOUNT_ID`（控制台右侧栏的账户 ID）。
-4. 在 Actions 页手动运行一次 site 流水线，站点会出现在 `alcove.pages.dev`（名字被占用时 Cloudflare 会加后缀，以项目页显示的为准）。
+- `CLOUDFLARE_API_TOKEN`：控制台 › 我的个人资料 › API 令牌 › 创建令牌，选「编辑 Cloudflare Workers」模板，账户资源只选这个账户，区域资源只选 `precinct.cloud`。
+- `CLOUDFLARE_ACCOUNT_ID`：控制台首页右侧栏或地址栏里的 32 位账户 ID。
 
-## 自有域名
+本机手动发布（用自己的 Cloudflare 账号登录一次）：
 
-在 Pages 项目的「自定义域」里添加，例如 `alcove.precinct.cn`。域名的 DNS 托管在 Cloudflare 时，记录和证书会自动配好；不在 Cloudflare 时，按页面提示加一条 CNAME 指向项目的 `*.pages.dev` 地址。`*.pages.dev` 在国内有时解析不稳定，对外宣传用自有域名。
+```sh
+cd site
+npx wrangler login
+npm run build && npx wrangler deploy
+```
