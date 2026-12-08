@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -47,43 +46,19 @@ func (a *App) PrepareWorktree(w *workspace.Workspace, taskID string) (*worktree.
 	return info, nil
 }
 
-// canonical resolves symlinks; a path that does not exist yet resolves its
-// parent instead (the lock file of a commit).
-func canonical(path string) string {
-	if r, err := filepath.EvalSymlinks(path); err == nil {
-		return r
-	}
-	dir, base := filepath.Split(path)
-	if r, err := filepath.EvalSymlinks(strings.TrimSuffix(dir, string(filepath.Separator))); err == nil {
-		return filepath.Join(r, base)
-	}
-	return path
-}
-
 // worktreeWritableEnv is ALCOVE_WORKTREE_GIT_WRITABLE for executors that
 // sandbox per path: the git common-dir paths a commit inside the worktree
-// writes (the spike's narrowest clean set), joined by os.PathListSeparator.
-func worktreeWritableEnv(wt *worktree.Info) (string, error) {
-	common, err := worktree.CommonDir(wt.Path)
+// writes, joined by os.PathListSeparator.
+func worktreeWritableEnv(wt *worktree.Info, repoDir string) (string, error) {
+	common, err := worktree.CommonDir(repoDir)
 	if err != nil {
 		return "", err
 	}
-	name, err := worktree.GitWorktreeName(wt.Path)
+	g, err := worktree.GitWritable(wt.Path, common)
 	if err != nil {
 		return "", err
 	}
-	common = canonical(common)
-	paths := []string{
-		filepath.Join(common, "objects"),
-		filepath.Join(common, "refs", "heads", "alcove"),
-		filepath.Join(common, "logs", "refs", "heads", "alcove"),
-		filepath.Join(common, "worktrees", name),
-		filepath.Join(common, "packed-refs.lock"),
-	}
-	for i, p := range paths {
-		paths[i] = canonical(p)
-	}
-	return "ALCOVE_WORKTREE_GIT_WRITABLE=" + strings.Join(paths, string(os.PathListSeparator)), nil
+	return "ALCOVE_WORKTREE_GIT_WRITABLE=" + strings.Join(g.Paths, string(os.PathListSeparator)), nil
 }
 
 // worktreeBusy reports whether any executor in the workspace's worktree
@@ -108,6 +83,7 @@ func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 	if a.worktreeBusy(w, task.Worktree.Name) {
 		return errors.New("任务还在运行，等它结束后再合并")
 	}
+	a.exportDiff(w, task, "merge")
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
 		return err
@@ -120,8 +96,21 @@ func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
 	// A prompt still queued for the task must not run once it is gone.
 	a.queueCancelTask(w.ID, task.ID)
+	if err := a.deleteTask(w, task, discard); err != nil {
+		return err
+	}
+	a.exportEnd(w, task)
+	return nil
+}
+
+func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
 	if err := a.removeTaskLayer(w, task.ID, discard); err != nil {
 		return err
+	}
+	if task.Worktree != nil {
+		// What the worktree holds goes with the conversation before it
+		// is removed (ADR 0013 §3).
+		a.exportDiff(w, task, "end")
 	}
 	if task.Worktree != nil {
 		a.wtMu.Lock()

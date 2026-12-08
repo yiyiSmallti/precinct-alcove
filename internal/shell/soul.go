@@ -42,6 +42,7 @@ func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
 				}
 			})
 			ui.Text(c, "所有个人工作区运行时（dsh、Index、Pi、Codex）启动时都会注入这份 SOUL.md。顶部的 name 字段决定它的名字；组织工作区只会使用名字，不会把自定义正文发往组织网关。修改后从下一次启动的运行时生效。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
+			s.soulPresetRow(c, pal)
 			if ui.TextArea(c, &s.prefs.soulDraft).Label("SOUL.md").Font(pal.mono).FontSize(12.5).Lines(14, 26).Disabled(s.prefs.soulSaving).Changed() {
 				s.prefs.soulSaved = false
 			}
@@ -70,6 +71,43 @@ func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		})
+	})
+}
+
+// soulPresetRow is 从预设开始: a ready-made character fills the editor
+// (the 人设与风格 presets of the daily assistant, Charter ADR 0010); nothing
+// is saved until 保存. The learned habits and a name of the user's own stay.
+func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	labels := make([]string, len(personal.Presets))
+	for i, p := range personal.Presets {
+		labels[i] = p.Name + " · " + p.Label
+	}
+	if s.prefs.soulPreset == "" {
+		s.prefs.soulPreset = labels[0]
+	}
+	ui.Column(c).Gap(6).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Select(c, &s.prefs.soulPreset, labels).Label("从预设开始").Width(240)
+			if flatButton(c, "用这个开始").Disabled(s.prefs.soulSaving).Clicked() {
+				for i, l := range labels {
+					if l != s.prefs.soulPreset {
+						continue
+					}
+					text, err := personal.FromPreset(personal.Presets[i].ID, s.prefs.soulDraft)
+					if err != nil {
+						s.prefs.soulErr = describe(err)
+						break
+					}
+					s.prefs.soulDraft, s.prefs.soulErr, s.prefs.soulSaved = text, "", false
+				}
+			}
+		})
+		for i, p := range personal.Presets {
+			if labels[i] == s.prefs.soulPreset {
+				ui.Text(c, p.Blurb+"。换上后正文整篇替换，学到的说话习惯和你自己起的名字保留，点保存才生效。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
+			}
+		}
 	})
 }
 

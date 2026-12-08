@@ -335,9 +335,9 @@ func (a *App) layerTurnEnd(wsID, sid string) {
 	a.layerEventOut(wsID, sid, s, err)
 }
 
-// OnLayerEvent, when set, is told each merge outcome of a layered
-// session (wsID, the task id): ADR 0013's session record takes them as its
-// `layer` events (S1's exportLayer sets type and seq). The fields:
+// layerEventOut records each merge outcome of a layered session (wsID, the
+// task id) as a `layer` event of ADR 0013's session record (exportLayer
+// sets type and seq) and tells OnLayerEvent, when set. The fields:
 //
 //	kind      "merge"
 //	result    merged | waiting | conflict | resolved | error
@@ -347,9 +347,6 @@ func (a *App) layerTurnEnd(wsID, sid string) {
 //	path, choice  the settled path and workspace | session | both (resolved)
 //	message   why it failed (error)
 func (a *App) layerEventOut(wsID, sid string, s layers.Session, err error) {
-	if a.OnLayerEvent == nil {
-		return
-	}
 	ev := map[string]any{"kind": "merge"}
 	switch {
 	case err != nil:
@@ -367,7 +364,11 @@ func (a *App) layerEventOut(wsID, sid string, s layers.Session, err error) {
 	default:
 		return
 	}
-	a.OnLayerEvent(wsID, sid, ev)
+	// The org workspace's session record (ADR 0013) keeps it.
+	a.exportLayer(wsID, sid, ev)
+	if a.OnLayerEvent != nil {
+		a.OnLayerEvent(wsID, sid, ev)
+	}
 }
 
 // ResolveLayerConflict settles one conflicting path of a session's layer
@@ -378,8 +379,12 @@ func (a *App) ResolveLayerConflict(ctx context.Context, wsID, sid, path, choice 
 		return err
 	}
 	s, err := a.Layers.Resolve(ctx, layerWorkspace(w), sid, path, choice)
-	if err == nil && a.OnLayerEvent != nil {
-		a.OnLayerEvent(wsID, sid, map[string]any{"kind": "merge", "result": "resolved", "path": path, "choice": choice})
+	if err == nil {
+		ev := map[string]any{"kind": "merge", "result": "resolved", "path": path, "choice": choice}
+		a.exportLayer(wsID, sid, ev)
+		if a.OnLayerEvent != nil {
+			a.OnLayerEvent(wsID, sid, ev)
+		}
 		a.layerEventOut(wsID, sid, s, nil)
 	}
 	return err

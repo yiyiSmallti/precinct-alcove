@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
@@ -33,6 +35,8 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
 )
 
 // Config is what the entry point knows before anything is loaded.
@@ -47,8 +51,11 @@ type Config struct {
 	TrustedKeys     []ed25519.PublicKey // first entry is the built-in first-party key
 	AllowUnsigned   bool
 	Secrets         credentials.SecretStore // nil: the system credential store
-	Answerer        alrt.Answerer           // approval cards and question forms
-	SidecarUI       sidecar.UISink
+	// SandboxInit is the Linux bot sandbox's init executable; "" finds it
+	// next to Alcove (sandbox.Config.InitExe).
+	SandboxInit string
+	Answerer    alrt.Answerer // approval cards and question forms
+	SidecarUI   sidecar.UISink
 	// Browser is the window's browser (browser capability); nil: none.
 	Browser sidecar.Browser
 	Inbox   func(plugin string, item json.RawMessage) error
@@ -67,6 +74,9 @@ type Config struct {
 	// PluginsChanged is called after plugins were installed or updated
 	// without the plugin page's own buttons (a market, a preinstall).
 	PluginsChanged func()
+	// SoulChanged is called after a plugin rewrote SOUL.md (personal.setSoul,
+	// personal.appendSoulHabit).
+	SoulChanged func()
 	// RuntimesChanged is called when a runtime_provider plugin registers or
 	// unregisters a runtime.
 	RuntimesChanged func()
@@ -100,6 +110,12 @@ type Config struct {
 	// MeshListenAddr overrides the multi-device E2EE direct TCP listen address
 	// (default ":0" when empty). Set "-" to disable the direct listener.
 	MeshListenAddr string
+	// BotRetry is how often what waits for a bot's home or brain is
+	// retried; zero is DefaultBotRetry.
+	BotRetry time.Duration
+	// Clock is the time the board's schedule triggers go by; nil is the
+	// wall clock.
+	Clock func() time.Time
 }
 
 // Settings are Alcove's own preferences (settings.json).
@@ -223,6 +239,8 @@ type App struct {
 	// OnPurgeSessions hangs up an org workspace's sessions the runtime
 	// manager does not hold (terminal sessions) before its layers go.
 	OnPurgeSessions func(wsID string)
+	// Sandboxes opens bot sandboxes on this device (ADR 0012 §5).
+	Sandboxes *sandbox.Manager
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
@@ -239,6 +257,13 @@ type App struct {
 	// workspace runtime gets one opened and one closed, in that order.
 	lifeMu sync.Mutex
 	life   map[string]*lifecycle
+	// Export is the session repository ledger (ADR 0013); exp folds the
+	// conversations of plugin-owned workspaces into it.
+	Export *sessexport.Store
+	exp    exporter
+	// OnSessionNotice, if set, hears that a workspace's upload notice
+	// changed (sessions.configure).
+	OnSessionNotice func(wsID string)
 	// ownMu serializes workspace.attach and workspace.detach, so an owner
 	// check and the change it allows cannot interleave with another.
 	ownMu   sync.Mutex
@@ -253,7 +278,9 @@ type App struct {
 	// task.start, so two concurrent same-name tasks share one worktree.
 	wtMu   sync.Mutex
 	grants []TaskGrant
-	inbox  inboxFiles
+	// delivery is the coding tasks' commit/publish service (codedelivery.go).
+	delivery *codeDelivery
+	inbox    inboxFiles
 	// preview is what plugins registered with the window (preview.go).
 	preview previewState
 	// panel is the task_source plugins' pushed tasks (paneltasks.go).
@@ -265,6 +292,16 @@ type App struct {
 	OnPanelTasks func()
 	// remote bridges local approvals/questions with connected remote controllers.
 	remote *remoteBroker
+
+	// Bots is the bot registry, Board the cards kept here, Chats the
+	// conversations with bots as this device shows them (ADR 0012).
+	Bots  *bots.Store
+	Board *board.Store
+	Chats *bots.Chats
+	bots  botsState
+	// OnBots is called after contacts, conversations or cards changed (the
+	// UI's redraw hook); set it before Start.
+	OnBots func()
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -288,6 +325,7 @@ func New(cfg Config) (*App, error) {
 	}
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
+	a.Sandboxes = a.newSandboxes()
 	if err := a.migrateModel(); err != nil {
 		a.pluginLog("host", "warn", fmt.Sprintf("moving the saved model onto its credential: %v", err))
 	}
@@ -300,7 +338,9 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a}}
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
+	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
 		Node: cfg.Node, DataDir: l.Root, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
@@ -316,6 +356,7 @@ func New(cfg Config) (*App, error) {
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		a.tapEvent(id, e)
 		a.layerEvent(id, e)
+		a.exportEvent(id, e)
 		a.broadcastEvent(id, e)
 		if a.OnEvent != nil {
 			a.OnEvent(id, e)
@@ -347,7 +388,9 @@ func New(cfg Config) (*App, error) {
 	}
 	m.Handler = a
 	a.Mesh = m
+	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
+	a.delivery = &codeDelivery{a: a}
 	a.Sidecars = &sidecar.Manager{
 		OnState:       a.sidecarState,
 		AlcoveVersion: cfg.AlcoveVersion,
@@ -370,6 +413,7 @@ func New(cfg Config) (*App, error) {
 			PromptSession:     a.promptForPlugin,
 			CancelSession:     a.cancelForPlugin,
 			StartTask:         a.startTask,
+			Delivery:          a.delivery,
 			KeychainRef:       a.keychainRef,
 			Log:               a.pluginLog,
 			Market:            market{a},
@@ -382,10 +426,16 @@ func New(cfg Config) (*App, error) {
 			RemoveTask:        a.removeTask,
 			HostCall:          a.pluginHostCall,
 			Layers:            a.layersCall,
+			Sessions:          a.sessionsCall,
+			Bots:              botsService{a},
 		},
 	}
 	a.pluginChan.a = a
-	a.Sidecars.OnHandshake = a.dropPluginTasks
+	a.Sidecars.OnHandshake = func(plugin string) {
+		a.dropPluginTasks(plugin)
+		// A brain that (re)started gets what waits for it.
+		a.kickBots()
+	}
 	a.Sidecars.OnSpawn = a.dropSidecarPreviews
 	return a, nil
 }
@@ -427,6 +477,7 @@ func (a *App) Start(ctx context.Context) error {
 		}
 	}
 	started.Wait()
+	go a.runBots(ctx)
 	if len(a.cfg.Preinstall) > 0 {
 		go a.preinstall(ctx)
 	}
@@ -434,7 +485,7 @@ func (a *App) Start(ctx context.Context) error {
 	return nil
 }
 
-// Close stops sidecars and runtimes.
+// Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
 	ctx := context.Background()
 	if a.Mesh != nil {
@@ -443,6 +494,7 @@ func (a *App) Close() {
 	a.queueClose()
 	a.Sidecars.StopAll(ctx)
 	a.Runtimes.StopAll()
+	a.Sandboxes.CloseAll()
 	_ = os.RemoveAll(filepath.Join(a.Layout.RunDir(), "pins"))
 	a.pluginChan.close()
 	if a.cancel != nil {
@@ -605,6 +657,9 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 		return err
 	}
 	a.Tasks.RemoveWorkspace(id)
+	// Conversations of an organization workspace are organization data:
+	// they do not stay once the workspace is gone (ADR 0013 §5).
+	a.exportRemove(id)
 	a.Sidecars.WorkspaceEvent(ctx, "removed", sidecarView(w))
 	return nil
 }
@@ -836,7 +891,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		// and cannot be widened per path; other runtimes get the git
 		// paths a commit inside the worktree writes (the spike's set).
 		if rc.kind != alrt.KindIndex && !isLayer(wti) {
-			if wtEnv, err := worktreeWritableEnv(wti); err == nil {
+			if wtEnv, err := worktreeWritableEnv(wti, w.Dir); err == nil {
 				env = append(env, wtEnv)
 			} else {
 				a.pluginLog("host", "warn", "worktree git writable paths: "+err.Error())
@@ -913,6 +968,7 @@ func (a *App) closeWorkspace(profile, cwd string) {
 func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 	defer a.prunePluginVersions()
 	a.forgetPluginRuntime(runtimeID)
+	a.exportRuntimeExited(runtimeID)
 	a.lifeMu.Lock()
 	// A runtime not seen yet exited before OpenWorkspace got it back;
 	// opened closes it then.
@@ -1362,7 +1418,7 @@ func (a *App) routePatches(served []servedModel) map[string]map[string]any {
 // ensureForPlugin is runtime.ensure for sidecars with the background
 // capability. A plugin may only run profiles it was installed into that are
 // not workspace profiles, e.g. "daily".
-func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, generation string, env []string) (sidecar.RuntimeHandle, error) {
+func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, generation string, env []string, personalCtx bool) (sidecar.RuntimeHandle, error) {
 	var handle sidecar.RuntimeHandle
 	recs, err := a.Plugins.List()
 	if err != nil {
@@ -1430,6 +1486,11 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 			env = append(env, "ALCOVE_READ_ONLY=1")
 		}
 		route = &pr
+	} else if personalCtx {
+		// The assistant's personal bot reads 关于我 like a personal
+		// workspace (ADR 0010 decision 4); a runtime an organisation holds
+		// never does, whatever the plugin asked.
+		env = append(env, PersonalHomeEnv+"="+a.Layout.PersonalHome())
 	}
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {
@@ -1512,7 +1573,11 @@ func (a *App) detachWorkspace(ctx context.Context, plugin, id string) error {
 		}
 	}
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
-	return a.Workspaces.SetOwner(id, workspace.Personal)
+	if err := a.Workspaces.SetOwner(id, workspace.Personal); err != nil {
+		return err
+	}
+	a.exportRemove(id)
+	return nil
 }
 
 // InstallPlugin installs a checked plan and starts its sidecar.

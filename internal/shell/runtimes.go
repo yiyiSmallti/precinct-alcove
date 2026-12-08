@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -10,6 +11,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The runtime panel (settings, 运行时): default runtimes for personal tasks,
@@ -81,6 +83,11 @@ func (s *Shell) runtimeTitle(kind string) string {
 		return "Pi"
 	case "codex":
 		return "Codex"
+	case "terminal":
+		return "终端会话"
+	}
+	if p, ok := strings.CutPrefix(kind, draftTerminal); ok {
+		return termsess.Title(p) + "（我的账号）"
 	}
 	return kind
 }
@@ -146,13 +153,13 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		prefRow(c, pal, "日常任务", "日常助手（daily）在个人工作区为你发起任务时使用的运行时。", func() {
+		prefRow(c, pal, s.agentName()+" 派的任务", s.agentName()+"（助手）在个人工作区为你派任务时使用的运行时。", func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话（未设置时 Index）")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
 				labels[i] = o.label
 			}
-			if ui.Select(c, &pick, labels).Label("日常任务默认运行时").Width(220).Changed() {
+			if ui.Select(c, &pick, labels).Label(s.agentName() + " 派的任务默认运行时").Width(220).Changed() {
 				for _, o := range opts {
 					if o.label == pick {
 						st := s.settings

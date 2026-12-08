@@ -127,6 +127,10 @@ func jsonString(raw, key string) string {
 // end while it is there, with what it waits on and the composer pinned at
 // its foot.
 func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	if tk.isTerminal() && tk.term != nil {
+		s.terminalTaskView(c, pal, v, tk)
+		return
+	}
 	t := c.Theme()
 	sess := tk.session
 	running := sess.Running() || tk.starting
@@ -236,6 +240,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			for _, q := range qs {
 				questionCard(c, pal, q)
 			}
+			s.sessionNotice(c, v)
 			var onStop func()
 			if sess.Running() && !tk.stopping {
 				onStop = func() { s.stop(v, tk) }
@@ -368,7 +373,7 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}
-		unavailable = !s.isRuntimeReady(kind)
+		unavailable = !s.isRuntimeReady(kind) && !strings.HasPrefix(kind, draftTerminal)
 	} else {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
@@ -1391,4 +1396,17 @@ func prettyArgs(args string) string {
 		return args
 	}
 	return string(b)
+}
+
+// sessionNotice is the standing line over an organization workspace's
+// composer: its conversations go up to the organization (ADR 0013 §3).
+func (s *Shell) sessionNotice(c *ui.Context, v *wsView) {
+	text, pending := s.App.SessionNotice(v.ws.ID)
+	if text == "" {
+		return
+	}
+	if pending > 0 {
+		text += fmt.Sprintf(" · 待上传 %d 条", pending)
+	}
+	ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
 }

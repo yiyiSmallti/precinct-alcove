@@ -351,6 +351,8 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		Plugins:           plugins,
 		Soul:              soul,
 		Models:            models,
+		Bots:              a.localSummaries(),
+		Cards:             a.localCards(),
 		CapturedAt:        time.Now().UTC(),
 	}, nil
 }
@@ -715,6 +717,30 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		a.broadcastStateChanged("plugin.uninstalled")
 		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodBotSend:
+		var req mesh.BotSendRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" || req.ID == "" || strings.TrimSpace(req.Text) == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.send needs botId, id and text"}
+		}
+		return a.remoteBotSend(ctx, req)
+
+	case mesh.MethodCardCreate:
+		var req mesh.CardCreateRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.ID == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.card.create needs id"}
+		}
+		return a.remoteCardCreate(ctx, req)
+
+	case mesh.MethodCardUpdate:
+		var req mesh.CardUpdateRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.ID == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.card.update needs id"}
+		}
+		if _, err := a.Board.Get(req.ID); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "卡片不在这台设备上"}
+		}
+		return a.applyCardAction(ctx, req)
 
 	default:
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: fmt.Sprintf("unknown remote method %q", method)}

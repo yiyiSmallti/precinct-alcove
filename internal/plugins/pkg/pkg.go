@@ -60,6 +60,12 @@ type Alcove struct {
 	// assistant of its own in the sidebar.
 	Title  string `json:"title"`
 	Avatar string `json:"avatar"`
+	// Assistant marks the plugin that is Index's assistant side (Charter
+	// ADR 0010): the window names it after the SOUL and shows Index's
+	// picture, first among the assistants; Title is then only for the
+	// plugin page and the log. One Alcove has at most one: the first
+	// installed of those declaring it.
+	Assistant bool `json:"assistant"`
 	// Previews are the kinds of file the plugin shows in the workspace's
 	// pane, by extension (".docx"). Alcove keeps them with the install
 	// record: a click on such a file starts the workspace's runtime and
@@ -140,6 +146,7 @@ var KnownCapabilities = map[string]bool{
 	"provider_endpoint":   true,
 	"workspace_session":   true,
 	"workspace_task":      true,
+	"session_export":      true,
 	"task_source":         true,
 	"background":          true,
 	"inbox":               true,
@@ -150,6 +157,7 @@ var KnownCapabilities = map[string]bool{
 	"personal_context":    true,
 	"personal_history":    true,
 	"runtime_provider":    true,
+	"bots":                true,
 }
 
 // Lifecycle scripts would make installation depend on a package manager and

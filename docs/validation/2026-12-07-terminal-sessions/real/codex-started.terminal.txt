@@ -1,0 +1,24 @@
+
+  >_ OpenAI Codex (v0.174.0)
+     /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/…/001/real-ws
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+» Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6-Astra ultra · /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/
+  TestTerminalSessionsReal1208315367/001/real-ws
+  ← for agents · ? for shortcuts                      ⚠ 4 warnings · f2 to view
