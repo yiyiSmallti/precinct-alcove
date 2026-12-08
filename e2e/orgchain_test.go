@@ -311,12 +311,12 @@ func TestOrgChain(t *testing.T) {
 	// It agrees to whatever it is asked: if a write is ever put to the user
 	// while the workspace is held elsewhere, the write goes through and shows.
 	answers := &scriptedAnswerer{outcome: "allowed-once"}
-	// 0.1.13: the cloister plugin declares session_export (ADR 0013), and
-	// its package asks for Alcove >=0.1.13.
+	// 0.1.16: the cloister plugin declares session_export (ADR 0013, needs
+	// >=0.1.13), and the daily package asks for >=0.1.16 (造 bot's host interface).
 	cfg.TrustedKeys = []ed25519.PublicKey{pub}
 	cfg.SidecarUI = rec
 	cfg.Inbox = view.post
-	cfg.AlcoveVersion = "0.1.13"
+	cfg.AlcoveVersion = "0.1.16"
 	cfg.Answerer = answers
 	a := testApp(t, work, cfg)
 	err = a.Start(ctx)
