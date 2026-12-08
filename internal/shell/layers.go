@@ -36,8 +36,10 @@ type wsLayerState struct {
 // OnLayers is App.OnLayers: a session layer changed state or space, so the
 // workspace's cached disk usage is marked stale and the window redraws.
 func (s *Shell) OnLayers(wsID, _ string) {
+	// Local layers: applied to the local views even while mirroring a
+	// remote device.
 	s.post(func() {
-		s.markLayerSpaceStale(wsID)
+		s.withLocalState(func() { s.markLayerSpaceStale(wsID) })
 	})
 }
 
@@ -84,15 +86,17 @@ func (s *Shell) ensureLayerInfo(v *wsView) {
 			}
 		}
 		s.post(func() {
-			v := s.views[wsID]
-			if v == nil {
-				return
-			}
-			v.layer.checked = true
-			v.layer.loading = false
-			v.layer.info = info
-			v.layer.space = space
-			v.layer.spaceLoaded = loaded
+			s.withLocalState(func() {
+				v := s.views[wsID]
+				if v == nil {
+					return
+				}
+				v.layer.checked = true
+				v.layer.loading = false
+				v.layer.info = info
+				v.layer.space = space
+				v.layer.spaceLoaded = loaded
+			})
 		})
 	}()
 }
@@ -258,29 +262,31 @@ func (s *Shell) compactLayers(v *wsView) {
 		err := s.App.CompactLayers(ctx, wsID)
 		space, serr := s.App.LayerSpace(wsID)
 		s.post(func() {
-			v := s.views[wsID]
-			if v == nil {
-				return
-			}
-			v.layer.compacting = false
-			if serr == nil {
-				v.layer.space = space
-				v.layer.spaceLoaded = true
-			}
-			if err != nil {
-				v.layer.compactErr = describe(err)
-			} else if v.layer.spaceLoaded {
-				v.layer.compactNote = "清理完成，当前占用 " + formatBytes(v.layer.space)
-			} else {
-				v.layer.compactNote = "清理完成"
-			}
-			if v.ws.OwnerName() == workspace.Personal {
-				for _, other := range s.views {
-					if other != v && other.ws.OwnerName() == workspace.Personal {
-						other.layer.stale = true
+			s.withLocalState(func() {
+				v := s.views[wsID]
+				if v == nil {
+					return
+				}
+				v.layer.compacting = false
+				if serr == nil {
+					v.layer.space = space
+					v.layer.spaceLoaded = true
+				}
+				if err != nil {
+					v.layer.compactErr = describe(err)
+				} else if v.layer.spaceLoaded {
+					v.layer.compactNote = "清理完成，当前占用 " + formatBytes(v.layer.space)
+				} else {
+					v.layer.compactNote = "清理完成"
+				}
+				if v.ws.OwnerName() == workspace.Personal {
+					for _, other := range s.views {
+						if other != v && other.ws.OwnerName() == workspace.Personal {
+							other.layer.stale = true
+						}
 					}
 				}
-			}
+			})
 		})
 	}()
 }
