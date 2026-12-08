@@ -44,6 +44,7 @@ type dirListing struct {
 // homeView is the workspace's home.
 func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
+	s.ensureLayerInfo(v)
 	as, qs := v.pending(nil)
 	name := v.ws.Name
 	if v.ws.ID == s.scratchID {
@@ -83,6 +84,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 					if v.confirmRemove {
 						s.removeConfirm(c, pal, v)
 					}
+					s.homeLayerCompactCard(c, pal, v)
 					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
 						s.credentialHint(c, pal)
 					}
@@ -95,6 +97,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 					for _, q := range qs {
 						questionCard(c, pal, q)
 					}
+					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
 					s.composer(c, pal, v, nil, &v.draft, "例如：把 data/ 下的报表汇总成季度报告", 3, false, func(text string) {
 						s.send(v, nil, text)
@@ -151,20 +154,23 @@ func (s *Shell) homePanel(c *ui.Context, pal *palette, v *wsView) {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, v.ws.Dir, 0) })
 		})
+		s.homeLayerBar(c, pal, v)
 	})
 }
 
 // homeMenu is the title bar's 更多: an organization workspace's pages from
-// its owner plugin, and removing the workspace, which asks once more over
-// the composer. The default folder is moved in settings, not removed.
+// its owner plugin, session-layer cleanup, and removing the workspace,
+// which asks once more over the composer. The default folder is moved in
+// settings, not removed.
 func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	owner := v.ws.OwnerName()
 	var pages []sidecar.Contribution
 	if owner != workspace.Personal {
 		pages = s.contributions(owner, "settings_page")
 	}
+	hasLayers := v.layer.checked && v.layer.info.Eligible && v.layer.info.Initialized
 	removable := v.ws.ID != s.scratchID
-	if len(pages) == 0 && !removable {
+	if len(pages) == 0 && !hasLayers && !removable {
 		return
 	}
 	iconButton(c, pal, icMore, "更多", false).PopoverMenuButton(func(m *ui.Menu) {
@@ -177,6 +183,17 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 			}
 			if m.Item(displayName(owner) + " · " + pg.Title).Chosen() {
 				s.page = pageView + owner + "#" + ct.ID
+			}
+		}
+		if hasLayers {
+			label := "清理会话层…"
+			if v.layer.spaceLoaded {
+				label = "清理会话层（占用 " + formatBytes(v.layer.space) + "）…"
+			}
+			if m.Item(label).Disabled(v.layer.compacting).Chosen() {
+				v.layer.confirm = true
+				v.layer.compactErr = ""
+				v.layer.compactNote = ""
 			}
 		}
 		if removable && m.Item("移除工作区…").Chosen() {

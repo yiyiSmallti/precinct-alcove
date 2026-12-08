@@ -147,6 +147,7 @@ type wsView struct {
 	approvals     []*approval
 	questions     []*question
 	confirmRemove bool
+	layer         wsLayerState
 	browsing      bool // the browser pane shows
 	// previewing names the file whose preview is starting in the pane; ""
 	// when none is. previewSeq and previewCancel invalidate an in-flight

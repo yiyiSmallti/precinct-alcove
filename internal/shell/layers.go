@@ -13,8 +13,296 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 )
+
+// wsLayerState caches a workspace's session-layer eligibility, disk usage
+// and cleanup state on wsView; refreshed off the UI thread.
+type wsLayerState struct {
+	checked     bool
+	info        app.LayerInfo
+	space       int64
+	spaceLoaded bool
+	loading     bool
+	stale       bool
+	confirm     bool
+	compacting  bool
+	compactErr  string
+	compactNote string
+}
+
+// OnLayers is App.OnLayers: a session layer changed state or space, so the
+// workspace's cached disk usage is marked stale and the window redraws.
+func (s *Shell) OnLayers(wsID, _ string) {
+	s.post(func() {
+		s.markLayerSpaceStale(wsID)
+	})
+}
+
+func (s *Shell) markLayerSpaceStale(wsID string) {
+	if wsID == "" {
+		for _, v := range s.views {
+			v.layer.stale = true
+		}
+		return
+	}
+	v := s.views[wsID]
+	if v == nil {
+		return
+	}
+	v.layer.stale = true
+	if v.ws.OwnerName() == workspace.Personal {
+		for _, other := range s.views {
+			if other.ws.OwnerName() == workspace.Personal {
+				other.layer.stale = true
+			}
+		}
+	}
+}
+
+// ensureLayerInfo probes the workspace's session-layer status and disk
+// usage off the UI thread when not yet read or marked stale.
+func (s *Shell) ensureLayerInfo(v *wsView) {
+	if s.App == nil || s.App.Layers == nil || s.isRemote() || v == nil {
+		return
+	}
+	if v.layer.loading || (v.layer.checked && !v.layer.stale) {
+		return
+	}
+	v.layer.loading = true
+	v.layer.stale = false
+	wsID := v.ws.ID
+	go func() {
+		info := s.App.LayerWorkspaceInfo(wsID)
+		var space int64
+		var loaded bool
+		if info.Eligible && info.Initialized {
+			if n, err := s.App.LayerSpace(wsID); err == nil {
+				space, loaded = n, true
+			}
+		}
+		s.post(func() {
+			v := s.views[wsID]
+			if v == nil {
+				return
+			}
+			v.layer.checked = true
+			v.layer.loading = false
+			v.layer.info = info
+			v.layer.space = space
+			v.layer.spaceLoaded = loaded
+		})
+	}()
+}
+
+// layerFirstOpenHint warns once, before the first task of an eligible
+// workspace opens a layer, that importing the folder takes roughly its own
+// size on disk.
+func (s *Shell) layerFirstOpenHint(c *ui.Context, v *wsView) {
+	if !v.layer.checked || !v.layer.info.Eligible || v.layer.info.Initialized {
+		return
+	}
+	ui.Text(c, "第一次在这个工作区开任务会建立会话层，额外占用大约等于文件夹大小的空间，之后再开新任务不会翻倍。").FontSize(12).TextColor(c.Theme().TextMuted)
+}
+
+// homeLayerBar sits at the foot of the workspace home's side panel,
+// showing disk usage and the cleanup entry once the workspace has layers.
+func (s *Shell) homeLayerBar(c *ui.Context, pal *palette, v *wsView) {
+	s.ensureLayerInfo(v)
+	if !v.layer.checked || !v.layer.info.Eligible || (!v.layer.info.Initialized && !v.layer.compacting && v.layer.compactErr == "") {
+		return
+	}
+	t := c.Theme()
+	ui.Column(c).Key("layer-space:"+v.ws.ID).Padding(12, 14).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			label := "会话层占用 计算中…"
+			if v.layer.spaceLoaded {
+				label = "会话层占用 " + formatBytes(v.layer.space)
+			}
+			ui.Text(c, label).FontSize(12.5).FontWeight(500).FontFeatures("tnum").Grow(1).MinWidth(0)
+			if v.layer.compacting {
+				ui.Spinner(c).Size(12, 12)
+			} else if flatButton(c, "清理").Clicked() {
+				v.layer.confirm = true
+				v.layer.compactErr = ""
+				v.layer.compactNote = ""
+			}
+		})
+		hint := "清理会停掉本工作区空闲的会话层，回收已删会话的空间。"
+		if v.layer.info.Shared {
+			hint = "个人工作区共用存储；清理会停掉本工作区空闲的会话层，回收已删会话的空间。"
+		}
+		ui.Text(c, hint).FontSize(11.5).LineHeight(1.4).TextColor(t.TextMuted)
+		if v.layer.compactNote != "" {
+			ui.Text(c, v.layer.compactNote).FontSize(11.5).TextColor(t.TextMuted)
+		}
+		if v.layer.compactErr != "" {
+			errorNote(c, v.layer.compactErr)
+		}
+	})
+}
+
+// homeLayerCompactCard shows the cleanup confirmation or progress over the
+// workspace home's composer, alongside removeConfirm.
+func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
+	t := c.Theme()
+	switch {
+	case v.layer.confirm:
+		ui.Row(c).Key("compact-confirm:"+v.ws.ID).Gap(12).Padding(12, 14).Radius(12).AlignItems(ui.Center).Background(pal.code).Border(1, pal.hairline).Children(func() {
+			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
+				title := "清理这个工作区的会话层？"
+				if v.layer.spaceLoaded {
+					title = "清理会话层？（当前占用 " + formatBytes(v.layer.space) + "）"
+				}
+				ui.Text(c, title).FontSize(13).FontWeight(600).FontFeatures("tnum")
+				ui.Text(c, "会先停掉本工作区空闲的会话层并回收已删会话的空间，下次发消息时自动挂回；有任务在跑时请等这一轮结束。").FontSize(12.5).TextColor(t.TextMuted)
+			})
+			if flatButton(c, "取消").Clicked() {
+				v.layer.confirm = false
+			}
+			if ui.PrimaryButton(c, "清理").Clicked() {
+				v.layer.confirm = false
+				s.compactLayers(v)
+			}
+		})
+	case v.layer.compacting:
+		ui.Row(c).Key("compact-busy:"+v.ws.ID).Gap(10).Padding(10, 14).Radius(10).AlignItems(ui.Center).Background(pal.code).Border(1, pal.hairline).Children(func() {
+			ui.Spinner(c).Size(13, 13)
+			ui.Text(c, "正在清理会话层，已停掉本工作区空闲的会话层，可能需要一两分钟…").FontSize(12.5).TextColor(t.TextMuted)
+		})
+	case v.layer.compactErr != "" && !s.homePanelShown(v):
+		errorNote(c, v.layer.compactErr)
+	}
+}
+
+// layerSettings shows session-layer disk usage and cleanup controls in
+// 设置 › 通用 whenever at least one workspace has initialized layers.
+func (s *Shell) layerSettings(c *ui.Context, pal *palette) {
+	if s.App == nil || s.App.Layers == nil || s.isRemote() {
+		return
+	}
+	var active []*wsView
+	for _, w := range s.projects() {
+		v := s.view(w.ID)
+		if v == nil {
+			continue
+		}
+		s.ensureLayerInfo(v)
+		if v.layer.checked && v.layer.info.Eligible && v.layer.info.Initialized {
+			active = append(active, v)
+		}
+	}
+	if len(active) == 0 {
+		return
+	}
+	t := c.Theme()
+	settingsGroup(c, pal, "会话层", func() {
+		for _, v := range active {
+			hint := "清理会停掉该工作区空闲的会话层，回收已删会话的空间，下次发消息时自动挂回。"
+			if v.layer.info.Shared {
+				hint = "个人工作区共用存储；清理会停掉该工作区空闲的会话层，回收已删会话的空间。"
+			}
+			prefRow(c, pal, v.ws.Name, hint, func() {
+				ui.Column(c).Key("settings-layer:" + v.ws.ID).Gap(8).Grow(1).MinWidth(0).Children(func() {
+					label := "会话层占用 计算中…"
+					if v.layer.spaceLoaded {
+						label = "会话层占用 " + formatBytes(v.layer.space)
+					}
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, label).FontSize(13).FontFeatures("tnum")
+						switch {
+						case v.layer.compacting:
+							ui.Spinner(c).Size(12, 12)
+							ui.Text(c, "正在清理…").FontSize(12).TextColor(t.TextMuted)
+						case v.layer.confirm:
+							if ui.PrimaryButton(c, "确认清理").Clicked() {
+								v.layer.confirm = false
+								s.compactLayers(v)
+							}
+							if flatButton(c, "取消").Clicked() {
+								v.layer.confirm = false
+							}
+						default:
+							if flatButton(c, "清理").Clicked() {
+								v.layer.confirm = true
+								v.layer.compactErr = ""
+								v.layer.compactNote = ""
+							}
+						}
+					})
+					if v.layer.compactNote != "" {
+						ui.Text(c, v.layer.compactNote).FontSize(12).TextColor(t.TextMuted)
+					}
+					if v.layer.compactErr != "" {
+						errorNote(c, v.layer.compactErr)
+					}
+				})
+			})
+		}
+	})
+}
+
+func (s *Shell) compactLayers(v *wsView) {
+	if v == nil || v.layer.compacting || s.App == nil {
+		return
+	}
+	v.layer.compacting = true
+	v.layer.compactErr = ""
+	v.layer.compactNote = ""
+	wsID := v.ws.ID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		err := s.App.CompactLayers(ctx, wsID)
+		space, serr := s.App.LayerSpace(wsID)
+		s.post(func() {
+			v := s.views[wsID]
+			if v == nil {
+				return
+			}
+			v.layer.compacting = false
+			if serr == nil {
+				v.layer.space = space
+				v.layer.spaceLoaded = true
+			}
+			if err != nil {
+				v.layer.compactErr = describe(err)
+			} else if v.layer.spaceLoaded {
+				v.layer.compactNote = "清理完成，当前占用 " + formatBytes(v.layer.space)
+			} else {
+				v.layer.compactNote = "清理完成"
+			}
+			if v.ws.OwnerName() == workspace.Personal {
+				for _, other := range s.views {
+					if other != v && other.ws.OwnerName() == workspace.Personal {
+						other.layer.stale = true
+					}
+				}
+			}
+		})
+	}()
+}
+
+// formatBytes prints a disk size concisely for the UI.
+func formatBytes(n int64) string {
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case n >= gb:
+		return fmt.Sprintf("%.2f GB", float64(n)/gb)
+	case n >= mb:
+		return fmt.Sprintf("%.1f MB", float64(n)/mb)
+	case n >= kb:
+		return fmt.Sprintf("%.0f KB", float64(n)/kb)
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
 
 // layerKinds name a conflict's kind on the card.
 var layerKinds = map[string]string{
@@ -77,6 +365,8 @@ func (s *Shell) layerSlips(c *ui.Context, pal *palette, v *wsView, tk *taskView)
 	if st.Layer == nil {
 		if st.Fallback != "" {
 			ui.Text(c, st.Fallback+"；这个任务直接在工作区文件夹里执行，同一工作区的任务按顺序执行。").FontSize(12.5).TextColor(t.TextMuted)
+		} else if tk.starting && v.layer.checked && v.layer.info.Eligible && !v.layer.info.Initialized {
+			ui.Text(c, "首次开会话层会导入整个文件夹，约多占等于文件夹大小的空间，稍等片刻…").FontSize(12.5).TextColor(t.TextMuted)
 		}
 		return
 	}

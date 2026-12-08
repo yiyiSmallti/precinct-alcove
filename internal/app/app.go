@@ -107,6 +107,10 @@ type Config struct {
 	// LayerLimits bounds the folders that get session layers; zero is
 	// layers.DefaultLimits.
 	LayerLimits layers.Limits
+	// LayerCheckpoint is how often a running turn's session layer is
+	// committed (ADR 0015 决定 4); zero uses ALCOVE_LAYER_CHECKPOINT or
+	// DefaultLayerCheckpoint (3 minutes).
+	LayerCheckpoint time.Duration
 	// MeshListenAddr overrides the multi-device E2EE direct TCP listen address
 	// (default ":0" when empty). Set "-" to disable the direct listener.
 	MeshListenAddr string
