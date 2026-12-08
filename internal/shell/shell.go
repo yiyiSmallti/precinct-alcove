@@ -161,6 +161,7 @@ type wsView struct {
 	err           string               // why a new task did not start
 	approvals     []*approval
 	questions     []*question
+	layer         wsLayerState
 	browsing      bool // the browser pane shows
 	// previewing names the file whose preview is starting in the pane; ""
 	// when none is. previewSeq and previewCancel invalidate an in-flight
