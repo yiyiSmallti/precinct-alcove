@@ -890,8 +890,26 @@ func (a *App) CardAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 	if req.Action == "answer" && req.AnswerID == "" {
 		req.AnswerID = "a-" + shortRandHex(6)
 	}
+	// Actions still waiting for that home go first: a newer one sent now
+	// would be undone when the older one is replayed after it.
+	a.bots.mu.Lock()
+	behind := false
+	for _, o := range a.bots.outbox {
+		behind = behind || o.Home == c.Home
+	}
+	a.bots.mu.Unlock()
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if behind {
+		a.bots.mu.Lock()
+		r := req
+		a.bots.outbox = append(a.bots.outbox, botOut{Home: c.Home, Update: &r, At: a.now()})
+		a.saveBotsLocked()
+		a.bots.mu.Unlock()
+		a.kickBots()
+		c.Note = "待送达：排在先前的操作之后"
+		return c, nil
+	}
 	if rc, err := a.Mesh.Connect(cctx, c.Home); err == nil {
 		var out board.Card
 		err = rc.Call(cctx, mesh.MethodCardUpdate, req, &out)

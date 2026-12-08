@@ -63,13 +63,13 @@ func ParseCron(spec, tz string) (*Cron, error) {
 func parseField(f string, lo, hi int) (uint64, error) {
 	var set uint64
 	for _, part := range strings.Split(f, ",") {
-		step := 1
+		step, stepped := 1, false
 		if r, s, ok := strings.Cut(part, "/"); ok {
 			n, err := strconv.Atoi(s)
 			if err != nil || n < 1 {
 				return 0, fmt.Errorf("step %q", s)
 			}
-			part, step = r, n
+			part, step, stepped = r, n, true
 		}
 		a, b := lo, hi
 		switch {
@@ -88,7 +88,7 @@ func parseField(f string, lo, hi int) (uint64, error) {
 				return 0, fmt.Errorf("value %q", part)
 			}
 			a, b = n, n
-			if step > 1 {
+			if stepped { // "9/1" is 9 through the top, as "9-23/1"
 				b = hi
 			}
 		}
