@@ -17,6 +17,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -210,6 +211,18 @@ func (a *App) hostOpen(ctx context.Context, home, homeName string, req mesh.Sand
 	a.hands.mu.Lock()
 	a.hands.hosted[req.CardID] = h
 	a.hands.mu.Unlock()
+	if wall, _ := parseWallTime(req.WallTime); !req.Sandbox && wall > 0 {
+		// No sandbox to carry the limit: the hand keeps it itself.
+		card := req.CardID
+		time.AfterFunc(wall, func() {
+			a.hands.mu.Lock()
+			same := a.hands.hosted[card] == h
+			a.hands.mu.Unlock()
+			if same {
+				a.hostedEnded(card, "到了墙钟上限 "+req.WallTime)
+			}
+		})
+	}
 	a.handLog(home, mesh.MethodSandboxOpen, req.HandRef, req.Reason)
 	a.botsChanged() // the banner
 	if home != a.Identity.ID && a.cfg.Notify != nil {
@@ -285,12 +298,18 @@ func (a *App) hostSandbox(card, home string) (*sandbox.Sandbox, error) {
 		}
 		return nil, errCard("卡片 %s 的沙盒已经关了", card)
 	}
-	// Closed while idle (its home was away): it opens again.
+	// Closed while idle (its home was away): it opens again, unless a
+	// stop came in meanwhile.
 	unlock := a.lockHosted(card)
 	defer unlock()
 	a.hands.mu.Lock()
+	cur := a.hands.hosted[card]
+	pol, reopen = a.hands.policies[card]
 	id = h.SandboxID
 	a.hands.mu.Unlock()
+	if cur != h || !reopen {
+		return nil, errCard("卡片 %s 的手已经停了", card)
+	}
 	if sb := a.Sandboxes.Get(id); id != "" && sb != nil {
 		return sb, nil
 	}
@@ -375,13 +394,18 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	a.hands.mu.Lock()
 	n := len(h.Executors) + 1
 	a.hands.mu.Unlock()
-	sid := fmt.Sprintf("bot-%s-%d", strings.TrimPrefix(req.CardID, "card-"), n)
+	// Unique across opens of the same card: a stopped card keeps its
+	// worktree and branch, and a new executor must not land on them.
+	sid := fmt.Sprintf("bot-%s-%d-%s", strings.TrimPrefix(req.CardID, "card-"), n, shortRandHex(2))
 	name := req.Worktree
 	if name == "" {
 		name = sid
 	}
 	wt, werr := a.PrepareWorktree(w, name)
 	if werr != nil {
+		if _, aerr := worktree.Available(w.Dir); aerr == nil {
+			return mesh.TaskStartResponse{}, errCard("建 worktree 失败：%v", werr)
+		}
 		wt = nil // not a repository: the executor runs in the workspace itself
 	}
 	now := time.Now().UTC()
@@ -762,6 +786,9 @@ func (a *App) openHand(ctx context.Context, c board.Card, b bots.Bot, deviceID, 
 	return out, nil
 }
 
+// whyReassigned is the stop of a card handed to another bot.
+const whyReassigned = "卡片已改派"
+
 var errHandGone = errors.New("card changed while its hand opened")
 
 // undoOpen takes back a hand opened on device for a card that no longer
@@ -985,6 +1012,9 @@ func (a *App) stopHand(ctx context.Context, cardID, why string) bool {
 	_, _ = a.Board.Update(cardID, func(x *board.Card) error {
 		endRun(x, now, "stopped")
 		x.Hand = nil
+		if why == whyReassigned {
+			return nil // handed on: the new bot's state stands
+		}
 		if !board.Terminal(x.State) {
 			x.State = board.Waiting
 		}
@@ -1025,6 +1055,8 @@ func (a *App) handAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 			if x.Hand != nil {
 				x.Hand.Switch, x.Hand.SwitchTo = true, req.Device
 			}
+			// The owner's earlier device choice gives way to the switch.
+			x.Device = req.Device
 			return nil
 		})
 		go a.switchHand(bg, c.ID, b, req.Device)
@@ -1096,6 +1128,7 @@ func (a *App) switchOpen(ctx context.Context, cardID string, b bots.Bot, h board
 func (a *App) pumpHands(ctx context.Context) {
 	cards, _ := a.Board.List()
 	byDevice := map[string][]board.Card{}
+	var local []board.Card
 	for _, c := range cards {
 		if c.Hand == nil || c.Home != a.Identity.ID {
 			continue
@@ -1114,6 +1147,22 @@ func (a *App) pumpHands(ctx context.Context) {
 		}
 		if c.Hand.Device != a.Identity.ID {
 			byDevice[c.Hand.Device] = append(byDevice[c.Hand.Device], c)
+		} else {
+			local = append(local, c)
+		}
+	}
+	// Hands here live as long as this process: after a restart they are
+	// gone, and their cards go back to 等你.
+	if len(local) > 0 {
+		a.hands.mu.Lock()
+		a.handsLoad()
+		here := map[string]bool{}
+		for id := range a.hands.hosted {
+			here[id] = true
+		}
+		a.hands.mu.Unlock()
+		for _, c := range local {
+			a.checkHand(c, a.Identity.ID, here, true)
 		}
 	}
 	for dev, list := range byDevice {
@@ -1217,6 +1266,14 @@ func (a *App) handsOnCardEnd(ctx context.Context, c board.Card, why string) {
 	if c.Hand == nil {
 		return
 	}
+	// 停止中 at once, so the card's next bot cannot take the old hand as
+	// its own; the stop confirms in the background.
+	_, _ = a.Board.Update(c.ID, func(x *board.Card) error {
+		if x.Hand != nil {
+			x.Hand.State = board.HandStopping
+		}
+		return nil
+	})
 	go a.stopHand(context.WithoutCancel(ctx), c.ID, why)
 }
 

@@ -188,13 +188,23 @@ func TestBotHands(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", fakeBin, "./fakeruntime").CombinedOutput(); err != nil {
 		t.Fatalf("building fakeruntime: %v: %s", err, out)
 	}
+	// Linux: the stand-alone sandbox init binary that ships next to Alcove.
+	initExe := ""
+	if runtime.GOOS == "linux" {
+		initExe = filepath.Join(work, sandbox.InitBinary)
+		build := exec.Command("go", "build", "-o", initExe, "../cmd/alcove-sandbox-init")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", sandbox.InitBinary, err, out)
+		}
+	}
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	rec := &recorder{ui: map[string]sidecar.Contribution{}}
 	var notesB []string
 	var notesMu sync.Mutex
 
 	start := func(name, dir string, extra func(*app.Config)) *app.App {
-		cfg := app.Config{DataDir: filepath.Join(work, dir, "data"), MeshListenAddr: "-", BotRetry: time.Second, TrustedKeys: []ed25519.PublicKey{pub}, SidecarUI: rec}
+		cfg := app.Config{DataDir: filepath.Join(work, dir, "data"), MeshListenAddr: "-", BotRetry: time.Second, TrustedKeys: []ed25519.PublicKey{pub}, SidecarUI: rec, SandboxInit: initExe}
 		if extra != nil {
 			extra(&cfg)
 		}

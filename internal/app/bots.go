@@ -1000,7 +1000,11 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	}
 	a.boardChanged()
 	if req.Action == "cancel" || req.Action == "assign" {
-		a.handsOnCardEnd(ctx, out, "卡片已"+map[string]string{"cancel": "取消", "assign": "改派"}[req.Action])
+		why := "卡片已取消"
+		if req.Action == "assign" {
+			why = whyReassigned
+		}
+		a.handsOnCardEnd(ctx, out, why)
 	}
 	bg := context.WithoutCancel(ctx)
 	go func() {
