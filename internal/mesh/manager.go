@@ -99,6 +99,11 @@ type Manager struct {
 	OnPeersChanged  func()
 	OnNotification  func(RemoteNotification)
 	OnPeerConnected func(deviceID, transport string, connected bool)
+	// HostNotification and HostPeerConnected are the host's own hooks
+	// (bots and the board, ADR 0012), called before the UI's above; set
+	// them before Start.
+	HostNotification  func(RemoteNotification)
+	HostPeerConnected func(deviceID string, connected bool)
 
 	mu            sync.Mutex
 	allowControl  bool
@@ -933,6 +938,9 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		// callbacks are read before that, as they were before Done closed.
 		onConnected, onPeersChanged := m.OnPeerConnected, m.OnPeersChanged
 		close(rc.done)
+		if m.HostPeerConnected != nil {
+			m.HostPeerConnected(rc.DeviceID, false)
+		}
 		if onConnected != nil {
 			onConnected(rc.DeviceID, rc.Transport, false)
 		}
@@ -964,6 +972,9 @@ func (m *Manager) storeOutbound(rc *RemoteClient) error {
 	m.mu.Unlock()
 	if old != nil && old != rc {
 		_ = old.Close()
+	}
+	if m.HostPeerConnected != nil {
+		m.HostPeerConnected(rc.DeviceID, true)
 	}
 	if m.OnPeerConnected != nil {
 		m.OnPeerConnected(rc.DeviceID, rc.Transport, true)
@@ -1249,6 +1260,9 @@ func (h clientNotifyHandler) Request(context.Context, string, json.RawMessage) (
 }
 
 func (h clientNotifyHandler) Notify(method string, params json.RawMessage) {
+	if h.m.HostNotification != nil {
+		h.m.HostNotification(RemoteNotification{DeviceID: h.deviceID, Method: method, Params: params})
+	}
 	if h.m.OnNotification != nil {
 		h.m.OnNotification(RemoteNotification{
 			DeviceID: h.deviceID,

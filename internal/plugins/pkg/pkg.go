@@ -156,6 +156,7 @@ var KnownCapabilities = map[string]bool{
 	"personal_context":    true,
 	"personal_history":    true,
 	"runtime_provider":    true,
+	"bots":                true,
 }
 
 // Lifecycle scripts would make installation depend on a package manager and

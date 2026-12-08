@@ -164,6 +164,20 @@ func parseSoul(raw string) (string, string) {
 	return parseSoulWithName(raw, "")
 }
 
+// ParseSoul resolves a SOUL.md in the ADR 0006 format (frontmatter name,
+// {{name}} placeholders, HTML comments dropped); fallback names it when the
+// frontmatter does not. Bots' SOULs (ADR 0012) use the same format.
+func ParseSoul(raw, fallback string) (name, text string) {
+	if len(raw) > MaxProfile {
+		raw = raw[:MaxProfile]
+	}
+	name, text = parseSoulWithName(raw, "")
+	if name == DefaultName && fallback != "" && !strings.Contains(raw, "name:") {
+		name, text = parseSoulWithName(raw, fallback)
+	}
+	return name, text
+}
+
 func parseSoulWithName(raw, overrideName string) (string, string) {
 	name := DefaultName
 	body := raw
