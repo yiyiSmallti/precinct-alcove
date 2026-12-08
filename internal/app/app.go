@@ -809,7 +809,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		// and cannot be widened per path; other runtimes get the git
 		// paths a commit inside the worktree writes (the spike's set).
 		if rc.kind != alrt.KindIndex {
-			if wtEnv, err := worktreeWritableEnv(wti); err == nil {
+			if wtEnv, err := worktreeWritableEnv(wti, w.Dir); err == nil {
 				env = append(env, wtEnv)
 			} else {
 				a.pluginLog("host", "warn", "worktree git writable paths: "+err.Error())

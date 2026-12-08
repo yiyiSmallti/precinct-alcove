@@ -49,8 +49,12 @@ func (a *App) PrepareWorktree(w *workspace.Workspace, taskID string) (*worktree.
 // worktreeWritableEnv is ALCOVE_WORKTREE_GIT_WRITABLE for executors that
 // sandbox per path: the git common-dir paths a commit inside the worktree
 // writes, joined by os.PathListSeparator.
-func worktreeWritableEnv(wt *worktree.Info) (string, error) {
-	g, err := worktree.GitWritable(wt.Path)
+func worktreeWritableEnv(wt *worktree.Info, repoDir string) (string, error) {
+	common, err := worktree.CommonDir(repoDir)
+	if err != nil {
+		return "", err
+	}
+	g, err := worktree.GitWritable(wt.Path, common)
 	if err != nil {
 		return "", err
 	}

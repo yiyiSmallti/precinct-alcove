@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -66,16 +67,31 @@ func (a *App) sandboxUpstream(ctx context.Context) (sandbox.Upstream, error) {
 	return up, nil
 }
 
-// noProxy matches NO_PROXY entries: "*", a host, or a domain suffix.
+// noProxy matches NO_PROXY entries: "*", a host, a domain suffix, an IP
+// address or a CIDR range.
 func noProxy(list string) func(string) bool {
 	var entries []string
+	var nets []*net.IPNet
 	for _, e := range strings.Split(list, ",") {
-		if e = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(e), ".")); e != "" {
-			entries = append(entries, e)
+		e = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(e), "."))
+		if e == "" {
+			continue
 		}
+		if _, n, err := net.ParseCIDR(e); err == nil {
+			nets = append(nets, n)
+			continue
+		}
+		entries = append(entries, e)
 	}
 	return func(host string) bool {
 		host = strings.ToLower(host)
+		if ip := net.ParseIP(host); ip != nil {
+			for _, n := range nets {
+				if n.Contains(ip) {
+					return true
+				}
+			}
+		}
 		for _, e := range entries {
 			if e == "*" || host == e || strings.HasSuffix(host, "."+e) {
 				return true

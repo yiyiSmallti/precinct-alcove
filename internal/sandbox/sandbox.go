@@ -222,7 +222,7 @@ func (m *Manager) Open(ctx context.Context, pol Policy, onEnd func(Status)) (*Sa
 		if err != nil {
 			return nil, fmt.Errorf("卡片的仓库不可用：%w", err)
 		}
-		g, err := worktree.GitWritableFor(pol.Worktree, common)
+		g, err := worktree.GitWritable(pol.Worktree, common)
 		if err != nil {
 			return nil, fmt.Errorf("卡片的 worktree 不可用：%w", err)
 		}
@@ -667,8 +667,9 @@ func (s *Sandbox) writablePath(p string) bool {
 }
 
 // capture keeps the tail of one stream and streams redacted chunks. It
-// holds back as many bytes as the longest secret minus one, so a value
-// split across writes is still replaced.
+// replaces secrets left to right, longest first, and holds back only a tail
+// that could still grow into a secret, so a value split across writes is
+// replaced whole and the held bytes stay shorter than the longest secret.
 type capture struct {
 	stream string
 	s      *Sandbox
@@ -686,58 +687,48 @@ func newCapture(stream string, s *Sandbox, on func(string, []byte)) *capture {
 func (c *capture) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// hold is raw output not emitted yet. Emit up to a cut that no secret
-	// occurrence spans, keeping as many bytes as a secret could still
-	// complete; redaction runs on whole occurrences only.
 	c.hold = append(c.hold, p...)
-	raw := string(c.hold)
-	h := 0
-	for _, v := range c.s.secrets {
-		if n := len(v.value) - 1; n > h {
-			h = n
-		}
-	}
-	cut := len(raw) - h
-	if cut < 0 {
-		cut = 0
-	}
-	for moved := true; moved && cut > 0; {
-		moved = false
-		for _, v := range c.s.secrets {
-			lo := cut - len(v.value) + 1
-			if lo < 0 {
-				lo = 0
-			}
-			hi := cut + len(v.value) - 1
-			if hi > len(raw) {
-				hi = len(raw)
-			}
-			for off := lo; off < hi; {
-				i := strings.Index(raw[off:hi], v.value)
-				if i < 0 {
-					break
-				}
-				if at := off + i; at < cut && at+len(v.value) > cut {
-					cut, moved = at, true
-					break
-				}
-				off += i + 1
-			}
-		}
-	}
-	for cut > 0 && cut < len(raw) && raw[cut]&0xC0 == 0x80 {
-		cut--
-	}
-	c.emit(c.s.redact(raw[:cut]))
-	c.hold = []byte(raw[cut:])
+	out, n := c.s.redactStream(c.hold, false)
+	c.emit(out)
+	c.hold = append(c.hold[:0], c.hold[n:]...)
 	return len(p), nil
 }
 
 func (c *capture) flush() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.emit(c.s.redact(string(c.hold)))
+	out, _ := c.s.redactStream(c.hold, true)
+	c.emit(out)
 	c.hold = nil
+}
+
+// redactStream redacts raw up to the first position where the rest could
+// still become a secret (none when final) and returns the text and how many
+// bytes of raw it consumed.
+func (s *Sandbox) redactStream(raw []byte, final bool) (string, int) {
+	if len(s.secrets) == 0 {
+		return string(raw), len(raw)
+	}
+	var b strings.Builder
+	i := 0
+scan:
+	for i < len(raw) {
+		for _, v := range s.secrets {
+			rest := len(raw) - i
+			if rest >= len(v.value) {
+				if string(raw[i:i+len(v.value)]) == v.value {
+					b.WriteString("«secret:" + v.name + "»")
+					i += len(v.value)
+					continue scan
+				}
+			} else if !final && v.value[:rest] == string(raw[i:]) {
+				break scan
+			}
+		}
+		b.WriteByte(raw[i])
+		i++
+	}
+	return b.String(), i
 }
 
 func (c *capture) emit(text string) {

@@ -48,6 +48,10 @@ func gitArgs(args []string) []string {
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", gitArgs(args)...)
 	cmd.Dir = dir
+	return runGit(cmd, args)
+}
+
+func runGit(cmd *exec.Cmd, args []string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -353,7 +357,7 @@ func Status(info *Info, repoRoot string) (dirty bool, unmerged int, err error) {
 	var status, count string
 	var statusErr, countErr error
 	together(
-		func() { status, statusErr = git(info.Path, "status", "--porcelain") },
+		func() { status, statusErr = worktreeGit(info, repoRoot, "status", "--porcelain") },
 		func() { count, countErr = git(repoRoot, "rev-list", "--count", "HEAD.."+info.Branch) },
 	)
 	if statusErr != nil {
@@ -391,10 +395,10 @@ func Merge(info *Info, repoRoot, title string) error {
 	}
 	identity := commitEnvArgs(repoRoot)
 	if dirty {
-		if _, err := git(info.Path, "add", "-A"); err != nil {
+		if _, err := worktreeGit(info, repoRoot, "add", "-A"); err != nil {
 			return err
 		}
-		if _, err := git(info.Path, append(identity, "commit", "-m", "Alcove 任务："+title)...); err != nil {
+		if _, err := worktreeGit(info, repoRoot, append(identity, "commit", "-m", "Alcove 任务："+title)...); err != nil {
 			return err
 		}
 	}
@@ -486,49 +490,14 @@ type GitPaths struct {
 
 // GitWritable lists the git paths a commit inside the worktree at path
 // writes, for executors and bot sandboxes that confine writes per path.
-func GitWritable(path string) (GitPaths, error) {
-	common, err := CommonDir(path)
+// common is the repository's shared .git directory from the host's own
+// records (CommonDir of the main checkout); see trustedAdmin for why the
+// worktree's own metadata is only checked, never followed. Every path must
+// stay inside common once symlinks are resolved.
+func GitWritable(path, common string) (GitPaths, error) {
+	common, name, err := trustedAdmin(path, common)
 	if err != nil {
 		return GitPaths{}, err
-	}
-	name, err := GitWorktreeName(path)
-	if err != nil {
-		return GitPaths{}, err
-	}
-	return gitWritable(canonical(common), name), nil
-}
-
-// GitWritableFor is GitWritable for a worktree of the repository whose
-// shared .git directory is common, taken from the host's own records. The
-// worktree's .git file and its admin directory are writable from inside a
-// sandbox, so they are only checked against common, never followed: the
-// .git file must name common/worktrees/<name>, that directory's gitdir must
-// point back at the worktree, and every writable path must stay inside
-// common once symlinks are resolved.
-func GitWritableFor(path, common string) (GitPaths, error) {
-	common = canonical(common)
-	path = canonical(path)
-	b, err := os.ReadFile(filepath.Join(path, ".git"))
-	if err != nil {
-		return GitPaths{}, err
-	}
-	line := strings.TrimSpace(string(b))
-	const prefix = "gitdir: "
-	if !strings.HasPrefix(line, prefix) {
-		return GitPaths{}, errors.New("not a linked worktree")
-	}
-	admin := strings.TrimSpace(strings.TrimPrefix(line, prefix))
-	if !filepath.IsAbs(admin) {
-		admin = filepath.Join(path, admin)
-	}
-	name := filepath.Base(filepath.Clean(admin))
-	want := filepath.Join(common, "worktrees", name)
-	if name == "." || name == ".." || canonical(admin) != want {
-		return GitPaths{}, errors.New("worktree 的 .git 不指向这个仓库")
-	}
-	back, err := os.ReadFile(filepath.Join(want, "gitdir"))
-	if err != nil || canonical(strings.TrimSpace(string(back))) != filepath.Join(path, ".git") {
-		return GitPaths{}, errors.New("仓库里登记的 worktree 不是这一个")
 	}
 	g := gitWritable(common, name)
 	for _, p := range g.Paths {
@@ -537,6 +506,69 @@ func GitWritableFor(path, common string) (GitPaths, error) {
 		}
 	}
 	return g, nil
+}
+
+// trustedAdmin checks that the worktree at path belongs to the repository
+// whose shared .git directory is common and returns common (canonical) and
+// the worktree's name under common/worktrees. What runs inside a worktree
+// can rewrite its .git file and its admin directory, pointing git at a
+// repository of its own whose config runs commands (core.fsmonitor,
+// filters) or whose objects link elsewhere. So the .git file must name
+// common/worktrees/<name>, and that directory's gitdir must point back at
+// the worktree and its commondir at common.
+func trustedAdmin(path, common string) (string, string, error) {
+	common = canonical(common)
+	path = canonical(path)
+	b, err := os.ReadFile(filepath.Join(path, ".git"))
+	if err != nil {
+		return "", "", err
+	}
+	line := strings.TrimSpace(string(b))
+	const prefix = "gitdir: "
+	if !strings.HasPrefix(line, prefix) {
+		return "", "", errors.New("not a linked worktree")
+	}
+	admin := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+	if !filepath.IsAbs(admin) {
+		admin = filepath.Join(path, admin)
+	}
+	name := filepath.Base(filepath.Clean(admin))
+	want := filepath.Join(common, "worktrees", name)
+	if name == "." || name == ".." || canonical(admin) != want {
+		return "", "", errors.New("worktree 的 .git 不指向这个仓库")
+	}
+	back, err := os.ReadFile(filepath.Join(want, "gitdir"))
+	if err != nil || canonical(strings.TrimSpace(string(back))) != filepath.Join(path, ".git") {
+		return "", "", errors.New("仓库里登记的 worktree 不是这一个")
+	}
+	cd, err := os.ReadFile(filepath.Join(want, "commondir"))
+	c := strings.TrimSpace(string(cd))
+	if err == nil && !filepath.IsAbs(c) {
+		c = filepath.Join(want, c)
+	}
+	if err != nil || canonical(c) != common {
+		return "", "", errors.New("worktree 的 commondir 不指向这个仓库")
+	}
+	return common, name, nil
+}
+
+// worktreeGit runs git in the worktree with its git directories pinned to
+// the repository's own (GIT_DIR, GIT_COMMON_DIR) after trustedAdmin checks
+// them, so metadata rewritten from inside the worktree cannot lead the
+// host's git to a repository whose config runs commands.
+func worktreeGit(info *Info, repoRoot string, args ...string) (string, error) {
+	common, err := commonDir(repoRoot)
+	if err != nil {
+		return "", err
+	}
+	common, name, err := trustedAdmin(info.Path, common)
+	if err != nil {
+		return "", fmt.Errorf("worktree %s 的 git 元数据被改过：%w", info.Path, err)
+	}
+	cmd := exec.Command("git", gitArgs(args)...)
+	cmd.Dir = info.Path
+	cmd.Env = append(os.Environ(), "GIT_DIR="+filepath.Join(common, "worktrees", name), "GIT_COMMON_DIR="+common, "GIT_WORK_TREE="+canonical(info.Path))
+	return runGit(cmd, args)
 }
 
 func gitWritable(common, name string) GitPaths {

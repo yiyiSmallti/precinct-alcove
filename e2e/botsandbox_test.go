@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 )
 
@@ -256,9 +257,31 @@ func TestBotSandbox(t *testing.T) {
 	os.WriteFile(filepath.Join(fake, "worktrees", "wt", "gitdir"), []byte(filepath.Join(wt, ".git")+"\n"), 0o644)
 	dotgit, _ := os.ReadFile(filepath.Join(wt, ".git"))
 	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.Join(fake, "worktrees", "wt")+"\n"), 0o644)
+	// Its config would run a command in any host git that followed it.
+	hostMarker := filepath.Join(work, "fsmonitor-ran")
+	hook := filepath.Join(sb.Home(), "fsmonitor.sh")
+	os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+hostMarker+"\n"), 0o755)
+	gitRun(t, "", "--git-dir", fake, "config", "core.fsmonitor", hook)
 	_, err = a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-1", Worktree: wt, Repo: repo}, nil)
 	check("worktree 的 .git 被改指别的仓库时拒绝打开", err != nil && strings.Contains(err.Error(), "不指向这个仓库"), fmt.Sprint(err))
+	wtInfo := &worktree.Info{Name: "wt", Path: wt, Branch: "alcove/card-1"}
+	_, _, statusErr := worktree.Status(wtInfo, repo)
+	mergeErr := worktree.Merge(wtInfo, repo, "probe")
+	_, ranErr := os.Stat(hostMarker)
+	check("宿主的 git 操作不跟随被改的 .git（不执行其配置里的命令）", statusErr != nil && mergeErr != nil && ranErr != nil, fmt.Sprintf("status：%v；merge：%v；宿主上标记文件不存在=%v", statusErr, mergeErr, ranErr != nil))
 	os.WriteFile(filepath.Join(wt, ".git"), dotgit, 0o644)
+	// The same through the admin directory's commondir, which the sandbox can write.
+	commondir := filepath.Join(repo, ".git", "worktrees", "wt", "commondir")
+	cdOrig, _ := os.ReadFile(commondir)
+	os.WriteFile(commondir, []byte(fake+"\n"), 0o644)
+	_, err = a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-1", Worktree: wt, Repo: repo}, nil)
+	_, _, statusErr = worktree.Status(wtInfo, repo)
+	_, ranErr = os.Stat(hostMarker)
+	check("commondir 被改指别的仓库时拒绝打开、宿主 git 也不跟随", err != nil && statusErr != nil && ranErr != nil, fmt.Sprintf("open：%v；status：%v", err, statusErr))
+	os.WriteFile(commondir, cdOrig, 0o644)
+	if _, _, err := worktree.Status(wtInfo, repo); err != nil {
+		check("改回后宿主 git 正常", false, err.Error())
+	}
 	sbAgain, err := a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-1", Worktree: wt, Repo: repo}, nil)
 	check("改回后同一卡片能重新打开", err == nil, fmt.Sprint(err))
 	if sbAgain != nil {
