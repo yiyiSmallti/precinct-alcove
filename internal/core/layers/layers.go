@@ -104,6 +104,8 @@ type Turn struct {
 	Base string `json:"base,omitempty"`
 	End  string `json:"end,omitempty"`
 	Pub  string `json:"pub,omitempty"`
+	// At is when the turn started.
+	At time.Time `json:"at,omitempty"`
 }
 
 // maxTurns bounds the turns a session record keeps.
@@ -693,10 +695,10 @@ func (m *Manager) TurnStart(ctx context.Context, w Workspace, sid string) error 
 		// A turn that started and never ended (its prompt never went out)
 		// starts again here.
 		if n := len(r.Turns); n > 0 && r.Turns[n-1].End == "" {
-			r.Turns[n-1].Base = head
+			r.Turns[n-1].Base, r.Turns[n-1].At = head, time.Now().UTC()
 			return
 		}
-		r.Turns = append(r.Turns, Turn{Base: head})
+		r.Turns = append(r.Turns, Turn{Base: head, At: time.Now().UTC()})
 		if len(r.Turns) > maxTurns {
 			r.Turns = r.Turns[len(r.Turns)-maxTurns:]
 		}
@@ -1346,6 +1348,13 @@ func (m *Manager) Unmerged(ctx context.Context, w Workspace, sid string) (bool, 
 	if s.State == StateWaiting || s.State == StateConflict || s.State == StateError {
 		return true, nil
 	}
+	// Under the merge lock: a running turn's checkpoint commits the same
+	// mount, and LayerFS answers Busy to a second commit meanwhile.
+	l := m.wsLock(w.ID)
+	if err := l.lock(ctx); err != nil {
+		return false, err
+	}
+	defer l.unlock()
 	c := m.cli(w)
 	// What the session wrote and did not commit yet (a turn under way)
 	// counts: it is committed first, so the probe below sees it.

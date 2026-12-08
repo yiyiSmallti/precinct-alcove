@@ -66,7 +66,8 @@ func (m *Manager) Undo(ctx context.Context, w Workspace, sid string) (Undone, er
 		return Undone{}, err
 	}
 	// The turn: the last ended one. An open turn after it may only be one
-	// that changed nothing yet (started, its prompt never went out).
+	// that changed nothing and was given up (its prompt never went out): a
+	// fresh one may be a prompt on its way to the executor.
 	idx := -1
 	for i := len(s.Turns) - 1; i >= 0; i-- {
 		t := s.Turns[i]
@@ -74,7 +75,7 @@ func (m *Manager) Undo(ctx context.Context, w Workspace, sid string) (Undone, er
 			idx = i
 			break
 		}
-		if t.Base != head {
+		if t.Base != head || time.Since(t.At) < openTurnGrace {
 			return Undone{}, ErrTurnRunning
 		}
 	}
@@ -108,10 +109,22 @@ func (m *Manager) Undo(ctx context.Context, w Workspace, sid string) (Undone, er
 		}
 	}
 	if merged && len(changes) > 0 {
-		// Until this is done the session stands on the turn's start with
-		// the turn still recorded: a merge back now would bring the turn's
-		// changes back from main, and undoing again starts over.
-		if err := m.revertOnto(ctx, c, s, t.Pub, changes); err != nil {
+		if err := m.revertOnto(ctx, c, s, t, changes); err != nil {
+			// Back on the old branch, the turn still recorded: nothing was
+			// undone.
+			if e := m.switchBranch(context.WithoutCancel(ctx), c, &s, old); e != nil {
+				m.log("warn", fmt.Sprintf("going back to %s after a failed undo: %v", old, e))
+			} else {
+				m.update(w.ID, sid, func(r *Session) {
+					r.Branch, r.Handle = old, s.Handle
+					r.Old = r.Old[:len(r.Old)-1]
+				})
+				_ = c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", s.Project, nb)
+			}
+			var rc *RevertConflict
+			if errors.As(err, &rc) {
+				return Undone{}, err
+			}
 			return Undone{}, fmt.Errorf("写撤销这一轮的反向改动：%w", err)
 		}
 	}
@@ -155,14 +168,32 @@ func (m *Manager) switchBranch(ctx context.Context, c *CLI, s *Session, nb strin
 	return nil
 }
 
-// revertOnto writes the reverse of a merged turn on top of pub (main's head
-// once the turn was merged): each path the turn changed becomes what the
-// mount, standing on the turn's start, holds. The result is brought into
-// the session's branch, which then holds main's history, and the mount
-// refreshed.
-func (m *Manager) revertOnto(ctx context.Context, c *CLI, s Session, pub string, changes []Change) error {
+// openTurnGrace is how long a started turn that changed nothing still
+// counts as running (its prompt may be on its way).
+var openTurnGrace = 30 * time.Second
+
+// RevertConflict refuses an undo whose reverse overlaps what was merged
+// with the turn: the same lines changed elsewhere meanwhile.
+type RevertConflict struct{ Conflicts []Conflict }
+
+func (e *RevertConflict) Error() string {
+	paths := make([]string, len(e.Conflicts))
+	for i, c := range e.Conflicts {
+		paths[i] = strings.TrimPrefix(c.Path, "/")
+	}
+	return "这一轮改过的地方后来又被别处改了（" + strings.Join(paths, "、") + "），撤销不了；没有改动任何文件"
+}
+
+// revertOnto writes the reverse of a merged turn on top of what it was
+// merged into. On a branch at the turn's end, each path the turn changed
+// becomes what the mount, standing on the turn's start, holds; then t.Pub
+// (main's head once the turn was merged, which holds the turn's end) is
+// merged in, so only the turn's own lines go back and what was merged with
+// it stays. The result is brought into the session's branch, which then
+// holds main's history, and the mount refreshed.
+func (m *Manager) revertOnto(ctx context.Context, c *CLI, s Session, t Turn, changes []Change) error {
 	rv := fmt.Sprintf("revert-%d", time.Now().UnixNano())
-	if err := c.Run(ctx, nil, "branch", "fork", s.Project, rv, pub); err != nil {
+	if err := c.Run(ctx, nil, "branch", "fork", s.Project, rv, t.End); err != nil {
 		return err
 	}
 	defer c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", s.Project, rv)
@@ -223,6 +254,21 @@ func (m *Manager) revertOnto(ctx context.Context, c *CLI, s Session, pub string,
 			if err := write(); err != nil {
 				return err
 			}
+		}
+	}
+	if t.Pub != t.End {
+		// merge takes a Branch to merge from: one at t.Pub.
+		pb := rv + "-pub"
+		if err := c.Run(ctx, nil, "branch", "fork", s.Project, pb, t.Pub); err != nil {
+			return err
+		}
+		defer c.Run(context.WithoutCancel(ctx), nil, "branch", "remove", s.Project, pb)
+		err := c.Run(ctx, nil, "branch", "merge", s.Project, rv, pb, "-m", msg, "--detail")
+		if errors.Is(err, ErrConflict) {
+			return &RevertConflict{Conflicts: MergeConflicts(err)}
+		}
+		if err != nil {
+			return err
 		}
 	}
 	// The session's branch stands on the turn's start, which rv's history

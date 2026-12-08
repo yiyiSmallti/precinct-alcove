@@ -129,7 +129,12 @@ type layerNotes struct {
 	// another turn ended meanwhile.
 	ending map[string]bool
 	again  map[string]bool
+	// undoing marks sessions whose 撤销这一轮 runs: no turn starts then.
+	undoing map[string]bool
 }
+
+// ErrUndoing refuses a prompt while the session's last turn is being undone.
+var ErrUndoing = errors.New("正在撤销这个会话的上一轮，撤销完再发")
 
 var notes layerNotes
 
@@ -200,6 +205,12 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 		return nil, err
 	}
 	use, why := a.layerPlan(w)
+	notes.mu.Lock()
+	undoing := notes.undoing[wsID+"\x00"+sid]
+	notes.mu.Unlock()
+	if use && undoing {
+		return nil, ErrUndoing
+	}
 	if use {
 		var p *alrt.Process
 		if p, err = a.openLayerRuntime(ctx, w, sid, kind); err == nil {
@@ -738,10 +749,26 @@ func (a *App) UndoLayerTurn(ctx context.Context, wsID, sid string) error {
 	if err != nil {
 		return err
 	}
+	// Reserved from here through the merge back that follows: a prompt
+	// that comes meanwhile is refused (ErrUndoing), so no turn starts on
+	// the layer while it changes branch.
+	k := wsID + "\x00" + sid
 	notes.mu.Lock()
-	ending := notes.ending[wsID+"\x00"+sid]
+	if notes.ending[k] || notes.undoing[k] {
+		notes.mu.Unlock()
+		return layers.ErrTurnRunning
+	}
+	if notes.undoing == nil {
+		notes.undoing = map[string]bool{}
+	}
+	notes.undoing[k] = true
 	notes.mu.Unlock()
-	if ending || a.layerBusy(w, sid) {
+	defer func() {
+		notes.mu.Lock()
+		delete(notes.undoing, k)
+		notes.mu.Unlock()
+	}()
+	if a.layerBusy(w, sid) {
 		return layers.ErrTurnRunning
 	}
 	lw := layerWorkspace(w)

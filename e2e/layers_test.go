@@ -685,6 +685,31 @@ func TestSessionLayers(t *testing.T) {
 	}
 	r.step("11 撤销这一轮：撤销过的轮不能再撤（只撤最后结束的一轮）", err, "")
 
+	// The user changes another line of the same file during the turn: the
+	// merge back combines both, and undoing the turn takes back only its own
+	// line.
+	os.WriteFile(filepath.Join(ws.Dir, "撤销丁.txt"), []byte("丁 一 原文\n丁 二\n丁 三 原文\n"), 0o644)
+	newTask(ws, "u2", "fakeslow")
+	pu2, err := open(ws, "u2")
+	if err == nil {
+		n := events.count("u2")
+		if _, err = pu2.PromptText(ctx, "u2", script(write("撤销丁.txt", "丁 一 会话改\n丁 二\n丁 三 原文\n"))); err == nil {
+			time.Sleep(500 * time.Millisecond) // the turn is running
+			os.WriteFile(filepath.Join(ws.Dir, "撤销丁.txt"), []byte("丁 一 原文\n丁 二\n丁 三 用户改\n"), 0o644)
+			ev, err = waitEvent("u2", n)
+		}
+	}
+	if err == nil && (action(ev) != "merged" || inFolder(ws, "撤销丁.txt") != "丁 一 会话改\n丁 二\n丁 三 用户改\n") {
+		err = fmt.Errorf("u2 turn %v 撤销丁=%q", ev, inFolder(ws, "撤销丁.txt"))
+	}
+	if err == nil {
+		err = a.UndoLayerTurn(ctx, ws.ID, "u2")
+	}
+	if err == nil && inFolder(ws, "撤销丁.txt") != "丁 一 原文\n丁 二\n丁 三 用户改\n" {
+		err = fmt.Errorf("after undo 撤销丁=%q, want the turn's line back and the user's kept", inFolder(ws, "撤销丁.txt"))
+	}
+	r.step("11 撤销这一轮：同一文件里与这一轮一起合回的别处改动（用户改的另一行）撤销后还在，只撤这一轮自己的行", err, strconv.Quote(inFolder(ws, "撤销丁.txt")))
+
 	// A directory replaced by a file of the same name, and a file by a
 	// directory: the merge back's preflight must not take them for changes
 	// from elsewhere.
