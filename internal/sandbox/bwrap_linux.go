@@ -158,23 +158,36 @@ func (b *bwrap) command(s *Sandbox, argv []string, cwd string, env []string) (*e
 	if err != nil {
 		return nil, nil, err
 	}
+	ar, aw, err := os.Pipe()
+	if err != nil {
+		r.Close()
+		w.Close()
+		return nil, nil, err
+	}
 	go func() {
 		w.Write(b.filter)
 		w.Close()
 	}()
 	// bwrap itself runs with a fixed minimal environment, so no loader
 	// variable reaches it before the namespaces exist; the sandbox's
-	// environment is set for the inner process only.
-	args := append(append([]string(nil), b.args...), "--clearenv")
+	// environment is set for the inner process only. The --setenv pairs
+	// carry the secrets, so they go through a pipe (--args), not argv,
+	// where other users could read them in /proc/<pid>/cmdline.
+	var envArgs bytes.Buffer
+	envArgs.WriteString("--clearenv\x00")
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		args = append(args, "--setenv", k, v)
+		envArgs.WriteString("--setenv\x00" + k + "\x00" + v + "\x00")
 	}
-	args = append(args, "--chdir", cwd, "--seccomp", "3", "--",
+	go func() {
+		aw.Write(envArgs.Bytes())
+		aw.Close()
+	}()
+	args := append(append([]string(nil), b.args...), "--args", "4", "--chdir", cwd, "--seccomp", "3", "--",
 		innerInit, InitArg, strconv.Itoa(innerProxyPort), innerProxy, "--")
 	args = append(args, argv...)
 	cmd := exec.Command(b.bin, args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	cmd.ExtraFiles = []*os.File{r}
-	return cmd, func() { r.Close() }, nil
+	cmd.ExtraFiles = []*os.File{r, ar}
+	return cmd, func() { r.Close(); ar.Close() }, nil
 }

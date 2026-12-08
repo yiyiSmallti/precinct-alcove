@@ -555,6 +555,12 @@ func trustedAdmin(path, common string) (string, string, error) {
 	if err != nil || canonical(c) != common {
 		return "", "", errors.New("worktree 的 commondir 不指向这个仓库")
 	}
+	// With extensions.worktreeConfig git reads config.worktree from the
+	// admin directory, whose settings (core.fsmonitor, filters) would run
+	// in the host's git. Alcove never creates one.
+	if _, err := os.Lstat(filepath.Join(want, "config.worktree")); err == nil {
+		return "", "", errors.New("worktree 有自己的 config.worktree，不在宿主上跟随")
+	}
 	return common, name, nil
 }
 

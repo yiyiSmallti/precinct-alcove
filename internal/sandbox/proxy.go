@@ -219,8 +219,13 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = rc.Flush()
 		}
-		if err != nil {
+		if err == io.EOF {
 			return
+		}
+		if err != nil {
+			// The response already started: abort it, so a cut-off body
+			// does not look complete downstream.
+			panic(http.ErrAbortHandler)
 		}
 	}
 }

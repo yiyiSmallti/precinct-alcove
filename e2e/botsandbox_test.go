@@ -207,6 +207,16 @@ func TestBotSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Secrets reach the sandbox outside any process's argv on the host.
+	slow := make(chan struct{})
+	go func() {
+		sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sleep", "2"}})
+		close(slow)
+	}()
+	time.Sleep(700 * time.Millisecond)
+	psArgs, _ := exec.Command("ps", "-axwwo", "args").Output()
+	<-slow
+	check("宿主进程的命令行里没有密钥原文", len(psArgs) > 0 && !strings.Contains(string(psArgs), secret), "ps -axwwo args")
 	check("密钥在环境变量里", strings.Contains(res2.Stdout, fmt.Sprintf("len=%d", len(secret))), short(res2.Stdout))
 	marker := "«secret:github-token»"
 	check("结果里只有记号（跨两次写入的值也替换）", strings.Contains(res2.Stdout, "token="+marker) && strings.Contains(res2.Stderr, "err="+marker) && !strings.Contains(res2.Stdout+res2.Stderr, secret), short(res2.Stdout)+" / "+short(res2.Stderr))
@@ -282,6 +292,16 @@ func TestBotSandbox(t *testing.T) {
 	if _, _, err := worktree.Status(wtInfo, repo); err != nil {
 		check("改回后宿主 git 正常", false, err.Error())
 	}
+	// A per-worktree config (read with extensions.worktreeConfig) is not followed either.
+	gitRun(t, repo, "config", "extensions.worktreeConfig", "true")
+	cfgWt := filepath.Join(repo, ".git", "worktrees", "wt", "config.worktree")
+	os.WriteFile(cfgWt, []byte("[core]\n\tfsmonitor = "+hook+"\n"), 0o644)
+	_, err = a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-1", Worktree: wt, Repo: repo}, nil)
+	_, _, statusErr = worktree.Status(wtInfo, repo)
+	_, ranErr = os.Stat(hostMarker)
+	check("worktree 自带 config.worktree 时拒绝打开、宿主 git 也不读它", err != nil && statusErr != nil && ranErr != nil, fmt.Sprintf("open：%v；status：%v", err, statusErr))
+	os.Remove(cfgWt)
+	gitRun(t, repo, "config", "--unset", "extensions.worktreeConfig")
 	// HEAD sits in the admin directory too: the host must not commit a
 	// card's changes onto another branch the sandbox turned it to.
 	gitRun(t, repo, "branch", "victim", "main")
