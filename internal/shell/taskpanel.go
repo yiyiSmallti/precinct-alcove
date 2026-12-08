@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"runtime"
 	"sort"
@@ -122,6 +123,15 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 			if v != nil {
 				if tk := v.tasks[meta.ID]; tk != nil {
 					row.running = tk.session.Running() || tk.starting
+					short := endedShort(tk.session)
+					switch {
+					case v.waiting(tk):
+						row.mark, row.state, row.waiting = markWait, "等你"+v.waitWord(tk), true
+					case tk.err != "" || short != nil && short.IsError:
+						row.mark, row.state = markFail, "出错"
+					case short != nil && !row.running:
+						row.mark, row.state = markRest, "已停止"
+					}
 					if tk.term != nil {
 						row.term = true
 						row.program = tk.meta.Terminal.Program
@@ -138,6 +148,9 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].waiting != out[j].waiting {
+			return out[i].waiting
+		}
 		if out[i].running != out[j].running {
 			return out[i].running
 		}
@@ -148,7 +161,7 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 
 type panelBuiltinRow struct {
 	ws, wsName, id, title, runtime, branch string
-	running, queued                        bool
+	running, queued, waiting               bool
 	// A terminal session: its program and state.
 	term           bool
 	program, state string
@@ -171,20 +184,28 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	// With a filter on, its chips stay even when nothing passes it.
 	if len(builtin) == 0 && len(groups) == 0 && s.panelFilter == "" {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icList, pal.done, "还没有任务", "你开的任务、助手和云端 bot 的计划会出现在这里。", nil)
+			emptyState(c, icList, pal.done, "还没有任务", "你开的任务、助手和云端 bot 的计划会出现在这里。", func() {
+				if ui.PrimaryButton(c, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
+					s.newTaskHere()
+				}
+			})
 		})
 		return
 	}
 	pageColumn(c, pal, "", "", func() {
 		ui.Row(c).Gap(6).Children(func() {
 			for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterTerminal, "终端会话"}} {
+				shown := f.label
+				if n := s.panelCount(f.key); n > 0 {
+					shown += fmt.Sprintf(" %d", n)
+				}
 				chip := ui.Row(c).Key("pf:"+f.key).Height(26).Padding(0, 12).AlignItems(ui.Center).Radius(13).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("筛选 " + f.label)
 				if s.panelFilter == f.key {
 					chip.Background(pal.selected)
 				} else if chip.Hovered() {
 					chip.Background(pal.hover)
 				}
-				chip.Children(func() { ui.Text(c, f.label).FontSize(12) })
+				chip.Children(func() { ui.Text(c, shown).FontSize(12) })
 				if chip.Clicked() {
 					s.panelFilter = f.key
 				}
@@ -221,18 +242,32 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	})
 }
 
+// panelCount is how many of the user's own tasks a filter of the panel
+// shows.
+func (s *Shell) panelCount(filter string) int {
+	saved := s.panelFilter
+	s.panelFilter = filter
+	n := len(s.panelBuiltin())
+	s.panelFilter = saved
+	return n
+}
+
 // panelBuiltinRow is one of the user's own tasks.
 func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow) {
 	t := c.Theme()
-	card := ui.Row(c).Key("pb:"+row.ws+row.id).Padding(8, 10).Gap(8).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Label(row.title)
-	card.Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
+	card := ui.Row(c).Key("pb:"+row.ws+row.id).Padding(8, 10).Gap(8).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().Label(row.title).Transition(fade)
+	if card.Hovered() {
+		card.Background(pal.hover).Border(1, pal.hairline.Alpha(1.6))
+	} else {
+		card.Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
+	}
 	card.Children(func() {
 		if row.term {
 			ui.Icon(c, icTerminal).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 		}
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, row.title).FontSize(13).FontWeight(500).SingleLine()
-			meta := row.wsName + " · " + s.panelExecutorLabel(row.runtime)
+			meta := row.wsName + " · " + s.panelExecutorLabel(row.runtime) + " · " + when(row.updated)
 			if row.term {
 				meta = row.wsName + " · 终端会话 · " + termsess.Title(row.program) + " · " + when(row.updated)
 			}
@@ -245,12 +280,14 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			s.openTaskDiff(row.ws, row.id)
 		}
 		switch {
-		case row.term:
+		case row.term, row.waiting:
 			statusPill(c, pal, row.mark, row.state)
 		case row.queued:
 			statusPill(c, pal, markRest, "排队中")
 		case row.running:
 			statusPill(c, pal, markRun, "进行中")
+		case row.state != "":
+			statusPill(c, pal, row.mark, row.state)
 		}
 	})
 	if card.Clicked() {

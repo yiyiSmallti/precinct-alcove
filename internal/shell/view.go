@@ -14,12 +14,17 @@ func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pal := useTheme(c, s.settings.Appearance)
+	s.slipTarget = s.firstSlip()
+	s.shortcuts(c)
+	s.slipTarget = s.firstSlip()
 	root := ui.Box(c).Fill()
 	if !pal.vibrant {
 		root.Background(pal.canvas)
 	}
 	root.Children(func() {
 		s.window(c, pal, ui.Row(c).Fill())
+		s.undoToast(c, pal)
+		s.paletteView(c, pal)
 	})
 }
 

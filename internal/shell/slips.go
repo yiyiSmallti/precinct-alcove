@@ -59,13 +59,14 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 				codeBox(c, pal, what, true)
 			}
 		}
-		ui.Row(c).Gap(8).Padding(2, 0, 0).Children(func() {
-			if ui.PrimaryButton(c, "允许这一次").Clicked() {
+		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
+			if ui.PrimaryButton(c, "允许这一次").Tooltip(s.keyTip(a, "允许这一次")).Clicked() {
 				answer(a, alrt.AllowedOnce)
 			}
 			if flatButton(c, "拒绝").Clicked() {
 				answer(a, alrt.Rejected)
 			}
+			s.slipKeyHint(c, pal, a, "允许")
 		})
 	})
 }
@@ -102,10 +103,12 @@ func firstString(raw string, keys ...string) string {
 	return ""
 }
 
-// answer gives an approval its outcome, once.
+// answer gives an approval its outcome, once. The slip leaves at once
+// (answered); the request itself goes when the runtime takes the answer.
 func answer(a *approval, outcome string) {
 	select {
 	case a.answer <- outcome:
+		a.answered = true
 	default: // already answered
 	}
 }
@@ -113,7 +116,7 @@ func answer(a *approval, outcome string) {
 // questionCard is the agent's questions on a slip: each with its options
 // (one to pick, or several to tick) and a line for an answer of the user's
 // own, which stands in for a single pick; 提交 sends them all.
-func questionCard(c *ui.Context, pal *palette, q *question) {
+func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 	t := c.Theme()
 	ink := t.Accent
 	// In the ink the mark is solid, the one dark spot on the slip.
@@ -153,31 +156,38 @@ func questionCard(c *ui.Context, pal *palette, q *question) {
 				ui.TextInput(c, &q.custom[i]).Placeholder("其他（可选）")
 			})
 		}
-		ui.Row(c).Padding(2, 0, 0).Children(func() {
-			if !ui.PrimaryButton(c, "提交").Clicked() {
-				return
+		ui.Row(c).Padding(2, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+			if ui.PrimaryButton(c, "提交").Tooltip(s.keyTip(q, "提交")).Clicked() {
+				submitAnswers(q)
 			}
-			var out []alrt.Answer
-			for i, qq := range q.req.Questions {
-				a := alrt.Answer{ID: qq.ID, Custom: strings.TrimSpace(q.custom[i])}
-				switch {
-				case qq.MultiSelect:
-					for j, on := range q.multi[i] {
-						if on {
-							a.Selected = append(a.Selected, qq.Options[j].Label)
-						}
-					}
-				case len(qq.Options) > 0 && a.Custom == "":
-					a.Selected = []string{qq.Options[q.choice[i]].Label}
-				}
-				out = append(out, a)
-			}
-			select {
-			case q.answer <- out:
-			default:
-			}
+			s.slipKeyHint(c, pal, q, "提交")
 		})
 	})
+}
+
+// submitAnswers sends the answers picked and typed on a question's slip,
+// once; the slip leaves at once (answered).
+func submitAnswers(q *question) {
+	var out []alrt.Answer
+	for i, qq := range q.req.Questions {
+		a := alrt.Answer{ID: qq.ID, Custom: strings.TrimSpace(q.custom[i])}
+		switch {
+		case qq.MultiSelect:
+			for j, on := range q.multi[i] {
+				if on {
+					a.Selected = append(a.Selected, qq.Options[j].Label)
+				}
+			}
+		case len(qq.Options) > 0 && a.Custom == "":
+			a.Selected = []string{qq.Options[q.choice[i]].Label}
+		}
+		out = append(out, a)
+	}
+	select {
+	case q.answer <- out:
+		q.answered = true
+	default:
+	}
 }
 
 // slip is the paper of a slip, the one large card in the window that

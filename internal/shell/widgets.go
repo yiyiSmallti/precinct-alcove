@@ -41,6 +41,20 @@ func listRow(c *ui.Context, pal *palette, key, label string, sel bool, fn func()
 	return r.Clicked()
 }
 
+// hintRow is a listRow whose page has a shortcut (⌘ and key): the
+// tooltip says it.
+func hintRow(c *ui.Context, pal *palette, key, label, shortcut string, sel bool, fn func()) bool {
+	r := ui.Row(c).Key(key).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(withKey(label, shortcut)).Transition(fade)
+	switch {
+	case sel:
+		r.Background(pal.selected)
+	case r.Hovered():
+		r.Background(pal.hover)
+	}
+	r.Children(fn)
+	return r.Clicked()
+}
+
 // navRow is a list row with an icon and a label.
 func navRow(c *ui.Context, pal *palette, key string, ic *ui.SVG, label string, sel bool) bool {
 	t := c.Theme()
@@ -223,12 +237,17 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(30, 40, 48).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
-				ui.Column(c).Gap(6).Padding(0, 2, 6).Children(func() {
-					display(c, pal, title, 28)
-					if about != "" {
-						ui.Text(c, about).FontSize(13).LineHeight(1.5).TextColor(c.Theme().TextMuted)
-					}
-				})
+				// A page whose title bar names it has no title here.
+				if title != "" || about != "" {
+					ui.Column(c).Gap(6).Padding(0, 2, 6).Children(func() {
+						if title != "" {
+							display(c, pal, title, 28)
+						}
+						if about != "" {
+							ui.Text(c, about).FontSize(13).LineHeight(1.5).TextColor(c.Theme().TextMuted)
+						}
+					})
+				}
 				body()
 			})
 		})
