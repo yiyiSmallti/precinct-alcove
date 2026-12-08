@@ -263,9 +263,11 @@ type handIdleState struct {
 	loaded   bool
 	out      []handIdleOut
 	flushing sync.Mutex
-	// seen are the report ids the home took lately: a report sent again
-	// after its answer was lost reaches the brain once.
-	seen []string
+	// in is, on the home, the reports taken from the devices and not yet
+	// given to the brain (deliverHandIdleIn).
+	in         handIdleIn
+	inLoaded   bool
+	delivering sync.Mutex
 }
 
 type handIdleOut struct {
@@ -318,7 +320,7 @@ func (a *App) flushHandIdle(ctx context.Context) {
 		}
 		cancel()
 		var rpcErr *jsonrpc.Error
-		if err != nil && !errors.As(err, &rpcErr) {
+		if err != nil && (!errors.As(err, &rpcErr) || rpcErr.Code == codeHandIdleLater) {
 			away[o.Home] = true // later ones of this home wait behind it
 			continue
 		}
@@ -347,26 +349,102 @@ func (a *App) handIdleHome(device string, req mesh.HandIdleRequest) error {
 	// The executor itself may not be on the card yet: its first turn can end
 	// before remote.task.start's answer is recorded here. The device holds
 	// the card's hand, and it ran the executor for this card.
-	if req.ID != "" {
+	//
+	// The report is kept here on disk before it is acknowledged: the device
+	// drops it once this answers, and the brain may be stopped or
+	// restarting right now. It goes to the brain when the brain runs
+	// (deliverHandIdleIn); the id is marked seen as it is stored, so a
+	// report sent again after its answer was lost is stored once.
+	if req.ID == "" {
+		req.ID = fmt.Sprintf("%s@%s@%d", req.SessionID, device, a.now().UnixNano())
+	}
+	a.handIdle.mu.Lock()
+	a.loadHandIdleInLocked()
+	if !slices.Contains(a.handIdle.in.Seen, req.ID) {
+		a.handIdle.in.Pending = append(a.handIdle.in.Pending, req)
+		a.handIdle.in.Seen = append(a.handIdle.in.Seen, req.ID)
+		if n := len(a.handIdle.in.Seen); n > 500 {
+			a.handIdle.in.Seen = a.handIdle.in.Seen[n-500:]
+		}
+		if err := a.saveHandIdleInLocked(); err != nil {
+			// Not kept: refused as "later", so the device keeps it and tries again.
+			a.handIdle.in.Pending = a.handIdle.in.Pending[:len(a.handIdle.in.Pending)-1]
+			a.handIdle.in.Seen = slices.DeleteFunc(a.handIdle.in.Seen, func(s string) bool { return s == req.ID })
+			a.handIdle.mu.Unlock()
+			return &jsonrpc.Error{Code: codeHandIdleLater, Message: "住处没能存下这一轮的回报：" + err.Error()}
+		}
+	}
+	a.handIdle.mu.Unlock()
+	go a.deliverHandIdleIn()
+	return nil
+}
+
+// codeHandIdleLater is the home's answer to a report it could not keep
+// yet: the device keeps it and tries again, unlike a refusal.
+const codeHandIdleLater = -32050
+
+// handIdleIn is what a home keeps of the reports it took (board/
+// hand-idle-in.json): those not yet given to the brain, and the ids taken.
+type handIdleIn struct {
+	Pending []mesh.HandIdleRequest `json:"pending"`
+	Seen    []string               `json:"seen"`
+}
+
+func (a *App) handIdleInFile() string {
+	return filepath.Join(a.Layout.Root, "board", "hand-idle-in.json")
+}
+
+func (a *App) loadHandIdleInLocked() {
+	if a.handIdle.inLoaded {
+		return
+	}
+	a.handIdle.inLoaded = true
+	_ = fsutil.ReadJSON(a.handIdleInFile(), &a.handIdle.in)
+}
+
+func (a *App) saveHandIdleInLocked() error {
+	if err := os.MkdirAll(filepath.Dir(a.handIdleInFile()), 0o700); err != nil {
+		return err
+	}
+	return fsutil.WriteJSON(a.handIdleInFile(), a.handIdle.in, 0o600)
+}
+
+// deliverHandIdleIn gives the brain the reports kept here, in order, while
+// a brain holding bots runs; the rest wait for the next pump.
+func (a *App) deliverHandIdleIn() {
+	a.handIdle.delivering.Lock()
+	defer a.handIdle.delivering.Unlock()
+	for {
+		if !a.Sidecars.HasBotsBrain() {
+			return
+		}
 		a.handIdle.mu.Lock()
-		dup := slices.Contains(a.handIdle.seen, req.ID)
-		if !dup {
-			a.handIdle.seen = append(a.handIdle.seen, req.ID)
-			if n := len(a.handIdle.seen); n > 500 {
-				a.handIdle.seen = a.handIdle.seen[n-500:]
-			}
+		a.loadHandIdleInLocked()
+		if len(a.handIdle.in.Pending) == 0 {
+			a.handIdle.mu.Unlock()
+			return
+		}
+		req := a.handIdle.in.Pending[0]
+		a.handIdle.mu.Unlock()
+		ev := map[string]any{"workspaceId": req.WorkspaceID, "sessionId": req.SessionID, "text": req.Text}
+		if req.Error != "" {
+			ev["error"] = req.Error
+		}
+		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		sent := a.Sidecars.NotifyBotsSent(cctx, "onSessionIdle", ev)
+		cancel()
+		if !sent {
+			return // the brain went away meanwhile: kept for the next pump
+		}
+		a.handIdle.mu.Lock()
+		if len(a.handIdle.in.Pending) > 0 && a.handIdle.in.Pending[0].ID == req.ID {
+			a.handIdle.in.Pending = a.handIdle.in.Pending[1:]
+		}
+		if err := a.saveHandIdleInLocked(); err != nil {
+			a.pluginLog("host", "warn", "saving the coding cards' reports: "+err.Error())
 		}
 		a.handIdle.mu.Unlock()
-		if dup {
-			return nil // sent again after its answer was lost
-		}
 	}
-	ev := map[string]any{"workspaceId": req.WorkspaceID, "sessionId": req.SessionID, "text": req.Text}
-	if req.Error != "" {
-		ev["error"] = req.Error
-	}
-	a.Sidecars.NotifyBots("onSessionIdle", ev)
-	return nil
 }
 
 // cardExec is the card here whose hand runs the session (ws, sid) of the

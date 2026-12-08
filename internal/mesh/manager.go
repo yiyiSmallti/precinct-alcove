@@ -775,6 +775,25 @@ func (m *Manager) BroadcastNotification(method string, params any) {
 	}
 }
 
+// BroadcastNotificationTo is BroadcastNotification for the connected
+// inbound sessions whose authenticated peer keep accepts only (the
+// organisation's bot lines go to the member's same-account devices).
+func (m *Manager) BroadcastNotificationTo(method string, params any, keep func(TrustedPeer) bool) {
+	m.mu.Lock()
+	var sessions []*inboundSession
+	for _, list := range m.inbound {
+		for _, s := range list {
+			if keep(s.peer) {
+				sessions = append(sessions, s)
+			}
+		}
+	}
+	m.mu.Unlock()
+	for _, s := range sessions {
+		s.enqueue(method, params)
+	}
+}
+
 // handshakeAuthInfo returns, from one snapshot under m.mu, the account claim
 // presented in a handshake, the account secret and, when withProof is set,
 // a proof claim that also carries the identity provider token. The proof

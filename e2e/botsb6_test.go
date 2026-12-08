@@ -42,6 +42,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,6 +58,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
@@ -797,37 +800,131 @@ func TestBotsB6(t *testing.T) {
 	}
 	r.step("看板上这张卡片的负责人是「编码（组织）」、只读；联系人里没有它；卡片存在 bot-org/ 下而不是主人的看板文件里", err, it.AssigneeName)
 
-	// Across the member's devices in the organisation: 乙 is a member too.
-	var remoteCt app.Contact
-	err = waitFor(func() bool {
-		devB.PumpBots(ctx)
-		c, ok := contactOf(devB, A, "org:standup")
-		remoteCt = c
-		return ok
-	}, 60*time.Second)
-	if err == nil && remoteCt.Source != bots.SourceOrg {
-		err = fmt.Errorf("contact on 乙 %+v", remoteCt)
+	// Across the member's own devices: 丙 is trusted through 甲's account
+	// (same-account pairing over a fake GitHub), a member of the
+	// organisation too. 乙 is only paired with a code: it names the same
+	// organisation, and gets nothing of it.
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/user" && req.Header.Get("Authorization") == "Bearer gh-token-owner" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 10001, "login": "owner", "email": "owner@example.com"})
+			return
+		}
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer fakeGitHub.Close()
+	cableC := newCable(t, rln.Addr().String())
+	defer cableC.cut()
+	devC := start("设备丙", "c")
+	defer devC.Close()
+	C := devC.Identity.ID
+	devC.Mesh.Configure(ctx, true, cableC.addr)
+	writePolicy(devC, map[string]any{"_snapshot": map[string]any{"org_id": "org-e2e"}})
+	login := auth.LoginRequest{Provider: auth.ProviderGitHub, Issuer: fakeGitHub.URL, AccessToken: "gh-token-owner", TrustPassphrase: "owner-trust-passphrase-b6"}
+	_, err = devA.Mesh.BindAccount(ctx, login, false, true)
+	if err == nil {
+		_, err = devC.Mesh.BindAccount(ctx, login, false, true)
 	}
 	if err == nil {
-		_, err = devB.SendToBot(ctx, A, "org:standup", "你好")
-	}
-	if err == nil {
-		_, err = botReply(devB, A, "org:standup", "我是站会", 180*time.Second)
-	}
-	var remoteItem app.BoardItem
-	for _, x := range devB.BoardView() {
-		if x.ID == orgCard.ID {
-			remoteItem = x
+		var found []relay.PeerPresence
+		err = waitFor(func() bool {
+			list, derr := devA.Mesh.DiscoverAccountPeers(ctx)
+			found = nil
+			for _, p := range list {
+				if p.DeviceID == C {
+					found = append(found, p)
+				}
+			}
+			return derr == nil && len(found) == 1
+		}, 30*time.Second)
+		if err == nil {
+			_, err = devA.Mesh.PairAccountPeer(ctx, found[0])
 		}
 	}
+	if err == nil {
+		pc, ok, _ := devA.Mesh.Peers.Get(C)
+		pa, ok2, _ := devC.Mesh.Peers.Get(A)
+		if !ok || !ok2 || pc.AuthProvider == "pairing-code" || pa.AuthProvider == "pairing-code" {
+			err = fmt.Errorf("same-account pairing: %v %v", pc, pa)
+		}
+	}
+	r.step("丙用主人的同一账号（假 GitHub 身份）与甲配对，也是组织成员；乙只用配对码配对", err, fmt.Sprintf("丙=%.8s", C))
+	var remoteCt app.Contact
+	if err == nil {
+		err = waitFor(func() bool {
+			devC.PumpBots(ctx)
+			c, ok := contactOf(devC, A, "org:standup")
+			remoteCt = c
+			return ok
+		}, 90*time.Second)
+	}
+	if err == nil && remoteCt.Source != bots.SourceOrg {
+		err = fmt.Errorf("contact on 丙 %+v", remoteCt)
+	}
+	if err == nil {
+		_, err = devC.SendToBot(ctx, A, "org:standup", "你好")
+	}
+	if err == nil {
+		_, err = botReply(devC, A, "org:standup", "我是站会", 180*time.Second)
+	}
+	var remoteItem app.BoardItem
+	if err == nil {
+		err = waitFor(func() bool {
+			devC.PumpBots(ctx)
+			for _, x := range devC.BoardView() {
+				if x.ID == orgCard.ID {
+					remoteItem = x
+					return true
+				}
+			}
+			return false
+		}, 30*time.Second)
+	}
 	if err == nil && (remoteItem.AssigneeName != app.OrgCodeName || !remoteItem.ReadOnly) {
-		err = fmt.Errorf("org card on 乙's board %+v", remoteItem)
+		err = fmt.Errorf("org card on 丙's board %+v", remoteItem)
 	}
-	if _, serr := os.Stat(filepath.Join(devB.Layout.Root, app.OrgBotDir, "contacts", A, "standup.json")); err == nil && serr != nil {
-		err = fmt.Errorf("乙 keeps the org conversation outside bot-org/: %v", serr)
+	if _, serr := os.Stat(filepath.Join(devC.Layout.Root, app.OrgBotDir, "contacts", A, "standup.json")); err == nil && serr != nil {
+		err = fmt.Errorf("丙 keeps the org conversation outside bot-org/: %v", serr)
 	}
-	r.step("跨设备：同一组织的乙上，联系人里有甲上的「站会」（来源组织），在乙上发「你好」、回复回到乙，对话存在乙的 bot-org/ 下；看板上也有那张「编码（组织）」的只读卡片", err,
+	r.step("跨设备：主人同账号、同一组织的丙上，联系人里有甲上的「站会」（来源组织），在丙上发「你好」、回复回到丙，对话存在丙的 bot-org/ 下；看板上也有那张「编码（组织）」的只读卡片", err,
 		fmt.Sprintf("%s @ %s · %s", remoteCt.Name, remoteCt.HomeName, remoteItem.AssigneeName))
+
+	// 乙: paired with a code only, naming the same organisation.
+	devB.PumpBots(ctx)
+	_, listedB := contactOf(devB, A, "org:standup")
+	var snapB mesh.Snapshot
+	var sendErr2 error
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	rc, err := devB.Mesh.Connect(cctx, A)
+	if err == nil {
+		err = rc.Call(cctx, mesh.MethodSnapshot, mesh.SnapshotRequest{OrgID: "org-e2e"}, &snapB)
+	}
+	if err == nil {
+		sendErr2 = rc.Call(cctx, mesh.MethodBotSend, mesh.BotSendRequest{BotID: "org:standup", ID: "m-intruder", Text: "你好", TS: time.Now(), OrgID: "org-e2e"}, nil)
+	}
+	cancel()
+	leaked := snapB.OrgID != ""
+	for _, s := range snapB.Bots {
+		leaked = leaked || strings.HasPrefix(s.ID, "org:")
+	}
+	for _, c := range snapB.Cards {
+		leaked = leaked || strings.HasPrefix(c.Assignee, "org:")
+	}
+	boardB := false
+	for _, x := range devB.BoardView() {
+		boardB = boardB || x.ID == orgCard.ID
+	}
+	_, lineErr := os.Stat(filepath.Join(devB.Layout.Root, app.OrgBotDir, "contacts", A, "standup.json"))
+	if err == nil {
+		switch {
+		case listedB || boardB || leaked:
+			err = fmt.Errorf("乙 got the organisation's: contact %t board %t snapshot %t", listedB, boardB, leaked)
+		case sendErr2 == nil || !strings.Contains(sendErr2.Error(), "同一个组织"):
+			err = fmt.Errorf("乙's message to 站会: %v", sendErr2)
+		case lineErr == nil:
+			err = errors.New("乙 got the organisation's conversation lines")
+		}
+	}
+	r.step("只配对、自称同一组织 id 的乙：快照里没有组织的 bot 和卡片，联系人和看板里都没有，直接发 remote.bot.send 给「站会」被拒，也收不到「站会」的对话行", err, fmt.Sprint(sendErr2))
 
 	// devices: own — 乙 is only paired with a code, not the same account.
 	policy["alcove_bots"].(map[string]any)["devices"] = "own"

@@ -176,6 +176,19 @@ func (m *Manager) NotifyBots(method string, params any) {
 	}
 }
 
+// NotifyBotsSent sends a notification to the bots' brain now and reports
+// whether a running brain's connection took it (a stopped or restarting
+// brain did not): what is kept for the brain is dropped only then.
+func (m *Manager) NotifyBotsSent(ctx context.Context, method string, params any) bool {
+	sent := false
+	for _, p := range m.running("bots") {
+		if c := p.conn(); c != nil && c.Notify(ctx, method, params) == nil {
+			sent = true
+		}
+	}
+	return sent
+}
+
 // handMethods are the bots capability's requests about a card's hands
 // (ADR 0012 design 4); BotService.Hands serves them.
 var handMethods = map[string]bool{

@@ -188,6 +188,7 @@ func (a *App) pumpBots(ctx context.Context) {
 	defer a.bots.pumping.Unlock()
 	a.pumpHands(ctx) // a stop waiting for a device goes first
 	a.flushHandIdle(ctx)
+	a.deliverHandIdleIn()
 	a.syncOrgBots()
 	a.fireSchedules()
 	a.deliverLocal(ctx)
@@ -283,21 +284,27 @@ func (a *App) setMessageStatus(home, id, msg, status string) error {
 	return c.SetStatus(home, key, msg, status)
 }
 
-// orgCaller reports whether a request of device comes from a member device
-// of this device's organisation: the organisation's bots and cards are
-// handled across those only. The caller says its organisation with each
-// request (claimed); its last snapshot is the fallback. The cached snapshot
-// alone lags: a device that joined the organisation a moment ago has a
-// record of the caller from before.
+// orgCaller reports whether a request of device may touch the
+// organisation's bots and cards: it must come from one of the member's own
+// devices — a full-control peer the mesh authenticated through the owner's
+// account (not one only paired with a code) — that says it is in this
+// device's organisation (claimed). Nothing the organisation signs reaches
+// Alcove to prove a device's membership, so the account binding the mesh
+// verified at pairing is the proof: a device only paired, whatever
+// organisation it names, never gets them.
 func (a *App) orgCaller(device, claimed string) bool {
-	pol := a.botPolicy()
-	if sameOrg(pol, claimed) {
-		return true
+	if !sameOrg(a.botPolicy(), claimed) || a.Mesh == nil {
+		return false
 	}
-	a.bots.mu.Lock()
-	defer a.bots.mu.Unlock()
-	p := a.bots.peers[device]
-	return p != nil && sameOrg(pol, p.OrgID)
+	p, ok, err := a.Mesh.Peers.Get(device)
+	return err == nil && ok && orgDevice(*p)
+}
+
+// orgDevice reports whether an authenticated peer may be one of the
+// member's devices for the organisation's bots: full control, not a phone,
+// trusted through the owner's account.
+func orgDevice(p mesh.TrustedPeer) bool {
+	return p.Role == mesh.RoleFull && !p.ControllerOnly && sameAccount(&p)
 }
 
 // myOrg is the organisation this device is a member of, "" for none: what
@@ -530,10 +537,9 @@ func (a *App) Contacts() []Contact {
 		online[id] = a.bots.online[id]
 	}
 	a.bots.mu.Unlock()
-	pol := a.botPolicy()
 	for id, p := range peers {
 		for _, s := range p.Bots {
-			if isOrgBot(s.ID) && !sameOrg(pol, p.OrgID) {
+			if isOrgBot(s.ID) && !a.orgCaller(id, p.OrgID) {
 				continue // the organisation's bots show on its member devices only
 			}
 			s.Home, s.HomeName = id, p.DeviceName
@@ -574,7 +580,6 @@ func (a *App) findContact(id, home string) (mesh.BotSummary, bool) {
 			}
 		}
 	}
-	pol := a.botPolicy()
 	a.bots.mu.Lock()
 	defer a.bots.mu.Unlock()
 	ids := make([]string, 0, len(a.bots.peers))
@@ -586,7 +591,7 @@ func (a *App) findContact(id, home string) (mesh.BotSummary, bool) {
 		if home != "" && d != home {
 			continue
 		}
-		if isOrgBot(id) && !sameOrg(pol, a.bots.peers[d].OrgID) {
+		if isOrgBot(id) && !a.orgCaller(d, a.bots.peers[d].OrgID) {
 			continue
 		}
 		for _, s := range a.bots.peers[d].Bots {
@@ -766,17 +771,20 @@ func (a *App) broadcastBotMessage(bot string, m bots.Message) {
 		return
 	}
 	ev := mesh.EventPush{BotID: bot, Home: a.Identity.ID, BotMessage: &m}
-	if isOrgBot(bot) {
-		// The organisation's bots: the line names the organisation, and a
-		// device keeps it only when it is a member too (meshBotNotification).
-		// Picking the receivers from the cached snapshots here would miss
-		// a device that joined a moment ago.
-		ev.OrgID = a.myOrg()
-		if ev.OrgID == "" {
-			return
-		}
+	if !isOrgBot(bot) {
+		a.Mesh.BroadcastNotification(mesh.NotifyEvent, ev)
+		return
 	}
-	a.Mesh.BroadcastNotification(mesh.NotifyEvent, ev)
+	// The organisation's bots: only to the member's own devices, the ones
+	// the mesh authenticated through the owner's account (orgDevice); a
+	// device only paired never gets the line. The line names the
+	// organisation, and such a device keeps it only when it is a member of
+	// it too (meshBotNotification).
+	ev.OrgID = a.myOrg()
+	if ev.OrgID == "" {
+		return
+	}
+	a.Mesh.BroadcastNotificationTo(mesh.NotifyEvent, ev, orgDevice)
 }
 
 // meshBotNotification takes what a home device pushes: a bot's line, or a
@@ -792,8 +800,8 @@ func (a *App) meshBotNotification(n mesh.RemoteNotification) {
 		if ev.Home != n.DeviceID {
 			return
 		}
-		if isOrgBot(ev.BotID) && !sameOrg(a.botPolicy(), ev.OrgID) {
-			return // not a member of that organisation: not kept here
+		if isOrgBot(ev.BotID) && !a.orgCaller(n.DeviceID, ev.OrgID) {
+			return // not from the member's own device in this organisation
 		}
 		m := *ev.BotMessage
 		if m.From == "me" {
@@ -875,15 +883,17 @@ func (a *App) snapshotRequest() any {
 	return nil
 }
 
-// withOrg adds the organisation's bots and cards to a snapshot for a
-// requester that is a member of the same organisation.
-func (a *App) withOrg(snap *mesh.Snapshot, params json.RawMessage) {
+// withOrg adds the organisation's bots and cards to a snapshot for the
+// authenticated requester peer when it is one of the member's own devices
+// in the same organisation (orgDevice); a device only paired, or read-only,
+// gets none whatever organisation it names.
+func (a *App) withOrg(snap *mesh.Snapshot, peer mesh.TrustedPeer, params json.RawMessage) {
 	var req mesh.SnapshotRequest
 	if len(params) > 0 {
 		_ = json.Unmarshal(params, &req)
 	}
 	pol := a.botPolicy()
-	if !sameOrg(pol, req.OrgID) {
+	if !sameOrg(pol, req.OrgID) || !orgDevice(peer) {
 		return
 	}
 	snap.OrgID = pol.OrgID
@@ -1582,11 +1592,10 @@ func (a *App) BoardView() []BoardItem {
 		}
 		out = append(out, it)
 	}
-	pol := a.botPolicy()
 	a.bots.mu.Lock()
 	for d, p := range a.bots.peers {
 		for _, c := range p.Cards {
-			if seen[c.ID] || (isOrgBot(c.Assignee) && !sameOrg(pol, p.OrgID)) {
+			if seen[c.ID] || (isOrgBot(c.Assignee) && !a.orgCaller(d, p.OrgID)) {
 				continue
 			}
 			seen[c.ID] = true
@@ -1668,9 +1677,23 @@ func (s botsService) ListCards(_ context.Context, assignee string) (any, error) 
 // fireSchedules makes the cards of local bots' schedule triggers that came
 // due (design 1: at the time, a card given to the bot itself). A trigger
 // seen for the first time starts counting from now; times missed while
-// Alcove was closed fire once.
+// Alcove was closed fire once. The organisation's bots fire too, as org:<id>
+// (their cards go to the organisation's board); the member's own bots the
+// policy turned off do not.
 func (a *App) fireSchedules() {
-	list, _ := a.Bots.List()
+	own, _ := a.Bots.List()
+	pol := a.botPolicy()
+	var list []bots.Bot
+	for _, b := range own {
+		if !a.ownBotsOff(b) {
+			list = append(list, b)
+		}
+	}
+	for _, b := range a.orgLocalBots(pol) {
+		if b.ID != OrgCodeID {
+			list = append(list, b)
+		}
+	}
 	now := a.now()
 	changed := false
 	for _, b := range list {

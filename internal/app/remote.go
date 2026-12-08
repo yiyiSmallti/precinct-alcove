@@ -363,8 +363,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 	switch method {
 	case mesh.MethodSnapshot:
 		snap, err := a.BuildSnapshot(peer.Role)
-		if err == nil && snap != nil && !peer.ControllerOnly {
-			a.withOrg(snap, params)
+		if err == nil && snap != nil {
+			a.withOrg(snap, peer, params)
 		}
 		return snap, err
 
