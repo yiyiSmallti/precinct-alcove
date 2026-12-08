@@ -337,6 +337,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 			GOOS:          runtime.GOOS,
 			GOARCH:        runtime.GOARCH,
 			Fingerprint:   fp,
+			Placement:     a.placementFacts(),
 		},
 		Role:              role,
 		ScratchID:         scratchID,
@@ -488,6 +489,11 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
+		if req.CardID != "" {
+			// Every executor started here for the caller's card (ADR 0012
+			// design 4), each confirmed stopped, then its sandbox.
+			return a.hostStop(ctx, peer.DeviceID, req.CardID)
+		}
 		saved, hasSaved := a.Tasks.Get(req.WorkspaceID, req.SessionID)
 		ws, wsErr := a.Workspaces.Find(req.WorkspaceID)
 		wantDir := ""
@@ -581,6 +587,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		if cur, err := a.Settings(); err == nil {
 			s = restoreSettingsSecrets(s, cur)
+			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
+			s.Bots = cur.Bots
 		}
 		if err := a.SaveSettings(s); err != nil {
 			return nil, err
@@ -741,6 +749,10 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "卡片不在这台设备上"}
 		}
 		return a.applyCardAction(ctx, req)
+
+	case mesh.MethodSandboxOpen, mesh.MethodSandboxExec, mesh.MethodSandboxRead, mesh.MethodSandboxWrite,
+		mesh.MethodSandboxList, mesh.MethodSandboxClose, mesh.MethodTaskStart, mesh.MethodHandsList, mesh.MethodHandEnded:
+		return a.remoteHand(ctx, peer, method, params)
 
 	default:
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: fmt.Sprintf("unknown remote method %q", method)}

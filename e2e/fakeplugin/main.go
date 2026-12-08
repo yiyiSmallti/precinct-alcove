@@ -98,6 +98,10 @@ func (h *handler) Request(ctx context.Context, method string, params json.RawMes
 	case "onInboxInput":
 		h.conn.Notify(ctx, "log", map[string]string{"level": "info", "msg": "inboxInput " + string(params)})
 		return map[string]any{}, nil
+	case "onBotInput", "onCardAssigned", "onCardAnswer", "onCardStopped":
+		// The bots' brain (bots capability): taken, the test drives the rest.
+		h.conn.Notify(ctx, "log", map[string]string{"level": "info", "msg": method + " " + string(params)})
+		return map[string]any{}, nil
 	case "shutdown":
 		if h.is("stubborn") {
 			<-ctx.Done()
@@ -125,6 +129,10 @@ func (h *handler) Notify(method string, params json.RawMessage) {
 	}
 	if method == "onSessionChanged" {
 		h.conn.Notify(context.Background(), "log", map[string]string{"level": "info", "msg": "sessionChanged " + string(params)})
+		return
+	}
+	if method == "onCardPlaced" || method == "onCardHandStopped" {
+		h.conn.Notify(context.Background(), "log", map[string]string{"level": "info", "msg": method + " " + string(params)})
 		return
 	}
 	if method == "onProvidersChanged" {
@@ -253,6 +261,9 @@ func main() {
 					var je *jsonrpc.Error
 					if errors.As(cerr, &je) {
 						msg = fmt.Sprintf("cmd %s err %d", base, je.Code)
+						// The message on a line of its own, so that lines
+						// above keep their shape.
+						h.conn.Notify(ctx, "log", map[string]string{"level": "info", "msg": fmt.Sprintf("cmdmsg %s %s", base, je.Message)})
 					} else if cerr != nil {
 						msg = fmt.Sprintf("cmd %s err %v", base, cerr)
 					}

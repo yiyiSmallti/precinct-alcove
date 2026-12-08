@@ -111,9 +111,9 @@ func (a *App) initBots() {
 			p.Dirty = true
 		}
 		a.bots.mu.Unlock()
-		if connected {
-			a.kickBots()
-		}
+		// Connected: what waits goes out; gone: the cards whose hands were
+		// there are checked now (hands.go).
+		a.kickBots()
 		a.botsChanged()
 	}
 }
@@ -169,6 +169,7 @@ func (a *App) runBots(ctx context.Context) {
 func (a *App) pumpBots(ctx context.Context) {
 	a.bots.pumping.Lock()
 	defer a.bots.pumping.Unlock()
+	a.pumpHands(ctx) // a stop waiting for a device goes first
 	a.fireSchedules()
 	a.deliverLocal(ctx)
 	a.syncPeers(ctx)
@@ -932,6 +933,9 @@ func (a *App) CardAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 
 // applyCardAction runs an owner action on a card kept here.
 func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (board.Card, error) {
+	if req.Action == "stop" || req.Action == "switch" {
+		return a.handAction(ctx, req)
+	}
 	var stop, deliver bool
 	var oldAssignee string
 	var answer *board.Answer
@@ -995,6 +999,13 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		return out, err
 	}
 	a.boardChanged()
+	if req.Action == "cancel" || req.Action == "assign" {
+		why := "卡片已取消"
+		if req.Action == "assign" {
+			why = whyReassigned
+		}
+		a.handsOnCardEnd(ctx, out, why)
+	}
 	bg := context.WithoutCancel(ctx)
 	go func() {
 		if stop {
@@ -1062,6 +1073,9 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		return nil, err
 	}
 	a.boardChanged()
+	if board.Terminal(out.State) {
+		a.handsOnCardEnd(context.Background(), out, "卡片已结束")
+	}
 	return out, nil
 }
 
@@ -1123,6 +1137,24 @@ type BoardItem struct {
 	// the board, not reassignable there (design 3).
 	ReadOnly bool   `json:"readOnly,omitempty"`
 	Plugin   string `json:"plugin,omitempty"`
+	// DeviceLabel is the card's device tag (the hand's device, 停止中 while
+	// a stop waits); CanStop and CanSwitch say whether 停止 and 换一台 are
+	// available now (ADR 0012 design 4).
+	DeviceLabel string `json:"deviceLabel,omitempty"`
+	CanStop     bool   `json:"canStop,omitempty"`
+	CanSwitch   bool   `json:"canSwitch,omitempty"`
+}
+
+func boardItem(c board.Card, name string) BoardItem {
+	it := BoardItem{Card: c, Column: c.Column(), AssigneeName: name, DeviceLabel: c.Label()}
+	if c.Hand != nil {
+		it.CanStop = c.Hand.State != board.HandStopping
+		it.CanSwitch = c.Hand.State == board.HandOpen
+		if c.Hand.State == board.HandStopping {
+			it.Column = board.ColDoing // 停止中 stays out of 等你 until confirmed
+		}
+	}
+	return it
 }
 
 // BoardView is the whole board: cards here and on the other devices, then
@@ -1149,7 +1181,7 @@ func (a *App) BoardView() []BoardItem {
 	local, _ := a.Board.List()
 	for _, c := range local {
 		seen[c.ID] = true
-		out = append(out, BoardItem{Card: c, Column: c.Column(), AssigneeName: name(c)})
+		out = append(out, boardItem(c, name(c)))
 	}
 	a.bots.mu.Lock()
 	for d, p := range a.bots.peers {
@@ -1159,7 +1191,7 @@ func (a *App) BoardView() []BoardItem {
 			}
 			seen[c.ID] = true
 			c.Home = d
-			out = append(out, BoardItem{Card: c, Column: c.Column()})
+			out = append(out, boardItem(c, ""))
 		}
 	}
 	a.bots.mu.Unlock()

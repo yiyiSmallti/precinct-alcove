@@ -65,6 +65,16 @@ func botsRequest(ctx context.Context, svc BotService, plugin, method string, raw
 		cards, err := svc.ListCards(ctx, q.Assignee)
 		return map[string]any{"cards": cards}, err
 	}
+	if handMethods[method] {
+		var q struct {
+			Bot    string `json:"bot"`
+			CardID string `json:"cardId"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || q.Bot == "" || q.CardID == "" {
+			return nil, invalid(errors.New(method + " needs bot and cardId"))
+		}
+		return svc.Hands(ctx, plugin, method, raw)
+	}
 	return nil, unavailable(method)
 }
 
@@ -121,6 +131,23 @@ func (m *Manager) CardAssigned(ctx context.Context, card any) error {
 // CardAnswer hands the owner's answer to a card's question to its brain.
 func (m *Manager) CardAnswer(ctx context.Context, cardID, id, text string) error {
 	return m.callBots(ctx, "onCardAnswer", map[string]any{"cardId": cardID, "id": id, "text": text})
+}
+
+// NotifyBots sends the bots' brain a notification it may ignore (where a
+// card's hands opened or stopped).
+func (m *Manager) NotifyBots(method string, params any) {
+	for _, p := range m.running("bots") {
+		if c := p.conn(); c != nil {
+			p.enqueue(func() { c.Notify(context.Background(), method, params) })
+		}
+	}
+}
+
+// handMethods are the bots capability's requests about a card's hands
+// (ADR 0012 design 4); BotService.Hands serves them.
+var handMethods = map[string]bool{
+	"devices.candidates": true, "sandbox.open": true, "sandbox.exec": true, "sandbox.read": true,
+	"sandbox.write": true, "sandbox.list": true, "sandbox.close": true, "card.task.start": true,
 }
 
 // CardStopped tells the brain a card was taken from its bot or cancelled;

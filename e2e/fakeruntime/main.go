@@ -146,6 +146,15 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 func (*handler) Notify(string, json.RawMessage) {}
 
 func main() {
+	// FAKE_RUNTIME_PID_FILE gets "<pid> <cwd>" appended at start, so a test
+	// can tell this process has exited.
+	if f := os.Getenv("FAKE_RUNTIME_PID_FILE"); f != "" {
+		if fh, err := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			wd, _ := os.Getwd()
+			fmt.Fprintf(fh, "%d %s\n", os.Getpid(), wd)
+			fh.Close()
+		}
+	}
 	if f := os.Getenv("FAKE_RUNTIME_ENV_DUMP"); f != "" {
 		var b strings.Builder
 		for _, kv := range os.Environ() {
