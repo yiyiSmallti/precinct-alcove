@@ -9,7 +9,7 @@ import (
 
 // Index's moods: how the task is going (ready for one, at work, waiting on
 // the user, done, or stuck), the word for each and what is going on now.
-// The foot of a conversation shows them beside her 圆相.
+// The foot of a conversation shows them beside her ring.
 type mood string
 
 const (
