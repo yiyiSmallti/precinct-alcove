@@ -25,6 +25,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/identity"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -148,6 +149,12 @@ type Settings struct {
 	// ManualUpdates turns off downloading a new version as soon as it is
 	// found; the user then downloads it from the 更新 settings.
 	ManualUpdates bool `json:"manualUpdates,omitempty"`
+	// KeepAwake keeps the computer from sleeping while tasks run (ADR
+	// 0017 决定 6); off by default.
+	KeepAwake bool `json:"keepAwake,omitempty"`
+	// DefaultPermission is the tier new tasks get (ADR 0018); "" is
+	// permission.Workspace. Full is never a default.
+	DefaultPermission string `json:"defaultPermission,omitempty"`
 	// ScratchDir is the folder of tasks outside a project (最近会话); ""
 	// is Config.ScratchDir.
 	ScratchDir string `json:"scratchDir,omitempty"`
@@ -496,6 +503,8 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.prunePluginVersions()
+	// The runtimes pinned before the restart stay pinned (ADR 0017 决定 2).
+	a.restorePins()
 	if a.Mesh != nil {
 		if err := a.Mesh.Start(ctx); err != nil {
 			a.pluginLog("mesh", "warn", fmt.Sprintf("start mesh listener: %v", err))
@@ -505,6 +514,13 @@ func (a *App) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The panel tasks pushed before the restart show until their plugins
+	// push again (ADR 0017 决定 2).
+	installed := map[string]bool{}
+	for _, r := range recs {
+		installed[r.Name] = !r.Incomplete
+	}
+	a.restorePanel(installed)
 	// Sidecars are separate processes: start them side by side, so a
 	// start waits for the slowest handshake, not for their sum.
 	var started sync.WaitGroup
@@ -719,6 +735,9 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
+	if task != nil {
+		ctx = withPermission(ctx, task.Permission)
+	}
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())
 	}
@@ -776,7 +795,7 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 		if wt != nil {
 			wtName = wt.Name
 		}
-		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: kind, Worktree: wtName}
+		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: kind, Worktree: wtName, Permission: p.Spec.Permission}
 		now, err := a.Workspaces.Find(id)
 		if err != nil {
 			a.Runtimes.Stop(k)
@@ -807,6 +826,9 @@ type runtimeCmd struct {
 	command         string
 	args            []string
 	readOnly        bool // effective owner policy for this launch
+	// permission is the tier the launch runs at (ADR 0018); "" is the
+	// default, permission.Workspace.
+	permission string
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -817,10 +839,12 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	var provEnv []string
 	native := false
 	provReadOnly := false
+	var provPermissions []string
 	provTitle := ""
 	switch rc.kind {
 	case alrt.KindIndex:
 		provReadOnly = true // refuses write/edit/bash under ALCOVE_READ_ONLY
+		provPermissions = indexPermissions
 		provTitle = "Index"
 		if a.cfg.IndexBin == "" {
 			return nil, errors.New("内置 Index 运行时未配置")
@@ -840,6 +864,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		provEnv = append([]string(nil), prov.Env...)
 		native = prov.Mode == "native"
 		provReadOnly = prov.ReadOnly
+		provPermissions = prov.Permissions
 		provTitle = prov.Title
 	}
 	lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
@@ -855,6 +880,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	owner := ownerKey(w)
 	var route *sidecar.Provider
 	var customEnv []string
+	orgMax := ""
 	if owner != "" {
 		// The owner's hook gates every executor, native included: failing
 		// or blocked, nothing launches; never the personal credential.
@@ -877,6 +903,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		// folder: write permission only gates the merge back (ADR 0015
 		// 决定 5), so the executor launches writable.
 		rc.readOnly = envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1" && !isLayer(wti)
+		orgMax = envValue(ownerEnv, "PRECINCT_PERMISSION_MAX")
 		if !native {
 			pr, ok := hooks.Providers[owner]
 			if !ok {
@@ -901,6 +928,21 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		}
 	} else if len(hooks.Providers) > 0 {
 		a.pluginLog("host", "warn", fmt.Sprintf("workspace %s is personal: launch-hook model routes ignored", w.ID))
+	}
+	// The task's tier, within the organization's cap; a read-only period
+	// is read-only already (ADR 0018 决定 3).
+	if !rc.readOnly {
+		tier, err := effectivePermission(permissionFrom(ctx), orgMax, provReadOnly, provPermissions, provTitle)
+		if err != nil {
+			return nil, err
+		}
+		if tier == permission.ReadOnly {
+			customEnv = append(customEnv, "ALCOVE_READ_ONLY=1")
+		}
+		if tier != permission.Workspace {
+			rc.permission = tier
+			customEnv = append(customEnv, PermissionEnv+"="+tier)
+		}
 	}
 	// The owner's variables win over other plugins' (e.g. the same model
 	// endpoint variables pointing somewhere else). A native runtime gets
@@ -1038,9 +1080,10 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
-			Owner:    owner,
-			ReadOnly: rc.readOnly,
-			Env:      append([]string(nil), extra...),
+			Owner:      owner,
+			ReadOnly:   rc.readOnly,
+			Permission: rc.permission,
+			Env:        append([]string(nil), extra...),
 		})
 	}
 	packages, err := a.pluginPackageDirs(prof)
@@ -1101,6 +1144,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Tuning:        effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
+			Permission:    rc.permission,
 			Env:           append(append(append([]string(nil), extra...), soulEnv...), tuning...),
 			HostEnv:       hostEnv,
 			OnCleanup:     soulCleanup,
@@ -1147,6 +1191,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// so is the web search chosen.
 		Tuning:     effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
 		Credential: credID,
+		Permission: rc.permission,
 		// Plugin variables first: the credentials always win.
 		Env:           append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
 		HostEnv:       hostEnv,

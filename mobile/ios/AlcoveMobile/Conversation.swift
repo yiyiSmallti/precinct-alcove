@@ -2,9 +2,10 @@ import AlcoveKit
 import SwiftUI
 
 /// The conversation open on the agent page.
-struct OpenConversation: Hashable {
+struct OpenConversation: Hashable, Identifiable {
     var workspace: String
     var session: String
+    var id: String { workspace + "/" + session }
 }
 
 /// Where a new conversation goes and who does it.

@@ -354,12 +354,16 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		Models:            models,
 		Bots:              a.localSummaries(),
 		Cards:             a.localCards(),
+		PanelTasks:        a.remotePanelTasks(),
 		CapturedAt:        time.Now().UTC(),
 	}, nil
 }
 
 // HandleRemoteRequest serves full-mirror remote control RPCs over E2EE.
 func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
+	if out, ok, err := a.handleADERequest(ctx, peer, method, params); ok {
+		return out, err
+	}
 	switch method {
 	case mesh.MethodSnapshot:
 		return a.BuildSnapshot(peer.Role)

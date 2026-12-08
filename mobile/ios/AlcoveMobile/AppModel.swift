@@ -23,6 +23,8 @@ final class AppModel {
     private(set) var snapshot: RemoteSnapshot?
     private(set) var pending = PendingRequests()
     var approvals: [PendingApproval] { pending.approvals }
+    /// Panel tasks waiting on the user: a start to confirm, a question to answer (ADR 0019).
+    var panelWaiting: [PanelTask] { (snapshot?.panelTasks ?? []).filter { $0.waitsOnUser } }
     var questions: [PendingQuestion] { pending.questions }
     /// Status per session ("running", "idle", …): as reported, corrected
     /// by each snapshot.
@@ -475,6 +477,36 @@ final class AppModel {
         do {
             try await live().answerApproval(requestID: a.id, outcome: allow ? "allowed-once" : "rejected")
             pending.resolved(a.id)
+        } catch {
+            report(error)
+        }
+    }
+
+    /// A task's changes and the comments on them (ADR 0018, 0019).
+    func diff(workspace: String, task: String) async throws -> (TaskDiff, [ReviewComment]) {
+        let r = try live()
+        let d = try await r.diff(workspaceID: workspace, taskID: task)
+        let cs = try await r.reviewList(workspaceID: workspace, taskID: task)
+        return (d, cs)
+    }
+
+    /// Adds comments and sends every unsent one to the task's agent.
+    func sendReview(workspace: String, task: String, add: [ReviewComment]) async -> [ReviewComment]? {
+        do {
+            let cs = try await live().reviewSend(workspaceID: workspace, taskID: task, add: add)
+            scheduleRefresh()
+            return cs
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    /// A panel task's button, as the desktop panel presses it.
+    func press(_ t: PanelTask, _ a: PanelAction) async {
+        do {
+            try await live().taskAction(plugin: t.plugin, id: t.id, action: a.id)
+            scheduleRefresh()
         } catch {
             report(error)
         }

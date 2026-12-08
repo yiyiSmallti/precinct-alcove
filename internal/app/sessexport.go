@@ -320,6 +320,10 @@ func (a *App) annotateDecision(runtimeID, session string) map[string]any {
 		return nil
 	}
 	out := map[string]any{"workspaceId": ws.ID}
+	// The tier the approval was asked under (ADR 0018 决定 1).
+	if tier := a.RuntimePermission(runtimeID); tier != "" {
+		out["permission"] = tier
+	}
 	if orgOwned(ws) && exportable(session) && a.pluginHas(ws.Owner, sessionExportCap) {
 		a.exportWrite(ws.ID, ws.Owner, func() {
 			if rec, err := a.Export.Ensure(ws.ID, session, a.exportMeta(ws.ID, session, runtimeID)); err == nil {

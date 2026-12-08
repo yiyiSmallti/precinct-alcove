@@ -332,14 +332,18 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 			}
 			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
 				if flatButton(c, "查看改动").Clicked() {
-					s.openPanelDiff(task.Title, wt)
+					s.openPanelDiff(task.Title, wt, task.Plugin, task.ID)
 				}
 			}
 			statusPill(c, pal, panelTaskMark(task.State), state)
 		})
-		if task.Offline {
+		if task.Offline || task.Restored {
+			label := "来源离线"
+			if task.Restored {
+				label = "等待插件确认"
+			}
 			ui.Row(c).Children(func() {
-				ui.Text(c, "来源离线").FontSize(11.5).TextColor(th.TextMuted)
+				ui.Text(c, label).FontSize(11.5).TextColor(th.TextMuted)
 			})
 		}
 		if task.PendingEdit {

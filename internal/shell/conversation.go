@@ -158,6 +158,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			statusPill(c, pal, markDone, "已完成")
 		}
 		s.layerPill(c, pal, v, tk)
+		s.permissionPill(c, pal, tk)
 	}, func() {
 		s.taskMeta(c, pal, v, tk)
 	}, func() {

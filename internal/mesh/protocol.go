@@ -8,6 +8,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/review"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
@@ -61,6 +62,13 @@ const (
 	MethodHandsList    = "remote.hands.list"
 	MethodHandEnded    = "remote.hand.ended"
 
+	// ADR 0019 第 1 期: what the window can do with panel tasks and diffs.
+	MethodTaskAction        = "remote.task.action"
+	MethodDiffGet           = "remote.diff.get"
+	MethodReviewList        = "remote.review.list"
+	MethodReviewSend        = "remote.review.send"
+	MethodTaskPermissionSet = "remote.task.permission.set"
+
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
 	NotifyRuntimeExit      = "remote.runtimeExit"
@@ -74,7 +82,7 @@ const (
 // IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.
 func IsReadOnlyMethod(method string) bool {
 	switch method {
-	case MethodSnapshot, MethodTranscriptGet:
+	case MethodSnapshot, MethodTranscriptGet, MethodDiffGet, MethodReviewList:
 		return true
 	default:
 		return false
@@ -274,9 +282,51 @@ type Snapshot struct {
 	Models []ModelChoice `json:"models,omitempty"`
 	// Bots are the bots whose home is this device, Index first (ADR 0012
 	// design 2); Cards are the cards kept here (design 3).
-	Bots       []BotSummary `json:"bots,omitempty"`
-	Cards      []board.Card `json:"cards,omitempty"`
-	CapturedAt time.Time    `json:"capturedAt"`
+	Bots  []BotSummary `json:"bots,omitempty"`
+	Cards []board.Card `json:"cards,omitempty"`
+	// PanelTasks are the task panel's plugin-pushed rows (Index's tickets,
+	// their runs and questions, the start confirmation), as the window
+	// shows them (ADR 0019 决定 1); their buttons are task.action.
+	PanelTasks []PanelTask `json:"panelTasks,omitempty"`
+	CapturedAt time.Time   `json:"capturedAt"`
+}
+
+// PanelTask is one row of the task panel a plugin pushed.
+type PanelTask struct {
+	sidecar.PanelTask
+	Plugin  string `json:"plugin"`
+	Offline bool   `json:"offline,omitempty"`
+}
+
+// TaskActionRequest is a button of a panel task, or an edit, as the panel
+// sends it to the plugin that pushed it (onTaskEdit).
+type TaskActionRequest struct {
+	Plugin string         `json:"plugin"`
+	ID     string         `json:"id"`
+	Action string         `json:"action,omitempty"`
+	Change map[string]any `json:"change,omitempty"`
+}
+
+// DiffRequest names a task whose changes to read: a workspace task (its
+// worktree or session layer), or a plugin's panel task.
+type DiffRequest struct {
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	TaskID      string `json:"taskId,omitempty"`
+	Plugin      string `json:"plugin,omitempty"`
+	PanelID     string `json:"panelId,omitempty"`
+}
+
+// ReviewSendRequest sends the task's unsent comments, with any new ones.
+type ReviewSendRequest struct {
+	DiffRequest
+	Add []review.Comment `json:"add,omitempty"`
+}
+
+// TaskPermissionRequest sets a task's tier (ADR 0018).
+type TaskPermissionRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	TaskID      string `json:"taskId"`
+	Permission  string `json:"permission"`
 }
 
 // BotSummary is a contact as other devices see it.

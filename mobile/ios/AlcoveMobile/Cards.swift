@@ -384,3 +384,201 @@ private struct NoticeBanner: ViewModifier {
 extension View {
     func noticeBanner() -> some View { modifier(NoticeBanner()) }
 }
+
+/// A task-panel row of the desktop that waits on the user: Index's plan to
+/// start, or a question one of its runs asked (ADR 0016, 0019). Its buttons
+/// are the panel's; the first answer from any device counts.
+struct PanelTaskCard: View {
+    @Environment(AppModel.self) private var model
+    var task: PanelTask
+    @State private var busy = false
+
+    var body: some View {
+        let gate = task.gates?.first { $0.state == "open" }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Diamond().fill(Pc.wait).frame(width: 8, height: 8)
+                Text(gate == nil ? "等你开工 · \(task.title)" : "等你决定 · \(task.title)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Pc.ink)
+                    .lineLimit(2)
+            }
+            if let g = gate {
+                Text(g.question).font(.footnote).foregroundStyle(Pc.ink2).textSelection(.enabled)
+            }
+            HStack(spacing: 8) {
+                ForEach(task.actions ?? []) { a in
+                    Button(a.label) { press(a) }
+                        .buttonStyle(.pc(a.style == "primary" ? .primary : .secondary, .medium))
+                        .accessibilityIdentifier("panel-\(a.id)")
+                }
+            }
+            .disabled(busy || !model.online || model.readOnly)
+        }
+        .padding(16)
+        .background {
+            RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous).fill(Pc.paper)
+            RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous).fill(Pc.tint(Pc.wait))
+        }
+    }
+
+    private func press(_ a: PanelAction) {
+        busy = true
+        Task {
+            await model.press(task, a)
+            busy = false
+        }
+    }
+}
+
+/// A task's changes on the desktop, line by line: tap a line, tap another
+/// in the same file to take the range, write what to change; the comments
+/// gather and 发给 agent sends them as one message (ADR 0018, 0019).
+struct ReviewSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var workspace: String
+    var task: String
+    @State private var diff: TaskDiff?
+    @State private var comments: [ReviewComment] = []
+    @State private var drafts: [ReviewComment] = []
+    @State private var error: String?
+    @State private var pick: (file: String, from: Int, to: Int)?
+    @State private var text = ""
+    @State private var sending = false
+
+    private struct Row: Identifiable { var id: Int; var text: String; var number: Int }
+
+    private var allComments: [ReviewComment] { comments + drafts }
+    private var files: [DiffFile] { diff?.files ?? [] }
+
+    private func fileSection(_ f: DiffFile) -> some View {
+        let path = f.path
+        let lines: [Row] = rows(f.text ?? "")
+        return Section(path) {
+            ForEach(lines) { (r: Row) in
+                lineView(path, r)
+            }
+        }
+    }
+
+    private func lineView(_ path: String, _ r: Row) -> some View {
+        return Text(r.text)
+            .font(.pcMono)
+            .foregroundStyle(color(r.text))
+            .listRowBackground(Group { if picked(path, r.number) { Rectangle().fill(Pc.tint(Pc.wait)) } else { Color.clear } })
+            .onTapGesture { if r.number > 0 { tap(path, r.number) } }
+    }
+
+    private func location(_ c: ReviewComment) -> String {
+        c.to == c.from ? "\(c.file):\(c.from)" : "\(c.file):\(c.from)-\(c.to)"
+    }
+
+    private func color(_ text: String) -> Color {
+        if text.hasPrefix("+") { return Pc.done }
+        return text.hasPrefix("-") ? Pc.ink3 : Pc.ink2
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error { Text(error).foregroundStyle(Pc.ink2) }
+                if !allComments.isEmpty {
+                    Section("评审") {
+                        ForEach(allComments) { c in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(location(c)).font(.pcMono).foregroundStyle(Pc.ink3)
+                                Text(c.text).font(.footnote)
+                                if c.sentAt != nil { Text("已发出").font(.caption2).foregroundStyle(Pc.ink3) }
+                            }
+                        }
+                    }
+                }
+                ForEach(files, id: \.path) { f in
+                    fileSection(f)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let p = pick {
+                    HStack {
+                        TextField("评论 \(p.file):\(p.from)", text: $text, axis: .vertical)
+                        Button("添加") { add() }.disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    .padding(12)
+                    .background(Pc.paper)
+                }
+            }
+            .navigationTitle("改动")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(sending ? "发送中…" : "发给 agent") { send() }
+                        .disabled(sending || model.readOnly || !allComments.contains { $0.sentAt == nil })
+                }
+            }
+            .task {
+                do { (diff, comments) = try await model.diff(workspace: workspace, task: task) } catch { self.error = "\(error)" }
+            }
+        }
+    }
+
+    /// The diff's lines with their numbers: the new file's, a removed line the old one's, 0 for headers.
+    private func rows(_ text: String) -> [Row] {
+        var out: [Row] = []
+        var old = 0, new = 0
+        for (i, l) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let s = String(l)
+            if s.hasPrefix("@@") {
+                let f = s.split(separator: " ")
+                if f.count >= 3 {
+                    old = Int(f[1].dropFirst().split(separator: ",")[0]) ?? 0
+                    new = Int(f[2].dropFirst().split(separator: ",")[0]) ?? 0
+                }
+                out.append(Row(id: i, text: s, number: 0))
+            } else if s.hasPrefix("+++") || s.hasPrefix("---") || (old == 0 && new == 0) {
+                out.append(Row(id: i, text: s, number: 0))
+            } else if s.hasPrefix("+") {
+                out.append(Row(id: i, text: s, number: new)); new += 1
+            } else if s.hasPrefix("-") {
+                out.append(Row(id: i, text: s, number: old)); old += 1
+            } else {
+                out.append(Row(id: i, text: s, number: new)); new += 1; old += 1
+            }
+        }
+        return out
+    }
+
+    private func picked(_ file: String, _ n: Int) -> Bool {
+        guard let p = pick, p.file == file, n > 0 else { return false }
+        return n >= p.from && n <= p.to
+    }
+
+    private func tap(_ file: String, _ n: Int) {
+        if let p = pick, p.file == file, p.from == p.to, p.from != n {
+            pick = (file, min(p.from, n), max(p.from, n))
+        } else {
+            pick = (file, n, n)
+        }
+    }
+
+    private func add() {
+        guard let p = pick, let f = diff?.files?.first(where: { $0.path == p.file }) else { return }
+        let lines = rows(f.text ?? "").filter { $0.number >= p.from && $0.number <= p.to }.map(\.text)
+        drafts.append(ReviewComment(id: UUID().uuidString, file: p.file, from: p.from, to: p.to, lines: lines,
+                                    text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        pick = nil
+        text = ""
+    }
+
+    private func send() {
+        sending = true
+        Task {
+            if let cs = await model.sendReview(workspace: workspace, task: task, add: drafts) {
+                comments = cs
+                drafts = []
+            }
+            sending = false
+        }
+    }
+}
