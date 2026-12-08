@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
@@ -554,9 +556,36 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 			return nil, err
 		}
 	}
+	// What the coding bot delivered into the draft's workspace comes back
+	// into the draft, unless 造 bot wrote that path itself this round.
+	if st.Workspace != "" {
+		back := map[string]string{}
+		for _, p := range st.Coded {
+			if _, mine := q.Files[p]; mine {
+				continue
+			}
+			full := filepath.Join(st.Workspace, filepath.FromSlash(p))
+			if fi, err := os.Lstat(full); err != nil || !fi.Mode().IsRegular() {
+				continue
+			}
+			if raw, err := os.ReadFile(full); err == nil {
+				back[p] = string(raw)
+			}
+		}
+		if err := a.Workshop.WriteFiles(q.ID, back); err != nil {
+			return nil, makeErr("取回编码 bot 交付的脚本：%v", err)
+		}
+	}
 	var delegated []map[string]string
+	var ws *workspace.Workspace
+	if len(asks) > 0 {
+		if ws, err = a.draftWorkspace(ctx, q.ID, d.Name); err != nil {
+			return nil, makeErr("给编码 bot 准备工作区：%v", err)
+		}
+		st.Workspace = ws.Dir
+	}
 	for _, s := range asks {
-		c, err := a.createCard(ctx, CardInput{Title: fmt.Sprintf("为 bot「%s」写脚本 %s", d.Name, s.Path), Assignee: "code", Body: scriptCardBody(a.Workshop.Dir(q.ID), d, s)}, "bot:"+maker)
+		c, err := a.createCard(ctx, CardInput{Title: fmt.Sprintf("为 bot「%s」写脚本 %s", d.Name, s.Path), Assignee: "code", WorkspaceID: ws.ID, Body: scriptCardBody(ws.Dir, d, s)}, "bot:"+maker)
 		if err != nil {
 			return nil, makeErr("给编码 bot 建卡：%v", err)
 		}
@@ -595,6 +624,40 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 	return out, nil
 }
 
+// draftWorkspace is the workspace the coding bot writes a draft's scripts
+// in: a clone of the draft repository under the folder of tasks outside a
+// project (the data directory cannot hold a workspace), pulled up to date
+// when it is there already.
+func (a *App) draftWorkspace(ctx context.Context, id, name string) (*workspace.Workspace, error) {
+	scratch := a.ScratchDir()
+	if scratch == "" {
+		return nil, errors.New("没有放工作区的文件夹（最近会话）")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return nil, errors.New("这台设备没有 git")
+	}
+	if _, err := a.Workshop.Commit(ctx, id, "交给编码 bot 前"); err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(scratch, "造 bot", id)
+	args := []string{"clone", "-q", a.Workshop.Dir(id), dir}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		args = []string{"-C", dir, "pull", "-q", "--ff-only", "--no-rebase"}
+	} else if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, git, args...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	if w, err := a.Workspaces.ByDir(dir); err != nil || w != nil {
+		return w, err
+	}
+	return a.CreateWorkspace(ctx, "造 bot · "+name, dir)
+}
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -621,8 +684,8 @@ func scriptCardBody(dir string, d bots.Def, s scriptAsk) string {
 		deps = "要装：" + strings.Join(s.Deps, "、")
 	}
 	return fmt.Sprintf("「造 bot」在做 bot「%s」（%s），它要的脚本 `%s` 超出造 bot 自己写的界线（≤ %d 行、只用标准库、不装依赖），交给你写。\n\n"+
-		"- 要做什么：%s\n- 估计 %d 行；%s\n- 草稿区：`%s`（git 管版本，没有远端）\n- 网络白名单：%s\n\n"+
-		"交付：合进草稿区仓库的 `%s`，合并前主人确认（ADR 0011 第 3 节）。脚本只在 bot 的沙盒里跑。",
+		"- 要做什么：%s\n- 估计 %d 行；%s\n- 工作区：`%s`（草稿区的克隆，卡片已绑定它）\n- 网络白名单：%s\n\n"+
+		"交付：合进这个工作区的 `%s`，合并前主人确认（ADR 0011 第 3 节）；造 bot 再 op=generate 时把它取回草稿区。脚本只在 bot 的沙盒里跑。",
 		d.Name, d.ID, s.Path, bots.MaxScriptLines, s.Purpose, s.Lines, deps, dir, strings.Join(d.Permissions.Network, "、"), s.Path)
 }
 

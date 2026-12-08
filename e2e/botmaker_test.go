@@ -321,6 +321,7 @@ func TestBotMaker(t *testing.T) {
 	cfg.BotRetry = time.Second
 	cfg.TrialWait = 90 * time.Second
 	cfg.TrialQuiet = 5 * time.Second
+	cfg.ScratchDir = filepath.Join(work, "scratch")
 	dataDir := cfg.DataDir
 	devA := testApp(t, work, cfg)
 	devA.Identity.Device = "设备A"
@@ -619,7 +620,7 @@ func TestBotMaker(t *testing.T) {
 			return false
 		}, 120*time.Second)
 	}
-	if err == nil && (codeCard.State != board.Proposed || codeCard.Origin != "bot:maker") {
+	if err == nil && (codeCard.State != board.Proposed || codeCard.Origin != "bot:maker" || codeCard.WorkspaceID == "") {
 		err = fmt.Errorf("card %+v", codeCard)
 	}
 	if _, serr := os.Stat(filepath.Join(devA.Workshop.Dir("web-watch"), "scripts", "pdf_extract.py")); err == nil && serr == nil {
@@ -633,8 +634,8 @@ func TestBotMaker(t *testing.T) {
 	if err == nil && wst.Stage != bots.StageCoding {
 		err = fmt.Errorf("stage %s", wst.Stage)
 	}
-	r.step("超过 200 行的脚本：不写进草稿，变成一张派给「编码」的卡片（造 bot 提议，主人点派出才开工），草稿停在等编码", err,
-		fmt.Sprintf("%s「%s」%s origin %s", codeCard.ID, codeCard.Title, codeCard.State, codeCard.Origin))
+	r.step("超过 200 行的脚本：不写进草稿，变成一张派给「编码」的卡片（造 bot 提议，主人点派出才开工），草稿停在等编码；卡片绑定草稿的工作区，派出后执行者有处可跑", err,
+		fmt.Sprintf("%s「%s」%s origin %s workspace %s", codeCard.ID, codeCard.Title, codeCard.State, codeCard.Origin, codeCard.WorkspaceID))
 	artifact("给编码 bot 的卡片", "markdown", codeCard.Title+"\n\n"+codeCard.Body)
 
 	// 6. 维护: change 早安待办; the page lists only what changed.

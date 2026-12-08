@@ -207,8 +207,11 @@ type DraftState struct {
 	Delegated []string     `json:"delegated,omitempty"` // coding bot cards
 	// Coded are the scripts handed to the coding bot: what it delivers may
 	// be longer than 造 bot's own limit.
-	Coded   []string  `json:"coded,omitempty"`
-	Updated time.Time `json:"updated"`
+	Coded []string `json:"coded,omitempty"`
+	// Workspace is the folder of the workspace the coding cards are bound
+	// to: a clone of the draft, outside the data directory.
+	Workspace string    `json:"workspace,omitempty"`
+	Updated   time.Time `json:"updated"`
 }
 
 // CheckResult is the folder check (design 9): errors block, warnings are
@@ -881,10 +884,10 @@ func triggersText(ts []Trigger) string {
 func devicesText(v any) string {
 	switch x := v.(type) {
 	case nil:
-		return "住处"
+		return "允许跑 bot 的全部设备"
 	case string:
 		if x == "" {
-			return "住处"
+			return "允许跑 bot 的全部设备"
 		}
 		if x == "any" {
 			return "允许跑 bot 的全部设备"
