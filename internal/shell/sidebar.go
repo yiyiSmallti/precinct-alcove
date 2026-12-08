@@ -224,6 +224,9 @@ func (s *Shell) workspaceRow(c *ui.Context, pal *palette, v *wsView) {
 			tag(c, pal, "组织")
 		}
 		ui.Spacer(c)
+		if !v.ws.Missing() {
+			s.workspacePlus(c, pal, v)
+		}
 		switch {
 		case v.ws.Missing():
 			ui.Icon(c, icAlert).Size(13, 13).TextColor(t.Danger)
@@ -407,6 +410,8 @@ func (s *Shell) taskGlyph(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 			stateMark(c, pal, markRun)
 		case tk.err != "" || short != nil && short.IsError:
 			stateMark(c, pal, markFail)
+		case tk.isTerminal():
+			ui.Icon(c, icTerminal).Size(12, 12).TextColor(pal.subtle)
 		case tk.meta.Source != "" && s.avatars[tk.meta.Source] != nil && tk.meta.Source != v.ws.OwnerName():
 			avatar(c, s.avatars[tk.meta.Source], 14)
 		case tk.meta.Source != "":

@@ -1,0 +1,1 @@
+{"time":"2026-12-07T21:23:09.368756Z","workspaceId":"cba333899c71","sessionId":"5a3abaaf-47c6-44bc-a901-f1c645e91f20","requestId":"term-ask-fa69937ac6a1","tool":"Bash","input":{"command":"curl -sI https://example.com","description":"沙盒内无法解析域名，是否允许提升权限执行 curl -sI https://example.com？"},"outcome":"allow","answeredIn":"alcove","device":"1deMac-mini-2.local"}

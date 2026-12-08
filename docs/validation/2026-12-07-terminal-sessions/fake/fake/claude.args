@@ -1,0 +1,3 @@
+claude --session-id d838a147-9319-4a94-b999-df98d3640d54 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd535195727/001/data/terminals/term-093b70313002ca74/settings.json
+claude --session-id 88c03fb3-7b2e-43f8-8cd0-e89e8235e198 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd535195727/001/data/terminals/term-7b33ccc163498597/settings.json
+claude --resume d838a147-9319-4a94-b999-df98d3640d54 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd535195727/001/data/terminals/term-093b70313002ca74/settings.json

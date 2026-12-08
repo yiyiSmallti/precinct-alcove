@@ -1,0 +1,45 @@
+PASTE 慢一点：跑命令再改文件
+SUBMIT 慢一点：跑命令再改文件
+PASTE 慢 第一句
+SUBMIT 慢 第一句
+PASTE 第二句
+SUBMIT 第二句
+PASTE 慢 要停下的一句
+SUBMIT 慢 要停下的一句
+ESC
+PASTE 要权限的一步
+SUBMIT 要权限的一步
+PASTE 再要一次权限
+SUBMIT 再要一次权限
+KEY ç
+KEY »
+KEY 
+KEY ç
+KEY «
+KEY ¯
+KEY é
+KEY 
+KEY 
+KEY æ
+KEY 
+KEY 
+KEY ç
+KEY 
+KEY 
+KEY è
+KEY ¯
+KEY 
+SUBMIT 终端里打的话
+PASTE 等待一下
+SUBMIT 等待一下
+PASTE 提问一下
+SUBMIT 提问一下
+CHOICE 2
+PASTE 第一句
+SUBMIT 第一句
+PASTE 第二句话
+SUBMIT 第二句话
+PASTE 终端照常可用
+SUBMIT 终端照常可用
+PASTE 接着说
+SUBMIT 接着说

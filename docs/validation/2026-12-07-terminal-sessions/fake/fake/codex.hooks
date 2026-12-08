@@ -1,0 +1,6 @@
+SessionStart err=<nil> out=
+UserPromptSubmit err=<nil> out=
+Stop err=<nil> out=
+UserPromptSubmit err=<nil> out=
+PermissionRequest err=<nil> out={"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}
+Stop err=<nil> out=

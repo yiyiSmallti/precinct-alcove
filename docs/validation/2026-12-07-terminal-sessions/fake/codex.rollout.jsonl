@@ -1,0 +1,17 @@
+{"payload":{"cwd":"/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd535195727/001/个人项目","id":"e52595ec-1dac-4a00-8120-32e2efa16e16","timestamp":"2026-12-08T03:07:28Z"},"timestamp":"2026-12-08T03:07:28.047408Z","type":"session_meta"}
+{"payload":{"type":"task_started"},"timestamp":"2026-12-08T03:07:31.793929Z","type":"event_msg"}
+{"payload":{"content":[{"text":"跑命令再改文件","type":"input_text"}],"role":"user","type":"message"},"timestamp":"2026-12-08T03:07:31.794014Z","type":"response_item"}
+{"payload":{"message":"跑命令再改文件","type":"user_message"},"timestamp":"2026-12-08T03:07:31.794043Z","type":"event_msg"}
+{"payload":{"arguments":"{\"command\":[\"bash\",\"-lc\",\"echo hi from codex\"]}","call_id":"toolu_53a2af4f","name":"shell","type":"function_call"},"timestamp":"2026-12-08T03:07:31.794152Z","type":"response_item"}
+{"payload":{"call_id":"toolu_53a2af4f","output":"{\"metadata\":{\"exit_code\":0},\"output\":\"hi from codex\"}","type":"function_call_output"},"timestamp":"2026-12-08T03:07:31.794166Z","type":"response_item"}
+{"payload":{"call_id":"toolu_1be717e8","input":"*** Begin Patch\n*** Update File: /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsEndToEnd535195727/001/个人项目/README.md\n@@\n-hello\n+hello from codex\n*** End Patch","name":"apply_patch","type":"custom_tool_call"},"timestamp":"2026-12-08T03:07:31.794402Z","type":"response_item"}
+{"payload":{"call_id":"toolu_1be717e8","output":"Success. Updated the following files:\nM README.md","type":"custom_tool_call_output"},"timestamp":"2026-12-08T03:07:31.794413Z","type":"response_item"}
+{"payload":{"content":[{"text":"收到：跑命令再改文件","type":"output_text"}],"role":"assistant","type":"message"},"timestamp":"2026-12-08T03:07:31.794433Z","type":"response_item"}
+{"payload":{"type":"task_complete"},"timestamp":"2026-12-08T03:07:31.794439Z","type":"event_msg"}
+{"payload":{"type":"task_started"},"timestamp":"2026-12-08T03:07:32.078714Z","type":"event_msg"}
+{"payload":{"content":[{"text":"要权限","type":"input_text"}],"role":"user","type":"message"},"timestamp":"2026-12-08T03:07:32.078762Z","type":"response_item"}
+{"payload":{"message":"要权限","type":"user_message"},"timestamp":"2026-12-08T03:07:32.078789Z","type":"event_msg"}
+{"payload":{"arguments":"{\"command\":[\"bash\",\"-lc\",\"rm -rf build\"]}","call_id":"toolu_9a965d68","name":"shell","type":"function_call"},"timestamp":"2026-12-08T03:07:32.296931Z","type":"response_item"}
+{"payload":{"call_id":"toolu_9a965d68","output":"{\"metadata\":{\"exit_code\":0},\"output\":\"removed build/\"}","type":"function_call_output"},"timestamp":"2026-12-08T03:07:32.29695Z","type":"response_item"}
+{"payload":{"content":[{"text":"收到：要权限","type":"output_text"}],"role":"assistant","type":"message"},"timestamp":"2026-12-08T03:07:32.296962Z","type":"response_item"}
+{"payload":{"type":"task_complete"},"timestamp":"2026-12-08T03:07:32.296969Z","type":"event_msg"}

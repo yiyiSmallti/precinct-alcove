@@ -122,6 +122,7 @@ type Shell struct {
 	pluginsState
 	panels       panelState
 	panelDetails map[string]bool // expandable task details open in the task panel
+	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
 	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
 	saves        transcriptSaves
@@ -175,6 +176,8 @@ type taskView struct {
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState
+	// term is a terminal session's live state; nil for a task.
+	term *termState
 }
 
 type approval struct {
@@ -184,6 +187,8 @@ type approval struct {
 	// cancel, for an approval mirrored from a remote device, ends the
 	// goroutine waiting for its answer when it is dropped unanswered.
 	cancel chan struct{}
+	// term is set on a terminal session's permission request.
+	term *termAsk
 }
 
 type question struct {
@@ -750,6 +755,7 @@ func (s *Shell) removeWorkspace(id string) {
 				s.notice = "无法移除工作区：" + describe(err)
 				return
 			}
+			s.hangUpWorkspace(s.views[id])
 			delete(s.views, id)
 			if s.page == pageWS+id {
 				s.page = ""

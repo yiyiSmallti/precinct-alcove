@@ -41,6 +41,11 @@ func (s *Shell) waitingTotal() int {
 	n := len(s.waitingCards()) + len(s.taskAsks)
 	for _, v := range s.views {
 		n += len(v.approvals) + len(v.questions)
+		for _, tk := range v.tasks {
+			if tk.term != nil && tk.term.needsTerminal {
+				n++
+			}
+		}
 	}
 	return n
 }
@@ -61,8 +66,22 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	pageColumn(c, pal, fmt.Sprintf("有 %d 件事等你处理", n), "任务要你确认或回答的事，以及助手和云端 bot 想在工作区里运行的任务。", func() {
 		for _, w := range s.workspaces {
 			v := s.views[w.ID]
-			if v == nil || len(v.approvals)+len(v.questions) == 0 {
+			if v == nil {
 				continue
+			}
+			for _, tk := range ordered(v) {
+				if tk.term == nil || !tk.term.needsTerminal {
+					continue
+				}
+				s.waitingContext(c, pal, v, tk.meta.ID, "term")
+				why := "需要在终端里操作"
+				if tk.term.why != "" {
+					why += "：" + clip(tk.term.why, 200)
+				}
+				noteBar(c, pal, icTerminal, why, "去终端", func() {
+					s.openTask(v, tk.meta.ID)
+					s.setTermView(v, tk, viewTerminal)
+				})
 			}
 			for _, a := range v.approvals {
 				s.waitingContext(c, pal, v, a.req.SessionID, a.req.RequestID)
