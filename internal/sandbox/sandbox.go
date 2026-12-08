@@ -89,8 +89,8 @@ type Config struct {
 // must be http:// URLs; nil means direct.
 type Upstream struct {
 	HTTP, HTTPS *url.URL
-	// Bypass reports hosts reached directly (NO_PROXY); may be nil.
-	Bypass func(host string) bool
+	// Bypass reports targets reached directly (NO_PROXY); may be nil.
+	Bypass func(host, port string) bool
 }
 
 // Manager opens sandboxes on this device.

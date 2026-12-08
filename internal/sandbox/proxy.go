@@ -179,7 +179,11 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out.Header.Del(h)
 	}
 	tr := &http.Transport{DisableKeepAlives: true}
-	if up := p.upstream(p.up.HTTP, host); up != nil {
+	port := r.URL.Port()
+	if port == "" {
+		port = "80"
+	}
+	if up := p.upstream(p.up.HTTP, host, port); up != nil {
 		// The dial goes to the user's own proxy, which is not the bot's
 		// target and needs no place in its allow list.
 		tr.Proxy = http.ProxyURL(up)
@@ -314,9 +318,9 @@ func (p *proxy) direct(ctx context.Context, host, port string) (net.Conn, error)
 	return nil, last
 }
 
-// upstream is the user's proxy u for host, or nil when host goes direct.
-func (p *proxy) upstream(u *url.URL, host string) *url.URL {
-	if u == nil || (p.up.Bypass != nil && p.up.Bypass(host)) {
+// upstream is the user's proxy u for host:port, or nil when it goes direct.
+func (p *proxy) upstream(u *url.URL, host, port string) *url.URL {
+	if u == nil || (p.up.Bypass != nil && p.up.Bypass(host, port)) {
 		return nil
 	}
 	return u
@@ -324,7 +328,7 @@ func (p *proxy) upstream(u *url.URL, host string) *url.URL {
 
 // dial opens a tunnel to host:port directly or through the user's HTTPS proxy.
 func (p *proxy) dial(ctx context.Context, host, port string) (net.Conn, error) {
-	up := p.upstream(p.up.HTTPS, host)
+	up := p.upstream(p.up.HTTPS, host, port)
 	if up == nil {
 		return p.direct(ctx, host, port)
 	}

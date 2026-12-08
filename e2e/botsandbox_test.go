@@ -282,6 +282,19 @@ func TestBotSandbox(t *testing.T) {
 	if _, _, err := worktree.Status(wtInfo, repo); err != nil {
 		check("改回后宿主 git 正常", false, err.Error())
 	}
+	// HEAD sits in the admin directory too: the host must not commit a
+	// card's changes onto another branch the sandbox turned it to.
+	gitRun(t, repo, "branch", "victim", "main")
+	victimBefore, _ := exec.Command("git", "-C", repo, "rev-parse", "victim").Output()
+	headFile := filepath.Join(repo, ".git", "worktrees", "wt", "HEAD")
+	headOrig, _ := os.ReadFile(headFile)
+	os.WriteFile(headFile, []byte("ref: refs/heads/victim\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, "bot-change.txt"), []byte("x"), 0o644)
+	mergeErr = worktree.Merge(wtInfo, repo, "probe")
+	victimAfter, _ := exec.Command("git", "-C", repo, "rev-parse", "victim").Output()
+	check("worktree 的 HEAD 被改到别的分支时宿主不替它提交", mergeErr != nil && string(victimBefore) == string(victimAfter), fmt.Sprintf("merge：%v；victim 未变=%v", mergeErr, string(victimBefore) == string(victimAfter)))
+	os.WriteFile(headFile, headOrig, 0o644)
+	os.Remove(filepath.Join(wt, "bot-change.txt"))
 	sbAgain, err := a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-1", Worktree: wt, Repo: repo}, nil)
 	check("改回后同一卡片能重新打开", err == nil, fmt.Sprint(err))
 	if sbAgain != nil {

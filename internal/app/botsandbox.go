@@ -68,9 +68,10 @@ func (a *App) sandboxUpstream(ctx context.Context) (sandbox.Upstream, error) {
 }
 
 // noProxy matches NO_PROXY entries: "*", a host, a domain suffix, an IP
-// address or a CIDR range.
-func noProxy(list string) func(string) bool {
-	var entries []string
+// address or a CIDR range, each optionally with ":port".
+func noProxy(list string) func(host, port string) bool {
+	type entry struct{ host, port string }
+	var entries []entry
 	var nets []*net.IPNet
 	for _, e := range strings.Split(list, ",") {
 		e = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(e), "."))
@@ -81,9 +82,15 @@ func noProxy(list string) func(string) bool {
 			nets = append(nets, n)
 			continue
 		}
-		entries = append(entries, e)
+		h, p := e, ""
+		if hh, pp, err := net.SplitHostPort(e); err == nil {
+			h, p = hh, pp
+		} else if strings.Count(e, ":") == 1 {
+			h, p, _ = strings.Cut(e, ":")
+		}
+		entries = append(entries, entry{strings.TrimPrefix(h, "."), p})
 	}
-	return func(host string) bool {
+	return func(host, port string) bool {
 		host = strings.ToLower(host)
 		if ip := net.ParseIP(host); ip != nil {
 			for _, n := range nets {
@@ -93,7 +100,10 @@ func noProxy(list string) func(string) bool {
 			}
 		}
 		for _, e := range entries {
-			if e == "*" || host == e || strings.HasSuffix(host, "."+e) {
+			if e.port != "" && e.port != port {
+				continue
+			}
+			if e.host == "*" || host == e.host || strings.HasSuffix(host, "."+e.host) {
 				return true
 			}
 		}

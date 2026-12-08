@@ -395,6 +395,12 @@ func Merge(info *Info, repoRoot, title string) error {
 	}
 	identity := commitEnvArgs(repoRoot)
 	if dirty {
+		// HEAD lives in the worktree's admin directory, which what ran
+		// inside can rewrite: commit only onto the task's own branch.
+		head, err := worktreeGit(info, repoRoot, "symbolic-ref", "-q", "HEAD")
+		if err != nil || head != "refs/heads/"+info.Branch {
+			return fmt.Errorf("worktree 的 HEAD 不在任务分支 %s 上（%s），不替它提交", info.Branch, firstLine(head))
+		}
 		if _, err := worktreeGit(info, repoRoot, "add", "-A"); err != nil {
 			return err
 		}
@@ -611,4 +617,12 @@ func GitWorktreeName(path string) (string, error) {
 		return "", errors.New("not a linked worktree")
 	}
 	return filepath.Base(strings.TrimSpace(strings.TrimPrefix(line, prefix))), nil
+}
+
+func firstLine(s string) string {
+	if s == "" {
+		return "分离或无效"
+	}
+	s, _, _ = strings.Cut(s, "\n")
+	return s
 }
