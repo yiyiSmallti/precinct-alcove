@@ -52,7 +52,7 @@ Alcove 核心不含任何 Cloister 代码，也不含日常 bot。
 
 ## 状态
 
-当前版本 0.1.14，安装包与自动更新从 [Releases](https://github.com/yiyiSmallti/precinct-alcove/releases) 获取，有 macOS arm64、macOS Intel 与 Windows x64 三种，各版改动见 [CHANGELOG](CHANGELOG.md)。平台为 Windows 10+ x64 与 macOS 13+（[ADR 0002](https://github.com/yiyiSmallti/precinct-charter/blob/main/docs/adr/0002-macos-joins-the-mvp.md)）。
+当前版本 0.1.15，安装包与自动更新从 [Releases](https://github.com/yiyiSmallti/precinct-alcove/releases) 获取，有 macOS arm64、macOS Intel 与 Windows x64 三种，各版改动见 [CHANGELOG](CHANGELOG.md)。平台为 Windows 10+ x64 与 macOS 13+（[ADR 0002](https://github.com/yiyiSmallti/precinct-charter/blob/main/docs/adr/0002-macos-joins-the-mvp.md)）。
 
 已有：对话与运行时（内置 Index，预装 dsh、Pi、Codex 运行时插件）、插件宿主与边车、市场与预装（`dovetail`、`daily`、`cloister`）、组织工作区、诊断包、自动更新；ADE 部分有任务面板与「等你处理」、按需 worktree 与 diff 查看、本机执行者（Codex、Claude Code、Pi）、组织 Issue 开工确认、多设备同步。验收是 `e2e/` 下的 Go 测试（`go test -tags e2e ./e2e/`，要 `ALCOVE_E2E_NODE`、`ALCOVE_E2E_INDEX_BIN` 与 `ALCOVE_RUNTIME_MODULES`，设法见 [README.dev.md](README.dev.md)；dsh 运行时插件与旧任务续聊的套件是 `e2e/dsh.sh`），报告写到 `e2e/report/`，这个目录不入库。CI 在 Linux 上跑同一条命令，但日常 bot 几套要 `DOVETAIL_DAILY_TGZ`（打好的 `@precinct/daily`）、市场一套要 precinct-dovetail 的检出，CI 里没有，所以这几套在 CI 里是跳过的，只在本机跑过。0.1.0 的 macOS 与 Windows 安装包在基线机上验过，见 [安装包验证](docs/validation/2026-11-02-packages.md)。
 
