@@ -50,6 +50,11 @@ type Policy struct {
 	// Worktree is the card's git worktree, writable together with the
 	// common-dir parts a commit inside it writes; "" when none.
 	Worktree string `json:"worktree,omitempty"`
+	// Repo is the repository the worktree belongs to (its main checkout or
+	// .git directory), from the host's own records, never from the bot: a
+	// sandbox can rewrite the worktree's .git file, so the git paths it may
+	// write are derived from Repo and checked against it.
+	Repo string `json:"repo,omitempty"`
 	// ReadOnly are extra paths the sandbox may read (the runtime a script
 	// needs). The bot's scripts/ and skills/ are always readable.
 	ReadOnly []string `json:"readOnly,omitempty"`
@@ -71,12 +76,21 @@ type Config struct {
 	RunDir string
 	// Secrets is the device's credential store.
 	Secrets credentials.SecretStore
-	// Upstream returns the user's HTTP proxy for outbound traffic and
-	// whether a host bypasses it; nil connects directly.
-	Upstream func(ctx context.Context) (proxy *url.URL, bypass func(host string) bool, err error)
+	// Upstream returns the user's network proxy for outbound traffic; nil
+	// connects directly.
+	Upstream func(ctx context.Context) (Upstream, error)
 	// InitExe is the executable that runs InitMain inside a Linux sandbox;
 	// "" uses alcove-sandbox-init next to Alcove, else Alcove itself.
 	InitExe string
+}
+
+// Upstream is the user's network proxy, kept apart per kind of traffic as
+// the user set it: HTTP for plain requests, HTTPS for CONNECT tunnels. Both
+// must be http:// URLs; nil means direct.
+type Upstream struct {
+	HTTP, HTTPS *url.URL
+	// Bypass reports hosts reached directly (NO_PROXY); may be nil.
+	Bypass func(host string) bool
 }
 
 // Manager opens sandboxes on this device.
@@ -201,7 +215,14 @@ func (m *Manager) Open(ctx context.Context, pol Policy, onEnd func(Status)) (*Sa
 		s.readable = append(s.readable, canonical(p))
 	}
 	if pol.Worktree != "" {
-		g, err := worktree.GitWritable(pol.Worktree)
+		if pol.Repo == "" {
+			return nil, errors.New("给了 worktree 就要给它所属的仓库（Repo）")
+		}
+		common, err := worktree.CommonDir(pol.Repo)
+		if err != nil {
+			return nil, fmt.Errorf("卡片的仓库不可用：%w", err)
+		}
+		g, err := worktree.GitWritableFor(pol.Worktree, common)
 		if err != nil {
 			return nil, fmt.Errorf("卡片的 worktree 不可用：%w", err)
 		}
@@ -348,6 +369,9 @@ type Result struct {
 	// Killed is set when the command did not end by itself; Reason says why.
 	Killed bool   `json:"killed,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Truncated is set when a stream was longer than MaxOutput and only its
+	// end is kept.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // MaxOutput bounds each stream kept in a Result.
@@ -440,13 +464,17 @@ func (s *Sandbox) Exec(ctx context.Context, req ExecRequest) (Result, error) {
 	werr := cmd.Wait()
 	close(waitDone)
 	s.mu.Lock()
+	// Background processes the command left in its group end with it, so
+	// none outlives the sandbox's bookkeeping (Close and the wall clock).
+	_ = proctree.KillTree(cmd)
 	delete(s.running, cmd)
 	st := s.status
 	s.mu.Unlock()
 	out.flush()
 	errw.flush()
 
-	res := Result{Stdout: out.String(), Stderr: errw.String(), Duration: time.Since(start), ExitCode: -1}
+	res := Result{Stdout: out.String(), Stderr: errw.String(), Duration: time.Since(start), ExitCode: -1,
+		Truncated: out.total > MaxOutput || errw.total > MaxOutput}
 	if cmd.ProcessState != nil {
 		res.ExitCode = cmd.ProcessState.ExitCode()
 	}
@@ -475,6 +503,9 @@ func (s *Sandbox) ReadFile(ctx context.Context, path string) (string, error) {
 	if r.ExitCode != 0 {
 		return "", fmt.Errorf("读取 %s 失败：%s", path, strings.TrimSpace(r.Stderr))
 	}
+	if r.Truncated {
+		return "", fmt.Errorf("%s 超过 %d MiB，不能整个读出", path, MaxOutput>>20)
+	}
 	return r.Stdout, nil
 }
 
@@ -490,16 +521,33 @@ func (s *Sandbox) WriteFile(ctx context.Context, path string, data []byte) error
 	return nil
 }
 
+// listScript prints each entry of $1 followed by a NUL byte, directories
+// (not symlinks to them) with a trailing "/", so any name survives.
+const listScript = `cd -- "$1" || exit 1
+for f in * .[!.]* ..?*; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  if [ -d "$f" ] && [ ! -L "$f" ]; then printf '%s/\000' "$f"; else printf '%s\000' "$f"; fi
+done`
+
 // List lists a directory from inside the sandbox; directories end in "/".
 func (s *Sandbox) List(ctx context.Context, path string) ([]string, error) {
-	r, err := s.Exec(ctx, ExecRequest{Argv: []string{"/bin/ls", "-1Ap", "--", path}})
+	r, err := s.Exec(ctx, ExecRequest{Argv: []string{"/bin/sh", "-c", listScript, "sh", path}})
 	if err != nil {
 		return nil, err
 	}
 	if r.ExitCode != 0 {
 		return nil, fmt.Errorf("列出 %s 失败：%s", path, strings.TrimSpace(r.Stderr))
 	}
-	return strings.Fields(r.Stdout), nil
+	if r.Truncated {
+		return nil, fmt.Errorf("%s 的条目太多，不能一次列出", path)
+	}
+	names := []string{}
+	for _, n := range strings.Split(r.Stdout, "\x00") {
+		if n != "" {
+			names = append(names, n)
+		}
+	}
+	return names, nil
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -628,6 +676,7 @@ type capture struct {
 	mu     sync.Mutex
 	hold   []byte
 	keep   strings.Builder
+	total  int // bytes emitted, after redaction
 }
 
 func newCapture(stream string, s *Sandbox, on func(string, []byte)) *capture {
@@ -698,6 +747,7 @@ func (c *capture) emit(text string) {
 	if c.on != nil {
 		c.on(c.stream, []byte(text))
 	}
+	c.total += len(text)
 	c.keep.WriteString(text)
 	if c.keep.Len() > 2*MaxOutput {
 		t := c.keep.String()

@@ -33,6 +33,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -114,7 +115,7 @@ func TestBotSandbox(t *testing.T) {
 	var endedOnce sync.WaitGroup
 	endedOnce.Add(1)
 	sb, err := a.Sandboxes.Open(ctx, sandbox.Policy{
-		BotID: "weekly-report", CardID: "card-1", Worktree: wt,
+		BotID: "weekly-report", CardID: "card-1", Worktree: wt, Repo: repo,
 		Network: []string{"localhost", "*.example.com"}, Secrets: []string{"github-token"},
 	}, func(st sandbox.Status) { ended = st; endedOnce.Done() })
 	if err != nil {
@@ -219,12 +220,61 @@ func TestBotSandbox(t *testing.T) {
 	_, err2 := sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"true"}, Env: map[string]string{"DYLD_INSERT_LIBRARIES": filepath.Join(sb.Home(), "x.dylib")}})
 	check("请求不能设置加载器变量（LD_*、DYLD_*）", err != nil && err2 != nil, fmt.Sprint(err))
 
+	// --- the file API ---
+	os.MkdirAll(filepath.Join(sb.Home(), "notes dir"), 0o700)
+	os.WriteFile(filepath.Join(sb.Home(), "meeting notes.md"), []byte("x"), 0o600)
+	entries, err := sb.List(ctx, sb.Home())
+	check("列目录保留名字里的空格", err == nil && slices.Contains(entries, "meeting notes.md") && slices.Contains(entries, "notes dir/") && !slices.Contains(entries, "notes.md"), fmt.Sprint(entries, err))
+	big := strings.Repeat("0123456789abcdef", (sandbox.MaxOutput/16)+1)
+	os.WriteFile(filepath.Join(sb.Home(), "big.txt"), []byte(big), 0o600)
+	_, err = sb.ReadFile(ctx, filepath.Join(sb.Home(), "big.txt"))
+	check("超过上限的文件读取报错而不是只给尾部", err != nil && strings.Contains(err.Error(), "MiB"), fmt.Sprint(err))
+
+	// --- a command's background processes end with it ---
+	res = run(`/bin/sleep 62 </dev/null >/dev/null 2>&1 & echo started`, nil)
+	time.Sleep(300 * time.Millisecond)
+	ps, _ := exec.Command("ps", "-axo", "command").Output()
+	check("命令结束时它留在后台的进程一起结束", strings.Contains(res.Stdout, "started") && !strings.Contains(string(ps), "sleep 62"), "ps 里没有 sleep 62")
+
 	// --- per-command timeout leaves the sandbox open ---
 	res, err = sb.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sleep", "20"}, Timeout: 500 * time.Millisecond})
 	check("单条命令超时被杀、沙盒仍可用", err == nil && res.Killed && strings.Contains(res.Reason, "命令超过时限") && sb.Status().State == "open", fmt.Sprintf("%+v", res.Reason))
 	sb.Close()
 	endedOnce.Wait()
 	check("关闭沙盒", ended.State == "closed", ended.State)
+
+	// --- git paths come from the host's repository, not the worktree's .git ---
+	// A bot that rewrote its worktree's .git to point at a repository of its
+	// own, whose objects link to a private directory, gains nothing on reopen.
+	private := filepath.Join(work, "private")
+	os.MkdirAll(private, 0o700)
+	fake := filepath.Join(sb.Home(), "fake.git")
+	gitRun(t, "", "init", "-q", "--bare", fake)
+	os.RemoveAll(filepath.Join(fake, "objects"))
+	os.Symlink(private, filepath.Join(fake, "objects"))
+	os.MkdirAll(filepath.Join(fake, "worktrees", "wt"), 0o755)
+	os.WriteFile(filepath.Join(fake, "worktrees", "wt", "gitdir"), []byte(filepath.Join(wt, ".git")+"\n"), 0o644)
+	dotgit, _ := os.ReadFile(filepath.Join(wt, ".git"))
+	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.Join(fake, "worktrees", "wt")+"\n"), 0o644)
+	_, err = a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-1", Worktree: wt, Repo: repo}, nil)
+	check("worktree 的 .git 被改指别的仓库时拒绝打开", err != nil && strings.Contains(err.Error(), "不指向这个仓库"), fmt.Sprint(err))
+	os.WriteFile(filepath.Join(wt, ".git"), dotgit, 0o644)
+	sbAgain, err := a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-1", Worktree: wt, Repo: repo}, nil)
+	check("改回后同一卡片能重新打开", err == nil, fmt.Sprint(err))
+	if sbAgain != nil {
+		sbAgain.Close()
+	}
+
+	// --- "*" still keeps away from this device and its local networks ---
+	sbAny, err := a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-3", Network: []string{"*"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _ = sbAny.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", fmt.Sprintf(`curl -sS -m 10 -o /dev/null -w '%%{http_code}' http://127.0.0.1:%s/any; echo; curl -sS -m 10 -o /dev/null -w '%%{http_code}' http://localhost:%s/any`, plainPort, plainPort)}})
+	_, anyHit := hits.Load("127.0.0.1:" + plainPort)
+	codes := strings.Fields(res.Stdout)
+	check("白名单为 * 时 IP 字面量和 localhost 都连不到本机", len(codes) == 2 && codes[0] == "502" && codes[1] == "502" && !anyHit, "HTTP "+short(res.Stdout))
+	sbAny.Close()
 
 	// --- wall-clock limit ---
 	endedOnce.Add(1)
@@ -240,7 +290,7 @@ func TestBotSandbox(t *testing.T) {
 	check("超时被杀", err == nil && res.Killed && took < 15*time.Second && !strings.Contains(res.Stdout, "never"), fmt.Sprintf("用时 %s，exit=%d", took.Round(100*time.Millisecond), res.ExitCode))
 	check("卡片标失败并写明原因", ended.State == "failed" && strings.Contains(ended.Reason, "超过墙钟上限 2 秒") && res.Reason == ended.Reason, "onEnd: "+ended.State+"："+ended.Reason)
 	time.Sleep(300 * time.Millisecond)
-	ps, _ := exec.Command("ps", "-axo", "command").Output()
+	ps, _ = exec.Command("ps", "-axo", "command").Output()
 	check("超时后沙盒里的进程都已结束", !strings.Contains(string(ps), "sleep 61") && !strings.Contains(string(ps), "sleep 60"), "ps 里没有 sleep 60/61")
 	_, err = sb2.Exec(ctx, sandbox.ExecRequest{Argv: []string{"true"}})
 	check("失败后不再接受命令", err != nil && strings.Contains(err.Error(), "超过墙钟上限"), fmt.Sprint(err))

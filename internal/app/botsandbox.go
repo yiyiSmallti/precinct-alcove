@@ -31,11 +31,12 @@ func (a *App) newSandboxes() *sandbox.Manager {
 }
 
 // sandboxUpstream is the user's network proxy for what a bot sandbox's
-// proxy lets out, the same settings the runtimes get.
-func (a *App) sandboxUpstream(ctx context.Context) (*url.URL, func(string) bool, error) {
+// proxy lets out, the same settings the runtimes get, HTTP and HTTPS kept
+// apart.
+func (a *App) sandboxUpstream(ctx context.Context) (sandbox.Upstream, error) {
 	s, err := a.Settings()
 	if err != nil {
-		return nil, nil, err
+		return sandbox.Upstream{}, err
 	}
 	read := a.cfg.ReadSystemProxy
 	if read == nil {
@@ -43,20 +44,26 @@ func (a *App) sandboxUpstream(ctx context.Context) (*url.URL, func(string) bool,
 	}
 	v, _, err := netproxy.Resolve(ctx, s.NetworkProxy, os.Environ(), read)
 	if err != nil {
-		return nil, nil, err
+		return sandbox.Upstream{}, err
 	}
-	raw := v.HTTPS
-	if raw == "" {
-		raw = v.HTTP
+	var up sandbox.Upstream
+	for _, x := range []struct {
+		raw string
+		to  **url.URL
+	}{{v.HTTP, &up.HTTP}, {v.HTTPS, &up.HTTPS}} {
+		if x.raw == "" {
+			continue
+		}
+		u, err := url.Parse(x.raw)
+		if err != nil || u.Host == "" {
+			return sandbox.Upstream{}, errors.New("网络代理地址无效")
+		}
+		*x.to = u
 	}
-	if raw == "" {
-		return nil, nil, nil
+	if up.HTTP != nil || up.HTTPS != nil {
+		up.Bypass = noProxy(v.NoProxy)
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, nil, errors.New("网络代理地址无效")
-	}
-	return u, noProxy(v.NoProxy), nil
+	return up, nil
 }
 
 // noProxy matches NO_PROXY entries: "*", a host, or a domain suffix.

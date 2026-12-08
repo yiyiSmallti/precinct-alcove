@@ -74,8 +74,19 @@ func forward(c net.Conn, sock string) {
 		return
 	}
 	defer u.Close()
+	// Pass each side's EOF on as a half-close and wait for both directions,
+	// so a response sent after the client stops writing still arrives.
 	done := make(chan struct{}, 2)
-	go func() { io.Copy(u, c); done <- struct{}{} }()
-	go func() { io.Copy(c, u); done <- struct{}{} }()
+	go func() { io.Copy(u, c); closeWrite(u); done <- struct{}{} }()
+	go func() { io.Copy(c, u); closeWrite(c); done <- struct{}{} }()
 	<-done
+	<-done
+}
+
+func closeWrite(c net.Conn) {
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		cw.CloseWrite()
+	} else {
+		c.Close()
+	}
 }

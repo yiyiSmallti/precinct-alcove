@@ -75,28 +75,29 @@ func internal(ip net.IP) bool {
 // proxy is the per-sandbox HTTP(S) proxy on the host: CONNECT for HTTPS and
 // absolute-form requests for plain HTTP, admitted by host name only.
 type proxy struct {
-	ln       net.Listener
-	srv      *http.Server
-	inner    bool
-	upstream *url.URL
-	bypass   func(string) bool
-	allow    []string
-	log      func(host string, allowed bool, why string)
-	mu       sync.Mutex
-	conns    map[net.Conn]struct{}
+	ln    net.Listener
+	srv   *http.Server
+	inner bool
+	up    Upstream
+	allow []string
+	log   func(host string, allowed bool, why string)
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
 }
 
-func startProxy(ctx context.Context, runDir string, allow []string, up func(context.Context) (*url.URL, func(string) bool, error), log func(string, bool, string), overUnix bool) (*proxy, error) {
+func startProxy(ctx context.Context, runDir string, allow []string, up func(context.Context) (Upstream, error), log func(string, bool, string), overUnix bool) (*proxy, error) {
 	p := &proxy{allow: allow, log: log, inner: overUnix, conns: map[net.Conn]struct{}{}}
 	if up != nil {
-		u, bypass, err := up(ctx)
+		u, err := up(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("读取网络代理设置失败：%w", err)
 		}
-		if u != nil && u.Scheme != "http" {
-			return nil, errors.New("沙盒的上游网络代理只支持 http://")
+		for _, x := range []*url.URL{u.HTTP, u.HTTPS} {
+			if x != nil && x.Scheme != "http" {
+				return nil, errors.New("沙盒的上游网络代理只支持 http://")
+			}
 		}
-		p.upstream, p.bypass = u, bypass
+		p.up = u
 	}
 	var err error
 	if overUnix {
@@ -177,15 +178,20 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, h := range []string{"Proxy-Connection", "Proxy-Authorization", "Connection", "Keep-Alive", "Te", "Trailer", "Upgrade"} {
 		out.Header.Del(h)
 	}
-	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-		h, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
+	tr := &http.Transport{DisableKeepAlives: true}
+	if up := p.upstream(p.up.HTTP, host); up != nil {
+		// The dial goes to the user's own proxy, which is not the bot's
+		// target and needs no place in its allow list.
+		tr.Proxy = http.ProxyURL(up)
+		tr.DialContext = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+	} else {
+		tr.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			h, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			return p.direct(ctx, h, port)
 		}
-		return p.direct(ctx, h, port)
-	}}
-	if p.upstream != nil && (p.bypass == nil || !p.bypass(host)) {
-		tr.Proxy = http.ProxyURL(p.upstream)
 	}
 	resp, err := tr.RoundTrip(out)
 	if err != nil {
@@ -261,6 +267,10 @@ func closeWrite(c net.Conn) {
 func (p *proxy) direct(ctx context.Context, host, port string) (net.Conn, error) {
 	d := &net.Dialer{Timeout: 30 * time.Second}
 	if ip := net.ParseIP(host); ip != nil {
+		if internal(ip) && !exactly(p.allow, host) {
+			p.log(host, false, "本机或内网地址")
+			return nil, fmt.Errorf("%s 是本机或内网地址，只有原样列进白名单才放行", host)
+		}
 		return d.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
@@ -289,20 +299,29 @@ func (p *proxy) direct(ctx context.Context, host, port string) (net.Conn, error)
 	return nil, last
 }
 
-// dial reaches host:port directly or through the user's HTTP proxy.
+// upstream is the user's proxy u for host, or nil when host goes direct.
+func (p *proxy) upstream(u *url.URL, host string) *url.URL {
+	if u == nil || (p.up.Bypass != nil && p.up.Bypass(host)) {
+		return nil
+	}
+	return u
+}
+
+// dial opens a tunnel to host:port directly or through the user's HTTPS proxy.
 func (p *proxy) dial(ctx context.Context, host, port string) (net.Conn, error) {
-	if p.upstream == nil || (p.bypass != nil && p.bypass(host)) {
+	up := p.upstream(p.up.HTTPS, host)
+	if up == nil {
 		return p.direct(ctx, host, port)
 	}
 	addr := net.JoinHostPort(host, port)
 	d := &net.Dialer{Timeout: 30 * time.Second}
-	c, err := d.DialContext(ctx, "tcp", p.upstream.Host)
+	c, err := d.DialContext(ctx, "tcp", up.Host)
 	if err != nil {
 		return nil, err
 	}
 	c.SetDeadline(time.Now().Add(30 * time.Second))
 	req := "CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n"
-	if u := p.upstream.User; u != nil {
+	if u := up.User; u != nil {
 		pw, _ := u.Password()
 		req += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(u.Username()+":"+pw)) + "\r\n"
 	}

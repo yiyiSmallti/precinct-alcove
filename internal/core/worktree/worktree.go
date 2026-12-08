@@ -495,7 +495,51 @@ func GitWritable(path string) (GitPaths, error) {
 	if err != nil {
 		return GitPaths{}, err
 	}
+	return gitWritable(canonical(common), name), nil
+}
+
+// GitWritableFor is GitWritable for a worktree of the repository whose
+// shared .git directory is common, taken from the host's own records. The
+// worktree's .git file and its admin directory are writable from inside a
+// sandbox, so they are only checked against common, never followed: the
+// .git file must name common/worktrees/<name>, that directory's gitdir must
+// point back at the worktree, and every writable path must stay inside
+// common once symlinks are resolved.
+func GitWritableFor(path, common string) (GitPaths, error) {
 	common = canonical(common)
+	path = canonical(path)
+	b, err := os.ReadFile(filepath.Join(path, ".git"))
+	if err != nil {
+		return GitPaths{}, err
+	}
+	line := strings.TrimSpace(string(b))
+	const prefix = "gitdir: "
+	if !strings.HasPrefix(line, prefix) {
+		return GitPaths{}, errors.New("not a linked worktree")
+	}
+	admin := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+	if !filepath.IsAbs(admin) {
+		admin = filepath.Join(path, admin)
+	}
+	name := filepath.Base(filepath.Clean(admin))
+	want := filepath.Join(common, "worktrees", name)
+	if name == "." || name == ".." || canonical(admin) != want {
+		return GitPaths{}, errors.New("worktree 的 .git 不指向这个仓库")
+	}
+	back, err := os.ReadFile(filepath.Join(want, "gitdir"))
+	if err != nil || canonical(strings.TrimSpace(string(back))) != filepath.Join(path, ".git") {
+		return GitPaths{}, errors.New("仓库里登记的 worktree 不是这一个")
+	}
+	g := gitWritable(common, name)
+	for _, p := range g.Paths {
+		if !strings.HasPrefix(p, common+string(filepath.Separator)) {
+			return GitPaths{}, fmt.Errorf("git 路径 %s 指到了仓库外面", p)
+		}
+	}
+	return g, nil
+}
+
+func gitWritable(common, name string) GitPaths {
 	g := GitPaths{Common: common}
 	for _, p := range []string{
 		filepath.Join(common, "objects"),
@@ -507,7 +551,7 @@ func GitWritable(path string) (GitPaths, error) {
 	}
 	g.Files = []string{canonical(filepath.Join(common, "packed-refs.lock"))}
 	g.Paths = append(append([]string(nil), g.Dirs...), g.Files...)
-	return g, nil
+	return g
 }
 
 // canonical resolves symlinks; a path that does not exist yet resolves its
