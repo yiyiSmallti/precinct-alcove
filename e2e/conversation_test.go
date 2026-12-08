@@ -242,6 +242,36 @@ func TestConversation(t *testing.T) {
 	if err != nil {
 		return
 	}
+	// Names that clash, or look like a copy in progress, keep every file.
+	var files []sidecar.InboxFile
+	for i, name := range []string{"report.txt.part", "report.txt", "3-report.txt", "report.txt"} {
+		dir := filepath.Join(work, fmt.Sprint("src", i))
+		os.MkdirAll(dir, 0o755)
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(fmt.Sprint("content-", i)), 0o644)
+		files = append(files, sidecar.InboxFile{Path: p, Name: name, Size: 9})
+	}
+	err = a.Sidecars.InboxInputFiles(ctx, dailyPlugin, "c-3b", "四个文件，名字有重的", time.Now(), files)
+	var listed []string
+	if err == nil {
+		entries, _ := os.ReadDir(filepath.Join(dataDir, "bot", "attachments", "c-3b"))
+		got := map[string]bool{}
+		for _, e := range entries {
+			b, _ := os.ReadFile(filepath.Join(dataDir, "bot", "attachments", "c-3b", e.Name()))
+			got[string(b)] = true
+			listed = append(listed, e.Name())
+		}
+		if len(entries) != 4 || len(got) != 4 {
+			err = fmt.Errorf("kept %v with %d distinct contents", listed, len(got))
+		}
+	}
+	if err == nil {
+		err = waitFor(func() bool { return view.has("附件里写着：1: content-0") }, 90*time.Second)
+	}
+	r.step("附件重名（report.txt 两个、3-report.txt、report.txt.part）：四份都留下，内容各不相同，互不覆盖", err, strings.Join(listed, "、"))
+	if err != nil {
+		return
+	}
 
 	// 5. Asking her to change a file opens a task.
 	err = a.Sidecars.InboxInput(ctx, dailyPlugin, "c-4", "把 README 的标题改一下", time.Now())
