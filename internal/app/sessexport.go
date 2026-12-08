@@ -81,7 +81,8 @@ func (a *App) runtimeWorkspace(runtimeID string) (sidecar.Workspace, bool) {
 			continue
 		}
 		w, err := a.Workspaces.ByDir(k.Cwd)
-		if err != nil {
+		if err != nil || w == nil {
+			// A runtime a plugin started outside any workspace.
 			return sidecar.Workspace{}, false
 		}
 		return sidecarView(w), true

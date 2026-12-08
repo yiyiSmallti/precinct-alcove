@@ -5,7 +5,9 @@ package e2e
 // Failure modes: omitted kind starts dsh, ensure returns the wrong home or
 // reuses a stopped process, background calls require workspace_session,
 // Index loses prompt options, idle is sent under the workspace address,
-// or a claimed runtime and its MCP servers miss a read-only policy change.
+// or a claimed runtime and its MCP servers miss a read-only policy change,
+// or a task-named conversation on a runtime outside any workspace crashes
+// the session export.
 
 import (
 	"crypto/ed25519"
@@ -123,6 +125,24 @@ func TestPluginRuntimeIndex(t *testing.T) {
 	standaloneStoreMust(t, a.Runtimes.Stop(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: cwd}))
 	if call("runtime.ensure", ensure)["runtimeId"] == replacement {
 		t.Fatal("stopped handle reused")
+	}
+
+	// A conversation named like a workspace task (chat-…) on a runtime
+	// outside any workspace: the session export looks for its workspace,
+	// finds none and leaves it alone (no crash, no ledger).
+	bg := call("runtime.ensure", ensure)["runtimeId"]
+	outside := map[string]any{"runtimeId": bg, "sessionId": "chat-outside", "text": "outside marker", "messageId": "m2", "mode": "queue", "agent": prompt["agent"]}
+	call("session.prompt", outside)
+	_, err = waitLog(log, func(m map[string]any) bool {
+		p, _ := m["params"].(map[string]any)
+		return m["notification"] == "onSessionIdle" && p["sessionId"] == "chat-outside"
+	})
+	standaloneStoreMust(t, err)
+	if _, err := os.Stat(filepath.Join(a.Layout.Root, "session-export")); err == nil {
+		entries, _ := os.ReadDir(filepath.Join(a.Layout.Root, "session-export"))
+		if len(entries) > 0 {
+			t.Fatalf("a runtime outside any workspace got a ledger: %v", entries)
+		}
 	}
 
 	// Keep the owner, model and route generation fixed across policy changes.

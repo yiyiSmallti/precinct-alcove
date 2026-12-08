@@ -387,10 +387,12 @@ func (s *Store) reconcile(ws string, r *Record) error {
 		var head struct {
 			Seq int `json:"seq"`
 		}
-		if json.Unmarshal(b[off:off+nl], &head) != nil {
-			break
+		if json.Unmarshal(b[off:off+nl], &head) == nil {
+			last = max(last, head.Seq)
 		}
-		last, off = max(last, head.Seq), off+nl+1
+		// A whole line that does not parse is kept (Read skips it); only
+		// what follows the last newline is a torn write.
+		off = off + nl + 1
 		good = off
 	}
 	if good < len(b) {
@@ -448,17 +450,55 @@ func (s *Store) mask(line []byte) []byte {
 	if s.Secrets == nil {
 		return line
 	}
-	secs := s.Secrets()
-	sort.SliceStable(secs, func(i, j int) bool { return len(secs[i].Value) > len(secs[j].Value) })
-	for _, sec := range secs {
-		if len(sec.Value) < minSecret {
-			continue
+	var secs []Secret
+	for _, sec := range s.Secrets() {
+		if len(sec.Value) >= minSecret {
+			secs = append(secs, sec)
 		}
-		v, _ := json.Marshal(sec.Value)
-		m, _ := json.Marshal("«secret:" + sec.Name + "»")
-		line = bytes.ReplaceAll(line, v[1:len(v)-1], m[1:len(m)-1])
 	}
-	return line
+	if len(secs) == 0 {
+		return line
+	}
+	sort.SliceStable(secs, func(i, j int) bool { return len(secs[i].Value) > len(secs[j].Value) })
+	// Replace in the decoded strings, then encode again: replacing in the
+	// encoded line could cut an escape sequence in two.
+	d := json.NewDecoder(bytes.NewReader(line))
+	d.UseNumber()
+	var v any
+	if d.Decode(&v) != nil {
+		return line
+	}
+	changed := false
+	var walk func(any) any
+	walk = func(x any) any {
+		switch t := x.(type) {
+		case string:
+			for _, sec := range secs {
+				if strings.Contains(t, sec.Value) {
+					t, changed = strings.ReplaceAll(t, sec.Value, "«secret:"+sec.Name+"»"), true
+				}
+			}
+			return t
+		case map[string]any:
+			for k, e := range t {
+				t[k] = walk(e)
+			}
+		case []any:
+			for i, e := range t {
+				t[i] = walk(e)
+			}
+		}
+		return x
+	}
+	v = walk(v)
+	if !changed {
+		return line
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return line
+	}
+	return out
 }
 
 func entryHash(e events.Entry) string {
