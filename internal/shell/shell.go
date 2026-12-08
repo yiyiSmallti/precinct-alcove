@@ -130,6 +130,8 @@ type Shell struct {
 	remote       remoteState
 	sidecarCalls sidecarCalls // nil: App.Sidecars
 
+	palette     paletteState    // the command palette (⌘K)
+	slipTarget  any             // the slip ⌘↵ answers on the page shown: *approval or *question
 	pendingUndo *undoState      // a removal that can still be undone
 	hiddenWS    map[string]bool // workspaces removed on screen, waiting on their undo
 	hiddenTasks map[string]bool // tasks so removed, by workspace id + "\x00" + task id

@@ -90,7 +90,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 						s.approvalCard(c, pal, v, a)
 					}
 					for _, q := range qs {
-						questionCard(c, pal, q)
+						s.questionCard(c, pal, q)
 					}
 					s.sessionNotice(c, v)
 					s.composer(c, pal, v, nil, &v.draft, "例如：把 data/ 下的报表汇总成季度报告", 3, false, func(text string) {

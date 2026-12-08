@@ -57,12 +57,17 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		})
 		s.deviceSwitcher(c, pal)
 		ui.Box(c).Height(4)
-		if v != nil && s.newTaskButton(c, pal) {
-			s.newTask(v.ws.ID)
-		}
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			if v != nil && s.newTaskButton(c, pal) {
+				s.newTask(v.ws.ID)
+			}
+			if s.searchButton(c, pal) {
+				s.openPalette()
+			}
+		})
 		ui.Box(c).Height(8)
 		n := s.waitingTotal()
-		if listRow(c, pal, "waiting", "等你处理", s.page == PageWaiting, func() {
+		if hintRow(c, pal, "waiting", "等你处理", "1", s.page == PageWaiting, func() {
 			ic := ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
 			if n > 0 {
 				ic.TextColor(pal.waiting)
@@ -72,7 +77,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}) {
 			s.page = PageWaiting
 		}
-		if listRow(c, pal, PageTasks, "任务", s.page == PageTasks, func() {
+		if hintRow(c, pal, PageTasks, "任务", "2", s.page == PageTasks, func() {
 			ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "任务").FontSize(13).Grow(1)
 		}) {
@@ -117,7 +122,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		// page under it; a plugin market's install or update waits there on
 		// the user too.
 		asking := s.planAnswer != nil
-		if listRow(c, pal, "settings", "设置", s.page == PageSettings || s.underSettings(), func() {
+		if hintRow(c, pal, "settings", "设置", ",", s.page == PageSettings || s.underSettings(), func() {
 			ui.Icon(c, icGear).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "设置").FontSize(13).SingleLine().Grow(1).MinWidth(0)
 			if asking {
@@ -147,10 +152,11 @@ func (s *Shell) underSettings() bool {
 }
 
 // newTaskButton is the sidebar's 新任务, a new task in the workspace new
-// tasks go to: a flat fill of ink, as the other buttons.
+// tasks go to: a flat fill of ink, as the other buttons, with its shortcut
+// at its end.
 func (s *Shell) newTaskButton(c *ui.Context, pal *palette) bool {
 	t := c.Theme()
-	b := ui.Row(c).Key("new").Height(36).Padding(0, 10).Gap(9).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().Label("新任务").Transition(fade)
+	b := ui.Row(c).Key("new").Height(36).Grow(1).Padding(0, 10).Gap(9).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().Label("新任务").Tooltip(withKey("新任务", "N")).Transition(fade)
 	switch {
 	case b.Pressed():
 		b.Background(pal.btnPress)
@@ -162,7 +168,26 @@ func (s *Shell) newTaskButton(c *ui.Context, pal *palette) bool {
 	b.Children(func() {
 		ui.Icon(c, icCompose).Size(15, 15).TextColor(t.Accent)
 		ui.Text(c, "新任务").FontSize(13).FontWeight(600).Grow(1)
+		ui.Text(c, keyHint("N", false)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).Shrink(0)
 	})
+	return b.Clicked()
+}
+
+// searchButton is the square beside 新任务 that opens the command palette:
+// every task, workspace and page by typing.
+func (s *Shell) searchButton(c *ui.Context, pal *palette) bool {
+	t := c.Theme()
+	b := ui.Row(c).Key("search").Size(36, 36).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().
+		Label("搜索和指令").Tooltip(withKey("搜索任务、工作区和指令", "K")).Transition(fade)
+	switch {
+	case b.Pressed():
+		b.Background(pal.btnPress)
+	case b.Hovered():
+		b.Background(pal.btnHover)
+	default:
+		b.Background(pal.btn)
+	}
+	b.Children(func() { ui.Icon(c, icSearch).Size(15, 15).TextColor(t.TextMuted) })
 	return b.Clicked()
 }
 

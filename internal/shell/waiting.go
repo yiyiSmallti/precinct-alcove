@@ -104,7 +104,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 					continue
 				}
 				s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
-				questionCard(c, pal, q)
+				s.questionCard(c, pal, q)
 			}
 		}
 		for i, ask := range s.taskAsks {

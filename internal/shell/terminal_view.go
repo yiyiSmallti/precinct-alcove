@@ -453,14 +453,15 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 		case args != "" && args != "null" && args != "{}":
 			codeBox(c, pal, clip(prettyArgs(args), 2000), true)
 		}
-		ui.Row(c).Gap(8).Padding(2, 0, 0).Children(func() {
-			if ui.PrimaryButton(c, "允许").Clicked() {
+		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
+			if ui.PrimaryButton(c, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
 				answer(a, alrt.AllowedOnce)
 			}
 			if flatButton(c, "拒绝").Clicked() {
 				answer(a, alrt.Rejected)
 			}
 			ui.Spacer(c)
+			s.slipKeyHint(c, pal, a, "允许")
 			if flatButton(c, "在终端里回答").Clicked() {
 				answer(a, answerInTerminal)
 			}

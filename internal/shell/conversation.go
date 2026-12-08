@@ -238,7 +238,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				s.approvalCard(c, pal, v, a)
 			}
 			for _, q := range qs {
-				questionCard(c, pal, q)
+				s.questionCard(c, pal, q)
 			}
 			s.sessionNotice(c, v)
 			var onStop func()

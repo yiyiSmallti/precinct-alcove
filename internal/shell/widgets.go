@@ -41,6 +41,20 @@ func listRow(c *ui.Context, pal *palette, key, label string, sel bool, fn func()
 	return r.Clicked()
 }
 
+// hintRow is a listRow whose page has a shortcut (⌘ and key): the
+// tooltip says it.
+func hintRow(c *ui.Context, pal *palette, key, label, shortcut string, sel bool, fn func()) bool {
+	r := ui.Row(c).Key(key).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(withKey(label, shortcut)).Transition(fade)
+	switch {
+	case sel:
+		r.Background(pal.selected)
+	case r.Hovered():
+		r.Background(pal.hover)
+	}
+	r.Children(fn)
+	return r.Clicked()
+}
+
 // navRow is a list row with an icon and a label.
 func navRow(c *ui.Context, pal *palette, key string, ic *ui.SVG, label string, sel bool) bool {
 	t := c.Theme()
