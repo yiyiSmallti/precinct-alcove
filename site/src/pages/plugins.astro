@@ -1,0 +1,44 @@
+---
+import Base from '../layouts/Base.astro';
+import { market, GROUPS, MARKET_INDEX_URL } from '../lib/market';
+import { formatDate } from '../lib/release';
+
+const { plugins, signedAt } = await market();
+const groups = GROUPS.map((g) => ({ ...g, items: plugins.filter((p) => p.group === g.key) })).filter((g) => g.items.length > 0);
+---
+<Base title="插件" current="plugins" description={`Alcove 插件市场的 ${plugins.length} 个第一方插件：日常助手、办公工具命令行、文档引擎等。`}>
+  <section class="room" aria-labelledby="plugins-title">
+    <div class="room-head">
+      <h1 id="plugins-title">插件</h1>
+      <p class="lead">Alcove 的大部分功能由插件提供，在 Alcove 的插件市场里安装。市场只上架第一方插件，每个包都带签名，Alcove 校验通过才会安装。</p>
+    </div>
+    <p class="index-url">市场索引 <code>{MARKET_INDEX_URL}</code></p>
+  </section>
+
+  {groups.map((g) => (
+    <section class="room" aria-label={g.title}>
+      <div class="group-head">
+        <h2>{g.title}</h2>
+        {g.lead && <p class="note">{g.lead}</p>}
+      </div>
+      <div class="cards">
+        {g.items.map((p) => (
+          <article class="pcard">
+            <div class="pcard-head">
+              <span class="tile"><svg class="mark" aria-hidden="true"><use href={`#${p.mark}`} /></svg></span>
+              <div><h4>{p.title}</h4><span class="pkg">{p.name} · {p.version}</span></div>
+            </div>
+            <p>{p.summary}</p>
+            <div class="chips">
+              {p.prerelease && <span class="chip wait">预览版</span>}
+              {p.requires && <span class="chip">{p.requires}</span>}
+              <span class="chip">{formatDate(p.publishedAt)}</span>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  ))}
+
+  <p class="note">以上内容在构建网站时从市场索引读取，索引签名于 {formatDate(signedAt)}。</p>
+</Base>

@@ -40,7 +40,16 @@ func (s *Shell) waitingCards() []waitingCard {
 func (s *Shell) waitingTotal() int {
 	n := len(s.waitingCards()) + len(s.taskAsks)
 	for _, v := range s.views {
-		n += len(v.approvals) + len(v.questions)
+		for _, a := range v.approvals {
+			if !a.answered {
+				n++
+			}
+		}
+		for _, q := range v.questions {
+			if !q.answered {
+				n++
+			}
+		}
 		for _, tk := range v.tasks {
 			if tk.term != nil && tk.term.needsTerminal {
 				n++
@@ -84,12 +93,18 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 				})
 			}
 			for _, a := range v.approvals {
+				if a.answered {
+					continue
+				}
 				s.waitingContext(c, pal, v, a.req.SessionID, a.req.RequestID)
 				s.approvalCard(c, pal, v, a)
 			}
 			for _, q := range v.questions {
+				if q.answered {
+					continue
+				}
 				s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
-				questionCard(c, pal, q)
+				s.questionCard(c, pal, q)
 			}
 		}
 		for i, ask := range s.taskAsks {

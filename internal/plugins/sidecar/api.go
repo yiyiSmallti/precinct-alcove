@@ -1462,9 +1462,27 @@ func (m *Manager) TaskEdit(ctx context.Context, plugin, id string, change map[st
 // host resends the same id until then, so the plugin must treat a repeated
 // id as already handled.
 func (m *Manager) InboxInput(ctx context.Context, plugin, id, text string, ts time.Time) error {
+	return m.InboxInputFiles(ctx, plugin, id, text, ts, nil)
+}
+
+// InboxFile is a file the user attached to an input, by its path on this
+// machine; the plugin copies what it keeps.
+type InboxFile struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// InboxInputFiles is InboxInput with attached files (onInboxInput's
+// attachments).
+func (m *Manager) InboxInputFiles(ctx context.Context, plugin, id, text string, ts time.Time, files []InboxFile) error {
+	params := map[string]any{"id": id, "text": text, "ts": ts.UTC().Format(time.RFC3339Nano)}
+	if len(files) > 0 {
+		params["attachments"] = files
+	}
 	for _, p := range m.running("inbox") {
 		if c := p.conn(); p.name == plugin && c != nil {
-			return c.Call(ctx, "onInboxInput", map[string]any{"id": id, "text": text, "ts": ts.UTC().Format(time.RFC3339Nano)}, nil)
+			return c.Call(ctx, "onInboxInput", params, nil)
 		}
 	}
 	return fmt.Errorf("%w: %s (with inbox)", ErrNotRunning, plugin)

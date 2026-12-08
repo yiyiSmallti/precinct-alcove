@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -36,7 +38,7 @@ const (
 // a fake in tests.
 type sidecarCalls interface {
 	UIAction(ctx context.Context, plugin, contributionID, action string, payload json.RawMessage) error
-	InboxInput(ctx context.Context, plugin, id, text string, ts time.Time) error
+	InboxInputFiles(ctx context.Context, plugin, id, text string, ts time.Time, files []sidecar.InboxFile) error
 }
 
 // callTimeout bounds one call into a sidecar from the UI.
@@ -88,8 +90,11 @@ type chat struct {
 	// item from it since: the view shows it is working on a reply, for at
 	// most replyWait (it may decide an input needs none).
 	waiting time.Time
-	saved   int // versions handed to the app to store
-	gen     int // which chat this is: an uninstall drops saves of earlier ones
+	// attached are the files picked for the next input (the assistant's
+	// view only), sent with it.
+	attached []sidecar.InboxFile
+	saved    int // versions handed to the app to store
+	gen      int // which chat this is: an uninstall drops saves of earlier ones
 	// unread counts the items that came while the view was not shown.
 	unread int
 }
@@ -132,6 +137,7 @@ type cardAction struct {
 type outgoing struct {
 	id    string
 	text  string
+	files []sidecar.InboxFile
 	ts    time.Time
 	state outState
 }
@@ -171,6 +177,8 @@ type savedOut struct {
 	Text      string    `json:"text"`
 	TS        time.Time `json:"ts"`
 	Delivered bool      `json:"delivered,omitempty"`
+	// Files are the attachments' paths and names, sent again with a resend.
+	Files []sidecar.InboxFile `json:"files,omitempty"`
 }
 
 // restore reads a saved view. Cards come back without their buttons: the
@@ -191,7 +199,7 @@ func (c *chat) restore(data []byte) {
 			c.byID[e.Item.ID] = ce
 			c.entries = append(c.entries, ce)
 		case e.Out != nil:
-			o := &outgoing{id: e.Out.ID, text: e.Out.Text, ts: e.Out.TS, state: outFailed}
+			o := &outgoing{id: e.Out.ID, text: e.Out.Text, files: e.Out.Files, ts: e.Out.TS, state: outFailed}
 			if e.Out.Delivered {
 				o.state = outDelivered
 			}
@@ -214,7 +222,7 @@ func (s *Shell) saveChat(plugin string, c *chat) {
 		if e.item != nil {
 			saved = append(saved, savedEntry{Item: e.item})
 		} else {
-			saved = append(saved, savedEntry{Out: &savedOut{ID: e.out.id, Text: e.out.text, TS: e.out.ts, Delivered: e.out.state == outDelivered}})
+			saved = append(saved, savedEntry{Out: &savedOut{ID: e.out.id, Text: e.out.text, TS: e.out.ts, Delivered: e.out.state == outDelivered, Files: e.out.files}})
 		}
 	}
 	data, err := json.Marshal(saved)
@@ -363,7 +371,8 @@ func newID() string {
 
 // sendInbox sends what the user typed in a plugin's conversation view.
 func (s *Shell) sendInbox(plugin string, c *chat, text string) {
-	o := &outgoing{id: newID(), text: text, ts: time.Now()}
+	o := &outgoing{id: newID(), text: text, files: c.attached, ts: time.Now()}
+	c.attached = nil
 	c.entries = append(c.entries, &chatEntry{out: o})
 	s.saveChat(plugin, c)
 	s.deliver(plugin, o)
@@ -377,7 +386,7 @@ func (s *Shell) deliver(plugin string, o *outgoing) {
 	calls := s.calls()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-		err := calls.InboxInput(ctx, plugin, o.id, o.text, o.ts)
+		err := calls.InboxInputFiles(ctx, plugin, o.id, o.text, o.ts, o.files)
 		cancel()
 		s.post(func() {
 			if err != nil {
@@ -450,6 +459,37 @@ func (s *Shell) reloadPlugins() {
 			}
 		}
 	})
+}
+
+// maxAttached is how many files one input carries; the assistant keeps at
+// most this many.
+const maxAttached = 5
+
+// attachFiles asks for files to send with the next input of plugin's view.
+func (s *Shell) attachFiles(plugin string) {
+	if s.PickFiles == nil {
+		return
+	}
+	go func() {
+		paths, err := s.PickFiles()
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		var files []sidecar.InboxFile
+		for _, p := range paths {
+			if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+				files = append(files, sidecar.InboxFile{Path: p, Name: filepath.Base(p), Size: info.Size()})
+			}
+		}
+		s.post(func() {
+			c := s.chat(plugin)
+			for _, f := range files {
+				if len(c.attached) < maxAttached && !slices.ContainsFunc(c.attached, func(a sidecar.InboxFile) bool { return a.Path == f.Path }) {
+					c.attached = append(c.attached, f)
+				}
+			}
+		})
+	}()
 }
 
 // pickPlugin asks for a package file and checks it.
@@ -856,7 +896,7 @@ func (s *Shell) assistants() []navItem {
 	var out []navItem
 	index := s.assistantPlugin()
 	if index != "" {
-		out = append(out, navItem{page: pageInbox + index, title: s.agentName(), avatar: indexAvatar()})
+		out = append(out, navItem{page: pageInbox + index, title: s.agentName(), avatar: s.face(index)})
 	}
 	for _, r := range s.plugins {
 		if b := s.avatars[r.Name]; b != nil && !r.Incomplete && hasCap(r, "inbox") && r.Name != index {
@@ -864,6 +904,16 @@ func (s *Shell) assistants() []navItem {
 		}
 	}
 	return out
+}
+
+// face is the picture a plugin goes by where it speaks (its conversation,
+// its requests, the tasks it started), nil without one: Index's for her
+// assistant whatever its package carries, the package's avatar for others.
+func (s *Shell) face(name string) *ui.Bitmap {
+	if name != "" && name == s.assistantPlugin() {
+		return indexAvatar()
+	}
+	return s.avatars[name]
 }
 
 // avatar is a plugin's picture cropped to a circle size across.

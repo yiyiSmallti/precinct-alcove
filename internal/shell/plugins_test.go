@@ -31,7 +31,7 @@ func (f *fakeCalls) UIAction(_ context.Context, plugin, id, action string, paylo
 	return nil
 }
 
-func (f *fakeCalls) InboxInput(_ context.Context, plugin, id, text string, ts time.Time) error {
+func (f *fakeCalls) InboxInputFiles(_ context.Context, plugin, id, text string, ts time.Time, _ []sidecar.InboxFile) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.inputs = append(f.inputs, id+"|"+text)

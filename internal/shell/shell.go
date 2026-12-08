@@ -52,6 +52,9 @@ type Shell struct {
 	PickFolder func() (string, error)
 	// PickFile asks the user for a plugin package (.tgz); "" means cancelled.
 	PickFile func() (string, error)
+	// PickFiles asks the user for files to attach to a message; none means
+	// cancelled.
+	PickFiles func() ([]string, error)
 	// SaveFile asks where to save a file named name; "" means cancelled.
 	SaveFile func(name string) (string, error)
 	// OpenPath opens a file with its default application; Reveal shows it
@@ -129,6 +132,12 @@ type Shell struct {
 	prefs        prefsState
 	remote       remoteState
 	sidecarCalls sidecarCalls // nil: App.Sidecars
+
+	palette     paletteState    // the command palette (⌘K)
+	slipTarget  any             // the slip ⌘↵ answers on the page shown: *approval or *question
+	pendingUndo *undoState      // a removal that can still be undone
+	hiddenWS    map[string]bool // workspaces removed on screen, waiting on their undo
+	hiddenTasks map[string]bool // tasks so removed, by workspace id + "\x00" + task id
 }
 
 // wsView is one workspace: its tasks, the runtime they run in, and the
@@ -146,7 +155,6 @@ type wsView struct {
 	err           string               // why a new task did not start
 	approvals     []*approval
 	questions     []*question
-	confirmRemove bool
 	browsing      bool // the browser pane shows
 	// previewing names the file whose preview is starting in the pane; ""
 	// when none is. previewSeq and previewCancel invalidate an in-flight
@@ -193,6 +201,9 @@ type approval struct {
 	cancel chan struct{}
 	// term is set on a terminal session's permission request.
 	term *termAsk
+	// answered is set the moment the user answers: the slip leaves at
+	// once, before the runtime (or the remote device) takes the answer.
+	answered bool
 }
 
 type question struct {
@@ -203,6 +214,7 @@ type question struct {
 	custom    []string
 	answer    chan []alrt.Answer
 	cancel    chan struct{}
+	answered  bool // as approval's
 }
 
 type credForm struct {
@@ -334,11 +346,11 @@ func (s *Shell) reload() {
 		}
 	}
 	s.post(func() {
-		s.workspaces, s.creds, s.settings = wss, creds, st
+		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
 		if err1 == nil {
-			s.index = idx
+			s.index = s.shownTasks(idx)
 		}
 		for _, w := range wss {
 			if v := s.views[w.ID]; v != nil {
@@ -722,7 +734,98 @@ func (s *Shell) setScratchDir(dir string) {
 	}()
 }
 
-func (s *Shell) removeWorkspace(id string) {
+// removeWorkspaceUndoable takes a workspace off the sidebar at once, with
+// 撤销 for a few seconds before it is removed from Alcove for good (its
+// task records go, its folder stays): the design system's undo in place
+// of asking first.
+func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	id, name := v.ws.ID, v.ws.Name
+	remote, rc := s.isRemote(), s.remote.activeClient
+	at := -1
+	for i, w := range s.workspaces {
+		if w.ID == id {
+			at = i
+		}
+	}
+	if s.hiddenWS == nil {
+		s.hiddenWS = map[string]bool{}
+	}
+	s.hiddenWS[id] = true
+	s.workspaces = s.shownWorkspaces(s.workspaces)
+	if s.curWS == id {
+		s.curWS = s.scratchID
+	}
+	if s.curProj == id {
+		s.curProj = ""
+		if ps := s.projects(); len(ps) > 0 {
+			s.curProj = ps[0].ID
+		}
+	}
+	if s.page == pageWS+id {
+		s.page = ""
+		s.openFirst()
+	}
+	restore := func() {
+		delete(s.hiddenWS, id)
+		if at >= 0 && s.find(id) == nil {
+			at = min(at, len(s.workspaces))
+			s.workspaces = append(s.workspaces[:at:at], append([]workspace.Workspace{v.ws}, s.workspaces[at:]...)...)
+		}
+	}
+	s.offerUndo("已移除工作区「"+clipRunes(name, 30)+"」", restore, func() {
+		delete(s.hiddenWS, id)
+		// Only on the device it was removed from: removeWorkspace acts on
+		// whichever device the window shows when it runs.
+		if s.isRemote() != remote || remote && s.remote.activeClient != rc {
+			s.notice = "已切换设备，工作区「" + clipRunes(name, 30) + "」没有移除。"
+			return
+		}
+		s.removeWorkspace(id, func() {
+			// Not removed: back in the sidebar, if the window still shows
+			// that device, and the device asked again for what it holds.
+			if s.isRemote() == remote && s.remote.activeClient == rc {
+				restore()
+				s.refreshActiveRemote()
+			}
+		})
+	})
+}
+
+// shownWorkspaces leaves out the workspaces waiting on their undo.
+func (s *Shell) shownWorkspaces(wss []workspace.Workspace) []workspace.Workspace {
+	if len(s.hiddenWS) == 0 {
+		return wss
+	}
+	out := make([]workspace.Workspace, 0, len(wss))
+	for _, w := range wss {
+		if !s.hiddenWS[w.ID] {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// shownTasks leaves out of a task index the tasks waiting on their undo.
+func (s *Shell) shownTasks(idx map[string][]tasks.Task) map[string][]tasks.Task {
+	if len(s.hiddenTasks) == 0 {
+		return idx
+	}
+	for ws, list := range idx {
+		kept := list[:0:0]
+		for _, t := range list {
+			if !s.hiddenTasks[ws+"\x00"+t.ID] {
+				kept = append(kept, t)
+			}
+		}
+		idx[ws] = kept
+	}
+	return idx
+}
+
+// removeWorkspace removes a workspace from Alcove on the device shown (its
+// task records go, its folder stays); failed runs on the UI thread when a
+// remote device could not remove it (a local failure reloads instead).
+func (s *Shell) removeWorkspace(id string, failed func()) {
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -735,6 +838,7 @@ func (s *Shell) removeWorkspace(id string) {
 			s.post(func() {
 				if err != nil {
 					s.notice = "无法移除远程工作区：" + describe(err)
+					failed()
 					return
 				}
 				delete(s.views, id)

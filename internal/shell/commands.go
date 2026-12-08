@@ -1,0 +1,489 @@
+package shell
+
+import (
+	"fmt"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+)
+
+// The keyboard: the window's shortcuts, the command palette (⌘K) that
+// reaches every page, workspace and task by typing, ⌘↵ on the slip the
+// page waits on, and the undo notice that stands in for asking first.
+
+// keyHint is a shortcut as the platform writes it: ⌘N on the Mac,
+// Ctrl+N elsewhere; shift adds ⇧ (Shift+).
+func keyHint(key string, shift bool) string {
+	if runtime.GOOS == "darwin" {
+		if shift {
+			return "⇧⌘" + key
+		}
+		return "⌘" + key
+	}
+	if shift {
+		return "Ctrl+Shift+" + key
+	}
+	return "Ctrl+" + key
+}
+
+// withKey is a control's label with its shortcut, for its tooltip.
+func withKey(label, key string) string { return label + "（" + keyHint(key, false) + "）" }
+
+// shortcuts runs the window's shortcuts. They wait behind a dialog (the
+// palette's own keys are its own) and give way to a focused control that
+// takes the key.
+func (s *Shell) shortcuts(c *ui.Context) {
+	switch {
+	case c.Shortcut(ui.Cmd, ui.KeyK):
+		s.openPalette()
+	case c.Shortcut(ui.Cmd, ui.KeyN):
+		s.newTaskHere()
+	case c.Shortcut(ui.Cmd, ui.Key1):
+		s.page = PageWaiting
+	case c.Shortcut(ui.Cmd, ui.Key2):
+		s.page = PageTasks
+	case c.Shortcut(ui.Cmd, ui.KeyComma):
+		s.page = PageSettings
+	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft):
+		s.stepTask(-1)
+	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight):
+		s.stepTask(1)
+	case s.slipTarget != nil && c.Shortcut(ui.Cmd, ui.KeyEnter):
+		s.answerTarget()
+	case s.pendingUndo != nil && c.Shortcut(ui.Cmd, ui.KeyZ):
+		s.undoNow()
+	}
+}
+
+// newTaskHere opens the new-task page of the workspace new tasks go to,
+// as the sidebar's 新任务 does.
+func (s *Shell) newTaskHere() {
+	if v := s.view(s.curWS); v != nil {
+		s.newTask(v.ws.ID)
+	}
+}
+
+// pageView is the workspace whose page shows, else the one new tasks go to.
+func (s *Shell) pageView() *wsView {
+	if id, ok := strings.CutPrefix(s.page, pageWS); ok {
+		if v := s.view(id); v != nil {
+			return v
+		}
+	}
+	return s.view(s.curWS)
+}
+
+// stepTask opens the task before (d < 0) or after the one shown in its
+// workspace's list, most recent first; from the new-task page, the first
+// or the last.
+func (s *Shell) stepTask(d int) {
+	v := s.pageView()
+	if v == nil {
+		return
+	}
+	list := ordered(v)
+	if len(list) == 0 {
+		return
+	}
+	i := -1
+	if s.page == pageWS+v.ws.ID {
+		for k, tk := range list {
+			if tk.meta.ID == v.current {
+				i = k
+			}
+		}
+	}
+	j := i + d
+	switch {
+	case i < 0 && d < 0:
+		j = len(list) - 1
+	case i < 0:
+		j = 0
+	}
+	if j < 0 || j >= len(list) {
+		return
+	}
+	s.openTask(v, list[j].meta.ID)
+}
+
+// firstSlip is the slip ⌘↵ answers on the page shown: the first approval
+// (else question) of the task or new-task page shown, or of 等你处理, in
+// the order the page lists them. nil when there is none.
+func (s *Shell) firstSlip() any {
+	if s.diff != nil {
+		return nil // the diff overlay covers the page and its slips
+	}
+	switch {
+	case strings.HasPrefix(s.page, pageWS):
+		v := s.view(strings.TrimPrefix(s.page, pageWS))
+		if v == nil {
+			return nil
+		}
+		tk := v.tasks[v.current]
+		if tk.isTerminal() && (tk.term == nil || tk.term.missing || termView(tk) == viewTerminal) {
+			return nil // the terminal (or install card) shows, not its slips
+		}
+		as, qs := v.pending(tk)
+		if len(as) > 0 {
+			return as[0]
+		}
+		if len(qs) > 0 {
+			return qs[0]
+		}
+	case s.page == PageWaiting:
+		for _, w := range s.workspaces {
+			v := s.views[w.ID]
+			if v == nil {
+				continue
+			}
+			for _, a := range v.approvals {
+				if !a.answered {
+					return a
+				}
+			}
+			for _, q := range v.questions {
+				if !q.answered {
+					return q
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// answerTarget allows the slip ⌘↵ is on once, or submits its answers.
+func (s *Shell) answerTarget() {
+	switch x := s.slipTarget.(type) {
+	case *approval:
+		answer(x, alrt.AllowedOnce)
+	case *question:
+		submitAnswers(x)
+	}
+	s.slipTarget = nil
+}
+
+// keyTip is a slip button's tooltip: its label, with ⌘↵ on the slip the
+// key answers.
+func (s *Shell) keyTip(slip any, label string) string {
+	if slip == s.slipTarget {
+		return withKey(label, "↵")
+	}
+	return label
+}
+
+// slipKeyHint says, quietly at the end of the slip's buttons, that ⌘↵
+// does what its first button does; only on the slip the key answers.
+func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any, verb string) {
+	if slip != s.slipTarget {
+		return
+	}
+	ui.Spacer(c)
+	ui.Text(c, keyHint("↵", false)+" "+verb).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Shrink(0)
+}
+
+// command is one line of the palette.
+type command struct {
+	key   string
+	icon  *ui.SVG
+	title string
+	sub   string // where it is, or what it waits on
+	hint  string // its shortcut
+	mark  *mark  // a task's state, in place of the icon
+	run   func()
+}
+
+// paletteState is the command palette's.
+type paletteState struct {
+	open  bool
+	query string
+	sel   int
+	// reveal asks the chosen line to scroll into view, in the frame the
+	// arrows moved it and not after, so the wheel can still scroll away.
+	reveal bool
+}
+
+func (s *Shell) openPalette() {
+	s.palette = paletteState{open: true}
+}
+
+// commands are what the palette offers: the pages and actions, then the
+// workspaces, then the tasks, those waiting on the user first.
+func (s *Shell) commands() []command {
+	var out []command
+	add := func(cmd command) { out = append(out, cmd) }
+	if v := s.view(s.curWS); v != nil {
+		name := v.ws.Name
+		if v.ws.ID == s.scratchID {
+			name = "默认文件夹"
+		}
+		add(command{key: "new", icon: icCompose, title: "新任务", sub: "在「" + name + "」里", hint: keyHint("N", false), run: s.newTaskHere})
+	}
+	if s.scratchID != "" && s.curWS != s.scratchID {
+		id := s.scratchID
+		add(command{key: "new-scratch", icon: icCompose, title: "新会话", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
+	}
+	waiting := ""
+	if n := s.waitingTotal(); n > 0 {
+		waiting = fmt.Sprintf("%d 件事", n)
+	}
+	add(command{key: "waiting", icon: icInbox, title: "等你处理", sub: waiting, hint: keyHint("1", false), run: func() { s.page = PageWaiting }})
+	add(command{key: "tasks", icon: icList, title: "任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
+	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
+	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
+	add(command{key: "settings-plugins", icon: icPuzzle, title: "设置 › 插件", run: func() { s.page, s.prefs.tab = PageSettings, tabPlugins }})
+	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
+	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID && v.current == "" {
+		label := "收起文件"
+		if !s.homePanelShown(v) {
+			label = "显示文件"
+		}
+		add(command{key: "files", icon: icPanel, title: label, run: func() { s.panels.folded = !s.panels.folded }})
+	}
+	if s.pendingUndo != nil {
+		add(command{key: "undo", icon: icBack, title: "撤销：" + s.pendingUndo.text, hint: keyHint("Z", false), run: s.undoNow})
+	}
+	for _, w := range s.projects() {
+		id := w.ID
+		add(command{key: "ws:" + id, icon: icFolder, title: w.Name, sub: "工作区 · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
+	}
+	var waitingTasks, rest []command
+	for _, w := range s.workspaces {
+		v := s.views[w.ID]
+		if v == nil {
+			continue
+		}
+		where := w.Name
+		if w.ID == s.scratchID {
+			where = "最近会话"
+		}
+		for _, tk := range ordered(v) {
+			v, id := v, tk.meta.ID
+			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), run: func() { s.openTask(v, id) }}
+			m, word := markRest, when(tk.meta.UpdatedAt)
+			switch {
+			case v.waiting(tk):
+				m, word = markWait, "等你"+v.waitWord(tk)
+			case tk.session.Running() || tk.starting:
+				m, word = markRun, "运行中"
+			case tk.err != "":
+				m, word = markFail, "出错"
+			}
+			cmd.mark, cmd.sub = &m, where+" · "+word
+			if m == markWait {
+				waitingTasks = append(waitingTasks, cmd)
+			} else {
+				rest = append(rest, cmd)
+			}
+		}
+	}
+	out = append(waitingTasks, out...)
+	return append(out, rest...)
+}
+
+// matchCommands keeps the commands whose title or where they are holds
+// every word of query, in order; an empty query keeps the first few.
+func matchCommands(all []command, query string) []command {
+	words := strings.Fields(strings.ToLower(query))
+	if len(words) == 0 {
+		if len(all) > 14 {
+			all = all[:14]
+		}
+		return all
+	}
+	var out []command
+	for _, cmd := range all {
+		hay := strings.ToLower(cmd.title + " " + cmd.sub)
+		ok := true
+		for _, w := range words {
+			ok = ok && strings.Contains(hay, w)
+		}
+		if ok {
+			out = append(out, cmd)
+		}
+	}
+	if len(out) > 40 {
+		out = out[:40]
+	}
+	return out
+}
+
+// paletteView is the command palette over the window: a line to type in
+// and what matches it; ↑↓ choose, ↵ runs, Esc closes.
+func (s *Shell) paletteView(c *ui.Context, pal *palette) {
+	if !s.palette.open {
+		return
+	}
+	t := c.Theme()
+	list := matchCommands(s.commands(), s.palette.query)
+	s.palette.sel = max(0, min(s.palette.sel, len(list)-1))
+	var run func()
+	ui.DialogBase(c, &s.palette.open, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.18)).Justify(ui.Start).Padding(96, 0, 0)
+		panel.Width(600).MaxWidthPercent(90).Radius(14).Background(t.Background).Border(1, t.Border).
+			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label("指令")
+		ui.Row(c).Height(52).Padding(0, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
+			in := ui.TextInput(c, &s.palette.query).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").
+				Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(15).Grow(1).AutoFocus()
+			switch {
+			case in.Changed():
+				s.palette.sel, s.palette.reveal = 0, true
+			case in.Shortcut(0, ui.KeyDown):
+				s.palette.sel, s.palette.reveal = min(s.palette.sel+1, len(list)-1), true
+			case in.Shortcut(0, ui.KeyUp):
+				s.palette.sel, s.palette.reveal = max(s.palette.sel-1, 0), true
+			}
+			if in.Submitted() && len(list) > 0 {
+				run = list[s.palette.sel].run
+			}
+		})
+		ui.Column(c).MaxHeight(380).Children(func() {
+			ui.Scroll(c).Children(func() {
+				ui.Column(c).Padding(6).Gap(1).Children(func() {
+					if len(list) == 0 {
+						ui.Text(c, "没有匹配的任务、工作区或命令").FontSize(13).TextColor(t.TextMuted).Padding(14, 10)
+					}
+					for i, cmd := range list {
+						sel := i == s.palette.sel
+						if paletteRow(c, pal, cmd, sel, sel && s.palette.reveal) {
+							run = cmd.run
+						}
+					}
+					s.palette.reveal = false
+				})
+			})
+		})
+		ui.Row(c).Height(32).Padding(0, 14).Gap(14).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+			for _, h := range []string{"↑↓ 选择", "↵ 打开", "Esc 关闭"} {
+				ui.Text(c, h).FontSize(11).TextColor(pal.subtle)
+			}
+			ui.Spacer(c)
+			ui.Text(c, "随时按 "+keyHint("K", false)+" 打开").FontSize(11).TextColor(pal.subtle)
+		})
+	})
+	if run != nil {
+		s.palette = paletteState{}
+		run()
+	}
+}
+
+// paletteRow is one command of the palette, scrolled into view when reveal;
+// it reports a click.
+func paletteRow(c *ui.Context, pal *palette, cmd command, sel, reveal bool) bool {
+	t := c.Theme()
+	r := ui.Row(c).Key(cmd.key).Height(38).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label(cmd.title).Transition(fade)
+	if reveal {
+		r.ScrollIntoView()
+	}
+	switch {
+	case sel:
+		r.Background(pal.selected)
+	case r.Hovered():
+		r.Background(pal.hover)
+	}
+	r.Children(func() {
+		ui.Row(c).Width(16).Justify(ui.Center).Shrink(0).Children(func() {
+			if cmd.mark != nil {
+				stateMark(c, pal, *cmd.mark)
+			} else {
+				ui.Icon(c, cmd.icon).Size(15, 15).TextColor(t.TextMuted)
+			}
+		})
+		ui.Text(c, cmd.title).FontSize(13.5).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		if cmd.sub != "" {
+			ui.Text(c, cmd.sub).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
+		}
+		ui.Spacer(c)
+		if cmd.hint != "" {
+			ui.Text(c, cmd.hint).FontSize(11).Font(pal.mono).TextColor(pal.subtle).Shrink(0)
+		}
+	})
+	return r.Clicked()
+}
+
+// undoWindow is how long an undoable removal waits before it is done.
+const undoWindow = 6 * time.Second
+
+// undoState is a removal done on screen and not yet for good: undo puts
+// it back, commit carries it out.
+type undoState struct {
+	text         string
+	undo, commit func()
+}
+
+// offerUndo shows text with 撤销 for undoWindow, then commits; an earlier
+// removal still waiting is committed first.
+func (s *Shell) offerUndo(text string, undo, commit func()) {
+	if u := s.pendingUndo; u != nil {
+		s.pendingUndo = nil
+		u.commit()
+	}
+	u := &undoState{text: text, undo: undo, commit: commit}
+	s.pendingUndo = u
+	time.AfterFunc(undoWindow, func() {
+		s.post(func() {
+			if s.pendingUndo == u {
+				s.pendingUndo = nil
+				u.commit()
+			}
+		})
+	})
+}
+
+// undoNow takes back the removal waiting.
+func (s *Shell) undoNow() {
+	if u := s.pendingUndo; u != nil {
+		s.pendingUndo = nil
+		u.undo()
+	}
+}
+
+// commitUndo carries out the removal waiting at once (the notice closed).
+func (s *Shell) commitUndo() {
+	if u := s.pendingUndo; u != nil {
+		s.pendingUndo = nil
+		u.commit()
+	}
+}
+
+// undoToast is the notice of a removal that can still be undone, with the
+// design system's look of a notice: what was done, 撤销 in the accent, and
+// a close that does it for good now. It sits at the top right, under the
+// title bar: the bottom right is the composer's send button.
+func (s *Shell) undoToast(c *ui.Context, pal *palette) {
+	u := s.pendingUndo
+	if u == nil {
+		return
+	}
+	t := c.Theme()
+	ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(10).Padding(10, 8, 10, 14).AlignItems(ui.Center).
+		Radius(12).Background(t.Background).Border(1, t.Border).Shadow(0, 12, 32, -6, ui.RGBA(0, 0, 0, 0.22)).
+		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 14}}).Children(func() {
+		ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done).Shrink(0)
+		ui.Text(c, u.text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		b := ui.Row(c).Height(28).Padding(0, 8).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("撤销").Tooltip(withKey("撤销", "Z")).Transition(fade)
+		if b.Hovered() {
+			b.Background(t.Accent.Alpha(0.1))
+		}
+		b.Children(func() { ui.Text(c, "撤销").FontSize(12.5).FontWeight(600).TextColor(pal.link) })
+		if b.Clicked() {
+			s.undoNow()
+		}
+		if smallIconButton(c, pal, icClose, "关闭").Clicked() {
+			s.commitUndo()
+		}
+	})
+}
+
+// clipRunes cuts s to n characters, with … when it is cut.
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
