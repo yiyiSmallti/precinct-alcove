@@ -14,7 +14,9 @@ import (
 // data directory.
 type FileSecrets struct{ Dir string }
 
-func (f FileSecrets) path(key string) string { return filepath.Join(f.Dir, hex.EncodeToString([]byte(key))) }
+func (f FileSecrets) path(key string) string {
+	return filepath.Join(f.Dir, hex.EncodeToString([]byte(key)))
+}
 
 func (f FileSecrets) Set(key string, value []byte) error {
 	if err := os.MkdirAll(f.Dir, 0o700); err != nil {
