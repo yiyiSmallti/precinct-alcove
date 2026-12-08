@@ -1,0 +1,130 @@
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+)
+
+// botsRequest serves the bots capability's requests (ADR 0012).
+func botsRequest(ctx context.Context, svc BotService, plugin, method string, raw json.RawMessage) (any, error) {
+	switch method {
+	case "bots.list":
+		list, err := svc.List(ctx)
+		if list == nil {
+			list = []BotInfo{}
+		}
+		return map[string]any{"bots": list}, err
+	case "bots.post":
+		var q struct {
+			Bot  string          `json:"bot"`
+			Item json.RawMessage `json:"item"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || q.Bot == "" || len(q.Item) == 0 {
+			return nil, invalid(errors.New("bots.post needs bot and item"))
+		}
+		var it struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(q.Item, &it); err != nil || it.ID == "" {
+			return nil, invalid(errors.New("bots.post: item needs an id"))
+		}
+		return map[string]any{}, svc.Post(ctx, plugin, q.Bot, q.Item)
+	case "cards.create":
+		var q struct {
+			By   string    `json:"by"`
+			Card CardInput `json:"card"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || (q.By != "index" && !strings.HasPrefix(q.By, "bot:")) {
+			return nil, invalid(errors.New(`cards.create needs by ("index" or "bot:<id>") and card`))
+		}
+		c, err := svc.CreateCard(ctx, plugin, q.By, q.Card)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"card": c}, nil
+	case "cards.update":
+		var q CardUpdate
+		if err := json.Unmarshal(raw, &q); err != nil || q.ID == "" {
+			return nil, invalid(errors.New("cards.update needs id"))
+		}
+		c, err := svc.UpdateCard(ctx, plugin, q)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"card": c}, nil
+	case "cards.list":
+		var q struct {
+			Assignee string `json:"assignee"`
+		}
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &q)
+		}
+		cards, err := svc.ListCards(ctx, q.Assignee)
+		return map[string]any{"cards": cards}, err
+	}
+	return nil, unavailable(method)
+}
+
+// botsPlugin is the running sidecar holding bots: the bots' brain.
+func (m *Manager) botsPlugin() *plugin {
+	for _, p := range m.running("bots") {
+		if p.conn() != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+// HasBotsBrain reports whether a plugin holding bots is running.
+func (m *Manager) HasBotsBrain() bool { return m.botsPlugin() != nil }
+
+// BotsChanged pushes onBotsChanged with the full list to the bots' brain.
+func (m *Manager) BotsChanged(list []BotInfo) {
+	if list == nil {
+		list = []BotInfo{}
+	}
+	for _, p := range m.running("bots") {
+		if c := p.conn(); c != nil {
+			p.enqueue(func() { c.Notify(context.Background(), "onBotsChanged", map[string]any{"bots": list}) })
+		}
+	}
+}
+
+// callBots calls the bots' brain; it answers once it stored what it got,
+// and the host resends until then, so the brain treats a repeated id as
+// handled.
+func (m *Manager) callBots(ctx context.Context, method string, params any) error {
+	p := m.botsPlugin()
+	if p == nil {
+		return ErrNotRunning
+	}
+	c := p.conn()
+	if c == nil {
+		return ErrNotRunning
+	}
+	return c.Call(ctx, method, params, nil)
+}
+
+// BotInput delivers the owner's message to a bot whose home is here.
+func (m *Manager) BotInput(ctx context.Context, bot, id, text string, ts time.Time) error {
+	return m.callBots(ctx, "onBotInput", map[string]any{"bot": bot, "id": id, "text": text, "ts": ts.UTC().Format(time.RFC3339Nano)})
+}
+
+// CardAssigned hands a queued card to its bot's brain.
+func (m *Manager) CardAssigned(ctx context.Context, card any) error {
+	return m.callBots(ctx, "onCardAssigned", map[string]any{"card": card})
+}
+
+// CardAnswer hands the owner's answer to a card's question to its brain.
+func (m *Manager) CardAnswer(ctx context.Context, cardID, id, text string) error {
+	return m.callBots(ctx, "onCardAnswer", map[string]any{"cardId": cardID, "id": id, "text": text})
+}
+
+// CardStopped tells the brain a card was taken from its bot or cancelled;
+// bot is the assignee whose Ticket stops.
+func (m *Manager) CardStopped(ctx context.Context, cardID, bot, reason string) error {
+	return m.callBots(ctx, "onCardStopped", map[string]any{"cardId": cardID, "bot": bot, "reason": reason})
+}

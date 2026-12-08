@@ -80,6 +80,59 @@ type Services struct {
 	// MCP 与宿主调用"): pane.open, file.open, file.preview, pins.sync (each
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
+	// Bots serves the bots capability (ADR 0012): the plugin that is the
+	// bots' brain lists them, posts their messages and keeps their cards.
+	Bots BotService
+}
+
+// BotService is the host side of the bots capability.
+type BotService interface {
+	// List is the bots whose home is this device (not Index).
+	List(ctx context.Context) ([]BotInfo, error)
+	// Post adds or replaces a message in bot's conversation (an inbox item).
+	Post(ctx context.Context, plugin, bot string, item json.RawMessage) error
+	// CreateCard makes a card on behalf of by: "index" or "bot:<id>".
+	CreateCard(ctx context.Context, plugin, by string, card CardInput) (any, error)
+	// UpdateCard is the brain moving a card it holds.
+	UpdateCard(ctx context.Context, plugin string, u CardUpdate) (any, error)
+	ListCards(ctx context.Context, assignee string) (any, error)
+}
+
+// BotInfo is a bot as its brain sees it.
+type BotInfo struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Signature string   `json:"signature,omitempty"`
+	Source    string   `json:"source"`
+	Home      string   `json:"home"`
+	Dir       string   `json:"dir"`
+	Persona   string   `json:"persona"`
+	Triggers  any      `json:"triggers,omitempty"`
+	Assign    []string `json:"-"`
+	// Permissions carries what the brain needs of them (assign).
+	Permissions struct {
+		Assign []string `json:"assign"`
+	} `json:"permissions"`
+}
+
+// CardInput is a card a brain makes.
+type CardInput struct {
+	Title       string     `json:"title"`
+	Body        string     `json:"body,omitempty"`
+	Assignee    string     `json:"assignee"`
+	ParentID    string     `json:"parentId,omitempty"`
+	WorkspaceID string     `json:"workspaceId,omitempty"`
+	Due         *time.Time `json:"due,omitempty"`
+}
+
+// CardUpdate is a brain's change of a card: the state its Ticket is in, an
+// open question (nil leaves it, "" clears it) and what it delivered.
+type CardUpdate struct {
+	ID          string          `json:"id"`
+	State       string          `json:"state,omitempty"`
+	Question    *string         `json:"question,omitempty"`
+	Deliverable json.RawMessage `json:"deliverable,omitempty"`
+	Note        string          `json:"note,omitempty"`
 }
 
 type RuntimeHandle struct {
@@ -403,6 +456,11 @@ var methodCaps = map[string]string{
 	"runtime.providers":          "workspace_task",
 	"tasks.upsert":               "task_source",
 	"tasks.remove":               "task_source",
+	"bots.list":                  "bots",
+	"bots.post":                  "bots",
+	"cards.create":               "bots",
+	"cards.update":               "bots",
+	"cards.list":                 "bots",
 }
 
 type api struct {
@@ -838,6 +896,11 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return personalRequest(ctx, svc.Personal, p.name, method, raw)
+	case "bots.list", "bots.post", "cards.create", "cards.update", "cards.list":
+		if svc.Bots == nil {
+			return nil, unavailable(method)
+		}
+		return botsRequest(ctx, svc.Bots, p.name, method, raw)
 	case "plugins.list", "plugins.trustedKeys", "plugins.install":
 		if svc.Market == nil {
 			return nil, unavailable(method)
