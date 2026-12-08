@@ -37,6 +37,8 @@ final class AppModel {
     private var session: RemoteSession?
     private var transcripts: [String: TaskTranscript] = [:]
     private(set) var terminalInfos: [String: TerminalSessionInfo] = [:]
+    private var terminalInfoClock = 0
+    private var terminalInfoMarks: [String: Int] = [:]
     private var terminalMirrors: [String: TerminalMirrorState] = [:]
     private var terminalSnapClock = 0
     private var latestTerminalSnapshots: [String: (snap: TranscriptSnapshot, alive: Bool, clock: Int)] = [:]
@@ -155,6 +157,7 @@ final class AppModel {
         statuses = SessionStatuses()
         transcripts = [:]
         terminalInfos = [:]
+        terminalInfoMarks = [:]
         terminalMirrors = [:]
         latestTerminalSnapshots = [:]
         buffers = [:]
@@ -234,6 +237,7 @@ final class AppModel {
         // (the desktop may have restarted), refold open tasks, and re-subscribe
         // any open raw terminal mirror views.
         latestTerminalSnapshots = [:]
+        terminalInfoMarks = [:]
         for t in transcripts.values {
             t.gapped = true
             if isTerminal(t.workspaceID, t.sessionID) || t.sessionID.hasPrefix("term-") {
@@ -261,7 +265,7 @@ final class AppModel {
 
     func refresh() async {
         guard let s = session else { return }
-        let mark = statuses.mark, asked = pending.mark
+        let mark = statuses.mark, asked = pending.mark, termMark = terminalInfoClock
         do {
             let snap = try await s.snapshot()
             guard s === session else { return }
@@ -270,7 +274,17 @@ final class AppModel {
             for info in snap.terminalSessions ?? [] {
                 infos[info.sessionId] = info
             }
+            // Keep terminal updates pushed while this snapshot was in flight
+            // so a stale snapshot never wipes newer flags such as needsTerminal.
+            for (sid, existing) in terminalInfos where (terminalInfoMarks[sid] ?? 0) > termMark {
+                infos[sid] = existing
+            }
             terminalInfos = infos
+            // If an actively watched exited mirror became alive again (desktop
+            // clicked 继续 while the phone stayed on the raw screen), re-subscribe.
+            for (sid, state) in terminalMirrors where !state.alive && !state.loading && infos[sid]?.alive == true {
+                resubscribeTerminalMirror(state, on: s)
+            }
             pending.apply(snap, mark: asked)
             // A session that stopped unheard (the phone was away, or its
             // runtime exited mid-turn) shows as stopped, then as saved.
@@ -418,12 +432,20 @@ final class AppModel {
         case .stateChanged:
             scheduleRefresh()
         case .terminalUpdate(let u):
+            let wasAlive = terminalInfos[u.sessionId]?.alive ?? false
             let wasStatus = terminalInfos[u.sessionId]?.status
             let wasNeeds = terminalInfos[u.sessionId]?.needsTerminal ?? false
+            terminalInfoClock += 1
+            terminalInfoMarks[u.sessionId] = terminalInfoClock
             terminalInfos[u.sessionId] = u.info
             statuses.note(u.sessionId, u.info.status)
             if u.info.needsTerminal == true && !wasNeeds {
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            }
+            // Desktop resumed an exited session with the same sessionId (继续):
+            // the previous Mirror watcher ended on exit, so re-subscribe now.
+            if u.info.alive, let state = terminalMirrors[u.sessionId], (!wasAlive || !state.alive), !state.loading, let s = session {
+                resubscribeTerminalMirror(state, on: s)
             }
             if let snap = u.snapshot {
                 terminalSnapClock += 1
@@ -536,6 +558,7 @@ final class AppModel {
 
     private func resubscribeTerminalMirror(_ state: TerminalMirrorState, on s: RemoteSession) {
         let gen = state.beginWatch()
+        let mark = terminalInfoClock
         let ws = state.workspaceID
         let sid = state.sessionID
         Task { [weak self] in
@@ -543,6 +566,9 @@ final class AppModel {
                 let res = try await s.watchTerminal(workspaceID: ws, sessionID: sid, watch: true)
                 guard let self, self.session === s, self.terminalMirrors[sid] === state else { return }
                 state.applyInitial(res, gen: gen)
+                if !res.alive, (self.terminalInfoMarks[sid] ?? 0) > mark, self.terminalInfos[sid]?.alive == true {
+                    self.resubscribeTerminalMirror(state, on: s)
+                }
             } catch {
                 guard let self, self.session === s, self.terminalMirrors[sid] === state else { return }
                 state.fail(error.localizedDescription, gen: gen)

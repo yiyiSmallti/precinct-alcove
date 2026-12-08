@@ -24,6 +24,9 @@ struct ConversationScreen: View {
     /// Opens pairing, for when the desktop no longer trusts this phone.
     var onRepair: () -> Void
     @State private var transcript: TaskTranscript?
+    /// Kept here so switching between conversation and raw terminal views does
+    /// not discard an unsent message.
+    @State private var draft = ""
 
     var body: some View {
         let isTerm = model.isTerminal(conversation.workspace, conversation.session)
@@ -36,7 +39,7 @@ struct ConversationScreen: View {
             if isTerm && (showTerminal || forceTerminal) {
                 TerminalMirrorView(workspace: conversation.workspace, session: conversation.session, unreadable: unreadable.isEmpty ? nil : unreadable)
             } else if let transcript {
-                Conversation(transcript: transcript, agent: agent, isTerminal: isTerm, showTerminal: $showTerminal, answering: $answering, onRepair: onRepair)
+                Conversation(transcript: transcript, agent: agent, isTerminal: isTerm, showTerminal: $showTerminal, draft: $draft, answering: $answering, onRepair: onRepair)
             } else {
                 Spinner(size: 22).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -62,12 +65,12 @@ private struct Conversation: View {
     var agent: String
     var isTerminal: Bool
     @Binding var showTerminal: Bool
+    @Binding var draft: String
     @Binding var answering: PendingQuestion?
     var onRepair: () -> Void
     @State private var atBottom = true
     /// Set by sending: the list keeps up with the reply until you scroll.
     @State private var following = false
-    @State private var draft = ""
     @FocusState private var focused: Bool
 
     var body: some View {

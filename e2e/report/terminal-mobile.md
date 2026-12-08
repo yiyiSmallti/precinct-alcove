@@ -1,10 +1,10 @@
 # ADR 0014 第 3 期：手机端终端会话 e2e
 
-darwin/arm64 · 2026-12-08T13:54:18Z · 假 `claude`、`codex`（e2e/faketerm）+ 真实 AlcoveKit（alcove-mobile-probe）
+darwin/arm64 · 2026-12-08T14:12:06Z · 假 `claude`、`codex`（e2e/faketerm）+ 真实 AlcoveKit（alcove-mobile-probe）
 
 | 步骤 | 结果 | 说明 |
 | --- | --- | --- |
-| 1. 配对后手机在快照里看到终端会话与实时状态 | PASS | session=term-6a13a769d11106d4 安全码=3519C-AC29B-7E85B-29102 |
+| 1. 配对后手机在快照里看到终端会话与实时状态 | PASS | session=term-3ec223e266c96480 安全码=3EF35-3B199-80A29-FE6D9 |
 | 2. 手机发消息进终端会话，对话视图实时收到用户消息、命令、改文件与回复 | PASS | user → tool:Bash → tool:Edit → assistant |
 | 3a. 终端权限请求推送到手机，点允许后 hook 收到放行并记入 decisions.jsonl | PASS | approvals=1 |
 | 3b. 终端权限请求在手机点拒绝后 hook 收到拒绝并记入 decisions.jsonl | PASS |  |
@@ -14,5 +14,5 @@ darwin/arm64 · 2026-12-08T13:54:18Z · 假 `claude`、`codex`（e2e/faketerm）
 | 7. TUI 等人操作时手机收到 needsTerminal 并拦截发消息，切到原样画面可见提示 | PASS |  |
 | 8. 只读手机能看对话与原样终端画面，发消息/停止/审批/回答均被 -32041 拒绝 | PASS |  |
 | 9. 终端退出后手机收到已退出状态，仍可查看保存的终端最后画面（history.vt） | PASS |  |
-| 10. Codex 终端会话在手机端显示对话视图、可发消息并可看原样画面 | PASS | session=term-7517f0ace7b46cfa |
-| 11. 经盲转发中继收发终端消息与 Mirror VT 画面，中继全程不可见明文 | PASS | 中继转发 30807 字节，3 帧 Mirror，零明文泄露 |
+| 10. Codex 终端会话在手机端显示对话视图、可发消息并可看原样画面 | PASS | session=term-4fb83f457c0c2651 |
+| 11. 经盲转发中继收发终端消息与 Mirror VT 画面，中继全程不可见明文 | PASS | 中继转发 31140 字节，3 帧 Mirror，零明文泄露 |
