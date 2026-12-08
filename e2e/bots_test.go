@@ -79,7 +79,7 @@ var (
 	cardIDAnyRe = regexp.MustCompile(`card-[0-9a-f]{12}`)
 )
 
-const taskMarker = "你在替用户的日常助手执行一个任务"
+const taskMarker = "你在替用户的助手（Index）执行一个任务"
 
 func (m *botsModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 	m.mu.Lock()

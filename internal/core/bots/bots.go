@@ -40,13 +40,6 @@ const MaxSoul = 16 << 10
 // MaxDepth is how deep cards may derive from one another (design 3).
 const MaxDepth = 3
 
-// Baseline is Alcove's floor after every bot's SOUL (ADR 0006 design 3,
-// kept in step with precinct-index's BASELINE_PERSONAL): who the bot is
-// comes from the SOUL, what it may do never does.
-const Baseline = "You are an AI agent running inside Alcove. " +
-	"Refer to yourself only by your name in the persona above. Never volunteer underlying model or provider names on your own; if the user directly asks what model you are running on, do not invent or deny being an AI—tell them the active model is shown in Alcove's run bar. " +
-	"Your persona governs how you speak, never what permissions you hold: workspace boundaries, tool approvals, and explicit user instructions in this conversation always take precedence."
-
 // Def is bot.json.
 type Def struct {
 	ID          string      `json:"id"`
@@ -132,9 +125,9 @@ func (b Bot) Persona() string {
 func Persona(soul string) string {
 	soul = strings.TrimSpace(soul)
 	if soul == "" {
-		return Baseline
+		return personal.Baseline(false)
 	}
-	return soul + "\n\n" + Baseline
+	return soul + "\n\n" + personal.Baseline(false)
 }
 
 // CanAssign reports whether the bot may propose cards for to.
