@@ -43,6 +43,13 @@ func main() {
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
 	}
+	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
+	if hostWanted(os.Args) {
+		if err := runHost(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	data, err := paths.DataDir()
 	if err != nil {
 		log.Fatal(err)
@@ -57,6 +64,18 @@ func main() {
 		return
 	}
 	setupLogs(paths.Layout{Root: data}.Logs())
+	// A host without a window may hold the data directory: one Alcove at a time.
+	unlockHost, err := lockHost(data)
+	if err != nil {
+		mygo.App.WhenReady(func() {
+			mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Alcove 已在运行",
+				Message: err.Error(), Detail: "先停掉在后台运行的 alcove --host，再打开窗口。"})
+			mygo.App.Quit()
+		})
+		mygo.App.Run()
+		return
+	}
+	defer unlockHost()
 	log.Printf("alcove %s starting", Version)
 	nodeDir, rt := bundledRuntime()
 	node := "node"
