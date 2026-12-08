@@ -60,6 +60,15 @@ const (
 	MethodTaskStart    = "remote.task.start"
 	MethodHandsList    = "remote.hands.list"
 	MethodHandEnded    = "remote.hand.ended"
+	// A coding card's executors on the called device (ADR 0012 B6, ADR 0011
+	// 设计 3 "同名远端调用"): the brain's next turn or cancel for one of
+	// them, and the worktree delivery (commit, restore, publish, pr.status)
+	// done there with that device's git credentials. remote.hand.idle goes
+	// the other way: the device tells the card's home that an executor's
+	// turn ended, with its last answer.
+	MethodTaskInput = "remote.task.input"
+	MethodWorktree  = "remote.worktree"
+	MethodHandIdle  = "remote.hand.idle"
 
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
@@ -178,6 +187,13 @@ type TaskStartRequest struct {
 	Worktree    string `json:"worktree,omitempty"`
 	Title       string `json:"title,omitempty"`
 	Brief       string `json:"brief"`
+	// TaskID, set for a coding task of the card's brain (task.start with
+	// cardId), makes the executor a task the called device keeps for the
+	// caller's bot: its worktree named Worktree from Base ("head" or
+	// "remote-default"), its turns reported back with remote.hand.idle,
+	// its delivery done there through remote.worktree.
+	TaskID string `json:"taskId,omitempty"`
+	Base   string `json:"base,omitempty"`
 }
 
 // TaskStartResponse is the executor started.
@@ -186,6 +202,37 @@ type TaskStartResponse struct {
 	SessionID    string `json:"sessionId"`
 	RuntimeID    string `json:"runtimeId,omitempty"`
 	WorktreePath string `json:"worktreePath,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	BaseSHA      string `json:"baseSha,omitempty"`
+}
+
+// TaskInputRequest is the next turn (or, with Cancel, the cancel of the
+// running turn) of a card's executor on the called device.
+type TaskInputRequest struct {
+	HandRef
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Text        string `json:"text,omitempty"`
+	Cancel      bool   `json:"cancel,omitempty"`
+}
+
+// WorktreeRequest is a worktree delivery call (Op: worktree.commit,
+// worktree.restore, worktree.publish, pr.status) for a card's worktree on
+// the called device; Params are the call's own.
+type WorktreeRequest struct {
+	HandRef
+	Op     string          `json:"op"`
+	Params json.RawMessage `json:"params"`
+}
+
+// HandIdleRequest tells a card's home that one of its executors on the
+// calling device finished a turn.
+type HandIdleRequest struct {
+	HandRef
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Text        string `json:"text"`
+	Error       string `json:"error,omitempty"`
 }
 
 // ExecutorStopped is how one executor of a card stopped.

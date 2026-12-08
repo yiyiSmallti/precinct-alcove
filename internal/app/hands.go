@@ -392,6 +392,9 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
 		return mesh.TaskStartResponse{}, errCard("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
 	}
+	if req.TaskID != "" {
+		return a.hostCodeTaskStart(ctx, home, h, w, kind, req)
+	}
 	a.hands.mu.Lock()
 	n := len(h.Executors) + 1
 	a.hands.mu.Unlock()
@@ -890,6 +893,9 @@ type CardTaskRequest struct {
 	Worktree    string `json:"worktree,omitempty"`
 	Title       string `json:"title,omitempty"`
 	Brief       string `json:"brief"`
+	// TaskID and Base are a coding task's (codecards.go).
+	TaskID string `json:"taskId,omitempty"`
+	Base   string `json:"base,omitempty"`
 }
 
 // CardTaskStart starts an executor on the device of the card's hand.
@@ -911,7 +917,8 @@ func (a *App) CardTaskStart(ctx context.Context, botID, cardID string, in CardTa
 		return mesh.TaskStartResponse{}, errCard("执行者只能在卡片绑定的工作区里跑")
 	}
 	in.WorkspaceID = c.WorkspaceID
-	req := mesh.TaskStartRequest{HandRef: mesh.HandRef{BotID: botID, CardID: cardID}, WorkspaceID: in.WorkspaceID, Executor: in.Executor, Worktree: in.Worktree, Title: in.Title, Brief: in.Brief}
+	req := mesh.TaskStartRequest{HandRef: mesh.HandRef{BotID: botID, CardID: cardID}, WorkspaceID: in.WorkspaceID, Executor: in.Executor, Worktree: in.Worktree, Title: in.Title, Brief: in.Brief,
+		TaskID: in.TaskID, Base: in.Base}
 	raw, err := a.handCall(ctx, c, mesh.MethodTaskStart, req, func() (any, error) { return a.hostTaskStart(ctx, a.Identity.ID, req) })
 	if err != nil {
 		return mesh.TaskStartResponse{}, err
@@ -926,7 +933,7 @@ func (a *App) CardTaskStart(ctx context.Context, botID, cardID string, in CardTa
 		}
 	}
 	_, _ = a.Board.Update(cardID, func(x *board.Card) error {
-		if x.Hand != nil {
+		if x.Hand != nil && !slices.ContainsFunc(x.Hand.Executors, func(e board.HandExec) bool { return e.SessionID == res.SessionID }) {
 			x.Hand.Executors = append(x.Hand.Executors, board.HandExec{WorkspaceID: res.WorkspaceID, SessionID: res.SessionID, Executor: alrt.NormalizeKind(in.Executor)})
 		}
 		return nil
@@ -1343,6 +1350,24 @@ func (a *App) remoteHand(ctx context.Context, peer mesh.TrustedPeer, method stri
 		}
 		a.handEnded(req.CardID, home, req.Reason)
 		return map[string]bool{"ok": true}, nil
+	case mesh.MethodTaskInput:
+		var req mesh.TaskInputRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, bad(err)
+		}
+		return a.hostTaskInput(ctx, home, req)
+	case mesh.MethodWorktree:
+		var req mesh.WorktreeRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, bad(err)
+		}
+		return a.hostWorktree(ctx, home, req)
+	case mesh.MethodHandIdle:
+		var req mesh.HandIdleRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, bad(err)
+		}
+		return map[string]bool{"ok": true}, a.handIdleHome(home, req)
 	}
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: method}
 }

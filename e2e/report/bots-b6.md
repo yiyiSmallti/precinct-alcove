@@ -1,0 +1,25 @@
+# ADR 0012 B6：导出导入、组织下发、编码 bot 作为联系人（卡片在仓库所在设备上开 worktree）、编码的组织实例
+
+darwin/arm64 · 2026-12-08T14:38:39Z
+
+复现：`go test -tags e2e ./e2e -run '^TestBotsB6$' -count=1 -v`（要 DOVETAIL_DAILY_TGZ 或 DOVETAIL_DIR，ALCOVE_E2E_NODE、ALCOVE_E2E_INDEX_BIN、ALCOVE_RUNTIME_MODULES；本机回环）。甲、乙是两个隔离数据目录的 Alcove 实例，各装一份打好的 @precinct/daily 做 bot 的大脑，经本机盲转发中继配对；模型是脚本化的假模型；乙上的 Codex 是登记为 codex 的假运行时进程，按提示词回固定的阶段报告；仓库的远端是本机裸仓库。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 甲、乙各自隔离数据目录，各装 daily 做 bot 的大脑；甲住着「周报」（自建，甲上勾过外发飞书 auto 和网络 *）和「编码」（主人改过 SOUL） | PASS | 甲=5990f08e 乙=28b7798e |
+| 甲上「周报」记下一条记忆（暗号），再问时从记忆里答出 | PASS |  |
+| 甲导出「周报」：文件名是 <名字>.alcovebot，压缩包里只有定义、SOUL 和试跑用例，没有 memory/、home/、住处和记忆内容 | PASS | 周报.alcovebot：bot.json、SOUL.md、examples/hello.md |
+| 乙导入：同一张「添加联系人」确认页，来源「导入」，外发 auto 和网络 * 是逐个勾选的框、缺省都不勾，检查全过 | PASS | 来源 imported · 来自 周报.alcovebot · network:*=false，send:lark=false |
+| 乙上确认（什么都不勾）：住处是乙、来源「导入」，外发飞书回到「每次确认」，网络只剩 api.github.com，记忆和 home/ 都是空的 | PASS | send map[lark:confirm] · network [api.github.com] |
+| 乙上的「周报」可用：在乙的联系人里（来源导入），回「你好」；问暗号答不知道（甲的记忆没带过来） | PASS |  |
+| 乙加入组织、策略 alcove_bots.import: deny：再导入同一个文件被拒 | PASS |  |
+| 乙经中继和甲配对，打开「允许 bot 在这台设备上运行」；乙上有工作区「登录页」（git，远端是裸仓库，origin/main 比本地 HEAD 多一个别人的提交）和 Codex | PASS | origin/main 04261489，本地 HEAD 6c9efccc |
+| 甲上建卡「登录页：空密码要提示」交给「编码」，绑定乙上的工作区；「编码」（主人改过的 SOUL 加底线）用 code_task 开工，卡片进「等你」带着计划 | PASS | card-62e1e6dcdd89 · 计划等你开工：阶段：计划 |
+| 在仓库所在的乙上做，并三处告知：「编码」对话里一句话说设备和理由、卡片设备标签「设备乙」、乙上有横幅 | PASS | 这件事我在『设备乙』上做：工作区「登录页」在那台上。要换就点「换一台」。 |
+| worktree 开在乙的数据目录里，基线是 origin/main（不是乙的本地 HEAD）；计划的说明在乙的 Codex 里跑，回报经 remote.hand.idle 回到甲的引擎 | PASS | hand-5990f08e15611d1524ca176b87006d4a-code--code-86ddda84 @ 04261489 |
+| 在「编码」对话里点「开工」：实现、提交、独立审查都在乙上做，乙用自己的 git 凭据把分支推到远端（没装 GitHub 插件，只推分支）；远端 main 没动 | PASS | feat/login-empty-password = 3f179804 |
+| 甲加入组织：策略下发两个 bot，用组织密钥签名的「站会」出确认页（来源「组织」），签名对不上的「冒名」不出现；确认后联系人里来源「组织」，文件夹在 bot-org/bots/ 下，交给大脑时标 org | PASS | 组织 · /Volumes/OpenClawSSD/migrated/cache/a1/tmp/ae944553064/a/data/bot-org/bots/standup |
+| 主人自己的「编码」记下一条记忆（暗号） | PASS |  |
+| 组织 Index 把代码类 Issue 派给编码的组织实例：请求里是第一方默认 SOUL 加底线、没有主人改的 SOUL；它查暗号查不到主人「编码」的记忆 | PASS | 我不知道暗号。 |
+| 看板上这张卡片的负责人是「编码（组织）」、只读；联系人里没有它；卡片存在 bot-org/ 下而不是主人的看板文件里 | PASS | 编码（组织） |
+| 结束：两台实例关闭，乙上的 Codex 进程都已退出 | PASS | [62521] |

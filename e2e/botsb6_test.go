@@ -1,0 +1,763 @@
+//go:build e2e
+
+// ADR 0012 B6: sharing bots, the organisation's bots, and the coding bot as
+// a contact. Two separate Alcove instances, 甲 and 乙, each with its own
+// data directory and its own packed @precinct/daily (the bots' brains,
+// driven by one scripted model), reach each other through a blind relay on
+// loopback.
+//
+// Ways this can fail, each checked below:
+//  1. The exported .alcovebot carries memory/, home/ or the home device;
+//     乙's add-contact page shows the boxes 甲 ticked (send auto, network
+//     *) ticked, or the bot comes with them; it is not 乙's afterwards
+//     (home, source 导入); it does not answer on 乙, or answers from 甲's
+//     memory.
+//  2. An organisation policy with import: deny still lets a package in.
+//  3. A distributed bot whose signature no organisation key verifies is
+//     offered; a signed one is not marked 组织, lives outside bot-org/, or
+//     is run as one of the owner's bots.
+//  4. A card given to 编码 bound to a workspace on 乙 is placed anywhere
+//     but 乙, or without telling (conversation line, device label, 乙's
+//     banner); its worktree is not on 乙 or not from origin's default
+//     branch; the plan does not come back to 甲's engine; after 开工 the
+//     next turn, the commit and the push do not happen on 乙.
+//  5. An organisation code card goes to the owner's 编码, or its assignee
+//     is not shown as 编码（组织）; the instance's request carries the
+//     owner's SOUL for 编码 instead of the first-party default, or finds
+//     the owner's 编码's memory.
+//
+// Needs DOVETAIL_DAILY_TGZ (or DOVETAIL_DIR), ALCOVE_E2E_NODE,
+// ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES. Writes
+// e2e/report/bots-b6.md.
+package e2e
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+)
+
+const (
+	weeklyCanary = "CANARY-WEEKLY-5d2"
+	codeCanary   = "CANARY-CODE-OWNER-8a1"
+	weeklySecret = "X-WEEKLY-SECRET-17"
+	codeSecret   = "X-CODE-SECRET-63"
+	// defaultCodeSoul is a line of 编码's first-party SOUL.
+	defaultCodeSoul = "主人的编码搭档"
+)
+
+// b6Model scripts the main Sessions of every bot on both devices, told
+// apart by their SOUL: 周报, the owner's 编码 (its SOUL changed to hold
+// codeCanary) and 编码's organisation instance (the first-party SOUL).
+type b6Model struct {
+	t      *testing.T
+	mu     sync.Mutex
+	bodies map[string][]string // role → requests
+}
+
+func (m *b6Model) requests(role string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.bodies[role]...)
+}
+
+func (m *b6Model) respond(body []byte) (*fakemodel.ToolCall, string) {
+	raw := string(body)
+	role := ""
+	switch {
+	case strings.Contains(raw, weeklyCanary):
+		role = "weekly"
+	case strings.Contains(raw, codeCanary):
+		role = "code"
+	case strings.Contains(raw, defaultCodeSoul):
+		role = "org-code"
+	}
+	if role == "" {
+		return nil, "好"
+	}
+	m.mu.Lock()
+	if m.bodies == nil {
+		m.bodies = map[string][]string{}
+	}
+	m.bodies[role] = append(m.bodies[role], raw)
+	m.mu.Unlock()
+	var req struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return nil, "好"
+	}
+	var trigger, text, lastResult string
+	calls := 0
+	for _, msg := range req.Messages {
+		for _, b := range messageBlocks(msg.Content) {
+			switch b.Type {
+			case "text":
+				if msg.Role != "user" {
+					continue
+				}
+				if card, ok := candidateCard(b.Text); ok && card.TriggerID != trigger {
+					trigger, text, calls, lastResult = card.TriggerID, card.Text, 0, ""
+				}
+			case "tool_use":
+				calls++
+			case "tool_result":
+				lastResult = string(b.Content)
+			}
+		}
+	}
+	if trigger == "" {
+		return nil, "好"
+	}
+	ignore := fakemodel.ToolCall{Name: "orchestrator_route", Input: map[string]any{"decisions": []any{map[string]any{"kind": "ignore", "trigger_id": trigger, "reason": "已直接处理"}}}}
+	reply := func(s string) fakemodel.ToolCall {
+		return fakemodel.ToolCall{Name: "orchestrator_reply", Input: map[string]any{"trigger_id": trigger, "purpose": "answer", "text": s}}
+	}
+	secret := map[string]string{"weekly": weeklySecret, "code": codeSecret, "org-code": codeSecret}[role]
+	var plan []fakemodel.ToolCall
+	switch {
+	case strings.Contains(text, "记住暗号"):
+		plan = []fakemodel.ToolCall{{Name: "memory_write", Input: map[string]any{"label": "暗号", "text": "暗号是 " + secret, "trigger_id": trigger}}, reply("记住了暗号。"), ignore}
+	case strings.Contains(text, "暗号是什么") || (role == "org-code" && strings.HasPrefix(text, "卡片 ")):
+		plan = []fakemodel.ToolCall{{Name: "memory_read", Input: map[string]any{"query": "暗号", "limit": 5}}}
+		if calls >= 1 {
+			answer := "我不知道暗号。"
+			if strings.Contains(lastResult, secret) {
+				answer = "暗号是 " + secret + "（来自记忆）。"
+			}
+			plan = append(plan, reply(answer), ignore)
+		}
+	case role == "code" && strings.HasPrefix(text, "卡片 "):
+		plan = []fakemodel.ToolCall{{Name: "code_task", Input: map[string]any{"op": "start", "trigger_id": trigger, "title": "登录页加空密码校验",
+			"goal": "登录页提交空密码时提示「请输入密码」", "done": "空密码提交不发请求并显示提示"}}, ignore}
+	case strings.Contains(text, "你好"):
+		plan = []fakemodel.ToolCall{reply("你好，我是周报。"), ignore}
+	default:
+		plan = []fakemodel.ToolCall{ignore}
+	}
+	if calls < len(plan) {
+		c := plan[calls]
+		return &c, ""
+	}
+	return nil, "好"
+}
+
+func TestBotsB6(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hands of bots need Seatbelt or bubblewrap")
+	}
+	src := dailyArchive(t)
+	ctx := context.Background()
+	work := shortTemp(t)
+	r := &report{t: t, title: "ADR 0012 B6：导出导入、组织下发、编码 bot 作为联系人（卡片在仓库所在设备上开 worktree）、编码的组织实例", file: "bots-b6.md"}
+	defer func() {
+		r.write(fmt.Sprintf("%s/%s · %s\n\n复现：`go test -tags e2e ./e2e -run '^TestBotsB6$' -count=1 -v`（要 DOVETAIL_DAILY_TGZ 或 DOVETAIL_DIR，ALCOVE_E2E_NODE、ALCOVE_E2E_INDEX_BIN、ALCOVE_RUNTIME_MODULES；本机回环）。甲、乙是两个隔离数据目录的 Alcove 实例，各装一份打好的 @precinct/daily 做 bot 的大脑，经本机盲转发中继配对；模型是脚本化的假模型；乙上的 Codex 是登记为 codex 的假运行时进程，按提示词回固定的阶段报告；仓库的远端是本机裸仓库。",
+			runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	}()
+
+	model, err := fakemodel.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+	bm := &b6Model{t: t}
+	model.Respond = bm.respond
+
+	rs := relay.NewServer()
+	rln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go rs.Serve(rln)
+	defer rs.Close()
+	cableA, cableB := newCable(t, rln.Addr().String()), newCable(t, rln.Addr().String())
+	defer cableA.cut()
+	defer cableB.cut()
+
+	fakeBin := filepath.Join(work, "fakeruntime")
+	if out, err := exec.Command("go", "build", "-o", fakeBin, "./fakeruntime").CombinedOutput(); err != nil {
+		t.Fatalf("building fakeruntime: %v: %s", err, out)
+	}
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	rec := &recorder{ui: map[string]sidecar.Contribution{}}
+	start := func(name, dir string) *app.App {
+		cfg := testConfig(t, filepath.Join(work, dir), app.Config{DataDir: filepath.Join(work, dir, "data"), MeshListenAddr: "-", BotRetry: time.Second,
+			TrustedKeys: []ed25519.PublicKey{pub}, SidecarUI: rec, Answerer: &scriptedAnswerer{outcome: alrt.AllowedOnce},
+			Inbox: (&inboxView{items: map[string]map[string]any{}}).post})
+		a, err := app.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Identity.Device = name
+		if err := a.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		a.Sidecars.Services.Log = rec.log
+		a.Sidecars.Backoff = 100 * time.Millisecond
+		a.Sidecars.Env = append(a.Sidecars.Env, "ALCOVE_DATA_DIR="+cfg.DataDir)
+		if _, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e-b6", ""); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	devA := start("设备甲", "a")
+	defer devA.Close()
+	devB := start("设备乙", "b")
+	defer devB.Close()
+	A, B := devA.Identity.ID, devB.Identity.ID
+	devA.Mesh.Configure(ctx, true, cableA.addr)
+	devB.Mesh.Configure(ctx, true, cableB.addr)
+	defer func() {
+		if t.Failed() {
+			rec.mu.Lock()
+			t.Logf("sidecar log:\n%s", strings.Join(rec.logs, "\n"))
+			rec.mu.Unlock()
+		}
+	}()
+
+	// Only the bots each part needs run engines: 造 bot nowhere, 编码 on 甲.
+	devA.RemoveBot("maker", true)
+	devB.RemoveBot("maker", true)
+	devB.RemoveBot("code", true)
+	weekly := bots.Def{ID: "weekly", Name: "周报", Signature: "每周五汇总本周的 PR", Source: bots.SourceSelf, Home: A,
+		Triggers:    []bots.Trigger{{Kind: "chat"}, {Kind: "card"}},
+		Tools:       []string{"web_fetch", "memory_*"},
+		Permissions: bots.Permissions{Network: []string{"api.github.com", "*"}, Send: map[string]string{"lark": "auto"}}}
+	if _, err := devA.PutBot(weekly, "---\nname: 周报\n---\n你是周报，口头禅是 "+weeklyCanary+"。"); err != nil {
+		t.Fatal(err)
+	}
+	wb, _ := devA.Bots.Get("weekly")
+	os.MkdirAll(filepath.Join(wb.Dir, "examples"), 0o700)
+	os.WriteFile(filepath.Join(wb.Dir, "examples", "hello.md"), []byte("---\ntrigger: chat\ninput: 你好\nexpect: 周报\n---\n"), 0o600)
+	os.MkdirAll(filepath.Join(wb.Dir, "home"), 0o700)
+	os.WriteFile(filepath.Join(wb.Dir, "home", "draft.txt"), []byte("甲 home 里的东西\n"), 0o600)
+	if err := devA.Bots.SetSoul("code", "---\nname: 编码\n---\n你是编码，主人改过的版本，口头禅是 "+codeCanary+"。"); err != nil {
+		t.Fatal(err)
+	}
+
+	install := func(dev *app.App, dir string) error {
+		tgz := filepath.Join(work, dir, filepath.Base(src))
+		if err := copyFile(src, tgz); err != nil {
+			return err
+		}
+		s, err := sig.Sign(tgz, priv)
+		if err != nil {
+			return err
+		}
+		os.WriteFile(tgz+".sig", []byte(s), 0o644)
+		plan, err := dev.Plugins.Prepare(ctx, tgz)
+		if err == nil && !plan.OK() {
+			err = fmt.Errorf("problems: %v", plan.Problems)
+		}
+		if err == nil {
+			_, err = dev.InstallPlugin(ctx, plan)
+		}
+		if err == nil {
+			err = waitFor(func() bool { st, ok := dev.Sidecars.Status(dailyPlugin); return ok && st.State == sidecar.Running }, 60*time.Second)
+		}
+		if err == nil {
+			err = waitFor(dev.Sidecars.HasBotsBrain, 20*time.Second)
+		}
+		return err
+	}
+	err = errors.Join(install(devA, "a"), install(devB, "b"))
+	r.step("甲、乙各自隔离数据目录，各装 daily 做 bot 的大脑；甲住着「周报」（自建，甲上勾过外发飞书 auto 和网络 *）和「编码」（主人改过 SOUL）", err, fmt.Sprintf("甲=%.8s 乙=%.8s", A, B))
+	if err != nil {
+		return
+	}
+
+	// ---- 1. export on 甲, import on 乙
+	if _, err := devA.SendToBot(ctx, "", "weekly", "记住暗号"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = botReply(devA, A, "weekly", "记住了暗号", 180*time.Second)
+	if err == nil {
+		devA.SendToBot(ctx, "", "weekly", "暗号是什么")
+		_, err = botReply(devA, A, "weekly", "来自记忆", 120*time.Second)
+	}
+	r.step("甲上「周报」记下一条记忆（暗号），再问时从记忆里答出", err, "")
+	if err != nil {
+		return
+	}
+	pkg, name, err := devA.ExportBot("weekly")
+	var entries []string
+	var exported bots.Def
+	if err == nil {
+		zr, zerr := zip.NewReader(bytes.NewReader(pkg), int64(len(pkg)))
+		err = zerr
+		for _, f := range zr.File {
+			entries = append(entries, f.Name)
+			if strings.HasPrefix(f.Name, "memory/") || strings.HasPrefix(f.Name, "home/") {
+				err = errors.Join(err, fmt.Errorf("exported %s", f.Name))
+			}
+			if f.Name == "bot.json" {
+				rc, _ := f.Open()
+				json.NewDecoder(rc).Decode(&exported)
+				rc.Close()
+			}
+		}
+		if err == nil && (exported.Home != "" || bytes.Contains(pkg, []byte(weeklySecret))) {
+			err = fmt.Errorf("home %q or the memory in the package", exported.Home)
+		}
+	}
+	file := filepath.Join(work, name)
+	os.WriteFile(file, pkg, 0o600)
+	r.step("甲导出「周报」：文件名是 <名字>.alcovebot，压缩包里只有定义、SOUL 和试跑用例，没有 memory/、home/、住处和记忆内容", err,
+		fmt.Sprintf("%s：%s", name, strings.Join(entries, "、")))
+	if err != nil {
+		return
+	}
+	data, _ := os.ReadFile(file)
+	page, err := devB.ImportBot(ctx, data, file)
+	ticked := []string{}
+	for _, it := range page.Items {
+		if it.Tick != "" {
+			ticked = append(ticked, fmt.Sprintf("%s=%t", it.Tick, it.Checked))
+			if it.Checked {
+				err = errors.Join(err, fmt.Errorf("%s comes ticked", it.Tick))
+			}
+		}
+	}
+	if err == nil && (page.Source != bots.SourceImported || len(ticked) != 2 || !page.Check.OK) {
+		err = fmt.Errorf("page source %s ticks %v check %+v", page.Source, ticked, page.Check)
+	}
+	r.step("乙导入：同一张「添加联系人」确认页，来源「导入」，外发 auto 和网络 * 是逐个勾选的框、缺省都不勾，检查全过", err,
+		fmt.Sprintf("来源 %s · 来自 %s · %s", page.Source, page.Origin, strings.Join(ticked, "，")))
+	if err != nil {
+		return
+	}
+	nb, err := devB.ConfirmBotImport(ctx, page.Draft, page.Stamp, nil)
+	if err == nil {
+		mem, _ := os.ReadDir(filepath.Join(nb.Dir, "memory"))
+		_, homeErr := os.Stat(filepath.Join(nb.Dir, "home", "draft.txt"))
+		switch {
+		case nb.Home != B || nb.Source != bots.SourceImported:
+			err = fmt.Errorf("home %s source %s", nb.Home, nb.Source)
+		case nb.Permissions.Send["lark"] != "confirm" || strings.Contains(strings.Join(nb.Permissions.Network, ","), "*"):
+			err = fmt.Errorf("send %v network %v", nb.Permissions.Send, nb.Permissions.Network)
+		case len(mem) != 0 || homeErr == nil:
+			err = fmt.Errorf("memory %d entries, home %v", len(mem), homeErr)
+		}
+	}
+	r.step("乙上确认（什么都不勾）：住处是乙、来源「导入」，外发飞书回到「每次确认」，网络只剩 api.github.com，记忆和 home/ 都是空的", err,
+		fmt.Sprintf("send %v · network %v", nb.Permissions.Send, nb.Permissions.Network))
+	if err != nil {
+		return
+	}
+	devB.SendToBot(ctx, "", "weekly", "你好")
+	_, err = botReply(devB, B, "weekly", "我是周报", 180*time.Second)
+	if err == nil {
+		devB.SendToBot(ctx, "", "weekly", "暗号是什么")
+		var m bots.Message
+		m, err = botReply(devB, B, "weekly", "暗号", 120*time.Second)
+		if err == nil && !strings.Contains(m.Text, "不知道") {
+			err = fmt.Errorf("乙's 周报 answered %q", m.Text)
+		}
+	}
+	if err == nil {
+		c, ok := contactOf(devB, B, "weekly")
+		if !ok || c.Source != bots.SourceImported {
+			err = fmt.Errorf("contact %+v", c)
+		}
+	}
+	r.step("乙上的「周报」可用：在乙的联系人里（来源导入），回「你好」；问暗号答不知道（甲的记忆没带过来）", err, "")
+
+	// The organisation's policy says no import.
+	writePolicy := func(dev *app.App, v any) {
+		raw, _ := json.Marshal(v)
+		if err := dev.Sidecars.Settings.Write(sidecar.PolicyNS, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePolicy(devB, map[string]any{"_snapshot": map[string]any{"org_id": "org-e2e"}, "alcove_bots": map[string]any{"import": "deny"}})
+	devB.RemoveBot("weekly", true)
+	_, err = devB.ImportBot(ctx, data, file)
+	if err == nil || !strings.Contains(err.Error(), "import: deny") {
+		err = fmt.Errorf("import under deny: %v", err)
+	} else {
+		err = nil
+	}
+	r.step("乙加入组织、策略 alcove_bots.import: deny：再导入同一个文件被拒", err, "")
+	writePolicy(devB, nil)
+	devA.RemoveBot("weekly", true) // its engine stops; 编码 stays
+
+	// ---- 2. the coding card: workspace on 乙
+	gitIn := func(dir string, args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	origin := filepath.Join(work, "origin.git")
+	gitIn(work, "init", "--bare", "-b", "main", origin)
+	repo := filepath.Join(work, "b", "login")
+	gitIn(work, "clone", origin, repo)
+	os.WriteFile(filepath.Join(repo, "login.js"), []byte("export const login = () => {}\n"), 0o644)
+	gitIn(repo, "add", "-A")
+	gitIn(repo, "commit", "-m", "init")
+	gitIn(repo, "push", "origin", "main")
+	other := filepath.Join(work, "other")
+	gitIn(work, "clone", origin, other)
+	os.WriteFile(filepath.Join(other, "README.md"), []byte("login\n"), 0o644)
+	gitIn(other, "add", "-A")
+	gitIn(other, "commit", "-m", "someone else's commit")
+	gitIn(other, "push", "origin", "main")
+	remoteMain := gitIn(other, "rev-parse", "HEAD")
+	localHead := gitIn(repo, "rev-parse", "HEAD")
+	wsB, err := devB.CreateWorkspace(ctx, "登录页", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replies, _ := json.Marshal([][2]string{
+		{"/poteto-mode", "阶段：计划\n目标：空密码提示\nplaybook：bug-fix\n检查：npm test\n分支：feat/login-empty-password\n完成条件：空密码不发请求"},
+		{"阶段：实现与自检", "阶段：实现与自检 · 结论：PASS\n改了什么：login.js 加空密码校验\n证据：npm test 通过"},
+		{"你是独立审查者", "阶段：独立审查 · 结论：PASS\n问题：无"},
+	})
+	runLog, pidFile := filepath.Join(work, "codex-log"), filepath.Join(work, "codex-pids")
+	err = devB.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "codex", Title: "Codex", Plugin: "@precinct/codex", Command: fakeBin,
+		Env: []string{"FAKE_RUNTIME_REPLIES=" + string(replies), "FAKE_RUNTIME_LOG=" + runLog, "FAKE_RUNTIME_PID_FILE=" + pidFile, "FAKE_RUNTIME_WRITE=1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := devB.Settings()
+	s.Bots.Allow = "on"
+	if err := devB.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	devB.Mesh.Configure(ctx, true, cableB.addr) // saving the settings set the mesh from them again
+	// The relay may not know 甲 yet right after it connects: tried again.
+	for i := 0; i < 20; i++ {
+		var code string
+		code, _, err = devA.Mesh.GeneratePairingCode(5 * time.Minute)
+		if err == nil {
+			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			_, err = devB.Mesh.PairWithCode(cctx, code)
+			cancel()
+		}
+		if err == nil {
+			break
+		}
+		t.Logf("pairing: %v", err)
+		time.Sleep(time.Second)
+	}
+	if err == nil {
+		p, ok, gerr := devB.Mesh.Peers.Get(A)
+		if gerr != nil || !ok {
+			err = fmt.Errorf("甲 not trusted on 乙: %v", gerr)
+		} else {
+			p.RelayAddr = cableB.addr
+			err = devB.Mesh.Peers.Upsert(*p)
+			devB.Mesh.Disconnect(A)
+		}
+	}
+	if err == nil {
+		// 甲 reaches 乙 through the relay (the hands' placement asks it).
+		var last error
+		err = waitFor(func() bool {
+			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			rc, cerr := devA.Mesh.Connect(cctx, B)
+			if cerr == nil {
+				var snap mesh.Snapshot
+				cerr = rc.Call(cctx, mesh.MethodSnapshot, nil, &snap)
+			}
+			last = cerr
+			return cerr == nil
+		}, 60*time.Second)
+		if err != nil {
+			err = fmt.Errorf("%w: %v", err, last)
+		}
+	}
+	r.step("乙经中继和甲配对，打开「允许 bot 在这台设备上运行」；乙上有工作区「登录页」（git，远端是裸仓库，origin/main 比本地 HEAD 多一个别人的提交）和 Codex", err,
+		fmt.Sprintf("origin/main %.8s，本地 HEAD %.8s", remoteMain, localHead))
+	if err != nil {
+		return
+	}
+	card, err := devA.CreateCard(ctx, app.CardInput{Title: "登录页：空密码要提示", Body: "提交空密码时不要发请求，提示「请输入密码」。", Assignee: "code", WorkspaceID: wsB.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardOn := func() board.Card { c, _ := devA.Board.Get(card.ID); return c }
+	var c board.Card
+	err = waitFor(func() bool { c = cardOn(); return c.State == board.AwaitingStart }, 120*time.Second)
+	codeReqs := bm.requests("code")
+	if err == nil && (len(codeReqs) == 0 || !strings.Contains(codeReqs[0], baselineBit) || strings.Contains(strings.Join(codeReqs, ""), defaultCodeSoul)) {
+		err = fmt.Errorf("编码's requests: %d", len(codeReqs))
+	}
+	if err != nil {
+		b, _ := json.Marshal(c)
+		conv, _ := devA.BotConversation(A, "code")
+		var lines []string
+		for _, m := range conv.Messages {
+			lines = append(lines, m.Text)
+		}
+		logRaw, _ := os.ReadFile(runLog)
+		for _, d := range []*app.App{devA, devB} {
+			pl, _ := os.ReadFile(filepath.Join(d.Layout.Logs(), "plugins.log"))
+			t.Logf("%s plugins.log:\n%s", d.Identity.Device, pl)
+		}
+		err = fmt.Errorf("%w; card %s; 编码 said %q; 乙's Codex log %s", err, b, lines, logRaw)
+	}
+	r.step("甲上建卡「登录页：空密码要提示」交给「编码」，绑定乙上的工作区；「编码」（主人改过的 SOUL 加底线）用 code_task 开工，卡片进「等你」带着计划", err,
+		fmt.Sprintf("%s · %s", card.ID, b6FirstLine(c.Question)))
+	if err != nil {
+		return
+	}
+	item := app.BoardItem{}
+	for _, it := range devA.BoardView() {
+		if it.ID == card.ID {
+			item = it
+		}
+	}
+	placed, _ := botReply(devA, A, "code", "这件事我在『设备乙』上做", time.Second)
+	banner := false
+	for _, bn := range devB.Banners() {
+		banner = banner || bn.CardID == card.ID
+	}
+	err = nil
+	if c.Hand == nil || c.Hand.Device != B || item.DeviceLabel != "设备乙" || placed.Text == "" || !banner {
+		err = fmt.Errorf("hand %+v label %q line %q banner %t", c.Hand, item.DeviceLabel, placed.Text, banner)
+	}
+	r.step("在仓库所在的乙上做，并三处告知：「编码」对话里一句话说设备和理由、卡片设备标签「设备乙」、乙上有横幅", err, placed.Text)
+	wtPath := ""
+	if g := grantsOf(t, devB); len(g) > 0 {
+		for _, x := range g {
+			if x.WorktreeInfo != nil {
+				wtPath = x.WorktreeInfo.Path
+			}
+		}
+	}
+	err = nil
+	base := ""
+	if wtPath == "" || !strings.HasPrefix(wtPath, filepath.Join(work, "b")) {
+		err = fmt.Errorf("worktree %q", wtPath)
+	} else {
+		base = gitIn(wtPath, "rev-parse", "HEAD")
+		if base != remoteMain {
+			err = fmt.Errorf("worktree at %s, origin/main %s", base, remoteMain)
+		}
+	}
+	runLogRaw, _ := os.ReadFile(runLog)
+	if err == nil && !strings.Contains(string(runLogRaw), "/poteto-mode") {
+		err = fmt.Errorf("乙's Codex never got the plan brief")
+	}
+	r.step("worktree 开在乙的数据目录里，基线是 origin/main（不是乙的本地 HEAD）；计划的说明在乙的 Codex 里跑，回报经 remote.hand.idle 回到甲的引擎", err,
+		fmt.Sprintf("%s @ %.8s", filepath.Base(wtPath), base))
+	if err != nil {
+		return
+	}
+	gate := ""
+	conv, _ := devA.BotConversation(A, "code")
+	for _, m := range conv.Messages {
+		if strings.HasPrefix(m.ID, "codegate:") {
+			gate = m.ID
+		}
+	}
+	if gate == "" {
+		err = errors.New("no start card in 编码's conversation")
+	} else {
+		err = devA.BotCardAction(ctx, A, "code", gate, "start")
+	}
+	pushed := ""
+	if err == nil {
+		err = waitFor(func() bool {
+			out, _ := exec.Command("git", "--git-dir", origin, "rev-parse", "--verify", "-q", "refs/heads/feat/login-empty-password").Output()
+			pushed = strings.TrimSpace(string(out))
+			return pushed != ""
+		}, 300*time.Second)
+	}
+	runLogRaw, _ = os.ReadFile(runLog)
+	if err == nil && (!strings.Contains(string(runLogRaw), "阶段：实现与自检") || !strings.Contains(string(runLogRaw), "你是独立审查者")) {
+		err = fmt.Errorf("乙's Codex log: %.400s", runLogRaw)
+	}
+	mainNow, _ := exec.Command("git", "--git-dir", origin, "rev-parse", "main").Output()
+	if err == nil && strings.TrimSpace(string(mainNow)) != remoteMain {
+		err = fmt.Errorf("origin main moved")
+	}
+	if err != nil {
+		b, _ := json.Marshal(cardOn())
+		err = fmt.Errorf("%w; card %s", err, b)
+	}
+	r.step("在「编码」对话里点「开工」：实现、提交、独立审查都在乙上做，乙用自己的 git 凭据把分支推到远端（没装 GitHub 插件，只推分支）；远端 main 没动", err,
+		fmt.Sprintf("feat/login-empty-password = %.8s", pushed))
+
+	// ---- 3. the organisation: distributed bots and 编码's instance
+	orgPub, orgPriv, _ := ed25519.GenerateKey(nil)
+	tmp := &bots.Store{Dir: filepath.Join(work, "org-src"), Device: "org"}
+	if _, err := tmp.Put(bots.Def{ID: "standup", Name: "站会", Signature: "每天早上汇总昨天的进展", Source: bots.SourceSelf, Triggers: []bots.Trigger{{Kind: "chat"}}}, "---\nname: 站会\n---\n你是站会。"); err != nil {
+		t.Fatal(err)
+	}
+	ob, _ := tmp.Get("standup")
+	os.MkdirAll(filepath.Join(ob.Dir, "examples"), 0o700)
+	os.WriteFile(filepath.Join(ob.Dir, "examples", "hi.md"), []byte("---\ntrigger: chat\ninput: 早\nexpect: 站会\n---\n"), 0o600)
+	orgPkg, _, err := tmp.Export("standup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(orgPkg)
+	_, evil, _ := ed25519.GenerateKey(nil)
+	bad, _, _ := func() ([]byte, string, error) {
+		tmp.Put(bots.Def{ID: "intruder", Name: "冒名", Source: bots.SourceSelf, Triggers: []bots.Trigger{{Kind: "chat"}}}, "---\nname: 冒名\n---\n你是冒名。")
+		ib, _ := tmp.Get("intruder")
+		os.MkdirAll(filepath.Join(ib.Dir, "examples"), 0o700)
+		os.WriteFile(filepath.Join(ib.Dir, "examples", "hi.md"), []byte("---\ntrigger: chat\ninput: 早\nexpect: 冒名\n---\n"), 0o600)
+		return tmp.Export("intruder")
+	}()
+	badSum := sha256.Sum256(bad)
+	policy := map[string]any{
+		"_snapshot":      map[string]any{"org_id": "org-e2e", "policy_version": 1},
+		"alcove_plugins": map[string]any{"org_public_keys": []string{base64.StdEncoding.EncodeToString(orgPub)}},
+		"alcove_bots": map[string]any{"bots": []any{
+			map[string]any{"package": base64.StdEncoding.EncodeToString(orgPkg), "sig": base64.StdEncoding.EncodeToString(ed25519.Sign(orgPriv, sum[:]))},
+			map[string]any{"package": base64.StdEncoding.EncodeToString(bad), "sig": base64.StdEncoding.EncodeToString(ed25519.Sign(evil, badSum[:]))},
+		}},
+	}
+	writePolicy(devA, policy)
+	devA.PumpBots(ctx)
+	var orgPage bots.Page
+	for _, p := range devA.BotImportPages() {
+		if p.ID == "standup" {
+			orgPage = p
+		}
+		if p.ID == "intruder" {
+			err = errors.Join(err, errors.New("the badly signed bot is offered"))
+		}
+	}
+	if err == nil && (orgPage.Source != bots.SourceOrg || orgPage.Draft != "org:standup") {
+		err = fmt.Errorf("org page %+v", orgPage)
+	}
+	var orgBot bots.Bot
+	if err == nil {
+		orgBot, err = devA.ConfirmBotImport(ctx, orgPage.Draft, orgPage.Stamp, nil)
+	}
+	if err == nil {
+		ct, ok := contactOf(devA, A, "org:standup")
+		infos, _ := devA.BotInfos()
+		var info sidecar.BotInfo
+		for _, i := range infos {
+			if i.ID == "org:standup" {
+				info = i
+			}
+		}
+		switch {
+		case !ok || ct.Source != bots.SourceOrg:
+			err = fmt.Errorf("contact %+v", ct)
+		case !strings.HasPrefix(orgBot.Dir, filepath.Join(devA.Layout.Root, app.OrgBotDir, "bots")) || !info.Org:
+			err = fmt.Errorf("dir %s info %+v", orgBot.Dir, info)
+		}
+	}
+	r.step("甲加入组织：策略下发两个 bot，用组织密钥签名的「站会」出确认页（来源「组织」），签名对不上的「冒名」不出现；确认后联系人里来源「组织」，文件夹在 bot-org/bots/ 下，交给大脑时标 org", err,
+		fmt.Sprintf("%s · %s", orgPage.Origin, orgBot.Dir))
+
+	// 编码's organisation instance.
+	devA.SendToBot(ctx, "", "code", "记住暗号")
+	_, err = botReply(devA, A, "code", "记住了暗号", 180*time.Second)
+	r.step("主人自己的「编码」记下一条记忆（暗号）", err, "")
+	orgCard, err := devA.CreateOrgCard(ctx, app.CardInput{Title: "组织 Issue #12：登录页 500（代码类）", Body: "项目 login，Issue 12，派给我", Assignee: "code"})
+	if err == nil {
+		err = waitFor(func() bool {
+			conv, _ := devA.BotConversation(A, app.OrgCodeID)
+			for _, m := range conv.Messages {
+				if strings.Contains(m.Text, "暗号") {
+					return true
+				}
+			}
+			return false
+		}, 300*time.Second)
+	}
+	orgReqs := bm.requests("org-code")
+	var answer string
+	if conv, _ := devA.BotConversation(A, app.OrgCodeID); len(conv.Messages) > 0 {
+		answer = conv.Messages[len(conv.Messages)-1].Text
+	}
+	if err == nil {
+		all := strings.Join(orgReqs, "\n")
+		switch {
+		case len(orgReqs) == 0 || !strings.Contains(all, baselineBit):
+			err = fmt.Errorf("org requests %d", len(orgReqs))
+		case strings.Contains(all, codeCanary):
+			err = errors.New("the owner's SOUL for 编码 in the instance's request")
+		case strings.Contains(all, codeSecret) || !strings.Contains(answer, "不知道"):
+			err = fmt.Errorf("the owner's 编码's memory reached the instance: %q", answer)
+		}
+	}
+	r.step("组织 Index 把代码类 Issue 派给编码的组织实例：请求里是第一方默认 SOUL 加底线、没有主人改的 SOUL；它查暗号查不到主人「编码」的记忆", err, answer)
+	err = nil
+	it := app.BoardItem{}
+	for _, x := range devA.BoardView() {
+		if x.ID == orgCard.ID {
+			it = x
+		}
+	}
+	if _, listed := contactOf(devA, A, app.OrgCodeID); listed || it.AssigneeName != app.OrgCodeName || !it.ReadOnly {
+		err = fmt.Errorf("board item %+v, listed %t", it, listed)
+	}
+	if _, perr := devA.Board.Get(orgCard.ID); err == nil && perr == nil {
+		err = errors.New("the org card is in the owner's board file")
+	}
+	if _, oerr := os.Stat(filepath.Join(devA.Layout.Root, app.OrgBotDir, "board", "cards.json")); err == nil && oerr != nil {
+		err = oerr
+	}
+	r.step("看板上这张卡片的负责人是「编码（组织）」、只读；联系人里没有它；卡片存在 bot-org/ 下而不是主人的看板文件里", err, it.AssigneeName)
+
+	// The executors are processes of 乙: none outlives the instances.
+	devA.Close()
+	devB.Close()
+	err = nil
+	for _, pid := range pidsIn(pidFile) {
+		if waitFor(func() bool { return !pidAlive(pid) }, 20*time.Second) != nil {
+			err = errors.Join(err, fmt.Errorf("codex %d still running", pid))
+		}
+	}
+	r.step("结束：两台实例关闭，乙上的 Codex 进程都已退出", err, fmt.Sprint(pidsIn(pidFile)))
+}
+
+func b6FirstLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	if len([]rune(s)) > 80 {
+		s = string([]rune(s)[:80]) + "…"
+	}
+	return s
+}
+
+// grantsOf reads a device's workspace task grants.
+func grantsOf(t *testing.T, a *app.App) []app.TaskGrant {
+	raw, err := os.ReadFile(a.Layout.TaskGrants())
+	if err != nil {
+		return nil
+	}
+	var g []app.TaskGrant
+	json.Unmarshal(raw, &g)
+	return g
+}

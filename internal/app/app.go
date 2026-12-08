@@ -333,6 +333,14 @@ type App struct {
 	// (botmaker.go).
 	Workshop *bots.Workshop
 	maker    makerState
+	// OrgBots, OrgBoard and OrgChats are the organisation's bots, their
+	// cards and conversations, under bot-org/ (botshare.go); imports and
+	// orgIncoming are the packages waiting on the add-contact page.
+	OrgBots     *bots.Store
+	OrgBoard    *board.Store
+	OrgChats    *bots.Chats
+	imports     *bots.Workshop
+	orgIncoming *bots.Workshop
 	// hands are cards' hands: the ones this device runs (for its own cards
 	// or another device's) and the stops waiting for a device (hands.go).
 	hands handsState
@@ -448,10 +456,10 @@ func New(cfg Config) (*App, error) {
 			CancelRuntime:     a.cancelPluginRuntime,
 			Attach:            a.attachWorkspace,
 			Detach:            a.detachWorkspace,
-			PromptSession:     a.promptForPlugin,
-			CancelSession:     a.cancelForPlugin,
+			PromptSession:     a.promptSession,
+			CancelSession:     a.cancelSession,
 			StartTask:         a.startTask,
-			Delivery:          a.delivery,
+			Delivery:          handDelivery{a: a, inner: a.delivery},
 			KeychainRef:       a.keychainRef,
 			Log:               a.pluginLog,
 			Market:            market{a},

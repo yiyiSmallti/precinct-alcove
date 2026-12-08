@@ -755,7 +755,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		return a.applyCardAction(ctx, req)
 
 	case mesh.MethodSandboxOpen, mesh.MethodSandboxExec, mesh.MethodSandboxRead, mesh.MethodSandboxWrite,
-		mesh.MethodSandboxList, mesh.MethodSandboxClose, mesh.MethodTaskStart, mesh.MethodHandsList, mesh.MethodHandEnded:
+		mesh.MethodSandboxList, mesh.MethodSandboxClose, mesh.MethodTaskStart, mesh.MethodHandsList, mesh.MethodHandEnded,
+		mesh.MethodTaskInput, mesh.MethodWorktree, mesh.MethodHandIdle:
 		return a.remoteHand(ctx, peer, method, params)
 
 	default:

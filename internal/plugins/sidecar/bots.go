@@ -37,8 +37,8 @@ func botsRequest(ctx context.Context, svc BotService, plugin, method string, raw
 			By   string    `json:"by"`
 			Card CardInput `json:"card"`
 		}
-		if err := json.Unmarshal(raw, &q); err != nil || (q.By != "index" && !strings.HasPrefix(q.By, "bot:")) {
-			return nil, invalid(errors.New(`cards.create needs by ("index" or "bot:<id>") and card`))
+		if err := json.Unmarshal(raw, &q); err != nil || (q.By != "index" && q.By != "org:index" && !strings.HasPrefix(q.By, "bot:")) {
+			return nil, invalid(errors.New(`cards.create needs by ("index", "org:index" or "bot:<id>") and card`))
 		}
 		c, err := svc.CreateCard(ctx, plugin, q.By, q.Card)
 		if err != nil {
@@ -95,6 +95,30 @@ func (m *Manager) botsPlugin() *plugin {
 		}
 	}
 	return nil
+}
+
+// BotCardAction forwards a click on a card in a bot's conversation to the
+// bots' brain, which posted it; the host has checked the card is there.
+func (m *Manager) BotCardAction(ctx context.Context, contributionID, action string, payload json.RawMessage) error {
+	p := m.botsPlugin()
+	if p == nil {
+		return ErrNotRunning
+	}
+	c := p.conn()
+	if c == nil {
+		return ErrNotRunning
+	}
+	return c.Call(ctx, "onUiAction", map[string]any{"contributionId": contributionID, "action": action, "payload": payload}, nil)
+}
+
+// IsBotsBrain reports whether plugin is a running plugin holding bots.
+func (m *Manager) IsBotsBrain(plugin string) bool {
+	for _, p := range m.running("bots") {
+		if p.name == plugin {
+			return true
+		}
+	}
+	return false
 }
 
 // HasBotsBrain reports whether a plugin holding bots is running.
