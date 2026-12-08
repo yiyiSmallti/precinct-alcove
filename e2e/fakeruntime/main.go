@@ -12,6 +12,14 @@
 // starts with "#script" is a list of file operations done in the working
 // directory before the turn (runScript): the scripted executor of the
 // session-layer e2e (ADR 0015).
+//
+// As a native executor (ADR 0011 handover, ADR 0014 phase 2) it keeps an
+// agent session per session: session/resume with agentSessionId adopts
+// one and answers it back (without, it answers the one it has),
+// session/release lets it go; both are noted in FAKE_RUNTIME_LOG. A
+// prompt to a session with an agent session runs FAKE_RUNTIME_AGENT
+// -p --resume <agent session> <text> in the working directory, as the
+// claude-code adapter runs claude.
 package main
 
 import (
@@ -19,6 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,10 +39,20 @@ import (
 )
 
 type handler struct {
-	conn *jsonrpc.Conn
-	mu   sync.Mutex
-	busy map[string]time.Time // session -> idle at
-	cwd  string
+	conn  *jsonrpc.Conn
+	mu    sync.Mutex
+	busy  map[string]time.Time // session -> idle at
+	cwd   string
+	agent map[string]string // session -> agent session
+}
+
+func (h *handler) log(line string) {
+	if f := os.Getenv("FAKE_RUNTIME_LOG"); f != "" {
+		if fh, err := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			fh.WriteString(line + "\n")
+			fh.Close()
+		}
+	}
 }
 
 func (h *handler) Request(_ context.Context, method string, params json.RawMessage) (any, error) {
@@ -79,6 +98,16 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 			}
 			os.WriteFile(filepath.Join(dir, "out-"+req.SessionID+".txt"), []byte(text), 0o644)
 		}
+		h.mu.Lock()
+		agentSession, dir := h.agent[req.SessionID], h.cwd
+		h.mu.Unlock()
+		if bin := os.Getenv("FAKE_RUNTIME_AGENT"); bin != "" && agentSession != "" {
+			cmd := exec.Command(bin, "-p", "--resume", agentSession, text)
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				h.log(fmt.Sprintf("agent-error %s %v %s", req.SessionID, err, out))
+			}
+		}
 		if strings.HasPrefix(text, "#script\n") {
 			h.mu.Lock()
 			dir := h.cwd
@@ -119,6 +148,34 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 			time.Sleep(20 * time.Millisecond)
 		}
 	case "session/resume":
+		var req struct {
+			SessionID      string `json:"sessionId"`
+			AgentSessionID string `json:"agentSessionId"`
+		}
+		json.Unmarshal(params, &req)
+		h.mu.Lock()
+		if h.agent == nil {
+			h.agent = map[string]string{}
+		}
+		if req.AgentSessionID != "" {
+			h.agent[req.SessionID] = req.AgentSessionID
+		}
+		got := h.agent[req.SessionID]
+		h.mu.Unlock()
+		h.log(fmt.Sprintf("resume %s %s %d", req.SessionID, got, time.Now().UnixNano()))
+		if got == "" {
+			return map[string]any{"sessionId": req.SessionID}, nil
+		}
+		return map[string]any{"sessionId": req.SessionID, "agentSessionId": got}, nil
+	case "session/release":
+		var req struct {
+			SessionID string `json:"sessionId"`
+		}
+		json.Unmarshal(params, &req)
+		h.mu.Lock()
+		got := h.agent[req.SessionID]
+		h.mu.Unlock()
+		h.log(fmt.Sprintf("release %s %s %d", req.SessionID, got, time.Now().UnixNano()))
 		return map[string]any{}, nil
 	case "session/cancel":
 		// A cancelled turn ends now, as a real runtime's does.

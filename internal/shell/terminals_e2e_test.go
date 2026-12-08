@@ -476,8 +476,17 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	}
 	r.step("5", "「去终端」处理后回到对话视图，提示消失", err, shot("claude-banner-cleared"))
 
+	// Phase 2 puts the choice on a card; 在终端里回答 leaves it to the TUI.
 	send("提问一下")
-	err = wait("the question's banner", func() bool { return ctk.term.needsTerminal && ctk.term.why == "在终端里回答它的提问" })
+	err = wait("the question card", func() bool { _, qs := v.pending(ctk); return len(qs) == 1 })
+	if err == nil {
+		err = tt.Click("在终端里回答")
+	}
+	if err == nil {
+		err = wait("the question's banner", func() bool {
+			return ctk.term.needsTerminal && ctk.term.why == "在终端里回答它的提问" && termView(ctk) == viewTerminal
+		})
+	}
 	question := shot("claude-question-needs-terminal")
 	if err == nil {
 		ctk.term.term.Send([]byte("2"))
@@ -485,7 +494,10 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 			return !ctk.term.needsTerminal && hasEntry(ctk, events.Assistant, "收到：提问一下") && strings.Contains(fakeLog("claude.input"), "CHOICE 2")
 		})
 	}
-	r.step("5", "TUI 自己的选择题（AskUserQuestion 的 PreToolUse）出「需要在终端里操作」，在终端里答完（PostToolUse）提示消失", err, question, shot("claude-question-answered"))
+	r.step("5", "选择题（AskUserQuestion 的 PreToolUse）卡片上点「在终端里回答」：hook 不给结论，切到终端出「需要在终端里操作」，在终端里答完（PostToolUse）提示消失", err, question, shot("claude-question-answered"))
+	if termView(ctk) == viewTerminal {
+		tt.Click("切到对话视图")
+	}
 
 	// ── 6. A transcript Alcove cannot read ───────────────────────────────
 	t.Setenv("FAKE_TERM_FORMAT", "garbage")

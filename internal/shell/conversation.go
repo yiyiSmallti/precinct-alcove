@@ -161,6 +161,17 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}, func() {
 		s.taskMeta(c, pal, v, tk)
 	}, func() {
+		if why := s.handoverBlocked(v, tk); why != "-" {
+			// ADR 0011「在终端里接手」: the user's own terminal on this
+			// agent session; the task takes no input meanwhile.
+			b := flatButton(c, "在终端里打开").Tooltip("在你自己的终端里接着这个会话，期间任务不接收别的输入")
+			if why != "" {
+				b.Tooltip(why)
+			}
+			if b.Clicked() {
+				s.openInTerminal(v, tk)
+			}
+		}
 		s.filesChip(c, pal, v, tk)
 		s.browserToggle(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
@@ -241,11 +252,17 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				questionCard(c, pal, q)
 			}
 			s.sessionNotice(c, v)
+			held := tk.meta.HeldBy != ""
+			if held {
+				noteBar(c, pal, icTerminal, "你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。", "去终端", func() {
+					s.openTask(v, tk.meta.HeldBy)
+				})
+			}
 			var onStop func()
 			if sess.Running() && !tk.stopping {
 				onStop = func() { s.stop(v, tk) }
 			}
-			s.composer(c, pal, v, tk, &tk.input, "补充要求或继续追问…", 1, tk.starting, func(text string) {
+			s.composer(c, pal, v, tk, &tk.input, "补充要求或继续追问…", 1, tk.starting || held, func(text string) {
 				s.send(v, tk, text)
 			}, onStop)
 		})
@@ -386,9 +403,19 @@ func messageBox(c *ui.Context, pal *palette, input *string, placeholder string, 
 	messageBoxState(c, pal, input, placeholder, lines, busy, send, stop, controls, false)
 }
 
+// refocusInput is the composer to give the keyboard back to in the next
+// frame, its caret at the end (UI thread); composerGen counts how often
+// each was, its editor made anew each time (the only way to move a caret).
+var (
+	refocusInput *string
+	composerGen  = map[*string]int{}
+)
+
 func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), controls func(), disabled bool) {
 	t := c.Theme()
-	box := ui.Column(c).Padding(12, 10, 10, 14).Gap(8).Radius(16).Background(pal.content).Transition(fade)
+	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
+	// typed) must not take the typing away.
+	box := ui.Column(c).Key("message-box").Padding(12, 10, 10, 14).Gap(8).Radius(16).Background(pal.content).Transition(fade)
 	// Typing lights the box in the accent.
 	focused := box.FocusWithin()
 	if focused {
@@ -400,8 +427,19 @@ func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder str
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
 		// own Enter never reaches it.
-		ui.TextArea(c, input).Placeholder(placeholder).Label("消息").Disabled(disabled).Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(14).Lines(lines, 10).MinHeight(0).
-			OnTextKey(func(k ui.TextKey) bool {
+		refocus := refocusInput == input
+		if refocus {
+			// Something put text in for the user (a command from the 「/」
+			// menu): typing goes on here, after it.
+			composerGen[input]++
+			refocusInput = nil
+		}
+		ui.Column(c).Key(composerGen[input]).MinHeight(0).Children(func() {
+			area := ui.TextArea(c, input).Placeholder(placeholder).Label("消息").Disabled(disabled).Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(14).Lines(lines, 10).MinHeight(0)
+			if refocus {
+				area.Focus()
+			}
+			area.OnTextKey(func(k ui.TextKey) bool {
 				if k.Key != ui.KeyEnter || k.Mods != 0 {
 					return false
 				}
@@ -411,6 +449,7 @@ func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder str
 				}
 				return true
 			})
+		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			if controls != nil {
 				controls()
@@ -449,9 +488,14 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 		e := es[i]
 		switch e.Kind {
 		case events.User:
-			ui.Row(c).Key(e.Key).Children(func() {
-				ui.Spacer(c)
-				ui.Text(c, e.Text).FontSize(14).LineHeight(1.5).Selectable().Padding(10, 15).Radius(18, 18, 6, 18).Background(pal.userMsg).MaxWidth(540)
+			ui.Column(c).Key(e.Key).Gap(6).Children(func() {
+				s.entryThumbs(c, e)
+				if e.Text != "" {
+					ui.Row(c).Children(func() {
+						ui.Spacer(c)
+						ui.Text(c, e.Text).FontSize(14).LineHeight(1.5).Selectable().Padding(10, 15).Radius(18, 18, 6, 18).Background(pal.userMsg).MaxWidth(540)
+					})
+				}
 			})
 			i++
 		case events.Assistant:

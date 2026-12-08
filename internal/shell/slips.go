@@ -154,6 +154,18 @@ func questionCard(c *ui.Context, pal *palette, q *question) {
 			})
 		}
 		ui.Row(c).Padding(2, 0, 0).Children(func() {
+			if q.term != nil {
+				// A terminal session's: its own dialog can take it instead.
+				defer func() {
+					ui.Spacer(c)
+					if flatButton(c, "在终端里回答").Clicked() {
+						select {
+						case q.answer <- nil:
+						default:
+						}
+					}
+				}()
+			}
 			if !ui.PrimaryButton(c, "提交").Clicked() {
 				return
 			}
