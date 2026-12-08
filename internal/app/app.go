@@ -126,6 +126,11 @@ type Config struct {
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
+	// TrialWait is how long a test-run case of 造 bot waits for the
+	// trial bot's answer; TrialQuiet ends the wait once answers stop
+	// coming. Zero is DefaultTrialWait, DefaultTrialQuiet.
+	TrialWait  time.Duration
+	TrialQuiet time.Duration
 }
 
 // Settings are Alcove's own preferences (settings.json).
@@ -324,6 +329,10 @@ type App struct {
 	Board *board.Store
 	Chats *bots.Chats
 	bots  botsState
+	// Workshop is 造 bot's draft area; maker its interviews and trials
+	// (botmaker.go).
+	Workshop *bots.Workshop
+	maker    makerState
 	// hands are cards' hands: the ones this device runs (for its own cards
 	// or another device's) and the stops waiting for a device (hands.go).
 	hands handsState

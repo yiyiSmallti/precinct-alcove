@@ -173,11 +173,15 @@ type secretValue struct{ name, env, value string }
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// trialPattern is the id of a bot draft being test-run (bots.TrialPrefix):
+// a leading dot, then a plain bot id, so never "." or "..".
+var trialPattern = regexp.MustCompile(`^\.trial-[a-z0-9][a-z0-9-]{0,39}$`)
+
 // Open starts a sandbox for pol. onEnd (may be nil) runs once when the
 // sandbox closes or fails; the board marks the card failed with
 // Status.Reason when the wall-clock limit kills it.
 func (m *Manager) Open(ctx context.Context, pol Policy, onEnd func(Status)) (*Sandbox, error) {
-	if !idPattern.MatchString(pol.BotID) || !idPattern.MatchString(pol.CardID) {
+	if !(idPattern.MatchString(pol.BotID) || trialPattern.MatchString(pol.BotID)) || !idPattern.MatchString(pol.CardID) {
 		return nil, errors.New("botId 和 cardId 只能用字母、数字、点、横线和下划线")
 	}
 	plat, err := newPlatform(m.cfg)
