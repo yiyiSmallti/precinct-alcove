@@ -279,13 +279,23 @@ func (a *App) notifySession(owner string, rec sessexport.Record, reason string) 
 	})
 }
 
-// exportRuntimeExited writes what the runtime's conversations still held
-// and forgets their views.
+// exportRuntimeExited settles the runtime's conversations (an interrupted
+// reply is kept as far as it came), writes what they still held and
+// forgets their views.
 func (a *App) exportRuntimeExited(runtimeID string) {
 	a.exp.mu.Lock()
 	var gone []*expView
 	for k, v := range a.exp.views {
 		if v.runtime == runtimeID {
+			// The runtime is gone mid-turn or not: what streamed so far is
+			// all there will be, its subagents stopped, the turn over.
+			for _, e := range v.view.Entries {
+				e.Streaming = false
+			}
+			v.view.Exited()
+			if v.view.Running() {
+				v.view.Status = "idle"
+			}
 			gone = append(gone, v)
 			delete(a.exp.views, k)
 		}

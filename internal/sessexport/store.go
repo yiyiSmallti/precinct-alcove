@@ -203,7 +203,9 @@ func (s *Store) AppendEntries(ws, task string, base int, entries []events.Entry,
 			r.Hashes, r.EntrySeq = append(r.Hashes, h), append(r.EntrySeq, r.Seq)
 		}
 	}
-	if status != "" {
+	if status != "" && r.Status != StatusDone {
+		// An ended conversation stays ended: a later flush of its view
+		// (the runtime exiting) only adds what was left.
 		r.Status = status
 	}
 	r.UpdatedAt = now
