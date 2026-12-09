@@ -85,7 +85,7 @@ mygo 打出的 `.dmg` 窗口是白底，所以 `installer/build.sh` 让 mygo 跳
 - Windows 代码签名：`windows.certificate`（.pfx，口令在 `MYGO_WINDOWS_CERTIFICATE_PASSWORD`）。
 - 自动更新已配置：`updates` 指向本仓库 `yiyiSmallti/precinct-alcove`（0.1.6 起；0.1.1–0.1.5 指向 `yiyiSmallti/alcove-releases`，见下文过渡期），公钥写在 `mygo.json`。私钥是 `go tool mygo keygen` 在发布机上生成的 `~/Library/Application Support/mygo/update-keys/mygo-update.key`，不进仓库，另存一份到密码管理器；丢了它，已装的应用就再也收不到更新。`installer/build.sh` 自动读这个文件（或 `MYGO_UPDATER_PRIVATE_KEY`）。
 
-发一个版本：在 PR 里改 `mygo.json` 的 `version`，在 `CHANGELOG.md` 加同名的 `## <版本>` 一节（即更新窗口里的说明），合并后在 `main` 上打 tag 推上去：
+发一个版本：在 PR 里改 `mygo.json` 的 `version`，在 `CHANGELOG.md` 加同名的 `## <版本>` 一节（即更新窗口里的说明），合并即发版。`main` 上 `mygo.json` 有改动时，`.github/workflows/release.yml` 自动跑：这个版本还没有 tag 就在合并提交上打 `v<版本>` 并接着发布；已有 tag 就什么都不做。手动推 tag 也仍然可以：
 
 ```sh
 git tag v<版本> origin/main && git push origin v<版本>
