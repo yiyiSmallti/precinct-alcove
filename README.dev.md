@@ -69,7 +69,7 @@ ALCOVE_SIGN="Apple Development: …" installer/build.sh   # 用固定证书签�
 
 每个平台的运行时位于 `resources/<平台>/runtime/`。执行 `installer/stage-runtime.sh` 时，脚本校验官方 Node 24 归档的 SHA-256，把 Index 复制到 `index/`，并按目标平台将 `@earendil-works/pi-ai@1.8.0` 和 Index 的依赖安装到 `node_modules/`。可用 `PRECINCT_INDEX_DIR` 指定 Index 源码，默认取相邻的 `../precinct-index`。开发时可用 `ALCOVE_RUNTIME_MODULES` 指定运行时依赖目录。
 
-`installer/stage-plugins.sh` 从 `DOVETAIL_DIR` 构建 dovetail、daily、cloister，从 `RUNTIMES_DIR` 构建 pi、codex、dsh。两者默认取相邻的 `../precinct-dovetail` 和 `../precinct-runtimes`。六个 tgz 使用同一把第一方私钥签名，随各自的 `.tgz.sig` 放入 `runtime/plugins/`。dsh 插件只带适配器、边车和 bridge，首次使用时可下载校验后的 dsh 本体或选择已安装的本机命令。
+`installer/stage-plugins.sh` 从 `DOVETAIL_DIR` 构建 dovetail、daily、cloister，从 `RUNTIMES_DIR` 构建 pi、codex、dsh，从 `PSTACK_DIR` 打包 pstack（Mason 的编码方法；没有上游检出时按 `upstream.json` 拉取固定提交）。三者默认取相邻的 `../precinct-dovetail`、`../precinct-runtimes` 和 `../precinct-pstack`。七个 tgz 使用同一把第一方私钥签名，随各自的 `.tgz.sig` 放入 `runtime/plugins/`。dsh 插件只带适配器、边车和 bridge，首次使用时可下载校验后的 dsh 本体或选择已安装的本机命令。
 
 mygo 打出的 `.dmg` 窗口是白底，所以 `installer/build.sh` 让 mygo 跳过 `.dmg`（`-skip-dmg`），再用 `installer/dmg/relayout.sh` 从 `build/<平台>/Alcove.app` 按 `installer/dmg/settings.py` 打 `.dmg`：背景是 `installer/dmg/background.tiff`（改 `background.html` 后跑 `installer/dmg/render-background.sh` 重新渲染，需要 Chrome 和 `site/` 的依赖），应用本身和签名不动，SHA-256 写进 `build/SHA256SUMS`。用到的 dmgbuild 装在 `~/.cache/alcove-dmgbuild`。`ALCOVE_UPLOAD=1` 时 mygo 在打包中就上传，仍由 mygo 打 `.dmg`，保留它的窗口。
 
