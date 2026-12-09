@@ -494,8 +494,11 @@ func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
 	reqID := "term-ask-" + shortRandHex(6)
 	if h.a.Mesh == nil || h.a.Mesh.Controllers() == 0 {
 		h.mu.Lock()
-		h.askedInTerminalLocked(t, reqID, tool, callID, payload.Input, t.repoSession)
+		unknown := h.askedInTerminalLocked(t, reqID, tool, callID, payload.Input, t.repoSession)
 		h.mu.Unlock()
+		if unknown != nil {
+			t.rec.Decide(*unknown) // within the hook: the end waits for it
+		}
 		hk.Abstain()
 		return
 	}
@@ -554,13 +557,18 @@ func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
 		m.SessionID = session
 		reason := termsess.PermissionReason(tool, payload.Input)
 		h.ledgerWrite(t, func() { h.a.ExportTerminalDecision(t.ws, t.id, dec, reason, m) })
-	} else {
-		h.askedInTerminalLocked(t, reqID, tool, callID, payload.Input, session)
+	}
+	var unknown *termsess.Decision
+	if outcome == "" {
+		unknown = h.askedInTerminalLocked(t, reqID, tool, callID, payload.Input, session)
 	}
 	if !t.exiting && !t.exited {
 		t.status, t.why = "running", ""
 	}
 	h.mu.Unlock()
+	if unknown != nil {
+		t.rec.Decide(*unknown) // within the hook: the end waits for it
+	}
 	if outcome != "" {
 		t.rec.Decide(dec)
 		hk.Answer(termsess.PermissionAnswer(outcome == "allow", "用户在 Alcove 里拒绝了这一步"))
@@ -979,15 +987,17 @@ func (h *HostTerminals) exportTurnLocked(t *hostTerm) {
 
 // askedInTerminalLocked keeps a request the program asks in its own
 // terminal, to settle from the transcript by its call's id; one without an
-// id (some agents omit it) is unknown at once. The caller holds h.mu.
-func (h *HostTerminals) askedInTerminalLocked(t *hostTerm, reqID, tool, callID string, input json.RawMessage, session string) {
+// id (some agents omit it) is unknown at once: its decisions.jsonl row is
+// returned for the caller to write once it let go of h.mu, still within
+// its hook (counted in ended). The caller holds h.mu.
+func (h *HostTerminals) askedInTerminalLocked(t *hostTerm, reqID, tool, callID string, input json.RawMessage, session string) *termsess.Decision {
 	p := hostPending{reqID: reqID, tool: tool, callID: callID, input: input, session: session}
 	if callID != "" {
 		t.pending = append(t.pending, p)
-		return
+		return nil
 	}
 	dec := h.terminalDecisionLocked(t, p, "unknown")
-	go t.rec.Decide(dec)
+	return &dec
 }
 
 // terminalDecisionLocked records p answered in the terminal with outcome in

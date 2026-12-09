@@ -1500,21 +1500,45 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 		}
 	}
 	if err == nil {
+		// A request without the call's id is unknown at once: its row is in
+		// decisions.jsonl before claude has the hook's answer.
+		asked := strings.Count(fakeLog("claude.decisions"), "hook=\n")
+		err = terms.RemoteTerminalSend(ctx, ws.ID, h6, "宿主权限无ID")
+		if err == nil {
+			err = waitFor("claude to ask in its terminal", func() bool { return strings.Count(fakeLog("claude.decisions"), "hook=\n") > asked })
+		}
+		if err == nil {
+			b, _ := os.ReadFile(filepath.Join(a.TerminalDir(h6), "decisions.jsonl"))
+			if !strings.Contains(string(b), `"outcome":"unknown"`) {
+				err = fmt.Errorf("decisions.jsonl when claude had the hook's answer: %s", b)
+			}
+		}
+		if err == nil {
+			err = terms.Input(h6, []byte("n"))
+		}
+		if err == nil {
+			err = waitFor("the unknown approval in the ledger", func() bool {
+				pg, err := read(h6Repo, "")
+				return err == nil && len(approvals(pg)) == 3
+			})
+		}
+	}
+	if err == nil {
 		hostAsk, err = read(h6Repo, "19-host-approvals.json")
 	}
 	if err == nil {
 		ap := approvals(hostAsk)
 		switch {
-		case len(ap) != 2:
+		case len(ap) != 3:
 			err = fmt.Errorf("approvals %v", ap)
-		case ap[0]["outcome"] != "deny" || ap[1]["outcome"] != "allow" || ap[0]["answeredIn"] != "terminal" || ap[1]["answeredIn"] != "terminal":
-			err = fmt.Errorf("outcomes %v / %v", ap[0], ap[1])
+		case ap[0]["outcome"] != "deny" || ap[1]["outcome"] != "allow" || ap[2]["outcome"] != "unknown" || ap[0]["answeredIn"] != "terminal" || ap[1]["answeredIn"] != "terminal":
+			err = fmt.Errorf("outcomes %v / %v / %v", ap[0], ap[1], ap[2])
 		case ap[0]["reason"] != "" || ap[1]["reason"] != "":
 			err = fmt.Errorf("reasons %q / %q, want the window's (the tool gave none)", ap[0]["reason"], ap[1]["reason"])
 		}
 	}
 	terms.HangUpWorkspace(ws.ID)
-	r.step("19", "常驻宿主没有可问的窗口或手机，claude 在自己的终端里问权限：先答 n 再答 y；按调用 id 从转录判定（toolDenialKind=user-rejected 为 deny），台账记 deny、allow，answeredIn=terminal，reason 与窗口一致", err, "19-host-approvals.json")
+	r.step("19", "常驻宿主没有可问的窗口或手机，claude 在自己的终端里问权限：先答 n 再答 y；按调用 id 从转录判定（toolDenialKind=user-rejected 为 deny），台账记 deny、allow，answeredIn=terminal，reason 与窗口一致；不带调用 id 的请求当场记 unknown，claude 收到 hook 答复时 decisions.jsonl 里已有这一行", err, "19-host-approvals.json")
 }
 
 // onlyDiff checks a session that uploads only its manifest and the diff of

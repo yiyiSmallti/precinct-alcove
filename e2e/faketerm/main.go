@@ -383,7 +383,11 @@ func turn(text string, in chan byte) (code int, quit bool) {
 	if strings.Contains(text, "权限") {
 		input := map[string]any{"command": "rm -rf build"}
 		call := writeCall("Bash", input)
-		reply := hook("PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": call, "permission_suggestions": []any{}})
+		req := map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": call, "permission_suggestions": []any{}}
+		if strings.Contains(text, "无ID") {
+			delete(req, "tool_use_id") // as some agents send it
+		}
+		reply := hook("PermissionRequest", req)
 		var r struct {
 			Out struct {
 				Decision struct {
