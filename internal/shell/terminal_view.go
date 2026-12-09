@@ -459,6 +459,17 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	t := c.Theme()
 	ta := a.term
 	ink := pal.waiting
+	args := string(ta.input)
+	var m map[string]any
+	json.Unmarshal(ta.input, &m)
+	str := func(k string) string { x, _ := m[k].(string); return x }
+	cmd, oldStr, newStr, content, plan := str("command"), str("old_string"), str("new_string"), str("content"), str("plan")
+	rawArgs := ""
+	if cmd == "" && oldStr == "" && newStr == "" && content == "" && plan == "" && args != "" && args != "null" && args != "{}" {
+		rawArgs = prettyArgs(args)
+	}
+	collapsible := approvalCollapsible(a.req.Reason, cmd, oldStr, newStr, content, plan, rawArgs)
+	compact := collapsible && !a.expanded
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(ta.tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
@@ -466,27 +477,56 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 			ui.Text(c, toolVerb(ta.tool)).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 			ui.Spacer(c)
 			ui.Text(c, termsess.Title(ta.tk.meta.Terminal.Program)+" 在终端里请求").FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
+			if collapsible {
+				label := "展开详情"
+				if a.expanded {
+					label = "收起"
+				}
+				if quietButton(c, pal, label).Key("toggle").Height(24).Shrink(0).Clicked() {
+					a.expanded = !a.expanded
+				}
+			}
 		})
-		if a.req.Reason != "" {
-			ui.Text(c, a.req.Reason).FontSize(13.5).LineHeight(1.5).Selectable()
+		body := func() {
+			if a.req.Reason != "" {
+				txt := ui.Text(c, a.req.Reason).FontSize(13.5).LineHeight(1.5).Selectable()
+				if compact {
+					txt.MaxLines(2).Ellipsis("…")
+				}
+			}
+			switch {
+			case cmd != "" && compact:
+				terminalPreview(c, pal, clip(cmd, 2000))
+			case cmd != "":
+				terminal(c, pal, clip(cmd, 2000), "")
+			case oldStr != "" || newStr != "":
+				s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
+				if compact {
+					diffViewLines(c, pal, oldStr, newStr, 3)
+				} else {
+					diffView(c, pal, oldStr, newStr)
+				}
+			case content != "":
+				s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
+				if compact {
+					codeBoxPreview(c, pal, headLines(content, 30), true)
+				} else {
+					codeBox(c, pal, headLines(content, 30), true)
+				}
+			case plan != "" && compact:
+				codeBoxPreview(c, pal, clip(plan, 4000), false)
+			case plan != "":
+				codeBox(c, pal, clip(plan, 4000), false)
+			case rawArgs != "" && compact:
+				codeBoxPreview(c, pal, clip(rawArgs, 2000), true)
+			case rawArgs != "":
+				codeBox(c, pal, clip(rawArgs, 2000), true)
+			}
 		}
-		args := string(ta.input)
-		var m map[string]any
-		json.Unmarshal(ta.input, &m)
-		str := func(k string) string { x, _ := m[k].(string); return x }
-		switch {
-		case str("command") != "":
-			terminal(c, pal, clip(str("command"), 2000), "")
-		case str("old_string") != "" || str("new_string") != "":
-			s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
-			diffView(c, pal, str("old_string"), str("new_string"))
-		case str("content") != "":
-			s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
-			codeBox(c, pal, headLines(str("content"), 30), true)
-		case str("plan") != "":
-			codeBox(c, pal, clip(str("plan"), 4000), false)
-		case args != "" && args != "null" && args != "{}":
-			codeBox(c, pal, clip(prettyArgs(args), 2000), true)
+		if collapsible && a.expanded {
+			approvalScrollBody(c, body)
+		} else {
+			body()
 		}
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
 			if ui.PrimaryButton(c, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
