@@ -178,6 +178,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		go h.permission(t, hk)
 		return
 	}
+	turnEnded := false
 	h.mu.Lock()
 	t.ready = true
 	if p := hk.Field("transcript_path"); p != "" {
@@ -193,6 +194,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		}
 	case "Stop":
 		t.status = "idle"
+		turnEnded = true
 	case "Notification":
 		if hk.Field("notification_type") != "idle_prompt" {
 			t.status, t.why = "waiting", hk.Field("message")
@@ -201,6 +203,10 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 	h.mu.Unlock()
 	hk.Abstain()
 	h.push(t)
+	if turnEnded {
+		// The turn's last lines may have been read while it still ran.
+		h.exportTurn(t)
+	}
 }
 
 func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
@@ -356,7 +362,14 @@ func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 	case progstatus.Blocked:
 		t.status, t.why = "waiting", r.Message
 	default:
+		turnEnded := t.status == "running"
 		t.status, t.why = "idle", ""
+		h.mu.Unlock()
+		h.push(t)
+		if turnEnded {
+			h.exportTurn(t)
+		}
+		return
 	}
 	h.mu.Unlock()
 	h.push(t)
@@ -431,8 +444,8 @@ func (h *HostTerminals) follow(t *hostTerm) {
 		if changed {
 			snap = conversationSnapshot(t)
 			// The ledger takes the finished entries at a turn's end.
-			if t.status != "running" || final {
-				finished = finishedEntries(t.conv.Entries)
+			if t.status != "running" && !final {
+				finished = ledgerEntries(t.conv.Entries, true)
 			}
 		}
 		info := h.info(t)
@@ -453,13 +466,18 @@ func (h *HostTerminals) follow(t *hostTerm) {
 			// chunks, bounded), then the end of the session in the ledger.
 			for n := 0; n < 256 && read(true); n++ {
 			}
+			// The program ended: all its entries, a tool it never finished
+			// included (as a window's session exports them then).
 			h.mu.Lock()
-			finished := finishedEntries(t.conv.Entries)
+			all := ledgerEntries(t.conv.Entries, false)
+			unreadable := t.conv.Unreadable()
 			h.mu.Unlock()
-			if t.program != termsess.Shell && len(finished) > 0 {
-				h.a.ExportTerminalEntries(t.ws, t.id, 0, finished, t.ledgerMeta(), sessexport.StatusIdle)
+			if t.program != termsess.Shell && len(all) > 0 {
+				h.a.ExportTerminalEntries(t.ws, t.id, 0, all, t.ledgerMeta(), sessexport.StatusIdle)
 			}
-			h.a.ExportTerminalEnd(t.ws, t.id, t.dir, nil, t.program == termsess.Shell, true, t.ledgerMeta())
+			// A shell, or a transcript this version cannot read, leaves
+			// the ledger the folder's diff instead of a conversation.
+			h.a.ExportTerminalEnd(t.ws, t.id, t.dir, nil, t.program == termsess.Shell || unreadable, true, t.ledgerMeta())
 			return
 		case <-tick.C:
 			read(false)
@@ -476,12 +494,26 @@ func (t *hostTerm) ledgerMeta() sessexport.Meta {
 	return m
 }
 
-// finishedEntries is the finished prefix of a conversation's entries, as
-// the ledger takes them (no streaming text, no tool still running).
-func finishedEntries(es []*events.Entry) []events.Entry {
+// exportTurn hands the ledger t's finished entries, at a turn's end.
+func (h *HostTerminals) exportTurn(t *hostTerm) {
+	if t.program == termsess.Shell {
+		return
+	}
+	h.mu.Lock()
+	finished := ledgerEntries(t.conv.Entries, true)
+	h.mu.Unlock()
+	if len(finished) > 0 {
+		h.a.ExportTerminalEntries(t.ws, t.id, 0, finished, t.ledgerMeta(), sessexport.StatusIdle)
+	}
+}
+
+// ledgerEntries is a conversation's entries as the ledger takes them: while
+// the program lives (live), the finished prefix (no streaming text, no tool
+// still running); once it ended, all.
+func ledgerEntries(es []*events.Entry, live bool) []events.Entry {
 	var out []events.Entry
 	for _, e := range es {
-		if e.Streaming || e.Kind == events.Tool && !e.Done {
+		if live && (e.Streaming || e.Kind == events.Tool && !e.Done) {
 			break
 		}
 		c := *e
