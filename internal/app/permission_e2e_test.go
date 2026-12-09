@@ -26,7 +26,13 @@ import (
 )
 
 func TestPermissionTiers(t *testing.T) {
-	work := t.TempDir()
+	// The App's background writes may outlive Close by a moment: a
+	// TempDir's strict cleanup would fail the test over them.
+	work, err := os.MkdirTemp("", "perm-e2e-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(work) })
 	bin := filepath.Join(work, "fakeruntime")
 	build := exec.Command("go", "build", "-o", bin, "./e2e/fakeruntime")
 	build.Dir = filepath.Join("..", "..")
