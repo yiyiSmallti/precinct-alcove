@@ -106,8 +106,9 @@ type termState struct {
 	rec         *termsess.Records
 	dir         string // where the program runs
 	stop        chan struct{}
-	gen         int // counts launches; callbacks of an earlier one are dropped
-	starts      int // programs started, for the e2e's pid check
+	gen         int  // counts launches; callbacks of an earlier one are dropped
+	codexHooks  bool // wait for a hook identity before discovering a new rollout
+	starts      int  // programs started, for the e2e's pid check
 
 	launching bool
 	started   time.Time
@@ -158,12 +159,8 @@ type termState struct {
 }
 
 type termPending struct {
-	reqID, tool string
-	input       json.RawMessage
-	after       int // entries the conversation had when it was asked
-	// entry is the tool call asked about when the conversation already
-	// had it; its result decides, not a later call's.
-	entry *events.Entry
+	reqID, tool, callID string
+	input               json.RawMessage
 }
 
 type termChange struct{ code, path string }
@@ -171,14 +168,11 @@ type termChange struct{ code, path string }
 // termAsk is a permission request of a terminal session's hook, on an
 // approval card.
 type termAsk struct {
-	tk    *taskView
-	hook  *termsess.Hook
-	tool  string
-	input json.RawMessage
-	asked int // entries when asked
-	// entry is the unfinished call of tool the conversation already had
-	// when asked, or nil.
-	entry *events.Entry
+	tk     *taskView
+	hook   *termsess.Hook
+	tool   string
+	input  json.RawMessage
+	callID string
 }
 
 // isTerminal reports whether tk is a terminal session.
@@ -557,6 +551,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	ts.term, ts.hooks, ts.hist = term, server, nil
 	ts.starts++
+	ts.codexHooks = meta.Program == termsess.Codex && hookFile != ""
 	ts.started = time.Now()
 	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
 	ts.stop = make(chan struct{})
@@ -690,26 +685,33 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 	defer tick.Stop()
 	var tail *termsess.Tail
 	read := func() {
-		var path string
+		var path, agentID string
+		var active, waitForHook bool
 		s.now(func() {
-			if ts.gen == gen {
-				path = transcriptPath(tk, dir)
+			active = ts.gen == gen
+			if active {
+				path, agentID = transcriptPath(tk, dir), tk.meta.Terminal.AgentSession
+				waitForHook = ts.codexHooks && agentID == ""
 				if ts.tail != nil && ts.tail.Path == path {
 					tail = ts.tail
 				}
 			}
 		})
-		if path == "" && program == termsess.Codex {
-			if p, id := termsess.FindCodexTranscript(dir, since); p != "" {
-				path = p
-				s.post(func() {
-					if ts.gen == gen && tk.meta.Terminal.Transcript == "" {
-						tk.meta.Terminal.Transcript, tk.meta.Terminal.AgentSession = p, id
+		if active && path == "" && program == termsess.Codex && !waitForHook {
+			p, id := termsess.FindCodexTranscript(dir, since, agentID)
+			s.now(func() {
+				s.withLocalState(func() {
+					meta := tk.meta.Terminal
+					if p != "" && ts.gen == gen && meta.Transcript == "" && meta.AgentSession == agentID {
+						meta.Transcript, meta.AgentSession = p, id
 						s.saveTask(v, tk)
 						s.saveTerminalManifest(v, tk)
 					}
+					if ts.gen == gen {
+						path = transcriptPath(tk, dir)
+					}
 				})
-			}
+			})
 		}
 		if path == "" {
 			return
@@ -724,7 +726,7 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 		t := tail
 		s.post(func() {
 			s.withLocalState(func() {
-				if ts.gen != gen {
+				if ts.gen != gen || transcriptPath(tk, dir) != t.Path {
 					return
 				}
 				if ts.tail != t || reset {
@@ -776,10 +778,17 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		h.Abstain()
 		return
 	}
-	if h.Event != "SessionStart" && meta.Transcript == "" && meta.AgentSession == "" {
-		// Codex names its session at its first hook after startup.
-		if p, id := h.Field("transcript_path"), h.Field("session_id"); p != "" && id != "" {
-			meta.Transcript, meta.AgentSession = p, id
+	if meta.Program == termsess.Codex || h.Event == "SessionStart" || meta.AgentSession == "" && meta.Transcript == "" {
+		oldID, oldPath := meta.AgentSession, meta.Transcript
+		id, path := h.Field("session_id"), h.Field("transcript_path")
+		if id != "" && meta.AgentSession != id {
+			meta.AgentSession = id
+			meta.Transcript = "" // a different identity invalidates the previous path
+		}
+		if path != "" {
+			meta.Transcript = path
+		}
+		if oldID != meta.AgentSession || oldPath != meta.Transcript {
 			s.saveTask(v, tk)
 			s.saveTerminalManifest(v, tk)
 		}
@@ -788,14 +797,6 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 	case "SessionStart":
 		ts.sessionStarted = true
 		ts.needsTerminal, ts.why = false, ""
-		if p := h.Field("transcript_path"); p != "" && p != meta.Transcript {
-			meta.Transcript = p
-		}
-		if id := h.Field("session_id"); id != "" && meta.AgentSession != id {
-			meta.AgentSession = id
-		}
-		s.saveTask(v, tk)
-		s.saveTerminalManifest(v, tk)
 		s.notifyTerminalRemote(v, tk, false)
 		h.Abstain()
 	case "UserPromptSubmit":
@@ -858,7 +859,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		reqID := "term-ask-" + newID()[:12]
 		a := &approval{runtimeID: "terminal:" + tk.meta.ID, answer: make(chan string, 1), cancel: make(chan struct{}),
 			req:  alrt.ApprovalRequest{RequestID: reqID, SessionID: tk.meta.ID, ToolName: tool, Reason: permissionReason(tool, p.Input)},
-			term: &termAsk{tk: tk, hook: h, tool: tool, input: p.Input, asked: len(ts.conv.Entries), entry: openCall(ts.conv.Entries, tool)}}
+			term: &termAsk{tk: tk, hook: h, tool: tool, input: p.Input, callID: h.Field("tool_use_id")}}
 		v.approvals = append(v.approvals, a)
 		remoteReq := a.req
 		remoteReq.Reason = remotePermissionReason(meta.Program, tool, p.Input)
@@ -922,12 +923,18 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 		// In the terminal (or the program went away): no answer, and the
 		// TUI asks itself.
 		ta.hook.Abstain()
-		if tk.term != nil && tk.term.term != nil {
-			tk.term.pending = append(tk.term.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, after: ta.asked, entry: ta.entry})
-			s.setTermView(v, tk, viewTerminal)
+		if tk.term == nil || tk.term.term == nil {
+			return
 		}
-		s.notifyTerminalRemote(v, tk, false)
-		return
+		s.setTermView(v, tk, viewTerminal)
+		if ta.callID != "" {
+			tk.term.pending = append(tk.term.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, callID: ta.callID})
+			s.resolvePending(v, tk)
+			s.notifyTerminalRemote(v, tk, false)
+			return
+		}
+		// Some agents omit the ID from PermissionRequest.
+		d.Outcome, d.AnsweredIn = "unknown", "terminal"
 	}
 	s.notifyTerminalRemote(v, tk, false)
 	rec := tk.term.rec
@@ -959,30 +966,7 @@ func (s *Shell) resolvePending(v *wsView, tk *taskView) {
 	}
 	kept := ts.pending[:0]
 	for _, p := range ts.pending {
-		var done *events.Entry
-		if p.entry != nil {
-			if p.entry.Done {
-				done = p.entry
-			}
-		} else {
-			es := ts.conv.Entries
-			for i := min(p.after, len(es)); i < len(es); i++ {
-				if e := es[i]; e.Kind == events.Tool && e.ToolName == p.tool && e.Done {
-					done = e
-					break
-				}
-			}
-		}
-		outcome := ""
-		switch {
-		case done == nil:
-		case done.IsError && done.Result == termsess.InterruptedResult:
-			outcome = "unknown"
-		case done.IsError && refused(done.Result):
-			outcome = "deny"
-		default:
-			outcome = "allow"
-		}
+		outcome := ts.conv.PermissionOutcome(p.callID)
 		if outcome == "" {
 			kept = append(kept, p)
 			continue
@@ -993,28 +977,6 @@ func (s *Shell) resolvePending(v *wsView, tk *taskView) {
 		s.termWrite(func() { rec.Decide(d) })
 	}
 	ts.pending = kept
-}
-
-// openCall is the newest unfinished call of tool among es, or nil: the
-// one a permission request arriving after it is about.
-func openCall(es []*events.Entry, tool string) *events.Entry {
-	for i := len(es) - 1; i >= 0; i-- {
-		if e := es[i]; e.Kind == events.Tool && e.ToolName == tool && !e.Done {
-			return e
-		}
-	}
-	return nil
-}
-
-// refused reports whether a tool's error result is the user's refusal.
-func refused(result string) bool {
-	r := strings.ToLower(result)
-	for _, w := range []string{"doesn't want to proceed", "does not want to proceed", "rejected", "denied", "declined", "拒绝"} {
-		if strings.Contains(r, w) {
-			return true
-		}
-	}
-	return false
 }
 
 // permissionReason is the card's line for a request: what the tool wants

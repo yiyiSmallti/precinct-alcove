@@ -297,39 +297,67 @@ func ClaudeTranscript(dir, id string) string {
 	return filepath.Join(ClaudeHome(), "projects", string(enc), id+".jsonl")
 }
 
-// FindCodexTranscript is the rollout codex started in dir at or after
-// since, or "" (ADR 0014: when the session_start hook does not name it):
-// the newest rollout under sessions/ whose session_meta names dir and was
-// created then, and the session's id. Creation, not the file's last
-// write: an older session still running in dir writes to its own.
-func FindCodexTranscript(dir string, since time.Time) (path, id string) {
+// FindCodexTranscript returns the sole recent rollout in dir, or the
+// rollout of the agent session confirmed by a hook when its ID is known.
+func FindCodexTranscript(dir string, since time.Time, confirmedID ...string) (path, id string) {
 	want := dir
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		want = real
 	}
 	root := filepath.Join(CodexHome(), "sessions")
-	var best time.Time
-	for _, day := range []time.Time{since.Local(), since.UTC(), time.Now(), time.Now().UTC()} {
+	var confirmed string
+	if len(confirmedID) != 0 {
+		confirmed = confirmedID[0]
+	}
+	cutoff := since.Add(-2 * time.Second)
+	match := func(p string) string {
+		cwd, sid, created := codexMeta(p)
+		if sid == "" || confirmed != "" && sid != confirmed || confirmed == "" && created.Before(cutoff) {
+			return ""
+		}
+		if real, err := filepath.EvalSymlinks(cwd); err == nil {
+			cwd = real
+		}
+		if cwd == want {
+			return sid
+		}
+		return ""
+	}
+	seen := map[string]bool{}
+	now := time.Now()
+	for _, day := range []time.Time{since.Local(), since.UTC(), now, now.UTC()} {
 		d := filepath.Join(root, day.Format("2006"), day.Format("01"), day.Format("02"))
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
 		es, _ := os.ReadDir(d)
 		for _, e := range es {
 			if !strings.HasPrefix(e.Name(), "rollout-") || !strings.HasSuffix(e.Name(), ".jsonl") {
 				continue
 			}
 			fi, err := e.Info()
-			if err != nil || fi.ModTime().Before(since.Add(-2*time.Second)) {
+			if err != nil || confirmed == "" && fi.ModTime().Before(cutoff) {
 				continue
 			}
 			p := filepath.Join(d, e.Name())
-			cwd, sid, created := codexMeta(p)
-			if created.Before(since.Add(-2*time.Second)) || !created.After(best) {
-				continue
+			if sid := match(p); sid != "" {
+				if confirmed != "" {
+					return p, sid
+				}
+				if path != "" {
+					return "", "" // two rollouts in the same launch window
+				}
+				path, id = p, sid
 			}
-			if real, err := filepath.EvalSymlinks(cwd); err == nil {
-				cwd = real
-			}
-			if cwd == want && sid != "" {
-				path, id, best = p, sid, created
+		}
+	}
+	if confirmed != "" {
+		// A resumed session may have started in an older date partition.
+		files, _ := filepath.Glob(filepath.Join(root, "*", "*", "*", "rollout-*.jsonl"))
+		for _, p := range files {
+			if !seen[filepath.Dir(p)] && strings.HasSuffix(p, "-"+confirmed+".jsonl") && match(p) != "" {
+				return p, confirmed
 			}
 		}
 	}

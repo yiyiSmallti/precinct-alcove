@@ -310,7 +310,8 @@ func turn(text string, in chan byte) (code int, quit bool) {
 	}
 	if strings.Contains(text, "权限") {
 		input := map[string]any{"command": "rm -rf build"}
-		reply := hook("PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": input, "permission_suggestions": []any{}})
+		call := writeCall("Bash", input)
+		reply := hook("PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": call, "permission_suggestions": []any{}})
 		var r struct {
 			Out struct {
 				Decision struct {
@@ -340,7 +341,7 @@ func turn(text string, in chan byte) (code int, quit bool) {
 			appendFile(name+".decisions", "terminal="+behavior+"\n")
 			out("%s\r\n", behavior)
 		}
-		writeTool("Bash", input, behavior == "allow", map[bool]string{true: "removed build/", false: "The user doesn't want to proceed with this tool use. The tool use was rejected."}[behavior == "allow"])
+		writeResult(call, "Bash", behavior == "allow", map[bool]string{true: "removed build/", false: "The user doesn't want to proceed with this tool use. The tool use was rejected."}[behavior == "allow"])
 	}
 	if strings.Contains(text, "提问") {
 		input := map[string]any{"questions": []any{map[string]any{"question": "红色还是蓝色？", "header": "颜色", "multiSelect": false,

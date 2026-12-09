@@ -38,6 +38,9 @@ type HostTerminals struct {
 	watches  map[[2]string]*hostWatch
 	resuming map[string]bool // sessions a Resume is starting
 	watchGen uint64
+	closing  bool
+	launches sync.WaitGroup
+	hangUp   sync.Once
 }
 
 // hostWatch is one device's watch of a session's screen; gen tells a
@@ -54,9 +57,11 @@ type hostTerm struct {
 	status          string // running | idle | waiting | exited
 	why             string
 	exitCode        int
-	exited          bool
+	exiting, exited bool
 	// The conversation, read from the program's transcript as it grows.
 	transcript  string
+	agentID     string
+	codexHooks  bool
 	conv        *termsess.Conversation
 	rec         *termsess.Records
 	stop        chan struct{}
@@ -65,8 +70,8 @@ type hostTerm struct {
 	since       time.Time  // when it started, to find codex's transcript
 	ready       bool       // the program took its first hook (it reads input now)
 	input       sync.Mutex // one paste-and-Enter at a time
-	// ended is done once the program's end is recorded and the transcript
-	// read for the last time: nothing of the session writes after it.
+	// ended covers process exit, the transcript follower and admitted hooks.
+	// Hook admission and exit are ordered by HostTerminals.mu.
 	ended sync.WaitGroup
 }
 
@@ -86,6 +91,10 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 // session, a shell starts afresh, under the same task.
 func (h *HostTerminals) Resume(ctx context.Context, wsID, sessionID string) error {
 	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		return errHostClosing
+	}
 	t := h.sessions[sessionID]
 	if t != nil && !t.exited || h.resuming[sessionID] {
 		h.mu.Unlock()
@@ -101,6 +110,9 @@ func (h *HostTerminals) Resume(ctx context.Context, wsID, sessionID string) erro
 		delete(h.resuming, sessionID)
 		h.mu.Unlock()
 	}()
+	if t != nil {
+		t.ended.Wait()
+	}
 	meta, ok := h.a.Tasks.Get(wsID, sessionID)
 	if !ok || meta.Terminal == nil {
 		return errors.New("找不到终端会话")
@@ -128,8 +140,19 @@ func (h *HostTerminals) Recover() {
 	}
 }
 
+var errHostClosing = errors.New("宿主正在关闭")
+
 // launch starts program for a new task (meta nil) or for meta again.
 func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *tasks.Task) (string, error) {
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		return "", errHostClosing
+	}
+	h.launches.Add(1)
+	h.mu.Unlock()
+	defer h.launches.Done()
+
 	if !progstatus.Supported {
 		return "", errors.New("这台电脑上的 Alcove 宿主还不能跑终端会话")
 	}
@@ -160,12 +183,23 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	}
 	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle", conv: termsess.NewConversation(program),
 		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: w.Dir, since: time.Now(), ready: program == termsess.Shell,
-		repoSession: meta.Terminal.RepoSession, transcript: meta.Terminal.Transcript}
-	server, err := termsess.Listen(dir, func(hk *termsess.Hook) { h.hook(t, hk) })
+		repoSession: meta.Terminal.RepoSession, transcript: meta.Terminal.Transcript, agentID: meta.Terminal.AgentSession}
+	launched := make(chan struct{})
+	started := false
+	defer close(launched)
+	server, err := termsess.Listen(dir, func(hk *termsess.Hook) {
+		<-launched
+		if started {
+			h.hook(t, hk)
+		} else {
+			hk.Abstain()
+		}
+	})
 	if err != nil {
 		return "", err
 	}
 	node, hookFile, _ := h.a.TerminalHook()
+	t.codexHooks = program == termsess.Codex && hookFile != ""
 	l := termsess.Launch{Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), AgentSession: meta.Terminal.AgentSession,
 		Resume: resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
@@ -180,8 +214,12 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		server.Close()
 		return "", err
 	}
-	t.ended.Add(1) // exited, which the terminal's end calls
-	term, err := vterm.New(vterm.Options{Conn: conn, OnExit: func(int) { h.exited(t, conn.ExitCode()) }})
+	term, err := vterm.New(vterm.Options{Conn: conn, OnExit: func(int) {
+		<-launched
+		if started {
+			h.exited(t, conn.ExitCode())
+		}
+	}})
 	if err != nil {
 		conn.Close()
 		server.Close()
@@ -195,40 +233,47 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		server.Close()
 		return "", err
 	}
+	t.ended.Add(2) // process exit and the follower
 	h.mu.Lock()
 	h.sessions[id] = t
 	h.mu.Unlock()
-	t.ended.Add(1) // follow
+	started = true
 	go h.follow(t)
 	// Codex names its session at its first turn, so no hook says it is up:
 	// it takes input once its screen settled.
 	if program == termsess.Codex {
 		go func() {
-			time.Sleep(3 * time.Second)
-			h.mu.Lock()
-			t.ready = true
-			h.mu.Unlock()
+			timer := time.NewTimer(3 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-t.stop:
+			case <-timer.C:
+				h.mu.Lock()
+				t.ready = !t.exiting
+				h.mu.Unlock()
+			}
 		}()
 	}
 	h.a.BroadcastTerminalStateChanged("terminal.created")
 	return id, nil
 }
 
-// noteAgent records the agent's session and transcript in the task, for a
-// later Resume.
+// noteAgent updates the in-memory binding and persists it for Resume.
+// The caller holds h.mu.
 func (h *HostTerminals) noteAgent(t *hostTerm, agentSession, transcript string) {
+	if agentSession != "" && t.agentID != agentSession {
+		t.agentID = agentSession
+		t.transcript = ""
+	}
+	if transcript != "" {
+		t.transcript = transcript
+	}
 	meta, ok := h.a.Tasks.Get(t.ws, t.id)
 	if !ok || meta.Terminal == nil {
 		return
 	}
-	changed := false
-	if agentSession != "" && meta.Terminal.AgentSession != agentSession {
-		meta.Terminal.AgentSession, changed = agentSession, true
-	}
-	if transcript != "" && meta.Terminal.Transcript != transcript {
-		meta.Terminal.Transcript, changed = transcript, true
-	}
-	if changed {
+	if meta.Terminal.AgentSession != t.agentID || meta.Terminal.Transcript != t.transcript {
+		meta.Terminal.AgentSession, meta.Terminal.Transcript = t.agentID, t.transcript
 		h.a.Tasks.Put(t.ws, meta)
 	}
 }
@@ -240,13 +285,24 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		hk.Abstain()
 		return
 	}
+	h.mu.Lock()
+	if h.closing || t.exiting || t.exited {
+		h.mu.Unlock()
+		hk.Abstain()
+		return
+	}
+	t.ended.Add(1)
+	defer t.ended.Done()
+	if id, p := hk.Field("session_id"), hk.Field("transcript_path"); id != "" || p != "" {
+		h.noteAgent(t, id, p)
+	}
 	if hk.Event == "PreToolUse" && hk.Field("tool_name") == "AskUserQuestion" {
-		go h.question(t, hk)
+		h.mu.Unlock()
+		h.question(t, hk)
 		return
 	}
 	if hk.Event == "PreToolUse" && hk.Field("tool_name") == "ExitPlanMode" {
 		// Its plan confirmation is the TUI's own dialog: answered on the screen.
-		h.mu.Lock()
 		t.status, t.why = "waiting", "在终端里确认计划"
 		h.mu.Unlock()
 		hk.Abstain()
@@ -256,17 +312,11 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 	if hk.Event == "PermissionRequest" {
 		// Asked on the host's controllers (its windows, phones), first
 		// answer wins, as a runtime's approval is (ADR 0019 决定 1).
-		go h.permission(t, hk)
+		h.mu.Unlock()
+		h.permission(t, hk)
 		return
 	}
-	if id, p := hk.Field("session_id"), hk.Field("transcript_path"); id != "" || p != "" {
-		h.noteAgent(t, id, p)
-	}
-	h.mu.Lock()
 	t.ready = true
-	if p := hk.Field("transcript_path"); p != "" {
-		t.transcript = p
-	}
 	switch hk.Event {
 	case "UserPromptSubmit":
 		t.status, t.why = "running", ""
@@ -295,6 +345,11 @@ func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
 		return
 	}
 	h.mu.Lock()
+	if t.exiting || t.exited {
+		h.mu.Unlock()
+		hk.Abstain()
+		return
+	}
 	t.status, t.why, t.ready = "waiting", "确认 "+tool, true
 	h.mu.Unlock()
 	h.push(t)
@@ -338,7 +393,9 @@ func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
 		hk.Answer(termsess.PermissionAnswer(out == alrt.AllowedOnce, "用户在 Alcove 里拒绝了"))
 	}
 	h.mu.Lock()
-	t.status, t.why = "running", ""
+	if !t.exiting && !t.exited {
+		t.status, t.why = "running", ""
+	}
 	h.mu.Unlock()
 	h.push(t)
 }
@@ -378,6 +435,11 @@ func (h *HostTerminals) question(t *hostTerm, hk *termsess.Hook) {
 		req.Questions = append(req.Questions, qq)
 	}
 	h.mu.Lock()
+	if t.exiting || t.exited {
+		h.mu.Unlock()
+		hk.Abstain()
+		return
+	}
 	t.status, t.why, t.ready = "waiting", "回答提问", true
 	h.mu.Unlock()
 	h.push(t)
@@ -410,7 +472,9 @@ func (h *HostTerminals) question(t *hostTerm, hk *termsess.Hook) {
 		hk.Answer(termsess.QuestionAnswer(p.Input, answers))
 	}
 	h.mu.Lock()
-	t.status, t.why = "running", ""
+	if !t.exiting && !t.exited {
+		t.status, t.why = "running", ""
+	}
 	h.mu.Unlock()
 	h.push(t)
 }
@@ -427,7 +491,7 @@ func sameFolder(a, b string) bool {
 
 func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 	h.mu.Lock()
-	if t.program == termsess.Claude {
+	if t.program == termsess.Claude || t.exiting {
 		h.mu.Unlock()
 		return // its hooks say it, and more
 	}
@@ -445,9 +509,8 @@ func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 
 func (h *HostTerminals) exited(t *hostTerm, code int) {
 	defer t.ended.Done()
-	saveScreen(t)
 	h.mu.Lock()
-	t.exited, t.exitCode, t.status = true, code, "exited"
+	t.exiting = true
 	if t.hooks != nil {
 		t.hooks.Close()
 	}
@@ -457,10 +520,15 @@ func (h *HostTerminals) exited(t *hostTerm, code int) {
 		close(t.stop)
 	}
 	h.mu.Unlock()
+	saveScreen(t)
+
+	h.mu.Lock()
+	t.exited, t.exitCode, t.status = true, code, "exited"
 	if meta, ok := h.a.Tasks.Get(t.ws, t.id); ok && meta.Terminal != nil {
 		meta.Terminal.Exited, meta.Terminal.ExitCode, meta.Terminal.EndedAt = true, code, time.Now().UTC()
 		h.a.Tasks.Put(t.ws, meta)
 	}
+	h.mu.Unlock()
 	h.push(t)
 }
 
@@ -472,18 +540,20 @@ func (h *HostTerminals) follow(t *hostTerm) {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	var tail *termsess.Tail
+	var convPath string
 	read := func() {
 		h.mu.Lock()
-		path := t.transcript
+		path, agentID := t.transcript, t.agentID
+		waitForHook := t.codexHooks && agentID == ""
 		h.mu.Unlock()
-		// Codex may name no transcript in its hooks: find it by folder and time.
-		if path == "" && t.program == termsess.Codex {
-			if p, id := termsess.FindCodexTranscript(t.dir, t.since); p != "" {
-				h.mu.Lock()
-				t.transcript, path = p, p
-				h.mu.Unlock()
+		if path == "" && t.program == termsess.Codex && !waitForHook {
+			p, id := termsess.FindCodexTranscript(t.dir, t.since, agentID)
+			h.mu.Lock()
+			if p != "" && t.transcript == "" && t.agentID == agentID {
 				h.noteAgent(t, id, p)
 			}
+			path = t.transcript
+			h.mu.Unlock()
 		}
 		if path == "" {
 			return
@@ -492,14 +562,21 @@ func (h *HostTerminals) follow(t *hostTerm) {
 			tail = &termsess.Tail{Path: path}
 		}
 		lines, reset, err := tail.Read()
-		if err != nil || len(lines) == 0 && !reset {
+		if err != nil {
 			return
 		}
 		h.mu.Lock()
-		if reset {
+		if t.transcript != path {
+			tail = nil
+			h.mu.Unlock()
+			return
+		}
+		newPath := convPath != "" && convPath != path
+		convPath = path
+		if reset || newPath {
 			t.conv = termsess.NewConversation(t.program)
 		}
-		changed := reset
+		changed := reset || newPath
 		for _, l := range lines {
 			if t.conv.Feed(l) {
 				changed = true
@@ -576,22 +653,30 @@ func (h *HostTerminals) RemoteTerminalSnapshot(_, sessionID string) (events.Snap
 	return h.a.LoadTerminalConversation(sessionID)
 }
 
+func (h *HostTerminals) running(sessionID string) *hostTerm {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t := h.sessions[sessionID]
+	if h.closing || t == nil || t.exiting || t.exited {
+		return nil
+	}
+	return t
+}
+
 // RemoteTerminalSend implements TerminalHost: text as a bracketed paste,
 // then Enter, as a window sends it.
 func (h *HostTerminals) RemoteTerminalSend(_ context.Context, _, sessionID, text string) error {
-	h.mu.Lock()
-	t := h.sessions[sessionID]
-	h.mu.Unlock()
-	if t == nil || t.exited {
+	t := h.running(sessionID)
+	if t == nil {
 		return errors.New("终端会话不在运行")
 	}
 	// The TUI takes input once it is up (its first hook); a startup dialog
 	// would swallow the message.
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		h.mu.Lock()
-		ready, exited := t.ready, t.exited
+		ready, stopping := t.ready, h.closing || t.exiting || t.exited
 		h.mu.Unlock()
-		if exited {
+		if stopping {
 			return errors.New("终端会话不在运行")
 		}
 		if ready {
@@ -611,10 +696,8 @@ func (h *HostTerminals) RemoteTerminalSend(_ context.Context, _, sessionID, text
 
 // Input sends keys a window typed into its view of the session's screen.
 func (h *HostTerminals) Input(sessionID string, data []byte) error {
-	h.mu.Lock()
-	t := h.sessions[sessionID]
-	h.mu.Unlock()
-	if t == nil || t.exited {
+	t := h.running(sessionID)
+	if t == nil {
 		return errors.New("终端会话不在运行")
 	}
 	t.input.Lock()
@@ -625,10 +708,8 @@ func (h *HostTerminals) Input(sessionID string, data []byte) error {
 
 // RemoteTerminalStop implements TerminalHost: hangs the program up.
 func (h *HostTerminals) RemoteTerminalStop(_ context.Context, _, sessionID string) (bool, error) {
-	h.mu.Lock()
-	t := h.sessions[sessionID]
-	h.mu.Unlock()
-	if t == nil || t.exited {
+	t := h.running(sessionID)
+	if t == nil {
 		return false, nil
 	}
 	// Claude and Codex stop the turn on Esc and keep the session; a shell
@@ -663,12 +744,13 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 		delete(h.watches, key)
 	}
 	t := h.sessions[sessionID]
+	alive := t != nil && !t.exited
 	h.mu.Unlock()
 	resp := mesh.TerminalWatchResponse{WorkspaceID: wsID, SessionID: sessionID, Cols: 80, Rows: 24, Seq: 1}
 	if !watch {
 		return resp, nil
 	}
-	if t == nil || t.exited {
+	if !alive {
 		resp.Data, _ = h.a.LoadTerminalHistory(sessionID)
 		return resp, nil
 	}
@@ -795,30 +877,37 @@ func clipText(s string, n int) string {
 
 // HangUp ends every running session, when the host stops.
 func (h *HostTerminals) HangUp() {
+	h.stopAdmission()
+	h.hangUp.Do(func() {
+		h.launches.Wait()
+		h.mu.Lock()
+		var sessions, running []*hostTerm
+		for _, t := range h.sessions {
+			sessions = append(sessions, t)
+			if !t.exited {
+				running = append(running, t)
+			}
+		}
+		h.mu.Unlock()
+
+		var closed sync.WaitGroup
+		for _, t := range running {
+			closed.Go(func() {
+				saveScreen(t)
+				t.term.Close()
+			})
+		}
+		closed.Wait()
+		for _, t := range sessions {
+			t.ended.Wait()
+		}
+	})
+}
+
+func (h *HostTerminals) stopAdmission() {
 	h.mu.Lock()
-	var ts, all []*hostTerm
-	for _, t := range h.sessions {
-		all = append(all, t)
-		if !t.exited {
-			ts = append(ts, t)
-		}
-	}
+	h.closing = true
 	h.mu.Unlock()
-	for _, t := range ts {
-		saveScreen(t)
-		t.term.Close()
-	}
-	ts = all // those that ended just before may still be writing
-	// Wait for each program's end to be recorded: nothing of a session
-	// writes into the data directory after the host stopped.
-	for _, t := range ts {
-		done := make(chan struct{})
-		go func() { t.ended.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-		}
-	}
 }
 
 // newUUID is a random UUID (v4), as claude takes for --session-id.
