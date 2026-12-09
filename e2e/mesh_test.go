@@ -26,6 +26,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -686,4 +687,103 @@ func TestMeshWeComAndFeishuAuth(t *testing.T) {
 			_ = f.Close()
 		}
 	}
+}
+
+// TestMeshConcurrentConnect checks that two Connects to the same device at
+// once leave one live connection that both callers get, and that the
+// connection that loses never reports the device as disconnected: before,
+// the later one stored closed the earlier, whose close reported a
+// disconnect after the live one's connect (the device list and the Shell's
+// active remote dropped a device that was connected), and one caller held
+// a closed client. Writes e2e/report/mesh-reconnect.md.
+func TestMeshConcurrentConnect(t *testing.T) {
+	ctx := context.Background()
+	r := &report{t: t, title: "多设备：同一设备并发建立出站连接", file: "mesh-reconnect.md"}
+	defer r.write(fmt.Sprintf("%s/%s · %s · 两个隔离数据目录的 Alcove 实例，本机直连", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+
+	devA, _ := newMeshTestApp(t, "Controller", "127.0.0.1:0", "")
+	devB, _ := newMeshTestApp(t, "Target", "127.0.0.1:0", "")
+	code, _, err := devB.Mesh.GeneratePairingCode(5 * time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := devA.Mesh.PairWithCode(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idB := devB.Identity.ID
+
+	type event struct{ connected bool }
+	var mu sync.Mutex
+	var events []event
+	devA.Mesh.OnPeerConnected = func(id, _ string, connected bool) {
+		if id == idB {
+			mu.Lock()
+			events = append(events, event{connected})
+			mu.Unlock()
+		}
+	}
+
+	const rounds = 10
+	var bad []string
+	for i := 0; i < rounds; i++ {
+		devA.Mesh.Disconnect(idB)
+		<-rc.Done()
+		time.Sleep(100 * time.Millisecond) // the disconnect's own callback
+		mu.Lock()
+		events = nil
+		mu.Unlock()
+
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		got := make([]*mesh.RemoteClient, 2)
+		errs := make([]error, 2)
+		for j := range got {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				got[j], errs[j] = devA.Mesh.Connect(ctx, idB)
+			}()
+		}
+		close(start)
+		wg.Wait()
+		time.Sleep(300 * time.Millisecond) // the losing connection's close
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("round %d: Connect: %v / %v", i, errs[0], errs[1])
+		}
+		rc = got[0]
+		alive := func(c *mesh.RemoteClient) bool {
+			select {
+			case <-c.Done():
+				return false
+			default:
+				return true
+			}
+		}
+		mu.Lock()
+		evs := append([]event(nil), events...)
+		mu.Unlock()
+		switch {
+		case got[0] != got[1] && (!alive(got[0]) || !alive(got[1])):
+			bad = append(bad, fmt.Sprintf("第 %d 轮：一方拿到的连接已被关闭", i+1))
+		case len(evs) == 0 || !evs[len(evs)-1].connected:
+			bad = append(bad, fmt.Sprintf("第 %d 轮：最后报告为断开（%v），连接仍在", i+1, evs))
+		}
+		for _, e := range evs {
+			if !e.connected {
+				bad = append(bad, fmt.Sprintf("第 %d 轮：报告了断开（%v）", i+1, evs))
+				break
+			}
+		}
+		if !alive(rc) {
+			rc = got[1]
+		}
+	}
+	err = nil
+	if len(bad) > 0 {
+		err = errors.New(strings.Join(bad, "；"))
+	}
+	r.step("同一设备两路 Connect 并发：两个调用方拿到同一条活连接，落选的那条关闭时不报告设备断开", err,
+		fmt.Sprintf("%d 轮", rounds))
 }

@@ -44,6 +44,7 @@ type handler struct {
 	busy  map[string]time.Time // session -> idle at
 	cwd   string
 	agent map[string]string // session -> agent session
+	turns map[string]int    // session -> turns answered with a scripted reply
 }
 
 func (h *handler) log(line string) {
@@ -56,6 +57,9 @@ func (h *handler) log(line string) {
 }
 
 func (h *handler) Request(_ context.Context, method string, params json.RawMessage) (any, error) {
+	if os.Getenv("FAKE_RUNTIME_TRACE") != "" {
+		h.log(fmt.Sprintf("request %s %.120s", method, params))
+	}
 	switch method {
 	case "initialize":
 		var init struct {
@@ -79,6 +83,15 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 		json.Unmarshal(params, &req)
 		now := time.Now()
 		busy, _ := strconv.Atoi(os.Getenv("FAKE_RUNTIME_BUSY_MS"))
+		// FAKE_RUNTIME_BUSY_FILE, when it holds a number, is the busy time
+		// of the prompts from now on: a test slows one turn down.
+		if f := os.Getenv("FAKE_RUNTIME_BUSY_FILE"); f != "" {
+			if raw, err := os.ReadFile(f); err == nil {
+				if n, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil {
+					busy = n
+				}
+			}
+		}
 		h.mu.Lock()
 		if h.busy == nil {
 			h.busy = map[string]time.Time{}
@@ -123,6 +136,19 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 				fh.WriteString(line)
 				fh.Close()
 			}
+		}
+		if reply := scriptedReply(text); reply != "" {
+			h.mu.Lock()
+			if h.turns == nil {
+				h.turns = map[string]int{}
+			}
+			h.turns[req.SessionID]++
+			turn := h.turns[req.SessionID]
+			h.mu.Unlock()
+			h.conn.Notify(context.Background(), "session.event", map[string]any{"sessionId": req.SessionID, "event": map[string]any{
+				"type": "assistant/message", "seq": turn,
+				"data": map[string]any{"turn": turn, "step": 0, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": reply}}}},
+			}})
 		}
 		if os.Getenv("FAKE_RUNTIME_STATUS") != "" {
 			// Reported as dsh does, so Alcove sees the process busy.
@@ -201,6 +227,22 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 }
 
 func (*handler) Notify(string, json.RawMessage) {}
+
+// scriptedReply is the answer FAKE_RUNTIME_REPLIES (a JSON array of
+// [substring, reply] pairs) gives a prompt: the first pair whose substring
+// the prompt holds. "" when none.
+func scriptedReply(prompt string) string {
+	var pairs [][2]string
+	if json.Unmarshal([]byte(os.Getenv("FAKE_RUNTIME_REPLIES")), &pairs) != nil {
+		return ""
+	}
+	for _, p := range pairs {
+		if strings.Contains(prompt, p[0]) {
+			return p[1]
+		}
+	}
+	return ""
+}
 
 func main() {
 	// FAKE_RUNTIME_PID_FILE gets "<pid> <cwd>" appended at start, so a test
