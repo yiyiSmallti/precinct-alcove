@@ -61,7 +61,7 @@ func TestWaitingPanelTasks(t *testing.T) {
 		return out
 	}
 
-	s.PanelTasksChanged()
+	s.notePanelTasks()
 	if got := count(2); len(got) != 2 || got[0] != "等你做个决定|迁移接口" || got[1] != "等你确认开工|整理报表" {
 		t.Fatalf("first push told %q", got)
 	}
@@ -71,20 +71,20 @@ func TestWaitingPanelTasks(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("waitingTotal %d, want the two live waiting tasks", n)
 	}
-	s.PanelTasksChanged()
+	s.notePanelTasks()
 	if got := count(3); len(got) != 2 {
 		t.Fatalf("the same tasks told again: %q", got)
 	}
 	// A new question of t2 tells again.
 	tasks[1].Actions = []sidecar.PanelAction{{ID: "gate-2:a", Label: "A"}}
-	s.PanelTasksChanged()
+	s.notePanelTasks()
 	if got := count(3); len(got) != 3 || got[0] != "等你做个决定|迁移接口" || got[1] != "等你做个决定|迁移接口" {
 		t.Fatalf("a new question told %q", got)
 	}
 	// While the window is in front, nothing pops up.
 	front = true
 	tasks[0].Actions = []sidecar.PanelAction{{ID: "start2", Label: "开工"}}
-	s.PanelTasksChanged()
+	s.notePanelTasks()
 	if got := count(4); len(got) != 3 {
 		t.Fatalf("told while in front: %q", got)
 	}

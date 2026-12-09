@@ -57,9 +57,13 @@ func (s *Shell) waitingPanel() []app.PanelTask {
 	return out
 }
 
-// PanelTasksChanged redraws, and tells the user (a system notification
-// while the window is not in front) of a panel task that newly waits on them.
-func (s *Shell) PanelTasksChanged() {
+// PanelTasksChanged tells the user (a system notification while the window
+// is not in front) of a panel task that newly waits on them. App calls it
+// wherever the panel changed, some of them on the UI thread with s.mu
+// held: the work is a goroutine's, which takes s.mu itself.
+func (s *Shell) PanelTasksChanged() { go s.notePanelTasks() }
+
+func (s *Shell) notePanelTasks() {
 	s.mu.Lock()
 	if s.panelSeen == nil {
 		s.panelSeen = map[string]bool{}
