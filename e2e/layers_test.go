@@ -1098,14 +1098,19 @@ func TestSessionLayers(t *testing.T) {
 			err = fmt.Errorf("检查点.txt reached the folder before merge")
 		}
 	}
-	// Assert no mount holder in any session of ws still points to a dead PID.
+	// Assert no mount holder in any session of ws still points to a dead PID,
+	// and the live daemon's own holders (the mounted sessions) were kept: the
+	// owner evidence (pid, start, boot) is read as LayerFS records it.
+	liveHolders, liveSample := 0, ""
 	checkDeadHolders := func() error {
 		c := cliOf(ws)
+		liveHolders, liveSample = 0, ""
 		for _, s := range a.Layers.List(ws.ID) {
 			var list struct {
 				Items []struct {
 					Operation string `json:"operation"`
 					Owner     string `json:"owner_runtime"`
+					Boot      string `json:"owner_boot"`
 				} `json:"items"`
 			}
 			if rerr := c.Run(ctx, &list, "store", "repair-mount-holders", s.Project, s.Branch, "list", "--detail"); rerr != nil {
@@ -1118,6 +1123,8 @@ func TestSessionLayers(t *testing.T) {
 						if serr := syscall.Kill(pid, 0); serr != nil && !errors.Is(serr, syscall.EPERM) {
 							return fmt.Errorf("branch %s still has dead mount holder %s (%s)", s.Branch, it.Operation, it.Owner)
 						}
+						liveHolders++
+						liveSample = it.Owner + " " + it.Boot
 					}
 				}
 			}
@@ -1127,6 +1134,9 @@ func TestSessionLayers(t *testing.T) {
 	if err == nil {
 		err = waitFor(func() bool {
 			holderErr = checkDeadHolders()
+			if holderErr == nil && liveHolders == 0 {
+				holderErr = fmt.Errorf("no live mount holder left: the mounted sessions' own holders were released")
+			}
 			return holderErr == nil
 		}, 15*time.Second)
 		if err != nil && holderErr != nil {
@@ -1145,7 +1155,7 @@ func TestSessionLayers(t *testing.T) {
 		}
 	}
 	r.step("7 守护进程被杀（一轮进行中 + 2s 检查点）：死挂载强制卸掉、死进程挂载持有者释放、store compact 成功，已提交的轮和检查点改动都在并能合回", err,
-		fmt.Sprintf("检查点提交 %s → %s；一轮进行中 kill -9 layerfs-daemon %v；无死进程持有者；store compact 成功", short(headBefore), short(headAfter), killed))
+		fmt.Sprintf("检查点提交 %s → %s；一轮进行中 kill -9 layerfs-daemon %v；无死进程持有者，新守护进程的 %d 个持有者保留（如 %s）；store compact 成功", short(headBefore), short(headAfter), killed, liveHolders, liveSample))
 
 	// ================= 8. 清理 =================
 	lw := layers.Workspace{ID: ws.ID, Dir: ws.Dir}

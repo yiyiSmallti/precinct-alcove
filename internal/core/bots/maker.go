@@ -69,6 +69,9 @@ var BuiltinTools = []Tool{
 	{"schedule_list", "列定时"},
 	{"schedule_cancel", "取消定时"},
 	{"card_create", "在看板上给别的 bot 建卡"},
+	{"devices_candidates", "列出这张卡能去的设备（开沙盒前选设备）"},
+	{"sandbox_open", "为这张卡开沙盒（先于 sandbox_exec 等）"},
+	{"sandbox_close", "关掉这张卡的沙盒"},
 	{"sandbox_exec", "在沙盒里跑命令"},
 	{"sandbox_read", "读沙盒里的文件"},
 	{"sandbox_write", "写沙盒里的文件"},
@@ -476,8 +479,23 @@ func (w *Workshop) Open(id, maker string, now time.Time) (DraftState, error) {
 			return DraftState{}, err
 		}
 	}
-	st := DraftState{ID: id, Maker: maker, Stage: StageOpened, Base: b.Version, Revision: prev.Revision, Updated: now}
+	st := DraftState{ID: id, Maker: maker, Stage: StageOpened, Base: b.Version, Revision: prev.Revision, Coded: installedCoded(b.Dir), Updated: now}
 	return st, w.SaveState(st)
+}
+
+// codedFile, in an installed bot's folder, lists the scripts the coding bot
+// delivered for it: 维护 carries them into the draft so the check still
+// lets them past 造 bot's own limit. A dot file, so exports leave it out.
+const codedFile = ".coded.json"
+
+// installedCoded are the delivered scripts an installed bot still has.
+func installedCoded(dir string) []string {
+	var coded []string
+	_ = fsutil.ReadJSON(filepath.Join(dir, codedFile), &coded)
+	return slices.DeleteFunc(coded, func(p string) bool {
+		fi, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p)))
+		return allowedPath(p) != nil || !strings.HasPrefix(p, "scripts/") || err != nil || !fi.Mode().IsRegular()
+	})
 }
 
 // Install copies the draft into <bots>/<id>/, keeping memory/ and home/,
@@ -512,6 +530,21 @@ func (w *Workshop) Install(d Def) (Bot, error) {
 		if err := os.Rename(filepath.Join(stage, name), filepath.Join(dst, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return Bot{}, err
 		}
+	}
+	// The scripts the coding bot delivered stay marked as its (see codedFile).
+	st, _ := w.State(d.ID)
+	var coded []string
+	for _, p := range st.Coded {
+		if fi, err := os.Lstat(filepath.Join(dst, filepath.FromSlash(p))); err == nil && fi.Mode().IsRegular() && !slices.Contains(coded, p) {
+			coded = append(coded, p)
+		}
+	}
+	if len(coded) > 0 {
+		if err := fsutil.WriteJSON(filepath.Join(dst, codedFile), coded, 0o600); err != nil {
+			return Bot{}, err
+		}
+	} else if err := os.Remove(filepath.Join(dst, codedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Bot{}, err
 	}
 	soul, _ := os.ReadFile(filepath.Join(src, "SOUL.md"))
 	return w.Store.Put(d, string(soul))

@@ -153,7 +153,19 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		// created by the prompt.
 		p.Resume(ctx, sessionID)
 	}
-	msg, err := a.promptTask(ctx, p, wsID, sessionID, entry.prompt)
+	// Only the acceptance is waited for, and not forever: callers may
+	// hold a card's or a task's lock meanwhile.
+	pctx, cancel := context.WithTimeout(ctx, a.promptAckWait())
+	msg, err := a.promptTask(pctx, p, wsID, sessionID, entry.prompt)
+	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
+	cancel()
+	if timedOut {
+		// The runtime may still run the prompt it never accepted: the
+		// queue slot (this folder's turn) is let go only once it cannot,
+		// so the wedged runtime is stopped first.
+		_ = p.Stop(0)
+		return "", fmt.Errorf("运行时在 %s 内没有接下这条消息，已停下它", humanWait(a.promptAckWait()))
+	}
 	if err != nil {
 		return "", err
 	}

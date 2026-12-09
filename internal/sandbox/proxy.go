@@ -185,7 +185,12 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if up := p.upstream(p.up.HTTP, host, port); up != nil {
 		// The dial goes to the user's own proxy, which is not the bot's
-		// target and needs no place in its allow list.
+		// target and needs no place in its allow list; the target is
+		// still checked.
+		if _, err := p.target(r.Context(), host, true); err != nil {
+			http.Error(w, "alcove sandbox: "+err.Error(), http.StatusBadGateway)
+			return
+		}
 		tr.Proxy = http.ProxyURL(up)
 		tr.DialContext = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
 	} else {
@@ -285,36 +290,60 @@ func closeWrite(c net.Conn) {
 	}
 }
 
-// direct connects to host:port itself. A host admitted only through a
-// wildcard or "*" may not resolve to this device or its local networks;
-// the checked address is the one dialled.
-func (p *proxy) direct(ctx context.Context, host, port string) (net.Conn, error) {
-	d := &net.Dialer{Timeout: 30 * time.Second}
+// target checks where host:port may go and returns the addresses to dial
+// (nil for a name left to the user's proxy to resolve). A host admitted
+// only through a wildcard or "*" may not reach this device or its local
+// networks, whether the proxy dials it itself or hands it to the user's
+// proxy: that proxy is trusted, its targets are not.
+func (p *proxy) target(ctx context.Context, host string, viaUpstream bool) ([]net.IP, error) {
 	if ip := net.ParseIP(host); ip != nil {
 		if internal(ip) && !exactly(p.allow, host) {
 			p.log(host, false, "本机或内网地址")
 			return nil, fmt.Errorf("%s 是本机或内网地址，只有原样列进白名单才放行", host)
 		}
-		return d.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+		return []net.IP{ip}, nil
+	}
+	if exactly(p.allow, host) {
+		if viaUpstream {
+			return nil, nil
+		}
+	} else if h := strings.TrimSuffix(strings.ToLower(host), "."); h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		p.log(host, false, "本机地址")
+		return nil, fmt.Errorf("%s 是本机地址，只有按名字列进白名单才放行", host)
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		if viaUpstream {
+			// Names only the user's proxy can resolve (no DNS here) go on to it.
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("解析不到地址")
+	}
+	ips := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		if internal(a.IP) && !exactly(p.allow, host) {
+			p.log(host, false, "解析到本机或内网地址 "+a.IP.String())
+			return nil, fmt.Errorf("%s 解析到本机或内网地址，只有按名字列进白名单才放行", host)
+		}
+		ips = append(ips, a.IP)
+	}
+	return ips, nil
+}
+
+// direct connects to host:port itself; the checked address is the one
+// dialled.
+func (p *proxy) direct(ctx context.Context, host, port string) (net.Conn, error) {
+	ips, err := p.target(ctx, host, false)
 	if err != nil {
 		return nil, err
 	}
-	if len(addrs) == 0 {
-		return nil, errors.New("解析不到地址")
-	}
-	if !exactly(p.allow, host) {
-		for _, a := range addrs {
-			if internal(a.IP) {
-				p.log(host, false, "解析到本机或内网地址 "+a.IP.String())
-				return nil, fmt.Errorf("%s 解析到本机或内网地址，只有按名字列进白名单才放行", host)
-			}
-		}
-	}
+	d := &net.Dialer{Timeout: 30 * time.Second}
 	var last error
-	for _, a := range addrs {
-		c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(a.IP.String(), port))
+	for _, ip := range ips {
+		c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
 		if err == nil {
 			return c, nil
 		}
@@ -336,6 +365,9 @@ func (p *proxy) dial(ctx context.Context, host, port string) (net.Conn, error) {
 	up := p.upstream(p.up.HTTPS, host, port)
 	if up == nil {
 		return p.direct(ctx, host, port)
+	}
+	if _, err := p.target(ctx, host, true); err != nil {
+		return nil, err
 	}
 	addr := net.JoinHostPort(host, port)
 	d := &net.Dialer{Timeout: 30 * time.Second}
