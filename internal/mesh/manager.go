@@ -431,6 +431,17 @@ func (m *Manager) Configure(ctx context.Context, allowControl bool, relayAddr st
 	m.notifyPeersChanged()
 }
 
+// Controllers is how many windows and devices control this one now.
+func (m *Manager) Controllers() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, list := range m.inbound {
+		n += len(list)
+	}
+	return n
+}
+
 // AllowControl reports whether inbound remote control is currently enabled.
 func (m *Manager) AllowControl() bool {
 	m.mu.Lock()

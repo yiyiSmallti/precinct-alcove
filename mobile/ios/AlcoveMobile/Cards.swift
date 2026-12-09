@@ -128,6 +128,8 @@ enum ToolVerb {
             return ("访问网页", "globe")
         case "click", "type", "press", "key", "scroll", "hover":
             return ("操作网页", "cursorarrow")
+        case "exit_plan_mode":
+            return ("提交计划", "list.bullet.clipboard")
         default:
             return (name, "wrench.and.screwdriver")
         }

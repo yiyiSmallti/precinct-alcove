@@ -85,6 +85,10 @@ func runHost() error {
 		return fmt.Errorf("%w（--host 的密钥存在 <数据目录>/host/secrets；一个用过窗口版的数据目录请换一个 ALCOVE_DATA_DIR）", err)
 	}
 	ui.App = a
+	// Terminal sessions live in the host (ADR 0017 决定 4).
+	terms := app.NewHostTerminals(a)
+	a.Terminals = terms
+	defer terms.HangUp()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := a.Start(ctx); err != nil {

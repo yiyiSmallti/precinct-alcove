@@ -766,6 +766,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if req.WorkspaceID == "" || req.SessionID == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.terminal.watch needs workspaceId and sessionId"}
 		}
+		if ht, ok := a.Terminals.(*HostTerminals); ok && !req.Watch && req.Gen != 0 {
+			return ht.Unwatch(peer.DeviceID, req.WorkspaceID, req.SessionID, req.Gen), nil
+		}
 		if a.Terminals != nil {
 			return a.Terminals.RemoteTerminalWatch(ctx, peer.DeviceID, req.WorkspaceID, req.SessionID, req.Watch)
 		}

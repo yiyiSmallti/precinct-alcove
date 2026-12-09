@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -441,6 +442,10 @@ func (a *App) RuntimeWorkspace(runtimeID string) string {
 	defer a.lifeMu.Unlock()
 	if l := a.life[runtimeID]; l != nil && !l.closed {
 		return l.ws.ID
+	}
+	// A terminal session the resident host runs (HostTerminals).
+	if ht, ok := a.Terminals.(*HostTerminals); ok && strings.HasPrefix(runtimeID, "terminal:") {
+		return ht.Workspace(runtimeID)
 	}
 	return ""
 }

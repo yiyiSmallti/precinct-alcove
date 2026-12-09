@@ -145,6 +145,7 @@ private struct Conversation: View {
             }
             .modifier(ChatAnchor())
             .scrollDismissesKeyboard(.interactively)
+            .accessibilityIdentifier("transcript")
             .onChange(of: tailKey(approvals.count + questions.count)) {
                 guard atBottom || following else { return }
                 // After the new rows are laid out, or the end moves on
@@ -293,7 +294,7 @@ private struct LiveLine: View {
         }
         if !b.agent.isEmpty { return "子代理 \(b.agent) 在做事…" }
         let v = ToolVerb.of(b.toolName)
-        let what = ToolArgs.summary(b.args)
+        let what = ToolArgs.summary(b.args, tool: b.toolName)
         return what.isEmpty ? "正在\(v.verb)…" : "正在\(v.verb)：\(what)"
     }
 }

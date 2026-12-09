@@ -146,8 +146,16 @@ func TestMobileAppUI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A fresh install: no desktops remembered from an earlier run.
-	_ = exec.CommandContext(ctx, "xcrun", "simctl", "uninstall", udid, "com.precinct.alcove.mobile").Run()
+	// A fresh install: no desktops remembered from an earlier run. The
+	// simulator is booted first: xcodebuild shuts it down after a run, and
+	// uninstall fails on a shut-down simulator, leaving the last run's
+	// desktop for the app to open on instead of the pairing page.
+	if out, err := exec.CommandContext(ctx, "xcrun", "simctl", "bootstatus", udid, "-b").CombinedOutput(); err != nil {
+		t.Fatalf("booting %s: %v: %s", device, err, out)
+	}
+	if out, err := exec.CommandContext(ctx, "xcrun", "simctl", "uninstall", udid, "com.precinct.alcove.mobile").CombinedOutput(); err != nil {
+		t.Fatalf("removing the app from %s: %v: %s", device, err, out)
+	}
 	var uiErr error
 	uiStep := "XCUITest 在模拟器里走完配对、新建任务、批准、追问"
 	uiDetail := "截图见 mobile-ui/，结果包 mobile-ui/mobile-ui.xcresult"
