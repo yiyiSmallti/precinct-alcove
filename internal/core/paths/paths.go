@@ -81,6 +81,11 @@ func (l Layout) PluginSettings() string {
 	return filepath.Join(l.Root, "plugins", "settings")
 }
 
+// HostState holds what runs across restarts of the resident host (ADR
+// 0017): pins.json, the runtimes kept up; panel.json, the plugins' panel
+// tasks as last pushed.
+func (l Layout) HostState() string { return filepath.Join(l.Root, "host") }
+
 // MeshDir holds multi-device E2EE trust, pairing, and identity binding state.
 func (l Layout) MeshDir() string   { return filepath.Join(l.Root, "mesh") }
 func (l Layout) MeshPeers() string { return filepath.Join(l.Root, "mesh", "peers.json") }

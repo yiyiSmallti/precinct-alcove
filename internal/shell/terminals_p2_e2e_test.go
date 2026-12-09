@@ -274,6 +274,45 @@ func TestTerminalSessionsPhase2EndToEnd(t *testing.T) {
 		err = tt.Click("切到对话视图")
 	}
 
+	// ── 1b. Comments on the session's changes (ADR 0018 决定 4) ─────────
+	must(os.WriteFile(filepath.Join(wsDir, "README.md"), []byte("hello\nWORLD\n"), 0o644))
+	s.mu.Lock()
+	s.openTerminalDiff(v, ctk)
+	s.mu.Unlock()
+	err = wait("the session's diff", func() bool { return s.diff != nil && s.diff.res != nil && len(s.diff.res.Files) == 1 })
+	if err == nil {
+		err = tt.Click("+WORLD")
+	}
+	if err == nil {
+		tt.Frame()
+		if s.diff.selFile == "" {
+			err = fmt.Errorf("the click picked no line")
+		} else {
+			err = tt.Click("评论内容")
+		}
+		tt.Type("别用大写")
+		tt.Frame()
+	}
+	if err == nil {
+		err = tt.Click("添加评论")
+		tt.Frame()
+	}
+	reviewShot := shot("review-comment")
+	if err == nil {
+		err = tt.Click("发给 agent（1）")
+	}
+	if err == nil {
+		err = wait("the comment in the TUI", func() bool {
+			return strings.Contains(fakeLog("claude.input"), "README.md:2") && strings.Contains(fakeLog("claude.input"), "别用大写") && s.diff.comments[0].Sent()
+		})
+	}
+	r.step("ADR 0018·评论", "在终端会话的改动里点一行写评论，「发给 agent」：评论（文件:行、原文、评论）经括号粘贴进 TUI，评论标为已发出", err, reviewShot, "fake/claude.input")
+	s.mu.Lock()
+	s.diff = nil
+	s.mu.Unlock()
+	must(os.WriteFile(filepath.Join(wsDir, "README.md"), []byte("hello\n"), 0o644))
+	err = wait("the turn of the comments", func() bool { return status(ctk) == "空闲" })
+
 	// ── 2. The 「/」 menu ─────────────────────────────────────────────────
 	err = tt.Click("消息")
 	tt.Type("/")
