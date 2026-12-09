@@ -132,6 +132,16 @@ func (s *Shell) installUpdate() {
 // so it saves this device's settings even while another one is controlled.
 func (s *Shell) setAutoDownload(on bool) {
 	s.updates.manual = !on
+	// The cached settings are what other settings pages save whole; keep
+	// this device's copy current, or the next theme or proxy change writes
+	// the old preference back.
+	if s.isRemote() {
+		if s.remote.local != nil {
+			s.remote.local.settings.ManualUpdates = !on
+		}
+	} else {
+		s.settings.ManualUpdates = !on
+	}
 	if on {
 		s.autoInstall()
 	}
