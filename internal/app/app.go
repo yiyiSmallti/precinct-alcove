@@ -1709,7 +1709,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	case "dsh":
 		provider, ok := a.Runtimes.Provider(kind)
 		if !ok {
-			return handle, &jsonrpc.Error{Code: -32021, Message: "dsh 运行时未安装或尚未就绪"}
+			return handle, &jsonrpc.Error{Code: -32021, Message: "旧版运行时未安装或尚未就绪"}
 		}
 		rc.command, rc.args = provider.Command, slices.Clone(provider.Args)
 		env = append(slices.Clone(provider.Env), env...)

@@ -235,6 +235,6 @@ func TestDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	sh.OpenTaskDiff(w.ID, plainID)
-	err = see(func() bool { return has("这个任务没有独立 worktree，看不到 diff") }, 10*time.Second)
+	err = see(func() bool { return has("这个任务没在独立副本里跑，没有改动可以对比") }, 10*time.Second)
 	r.step("无 worktree 的任务显示提示（D5）", err, "")
 }

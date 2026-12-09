@@ -132,7 +132,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			s.agentRow(c, pal, a)
 		}
 	})
-	ui.Text(c, "Agent 用你自己的账号、登录与配置运行，和在系统终端里一样。新建会话时在输入框下方的运行时菜单里选它；任务做到一半，可以点任务的运行时，切换给另一个 Agent 接着做：它在同一个文件夹或 worktree 里继续，并收到之前的对话和目录现状。Claude Code 与 Codex 有对话视图，其余 Agent 在终端视图里运行。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5).Padding(0, 2)
+	ui.Text(c, "Agent 用你自己的账号、登录与配置运行，和在系统终端里一样。新建会话时在输入框下方的运行时菜单里选它；任务做到一半，可以点任务的运行时，切换给另一个 Agent 接着做：它在同一个文件夹或独立副本里继续，并收到之前的对话和目录现状。Claude Code 与 Codex 有对话视图，其余 Agent 在终端视图里运行。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5).Padding(0, 2)
 }
 
 func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {

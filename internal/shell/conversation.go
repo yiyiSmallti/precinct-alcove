@@ -226,7 +226,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 							msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
 						}
 						if readOnly {
-							msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在 dsh 数据目录中。"
+							msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在旧版运行时的数据目录中。"
 						}
 						ui.Text(c, msg).TextColor(t.TextMuted)
 					}

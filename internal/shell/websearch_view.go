@@ -45,7 +45,7 @@ type searchChoice struct {
 // search (an Anthropic Messages or OpenAI Responses service), and each
 // search API.
 func (s *Shell) searchChoices() []searchChoice {
-	out := []searchChoice{{label: "不联网搜索（dsh 运行时用 DeepSeek 搜索）"}}
+	out := []searchChoice{{label: "不联网搜索（旧版运行时用 DeepSeek 搜索）"}}
 	for _, cr := range s.creds {
 		_, messages := credentials.SearchEndpoint(cr)
 		_, responses := credentials.ResponsesSearchEndpoint(cr)
@@ -195,7 +195,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			switch {
 			case f.problem != "":
-				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅 dsh 运行时可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅旧版运行时可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.err != "":
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.result != "":

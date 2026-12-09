@@ -589,7 +589,7 @@ func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
 					v.wtReason = err.Error()
 				}
 			}
-			if sm.Item("新建 worktree").Checked(v.draftWorktree && v.wtReason == "").Disabled(v.wtReason != "").Chosen() {
+			if sm.Item("新建独立副本").Checked(v.draftWorktree && v.wtReason == "").Disabled(v.wtReason != "").Chosen() {
 				v.draftWorktree = !v.draftWorktree
 			}
 		}

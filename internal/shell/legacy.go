@@ -41,9 +41,9 @@ func (s *Shell) legacyDSHState() legacyRuntimeState {
 
 func (s *Shell) legacyDSHMessage() string {
 	if s.legacyDSHState() == legacyPreparing {
-		return "dsh 运行时正在准备，转录可读；就绪后可继续原任务。"
+		return "旧版运行时正在准备，转录可读；就绪后可继续原任务。"
 	}
-	return "dsh 运行时未安装或已停用，此任务只读。重新安装后可继续原任务，也可以新建任务。"
+	return "旧版运行时未安装或已停用，此任务只读。重新安装后可继续原任务，也可以新建任务。"
 }
 
 func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView) {
@@ -55,9 +55,9 @@ func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView) {
 		ui.Row(c).Gap(8).Wrap().Children(func() {
 			if s.legacyDSHState() == legacyUnavailable {
 				if s.isRemote() {
-					ui.Text(c, "请在此任务所在设备上重新安装 dsh 运行时。").FontSize(12)
+					ui.Text(c, "请在此任务所在设备上重新安装旧版运行时。").FontSize(12)
 				} else {
-					label := "重新安装 dsh 运行时"
+					label := "重新安装旧版运行时"
 					if s.legacyInstalling {
 						label = "正在重新安装…"
 					}

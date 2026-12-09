@@ -205,7 +205,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 					desc := "Alcove 宿主内置运行时"
 					switch rt.Kind {
 					case alrt.KindIndex:
-						desc = "内置轻量自研运行时（@precinct/index），共享系统凭据、审批与个人上下文。"
+						desc = "内置轻量自研运行时，共享系统凭据、审批与个人上下文。"
 					default:
 						desc = "由插件提供的可选运行时，使用 Alcove 系统凭据与隔离目录运行。"
 					}
@@ -219,7 +219,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 			})
 		}
 	})
-	ui.Text(c, "dsh（@precinct/dsh）、Pi（@precinct/pi）与 Codex（@precinct/codex）由插件提供；卸载后旧任务保留原运行时绑定，不会静默切换。旧 dsh 任务可从随包插件重新安装运行时。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 2)
+	ui.Text(c, "旧版运行时、Pi 与 Codex 由插件提供；卸载后旧任务保留原运行时绑定，不会静默切换。旧版运行时可从随包插件重新安装。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 2)
 
 	var list []alrt.Info
 	if s.isRemote() {

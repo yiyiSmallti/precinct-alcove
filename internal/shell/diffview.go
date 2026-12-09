@@ -67,7 +67,7 @@ func (s *Shell) openTaskDiff(wsID, taskID string) {
 	d := &diffState{ws: wsID, taskID: taskID, title: meta.Title}
 	s.diff = d
 	if meta.Worktree == nil {
-		d.err = "这个任务没有独立 worktree，看不到 diff"
+		d.err = "这个任务没在独立副本里跑，没有改动可以对比"
 		return
 	}
 	d.info = *meta.Worktree
