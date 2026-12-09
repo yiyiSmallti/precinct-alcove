@@ -789,6 +789,11 @@ func (s *Shell) applyHostUI(p mesh.UIPush) {
 	if p.Seq != 0 && p.Seq <= s.hostUISeq[key] {
 		return
 	}
+	// An update of an element not shown yet is carried by the registration
+	// still to come (the list holds the updated object): it moves no seq.
+	if _, shown := s.contribs[key]; p.Op == "update" && !shown {
+		return
+	}
 	s.hostUISeq[key] = p.Seq
 	switch p.Op {
 	case "register":
