@@ -146,6 +146,14 @@ type inboundSession struct {
 	done     chan struct{}
 }
 
+// close ends the session's connection.
+func (s *inboundSession) close() error {
+	if s.closer != nil {
+		return s.closer.Close()
+	}
+	return s.sc.Close()
+}
+
 func (s *inboundSession) enqueue(method string, params any) {
 	select {
 	case s.notifyCh <- notifyItem{method: method, params: params}:
@@ -153,7 +161,7 @@ func (s *inboundSession) enqueue(method string, params any) {
 	default:
 		// Controller stalled and filled its bounded queue: drop it so it cannot
 		// slow down local runtime events or other controllers.
-		_ = s.closer.Close()
+		_ = s.close()
 	}
 }
 
@@ -165,7 +173,7 @@ func (s *inboundSession) runNotifier() {
 			err := s.rpc.Notify(ctx, item.method, item.params)
 			cancel()
 			if err != nil {
-				_ = s.closer.Close()
+				_ = s.close()
 				return
 			}
 		case <-s.done:
@@ -342,7 +350,7 @@ func (m *Manager) Close() {
 	}
 	for _, list := range in {
 		for _, s := range list {
-			_ = s.closer.Close()
+			_ = s.close()
 		}
 	}
 	for _, c := range out {
@@ -378,7 +386,7 @@ func (m *Manager) Configure(ctx context.Context, allowControl bool, relayAddr st
 		m.mu.Unlock()
 		for _, list := range in {
 			for _, s := range list {
-				_ = s.closer.Close()
+				_ = s.close()
 			}
 		}
 	}
@@ -780,7 +788,7 @@ func (m *Manager) RevokePeer(deviceID string) error {
 	m.mu.Unlock()
 
 	for _, s := range in {
-		_ = s.closer.Close()
+		_ = s.close()
 	}
 	if out != nil {
 		_ = out.Close()
