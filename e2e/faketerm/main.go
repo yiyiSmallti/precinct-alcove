@@ -67,7 +67,7 @@ var (
 )
 
 func main() {
-	name = filepath.Base(os.Args[0])
+	name = strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
 		// As the real programs do (the agent page asks): no session.
 		fmt.Println("1.0.0 (fake " + name + ")")
