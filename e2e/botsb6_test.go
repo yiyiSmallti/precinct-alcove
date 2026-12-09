@@ -251,6 +251,10 @@ func TestBotsB6(t *testing.T) {
 	devB := start("设备乙", "b")
 	defer devB.Close()
 	A, B := devA.Identity.ID, devB.Identity.ID
+	// 乙 is only paired by code: whatever 甲 asks it must never carry 甲's
+	// member claim, which names the organisation, member and Cloister device.
+	seenOnB := &claimWatch{inner: devB.Mesh.Handler, from: A}
+	devB.Mesh.Handler = seenOnB
 	devA.Mesh.Configure(ctx, true, cableA.addr)
 	devB.Mesh.Configure(ctx, true, cableB.addr)
 	defer func() {
@@ -727,6 +731,7 @@ func TestBotsB6(t *testing.T) {
 	}
 	writePolicy(devA, policy)
 	writeClaim(t, devA, claimFor(claimPriv, devA, "org-e2e", "owner", time.Now(), claimLife))
+	seenOnB.start()
 	devA.PumpBots(ctx)
 	var orgPage bots.Page
 	for _, p := range devA.BotImportPages() {
@@ -1015,6 +1020,8 @@ func TestBotsB6(t *testing.T) {
 	}
 	time.Sleep(2 * time.Second) // a line on its way to 丁 would be in by now
 	devD.PumpBots(ctx)
+	devA.PumpBots(ctx)
+	asksB, claimsB := seenOnB.counts()
 	orgLinesMu.Lock()
 	linesD := orgLinesOnD
 	orgLinesMu.Unlock()
@@ -1043,10 +1050,14 @@ func TestBotsB6(t *testing.T) {
 			err = fmt.Errorf("丁 read the organisation's card through remote.card.create: %v %v", createErrD, gotCardD)
 		case linesD != 0 || lineErrD == nil:
 			err = fmt.Errorf("甲 pushed %d of 站会's lines to 丁 (file: %v)", linesD, lineErrD)
+		case asksB == 0:
+			err = errors.New("甲 asked 乙 nothing since it had a claim: the disclosure check proves nothing")
+		case claimsB != 0:
+			err = fmt.Errorf("甲 showed its member claim to 乙, paired only by code, in %d of %d requests", claimsB, asksB)
 		}
 	}
-	r.step("同账号、完全控制但不在组织里的丁（没有成员声明）：甲给它的快照里没有组织的 bot、卡片和声明，联系人、看板里都没有；直接发给「站会」、拿组织卡片的 id 调 remote.card.create 都被拒；丁连着甲时丙又和「站会」说了一轮，甲一条对话行也没推给丁（不再是推过去再丢）", err,
-		fmt.Sprintf("推给丁的组织对话行 %d 条 · %v", linesD, sendErrD))
+	r.step("同账号、完全控制但不在组织里的丁（没有成员声明）：甲给它的快照里没有组织的 bot、卡片和声明，联系人、看板里都没有；直接发给「站会」、拿组织卡片的 id 调 remote.card.create 都被拒；丁连着甲时丙又和「站会」说了一轮，甲一条对话行也没推给丁（不再是推过去再丢）；只用配对码配对的乙收到甲的请求里一份声明也没有", err,
+		fmt.Sprintf("推给丁的组织对话行 %d 条 · 甲拿到声明后发给乙的请求 %d 个、带声明 %d 个 · %v", linesD, asksB, claimsB, sendErrD))
 
 	// Claims that must not work, each shown over 丙's own connection to 甲
 	// (a member device, same account): only its own valid claim opens the

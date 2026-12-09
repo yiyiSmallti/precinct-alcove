@@ -120,8 +120,11 @@ func (a *App) memberPeer(p mesh.TrustedPeer) bool {
 }
 
 // orgDevice reports whether an authenticated peer may be one of the
-// member's devices for the organisation's bots at all: full control, not a
-// phone. Membership itself is the claim's to prove.
+// member's devices for the organisation's bots at all: a full-control
+// desktop of the same account, not a phone and not one only paired by code.
+// Only such a device is shown this device's claim, which names the
+// organisation, member and Cloister device; membership itself is the
+// claim's to prove.
 func orgDevice(p mesh.TrustedPeer) bool {
-	return p.Role == mesh.RoleFull && !p.ControllerOnly
+	return p.Role == mesh.RoleFull && !p.ControllerOnly && sameAccount(&p)
 }

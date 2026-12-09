@@ -10,6 +10,7 @@
 package e2e
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -18,11 +19,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/orgclaim"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 // signClaim signs c as Cloister does: mc1.<payload>.<sig>.
@@ -51,6 +54,42 @@ func writeClaim(t *testing.T, dev *app.App, claim string) {
 	if err := dev.Sidecars.Settings.Write(app.MemberNS, raw); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// claimWatch sits in front of a device's remote-request handler and counts,
+// once started, the requests from one peer and those carrying an orgClaim.
+type claimWatch struct {
+	inner           mesh.HostHandler
+	from            string
+	mu              sync.Mutex
+	on              bool
+	asks, withClaim int
+}
+
+func (w *claimWatch) start() { w.mu.Lock(); w.on = true; w.mu.Unlock() }
+
+func (w *claimWatch) counts() (int, int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.asks, w.withClaim
+}
+
+func (w *claimWatch) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
+	if peer.DeviceID == w.from {
+		var p struct {
+			OrgClaim string `json:"orgClaim"`
+		}
+		_ = json.Unmarshal(params, &p)
+		w.mu.Lock()
+		if w.on {
+			w.asks++
+			if p.OrgClaim != "" {
+				w.withClaim++
+			}
+		}
+		w.mu.Unlock()
+	}
+	return w.inner.HandleRemoteRequest(ctx, peer, method, params)
 }
 
 func TestCloisterClaimVector(t *testing.T) {
