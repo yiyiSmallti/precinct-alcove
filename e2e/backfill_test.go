@@ -320,6 +320,41 @@ func TestBackfill(t *testing.T) {
 	for _, c := range cps {
 		covered[c.Day] = true
 	}
+	// The days the run must take, from the fixture rather than from what the
+	// run wrote: the old days in calendar order from the first, the forgotten
+	// one possibly left out (it has nothing to summarize), each exactly once;
+	// only the latest days may be left, and those must still be verbatim in
+	// the context (checked after the run, step 6).
+	var expected []string
+	for d := 1; d <= bfDays; d++ {
+		expected = append(expected, days[d-1].Format(time.DateOnly))
+	}
+	err = nil
+	k := 0
+	for i, c := range cps {
+		if k < len(expected) && expected[k] == forgotten && c.Day != forgotten {
+			k++
+		}
+		if k >= len(expected) || c.Day != expected[k] || c.Done != i+1 {
+			err = fmt.Errorf("checkpoint %d is %s (%d/%d), expected %s", i+1, c.Day, c.Done, c.Total, expected[min(k, len(expected)-1)])
+			break
+		}
+		k++
+	}
+	var left []int
+	for d := 1; d <= bfDays; d++ {
+		if !covered[days[d-1].Format(time.DateOnly)] && d != bfForgotten {
+			left = append(left, d)
+		}
+	}
+	if err == nil && (len(left) > 4 || (len(left) > 0 && left[len(left)-1] != bfDays) || (len(left) > 0 && left[len(left)-1]-left[0] != len(left)-1)) {
+		err = fmt.Errorf("days not taken are not just the latest ones: %v", left)
+	}
+	r.step("整理的天和旧日志对得上：从最早一天起按日历逐天、每天一个检查点、不重不漏；没整理的只有保留区里最近的几天", err,
+		fmt.Sprintf("%d 个检查点；没整理的天 %v", len(cps), left))
+	if err != nil {
+		return
+	}
 	var missing []string
 	err = waitFor(func() bool {
 		p := page()
@@ -386,10 +421,21 @@ func TestBackfill(t *testing.T) {
 	case err != nil:
 	case len(last)/3 >= bfBudget:
 		err = fmt.Errorf("the request is over the budget: %d tokens", len(last)/3)
-	case !strings.Contains(firstSummary(last), "[之前对话的摘要") || strings.Contains(firstSummary(last), "还在整理"):
+	case !strings.Contains(firstSummary(last), "[之前对话的摘要") || strings.Contains(firstSummary(last), "以前的对话正在按天整理") || strings.Contains(firstSummary(last), "## 还在整理"):
 		err = fmt.Errorf("the request does not begin with the finished summary: %s", clip(firstSummary(last), 200))
+	case !strings.Contains(firstSummary(last), cps[len(cps)-1].Summary):
+		err = fmt.Errorf("the summary message is not the run's last summary: %s", clip(firstSummary(last), 200))
 	}
-	r.step("整理完后再说一句：请求以整理好的摘要开头（没有「还在整理」），整个请求在预算内", err, fmt.Sprintf("请求约 %d token（预算 %d）", len(last)/3, bfBudget))
+	if err == nil {
+		for _, d := range left {
+			if !strings.Contains(last, bfTopic(d, 3)) {
+				err = fmt.Errorf("day %d was neither summarized nor kept verbatim", d)
+				break
+			}
+		}
+	}
+	r.step("整理完后再说一句：请求以最后一天整理完的摘要开头（没有整理中的说明），没整理的最近几天原文还在，整个请求在预算内", err,
+		fmt.Sprintf("请求约 %d token（预算 %d）；原文留着的天 %v", len(last)/3, bfBudget, left))
 }
 
 // oldHits are the history_search hits with word that are not the question
