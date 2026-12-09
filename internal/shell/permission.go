@@ -89,15 +89,25 @@ func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			if tier == def {
 				label += "（默认）"
 			}
+			// What the tier means, beside its name: four tiers are not
+			// self-explaining.
+			label += " · " + permission.Hints[tier]
 			if mn.Item(label).Radio(tier == cur).Chosen() {
 				s.setPermission(v, tk, tier)
 			}
+		}
+		if tk != nil && !s.indexTask(v, tk) {
+			mn.Separator()
+			mn.Item("这个执行者从下一轮起按新档位运行").Disabled(true)
 		}
 	})
 	if tk != nil && tk.confirmFull {
 		if ui.Button(c, "确认完全放行").Key("perm-full").Tooltip("执行者做什么都不再问你，直到你调回来").Clicked() {
 			tk.confirmFull = false
 			s.applyPermission(v, tk, permission.Full)
+		}
+		if flatButton(c, "取消").Key("perm-full-cancel").Clicked() {
+			tk.confirmFull = false
 		}
 	}
 }
@@ -204,8 +214,9 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 // permissionSettings is the 新任务的默认权限 row of the settings page.
 func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "权限", func() {
-		prefRow(c, pal, "新任务的默认权限", "执行者不经你确认就能做的事；每个任务可以在输入框旁单独调。「自动接受编辑」「计划模式」只有 Index 做得到，别的执行者按更严的一档跑。「完全放行」只能逐个任务选。", func() {
+		prefRow(c, pal, "新任务的默认权限", "执行者不经你确认就能做的事；每个任务可以在输入框旁单独调。「自动接受编辑」「计划模式」只有 Index 做得到，别的执行者按更严的一档跑。「完全放行」只能逐个任务选。插件替你发起的任务也不会比这里更宽。", func() {
 			cur := s.defaultPermission()
+			ui.Text(c, permission.Labels[cur]+"："+permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
 			ui.Row(c).Gap(6).Wrap().Children(func() {
 				for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace} {
 					b := flatButton(c, permission.Labels[tier])
