@@ -291,16 +291,32 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		// Checked here, against what this host has installed; installFile
 		// installs this very snapshot, by its digest.
+		// One kept snapshot per device: a new check lets the last one go.
 		a.remotePlans.Lock()
 		if a.remotePlans.m == nil {
-			a.remotePlans.m = map[string]*host.Plan{}
+			a.remotePlans.m, a.remotePlans.by = map[string]*host.Plan{}, map[string]string{}
 		}
-		if old := a.remotePlans.m[plan.SHA256]; old != nil && old != plan {
-			a.DiscardPlugin(old)
+		if last := a.remotePlans.by[peer.DeviceID]; last != "" {
+			if old := a.remotePlans.m[last]; old != nil && old != plan {
+				a.DiscardPlugin(old)
+			}
+			delete(a.remotePlans.m, last)
 		}
-		a.remotePlans.m[plan.SHA256] = plan
+		a.remotePlans.m[plan.SHA256], a.remotePlans.by[peer.DeviceID] = plan, plan.SHA256
 		a.remotePlans.Unlock()
 		return plan, true, nil
+	case mesh.MethodPluginDiscard:
+		var req struct {
+			SHA256 string `json:"sha256"`
+		}
+		json.Unmarshal(params, &req)
+		a.remotePlans.Lock()
+		if plan := a.remotePlans.m[req.SHA256]; plan != nil {
+			a.DiscardPlugin(plan)
+			delete(a.remotePlans.m, req.SHA256)
+		}
+		a.remotePlans.Unlock()
+		return map[string]bool{"ok": true}, true, nil
 	case mesh.MethodPluginInstallFile:
 		var req struct {
 			SHA256 string `json:"sha256"`

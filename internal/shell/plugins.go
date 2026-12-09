@@ -113,8 +113,10 @@ type pluginsState struct {
 	plan     *host.Plan // checked package waiting for the user's yes
 	planBusy bool       // checking or installing
 	planErr  string
-	// planSource is the package file the user picked for plan.
+	// planSource is the package file the user picked for plan; planHost the
+	// resident host that checked it, which installs it ("" for this one).
 	planSource string
+	planHost   string
 	// planFrom is the market that asked for plan (plugin_install), "" for
 	// a file the user picked; planAnswer takes the user's answer to it.
 	planFrom   string
@@ -571,6 +573,9 @@ func (s *Shell) pickPlugin() {
 			s.planBusy = false
 			s.dropPlan()
 			s.plan, s.planSource = plan, path
+			if plan != nil && s.HostID() != "" {
+				s.planHost = s.HostID()
+			}
 			if err != nil {
 				s.planErr = describeInstall(err)
 			}
@@ -589,10 +594,20 @@ func (s *Shell) dropPlan() {
 	switch {
 	case s.planAnswer != nil:
 		s.planAnswer <- false
+	case s.plan != nil && s.planHost != "":
+		// The host keeps the snapshot it checked: it lets it go.
+		sha, hostID := s.plan.SHA256, s.planHost
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
+				rc.Call(ctx, mesh.MethodPluginDiscard, map[string]string{"sha256": sha}, nil)
+			}
+		}()
 	case s.plan != nil:
 		s.App.DiscardPlugin(s.plan)
 	}
-	s.plan, s.planFrom, s.planAnswer = nil, "", nil
+	s.plan, s.planFrom, s.planAnswer, s.planHost = nil, "", nil, ""
 }
 
 // ConfirmInstall shows a package a plugin market asks to install or update
@@ -638,9 +653,10 @@ func (s *Shell) installPlan() {
 	s.planBusy, s.planErr = true, ""
 	// A window of the resident host: the host installs the package (it
 	// checks it again itself); the window's own check only showed it.
-	if s.showsHost() {
+	if s.planHost != "" {
 		// The host's snapshot, by its digest: what the user saw is what installs.
-		sha, hostID := plan.SHA256, s.hostID
+		sha, hostID := plan.SHA256, s.planHost
+		s.planHost = ""
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()

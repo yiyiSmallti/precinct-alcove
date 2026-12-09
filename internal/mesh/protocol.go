@@ -105,6 +105,8 @@ const (
 	// MethodPluginPrepareFile checks the package at a path in the resident
 	// host and keeps that snapshot for installFile, named by its digest.
 	MethodPluginPrepareFile = "remote.plugin.prepareFile"
+	// MethodPluginDiscard lets go of a snapshot prepareFile kept.
+	MethodPluginDiscard = "remote.plugin.discard"
 	// MethodPluginSecretSet keeps a plugin form's secret in the resident
 	// host's store, where its plugin reads it.
 	MethodPluginSecretSet = "remote.plugin.secret.set"
