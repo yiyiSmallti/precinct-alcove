@@ -137,13 +137,29 @@ final class PairAndApproveUITests: XCTestCase {
         app.buttons["完全放行"].firstMatch.tap()
         XCTAssertTrue(element("mode-full-confirm").waitForExistence(timeout: 10), "选完全放行没有再确认")
         shot("6b-full-confirm")
-        let cancel = app.buttons["取消"].exists ? app.buttons["取消"] : app.buttons["Cancel"]
-        cancel.firstMatch.tap()
+        // Cancelled: an action sheet's 取消, or, where iOS shows the
+        // confirmation as a popover by the button (iOS 26 on), which has no
+        // cancel button, a tap outside it.
+        if app.buttons["取消"].exists {
+            app.buttons["取消"].firstMatch.tap()
+        } else if app.buttons["Cancel"].exists {
+            app.buttons["Cancel"].firstMatch.tap()
+        } else {
+            app.otherElements["PopoverDismissRegion"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        }
+        XCTAssertTrue(element("mode-full-confirm").waitForNonExistence(timeout: 10), "再确认没有关掉")
         XCTAssertTrue(modeButton.waitForLabel(containing: "确认每一步", timeout: 5), "取消后模式变了：\(modeButton.label)")
         observed["fullAsked"] = true
         modeButton.tap()
         app.buttons["计划模式"].firstMatch.tap()
         let head = element("task-mode")
+        // The head is the transcript's first row: once the replies push it
+        // out of view it is not built (a lazy stack), so scroll back to it.
+        let transcriptView = app.scrollViews["transcript"].firstMatch
+        func scrollToHead() {
+            for _ in 0..<10 where !head.exists { transcriptView.swipeDown() }
+        }
+        scrollToHead()
         XCTAssertTrue(head.waitForExistence(timeout: 15) && head.waitForLabel(containing: "计划模式", timeout: 15), "对话开头没显示计划模式")
         shot("6c-plan-mode")
 
@@ -158,15 +174,17 @@ final class PairAndApproveUITests: XCTestCase {
         XCTAssertTrue(element("question-detail").waitForExistence(timeout: 15), "问题里没有计划")
         XCTAssertTrue(app.staticTexts["改动"].exists, "计划的标题没渲染")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "## ")).firstMatch.exists, "计划按 Markdown 原文显示")
+        XCTAssertTrue(app.staticTexts["提交计划"].exists, "对话里交计划的那一步没显示成「提交计划」")
         shot("6d-plan-question")
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "开始做，自动接受编辑")).firstMatch.tap()
         app.buttons["提交"].firstMatch.tap()
         let switched = element("mode-switch")
         XCTAssertTrue(switched.waitForExistence(timeout: 60), "批准后对话里没有切换的一行")
         observed["modeSwitchLine"] = switched.label
+        shot("6e-plan-approved")
+        scrollToHead()
         XCTAssertTrue(head.waitForLabel(containing: "自动接受编辑", timeout: 30), "批准后对话开头没跟着变：\(head.label)")
         observed["modeAfterPlan"] = "accept-edits"
-        shot("6e-plan-approved")
 
         // 6. A project in a new folder, next to the desktop's projects.
         let place = env["ALCOVE_PLACE"] ?? ""
@@ -181,7 +199,9 @@ final class PairAndApproveUITests: XCTestCase {
         placeRow.tap()
         XCTAssertTrue(element("dir-phone-ws").waitForExistence(timeout: 15), "没有列出项目所在文件夹里的文件夹")
         element("project-new-folder").tap()
-        let nameField = element("project-folder-name")
+        // The field is found by its alert: iOS 27 drops identifiers set on
+        // a text field inside an alert.
+        let nameField = app.alerts["新建文件夹"].textFields.firstMatch
         XCTAssertTrue(nameField.waitForExistence(timeout: 10))
         nameField.typeText(newProject)
         app.alerts.buttons["新建"].tap()
@@ -197,7 +217,7 @@ final class PairAndApproveUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         row.press(forDuration: 1.0)
         app.buttons["改名…"].tap()
-        let renameField = element("project-rename-field")
+        let renameField = app.alerts["给项目改名"].textFields.firstMatch
         XCTAssertTrue(renameField.waitForExistence(timeout: 10))
         renameField.clearAndType(renamed)
         app.alerts.buttons["保存"].tap()
@@ -239,7 +259,10 @@ final class PairAndApproveUITests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         menu.tap()
         app.buttons["移除项目"].firstMatch.tap()
-        app.sheets.buttons["移除项目"].firstMatch.tap()
+        // The confirmation: an action sheet, or a popover from iOS 26 on.
+        let confirm = element("project-remove-confirm")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "移除项目没有再确认")
+        confirm.tap()
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: menu)
         wait(for: [gone], timeout: 30)
         observed["projectRemoved"] = removed

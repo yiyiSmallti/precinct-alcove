@@ -312,6 +312,7 @@ private struct ProjectRemoval: ViewModifier {
                     removing = nil
                     Task { await model.removeProject(id) }
                 }
+                .accessibilityIdentifier("project-remove-confirm")
             } message: {
                 Text("会话记录一起删除，文件夹保留")
             }

@@ -112,6 +112,10 @@ struct ConversationItemView: View {
                     .foregroundStyle(Pc.ink3)
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
+                    // One element read as the line: the icon's own name
+                    // (交换) says nothing.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.text)
                     .accessibilityIdentifier("mode-switch")
             case .compaction:
                 HStack(spacing: 8) {
@@ -421,7 +425,7 @@ private struct StepRow: View {
                 } label: {
                     HStack(spacing: 8) {
                         Text(v.verb).font(.footnote).foregroundStyle(Pc.ink2).fixedSize()
-                        Text(ToolArgs.summary(row.args))
+                        Text(ToolArgs.summary(row.args, tool: row.toolName))
                             .font(.pcMonoSmall)
                             .foregroundStyle(Pc.ink)
                             .lineLimit(1)
@@ -513,8 +517,18 @@ private struct TermBlock: View {
 enum ToolArgs {
     private static let keys = ["command", "cmd", "file_path", "path", "pattern", "query", "url", "description", "prompt"]
 
-    /// The one argument worth a glance: the command, the path, the query.
-    static func summary(_ args: String) -> String {
+    /// The one argument worth a glance: the command, the path, the query;
+    /// for a plan handed in, its first line without the heading marks (none
+    /// while it is still being written: the card shows it once it is in).
+    static func summary(_ args: String, tool: String = "") -> String {
+        if tool.lowercased() == "exit_plan_mode" {
+            let plan = object(args)?["plan"] as? String ?? ""
+            for line in plan.components(separatedBy: .newlines) {
+                let l = line.trimmingCharacters(in: .whitespaces).drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
+                if !l.isEmpty { return l }
+            }
+            return ""
+        }
         guard let o = object(args) else { return firstLine(args) }
         for k in keys {
             if let v = o[k] as? String, !v.isEmpty { return firstLine(v) }
