@@ -626,10 +626,21 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	}
 	shellShot := shot("plain-shell")
 	if err == nil {
+		// Hung up and continued at once, while the shell still handles the
+		// hang-up: the new run starts only once the last one's end is in.
 		s.mu.Lock()
 		s.hangUp(v, stk)
+		s.launchTerminal(v, stk, false, false, "")
 		s.mu.Unlock()
-		err = waitFor("the shell's end", func() bool { return heard(shellRepo, "end") })
+		err = wait("the shell's end", func() bool { return heard(shellRepo, "end") })
+	}
+	var shellAgain string
+	if err == nil {
+		err = wait("the shell again", func() bool { return stk.term.term != nil })
+		shellAgain = stk.meta.Terminal.RepoSession
+	}
+	if err == nil && (shellAgain == shellRepo || shellAgain == "") {
+		err = fmt.Errorf("the continued shell's repository session %q (last %q)", shellAgain, shellRepo)
 	}
 	if err == nil {
 		pg, err = read(shellRepo, "06-shell.json")
@@ -640,7 +651,15 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	if err == nil && !strings.Contains(mustJSON(pg), `"path":"shell-late.txt"`) {
 		err = fmt.Errorf("the diff lacks the file the shell saved as it was hung up: %s", mustJSON(pg.Events))
 	}
-	r.step("6", "普通 shell（runtime shell）：开始就有清单（kind=shell），结束时只有一条 diff 制品（列出它新建的 shell-made.txt，以及挂断时它在 HUP 处理里 1 秒后才写的 shell-late.txt），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end", err, shellShot, "06-shell.json")
+	if shellAgain != "" {
+		s.mu.Lock()
+		s.hangUp(v, stk)
+		s.mu.Unlock()
+		if e := waitFor("the continued shell's end", func() bool { return heard(shellAgain, "end") }); err == nil {
+			err = e
+		}
+	}
+	r.step("6", "普通 shell（runtime shell）：开始就有清单（kind=shell），结束时只有一条 diff 制品（列出它新建的 shell-made.txt，以及挂断时它在 HUP 处理里 1 秒后才写的 shell-late.txt；挂断后立刻「继续」也等这份 diff 写完才起新一轮，新一轮换新的仓库 sessionId），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end", err, shellShot, "06-shell.json")
 	must(os.Remove(filepath.Join(wsDir, "shell-made.txt")))
 	os.Remove(filepath.Join(wsDir, "shell-late.txt"))
 

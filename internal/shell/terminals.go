@@ -1301,10 +1301,14 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		// for the others). A hang-up only signals the shell, which may still
 		// save files as it handles it: its diff is taken once it is gone
 		// (bounded), counted in followers so quitting waits for it.
+		// Done like an agent's follower: a restart waits for it.
 		run := ts.run
+		done := make(chan struct{})
+		ts.followDone = done
 		s.followers.Add(1)
 		go func() {
 			defer s.followers.Done()
+			defer close(done)
 			select {
 			case <-term.Done():
 			case <-time.After(5 * time.Second):
