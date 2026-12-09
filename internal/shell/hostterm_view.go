@@ -21,13 +21,13 @@ import (
 // hostScreen is one session's view of the host's screen.
 type hostScreen struct {
 	wsID, sid string
-	term   *vterm.Terminal
-	conn   *frameConn
-	watch  uint64
-	cols   int
-	rows   int
-	err    string
-	client *mesh.RemoteClient // the connection the watch is on
+	term      *vterm.Terminal
+	conn      *frameConn
+	watch     uint64
+	cols      int
+	rows      int
+	err       string
+	client    *mesh.RemoteClient // the connection the watch is on
 	// early holds frames of a watch whose answer has not come yet: the host
 	// streams before it answers, and frames build on each other.
 	early map[uint64][]mesh.TerminalFramePush
