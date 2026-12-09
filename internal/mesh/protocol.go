@@ -85,9 +85,32 @@ const (
 	MethodReviewList        = "remote.review.list"
 	MethodReviewSend        = "remote.review.send"
 	MethodTaskPermissionSet = "remote.task.permission.set"
+	// MethodDeepLink hands an alcove:// link a window got to the plugins
+	// of the resident host it is attached to.
+	MethodDeepLink = "remote.deeplink"
+	// MethodPluginUIAction and MethodPluginInbox carry a window's plugin
+	// clicks and messages to the resident host's plugins.
+	MethodPluginUIAction = "remote.plugin.uiAction"
+	MethodPluginInbox    = "remote.plugin.inbox"
+	// MethodUIList is the resident host's plugin UI, for a window that
+	// attaches; NotifyUI pushes each change after.
+	MethodUIList = "remote.ui.list"
+	// MethodPluginSecretSet keeps a plugin form's secret in the resident
+	// host's store, where its plugin reads it.
+	MethodPluginSecretSet = "remote.plugin.secret.set"
+	NotifyUI              = "remote.ui"
 	// ADR 0019 决定 3: a plugin's task handed to another device.
 	MethodDispatchStart = "remote.dispatch.start"
 	MethodDispatchWait  = "remote.dispatch.wait"
+	// MethodDispatchPrompt and MethodDispatchCancel are the sending
+	// plugin's follow-ups and stop for a task it handed over.
+	MethodDispatchPrompt = "remote.dispatch.prompt"
+	MethodDispatchCancel = "remote.dispatch.cancel"
+
+	// MethodRuntimeCommands lists the 「/」 commands a task's composer on
+	// the called device offers: its runtime's own and the skills a
+	// `/name` loads there.
+	MethodRuntimeCommands = "remote.runtime.commands"
 
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
@@ -356,7 +379,10 @@ type Snapshot struct {
 	// OrgID is set when the requester said it is a member of this device's
 	// organisation (SnapshotRequest): Bots and Cards then hold the
 	// organisation's too (ADR 0012 design 8), ids org:<id>.
-	OrgID      string    `json:"orgId,omitempty"`
+	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is this device's member claim, with OrgID: the requester
+	// keeps the organisation's bots and cards only when it checks out.
+	OrgClaim   string    `json:"orgClaim,omitempty"`
 	CapturedAt time.Time `json:"capturedAt"`
 }
 
@@ -364,6 +390,10 @@ type Snapshot struct {
 // organisation the calling device is a member of.
 type SnapshotRequest struct {
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // BotActionRequest is a click on a card in a bot's conversation, for the
@@ -374,6 +404,10 @@ type BotActionRequest struct {
 	Action    string `json:"action"`
 	// OrgID is the calling device's organisation (see BotSendRequest).
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // TerminalSessionInfo describes a terminal session's live state on the host
@@ -479,6 +513,15 @@ type DispatchStartRequest struct {
 	Repo    string              `json:"repo"`
 }
 
+// DispatchPromptRequest is a follow-up (Text) or a stop for a handed-over
+// task, by the plugin that handed it over.
+type DispatchPromptRequest struct {
+	Plugin      string `json:"plugin"`
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Text        string `json:"text,omitempty"`
+}
+
 // DispatchWaitRequest waits for a handed-over task's turn to end.
 type DispatchWaitRequest struct {
 	WorkspaceID string `json:"workspaceId"`
@@ -489,6 +532,62 @@ type DispatchWaitRequest struct {
 type DispatchWaitResponse struct {
 	Text  string `json:"text,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+// UIContribution is a plugin's UI element as the host keeps it
+// (sidecar.Contribution, its object replaced by each update).
+type UIContribution struct {
+	ID   string          `json:"id"`
+	Type string          `json:"type"`
+	Raw  json.RawMessage `json:"raw"`
+}
+
+// UIPush is one change of a host plugin's UI: register (Contribution),
+// update (ID, Data) or unregister (ID).
+type UIPush struct {
+	Op           string          `json:"op"`
+	Plugin       string          `json:"plugin"`
+	Contribution *UIContribution `json:"contribution,omitempty"`
+	ID           string          `json:"id,omitempty"`
+	Data         json.RawMessage `json:"data,omitempty"`
+	// Seq orders the host's UI changes: a window keeps, per element, the
+	// newest it applied, so a list read before a push cannot undo it.
+	Seq int64 `json:"seq"`
+	// Epoch names the host's run: a restarted host counts Seq afresh.
+	Epoch string `json:"epoch,omitempty"`
+}
+
+// UIList is remote.ui.list's answer: every element, and the Seq of the
+// last change it includes.
+type UIList struct {
+	Epoch string   `json:"epoch"`
+	Seq   int64    `json:"seq"`
+	Items []UIPush `json:"items"`
+}
+
+// PluginSecretRequest is a secret a plugin's form stores.
+type PluginSecretRequest struct {
+	Plugin string `json:"plugin"`
+	Name   string `json:"name"`
+	Value  []byte `json:"value"`
+}
+
+// PluginUIActionRequest is a click in a plugin's page.
+type PluginUIActionRequest struct {
+	Plugin       string          `json:"plugin"`
+	Contribution string          `json:"contribution"`
+	Action       string          `json:"action"`
+	Payload      json.RawMessage `json:"payload,omitempty"`
+}
+
+// PluginInboxRequest is a message to a plugin's conversation; the files are
+// paths on this computer, which the host shares with the window.
+type PluginInboxRequest struct {
+	Plugin string              `json:"plugin"`
+	ID     string              `json:"id"`
+	Text   string              `json:"text"`
+	At     time.Time           `json:"at"`
+	Files  []sidecar.InboxFile `json:"files,omitempty"`
 }
 
 // TerminalStartRequest opens a terminal session running Program (claude,
@@ -534,6 +633,10 @@ type BotSendRequest struct {
 	// organisation's bots (org:<id>) take messages from its member
 	// devices only.
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // CardCreateRequest makes a card on the called device, the home of its
@@ -551,6 +654,10 @@ type CardCreateRequest struct {
 	Due         *time.Time `json:"due,omitempty"`
 	// OrgID is the calling device's organisation (see BotSendRequest).
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // CardUpdateRequest is one owner action on a card kept on the called
@@ -569,6 +676,10 @@ type CardUpdateRequest struct {
 	Device   string `json:"device,omitempty"`
 	// OrgID is the calling device's organisation (see BotSendRequest).
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // ModelChoice is one model a credential can run tasks on.
@@ -657,12 +768,35 @@ type WorkspaceRenameRequest struct {
 	Name string `json:"name"`
 }
 
+// RuntimeCommandsRequest asks for the 「/」 commands of a task (SessionID
+// "": one not started yet, on RuntimeKind).
+type RuntimeCommandsRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId,omitempty"`
+	RuntimeKind string `json:"runtimeKind,omitempty"`
+}
+
+// RuntimeCommandsResponse are the commands, as the called device lists
+// them for its own window.
+type RuntimeCommandsResponse struct {
+	Commands []RuntimeCommand `json:"commands"`
+}
+
+// RuntimeCommand is one 「/」 command: Name without the 「/」; Skill is set
+// on a skill a `/name` loads.
+type RuntimeCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Skill       bool   `json:"skill,omitempty"`
+}
+
 // TaskSendRequest starts or continues a task session on the remote host.
 type TaskSendRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId,omitempty"` // empty creates a new chat-* task
 	Text        string `json:"text"`
 	RuntimeKind string `json:"runtimeKind,omitempty"`
+	Mode        string `json:"mode,omitempty"` // "", "queue", or "steer"
 }
 
 // TaskSendResponse identifies the session and runtime that accepted the message.
@@ -759,6 +893,9 @@ type EventPush struct {
 	// OrgID is set on a line of an organisation's bot: a device keeps it
 	// only when it is a member of that organisation too.
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the home's member claim: the line is kept only when it
+	// checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // RuntimeExitPush is pushed when a runtime exits on the Host.

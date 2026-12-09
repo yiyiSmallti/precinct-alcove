@@ -46,7 +46,9 @@ type Shell struct {
 	// thumbs are decoded pictures: of an image file by its path, of a
 	// user message's images by its entry.
 	thumbs map[any][]ui.ImageSource
-	App    *app.App
+	// slashes are the task composers' 「/」 commands, by composer.
+	slashes map[*string]*runtimeSlash
+	App     *app.App
 	// inboxSaves counts conversation views still being written, so tests can
 	// wait for them before their data directory goes.
 	inboxSaves sync.WaitGroup
@@ -121,7 +123,10 @@ type Shell struct {
 	diagBusy      bool
 	diagStatus    string
 	contribs      map[string]sidecar.Contribution
-	contribSeq    map[string]int // when each was registered: the plugin's order
+	contribSeq    map[string]int   // when each was registered: the plugin's order
+	hostContribs  map[string]bool  // the keys of contribs the resident host registered (applyHostUI)
+	hostUISeq     map[string]int64 // per key, the Seq of the newest host UI change applied
+	hostUIEpoch   string           // the host run hostUISeq counts in
 	contribN      int
 	browsers      map[string]*browserTab // by workspace id
 	paneMu        sync.Mutex             // one paneChanged report at a time
@@ -188,6 +193,12 @@ type wsView struct {
 	previewCancel context.CancelFunc
 }
 
+// queuedMsg is a user message waiting to be sent after the running turn ends.
+type queuedMsg struct {
+	id   string
+	text string
+}
+
 // taskView is one task: a session of the workspace.
 type taskView struct {
 	meta      tasks.Task
@@ -199,6 +210,15 @@ type taskView struct {
 	starting     bool
 	stopping     bool
 	err          string
+	// queued holds user messages queued while a turn is running, drained FIFO
+	// when the turn completes normally.
+	queued []queuedMsg
+	// steering holds messages sent immediately (mode:"steer") while running
+	// that are waiting for their user/message event.
+	steering []string
+	// pendingImmediate holds a message waiting to be sent right after the
+	// running turn stops, for runtimes that do not support mid-turn steer.
+	pendingImmediate string
 	// confirmDiscard is set after removing the task was refused for its
 	// unmerged worktree: the menu then offers to discard the changes.
 	confirmDiscard bool
@@ -234,6 +254,8 @@ type approval struct {
 	// answered is set the moment the user answers: the slip leaves at
 	// once, before the runtime (or the remote device) takes the answer.
 	answered bool
+	// expanded is set when the user expands a long approval card.
+	expanded bool
 }
 
 type question struct {
@@ -527,7 +549,7 @@ func (s *Shell) onExitLocal(k alrt.Key, runtimeID string, err error) {
 		if stopped {
 			s.saveTranscript(v, t)
 		}
-		t.stopping = false
+		t.recoverOnExit()
 	}
 	// Requests of the gone runtime can no longer be answered.
 	keptA := v.approvals[:0]
@@ -687,36 +709,44 @@ func (s *Shell) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.
 // Register, Update and Unregister are the sidecars' UI sink. Contributions
 // are kept for the plugin views.
 func (s *Shell) Register(plugin string, c sidecar.Contribution) error {
-	s.post(func() {
-		key := plugin + "#" + c.ID
-		if _, ok := s.contribSeq[key]; !ok {
-			if s.contribSeq == nil {
-				s.contribSeq = map[string]int{}
-			}
-			s.contribN++
-			s.contribSeq[key] = s.contribN
-		}
-		s.contribs[key] = c
-	})
+	s.post(func() { s.registerLocked(plugin, c) })
 	return nil
 }
 
 func (s *Shell) Update(plugin, id string, data json.RawMessage) error {
-	s.post(func() {
-		if c, ok := s.contribs[plugin+"#"+id]; ok {
-			c.Raw = data
-			s.contribs[plugin+"#"+id] = c
-		}
-	})
+	s.post(func() { s.updateLocked(plugin, id, data) })
 	return nil
 }
 
 func (s *Shell) Unregister(plugin, id string) {
-	s.post(func() {
-		delete(s.contribs, plugin+"#"+id)
-		// A new version registers its pages afresh, in its own order.
-		delete(s.contribSeq, plugin+"#"+id)
-	})
+	s.post(func() { s.unregisterLocked(plugin, id) })
+}
+
+// registerLocked, updateLocked and unregisterLocked keep a contribution;
+// the caller holds s.mu. A resident host's come through applyHostUI.
+func (s *Shell) registerLocked(plugin string, c sidecar.Contribution) {
+	key := plugin + "#" + c.ID
+	if _, ok := s.contribSeq[key]; !ok {
+		if s.contribSeq == nil {
+			s.contribSeq = map[string]int{}
+		}
+		s.contribN++
+		s.contribSeq[key] = s.contribN
+	}
+	s.contribs[key] = c
+}
+
+func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
+	if c, ok := s.contribs[plugin+"#"+id]; ok {
+		c.Raw = data
+		s.contribs[plugin+"#"+id] = c
+	}
+}
+
+func (s *Shell) unregisterLocked(plugin, id string) {
+	delete(s.contribs, plugin+"#"+id)
+	// A new version registers its pages afresh, in its own order.
+	delete(s.contribSeq, plugin+"#"+id)
 }
 
 // createWorkspace asks for a folder and adds it.

@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,6 +128,14 @@ type Config struct {
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
+	// PromptAckWait is how long a runtime gets to accept a prompt (answer
+	// session/prompt) before the start is given up; zero is
+	// DefaultPromptAckWait.
+	PromptAckWait time.Duration
+	// RemoteSandboxIdle is how long a sandbox opened for another device's
+	// card may sit idle while that home is offline; zero is
+	// DefaultRemoteSandboxIdle.
+	RemoteSandboxIdle time.Duration
 	// TrialWait is how long a test-run case of 造 bot waits for the
 	// trial bot's answer; TrialQuiet ends the wait once answers stop
 	// coming. Zero is DefaultTrialWait, DefaultTrialQuiet.
@@ -244,6 +253,10 @@ type Appearance struct {
 
 // App is one running Alcove.
 type App struct {
+	// claims are the member claims the member's other devices last showed
+	// that checked out, by device (orgclaim.go).
+	memberClaimsMu sync.Mutex
+	memberClaims   map[string]string
 	// claims are runtimes of plugins' own profiles other plugins hold.
 	claims           claims
 	proxyNotice      sync.Once
@@ -456,9 +469,11 @@ func New(cfg Config) (*App, error) {
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.delivery = &codeDelivery{a: a}
 	a.Sidecars = &sidecar.Manager{
-		OnState:       a.sidecarState,
-		AlcoveVersion: cfg.AlcoveVersion,
-		Env:           []string{"ALCOVE_NODE=" + cfg.Node, "ALCOVE_DATA_DIR=" + l.Root},
+		OnState:         a.sidecarState,
+		AlcoveVersion:   cfg.AlcoveVersion,
+		DeviceID:        a.Identity.ID,
+		DevicePublicKey: base64.StdEncoding.EncodeToString(m.PrivateKey.Public().(ed25519.PublicKey)),
+		Env:             []string{"ALCOVE_NODE=" + cfg.Node, "ALCOVE_DATA_DIR=" + l.Root},
 		Settings: &sidecar.Settings{
 			Dir: l.PluginSettings(),
 			Defaults: map[string]func(json.RawMessage) json.RawMessage{
@@ -527,6 +542,7 @@ func (a *App) Start(ctx context.Context) error {
 	if n := a.Runtimes.Ledger.Reap(); n > 0 {
 		a.pluginLog("host", "warn", fmt.Sprintf("ended %d runtime process(es) left by an earlier run", n))
 	}
+	go a.Runtimes.Ledger.Beat(ctx) // ends with Close
 	// The runtimes pinned before the restart stay pinned (ADR 0017 决定 2).
 	a.restorePins()
 	if a.Mesh != nil {
@@ -1096,11 +1112,23 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, MCPConfigEnv)
+		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") ||
+			strings.EqualFold(key, PluginReadDirsEnv) || strings.EqualFold(key, MCPConfigEnv)
 	})
 	if native {
 		// Native mode: no SOUL, no credential, no tuning or route env,
 		// no provider/model in initialize — the executor works as itself.
+		// It does get the skills of the plugins the workspace enables, which
+		// load only on the user's (or the coding bot's) `/name`, and may read
+		// their packages (Charter ADR 0011 决定 7: pstack for a coding task).
+		skillDirs, readDirs, err := a.pluginSkillRoots(prof)
+		if err != nil {
+			return nil, err
+		}
+		var hostEnv []string
+		if skillDirs != "" {
+			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
+		}
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
@@ -1108,6 +1136,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			ReadOnly:   rc.readOnly,
 			Permission: rc.permission,
 			Env:        append([]string(nil), extra...),
+			HostEnv:    hostEnv,
 		})
 	}
 	packages, err := a.pluginPackageDirs(prof)
@@ -1254,14 +1283,60 @@ func (a *App) pluginPackageDirs(prof string) (string, error) {
 	return strings.Join(dirs, string(os.PathListSeparator)), nil
 }
 
+// PluginReadDirsEnv lists the plugin package directories a native executor
+// may read (its runtime adapter makes them readable and not writable).
+const PluginReadDirsEnv = "ALCOVE_PLUGIN_READ_DIRS"
+
+// pluginSkillRoots is pluginSkillDirs for a native executor, and the
+// package directories those skills live in.
+func (a *App) pluginSkillRoots(prof string) (skillDirs, readDirs string, err error) {
+	skillDirs, err = a.pluginSkillDirs(prof)
+	if err != nil || skillDirs == "" {
+		return "", "", err
+	}
+	recs, err := a.Plugins.List()
+	if err != nil {
+		return "", "", err
+	}
+	var roots []string
+	for _, rec := range recs {
+		root := a.Plugins.PackageDir(rec)
+		if root == "" || len(rec.SkillDirs) == 0 {
+			continue
+		}
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		for _, dir := range filepath.SplitList(skillDirs) {
+			if rel, err := filepath.Rel(abs, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				roots = append(roots, abs)
+				break
+			}
+		}
+	}
+	return skillDirs, strings.Join(roots, string(filepath.ListSeparator)), nil
+}
+
 func (a *App) pluginSkillDirs(prof string) (string, error) {
-	recs, err := a.Plugins.List() // sorted by plugin name
+	dirs, err := a.pluginSkillDirList(prof, true)
 	if err != nil {
 		return "", err
 	}
+	return strings.Join(dirs, string(filepath.ListSeparator)), nil
+}
+
+// pluginSkillDirList are the skill folders of the plugins enabled for
+// profile prof, by plugin name; warn logs an entry that is unavailable
+// (a launch does, the 「/」 menu reading them each time it opens does not).
+func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
+	recs, err := a.Plugins.List() // sorted by plugin name
+	if err != nil {
+		return nil, err
+	}
 	kind, err := a.pluginWorkspaceKind(prof)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var dirs []string
 	for _, rec := range recs {
@@ -1282,13 +1357,15 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 				}
 			}
 			if err != nil {
-				a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skillDirs entry %q unavailable: %v", prof, rel, err))
+				if warn {
+					a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skillDirs entry %q unavailable: %v", prof, rel, err))
+				}
 				continue
 			}
 			dirs = append(dirs, dir)
 		}
 	}
-	return strings.Join(dirs, string(filepath.ListSeparator)), nil
+	return dirs, nil
 }
 
 // ensure starts (or returns) the runtime spec describes. The user switched
@@ -1301,6 +1378,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
 			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
+			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") ||
 			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") ||
 			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv)) && !p.Busy() && !p.Held() {
 		p.Stop(0)

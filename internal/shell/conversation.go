@@ -259,13 +259,25 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					s.openTask(v, tk.meta.HeldBy)
 				})
 			}
+			s.queuedMessagesCard(c, pal, v, tk, running)
 			var onStop func()
 			if sess.Running() && !tk.stopping {
 				onStop = func() { s.stop(v, tk) }
 			}
-			s.composer(c, pal, v, tk, &tk.input, "补充要求或继续追问…", 1, tk.starting || held, func(text string) {
-				s.send(v, tk, text)
-			}, onStop)
+			placeholder := "补充要求或继续追问，输入 / 看命令和技能…"
+			if tk.meta.RuntimeKind() == "dsh" {
+				placeholder = "补充要求或继续追问…"
+			}
+			if running && !held {
+				s.composerRunning(c, pal, v, tk, &tk.input, "任务进行中，回车排队，或点「立即发送」插入…", 1, false,
+					func(text string) { s.queueMessage(v, tk, text) },
+					func(text string) { s.sendImmediately(v, tk, text) },
+					onStop)
+			} else {
+				s.composer(c, pal, v, tk, &tk.input, placeholder, 1, held, func(text string) {
+					s.send(v, tk, text)
+				}, onStop)
+			}
 		})
 	})
 }
@@ -374,11 +386,66 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	})
 }
 
+// queuedMessagesCard lists messages queued behind the running turn (with
+// send-now and remove actions) and messages currently being steered into it.
+func (s *Shell) queuedMessagesCard(c *ui.Context, pal *palette, v *wsView, tk *taskView, running bool) {
+	if len(tk.queued) == 0 && len(tk.steering) == 0 && tk.pendingImmediate == "" {
+		return
+	}
+	t := c.Theme()
+	paperCard(c, pal).Key("queued-messages").Padding(6, 10).Gap(4).Children(func() {
+		for i, st := range tk.steering {
+			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(26).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "即将插入").FontSize(10.5).Bold().TextColor(t.Accent).Background(t.Accent.Alpha(0.12)).Padding(1, 6).Radius(4).Shrink(0)
+				ui.Text(c, singleLinePreview(st)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			})
+		}
+		if tk.pendingImmediate != "" {
+			ui.Row(c).Key("pending-immediate").Height(26).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "即将发送").FontSize(10.5).Bold().TextColor(t.Accent).Background(t.Accent.Alpha(0.12)).Padding(1, 6).Radius(4).Shrink(0)
+				ui.Text(c, singleLinePreview(tk.pendingImmediate)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			})
+		}
+		for _, q := range tk.queued {
+			q := q
+			ui.Row(c).Key("q:" + q.id).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "排队中").FontSize(10.5).Bold().TextColor(t.TextMuted).Background(pal.hover).Padding(1, 6).Radius(4).Shrink(0)
+				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				actionLabel := "发送"
+				if running {
+					actionLabel = "立即发送"
+				}
+				b := ui.Row(c).Key("qsend:"+q.id).Height(22).Padding(0, 8).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("将排队消息" + actionLabel).Transition(fade)
+				if b.Hovered() {
+					b.Background(pal.hover)
+				}
+				b.Children(func() {
+					ui.Text(c, actionLabel).FontSize(11.5).FontWeight(500).TextColor(t.Accent).SingleLine()
+				})
+				if b.Clicked() {
+					s.promoteQueued(v, tk, q.id)
+				}
+				if smallIconButton(c, pal, icClose, "移除排队消息").Key("qdel:" + q.id).Clicked() {
+					s.removeQueued(tk, q.id)
+				}
+			})
+		}
+	})
+}
+
+func singleLinePreview(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", " "), "\n", " "))
+}
+
 // composer is the message box with the task's run controls (the model and
 // its thinking effort, and how full the context is) in its foot, and a
 // round send (and stop) button in its corner. tk is nil for a task not
 // started yet.
 func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send func(string), stop func()) {
+	s.composerRunning(c, pal, v, tk, input, placeholder, lines, busy, send, nil, stop)
+}
+
+func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
 	disabled, unavailable := false, false
 	if tk == nil {
 		kind := s.settings.RuntimeFor("")
@@ -389,13 +456,18 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 	} else {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
-	messageBoxState(c, pal, input, placeholder, lines, busy || unavailable, send, stop, func() { s.runControls(c, pal, v, tk) }, disabled)
+	s.runtimeSlashMenu(c, pal, v, tk, input)
+	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, send, immediate, stop, func() { s.runControls(c, pal, v, tk) }, disabled)
 }
 
 // messageBox is the rounded input with its send (and stop) button, shared
 // by tasks and plugin conversations; controls, if any, lead its foot.
 func messageBox(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), controls func()) {
-	messageBoxState(c, pal, input, placeholder, lines, busy, send, stop, controls, false)
+	messageBoxWithMode(c, pal, input, placeholder, lines, busy, send, nil, stop, controls, false)
+}
+
+func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), controls func(), disabled bool) {
+	messageBoxWithMode(c, pal, input, placeholder, lines, busy, send, nil, stop, controls, disabled)
 }
 
 // refocusInput is the composer to give the keyboard back to in the next
@@ -406,7 +478,41 @@ var (
 	composerGen  = map[*string]int{}
 )
 
-func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), controls func(), disabled bool) {
+func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink, disabled bool) bool {
+	t := c.Theme()
+	bg, fg := pal.hover, t.Text
+	if ink {
+		bg, fg = t.Accent, t.AccentText
+		if disabled {
+			bg, fg = pal.selected, pal.subtle
+		}
+	} else if disabled {
+		bg, fg = pal.hover.Alpha(0.5), pal.subtle
+	}
+	b := ui.Row(c).Height(30).Padding(0, 11).Radius(15).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(tooltip).Shrink(0).Transition(fade)
+	if !ink {
+		b.Border(1, pal.hairline)
+	}
+	if !disabled {
+		b.Cursor(ui.CursorPointer).Focusable()
+		if ink {
+			b.Shadow(0, 4, 12, -2, glow(c, pal, 0.35))
+		}
+		if b.Hovered() {
+			if ink {
+				bg = t.AccentHover
+			} else {
+				bg = pal.selected
+			}
+		}
+	}
+	b.Background(bg).Children(func() {
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+	})
+	return !disabled && b.Clicked()
+}
+
+func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func(), controls func(), disabled bool) {
 	t := c.Theme()
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away.
@@ -435,7 +541,21 @@ func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder str
 				area.Focus()
 			}
 			area.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key != ui.KeyEnter || k.Mods != 0 {
+				if slashKey(input, k) {
+					return true
+				}
+				if k.Key != ui.KeyEnter {
+					return false
+				}
+				if immediate != nil && k.Mods == ui.Cmd {
+					if text := strings.TrimSpace(k.Text()); text != "" && !busy && !disabled {
+						k.SetText("")
+						immediate(text)
+						return true
+					}
+					return false
+				}
+				if k.Mods != 0 {
 					return false
 				}
 				if text := strings.TrimSpace(k.Text()); text != "" && !busy && !disabled {
@@ -446,23 +566,41 @@ func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder str
 			})
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			hint := "↵ 发送 · ⇧↵ 换行"
+			if immediate != nil {
+				hint = "↵ 排队 · " + keyHint("↵", false) + " 立即发送 · ⇧↵ 换行"
+			}
 			if controls != nil {
 				controls()
 				ui.Spacer(c)
 				if focused {
-					ui.Text(c, "↵ 发送 · ⇧↵ 换行").FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
+					ui.Text(c, hint).FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
 				}
 			} else {
-				ui.Text(c, "↵ 发送 · ⇧↵ 换行").FontSize(11).TextColor(pal.subtle).Grow(1).SingleLine()
-			}
-			if stop != nil && roundButton(c, pal, icStop, "停止", false, false) {
-				stop()
+				ui.Text(c, hint).FontSize(11).TextColor(pal.subtle).Grow(1).SingleLine()
 			}
 			text := strings.TrimSpace(*input)
 			off := text == "" || busy || disabled
-			if roundButton(c, pal, icSend, "发送", true, off) && !off {
-				*input = ""
-				send(text)
+			if immediate != nil {
+				if composerPillButton(c, pal, "排队", "排在当前回复之后发送（↵）", false, off) && !off {
+					*input = ""
+					send(text)
+				}
+				if composerPillButton(c, pal, "立即发送", withKey("立即插入当前任务发送", "↵"), true, off) && !off {
+					*input = ""
+					immediate(text)
+				}
+				if stop != nil && roundButton(c, pal, icStop, "停止", false, false) {
+					stop()
+				}
+			} else {
+				if stop != nil && roundButton(c, pal, icStop, "停止", false, false) {
+					stop()
+				}
+				if roundButton(c, pal, icSend, "发送", true, off) && !off {
+					*input = ""
+					send(text)
+				}
 			}
 		})
 	})
@@ -747,16 +885,8 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 	t := c.Theme()
 	open := tk.open[e.Key]
 	var body func()
-	switch {
-	case open:
+	if open {
 		body = func() { s.stepDetail(c, pal, v, taskDir(v, tk), e) }
-	case e.Busy():
-		// While the call runs, what its command prints (or, while the model
-		// still writes it, the long argument it is writing) scrolls under
-		// its line.
-		if live := liveText(e); live != "" {
-			body = func() { liveBox(c, pal, live, e.Output != "" && toolVerb(e.ToolName) == "运行命令", true) }
-		}
 	}
 	if step(c, pal, e.Key, e.ToolName, first, last, open, true, func() {
 		switch {
@@ -945,12 +1075,16 @@ func terminal(c *ui.Context, pal *palette, cmd, out string) {
 
 // diffView shows an edit as the lines it took out and those it put in.
 func diffView(c *ui.Context, pal *palette, old, new string) {
+	diffViewLines(c, pal, old, new, 30)
+}
+
+func diffViewLines(c *ui.Context, pal *palette, old, new string, maxLines int) {
 	t := c.Theme()
 	ui.Column(c).Radius(8).Clip().Border(1, pal.hairline).Background(pal.code).Children(func() {
-		for i, l := range limitLines(old, 30) {
+		for i, l := range limitLines(old, maxLines) {
 			diffLine(c, pal, fmt.Sprint("-", i), "−", l, t.Danger)
 		}
-		for i, l := range limitLines(new, 30) {
+		for i, l := range limitLines(new, maxLines) {
 			diffLine(c, pal, fmt.Sprint("+", i), "+", l, pal.done)
 		}
 	})
@@ -1159,29 +1293,6 @@ func liveBox(c *ui.Context, pal *palette, text string, term, mono bool) {
 			txt.Font(pal.mono)
 		}
 	})
-}
-
-// liveText is what a running call shows under its line: the tail of what
-// its command printed, or, while the model still writes the call, the tail
-// of the long argument it is writing (a file's content, a patch); "" when
-// there is neither.
-func liveText(e *events.Entry) string {
-	if e.Output != "" {
-		return tailLines(e.Output, 8)
-	}
-	if !e.Streaming {
-		return ""
-	}
-	long := ""
-	for _, v := range partialStrings(e.Args) {
-		if len(v) > len(long) {
-			long = v
-		}
-	}
-	if !strings.Contains(long, "\n") && len(long) < 160 {
-		return "" // short ones are on the line already
-	}
-	return tailLines(long, 8)
 }
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")

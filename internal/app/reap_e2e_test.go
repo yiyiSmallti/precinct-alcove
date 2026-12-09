@@ -59,12 +59,24 @@ func TestReapRuntimesAfterCrash(t *testing.T) {
 	}
 	first := pidIn(t, pids)
 	// A stranger whose pid the ledger names: not a runtime, left alone.
-	sleeper := exec.Command("sleep", "30")
+	sleeper := exec.Command("sleep", "60")
 	sleeper.Start()
 	defer sleeper.Process.Kill()
+	// A runtime that exited after the crash, leaving a tool subprocess in
+	// its group: the group is ended too.
+	leaderStart := time.Now().Add(-time.Second).Format("Mon Jan _2 15:04:05 2006")
+	leader := exec.Command("/bin/sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!")
+	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, err := leader.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan, _ := strconv.Atoi(strings.TrimSpace(string(out)))
 	ledger := filepath.Join(data, "host", "children.json")
 	b, _ := os.ReadFile(ledger)
-	os.WriteFile(ledger, []byte(strings.TrimSuffix(strings.TrimSpace(string(b)), "]")+`,{"pid":`+strconv.Itoa(sleeper.Process.Pid)+`,"command":"/x/fakeruntime"}]`), 0o600)
+	os.WriteFile(ledger, []byte(strings.TrimSuffix(strings.TrimSpace(string(b)), "]")+
+		`,{"pid":`+strconv.Itoa(sleeper.Process.Pid)+`,"command":"/x/fakeruntime","started":"Mon Jan  1 00:00:00 2001"}`+
+		`,{"pid":`+strconv.Itoa(leader.Process.Pid)+`,"command":"/bin/sh","started":"`+leaderStart+`"}]`), 0o600)
 
 	// "Crash": a is never closed. The next Alcove reaps on start.
 	b2 := open()
@@ -74,6 +86,9 @@ func TestReapRuntimesAfterCrash(t *testing.T) {
 	}
 	if !alive(sleeper.Process.Pid) {
 		t.Fatal("a process that reused a recorded pid was killed")
+	}
+	if alive(orphan) {
+		t.Fatal("the tool subprocess of an exited runtime still runs")
 	}
 	os.Remove(pids)
 	if _, err := b2.OpenTaskRuntime(context.Background(), w.ID, &task); err != nil {

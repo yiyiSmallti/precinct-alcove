@@ -47,7 +47,10 @@ func TestWindowControlsResidentHost(t *testing.T) {
 		t.Fatalf("endpoint.json %v %v", st, err)
 	}
 	// A wrong token is refused.
-	c, err := net.Dial("unix", filepath.Join(data, "host", "ctl.sock"))
+	var ep hostEndpoint
+	b, _ := os.ReadFile(filepath.Join(data, "host", "endpoint.json"))
+	json.Unmarshal(b, &ep)
+	c, err := net.Dial("unix", ep.Socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +81,14 @@ func TestWindowControlsResidentHost(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no push from the host")
+	}
+	// Turning remote control off leaves this computer's window connected.
+	a.Mesh.Configure(ctx, false, "")
+	if err := rc.Call(ctx, mesh.MethodSnapshot, nil, &snap); err != nil {
+		t.Fatal("remote control off dropped the window:", err)
+	}
+	if st, _ := a.Mesh.PeerStatuses(); len(st) != 0 {
+		t.Fatalf("the host lists itself: %+v", st)
 	}
 	rc.Close()
 	time.Sleep(200 * time.Millisecond)

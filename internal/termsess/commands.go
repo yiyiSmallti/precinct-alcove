@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -20,6 +21,9 @@ type Command struct {
 	// TUI's own, which the conversation cannot draw: sending it switches
 	// to the terminal view.
 	Terminal bool
+	// Skill is set on a skill a managed runtime loads for `/name`
+	// (RuntimeSkills).
+	Skill bool
 }
 
 // builtin are the programs' own commands (Claude Code 2.1, Codex 0.174),
@@ -161,6 +165,49 @@ func skillCommands(root string) []Command {
 		}
 		out = append(out, Command{Name: name, Description: desc})
 	}
+	return out
+}
+
+// runtimeSkillName is a name `/name` can load: lowercase words joined by
+// '-', the pattern Index and the adapters match the user's text with.
+var runtimeSkillName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+
+// RuntimeSkills are the skills a `/name` loads for a turn in Index and the
+// managed runtimes' adapters (precinct-index lib/context.js,
+// precinct-runtimes adapter/common/context.js): <root>/<folder>/SKILL.md
+// under each of roots, named by the folder, the first root with a name
+// winning. By name.
+func RuntimeSkills(roots ...string) []Command {
+	seen := map[string]bool{}
+	var out []Command
+	for _, root := range roots {
+		es, _ := os.ReadDir(root)
+		for _, e := range es {
+			name := e.Name()
+			if !e.IsDir() || seen[name] {
+				continue
+			}
+			p := filepath.Join(root, name, "SKILL.md")
+			if fi, err := os.Stat(p); err != nil || fi.IsDir() {
+				continue
+			}
+			// Taken even when its name cannot be typed: a later root's
+			// skill of that name is not the one the runtime has.
+			seen[name] = true
+			if !runtimeSkillName.MatchString(name) {
+				continue
+			}
+			desc := frontMatter(p)["description"]
+			if strings.HasPrefix(desc, "|") || strings.HasPrefix(desc, ">") {
+				desc = "" // a block scalar: its lines are not read here
+			}
+			if desc == "" {
+				desc = describeMarkdown(p)
+			}
+			out = append(out, Command{Name: name, Description: desc, Skill: true})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 

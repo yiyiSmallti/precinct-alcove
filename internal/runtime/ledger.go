@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Ledger keeps on disk the runtime processes Alcove started and has not seen
@@ -26,6 +28,9 @@ type Ledger struct {
 type ledgerEntry struct {
 	Pid     int    `json:"pid"`
 	Command string `json:"command"`
+	// Started is ps's start time of the process: with the pid it names this
+	// process and no later one given the same pid.
+	Started string `json:"started,omitempty"`
 }
 
 func (l *Ledger) load() []ledgerEntry {
@@ -51,7 +56,7 @@ func (l *Ledger) add(pid int, command string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.save(append(l.load(), ledgerEntry{Pid: pid, Command: command}))
+	l.save(append(l.load(), ledgerEntry{Pid: pid, Command: command, Started: startTime(pid)}))
 }
 
 func (l *Ledger) remove(pid int) {
@@ -80,20 +85,114 @@ func (l *Ledger) Reap() int {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// The ledger is touched every BeatEvery while Alcove runs (Beat), so its
+	// time is the crash's to within that: what the runtimes left started
+	// between their own start and then.
+	var written time.Time
+	if st, err := os.Stat(l.Path); err == nil {
+		written = st.ModTime()
+	}
 	n := 0
 	for _, e := range l.load() {
-		if runs(e.Pid, e.Command) {
+		started := startTime(e.Pid)
+		switch {
+		case started == "":
+			// The runtime itself is gone; members of its group may still
+			// run (tool subprocesses). Its group id may have been taken by
+			// another group since, so only members started after the
+			// runtime and before the ledger's last write are its own.
+			from, err := time.ParseInLocation(lstartLayout, e.Started, time.Local)
+			if err != nil {
+				continue
+			}
+			until := written.Add(BeatEvery)
+			for _, m := range groupMembers(e.Pid) {
+				if !m.started.Before(from) && !m.started.After(until) && kill(m.pid) == nil {
+					n++
+				}
+			}
+		case e.Started != "" && started == e.Started:
 			if kill(-e.Pid) == nil {
 				n++
 			}
 		}
+		// A pid alive with another start time is another process: left alone.
 	}
 	l.save(nil)
 	return n
 }
 
-// runs reports whether pid is alive and runs command (ps's view of it).
-func runs(pid int, command string) bool {
-	out, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && command != "" && strings.Contains(string(out), filepath.Base(command))
+// BeatEvery is how often Beat touches the ledger.
+const BeatEvery = 30 * time.Second
+
+// Beat touches the ledger every BeatEvery until ctx ends, so after a crash
+// its time says when Alcove was last alive.
+func (l *Ledger) Beat(ctx context.Context) {
+	if l == nil || l.Path == "" {
+		return
+	}
+	t := time.NewTicker(BeatEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			l.mu.Lock()
+			if _, err := os.Stat(l.Path); err != nil {
+				l.save(nil)
+			}
+			os.Chtimes(l.Path, now, now)
+			l.mu.Unlock()
+		}
+	}
 }
+
+// lstartLayout is ps's lstart format.
+const lstartLayout = "Mon Jan _2 15:04:05 2006"
+
+type member struct {
+	pid     int
+	started time.Time
+}
+
+// groupMembers are the live processes of process group pgid.
+func groupMembers(pgid int) []member {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,pgid=,lstart=").Output()
+	if err != nil {
+		return nil
+	}
+	var ms []member
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 7 {
+			continue
+		}
+		pid, _ := strconv.Atoi(f[0])
+		g, _ := strconv.Atoi(f[1])
+		if g != pgid || pid <= 0 {
+			continue
+		}
+		t, err := time.ParseInLocation(lstartLayout, strings.Join(f[2:7], " "), time.Local)
+		if err == nil {
+			ms = append(ms, member{pid: pid, started: t})
+		}
+	}
+	return ms
+}
+
+// startTime is ps's start time of pid, "" when it does not run.
+func startTime(pid int) string {
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// Started records a runtime process the moment it started, before it
+// answered initialize, so a crash meanwhile leaves it reapable too.
+func (l *Ledger) Started(pid int, command string) { l.add(pid, command) }
+
+// Ended forgets a runtime process that exited or failed to start.
+func (l *Ledger) Ended(pid int) { l.remove(pid) }

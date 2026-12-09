@@ -10,6 +10,9 @@
 //     IP) and reaches the network;
 //   - the proxy admits a host outside permissions.network (IP literal of an
 //     allowed host, a look-alike suffix), or refuses an allowed one;
+//   - with the user's upstream proxy set and no NO_PROXY bypass, "*" reaches
+//     this device through it (HTTP or CONNECT), or a host listed by name no
+//     longer goes through it;
 //   - the secret is missing from the environment, or its value reaches the
 //     exec result, the streamed output (split across writes) or the run
 //     record instead of «secret:name»;
@@ -26,6 +29,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -41,6 +45,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
+	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 )
 
@@ -332,6 +337,84 @@ func TestBotSandbox(t *testing.T) {
 	check("白名单为 * 时 IP 字面量和 localhost 都连不到本机", len(codes) == 2 && codes[0] == "502" && codes[1] == "502" && !anyHit, "HTTP "+short(res.Stdout))
 	sbAny.Close()
 
+	// --- the same through the user's upstream proxy (no NO_PROXY bypass) ---
+	// The upstream is trusted, the targets it is handed are not.
+	upHits := 0
+	var upMu sync.Mutex
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		upMu.Lock()
+		upHits++
+		upMu.Unlock()
+		if req.Method == http.MethodConnect {
+			c, err := net.Dial("tcp", req.Host)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			cl, buf, _ := w.(http.Hijacker).Hijack()
+			cl.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+			go func() { io.Copy(c, buf); c.Close() }()
+			io.Copy(cl, c)
+			cl.Close()
+			return
+		}
+		out := req.Clone(req.Context())
+		out.RequestURI = ""
+		resp, err := http.DefaultTransport.RoundTrip(out)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+	}))
+	defer upstream.Close()
+	st, err := a.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	st.NetworkProxy = netproxy.Settings{Mode: "manual", URL: upstream.URL, NoProxy: &empty}
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	hits.Delete("127.0.0.1:" + plainPort)
+	hits.Delete("localhost:" + plainPort)
+	hits.Delete("127.0.0.1:" + tlsPort)
+	hits.Delete("localhost:" + tlsPort)
+	sbUp, err := a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-4", Network: []string{"*"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _ = sbUp.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", fmt.Sprintf(`curl -sS -m 10 -o /dev/null -w '%%{http_code}' http://127.0.0.1:%s/up; echo; curl -sS -m 10 -o /dev/null -w '%%{http_code}' http://localhost:%s/up; echo; curl -sS -k -m 10 -o /dev/null -w '%%{http_code}' https://127.0.0.1:%s/up; echo; curl -sS -k -m 10 -o /dev/null -w '%%{http_code}' https://localhost:%s/up`, plainPort, plainPort, tlsPort, tlsPort)}})
+	_, upIP := hits.Load("127.0.0.1:" + plainPort)
+	_, upName := hits.Load("localhost:" + plainPort)
+	_, upTLSIP := hits.Load("127.0.0.1:" + tlsPort)
+	_, upTLSName := hits.Load("localhost:" + tlsPort)
+	codes = strings.Fields(res.Stdout)
+	upMu.Lock()
+	refusedHits := upHits
+	upMu.Unlock()
+	check("经上游代理时白名单 * 仍连不到本机（HTTP 与 HTTPS CONNECT，IP 与 localhost）",
+		len(codes) == 4 && codes[0] == "502" && codes[1] == "502" && codes[2] != "200" && codes[3] != "200" && !upIP && !upName && !upTLSIP && !upTLSName && refusedHits == 0,
+		fmt.Sprintf("HTTP %s；上游收到 %d 个请求", strings.Join(codes, " "), refusedHits))
+	sbUp.Close()
+	sbUpOK, err := a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-5", Network: []string{"localhost"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _ = sbUpOK.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", fmt.Sprintf(`curl -sS -m 10 http://localhost:%s/up-ok; echo; curl -sS -k -m 10 https://localhost:%s/up-ok`, plainPort, tlsPort)}})
+	upMu.Lock()
+	okHits := upHits - refusedHits
+	upMu.Unlock()
+	check("按名字列进白名单的本机服务经上游代理照常可达", strings.Count(res.Stdout, "hello from localhost") == 2 && okHits == 2, fmt.Sprintf("%s；上游收到 %d 个请求", short(res.Stdout+res.Stderr), okHits))
+	sbUpOK.Close()
+	st.NetworkProxy = netproxy.Settings{}
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+
 	// --- wall-clock limit ---
 	endedOnce.Add(1)
 	sb2, err := a.Sandboxes.Open(ctx, sandbox.Policy{BotID: "weekly-report", CardID: "card-2", WallTime: 2 * time.Second},
@@ -340,14 +423,22 @@ func TestBotSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	res, err = sb2.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", "/bin/sleep 61 & /bin/sleep 60; echo never"}})
+	res, err = sb2.Exec(ctx, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", "/bin/sleep 61.37 & /bin/sleep 60.73; echo never"}})
 	took := time.Since(start)
 	endedOnce.Wait()
 	check("超时被杀", err == nil && res.Killed && took < 15*time.Second && !strings.Contains(res.Stdout, "never"), fmt.Sprintf("用时 %s，exit=%d", took.Round(100*time.Millisecond), res.ExitCode))
 	check("卡片标失败并写明原因", ended.State == "failed" && strings.Contains(ended.Reason, "超过墙钟上限 2 秒") && res.Reason == ended.Reason, "onEnd: "+ended.State+"："+ended.Reason)
 	time.Sleep(300 * time.Millisecond)
-	ps, _ = exec.Command("ps", "-axo", "command").Output()
-	check("超时后沙盒里的进程都已结束", !strings.Contains(string(ps), "sleep 61") && !strings.Contains(string(ps), "sleep 60"), "ps 里没有 sleep 60/61")
+	ps, _ = exec.Command("ps", "-axo", "pid,ppid,stat,etime,command").Output()
+	var left []string
+	for _, l := range strings.Split(string(ps), "\n") {
+		// Only the sleep processes themselves, not a shell whose command line
+		// happens to mention them.
+		if f := strings.Fields(l); len(f) >= 6 && strings.HasSuffix(f[4], "sleep") && (f[5] == "61.37" || f[5] == "60.73") {
+			left = append(left, strings.TrimSpace(l))
+		}
+	}
+	check("超时后沙盒里的进程都已结束", len(left) == 0, "ps 里没有 sleep 60.73/61.37（用不常见的时长，免得把本机别的 sleep 算进来）"+strings.Join(left, "; "))
 	_, err = sb2.Exec(ctx, sandbox.ExecRequest{Argv: []string{"true"}})
 	check("失败后不再接受命令", err != nil && strings.Contains(err.Error(), "超过墙钟上限"), fmt.Sprint(err))
 

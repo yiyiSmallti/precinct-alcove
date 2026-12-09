@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -54,25 +55,34 @@ func (a *App) ServeWindows(ctx context.Context) error {
 	if a.Mesh == nil {
 		return errors.New("no multi-device channel to serve windows with")
 	}
-	dir := a.Layout.HostState()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	sock := filepath.Join(dir, "ctl.sock")
-	os.Remove(sock)
-	ln, err := net.Listen("unix", sock)
+	// The socket lives in a short private folder: a long data directory would
+	// pass the socket path limit (104 bytes on macOS); endpoint.json says
+	// where it is.
+	dir, err := os.MkdirTemp("", "alcove-host-")
 	if err != nil {
 		return err
 	}
+	sock := filepath.Join(dir, "ctl.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		os.RemoveAll(dir)
+		return err
+	}
 	os.Chmod(sock, 0o600)
+	if err := os.MkdirAll(a.Layout.HostState(), 0o700); err != nil {
+		ln.Close()
+		os.RemoveAll(dir)
+		return err
+	}
 	b := make([]byte, 32)
 	rand.Read(b)
 	token := hex.EncodeToString(b)
 	if err := fsutil.WriteJSON(endpointFile(a.Layout.Root), hostEndpoint{Protocol: HostProtocol, Socket: sock, Token: token}, 0o600); err != nil {
 		ln.Close()
+		os.RemoveAll(dir)
 		return err
 	}
-	go func() { <-ctx.Done(); ln.Close(); os.Remove(sock); os.Remove(endpointFile(a.Layout.Root)) }()
+	go func() { <-ctx.Done(); ln.Close(); os.RemoveAll(dir); os.Remove(endpointFile(a.Layout.Root)) }()
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -140,6 +150,12 @@ func dialHost(ctx context.Context, data string) (io.ReadWriteCloser, string, str
 	if err != nil {
 		return nil, "", "", err
 	}
+	// The handshake is bounded by ctx too: a host that stalls is no host.
+	if dl, ok := ctx.Deadline(); ok {
+		c.SetDeadline(dl)
+	}
+	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Now()) })
+	defer func() { stop(); c.SetDeadline(time.Time{}) }()
 	if err := json.NewEncoder(c).Encode(hostHello{Protocol: HostProtocol, Token: ep.Token}); err != nil {
 		c.Close()
 		return nil, "", "", err

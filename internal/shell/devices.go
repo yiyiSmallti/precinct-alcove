@@ -60,6 +60,9 @@ type remoteState struct {
 	activeSnap      *mesh.Snapshot
 	remoteRuntimes  []alrt.Info
 	transcriptSeen  map[string]bool // wsID\x00taskID already fetched from remote
+	// savedQueues preserves queued (and pending immediate) messages per remote
+	// device across device switches (deviceID -> wsID+"\x00"+taskID -> msgs).
+	savedQueues map[string]map[string][]queuedMsg
 
 	// Inline form to create a workspace on the remote machine.
 	newWSOpen bool
@@ -325,6 +328,41 @@ func (s *Shell) saveLocalLocked() {
 	}
 }
 
+func (s *Shell) saveRemoteQueuesLocked(deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	var bucket map[string][]queuedMsg
+	for wsID, v := range s.views {
+		for tid, tk := range v.tasks {
+			var msgs []queuedMsg
+			if tk.pendingImmediate != "" {
+				msgs = append(msgs, queuedMsg{id: newID()[:8], text: tk.pendingImmediate})
+			}
+			if len(tk.queued) > 0 {
+				msgs = append(msgs, tk.queued...)
+			}
+			if len(msgs) > 0 {
+				if bucket == nil {
+					bucket = map[string][]queuedMsg{}
+				}
+				bucket[wsID+"\x00"+tid] = msgs
+			}
+		}
+	}
+	if s.remote.savedQueues == nil {
+		if len(bucket) == 0 {
+			return
+		}
+		s.remote.savedQueues = map[string]map[string][]queuedMsg{}
+	}
+	if len(bucket) == 0 {
+		delete(s.remote.savedQueues, deviceID)
+	} else {
+		s.remote.savedQueues[deviceID] = bucket
+	}
+}
+
 func (s *Shell) restoreLocalLocked() {
 	if s.remote.local == nil {
 		s.remote.activeID = ""
@@ -332,6 +370,7 @@ func (s *Shell) restoreLocalLocked() {
 		s.remote.activeSnap = nil
 		return
 	}
+	s.saveRemoteQueuesLocked(s.remote.activeID)
 	loc := s.remote.local
 	s.remote.local = nil
 	retirePromptsLocked(s.views, never, never)
@@ -370,6 +409,9 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	if s.remote.activeID == rc.DeviceID {
 		prevViews = s.views
 	} else {
+		if wasRemote {
+			s.saveRemoteQueuesLocked(s.remote.activeID)
+		}
 		// Switching to a different remote device creates fresh task views, so
 		// clear fetched-transcript markers from the previous device.
 		s.remote.transcriptSeen = map[string]bool{}
@@ -434,6 +476,15 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 				v.tasks[tk.ID] = &taskView{meta: tk, session: events.NewSession(tk.ID), open: map[string]bool{}}
 			} else {
 				v.tasks[tk.ID].meta = tk
+			}
+			if bucket := s.remote.savedQueues[rc.DeviceID]; bucket != nil {
+				qkey := w.ID + "\x00" + tk.ID
+				if saved := bucket[qkey]; len(saved) > 0 {
+					if len(v.tasks[tk.ID].queued) == 0 {
+						v.tasks[tk.ID].queued = saved
+					}
+					delete(bucket, qkey)
+				}
 			}
 		}
 		s.views[w.ID] = v
@@ -590,6 +641,15 @@ func (s *Shell) attachRemoteQuestionLocked(pq mesh.PendingQuestion) {
 // mirrored remote Alcove.
 func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 	s.post(func() {
+		// The resident host's plugin UI counts whatever device is shown,
+		// from the moment the window attached.
+		if n.Method == mesh.NotifyUI {
+			var p mesh.UIPush
+			if n.DeviceID == s.hostID && json.Unmarshal(n.Params, &p) == nil {
+				s.applyHostUI(p)
+			}
+			return
+		}
 		if s.remote.activeID != n.DeviceID {
 			return
 		}
@@ -627,13 +687,19 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				v.tasks[sid] = tk
 			}
 			wasRunning := tk.session.Running()
+			prevEntries := len(tk.session.Entries)
 			tk.starting = false
 			tk.session.Apply(p.Event.Method, p.Event.Params)
+			tk.clearSteeredEntries(prevEntries)
+			var dispatchNext string
 			if wasRunning && !tk.session.Running() {
-				tk.stopping = false
+				dispatchNext = tk.nextQueuedOnIdle()
 			}
 			if tk.session.Title != "" && tk.meta.Title != tk.session.Title {
 				tk.meta.Title = tk.session.Title
+			}
+			if dispatchNext != "" {
+				s.remoteSend(v, tk, dispatchNext, "", true)
 			}
 
 		case mesh.NotifyApprovalNew:
@@ -698,7 +764,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 						if tk.session.Running() {
 							tk.session.Status = "idle"
 						}
-						tk.stopping = false
+						tk.recoverOnExit()
 					}
 				}
 			}
@@ -732,13 +798,116 @@ func (s *Shell) UseHost(attach func(context.Context) (string, error)) error {
 	defer cancel()
 	id, err := attach(ctx)
 	if err != nil {
+		// The host may be restarting: keep trying.
+		s.mu.Lock()
+		s.AttachHost = attach
+		s.mu.Unlock()
+		go s.reattachHost()
 		return err
 	}
 	s.mu.Lock()
-	s.AttachHost, s.hostID = attach, id
+	s.AttachHost = attach
 	s.mu.Unlock()
-	s.SwitchToDevice(id)
+	s.attached(id)
 	return nil
+}
+
+// attached shows the resident host id the window just connected to: its
+// plugins take the window's plugin calls, and their UI shows.
+func (s *Shell) attached(id string) {
+	s.mu.Lock()
+	s.hostID = id
+	if s.sidecarCalls == nil {
+		s.sidecarCalls = hostCalls{s}
+	}
+	s.mu.Unlock()
+	go s.loadHostUI(id)
+	s.SwitchToDevice(id)
+}
+
+// applyHostUI shows a change of the resident host's plugin UI as this
+// window's own (ADR 0017 第 2 期). The caller holds s.mu (post).
+func (s *Shell) applyHostUI(p mesh.UIPush) {
+	if s.hostID == "" {
+		return
+	}
+	if s.hostContribs == nil {
+		s.hostContribs, s.hostUISeq = map[string]bool{}, map[string]int64{}
+	}
+	key := p.Plugin + "#" + p.ID
+	if p.Contribution != nil {
+		key = p.Plugin + "#" + p.Contribution.ID
+	}
+	// A restarted host counts afresh.
+	if p.Epoch != "" && p.Epoch != s.hostUIEpoch {
+		s.hostUIEpoch, s.hostUISeq = p.Epoch, map[string]int64{}
+	}
+	// Older than what this element already shows (a list read before a push).
+	if p.Seq != 0 && p.Seq <= s.hostUISeq[key] {
+		return
+	}
+	// An update of an element not shown yet is carried by the registration
+	// still to come (the list holds the updated object): it moves no seq.
+	if _, shown := s.contribs[key]; p.Op == "update" && !shown {
+		return
+	}
+	s.hostUISeq[key] = p.Seq
+	switch p.Op {
+	case "register":
+		if p.Contribution != nil {
+			s.hostContribs[p.Plugin+"#"+p.Contribution.ID] = true
+			s.registerLocked(p.Plugin, sidecar.Contribution{ID: p.Contribution.ID, Type: p.Contribution.Type, Raw: p.Contribution.Raw})
+		}
+	case "update":
+		s.updateLocked(p.Plugin, p.ID, p.Data)
+	case "unregister":
+		delete(s.hostContribs, p.Plugin+"#"+p.ID)
+		s.unregisterLocked(p.Plugin, p.ID)
+	}
+}
+
+// loadHostUI reads the resident host's whole plugin UI once attached.
+func (s *Shell) loadHostUI(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rc, err := s.App.Mesh.Connect(ctx, id)
+	if err != nil {
+		return
+	}
+	var list mesh.UIList
+	if rc.Call(ctx, mesh.MethodUIList, nil, &list) != nil {
+		return
+	}
+	s.post(func() {
+		if list.Epoch != s.hostUIEpoch {
+			s.hostUIEpoch, s.hostUISeq = list.Epoch, map[string]int64{}
+		}
+		// What the host no longer has goes (it may have restarted meanwhile),
+		// unless a push newer than the list brought it.
+		now := map[string]bool{}
+		for _, p := range list.Items {
+			if p.Contribution != nil {
+				now[p.Plugin+"#"+p.Contribution.ID] = true
+			}
+		}
+		for key := range s.hostContribs {
+			if !now[key] && s.hostUISeq[key] <= list.Seq {
+				plugin, id, _ := strings.Cut(key, "#")
+				delete(s.hostContribs, key)
+				s.unregisterLocked(plugin, id)
+			}
+		}
+		for _, p := range list.Items {
+			s.applyHostUI(p)
+		}
+	})
+}
+
+// HostID is the resident host this window shows, "" when none.
+func (s *Shell) HostID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostID
 }
 
 // reattachHost connects again to a resident host whose connection ended
@@ -753,10 +922,7 @@ func (s *Shell) reattachHost() {
 		id, err := attach(ctx)
 		cancel()
 		if err == nil {
-			s.mu.Lock()
-			s.hostID = id
-			s.mu.Unlock()
-			s.SwitchToDevice(id)
+			s.attached(id)
 			return
 		}
 	}
@@ -821,23 +987,39 @@ func (s *Shell) fetchRemoteTranscript(wsID, taskID string) {
 }
 
 // remoteSend sends a prompt to a remote workspace/task over E2EE.
-func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
+func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnErr bool) {
+	restore := func() {
+		if restoreOnErr && t != nil {
+			t.prependQueued(text)
+		}
+	}
 	rc := s.remote.activeClient
 	if rc == nil {
 		s.notice = "远程连接已断开"
+		if t != nil && mode == "steer" {
+			t.dropSteering(text)
+		}
+		restore()
 		return
 	}
 	if s.remote.activeRole == mesh.RoleReadOnly {
 		s.notice = "当前对「" + s.remote.activeName + "」仅有只读权限"
+		if t != nil && mode == "steer" {
+			t.dropSteering(text)
+		}
+		restore()
 		return
 	}
 	wsID := v.ws.ID
 	sid := ""
 	rtKind := v.draftRuntime
+	steerWhileRunning := t != nil && mode == "steer" && t.session.Running()
 	if t != nil {
 		sid = t.meta.ID
 		rtKind = t.meta.RuntimeKind()
-		t.starting = true
+		if !steerWhileRunning {
+			t.starting = true
+		}
 		t.err = ""
 	} else {
 		v.err = ""
@@ -850,7 +1032,14 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 		}
 	}
 	if t != nil && rtKind == "dsh" && s.legacyDSHState() != legacyReady {
-		t.starting, t.err = false, s.legacyDSHMessage()
+		if !steerWhileRunning {
+			t.starting = false
+		}
+		if mode == "steer" {
+			t.dropSteering(text)
+		}
+		t.err = s.legacyDSHMessage()
+		restore()
 		return
 	}
 	go func() {
@@ -862,6 +1051,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 			SessionID:   sid,
 			Text:        text,
 			RuntimeKind: rtKind,
+			Mode:        mode,
 		}, &resp)
 		s.post(func() {
 			if s.remote.activeID != rc.DeviceID {
@@ -869,8 +1059,13 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 			}
 			if err != nil {
 				if t != nil {
-					t.starting = false
+					if !steerWhileRunning {
+						t.starting = false
+					} else {
+						t.dropSteering(text)
+					}
 					t.err = describe(err)
+					restore()
 				} else {
 					v.err = describe(err)
 				}
@@ -888,9 +1083,13 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 					rv.tasks[resp.SessionID] = tk
 					s.index[wsID] = append([]tasks.Task{tk.meta}, s.index[wsID]...)
 				}
-				tk.starting = false
-				rv.current = resp.SessionID
-				rv.draft = ""
+				if !steerWhileRunning {
+					tk.starting = false
+				}
+				if t == nil {
+					rv.current = resp.SessionID
+					rv.draft = ""
+				}
 			}
 		})
 	}()
@@ -1077,6 +1276,12 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if s.App == nil || s.App.Mesh == nil {
 		ui.Text(c, "多设备模块未初始化。").FontSize(13).TextColor(t.TextMuted)
+		return
+	}
+	// A window of a resident host: devices are the host's, managed where it
+	// runs (alcove --host prints its pairing codes, a new one on SIGUSR1).
+	if s.hostID != "" {
+		ui.Text(c, "这个窗口连着本机的常驻宿主（alcove --host）。配对与设备管理在宿主上：它启动时打印配对码，向它发 SIGUSR1 再打印一个。").FontSize(13).TextColor(t.TextMuted).Selectable()
 		return
 	}
 	m := s.App.Mesh
