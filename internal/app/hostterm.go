@@ -130,9 +130,6 @@ func (h *HostTerminals) Recover() {
 
 // launch starts program for a new task (meta nil) or for meta again.
 func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *tasks.Task) (string, error) {
-	if !progstatus.Supported {
-		return "", errors.New("这台电脑上的 Alcove 宿主还不能跑终端会话")
-	}
 	if why := h.a.TerminalCheck(ctx, wsID, program); why != "" {
 		return "", errors.New(why)
 	}
@@ -175,15 +172,30 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 			return "", err
 		}
 	}
-	conn, err := progstatus.NewConn(l.Command(), w.Dir, l.Env(), func(r progstatus.Report) { h.report(t, r) })
-	if err != nil {
-		server.Close()
-		return "", err
+	// The program's status reports (OSC 7501) are read on the way from its
+	// pseudo-terminal where Alcove has its own (macOS, Linux); on Windows
+	// MyGo's pseudo-console runs it, without them.
+	opts := vterm.Options{Command: l.Command(), Dir: w.Dir, Env: l.Env()}
+	var conn *progstatus.Conn
+	if progstatus.Supported {
+		if conn, err = progstatus.NewConn(l.Command(), w.Dir, l.Env(), func(r progstatus.Report) { h.report(t, r) }); err != nil {
+			server.Close()
+			return "", err
+		}
+		opts = vterm.Options{Conn: conn}
 	}
 	t.ended.Add(1) // exited, which the terminal's end calls
-	term, err := vterm.New(vterm.Options{Conn: conn, OnExit: func(int) { h.exited(t, conn.ExitCode()) }})
+	opts.OnExit = func(code int) {
+		if conn != nil {
+			code = conn.ExitCode()
+		}
+		h.exited(t, code)
+	}
+	term, err := vterm.New(opts)
 	if err != nil {
-		conn.Close()
+		if conn != nil {
+			conn.Close()
+		}
 		server.Close()
 		return "", err
 	}
