@@ -301,8 +301,8 @@ func TestOrgCode(t *testing.T) {
 	cfg.TrustedKeys = []ed25519.PublicKey{pub}
 	cfg.SidecarUI = rec
 	cfg.Inbox = view.post
-	// The cloister plugin declares code_delivery (ADR 0011 C5, >=0.1.17).
-	cfg.AlcoveVersion = "0.1.17"
+	// The cloister plugin declares code_delivery (ADR 0011 C5); run as this branch's version.
+	cfg.AlcoveVersion = alcoveVersion
 	cfg.Answerer = &scriptedAnswerer{outcome: "allowed-once"}
 	a = testApp(t, work, cfg)
 	err = a.Start(ctx)
