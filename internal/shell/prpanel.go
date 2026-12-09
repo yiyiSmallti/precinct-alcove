@@ -58,7 +58,9 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 			default:
 				ts.prEvery = prEveryOpen
 			}
-			if pr != nil && pr.URL != "" && (tk.meta.PullRequest == nil || tk.meta.PullRequest.URL != pr.URL) {
+			// A session removed meanwhile is not saved again: that would
+			// bring it back past its removal.
+			if pr != nil && pr.URL != "" && v.tasks[tk.meta.ID] == tk && (tk.meta.PullRequest == nil || tk.meta.PullRequest.URL != pr.URL) {
 				tk.meta.PullRequest = &tasks.PullRequest{URL: pr.URL, Number: pr.Number}
 				s.saveTask(v, tk)
 			}

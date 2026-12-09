@@ -95,7 +95,7 @@ func credential(ctx context.Context, dir string, r remote) (string, string) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "credential", "fill")
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GCM_INTERACTIVE=never")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("protocol=%s\nhost=%s\npath=%s/%s.git\n\n", r.scheme, r.host, r.owner, r.name))
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("protocol=%s\nhost=%s\npath=%s\n\n", r.scheme, r.host, r.path))
 	out, err := cmd.Output()
 	if err != nil {
 		return "", ""
@@ -272,7 +272,7 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 			out.Comments = append(out.Comments, Comment{ID: "c" + strconv.FormatInt(c.ID, 10), Author: c.User.Login, Body: c.Body, At: parseTime(c.CreatedAt)})
 		}
 	}
-	var reviews []struct {
+	type review struct {
 		ID            int64     `json:"id"`
 		State         string    `json:"state"`
 		Body          string    `json:"body"`
@@ -281,8 +281,22 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 		CommentsCount int       `json:"comments_count"`
 		Dismissed     bool      `json:"dismissed"`
 	}
-	if err := g.get(ctx, fmt.Sprintf("%s/pulls/%d/reviews", g.repoPath(), p.Number), &reviews); err != nil {
-		return nil, err
+	// Every page, oldest first: the verdict is each reviewer's latest. A
+	// page shorter than asked for may only be the server's own cap, so
+	// reading stops at an empty one.
+	var reviews []review
+	for page := 1; ; page++ {
+		var batch []review
+		if err := g.get(ctx, fmt.Sprintf("%s/pulls/%d/reviews?limit=50&page=%d", g.repoPath(), p.Number, page), &batch); err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		reviews = append(reviews, batch...)
+		if page == 100 {
+			return nil, fmt.Errorf("Gitea 上 %s/%s#%d 的评审超过 100 页", g.owner, g.name, p.Number)
+		}
 	}
 	latest := map[string]string{} // each reviewer's latest verdict
 	for _, r := range reviews {

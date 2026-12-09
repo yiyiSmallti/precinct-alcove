@@ -146,7 +146,10 @@ type remote struct {
 	scheme, host string // host with its port
 	base         string // scheme://host[/sub-path]
 	owner, name  string
-	ssh          bool
+	// path is the remote's path as it is, a deployment's sub-path and
+	// .git included: what git's credential helpers saw on a push.
+	path string
+	ssh  bool
 }
 
 var scpRemote = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):(.+)$`)
@@ -172,6 +175,7 @@ func parseRemote(raw string) (remote, error) {
 		return remote{}, fmt.Errorf("origin %q names no owner/repository", raw)
 	}
 	r.owner, r.name = parts[len(parts)-2], parts[len(parts)-1]
+	r.path = strings.TrimPrefix(path, "/")
 	r.base = r.scheme + "://" + r.host
 	if sub := parts[:len(parts)-2]; len(sub) > 0 && !r.ssh {
 		r.base += "/" + strings.Join(sub, "/")

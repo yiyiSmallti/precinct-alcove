@@ -91,10 +91,20 @@ func (f *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/git/api/v1/repos/acme/app/issues/7/comments":
 		v = []any{map[string]any{"id": 11, "body": "看起来不错，等 CI", "user": map[string]any{"login": "lead"}, "created_at": "2026-12-09T08:00:00Z"}}
 	case "/git/api/v1/repos/acme/app/pulls/7/reviews":
-		if f.reviewed {
-			v = []any{map[string]any{"id": 3, "state": "REQUEST_CHANGES", "body": "名字要转义", "user": map[string]any{"login": "reviewer"},
-				"submitted_at": "2026-12-09T08:10:00Z", "comments_count": 1}}
-		} else {
+		// Paged as Gitea pages: the first review on page 1, the
+		// request for changes on page 2, nothing after.
+		switch r.URL.Query().Get("page") {
+		case "1":
+			v = []any{map[string]any{"id": 2, "state": "APPROVED", "body": "", "user": map[string]any{"login": "reviewer"},
+				"submitted_at": "2026-12-09T08:05:00Z", "comments_count": 0}}
+		case "2":
+			if f.reviewed {
+				v = []any{map[string]any{"id": 3, "state": "REQUEST_CHANGES", "body": "名字要转义", "user": map[string]any{"login": "reviewer"},
+					"submitted_at": "2026-12-09T08:10:00Z", "comments_count": 1}}
+			} else {
+				v = []any{}
+			}
+		default:
 			v = []any{}
 		}
 	case "/git/api/v1/repos/acme/app/pulls/7/reviews/3/comments":
@@ -145,7 +155,7 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 		fg.mu.Lock()
 		calls := strings.Join(fg.calls, "\n")
 		fg.mu.Unlock()
-		body := fmt.Sprintf("# 终端会话侧栏「拉取请求」：Gitea\n\n%s/%s · %s\n\n复现：`go test -p 2 -tags e2e ./internal/shell -run '^TestSessionPRPanelGiteaEndToEnd$' -count=1 -v`。临时仓库的 origin 是替身 Gitea（子路径 /git，仓库 acme/app），仓库里配了只答 member/tok-e2e 的 git 凭据助手；替身 Gitea 没带这份凭据的请求一律 401。走侧栏自己的 refreshPR、forge.Lookup 和绘制。\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n%s\n\n替身 Gitea 收到的请求：\n\n```\n%s\n```\n",
+		body := fmt.Sprintf("# 终端会话侧栏「拉取请求」：Gitea\n\n%s/%s · %s\n\n复现：`go test -p 2 -tags e2e ./internal/shell -run '^TestSessionPRPanelGiteaEndToEnd$' -count=1 -v`。临时仓库的 origin 是替身 Gitea（子路径 /git，仓库 acme/app），仓库里配了 useHttpPath、只对完整路径 git/acme/app.git 答 member/tok-e2e 的 git 凭据助手；替身 Gitea 没带这份凭据的请求一律 401。走侧栏自己的 refreshPR、forge.Lookup 和绘制。\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n%s\n\n替身 Gitea 收到的请求：\n\n```\n%s\n```\n",
 			runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339), strings.Join(lines, "\n"), calls)
 		os.WriteFile(filepath.Join(report, "session-pr-panel.md"), []byte(body), 0o644)
 	}()
@@ -170,7 +180,10 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 	git("add", ".")
 	git("commit", "-qm", "init")
 	git("remote", "add", "origin", srv.URL+"/git/acme/app.git")
-	git("config", "credential.helper", "!f() { test \"$1\" = get && echo username=member && echo password=tok-e2e; }; f")
+	// Scoped to the remote's whole path, sub-path included, as a push with
+	// useHttpPath stores it: any other path gets nothing.
+	git("config", "credential.useHttpPath", "true")
+	git("config", "credential.helper", "!f() { test \"$1\" = get && grep -qx path=git/acme/app.git && echo username=member && echo password=tok-e2e; }; f")
 	git("checkout", "-q", "-b", "feature/greet")
 
 	data := filepath.Join(work, "data")
@@ -261,7 +274,7 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 	fg.mu.Unlock()
 	err = refresh()
 	if err == nil {
-		err = want("拉取请求 #7", "给问候加上名字", "检查中", "feature/greet → main", "检查 0/1 通过", "ci / test", "评论（1）", "看起来不错，等 CI", "PR #7")
+		err = want("拉取请求 #7", "给问候加上名字", "检查中", "feature/greet → main", "检查 0/1 通过", "ci / test", "评论（2）", "看起来不错，等 CI", "批准", "PR #7")
 	}
 	if err == nil {
 		if p := tk().meta.PullRequest; p == nil || p.Number != 7 || !strings.HasSuffix(p.URL, "/git/acme/app/pulls/7") {
@@ -276,12 +289,12 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 	fg.mu.Unlock()
 	err = refresh()
 	if err == nil {
-		err = want("要求修改", "检查 1/1 通过", "评论（3）", "名字要转义", "greet.go:3", "这里拼接了用户输入")
+		err = want("要求修改", "检查 1/1 通过", "评论（4）", "名字要转义", "greet.go:3", "这里拼接了用户输入")
 	}
 	if err == nil && strings.Contains(screen(), "可以合并") {
 		err = fmt.Errorf("可以合并 shows over a 要求修改")
 	}
-	step("CI 通过、评审要求修改：状态是「要求修改」不是「可以合并」，评审意见和行内评论（greet.go:3）都在", err, shot("03-changes-requested"))
+	step("CI 通过、评审第 2 页要求修改（第 1 页是同一人先前的批准）：读完所有页，状态是「要求修改」不是「可以合并」，评审意见和行内评论（greet.go:3）都在", err, shot("03-changes-requested"))
 
 	// 4. Merged; the branch is deleted and the folder is back on main.
 	fg.mu.Lock()
