@@ -45,7 +45,8 @@ func TestHostTerminalSession(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	w, _ := a.Workspaces.Create("项目", dir)
 
-	rc, err := DialHost(ctx, data, make(pushes, 256))
+	got := make(pushes, 4096)
+	rc, err := DialHost(ctx, data, got)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +55,11 @@ func TestHostTerminalSession(t *testing.T) {
 		t.Fatalf("start %v %+v", err, started)
 	}
 	time.Sleep(800 * time.Millisecond)
+	// The window watches the screen: the frame now, then changes.
+	var watch mesh.TerminalWatchResponse
+	if err := rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: w.ID, SessionID: started.SessionID, Watch: true}, &watch); err != nil || !watch.Alive || len(watch.Data) == 0 {
+		t.Fatalf("watch %v %+v", err, watch)
+	}
 	out := filepath.Join(dir, "hi.txt")
 	if err := rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{WorkspaceID: w.ID, SessionID: started.SessionID, Text: "echo hi > hi.txt"}, nil); err != nil {
 		t.Fatal("send:", err)
@@ -65,6 +71,17 @@ func TestHostTerminalSession(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the line never reached the program")
 		}
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		select {
+		case m := <-got:
+			if m != mesh.NotifyTerminalFrame {
+				continue
+			}
+		case <-time.After(time.Until(deadline)):
+			t.Fatal("no screen frame after the command")
+		}
+		break
 	}
 	rc.Close()
 	time.Sleep(300 * time.Millisecond)

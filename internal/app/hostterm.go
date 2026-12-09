@@ -28,6 +28,10 @@ type HostTerminals struct {
 	a        *App
 	mu       sync.Mutex
 	sessions map[string]*hostTerm // by session id
+	// watches are the devices watching a session's screen, by peer and
+	// session; watchGen numbers them so a newer watch replaces an older.
+	watches  map[[2]string]chan struct{}
+	watchGen uint64
 }
 
 type hostTerm struct {
@@ -325,10 +329,82 @@ func (h *HostTerminals) RemoteTerminalStop(_ context.Context, _, sessionID strin
 	return true, nil
 }
 
-// RemoteTerminalWatch implements TerminalHost; the host's screens are not
-// mirrored yet.
-func (h *HostTerminals) RemoteTerminalWatch(context.Context, string, string, string, bool) (mesh.TerminalWatchResponse, error) {
-	return mesh.TerminalWatchResponse{}, errors.New("宿主上的终端画面还不能远程看")
+// RemoteTerminalWatch implements TerminalHost: the session's screen as it
+// is (VT frames from a mirror of its terminal), then each change every
+// 60 ms to the watching peer, until it unwatches, goes away, or the program
+// ends. A session that ended shows its saved scrollback.
+func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, sessionID string, watch bool) (mesh.TerminalWatchResponse, error) {
+	key := [2]string{peerID, sessionID}
+	h.mu.Lock()
+	if stop := h.watches[key]; stop != nil {
+		close(stop)
+		delete(h.watches, key)
+	}
+	t := h.sessions[sessionID]
+	h.mu.Unlock()
+	resp := mesh.TerminalWatchResponse{WorkspaceID: wsID, SessionID: sessionID, Cols: 80, Rows: 24, Seq: 1}
+	if !watch {
+		return resp, nil
+	}
+	if t == nil || t.exited {
+		resp.Data, _ = h.a.LoadTerminalHistory(sessionID)
+		return resp, nil
+	}
+	m, err := t.term.NewMirror()
+	if err != nil {
+		return mesh.TerminalWatchResponse{}, err
+	}
+	if cols, rows := t.term.Size(); cols > 0 && rows > 0 {
+		resp.Cols, resp.Rows = cols, rows
+	}
+	resp.Data, _ = m.Frame()
+	resp.Alive = true
+	stop := make(chan struct{})
+	h.mu.Lock()
+	if h.watches == nil {
+		h.watches = map[[2]string]chan struct{}{}
+	}
+	h.watchGen++
+	resp.Watch = h.watchGen
+	h.watches[key] = stop
+	h.mu.Unlock()
+	go func() {
+		defer m.Close()
+		defer func() {
+			h.mu.Lock()
+			if h.watches[key] == stop {
+				delete(h.watches, key)
+			}
+			h.mu.Unlock()
+		}()
+		tick := time.NewTicker(60 * time.Millisecond)
+		defer tick.Stop()
+		seq := resp.Seq
+		send := func(data []byte, exited bool) bool {
+			cols, rows := t.term.Size()
+			if cols <= 0 || rows <= 0 {
+				cols, rows = 80, 24
+			}
+			seq++
+			return h.a.NotifyTerminalFrame(peerID, mesh.TerminalFramePush{WorkspaceID: wsID, SessionID: sessionID,
+				Cols: cols, Rows: rows, Data: data, Seq: seq, Exited: exited, Watch: resp.Watch})
+		}
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.term.Done():
+				final, _ := m.Frame()
+				send(final, true)
+				return
+			case <-tick.C:
+				if frame, _ := m.Frame(); len(frame) > 0 && !send(frame, false) {
+					return
+				}
+			}
+		}
+	}()
+	return resp, nil
 }
 
 // HangUp ends every running session, when the host stops.
