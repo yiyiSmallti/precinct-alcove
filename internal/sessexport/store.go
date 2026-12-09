@@ -164,6 +164,26 @@ func newID() string {
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
+// byTask finds the key of task's record: its own, or, after a terminal took
+// the conversation over (the record moved to the terminal's task id, task
+// kept in Earlier), the record that holds task as an earlier id. "" when
+// none.
+func byTask(idx *index, task string) string {
+	if idx.Sessions[task] != nil {
+		return task
+	}
+	key := ""
+	for k, r := range idx.Sessions {
+		if !slices.Contains(r.Earlier, task) {
+			continue
+		}
+		if b := idx.Sessions[key]; key == "" || b.EndedAt != nil && r.EndedAt == nil || (b.EndedAt == nil) == (r.EndedAt == nil) && r.UpdatedAt.After(b.UpdatedAt) {
+			key = k
+		}
+	}
+	return key
+}
+
 func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Record {
 	r := idx.Sessions[task]
 	if r != nil && r.EndedAt != nil && m.SessionID != "" && m.SessionID != r.SessionID {
@@ -322,6 +342,13 @@ func (s *Store) AppendEvent(ws, task string, ev map[string]any, m Meta) (Record,
 		return Record{}, err
 	}
 	now := time.Now().UTC()
+	// An event without a session id (a diff, a layer merge) goes to the
+	// conversation task holds now, also after a terminal took it over.
+	if m.SessionID == "" {
+		if k := byTask(idx, task); k != "" {
+			task = k
+		}
+	}
 	r := s.ensure(idx, ws, task, m, now)
 	if err := s.reconcile(ws, r); err != nil {
 		return Record{}, err
@@ -367,7 +394,7 @@ func (s *Store) End(ws, task, status string) (Record, bool, error) {
 	if err != nil {
 		return Record{}, false, err
 	}
-	r := idx.Sessions[task]
+	r := idx.Sessions[byTask(idx, task)]
 	if r == nil {
 		return Record{}, false, nil
 	}
@@ -386,7 +413,7 @@ func (s *Store) Lookup(ws, task, sessionID string) (Record, bool) {
 		return Record{}, false
 	}
 	if task != "" {
-		if r := idx.Sessions[task]; r != nil {
+		if r := idx.Sessions[byTask(idx, task)]; r != nil {
 			return *r, true
 		}
 		return Record{}, false
