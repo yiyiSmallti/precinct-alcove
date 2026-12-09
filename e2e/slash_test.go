@@ -306,7 +306,109 @@ func TestSlashMenu(t *testing.T) {
 	}
 	r.step("选 /compact 发出、再发一条：/compact 由 Index 当命令处理，不起模型回合；下一条的请求里也没有它，只有那条消息", err, shot("04-compact"))
 
-	// 3. Other runtimes, on new tasks.
+	// 3. The keyboard. exact finds a menu row (the conversation and the
+	// title hold the same names inside longer lines); sendUntil presses
+	// Enter until the model has marker (Enter does nothing while the turn
+	// before starts, and on an empty composer).
+	exact := func(s string) bool {
+		for _, x := range tt.Texts() {
+			if x == s {
+				return true
+			}
+		}
+		return false
+	}
+	sendUntil := func(marker string) error {
+		return see(func() bool {
+			tt.Key(0, ui.KeyEnter)
+			return sawModel(func(b string) bool { return strings.Contains(b, marker) })
+		}, 60*time.Second)
+	}
+	err = tt.Click("消息")
+	tt.Type("/")
+	if err == nil {
+		err = see(func() bool { return exact("/late-skill") }, 10*time.Second)
+	}
+	if err == nil {
+		// The list: /compact /forget /late-skill /my-habit /plugin-skill
+		// /proj-skill /shared. Up from the first wraps to the last, Down
+		// from the last back to the first; two more Downs: /late-skill.
+		for _, key := range []ui.Key{ui.KeyUp, ui.KeyDown, ui.KeyDown, ui.KeyDown} {
+			tt.Key(0, key)
+			tt.Frame()
+		}
+	}
+	keyShot := shot("05-keyboard")
+	if err == nil {
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		tt.Type("KEY-TAB")
+		err = sendUntil("KEY-TAB")
+	}
+	if err == nil && !sawModel(func(b string) bool {
+		return strings.Contains(b, "/late-skill KEY-TAB") && strings.Contains(b, "LATE-BODY")
+	}) {
+		err = fmt.Errorf("the model did not get /late-skill with its body")
+	}
+	r.step("键盘：↑ 从第一项绕到最后一项，↓ 再绕回第一项，再按两次 ↓ 选中 /late-skill，Tab 填进输入框，接着写完发出，模型收到这个技能", err, keyShot)
+
+	if err == nil {
+		tt.Type("/plug")
+		tt.Frame()
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		tt.Type("KEY-ENTER")
+		err = sendUntil("KEY-ENTER")
+	}
+	if err == nil && !sawModel(func(b string) bool {
+		return strings.Contains(b, "/plugin-skill KEY-ENTER") && strings.Contains(b, "PLUG-BODY")
+	}) {
+		err = fmt.Errorf("Enter did not put /plugin-skill in")
+	}
+	r.step("键盘：输入「/plug」直接回车，填进 /plugin-skill 而不是把「/plug」发出去", err, "")
+
+	countCompact := func() int {
+		n := 0
+		for _, x := range tt.Texts() {
+			if x == "/compact" {
+				n++
+			}
+		}
+		return n
+	}
+	if err == nil {
+		tt.Type("/compact")
+		tt.Frame()
+		menuShows := tt.HasText("压缩上下文，可附带")
+		// Sent: the menu goes with the text, and the conversation holds a
+		// second /compact.
+		err = see(func() bool {
+			tt.Key(0, ui.KeyEnter)
+			return !tt.HasText("压缩上下文，可附带") && countCompact() == 2
+		}, 30*time.Second)
+		if err == nil && !menuShows {
+			err = fmt.Errorf("no menu over the typed /compact")
+		}
+	}
+	r.step("键盘：/compact 打全后回车直接发出（不再填一遍），对话里多出一条 /compact", err, "")
+
+	if err == nil {
+		tt.Type("/")
+		err = see(func() bool { return exact("/proj-skill") }, 10*time.Second)
+	}
+	if err == nil {
+		tt.Key(0, ui.KeyEscape)
+		err = see(func() bool { return !exact("/proj-skill") }, 5*time.Second)
+	}
+	closed := shot("06-escape")
+	if err == nil {
+		tt.Type("p")
+		err = see(func() bool { return exact("/proj-skill") && !exact("/late-skill") }, 10*time.Second)
+	}
+	r.step("键盘：Esc 关掉菜单；接着打字（「/p」）菜单按新输入再出来", err, closed)
+	erase(2)
+
+	// 4. Other runtimes, on new tasks.
 	err = tt.Click("新任务")
 	tt.Frame()
 	if err == nil {
@@ -322,7 +424,7 @@ func TestSlashMenu(t *testing.T) {
 	if err == nil {
 		err = lists([]string{"/proj-skill", "/my-habit", "/plugin-skill", "项目版 shared"}, []string{"/compact", "/forget"})
 	}
-	r.step("托管的插件运行时：三处的技能都有，没有 Index 自己的 /compact、/forget", err, shot("05-managed"))
+	r.step("托管的插件运行时：三处的技能都有，没有 Index 自己的 /compact、/forget", err, shot("07-managed"))
 	erase(1)
 
 	err = pick("假本机执行者")
@@ -336,7 +438,7 @@ func TestSlashMenu(t *testing.T) {
 	if err == nil {
 		err = lists([]string{"/proj-skill", "/shared", "/late-skill"}, []string{"/compact", "/my-habit", "/plugin-skill"})
 	}
-	r.step("本机执行者：只有项目里的技能（它启动时不带个人上下文和插件技能）", err, shot("06-native"))
+	r.step("本机执行者：只有项目里的技能（它启动时不带个人上下文和插件技能）", err, shot("08-native"))
 	erase(1)
 }
 

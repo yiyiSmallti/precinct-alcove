@@ -440,6 +440,9 @@ func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder str
 				area.Focus()
 			}
 			area.OnTextKey(func(k ui.TextKey) bool {
+				if slashKey(input, k) {
+					return true
+				}
 				if k.Key != ui.KeyEnter || k.Mods != 0 {
 					return false
 				}

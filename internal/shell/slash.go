@@ -16,8 +16,18 @@ package shell
 //     menu opens;
 //   - a list read for another task or runtime shows: it is kept with what
 //     it was read for and dropped when that changes.
+//
+// And the keyboard's part (both menus):
+//   - Enter puts a command in when the user meant to send what they typed:
+//     Enter takes the highlighted command only when the arrows chose it or
+//     what is typed is no command whole; "/compact" typed out sends;
+//   - the arrows or Tab act on a list the user no longer sees (another
+//     runtime's, a menu Escape closed, one gone with the text): the keys
+//     go by the list last drawn for this composer, filtered by the text as
+//     it is when the key comes, and a composer with no menu drawn has none.
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -31,21 +41,108 @@ func slashTyped(text string) bool {
 	return strings.HasPrefix(text, "/") && !strings.ContainsAny(text, " \n")
 }
 
+// slashPick is the keyboard's place in a composer's 「/」 menu.
+type slashPick struct {
+	all []termsess.Command // the menu's commands, as last drawn
+	// query is the text sel was chosen for; another resets it.
+	query string
+	sel   int
+	moved bool // the arrows chose sel
+	// reveal scrolls sel into view in the next frame (only then: every
+	// frame would keep the user from scrolling).
+	reveal bool
+	// dismissed is the text Escape closed the menu on.
+	dismissed string
+}
+
+// slashPicks are the composers' menus as last drawn, by composer (UI
+// thread: frames and OnTextKey both run there).
+var slashPicks = map[*string]*slashPick{}
+
+// dropSlash forgets input's menu: none is drawn over it now.
+func dropSlash(input *string) { delete(slashPicks, input) }
+
+// slashMatches are the commands of all whose name has what is typed after
+// the 「/」 of text, in order.
+func slashMatches(all []termsess.Command, text string) []termsess.Command {
+	want := strings.ToLower(strings.TrimPrefix(text, "/"))
+	var out []termsess.Command
+	for _, cmd := range all {
+		if strings.Contains(strings.ToLower(cmd.Name), want) {
+			out = append(out, cmd)
+		}
+	}
+	return out
+}
+
+// slashKey is a composer's key while its 「/」 menu shows: the arrows move
+// the highlight, Tab puts the highlighted command in, Enter too unless
+// what is typed is a command whole and the arrows were not used, Escape
+// closes the menu until the text changes. It reports whether it took k.
+func slashKey(input *string, k ui.TextKey) bool {
+	p := slashPicks[input]
+	if p == nil || k.Mods != 0 {
+		return false
+	}
+	text := k.Text()
+	if !slashTyped(text) || p.dismissed == text {
+		return false
+	}
+	shown := slashMatches(p.all, text)
+	if len(shown) == 0 {
+		return false
+	}
+	if p.query != text {
+		p.query, p.sel, p.moved = text, 0, false
+	}
+	p.sel = min(p.sel, len(shown)-1)
+	switch k.Key {
+	case ui.KeyDown:
+		p.sel, p.moved, p.reveal = (p.sel+1)%len(shown), true, true
+	case ui.KeyUp:
+		p.sel, p.moved, p.reveal = (p.sel-1+len(shown))%len(shown), true, true
+	case ui.KeyEscape:
+		p.dismissed = text
+	case ui.KeyEnter, ui.KeyTab:
+		whole := slices.ContainsFunc(shown, func(c termsess.Command) bool { return "/"+c.Name == text })
+		if k.Key == ui.KeyEnter && whole && !p.moved {
+			return false
+		}
+		k.SetText("/" + shown[p.sel].Name + " ")
+		// The editor made anew puts the caret after the command.
+		refocusInput = input
+	default:
+		return false
+	}
+	return true
+}
+
 // slashMenu lists the commands matching what is typed after a 「/」 at the
-// start of input; a click puts one in. commands is asked only while the
-// menu shows, and reports whether the list is still being read.
+// start of input; a click, or the keyboard (slashKey), puts one in.
+// commands is asked only while the menu shows, and reports whether the
+// list is still being read.
 func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands func() ([]termsess.Command, bool)) {
 	text := *input
-	if !slashTyped(text) {
+	p := slashPicks[input]
+	if !slashTyped(text) || p != nil && p.dismissed == text {
+		if p != nil && p.dismissed != text {
+			dropSlash(input)
+		}
 		return
 	}
+	if p == nil {
+		p = &slashPick{}
+		slashPicks[input] = p
+	}
+	p.dismissed = ""
 	list, loading := commands()
-	want := strings.ToLower(text[1:])
-	var shown []termsess.Command
-	for _, cmd := range list {
-		if strings.Contains(strings.ToLower(cmd.Name), want) {
-			shown = append(shown, cmd)
-		}
+	p.all = list
+	shown := slashMatches(list, text)
+	if p.query != text {
+		p.query, p.sel, p.moved = text, 0, false
+	}
+	if p.sel >= len(shown) {
+		p.sel = 0
 	}
 	t := c.Theme()
 	paperCard(c, pal).Key("slash-menu").Children(func() {
@@ -59,10 +156,16 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 						}
 						ui.Text(c, msg).FontSize(12.5).TextColor(pal.subtle).Padding(6, 8)
 					}
-					for _, cmd := range shown {
+					for i, cmd := range shown {
 						name := "/" + cmd.Name
 						r := ui.Row(c).Key("cmd:"+cmd.Name).Padding(7, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
-						if r.Hovered() {
+						if i == p.sel {
+							r.Background(pal.hover)
+							if p.reveal {
+								r.ScrollIntoView()
+								p.reveal = false
+							}
+						} else if r.Hovered() {
 							r.Background(pal.hover)
 						}
 						r.Children(func() {
@@ -85,6 +188,9 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 				})
 			})
 		})
+		if len(shown) > 0 {
+			ui.Text(c, "↑↓ 选择 · Tab 或 ↵ 填入 · Esc 关闭").FontSize(11).TextColor(pal.subtle).Padding(6, 16, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
+		}
 	})
 }
 
@@ -113,6 +219,7 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	if !slashTyped(*input) || s.App == nil {
 		st.open = false
+		dropSlash(input)
 		return
 	}
 	kind, dir := "", v.ws.Dir
@@ -126,6 +233,7 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	if kind == "dsh" || strings.HasPrefix(kind, draftTerminal) {
 		st.open = false
+		dropSlash(input)
 		return
 	}
 	key := kind + "\x00" + dir
