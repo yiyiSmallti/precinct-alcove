@@ -89,6 +89,10 @@ const (
 	// clicks and messages to the resident host's plugins.
 	MethodPluginUIAction = "remote.plugin.uiAction"
 	MethodPluginInbox    = "remote.plugin.inbox"
+	// MethodUIList is the resident host's plugin UI, for a window that
+	// attaches; NotifyUI pushes each change after.
+	MethodUIList = "remote.ui.list"
+	NotifyUI     = "remote.ui"
 	// ADR 0019 决定 3: a plugin's task handed to another device.
 	MethodDispatchStart = "remote.dispatch.start"
 	MethodDispatchWait  = "remote.dispatch.wait"
@@ -506,6 +510,24 @@ type DispatchWaitRequest struct {
 type DispatchWaitResponse struct {
 	Text  string `json:"text,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+// UIContribution is a plugin's UI element as the host keeps it
+// (sidecar.Contribution, its object replaced by each update).
+type UIContribution struct {
+	ID   string          `json:"id"`
+	Type string          `json:"type"`
+	Raw  json.RawMessage `json:"raw"`
+}
+
+// UIPush is one change of a host plugin's UI: register (Contribution),
+// update (ID, Data) or unregister (ID).
+type UIPush struct {
+	Op           string          `json:"op"`
+	Plugin       string          `json:"plugin"`
+	Contribution *UIContribution `json:"contribution,omitempty"`
+	ID           string          `json:"id,omitempty"`
+	Data         json.RawMessage `json:"data,omitempty"`
 }
 
 // PluginUIActionRequest is a click in a plugin's page.

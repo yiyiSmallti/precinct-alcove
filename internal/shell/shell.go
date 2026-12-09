@@ -689,36 +689,44 @@ func (s *Shell) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.
 // Register, Update and Unregister are the sidecars' UI sink. Contributions
 // are kept for the plugin views.
 func (s *Shell) Register(plugin string, c sidecar.Contribution) error {
-	s.post(func() {
-		key := plugin + "#" + c.ID
-		if _, ok := s.contribSeq[key]; !ok {
-			if s.contribSeq == nil {
-				s.contribSeq = map[string]int{}
-			}
-			s.contribN++
-			s.contribSeq[key] = s.contribN
-		}
-		s.contribs[key] = c
-	})
+	s.post(func() { s.registerLocked(plugin, c) })
 	return nil
 }
 
 func (s *Shell) Update(plugin, id string, data json.RawMessage) error {
-	s.post(func() {
-		if c, ok := s.contribs[plugin+"#"+id]; ok {
-			c.Raw = data
-			s.contribs[plugin+"#"+id] = c
-		}
-	})
+	s.post(func() { s.updateLocked(plugin, id, data) })
 	return nil
 }
 
 func (s *Shell) Unregister(plugin, id string) {
-	s.post(func() {
-		delete(s.contribs, plugin+"#"+id)
-		// A new version registers its pages afresh, in its own order.
-		delete(s.contribSeq, plugin+"#"+id)
-	})
+	s.post(func() { s.unregisterLocked(plugin, id) })
+}
+
+// registerLocked, updateLocked and unregisterLocked keep a contribution;
+// the caller holds s.mu. A resident host's come through applyHostUI.
+func (s *Shell) registerLocked(plugin string, c sidecar.Contribution) {
+	key := plugin + "#" + c.ID
+	if _, ok := s.contribSeq[key]; !ok {
+		if s.contribSeq == nil {
+			s.contribSeq = map[string]int{}
+		}
+		s.contribN++
+		s.contribSeq[key] = s.contribN
+	}
+	s.contribs[key] = c
+}
+
+func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
+	if c, ok := s.contribs[plugin+"#"+id]; ok {
+		c.Raw = data
+		s.contribs[plugin+"#"+id] = c
+	}
+}
+
+func (s *Shell) unregisterLocked(plugin, id string) {
+	delete(s.contribs, plugin+"#"+id)
+	// A new version registers its pages afresh, in its own order.
+	delete(s.contribSeq, plugin+"#"+id)
 }
 
 // createWorkspace asks for a folder and adds it.

@@ -202,6 +202,12 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		cs, err := a.reviewSend(ctx, peer, req)
 		return map[string]any{"comments": cs}, true, err
+	case mesh.MethodUIList:
+		r, _ := a.cfg.SidecarUI.(*UIRelay)
+		if r == nil {
+			return []mesh.UIPush{}, true, nil
+		}
+		return r.list(), true, nil
 	case mesh.MethodPluginUIAction:
 		var req mesh.PluginUIActionRequest
 		if err := json.Unmarshal(params, &req); err != nil {

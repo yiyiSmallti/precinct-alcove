@@ -77,10 +77,14 @@ func runHost() error {
 		return err
 	}
 	cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))
+	// Its plugins' UI goes to the windows attached to it.
+	ui := app.NewUIRelay()
+	cfg.SidecarUI = ui
 	a, err := app.New(cfg)
 	if err != nil {
 		return fmt.Errorf("%w（--host 的密钥存在 <数据目录>/host/secrets；一个用过窗口版的数据目录请换一个 ALCOVE_DATA_DIR）", err)
 	}
+	ui.App = a
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := a.Start(ctx); err != nil {

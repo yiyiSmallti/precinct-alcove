@@ -137,7 +137,10 @@ func main() {
 	cfg.SoulChanged = s.SoulChanged
 	cfg.ConfirmTask = s.ConfirmTask
 	// The plugin market ships with Alcove (installer/stage-market.sh).
-	cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))
+	// A window of a resident host runs no plugins of its own: the host's show.
+	if hostData == "" {
+		cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))
+	}
 	a, err := app.New(cfg)
 	if err != nil {
 		log.Fatal(err)

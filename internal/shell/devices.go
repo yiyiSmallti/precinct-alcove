@@ -594,6 +594,12 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			return
 		}
 		switch n.Method {
+		case mesh.NotifyUI:
+			var p mesh.UIPush
+			if json.Unmarshal(n.Params, &p) == nil {
+				s.applyHostUI(p)
+			}
+			return
 		case mesh.NotifyEvent:
 			var p mesh.EventPush
 			if json.Unmarshal(n.Params, &p) != nil {
@@ -744,9 +750,47 @@ func (s *Shell) UseHost(attach func(context.Context) (string, error)) error {
 	if s.sidecarCalls == nil {
 		s.sidecarCalls = hostCalls{s}
 	}
+	go s.loadHostUI(id)
 	s.mu.Unlock()
 	s.SwitchToDevice(id)
 	return nil
+}
+
+// applyHostUI shows a change of the resident host's plugin UI as this
+// window's own (ADR 0017 第 2 期). The caller holds s.mu (post).
+func (s *Shell) applyHostUI(p mesh.UIPush) {
+	if s.hostID == "" {
+		return
+	}
+	switch p.Op {
+	case "register":
+		if p.Contribution != nil {
+			s.registerLocked(p.Plugin, sidecar.Contribution{ID: p.Contribution.ID, Type: p.Contribution.Type, Raw: p.Contribution.Raw})
+		}
+	case "update":
+		s.updateLocked(p.Plugin, p.ID, p.Data)
+	case "unregister":
+		s.unregisterLocked(p.Plugin, p.ID)
+	}
+}
+
+// loadHostUI reads the resident host's whole plugin UI once attached.
+func (s *Shell) loadHostUI(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rc, err := s.App.Mesh.Connect(ctx, id)
+	if err != nil {
+		return
+	}
+	var list []mesh.UIPush
+	if rc.Call(ctx, mesh.MethodUIList, nil, &list) != nil {
+		return
+	}
+	s.post(func() {
+		for _, p := range list {
+			s.applyHostUI(p)
+		}
+	})
 }
 
 // HostID is the resident host this window shows, "" when none.
