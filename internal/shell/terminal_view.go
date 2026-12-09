@@ -74,6 +74,9 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		if tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
+		if pr := tk.meta.PullRequest; pr != nil && pr.Number > 0 {
+			tag(c, pal, fmt.Sprintf("PR #%d", pr.Number))
+		}
 	}, func() {
 		if termsess.Rich(meta.Program) && ts.unreadable == "" {
 			// The button names the view it goes to.
@@ -418,6 +421,7 @@ func (s *Shell) terminalPanel(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 	}
 	s.refreshChanges(tk)
 	ui.Column(c).Key("term-panel").Width(homePanelW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+		s.prCard(c, pal, v, tk)
 		cardHead(c, pal, icPencil, fmt.Sprintf("改动（%d）", len(ts.changes)), func() {
 			// The whole diff, where lines take comments for the TUI (ADR 0018).
 			if (tk.meta.Worktree != nil || len(ts.changes) > 0) && iconButton(c, pal, icOpen, "查看改动并评论", false).Size(26, 26).Clicked() {

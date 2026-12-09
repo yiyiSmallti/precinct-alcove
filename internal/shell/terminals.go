@@ -39,6 +39,8 @@ import (
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
+
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -162,6 +164,14 @@ type termState struct {
 	changesAt   time.Time
 	changesBusy bool
 	patches     map[string]string
+	// pr is the side panel's 拉取请求: the pull request of the session's
+	// branch (or the one it is linked to), read every prEvery; prErr why
+	// the last read failed.
+	pr      *forge.PR
+	prAt    time.Time
+	prBusy  bool
+	prErr   string
+	prEvery time.Duration
 	// commands are the 「/」 menu's, read once (cmdLoading meanwhile).
 	commands   []termsess.Command
 	cmdLoading bool
