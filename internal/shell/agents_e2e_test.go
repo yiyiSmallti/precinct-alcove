@@ -411,7 +411,24 @@ func TestAgentsEndToEnd(t *testing.T) {
 		s.hangUp(v, linkedTo)
 	}
 	s.mu.Unlock()
-	r.step("拦下", "手机发给已交接任务的消息被宿主拒收、快照带 handedTo；正在启动的任务不能切换；取消不了正在跑的一轮时不交接、原任务恢复；从任务「在终端里打开」的终端切换时，那个任务一起交出、不再收消息", err)
+	// Alcove quit halfway through a handover: read back, the task is its
+	// own again, in the store too (the phone and the host read it there).
+	interrupted := tasks.Task{ID: "chat-interrupted", Title: "交接到一半退出", Runtime: "index", HandedTo: "-"}
+	must(a.Tasks.Put(ws.ID, interrupted))
+	s.mu.Lock()
+	s.index[ws.ID] = append(s.index[ws.ID], interrupted)
+	back := s.addTask(v, interrupted)
+	s.mu.Unlock()
+	if err == nil && back.meta.HandedTo != "" {
+		err = errors.New("the interrupted handover was not undone")
+	}
+	if err == nil {
+		err = wait("the undone handover saved", func() bool {
+			saved, ok := a.Tasks.Get(ws.ID, interrupted.ID)
+			return ok && saved.HandedTo == ""
+		})
+	}
+	r.step("拦下", "手机发给已交接任务的消息被宿主拒收、快照带 handedTo；正在启动的任务不能切换；取消不了正在跑的一轮时不交接、原任务恢复；从任务「在终端里打开」的终端切换时，那个任务一起交出、不再收消息；交接到一半退出的任务重开后在存档里也复原", err)
 
 	// 7. And on again, from qwen's terminal to Claude Code: qwen is hung
 	// up, its screen goes in the brief.

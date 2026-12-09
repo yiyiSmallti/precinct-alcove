@@ -78,8 +78,12 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	}
 	if meta.HandedTo == "-" && saved {
 		// Alcove quit while the task was being handed over: it is the
-		// task's own again.
+		// task's own again, in the store too (the host's handedError and
+		// the phone read it there). One not yet indexed is saved below.
 		t.meta.HandedTo = ""
+		if s.App != nil && s.indexed(v.ws.ID, meta.ID) {
+			s.saveTask(v, t)
+		}
 	}
 	if meta.HeldBy != "" && saved && s.App != nil {
 		// Read back after a restart: no terminal runs to hold it.
