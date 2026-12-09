@@ -22,6 +22,7 @@ public enum RemoteMethod {
     public static let reviewList = "remote.review.list"
     public static let reviewSend = "remote.review.send"
     public static let taskPermissionSet = "remote.task.permission.set"
+    public static let terminalWatch = "remote.terminal.watch"
 
     public static let notifyEvent = "remote.event"
     public static let notifyRuntimeExit = "remote.runtimeExit"
@@ -30,6 +31,8 @@ public enum RemoteMethod {
     public static let notifyQuestionNew = "remote.question.new"
     public static let notifyQuestionResolved = "remote.question.resolved"
     public static let notifyStateChanged = "remote.stateChanged"
+    public static let notifyTerminalUpdate = "remote.terminal.update"
+    public static let notifyTerminalFrame = "remote.terminal.frame"
 }
 
 public struct DeviceInfo: Codable, Sendable, Equatable {
@@ -57,16 +60,97 @@ public struct WorktreeInfo: Codable, Sendable, Equatable {
     public var base: String?
 }
 
+/// Metadata of a terminal session task (tasks.Terminal, ADR 0014).
+public struct TerminalMeta: Codable, Sendable, Equatable {
+    public var program: String
+    public var agentSession: String?
+    public var repoSession: String?
+    public var view: String?
+    public var task: String?
+    public var exited: Bool?
+    public var exitCode: Int?
+    public var endedAt: Date?
+
+    public var programTitle: String {
+        switch program {
+        case "claude": return "Claude Code"
+        case "codex": return "Codex"
+        default: return "终端"
+        }
+    }
+}
+
 public struct TaskMeta: Codable, Sendable, Identifiable, Equatable {
     public var id: String
     public var title: String
     public var source: String?
     public var runtime: String?
     public var worktree: WorktreeInfo?
+    public var terminal: TerminalMeta?
     public var createdAt: Date?
     public var updatedAt: Date?
 
     public var runtimeKind: String { (runtime ?? "").isEmpty ? "dsh" : runtime! }
+    public var isTerminal: Bool { terminal != nil || runtime == "terminal" }
+}
+
+/// Live state of a terminal session on the host (mesh.TerminalSessionInfo, ADR 0014 phase 3).
+public struct TerminalSessionInfo: Codable, Sendable, Equatable {
+    public var workspaceId: String
+    public var sessionId: String
+    public var program: String
+    public var status: String
+    public var alive: Bool
+    public var ready: Bool
+    public var needsTerminal: Bool?
+    public var why: String?
+    public var unreadable: String?
+    public var cols: Int?
+    public var rows: Int?
+    public var hasHistory: Bool?
+
+    public var programTitle: String {
+        switch program {
+        case "claude": return "Claude Code"
+        case "codex": return "Codex"
+        default: return "终端"
+        }
+    }
+}
+
+/// Initial raw terminal state returned by remote.terminal.watch (ADR 0014 phase 3).
+public struct TerminalWatchResponse: Codable, Sendable, Equatable {
+    public var workspaceId: String
+    public var sessionId: String
+    public var alive: Bool
+    public var cols: Int
+    public var rows: Int
+    public var data: Data?
+    public var seq: UInt64
+    /// The watch's number; its frames carry it (nil from a desktop that
+    /// does not number watches).
+    public var watch: UInt64?
+}
+
+/// Pushed when a terminal session's state or conversation entries change (remote.terminal.update).
+public struct TerminalUpdatePush: Codable, Sendable, Equatable {
+    public var workspaceId: String
+    public var sessionId: String
+    public var info: TerminalSessionInfo
+    public var snapshot: TranscriptSnapshot?
+}
+
+/// Pushed incremental VT frame from Mirror (remote.terminal.frame).
+public struct TerminalFramePush: Codable, Sendable, Equatable {
+    public var workspaceId: String
+    public var sessionId: String
+    public var cols: Int
+    public var rows: Int
+    public var data: Data?
+    public var seq: UInt64
+    public var exited: Bool?
+    /// The number of the watch the frame belongs to.
+    public var watch: UInt64?
 }
 
 /// dsh localized text: a plain string or a map of language tag to text.
@@ -386,6 +470,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
     /// The task panel's plugin rows: Index's tickets, their runs and
     /// questions, the start confirmation (ADR 0019).
     public var panelTasks: [PanelTask]
+    public var terminalSessions: [TerminalSessionInfo]?
     public var capturedAt: Date?
 
     public var readOnly: Bool { role == "readonly" }
@@ -407,7 +492,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case device, role, scratchId, workspaces, tasks, pendingApprovals, pendingQuestions
-        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, capturedAt
+        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, terminalSessions, capturedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -426,6 +511,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         try c.encode(models, forKey: .models)
         try c.encode(settings.raw, forKey: .settings)
         try c.encode(panelTasks, forKey: .panelTasks)
+        try c.encodeIfPresent(terminalSessions, forKey: .terminalSessions)
         try c.encodeIfPresent(capturedAt, forKey: .capturedAt)
     }
 
@@ -448,6 +534,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         models = (try? c.decodeIfPresent([ModelChoice].self, forKey: .models)) ?? []
         settings = DesktopSettings(raw: (try? c.decodeIfPresent(JSONValue.self, forKey: .settings)) ?? .null)
         panelTasks = (try? c.decodeIfPresent([PanelTask].self, forKey: .panelTasks)) ?? []
+        terminalSessions = try? c.decodeIfPresent([TerminalSessionInfo].self, forKey: .terminalSessions)
         capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt)
     }
 }
@@ -524,6 +611,8 @@ public enum RemoteNotification: Sendable {
     case questionNew(PendingQuestion)
     case questionResolved(String)
     case stateChanged(String)
+    case terminalUpdate(TerminalUpdatePush)
+    case terminalFrame(TerminalFramePush)
 
     /// Decodes one JSON-RPC notification line from the desktop.
     static func decode(method: String, line: Data) -> RemoteNotification? {
@@ -549,6 +638,10 @@ public enum RemoteNotification: Sendable {
             return params(ResolvedPush.self).map { .questionResolved($0.requestId) }
         case RemoteMethod.notifyStateChanged:
             return params(StateChangedPush.self).map { .stateChanged($0.reason) }
+        case RemoteMethod.notifyTerminalUpdate:
+            return params(TerminalUpdatePush.self).map { .terminalUpdate($0) }
+        case RemoteMethod.notifyTerminalFrame:
+            return params(TerminalFramePush.self).map { .terminalFrame($0) }
         default:
             return nil
         }

@@ -1,8 +1,6 @@
 package shell
 
 import (
-	"math"
-
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -95,10 +93,8 @@ func wsTile(c *ui.Context, pal *palette, text string, size float32) {
 	})
 }
 
-// sparkMode is what Index's particles do: think (a small swirl, as the
-// effort control's knob), work (a ring that swells), reply (a tilted ring
-// turning faster), wait (a 藤黄 diamond, breathing), or rest (a still
-// cluster).
+// sparkMode is what Index is doing, as her ring at the foot shows it:
+// think, work (a tool runs), reply, wait (on the user), or rest.
 type sparkMode int
 
 const (
@@ -109,8 +105,8 @@ const (
 	sparkRest
 )
 
-// sparkOf is what Index's particles do on a task in a mood: at work they
-// follow the last thing going on, thinking, a tool, or the reply.
+// sparkOf is what Index is doing on a task in a mood: at work, the last
+// thing going on, thinking, a tool, or the reply.
 func sparkOf(tk *taskView, m mood) sparkMode {
 	switch m {
 	case moodAsking:
@@ -133,128 +129,64 @@ func sparkOf(tk *taskView, m mood) sparkMode {
 }
 
 // sparkLevel is the effort intensity tasks run at (effortLevels), which
-// Index's particles follow: more and faster the more she thinks.
-func (s *Shell) sparkLevel() float32 {
+// Index's ring follows: it moves a little faster the more she thinks.
+func (s *Shell) sparkLevel() (float32, string) {
 	def := s.defaultCred()
 	if def == nil {
-		return 3
+		return 3, ""
 	}
 	m, _ := s.runModel(*def)
 	stops := effortStops(m)
-	return effortLevels(stops)[indexOf(stops, s.runEffort(m))]
+	i := indexOf(stops, s.runEffort(m))
+	name := ""
+	if len(stops) > 1 {
+		name = effortName(stops[i])
+	}
+	return effortLevels(stops)[i], name
 }
 
 // indexLine is Index at the foot of a conversation while she is at work
-// or waits on the user: her particles, her name, and what is going on.
+// or waits on the user: her ring (ring.go) on the thread's column, her name, and
+// what is going on, with the thinking effort she runs at.
 func (s *Shell) indexLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, m mood) {
 	t := c.Theme()
-	mode, lv := sparkOf(tk, m), s.sparkLevel()
-	col := markColor(c, pal, markRun).Mix(pal.subtle, levelAt(effortMute, lv))
-	if mode == sparkWait {
-		col = pal.waiting
-	}
-	glow := t.Accent
-	if pal.inkAccent && !t.Dark {
-		glow = ui.RGBA(0, 0, 0, 0.45)
-	}
+	mode := sparkOf(tk, m)
+	lv, effort := s.sparkLevel()
+	ink := t.Text // one ink, the text's
 	still := c.Preferences().ReduceMotion
-	ui.Row(c).Key("index-line").Gap(8).AlignItems(ui.Center).Margin(-4, 0, 0, -8).Children(func() {
-		ui.Box(c).Size(32, 32).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-			now := float32(2.4)
+	tip := "Index " + moodWord(v, tk, m)
+	if effort != "" {
+		tip += "，思考强度：" + effort
+	}
+	ui.Row(c).Key("index-line").Height(stepH).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(nodeD, nodeD).Shrink(0).Tooltip(tip).Draw(func(p *ui.Painter, r ui.Rect) {
+			f := ringFrame{size: ringSize, ink: ink, alpha: 1, still: true}
+			slow := mode == sparkThink || mode == sparkWait
+			if slow {
+				f.alpha = ringThinkInk
+			}
 			if !still {
-				now = effortSeconds(p.Now())
+				rate := levelAt(ringRate, lv)
+				if slow {
+					rate *= ringThinkPace
+				}
+				f.real, f.motion = s.ring.tick(p.Now(), rate)
+				f.rate = rate
+				f.still = false
 				p.AnimationFrameRate(30)
 			}
-			paintSpark(p, r, mode, lv, now, col, glow.Alpha(0.7*levelAt(orbGlow, lv)), pal.content)
+			paintRing(p, r, f)
 		})
-		ui.Text(c, s.agentName()).FontSize(13).FontWeight(600).Shrink(0)
-		now := moodWord(v, tk, m)
-		if line := nowLine(v, tk, m); line != "" {
-			now += " · " + line
-		}
-		ui.Text(c, now).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MinWidth(0)
+		ui.Row(c).Grow(1).MinWidth(0).Padding(0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, s.agentName()).FontSize(13).FontWeight(600).Shrink(0)
+			now := moodWord(v, tk, m)
+			if line := nowLine(v, tk, m); line != "" {
+				now += " · " + line
+			}
+			ui.Text(c, now).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if effort != "" && mode != sparkWait {
+				ui.Text(c, "思考 "+effort).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(0)
+			}
+		})
 	})
-}
-
-// paintSpark paints Index's particles in r, a square, at t seconds: each
-// particle's place comes from its index, hashed, as the effort control's
-// do, so nothing is kept between frames.
-func paintSpark(p *ui.Painter, r ui.Rect, mode sparkMode, lv, t float32, col, glow, paper ui.Color) {
-	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	n := max(6, int(levelAt(orbCount, lv)+0.5))
-	spin := levelAt(orbSpin, lv)
-	phase := t * max(spin, 0.7)
-	if mode == sparkThink {
-		phase = t * spin
-	}
-	sinT, cosT := sinf(-0.38), cosf(-0.38) // the rings' tilt
-	type particle struct{ x, y, z float32 }
-	ps := make([]particle, n)
-	for i := range ps {
-		k := float32(i) / float32(n)
-		var x, y, z float32 = 0, 0, 1
-		switch mode {
-		case sparkThink:
-			rad, swirl := min(levelAt(orbRadius, lv), 12), clamp01(lv)
-			rr := rad * (0.5 + 0.5*hash01(i, 2)) * (1 + 0.1*sinf(t*1.7+float32(i)))
-			th := float32(math.Mod(float64(hash01(i, 1)*2*math.Pi+phase*(0.7+0.6*hash01(i, 3))), 2*math.Pi))
-			ex, ey := cosf(th)*rr, sinf(th)*rr*0.42
-			dx := (hash01(i, 6)-0.5)*11 + sinf(t*0.7+float32(i)*1.3)*1.8
-			dy := (hash01(i, 7)-0.5)*9 + cosf(t*0.6+float32(i)*2.1)*1.5
-			z = lerp(0.5, sinf(th)*0.5+0.5, swirl)
-			x, y = lerp(dx, ex*cosT-ey*sinT, swirl), lerp(dy, ex*sinT+ey*cosT, swirl)
-		case sparkWork:
-			a, rr := k*2*math.Pi+phase, 9+sinf(t*3.6+float32(i)*0.9)*1.8
-			x, y = rr*cosf(a), rr*sinf(a)
-		case sparkReply:
-			th := k*2*math.Pi + phase*1.6
-			ex, ey := cosf(th)*9, sinf(th)*9*0.42
-			z = sinf(th)*0.5 + 0.5
-			x, y = ex*cosT-ey*sinT, ex*sinT+ey*cosT
-		case sparkWait:
-			d := 9 * (1 + 0.09*sinf(t*2.4))
-			u := k * 4
-			s := int(u)
-			f := u - float32(s)
-			q := [5][2]float32{{0, -d}, {d, 0}, {0, d}, {-d, 0}, {0, -d}}
-			x, y = q[s][0]+(q[s+1][0]-q[s][0])*f, q[s][1]+(q[s+1][1]-q[s][1])*f
-		default:
-			a, rr := float32(i)*2.39996, 6.5*float32(math.Sqrt(float64((float32(i)+0.5)/float32(n))))
-			x, y = rr*cosf(a), rr*sinf(a)
-		}
-		ps[i] = particle{cx + x, cy + y, z}
-	}
-	rest := mode == sparkRest || mode == sparkWait
-	size := func(i int, z float32) float32 {
-		if rest {
-			return 1.25
-		}
-		return (0.7 + 0.8*hash01(i, 5)) * (0.75 + 0.5*z)
-	}
-	alpha := func(z float32, far bool) float32 {
-		switch {
-		case rest:
-			return 0.9
-		case far:
-			return 0.25 + 0.6*z
-		}
-		return 0.35 + 0.65*z
-	}
-	if mode == sparkThink {
-		glowAt(p, cx, cy, min(15, 5+levelAt(orbRadius, lv)), glow)
-	}
-	for i, q := range ps {
-		if q.z < 0.5 {
-			fillDot(p, q.x, q.y, size(i, q.z), col.Alpha(alpha(q.z, true)))
-		}
-	}
-	if core := levelAt(orbCore, lv); mode == sparkThink && core > 0.1 {
-		fillDot(p, cx, cy, core+1.4, paper.Alpha(0.9))
-		fillDot(p, cx, cy, core, col)
-	}
-	for i, q := range ps {
-		if q.z >= 0.5 {
-			fillDot(p, q.x, q.y, size(i, q.z), col.Alpha(alpha(q.z, false)))
-		}
-	}
 }

@@ -60,6 +60,13 @@ const deepseekRoute = "deepseek-official"
 
 var deepseekEfforts = []string{"off", "low", "high", "max"}
 
+// customRoute is a compatible endpoint the user names (credentials.Custom,
+// such as a local gateway). No catalog lists it: Index declares its model
+// itself, as a reasoning model in the default window with no level map
+// (lib/llm.js defaultModelSpec), so it takes the efforts pi-ai gives such
+// a model, and the service's model list may state another window.
+const customRoute = "custom"
+
 // Lookup returns what the runtime knows of model on route. A model no
 // catalog describes comes back with ok false and the default window.
 func (c *Catalog) Lookup(route, model string) (m Model, ok bool) {
@@ -69,6 +76,9 @@ func (c *Catalog) Lookup(route, model string) (m Model, ok bool) {
 			window = 1048576
 		}
 		return Model{ID: model, Context: window, Max: window, Efforts: deepseekEfforts, Listed: true}, true
+	}
+	if route == customRoute {
+		return Model{ID: model, Context: DefaultContext, Max: DefaultContext, Efforts: levels(entry{Reasoning: true}), Listed: true}, true
 	}
 	m, ok = Model{ID: model, Context: DefaultContext}, false
 	if c != nil {

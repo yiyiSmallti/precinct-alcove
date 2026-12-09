@@ -131,6 +131,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s.App = a
+	a.Terminals = s
 	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
 	a.OnSessionNotice = func(string) {
 		if p := s.Post; p != nil {
