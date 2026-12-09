@@ -376,6 +376,9 @@ type App struct {
 	// Terminals bridges live terminal sessions (owned by the UI shell) with
 	// remote-control RPCs and snapshots (ADR 0014 phase 3).
 	Terminals TerminalHost
+
+	// modeLocks holds a *sync.Mutex per task (taskModeLock).
+	modeLocks sync.Map
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.

@@ -31,6 +31,9 @@ package shell
 //     this device's tasks: the change lands on the mirrored device's view
 //     of a task with the same id, and the local task keeps the old mode
 //     (to be saved back over the phone's by its next status change).
+//  10. On another device's task, a change from 完全放行 to 工作区内放行
+//     that does not get there leaves the chip on 工作区内放行 while the
+//     task still runs in 完全放行 there.
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
 // (absolute paths). Writes e2e/report/permission-modes.md; with
@@ -682,6 +685,68 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		s.mu.Unlock()
 		tt.Frame()
 		rep.step("正在看另一台设备时，手机改了本机任务的模式：改到本机任务上，镜像设备的同名任务不动", joinErr(errs), "镜像设备有同 id 的任务（计划模式）；SetTaskPermission(ask) 后本机任务和侧栏是确认每一步")
+	}
+
+	// 7. The window controls a real paired device whose task is in 完全放行
+	// and lowers it to 工作区内放行; that device has no such task, so the
+	// change fails there and the chip goes back to 完全放行. No frame is
+	// drawn: the snapshot is made up, the device and the call are real.
+	{
+		ctx := context.Background()
+		other, err := app.New(app.Config{AlcoveVersion: "0.1.0", MeshListenAddr: "127.0.0.1:0", Secrets: &memSecrets{m: map[string][]byte{}},
+			DataDir: filepath.Join(work, "other-data"), ScratchDir: filepath.Join(work, "other-scratch")})
+		fatal("另一台设备启动", err)
+		t.Cleanup(other.Close)
+		fatal("另一台设备启动", other.Mesh.Start(ctx))
+		code, _, err := other.Mesh.GeneratePairingCode(5 * time.Minute)
+		fatal("另一台设备的配对码", err)
+		rc, err := a.Mesh.PairWithCode(ctx, code)
+		fatal("与另一台设备配对", err)
+		far := tk.meta
+		far.ID, far.Permission = "only-in-the-snapshot", permission.Full
+		s.mu.Lock()
+		s.applyRemoteSnapshotLocked(rc, &mesh.Snapshot{
+			Workspaces: []workspace.Workspace{*ws},
+			Tasks:      map[string][]tasks.Task{ws.ID: {far}},
+		})
+		s.remote.activeID = rc.DeviceID
+		var ft *taskView
+		if mv := s.views[ws.ID]; mv != nil {
+			if ft = mv.tasks[far.ID]; ft != nil {
+				s.applyPermission(mv, ft, permission.Workspace)
+			}
+		}
+		s.mu.Unlock()
+		var errs []string
+		if ft == nil {
+			errs = append(errs, "镜像里没有这个任务")
+		} else {
+			deadline := time.Now().Add(30 * time.Second)
+			for {
+				s.mu.Lock()
+				failed, now := ft.err, ft.meta.Permission
+				s.mu.Unlock()
+				if failed != "" {
+					if permission.Norm(now) != permission.Full {
+						errs = append(errs, "芯片停在 "+permission.Norm(now)+"，那台设备上仍是完全放行；"+failed)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					errs = append(errs, "30 秒内没有失败提示")
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		s.mu.Lock()
+		detail := ""
+		if ft != nil {
+			detail = ft.err
+		}
+		s.restoreLocalLocked()
+		s.mu.Unlock()
+		rep.step("改另一台设备上任务的模式（完全放行→工作区内放行）没送到：芯片退回完全放行", joinErr(errs), "真实配对的另一台设备上没有这个任务，remote.task.permission.set 失败；"+detail)
 	}
 }
 

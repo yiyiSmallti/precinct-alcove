@@ -145,6 +145,11 @@ func (a *App) SetTaskPermission(wsID, taskID, tier string) error {
 	if tier != "" && tier != permission.Norm(tier) {
 		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
 	}
+	// Saved and sent under the task's lock: two quick changes reach the
+	// session in the order they were saved, the last one last.
+	mu := a.taskModeLock(wsID, taskID)
+	mu.Lock()
+	defer mu.Unlock()
 	t, ok := a.Tasks.Get(wsID, taskID)
 	if !ok {
 		return errors.New("任务记录不存在")
@@ -173,7 +178,7 @@ func (a *App) SetTaskPermission(wsID, taskID, tier string) error {
 				if info.Kind == alrt.KindIndex && info.Cwd == w.Dir {
 					if p := a.Runtimes.Get(info.Key); p != nil {
 						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						p.SetPermissionMode(ctx, taskID, permission.Norm(tier))
+						p.SetPermissionMode(ctx, taskID, permission.Norm(t.Permission))
 						cancel()
 					}
 				}

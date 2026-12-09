@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
@@ -128,8 +129,14 @@ func (a *App) taskModeEvent(runtimeID string, e alrt.Event) {
 		return
 	}
 	wsID := a.RuntimeWorkspace(runtimeID)
+	if wsID == "" {
+		return
+	}
+	mu := a.taskModeLock(wsID, env.SessionID)
+	mu.Lock()
+	defer mu.Unlock()
 	t, ok := a.Tasks.Get(wsID, env.SessionID)
-	if wsID == "" || !ok || t.Terminal != nil {
+	if !ok || t.Terminal != nil {
 		return
 	}
 	if mode == permission.Workspace {
@@ -158,6 +165,14 @@ func (a *App) SetSessionMode(ctx context.Context, runtimeID, sid, mode string) e
 		return nil
 	}
 	return p.SetPermissionMode(ctx, sid, permission.Norm(mode))
+}
+
+// taskModeLock is the lock another device's change of a task's mode holds
+// while it saves the mode and sends it to the session, so its sends go out
+// in the order of its saves; a switch Index made itself is saved under it.
+func (a *App) taskModeLock(wsID, taskID string) *sync.Mutex {
+	mu, _ := a.modeLocks.LoadOrStore(wsID+"\x00"+taskID, new(sync.Mutex))
+	return mu.(*sync.Mutex)
 }
 
 // permissionOfKey is k's tier.

@@ -136,7 +136,8 @@ func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 		s.pushMode(tk, func(ctx context.Context, mode string) error {
 			return rc.Call(ctx, mesh.MethodTaskPermissionSet, mesh.TaskPermissionRequest{WorkspaceID: wsID, TaskID: id, Permission: mode}, nil)
 		}, func(mode string, err error) {
-			if tk.meta.Permission == mode {
+			// mode is normalized ("workspace"), the stored one is not ("").
+			if permission.Norm(tk.meta.Permission) == mode {
 				tk.meta.Permission = before
 			}
 			tk.err = "切换模式失败：" + describe(err)
