@@ -53,14 +53,15 @@ type hostTerm struct {
 	exitCode        int
 	exited          bool
 	// The conversation, read from the program's transcript as it grows.
-	transcript string
-	conv       *termsess.Conversation
-	rec        *termsess.Records
-	stop       chan struct{}
-	dir        string     // the workspace folder the program runs in
-	since      time.Time  // when it started, to find codex's transcript
-	ready      bool       // the program took its first hook (it reads input now)
-	input      sync.Mutex // one paste-and-Enter at a time
+	transcript  string
+	conv        *termsess.Conversation
+	rec         *termsess.Records
+	stop        chan struct{}
+	dir         string     // the workspace folder the program runs in
+	repoSession string     // the session's id in the session repository (Terminal.RepoSession)
+	since       time.Time  // when it started, to find codex's transcript
+	ready       bool       // the program took its first hook (it reads input now)
+	input       sync.Mutex // one paste-and-Enter at a time
 	// ended is done once the program's end is recorded and the transcript
 	// read for the last time: nothing of the session writes after it.
 	ended sync.WaitGroup
@@ -121,8 +122,9 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	}
 	t.term, t.hooks = term, server
 	now := time.Now().UTC()
+	t.repoSession = shortRandHex(16)
 	meta := tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
-		Terminal: &tasks.Terminal{Program: program, RepoSession: shortRandHex(16)}, CreatedAt: now, UpdatedAt: now}
+		Terminal: &tasks.Terminal{Program: program, RepoSession: t.repoSession}, CreatedAt: now, UpdatedAt: now}
 	if err := h.a.Tasks.Put(wsID, meta); err != nil {
 		term.Close()
 		server.Close()
@@ -216,7 +218,7 @@ func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
 		outcome = "allow"
 	}
 	if err == nil {
-		t.rec.Decide(termsess.Decision{Time: time.Now().UTC(), WorkspaceID: t.ws, SessionID: t.id, RequestID: req.RequestID,
+		t.rec.Decide(termsess.Decision{Time: time.Now().UTC(), WorkspaceID: t.ws, SessionID: t.repoSession, RequestID: req.RequestID,
 			Tool: tool, Input: payload.Input, Outcome: outcome, AnsweredIn: "alcove", Device: h.a.Identity.Device})
 	}
 	if err != nil {

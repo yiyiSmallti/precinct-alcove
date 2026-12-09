@@ -975,6 +975,21 @@ func (s *Session) Snapshot() Snapshot {
 	return out
 }
 
+// RestoreLive replaces s's entries with the snapshot of a conversation
+// still going on (a terminal session another device runs): tool calls and
+// subagents under way stay so.
+func (s *Session) RestoreLive(snap Snapshot) {
+	s.reset()
+	s.Title, s.seq, s.Context = snap.Title, snap.Seq, snap.Context
+	if snap.Usage != nil {
+		s.Usage = *snap.Usage
+	}
+	for i := range snap.Entries {
+		e := snap.Entries[i]
+		s.add(&e)
+	}
+}
+
 // Restore replaces s's entries with a snapshot's. Tool calls that never
 // finished are shown as such.
 func (s *Session) Restore(snap Snapshot) {

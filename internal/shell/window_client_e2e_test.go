@@ -154,4 +154,17 @@ func TestWindowAttachesToResidentHost(t *testing.T) {
 	if len(terms.RemoteTerminalInfos()) != 1 {
 		t.Fatalf("host sessions %+v", terms.RemoteTerminalInfos())
 	}
+	// The window shows the session it opened.
+	id := terms.RemoteTerminalInfos()[0].SessionID
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		s.mu.Lock()
+		cur := s.views[ws.ID].current
+		s.mu.Unlock()
+		if cur == id {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the window shows %q, not the session it opened %q", cur, id)
+		}
+	}
 }

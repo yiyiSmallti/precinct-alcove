@@ -346,6 +346,10 @@ func (s *Shell) startHostTerminal(v *wsView, program, first string) {
 				}
 				return
 			}
+			// The new session is the one shown once the host's state is back.
+			if vv := s.views[wsID]; vv != nil {
+				vv.pendingCurrent = started.SessionID
+			}
 			s.refreshActiveRemote()
 		})
 	}()

@@ -487,6 +487,10 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 				}
 			}
 		}
+		// A session this window just opened on the device is the one shown.
+		if v.pendingCurrent != "" && v.tasks[v.pendingCurrent] != nil {
+			v.current, v.pendingCurrent = v.pendingCurrent, ""
+		}
 		s.views[w.ID] = v
 	}
 
@@ -663,7 +667,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			}
 			if v := s.views[p.WorkspaceID]; v != nil {
 				if tk := v.tasks[p.SessionID]; tk != nil {
-					tk.session.Restore(*p.Snapshot)
+					tk.session.RestoreLive(*p.Snapshot)
 				}
 			}
 			return
