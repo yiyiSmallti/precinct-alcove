@@ -56,10 +56,23 @@ func (s *Shell) detectAgents() {
 	}()
 }
 
-// installedAgents are the agents a terminal session can run here, in
-// catalog order: those the latest detection found, and Claude Code and
-// Codex before the first detection ends (the session itself says when its
-// command is missing).
+// sessionAgents are the agents a new terminal session can run here: the
+// installed ones on this device; Claude Code and Codex on its resident
+// host (a remote window that shows it), the ones the host launches
+// (app.hostterm), which says itself when one is missing.
+func (s *Shell) sessionAgents() []agents.Agent {
+	if !s.isRemote() {
+		return s.installedAgents()
+	}
+	a, _ := agents.Get(termsess.Claude)
+	b, _ := agents.Get(termsess.Codex)
+	return []agents.Agent{a, b}
+}
+
+// installedAgents are the agents a terminal session can run on this
+// device, in catalog order: those the latest detection found, and Claude
+// Code and Codex before the first detection ends (the session itself says
+// when its command is missing).
 func (s *Shell) installedAgents() []agents.Agent {
 	if s.agents.report == nil {
 		s.ensureAgents()

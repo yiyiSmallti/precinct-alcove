@@ -529,6 +529,13 @@ func (s *Shell) sendWithMode(v *wsView, t *taskView, text, mode string) {
 }
 
 func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, restoreOnErr bool) {
+	// A terminal destination picked for a new task opens on the resident
+	// host the window shows (ADR 0017 第 2 期).
+	if s.isRemote() && t == nil && s.showsHost() && strings.HasPrefix(v.draftRuntime, draftTerminal) {
+		v.err = ""
+		s.newTerminal(v, strings.TrimPrefix(v.draftRuntime, draftTerminal), false, text)
+		return
+	}
 	if s.isRemote() {
 		s.remoteSend(v, t, text, mode, restoreOnErr)
 		return

@@ -567,7 +567,7 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
 	m.Submenu("新会话", func(sm *ui.Menu) {
 		programs := []string{}
-		for _, a := range s.installedAgents() {
+		for _, a := range s.sessionAgents() {
 			programs = append(programs, a.ID)
 		}
 		for _, p := range append(programs, termsess.Shell) {
@@ -598,9 +598,10 @@ func (s *Shell) workspacePlus(c *ui.Context, pal *palette, v *wsView) {
 		if m.Item("新任务").Chosen() {
 			s.newTask(v.ws.ID)
 		}
-		// Terminal sessions start on this device only; another device's
-		// workspace gets none from here.
-		if !s.isRemote() {
+		// Terminal sessions start on this device, or on this computer's
+		// resident host the window shows; another device's workspace gets
+		// none from here.
+		if !s.isRemote() || s.showsHost() {
 			s.newSessionMenu(m, v)
 		}
 	})

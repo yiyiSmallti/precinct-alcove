@@ -635,11 +635,11 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 				}
 			}
 		}
-		// The user's own agents (the agent page's that are installed), in a
-		// terminal session (ADR 0014「入口」), on this device only.
-		if !s.isRemote() {
+		// The user's own agents, in a terminal session (ADR 0014「入口」),
+		// on this device or its resident host (sessionAgents).
+		if !s.isRemote() || s.showsHost() {
 			mn.Separator()
-			for _, a := range s.installedAgents() {
+			for _, a := range s.sessionAgents() {
 				k := draftTerminal + a.ID
 				if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
 					v.draftRuntime = k

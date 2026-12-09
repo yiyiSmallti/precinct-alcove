@@ -169,13 +169,16 @@ type Shell struct {
 // wsView is one workspace: its tasks, the runtime they run in, and the
 // approvals and questions that runtime is waiting on.
 type wsView struct {
-	ws            workspace.Workspace
-	runtimeID     string
-	tasks         map[string]*taskView // by session id
-	current       string               // the task shown; "" is a new task
-	draft         string               // what is typed for a new task
-	draftRuntime  string               // runtime chosen for a new task; "" uses default
-	draftWorktree bool                 // the new task gets its own git worktree
+	ws        workspace.Workspace
+	runtimeID string
+	tasks     map[string]*taskView // by session id
+	current   string               // the task shown; "" is a new task
+	// pendingCurrent is a session opened on the shown device (the resident
+	// host), current once its state lists it.
+	pendingCurrent string
+	draft          string // what is typed for a new task
+	draftRuntime   string // runtime chosen for a new task; "" uses default
+	draftWorktree  bool   // the new task gets its own git worktree
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string
@@ -202,8 +205,13 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
-	meta      tasks.Task
-	runtimeID string
+	// hostScreen is the screen of a session the resident host runs, once
+	// shown; hostScreenOn shows it in place of an agent's conversation
+	// (always for a shell), as the host's dialogs need (ExitPlanMode).
+	hostScreen   *hostScreen
+	hostScreenOn bool
+	meta         tasks.Task
+	runtimeID    string
 	// wantWorktree asks send to give this new task its own worktree.
 	wantWorktree bool
 	session      *events.Session
