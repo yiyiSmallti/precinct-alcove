@@ -7,7 +7,7 @@ final class RPCConnection: @unchecked Sendable {
     private let channel: SecureChannel
     private let lock = NSLock()
     private var nextID: Int64 = 0
-    private var pending: [Int64: CheckedContinuation<Data, Error>] = [:]
+    private var pending: [Int64: Reply] = [:]
     private var closedError: Error?
     private var readTask: Task<Void, Never>?
 
@@ -73,9 +73,9 @@ final class RPCConnection: @unchecked Sendable {
         case (true, nil):
             guard let id = root["id"].double.map({ Int64($0) }) else { return }
             lock.lock()
-            let cont = pending.removeValue(forKey: id)
+            let reply = pending.removeValue(forKey: id)
             lock.unlock()
-            cont?.resume(returning: line)
+            reply?.settle(.success(line))
         case (false, .some(let m)):
             onNotification?(m, line)
         default:
@@ -90,7 +90,7 @@ final class RPCConnection: @unchecked Sendable {
         let waiting = pending
         pending = [:]
         lock.unlock()
-        for (_, c) in waiting { c.resume(throwing: AlcoveError.closed) }
+        for (_, r) in waiting { r.settle(.failure(AlcoveError.closed)) }
         channel.close()
         onClose?(err)
     }
@@ -106,39 +106,81 @@ final class RPCConnection: @unchecked Sendable {
 
     struct Empty: Codable {}
 
+    /// A request's reply line, or the error that ended it; settled once.
+    final class Reply: @unchecked Sendable {
+        private let lock = NSLock()
+        private var result: Result<Data, Error>?
+        private var waiter: CheckedContinuation<Data, Error>?
+
+        func settle(_ r: Result<Data, Error>) {
+            lock.lock()
+            if result != nil { lock.unlock(); return }
+            result = r
+            let w = waiter
+            waiter = nil
+            lock.unlock()
+            w?.resume(with: r)
+        }
+
+        var line: Data {
+            get async throws {
+                try await withCheckedThrowingContinuation { c in
+                    lock.lock()
+                    if let r = result {
+                        lock.unlock()
+                        c.resume(with: r)
+                        return
+                    }
+                    waiter = c
+                    lock.unlock()
+                }
+            }
+        }
+    }
+
     /// Sends a request and decodes its result. A call still unanswered after
     /// timeout fails (the connection stays up).
     func call<P: Encodable, R: Decodable>(_ method: String, _ params: P?, as: R.Type, timeout: TimeInterval = 30) async throws -> R {
-        let line: Data = try await withCheckedThrowingContinuation { cont in
-            lock.lock()
-            if closedError != nil {
-                lock.unlock()
-                cont.resume(throwing: AlcoveError.closed)
-                return
-            }
-            nextID += 1
-            let id = nextID
-            pending[id] = cont
+        try decode(await send(method, params, timeout: timeout).line, method, as: R.self)
+    }
+
+    /// Sends a request before returning, so requests sent one after another
+    /// reach the desktop in that order; await the reply's line, then decode
+    /// it.
+    func send<P: Encodable>(_ method: String, _ params: P?, timeout: TimeInterval = 30) -> Reply {
+        let reply = Reply()
+        lock.lock()
+        if closedError != nil {
             lock.unlock()
-            do {
-                var b = try GoJSON.encoder.encode(Request(id: id, method: method, params: params))
-                b.append(0x0A)
-                try channel.send(b)
-            } catch {
-                lock.lock()
-                let c = pending.removeValue(forKey: id)
-                lock.unlock()
-                c?.resume(throwing: error)
-                return
-            }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
-                guard let self else { return }
-                self.lock.lock()
-                let c = self.pending.removeValue(forKey: id)
-                self.lock.unlock()
-                c?.resume(throwing: AlcoveError.timeout("请求 \(method) "))
-            }
+            reply.settle(.failure(AlcoveError.closed))
+            return reply
         }
+        nextID += 1
+        let id = nextID
+        pending[id] = reply
+        lock.unlock()
+        do {
+            var b = try GoJSON.encoder.encode(Request(id: id, method: method, params: params))
+            b.append(0x0A)
+            try channel.send(b)
+        } catch {
+            lock.lock()
+            let r = pending.removeValue(forKey: id)
+            lock.unlock()
+            r?.settle(.failure(error))
+            return reply
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let r = self.pending.removeValue(forKey: id)
+            self.lock.unlock()
+            r?.settle(.failure(AlcoveError.timeout("请求 \(method) ")))
+        }
+        return reply
+    }
+
+    func decode<R: Decodable>(_ line: Data, _ method: String, as: R.Type) throws -> R {
         let head = try JSONDecoder().decode(Head.self, from: line)
         if let e = head.error { throw AlcoveError.rpc(code: e.code, message: e.message) }
         if R.self == Empty.self { return Empty() as! R }

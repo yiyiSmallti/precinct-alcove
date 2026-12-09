@@ -392,6 +392,9 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
 		return mesh.TaskStartResponse{}, errCard("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
 	}
+	if req.TaskID != "" {
+		return a.hostCodeTaskStart(ctx, home, h, w, kind, req)
+	}
 	a.hands.mu.Lock()
 	n := len(h.Executors) + 1
 	a.hands.mu.Unlock()
@@ -578,10 +581,12 @@ func (a *App) hostedEnded(card, reason string) {
 func (a *App) handEnded(card, device, reason string) {
 	unlock := a.lockCard(card)
 	defer unlock()
+	var execs []board.HandExec
 	_, _ = a.Board.Update(card, func(c *board.Card) error {
 		if c.Hand == nil || c.Hand.Device != device {
 			return nil
 		}
+		execs = slices.Clone(c.Hand.Executors)
 		endRun(c, a.now(), board.Failed)
 		c.Hand = nil
 		if !board.Terminal(c.State) {
@@ -591,6 +596,8 @@ func (a *App) handEnded(card, device, reason string) {
 		return nil
 	})
 	a.boardChanged()
+	// Its executors went with it: the brain hears their sessions ended.
+	a.endHandSessions(execs, reason)
 }
 
 // Banner is one bot working on this device (the target device's banner,
@@ -837,6 +844,14 @@ func (a *App) handCall(ctx context.Context, c board.Card, method string, params 
 	if c.Hand == nil || c.Hand.State != board.HandOpen {
 		return nil, errCard("卡片 %s 没有开着的手，先 sandbox_open", c.ID)
 	}
+	// The organisation's devices: own came after the hand opened: nothing
+	// more runs there, the hand stops (the caller may hold the card's lock).
+	if method != mesh.MethodSandboxClose {
+		if why := a.leaveRefusedDevice(c); why != "" {
+			go a.stopHand(context.WithoutCancel(ctx), c.ID, why)
+			return nil, errCard("『%s』%s", c.Hand.DeviceName, why)
+		}
+	}
 	if c.Hand.Device == a.Identity.ID {
 		return local()
 	}
@@ -849,6 +864,37 @@ func (a *App) handCall(ctx context.Context, c board.Card, method string, params 
 		return nil, err
 	}
 	return out, nil
+}
+
+// leaveRefusedDevice puts a card's open hand 停止中 when the organisation's
+// alcove_bots.devices: own no longer lets its device run the card's bot,
+// and tells the owner; it answers why ("" when the device still may). The
+// caller stops the hand (stopHand).
+func (a *App) leaveRefusedDevice(c board.Card) string {
+	if c.Hand == nil || c.Hand.State != board.HandOpen {
+		return ""
+	}
+	why := a.devicesOwnRefuses(c.Hand.Device)
+	if why == "" {
+		return ""
+	}
+	moved := false
+	var execs []board.HandExec
+	_, _ = a.Board.Update(c.ID, func(x *board.Card) error {
+		if x.Hand != nil && x.Hand.Device == c.Hand.Device && x.Hand.State == board.HandOpen {
+			x.Hand.State, moved = board.HandStopping, true
+			x.Note = "停止中：" + why
+			execs = slices.Clone(x.Hand.Executors)
+		}
+		return nil
+	})
+	if moved {
+		a.boardChanged()
+		said := fmt.Sprintf("『%s』不再能做这张卡片：%s", c.Hand.DeviceName, why)
+		a.endHandSessions(execs, said)
+		a.handSay(c.Assignee, c.ID, c.Hand.Device, said+"。那里的执行者和沙盒正在停下。")
+	}
+	return why
 }
 
 // HandExec is sandbox_exec on the card's device.
@@ -890,6 +936,9 @@ type CardTaskRequest struct {
 	Worktree    string `json:"worktree,omitempty"`
 	Title       string `json:"title,omitempty"`
 	Brief       string `json:"brief"`
+	// TaskID and Base are a coding task's (codecards.go).
+	TaskID string `json:"taskId,omitempty"`
+	Base   string `json:"base,omitempty"`
 }
 
 // CardTaskStart starts an executor on the device of the card's hand.
@@ -911,7 +960,8 @@ func (a *App) CardTaskStart(ctx context.Context, botID, cardID string, in CardTa
 		return mesh.TaskStartResponse{}, errCard("执行者只能在卡片绑定的工作区里跑")
 	}
 	in.WorkspaceID = c.WorkspaceID
-	req := mesh.TaskStartRequest{HandRef: mesh.HandRef{BotID: botID, CardID: cardID}, WorkspaceID: in.WorkspaceID, Executor: in.Executor, Worktree: in.Worktree, Title: in.Title, Brief: in.Brief}
+	req := mesh.TaskStartRequest{HandRef: mesh.HandRef{BotID: botID, CardID: cardID}, WorkspaceID: in.WorkspaceID, Executor: in.Executor, Worktree: in.Worktree, Title: in.Title, Brief: in.Brief,
+		TaskID: in.TaskID, Base: in.Base}
 	raw, err := a.handCall(ctx, c, mesh.MethodTaskStart, req, func() (any, error) { return a.hostTaskStart(ctx, a.Identity.ID, req) })
 	if err != nil {
 		return mesh.TaskStartResponse{}, err
@@ -926,7 +976,7 @@ func (a *App) CardTaskStart(ctx context.Context, botID, cardID string, in CardTa
 		}
 	}
 	_, _ = a.Board.Update(cardID, func(x *board.Card) error {
-		if x.Hand != nil {
+		if x.Hand != nil && !slices.ContainsFunc(x.Hand.Executors, func(e board.HandExec) bool { return e.SessionID == res.SessionID }) {
 			x.Hand.Executors = append(x.Hand.Executors, board.HandExec{WorkspaceID: res.WorkspaceID, SessionID: res.SessionID, Executor: alrt.NormalizeKind(in.Executor)})
 		}
 		return nil
@@ -1284,6 +1334,25 @@ func (a *App) handsOnCardEnd(ctx context.Context, c board.Card, why string) {
 func (a *App) remoteHand(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
 	bad := func(err error) error { return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()} }
 	home := peer.DeviceID
+	// This device's organisation keeps bots to the member's own devices
+	// (alcove_bots.devices: own), for hands open before it said so too:
+	// nothing more runs for a device only paired, and its hand here stops
+	// (its home hears it, hostedEnded).
+	ownOnly := func(ref mesh.HandRef) error {
+		if sameAccount(&peer) || !a.botPolicy().DevicesOwn {
+			return nil
+		}
+		a.handLog(home, method, ref, "refused: alcove_bots.devices own")
+		a.hands.mu.Lock()
+		a.handsLoad()
+		h := a.hands.hosted[ref.CardID]
+		mine := h != nil && h.Home == home
+		a.hands.mu.Unlock()
+		if mine {
+			go a.hostedEnded(ref.CardID, devicesOwnWhy)
+		}
+		return errCard("%s", devicesOwnWhy)
+	}
 	switch method {
 	case mesh.MethodSandboxOpen:
 		var req mesh.SandboxOpenRequest
@@ -1295,17 +1364,26 @@ func (a *App) remoteHand(ctx context.Context, peer mesh.TrustedPeer, method stri
 			a.handLog(home, method, req.HandRef, "refused: bots not allowed here")
 			return nil, errCard("这台设备没有打开「允许 bot 在这台设备上运行」")
 		}
+		if err := ownOnly(req.HandRef); err != nil {
+			return nil, err
+		}
 		return a.hostOpen(ctx, home, peer.DeviceName, req)
 	case mesh.MethodSandboxExec:
 		var req mesh.SandboxExecRequest
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, bad(err)
 		}
+		if err := ownOnly(req.HandRef); err != nil {
+			return nil, err
+		}
 		return a.hostExec(ctx, home, req)
 	case mesh.MethodSandboxRead, mesh.MethodSandboxWrite, mesh.MethodSandboxList:
 		var req mesh.SandboxFSRequest
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, bad(err)
+		}
+		if err := ownOnly(req.HandRef); err != nil {
+			return nil, err
 		}
 		return a.hostFS(ctx, home, method, req)
 	case mesh.MethodSandboxClose:
@@ -1323,6 +1401,9 @@ func (a *App) remoteHand(ctx context.Context, peer mesh.TrustedPeer, method stri
 		if s, _ := a.Settings(); !botsAllowed(s.Bots.Allow, false, &peer) {
 			a.handLog(home, method, req.HandRef, "refused: bots not allowed here")
 			return nil, errCard("这台设备没有打开「允许 bot 在这台设备上运行」")
+		}
+		if err := ownOnly(req.HandRef); err != nil {
+			return nil, err
 		}
 		return a.hostTaskStart(ctx, home, req)
 	case mesh.MethodHandsList:
@@ -1343,6 +1424,30 @@ func (a *App) remoteHand(ctx context.Context, peer mesh.TrustedPeer, method stri
 		}
 		a.handEnded(req.CardID, home, req.Reason)
 		return map[string]bool{"ok": true}, nil
+	case mesh.MethodTaskInput:
+		var req mesh.TaskInputRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, bad(err)
+		}
+		if err := ownOnly(req.HandRef); err != nil {
+			return nil, err
+		}
+		return a.hostTaskInput(ctx, home, req)
+	case mesh.MethodWorktree:
+		var req mesh.WorktreeRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, bad(err)
+		}
+		if err := ownOnly(req.HandRef); err != nil {
+			return nil, err
+		}
+		return a.hostWorktree(ctx, home, req)
+	case mesh.MethodHandIdle:
+		var req mesh.HandIdleRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, bad(err)
+		}
+		return map[string]bool{"ok": true}, a.handIdleHome(home, req)
 	}
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: method}
 }

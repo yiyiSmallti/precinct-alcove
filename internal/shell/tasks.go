@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -394,7 +395,12 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			v.err = s.runtimeTitle(rtKind) + " 运行时未安装或未就绪，请安装该运行时或显式选择其它运行时。"
 			return
 		}
-		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind})
+		perm := s.taskPermission(v, nil)
+		if perm == permission.Workspace {
+			perm = ""
+		}
+		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind, Permission: perm})
+		v.draftPermission = ""
 		v.current = t.meta.ID
 		if v.draftWorktree && v.ws.OwnerName() == workspace.Personal {
 			t.wantWorktree = true
@@ -619,6 +625,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 	delete(v.tasks, t.meta.ID)
+	s.markLayerSpaceStale(v.ws.ID)
 	idx := s.index[v.ws.ID]
 	for i := range idx {
 		if idx[i].ID == t.meta.ID {

@@ -16,6 +16,13 @@ public enum RemoteMethod {
     public static let settingsSave = "remote.settings.save"
     public static let credentialSetModel = "remote.credential.setModel"
     public static let credentialSetContext = "remote.credential.setContext"
+    // ADR 0019 第 1 期.
+    public static let taskAction = "remote.task.action"
+    public static let diffGet = "remote.diff.get"
+    public static let reviewList = "remote.review.list"
+    public static let reviewSend = "remote.review.send"
+    public static let taskPermissionSet = "remote.task.permission.set"
+    public static let terminalWatch = "remote.terminal.watch"
 
     public static let notifyEvent = "remote.event"
     public static let notifyRuntimeExit = "remote.runtimeExit"
@@ -24,6 +31,8 @@ public enum RemoteMethod {
     public static let notifyQuestionNew = "remote.question.new"
     public static let notifyQuestionResolved = "remote.question.resolved"
     public static let notifyStateChanged = "remote.stateChanged"
+    public static let notifyTerminalUpdate = "remote.terminal.update"
+    public static let notifyTerminalFrame = "remote.terminal.frame"
 }
 
 public struct DeviceInfo: Codable, Sendable, Equatable {
@@ -51,16 +60,97 @@ public struct WorktreeInfo: Codable, Sendable, Equatable {
     public var base: String?
 }
 
+/// Metadata of a terminal session task (tasks.Terminal, ADR 0014).
+public struct TerminalMeta: Codable, Sendable, Equatable {
+    public var program: String
+    public var agentSession: String?
+    public var repoSession: String?
+    public var view: String?
+    public var task: String?
+    public var exited: Bool?
+    public var exitCode: Int?
+    public var endedAt: Date?
+
+    public var programTitle: String {
+        switch program {
+        case "claude": return "Claude Code"
+        case "codex": return "Codex"
+        default: return "终端"
+        }
+    }
+}
+
 public struct TaskMeta: Codable, Sendable, Identifiable, Equatable {
     public var id: String
     public var title: String
     public var source: String?
     public var runtime: String?
     public var worktree: WorktreeInfo?
+    public var terminal: TerminalMeta?
     public var createdAt: Date?
     public var updatedAt: Date?
 
     public var runtimeKind: String { (runtime ?? "").isEmpty ? "dsh" : runtime! }
+    public var isTerminal: Bool { terminal != nil || runtime == "terminal" }
+}
+
+/// Live state of a terminal session on the host (mesh.TerminalSessionInfo, ADR 0014 phase 3).
+public struct TerminalSessionInfo: Codable, Sendable, Equatable {
+    public var workspaceId: String
+    public var sessionId: String
+    public var program: String
+    public var status: String
+    public var alive: Bool
+    public var ready: Bool
+    public var needsTerminal: Bool?
+    public var why: String?
+    public var unreadable: String?
+    public var cols: Int?
+    public var rows: Int?
+    public var hasHistory: Bool?
+
+    public var programTitle: String {
+        switch program {
+        case "claude": return "Claude Code"
+        case "codex": return "Codex"
+        default: return "终端"
+        }
+    }
+}
+
+/// Initial raw terminal state returned by remote.terminal.watch (ADR 0014 phase 3).
+public struct TerminalWatchResponse: Codable, Sendable, Equatable {
+    public var workspaceId: String
+    public var sessionId: String
+    public var alive: Bool
+    public var cols: Int
+    public var rows: Int
+    public var data: Data?
+    public var seq: UInt64
+    /// The watch's number; its frames carry it (nil from a desktop that
+    /// does not number watches).
+    public var watch: UInt64?
+}
+
+/// Pushed when a terminal session's state or conversation entries change (remote.terminal.update).
+public struct TerminalUpdatePush: Codable, Sendable, Equatable {
+    public var workspaceId: String
+    public var sessionId: String
+    public var info: TerminalSessionInfo
+    public var snapshot: TranscriptSnapshot?
+}
+
+/// Pushed incremental VT frame from Mirror (remote.terminal.frame).
+public struct TerminalFramePush: Codable, Sendable, Equatable {
+    public var workspaceId: String
+    public var sessionId: String
+    public var cols: Int
+    public var rows: Int
+    public var data: Data?
+    public var seq: UInt64
+    public var exited: Bool?
+    /// The number of the watch the frame belongs to.
+    public var watch: UInt64?
 }
 
 /// dsh localized text: a plain string or a map of language tag to text.
@@ -377,6 +467,10 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
     public var credentials: [CredentialInfo]
     public var models: [ModelChoice]
     public var settings: DesktopSettings
+    /// The task panel's plugin rows: Index's tickets, their runs and
+    /// questions, the start confirmation (ADR 0019).
+    public var panelTasks: [PanelTask]
+    public var terminalSessions: [TerminalSessionInfo]?
     public var capturedAt: Date?
 
     public var readOnly: Bool { role == "readonly" }
@@ -398,7 +492,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case device, role, scratchId, workspaces, tasks, pendingApprovals, pendingQuestions
-        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, capturedAt
+        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, terminalSessions, capturedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -416,6 +510,8 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         try c.encode(credentials, forKey: .credentials)
         try c.encode(models, forKey: .models)
         try c.encode(settings.raw, forKey: .settings)
+        try c.encode(panelTasks, forKey: .panelTasks)
+        try c.encodeIfPresent(terminalSessions, forKey: .terminalSessions)
         try c.encodeIfPresent(capturedAt, forKey: .capturedAt)
     }
 
@@ -437,6 +533,8 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         credentials = (try? c.decodeIfPresent([CredentialInfo].self, forKey: .credentials)) ?? []
         models = (try? c.decodeIfPresent([ModelChoice].self, forKey: .models)) ?? []
         settings = DesktopSettings(raw: (try? c.decodeIfPresent(JSONValue.self, forKey: .settings)) ?? .null)
+        panelTasks = (try? c.decodeIfPresent([PanelTask].self, forKey: .panelTasks)) ?? []
+        terminalSessions = try? c.decodeIfPresent([TerminalSessionInfo].self, forKey: .terminalSessions)
         capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt)
     }
 }
@@ -513,6 +611,8 @@ public enum RemoteNotification: Sendable {
     case questionNew(PendingQuestion)
     case questionResolved(String)
     case stateChanged(String)
+    case terminalUpdate(TerminalUpdatePush)
+    case terminalFrame(TerminalFramePush)
 
     /// Decodes one JSON-RPC notification line from the desktop.
     static func decode(method: String, line: Data) -> RemoteNotification? {
@@ -538,8 +638,91 @@ public enum RemoteNotification: Sendable {
             return params(ResolvedPush.self).map { .questionResolved($0.requestId) }
         case RemoteMethod.notifyStateChanged:
             return params(StateChangedPush.self).map { .stateChanged($0.reason) }
+        case RemoteMethod.notifyTerminalUpdate:
+            return params(TerminalUpdatePush.self).map { .terminalUpdate($0) }
+        case RemoteMethod.notifyTerminalFrame:
+            return params(TerminalFramePush.self).map { .terminalFrame($0) }
         default:
             return nil
         }
     }
+}
+
+/// A button of a panel task.
+public struct PanelAction: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var label: String
+    public var style: String?
+}
+
+/// One run of a panel task (ADR 0016).
+public struct PanelAttempt: Codable, Sendable, Equatable {
+    public var id: String
+    public var attempt: Int
+    public var state: String
+    public var executor: String?
+    public var endedReason: String?
+    public var summary: String?
+}
+
+/// A question that holds a panel task until the user answers it (ADR 0016).
+public struct PanelGate: Codable, Sendable, Equatable {
+    public var id: String
+    public var question: String
+    public var options: [String]?
+    public var state: String
+    public var answer: String?
+    public var answeredBy: String?
+}
+
+/// A row of the desktop's task panel that a plugin pushed.
+public struct PanelTask: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var plugin: String
+    public var parentId: String?
+    public var title: String
+    /// proposed | planning | awaiting_start | queued | running | waiting | done | failed | cancelled
+    public var state: String
+    public var workspaceId: String?
+    public var executor: String?
+    public var detail: String?
+    public var offline: Bool?
+    public var actions: [PanelAction]?
+    public var attempts: [PanelAttempt]?
+    public var gates: [PanelGate]?
+
+    /// Whether it waits on the user: a start to confirm, or a question.
+    public var waitsOnUser: Bool { !(actions ?? []).isEmpty && offline != true }
+}
+
+/// A comment on lines of a task's diff (ADR 0018).
+public struct ReviewComment: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var file: String
+    public var from: Int
+    public var to: Int
+    public var lines: [String]
+    public var text: String
+    public var sentAt: Date?
+    public init(id: String = "", file: String, from: Int, to: Int, lines: [String], text: String) {
+        self.id = id; self.file = file; self.from = from; self.to = to; self.lines = lines; self.text = text
+    }
+}
+
+/// One file of a task's diff.
+public struct DiffFile: Codable, Sendable, Equatable {
+    public var path: String
+    public var status: String
+    public var added: Int
+    public var removed: Int
+    public var binary: Bool?
+    public var tooBig: Bool?
+    public var text: String?
+}
+
+/// A task's changes, as the desktop's diff viewer shows them.
+public struct TaskDiff: Codable, Sendable, Equatable {
+    public var files: [DiffFile]?
+    public var baseShort: String?
+    public var uncommitted: Bool?
 }

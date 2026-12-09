@@ -2,74 +2,127 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"log"
 	"math"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/awake"
 )
 
 // background keeps Alcove running in the tray (Windows) or menu bar (macOS)
-// while a plugin that holds background is installed: closing the window
-// hides it, and the tray menu reopens it or quits (SPEC 3.2 常驻).
+// once its window is closed (ADR 0017 第 1 期): closing hides the window, the
+// tasks go on, and the menu says what runs and what waits, reopens the
+// window, restarts into a downloaded update, or quits (SPEC 3.2 常驻).
 type background struct {
 	win      *mygo.Window
 	on       atomic.Bool
 	quitting atomic.Bool
 	tray     *mygo.Tray
+	// activity counts running tasks and what waits on the user; update is
+	// the version downloaded and waiting for a restart, "" when none.
+	activity func() (running, waiting int)
+	update   func() string
+	relaunch func()
+	// keepAwake reports whether to keep the computer awake while tasks
+	// run; awake holds that (ADR 0017 决定 6).
+	keepAwake func() bool
+	awake     awake.Keeper
+	shown     string // the menu's status line as last set
 }
 
-func newBackground(win *mygo.Window) *background {
-	b := &background{win: win}
+func newBackground(win *mygo.Window, activity func() (int, int), update func() string, relaunch func(), keepAwake func() bool) *background {
+	b := &background{win: win, activity: activity, update: update, relaunch: relaunch, keepAwake: keepAwake}
 	win.OnClose(func(e *mygo.CloseEvent) {
 		if b.on.Load() && !b.quitting.Load() {
 			e.PreventDefault()
 			win.Hide()
 		}
 	})
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { b.quitting.Store(true) })
 	return b
 }
 
-// set is the shell's OnBackground hook (UI thread).
-func (b *background) set(on bool) {
-	b.on.Store(on)
-	switch {
-	case on && b.tray == nil:
-		t, err := mygo.NewTray(mygo.TrayOptions{
-			ID: "alcove", Icon: trayIcon(), IconIsTemplate: true, ToolTip: "Alcove",
-			Menu: mygo.NewMenu([]*mygo.MenuItem{
-				{Label: "打开 Alcove", Click: func(*mygo.MenuItem, *mygo.Window) { b.show() }},
-				{Type: mygo.MenuItemSeparator},
-				{Label: "退出 Alcove", Click: func(*mygo.MenuItem, *mygo.Window) { b.quit() }},
-			}),
-		})
-		if err != nil {
-			log.Printf("tray: %v", err)
-			b.on.Store(false) // without a tray, closing must still quit
-			return
-		}
-		b.tray = t
-	case !on && b.tray != nil:
-		// The window may be hidden: bring it back before the tray, the
-		// only way to reopen it, goes away.
-		b.show()
-		b.tray.Destroy()
-		b.tray = nil
+// start puts Alcove in the menu bar for good, and keeps the menu's status
+// line current (UI thread).
+func (b *background) start() {
+	t, err := mygo.NewTray(mygo.TrayOptions{ID: "alcove", Icon: trayIcon(), IconIsTemplate: true, ToolTip: "Alcove", Menu: b.menu("", "")})
+	if err != nil {
+		log.Printf("tray: %v", err) // without a tray, closing must still quit
+		return
 	}
+	b.tray = t
+	b.on.Store(true)
+	go func() {
+		for range time.Tick(3 * time.Second) {
+			mygo.RunOnMain(b.refresh)
+		}
+	}()
+}
+
+// set is the shell's OnBackground hook (UI thread): a plugin that runs in
+// the background used to be what kept Alcove in the menu bar; now it always
+// stays there, so this only makes sure it does.
+func (b *background) set(on bool) {
+	if on && b.tray == nil {
+		b.start()
+	}
+}
+
+// status is the menu's first line: what runs and what waits on the user.
+func status(running, waiting int) string {
+	switch {
+	case running == 0 && waiting == 0:
+		return "没有任务在跑"
+	case waiting == 0:
+		return fmt.Sprintf("%d 个任务在跑", running)
+	case running == 0:
+		return fmt.Sprintf("%d 件事等你", waiting)
+	}
+	return fmt.Sprintf("%d 个任务在跑 · %d 件事等你", running, waiting)
+}
+
+func (b *background) refresh() {
+	if b.tray == nil {
+		return
+	}
+	running, waiting := b.activity()
+	b.awake.Set(running > 0 && b.keepAwake())
+	line, v := status(running, waiting), b.update()
+	if line+"\x00"+v == b.shown {
+		return
+	}
+	b.shown = line + "\x00" + v
+	b.tray.SetToolTip("Alcove · " + line)
+	b.tray.SetMenu(b.menu(line, v))
+}
+
+func (b *background) menu(line, update string) *mygo.Menu {
+	if line == "" {
+		line = status(0, 0)
+	}
+	items := []*mygo.MenuItem{
+		{Label: line, Disabled: true},
+		{Type: mygo.MenuItemSeparator},
+		{Label: "打开 Alcove", Click: func(*mygo.MenuItem, *mygo.Window) { b.show() }},
+	}
+	if update != "" {
+		// Restarting asks first when tasks run, as any quit does (main.go).
+		items = append(items, &mygo.MenuItem{Label: "立即更新到 " + update, Click: func(*mygo.MenuItem, *mygo.Window) { b.relaunch() }})
+	}
+	items = append(items, &mygo.MenuItem{Type: mygo.MenuItemSeparator},
+		&mygo.MenuItem{Label: "退出 Alcove", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
+	return mygo.NewMenu(items)
 }
 
 func (b *background) show() {
 	b.win.Show()
 	b.win.Focus()
-}
-
-func (b *background) quit() {
-	b.quitting.Store(true)
-	mygo.App.Quit()
 }
 
 // trayIcon draws Alcove's mark, the nook of its logo with a cushion on the

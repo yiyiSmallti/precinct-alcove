@@ -3,15 +3,28 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
+
+// TerminalHost bridges live terminal sessions (owned by the UI shell) with
+// App's remote-control RPCs and snapshots (ADR 0014 phase 3).
+type TerminalHost interface {
+	RemoteTerminalInfos() []mesh.TerminalSessionInfo
+	RemoteTerminalSnapshot(wsID, sessionID string) (events.Snapshot, bool)
+	RemoteTerminalSend(ctx context.Context, wsID, sessionID, text string) error
+	RemoteTerminalStop(ctx context.Context, wsID, sessionID string) (bool, error)
+	RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID string, watch bool) (mesh.TerminalWatchResponse, error)
+}
 
 // TerminalDir is a terminal session's directory (termsess.Records).
 func (a *App) TerminalDir(id string) string {
@@ -87,4 +100,52 @@ func (a *App) TerminalCheck(ctx context.Context, wsID, program string) string {
 // terminal sessions.
 func (a *App) TerminalWorkspace(id string) (*workspace.Workspace, error) {
 	return a.Workspaces.Find(id)
+}
+
+// LoadTerminalConversation reads a terminal session's saved conversation.json.
+func (a *App) LoadTerminalConversation(id string) (events.Snapshot, bool) {
+	var snap events.Snapshot
+	b, err := os.ReadFile(filepath.Join(a.TerminalDir(id), termsess.ConversationName))
+	if err != nil || json.Unmarshal(b, &snap) != nil {
+		return events.Snapshot{}, false
+	}
+	return snap, true
+}
+
+// LoadTerminalHistory reads a terminal session's saved history.vt scrollback.
+func (a *App) LoadTerminalHistory(id string) ([]byte, bool) {
+	b, err := os.ReadFile(filepath.Join(a.TerminalDir(id), termsess.HistoryName))
+	if err != nil || len(b) == 0 {
+		return nil, false
+	}
+	return b, true
+}
+
+// BroadcastTerminalUpdate pushes a terminal session's live state (and optional
+// updated conversation snapshot) to connected remote controllers.
+func (a *App) BroadcastTerminalUpdate(wsID, sessionID string, info mesh.TerminalSessionInfo, snap *events.Snapshot) {
+	if a.Mesh == nil {
+		return
+	}
+	a.Mesh.BroadcastNotification(mesh.NotifyTerminalUpdate, mesh.TerminalUpdatePush{
+		WorkspaceID: wsID,
+		SessionID:   sessionID,
+		Info:        info,
+		Snapshot:    snap,
+	})
+}
+
+// BroadcastTerminalStateChanged notifies remote controllers that the terminal
+// session list or metadata changed (e.g. created, renamed, exited).
+func (a *App) BroadcastTerminalStateChanged(reason string) {
+	a.broadcastStateChanged(reason)
+}
+
+// NotifyTerminalFrame pushes one Mirror VT frame to a watching remote peer,
+// returning false if the peer has no active inbound connection.
+func (a *App) NotifyTerminalFrame(peerID string, frame mesh.TerminalFramePush) bool {
+	if a.Mesh == nil {
+		return false
+	}
+	return a.Mesh.NotifyPeer(peerID, mesh.NotifyTerminalFrame, frame)
 }

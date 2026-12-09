@@ -84,7 +84,8 @@ type Services struct {
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 	// Layers serves the owner plugin's session-layer calls (ADR 0015):
-	// layers.purge, layers.flush and layers.state, each with workspaceId.
+	// layers.purge, layers.flush, layers.state and layers.snapshot (with
+	// sessionId too), each with workspaceId.
 	Layers func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 	// Sessions serves the session_export capability (Charter ADR 0013):
 	// sessions.configure, sessions.list and sessions.read on the
@@ -111,19 +112,33 @@ type BotService interface {
 	// sandbox.exec, sandbox.read/write/list, sandbox.close,
 	// card.task.start); every call names bot and cardId.
 	Hands(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
+	// Make is one step of the first-party 造 bot (bots.make, ADR 0012
+	// design 7): bot is the calling bot, which must hold bot_make.
+	Make(ctx context.Context, plugin, bot string, params json.RawMessage) (any, error)
 }
 
 // BotInfo is a bot as its brain sees it.
 type BotInfo struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Signature string   `json:"signature,omitempty"`
-	Source    string   `json:"source"`
-	Home      string   `json:"home"`
-	Dir       string   `json:"dir"`
-	Persona   string   `json:"persona"`
-	Triggers  any      `json:"triggers,omitempty"`
-	Assign    []string `json:"-"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Signature string `json:"signature,omitempty"`
+	Source    string `json:"source"`
+	Home      string `json:"home"`
+	Dir       string `json:"dir"`
+	Persona   string `json:"persona"`
+	Triggers  any    `json:"triggers,omitempty"`
+	// Tools is bot.json's tools whitelist; bot_make in it gives the brain
+	// the botmaker capability.
+	Tools []string `json:"tools,omitempty"`
+	// Org marks the organisation's bots (ADR 0012 design 8): their id is
+	// org:<id>, their folder is under bot-org/bots/, and the brain runs
+	// them as the organisation's (its model route), never the person's.
+	Org bool `json:"org,omitempty"`
+	// Coding marks the coding bot (编码 and its organisation instance):
+	// its cards are coding tasks (ADR 0011), the worktree on the device
+	// the card's workspace is on.
+	Coding bool     `json:"coding,omitempty"`
+	Assign []string `json:"-"`
 	// Permissions carries what the brain needs of them (assign).
 	Permissions struct {
 		Assign []string `json:"assign"`
@@ -167,9 +182,12 @@ type RuntimeRegistration struct {
 	Args    []string `json:"args,omitempty"`
 	// Mode is "managed" (default) or "native"; ReadOnly declares the
 	// adapter enforces read-only under ALCOVE_READ_ONLY=1.
-	Mode     string   `json:"mode,omitempty"`
-	ReadOnly bool     `json:"readOnly,omitempty"`
-	Env      []string `json:"-"`
+	Mode     string `json:"mode,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	// Permissions are the tiers besides workspace and read-only the
+	// adapter keeps to under ALCOVE_PERMISSION (ADR 0018): ask, full.
+	Permissions []string `json:"permissions,omitempty"`
+	Env         []string `json:"-"`
 }
 
 // RuntimeProviderInfo is one runtime the host can start for a task, as
@@ -270,6 +288,13 @@ type TaskRequest struct {
 	// its workspace is reused without asking the user again (ADR 0008:
 	// sub-Tickets reuse the first confirmation).
 	ReuseOf string `json:"reuseOf,omitempty"`
+	// LayerFrom is the id of an earlier accepted task.start of this
+	// plugin in the same workspace: where the workspace runs sessions in
+	// session layers, the new task's layer goes on from that task's latest
+	// commit with the folder as it is now brought in (ADR 0015 决定 7, a
+	// file Issue redone on a new base). A conflict between them, or that
+	// layer gone, starts from the folder; the session record says which.
+	LayerFrom string `json:"layerFrom,omitempty"`
 	// WorkspaceID is the caller's own attached workspace to run in: the
 	// owner needs no confirmation (ADR 0008 决定 8). Others' workspaces
 	// still go through the user.
@@ -283,6 +308,16 @@ type TaskRequest struct {
 	// a git repository and a failed fetch. A repository without origin
 	// falls back to HEAD.
 	Base string `json:"base,omitempty"`
+	// Permission is the tier the task's executor runs at (ADR 0018):
+	// read-only, ask, workspace or full; "" is the user's default for new
+	// tasks. It only narrows: one looser than the default is refused.
+	Permission string `json:"permission,omitempty"`
+	// CardID and Bot name a board card the task works on, held by that bot
+	// of the bots' brain (ADR 0012 B6): the card's workspace is where it
+	// runs, without asking (the owner bound it), on the device the
+	// workspace is on; the owner is told there in three places.
+	CardID string `json:"cardId,omitempty"`
+	Bot    string `json:"bot,omitempty"`
 }
 
 // Worktree delivery of coding tasks (ADR 0011 设计 3). A worktree is named
@@ -411,6 +446,36 @@ type PanelTask struct {
 	Actions     []PanelAction `json:"actions,omitempty"`
 	// Detail is markdown, at most 16 KiB.
 	Detail string `json:"detail,omitempty"`
+	// Attempts are the task's runs, oldest first, and Gates its questions
+	// for the person, whose options are the gate:<id>:<option> actions
+	// (ADR 0016); the panel shows them in Detail, other devices read them.
+	Attempts []PanelAttempt `json:"attempts,omitempty"`
+	Gates    []PanelGate    `json:"gates,omitempty"`
+}
+
+// PanelAttempt is one run of a panel task.
+type PanelAttempt struct {
+	ID          string `json:"id"`
+	Attempt     int    `json:"attempt"`
+	RetryOf     string `json:"retryOf,omitempty"`
+	State       string `json:"state"`
+	Executor    string `json:"executor,omitempty"`
+	StartedAt   string `json:"startedAt,omitempty"`
+	EndedAt     string `json:"endedAt,omitempty"`
+	EndedReason string `json:"endedReason,omitempty"`
+	Summary     string `json:"summary,omitempty"`
+}
+
+// PanelGate is a question that holds a panel task until answered.
+type PanelGate struct {
+	ID         string   `json:"id"`
+	Question   string   `json:"question"`
+	Options    []string `json:"options,omitempty"`
+	Attempt    int      `json:"attempt,omitempty"`
+	State      string   `json:"state"`
+	Answer     string   `json:"answer,omitempty"`
+	AnsweredBy string   `json:"answeredBy,omitempty"`
+	AnsweredAt string   `json:"answeredAt,omitempty"`
 }
 
 // PanelTaskStates are the states a panel task may be in, with their labels.
@@ -548,6 +613,7 @@ var methodCaps = map[string]string{
 	"layers.purge":               "provider_endpoint",
 	"layers.flush":               "provider_endpoint",
 	"layers.state":               "provider_endpoint",
+	"layers.snapshot":            "provider_endpoint",
 	"task.start":                 "workspace_task",
 	"worktree.commit":            "workspace_task",
 	"worktree.publish":           "workspace_task",
@@ -592,6 +658,7 @@ var methodCaps = map[string]string{
 	"sandbox.write":              "bots",
 	"sandbox.list":               "bots",
 	"sandbox.close":              "bots",
+	"bots.make":                  "bots",
 	"card.task.start":            "bots",
 }
 
@@ -870,16 +937,22 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		return res, nil
 	case "runtime.register":
 		var q struct {
-			Kind     string            `json:"kind"`
-			Title    string            `json:"title"`
-			Command  string            `json:"command"`
-			Args     []string          `json:"args"`
-			Env      map[string]string `json:"env"`
-			Mode     string            `json:"mode"`
-			ReadOnly bool              `json:"readOnly"`
+			Kind        string            `json:"kind"`
+			Title       string            `json:"title"`
+			Command     string            `json:"command"`
+			Args        []string          `json:"args"`
+			Env         map[string]string `json:"env"`
+			Mode        string            `json:"mode"`
+			ReadOnly    bool              `json:"readOnly"`
+			Permissions []string          `json:"permissions"`
 		}
 		if err := json.Unmarshal(raw, &q); err != nil || q.Kind == "" || q.Command == "" {
 			return nil, invalid(errors.New("runtime.register needs kind and command"))
+		}
+		for _, t := range q.Permissions {
+			if t != "ask" && t != "full" {
+				return nil, invalid(fmt.Errorf("runtime.register permissions take ask and full, not %q", t))
+			}
 		}
 		if !filepath.IsAbs(q.Command) {
 			return nil, invalid(errors.New("runtime.register command must be an absolute path"))
@@ -891,7 +964,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		if svc.RegisterRuntime == nil {
 			return nil, unavailable(method)
 		}
-		reg := RuntimeRegistration{Kind: q.Kind, Title: q.Title, Command: q.Command, Args: q.Args, Env: env, Mode: q.Mode, ReadOnly: q.ReadOnly}
+		reg := RuntimeRegistration{Kind: q.Kind, Title: q.Title, Command: q.Command, Args: q.Args, Env: env, Mode: q.Mode, ReadOnly: q.ReadOnly, Permissions: q.Permissions}
 		if err := svc.RegisterRuntime(p.name, reg); err != nil {
 			if errors.Is(err, ErrNotPermitted) {
 				return nil, notGranted("%v", err)
@@ -1046,7 +1119,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		p.log(q.Level, q.Msg)
 		return map[string]any{}, nil
-	case "layers.purge", "layers.flush", "layers.state":
+	case "layers.purge", "layers.flush", "layers.state", "layers.snapshot":
 		if svc.Layers == nil {
 			return nil, unavailable(method)
 		}
@@ -1097,7 +1170,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return personalRequest(ctx, svc.Personal, p.name, method, raw)
-	case "bots.list", "bots.post", "cards.create", "cards.update", "cards.list",
+	case "bots.list", "bots.post", "bots.make", "cards.create", "cards.update", "cards.list",
 		"devices.candidates", "sandbox.open", "sandbox.exec", "sandbox.read", "sandbox.write", "sandbox.list", "sandbox.close", "card.task.start":
 		if svc.Bots == nil {
 			return nil, unavailable(method)

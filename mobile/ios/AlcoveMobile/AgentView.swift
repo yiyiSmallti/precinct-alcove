@@ -9,9 +9,11 @@ struct AgentView: View {
     @Environment(AppModel.self) private var model
     @State private var path: [Route] = []
     @State private var current: OpenConversation?
+    @State private var showTerminal = false
     @State private var target = NewTarget()
     @State private var drawer = false
     @State private var answering: PendingQuestion?
+    @State private var reviewing: OpenConversation?
     @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.28))) private var drag: CGFloat = 0
 
     var body: some View {
@@ -68,7 +70,7 @@ struct AgentView: View {
         }
         .background(Pc.ground.ignoresSafeArea())
         .noticeBanner()
-        .onChange(of: model.activeID) { current = nil; target = NewTarget() }
+        .onChange(of: model.activeID) { current = nil; showTerminal = false; target = NewTarget() }
         .onChange(of: model.workspaces.map(\.id)) { _, ids in
             // A project removed (here or on the desktop) takes its
             // conversations with it.
@@ -82,7 +84,7 @@ struct AgentView: View {
         NavigationStack(path: $path) {
             Group {
                 if let c = current {
-                    ConversationScreen(conversation: c, answering: $answering) { path.append(.pair) }.id(c)
+                    ConversationScreen(conversation: c, showTerminal: $showTerminal, answering: $answering) { path.append(.pair) }.id(c)
                 } else {
                     AgentHome(target: $target, answering: $answering, open: open, showAll: { setDrawer(true) }) { path.append(.pair) }
                 }
@@ -98,12 +100,31 @@ struct AgentView: View {
                 }
                 ToolbarItem(placement: .principal) { header }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { startNew(in: nil) } label: {
-                        Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .medium))
+                    HStack(spacing: 12) {
+                        if let c = current, canToggleTerminal(c) {
+                            Button { showTerminal.toggle() } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: showTerminal ? "bubble.left.and.bubble.right" : "terminal")
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Text(showTerminal ? "对话" : "终端")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(Pc.ink)
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(Pc.btn, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(showTerminal ? "切到对话视图" : "切到终端画面")
+                            .accessibilityIdentifier("terminal-view-toggle")
+                        }
+                        Button { startNew(in: nil) } label: {
+                            Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .medium))
+                        }
+                        .tint(Pc.ink)
+                        .accessibilityLabel("新会话")
+                        .accessibilityIdentifier("new-task")
                     }
-                    .tint(Pc.ink)
-                    .accessibilityLabel("新会话")
-                    .accessibilityIdentifier("new-task")
                 }
             }
             .navigationDestination(for: Route.self) { route in
@@ -113,6 +134,7 @@ struct AgentView: View {
                 }
             }
             .sheet(item: $answering) { q in QuestionSheet(question: q) }
+            .sheet(item: $reviewing) { c in ReviewSheet(workspace: c.workspace, task: c.session) }
         }
     }
 
@@ -140,8 +162,16 @@ struct AgentView: View {
                         Text(ws.dir)
                     }
                 }
+                if canToggleTerminal(c) {
+                    Button { showTerminal.toggle() } label: {
+                        Label(showTerminal ? "回到对话视图" : "查看终端画面", systemImage: showTerminal ? "bubble.left.and.bubble.right" : "terminal")
+                    }
+                }
                 Button { Task { await model.load(model.transcript(workspace: c.workspace, session: c.session)) } } label: {
                     Label("重新读取会话", systemImage: "arrow.clockwise")
+                }
+                Button { reviewing = c } label: {
+                    Label("查看改动并评论", systemImage: "text.bubble")
                 }
                 if model.isRunning(c.session), !model.readOnly {
                     Button(role: .destructive) {
@@ -185,8 +215,20 @@ struct AgentView: View {
     }
 
     private func agent(_ c: OpenConversation) -> String {
+        if model.isTerminal(c.workspace, c.session) {
+            return model.terminalTitle(c.workspace, c.session)
+        }
         let kind = model.task(c.workspace, c.session)?.runtimeKind ?? "dsh"
         return kind == "dsh" ? model.agentName : model.runtimeTitle(kind)
+    }
+
+    private func canToggleTerminal(_ c: OpenConversation) -> Bool {
+        guard model.isTerminal(c.workspace, c.session) else { return false }
+        let info = model.terminalInfo(c.session)
+        let program = info?.program ?? model.task(c.workspace, c.session)?.terminal?.program ?? ""
+        if program == "shell" { return false }
+        if let u = info?.unreadable, !u.isEmpty { return false }
+        return true
     }
 
     private func conversationTitle(_ c: OpenConversation) -> String {
@@ -196,11 +238,15 @@ struct AgentView: View {
 
     private func open(_ ws: String, _ sid: String) {
         current = OpenConversation(workspace: ws, session: sid)
+        let info = model.terminalInfo(sid)
+        let program = info?.program ?? model.task(ws, sid)?.terminal?.program ?? ""
+        showTerminal = model.isTerminal(ws, sid) && (program == "shell" || !(info?.unreadable ?? "").isEmpty)
         setDrawer(false)
     }
 
     private func startNew(in ws: String?) {
         current = nil
+        showTerminal = false
         target = NewTarget(workspace: ws == model.scratchID ? nil : ws)
         setDrawer(false)
     }
@@ -265,6 +311,7 @@ private struct AgentHome: View {
     var body: some View {
         let approvals = model.approvals
         let questions = model.questions
+        let panel = model.panelWaiting
         let recent = model.recentConversations(limit: 8)
         GeometryReader { geo in
             ScrollView {
@@ -273,9 +320,12 @@ private struct AgentHome: View {
                     Spacer(minLength: 28)
                     greeting
                     Spacer(minLength: 32)
-                    if !approvals.isEmpty || !questions.isEmpty {
-                        HomeSection(title: "等你处理", count: approvals.count + questions.count)
+                    if !approvals.isEmpty || !questions.isEmpty || !panel.isEmpty {
+                        HomeSection(title: "等你处理", count: approvals.count + questions.count + panel.count)
                         VStack(spacing: 10) {
+                            ForEach(panel) { t in
+                                PanelTaskCard(task: t)
+                            }
                             ForEach(approvals) { a in
                                 ApprovalCard(approval: a) { open(a.workspaceId, a.request.sessionId) }
                             }
@@ -421,9 +471,13 @@ private struct RecentCard: View {
                 Text(model.place(workspace)).font(.caption.weight(.medium)).foregroundStyle(Pc.ink3).lineLimit(1)
                 Spacer(minLength: 4)
                 if waiting {
-                    StatusChip(text: model.approvals.contains { $0.request.sessionId == task.id } ? "待确认" : "待回答", tone: .waiting)
+                    let waitLabel = model.approvals.contains { $0.request.sessionId == task.id } ? "待确认"
+                        : model.questions.contains { $0.request.sessionId == task.id } ? "待回答" : "终端等待"
+                    StatusChip(text: waitLabel, tone: .waiting)
                 } else if running {
                     StatusMark(tone: .running, size: 13)
+                } else if task.isTerminal {
+                    Image(systemName: "terminal").font(.system(size: 11, weight: .semibold)).foregroundStyle(Pc.ink3)
                 }
             }
             Text(task.title.isEmpty ? "新会话" : task.title)
@@ -511,10 +565,17 @@ struct ConversationRow: View {
         let running = model.isRunning(task.id)
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(task.title.isEmpty ? "新会话" : task.title)
-                    .font(.subheadline.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(Pc.ink)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    if task.isTerminal {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Pc.ink3)
+                    }
+                    Text(task.title.isEmpty ? "新会话" : task.title)
+                        .font(.subheadline.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(Pc.ink)
+                        .lineLimit(1)
+                }
                 if showWhere {
                     Text(workspace == model.scratchID ? "默认文件夹" : model.workspace(workspace)?.name ?? "")
                         .font(.caption).foregroundStyle(Pc.ink3).lineLimit(1)
@@ -522,7 +583,9 @@ struct ConversationRow: View {
             }
             Spacer(minLength: 6)
             if waiting {
-                StatusChip(text: model.approvals.contains { $0.request.sessionId == task.id } ? "待确认" : "待回答", tone: .waiting)
+                let waitLabel = model.approvals.contains { $0.request.sessionId == task.id } ? "待确认"
+                    : model.questions.contains { $0.request.sessionId == task.id } ? "待回答" : "终端等待"
+                StatusChip(text: waitLabel, tone: .waiting)
             } else if running {
                 StatusMark(tone: .running, size: 13)
             } else {

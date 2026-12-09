@@ -145,6 +145,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 			})
 		})
 	}
+	s.layerSettings(c, pal)
 	s.updatesView(c, pal)
 	settingsGroup(c, pal, "诊断", func() {
 		prefRow(c, pal, "诊断包", "把日志和设置打包成 zip，发给支持人员。key、token 和对话内容都不会包含在内。", func() {
@@ -163,6 +164,8 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 			})
 		})
 	})
+	s.permissionSettings(c, pal)
+	s.backgroundView(c, pal)
 }
 
 func clip(s string, n int) string {

@@ -42,9 +42,12 @@ type Task struct {
 	// HeldBy is the terminal session that holds the task's agent session
 	// while the user works on it in the terminal (ADR 0011「在终端里接手」):
 	// meanwhile nothing is sent to the task.
-	HeldBy    string    `json:"heldBy,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	HeldBy string `json:"heldBy,omitempty"`
+	// Permission is the tier the task's executor runs at (ADR 0018): one of
+	// permission.Tiers; "" is permission.Workspace, what tasks did before.
+	Permission string    `json:"permission,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 // RuntimeTerminal is the Runtime of a terminal session: no runtime runs it.

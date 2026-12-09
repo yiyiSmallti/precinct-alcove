@@ -2,9 +2,10 @@ import AlcoveKit
 import SwiftUI
 
 /// The conversation open on the agent page.
-struct OpenConversation: Hashable {
+struct OpenConversation: Hashable, Identifiable {
     var workspace: String
     var session: String
+    var id: String { workspace + "/" + session }
 }
 
 /// Where a new conversation goes and who does it.
@@ -19,15 +20,27 @@ struct NewTarget: Equatable {
 struct ConversationScreen: View {
     @Environment(AppModel.self) private var model
     var conversation: OpenConversation
+    @Binding var showTerminal: Bool
     @Binding var answering: PendingQuestion?
     /// Opens pairing, for when the desktop no longer trusts this phone.
     var onRepair: () -> Void
     @State private var transcript: TaskTranscript?
+    /// Kept here so switching between conversation and raw terminal views does
+    /// not discard an unsent message.
+    @State private var draft = ""
 
     var body: some View {
+        let isTerm = model.isTerminal(conversation.workspace, conversation.session)
+        let termInfo = model.terminalInfo(conversation.session)
+        let program = termInfo?.program ?? model.task(conversation.workspace, conversation.session)?.terminal?.program ?? ""
+        let unreadable = termInfo?.unreadable ?? ""
+        let forceTerminal = isTerm && (program == "shell" || !unreadable.isEmpty)
+
         Group {
-            if let transcript {
-                Conversation(transcript: transcript, agent: agent, answering: $answering, onRepair: onRepair)
+            if isTerm && (showTerminal || forceTerminal) {
+                TerminalMirrorView(workspace: conversation.workspace, session: conversation.session, unreadable: unreadable.isEmpty ? nil : unreadable)
+            } else if let transcript {
+                Conversation(transcript: transcript, agent: agent, isTerminal: isTerm, showTerminal: $showTerminal, draft: $draft, answering: $answering, onRepair: onRepair)
             } else {
                 Spinner(size: 22).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -37,8 +50,11 @@ struct ConversationScreen: View {
         }
     }
 
-    /// Index, or the runtime that runs this conversation when it is not her.
+    /// Index, or the runtime / terminal program that runs this conversation.
     private var agent: String {
+        if model.isTerminal(conversation.workspace, conversation.session) {
+            return model.terminalTitle(conversation.workspace, conversation.session)
+        }
         let kind = model.task(conversation.workspace, conversation.session)?.runtimeKind ?? "dsh"
         return kind == "dsh" ? model.agentName : model.runtimeTitle(kind)
     }
@@ -48,26 +64,31 @@ private struct Conversation: View {
     @Environment(AppModel.self) private var model
     var transcript: TaskTranscript
     var agent: String
+    var isTerminal: Bool
+    @Binding var showTerminal: Bool
+    @Binding var draft: String
     @Binding var answering: PendingQuestion?
     var onRepair: () -> Void
     @State private var atBottom = true
     /// Set by sending: the list keeps up with the reply until you scroll.
     @State private var following = false
-    @State private var draft = ""
     @FocusState private var focused: Bool
 
     var body: some View {
         let approvals = model.approvals.filter { $0.request.sessionId == transcript.sessionID }
         let questions = model.questions.filter { $0.request.sessionId == transcript.sessionID }
+        let termInfo = isTerminal ? model.terminalInfo(transcript.sessionID) : nil
+        let taskMeta = model.task(transcript.workspaceID, transcript.sessionID)
+        let termAlive = termInfo?.alive ?? (taskMeta?.terminal?.exited != true)
         let items = ConversationItem.build(transcript.rows)
         let lastHeader = items.last { if case .header = $0 { return true } else { return false } }?.id
         let ends = ConversationItem.turnEnds(transcript.rows, running: transcript.running)
-        let phase: IndexMark.Phase = !approvals.isEmpty || !questions.isEmpty ? .waiting : transcript.running ? .working : .done
+        let phase: IndexMark.Phase = !approvals.isEmpty || !questions.isEmpty || termInfo?.needsTerminal == true ? .waiting : transcript.running ? .working : .done
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     LinkStatus(onRepair: onRepair)
-                    ConversationIntro(workspace: transcript.workspaceID, session: transcript.sessionID, agent: agent)
+                    ConversationIntro(workspace: transcript.workspaceID, session: transcript.sessionID, agent: agent, isTerminal: isTerminal)
                         .padding(.bottom, 6)
                     if transcript.loading, transcript.rows.isEmpty {
                         Spinner(size: 22).frame(maxWidth: .infinity).padding(.top, 40)
@@ -78,8 +99,9 @@ private struct Conversation: View {
                         }
                     }
                     if !transcript.loading, transcript.rows.isEmpty, transcript.loadError == nil {
-                        Text(transcript.running ? "电脑正在处理…" : "这个会话还没有内容")
+                        Text(transcript.running ? "电脑正在处理…" : isTerminal ? "这是你自己的 \(agent) 终端会话，发消息就像在终端里打字一样。" : "这个会话还没有内容")
                             .font(.subheadline).foregroundStyle(Pc.ink3)
+                            .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity).padding(.top, 40)
                     }
                     ForEach(items) { item in
@@ -90,6 +112,21 @@ private struct Conversation: View {
                     }
                     if transcript.running, approvals.isEmpty, questions.isEmpty {
                         LiveLine(rows: transcript.rows, agent: agent)
+                    }
+                    if isTerminal, termInfo?.needsTerminal == true {
+                        let detail = (termInfo?.why ?? "").isEmpty ? nil : termInfo?.why
+                        Banner(tone: .waiting, text: "需要在电脑终端里操作", detail: detail) {
+                            Button("看终端画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                        }
+                    }
+                    if isTerminal, !termAlive {
+                        let code = taskMeta?.terminal?.exitCode ?? 0
+                        let msg = code > 0 ? "程序已退出（退出码 \(code)），可在电脑上点「继续」重开。" : "程序已退出，可在电脑上点「继续」重开。"
+                        Banner(tone: .quiet, text: msg) {
+                            if termInfo?.hasHistory == true {
+                                Button("看最后画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                            }
+                        }
                     }
                     ForEach(approvals) { a in
                         ApprovalCard(approval: a, showTask: false)
@@ -161,6 +198,7 @@ private struct ConversationIntro: View {
     var workspace: String
     var session: String
     var agent: String
+    var isTerminal = false
 
     var body: some View {
         let t = model.task(workspace, session)
@@ -174,6 +212,17 @@ private struct ConversationIntro: View {
                     WorkspaceAvatar(name: model.place(workspace), size: 22)
                 }
                 Text(model.place(workspace)).font(.footnote.weight(.medium)).foregroundStyle(Pc.ink2)
+                if isTerminal {
+                    HStack(spacing: 3) {
+                        Image(systemName: "terminal").font(.system(size: 10, weight: .semibold))
+                        Text("终端会话")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Pc.ink3)
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(Pc.btn, in: Capsule())
+                }
                 if let b = t?.worktree?.branch, !b.isEmpty {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold))
@@ -266,11 +315,11 @@ struct Composer: View {
                 .padding(10)
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
-                    if !model.credentials.isEmpty { RunButton() }
+                    if !isTerminalFollow, !model.credentials.isEmpty { RunButton() }
                     field.padding(.vertical, 7)
                     action
                 }
-                .padding(.leading, model.credentials.isEmpty ? 16 : 8)
+                .padding(.leading, (!isTerminalFollow && !model.credentials.isEmpty) ? 8 : 16)
                 .padding(.trailing, 8)
                 .padding(.vertical, 8)
             }
@@ -298,7 +347,30 @@ struct Composer: View {
         }
     }
 
-    private var canWrite: Bool { model.online && !model.readOnly }
+    private var isTerminalFollow: Bool {
+        if case .follow(let t) = mode {
+            return model.isTerminal(t.workspaceID, t.sessionID)
+        }
+        return false
+    }
+
+    private var terminalBlockReason: String? {
+        guard case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) else { return nil }
+        let info = model.terminalInfo(t.sessionID)
+        let meta = model.task(t.workspaceID, t.sessionID)?.terminal
+        if info?.alive == false || (info == nil && meta?.exited == true) {
+            return "终端会话已退出"
+        }
+        if info?.needsTerminal == true {
+            return "程序在电脑终端里等你操作，处理完再发"
+        }
+        if let info, !info.ready {
+            return "\(info.programTitle) 正在启动，准备好就能发"
+        }
+        return nil
+    }
+
+    private var canWrite: Bool { model.online && !model.readOnly && terminalBlockReason == nil }
 
     private var isNew: Bool { if case .new = mode { return true } else { return false } }
 
@@ -354,7 +426,11 @@ struct Composer: View {
     private var placeholder: String {
         if model.readOnly { return "这部手机只有只读权限" }
         if !model.online { return "连上电脑后才能发送" }
+        if let why = terminalBlockReason { return why }
         if case .new = mode { return "描述要做的事…" }
+        if case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) {
+            return "发给 \(model.terminalTitle(t.workspaceID, t.sessionID))…"
+        }
         return "继续说…"
     }
 
