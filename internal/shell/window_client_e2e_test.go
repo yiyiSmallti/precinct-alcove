@@ -63,6 +63,9 @@ func TestWindowAttachesToResidentHost(t *testing.T) {
 	defer win.Close()
 	s := New(win)
 	s.Load()
+	// The window's saves finish before its data directory is removed.
+	t.Cleanup(s.inboxSaves.Wait)
+	t.Cleanup(s.saves.pending.Wait)
 	if err := s.UseHost(func(ctx context.Context) (string, error) { return win.AttachHost(ctx, data) }); err != nil {
 		t.Fatal(err)
 	}
