@@ -462,6 +462,12 @@ func (s *Shell) sendImmediatelyOpts(v *wsView, t *taskView, text string, restore
 		}
 		return
 	}
+	if t.starting && !t.session.Running() {
+		// Task initialization (worktree creation / runtime launch) is still in
+		// flight; defer until the runtime is established.
+		t.prependQueued(text)
+		return
+	}
 	if t.meta.RuntimeKind() == alrt.KindIndex {
 		t.err = ""
 		t.steering = append(t.steering, text)

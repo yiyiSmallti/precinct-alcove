@@ -59,7 +59,7 @@ type remoteState struct {
 	activeClient    *mesh.RemoteClient
 	activeSnap      *mesh.Snapshot
 	remoteRuntimes  []alrt.Info
-	transcriptSeen map[string]bool // wsID\x00taskID already fetched from remote
+	transcriptSeen  map[string]bool // wsID\x00taskID already fetched from remote
 	// savedQueues preserves queued (and pending immediate) messages per remote
 	// device across device switches (deviceID -> wsID+"\x00"+taskID -> msgs).
 	savedQueues map[string]map[string][]queuedMsg
