@@ -1047,7 +1047,8 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 // these, to keep a race's window open for as long as a check needs:
 // ALCOVE_E2E_HISTORY_SAVE_DELAY the save of an ended session's history.vt,
 // ALCOVE_E2E_WATCH_DELAY a raw-screen watch before it takes its turn,
-// ALCOVE_E2E_UNWATCH_DELAY an unwatch after it took its turn.
+// ALCOVE_E2E_UNWATCH_DELAY an unwatch after it took its turn,
+// ALCOVE_E2E_CLOSE_CLEANUP_DELAY the cleanup after a closed connection.
 func e2eDelay(name string) time.Duration {
 	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(name))); err == nil && d > 0 {
 		return d

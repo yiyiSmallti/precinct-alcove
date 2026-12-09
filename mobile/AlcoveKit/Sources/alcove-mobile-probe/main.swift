@@ -123,6 +123,9 @@ final class Inbox: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [RemoteNotification] = []
     private var waiter: CheckedContinuation<RemoteNotification?, Never>?
+    /// Numbers the waits: a wait's timer ends that wait only, not a later
+    /// one (a wait that got a notification early leaves its timer running).
+    private var waits = 0
 
     func push(_ n: RemoteNotification) {
         lock.lock()
@@ -143,13 +146,16 @@ final class Inbox: @unchecked Sendable {
             lock.lock()
             if !items.isEmpty { let n = items.removeFirst(); lock.unlock(); c.resume(returning: n); return }
             waiter = c
+            waits += 1
+            let wait = waits
             lock.unlock()
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
                 guard let self else { return }
                 self.lock.lock()
-                let w = self.waiter; self.waiter = nil
+                guard self.waits == wait, let w = self.waiter else { self.lock.unlock(); return }
+                self.waiter = nil
                 self.lock.unlock()
-                w?.resume(returning: nil)
+                w.resume(returning: nil)
             }
         }
     }
@@ -827,6 +833,102 @@ do {
         session.close()
         emit(["ok": true, "answered": answered, "firstFrames": firstFrames, "foreign": gate.foreign,
               "waitedFrames": waited, "freshFrames": fresh, "replied": replied])
+
+    case "term-reload":
+        // Two loads of a terminal conversation overlap and the older one's
+        // answer comes last: it must not put back what the newer replaced.
+        // Loads are taken as TaskTranscript takes them (TranscriptLoadGate);
+        // the older answer is held here as a slow network would hold it.
+        guard let ws = option("--workspace"), let sid = option("--session"), let text = option("--text") else {
+            throw ProbeError(message: "term-reload needs --workspace, --session and --text")
+        }
+        let session = try await connectFirst(local)
+        let inbox = Inbox()
+        session.onNotification { inbox.push($0) }
+        session.onClose { _ in inbox.close() }
+        var loads = TranscriptLoadGate()
+        let fold = TranscriptSession(id: sid)
+        func answer(_ token: Int, _ r: TranscriptResponse) -> Bool {
+            guard let replace = loads.answer(token, seq: r.found ? r.snapshot.seq : nil, shown: fold.lastSeq) else { return false }
+            if replace, r.found { fold.restore(r.snapshot) }
+            return true
+        }
+        let opened = loads.begin()
+        _ = answer(opened, try await session.transcript(workspaceID: ws, taskID: sid))
+        let older = loads.begin()
+        let olderAnswer = try await session.transcript(workspaceID: ws, taskID: sid)
+        _ = try await session.send(workspaceID: ws, sessionID: sid, text: text)
+        // The reply comes with a snapshot; the turn's end (idle) may come
+        // apart, with the Stop hook.
+        var replied = false, idle = false
+        let deadline = Date().addingTimeInterval(20)
+        while !(replied && idle), Date() < deadline {
+            guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
+            if case .terminalUpdate(let u) = n, u.sessionId == sid {
+                if (u.snapshot?.entries ?? []).contains(where: { $0.kind == "assistant" && ($0.text ?? "").contains(text) }) {
+                    replied = true
+                }
+                idle = replied && u.info.status == "idle"
+            }
+        }
+        let newer = loads.begin()
+        let newerAnswer = try await session.transcript(workspaceID: ws, taskID: sid)
+        let newerTaken = answer(newer, newerAnswer)
+        let shows = { fold.rows.contains { $0.kind == .assistant && $0.text.contains(text) } }
+        let afterNewer = shows()
+        let olderTaken = answer(older, olderAnswer)
+        session.close()
+        emit(["ok": true, "replied": replied, "newerTaken": newerTaken, "olderTaken": olderTaken,
+              "afterNewer": afterNewer, "afterOlder": shows(),
+              "olderSeq": olderAnswer.snapshot.seq, "newerSeq": newerAnswer.snapshot.seq])
+
+    case "term-reconnect":
+        // The phone drops its connection and connects again at once, and
+        // watches the raw screen on the new one before the desktop has
+        // cleaned up after the old one: that cleanup must leave the new
+        // connection's watcher alone, so the screen keeps getting frames.
+        guard let ws = option("--workspace"), let sid = option("--session"), let text = option("--text") else {
+            throw ProbeError(message: "term-reconnect needs --workspace, --session and --text")
+        }
+        let settle = Double(option("--settle") ?? "2") ?? 2
+        let old = try await connectFirst(local)
+        _ = try await old.watchTerminal(workspaceID: ws, sessionID: sid, watch: true).value
+        old.close()
+        let session = try await connectFirst(local)
+        let inbox = Inbox()
+        session.onNotification { inbox.push($0) }
+        session.onClose { _ in inbox.close() }
+        var gate = TerminalFrameGate()
+        gate.begin()
+        let answerNew = try await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: true).value
+        var frames = gate.answer(answerNew).count
+        // Until the old connection's cleanup has surely run.
+        let settleEnd = Date().addingTimeInterval(settle)
+        while Date() < settleEnd {
+            if let n = await inbox.next(timeout: max(0.05, settleEnd.timeIntervalSinceNow)),
+               case .terminalFrame(let f) = n, f.sessionId == sid, gate.frame(f) != nil { frames += 1 }
+        }
+        let before = frames
+        _ = try await session.send(workspaceID: ws, sessionID: sid, text: text)
+        var replied = false
+        var deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            guard let n = await inbox.next(timeout: max(0.05, deadline.timeIntervalSinceNow)) else { break }
+            switch n {
+            case .terminalFrame(let f) where f.sessionId == sid:
+                if gate.frame(f) != nil { frames += 1 }
+            case .terminalUpdate(let u) where u.sessionId == sid && !replied:
+                if (u.snapshot?.entries ?? []).contains(where: { $0.kind == "assistant" && ($0.text ?? "").contains(text) }) {
+                    replied = true
+                    deadline = Date().addingTimeInterval(1)
+                }
+            default:
+                break
+            }
+        }
+        _ = try? await session.watchTerminal(workspaceID: ws, sessionID: sid, watch: false).value
+        session.close()
+        emit(["ok": true, "replied": replied, "frames": frames - before, "alive": answerNew.alive])
 
     case "term-readonly":
         guard let ws = option("--workspace"), let sid = option("--session") else {

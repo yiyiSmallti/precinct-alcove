@@ -292,7 +292,7 @@ func (s *Shell) Load() {
 		s.App.Mesh.OnPeersChanged = s.refreshPeers
 		s.App.Mesh.OnNotification = s.OnMeshNotification
 		s.App.Mesh.OnPeerConnected = s.OnMeshPeerConnected
-		s.App.Mesh.OnInboundClosed = s.stopTerminalWatchersForPeer
+		s.App.Mesh.OnInboundClosed = s.stopTerminalWatchersForConn
 	}
 	s.reload()
 	s.refreshPeers()

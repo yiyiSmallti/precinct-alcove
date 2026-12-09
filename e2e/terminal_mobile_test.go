@@ -143,6 +143,12 @@ type termProbeOut struct {
 	Foreign           int        `json:"foreign"`
 	WaitedFrames      int        `json:"waitedFrames"`
 	FreshFrames       int        `json:"freshFrames"`
+	NewerTaken        bool       `json:"newerTaken"`
+	OlderTaken        bool       `json:"olderTaken"`
+	AfterNewer        bool       `json:"afterNewer"`
+	AfterOlder        bool       `json:"afterOlder"`
+	OlderSeq          int        `json:"olderSeq"`
+	NewerSeq          int        `json:"newerSeq"`
 }
 
 func runTermProbe(ctx context.Context, bin, state string, args ...string) (termProbeOut, error) {
@@ -509,6 +515,42 @@ func TestMobileTerminalSessions(t *testing.T) {
 	}
 	r.step("6d. 输出进行中重新订阅，旧订阅还在路上的帧按订阅代次丢弃，新订阅的增量帧照常显示", err,
 		fmt.Sprintf("丢弃旧代次 %d 帧 · 新订阅收到 %d 帧", rewatchOut.Foreign, rewatchOut.FreshFrames))
+
+	// 6e. Fast reconnect: the phone drops its connection, connects again
+	// and watches on the new one before the desktop cleaned up after the
+	// old one (held back): that cleanup stops only the old connection's
+	// watchers, so the new screen keeps getting frames.
+	t.Setenv("ALCOVE_E2E_CLOSE_CLEANUP_DELAY", "1s")
+	reconnOut, err := runTermProbe(ctx, bin, phoneState, "term-reconnect", "--workspace", wsID, "--session", claudeSID,
+		"--text", "重连画面测试", "--settle", "2")
+	t.Setenv("ALCOVE_E2E_CLOSE_CLEANUP_DELAY", "")
+	if err == nil {
+		switch {
+		case !reconnOut.Replied || !reconnOut.Alive:
+			err = fmt.Errorf("reconnect run did not go through: replied=%v alive=%v", reconnOut.Replied, reconnOut.Alive)
+		case reconnOut.Frames == 0:
+			err = errors.New("raw screen watched on the new connection is frozen: the old connection's cleanup stopped its watcher (0 frames)")
+		}
+	}
+	r.step("6e. 快速重连：新连接先订阅、旧连接的清理后到（推迟），清理只拆旧连接的 watcher，新画面照常收帧", err,
+		fmt.Sprintf("重连后收到 %d 帧", reconnOut.Frames))
+
+	// 6f. Two loads of the conversation overlap and the older answer
+	// comes last (held by the probe, as a slow network would): it is
+	// dropped and the newer conversation stays.
+	reloadOut, err := runTermProbe(ctx, bin, phoneState, "term-reload", "--workspace", wsID, "--session", claudeSID, "--text", "重载对话测试")
+	if err == nil {
+		switch {
+		case !reloadOut.Replied || reloadOut.NewerSeq <= reloadOut.OlderSeq:
+			err = fmt.Errorf("conversation did not move on between the loads: replied=%v seq %d -> %d", reloadOut.Replied, reloadOut.OlderSeq, reloadOut.NewerSeq)
+		case !reloadOut.NewerTaken || !reloadOut.AfterNewer:
+			err = errors.New("newer load's conversation not shown")
+		case reloadOut.OlderTaken || !reloadOut.AfterOlder:
+			err = fmt.Errorf("older load answering last overwrote the newer conversation: taken=%v reply still shown=%v", reloadOut.OlderTaken, reloadOut.AfterOlder)
+		}
+	}
+	r.step("6f. 两次对话加载重叠、旧的响应后到：被取代的加载响应丢弃，不覆盖新对话", err,
+		fmt.Sprintf("旧加载 seq=%d · 新加载 seq=%d · 旧响应被采纳=%v", reloadOut.OlderSeq, reloadOut.NewerSeq, reloadOut.OlderTaken))
 
 	// 7. Waiting-in-terminal (needsTerminal): composer blocked while raw terminal screen shows prompt.
 	waitOut, err := runTermProbe(ctx, bin, phoneState, "term-send", "--workspace", wsID, "--session", claudeSID, "--text", "等待一下", "--expect-needs-terminal")

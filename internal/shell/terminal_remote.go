@@ -34,6 +34,7 @@ type termWatcher struct {
 	stop   chan struct{}
 	once   sync.Once
 	watch  uint64 // the watch's number (termWatchTurn.gen), on each frame
+	conn   uint64 // the connection that asked for it (jsonrpc.Order.Conn)
 }
 
 func (w *termWatcher) close() {
@@ -282,7 +283,9 @@ func (s *Shell) claimTerminalWatch(ctx context.Context, key termWatcherKey) (ter
 	order := jsonrpc.RequestOrder(ctx)
 	s.termWatchMu.Lock()
 	t := s.termWatchTurns[key]
-	if order.Before(t.order) {
+	// A request of a connection that already closed takes no turn: the
+	// peer may be watching on a newer one.
+	if order.Before(t.order) || order.Ended() {
 		s.termWatchMu.Unlock()
 		return t, false
 	}
@@ -374,10 +377,11 @@ func (s *Shell) RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID
 	}
 	frame, _ := m.Frame()
 
-	w := &termWatcher{mirror: m, stop: make(chan struct{}), watch: turn.gen}
+	w := &termWatcher{mirror: m, stop: make(chan struct{}), watch: turn.gen, conn: turn.order.Conn()}
 	s.termWatchMu.Lock()
-	if s.termWatchTurns[key] != turn {
-		// An unwatch (or a newer watch) came while this one was prepared.
+	if s.termWatchTurns[key] != turn || turn.order.Ended() {
+		// An unwatch (or a newer watch) came while this one was prepared,
+		// or its connection closed (and its watchers were stopped).
 		s.termWatchMu.Unlock()
 		w.close()
 		return mesh.TerminalWatchResponse{}, errWatchSuperseded
@@ -462,21 +466,21 @@ func (s *Shell) removeTerminalWatcher(key termWatcherKey, w *termWatcher) {
 	s.termWatchMu.Unlock()
 }
 
-func (s *Shell) stopTerminalWatchersForPeer(peerID string) {
+// stopTerminalWatchersForConn stops the watchers peerID's connection conn
+// asked for, once it closed (mesh OnInboundClosed). Those of a newer
+// connection of the peer are its own and stay: the peer may have
+// reconnected and watched again before this one's end was handled. Watch
+// numbers go on, so a frame still under way from this connection is never
+// taken for one of the next; a watch of this connection still being
+// prepared is refused when it is installed (its Order has Ended).
+func (s *Shell) stopTerminalWatchersForConn(peerID string, conn uint64) {
+	time.Sleep(e2eDelay("ALCOVE_E2E_CLOSE_CLEANUP_DELAY"))
 	var closing []*termWatcher
 	s.termWatchMu.Lock()
 	for k, w := range s.termWatchers {
-		if k.peerID == peerID {
+		if k.peerID == peerID && w.conn == conn {
 			closing = append(closing, w)
 			delete(s.termWatchers, k)
-		}
-	}
-	// The peer's next connection numbers its requests anew; watch numbers
-	// go on, so a frame still under way from a watch of this connection
-	// is never taken for one of the next.
-	for k, t := range s.termWatchTurns {
-		if k.peerID == peerID {
-			s.termWatchTurns[k] = termWatchTurn{gen: t.gen}
 		}
 	}
 	s.termWatchMu.Unlock()

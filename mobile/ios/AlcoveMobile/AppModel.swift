@@ -525,12 +525,13 @@ final class AppModel {
     func load(_ t: TaskTranscript) async {
         guard let s = session else { return }
         let snapMark = terminalSnapClock
-        t.beginLoad()
+        let token = t.beginLoad()
         do {
             let r = try await s.transcript(workspaceID: t.workspaceID, taskID: t.sessionID)
-            guard s === session else { return }
+            // A load started after this one answers instead, even if this
+            // answer comes last; its events stay buffered for it.
+            guard s === session, t.isCurrentLoad(token) else { return }
             let pending = buffers.removeValue(forKey: t.sessionID) ?? []
-            let isTerm = isTerminal(t.workspaceID, t.sessionID) || t.sessionID.hasPrefix("term-")
             let alive = terminalInfos[t.sessionID]?.alive ?? false
             // Only let a pushed terminal snapshot beat the RPC response if it
             // arrived while this fetch was in flight (clock > snapMark).
@@ -538,9 +539,12 @@ final class AppModel {
             let useLive = liveSnap != nil && liveSnap!.clock > snapMark && (!r.found || liveSnap!.snap.seq >= r.snapshot.seq)
             let chosen = useLive ? liveSnap!.snap : (r.found ? r.snapshot : nil)
             let liveStatus = terminalInfos[t.sessionID]?.status ?? statuses[t.sessionID]
-            t.finishLoad(saved: chosen, buffered: pending, status: liveStatus, alive: alive, force: isTerm)
+            // Replaces what is shown only when at least as new, or right
+            // after a reconnect (resetForReload): a terminal's sequence goes
+            // on across desktop restarts (seeded from conversation.json).
+            t.finishLoad(token, saved: chosen, buffered: pending, status: liveStatus, alive: alive)
         } catch {
-            t.failLoad(error.localizedDescription)
+            t.failLoad(token, error.localizedDescription)
         }
     }
 
@@ -735,9 +739,9 @@ final class TaskTranscript {
     /// Subagents started while loading, before the fold knows them.
     @ObservationIgnored private var loadingAgents: Set<String> = []
     @ObservationIgnored private var syncScheduled = false
-    /// Set on reconnect so a restarted desktop's fresh terminal snapshot is
-    /// accepted even if its sequence started lower than the previous session's.
-    @ObservationIgnored private var forceNextLoad = false
+    /// Drops the answers of superseded loads; after a reconnect, lets a
+    /// restarted desktop's snapshot in even if its sequence started lower.
+    @ObservationIgnored private var loads = TranscriptLoadGate()
 
     init(workspaceID: String, sessionID: String) {
         self.workspaceID = workspaceID
@@ -750,21 +754,26 @@ final class TaskTranscript {
     }
 
     func resetForReload() {
-        forceNextLoad = true
+        loads.resetForReload()
     }
 
-    func beginLoad() {
+    /// Starts a load; its token goes with its answer.
+    func beginLoad() -> Int {
         loading = true
         loadError = nil
+        return loads.begin()
     }
 
-    func finishLoad(saved: TranscriptSnapshot?, buffered: [(String, JSONValue)], status liveStatus: String?, alive: Bool = false, force: Bool = false) {
+    /// Whether the load of token is still the newest: a later one's answer
+    /// is the one to take, even if this one's comes last.
+    func isCurrentLoad(_ token: Int) -> Bool { loads.current(token) }
+
+    func finishLoad(_ token: Int, saved: TranscriptSnapshot?, buffered: [(String, JSONValue)], status liveStatus: String?, alive: Bool = false) {
         // Keep what is shown unless the desktop's copy is at least as new:
         // mid-turn it is the previous turn's, and what was heard since
         // before this load is in neither buffered nor queued.
-        let replace = force || forceNextLoad
-        forceNextLoad = false
-        if let saved, replace || saved.seq >= fold.lastSeq {
+        guard let replace = loads.answer(token, seq: saved?.seq, shown: fold.lastSeq) else { return }
+        if let saved, replace {
             fold.restore(saved, alive: TranscriptSession.callsLive(alive: alive, status: liveStatus))
         }
         for (m, p) in buffered + queued { _ = fold.apply(method: m, params: p) }
@@ -781,8 +790,7 @@ final class TaskTranscript {
     }
 
     func applyTerminalSnapshot(_ snap: TranscriptSnapshot, alive: Bool, status liveStatus: String) {
-        if forceNextLoad || snap.seq >= fold.lastSeq || rows.isEmpty {
-            forceNextLoad = false
+        if loads.pushed(seq: snap.seq, shown: fold.lastSeq, empty: rows.isEmpty) {
             fold.restore(snap, alive: TranscriptSession.callsLive(alive: alive, status: liveStatus))
         }
         fold.status = liveStatus
@@ -797,7 +805,8 @@ final class TaskTranscript {
         sync()
     }
 
-    func failLoad(_ message: String) {
+    func failLoad(_ token: Int, _ message: String) {
+        guard loads.current(token) else { return }
         loadError = message
         loading = false
         for (m, p) in queued { _ = fold.apply(method: m, params: p) }
