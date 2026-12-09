@@ -18,6 +18,9 @@
 //   - 提问: asks a choice in the terminal, between the PreToolUse and
 //     PostToolUse hooks of AskUserQuestion, as claude does;
 //   - 慢: works for a while before answering, so Esc can stop it;
+//   - 长命令: works as 慢 does inside a command: the call is written
+//     before the work and its output after, so Esc stops the turn
+//     between them;
 //   - 改文件: edits README.md in its working directory ("hello" becomes
 //     "hello from <name>");
 //   - 命令: runs a command (a tool step with its output);
@@ -269,7 +272,15 @@ func turn(text string, in chan byte) (code int, quit bool) {
 		writeAssistant("再见")
 		return 3, true
 	}
-	if strings.Contains(text, "慢") {
+	long := strings.Contains(text, "长命令") // the command (命令) runs during the slow work
+	if strings.Contains(text, "慢") || long {
+		// A long command's call is written before the work, so Esc stops
+		// the turn between the call and its output.
+		var call string
+		input := map[string]any{"command": "sleep 6"}
+		if long {
+			call = writeCall("Bash", input)
+		}
 		out("working")
 		for i := 0; i < 40; i++ {
 			select {
@@ -293,6 +304,9 @@ func turn(text string, in chan byte) (code int, quit bool) {
 			}
 		}
 		out("\r\n")
+		if call != "" {
+			writeResult(call, "Bash", true, "slept")
+		}
 	}
 	if strings.Contains(text, "权限") {
 		input := map[string]any{"command": "rm -rf build"}
@@ -359,7 +373,7 @@ func turn(text string, in chan byte) (code int, quit bool) {
 		hook("PostToolUse", map[string]any{"tool_name": "AskUserQuestion", "tool_input": input})
 		out("\r\n")
 	}
-	if strings.Contains(text, "命令") {
+	if strings.Contains(text, "命令") && !long {
 		writeTool("Bash", map[string]any{"command": "echo hi from " + name}, true, "hi from "+name)
 	}
 	if strings.Contains(text, "等待") {
@@ -531,18 +545,34 @@ func writeAborted() {
 }
 
 func writeTool(tool string, input map[string]any, ok bool, result string) {
+	writeResult(writeCall(tool, input), tool, ok, result)
+}
+
+// writeCall writes a tool call and returns its id.
+func writeCall(tool string, input map[string]any) string {
 	id := "toolu_" + uuid()[:8]
 	if name == "codex" {
 		if tool == "Edit" {
 			patch := fmt.Sprintf("*** Begin Patch\n*** Update File: %s\n@@\n-%s\n+%s\n*** End Patch", input["file_path"], input["old_string"], input["new_string"])
 			codexLine("response_item", map[string]any{"type": "custom_tool_call", "name": "apply_patch", "input": patch, "call_id": id})
+			return id
+		}
+		args := map[string]any{"command": []string{"bash", "-lc", fmt.Sprint(input["command"])}}
+		b, _ := json.Marshal(args)
+		codexLine("response_item", map[string]any{"type": "function_call", "name": "shell", "arguments": string(b), "call_id": id})
+		return id
+	}
+	claudeLine("assistant", []any{map[string]any{"type": "tool_use", "id": id, "name": tool, "input": input}})
+	return id
+}
+
+// writeResult writes the output of call id.
+func writeResult(id, tool string, ok bool, result string) {
+	if name == "codex" {
+		if tool == "Edit" {
 			codexLine("response_item", map[string]any{"type": "custom_tool_call_output", "call_id": id, "output": "Success. Updated the following files:\nM README.md"})
 			return
 		}
-		args := map[string]any{"command": []string{"bash", "-lc", fmt.Sprint(input["command"])}}
-		fname := "shell"
-		b, _ := json.Marshal(args)
-		codexLine("response_item", map[string]any{"type": "function_call", "name": fname, "arguments": string(b), "call_id": id})
 		code := 0
 		if !ok {
 			code = 1
@@ -551,7 +581,6 @@ func writeTool(tool string, input map[string]any, ok bool, result string) {
 		codexLine("response_item", map[string]any{"type": "function_call_output", "call_id": id, "output": string(o)})
 		return
 	}
-	claudeLine("assistant", []any{map[string]any{"type": "tool_use", "id": id, "name": tool, "input": input}})
 	claudeLine("user", []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": result, "is_error": !ok}})
 }
 

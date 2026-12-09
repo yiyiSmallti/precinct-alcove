@@ -165,6 +165,12 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	if !pluginSessionID.MatchString(sid) {
 		return sidecar.TaskStart{}, fmt.Errorf("%w: a task id may hold letters, digits and . _ : - only", sidecar.ErrNotPermitted)
 	}
+	if req.CardID != "" {
+		if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
+			return sidecar.TaskStart{}, invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+		}
+		return a.cardTaskStart(ctx, plugin, req) // on the device of the card's workspace (codecards.go)
+	}
 	// The executor must exist before anything is asked: never downgrade.
 	rtKind := a.DefaultRuntimeFor(req.Origin)
 	if req.Executor != "" {
@@ -278,6 +284,13 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	a.wtMu.Unlock()
 	if err != nil {
 		return sidecar.TaskStart{}, err
+	}
+	if req.LayerFrom != "" && req.Worktree == "" {
+		// Only a task of this plugin's in the same workspace.
+		from := TaskSessionID(plugin, req.LayerFrom)
+		if g2, ok := a.grantFor(plugin, from); ok && g2.Workspace == ws {
+			a.Layers.Carry(ws, sid, from)
+		}
 	}
 	return a.firstPrompt(ctx, g, req.Prompt)
 }

@@ -672,12 +672,16 @@ func TestBotHands(t *testing.T) {
 	}
 	var moved bots.Message
 	if err == nil {
-		conv, _ := devA.BotConversation(A, "coder")
-		for _, m := range conv.Messages {
-			if m.Kind == "placement" && strings.Contains(m.Text, "已在『设备B』上停下，改在『设备A』上做") {
-				moved = m
+		// The hand is marked open a moment before the bot says where it went.
+		_ = waitFor(func() bool {
+			conv, _ := devA.BotConversation(A, "coder")
+			for _, m := range conv.Messages {
+				if m.Kind == "placement" && strings.Contains(m.Text, "已在『设备B』上停下，改在『设备A』上做") {
+					moved = m
+				}
 			}
-		}
+			return moved.ID != ""
+		}, 30*time.Second)
 		switch {
 		case moved.ID == "":
 			err = errors.New("no message about the switch")

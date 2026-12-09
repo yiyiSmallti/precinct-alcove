@@ -48,6 +48,9 @@ const (
 	MethodBotSend    = "remote.bot.send"
 	MethodCardCreate = "remote.card.create"
 	MethodCardUpdate = "remote.card.update"
+	// MethodBotAction is a click on a card in a bot's conversation (the
+	// coding bot's 开工 / 退回) made on another device than the bot's home.
+	MethodBotAction = "remote.bot.action"
 	// A card's hands on the called device (ADR 0012 design 4): a sandbox
 	// for a bot whose home is the caller, the executors it starts there,
 	// and what the called device holds for the caller's cards. The
@@ -61,6 +64,17 @@ const (
 	MethodTaskStart    = "remote.task.start"
 	MethodHandsList    = "remote.hands.list"
 	MethodHandEnded    = "remote.hand.ended"
+	// Terminal sessions (ADR 0014 phase 3): read-only raw terminal mirror.
+	MethodTerminalWatch = "remote.terminal.watch"
+	// A coding card's executors on the called device (ADR 0012 B6, ADR 0011
+	// 设计 3 "同名远端调用"): the brain's next turn or cancel for one of
+	// them, and the worktree delivery (commit, restore, publish, pr.status)
+	// done there with that device's git credentials. remote.hand.idle goes
+	// the other way: the device tells the card's home that an executor's
+	// turn ended, with its last answer.
+	MethodTaskInput = "remote.task.input"
+	MethodWorktree  = "remote.worktree"
+	MethodHandIdle  = "remote.hand.idle"
 
 	// ADR 0019 第 1 期: what the window can do with panel tasks and diffs.
 	MethodTaskAction        = "remote.task.action"
@@ -77,12 +91,14 @@ const (
 	NotifyQuestionNew      = "remote.question.new"
 	NotifyQuestionResolved = "remote.question.resolved"
 	NotifyStateChanged     = "remote.stateChanged"
+	NotifyTerminalUpdate   = "remote.terminal.update"
+	NotifyTerminalFrame    = "remote.terminal.frame"
 )
 
 // IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.
 func IsReadOnlyMethod(method string) bool {
 	switch method {
-	case MethodSnapshot, MethodTranscriptGet, MethodDiffGet, MethodReviewList:
+	case MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList:
 		return true
 	default:
 		return false
@@ -186,6 +202,13 @@ type TaskStartRequest struct {
 	Worktree    string `json:"worktree,omitempty"`
 	Title       string `json:"title,omitempty"`
 	Brief       string `json:"brief"`
+	// TaskID, set for a coding task of the card's brain (task.start with
+	// cardId), makes the executor a task the called device keeps for the
+	// caller's bot: its worktree named Worktree from Base ("head" or
+	// "remote-default"), its turns reported back with remote.hand.idle,
+	// its delivery done there through remote.worktree.
+	TaskID string `json:"taskId,omitempty"`
+	Base   string `json:"base,omitempty"`
 }
 
 // TaskStartResponse is the executor started.
@@ -194,6 +217,40 @@ type TaskStartResponse struct {
 	SessionID    string `json:"sessionId"`
 	RuntimeID    string `json:"runtimeId,omitempty"`
 	WorktreePath string `json:"worktreePath,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	BaseSHA      string `json:"baseSha,omitempty"`
+}
+
+// TaskInputRequest is the next turn (or, with Cancel, the cancel of the
+// running turn) of a card's executor on the called device.
+type TaskInputRequest struct {
+	HandRef
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Text        string `json:"text,omitempty"`
+	Cancel      bool   `json:"cancel,omitempty"`
+}
+
+// WorktreeRequest is a worktree delivery call (Op: worktree.commit,
+// worktree.restore, worktree.publish, pr.status) for a card's worktree on
+// the called device; Params are the call's own.
+type WorktreeRequest struct {
+	HandRef
+	Op     string          `json:"op"`
+	Params json.RawMessage `json:"params"`
+}
+
+// HandIdleRequest tells a card's home that one of its executors on the
+// calling device finished a turn.
+type HandIdleRequest struct {
+	HandRef
+	// ID names this report, so one sent again (its answer lost) is taken
+	// once.
+	ID          string `json:"id,omitempty"`
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Text        string `json:"text"`
+	Error       string `json:"error,omitempty"`
 }
 
 // ExecutorStopped is how one executor of a card stopped.
@@ -288,7 +345,93 @@ type Snapshot struct {
 	// their runs and questions, the start confirmation), as the window
 	// shows them (ADR 0019 决定 1); their buttons are task.action.
 	PanelTasks []PanelTask `json:"panelTasks,omitempty"`
-	CapturedAt time.Time   `json:"capturedAt"`
+	// TerminalSessions are the live states of terminal sessions (ADR 0014 phase 3).
+	TerminalSessions []TerminalSessionInfo `json:"terminalSessions,omitempty"`
+	// OrgID is set when the requester said it is a member of this device's
+	// organisation (SnapshotRequest): Bots and Cards then hold the
+	// organisation's too (ADR 0012 design 8), ids org:<id>.
+	OrgID      string    `json:"orgId,omitempty"`
+	CapturedAt time.Time `json:"capturedAt"`
+}
+
+// SnapshotRequest is remote.snapshot's optional parameter: the
+// organisation the calling device is a member of.
+type SnapshotRequest struct {
+	OrgID string `json:"orgId,omitempty"`
+}
+
+// BotActionRequest is a click on a card in a bot's conversation, for the
+// bot's home (remote.bot.action).
+type BotActionRequest struct {
+	BotID     string `json:"botId"`
+	MessageID string `json:"messageId"`
+	Action    string `json:"action"`
+	// OrgID is the calling device's organisation (see BotSendRequest).
+	OrgID string `json:"orgId,omitempty"`
+}
+
+// TerminalSessionInfo describes a terminal session's live state on the host
+// (ADR 0014 phase 3).
+type TerminalSessionInfo struct {
+	WorkspaceID   string `json:"workspaceId"`
+	SessionID     string `json:"sessionId"`
+	Program       string `json:"program"` // claude | codex | shell
+	Status        string `json:"status"`  // running | idle | waiting | launching | exited
+	Alive         bool   `json:"alive"`
+	Ready         bool   `json:"ready"`
+	NeedsTerminal bool   `json:"needsTerminal,omitempty"`
+	Why           string `json:"why,omitempty"`
+	Unreadable    string `json:"unreadable,omitempty"`
+	Cols          int    `json:"cols,omitempty"`
+	Rows          int    `json:"rows,omitempty"`
+	HasHistory    bool   `json:"hasHistory,omitempty"`
+}
+
+// TerminalWatchRequest subscribes or unsubscribes to read-only raw terminal
+// VT frames (Mirror) for a terminal session (ADR 0014 phase 3).
+type TerminalWatchRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Watch       bool   `json:"watch"`
+}
+
+// TerminalWatchResponse returns the initial terminal screen state (first Mirror
+// frame for a live terminal, or saved history.vt for an exited one).
+type TerminalWatchResponse struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Alive       bool   `json:"alive"`
+	Cols        int    `json:"cols"`
+	Rows        int    `json:"rows"`
+	Data        []byte `json:"data,omitempty"`
+	Seq         uint64 `json:"seq"`
+	// Watch numbers this watch among the peer's watches of the session;
+	// its frames carry the same number, and Seq counts within it.
+	Watch uint64 `json:"watch,omitempty"`
+}
+
+// TerminalUpdatePush pushes a terminal session's live state and optional
+// updated conversation snapshot (ADR 0014 phase 3).
+type TerminalUpdatePush struct {
+	WorkspaceID string              `json:"workspaceId"`
+	SessionID   string              `json:"sessionId"`
+	Info        TerminalSessionInfo `json:"info"`
+	Snapshot    *events.Snapshot    `json:"snapshot,omitempty"`
+}
+
+// TerminalFramePush pushes an incremental VT frame from Mirror to a watching
+// controller over the encrypted mesh channel (ADR 0014 phase 3).
+type TerminalFramePush struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Cols        int    `json:"cols"`
+	Rows        int    `json:"rows"`
+	Data        []byte `json:"data,omitempty"`
+	Seq         uint64 `json:"seq"`
+	Exited      bool   `json:"exited,omitempty"`
+	// Watch is the number of the watch this frame belongs to (see
+	// TerminalWatchResponse.Watch): a frame of another is stale.
+	Watch uint64 `json:"watch,omitempty"`
 }
 
 // PanelTask is one row of the task panel a plugin pushed.
@@ -354,6 +497,10 @@ type BotSendRequest struct {
 	ID    string    `json:"id"`
 	Text  string    `json:"text"`
 	TS    time.Time `json:"ts"`
+	// OrgID is the organisation the sending device is a member of: the
+	// organisation's bots (org:<id>) take messages from its member
+	// devices only.
+	OrgID string `json:"orgId,omitempty"`
 }
 
 // CardCreateRequest makes a card on the called device, the home of its
@@ -369,6 +516,8 @@ type CardCreateRequest struct {
 	WorkspaceID string     `json:"workspaceId,omitempty"`
 	Device      string     `json:"device,omitempty"`
 	Due         *time.Time `json:"due,omitempty"`
+	// OrgID is the calling device's organisation (see BotSendRequest).
+	OrgID string `json:"orgId,omitempty"`
 }
 
 // CardUpdateRequest is one owner action on a card kept on the called
@@ -385,6 +534,8 @@ type CardUpdateRequest struct {
 	Text     string `json:"text,omitempty"`
 	AnswerID string `json:"answerId,omitempty"`
 	Device   string `json:"device,omitempty"`
+	// OrgID is the calling device's organisation (see BotSendRequest).
+	OrgID string `json:"orgId,omitempty"`
 }
 
 // ModelChoice is one model a credential can run tasks on.
@@ -572,6 +723,9 @@ type EventPush struct {
 	BotID      string        `json:"botId,omitempty"`
 	Home       string        `json:"home,omitempty"`
 	BotMessage *bots.Message `json:"botMessage,omitempty"`
+	// OrgID is set on a line of an organisation's bot: a device keeps it
+	// only when it is a member of that organisation too.
+	OrgID string `json:"orgId,omitempty"`
 }
 
 // RuntimeExitPush is pushed when a runtime exits on the Host.

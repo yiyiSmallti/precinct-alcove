@@ -340,13 +340,10 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		}
 	}
 	turn := es[start:]
-	calls, failed := 0, 0
+	calls := 0
 	for _, e := range turn {
 		if e.Kind == events.Tool {
 			calls++
-			if e.IsError {
-				failed++
-			}
 		}
 	}
 	if calls == 0 {
@@ -362,9 +359,6 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 				ui.Text(c, "这一轮做完了").FontSize(13.5).FontWeight(600)
 				meta := fmt.Sprintf("%d 步", calls)
-				if failed > 0 {
-					meta += fmt.Sprintf("，其中 %d 步出错", failed)
-				}
 				if len(paths) > 0 {
 					meta += fmt.Sprintf("，改了 %d 个文件", len(paths))
 				}
@@ -564,16 +558,16 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 	}
 }
 
-// The thread of a task's work: each step's node is a circle of nodeD on a
-// line through the nodes, its row stepH high.
+// The thread of a task's work: each step's mark sits in a column nodeD
+// wide on a hairline through the marks, its row stepH high.
 const (
 	nodeD = 22
-	stepH = 34
+	stepH = 30
 )
 
-// threadColor is the thread's line and the ring of a step at rest.
+// threadColor is the thread's line.
 func threadColor(c *ui.Context, pal *palette) ui.Color {
-	return pal.hairline.Mix(c.Theme().TextMuted, 0.3)
+	return pal.hairline.Mix(c.Theme().TextMuted, 0.12)
 }
 
 // step draws one step on the thread: its node, its line (what fills its
@@ -592,7 +586,7 @@ func step(c *ui.Context, pal *palette, key, label string, first, last, open, ope
 			bottom = r.Y + stepH/2
 		}
 		if bottom > top {
-			p.Fill(ui.Rect{X: r.X + nodeD/2 - 0.75, Y: top, W: 1.5, H: bottom - top}, thread, 0.75)
+			p.Fill(ui.Rect{X: r.X + nodeD/2 - 0.5, Y: top, W: 1, H: bottom - top}, thread, 0.5)
 		}
 	})
 	clicked := false
@@ -604,14 +598,21 @@ func step(c *ui.Context, pal *palette, key, label string, first, last, open, ope
 		hot := openable && row.Hovered()
 		row.Children(func() {
 			ui.Row(c).Size(nodeD, nodeD).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(node)
-			face := ui.Row(c).Grow(1).MinWidth(0).Height(stepH-4).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Transition(fade)
+			face := ui.Row(c).Grow(1).MinWidth(0).Height(stepH-4).Padding(0, 8).Gap(10).AlignItems(ui.Center).Radius(7).Transition(fade)
 			if hot {
 				face.Background(pal.hover)
 			}
 			face.Children(func() {
 				line()
 				if openable {
-					arrow := ui.Icon(c, icChevron).Size(13, 13).TextColor(pal.subtle).Shrink(0)
+					// A step's chevron shows on the row under the pointer and on
+					// one that is open, so that the rows at rest stay quiet; a
+					// fold's always shows, the way into its steps.
+					ink := pal.subtle
+					if !hot && !open && !strings.HasPrefix(key, "fold:") {
+						ink = ui.Transparent
+					}
+					arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(ink).Shrink(0)
 					target := float32(-90)
 					if open {
 						target = 0
@@ -622,16 +623,23 @@ func step(c *ui.Context, pal *palette, key, label string, first, last, open, ope
 		})
 		clicked = openable && row.Clicked()
 		if body != nil {
-			ui.Column(c).Padding(2, 0, 10, nodeD+10).Children(body)
+			ui.Column(c).Padding(2, 0, 10, nodeD+8).Children(body)
 		}
 	})
 	return clicked
 }
 
-// node is a step's circle: paper, so that the thread passes under it,
-// ringed and tinted in a state's color, with its mark.
+// node is a step's mark on the thread: on paper, so that the thread
+// passes under it, a disc tinted in a state's color when it has one, and
+// ringed only when ring is not transparent (a step that waits on the
+// user). A step at rest is its bare glyph.
 func node(c *ui.Context, pal *palette, ring, tint ui.Color, mark func()) {
-	ui.Column(c).Size(nodeD, nodeD).Radius(nodeD/2).Background(tint.Over(pal.content)).Border(1, ring).AlignItems(ui.Center).Justify(ui.Center).Children(mark)
+	d := float32(nodeD - 4)
+	n := ui.Column(c).Size(d, d).Radius(d / 2).Background(tint.Over(pal.content)).AlignItems(ui.Center).Justify(ui.Center)
+	if ring.A > 0 {
+		n.Border(1, ring)
+	}
+	n.Children(mark)
 }
 
 // settled reports whether a run of steps is over: it made a tool call,
@@ -656,18 +664,12 @@ func settled(steps []*events.Entry, asked map[*events.Entry]bool) bool {
 // under it).
 func foldStep(c *ui.Context, pal *palette, key string, steps []*events.Entry, open, alone bool) bool {
 	t := c.Theme()
-	what, calls, failed, stopped := foldSummary(steps)
+	what, calls, _, _ := foldSummary(steps)
 	count := fmt.Sprintf("%d 步", calls)
-	if failed > 0 {
-		count += fmt.Sprintf("，%d 步出错", failed)
-	}
-	if stopped > 0 {
-		count += fmt.Sprintf("，%d 步已停止", stopped)
-	}
 	return step(c, pal, key, "做完的 "+count, true, !open && alone, open, true, func() {
-		node(c, pal, pal.done.Alpha(0.45), ui.Transparent, func() { stateMark(c, pal, markDone) })
+		node(c, pal, ui.Transparent, ui.Transparent, func() { ui.Icon(c, icCheck).Size(12, 12).TextColor(pal.subtle) })
 	}, func() {
-		ui.Text(c, what).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, what).FontSize(13).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		ui.Text(c, count).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 	}, nil)
 }
@@ -744,7 +746,6 @@ func foldPhrase(verb string, n int, what string) string {
 func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, first, last, asked bool) {
 	t := c.Theme()
 	open := tk.open[e.Key]
-	failed := e.IsError || e.AgentStatus == "error" || e.AgentStatus == "stopped"
 	var body func()
 	switch {
 	case open:
@@ -760,24 +761,31 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 	if step(c, pal, e.Key, e.ToolName, first, last, open, true, func() {
 		switch {
 		case asked:
-			node(c, pal, pal.waiting, pal.waiting.Alpha(0.14), func() { ui.Icon(c, stepIcon(e.ToolName)).Size(12, 12).TextColor(pal.waiting) })
+			node(c, pal, pal.subtle, ui.Transparent, func() { ui.Icon(c, stepIcon(e.ToolName)).Size(11, 11).TextColor(t.Text) })
 		case e.Busy():
-			node(c, pal, pal.running.Alpha(0.5), pal.running.Alpha(0.08), func() { ui.Spinner(c).Size(11, 11).TextColor(pal.running) })
-		case failed:
-			node(c, pal, t.Danger.Alpha(0.5), t.Danger.Alpha(0.08), func() { ui.Icon(c, icX).Size(11, 11).TextColor(t.Danger) })
+			node(c, pal, ui.Transparent, ui.Transparent, func() { ui.Spinner(c).Size(11, 11).TextColor(t.TextMuted) })
 		default:
-			node(c, pal, threadColor(c, pal), ui.Transparent, func() { ui.Icon(c, stepIcon(e.ToolName)).Size(12, 12).TextColor(t.TextMuted) })
+			node(c, pal, ui.Transparent, ui.Transparent, func() { ui.Icon(c, stepIcon(e.ToolName)).Size(12, 12).TextColor(pal.subtle) })
 		}
 	}, func() {
-		ui.Text(c, toolVerb(e.ToolName)).FontSize(13).FontWeight(550).Shrink(0)
+		// What the step did leads; the kind of call is a quiet word before
+		// it, as wide on every row, so that the contents line up.
+		ui.Text(c, toolVerb(e.ToolName)).FontSize(12).TextColor(pal.subtle).SingleLine().Width(52).Shrink(0)
+		summary := entrySummary(*e)
+		ink := t.Text.Mix(t.TextMuted, 0.35)
 		if e.Agent != "" {
-			ui.Text(c, entrySummary(*e)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
-			ui.Text(c, agentProgress(*e)).FontSize(12).TextColor(pal.subtle).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, summary).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, agentProgress(*e)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		} else {
-			ui.Text(c, entrySummary(*e)).FontSize(12).TextColor(t.TextMuted).Font(pal.mono).SingleLine().Grow(1).MinWidth(0)
+			// A long command ends in an ellipsis: all of it is in the
+			// tooltip, and a click opens it wrapped, with what it printed.
+			txt := ui.Text(c, summary).FontSize(12).TextColor(ink).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if len([]rune(summary)) > 60 {
+				txt.Tooltip(clip(summary, 600))
+			}
 		}
 		if asked {
-			ui.Text(c, "等你确认").FontSize(11.5).FontWeight(600).TextColor(pal.waiting).Shrink(0)
+			ui.Text(c, "等你确认").FontSize(11.5).FontWeight(600).TextColor(t.Text).Shrink(0)
 		}
 	}, body) {
 		tk.open[e.Key] = !open
@@ -805,7 +813,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e
 	label := func(text string) { ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(pal.subtle) }
 	failure := func() {
 		if e.IsError && e.Result != "" {
-			ui.Text(c, clip(e.Result, 4000)).FontSize(12).Font(pal.mono).TextColor(t.Danger).Selectable()
+			ui.Text(c, clip(e.Result, 4000)).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).Selectable()
 		}
 	}
 	ui.Column(c).Gap(8).Children(func() {
@@ -826,7 +834,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e
 			if out == "" {
 				out = e.Output
 			}
-			terminal(c, pal, str("command", "cmd"), out, e.IsError)
+			terminal(c, pal, str("command", "cmd"), out)
 		case verb == "修改文件" && complete:
 			s.pathLine(c, pal, v, dir, argPath(e.Args))
 			switch edits, _ := args["edits"].([]any); {
@@ -920,19 +928,16 @@ func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 	return txt
 }
 
-// terminal shows a command and what it printed, as a terminal would.
-func terminal(c *ui.Context, pal *palette, cmd, out string, failed bool) {
-	t := c.Theme()
+// terminal shows a command and what it printed, as a terminal would, in
+// one ink whether or not it failed.
+func terminal(c *ui.Context, pal *palette, cmd, out string) {
 	ui.Column(c).Padding(10, 14, 12).Gap(6).Radius(10).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.done.Mix(pal.termText, 0.3))
+			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
 		})
 		if out = tailLines(out, 80); strings.TrimSpace(out) != "" {
 			col := pal.termText.Alpha(0.72)
-			if failed {
-				col = t.Danger.Mix(pal.termText, 0.35)
-			}
 			ui.Text(c, out).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(col).Selectable()
 		}
 	})
@@ -1026,21 +1031,21 @@ func (s *Shell) reasoningStep(c *ui.Context, pal *palette, tk *taskView, e *even
 	}
 	if step(c, pal, e.Key, "思考", first, last, open, openable, func() {
 		if e.Streaming {
-			node(c, pal, threadColor(c, pal), ui.Transparent, func() { ui.Spinner(c).Size(11, 11).TextColor(pal.subtle) })
+			node(c, pal, ui.Transparent, ui.Transparent, func() { ui.Spinner(c).Size(11, 11).TextColor(pal.subtle) })
 			return
 		}
-		node(c, pal, threadColor(c, pal), ui.Transparent, func() { ui.Icon(c, icBulb).Size(12, 12).TextColor(t.TextMuted) })
+		node(c, pal, ui.Transparent, ui.Transparent, func() { ui.Icon(c, icBulb).Size(12, 12).TextColor(pal.subtle) })
 	}, func() {
 		if e.Streaming {
-			ui.Text(c, "思考中").FontSize(13).FontWeight(550).TextColor(t.TextMuted).Grow(1)
+			ui.Text(c, "思考中").FontSize(12.5).TextColor(t.TextMuted).Grow(1)
 			return
 		}
-		ui.Text(c, "思考").FontSize(13).FontWeight(550).Shrink(0)
+		ui.Text(c, "思考").FontSize(12).TextColor(pal.subtle).SingleLine().Width(52).Shrink(0)
 		summary := oneLine(head)
 		if open {
 			summary = ""
 		}
-		ui.Text(c, summary).FontSize(12.5).TextColor(pal.subtle).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(c, summary).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 	}, body) {
 		tk.open[e.Key] = !open
 	}
@@ -1078,14 +1083,12 @@ func (s *Shell) compactionStep(c *ui.Context, pal *palette, tk *taskView, e *eve
 	if step(c, pal, e.Key, "压缩上下文", first, last, open, true, func() {
 		switch {
 		case e.Streaming:
-			node(c, pal, pal.running.Alpha(0.5), pal.running.Alpha(0.08), func() { ui.Spinner(c).Size(11, 11).TextColor(pal.running) })
-		case e.IsError:
-			node(c, pal, t.Danger.Alpha(0.5), t.Danger.Alpha(0.08), func() { ui.Icon(c, icX).Size(11, 11).TextColor(t.Danger) })
+			node(c, pal, ui.Transparent, ui.Transparent, func() { ui.Spinner(c).Size(11, 11).TextColor(t.TextMuted) })
 		default:
-			node(c, pal, threadColor(c, pal), ui.Transparent, func() { ui.Icon(c, icFold).Size(12, 12).TextColor(t.TextMuted) })
+			node(c, pal, ui.Transparent, ui.Transparent, func() { ui.Icon(c, icFold).Size(12, 12).TextColor(pal.subtle) })
 		}
 	}, func() {
-		ui.Text(c, verb).FontSize(13).FontWeight(550).Shrink(0)
+		ui.Text(c, verb).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
 		// While it is written, the summary scrolls under the line instead.
 		line := oneLine(e.Text)
 		if e.Streaming && !open || open {
@@ -1098,15 +1101,11 @@ func (s *Shell) compactionStep(c *ui.Context, pal *palette, tk *taskView, e *eve
 }
 
 // noticeStep is how a turn that did not complete ended, among its steps:
-// what happened on its line (failed, in red; stopped, in gray), and why
-// in full under it, to read and copy.
+// what happened on its line, in the thread's one ink like every step, and
+// why in full under it, to read and copy.
 func noticeStep(c *ui.Context, pal *palette, e *events.Entry, first, last bool) {
 	t := c.Theme()
 	head, why := noticeParts(e.Text)
-	ink := pal.subtle
-	if e.IsError {
-		ink = t.Danger
-	}
 	var body func()
 	if why != "" {
 		body = func() {
@@ -1114,9 +1113,9 @@ func noticeStep(c *ui.Context, pal *palette, e *events.Entry, first, last bool) 
 		}
 	}
 	step(c, pal, e.Key, e.Text, first, last, false, false, func() {
-		node(c, pal, ink.Alpha(0.45), ink.Alpha(0.1), func() { dot(c, ink) })
+		node(c, pal, ui.Transparent, ui.Transparent, func() { dot(c, pal.subtle) })
 	}, func() {
-		ui.Text(c, head).FontSize(13).FontWeight(550).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(e.Text).Selectable()
+		ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(e.Text).Selectable()
 	}, body)
 }
 
