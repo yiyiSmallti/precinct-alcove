@@ -24,6 +24,8 @@ package shell
 // screenshots, what reached the fake programs); a temporary one otherwise.
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image/png"
@@ -39,6 +41,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -331,6 +334,53 @@ func TestAgentsEndToEnd(t *testing.T) {
 		err = fmt.Errorf("old task: refused=%v err=%q", refused, old.err)
 	}
 	r.step("交接", "原任务显示「已经切换给 Qwen Code」并拒收新消息", err, file)
+
+	// 6b. What keeps two agents off the folder at once: the phone's
+	// message to the old task is refused by the host too, a task still
+	// starting cannot be handed over, and a turn that cannot be cancelled
+	// leaves the handover undone.
+	err = wait("old task saved as handed", func() bool {
+		saved, ok := a.Tasks.Get(ws.ID, old.meta.ID)
+		return ok && saved.HandedTo == qwenTask.meta.ID
+	})
+	phone := mesh.TrustedPeer{DeviceID: "phone", DeviceName: "iPhone", Role: mesh.RoleFull}
+	if err == nil {
+		b, _ := json.Marshal(mesh.TaskSendRequest{WorkspaceID: ws.ID, SessionID: old.meta.ID, Text: "手机上再改一下"})
+		if _, rerr := a.HandleRemoteRequest(context.Background(), phone, mesh.MethodTaskSend, b); !errors.Is(rerr, app.ErrHanded) {
+			err = fmt.Errorf("phone's message to the handed task: %v", rerr)
+		}
+	}
+	if err == nil {
+		snap, serr := a.BuildSnapshot(mesh.RoleFull)
+		raw, _ := json.Marshal(snap)
+		if serr != nil || !strings.Contains(string(raw), `"handedTo":"`+qwenTask.meta.ID+`"`) {
+			err = fmt.Errorf("the phone's snapshot does not say the task was handed over (%v)", serr)
+		}
+	}
+	s.mu.Lock()
+	starting := s.addTask(v, tasks.Task{ID: "chat-starting", Title: "还在启动", Runtime: "index"})
+	starting.starting = true
+	why := s.switchBlocked(starting)
+	stuck := s.addTask(v, tasks.Task{ID: "chat-stuck", Title: "停不下来的一轮", Runtime: "index"})
+	stuck.session.Status = "running"
+	s.switchAgent(v, stuck, draftTerminal+"qwen")
+	s.mu.Unlock()
+	if err == nil && why == "" {
+		err = errors.New("a starting task could be handed over")
+	}
+	if err == nil {
+		err = wait("the stuck handover undone", func() bool {
+			return strings.Contains(stuck.err, "没有切换") && stuck.meta.HandedTo == "" && !stuck.stopping
+		})
+	}
+	if err == nil {
+		for _, tk := range v.tasks {
+			if tk.meta.HandedFrom == stuck.meta.ID {
+				err = errors.New("a new task started though the old turn was not stopped")
+			}
+		}
+	}
+	r.step("拦下", "手机发给已交接任务的消息被宿主拒收、快照带 handedTo；正在启动的任务不能切换；取消不了正在跑的一轮时不交接、原任务恢复", err)
 
 	// 7. And on again, from qwen's terminal to Claude Code: qwen is hung
 	// up, its screen goes in the brief.

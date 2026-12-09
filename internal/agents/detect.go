@@ -204,7 +204,7 @@ var versionRE = regexp.MustCompile(`\d+\.\d+(\.\d+)?([-+.][0-9A-Za-z.-]+)?`)
 func version(ctx context.Context, cmd, path string) string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	c := exec.CommandContext(ctx, cmd, "--version")
+	c := command(ctx, cmd, "--version")
 	c.Env = commandEnv(path)
 	c.Stdin = nil
 	out, _ := c.CombinedOutput()
@@ -216,6 +216,20 @@ func version(ctx context.Context, cmd, path string) string {
 	return ""
 }
 
+// command runs name with args. On Windows a .cmd or .bat (npm's, and the
+// shims npm makes for agents) goes through cmd.exe: CreateProcess does not
+// run batch files. The args here are fixed flags, nothing cmd.exe would
+// read as its own.
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".cmd", ".bat":
+			return exec.CommandContext(ctx, "cmd.exe", append([]string{"/d", "/c", name}, args...)...)
+		}
+	}
+	return exec.CommandContext(ctx, name, args...)
+}
+
 // listPackages is what manager m says it installed: npm's global packages,
 // uv's tools, brew's formulae.
 func listPackages(ctx context.Context, m, path string) map[string]bool {
@@ -224,11 +238,11 @@ func listPackages(ctx context.Context, m, path string) map[string]bool {
 	var c *exec.Cmd
 	switch m {
 	case NPM:
-		c = exec.CommandContext(ctx, LookPath(NPM, path), "ls", "-g", "--depth=0", "--json")
+		c = command(ctx, LookPath(NPM, path), "ls", "-g", "--depth=0", "--json")
 	case UV:
-		c = exec.CommandContext(ctx, LookPath(UV, path), "tool", "list")
+		c = command(ctx, LookPath(UV, path), "tool", "list")
 	case Brew:
-		c = exec.CommandContext(ctx, LookPath(Brew, path), "list", "--formula", "-1")
+		c = command(ctx, LookPath(Brew, path), "list", "--formula", "-1")
 	default:
 		return nil
 	}

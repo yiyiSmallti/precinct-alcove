@@ -2,11 +2,15 @@ package shell
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -21,12 +25,18 @@ import (
 // (agents.Handoff). The two point at each other, HandedTo and HandedFrom.
 //
 // Ways this can go wrong, and what guards against each:
-//   - both agents write the folder at once: the old one is stopped first,
-//     and its task refuses input from then on;
+//   - both agents write the folder at once: the old one is stopped first
+//     (its turn cancelled and seen to end, or its terminal hung up), the
+//     handover is refused while it is still starting, and its task refuses
+//     input from then on, from the phone too (app.handedError);
 //   - the new agent trusts a stale summary: the brief carries the folder's
 //     git state and asks it to check the folder first;
 //   - the shared worktree goes with the old task when that is removed:
-//     DeleteTask keeps a worktree another task still names.
+//     DeleteTask keeps a worktree another task still names;
+//   - the old task's edits sit in its session layer, not yet in the folder
+//     (ADR 0015): a runtime takes the layer over (Layers.Carry); a
+//     terminal session, which runs in the folder itself, is refused until
+//     they are merged back (layerPending).
 
 // taskAgent is the composer kind of the agent doing tk: a runtime kind, or
 // draftTerminal plus the terminal session's program.
@@ -49,6 +59,11 @@ func (s *Shell) switchBlocked(tk *taskView) string {
 		return "已经切换给别的 Agent 了"
 	case tk.meta.HeldBy != "":
 		return "正在终端里人工接手"
+	case tk.starting, tk.stopping,
+		tk.isTerminal() && tk.term != nil && tk.term.launching:
+		// A launch or stop under way would land after the handover: the
+		// old agent would start, or go on, beside the new one.
+		return "正在启动或停止，稍等再切换"
 	case tk.legacy, tk.meta.Source != "":
 		// A plugin's task (a bot's) goes on as the plugin drives it.
 		return "-"
@@ -98,6 +113,12 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 		tk.err = s.destTitle(dest) + " 运行时未就绪。"
 		return
 	}
+	if strings.HasPrefix(dest, draftTerminal) {
+		if why := s.layerPending(v, tk); why != "" {
+			tk.err = "没有切换：" + why + "，终端里的 Agent 看不到。先在任务里把它合回文件夹，或者切给运行时（会接着会话层做）。"
+			return
+		}
+	}
 	h := agents.Handoff{
 		Title: tk.meta.Title,
 		From:  s.destTitle(taskAgent(tk)),
@@ -113,24 +134,69 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 	} else {
 		h.Entries = append([]*events.Entry(nil), tk.session.Entries...)
 	}
-	// The old agent stops before the new one starts in its folder.
+	// The old agent stops before the new one starts in its folder: a
+	// terminal is hung up now; a runtime's turn is cancelled below, and the
+	// new task waits until it has ended.
+	running := false
 	if tk.isTerminal() {
 		if tk.term != nil && tk.term.term != nil {
 			s.hangUp(v, tk)
 		}
-	} else if tk.session.Running() || tk.starting {
-		s.stop(v, tk)
+	} else if tk.session.Running() {
+		running, tk.stopping, tk.err = true, true, ""
 	}
 	tk.queued, tk.pendingImmediate = nil, ""
 	// Taken now, so that a second click or a message cannot race the brief.
 	tk.meta.HandedTo = "-"
 	s.saveTask(v, tk)
 	from := tk
+	rt := tk.runtimeID
+	if rt == "" {
+		rt = v.runtimeID
+	}
 	go func() {
+		if running {
+			if err := s.stopForHandover(rt, from); err != nil {
+				s.post(func() {
+					from.stopping, from.err = false, "没有切换："+err.Error()
+					from.meta.HandedTo = ""
+					s.saveTask(v, from)
+				})
+				return
+			}
+		}
 		h.Git = agents.GitState(context.Background(), h.Dir)
 		brief := h.Brief()
 		s.post(func() { s.withLocalState(func() { s.startHandedTask(v, from, dest, brief) }) })
 	}()
+}
+
+// handoverStopWait is how long a handover waits for the old agent's turn
+// to end once cancelled.
+var handoverStopWait = 30 * time.Second
+
+// stopForHandover cancels tk's running turn and waits until the session
+// says it has ended (off the UI thread). An error leaves the handover
+// undone: the old agent may still be writing the folder.
+func (s *Shell) stopForHandover(rt string, tk *taskView) error {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	err := s.App.CancelSession(ctx, rt, tk.meta.ID)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("停不下 %s：%s", tk.meta.Title, describe(err))
+	}
+	deadline := time.Now().Add(handoverStopWait)
+	for {
+		running := true
+		s.now(func() { running = tk.session.Running() })
+		if !running {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("取消后这一轮还没停下，原来的 Agent 可能还在改文件")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // startHandedTask starts the task that takes from over (UI thread).
@@ -145,7 +211,15 @@ func (s *Shell) startHandedTask(v *wsView, from *taskView, dest, brief string) {
 		if from.isTerminal() || perm == permission.Workspace {
 			perm = ""
 		}
-		to = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: title, Runtime: kind,
+		id := "chat-" + newID()[:16]
+		if from.meta.Worktree == nil && s.App != nil && s.App.Layers != nil {
+			if _, ok := s.App.Layers.Get(v.ws.ID, from.meta.ID); ok {
+				// Its layer opens on the old task's, edits not yet merged
+				// back included.
+				s.App.Layers.Carry(v.ws.ID, id, from.meta.ID)
+			}
+		}
+		to = s.addTask(v, tasks.Task{ID: id, Title: title, Runtime: kind,
 			Worktree: from.meta.Worktree, Permission: perm, HandedFrom: from.meta.ID})
 		v.current = to.meta.ID
 		s.focus(v.ws.ID)
@@ -184,4 +258,27 @@ func (s *Shell) handedNotes(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			})
 		}
 	}
+}
+
+// layerPending says what of tk's edits is only in its session layer, not
+// in the folder; "" when nothing is (or tk has no layer).
+func (s *Shell) layerPending(v *wsView, tk *taskView) string {
+	if tk.isTerminal() || tk.meta.Worktree != nil || s.App == nil || s.App.Layers == nil {
+		return ""
+	}
+	l, ok := s.App.Layers.Get(v.ws.ID, tk.meta.ID)
+	if !ok {
+		return ""
+	}
+	switch {
+	case l.Deliver:
+		return "这个任务的改动只在它的会话层里（由插件交付，不合回文件夹）"
+	case l.State == layers.StateMerged, l.State == layers.StateActive && len(l.Turns) == 0:
+		return ""
+	case l.State == layers.StateConflict:
+		return "这个任务合回文件夹时有冲突，改动还在会话层里"
+	case l.State == layers.StateWaiting:
+		return "这个任务的改动在等写权限合回文件夹"
+	}
+	return "这个任务的改动还在会话层里，没合回文件夹"
 }
