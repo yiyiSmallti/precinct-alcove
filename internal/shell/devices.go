@@ -746,14 +746,23 @@ func (s *Shell) UseHost(attach func(context.Context) (string, error)) error {
 		return err
 	}
 	s.mu.Lock()
-	s.AttachHost, s.hostID = attach, id
+	s.AttachHost = attach
+	s.mu.Unlock()
+	s.attached(id)
+	return nil
+}
+
+// attached shows the resident host id the window just connected to: its
+// plugins take the window's plugin calls, and their UI shows.
+func (s *Shell) attached(id string) {
+	s.mu.Lock()
+	s.hostID = id
 	if s.sidecarCalls == nil {
 		s.sidecarCalls = hostCalls{s}
 	}
-	go s.loadHostUI(id)
 	s.mu.Unlock()
+	go s.loadHostUI(id)
 	s.SwitchToDevice(id)
-	return nil
 }
 
 // applyHostUI shows a change of the resident host's plugin UI as this
@@ -812,10 +821,7 @@ func (s *Shell) reattachHost() {
 		id, err := attach(ctx)
 		cancel()
 		if err == nil {
-			s.mu.Lock()
-			s.hostID = id
-			s.mu.Unlock()
-			s.SwitchToDevice(id)
+			s.attached(id)
 			return
 		}
 	}

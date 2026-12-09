@@ -65,6 +65,25 @@ func (h hostCalls) InboxInputFiles(ctx context.Context, plugin, id, text string,
 	return h.call(ctx, mesh.MethodPluginInbox, mesh.PluginInboxRequest{Plugin: plugin, ID: id, Text: text, At: ts, Files: files})
 }
 
+// setPluginSecret keeps a plugin form's secret where the plugin runs: in
+// the resident host's store for a window attached to one.
+func (s *Shell) setPluginSecret(plugin, name string, value []byte) (string, error) {
+	if s.HostID() == "" {
+		return s.App.SetPluginSecret(plugin, name, value)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	rc, err := s.App.Mesh.Connect(ctx, s.HostID())
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Ref string `json:"ref"`
+	}
+	err = rc.Call(ctx, mesh.MethodPluginSecretSet, mesh.PluginSecretRequest{Plugin: plugin, Name: name, Value: value}, &res)
+	return res.Ref, err
+}
+
 func (s *Shell) calls() sidecarCalls {
 	if s.sidecarCalls != nil {
 		return s.sidecarCalls

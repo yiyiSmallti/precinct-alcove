@@ -47,7 +47,10 @@ func TestWindowControlsResidentHost(t *testing.T) {
 		t.Fatalf("endpoint.json %v %v", st, err)
 	}
 	// A wrong token is refused.
-	c, err := net.Dial("unix", filepath.Join(data, "host", "ctl.sock"))
+	var ep hostEndpoint
+	b, _ := os.ReadFile(filepath.Join(data, "host", "endpoint.json"))
+	json.Unmarshal(b, &ep)
+	c, err := net.Dial("unix", ep.Socket)
 	if err != nil {
 		t.Fatal(err)
 	}

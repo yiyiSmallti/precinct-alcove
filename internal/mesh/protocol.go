@@ -92,7 +92,10 @@ const (
 	// MethodUIList is the resident host's plugin UI, for a window that
 	// attaches; NotifyUI pushes each change after.
 	MethodUIList = "remote.ui.list"
-	NotifyUI     = "remote.ui"
+	// MethodPluginSecretSet keeps a plugin form's secret in the resident
+	// host's store, where its plugin reads it.
+	MethodPluginSecretSet = "remote.plugin.secret.set"
+	NotifyUI              = "remote.ui"
 	// ADR 0019 决定 3: a plugin's task handed to another device.
 	MethodDispatchStart = "remote.dispatch.start"
 	MethodDispatchWait  = "remote.dispatch.wait"
@@ -528,6 +531,13 @@ type UIPush struct {
 	Contribution *UIContribution `json:"contribution,omitempty"`
 	ID           string          `json:"id,omitempty"`
 	Data         json.RawMessage `json:"data,omitempty"`
+}
+
+// PluginSecretRequest is a secret a plugin's form stores.
+type PluginSecretRequest struct {
+	Plugin string `json:"plugin"`
+	Name   string `json:"name"`
+	Value  []byte `json:"value"`
 }
 
 // PluginUIActionRequest is a click in a plugin's page.

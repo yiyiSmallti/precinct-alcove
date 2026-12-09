@@ -202,6 +202,13 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		cs, err := a.reviewSend(ctx, peer, req)
 		return map[string]any{"comments": cs}, true, err
+	case mesh.MethodPluginSecretSet:
+		var req mesh.PluginSecretRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		ref, err := a.SetPluginSecret(req.Plugin, req.Name, req.Value)
+		return map[string]string{"ref": ref}, true, err
 	case mesh.MethodUIList:
 		r, _ := a.cfg.SidecarUI.(*UIRelay)
 		if r == nil {
