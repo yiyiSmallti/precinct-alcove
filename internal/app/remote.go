@@ -656,7 +656,11 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			// freshly launched after idle exit, stop, or restart.
 			_ = proc.Resume(ctx, sid)
 		}
-		if _, err := proc.PromptText(ctx, sid, req.Text); err != nil {
+		var promptOpts alrt.PromptOptions
+		if req.Mode == "steer" || req.Mode == "queue" {
+			promptOpts.Mode = req.Mode
+		}
+		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": req.Text}}, promptOpts); err != nil {
 			return nil, err
 		}
 		return mesh.TaskSendResponse{

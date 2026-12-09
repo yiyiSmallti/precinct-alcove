@@ -19,7 +19,9 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -462,5 +464,361 @@ func TestRunPanelContextSize(t *testing.T) {
 			t.Fatalf("context %v, err %v", got.Context, err)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// While a task is running, the composer lets the user choose between queueing
+// messages behind the active turn or sending immediately (steer on Index,
+// stop-then-send on other runtimes), and shows queued items with promote/remove
+// controls.
+func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
+	s, tt := newShell(t)
+	v := openWorkspace(s, "rt1")
+	const sid = "chat-run1"
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.event",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","event":{"type":"user/message","seq":1,"data":{"id":"u1","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"初始任务"}]}}}`),
+	})
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"running"}`),
+	})
+	s.mu.Lock()
+	v.tasks[sid].meta.Runtime = alrt.KindIndex
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("初始任务"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	// Running composer exposes both 排队 and 立即发送.
+	for _, want := range []string{"排队", "立即发送"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q while running; texts: %v", want, tt.Texts())
+		}
+	}
+
+	// Enter queues a message instead of replacing or losing it.
+	if err := tt.Click("消息"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Type("第一条排队")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+
+	// Clicking 排队 queues a second message.
+	tt.Type("第二条排队")
+	tt.Frame()
+	if err := tt.Click("排队"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	s.mu.Lock()
+	tk := v.tasks[sid]
+	qlen := len(tk.queued)
+	q0, q1 := "", ""
+	if qlen == 2 {
+		q0, q1 = tk.queued[0].text, tk.queued[1].text
+	}
+	s.mu.Unlock()
+	if qlen != 2 || q0 != "第一条排队" || q1 != "第二条排队" {
+		t.Fatalf("queued = %d (%q, %q), want 2", qlen, q0, q1)
+	}
+	if !tt.HasText("第一条排队") || !tt.HasText("第二条排队") {
+		t.Fatalf("queued messages not rendered; texts: %v", tt.Texts())
+	}
+
+	// Removing a queued message drops it from the queue.
+	if err := tt.Click("移除排队消息"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.mu.Lock()
+	qlen = len(tk.queued)
+	remaining := ""
+	if qlen == 1 {
+		remaining = tk.queued[0].text
+	}
+	s.mu.Unlock()
+	if qlen != 1 || remaining != "第二条排队" {
+		t.Fatalf("after remove: queued = %d (%q), want 1 (第二条排队)", qlen, remaining)
+	}
+
+	// Cmd+Enter triggers immediate send (Index uses mid-turn steer); with no
+	// workspace in App.Workspaces the async send reports an error, clears
+	// steering, and preserves the text at the front of the queue so it is not lost.
+	if err := tt.Click("消息"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Type("马上插队")
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	s.mu.Lock()
+	inputAfter := tk.input
+	s.mu.Unlock()
+	if inputAfter != "" {
+		t.Fatalf("Cmd+Enter did not clear input: %q", inputAfter)
+	}
+	until(t, tt, s, func() bool {
+		return tk.err != "" && len(tk.steering) == 0 && len(tk.queued) == 2 && tk.queued[0].text == "马上插队"
+	})
+	// Drop the restored steer item so the queue returns to just 第二条排队 for
+	// the following stop / completion checks.
+	s.mu.Lock()
+	tk.queued = tk.queued[1:]
+	s.mu.Unlock()
+
+	// While a steered message is in flight, the UI shows 即将插入, and clears
+	// it as soon as the runtime emits the matching user/message event.
+	s.mu.Lock()
+	tk.err = ""
+	tk.steering = append(tk.steering, "马上插队")
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("即将插入") || !tt.HasText("马上插队") {
+		t.Fatalf("expected steering indicator in UI; texts: %v", tt.Texts())
+	}
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.event",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","event":{"type":"user/message","seq":2,"data":{"id":"u2","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"马上插队"}]}}}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	stLen := len(tk.steering)
+	s.mu.Unlock()
+	if stLen != 0 || tt.HasText("即将插入") {
+		t.Fatalf("steering not cleared after user/message: stLen=%d", stLen)
+	}
+
+	// Stopping the turn keeps queued messages intact (not auto-dispatched).
+	s.mu.Lock()
+	tk.stopping = true
+	s.mu.Unlock()
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"idle"}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	qlen = len(tk.queued)
+	s.mu.Unlock()
+	if qlen != 1 {
+		t.Fatalf("stop should preserve queued messages, got %d", qlen)
+	}
+
+	// Completing a turn normally auto-drains the next queued message; when
+	// async local dispatch fails (no workspace in App.Workspaces), the message
+	// is restored to the front of the queue rather than lost.
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"running"}`),
+	})
+	tt.Frame()
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.event",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","event":{"type":"turn/end","seq":3,"data":{"reason":{"kind":"completed"}}}}`),
+	})
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"idle"}`),
+	})
+	until(t, tt, s, func() bool {
+		return tk.err != "" && len(tk.queued) == 1 && tk.queued[0].text == "第二条排队"
+	})
+
+	// Non-Index runtimes stop the active turn and dispatch pendingImmediate
+	// once the session becomes idle; consecutive immediate sends while
+	// stopping coalesce without issuing a second cancel, and runtime exit
+	// recovers pendingImmediate back into the actionable queue.
+	s.mu.Lock()
+	tk.meta.Runtime = "codex"
+	tk.queued = nil
+	tk.err = ""
+	s.mu.Unlock()
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"running"}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	tk.stopping = true
+	s.sendImmediately(v, tk, "第一次立即")
+	s.sendImmediately(v, tk, "第二次立即")
+	pending := tk.pendingImmediate
+	qlen = len(tk.queued)
+	q0 = ""
+	if qlen == 1 {
+		q0 = tk.queued[0].text
+	}
+	s.mu.Unlock()
+	if pending != "第二次立即" || qlen != 1 || q0 != "第一次立即" {
+		t.Fatalf("coalesced immediate: pending=%q queued=%d (%q)", pending, qlen, q0)
+	}
+	tt.Frame()
+	if !tt.HasText("即将发送") {
+		t.Fatalf("expected 即将发送 indicator for non-Index immediate send; texts: %v", tt.Texts())
+	}
+	// Runtime exit recovers pendingImmediate into the queue instead of leaving
+	// it stuck.
+	s.mu.Lock()
+	tk.runtimeID = "rt1"
+	s.onExitLocal(alrt.Key{Kind: "codex"}, "rt1", errors.New("boom"))
+	pending = tk.pendingImmediate
+	qlen = len(tk.queued)
+	q0 = ""
+	if qlen > 0 {
+		q0 = tk.queued[0].text
+	}
+	s.mu.Unlock()
+	if pending != "" || qlen != 2 || q0 != "第二次立即" {
+		t.Fatalf("after runtime exit: pending=%q queued=%d head=%q", pending, qlen, q0)
+	}
+}
+
+// Remote runtime events delivered via OnMeshNotification must apply the same
+// steering acknowledgement and queue/pendingImmediate transitions as local tasks.
+func TestRemoteRunningTaskQueueTransitions(t *testing.T) {
+	s, tt := newShell(t)
+	v := openWorkspace(s, "rt1")
+	const (
+		devID = "dev-remote"
+		sid   = "chat-rem1"
+	)
+	s.mu.Lock()
+	s.remote.activeID = devID
+	tk := s.addTask(v, tasks.Task{ID: sid, Title: "远程任务", Runtime: alrt.KindIndex})
+	tk.session.Status = "running"
+	tk.steering = []string{"远程插队"}
+	tk.queued = []queuedMsg{{id: "q1", text: "远程排队"}}
+	s.mu.Unlock()
+
+	push := func(method, params string) {
+		raw, _ := json.Marshal(mesh.EventPush{
+			WorkspaceID: v.ws.ID,
+			Event:       alrt.Event{Method: method, Params: json.RawMessage(params)},
+		})
+		s.OnMeshNotification(mesh.RemoteNotification{
+			DeviceID: devID,
+			Method:   mesh.NotifyEvent,
+			Params:   raw,
+		})
+		tt.Frame()
+	}
+
+	// Remote user/message clears the steering indicator.
+	push("session.event", `{"sessionId":"`+sid+`","event":{"type":"user/message","seq":1,"data":{"id":"u1","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"远程插队"}]}}}`)
+	s.mu.Lock()
+	stLen := len(tk.steering)
+	s.mu.Unlock()
+	if stLen != 0 {
+		t.Fatalf("remote steering not cleared: %d", stLen)
+	}
+
+	// Normal remote turn completion attempts to dispatch the queued message;
+	// because no remote client is attached in this test, remoteSend restores it
+	// to the queue with a disconnected notice instead of losing it.
+	push("session.event", `{"sessionId":"`+sid+`","event":{"type":"turn/end","seq":2,"data":{"reason":{"kind":"completed"}}}}`)
+	push("session.status", `{"sessionId":"`+sid+`","status":"idle"}`)
+	s.mu.Lock()
+	qlen, notice := len(tk.queued), s.notice
+	s.mu.Unlock()
+	if qlen != 1 || notice == "" {
+		t.Fatalf("remote queued message should restore on disconnected error: qlen=%d notice=%q", qlen, notice)
+	}
+
+	// Non-Index remote pendingImmediate transitions to idle and restores to
+	// queue on disconnected remoteSend.
+	s.mu.Lock()
+	tk.queued = nil
+	s.notice = ""
+	tk.session.Status = "running"
+	tk.pendingImmediate = "远程打断发送"
+	s.mu.Unlock()
+	push("session.status", `{"sessionId":"`+sid+`","status":"idle"}`)
+	s.mu.Lock()
+	pending := tk.pendingImmediate
+	qlen = len(tk.queued)
+	s.mu.Unlock()
+	if pending != "" || qlen != 1 {
+		t.Fatalf("remote pendingImmediate not handled on idle: pending=%q qlen=%d", pending, qlen)
+	}
+
+	// Remote runtime exit recovers pendingImmediate back into the queue.
+	s.mu.Lock()
+	tk.queued = nil
+	tk.runtimeID = "rt-rem"
+	tk.session.Status = "running"
+	tk.pendingImmediate = "远程退出恢复"
+	s.mu.Unlock()
+	exitRaw, _ := json.Marshal(mesh.RuntimeExitPush{
+		RuntimeID: "rt-rem",
+		Key:       alrt.Key{Profile: v.ws.Profile, Kind: "codex"},
+	})
+	s.OnMeshNotification(mesh.RemoteNotification{
+		DeviceID: devID,
+		Method:   mesh.NotifyRuntimeExit,
+		Params:   exitRaw,
+	})
+	tt.Frame()
+	s.mu.Lock()
+	pending = tk.pendingImmediate
+	qlen = len(tk.queued)
+	qhead := ""
+	if qlen > 0 {
+		qhead = tk.queued[0].text
+	}
+	s.mu.Unlock()
+	if pending != "" || qlen != 1 || qhead != "远程退出恢复" {
+		t.Fatalf("remote runtime exit did not recover pendingImmediate: pending=%q qlen=%d head=%q", pending, qlen, qhead)
+	}
+
+	// Switching away from a remote device saves its queued messages, and
+	// switching back restores them onto the new mirrored taskView.
+	s.mu.Lock()
+	s.remote.local = &localSnapshot{
+		views:     map[string]*wsView{},
+		byRuntime: map[string]string{},
+		index:     map[string][]tasks.Task{},
+	}
+	s.restoreLocalLocked()
+	s.applyRemoteSnapshotLocked(&mesh.RemoteClient{DeviceID: devID}, &mesh.Snapshot{
+		Workspaces: []workspace.Workspace{v.ws},
+		Tasks:      map[string][]tasks.Task{v.ws.ID: {tk.meta}},
+	})
+	restored := s.views[v.ws.ID].tasks[sid].queued
+	s.mu.Unlock()
+	if len(restored) != 1 || restored[0].text != "远程退出恢复" {
+		t.Fatalf("remote queue not restored after device switch: %+v", restored)
+	}
+
+	// Local task auto-dispatch while mirroring a remote device must stay local
+	// (never hit remoteSend / set remote disconnect notice).
+	s.mu.Lock()
+	s.notice = ""
+	localV := &wsView{ws: v.ws, tasks: map[string]*taskView{}, runtimeID: "rt-local"}
+	localTk := s.addTask(localV, tasks.Task{ID: "chat-loc1", Title: "本地任务", Runtime: alrt.KindIndex})
+	localTk.session.Status = "running"
+	localTk.queued = []queuedMsg{{id: "lq1", text: "本地排队"}}
+	s.remote.local = &localSnapshot{
+		views:     map[string]*wsView{localV.ws.ID: localV},
+		byRuntime: map[string]string{"rt-local": localV.ws.ID},
+		index:     map[string][]tasks.Task{},
+	}
+	s.views = map[string]*wsView{}
+	s.byRuntime = map[string]string{}
+	s.mu.Unlock()
+	s.OnEvent("rt-local", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"chat-loc1","status":"idle"}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	gotNotice := s.notice
+	s.mu.Unlock()
+	if gotNotice != "" {
+		t.Fatalf("local auto-dispatch leaked into remoteSend: notice=%q", gotNotice)
 	}
 }

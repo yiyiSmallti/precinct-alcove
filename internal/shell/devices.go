@@ -60,6 +60,9 @@ type remoteState struct {
 	activeSnap      *mesh.Snapshot
 	remoteRuntimes  []alrt.Info
 	transcriptSeen  map[string]bool // wsID\x00taskID already fetched from remote
+	// savedQueues preserves queued (and pending immediate) messages per remote
+	// device across device switches (deviceID -> wsID+"\x00"+taskID -> msgs).
+	savedQueues map[string]map[string][]queuedMsg
 
 	// Inline form to create a workspace on the remote machine.
 	newWSOpen bool
@@ -320,6 +323,41 @@ func (s *Shell) saveLocalLocked() {
 	}
 }
 
+func (s *Shell) saveRemoteQueuesLocked(deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	var bucket map[string][]queuedMsg
+	for wsID, v := range s.views {
+		for tid, tk := range v.tasks {
+			var msgs []queuedMsg
+			if tk.pendingImmediate != "" {
+				msgs = append(msgs, queuedMsg{id: newID()[:8], text: tk.pendingImmediate})
+			}
+			if len(tk.queued) > 0 {
+				msgs = append(msgs, tk.queued...)
+			}
+			if len(msgs) > 0 {
+				if bucket == nil {
+					bucket = map[string][]queuedMsg{}
+				}
+				bucket[wsID+"\x00"+tid] = msgs
+			}
+		}
+	}
+	if s.remote.savedQueues == nil {
+		if len(bucket) == 0 {
+			return
+		}
+		s.remote.savedQueues = map[string]map[string][]queuedMsg{}
+	}
+	if len(bucket) == 0 {
+		delete(s.remote.savedQueues, deviceID)
+	} else {
+		s.remote.savedQueues[deviceID] = bucket
+	}
+}
+
 func (s *Shell) restoreLocalLocked() {
 	if s.remote.local == nil {
 		s.remote.activeID = ""
@@ -327,6 +365,7 @@ func (s *Shell) restoreLocalLocked() {
 		s.remote.activeSnap = nil
 		return
 	}
+	s.saveRemoteQueuesLocked(s.remote.activeID)
 	loc := s.remote.local
 	s.remote.local = nil
 	retirePromptsLocked(s.views, never, never)
@@ -365,6 +404,9 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	if s.remote.activeID == rc.DeviceID {
 		prevViews = s.views
 	} else {
+		if wasRemote {
+			s.saveRemoteQueuesLocked(s.remote.activeID)
+		}
 		// Switching to a different remote device creates fresh task views, so
 		// clear fetched-transcript markers from the previous device.
 		s.remote.transcriptSeen = map[string]bool{}
@@ -429,6 +471,15 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 				v.tasks[tk.ID] = &taskView{meta: tk, session: events.NewSession(tk.ID), open: map[string]bool{}}
 			} else {
 				v.tasks[tk.ID].meta = tk
+			}
+			if bucket := s.remote.savedQueues[rc.DeviceID]; bucket != nil {
+				qkey := w.ID + "\x00" + tk.ID
+				if saved := bucket[qkey]; len(saved) > 0 {
+					if len(v.tasks[tk.ID].queued) == 0 {
+						v.tasks[tk.ID].queued = saved
+					}
+					delete(bucket, qkey)
+				}
 			}
 		}
 		s.views[w.ID] = v
@@ -622,13 +673,19 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				v.tasks[sid] = tk
 			}
 			wasRunning := tk.session.Running()
+			prevEntries := len(tk.session.Entries)
 			tk.starting = false
 			tk.session.Apply(p.Event.Method, p.Event.Params)
+			tk.clearSteeredEntries(prevEntries)
+			var dispatchNext string
 			if wasRunning && !tk.session.Running() {
-				tk.stopping = false
+				dispatchNext = tk.nextQueuedOnIdle()
 			}
 			if tk.session.Title != "" && tk.meta.Title != tk.session.Title {
 				tk.meta.Title = tk.session.Title
+			}
+			if dispatchNext != "" {
+				s.remoteSend(v, tk, dispatchNext, "", true)
 			}
 
 		case mesh.NotifyApprovalNew:
@@ -693,7 +750,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 						if tk.session.Running() {
 							tk.session.Status = "idle"
 						}
-						tk.stopping = false
+						tk.recoverOnExit()
 					}
 				}
 			}
@@ -775,23 +832,39 @@ func (s *Shell) fetchRemoteTranscript(wsID, taskID string) {
 }
 
 // remoteSend sends a prompt to a remote workspace/task over E2EE.
-func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
+func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnErr bool) {
+	restore := func() {
+		if restoreOnErr && t != nil {
+			t.prependQueued(text)
+		}
+	}
 	rc := s.remote.activeClient
 	if rc == nil {
 		s.notice = "远程连接已断开"
+		if t != nil && mode == "steer" {
+			t.dropSteering(text)
+		}
+		restore()
 		return
 	}
 	if s.remote.activeRole == mesh.RoleReadOnly {
 		s.notice = "当前对「" + s.remote.activeName + "」仅有只读权限"
+		if t != nil && mode == "steer" {
+			t.dropSteering(text)
+		}
+		restore()
 		return
 	}
 	wsID := v.ws.ID
 	sid := ""
 	rtKind := v.draftRuntime
+	steerWhileRunning := t != nil && mode == "steer" && t.session.Running()
 	if t != nil {
 		sid = t.meta.ID
 		rtKind = t.meta.RuntimeKind()
-		t.starting = true
+		if !steerWhileRunning {
+			t.starting = true
+		}
 		t.err = ""
 	} else {
 		v.err = ""
@@ -804,7 +877,14 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 		}
 	}
 	if t != nil && rtKind == "dsh" && s.legacyDSHState() != legacyReady {
-		t.starting, t.err = false, s.legacyDSHMessage()
+		if !steerWhileRunning {
+			t.starting = false
+		}
+		if mode == "steer" {
+			t.dropSteering(text)
+		}
+		t.err = s.legacyDSHMessage()
+		restore()
 		return
 	}
 	go func() {
@@ -816,6 +896,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 			SessionID:   sid,
 			Text:        text,
 			RuntimeKind: rtKind,
+			Mode:        mode,
 		}, &resp)
 		s.post(func() {
 			if s.remote.activeID != rc.DeviceID {
@@ -823,8 +904,13 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 			}
 			if err != nil {
 				if t != nil {
-					t.starting = false
+					if !steerWhileRunning {
+						t.starting = false
+					} else {
+						t.dropSteering(text)
+					}
 					t.err = describe(err)
+					restore()
 				} else {
 					v.err = describe(err)
 				}
@@ -842,9 +928,13 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 					rv.tasks[resp.SessionID] = tk
 					s.index[wsID] = append([]tasks.Task{tk.meta}, s.index[wsID]...)
 				}
-				tk.starting = false
-				rv.current = resp.SessionID
-				rv.draft = ""
+				if !steerWhileRunning {
+					tk.starting = false
+				}
+				if t == nil {
+					rv.current = resp.SessionID
+					rv.draft = ""
+				}
 			}
 		})
 	}()

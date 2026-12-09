@@ -693,6 +693,7 @@ type TaskSendRequest struct {
 	SessionID   string `json:"sessionId,omitempty"` // empty creates a new chat-* task
 	Text        string `json:"text"`
 	RuntimeKind string `json:"runtimeKind,omitempty"`
+	Mode        string `json:"mode,omitempty"` // "", "queue", or "steer"
 }
 
 // TaskSendResponse identifies the session and runtime that accepted the message.
