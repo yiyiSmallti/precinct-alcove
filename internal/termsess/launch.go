@@ -53,6 +53,9 @@ type Launch struct {
 	Resume       bool
 	// LoginShell is the user's shell ($SHELL when empty).
 	LoginShell string
+	// Argv is the command line of another agent than Claude Code and
+	// Codex (the agent page's), its first message on it when it takes one.
+	Argv []string
 }
 
 // LoginShell is the user's login shell: $SHELL, else the platform's.
@@ -138,7 +141,7 @@ func (l Launch) Args() []string {
 		}
 		return args
 	}
-	return nil
+	return l.Argv
 }
 
 // Command is what the pseudo-terminal runs: the program through the

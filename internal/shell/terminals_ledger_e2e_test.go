@@ -618,12 +618,29 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 			return strings.Contains(string(b), "SCROLLBACK-MARK")
 		})
 	}
+	if err == nil {
+		// A shell that still saves a file as it handles the hang-up: the
+		// diff at the end is taken once it is gone, so the file is in it.
+		stk.term.term.Send([]byte("trap 'sleep 1; echo LATE > shell-late.txt; exit 0' HUP\r"))
+		time.Sleep(300 * time.Millisecond)
+	}
 	shellShot := shot("plain-shell")
 	if err == nil {
+		// Hung up and continued at once, while the shell still handles the
+		// hang-up: the new run starts only once the last one's end is in.
 		s.mu.Lock()
 		s.hangUp(v, stk)
+		s.launchTerminal(v, stk, false, false, "")
 		s.mu.Unlock()
-		err = waitFor("the shell's end", func() bool { return heard(shellRepo, "end") })
+		err = wait("the shell's end", func() bool { return heard(shellRepo, "end") })
+	}
+	var shellAgain string
+	if err == nil {
+		err = wait("the shell again", func() bool { return stk.term.term != nil })
+		shellAgain = stk.meta.Terminal.RepoSession
+	}
+	if err == nil && (shellAgain == shellRepo || shellAgain == "") {
+		err = fmt.Errorf("the continued shell's repository session %q (last %q)", shellAgain, shellRepo)
 	}
 	if err == nil {
 		pg, err = read(shellRepo, "06-shell.json")
@@ -631,8 +648,20 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	if err == nil {
 		err = onlyDiff(pg, "shell", "shell-made.txt")
 	}
-	r.step("6", "普通 shell（runtime shell）：开始就有清单（kind=shell），结束时只有一条 diff 制品（列出它新建的 shell-made.txt），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end", err, shellShot, "06-shell.json")
+	if err == nil && !strings.Contains(mustJSON(pg), `"path":"shell-late.txt"`) {
+		err = fmt.Errorf("the diff lacks the file the shell saved as it was hung up: %s", mustJSON(pg.Events))
+	}
+	if shellAgain != "" {
+		s.mu.Lock()
+		s.hangUp(v, stk)
+		s.mu.Unlock()
+		if e := waitFor("the continued shell's end", func() bool { return heard(shellAgain, "end") }); err == nil {
+			err = e
+		}
+	}
+	r.step("6", "普通 shell（runtime shell）：开始就有清单（kind=shell），结束时只有一条 diff 制品（列出它新建的 shell-made.txt，以及挂断时它在 HUP 处理里 1 秒后才写的 shell-late.txt；挂断后立刻「继续」也等这份 diff 写完才起新一轮，新一轮换新的仓库 sessionId），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end", err, shellShot, "06-shell.json")
 	must(os.Remove(filepath.Join(wsDir, "shell-made.txt")))
+	os.Remove(filepath.Join(wsDir, "shell-late.txt"))
 
 	// ── 7. A transcript Alcove cannot read: manifest and a diff ──────────
 	t.Setenv("FAKE_TERM_FORMAT", "garbage")
@@ -982,6 +1011,120 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 		_, err = terms.RemoteTerminalStop(ctx, ws.ID, hid) // Esc: the session goes on
 	}
 	r.step("12", "常驻宿主的会话结束后「继续」（claude 接着原会话）：换新的仓库 sessionId，上一轮的记录保持结束（failed）；新记录只有继续后的这一轮，转录里上一轮的条目不再导出", err, "12-host-resumed.json")
+
+	// ── 13. A window session Alcove crashed with, continued ──────────────
+	// A second Shell on the same data loads the task as a crashed Alcove
+	// would after a restart: the program was running, no follower of it
+	// read the run's end.
+	s.mu.Lock()
+	xtk := s.newTerminal(v, termsess.Claude, false, "")
+	s.mu.Unlock()
+	err = wait("claude to start", func() bool { return xtk.term.sessionStarted })
+	stop(err)
+	crashRepo := xtk.meta.Terminal.RepoSession
+	tsend(xtk, "崩溃前一句")
+	err = wait("the turn", func() bool {
+		return hasEntry(xtk, events.Assistant, "收到：崩溃前一句") && status(xtk) == "空闲"
+	})
+	if err == nil {
+		err = waitFor("the turn in the ledger", func() bool {
+			pg, err := read(crashRepo, "")
+			return err == nil && messages(pg)["assistant:收到：崩溃前一句"] == 1
+		})
+	}
+	s.saves.pending.Wait()
+	var s2 *Shell
+	var tt2 *ui.Tester
+	var v2 *wsView
+	var c2 *taskView
+	wait2 := func(what string, cond func() bool) error {
+		for deadline := time.Now().Add(30 * time.Second); ; {
+			s2.mu.Lock()
+			ok := cond()
+			s2.mu.Unlock()
+			tt2.Frame()
+			if ok {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("timed out waiting for %s", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	var recovered, crashEnd page
+	if err == nil {
+		s2 = New(a)
+		s2.Load()
+		tt2 = ui.NewTester(s2.View, 1280, 860)
+		s2.reload()
+		s2.mu.Lock()
+		v2 = s2.view(ws.ID)
+		for _, tk := range v2.tasks {
+			if tk.meta.ID == xtk.meta.ID {
+				c2 = tk
+			}
+		}
+		if c2 == nil || c2.term == nil || !c2.meta.Terminal.Exited || c2.meta.Terminal.RepoSession != crashRepo {
+			err = fmt.Errorf("the reloaded task: %+v", c2)
+		} else {
+			s2.launchTerminal(v2, c2, true, false, "")
+		}
+		s2.mu.Unlock()
+	}
+	if err == nil {
+		err = wait2("the crashed run's end in the ledger", func() bool { return heard(crashRepo, "end") })
+	}
+	newCrash := ""
+	if err == nil {
+		err = wait2("the continued run", func() bool { return c2.term.term != nil && c2.term.sessionStarted })
+		newCrash = c2.meta.Terminal.RepoSession
+	}
+	if err == nil {
+		crashEnd, err = read(crashRepo, "13-crash-old.json")
+	}
+	if err == nil {
+		s2.mu.Lock()
+		s2.terminalSend(v2, c2, "崩溃后一句")
+		s2.mu.Unlock()
+		err = wait2("the continued turn in the ledger", func() bool {
+			pg, err := read(newCrash, "")
+			return err == nil && messages(pg)["assistant:收到：崩溃后一句"] == 1
+		})
+	}
+	if err == nil {
+		recovered, err = read(newCrash, "13-crash-new.json")
+	}
+	if err == nil {
+		switch {
+		case newCrash == "" || newCrash == crashRepo:
+			err = fmt.Errorf("the continued run's repository session %q (old %q)", newCrash, crashRepo)
+		case crashEnd.Manifest["status"] != "done":
+			err = fmt.Errorf("the crashed run ended %v", crashEnd.Manifest["status"])
+		case messages(crashEnd)["user:崩溃后一句"] != 0 || messages(crashEnd)["user:崩溃前一句"] != 1:
+			err = fmt.Errorf("the crashed run's record has %v", messages(crashEnd))
+		case messages(recovered)["user:崩溃前一句"] != 0 || messages(recovered)["user:崩溃后一句"] != 1:
+			err = fmt.Errorf("the continued run's record has %v", messages(recovered))
+		}
+	}
+	if s2 != nil && c2 != nil {
+		s2.mu.Lock()
+		if c2.term.term != nil {
+			s2.hangUp(v2, c2)
+		}
+		s2.mu.Unlock()
+		if newCrash != "" {
+			if e := wait2("the continued run's end", func() bool { return heard(newCrash, "end") }); err == nil {
+				err = e
+			}
+		}
+		s2.saves.pending.Wait()
+		s2.inboxSaves.Wait()
+	}
+	s.mu.Lock()
+	s.hangUp(v, xtk)
+	s.mu.Unlock()
+	r.step("13", "窗口终端会话跑着时 Alcove 崩溃，重启后「继续」：没人读到结尾的上一轮先在自己的仓库 sessionId 下结束（status=done），再换新的 sessionId；上一轮的记录没有新一轮的条目，新记录也没有上一轮的", err, "13-crash-old.json", "13-crash-new.json")
 }
 
 // onlyDiff checks a session that uploads only its manifest and the diff of

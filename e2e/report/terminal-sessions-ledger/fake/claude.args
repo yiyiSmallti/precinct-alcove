@@ -1,0 +1,12 @@
+claude --session-id 2445f846-7b42-48c9-8030-8d974b36fa59 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-04d2ebb215ec46aa/settings.json
+/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/bin/claude -p --resume 2445f846-7b42-48c9-8030-8d974b36fa59 任务里说一句
+claude --resume 2445f846-7b42-48c9-8030-8d974b36fa59 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-04d2ebb215ec46aa/settings.json
+/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/bin/claude -p --resume 2445f846-7b42-48c9-8030-8d974b36fa59 回到任务
+claude --session-id f64ad3b0-c439-417b-a89b-b5077ba33b33 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-0bdca7b6a4278c56/settings.json
+claude --session-id f5af5dad-4138-45b5-b5a5-b6796f045e98 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-4fa19e869a036adc/settings.json
+claude --session-id d6705028-daac-4501-a724-1ae8a48dd6a7 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-809b3b1d5d619436/settings.json
+claude --resume d6705028-daac-4501-a724-1ae8a48dd6a7 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-809b3b1d5d619436/settings.json
+claude --session-id f9b1def7-c0fe-4296-a51f-aec90a9aed65 --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-1ba53022693cab00/settings.json
+claude --resume 5e6fba4b-6a6b-4207-8833-d49a331d474b --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-1ba53022693cab00/settings.json
+claude --session-id f81b93f7-3897-46ae-a359-c76e2f0d5f5f --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-f5ac1f150e9607a1/settings.json
+claude --resume f81b93f7-3897-46ae-a359-c76e2f0d5f5f --settings /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/TestTerminalSessionsLedgerEndToEnd3469530105/001/data/terminals/term-f5ac1f150e9607a1/settings.json

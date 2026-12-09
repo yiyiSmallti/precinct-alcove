@@ -142,6 +142,17 @@ func (h *HostTerminals) Resume(ctx context.Context, wsID, sessionID string) erro
 		delete(h.resuming, sessionID)
 		h.mu.Unlock()
 	}()
+	// The last run's end first: its follower's last read and its ledger
+	// queue (its end, with its own outcome) finish before this run's start
+	// (bounded, as a window waits for its last follower).
+	if t != nil {
+		done := make(chan struct{})
+		go func() { t.ended.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+		}
+	}
 	meta, ok := h.a.Tasks.Get(wsID, sessionID)
 	if !ok || meta.Terminal == nil {
 		return errors.New("找不到终端会话")
@@ -212,8 +223,16 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	// its program did; one the host's stop cut off is ended now), and this
 	// run is a new repository session, as a window's is. What the
 	// transcript holds already is the last run's: not exported again.
-	var lastRun string
+	var lastRun, lastStatus string
 	if resume {
+		// Ended already, unless the host's stop cut it off (done then: Alcove
+		// ended it) or its end is still on its way (its own outcome).
+		lastStatus = sessexport.StatusDone
+		h.mu.Lock()
+		if old := h.sessions[id]; old != nil && old.exited {
+			lastStatus = sessexport.EndStatus(program == termsess.Shell || old.byAlcove, old.exitCode)
+		}
+		h.mu.Unlock()
 		lastRun = t.repoSession
 		t.repoSession = sessexport.NewID()
 		meta.Terminal.RepoSession = t.repoSession
@@ -265,7 +284,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		last := m
 		last.SessionID = lastRun
 		h.ledgerWrite(t, func() {
-			h.a.ExportTerminalEnd(wsID, id, w.Dir, nil, "", false, true, sessexport.StatusDone, last)
+			h.a.ExportTerminalEnd(wsID, id, w.Dir, nil, "", false, true, lastStatus, last)
 		})
 	}
 	h.ledgerWrite(t, func() { h.a.ExportTerminalStart(wsID, id, m) })
@@ -599,7 +618,9 @@ func (h *HostTerminals) follow(t *hostTerm) {
 			tail = &termsess.Tail{Path: path}
 		}
 		tail.Final = final
-		start := tail.Consumed()
+		// Progress counts a line still being read; positions count only
+		// whole lines (a chunk can end inside one).
+		start, took := tail.Offset(), tail.Consumed()
 		lines, reset, err := tail.Read()
 		if err != nil || len(lines) == 0 && !reset {
 			return false
@@ -647,7 +668,7 @@ func (h *HostTerminals) follow(t *hostTerm) {
 		if changed {
 			h.settle(t, false)
 		}
-		return tail.Consumed() > start || reset
+		return tail.Consumed() > took || reset
 	}
 	for {
 		select {

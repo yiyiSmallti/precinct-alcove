@@ -1,0 +1,37 @@
+PASTE 第一句
+SUBMIT 第一句
+PASTE 命令 跑一下
+SUBMIT 命令 跑一下
+PASTE 要权限的一步
+SUBMIT 要权限的一步
+PRINT 任务里说一句
+PASTE 终端里要权限
+SUBMIT 终端里要权限
+PRINT 回到任务
+PASTE 改文件 一句
+SUBMIT 改文件 一句
+PASTE 清空前一句
+SUBMIT 清空前一句
+PASTE /clear
+SUBMIT /clear
+PASTE 清空后一句
+SUBMIT 清空后一句
+PASTE 退出
+SUBMIT 退出
+PASTE 卡住前一句
+SUBMIT 卡住前一句
+PASTE 宿主第一句
+SUBMIT 宿主第一句
+PASTE /clear
+SUBMIT /clear
+PASTE 等待 宿主
+SUBMIT 等待 宿主
+PASTE 退出
+SUBMIT 退出
+PASTE 继续后一句
+SUBMIT 继续后一句
+ESC
+PASTE 崩溃前一句
+SUBMIT 崩溃前一句
+PASTE 崩溃后一句
+SUBMIT 崩溃后一句
