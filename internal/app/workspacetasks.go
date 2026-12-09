@@ -159,6 +159,27 @@ func pluginSlug(plugin string) string {
 	return r.Replace(plugin)
 }
 
+// checkTaskShape checks a task.start's worktree, branch and base, here and
+// on a device a task is handed to.
+func checkTaskShape(req sidecar.TaskRequest) error {
+	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
+		return invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+	}
+	if req.Branch != "" && !issueBranch.MatchString(req.Branch) {
+		return invalidParams("branch 必须是 issue- 开头的分支名")
+	}
+	switch req.Base {
+	case "", baseHead:
+	case baseRemoteDefault:
+		if req.Worktree == "" {
+			return invalidParams("base remote-default 要和 worktree 一起用")
+		}
+	default:
+		return invalidParams("base 只能是 head 或 remote-default")
+	}
+	return nil
+}
+
 // startTask is the sidecars' task.start.
 func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequest) (sidecar.TaskStart, error) {
 	sid := TaskSessionID(plugin, req.ID)
@@ -168,6 +189,9 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	// Another device of the user's runs it (ADR 0019 决定 3); the executor
 	// and the tier are that device's to check.
 	if req.Device != "" && req.Device != a.Identity.ID {
+		if err := checkTaskShape(req); err != nil {
+			return sidecar.TaskStart{}, err
+		}
 		return a.dispatchStart(ctx, plugin, req, sid)
 	}
 	if req.CardID != "" {
@@ -187,26 +211,14 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 		}
 		rtKind = kind
 	}
-	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
-		return sidecar.TaskStart{}, invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
-	}
-	if req.Branch != "" && !issueBranch.MatchString(req.Branch) {
-		return sidecar.TaskStart{}, invalidParams("branch 必须是 issue- 开头的分支名")
+	if err := checkTaskShape(req); err != nil {
+		return sidecar.TaskStart{}, err
 	}
 	// The tier only narrows (ADR 0018 决定 3): a plugin's task runs at most at
 	// the user's default for new tasks, the tier its requester works at.
 	tier, why := a.taskPermission(req.Permission)
 	if why != "" {
 		return sidecar.TaskStart{Reason: why}, nil
-	}
-	switch req.Base {
-	case "", baseHead:
-	case baseRemoteDefault:
-		if req.Worktree == "" {
-			return sidecar.TaskStart{}, invalidParams("base remote-default 要和 worktree 一起用")
-		}
-	default:
-		return sidecar.TaskStart{}, invalidParams("base 只能是 head 或 remote-default")
 	}
 	// Asked again after the plugin restarted: the answer stands, and a
 	// start that failed is tried again.
@@ -309,7 +321,17 @@ func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskReques
 // A failed disk write can leave an unstarted grant without its task. Save
 // the worktree reference before the first prompt, including on a retry.
 func (a *App) recordGrantedTask(g TaskGrant, title string) error {
-	if _, ok := a.Tasks.Get(g.Workspace, g.Session); ok {
+	if t, ok := a.Tasks.Get(g.Workspace, g.Session); ok {
+		// Listed already (the shell adds an agreed task right away), maybe
+		// without its worktree: fill it in, or the first prompt refuses
+		// the task as deleted.
+		if t.Worktree != nil || g.WorktreeInfo == nil {
+			return nil
+		}
+		t.Worktree = g.WorktreeInfo
+		if err := a.Tasks.Put(g.Workspace, t); err != nil {
+			return fmt.Errorf("recording the task: %w", err)
+		}
 		return nil
 	}
 	t := tasks.Task{ID: g.Session, Title: title, Source: g.Plugin, Runtime: alrt.NormalizeKind(g.Runtime), Worktree: g.WorktreeInfo, Permission: g.Permission, CreatedAt: g.At, UpdatedAt: g.At}
