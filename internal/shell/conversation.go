@@ -477,6 +477,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
+	s.fullConfirm(c, pal, v, tk)
 	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, send, immediate, stop, func() { s.runControls(c, pal, v, tk) }, disabled)
 }
 
