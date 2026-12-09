@@ -310,7 +310,8 @@ func launchEnv(spec LaunchSpec) []string {
 		env = append(env, kv)
 	}
 	roots := func(key string) bool {
-		return strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS")
+		return strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") ||
+			strings.EqualFold(key, "ALCOVE_PLUGIN_READ_DIRS")
 	}
 	base := os.Environ()
 	if spec.ClearProxyEnv {
@@ -324,14 +325,20 @@ func launchEnv(spec LaunchSpec) []string {
 	}
 	for _, kv := range spec.Env {
 		key, _, _ := strings.Cut(kv, "=")
-		if strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || (spec.Mode == "native" && roots(key)) {
+		// The package roots a native executor may read are the host's
+		// alone; so is every root of a native one (a provider's own value
+		// must not reach it).
+		if strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_READ_DIRS") || (spec.Mode == "native" && roots(key)) {
 			continue
 		}
 		add(kv)
 	}
 	for _, kv := range spec.HostEnv {
 		key, _, _ := strings.Cut(kv, "=")
-		if spec.Mode != "native" || !roots(key) {
+		// A native executor gets the enabled plugins' skill folders and their
+		// packages to read (Charter ADR 0011 决定 7), never the package list
+		// a managed runtime loads plugins from.
+		if spec.Mode != "native" || !strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") {
 			add(kv)
 		}
 	}

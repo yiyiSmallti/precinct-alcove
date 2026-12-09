@@ -260,7 +260,12 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case linked != nil && linked.meta.HeldBy == tk.meta.ID:
 				noteBar(c, pal, icTerminal, fmt.Sprintf("你在终端里接手了任务「%s」：期间它不接收别的输入。结束或「转成任务」后交还给它。", taskTitle(linked)), "", nil)
 			}
-			s.slashMenu(c, pal, tk)
+			s.slashMenu(c, pal, &tk.input, func() ([]termsess.Command, string) {
+				if ts.cmdLoading {
+					return s.termCommands(tk), "正在读取命令…"
+				}
+				return s.termCommands(tk), ""
+			})
 			s.attachments(c, pal, tk)
 			var onStop func()
 			if tk.session.Running() && ts.term != nil {
@@ -576,6 +581,10 @@ func (s *Shell) workspacePlus(c *ui.Context, pal *palette, v *wsView) {
 		if m.Item("新任务").Chosen() {
 			s.newTask(v.ws.ID)
 		}
-		s.newSessionMenu(m, v)
+		// Terminal sessions start on this device only; another device's
+		// workspace gets none from here.
+		if !s.isRemote() {
+			s.newSessionMenu(m, v)
+		}
 	})
 }

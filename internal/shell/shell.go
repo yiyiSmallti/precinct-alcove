@@ -46,7 +46,9 @@ type Shell struct {
 	// thumbs are decoded pictures: of an image file by its path, of a
 	// user message's images by its entry.
 	thumbs map[any][]ui.ImageSource
-	App    *app.App
+	// slashes are the task composers' 「/」 commands, by composer.
+	slashes map[*string]*runtimeSlash
+	App     *app.App
 	// inboxSaves counts conversation views still being written, so tests can
 	// wait for them before their data directory goes.
 	inboxSaves sync.WaitGroup
@@ -191,6 +193,12 @@ type wsView struct {
 	previewCancel context.CancelFunc
 }
 
+// queuedMsg is a user message waiting to be sent after the running turn ends.
+type queuedMsg struct {
+	id   string
+	text string
+}
+
 // taskView is one task: a session of the workspace.
 type taskView struct {
 	meta      tasks.Task
@@ -202,6 +210,15 @@ type taskView struct {
 	starting     bool
 	stopping     bool
 	err          string
+	// queued holds user messages queued while a turn is running, drained FIFO
+	// when the turn completes normally.
+	queued []queuedMsg
+	// steering holds messages sent immediately (mode:"steer") while running
+	// that are waiting for their user/message event.
+	steering []string
+	// pendingImmediate holds a message waiting to be sent right after the
+	// running turn stops, for runtimes that do not support mid-turn steer.
+	pendingImmediate string
 	// confirmDiscard is set after removing the task was refused for its
 	// unmerged worktree: the menu then offers to discard the changes.
 	confirmDiscard bool
@@ -532,7 +549,7 @@ func (s *Shell) onExitLocal(k alrt.Key, runtimeID string, err error) {
 		if stopped {
 			s.saveTranscript(v, t)
 		}
-		t.stopping = false
+		t.recoverOnExit()
 	}
 	// Requests of the gone runtime can no longer be answered.
 	keptA := v.approvals[:0]

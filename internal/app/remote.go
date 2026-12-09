@@ -555,6 +555,20 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		return a.listDirs(req.Path)
 
+	case mesh.MethodRuntimeCommands:
+		var req mesh.RuntimeCommandsRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if _, err := a.Workspaces.Find(req.WorkspaceID); err != nil {
+			return nil, err
+		}
+		out := mesh.RuntimeCommandsResponse{Commands: []mesh.RuntimeCommand{}}
+		for _, c := range a.RuntimeCommands(req.WorkspaceID, req.SessionID, req.RuntimeKind) {
+			out.Commands = append(out.Commands, mesh.RuntimeCommand{Name: c.Name, Description: c.Description, Skill: c.Skill})
+		}
+		return out, nil
+
 	case mesh.MethodWorkspaceRemove:
 		var req mesh.WorkspaceIDRequest
 		if err := json.Unmarshal(params, &req); err != nil {
@@ -642,7 +656,11 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			// freshly launched after idle exit, stop, or restart.
 			_ = proc.Resume(ctx, sid)
 		}
-		if _, err := proc.PromptText(ctx, sid, req.Text); err != nil {
+		var promptOpts alrt.PromptOptions
+		if req.Mode == "steer" || req.Mode == "queue" {
+			promptOpts.Mode = req.Mode
+		}
+		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": req.Text}}, promptOpts); err != nil {
 			return nil, err
 		}
 		return mesh.TaskSendResponse{

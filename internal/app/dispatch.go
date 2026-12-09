@@ -272,6 +272,9 @@ func (a *App) acceptDispatch(ctx context.Context, peer mesh.TrustedPeer, req mes
 	// The task's id here carries the sending device's, so two devices'
 	// tasks of the same id are two tasks.
 	req.Request.ID = dispatchTag(peer.DeviceID) + req.Request.ID
+	if req.Request.LayerFrom != "" {
+		req.Request.LayerFrom = dispatchTag(peer.DeviceID) + req.Request.LayerFrom
+	}
 	sid := TaskSessionID(req.Plugin, req.Request.ID)
 	if !pluginSessionID.MatchString(sid) {
 		return sidecar.TaskStart{}, fmt.Errorf("%w: a task id may hold letters, digits and . _ : - only", sidecar.ErrNotPermitted)

@@ -530,6 +530,16 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 	if err != nil {
 		return nil, err
 	}
+	// A draft on the add-contact page leaves it before its files change: a
+	// step below may fail, and the page's stamp must not confirm files that
+	// were never checked and test-run.
+	if st.Stage == bots.StageProposed {
+		st.Stage, st.Updated = bots.StageConfirmed, a.now()
+		if err := a.Workshop.SaveState(st); err != nil {
+			return nil, err
+		}
+		a.botsChanged()
+	}
 	// Big scripts are the coding bot's (design 7, 写代码的界线).
 	files := map[string]string{}
 	var asks []scriptAsk
@@ -626,8 +636,8 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 
 // draftWorkspace is the workspace the coding bot writes a draft's scripts
 // in: a clone of the draft repository under the folder of tasks outside a
-// project (the data directory cannot hold a workspace), pulled up to date
-// when it is there already.
+// project (the data directory cannot hold a workspace); when it is there
+// already, the draft is merged into it.
 func (a *App) draftWorkspace(ctx context.Context, id, name string) (*workspace.Workspace, error) {
 	scratch := a.ScratchDir()
 	if scratch == "" {
@@ -641,16 +651,33 @@ func (a *App) draftWorkspace(ctx context.Context, id, name string) (*workspace.W
 		return nil, err
 	}
 	dir := filepath.Join(scratch, "造 bot", id)
-	args := []string{"clone", "-q", a.Workshop.Dir(id), dir}
+	run := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, git, args...)
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-		args = []string{"-C", dir, "pull", "-q", "--ff-only", "--no-rebase"}
+		// The two histories part once a delivery is in: the coding bot
+		// commits here, and the draft takes the delivered files back as
+		// commits of its own. The draft is the newer side (it has every
+		// delivery taken back plus 造 bot's own changes since), so it is
+		// merged in and wins where both changed the same lines; what only
+		// the workspace has stays for the coding bot.
+		if err := run("-C", dir, "fetch", "-q", "origin", "HEAD"); err != nil {
+			return nil, err
+		}
+		if err := run("-C", dir, "-c", "user.name=造 bot", "-c", "user.email=maker@alcove.local", "-c", "commit.gpgsign=false",
+			"merge", "-q", "--no-edit", "-X", "theirs", "-m", "合入草稿区", "FETCH_HEAD"); err != nil {
+			_ = run("-C", dir, "merge", "--abort")
+			return nil, err
+		}
 	} else if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, err
-	}
-	cmd := exec.CommandContext(ctx, git, args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
+	} else if err := run("clone", "-q", a.Workshop.Dir(id), dir); err != nil {
+		return nil, err
 	}
 	if w, err := a.Workspaces.ByDir(dir); err != nil || w != nil {
 		return w, err
