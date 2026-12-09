@@ -140,6 +140,9 @@ func TestHostTerminalClaude(t *testing.T) {
 		return strings.Contains(string(b), "hook=allow")
 	})
 	wait("the turn after the answer", func() bool { return said("收到：权限 清一下") })
+	if b, _ := os.ReadFile(filepath.Join(a.TerminalDir(sid), "decisions.jsonl")); !strings.Contains(string(b), `"outcome":"allow"`) || !strings.Contains(string(b), `"answeredIn":"alcove"`) {
+		t.Fatalf("the decision is not kept: %s", b)
+	}
 
 	// AskUserQuestion goes to the window as a question; the pick reaches claude.
 	send("提问一下")
@@ -180,4 +183,13 @@ func TestHostTerminalClaude(t *testing.T) {
 	}
 	send("还在吗")
 	wait("a turn after the stop", func() bool { return said("收到：还在吗") })
+
+	// Removing the workspace ends its session.
+	if err := a.RemoveWorkspace(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	wait("the session to end with its workspace", func() bool {
+		infos := terms.RemoteTerminalInfos()
+		return len(infos) == 1 && !infos[0].Alive
+	})
 }

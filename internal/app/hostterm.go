@@ -210,6 +210,15 @@ func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
 		}
 	}()
 	out, err := h.a.remote.Approve(ctx, "terminal:"+t.id, req)
+	// Kept as a window's terminal session keeps its decisions (decisions.jsonl of the session).
+	outcome := "deny"
+	if err == nil && out == alrt.AllowedOnce {
+		outcome = "allow"
+	}
+	if err == nil {
+		t.rec.Decide(termsess.Decision{Time: time.Now().UTC(), WorkspaceID: t.ws, SessionID: t.id, RequestID: req.RequestID,
+			Tool: tool, Input: payload.Input, Outcome: outcome, AnsweredIn: "alcove", Device: h.a.Identity.Device})
+	}
 	if err != nil {
 		hk.Abstain() // the TUI asks itself
 	} else {
@@ -590,6 +599,22 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 		}
 	}()
 	return resp, nil
+}
+
+// HangUpWorkspace ends the sessions running in workspace wsID, when it is
+// removed.
+func (h *HostTerminals) HangUpWorkspace(wsID string) {
+	h.mu.Lock()
+	var ts []*hostTerm
+	for _, t := range h.sessions {
+		if t.ws == wsID && !t.exited {
+			ts = append(ts, t)
+		}
+	}
+	h.mu.Unlock()
+	for _, t := range ts {
+		t.term.Close()
+	}
 }
 
 // Workspace is the workspace of the session a "terminal:<id>" runtime id

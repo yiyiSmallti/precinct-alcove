@@ -745,6 +745,10 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 	}
 	a.clearWorkspacePins(id)
 	a.Runtimes.StopWorkspace(w.Profile, w.Dir)
+	// Terminal sessions the resident host runs there end too.
+	if ht, ok := a.Terminals.(*HostTerminals); ok {
+		ht.HangUpWorkspace(id)
+	}
 	a.closeWorkspace(w.Profile, w.Dir)
 	a.removeWorkspaceWorktrees(w)
 	if err := a.Workspaces.Remove(id); err != nil {
