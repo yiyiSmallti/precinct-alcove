@@ -35,7 +35,8 @@ type BotDraft struct {
 	Started time.Time
 }
 
-type liveDraft struct {
+// liveCall is a tool call a bot's brain is streaming.
+type liveCall struct {
 	key     string // runtime/session/turn/step/index of the call
 	runtime string
 	session string
@@ -45,11 +46,16 @@ type liveDraft struct {
 	gen     int
 }
 
+func (c *liveCall) reply() bool { return strings.HasSuffix(c.name, replyTool) }
+
 type botLive struct {
 	mu sync.Mutex
 	// bots maps a runtime id to the bot whose brain it is ("" for none).
-	bots   map[string]string
-	drafts map[string]*liveDraft // by bot
+	bots map[string]string
+	// calls are the tool calls being streamed, by key; drafts the reply
+	// each bot is writing, one of them.
+	calls  map[string]*liveCall
+	drafts map[string]*liveCall
 	gen    int
 	// stale are the brain runtimes to restart once idle: their bot's
 	// model changed while they were busy (refreshBotRuntime).
@@ -61,13 +67,16 @@ func (a *App) BotDraft(bot string) (BotDraft, bool) {
 	a.botLive.mu.Lock()
 	defer a.botLive.mu.Unlock()
 	d := a.botLive.drafts[bot]
-	if d == nil || !strings.HasSuffix(d.name, replyTool) {
+	if d == nil {
 		return BotDraft{}, false
 	}
 	return d.draft, true
 }
 
-// liveBot is the bot whose brain runtime id is, "" for any other runtime.
+// liveBot is the bot whose brain runtime id is, "" for any other runtime:
+// a brain runs in its bot's folder, bots/<id> (bot-org/bots/<id> for the
+// organisation's), never in a worktree. Only the path is looked at: this
+// runs on every streamed tool call of every runtime.
 func (a *App) liveBot(id string) string {
 	a.botLive.mu.Lock()
 	bot, known := a.botLive.bots[id]
@@ -79,15 +88,14 @@ func (a *App) liveBot(id string) string {
 	if p == nil {
 		return ""
 	}
-	if a.Bots != nil && p.Spec.Worktree == "" {
+	if p.Spec.Worktree == "" {
 		dir := filepath.Clean(p.Spec.Cwd)
-		list, _ := a.Bots.List()
-		list = append(list, a.orgLocalBots(a.botPolicy())...)
-		for _, b := range list {
-			if b.Dir != "" && filepath.Clean(b.Dir) == dir {
-				bot = b.ID
-				break
-			}
+		parent, base := filepath.Dir(dir), filepath.Base(dir)
+		switch {
+		case a.Bots != nil && parent == filepath.Clean(a.Bots.Dir):
+			bot = base
+		case a.OrgBots != nil && parent == filepath.Clean(a.OrgBots.Dir):
+			bot = orgContactID(base)
 		}
 	}
 	a.botLive.mu.Lock()
@@ -150,73 +158,84 @@ func (a *App) botLiveEvent(id string, e alrt.Event) {
 	}
 	key := fmt.Sprintf("%s/%s/%d/%d/%d", id, env.SessionID, d.Turn, d.Step, d.Chunk.Index)
 	a.botLive.mu.Lock()
-	if a.botLive.drafts == nil {
-		a.botLive.drafts = map[string]*liveDraft{}
+	if a.botLive.calls == nil {
+		a.botLive.calls = map[string]*liveCall{}
+		a.botLive.drafts = map[string]*liveCall{}
 	}
-	ld := a.botLive.drafts[bot]
-	if ld == nil || ld.key != key {
-		if d.Chunk.Name != "" && !strings.HasSuffix(d.Chunk.Name, replyTool) {
-			a.botLive.mu.Unlock()
-			return // another tool; a reply being written stays
-		}
+	// Each call keeps its own name and arguments: a later chunk of another
+	// tool, named or not, never touches the reply being written.
+	c := a.botLive.calls[key]
+	if c == nil {
 		a.botLive.gen++
-		ld = &liveDraft{key: key, runtime: id, session: env.SessionID, gen: a.botLive.gen, draft: BotDraft{Bot: bot, Started: time.Now()}}
-		a.botLive.drafts[bot] = ld
+		c = &liveCall{key: key, runtime: id, session: env.SessionID, gen: a.botLive.gen, draft: BotDraft{Bot: bot, Started: time.Now()}}
+		a.botLive.calls[key] = c
 	}
-	if d.Chunk.Name != "" {
-		ld.name = d.Chunk.Name
+	named := c.name == "" && d.Chunk.Name != ""
+	if named {
+		c.name = d.Chunk.Name
 	}
-	ld.args.WriteString(d.Chunk.ArgumentsDelta)
-	text := partialStringField(ld.args.String(), "text")
-	changed := text != ld.draft.Text || d.Chunk.Name != ""
-	ld.draft.Text = text
-	show := strings.HasSuffix(ld.name, replyTool)
-	if !show {
-		if ld.name != "" {
-			delete(a.botLive.drafts, bot) // turned out to be another tool
-		}
+	c.args.WriteString(d.Chunk.ArgumentsDelta)
+	if !c.reply() {
 		a.botLive.mu.Unlock()
 		return
 	}
-	draft := ld.draft
+	text := partialStringField(c.args.String(), "text")
+	changed := named || text != c.draft.Text || a.botLive.drafts[bot] != c
+	c.draft.Text = text
+	a.botLive.drafts[bot] = c
+	draft := c.draft
 	a.botLive.mu.Unlock()
 	if changed && a.OnBotDraft != nil {
 		a.OnBotDraft(bot, &draft)
 	}
 }
 
-// settleDrafts lets the drafts of a session that finished a step wait
-// draftLinger for their messages.
+// settleDrafts ends the calls of a session that finished a step: a reply
+// among them waits draftLinger for its message, the rest go now.
 func (a *App) settleDrafts(runtime, session string) {
 	a.botLive.mu.Lock()
-	var gens []int
+	shown := map[*liveCall]bool{}
 	for _, d := range a.botLive.drafts {
-		if d.runtime == runtime && d.session == session {
-			gens = append(gens, d.gen)
+		shown[d] = true
+	}
+	var gens []int
+	for key, c := range a.botLive.calls {
+		if c.runtime != runtime || c.session != session {
+			continue
+		}
+		if shown[c] {
+			gens = append(gens, c.gen)
+		} else {
+			delete(a.botLive.calls, key)
 		}
 	}
 	a.botLive.mu.Unlock()
 	for _, g := range gens {
 		time.AfterFunc(draftLinger, func() {
-			a.dropDrafts(func(d *liveDraft) bool { return d.gen == g })
+			a.dropDrafts(func(c *liveCall) bool { return c.gen == g })
 		})
 	}
 }
 
 // dropBotDraft ends a bot's draft: its message has come.
 func (a *App) dropBotDraft(bot string) {
-	a.dropDrafts(func(d *liveDraft) bool { return d.draft.Bot == bot })
+	a.dropDrafts(func(c *liveCall) bool { return c.draft.Bot == bot })
 }
 
-func (a *App) dropDrafts(match func(*liveDraft) bool) {
+// dropDrafts forgets the calls match picks, and tells the window of the
+// replies among them that were shown.
+func (a *App) dropDrafts(match func(*liveCall) bool) {
 	a.botLive.mu.Lock()
 	var gone []string
-	for bot, d := range a.botLive.drafts {
-		if match(d) {
+	for bot, c := range a.botLive.drafts {
+		if match(c) {
 			delete(a.botLive.drafts, bot)
-			if strings.HasSuffix(d.name, replyTool) {
-				gone = append(gone, bot)
-			}
+			gone = append(gone, bot)
+		}
+	}
+	for key, c := range a.botLive.calls {
+		if match(c) {
+			delete(a.botLive.calls, key)
 		}
 	}
 	a.botLive.mu.Unlock()
@@ -233,7 +252,7 @@ func (a *App) forgetLiveRuntime(id string) {
 	delete(a.botLive.bots, id)
 	delete(a.botLive.stale, id)
 	a.botLive.mu.Unlock()
-	a.dropDrafts(func(d *liveDraft) bool { return d.runtime == id })
+	a.dropDrafts(func(c *liveCall) bool { return c.runtime == id })
 }
 
 // partialStringField is the value, as far as it has come, of the string
