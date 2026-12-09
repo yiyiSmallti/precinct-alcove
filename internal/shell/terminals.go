@@ -466,6 +466,9 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	ts.launching = false
+	// Approvals the last run left unsettled (its follower's last word came
+	// after this start) are that run's: unknown.
+	s.flushPending(v, tk)
 	defer func() {
 		if ts.term == nil {
 			// It did not start: a task it was to take is the task's again.
@@ -812,9 +815,18 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 			// transcript that keeps growing must not hold the end).
 			for n := 0; n < 256 && read(); n++ {
 			}
-			// After the last lines (posted by read, in order): the end of
+			// After the last lines (posted by read, in order): approvals
+			// whose outcome the transcript never told, then the end of
 			// this run in the session ledger.
-			s.post(func() { s.withLocalState(func() { s.exportTerminalEnd(v, tk) }) })
+			s.post(func() {
+				s.withLocalState(func() {
+					if ts.term == nil && !ts.launching {
+						s.resolvePending(v, tk)
+						s.flushPending(v, tk)
+					}
+					s.exportTerminalEnd(v, tk)
+				})
+			})
 			return
 		case <-tick.C:
 			read()
@@ -1155,6 +1167,18 @@ func (s *Shell) terminalExited(v *wsView, tk *taskView, gen int, code int) {
 	s.endTerminal(v, tk, code)
 }
 
+// flushPending records the approvals answered in the terminal whose
+// outcome the transcript never told as unknown.
+func (s *Shell) flushPending(v *wsView, tk *taskView) {
+	ts := tk.term
+	for _, p := range ts.pending {
+		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
+			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
+		s.termDecide(v, tk, d)
+	}
+	ts.pending = nil
+}
+
 // endTerminal records that the session's program ended with code, keeping
 // its scrollback, and drops what waited on it.
 func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
@@ -1196,12 +1220,12 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	}
 	v.approvals = kept
 	dropTermQuestions(v, tk)
-	for _, p := range ts.pending {
-		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
-			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
-		s.termDecide(v, tk, d)
+	if tk.meta.Terminal.Program == termsess.Shell {
+		s.flushPending(v, tk)
 	}
-	ts.pending = nil
+	// Otherwise the transcript may still hold the outcome of an approval
+	// answered just before the program ended: followTranscript settles the
+	// pending ones after its last read.
 	meta := tk.meta.Terminal
 	meta.Exited, meta.ExitCode, meta.EndedAt = true, code, time.Now().UTC()
 	tk.session.Status = "idle"

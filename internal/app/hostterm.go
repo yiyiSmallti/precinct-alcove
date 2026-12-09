@@ -18,6 +18,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -133,6 +134,8 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	h.mu.Lock()
 	h.sessions[id] = t
 	h.mu.Unlock()
+	// The session ledger (ADR 0013 S5), as a window's terminal session.
+	h.a.ExportTerminalStart(wsID, id, t.ledgerMeta())
 	t.ended.Add(1) // follow
 	go h.follow(t)
 	// Codex names its session at its first turn, so no hook says it is up:
@@ -244,6 +247,9 @@ func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
 	if err == nil {
 		t.rec.Decide(termsess.Decision{Time: time.Now().UTC(), WorkspaceID: t.ws, SessionID: t.repoSession, RequestID: req.RequestID,
 			Tool: tool, Input: payload.Input, Outcome: outcome, AnsweredIn: "alcove", Device: h.a.Identity.Device})
+		h.a.ExportTerminalDecision(t.ws, t.id, termsess.Decision{Time: time.Now().UTC(), WorkspaceID: t.ws, SessionID: t.repoSession,
+			RequestID: req.RequestID, Tool: tool, Input: payload.Input, Outcome: outcome, AnsweredIn: "alcove", Device: h.a.Identity.Device},
+			req.Reason, t.ledgerMeta())
 	}
 	if err != nil {
 		hk.Abstain() // the TUI asks itself
@@ -385,7 +391,9 @@ func (h *HostTerminals) follow(t *hostTerm) {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	var tail *termsess.Tail
-	read := func() {
+	// read takes the transcript's next chunk and reports whether it got
+	// anything; final is the read after the program ended.
+	read := func(final bool) bool {
 		h.mu.Lock()
 		path := t.transcript
 		h.mu.Unlock()
@@ -398,14 +406,15 @@ func (h *HostTerminals) follow(t *hostTerm) {
 			}
 		}
 		if path == "" {
-			return
+			return false
 		}
 		if tail == nil || tail.Path != path {
 			tail = &termsess.Tail{Path: path}
 		}
+		start := tail.Offset()
 		lines, reset, err := tail.Read()
 		if err != nil || len(lines) == 0 && !reset {
-			return
+			return false
 		}
 		h.mu.Lock()
 		if reset {
@@ -418,8 +427,13 @@ func (h *HostTerminals) follow(t *hostTerm) {
 			}
 		}
 		var snap events.Snapshot
+		var finished []events.Entry
 		if changed {
 			snap = conversationSnapshot(t)
+			// The ledger takes the finished entries at a turn's end.
+			if t.status != "running" || final {
+				finished = finishedEntries(t.conv.Entries)
+			}
 		}
 		info := h.info(t)
 		h.mu.Unlock()
@@ -427,16 +441,54 @@ func (h *HostTerminals) follow(t *hostTerm) {
 			t.rec.SaveConversation(snap)
 			h.a.BroadcastTerminalUpdate(t.ws, t.id, info, &snap)
 		}
+		if len(finished) > 0 {
+			h.a.ExportTerminalEntries(t.ws, t.id, 0, finished, t.ledgerMeta(), sessexport.StatusIdle)
+		}
+		return tail.Offset() > start || reset
 	}
 	for {
 		select {
 		case <-t.stop:
-			read()
+			// All the program wrote (a far-behind read takes several
+			// chunks, bounded), then the end of the session in the ledger.
+			for n := 0; n < 256 && read(true); n++ {
+			}
+			h.mu.Lock()
+			finished := finishedEntries(t.conv.Entries)
+			h.mu.Unlock()
+			if t.program != termsess.Shell && len(finished) > 0 {
+				h.a.ExportTerminalEntries(t.ws, t.id, 0, finished, t.ledgerMeta(), sessexport.StatusIdle)
+			}
+			h.a.ExportTerminalEnd(t.ws, t.id, t.dir, nil, t.program == termsess.Shell, true, t.ledgerMeta())
 			return
 		case <-tick.C:
-			read()
+			read(false)
 		}
 	}
+}
+
+// ledgerMeta is what the session ledger records of t.
+func (t *hostTerm) ledgerMeta() sessexport.Meta {
+	m := sessexport.Meta{SessionID: t.repoSession, Runtime: t.program, Title: termsess.Title(t.program), Kind: "terminal"}
+	if t.program == termsess.Shell {
+		m.Kind = "shell"
+	}
+	return m
+}
+
+// finishedEntries is the finished prefix of a conversation's entries, as
+// the ledger takes them (no streaming text, no tool still running).
+func finishedEntries(es []*events.Entry) []events.Entry {
+	var out []events.Entry
+	for _, e := range es {
+		if e.Streaming || e.Kind == events.Tool && !e.Done {
+			break
+		}
+		c := *e
+		c.Key, c.Streaming = "", false
+		out = append(out, c)
+	}
+	return out
 }
 
 // conversationSnapshot is t's conversation as remote controllers read it.

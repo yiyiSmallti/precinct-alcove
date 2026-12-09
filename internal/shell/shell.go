@@ -1109,7 +1109,11 @@ func (s *Shell) saveSettings(st app.Settings) {
 		}()
 		return
 	}
+	// Counted with the other saves: quitting (and a test's cleanup) waits
+	// for the write instead of racing it.
+	s.saves.pending.Add(1)
 	go func() {
+		defer s.saves.pending.Done()
 		err := s.App.SaveSettings(st)
 		s.reload()
 		if err != nil {
