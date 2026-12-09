@@ -19,6 +19,10 @@ type Tail struct {
 // rather than all in memory at once.
 const maxRead = 8 << 20
 
+// Offset is where the next complete line starts: the bytes of the lines
+// returned so far, each with its newline.
+func (t *Tail) Offset() int64 { return t.off - int64(len(t.part)) }
+
 // Read returns the new complete lines. reset reports that the file was
 // rewritten: the lines are then from its start.
 func (t *Tail) Read() (lines [][]byte, reset bool, err error) {

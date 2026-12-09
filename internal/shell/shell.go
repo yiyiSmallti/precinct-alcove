@@ -145,6 +145,7 @@ type Shell struct {
 	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
 	saves        transcriptSaves
+	ledger       ledgerQueue // terminal sessions' session-ledger writes, in order
 	prefs        prefsState
 	remote       remoteState
 	// AttachHost and hostID are set on a window of a resident host
