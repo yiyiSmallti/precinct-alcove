@@ -113,4 +113,9 @@ func TestHostTerminalSession(t *testing.T) {
 			t.Fatalf("stop left it running: %+v", infos)
 		}
 	}
+	// The screen as it ended is kept for a later raw view.
+	var hist mesh.TerminalWatchResponse
+	if err := rc2.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: w.ID, SessionID: started.SessionID, Watch: true}, &hist); err != nil || hist.Alive || len(hist.Data) == 0 {
+		t.Fatalf("history after exit: %v alive=%v %d bytes", err, hist.Alive, len(hist.Data))
+	}
 }

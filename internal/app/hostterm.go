@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,8 +32,15 @@ type HostTerminals struct {
 	sessions map[string]*hostTerm // by session id
 	// watches are the devices watching a session's screen, by peer and
 	// session; watchGen numbers them so a newer watch replaces an older.
-	watches  map[[2]string]chan struct{}
+	watches  map[[2]string]*hostWatch
 	watchGen uint64
+}
+
+// hostWatch is one device's watch of a session's screen; gen tells a
+// newer request from an older one still preparing.
+type hostWatch struct {
+	gen  uint64
+	stop chan struct{}
 }
 
 type hostTerm struct {
@@ -47,11 +56,15 @@ type hostTerm struct {
 	conv       *termsess.Conversation
 	rec        *termsess.Records
 	stop       chan struct{}
+	dir        string     // the workspace folder the program runs in
+	since      time.Time  // when it started, to find codex's transcript
+	ready      bool       // the program took its first hook (it reads input now)
+	input      sync.Mutex // one paste-and-Enter at a time
 }
 
 // NewHostTerminals is the host's terminal sessions, set as App.Terminals.
 func NewHostTerminals(a *App) *HostTerminals {
-	return &HostTerminals{a: a, sessions: map[string]*hostTerm{}}
+	return &HostTerminals{a: a, sessions: map[string]*hostTerm{}, watches: map[[2]string]*hostWatch{}}
 }
 
 // Start opens a terminal session running program (claude, codex, shell) in
@@ -76,7 +89,7 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 		return "", err
 	}
 	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle", conv: termsess.NewConversation(program),
-		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{})}
+		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: w.Dir, since: time.Now(), ready: program == termsess.Shell}
 	server, err := termsess.Listen(dir, func(hk *termsess.Hook) { h.hook(t, hk) })
 	if err != nil {
 		return "", err
@@ -126,6 +139,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		return
 	}
 	h.mu.Lock()
+	t.ready = true
 	if p := hk.Field("transcript_path"); p != "" {
 		t.transcript = p
 	}
@@ -146,12 +160,40 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 
 func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
 	tool := hk.Field("tool_name")
+	// No window or phone to ask: the program asks in its terminal.
+	if h.a.Mesh == nil || h.a.Mesh.Controllers() == 0 {
+		hk.Abstain()
+		return
+	}
 	h.mu.Lock()
-	t.status, t.why = "waiting", "确认 "+tool
+	t.status, t.why, t.ready = "waiting", "确认 "+tool, true
 	h.mu.Unlock()
 	h.push(t)
-	req := alrt.ApprovalRequest{RequestID: "term-ask-" + shortRandHex(6), SessionID: t.id, ToolName: tool, Reason: tool + "：" + hk.Field("tool_input")}
-	out, err := h.a.remote.Approve(context.Background(), "terminal:"+t.id, req)
+	var payload struct {
+		Input json.RawMessage `json:"tool_input"`
+	}
+	json.Unmarshal(hk.Payload, &payload)
+	what := string(payload.Input)
+	var in map[string]any
+	if json.Unmarshal(payload.Input, &in) == nil {
+		if c, ok := in["command"].(string); ok {
+			what = c
+		} else if f, ok := in["file_path"].(string); ok {
+			what = f
+		}
+	}
+	req := alrt.ApprovalRequest{RequestID: "term-ask-" + shortRandHex(6), SessionID: t.id, ToolName: tool, Reason: tool + "：" + clipText(what, 500)}
+	// The wait ends with the session, or after ten minutes (the TUI asks then).
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	go func() {
+		select {
+		case <-t.stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	out, err := h.a.remote.Approve(ctx, "terminal:"+t.id, req)
 	if err != nil {
 		hk.Abstain() // the TUI asks itself
 	} else {
@@ -182,6 +224,14 @@ func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 }
 
 func (h *HostTerminals) exited(t *hostTerm, code int) {
+	// The screen as it ended, for whoever opens the raw view later.
+	history := t.term.History()
+	if len(history) == 0 {
+		history = t.term.Snapshot()
+	}
+	if len(history) > 0 {
+		t.rec.SaveHistory(history)
+	}
 	h.mu.Lock()
 	t.exited, t.exitCode, t.status = true, code, "exited"
 	if t.hooks != nil {
@@ -211,6 +261,14 @@ func (h *HostTerminals) follow(t *hostTerm) {
 		h.mu.Lock()
 		path := t.transcript
 		h.mu.Unlock()
+		// Codex may name no transcript in its hooks: find it by folder and time.
+		if path == "" && t.program == termsess.Codex {
+			if p, _ := termsess.FindCodexTranscript(t.dir, t.since); p != "" {
+				h.mu.Lock()
+				t.transcript, path = p, p
+				h.mu.Unlock()
+			}
+		}
 		if path == "" {
 			return
 		}
@@ -267,7 +325,7 @@ func conversationSnapshot(t *hostTerm) events.Snapshot {
 
 func (h *HostTerminals) info(t *hostTerm) mesh.TerminalSessionInfo {
 	return mesh.TerminalSessionInfo{WorkspaceID: t.ws, SessionID: t.id, Program: t.program, Status: t.status,
-		Alive: !t.exited, Ready: !t.exited, NeedsTerminal: t.status == "waiting", Why: t.why}
+		Alive: !t.exited, Ready: !t.exited && t.ready, NeedsTerminal: t.status == "waiting", Why: t.why}
 }
 
 func (h *HostTerminals) push(t *hostTerm) {
@@ -311,6 +369,24 @@ func (h *HostTerminals) RemoteTerminalSend(_ context.Context, _, sessionID, text
 	if t == nil || t.exited {
 		return errors.New("终端会话不在运行")
 	}
+	// The TUI takes input once it is up (its first hook); a startup dialog
+	// would swallow the message.
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		h.mu.Lock()
+		ready, exited := t.ready, t.exited
+		h.mu.Unlock()
+		if exited {
+			return errors.New("终端会话不在运行")
+		}
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			return errors.New("终端里的程序还没准备好接收消息，去终端里看看")
+		}
+	}
+	t.input.Lock()
+	defer t.input.Unlock()
 	t.term.Paste(text)
 	time.Sleep(40 * time.Millisecond)
 	t.term.Send([]byte("\r"))
@@ -336,8 +412,15 @@ func (h *HostTerminals) RemoteTerminalStop(_ context.Context, _, sessionID strin
 func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, sessionID string, watch bool) (mesh.TerminalWatchResponse, error) {
 	key := [2]string{peerID, sessionID}
 	h.mu.Lock()
-	if stop := h.watches[key]; stop != nil {
-		close(stop)
+	if old := h.watches[key]; old != nil {
+		close(old.stop)
+	}
+	// This request is the newest for key from now on: an older one still
+	// preparing finds itself replaced and installs nothing.
+	h.watchGen++
+	mine := &hostWatch{gen: h.watchGen, stop: make(chan struct{})}
+	h.watches[key] = mine
+	if !watch {
 		delete(h.watches, key)
 	}
 	t := h.sessions[sessionID]
@@ -359,20 +442,20 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 	}
 	resp.Data, _ = m.Frame()
 	resp.Alive = true
-	stop := make(chan struct{})
+	stop := mine.stop
 	h.mu.Lock()
-	if h.watches == nil {
-		h.watches = map[[2]string]chan struct{}{}
-	}
-	h.watchGen++
-	resp.Watch = h.watchGen
-	h.watches[key] = stop
+	current := h.watches[key] == mine
 	h.mu.Unlock()
+	if !current {
+		m.Close()
+		return mesh.TerminalWatchResponse{}, errors.New("这次画面订阅已被之后的订阅或取消取代")
+	}
+	resp.Watch = mine.gen
 	go func() {
 		defer m.Close()
 		defer func() {
 			h.mu.Lock()
-			if h.watches[key] == stop {
+			if h.watches[key] == mine {
 				delete(h.watches, key)
 			}
 			h.mu.Unlock()
@@ -405,6 +488,28 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 		}
 	}()
 	return resp, nil
+}
+
+// Workspace is the workspace of the session a "terminal:<id>" runtime id
+// names, for approvals (RuntimeWorkspace).
+func (h *HostTerminals) Workspace(runtimeID string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if t := h.sessions[strings.TrimPrefix(runtimeID, "terminal:")]; t != nil {
+		return t.ws
+	}
+	return ""
+}
+
+// clipText cuts s to at most n bytes on a rune boundary.
+func clipText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && s[n]&0xC0 == 0x80 {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 // HangUp ends every running session, when the host stops.

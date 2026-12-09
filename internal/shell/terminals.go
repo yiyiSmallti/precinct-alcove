@@ -335,8 +335,8 @@ func (s *Shell) startHostTerminal(v *wsView, program, first string) {
 		if err == nil {
 			err = rc.Call(ctx, mesh.MethodTerminalStart, mesh.TerminalStartRequest{WorkspaceID: wsID, Program: program}, &started)
 		}
+		// The host holds the message until the program is up.
 		if err == nil && strings.TrimSpace(first) != "" {
-			time.Sleep(time.Second) // the TUI takes its first input once drawn
 			err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{WorkspaceID: wsID, SessionID: started.SessionID, Text: first}, nil)
 		}
 		s.post(func() {

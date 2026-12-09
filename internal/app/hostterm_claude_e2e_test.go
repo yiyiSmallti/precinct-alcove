@@ -128,6 +128,9 @@ func TestHostTerminalClaude(t *testing.T) {
 		}
 		return false
 	})
+	if pending.WorkspaceID != w.ID || !strings.Contains(pending.Request.Reason, "rm -rf build") {
+		t.Fatalf("the approval: workspace %q reason %q", pending.WorkspaceID, pending.Request.Reason)
+	}
 	if err := rc.Call(ctx, mesh.MethodApprovalAnswer, mesh.ApprovalAnswerRequest{RequestID: pending.Request.RequestID, Outcome: "allowed-once"}, nil); err != nil {
 		t.Fatal(err)
 	}
