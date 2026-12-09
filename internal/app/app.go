@@ -331,7 +331,7 @@ type App struct {
 	remotePlans struct {
 		sync.Mutex
 		m  map[string]*host.Plan
-		by map[string]string // device → the digest it last had checked
+		by map[string]string // device → the token of what it last had checked
 	}
 	dispatch dispatchState
 	// grants are the workspace tasks the user agreed to (task.start),

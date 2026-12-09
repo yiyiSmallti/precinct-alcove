@@ -15,7 +15,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
-	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 )
 
 func TestHostInstallsPluginFile(t *testing.T) {
@@ -45,25 +44,25 @@ func TestHostInstallsPluginFile(t *testing.T) {
 	unsigned := pack + ".unsigned.tgz"
 	b, _ := os.ReadFile(pack)
 	os.WriteFile(unsigned, b, 0o600)
-	var bad host.Plan
-	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, map[string]string{"path": unsigned}, &bad); err == nil && bad.OK() {
+	var bad mesh.PluginPrepared
+	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, map[string]string{"path": unsigned}, &bad); err == nil && bad.Plan.OK() {
 		t.Fatal("the host passed an unsigned package")
 	}
-	if err := rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"sha256": bad.SHA256}, nil); err == nil {
+	if err := rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"token": bad.Token}, nil); err == nil {
 		t.Fatal("the host installed an unsigned package")
 	}
 	// Signed: checked by the host, then installed by the digest it showed.
-	var plan host.Plan
-	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, map[string]string{"path": pack}, &plan); err != nil || !plan.OK() || plan.Package == nil || plan.Package.Name != slashPlugin {
-		t.Fatalf("prepare: %v %+v", err, plan.Problems)
+	var prep mesh.PluginPrepared
+	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, map[string]string{"path": pack}, &prep); err != nil || !prep.Plan.OK() || prep.Plan.Package == nil || prep.Plan.Package.Name != slashPlugin {
+		t.Fatalf("prepare: %v %+v", err, prep.Plan.Problems)
 	}
-	if err := rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"sha256": "0000"}, nil); err == nil {
+	if err := rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"token": "0000"}, nil); err == nil {
 		t.Fatal("installed a digest the host never checked")
 	}
 	var res struct {
 		Name string `json:"name"`
 	}
-	if err := rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"sha256": plan.SHA256}, &res); err != nil || res.Name != slashPlugin {
+	if err := rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"token": prep.Token}, &res); err != nil || res.Name != slashPlugin {
 		t.Fatalf("install: %v %+v", err, res)
 	}
 	list, _ := a.Plugins.List()

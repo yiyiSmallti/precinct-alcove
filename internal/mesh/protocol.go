@@ -580,6 +580,13 @@ type UIList struct {
 	Items []UIPush `json:"items"`
 }
 
+// PluginPrepared is prepareFile's answer: the host's check of the package
+// and the token of the snapshot it keeps for installFile or discard.
+type PluginPrepared struct {
+	Plan  host.Plan `json:"plan"`
+	Token string    `json:"token"`
+}
+
 // PluginSecretRequest is a secret a plugin's form stores.
 type PluginSecretRequest struct {
 	Plugin string `json:"plugin"`

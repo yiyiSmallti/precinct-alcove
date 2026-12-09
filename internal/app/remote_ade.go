@@ -291,42 +291,44 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		// Checked here, against what this host has installed; installFile
 		// installs this very snapshot, by its digest.
-		// One kept snapshot per device: a new check lets the last one go.
+		// One kept snapshot per device, named by a token of its own: a new
+		// check lets the last one go.
+		token := shortRandHex(12)
 		a.remotePlans.Lock()
 		if a.remotePlans.m == nil {
 			a.remotePlans.m, a.remotePlans.by = map[string]*host.Plan{}, map[string]string{}
 		}
 		if last := a.remotePlans.by[peer.DeviceID]; last != "" {
-			if old := a.remotePlans.m[last]; old != nil && old != plan {
+			if old := a.remotePlans.m[last]; old != nil {
 				a.DiscardPlugin(old)
 			}
 			delete(a.remotePlans.m, last)
 		}
-		a.remotePlans.m[plan.SHA256], a.remotePlans.by[peer.DeviceID] = plan, plan.SHA256
+		a.remotePlans.m[token], a.remotePlans.by[peer.DeviceID] = plan, token
 		a.remotePlans.Unlock()
-		return plan, true, nil
+		return mesh.PluginPrepared{Plan: *plan, Token: token}, true, nil
 	case mesh.MethodPluginDiscard:
 		var req struct {
-			SHA256 string `json:"sha256"`
+			Token string `json:"token"`
 		}
 		json.Unmarshal(params, &req)
 		a.remotePlans.Lock()
-		if plan := a.remotePlans.m[req.SHA256]; plan != nil {
+		if plan := a.remotePlans.m[req.Token]; plan != nil {
 			a.DiscardPlugin(plan)
-			delete(a.remotePlans.m, req.SHA256)
+			delete(a.remotePlans.m, req.Token)
 		}
 		a.remotePlans.Unlock()
 		return map[string]bool{"ok": true}, true, nil
 	case mesh.MethodPluginInstallFile:
 		var req struct {
-			SHA256 string `json:"sha256"`
+			Token string `json:"token"`
 		}
-		if err := json.Unmarshal(params, &req); err != nil || req.SHA256 == "" {
-			return bad(errors.New("remote.plugin.installFile needs sha256"))
+		if err := json.Unmarshal(params, &req); err != nil || req.Token == "" {
+			return bad(errors.New("remote.plugin.installFile needs token"))
 		}
 		a.remotePlans.Lock()
-		plan := a.remotePlans.m[req.SHA256]
-		delete(a.remotePlans.m, req.SHA256)
+		plan := a.remotePlans.m[req.Token]
+		delete(a.remotePlans.m, req.Token)
 		a.remotePlans.Unlock()
 		if plan == nil {
 			return nil, true, errors.New("这个插件包没在宿主上检查过，或已装过")
