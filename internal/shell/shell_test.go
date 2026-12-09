@@ -464,3 +464,210 @@ func TestRunPanelContextSize(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// While a task is running, the composer lets the user choose between queueing
+// messages behind the active turn or sending immediately (steer on Index,
+// stop-then-send on other runtimes), and shows queued items with promote/remove
+// controls.
+func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
+	s, tt := newShell(t)
+	v := openWorkspace(s, "rt1")
+	const sid = "chat-run1"
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.event",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","event":{"type":"user/message","seq":1,"data":{"id":"u1","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"初始任务"}]}}}`),
+	})
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"running"}`),
+	})
+	s.mu.Lock()
+	v.tasks[sid].meta.Runtime = alrt.KindIndex
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("初始任务"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	// Running composer exposes both 排队 and 立即发送.
+	for _, want := range []string{"排队", "立即发送"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q while running; texts: %v", want, tt.Texts())
+		}
+	}
+
+	// Enter queues a message instead of replacing or losing it.
+	if err := tt.Click("消息"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Type("第一条排队")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+
+	// Clicking 排队 queues a second message.
+	tt.Type("第二条排队")
+	tt.Frame()
+	if err := tt.Click("排队"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	s.mu.Lock()
+	tk := v.tasks[sid]
+	qlen := len(tk.queued)
+	q0, q1 := "", ""
+	if qlen == 2 {
+		q0, q1 = tk.queued[0].text, tk.queued[1].text
+	}
+	s.mu.Unlock()
+	if qlen != 2 || q0 != "第一条排队" || q1 != "第二条排队" {
+		t.Fatalf("queued = %d (%q, %q), want 2", qlen, q0, q1)
+	}
+	if !tt.HasText("第一条排队") || !tt.HasText("第二条排队") {
+		t.Fatalf("queued messages not rendered; texts: %v", tt.Texts())
+	}
+
+	// Removing a queued message drops it from the queue.
+	if err := tt.Click("移除排队消息"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.mu.Lock()
+	qlen = len(tk.queued)
+	remaining := ""
+	if qlen == 1 {
+		remaining = tk.queued[0].text
+	}
+	s.mu.Unlock()
+	if qlen != 1 || remaining != "第二条排队" {
+		t.Fatalf("after remove: queued = %d (%q), want 1 (第二条排队)", qlen, remaining)
+	}
+
+	// Cmd+Enter triggers immediate send (Index uses mid-turn steer); with no
+	// workspace in App.Workspaces the async send reports an error and clears
+	// steering cleanly instead of leaving a stuck indicator.
+	if err := tt.Click("消息"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Type("马上插队")
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	s.mu.Lock()
+	inputAfter := tk.input
+	s.mu.Unlock()
+	if inputAfter != "" {
+		t.Fatalf("Cmd+Enter did not clear input: %q", inputAfter)
+	}
+	until(t, tt, s, func() bool {
+		return tk.err != "" && len(tk.steering) == 0
+	})
+
+	// While a steered message is in flight, the UI shows 即将插入, and clears
+	// it as soon as the runtime emits the matching user/message event.
+	s.mu.Lock()
+	tk.err = ""
+	tk.steering = append(tk.steering, "马上插队")
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("即将插入") || !tt.HasText("马上插队") {
+		t.Fatalf("expected steering indicator in UI; texts: %v", tt.Texts())
+	}
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.event",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","event":{"type":"user/message","seq":2,"data":{"id":"u2","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"马上插队"}]}}}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	stLen := len(tk.steering)
+	s.mu.Unlock()
+	if stLen != 0 || tt.HasText("即将插入") {
+		t.Fatalf("steering not cleared after user/message: stLen=%d", stLen)
+	}
+
+	// Stopping the turn keeps queued messages intact (not auto-dispatched).
+	s.mu.Lock()
+	tk.stopping = true
+	s.mu.Unlock()
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"idle"}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	qlen = len(tk.queued)
+	s.mu.Unlock()
+	if qlen != 1 {
+		t.Fatalf("stop should preserve queued messages, got %d", qlen)
+	}
+
+	// Completing a turn normally auto-drains the next queued message.
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"running"}`),
+	})
+	tt.Frame()
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.event",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","event":{"type":"turn/end","seq":3,"data":{"reason":{"kind":"completed"}}}}`),
+	})
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"idle"}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	qlen = len(tk.queued)
+	s.mu.Unlock()
+	if qlen != 0 {
+		t.Fatalf("normal turn completion should drain queued message, got %d left", qlen)
+	}
+
+	// Non-Index runtimes stop the active turn and dispatch pendingImmediate
+	// once the session becomes idle; if CancelSession fails, the message is
+	// safely returned to the queue rather than lost.
+	s.mu.Lock()
+	tk.meta.Runtime = "codex"
+	tk.err = ""
+	s.mu.Unlock()
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"running"}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	s.sendImmediately(v, tk, "打断后立即发送")
+	pending := tk.pendingImmediate
+	s.mu.Unlock()
+	if pending != "打断后立即发送" {
+		t.Fatalf("pendingImmediate = %q, want 打断后立即发送", pending)
+	}
+	// CancelSession fails on an unattached test runtime -> falls back to queue.
+	until(t, tt, s, func() bool {
+		return tk.pendingImmediate == "" && len(tk.queued) == 1 && tk.queued[0].text == "打断后立即发送"
+	})
+
+	// When pendingImmediate is awaiting idle, the UI shows 即将发送 and
+	// dispatches it as soon as the session transitions to idle.
+	s.mu.Lock()
+	tk.queued = nil
+	tk.err = ""
+	tk.pendingImmediate = "打断后立即发送"
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("即将发送") {
+		t.Fatalf("expected 即将发送 indicator for non-Index immediate send; texts: %v", tt.Texts())
+	}
+	s.OnEvent("rt1", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"idle"}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	pending = tk.pendingImmediate
+	s.mu.Unlock()
+	if pending != "" {
+		t.Fatalf("pendingImmediate not drained on idle: %q", pending)
+	}
+}

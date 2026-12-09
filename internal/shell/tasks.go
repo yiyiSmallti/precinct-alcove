@@ -96,11 +96,31 @@ func (s *Shell) indexed(ws, id string) bool {
 	return false
 }
 
+func (t *taskView) dropSteering(text string) {
+	if len(t.steering) == 0 {
+		return
+	}
+	for i, st := range t.steering {
+		if st == text || strings.HasSuffix(text, st) {
+			t.steering = append(t.steering[:i], t.steering[i+1:]...)
+			return
+		}
+	}
+}
+
 // apply folds a runtime event into a task, keeping the index's title and
 // order and the transcript in step.
 func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	wasRunning, finished := t.session.Running(), t.session.Finished
+	prevEntries := len(t.session.Entries)
 	applied := t.session.Apply(e.Method, e.Params)
+	if len(t.steering) > 0 && len(t.session.Entries) > prevEntries {
+		for _, en := range t.session.Entries[prevEntries:] {
+			if en.Kind == events.User {
+				t.dropSteering(en.Text)
+			}
+		}
+	}
 	if t.session.Finished != finished {
 		// A tool call ended and may have written files: the file tree
 		// reads the workspace again.
@@ -132,17 +152,30 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		t.meta.Title = title
 		changed = true
 	}
+	var dispatchNext string
 	if running := t.session.Running(); running != wasRunning {
 		t.meta.UpdatedAt = time.Now().UTC()
 		changed = true
 		if !running {
 			s.staleFiles(v.ws.Dir)
+			wasStopping := t.stopping
 			t.stopping = false
+			t.steering = nil
 			s.saveTranscript(v, t)
+			if t.pendingImmediate != "" {
+				dispatchNext = t.pendingImmediate
+				t.pendingImmediate = ""
+			} else if !wasStopping && t.err == "" && endedShort(t.session) == nil && len(t.queued) > 0 {
+				dispatchNext = t.queued[0].text
+				t.queued = t.queued[1:]
+			}
 		}
 	}
 	if changed {
 		s.saveTask(v, t)
+	}
+	if dispatchNext != "" {
+		s.sendWithMode(v, t, dispatchNext, "")
 	}
 }
 
@@ -354,11 +387,79 @@ func (s *Shell) openTask(v *wsView, id string) {
 	}
 }
 
-// send starts the workspace's runtime if needed and queues the message on
+// send starts the workspace's runtime if needed and sends the message on
 // task t; a nil t starts a new task.
 func (s *Shell) send(v *wsView, t *taskView, text string) {
+	s.sendWithMode(v, t, text, "")
+}
+
+// queueMessage queues text to run after task t's current turn finishes, or
+// sends it right away if t is already idle.
+func (s *Shell) queueMessage(v *wsView, t *taskView, text string) {
+	if t == nil || (!t.session.Running() && !t.starting) {
+		s.sendWithMode(v, t, text, "")
+		return
+	}
+	if t.meta.HeldBy != "" {
+		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
+		t.input = text
+		return
+	}
+	t.err = ""
+	t.queued = append(t.queued, queuedMsg{id: newID()[:8], text: text})
+}
+
+// sendImmediately injects text into a running task immediately: Index uses
+// mid-turn steer so ongoing work continues; other runtimes stop the current
+// turn and dispatch text as soon as the session becomes idle.
+func (s *Shell) sendImmediately(v *wsView, t *taskView, text string) {
+	if t == nil || (!t.session.Running() && !t.starting) {
+		s.sendWithMode(v, t, text, "")
+		return
+	}
+	if t.meta.HeldBy != "" {
+		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
+		t.input = text
+		return
+	}
+	if t.meta.RuntimeKind() == alrt.KindIndex {
+		t.err = ""
+		t.steering = append(t.steering, text)
+		s.sendWithMode(v, t, text, "steer")
+		return
+	}
+	if t.pendingImmediate != "" {
+		t.queued = append([]queuedMsg{{id: newID()[:8], text: t.pendingImmediate}}, t.queued...)
+	}
+	s.stop(v, t)
+	t.pendingImmediate = text
+}
+
+// promoteQueued removes a queued message and sends it immediately (or sends it
+// directly when the task is idle).
+func (s *Shell) promoteQueued(v *wsView, t *taskView, id string) {
+	for i, q := range t.queued {
+		if q.id == id {
+			t.queued = append(t.queued[:i], t.queued[i+1:]...)
+			s.sendImmediately(v, t, q.text)
+			return
+		}
+	}
+}
+
+// removeQueued cancels a queued message before it is sent.
+func (s *Shell) removeQueued(t *taskView, id string) {
+	for i, q := range t.queued {
+		if q.id == id {
+			t.queued = append(t.queued[:i], t.queued[i+1:]...)
+			return
+		}
+	}
+}
+
+func (s *Shell) sendWithMode(v *wsView, t *taskView, text, mode string) {
 	if s.isRemote() {
-		s.remoteSend(v, t, text)
+		s.remoteSend(v, t, text, mode)
 		return
 	}
 	if s.startErr != "" {
@@ -411,7 +512,11 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 		t.err = s.legacyDSHMessage()
 		return
 	}
-	t.starting, t.err = true, ""
+	steerWhileRunning := mode == "steer" && t.session.Running()
+	if !steerWhileRunning {
+		t.starting = true
+	}
+	t.err = ""
 	t.meta.UpdatedAt = time.Now().UTC()
 	id, sid := v.ws.ID, t.meta.ID
 	rtKind := t.meta.RuntimeKind()
@@ -428,7 +533,9 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			wt, werr := s.App.PrepareWorktree(&wsRec, sid)
 			if werr != nil {
 				s.post(func() {
-					t.starting = false
+					if !steerWhileRunning {
+						t.starting = false
+					}
 					t.err = "创建 worktree 失败：" + describe(werr)
 					t.wantWorktree = true // a resend retries the worktree
 				})
@@ -464,7 +571,12 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			if n > 0 && prefix != "" {
 				prompt = prefix + "\n\n" + text
 			}
-			_, err = p.PromptText(ctx, sid, prompt)
+			blocks := []any{map[string]string{"type": "text", "text": prompt}}
+			if mode != "" {
+				_, err = p.PromptWith(ctx, sid, blocks, alrt.PromptOptions{Mode: mode})
+			} else {
+				_, err = p.Prompt(ctx, sid, blocks)
+			}
 			if err == nil {
 				commitPins()
 			} else {
@@ -472,8 +584,13 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			}
 		}
 		s.post(func() {
-			t.starting = false
+			if !steerWhileRunning {
+				t.starting = false
+			}
 			if err != nil {
+				if mode == "steer" {
+					t.dropSteering(text)
+				}
 				t.err = describe(err)
 			}
 		})
@@ -482,6 +599,7 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 
 // stop cancels a task's running turn.
 func (s *Shell) stop(v *wsView, t *taskView) {
+	t.pendingImmediate = ""
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -496,6 +614,10 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 			s.post(func() {
 				if err != nil {
 					t.stopping, t.err = false, "停不下来："+describe(err)
+					if t.pendingImmediate != "" {
+						t.queued = append([]queuedMsg{{id: newID()[:8], text: t.pendingImmediate}}, t.queued...)
+						t.pendingImmediate = ""
+					}
 				}
 			})
 		}()
@@ -513,6 +635,10 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 		s.post(func() {
 			if err != nil {
 				t.stopping, t.err = false, "停不下来："+describe(err)
+				if t.pendingImmediate != "" {
+					t.queued = append([]queuedMsg{{id: newID()[:8], text: t.pendingImmediate}}, t.queued...)
+					t.pendingImmediate = ""
+				}
 			}
 		})
 	}()

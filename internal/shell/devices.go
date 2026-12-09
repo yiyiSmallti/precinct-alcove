@@ -775,7 +775,7 @@ func (s *Shell) fetchRemoteTranscript(wsID, taskID string) {
 }
 
 // remoteSend sends a prompt to a remote workspace/task over E2EE.
-func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
+func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string) {
 	rc := s.remote.activeClient
 	if rc == nil {
 		s.notice = "远程连接已断开"
@@ -788,10 +788,13 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 	wsID := v.ws.ID
 	sid := ""
 	rtKind := v.draftRuntime
+	steerWhileRunning := t != nil && mode == "steer" && t.session.Running()
 	if t != nil {
 		sid = t.meta.ID
 		rtKind = t.meta.RuntimeKind()
-		t.starting = true
+		if !steerWhileRunning {
+			t.starting = true
+		}
 		t.err = ""
 	} else {
 		v.err = ""
@@ -804,7 +807,10 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 		}
 	}
 	if t != nil && rtKind == "dsh" && s.legacyDSHState() != legacyReady {
-		t.starting, t.err = false, s.legacyDSHMessage()
+		if !steerWhileRunning {
+			t.starting = false
+		}
+		t.err = s.legacyDSHMessage()
 		return
 	}
 	go func() {
@@ -816,6 +822,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 			SessionID:   sid,
 			Text:        text,
 			RuntimeKind: rtKind,
+			Mode:        mode,
 		}, &resp)
 		s.post(func() {
 			if s.remote.activeID != rc.DeviceID {
@@ -823,7 +830,11 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 			}
 			if err != nil {
 				if t != nil {
-					t.starting = false
+					if !steerWhileRunning {
+						t.starting = false
+					} else {
+						t.dropSteering(text)
+					}
 					t.err = describe(err)
 				} else {
 					v.err = describe(err)
@@ -842,7 +853,9 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 					rv.tasks[resp.SessionID] = tk
 					s.index[wsID] = append([]tasks.Task{tk.meta}, s.index[wsID]...)
 				}
-				tk.starting = false
+				if !steerWhileRunning {
+					tk.starting = false
+				}
 				rv.current = resp.SessionID
 				rv.draft = ""
 			}
