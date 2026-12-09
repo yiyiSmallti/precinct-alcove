@@ -13,6 +13,12 @@
 //     or writes though the user declined.
 //  3. With the cap taken away the next launch still runs capped: the
 //     write asks again.
+//
+// TestIndexPlanApprovedNoWindow is a host with no window (cmd/alcove host)
+// that a phone drives: a plan approved there must stick to the task.
+//  4. The plan approved, Index switches the session to 自动接受编辑 but the
+//     task stays saved in 计划模式: the phone's next message carries plan
+//     mode and puts the session back to planning (its write is refused).
 package e2e
 
 import (
@@ -33,6 +39,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -191,4 +198,130 @@ func TestIndexPermissionCap(t *testing.T) {
 		}
 	}
 	r.step("钩子去掉上限后重新拉起：同样的完全放行任务不再问，直接写", err, "")
+}
+
+// firstOption approves a plan: it picks every question's first option
+// (开始做，自动接受编辑).
+type firstOption struct{ scriptedAnswerer }
+
+func (a *firstOption) AnswerQuestions(ctx context.Context, rt string, req alrt.QuestionRequest) ([]alrt.Answer, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.questions = append(a.questions, req)
+	var out []alrt.Answer
+	for _, q := range req.Questions {
+		ans := alrt.Answer{ID: q.ID, Selected: []string{}}
+		if len(q.Options) > 0 {
+			ans.Selected = []string{q.Options[0].Label}
+		}
+		out = append(out, ans)
+	}
+	return out, nil
+}
+
+func TestIndexPlanApprovedNoWindow(t *testing.T) {
+	ctx := context.Background()
+	work := shortTemp(t)
+	r := &report{t: t, title: "没有窗口的主机：手机让 Index 出计划、批准后，任务存成批准时选的模式", file: "plan-approved-headless.md"}
+	defer r.write(fmt.Sprintf("Index · %s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+
+	ans := &firstOption{}
+	changed := make(chan string, 8)
+	a := testApp(t, work, app.Config{
+		Secrets: &memSecrets{m: map[string][]byte{}}, Answerer: ans,
+		TaskChanged: func(wsID, taskID string) { changed <- taskID },
+	})
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	model, err := fakemodel.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+	plan := []fakemodel.ToolCall{
+		{Name: "exit_plan_mode", Input: map[string]any{"plan": "## 改动\n\n1. 新建 `plan.txt`"}},
+		{Name: "write", Input: map[string]any{"file_path": "plan.txt", "content": "plan\n"}},
+	}
+	model.SetScript(plan)
+	cred, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e", "deepseek-v4-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := a.Settings()
+	st.DefaultCredential = cred.ID
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(work, "ws")
+	os.MkdirAll(dir, 0o755)
+	w, err := a.CreateWorkspace(ctx, "无窗口", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone := mesh.TrustedPeer{DeviceID: "phone", DeviceName: "手机", Role: mesh.RoleFull}
+	// send is a phone's message, and the wait for its turn to end.
+	send := func(sid, text, perm string) (string, error) {
+		params, _ := json.Marshal(mesh.TaskSendRequest{WorkspaceID: w.ID, SessionID: sid, Text: text, RuntimeKind: alrt.KindIndex, Permission: perm})
+		out, err := a.HandleRemoteRequest(ctx, phone, mesh.MethodTaskSend, params)
+		if err != nil {
+			return "", err
+		}
+		resp := out.(mesh.TaskSendResponse)
+		for _, info := range a.Runtimes.List() {
+			if info.ID == resp.RuntimeID {
+				tctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+				defer cancel()
+				return resp.SessionID, a.Runtimes.Get(info.Key).Wait(tctx, resp.SessionID)
+			}
+		}
+		return "", fmt.Errorf("runtime %s not running", resp.RuntimeID)
+	}
+	exists := func(name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+
+	sid, err := send("", "先出个方案再动手", permission.Plan)
+	stored, _ := a.Tasks.Get(w.ID, sid)
+	if err == nil {
+		ans.mu.Lock()
+		asked := len(ans.questions)
+		ans.mu.Unlock()
+		switch {
+		case asked != 1:
+			err = fmt.Errorf("%d questions, want the plan's one", asked)
+		case !exists("plan.txt"):
+			err = errors.New("plan.txt not written after the plan was approved")
+		case stored.Permission != permission.AcceptEdits:
+			err = fmt.Errorf("task saved as %q after the plan was approved", stored.Permission)
+		}
+	}
+	if err == nil {
+		select {
+		case id := <-changed:
+			if id != sid {
+				err = fmt.Errorf("TaskChanged for %s", id)
+			}
+		default:
+			err = errors.New("no TaskChanged for the switch")
+		}
+	}
+	r.step("手机发起计划模式的任务，计划批准「开始做，自动接受编辑」：任务存成自动接受编辑，并通知窗口和其他设备", err, "存盘的模式："+stored.Permission)
+
+	// The phone's next message: it carries the task's mode.
+	if err == nil {
+		model.SetScript(append(plan, fakemodel.ToolCall{Name: "write", Input: map[string]any{"file_path": "next.txt", "content": "next\n"}}))
+		_, err = send(sid, "接着写 next.txt", "")
+	}
+	if err == nil {
+		ans.mu.Lock()
+		approvals := len(ans.approvals)
+		ans.mu.Unlock()
+		switch {
+		case !exists("next.txt"):
+			err = errors.New("next.txt not written: the message put the session back in plan mode")
+		case approvals != 0:
+			err = fmt.Errorf("%d approvals for an edit in 自动接受编辑", approvals)
+		}
+	}
+	r.step("手机的下一条消息按自动接受编辑跑：改文件直接写，不回到计划模式", err, "")
 }

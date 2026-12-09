@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -99,6 +101,52 @@ func (a *App) taskMode(p *alrt.Process, wsID, sid string) string {
 // whoever sends the prompt.
 func (a *App) promptTask(ctx context.Context, p *alrt.Process, wsID, sid, text string) (string, error) {
 	return p.PromptMode(ctx, sid, text, a.taskMode(p, wsID, sid))
+}
+
+// taskModeEvent keeps an Index task's saved mode in step with a switch
+// Index made itself (a plan approved, session/permission-mode): every later
+// prompt carries the task's mode, so a stale one would put the session back
+// in plan mode. The app does it, not the window: a headless host has none.
+func (a *App) taskModeEvent(runtimeID string, e alrt.Event) {
+	if e.Method != "session.event" {
+		return
+	}
+	var env struct {
+		SessionID string `json:"sessionId"`
+		Event     struct {
+			Type string `json:"type"`
+			Data struct {
+				Mode string `json:"mode"`
+			} `json:"data"`
+		} `json:"event"`
+	}
+	if json.Unmarshal(e.Params, &env) != nil || env.Event.Type != "session/permission-mode" {
+		return
+	}
+	mode := env.Event.Data.Mode
+	if mode != permission.Norm(mode) {
+		return
+	}
+	wsID := a.RuntimeWorkspace(runtimeID)
+	t, ok := a.Tasks.Get(wsID, env.SessionID)
+	if wsID == "" || !ok || t.Terminal != nil {
+		return
+	}
+	if mode == permission.Workspace {
+		mode = ""
+	}
+	if t.Permission == mode {
+		return
+	}
+	t.Permission, t.UpdatedAt = mode, time.Now().UTC()
+	if err := a.Tasks.Put(wsID, t); err != nil {
+		a.pluginLog("host", "warn", fmt.Sprintf("saving task %s's mode after a plan approved: %v", t.ID, err))
+		return
+	}
+	if a.cfg.TaskChanged != nil {
+		a.cfg.TaskChanged(wsID, t.ID)
+	}
+	a.TasksChanged("task.permission")
 }
 
 // SetSessionMode switches an Index task's session on the runtime with id

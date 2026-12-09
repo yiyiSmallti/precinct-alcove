@@ -429,6 +429,7 @@ func New(cfg Config) (*App, error) {
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		a.tapEvent(id, e)
+		a.taskModeEvent(id, e)
 		a.layerEvent(id, e)
 		a.exportEvent(id, e)
 		a.broadcastEvent(id, e)

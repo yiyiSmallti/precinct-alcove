@@ -191,19 +191,6 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		t.meta.Title = title
 		changed = true
 	}
-	// Index switched the session's mode itself (a plan approved): that is
-	// the task's mode now, sent with its later prompts.
-	if n := t.session.ModeChanges; n != t.modeChanges {
-		t.modeChanges = n
-		mode := permission.Norm(t.session.PermissionMode)
-		if mode == permission.Workspace {
-			mode = ""
-		}
-		if mode != t.meta.Permission {
-			t.meta.Permission = mode
-			changed = true
-		}
-	}
 	var dispatchNext string
 	if running := t.session.Running(); running != wasRunning {
 		t.meta.UpdatedAt = time.Now().UTC()
@@ -695,12 +682,8 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 				commitPins()
 				// A change made while the prompt was on its way raced it
 				// to the session: send the latest after it.
-				if now := s.permissionNow(t); index && now != opts.PermissionMode {
-					if serr := s.App.SetSessionMode(ctx, p.ID, sid, now); serr != nil {
-						s.post(func() {
-							t.err = "切换模式没送到正在跑的会话，下一条消息时生效：" + describe(serr)
-						})
-					}
+				if index && s.permissionNow(t) != opts.PermissionMode {
+					s.pushSessionMode(t, p.ID, sid)
 				}
 			} else {
 				abortPins()

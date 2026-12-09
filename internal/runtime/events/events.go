@@ -94,12 +94,6 @@ type Session struct {
 	Context int
 	// Usage is the token count of the latest reply, as it makes Context.
 	Usage Usage
-	// PermissionMode is the mode the runtime itself switched the session
-	// to (a plan approved in plan mode), and ModeChanges counts such
-	// switches seen since this view began: the window takes a new one as
-	// the task's mode.
-	PermissionMode string
-	ModeChanges    int
 	// Entries in display order.
 	Entries []*Entry
 	// Finished counts the tool calls whose result came, the session's own
@@ -531,8 +525,6 @@ func (s *Session) applyEvent(e event) bool {
 		if json.Unmarshal(e.Data, &d) != nil || d.Mode == "" {
 			return false
 		}
-		s.PermissionMode = d.Mode
-		s.ModeChanges++
 		text := "切到「" + permission.Labels[permission.Norm(d.Mode)] + "」"
 		if d.Reason == "plan-approved" {
 			text = "计划已批准，" + text

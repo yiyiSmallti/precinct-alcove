@@ -1,6 +1,6 @@
 # Index 权限模式：计划模式、自动接受编辑、确认每一步，从窗口到运行时
 
-darwin/arm64 · 2026-12-09T06:49:05Z
+darwin/arm64 · 2026-12-09T07:02:27Z
 
 复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestPermissionModesEndToEnd$' -count=1 -v`（三个路径写绝对路径；Index 用 stage-runtime.sh 打好的）。真实 Index 运行时，模型是按「第 N 轮」脚本作答的假模型；窗口由 ui.Tester 驱动，确认卡片和问题卡片都由窗口自己回答。
 

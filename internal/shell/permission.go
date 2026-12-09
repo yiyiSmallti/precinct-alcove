@@ -132,30 +132,48 @@ func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 			tk.meta.Permission, s.notice = before, "远程连接已断开"
 			return
 		}
-		req := mesh.TaskPermissionRequest{WorkspaceID: v.ws.ID, TaskID: tk.meta.ID, Permission: tk.meta.Permission}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-			defer cancel()
-			if err := rc.Call(ctx, mesh.MethodTaskPermissionSet, req, nil); err != nil {
-				s.post(func() { tk.meta.Permission, tk.err = before, "切换模式失败："+describe(err) })
+		wsID, id := v.ws.ID, tk.meta.ID
+		s.pushMode(tk, func(ctx context.Context, mode string) error {
+			return rc.Call(ctx, mesh.MethodTaskPermissionSet, mesh.TaskPermissionRequest{WorkspaceID: wsID, TaskID: id, Permission: mode}, nil)
+		}, func(mode string, err error) {
+			if tk.meta.Permission == mode {
+				tk.meta.Permission = before
 			}
-		}()
+			tk.err = "切换模式失败：" + describe(err)
+		})
 		return
 	}
 	s.saveTask(v, tk)
 	if rt := tk.runtimeID; rt != "" && s.indexTask(v, tk) {
 		// The running session switches now, from its next tool call.
-		sid := tk.meta.ID
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-			defer cancel()
-			if err := s.App.SetSessionMode(ctx, rt, sid, tier); err != nil {
-				s.post(func() {
-					tk.err = "切换模式没送到正在跑的会话，下一条消息时生效：" + describe(err)
-				})
-			}
-		}()
+		s.pushSessionMode(tk, rt, tk.meta.ID)
 	}
+}
+
+// pushSessionMode switches the task's session on runtime rt to the task's
+// mode, from its next tool call.
+func (s *Shell) pushSessionMode(tk *taskView, rt, sid string) {
+	s.pushMode(tk, func(ctx context.Context, mode string) error {
+		return s.App.SetSessionMode(ctx, rt, sid, mode)
+	}, func(_ string, err error) {
+		tk.err = "切换模式没送到正在跑的会话，下一条消息时生效：" + describe(err)
+	})
+}
+
+// pushMode sends tk's mode as it is when the send goes out, one send of
+// the task's at a time: quick changes in a row end with the last one, never
+// with an earlier one that overtook it. failed runs on the UI thread.
+func (s *Shell) pushMode(tk *taskView, send func(ctx context.Context, mode string) error, failed func(mode string, err error)) {
+	go func() {
+		tk.modeSend.Lock()
+		defer tk.modeSend.Unlock()
+		mode := s.permissionNow(tk)
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		defer cancel()
+		if err := send(ctx, mode); err != nil {
+			s.post(func() { failed(mode, err) })
+		}
+	}()
 }
 
 // permissionPill is the task's tier in its top bar when it is not the
