@@ -224,14 +224,7 @@ func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 }
 
 func (h *HostTerminals) exited(t *hostTerm, code int) {
-	// The screen as it ended, for whoever opens the raw view later.
-	history := t.term.History()
-	if len(history) == 0 {
-		history = t.term.Snapshot()
-	}
-	if len(history) > 0 {
-		t.rec.SaveHistory(history)
-	}
+	saveScreen(t)
 	h.mu.Lock()
 	t.exited, t.exitCode, t.status = true, code, "exited"
 	if t.hooks != nil {
@@ -401,6 +394,7 @@ func (h *HostTerminals) RemoteTerminalStop(_ context.Context, _, sessionID strin
 	if t == nil || t.exited {
 		return false, nil
 	}
+	saveScreen(t)
 	t.term.Close()
 	return true, nil
 }
@@ -501,6 +495,19 @@ func (h *HostTerminals) Workspace(runtimeID string) string {
 	return ""
 }
 
+// saveScreen keeps the session's screen (history.vt) for whoever opens its
+// raw view after it ended. Called before a hang-up closes the terminal too:
+// a closed terminal has no screen left.
+func saveScreen(t *hostTerm) {
+	history := t.term.History()
+	if len(history) == 0 {
+		history = t.term.Snapshot()
+	}
+	if len(history) > 0 {
+		t.rec.SaveHistory(history)
+	}
+}
+
 // clipText cuts s to at most n bytes on a rune boundary.
 func clipText(s string, n int) string {
 	if len(s) <= n {
@@ -523,6 +530,7 @@ func (h *HostTerminals) HangUp() {
 	}
 	h.mu.Unlock()
 	for _, t := range ts {
+		saveScreen(t)
 		t.term.Close()
 	}
 }
