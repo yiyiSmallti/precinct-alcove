@@ -720,7 +720,9 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	var tail *termsess.Tail
-	read := func() {
+	// read takes the transcript's next chunk (at most termsess's maxRead)
+	// and reports whether it got anything.
+	read := func() bool {
 		var path string
 		var until int64
 		ready := true
@@ -746,7 +748,7 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 			}
 		}
 		if path == "" {
-			return
+			return false
 		}
 		if tail == nil || tail.Path != path {
 			tail = &termsess.Tail{Path: path}
@@ -760,7 +762,7 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 		// follows is this run's own.
 		caughtUp := !ready && tail.Offset() >= until
 		if err != nil || len(lines) == 0 && !reset && !caughtUp {
-			return
+			return false
 		}
 		t := tail
 		s.post(func() {
@@ -800,11 +802,16 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 				}
 			})
 		})
+		return tail.Offset() > start
 	}
 	for {
 		select {
 		case <-stop:
-			read()
+			// Everything the program wrote, not only the next chunk: a
+			// follower far behind needs several reads (bounded, as a
+			// transcript that keeps growing must not hold the end).
+			for n := 0; n < 256 && read(); n++ {
+			}
 			// After the last lines (posted by read, in order): the end of
 			// this run in the session ledger.
 			s.post(func() { s.withLocalState(func() { s.exportTerminalEnd(v, tk) }) })

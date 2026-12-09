@@ -143,7 +143,10 @@ func TestOrgCode(t *testing.T) {
 	}()
 
 	git := func(dir string, args ...string) (string, error) {
-		cmd := exec.Command("git", append([]string{"-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+		// With ALCOVE_E2E_SANDBOX=1 the cloud (and the stand-in Gitea's bare
+		// repository) is root's; git refuses another user's repository unless
+		// told it is safe.
+		cmd := exec.Command("git", append([]string{"-c", "safe.directory=*", "-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "init.defaultBranch=main"}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 		out, err := cmd.CombinedOutput()
@@ -574,15 +577,22 @@ func TestOrgCode(t *testing.T) {
 	}
 
 	// The coding task's push: issue-<id>, B's git, no force.
-	var head1 string
+	var head1, lastShow string
 	err = waitFor(func() bool {
 		out, gerr := git(repoDir, "show", "refs/heads/"+branch+":greet.go")
 		if gerr == nil && strings.Contains(out, `"你好"`) {
 			head1, _ = git(repoDir, "rev-parse", "refs/heads/"+branch)
 			return true
 		}
+		lastShow = out
+		if gerr != nil {
+			lastShow = gerr.Error()
+		}
 		return false
 	}, 6*time.Minute)
+	if err != nil {
+		err = fmt.Errorf("%w; last git show: %s", err, lastShow)
+	}
 	var receive []string
 	if err == nil {
 		var state struct {
