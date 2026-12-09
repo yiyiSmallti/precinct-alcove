@@ -40,7 +40,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Until the phase-4 branches merge, use the same-named branch of a
-      # sibling repository when there is one, else its main.
+      # sibling repository when there is one, else the branch of the PR's
+      # base (a PR stacked on another uses that PR's siblings), else main.
       - uses: actions/checkout@v4
         id: dovetail_branch
         continue-on-error: true
@@ -50,7 +51,16 @@ jobs:
           ref: ${{ github.head_ref }}
           path: .deps/precinct-dovetail
       - uses: actions/checkout@v4
-        if: steps.dovetail_branch.outcome == 'failure'
+        id: dovetail_base
+        if: steps.dovetail_branch.outcome == 'failure' && github.base_ref != ''
+        continue-on-error: true
+        with:
+          repository: yiyiSmallti/precinct-dovetail
+          ssh-key: ${{ secrets.DOVETAIL_DEPLOY_KEY }}
+          ref: ${{ github.base_ref }}
+          path: .deps/precinct-dovetail
+      - uses: actions/checkout@v4
+        if: steps.dovetail_branch.outcome == 'failure' && steps.dovetail_base.outcome != 'success'
         with:
           repository: yiyiSmallti/precinct-dovetail
           ssh-key: ${{ secrets.DOVETAIL_DEPLOY_KEY }}
@@ -63,7 +73,15 @@ jobs:
           ref: ${{ github.head_ref }}
           path: .deps/precinct-index
       - uses: actions/checkout@v4
-        if: steps.index_branch.outcome == 'failure'
+        id: index_base
+        if: steps.index_branch.outcome == 'failure' && github.base_ref != ''
+        continue-on-error: true
+        with:
+          repository: yiyiSmallti/precinct-index
+          ref: ${{ github.base_ref }}
+          path: .deps/precinct-index
+      - uses: actions/checkout@v4
+        if: steps.index_branch.outcome == 'failure' && steps.index_base.outcome != 'success'
         with:
           repository: yiyiSmallti/precinct-index
           path: .deps/precinct-index
@@ -76,7 +94,16 @@ jobs:
           ref: ${{ github.head_ref }}
           path: .deps/precinct-cloister
       - uses: actions/checkout@v4
-        if: steps.cloister_branch.outcome == 'failure'
+        id: cloister_base
+        if: steps.cloister_branch.outcome == 'failure' && github.base_ref != ''
+        continue-on-error: true
+        with:
+          repository: yiyiSmallti/precinct-cloister
+          ssh-key: ${{ secrets.CLOISTER_DEPLOY_KEY }}
+          ref: ${{ github.base_ref }}
+          path: .deps/precinct-cloister
+      - uses: actions/checkout@v4
+        if: steps.cloister_branch.outcome == 'failure' && steps.cloister_base.outcome != 'success'
         with:
           repository: yiyiSmallti/precinct-cloister
           ssh-key: ${{ secrets.CLOISTER_DEPLOY_KEY }}
