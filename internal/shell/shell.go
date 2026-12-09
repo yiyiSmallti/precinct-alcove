@@ -230,6 +230,8 @@ type approval struct {
 	// answered is set the moment the user answers: the slip leaves at
 	// once, before the runtime (or the remote device) takes the answer.
 	answered bool
+	// expanded is set when the user expands a long approval card.
+	expanded bool
 }
 
 type question struct {
