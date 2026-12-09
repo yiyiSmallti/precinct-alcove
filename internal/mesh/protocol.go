@@ -63,6 +63,8 @@ const (
 	MethodTaskStart    = "remote.task.start"
 	MethodHandsList    = "remote.hands.list"
 	MethodHandEnded    = "remote.hand.ended"
+	// Terminal sessions (ADR 0014 phase 3): read-only raw terminal mirror.
+	MethodTerminalWatch = "remote.terminal.watch"
 	// A coding card's executors on the called device (ADR 0012 B6, ADR 0011
 	// 设计 3 "同名远端调用"): the brain's next turn or cancel for one of
 	// them, and the worktree delivery (commit, restore, publish, pr.status)
@@ -81,12 +83,14 @@ const (
 	NotifyQuestionNew      = "remote.question.new"
 	NotifyQuestionResolved = "remote.question.resolved"
 	NotifyStateChanged     = "remote.stateChanged"
+	NotifyTerminalUpdate   = "remote.terminal.update"
+	NotifyTerminalFrame    = "remote.terminal.frame"
 )
 
 // IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.
 func IsReadOnlyMethod(method string) bool {
 	switch method {
-	case MethodSnapshot, MethodTranscriptGet:
+	case MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch:
 		return true
 	default:
 		return false
@@ -329,6 +333,8 @@ type Snapshot struct {
 	// design 2); Cards are the cards kept here (design 3).
 	Bots  []BotSummary `json:"bots,omitempty"`
 	Cards []board.Card `json:"cards,omitempty"`
+	// TerminalSessions are the live states of terminal sessions (ADR 0014 phase 3).
+	TerminalSessions []TerminalSessionInfo `json:"terminalSessions,omitempty"`
 	// OrgID is set when the requester said it is a member of this device's
 	// organisation (SnapshotRequest): Bots and Cards then hold the
 	// organisation's too (ADR 0012 design 8), ids org:<id>.
@@ -350,6 +356,70 @@ type BotActionRequest struct {
 	Action    string `json:"action"`
 	// OrgID is the calling device's organisation (see BotSendRequest).
 	OrgID string `json:"orgId,omitempty"`
+}
+
+// TerminalSessionInfo describes a terminal session's live state on the host
+// (ADR 0014 phase 3).
+type TerminalSessionInfo struct {
+	WorkspaceID   string `json:"workspaceId"`
+	SessionID     string `json:"sessionId"`
+	Program       string `json:"program"` // claude | codex | shell
+	Status        string `json:"status"`  // running | idle | waiting | launching | exited
+	Alive         bool   `json:"alive"`
+	Ready         bool   `json:"ready"`
+	NeedsTerminal bool   `json:"needsTerminal,omitempty"`
+	Why           string `json:"why,omitempty"`
+	Unreadable    string `json:"unreadable,omitempty"`
+	Cols          int    `json:"cols,omitempty"`
+	Rows          int    `json:"rows,omitempty"`
+	HasHistory    bool   `json:"hasHistory,omitempty"`
+}
+
+// TerminalWatchRequest subscribes or unsubscribes to read-only raw terminal
+// VT frames (Mirror) for a terminal session (ADR 0014 phase 3).
+type TerminalWatchRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Watch       bool   `json:"watch"`
+}
+
+// TerminalWatchResponse returns the initial terminal screen state (first Mirror
+// frame for a live terminal, or saved history.vt for an exited one).
+type TerminalWatchResponse struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Alive       bool   `json:"alive"`
+	Cols        int    `json:"cols"`
+	Rows        int    `json:"rows"`
+	Data        []byte `json:"data,omitempty"`
+	Seq         uint64 `json:"seq"`
+	// Watch numbers this watch among the peer's watches of the session;
+	// its frames carry the same number, and Seq counts within it.
+	Watch uint64 `json:"watch,omitempty"`
+}
+
+// TerminalUpdatePush pushes a terminal session's live state and optional
+// updated conversation snapshot (ADR 0014 phase 3).
+type TerminalUpdatePush struct {
+	WorkspaceID string              `json:"workspaceId"`
+	SessionID   string              `json:"sessionId"`
+	Info        TerminalSessionInfo `json:"info"`
+	Snapshot    *events.Snapshot    `json:"snapshot,omitempty"`
+}
+
+// TerminalFramePush pushes an incremental VT frame from Mirror to a watching
+// controller over the encrypted mesh channel (ADR 0014 phase 3).
+type TerminalFramePush struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Cols        int    `json:"cols"`
+	Rows        int    `json:"rows"`
+	Data        []byte `json:"data,omitempty"`
+	Seq         uint64 `json:"seq"`
+	Exited      bool   `json:"exited,omitempty"`
+	// Watch is the number of the watch this frame belongs to (see
+	// TerminalWatchResponse.Watch): a frame of another is stale.
+	Watch uint64 `json:"watch,omitempty"`
 }
 
 // BotSummary is a contact as other devices see it.

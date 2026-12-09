@@ -161,7 +161,7 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	term := ts.term
 	if term == nil {
 		if ts.hist == nil {
-			ts.hist = historyTerminal(s.App.TerminalDir(tk.meta.ID), vterm.Font{Family: s.settings.Appearance.CodeFont})
+			ts.hist = historyTerminal(s.App.TerminalDir(tk.meta.ID), ts.exitHistory, vterm.Font{Family: s.settings.Appearance.CodeFont})
 		}
 		term = ts.hist
 	}
