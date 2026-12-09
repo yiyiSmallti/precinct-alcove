@@ -202,6 +202,18 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		cs, err := a.reviewSend(ctx, peer, req)
 		return map[string]any{"comments": cs}, true, err
+	case mesh.MethodPluginUIAction:
+		var req mesh.PluginUIActionRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		return map[string]bool{"ok": true}, true, a.Sidecars.UIAction(ctx, req.Plugin, req.Contribution, req.Action, req.Payload)
+	case mesh.MethodPluginInbox:
+		var req mesh.PluginInboxRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		return map[string]bool{"ok": true}, true, a.Sidecars.InboxInputFiles(ctx, req.Plugin, req.ID, req.Text, req.At, req.Files)
 	case mesh.MethodDeepLink:
 		var req struct {
 			URL string `json:"url"`

@@ -741,6 +741,9 @@ func (s *Shell) UseHost(attach func(context.Context) (string, error)) error {
 	}
 	s.mu.Lock()
 	s.AttachHost, s.hostID = attach, id
+	if s.sidecarCalls == nil {
+		s.sidecarCalls = hostCalls{s}
+	}
 	s.mu.Unlock()
 	s.SwitchToDevice(id)
 	return nil

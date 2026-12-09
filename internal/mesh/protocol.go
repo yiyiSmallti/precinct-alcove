@@ -85,6 +85,10 @@ const (
 	// MethodDeepLink hands an alcove:// link a window got to the plugins
 	// of the resident host it is attached to.
 	MethodDeepLink = "remote.deeplink"
+	// MethodPluginUIAction and MethodPluginInbox carry a window's plugin
+	// clicks and messages to the resident host's plugins.
+	MethodPluginUIAction = "remote.plugin.uiAction"
+	MethodPluginInbox    = "remote.plugin.inbox"
 	// ADR 0019 决定 3: a plugin's task handed to another device.
 	MethodDispatchStart = "remote.dispatch.start"
 	MethodDispatchWait  = "remote.dispatch.wait"
@@ -502,6 +506,24 @@ type DispatchWaitRequest struct {
 type DispatchWaitResponse struct {
 	Text  string `json:"text,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+// PluginUIActionRequest is a click in a plugin's page.
+type PluginUIActionRequest struct {
+	Plugin       string          `json:"plugin"`
+	Contribution string          `json:"contribution"`
+	Action       string          `json:"action"`
+	Payload      json.RawMessage `json:"payload,omitempty"`
+}
+
+// PluginInboxRequest is a message to a plugin's conversation; the files are
+// paths on this computer, which the host shares with the window.
+type PluginInboxRequest struct {
+	Plugin string              `json:"plugin"`
+	ID     string              `json:"id"`
+	Text   string              `json:"text"`
+	At     time.Time           `json:"at"`
+	Files  []sidecar.InboxFile `json:"files,omitempty"`
 }
 
 // TaskPermissionRequest sets a task's tier (ADR 0018).
