@@ -108,19 +108,43 @@ func (t *taskView) dropSteering(text string) {
 	}
 }
 
+func (t *taskView) clearSteeredEntries(prevEntries int) {
+	if len(t.steering) == 0 || len(t.session.Entries) <= prevEntries {
+		return
+	}
+	for _, en := range t.session.Entries[prevEntries:] {
+		if en.Kind == events.User {
+			t.dropSteering(en.Text)
+		}
+	}
+}
+
+// nextQueuedOnIdle finishes a running turn's queue/steer state and returns the
+// next prompt to dispatch automatically (if any).
+func (t *taskView) nextQueuedOnIdle() string {
+	wasStopping := t.stopping
+	t.stopping = false
+	t.steering = nil
+	if t.pendingImmediate != "" {
+		next := t.pendingImmediate
+		t.pendingImmediate = ""
+		return next
+	}
+	if !wasStopping && t.err == "" && endedShort(t.session) == nil && len(t.queued) > 0 {
+		next := t.queued[0].text
+		t.queued = t.queued[1:]
+		return next
+	}
+	return ""
+}
+
 // apply folds a runtime event into a task, keeping the index's title and
 // order and the transcript in step.
 func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	wasRunning, finished := t.session.Running(), t.session.Finished
 	prevEntries := len(t.session.Entries)
 	applied := t.session.Apply(e.Method, e.Params)
-	if len(t.steering) > 0 && len(t.session.Entries) > prevEntries {
-		for _, en := range t.session.Entries[prevEntries:] {
-			if en.Kind == events.User {
-				t.dropSteering(en.Text)
-			}
-		}
-	}
+	t.clearSteeredEntries(prevEntries)
 	if t.session.Finished != finished {
 		// A tool call ended and may have written files: the file tree
 		// reads the workspace again.
@@ -158,17 +182,8 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		changed = true
 		if !running {
 			s.staleFiles(v.ws.Dir)
-			wasStopping := t.stopping
-			t.stopping = false
-			t.steering = nil
 			s.saveTranscript(v, t)
-			if t.pendingImmediate != "" {
-				dispatchNext = t.pendingImmediate
-				t.pendingImmediate = ""
-			} else if !wasStopping && t.err == "" && endedShort(t.session) == nil && len(t.queued) > 0 {
-				dispatchNext = t.queued[0].text
-				t.queued = t.queued[1:]
-			}
+			dispatchNext = t.nextQueuedOnIdle()
 		}
 	}
 	if changed {

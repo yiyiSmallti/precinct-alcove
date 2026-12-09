@@ -622,13 +622,19 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				v.tasks[sid] = tk
 			}
 			wasRunning := tk.session.Running()
+			prevEntries := len(tk.session.Entries)
 			tk.starting = false
 			tk.session.Apply(p.Event.Method, p.Event.Params)
+			tk.clearSteeredEntries(prevEntries)
+			var dispatchNext string
 			if wasRunning && !tk.session.Running() {
-				tk.stopping = false
+				dispatchNext = tk.nextQueuedOnIdle()
 			}
 			if tk.session.Title != "" && tk.meta.Title != tk.session.Title {
 				tk.meta.Title = tk.session.Title
+			}
+			if dispatchNext != "" {
+				s.sendWithMode(v, tk, dispatchNext, "")
 			}
 
 		case mesh.NotifyApprovalNew:

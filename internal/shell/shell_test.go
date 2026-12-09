@@ -19,7 +19,9 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -669,5 +671,68 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	s.mu.Unlock()
 	if pending != "" {
 		t.Fatalf("pendingImmediate not drained on idle: %q", pending)
+	}
+}
+
+// Remote runtime events delivered via OnMeshNotification must apply the same
+// steering acknowledgement and queue/pendingImmediate transitions as local tasks.
+func TestRemoteRunningTaskQueueTransitions(t *testing.T) {
+	s, tt := newShell(t)
+	v := openWorkspace(s, "rt1")
+	const (
+		devID = "dev-remote"
+		sid   = "chat-rem1"
+	)
+	s.mu.Lock()
+	s.remote.activeID = devID
+	tk := s.addTask(v, tasks.Task{ID: sid, Title: "远程任务", Runtime: alrt.KindIndex})
+	tk.session.Status = "running"
+	tk.steering = []string{"远程插队"}
+	tk.queued = []queuedMsg{{id: "q1", text: "远程排队"}}
+	s.mu.Unlock()
+
+	push := func(method, params string) {
+		raw, _ := json.Marshal(mesh.EventPush{
+			WorkspaceID: v.ws.ID,
+			Event:       alrt.Event{Method: method, Params: json.RawMessage(params)},
+		})
+		s.OnMeshNotification(mesh.RemoteNotification{
+			DeviceID: devID,
+			Method:   mesh.NotifyEvent,
+			Params:   raw,
+		})
+		tt.Frame()
+	}
+
+	// Remote user/message clears the steering indicator.
+	push("session.event", `{"sessionId":"`+sid+`","event":{"type":"user/message","seq":1,"data":{"id":"u1","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"远程插队"}]}}}`)
+	s.mu.Lock()
+	stLen := len(tk.steering)
+	s.mu.Unlock()
+	if stLen != 0 {
+		t.Fatalf("remote steering not cleared: %d", stLen)
+	}
+
+	// Normal remote turn completion drains the queued message.
+	push("session.event", `{"sessionId":"`+sid+`","event":{"type":"turn/end","seq":2,"data":{"reason":{"kind":"completed"}}}}`)
+	push("session.status", `{"sessionId":"`+sid+`","status":"idle"}`)
+	s.mu.Lock()
+	qlen := len(tk.queued)
+	s.mu.Unlock()
+	if qlen != 0 {
+		t.Fatalf("remote queued message not drained on idle: %d left", qlen)
+	}
+
+	// Non-Index remote pendingImmediate drains when the turn transitions to idle.
+	s.mu.Lock()
+	tk.session.Status = "running"
+	tk.pendingImmediate = "远程打断发送"
+	s.mu.Unlock()
+	push("session.status", `{"sessionId":"`+sid+`","status":"idle"}`)
+	s.mu.Lock()
+	pending := tk.pendingImmediate
+	s.mu.Unlock()
+	if pending != "" {
+		t.Fatalf("remote pendingImmediate not drained on idle: %q", pending)
 	}
 }
