@@ -1,28 +1,28 @@
 {
   "events": [
     {
-      "at": "2026-12-09T15:28:51.689905Z",
+      "at": "2026-12-09T15:41:57.637829Z",
       "role": "user",
       "seq": 1,
       "text": "崩溃后一句",
       "type": "message"
     },
     {
-      "at": "2026-12-09T15:28:51.689905Z",
+      "at": "2026-12-09T15:41:57.637829Z",
       "role": "assistant",
       "seq": 2,
       "text": "收到：崩溃后一句",
       "type": "message"
     },
     {
-      "at": "2026-12-09T15:28:53.46479Z",
+      "at": "2026-12-09T15:41:59.433187Z",
       "role": "user",
       "seq": 3,
       "text": "压缩转录",
       "type": "message"
     },
     {
-      "at": "2026-12-09T15:28:53.479901Z",
+      "at": "2026-12-09T15:41:59.433187Z",
       "role": "assistant",
       "seq": 4,
       "text": "收到：压缩转录",
@@ -32,23 +32,23 @@
   "lastSeq": 4,
   "manifest": {
     "agentSessions": [
-      "6760155d-7280-49b3-8233-2ca0bae5d1f5"
+      "86e7c69c-f526-4c43-9a31-804004acb7b5"
     ],
     "executor": "claude",
-    "id": "c30092dc-456c-4bae-8fd6-1dd87eea28ac",
+    "id": "5663a8fa-aed4-40b2-a759-c1cbfe50c9f6",
     "kind": "terminal",
     "kinds": [
       "terminal"
     ],
     "mode": "local",
     "runtime": "claude",
-    "startedAt": "2026-12-09T15:28:50.689148Z",
+    "startedAt": "2026-12-09T15:41:56.846432Z",
     "status": "idle",
     "tasks": [
-      "term-d588d0e5675ea721"
+      "term-d1f512ed0a2275a8"
     ],
     "title": "崩溃前一句",
-    "workspace": "e56c3f10d56d"
+    "workspace": "e2ae209b3048"
   },
   "more": false,
   "redaction": {

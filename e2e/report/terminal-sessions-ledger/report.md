@@ -1,6 +1,6 @@
 # 终端会话进组织会话台账 e2e（ADR 0013 S5，ADR 0014）
 
-darwin/arm64 · 2026-12-09T15:29:23Z · 组织工作区归假插件（e2e/fakeplugin，声明 session_export）所有，插件经自己的 JSON-RPC 连接收 onSessionChanged、用 sessions.read（带脱敏密钥）读回；假 `claude`（e2e/faketerm）在终端里跑，假本机执行者（e2e/fakeruntime，claude-code-native）每轮跑 `claude -p --resume <id>`。复现：`ALCOVE_TERMINAL_LEDGER_REPORT=$PWD/e2e/report/terminal-sessions-ledger go test -p 2 -tags e2e ./internal/shell -run TestTerminalSessionsLedgerEndToEnd -count=1`
+darwin/arm64 · 2026-12-09T15:42:29Z · 组织工作区归假插件（e2e/fakeplugin，声明 session_export）所有，插件经自己的 JSON-RPC 连接收 onSessionChanged、用 sessions.read（带脱敏密钥）读回；假 `claude`（e2e/faketerm）在终端里跑，假本机执行者（e2e/fakeruntime，claude-code-native）每轮跑 `claude -p --resume <id>`。复现：`ALCOVE_TERMINAL_LEDGER_REPORT=$PWD/e2e/report/terminal-sessions-ledger go test -p 2 -tags e2e ./internal/shell -run TestTerminalSessionsLedgerEndToEnd -count=1`
 
 | 验收 | 步骤 | 结果 | 证据 |
 |---|---|---|---|
@@ -24,4 +24,4 @@ darwin/arm64 · 2026-12-09T15:29:23Z · 组织工作区归假插件（e2e/fakepl
 | 16 | claude 先放开终端（输出结束），1.5 秒后才以退出码 3 退出（超过终端结束时等它的 1 秒）：窗口和常驻宿主都在进程真正退出后取退出码，结束为 failed、任务上记退出码 3 | 通过 | [16-slow-exit.json](16-slow-exit.json) [16-host-slow-exit.json](16-host-slow-exit.json) |
 | 17 | 常驻宿主带着运行中的会话重启（同一份数据上的新宿主 Recover）：重启时就把这条记录结束为 done，不等有人「继续」 | 通过 | [17-host-restart.json](17-host-restart.json) |
 | 18 | 常驻宿主同样：结束后上一轮的转录读取卡住 14 秒，「继续」等满 10 秒后自己把上一轮结束写进台账（10s 后收到 end，status=done），换新的仓库 sessionId；卡住的读取结束后不再往上一轮写任何东西 | 通过 | [18-host-restart-stuck.json](18-host-restart-stuck.json) |
-| 19 | 常驻宿主没有可问的窗口或手机，claude 在自己的终端里问权限：先答 n 再答 y；按调用 id 从转录判定（toolDenialKind=user-rejected 为 deny），台账记 deny、allow，answeredIn=terminal，reason 与窗口一致 | 通过 | [19-host-approvals.json](19-host-approvals.json) |
+| 19 | 常驻宿主没有可问的窗口或手机，claude 在自己的终端里问权限：先答 n 再答 y；按调用 id 从转录判定（toolDenialKind=user-rejected 为 deny），台账记 deny、allow，answeredIn=terminal，reason 与窗口一致；不带调用 id 的请求当场记 unknown，claude 收到 hook 答复时 decisions.jsonl 里已有这一行 | 通过 | [19-host-approvals.json](19-host-approvals.json) |

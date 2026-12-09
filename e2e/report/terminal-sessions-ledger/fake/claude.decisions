@@ -5,3 +5,5 @@ hook=
 terminal=deny
 hook=
 terminal=allow
+hook=
+terminal=deny
