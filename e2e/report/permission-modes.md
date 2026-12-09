@@ -1,6 +1,6 @@
 # Index 权限模式：计划模式、自动接受编辑、确认每一步，从窗口到运行时
 
-darwin/arm64 · 2026-12-09T06:34:07Z
+darwin/arm64 · 2026-12-09T06:49:05Z
 
 复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestPermissionModesEndToEnd$' -count=1 -v`（三个路径写绝对路径；Index 用 stage-runtime.sh 打好的）。真实 Index 运行时，模型是按「第 N 轮」脚本作答的假模型；窗口由 ui.Tester 驱动，确认卡片和问题卡片都由窗口自己回答。
 
@@ -17,3 +17,4 @@ darwin/arm64 · 2026-12-09T06:34:07Z
 | 允许后照做 | PASS | hello.txt 改成 hello3 |
 | 另一台设备改模式：窗口不用重开就跟着变 | PASS | SetTaskPermission(plan) 后芯片显示计划模式 |
 | 新任务刚发出、运行时还没接上就切到计划模式：这条消息按计划模式跑 | PASS | 按工作区内放行发出，同一时刻切到计划模式；write 被拒，turn4.txt 没写 |
+| 正在看另一台设备时，手机改了本机任务的模式：改到本机任务上，镜像设备的同名任务不动 | PASS | 镜像设备有同 id 的任务（计划模式）；SetTaskPermission(ask) 后本机任务和侧栏是确认每一步 |

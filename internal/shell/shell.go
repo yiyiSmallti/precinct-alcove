@@ -461,17 +461,20 @@ func (s *Shell) TaskChanged(wsID, taskID string) {
 	if !ok {
 		return
 	}
+	// The task is this device's, also while the window mirrors another.
 	s.post(func() {
-		for i := range s.index[wsID] {
-			if s.index[wsID][i].ID == taskID {
-				s.index[wsID][i].Permission = stored.Permission
+		s.withLocalState(func() {
+			for i := range s.index[wsID] {
+				if s.index[wsID][i].ID == taskID {
+					s.index[wsID][i].Permission = stored.Permission
+				}
 			}
-		}
-		if v := s.views[wsID]; v != nil {
-			if tk := v.tasks[taskID]; tk != nil {
-				tk.meta.Permission, tk.confirmFull = stored.Permission, false
+			if v := s.views[wsID]; v != nil {
+				if tk := v.tasks[taskID]; tk != nil {
+					tk.meta.Permission, tk.confirmFull = stored.Permission, false
+				}
 			}
-		}
+		})
 	})
 }
 

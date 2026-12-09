@@ -888,13 +888,14 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 		restore()
 		return
 	}
-	// A new task takes the mode picked on its draft; a task has its own
-	// on the other device.
-	perm := ""
+	// A new task takes the mode its draft's chip shows, sent as it is:
+	// 工作区内放行 included, for an empty one is the other device's
+	// default. A task has its own there.
+	perm, metaPerm := "", ""
 	if t == nil {
 		perm = s.taskPermission(v, nil)
-		if perm == permission.Workspace {
-			perm = ""
+		if metaPerm = perm; metaPerm == permission.Workspace {
+			metaPerm = ""
 		}
 	}
 	go func() {
@@ -932,7 +933,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 				if tk == nil {
 					now := time.Now().UTC()
 					tk = &taskView{
-						meta:    tasks.Task{ID: resp.SessionID, Title: titleFrom(text), Runtime: rtKind, Permission: perm, CreatedAt: now, UpdatedAt: now},
+						meta:    tasks.Task{ID: resp.SessionID, Title: titleFrom(text), Runtime: rtKind, Permission: metaPerm, CreatedAt: now, UpdatedAt: now},
 						session: events.NewSession(resp.SessionID),
 						open:    map[string]bool{},
 					}

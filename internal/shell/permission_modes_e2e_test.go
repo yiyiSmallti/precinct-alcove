@@ -27,6 +27,10 @@ package shell
 //  8. A new task's mode changed while its runtime starts, with no session
 //     yet to take it, is lost: the first prompt carries the mode the
 //     message was sent with.
+//  9. While the window mirrors another device, the phone changes one of
+//     this device's tasks: the change lands on the mirrored device's view
+//     of a task with the same id, and the local task keeps the old mode
+//     (to be saved back over the phone's by its next status change).
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
 // (absolute paths). Writes e2e/report/permission-modes.md; with
@@ -51,6 +55,9 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -640,6 +647,41 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 			errs = append(errs, "存盘的模式不是 plan："+stored.Permission)
 		}
 		rep.step("新任务刚发出、运行时还没接上就切到计划模式：这条消息按计划模式跑", joinErr(errs), "按工作区内放行发出，同一时刻切到计划模式；write 被拒，turn4.txt 没写")
+	}
+
+	// 6. The window mirrors another device that has a task of the same id
+	// (in 计划模式) when the phone puts this device's task in 确认每一步.
+	// No frame is drawn meanwhile: there is no real device behind it.
+	{
+		s.mu.Lock()
+		s.saveLocalLocked()
+		s.applyRemoteSnapshotLocked(&mesh.RemoteClient{DeviceID: "e2e-mirrored"}, &mesh.Snapshot{
+			Workspaces: []workspace.Workspace{*ws},
+			Tasks:      map[string][]tasks.Task{ws.ID: {tk.meta}},
+		})
+		s.remote.activeID = "e2e-mirrored"
+		s.mu.Unlock()
+		err := a.SetTaskPermission(ws.ID, tk.meta.ID, permission.Ask)
+		s.mu.Lock()
+		var errs []string
+		if err != nil {
+			errs = append(errs, err.Error())
+		}
+		if mv := s.views[ws.ID]; mv != nil && mv.tasks[tk.meta.ID] != nil && mv.tasks[tk.meta.ID].meta.Permission != permission.Plan {
+			errs = append(errs, "改动落到了镜像设备的同名任务上："+mv.tasks[tk.meta.ID].meta.Permission)
+		}
+		s.restoreLocalLocked()
+		if tk.meta.Permission != permission.Ask {
+			errs = append(errs, "本机任务还是 "+tk.meta.Permission)
+		}
+		for _, m := range s.index[ws.ID] {
+			if m.ID == tk.meta.ID && m.Permission != permission.Ask {
+				errs = append(errs, "本机侧栏的任务记录还是 "+m.Permission)
+			}
+		}
+		s.mu.Unlock()
+		tt.Frame()
+		rep.step("正在看另一台设备时，手机改了本机任务的模式：改到本机任务上，镜像设备的同名任务不动", joinErr(errs), "镜像设备有同 id 的任务（计划模式）；SetTaskPermission(ask) 后本机任务和侧栏是确认每一步")
 	}
 }
 
