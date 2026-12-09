@@ -479,9 +479,10 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	// limit need; the executor is listed above, so a stop still ends it.
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.promptAckWait())
 	_, err = proc.PromptText(pctx, sid, req.Brief)
+	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
 	cancel()
 	if err != nil {
-		if pctx.Err() != nil {
+		if timedOut {
 			return mesh.TaskStartResponse{}, errCard("执行者 %s 在 %s 内没有接下说明", kind, humanWait(a.promptAckWait()))
 		}
 		return mesh.TaskStartResponse{}, err
