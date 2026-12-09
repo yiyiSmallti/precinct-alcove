@@ -36,6 +36,7 @@ type HostTerminals struct {
 	// watches are the devices watching a session's screen, by peer and
 	// session; watchGen numbers them so a newer watch replaces an older.
 	watches  map[[2]string]*hostWatch
+	resuming map[string]bool // sessions a Resume is starting
 	watchGen uint64
 }
 
@@ -86,10 +87,20 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 func (h *HostTerminals) Resume(ctx context.Context, wsID, sessionID string) error {
 	h.mu.Lock()
 	t := h.sessions[sessionID]
-	h.mu.Unlock()
-	if t != nil && !t.exited {
-		return nil // runs already
+	if t != nil && !t.exited || h.resuming[sessionID] {
+		h.mu.Unlock()
+		return nil // runs already, or another device's resume starts it
 	}
+	if h.resuming == nil {
+		h.resuming = map[string]bool{}
+	}
+	h.resuming[sessionID] = true
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.resuming, sessionID)
+		h.mu.Unlock()
+	}()
 	meta, ok := h.a.Tasks.Get(wsID, sessionID)
 	if !ok || meta.Terminal == nil {
 		return errors.New("找不到终端会话")

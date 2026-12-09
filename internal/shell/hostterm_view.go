@@ -169,6 +169,13 @@ func (s *Shell) resumeHostTerminal(v *wsView, tk *taskView) {
 				}
 				return
 			}
+			// The screen of the program just started, not of the one that ended.
+			if vv := s.views[wsID]; vv != nil {
+				if tk := vv.tasks[sid]; tk != nil && tk.hostScreen != nil {
+					tk.hostScreen.close()
+					tk.hostScreen = nil
+				}
+			}
 			s.refreshActiveRemote()
 		})
 	}()

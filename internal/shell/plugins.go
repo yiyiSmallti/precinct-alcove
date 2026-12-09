@@ -98,6 +98,8 @@ type pluginsState struct {
 	plan     *host.Plan // checked package waiting for the user's yes
 	planBusy bool       // checking or installing
 	planErr  string
+	// planSource is the package file the user picked for plan.
+	planSource string
 	// planFrom is the market that asked for plan (plugin_install), "" for
 	// a file the user picked; planAnswer takes the user's answer to it.
 	planFrom   string
@@ -547,7 +549,7 @@ func (s *Shell) pickPlugin() {
 		s.post(func() {
 			s.planBusy = false
 			s.dropPlan()
-			s.plan = plan
+			s.plan, s.planSource = plan, path
 			if err != nil {
 				s.planErr = describeInstall(err)
 			}
@@ -616,7 +618,9 @@ func (s *Shell) installPlan() {
 	// A window of the resident host: the host installs the package (it
 	// checks it again itself); the window's own check only showed it.
 	if s.showsHost() {
-		path, hostID := plan.Path, s.hostID
+		// The file the user picked, beside its signature: the plan's own
+		// path is a private copy without one.
+		path, hostID := s.planSource, s.hostID
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
