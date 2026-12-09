@@ -755,3 +755,11 @@ func (t *tailBuffer) Tail(lines int) string {
 	}
 	return strings.Join(ls, "\n")
 }
+
+// Pid is the runtime process's id, 0 before it started.
+func (p *Process) Pid() int {
+	if p.cmd == nil || p.cmd.Process == nil {
+		return 0
+	}
+	return p.cmd.Process.Pid
+}
