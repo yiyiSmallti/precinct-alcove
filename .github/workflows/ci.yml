@@ -166,4 +166,4 @@ jobs:
         with:
           go-version-file: go.mod
       - name: host terminal e2e
-        run: go test -tags e2e -count=1 -run TestHostTerminalWindows -v ./internal/app
+        run: go test -tags e2e -count=1 -run "TestHostTerminalWindows|TestHostTerminalClaudeWindows" -v ./internal/app
