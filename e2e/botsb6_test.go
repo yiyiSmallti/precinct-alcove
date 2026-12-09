@@ -25,6 +25,12 @@
 //     is not shown as 编码（组织）; the instance's request carries the
 //     owner's SOUL for 编码 instead of the first-party default, or finds
 //     the owner's 编码's memory.
+//  6. (B7) The organisation's bots, conversation lines or cards reach a
+//     device without a member claim Cloister signed for it: one of the
+//     owner's devices on the same account but outside the organisation
+//     (丁) sees, reads or receives any of them; a forged claim, an expired
+//     one, one of another organisation or member, or another device's
+//     claim replayed gets anything from the home.
 //
 // Needs DOVETAIL_DAILY_TGZ (or DOVETAIL_DIR), ALCOVE_E2E_NODE,
 // ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES. Writes
@@ -57,6 +63,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/orgclaim"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
@@ -165,6 +172,8 @@ func (m *b6Model) respond(body []byte) (*fakemodel.ToolCall, string) {
 	case role == "code" && strings.HasPrefix(text, "卡片 "):
 		plan = []fakemodel.ToolCall{{Name: "code_task", Input: map[string]any{"op": "start", "trigger_id": trigger, "title": "登录页加空密码校验",
 			"goal": "登录页提交空密码时提示「请输入密码」", "done": "空密码提交不发请求并显示提示"}}, ignore}
+	case strings.Contains(text, "再报一次") && role == "standup":
+		plan = []fakemodel.ToolCall{reply("站会第二次报到。"), ignore}
 	case strings.Contains(text, "你好") && role == "standup":
 		plan = []fakemodel.ToolCall{reply("你好，我是站会。"), ignore}
 	case strings.Contains(text, "你好"):
@@ -242,6 +251,10 @@ func TestBotsB6(t *testing.T) {
 	devB := start("设备乙", "b")
 	defer devB.Close()
 	A, B := devA.Identity.ID, devB.Identity.ID
+	// 乙 is only paired by code: whatever 甲 asks it must never carry 甲's
+	// member claim, which names the organisation, member and Cloister device.
+	seenOnB := &claimWatch{inner: devB.Mesh.Handler, from: A}
+	devB.Mesh.Handler = seenOnB
 	devA.Mesh.Configure(ctx, true, cableA.addr)
 	devB.Mesh.Configure(ctx, true, cableB.addr)
 	defer func() {
@@ -683,6 +696,10 @@ func TestBotsB6(t *testing.T) {
 
 	// ---- 3. the organisation: distributed bots and 编码's instance
 	orgPub, orgPriv, _ := ed25519.GenerateKey(nil)
+	// Cloister's key for member claims (B7): its public half comes with the
+	// policy snapshot, and each member device holds a claim it signed.
+	claimPub, claimPriv, _ := ed25519.GenerateKey(nil)
+	const claimLife = 12 * time.Hour
 	tmp := &bots.Store{Dir: filepath.Join(work, "org-src"), Device: "org"}
 	if _, err := tmp.Put(bots.Def{ID: "standup", Name: "站会", Signature: "每天早上汇总昨天的进展", Source: bots.SourceSelf, Triggers: []bots.Trigger{{Kind: "chat"}}}, "---\nname: 站会\n---\n你是站会，口头禅是 "+standupCanary+"。"); err != nil {
 		t.Fatal(err)
@@ -705,7 +722,7 @@ func TestBotsB6(t *testing.T) {
 	}()
 	badSum := sha256.Sum256(bad)
 	policy := map[string]any{
-		"_snapshot":      map[string]any{"org_id": "org-e2e", "policy_version": 1},
+		"_snapshot":      map[string]any{"org_id": "org-e2e", "org_user_id": "owner", "policy_version": 1, "member_claim_keys": []string{base64.StdEncoding.EncodeToString(claimPub)}},
 		"alcove_plugins": map[string]any{"org_public_keys": []string{base64.StdEncoding.EncodeToString(orgPub)}},
 		"alcove_bots": map[string]any{"bots": []any{
 			map[string]any{"package": base64.StdEncoding.EncodeToString(orgPkg), "sig": base64.StdEncoding.EncodeToString(ed25519.Sign(orgPriv, sum[:]))},
@@ -713,6 +730,8 @@ func TestBotsB6(t *testing.T) {
 		}},
 	}
 	writePolicy(devA, policy)
+	writeClaim(t, devA, claimFor(claimPriv, devA, "org-e2e", "owner", time.Now(), claimLife))
+	seenOnB.start()
 	devA.PumpBots(ctx)
 	var orgPage bots.Page
 	for _, p := range devA.BotImportPages() {
@@ -818,19 +837,48 @@ func TestBotsB6(t *testing.T) {
 	defer devC.Close()
 	C := devC.Identity.ID
 	devC.Mesh.Configure(ctx, true, cableC.addr)
-	writePolicy(devC, map[string]any{"_snapshot": map[string]any{"org_id": "org-e2e"}})
+	writePolicy(devC, map[string]any{"_snapshot": policy["_snapshot"]})
+	writeClaim(t, devC, claimFor(claimPriv, devC, "org-e2e", "owner", time.Now(), claimLife))
+	// 丁: the owner's too, on the same account, but outside the
+	// organisation (no policy, no claim). Every line of the organisation's
+	// bots that reaches it is counted here, before 丁 looks at it.
+	cableD := newCable(t, rln.Addr().String())
+	defer cableD.cut()
+	devD := start("设备丁", "d")
+	defer devD.Close()
+	D := devD.Identity.ID
+	devD.Mesh.Configure(ctx, true, cableD.addr)
+	var orgLinesMu sync.Mutex
+	orgLinesOnD := 0
+	if keep := devD.Mesh.HostNotification; keep != nil {
+		devD.Mesh.HostNotification = func(n mesh.RemoteNotification) {
+			var ev mesh.EventPush
+			if n.Method == mesh.NotifyEvent && json.Unmarshal(n.Params, &ev) == nil && strings.HasPrefix(ev.BotID, "org:") {
+				orgLinesMu.Lock()
+				orgLinesOnD++
+				orgLinesMu.Unlock()
+			}
+			keep(n)
+		}
+	}
 	login := auth.LoginRequest{Provider: auth.ProviderGitHub, Issuer: fakeGitHub.URL, AccessToken: "gh-token-owner", TrustPassphrase: "owner-trust-passphrase-b6"}
 	_, err = devA.Mesh.BindAccount(ctx, login, false, true)
 	if err == nil {
 		_, err = devC.Mesh.BindAccount(ctx, login, false, true)
 	}
 	if err == nil {
+		_, err = devD.Mesh.BindAccount(ctx, login, false, true)
+	}
+	for _, dev := range []string{C, D} {
+		if err != nil {
+			break
+		}
 		var found []relay.PeerPresence
 		err = waitFor(func() bool {
 			list, derr := devA.Mesh.DiscoverAccountPeers(ctx)
 			found = nil
 			for _, p := range list {
-				if p.DeviceID == C {
+				if p.DeviceID == dev {
 					found = append(found, p)
 				}
 			}
@@ -840,14 +888,15 @@ func TestBotsB6(t *testing.T) {
 			_, err = devA.Mesh.PairAccountPeer(ctx, found[0])
 		}
 	}
-	if err == nil {
-		pc, ok, _ := devA.Mesh.Peers.Get(C)
-		pa, ok2, _ := devC.Mesh.Peers.Get(A)
-		if !ok || !ok2 || pc.AuthProvider == "pairing-code" || pa.AuthProvider == "pairing-code" {
-			err = fmt.Errorf("same-account pairing: %v %v", pc, pa)
+	for _, pair := range [][2]*app.App{{devA, devC}, {devC, devA}, {devA, devD}, {devD, devA}} {
+		if err != nil {
+			break
+		}
+		if p, ok, _ := pair[0].Mesh.Peers.Get(pair[1].Identity.ID); !ok || p.AuthProvider == "pairing-code" || p.Role != mesh.RoleFull {
+			err = fmt.Errorf("same-account pairing %s → %s: %+v", pair[0].Identity.Device, pair[1].Identity.Device, p)
 		}
 	}
-	r.step("丙用主人的同一账号（假 GitHub 身份）与甲配对，也是组织成员；乙只用配对码配对", err, fmt.Sprintf("丙=%.8s", C))
+	r.step("丙、丁都用主人的同一账号（假 GitHub 身份）与甲配对、完全控制；丙在组织里、有 Cloister 签给它的成员声明，丁不在组织里；乙只用配对码配对", err, fmt.Sprintf("丙=%.8s 丁=%.8s", C, D))
 	var remoteCt app.Contact
 	if err == nil {
 		err = waitFor(func() bool {
@@ -885,7 +934,7 @@ func TestBotsB6(t *testing.T) {
 	if _, serr := os.Stat(filepath.Join(devC.Layout.Root, app.OrgBotDir, "contacts", A, "standup.json")); err == nil && serr != nil {
 		err = fmt.Errorf("丙 keeps the org conversation outside bot-org/: %v", serr)
 	}
-	r.step("跨设备：主人同账号、同一组织的丙上，联系人里有甲上的「站会」（来源组织），在丙上发「你好」、回复回到丙，对话存在丙的 bot-org/ 下；看板上也有那张「编码（组织）」的只读卡片", err,
+	r.step("跨设备：同一成员、同一组织、声明验过的丙上，联系人里有甲上的「站会」（来源组织），在丙上发「你好」、回复回到丙，对话存在丙的 bot-org/ 下；看板上也有那张「编码（组织）」的只读卡片", err,
 		fmt.Sprintf("%s @ %s · %s", remoteCt.Name, remoteCt.HomeName, remoteItem.AssigneeName))
 
 	// 乙: paired with a code only, naming the same organisation.
@@ -937,6 +986,159 @@ func TestBotsB6(t *testing.T) {
 		}
 	}
 	r.step("只配对、自称同一组织 id 的乙：快照里没有组织的 bot 和卡片，联系人和看板里都没有，直接发 remote.bot.send 给「站会」被拒，也收不到「站会」的对话行；拿组织卡片的 id 调 remote.card.create 也拿不到卡片", err, fmt.Sprintf("%v · %v", sendErr2, createErr))
+
+	// 丁: the owner's, same account, full control, but outside the
+	// organisation. It asks 甲 for a snapshot, writes to 站会 and asks for
+	// the organisation's card directly, and stays connected to 甲 while 丙
+	// talks to 站会 again.
+	err = nil
+	devD.PumpBots(ctx)
+	var snapD mesh.Snapshot
+	var sendErrD, createErrD error
+	var gotCardD map[string]any
+	dctx, dcancel := context.WithTimeout(ctx, 20*time.Second)
+	rcD, err := devD.Mesh.Connect(dctx, A)
+	if err == nil {
+		err = rcD.Call(dctx, mesh.MethodSnapshot, mesh.SnapshotRequest{OrgID: "org-e2e"}, &snapD)
+	}
+	if err == nil {
+		sendErrD = rcD.Call(dctx, mesh.MethodBotSend, mesh.BotSendRequest{BotID: "org:standup", ID: "m-same-account", Text: "你好", TS: time.Now(), OrgID: "org-e2e"}, nil)
+		createErrD = rcD.Call(dctx, mesh.MethodCardCreate, mesh.CardCreateRequest{ID: orgCard.ID, OrgID: "org-e2e"}, &gotCardD)
+	}
+	dcancel()
+	dConnected := false
+	if ps, perr := devA.Mesh.PeerStatuses(); perr == nil {
+		for _, p := range ps {
+			dConnected = dConnected || (p.Peer.DeviceID == D && p.Connected)
+		}
+	}
+	if err == nil {
+		_, err = devC.SendToBot(ctx, A, "org:standup", "再报一次")
+	}
+	if err == nil {
+		_, err = botReply(devC, A, "org:standup", "第二次报到", 180*time.Second)
+	}
+	time.Sleep(2 * time.Second) // a line on its way to 丁 would be in by now
+	devD.PumpBots(ctx)
+	devA.PumpBots(ctx)
+	asksB, claimsB := seenOnB.counts()
+	orgLinesMu.Lock()
+	linesD := orgLinesOnD
+	orgLinesMu.Unlock()
+	leakedD := snapD.OrgID != "" || snapD.OrgClaim != ""
+	for _, x := range snapD.Bots {
+		leakedD = leakedD || strings.HasPrefix(x.ID, "org:")
+	}
+	for _, c := range snapD.Cards {
+		leakedD = leakedD || strings.HasPrefix(c.Assignee, "org:")
+	}
+	_, listedD := contactOf(devD, A, "org:standup")
+	boardD := false
+	for _, x := range devD.BoardView() {
+		boardD = boardD || x.ID == orgCard.ID
+	}
+	_, lineErrD := os.Stat(filepath.Join(devD.Layout.Root, app.OrgBotDir, "contacts", A, "standup.json"))
+	if err == nil {
+		switch {
+		case !dConnected:
+			err = errors.New("丁 was not connected to 甲 while 丙 talked to 站会: the push check proves nothing")
+		case leakedD || listedD || boardD:
+			err = fmt.Errorf("丁 got the organisation's: snapshot %t contact %t board %t", leakedD, listedD, boardD)
+		case sendErrD == nil || !strings.Contains(sendErrD.Error(), "同一个组织"):
+			err = fmt.Errorf("丁's message to 站会: %v", sendErrD)
+		case createErrD == nil || len(gotCardD) > 0:
+			err = fmt.Errorf("丁 read the organisation's card through remote.card.create: %v %v", createErrD, gotCardD)
+		case linesD != 0 || lineErrD == nil:
+			err = fmt.Errorf("甲 pushed %d of 站会's lines to 丁 (file: %v)", linesD, lineErrD)
+		case asksB == 0:
+			err = errors.New("甲 asked 乙 nothing since it had a claim: the disclosure check proves nothing")
+		case claimsB != 0:
+			err = fmt.Errorf("甲 showed its member claim to 乙, paired only by code, in %d of %d requests", claimsB, asksB)
+		}
+	}
+	r.step("同账号、完全控制但不在组织里的丁（没有成员声明）：甲给它的快照里没有组织的 bot、卡片和声明，联系人、看板里都没有；直接发给「站会」、拿组织卡片的 id 调 remote.card.create 都被拒；丁连着甲时丙又和「站会」说了一轮，甲一条对话行也没推给丁（不再是推过去再丢）；只用配对码配对的乙收到甲的请求里一份声明也没有", err,
+		fmt.Sprintf("推给丁的组织对话行 %d 条 · 甲拿到声明后发给乙的请求 %d 个、带声明 %d 个 · %v", linesD, asksB, claimsB, sendErrD))
+
+	// Claims that must not work, each shown over 丙's own connection to 甲
+	// (a member device, same account): only its own valid claim opens the
+	// organisation's bots. 乙 shows 丙's valid claim over its own connection.
+	_, strangerPriv, _ := ed25519.GenerateKey(nil)
+	now := time.Now()
+	goodC := claimFor(claimPriv, devC, "org-e2e", "owner", now, claimLife)
+	tampered := func() string {
+		parts := strings.Split(goodC, ".")
+		var c orgclaim.Claim
+		raw, _ := base64.RawURLEncoding.DecodeString(parts[1])
+		_ = json.Unmarshal(raw, &c)
+		c.Exp += 30 * 24 * 3600
+		raw, _ = json.Marshal(c)
+		return "mc1." + base64.RawURLEncoding.EncodeToString(raw) + "." + parts[2]
+	}()
+	forged := []struct{ name, claim string }{
+		{"别的密钥签的", claimFor(strangerPriv, devC, "org-e2e", "owner", now, claimLife)},
+		{"过期的", claimFor(claimPriv, devC, "org-e2e", "owner", now.Add(-13*time.Hour), claimLife)},
+		{"还没到签发时间的", claimFor(claimPriv, devC, "org-e2e", "owner", now.Add(time.Hour), claimLife)},
+		{"别的组织的", claimFor(claimPriv, devC, "org-other", "owner", now, claimLife)},
+		{"同组织别的成员的", claimFor(claimPriv, devC, "org-e2e", "someone-else", now, claimLife)},
+		{"甲自己的声明被丙拿来用", claimFor(claimPriv, devA, "org-e2e", "owner", now, claimLife)},
+		{"改了有效期没重签的", tampered},
+		{"不是声明的乱码", "mc1.e30.AAAA"},
+	}
+	var turnedDown []string
+	err = nil
+	cctx2, ccancel2 := context.WithTimeout(ctx, 60*time.Second)
+	rcC, err := devC.Mesh.Connect(cctx2, A)
+	for i, b := range forged {
+		if err != nil {
+			break
+		}
+		var snap mesh.Snapshot
+		if cerr := rcC.Call(cctx2, mesh.MethodSnapshot, mesh.SnapshotRequest{OrgID: "org-e2e", OrgClaim: b.claim}, &snap); cerr != nil {
+			err = fmt.Errorf("%s: snapshot: %v", b.name, cerr)
+			break
+		}
+		for _, x := range snap.Bots {
+			if strings.HasPrefix(x.ID, "org:") {
+				err = fmt.Errorf("%s: the snapshot has %s", b.name, x.ID)
+			}
+		}
+		sendErr := rcC.Call(cctx2, mesh.MethodBotSend, mesh.BotSendRequest{BotID: "org:standup", ID: fmt.Sprintf("m-forged-%d", i), Text: "你好", TS: time.Now(), OrgID: "org-e2e", OrgClaim: b.claim}, nil)
+		var card map[string]any
+		cardErr := rcC.Call(cctx2, mesh.MethodCardCreate, mesh.CardCreateRequest{ID: orgCard.ID, OrgID: "org-e2e", OrgClaim: b.claim}, &card)
+		if err == nil && (sendErr == nil || cardErr == nil || len(card) > 0) {
+			err = fmt.Errorf("%s: send %v, card %v", b.name, sendErr, cardErr)
+		}
+		turnedDown = append(turnedDown, b.name)
+	}
+	var snapGood, snapStolen mesh.Snapshot
+	if err == nil {
+		err = rcC.Call(cctx2, mesh.MethodSnapshot, mesh.SnapshotRequest{OrgID: "org-e2e", OrgClaim: goodC}, &snapGood)
+	}
+	if err == nil {
+		rcB, berr := devB.Mesh.Connect(cctx2, A)
+		if berr == nil {
+			berr = rcB.Call(cctx2, mesh.MethodSnapshot, mesh.SnapshotRequest{OrgID: "org-e2e", OrgClaim: goodC}, &snapStolen)
+		}
+		err = berr
+	}
+	ccancel2()
+	hasOrg := func(s mesh.Snapshot) bool {
+		for _, x := range s.Bots {
+			if x.ID == "org:standup" {
+				return true
+			}
+		}
+		return false
+	}
+	if err == nil {
+		switch {
+		case !hasOrg(snapGood) || snapGood.OrgClaim == "":
+			err = errors.New("丙's own valid claim did not open the organisation's bots: the refusals above prove nothing")
+		case hasOrg(snapStolen) || snapStolen.OrgClaim != "":
+			err = errors.New("乙 got the organisation's bots with 丙's claim")
+		}
+	}
+	r.step("伪造、过期、别的组织或成员、拿别台设备的声明都被拒：丙经自己的连接出示这些声明，快照里都没有组织的 bot，发消息和拿组织卡片都被拒；同一连接出示丙自己的真声明就有；只配对的乙拿丙的真声明也拿不到", err, strings.Join(turnedDown, "、"))
 
 	// An organisation card queued on 丙 while 甲 is away, refused when 甲 is
 	// back (the organisation withdrew 站会 meanwhile): it stays in 丙's
