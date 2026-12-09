@@ -60,6 +60,9 @@ type hostTerm struct {
 	since      time.Time  // when it started, to find codex's transcript
 	ready      bool       // the program took its first hook (it reads input now)
 	input      sync.Mutex // one paste-and-Enter at a time
+	// ended is done once the program's end is recorded and the transcript
+	// read for the last time: nothing of the session writes after it.
+	ended sync.WaitGroup
 }
 
 // NewHostTerminals is the host's terminal sessions, set as App.Terminals.
@@ -108,6 +111,7 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 		server.Close()
 		return "", err
 	}
+	t.ended.Add(1) // exited, which the terminal's end calls
 	term, err := vterm.New(vterm.Options{Conn: conn, OnExit: func(int) { h.exited(t, conn.ExitCode()) }})
 	if err != nil {
 		conn.Close()
@@ -126,6 +130,7 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	h.mu.Lock()
 	h.sessions[id] = t
 	h.mu.Unlock()
+	t.ended.Add(1) // follow
 	go h.follow(t)
 	h.a.BroadcastTerminalStateChanged("terminal.created")
 	return id, nil
@@ -224,6 +229,7 @@ func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 }
 
 func (h *HostTerminals) exited(t *hostTerm, code int) {
+	defer t.ended.Done()
 	saveScreen(t)
 	h.mu.Lock()
 	t.exited, t.exitCode, t.status = true, code, "exited"
@@ -247,6 +253,7 @@ func (h *HostTerminals) exited(t *hostTerm, code int) {
 // change of the conversation is saved (conversation.json) and pushed with
 // its snapshot to the host's windows and phones.
 func (h *HostTerminals) follow(t *hostTerm) {
+	defer t.ended.Done()
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	var tail *termsess.Tail
@@ -536,8 +543,10 @@ func (h *HostTerminals) HangUp() {
 	// Wait for each program's end to be recorded: nothing of a session
 	// writes into the data directory after the host stopped.
 	for _, t := range ts {
+		done := make(chan struct{})
+		go func() { t.ended.Wait(); close(done) }()
 		select {
-		case <-t.stop:
+		case <-done:
 		case <-time.After(5 * time.Second):
 		}
 	}
