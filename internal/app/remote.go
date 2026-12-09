@@ -630,23 +630,30 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if rtKind == "" {
 			rtKind = a.DefaultRuntimeFor("")
 		}
+		// A new task gets the mode the phone picked, else this device's
+		// default, as one started in the window does (ADR 0018 决定 1); an
+		// executor other than Index takes it at launch.
+		perm := a.DefaultPermission()
+		if req.Permission != "" {
+			if req.Permission != permission.Norm(req.Permission) {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
+			}
+			perm = req.Permission
+		}
+		if perm == permission.Workspace {
+			perm = ""
+		}
 		var proc *alrt.Process
 		if saved, ok := a.Tasks.Get(ws.ID, sid); !isNew && ok {
 			proc, err = a.OpenTaskRuntime(ctx, ws.ID, &saved)
 		} else {
-			proc, err = a.OpenSessionRuntime(ctx, ws.ID, sid, rtKind)
+			proc, err = a.OpenSessionRuntime(withPermission(ctx, perm), ws.ID, sid, rtKind)
 		}
 		if err != nil {
 			return nil, err
 		}
 		if isNew {
 			now := time.Now().UTC()
-			// A new task gets this device's default mode, as one started
-			// in the window does (ADR 0018 决定 1).
-			perm := a.DefaultPermission()
-			if perm == permission.Workspace {
-				perm = ""
-			}
 			_ = a.Tasks.Put(ws.ID, tasks.Task{
 				ID:         sid,
 				Title:      truncateTitle(req.Text),

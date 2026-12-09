@@ -274,7 +274,9 @@ struct QuestionSheet: View {
                         PaperGroup {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(q.question).font(.body).foregroundStyle(Pc.ink)
-                                if let d = q.detail, !d.isEmpty { Text(d).font(.footnote).foregroundStyle(Pc.ink2) }
+                                // A plan handed over from plan mode is Markdown,
+                                // drawn as replies are.
+                                if let d = q.detail, !d.isEmpty { AssistantText(text: d, streaming: false).accessibilityIdentifier("question-detail") }
                             }
                             .padding(.horizontal, 16).padding(.vertical, 12)
                             ForEach(q.options ?? [], id: \.self) { opt in

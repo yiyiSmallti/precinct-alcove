@@ -89,9 +89,47 @@ public struct TaskMeta: Codable, Sendable, Identifiable, Equatable {
     public var terminal: TerminalMeta?
     public var createdAt: Date?
     public var updatedAt: Date?
+    /// The task's permission tier, or Index mode (Permission.tiers); nil
+    /// and "" are 工作区内放行.
+    public var permission: String?
 
     public var runtimeKind: String { (runtime ?? "").isEmpty ? "dsh" : runtime! }
     public var isTerminal: Bool { terminal != nil || runtime == "terminal" }
+    /// Whether Index carries the task out, so it takes Index's modes.
+    public var isIndex: Bool { runtime == Permission.indexKind }
+}
+
+/// Executors' permission tiers and Index's modes (internal/core/permission,
+/// ADR 0018): what a task's executor may do without asking.
+public enum Permission {
+    public static let readOnly = "read-only"
+    public static let plan = "plan"
+    public static let ask = "ask"
+    public static let acceptEdits = "accept-edits"
+    public static let workspace = "workspace"
+    public static let full = "full"
+    /// The runtime kind of Index tasks (runtime.KindIndex).
+    public static let indexKind = "index"
+
+    /// Strictest first.
+    public static let tiers = [readOnly, plan, ask, acceptEdits, workspace, full]
+    /// Offered for tasks of executors other than Index.
+    public static let executorTiers = [readOnly, ask, workspace, full]
+    /// Offered for Index tasks, in the picker's order.
+    public static let indexModes = [ask, acceptEdits, plan, workspace, full]
+
+    public static let labels = [readOnly: "只读", plan: "计划模式", ask: "确认每一步", acceptEdits: "自动接受编辑", workspace: "工作区内放行", full: "完全放行"]
+
+    /// tier as stored: nil, "" and unknown tiers are workspace.
+    public static func norm(_ tier: String?) -> String {
+        guard let t = tier, tiers.contains(t) else { return workspace }
+        return t
+    }
+
+    public static func label(_ tier: String?) -> String { labels[norm(tier)] ?? "" }
+
+    /// The tiers offered for a task Index does or not.
+    public static func options(index: Bool) -> [String] { index ? indexModes : executorTiers }
 }
 
 /// Live state of a terminal session on the host (mesh.TerminalSessionInfo, ADR 0014 phase 3).
@@ -416,6 +454,12 @@ public struct DesktopSettings: Sendable, Equatable {
     public var reasoningEffort: String { raw["reasoningEffort"].string }
     /// The runtime kind of new conversations; "" is Index.
     public var defaultRuntime: String { raw["defaultRuntime"].string }
+    /// The tier new tasks get: its saved default, never 完全放行
+    /// (app.DefaultPermission).
+    public var defaultPermission: String {
+        let t = Permission.norm(raw["defaultPermission"].string)
+        return t == Permission.full ? Permission.workspace : t
+    }
     public var compactionOff: Bool { raw["compaction"]["off"].bool }
     /// Percent of the window; 0 is the desktop's default (80).
     public var compactionThreshold: Int { raw["compaction"]["threshold"].int }

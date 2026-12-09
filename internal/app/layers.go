@@ -259,8 +259,9 @@ func (a *App) openLayerRuntime(ctx context.Context, w *workspace.Workspace, sid,
 		}
 	}
 	wt := &worktree.Info{Name: layerPrefix + sid, Path: s.Mount}
-	k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: alrt.NormalizeKind(kind), Worktree: wt.Name, Permission: permissionFrom(ctx)}
-	if p := a.Runtimes.Get(k); p == nil || !p.Busy() {
+	// Whatever tier the runtime was launched at: Index runs every mode on
+	// one process, and another executor's key has the tier it could keep to.
+	if !a.layerBusy(w, sid) {
 		// A new turn: bring in what changed in the folder (带入). A
 		// prompt queued on a running turn does not start one.
 		if err := a.Layers.TurnStart(ctx, lw, sid); err != nil {

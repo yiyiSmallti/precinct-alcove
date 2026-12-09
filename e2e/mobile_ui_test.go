@@ -24,6 +24,12 @@
 //     composer, or compaction turned off in 设置, do not reach the desktop:
 //     another model still runs tasks, the effort is not saved, or the
 //     context is not capped on that model's credential.
+//  7. The mode picked under the composer does not reach the desktop: the
+//     new task is stored with another one.
+//  8. A mode changed in the conversation does not reach the desktop, or
+//     完全放行 is stored though the phone cancelled its confirmation.
+//  9. A plan approved on the phone in plan mode leaves the desktop's task
+//     in plan mode (its next prompt would put Index back in it).
 package e2e
 
 import (
@@ -36,12 +42,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -106,6 +115,32 @@ func TestMobileAppUI(t *testing.T) {
 		"sandbox_permissions": "danger-full-access",
 		"justification":       "e2e: allowed in the iOS app",
 	}}})
+	// The task's permission tiers as the desktop stores them, in order;
+	// once in plan mode the model hands over a plan (after the one bash
+	// call of the first turn, so its second tool call overall).
+	var modesMu sync.Mutex
+	var modes []string
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	defer stopWatch()
+	go func() {
+		planned := false
+		for watchCtx.Err() == nil {
+			if list, _ := desk.Tasks.List(ws.ID); len(list) == 1 {
+				m := permission.Norm(list[0].Permission)
+				modesMu.Lock()
+				if len(modes) == 0 || modes[len(modes)-1] != m {
+					modes = append(modes, m)
+				}
+				modesMu.Unlock()
+				if m == permission.Plan && !planned {
+					planned = true
+					model.SetScript([]fakemodel.ToolCall{{Name: "bash", Input: map[string]any{"command": "true"}},
+						{Name: "exit_plan_mode", Input: map[string]any{"plan": "## 改动\n\n1. 新建 `plan.txt`\n2. 写一行 **plan**"}}})
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
 	code, _, err := desk.Mesh.GeneratePairingCode(10 * time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +169,10 @@ func TestMobileAppUI(t *testing.T) {
 		ApprovalShown      bool   `json:"approvalShown"`
 		ReplyShown         bool   `json:"replyShown"`
 		FollowUpReplies    int    `json:"followUpReplies"`
+		ModeNew            string `json:"modeNew"`
+		FullAsked          bool   `json:"fullAsked"`
+		ModeSwitchLine     string `json:"modeSwitchLine"`
+		ModeAfterPlan      string `json:"modeAfterPlan"`
 		ProjectCreated     string `json:"projectCreated"`
 		ProjectRenamed     string `json:"projectRenamed"`
 		ProjectRemoved     string `json:"projectRemoved"`
@@ -198,13 +237,36 @@ func TestMobileAppUI(t *testing.T) {
 		switch {
 		case loadErr != nil:
 			err = fmt.Errorf("no saved transcript: %v", loadErr)
-		case users != 2 || replies < 2:
+		case users != 3 || replies < 3:
 			err = errors.New("follow-up missing from the desktop's transcript")
 		case observed.FollowUpReplies < 2:
 			err = fmt.Errorf("app showed %d replies", observed.FollowUpReplies)
 		}
 	}
 	r.step("任务和追问都记在电脑上，转录与应用里一致", err, detail)
+
+	// 3b. Its permission modes.
+	stopWatch()
+	modesMu.Lock()
+	seen := append([]string(nil), modes...)
+	modesMu.Unlock()
+	err = nil
+	switch {
+	case len(seen) == 0 || seen[0] != permission.Ask || observed.ModeNew != permission.Ask:
+		err = fmt.Errorf("new task stored as %v, app picked %q", seen, observed.ModeNew)
+	case slices.Contains(seen, permission.Full) || !observed.FullAsked:
+		err = fmt.Errorf("完全放行: stored %v, app asked %v", seen, observed.FullAsked)
+	case !slices.Contains(seen, permission.Plan):
+		err = fmt.Errorf("plan mode never stored: %v", seen)
+	}
+	r.step("在输入框下面选「确认每一步」新建任务、在对话里选完全放行时再确认（取消）、改成计划模式：电脑上的任务跟着变", err, fmt.Sprintf("电脑上依次存成 %v", seen))
+	err = nil
+	if list, _ := desk.Tasks.List(ws.ID); len(list) != 1 || permission.Norm(list[0].Permission) != permission.AcceptEdits {
+		err = fmt.Errorf("desktop's task after the plan: %v", seen)
+	} else if !strings.Contains(observed.ModeSwitchLine, "计划已批准") || observed.ModeAfterPlan != permission.AcceptEdits {
+		err = fmt.Errorf("app showed line %q, mode %q", observed.ModeSwitchLine, observed.ModeAfterPlan)
+	}
+	r.step("计划模式下计划以问题到手机、按 Markdown 显示；在手机上批准「开始做，自动接受编辑」后任务切过去", err, "对话里「"+observed.ModeSwitchLine+"」，电脑上存成 accept-edits")
 
 	// 4. The project made in a new folder.
 	err = nil
@@ -284,6 +346,7 @@ func runXCUITest(t *testing.T, ctx context.Context, udid, shots, code, wsName, p
 		"TEST_RUNNER_ALCOVE_PAIR_CODE="+code,
 		"TEST_RUNNER_ALCOVE_WORKSPACE="+wsName,
 		"TEST_RUNNER_ALCOVE_PROMPT=在手机上发起的任务",
+		"TEST_RUNNER_ALCOVE_PLAN_PROMPT=先出个方案再动手",
 		"TEST_RUNNER_ALCOVE_REPLY=done after",
 		"TEST_RUNNER_ALCOVE_PLACE="+place,
 		"TEST_RUNNER_ALCOVE_NEW_PROJECT="+newProject,

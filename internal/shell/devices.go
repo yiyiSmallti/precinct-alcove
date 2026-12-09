@@ -12,6 +12,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -807,6 +808,15 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 		t.starting, t.err = false, s.legacyDSHMessage()
 		return
 	}
+	// A new task takes the mode picked on its draft; a task has its own
+	// on the other device.
+	perm := ""
+	if t == nil {
+		perm = s.taskPermission(v, nil)
+		if perm == permission.Workspace {
+			perm = ""
+		}
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -816,6 +826,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 			SessionID:   sid,
 			Text:        text,
 			RuntimeKind: rtKind,
+			Permission:  perm,
 		}, &resp)
 		s.post(func() {
 			if s.remote.activeID != rc.DeviceID {
@@ -835,7 +846,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 				if tk == nil {
 					now := time.Now().UTC()
 					tk = &taskView{
-						meta:    tasks.Task{ID: resp.SessionID, Title: titleFrom(text), Runtime: rtKind, CreatedAt: now, UpdatedAt: now},
+						meta:    tasks.Task{ID: resp.SessionID, Title: titleFrom(text), Runtime: rtKind, Permission: perm, CreatedAt: now, UpdatedAt: now},
 						session: events.NewSession(resp.SessionID),
 						open:    map[string]bool{},
 					}
@@ -845,6 +856,9 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text string) {
 				tk.starting = false
 				rv.current = resp.SessionID
 				rv.draft = ""
+				if t == nil {
+					rv.draftPermission = ""
+				}
 			}
 		})
 	}()

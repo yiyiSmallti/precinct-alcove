@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -33,6 +34,13 @@ func (s *Shell) taskPermission(v *wsView, tk *taskView) string {
 		return v.draftPermission
 	}
 	return s.defaultPermission()
+}
+
+// permissionNow is tk's tier as the window has it, read off the UI thread.
+func (s *Shell) permissionNow(tk *taskView) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return permission.Norm(tk.meta.Permission)
 }
 
 // indexTask reports whether tk, or the draft when tk is nil, runs on Index.
@@ -111,9 +119,28 @@ func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
 }
 
 func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
+	before := tk.meta.Permission
 	tk.meta.Permission = tier
 	if tier == permission.Workspace {
 		tk.meta.Permission = ""
+	}
+	if s.isRemote() {
+		// The task is the other device's: it saves the change and
+		// switches its running session.
+		rc := s.remote.activeClient
+		if rc == nil {
+			tk.meta.Permission, s.notice = before, "远程连接已断开"
+			return
+		}
+		req := mesh.TaskPermissionRequest{WorkspaceID: v.ws.ID, TaskID: tk.meta.ID, Permission: tk.meta.Permission}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			defer cancel()
+			if err := rc.Call(ctx, mesh.MethodTaskPermissionSet, req, nil); err != nil {
+				s.post(func() { tk.meta.Permission, tk.err = before, "切换模式失败："+describe(err) })
+			}
+		}()
+		return
 	}
 	s.saveTask(v, tk)
 	if rt := tk.runtimeID; rt != "" && s.indexTask(v, tk) {

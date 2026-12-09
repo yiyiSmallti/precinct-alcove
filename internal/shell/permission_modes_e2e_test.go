@@ -24,6 +24,9 @@ package shell
 //  6. Asked and declined, the edit happens anyway.
 //  7. Another device (the phone) changes the task's mode and the window
 //     keeps showing the old one until it reloads.
+//  8. A new task's mode changed while its runtime starts, with no session
+//     yet to take it, is lost: the first prompt carries the mode the
+//     message was sent with.
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
 // (absolute paths). Writes e2e/report/permission-modes.md; with
@@ -187,6 +190,11 @@ func (m *modeModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 			return call("write", map[string]any{"file_path": "hello.txt", "content": "hello3\n"})
 		}
 		return nil, "第 3 轮做完了"
+	case 4: // a new task, put in 计划模式 while its runtime starts
+		if r.step == 0 {
+			return call("write", map[string]any{"file_path": "turn4.txt", "content": "x\n"})
+		}
+		return nil, "第 4 轮做完了"
 	}
 	return nil, "好"
 }
@@ -588,6 +596,51 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		rep.step("另一台设备改模式：窗口不用重开就跟着变", err, "SetTaskPermission(plan) 后芯片显示计划模式")
 	}
 	shot("remote-switch")
+
+	// 5. A new task's mode changed before its runtime took the message.
+	// Sent and changed under one hold of the lock: the send's goroutine
+	// needs it to record the runtime, so no session can be there yet.
+	var tk4 *taskView
+	early := false
+	s.mu.Lock()
+	s.newTask(ws.ID)
+	s.send(v, nil, "【第4轮】新建 turn4.txt")
+	if tk4 = v.tasks[v.current]; tk4 != nil && tk4 != tk {
+		early = tk4.runtimeID != ""
+		s.setPermission(v, tk4, permission.Plan)
+	} else {
+		tk4 = nil
+	}
+	s.mu.Unlock()
+	tt.Frame()
+	if tk4 == nil {
+		fatal("新任务发出第 4 条消息", fmt.Errorf("没有新任务；界面：%v", tt.Texts()))
+	}
+	fatal("第 4 轮结束", wait("第 4 轮结束", func() bool {
+		_, done := mm.at(4, 1)
+		return done && !tk4.starting && !tk4.session.Running()
+	}))
+	{
+		r0, _ := mm.at(4, 0)
+		r1, _ := mm.at(4, 1)
+		var errs []string
+		if early {
+			errs = append(errs, "改模式前运行时已接上，没测到启动期间")
+		}
+		if !r0.planNote || !r0.hasTool("exit_plan_mode") {
+			errs = append(errs, "第一次请求没有计划提示或 exit_plan_mode：消息带的是发出时的模式")
+		}
+		if len(r1.results) < 1 || !strings.Contains(r1.results[0], "计划模式下不能改文件") {
+			errs = append(errs, fmt.Sprintf("write 没被拒：%q", r1.results))
+		}
+		if exists("turn4.txt") {
+			errs = append(errs, "turn4.txt 被写了")
+		}
+		if stored, _ := a.Tasks.Get(ws.ID, tk4.meta.ID); stored.Permission != permission.Plan {
+			errs = append(errs, "存盘的模式不是 plan："+stored.Permission)
+		}
+		rep.step("新任务刚发出、运行时还没接上就切到计划模式：这条消息按计划模式跑", joinErr(errs), "按工作区内放行发出，同一时刻切到计划模式；write 被拒，turn4.txt 没写")
+	}
 }
 
 func joinErr(errs []string) error {

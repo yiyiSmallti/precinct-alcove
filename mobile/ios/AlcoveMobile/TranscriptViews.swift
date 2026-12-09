@@ -50,7 +50,9 @@ enum ConversationItem: Identifiable {
                 flush()
                 inTurn = false
                 out.append(.row(r))
-            case .notice, .compaction:
+            case .notice, .compaction, .mode:
+                // A mode switch sits inside the turn: what follows stays
+                // under its header.
                 flush()
                 out.append(.row(r))
             case .assistant, .reasoning, .tool:
@@ -104,6 +106,13 @@ struct ConversationItemView: View {
                     .foregroundStyle(Pc.ink3)
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
+            case .mode:
+                Label(row.text, systemImage: "arrow.triangle.swap")
+                    .font(.footnote)
+                    .foregroundStyle(Pc.ink3)
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("mode-switch")
             case .compaction:
                 HStack(spacing: 8) {
                     Rectangle().fill(Pc.line).frame(height: 1)
@@ -154,7 +163,7 @@ private struct UserBubble: View {
     }
 }
 
-private struct AssistantText: View {
+struct AssistantText: View {
     var text: String
     var streaming: Bool
 

@@ -657,6 +657,10 @@ type TaskSendRequest struct {
 	SessionID   string `json:"sessionId,omitempty"` // empty creates a new chat-* task
 	Text        string `json:"text"`
 	RuntimeKind string `json:"runtimeKind,omitempty"`
+	// Permission is a new task's permission tier or Index mode
+	// (permission.Tiers); empty is the desktop's default. Ignored when
+	// continuing a task: that one has its own (remote.task.permission.set).
+	Permission string `json:"permission,omitempty"`
 }
 
 // TaskSendResponse identifies the session and runtime that accepted the message.

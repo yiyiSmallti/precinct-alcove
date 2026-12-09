@@ -484,14 +484,24 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			if n > 0 && prefix != "" {
 				prompt = prefix + "\n\n" + text
 			}
-			// An Index session takes the task's mode with every prompt.
+			// An Index session takes the task's mode with every prompt:
+			// the one it has now, for the user may have changed it while
+			// the runtime started, when no session was there to take it.
+			index := alrt.NormalizeKind(rtKind) == alrt.KindIndex
 			mode := ""
-			if alrt.NormalizeKind(rtKind) == alrt.KindIndex {
-				mode = permission.Norm(meta.Permission)
+			if index {
+				mode = s.permissionNow(t)
 			}
 			_, err = p.PromptMode(ctx, sid, prompt, mode)
 			if err == nil {
 				commitPins()
+				// A change made while the prompt was on its way raced it
+				// to the session: send the latest after it.
+				if now := s.permissionNow(t); index && now != mode {
+					if serr := s.App.SetSessionMode(ctx, p.ID, sid, now); serr != nil {
+						s.post(func() { t.err = "切换模式没送到正在跑的会话，下一条消息时生效：" + describe(serr) })
+					}
+				}
 			} else {
 				abortPins()
 			}
