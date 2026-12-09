@@ -664,8 +664,8 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				return
 			}
 			if v := s.views[p.WorkspaceID]; v != nil {
-				if tk := v.tasks[p.SessionID]; tk != nil && tk.hostScreen != nil && (p.Watch == 0 || p.Watch == tk.hostScreen.watch) {
-					s.hostFrame(tk.hostScreen, p.Cols, p.Rows, p.Data)
+				if tk := v.tasks[p.SessionID]; tk != nil && tk.hostScreen != nil {
+					s.hostFramePush(tk.hostScreen, p)
 				}
 			}
 			return

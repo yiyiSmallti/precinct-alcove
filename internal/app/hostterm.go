@@ -183,6 +183,11 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 	switch hk.Event {
 	case "UserPromptSubmit":
 		t.status, t.why = "running", ""
+	case "PostToolUse":
+		// A dialog the TUI showed (a plan to confirm) was answered.
+		if t.status == "waiting" {
+			t.status, t.why = "running", ""
+		}
 	case "Stop":
 		t.status = "idle"
 	case "Notification":

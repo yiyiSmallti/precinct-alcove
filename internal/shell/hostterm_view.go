@@ -27,6 +27,23 @@ type hostScreen struct {
 	rows   int
 	err    string
 	client *mesh.RemoteClient // the connection the watch is on
+	// early holds frames of a watch whose answer has not come yet: the host
+	// streams before it answers, and frames build on each other.
+	early map[uint64][]mesh.TerminalFramePush
+}
+
+// hostFramePush shows a pushed frame of watch p.Watch, or keeps it until
+// that watch is the one shown (UI thread).
+func (s *Shell) hostFramePush(hs *hostScreen, p mesh.TerminalFramePush) {
+	switch {
+	case p.Watch == 0 || p.Watch == hs.watch:
+		s.hostFrame(hs, p.Cols, p.Rows, p.Data)
+	case p.Watch > hs.watch:
+		if hs.early == nil {
+			hs.early = map[uint64][]mesh.TerminalFramePush{}
+		}
+		hs.early[p.Watch] = append(hs.early[p.Watch], p)
+	}
 }
 
 // frameConn is the view terminal's Conn: frames from the host come out of
@@ -155,6 +172,14 @@ func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
 			}
 			hs.watch, hs.err = resp.Watch, ""
 			s.hostFrame(hs, resp.Cols, resp.Rows, resp.Data)
+			for _, p := range hs.early[resp.Watch] {
+				s.hostFrame(hs, p.Cols, p.Rows, p.Data)
+			}
+			for w := range hs.early {
+				if w <= resp.Watch {
+					delete(hs.early, w)
+				}
+			}
 		})
 	}()
 }
