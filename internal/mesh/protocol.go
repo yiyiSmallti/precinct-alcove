@@ -102,6 +102,9 @@ const (
 	// MethodPluginInstallFile installs a plugin package at a path on this
 	// computer in the resident host (its window picked and showed it).
 	MethodPluginInstallFile = "remote.plugin.installFile"
+	// MethodPluginPrepareFile checks the package at a path in the resident
+	// host and keeps that snapshot for installFile, named by its digest.
+	MethodPluginPrepareFile = "remote.plugin.prepareFile"
 	// MethodPluginSecretSet keeps a plugin form's secret in the resident
 	// host's store, where its plugin reads it.
 	MethodPluginSecretSet = "remote.plugin.secret.set"

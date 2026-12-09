@@ -14,6 +14,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -277,16 +278,42 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		ref, err := a.SetPluginSecret(req.Plugin, req.Name, req.Value)
 		return map[string]string{"ref": ref}, true, err
-	case mesh.MethodPluginInstallFile:
+	case mesh.MethodPluginPrepareFile:
 		var req struct {
 			Path string `json:"path"`
 		}
 		if err := json.Unmarshal(params, &req); err != nil || req.Path == "" {
-			return bad(errors.New("remote.plugin.installFile needs path"))
+			return bad(errors.New("remote.plugin.prepareFile needs path"))
 		}
 		plan, err := a.PreparePlugin(ctx, req.Path)
 		if err != nil {
 			return nil, true, err
+		}
+		// Checked here, against what this host has installed; installFile
+		// installs this very snapshot, by its digest.
+		a.remotePlans.Lock()
+		if a.remotePlans.m == nil {
+			a.remotePlans.m = map[string]*host.Plan{}
+		}
+		if old := a.remotePlans.m[plan.SHA256]; old != nil && old != plan {
+			a.DiscardPlugin(old)
+		}
+		a.remotePlans.m[plan.SHA256] = plan
+		a.remotePlans.Unlock()
+		return plan, true, nil
+	case mesh.MethodPluginInstallFile:
+		var req struct {
+			SHA256 string `json:"sha256"`
+		}
+		if err := json.Unmarshal(params, &req); err != nil || req.SHA256 == "" {
+			return bad(errors.New("remote.plugin.installFile needs sha256"))
+		}
+		a.remotePlans.Lock()
+		plan := a.remotePlans.m[req.SHA256]
+		delete(a.remotePlans.m, req.SHA256)
+		a.remotePlans.Unlock()
+		if plan == nil {
+			return nil, true, errors.New("这个插件包没在宿主上检查过，或已装过")
 		}
 		if !plan.OK() {
 			a.DiscardPlugin(plan)

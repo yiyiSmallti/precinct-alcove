@@ -84,6 +84,21 @@ func (s *Shell) setPluginSecret(plugin, name string, value []byte) (string, erro
 	return res.Ref, err
 }
 
+// hostPreparePlugin has the resident host check the package at path.
+func (s *Shell) hostPreparePlugin(path string) (*host.Plan, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rc, err := s.App.Mesh.Connect(ctx, s.HostID())
+	if err != nil {
+		return nil, err
+	}
+	var plan host.Plan
+	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, map[string]string{"path": path}, &plan); err != nil {
+		return nil, err
+	}
+	return &plan, nil
+}
+
 func (s *Shell) calls() sidecarCalls {
 	if s.sidecarCalls != nil {
 		return s.sidecarCalls
@@ -545,7 +560,13 @@ func (s *Shell) pickPlugin() {
 			return
 		}
 		s.post(func() { s.planBusy, s.planErr = true, "" })
-		plan, err := s.App.PreparePlugin(context.Background(), path)
+		var plan *host.Plan
+		if s.HostID() != "" {
+			// Checked by the resident host, against its plugins: it installs it.
+			plan, err = s.hostPreparePlugin(path)
+		} else {
+			plan, err = s.App.PreparePlugin(context.Background(), path)
+		}
 		s.post(func() {
 			s.planBusy = false
 			s.dropPlan()
@@ -618,9 +639,8 @@ func (s *Shell) installPlan() {
 	// A window of the resident host: the host installs the package (it
 	// checks it again itself); the window's own check only showed it.
 	if s.showsHost() {
-		// The file the user picked, beside its signature: the plan's own
-		// path is a private copy without one.
-		path, hostID := s.planSource, s.hostID
+		// The host's snapshot, by its digest: what the user saw is what installs.
+		sha, hostID := plan.SHA256, s.hostID
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
@@ -629,9 +649,8 @@ func (s *Shell) installPlan() {
 			}
 			rc, err := s.App.Mesh.Connect(ctx, hostID)
 			if err == nil {
-				err = rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"path": path}, &res)
+				err = rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"sha256": sha}, &res)
 			}
-			s.App.DiscardPlugin(plan)
 			s.post(func() {
 				s.planBusy = false
 				if s.plan == plan {
