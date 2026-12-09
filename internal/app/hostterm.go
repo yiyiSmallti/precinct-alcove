@@ -13,6 +13,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -107,6 +108,12 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 }
 
 func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
+	if hk.Event == "PermissionRequest" {
+		// Asked on the host's controllers (its windows, phones), first
+		// answer wins, as a runtime's approval is (ADR 0019 决定 1).
+		go h.permission(t, hk)
+		return
+	}
 	h.mu.Lock()
 	switch hk.Event {
 	case "UserPromptSubmit":
@@ -120,6 +127,25 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 	}
 	h.mu.Unlock()
 	hk.Abstain()
+	h.push(t)
+}
+
+func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
+	tool := hk.Field("tool_name")
+	h.mu.Lock()
+	t.status, t.why = "waiting", "确认 "+tool
+	h.mu.Unlock()
+	h.push(t)
+	req := alrt.ApprovalRequest{RequestID: "term-ask-" + shortRandHex(6), SessionID: t.id, ToolName: tool, Reason: tool + "：" + hk.Field("tool_input")}
+	out, err := h.a.remote.Approve(context.Background(), "terminal:"+t.id, req)
+	if err != nil {
+		hk.Abstain() // the TUI asks itself
+	} else {
+		hk.Answer(termsess.PermissionAnswer(out == alrt.AllowedOnce, "用户在 Alcove 里拒绝了"))
+	}
+	h.mu.Lock()
+	t.status, t.why = "running", ""
+	h.mu.Unlock()
 	h.push(t)
 }
 
