@@ -82,7 +82,7 @@ func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 	label, curModel := "默认 · "+defModel, ""
 	if picked {
 		curModel = pick.Model
-		if curModel == "" || cur.Provider == credentials.Custom || !slices.Contains(credentials.EnabledModels(cur), curModel) {
+		if curModel == "" || !slices.Contains(app.BotModelChoices(cur), curModel) {
 			curModel = credentials.ModelOf(cur)
 		}
 		label = curModel
@@ -106,7 +106,7 @@ func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 		}
 		mn.Separator()
 		for _, cr := range s.creds {
-			for _, model := range credentials.EnabledModels(cr) {
+			for _, model := range app.BotModelChoices(cr) {
 				name := model
 				if len(s.creds) > 1 {
 					name += " · " + cr.Label

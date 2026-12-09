@@ -56,7 +56,9 @@ func (a *App) SetBotModel(id string, m *BotModel) error {
 		if err != nil {
 			return fmt.Errorf("没有这个模型服务：%w", err)
 		}
-		if m.Model != "" && cr.Provider != credentials.Custom && !slices.Contains(credentials.EnabledModels(cr), m.Model) {
+		// A custom service serves the one model it is set to
+		// (ALCOVE_CUSTOM_MODEL); another of its list cannot be run.
+		if m.Model != "" && !slices.Contains(BotModelChoices(cr), m.Model) {
 			return fmt.Errorf("「%s」没有启用模型 %s", cr.Label, m.Model)
 		}
 	}
@@ -78,6 +80,15 @@ func (a *App) SetBotModel(id string, m *BotModel) error {
 	a.refreshBotRuntime(id)
 	a.botsChanged()
 	return nil
+}
+
+// BotModelChoices are the models a bot can run on with cr: those enabled,
+// or for a custom service the one it is set to.
+func BotModelChoices(cr credentials.Credential) []string {
+	if cr.Provider == credentials.Custom {
+		return []string{credentials.ModelOf(cr)}
+	}
+	return credentials.EnabledModels(cr)
 }
 
 // usableBotModel is a bot's pick as a launch can use it: nil without one or
