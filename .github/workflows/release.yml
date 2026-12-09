@@ -131,6 +131,7 @@ jobs:
       PRECINCT_INDEX_DIR: ${{ github.workspace }}/.deps/precinct-index
       DOVETAIL_DIR: ${{ github.workspace }}/.deps/precinct-dovetail
       RUNTIMES_DIR: ${{ github.workspace }}/.deps/precinct-runtimes
+      PSTACK_DIR: ${{ github.workspace }}/.deps/precinct-pstack
     steps:
       - uses: actions/checkout@v4
         with:
@@ -147,6 +148,11 @@ jobs:
         with:
           repository: yiyiSmallti/precinct-runtimes
           path: .deps/precinct-runtimes
+      # Preinstalled with Alcove: the coding bot Mason runs its poteto-mode.
+      - uses: actions/checkout@v4
+        with:
+          repository: yiyiSmallti/precinct-pstack
+          path: .deps/precinct-pstack
       # precinct-runtimes' go.mod replaces precinct-dovetail with the sibling
       # ../precinct-dovetail-runtimes, pinned to the commit ci.yml uses.
       - uses: actions/checkout@v4

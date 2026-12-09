@@ -84,6 +84,22 @@ func (s *Shell) setPluginSecret(plugin, name string, value []byte) (string, erro
 	return res.Ref, err
 }
 
+// hostPreparePlugin has the resident host check the package at path; the
+// token names the snapshot it keeps.
+func (s *Shell) hostPreparePlugin(path string) (*host.Plan, string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rc, err := s.App.Mesh.Connect(ctx, s.HostID())
+	if err != nil {
+		return nil, "", err
+	}
+	var res mesh.PluginPrepared
+	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, map[string]string{"path": path}, &res); err != nil {
+		return nil, "", err
+	}
+	return &res.Plan, res.Token, nil
+}
+
 func (s *Shell) calls() sidecarCalls {
 	if s.sidecarCalls != nil {
 		return s.sidecarCalls
@@ -98,6 +114,11 @@ type pluginsState struct {
 	plan     *host.Plan // checked package waiting for the user's yes
 	planBusy bool       // checking or installing
 	planErr  string
+	// planSource is the package file the user picked for plan; planHost the
+	// resident host that checked it, which installs it ("" for this one).
+	planSource string
+	planHost   string
+	planToken  string // the host's name of its snapshot of plan
 	// planFrom is the market that asked for plan (plugin_install), "" for
 	// a file the user picked; planAnswer takes the user's answer to it.
 	planFrom   string
@@ -543,11 +564,21 @@ func (s *Shell) pickPlugin() {
 			return
 		}
 		s.post(func() { s.planBusy, s.planErr = true, "" })
-		plan, err := s.App.PreparePlugin(context.Background(), path)
+		var plan *host.Plan
+		token := ""
+		if s.HostID() != "" {
+			// Checked by the resident host, against its plugins: it installs it.
+			plan, token, err = s.hostPreparePlugin(path)
+		} else {
+			plan, err = s.App.PreparePlugin(context.Background(), path)
+		}
 		s.post(func() {
 			s.planBusy = false
 			s.dropPlan()
-			s.plan = plan
+			s.plan, s.planSource = plan, path
+			if plan != nil && s.hostID != "" { // s.mu is held here (post)
+				s.planHost, s.planToken = s.hostID, token
+			}
 			if err != nil {
 				s.planErr = describeInstall(err)
 			}
@@ -566,10 +597,20 @@ func (s *Shell) dropPlan() {
 	switch {
 	case s.planAnswer != nil:
 		s.planAnswer <- false
+	case s.plan != nil && s.planHost != "":
+		// The host keeps the snapshot it checked: it lets it go.
+		token, hostID := s.planToken, s.planHost
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
+				rc.Call(ctx, mesh.MethodPluginDiscard, map[string]string{"token": token}, nil)
+			}
+		}()
 	case s.plan != nil:
 		s.App.DiscardPlugin(s.plan)
 	}
-	s.plan, s.planFrom, s.planAnswer = nil, "", nil
+	s.plan, s.planFrom, s.planAnswer, s.planHost, s.planToken = nil, "", nil, "", ""
 }
 
 // ConfirmInstall shows a package a plugin market asks to install or update
@@ -613,6 +654,37 @@ func (s *Shell) installPlan() {
 		return
 	}
 	s.planBusy, s.planErr = true, ""
+	// A window of the resident host: the host installs the package (it
+	// checks it again itself); the window's own check only showed it.
+	if s.planHost != "" {
+		// The host's snapshot, by its digest: what the user saw is what installs.
+		token, hostID := s.planToken, s.planHost
+		s.planHost, s.planToken = "", ""
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			var res struct {
+				Name string `json:"name"`
+			}
+			rc, err := s.App.Mesh.Connect(ctx, hostID)
+			if err == nil {
+				err = rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"token": token}, &res)
+			}
+			s.post(func() {
+				s.planBusy = false
+				if s.plan == plan {
+					s.plan = nil
+				}
+				if err != nil {
+					s.planErr = describe(err)
+					return
+				}
+				s.refreshActiveRemote()
+				s.page = pagePlugin + res.Name
+			})
+		}()
+		return
+	}
 	// Keep the install card's plan separate from the in-flight install.
 	work := *plan
 	go func() {

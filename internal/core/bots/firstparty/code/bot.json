@@ -1,7 +1,7 @@
 {
   "id": "code",
-  "version": 2,
-  "name": "编码",
+  "version": 3,
+  "name": "Mason",
   "signature": "写代码、改 bug、开 PR：仓库在哪台设备上就去哪台做",
   "source": "first-party",
   "brain": { "runtime": "index", "credential": "default", "model": "default" },

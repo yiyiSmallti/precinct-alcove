@@ -147,6 +147,40 @@ func (c *frameConn) Close() error {
 	return nil
 }
 
+// resumeHostTerminal opens again a session the resident host ran: claude
+// and codex go on with their agent session (UI thread).
+func (s *Shell) resumeHostTerminal(v *wsView, tk *taskView) {
+	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
+	if tk.hostScreen != nil {
+		tk.hostScreen.close()
+		tk.hostScreen = nil
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		rc, err := s.App.Mesh.Connect(ctx, hostID)
+		if err == nil {
+			err = rc.Call(ctx, mesh.MethodTerminalResume, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid}, nil)
+		}
+		s.post(func() {
+			if err != nil {
+				if vv := s.views[wsID]; vv != nil {
+					vv.err = "在宿主上继续终端会话失败：" + describe(err)
+				}
+				return
+			}
+			// The screen of the program just started, not of the one that ended.
+			if vv := s.views[wsID]; vv != nil {
+				if tk := vv.tasks[sid]; tk != nil && tk.hostScreen != nil {
+					tk.hostScreen.close()
+					tk.hostScreen = nil
+				}
+			}
+			s.refreshActiveRemote()
+		})
+	}()
+}
+
 // showsHost reports whether the window shows this computer's resident
 // host. The caller holds s.mu.
 func (s *Shell) showsHost() bool {
@@ -247,6 +281,9 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}, func() {
 		ui.Text(c, "在常驻宿主上运行").FontSize(12).TextColor(pal.subtle)
 	}, func() {
+		if tk.meta.Terminal != nil && tk.meta.Terminal.Exited && flatButton(c, "继续").Clicked() {
+			s.resumeHostTerminal(v, tk)
+		}
 		if tk.meta.Terminal != nil && tk.meta.Terminal.Program != "shell" && flatButton(c, "回到对话").Clicked() {
 			tk.hostScreenOn = false
 		}

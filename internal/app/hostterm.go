@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -36,6 +38,7 @@ type HostTerminals struct {
 	// watches are the devices watching a session's screen, by peer and
 	// session; watchGen numbers them so a newer watch replaces an older.
 	watches  map[[2]string]*hostWatch
+	resuming map[string]bool // sessions a Resume is starting
 	watchGen uint64
 }
 
@@ -80,6 +83,14 @@ type hostTerm struct {
 	// status the last queued write leaves the record with.
 	ledger       hostLedger
 	ledgerStatus string
+	// ledgerFrom is how many of conv's entries are a run's before this one
+	// (a resumed agent session's transcript holds them): the ledger has
+	// them under that run. ledgerUntil is the transcript's size when this
+	// run started; until it was read that far (ledgerReady) nothing is
+	// exported.
+	ledgerFrom  int
+	ledgerUntil int64
+	ledgerReady bool
 }
 
 // hostLedger is a session's queue of ledger writes. Its drain is counted in
@@ -108,6 +119,58 @@ func NewHostTerminals(a *App) *HostTerminals {
 // Start opens a terminal session running program (claude, codex, shell) in
 // workspace wsID and returns its id.
 func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string, error) {
+	return h.launch(ctx, wsID, program, nil)
+}
+
+// Resume opens again a session whose program ended, or that a stop of the
+// host ended (ADR 0017 第 2 期): claude and codex go on with the same agent
+// session, a shell starts afresh, under the same task.
+func (h *HostTerminals) Resume(ctx context.Context, wsID, sessionID string) error {
+	h.mu.Lock()
+	t := h.sessions[sessionID]
+	if t != nil && !t.exited || h.resuming[sessionID] {
+		h.mu.Unlock()
+		return nil // runs already, or another device's resume starts it
+	}
+	if h.resuming == nil {
+		h.resuming = map[string]bool{}
+	}
+	h.resuming[sessionID] = true
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.resuming, sessionID)
+		h.mu.Unlock()
+	}()
+	meta, ok := h.a.Tasks.Get(wsID, sessionID)
+	if !ok || meta.Terminal == nil {
+		return errors.New("找不到终端会话")
+	}
+	_, err := h.launch(ctx, wsID, meta.Terminal.Program, &meta)
+	return err
+}
+
+// Recover marks the sessions the host ran before it stopped as ended: their
+// programs ended with it (the next start reaps what was left). They can be
+// resumed (Resume).
+func (h *HostTerminals) Recover() {
+	wss, err := h.a.Workspaces.All()
+	if err != nil {
+		return
+	}
+	for _, w := range wss {
+		list, _ := h.a.Tasks.List(w.ID)
+		for _, meta := range list {
+			if meta.Terminal != nil && !meta.Terminal.Exited {
+				meta.Terminal.Exited, meta.Terminal.ExitCode, meta.Terminal.EndedAt = true, -1, time.Now().UTC()
+				h.a.Tasks.Put(w.ID, meta)
+			}
+		}
+	}
+}
+
+// launch starts program for a new task (meta nil) or for meta again.
+func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *tasks.Task) (string, error) {
 	if !progstatus.Supported {
 		return "", errors.New("这台电脑上的 Alcove 宿主还不能跑终端会话")
 	}
@@ -121,18 +184,44 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	if program != termsess.Shell && termsess.Find(ctx, program) == "" {
 		return "", errors.New("登录 shell 里找不到 " + program)
 	}
-	id := "term-" + shortRandHex(8)
+	now := time.Now().UTC()
+	resume := meta != nil
+	if meta == nil {
+		id := "term-" + shortRandHex(8)
+		meta = &tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
+			Terminal: &tasks.Terminal{Program: program, RepoSession: sessexport.NewID()}, CreatedAt: now}
+		if program == termsess.Claude {
+			meta.Terminal.AgentSession = newUUID()
+		}
+	}
+	id := meta.ID
 	dir := h.a.TerminalDir(id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle", conv: termsess.NewConversation(program),
 		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: w.Dir, since: time.Now(), ready: program == termsess.Shell,
-		repoSession: sessexport.NewID(), ledgerStatus: sessexport.StatusIdle}
+		repoSession: meta.Terminal.RepoSession, transcript: meta.Terminal.Transcript, agent: meta.Terminal.AgentSession,
+		ledgerStatus: sessexport.StatusIdle, ledgerReady: true}
 	// The folder's HEAD now: a session the ledger cannot read leaves its
 	// diff since then, commits it made included.
 	if head, err := worktree.Head(&worktree.Info{Path: w.Dir}); err == nil {
 		t.base = head
+	}
+	// Run again: the ledger's record of the last run is closed (ended when
+	// its program did; one the host's stop cut off is ended now), and this
+	// run is a new repository session, as a window's is. What the
+	// transcript holds already is the last run's: not exported again.
+	var lastRun string
+	if resume {
+		lastRun = t.repoSession
+		t.repoSession = sessexport.NewID()
+		meta.Terminal.RepoSession = t.repoSession
+		if t.transcript != "" {
+			if fi, err := os.Stat(t.transcript); err == nil {
+				t.ledgerUntil, t.ledgerReady = fi.Size(), false
+			}
+		}
 	}
 	server, err := termsess.Listen(dir, func(hk *termsess.Hook) { h.hook(t, hk) })
 	if err != nil {
@@ -140,7 +229,8 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	}
 	node, hookFile, _ := h.a.TerminalHook()
 	l := termsess.Launch{Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
-		SettingsFile: filepath.Join(dir, termsess.SettingsName)}
+		SettingsFile: filepath.Join(dir, termsess.SettingsName), AgentSession: meta.Terminal.AgentSession,
+		Resume: resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
 	if program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
 			server.Close()
@@ -160,10 +250,9 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 		return "", err
 	}
 	t.term, t.hooks = term, server
-	now := time.Now().UTC()
-	meta := tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
-		Terminal: &tasks.Terminal{Program: program, RepoSession: t.repoSession}, CreatedAt: now, UpdatedAt: now}
-	if err := h.a.Tasks.Put(wsID, meta); err != nil {
+	meta.Terminal.Exited, meta.Terminal.ExitCode, meta.Terminal.EndedAt = false, 0, time.Time{}
+	meta.UpdatedAt = now
+	if err := h.a.Tasks.Put(wsID, *meta); err != nil {
 		term.Close()
 		server.Close()
 		return "", err
@@ -172,6 +261,13 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	h.sessions[id] = t
 	// The session ledger (ADR 0013 S5), as a window's terminal session.
 	m := h.metaLocked(t)
+	if lastRun != "" {
+		last := m
+		last.SessionID = lastRun
+		h.ledgerWrite(t, func() {
+			h.a.ExportTerminalEnd(wsID, id, w.Dir, nil, "", false, true, sessexport.StatusDone, last)
+		})
+	}
 	h.ledgerWrite(t, func() { h.a.ExportTerminalStart(wsID, id, m) })
 	h.mu.Unlock()
 	t.ended.Add(1) // follow
@@ -188,6 +284,25 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	}
 	h.a.BroadcastTerminalStateChanged("terminal.created")
 	return id, nil
+}
+
+// noteAgent records the agent's session and transcript in the task, for a
+// later Resume.
+func (h *HostTerminals) noteAgent(t *hostTerm, agentSession, transcript string) {
+	meta, ok := h.a.Tasks.Get(t.ws, t.id)
+	if !ok || meta.Terminal == nil {
+		return
+	}
+	changed := false
+	if agentSession != "" && meta.Terminal.AgentSession != agentSession {
+		meta.Terminal.AgentSession, changed = agentSession, true
+	}
+	if transcript != "" && meta.Terminal.Transcript != transcript {
+		meta.Terminal.Transcript, changed = transcript, true
+	}
+	if changed {
+		h.a.Tasks.Put(t.ws, meta)
+	}
 }
 
 func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
@@ -221,6 +336,9 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		// answer wins, as a runtime's approval is (ADR 0019 决定 1).
 		go h.permission(t, hk)
 		return
+	}
+	if id, p := hk.Field("session_id"), hk.Field("transcript_path"); id != "" || p != "" {
+		h.noteAgent(t, id, p)
 	}
 	h.mu.Lock()
 	t.ready = true
@@ -470,12 +588,14 @@ func (h *HostTerminals) follow(t *hostTerm) {
 					t.agent = id
 				}
 				h.mu.Unlock()
+				h.noteAgent(t, id, p)
 			}
 		}
 		if path == "" {
 			return false
 		}
-		if tail == nil || tail.Path != path {
+		newFile := tail != nil && tail.Path != path
+		if tail == nil || newFile {
 			tail = &termsess.Tail{Path: path}
 		}
 		tail.Final = final
@@ -487,12 +607,26 @@ func (h *HostTerminals) follow(t *hostTerm) {
 		h.mu.Lock()
 		if reset {
 			t.conv = termsess.NewConversation(t.program)
+			t.ledgerFrom, start = 0, 0
+		}
+		if newFile {
+			t.ledgerReady = true // a new transcript (/clear) is all this run's
 		}
 		changed := reset
+		off := start
 		for _, l := range lines {
 			if t.conv.Feed(l) {
 				changed = true
 			}
+			// The lines the transcript held when this run started are the
+			// last run's.
+			off += int64(len(l)) + 1
+			if !t.ledgerReady && off <= t.ledgerUntil {
+				t.ledgerFrom = len(t.conv.Entries)
+			}
+		}
+		if !t.ledgerReady && off >= t.ledgerUntil {
+			t.ledgerReady = true
 		}
 		var snap events.Snapshot
 		if changed {
@@ -527,10 +661,12 @@ func (h *HostTerminals) follow(t *hostTerm) {
 			// The program ended: all its entries, a tool it never finished
 			// included (as a window's session exports them then).
 			h.mu.Lock()
-			all := ledgerEntries(t.conv.Entries, false)
+			// This run's own: after those of an earlier run.
+			from := min(t.ledgerFrom, len(t.conv.Entries))
+			all := ledgerEntries(t.conv.Entries[from:], false)
 			m := h.metaLocked(t)
 			if t.program != termsess.Shell && len(all) > 0 {
-				h.ledgerWrite(t, func() { h.a.ExportTerminalEntries(t.ws, t.id, 0, all, m, sessexport.StatusIdle) })
+				h.ledgerWrite(t, func() { h.a.ExportTerminalEntries(t.ws, t.id, from, all, m, sessexport.StatusIdle) })
 			}
 			// A shell, or an agent whose transcript gave nothing (not
 			// found, unreadable), leaves the ledger the folder's diff since
@@ -616,8 +752,13 @@ func (h *HostTerminals) exportTurnLocked(t *hostTerm) {
 		return
 	}
 	t.ledgerStatus = sessexport.StatusIdle
-	finished, m := ledgerEntries(t.conv.Entries, true), h.metaLocked(t)
-	h.ledgerWrite(t, func() { h.a.ExportTerminalEntries(t.ws, t.id, 0, finished, m, sessexport.StatusIdle) })
+	from := min(t.ledgerFrom, len(t.conv.Entries))
+	var finished []events.Entry
+	if t.ledgerReady {
+		finished = ledgerEntries(t.conv.Entries[from:], true)
+	}
+	m := h.metaLocked(t)
+	h.ledgerWrite(t, func() { h.a.ExportTerminalEntries(t.ws, t.id, from, finished, m, sessexport.StatusIdle) })
 }
 
 // askedInTerminalLocked keeps a request the program asks in its own
@@ -972,4 +1113,14 @@ func (h *HostTerminals) HangUp() {
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+// newUUID is a random UUID (v4), as claude takes for --session-id.
+func newUUID() string {
+	r := make([]byte, 16)
+	rand.Read(r)
+	r[6] = r[6]&0x0f | 0x40
+	r[8] = r[8]&0x3f | 0x80
+	b := hex.EncodeToString(r)
+	return b[:8] + "-" + b[8:12] + "-" + b[12:16] + "-" + b[16:20] + "-" + b[20:]
 }

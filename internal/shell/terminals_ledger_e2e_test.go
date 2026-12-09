@@ -940,6 +940,48 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 		err = fmt.Errorf("the host shell: manifest %v, events %v", pg.Manifest, pg.Events)
 	}
 	r.step("11", "常驻宿主的普通 shell 被挂断（信号结束）：结束为 done，不算 failed；文件夹没有改动时不写空的 diff 制品，事件为空", err, "11-host-shell.json")
+
+	// ── 12. The resident host's session resumed after its program ended ──
+	err = terms.Resume(ctx, ws.ID, hid)
+	var resumed page
+	var resumedRepo string
+	if err == nil {
+		err = waitFor("the resumed session", func() bool {
+			m, _ := a.Tasks.Get(ws.ID, hid)
+			resumedRepo = m.Terminal.RepoSession
+			return !m.Terminal.Exited && resumedRepo != hostRepo && statusOf(resumedRepo) != ""
+		})
+	}
+	if err == nil {
+		time.Sleep(time.Second) // its SessionStart: it takes input
+		err = hsend("继续后一句")
+	}
+	if err == nil {
+		err = waitFor("the resumed turn in the ledger", func() bool {
+			pg, err := read(resumedRepo, "")
+			return err == nil && messages(pg)["assistant:收到：继续后一句"] == 1
+		})
+	}
+	var before page
+	if err == nil {
+		before, err = read(hostRepo, "")
+	}
+	if err == nil {
+		resumed, err = read(resumedRepo, "12-host-resumed.json")
+	}
+	if err == nil {
+		m := messages(resumed)
+		switch {
+		case before.Manifest["status"] != "failed":
+			err = fmt.Errorf("the last run's record is %v now", before.Manifest["status"])
+		case len(m) != 2 || m["user:继续后一句"] != 1:
+			err = fmt.Errorf("the resumed run's record has %v: the last run's entries again", m)
+		}
+	}
+	if err == nil {
+		_, err = terms.RemoteTerminalStop(ctx, ws.ID, hid) // Esc: the session goes on
+	}
+	r.step("12", "常驻宿主的会话结束后「继续」（claude 接着原会话）：换新的仓库 sessionId，上一轮的记录保持结束（failed）；新记录只有继续后的这一轮，转录里上一轮的条目不再导出", err, "12-host-resumed.json")
 }
 
 // onlyDiff checks a session that uploads only its manifest and the diff of

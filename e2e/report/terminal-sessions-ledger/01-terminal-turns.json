@@ -1,21 +1,21 @@
 {
   "events": [
     {
-      "at": "2026-12-09T13:03:29.743671Z",
+      "at": "2026-12-09T13:10:15.08409Z",
       "role": "user",
       "seq": 1,
       "text": "第一句",
       "type": "message"
     },
     {
-      "at": "2026-12-09T13:03:29.743671Z",
+      "at": "2026-12-09T13:10:15.08409Z",
       "role": "assistant",
       "seq": 2,
       "text": "收到：第一句",
       "type": "message"
     },
     {
-      "at": "2026-12-09T13:03:29.99504Z",
+      "at": "2026-12-09T13:10:15.335888Z",
       "role": "user",
       "seq": 3,
       "text": "命令 跑一下",
@@ -23,7 +23,7 @@
     },
     {
       "args": "{\"command\":\"echo hi from claude\"}",
-      "at": "2026-12-09T13:03:29.99504Z",
+      "at": "2026-12-09T13:10:15.335888Z",
       "isError": false,
       "result": "hi from claude",
       "seq": 4,
@@ -31,7 +31,7 @@
       "type": "tool"
     },
     {
-      "at": "2026-12-09T13:03:29.99504Z",
+      "at": "2026-12-09T13:10:15.335888Z",
       "role": "assistant",
       "seq": 5,
       "text": "收到：命令 跑一下",
@@ -41,23 +41,23 @@
   "lastSeq": 5,
   "manifest": {
     "agentSessions": [
-      "1b23152f-4a2c-497b-a6f9-259ddd2e83ab"
+      "1916723b-c900-491d-a31f-e065fb8d5763"
     ],
     "executor": "claude",
-    "id": "f802a4c4-2b2e-49c4-a0c0-534996cde2d5",
+    "id": "ac497ee8-d9e3-487b-bd3f-45787cdaa5b1",
     "kind": "terminal",
     "kinds": [
       "terminal"
     ],
     "mode": "local",
     "runtime": "claude",
-    "startedAt": "2026-12-09T13:03:28.493045Z",
+    "startedAt": "2026-12-09T13:10:13.833702Z",
     "status": "idle",
     "tasks": [
-      "term-62fb56caa19defeb"
+      "term-e614d4470a119cbe"
     ],
     "title": "第一句",
-    "workspace": "5636e112a4f7"
+    "workspace": "fa9c4830b614"
   },
   "more": false,
   "redaction": {

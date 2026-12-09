@@ -96,23 +96,12 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 				s.page = n.page
 			}
 		}
-		if as := s.assistants(); len(as) > 0 {
-			sectionLabel(c, "助手")
-			for _, n := range as {
-				// The assistant's own pages belong to it too.
-				own := s.page == n.page || strings.HasPrefix(s.page, pageView+strings.TrimPrefix(n.page, pageInbox)+"#")
-				if listRow(c, pal, n.page, n.title, own, func() {
-					avatar(c, n.avatar, 20)
-					ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-					unreadBadge(c, pal, s.unread(strings.TrimPrefix(n.page, pageInbox)))
-				}) {
-					s.page = n.page
-				}
-			}
-		}
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(0, 10, 12).Gap(1).Children(func() {
+			// The contacts scroll with the workspaces: imported and
+			// paired bots can be many.
+			s.assistantSection(c, pal)
 			s.workspaceTree(c, pal)
 			s.recentList(c, pal)
 		})
@@ -484,4 +473,35 @@ func when(t time.Time) string {
 		return fmt.Sprintf("%d月%d日", t.Month(), t.Day())
 	}
 	return t.Format("2006-01-02")
+}
+
+// assistantSection is the sidebar's 助手: Index and the plugins'
+// assistants, then the other bots, under 新建 bot.
+func (s *Shell) assistantSection(c *ui.Context, pal *palette) {
+	as, others := s.assistants(), s.otherContacts()
+	if len(as)+len(others) > 0 {
+		// 新建 bot starts Loom's interview.
+		action := ""
+		if _, ok := s.maker(); ok {
+			action = "新建 bot"
+		}
+		if sectionHead(c, pal, "助手", icPlus, action) {
+			s.newBot()
+		}
+		for _, n := range as {
+			// The assistant's own pages belong to it too.
+			own := s.page == n.page || strings.HasPrefix(s.page, pageView+strings.TrimPrefix(n.page, pageInbox)+"#")
+			if listRow(c, pal, n.page, n.title, own, func() {
+				avatar(c, n.avatar, 20)
+				ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
+				unreadBadge(c, pal, s.unread(strings.TrimPrefix(n.page, pageInbox)))
+			}) {
+				s.page = n.page
+			}
+		}
+		// The other bots, by latest message (ADR 0012).
+		for _, ct := range others {
+			s.contactRow(c, pal, ct)
+		}
+	}
 }

@@ -327,6 +327,12 @@ type App struct {
 	cancel  context.CancelFunc
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
+	// remotePlans are packages a window had the host check, by digest.
+	remotePlans struct {
+		sync.Mutex
+		m  map[string]*host.Plan
+		by map[string]string // device → the token of what it last had checked
+	}
 	dispatch dispatchState
 	// grants are the workspace tasks the user agreed to (task.start),
 	// loaded on first use.
