@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -612,6 +613,11 @@ func (a *App) sessionsCall(ctx context.Context, plugin, method string, raw json.
 		"startedAt": rec.StartedAt.Format(time.RFC3339Nano), "title": red.Text(rec.Title)}
 	if strings.HasPrefix(rec.Task, "task-") && rec.Source != "" {
 		man["kind"] = "issue-run"
+	}
+	if link, ok := a.orgTaskLink(w.ID, rec.Task); ok {
+		// A coding task of an organisation Issue (ADR 0013 S5): its lead and
+		// its reviewers hang on the same Issue.
+		maps.Copy(man, link)
 	}
 	for k, v := range map[string]string{"model": rec.Model, "worktree": rec.Worktree, "branch": rec.Branch, "base": rec.Base} {
 		if v != "" {

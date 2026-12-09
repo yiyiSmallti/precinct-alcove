@@ -472,6 +472,14 @@ func New(cfg Config) (*App, error) {
 			Defaults: map[string]func(json.RawMessage) json.RawMessage{
 				dovetailPlugin: withDefaultMarketIndex,
 			},
+			// A new policy (joining, leaving, its bots) is followed now,
+			// not at the pump's next round: the organisation's bots, the
+			// coding bot's instance among them, start with it.
+			Written: func(ns string) {
+				if ns == sidecar.PolicyNS {
+					a.kickBots()
+				}
+			},
 		},
 		Services: sidecar.Services{
 			Workspaces:        workspace.Source{Store: a.Workspaces},

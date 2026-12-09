@@ -192,9 +192,12 @@ func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.P
 		return sidecar.PublishResult{Reason: reason, Detail: detail}, nil
 	}
 	if w.OwnerName() != workspace.Personal {
-		// Organization code goes through the cloister plugin's generation
-		// branch (ADR 0011 决定 4, phase C5).
-		return refuse("org", "组织工作区的交付由 cloister 插件推代次分支，这一期还没接")
+		// Organization code goes through the owner plugin's generation
+		// branch of the Issue the card runs (ADR 0011 决定 4, C5, orgcode.go).
+		if c, ok := d.a.orgCardOf(plugin, req.WorkspaceID, req.Worktree); ok {
+			return d.orgPublish(ctx, plugin, c, req)
+		}
+		return refuse("org", "组织工作区的代码只交付到组织 Issue：这个 worktree 不属于哪个 Issue 的编码任务")
 	}
 	if req.Force {
 		return refuse("force", "宿主不强推")
@@ -280,6 +283,11 @@ func (d *codeDelivery) PRStatus(ctx context.Context, plugin string, req sidecar.
 	w, _, info, err := d.target(plugin, req.WorkspaceID, req.Worktree)
 	if err != nil {
 		return sidecar.PRStatus{}, err
+	}
+	if w.OwnerName() != workspace.Personal {
+		if c, ok := d.a.orgCardOf(plugin, req.WorkspaceID, req.Worktree); ok {
+			return d.orgStatus(ctx, plugin, c, req)
+		}
 	}
 	none := sidecar.PRStatus{State: "none", Checks: []sidecar.PRCheck{}, Threads: []sidecar.PRThread{}}
 	prev, ok := d.published(plugin, req.WorkspaceID, req.Worktree)

@@ -1164,14 +1164,15 @@ func (a *App) deliverAnswer(ctx context.Context, cardID string, an board.Answer)
 
 // CardInput is a card the owner makes.
 type CardInput struct {
-	Title       string     `json:"title"`
-	Body        string     `json:"body,omitempty"`
-	Assignee    string     `json:"assignee"`
-	Home        string     `json:"home,omitempty"`
-	ParentID    string     `json:"parentId,omitempty"`
-	WorkspaceID string     `json:"workspaceId,omitempty"`
-	Device      string     `json:"device,omitempty"`
-	Due         *time.Time `json:"due,omitempty"`
+	Title       string         `json:"title"`
+	Body        string         `json:"body,omitempty"`
+	Assignee    string         `json:"assignee"`
+	Home        string         `json:"home,omitempty"`
+	ParentID    string         `json:"parentId,omitempty"`
+	WorkspaceID string         `json:"workspaceId,omitempty"`
+	Device      string         `json:"device,omitempty"`
+	Due         *time.Time     `json:"due,omitempty"`
+	Project     *board.Project `json:"project,omitempty"`
 }
 
 // errCard is a card refused by the board's rules.
@@ -1248,7 +1249,7 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 	}
 	c := board.Card{
 		ID: board.NewID(), Title: strings.TrimSpace(in.Title), Body: in.Body, Assignee: to.ID, Home: to.Home, Origin: origin,
-		WorkspaceID: in.WorkspaceID, Device: in.Device, State: state, ParentID: in.ParentID, Depth: depth, Due: in.Due,
+		WorkspaceID: in.WorkspaceID, Device: in.Device, State: state, ParentID: in.ParentID, Depth: depth, Due: in.Due, Project: in.Project,
 	}
 	if c.Device == "" {
 		c.Device = "auto"
@@ -1330,7 +1331,7 @@ func (a *App) cardsCreate(ctx context.Context, by string, in sidecar.CardInput) 
 		}
 	}
 	if by == orgIndex {
-		return a.CreateOrgCard(ctx, CardInput{Title: in.Title, Body: in.Body, Assignee: in.Assignee, ParentID: in.ParentID})
+		return a.CreateOrgCard(ctx, CardInput{Title: in.Title, Body: in.Body, Assignee: in.Assignee, ParentID: in.ParentID, Project: in.Project})
 	}
 	return a.createCard(ctx, CardInput{Title: in.Title, Body: in.Body, Assignee: in.Assignee, ParentID: in.ParentID, WorkspaceID: in.WorkspaceID, Due: in.Due}, by)
 }
@@ -1351,6 +1352,18 @@ func (a *App) CreateOrgCard(ctx context.Context, in CardInput) (board.Card, erro
 		in.Assignee = orgContactID(in.Assignee)
 	}
 	in.Home, in.WorkspaceID = a.Identity.ID, ""
+	if p := in.Project; p != nil {
+		// A code Issue runs here, in the organisation workspace that holds a
+		// clone of its repository (the one its owner plugin pushes from).
+		if in.Assignee != OrgCodeID || p.ProjectID == "" || p.IssueID == "" || p.Repo == "" {
+			return board.Card{}, errCard("组织 Issue 的卡片要交给编码（组织），并带上项目、Issue 和仓库")
+		}
+		ws, err := a.orgRepoWorkspace(p.Repo)
+		if err != nil {
+			return board.Card{}, err
+		}
+		in.WorkspaceID, in.Device = ws, a.Identity.ID
+	}
 	return a.createCard(ctx, in, orgIndex)
 }
 

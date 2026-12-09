@@ -35,6 +35,9 @@ type Server struct {
 	// role and text parts of every message, in order. A non-nil call is
 	// made; nil leaves the answer to Tool, then to text.
 	Turn func(msgs []Message) *ToolCall
+	// Answer, when set, may give the whole text answer for a turn that calls
+	// no tool, instead of Prefix and the repeated message.
+	Answer func(msgs []Message) (string, bool)
 
 	mu     sync.Mutex
 	bodies []string
@@ -133,6 +136,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		user = parts[len(parts)-1]
 	}
 	content := s.Prefix + user
+	if s.Answer != nil && call == nil {
+		if text, ok := s.Answer(msgs); ok {
+			content = text
+		}
+	}
 	message := map[string]any{"role": "assistant", "content": content}
 	finish := "stop"
 	if call != nil {
