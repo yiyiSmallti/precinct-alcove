@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -84,8 +85,9 @@ func (l *Ledger) Reap() int {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	// The ledger was last written before the crash: what the runtimes left
-	// started between their own start and then.
+	// The ledger is touched every BeatEvery while Alcove runs (Beat), so its
+	// time is the crash's to within that: what the runtimes left started
+	// between their own start and then.
 	var written time.Time
 	if st, err := os.Stat(l.Path); err == nil {
 		written = st.ModTime()
@@ -103,8 +105,9 @@ func (l *Ledger) Reap() int {
 			if err != nil {
 				continue
 			}
+			until := written.Add(BeatEvery)
 			for _, m := range groupMembers(e.Pid) {
-				if !m.started.Before(from) && !m.started.After(written) && kill(m.pid) == nil {
+				if !m.started.Before(from) && !m.started.After(until) && kill(m.pid) == nil {
 					n++
 				}
 			}
@@ -117,6 +120,32 @@ func (l *Ledger) Reap() int {
 	}
 	l.save(nil)
 	return n
+}
+
+// BeatEvery is how often Beat touches the ledger.
+const BeatEvery = 30 * time.Second
+
+// Beat touches the ledger every BeatEvery until ctx ends, so after a crash
+// its time says when Alcove was last alive.
+func (l *Ledger) Beat(ctx context.Context) {
+	if l == nil || l.Path == "" {
+		return
+	}
+	t := time.NewTicker(BeatEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			l.mu.Lock()
+			if _, err := os.Stat(l.Path); err != nil {
+				l.save(nil)
+			}
+			os.Chtimes(l.Path, now, now)
+			l.mu.Unlock()
+		}
+	}
 }
 
 // lstartLayout is ps's lstart format.
