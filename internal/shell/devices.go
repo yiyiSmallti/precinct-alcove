@@ -771,14 +771,19 @@ func (s *Shell) applyHostUI(p mesh.UIPush) {
 	if s.hostID == "" {
 		return
 	}
+	if s.hostContribs == nil {
+		s.hostContribs = map[string]bool{}
+	}
 	switch p.Op {
 	case "register":
 		if p.Contribution != nil {
+			s.hostContribs[p.Plugin+"#"+p.Contribution.ID] = true
 			s.registerLocked(p.Plugin, sidecar.Contribution{ID: p.Contribution.ID, Type: p.Contribution.Type, Raw: p.Contribution.Raw})
 		}
 	case "update":
 		s.updateLocked(p.Plugin, p.ID, p.Data)
 	case "unregister":
+		delete(s.hostContribs, p.Plugin+"#"+p.ID)
 		s.unregisterLocked(p.Plugin, p.ID)
 	}
 }
@@ -796,6 +801,20 @@ func (s *Shell) loadHostUI(id string) {
 		return
 	}
 	s.post(func() {
+		// What the host no longer has goes: it may have restarted meanwhile.
+		now := map[string]bool{}
+		for _, p := range list {
+			if p.Contribution != nil {
+				now[p.Plugin+"#"+p.Contribution.ID] = true
+			}
+		}
+		for key := range s.hostContribs {
+			if !now[key] {
+				plugin, id, _ := strings.Cut(key, "#")
+				delete(s.hostContribs, key)
+				s.unregisterLocked(plugin, id)
+			}
+		}
 		for _, p := range list {
 			s.applyHostUI(p)
 		}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
@@ -101,6 +102,23 @@ func TestWindowAttachesToResidentHost(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("host plugin UI in the window: card=%v page=%v", card, page)
+		}
+	}
+	// Reattaching drops what the host no longer has (missed while away).
+	s.mu.Lock()
+	s.applyHostUI(mesh.UIPush{Op: "register", Plugin: "@precinct/gone", Contribution: &mesh.UIContribution{ID: "old", Type: "card", Raw: json.RawMessage(`{"id":"old","type":"card"}`)}})
+	s.mu.Unlock()
+	s.loadHostUI(host.Identity.ID)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		s.mu.Lock()
+		_, old := s.contribs["@precinct/gone#old"]
+		_, card := s.contribs["@precinct/daily#card"]
+		s.mu.Unlock()
+		if !old && card {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reconcile: old=%v card=%v", old, card)
 		}
 	}
 	// 切回本机 shows the host, not the window's empty Alcove.

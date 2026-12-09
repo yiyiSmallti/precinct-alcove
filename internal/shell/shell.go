@@ -121,7 +121,8 @@ type Shell struct {
 	diagBusy      bool
 	diagStatus    string
 	contribs      map[string]sidecar.Contribution
-	contribSeq    map[string]int // when each was registered: the plugin's order
+	contribSeq    map[string]int  // when each was registered: the plugin's order
+	hostContribs  map[string]bool // the keys of contribs the resident host registered (applyHostUI)
 	contribN      int
 	browsers      map[string]*browserTab // by workspace id
 	paneMu        sync.Mutex             // one paneChanged report at a time
