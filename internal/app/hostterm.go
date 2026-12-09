@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -137,6 +138,16 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 }
 
 func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
+	// The program's own agents in other folders (codex's memory agent) run
+	// the same hooks: they are not this session's.
+	if cwd := hk.Field("cwd"); cwd != "" && !sameFolder(cwd, t.dir) {
+		hk.Abstain()
+		return
+	}
+	if hk.Event == "PreToolUse" && hk.Field("tool_name") == "AskUserQuestion" {
+		go h.question(t, hk)
+		return
+	}
 	if hk.Event == "PermissionRequest" {
 		// Asked on the host's controllers (its windows, phones), first
 		// answer wins, as a runtime's approval is (ADR 0019 决定 1).
@@ -208,6 +219,88 @@ func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
 	t.status, t.why = "running", ""
 	h.mu.Unlock()
 	h.push(t)
+}
+
+// question puts claude's AskUserQuestion to the host's controllers, first
+// answer wins; claude gets the picks as the hook's answer and asks nothing
+// in its terminal. With no controller, or none answering, the TUI asks.
+func (h *HostTerminals) question(t *hostTerm, hk *termsess.Hook) {
+	var p struct {
+		Input json.RawMessage `json:"tool_input"`
+	}
+	json.Unmarshal(hk.Payload, &p)
+	var in struct {
+		Questions []struct {
+			Question string `json:"question"`
+			Header   string `json:"header"`
+			Options  []struct {
+				Label       string `json:"label"`
+				Description string `json:"description"`
+			} `json:"options"`
+			MultiSelect bool `json:"multiSelect"`
+		} `json:"questions"`
+	}
+	if h.a.Mesh == nil || h.a.Mesh.Controllers() == 0 || json.Unmarshal(p.Input, &in) != nil || len(in.Questions) == 0 {
+		hk.Abstain()
+		return
+	}
+	req := alrt.QuestionRequest{RequestID: "term-q-" + shortRandHex(6), SessionID: t.id}
+	for i, q := range in.Questions {
+		qq := alrt.Question{ID: strconv.Itoa(i), Question: q.Question, Header: q.Header, MultiSelect: q.MultiSelect}
+		for _, o := range q.Options {
+			qq.Options = append(qq.Options, struct {
+				Label       string `json:"label"`
+				Description string `json:"description,omitempty"`
+			}{o.Label, o.Description})
+		}
+		req.Questions = append(req.Questions, qq)
+	}
+	h.mu.Lock()
+	t.status, t.why, t.ready = "waiting", "回答提问", true
+	h.mu.Unlock()
+	h.push(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	go func() {
+		select {
+		case <-t.stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	out, err := h.a.remote.AnswerQuestions(ctx, "terminal:"+t.id, req)
+	answers := map[string]string{}
+	for i, a := range out {
+		if i >= len(req.Questions) {
+			break
+		}
+		picked := a.Selected
+		if a.Custom != "" {
+			picked = append(picked, a.Custom)
+		}
+		if len(picked) > 0 {
+			answers[req.Questions[i].Question] = strings.Join(picked, ", ")
+		}
+	}
+	if err != nil || len(answers) < len(req.Questions) {
+		hk.Abstain()
+	} else {
+		hk.Answer(termsess.QuestionAnswer(p.Input, answers))
+	}
+	h.mu.Lock()
+	t.status, t.why = "running", ""
+	h.mu.Unlock()
+	h.push(t)
+}
+
+// sameFolder reports whether a and b name the same folder.
+func sameFolder(a, b string) bool {
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	if err1 != nil || err2 != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return ra == rb
 }
 
 func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
@@ -401,6 +494,14 @@ func (h *HostTerminals) RemoteTerminalStop(_ context.Context, _, sessionID strin
 	if t == nil || t.exited {
 		return false, nil
 	}
+	// Claude and Codex stop the turn on Esc and keep the session; a shell
+	// has no turn, and stopping it ends it.
+	if t.program != termsess.Shell {
+		t.input.Lock()
+		t.term.Send([]byte{0x1b})
+		t.input.Unlock()
+		return true, nil
+	}
 	saveScreen(t)
 	t.term.Close()
 	return true, nil
@@ -529,8 +630,9 @@ func clipText(s string, n int) string {
 // HangUp ends every running session, when the host stops.
 func (h *HostTerminals) HangUp() {
 	h.mu.Lock()
-	var ts []*hostTerm
+	var ts, all []*hostTerm
 	for _, t := range h.sessions {
+		all = append(all, t)
 		if !t.exited {
 			ts = append(ts, t)
 		}
@@ -540,6 +642,7 @@ func (h *HostTerminals) HangUp() {
 		saveScreen(t)
 		t.term.Close()
 	}
+	ts = all // those that ended just before may still be writing
 	// Wait for each program's end to be recorded: nothing of a session
 	// writes into the data directory after the host stopped.
 	for _, t := range ts {

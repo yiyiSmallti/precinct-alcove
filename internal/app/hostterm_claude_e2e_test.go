@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -139,4 +140,44 @@ func TestHostTerminalClaude(t *testing.T) {
 		return strings.Contains(string(b), "hook=allow")
 	})
 	wait("the turn after the answer", func() bool { return said("收到：权限 清一下") })
+
+	// AskUserQuestion goes to the window as a question; the pick reaches claude.
+	send("提问一下")
+	var q mesh.PendingQuestion
+	wait("the question at the window", func() bool {
+		var snap mesh.Snapshot
+		rc.Call(ctx, mesh.MethodSnapshot, nil, &snap)
+		for _, p := range snap.PendingQuestions {
+			if p.Request.SessionID == sid {
+				q = p
+				return true
+			}
+		}
+		return false
+	})
+	if q.WorkspaceID != w.ID || len(q.Request.Questions) == 0 {
+		t.Fatalf("question %+v", q)
+	}
+	if err := rc.Call(ctx, mesh.MethodQuestionAnswer, mesh.QuestionAnswerRequest{RequestID: q.Request.RequestID,
+		Answers: []alrt.Answer{{ID: q.Request.Questions[0].ID, Selected: []string{"蓝色"}}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	wait("claude's answer", func() bool {
+		b, _ := os.ReadFile(filepath.Join(fake, "claude.input"))
+		return strings.Contains(string(b), `ANSWER {"红色还是蓝色？":"蓝色"}`)
+	})
+	wait("the turn after the question", func() bool { return said("收到：提问一下") })
+
+	// Stop during a turn interrupts it; the session lives on.
+	send("慢慢来")
+	time.Sleep(500 * time.Millisecond)
+	if err := rc.Call(ctx, mesh.MethodTaskCancel, mesh.TaskCancelRequest{WorkspaceID: w.ID, SessionID: sid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if infos := terms.RemoteTerminalInfos(); len(infos) != 1 || !infos[0].Alive {
+		t.Fatalf("stop ended the session: %+v", infos)
+	}
+	send("还在吗")
+	wait("a turn after the stop", func() bool { return said("收到：还在吗") })
 }
