@@ -53,7 +53,7 @@ var zooms = []struct {
 func (s *Shell) settingsTabs() []struct{ label, about string } {
 	name := s.agentName()
 	return []struct{ label, about string }{
-		{"外观", "模式、机构色、代码字体、界面大小，以及思考强度控件的样式。"},
+		{"外观", "浅色或深色、主题色、代码字体、界面大小和思考强度控件的样式。"},
 		{"模型", "模型服务与密钥、任务用的模型，以及上下文压缩。"},
 		{"运行时", "默认运行时、已安装的运行时，以及正在运行的进程。"},
 		{"Agent", "这台电脑上装的编程 Agent：检测、一键安装与卸载。装好的 Agent 可以开会话，也可以在任务做到一半时接手。"},
@@ -158,7 +158,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	s.listFonts()
 
 	settingsGroup(c, pal, "主题", func() {
-		prefRow(c, pal, "模式", "窗口底和侧栏用系统材质：Mac 是液态玻璃，Windows 是云母。模式和系统不同时改用石色底。", func() {
+		prefRow(c, pal, "模式", "跟随系统时，窗口底和侧栏透出桌面；单独选浅色或深色时用纯色底。", func() {
 			ui.Row(c).Gap(12).Children(func() {
 				for _, m := range []struct{ id, label string }{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}} {
 					if modeCard(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
@@ -168,7 +168,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		})
-		prefRow(c, pal, "机构色", "主按钮、运行中的状态和链接用这个颜色。浅色和深色下各自调到在纸面上看得清的深浅。", func() {
+		prefRow(c, pal, "主题色", "主按钮、运行中的状态和链接用这个颜色，浅色和深色下会自动调到看得清的深浅。", func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0).Children(func() {
 				cur := institutionHex(ap)
 				for i, in := range institutions {
@@ -414,7 +414,7 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 	if !custom {
 		cur = s.prefs.custom
 	}
-	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 10, 0, 4).Gap(6).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义机构色").BorderWidth(1)
+	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 10, 0, 4).Gap(6).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义主题色").BorderWidth(1)
 	switch {
 	case custom:
 		ring.BorderColor(cur).Background(pal.selected)

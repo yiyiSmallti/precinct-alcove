@@ -905,7 +905,7 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 		ui.Box(c).Size(14, 14).Radius(7).BorderWidth(2).Shrink(0).BorderConicGradient(ui.ConicGradient{Stops: []ui.GradientStop{
 			{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
 		}})
-		ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, fmt.Sprintf("上下文 %.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted)
 	})
 	return row
 }
