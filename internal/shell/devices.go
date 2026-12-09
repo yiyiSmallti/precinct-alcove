@@ -931,8 +931,10 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 				if !steerWhileRunning {
 					tk.starting = false
 				}
-				rv.current = resp.SessionID
-				rv.draft = ""
+				if t == nil {
+					rv.current = resp.SessionID
+					rv.draft = ""
+				}
 			}
 		})
 	}()

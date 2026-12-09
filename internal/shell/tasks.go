@@ -476,6 +476,11 @@ func (s *Shell) sendImmediatelyOpts(v *wsView, t *taskView, text string, restore
 		s.sendWithModeOpts(v, t, text, "steer", true)
 		return
 	}
+	if s.isRemote() && s.remote.activeClient == nil {
+		s.notice = "远程连接已断开"
+		t.prependQueued(text)
+		return
+	}
 	if t.pendingImmediate != "" {
 		t.prependQueued(t.pendingImmediate)
 	}
