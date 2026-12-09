@@ -33,6 +33,8 @@ import (
 //     git state and asks it to check the folder first;
 //   - the shared worktree goes with the old task when that is removed:
 //     DeleteTask keeps a worktree another task still names;
+//   - a terminal opened from a task (在终端里打开) lets go of that task
+//     when it is hung up: the task is handed over with it (linked);
 //   - the old task's edits sit in its session layer, not yet in the folder
 //     (ADR 0015): a runtime takes the layer over (Layers.Carry); a
 //     terminal session, which runs in the folder itself, is refused until
@@ -147,8 +149,7 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 	}
 	tk.queued, tk.pendingImmediate = nil, ""
 	// Taken now, so that a second click or a message cannot race the brief.
-	tk.meta.HandedTo = "-"
-	s.saveTask(v, tk)
+	s.setHanded(v, tk, "-")
 	from := tk
 	rt := tk.runtimeID
 	if rt == "" {
@@ -159,8 +160,7 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 			if err := s.stopForHandover(rt, from); err != nil {
 				s.post(func() {
 					from.stopping, from.err = false, "没有切换："+err.Error()
-					from.meta.HandedTo = ""
-					s.saveTask(v, from)
+					s.setHanded(v, from, "")
 				})
 				return
 			}
@@ -226,12 +226,25 @@ func (s *Shell) startHandedTask(v *wsView, from *taskView, dest, brief string) {
 		s.send(v, to, brief)
 	}
 	if to == nil {
-		from.meta.HandedTo = ""
-		s.saveTask(v, from)
+		s.setHanded(v, from, "")
 		return
 	}
-	from.meta.HandedTo = to.meta.ID
-	s.saveTask(v, from)
+	s.setHanded(v, from, to.meta.ID)
+}
+
+// setHanded records tk as handed over to (an id, "-" while under way, ""
+// undone), and the task its terminal was opened from (在终端里打开) with
+// it: hanging the terminal up gives that task back, and it would take
+// input again beside the new agent.
+func (s *Shell) setHanded(v *wsView, tk *taskView, to string) {
+	tk.meta.HandedTo = to
+	s.saveTask(v, tk)
+	if tk.isTerminal() {
+		if k := s.linkedTask(v, tk); k != nil && !k.isTerminal() {
+			k.meta.HandedTo = to
+			s.saveTask(v, k)
+		}
+	}
 }
 
 // handedNotes are the bars of a task that was handed over, or took over

@@ -380,7 +380,38 @@ func TestAgentsEndToEnd(t *testing.T) {
 			}
 		}
 	}
-	r.step("拦下", "手机发给已交接任务的消息被宿主拒收、快照带 handedTo；正在启动的任务不能切换；取消不了正在跑的一轮时不交接、原任务恢复", err)
+	// A terminal opened from a task (在终端里打开) hands that task over
+	// with it: hanging the terminal up must not give the task back.
+	s.mu.Lock()
+	linked := s.addTask(v, tasks.Task{ID: "chat-linked", Title: "在终端里打开过", Runtime: "claude-code-native"})
+	opened := s.addTask(v, tasks.Task{ID: "term-linked", Title: "在终端里打开过", Runtime: tasks.RuntimeTerminal,
+		Terminal: &tasks.Terminal{Program: termsess.Claude, Task: linked.meta.ID, Exited: true}})
+	s.switchAgent(v, opened, draftTerminal+"qwen")
+	s.mu.Unlock()
+	var linkedTo *taskView
+	if err == nil {
+		err = wait("the linked task handed over with its terminal", func() bool {
+			for _, tk := range v.tasks {
+				if tk.meta.HandedFrom == opened.meta.ID {
+					linkedTo = tk
+				}
+			}
+			return linkedTo != nil && opened.meta.HandedTo == linkedTo.meta.ID && linked.meta.HandedTo == linkedTo.meta.ID
+		})
+	}
+	s.mu.Lock()
+	if err == nil && s.handoverBlocked(v, linked) != "-" {
+		err = errors.New("the linked task still offers 在终端里打开")
+	}
+	s.send(v, linked, "再改一下")
+	if err == nil && !strings.Contains(linked.err, "切换") {
+		err = fmt.Errorf("the linked task took a message: %q", linked.err)
+	}
+	if linkedTo != nil && linkedTo.term != nil && linkedTo.term.term != nil {
+		s.hangUp(v, linkedTo)
+	}
+	s.mu.Unlock()
+	r.step("拦下", "手机发给已交接任务的消息被宿主拒收、快照带 handedTo；正在启动的任务不能切换；取消不了正在跑的一轮时不交接、原任务恢复；从任务「在终端里打开」的终端切换时，那个任务一起交出、不再收消息", err)
 
 	// 7. And on again, from qwen's terminal to Claude Code: qwen is hung
 	// up, its screen goes in the brief.

@@ -110,15 +110,15 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			if flatButton(c, "结束").Clicked() {
 				s.hangUp(v, tk)
 			}
+		case meta.Exited && !ts.launching && tk.meta.HandedTo != "":
+			if to := tk.meta.HandedTo; to != "-" && ui.PrimaryButton(c, "去接手的会话").Clicked() {
+				s.openTask(v, to)
+			}
 		case meta.Exited && !ts.launching && s.linkedTask(v, tk) != nil:
 			// The session went on as a task: it comes back to the
 			// terminal from there, the hold moving with it.
 			if ui.PrimaryButton(c, "在终端里打开").Clicked() {
 				s.openInTerminal(v, s.linkedTask(v, tk))
-			}
-		case meta.Exited && !ts.launching && tk.meta.HandedTo != "":
-			if to := tk.meta.HandedTo; to != "-" && ui.PrimaryButton(c, "去接手的会话").Clicked() {
-				s.openTask(v, to)
 			}
 		case meta.Exited && !ts.launching:
 			if ui.PrimaryButton(c, "继续").Clicked() {
