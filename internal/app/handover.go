@@ -67,6 +67,18 @@ func (a *App) SetHeld(wsID, sessionID, term string) {
 	})
 }
 
+// ErrHanded is why a prompt to a task handed over to another agent (切换
+// Agent 继续) is refused: the new agent works in its folder now.
+var ErrHanded = errors.New("这个任务已经切换给别的 Agent 接着做，不再接收输入")
+
+// handedError refuses a prompt to a task that was handed over.
+func (a *App) handedError(wsID, sessionID string) error {
+	if t, ok := a.Tasks.Get(wsID, sessionID); ok && t.HandedTo != "" {
+		return ErrHanded
+	}
+	return nil
+}
+
 // heldError refuses a plugin's prompt to a held task.
 func (a *App) heldError(wsID, sessionID string) error {
 	if a.HeldBy(wsID, sessionID) == "" {

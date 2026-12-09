@@ -389,7 +389,9 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 		card.Background(pal.hover)
 	}
 	card.Children(func() {
-		if row.term {
+		if row.term && row.program != termsess.Shell {
+			agentMark(c, row.program, 18)
+		} else if row.term {
 			ui.Icon(c, icTerminal).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 		}
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {

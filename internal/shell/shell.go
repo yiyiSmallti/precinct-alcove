@@ -146,6 +146,7 @@ type Shell struct {
 	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
 	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
+	agents       agentsState
 	saves        transcriptSaves
 	ledger       ledgerQueue // terminal sessions' session-ledger writes, in order
 	// followers counts the terminal transcript followers; quitting makes

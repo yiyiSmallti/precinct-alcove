@@ -400,10 +400,16 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if !sel {
 			txt.TextColor(t.Text.Alpha(0.86))
 		}
+		logo := s.localAgent(tk) != ""
 		switch {
 		case waiting:
 			ui.Text(c, "待"+v.waitWord(tk)).FontSize(11).FontWeight(500).TextColor(pal.waiting).Shrink(0)
+		case running && logo:
+			// The logo holds the glyph's place: the state goes here.
+			stateMark(c, pal, markRun)
 		case running:
+		case logo && (tk.err != "" || endedShort(tk.session) != nil && endedShort(tk.session).IsError):
+			stateMark(c, pal, markFail)
 		default:
 			ui.Text(c, when(tk.meta.UpdatedAt)).FontSize(11).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 		}
@@ -417,7 +423,13 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 // running, failed, started by a plugin or the cloud bot, or at rest.
 func (s *Shell) taskGlyph(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	short := endedShort(tk.session)
-	ui.Row(c).Width(12).Justify(ui.Center).Shrink(0).Children(func() {
+	ui.Row(c).Width(14).Justify(ui.Center).Shrink(0).Children(func() {
+		if id := s.localAgent(tk); id != "" {
+			// The user's own agent (a terminal session's, a native
+			// runtime's): its logo; the state is at the row's end.
+			agentMark(c, id, 14)
+			return
+		}
 		switch {
 		case v.waiting(tk):
 			stateMark(c, pal, markWait)

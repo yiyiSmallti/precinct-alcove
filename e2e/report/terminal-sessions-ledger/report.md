@@ -1,6 +1,6 @@
 # 终端会话进组织会话台账 e2e（ADR 0013 S5，ADR 0014）
 
-darwin/arm64 · 2026-12-09T13:37:33Z · 组织工作区归假插件（e2e/fakeplugin，声明 session_export）所有，插件经自己的 JSON-RPC 连接收 onSessionChanged、用 sessions.read（带脱敏密钥）读回；假 `claude`（e2e/faketerm）在终端里跑，假本机执行者（e2e/fakeruntime，claude-code-native）每轮跑 `claude -p --resume <id>`。复现：`ALCOVE_TERMINAL_LEDGER_REPORT=$PWD/e2e/report/terminal-sessions-ledger go test -p 2 -tags e2e ./internal/shell -run TestTerminalSessionsLedgerEndToEnd -count=1`
+darwin/arm64 · 2026-12-09T13:49:30Z · 组织工作区归假插件（e2e/fakeplugin，声明 session_export）所有，插件经自己的 JSON-RPC 连接收 onSessionChanged、用 sessions.read（带脱敏密钥）读回；假 `claude`（e2e/faketerm）在终端里跑，假本机执行者（e2e/fakeruntime，claude-code-native）每轮跑 `claude -p --resume <id>`。复现：`ALCOVE_TERMINAL_LEDGER_REPORT=$PWD/e2e/report/terminal-sessions-ledger go test -p 2 -tags e2e ./internal/shell -run TestTerminalSessionsLedgerEndToEnd -count=1`
 
 | 验收 | 步骤 | 结果 | 证据 |
 |---|---|---|---|
@@ -18,3 +18,4 @@ darwin/arm64 · 2026-12-09T13:37:33Z · 组织工作区归假插件（e2e/fakepl
 | 10 | 常驻宿主的终端会话（手机端走的路径）：记录开始是 idle；/clear 后只追加、没有 revise；等用户按键时台账仍是 running、这一轮还没导出，按键后这一轮导出、变 idle；claude 退出码 3 结束为 failed；写入按状态顺序排队，最后一条事件是最后一句话 | 通过 | [10-host-waiting.json](10-host-waiting.json) [10-host.json](10-host.json) |
 | 11 | 常驻宿主的普通 shell 被挂断（信号结束）：结束为 done，不算 failed；文件夹没有改动时不写空的 diff 制品，事件为空 | 通过 | [11-host-shell.json](11-host-shell.json) |
 | 12 | 常驻宿主的会话结束后「继续」（claude 接着原会话）：换新的仓库 sessionId，上一轮的记录保持结束（failed）；新记录只有继续后的这一轮，转录里上一轮的条目不再导出 | 通过 | [12-host-resumed.json](12-host-resumed.json) |
+| 13 | 窗口终端会话跑着时 Alcove 崩溃，重启后「继续」：没人读到结尾的上一轮先在自己的仓库 sessionId 下结束（status=done），再换新的 sessionId；上一轮的记录没有新一轮的条目，新记录也没有上一轮的 | 通过 | [13-crash-old.json](13-crash-old.json) [13-crash-new.json](13-crash-new.json) |

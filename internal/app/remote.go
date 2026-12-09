@@ -630,6 +630,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			// In the user's hands in a terminal on this device: nothing
 			// goes in from another either (ADR 0011).
 			return nil, err
+		} else if err := a.handedError(ws.ID, sid); err != nil {
+			// Another agent goes on with it in the same folder.
+			return nil, err
 		}
 		if sid != "" {
 			if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.IsTerminal() {

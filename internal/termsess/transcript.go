@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -30,9 +31,35 @@ func Title(program string) string {
 		return "Claude Code"
 	case Codex:
 		return "Codex"
+	case Shell, "":
+		return "终端"
 	}
-	return "终端"
+	titlesMu.RLock()
+	t, ok := titles[program]
+	titlesMu.RUnlock()
+	if ok {
+		return t
+	}
+	return program
 }
+
+var (
+	titlesMu sync.RWMutex
+	titles   = map[string]string{}
+)
+
+// RegisterTitle names another agent a terminal session may run (the agent
+// page's catalog).
+func RegisterTitle(program, title string) {
+	titlesMu.Lock()
+	titles[program] = title
+	titlesMu.Unlock()
+}
+
+// Rich reports whether Alcove reads program's transcript and hooks, and so
+// draws its conversation view: Claude Code and Codex. Any other agent
+// runs in the terminal view alone, as the login shell does.
+func Rich(program string) bool { return program == Claude || program == Codex }
 
 // Conversation is a transcript folded into the conversation's entries. Feed
 // it the transcript's lines in order; it is not safe for concurrent use.

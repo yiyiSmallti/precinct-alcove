@@ -389,8 +389,13 @@ struct Composer: View {
         return false
     }
 
-    private var terminalBlockReason: String? {
-        guard case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) else { return nil }
+    /// Why the conversation takes no message now, nil when it does.
+    private var blockReason: String? {
+        guard case .follow(let t) = mode else { return nil }
+        if model.task(t.workspaceID, t.sessionID)?.isHandedOff == true {
+            return "已经切换给别的 Agent 接着做，这里不再接收输入"
+        }
+        guard model.isTerminal(t.workspaceID, t.sessionID) else { return nil }
         let info = model.terminalInfo(t.sessionID)
         let meta = model.task(t.workspaceID, t.sessionID)?.terminal
         if info?.alive == false || (info == nil && meta?.exited == true) {
@@ -405,7 +410,7 @@ struct Composer: View {
         return nil
     }
 
-    private var canWrite: Bool { model.online && !model.readOnly && terminalBlockReason == nil }
+    private var canWrite: Bool { model.online && !model.readOnly && blockReason == nil }
 
     private var isNew: Bool { if case .new = mode { return true } else { return false } }
 
@@ -461,7 +466,7 @@ struct Composer: View {
     private var placeholder: String {
         if model.readOnly { return "这部手机只有只读权限" }
         if !model.online { return "连上电脑后才能发送" }
-        if let why = terminalBlockReason { return why }
+        if let why = blockReason { return why }
         if case .new = mode { return "描述要做的事…" }
         if case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) {
             return "发给 \(model.terminalTitle(t.workspaceID, t.sessionID))…"
