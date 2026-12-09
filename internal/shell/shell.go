@@ -542,12 +542,7 @@ func (s *Shell) onExitLocal(k alrt.Key, runtimeID string, err error) {
 		if stopped {
 			s.saveTranscript(v, t)
 		}
-		t.stopping = false
-		t.steering = nil
-		if t.pendingImmediate != "" {
-			t.prependQueued(t.pendingImmediate)
-			t.pendingImmediate = ""
-		}
+		t.recoverOnExit()
 	}
 	// Requests of the gone runtime can no longer be answered.
 	keptA := v.approvals[:0]

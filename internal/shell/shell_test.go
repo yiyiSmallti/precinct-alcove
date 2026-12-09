@@ -548,8 +548,8 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	}
 
 	// Cmd+Enter triggers immediate send (Index uses mid-turn steer); with no
-	// workspace in App.Workspaces the async send reports an error and clears
-	// steering cleanly instead of leaving a stuck indicator.
+	// workspace in App.Workspaces the async send reports an error, clears
+	// steering, and preserves the text at the front of the queue so it is not lost.
 	if err := tt.Click("消息"); err != nil {
 		t.Fatal(err)
 	}
@@ -563,8 +563,13 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 		t.Fatalf("Cmd+Enter did not clear input: %q", inputAfter)
 	}
 	until(t, tt, s, func() bool {
-		return tk.err != "" && len(tk.steering) == 0
+		return tk.err != "" && len(tk.steering) == 0 && len(tk.queued) == 2 && tk.queued[0].text == "马上插队"
 	})
+	// Drop the restored steer item so the queue returns to just 第二条排队 for
+	// the following stop / completion checks.
+	s.mu.Lock()
+	tk.queued = tk.queued[1:]
+	s.mu.Unlock()
 
 	// While a steered message is in flight, the UI shows 即将插入, and clears
 	// it as soon as the runtime emits the matching user/message event.
@@ -741,11 +746,59 @@ func TestRemoteRunningTaskQueueTransitions(t *testing.T) {
 		t.Fatalf("remote pendingImmediate not handled on idle: pending=%q qlen=%d", pending, qlen)
 	}
 
+	// Remote runtime exit recovers pendingImmediate back into the queue.
+	s.mu.Lock()
+	tk.queued = nil
+	tk.runtimeID = "rt-rem"
+	tk.session.Status = "running"
+	tk.pendingImmediate = "远程退出恢复"
+	s.mu.Unlock()
+	exitRaw, _ := json.Marshal(mesh.RuntimeExitPush{
+		RuntimeID: "rt-rem",
+		Key:       alrt.Key{Profile: v.ws.Profile, Kind: "codex"},
+	})
+	s.OnMeshNotification(mesh.RemoteNotification{
+		DeviceID: devID,
+		Method:   mesh.NotifyRuntimeExit,
+		Params:   exitRaw,
+	})
+	tt.Frame()
+	s.mu.Lock()
+	pending = tk.pendingImmediate
+	qlen = len(tk.queued)
+	qhead := ""
+	if qlen > 0 {
+		qhead = tk.queued[0].text
+	}
+	s.mu.Unlock()
+	if pending != "" || qlen != 1 || qhead != "远程退出恢复" {
+		t.Fatalf("remote runtime exit did not recover pendingImmediate: pending=%q qlen=%d head=%q", pending, qlen, qhead)
+	}
+
+	// Switching away from a remote device saves its queued messages, and
+	// switching back restores them onto the new mirrored taskView.
+	s.mu.Lock()
+	s.remote.local = &localSnapshot{
+		views:     map[string]*wsView{},
+		byRuntime: map[string]string{},
+		index:     map[string][]tasks.Task{},
+	}
+	s.restoreLocalLocked()
+	s.applyRemoteSnapshotLocked(&mesh.RemoteClient{DeviceID: devID}, &mesh.Snapshot{
+		Workspaces: []workspace.Workspace{v.ws},
+		Tasks:      map[string][]tasks.Task{v.ws.ID: {tk.meta}},
+	})
+	restored := s.views[v.ws.ID].tasks[sid].queued
+	s.mu.Unlock()
+	if len(restored) != 1 || restored[0].text != "远程退出恢复" {
+		t.Fatalf("remote queue not restored after device switch: %+v", restored)
+	}
+
 	// Local task auto-dispatch while mirroring a remote device must stay local
 	// (never hit remoteSend / set remote disconnect notice).
 	s.mu.Lock()
 	s.notice = ""
-	localV := s.views[v.ws.ID]
+	localV := &wsView{ws: v.ws, tasks: map[string]*taskView{}, runtimeID: "rt-local"}
 	localTk := s.addTask(localV, tasks.Task{ID: "chat-loc1", Title: "本地任务", Runtime: alrt.KindIndex})
 	localTk.session.Status = "running"
 	localTk.queued = []queuedMsg{{id: "lq1", text: "本地排队"}}

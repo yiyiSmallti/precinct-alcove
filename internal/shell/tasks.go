@@ -100,6 +100,17 @@ func (t *taskView) prependQueued(text string) {
 	t.queued = append([]queuedMsg{{id: newID()[:8], text: text}}, t.queued...)
 }
 
+// recoverOnExit clears in-flight stop/steer flags after a runtime process exits
+// and moves any waiting immediate message back into the actionable queue.
+func (t *taskView) recoverOnExit() {
+	t.stopping = false
+	t.steering = nil
+	if t.pendingImmediate != "" {
+		t.prependQueued(t.pendingImmediate)
+		t.pendingImmediate = ""
+	}
+}
+
 func (t *taskView) dropSteering(text string) {
 	if len(t.steering) == 0 {
 		return
@@ -454,7 +465,9 @@ func (s *Shell) sendImmediatelyOpts(v *wsView, t *taskView, text string, restore
 	if t.meta.RuntimeKind() == alrt.KindIndex {
 		t.err = ""
 		t.steering = append(t.steering, text)
-		s.sendWithModeOpts(v, t, text, "steer", restoreOnErr)
+		// Always restore to the actionable queue if steer fails before the
+		// runtime accepts it, since the composer has already been cleared.
+		s.sendWithModeOpts(v, t, text, "steer", true)
 		return
 	}
 	if t.pendingImmediate != "" {

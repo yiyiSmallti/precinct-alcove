@@ -59,7 +59,10 @@ type remoteState struct {
 	activeClient    *mesh.RemoteClient
 	activeSnap      *mesh.Snapshot
 	remoteRuntimes  []alrt.Info
-	transcriptSeen  map[string]bool // wsID\x00taskID already fetched from remote
+	transcriptSeen map[string]bool // wsID\x00taskID already fetched from remote
+	// savedQueues preserves queued (and pending immediate) messages per remote
+	// device across device switches (deviceID -> wsID+"\x00"+taskID -> msgs).
+	savedQueues map[string]map[string][]queuedMsg
 
 	// Inline form to create a workspace on the remote machine.
 	newWSOpen bool
@@ -320,6 +323,41 @@ func (s *Shell) saveLocalLocked() {
 	}
 }
 
+func (s *Shell) saveRemoteQueuesLocked(deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	var bucket map[string][]queuedMsg
+	for wsID, v := range s.views {
+		for tid, tk := range v.tasks {
+			var msgs []queuedMsg
+			if tk.pendingImmediate != "" {
+				msgs = append(msgs, queuedMsg{id: newID()[:8], text: tk.pendingImmediate})
+			}
+			if len(tk.queued) > 0 {
+				msgs = append(msgs, tk.queued...)
+			}
+			if len(msgs) > 0 {
+				if bucket == nil {
+					bucket = map[string][]queuedMsg{}
+				}
+				bucket[wsID+"\x00"+tid] = msgs
+			}
+		}
+	}
+	if s.remote.savedQueues == nil {
+		if len(bucket) == 0 {
+			return
+		}
+		s.remote.savedQueues = map[string]map[string][]queuedMsg{}
+	}
+	if len(bucket) == 0 {
+		delete(s.remote.savedQueues, deviceID)
+	} else {
+		s.remote.savedQueues[deviceID] = bucket
+	}
+}
+
 func (s *Shell) restoreLocalLocked() {
 	if s.remote.local == nil {
 		s.remote.activeID = ""
@@ -327,6 +365,7 @@ func (s *Shell) restoreLocalLocked() {
 		s.remote.activeSnap = nil
 		return
 	}
+	s.saveRemoteQueuesLocked(s.remote.activeID)
 	loc := s.remote.local
 	s.remote.local = nil
 	retirePromptsLocked(s.views, never, never)
@@ -365,6 +404,9 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	if s.remote.activeID == rc.DeviceID {
 		prevViews = s.views
 	} else {
+		if wasRemote {
+			s.saveRemoteQueuesLocked(s.remote.activeID)
+		}
 		// Switching to a different remote device creates fresh task views, so
 		// clear fetched-transcript markers from the previous device.
 		s.remote.transcriptSeen = map[string]bool{}
@@ -429,6 +471,15 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 				v.tasks[tk.ID] = &taskView{meta: tk, session: events.NewSession(tk.ID), open: map[string]bool{}}
 			} else {
 				v.tasks[tk.ID].meta = tk
+			}
+			if bucket := s.remote.savedQueues[rc.DeviceID]; bucket != nil {
+				qkey := w.ID + "\x00" + tk.ID
+				if saved := bucket[qkey]; len(saved) > 0 {
+					if len(v.tasks[tk.ID].queued) == 0 {
+						v.tasks[tk.ID].queued = saved
+					}
+					delete(bucket, qkey)
+				}
 			}
 		}
 		s.views[w.ID] = v
@@ -699,7 +750,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 						if tk.session.Running() {
 							tk.session.Status = "idle"
 						}
-						tk.stopping = false
+						tk.recoverOnExit()
 					}
 				}
 			}
