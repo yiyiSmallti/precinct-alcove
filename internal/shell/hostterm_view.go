@@ -28,6 +28,7 @@ type hostScreen struct {
 	rows      int
 	err       string
 	client    *mesh.RemoteClient // the connection the watch is on
+	closed    bool               // discarded: a watch answered after is cancelled
 	// early holds frames of a watch whose answer has not come yet: the host
 	// streams before it answers, and frames build on each other.
 	early map[uint64][]mesh.TerminalFramePush
@@ -36,6 +37,7 @@ type hostScreen struct {
 // close ends the screen: its terminal and Conn (their goroutines end), and
 // the host's watch, told so on the connection it was made on.
 func (hs *hostScreen) close() {
+	hs.closed = true
 	hs.conn.Close()
 	if hs.term != nil {
 		hs.term.Close()
@@ -197,6 +199,16 @@ func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
 		s.post(func() {
 			if err != nil {
 				hs.err = describe(err)
+				return
+			}
+			// Discarded while its watch was asked for: cancel that watch.
+			if hs.closed {
+				gen := resp.Watch
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: wsID, SessionID: sid, Watch: false, Gen: gen}, nil)
+				}()
 				return
 			}
 			hs.watch, hs.err = resp.Watch, ""
