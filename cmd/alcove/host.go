@@ -89,10 +89,10 @@ func runHost() error {
 	terms := app.NewHostTerminals(a)
 	terms.Recover() // what ran before this start ended with it
 	a.Terminals = terms
-	defer terms.HangUp()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := a.Start(ctx); err != nil {
+	// Keep the plugin channels live until Close has drained the terminals.
+	if err := a.Start(context.WithoutCancel(ctx)); err != nil {
 		a.Close()
 		return fmt.Errorf("start: %w", err)
 	}

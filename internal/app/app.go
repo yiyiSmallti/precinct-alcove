@@ -603,10 +603,17 @@ func (a *App) Start(ctx context.Context) error {
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
 	ctx := context.Background()
+	terms, _ := a.Terminals.(*HostTerminals)
+	if terms != nil {
+		terms.stopAdmission()
+	}
 	if a.Mesh != nil {
 		a.Mesh.Close()
 	}
 	a.queueClose()
+	if terms != nil {
+		terms.HangUp()
+	}
 	a.Sidecars.StopAll(ctx)
 	a.Runtimes.StopAll()
 	a.Sandboxes.CloseAll()

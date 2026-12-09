@@ -603,18 +603,17 @@ func (a *App) sessionsCall(ctx context.Context, plugin, method string, raw json.
 	if err != nil {
 		return nil, invalidParams("%s", err.Error())
 	}
-	rec, ok := a.Export.Lookup(w.ID, "", q.SessionID)
-	if !ok {
-		return nil, invalidParams("no session %s in this workspace", q.SessionID)
-	}
 	limit := q.Limit
 	if limit <= 0 || limit > 2000 {
 		limit = 500
 	}
 	from := max(q.FromSeq, 1)
-	raws, more, err := a.Export.Read(w.ID, rec.SessionID, from, limit, 1<<20)
+	rec, ok, raws, more, err := a.Export.ReadPage(w.ID, q.SessionID, from, limit, 1<<20)
 	if err != nil {
 		return nil, err
+	}
+	if !ok {
+		return nil, invalidParams("no session %s in this workspace", q.SessionID)
 	}
 	evs := make([]map[string]any, 0, len(raws))
 	for _, r := range raws {

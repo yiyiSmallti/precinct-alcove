@@ -167,8 +167,23 @@ func (c *Conn) Exited() <-chan struct{} {
 }
 
 // ExitCode is the program's exit code once it exited: 128 plus the signal
-// for one a signal ended, -1 for one that did not start.
-func (c *Conn) ExitCode() int { return int(c.code.Load()) }
+// for one a signal ended, -1 for one that did not start. Read once the
+// process exited (Exited), it is that exit's, however late it came after
+// the terminal's end.
+func (c *Conn) ExitCode() int {
+	c.mu.Lock()
+	p := c.p
+	c.mu.Unlock()
+	if p != nil {
+		select {
+		case <-p.Exited():
+			code, _ := p.Wait()
+			c.code.Store(int64(code))
+		default:
+		}
+	}
+	return int(c.code.Load())
+}
 
 // program returns the program to run and its arguments, with args[0] its
 // name: the user's shell as a login shell ("-zsh") when cmd is empty, as
