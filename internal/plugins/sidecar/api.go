@@ -182,9 +182,12 @@ type RuntimeRegistration struct {
 	Args    []string `json:"args,omitempty"`
 	// Mode is "managed" (default) or "native"; ReadOnly declares the
 	// adapter enforces read-only under ALCOVE_READ_ONLY=1.
-	Mode     string   `json:"mode,omitempty"`
-	ReadOnly bool     `json:"readOnly,omitempty"`
-	Env      []string `json:"-"`
+	Mode     string `json:"mode,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	// Permissions are the tiers besides workspace and read-only the
+	// adapter keeps to under ALCOVE_PERMISSION (ADR 0018): ask, full.
+	Permissions []string `json:"permissions,omitempty"`
+	Env         []string `json:"-"`
 }
 
 // RuntimeProviderInfo is one runtime the host can start for a task, as
@@ -305,6 +308,10 @@ type TaskRequest struct {
 	// a git repository and a failed fetch. A repository without origin
 	// falls back to HEAD.
 	Base string `json:"base,omitempty"`
+	// Permission is the tier the task's executor runs at (ADR 0018):
+	// read-only, ask, workspace or full; "" is the user's default for new
+	// tasks. It only narrows: one looser than the default is refused.
+	Permission string `json:"permission,omitempty"`
 	// CardID and Bot name a board card the task works on, held by that bot
 	// of the bots' brain (ADR 0012 B6): the card's workspace is where it
 	// runs, without asking (the owner bound it), on the device the
@@ -439,6 +446,36 @@ type PanelTask struct {
 	Actions     []PanelAction `json:"actions,omitempty"`
 	// Detail is markdown, at most 16 KiB.
 	Detail string `json:"detail,omitempty"`
+	// Attempts are the task's runs, oldest first, and Gates its questions
+	// for the person, whose options are the gate:<id>:<option> actions
+	// (ADR 0016); the panel shows them in Detail, other devices read them.
+	Attempts []PanelAttempt `json:"attempts,omitempty"`
+	Gates    []PanelGate    `json:"gates,omitempty"`
+}
+
+// PanelAttempt is one run of a panel task.
+type PanelAttempt struct {
+	ID          string `json:"id"`
+	Attempt     int    `json:"attempt"`
+	RetryOf     string `json:"retryOf,omitempty"`
+	State       string `json:"state"`
+	Executor    string `json:"executor,omitempty"`
+	StartedAt   string `json:"startedAt,omitempty"`
+	EndedAt     string `json:"endedAt,omitempty"`
+	EndedReason string `json:"endedReason,omitempty"`
+	Summary     string `json:"summary,omitempty"`
+}
+
+// PanelGate is a question that holds a panel task until answered.
+type PanelGate struct {
+	ID         string   `json:"id"`
+	Question   string   `json:"question"`
+	Options    []string `json:"options,omitempty"`
+	Attempt    int      `json:"attempt,omitempty"`
+	State      string   `json:"state"`
+	Answer     string   `json:"answer,omitempty"`
+	AnsweredBy string   `json:"answeredBy,omitempty"`
+	AnsweredAt string   `json:"answeredAt,omitempty"`
 }
 
 // PanelTaskStates are the states a panel task may be in, with their labels.
@@ -900,16 +937,22 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		return res, nil
 	case "runtime.register":
 		var q struct {
-			Kind     string            `json:"kind"`
-			Title    string            `json:"title"`
-			Command  string            `json:"command"`
-			Args     []string          `json:"args"`
-			Env      map[string]string `json:"env"`
-			Mode     string            `json:"mode"`
-			ReadOnly bool              `json:"readOnly"`
+			Kind        string            `json:"kind"`
+			Title       string            `json:"title"`
+			Command     string            `json:"command"`
+			Args        []string          `json:"args"`
+			Env         map[string]string `json:"env"`
+			Mode        string            `json:"mode"`
+			ReadOnly    bool              `json:"readOnly"`
+			Permissions []string          `json:"permissions"`
 		}
 		if err := json.Unmarshal(raw, &q); err != nil || q.Kind == "" || q.Command == "" {
 			return nil, invalid(errors.New("runtime.register needs kind and command"))
+		}
+		for _, t := range q.Permissions {
+			if t != "ask" && t != "full" {
+				return nil, invalid(fmt.Errorf("runtime.register permissions take ask and full, not %q", t))
+			}
 		}
 		if !filepath.IsAbs(q.Command) {
 			return nil, invalid(errors.New("runtime.register command must be an absolute path"))
@@ -921,7 +964,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		if svc.RegisterRuntime == nil {
 			return nil, unavailable(method)
 		}
-		reg := RuntimeRegistration{Kind: q.Kind, Title: q.Title, Command: q.Command, Args: q.Args, Env: env, Mode: q.Mode, ReadOnly: q.ReadOnly}
+		reg := RuntimeRegistration{Kind: q.Kind, Title: q.Title, Command: q.Command, Args: q.Args, Env: env, Mode: q.Mode, ReadOnly: q.ReadOnly, Permissions: q.Permissions}
 		if err := svc.RegisterRuntime(p.name, reg); err != nil {
 			if errors.Is(err, ErrNotPermitted) {
 				return nil, notGranted("%v", err)

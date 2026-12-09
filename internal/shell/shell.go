@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -45,7 +46,9 @@ type Shell struct {
 	// thumbs are decoded pictures: of an image file by its path, of a
 	// user message's images by its entry.
 	thumbs map[any][]ui.ImageSource
-	App    *app.App
+	// slashes are the task composers' 「/」 commands, by composer.
+	slashes map[*string]*runtimeSlash
+	App     *app.App
 	// inboxSaves counts conversation views still being written, so tests can
 	// wait for them before their data directory goes.
 	inboxSaves sync.WaitGroup
@@ -125,6 +128,9 @@ type Shell struct {
 	browsers      map[string]*browserTab // by workspace id
 	paneMu        sync.Mutex             // one paneChanged report at a time
 	updates       updatesState
+	// keepAwake is this device's Settings.KeepAwake, for the menu bar's
+	// keeper, which reads it off the UI thread.
+	keepAwake atomic.Bool
 
 	legacyInstalling bool
 	legacyInstallErr string
@@ -162,13 +168,16 @@ type wsView struct {
 	draft         string               // what is typed for a new task
 	draftRuntime  string               // runtime chosen for a new task; "" uses default
 	draftWorktree bool                 // the new task gets its own git worktree
-	wtChecked     bool                 // worktree availability was probed
-	wtReason      string               // why it cannot, "" when it can
-	err           string               // why a new task did not start
-	approvals     []*approval
-	questions     []*question
-	layer         wsLayerState
-	browsing      bool // the browser pane shows
+	// draftPermission is the tier chosen for a new task (ADR 0018); ""
+	// is the default.
+	draftPermission string
+	wtChecked       bool   // worktree availability was probed
+	wtReason        string // why it cannot, "" when it can
+	err             string // why a new task did not start
+	approvals       []*approval
+	questions       []*question
+	layer           wsLayerState
+	browsing        bool // the browser pane shows
 	// previewing names the file whose preview is starting in the pane; ""
 	// when none is. previewSeq and previewCancel invalidate an in-flight
 	// openPreview when a newer preview or explicit pane action supersedes it.
@@ -206,6 +215,9 @@ type taskView struct {
 	scroll ui.ScrollState
 	// term is a terminal session's live state; nil for a task.
 	term *termState
+	// confirmFull is set while raising the task to 完全放行 waits for the
+	// user's confirmation (ADR 0018 决定 3).
+	confirmFull bool
 }
 
 type approval struct {
@@ -220,6 +232,8 @@ type approval struct {
 	// answered is set the moment the user answers: the slip leaves at
 	// once, before the runtime (or the remote device) takes the answer.
 	answered bool
+	// expanded is set when the user expands a long approval card.
+	expanded bool
 }
 
 type question struct {

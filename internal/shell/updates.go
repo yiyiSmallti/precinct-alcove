@@ -36,14 +36,15 @@ type updatesState struct {
 	manual     bool // 自动下载更新 is off (this device's Settings.ManualUpdates)
 }
 
-// StartUpdates applies the saved update source and checks for a new version
+// StartUpdates reads whether to keep awake (ADR 0017), applies the saved update source and checks for a new version
 // now and every CheckEvery; call it after Load. It does nothing in builds
 // that cannot update themselves.
 func (s *Shell) StartUpdates(ctx context.Context) {
+	st, _ := s.App.Settings()
+	s.keepAwake.Store(st.KeepAwake)
 	if s.Updater == nil || !s.Updater.Enabled() {
 		return
 	}
-	st, _ := s.App.Settings()
 	if err := s.Updater.SetSource(st.UpdateSource); err != nil {
 		log.Printf("update source %q: %v", st.UpdateSource, err)
 	}
@@ -125,6 +126,38 @@ func (s *Shell) installUpdate() {
 			}
 			u.installed = version
 		})
+	}()
+}
+
+// KeepAwake reports whether this device keeps from sleeping while tasks
+// run (Settings.KeepAwake). Safe from any goroutine.
+func (s *Shell) KeepAwake() bool { return s.keepAwake.Load() }
+
+// backgroundView is the 后台运行 section of the settings page (ADR 0017).
+func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
+	settingsGroup(c, pal, "后台运行", func() {
+		prefRow(c, pal, "关闭窗口", "关掉窗口后 Alcove 留在菜单栏里，任务接着跑；从菜单栏选「退出 Alcove」才会全部停下。", func() {})
+		prefRow(c, pal, "防止睡眠", "有任务在跑时不让电脑进入睡眠；合上盖子仍会睡。", func() {
+			on := s.keepAwake.Load()
+			if toggle(c, &on).Label("有任务在跑时不睡眠").Changed() {
+				s.setKeepAwake(on)
+			}
+		})
+	})
+}
+
+// setKeepAwake saves this device's Settings.KeepAwake.
+func (s *Shell) setKeepAwake(on bool) {
+	s.keepAwake.Store(on)
+	go func() {
+		st, err := s.App.Settings()
+		if err == nil {
+			st.KeepAwake = on
+			err = s.App.SaveSettings(st)
+		}
+		if err != nil {
+			s.post(func() { s.notice = "保存设置失败：" + describe(err) })
+		}
 	}()
 }
 

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 )
 
 func TestStore(t *testing.T) {
@@ -74,5 +76,22 @@ func TestSafeKeepsIDsApart(t *testing.T) {
 			t.Fatalf("%q is %d bytes", n, len(n))
 		}
 		seen[n] = id
+	}
+}
+
+// A Put from a copy taken before the worktree was recorded keeps it.
+func TestPutKeepsWorktree(t *testing.T) {
+	dir := t.TempDir()
+	s := &Store{Path: filepath.Join(dir, "tasks.json"), Dir: filepath.Join(dir, "tasks")}
+	wt := &worktree.Info{Name: "n", Path: "/p", Branch: "alcove/n"}
+	if err := s.Put("w", Task{ID: "task-a", Title: "t", Worktree: wt}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("w", Task{ID: "task-a", Title: "t2"}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.Get("w", "task-a")
+	if !ok || got.Worktree == nil || got.Worktree.Path != "/p" || got.Title != "t2" {
+		t.Fatalf("got %+v", got)
 	}
 }

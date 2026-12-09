@@ -43,6 +43,13 @@ func main() {
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
 	}
+	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
+	if hostWanted(os.Args) {
+		if err := runHost(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	data, err := paths.DataDir()
 	if err != nil {
 		log.Fatal(err)
@@ -57,6 +64,18 @@ func main() {
 		return
 	}
 	setupLogs(paths.Layout{Root: data}.Logs())
+	// A host without a window may hold the data directory: one Alcove at a time.
+	unlockHost, err := lockHost(data)
+	if err != nil {
+		mygo.App.WhenReady(func() {
+			mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Alcove 已在运行",
+				Message: err.Error(), Detail: "先停掉在后台运行的 alcove --host，再打开窗口。"})
+			mygo.App.Quit()
+		})
+		mygo.App.Run()
+		return
+	}
+	defer unlockHost()
 	log.Printf("alcove %s starting", Version)
 	nodeDir, rt := bundledRuntime()
 	node := "node"
@@ -121,22 +140,32 @@ func main() {
 	}
 	a.OnSidecarState = s.OnSidecarState
 
-	// Quitting hangs up running terminal sessions (ADR 0014 决定 8): ask
-	// first. Dialog.Message waits for the main thread, so it runs aside and
-	// quits again once the user agrees.
+	// Quitting hangs up running terminal sessions (ADR 0014 决定 8) and
+	// interrupts running tasks: ask first. Closing the window does neither,
+	// Alcove stays in the menu bar (ADR 0017). Dialog.Message waits for the
+	// main thread, so it runs aside and quits again once the user agrees.
 	var quitAgreed atomic.Bool
+	var bg *background
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		n := s.RunningTerminals()
-		if n == 0 || quitAgreed.Load() {
+		terms := s.RunningTerminals()
+		running, _ := s.Activity()
+		if running == 0 || quitAgreed.Load() {
+			if bg != nil {
+				bg.quitting.Store(true)
+			}
 			return
 		}
 		e.PreventDefault()
 		go func() {
+			msg := fmt.Sprintf("有 %d 个任务在跑，退出会中断它们。", running)
+			detail := "任务的对话都已保存；重新打开 Alcove 后可以接着让它做。只想收起窗口的话，关掉窗口就行，Alcove 会留在菜单栏里继续跑。"
+			if terms > 0 {
+				msg = fmt.Sprintf("有 %d 个任务在跑，其中 %d 个是终端会话，退出会中断它们。", running, terms)
+				detail = "挂断前会保存终端内容和对话；重新打开 Alcove 后可以在会话里点「继续」接着用。只想收起窗口的话，关掉窗口就行。"
+			}
 			r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning,
-				Title:   "退出 Alcove",
-				Message: fmt.Sprintf("有 %d 个终端会话还在运行，退出会挂断它们。", n),
-				Detail:  "挂断前会保存终端内容和对话；重新打开 Alcove 后可以在会话里点「继续」接着用。",
-				Buttons: []string{"挂断并退出", "取消"}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}})
+				Title: "退出 Alcove", Message: msg, Detail: detail,
+				Buttons: []string{"中断并退出", "取消"}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}})
 			if err != nil || r.Button != 0 {
 				return
 			}
@@ -194,9 +223,20 @@ func main() {
 			}
 			return dirs[0], nil
 		}
-		bg := newBackground(win)
+		bg = newBackground(win, s.Activity, s.UpdateReady, func() {
+			if s.Updater != nil {
+				s.Updater.Relaunch()
+			}
+		}, s.KeepAwake)
+		bg.start()
 		s.OnBackground = bg.set
 		mygo.App.OnSecondInstance(func([]string, string) { bg.show() })
+		// The Dock icon brings back a window closed into the menu bar.
+		mygo.App.OnActivate(func(visible bool) {
+			if !visible {
+				bg.show()
+			}
+		})
 		// New conversation items: a notification (needs a built app) and
 		// the unread total on the Dock icon. A click opens the conversation.
 		if mygo.NotificationsSupported() {

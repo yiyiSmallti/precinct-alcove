@@ -92,6 +92,9 @@ type LaunchSpec struct {
 	// ReadOnly records the effective organization policy enforced by this
 	// process's launch environment. A policy change requires a new process.
 	ReadOnly bool
+	// Permission is the tier its tasks run at (ADR 0018), set in its
+	// environment as ALCOVE_PERMISSION; "" is permission.Workspace.
+	Permission string
 	// Credential records the credential the route came from; Launch ignores
 	// it, callers compare it: two custom endpoints can share route and model.
 	Credential string

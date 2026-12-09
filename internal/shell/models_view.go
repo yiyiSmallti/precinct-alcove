@@ -579,6 +579,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			Children(func() {
 				ui.Text(c, s.runtimeTitle(kind)).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
 			})
+		s.permissionChip(c, pal, v, tk)
 		return
 	}
 	defKind := s.settings.RuntimeFor("")
@@ -634,6 +635,9 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			s.page, s.prefs.tab = PageSettings, tabRuntimes
 		}
 	})
+	if !strings.HasPrefix(curKind, draftTerminal) {
+		s.permissionChip(c, pal, v, nil)
+	}
 	s.worktreeChip(c, pal, v)
 }
 

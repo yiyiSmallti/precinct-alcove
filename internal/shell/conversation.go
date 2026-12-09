@@ -158,6 +158,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			statusPill(c, pal, markDone, "已完成")
 		}
 		s.layerPill(c, pal, v, tk)
+		s.permissionPill(c, pal, tk)
 	}, func() {
 		s.taskMeta(c, pal, v, tk)
 	}, func() {
@@ -262,7 +263,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			if sess.Running() && !tk.stopping {
 				onStop = func() { s.stop(v, tk) }
 			}
-			s.composer(c, pal, v, tk, &tk.input, "补充要求或继续追问…", 1, tk.starting || held, func(text string) {
+			placeholder := "补充要求或继续追问，输入 / 看命令和技能…"
+			if tk.meta.RuntimeKind() == "dsh" {
+				placeholder = "补充要求或继续追问…"
+			}
+			s.composer(c, pal, v, tk, &tk.input, placeholder, 1, tk.starting || held, func(text string) {
 				s.send(v, tk, text)
 			}, onStop)
 		})
@@ -388,6 +393,7 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 	} else {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
+	s.runtimeSlashMenu(c, pal, v, tk, input)
 	messageBoxState(c, pal, input, placeholder, lines, busy || unavailable, send, stop, func() { s.runControls(c, pal, v, tk) }, disabled)
 }
 
@@ -434,6 +440,9 @@ func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder str
 				area.Focus()
 			}
 			area.OnTextKey(func(k ui.TextKey) bool {
+				if slashKey(input, k) {
+					return true
+				}
 				if k.Key != ui.KeyEnter || k.Mods != 0 {
 					return false
 				}
@@ -746,16 +755,8 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 	t := c.Theme()
 	open := tk.open[e.Key]
 	var body func()
-	switch {
-	case open:
+	if open {
 		body = func() { s.stepDetail(c, pal, v, taskDir(v, tk), e) }
-	case e.Busy():
-		// While the call runs, what its command prints (or, while the model
-		// still writes it, the long argument it is writing) scrolls under
-		// its line.
-		if live := liveText(e); live != "" {
-			body = func() { liveBox(c, pal, live, e.Output != "" && toolVerb(e.ToolName) == "运行命令", true) }
-		}
 	}
 	if step(c, pal, e.Key, e.ToolName, first, last, open, true, func() {
 		switch {
@@ -944,12 +945,16 @@ func terminal(c *ui.Context, pal *palette, cmd, out string) {
 
 // diffView shows an edit as the lines it took out and those it put in.
 func diffView(c *ui.Context, pal *palette, old, new string) {
+	diffViewLines(c, pal, old, new, 30)
+}
+
+func diffViewLines(c *ui.Context, pal *palette, old, new string, maxLines int) {
 	t := c.Theme()
 	ui.Column(c).Radius(8).Clip().Border(1, pal.hairline).Background(pal.code).Children(func() {
-		for i, l := range limitLines(old, 30) {
+		for i, l := range limitLines(old, maxLines) {
 			diffLine(c, pal, fmt.Sprint("-", i), "−", l, t.Danger)
 		}
-		for i, l := range limitLines(new, 30) {
+		for i, l := range limitLines(new, maxLines) {
 			diffLine(c, pal, fmt.Sprint("+", i), "+", l, pal.done)
 		}
 	})
@@ -1158,29 +1163,6 @@ func liveBox(c *ui.Context, pal *palette, text string, term, mono bool) {
 			txt.Font(pal.mono)
 		}
 	})
-}
-
-// liveText is what a running call shows under its line: the tail of what
-// its command printed, or, while the model still writes the call, the tail
-// of the long argument it is writing (a file's content, a patch); "" when
-// there is neither.
-func liveText(e *events.Entry) string {
-	if e.Output != "" {
-		return tailLines(e.Output, 8)
-	}
-	if !e.Streaming {
-		return ""
-	}
-	long := ""
-	for _, v := range partialStrings(e.Args) {
-		if len(v) > len(long) {
-			long = v
-		}
-	}
-	if !strings.Contains(long, "\n") && len(long) < 160 {
-		return "" // short ones are on the line already
-	}
-	return tailLines(long, 8)
 }
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")

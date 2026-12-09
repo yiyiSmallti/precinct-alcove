@@ -13,6 +13,7 @@ struct AgentView: View {
     @State private var target = NewTarget()
     @State private var drawer = false
     @State private var answering: PendingQuestion?
+    @State private var reviewing: OpenConversation?
     @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.28))) private var drag: CGFloat = 0
 
     var body: some View {
@@ -133,6 +134,7 @@ struct AgentView: View {
                 }
             }
             .sheet(item: $answering) { q in QuestionSheet(question: q) }
+            .sheet(item: $reviewing) { c in ReviewSheet(workspace: c.workspace, task: c.session) }
         }
     }
 
@@ -167,6 +169,9 @@ struct AgentView: View {
                 }
                 Button { Task { await model.load(model.transcript(workspace: c.workspace, session: c.session)) } } label: {
                     Label("重新读取会话", systemImage: "arrow.clockwise")
+                }
+                Button { reviewing = c } label: {
+                    Label("查看改动并评论", systemImage: "text.bubble")
                 }
                 if model.isRunning(c.session), !model.readOnly {
                     Button(role: .destructive) {
@@ -306,6 +311,7 @@ private struct AgentHome: View {
     var body: some View {
         let approvals = model.approvals
         let questions = model.questions
+        let panel = model.panelWaiting
         let recent = model.recentConversations(limit: 8)
         GeometryReader { geo in
             ScrollView {
@@ -314,9 +320,12 @@ private struct AgentHome: View {
                     Spacer(minLength: 28)
                     greeting
                     Spacer(minLength: 32)
-                    if !approvals.isEmpty || !questions.isEmpty {
-                        HomeSection(title: "等你处理", count: approvals.count + questions.count)
+                    if !approvals.isEmpty || !questions.isEmpty || !panel.isEmpty {
+                        HomeSection(title: "等你处理", count: approvals.count + questions.count + panel.count)
                         VStack(spacing: 10) {
+                            ForEach(panel) { t in
+                                PanelTaskCard(task: t)
+                            }
                             ForEach(approvals) { a in
                                 ApprovalCard(approval: a) { open(a.workspaceId, a.request.sessionId) }
                             }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 )
 
 // ErrLocalDisabled is returned while policy executors.local.enabled is false
@@ -35,10 +37,17 @@ type Key struct {
 	// itself. Cwd stays the workspace directory either way, so
 	// StopWorkspace still stops every process of the workspace.
 	Worktree string
+	// Permission is the tier the process runs its tasks at (ADR 0018); ""
+	// is permission.Workspace, the default. A task at another tier gets a
+	// process of its own.
+	Permission string `json:",omitempty"`
 }
 
 func (k Key) norm() Key {
 	k.Kind = NormalizeKind(k.Kind)
+	if permission.Norm(k.Permission) == permission.Workspace {
+		k.Permission = ""
+	}
 	return k
 }
 
@@ -59,6 +68,9 @@ type ProviderSpec struct {
 	// with ALCOVE_READ_ONLY=1, so it may run in an org workspace during
 	// its read-only period.
 	ReadOnly bool
+	// Permissions are the tiers besides workspace and read-only the adapter
+	// keeps to under ALCOVE_PERMISSION (ADR 0018): ask, full.
+	Permissions []string
 }
 
 // ProviderInfo describes one selectable runtime for the UI.
@@ -239,6 +251,18 @@ func (m *Manager) Pin(k Key, on bool) {
 	}
 }
 
+// PinnedKeys lists the keys Pin keeps up.
+func (m *Manager) PinnedKeys() []Key {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Key, 0, len(m.pinned))
+	for k := range m.pinned {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool { return fmt.Sprint(out[i]) < fmt.Sprint(out[j]) })
+	return out
+}
+
 // Ensure returns the runtime for spec's profile, cwd and kind, starting it if
 // needed. Concurrent calls for the same Key share one start.
 func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error) {
@@ -249,7 +273,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 		return nil, ErrLocalDisabled
 	}
 	spec.Kind = NormalizeKind(spec.Kind)
-	k := Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree}.norm()
+	k := Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission}.norm()
 	for {
 		m.mu.Lock()
 		if m.procs == nil {

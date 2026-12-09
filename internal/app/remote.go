@@ -479,6 +479,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		Models:            models,
 		Bots:              a.localSummaries(),
 		Cards:             a.localCards(),
+		PanelTasks:        a.remotePanelTasks(),
 		TerminalSessions:  termSessions,
 		CapturedAt:        time.Now().UTC(),
 	}, nil
@@ -486,6 +487,9 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 
 // HandleRemoteRequest serves full-mirror remote control RPCs over E2EE.
 func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
+	if out, ok, err := a.handleADERequest(ctx, peer, method, params); ok {
+		return out, err
+	}
 	switch method {
 	case mesh.MethodSnapshot:
 		snap, err := a.BuildSnapshot(peer.Role)
@@ -547,6 +551,20 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			}
 		}
 		return a.listDirs(req.Path)
+
+	case mesh.MethodRuntimeCommands:
+		var req mesh.RuntimeCommandsRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if _, err := a.Workspaces.Find(req.WorkspaceID); err != nil {
+			return nil, err
+		}
+		out := mesh.RuntimeCommandsResponse{Commands: []mesh.RuntimeCommand{}}
+		for _, c := range a.RuntimeCommands(req.WorkspaceID, req.SessionID, req.RuntimeKind) {
+			out.Commands = append(out.Commands, mesh.RuntimeCommand{Name: c.Name, Description: c.Description, Skill: c.Skill})
+		}
+		return out, nil
 
 	case mesh.MethodWorkspaceRemove:
 		var req mesh.WorkspaceIDRequest
