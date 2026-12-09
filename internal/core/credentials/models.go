@@ -58,11 +58,11 @@ func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.Secrets.Get(secretKey(id))
+	key, err := s.keyOf(c)
 	if err != nil {
-		return nil, fmt.Errorf("read key for %s: %w", c.Label, err)
+		return nil, err
 	}
-	models, err := listModels(ctx, c, string(key))
+	models, err := listModels(ctx, c, key)
 	if err != nil {
 		return nil, err
 	}

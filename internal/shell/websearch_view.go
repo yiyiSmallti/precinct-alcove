@@ -45,7 +45,7 @@ type searchChoice struct {
 // search (an Anthropic Messages or OpenAI Responses service), and each
 // search API.
 func (s *Shell) searchChoices() []searchChoice {
-	out := []searchChoice{{label: "不联网搜索（旧版运行时用 DeepSeek 搜索）"}}
+	out := []searchChoice{{label: "不联网搜索"}}
 	for _, cr := range s.creds {
 		_, messages := credentials.SearchEndpoint(cr)
 		_, responses := credentials.ResponsesSearchEndpoint(cr)
