@@ -622,8 +622,13 @@ func (h *HostTerminals) follow(t *hostTerm) {
 		// whole lines (a chunk can end inside one).
 		start, took := tail.Offset(), tail.Consumed()
 		lines, reset, err := tail.Read()
-		if err != nil || len(lines) == 0 && !reset {
+		if err != nil {
 			return false
+		}
+		if len(lines) == 0 && !reset {
+			// A chunk inside a line longer than one read: progress all the
+			// same, so the final drain goes on.
+			return tail.Consumed() > took
 		}
 		h.mu.Lock()
 		if reset {

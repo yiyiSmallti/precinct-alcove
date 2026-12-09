@@ -1,6 +1,6 @@
 # 终端会话进组织会话台账 e2e（ADR 0013 S5，ADR 0014）
 
-darwin/arm64 · 2026-12-09T13:49:30Z · 组织工作区归假插件（e2e/fakeplugin，声明 session_export）所有，插件经自己的 JSON-RPC 连接收 onSessionChanged、用 sessions.read（带脱敏密钥）读回；假 `claude`（e2e/faketerm）在终端里跑，假本机执行者（e2e/fakeruntime，claude-code-native）每轮跑 `claude -p --resume <id>`。复现：`ALCOVE_TERMINAL_LEDGER_REPORT=$PWD/e2e/report/terminal-sessions-ledger go test -p 2 -tags e2e ./internal/shell -run TestTerminalSessionsLedgerEndToEnd -count=1`
+darwin/arm64 · 2026-12-09T14:29:27Z · 组织工作区归假插件（e2e/fakeplugin，声明 session_export）所有，插件经自己的 JSON-RPC 连接收 onSessionChanged、用 sessions.read（带脱敏密钥）读回；假 `claude`（e2e/faketerm）在终端里跑，假本机执行者（e2e/fakeruntime，claude-code-native）每轮跑 `claude -p --resume <id>`。复现：`ALCOVE_TERMINAL_LEDGER_REPORT=$PWD/e2e/report/terminal-sessions-ledger go test -p 2 -tags e2e ./internal/shell -run TestTerminalSessionsLedgerEndToEnd -count=1`
 
 | 验收 | 步骤 | 结果 | 证据 |
 |---|---|---|---|
@@ -9,7 +9,7 @@ darwin/arm64 · 2026-12-09T13:49:30Z · 组织工作区归假插件（e2e/fakepl
 | 3 | 「转成任务」后任务跑一轮：写进同一个仓库 sessionId，seq 接着往下编；清单 tasks 两边的 id，kind=task、kinds=[terminal, task] | 通过 | [04-task-turn.png](04-task-turn.png) [03-converted.json](03-converted.json) |
 | 4 | 任务上「在终端里打开」，终端里再要一次权限，卡片上点「在终端里回答」后在终端里答 n：结果从转录推断为 deny | 通过 | [05-answer-in-terminal.png](05-answer-in-terminal.png) [06-denied-in-terminal.png](06-denied-in-terminal.png) [fake/claude.decisions](fake/claude.decisions) |
 | 5 / 不重复 | 再「转成任务」回到任务跑一轮：整段对话读回来每条消息恰好一次（终端重开时转录里重放的任务那一轮、终端前一段，以及任务回来后它的旧条目，都不再导出），seq 1…15 连续 | 通过 | [07-back-to-task.png](07-back-to-task.png) [05-conversation.json](05-conversation.json) |
-| 2 / 4 | 两条 approval 事件都在这个会话里：转换前 Alcove 里点的 answeredIn=alcove、outcome=allow（seq 6），转回终端后终端里答的 answeredIn=terminal、outcome=deny（seq 12） | 通过 | [05-conversation.json](05-conversation.json) |
+| 2 / 4 | 两条 approval 事件都在这个会话里：转换前 Alcove 里点的 answeredIn=alcove、outcome=allow（seq 6），转回终端后终端里答的 answeredIn=terminal、outcome=deny（seq 11） | 通过 | [05-conversation.json](05-conversation.json) |
 | 5 / 一个会话 | 终端 → 任务 → 终端 → 任务始终一个仓库 sessionId（sessions.list 只有一条）；清单 tasks=[终端, 任务]、agentSessions=[claude 会话 id]、kind=task（当前）、kinds=[terminal, task] | 通过 | [05-conversation.json](05-conversation.json) |
 | 6 | 普通 shell（runtime shell）：开始就有清单（kind=shell），结束时只有一条 diff 制品（列出它新建的 shell-made.txt，以及挂断时它在 HUP 处理里 1 秒后才写的 shell-late.txt；挂断后立刻「继续」也等这份 diff 写完才起新一轮，新一轮换新的仓库 sessionId），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end | 通过 | [08-plain-shell.png](08-plain-shell.png) [06-shell.json](06-shell.json) |
 | 7 | 转录读不懂的 Claude Code 终端会话：结束时只有清单和一条 diff 制品（README.md 被改），没有对话条目；插件收到 end | 通过 | [09-unreadable.png](09-unreadable.png) [07-unreadable.json](07-unreadable.json) |
@@ -19,3 +19,4 @@ darwin/arm64 · 2026-12-09T13:49:30Z · 组织工作区归假插件（e2e/fakepl
 | 11 | 常驻宿主的普通 shell 被挂断（信号结束）：结束为 done，不算 failed；文件夹没有改动时不写空的 diff 制品，事件为空 | 通过 | [11-host-shell.json](11-host-shell.json) |
 | 12 | 常驻宿主的会话结束后「继续」（claude 接着原会话）：换新的仓库 sessionId，上一轮的记录保持结束（failed）；新记录只有继续后的这一轮，转录里上一轮的条目不再导出 | 通过 | [12-host-resumed.json](12-host-resumed.json) |
 | 13 | 窗口终端会话跑着时 Alcove 崩溃，重启后「继续」：没人读到结尾的上一轮先在自己的仓库 sessionId 下结束（status=done），再换新的 sessionId；上一轮的记录没有新一轮的条目，新记录也没有上一轮的 | 通过 | [13-crash-old.json](13-crash-old.json) [13-crash-new.json](13-crash-new.json) |
+| 14 | 窗口终端会话被挂断时，claude 在处理 SIGHUP 时 1 秒后才往转录写一行 9 MiB（超过一次读取的上限）和最后一句回复：结束等进程真正退出后再读，读过超长的一行接着读完，最后一句进了台账，status=done | 通过 | [14-hup-last.json](14-hup-last.json) |

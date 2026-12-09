@@ -3,22 +3,22 @@
   "lastSeq": 0,
   "manifest": {
     "agentSessions": [],
-    "endedAt": "2026-12-09T13:49:26.708785Z",
+    "endedAt": "2026-12-09T14:29:21.711691Z",
     "executor": "shell",
-    "id": "cb962667-bf09-452e-8f00-a24a6e1a8087",
+    "id": "2d96e171-ac8e-448f-b17b-6c6827d4036d",
     "kind": "shell",
     "kinds": [
       "shell"
     ],
     "mode": "local",
     "runtime": "shell",
-    "startedAt": "2026-12-09T13:49:26.121613Z",
+    "startedAt": "2026-12-09T14:29:21.171011Z",
     "status": "done",
     "tasks": [
-      "term-babc0fb9615bca97"
+      "term-d1d7d7a8dae535ce"
     ],
     "title": "终端",
-    "workspace": "d457f6c5d243"
+    "workspace": "24b06a073621"
   },
   "more": false,
   "redaction": {

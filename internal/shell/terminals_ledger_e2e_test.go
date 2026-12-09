@@ -494,6 +494,12 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 		err = wait("the terminal's no", func() bool {
 			return strings.Contains(fakeLog("claude.decisions"), "terminal=deny") && hasEntry(ctk, events.Assistant, "收到：终端里要权限") && status(ctk) == "空闲"
 		})
+		if err != nil {
+			s.mu.Lock()
+			err = fmt.Errorf("%v: decisions %q, reply %v, status %q, input tail %q", err, fakeLog("claude.decisions"),
+				hasEntry(ctk, events.Assistant, "收到：终端里要权限"), status(ctk), lastN(fakeLog("claude.input"), 200))
+			s.mu.Unlock()
+		}
 	}
 	if err == nil {
 		err = wait("the decision row", func() bool {
@@ -1125,6 +1131,46 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	s.hangUp(v, xtk)
 	s.mu.Unlock()
 	r.step("13", "窗口终端会话跑着时 Alcove 崩溃，重启后「继续」：没人读到结尾的上一轮先在自己的仓库 sessionId 下结束（status=done），再换新的 sessionId；上一轮的记录没有新一轮的条目，新记录也没有上一轮的", err, "13-crash-old.json", "13-crash-new.json")
+
+	// ── 14. What the agent writes as it handles the hang-up (window) ─────
+	// A second after SIGHUP the fake claude writes a 9 MiB transcript line
+	// (longer than one read) and then a last reply: the final read waits for
+	// the process to be gone and drains past the long line.
+	t.Setenv("FAKE_TERM_HUP_LAST", "临走前一句")
+	s.mu.Lock()
+	htk := s.newTerminal(v, termsess.Claude, false, "")
+	s.mu.Unlock()
+	err = wait("claude to start", func() bool { return htk.term.sessionStarted })
+	t.Setenv("FAKE_TERM_HUP_LAST", "") // it started with it
+	stop(err)
+	hupRepo := htk.meta.Terminal.RepoSession
+	tsend(htk, "挂断前一句")
+	err = waitFor("the turn in the ledger", func() bool {
+		pg, err := read(hupRepo, "")
+		return err == nil && messages(pg)["assistant:收到：挂断前一句"] == 1
+	})
+	var hup page
+	if err == nil {
+		s.mu.Lock()
+		s.hangUp(v, htk)
+		s.mu.Unlock()
+		err = wait("the end in the ledger", func() bool { return heard(hupRepo, "end") })
+	}
+	if err == nil {
+		hup, err = read(hupRepo, "14-hup-last.json")
+	}
+	if err == nil {
+		m := messages(hup)
+		switch {
+		case m["assistant:临走前一句"] != 1:
+			tp := transcriptPath(htk, htk.term.dir)
+			b, _ := os.ReadFile(tp)
+			err = fmt.Errorf("the reply written after the hang-up is not in the record: %v (transcript %s: %d bytes, has it %v; fake wrote it %v)", m, tp, len(b), bytes.Contains(b, []byte("临走前一句")), strings.Contains(fakeLog("claude.input"), "HUP-LAST"))
+		case hup.Manifest["status"] != "done":
+			err = fmt.Errorf("ended %v", hup.Manifest["status"])
+		}
+	}
+	r.step("14", "窗口终端会话被挂断时，claude 在处理 SIGHUP 时 1 秒后才往转录写一行 9 MiB（超过一次读取的上限）和最后一句回复：结束等进程真正退出后再读，读过超长的一行接着读完，最后一句进了台账，status=done", err, "14-hup-last.json")
 }
 
 // onlyDiff checks a session that uploads only its manifest and the diff of
@@ -1147,6 +1193,13 @@ func onlyDiff(pg struct {
 		return fmt.Errorf("the scrollback is in the ledger")
 	}
 	return nil
+}
+
+func lastN(s string, n int) string {
+	if len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
 }
 
 func mustJSON(v any) string {

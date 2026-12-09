@@ -282,12 +282,13 @@ func (s *Shell) reloadTranscript(v *wsView, tk *taskView) {
 		conv := termsess.NewConversation(program)
 		tail := &termsess.Tail{Path: path}
 		for {
+			took := tail.Consumed()
 			lines, _, err := tail.Read()
 			if err != nil {
 				s.post(func() { ts.unreadable = "读不了这个会话的转录：" + describe(err) })
 				return
 			}
-			if len(lines) == 0 {
+			if len(lines) == 0 && tail.Consumed() == took {
 				break
 			}
 			for _, l := range lines {
@@ -921,8 +922,13 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 		// Caught up with what the transcript held at the start: what
 		// follows is this run's own.
 		caughtUp := !ready && tail.Offset() >= until
-		if err != nil || len(lines) == 0 && !reset && !caughtUp {
+		if err != nil {
 			return false
+		}
+		if len(lines) == 0 && !reset && !caughtUp {
+			// A chunk inside a line longer than one read: progress all the
+			// same, so the final drain goes on.
+			return tail.Consumed() > took
 		}
 		t := tail
 		s.now(func() {
@@ -1048,6 +1054,10 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		h.Abstain()
 	case "Stop":
 		tk.session.Status = "idle"
+		// The turn is over: what the TUI waited on in the terminal (a
+		// permission or question answered there; its own notice of it may
+		// have come in before this) is done.
+		ts.needsTerminal, ts.why, ts.statusWaits = false, "", false
 		ts.lastStop = time.Now()
 		tk.meta.UpdatedAt = time.Now().UTC()
 		s.saveTask(v, tk)
@@ -1347,6 +1357,12 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		ts.hooks.Close()
 		ts.hooks = nil
 	}
+	// The program's process gone: the terminal's output ending (term.Done)
+	// does not mean that.
+	gone := term.Done()
+	if ts.exited != nil {
+		gone = ts.exited()
+	}
 	if stop := ts.stop; stop != nil {
 		// Hanging up only signals the program: what it writes as it exits
 		// (its transcript's last lines, files) is there once it is gone,
@@ -1354,7 +1370,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		ts.stop = nil
 		go func() {
 			select {
-			case <-term.Done():
+			case <-gone:
 			case <-time.After(5 * time.Second):
 			}
 			close(stop)
@@ -1396,10 +1412,6 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		// hang-up only signals the program, which may still save files as
 		// it handles it: its diff is taken once it is gone (bounded),
 		// counted in followers so quitting waits for it.
-		gone := term.Done()
-		if ts.exited != nil {
-			gone = ts.exited()
-		}
 		// Done like an agent's follower: a restart waits for it.
 		run := ts.run
 		done := make(chan struct{})

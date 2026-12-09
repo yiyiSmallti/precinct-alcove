@@ -1,8 +1,8 @@
 {
   "events": [
     {
-      "at": "2026-12-09T13:49:00.657648Z",
-      "base": "a3ba63699ec9a8489e2476b792875b2780584029",
+      "at": "2026-12-09T14:28:55.892783Z",
+      "base": "75c732a812e86935e00b6d05da2ca38999a4baf7",
       "branch": "",
       "files": [
         {
@@ -36,22 +36,22 @@
   "lastSeq": 1,
   "manifest": {
     "agentSessions": [],
-    "endedAt": "2026-12-09T13:49:00.67425Z",
+    "endedAt": "2026-12-09T14:28:55.906437Z",
     "executor": "shell",
-    "id": "e229134a-d3b8-4688-9ec9-22076d2a9e65",
+    "id": "cdd31275-f5d2-4b6f-a984-893e9a0ea3c8",
     "kind": "shell",
     "kinds": [
       "shell"
     ],
     "mode": "local",
     "runtime": "shell",
-    "startedAt": "2026-12-09T13:48:59.242582Z",
+    "startedAt": "2026-12-09T14:28:54.466865Z",
     "status": "done",
     "tasks": [
-      "term-1762ce729abd20b3"
+      "term-f42fe692ae0064bb"
     ],
     "title": "终端",
-    "workspace": "d457f6c5d243"
+    "workspace": "24b06a073621"
   },
   "more": false,
   "redaction": {
