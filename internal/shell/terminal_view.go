@@ -260,7 +260,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case linked != nil && linked.meta.HeldBy == tk.meta.ID:
 				noteBar(c, pal, icTerminal, fmt.Sprintf("你在终端里接手了任务「%s」：期间它不接收别的输入。结束或「转成任务」后交还给它。", taskTitle(linked)), "", nil)
 			}
-			s.slashMenu(c, pal, tk)
+			s.slashMenu(c, pal, &tk.input, func() ([]termsess.Command, bool) { return s.termCommands(tk), ts.cmdLoading })
 			s.attachments(c, pal, tk)
 			var onStop func()
 			if tk.session.Running() && ts.term != nil {
