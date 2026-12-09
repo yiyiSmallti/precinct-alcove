@@ -30,6 +30,10 @@
 //     second round of the delivery is on the same branch with the new head;
 //   - the Index's report of the push is only text: the panel row's
 //     deliverable must be the compare page of issue-<id>;
+//   - the lead in the organisation workspace works without pstack (its
+//     plugin is for personal workspaces only): the real @precinct/pstack
+//     is installed, and the lead's first brief must reach the model with
+//     poteto-mode's SKILL.md loaded, not as a bare `/poteto-mode`;
 //   - the conversations reach Cloister without the Issue: both the lead's
 //     and a reviewer's sessions must be listed under the Issue, as
 //     code-owner and code-review, and the lead's must hold the push's
@@ -121,6 +125,10 @@ func TestOrgCode(t *testing.T) {
 		if cloud[k] = os.Getenv(k); cloud[k] == "" {
 			t.Skipf("set %s (e2e/org.sh starts the cloud with CLOISTER_E2E_GITEA=1 and sets all of them)", k)
 		}
+	}
+	pstackCheckout := os.Getenv("ALCOVE_E2E_PSTACK_DIR")
+	if pstackCheckout == "" {
+		t.Skip("set ALCOVE_E2E_PSTACK_DIR to a precinct-pstack checkout (e2e/org.sh does)")
 	}
 	access, admin, projectAPI := cloud["CLOISTER_E2E_ACCESS"], cloud["CLOISTER_E2E_ADMIN"], cloud["CLOISTER_E2E_PROJECT"]
 	giteaURL, repoName, appProject := cloud["CLOISTER_E2E_GITEA"], cloud["CLOISTER_E2E_REPO"], cloud["CLOISTER_E2E_APP_PROJECT"]
@@ -384,7 +392,8 @@ func TestOrgCode(t *testing.T) {
 			}
 		}
 	}()
-	for _, src := range []string{cloud["DOVETAIL_DAILY_TGZ"], cloud["DOVETAIL_CLOISTER_TGZ"]} {
+	// pstack as Alcove ships it (preinstalled), packed from its checkout.
+	for _, src := range []string{cloud["DOVETAIL_DAILY_TGZ"], cloud["DOVETAIL_CLOISTER_TGZ"], packPstack(t, pstackCheckout, t.TempDir())} {
 		if err == nil {
 			err = installSigned(ctx, a, priv, src, work)
 		}
@@ -836,6 +845,23 @@ func TestOrgCode(t *testing.T) {
 	}
 	r.step("抓包：主理与审查发到网关的请求只带网关令牌，没有组织令牌（JWT）、插件的 refresh token 和 B 的 git 密码", err,
 		fmt.Sprintf("执行者请求 %d 个，令牌 %d 种", executor, len(auths)))
+	if err != nil {
+		return
+	}
+
+	// pstack in the organisation workspace (ADR 0011 决定 7): the lead's
+	// brief went out with poteto-mode loaded, though pstack's profiles are
+	// personal only.
+	loaded := 0
+	for _, c := range capture.all() {
+		if strings.Contains(c.Body, "/poteto-mode") && strings.Contains(c.Body, `<skill_content name=\"poteto-mode\">`) {
+			loaded++
+		}
+	}
+	if loaded == 0 {
+		err = errors.New("the lead's /poteto-mode reached the model without poteto-mode's SKILL.md")
+	}
+	r.step("组织工作区里的主理也拿到 pstack：/poteto-mode 带着 poteto-mode 的 SKILL.md 发到模型", err, fmt.Sprintf("带技能全文的请求 %d 个", loaded))
 }
 
 type boardCardView struct {
