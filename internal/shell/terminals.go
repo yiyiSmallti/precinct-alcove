@@ -356,7 +356,7 @@ func (s *Shell) startHostTerminal(v *wsView, program, first string) {
 }
 
 func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first string) *taskView {
-	if s.isRemote() && s.hostID != "" && s.remote.activeID == s.hostID && !worktree {
+	if s.isRemote() && s.showsHost() && !worktree {
 		// This computer's resident host runs it (ADR 0017 第 2 期): it lives
 		// on when the window closes.
 		s.startHostTerminal(v, program, first)

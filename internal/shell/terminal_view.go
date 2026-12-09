@@ -581,9 +581,10 @@ func (s *Shell) workspacePlus(c *ui.Context, pal *palette, v *wsView) {
 		if m.Item("新任务").Chosen() {
 			s.newTask(v.ws.ID)
 		}
-		// Terminal sessions start on this device only; another device's
-		// workspace gets none from here.
-		if !s.isRemote() {
+		// Terminal sessions start on this device, or on this computer's
+		// resident host the window shows; another device's workspace gets
+		// none from here.
+		if !s.isRemote() || s.showsHost() {
 			s.newSessionMenu(m, v)
 		}
 	})

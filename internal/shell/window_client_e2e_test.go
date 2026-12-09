@@ -167,4 +167,31 @@ func TestWindowAttachesToResidentHost(t *testing.T) {
 			t.Fatalf("the window shows %q, not the session it opened %q", cur, id)
 		}
 	}
+	// The window shows the shell's screen and types into it.
+	s.mu.Lock()
+	hs := s.hostScreenFor(s.views[ws.ID], s.views[ws.ID].tasks[id])
+	s.mu.Unlock()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		s.mu.Lock()
+		w, e := hs.watch, hs.err
+		s.mu.Unlock()
+		if e != "" {
+			t.Fatal("host screen:", e)
+		}
+		if w != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no watch of the host screen")
+		}
+	}
+	hs.conn.Write([]byte("echo typed > typed.txt\r"))
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if b, _ := os.ReadFile(filepath.Join(dir, "typed.txt")); strings.TrimSpace(string(b)) == "typed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("keys typed in the window did not reach the host's shell")
+		}
+	}
 }

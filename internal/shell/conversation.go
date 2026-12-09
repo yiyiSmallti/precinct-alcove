@@ -131,6 +131,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.terminalTaskView(c, pal, v, tk)
 		return
 	}
+	// A shell the resident host runs has no conversation: its screen shows.
+	if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && tk.meta.Terminal.Program == "shell" {
+		s.hostTerminalView(c, pal, v, tk)
+		return
+	}
 	t := c.Theme()
 	sess := tk.session
 	running := sess.Running() || tk.starting

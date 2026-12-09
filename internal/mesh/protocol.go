@@ -69,6 +69,8 @@ const (
 	// MethodTerminalStart opens a terminal session on a host that runs them
 	// itself (alcove --host, ADR 0017 第 2 期).
 	MethodTerminalStart = "remote.terminal.start"
+	// MethodTerminalInput is keys typed into a window's view of it.
+	MethodTerminalInput = "remote.terminal.input"
 	// A coding card's executors on the called device (ADR 0012 B6, ADR 0011
 	// 设计 3 "同名远端调用"): the brain's next turn or cancel for one of
 	// them, and the worktree delivery (commit, restore, publish, pr.status)
@@ -588,6 +590,14 @@ type PluginInboxRequest struct {
 	Text   string              `json:"text"`
 	At     time.Time           `json:"at"`
 	Files  []sidecar.InboxFile `json:"files,omitempty"`
+}
+
+// TerminalInputRequest is keys typed into a window's view of a session the
+// resident host runs.
+type TerminalInputRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Data        []byte `json:"data"`
 }
 
 // TerminalStartRequest opens a terminal session running Program (claude,

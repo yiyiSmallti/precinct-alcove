@@ -202,6 +202,16 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		cs, err := a.reviewSend(ctx, peer, req)
 		return map[string]any{"comments": cs}, true, err
+	case mesh.MethodTerminalInput:
+		var req mesh.TerminalInputRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		ht, ok := a.Terminals.(*HostTerminals)
+		if !ok {
+			return nil, true, errors.New("这台设备的终端会话由窗口开")
+		}
+		return map[string]bool{"ok": true}, true, ht.Input(req.SessionID, req.Data)
 	case mesh.MethodTerminalStart:
 		var req mesh.TerminalStartRequest
 		if err := json.Unmarshal(params, &req); err != nil {

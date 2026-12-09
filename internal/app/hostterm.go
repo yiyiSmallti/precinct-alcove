@@ -135,6 +135,16 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	h.mu.Unlock()
 	t.ended.Add(1) // follow
 	go h.follow(t)
+	// Codex names its session at its first turn, so no hook says it is up:
+	// it takes input once its screen settled.
+	if program == termsess.Codex {
+		go func() {
+			time.Sleep(3 * time.Second)
+			h.mu.Lock()
+			t.ready = true
+			h.mu.Unlock()
+		}()
+	}
 	h.a.BroadcastTerminalStateChanged("terminal.created")
 	return id, nil
 }
@@ -494,6 +504,20 @@ func (h *HostTerminals) RemoteTerminalSend(_ context.Context, _, sessionID, text
 	t.term.Paste(text)
 	time.Sleep(40 * time.Millisecond)
 	t.term.Send([]byte("\r"))
+	return nil
+}
+
+// Input sends keys a window typed into its view of the session's screen.
+func (h *HostTerminals) Input(sessionID string, data []byte) error {
+	h.mu.Lock()
+	t := h.sessions[sessionID]
+	h.mu.Unlock()
+	if t == nil || t.exited {
+		return errors.New("终端会话不在运行")
+	}
+	t.input.Lock()
+	defer t.input.Unlock()
+	t.term.Send(data)
 	return nil
 }
 

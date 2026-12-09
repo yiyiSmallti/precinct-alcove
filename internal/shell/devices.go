@@ -658,6 +658,17 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			return
 		}
 		switch n.Method {
+		case mesh.NotifyTerminalFrame:
+			var p mesh.TerminalFramePush
+			if json.Unmarshal(n.Params, &p) != nil {
+				return
+			}
+			if v := s.views[p.WorkspaceID]; v != nil {
+				if tk := v.tasks[p.SessionID]; tk != nil && tk.hostScreen != nil && (p.Watch == 0 || p.Watch == tk.hostScreen.watch) {
+					s.hostFrame(tk.hostScreen, p.Cols, p.Rows, p.Data)
+				}
+			}
+			return
 		case mesh.NotifyTerminalUpdate:
 			// A terminal session the shown device runs (the resident host's):
 			// its conversation as it grows.
