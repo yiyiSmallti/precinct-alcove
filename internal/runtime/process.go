@@ -109,6 +109,9 @@ type LaunchSpec struct {
 	IdleTimeout  time.Duration // <0 disables idle exit
 	// OnCleanup runs after the process exits (e.g. removing temporary soul file).
 	OnCleanup func()
+	// OnStarted gets the process's pid as soon as it started, before it
+	// answered initialize.
+	OnStarted func(pid int)
 }
 
 // Event is one notification from the runtime.
@@ -216,6 +219,9 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		return nil, fmt.Errorf("start %s: %w", spec.Kind, err)
 	}
 	proctree.Contain(cmd)
+	if spec.OnStarted != nil {
+		spec.OnStarted(cmd.Process.Pid)
+	}
 	p.conn = jsonrpc.New(stdout, stdin, p)
 	go func() {
 		// Once the connection has ended nothing can talk to the runtime:

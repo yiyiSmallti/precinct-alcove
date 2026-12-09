@@ -26,6 +26,9 @@ type Ledger struct {
 type ledgerEntry struct {
 	Pid     int    `json:"pid"`
 	Command string `json:"command"`
+	// Started is ps's start time of the process: with the pid it names this
+	// process and no later one given the same pid.
+	Started string `json:"started,omitempty"`
 }
 
 func (l *Ledger) load() []ledgerEntry {
@@ -51,7 +54,7 @@ func (l *Ledger) add(pid int, command string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.save(append(l.load(), ledgerEntry{Pid: pid, Command: command}))
+	l.save(append(l.load(), ledgerEntry{Pid: pid, Command: command, Started: startTime(pid)}))
 }
 
 func (l *Ledger) remove(pid int) {
@@ -82,18 +85,38 @@ func (l *Ledger) Reap() int {
 	defer l.mu.Unlock()
 	n := 0
 	for _, e := range l.load() {
-		if runs(e.Pid, e.Command) {
+		started := startTime(e.Pid)
+		switch {
+		case started == "":
+			// The runtime itself is gone. Its group's id cannot be reused
+			// while a member lives, so what still runs in it is what the
+			// runtime left (tool subprocesses).
+			if kill(-e.Pid) == nil {
+				n++
+			}
+		case e.Started != "" && started == e.Started:
 			if kill(-e.Pid) == nil {
 				n++
 			}
 		}
+		// A pid alive with another start time is another process: left alone.
 	}
 	l.save(nil)
 	return n
 }
 
-// runs reports whether pid is alive and runs command (ps's view of it).
-func runs(pid int, command string) bool {
-	out, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && command != "" && strings.Contains(string(out), filepath.Base(command))
+// startTime is ps's start time of pid, "" when it does not run.
+func startTime(pid int) string {
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
+
+// Started records a runtime process the moment it started, before it
+// answered initialize, so a crash meanwhile leaves it reapable too.
+func (l *Ledger) Started(pid int, command string) { l.add(pid, command) }
+
+// Ended forgets a runtime process that exited or failed to start.
+func (l *Ledger) Ended(pid int) { l.remove(pid) }

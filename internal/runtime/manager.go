@@ -379,7 +379,12 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			spec.Node = m.Node
 			spec.DataDir = m.DataDir
 			spec.RuntimeModules = m.RuntimeModules
+			startedPid := 0
+			spec.OnStarted = func(pid int) { startedPid = pid; m.Ledger.Started(pid, spec.Command) }
 			p, err := Launch(ctx, spec)
+			if err != nil && startedPid > 0 {
+				m.Ledger.Ended(startedPid)
+			}
 			var revoked, stopped bool
 			m.mu.Lock()
 			stopped = st.stopped
@@ -390,8 +395,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					}
 				}
 				if pid := p.Pid(); pid > 0 {
-					m.Ledger.add(pid, spec.Command)
-					go func() { <-p.Exited(); m.Ledger.remove(pid) }()
+					go func() { <-p.Exited(); m.Ledger.Ended(pid) }()
 				}
 				if !revoked && !stopped {
 					m.procs[k] = p
