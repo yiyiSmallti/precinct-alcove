@@ -801,10 +801,7 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
 	if task != nil {
-		ctx = withPermission(ctx, task.Permission)
-		if strings.HasPrefix(task.Source, handPluginPrefix) {
-			ctx = withCodingTask(ctx)
-		}
+		ctx = withTask(ctx, task)
 	}
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())

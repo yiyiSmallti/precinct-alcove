@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -43,6 +44,17 @@ type codingTaskKey struct{}
 // pstack's skills whatever the workspace's profile.
 func withCodingTask(ctx context.Context) context.Context {
 	return context.WithValue(ctx, codingTaskKey{}, true)
+}
+
+// withTask is what a task's launch carries, whichever way its runtime is
+// opened (its own worktree or the workspace's): its tier, and whether it is
+// a coding card's executor (started by the card's hand plugin).
+func withTask(ctx context.Context, task *tasks.Task) context.Context {
+	ctx = withPermission(ctx, task.Permission)
+	if strings.HasPrefix(task.Source, handPluginPrefix) {
+		ctx = withCodingTask(ctx)
+	}
+	return ctx
 }
 
 func codingTask(ctx context.Context) bool {
