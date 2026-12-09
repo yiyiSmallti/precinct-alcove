@@ -15,7 +15,14 @@ import (
 )
 
 // CheckEvery is how often Alcove looks for a new version while it runs.
-const CheckEvery = 24 * time.Hour
+// Every merge to main is a release, so a day is far too long to wait.
+const CheckEvery = time.Hour
+
+// checkTick is how often the update loop wakes to see whether CheckEvery has
+// passed by the wall clock. A plain time.Ticker runs on the monotonic clock,
+// which stops while the Mac sleeps, so a laptop that sleeps between uses
+// would only ever check at launch; this also checks soon after a wake.
+var checkTick = time.Minute
 
 // RetryAfter is how long Alcove waits to download a new version again after
 // a download failed.
@@ -50,10 +57,17 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 	}
 	s.post(func() { s.updates.source, s.updates.manual = st.UpdateSource, st.ManualUpdates })
 	go func() {
-		t := time.NewTicker(CheckEvery)
+		t := time.NewTicker(checkTick)
 		defer t.Stop()
+		var next time.Time // wall clock: Round(0) drops the monotonic reading
 		for {
-			s.checkUpdates(ctx)
+			if now := time.Now().Round(0); !now.Before(next) {
+				next = now.Add(CheckEvery)
+				if err := s.checkUpdates(ctx); err != nil {
+					// Offline right after a wake, say: try again sooner.
+					next = now.Add(RetryAfter)
+				}
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -67,7 +81,7 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 // goroutine) and, unless the 自动下载更新 setting is off, downloads it
 // right away: what is left to the user is the restart, from the sidebar or
 // the 更新 settings.
-func (s *Shell) checkUpdates(ctx context.Context) {
+func (s *Shell) checkUpdates(ctx context.Context) error {
 	s.post(func() { s.updates.checking, s.updates.err = true, "" })
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	rel, err := s.Updater.Check(ctx)
@@ -87,6 +101,7 @@ func (s *Shell) checkUpdates(ctx context.Context) {
 			s.autoInstall()
 		}
 	})
+	return err
 }
 
 // autoInstall downloads the release found, unless it is downloading or
