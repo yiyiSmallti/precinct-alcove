@@ -24,6 +24,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -65,15 +66,25 @@ func main() {
 	}
 	setupLogs(paths.Layout{Root: data}.Logs())
 	// A host without a window may hold the data directory: one Alcove at a time.
+	// A resident host (alcove --host) may hold the data directory: then this
+	// window is its client (ADR 0017 第 2 期), with an Alcove of its own in
+	// <data>/host/window only to drive the window, switched to the host.
+	hostData := ""
 	unlockHost, err := lockHost(data)
 	if err != nil {
-		mygo.App.WhenReady(func() {
-			mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Alcove 已在运行",
-				Message: err.Error(), Detail: "先停掉在后台运行的 alcove --host，再打开窗口。"})
-			mygo.App.Quit()
-		})
-		mygo.App.Run()
-		return
+		if _, ok := hostEndpointExists(data); !ok {
+			mygo.App.WhenReady(func() {
+				mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Alcove 已在运行",
+					Message: err.Error(), Detail: "先停掉另一个 Alcove，再打开窗口。"})
+				mygo.App.Quit()
+			})
+			mygo.App.Run()
+			return
+		}
+		hostData, data = data, filepath.Join(data, "host", "window")
+		if unlockHost, err = lockHost(data); err != nil {
+			log.Fatal(err)
+		}
 	}
 	defer unlockHost()
 	log.Printf("alcove %s starting", Version)
@@ -278,6 +289,17 @@ func main() {
 				s.StartFailed(err)
 			}
 			s.Load()
+			if hostData != "" {
+				// The tasks run in the resident host: show it.
+				hctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				id, err := a.AttachHost(hctx, hostData)
+				cancel()
+				if err != nil {
+					log.Printf("attach to the resident host: %v", err)
+				} else {
+					s.SwitchToDevice(id)
+				}
+			}
 			close(ready)
 			s.StartUpdates(context.Background())
 		}()

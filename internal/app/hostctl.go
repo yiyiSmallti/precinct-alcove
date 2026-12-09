@@ -108,29 +108,52 @@ func (a *App) serveWindow(ctx context.Context, c net.Conn, token string) {
 // DialHost connects to the resident host using data, as a window does; nil
 // error means a host runs and took the hello. handler gets its pushes.
 func DialHost(ctx context.Context, data string, handler jsonrpc.Handler) (*mesh.RemoteClient, error) {
+	conn, id, name, err := dialHost(ctx, data)
+	if err != nil {
+		return nil, err
+	}
+	return mesh.NewLocalClient(conn, id, name, handler), nil
+}
+
+// AttachHost connects this window's Alcove to the resident host using data
+// and makes it the mesh's connection to that device, which the window then
+// switches to; it returns the host's device id.
+func (a *App) AttachHost(ctx context.Context, data string) (string, error) {
+	if a.Mesh == nil {
+		return "", errors.New("no multi-device channel")
+	}
+	conn, id, name, err := dialHost(ctx, data)
+	if err != nil {
+		return "", err
+	}
+	a.Mesh.AdoptLocal(conn, id, name)
+	return id, nil
+}
+
+func dialHost(ctx context.Context, data string) (io.ReadWriteCloser, string, string, error) {
 	var ep hostEndpoint
 	if err := fsutil.ReadJSON(endpointFile(data), &ep); err != nil || ep.Socket == "" {
-		return nil, errors.New("no resident host runs on this data directory")
+		return nil, "", "", errors.New("no resident host runs on this data directory")
 	}
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "unix", ep.Socket)
 	if err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
 	if err := json.NewEncoder(c).Encode(hostHello{Protocol: HostProtocol, Token: ep.Token}); err != nil {
 		c.Close()
-		return nil, err
+		return nil, "", "", err
 	}
 	br := bufio.NewReader(c)
 	line, err := br.ReadBytes('\n')
 	var w hostWelcome
 	if err != nil || json.Unmarshal(line, &w) != nil || !w.OK {
 		c.Close()
-		return nil, errors.New("the resident host refused the window: " + w.Error)
+		return nil, "", "", errors.New("the resident host refused the window: " + w.Error)
 	}
-	return mesh.NewLocalClient(struct {
+	return struct {
 		io.Reader
 		io.Writer
 		io.Closer
-	}{br, c, c}, w.DeviceID, w.DeviceName, handler), nil
+	}{br, c, c}, w.DeviceID, w.DeviceName, nil
 }

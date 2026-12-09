@@ -120,3 +120,11 @@ func hostWanted(args []string) bool {
 	}
 	return false
 }
+
+// hostEndpointExists reports whether a resident host published its window
+// endpoint in data.
+func hostEndpointExists(data string) (string, bool) {
+	p := filepath.Join(data, "host", "endpoint.json")
+	_, err := os.Stat(p)
+	return p, err == nil
+}

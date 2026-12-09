@@ -1,0 +1,71 @@
+//go:build e2e && !windows
+
+package shell
+
+// ADR 0017 第 2 期: a window whose data directory a resident host holds
+// attaches to the host's local endpoint and shows the host: its workspaces,
+// as a switched-to device's. The window's own Alcove (in <data>/host/window)
+// only drives it.
+//
+// Failure modes: the window shows its own empty Alcove; the switch fails on a
+// local connection; the host's workspaces are missing.
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+)
+
+func TestWindowAttachesToResidentHost(t *testing.T) {
+	data := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	host, err := app.New(app.Config{DataDir: data, Secrets: &memSecrets{m: map[string][]byte{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	if err := host.ServeWindows(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "宿主项目")
+	os.MkdirAll(dir, 0o755)
+	ws, err := host.Workspaces.Create("宿主项目", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, err := app.New(app.Config{DataDir: filepath.Join(data, "host", "window"), Secrets: &memSecrets{m: map[string][]byte{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := win.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer win.Close()
+	s := New(win)
+	s.Load()
+	id, err := win.AttachHost(ctx, data)
+	if err != nil || id != host.Identity.ID {
+		t.Fatalf("attach %q %v", id, err)
+	}
+	s.SwitchToDevice(id)
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		s.mu.Lock()
+		ok := s.isRemote() && s.views[ws.ID] != nil
+		notice := s.notice
+		s.mu.Unlock()
+		if ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the window does not show the host (notice %q)", notice)
+		}
+	}
+}

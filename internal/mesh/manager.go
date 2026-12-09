@@ -222,6 +222,35 @@ func NewLocalClient(conn io.ReadWriteCloser, deviceID, deviceName string, handle
 	return rc
 }
 
+// AdoptLocal makes a client of this computer's resident host the manager's
+// connection to that device (ADR 0017 第 2 期): Connect returns it, its
+// pushes go to OnNotification as a paired device's do, and its end is
+// reported through OnPeerConnected. conn is the endpoint's connection after
+// the handshake (app.DialHost).
+func (m *Manager) AdoptLocal(conn io.ReadWriteCloser, deviceID, deviceName string) *RemoteClient {
+	rc := NewLocalClient(conn, deviceID, deviceName, clientNotifyHandler{m: m, deviceID: deviceID})
+	m.mu.Lock()
+	m.outbound[deviceID] = rc
+	cb := m.OnPeerConnected
+	m.mu.Unlock()
+	if cb != nil {
+		cb(deviceID, TransportLocal, true)
+	}
+	go func() {
+		<-rc.Done()
+		m.mu.Lock()
+		if m.outbound[deviceID] == rc {
+			delete(m.outbound, deviceID)
+		}
+		cb := m.OnPeerConnected
+		m.mu.Unlock()
+		if cb != nil {
+			cb(deviceID, TransportLocal, false)
+		}
+	}()
+	return rc
+}
+
 // TransportLocal is a client of this computer's own resident host.
 const TransportLocal = "local"
 

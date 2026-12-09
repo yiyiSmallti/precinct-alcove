@@ -26,7 +26,7 @@ import (
 type pushes chan string
 
 func (p pushes) Request(context.Context, string, json.RawMessage) (any, error) { return nil, nil }
-func (p pushes) Notify(method string, _ json.RawMessage)                      { p <- method }
+func (p pushes) Notify(method string, _ json.RawMessage)                       { p <- method }
 
 func TestWindowControlsResidentHost(t *testing.T) {
 	data := t.TempDir()
