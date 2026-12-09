@@ -86,9 +86,15 @@ type Shell struct {
 	// conversation view; SetBadge shows the unread total on the app icon
 	// ("" clears it); Active reports whether the window is in front. Nil:
 	// none of these.
-	Notify   func(plugin, title, subtitle, body string)
-	SetBadge func(text string)
-	Active   func() bool
+	Notify func(plugin, title, subtitle, body string)
+	// panelSeen are the panel tasks already waiting on the user, as last
+	// told (PanelTasksChanged): only new ones notify.
+	panelSeen map[string]bool
+	// panelTasks stands in for App.PanelTasks in screen tests, where no
+	// plugin runs to push them.
+	panelTasks func() []app.PanelTask
+	SetBadge   func(text string)
+	Active     func() bool
 
 	mu            sync.Mutex
 	page          string

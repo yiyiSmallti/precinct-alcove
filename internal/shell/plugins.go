@@ -383,6 +383,10 @@ func (s *Shell) badge() {
 // OpenInbox shows plugin's conversation view (a notification was clicked).
 func (s *Shell) OpenInbox(plugin string) {
 	s.post(func() {
+		if plugin == waitingNote {
+			s.page = PageWaiting
+			return
+		}
 		if _, ok := s.installed(plugin); ok {
 			s.page = pageInbox + plugin
 		}

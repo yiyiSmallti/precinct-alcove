@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
 // PageWaiting gathers everything waiting on the user: approvals and
@@ -36,9 +38,69 @@ func (s *Shell) waitingCards() []waitingCard {
 	return out
 }
 
+// waitingPanel lists the panel's tasks that wait on a click of the user's:
+// to start (待确认) or a decision (a question, ADR 0016), with buttons.
+func (s *Shell) waitingPanel() []app.PanelTask {
+	if s.App == nil {
+		return nil
+	}
+	list := s.App.PanelTasks
+	if s.panelTasks != nil {
+		list = s.panelTasks
+	}
+	var out []app.PanelTask
+	for _, t := range list() {
+		if !t.Offline && len(t.Actions) > 0 && (t.State == "waiting" || t.State == "awaiting_start") {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// PanelTasksChanged tells the user (a system notification while the window
+// is not in front) of a panel task that newly waits on them. App calls it
+// wherever the panel changed, some of them on the UI thread with s.mu
+// held: the work is a goroutine's, which takes s.mu itself.
+func (s *Shell) PanelTasksChanged() { go s.notePanelTasks() }
+
+func (s *Shell) notePanelTasks() {
+	s.mu.Lock()
+	if s.panelSeen == nil {
+		s.panelSeen = map[string]bool{}
+	}
+	type note struct{ title, what, body string }
+	var fresh []note
+	now := map[string]bool{}
+	for _, t := range s.waitingPanel() {
+		key := t.Plugin + "\x00" + t.ID + "\x00" + t.State + "\x00" + t.Actions[0].ID
+		now[key] = true
+		if !s.panelSeen[key] {
+			what := "等你确认开工"
+			if t.State == "waiting" {
+				what = "等你做个决定"
+			}
+			// The title is read under s.mu: plugins and the SOUL change under it.
+			fresh = append(fresh, note{s.pluginTitle(t.Plugin), what, plainText(t.Title, 200)})
+		}
+	}
+	s.panelSeen = now
+	notify, active := s.Notify, s.Active
+	s.mu.Unlock()
+	if notify == nil || active != nil && active() {
+		return
+	}
+	for _, n := range fresh {
+		// A click opens 等你处理, where its buttons are (OpenInbox).
+		go notify(waitingNote, n.title, n.what, n.body)
+	}
+}
+
+// waitingNote is the "plugin" of the notifications that open 等你处理.
+const waitingNote = "alcove:waiting"
+
 // waitingTotal counts what waits on the user, for the sidebar.
 func (s *Shell) waitingTotal() int {
-	n := len(s.waitingCards()) + len(s.taskAsks) + len(s.bots.drafts)
+	n := len(s.waitingCards()) + len(s.taskAsks) + len(s.bots.drafts) + len(s.waitingPanel())
 	for _, v := range s.views {
 		for _, a := range v.approvals {
 			if !a.answered {
@@ -93,12 +155,13 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		}
 	}
 	cards := s.waitingCards()
+	panel := s.waitingPanel()
 	asks := len(s.taskAsks) + len(cards) + len(s.bots.drafts)
 	var parts []string
 	for _, p := range []struct {
 		n    int
 		word string
-	}{{approvals, "个要确认"}, {questions, "个要回答"}, {terms, "个要去终端"}, {asks, "个请求"}} {
+	}{{approvals, "个要确认"}, {questions, "个要回答"}, {len(panel), "个要你定"}, {terms, "个要去终端"}, {asks, "个请求"}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprint(p.n, " ", p.word))
 		}
@@ -125,6 +188,14 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 					}
 					s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
 					s.questionCard(c, pal, q)
+				}
+			})
+		}
+		if len(panel) > 0 {
+			waitingHead(c, pal, "panel", "需要你定", "插件的任务等你确认开工，或等你在几个选项里挑一个", len(panel))
+			ui.Column(c).Key("panel-wait").Radius(10).Border(1, pal.hairline).Children(func() {
+				for i := range panel {
+					s.waitingPanelRow(c, pal, &panel[i], i == len(panel)-1)
 				}
 			})
 		}
@@ -231,4 +302,58 @@ func (s *Shell) waitingLabels(v *wsView, sid string) string {
 		return ""
 	}
 	return " · " + strings.Join(parts, " · ")
+}
+
+// waitingPanelRow is a panel task on 等你处理: where it comes from, what it
+// asks (a decision's question is in its detail, shown, not folded), and its
+// buttons.
+func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask, last bool) {
+	th := c.Theme()
+	row := ui.Column(c).Key("wp:"+task.Plugin+task.ID).Padding(12, 14).Gap(8)
+	if !last {
+		row.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	}
+	row.Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icCloud).Size(12, 12).TextColor(th.TextMuted)
+			src := "来自 " + s.pluginTitle(task.Plugin)
+			if v := s.views[task.WorkspaceID]; v != nil {
+				src += " · " + v.ws.Name
+			}
+			ui.Text(c, src).FontSize(11.5).TextColor(th.TextMuted).Grow(1).SingleLine()
+			what := "等你确认开工"
+			if task.State == "waiting" {
+				what = "等你做个决定"
+			}
+			statusPill(c, pal, markWait, what)
+		})
+		ui.Text(c, task.Title).FontSize(13.5).FontWeight(600)
+		if task.State == "waiting" && task.Detail != "" {
+			ui.Text(c, clip(task.Detail, 600)).FontSize(12.5).TextColor(th.Text).Selectable()
+		}
+		// What became of a click: sent and waiting for the plugin, or not.
+		switch {
+		case task.EditRefused != "":
+			ui.Text(c, "没被采纳："+task.EditRefused).FontSize(12).TextColor(th.Danger)
+		case task.EditTimedOut:
+			ui.Text(c, "插件还没确认这个选择，过一会儿再看看").FontSize(12).TextColor(th.Danger)
+		case task.PendingEdit:
+			ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
+		}
+		ui.Row(c).Gap(6).Children(func() {
+			for _, a := range task.Actions {
+				style := a.Style
+				if style == "" {
+					style = "default"
+				}
+				b := styledButton(c, a.Label, style)
+				if task.PendingEdit {
+					b.Disabled(true)
+				}
+				if b.Clicked() && !task.PendingEdit {
+					s.PanelActionClick(task.Plugin, task.ID, a.ID)
+				}
+			}
+		})
+	})
 }
