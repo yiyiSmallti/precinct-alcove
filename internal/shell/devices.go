@@ -185,6 +185,11 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 	s.commitUndo()
 	s.remote.switchGen++
 	gen := s.remote.switchGen
+	// A window of a resident host has no device of its own to show (ADR
+	// 0017 第 2 期): 本机 is the host.
+	if deviceID == "" && s.hostID != "" {
+		deviceID = s.hostID
+	}
 	if deviceID == "" {
 		s.remote.switching = false
 		s.restoreLocalLocked()
@@ -636,6 +641,15 @@ func (s *Shell) attachRemoteQuestionLocked(pq mesh.PendingQuestion) {
 // mirrored remote Alcove.
 func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 	s.post(func() {
+		// The resident host's plugin UI counts whatever device is shown,
+		// from the moment the window attached.
+		if n.Method == mesh.NotifyUI {
+			var p mesh.UIPush
+			if n.DeviceID == s.hostID && json.Unmarshal(n.Params, &p) == nil {
+				s.applyHostUI(p)
+			}
+			return
+		}
 		if s.remote.activeID != n.DeviceID {
 			return
 		}
@@ -764,6 +778,9 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 
 // OnMeshPeerConnected updates live status when an E2EE peer connects or drops.
 func (s *Shell) OnMeshPeerConnected(deviceID, transport string, connected bool) {
+	if transport == mesh.TransportLocal && !connected && s.AttachHost != nil {
+		go s.reattachHost()
+	}
 	s.post(func() {
 		if s.remote.activeID == deviceID && !connected {
 			s.remote.activeClient = nil
@@ -771,6 +788,144 @@ func (s *Shell) OnMeshPeerConnected(deviceID, transport string, connected bool) 
 		}
 	})
 	s.refreshPeers()
+}
+
+// UseHost makes this window a client of the resident host: attach connects
+// to it and gives its device id, again after it restarted; the window shows
+// it and treats it as 本机 (ADR 0017 第 2 期).
+func (s *Shell) UseHost(attach func(context.Context) (string, error)) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	id, err := attach(ctx)
+	if err != nil {
+		// The host may be restarting: keep trying.
+		s.mu.Lock()
+		s.AttachHost = attach
+		s.mu.Unlock()
+		go s.reattachHost()
+		return err
+	}
+	s.mu.Lock()
+	s.AttachHost = attach
+	s.mu.Unlock()
+	s.attached(id)
+	return nil
+}
+
+// attached shows the resident host id the window just connected to: its
+// plugins take the window's plugin calls, and their UI shows.
+func (s *Shell) attached(id string) {
+	s.mu.Lock()
+	s.hostID = id
+	if s.sidecarCalls == nil {
+		s.sidecarCalls = hostCalls{s}
+	}
+	s.mu.Unlock()
+	go s.loadHostUI(id)
+	s.SwitchToDevice(id)
+}
+
+// applyHostUI shows a change of the resident host's plugin UI as this
+// window's own (ADR 0017 第 2 期). The caller holds s.mu (post).
+func (s *Shell) applyHostUI(p mesh.UIPush) {
+	if s.hostID == "" {
+		return
+	}
+	if s.hostContribs == nil {
+		s.hostContribs, s.hostUISeq = map[string]bool{}, map[string]int64{}
+	}
+	key := p.Plugin + "#" + p.ID
+	if p.Contribution != nil {
+		key = p.Plugin + "#" + p.Contribution.ID
+	}
+	// A restarted host counts afresh.
+	if p.Epoch != "" && p.Epoch != s.hostUIEpoch {
+		s.hostUIEpoch, s.hostUISeq = p.Epoch, map[string]int64{}
+	}
+	// Older than what this element already shows (a list read before a push).
+	if p.Seq != 0 && p.Seq <= s.hostUISeq[key] {
+		return
+	}
+	// An update of an element not shown yet is carried by the registration
+	// still to come (the list holds the updated object): it moves no seq.
+	if _, shown := s.contribs[key]; p.Op == "update" && !shown {
+		return
+	}
+	s.hostUISeq[key] = p.Seq
+	switch p.Op {
+	case "register":
+		if p.Contribution != nil {
+			s.hostContribs[p.Plugin+"#"+p.Contribution.ID] = true
+			s.registerLocked(p.Plugin, sidecar.Contribution{ID: p.Contribution.ID, Type: p.Contribution.Type, Raw: p.Contribution.Raw})
+		}
+	case "update":
+		s.updateLocked(p.Plugin, p.ID, p.Data)
+	case "unregister":
+		delete(s.hostContribs, p.Plugin+"#"+p.ID)
+		s.unregisterLocked(p.Plugin, p.ID)
+	}
+}
+
+// loadHostUI reads the resident host's whole plugin UI once attached.
+func (s *Shell) loadHostUI(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rc, err := s.App.Mesh.Connect(ctx, id)
+	if err != nil {
+		return
+	}
+	var list mesh.UIList
+	if rc.Call(ctx, mesh.MethodUIList, nil, &list) != nil {
+		return
+	}
+	s.post(func() {
+		if list.Epoch != s.hostUIEpoch {
+			s.hostUIEpoch, s.hostUISeq = list.Epoch, map[string]int64{}
+		}
+		// What the host no longer has goes (it may have restarted meanwhile),
+		// unless a push newer than the list brought it.
+		now := map[string]bool{}
+		for _, p := range list.Items {
+			if p.Contribution != nil {
+				now[p.Plugin+"#"+p.Contribution.ID] = true
+			}
+		}
+		for key := range s.hostContribs {
+			if !now[key] && s.hostUISeq[key] <= list.Seq {
+				plugin, id, _ := strings.Cut(key, "#")
+				delete(s.hostContribs, key)
+				s.unregisterLocked(plugin, id)
+			}
+		}
+		for _, p := range list.Items {
+			s.applyHostUI(p)
+		}
+	})
+}
+
+// HostID is the resident host this window shows, "" when none.
+func (s *Shell) HostID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostID
+}
+
+// reattachHost connects again to a resident host whose connection ended
+// (it restarted, say), trying every two seconds until it answers.
+func (s *Shell) reattachHost() {
+	for {
+		time.Sleep(2 * time.Second)
+		s.mu.Lock()
+		attach := s.AttachHost
+		s.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		id, err := attach(ctx)
+		cancel()
+		if err == nil {
+			s.attached(id)
+			return
+		}
+	}
 }
 
 func (s *Shell) refreshActiveRemote() {
@@ -1121,6 +1276,12 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if s.App == nil || s.App.Mesh == nil {
 		ui.Text(c, "多设备模块未初始化。").FontSize(13).TextColor(t.TextMuted)
+		return
+	}
+	// A window of a resident host: devices are the host's, managed where it
+	// runs (alcove --host prints its pairing codes, a new one on SIGUSR1).
+	if s.hostID != "" {
+		ui.Text(c, "这个窗口连着本机的常驻宿主（alcove --host）。配对与设备管理在宿主上：它启动时打印配对码，向它发 SIGUSR1 再打印一个。").FontSize(13).TextColor(t.TextMuted).Selectable()
 		return
 	}
 	m := s.App.Mesh

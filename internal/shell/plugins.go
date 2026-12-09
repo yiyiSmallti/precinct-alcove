@@ -44,6 +44,46 @@ type sidecarCalls interface {
 // callTimeout bounds one call into a sidecar from the UI.
 const callTimeout = 15 * time.Second
 
+// hostCalls sends a window's plugin calls to the resident host it shows
+// (ADR 0017 第 2 期): its plugins run there.
+type hostCalls struct{ s *Shell }
+
+func (h hostCalls) call(ctx context.Context, method string, params any) error {
+	id := h.s.HostID()
+	rc, err := h.s.App.Mesh.Connect(ctx, id)
+	if err != nil {
+		return err
+	}
+	return rc.Call(ctx, method, params, nil)
+}
+
+func (h hostCalls) UIAction(ctx context.Context, plugin, contributionID, action string, payload json.RawMessage) error {
+	return h.call(ctx, mesh.MethodPluginUIAction, mesh.PluginUIActionRequest{Plugin: plugin, Contribution: contributionID, Action: action, Payload: payload})
+}
+
+func (h hostCalls) InboxInputFiles(ctx context.Context, plugin, id, text string, ts time.Time, files []sidecar.InboxFile) error {
+	return h.call(ctx, mesh.MethodPluginInbox, mesh.PluginInboxRequest{Plugin: plugin, ID: id, Text: text, At: ts, Files: files})
+}
+
+// setPluginSecret keeps a plugin form's secret where the plugin runs: in
+// the resident host's store for a window attached to one.
+func (s *Shell) setPluginSecret(plugin, name string, value []byte) (string, error) {
+	if s.HostID() == "" {
+		return s.App.SetPluginSecret(plugin, name, value)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	rc, err := s.App.Mesh.Connect(ctx, s.HostID())
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Ref string `json:"ref"`
+	}
+	err = rc.Call(ctx, mesh.MethodPluginSecretSet, mesh.PluginSecretRequest{Plugin: plugin, Name: name, Value: value}, &res)
+	return res.Ref, err
+}
+
 func (s *Shell) calls() sidecarCalls {
 	if s.sidecarCalls != nil {
 		return s.sidecarCalls

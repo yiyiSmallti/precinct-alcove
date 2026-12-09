@@ -202,6 +202,39 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		cs, err := a.reviewSend(ctx, peer, req)
 		return map[string]any{"comments": cs}, true, err
+	case mesh.MethodPluginSecretSet:
+		var req mesh.PluginSecretRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		ref, err := a.SetPluginSecret(req.Plugin, req.Name, req.Value)
+		return map[string]string{"ref": ref}, true, err
+	case mesh.MethodUIList:
+		r, _ := a.cfg.SidecarUI.(*UIRelay)
+		if r == nil {
+			return mesh.UIList{Items: []mesh.UIPush{}}, true, nil
+		}
+		return r.list(), true, nil
+	case mesh.MethodPluginUIAction:
+		var req mesh.PluginUIActionRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		return map[string]bool{"ok": true}, true, a.Sidecars.UIAction(ctx, req.Plugin, req.Contribution, req.Action, req.Payload)
+	case mesh.MethodPluginInbox:
+		var req mesh.PluginInboxRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		return map[string]bool{"ok": true}, true, a.Sidecars.InboxInputFiles(ctx, req.Plugin, req.ID, req.Text, req.At, req.Files)
+	case mesh.MethodDeepLink:
+		var req struct {
+			URL string `json:"url"`
+		}
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		return map[string]bool{"ok": true}, true, a.Sidecars.DeepLink(ctx, req.URL)
 	case mesh.MethodTaskPermissionSet:
 		var req mesh.TaskPermissionRequest
 		if err := json.Unmarshal(params, &req); err != nil {
