@@ -1,14 +1,14 @@
 {
   "events": [
     {
-      "at": "2026-12-09T13:10:47.015024Z",
+      "at": "2026-12-09T13:26:26.343385Z",
       "role": "user",
       "seq": 1,
       "text": "继续后一句",
       "type": "message"
     },
     {
-      "at": "2026-12-09T13:10:47.015024Z",
+      "at": "2026-12-09T13:26:26.343385Z",
       "role": "assistant",
       "seq": 2,
       "text": "收到：继续后一句",
@@ -18,23 +18,23 @@
   "lastSeq": 2,
   "manifest": {
     "agentSessions": [
-      "3e59ed65-ecc1-4e58-90de-3c86ca29d303"
+      "9af750e3-396f-4b49-a38b-0ec94f3dd826"
     ],
     "executor": "claude",
-    "id": "3b4fbf0e-892c-4225-8a68-71008a93640c",
+    "id": "38f20e04-f830-4fb1-a962-0afaf5555f97",
     "kind": "terminal",
     "kinds": [
       "terminal"
     ],
     "mode": "local",
     "runtime": "claude",
-    "startedAt": "2026-12-09T13:10:45.512819Z",
+    "startedAt": "2026-12-09T13:26:24.842076Z",
     "status": "idle",
     "tasks": [
-      "term-b937dd11f627c6f6"
+      "term-bad4226c6c8583ec"
     ],
     "title": "Claude Code",
-    "workspace": "fa9c4830b614"
+    "workspace": "bdde6b168004"
   },
   "more": false,
   "redaction": {

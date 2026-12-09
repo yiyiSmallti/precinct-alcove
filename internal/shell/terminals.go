@@ -1298,8 +1298,25 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	s.staleFiles(ts.dir)
 	if tk.meta.Terminal.Program == termsess.Shell {
 		// No transcript to follow to its end (followTranscript does this
-		// for the others).
-		s.exportTerminalEnd(v, tk)
+		// for the others). A hang-up only signals the shell, which may still
+		// save files as it handles it: its diff is taken once it is gone
+		// (bounded), counted in followers so quitting waits for it.
+		run := ts.run
+		s.followers.Add(1)
+		go func() {
+			defer s.followers.Done()
+			select {
+			case <-term.Done():
+			case <-time.After(5 * time.Second):
+			}
+			s.now(func() {
+				s.withLocalState(func() {
+					if ts.run == run && ts.term == nil {
+						s.exportTerminalEnd(v, tk)
+					}
+				})
+			})
+		}()
 	}
 	// A task it held (在终端里打开) is the task's again, once the program
 	// let go of the agent session.

@@ -618,6 +618,12 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 			return strings.Contains(string(b), "SCROLLBACK-MARK")
 		})
 	}
+	if err == nil {
+		// A shell that still saves a file as it handles the hang-up: the
+		// diff at the end is taken once it is gone, so the file is in it.
+		stk.term.term.Send([]byte("trap 'sleep 1; echo LATE > shell-late.txt; exit 0' HUP\r"))
+		time.Sleep(300 * time.Millisecond)
+	}
 	shellShot := shot("plain-shell")
 	if err == nil {
 		s.mu.Lock()
@@ -631,8 +637,12 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	if err == nil {
 		err = onlyDiff(pg, "shell", "shell-made.txt")
 	}
-	r.step("6", "普通 shell（runtime shell）：开始就有清单（kind=shell），结束时只有一条 diff 制品（列出它新建的 shell-made.txt），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end", err, shellShot, "06-shell.json")
+	if err == nil && !strings.Contains(mustJSON(pg), `"path":"shell-late.txt"`) {
+		err = fmt.Errorf("the diff lacks the file the shell saved as it was hung up: %s", mustJSON(pg.Events))
+	}
+	r.step("6", "普通 shell（runtime shell）：开始就有清单（kind=shell），结束时只有一条 diff 制品（列出它新建的 shell-made.txt，以及挂断时它在 HUP 处理里 1 秒后才写的 shell-late.txt），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end", err, shellShot, "06-shell.json")
 	must(os.Remove(filepath.Join(wsDir, "shell-made.txt")))
+	os.Remove(filepath.Join(wsDir, "shell-late.txt"))
 
 	// ── 7. A transcript Alcove cannot read: manifest and a diff ──────────
 	t.Setenv("FAKE_TERM_FORMAT", "garbage")

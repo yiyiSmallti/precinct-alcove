@@ -1,14 +1,14 @@
 {
   "events": [
     {
-      "at": "2026-12-09T13:10:22.87952Z",
+      "at": "2026-12-09T13:26:02.307664Z",
       "role": "user",
       "seq": 1,
       "text": "卡住前一句",
       "type": "message"
     },
     {
-      "at": "2026-12-09T13:10:22.87952Z",
+      "at": "2026-12-09T13:26:02.307664Z",
       "role": "assistant",
       "seq": 2,
       "text": "收到：卡住前一句",
@@ -18,24 +18,24 @@
   "lastSeq": 2,
   "manifest": {
     "agentSessions": [
-      "b861ac5f-28e9-4ce1-a39f-e17906a0ea6c"
+      "ca68d741-1859-4542-9864-e8ab561d857a"
     ],
-    "endedAt": "2026-12-09T13:10:33.937769Z",
+    "endedAt": "2026-12-09T13:26:13.37467Z",
     "executor": "claude",
-    "id": "5223f54e-6bd1-4572-bc89-1dbfbf4bf5ba",
+    "id": "829e5cdf-9a67-4440-8a2e-76a3d2f140be",
     "kind": "terminal",
     "kinds": [
       "terminal"
     ],
     "mode": "local",
     "runtime": "claude",
-    "startedAt": "2026-12-09T13:10:22.129037Z",
+    "startedAt": "2026-12-09T13:26:01.307055Z",
     "status": "done",
     "tasks": [
-      "term-2cb2a9a1f52ce6db"
+      "term-d189c4372b722576"
     ],
     "title": "卡住前一句",
-    "workspace": "fa9c4830b614"
+    "workspace": "bdde6b168004"
   },
   "more": false,
   "redaction": {
