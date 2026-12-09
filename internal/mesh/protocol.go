@@ -435,6 +435,9 @@ type TerminalWatchRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId"`
 	Watch       bool   `json:"watch"`
+	// Gen, with Watch false, cancels only that watch (its Watch number):
+	// a newer one of the same device stays.
+	Gen uint64 `json:"gen,omitempty"`
 }
 
 // TerminalWatchResponse returns the initial terminal screen state (first Mirror

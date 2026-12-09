@@ -641,6 +641,19 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 	return resp, nil
 }
 
+// Unwatch ends peerID's watch gen of the session, if it is still the
+// current one: a discarded view's cancel leaves a newer watch alone.
+func (h *HostTerminals) Unwatch(peerID, wsID, sessionID string, gen uint64) mesh.TerminalWatchResponse {
+	key := [2]string{peerID, sessionID}
+	h.mu.Lock()
+	if w := h.watches[key]; w != nil && w.gen == gen {
+		close(w.stop)
+		delete(h.watches, key)
+	}
+	h.mu.Unlock()
+	return mesh.TerminalWatchResponse{WorkspaceID: wsID, SessionID: sessionID}
+}
+
 // HangUpWorkspace ends the sessions running in workspace wsID, when it is
 // removed.
 func (h *HostTerminals) HangUpWorkspace(wsID string) {

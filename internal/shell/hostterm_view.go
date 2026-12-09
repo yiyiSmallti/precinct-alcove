@@ -40,11 +40,11 @@ func (hs *hostScreen) close() {
 	if hs.term != nil {
 		hs.term.Close()
 	}
-	if rc := hs.client; rc != nil {
+	if rc, gen := hs.client, hs.watch; rc != nil && gen != 0 {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: hs.wsID, SessionID: hs.sid, Watch: false}, nil)
+			rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: hs.wsID, SessionID: hs.sid, Watch: false, Gen: gen}, nil)
 		}()
 	}
 }
