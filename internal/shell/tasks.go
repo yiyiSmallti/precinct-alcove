@@ -76,6 +76,11 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	if meta.Terminal != nil && saved && s.App != nil {
 		s.attachTerminal(v, t)
 	}
+	if meta.HandedTo == "-" && saved {
+		// Alcove quit while the task was being handed over: it is the
+		// task's own again.
+		t.meta.HandedTo = ""
+	}
 	if meta.HeldBy != "" && saved && s.App != nil {
 		// Read back after a restart: no terminal runs to hold it.
 		s.dropStaleHold(v, t)
@@ -558,6 +563,16 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	}
 	if t != nil && t.isTerminal() {
 		s.terminalSend(v, t, text)
+		return
+	}
+	if t != nil && t.meta.HandedTo != "" {
+		t.err = "这个任务已经切换给别的 Agent，不再接收输入。"
+		if mode == "steer" {
+			t.dropSteering(text)
+		}
+		if !restoreOnErr {
+			t.input = text
+		}
 		return
 	}
 	if t != nil && t.meta.HeldBy != "" {

@@ -9,6 +9,7 @@ import (
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -46,7 +47,11 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	view := termView(tk)
 	m, word := s.termStatus(v, tk)
 	titleBar(c, pal, func() {
-		ui.Icon(c, icTerminal).Size(16, 16).TextColor(t.TextMuted)
+		if meta.Program != termsess.Shell {
+			agentMark(c, meta.Program, 20)
+		} else {
+			ui.Icon(c, icTerminal).Size(16, 16).TextColor(t.TextMuted)
+		}
 		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().Font(pal.display).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		statusPill(c, pal, m, word)
 	}, func() {
@@ -70,7 +75,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
 	}, func() {
-		if meta.Program != termsess.Shell && ts.unreadable == "" {
+		if termsess.Rich(meta.Program) && ts.unreadable == "" {
 			// The button names the view it goes to.
 			label, ic, to := "终端", icTerminal, viewTerminal
 			if view == viewTerminal {
@@ -111,6 +116,10 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			if ui.PrimaryButton(c, "在终端里打开").Clicked() {
 				s.openInTerminal(v, s.linkedTask(v, tk))
 			}
+		case meta.Exited && !ts.launching && tk.meta.HandedTo != "":
+			if to := tk.meta.HandedTo; to != "-" && ui.PrimaryButton(c, "去接手的会话").Clicked() {
+				s.openTask(v, to)
+			}
 		case meta.Exited && !ts.launching:
 			if ui.PrimaryButton(c, "继续").Clicked() {
 				s.launchTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
@@ -122,6 +131,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			if tk.meta.Worktree != nil && mn.Item("查看改动").Chosen() {
 				s.openTaskDiff(v.ws.ID, tk.meta.ID)
 			}
+			s.switchMenu(mn, v, tk)
 			if mn.Item("从列表移除").Disabled(ts.term != nil).Chosen() {
 				s.removeTask(v, tk)
 			}
@@ -247,8 +257,10 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			for _, q := range qs {
 				s.questionCard(c, pal, q)
 			}
+			s.handedNotes(c, pal, v, tk)
 			linked := s.linkedTask(v, tk)
 			switch {
+			case tk.meta.HandedTo != "":
 			case ts.term == nil && meta.Exited && linked != nil:
 				noteBar(c, pal, icAlert, fmt.Sprintf("这个会话已转成任务「%s」，由本机执行者接着做。要回到终端，点「在终端里打开」。", taskTitle(linked)), "打开任务", func() {
 					s.openTask(v, linked.meta.ID)
@@ -355,8 +367,9 @@ func installCommand(program string) string {
 			return "irm https://claude.ai/install.ps1 | iex"
 		}
 		return "curl -fsSL https://claude.ai/install.sh | bash"
-	case termsess.Codex:
-		return "npm install -g @openai/codex"
+	}
+	if a, ok := agents.Get(program); ok && a.Supported() {
+		return a.InstallCommand()
 	}
 	return ""
 }
@@ -553,7 +566,11 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 // 「入口」): Claude Code, Codex or a terminal, in a new worktree if ticked.
 func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
 	m.Submenu("新会话", func(sm *ui.Menu) {
-		for _, p := range []string{termsess.Claude, termsess.Codex, termsess.Shell} {
+		programs := []string{}
+		for _, a := range s.installedAgents() {
+			programs = append(programs, a.ID)
+		}
+		for _, p := range append(programs, termsess.Shell) {
 			if sm.Item(termsess.Title(p)).Chosen() {
 				s.newTerminal(v, p, v.draftWorktree && v.wtReason == "", "")
 				v.draftWorktree = false

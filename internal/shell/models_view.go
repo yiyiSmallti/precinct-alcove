@@ -12,7 +12,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
-	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The 模型 settings tab: one box per connected service with the models it
@@ -573,12 +572,27 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	t := c.Theme()
 	if tk != nil {
 		kind := tk.meta.RuntimeKind()
-		ui.Row(c).Key("rt-locked").Height(24).Padding(0, 8).AlignItems(ui.Center).Radius(12).
+		canSwitch := s.switchBlocked(tk) == ""
+		chip := ui.Row(c).Key("rt-locked").Height(24).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(12).
 			Background(pal.code).Border(1, pal.hairline).Shrink(0).
-			Tooltip("会话创建后固定使用该运行时").Label("运行时 " + s.runtimeTitle(kind)).
-			Children(func() {
-				ui.Text(c, s.runtimeTitle(kind)).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
-			})
+			Label("运行时 " + s.runtimeTitle(kind))
+		if canSwitch {
+			chip.Cursor(ui.CursorPointer).Focusable().Tooltip("会话创建后固定使用该运行时；点这里可以切换给别的 Agent 接着做")
+			if chip.Hovered() {
+				chip.Background(pal.hover)
+			}
+		} else {
+			chip.Tooltip("会话创建后固定使用该运行时")
+		}
+		chip.Children(func() {
+			ui.Text(c, s.runtimeTitle(kind)).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
+			if canSwitch {
+				ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+			}
+		})
+		if canSwitch {
+			chip.PopoverMenuButton(func(mn *ui.Menu) { s.switchMenu(mn, v, tk) })
+		}
 		s.permissionChip(c, pal, v, tk)
 		return
 	}
@@ -621,12 +635,12 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 				}
 			}
 		}
-		// The user's own Claude Code and Codex, in a terminal session
-		// (ADR 0014「入口」), on this device only.
+		// The user's own agents (the agent page's that are installed), in a
+		// terminal session (ADR 0014「入口」), on this device only.
 		if !s.isRemote() {
 			mn.Separator()
-			for _, p := range []string{termsess.Claude, termsess.Codex} {
-				k := draftTerminal + p
+			for _, a := range s.installedAgents() {
+				k := draftTerminal + a.ID
 				if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
 					v.draftRuntime = k
 				}
@@ -635,6 +649,9 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		mn.Separator()
 		if mn.Item("运行时设置…").Chosen() {
 			s.page, s.prefs.tab = PageSettings, tabRuntimes
+		}
+		if !s.isRemote() && mn.Item("管理 Agent…").Chosen() {
+			s.page, s.prefs.tab = PageSettings, tabAgents
 		}
 	})
 	if !strings.HasPrefix(curKind, draftTerminal) {

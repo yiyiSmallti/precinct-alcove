@@ -88,8 +88,8 @@ func (a *App) TerminalCheck(ctx context.Context, wsID, program string) string {
 		return why
 	}
 	if envValue(env, "PRECINCT_READ_ONLY") == "1" {
-		if program == termsess.Shell {
-			return "执行者 终端 做不到只读，工作区只读期间不在组织工作区里拉起"
+		if !termsess.Rich(program) {
+			return "执行者 " + termsess.Title(program) + " 做不到只读，工作区只读期间不在组织工作区里拉起"
 		}
 		return "工作区只读期间暂时不能开终端会话（会话层上线后可以）"
 	}

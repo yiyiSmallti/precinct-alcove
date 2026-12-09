@@ -73,6 +73,11 @@ var (
 
 func main() {
 	name = filepath.Base(os.Args[0])
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		// As the real programs do (the agent page asks): no session.
+		fmt.Println("1.0.0 (fake " + name + ")")
+		return
+	}
 	cwd, _ = os.Getwd()
 	appendFile(name+".pid", fmt.Sprintf("%d\n", os.Getpid()))
 	args := os.Args[1:]

@@ -19,10 +19,11 @@ const (
 	tabLook     = 0
 	tabModel    = 1
 	tabRuntimes = 2
-	tabPlugins  = 3
-	tabOther    = 4
-	tabSoul     = 5
-	tabDevices  = 6
+	tabAgents   = 3
+	tabPlugins  = 4
+	tabOther    = 5
+	tabSoul     = 6
+	tabDevices  = 7
 )
 
 // prefsState is the settings page's own state.
@@ -55,6 +56,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{"外观", "模式、机构色、代码字体、界面大小，以及思考强度控件的样式。"},
 		{"模型", "模型服务与密钥、任务用的模型，以及上下文压缩。"},
 		{"运行时", "默认运行时、已安装的运行时，以及正在运行的进程。"},
+		{"Agent", "这台电脑上装的编程 Agent：检测、一键安装与卸载。装好的 Agent 可以开会话，也可以在任务做到一半时接手。"},
 		{"插件", "已安装的插件：打开、重新启动或卸载，也可以从文件安装。在插件市场点安装或更新后，也在这里确认。"},
 		{"通用", "默认文件夹、更新与诊断。"},
 		{name, name + " 的名字与说话气质（SOUL.md），在所有运行时之间共用。"},
@@ -89,6 +91,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 			s.modelSettings(c, pal)
 		case tabRuntimes:
 			s.runtimeSettings(c, pal)
+		case tabAgents:
+			s.agentSettings(c, pal)
 		case tabPlugins:
 			s.pluginSettings(c, pal)
 		case tabSoul:

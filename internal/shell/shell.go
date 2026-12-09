@@ -144,6 +144,7 @@ type Shell struct {
 	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
 	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
+	agents       agentsState
 	saves        transcriptSaves
 	prefs        prefsState
 	remote       remoteState

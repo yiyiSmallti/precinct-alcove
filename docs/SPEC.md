@@ -20,6 +20,7 @@ ADE 增量（2026-12-02，草稿）：按 [ADR 0008](https://github.com/yiyiSmal
 cmd/alcove                 入口：找随包运行时（应用资源目录下 runtime/：Windows 在 exe 旁，macOS 为 Contents/Resources/runtime；go run 时为 resources/<平台>/runtime；开发时 ALCOVE_NODE/ALCOVE_DSH/ALCOVE_TOOLDIR/ALCOVE_BRIDGE_TGZ 覆盖），版本取 mygo.json 的 version，装配 app 与窗口；单实例锁（第二次启动只把窗口调出来）；alcove:// 链接（安装时注册，启动链接与之后的链接都经 App.OnOpenURL）等边车起来后转给持 deep_link 的插件；日志写 logs/alcove.log（超 5 MB 启动时轮转），Go 崩溃报告写 logs/crash.log
 internal/shell             MyGo 原生视图（已实现）：工作区侧栏、对话视图、审批卡、提问表单、凭据与模型设置；插件页（从文件安装：计划、问题、确认；卸载二次确认；边车状态、最后错误与 stderr 尾部、重新启动）；插件详情页渲染 settings_page；侧栏渲染 sidebar_item；持 inbox 的插件各有一个对话视图（消息、卡片、card 贡献、输入未送达标记与重发）。兼作审批应答方、边车 UI 接收方与 inbox。状态在 Shell 里，视图在 mu 下构建，外部事件经 Post 进 UI 线程；ui.Tester 无头测试
 cmd/alcove/tray.go         常驻：装有 background 插件时出现托盘（Windows）/ 菜单栏（macOS）图标，关窗口只隐藏，菜单"打开 Alcove""退出 Alcove"；卸掉最后一个 background 插件即撤图标、关窗口即退出
+internal/agents            Agent 页（设置 → Agent）：常见编程 Agent 的目录（命令、包管理器与包名、首条消息怎么上命令行）、按登录 shell 的 PATH 检测与取版本、经包管理器安装/更新/卸载、「切换 Agent 继续」的交接说明（见 3.5）
 internal/shell/runtimes.go  运行时面板（设置 → 运行时）：运行中的运行时（工作区的与插件拉起的），各显示运行中/空闲与空闲退出时间；钉住（按 profile 与目录记住，重启后仍钉住，直到取消或退出 Alcove）；停止（正在跑任务的要点两次），会话下次发消息时续上
 internal/core/identity     本地身份、凭据引用、钥匙串读写
 internal/core/workspace    工作区 CRUD、目录校验、每工作区 profile 名
@@ -262,6 +263,16 @@ package.json
 3. （已定，见 3.2 `task_source` 一条）`state` 九个取值含 `awaiting_start`「待确认」、`deliverable` 的结构、`change` 恰为四种之一、「改计划」只是插件自定义按钮、引擎不采纳时面板显示「未采纳：<reason>」或超时显示「引擎尚未确认这项改动」、宿主重启后面板靠边车握手后重推恢复（宿主只存内存）。
 4. worktree（第一块已定并实现的部分：被忽略的依赖目录 `node_modules`/`.venv`/`venv` 做符号链接、`.env*` 拷贝，见 3.1；取消、崩溃、工作区被移除时的回收——删除任务拒绝未合并、丢弃用 force，移除工作区删干净已合并的、其余留盘并记日志）：非 git 目录里"按顺序执行"是调度规则，键相同的两个任务由谁排队（第二块）；`cloister` 插件推送时怎么拿到 worktree 的路径。
 5. `onWorkspaceEvent` 的 opened、closed 在一个工作区有多个进程时怎么发（第一块定为：照旧按进程各发一份，事件的 workspace 视图加可选 `worktree` 绝对路径）。
+
+### 3.5 Agent 管理与切换 Agent 继续
+
+- 目录（`internal/agents.Catalog`）：Claude Code、Codex、Gemini CLI、Qwen Code、GitHub Copilot CLI、OpenCode、Crush、Amp、iFlow CLI（npm）；Kimi CLI、Aider（uv tool）；Goose（brew）；Cursor Agent、Droid（官方安装脚本，Windows 上不提供）。`ID` 就是命令名，也是终端会话的 `Program`。
+- 检测：先跑一次登录 shell 的 `env` 取 PATH（fish 的 `$PATH` 是列表，`env` 里各 shell 都是冒号串），在其中找每个命令；找到的并行跑 `<命令> --version`（10 秒超时）取版本；同时问 `npm ls -g --depth=0 --json`、`uv tool list`、`brew list --formula -1` 装了哪些包。包管理器列出了它的包才算「可一键管理」，才给「更新」「卸载」；别处装的（官方脚本、手工）只显示路径和提示，Alcove 不删。子进程的环境同终端会话：去掉 `ALCOVE_*` 与 `*_API_KEY`。
+- 安装、更新、卸载：在登录 shell 里跑包管理器命令（`npm install -g <包>@latest`、`npm uninstall -g <包>` 等），加 `CI=1`、`npm_config_yes=true`、`HOMEBREW_NO_AUTO_UPDATE=1`、`NONINTERACTIVE=1` 不让它停下来问；同一时刻只跑一个；页面显示最后 12 行输出与失败原因，结束后重新检测。卸载要点两次。
+- 调度：新建任务的运行时菜单与工作区的「新会话」列出检测到的 Agent（检测没完成前先列 Claude Code 与 Codex）。Claude Code、Codex 照旧有对话视图（转录与 hooks）；其余 Agent（`termsess.Rich` 为假）只有终端视图，不读转录、不挂 hooks，组织工作区只读期间不拉起。首条消息：目录给了 `Prompt` 的放上命令行（如 `gemini -i <消息>`、`opencode --prompt <消息>`），没给的等屏幕画出来且 1.5 秒不变后粘贴。
+- 切换 Agent 继续：个人与组织工作区里用户自己的任务都可以（插件发起的任务、正在终端里人工接手的、旧会话、远程设备上不行）。入口是任务输入框下方的运行时标签，终端会话在「更多」里。目标是就绪的运行时或已装的 Agent。宿主先停掉原来的（取消回合或挂断终端），把 `tasks.Task.HandedTo` 记为 `-`，后台生成交接说明，再在原任务的 worktree（没有就是工作区目录）里起新任务，`HandedFrom` 指回原任务，`HandedTo` 改成新任务 id。原任务从此拒收输入，界面提示「已经切换给 X 接着做」；重启时还是 `-` 的复原为空。两个任务共用 worktree，删除时按已有规则保留到最后一个引用它的任务被删。
+- 交接说明（`agents.Handoff.Brief`，不超过 24 KiB）：任务标题、原 Agent 与新 Agent、工作目录、要求先看目录现状（以目录为准、不重做不回退）、`git status --short`／`git diff --stat HEAD`／最近 5 条提交，以及之前的对话（用户原话保留、助手回复与工具调用截短；放不下时保留第一条用户消息和最近的部分）。原来是只有终端视图的 Agent 时，用它终端屏幕上的文字代替对话。
+- e2e：`internal/shell/agents_e2e_test.go`（假登录 shell、假 npm、假 qwen 与 faketerm 的 claude；报告 `e2e/report/agents.md`）。
 
 ## 4. 里程碑与任务
 
