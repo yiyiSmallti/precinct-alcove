@@ -732,6 +732,11 @@ func (s *Shell) UseHost(attach func(context.Context) (string, error)) error {
 	defer cancel()
 	id, err := attach(ctx)
 	if err != nil {
+		// The host may be restarting: keep trying.
+		s.mu.Lock()
+		s.AttachHost = attach
+		s.mu.Unlock()
+		go s.reattachHost()
 		return err
 	}
 	s.mu.Lock()
@@ -739,6 +744,13 @@ func (s *Shell) UseHost(attach func(context.Context) (string, error)) error {
 	s.mu.Unlock()
 	s.SwitchToDevice(id)
 	return nil
+}
+
+// HostID is the resident host this window shows, "" when none.
+func (s *Shell) HostID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostID
 }
 
 // reattachHost connects again to a resident host whose connection ended
@@ -1077,6 +1089,12 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if s.App == nil || s.App.Mesh == nil {
 		ui.Text(c, "多设备模块未初始化。").FontSize(13).TextColor(t.TextMuted)
+		return
+	}
+	// A window of a resident host: devices are the host's, managed where it
+	// runs (alcove --host prints its pairing codes, a new one on SIGUSR1).
+	if s.hostID != "" {
+		ui.Text(c, "这个窗口连着本机的常驻宿主（alcove --host）。配对与设备管理在宿主上：它启动时打印配对码，向它发 SIGUSR1 再打印一个。").FontSize(13).TextColor(t.TextMuted).Selectable()
 		return
 	}
 	m := s.App.Mesh

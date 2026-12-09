@@ -24,12 +24,14 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
@@ -196,6 +198,19 @@ func main() {
 	mygo.App.OnOpenURL(func(u string) {
 		go func() {
 			<-ready
+			// Attached to a resident host: its plugins take the link.
+			if id := s.HostID(); id != "" {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				rc, err := a.Mesh.Connect(ctx, id)
+				if err == nil {
+					err = rc.Call(ctx, mesh.MethodDeepLink, map[string]string{"url": u}, nil)
+				}
+				if err != nil {
+					log.Printf("deep link %s to the resident host: %v", u, err)
+				}
+				return
+			}
 			if err := a.Sidecars.DeepLink(context.Background(), u); err != nil {
 				log.Printf("deep link %s: %v", u, err)
 			}

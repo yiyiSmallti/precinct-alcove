@@ -66,6 +66,10 @@ func TestWindowAttachesToResidentHost(t *testing.T) {
 			t.Fatalf("the window does not show the host (notice %q)", notice)
 		}
 	}
+	// The host is in the device list.
+	if st, _ := win.Mesh.PeerStatuses(); len(st) == 0 || st[0].Peer.DeviceID != host.Identity.ID || st[0].Transport != "local" {
+		t.Fatalf("device list %+v", st)
+	}
 	// 切回本机 shows the host, not the window's empty Alcove.
 	s.SwitchToDevice("")
 	time.Sleep(300 * time.Millisecond)

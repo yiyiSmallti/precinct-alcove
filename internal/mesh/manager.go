@@ -409,14 +409,23 @@ func (m *Manager) Configure(ctx context.Context, allowControl bool, relayAddr st
 	}
 	if !allowControl {
 		// Disconnect active inbound control sessions when remote control is disabled.
+		// This computer's windows (ServeLocal) are no remote control: they stay.
 		m.mu.Lock()
-		in := m.inbound
-		m.inbound = map[string][]*inboundSession{}
-		m.mu.Unlock()
-		for _, list := range in {
+		var drop []*inboundSession
+		kept := map[string][]*inboundSession{}
+		for id, list := range m.inbound {
 			for _, s := range list {
-				_ = s.close()
+				if s.local {
+					kept[id] = append(kept[id], s)
+				} else {
+					drop = append(drop, s)
+				}
 			}
+		}
+		m.inbound = kept
+		m.mu.Unlock()
+		for _, s := range drop {
+			_ = s.close()
 		}
 	}
 	m.notifyPeersChanged()
@@ -848,7 +857,14 @@ func (m *Manager) PeerStatuses() ([]PeerStatus, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]PeerStatus, 0, len(peers))
+	out := make([]PeerStatus, 0, len(peers)+1)
+	// The resident host a window attached to (AdoptLocal) is a device to
+	// pick as well, though it was never paired.
+	for id, rc := range m.outbound {
+		if rc.Transport == TransportLocal {
+			out = append(out, PeerStatus{Peer: TrustedPeer{DeviceID: id, DeviceName: rc.DeviceName, Role: RoleFull}, Connected: true, Transport: TransportLocal})
+		}
+	}
 	for _, p := range peers {
 		st := PeerStatus{Peer: p, LastError: m.lastErr[p.DeviceID], Inbound: len(m.inbound[p.DeviceID]) > 0}
 		if rc, ok := m.outbound[p.DeviceID]; ok {

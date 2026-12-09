@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -140,6 +141,12 @@ func dialHost(ctx context.Context, data string) (io.ReadWriteCloser, string, str
 	if err != nil {
 		return nil, "", "", err
 	}
+	// The handshake is bounded by ctx too: a host that stalls is no host.
+	if dl, ok := ctx.Deadline(); ok {
+		c.SetDeadline(dl)
+	}
+	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Now()) })
+	defer func() { stop(); c.SetDeadline(time.Time{}) }()
 	if err := json.NewEncoder(c).Encode(hostHello{Protocol: HostProtocol, Token: ep.Token}); err != nil {
 		c.Close()
 		return nil, "", "", err

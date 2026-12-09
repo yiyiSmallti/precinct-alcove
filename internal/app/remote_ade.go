@@ -202,6 +202,14 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		cs, err := a.reviewSend(ctx, peer, req)
 		return map[string]any{"comments": cs}, true, err
+	case mesh.MethodDeepLink:
+		var req struct {
+			URL string `json:"url"`
+		}
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		return map[string]bool{"ok": true}, true, a.Sidecars.DeepLink(ctx, req.URL)
 	case mesh.MethodTaskPermissionSet:
 		var req mesh.TaskPermissionRequest
 		if err := json.Unmarshal(params, &req); err != nil {

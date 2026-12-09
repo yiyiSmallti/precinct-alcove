@@ -82,6 +82,9 @@ const (
 	MethodReviewList        = "remote.review.list"
 	MethodReviewSend        = "remote.review.send"
 	MethodTaskPermissionSet = "remote.task.permission.set"
+	// MethodDeepLink hands an alcove:// link a window got to the plugins
+	// of the resident host it is attached to.
+	MethodDeepLink = "remote.deeplink"
 	// ADR 0019 决定 3: a plugin's task handed to another device.
 	MethodDispatchStart = "remote.dispatch.start"
 	MethodDispatchWait  = "remote.dispatch.wait"

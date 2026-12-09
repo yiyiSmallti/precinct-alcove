@@ -79,6 +79,14 @@ func TestWindowControlsResidentHost(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no push from the host")
 	}
+	// Turning remote control off leaves this computer's window connected.
+	a.Mesh.Configure(ctx, false, "")
+	if err := rc.Call(ctx, mesh.MethodSnapshot, nil, &snap); err != nil {
+		t.Fatal("remote control off dropped the window:", err)
+	}
+	if st, _ := a.Mesh.PeerStatuses(); len(st) != 0 {
+		t.Fatalf("the host lists itself: %+v", st)
+	}
 	rc.Close()
 	time.Sleep(200 * time.Millisecond)
 	// The host goes on: another window connects.
