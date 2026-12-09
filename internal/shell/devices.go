@@ -590,16 +590,19 @@ func (s *Shell) attachRemoteQuestionLocked(pq mesh.PendingQuestion) {
 // mirrored remote Alcove.
 func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 	s.post(func() {
+		// The resident host's plugin UI counts whatever device is shown,
+		// from the moment the window attached.
+		if n.Method == mesh.NotifyUI {
+			var p mesh.UIPush
+			if n.DeviceID == s.hostID && json.Unmarshal(n.Params, &p) == nil {
+				s.applyHostUI(p)
+			}
+			return
+		}
 		if s.remote.activeID != n.DeviceID {
 			return
 		}
 		switch n.Method {
-		case mesh.NotifyUI:
-			var p mesh.UIPush
-			if json.Unmarshal(n.Params, &p) == nil {
-				s.applyHostUI(p)
-			}
-			return
 		case mesh.NotifyEvent:
 			var p mesh.EventPush
 			if json.Unmarshal(n.Params, &p) != nil {
