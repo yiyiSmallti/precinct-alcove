@@ -234,7 +234,7 @@ func main() {
 		}
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
-		a.OnPanelTasks = win.Invalidate
+		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }
 		a.OnLayers = s.OnLayers
 		// The browser's pages keep their sign-ins and site data apart from
 		// the user's browsers and from Alcove's own.

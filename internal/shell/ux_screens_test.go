@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
 // TestUXScreens draws the screens the desktop UX pass changed into
@@ -55,5 +58,22 @@ func TestUXScreens(t *testing.T) {
 		s.page, s.prefs.tab = PageSettings, tabOther
 		s.mu.Unlock()
 		shot("settings-other")
+		// 等你处理 with a panel task to start and one with a question.
+		s.mu.Lock()
+		s.panelTasks = func() []app.PanelTask {
+			mk := func(id, title, state, detail string, acts ...sidecar.PanelAction) app.PanelTask {
+				return app.PanelTask{Plugin: "@precinct/daily", PanelTask: sidecar.PanelTask{ID: id, Title: title, State: state, Detail: detail, Actions: acts, WorkspaceID: v.ws.ID}}
+			}
+			return []app.PanelTask{
+				mk("t1", "整理 Q3 报表并出 docx", "awaiting_start", "", sidecar.PanelAction{ID: "start", Label: "开工", Style: "primary"}, sidecar.PanelAction{ID: "cancel", Label: "不做了"}),
+				mk("t2", "迁移旧版登录接口", "waiting", "要保留旧接口吗？", sidecar.PanelAction{ID: "gate-1:keep", Label: "保留旧接口", Style: "primary"}, sidecar.PanelAction{ID: "gate-1:drop", Label: "直接下线"}),
+			}
+		}
+		s.page = PageWaiting
+		s.mu.Unlock()
+		shot("waiting-panel")
+		s.mu.Lock()
+		s.panelTasks = nil
+		s.mu.Unlock()
 	}
 }
