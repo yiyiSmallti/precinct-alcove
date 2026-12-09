@@ -132,7 +132,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		return
 	}
 	// A shell the resident host runs has no conversation: its screen shows.
-	if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && tk.meta.Terminal.Program == "shell" {
+	if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && (tk.meta.Terminal.Program == "shell" || tk.hostScreenOn) {
 		s.hostTerminalView(c, pal, v, tk)
 		return
 	}
@@ -167,6 +167,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}, func() {
 		s.taskMeta(c, pal, v, tk)
 	}, func() {
+		// A session the resident host runs: its screen, for what only the
+		// TUI asks (a plan to confirm).
+		if tk.isTerminal() && s.showsHost() && flatButton(c, "终端画面").Clicked() {
+			tk.hostScreenOn = true
+		}
 		if why := s.handoverBlocked(v, tk); why != "-" {
 			// ADR 0011「在终端里接手」: the user's own terminal on this
 			// agent session; the task takes no input meanwhile.

@@ -204,10 +204,13 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
-	// hostScreen is the screen of a shell the resident host runs, once shown.
-	hostScreen *hostScreen
-	meta       tasks.Task
-	runtimeID  string
+	// hostScreen is the screen of a session the resident host runs, once
+	// shown; hostScreenOn shows it in place of an agent's conversation
+	// (always for a shell), as the host's dialogs need (ExitPlanMode).
+	hostScreen   *hostScreen
+	hostScreenOn bool
+	meta         tasks.Task
+	runtimeID    string
 	// wantWorktree asks send to give this new task its own worktree.
 	wantWorktree bool
 	session      *events.Session

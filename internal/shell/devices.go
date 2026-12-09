@@ -673,12 +673,18 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			// A terminal session the shown device runs (the resident host's):
 			// its conversation as it grows.
 			var p mesh.TerminalUpdatePush
-			if json.Unmarshal(n.Params, &p) != nil || p.Snapshot == nil {
+			if json.Unmarshal(n.Params, &p) != nil {
 				return
 			}
 			if v := s.views[p.WorkspaceID]; v != nil {
 				if tk := v.tasks[p.SessionID]; tk != nil {
-					tk.session.RestoreLive(*p.Snapshot)
+					if p.Snapshot != nil {
+						tk.session.RestoreLive(*p.Snapshot)
+					}
+					// The host's program waits on its own dialog: show its screen.
+					if p.Info.NeedsTerminal && strings.Contains(p.Info.Why, "终端") {
+						tk.hostScreenOn = true
+					}
 				}
 			}
 			return

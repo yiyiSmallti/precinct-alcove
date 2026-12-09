@@ -160,6 +160,15 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		go h.question(t, hk)
 		return
 	}
+	if hk.Event == "PreToolUse" && hk.Field("tool_name") == "ExitPlanMode" {
+		// Its plan confirmation is the TUI's own dialog: answered on the screen.
+		h.mu.Lock()
+		t.status, t.why = "waiting", "在终端里确认计划"
+		h.mu.Unlock()
+		hk.Abstain()
+		h.push(t)
+		return
+	}
 	if hk.Event == "PermissionRequest" {
 		// Asked on the host's controllers (its windows, phones), first
 		// answer wins, as a runtime's approval is (ADR 0019 决定 1).

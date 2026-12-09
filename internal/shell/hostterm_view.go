@@ -180,7 +180,11 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		ui.Text(c, tk.meta.Title).FontSize(14).Bold().SingleLine().MinWidth(0)
 	}, func() {
 		ui.Text(c, "在常驻宿主上运行").FontSize(12).TextColor(pal.subtle)
-	}, func() {})
+	}, func() {
+		if tk.meta.Terminal != nil && tk.meta.Terminal.Program != "shell" && flatButton(c, "回到对话").Clicked() {
+			tk.hostScreenOn = false
+		}
+	})
 	if hs.err != "" {
 		ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
 		return
