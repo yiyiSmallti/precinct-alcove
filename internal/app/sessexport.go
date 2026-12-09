@@ -321,8 +321,13 @@ func (a *App) annotateDecision(runtimeID, session string) map[string]any {
 		return nil
 	}
 	out := map[string]any{"workspaceId": ws.ID}
-	// The tier the approval was asked under (ADR 0018 决定 1).
-	if tier := a.RuntimePermission(runtimeID); tier != "" {
+	// The tier the approval was asked under (ADR 0018 决定 1): an Index
+	// session's own mode, within its runtime's cap.
+	tier := a.RuntimePermission(runtimeID)
+	if p := a.runtimeProcess(runtimeID); p != nil && alrt.NormalizeKind(p.Spec.Kind) == alrt.KindIndex {
+		tier = a.IndexMode(runtimeID, a.taskMode(p, ws.ID, session))
+	}
+	if tier != "" {
 		out["permission"] = tier
 	}
 	if orgOwned(ws) && exportable(session) && a.pluginHas(ws.Owner, sessionExportCap) {

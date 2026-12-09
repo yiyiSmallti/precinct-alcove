@@ -4,9 +4,10 @@ import XCTest
 /// e2e/mobile_ui_test.go starts: paste the pairing code, check the safety
 /// number, find the desktop's project in the drawer, start a conversation in
 /// it from the agent page, allow its command on the phone, read the reply,
-/// send a follow-up; then make a project in a new folder, rename one, pick
-/// the model, effort and context over the composer, turn compaction off in
-/// 设置 and remove a project.
+/// send a follow-up; change the conversation's permission mode and approve
+/// a plan from plan mode; then make a project in a new folder, rename one,
+/// pick the model, effort and context over the composer, turn compaction off
+/// in 设置 and remove a project.
 ///
 /// Failure modes checked (the Go side checks the desktop's half):
 ///  1. Pairing from the app fails or shows no safety number.
@@ -22,6 +23,14 @@ import XCTest
 ///  8. The composer offers no model, effort or context to pick, a pick
 ///     does not show on the chip, or 设置 does not offer compaction.
 ///  9. A removed project stays in the list.
+/// 10. The composer's 权限 chip does not offer Index's modes, or the one
+///     picked does not show on it.
+/// 11. The conversation's mode button does not show the task's mode, or
+///     完全放行 takes effect without asking once more.
+/// 12. A mode picked in the conversation does not show at its head.
+/// 13. A plan from plan mode does not reach the phone as a question, shows
+///     as raw Markdown, or approved does not switch the mode: no line in
+///     the conversation, the head still says 计划模式.
 ///
 /// Inputs come from the Go harness through TEST_RUNNER_ environment
 /// variables; screenshots and observed.json go to ALCOVE_UI_OUT.
@@ -81,6 +90,17 @@ final class PairAndApproveUITests: XCTestCase {
         choice.tap()
         let picked = expectation(for: NSPredicate(format: "label CONTAINS %@", workspace), evaluatedWith: picker)
         wait(for: [picked], timeout: 10)
+        // Its mode, under the composer: Index's five, 确认每一步 picked.
+        let modeChip = element("task-permission")
+        XCTAssertTrue(modeChip.waitForExistence(timeout: 10), "输入框下面没有权限")
+        modeChip.tap()
+        for m in ["确认每一步", "自动接受编辑", "计划模式", "工作区内放行（默认）", "完全放行"] {
+            XCTAssertTrue(app.buttons[m].firstMatch.waitForExistence(timeout: 5), "权限菜单里没有「\(m)」")
+        }
+        shot("3b-mode-menu")
+        app.buttons["确认每一步"].firstMatch.tap()
+        XCTAssertTrue(modeChip.waitForLabel(containing: "确认每一步", timeout: 10), "选的模式没显示在输入框下面")
+        observed["modeNew"] = "ask"
         composer.tap()
         composer.typeText(prompt)
         element("composer-send").tap()
@@ -107,6 +127,46 @@ final class PairAndApproveUITests: XCTestCase {
         wait(for: [second], timeout: 120)
         observed["followUpReplies"] = replies.count
         shot("6-follow-up")
+
+        // 5b. The conversation's mode, beside its composer: 完全放行 asks
+        // once more (cancelled here); 计划模式 shows at its head.
+        let modeButton = element("mode-button")
+        XCTAssertTrue(modeButton.waitForExistence(timeout: 15), "对话的输入框旁没有权限按钮")
+        XCTAssertTrue(modeButton.waitForLabel(containing: "确认每一步", timeout: 10), "权限按钮不是任务的模式：\(modeButton.label)")
+        modeButton.tap()
+        app.buttons["完全放行"].firstMatch.tap()
+        XCTAssertTrue(element("mode-full-confirm").waitForExistence(timeout: 10), "选完全放行没有再确认")
+        shot("6b-full-confirm")
+        let cancel = app.buttons["取消"].exists ? app.buttons["取消"] : app.buttons["Cancel"]
+        cancel.firstMatch.tap()
+        XCTAssertTrue(modeButton.waitForLabel(containing: "确认每一步", timeout: 5), "取消后模式变了：\(modeButton.label)")
+        observed["fullAsked"] = true
+        modeButton.tap()
+        app.buttons["计划模式"].firstMatch.tap()
+        let head = element("task-mode")
+        XCTAssertTrue(head.waitForExistence(timeout: 15) && head.waitForLabel(containing: "计划模式", timeout: 15), "对话开头没显示计划模式")
+        shot("6c-plan-mode")
+
+        // 5c. In plan mode the plan comes as a question; approved, the
+        // task goes on in 自动接受编辑.
+        composer.tap()
+        composer.typeText(env["ALCOVE_PLAN_PROMPT"] ?? "先出个方案")
+        element("composer-send").tap()
+        let answer = app.buttons["回答"].firstMatch
+        XCTAssertTrue(answer.waitForExistence(timeout: 120), "计划没有以问题到手机上")
+        answer.tap()
+        XCTAssertTrue(element("question-detail").waitForExistence(timeout: 15), "问题里没有计划")
+        XCTAssertTrue(app.staticTexts["改动"].exists, "计划的标题没渲染")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "## ")).firstMatch.exists, "计划按 Markdown 原文显示")
+        shot("6d-plan-question")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "开始做，自动接受编辑")).firstMatch.tap()
+        app.buttons["提交"].firstMatch.tap()
+        let switched = element("mode-switch")
+        XCTAssertTrue(switched.waitForExistence(timeout: 60), "批准后对话里没有切换的一行")
+        observed["modeSwitchLine"] = switched.label
+        XCTAssertTrue(head.waitForLabel(containing: "自动接受编辑", timeout: 30), "批准后对话开头没跟着变：\(head.label)")
+        observed["modeAfterPlan"] = "accept-edits"
+        shot("6e-plan-approved")
 
         // 6. A project in a new folder, next to the desktop's projects.
         let place = env["ALCOVE_PLACE"] ?? ""

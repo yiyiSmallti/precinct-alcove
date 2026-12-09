@@ -20,6 +20,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -632,11 +633,24 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if rtKind == "" {
 			rtKind = a.DefaultRuntimeFor("")
 		}
+		// A new task gets the mode the phone picked, else this device's
+		// default, as one started in the window does (ADR 0018 决定 1); an
+		// executor other than Index takes it at launch.
+		perm := a.DefaultPermission()
+		if req.Permission != "" {
+			if req.Permission != permission.Norm(req.Permission) {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
+			}
+			perm = req.Permission
+		}
+		if perm == permission.Workspace {
+			perm = ""
+		}
 		var proc *alrt.Process
 		if saved, ok := a.Tasks.Get(ws.ID, sid); !isNew && ok {
 			proc, err = a.OpenTaskRuntime(ctx, ws.ID, &saved)
 		} else {
-			proc, err = a.OpenSessionRuntime(ctx, ws.ID, sid, rtKind)
+			proc, err = a.OpenSessionRuntime(withPermission(ctx, perm), ws.ID, sid, rtKind)
 		}
 		if err != nil {
 			return nil, err
@@ -644,11 +658,12 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if isNew {
 			now := time.Now().UTC()
 			_ = a.Tasks.Put(ws.ID, tasks.Task{
-				ID:        sid,
-				Title:     truncateTitle(req.Text),
-				Runtime:   rtKind,
-				CreatedAt: now,
-				UpdatedAt: now,
+				ID:         sid,
+				Title:      truncateTitle(req.Text),
+				Runtime:    rtKind,
+				Permission: perm,
+				CreatedAt:  now,
+				UpdatedAt:  now,
 			})
 			a.broadcastStateChanged("task.created")
 		} else {
@@ -656,7 +671,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			// freshly launched after idle exit, stop, or restart.
 			_ = proc.Resume(ctx, sid)
 		}
-		var promptOpts alrt.PromptOptions
+		// An Index session takes the task's mode with the prompt.
+		promptOpts := alrt.PromptOptions{PermissionMode: a.taskMode(proc, ws.ID, sid)}
 		if req.Mode == "steer" || req.Mode == "queue" {
 			promptOpts.Mode = req.Mode
 		}
@@ -975,7 +991,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.card.update needs id"}
 		}
 		store, c, ok := a.cardStore(req.ID)
-		if !ok || ((store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer.DeviceID, req.OrgID)) {
+		if !ok || ((store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer.DeviceID, req.OrgClaim)) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "卡片不在这台设备上"}
 		}
 		return a.applyCardAction(ctx, req)
@@ -1151,6 +1167,10 @@ func (a *App) broadcastRuntimeExit(k alrt.Key, runtimeID string, err error) {
 		Error:     errStr,
 	})
 }
+
+// TasksChanged tells the paired devices a task's record changed here (its
+// permission mode, say), so they read it again.
+func (a *App) TasksChanged(reason string) { a.broadcastStateChanged(reason) }
 
 func (a *App) broadcastStateChanged(reason string) {
 	if a.Mesh == nil {

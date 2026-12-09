@@ -124,6 +124,12 @@ func (s *Shell) pluginSettings(c *ui.Context, pal *palette) {
 		})
 	}
 	settingsGroup(c, pal, "从文件安装", func() {
+		// The plugins run in the resident host this window shows: installed
+		// here they would land in the window's own Alcove (ADR 0017 第 2 期).
+		if s.hostID != "" {
+			ui.Text(c, "这个窗口连着本机的常驻宿主，插件装在宿主上：停掉 alcove --host 后用窗口安装，再启动宿主。").FontSize(12.5).TextColor(c.Theme().TextMuted).Selectable()
+			return
+		}
 		prefRow(c, pal, "插件包", "插件包是 .tgz 文件，旁边带同名 .sig 签名文件；安装前会列出插件要用到的能力。", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if flatButton(c, "从文件安装…").Disabled(s.planBusy).Clicked() && !s.planBusy {

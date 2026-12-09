@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
@@ -12,6 +13,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // What another device may do with panel tasks, diffs and their comments
@@ -141,8 +143,13 @@ func (a *App) reviewSend(ctx context.Context, peer mesh.TrustedPeer, req mesh.Re
 // next turn.
 func (a *App) SetTaskPermission(wsID, taskID, tier string) error {
 	if tier != "" && tier != permission.Norm(tier) {
-		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 read-only、ask、workspace、full"}
+		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
 	}
+	// Saved and sent under the task's lock: two quick changes reach the
+	// session in the order they were saved, the last one last.
+	mu := a.taskModeLock(wsID, taskID)
+	mu.Lock()
+	defer mu.Unlock()
 	t, ok := a.Tasks.Get(wsID, taskID)
 	if !ok {
 		return errors.New("任务记录不存在")
@@ -155,7 +162,30 @@ func (a *App) SetTaskPermission(wsID, taskID, tier string) error {
 		t.Permission = ""
 	}
 	t.UpdatedAt = time.Now().UTC()
-	return a.Tasks.Put(wsID, t)
+	if err := a.Tasks.Put(wsID, t); err != nil {
+		return err
+	}
+	if a.cfg.TaskChanged != nil {
+		a.cfg.TaskChanged(wsID, taskID)
+	}
+	// An Index task's session takes the mode at once, mid-turn included,
+	// on whichever of the workspace's Index runtimes holds it: one that has
+	// not loaded the session ignores it, and one that fails to take it gets
+	// the mode with the task's next prompt.
+	if alrt.NormalizeKind(t.RuntimeKind()) == alrt.KindIndex {
+		if w, err := a.Workspaces.Find(wsID); err == nil {
+			for _, info := range a.Runtimes.List() {
+				if info.Kind == alrt.KindIndex && info.Cwd == w.Dir {
+					if p := a.Runtimes.Get(info.Key); p != nil {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						p.SetPermissionMode(ctx, taskID, permission.Norm(t.Permission))
+						cancel()
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // handleADERequest serves the ADR 0019 methods; ok is false for others.
@@ -202,6 +232,39 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		cs, err := a.reviewSend(ctx, peer, req)
 		return map[string]any{"comments": cs}, true, err
+	case mesh.MethodPluginSecretSet:
+		var req mesh.PluginSecretRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		ref, err := a.SetPluginSecret(req.Plugin, req.Name, req.Value)
+		return map[string]string{"ref": ref}, true, err
+	case mesh.MethodUIList:
+		r, _ := a.cfg.SidecarUI.(*UIRelay)
+		if r == nil {
+			return mesh.UIList{Items: []mesh.UIPush{}}, true, nil
+		}
+		return r.list(), true, nil
+	case mesh.MethodPluginUIAction:
+		var req mesh.PluginUIActionRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		return map[string]bool{"ok": true}, true, a.Sidecars.UIAction(ctx, req.Plugin, req.Contribution, req.Action, req.Payload)
+	case mesh.MethodPluginInbox:
+		var req mesh.PluginInboxRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		return map[string]bool{"ok": true}, true, a.Sidecars.InboxInputFiles(ctx, req.Plugin, req.ID, req.Text, req.At, req.Files)
+	case mesh.MethodDeepLink:
+		var req struct {
+			URL string `json:"url"`
+		}
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		return map[string]bool{"ok": true}, true, a.Sidecars.DeepLink(ctx, req.URL)
 	case mesh.MethodTaskPermissionSet:
 		var req mesh.TaskPermissionRequest
 		if err := json.Unmarshal(params, &req); err != nil {

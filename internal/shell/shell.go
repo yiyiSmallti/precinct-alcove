@@ -123,7 +123,10 @@ type Shell struct {
 	diagBusy      bool
 	diagStatus    string
 	contribs      map[string]sidecar.Contribution
-	contribSeq    map[string]int // when each was registered: the plugin's order
+	contribSeq    map[string]int   // when each was registered: the plugin's order
+	hostContribs  map[string]bool  // the keys of contribs the resident host registered (applyHostUI)
+	hostUISeq     map[string]int64 // per key, the Seq of the newest host UI change applied
+	hostUIEpoch   string           // the host run hostUISeq counts in
 	contribN      int
 	browsers      map[string]*browserTab // by workspace id
 	paneMu        sync.Mutex             // one paneChanged report at a time
@@ -144,6 +147,10 @@ type Shell struct {
 	saves        transcriptSaves
 	prefs        prefsState
 	remote       remoteState
+	// AttachHost and hostID are set on a window of a resident host
+	// (UseHost): how to connect to it, and its device.
+	AttachHost   func(context.Context) (string, error)
+	hostID       string
 	sidecarCalls sidecarCalls // nil: App.Sidecars
 
 	palette      paletteState    // the command palette (⌘K)
@@ -233,6 +240,8 @@ type taskView struct {
 	// confirmFull is set while raising the task to 完全放行 waits for the
 	// user's confirmation (ADR 0018 决定 3).
 	confirmFull bool
+	// modeSend lets one of the task's mode sends out at a time (pushMode).
+	modeSend sync.Mutex
 }
 
 type approval struct {
@@ -445,6 +454,34 @@ func (s *Shell) RuntimesChanged() {
 	}
 	avail := s.App.AvailableRuntimes()
 	s.post(func() { s.availRuntimes = avail })
+}
+
+// TaskChanged is App's TaskChanged: another device changed a task's
+// record. The window takes its permission mode, the field the phone
+// changes; the rest of the record is the window's own.
+func (s *Shell) TaskChanged(wsID, taskID string) {
+	if s.App == nil {
+		return
+	}
+	stored, ok := s.App.Tasks.Get(wsID, taskID)
+	if !ok {
+		return
+	}
+	// The task is this device's, also while the window mirrors another.
+	s.post(func() {
+		s.withLocalState(func() {
+			for i := range s.index[wsID] {
+				if s.index[wsID][i].ID == taskID {
+					s.index[wsID][i].Permission = stored.Permission
+				}
+			}
+			if v := s.views[wsID]; v != nil {
+				if tk := v.tasks[taskID]; tk != nil {
+					tk.meta.Permission, tk.confirmFull = stored.Permission, false
+				}
+			}
+		})
+	})
 }
 
 // OnEvent is App.OnEvent: it folds the event into the workspace whose
@@ -702,36 +739,44 @@ func (s *Shell) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.
 // Register, Update and Unregister are the sidecars' UI sink. Contributions
 // are kept for the plugin views.
 func (s *Shell) Register(plugin string, c sidecar.Contribution) error {
-	s.post(func() {
-		key := plugin + "#" + c.ID
-		if _, ok := s.contribSeq[key]; !ok {
-			if s.contribSeq == nil {
-				s.contribSeq = map[string]int{}
-			}
-			s.contribN++
-			s.contribSeq[key] = s.contribN
-		}
-		s.contribs[key] = c
-	})
+	s.post(func() { s.registerLocked(plugin, c) })
 	return nil
 }
 
 func (s *Shell) Update(plugin, id string, data json.RawMessage) error {
-	s.post(func() {
-		if c, ok := s.contribs[plugin+"#"+id]; ok {
-			c.Raw = data
-			s.contribs[plugin+"#"+id] = c
-		}
-	})
+	s.post(func() { s.updateLocked(plugin, id, data) })
 	return nil
 }
 
 func (s *Shell) Unregister(plugin, id string) {
-	s.post(func() {
-		delete(s.contribs, plugin+"#"+id)
-		// A new version registers its pages afresh, in its own order.
-		delete(s.contribSeq, plugin+"#"+id)
-	})
+	s.post(func() { s.unregisterLocked(plugin, id) })
+}
+
+// registerLocked, updateLocked and unregisterLocked keep a contribution;
+// the caller holds s.mu. A resident host's come through applyHostUI.
+func (s *Shell) registerLocked(plugin string, c sidecar.Contribution) {
+	key := plugin + "#" + c.ID
+	if _, ok := s.contribSeq[key]; !ok {
+		if s.contribSeq == nil {
+			s.contribSeq = map[string]int{}
+		}
+		s.contribN++
+		s.contribSeq[key] = s.contribN
+	}
+	s.contribs[key] = c
+}
+
+func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
+	if c, ok := s.contribs[plugin+"#"+id]; ok {
+		c.Raw = data
+		s.contribs[plugin+"#"+id] = c
+	}
+}
+
+func (s *Shell) unregisterLocked(plugin, id string) {
+	delete(s.contribs, plugin+"#"+id)
+	// A new version registers its pages afresh, in its own order.
+	delete(s.contribSeq, plugin+"#"+id)
 }
 
 // createWorkspace asks for a folder and adds it.

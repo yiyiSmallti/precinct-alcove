@@ -1,8 +1,13 @@
 name: release
 
-# A v<version> tag on main publishes that version of Alcove. Merging a
-# change of the version in mygo.json to main makes the tag itself: gate
-# tags the merge and the same run publishes it. The macOS app
+# Every merge to main releases what it brings: .github/scripts/auto-release.sh
+# checks whether anything that goes into the app changed since the last
+# version and, if so, commits the next version (mygo.json, its section of
+# CHANGELOG.md from changes/*.md) on main, tags it v<version>, and this run
+# publishes it. A version set in mygo.json by hand is released as it is.
+# Pushing a v<version> tag on main by hand still publishes that version.
+# Merges that come while a release runs wait for it, and only the latest
+# of them runs, with all of main. The macOS app
 # of each CPU and the Windows installer build side by side, each with its
 # signed update files and SHA256SUMS; publish then puts them all in one
 # draft release, checks it against the merged SHA256SUMS and publishes it,
@@ -16,10 +21,11 @@ name: release
 # release stays a draft until all of it is there, so users see all the
 # platforms of a version at once or none.
 #
-# Run by hand (workflow_dispatch), even on a tag, it builds the version in
-# mygo.json and checks the files the same way, but leaves the releases
-# alone: a dry run of a change to the build or to this workflow. Only the
-# push of a tag uploads and publishes.
+# Run by hand (workflow_dispatch), even on a tag, it prints what a merge to
+# main would release now, builds the version in mygo.json and checks the
+# files the same way, but leaves main and the releases alone: a dry run of
+# a change to the build or to this workflow. Only a push uploads and
+# publishes.
 #
 # Secrets:
 #   MYGO_UPDATER_PRIVATE_KEY  the update key of `go tool mygo keygen`; without
@@ -35,7 +41,6 @@ on:
   push:
     tags: ['v*']
     branches: [main]
-    paths: [mygo.json]
   workflow_dispatch:
 
 permissions:
@@ -55,35 +60,27 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       prerelease: ${{ steps.check.outputs.prerelease }}
       release: ${{ steps.check.outputs.release }}
+      # The commit to build: the release commit on main, or the tag's.
+      sha: ${{ steps.check.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: The tag is on main and matches mygo.json and CHANGELOG.md
+      - name: Decide what to release
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          version=$(jq -r .version mygo.json)
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ]; then
-            # A merge to main that changed mygo.json: a new version tags
-            # itself and goes on here. A tag pushed with the job's token
-            # starts no other run. When the tag is already there (another
-            # change to mygo.json, or a tag pushed by hand, whose own run
-            # publishes it) there is nothing to do.
-            tag=v$version
-            if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
-              echo "$tag already exists, nothing to release"
-              echo "release=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            grep -qxF "## $version" CHANGELOG.md \
-              || { echo "::error::mygo.json says $version but CHANGELOG.md has no '## $version' section"; exit 1; }
-            git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
-              tag -a "$tag" -m "$tag" "$GITHUB_SHA"
-            git push origin "refs/tags/$tag"
-          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            # A merge to main: the script releases what it brings, if
+            # anything, and leaves the release commit checked out.
+            exec .github/scripts/auto-release.sh
+          fi
+          version=$(jq -r .version mygo.json)
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # A tag pushed by hand: it is on main and matches mygo.json.
             tag=$GITHUB_REF_NAME
             git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
               || { echo "::error::$tag is not on main"; exit 1; }
@@ -92,12 +89,14 @@ jobs:
             if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) && [ "$draft" != true ]; then
               echo "::error::$tag is already published"; exit 1
             fi
+          else
+            .github/scripts/auto-release.sh --dry-run
           fi
           grep -qxF "## $version" CHANGELOG.md \
             || { echo "::error::CHANGELOG.md has no '## $version' section"; exit 1; }
           prerelease=false
           [[ $version == *-* ]] && prerelease=true
-          printf 'version=%s\nprerelease=%s\nrelease=true\n' "$version" "$prerelease" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\nprerelease=%s\nrelease=true\nsha=%s\n' "$version" "$prerelease" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - name: Create the draft release
         if: github.event_name == 'push' && steps.check.outputs.release == 'true'
         env:
@@ -134,6 +133,8 @@ jobs:
       RUNTIMES_DIR: ${{ github.workspace }}/.deps/precinct-runtimes
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
       - uses: actions/checkout@v4
         with:
           repository: yiyiSmallti/precinct-index
@@ -251,6 +252,8 @@ jobs:
       PRERELEASE: ${{ needs.gate.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -328,6 +331,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
       - name: Mirror the release to yiyiSmallti/alcove-releases
         env:
           GH_TOKEN: ${{ secrets.ALCOVE_RELEASES_TOKEN }}

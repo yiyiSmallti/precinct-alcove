@@ -77,10 +77,14 @@ func runHost() error {
 		return err
 	}
 	cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))
+	// Its plugins' UI goes to the windows attached to it.
+	ui := app.NewUIRelay()
+	cfg.SidecarUI = ui
 	a, err := app.New(cfg)
 	if err != nil {
 		return fmt.Errorf("%w（--host 的密钥存在 <数据目录>/host/secrets；一个用过窗口版的数据目录请换一个 ALCOVE_DATA_DIR）", err)
 	}
+	ui.App = a
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := a.Start(ctx); err != nil {
@@ -92,6 +96,10 @@ func runHost() error {
 		log.Printf("default workspace: %v", err)
 	}
 	log.Printf("alcove host ready; device %s (%s)", a.Identity.Device, a.Identity.ID)
+	// This computer's windows connect here (ADR 0017 第 2 期).
+	if err := a.ServeWindows(ctx); err != nil {
+		log.Printf("window endpoint: %v", err)
+	}
 	// Pairing: a code at start, and a new one on each pairing signal
 	// (SIGUSR1), to paste on the phone or desktop that will control it.
 	pair := func() {
@@ -130,4 +138,12 @@ func hostWanted(args []string) bool {
 		}
 	}
 	return false
+}
+
+// hostEndpointExists reports whether a resident host published its window
+// endpoint in data.
+func hostEndpointExists(data string) (string, bool) {
+	p := filepath.Join(data, "host", "endpoint.json")
+	_, err := os.Stat(p)
+	return p, err == nil
 }

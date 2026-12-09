@@ -230,8 +230,15 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 	}
 	gen := s.saves.next()
 	s.saves.background(ws+"\x00"+meta.ID+"\x00meta", gen, func() {
+		before, _ := s.App.Tasks.Get(ws, meta.ID)
 		if err := s.App.Tasks.Put(ws, meta); err != nil {
 			s.post(func() { t.err = "无法保存任务：" + describe(err) })
+			return
+		}
+		// A phone shows the task's mode: tell it when the window, or a
+		// plan approved in plan mode, changed it.
+		if before.Permission != meta.Permission {
+			s.App.TasksChanged("task.permission")
 		}
 	})
 }
@@ -662,14 +669,22 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			if n > 0 && prefix != "" {
 				prompt = prefix + "\n\n" + text
 			}
-			blocks := []any{map[string]string{"type": "text", "text": prompt}}
-			if mode != "" {
-				_, err = p.PromptWith(ctx, sid, blocks, alrt.PromptOptions{Mode: mode})
-			} else {
-				_, err = p.Prompt(ctx, sid, blocks)
+			// An Index session takes the task's mode with every prompt:
+			// the one it has now, for the user may have changed it while
+			// the runtime started, when no session was there to take it.
+			index := alrt.NormalizeKind(rtKind) == alrt.KindIndex
+			opts := alrt.PromptOptions{Mode: mode}
+			if index {
+				opts.PermissionMode = s.permissionNow(t)
 			}
+			_, err = p.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, opts)
 			if err == nil {
 				commitPins()
+				// A change made while the prompt was on its way raced it
+				// to the session: send the latest after it.
+				if index && s.permissionNow(t) != opts.PermissionMode {
+					s.pushSessionMode(t, p.ID, sid)
+				}
 			} else {
 				abortPins()
 			}

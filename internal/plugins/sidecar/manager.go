@@ -71,7 +71,11 @@ type Status struct {
 // Manager runs sidecars. Fill the exported fields before the first Start.
 type Manager struct {
 	AlcoveVersion string
-	Services      Services
+	// DeviceID and DevicePublicKey are this device's mesh identity, told
+	// every sidecar in hello: the cloister plugin asks Cloister for a member
+	// claim bound to it (Charter ADR 0012 design 8).
+	DeviceID, DevicePublicKey string
+	Services                  Services
 	// Settings backs settings.read/write; nil makes both unavailable.
 	Settings *Settings
 	// Env is added to every sidecar's environment.
@@ -300,9 +304,11 @@ func (p *plugin) spawn() (*proc, error) {
 }
 
 type hello struct {
-	Protocol      int      `json:"protocol"`
-	AlcoveVersion string   `json:"alcoveVersion"`
-	GrantedCaps   []string `json:"grantedCaps"`
+	Protocol        int      `json:"protocol"`
+	AlcoveVersion   string   `json:"alcoveVersion"`
+	GrantedCaps     []string `json:"grantedCaps"`
+	DeviceID        string   `json:"deviceId,omitempty"`
+	DevicePublicKey string   `json:"devicePublicKey,omitempty"`
 }
 
 type ready struct {
@@ -317,7 +323,7 @@ func (p *plugin) handshake(ctx context.Context, pr *proc) error {
 	caps := append([]string(nil), p.specCopy().Caps...)
 	sort.Strings(caps)
 	var r ready
-	err := pr.conn.Call(ctx, "hello", hello{Protocol: Protocol, AlcoveVersion: p.m.AlcoveVersion, GrantedCaps: caps}, &r)
+	err := pr.conn.Call(ctx, "hello", hello{Protocol: Protocol, AlcoveVersion: p.m.AlcoveVersion, GrantedCaps: caps, DeviceID: p.m.DeviceID, DevicePublicKey: p.m.DevicePublicKey}, &r)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrHandshake, err)
 	}

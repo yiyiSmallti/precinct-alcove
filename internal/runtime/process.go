@@ -92,6 +92,9 @@ type LaunchSpec struct {
 	// ReadOnly records the effective organization policy enforced by this
 	// process's launch environment. A policy change requires a new process.
 	ReadOnly bool
+	// PermissionMax is the organization's cap on an Index process's
+	// session modes (ALCOVE_PERMISSION_MAX); "" is none.
+	PermissionMax string
 	// Permission is the tier its tasks run at (ADR 0018), set in its
 	// environment as ALCOVE_PERMISSION; "" is permission.Workspace.
 	Permission string
@@ -436,6 +439,9 @@ type PromptOptions struct {
 	Mode      string            `json:"mode,omitempty"`
 	Agent     json.RawMessage   `json:"agent,omitempty"`
 	Source    map[string]string `json:"source,omitempty"`
+	// PermissionMode is an Index session's permission mode (Alcove's mode
+	// picker), from this prompt on; "" leaves the session's as it is.
+	PermissionMode string `json:"permissionMode,omitempty"`
 }
 
 type PromptResult struct {
@@ -481,6 +487,25 @@ func (p *Process) Prompt(ctx context.Context, sessionID string, blocks []any) (s
 // PromptText is Prompt with one text block.
 func (p *Process) PromptText(ctx context.Context, sessionID, text string) (string, error) {
 	return p.Prompt(ctx, sessionID, []any{map[string]string{"type": "text", "text": text}})
+}
+
+// PromptMode is PromptText carrying the session's permission mode; "" is
+// PromptText.
+func (p *Process) PromptMode(ctx context.Context, sessionID, text, mode string) (string, error) {
+	res, err := p.PromptWith(ctx, sessionID, []any{map[string]string{"type": "text", "text": text}}, PromptOptions{PermissionMode: mode})
+	return res.MessageID, err
+}
+
+// SetPermissionMode switches an Index session's permission mode now: it
+// applies from the session's next tool call, mid-turn included. A runtime
+// without modes ignores it.
+func (p *Process) SetPermissionMode(ctx context.Context, sessionID, mode string) error {
+	err := p.call(ctx, "session/permission-mode/set", map[string]any{"sessionId": sessionID, "mode": mode}, nil)
+	var rpcErr *jsonrpc.Error
+	if errors.As(err, &rpcErr) && rpcErr.Code == jsonrpc.CodeMethodNotFound {
+		return nil
+	}
+	return err
 }
 
 // Wait blocks until the session is idle with no progressing descendants.

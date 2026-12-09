@@ -16,7 +16,9 @@
 //     用会话的 / 两份都留 leaves the wrong content (no 名字.会话修改-… copy),
 //     or writes the folder without write permission.
 //  4. A user's edit during a turn is overwritten, or not brought into the
-//     layer at the next turn.
+//     layer at the next turn; or a prompt queued on a running turn brings
+//     it in mid-turn because the task runs at a tier of its own (its
+//     process is keyed by the tier its executor keeps to).
 //  5. An org workspace without write permission: the folder changes, the
 //     state is not 等写入权, a waiting deletion is missing from the diff,
 //     or layers.flush does not merge once allowed.
@@ -71,6 +73,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -720,6 +723,43 @@ func TestSessionLayers(t *testing.T) {
 		err = fmt.Errorf("after undo 撤销丁=%q, want the turn's line back and the user's kept", inFolder(ws, "撤销丁.txt"))
 	}
 	r.step("11 撤销这一轮：同一文件里与这一轮一起合回的别处改动（用户改的另一行）撤销后还在，只撤这一轮自己的行", err, strconv.Quote(inFolder(ws, "撤销丁.txt")))
+
+	// A task at 确认每一步 on an executor that keeps only to read-only: its
+	// process is keyed read-only. A prompt queued on its running turn finds
+	// that process busy and brings nothing in; the next turn does.
+	a.Tasks.Put(ws.ID, tasks.Task{ID: "q1", Title: "q1", Runtime: "fakeslow", Permission: permission.Ask, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	pq, err := open(ws, "q1")
+	queued := filepath.Join(ws.Dir, "排队带入.txt")
+	var tier string
+	if err == nil {
+		tier = pq.Spec.Permission
+		if _, err = pq.PromptText(ctx, "q1", script()); err == nil {
+			err = waitFor(pq.Busy, 5*time.Second)
+		}
+	}
+	if err == nil {
+		os.WriteFile(queued, []byte("轮中写的\n"), 0o644)
+		_, err = open(ws, "q1") // what a prompt queued on the turn does first
+	}
+	if err == nil {
+		mount := session(ws, "q1").Mount
+		switch {
+		case !pq.Busy():
+			err = fmt.Errorf("the turn ended before the queued prompt")
+		case fileExists(filepath.Join(mount, "排队带入.txt")):
+			err = fmt.Errorf("the queued prompt brought the folder in mid-turn (runtime keyed %q)", tier)
+		}
+	}
+	if err == nil {
+		err = waitFor(func() bool { return !pq.Busy() }, 30*time.Second)
+	}
+	if err == nil {
+		if _, err = open(ws, "q1"); err == nil && !fileExists(filepath.Join(session(ws, "q1").Mount, "排队带入.txt")) {
+			err = fmt.Errorf("the next turn did not bring 排队带入.txt in")
+		}
+	}
+	os.Remove(queued)
+	r.step("4 带入：任务有自己的权限档位（确认每一步，执行者按「"+permission.Labels[permission.Norm(tier)]+"」跑），排在运行中这一轮后面的消息不带入；下一轮才带入", err, "")
 
 	// A turn whose merge back met conflict cards, settled 用会话的 on one
 	// file and 留工作区的 on another: undoing it gives the first back what the
