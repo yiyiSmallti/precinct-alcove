@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: yiyiSmallti/precinct-dovetail
-          ref: 928d8d3eda3df0c56df5f7769fa82beb8d7a5329
+          ref: e8a0c8f3ba6a989c844616a3c20687771495207d
           path: .deps/precinct-dovetail-runtimes
       - uses: actions/setup-go@v5
         with:
