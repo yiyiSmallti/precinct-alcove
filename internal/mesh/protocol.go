@@ -531,6 +531,19 @@ type UIPush struct {
 	Contribution *UIContribution `json:"contribution,omitempty"`
 	ID           string          `json:"id,omitempty"`
 	Data         json.RawMessage `json:"data,omitempty"`
+	// Seq orders the host's UI changes: a window keeps, per element, the
+	// newest it applied, so a list read before a push cannot undo it.
+	Seq int64 `json:"seq"`
+	// Epoch names the host's run: a restarted host counts Seq afresh.
+	Epoch string `json:"epoch,omitempty"`
+}
+
+// UIList is remote.ui.list's answer: every element, and the Seq of the
+// last change it includes.
+type UIList struct {
+	Epoch string   `json:"epoch"`
+	Seq   int64    `json:"seq"`
+	Items []UIPush `json:"items"`
 }
 
 // PluginSecretRequest is a secret a plugin's form stores.

@@ -212,7 +212,7 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 	case mesh.MethodUIList:
 		r, _ := a.cfg.SidecarUI.(*UIRelay)
 		if r == nil {
-			return []mesh.UIPush{}, true, nil
+			return mesh.UIList{Items: []mesh.UIPush{}}, true, nil
 		}
 		return r.list(), true, nil
 	case mesh.MethodPluginUIAction:

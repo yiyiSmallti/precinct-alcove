@@ -775,8 +775,21 @@ func (s *Shell) applyHostUI(p mesh.UIPush) {
 		return
 	}
 	if s.hostContribs == nil {
-		s.hostContribs = map[string]bool{}
+		s.hostContribs, s.hostUISeq = map[string]bool{}, map[string]int64{}
 	}
+	key := p.Plugin + "#" + p.ID
+	if p.Contribution != nil {
+		key = p.Plugin + "#" + p.Contribution.ID
+	}
+	// A restarted host counts afresh.
+	if p.Epoch != "" && p.Epoch != s.hostUIEpoch {
+		s.hostUIEpoch, s.hostUISeq = p.Epoch, map[string]int64{}
+	}
+	// Older than what this element already shows (a list read before a push).
+	if p.Seq != 0 && p.Seq <= s.hostUISeq[key] {
+		return
+	}
+	s.hostUISeq[key] = p.Seq
 	switch p.Op {
 	case "register":
 		if p.Contribution != nil {
@@ -799,26 +812,30 @@ func (s *Shell) loadHostUI(id string) {
 	if err != nil {
 		return
 	}
-	var list []mesh.UIPush
+	var list mesh.UIList
 	if rc.Call(ctx, mesh.MethodUIList, nil, &list) != nil {
 		return
 	}
 	s.post(func() {
-		// What the host no longer has goes: it may have restarted meanwhile.
+		if list.Epoch != s.hostUIEpoch {
+			s.hostUIEpoch, s.hostUISeq = list.Epoch, map[string]int64{}
+		}
+		// What the host no longer has goes (it may have restarted meanwhile),
+		// unless a push newer than the list brought it.
 		now := map[string]bool{}
-		for _, p := range list {
+		for _, p := range list.Items {
 			if p.Contribution != nil {
 				now[p.Plugin+"#"+p.Contribution.ID] = true
 			}
 		}
 		for key := range s.hostContribs {
-			if !now[key] {
+			if !now[key] && s.hostUISeq[key] <= list.Seq {
 				plugin, id, _ := strings.Cut(key, "#")
 				delete(s.hostContribs, key)
 				s.unregisterLocked(plugin, id)
 			}
 		}
-		for _, p := range list {
+		for _, p := range list.Items {
 			s.applyHostUI(p)
 		}
 	})
