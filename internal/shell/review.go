@@ -1,0 +1,234 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/review"
+)
+
+// Comments on a diff, sent back to the task's agent (ADR 0018 决定 4): the
+// user picks lines in the diff overlay and writes a comment; comments
+// gather in the overlay's 评审 list across files, and 发给 agent sends them
+// all as one message, to the task's conversation, or to the plugin that
+// pushed a panel task (onTaskEdit{review}). Sent ones stay, marked 已发出,
+// and 可能已处理 once the lines they point at changed.
+
+// reviewKey names the task whose diff the overlay shows.
+func reviewKey(d *diffState) string {
+	switch {
+	case d.plugin != "":
+		return app.ReviewKey("", "", d.plugin, d.panelID)
+	case d.layerSession != "":
+		return app.ReviewKey(d.layerWS, d.layerSession, "", "")
+	case d.taskID != "":
+		return app.ReviewKey(d.ws, d.taskID, "", "")
+	}
+	return ""
+}
+
+func (s *Shell) reviews() review.Store { return s.App.Reviews() }
+
+// loadReview reads the task's comments once the diff is there (UI thread).
+func (s *Shell) loadReview(d *diffState) {
+	key := reviewKey(d)
+	if key == "" {
+		return
+	}
+	if !d.reviewLoaded {
+		cs, err := s.reviews().List(key)
+		if err != nil {
+			d.reviewErr = "读不出评论：" + describe(err)
+		}
+		d.comments, d.reviewLoaded = cs, true
+	}
+	if d.res != nil {
+		files := map[string]string{}
+		for _, f := range d.res.Files {
+			files[f.Path] = f.Text
+		}
+		review.Mark(d.comments, files)
+	}
+}
+
+func (s *Shell) saveReview(d *diffState) {
+	key, cs := reviewKey(d), append([]review.Comment(nil), d.comments...)
+	go func() {
+		if err := s.reviews().Save(key, cs); err != nil {
+			s.post(func() { d.reviewErr = "保存评论失败：" + describe(err) })
+		}
+	}()
+}
+
+func commented(d *diffState, file string, n int) bool {
+	for _, c := range d.comments {
+		if c.File == file && n >= c.From && n <= c.To && !c.Sent() {
+			return true
+		}
+	}
+	return false
+}
+
+// pickLine picks line n of file: a first click a line, a second one in
+// the same file the range between them, a click on a picked line drops it.
+func pickLine(d *diffState, file string, n int) {
+	switch {
+	case d.selFile == file && d.selFrom == n && d.selTo == n:
+		d.selFile, d.selFrom, d.selTo = "", 0, 0
+	case d.selFile == file && d.selFrom == d.selTo && d.selFrom > 0:
+		d.selFrom, d.selTo = min(d.selFrom, n), max(d.selFrom, n)
+	default:
+		d.selFile, d.selFrom, d.selTo = file, n, n
+	}
+}
+
+// commentBox writes a comment on the picked lines, under the last of them.
+func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState, diff string) {
+	if reviewKey(d) == "" {
+		return
+	}
+	ui.Column(c).Key("comment-box").Gap(6).Padding(8).Margin(4, 0).Radius(8).Background(pal.content).Border(1, pal.hairline).Children(func() {
+		where := d.selFile + ":" + strconv.Itoa(d.selFrom)
+		if d.selTo != d.selFrom {
+			where += "-" + strconv.Itoa(d.selTo)
+		}
+		ui.Text(c, "评论 "+where).FontSize(12).FontWeight(600)
+		ui.TextArea(c, &d.draft).Placeholder("要 agent 怎么改这几行").Label("评论内容").Lines(2, 6).AutoFocus()
+		ui.Row(c).Gap(6).Children(func() {
+			ui.Spacer(c)
+			if flatButton(c, "取消").Clicked() {
+				d.selFile, d.selFrom, d.selTo, d.draft = "", 0, 0, ""
+			}
+			text := strings.TrimSpace(d.draft)
+			if ui.PrimaryButton(c, "添加评论").Disabled(text == "").Clicked() && text != "" {
+				var lines []string
+				for _, l := range review.Lines(diff) {
+					if n := l.Number(); n >= d.selFrom && n <= d.selTo {
+						lines = append(lines, l.Text)
+					}
+				}
+				d.comments = append(d.comments, review.Comment{ID: newID()[:12], File: d.selFile, From: d.selFrom, To: d.selTo,
+					Lines: lines, Text: text, At: time.Now().UTC()})
+				d.selFile, d.selFrom, d.selTo, d.draft = "", 0, 0, ""
+				s.saveReview(d)
+			}
+		})
+	})
+}
+
+// reviewPanel is the overlay's 评审 list: the comments, each removable
+// until sent, and 发给 agent.
+func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
+	t := c.Theme()
+	if reviewKey(d) == "" || len(d.comments) == 0 && d.reviewErr == "" {
+		if reviewKey(d) != "" && d.res != nil && len(d.res.Files) > 0 {
+			ui.Text(c, "点改动里的行（再点一行选到那里）写评论，攒好后一起发给 agent。").FontSize(12).TextColor(t.TextMuted)
+		}
+		return
+	}
+	unsent := 0
+	ui.Column(c).Key("review").Gap(6).Padding(10, 12).Radius(10).Background(pal.content).Border(1, pal.hairline).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "评审").FontSize(13).FontWeight(600).Grow(1)
+			for _, cm := range d.comments {
+				if !cm.Sent() {
+					unsent++
+				}
+			}
+			if ui.PrimaryButton(c, fmt.Sprintf("发给 agent（%d）", unsent)).Key("review-send").Disabled(unsent == 0).Clicked() && unsent > 0 {
+				s.sendReview(d)
+			}
+		})
+		for i := range d.comments {
+			cm := d.comments[i]
+			ui.Row(c).Key(cm.ID).Gap(8).AlignItems(ui.Start).Children(func() {
+				where := cm.File + ":" + strconv.Itoa(cm.From)
+				if cm.To != cm.From {
+					where += "-" + strconv.Itoa(cm.To)
+				}
+				ui.Text(c, where).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, cm.Text).FontSize(12.5).Grow(1).MinWidth(0).Selectable()
+				switch {
+				case cm.Resolved:
+					tag(c, pal, "可能已处理")
+				case cm.Sent():
+					tag(c, pal, "已发出")
+				default:
+					if flatButton(c, "删除").Key("del:" + cm.ID).Clicked() {
+						d.comments = append(d.comments[:i:i], d.comments[i+1:]...)
+						s.saveReview(d)
+					}
+				}
+			})
+		}
+		if d.reviewErr != "" {
+			ui.Text(c, d.reviewErr).FontSize(12).TextColor(t.Danger).Selectable()
+		}
+	})
+}
+
+// sendReview sends the unsent comments as one message and marks them sent
+// once it went (UI thread).
+func (s *Shell) sendReview(d *diffState) {
+	msg := review.Message(d.comments)
+	if msg == "" {
+		return
+	}
+	d.reviewErr = ""
+	mark := func() {
+		now := time.Now().UTC()
+		for i := range d.comments {
+			if !d.comments[i].Sent() {
+				d.comments[i].SentAt = now
+			}
+		}
+		s.saveReview(d)
+	}
+	if d.plugin != "" {
+		plugin, id := d.plugin, d.panelID
+		go func() {
+			err := s.App.EditPanelTask(context.Background(), plugin, id, map[string]any{"review": msg})
+			s.post(func() {
+				if err != nil {
+					d.reviewErr = "没发出去：" + describe(err)
+					return
+				}
+				mark()
+			})
+		}()
+		return
+	}
+	ws, id := d.ws, d.taskID
+	if d.layerSession != "" {
+		ws, id = d.layerWS, d.layerSession
+	}
+	v := s.views[ws]
+	var tk *taskView
+	if v != nil {
+		tk = v.tasks[id]
+	}
+	if tk == nil {
+		d.reviewErr = "没发出去：" + describe(errors.New("这个任务不在这台设备的任务列表里"))
+		return
+	}
+	if tk.isTerminal() {
+		// Into the TUI's input as a bracketed paste (ADR 0014 决定 4).
+		if tk.term == nil || tk.term.term == nil || !tk.term.sessionStarted {
+			d.reviewErr = "没发出去：终端会话里的程序没在跑"
+			return
+		}
+		s.terminalSend(v, tk, msg)
+		mark()
+		return
+	}
+	// Running, it queues for the next turn; idle, it starts one (send).
+	s.send(v, tk, msg)
+	mark()
+}

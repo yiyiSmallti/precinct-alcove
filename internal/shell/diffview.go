@@ -3,10 +3,12 @@ package shell
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/review"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 )
 
@@ -27,6 +29,20 @@ type diffState struct {
 	loading               bool
 	merging               bool
 	mergeErr              string
+	// plugin and panelID name a plugin's panel task (its diff opened from
+	// the panel); its comments go to the plugin as onTaskEdit{review}.
+	plugin, panelID string
+	// terminal is set for a terminal session's folder, diffed against its
+	// HEAD: comments go into its TUI, and there is nothing to merge.
+	terminal bool
+	// The review (ADR 0018 决定 4): the task's comments, the lines picked
+	// in a file (selFrom–selTo, 0 when none) and the comment being written.
+	comments       []review.Comment
+	selFile        string
+	selFrom, selTo int
+	draft          string
+	reviewErr      string
+	reviewLoaded   bool
 }
 
 // diffStatusLabels are the file statuses in the file list.
@@ -58,8 +74,20 @@ func (s *Shell) openTaskDiff(wsID, taskID string) {
 	s.reloadDiff()
 }
 
-func (s *Shell) openPanelDiff(title string, wt *worktree.Info) {
-	s.diff = &diffState{title: title, info: *wt}
+// openTerminalDiff shows a terminal session's uncommitted changes, for
+// comments sent into its TUI (ADR 0018 决定 4).
+func (s *Shell) openTerminalDiff(v *wsView, tk *taskView) {
+	if tk.meta.Worktree != nil {
+		s.openTaskDiff(v.ws.ID, tk.meta.ID)
+		return
+	}
+	s.diff = &diffState{ws: v.ws.ID, taskID: tk.meta.ID, title: taskTitle(tk), terminal: true,
+		info: worktree.Info{Path: tk.term.dir, Base: "HEAD"}}
+	s.reloadDiff()
+}
+
+func (s *Shell) openPanelDiff(title string, wt *worktree.Info, plugin, id string) {
+	s.diff = &diffState{title: title, info: *wt, plugin: plugin, panelID: id}
 	s.reloadDiff()
 }
 
@@ -86,6 +114,7 @@ func (s *Shell) reloadDiff() {
 			if err != nil {
 				d.err = err.Error()
 			}
+			s.loadReview(d)
 		})
 	}()
 }
@@ -132,7 +161,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 		if flatButton(c, "刷新").Clicked() {
 			s.reloadDiff()
 		}
-		if d.ws != "" {
+		if d.ws != "" && !d.terminal {
 			if flatButton(c, "合并到工作区").Disabled(d.merging).Clicked() {
 				s.mergeDiff(d)
 			}
@@ -164,6 +193,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(16, 20, 24).Gap(14).Children(func() {
+			s.reviewPanel(c, pal, d)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				tag(c, pal, d.info.Branch)
 				ui.Text(c, "基线 "+d.res.BaseShort+" · "+uncommitted).FontSize(12).TextColor(t.TextMuted)
@@ -201,7 +231,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 					case f.TooBig:
 						ui.Text(c, "文件太大，未显示").FontSize(12).TextColor(t.TextMuted)
 					default:
-						s.diffText(c, pal, f.Text)
+						s.diffText(c, pal, d, f.Path, f.Text)
 					}
 				})
 			}
@@ -210,21 +240,47 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 }
 
 // diffText renders one file's unified diff, added lines in the done tone
-// and removed in danger, headers muted.
-func (s *Shell) diffText(c *ui.Context, pal *palette, text string) {
+// and removed in danger, headers muted. A click on a line picks it, a
+// second one in the same file the range to it, for a comment (ADR 0018);
+// picked and commented lines are tinted.
+func (s *Shell) diffText(c *ui.Context, pal *palette, d *diffState, file, text string) {
+	t := c.Theme()
 	ui.Column(c).Gap(0).Radius(8).Background(pal.code).Padding(8, 10).Children(func() {
-		for _, l := range strings.Split(text, "\n") {
-			l := l
-			row := ui.Text(c, l).FontSize(11.5).Font(pal.mono).Selectable()
+		for i, l := range review.Lines(text) {
+			n := l.Number()
+			row := ui.Row(c).Key(i).Padding(0, 4).Radius(3)
 			switch {
-			case strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++"):
-				row.TextColor(pal.done)
-			case strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---"):
-				row.TextColor(c.Theme().Danger)
-			case strings.HasPrefix(l, "@@"):
-				row.TextColor(c.Theme().Accent)
-			default:
-				row.TextColor(c.Theme().TextMuted)
+			case n > 0 && d.selFile == file && n >= d.selFrom && n <= d.selTo:
+				row.Background(t.Accent.Alpha(0.18))
+			case n > 0 && commented(d, file, n):
+				row.Background(pal.waiting.Alpha(0.14))
+			}
+			if n > 0 {
+				row.Cursor(ui.CursorPointer).Focusable().Label(file + ":" + strconv.Itoa(n))
+				if row.Clicked() {
+					pickLine(d, file, n)
+				}
+			}
+			row.Children(func() {
+				// A numbered line is picked with a click, so only the
+				// headers select as text.
+				txt := ui.Text(c, l.Text).FontSize(11.5).Font(pal.mono)
+				if n == 0 {
+					txt.Selectable()
+				}
+				switch {
+				case strings.HasPrefix(l.Text, "+") && !strings.HasPrefix(l.Text, "+++"):
+					txt.TextColor(pal.done)
+				case strings.HasPrefix(l.Text, "-") && !strings.HasPrefix(l.Text, "---"):
+					txt.TextColor(t.Danger)
+				case strings.HasPrefix(l.Text, "@@"):
+					txt.TextColor(t.Accent)
+				default:
+					txt.TextColor(t.TextMuted)
+				}
+			})
+			if d.selFile == file && n > 0 && n == d.selTo {
+				s.commentBox(c, pal, d, text)
 			}
 		}
 	})

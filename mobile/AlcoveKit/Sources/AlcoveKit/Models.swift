@@ -16,6 +16,12 @@ public enum RemoteMethod {
     public static let settingsSave = "remote.settings.save"
     public static let credentialSetModel = "remote.credential.setModel"
     public static let credentialSetContext = "remote.credential.setContext"
+    // ADR 0019 第 1 期.
+    public static let taskAction = "remote.task.action"
+    public static let diffGet = "remote.diff.get"
+    public static let reviewList = "remote.review.list"
+    public static let reviewSend = "remote.review.send"
+    public static let taskPermissionSet = "remote.task.permission.set"
     public static let terminalWatch = "remote.terminal.watch"
 
     public static let notifyEvent = "remote.event"
@@ -461,6 +467,9 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
     public var credentials: [CredentialInfo]
     public var models: [ModelChoice]
     public var settings: DesktopSettings
+    /// The task panel's plugin rows: Index's tickets, their runs and
+    /// questions, the start confirmation (ADR 0019).
+    public var panelTasks: [PanelTask]
     public var terminalSessions: [TerminalSessionInfo]?
     public var capturedAt: Date?
 
@@ -483,7 +492,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case device, role, scratchId, workspaces, tasks, pendingApprovals, pendingQuestions
-        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, terminalSessions, capturedAt
+        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, terminalSessions, capturedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -501,6 +510,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         try c.encode(credentials, forKey: .credentials)
         try c.encode(models, forKey: .models)
         try c.encode(settings.raw, forKey: .settings)
+        try c.encode(panelTasks, forKey: .panelTasks)
         try c.encodeIfPresent(terminalSessions, forKey: .terminalSessions)
         try c.encodeIfPresent(capturedAt, forKey: .capturedAt)
     }
@@ -523,6 +533,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         credentials = (try? c.decodeIfPresent([CredentialInfo].self, forKey: .credentials)) ?? []
         models = (try? c.decodeIfPresent([ModelChoice].self, forKey: .models)) ?? []
         settings = DesktopSettings(raw: (try? c.decodeIfPresent(JSONValue.self, forKey: .settings)) ?? .null)
+        panelTasks = (try? c.decodeIfPresent([PanelTask].self, forKey: .panelTasks)) ?? []
         terminalSessions = try? c.decodeIfPresent([TerminalSessionInfo].self, forKey: .terminalSessions)
         capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt)
     }
@@ -635,4 +646,83 @@ public enum RemoteNotification: Sendable {
             return nil
         }
     }
+}
+
+/// A button of a panel task.
+public struct PanelAction: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var label: String
+    public var style: String?
+}
+
+/// One run of a panel task (ADR 0016).
+public struct PanelAttempt: Codable, Sendable, Equatable {
+    public var id: String
+    public var attempt: Int
+    public var state: String
+    public var executor: String?
+    public var endedReason: String?
+    public var summary: String?
+}
+
+/// A question that holds a panel task until the user answers it (ADR 0016).
+public struct PanelGate: Codable, Sendable, Equatable {
+    public var id: String
+    public var question: String
+    public var options: [String]?
+    public var state: String
+    public var answer: String?
+    public var answeredBy: String?
+}
+
+/// A row of the desktop's task panel that a plugin pushed.
+public struct PanelTask: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var plugin: String
+    public var parentId: String?
+    public var title: String
+    /// proposed | planning | awaiting_start | queued | running | waiting | done | failed | cancelled
+    public var state: String
+    public var workspaceId: String?
+    public var executor: String?
+    public var detail: String?
+    public var offline: Bool?
+    public var actions: [PanelAction]?
+    public var attempts: [PanelAttempt]?
+    public var gates: [PanelGate]?
+
+    /// Whether it waits on the user: a start to confirm, or a question.
+    public var waitsOnUser: Bool { !(actions ?? []).isEmpty && offline != true }
+}
+
+/// A comment on lines of a task's diff (ADR 0018).
+public struct ReviewComment: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var file: String
+    public var from: Int
+    public var to: Int
+    public var lines: [String]
+    public var text: String
+    public var sentAt: Date?
+    public init(id: String = "", file: String, from: Int, to: Int, lines: [String], text: String) {
+        self.id = id; self.file = file; self.from = from; self.to = to; self.lines = lines; self.text = text
+    }
+}
+
+/// One file of a task's diff.
+public struct DiffFile: Codable, Sendable, Equatable {
+    public var path: String
+    public var status: String
+    public var added: Int
+    public var removed: Int
+    public var binary: Bool?
+    public var tooBig: Bool?
+    public var text: String?
+}
+
+/// A task's changes, as the desktop's diff viewer shows them.
+public struct TaskDiff: Codable, Sendable, Equatable {
+    public var files: [DiffFile]?
+    public var baseShort: String?
+    public var uncommitted: Bool?
 }

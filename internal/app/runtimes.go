@@ -18,9 +18,12 @@ func (a *App) AvailableRuntimes() []alrt.ProviderInfo { return a.Runtimes.Provid
 // resumed on the next message.
 func (a *App) StopRuntime(k alrt.Key) error { return a.Runtimes.Stop(k) }
 
-// PinRuntime keeps k's runtime from exiting when idle, until unpinned or
-// Alcove quits.
-func (a *App) PinRuntime(k alrt.Key, on bool) { a.Runtimes.Pin(k, on) }
+// PinRuntime keeps k's runtime from exiting when idle, until unpinned; the
+// pin outlives a restart (ADR 0017 决定 2).
+func (a *App) PinRuntime(k alrt.Key, on bool) {
+	a.Runtimes.Pin(k, on)
+	a.savePins()
+}
 
 // DefaultRuntimeFor resolves the configured default runtime for origin
 // ("" for new user conversations, "daily" for daily tasks, "schedule" for
@@ -79,14 +82,15 @@ func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) er
 		}
 	}
 	return a.Runtimes.RegisterProvider(alrt.ProviderSpec{
-		Kind:     kind,
-		Title:    reg.Title,
-		Plugin:   plugin,
-		Command:  reg.Command,
-		Args:     reg.Args,
-		Env:      reg.Env,
-		Mode:     reg.Mode,
-		ReadOnly: reg.ReadOnly,
+		Kind:        kind,
+		Title:       reg.Title,
+		Plugin:      plugin,
+		Command:     reg.Command,
+		Args:        reg.Args,
+		Env:         reg.Env,
+		Mode:        reg.Mode,
+		ReadOnly:    reg.ReadOnly,
+		Permissions: reg.Permissions,
 	})
 }
 

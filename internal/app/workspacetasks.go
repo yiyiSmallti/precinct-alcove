@@ -49,6 +49,8 @@ type TaskGrant struct {
 	// again reuses WorktreeInfo.
 	Worktree     string         `json:"worktree,omitempty"`
 	WorktreeInfo *worktree.Info `json:"worktreeInfo,omitempty"`
+	// Permission is the task's tier (ADR 0018); "" is the default.
+	Permission string `json:"permission,omitempty"`
 }
 
 // TaskSessionID is the session a plugin's task id runs as: task-<plugin
@@ -186,6 +188,12 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	if req.Branch != "" && !issueBranch.MatchString(req.Branch) {
 		return sidecar.TaskStart{}, invalidParams("branch 必须是 issue- 开头的分支名")
 	}
+	// The tier only narrows (ADR 0018 决定 3): a plugin's task runs at most at
+	// the user's default for new tasks, the tier its requester works at.
+	tier, why := a.taskPermission(req.Permission)
+	if why != "" {
+		return sidecar.TaskStart{Reason: why}, nil
+	}
 	switch req.Base {
 	case "", baseHead:
 	case baseRemoteDefault:
@@ -255,7 +263,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 		return sidecar.TaskStart{}, errors.New("tasks run only in the user's own workspaces")
 	}
 	now := time.Now().UTC()
-	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Worktree: req.Worktree}
+	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Worktree: req.Worktree, Permission: tier}
 	// wtMu covers lookup, creation and recording together: two concurrent
 	// task.starts of one (plugin, workspace, name) must not both miss in
 	// the grants and race for one branch.
@@ -293,7 +301,7 @@ func (a *App) recordGrantedTask(g TaskGrant, title string) error {
 	if _, ok := a.Tasks.Get(g.Workspace, g.Session); ok {
 		return nil
 	}
-	t := tasks.Task{ID: g.Session, Title: title, Source: g.Plugin, Runtime: alrt.NormalizeKind(g.Runtime), Worktree: g.WorktreeInfo, CreatedAt: g.At, UpdatedAt: g.At}
+	t := tasks.Task{ID: g.Session, Title: title, Source: g.Plugin, Runtime: alrt.NormalizeKind(g.Runtime), Worktree: g.WorktreeInfo, Permission: g.Permission, CreatedAt: g.At, UpdatedAt: g.At}
 	if err := a.Tasks.Put(g.Workspace, t); err != nil {
 		return fmt.Errorf("recording the task: %w", err)
 	}

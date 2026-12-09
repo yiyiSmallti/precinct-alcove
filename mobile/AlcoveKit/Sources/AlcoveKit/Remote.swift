@@ -188,6 +188,39 @@ public final class RemoteSession: @unchecked Sendable {
         _ = try await rpc.call(RemoteMethod.runtimeStop, P(key: key), as: RPCConnection.Empty.self)
     }
 
+    // MARK: panel tasks, diffs and comments (ADR 0019)
+
+    /// A panel task's button, as the desktop panel sends it to its plugin.
+    public func taskAction(plugin: String, id: String, action: String) async throws {
+        struct P: Encodable { var plugin: String; var id: String; var action: String }
+        _ = try await rpc.call(RemoteMethod.taskAction, P(plugin: plugin, id: id, action: action), as: RPCConnection.Empty.self)
+    }
+
+    /// A workspace task's changes (workspaceID, taskID), or a panel task's (plugin, panelID).
+    public func diff(workspaceID: String? = nil, taskID: String? = nil, plugin: String? = nil, panelID: String? = nil) async throws -> TaskDiff {
+        struct P: Encodable { var workspaceId: String?; var taskId: String?; var plugin: String?; var panelId: String? }
+        return try await rpc.call(RemoteMethod.diffGet, P(workspaceId: workspaceID, taskId: taskID, plugin: plugin, panelId: panelID), as: TaskDiff.self)
+    }
+
+    private struct ReviewResult: Decodable { var comments: [ReviewComment]? }
+
+    public func reviewList(workspaceID: String? = nil, taskID: String? = nil, plugin: String? = nil, panelID: String? = nil) async throws -> [ReviewComment] {
+        struct P: Encodable { var workspaceId: String?; var taskId: String?; var plugin: String?; var panelId: String? }
+        return try await rpc.call(RemoteMethod.reviewList, P(workspaceId: workspaceID, taskId: taskID, plugin: plugin, panelId: panelID), as: ReviewResult.self).comments ?? []
+    }
+
+    /// Adds comments and sends every unsent one to the task's agent as one message.
+    public func reviewSend(workspaceID: String? = nil, taskID: String? = nil, plugin: String? = nil, panelID: String? = nil, add: [ReviewComment]) async throws -> [ReviewComment] {
+        struct P: Encodable { var workspaceId: String?; var taskId: String?; var plugin: String?; var panelId: String?; var add: [ReviewComment] }
+        return try await rpc.call(RemoteMethod.reviewSend, P(workspaceId: workspaceID, taskId: taskID, plugin: plugin, panelId: panelID, add: add), as: ReviewResult.self, timeout: 120).comments ?? []
+    }
+
+    /// A task's permission tier: read-only, ask, workspace or full (ADR 0018).
+    public func setPermission(workspaceID: String, taskID: String, permission: String) async throws {
+        struct P: Encodable { var workspaceId: String; var taskId: String; var permission: String }
+        _ = try await rpc.call(RemoteMethod.taskPermissionSet, P(workspaceId: workspaceID, taskId: taskID, permission: permission), as: RPCConnection.Empty.self)
+    }
+
     /// Subscribes or unsubscribes to read-only Mirror VT frames of a terminal
     /// session (ADR 0014 phase 3). The request leaves before this returns,
     /// so a watch and the unwatch called after it reach the desktop in that

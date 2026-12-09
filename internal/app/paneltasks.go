@@ -40,6 +40,9 @@ type PanelTask struct {
 	EditTimedOut bool `json:"editTimedOut,omitempty"`
 	// EditRefused is why the plugin did not forward the last edit (未采纳).
 	EditRefused string `json:"editRefused,omitempty"`
+	// Restored is set on a task read back from disk after a restart (ADR
+	// 0017), until its plugin pushes again: 等待插件确认.
+	Restored bool `json:"restored,omitempty"`
 }
 
 type panelState struct {
@@ -74,6 +77,7 @@ func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
 	}
 	m[t.ID] = &PanelTask{PanelTask: t, Plugin: plugin}
 	a.panel.mu.Unlock()
+	a.savePanel()
 	a.panelChanged()
 	return nil
 }
@@ -90,6 +94,7 @@ func (a *App) removeTask(plugin, id string) error {
 		}
 	}
 	a.panel.mu.Unlock()
+	a.savePanel()
 	a.panelChanged()
 	return nil
 }
@@ -111,6 +116,7 @@ func (a *App) dropPluginTasks(plugin string) {
 	delete(a.panel.byPlug, plugin)
 	a.panel.mu.Unlock()
 	if had {
+		a.savePanel()
 		a.panelChanged()
 	}
 }
@@ -175,6 +181,8 @@ func (a *App) PanelTasks() []PanelTask {
 }
 
 func (a *App) panelChanged() {
+	// Other devices show the panel too (ADR 0019 决定 1).
+	a.broadcastStateChanged("panel")
 	if a.OnPanelTasks != nil {
 		a.OnPanelTasks()
 	}
