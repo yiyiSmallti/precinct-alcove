@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.1.24
+
+- Windows 上后台常驻运行时也能开终端会话。
+
 ## 0.1.23
 
 - 新增「设置 › Agent」：列出这台电脑上装的编程 Agent（Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode 等）和版本，可以一键安装、更新、卸载。
