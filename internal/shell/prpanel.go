@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 )
 
 // How often the side panel reads the session's pull request again: soon
@@ -20,52 +19,123 @@ const (
 	prEveryDone    = 10 * time.Minute
 )
 
+// prState is what the panel knows of a terminal session's pull request:
+// the one it is linked to (App.SessionPRLink, read once), and the latest
+// read of it, every every; err is why that read failed. wake redraws when
+// the next read is due, so a session nobody touches still refreshes.
+type prState struct {
+	linkRead bool
+	linkURL  string
+	linkNum  int
+	pr       *forge.PR
+	at       time.Time
+	busy     bool
+	err      string
+	every    time.Duration
+	wake     *time.Timer
+}
+
+// prDir is the folder the session's pull request is looked up in: its own
+// on this computer, a local terminal session's or one the resident host on
+// this computer runs; "" for a task or another device's session.
+func (s *Shell) prDir(v *wsView, tk *taskView) string {
+	switch {
+	case !tk.isTerminal():
+		return ""
+	case tk.term != nil && tk.term.dir != "":
+		return tk.term.dir
+	case tk.term != nil || s.showsHost():
+		return terminalDir(v, tk)
+	}
+	return ""
+}
+
+// prLink is the number of the pull request the session is linked to, 0
+// when none is.
+func (s *Shell) prLink(v *wsView, tk *taskView) int {
+	p := &tk.pr
+	if !p.linkRead {
+		p.linkURL, p.linkNum = s.App.SessionPRLink(v.ws.ID, tk.meta.ID)
+		p.linkRead = true
+	}
+	return p.linkNum
+}
+
 // refreshPR reads the pull request of the session's branch in the
 // background, and links the session to it the first time it is found: the
 // session then keeps it once the branch is merged and gone.
 func (s *Shell) refreshPR(v *wsView, tk *taskView) {
-	ts := tk.term
-	every := ts.prEvery
+	p := &tk.pr
+	dir := s.prDir(v, tk)
+	if dir == "" {
+		return
+	}
+	s.prLink(v, tk)
+	every := p.every
 	if every == 0 {
 		every = prEveryNone
 	}
-	if ts.prBusy || (!ts.prAt.IsZero() && time.Since(ts.prAt) < every) || ts.dir == "" {
+	if p.busy || (!p.at.IsZero() && time.Since(p.at) < every) {
 		return
 	}
-	ts.prBusy = true
-	ws, dir, known := v.ws.ID, ts.dir, ""
-	if p := tk.meta.PullRequest; p != nil {
-		known = p.URL
-	}
+	p.busy = true
+	ws, id, known := v.ws.ID, tk.meta.ID, p.linkURL
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		pr, err := s.App.SessionPullRequest(ctx, ws, dir, known)
 		cancel()
+		var linkErr error
+		linked := err == nil && pr != nil && pr.URL != "" && pr.URL != known
+		if linked {
+			linkErr = s.App.LinkSessionPR(ws, id, pr.URL, pr.Number)
+		}
 		s.post(func() {
-			ts.prBusy, ts.prAt = false, time.Now()
-			if err != nil {
-				ts.prErr, ts.prEvery = describe(err), prEveryOpen
-				return
-			}
-			ts.pr, ts.prErr = pr, ""
+			p.busy, p.at = false, time.Now()
 			switch {
+			case err != nil:
+				p.err, p.every = describe(err), prEveryOpen
 			case pr == nil:
-				ts.prEvery = prEveryNone
-			case pr.State != "open":
-				ts.prEvery = prEveryDone
-			case pr.ChecksState() == "pending":
-				ts.prEvery = prEveryPending
+				p.pr, p.err, p.every = nil, "", prEveryNone
 			default:
-				ts.prEvery = prEveryOpen
+				p.pr, p.err = pr, ""
+				switch {
+				case pr.State != "open":
+					p.every = prEveryDone
+				case pr.ChecksState() == "pending":
+					p.every = prEveryPending
+				default:
+					p.every = prEveryOpen
+				}
 			}
-			// A session removed meanwhile is not saved again: that would
-			// bring it back past its removal.
-			if pr != nil && pr.URL != "" && v.tasks[tk.meta.ID] == tk && (tk.meta.PullRequest == nil || tk.meta.PullRequest.URL != pr.URL) {
-				tk.meta.PullRequest = &tasks.PullRequest{URL: pr.URL, Number: pr.Number}
-				s.saveTask(v, tk)
+			if linked {
+				if linkErr != nil {
+					p.err = "无法保存会话和 PR 的关联：" + describe(linkErr)
+				} else {
+					p.linkURL, p.linkNum = pr.URL, pr.Number
+				}
 			}
+			if p.wake != nil {
+				p.wake.Stop()
+			}
+			p.wake = time.AfterFunc(p.every+time.Second, func() { s.post(func() {}) })
 		})
 	}()
+}
+
+// prPanel is the side panel of a session the resident host runs: only its
+// pull request, beside body, while there is one to show.
+func (s *Shell) prPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, body func()) {
+	s.refreshPR(v, tk)
+	if !s.homePanelShown(v) || (tk.pr.pr == nil && tk.pr.err == "") {
+		body()
+		return
+	}
+	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
+		ui.Column(c).Key("pr-panel").Width(homePanelW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+			s.prCard(c, pal, v, tk)
+		})
+	})
 }
 
 // prStateWord is a pull request's state as the panel words it, and its mark.
@@ -109,10 +179,10 @@ func checkMark(state string) mark {
 // it merges, its checks and its comments; nothing while the session's
 // branch has none.
 func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	ts := tk.term
+	p := &tk.pr
 	s.refreshPR(v, tk)
-	pr := ts.pr
-	if pr == nil && ts.prErr == "" {
+	pr := p.pr
+	if pr == nil && p.err == "" {
 		return
 	}
 	t := c.Theme()
@@ -121,8 +191,8 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		title = fmt.Sprintf("拉取请求 #%d", pr.Number)
 	}
 	cardHead(c, pal, icBranch, title, func() {
-		if iconButton(c, pal, icReload, "刷新拉取请求", false).Size(26, 26).Clicked() && !ts.prBusy {
-			ts.prAt = time.Time{}
+		if iconButton(c, pal, icReload, "刷新拉取请求", false).Size(26, 26).Clicked() && !p.busy {
+			p.at = time.Time{}
 		}
 		if pr != nil && pr.URL != "" && iconButton(c, pal, icOpen, "在浏览器打开", false).Size(26, 26).Clicked() {
 			go openURL(pr.URL)
@@ -131,8 +201,8 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.Column(c).Key("pr-card").MaxHeight(320).Children(func() {
 		ui.Scroll(c).Children(func() {
 			ui.Column(c).Padding(10, 14, 12).Gap(10).Children(func() {
-				if ts.prErr != "" {
-					ui.Text(c, "读取失败："+ts.prErr).FontSize(12).TextColor(t.Danger).LineHeight(1.45).Selectable()
+				if p.err != "" {
+					ui.Text(c, "读取失败："+p.err).FontSize(12).TextColor(t.Danger).LineHeight(1.45).Selectable()
 				}
 				if pr == nil {
 					return

@@ -49,20 +49,10 @@ type Task struct {
 	// HandedTo is the task another agent took this one over in (切换
 	// Agent 继续): the task takes no more input, the new one goes on in
 	// the same folder or worktree. HandedFrom is the other way round.
-	HandedTo   string `json:"handedTo,omitempty"`
-	HandedFrom string `json:"handedFrom,omitempty"`
-	// PullRequest is the pull request found for the session's branch: kept
-	// so the side panel goes on showing it once the branch is merged and
-	// gone, or the session's folder moved to another branch.
-	PullRequest *PullRequest `json:"pullRequest,omitempty"`
-	CreatedAt   time.Time    `json:"createdAt"`
-	UpdatedAt   time.Time    `json:"updatedAt"`
-}
-
-// PullRequest is the pull request a session is linked to.
-type PullRequest struct {
-	URL    string `json:"url"`
-	Number int    `json:"number,omitempty"`
+	HandedTo   string    `json:"handedTo,omitempty"`
+	HandedFrom string    `json:"handedFrom,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 // RuntimeTerminal is the Runtime of a terminal session: no runtime runs it.

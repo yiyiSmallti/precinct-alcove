@@ -74,8 +74,8 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		if tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
-		if pr := tk.meta.PullRequest; pr != nil && pr.Number > 0 {
-			tag(c, pal, fmt.Sprintf("PR #%d", pr.Number))
+		if n := s.prLink(v, tk); n > 0 {
+			tag(c, pal, fmt.Sprintf("PR #%d", n))
 		}
 	}, func() {
 		if termsess.Rich(meta.Program) && ts.unreadable == "" {

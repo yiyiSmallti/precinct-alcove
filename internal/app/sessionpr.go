@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -50,4 +53,49 @@ func userGH(ctx context.Context) string {
 		userGHCache.path, userGHCache.at = FindGH(ctx), time.Now()
 	}
 	return userGHCache.path
+}
+
+// The pull request each session is linked to, by workspace and task: this
+// Alcove's own record (session-prs.json), so a window on a resident host
+// keeps its links without writing the host's task list. A link outlives the
+// branch: once merged and deleted, the session still shows its PR.
+type sessionPRLink struct {
+	URL    string `json:"url"`
+	Number int    `json:"number,omitempty"`
+}
+
+// sessionPRsMu serializes the file's writes; reads go to the file, a few a
+// minute while a session shows.
+var sessionPRsMu sync.Mutex
+
+func (a *App) sessionPRFile() string { return filepath.Join(a.cfg.DataDir, "session-prs.json") }
+
+func (a *App) sessionPRsLocked() map[string]sessionPRLink {
+	m := map[string]sessionPRLink{}
+	if b, err := os.ReadFile(a.sessionPRFile()); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// SessionPRLink is the URL and number of the pull request the session is
+// linked to; "" when none is.
+func (a *App) SessionPRLink(wsID, task string) (string, int) {
+	sessionPRsMu.Lock()
+	defer sessionPRsMu.Unlock()
+	l := a.sessionPRsLocked()[wsID+"\x00"+task]
+	return l.URL, l.Number
+}
+
+// LinkSessionPR links the session to the pull request at url.
+func (a *App) LinkSessionPR(wsID, task, url string, number int) error {
+	sessionPRsMu.Lock()
+	defer sessionPRsMu.Unlock()
+	m := a.sessionPRsLocked()
+	m[wsID+"\x00"+task] = sessionPRLink{URL: url, Number: number}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(a.sessionPRFile(), b)
 }

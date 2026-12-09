@@ -20,6 +20,7 @@ package shell
 // screenshots (or under ALCOVE_PR_PANEL_REPORT).
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"image/png"
@@ -79,9 +80,21 @@ func (f *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/git/api/v1/version":
 		v = map[string]any{"version": "1.22.3"}
 	case "/git/api/v1/repos/acme/app/pulls":
-		list := []any{other}
-		if f.listed {
-			list = append(list, pull)
+		// As Gitea pages: open #7 behind #3 on page 2, and once the
+		// branch has it, an older closed #5 of the same branch.
+		list := []any{}
+		switch q := r.URL.Query(); q.Get("state") + "/" + q.Get("page") {
+		case "open/1":
+			list = append(list, other)
+		case "open/2":
+			if f.listed && !f.merged {
+				list = append(list, pull)
+			}
+		case "closed/1":
+			if f.listed {
+				list = append(list, map[string]any{"number": 5, "title": "旧的尝试", "html_url": "BASE/acme/app/pulls/5", "state": "closed",
+					"head": map[string]any{"ref": "feature/greet", "sha": "old", "repo": map[string]any{"full_name": "acme/app"}}, "base": map[string]any{"ref": "main"}})
+			}
 		}
 		v = list
 	case "/git/api/v1/repos/acme/app/pulls/7":
@@ -155,7 +168,7 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 		fg.mu.Lock()
 		calls := strings.Join(fg.calls, "\n")
 		fg.mu.Unlock()
-		body := fmt.Sprintf("# 终端会话侧栏「拉取请求」：Gitea\n\n%s/%s · %s\n\n复现：`go test -p 2 -tags e2e ./internal/shell -run '^TestSessionPRPanelGiteaEndToEnd$' -count=1 -v`。临时仓库的 origin 是替身 Gitea（子路径 /git，仓库 acme/app），仓库里配了 useHttpPath、只对完整路径 git/acme/app.git 答 member/tok-e2e 的 git 凭据助手；替身 Gitea 没带这份凭据的请求一律 401。走侧栏自己的 refreshPR、forge.Lookup 和绘制。\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n%s\n\n替身 Gitea 收到的请求：\n\n```\n%s\n```\n",
+		body := fmt.Sprintf("# 终端会话侧栏「拉取请求」：Gitea\n\n%s/%s · %s\n\n复现：`go test -p 2 -tags e2e ./internal/shell -run '^TestSessionPRPanelGiteaEndToEnd$' -count=1 -v`。临时仓库的 origin 是替身 Gitea（子路径 /git，仓库 acme/app），origin 带账号 member，仓库里配了 useHttpPath、只对完整路径 git/acme/app.git 和账号 member 答 tok-e2e 的 git 凭据助手；替身 Gitea 没带这份凭据的请求一律 401。走侧栏自己的 refreshPR、forge.Lookup 和绘制。\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n%s\n\n替身 Gitea 收到的请求：\n\n```\n%s\n```\n",
 			runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339), strings.Join(lines, "\n"), calls)
 		os.WriteFile(filepath.Join(report, "session-pr-panel.md"), []byte(body), 0o644)
 	}()
@@ -179,11 +192,12 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 	must(os.WriteFile(filepath.Join(repo, "greet.go"), []byte("package app\n"), 0o644))
 	git("add", ".")
 	git("commit", "-qm", "init")
-	git("remote", "add", "origin", srv.URL+"/git/acme/app.git")
+	// The account in the URL, as a member's clone of a Gitea may have it.
+	git("remote", "add", "origin", strings.Replace(srv.URL, "http://", "http://member@", 1)+"/git/acme/app.git")
 	// Scoped to the remote's whole path, sub-path included, as a push with
 	// useHttpPath stores it: any other path gets nothing.
 	git("config", "credential.useHttpPath", "true")
-	git("config", "credential.helper", "!f() { test \"$1\" = get && grep -qx path=git/acme/app.git && echo username=member && echo password=tok-e2e; }; f")
+	git("config", "credential.helper", "!f() { test \"$1\" = get || return; in=$(cat); echo \"$in\" | grep -qx path=git/acme/app.git && echo \"$in\" | grep -qx username=member && echo username=member && echo password=tok-e2e; }; f")
 	git("checkout", "-q", "-b", "feature/greet")
 
 	data := filepath.Join(work, "data")
@@ -230,15 +244,13 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 	// refresh asks the panel to read again now and waits for the answer.
 	refresh := func() error {
 		s.mu.Lock()
-		if tk().term != nil {
-			tk().term.prAt = time.Time{}
-		}
+		tk().pr.at = time.Time{}
 		s.mu.Unlock()
 		for deadline := time.Now().Add(time.Minute); ; {
 			tt.Frame()
 			s.mu.Lock()
-			ts := tk().term
-			done := ts != nil && !ts.prBusy && !ts.prAt.IsZero()
+			p := &tk().pr
+			done := !p.busy && !p.at.IsZero()
 			s.mu.Unlock()
 			if done {
 				tt.Frame()
@@ -255,7 +267,7 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 		got := screen()
 		for _, w := range texts {
 			if !strings.Contains(got, w) {
-				return fmt.Errorf("%q is not on screen; panel error %q", w, tk().term.prErr)
+				return fmt.Errorf("%q is not on screen; panel error %q", w, tk().pr.err)
 			}
 		}
 		return nil
@@ -263,8 +275,8 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 
 	// 1. The branch has no pull request yet: no card, no link.
 	err = refresh()
-	if err == nil && (strings.Contains(screen(), "拉取请求") || tk().meta.PullRequest != nil) {
-		err = fmt.Errorf("a card or a link without a pull request (err %q)", tk().term.prErr)
+	if u, _ := a.SessionPRLink(ws.ID, id); err == nil && (strings.Contains(screen(), "拉取请求") || u != "") {
+		err = fmt.Errorf("a card or a link without a pull request (err %q)", tk().pr.err)
 	}
 	step("分支还没有 PR：侧栏没有「拉取请求」卡片，会话没有关联", err, shot("01-no-pr"))
 
@@ -277,11 +289,11 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 		err = want("拉取请求 #7", "给问候加上名字", "检查中", "feature/greet → main", "检查 0/1 通过", "ci / test", "评论（2）", "看起来不错，等 CI", "批准", "PR #7")
 	}
 	if err == nil {
-		if p := tk().meta.PullRequest; p == nil || p.Number != 7 || !strings.HasSuffix(p.URL, "/git/acme/app/pulls/7") {
-			err = fmt.Errorf("session link %+v", p)
+		if u, n := a.SessionPRLink(ws.ID, id); n != 7 || !strings.HasSuffix(u, "/git/acme/app/pulls/7") {
+			err = fmt.Errorf("session link %q #%d", u, n)
 		}
 	}
-	step("PR 开出后：按分支找到 #7（跳过别的分支的 #3），显示标题、分支、「检查中」、检查和评论，标题栏出现「PR #7」，会话关联到它", err, shot("02-open-ci-running"))
+	step("PR 开出后：按分支找到第 2 页上打开的 #7（跳过别的分支的 #3，也不取同分支已关闭的旧 #5），显示标题、分支、「检查中」、检查和评论，标题栏出现「PR #7」，会话关联到它", err, shot("02-open-ci-running"))
 
 	// 3. CI passed, a reviewer asked for changes on a line.
 	fg.mu.Lock()
@@ -316,10 +328,10 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 	if err == nil {
 		err = want("已合并", "PR #7")
 	}
-	if got, ok := a.Tasks.Get(ws.ID, id); err == nil && (!ok || got.PullRequest == nil || got.PullRequest.Number != 7) {
-		err = fmt.Errorf("saved task %+v", got.PullRequest)
+	if u, n := a.SessionPRLink(ws.ID, id); err == nil && n != 7 {
+		err = fmt.Errorf("saved link %q #%d", u, n)
 	}
-	step("重启 Alcove 后：任务记录里存着 PR 链接，侧栏照样显示 #7「已合并」", err, shot("05-after-restart"))
+	step("重启 Alcove 后：session-prs.json 里存着会话和 PR 的关联，侧栏照样显示 #7「已合并」", err, shot("05-after-restart"))
 
 	fg.mu.Lock()
 	bad := fg.badAuth
@@ -329,4 +341,152 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 		authErr = fmt.Errorf("%d request(s) without the member's credential", bad)
 	}
 	step("每个 API 请求都带着成员自己的 git 凭据（Basic member/tok-e2e），没有弹提示", authErr, "")
+}
+
+// A window attached to a resident host on this computer (ADR 0017 第 2
+// 期): the host runs the terminal session, the window looks its pull
+// request up in the session's folder, shows it beside the host's screen and
+// keeps the link in its own data, not the host's task list. Failure modes:
+// the host session never looks its pull request up (no panel there); the
+// link is written to the host's tasks; another device's session is looked
+// up on this computer. Writes e2e/report/session-pr-panel-host.md.
+func TestSessionPRPanelResidentHostEndToEnd(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := os.Getenv("ALCOVE_PR_PANEL_REPORT")
+	if report == "" {
+		report = filepath.Join("..", "..", "e2e", "report")
+	}
+	must(os.MkdirAll(filepath.Join(report, "session-pr-panel"), 0o755))
+	var lines []string
+	step := func(name string, err error, shot string) {
+		t.Helper()
+		res, detail := "PASS", ""
+		if err != nil {
+			res, detail = "FAIL", err.Error()
+			t.Errorf("%s: %v", name, err)
+		}
+		if shot != "" {
+			detail = strings.TrimSpace(detail + " ![](session-pr-panel/" + shot + ")")
+		}
+		lines = append(lines, fmt.Sprintf("| %s | %s | %s |", name, res, strings.ReplaceAll(detail, "|", "/")))
+	}
+	defer func() {
+		body := fmt.Sprintf("# 常驻宿主上的终端会话：侧栏「拉取请求」\n\n%s/%s · %s\n\n复现：`go test -p 2 -tags e2e ./internal/shell -run '^TestSessionPRPanelResidentHostEndToEnd$' -count=1 -v`。真实常驻宿主（ServeWindows）和挂上去的窗口（UseHost），宿主里开 shell 会话；会话文件夹的 origin 是替身 Gitea，凭据同本地那条用例。\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n%s\n",
+			runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339), strings.Join(lines, "\n"))
+		os.WriteFile(filepath.Join(report, "session-pr-panel-host.md"), []byte(body), 0o644)
+	}()
+
+	fg := &fakeGitea{check: "success", listed: true}
+	srv := httptest.NewServer(fg)
+	defer srv.Close()
+	work := t.TempDir()
+	gitconfig := filepath.Join(work, "gitconfig")
+	must(os.WriteFile(gitconfig, nil, 0o644))
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("SHELL", "/bin/sh")
+	dir := filepath.Join(work, "宿主项目")
+	must(os.MkdirAll(dir, 0o755))
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	must(os.WriteFile(filepath.Join(dir, "greet.go"), []byte("package app\n"), 0o644))
+	git("add", ".")
+	git("commit", "-qm", "init")
+	git("remote", "add", "origin", strings.Replace(srv.URL, "http://", "http://member@", 1)+"/git/acme/app.git")
+	git("config", "credential.useHttpPath", "true")
+	git("config", "credential.helper", "!f() { test \"$1\" = get || return; in=$(cat); echo \"$in\" | grep -qx path=git/acme/app.git && echo \"$in\" | grep -qx username=member && echo username=member && echo password=tok-e2e; }; f")
+	git("checkout", "-q", "-b", "feature/greet")
+
+	data := filepath.Join(work, "data")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	relay := app.NewUIRelay()
+	host, err := app.New(app.Config{DataDir: data, Secrets: &memSecrets{m: map[string][]byte{}}, SidecarUI: relay})
+	must(err)
+	relay.App = host
+	terms := app.NewHostTerminals(host)
+	host.Terminals = terms
+	defer terms.HangUp()
+	must(host.Start(ctx))
+	defer host.Close()
+	must(host.ServeWindows(ctx))
+	ws, err := host.Workspaces.Create("宿主项目", dir)
+	must(err)
+	win, err := app.New(app.Config{DataDir: filepath.Join(data, "host", "window"), Secrets: &memSecrets{m: map[string][]byte{}}})
+	must(err)
+	must(win.Start(ctx))
+	defer win.Close()
+	s := New(win)
+	s.Load()
+	t.Cleanup(s.inboxSaves.Wait)
+	t.Cleanup(s.saves.pending.Wait)
+	must(s.UseHost(func(ctx context.Context) (string, error) { return win.AttachHost(ctx, data) }))
+	tt := ui.NewTester(s.View, 1280, 860)
+	wait := func(what string, cond func() bool) error {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(30 * time.Millisecond) {
+			tt.Frame()
+			s.mu.Lock()
+			ok := cond()
+			s.mu.Unlock()
+			if ok {
+				tt.Frame()
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("timed out waiting for %s", what)
+			}
+		}
+	}
+	must(wait("the host's workspace", func() bool { return s.showsHost() && s.views[ws.ID] != nil }))
+	s.mu.Lock()
+	s.newTerminal(s.views[ws.ID], "shell", false, "")
+	s.mu.Unlock()
+	id := ""
+	must(wait("the host session in the window", func() bool {
+		if infos := terms.RemoteTerminalInfos(); len(infos) == 1 {
+			id = infos[0].SessionID
+		}
+		return id != "" && s.views[ws.ID].current == id && s.views[ws.ID].tasks[id] != nil
+	}))
+	err = wait("the pull request", func() bool {
+		tk := s.views[ws.ID].tasks[id]
+		return tk.pr.pr != nil || tk.pr.err != ""
+	})
+	if err == nil {
+		for _, w := range []string{"拉取请求 #7", "给问候加上名字", "已批准，可合并", "检查 1/1 通过", "在常驻宿主上运行", "PR #7"} {
+			if !tt.HasText(w) {
+				err = fmt.Errorf("%q is not on screen; panel error %q", w, s.views[ws.ID].tasks[id].pr.err)
+				break
+			}
+		}
+	}
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	f, ferr := os.Create(filepath.Join(report, "session-pr-panel", "06-resident-host.png"))
+	must(ferr)
+	must(png.Encode(f, tt.Image()))
+	must(f.Close())
+	step("宿主上的 shell 会话：窗口在会话文件夹里查到 #7，宿主终端画面旁边显示「拉取请求」，标题栏有「PR #7」", err, "06-resident-host.png")
+
+	u, n := win.SessionPRLink(ws.ID, id)
+	hu, _ := host.SessionPRLink(ws.ID, id)
+	var linkErr error
+	if n != 7 || hu != "" {
+		linkErr = fmt.Errorf("window link %q #%d, host link %q", u, n, hu)
+	}
+	if b, rerr := os.ReadFile(host.Tasks.Path); rerr == nil && strings.Contains(string(b), "pulls/7") {
+		linkErr = fmt.Errorf("the host's task list got the link")
+	}
+	step("关联存在窗口自己的数据里（host/window/session-prs.json），没写进宿主的任务列表", linkErr, "")
 }

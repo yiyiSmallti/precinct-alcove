@@ -149,6 +149,9 @@ type remote struct {
 	// path is the remote's path as it is, a deployment's sub-path and
 	// .git included: what git's credential helpers saw on a push.
 	path string
+	// user is the account an https origin names (https://user@host/...):
+	// the credential helpers pick that account's credential.
+	user string
 	ssh  bool
 }
 
@@ -160,10 +163,13 @@ func parseRemote(raw string) (remote, error) {
 	var path string
 	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
 		r.scheme, r.host, path = u.Scheme, u.Host, u.Path
+		if u.User != nil {
+			r.user = u.User.Username()
+		}
 		if u.Scheme == "ssh" || u.Scheme == "git" {
 			// ssh://git@host:2222/owner/name: the web side is https on
 			// the bare host.
-			r.ssh, r.scheme, r.host = true, "https", u.Hostname()
+			r.ssh, r.scheme, r.host, r.user = true, "https", u.Hostname(), ""
 		}
 	} else if m := scpRemote.FindStringSubmatch(raw); m != nil && !strings.Contains(m[1], `\`) {
 		r.ssh, r.scheme, r.host, path = true, "https", m[1], "/"+m[2]

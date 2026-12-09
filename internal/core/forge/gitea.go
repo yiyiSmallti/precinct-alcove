@@ -95,7 +95,11 @@ func credential(ctx context.Context, dir string, r remote) (string, string) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "credential", "fill")
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GCM_INTERACTIVE=never")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("protocol=%s\nhost=%s\npath=%s\n\n", r.scheme, r.host, r.path))
+	in := fmt.Sprintf("protocol=%s\nhost=%s\npath=%s\n", r.scheme, r.host, r.path)
+	if r.user != "" {
+		in += "username=" + r.user + "\n"
+	}
+	cmd.Stdin = strings.NewReader(in + "\n")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", ""
@@ -205,24 +209,16 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 			return nil, err
 		}
 	} else {
-		found := false
-		full := strings.ToLower(g.owner + "/" + g.name)
-		for page := 1; page <= 5 && !(found && p.State == "open"); page++ {
-			var list []giteaPull
-			if err := g.get(ctx, fmt.Sprintf("%s/pulls?state=all&sort=recentupdate&limit=50&page=%d", g.repoPath(), page), &list); err != nil {
-				return nil, err
-			}
-			for _, x := range list {
-				if x.Head.Ref != branch || (x.Head.Repo != nil && strings.ToLower(x.Head.Repo.FullName) != full) {
-					continue
-				}
-				if !found || (x.State == "open" && p.State != "open") {
-					p, found = x, true
-				}
-			}
-			if len(list) < 50 {
-				break
-			}
+		// Open ones first, every page: an open pull request behind many
+		// more recently updated ones is still the branch's, ahead of a
+		// closed one of the same branch.
+		var found bool
+		var err error
+		if p, found, err = g.find(ctx, "open", branch); err == nil && !found {
+			p, found, err = g.find(ctx, "closed", branch)
+		}
+		if err != nil {
+			return nil, err
 		}
 		if !found {
 			return nil, nil
@@ -354,6 +350,27 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 	}
 	sortComments(out.Comments)
 	return out, nil
+}
+
+// find is the most recently updated pull request in state whose head is
+// branch of this repository, reading page after page to an empty one.
+func (g *gitea) find(ctx context.Context, state, branch string) (giteaPull, bool, error) {
+	full := strings.ToLower(g.owner + "/" + g.name)
+	for page := 1; page <= 100; page++ {
+		var list []giteaPull
+		if err := g.get(ctx, fmt.Sprintf("%s/pulls?state=%s&sort=recentupdate&limit=50&page=%d", g.repoPath(), state, page), &list); err != nil {
+			return giteaPull{}, false, err
+		}
+		if len(list) == 0 {
+			return giteaPull{}, false, nil
+		}
+		for _, x := range list {
+			if x.Head.Ref == branch && (x.Head.Repo == nil || strings.ToLower(x.Head.Repo.FullName) == full) {
+				return x, true, nil
+			}
+		}
+	}
+	return giteaPull{}, false, fmt.Errorf("Gitea 上 %s/%s 的 PR 超过 100 页，没找到分支 %s 的", g.owner, g.name, branch)
 }
 
 // giteaCheck maps a commit status (pending, success, error, failure,
