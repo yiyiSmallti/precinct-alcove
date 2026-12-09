@@ -107,9 +107,12 @@ type termState struct {
 	tail        *termsess.Tail
 	rec         *termsess.Records
 	dir         string // where the program runs
-	stop        chan struct{}
-	gen         int // counts launches; callbacks of an earlier one are dropped
-	starts      int // programs started, for the e2e's pid check
+	// exited is closed once the running program's process exited (wait
+	// off the UI thread); set with term.
+	exited func() <-chan struct{}
+	stop   chan struct{}
+	gen    int // counts launches; callbacks of an earlier one are dropped
+	starts int // programs started, for the e2e's pid check
 
 	launching bool
 	started   time.Time
@@ -585,6 +588,13 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	ts.term, ts.hooks, ts.hist = term, server, nil
+	// What says the program itself is gone: the pseudo-terminal's process
+	// where Alcove runs it, else MyGo's terminal (Windows).
+	if conn != nil {
+		ts.exited = conn.Exited
+	} else {
+		ts.exited = term.Done
+	}
 	ts.starts++
 	ts.started = time.Now()
 	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
@@ -604,7 +614,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		s.App.BroadcastTerminalStateChanged("terminal.started")
 	}
 	if !termsess.Rich(meta.Program) && meta.Program != termsess.Shell {
-		go s.watchSettle(tk, gen, ts.stop)
+		go s.watchSettle(v, tk, gen, ts.stop)
 	}
 	if termsess.Rich(meta.Program) {
 		go s.followTranscript(v, tk, gen, ts.stop)
@@ -702,7 +712,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 // watchSettle counts the session of an agent Alcove has no hooks for as
 // started once its screen has drawn and stayed still a moment: its input
 // is up then, and a message can be pasted.
-func (s *Shell) watchSettle(tk *taskView, gen int, stop chan struct{}) {
+func (s *Shell) watchSettle(v *wsView, tk *taskView, gen int, stop chan struct{}) {
 	const still = 1500 * time.Millisecond
 	deadline := time.Now().Add(30 * time.Second)
 	last, since := "", time.Time{}
@@ -732,6 +742,8 @@ func (s *Shell) watchSettle(tk *taskView, gen int, stop chan struct{}) {
 				last, since = screen, time.Now()
 			case time.Since(since) >= still || time.Now().After(deadline):
 				ts.sessionStarted, done = true, true
+				// A phone watching it waits for this to send (Ready).
+				s.notifyTerminalRemote(v, tk, false)
 			}
 		})
 		if done {

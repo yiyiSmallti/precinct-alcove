@@ -49,11 +49,14 @@ const fakeAgent = `#!/bin/sh
 n=$(basename "$0")
 d="$FAKE_TERM_DIR"
 printf '%s\n' "$PWD" >> "$d/$n.cwd"
+# A stubborn one ignores the hang-up and goes on a while.
+stubborn=; [ -f "$d/$n.stubborn" ] && { stubborn=1; trap '' HUP; echo $$ > "$d/$n.pid"; }
 for a in "$@"; do printf '%s\n' "$a" >> "$d/$n.argv"; done
 printf -- '---\n' >> "$d/$n.argv"
 echo "$n ready (fake agent): edited README.md, tests still to run"
 printf '%s> ' "$n"
 while IFS= read -r line; do printf '%s\n' "$line" >> "$d/$n.input"; printf '%s> ' "$n"; done
+[ -n "$stubborn" ] && sleep 20
 `
 
 const fakeNPM = `#!/bin/sh
@@ -411,6 +414,19 @@ func TestAgentsEndToEnd(t *testing.T) {
 		s.hangUp(v, linkedTo)
 	}
 	s.mu.Unlock()
+	// A terminal that went on as a task (转成任务) is not handed over while
+	// that task works: the task would go on beside the new agent.
+	s.mu.Lock()
+	busy := s.addTask(v, tasks.Task{ID: "chat-busy", Title: "转成任务后在跑", Runtime: "claude-code-native"})
+	busy.session.Status = "running"
+	exitedTerm := s.addTask(v, tasks.Task{ID: "term-busy", Title: "转成任务后在跑", Runtime: tasks.RuntimeTerminal,
+		Terminal: &tasks.Terminal{Program: termsess.Claude, Task: busy.meta.ID, Exited: true}})
+	busyWhy := s.switchBlocked(exitedTerm)
+	s.mu.Unlock()
+	if err == nil && !strings.Contains(busyWhy, "转成的任务正在执行") {
+		err = fmt.Errorf("a terminal whose task runs could be handed over (%q)", busyWhy)
+	}
+
 	// Alcove quit halfway through a handover: read back, the task is its
 	// own again, in the store too (the phone and the host read it there).
 	interrupted := tasks.Task{ID: "chat-interrupted", Title: "交接到一半退出", Runtime: "index", HandedTo: "-"}
@@ -428,7 +444,7 @@ func TestAgentsEndToEnd(t *testing.T) {
 			return ok && saved.HandedTo == ""
 		})
 	}
-	r.step("拦下", "手机发给已交接任务的消息被宿主拒收、快照带 handedTo；正在启动的任务不能切换；取消不了正在跑的一轮时不交接、原任务恢复；从任务「在终端里打开」的终端切换时，那个任务一起交出、不再收消息；交接到一半退出的任务重开后在存档里也复原", err)
+	r.step("拦下", "手机发给已交接任务的消息被宿主拒收、快照带 handedTo；正在启动的任务不能切换；取消不了正在跑的一轮时不交接、原任务恢复；从任务「在终端里打开」的终端切换时，那个任务一起交出、不再收消息；交接到一半退出的任务重开后在存档里也复原；转成任务的终端在那个任务执行时不能切换", err)
 
 	// 7. And on again, from qwen's terminal to Claude Code: qwen is hung
 	// up, its screen goes in the brief.
@@ -463,6 +479,53 @@ func TestAgentsEndToEnd(t *testing.T) {
 		}
 	}
 	r.step("再切换", "终端里的 Qwen Code › 更多 › 切换 Agent 继续 › Claude Code：qwen 先挂断，claude 收到带 qwen 屏幕内容的交接说明", err, shot("switched-to-claude"), "fake/claude.input")
+
+	// 8. A program that ignores the hang-up keeps the folder until it is
+	// killed: the new agent starts only once it is gone.
+	must(os.WriteFile(filepath.Join(fake, "qwen.stubborn"), nil, 0o644))
+	s.mu.Lock()
+	stubborn := s.newTerminal(v, "qwen", false, "")
+	s.mu.Unlock()
+	err = nil
+	if stubborn == nil {
+		err = errors.New("no stubborn qwen session")
+	} else {
+		err = wait("stubborn qwen draws", func() bool {
+			return stubborn.term != nil && stubborn.term.term != nil && stubborn.term.sessionStarted && fakeLog("qwen.pid") != ""
+		})
+	}
+	var after *taskView
+	var took time.Duration
+	if err == nil {
+		at := time.Now()
+		s.mu.Lock()
+		s.switchAgent(v, stubborn, draftTerminal+termsess.Claude)
+		s.mu.Unlock()
+		err = wait("claude takes over from the stubborn qwen", func() bool {
+			for _, tk := range v.tasks {
+				if tk.meta.HandedFrom == stubborn.meta.ID {
+					after = tk
+				}
+			}
+			return after != nil
+		})
+		took = time.Since(at)
+	}
+	if err == nil {
+		pid := strings.TrimSpace(fakeLog("qwen.pid"))
+		if exec.Command("kill", "-0", pid).Run() == nil {
+			err = fmt.Errorf("claude started while the stubborn qwen (%s) still ran", pid)
+		} else if took < 2*time.Second {
+			err = fmt.Errorf("claude started after %v, before the hang-up's kill", took)
+		}
+	}
+	os.Remove(filepath.Join(fake, "qwen.stubborn"))
+	r.step("不退出", "终端里的程序挂断后不退出（忽略 SIGHUP）：约 2 秒后被强制结束，新 Agent 等它真的退出后才启动", err)
+	s.mu.Lock()
+	if after != nil && after.term != nil && after.term.term != nil {
+		s.hangUp(v, after)
+	}
+	s.mu.Unlock()
 	s.mu.Lock()
 	if claudeTask != nil && claudeTask.term != nil && claudeTask.term.term != nil {
 		s.hangUp(v, claudeTask)

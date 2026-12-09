@@ -66,11 +66,32 @@ func (s *Shell) switchBlocked(tk *taskView) string {
 		// A launch or stop under way would land after the handover: the
 		// old agent would start, or go on, beside the new one.
 		return "正在启动或停止，稍等再切换"
+	}
+	if k := s.linkedTaskOf(tk); k != nil && (k.session.Running() || k.starting || k.stopping) {
+		// The terminal went on as a task (转成任务) that is working now:
+		// handing the terminal over would leave that task running.
+		return "它转成的任务正在执行，等这一轮结束或先停止"
+	}
+	switch {
 	case tk.legacy, tk.meta.Source != "":
 		// A plugin's task (a bot's) goes on as the plugin drives it.
 		return "-"
 	}
 	return ""
+}
+
+// linkedTaskOf is the runtime task a terminal session was turned into or
+// opened from, nil for none.
+func (s *Shell) linkedTaskOf(tk *taskView) *taskView {
+	if !tk.isTerminal() || tk.meta.Terminal.Task == "" {
+		return nil
+	}
+	for _, v := range s.views {
+		if k := v.tasks[tk.meta.Terminal.Task]; k != nil && !k.isTerminal() {
+			return k
+		}
+	}
+	return nil
 }
 
 // switchMenu fills a menu with the agents tk can be handed over to.
@@ -115,9 +136,10 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 		tk.err = s.destTitle(dest) + " 运行时未就绪。"
 		return
 	}
-	if strings.HasPrefix(dest, draftTerminal) {
-		if why := s.layerPending(v, tk); why != "" {
-			tk.err = "没有切换：" + why + "，终端里的 Agent 看不到。先在任务里把它合回文件夹，或者切给运行时（会接着会话层做）。"
+	toTerminal := strings.HasPrefix(dest, draftTerminal)
+	if toTerminal && !tk.session.Running() {
+		if why := s.layerPending(v, tk, false); why != "" {
+			tk.err = layerRefusal(why)
 			return
 		}
 	}
@@ -140,8 +162,12 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 	// terminal is hung up now; a runtime's turn is cancelled below, and the
 	// new task waits until it has ended.
 	running := false
+	var exited func() <-chan struct{}
 	if tk.isTerminal() {
 		if tk.term != nil && tk.term.term != nil {
+			// Hung up is SIGHUP: the program may take a moment to go (it
+			// is killed if it ignores it); the new one waits for it below.
+			exited = tk.term.exited
 			s.hangUp(v, tk)
 		}
 	} else if tk.session.Running() {
@@ -155,14 +181,33 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 	if rt == "" {
 		rt = v.runtimeID
 	}
+	undo := func(why string) {
+		s.post(func() {
+			from.stopping, from.err = false, why
+			s.setHanded(v, from, "")
+		})
+	}
 	go func() {
+		if exited != nil {
+			select {
+			case <-exited():
+			case <-time.After(handoverStopWait / 3):
+				undo("没有切换：终端里的程序挂断后还没退出，原来的 Agent 可能还在改文件。")
+				return
+			}
+		}
 		if running {
 			if err := s.stopForHandover(rt, from); err != nil {
-				s.post(func() {
-					from.stopping, from.err = false, "没有切换："+err.Error()
-					s.setHanded(v, from, "")
-				})
+				undo("没有切换：" + err.Error())
 				return
+			}
+			if toTerminal {
+				// The cancelled turn's edits go back to the folder after it
+				// ends: the terminal agent works there.
+				if why := s.awaitLayerMerged(v, from); why != "" {
+					undo(layerRefusal(why))
+					return
+				}
 			}
 		}
 		h.Git = agents.GitState(context.Background(), h.Dir)
@@ -274,8 +319,11 @@ func (s *Shell) handedNotes(c *ui.Context, pal *palette, v *wsView, tk *taskView
 }
 
 // layerPending says what of tk's edits is only in its session layer, not
-// in the folder; "" when nothing is (or tk has no layer).
-func (s *Shell) layerPending(v *wsView, tk *taskView) string {
+// in the folder; "" when nothing is (or tk has no layer). A turn every
+// merge back has reached carries Pub; an idle task's last turn without an
+// end never sent its prompt, so wrote nothing, unless strict (right after
+// a cancel, when its end is still to be recorded).
+func (s *Shell) layerPending(v *wsView, tk *taskView, strict bool) string {
 	if tk.isTerminal() || tk.meta.Worktree != nil || s.App == nil || s.App.Layers == nil {
 		return ""
 	}
@@ -286,12 +334,42 @@ func (s *Shell) layerPending(v *wsView, tk *taskView) string {
 	switch {
 	case l.Deliver:
 		return "这个任务的改动只在它的会话层里（由插件交付，不合回文件夹）"
-	case l.State == layers.StateMerged, l.State == layers.StateActive && len(l.Turns) == 0:
-		return ""
 	case l.State == layers.StateConflict:
 		return "这个任务合回文件夹时有冲突，改动还在会话层里"
 	case l.State == layers.StateWaiting:
 		return "这个任务的改动在等写权限合回文件夹"
+	case l.State == layers.StateError:
+		return "这个任务的改动没能合回文件夹"
 	}
-	return "这个任务的改动还在会话层里，没合回文件夹"
+	for i, t := range l.Turns {
+		last := i == len(l.Turns)-1
+		switch {
+		case t.End == "" && last && !strict:
+		case t.End == "":
+			return "这个任务这一轮的改动还没合回文件夹"
+		case t.Pub == "":
+			return "这个任务的改动还在会话层里，没合回文件夹"
+		}
+	}
+	return ""
+}
+
+// layerRefusal is the error of a handover to a terminal agent refused by
+// layerPending's why.
+func layerRefusal(why string) string {
+	return "没有切换：" + why + "，终端里的 Agent 看不到。先在任务里把它合回文件夹，或者切给运行时（会接着会话层做）。"
+}
+
+// awaitLayerMerged waits (off the UI thread) until tk's cancelled turn has
+// ended and gone back to the folder; it returns why not when it does not
+// in time.
+func (s *Shell) awaitLayerMerged(v *wsView, tk *taskView) string {
+	deadline := time.Now().Add(handoverStopWait)
+	for {
+		why := s.layerPending(v, tk, true)
+		if why == "" || time.Now().After(deadline) {
+			return why
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
