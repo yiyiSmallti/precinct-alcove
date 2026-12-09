@@ -126,6 +126,14 @@ type Config struct {
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
+	// PromptAckWait is how long a runtime gets to accept a prompt (answer
+	// session/prompt) before the start is given up; zero is
+	// DefaultPromptAckWait.
+	PromptAckWait time.Duration
+	// RemoteSandboxIdle is how long a sandbox opened for another device's
+	// card may sit idle while that home is offline; zero is
+	// DefaultRemoteSandboxIdle.
+	RemoteSandboxIdle time.Duration
 	// TrialWait is how long a test-run case of 造 bot waits for the
 	// trial bot's answer; TrialQuiet ends the wait once answers stop
 	// coming. Zero is DefaultTrialWait, DefaultTrialQuiet.

@@ -149,7 +149,11 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		// created by the prompt.
 		p.Resume(ctx, sessionID)
 	}
-	msg, err := p.PromptText(ctx, sessionID, entry.prompt)
+	// Only the acceptance is waited for, and not forever: callers may
+	// hold a card's or a task's lock meanwhile.
+	pctx, cancel := context.WithTimeout(ctx, a.promptAckWait())
+	msg, err := p.PromptText(pctx, sessionID, entry.prompt)
+	cancel()
 	if err != nil {
 		return "", err
 	}

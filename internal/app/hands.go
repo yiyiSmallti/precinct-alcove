@@ -35,9 +35,30 @@ import (
 // process is ended.
 const DefaultHandStopWait = 30 * time.Second
 
-// remoteSandboxIdle is how long a sandbox opened for another device's card
-// may sit idle while that home is offline before it is closed.
-const remoteSandboxIdle = 10 * time.Minute
+// DefaultRemoteSandboxIdle is how long a sandbox opened for another
+// device's card may sit idle while that home is offline before it is
+// closed; idle counts from the end of its last command or file call.
+const DefaultRemoteSandboxIdle = 10 * time.Minute
+
+// DefaultPromptAckWait is how long a runtime gets to accept a prompt. The
+// answer to session/prompt is only the acceptance, not the turn; one that
+// never comes must not hold a card's locks, so 停止 and the wall-clock
+// limit still reach the executor.
+const DefaultPromptAckWait = 2 * time.Minute
+
+func (a *App) promptAckWait() time.Duration {
+	if a.cfg.PromptAckWait > 0 {
+		return a.cfg.PromptAckWait
+	}
+	return DefaultPromptAckWait
+}
+
+func (a *App) remoteSandboxIdle() time.Duration {
+	if a.cfg.RemoteSandboxIdle > 0 {
+		return a.cfg.RemoteSandboxIdle
+	}
+	return DefaultRemoteSandboxIdle
+}
 
 type handsState struct {
 	mu sync.Mutex
@@ -52,6 +73,9 @@ type handsState struct {
 	// policies are the sandbox policies of hosted cards, so a sandbox
 	// closed while idle opens again on the next use.
 	policies map[string]sandbox.Policy
+	// inFlight counts the sandbox calls (exec, file) under way for each
+	// hosted card: a sandbox in use is never idle.
+	inFlight map[string]int
 	// lastOwner is the device the owner last named for each bot's card.
 	lastOwner map[string]string
 	loaded    bool
@@ -75,6 +99,7 @@ func (a *App) handsLoad() {
 	a.hands.cardMu = map[string]*sync.Mutex{}
 	a.hands.hostMu = map[string]*sync.Mutex{}
 	a.hands.policies = map[string]sandbox.Policy{}
+	a.hands.inFlight = map[string]int{}
 	a.hands.lastOwner = map[string]string{}
 	_ = fsutil.ReadJSON(a.placementFile(), &a.hands.lastOwner)
 	if a.hands.lastOwner == nil {
@@ -324,7 +349,27 @@ func (a *App) hostSandbox(card, home string) (*sandbox.Sandbox, error) {
 	return a.Sandboxes.Get(nid), nil
 }
 
+// sandboxBusy marks a sandbox call for card under way; the returned func
+// ends it, and the idle time counts from then.
+func (a *App) sandboxBusy(card string) func() {
+	a.hands.mu.Lock()
+	a.handsLoad()
+	a.hands.inFlight[card]++
+	a.hands.mu.Unlock()
+	return func() {
+		a.hands.mu.Lock()
+		if a.hands.inFlight[card]--; a.hands.inFlight[card] <= 0 {
+			delete(a.hands.inFlight, card)
+		}
+		if h := a.hands.hosted[card]; h != nil {
+			h.LastUse = time.Now().UTC()
+		}
+		a.hands.mu.Unlock()
+	}
+}
+
 func (a *App) hostExec(ctx context.Context, home string, req mesh.SandboxExecRequest) (sandbox.Result, error) {
+	defer a.sandboxBusy(req.CardID)()
 	sb, err := a.hostSandbox(req.CardID, home)
 	if err != nil {
 		return sandbox.Result{}, err
@@ -334,6 +379,7 @@ func (a *App) hostExec(ctx context.Context, home string, req mesh.SandboxExecReq
 }
 
 func (a *App) hostFS(ctx context.Context, home, method string, req mesh.SandboxFSRequest) (any, error) {
+	defer a.sandboxBusy(req.CardID)()
 	sb, err := a.hostSandbox(req.CardID, home)
 	if err != nil {
 		return nil, err
@@ -429,7 +475,15 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	a.hands.mu.Lock()
 	h.Executors = append(h.Executors, ex)
 	a.hands.mu.Unlock()
-	if _, err := proc.PromptText(context.WithoutCancel(ctx), sid, req.Brief); err != nil {
+	// Bounded: this holds the card's locks, which 停止 and the wall-clock
+	// limit need; the executor is listed above, so a stop still ends it.
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.promptAckWait())
+	_, err = proc.PromptText(pctx, sid, req.Brief)
+	cancel()
+	if err != nil {
+		if pctx.Err() != nil {
+			return mesh.TaskStartResponse{}, errCard("执行者 %s 在 %s 内没有接下说明", kind, humanWait(a.promptAckWait()))
+		}
 		return mesh.TaskStartResponse{}, err
 	}
 	a.broadcastStateChanged("task.created")
@@ -801,7 +855,17 @@ var errHandGone = errors.New("card changed while its hand opened")
 
 // undoOpen takes back a hand opened on device for a card that no longer
 // wants it.
+//
+// It runs after the failed open let go of the card and takes the card's
+// lock itself, so it is ordered with any later open: one that adopted the
+// same hand on device (a resend answered with the hand already there)
+// keeps it.
 func (a *App) undoOpen(card, device string) {
+	unlock := a.lockCard(card)
+	defer unlock()
+	if c, err := a.Board.Get(card); err == nil && c.Hand != nil && c.Hand.Device == device && c.Hand.State != board.HandStopping {
+		return
+	}
 	if device == a.Identity.ID {
 		_, _ = a.hostStop(context.Background(), "", card)
 		return
@@ -1284,7 +1348,8 @@ func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reacha
 }
 
 // closeIdleHosted closes sandboxes opened here for another device's card
-// whose home is offline and that sat idle for remoteSandboxIdle (design 4:
+// whose home is offline and that sat idle (no call under way) for
+// remoteSandboxIdle (design 4:
 // 住处离线); the hand stays, and its sandbox opens again on the next use.
 func (a *App) closeIdleHosted() {
 	if a.Mesh == nil {
@@ -1299,7 +1364,7 @@ func (a *App) closeIdleHosted() {
 	a.hands.mu.Lock()
 	var idle []string
 	for _, h := range a.hands.hosted {
-		if h.Home != a.Identity.ID && !connected[h.Home] && h.SandboxID != "" && time.Since(h.LastUse) > remoteSandboxIdle {
+		if h.Home != a.Identity.ID && !connected[h.Home] && h.SandboxID != "" && a.hands.inFlight[h.CardID] == 0 && time.Since(h.LastUse) > a.remoteSandboxIdle() {
 			idle = append(idle, h.SandboxID)
 			h.SandboxID = ""
 		}
