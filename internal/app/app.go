@@ -527,6 +527,7 @@ func (a *App) Start(ctx context.Context) error {
 	if n := a.Runtimes.Ledger.Reap(); n > 0 {
 		a.pluginLog("host", "warn", fmt.Sprintf("ended %d runtime process(es) left by an earlier run", n))
 	}
+	go a.Runtimes.Ledger.Beat(ctx) // ends with Close
 	// The runtimes pinned before the restart stay pinned (ADR 0017 决定 2).
 	a.restorePins()
 	if a.Mesh != nil {
