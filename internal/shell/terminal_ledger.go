@@ -104,10 +104,22 @@ func (s *Shell) exportTerminalStart(v *wsView, tk *taskView) {
 // the program ended, all.
 func (s *Shell) exportTerminal(v *wsView, tk *taskView) {
 	ts := tk.term
-	if !s.exportsTerminal(v, tk) || !ts.ledgerReady || tk.meta.Terminal.Program == termsess.Shell {
+	if !s.exportsTerminal(v, tk) {
 		return
 	}
 	live := ts.term != nil
+	if tk.meta.Terminal.Program == termsess.Shell {
+		// No conversation: a command it ran ended (its end writes the
+		// last status itself).
+		if live && !tk.session.Running() {
+			ws, task := v.ws.ID, tk.meta.ID
+			s.ledgerWrite(func() { s.App.ExportTerminalStatus(ws, task, sessexport.StatusIdle) })
+		}
+		return
+	}
+	if !ts.ledgerReady {
+		return
+	}
 	if live && tk.session.Running() {
 		return // at the turn's end
 	}
@@ -181,7 +193,9 @@ func (s *Shell) exportTerminalEnd(v *wsView, tk *taskView) {
 	t := tk.meta.Terminal
 	// A shell, or an agent whose transcript gave nothing this session's own
 	// (not found, unreadable): the folder's diff since the program started.
-	none := ts.ledgerFrom >= len(ts.conv.Entries)
+	// (Until it was read past what an earlier run left, its entries would
+	// be copies: none either.)
+	none := !ts.ledgerReady || ts.ledgerFrom >= len(ts.conv.Entries)
 	diff := t.Program == termsess.Shell || ts.unreadable != "" || none
 	end := s.linkedTask(v, tk) == nil
 	status := sessexport.EndStatus(t.Program == termsess.Shell || ts.byAlcove, t.ExitCode)

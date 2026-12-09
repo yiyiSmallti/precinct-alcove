@@ -1,0 +1,45 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T15:29:00.016863Z",
+      "role": "user",
+      "seq": 1,
+      "text": "慢退出",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T15:29:00.016863Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "再见",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 2,
+  "manifest": {
+    "agentSessions": [
+      "8a4c3f99-3abc-47d8-8b88-c172322a137b"
+    ],
+    "endedAt": "2026-12-09T15:29:00.035558Z",
+    "executor": "claude",
+    "id": "dad3214a-9d8f-4eda-8275-8b0043977b93",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T15:28:57.845321Z",
+    "status": "failed",
+    "tasks": [
+      "term-587149630de03b44"
+    ],
+    "title": "慢退出",
+    "workspace": "e56c3f10d56d"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

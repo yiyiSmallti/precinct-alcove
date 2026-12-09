@@ -30,11 +30,34 @@ PASTE 退出
 SUBMIT 退出
 PASTE 继续后一句
 SUBMIT 继续后一句
+PASTE 压缩转录
+SUBMIT 压缩转录
+COMPACTED
 ESC
 PASTE 崩溃前一句
 SUBMIT 崩溃前一句
 PASTE 崩溃后一句
 SUBMIT 崩溃后一句
+PASTE 压缩转录
+SUBMIT 压缩转录
+COMPACTED
 PASTE 挂断前一句
 SUBMIT 挂断前一句
 HUP-LAST
+PASTE 宿主挂断前一句
+SUBMIT 宿主挂断前一句
+HUP-LAST
+PASTE 慢退出
+SUBMIT 慢退出
+SLOW-EXIT
+PASTE 慢退出
+SUBMIT 慢退出
+SLOW-EXIT
+PASTE 宿主重启前一句
+SUBMIT 宿主重启前一句
+PASTE 宿主卡住前一句
+SUBMIT 宿主卡住前一句
+PASTE 宿主权限
+SUBMIT 宿主权限
+PASTE 宿主权限
+SUBMIT 宿主权限

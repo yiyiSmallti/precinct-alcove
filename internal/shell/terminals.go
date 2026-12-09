@@ -111,6 +111,7 @@ type termState struct {
 	// exited is closed once the running program's process exited (wait
 	// off the UI thread); set with term.
 	exited     func() <-chan struct{}
+	code       func() int // the exit code once exited (with exited, or nil)
 	stop       chan struct{}
 	gen        int  // counts launches; callbacks of an earlier one are dropped
 	codexHooks bool // wait for a hook identity before discovering a new rollout
@@ -241,6 +242,13 @@ func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
 			tk.meta.Terminal.EndedAt = tk.meta.UpdatedAt
 		}
 		s.saveTask(v, tk)
+		// Its record ends now, not once someone continues it: Alcove
+		// ended that program, so it is done. One a task goes on with is
+		// the task's to end.
+		if s.exportsTerminal(v, tk) && tk.meta.Terminal.Task == "" {
+			ws, task, dir, m := v.ws.ID, tk.meta.ID, ts.dir, s.ledgerMeta(v, tk)
+			s.ledgerWrite(func() { s.App.ExportTerminalEnd(ws, task, dir, nil, "", false, true, sessexport.StatusDone, m) })
+		}
 	}
 	tk.session.Status = "idle"
 	s.reloadTranscript(v, tk)
@@ -656,8 +664,9 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	ts.byAlcove = false
 	// What says the program itself is gone: the pseudo-terminal's process
 	// where Alcove runs it, else MyGo's terminal (Windows).
+	ts.code = nil
 	if conn != nil {
-		ts.exited = conn.Exited
+		ts.exited, ts.code = conn.Exited, conn.ExitCode
 	} else {
 		ts.exited = term.Done
 	}
@@ -1138,12 +1147,11 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 				}
 				s.post(func() { s.withLocalState(func() { s.terminalAnswered(v, tk, a, ans.Outcome, ans.DeviceName) }) })
 			case <-a.cancel:
-				// The card went (the program ended, or it was answered in
-				// the terminal); an answer a device already gave stands.
+				// The card went with the program: an answer given now
+				// never reached it. The request is the transcript's to
+				// settle (endTerminal).
 				if finishRemote != nil {
-					if ans, remoteWon := finishRemote(); remoteWon {
-						s.post(func() { s.withLocalState(func() { s.terminalAnswered(v, tk, a, ans.Outcome, ans.DeviceName) }) })
-					}
+					finishRemote()
 				}
 			}
 		}()
@@ -1159,11 +1167,16 @@ const answerInTerminal = "terminal"
 // thread): the hook's output, a decision row, and the card gone.
 func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, device string) {
 	ta := a.term
+	open := false
 	for i, x := range v.approvals {
 		if x == a {
 			v.approvals = append(v.approvals[:i], v.approvals[i+1:]...)
+			open = true
 			break
 		}
+	}
+	if !open {
+		return // the program ended first: endTerminal left it to the transcript
 	}
 	if device == "" {
 		device = s.localDeviceName()
@@ -1237,14 +1250,7 @@ func (s *Shell) resolvePending(v *wsView, tk *taskView) {
 // permissionReason is the card's line for a request: what the tool wants
 // to do.
 func permissionReason(tool string, input json.RawMessage) string {
-	var m map[string]any
-	json.Unmarshal(input, &m)
-	for _, k := range []string{"description", "reason", "justification"} {
-		if s, _ := m[k].(string); strings.TrimSpace(s) != "" {
-			return s
-		}
-	}
-	return ""
+	return termsess.PermissionReason(tool, input)
 }
 
 // terminalAttention is OSC 9/777 or the bell (UI thread): the TUI may
@@ -1322,6 +1328,21 @@ func (s *Shell) terminalExited(v *wsView, tk *taskView, gen int, code int) {
 	s.endTerminal(v, tk, code)
 }
 
+// exitCodeAfterExit takes the exit code of run's program from its process
+// once it exited: the terminal's end, which may come before it, reported
+// one too early (a slow exit read as 0). One Alcove ended keeps its own.
+func (s *Shell) exitCodeAfterExit(v *wsView, tk *taskView, run int) {
+	ts, m := tk.term, tk.meta.Terminal
+	if ts == nil || ts.run != run || ts.term != nil || ts.code == nil || ts.byAlcove || m == nil || !m.Exited {
+		return
+	}
+	if code := ts.code(); code != m.ExitCode {
+		m.ExitCode = code
+		s.saveTask(v, tk)
+		s.saveTerminalManifest(v, tk)
+	}
+}
+
 // flushPending records the approvals answered in the terminal whose
 // outcome the transcript never told as unknown.
 func (s *Shell) flushPending(v *wsView, tk *taskView) {
@@ -1372,6 +1393,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	if ts.exited != nil {
 		gone = ts.exited()
 	}
+	run := ts.run
 	if stop := ts.stop; stop != nil {
 		// Hanging up only signals the program: what it writes as it exits
 		// (its transcript's last lines, files) is there once it is gone,
@@ -1380,6 +1402,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		go func() {
 			select {
 			case <-gone:
+				s.now(func() { s.withLocalState(func() { s.exitCodeAfterExit(v, tk, run) }) })
 			case <-time.After(5 * time.Second):
 			}
 			close(stop)
@@ -1389,8 +1412,18 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	kept := v.approvals[:0]
 	for _, a := range v.approvals {
 		if a.term != nil && a.term.tk == tk {
+			// Unanswered when the program ended: what came of it is the
+			// transcript's to tell (before the end), as for one answered in
+			// the terminal.
 			close(a.cancel)
 			a.term.hook.Abstain()
+			ta := a.term
+			if ta.callID != "" {
+				ts.pending = append(ts.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, callID: ta.callID, session: ta.session})
+			} else {
+				s.termDecide(v, tk, termsess.Decision{WorkspaceID: v.ws.ID, SessionID: ta.session, RequestID: a.req.RequestID, Tool: ta.tool,
+					Input: ta.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()})
+			}
 			continue
 		}
 		kept = append(kept, a)
@@ -1422,19 +1455,23 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		// it handles it: its diff is taken once it is gone (bounded),
 		// counted in followers so quitting waits for it.
 		// Done like an agent's follower: a restart waits for it.
-		run := ts.run
 		done := make(chan struct{})
 		ts.followDone = done
 		s.followers.Add(1)
 		go func() {
 			defer s.followers.Done()
 			defer close(done)
+			exited := false
 			select {
 			case <-gone:
+				exited = true
 			case <-time.After(5 * time.Second):
 			}
 			s.now(func() {
 				s.withLocalState(func() {
+					if exited {
+						s.exitCodeAfterExit(v, tk, run)
+					}
 					if ts.run == run && ts.term == nil {
 						s.exportTerminalEnd(v, tk)
 					}

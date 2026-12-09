@@ -1,14 +1,14 @@
 {
   "events": [
     {
-      "at": "2026-12-09T14:29:24.253944Z",
+      "at": "2026-12-09T15:28:50.608201Z",
       "role": "user",
       "seq": 1,
       "text": "崩溃前一句",
       "type": "message"
     },
     {
-      "at": "2026-12-09T14:29:24.253944Z",
+      "at": "2026-12-09T15:28:50.608201Z",
       "role": "assistant",
       "seq": 2,
       "text": "收到：崩溃前一句",
@@ -18,24 +18,24 @@
   "lastSeq": 2,
   "manifest": {
     "agentSessions": [
-      "bd6affb8-ac7f-423a-8439-fd69e7e721a2"
+      "6760155d-7280-49b3-8233-2ca0bae5d1f5"
     ],
-    "endedAt": "2026-12-09T14:29:24.361691Z",
+    "endedAt": "2026-12-09T15:28:50.646814Z",
     "executor": "claude",
-    "id": "922ac31c-eada-4861-aaf8-39a6f1ae96d3",
+    "id": "3cbf40e7-deb0-46ec-acc7-335d42263bbc",
     "kind": "terminal",
     "kinds": [
       "terminal"
     ],
     "mode": "local",
     "runtime": "claude",
-    "startedAt": "2026-12-09T14:29:23.503312Z",
+    "startedAt": "2026-12-09T15:28:49.857777Z",
     "status": "done",
     "tasks": [
-      "term-3519fc4e95e92ec1"
+      "term-d588d0e5675ea721"
     ],
     "title": "崩溃前一句",
-    "workspace": "24b06a073621"
+    "workspace": "e56c3f10d56d"
   },
   "more": false,
   "redaction": {

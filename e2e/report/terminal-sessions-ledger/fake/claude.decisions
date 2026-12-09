@@ -1,3 +1,7 @@
 hook=allow
 hook=
 terminal=deny
+hook=
+terminal=deny
+hook=
+terminal=allow

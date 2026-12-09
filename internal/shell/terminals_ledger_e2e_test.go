@@ -611,6 +611,14 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	}
 	r.step("5 / 一个会话", "终端 → 任务 → 终端 → 任务始终一个仓库 sessionId（sessions.list 只有一条）；清单 tasks=[终端, 任务]、agentSessions=[claude 会话 id]、kind=task（当前）、kinds=[terminal, task]", err, "05-conversation.json")
 
+	statusOf := func(repo string) string {
+		pg, err := read(repo, "")
+		if err != nil {
+			return ""
+		}
+		return fmt.Sprint(pg.Manifest["status"])
+	}
+
 	// ── 6. A plain shell: manifest and a diff, never the scrollback ──────
 	s.mu.Lock()
 	stk := s.newTerminal(v, termsess.Shell, false, "")
@@ -623,6 +631,16 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 			b, _ := os.ReadFile(filepath.Join(wsDir, "shell-made.txt"))
 			return strings.Contains(string(b), "SCROLLBACK-MARK")
 		})
+	}
+	if err == nil {
+		// A command reporting its work (OSC 7501): running while it works,
+		// idle again once it ended.
+		stk.term.term.Send([]byte(`printf '\033]7501;state=working:app=sh\033\\'` + "\r"))
+		err = waitFor("the shell running in the ledger", func() bool { return statusOf(shellRepo) == "running" })
+		if err == nil {
+			stk.term.term.Send([]byte(`printf '\033]7501;state=idle:app=sh\033\\'` + "\r"))
+			err = waitFor("the shell idle in the ledger", func() bool { return statusOf(shellRepo) == "idle" })
+		}
 	}
 	if err == nil {
 		// A shell that still saves a file as it handles the hang-up: the
@@ -665,7 +683,7 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 			err = e
 		}
 	}
-	r.step("6", "普通 shell（runtime shell）：开始就有清单（kind=shell），结束时只有一条 diff 制品（列出它新建的 shell-made.txt，以及挂断时它在 HUP 处理里 1 秒后才写的 shell-late.txt；挂断后立刻「继续」也等这份 diff 写完才起新一轮，新一轮换新的仓库 sessionId），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end", err, shellShot, "06-shell.json")
+	r.step("6", "普通 shell（runtime shell）：开始就有清单（kind=shell）；命令报 OSC 7501 working 时台账 running，报 idle 后回到 idle；结束时只有一条 diff 制品（列出它新建的 shell-made.txt，以及挂断时它在 HUP 处理里 1 秒后才写的 shell-late.txt；挂断后立刻「继续」也等这份 diff 写完才起新一轮，新一轮换新的仓库 sessionId），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end", err, shellShot, "06-shell.json")
 	must(os.Remove(filepath.Join(wsDir, "shell-made.txt")))
 	os.Remove(filepath.Join(wsDir, "shell-late.txt"))
 
@@ -711,13 +729,6 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 			}
 		}
 		return n
-	}
-	statusOf := func(repo string) string {
-		pg, err := read(repo, "")
-		if err != nil {
-			return ""
-		}
-		return fmt.Sprint(pg.Manifest["status"])
 	}
 	tsend := func(tk *taskView, text string) {
 		s.mu.Lock()
@@ -924,6 +935,17 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 		})
 	}
 	if err == nil {
+		// The turn's end clears what it waited on, as a window's does.
+		err = waitFor("the host session idle, waiting on nothing", func() bool {
+			for _, i := range terms.RemoteTerminalInfos() {
+				if i.SessionID == hid {
+					return i.Status == "idle" && i.Why == "" && !i.NeedsTerminal
+				}
+			}
+			return false
+		})
+	}
+	if err == nil {
 		err = hsend("退出")
 	}
 	if err == nil {
@@ -950,7 +972,7 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 			err = fmt.Errorf("the last event %v: a write after the conversation's last entry", last)
 		}
 	}
-	r.step("10", "常驻宿主的终端会话（手机端走的路径）：记录开始是 idle；/clear 后只追加、没有 revise；等用户按键时台账仍是 running、这一轮还没导出，按键后这一轮导出、变 idle；claude 退出码 3 结束为 failed；写入按状态顺序排队，最后一条事件是最后一句话", err, "10-host-waiting.json", "10-host.json")
+	r.step("10", "常驻宿主的终端会话（手机端走的路径）：记录开始是 idle；/clear 后只追加、没有 revise；等用户按键时台账仍是 running、这一轮还没导出，按键后这一轮导出、变 idle，会话上等待的说明也清掉；claude 退出码 3 结束为 failed；写入按状态顺序排队，最后一条事件是最后一句话", err, "10-host-waiting.json", "10-host.json")
 
 	// ── 11. The resident host's plain shell, its folder unchanged ─────────
 	if out, gerr := exec.Command("git", "-C", wsDir, "checkout", "--", "README.md").CombinedOutput(); gerr != nil {
@@ -963,6 +985,18 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	err = waitFor("the shell's record", func() bool { return statusOf(hostShellRepo) != "" })
 	if err == nil {
 		time.Sleep(500 * time.Millisecond)
+		err = terms.RemoteTerminalSend(ctx, ws.ID, sid, `printf '\033]7501;state=working:app=sh\033\\'`)
+	}
+	if err == nil {
+		err = waitFor("the host shell running in the ledger", func() bool { return statusOf(hostShellRepo) == "running" })
+	}
+	if err == nil {
+		err = terms.RemoteTerminalSend(ctx, ws.ID, sid, `printf '\033]7501;state=idle:app=sh\033\\'`)
+	}
+	if err == nil {
+		err = waitFor("the host shell idle in the ledger", func() bool { return statusOf(hostShellRepo) == "idle" })
+	}
+	if err == nil {
 		_, err = terms.RemoteTerminalStop(ctx, ws.ID, sid)
 	}
 	if err == nil {
@@ -974,7 +1008,7 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	if err == nil && (pg.Manifest["status"] != "done" || pg.Manifest["kind"] != "shell" || len(pg.Events) != 0) {
 		err = fmt.Errorf("the host shell: manifest %v, events %v", pg.Manifest, pg.Events)
 	}
-	r.step("11", "常驻宿主的普通 shell 被挂断（信号结束）：结束为 done，不算 failed；文件夹没有改动时不写空的 diff 制品，事件为空", err, "11-host-shell.json")
+	r.step("11", "常驻宿主的普通 shell：命令报 working 时台账 running、报 idle 后回到 idle；被挂断（信号结束）：结束为 done，不算 failed；文件夹没有改动时不写空的 diff 制品，事件为空", err, "11-host-shell.json")
 
 	// ── 12. The resident host's session resumed after its program ended ──
 	err = terms.Resume(ctx, ws.ID, hid)
@@ -997,6 +1031,17 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 			return err == nil && messages(pg)["assistant:收到：继续后一句"] == 1
 		})
 	}
+	if err == nil {
+		// Its transcript rewritten shorter (read again from the start):
+		// the ledger compares what it has, nothing taken twice or revised.
+		err = hsend("压缩转录")
+	}
+	if err == nil {
+		err = waitFor("the turn after the rewrite in the ledger", func() bool {
+			pg, err := read(resumedRepo, "")
+			return err == nil && messages(pg)["assistant:收到：压缩转录"] == 1
+		})
+	}
 	var before page
 	if err == nil {
 		before, err = read(hostRepo, "")
@@ -1009,14 +1054,18 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 		switch {
 		case before.Manifest["status"] != "failed":
 			err = fmt.Errorf("the last run's record is %v now", before.Manifest["status"])
-		case len(m) != 2 || m["user:继续后一句"] != 1:
-			err = fmt.Errorf("the resumed run's record has %v: the last run's entries again", m)
+		case len(m) != 4 || m["user:继续后一句"] != 1 || m["user:压缩转录"] != 1 || m["assistant:收到：压缩转录"] != 1:
+			err = fmt.Errorf("the resumed run's record has %v: the last run's entries again, or the rewritten transcript's", m)
+		case strings.Contains(mustJSON(resumed.Events), `"type":"revise"`):
+			err = fmt.Errorf("the rewritten transcript revised the record: %s", mustJSON(resumed.Events))
+		case !strings.Contains(fakeLog("claude.input"), "COMPACTED"):
+			err = fmt.Errorf("the fake did not rewrite its transcript")
 		}
 	}
 	if err == nil {
 		_, err = terms.RemoteTerminalStop(ctx, ws.ID, hid) // Esc: the session goes on
 	}
-	r.step("12", "常驻宿主的会话结束后「继续」（claude 接着原会话）：换新的仓库 sessionId，上一轮的记录保持结束（failed）；新记录只有继续后的这一轮，转录里上一轮的条目不再导出", err, "12-host-resumed.json")
+	r.step("12", "常驻宿主的会话结束后「继续」（claude 接着原会话）：换新的仓库 sessionId，上一轮的记录保持结束（failed）；新记录只有继续后的这一轮，转录里上一轮的条目不再导出；之后转录被改写变短（从头重读）：每条仍只一次，没有 revise", err, "12-host-resumed.json")
 
 	// ── 13. A window session Alcove crashed with, continued ──────────────
 	// A second Shell on the same data loads the task as a crashed Alcove
@@ -1073,13 +1122,17 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 		}
 		if c2 == nil || c2.term == nil || !c2.meta.Terminal.Exited || c2.meta.Terminal.RepoSession != crashRepo {
 			err = fmt.Errorf("the reloaded task: %+v", c2)
-		} else {
-			s2.launchTerminal(v2, c2, true, false, "")
 		}
 		s2.mu.Unlock()
 	}
 	if err == nil {
+		// Ended as the restart finds it, before anyone continues it.
 		err = wait2("the crashed run's end in the ledger", func() bool { return heard(crashRepo, "end") })
+	}
+	if err == nil {
+		s2.mu.Lock()
+		s2.launchTerminal(v2, c2, true, false, "")
+		s2.mu.Unlock()
 	}
 	newCrash := ""
 	if err == nil {
@@ -1099,6 +1152,16 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 		})
 	}
 	if err == nil {
+		// Its transcript rewritten shorter, as on the host (step 12).
+		s2.mu.Lock()
+		s2.terminalSend(v2, c2, "压缩转录")
+		s2.mu.Unlock()
+		err = wait2("the turn after the rewrite in the ledger", func() bool {
+			pg, err := read(newCrash, "")
+			return err == nil && messages(pg)["assistant:收到：压缩转录"] == 1
+		})
+	}
+	if err == nil {
 		recovered, err = read(newCrash, "13-crash-new.json")
 	}
 	if err == nil {
@@ -1109,8 +1172,10 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 			err = fmt.Errorf("the crashed run ended %v", crashEnd.Manifest["status"])
 		case messages(crashEnd)["user:崩溃后一句"] != 0 || messages(crashEnd)["user:崩溃前一句"] != 1:
 			err = fmt.Errorf("the crashed run's record has %v", messages(crashEnd))
-		case messages(recovered)["user:崩溃前一句"] != 0 || messages(recovered)["user:崩溃后一句"] != 1:
+		case messages(recovered)["user:崩溃前一句"] != 0 || messages(recovered)["user:崩溃后一句"] != 1 || messages(recovered)["user:压缩转录"] != 1:
 			err = fmt.Errorf("the continued run's record has %v", messages(recovered))
+		case strings.Contains(mustJSON(recovered.Events), `"type":"revise"`):
+			err = fmt.Errorf("the rewritten transcript revised the record: %s", mustJSON(recovered.Events))
 		}
 	}
 	if s2 != nil && c2 != nil {
@@ -1130,7 +1195,7 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	s.mu.Lock()
 	s.hangUp(v, xtk)
 	s.mu.Unlock()
-	r.step("13", "窗口终端会话跑着时 Alcove 崩溃，重启后「继续」：没人读到结尾的上一轮先在自己的仓库 sessionId 下结束（status=done），再换新的 sessionId；上一轮的记录没有新一轮的条目，新记录也没有上一轮的", err, "13-crash-old.json", "13-crash-new.json")
+	r.step("13", "窗口终端会话跑着时 Alcove 崩溃，重启后「继续」：没人读到结尾的上一轮先在自己的仓库 sessionId 下结束（status=done），再换新的 sessionId；上一轮的记录没有新一轮的条目，新记录也没有上一轮的；之后转录被改写变短（从头重读）：每条仍只一次，没有 revise", err, "13-crash-old.json", "13-crash-new.json")
 
 	// ── 14. What the agent writes as it handles the hang-up (window) ─────
 	// A second after SIGHUP the fake claude writes a 9 MiB transcript line
@@ -1171,6 +1236,285 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 		}
 	}
 	r.step("14", "窗口终端会话被挂断时，claude 在处理 SIGHUP 时 1 秒后才往转录写一行 9 MiB（超过一次读取的上限）和最后一句回复：结束等进程真正退出后再读，读过超长的一行接着读完，最后一句进了台账，status=done", err, "14-hup-last.json")
+
+	// ── 15. The same on the resident host ────────────────────────────────
+	t.Setenv("FAKE_TERM_HUP_LAST", "宿主临走前一句")
+	h2, err := terms.Start(ctx, ws.ID, termsess.Claude)
+	stop(err)
+	h2Meta, _ := a.Tasks.Get(ws.ID, h2)
+	h2Repo := h2Meta.Terminal.RepoSession
+	var hostHup page
+	err = waitFor("claude to start on the host", func() bool {
+		for _, i := range terms.RemoteTerminalInfos() {
+			if i.SessionID == h2 {
+				return i.Ready
+			}
+		}
+		return false
+	})
+	t.Setenv("FAKE_TERM_HUP_LAST", "") // it started with it
+	if err == nil {
+		err = terms.RemoteTerminalSend(ctx, ws.ID, h2, "宿主挂断前一句")
+	}
+	if err == nil {
+		err = waitFor("the host turn in the ledger", func() bool {
+			pg, err := read(h2Repo, "")
+			return err == nil && messages(pg)["assistant:收到：宿主挂断前一句"] == 1
+		})
+	}
+	if err == nil {
+		terms.HangUpWorkspace(ws.ID)
+		err = waitFor("the host end in the ledger", func() bool { return heard(h2Repo, "end") })
+	}
+	if err == nil {
+		hostHup, err = read(h2Repo, "15-host-hup-last.json")
+	}
+	if err == nil {
+		m := messages(hostHup)
+		switch {
+		case m["assistant:宿主临走前一句"] != 1:
+			err = fmt.Errorf("the reply written after the hang-up is not in the record: %v (fake wrote it %v)", m, strings.Contains(fakeLog("claude.input"), "HUP-LAST"))
+		case hostHup.Manifest["status"] != "done":
+			err = fmt.Errorf("ended %v", hostHup.Manifest["status"])
+		}
+	}
+	if err == nil {
+		// The workspace's hang-up kept its screen first, as the host's stop.
+		if b, ok := a.LoadTerminalHistory(h2); !ok || !bytes.Contains(b, []byte("ready")) {
+			err = fmt.Errorf("the screen kept at the hang-up: %q", b)
+		}
+	}
+	r.step("15", "常驻宿主的终端会话被挂断时同样：claude 处理 SIGHUP 时 1 秒后才写的 9 MiB 一行和最后一句回复，结束等进程真正退出后再读，最后一句进了台账，status=done；挂断工作区前先保存了屏幕（之后打开原始画面有内容）", err, "15-host-hup-last.json")
+
+	// ── 16. An exit code that comes after the terminal's end ─────────────
+	// The fake claude lets go of its terminal and exits with code 3 1.5 s
+	// later, after the terminal's end stopped waiting for it (1 s): both
+	// paths take the code once the process is gone.
+	s.mu.Lock()
+	slowTk := s.newTerminal(v, termsess.Claude, false, "")
+	s.mu.Unlock()
+	err = wait("claude to start", func() bool { return slowTk.term.sessionStarted })
+	stop(err)
+	slowRepo := slowTk.meta.Terminal.RepoSession
+	tsend(slowTk, "慢退出")
+	var slow page
+	err = waitFor("the window end in the ledger", func() bool { return heard(slowRepo, "end") })
+	if err == nil {
+		slow, err = read(slowRepo, "16-slow-exit.json")
+	}
+	if err == nil {
+		s.mu.Lock()
+		code := slowTk.meta.Terminal.ExitCode
+		s.mu.Unlock()
+		switch {
+		case !strings.Contains(fakeLog("claude.input"), "SLOW-EXIT"):
+			err = fmt.Errorf("the fake did not take the slow exit")
+		case slow.Manifest["status"] != "failed" || code != 3:
+			err = fmt.Errorf("window: ended %v with exit code %d, want failed and 3", slow.Manifest["status"], code)
+		}
+	}
+	var hostSlow page
+	if err == nil {
+		var h3 string
+		h3, err = terms.Start(ctx, ws.ID, termsess.Claude)
+		stop(err)
+		h3Meta, _ := a.Tasks.Get(ws.ID, h3)
+		h3Repo := h3Meta.Terminal.RepoSession
+		err = waitFor("claude to start on the host", func() bool {
+			for _, i := range terms.RemoteTerminalInfos() {
+				if i.SessionID == h3 {
+					return i.Ready
+				}
+			}
+			return false
+		})
+		if err == nil {
+			err = terms.RemoteTerminalSend(ctx, ws.ID, h3, "慢退出")
+		}
+		if err == nil {
+			err = waitFor("the host end in the ledger", func() bool { return heard(h3Repo, "end") })
+		}
+		if err == nil {
+			hostSlow, err = read(h3Repo, "16-host-slow-exit.json")
+		}
+		if err == nil {
+			m, _ := a.Tasks.Get(ws.ID, h3)
+			if hostSlow.Manifest["status"] != "failed" || m.Terminal == nil || m.Terminal.ExitCode != 3 {
+				err = fmt.Errorf("host: ended %v with exit code %v, want failed and 3", hostSlow.Manifest["status"], m.Terminal)
+			}
+		}
+	}
+	r.step("16", "claude 先放开终端（输出结束），1.5 秒后才以退出码 3 退出（超过终端结束时等它的 1 秒）：窗口和常驻宿主都在进程真正退出后取退出码，结束为 failed、任务上记退出码 3", err, "16-slow-exit.json", "16-host-slow-exit.json")
+
+	// ── 17. The host restarted with a session running ────────────────────
+	// A second host on the same data recovers as a restart does: the
+	// session it finds running ends in the ledger then (done), not once
+	// someone resumes it.
+	var hostCrash page
+	h4, err := terms.Start(ctx, ws.ID, termsess.Claude)
+	stop(err)
+	h4Meta, _ := a.Tasks.Get(ws.ID, h4)
+	h4Repo := h4Meta.Terminal.RepoSession
+	err = waitFor("claude to start on the host", func() bool {
+		for _, i := range terms.RemoteTerminalInfos() {
+			if i.SessionID == h4 {
+				return i.Ready
+			}
+		}
+		return false
+	})
+	if err == nil {
+		err = terms.RemoteTerminalSend(ctx, ws.ID, h4, "宿主重启前一句")
+	}
+	if err == nil {
+		err = waitFor("the host turn in the ledger", func() bool {
+			pg, err := read(h4Repo, "")
+			return err == nil && messages(pg)["assistant:收到：宿主重启前一句"] == 1
+		})
+	}
+	if err == nil {
+		app.NewHostTerminals(a).Recover()
+		err = waitFor("the end the restart wrote", func() bool { return heard(h4Repo, "end") })
+	}
+	if err == nil {
+		hostCrash, err = read(h4Repo, "17-host-restart.json")
+	}
+	if err == nil && hostCrash.Manifest["status"] != "done" {
+		err = fmt.Errorf("ended %v", hostCrash.Manifest["status"])
+	}
+	terms.HangUpWorkspace(ws.ID)
+	r.step("17", "常驻宿主带着运行中的会话重启（同一份数据上的新宿主 Recover）：重启时就把这条记录结束为 done，不等有人「继续」", err, "17-host-restart.json")
+
+	// ── 18. A host resume whose last run's follower is stuck ─────────────
+	// As step 9 on the window: the last run's follower holds its last read
+	// for 14 s, longer than the 10 s a resume waits for it.
+	var hostStuckOld, hostStuckLater page
+	var hostEndAfter time.Duration
+	h5, err := terms.Start(ctx, ws.ID, termsess.Claude)
+	stop(err)
+	h5Meta, _ := a.Tasks.Get(ws.ID, h5)
+	h5Repo := h5Meta.Terminal.RepoSession
+	err = waitFor("claude to start on the host", func() bool {
+		for _, i := range terms.RemoteTerminalInfos() {
+			if i.SessionID == h5 {
+				return i.Ready
+			}
+		}
+		return false
+	})
+	if err == nil {
+		err = terms.RemoteTerminalSend(ctx, ws.ID, h5, "宿主卡住前一句")
+	}
+	if err == nil {
+		err = waitFor("the host turn in the ledger", func() bool {
+			pg, err := read(h5Repo, "")
+			return err == nil && messages(pg)["assistant:收到：宿主卡住前一句"] == 1
+		})
+	}
+	if err == nil {
+		t.Setenv("ALCOVE_E2E_FOLLOW_END_DELAY", "14s")
+		terms.HangUpWorkspace(ws.ID) // claude's stop is only Esc: hung up
+	}
+	if err == nil {
+		err = waitFor("the host program's end", func() bool {
+			m, _ := a.Tasks.Get(ws.ID, h5)
+			return m.Terminal != nil && m.Terminal.Exited
+		})
+		time.Sleep(time.Second) // the follower is in its delay now
+		t.Setenv("ALCOVE_E2E_FOLLOW_END_DELAY", "")
+	}
+	hostRestarted := time.Now()
+	var h5New string
+	if err == nil {
+		err = terms.Resume(ctx, ws.ID, h5)
+	}
+	if err == nil {
+		err = waitFor("the last host run's end in the ledger", func() bool { return heard(h5Repo, "end") })
+		hostEndAfter = time.Since(hostRestarted)
+	}
+	if err == nil {
+		m, _ := a.Tasks.Get(ws.ID, h5)
+		h5New = m.Terminal.RepoSession
+		hostStuckOld, err = read(h5Repo, "")
+	}
+	if err == nil {
+		time.Sleep(time.Until(hostRestarted.Add(16 * time.Second)))
+		hostStuckLater, err = read(h5Repo, "18-host-restart-stuck.json")
+	}
+	if err == nil {
+		switch {
+		case h5New == "" || h5New == h5Repo:
+			err = fmt.Errorf("the resumed run's repository session %q (old %q)", h5New, h5Repo)
+		case hostEndAfter > 13*time.Second:
+			err = fmt.Errorf("the last run ended %v after the resume: its follower ended it, not the start", hostEndAfter)
+		case hostStuckOld.Manifest["status"] != "done" || hostStuckLater.Manifest["status"] != "done":
+			err = fmt.Errorf("the last run ended %v / %v", hostStuckOld.Manifest["status"], hostStuckLater.Manifest["status"])
+		case len(hostStuckLater.Events) != len(hostStuckOld.Events):
+			err = fmt.Errorf("the stuck follower wrote after the end: %d → %d events", len(hostStuckOld.Events), len(hostStuckLater.Events))
+		case messages(hostStuckLater)["assistant:收到：宿主卡住前一句"] != 1:
+			err = fmt.Errorf("messages %v", messages(hostStuckLater))
+		}
+	}
+	terms.HangUpWorkspace(ws.ID)
+	r.step("18", fmt.Sprintf("常驻宿主同样：结束后上一轮的转录读取卡住 14 秒，「继续」等满 10 秒后自己把上一轮结束写进台账（%v 后收到 end，status=done），换新的仓库 sessionId；卡住的读取结束后不再往上一轮写任何东西", hostEndAfter.Round(time.Second)), err, "18-host-restart-stuck.json")
+
+	// ── 19. Approvals answered in the host's terminal ────────────────────
+	// No window or phone to ask: claude asks in its terminal; refused, then
+	// allowed. The transcript tells each by its call's id, as a window's
+	// (toolDenialKind user-rejected → deny), with the window's reason.
+	var hostAsk page
+	h6, err := terms.Start(ctx, ws.ID, termsess.Claude)
+	stop(err)
+	h6Meta, _ := a.Tasks.Get(ws.ID, h6)
+	h6Repo := h6Meta.Terminal.RepoSession
+	err = waitFor("claude to start on the host", func() bool {
+		for _, i := range terms.RemoteTerminalInfos() {
+			if i.SessionID == h6 {
+				return i.Ready
+			}
+		}
+		return false
+	})
+	for _, key := range []string{"n", "y"} {
+		if err != nil {
+			break
+		}
+		n := strings.Count(fakeLog("claude.decisions"), "terminal=")
+		asked := strings.Count(fakeLog("claude.decisions"), "hook=\n")
+		err = terms.RemoteTerminalSend(ctx, ws.ID, h6, "宿主权限")
+		if err == nil {
+			err = waitFor("claude to ask in its terminal", func() bool { return strings.Count(fakeLog("claude.decisions"), "hook=\n") > asked })
+		}
+		if err == nil {
+			err = terms.Input(h6, []byte(key))
+		}
+		if err == nil {
+			err = waitFor("the answer in the terminal", func() bool { return strings.Count(fakeLog("claude.decisions"), "terminal=") > n })
+		}
+		if err == nil {
+			want := map[string]int{"n": 1, "y": 2}[key]
+			err = waitFor("the approval in the ledger", func() bool {
+				pg, err := read(h6Repo, "")
+				return err == nil && len(approvals(pg)) == want
+			})
+		}
+	}
+	if err == nil {
+		hostAsk, err = read(h6Repo, "19-host-approvals.json")
+	}
+	if err == nil {
+		ap := approvals(hostAsk)
+		switch {
+		case len(ap) != 2:
+			err = fmt.Errorf("approvals %v", ap)
+		case ap[0]["outcome"] != "deny" || ap[1]["outcome"] != "allow" || ap[0]["answeredIn"] != "terminal" || ap[1]["answeredIn"] != "terminal":
+			err = fmt.Errorf("outcomes %v / %v", ap[0], ap[1])
+		case ap[0]["reason"] != "" || ap[1]["reason"] != "":
+			err = fmt.Errorf("reasons %q / %q, want the window's (the tool gave none)", ap[0]["reason"], ap[1]["reason"])
+		}
+	}
+	terms.HangUpWorkspace(ws.ID)
+	r.step("19", "常驻宿主没有可问的窗口或手机，claude 在自己的终端里问权限：先答 n 再答 y；按调用 id 从转录判定（toolDenialKind=user-rejected 为 deny），台账记 deny、allow，answeredIn=terminal，reason 与窗口一致", err, "19-host-approvals.json")
 }
 
 // onlyDiff checks a session that uploads only its manifest and the diff of

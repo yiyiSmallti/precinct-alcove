@@ -1,14 +1,14 @@
 {
   "events": [
     {
-      "at": "2026-12-09T14:29:17.45275Z",
+      "at": "2026-12-09T15:28:41.604748Z",
       "role": "user",
       "seq": 1,
       "text": "宿主第一句",
       "type": "message"
     },
     {
-      "at": "2026-12-09T14:29:17.45275Z",
+      "at": "2026-12-09T15:28:41.604748Z",
       "role": "assistant",
       "seq": 2,
       "text": "收到：宿主第一句",
@@ -18,23 +18,23 @@
   "lastSeq": 2,
   "manifest": {
     "agentSessions": [
-      "e81e7688-fae0-41ba-9c3e-976728bf00b9"
+      "a35f1afd-0152-45b5-b34f-9842174ecc46"
     ],
     "executor": "claude",
-    "id": "cc8f29e9-43c0-433e-bdae-4913f7b929ca",
+    "id": "0a1ffbb2-f576-45b6-b550-11f7977a3caf",
     "kind": "terminal",
     "kinds": [
       "terminal"
     ],
     "mode": "local",
     "runtime": "claude",
-    "startedAt": "2026-12-09T14:29:16.451471Z",
+    "startedAt": "2026-12-09T15:28:40.603689Z",
     "status": "running",
     "tasks": [
-      "term-ea390dd4787c4dbc"
+      "term-63dc388944fd9b79"
     ],
     "title": "Claude Code",
-    "workspace": "24b06a073621"
+    "workspace": "e56c3f10d56d"
   },
   "more": false,
   "redaction": {

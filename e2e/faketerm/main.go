@@ -24,7 +24,12 @@
 //   - 改文件: edits README.md in its working directory ("hello" becomes
 //     "hello from <name>");
 //   - 命令: runs a command (a tool step with its output);
-//   - 退出: exits with code 3.
+//   - 退出: exits with code 3;
+//   - 压缩转录: writes a long snapshot line, and a moment later rewrites
+//     its transcript without it (shorter: read as truncated), then
+//     answers;
+//   - 慢退出: lets go of its terminal (its output ends) and exits with
+//     code 3 a moment later, longer than its terminal's end waits for it.
 //
 // With FAKE_TERM_HUP_LAST set, a hang-up (SIGHUP) writes, a second later,
 // a transcript line longer than one read of it and then a reply of that
@@ -62,8 +67,10 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -172,6 +179,10 @@ func main() {
 		b := make([]byte, 1024)
 		for {
 			n, err := os.Stdin.Read(b)
+			if detaching.Load() {
+				close(parked) // out of the read: its terminal can close
+				select {}
+			}
 			for _, c := range b[:n] {
 				in <- c
 			}
@@ -299,9 +310,39 @@ func turn(text string, in chan byte) (code int, quit bool) {
 	hook("UserPromptSubmit", map[string]any{"prompt": text})
 	images, text := pastedImages(text)
 	writeUserImages(text, images)
+	if strings.Contains(text, "慢退出") {
+		// The terminal's end comes first; the exit, with its code, only
+		// after Alcove stopped waiting for it there (1 s), before it would
+		// kill the program it hung up (2 s).
+		writeAssistant("再见")
+		appendFile(name+".input", "SLOW-EXIT\n")
+		signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+		// Closing a terminal waits for a read of it in progress (macOS):
+		// the reader is woken with a byte of its own input and stops. Then
+		// the terminal is let go, as controlling terminal (which holds it
+		// open on macOS) and as stdin/stdout/stderr.
+		detaching.Store(true)
+		c := byte(' ')
+		unix.Syscall(unix.SYS_IOCTL, 0, unix.TIOCSTI, uintptr(unsafe.Pointer(&c)))
+		select {
+		case <-parked:
+		case <-time.After(5 * time.Second):
+		}
+		unix.Syscall(unix.SYS_IOCTL, 0, unix.TIOCNOTTY, 0)
+		for fd := 0; fd <= 2; fd++ {
+			syscall.Close(fd)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		exit(3)
+	}
 	if strings.Contains(text, "退出") {
 		writeAssistant("再见")
 		return 3, true
+	}
+	if strings.Contains(text, "压缩转录") && name != "codex" {
+		writeLine(map[string]any{"type": "file-history-snapshot", "messageId": uuid(), "snapshot": strings.Repeat("x", 4096)})
+		time.Sleep(1500 * time.Millisecond) // read before it goes
+		compactTranscript()
 	}
 	long := strings.Contains(text, "长命令") // the command (命令) runs during the slow work
 	if strings.Contains(text, "慢") || long {
@@ -702,6 +743,13 @@ func holder(what string) {
 
 var exitOnce sync.Once
 
+// detaching stops the input's reader (慢退出); parked is closed once it
+// stopped.
+var (
+	detaching atomic.Bool
+	parked    = make(chan struct{})
+)
+
 // exit notes the end of the hold, then exits.
 // hupDone is closed once the signal handler is through with what it
 // writes.
@@ -750,4 +798,23 @@ func uuid() string {
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, name+":", err)
 	exit(1)
+}
+
+// compactTranscript rewrites the transcript without its snapshot lines, in
+// place: shorter, so a reader sees it truncated and reads it again.
+func compactTranscript() {
+	tmu.Lock()
+	defer tmu.Unlock()
+	b, err := os.ReadFile(trans)
+	if err != nil {
+		return
+	}
+	var kept []byte
+	for _, l := range bytes.SplitAfter(b, []byte("\n")) {
+		if !bytes.Contains(l, []byte(`"type":"file-history-snapshot"`)) {
+			kept = append(kept, l...)
+		}
+	}
+	os.WriteFile(trans, kept, 0o644)
+	appendFile(name+".input", "COMPACTED\n")
 }

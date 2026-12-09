@@ -1,0 +1,102 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T15:29:22.690767Z",
+      "role": "user",
+      "seq": 1,
+      "text": "宿主权限",
+      "type": "message"
+    },
+    {
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T15:29:22.690767Z",
+      "isError": true,
+      "result": "The user doesn't want to proceed with this tool use. The tool use was rejected.",
+      "seq": 2,
+      "tool": "Bash",
+      "type": "tool"
+    },
+    {
+      "at": "2026-12-09T15:29:22.690767Z",
+      "role": "assistant",
+      "seq": 3,
+      "text": "收到：宿主权限",
+      "type": "message"
+    },
+    {
+      "answeredIn": "terminal",
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T15:29:22.694643Z",
+      "device": "{{DOMAIN_ibwsyq25}}",
+      "outcome": "deny",
+      "reason": "",
+      "requestId": "term-ask-ba4713aba5d7",
+      "seq": 4,
+      "tool": "Bash",
+      "type": "approval"
+    },
+    {
+      "at": "2026-12-09T15:29:23.190313Z",
+      "role": "user",
+      "seq": 5,
+      "text": "宿主权限",
+      "type": "message"
+    },
+    {
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T15:29:23.190313Z",
+      "isError": false,
+      "result": "removed build/",
+      "seq": 6,
+      "tool": "Bash",
+      "type": "tool"
+    },
+    {
+      "at": "2026-12-09T15:29:23.190313Z",
+      "role": "assistant",
+      "seq": 7,
+      "text": "收到：宿主权限",
+      "type": "message"
+    },
+    {
+      "answeredIn": "terminal",
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T15:29:23.197853Z",
+      "device": "{{DOMAIN_ibwsyq25}}",
+      "outcome": "allow",
+      "reason": "",
+      "requestId": "term-ask-c937e328963d",
+      "seq": 8,
+      "tool": "Bash",
+      "type": "approval"
+    }
+  ],
+  "lastSeq": 8,
+  "manifest": {
+    "agentSessions": [
+      "ea4f076e-cc8a-4ea6-8bac-386abbd035ae"
+    ],
+    "executor": "claude",
+    "id": "5430f0c2-fd66-4457-b7e2-3b950cac6083",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T15:29:21.693941Z",
+    "status": "idle",
+    "tasks": [
+      "term-da269d8d5fae8bf8"
+    ],
+    "title": "Claude Code",
+    "workspace": "e56c3f10d56d"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {
+      "DOMAIN": 2
+    },
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}
