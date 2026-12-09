@@ -39,9 +39,11 @@ import (
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -105,9 +107,12 @@ type termState struct {
 	tail        *termsess.Tail
 	rec         *termsess.Records
 	dir         string // where the program runs
-	stop        chan struct{}
-	gen         int // counts launches; callbacks of an earlier one are dropped
-	starts      int // programs started, for the e2e's pid check
+	// exited is closed once the running program's process exited (wait
+	// off the UI thread); set with term.
+	exited func() <-chan struct{}
+	stop   chan struct{}
+	gen    int // counts launches; callbacks of an earlier one are dropped
+	starts int // programs started, for the e2e's pid check
 
 	launching bool
 	started   time.Time
@@ -188,7 +193,7 @@ func (tk *taskView) isTerminal() bool { return tk != nil && tk.meta.Terminal != 
 // last chose the terminal, a shell (no transcript) or an unreadable
 // transcript.
 func termView(tk *taskView) string {
-	if tk.meta.Terminal.Program == termsess.Shell {
+	if !termsess.Rich(tk.meta.Terminal.Program) {
 		return viewTerminal
 	}
 	if tk.meta.Terminal.View == viewTerminal || tk.term != nil && tk.term.unreadable != "" {
@@ -368,13 +373,30 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 		v.err = remoteTerminalErr
 		return nil
 	}
+	return s.startTerminal(v, program, worktree, nil, "", "", first)
+}
+
+// newTerminalIn starts a terminal session that takes over task from (切换
+// Agent 继续): in from's worktree when it has one, titled as from.
+func (s *Shell) newTerminalIn(v *wsView, program string, wt *worktree.Info, title, from, first string) *taskView {
+	if s.isRemote() {
+		v.err = remoteTerminalErr
+		return nil
+	}
+	return s.startTerminal(v, program, false, wt, title, from, first)
+}
+
+func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string) *taskView {
 	id := "term-" + newID()[:16]
-	meta := tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
+	if title == "" {
+		title = termsess.Title(program)
+	}
+	meta := tasks.Task{ID: id, Title: title, Runtime: tasks.RuntimeTerminal, Worktree: wt, HandedFrom: from,
 		Terminal: &tasks.Terminal{Program: program, RepoSession: uuid4(), View: viewConversation}}
 	if program == termsess.Claude {
 		meta.Terminal.AgentSession = uuid4()
 	}
-	if program == termsess.Shell {
+	if !termsess.Rich(program) {
 		meta.Terminal.View = viewTerminal
 	}
 	tk := s.addTask(v, meta)
@@ -483,6 +505,16 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	l := termsess.Launch{Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), AgentSession: meta.AgentSession, Resume: resume}
+	if a, ok := agents.Get(meta.Program); ok && !termsess.Rich(meta.Program) {
+		// Another agent of the agent page: its first message goes on its
+		// command line when it takes one there, else in a paste once its
+		// screen settles.
+		if a.TakesPrompt() && first != "" {
+			l.Argv, first = a.Argv(first), ""
+		} else {
+			l.Argv = a.Argv("")
+		}
+	}
 	if meta.Program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
 			server.Close()
@@ -556,6 +588,13 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	ts.term, ts.hooks, ts.hist = term, server, nil
+	// What says the program itself is gone: the pseudo-terminal's process
+	// where Alcove runs it, else MyGo's terminal (Windows).
+	if conn != nil {
+		ts.exited = conn.Exited
+	} else {
+		ts.exited = term.Done
+	}
 	ts.starts++
 	ts.started = time.Now()
 	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
@@ -574,7 +613,10 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if s.App != nil {
 		s.App.BroadcastTerminalStateChanged("terminal.started")
 	}
-	if meta.Program != termsess.Shell {
+	if !termsess.Rich(meta.Program) && meta.Program != termsess.Shell {
+		go s.watchSettle(v, tk, gen, ts.stop)
+	}
+	if termsess.Rich(meta.Program) {
 		go s.followTranscript(v, tk, gen, ts.stop)
 		go func(stop chan struct{}) {
 			startup := fmt.Sprintf("%s 还没准备好：可能要先登录，或确认信任这个文件夹、Alcove 的 hooks。请在终端里完成，完成后切回对话。", termsess.Title(meta.Program))
@@ -664,6 +706,49 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 				ts.err = "程序没有在 30 秒内准备好，第一句话留在了输入框里。"
 			})
 		}(ts.stop)
+	}
+}
+
+// watchSettle counts the session of an agent Alcove has no hooks for as
+// started once its screen has drawn and stayed still a moment: its input
+// is up then, and a message can be pasted.
+func (s *Shell) watchSettle(v *wsView, tk *taskView, gen int, stop chan struct{}) {
+	const still = 1500 * time.Millisecond
+	deadline := time.Now().Add(30 * time.Second)
+	last, since := "", time.Time{}
+	select {
+	case <-stop:
+		return
+	case <-time.After(time.Second):
+	}
+	tick := time.NewTicker(300 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+		}
+		done := false
+		s.now(func() {
+			ts := tk.term
+			if ts == nil || ts.gen != gen || ts.term == nil || ts.sessionStarted {
+				done = true
+				return
+			}
+			screen := strings.TrimSpace(ts.term.Text())
+			switch {
+			case screen == "" || screen != last:
+				last, since = screen, time.Now()
+			case time.Since(since) >= still || time.Now().After(deadline):
+				ts.sessionStarted, done = true, true
+				// A phone watching it waits for this to send (Ready).
+				s.notifyTerminalRemote(v, tk, false)
+			}
+		})
+		if done {
+			return
+		}
 	}
 }
 
@@ -1035,7 +1120,7 @@ func permissionReason(tool string, input json.RawMessage) string {
 // the program's own notice of that.
 func (s *Shell) terminalAttention(v *wsView, tk *taskView, gen int, what string) {
 	ts := tk.term
-	if ts.gen != gen || ts.term == nil || tk.meta.Terminal.Program == termsess.Shell {
+	if ts.gen != gen || ts.term == nil || !termsess.Rich(tk.meta.Terminal.Program) {
 		return
 	}
 	if time.Since(ts.lastStop) < 2*time.Second || s.termAsking(v, tk) {

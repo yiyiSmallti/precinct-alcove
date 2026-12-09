@@ -121,7 +121,7 @@ func (s *Shell) notifyTerminalRemote(v *wsView, tk *taskView, includeSnapshot bo
 	}
 	info := s.termRemoteInfo(v, tk)
 	var snap *events.Snapshot
-	if includeSnapshot && tk.meta.Terminal.Program != termsess.Shell {
+	if includeSnapshot && termsess.Rich(tk.meta.Terminal.Program) {
 		cp := s.termConversationSnapshot(tk)
 		snap = &cp
 	}
