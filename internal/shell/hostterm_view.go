@@ -20,55 +20,77 @@ import (
 
 // hostScreen is one session's view of the host's screen.
 type hostScreen struct {
-	term  *vterm.Terminal
-	conn  *frameConn
-	watch uint64
-	cols  int
-	rows  int
-	err   string
+	term   *vterm.Terminal
+	conn   *frameConn
+	watch  uint64
+	cols   int
+	rows   int
+	err    string
+	client *mesh.RemoteClient // the connection the watch is on
 }
 
 // frameConn is the view terminal's Conn: frames from the host come out of
 // Read, keys typed go to the host.
 type frameConn struct {
 	mu     sync.Mutex
-	frames chan []byte
-	rest   []byte
+	out    []byte        // frames received, in order, not read yet
+	more   chan struct{} // signalled when out grows
+	keys   chan []byte   // typed keys, sent to the host in order by one goroutine
 	send   func([]byte)
 	closed chan struct{}
 	once   sync.Once
 }
 
+func newFrameConn(send func([]byte)) *frameConn {
+	c := &frameConn{more: make(chan struct{}, 1), keys: make(chan []byte, 1024), send: send, closed: make(chan struct{})}
+	go func() {
+		for {
+			select {
+			case b := <-c.keys:
+				c.send(b) // one at a time: keys reach the host as typed
+			case <-c.closed:
+				return
+			}
+		}
+	}()
+	return c
+}
+
+// feed queues a frame after those before it (UI thread, never blocks).
 func (c *frameConn) feed(b []byte) {
+	c.mu.Lock()
+	c.out = append(c.out, b...)
+	c.mu.Unlock()
 	select {
-	case c.frames <- b:
-	case <-c.closed:
+	case c.more <- struct{}{}:
+	default:
 	}
 }
 
 func (c *frameConn) Read(p []byte) (int, error) {
-	c.mu.Lock()
-	if len(c.rest) > 0 {
-		n := copy(p, c.rest)
-		c.rest = c.rest[n:]
-		c.mu.Unlock()
-		return n, nil
-	}
-	c.mu.Unlock()
-	select {
-	case b := <-c.frames:
-		n := copy(p, b)
+	for {
 		c.mu.Lock()
-		c.rest = append(c.rest, b[n:]...)
+		if len(c.out) > 0 {
+			n := copy(p, c.out)
+			c.out = c.out[n:]
+			c.mu.Unlock()
+			return n, nil
+		}
 		c.mu.Unlock()
-		return n, nil
-	case <-c.closed:
-		return 0, io.EOF
+		select {
+		case <-c.more:
+		case <-c.closed:
+			return 0, io.EOF
+		}
 	}
 }
 
 func (c *frameConn) Write(p []byte) (int, error) {
-	c.send(append([]byte(nil), p...))
+	select {
+	case c.keys <- append([]byte(nil), p...):
+	case <-c.closed:
+		return 0, io.EOF
+	}
 	return len(p), nil
 }
 
@@ -86,20 +108,22 @@ func (s *Shell) showsHost() bool {
 // hostScreenFor is the host session's screen, watched from the first time
 // it is shown. The caller holds s.mu.
 func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
-	if tk.hostScreen != nil {
-		return tk.hostScreen
+	if hs := tk.hostScreen; hs != nil {
+		// A new connection to the host (it or the window reconnected):
+		// the old watch ended with the old one; watch again.
+		if hs.client != s.remote.activeClient && hs.term != nil {
+			s.watchHost(v, tk, hs)
+		}
+		return hs
 	}
 	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
-	conn := &frameConn{frames: make(chan []byte, 256), closed: make(chan struct{})}
-	conn.send = func(b []byte) {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
-				rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid, Data: b}, nil)
-			}
-		}()
-	}
+	conn := newFrameConn(func(b []byte) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
+			rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid, Data: b}, nil)
+		}
+	})
 	hs := &hostScreen{conn: conn}
 	term, err := vterm.New(vterm.Options{Conn: conn, ResizeByConn: true})
 	if err != nil {
@@ -107,6 +131,15 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 	}
 	hs.term = term
 	tk.hostScreen = hs
+	s.watchHost(v, tk, hs)
+	return hs
+}
+
+// watchHost asks the host for the session's screen on the current
+// connection. The caller holds s.mu.
+func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
+	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
+	hs.client = s.remote.activeClient
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -120,11 +153,10 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 				hs.err = describe(err)
 				return
 			}
-			hs.watch = resp.Watch
+			hs.watch, hs.err = resp.Watch, ""
 			s.hostFrame(hs, resp.Cols, resp.Rows, resp.Data)
 		})
 	}()
-	return hs
 }
 
 // hostFrame shows one frame of the host's screen (UI thread).
@@ -137,7 +169,7 @@ func (s *Shell) hostFrame(hs *hostScreen, cols, rows int, data []byte) {
 		hs.term.Resize(cols, rows)
 	}
 	if len(data) > 0 {
-		go hs.conn.feed(data)
+		hs.conn.feed(data)
 	}
 }
 
