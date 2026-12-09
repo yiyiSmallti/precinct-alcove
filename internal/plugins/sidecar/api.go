@@ -312,6 +312,10 @@ type TaskRequest struct {
 	// read-only, ask, workspace or full; "" is the user's default for new
 	// tasks. It only narrows: one looser than the default is refused.
 	Permission string `json:"permission,omitempty"`
+	// Device is a paired device of the user's that runs the task instead
+	// of this one (ADR 0019 决定 3); "" is this device. It runs in that
+	// device's workspace of the same git repository.
+	Device string `json:"device,omitempty"`
 	// CardID and Bot name a board card the task works on, held by that bot
 	// of the bots' brain (ADR 0012 B6): the card's workspace is where it
 	// runs, without asking (the owner bound it), on the device the

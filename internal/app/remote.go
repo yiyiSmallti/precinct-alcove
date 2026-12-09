@@ -491,6 +491,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 	if out, ok, err := a.handleADERequest(ctx, peer, method, params); ok {
 		return out, err
 	}
+	if out, ok, err := a.handleDispatch(ctx, peer, method, params); ok {
+		return out, err
+	}
 	switch method {
 	case mesh.MethodSnapshot:
 		snap, err := a.BuildSnapshot(peer.Role)
@@ -668,7 +671,12 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			// freshly launched after idle exit, stop, or restart.
 			_ = proc.Resume(ctx, sid)
 		}
-		if _, err := a.promptTask(ctx, proc, ws.ID, sid, req.Text); err != nil {
+		// An Index session takes the task's mode with the prompt.
+		promptOpts := alrt.PromptOptions{PermissionMode: a.taskMode(proc, ws.ID, sid)}
+		if req.Mode == "steer" || req.Mode == "queue" {
+			promptOpts.Mode = req.Mode
+		}
+		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": req.Text}}, promptOpts); err != nil {
 			return nil, err
 		}
 		return mesh.TaskSendResponse{

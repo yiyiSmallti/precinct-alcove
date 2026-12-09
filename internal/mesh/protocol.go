@@ -82,6 +82,13 @@ const (
 	MethodReviewList        = "remote.review.list"
 	MethodReviewSend        = "remote.review.send"
 	MethodTaskPermissionSet = "remote.task.permission.set"
+	// ADR 0019 决定 3: a plugin's task handed to another device.
+	MethodDispatchStart = "remote.dispatch.start"
+	MethodDispatchWait  = "remote.dispatch.wait"
+	// MethodDispatchPrompt and MethodDispatchCancel are the sending
+	// plugin's follow-ups and stop for a task it handed over.
+	MethodDispatchPrompt = "remote.dispatch.prompt"
+	MethodDispatchCancel = "remote.dispatch.cancel"
 
 	// MethodRuntimeCommands lists the 「/」 commands a task's composer on
 	// the called device offers: its runtime's own and the skills a
@@ -470,6 +477,35 @@ type ReviewSendRequest struct {
 	Add []review.Comment `json:"add,omitempty"`
 }
 
+// DispatchStartRequest hands a plugin's task.start to this device: it runs
+// in its workspace whose git remote is Repo.
+type DispatchStartRequest struct {
+	Plugin  string              `json:"plugin"`
+	Request sidecar.TaskRequest `json:"request"`
+	Repo    string              `json:"repo"`
+}
+
+// DispatchPromptRequest is a follow-up (Text) or a stop for a handed-over
+// task, by the plugin that handed it over.
+type DispatchPromptRequest struct {
+	Plugin      string `json:"plugin"`
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Text        string `json:"text,omitempty"`
+}
+
+// DispatchWaitRequest waits for a handed-over task's turn to end.
+type DispatchWaitRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+}
+
+// DispatchWaitResponse is the turn's last reply, or why it failed.
+type DispatchWaitResponse struct {
+	Text  string `json:"text,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
 // TaskPermissionRequest sets a task's tier (ADR 0018).
 type TaskPermissionRequest struct {
 	WorkspaceID string `json:"workspaceId"`
@@ -657,6 +693,7 @@ type TaskSendRequest struct {
 	SessionID   string `json:"sessionId,omitempty"` // empty creates a new chat-* task
 	Text        string `json:"text"`
 	RuntimeKind string `json:"runtimeKind,omitempty"`
+	Mode        string `json:"mode,omitempty"` // "", "queue", or "steer"
 	// Permission is a new task's permission tier or Index mode
 	// (permission.Tiers); empty is the desktop's default. Ignored when
 	// continuing a task: that one has its own (remote.task.permission.set).

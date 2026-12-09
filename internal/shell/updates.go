@@ -137,6 +137,22 @@ func (s *Shell) KeepAwake() bool { return s.keepAwake.Load() }
 func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "后台运行", func() {
 		prefRow(c, pal, "关闭窗口", "关掉窗口后 Alcove 留在菜单栏里，任务接着跑；从菜单栏选「退出 Alcove」才会全部停下。", func() {})
+		prefRow(c, pal, "接受派来的任务", "让已配对的其他设备把任务派到这台电脑上跑，在这里同一个 git 仓库的工作区里做。", func() {
+			on := s.settings.AcceptRemoteTasks
+			if toggle(c, &on).Label("接受别的设备派来的任务").Changed() {
+				s.settings.AcceptRemoteTasks = on
+				go func() {
+					st, err := s.App.Settings()
+					if err == nil {
+						st.AcceptRemoteTasks = on
+						err = s.App.SaveSettings(st)
+					}
+					if err != nil {
+						s.post(func() { s.notice = "保存设置失败：" + describe(err) })
+					}
+				}()
+			}
+		})
 		prefRow(c, pal, "防止睡眠", "有任务在跑时不让电脑进入睡眠；合上盖子仍会睡。", func() {
 			on := s.keepAwake.Load()
 			if toggle(c, &on).Label("有任务在跑时不睡眠").Changed() {

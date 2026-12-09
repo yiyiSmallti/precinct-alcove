@@ -150,7 +150,9 @@ func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 			defer cancel()
 			if err := s.App.SetSessionMode(ctx, rt, sid, tier); err != nil {
-				s.post(func() { tk.err = "切换模式没送到正在跑的会话，下一条消息时生效：" + describe(err) })
+				s.post(func() {
+					tk.err = "切换模式没送到正在跑的会话，下一条消息时生效：" + describe(err)
+				})
 			}
 		}()
 	}
