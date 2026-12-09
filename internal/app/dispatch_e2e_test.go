@@ -95,13 +95,19 @@ func TestDispatchToAnotherDevice(t *testing.T) {
 		t.Fatalf("dispatch: %+v %v", res, err)
 	}
 	sid := res.SessionID
-	if _, ok := B.Tasks.Get(wb.ID, sid); !ok {
+	A.dispatch.mu.Lock()
+	remote := A.dispatch.out[sid].remoteSID
+	A.dispatch.mu.Unlock()
+	if remote == sid || !strings.Contains(remote, dispatchTag(A.Identity.ID)) {
+		t.Fatalf("the task's id on B is not namespaced by A: %q", remote)
+	}
+	if _, ok := B.Tasks.Get(wb.ID, remote); !ok {
 		t.Fatal("B has no task in its workspace of the same repository")
 	}
 	if _, ok := A.Tasks.Get(wsA, sid); ok {
 		t.Fatal("A recorded the task as its own")
 	}
-	got, err := B.waitDispatched(ctx, mesh.DispatchWaitRequest{WorkspaceID: wb.ID, SessionID: sid})
+	got, err := B.waitDispatched(ctx, mesh.DispatchWaitRequest{WorkspaceID: wb.ID, SessionID: remote})
 	if err != nil || got.Error != "" {
 		t.Fatalf("wait on B: %+v %v", got, err)
 	}
@@ -112,13 +118,24 @@ func TestDispatchToAnotherDevice(t *testing.T) {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		b, _ := os.ReadFile(log)
-		if strings.Count(string(b), "prompt "+sid) >= 2 {
+		if strings.Count(string(b), "prompt "+remote) >= 2 {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("follow-up never reached B:\n%s", b)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	// Another plugin cannot reach the handed-over task.
+	if _, err := A.promptForPlugin(ctx, "@precinct/other", wsA, sid, "hi"); err == nil {
+		t.Fatal("another plugin prompted the handed-over task")
+	}
+	// A plugin naming a personal workspace still has the user pick it.
+	if res, _ := A.startTask(ctx, "@precinct/daily", sidecar.TaskRequest{ID: "t3", Title: "x", Prompt: "x", Executor: "fake", Device: B.Identity.ID, WorkspaceID: "no-such"}); !res.Accepted || res.WorkspaceID != wsA {
+		t.Fatalf("named workspace: %+v", res)
+	}
+	if normRemote("git@Host:/srv/git/Project.git") == normRemote("git@host:/srv/git/project.git") || normRemote("git@GitHub.com:a/b.git") != normRemote("https://github.com/a/b") {
+		t.Fatal("remote normalization")
 	}
 	// A device without the repository refuses.
 	req2 := sidecar.TaskRequest{ID: "t2", Title: "x", Prompt: "x", Executor: "fake", Device: B.Identity.ID}

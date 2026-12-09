@@ -85,6 +85,10 @@ const (
 	// ADR 0019 决定 3: a plugin's task handed to another device.
 	MethodDispatchStart = "remote.dispatch.start"
 	MethodDispatchWait  = "remote.dispatch.wait"
+	// MethodDispatchPrompt and MethodDispatchCancel are the sending
+	// plugin's follow-ups and stop for a task it handed over.
+	MethodDispatchPrompt = "remote.dispatch.prompt"
+	MethodDispatchCancel = "remote.dispatch.cancel"
 
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
@@ -474,6 +478,15 @@ type DispatchStartRequest struct {
 	Plugin  string              `json:"plugin"`
 	Request sidecar.TaskRequest `json:"request"`
 	Repo    string              `json:"repo"`
+}
+
+// DispatchPromptRequest is a follow-up (Text) or a stop for a handed-over
+// task, by the plugin that handed it over.
+type DispatchPromptRequest struct {
+	Plugin      string `json:"plugin"`
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Text        string `json:"text,omitempty"`
 }
 
 // DispatchWaitRequest waits for a handed-over task's turn to end.
