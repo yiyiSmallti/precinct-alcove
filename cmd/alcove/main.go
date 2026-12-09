@@ -112,6 +112,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s.App = a
+	a.Terminals = s
 	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
 	a.OnSessionNotice = func(string) {
 		if p := s.Post; p != nil {
@@ -176,7 +177,7 @@ func main() {
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
 		a.OnPanelTasks = win.Invalidate
-		a.OnLayers = func(string, string) { win.Invalidate() }
+		a.OnLayers = s.OnLayers
 		// The browser's pages keep their sign-ins and site data apart from
 		// the user's browsers and from Alcove's own.
 		browsing := mygo.NewSession("browser")

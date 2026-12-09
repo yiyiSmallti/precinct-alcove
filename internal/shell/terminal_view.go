@@ -161,7 +161,7 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	term := ts.term
 	if term == nil {
 		if ts.hist == nil {
-			ts.hist = historyTerminal(s.App.TerminalDir(tk.meta.ID), vterm.Font{Family: s.settings.Appearance.CodeFont})
+			ts.hist = historyTerminal(s.App.TerminalDir(tk.meta.ID), ts.exitHistory, vterm.Font{Family: s.settings.Appearance.CodeFont})
 		}
 		term = ts.hist
 	}
@@ -475,7 +475,7 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 		str := func(k string) string { x, _ := m[k].(string); return x }
 		switch {
 		case str("command") != "":
-			terminal(c, pal, clip(str("command"), 2000), "", false)
+			terminal(c, pal, clip(str("command"), 2000), "")
 		case str("old_string") != "" || str("new_string") != "":
 			s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
 			diffView(c, pal, str("old_string"), str("new_string"))

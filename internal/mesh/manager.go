@@ -99,6 +99,12 @@ type Manager struct {
 	OnPeersChanged  func()
 	OnNotification  func(RemoteNotification)
 	OnPeerConnected func(deviceID, transport string, connected bool)
+	// OnInboundClosed is called when one of a peer's inbound sessions ends,
+	// with that session's connection number (jsonrpc.Conn.ID, as its
+	// requests see it through jsonrpc.RequestOrder), so host-side
+	// subscriptions it made (such as terminal mirrors) can be cleaned up
+	// without touching those of a newer session of the same peer.
+	OnInboundClosed func(deviceID string, conn uint64)
 	// HostNotification and HostPeerConnected are the host's own hooks
 	// (bots and the board, ADR 0012), called before the UI's above; set
 	// them before Start.
@@ -677,12 +683,15 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	// back the snapshot read before the handshake would resurrect a peer
 	// revoked meanwhile or undo a concurrent role change (INV-T1/T2).
 	_, _ = m.Peers.Touch(peer.DeviceID, peer.PublicKey, rc.DeviceName, nil, time.Now().UTC())
-	if err := m.storeOutbound(rc); err != nil {
-		// Trust was revoked (or the manager closed) while the handshake was in
-		// flight. The connection linearizes before that revocation, which
-		// has already closed it; it is never registered.
-		return rc, nil
+	// Another Connect may have connected and stored its client while this
+	// one shook hands: that one stays, and this one goes unused, so neither
+	// caller holds a client the other closed.
+	if existing, err := m.storeOutboundUnlessConnected(rc); err == nil && existing != rc {
+		return existing, nil
 	}
+	// On an error trust was revoked (or the manager closed) while the
+	// handshake was in flight. The connection linearizes before that
+	// revocation, which has already closed it; it is never registered.
 	return rc, nil
 }
 
@@ -768,6 +777,37 @@ func (m *Manager) BroadcastNotification(method string, params any) {
 	var sessions []*inboundSession
 	for _, list := range m.inbound {
 		sessions = append(sessions, list...)
+	}
+	m.mu.Unlock()
+	for _, s := range sessions {
+		s.enqueue(method, params)
+	}
+}
+
+// NotifyPeer enqueues a live notification to all active inbound sessions of
+// deviceID and reports whether at least one inbound session existed.
+func (m *Manager) NotifyPeer(deviceID, method string, params any) bool {
+	m.mu.Lock()
+	sessions := append([]*inboundSession(nil), m.inbound[deviceID]...)
+	m.mu.Unlock()
+	for _, s := range sessions {
+		s.enqueue(method, params)
+	}
+	return len(sessions) > 0
+}
+
+// BroadcastNotificationTo is BroadcastNotification for the connected
+// inbound sessions whose authenticated peer keep accepts only (the
+// organisation's bot lines go to the member's same-account devices).
+func (m *Manager) BroadcastNotificationTo(method string, params any, keep func(TrustedPeer) bool) {
+	m.mu.Lock()
+	var sessions []*inboundSession
+	for _, list := range m.inbound {
+		for _, s := range list {
+			if keep(s.peer) {
+				sessions = append(sessions, s)
+			}
+		}
 	}
 	m.mu.Unlock()
 	for _, s := range sessions {
@@ -929,15 +969,26 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		_ = rc.rpc.Serve(context.Background())
 		_ = sc.Close()
 		m.mu.Lock()
-		if cur, ok := m.outbound[rc.DeviceID]; ok && cur == rc {
+		cur, ok := m.outbound[rc.DeviceID]
+		if ok && cur == rc {
 			delete(m.outbound, rc.DeviceID)
 		}
+		// A newer connection to the device took this one's place (two
+		// Connects at once, the later one stored last): the device is still
+		// connected, through it.
+		replaced := ok && cur != rc
 		m.mu.Unlock()
 		// Done is closed before the disconnect is reported, so a consumer
 		// that has seen the disconnect callback can rely on rc.Done(). The
 		// callbacks are read before that, as they were before Done closed.
 		onConnected, onPeersChanged := m.OnPeerConnected, m.OnPeersChanged
 		close(rc.done)
+		if replaced {
+			if onPeersChanged != nil {
+				onPeersChanged()
+			}
+			return
+		}
 		if m.HostPeerConnected != nil {
 			m.HostPeerConnected(rc.DeviceID, false)
 		}
@@ -960,11 +1011,27 @@ var errNoLongerTrusted = errors.New("设备已不再受信任或连接管理器�
 // takes m.mu to close sessions), so a connection whose device was revoked
 // during the handshake is closed instead of registered.
 func (m *Manager) storeOutbound(rc *RemoteClient) error {
+	_, err := m.store(rc, false)
+	return err
+}
+
+// storeOutboundUnlessConnected is storeOutbound unless the device already
+// has an outbound connection: then rc is closed and that one returned.
+func (m *Manager) storeOutboundUnlessConnected(rc *RemoteClient) (*RemoteClient, error) {
+	return m.store(rc, true)
+}
+
+func (m *Manager) store(rc *RemoteClient, keepExisting bool) (*RemoteClient, error) {
 	m.mu.Lock()
 	if _, ok := m.stillTrustedLocked(rc.DeviceID, rc.sc.Peer().PublicKey); !ok {
 		m.mu.Unlock()
 		_ = rc.Close()
-		return errNoLongerTrusted
+		return nil, errNoLongerTrusted
+	}
+	if existing := m.outbound[rc.DeviceID]; keepExisting && existing != nil && existing != rc {
+		m.mu.Unlock()
+		_ = rc.Close()
+		return existing, nil
 	}
 	old := m.outbound[rc.DeviceID]
 	m.outbound[rc.DeviceID] = rc
@@ -979,7 +1046,7 @@ func (m *Manager) storeOutbound(rc *RemoteClient) error {
 	if m.OnPeerConnected != nil {
 		m.OnPeerConnected(rc.DeviceID, rc.Transport, true)
 	}
-	return nil
+	return rc, nil
 }
 
 // stillTrustedLocked reports whether deviceID is currently in the trust store
@@ -1122,8 +1189,14 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		if len(m.inbound[authorizedPeer.DeviceID]) == 0 {
 			delete(m.inbound, authorizedPeer.DeviceID)
 		}
+		onClosed := m.OnInboundClosed
 		m.mu.Unlock()
 		_ = sc.Close()
+		// Only this session's: a newer one of the peer may have come and
+		// subscribed meanwhile.
+		if onClosed != nil {
+			onClosed(authorizedPeer.DeviceID, sess.rpc.ID())
+		}
 		m.notifyPeersChanged()
 	}()
 

@@ -84,7 +84,8 @@ type Services struct {
 	// with workspaceId) and preview.register. Results are {ok, reason?}.
 	HostCall func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 	// Layers serves the owner plugin's session-layer calls (ADR 0015):
-	// layers.purge, layers.flush and layers.state, each with workspaceId.
+	// layers.purge, layers.flush, layers.state and layers.snapshot (with
+	// sessionId too), each with workspaceId.
 	Layers func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
 	// Sessions serves the session_export capability (Charter ADR 0013):
 	// sessions.configure, sessions.list and sessions.read on the
@@ -111,19 +112,33 @@ type BotService interface {
 	// sandbox.exec, sandbox.read/write/list, sandbox.close,
 	// card.task.start); every call names bot and cardId.
 	Hands(ctx context.Context, plugin, method string, params json.RawMessage) (any, error)
+	// Make is one step of the first-party 造 bot (bots.make, ADR 0012
+	// design 7): bot is the calling bot, which must hold bot_make.
+	Make(ctx context.Context, plugin, bot string, params json.RawMessage) (any, error)
 }
 
 // BotInfo is a bot as its brain sees it.
 type BotInfo struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Signature string   `json:"signature,omitempty"`
-	Source    string   `json:"source"`
-	Home      string   `json:"home"`
-	Dir       string   `json:"dir"`
-	Persona   string   `json:"persona"`
-	Triggers  any      `json:"triggers,omitempty"`
-	Assign    []string `json:"-"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Signature string `json:"signature,omitempty"`
+	Source    string `json:"source"`
+	Home      string `json:"home"`
+	Dir       string `json:"dir"`
+	Persona   string `json:"persona"`
+	Triggers  any    `json:"triggers,omitempty"`
+	// Tools is bot.json's tools whitelist; bot_make in it gives the brain
+	// the botmaker capability.
+	Tools []string `json:"tools,omitempty"`
+	// Org marks the organisation's bots (ADR 0012 design 8): their id is
+	// org:<id>, their folder is under bot-org/bots/, and the brain runs
+	// them as the organisation's (its model route), never the person's.
+	Org bool `json:"org,omitempty"`
+	// Coding marks the coding bot (编码 and its organisation instance):
+	// its cards are coding tasks (ADR 0011), the worktree on the device
+	// the card's workspace is on.
+	Coding bool     `json:"coding,omitempty"`
+	Assign []string `json:"-"`
 	// Permissions carries what the brain needs of them (assign).
 	Permissions struct {
 		Assign []string `json:"assign"`
@@ -270,6 +285,13 @@ type TaskRequest struct {
 	// its workspace is reused without asking the user again (ADR 0008:
 	// sub-Tickets reuse the first confirmation).
 	ReuseOf string `json:"reuseOf,omitempty"`
+	// LayerFrom is the id of an earlier accepted task.start of this
+	// plugin in the same workspace: where the workspace runs sessions in
+	// session layers, the new task's layer goes on from that task's latest
+	// commit with the folder as it is now brought in (ADR 0015 决定 7, a
+	// file Issue redone on a new base). A conflict between them, or that
+	// layer gone, starts from the folder; the session record says which.
+	LayerFrom string `json:"layerFrom,omitempty"`
 	// WorkspaceID is the caller's own attached workspace to run in: the
 	// owner needs no confirmation (ADR 0008 决定 8). Others' workspaces
 	// still go through the user.
@@ -283,6 +305,12 @@ type TaskRequest struct {
 	// a git repository and a failed fetch. A repository without origin
 	// falls back to HEAD.
 	Base string `json:"base,omitempty"`
+	// CardID and Bot name a board card the task works on, held by that bot
+	// of the bots' brain (ADR 0012 B6): the card's workspace is where it
+	// runs, without asking (the owner bound it), on the device the
+	// workspace is on; the owner is told there in three places.
+	CardID string `json:"cardId,omitempty"`
+	Bot    string `json:"bot,omitempty"`
 }
 
 // Worktree delivery of coding tasks (ADR 0011 设计 3). A worktree is named
@@ -548,6 +576,7 @@ var methodCaps = map[string]string{
 	"layers.purge":               "provider_endpoint",
 	"layers.flush":               "provider_endpoint",
 	"layers.state":               "provider_endpoint",
+	"layers.snapshot":            "provider_endpoint",
 	"task.start":                 "workspace_task",
 	"worktree.commit":            "workspace_task",
 	"worktree.publish":           "workspace_task",
@@ -592,6 +621,7 @@ var methodCaps = map[string]string{
 	"sandbox.write":              "bots",
 	"sandbox.list":               "bots",
 	"sandbox.close":              "bots",
+	"bots.make":                  "bots",
 	"card.task.start":            "bots",
 }
 
@@ -1046,7 +1076,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		p.log(q.Level, q.Msg)
 		return map[string]any{}, nil
-	case "layers.purge", "layers.flush", "layers.state":
+	case "layers.purge", "layers.flush", "layers.state", "layers.snapshot":
 		if svc.Layers == nil {
 			return nil, unavailable(method)
 		}
@@ -1097,7 +1127,7 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return personalRequest(ctx, svc.Personal, p.name, method, raw)
-	case "bots.list", "bots.post", "cards.create", "cards.update", "cards.list",
+	case "bots.list", "bots.post", "bots.make", "cards.create", "cards.update", "cards.list",
 		"devices.candidates", "sandbox.open", "sandbox.exec", "sandbox.read", "sandbox.write", "sandbox.list", "sandbox.close", "card.task.start":
 		if svc.Bots == nil {
 			return nil, unavailable(method)

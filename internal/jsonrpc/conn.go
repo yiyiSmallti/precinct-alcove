@@ -14,6 +14,7 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
 )
 
 // Error is a JSON-RPC error response.
@@ -56,6 +57,7 @@ type message struct {
 
 // Conn is one connection. Create it with New and start reading with Serve.
 type Conn struct {
+	id      uint64 // in the order connections are made, from 1
 	w       io.Writer
 	r       io.Reader
 	handler Handler
@@ -74,14 +76,74 @@ type writeReq struct {
 	res chan error
 }
 
+// Order is where a request came on its connection. Requests are answered
+// concurrently, each on its own goroutine, but read in the order the peer
+// sent them; a handler that must apply them in that order compares Orders.
+type Order struct {
+	c *Conn
+	n uint64
+}
+
+type orderKey struct{}
+
+// RequestOrder is the Order of the request ctx answers; the zero Order
+// outside a request.
+func RequestOrder(ctx context.Context) Order {
+	o, _ := ctx.Value(orderKey{}).(Order)
+	return o
+}
+
+// Before reports whether o came before p: earlier on the same connection,
+// or on a connection made before p's (a peer that connected again means
+// what it asks on the newer one). Zero Orders are not before or after any.
+func (o Order) Before(p Order) bool {
+	if o.c == nil || p.c == nil {
+		return false
+	}
+	if o.c != p.c {
+		return o.c.id < p.c.id
+	}
+	return o.n < p.n
+}
+
+// Conn is the number of the connection o came on (Conn.ID), 0 for the
+// zero Order.
+func (o Order) Conn() uint64 {
+	if o.c == nil {
+		return 0
+	}
+	return o.c.id
+}
+
+// Ended reports whether o's connection stopped reading: a request still
+// being answered after that is its connection's last word, and a newer
+// connection of the peer may already have taken its place.
+func (o Order) Ended() bool {
+	if o.c == nil {
+		return false
+	}
+	select {
+	case <-o.c.done:
+		return true
+	default:
+		return false
+	}
+}
+
+var connIDs atomic.Uint64
+
 // New wraps r and w. Nothing is read until Serve runs. Writes go through one
 // goroutine so a peer that stops reading cannot block callers past their
 // context; closing the transport ends a stuck write.
 func New(r io.Reader, w io.Writer, h Handler) *Conn {
-	c := &Conn{r: r, w: w, handler: h, pending: map[int64]chan message{}, done: make(chan struct{}), wq: make(chan writeReq)}
+	c := &Conn{id: connIDs.Add(1), r: r, w: w, handler: h, pending: map[int64]chan message{}, done: make(chan struct{}), wq: make(chan writeReq)}
 	go c.writer()
 	return c
 }
+
+// ID numbers the connection among those made in this process, in the order
+// they were made.
+func (c *Conn) ID() uint64 { return c.id }
 
 // writer serves writes until the connection stops reading. A write stuck in
 // the transport keeps it until the transport is closed.
@@ -110,6 +172,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 	br := bufio.NewReaderSize(c.r, 64*1024)
 	var line []byte
 	var err error
+	var read uint64
 	for {
 		line, err = readLine(br, line[:0])
 		if err != nil {
@@ -121,7 +184,8 @@ func (c *Conn) Serve(ctx context.Context) error {
 		}
 		switch {
 		case m.ID != nil && m.Method != "":
-			go c.answer(ctx, m)
+			read++
+			go c.answer(context.WithValue(ctx, orderKey{}, Order{c, read}), m)
 		case m.ID != nil:
 			var id int64
 			if json.Unmarshal(*m.ID, &id) != nil {

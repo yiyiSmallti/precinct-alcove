@@ -107,6 +107,10 @@ type Config struct {
 	// LayerLimits bounds the folders that get session layers; zero is
 	// layers.DefaultLimits.
 	LayerLimits layers.Limits
+	// LayerCheckpoint is how often a running turn's session layer is
+	// committed (ADR 0015 决定 4); zero uses ALCOVE_LAYER_CHECKPOINT or
+	// DefaultLayerCheckpoint (3 minutes).
+	LayerCheckpoint time.Duration
 	// MeshListenAddr overrides the multi-device E2EE direct TCP listen address
 	// (default ":0" when empty). Set "-" to disable the direct listener.
 	MeshListenAddr string
@@ -122,6 +126,11 @@ type Config struct {
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
+	// TrialWait is how long a test-run case of 造 bot waits for the
+	// trial bot's answer; TrialQuiet ends the wait once answers stop
+	// coming. Zero is DefaultTrialWait, DefaultTrialQuiet.
+	TrialWait  time.Duration
+	TrialQuiet time.Duration
 }
 
 // Settings are Alcove's own preferences (settings.json).
@@ -320,6 +329,21 @@ type App struct {
 	Board *board.Store
 	Chats *bots.Chats
 	bots  botsState
+	// Workshop is 造 bot's draft area; maker its interviews and trials
+	// (botmaker.go).
+	Workshop *bots.Workshop
+	maker    makerState
+	// OrgBots, OrgBoard and OrgChats are the organisation's bots, their
+	// cards and conversations, under bot-org/ (botshare.go); imports and
+	// orgIncoming are the packages waiting on the add-contact page.
+	OrgBots     *bots.Store
+	OrgBoard    *board.Store
+	OrgChats    *bots.Chats
+	imports     *bots.Workshop
+	orgIncoming *bots.Workshop
+	// handIdle is the coding cards' turn reports waiting for their home
+	// (codecards.go).
+	handIdle handIdleState
 	// hands are cards' hands: the ones this device runs (for its own cards
 	// or another device's) and the stops waiting for a device (hands.go).
 	hands handsState
@@ -327,6 +351,9 @@ type App struct {
 	// of bots working on this device changed (the UI's redraw hook); set
 	// it before Start.
 	OnBots func()
+	// Terminals bridges live terminal sessions (owned by the UI shell) with
+	// remote-control RPCs and snapshots (ADR 0014 phase 3).
+	Terminals TerminalHost
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -435,10 +462,10 @@ func New(cfg Config) (*App, error) {
 			CancelRuntime:     a.cancelPluginRuntime,
 			Attach:            a.attachWorkspace,
 			Detach:            a.detachWorkspace,
-			PromptSession:     a.promptForPlugin,
-			CancelSession:     a.cancelForPlugin,
+			PromptSession:     a.promptSession,
+			CancelSession:     a.cancelSession,
 			StartTask:         a.startTask,
-			Delivery:          a.delivery,
+			Delivery:          handDelivery{a: a, inner: a.delivery},
 			KeychainRef:       a.keychainRef,
 			Log:               a.pluginLog,
 			Market:            market{a},

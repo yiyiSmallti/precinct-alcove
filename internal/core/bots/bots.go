@@ -318,6 +318,28 @@ func (s *Store) Remove(id string, withMemory bool) error {
 //go:embed firstparty
 var firstParty embed.FS
 
+// FirstParty is a first-party bot as Alcove ships it: its bot.json and
+// default SOUL, without the owner's changes.
+func FirstParty(id string) (Def, string, error) {
+	raw, err := firstParty.ReadFile("firstparty/" + id + "/bot.json")
+	if err != nil {
+		return Def{}, "", ErrNotFound
+	}
+	var d Def
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return Def{}, "", err
+	}
+	soul, _ := firstParty.ReadFile("firstparty/" + id + "/SOUL.md")
+	return d, string(soul), nil
+}
+
+// Resolve is a bot as a folder dir would hold it, from a definition and a
+// SOUL text (the organisation instance of a first-party bot).
+func Resolve(d Def, soul, dir string) Bot {
+	name, text := personal.ParseSoul(soul, d.Name)
+	return Bot{Def: d, Dir: dir, SoulName: name, Soul: text}
+}
+
 // Seed adds the first-party bots (编码, 造 bot) that are not here yet;
 // they are contacts from the start (ADR 0012 open question 10). One the
 // person removed stays removed.
@@ -354,6 +376,28 @@ func (s *Store) Seed() error {
 		}
 		done = append(done, id)
 		changed = true
+	}
+	// A first-party bot seeded by an older Alcove takes the newer bot.json
+	// (造 bot's bot_make came in B5); its SOUL, which the owner may have
+	// changed, stays.
+	for _, e := range entries {
+		id := e.Name()
+		raw, err := firstParty.ReadFile("firstparty/" + id + "/bot.json")
+		if err != nil {
+			continue
+		}
+		var d Def
+		if json.Unmarshal(raw, &d) != nil {
+			continue
+		}
+		cur, err := s.Get(id)
+		if err != nil || cur.Source != SourceFirstParty || cur.Version >= d.Version {
+			continue
+		}
+		d.Home = cur.Home
+		if _, err := s.Put(d, ""); err != nil {
+			return err
+		}
 	}
 	if changed {
 		return fsutil.WriteJSON(seeded, done, 0o600)

@@ -56,16 +56,27 @@ type remoteBroker struct {
 // (a remote controller, the local window, or cancellation) claims an entry;
 // a remote answer is only accepted, and only reported as accepted, if it
 // claims the entry first.
+// RemoteApprovalAnswer carries a remote controller's decision on a pending
+// approval along with the device name that answered it.
+type RemoteApprovalAnswer struct {
+	Outcome    string
+	DeviceName string
+}
+
 type pendingApprovalEntry struct {
-	info     mesh.PendingApproval
-	answer   chan string
-	answered bool
+	info      mesh.PendingApproval
+	answer    chan string
+	remote    chan RemoteApprovalAnswer
+	remoteVal RemoteApprovalAnswer
+	answered  bool
 }
 
 type pendingQuestionEntry struct {
-	info     mesh.PendingQuestion
-	answer   chan []alrt.Answer
-	answered bool
+	info            mesh.PendingQuestion
+	answer          chan []alrt.Answer
+	questionVal     []alrt.Answer
+	answered        bool
+	requireNonEmpty bool
 }
 
 // claimApproval marks entry as resolved by the local side (local window or
@@ -233,6 +244,10 @@ func (b *remoteBroker) AnswerQuestions(ctx context.Context, runtimeID string, re
 }
 
 func (b *remoteBroker) AnswerApproval(requestID, outcome string) error {
+	return b.AnswerApprovalAs(requestID, outcome, "")
+}
+
+func (b *remoteBroker) AnswerApprovalAs(requestID, outcome, deviceName string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	entry, ok := b.approvals[requestID]
@@ -243,7 +258,12 @@ func (b *remoteBroker) AnswerApproval(requestID, outcome string) error {
 		return errors.New("审批请求已被处理")
 	}
 	entry.answered = true
-	entry.answer <- outcome // buffered (cap 1) and only the claimant sends
+	if entry.remote != nil {
+		entry.remoteVal = RemoteApprovalAnswer{Outcome: outcome, DeviceName: deviceName}
+		entry.remote <- entry.remoteVal
+	} else {
+		entry.answer <- outcome // buffered (cap 1) and only the claimant sends
+	}
 	return nil
 }
 
@@ -257,9 +277,110 @@ func (b *remoteBroker) AnswerQuestion(requestID string, answers []alrt.Answer) e
 	if entry.answered {
 		return errors.New("提问请求已被处理")
 	}
+	if entry.requireNonEmpty {
+		if len(answers) == 0 {
+			return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "请先选择或填写回答"}
+		}
+		for i := range entry.info.Request.Questions {
+			if i >= len(answers) {
+				return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "请回答所有问题"}
+			}
+			a := answers[i]
+			if len(a.Selected) == 0 && strings.TrimSpace(a.Custom) == "" {
+				return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "请先选择或填写回答"}
+			}
+		}
+	}
 	entry.answered = true
+	entry.questionVal = answers
 	entry.answer <- answers // buffered (cap 1) and only the claimant sends
 	return nil
+}
+
+// TrackExternalApproval exposes a host-owned approval (such as a terminal
+// session's PermissionRequest hook) to remote controllers over the same
+// approval channel. Calling finish atomically claims the entry for the local
+// side (returning the remote answer if a remote peer won first), removes it
+// from pending approvals, and broadcasts remote.approval.resolved.
+func (a *App) TrackExternalApproval(wsID, runtimeID string, req alrt.ApprovalRequest) (<-chan RemoteApprovalAnswer, func() (RemoteApprovalAnswer, bool)) {
+	if a.remote == nil {
+		return nil, func() (RemoteApprovalAnswer, bool) { return RemoteApprovalAnswer{}, false }
+	}
+	b := a.remote
+	entry := &pendingApprovalEntry{
+		info:   mesh.PendingApproval{WorkspaceID: wsID, RuntimeID: runtimeID, Request: req},
+		remote: make(chan RemoteApprovalAnswer, 1),
+	}
+	b.mu.Lock()
+	b.approvals[req.RequestID] = entry
+	b.mu.Unlock()
+	if b.a.Mesh != nil {
+		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
+	}
+	var once sync.Once
+	var won RemoteApprovalAnswer
+	var remoteWon bool
+	finish := func() (RemoteApprovalAnswer, bool) {
+		once.Do(func() {
+			b.mu.Lock()
+			if entry.answered {
+				won = entry.remoteVal
+				remoteWon = true
+			} else {
+				entry.answered = true
+			}
+			delete(b.approvals, req.RequestID)
+			b.mu.Unlock()
+			if b.a.Mesh != nil {
+				b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalResolved, mesh.ResolvedPush{RequestID: req.RequestID})
+			}
+		})
+		return won, remoteWon
+	}
+	return entry.remote, finish
+}
+
+// TrackExternalQuestion exposes a host-owned question (such as a terminal
+// session's AskUserQuestion hook) to remote controllers. Calling finish
+// atomically claims the entry for the local side, removes it from pending
+// questions, and broadcasts remote.question.resolved.
+func (a *App) TrackExternalQuestion(wsID, runtimeID string, req alrt.QuestionRequest) (<-chan []alrt.Answer, func() ([]alrt.Answer, bool)) {
+	if a.remote == nil {
+		return nil, func() ([]alrt.Answer, bool) { return nil, false }
+	}
+	b := a.remote
+	entry := &pendingQuestionEntry{
+		info:            mesh.PendingQuestion{WorkspaceID: wsID, RuntimeID: runtimeID, Request: req},
+		answer:          make(chan []alrt.Answer, 1),
+		requireNonEmpty: true,
+	}
+	b.mu.Lock()
+	b.questions[req.RequestID] = entry
+	b.mu.Unlock()
+	if b.a.Mesh != nil {
+		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
+	}
+	var once sync.Once
+	var won []alrt.Answer
+	var remoteWon bool
+	finish := func() ([]alrt.Answer, bool) {
+		once.Do(func() {
+			b.mu.Lock()
+			if entry.answered {
+				won = entry.questionVal
+				remoteWon = true
+			} else {
+				entry.answered = true
+			}
+			delete(b.questions, req.RequestID)
+			b.mu.Unlock()
+			if b.a.Mesh != nil {
+				b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionResolved, mesh.ResolvedPush{RequestID: req.RequestID})
+			}
+		})
+		return won, remoteWon
+	}
+	return entry.answer, finish
 }
 
 func (b *remoteBroker) pending() ([]mesh.PendingApproval, []mesh.PendingQuestion) {
@@ -329,6 +450,10 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 	if a.Mesh != nil {
 		fp = a.Mesh.Fingerprint()
 	}
+	var termSessions []mesh.TerminalSessionInfo
+	if a.Terminals != nil {
+		termSessions = a.Terminals.RemoteTerminalInfos()
+	}
 	return &mesh.Snapshot{
 		Device: mesh.DeviceInfo{
 			DeviceID:      a.Identity.ID,
@@ -354,6 +479,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		Models:            models,
 		Bots:              a.localSummaries(),
 		Cards:             a.localCards(),
+		TerminalSessions:  termSessions,
 		CapturedAt:        time.Now().UTC(),
 	}, nil
 }
@@ -362,12 +488,27 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case mesh.MethodSnapshot:
-		return a.BuildSnapshot(peer.Role)
+		snap, err := a.BuildSnapshot(peer.Role)
+		if err == nil && snap != nil {
+			a.withOrg(snap, peer, params)
+		}
+		return snap, err
 
 	case mesh.MethodTranscriptGet:
 		var req mesh.TranscriptRequest
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if saved, ok := a.Tasks.Get(req.WorkspaceID, req.TaskID); ok && saved.IsTerminal() {
+			if a.Terminals != nil {
+				if snap, found := a.Terminals.RemoteTerminalSnapshot(req.WorkspaceID, req.TaskID); found {
+					return mesh.TranscriptResponse{Snapshot: snap, Found: true}, nil
+				}
+			}
+			if snap, found := a.LoadTerminalConversation(req.TaskID); found {
+				return mesh.TranscriptResponse{Snapshot: snap, Found: true}, nil
+			}
+			return mesh.TranscriptResponse{Found: false}, nil
 		}
 		var snap events.Snapshot
 		if err := a.Tasks.LoadTranscript(req.WorkspaceID, req.TaskID, &snap); err != nil {
@@ -451,6 +592,21 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			// goes in from another either (ADR 0011).
 			return nil, err
 		}
+		if sid != "" {
+			if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.IsTerminal() {
+				if a.Terminals == nil {
+					return nil, errors.New("桌面端终端会话服务不可用")
+				}
+				if err := a.Terminals.RemoteTerminalSend(ctx, ws.ID, sid, req.Text); err != nil {
+					return nil, err
+				}
+				return mesh.TaskSendResponse{
+					WorkspaceID: ws.ID,
+					SessionID:   sid,
+					RuntimeID:   "terminal:" + sid,
+				}, nil
+			}
+		}
 		rtKind := req.RuntimeKind
 		if rtKind == "" {
 			rtKind = a.DefaultRuntimeFor("")
@@ -499,6 +655,16 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return a.hostStop(ctx, peer.DeviceID, req.CardID)
 		}
 		saved, hasSaved := a.Tasks.Get(req.WorkspaceID, req.SessionID)
+		if hasSaved && saved.IsTerminal() {
+			if a.Terminals == nil {
+				return map[string]bool{"cancelled": false}, nil
+			}
+			stopped, err := a.Terminals.RemoteTerminalStop(ctx, req.WorkspaceID, req.SessionID)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]bool{"cancelled": stopped}, nil
+		}
 		ws, wsErr := a.Workspaces.Find(req.WorkspaceID)
 		wantDir := ""
 		wantKind := ""
@@ -546,10 +712,37 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if a.remote == nil {
 			return nil, errors.New("remote approval broker unavailable")
 		}
-		if err := a.remote.AnswerApproval(req.RequestID, req.Outcome); err != nil {
+		if err := a.remote.AnswerApprovalAs(req.RequestID, req.Outcome, peer.DeviceName); err != nil {
 			return nil, err
 		}
 		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodTerminalWatch:
+		var req mesh.TerminalWatchRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if req.WorkspaceID == "" || req.SessionID == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.terminal.watch needs workspaceId and sessionId"}
+		}
+		if a.Terminals != nil {
+			return a.Terminals.RemoteTerminalWatch(ctx, peer.DeviceID, req.WorkspaceID, req.SessionID, req.Watch)
+		}
+		if !req.Watch {
+			return mesh.TerminalWatchResponse{WorkspaceID: req.WorkspaceID, SessionID: req.SessionID}, nil
+		}
+		if data, ok := a.LoadTerminalHistory(req.SessionID); ok {
+			return mesh.TerminalWatchResponse{
+				WorkspaceID: req.WorkspaceID,
+				SessionID:   req.SessionID,
+				Alive:       false,
+				Cols:        80,
+				Rows:        24,
+				Data:        data,
+				Seq:         1,
+			}, nil
+		}
+		return nil, errors.New("终端会话未运行且没有保存的终端画面")
 
 	case mesh.MethodQuestionAnswer:
 		var req mesh.QuestionAnswerRequest
@@ -735,27 +928,36 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" || req.ID == "" || strings.TrimSpace(req.Text) == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.send needs botId, id and text"}
 		}
-		return a.remoteBotSend(ctx, req)
+		return a.remoteBotSend(ctx, peer.DeviceID, req)
+
+	case mesh.MethodBotAction:
+		var req mesh.BotActionRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" || req.MessageID == "" || req.Action == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.action needs botId, messageId and action"}
+		}
+		return a.remoteBotAction(ctx, peer.DeviceID, req)
 
 	case mesh.MethodCardCreate:
 		var req mesh.CardCreateRequest
 		if err := json.Unmarshal(params, &req); err != nil || req.ID == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.card.create needs id"}
 		}
-		return a.remoteCardCreate(ctx, req)
+		return a.remoteCardCreate(ctx, peer.DeviceID, req)
 
 	case mesh.MethodCardUpdate:
 		var req mesh.CardUpdateRequest
 		if err := json.Unmarshal(params, &req); err != nil || req.ID == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.card.update needs id"}
 		}
-		if _, err := a.Board.Get(req.ID); err != nil {
+		store, c, ok := a.cardStore(req.ID)
+		if !ok || ((store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer.DeviceID, req.OrgID)) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "卡片不在这台设备上"}
 		}
 		return a.applyCardAction(ctx, req)
 
 	case mesh.MethodSandboxOpen, mesh.MethodSandboxExec, mesh.MethodSandboxRead, mesh.MethodSandboxWrite,
-		mesh.MethodSandboxList, mesh.MethodSandboxClose, mesh.MethodTaskStart, mesh.MethodHandsList, mesh.MethodHandEnded:
+		mesh.MethodSandboxList, mesh.MethodSandboxClose, mesh.MethodTaskStart, mesh.MethodHandsList, mesh.MethodHandEnded,
+		mesh.MethodTaskInput, mesh.MethodWorktree, mesh.MethodHandIdle:
 		return a.remoteHand(ctx, peer, method, params)
 
 	default:

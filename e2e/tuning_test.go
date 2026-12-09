@@ -94,6 +94,58 @@ func TestModelTuning(t *testing.T) {
 	r.step("Index 把服务商提供的额外模型 ID 发给配置的模型端点", err, "")
 }
 
+// A compatible endpoint the user adds (自定义, such as Magpie's local
+// gateway) is served by Index as a reasoning model: Alcove offers it the
+// efforts and passes the one chosen on.
+func TestCustomEndpointEffort(t *testing.T) {
+	ctx := context.Background()
+	work := shortTemp(t)
+	r := &report{t: t, title: "自定义兼容接口的思考强度 e2e", file: "tuning-custom.md"}
+	defer r.write(fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
+	a := testApp(t, work, app.Config{})
+	defer a.Close()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	model, w, _, requests := setupTuning(t, ctx, a, work)
+	cred, err := a.Creds.AddCustom("假 Magpie", model.URL, "anthropic-messages", "sk-e2e-custom", "gateway-model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := a.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.DefaultCredential = cred.ID
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+
+	info := a.ModelInfo(*cred, "gateway-model")
+	err = nil
+	if !info.Supports("high") || !info.Supports("low") {
+		err = fmt.Errorf("efforts offered: %v", info.Efforts)
+	}
+	r.step("自定义接口的模型有思考强度档位", err, strings.Join(info.Efforts, " "))
+	if err != nil {
+		return
+	}
+
+	setTuning(t, a, "high", app.Compaction{})
+	rt, req, err := tuningTurn(t, ctx, a, w, alrt.KindIndex, requests)
+	if err == nil && (req.Model != "gateway-model" || rt.Spec.ReasoningEffort != "high" || (req.Thinking.Type == "" && req.Output.Effort == "")) {
+		err = fmt.Errorf("effort %q, request %+v", rt.Spec.ReasoningEffort, req)
+	}
+	r.step("选了 high，运行时收到并在请求里带上思考设置", err, fmt.Sprintf("thinking=%s budget=%d effort=%s", req.Thinking.Type, req.Thinking.Budget, req.Output.Effort))
+
+	setTuning(t, a, "off", app.Compaction{})
+	_, req, err = tuningTurn(t, ctx, a, w, alrt.KindIndex, requests)
+	if err == nil && req.Thinking.Type == "enabled" {
+		err = fmt.Errorf("thinking still on: %+v", req)
+	}
+	r.step("选了 off，请求不再开思考", err, "")
+}
+
 func setupTuning(t *testing.T, ctx context.Context, a *app.App, work string) (*fakemodel.Server, *workspace.Workspace, string, <-chan tuningRequest) {
 	t.Helper()
 	model, err := fakemodel.Start(0)
