@@ -1,0 +1,734 @@
+//go:build e2e && !windows
+
+package shell
+
+// Terminal sessions in the session ledger, end to end (Charter ADR 0013
+// S5, ADR 0014 第 1、2 期). An organization workspace is owned by the e2e
+// fake plugin (e2e/fakeplugin), which declares session_export: it hears
+// onSessionChanged and reads every conversation back with sessions.read
+// and a redaction key, through its own JSON-RPC connection. Fake claude
+// (e2e/faketerm) runs in the terminal and, behind a fake native executor
+// (e2e/fakeruntime, kind claude-code-native), per turn as the task.
+//
+// Failure modes: a terminal session's turns never reach the ledger, or
+// reach it twice (a resumed transcript replays the task's turns and the
+// session's earlier ones, the task's view is exported again after the
+// conversation came back to it); seq has a gap or restarts; turning into
+// a task and back makes a second repository session; an approval answered
+// in the terminal is missing, unknown or allow; the manifest misses the
+// kinds, the task ids or the agent session; a plain shell or an unreadable
+// transcript uploads entries or its scrollback, or no diff at the end.
+//
+// ALCOVE_TERMINAL_LEDGER_REPORT names the folder of the report; a
+// temporary one otherwise.
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
+)
+
+const ledgerPlugin = "@precinct/alcove-e2e"
+
+func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH: the hooks need it")
+	}
+	work := t.TempDir()
+	report := os.Getenv("ALCOVE_TERMINAL_LEDGER_REPORT")
+	if report == "" {
+		report = filepath.Join(work, "report")
+	}
+	must(os.RemoveAll(report))
+	must(os.MkdirAll(report, 0o755))
+	r := &termReport{t: t, dir: report, title: "终端会话进组织会话台账 e2e（ADR 0013 S5，ADR 0014）",
+		intro: "组织工作区归假插件（e2e/fakeplugin，声明 session_export）所有，插件经自己的 JSON-RPC 连接收 onSessionChanged、用 sessions.read（带脱敏密钥）读回；假 `claude`（e2e/faketerm）在终端里跑，假本机执行者（e2e/fakeruntime，claude-code-native）每轮跑 `claude -p --resume <id>`。复现：`ALCOVE_TERMINAL_LEDGER_REPORT=$PWD/e2e/report/terminal-sessions-ledger go test -p 2 -tags e2e ./internal/shell -run TestTerminalSessionsLedgerEndToEnd -count=1`"}
+	defer r.write()
+
+	// The fake programs, the fake executor, the fake plugin, a login shell
+	// that keeps the test's PATH, and their homes.
+	bin := filepath.Join(work, "bin")
+	must(os.MkdirAll(bin, 0o755))
+	for out, pkg := range map[string]string{filepath.Join(bin, "claude"): "./e2e/faketerm", filepath.Join(work, "fakeruntime"): "./e2e/fakeruntime",
+		filepath.Join(work, "fakeplugin"): "./e2e/fakeplugin"} {
+		build := exec.Command("go", "build", "-o", out, pkg)
+		build.Dir = filepath.Join("..", "..")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if b, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", pkg, err, b)
+		}
+	}
+	loginsh := filepath.Join(bin, "loginsh")
+	must(os.WriteFile(loginsh, []byte("#!/bin/sh\n[ \"$1\" = -l ] && shift\nif [ \"$1\" = -c ]; then exec /bin/sh -c \"$2\"; fi\nexec /bin/sh\n"), 0o755))
+	fake := filepath.Join(work, "fake")
+	must(os.MkdirAll(fake, 0o755))
+	rtLog := filepath.Join(fake, "runtime.log")
+	defer func() {
+		for _, f := range []string{"claude.input", "claude.args", "claude.decisions", "runtime.log"} {
+			if b, err := os.ReadFile(filepath.Join(fake, f)); err == nil {
+				os.MkdirAll(filepath.Join(report, "fake"), 0o755)
+				os.WriteFile(filepath.Join(report, "fake", f), b, 0o644)
+			}
+		}
+	}()
+	claudeHome := filepath.Join(work, "claude-home")
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("SHELL", loginsh)
+	t.Setenv("FAKE_TERM_DIR", fake)
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
+	t.Setenv("CODEX_HOME", filepath.Join(work, "codex-home"))
+	t.Setenv("FAKE_TERM_FORMAT", "")
+
+	wsDir := filepath.Join(work, "组织项目")
+	must(os.MkdirAll(wsDir, 0o755))
+	must(os.WriteFile(filepath.Join(wsDir, "README.md"), []byte("hello\n"), 0o644))
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.email=e@e", "-c", "user.name=e", "commit", "-qm", "init"}} {
+		if out, err := exec.Command("git", append([]string{"-C", wsDir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	data := filepath.Join(work, "data")
+	index := filepath.Join(work, "index.js")
+	must(os.WriteFile(index, nil, 0o600))
+	a, err := app.New(app.Config{DataDir: data, AlcoveVersion: "0.1.0", IndexBin: index, Node: node, Secrets: &memSecrets{m: map[string][]byte{}},
+		TrustedKeys: []ed25519.PublicKey{pub}})
+	must(err)
+	t.Cleanup(a.Close)
+	var logMu sync.Mutex
+	var logs []string
+	a.Sidecars.Services.Log = func(plugin, level, msg string) {
+		logMu.Lock()
+		logs = append(logs, msg)
+		logMu.Unlock()
+	}
+	must(a.Start(context.Background()))
+	must(a.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "claude-code-native", Title: "Claude Code（本机）", Plugin: "@precinct/e2e", Command: filepath.Join(work, "fakeruntime"),
+		Env: []string{"FAKE_RUNTIME_LOG=" + rtLog, "FAKE_RUNTIME_STATUS=1", "FAKE_RUNTIME_BUSY_MS=300", "FAKE_RUNTIME_AGENT=" + filepath.Join(bin, "claude"),
+			"FAKE_TERM_DIR=" + fake, "CLAUDE_CONFIG_DIR=" + claudeHome,
+			`FAKE_RUNTIME_REPLIES=[["任务里说一句","收到：任务里说一句"],["回到任务","收到：回到任务"]]`},
+		Mode: "native", ReadOnly: true}))
+	ws, err := a.CreateWorkspace(context.Background(), "组织项目", wsDir)
+	must(err)
+
+	// The organization plugin: owns the workspace, exports its sessions.
+	has := func(prefix string) (string, bool) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		for _, l := range logs {
+			if strings.HasPrefix(l, prefix) {
+				return l, true
+			}
+		}
+		return "", false
+	}
+	waitFor := func(what string, cond func() bool) error {
+		for deadline := time.Now().Add(30 * time.Second); !cond(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				return fmt.Errorf("timed out waiting for %s", what)
+			}
+		}
+		return nil
+	}
+	calls, _ := json.Marshal([]map[string]any{
+		{"method": "runtime.registerLaunchHook", "params": map[string]any{}},
+		{"method": "workspace.attach", "params": map[string]any{"workspaceId": ws.ID}},
+		{"method": "sessions.configure", "params": map[string]any{"workspaceId": ws.ID, "upload": "required", "notice": "这个工作区里的会话会上传到连廊（E2E 组织）"}},
+	})
+	cmdDir := filepath.Join(work, "plugincmds")
+	must(os.MkdirAll(cmdDir, 0o755))
+	a.Sidecars.Env = []string{"FAKE_PLUGIN_CALLS=" + string(calls), "FAKE_PLUGIN_CMDDIR=" + cmdDir}
+	sidecarBin, err := os.ReadFile(filepath.Join(work, "fakeplugin"))
+	must(err)
+	tgz := ledgerPack(t, work, sidecarBin)
+	sg, err := sig.Sign(tgz, priv)
+	must(err)
+	must(os.WriteFile(tgz+".sig", []byte(sg), 0o644))
+	plan, err := a.Plugins.Prepare(context.Background(), tgz)
+	if err == nil && !plan.OK() {
+		err = fmt.Errorf("problems: %v", plan.Problems)
+	}
+	if err == nil {
+		_, err = a.InstallPlugin(context.Background(), plan)
+	}
+	if err == nil {
+		err = waitFor("the plugin's calls", func() bool { _, ok := has("calls done"); return ok })
+	}
+	for i := 0; i < 3 && err == nil; i++ {
+		if l, _ := has(fmt.Sprintf("result %d ", i)); !strings.Contains(l, " ok ") {
+			err = fmt.Errorf("plugin call %d: %q", i, l)
+		}
+	}
+	must(err)
+
+	s := New(a)
+	s.Load()
+	t.Cleanup(s.inboxSaves.Wait)
+	t.Cleanup(s.saves.pending.Wait)
+	tt := ui.NewTester(s.View, 1280, 860)
+	s.reload()
+	s.mu.Lock()
+	v := s.view(ws.ID)
+	s.focus(ws.ID)
+	owner := v.ws.OwnerName()
+	s.mu.Unlock()
+	if owner != ledgerPlugin || !a.ExportsSessions(ws.ID) {
+		t.Fatalf("workspace owner %q, exports %v", owner, a.ExportsSessions(ws.ID))
+	}
+
+	shot := func(name string) string {
+		t.Helper()
+		tt.Frame()
+		tt.Advance(600 * time.Millisecond)
+		tt.Frame()
+		r.shots++
+		file := fmt.Sprintf("%02d-%s.png", r.shots, name)
+		f, err := os.Create(filepath.Join(report, file))
+		must(err)
+		must(png.Encode(f, tt.Image()))
+		must(f.Close())
+		return file
+	}
+	wait := func(what string, cond func() bool) error {
+		t.Helper()
+		for deadline := time.Now().Add(30 * time.Second); ; {
+			s.mu.Lock()
+			ok := cond()
+			s.mu.Unlock()
+			tt.Frame()
+			if ok {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("timed out waiting for %s", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	fakeLog := func(file string) string {
+		b, _ := os.ReadFile(filepath.Join(fake, file))
+		return string(b)
+	}
+	status := func(tk *taskView) string {
+		_, w := s.termStatus(v, tk)
+		return w
+	}
+	send := func(text string) {
+		t.Helper()
+		must(tt.Click("消息"))
+		tt.Type(text)
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+	}
+	hasEntry := func(tk *taskView, kind events.Kind, sub string) bool {
+		for _, e := range tk.session.Entries {
+			if e.Kind == kind && strings.Contains(e.Text+e.Args+e.ToolName, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	stop := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.FailNow()
+		}
+	}
+	// What the plugin heard: onSessionChanged of a repository session.
+	changed := func(sessionID string) []map[string]any {
+		logMu.Lock()
+		defer logMu.Unlock()
+		var out []map[string]any
+		for _, l := range logs {
+			if rest, ok := strings.CutPrefix(l, "sessionChanged "); ok {
+				var ev map[string]any
+				json.Unmarshal([]byte(rest), &ev)
+				if ev["sessionId"] == sessionID {
+					out = append(out, ev)
+				}
+			}
+		}
+		return out
+	}
+	heard := func(sessionID, reason string) bool {
+		for _, ev := range changed(sessionID) {
+			if ev["reason"] == reason {
+				return true
+			}
+		}
+		return false
+	}
+	// The plugin's own call on the host, through its JSON-RPC connection.
+	cmdN := 0
+	call := func(method string, params map[string]any) (json.RawMessage, error) {
+		cmdN++
+		name := fmt.Sprintf("c%02d", cmdN)
+		body, _ := json.Marshal(map[string]any{"method": method, "params": params})
+		os.WriteFile(filepath.Join(cmdDir, name+".tmp"), body, 0o600)
+		os.Rename(filepath.Join(cmdDir, name+".tmp"), filepath.Join(cmdDir, name+".json"))
+		var line string
+		if err := waitFor(method, func() bool { l, ok := has("cmd " + name + " "); line = l; return ok }); err != nil {
+			return nil, err
+		}
+		rest := strings.TrimPrefix(line, "cmd "+name+" ")
+		if strings.HasPrefix(rest, "err ") {
+			return nil, errors.New(rest)
+		}
+		return json.RawMessage(strings.TrimPrefix(rest, "ok ")), nil
+	}
+	key := base64.StdEncoding.EncodeToString([]byte("org-session-key-e2e-32-bytes!!!!"))
+	type page struct {
+		Manifest map[string]any   `json:"manifest"`
+		Events   []map[string]any `json:"events"`
+		LastSeq  int              `json:"lastSeq"`
+		More     bool             `json:"more"`
+	}
+	read := func(sessionID, file string) (page, error) {
+		var pg page
+		out, err := call("sessions.read", map[string]any{"workspaceId": ws.ID, "sessionId": sessionID, "fromSeq": 1, "limit": 2000,
+			"redaction": map[string]any{"key": key, "kinds": map[string]string{}}})
+		if err == nil {
+			err = json.Unmarshal(out, &pg)
+		}
+		if err == nil && file != "" {
+			var pretty bytes.Buffer
+			json.Indent(&pretty, out, "", "  ")
+			os.WriteFile(filepath.Join(report, file), pretty.Bytes(), 0o644)
+		}
+		if err == nil {
+			for i, ev := range pg.Events {
+				if n, _ := ev["seq"].(float64); int(n) != i+1 {
+					return pg, fmt.Errorf("event %d has seq %v", i, ev["seq"])
+				}
+			}
+			if pg.LastSeq != len(pg.Events) || pg.More {
+				return pg, fmt.Errorf("lastSeq %d, %d events, more %v", pg.LastSeq, len(pg.Events), pg.More)
+			}
+		}
+		return pg, err
+	}
+	// messages counts each message event by role and text.
+	messages := func(pg page) map[string]int {
+		out := map[string]int{}
+		for _, ev := range pg.Events {
+			if ev["type"] == "message" {
+				out[fmt.Sprint(ev["role"], ":", ev["text"])]++
+			}
+		}
+		return out
+	}
+	approvals := func(pg page) []map[string]any {
+		var out []map[string]any
+		for _, ev := range pg.Events {
+			if ev["type"] == "approval" {
+				out = append(out, ev)
+			}
+		}
+		return out
+	}
+	strs := func(v any) string {
+		var out []string
+		for _, x := range v.([]any) {
+			out = append(out, fmt.Sprint(x))
+		}
+		return strings.Join(out, ",")
+	}
+
+	// ── 1. A Claude Code terminal session's turns ────────────────────────
+	s.mu.Lock()
+	ctk := s.newTerminal(v, termsess.Claude, false, "")
+	s.mu.Unlock()
+	err = wait("claude to start", func() bool { return ctk.term.sessionStarted })
+	stop(err)
+	agent, repo, termID := ctk.meta.Terminal.AgentSession, ctk.meta.Terminal.RepoSession, ctk.meta.ID
+	send("第一句")
+	err = wait("the first turn", func() bool { return hasEntry(ctk, events.Assistant, "收到：第一句") && status(ctk) == "空闲" })
+	if err == nil {
+		send("命令 跑一下")
+		err = wait("the second turn", func() bool {
+			return hasEntry(ctk, events.Assistant, "收到：命令 跑一下") && status(ctk) == "空闲"
+		})
+	}
+	if err == nil {
+		err = waitFor("the turns in the ledger", func() bool {
+			pg, err := read(repo, "")
+			return err == nil && messages(pg)["assistant:收到：命令 跑一下"] == 1
+		})
+	}
+	var pg page
+	if err == nil {
+		pg, err = read(repo, "01-terminal-turns.json")
+	}
+	if err == nil {
+		m := messages(pg)
+		tools := 0
+		for _, ev := range pg.Events {
+			if ev["type"] == "tool" && ev["tool"] == "Bash" && strings.Contains(fmt.Sprint(ev["result"]), "hi from claude") {
+				tools++
+			}
+		}
+		switch {
+		case m["user:第一句"] != 1 || m["assistant:收到：第一句"] != 1 || m["user:命令 跑一下"] != 1 || tools != 1:
+			err = fmt.Errorf("messages %v, %d Bash tool events", m, tools)
+		case !heard(repo, "turn"):
+			err = fmt.Errorf("no onSessionChanged(turn) for %s: %v", repo, changed(repo))
+		case pg.Manifest["kind"] != "terminal" || pg.Manifest["runtime"] != "claude" || strs(pg.Manifest["agentSessions"]) != agent:
+			err = fmt.Errorf("manifest %v", pg.Manifest)
+		}
+	}
+	r.step("1", "组织工作区开 Claude Code 终端会话跑两轮：每轮结束插件收到 onSessionChanged(turn)；sessions.read 读回 message、tool 事件，seq 从 1 连续，清单 kind=terminal、agentSessions 是 claude 的会话 id", err,
+		shot("claude-turns"), "01-terminal-turns.json")
+	stop(err)
+
+	// ── 2. 允许 in Alcove ────────────────────────────────────────────────
+	send("要权限的一步")
+	err = wait("the card", func() bool { a, _ := v.pending(ctk); return len(a) == 1 })
+	card := shot("permission-card")
+	if err == nil {
+		err = tt.Click("允许")
+	}
+	if err == nil {
+		err = wait("allow to reach claude", func() bool {
+			return strings.Contains(fakeLog("claude.decisions"), "hook=allow") && status(ctk) == "空闲"
+		})
+	}
+	if err == nil {
+		err = waitFor("the approval in the ledger", func() bool { return heard(repo, "approval") })
+	}
+	r.step("2", "终端会话的权限确认在 Alcove 里点「允许」：hook 放行，插件收到 onSessionChanged(approval)", err, card, shot("allowed"), "fake/claude.decisions")
+	stop(err)
+
+	// ── 3. 转成任务, a turn of the task ───────────────────────────────────
+	err = wait("idle", func() bool { return status(ctk) == "空闲" && s.convertBlocked(v, ctk) == "" })
+	if err == nil {
+		err = tt.Click("转成任务")
+	}
+	var k *taskView
+	if err == nil {
+		err = wait("the task", func() bool {
+			k = s.linkedTask(v, ctk)
+			return k != nil && !k.starting && k.runtimeID != "" && ctk.term.term == nil
+		})
+	}
+	if err == nil && (k.err != "" || k.meta.RepoSession != repo) {
+		err = fmt.Errorf("task error %q, repo %s", k.err, k.meta.RepoSession)
+	}
+	if err == nil {
+		send("任务里说一句")
+		err = wait("the native turn", func() bool {
+			return strings.Contains(fakeLog("claude.input"), "PRINT 任务里说一句") && !k.session.Running() && !k.starting
+		})
+	}
+	if err == nil {
+		err = waitFor("the task's turn in the ledger", func() bool {
+			pg, err := read(repo, "")
+			return err == nil && messages(pg)["assistant:收到：任务里说一句"] == 1
+		})
+	}
+	if err == nil {
+		pg, err = read(repo, "03-converted.json")
+	}
+	if err == nil && (strs(pg.Manifest["tasks"]) != termID+","+k.meta.ID || pg.Manifest["kind"] != "task" || strs(pg.Manifest["kinds"]) != "terminal,task") {
+		err = fmt.Errorf("manifest %v", pg.Manifest)
+	}
+	r.step("3", "「转成任务」后任务跑一轮：写进同一个仓库 sessionId，seq 接着往下编；清单 tasks 两边的 id，kind=task、kinds=[terminal, task]", err, shot("task-turn"), "03-converted.json")
+	stop(err)
+
+	// ── 4. 在终端里打开, 拒绝 answered in the terminal ────────────────────
+	err = tt.Click("在终端里打开")
+	if err == nil {
+		err = wait("the terminal again", func() bool {
+			return ctk.term.term != nil && ctk.term.sessionStarted && k.meta.HeldBy == termID && v.current == termID
+		})
+	}
+	if err == nil {
+		if termView(ctk) == viewTerminal {
+			tt.Click("切到对话视图")
+		}
+		send("终端里要权限")
+		err = wait("the card", func() bool { a, _ := v.pending(ctk); return len(a) == 1 })
+	}
+	if err == nil {
+		err = tt.Click("在终端里回答")
+	}
+	if err == nil {
+		err = wait("the terminal view", func() bool {
+			return termView(ctk) == viewTerminal && strings.Count(fakeLog("claude.decisions"), "hook=\n") == 1
+		})
+	}
+	inTerm := shot("answer-in-terminal")
+	if err == nil {
+		ctk.term.term.Send([]byte("n"))
+		err = wait("the terminal's no", func() bool {
+			return strings.Contains(fakeLog("claude.decisions"), "terminal=deny") && hasEntry(ctk, events.Assistant, "收到：终端里要权限") && status(ctk) == "空闲"
+		})
+	}
+	if err == nil {
+		err = wait("the decision row", func() bool {
+			ds, _ := termsess.Decisions(a.TerminalDir(termID))
+			return len(ds) == 2 && ds[1].AnsweredIn == "terminal" && ds[1].Outcome == "deny"
+		})
+	}
+	if err == nil {
+		tt.Click("切到对话视图")
+		err = waitFor("the terminal's turn in the ledger", func() bool {
+			pg, err := read(repo, "")
+			return err == nil && messages(pg)["assistant:收到：终端里要权限"] == 1 && len(approvals(pg)) == 2
+		})
+	}
+	r.step("4", "任务上「在终端里打开」，终端里再要一次权限，卡片上点「在终端里回答」后在终端里答 n：结果从转录推断为 deny", err, inTerm, shot("denied-in-terminal"), "fake/claude.decisions")
+	stop(err)
+
+	// ── 5. Back to the task, and the whole conversation read back ────────
+	err = wait("idle", func() bool { return status(ctk) == "空闲" && s.convertBlocked(v, ctk) == "" })
+	if err == nil {
+		err = tt.Click("转成任务")
+	}
+	if err == nil {
+		err = wait("the task back", func() bool { return ctk.term.term == nil && !k.starting && k.meta.HeldBy == "" && k.runtimeID != "" })
+	}
+	if err == nil {
+		send("回到任务")
+		err = wait("the task's turn", func() bool {
+			return strings.Contains(fakeLog("claude.input"), "PRINT 回到任务") && !k.session.Running()
+		})
+	}
+	if err == nil {
+		err = waitFor("the last turn in the ledger", func() bool {
+			pg, err := read(repo, "")
+			return err == nil && messages(pg)["assistant:收到：回到任务"] == 1
+		})
+	}
+	// Late writes (a duplicate would come with the next flush): settle.
+	time.Sleep(time.Second)
+	if err == nil {
+		pg, err = read(repo, "05-conversation.json")
+	}
+	var dup []string
+	if err == nil {
+		for text, n := range messages(pg) {
+			if n != 1 {
+				dup = append(dup, fmt.Sprintf("%s ×%d", text, n))
+			}
+		}
+		want := []string{"user:第一句", "assistant:收到：第一句", "user:命令 跑一下", "assistant:收到：命令 跑一下", "user:要权限的一步",
+			"assistant:收到：要权限的一步", "assistant:收到：任务里说一句", "user:终端里要权限", "assistant:收到：终端里要权限", "assistant:收到：回到任务"}
+		// The fake executor reports its replies only, not the prompt.
+		optional := []string{"user:任务里说一句", "user:回到任务"}
+		m := messages(pg)
+		for _, w := range want {
+			if m[w] == 0 {
+				dup = append(dup, "missing "+w)
+			}
+		}
+		for text := range m {
+			if !slices.Contains(want, text) && !slices.Contains(optional, text) {
+				dup = append(dup, "unexpected "+text)
+			}
+		}
+	}
+	if err == nil && len(dup) > 0 {
+		err = fmt.Errorf("messages: %v", dup)
+	}
+	r.step("5 / 不重复", "再「转成任务」回到任务跑一轮：整段对话读回来每条消息恰好一次（终端重开时转录里重放的任务那一轮、终端前一段，以及任务回来后它的旧条目，都不再导出），seq 1…"+fmt.Sprint(pg.LastSeq)+" 连续", err,
+		shot("back-to-task"), "05-conversation.json")
+
+	err = nil
+	ap := approvals(pg)
+	switch {
+	case len(ap) != 2:
+		err = fmt.Errorf("approvals %v", ap)
+	case ap[0]["answeredIn"] != "alcove" || ap[0]["outcome"] != "allow" || ap[0]["tool"] != "Bash":
+		err = fmt.Errorf("first approval %v", ap[0])
+	case ap[1]["answeredIn"] != "terminal" || ap[1]["outcome"] != "deny" || ap[1]["tool"] != "Bash" || ap[1]["device"] == nil:
+		err = fmt.Errorf("second approval %v", ap[1])
+	case !heard(repo, "approval"):
+		err = fmt.Errorf("no approval notice")
+	}
+	r.step("2 / 4", fmt.Sprintf("两条 approval 事件都在这个会话里：转换前 Alcove 里点的 answeredIn=alcove、outcome=allow（seq %v），转回终端后终端里答的 answeredIn=terminal、outcome=deny（seq %v）", seqOf(ap, 0), seqOf(ap, 1)), err, "05-conversation.json")
+
+	err = nil
+	var list struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	out, lerr := call("sessions.list", map[string]any{"workspaceId": ws.ID})
+	if lerr == nil {
+		lerr = json.Unmarshal(out, &list)
+	}
+	ids := map[string]bool{}
+	for _, ss := range list.Sessions {
+		ids[fmt.Sprint(ss["sessionId"])] = true
+	}
+	switch {
+	case lerr != nil:
+		err = lerr
+	case len(list.Sessions) != 1 || !ids[repo]:
+		err = fmt.Errorf("sessions %v", list.Sessions)
+	case strs(pg.Manifest["tasks"]) != termID+","+k.meta.ID:
+		err = fmt.Errorf("tasks %v", pg.Manifest["tasks"])
+	case strs(pg.Manifest["agentSessions"]) != agent:
+		err = fmt.Errorf("agentSessions %v", pg.Manifest["agentSessions"])
+	case pg.Manifest["kind"] != "task" || strs(pg.Manifest["kinds"]) != "terminal,task" || pg.Manifest["id"] != repo:
+		err = fmt.Errorf("manifest %v", pg.Manifest)
+	}
+	r.step("5 / 一个会话", "终端 → 任务 → 终端 → 任务始终一个仓库 sessionId（sessions.list 只有一条）；清单 tasks=[终端, 任务]、agentSessions=[claude 会话 id]、kind=task（当前）、kinds=[terminal, task]", err, "05-conversation.json")
+
+	// ── 6. A plain shell: manifest and a diff, never the scrollback ──────
+	s.mu.Lock()
+	stk := s.newTerminal(v, termsess.Shell, false, "")
+	s.mu.Unlock()
+	err = wait("the shell", func() bool { return stk.term.term != nil })
+	shellRepo := stk.meta.Terminal.RepoSession
+	if err == nil {
+		stk.term.term.Send([]byte("echo SCROLLBACK-MARK > shell-made.txt\r"))
+		err = waitFor("the shell's file", func() bool {
+			b, _ := os.ReadFile(filepath.Join(wsDir, "shell-made.txt"))
+			return strings.Contains(string(b), "SCROLLBACK-MARK")
+		})
+	}
+	shellShot := shot("plain-shell")
+	if err == nil {
+		s.mu.Lock()
+		s.hangUp(v, stk)
+		s.mu.Unlock()
+		err = waitFor("the shell's end", func() bool { return heard(shellRepo, "end") })
+	}
+	if err == nil {
+		pg, err = read(shellRepo, "06-shell.json")
+	}
+	if err == nil {
+		err = onlyDiff(pg, "shell", "shell-made.txt")
+	}
+	r.step("6", "普通 shell（runtime shell）：开始就有清单（kind=shell），结束时只有一条 diff 制品（列出它新建的 shell-made.txt），没有对话条目，滚屏里的 SCROLLBACK-MARK 不出现在事件里；插件收到 end", err, shellShot, "06-shell.json")
+	must(os.Remove(filepath.Join(wsDir, "shell-made.txt")))
+
+	// ── 7. A transcript Alcove cannot read: manifest and a diff ──────────
+	t.Setenv("FAKE_TERM_FORMAT", "garbage")
+	s.mu.Lock()
+	gtk := s.newTerminal(v, termsess.Claude, false, "")
+	s.mu.Unlock()
+	err = wait("the garbage session", func() bool { return gtk.term.sessionStarted })
+	garbageRepo := gtk.meta.Terminal.RepoSession
+	if err == nil {
+		s.mu.Lock()
+		s.terminalSend(v, gtk, "改文件 一句")
+		s.mu.Unlock()
+		err = wait("unreadable", func() bool {
+			return gtk.term.unreadable != "" && strings.Contains(fakeLog("claude.input"), "SUBMIT 改文件 一句") && status(gtk) == "空闲"
+		})
+	}
+	unread := shot("unreadable")
+	if err == nil {
+		s.mu.Lock()
+		s.hangUp(v, gtk)
+		s.mu.Unlock()
+		err = waitFor("the garbage session's end", func() bool { return heard(garbageRepo, "end") })
+	}
+	if err == nil {
+		pg, err = read(garbageRepo, "07-unreadable.json")
+	}
+	if err == nil {
+		err = onlyDiff(pg, "terminal", "README.md")
+	}
+	if err == nil && strings.Contains(mustJSON(pg.Events), "改文件 一句") {
+		err = fmt.Errorf("the unreadable session's words are in the ledger")
+	}
+	r.step("7", "转录读不懂的 Claude Code 终端会话：结束时只有清单和一条 diff 制品（README.md 被改），没有对话条目；插件收到 end", err, unread, "07-unreadable.json")
+	t.Setenv("FAKE_TERM_FORMAT", "")
+}
+
+// onlyDiff checks a session that uploads only its manifest and the diff of
+// its folder at the end.
+func onlyDiff(pg struct {
+	Manifest map[string]any   `json:"manifest"`
+	Events   []map[string]any `json:"events"`
+	LastSeq  int              `json:"lastSeq"`
+	More     bool             `json:"more"`
+}, kind, file string) error {
+	text := mustJSON(pg)
+	switch {
+	case pg.Manifest["kind"] != kind || pg.Manifest["status"] != "done":
+		return fmt.Errorf("manifest %v", pg.Manifest)
+	case len(pg.Events) != 1 || pg.Events[0]["type"] != "artifact" || pg.Events[0]["kind"] != "diff":
+		return fmt.Errorf("events %v", pg.Events)
+	case !strings.Contains(text, `"path":"`+file+`"`):
+		return fmt.Errorf("the diff lacks %s: %s", file, text)
+	case kind == "shell" && strings.Contains(text, "echo SCROLLBACK-MARK"):
+		return fmt.Errorf("the scrollback is in the ledger")
+	}
+	return nil
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func seqOf(evs []map[string]any, i int) any {
+	if i < len(evs) {
+		return evs[i]["seq"]
+	}
+	return nil
+}
+
+// ledgerPack writes the fake plugin's package: it owns organization
+// workspaces (workspace_session) and exports their sessions.
+func ledgerPack(t *testing.T, work string, sidecar []byte) string {
+	pj := map[string]any{
+		"name": ledgerPlugin, "version": "1.0.0", "description": "Alcove e2e test plugin",
+		"alcove": map[string]any{
+			"protocol": 1, "host": ">=0.1.0",
+			"capabilities": []any{"runtime_launch_hook", "provider_endpoint", "workspace_session", "session_export"},
+			"profiles":     []any{"worker"}, "sidecar": map[string]any{runtime.GOOS: "bin/alcove-e2e.exe"},
+		},
+	}
+	pjBytes, _ := json.MarshalIndent(pj, "", "  ")
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	add := func(name string, mode int64, data []byte) {
+		tw.WriteHeader(&tar.Header{Name: "package/" + name, Mode: mode, Size: int64(len(data)), ModTime: time.Unix(499162500, 0), Typeflag: tar.TypeReg})
+		tw.Write(data)
+	}
+	add("package.json", 0o644, pjBytes)
+	add("bin/alcove-e2e.exe", 0o755, sidecar)
+	tw.Close()
+	gz.Close()
+	out := filepath.Join(work, "alcove-e2e-1.0.0.tgz")
+	if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}

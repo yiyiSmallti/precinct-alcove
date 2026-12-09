@@ -142,6 +142,7 @@ type Shell struct {
 	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
 	saves        transcriptSaves
+	ledger       ledgerQueue // terminal sessions' session-ledger writes, in order
 	prefs        prefsState
 	remote       remoteState
 	sidecarCalls sidecarCalls // nil: App.Sidecars

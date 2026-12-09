@@ -68,6 +68,25 @@ type Record struct {
 	// changed entry becomes a revise event instead of a second copy.
 	Hashes   []string `json:"hashes,omitempty"`
 	EntrySeq []int    `json:"entrySeq,omitempty"`
+	// Views keep Hashes and EntrySeq of the other task ids the conversation
+	// had (Earlier), by task id: a task whose runtime still holds its view
+	// when the conversation comes back to it (terminal → task → terminal →
+	// task) goes on from its own entries instead of exporting them again.
+	Views map[string]Marks `json:"views,omitempty"`
+	// Kind is the conversation's current kind (task, issue-run, terminal,
+	// shell); Kinds every kind it had, oldest first (ADR 0013 §2: 互转后取
+	// 当前的，变过就都列). AgentSessions are the agent's own session ids it
+	// went through (claude, codex), oldest first.
+	Kind          string   `json:"kind,omitempty"`
+	Kinds         []string `json:"kinds,omitempty"`
+	AgentSessions []string `json:"agentSessions,omitempty"`
+}
+
+// Marks are one task's exported entries: what each looked like and which
+// seq carried it, by entry index.
+type Marks struct {
+	Hashes   []string `json:"hashes,omitempty"`
+	EntrySeq []int    `json:"entrySeq,omitempty"`
 }
 
 // Meta is what the caller knows about a conversation when it exports.
@@ -79,6 +98,9 @@ type Meta struct {
 	Runtime, Source, Title, Model string
 	Worktree, Branch, Base        string
 	Tokens                        int
+	// Kind is the conversation's kind now; AgentSession the agent's own
+	// session id, when known. Both are added to the record's lists.
+	Kind, AgentSession string
 }
 
 // Store is the ledger of every organization workspace.
@@ -154,8 +176,19 @@ func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Reco
 					r.Earlier = append(r.Earlier, k)
 				}
 				r.Task, r.Status, r.EndedAt, r.UpdatedAt = task, StatusRunning, nil, now
-				// The entries of this task's view count from its own start.
-				r.Hashes, r.EntrySeq = nil, nil
+				// The entries of this task's view count from its own start:
+				// the marks it had when it last held the conversation, none
+				// the first time. Those of the task it comes from are kept
+				// for when that one takes it back.
+				if r.Views == nil {
+					r.Views = map[string]Marks{}
+				}
+				if len(r.Hashes) > 0 {
+					r.Views[k] = Marks{Hashes: r.Hashes, EntrySeq: r.EntrySeq}
+				}
+				mk := r.Views[task]
+				delete(r.Views, task)
+				r.Hashes, r.EntrySeq = mk.Hashes, mk.EntrySeq
 				break
 			}
 		}
@@ -179,6 +212,15 @@ func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Reco
 	if m.Tokens > 0 {
 		r.Tokens = m.Tokens
 	}
+	if m.Kind != "" {
+		r.Kind = m.Kind
+		if !slices.Contains(r.Kinds, m.Kind) {
+			r.Kinds = append(r.Kinds, m.Kind)
+		}
+	}
+	if m.AgentSession != "" && !slices.Contains(r.AgentSessions, m.AgentSession) {
+		r.AgentSessions = append(r.AgentSessions, m.AgentSession)
+	}
 	return r
 }
 
@@ -187,10 +229,20 @@ func (s *Store) Exported(ws, task string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx, err := s.load(ws)
-	if err != nil || idx.Sessions[task] == nil {
+	if err != nil {
 		return 0
 	}
-	return len(idx.Sessions[task].Hashes)
+	if r := idx.Sessions[task]; r != nil {
+		return len(r.Hashes)
+	}
+	// The conversation is with another task id now (a terminal session
+	// holds it): this task's own marks.
+	for _, r := range idx.Sessions {
+		if mk, ok := r.Views[task]; ok {
+			return len(mk.Hashes)
+		}
+	}
+	return 0
 }
 
 // AppendEntries exports the transcript entries of task starting at entry

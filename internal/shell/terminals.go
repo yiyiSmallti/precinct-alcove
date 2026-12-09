@@ -154,6 +154,15 @@ type termState struct {
 	// remote controllers can tell a newer snapshot from an older one even
 	// when a tool result updates an existing entry in place.
 	convSeq int
+	// ledgerFrom is how many of conv's entries the session ledger had
+	// before this program started: a resumed agent session's transcript
+	// also holds the turns of the task it was handed from (that task
+	// exported them) and of this session's earlier runs. ledgerUntil is the
+	// transcript's size at the start; until the tail has read that far
+	// (ledgerReady) nothing is exported, as the entries would be copies.
+	ledgerFrom  int
+	ledgerUntil int64
+	ledgerReady bool
 }
 
 type termPending struct {
@@ -526,8 +535,18 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	tk.session.Status = "idle"
 	tk.meta.UpdatedAt = time.Now().UTC()
+	ts.ledgerFrom, ts.ledgerUntil, ts.ledgerReady = 0, 0, true
+	if resume {
+		ts.ledgerFrom = len(ts.conv.Entries)
+		if p := transcriptPath(tk, ts.dir); p != "" {
+			if fi, err := os.Stat(p); err == nil {
+				ts.ledgerUntil, ts.ledgerReady = fi.Size(), false
+			}
+		}
+	}
 	s.saveTask(v, tk)
 	s.saveTerminalManifest(v, tk)
+	s.exportTerminalStart(v, tk)
 	s.notifyTerminalRemote(v, tk, true)
 	if s.App != nil {
 		s.App.BroadcastTerminalStateChanged("terminal.started")
@@ -649,12 +668,15 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 	var tail *termsess.Tail
 	read := func() {
 		var path string
+		var until int64
+		ready := true
 		s.now(func() {
 			if ts.gen == gen {
 				path = transcriptPath(tk, dir)
 				if ts.tail != nil && ts.tail.Path == path {
 					tail = ts.tail
 				}
+				until, ready = ts.ledgerUntil, ts.ledgerReady
 			}
 		})
 		if path == "" && program == termsess.Codex {
@@ -675,8 +697,15 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 		if tail == nil || tail.Path != path {
 			tail = &termsess.Tail{Path: path}
 		}
+		start := tail.Offset()
 		lines, reset, err := tail.Read()
-		if err != nil || len(lines) == 0 && !reset {
+		if reset {
+			start = 0
+		}
+		// Caught up with what the transcript held at the start: what
+		// follows is this run's own.
+		caughtUp := !ready && tail.Offset() >= until
+		if err != nil || len(lines) == 0 && !reset && !caughtUp {
 			return
 		}
 		t := tail
@@ -692,14 +721,23 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 					ts.tail = t
 				}
 				changed := false
+				off := start
 				for _, l := range lines {
 					if ts.conv.Feed(l) {
 						changed = true
 					}
+					off += int64(len(l)) + 1
+					if !ts.ledgerReady && off <= ts.ledgerUntil {
+						ts.ledgerFrom = len(ts.conv.Entries)
+					}
+				}
+				if !ts.ledgerReady && off >= ts.ledgerUntil {
+					ts.ledgerReady = true
 				}
 				if changed || reset {
 					s.showConversation(v, tk)
 					s.saveTerminalConversation(tk)
+					s.exportTerminal(v, tk)
 				} else if ts.conv.Unreadable() && ts.unreadable == "" {
 					// Lines none of which this version reads change no
 					// entry: say so and show the terminal.
@@ -713,6 +751,9 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 		select {
 		case <-stop:
 			read()
+			// After the last lines (posted by read, in order): the end of
+			// this run in the session ledger.
+			s.post(func() { s.withLocalState(func() { s.exportTerminalEnd(v, tk) }) })
 			return
 		case <-tick.C:
 			read()
@@ -769,6 +810,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		ts.lastStop = time.Now()
 		tk.meta.UpdatedAt = time.Now().UTC()
 		s.saveTask(v, tk)
+		s.exportTerminal(v, tk)
 		s.staleFiles(ts.dir)
 		ts.changesAt = time.Time{}
 		s.notifyTerminalRemote(v, tk, false)
@@ -888,8 +930,7 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 		return
 	}
 	s.notifyTerminalRemote(v, tk, false)
-	rec := tk.term.rec
-	s.termWrite(func() { rec.Decide(d) })
+	s.termDecide(v, tk, d)
 }
 
 // termAsking reports whether a permission card of tk is open.
@@ -947,8 +988,7 @@ func (s *Shell) resolvePending(v *wsView, tk *taskView) {
 		}
 		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
 			Input: p.input, Outcome: outcome, AnsweredIn: "terminal", Device: s.localDeviceName()}
-		rec := ts.rec
-		s.termWrite(func() { rec.Decide(d) })
+		s.termDecide(v, tk, d)
 	}
 	ts.pending = kept
 }
@@ -1098,7 +1138,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	for _, p := range ts.pending {
 		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
 			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
-		s.termWrite(func() { rec.Decide(d) })
+		s.termDecide(v, tk, d)
 	}
 	ts.pending = nil
 	meta := tk.meta.Terminal
@@ -1113,6 +1153,11 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		s.App.BroadcastTerminalStateChanged("terminal.exited")
 	}
 	s.staleFiles(ts.dir)
+	if tk.meta.Terminal.Program == termsess.Shell {
+		// No transcript to follow to its end (followTranscript does this
+		// for the others).
+		s.exportTerminalEnd(v, tk)
+	}
 	// A task it held (在终端里打开) is the task's again, once the program
 	// let go of the agent session.
 	go func() {
