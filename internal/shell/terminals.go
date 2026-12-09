@@ -42,6 +42,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -319,7 +320,44 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 
 // newTerminal adds a terminal session running program to v and starts it;
 // first, when set, is its first message.
+// startHostTerminal opens a terminal session on the resident host this
+// window shows, sends it the first message once the program runs, and
+// shows it when the host's state comes back.
+func (s *Shell) startHostTerminal(v *wsView, program, first string) {
+	wsID, hostID := v.ws.ID, s.hostID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		rc, err := s.App.Mesh.Connect(ctx, hostID)
+		var started struct {
+			SessionID string `json:"sessionId"`
+		}
+		if err == nil {
+			err = rc.Call(ctx, mesh.MethodTerminalStart, mesh.TerminalStartRequest{WorkspaceID: wsID, Program: program}, &started)
+		}
+		if err == nil && strings.TrimSpace(first) != "" {
+			time.Sleep(time.Second) // the TUI takes its first input once drawn
+			err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{WorkspaceID: wsID, SessionID: started.SessionID, Text: first}, nil)
+		}
+		s.post(func() {
+			if err != nil {
+				if vv := s.views[wsID]; vv != nil {
+					vv.err = "在宿主上开终端会话失败：" + describe(err)
+				}
+				return
+			}
+			s.refreshActiveRemote()
+		})
+	}()
+}
+
 func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first string) *taskView {
+	if s.isRemote() && s.hostID != "" && s.remote.activeID == s.hostID && !worktree {
+		// This computer's resident host runs it (ADR 0017 第 2 期): it lives
+		// on when the window closes.
+		s.startHostTerminal(v, program, first)
+		return nil
+	}
 	if s.isRemote() {
 		// The task store and the launch are this device's; a remote
 		// workspace's session would be recorded and started here.

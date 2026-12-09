@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,10 @@ func TestWindowAttachesToResidentHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	relay.App = host
+	terms := app.NewHostTerminals(host)
+	host.Terminals = terms
+	defer terms.HangUp()
+	t.Setenv("SHELL", "/bin/sh")
 	// A host plugin's page, registered before the window attaches.
 	relay.Register("@precinct/daily", sidecar.Contribution{ID: "page", Type: "settings_page", Raw: json.RawMessage(`{"id":"page","type":"settings_page","title":"日常"}`)})
 	if err := host.Start(ctx); err != nil {
@@ -129,5 +134,21 @@ func TestWindowAttachesToResidentHost(t *testing.T) {
 	s.mu.Unlock()
 	if !still {
 		t.Fatal("switching to 本机 left the host")
+	}
+	// A terminal session the window opens runs in the host.
+	s.mu.Lock()
+	v := s.views[ws.ID]
+	s.newTerminal(v, "shell", false, "echo from-window > made.txt")
+	s.mu.Unlock()
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if b, _ := os.ReadFile(filepath.Join(dir, "made.txt")); strings.TrimSpace(string(b)) == "from-window" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the window's terminal session did not run in the host: %+v", terms.RemoteTerminalInfos())
+		}
+	}
+	if len(terms.RemoteTerminalInfos()) != 1 {
+		t.Fatalf("host sessions %+v", terms.RemoteTerminalInfos())
 	}
 }
