@@ -1,5 +1,3 @@
-//go:build !windows
-
 // Command faketerm stands in for claude and codex (by the name it runs
 // as) in the terminal-session e2e (ADR 0014「验收」). It runs in a
 // pseudo-terminal like the real TUIs: raw input, bracketed paste, Esc to
@@ -56,7 +54,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -64,8 +61,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 var (
@@ -79,7 +74,7 @@ var (
 )
 
 func main() {
-	name = filepath.Base(os.Args[0])
+	name = strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
 		// As the real programs do (the agent page asks): no session.
 		fmt.Println("1.0.0 (fake " + name + ")")
@@ -145,15 +140,7 @@ func main() {
 		exit(0)
 	}
 
-	old, err := unix.IoctlGetTermios(0, getTermios)
-	if err == nil {
-		raw := *old
-		raw.Lflag &^= unix.ECHO | unix.ICANON | unix.ISIG | unix.IEXTEN
-		raw.Iflag &^= unix.ICRNL | unix.IXON
-		raw.Cc[unix.VMIN], raw.Cc[unix.VTIME] = 1, 0
-		unix.IoctlSetTermios(0, setTermios, &raw)
-		defer unix.IoctlSetTermios(0, setTermios, old)
-	}
+	defer makeRaw()()
 	out("\x1b[?2004h") // bracketed paste
 	if name == "codex" {
 		// Codex (0.174) runs no SessionStart for its session at startup,
@@ -669,7 +656,7 @@ func hookIn(dir, event string, extra map[string]any) []byte {
 		p[k] = v
 	}
 	b, _ := json.Marshal(p)
-	c := exec.Command("/bin/sh", "-c", cmd)
+	c := shellCommand(cmd)
 	c.Stdin = bytes.NewReader(b)
 	c.Dir = dir
 	o, err := c.Output()
