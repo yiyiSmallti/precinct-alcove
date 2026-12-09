@@ -145,9 +145,14 @@ func TestOrgCode(t *testing.T) {
 	git := func(dir string, args ...string) (string, error) {
 		// With ALCOVE_E2E_SANDBOX=1 the cloud (and the stand-in Gitea's bare
 		// repository) is root's; git refuses another user's repository unless
-		// told it is safe.
-		cmd := exec.Command("git", append([]string{"-c", "safe.directory=*", "-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+		// told it is safe. Its folder is root's only (0700): this user
+		// cannot even enter it, so that repository is read as root.
+		args = append([]string{"-c", "safe.directory=*", "-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "init.defaultBranch=main"}, args...)
+		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
+		if dir == repoDir && os.Getenv("ALCOVE_E2E_SANDBOX") == "1" {
+			cmd = exec.Command("sudo", append([]string{"-n", "git", "-C", dir}, args...)...)
+		}
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
