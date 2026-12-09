@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 )
 
 // shellScript is a script of n lines, over 造 bot's own limit when n > 200.
@@ -66,6 +67,16 @@ func TestBotMakerFindings(t *testing.T) {
 	cfg.MeshListenAddr = "-"
 	cfg.Secrets = &memSecrets{m: map[string][]byte{}}
 	cfg.ScratchDir = filepath.Join(work, "scratch")
+	if runtime.GOOS == "linux" {
+		// Without its own init the Linux sandbox starts this test binary,
+		// whose package setup cannot read the repository from inside.
+		cfg.SandboxInit = filepath.Join(work, sandbox.InitBinary)
+		build := exec.Command("go", "build", "-o", cfg.SandboxInit, "../cmd/alcove-sandbox-init")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", sandbox.InitBinary, err, out)
+		}
+	}
 	r := &report{t: t, title: "造 bot：alcove#116 遗留意见（沙盒工具目录、确认页上的草稿再生成、编码工作区历史分叉、维护保留编码出处）", file: "botmaker-findings.md"}
 	defer func() {
 		deviceReport(r, work, fmt.Sprintf("%s/%s · %s\n\n复现：`go test -tags e2e ./e2e -run '^TestBotMakerFindings$' -count=1 -v`。宿主的 bots.make 直接按造 bot 大脑的调用方式驱动（不经模型，用例全是沙盒里的脚本用例）；编码 bot 的交付用草稿工作区里的一次提交模拟。",
