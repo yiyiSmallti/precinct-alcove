@@ -182,6 +182,11 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 	s.commitUndo()
 	s.remote.switchGen++
 	gen := s.remote.switchGen
+	// A window of a resident host has no device of its own to show (ADR
+	// 0017 第 2 期): 本机 is the host.
+	if deviceID == "" && s.hostID != "" {
+		deviceID = s.hostID
+	}
 	if deviceID == "" {
 		s.remote.switching = false
 		s.restoreLocalLocked()
@@ -707,6 +712,9 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 
 // OnMeshPeerConnected updates live status when an E2EE peer connects or drops.
 func (s *Shell) OnMeshPeerConnected(deviceID, transport string, connected bool) {
+	if transport == mesh.TransportLocal && !connected && s.AttachHost != nil {
+		go s.reattachHost()
+	}
 	s.post(func() {
 		if s.remote.activeID == deviceID && !connected {
 			s.remote.activeClient = nil
@@ -714,6 +722,44 @@ func (s *Shell) OnMeshPeerConnected(deviceID, transport string, connected bool) 
 		}
 	})
 	s.refreshPeers()
+}
+
+// UseHost makes this window a client of the resident host: attach connects
+// to it and gives its device id, again after it restarted; the window shows
+// it and treats it as 本机 (ADR 0017 第 2 期).
+func (s *Shell) UseHost(attach func(context.Context) (string, error)) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	id, err := attach(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.AttachHost, s.hostID = attach, id
+	s.mu.Unlock()
+	s.SwitchToDevice(id)
+	return nil
+}
+
+// reattachHost connects again to a resident host whose connection ended
+// (it restarted, say), trying every two seconds until it answers.
+func (s *Shell) reattachHost() {
+	for {
+		time.Sleep(2 * time.Second)
+		s.mu.Lock()
+		attach := s.AttachHost
+		s.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		id, err := attach(ctx)
+		cancel()
+		if err == nil {
+			s.mu.Lock()
+			s.hostID = id
+			s.mu.Unlock()
+			s.SwitchToDevice(id)
+			return
+		}
+	}
 }
 
 func (s *Shell) refreshActiveRemote() {

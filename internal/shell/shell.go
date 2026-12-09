@@ -142,6 +142,10 @@ type Shell struct {
 	saves        transcriptSaves
 	prefs        prefsState
 	remote       remoteState
+	// AttachHost and hostID are set on a window of a resident host
+	// (UseHost): how to connect to it, and its device.
+	AttachHost func(context.Context) (string, error)
+	hostID     string
 	sidecarCalls sidecarCalls // nil: App.Sidecars
 
 	palette      paletteState    // the command palette (⌘K)

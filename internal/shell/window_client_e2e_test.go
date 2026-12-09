@@ -51,11 +51,9 @@ func TestWindowAttachesToResidentHost(t *testing.T) {
 	defer win.Close()
 	s := New(win)
 	s.Load()
-	id, err := win.AttachHost(ctx, data)
-	if err != nil || id != host.Identity.ID {
-		t.Fatalf("attach %q %v", id, err)
+	if err := s.UseHost(func(ctx context.Context) (string, error) { return win.AttachHost(ctx, data) }); err != nil {
+		t.Fatal(err)
 	}
-	s.SwitchToDevice(id)
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		s.mu.Lock()
 		ok := s.isRemote() && s.views[ws.ID] != nil
@@ -67,5 +65,14 @@ func TestWindowAttachesToResidentHost(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the window does not show the host (notice %q)", notice)
 		}
+	}
+	// 切回本机 shows the host, not the window's empty Alcove.
+	s.SwitchToDevice("")
+	time.Sleep(300 * time.Millisecond)
+	s.mu.Lock()
+	still := s.isRemote() && s.views[ws.ID] != nil
+	s.mu.Unlock()
+	if !still {
+		t.Fatal("switching to 本机 left the host")
 	}
 }

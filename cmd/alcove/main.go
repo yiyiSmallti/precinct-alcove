@@ -24,7 +24,6 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -290,14 +289,10 @@ func main() {
 			}
 			s.Load()
 			if hostData != "" {
-				// The tasks run in the resident host: show it.
-				hctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				id, err := a.AttachHost(hctx, hostData)
-				cancel()
-				if err != nil {
+				// The tasks run in the resident host: show it, and come
+				// back to it after it restarts.
+				if err := s.UseHost(func(ctx context.Context) (string, error) { return a.AttachHost(ctx, hostData) }); err != nil {
 					log.Printf("attach to the resident host: %v", err)
-				} else {
-					s.SwitchToDevice(id)
 				}
 			}
 			close(ready)
