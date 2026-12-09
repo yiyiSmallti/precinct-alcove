@@ -7,6 +7,8 @@
 // "prompt <session> <unix-nano>" in FAKE_RUNTIME_LOG, and the session is
 // busy for FAKE_RUNTIME_BUSY_MS; session/wait answers when it goes idle.
 // FAKE_RUNTIME_STATUS reports session.status running and idle as dsh does.
+// FAKE_RUNTIME_PROMPT_HANG makes session/prompt never answer (an executor
+// that stopped responding).
 // With FAKE_RUNTIME_WRITE set, each prompt also writes out-<session>.txt
 // (the prompt text) into the session's working directory. A prompt that
 // starts with "#script" is a list of file operations done in the working
@@ -74,6 +76,10 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 		go func() { os.Exit(0) }()
 		return map[string]any{}, nil
 	case "session/prompt":
+		if os.Getenv("FAKE_RUNTIME_PROMPT_HANG") != "" {
+			// An executor that took the session but never accepts a prompt.
+			select {}
+		}
 		var req struct {
 			SessionID string `json:"sessionId"`
 			Blocks    []struct {
