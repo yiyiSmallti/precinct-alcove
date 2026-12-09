@@ -191,6 +191,9 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 		for _, b := range blocks {
 			switch b.Type {
 			case "text":
+				if !l.IsMeta && strings.HasPrefix(strings.TrimSpace(b.Text), "[Request interrupted by user") && c.interrupted() {
+					changed = true
+				}
 				if t := userText(b.Text, l.IsMeta); t != "" {
 					said = append(said, t)
 				}
@@ -250,6 +253,33 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 		}
 	}
 	return changed
+}
+
+// InterruptedResult is the result of a call its turn was stopped in.
+const InterruptedResult = "没有结果（这一轮已中断）"
+
+// interrupted ends the calls of a turn the user stopped: those without a
+// result never get one, though the program keeps running. It reports
+// whether any was open.
+func (c *Conversation) interrupted() bool {
+	open := false
+	for _, t := range c.tools {
+		if t.Done {
+			continue
+		}
+		t.Done, t.IsError = true, true
+		if t.Result == "" {
+			t.Result = InterruptedResult
+		}
+		if t.Agent != "" && t.AgentStatus == "running" {
+			t.AgentStatus = "stopped"
+		}
+		if c.agent == t {
+			c.agent = nil
+		}
+		open = true
+	}
+	return open
 }
 
 // sidechain counts a subagent's own steps toward the call that started it.
@@ -390,6 +420,7 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 			return true
 		case "turn_aborted":
 			c.Running = false
+			c.interrupted()
 			why := "这一轮已中断"
 			if p.Reason != "" && p.Reason != "interrupted" {
 				why += "：" + p.Reason

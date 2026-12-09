@@ -201,6 +201,9 @@ struct ApprovalCard: View {
     }
 
     private var agent: String {
+        if model.isTerminal(approval.workspaceId, approval.request.sessionId) {
+            return model.terminalTitle(approval.workspaceId, approval.request.sessionId)
+        }
         let kind = model.runtimes.first { $0.id == approval.runtimeId }?.key.Kind ?? "dsh"
         return kind == "dsh" ? model.agentName : model.runtimeTitle(kind)
     }

@@ -46,7 +46,10 @@ public struct SessionStatuses: Sendable {
         for r in snap.runningRuntimes ?? [] {
             for sid in r.running { ran(sid, on: r.id) }
         }
-        let running = Set((snap.runningRuntimes ?? []).flatMap(\.running))
+        var running = Set((snap.runningRuntimes ?? []).flatMap(\.running))
+        for ts in snap.terminalSessions ?? [] where ts.status == "running" {
+            running.insert(ts.sessionId)
+        }
         var stopped: [String] = []
         for (sid, st) in all where st == "running" && !running.contains(sid) && (heard[sid] ?? 0) <= mark {
             all[sid] = "idle"

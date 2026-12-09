@@ -35,9 +35,11 @@ import (
 // termQuestion is a terminal session's question card: claude's
 // AskUserQuestion, held at its PreToolUse hook until answered.
 type termQuestion struct {
-	tk    *taskView
-	hook  *termsess.Hook
-	input json.RawMessage
+	tk           *taskView
+	hook         *termsess.Hook
+	input        json.RawMessage
+	remoteCh     <-chan []alrt.Answer
+	finishRemote func() ([]alrt.Answer, bool)
 }
 
 // terminalQuestion puts claude's AskUserQuestion on a card (UI thread); it
@@ -82,6 +84,9 @@ func (s *Shell) terminalQuestion(v *wsView, tk *taskView, h *termsess.Hook) bool
 	for i, qq := range req.Questions {
 		q.multi[i] = make([]bool, len(qq.Options))
 	}
+	if s.App != nil {
+		q.term.remoteCh, q.term.finishRemote = s.App.TrackExternalQuestion(v.ws.ID, q.runtimeID, req)
+	}
 	v.questions = append(v.questions, q)
 	s.watchTermQuestion(v, tk, q)
 	return true
@@ -92,8 +97,21 @@ func (s *Shell) watchTermQuestion(v *wsView, tk *taskView, q *question) {
 	go func() {
 		select {
 		case out := <-q.answer:
+			if q.term.finishRemote != nil {
+				if ans, won := q.term.finishRemote(); won {
+					out = ans
+				}
+			}
 			s.post(func() { s.withLocalState(func() { s.terminalQuestionAnswered(v, tk, q, out) }) })
+		case ans := <-q.term.remoteCh:
+			if q.term.finishRemote != nil {
+				q.term.finishRemote()
+			}
+			s.post(func() { s.withLocalState(func() { s.terminalQuestionAnswered(v, tk, q, ans) }) })
 		case <-q.cancel:
+			if q.term.finishRemote != nil {
+				q.term.finishRemote()
+			}
 		}
 	}()
 }
@@ -108,6 +126,7 @@ func (s *Shell) terminalQuestionAnswered(v *wsView, tk *taskView, q *question, o
 			tk.term.needsTerminal, tk.term.why = true, "在终端里回答它的提问"
 			s.setTermView(v, tk, viewTerminal)
 		}
+		s.notifyTerminalRemote(v, tk, false)
 		return
 	}
 	answers := map[string]string{}
@@ -123,6 +142,9 @@ func (s *Shell) terminalQuestionAnswered(v *wsView, tk *taskView, q *question, o
 			// Nothing picked (a multiple choice left empty): claude would
 			// go on with an empty answer; the card stays.
 			q.answered = false
+			if s.App != nil {
+				q.term.remoteCh, q.term.finishRemote = s.App.TrackExternalQuestion(v.ws.ID, q.runtimeID, q.req)
+			}
 			v.questions = append(v.questions, q)
 			s.watchTermQuestion(v, tk, q)
 			return
@@ -130,6 +152,7 @@ func (s *Shell) terminalQuestionAnswered(v *wsView, tk *taskView, q *question, o
 		answers[q.req.Questions[i].Question] = strings.Join(picked, ", ")
 	}
 	q.term.hook.Answer(termsess.QuestionAnswer(q.term.input, answers))
+	s.notifyTerminalRemote(v, tk, false)
 }
 
 func dropQuestion(v *wsView, q *question) {

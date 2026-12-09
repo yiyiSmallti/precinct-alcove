@@ -299,7 +299,7 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 		if s.ws == "" {
 			a.Sidecars.NotifyGranted(s.plugin, "background", "onSessionIdle", ev)
 		} else {
-			a.Sidecars.Notify(s.plugin, "onSessionIdle", ev)
+			a.notifySessionIdle(s.plugin, ev)
 		}
 		for _, slot := range slots {
 			a.queueRelease(slot)

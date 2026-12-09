@@ -133,11 +133,15 @@ public final class TranscriptSession {
         return any
     }
 
+    static let exited = "没有结果（运行时已退出）"
+    static let interrupted = "没有结果（这一轮已中断）"
+
     /// The session stopped without its turn's end reaching the phone (its
     /// runtime exited, or the phone was away): nothing streams any more and
     /// a call without a result never gets one, as the saved copy shows it.
+    /// alive is set when the program still runs and only its turn ended.
     @discardableResult
-    public func stopped() -> Bool {
+    public func stopped(alive: Bool = false) -> Bool {
         var changed = false
         if status == "running" { status = "idle"; changed = true }
         for en in Array(live.values) + Array(think.values) { en.streaming = false; changed = true }
@@ -152,7 +156,7 @@ public final class TranscriptSession {
         for e in entries where e.kind == .tool && !e.done {
             e.done = true
             e.isError = true
-            if e.result.isEmpty { e.result = "没有结果（运行时已退出）" }
+            if e.result.isEmpty { e.result = alive ? Self.interrupted : Self.exited }
             changed = true
         }
         return changed
@@ -644,15 +648,28 @@ public final class TranscriptSession {
         }
     }
 
+    /// Whether a terminal session's unfinished calls may still be under way:
+    /// its program runs and a turn is (running, or waiting on a card). One
+    /// idle or exited has none, whatever its saved transcript says.
+    public static func callsLive(alive: Bool, status: String?) -> Bool {
+        alive && (status == "running" || status == "waiting")
+    }
+
     /// Replaces the entries with a saved transcript. Calls that never
-    /// finished show as such.
-    public func restore(_ snap: TranscriptSnapshot) {
+    /// finished show as such unless alive is true (a live terminal session
+    /// whose tool call is still in progress or awaiting confirmation, see
+    /// callsLive) and no later turn began or ended after them.
+    public func restore(_ snap: TranscriptSnapshot, alive: Bool = false) {
         reset()
         title = snap.title ?? ""
         seq = snap.seq
         savedSeq = snap.seq
         context = snap.context ?? 0
-        for d in snap.entries ?? [] {
+        let all = snap.entries ?? []
+        // A turn ends at the user's next message or a notice of its end
+        // (interrupted, failed): calls before that never finish.
+        let lastTurn = all.lastIndex { $0.kind == TranscriptEntry.Kind.user.rawValue || $0.kind == TranscriptEntry.Kind.notice.rawValue } ?? -1
+        for (i, d) in all.enumerated() {
             let e = TranscriptEntry(kind: TranscriptEntry.Kind(rawValue: d.kind) ?? .notice, text: d.text ?? "")
             e.toolName = d.toolName ?? ""
             e.args = d.args ?? ""
@@ -663,12 +680,14 @@ public final class TranscriptSession {
             e.agentStatus = d.agentStatus ?? ""
             e.agentSteps = d.agentSteps ?? 0
             e.agentResult = d.agentResult ?? ""
-            if e.kind == .tool, !e.done {
-                e.done = true
-                e.isError = true
-                if e.result.isEmpty { e.result = "没有结果（运行时已退出）" }
+            if !alive || i < lastTurn {
+                if e.kind == .tool, !e.done {
+                    e.done = true
+                    e.isError = true
+                    if e.result.isEmpty { e.result = alive ? Self.interrupted : Self.exited }
+                }
+                if e.agentStatus == "running" { e.agentStatus = "stopped" }
             }
-            if e.agentStatus == "running" { e.agentStatus = "stopped" }
             add(e)
         }
     }
