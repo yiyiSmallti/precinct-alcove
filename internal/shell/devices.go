@@ -687,6 +687,17 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 					if p.Snapshot != nil {
 						tk.session.RestoreLive(*p.Snapshot)
 					}
+					// The program ended: the task offers 继续. It runs again
+					// (resumed from another window): its screen is the new one's.
+					if tk.meta.Terminal != nil && !p.Info.Alive {
+						tk.meta.Terminal.Exited = true
+					} else if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
+						tk.meta.Terminal.Exited = false
+						if tk.hostScreen != nil {
+							tk.hostScreen.close()
+							tk.hostScreen = nil
+						}
+					}
 					// The host's program waits on its own dialog: show its screen.
 					if p.Info.NeedsTerminal && strings.Contains(p.Info.Why, "终端") {
 						tk.hostScreenOn = true

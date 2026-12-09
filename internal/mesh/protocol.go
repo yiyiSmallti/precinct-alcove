@@ -69,6 +69,8 @@ const (
 	// MethodTerminalStart opens a terminal session on a host that runs them
 	// itself (alcove --host, ADR 0017 第 2 期).
 	MethodTerminalStart = "remote.terminal.start"
+	// MethodTerminalResume opens again a session the resident host ran.
+	MethodTerminalResume = "remote.terminal.resume"
 	// MethodTerminalInput is keys typed into a window's view of it.
 	MethodTerminalInput = "remote.terminal.input"
 	// A coding card's executors on the called device (ADR 0012 B6, ADR 0011
@@ -97,6 +99,14 @@ const (
 	// MethodUIList is the resident host's plugin UI, for a window that
 	// attaches; NotifyUI pushes each change after.
 	MethodUIList = "remote.ui.list"
+	// MethodPluginInstallFile installs a plugin package at a path on this
+	// computer in the resident host (its window picked and showed it).
+	MethodPluginInstallFile = "remote.plugin.installFile"
+	// MethodPluginPrepareFile checks the package at a path in the resident
+	// host and keeps that snapshot for installFile, named by its digest.
+	MethodPluginPrepareFile = "remote.plugin.prepareFile"
+	// MethodPluginDiscard lets go of a snapshot prepareFile kept.
+	MethodPluginDiscard = "remote.plugin.discard"
 	// MethodPluginSecretSet keeps a plugin form's secret in the resident
 	// host's store, where its plugin reads it.
 	MethodPluginSecretSet = "remote.plugin.secret.set"
@@ -568,6 +578,13 @@ type UIList struct {
 	Epoch string   `json:"epoch"`
 	Seq   int64    `json:"seq"`
 	Items []UIPush `json:"items"`
+}
+
+// PluginPrepared is prepareFile's answer: the host's check of the package
+// and the token of the snapshot it keeps for installFile or discard.
+type PluginPrepared struct {
+	Plan  host.Plan `json:"plan"`
+	Token string    `json:"token"`
 }
 
 // PluginSecretRequest is a secret a plugin's form stores.
