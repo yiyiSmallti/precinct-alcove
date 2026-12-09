@@ -9,9 +9,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
@@ -19,8 +21,12 @@ func TestHostInstallsPluginFile(t *testing.T) {
 	work := shortTemp(t)
 	ctx := context.Background()
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	cfg := testConfig(t, work, app.Config{TrustedKeys: []ed25519.PublicKey{pub}})
-	a := testApp(t, work, cfg)
+	cfg := app.Config{DataDir: filepath.Join(work, "data"), TrustedKeys: []ed25519.PublicKey{pub},
+		Secrets: credentials.FileSecrets{Dir: filepath.Join(work, "secrets")}}
+	a, err := app.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer a.Close()
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
