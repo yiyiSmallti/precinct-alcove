@@ -21,7 +21,7 @@ func TestHostInstallsPluginFile(t *testing.T) {
 	work := shortTemp(t)
 	ctx := context.Background()
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	cfg := app.Config{DataDir: filepath.Join(work, "data"), TrustedKeys: []ed25519.PublicKey{pub},
+	cfg := app.Config{DataDir: filepath.Join(work, "data"), AlcoveVersion: "0.1.16", TrustedKeys: []ed25519.PublicKey{pub},
 		Secrets: credentials.FileSecrets{Dir: filepath.Join(work, "secrets")}}
 	a, err := app.New(cfg)
 	if err != nil {
