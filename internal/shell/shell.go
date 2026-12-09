@@ -354,6 +354,9 @@ func (s *Shell) Load() {
 	if s.App != nil && s.App.OnBots == nil {
 		s.App.OnBots = s.refreshContacts
 	}
+	if s.App != nil && s.App.OnBotDraft == nil {
+		s.App.OnBotDraft = s.onBotDraft
+	}
 	s.reload()
 	s.refreshPeers()
 	s.refreshContacts()
