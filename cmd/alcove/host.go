@@ -77,6 +77,10 @@ func runHost() error {
 		return fmt.Errorf("start: %w", err)
 	}
 	log.Printf("alcove host ready; device %s (%s)", a.Identity.Device, a.Identity.ID)
+	// This computer's windows connect here (ADR 0017 第 2 期).
+	if err := a.ServeWindows(ctx); err != nil {
+		log.Printf("window endpoint: %v", err)
+	}
 	// Pairing: a code at start, and a new one on each pairing signal
 	// (SIGUSR1), to paste on the phone or desktop that will control it.
 	pair := func() {

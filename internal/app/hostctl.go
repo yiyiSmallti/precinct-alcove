@@ -1,0 +1,136 @@
+package app
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+)
+
+// The resident host's endpoint for this computer's windows (ADR 0017 第 2
+// 期): a socket in the data directory only this user can open, and a token
+// in endpoint.json (0600) made anew at each start. A window says
+// {"protocol":"alcove-host/1","token":…} on one line, gets the host's device
+// back, and then controls it with alcove-remote/1, as a paired device does.
+
+// HostProtocol is the endpoint's handshake protocol.
+const HostProtocol = "alcove-host/1"
+
+// hostEndpoint is endpoint.json.
+type hostEndpoint struct {
+	Protocol string `json:"protocol"`
+	Socket   string `json:"socket"`
+	Token    string `json:"token"`
+}
+
+type hostHello struct {
+	Protocol string `json:"protocol"`
+	Token    string `json:"token"`
+}
+
+type hostWelcome struct {
+	OK         bool   `json:"ok"`
+	Error      string `json:"error,omitempty"`
+	DeviceID   string `json:"deviceId,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
+}
+
+func endpointFile(data string) string { return filepath.Join(data, "host", "endpoint.json") }
+
+// ServeWindows listens for this computer's windows until ctx ends.
+func (a *App) ServeWindows(ctx context.Context) error {
+	if a.Mesh == nil {
+		return errors.New("no multi-device channel to serve windows with")
+	}
+	dir := a.Layout.HostState()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	sock := filepath.Join(dir, "ctl.sock")
+	os.Remove(sock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		return err
+	}
+	os.Chmod(sock, 0o600)
+	b := make([]byte, 32)
+	rand.Read(b)
+	token := hex.EncodeToString(b)
+	if err := fsutil.WriteJSON(endpointFile(a.Layout.Root), hostEndpoint{Protocol: HostProtocol, Socket: sock, Token: token}, 0o600); err != nil {
+		ln.Close()
+		return err
+	}
+	go func() { <-ctx.Done(); ln.Close(); os.Remove(sock); os.Remove(endpointFile(a.Layout.Root)) }()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go a.serveWindow(ctx, c, token)
+		}
+	}()
+	return nil
+}
+
+func (a *App) serveWindow(ctx context.Context, c net.Conn, token string) {
+	br := bufio.NewReader(c)
+	line, err := br.ReadBytes('\n')
+	var hello hostHello
+	if err != nil || json.Unmarshal(line, &hello) != nil || hello.Protocol != HostProtocol ||
+		subtle.ConstantTimeCompare([]byte(hello.Token), []byte(token)) != 1 {
+		json.NewEncoder(c).Encode(hostWelcome{Error: "bad hello"})
+		c.Close()
+		return
+	}
+	json.NewEncoder(c).Encode(hostWelcome{OK: true, DeviceID: a.Identity.ID, DeviceName: a.Identity.Device})
+	log.Printf("a window of this computer connected")
+	peer := mesh.TrustedPeer{DeviceID: "window-" + shortRandHex(4), DeviceName: "本机窗口", Role: mesh.RoleFull, ControllerOnly: true}
+	a.Mesh.ServeLocal(ctx, struct {
+		io.Reader
+		io.Writer
+		io.Closer
+	}{br, c, c}, peer)
+}
+
+// DialHost connects to the resident host using data, as a window does; nil
+// error means a host runs and took the hello. handler gets its pushes.
+func DialHost(ctx context.Context, data string, handler jsonrpc.Handler) (*mesh.RemoteClient, error) {
+	var ep hostEndpoint
+	if err := fsutil.ReadJSON(endpointFile(data), &ep); err != nil || ep.Socket == "" {
+		return nil, errors.New("no resident host runs on this data directory")
+	}
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "unix", ep.Socket)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.NewEncoder(c).Encode(hostHello{Protocol: HostProtocol, Token: ep.Token}); err != nil {
+		c.Close()
+		return nil, err
+	}
+	br := bufio.NewReader(c)
+	line, err := br.ReadBytes('\n')
+	var w hostWelcome
+	if err != nil || json.Unmarshal(line, &w) != nil || !w.OK {
+		c.Close()
+		return nil, errors.New("the resident host refused the window: " + w.Error)
+	}
+	return mesh.NewLocalClient(struct {
+		io.Reader
+		io.Writer
+		io.Closer
+	}{br, c, c}, w.DeviceID, w.DeviceName, handler), nil
+}
