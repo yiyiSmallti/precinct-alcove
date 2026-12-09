@@ -33,6 +33,23 @@ func withPermission(ctx context.Context, tier string) context.Context {
 	return context.WithValue(ctx, permissionKey{}, tier)
 }
 
+// pstackPlugin is the package of the method a coding task's executor
+// follows (ADR 0011).
+const pstackPlugin = "@precinct/pstack"
+
+type codingTaskKey struct{}
+
+// withCodingTask marks a launch as a coding card's executor's, which gets
+// pstack's skills whatever the workspace's profile.
+func withCodingTask(ctx context.Context) context.Context {
+	return context.WithValue(ctx, codingTaskKey{}, true)
+}
+
+func codingTask(ctx context.Context) bool {
+	v, _ := ctx.Value(codingTaskKey{}).(bool)
+	return v
+}
+
 func permissionFrom(ctx context.Context) string {
 	t, _ := ctx.Value(permissionKey{}).(string)
 	return t
