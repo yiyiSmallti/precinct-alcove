@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -234,6 +235,10 @@ type Appearance struct {
 
 // App is one running Alcove.
 type App struct {
+	// claims are the member claims the member's other devices last showed
+	// that checked out, by device (orgclaim.go).
+	memberClaimsMu sync.Mutex
+	memberClaims   map[string]string
 	// claims are runtimes of plugins' own profiles other plugins hold.
 	claims           claims
 	proxyNotice      sync.Once
@@ -444,9 +449,11 @@ func New(cfg Config) (*App, error) {
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.delivery = &codeDelivery{a: a}
 	a.Sidecars = &sidecar.Manager{
-		OnState:       a.sidecarState,
-		AlcoveVersion: cfg.AlcoveVersion,
-		Env:           []string{"ALCOVE_NODE=" + cfg.Node, "ALCOVE_DATA_DIR=" + l.Root},
+		OnState:         a.sidecarState,
+		AlcoveVersion:   cfg.AlcoveVersion,
+		DeviceID:        a.Identity.ID,
+		DevicePublicKey: base64.StdEncoding.EncodeToString(m.PrivateKey.Public().(ed25519.PublicKey)),
+		Env:             []string{"ALCOVE_NODE=" + cfg.Node, "ALCOVE_DATA_DIR=" + l.Root},
 		Settings: &sidecar.Settings{
 			Dir: l.PluginSettings(),
 			Defaults: map[string]func(json.RawMessage) json.RawMessage{

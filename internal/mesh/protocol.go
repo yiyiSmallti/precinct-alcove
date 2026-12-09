@@ -338,7 +338,10 @@ type Snapshot struct {
 	// OrgID is set when the requester said it is a member of this device's
 	// organisation (SnapshotRequest): Bots and Cards then hold the
 	// organisation's too (ADR 0012 design 8), ids org:<id>.
-	OrgID      string    `json:"orgId,omitempty"`
+	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is this device's member claim, with OrgID: the requester
+	// keeps the organisation's bots and cards only when it checks out.
+	OrgClaim   string    `json:"orgClaim,omitempty"`
 	CapturedAt time.Time `json:"capturedAt"`
 }
 
@@ -346,6 +349,10 @@ type Snapshot struct {
 // organisation the calling device is a member of.
 type SnapshotRequest struct {
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // BotActionRequest is a click on a card in a bot's conversation, for the
@@ -356,6 +363,10 @@ type BotActionRequest struct {
 	Action    string `json:"action"`
 	// OrgID is the calling device's organisation (see BotSendRequest).
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // TerminalSessionInfo describes a terminal session's live state on the host
@@ -451,6 +462,10 @@ type BotSendRequest struct {
 	// organisation's bots (org:<id>) take messages from its member
 	// devices only.
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // CardCreateRequest makes a card on the called device, the home of its
@@ -468,6 +483,10 @@ type CardCreateRequest struct {
 	Due         *time.Time `json:"due,omitempty"`
 	// OrgID is the calling device's organisation (see BotSendRequest).
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // CardUpdateRequest is one owner action on a card kept on the called
@@ -486,6 +505,10 @@ type CardUpdateRequest struct {
 	Device   string `json:"device,omitempty"`
 	// OrgID is the calling device's organisation (see BotSendRequest).
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the calling device's member claim (Cloister-signed,
+	// Charter ADR 0012 design 8): the organisation's bots take requests
+	// only from a device whose claim checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // ModelChoice is one model a credential can run tasks on.
@@ -676,6 +699,9 @@ type EventPush struct {
 	// OrgID is set on a line of an organisation's bot: a device keeps it
 	// only when it is a member of that organisation too.
 	OrgID string `json:"orgId,omitempty"`
+	// OrgClaim is the home's member claim: the line is kept only when it
+	// checks out.
+	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
 // RuntimeExitPush is pushed when a runtime exits on the Host.
