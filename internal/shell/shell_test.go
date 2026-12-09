@@ -604,7 +604,9 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 		t.Fatalf("stop should preserve queued messages, got %d", qlen)
 	}
 
-	// Completing a turn normally auto-drains the next queued message.
+	// Completing a turn normally auto-drains the next queued message; when
+	// async local dispatch fails (no workspace in App.Workspaces), the message
+	// is restored to the front of the queue rather than lost.
 	s.OnEvent("rt1", alrt.Event{
 		Method: "session.status",
 		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"running"}`),
@@ -618,19 +620,17 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 		Method: "session.status",
 		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"idle"}`),
 	})
-	tt.Frame()
-	s.mu.Lock()
-	qlen = len(tk.queued)
-	s.mu.Unlock()
-	if qlen != 0 {
-		t.Fatalf("normal turn completion should drain queued message, got %d left", qlen)
-	}
+	until(t, tt, s, func() bool {
+		return tk.err != "" && len(tk.queued) == 1 && tk.queued[0].text == "第二条排队"
+	})
 
 	// Non-Index runtimes stop the active turn and dispatch pendingImmediate
-	// once the session becomes idle; if CancelSession fails, the message is
-	// safely returned to the queue rather than lost.
+	// once the session becomes idle; consecutive immediate sends while
+	// stopping coalesce without issuing a second cancel, and runtime exit
+	// recovers pendingImmediate back into the actionable queue.
 	s.mu.Lock()
 	tk.meta.Runtime = "codex"
+	tk.queued = nil
 	tk.err = ""
 	s.mu.Unlock()
 	s.OnEvent("rt1", alrt.Event{
@@ -639,38 +639,37 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	})
 	tt.Frame()
 	s.mu.Lock()
-	s.sendImmediately(v, tk, "打断后立即发送")
+	tk.stopping = true
+	s.sendImmediately(v, tk, "第一次立即")
+	s.sendImmediately(v, tk, "第二次立即")
 	pending := tk.pendingImmediate
-	s.mu.Unlock()
-	if pending != "打断后立即发送" {
-		t.Fatalf("pendingImmediate = %q, want 打断后立即发送", pending)
+	qlen = len(tk.queued)
+	q0 = ""
+	if qlen == 1 {
+		q0 = tk.queued[0].text
 	}
-	// CancelSession fails on an unattached test runtime -> falls back to queue.
-	until(t, tt, s, func() bool {
-		return tk.pendingImmediate == "" && len(tk.queued) == 1 && tk.queued[0].text == "打断后立即发送"
-	})
-
-	// When pendingImmediate is awaiting idle, the UI shows 即将发送 and
-	// dispatches it as soon as the session transitions to idle.
-	s.mu.Lock()
-	tk.queued = nil
-	tk.err = ""
-	tk.pendingImmediate = "打断后立即发送"
 	s.mu.Unlock()
+	if pending != "第二次立即" || qlen != 1 || q0 != "第一次立即" {
+		t.Fatalf("coalesced immediate: pending=%q queued=%d (%q)", pending, qlen, q0)
+	}
 	tt.Frame()
 	if !tt.HasText("即将发送") {
 		t.Fatalf("expected 即将发送 indicator for non-Index immediate send; texts: %v", tt.Texts())
 	}
-	s.OnEvent("rt1", alrt.Event{
-		Method: "session.status",
-		Params: json.RawMessage(`{"sessionId":"` + sid + `","status":"idle"}`),
-	})
-	tt.Frame()
+	// Runtime exit recovers pendingImmediate into the queue instead of leaving
+	// it stuck.
 	s.mu.Lock()
+	tk.runtimeID = "rt1"
+	s.onExitLocal(alrt.Key{Kind: "codex"}, "rt1", errors.New("boom"))
 	pending = tk.pendingImmediate
+	qlen = len(tk.queued)
+	q0 = ""
+	if qlen > 0 {
+		q0 = tk.queued[0].text
+	}
 	s.mu.Unlock()
-	if pending != "" {
-		t.Fatalf("pendingImmediate not drained on idle: %q", pending)
+	if pending != "" || qlen != 2 || q0 != "第二次立即" {
+		t.Fatalf("after runtime exit: pending=%q queued=%d head=%q", pending, qlen, q0)
 	}
 }
 
@@ -713,26 +712,60 @@ func TestRemoteRunningTaskQueueTransitions(t *testing.T) {
 		t.Fatalf("remote steering not cleared: %d", stLen)
 	}
 
-	// Normal remote turn completion drains the queued message.
+	// Normal remote turn completion attempts to dispatch the queued message;
+	// because no remote client is attached in this test, remoteSend restores it
+	// to the queue with a disconnected notice instead of losing it.
 	push("session.event", `{"sessionId":"`+sid+`","event":{"type":"turn/end","seq":2,"data":{"reason":{"kind":"completed"}}}}`)
 	push("session.status", `{"sessionId":"`+sid+`","status":"idle"}`)
 	s.mu.Lock()
-	qlen := len(tk.queued)
+	qlen, notice := len(tk.queued), s.notice
 	s.mu.Unlock()
-	if qlen != 0 {
-		t.Fatalf("remote queued message not drained on idle: %d left", qlen)
+	if qlen != 1 || notice == "" {
+		t.Fatalf("remote queued message should restore on disconnected error: qlen=%d notice=%q", qlen, notice)
 	}
 
-	// Non-Index remote pendingImmediate drains when the turn transitions to idle.
+	// Non-Index remote pendingImmediate transitions to idle and restores to
+	// queue on disconnected remoteSend.
 	s.mu.Lock()
+	tk.queued = nil
+	s.notice = ""
 	tk.session.Status = "running"
 	tk.pendingImmediate = "远程打断发送"
 	s.mu.Unlock()
 	push("session.status", `{"sessionId":"`+sid+`","status":"idle"}`)
 	s.mu.Lock()
 	pending := tk.pendingImmediate
+	qlen = len(tk.queued)
 	s.mu.Unlock()
-	if pending != "" {
-		t.Fatalf("remote pendingImmediate not drained on idle: %q", pending)
+	if pending != "" || qlen != 1 {
+		t.Fatalf("remote pendingImmediate not handled on idle: pending=%q qlen=%d", pending, qlen)
+	}
+
+	// Local task auto-dispatch while mirroring a remote device must stay local
+	// (never hit remoteSend / set remote disconnect notice).
+	s.mu.Lock()
+	s.notice = ""
+	localV := s.views[v.ws.ID]
+	localTk := s.addTask(localV, tasks.Task{ID: "chat-loc1", Title: "本地任务", Runtime: alrt.KindIndex})
+	localTk.session.Status = "running"
+	localTk.queued = []queuedMsg{{id: "lq1", text: "本地排队"}}
+	s.remote.local = &localSnapshot{
+		views:     map[string]*wsView{localV.ws.ID: localV},
+		byRuntime: map[string]string{"rt-local": localV.ws.ID},
+		index:     map[string][]tasks.Task{},
+	}
+	s.views = map[string]*wsView{}
+	s.byRuntime = map[string]string{}
+	s.mu.Unlock()
+	s.OnEvent("rt-local", alrt.Event{
+		Method: "session.status",
+		Params: json.RawMessage(`{"sessionId":"chat-loc1","status":"idle"}`),
+	})
+	tt.Frame()
+	s.mu.Lock()
+	gotNotice := s.notice
+	s.mu.Unlock()
+	if gotNotice != "" {
+		t.Fatalf("local auto-dispatch leaked into remoteSend: notice=%q", gotNotice)
 	}
 }

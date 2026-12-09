@@ -634,7 +634,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				tk.meta.Title = tk.session.Title
 			}
 			if dispatchNext != "" {
-				s.sendWithMode(v, tk, dispatchNext, "")
+				s.remoteSend(v, tk, dispatchNext, "", true)
 			}
 
 		case mesh.NotifyApprovalNew:
@@ -781,14 +781,27 @@ func (s *Shell) fetchRemoteTranscript(wsID, taskID string) {
 }
 
 // remoteSend sends a prompt to a remote workspace/task over E2EE.
-func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string) {
+func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnErr bool) {
+	restore := func() {
+		if restoreOnErr && t != nil {
+			t.prependQueued(text)
+		}
+	}
 	rc := s.remote.activeClient
 	if rc == nil {
 		s.notice = "远程连接已断开"
+		if t != nil && mode == "steer" {
+			t.dropSteering(text)
+		}
+		restore()
 		return
 	}
 	if s.remote.activeRole == mesh.RoleReadOnly {
 		s.notice = "当前对「" + s.remote.activeName + "」仅有只读权限"
+		if t != nil && mode == "steer" {
+			t.dropSteering(text)
+		}
+		restore()
 		return
 	}
 	wsID := v.ws.ID
@@ -816,7 +829,11 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string) {
 		if !steerWhileRunning {
 			t.starting = false
 		}
+		if mode == "steer" {
+			t.dropSteering(text)
+		}
 		t.err = s.legacyDSHMessage()
+		restore()
 		return
 	}
 	go func() {
@@ -842,6 +859,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string) {
 						t.dropSteering(text)
 					}
 					t.err = describe(err)
+					restore()
 				} else {
 					v.err = describe(err)
 				}
