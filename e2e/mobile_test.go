@@ -280,7 +280,7 @@ func mobileDesk(t *testing.T, ctx context.Context, name, listen, relayAddr, mode
 	sh := shell.New(nil)
 	a := testApp(t, dir, app.Config{
 		DataDir: filepath.Join(dir, "data"), Secrets: newMemSecrets(), MeshListenAddr: listen,
-		Answerer: sh, SidecarUI: sh,
+		Answerer: sh, SidecarUI: sh, TaskChanged: sh.TaskChanged,
 	})
 	sh.App = a
 	a.OnEvent, a.OnRuntimeExit = sh.OnEvent, sh.OnExit
