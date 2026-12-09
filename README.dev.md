@@ -85,11 +85,15 @@ mygo 打出的 `.dmg` 窗口是白底，所以 `installer/build.sh` 让 mygo 跳
 - Windows 代码签名：`windows.certificate`（.pfx，口令在 `MYGO_WINDOWS_CERTIFICATE_PASSWORD`）。
 - 自动更新已配置：`updates` 指向本仓库 `yiyiSmallti/precinct-alcove`（0.1.6 起；0.1.1–0.1.5 指向 `yiyiSmallti/alcove-releases`，见下文过渡期），公钥写在 `mygo.json`。私钥是 `go tool mygo keygen` 在发布机上生成的 `~/Library/Application Support/mygo/update-keys/mygo-update.key`，不进仓库，另存一份到密码管理器；丢了它，已装的应用就再也收不到更新。`installer/build.sh` 自动读这个文件（或 `MYGO_UPDATER_PRIVATE_KEY`）。
 
-发一个版本：在 PR 里改 `mygo.json` 的 `version`，在 `CHANGELOG.md` 加同名的 `## <版本>` 一节（即更新窗口里的说明），合并即发版。`main` 上 `mygo.json` 有改动时，`.github/workflows/release.yml` 自动跑：这个版本还没有 tag 就在合并提交上打 `v<版本>` 并接着发布；已有 tag 就什么都不做。手动推 tag 也仍然可以：
+发一个版本：不用做什么，合并到 `main` 就发。每次 `main` 有推送，`.github/workflows/release.yml` 跑 `.github/scripts/auto-release.sh`：上个版本之后有进安装包的改动（`e2e/`、`docs/`、`invariants/`、`mobile/`、`site/`、`changes/`、`.github/`、`*_test.go` 和根目录的 Markdown 不算），就把修订号加一，在 `main` 上提交 `Release Alcove <版本>`（改 `mygo.json` 的 `version`，把 `changes/*.md` 并成 `CHANGELOG.md` 的 `## <版本>` 一节，即更新窗口里的说明），打 `v<版本>` 并接着发布；没有就什么都不做。发版期间又合并的，等这次发完再一起发。用户能感知的改动在 PR 里加一个 `changes/*.md`，写法见 `changes/README.md`；一次发版里一条都没有时，说明用合并的 PR 标题代替。
+
+要发次版本、主版本或预发布，就在 PR 里把 `mygo.json` 的 `version` 改成它（可以同时在 `CHANGELOG.md` 写好 `## <版本>` 一节），合并后按这个版本发。当前版本打了 tag 却没发布成功时，自动发版会报错停下：重跑那次发布里失败的 job；或者删掉这个 tag（比如修复要另提 PR 时），下次 `main` 有推送就用最新的 `main` 重新发这个版本。手动推 tag 也仍然可以：
 
 ```sh
 git tag v<版本> origin/main && git push origin v<版本>
 ```
+
+`.github/scripts/auto-release-test.sh` 在临时的仓库副本里把这些情况各跑一遍（只读查本仓库的 Release 和 PR 标题，只推到临时副本）；改了 `auto-release.sh` 就跑它。手动运行 `release.yml`（`gh workflow run release.yml --ref <分支>`）会打印现在合并会发什么，再照常试打包，不碰 `main` 和 Release。
 
 `.github/workflows/release.yml` 接手其余的事：核对 tag 在 `main` 上、与 `mygo.json` 和 `CHANGELOG.md` 一致；在 macOS 上用证书签名打两个 `.dmg` 与差量包、签更新清单，传进草稿；在 Linux 上用 NSIS 打 Windows 安装包传进同一个草稿；对照 `SHA256SUMS` 核对全部文件后发布；最后跑 `installer/mirror-legacy.sh` 镜像到老仓库。带 `-` 的版本（`0.2.0-rc.1`）发成预发布，不镜像。用到的 Secrets 见 workflow 文件开头：更新私钥 `MYGO_UPDATER_PRIVATE_KEY`、第一方插件私钥 `PRECINCT_SIGNING_KEY`、签名证书 `ALCOVE_SIGN_P12` 与其密码、能写 `alcove-releases` 的 `ALCOVE_RELEASES_TOKEN`。
 
