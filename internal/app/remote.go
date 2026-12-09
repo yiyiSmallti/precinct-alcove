@@ -552,6 +552,20 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		return a.listDirs(req.Path)
 
+	case mesh.MethodRuntimeCommands:
+		var req mesh.RuntimeCommandsRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if _, err := a.Workspaces.Find(req.WorkspaceID); err != nil {
+			return nil, err
+		}
+		out := mesh.RuntimeCommandsResponse{Commands: []mesh.RuntimeCommand{}}
+		for _, c := range a.RuntimeCommands(req.WorkspaceID, req.SessionID, req.RuntimeKind) {
+			out.Commands = append(out.Commands, mesh.RuntimeCommand{Name: c.Name, Description: c.Description, Skill: c.Skill})
+		}
+		return out, nil
+
 	case mesh.MethodWorkspaceRemove:
 		var req mesh.WorkspaceIDRequest
 		if err := json.Unmarshal(params, &req); err != nil {

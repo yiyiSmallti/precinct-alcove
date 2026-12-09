@@ -83,6 +83,11 @@ const (
 	MethodReviewSend        = "remote.review.send"
 	MethodTaskPermissionSet = "remote.task.permission.set"
 
+	// MethodRuntimeCommands lists the 「/」 commands a task's composer on
+	// the called device offers: its runtime's own and the skills a
+	// `/name` loads there.
+	MethodRuntimeCommands = "remote.runtime.commands"
+
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
 	NotifyRuntimeExit      = "remote.runtimeExit"
@@ -622,6 +627,28 @@ type WorkspaceIDRequest struct {
 type WorkspaceRenameRequest struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+// RuntimeCommandsRequest asks for the 「/」 commands of a task (SessionID
+// "": one not started yet, on RuntimeKind).
+type RuntimeCommandsRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId,omitempty"`
+	RuntimeKind string `json:"runtimeKind,omitempty"`
+}
+
+// RuntimeCommandsResponse are the commands, as the called device lists
+// them for its own window.
+type RuntimeCommandsResponse struct {
+	Commands []RuntimeCommand `json:"commands"`
+}
+
+// RuntimeCommand is one 「/」 command: Name without the 「/」; Skill is set
+// on a skill a `/name` loads.
+type RuntimeCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Skill       bool   `json:"skill,omitempty"`
 }
 
 // TaskSendRequest starts or continues a task session on the remote host.

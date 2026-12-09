@@ -263,7 +263,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			if sess.Running() && !tk.stopping {
 				onStop = func() { s.stop(v, tk) }
 			}
-			s.composer(c, pal, v, tk, &tk.input, "补充要求或继续追问…", 1, tk.starting || held, func(text string) {
+			placeholder := "补充要求或继续追问，输入 / 看命令和技能…"
+			if tk.meta.RuntimeKind() == "dsh" {
+				placeholder = "补充要求或继续追问…"
+			}
+			s.composer(c, pal, v, tk, &tk.input, placeholder, 1, tk.starting || held, func(text string) {
 				s.send(v, tk, text)
 			}, onStop)
 		})
@@ -389,6 +393,7 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 	} else {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
+	s.runtimeSlashMenu(c, pal, v, tk, input)
 	messageBoxState(c, pal, input, placeholder, lines, busy || unavailable, send, stop, func() { s.runControls(c, pal, v, tk) }, disabled)
 }
 
@@ -435,6 +440,9 @@ func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder str
 				area.Focus()
 			}
 			area.OnTextKey(func(k ui.TextKey) bool {
+				if slashKey(input, k) {
+					return true
+				}
 				if k.Key != ui.KeyEnter || k.Mods != 0 {
 					return false
 				}

@@ -46,7 +46,9 @@ type Shell struct {
 	// thumbs are decoded pictures: of an image file by its path, of a
 	// user message's images by its entry.
 	thumbs map[any][]ui.ImageSource
-	App    *app.App
+	// slashes are the task composers' 「/」 commands, by composer.
+	slashes map[*string]*runtimeSlash
+	App     *app.App
 	// inboxSaves counts conversation views still being written, so tests can
 	// wait for them before their data directory goes.
 	inboxSaves sync.WaitGroup

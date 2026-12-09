@@ -1245,13 +1245,24 @@ func (a *App) pluginPackageDirs(prof string) (string, error) {
 }
 
 func (a *App) pluginSkillDirs(prof string) (string, error) {
-	recs, err := a.Plugins.List() // sorted by plugin name
+	dirs, err := a.pluginSkillDirList(prof, true)
 	if err != nil {
 		return "", err
 	}
+	return strings.Join(dirs, string(filepath.ListSeparator)), nil
+}
+
+// pluginSkillDirList are the skill folders of the plugins enabled for
+// profile prof, by plugin name; warn logs an entry that is unavailable
+// (a launch does, the 「/」 menu reading them each time it opens does not).
+func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
+	recs, err := a.Plugins.List() // sorted by plugin name
+	if err != nil {
+		return nil, err
+	}
 	kind, err := a.pluginWorkspaceKind(prof)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var dirs []string
 	for _, rec := range recs {
@@ -1272,13 +1283,15 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 				}
 			}
 			if err != nil {
-				a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skillDirs entry %q unavailable: %v", prof, rel, err))
+				if warn {
+					a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skillDirs entry %q unavailable: %v", prof, rel, err))
+				}
 				continue
 			}
 			dirs = append(dirs, dir)
 		}
 	}
-	return strings.Join(dirs, string(filepath.ListSeparator)), nil
+	return dirs, nil
 }
 
 // ensure starts (or returns) the runtime spec describes. The user switched
