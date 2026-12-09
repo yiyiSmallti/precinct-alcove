@@ -66,6 +66,9 @@ const (
 	MethodHandEnded    = "remote.hand.ended"
 	// Terminal sessions (ADR 0014 phase 3): read-only raw terminal mirror.
 	MethodTerminalWatch = "remote.terminal.watch"
+	// MethodTerminalStart opens a terminal session on a host that runs them
+	// itself (alcove --host, ADR 0017 第 2 期).
+	MethodTerminalStart = "remote.terminal.start"
 	// A coding card's executors on the called device (ADR 0012 B6, ADR 0011
 	// 设计 3 "同名远端调用"): the brain's next turn or cancel for one of
 	// them, and the worktree delivery (commit, restore, publish, pr.status)
@@ -486,6 +489,13 @@ type DispatchWaitRequest struct {
 type DispatchWaitResponse struct {
 	Text  string `json:"text,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+// TerminalStartRequest opens a terminal session running Program (claude,
+// codex, shell) in a workspace.
+type TerminalStartRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	Program     string `json:"program"`
 }
 
 // TaskPermissionRequest sets a task's tier (ADR 0018).
