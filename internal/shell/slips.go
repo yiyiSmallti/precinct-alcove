@@ -40,25 +40,58 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		}
 	}
 	ink := pal.waiting
+	var cmd, what string
+	if call != nil {
+		cmd = firstString(call.Args, "command", "cmd")
+		if cmd == "" {
+			what = toolSummary(call.Args)
+		}
+	}
+	collapsible := approvalCollapsible(reason, cmd, what)
+	compact := collapsible && !a.expanded
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
 			ui.Text(c, "需要你确认").FontSize(13.5).Bold().Shrink(0)
 			ui.Text(c, toolVerb(a.req.ToolName)).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
-			if stopped != "" {
+			if stopped != "" || collapsible {
 				ui.Spacer(c)
+			}
+			if stopped != "" {
 				ui.Text(c, stopped).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).SingleLine().Shrink(0)
 			}
+			if collapsible {
+				label := "展开详情"
+				if a.expanded {
+					label = "收起"
+				}
+				if quietButton(c, pal, label).Key("toggle").Height(24).Shrink(0).Clicked() {
+					a.expanded = !a.expanded
+				}
+			}
 		})
-		if reason != "" {
-			ui.Text(c, reason).FontSize(13.5).LineHeight(1.5).Selectable()
-		}
-		if call != nil {
-			if cmd := firstString(call.Args, "command", "cmd"); cmd != "" {
+		body := func() {
+			if reason != "" {
+				txt := ui.Text(c, reason).FontSize(13.5).LineHeight(1.5).Selectable()
+				if compact {
+					txt.MaxLines(2).Ellipsis("…")
+				}
+			}
+			switch {
+			case cmd != "" && compact:
+				terminalPreview(c, pal, clip(cmd, 2000))
+			case cmd != "":
 				terminal(c, pal, clip(cmd, 2000), "")
-			} else if what := toolSummary(call.Args); what != "" {
+			case what != "" && compact:
+				codeBoxPreview(c, pal, what, true)
+			case what != "":
 				codeBox(c, pal, what, true)
 			}
+		}
+		if collapsible && a.expanded {
+			approvalScrollBody(c, body)
+		} else {
+			body()
 		}
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
 			if ui.PrimaryButton(c, "允许这一次").Tooltip(s.keyTip(a, "允许这一次")).Clicked() {
@@ -69,6 +102,59 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			}
 			s.slipKeyHint(c, pal, a, "允许")
 		})
+	})
+}
+
+const approvalExpandedMaxH = 260
+
+// approvalCollapsible reports whether an approval card's body is long enough
+// to start folded in compact mode with an expand/collapse toggle.
+func approvalCollapsible(texts ...string) bool {
+	totalLines := 0
+	totalRunes := 0
+	for _, s := range texts {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		lines := strings.Count(s, "\n") + 1
+		runes := len([]rune(s))
+		if lines > 3 || runes > 180 {
+			return true
+		}
+		totalLines += lines
+		totalRunes += runes
+	}
+	return totalLines > 4 || totalRunes > 240
+}
+
+// approvalScrollBody bounds an expanded approval card's detail body so its
+// action buttons remain pinned and clickable.
+func approvalScrollBody(c *ui.Context, body func()) {
+	ui.Column(c).MaxHeight(approvalExpandedMaxH).Children(func() {
+		ui.Scroll(c).Children(func() {
+			ui.Column(c).Gap(10).Children(body)
+		})
+	})
+}
+
+// terminalPreview shows the first few lines of a command in compact mode.
+func terminalPreview(c *ui.Context, pal *palette, cmd string) {
+	ui.Column(c).Padding(8, 12).Radius(10).Background(pal.term).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
+			ui.Text(c, cmd).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).MaxLines(3).Ellipsis("…").Selectable().Grow(1).MinWidth(0)
+		})
+	})
+}
+
+// codeBoxPreview shows the first few lines of code or text in compact mode.
+func codeBoxPreview(c *ui.Context, pal *palette, text string, mono bool) {
+	ui.Column(c).Padding(8, 12).Radius(8).Background(pal.code).Border(1, pal.hairline).Children(func() {
+		txt := ui.Text(c, text).FontSize(12).LineHeight(1.45).MaxLines(3).Ellipsis("…").Selectable()
+		if mono {
+			txt.Font(pal.mono)
+		}
 	})
 }
 
