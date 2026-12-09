@@ -147,23 +147,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			agentMark(c, id, 20)
 		}
 		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().Font(pal.display).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		switch {
-		case readOnly:
-			statusPill(c, pal, markRest, "只读")
-		case len(as)+len(qs) > 0 || v.waiting(tk):
-			statusPill(c, pal, markWait, "等你"+v.waitWord(tk))
-		case tk.err != "":
-			statusPill(c, pal, markFail, "出错")
-		case running:
-			statusPill(c, pal, markRun, "运行中")
-		case sess.AgentsRunning() > 0:
-			statusPill(c, pal, markRun, "子代理运行中")
-		case short != nil && short.IsError:
-			statusPill(c, pal, markFail, "出错")
-		case short != nil:
-			statusPill(c, pal, markRest, "已停止")
-		case len(sess.Entries) > 0:
-			statusPill(c, pal, markDone, "已完成")
+		if st, ok := s.statusOf(v, tk); ok {
+			statusPill(c, pal, st.mark, st.word)
 		}
 		s.layerPill(c, pal, v, tk)
 		s.permissionPill(c, pal, tk)

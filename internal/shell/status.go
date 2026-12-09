@@ -1,0 +1,52 @@
+package shell
+
+// taskStatus is how a task is going, in the one vocabulary every surface
+// uses (the task's header, the task list, the sidebar, 搜索和指令): its
+// mark and its word. A task with nothing to say yet has neither.
+type taskStatus struct {
+	mark mark
+	word string
+}
+
+// Words of state. Waiting says for what: 等你确认, 等你回答, 等你操作.
+const (
+	wordRunning  = "运行中"
+	wordAgents   = "子代理运行中"
+	wordFailed   = "出错"
+	wordStopped  = "已停止"
+	wordDone     = "已完成"
+	wordReadOnly = "只读"
+	wordQueued   = "排队中"
+)
+
+// waiting is the status of a task that waits on the user.
+func (v *wsView) waitingStatus(tk *taskView) taskStatus {
+	return taskStatus{markWait, "等你" + v.waitWord(tk)}
+}
+
+// statusOf is a built-in task's status, most pressing first: waiting on
+// the user, then failed, running, stopped and done.
+func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
+	sess := tk.session
+	short := endedShort(sess)
+	as, qs := v.pending(tk)
+	switch {
+	case tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady:
+		return taskStatus{markRest, wordReadOnly}, true
+	case len(as)+len(qs) > 0 || v.waiting(tk):
+		return v.waitingStatus(tk), true
+	case tk.err != "":
+		return taskStatus{markFail, wordFailed}, true
+	case sess.Running() || tk.starting:
+		return taskStatus{markRun, wordRunning}, true
+	case sess.AgentsRunning() > 0:
+		return taskStatus{markRun, wordAgents}, true
+	case short != nil && short.IsError:
+		return taskStatus{markFail, wordFailed}, true
+	case short != nil:
+		return taskStatus{markRest, wordStopped}, true
+	case len(sess.Entries) > 0:
+		return taskStatus{markDone, wordDone}, true
+	}
+	return taskStatus{}, false
+}

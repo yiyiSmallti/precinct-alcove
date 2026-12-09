@@ -132,14 +132,8 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 			if v != nil {
 				if tk := v.tasks[meta.ID]; tk != nil {
 					row.running = tk.session.Running() || tk.starting
-					short := endedShort(tk.session)
-					switch {
-					case v.waiting(tk):
-						row.mark, row.state, row.waiting = markWait, "等你"+v.waitWord(tk), true
-					case tk.err != "" || short != nil && short.IsError:
-						row.mark, row.state = markFail, "出错"
-					case short != nil && !row.running:
-						row.mark, row.state = markRest, "已停止"
+					if st, ok := s.statusOf(v, tk); ok && st.mark != markDone {
+						row.mark, row.state, row.waiting = st.mark, st.word, st.mark == markWait
 					}
 					if tk.term != nil {
 						row.term = true
@@ -192,7 +186,7 @@ type panelBuiltinRow struct {
 }
 
 // tasksView is the panel page: a line of what is at work and waiting, the
-// filters, then the user's own tasks in three groups (等你处理, 进行中,
+// filters, then the user's own tasks in three groups (等你处理, 运行中,
 // 最近), the bots' cards, and each plugin's tasks, every group a list in a
 // box.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
@@ -223,15 +217,15 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	waiting, running := s.panelCount(panelFilterWaiting), s.panelCount(panelFilterRunning)
 	about := fmt.Sprintf("共 %d 个", s.panelCount(""))
 	if running > 0 {
-		about += fmt.Sprintf(" · %d 个进行中", running)
+		about += fmt.Sprintf(" · %d 个运行中", running)
 	}
 	if waiting > 0 {
-		about += fmt.Sprintf(" · %d 个等你", waiting)
+		about += fmt.Sprintf(" · %d 个等你处理", waiting)
 	}
 	pageColumn(c, pal, "", "", func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Gap(6).Wrap().Grow(1).MinWidth(0).Children(func() {
-				for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterWaiting, "等你"}, {panelFilterRunning, "进行中"}, {panelFilterTerminal, "终端会话"}} {
+				for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterWaiting, "等你处理"}, {panelFilterRunning, wordRunning}, {panelFilterTerminal, "终端会话"}} {
 					shown := f.label
 					if n := s.panelCount(f.key); n > 0 {
 						shown += fmt.Sprintf(" %d", n)
@@ -268,7 +262,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		for _, g := range []struct {
 			key, title string
 			rows       []panelBuiltinRow
-		}{{"wait", "等你处理", wait}, {"run", "进行中", run}, {"rest", "最近", rest}} {
+		}{{"wait", "等你处理", wait}, {"run", wordRunning, run}, {"rest", "最近", rest}} {
 			if len(g.rows) == 0 {
 				continue
 			}
@@ -416,9 +410,9 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 		case row.term, row.waiting:
 			statusPill(c, pal, row.mark, row.state)
 		case row.queued:
-			statusPill(c, pal, markRest, "排队中")
+			statusPill(c, pal, markRest, wordQueued)
 		case row.running:
-			statusPill(c, pal, markRun, "进行中")
+			statusPill(c, pal, markRun, wordRunning)
 		case row.state != "":
 			statusPill(c, pal, row.mark, row.state)
 		}

@@ -268,13 +268,8 @@ func (s *Shell) commands() []command {
 			v, id := v, tk.meta.ID
 			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), run: func() { s.openTask(v, id) }}
 			m, word := markRest, when(tk.meta.UpdatedAt)
-			switch {
-			case v.waiting(tk):
-				m, word = markWait, "等你"+v.waitWord(tk)
-			case tk.session.Running() || tk.starting:
-				m, word = markRun, "运行中"
-			case tk.err != "":
-				m, word = markFail, "出错"
+			if st, ok := s.statusOf(v, tk); ok && (st.mark == markWait || st.mark == markRun || st.mark == markFail) {
+				m, word = st.mark, st.word
 			}
 			cmd.mark, cmd.sub = &m, where+" · "+word
 			if m == markWait {
