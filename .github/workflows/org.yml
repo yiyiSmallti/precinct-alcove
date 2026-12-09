@@ -68,6 +68,15 @@ jobs:
           repository: yiyiSmallti/precinct-index
           path: .deps/precinct-index
       - uses: actions/checkout@v4
+        id: cloister_branch
+        continue-on-error: true
+        with:
+          repository: yiyiSmallti/precinct-cloister
+          ssh-key: ${{ secrets.CLOISTER_DEPLOY_KEY }}
+          ref: ${{ github.head_ref }}
+          path: .deps/precinct-cloister
+      - uses: actions/checkout@v4
+        if: steps.cloister_branch.outcome == 'failure'
         with:
           repository: yiyiSmallti/precinct-cloister
           ssh-key: ${{ secrets.CLOISTER_DEPLOY_KEY }}

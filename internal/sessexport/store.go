@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -80,6 +81,10 @@ type Record struct {
 	Kind          string   `json:"kind,omitempty"`
 	Kinds         []string `json:"kinds,omitempty"`
 	AgentSessions []string `json:"agentSessions,omitempty"`
+	// Link is what the manifest says of the organisation Issue a coding
+	// card's conversation runs for (ADR 0013 S5), kept from while the card
+	// ran so a later read still names it.
+	Link map[string]any `json:"link,omitempty"`
 }
 
 // Marks are one task's exported entries: what each looked like and which
@@ -101,6 +106,8 @@ type Meta struct {
 	// Kind is the conversation's kind now; AgentSession the agent's own
 	// session id, when known. Both are added to the record's lists.
 	Kind, AgentSession string
+	// Link, when set, replaces the record's Link.
+	Link map[string]any
 }
 
 // Store is the ledger of every organization workspace.
@@ -159,6 +166,14 @@ func newID() string {
 
 func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Record {
 	r := idx.Sessions[task]
+	if r != nil && r.EndedAt != nil && m.SessionID != "" && m.SessionID != r.SessionID {
+		// The task's conversation ended and it starts another repository
+		// session (a terminal session run again): the ended one is kept, by
+		// its own key, and a new record starts.
+		idx.Sessions[task+"#"+r.SessionID] = r
+		delete(idx.Sessions, task)
+		r = nil
+	}
 	if r == nil {
 		id := m.SessionID
 		if id == "" {
@@ -220,6 +235,9 @@ func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Reco
 	}
 	if m.AgentSession != "" && !slices.Contains(r.AgentSessions, m.AgentSession) {
 		r.AgentSessions = append(r.AgentSessions, m.AgentSession)
+	}
+	if m.Link != nil {
+		r.Link = m.Link
 	}
 	return r
 }
@@ -326,9 +344,13 @@ func (s *Store) Ensure(ws, task string, m Meta) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	_, had := idx.Sessions[task]
-	r := s.ensure(idx, ws, task, m, time.Now().UTC())
+	old, had := idx.Sessions[task]
+	var link map[string]any
 	if had {
+		link = old.Link
+	}
+	r := s.ensure(idx, ws, task, m, time.Now().UTC())
+	if had && reflect.DeepEqual(link, r.Link) {
 		return *r, nil
 	}
 	return *r, s.save(ws, idx)

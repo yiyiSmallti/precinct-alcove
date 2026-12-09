@@ -58,6 +58,20 @@ CLOISTER=$(repo "${CLOISTER_DIR:-}" precinct-cloister CLOISTER_DIR)
 GATEHOUSE=$(repo "${GATEHOUSE_DIR:-}" precinct-gatehouse GATEHOUSE_DIR)
 [ -d "$CLOISTER/node_modules" ] || fail "precinct-cloister has no node_modules: run npm ci there first"
 
+# 宿主版本：测试按 mygo.json 的版本起 Alcove。兄弟仓库同名分支里的插件可能已经要「这个分支合并后发的版本」
+# （合并到 main 自动发下一个修订号），这时按那个版本起，别的情况照旧按 mygo.json，要的更高就直接失败。
+if [ -z "${ALCOVE_E2E_ALCOVE_VERSION:-}" ]; then
+  cur=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$ROOT/mygo.json" | head -1)
+  next=$(echo "$cur" | awk -F. '{printf "%d.%d.%d", $1, $2, $3+1}')
+  for pj in "$DOVETAIL/plugins/alcove/daily/package.json" "$DOVETAIL/plugins/alcove/cloister/package.json"; do
+    min=$(sed -n 's/^ *"host": *">=\([0-9.]*\).*/\1/p' "$pj" | head -1)
+    [ -z "$min" ] || [ "$min" = "$cur" ] || [ "$(printf '%s\n%s\n' "$min" "$cur" | sort -V | tail -1)" = "$cur" ] && continue
+    [ "$min" = "$next" ] || fail "$pj 要 Alcove >=$min，这个分支是 $cur，合并后发的是 $next"
+    export ALCOVE_E2E_ALCOVE_VERSION="$next"
+  done
+  [ -n "${ALCOVE_E2E_ALCOVE_VERSION:-}" ] && printf '\n== 插件要 Alcove %s（这个分支合并后发的版本），宿主按 %s 起\n' "$next" "$next"
+fi
+
 printf '\n== 打插件包、构建网关（%s）\n' "$DOVETAIL"
 (cd "$DOVETAIL" && go build -o "$W/dovetail" ./registry/cli)
 # 赋值与 export 分开写：`export X=$(cmd)` 的退出码是 export 的，cmd 失败会被吞掉，留下一个空路径；

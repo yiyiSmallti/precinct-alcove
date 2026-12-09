@@ -272,6 +272,11 @@ func (a *App) exportMeta(ws, task, runtimeID string) sessexport.Meta {
 		}
 		m.Model = p.Spec.Model
 	}
+	// A coding card's Issue, while its hand is here: kept in the record
+	// for reads after the card ended.
+	if link, ok := a.orgTaskLink(ws, task); ok {
+		m.Link = link
+	}
 	return m
 }
 
@@ -637,12 +642,17 @@ func (a *App) sessionsCall(ctx context.Context, plugin, method string, raw json.
 	man := map[string]any{"id": rec.SessionID, "workspace": rec.Workspace, "tasks": recordTasks(rec), "agentSessions": agents,
 		"kind": kind, "kinds": kinds, "runtime": rec.Runtime, "executor": rec.Runtime, "mode": "local", "status": rec.Status,
 		"startedAt": rec.StartedAt.Format(time.RFC3339Nano), "title": red.Text(rec.Title)}
-	if link, ok := a.orgTaskLink(w.ID, rec.Task); ok {
+	link, ok := a.orgTaskLink(w.ID, rec.Task)
+	if !ok && rec.Link != nil {
+		// The card ended and its hand is gone: what the record kept.
+		link, ok = rec.Link, true
+	}
+	if ok {
 		// A coding task of an organisation Issue (ADR 0013 S5): its lead and
 		// its reviewers hang on the same Issue.
 		maps.Copy(man, link)
-		if len(rec.Kinds) == 0 {
-			man["kinds"] = []string{link["kind"].(string)}
+		if k, _ := link["kind"].(string); k != "" && len(rec.Kinds) == 0 {
+			man["kinds"] = []string{k}
 		}
 	}
 	for k, v := range map[string]string{"model": rec.Model, "worktree": rec.Worktree, "branch": rec.Branch, "base": rec.Base} {

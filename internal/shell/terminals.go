@@ -544,6 +544,14 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			}
 		}
 	}
+	// The ledger's record of this session ended (the program exited with no
+	// task going on): Cloister keeps an ended session ended, so this run is
+	// a new repository session; the old one stays as it was.
+	if s.exportsTerminal(v, tk) {
+		if rec, ok := s.App.Export.Lookup(v.ws.ID, tk.meta.ID, ""); ok && rec.EndedAt != nil && rec.SessionID == meta.RepoSession {
+			meta.RepoSession = uuid4()
+		}
+	}
 	s.saveTask(v, tk)
 	s.saveTerminalManifest(v, tk)
 	s.exportTerminalStart(v, tk)
@@ -552,7 +560,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		s.App.BroadcastTerminalStateChanged("terminal.started")
 	}
 	if meta.Program != termsess.Shell {
-		go s.followTranscript(v, tk, gen, ts.stop)
+		s.followers.Add(1)
+		go func() {
+			defer s.followers.Done()
+			s.followTranscript(v, tk, gen, ts.stop)
+		}()
 		go func(stop chan struct{}) {
 			startup := fmt.Sprintf("%s 还没准备好：可能要先登录，或确认信任这个文件夹、Alcove 的 hooks。请在终端里完成，完成后切回对话。", termsess.Title(meta.Program))
 			grace := time.After(startupGrace)
@@ -1322,6 +1334,9 @@ func (s *Shell) UpdateReady() string {
 // HangUpTerminals ends every running terminal session, keeping each one's
 // scrollback and record, before Alcove quits.
 func (s *Shell) HangUpTerminals() {
+	// From here the window's UI thread may be the one waiting below: what
+	// the followers post runs at once instead of queueing behind it.
+	s.quitting.Store(true)
 	s.stopAllTerminalWatchers()
 	s.mu.Lock()
 	s.withLocalState(func() {
@@ -1334,6 +1349,15 @@ func (s *Shell) HangUpTerminals() {
 		}
 	})
 	s.mu.Unlock()
+	// Each follower reads its transcript a last time and exports the end of
+	// its session (counted in saves) before it returns; bounded, so a stuck
+	// read does not keep Alcove from quitting.
+	done := make(chan struct{})
+	go func() { s.followers.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+	}
 	s.saves.pending.Wait()
 }
 
