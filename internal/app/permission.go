@@ -2,8 +2,12 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -48,12 +52,9 @@ func effectivePermission(want, orgMax string, readOnly bool, declared []string, 
 	return got, nil
 }
 
-// indexPermissions are the tiers the built-in Index keeps to besides
-// workspace and read-only.
-var indexPermissions = []string{permission.Ask, permission.Full}
-
 // RuntimePermission is the tier the runtime with id runs its tasks at, ""
-// when no such runtime runs.
+// when no such runtime runs. An Index runtime runs each task at its own
+// mode: see IndexMode.
 func (a *App) RuntimePermission(id string) string {
 	for _, info := range a.Runtimes.List() {
 		if info.ID == id {
@@ -61,6 +62,117 @@ func (a *App) RuntimePermission(id string) string {
 		}
 	}
 	return ""
+}
+
+// runtimeProcess is the running runtime with id, or nil.
+func (a *App) runtimeProcess(id string) *alrt.Process {
+	for _, info := range a.Runtimes.List() {
+		if info.ID == id {
+			return a.Runtimes.Get(info.Key)
+		}
+	}
+	return nil
+}
+
+// IndexMode is the mode an Index task asking for want runs at on the
+// runtime with id: want within the organization's cap that runtime was
+// launched under.
+func (a *App) IndexMode(runtimeID, want string) string {
+	if p := a.runtimeProcess(runtimeID); p != nil {
+		return permission.Min(want, p.Spec.PermissionMax)
+	}
+	return permission.Norm(want)
+}
+
+// taskMode is the permission mode p's session sid runs at: the task's,
+// for an Index runtime; "" (leave it be) for other runtimes, which run at
+// their process's tier, and for sessions with no task record.
+func (a *App) taskMode(p *alrt.Process, wsID, sid string) string {
+	if alrt.NormalizeKind(p.Spec.Kind) != alrt.KindIndex {
+		return ""
+	}
+	if t, ok := a.Tasks.Get(wsID, sid); ok {
+		return permission.Norm(t.Permission)
+	}
+	return ""
+}
+
+// promptTask sends text to a task's session on p, with the task's mode
+// for an Index session: the runtime always has the mode the task has now,
+// whoever sends the prompt.
+func (a *App) promptTask(ctx context.Context, p *alrt.Process, wsID, sid, text string) (string, error) {
+	return p.PromptMode(ctx, sid, text, a.taskMode(p, wsID, sid))
+}
+
+// taskModeEvent keeps an Index task's saved mode in step with a switch
+// Index made itself (a plan approved, session/permission-mode): every later
+// prompt carries the task's mode, so a stale one would put the session back
+// in plan mode. The app does it, not the window: a headless host has none.
+func (a *App) taskModeEvent(runtimeID string, e alrt.Event) {
+	if e.Method != "session.event" {
+		return
+	}
+	var env struct {
+		SessionID string `json:"sessionId"`
+		Event     struct {
+			Type string `json:"type"`
+			Data struct {
+				Mode string `json:"mode"`
+			} `json:"data"`
+		} `json:"event"`
+	}
+	if json.Unmarshal(e.Params, &env) != nil || env.Event.Type != "session/permission-mode" {
+		return
+	}
+	mode := env.Event.Data.Mode
+	if mode != permission.Norm(mode) {
+		return
+	}
+	wsID := a.RuntimeWorkspace(runtimeID)
+	if wsID == "" {
+		return
+	}
+	mu := a.taskModeLock(wsID, env.SessionID)
+	mu.Lock()
+	defer mu.Unlock()
+	t, ok := a.Tasks.Get(wsID, env.SessionID)
+	if !ok || t.Terminal != nil {
+		return
+	}
+	if mode == permission.Workspace {
+		mode = ""
+	}
+	if t.Permission == mode {
+		return
+	}
+	t.Permission, t.UpdatedAt = mode, time.Now().UTC()
+	if err := a.Tasks.Put(wsID, t); err != nil {
+		a.pluginLog("host", "warn", fmt.Sprintf("saving task %s's mode after a plan approved: %v", t.ID, err))
+		return
+	}
+	if a.cfg.TaskChanged != nil {
+		a.cfg.TaskChanged(wsID, t.ID)
+	}
+	a.TasksChanged("task.permission")
+}
+
+// SetSessionMode switches an Index task's session on the runtime with id
+// to mode now, mid-turn included; nothing to do when that runtime is gone
+// (the next prompt carries the mode) or is not Index.
+func (a *App) SetSessionMode(ctx context.Context, runtimeID, sid, mode string) error {
+	p := a.runtimeProcess(runtimeID)
+	if p == nil || alrt.NormalizeKind(p.Spec.Kind) != alrt.KindIndex {
+		return nil
+	}
+	return p.SetPermissionMode(ctx, sid, permission.Norm(mode))
+}
+
+// taskModeLock is the lock another device's change of a task's mode holds
+// while it saves the mode and sends it to the session, so its sends go out
+// in the order of its saves; a switch Index made itself is saved under it.
+func (a *App) taskModeLock(wsID, taskID string) *sync.Mutex {
+	mu, _ := a.modeLocks.LoadOrStore(wsID+"\x00"+taskID, new(sync.Mutex))
+	return mu.(*sync.Mutex)
 }
 
 // permissionOfKey is k's tier.
@@ -85,7 +197,7 @@ func (a *App) taskPermission(want string) (tier, why string) {
 		return def, ""
 	}
 	if want != permission.Norm(want) {
-		return "", fmt.Sprintf("permission %q 不是 read-only、ask、workspace、full 之一", want)
+		return "", fmt.Sprintf("permission %q 不是 %s 之一", want, strings.Join(permission.Tiers, "、"))
 	}
 	if permission.Stricter(def, want) {
 		return "", fmt.Sprintf("子任务的权限不能比发起它的更宽：要「%s」，上限是「%s」", permission.Labels[want], permission.Labels[def])

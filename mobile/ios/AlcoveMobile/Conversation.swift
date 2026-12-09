@@ -14,6 +14,8 @@ struct NewTarget: Equatable {
     var workspace: String?
     /// Empty: the desktop's default runtime.
     var kind = ""
+    /// Empty: the desktop's default tier (Permission.tiers).
+    var permission = ""
 }
 
 /// One conversation on paper, live, with the composer to continue it.
@@ -223,6 +225,22 @@ private struct ConversationIntro: View {
                     .frame(height: 20)
                     .background(Pc.btn, in: Capsule())
                 }
+                // The task's mode when it is not the usual one, as the
+                // desktop's top bar says it.
+                if let t, !isTerminal, Permission.norm(t.permission) != Permission.workspace {
+                    let cur = Permission.norm(t.permission)
+                    HStack(spacing: 3) {
+                        Image(systemName: Permission.icon(cur)).font(.system(size: 10, weight: .semibold))
+                        Text(Permission.label(cur))
+                    }
+                    .font(.caption)
+                    .foregroundStyle(cur == Permission.full ? Pc.danger : Pc.ink3)
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(Pc.btn, in: Capsule())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("task-mode")
+                }
                 if let b = t?.worktree?.branch, !b.isEmpty {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold))
@@ -305,21 +323,29 @@ struct Composer: View {
                 VStack(alignment: .leading, spacing: 12) {
                     field.padding(.horizontal, 6).padding(.top, 6)
                     HStack(spacing: 6) {
-                        WhereChip(target: target)
-                        if model.providers.count > 1 { WhoChip(target: target) }
-                        if !model.credentials.isEmpty { RunChip() }
-                        Spacer(minLength: 0)
+                        // More chips than a narrow phone has room for
+                        // scroll rather than squeeze.
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                WhereChip(target: target)
+                                if model.providers.count > 1 { WhoChip(target: target) }
+                                if !model.readOnly { ModeChip(target: target) }
+                                if !model.credentials.isEmpty { RunChip() }
+                            }
+                        }
+                        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                         action
                     }
                 }
                 .padding(10)
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
+                    if let m = modeTask { ModeButton(workspace: m.0, task: m.1) }
                     if !isTerminalFollow, !model.credentials.isEmpty { RunButton() }
                     field.padding(.vertical, 7)
                     action
                 }
-                .padding(.leading, (!isTerminalFollow && !model.credentials.isEmpty) ? 8 : 16)
+                .padding(.leading, (modeTask != nil || (!isTerminalFollow && !model.credentials.isEmpty)) ? 8 : 16)
                 .padding(.trailing, 8)
                 .padding(.vertical, 8)
             }
@@ -345,6 +371,14 @@ struct Composer: View {
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: .bottom)
         }
+    }
+
+    /// The task followed, when the phone may change its mode: not a
+    /// terminal session (the user's own program has no tiers).
+    private var modeTask: (String, TaskMeta)? {
+        guard case .follow(let t) = mode, !model.readOnly, !isTerminalFollow,
+              let tk = model.task(t.workspaceID, t.sessionID) else { return nil }
+        return (t.workspaceID, tk)
     }
 
     private var isTerminalFollow: Bool {
@@ -451,7 +485,9 @@ struct Composer: View {
                 case .new(let target):
                     guard let ws = target.wrappedValue.workspace ?? model.scratchID ?? model.workspaces.first?.id else { break }
                     let kind = target.wrappedValue.kind
-                    let sid = try await model.send(workspace: ws, session: nil, text: text, runtimeKind: kind.isEmpty ? nil : kind)
+                    let perm = target.wrappedValue.permission
+                    let sid = try await model.send(workspace: ws, session: nil, text: text, runtimeKind: kind.isEmpty ? nil : kind,
+                                                   permission: perm.isEmpty ? nil : perm)
                     clearSent()
                     if draft.isEmpty { focused.wrappedValue = false }
                     sent(ws, sid)
@@ -521,9 +557,102 @@ private struct WhoChip: View {
     }
 }
 
+/// What a new conversation's executor may do without asking: the
+/// desktop's default or a tier picked here.
+private struct ModeChip: View {
+    @Environment(AppModel.self) private var model
+    @Binding var target: NewTarget
+
+    var body: some View {
+        let def = model.defaultPermission
+        let cur = target.permission.isEmpty ? def : target.permission
+        ModeMenu(current: cur, options: Permission.options(index: model.runsOnIndex(target.kind)), defaultTier: def) { t in
+            target.permission = t == def ? "" : t
+        } face: {
+            ChipLabel(icon: Permission.icon(cur), text: Permission.label(cur), danger: cur == Permission.full)
+        }
+        .accessibilityLabel("权限：\(Permission.label(cur))")
+        .accessibilityIdentifier("task-permission")
+    }
+}
+
+/// The same for the conversation followed, as a round button beside its
+/// one-line composer; an Index session running takes it from its next
+/// tool call.
+private struct ModeButton: View {
+    @Environment(AppModel.self) private var model
+    var workspace: String
+    var task: TaskMeta
+
+    var body: some View {
+        let cur = Permission.norm(task.permission)
+        let full = cur == Permission.full
+        ModeMenu(current: cur, options: Permission.options(index: task.isIndex), defaultTier: model.defaultPermission) { t in
+            UISelectionFeedbackGenerator().selectionChanged()
+            Task { await model.setPermission(workspace: workspace, task: task.id, to: t) }
+        } face: {
+            Image(systemName: Permission.icon(cur))
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(full ? Pc.danger : Pc.ink2)
+                .frame(width: 34, height: 34)
+                .background(full ? Pc.danger.opacity(0.12) : Pc.btn, in: Circle())
+        }
+        .disabled(!model.canTune)
+        .accessibilityLabel("权限：\(Permission.label(cur))")
+        .accessibilityIdentifier("mode-button")
+    }
+}
+
+/// The tiers to pick from (ADR 0018), Index's modes for her tasks;
+/// 完全放行 asks once more, as on the desktop.
+struct ModeMenu<Face: View>: View {
+    var current: String
+    var options: [String]
+    var defaultTier: String
+    var pick: (String) -> Void
+    @ViewBuilder var face: Face
+    @State private var confirmingFull = false
+
+    var body: some View {
+        Menu {
+            Picker("权限", selection: Binding(get: { current }, set: { t in
+                guard t != current else { return }
+                if t == Permission.full { confirmingFull = true } else { pick(t) }
+            })) {
+                ForEach(options, id: \.self) { t in
+                    Label(Permission.label(t) + (t == defaultTier ? "（默认）" : ""), systemImage: Permission.icon(t)).tag(t)
+                }
+            }
+        } label: {
+            face
+        }
+        .confirmationDialog("完全放行？", isPresented: $confirmingFull, titleVisibility: .visible) {
+            Button("完全放行", role: .destructive) { pick(Permission.full) }
+                .accessibilityIdentifier("mode-full-confirm")
+        } message: {
+            Text("执行者做什么都不再问你，直到你调回来。")
+        }
+    }
+}
+
+extension Permission {
+    /// The symbol a tier shows by.
+    static func icon(_ tier: String) -> String {
+        switch norm(tier) {
+        case readOnly: return "eye"
+        case plan: return "list.bullet.clipboard"
+        case ask: return "hand.raised"
+        case acceptEdits: return "pencil.line"
+        case full: return "exclamationmark.shield"
+        default: return "checkmark.shield"
+        }
+    }
+}
+
 private struct ChipLabel: View {
     var icon: String
     var text: String
+    var danger = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -532,10 +661,10 @@ private struct ChipLabel: View {
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
         }
         .font(.footnote.weight(.medium))
-        .foregroundStyle(Pc.ink2)
+        .foregroundStyle(danger ? Pc.danger : Pc.ink2)
         .padding(.horizontal, 11)
         .frame(height: 32)
-        .background(Pc.btn, in: Capsule())
+        .background(danger ? Pc.danger.opacity(0.12) : Pc.btn, in: Capsule())
     }
 }
 

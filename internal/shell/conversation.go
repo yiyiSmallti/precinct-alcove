@@ -654,11 +654,12 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 			open := !fold || tk.open[key]
 			// What went wrong outside the calls stays in view under the fold,
 			// with why: a turn that failed or was stopped, a compaction that
-			// failed. The fold's line counts only the calls.
+			// failed; and a switch of permission mode. The fold's line counts
+			// only the calls.
 			var kept []*events.Entry
 			if fold {
 				for _, st := range steps {
-					if st.Kind == events.Notice || st.Kind == events.Compaction && st.IsError {
+					if st.Kind == events.Notice || st.Kind == events.ModeSwitch || st.Kind == events.Compaction && st.IsError {
 						kept = append(kept, st)
 					}
 				}
@@ -1442,6 +1443,8 @@ func toolVerb(name string) string {
 		return "截图"
 	case "subagent":
 		return "子代理"
+	case "exit_plan_mode":
+		return "提交计划"
 	}
 	return name
 }
@@ -1506,8 +1509,31 @@ func entrySummary(e events.Entry) string {
 		return a.Ref
 	case "browser_snapshot", "browser_back", "browser_screenshot":
 		return ""
+	case "exit_plan_mode":
+		// The plan itself is on the question card: here its first line.
+		return planHead(e.Args)
 	}
 	return toolSummary(e.Args)
+}
+
+// planHead is the first line of a plan handed over from plan mode, without
+// its heading marks.
+func planHead(args string) string {
+	var a struct {
+		Plan string `json:"plan"`
+	}
+	var plan string
+	if json.Unmarshal([]byte(args), &a) == nil {
+		plan = a.Plan
+	} else {
+		plan = partialStrings(args)["plan"]
+	}
+	for _, line := range strings.Split(plan, "\n") {
+		if l := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#")); l != "" {
+			return oneLine(l)
+		}
+	}
+	return ""
 }
 
 // toolSummary is the one argument that says what a call does: the command,

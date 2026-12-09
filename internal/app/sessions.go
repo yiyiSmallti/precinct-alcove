@@ -156,7 +156,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	// Only the acceptance is waited for, and not forever: callers may
 	// hold a card's or a task's lock meanwhile.
 	pctx, cancel := context.WithTimeout(ctx, a.promptAckWait())
-	msg, err := p.PromptText(pctx, sessionID, entry.prompt)
+	msg, err := a.promptTask(pctx, p, wsID, sessionID, entry.prompt)
 	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
 	cancel()
 	if timedOut {

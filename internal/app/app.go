@@ -82,6 +82,9 @@ type Config struct {
 	// RuntimesChanged is called when a runtime_provider plugin registers or
 	// unregisters a runtime.
 	RuntimesChanged func()
+	// TaskChanged is called after another device changed a task's record
+	// (its permission mode, from the phone), so the window shows it.
+	TaskChanged func(wsID, taskID string)
 	// Preinstall are signed packages shipped with Alcove (the market): each
 	// is installed on the first start that finds it, and updated when the
 	// shipped version is newer. One the user uninstalled stays uninstalled.
@@ -378,6 +381,9 @@ type App struct {
 	// Terminals bridges live terminal sessions (owned by the UI shell) with
 	// remote-control RPCs and snapshots (ADR 0014 phase 3).
 	Terminals TerminalHost
+
+	// modeLocks holds a *sync.Mutex per task (taskModeLock).
+	modeLocks sync.Map
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -432,6 +438,7 @@ func New(cfg Config) (*App, error) {
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		a.tapEvent(id, e)
+		a.taskModeEvent(id, e)
 		a.layerEvent(id, e)
 		a.exportEvent(id, e)
 		a.broadcastEvent(id, e)
@@ -869,6 +876,9 @@ type runtimeCmd struct {
 	// permission is the tier the launch runs at (ADR 0018); "" is the
 	// default, permission.Workspace.
 	permission string
+	// permissionMax is the organization's cap an Index launch keeps its
+	// sessions' modes within; "" is none.
+	permissionMax string
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -884,7 +894,6 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	switch rc.kind {
 	case alrt.KindIndex:
 		provReadOnly = true // refuses write/edit/bash under ALCOVE_READ_ONLY
-		provPermissions = indexPermissions
 		provTitle = "Index"
 		if a.cfg.IndexBin == "" {
 			return nil, errors.New("内置 Index 运行时未配置")
@@ -970,8 +979,15 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		a.pluginLog("host", "warn", fmt.Sprintf("workspace %s is personal: launch-hook model routes ignored", w.ID))
 	}
 	// The task's tier, within the organization's cap; a read-only period
-	// is read-only already (ADR 0018 决定 3).
-	if !rc.readOnly {
+	// is read-only already (ADR 0018 决定 3). Index takes each task's mode
+	// with its prompts, on one process for them all; the cap goes with the
+	// launch, and Index keeps every session within it.
+	if !rc.readOnly && rc.kind == alrt.KindIndex {
+		if orgMax != "" {
+			rc.permissionMax = permission.Norm(orgMax)
+			customEnv = append(customEnv, "ALCOVE_PERMISSION_MAX="+rc.permissionMax)
+		}
+	} else if !rc.readOnly {
 		tier, err := effectivePermission(permissionFrom(ctx), orgMax, provReadOnly, provPermissions, provTitle)
 		if err != nil {
 			return nil, err
@@ -1198,6 +1214,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
 			Permission:    rc.permission,
+			PermissionMax: rc.permissionMax,
 			Env:           append(append(append([]string(nil), extra...), soulEnv...), tuning...),
 			HostEnv:       hostEnv,
 			OnCleanup:     soulCleanup,
@@ -1242,9 +1259,10 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
-		Tuning:     effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
-		Credential: credID,
-		Permission: rc.permission,
+		Tuning:        effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
+		Credential:    credID,
+		Permission:    rc.permission,
+		PermissionMax: rc.permissionMax,
 		// Plugin variables first: the credentials always win.
 		Env:           append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
 		HostEnv:       hostEnv,

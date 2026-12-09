@@ -478,7 +478,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	// Bounded: this holds the card's locks, which 停止 and the wall-clock
 	// limit need; the executor is listed above, so a stop still ends it.
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.promptAckWait())
-	_, err = proc.PromptText(pctx, sid, req.Brief)
+	_, err = a.promptTask(pctx, proc, w.ID, sid, req.Brief)
 	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
 	cancel()
 	if err != nil {

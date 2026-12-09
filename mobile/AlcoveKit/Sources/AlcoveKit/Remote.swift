@@ -158,11 +158,13 @@ public final class RemoteSession: @unchecked Sendable {
     }
 
     /// Starts a task (sessionID nil) or continues one with a message.
-    public func send(workspaceID: String, sessionID: String?, text: String, runtimeKind: String? = nil) async throws -> TaskSendResponse {
-        struct P: Encodable { var workspaceId: String; var sessionId: String?; var text: String; var runtimeKind: String? }
+    /// permission is a new task's tier (Permission.tiers); nil is the
+    /// desktop's default. A task continued keeps its own.
+    public func send(workspaceID: String, sessionID: String?, text: String, runtimeKind: String? = nil, permission: String? = nil) async throws -> TaskSendResponse {
+        struct P: Encodable { var workspaceId: String; var sessionId: String?; var text: String; var runtimeKind: String?; var permission: String? }
         // Starting a runtime can take a while on a cold desktop.
         return try await rpc.call(RemoteMethod.taskSend,
-                                  P(workspaceId: workspaceID, sessionId: sessionID, text: text, runtimeKind: runtimeKind),
+                                  P(workspaceId: workspaceID, sessionId: sessionID, text: text, runtimeKind: runtimeKind, permission: permission),
                                   as: TaskSendResponse.self, timeout: 120)
     }
 

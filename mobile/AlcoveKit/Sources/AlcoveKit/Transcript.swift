@@ -10,6 +10,9 @@ import Foundation
 public final class TranscriptEntry {
     public enum Kind: String, Sendable {
         case user, assistant, reasoning, tool, notice, compaction
+        /// The runtime switched the session's permission mode itself (a
+        /// plan approved in plan mode); unlike a notice the turn goes on.
+        case mode
     }
 
     public fileprivate(set) var key = 0
@@ -340,6 +343,13 @@ public final class TranscriptSession {
                 en.result = Self.firstMessage(err)
                 if en.result.isEmpty, let b = try? JSONEncoder().encode(err) { en.result = String(decoding: b, as: UTF8.self) }
             }
+            return true
+        case "session/permission-mode":
+            let m = field(data, "mode").string
+            guard !m.isEmpty else { return false }
+            var text = "切到「\(Permission.label(m))」"
+            if field(data, "reason").string == "plan-approved" { text = "计划已批准，" + text }
+            add(TranscriptEntry(kind: .mode, text: text))
             return true
         case "session/title":
             let t = field(data, "title").string

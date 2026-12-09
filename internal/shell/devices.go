@@ -12,6 +12,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -1042,6 +1043,16 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 		restore()
 		return
 	}
+	// A new task takes the mode its draft's chip shows, sent as it is:
+	// 工作区内放行 included, for an empty one is the other device's
+	// default. A task has its own there.
+	perm, metaPerm := "", ""
+	if t == nil {
+		perm = s.taskPermission(v, nil)
+		if metaPerm = perm; metaPerm == permission.Workspace {
+			metaPerm = ""
+		}
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -1052,6 +1063,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 			Text:        text,
 			RuntimeKind: rtKind,
 			Mode:        mode,
+			Permission:  perm,
 		}, &resp)
 		s.post(func() {
 			if s.remote.activeID != rc.DeviceID {
@@ -1076,7 +1088,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 				if tk == nil {
 					now := time.Now().UTC()
 					tk = &taskView{
-						meta:    tasks.Task{ID: resp.SessionID, Title: titleFrom(text), Runtime: rtKind, CreatedAt: now, UpdatedAt: now},
+						meta:    tasks.Task{ID: resp.SessionID, Title: titleFrom(text), Runtime: rtKind, Permission: metaPerm, CreatedAt: now, UpdatedAt: now},
 						session: events.NewSession(resp.SessionID),
 						open:    map[string]bool{},
 					}
@@ -1089,6 +1101,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 				if t == nil {
 					rv.current = resp.SessionID
 					rv.draft = ""
+					rv.draftPermission = ""
 				}
 			}
 		})
