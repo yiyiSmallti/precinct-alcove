@@ -57,6 +57,10 @@ const (
 // terminal session: "terminal:claude", "terminal:codex".
 const draftTerminal = "terminal:"
 
+// remoteTerminalErr is shown when a terminal session would start while
+// another device is controlled.
+const remoteTerminalErr = "终端会话只能在本机开：先切回本机。"
+
 // startupGrace is how long after launch a program has to start its
 // session (SessionStart) before Alcove takes it that the TUI waits on the
 // user: a first login, trusting the folder or Alcove's hooks.
@@ -310,6 +314,12 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 // newTerminal adds a terminal session running program to v and starts it;
 // first, when set, is its first message.
 func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first string) *taskView {
+	if s.isRemote() {
+		// The task store and the launch are this device's; a remote
+		// workspace's session would be recorded and started here.
+		v.err = remoteTerminalErr
+		return nil
+	}
 	id := "term-" + newID()[:16]
 	meta := tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
 		Terminal: &tasks.Terminal{Program: program, RepoSession: uuid4(), View: viewConversation}}
@@ -337,6 +347,10 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, first string) {
 	ts := tk.term
 	if ts.term != nil || ts.launching {
+		return
+	}
+	if s.isRemote() {
+		ts.err = remoteTerminalErr
 		return
 	}
 	ts.launching, ts.err, ts.missing = true, "", false
@@ -1308,6 +1322,18 @@ func (s *Shell) refreshChanges(tk *taskView) {
 		var list []termChange
 		if err == nil {
 			list = parseStatusZ(string(out))
+			// Porcelain paths are relative to the repository root; the
+			// panel and loadPatch work from the session's folder, which
+			// may be a subdirectory.
+			if pre, perr := exec.Command("git", "-C", dir, "rev-parse", "--show-prefix").Output(); perr == nil {
+				if p := strings.TrimSpace(string(pre)); p != "" {
+					for i := range list {
+						list[i].path = strings.TrimPrefix(list[i].path, p)
+					}
+				}
+			} else {
+				list = nil
+			}
 		}
 		s.post(func() {
 			ts.changes, ts.changesAt, ts.changesBusy = list, time.Now(), false
