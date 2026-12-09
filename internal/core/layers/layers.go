@@ -1746,7 +1746,8 @@ func (m *Manager) Recover(ctx context.Context, w Workspace) {
 }
 
 // repairHolders settles and releases the mount holders of a session's
-// Branch whose owning daemon is no longer running.
+// Branch whose owning daemon is proven gone (ownerGone: same evidence as
+// LayerFS's own admission, never a guess from the pid alone).
 func (m *Manager) repairHolders(ctx context.Context, c *CLI, s Session) {
 	var list struct {
 		Items []struct {
@@ -1754,13 +1755,14 @@ func (m *Manager) repairHolders(ctx context.Context, c *CLI, s Session) {
 			Status    string `json:"status"`
 			Liveness  string `json:"liveness"`
 			Owner     string `json:"owner_runtime"`
+			Boot      string `json:"owner_boot"`
 		} `json:"items"`
 	}
 	if err := c.Run(ctx, &list, "store", "repair-mount-holders", s.Project, s.Branch, "list", "--detail"); err != nil {
 		return
 	}
 	for _, it := range list.Items {
-		if it.Operation == "" || pidAlive(it.Owner) {
+		if it.Operation == "" || !ownerGone(it.Owner, it.Boot) {
 			continue
 		}
 		if it.Status != "uncertain" || it.Liveness == "live" {

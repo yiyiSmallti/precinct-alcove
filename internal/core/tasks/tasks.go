@@ -42,9 +42,12 @@ type Task struct {
 	// HeldBy is the terminal session that holds the task's agent session
 	// while the user works on it in the terminal (ADR 0011「在终端里接手」):
 	// meanwhile nothing is sent to the task.
-	HeldBy    string    `json:"heldBy,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	HeldBy string `json:"heldBy,omitempty"`
+	// Permission is the tier the task's executor runs at (ADR 0018): one of
+	// permission.Tiers; "" is permission.Workspace, what tasks did before.
+	Permission string    `json:"permission,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 // RuntimeTerminal is the Runtime of a terminal session: no runtime runs it.
@@ -289,12 +292,18 @@ func (s *Store) List(ws string) ([]Task, error) {
 	return out, err
 }
 
-// Put adds t to workspace ws, or replaces the task with the same id.
+// Put adds t to workspace ws, or replaces the task with the same id. A
+// task's worktree is never dropped by a Put: a writer holding a copy taken
+// before the worktree was recorded (the shell listing an agreed task while
+// task.start creates its worktree) must not erase it. Remove forgets it.
 func (s *Store) Put(ws string, t Task) error {
 	return s.edit(func(f *file) {
 		all := f.Workspaces[ws]
 		for i := range all {
 			if all[i].ID == t.ID {
+				if t.Worktree == nil {
+					t.Worktree = all[i].Worktree
+				}
 				all[i] = t
 				return
 			}

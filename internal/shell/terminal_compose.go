@@ -194,59 +194,6 @@ func (s *Shell) termCommands(tk *taskView) []termsess.Command {
 	return ts.commands
 }
 
-// slashMenu lists the commands matching what is typed after a 「/」 at the
-// start of the composer; a click puts one in.
-func (s *Shell) slashMenu(c *ui.Context, pal *palette, tk *taskView) {
-	text := tk.input
-	if !strings.HasPrefix(text, "/") || strings.ContainsAny(text, " \n") {
-		return
-	}
-	want := strings.ToLower(text[1:])
-	var shown []termsess.Command
-	for _, cmd := range s.termCommands(tk) {
-		if strings.Contains(strings.ToLower(cmd.Name), want) {
-			shown = append(shown, cmd)
-		}
-	}
-	t := c.Theme()
-	paperCard(c, pal).Key("slash-menu").Children(func() {
-		ui.Column(c).MaxHeight(300).Children(func() {
-			ui.Scroll(c).Children(func() {
-				ui.Column(c).Padding(6).Children(func() {
-					if len(shown) == 0 {
-						msg := "没有匹配的命令"
-						if tk.term.cmdLoading {
-							msg = "正在读取命令…"
-						}
-						ui.Text(c, msg).FontSize(12.5).TextColor(pal.subtle).Padding(6, 8)
-					}
-					for _, cmd := range shown {
-						name := "/" + cmd.Name
-						r := ui.Row(c).Key("cmd:"+cmd.Name).Padding(7, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
-						if r.Hovered() {
-							r.Background(pal.hover)
-						}
-						r.Children(func() {
-							ui.Text(c, name).FontSize(13).Font(pal.mono).FontWeight(600).SingleLine().Shrink(0)
-							ui.Text(c, cmd.Description).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							switch {
-							case cmd.Custom:
-								tag(c, pal, "自定义")
-							case cmd.Terminal:
-								tag(c, pal, "在终端里打开")
-							}
-						})
-						if r.Clicked() {
-							tk.input = name + " "
-							refocusInput = &tk.input
-						}
-					}
-				})
-			})
-		})
-	})
-}
-
 // attachImage adds an image to the session's next message.
 func (s *Shell) attachImage(tk *taskView, path string) {
 	ts := tk.term

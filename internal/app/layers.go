@@ -199,6 +199,7 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 			return a.OpenTaskRuntime(ctx, wsID, &task)
 		}
 		kind = task.RuntimeKind()
+		ctx = withPermission(ctx, task.Permission)
 	}
 	w, err := a.Workspaces.Find(wsID)
 	if err != nil {
@@ -258,7 +259,7 @@ func (a *App) openLayerRuntime(ctx context.Context, w *workspace.Workspace, sid,
 		}
 	}
 	wt := &worktree.Info{Name: layerPrefix + sid, Path: s.Mount}
-	k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: alrt.NormalizeKind(kind), Worktree: wt.Name}
+	k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: alrt.NormalizeKind(kind), Worktree: wt.Name, Permission: permissionFrom(ctx)}
 	if p := a.Runtimes.Get(k); p == nil || !p.Busy() {
 		// A new turn: bring in what changed in the folder (带入). A
 		// prompt queued on a running turn does not start one.

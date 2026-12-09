@@ -847,11 +847,21 @@ func TestMultiRuntime(t *testing.T) {
 	if nativeErr == nil {
 		b, err := os.ReadFile(dump)
 		nativeErr = err
-		if strings.Contains(string(b), "ALCOVE_PLUGIN_SKILL_DIRS=") {
-			nativeErr = errors.New("plugin roots leaked into native process")
+		lines := strings.Split(string(b), "\n")
+		// ADR 0011 决定 7: a native executor gets the enabled plugins' skill
+		// folders (a `/name` loads them) and their packages to read — the
+		// host's values only, never the provider's or the parent's, and never
+		// the package list managed runtimes load plugins from.
+		switch {
+		case !slices.Contains(lines, "ALCOVE_PLUGIN_SKILL_DIRS="+skillRoot):
+			nativeErr = fmt.Errorf("native skill folders are not the installed one %s: %q", skillRoot, lines)
+		case !slices.Contains(lines, "ALCOVE_PLUGIN_READ_DIRS="+a.Plugins.PackageDir(*skillRec)):
+			nativeErr = fmt.Errorf("native read dirs are not the package %s: %q", a.Plugins.PackageDir(*skillRec), lines)
+		case strings.Contains(string(b), "ALCOVE_PLUGIN_PACKAGES="):
+			nativeErr = errors.New("the plugin package list leaked into a native process")
 		}
 	}
-	r.step("插件技能 native 隔离：已装插件的 profile 也不注入，父进程/provider 变量不泄漏", nativeErr, "")
+	r.step("插件技能 native：只给启用插件的技能目录和它所在的包（只读），不给插件包列表，父进程/provider 的变量不泄漏", nativeErr, "")
 
 	for _, kind := range []string{alrt.KindIndex, "pi", "codex"} {
 		proc, oerr := a.OpenWorkspaceRuntime(ctx, ws.ID, kind)

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -95,11 +96,70 @@ func (s *Shell) indexed(ws, id string) bool {
 	return false
 }
 
+func (t *taskView) prependQueued(text string) {
+	t.queued = append([]queuedMsg{{id: newID()[:8], text: text}}, t.queued...)
+}
+
+// recoverOnExit clears in-flight stop/steer flags after a runtime process exits
+// and moves any waiting immediate message back into the actionable queue.
+func (t *taskView) recoverOnExit() {
+	t.stopping = false
+	t.steering = nil
+	if t.pendingImmediate != "" {
+		t.prependQueued(t.pendingImmediate)
+		t.pendingImmediate = ""
+	}
+}
+
+func (t *taskView) dropSteering(text string) {
+	if len(t.steering) == 0 {
+		return
+	}
+	for i, st := range t.steering {
+		if st == text || strings.HasSuffix(text, st) {
+			t.steering = append(t.steering[:i], t.steering[i+1:]...)
+			return
+		}
+	}
+}
+
+func (t *taskView) clearSteeredEntries(prevEntries int) {
+	if len(t.steering) == 0 || len(t.session.Entries) <= prevEntries {
+		return
+	}
+	for _, en := range t.session.Entries[prevEntries:] {
+		if en.Kind == events.User {
+			t.dropSteering(en.Text)
+		}
+	}
+}
+
+// nextQueuedOnIdle finishes a running turn's queue/steer state and returns the
+// next prompt to dispatch automatically (if any).
+func (t *taskView) nextQueuedOnIdle() string {
+	wasStopping := t.stopping
+	t.stopping = false
+	t.steering = nil
+	if t.pendingImmediate != "" {
+		next := t.pendingImmediate
+		t.pendingImmediate = ""
+		return next
+	}
+	if !wasStopping && t.err == "" && endedShort(t.session) == nil && len(t.queued) > 0 {
+		next := t.queued[0].text
+		t.queued = t.queued[1:]
+		return next
+	}
+	return ""
+}
+
 // apply folds a runtime event into a task, keeping the index's title and
 // order and the transcript in step.
 func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	wasRunning, finished := t.session.Running(), t.session.Finished
+	prevEntries := len(t.session.Entries)
 	applied := t.session.Apply(e.Method, e.Params)
+	t.clearSteeredEntries(prevEntries)
 	if t.session.Finished != finished {
 		// A tool call ended and may have written files: the file tree
 		// reads the workspace again.
@@ -131,17 +191,23 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		t.meta.Title = title
 		changed = true
 	}
+	var dispatchNext string
 	if running := t.session.Running(); running != wasRunning {
 		t.meta.UpdatedAt = time.Now().UTC()
 		changed = true
 		if !running {
 			s.staleFiles(v.ws.Dir)
-			t.stopping = false
 			s.saveTranscript(v, t)
+			dispatchNext = t.nextQueuedOnIdle()
 		}
 	}
 	if changed {
 		s.saveTask(v, t)
+	}
+	if dispatchNext != "" {
+		// s.apply always handles a local runtime event (even under withLocalState
+		// while mirroring a remote device), so dispatch must stay local.
+		s.sendLocalWithMode(v, t, dispatchNext, "", true)
 	}
 }
 
@@ -353,12 +419,116 @@ func (s *Shell) openTask(v *wsView, id string) {
 	}
 }
 
-// send starts the workspace's runtime if needed and queues the message on
+// send starts the workspace's runtime if needed and sends the message on
 // task t; a nil t starts a new task.
 func (s *Shell) send(v *wsView, t *taskView, text string) {
-	if s.isRemote() {
-		s.remoteSend(v, t, text)
+	s.sendWithMode(v, t, text, "")
+}
+
+// queueMessage queues text to run after task t's current turn finishes, or
+// sends it right away if t is already idle.
+func (s *Shell) queueMessage(v *wsView, t *taskView, text string) {
+	if t == nil || (!t.session.Running() && !t.starting) {
+		s.sendWithMode(v, t, text, "")
 		return
+	}
+	if t.meta.HeldBy != "" {
+		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
+		t.input = text
+		return
+	}
+	t.err = ""
+	t.queued = append(t.queued, queuedMsg{id: newID()[:8], text: text})
+}
+
+// sendImmediately injects text into a running task immediately: Index uses
+// mid-turn steer so ongoing work continues; other runtimes stop the current
+// turn and dispatch text as soon as the session becomes idle.
+func (s *Shell) sendImmediately(v *wsView, t *taskView, text string) {
+	s.sendImmediatelyOpts(v, t, text, false)
+}
+
+func (s *Shell) sendImmediatelyOpts(v *wsView, t *taskView, text string, restoreOnErr bool) {
+	if t == nil || (!t.session.Running() && !t.starting) {
+		s.sendWithModeOpts(v, t, text, "", restoreOnErr)
+		return
+	}
+	if t.meta.HeldBy != "" {
+		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
+		if restoreOnErr {
+			t.prependQueued(text)
+		} else {
+			t.input = text
+		}
+		return
+	}
+	if t.starting && !t.session.Running() {
+		// Task initialization (worktree creation / runtime launch) is still in
+		// flight; defer until the runtime is established.
+		t.prependQueued(text)
+		return
+	}
+	if t.meta.RuntimeKind() == alrt.KindIndex {
+		t.err = ""
+		t.steering = append(t.steering, text)
+		// Always restore to the actionable queue if steer fails before the
+		// runtime accepts it, since the composer has already been cleared.
+		s.sendWithModeOpts(v, t, text, "steer", true)
+		return
+	}
+	if s.isRemote() && s.remote.activeClient == nil {
+		s.notice = "远程连接已断开"
+		t.prependQueued(text)
+		return
+	}
+	if t.pendingImmediate != "" {
+		t.prependQueued(t.pendingImmediate)
+	}
+	if !t.stopping {
+		s.stop(v, t)
+	}
+	t.pendingImmediate = text
+}
+
+// promoteQueued removes a queued message and sends it immediately (or sends it
+// directly when the task is idle).
+func (s *Shell) promoteQueued(v *wsView, t *taskView, id string) {
+	for i, q := range t.queued {
+		if q.id == id {
+			t.queued = append(t.queued[:i], t.queued[i+1:]...)
+			s.sendImmediatelyOpts(v, t, q.text, true)
+			return
+		}
+	}
+}
+
+// removeQueued cancels a queued message before it is sent.
+func (s *Shell) removeQueued(t *taskView, id string) {
+	for i, q := range t.queued {
+		if q.id == id {
+			t.queued = append(t.queued[:i], t.queued[i+1:]...)
+			return
+		}
+	}
+}
+
+func (s *Shell) sendWithMode(v *wsView, t *taskView, text, mode string) {
+	s.sendWithModeOpts(v, t, text, mode, false)
+}
+
+func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, restoreOnErr bool) {
+	if s.isRemote() {
+		s.remoteSend(v, t, text, mode, restoreOnErr)
+		return
+	}
+	s.sendLocalWithMode(v, t, text, mode, restoreOnErr)
+}
+
+func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, restoreOnErr bool) {
+	restore := func() {
+		if restoreOnErr && t != nil {
+			t.prependQueued(text)
+		}
 	}
 	if s.startErr != "" {
 		msg := "Alcove 没有正常启动，暂时不能执行任务：" + s.startErr
@@ -366,6 +536,10 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			v.err = msg
 		} else {
 			t.err = msg
+			if mode == "steer" {
+				t.dropSteering(text)
+			}
+			restore()
 		}
 		return
 	}
@@ -381,7 +555,14 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 	}
 	if t != nil && t.meta.HeldBy != "" {
 		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
-		t.input = text
+		if mode == "steer" {
+			t.dropSteering(text)
+		}
+		if restoreOnErr {
+			restore()
+		} else {
+			t.input = text
+		}
 		return
 	}
 	if t == nil {
@@ -394,7 +575,12 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			v.err = s.runtimeTitle(rtKind) + " 运行时未安装或未就绪，请安装该运行时或显式选择其它运行时。"
 			return
 		}
-		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind})
+		perm := s.taskPermission(v, nil)
+		if perm == permission.Workspace {
+			perm = ""
+		}
+		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind, Permission: perm})
+		v.draftPermission = ""
 		v.current = t.meta.ID
 		if v.draftWorktree && v.ws.OwnerName() == workspace.Personal {
 			t.wantWorktree = true
@@ -403,9 +589,17 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 	}
 	if t.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady {
 		t.err = s.legacyDSHMessage()
+		if mode == "steer" {
+			t.dropSteering(text)
+		}
+		restore()
 		return
 	}
-	t.starting, t.err = true, ""
+	steerWhileRunning := mode == "steer" && t.session.Running()
+	if !steerWhileRunning {
+		t.starting = true
+	}
+	t.err = ""
 	t.meta.UpdatedAt = time.Now().UTC()
 	id, sid := v.ws.ID, t.meta.ID
 	rtKind := t.meta.RuntimeKind()
@@ -422,16 +616,24 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			wt, werr := s.App.PrepareWorktree(&wsRec, sid)
 			if werr != nil {
 				s.post(func() {
-					t.starting = false
+					if !steerWhileRunning {
+						t.starting = false
+					}
+					if mode == "steer" {
+						t.dropSteering(text)
+					}
 					t.err = "创建 worktree 失败：" + describe(werr)
 					t.wantWorktree = true // a resend retries the worktree
+					restore()
 				})
 				return
 			}
 			meta.Worktree = wt
 			s.post(func() {
-				t.meta.Worktree = wt
-				s.saveTask(v, t)
+				s.withLocalState(func() {
+					t.meta.Worktree = wt
+					s.saveTask(v, t)
+				})
 			})
 		}
 		var p *alrt.Process
@@ -443,13 +645,15 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 		}
 		if err == nil {
 			s.post(func() {
-				t.runtimeID = p.ID
-				if p.Spec.Worktree == "" {
-					// v.runtimeID is the workspace's shared process
-					// (previews use it); a worktree runtime is the task's own.
-					v.runtimeID = p.ID
-				}
-				s.byRuntime[p.ID] = id
+				s.withLocalState(func() {
+					t.runtimeID = p.ID
+					if p.Spec.Worktree == "" {
+						// v.runtimeID is the workspace's shared process
+						// (previews use it); a worktree runtime is the task's own.
+						v.runtimeID = p.ID
+					}
+					s.byRuntime[p.ID] = id
+				})
 			})
 			// A restored session continues; a new one is created by prompt.
 			p.Resume(ctx, sid)
@@ -458,7 +662,12 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			if n > 0 && prefix != "" {
 				prompt = prefix + "\n\n" + text
 			}
-			_, err = p.PromptText(ctx, sid, prompt)
+			blocks := []any{map[string]string{"type": "text", "text": prompt}}
+			if mode != "" {
+				_, err = p.PromptWith(ctx, sid, blocks, alrt.PromptOptions{Mode: mode})
+			} else {
+				_, err = p.Prompt(ctx, sid, blocks)
+			}
 			if err == nil {
 				commitPins()
 			} else {
@@ -466,9 +675,15 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			}
 		}
 		s.post(func() {
-			t.starting = false
+			if !steerWhileRunning {
+				t.starting = false
+			}
 			if err != nil {
+				if mode == "steer" {
+					t.dropSteering(text)
+				}
 				t.err = describe(err)
+				restore()
 			}
 		})
 	}()
@@ -476,6 +691,7 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 
 // stop cancels a task's running turn.
 func (s *Shell) stop(v *wsView, t *taskView) {
+	t.pendingImmediate = ""
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -490,6 +706,10 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 			s.post(func() {
 				if err != nil {
 					t.stopping, t.err = false, "停不下来："+describe(err)
+					if t.pendingImmediate != "" {
+						t.queued = append([]queuedMsg{{id: newID()[:8], text: t.pendingImmediate}}, t.queued...)
+						t.pendingImmediate = ""
+					}
 				}
 			})
 		}()
@@ -507,6 +727,10 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 		s.post(func() {
 			if err != nil {
 				t.stopping, t.err = false, "停不下来："+describe(err)
+				if t.pendingImmediate != "" {
+					t.queued = append([]queuedMsg{{id: newID()[:8], text: t.pendingImmediate}}, t.queued...)
+					t.pendingImmediate = ""
+				}
 			}
 		})
 	}()

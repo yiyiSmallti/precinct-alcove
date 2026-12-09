@@ -26,6 +26,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/identity"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -127,6 +128,14 @@ type Config struct {
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
+	// PromptAckWait is how long a runtime gets to accept a prompt (answer
+	// session/prompt) before the start is given up; zero is
+	// DefaultPromptAckWait.
+	PromptAckWait time.Duration
+	// RemoteSandboxIdle is how long a sandbox opened for another device's
+	// card may sit idle while that home is offline; zero is
+	// DefaultRemoteSandboxIdle.
+	RemoteSandboxIdle time.Duration
 	// TrialWait is how long a test-run case of 造 bot waits for the
 	// trial bot's answer; TrialQuiet ends the wait once answers stop
 	// coming. Zero is DefaultTrialWait, DefaultTrialQuiet.
@@ -149,6 +158,15 @@ type Settings struct {
 	// ManualUpdates turns off downloading a new version as soon as it is
 	// found; the user then downloads it from the 更新 settings.
 	ManualUpdates bool `json:"manualUpdates,omitempty"`
+	// KeepAwake keeps the computer from sleeping while tasks run (ADR
+	// 0017 决定 6); off by default.
+	KeepAwake bool `json:"keepAwake,omitempty"`
+	// DefaultPermission is the tier new tasks get (ADR 0018); "" is
+	// permission.Workspace. Full is never a default.
+	DefaultPermission string `json:"defaultPermission,omitempty"`
+	// AcceptRemoteTasks lets other paired devices hand this one plugins'
+	// tasks (ADR 0019 决定 3); off by default.
+	AcceptRemoteTasks bool `json:"acceptRemoteTasks,omitempty"`
 	// ScratchDir is the folder of tasks outside a project (最近会话); ""
 	// is Config.ScratchDir.
 	ScratchDir string `json:"scratchDir,omitempty"`
@@ -306,6 +324,7 @@ type App struct {
 	cancel  context.CancelFunc
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
+	dispatch dispatchState
 	// grants are the workspace tasks the user agreed to (task.start),
 	// loaded on first use.
 	grantsMu sync.Mutex
@@ -399,7 +418,8 @@ func New(cfg Config) (*App, error) {
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
-		Node: cfg.Node, DataDir: l.Root, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
+		Ledger: &alrt.Ledger{Path: filepath.Join(l.HostState(), "children.json")},
+		Node:   cfg.Node, DataDir: l.Root, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
 		OnExit: a.runtimeExited,
 		OnProvidersChanged: func() {
@@ -517,6 +537,14 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.prunePluginVersions()
+	// Runtimes a crash of this Alcove left running end now, with what they
+	// started; their tasks resume on their next message (ADR 0017 决定 3).
+	if n := a.Runtimes.Ledger.Reap(); n > 0 {
+		a.pluginLog("host", "warn", fmt.Sprintf("ended %d runtime process(es) left by an earlier run", n))
+	}
+	go a.Runtimes.Ledger.Beat(ctx) // ends with Close
+	// The runtimes pinned before the restart stay pinned (ADR 0017 决定 2).
+	a.restorePins()
 	if a.Mesh != nil {
 		if err := a.Mesh.Start(ctx); err != nil {
 			a.pluginLog("mesh", "warn", fmt.Sprintf("start mesh listener: %v", err))
@@ -526,6 +554,13 @@ func (a *App) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The panel tasks pushed before the restart show until their plugins
+	// push again (ADR 0017 决定 2).
+	installed := map[string]bool{}
+	for _, r := range recs {
+		installed[r.Name] = !r.Incomplete
+	}
+	a.restorePanel(installed)
 	// Sidecars are separate processes: start them side by side, so a
 	// start waits for the slowest handshake, not for their sum.
 	var started sync.WaitGroup
@@ -740,6 +775,9 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
+	if task != nil {
+		ctx = withPermission(ctx, task.Permission)
+	}
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())
 	}
@@ -797,7 +835,7 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 		if wt != nil {
 			wtName = wt.Name
 		}
-		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: kind, Worktree: wtName}
+		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: kind, Worktree: wtName, Permission: p.Spec.Permission}
 		now, err := a.Workspaces.Find(id)
 		if err != nil {
 			a.Runtimes.Stop(k)
@@ -828,6 +866,9 @@ type runtimeCmd struct {
 	command         string
 	args            []string
 	readOnly        bool // effective owner policy for this launch
+	// permission is the tier the launch runs at (ADR 0018); "" is the
+	// default, permission.Workspace.
+	permission string
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -838,10 +879,12 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	var provEnv []string
 	native := false
 	provReadOnly := false
+	var provPermissions []string
 	provTitle := ""
 	switch rc.kind {
 	case alrt.KindIndex:
 		provReadOnly = true // refuses write/edit/bash under ALCOVE_READ_ONLY
+		provPermissions = indexPermissions
 		provTitle = "Index"
 		if a.cfg.IndexBin == "" {
 			return nil, errors.New("内置 Index 运行时未配置")
@@ -861,6 +904,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		provEnv = append([]string(nil), prov.Env...)
 		native = prov.Mode == "native"
 		provReadOnly = prov.ReadOnly
+		provPermissions = prov.Permissions
 		provTitle = prov.Title
 	}
 	lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
@@ -876,6 +920,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	owner := ownerKey(w)
 	var route *sidecar.Provider
 	var customEnv []string
+	orgMax := ""
 	if owner != "" {
 		// The owner's hook gates every executor, native included: failing
 		// or blocked, nothing launches; never the personal credential.
@@ -898,6 +943,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		// folder: write permission only gates the merge back (ADR 0015
 		// 决定 5), so the executor launches writable.
 		rc.readOnly = envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1" && !isLayer(wti)
+		orgMax = envValue(ownerEnv, "PRECINCT_PERMISSION_MAX")
 		if !native {
 			pr, ok := hooks.Providers[owner]
 			if !ok {
@@ -922,6 +968,21 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		}
 	} else if len(hooks.Providers) > 0 {
 		a.pluginLog("host", "warn", fmt.Sprintf("workspace %s is personal: launch-hook model routes ignored", w.ID))
+	}
+	// The task's tier, within the organization's cap; a read-only period
+	// is read-only already (ADR 0018 决定 3).
+	if !rc.readOnly {
+		tier, err := effectivePermission(permissionFrom(ctx), orgMax, provReadOnly, provPermissions, provTitle)
+		if err != nil {
+			return nil, err
+		}
+		if tier == permission.ReadOnly {
+			customEnv = append(customEnv, "ALCOVE_READ_ONLY=1")
+		}
+		if tier != permission.Workspace {
+			rc.permission = tier
+			customEnv = append(customEnv, PermissionEnv+"="+tier)
+		}
 	}
 	// The owner's variables win over other plugins' (e.g. the same model
 	// endpoint variables pointing somewhere else). A native runtime gets
@@ -1051,17 +1112,31 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, MCPConfigEnv)
+		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") ||
+			strings.EqualFold(key, PluginReadDirsEnv) || strings.EqualFold(key, MCPConfigEnv)
 	})
 	if native {
 		// Native mode: no SOUL, no credential, no tuning or route env,
 		// no provider/model in initialize — the executor works as itself.
+		// It does get the skills of the plugins the workspace enables, which
+		// load only on the user's (or the coding bot's) `/name`, and may read
+		// their packages (Charter ADR 0011 决定 7: pstack for a coding task).
+		skillDirs, readDirs, err := a.pluginSkillRoots(prof)
+		if err != nil {
+			return nil, err
+		}
+		var hostEnv []string
+		if skillDirs != "" {
+			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
+		}
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
-			Owner:    owner,
-			ReadOnly: rc.readOnly,
-			Env:      append([]string(nil), extra...),
+			Owner:      owner,
+			ReadOnly:   rc.readOnly,
+			Permission: rc.permission,
+			Env:        append([]string(nil), extra...),
+			HostEnv:    hostEnv,
 		})
 	}
 	packages, err := a.pluginPackageDirs(prof)
@@ -1122,6 +1197,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Tuning:        effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
+			Permission:    rc.permission,
 			Env:           append(append(append([]string(nil), extra...), soulEnv...), tuning...),
 			HostEnv:       hostEnv,
 			OnCleanup:     soulCleanup,
@@ -1168,6 +1244,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// so is the web search chosen.
 		Tuning:     effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
 		Credential: credID,
+		Permission: rc.permission,
 		// Plugin variables first: the credentials always win.
 		Env:           append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
 		HostEnv:       hostEnv,
@@ -1206,14 +1283,60 @@ func (a *App) pluginPackageDirs(prof string) (string, error) {
 	return strings.Join(dirs, string(os.PathListSeparator)), nil
 }
 
+// PluginReadDirsEnv lists the plugin package directories a native executor
+// may read (its runtime adapter makes them readable and not writable).
+const PluginReadDirsEnv = "ALCOVE_PLUGIN_READ_DIRS"
+
+// pluginSkillRoots is pluginSkillDirs for a native executor, and the
+// package directories those skills live in.
+func (a *App) pluginSkillRoots(prof string) (skillDirs, readDirs string, err error) {
+	skillDirs, err = a.pluginSkillDirs(prof)
+	if err != nil || skillDirs == "" {
+		return "", "", err
+	}
+	recs, err := a.Plugins.List()
+	if err != nil {
+		return "", "", err
+	}
+	var roots []string
+	for _, rec := range recs {
+		root := a.Plugins.PackageDir(rec)
+		if root == "" || len(rec.SkillDirs) == 0 {
+			continue
+		}
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		for _, dir := range filepath.SplitList(skillDirs) {
+			if rel, err := filepath.Rel(abs, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				roots = append(roots, abs)
+				break
+			}
+		}
+	}
+	return skillDirs, strings.Join(roots, string(filepath.ListSeparator)), nil
+}
+
 func (a *App) pluginSkillDirs(prof string) (string, error) {
-	recs, err := a.Plugins.List() // sorted by plugin name
+	dirs, err := a.pluginSkillDirList(prof, true)
 	if err != nil {
 		return "", err
 	}
+	return strings.Join(dirs, string(filepath.ListSeparator)), nil
+}
+
+// pluginSkillDirList are the skill folders of the plugins enabled for
+// profile prof, by plugin name; warn logs an entry that is unavailable
+// (a launch does, the 「/」 menu reading them each time it opens does not).
+func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
+	recs, err := a.Plugins.List() // sorted by plugin name
+	if err != nil {
+		return nil, err
+	}
 	kind, err := a.pluginWorkspaceKind(prof)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var dirs []string
 	for _, rec := range recs {
@@ -1234,13 +1357,15 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 				}
 			}
 			if err != nil {
-				a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skillDirs entry %q unavailable: %v", prof, rel, err))
+				if warn {
+					a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skillDirs entry %q unavailable: %v", prof, rel, err))
+				}
 				continue
 			}
 			dirs = append(dirs, dir)
 		}
 	}
-	return strings.Join(dirs, string(filepath.ListSeparator)), nil
+	return dirs, nil
 }
 
 // ensure starts (or returns) the runtime spec describes. The user switched
@@ -1253,6 +1378,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
 			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
+			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") ||
 			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") ||
 			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv)) && !p.Busy() && !p.Held() {
 		p.Stop(0)

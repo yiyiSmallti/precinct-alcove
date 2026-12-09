@@ -164,6 +164,8 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 			})
 		})
 	})
+	s.permissionSettings(c, pal)
+	s.backgroundView(c, pal)
 }
 
 func clip(s string, n int) string {

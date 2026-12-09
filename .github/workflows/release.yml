@@ -1,6 +1,8 @@
 name: release
 
-# A v<version> tag on main publishes that version of Alcove. The macOS app
+# A v<version> tag on main publishes that version of Alcove. Merging a
+# change of the version in mygo.json to main makes the tag itself: gate
+# tags the merge and the same run publishes it. The macOS app
 # of each CPU and the Windows installer build side by side, each with its
 # signed update files and SHA256SUMS; publish then puts them all in one
 # draft release, checks it against the merged SHA256SUMS and publishes it,
@@ -32,6 +34,8 @@ name: release
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    paths: [mygo.json]
   workflow_dispatch:
 
 permissions:
@@ -50,6 +54,7 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       prerelease: ${{ steps.check.outputs.prerelease }}
+      release: ${{ steps.check.outputs.release }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,7 +66,24 @@ jobs:
         run: |
           set -euo pipefail
           version=$(jq -r .version mygo.json)
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ]; then
+            # A merge to main that changed mygo.json: a new version tags
+            # itself and goes on here. A tag pushed with the job's token
+            # starts no other run. When the tag is already there (another
+            # change to mygo.json, or a tag pushed by hand, whose own run
+            # publishes it) there is nothing to do.
+            tag=v$version
+            if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+              echo "$tag already exists, nothing to release"
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            grep -qxF "## $version" CHANGELOG.md \
+              || { echo "::error::mygo.json says $version but CHANGELOG.md has no '## $version' section"; exit 1; }
+            git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+              tag -a "$tag" -m "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
             tag=$GITHUB_REF_NAME
             git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
               || { echo "::error::$tag is not on main"; exit 1; }
@@ -75,9 +97,9 @@ jobs:
             || { echo "::error::CHANGELOG.md has no '## $version' section"; exit 1; }
           prerelease=false
           [[ $version == *-* ]] && prerelease=true
-          printf 'version=%s\nprerelease=%s\n' "$version" "$prerelease" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\nprerelease=%s\nrelease=true\n' "$version" "$prerelease" >> "$GITHUB_OUTPUT"
       - name: Create the draft release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.check.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.check.outputs.version }}
@@ -95,6 +117,7 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     needs: gate
+    if: needs.gate.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:

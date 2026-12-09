@@ -579,6 +579,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			Children(func() {
 				ui.Text(c, s.runtimeTitle(kind)).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
 			})
+		s.permissionChip(c, pal, v, tk)
 		return
 	}
 	defKind := s.settings.RuntimeFor("")
@@ -621,12 +622,14 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			}
 		}
 		// The user's own Claude Code and Codex, in a terminal session
-		// (ADR 0014「入口」).
-		mn.Separator()
-		for _, p := range []string{termsess.Claude, termsess.Codex} {
-			k := draftTerminal + p
-			if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
-				v.draftRuntime = k
+		// (ADR 0014「入口」), on this device only.
+		if !s.isRemote() {
+			mn.Separator()
+			for _, p := range []string{termsess.Claude, termsess.Codex} {
+				k := draftTerminal + p
+				if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
+					v.draftRuntime = k
+				}
 			}
 		}
 		mn.Separator()
@@ -634,6 +637,9 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			s.page, s.prefs.tab = PageSettings, tabRuntimes
 		}
 	})
+	if !strings.HasPrefix(curKind, draftTerminal) {
+		s.permissionChip(c, pal, v, nil)
+	}
 	s.worktreeChip(c, pal, v)
 }
 

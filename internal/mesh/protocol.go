@@ -8,6 +8,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/review"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
@@ -75,6 +76,25 @@ const (
 	MethodWorktree  = "remote.worktree"
 	MethodHandIdle  = "remote.hand.idle"
 
+	// ADR 0019 第 1 期: what the window can do with panel tasks and diffs.
+	MethodTaskAction        = "remote.task.action"
+	MethodDiffGet           = "remote.diff.get"
+	MethodReviewList        = "remote.review.list"
+	MethodReviewSend        = "remote.review.send"
+	MethodTaskPermissionSet = "remote.task.permission.set"
+	// ADR 0019 决定 3: a plugin's task handed to another device.
+	MethodDispatchStart = "remote.dispatch.start"
+	MethodDispatchWait  = "remote.dispatch.wait"
+	// MethodDispatchPrompt and MethodDispatchCancel are the sending
+	// plugin's follow-ups and stop for a task it handed over.
+	MethodDispatchPrompt = "remote.dispatch.prompt"
+	MethodDispatchCancel = "remote.dispatch.cancel"
+
+	// MethodRuntimeCommands lists the 「/」 commands a task's composer on
+	// the called device offers: its runtime's own and the skills a
+	// `/name` loads there.
+	MethodRuntimeCommands = "remote.runtime.commands"
+
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
 	NotifyRuntimeExit      = "remote.runtimeExit"
@@ -90,7 +110,7 @@ const (
 // IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.
 func IsReadOnlyMethod(method string) bool {
 	switch method {
-	case MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch:
+	case MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList:
 		return true
 	default:
 		return false
@@ -333,6 +353,10 @@ type Snapshot struct {
 	// design 2); Cards are the cards kept here (design 3).
 	Bots  []BotSummary `json:"bots,omitempty"`
 	Cards []board.Card `json:"cards,omitempty"`
+	// PanelTasks are the task panel's plugin-pushed rows (Index's tickets,
+	// their runs and questions, the start confirmation), as the window
+	// shows them (ADR 0019 决定 1); their buttons are task.action.
+	PanelTasks []PanelTask `json:"panelTasks,omitempty"`
 	// TerminalSessions are the live states of terminal sessions (ADR 0014 phase 3).
 	TerminalSessions []TerminalSessionInfo `json:"terminalSessions,omitempty"`
 	// OrgID is set when the requester said it is a member of this device's
@@ -431,6 +455,73 @@ type TerminalFramePush struct {
 	// Watch is the number of the watch this frame belongs to (see
 	// TerminalWatchResponse.Watch): a frame of another is stale.
 	Watch uint64 `json:"watch,omitempty"`
+}
+
+// PanelTask is one row of the task panel a plugin pushed.
+type PanelTask struct {
+	sidecar.PanelTask
+	Plugin  string `json:"plugin"`
+	Offline bool   `json:"offline,omitempty"`
+}
+
+// TaskActionRequest is a button of a panel task, or an edit, as the panel
+// sends it to the plugin that pushed it (onTaskEdit).
+type TaskActionRequest struct {
+	Plugin string         `json:"plugin"`
+	ID     string         `json:"id"`
+	Action string         `json:"action,omitempty"`
+	Change map[string]any `json:"change,omitempty"`
+}
+
+// DiffRequest names a task whose changes to read: a workspace task (its
+// worktree or session layer), or a plugin's panel task.
+type DiffRequest struct {
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	TaskID      string `json:"taskId,omitempty"`
+	Plugin      string `json:"plugin,omitempty"`
+	PanelID     string `json:"panelId,omitempty"`
+}
+
+// ReviewSendRequest sends the task's unsent comments, with any new ones.
+type ReviewSendRequest struct {
+	DiffRequest
+	Add []review.Comment `json:"add,omitempty"`
+}
+
+// DispatchStartRequest hands a plugin's task.start to this device: it runs
+// in its workspace whose git remote is Repo.
+type DispatchStartRequest struct {
+	Plugin  string              `json:"plugin"`
+	Request sidecar.TaskRequest `json:"request"`
+	Repo    string              `json:"repo"`
+}
+
+// DispatchPromptRequest is a follow-up (Text) or a stop for a handed-over
+// task, by the plugin that handed it over.
+type DispatchPromptRequest struct {
+	Plugin      string `json:"plugin"`
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+	Text        string `json:"text,omitempty"`
+}
+
+// DispatchWaitRequest waits for a handed-over task's turn to end.
+type DispatchWaitRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId"`
+}
+
+// DispatchWaitResponse is the turn's last reply, or why it failed.
+type DispatchWaitResponse struct {
+	Text  string `json:"text,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// TaskPermissionRequest sets a task's tier (ADR 0018).
+type TaskPermissionRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	TaskID      string `json:"taskId"`
+	Permission  string `json:"permission"`
 }
 
 // BotSummary is a contact as other devices see it.
@@ -597,12 +688,35 @@ type WorkspaceRenameRequest struct {
 	Name string `json:"name"`
 }
 
+// RuntimeCommandsRequest asks for the 「/」 commands of a task (SessionID
+// "": one not started yet, on RuntimeKind).
+type RuntimeCommandsRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	SessionID   string `json:"sessionId,omitempty"`
+	RuntimeKind string `json:"runtimeKind,omitempty"`
+}
+
+// RuntimeCommandsResponse are the commands, as the called device lists
+// them for its own window.
+type RuntimeCommandsResponse struct {
+	Commands []RuntimeCommand `json:"commands"`
+}
+
+// RuntimeCommand is one 「/」 command: Name without the 「/」; Skill is set
+// on a skill a `/name` loads.
+type RuntimeCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Skill       bool   `json:"skill,omitempty"`
+}
+
 // TaskSendRequest starts or continues a task session on the remote host.
 type TaskSendRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId,omitempty"` // empty creates a new chat-* task
 	Text        string `json:"text"`
 	RuntimeKind string `json:"runtimeKind,omitempty"`
+	Mode        string `json:"mode,omitempty"` // "", "queue", or "steer"
 }
 
 // TaskSendResponse identifies the session and runtime that accepted the message.

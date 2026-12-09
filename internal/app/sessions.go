@@ -87,6 +87,10 @@ func (a *App) promptForPlugin(ctx context.Context, plugin, wsID, sessionID, text
 func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *queueSlot) (string, error) {
 	defer func() { a.queueRelease(slot) }()
 	plugin, wsID, sessionID := entry.plugin, entry.ws, entry.session
+	// A task another device runs takes its follow-ups there (ADR 0019).
+	if msg, ok, err := a.dispatchedPrompt(ctx, plugin, wsID, sessionID, entry.prompt); ok {
+		return msg, err
+	}
 	if !pluginSessionID.MatchString(sessionID) {
 		return "", fmt.Errorf("%w: plugin session ids look like task-<id>", sidecar.ErrNotPermitted)
 	}
@@ -149,7 +153,19 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		// created by the prompt.
 		p.Resume(ctx, sessionID)
 	}
-	msg, err := p.PromptText(ctx, sessionID, entry.prompt)
+	// Only the acceptance is waited for, and not forever: callers may
+	// hold a card's or a task's lock meanwhile.
+	pctx, cancel := context.WithTimeout(ctx, a.promptAckWait())
+	msg, err := p.PromptText(pctx, sessionID, entry.prompt)
+	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
+	cancel()
+	if timedOut {
+		// The runtime may still run the prompt it never accepted: the
+		// queue slot (this folder's turn) is let go only once it cannot,
+		// so the wedged runtime is stopped first.
+		_ = p.Stop(0)
+		return "", fmt.Errorf("运行时在 %s 内没有接下这条消息，已停下它", humanWait(a.promptAckWait()))
+	}
 	if err != nil {
 		return "", err
 	}
@@ -180,7 +196,7 @@ func (a *App) livePluginRuntime(p *alrt.Process) bool {
 		return false
 	default:
 	}
-	return a.Runtimes.Get(alrt.Key{Profile: p.Spec.Profile, Cwd: p.Spec.Cwd, Kind: p.Spec.Kind}) == p
+	return a.Runtimes.Get(alrt.Key{Profile: p.Spec.Profile, Cwd: p.Spec.Cwd, Kind: p.Spec.Kind, Permission: p.Spec.Permission}) == p
 }
 
 func (a *App) forgetPluginRuntime(id string) {
@@ -353,6 +369,10 @@ func lastAnswer(v *events.Session) (text, failed string) {
 // cancelForPlugin cancels the plugin session's running turn (and drops what
 // is queued). A session that is not running is fine.
 func (a *App) cancelForPlugin(ctx context.Context, plugin, wsID, sessionID string) (bool, error) {
+	// A task another device runs is stopped there (ADR 0019).
+	if cancelled, ok, err := a.dispatchedCancel(ctx, plugin, wsID, sessionID); ok {
+		return cancelled, err
+	}
 	if _, _, err := a.mayRun(plugin, wsID, sessionID); err != nil {
 		return false, err
 	}

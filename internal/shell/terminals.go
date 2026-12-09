@@ -42,6 +42,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -56,6 +57,10 @@ const (
 // draftTerminal marks a destination of the new task page that opens a
 // terminal session: "terminal:claude", "terminal:codex".
 const draftTerminal = "terminal:"
+
+// remoteTerminalErr is shown when a terminal session would start while
+// another device is controlled.
+const remoteTerminalErr = "终端会话只能在本机开：先切回本机。"
 
 // startupGrace is how long after launch a program has to start its
 // session (SessionStart) before Alcove takes it that the TUI waits on the
@@ -114,6 +119,11 @@ type termState struct {
 	// the conversation cannot draw; why says what, as far as Alcove knows.
 	needsTerminal bool
 	why           string
+	// status is the program's latest status report (OSC 7501), "" when it
+	// reported none; statusWaits is set while needsTerminal is that
+	// report's, which a later one clears.
+	status      string
+	statusWaits bool
 	// lastStop is when the latest turn ended: a bell or notification just
 	// after it is the turn's own, not a TUI waiting.
 	lastStop time.Time
@@ -310,6 +320,12 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 // newTerminal adds a terminal session running program to v and starts it;
 // first, when set, is its first message.
 func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first string) *taskView {
+	if s.isRemote() {
+		// The task store and the launch are this device's; a remote
+		// workspace's session would be recorded and started here.
+		v.err = remoteTerminalErr
+		return nil
+	}
 	id := "term-" + newID()[:16]
 	meta := tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
 		Terminal: &tasks.Terminal{Program: program, RepoSession: uuid4(), View: viewConversation}}
@@ -337,6 +353,10 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, first string) {
 	ts := tk.term
 	if ts.term != nil || ts.launching {
+		return
+	}
+	if s.isRemote() {
+		ts.err = remoteTerminalErr
 		return
 	}
 	ts.launching, ts.err, ts.missing = true, "", false
@@ -432,8 +452,22 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if s.settings.Appearance.CodeFont != "" {
 		font.Family = s.settings.Appearance.CodeFont
 	}
+	// The program's status reports (OSC 7501, ADR 0017 决定 5) are read on
+	// the way from its pseudo-terminal, where MyGo's terminal would drop
+	// them; Windows keeps MyGo's pseudo-console and has none.
+	var conn *progstatus.Conn
+	if progstatus.Supported {
+		conn, err = progstatus.NewConn(l.Command(), ts.dir, l.Env(), func(r progstatus.Report) {
+			s.post(func() { s.withLocalState(func() { s.terminalStatus(v, tk, gen, r) }) })
+		})
+		if err != nil {
+			server.Close()
+			ts.err = "无法打开终端：" + describe(err)
+			return
+		}
+	}
 	var term *vterm.Terminal
-	term, err = vterm.New(vterm.Options{
+	opts := vterm.Options{
 		Command: l.Command(), Dir: ts.dir, Env: l.Env(), Font: font,
 		OnNotify: func(title, body string) {
 			s.post(func() {
@@ -454,6 +488,9 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			})
 		},
 		OnExit: func(code int) {
+			if conn != nil {
+				code = conn.ExitCode()
+			}
 			s.post(func() { s.withLocalState(func() { s.terminalExited(v, tk, gen, code) }) })
 		},
 		OpenLink: func(link string) bool {
@@ -463,8 +500,15 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			s.post(func() { s.openPath(v.ws.ID, absIn(ts.dir, stripLine(link))) })
 			return true
 		},
-	})
+	}
+	if conn != nil {
+		opts.Conn = conn
+	}
+	term, err = vterm.New(opts)
 	if err != nil {
+		if conn != nil {
+			conn.Close()
+		}
 		server.Close()
 		ts.err = "无法打开终端：" + describe(err)
 		return
@@ -960,6 +1004,47 @@ func (s *Shell) terminalAttention(v *wsView, tk *taskView, gen int, what string)
 	s.notifyTerminalRemote(v, tk, false)
 }
 
+// terminalStatus takes a status report of the session's program (OSC 7501,
+// ADR 0017 决定 5): working shows it running, blocked waiting on the user,
+// the rest idle. Any program in a login shell can report; Claude Code's
+// hooks say the same and more (what a permission asks about), so once its
+// session started they win.
+func (s *Shell) terminalStatus(v *wsView, tk *taskView, gen int, r progstatus.Report) {
+	ts := tk.term
+	if ts.gen != gen || ts.term == nil {
+		return
+	}
+	ts.status = r.State
+	if tk.meta.Terminal.Program == termsess.Claude && ts.sessionStarted {
+		return
+	}
+	clear := func() {
+		if ts.statusWaits {
+			ts.needsTerminal, ts.why, ts.statusWaits = false, "", false
+		}
+	}
+	switch r.State {
+	case progstatus.Working:
+		tk.session.Status = "running"
+		clear()
+	case progstatus.Blocked:
+		if s.termAsking(v, tk) {
+			return // the approval card asks
+		}
+		why := r.Message
+		if why == "" {
+			why = map[string]string{"permission": "在终端里确认它要做的事", "question": "在终端里回答它的提问", "auth": "在终端里登录"}[r.Kind]
+		}
+		if why == "" {
+			why = "在终端里等你"
+		}
+		ts.needsTerminal, ts.why, ts.statusWaits = true, clip(why, 200), true
+	default:
+		tk.session.Status = "idle"
+		clear()
+	}
+}
+
 // terminalExited is the program's end (UI thread).
 func (s *Shell) terminalExited(v *wsView, tk *taskView, gen int, code int) {
 	ts := tk.term
@@ -1162,6 +1247,33 @@ func (s *Shell) RunningTerminals() int {
 	return n
 }
 
+// Activity counts, for the menu bar (ADR 0017), this device's tasks whose
+// turn runs, terminal sessions running a program, and what waits on the
+// user. Safe from any goroutine.
+func (s *Shell) Activity() (running, waiting int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.withLocalState(func() {
+		for _, v := range s.views {
+			for _, tk := range v.tasks {
+				if tk.term != nil && tk.term.term != nil || tk.term == nil && tk.session != nil && tk.session.Status == "running" {
+					running++
+				}
+			}
+		}
+		waiting = s.waitingTotal()
+	})
+	return running, waiting
+}
+
+// UpdateReady is the version downloaded and waiting for a restart, "" when
+// there is none. Safe from any goroutine.
+func (s *Shell) UpdateReady() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updateReady()
+}
+
 // HangUpTerminals ends every running terminal session, keeping each one's
 // scrollback and record, before Alcove quits.
 func (s *Shell) HangUpTerminals() {
@@ -1308,6 +1420,18 @@ func (s *Shell) refreshChanges(tk *taskView) {
 		var list []termChange
 		if err == nil {
 			list = parseStatusZ(string(out))
+			// Porcelain paths are relative to the repository root; the
+			// panel and loadPatch work from the session's folder, which
+			// may be a subdirectory.
+			if pre, perr := exec.Command("git", "-C", dir, "rev-parse", "--show-prefix").Output(); perr == nil {
+				if p := strings.TrimSpace(string(pre)); p != "" {
+					for i := range list {
+						list[i].path = strings.TrimPrefix(list[i].path, p)
+					}
+				}
+			} else {
+				list = nil
+			}
 		}
 		s.post(func() {
 			ts.changes, ts.changesAt, ts.changesBusy = list, time.Now(), false

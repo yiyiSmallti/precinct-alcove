@@ -48,6 +48,8 @@ type termReport struct {
 	dir   string
 	steps []string
 	shots int
+	// title and intro replace the report's heading and first line.
+	title, intro string
 }
 
 func (r *termReport) step(accept, what string, err error, files ...string) {
@@ -68,8 +70,12 @@ func (r *termReport) step(accept, what string, err error, files ...string) {
 
 func (r *termReport) write() {
 	var b strings.Builder
-	b.WriteString("# 终端会话 e2e（ADR 0014 验收 1–7、10）\n\n")
-	fmt.Fprintf(&b, "%s/%s · %s · 假 `claude`、`codex`（e2e/faketerm）经假登录 shell 拉起。\n\n", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339))
+	title, intro := r.title, r.intro
+	if title == "" {
+		title, intro = "终端会话 e2e（ADR 0014 验收 1–7、10）", "假 `claude`、`codex`（e2e/faketerm）经假登录 shell 拉起。"
+	}
+	b.WriteString("# " + title + "\n\n")
+	fmt.Fprintf(&b, "%s/%s · %s · %s\n\n", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339), intro)
 	b.WriteString("| 验收 | 步骤 | 结果 | 证据 |\n|---|---|---|---|\n")
 	for _, s := range r.steps {
 		b.WriteString(s + "\n")

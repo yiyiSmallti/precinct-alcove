@@ -56,7 +56,9 @@ func (s *Shell) dropAsk(ask *taskAsk) {
 // workspace right away, under the plugin's name and the request's title.
 func (s *Shell) answerAsk(ask *taskAsk, ws string) {
 	s.dropAsk(ask)
-	if ws != "" {
+	// A task handed to another device runs and is listed there (ADR 0019).
+	remote := ask.req.Device != "" && ask.req.Device != s.App.Identity.ID
+	if ws != "" && !remote {
 		if v := s.view(ws); v != nil {
 			sid := app.TaskSessionID(ask.plugin, ask.req.ID)
 			if v.tasks[sid] == nil {
