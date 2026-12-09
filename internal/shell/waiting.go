@@ -64,13 +64,19 @@ func (s *Shell) PanelTasksChanged() {
 	if s.panelSeen == nil {
 		s.panelSeen = map[string]bool{}
 	}
-	var fresh []app.PanelTask
+	type note struct{ title, what, body string }
+	var fresh []note
 	now := map[string]bool{}
 	for _, t := range s.waitingPanel() {
 		key := t.Plugin + "\x00" + t.ID + "\x00" + t.State + "\x00" + t.Actions[0].ID
 		now[key] = true
 		if !s.panelSeen[key] {
-			fresh = append(fresh, t)
+			what := "等你确认开工"
+			if t.State == "waiting" {
+				what = "等你做个决定"
+			}
+			// The title is read under s.mu: plugins and the SOUL change under it.
+			fresh = append(fresh, note{s.pluginTitle(t.Plugin), what, plainText(t.Title, 200)})
 		}
 	}
 	s.panelSeen = now
@@ -79,14 +85,14 @@ func (s *Shell) PanelTasksChanged() {
 	if notify == nil || active != nil && active() {
 		return
 	}
-	for _, t := range fresh {
-		what := "等你确认开工"
-		if t.State == "waiting" {
-			what = "等你做个决定"
-		}
-		go notify(t.Plugin, s.pluginTitle(t.Plugin), what, plainText(t.Title, 200))
+	for _, n := range fresh {
+		// A click opens 等你处理, where its buttons are (OpenInbox).
+		go notify(waitingNote, n.title, n.what, n.body)
 	}
 }
+
+// waitingNote is the "plugin" of the notifications that open 等你处理.
+const waitingNote = "alcove:waiting"
 
 // waitingTotal counts what waits on the user, for the sidebar.
 func (s *Shell) waitingTotal() int {
@@ -321,13 +327,26 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 		if task.State == "waiting" && task.Detail != "" {
 			ui.Text(c, clip(task.Detail, 600)).FontSize(12.5).TextColor(th.Text).Selectable()
 		}
+		// What became of a click: sent and waiting for the plugin, or not.
+		switch {
+		case task.EditRefused != "":
+			ui.Text(c, "没被采纳："+task.EditRefused).FontSize(12).TextColor(th.Danger)
+		case task.EditTimedOut:
+			ui.Text(c, "插件还没确认这个选择，过一会儿再看看").FontSize(12).TextColor(th.Danger)
+		case task.PendingEdit:
+			ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
+		}
 		ui.Row(c).Gap(6).Children(func() {
 			for _, a := range task.Actions {
 				style := a.Style
 				if style == "" {
 					style = "default"
 				}
-				if styledButton(c, a.Label, style).Clicked() {
+				b := styledButton(c, a.Label, style)
+				if task.PendingEdit {
+					b.Disabled(true)
+				}
+				if b.Clicked() && !task.PendingEdit {
 					s.PanelActionClick(task.Plugin, task.ID, a.ID)
 				}
 			}

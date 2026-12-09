@@ -10,6 +10,7 @@ package shell
 // offline plugin's buttons offered.
 
 import (
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +24,9 @@ func TestWaitingPanelTasks(t *testing.T) {
 	var mu sync.Mutex
 	var told []string
 	s.Notify = func(plugin, title, subtitle, body string) {
+		if plugin != waitingNote {
+			t.Errorf("a click would open %q, not 等你处理", plugin)
+		}
 		mu.Lock()
 		told = append(told, subtitle+"|"+body)
 		mu.Unlock()
@@ -38,15 +42,27 @@ func TestWaitingPanelTasks(t *testing.T) {
 	s.mu.Lock()
 	s.panelTasks = func() []app.PanelTask { return tasks }
 	s.mu.Unlock()
-	count := func() []string {
-		time.Sleep(50 * time.Millisecond)
+	// The notifications arrive on goroutines of their own, in any order:
+	// wait for want of them, then a moment for any extra.
+	count := func(want int) []string {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			mu.Lock()
+			n := len(told)
+			mu.Unlock()
+			if n >= want {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
 		mu.Lock()
 		defer mu.Unlock()
-		return append([]string(nil), told...)
+		out := append([]string(nil), told...)
+		sort.Strings(out)
+		return out
 	}
 
 	s.PanelTasksChanged()
-	if got := count(); len(got) != 2 || got[0] != "等你确认开工|整理报表" || got[1] != "等你做个决定|迁移接口" {
+	if got := count(2); len(got) != 2 || got[0] != "等你做个决定|迁移接口" || got[1] != "等你确认开工|整理报表" {
 		t.Fatalf("first push told %q", got)
 	}
 	s.mu.Lock()
@@ -56,20 +72,20 @@ func TestWaitingPanelTasks(t *testing.T) {
 		t.Fatalf("waitingTotal %d, want the two live waiting tasks", n)
 	}
 	s.PanelTasksChanged()
-	if got := count(); len(got) != 2 {
+	if got := count(3); len(got) != 2 {
 		t.Fatalf("the same tasks told again: %q", got)
 	}
 	// A new question of t2 tells again.
 	tasks[1].Actions = []sidecar.PanelAction{{ID: "gate-2:a", Label: "A"}}
 	s.PanelTasksChanged()
-	if got := count(); len(got) != 3 || got[2] != "等你做个决定|迁移接口" {
+	if got := count(3); len(got) != 3 || got[0] != "等你做个决定|迁移接口" || got[1] != "等你做个决定|迁移接口" {
 		t.Fatalf("a new question told %q", got)
 	}
 	// While the window is in front, nothing pops up.
 	front = true
 	tasks[0].Actions = []sidecar.PanelAction{{ID: "start2", Label: "开工"}}
 	s.PanelTasksChanged()
-	if got := count(); len(got) != 3 {
+	if got := count(4); len(got) != 3 {
 		t.Fatalf("told while in front: %q", got)
 	}
 }

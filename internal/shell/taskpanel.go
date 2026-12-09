@@ -45,7 +45,11 @@ func (s *Shell) panelExecutorLabel(kind string) string {
 
 // panelActionClick sends a task's button to its plugin.
 func (s *Shell) PanelActionClick(plugin, id, action string) {
-	go s.App.EditPanelTask(context.Background(), plugin, id, map[string]any{"action": action})
+	go func() {
+		if err := s.App.EditPanelTask(context.Background(), plugin, id, map[string]any{"action": action}); err != nil {
+			s.post(func() { s.notice = "没送到插件：" + describe(err) })
+		}
+	}()
 }
 
 // panelExecutorChange asks the plugin to run the task on kind instead.
