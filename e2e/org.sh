@@ -116,7 +116,7 @@ start_cloud() {
 run_test() {
   # 失败时也要往下走：pipefail 加 set -e 会在管道失败时直接退出，云端的日志就打不出来了。
   (cd "$ROOT/e2e" && "$W/e2e.test" -test.run "^$1\$" -test.count=1 -test.v) 2>&1 | tee "$W/$1.log" || true
-  grep -q -- "^--- PASS: $1" "$W/$1.log" || { tail -150 "$CLOUD_LOG" >&2; fail "$1 did not run to a pass (skipped or not run)"; }
+  grep -q -- "^--- PASS: $1" "$W/$1.log" || { tail -150 "$CLOUD_LOG" >&2; [ -n "${ALCOVE_E2E_DUMP:-}" ] && mkdir -p "$ALCOVE_E2E_DUMP" && cp "$CLOUD_LOG" "$ALCOVE_E2E_DUMP/$1-cloud.log"; fail "$1 did not run to a pass (skipped or not run)"; }
 }
 device_env
 

@@ -717,11 +717,12 @@ func TestOrgCode(t *testing.T) {
 	var sessions []sessionRow
 	var events []map[string]any
 	var lead sessionRow
+	var readErr error
 	err = waitFor(func() bool {
 		var list struct {
 			Sessions []sessionRow `json:"sessions"`
 		}
-		if _, err := adminCall(http.MethodGet, cloud["CLOISTER_E2E_SYNC"]+"/v1/sessions?issue="+url.QueryEscape(issueID), admin, nil, &list); err != nil {
+		if _, readErr = adminCall(http.MethodGet, cloud["CLOISTER_E2E_SYNC"]+"/v1/sessions?issue="+url.QueryEscape(issueID), admin, nil, &list); readErr != nil {
 			return false
 		}
 		sessions = list.Sessions
@@ -753,8 +754,21 @@ func TestOrgCode(t *testing.T) {
 		}
 		return approvals >= 2 && prs >= 1
 	}, 3*time.Minute)
-	r.step("主理与审查的会话都挂在这个 Issue 上进了会话仓库（code-owner、code-review），主理会话里有两次推送的 approval（在 Alcove 里答的）和 PR 的 artifact", err,
-		fmt.Sprintf("%d 个会话 %+v；主理会话 %d 条事件", len(sessions), sessions, len(events)))
+	detail := fmt.Sprintf("%d 个会话 %+v；主理会话 %d 条事件", len(sessions), sessions, len(events))
+	if err != nil {
+		// Everything in the repository, to tell a missing link from a missing upload.
+		var all struct {
+			Sessions []map[string]any `json:"sessions"`
+		}
+		if readErr != nil {
+			detail += "；读会话仓库失败：" + readErr.Error()
+		}
+		adminCall(http.MethodGet, cloud["CLOISTER_E2E_SYNC"]+"/v1/sessions", admin, nil, &all)
+		for _, s := range all.Sessions {
+			detail += fmt.Sprintf("；仓库里 %v kind=%v issue=%v status=%v tasks=%v", s["id"], s["kind"], s["issue_id"], s["status"], s["tasks"])
+		}
+	}
+	r.step("主理与审查的会话都挂在这个 Issue 上进了会话仓库（code-owner、code-review），主理会话里有两次推送的 approval（在 Alcove 里答的）和 PR 的 artifact", err, detail)
 	if err != nil {
 		return
 	}
@@ -767,7 +781,7 @@ func TestOrgCode(t *testing.T) {
 			return nil
 		}
 		b, _ := os.ReadFile(p)
-		if m := regexp.MustCompile(`"refresh_token":"([^"]+)"`).FindSubmatch(b); m != nil {
+		if m := regexp.MustCompile(`"refresh_token":\s*"([^"]+)"`).FindSubmatch(b); m != nil {
 			refresh = string(m[1])
 		}
 		return nil
