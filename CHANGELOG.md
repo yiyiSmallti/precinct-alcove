@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.1.23
+
+- 新增「设置 › Agent」：列出这台电脑上装的编程 Agent（Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode 等）和版本，可以一键安装、更新、卸载。
+- 新建会话时可以选任何已装的 Agent，不再只有 Claude Code 和 Codex；其余 Agent 在终端视图里运行。
+- 任务做到一半可以换 Agent 接着做：点任务的运行时，或终端会话的「更多 › 切换 Agent 继续」，选另一个 Agent，它在同一个文件夹或 worktree 里继续，并收到之前的对话和目录现状；原任务停下并不再接收输入。
+- 侧栏、任务面板和会话标题前会显示会话所用 Agent 的图标（Claude Code、Codex、Gemini 等）；「设置 › Agent」的每一行也带上了图标和版本号。
+
 ## 0.1.22
 
 - 改进：Alcove 开着时每小时在后台检查一次新版本，电脑睡眠唤醒后也会马上补查，有新版本就自动下载，不用再手动点「检查更新」。
