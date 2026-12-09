@@ -622,8 +622,8 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			}
 		}
 		// The user's own Claude Code and Codex, in a terminal session
-		// (ADR 0014「入口」), on this device only.
-		if !s.isRemote() {
+		// (ADR 0014「入口」), on this device or its resident host.
+		if !s.isRemote() || s.showsHost() {
 			mn.Separator()
 			for _, p := range []string{termsess.Claude, termsess.Codex} {
 				k := draftTerminal + p

@@ -375,6 +375,7 @@ func (s *Shell) restoreLocalLocked() {
 	loc := s.remote.local
 	s.remote.local = nil
 	retirePromptsLocked(s.views, never, never)
+	closeHostScreens(s.views)
 	s.remote.activeID = ""
 	s.remote.activeName = ""
 	s.remote.activeTransport = ""
@@ -416,6 +417,10 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		// Switching to a different remote device creates fresh task views, so
 		// clear fetched-transcript markers from the previous device.
 		s.remote.transcriptSeen = map[string]bool{}
+		// The host screens of the views left behind go with them.
+		if wasRemote {
+			closeHostScreens(s.views)
+		}
 	}
 	// Pending prompts still pending in the new snapshot keep their view
 	// state and answer goroutine if they were attached through this same
@@ -487,6 +492,10 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 					delete(bucket, qkey)
 				}
 			}
+		}
+		// A session this window just opened on the device is the one shown.
+		if v.pendingCurrent != "" && v.tasks[v.pendingCurrent] != nil {
+			v.current, v.pendingCurrent = v.pendingCurrent, ""
 		}
 		s.views[w.ID] = v
 	}
@@ -655,6 +664,36 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			return
 		}
 		switch n.Method {
+		case mesh.NotifyTerminalFrame:
+			var p mesh.TerminalFramePush
+			if json.Unmarshal(n.Params, &p) != nil {
+				return
+			}
+			if v := s.views[p.WorkspaceID]; v != nil {
+				if tk := v.tasks[p.SessionID]; tk != nil && tk.hostScreen != nil {
+					s.hostFramePush(tk.hostScreen, p)
+				}
+			}
+			return
+		case mesh.NotifyTerminalUpdate:
+			// A terminal session the shown device runs (the resident host's):
+			// its conversation as it grows.
+			var p mesh.TerminalUpdatePush
+			if json.Unmarshal(n.Params, &p) != nil {
+				return
+			}
+			if v := s.views[p.WorkspaceID]; v != nil {
+				if tk := v.tasks[p.SessionID]; tk != nil {
+					if p.Snapshot != nil {
+						tk.session.RestoreLive(*p.Snapshot)
+					}
+					// The host's program waits on its own dialog: show its screen.
+					if p.Info.NeedsTerminal && strings.Contains(p.Info.Why, "终端") {
+						tk.hostScreenOn = true
+					}
+				}
+			}
+			return
 		case mesh.NotifyEvent:
 			var p mesh.EventPush
 			if json.Unmarshal(n.Params, &p) != nil {
