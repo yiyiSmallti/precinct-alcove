@@ -667,6 +667,279 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	}
 	r.step("7", "转录读不懂的 Claude Code 终端会话：结束时只有清单和一条 diff 制品（README.md 被改），没有对话条目；插件收到 end", err, unread, "07-unreadable.json")
 	t.Setenv("FAKE_TERM_FORMAT", "")
+
+	revises := func(pg page) int {
+		n := 0
+		for _, ev := range pg.Events {
+			if ev["type"] == "revise" {
+				n++
+			}
+		}
+		return n
+	}
+	statusOf := func(repo string) string {
+		pg, err := read(repo, "")
+		if err != nil {
+			return ""
+		}
+		return fmt.Sprint(pg.Manifest["status"])
+	}
+	tsend := func(tk *taskView, text string) {
+		s.mu.Lock()
+		s.terminalSend(v, tk, text)
+		s.mu.Unlock()
+	}
+
+	// ── 8. /clear, the start's status, an agent's failed end (window) ────
+	s.mu.Lock()
+	ktk := s.newTerminal(v, termsess.Claude, false, "")
+	s.mu.Unlock()
+	err = wait("claude to start", func() bool { return ktk.term.sessionStarted })
+	stop(err)
+	clearRepo := ktk.meta.Terminal.RepoSession
+	startStatus := ""
+	err = waitFor("the record at the start", func() bool { startStatus = statusOf(clearRepo); return startStatus != "" })
+	var firstTranscript string
+	if err == nil {
+		tsend(ktk, "清空前一句")
+		err = wait("the turn before /clear", func() bool {
+			return hasEntry(ktk, events.Assistant, "收到：清空前一句") && status(ktk) == "空闲"
+		})
+	}
+	if err == nil {
+		s.mu.Lock()
+		firstTranscript = ktk.meta.Terminal.Transcript
+		s.mu.Unlock()
+		tsend(ktk, "/clear")
+		err = wait("the new transcript", func() bool { return ktk.meta.Terminal.Transcript != firstTranscript })
+	}
+	if err == nil {
+		tsend(ktk, "清空后一句")
+		err = wait("the turn after /clear", func() bool {
+			return hasEntry(ktk, events.Assistant, "收到：清空后一句") && status(ktk) == "空闲"
+		})
+	}
+	if err == nil {
+		err = waitFor("the turn after /clear in the ledger", func() bool {
+			pg, err := read(clearRepo, "")
+			return err == nil && messages(pg)["assistant:收到：清空后一句"] == 1
+		})
+	}
+	clearShot := shot("after-clear")
+	if err == nil {
+		tsend(ktk, "退出")
+		err = wait("the failed end", func() bool { return heard(clearRepo, "end") })
+	}
+	if err == nil {
+		pg, err = read(clearRepo, "08-clear.json")
+	}
+	if err == nil {
+		m := messages(pg)
+		switch {
+		case startStatus != "idle":
+			err = fmt.Errorf("the record started %q, not idle", startStatus)
+		case revises(pg) != 0:
+			err = fmt.Errorf("%d revise events after /clear", revises(pg))
+		case m["user:清空前一句"] != 1 || m["assistant:收到：清空前一句"] != 1 || m["user:清空后一句"] != 1 || m["assistant:收到：清空后一句"] != 1 || m["assistant:再见"] != 1:
+			err = fmt.Errorf("messages %v", m)
+		case pg.Manifest["status"] != "failed":
+			err = fmt.Errorf("an agent that exited with 3 ended %v", pg.Manifest["status"])
+		case len(strings.Split(strs(pg.Manifest["agentSessions"]), ",")) != 2:
+			err = fmt.Errorf("agentSessions %v", pg.Manifest["agentSessions"])
+		}
+	}
+	r.step("8", "窗口终端会话：记录开始时是 idle（还没有第一句）；/clear 换了转录文件后台账只追加、没有 revise 事件，前后每条消息恰好一次，agentSessions 记下两个 claude 会话；claude 退出码 3 结束为 failed", err, clearShot, "08-clear.json")
+
+	// ── 9. A restart whose last run's follower is stuck (window) ─────────
+	s.mu.Lock()
+	rtk := s.newTerminal(v, termsess.Claude, false, "")
+	s.mu.Unlock()
+	err = wait("claude to start", func() bool { return rtk.term.sessionStarted })
+	stop(err)
+	oldRepo := rtk.meta.Terminal.RepoSession
+	tsend(rtk, "卡住前一句")
+	err = wait("the turn", func() bool {
+		return hasEntry(rtk, events.Assistant, "收到：卡住前一句") && status(rtk) == "空闲"
+	})
+	if err == nil {
+		err = waitFor("the turn in the ledger", func() bool {
+			pg, err := read(oldRepo, "")
+			return err == nil && messages(pg)["assistant:收到：卡住前一句"] == 1
+		})
+	}
+	var newRepo string
+	var endAfter time.Duration
+	var oldEnd, oldLater page
+	if err == nil {
+		// The last run's follower holds its last read for 14 s: longer than
+		// the 10 s a restart waits for it.
+		t.Setenv("ALCOVE_E2E_FOLLOW_END_DELAY", "14s")
+		s.mu.Lock()
+		s.hangUp(v, rtk)
+		s.mu.Unlock()
+		err = wait("the program's end", func() bool { return rtk.meta.Terminal.Exited })
+		time.Sleep(time.Second) // the follower is in its delay now
+		t.Setenv("ALCOVE_E2E_FOLLOW_END_DELAY", "")
+	}
+	restarted := time.Now()
+	if err == nil {
+		s.mu.Lock()
+		s.launchTerminal(v, rtk, true, false, "")
+		s.mu.Unlock()
+		err = wait("the last run's end in the ledger", func() bool { return heard(oldRepo, "end") })
+		endAfter = time.Since(restarted)
+	}
+	if err == nil {
+		err = wait("the new run", func() bool { return rtk.term.term != nil && rtk.term.sessionStarted })
+		newRepo = rtk.meta.Terminal.RepoSession
+	}
+	if err == nil {
+		oldEnd, err = read(oldRepo, "")
+	}
+	if err == nil {
+		// The stuck follower returns (14 s after its stop) and must write
+		// nothing more to the run that ended.
+		time.Sleep(time.Until(restarted.Add(16 * time.Second)))
+		oldLater, err = read(oldRepo, "09-restart-old.json")
+	}
+	if err == nil {
+		switch {
+		case newRepo == "" || newRepo == oldRepo:
+			err = fmt.Errorf("the new run's repository session %q (old %q)", newRepo, oldRepo)
+		case endAfter > 13*time.Second:
+			err = fmt.Errorf("the last run ended %v after the restart: its follower ended it, not the start", endAfter)
+		case oldEnd.Manifest["status"] != "done" || oldLater.Manifest["status"] != "done":
+			err = fmt.Errorf("the last run ended %v / %v", oldEnd.Manifest["status"], oldLater.Manifest["status"])
+		case len(oldLater.Events) != len(oldEnd.Events):
+			err = fmt.Errorf("the stuck follower wrote after the end: %d → %d events", len(oldEnd.Events), len(oldLater.Events))
+		case messages(oldLater)["user:卡住前一句"] != 1 || messages(oldLater)["assistant:收到：卡住前一句"] != 1:
+			err = fmt.Errorf("messages %v", messages(oldLater))
+		}
+	}
+	restartShot := shot("restart-after-stuck")
+	if err == nil {
+		s.mu.Lock()
+		s.hangUp(v, rtk)
+		s.mu.Unlock()
+		err = wait("the new run's end", func() bool { return heard(newRepo, "end") })
+	}
+	r.step("9", fmt.Sprintf("窗口终端会话结束后上一轮的转录读取卡住 14 秒（超过重开时最多等的 10 秒）：重开时自己把上一轮结束写进台账（%v 后收到 end，status=done），再换新的仓库 sessionId；卡住的读取结束后不再往上一轮写任何东西", endAfter.Round(time.Second)),
+		err, restartShot, "09-restart-old.json")
+
+	// ── 10. The resident host's terminal session ─────────────────────────
+	ctx := context.Background()
+	terms := app.NewHostTerminals(a)
+	defer terms.HangUp()
+	hid, err := terms.Start(ctx, ws.ID, termsess.Claude)
+	stop(err)
+	hostMeta, _ := a.Tasks.Get(ws.ID, hid)
+	hostRepo := hostMeta.Terminal.RepoSession
+	hsend := func(text string) error {
+		if err := terms.RemoteTerminalSend(ctx, ws.ID, hid, text); err != nil {
+			return err
+		}
+		return waitFor("claude to take "+text, func() bool { return strings.Contains(fakeLog("claude.input"), "SUBMIT "+text+"\n") })
+	}
+	hostStatus := func() string {
+		for _, i := range terms.RemoteTerminalInfos() {
+			if i.SessionID == hid {
+				return i.Status
+			}
+		}
+		return ""
+	}
+	hostStart := ""
+	err = waitFor("the record at the start", func() bool { hostStart = statusOf(hostRepo); return hostStart != "" })
+	if err == nil {
+		err = hsend("宿主第一句")
+	}
+	if err == nil {
+		err = waitFor("the first turn in the ledger", func() bool {
+			pg, err := read(hostRepo, "")
+			return err == nil && messages(pg)["assistant:收到：宿主第一句"] == 1
+		})
+	}
+	if err == nil {
+		err = hsend("/clear")
+		time.Sleep(time.Second) // its SessionStart names the new transcript
+	}
+	var waiting page
+	if err == nil {
+		err = hsend("等待 宿主")
+	}
+	if err == nil {
+		err = waitFor("the host session to wait", func() bool { return hostStatus() == "waiting" })
+	}
+	if err == nil {
+		// The turn's first lines are in the transcript; the follower reads
+		// every 500 ms. The turn is not over while it waits on the user.
+		time.Sleep(2 * time.Second)
+		waiting, err = read(hostRepo, "10-host-waiting.json")
+	}
+	if err == nil && (waiting.Manifest["status"] != "running" || messages(waiting)["user:等待 宿主"] != 0) {
+		err = fmt.Errorf("while waiting on the user: status %v, messages %v", waiting.Manifest["status"], messages(waiting))
+	}
+	if err == nil {
+		err = terms.Input(hid, []byte("x"))
+	}
+	if err == nil {
+		err = waitFor("the turn after the wait in the ledger", func() bool {
+			pg, err := read(hostRepo, "")
+			return err == nil && messages(pg)["assistant:收到：等待 宿主"] == 1 && pg.Manifest["status"] == "idle"
+		})
+	}
+	if err == nil {
+		err = hsend("退出")
+	}
+	if err == nil {
+		err = waitFor("the host session's end", func() bool { return heard(hostRepo, "end") })
+	}
+	if err == nil {
+		pg, err = read(hostRepo, "10-host.json")
+	}
+	if err == nil {
+		m := messages(pg)
+		last := pg.Events[len(pg.Events)-1]
+		switch {
+		case hostStart != "idle":
+			err = fmt.Errorf("the host record started %q, not idle", hostStart)
+		case revises(pg) != 0:
+			err = fmt.Errorf("%d revise events", revises(pg))
+		case m["user:宿主第一句"] != 1 || m["assistant:收到：宿主第一句"] != 1 || m["user:等待 宿主"] != 1 || m["assistant:收到：等待 宿主"] != 1 || m["user:退出"] != 1 || m["assistant:再见"] != 1:
+			err = fmt.Errorf("messages %v", m)
+		case pg.Manifest["status"] != "failed":
+			err = fmt.Errorf("the host agent that exited with 3 ended %v", pg.Manifest["status"])
+		case len(strings.Split(strs(pg.Manifest["agentSessions"]), ",")) != 2:
+			err = fmt.Errorf("agentSessions %v", pg.Manifest["agentSessions"])
+		case last["type"] != "message" || last["text"] != "再见":
+			err = fmt.Errorf("the last event %v: a write after the conversation's last entry", last)
+		}
+	}
+	r.step("10", "常驻宿主的终端会话（手机端走的路径）：记录开始是 idle；/clear 后只追加、没有 revise；等用户按键时台账仍是 running、这一轮还没导出，按键后这一轮导出、变 idle；claude 退出码 3 结束为 failed；写入按状态顺序排队，最后一条事件是最后一句话", err, "10-host-waiting.json", "10-host.json")
+
+	// ── 11. The resident host's plain shell, its folder unchanged ─────────
+	if out, gerr := exec.Command("git", "-C", wsDir, "checkout", "--", "README.md").CombinedOutput(); gerr != nil {
+		t.Fatalf("git checkout: %v\n%s", gerr, out)
+	}
+	sid, err := terms.Start(ctx, ws.ID, termsess.Shell)
+	stop(err)
+	shellMeta, _ := a.Tasks.Get(ws.ID, sid)
+	hostShellRepo := shellMeta.Terminal.RepoSession
+	err = waitFor("the shell's record", func() bool { return statusOf(hostShellRepo) != "" })
+	if err == nil {
+		time.Sleep(500 * time.Millisecond)
+		_, err = terms.RemoteTerminalStop(ctx, ws.ID, sid)
+	}
+	if err == nil {
+		err = waitFor("the host shell's end", func() bool { return heard(hostShellRepo, "end") })
+	}
+	if err == nil {
+		pg, err = read(hostShellRepo, "11-host-shell.json")
+	}
+	if err == nil && (pg.Manifest["status"] != "done" || pg.Manifest["kind"] != "shell" || len(pg.Events) != 0) {
+		err = fmt.Errorf("the host shell: manifest %v, events %v", pg.Manifest, pg.Events)
+	}
+	r.step("11", "常驻宿主的普通 shell 被挂断（信号结束）：结束为 done，不算 failed；文件夹没有改动时不写空的 diff 制品，事件为空", err, "11-host-shell.json")
 }
 
 // onlyDiff checks a session that uploads only its manifest and the diff of

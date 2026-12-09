@@ -38,7 +38,20 @@ const (
 	StatusRunning = "running"
 	StatusIdle    = "idle"
 	StatusDone    = "done"
+	// StatusFailed ends a conversation whose program exited with an error.
+	StatusFailed = "failed"
 )
+
+// EndStatus is how a terminal session's run ended, by its program's exit
+// code: a plain shell is done whatever the code (its last command's code
+// says nothing of the session); an agent that exited non-zero, crashed or
+// was killed by a signal (128+n, -1 when it never ran) failed.
+func EndStatus(shell bool, code int) string {
+	if shell || code == 0 {
+		return StatusDone
+	}
+	return StatusFailed
+}
 
 // Record is one conversation of an organization workspace as the
 // repository knows it. SessionID is the repository's own id, made when the
@@ -108,6 +121,15 @@ type Meta struct {
 	Kind, AgentSession string
 	// Link, when set, replaces the record's Link.
 	Link map[string]any
+	// NoClaim is a writer that only adds to the conversation (a terminal
+	// session's turns, decisions, end): when another task id holds it
+	// now, the write goes to that record, under this task's own marks,
+	// instead of taking the conversation back. Only a start claims it.
+	NoClaim bool
+	// Idle starts the conversation idle instead of running, when this
+	// write makes or takes its record: a terminal session waits for its
+	// first prompt.
+	Idle bool
 }
 
 // Store is the ledger of every organization workspace.
@@ -155,6 +177,9 @@ func (s *Store) save(ws string, idx *index) error {
 	return fsutil.WriteJSON(filepath.Join(s.wsDir(ws), "index.json"), idx, 0o600)
 }
 
+// NewID is a new repository session id (a UUID, ADR 0013).
+func NewID() string { return newID() }
+
 func newID() string {
 	var b [16]byte
 	rand.Read(b[:])
@@ -164,71 +189,22 @@ func newID() string {
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
-// byTask finds the key of task's record: its own, or, after a terminal took
-// the conversation over (the record moved to the terminal's task id, task
-// kept in Earlier), the record that holds task as an earlier id. "" when
-// none.
-func byTask(idx *index, task string) string {
-	if idx.Sessions[task] != nil {
-		return task
+// addHeldMeta is addMeta for a writer that does not claim r (NoClaim):
+// all of m when task holds r, else only the agent session it ran (the
+// holder's kind, title and runtime stay the holder's), so an agent session
+// that ended before the conversation does (/clear) is still listed.
+func addHeldMeta(r *Record, task string, m Meta) {
+	if r.Task == task {
+		addMeta(r, m)
+		return
 	}
-	key := ""
-	for k, r := range idx.Sessions {
-		if !slices.Contains(r.Earlier, task) {
-			continue
-		}
-		if b := idx.Sessions[key]; key == "" || b.EndedAt != nil && r.EndedAt == nil || (b.EndedAt == nil) == (r.EndedAt == nil) && r.UpdatedAt.After(b.UpdatedAt) {
-			key = k
-		}
+	if m.AgentSession != "" && !slices.Contains(r.AgentSessions, m.AgentSession) {
+		r.AgentSessions = append(r.AgentSessions, m.AgentSession)
 	}
-	return key
 }
 
-func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Record {
-	r := idx.Sessions[task]
-	if r != nil && r.EndedAt != nil && m.SessionID != "" && m.SessionID != r.SessionID {
-		// The task's conversation ended and it starts another repository
-		// session (a terminal session run again): the ended one is kept, by
-		// its own key, and a new record starts.
-		idx.Sessions[task+"#"+r.SessionID] = r
-		delete(idx.Sessions, task)
-		r = nil
-	}
-	if r == nil {
-		id := m.SessionID
-		if id == "" {
-			id = newID()
-		}
-		r = &Record{SessionID: id, Workspace: ws, Task: task, Status: StatusRunning, StartedAt: now, UpdatedAt: now}
-		// The same repository session under another task id before (a
-		// terminal session turned into this task, or back): it goes on
-		// from there, its seq continuing, instead of a second record.
-		for k, o := range idx.Sessions {
-			if m.SessionID != "" && o.SessionID == m.SessionID {
-				r = o
-				delete(idx.Sessions, k)
-				if !slices.Contains(r.Earlier, k) {
-					r.Earlier = append(r.Earlier, k)
-				}
-				r.Task, r.Status, r.EndedAt, r.UpdatedAt = task, StatusRunning, nil, now
-				// The entries of this task's view count from its own start:
-				// the marks it had when it last held the conversation, none
-				// the first time. Those of the task it comes from are kept
-				// for when that one takes it back.
-				if r.Views == nil {
-					r.Views = map[string]Marks{}
-				}
-				if len(r.Hashes) > 0 {
-					r.Views[k] = Marks{Hashes: r.Hashes, EntrySeq: r.EntrySeq}
-				}
-				mk := r.Views[task]
-				delete(r.Views, task)
-				r.Hashes, r.EntrySeq = mk.Hashes, mk.EntrySeq
-				break
-			}
-		}
-		idx.Sessions[task] = r
-	}
+// addMeta puts what m knows into r.
+func addMeta(r *Record, m Meta) {
 	if m.Runtime != "" {
 		r.Runtime = m.Runtime
 	}
@@ -259,6 +235,93 @@ func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Reco
 	if m.Link != nil {
 		r.Link = m.Link
 	}
+}
+
+// byTask finds the key of task's record: its own, or, after a terminal took
+// the conversation over (the record moved to the terminal's task id, task
+// kept in Earlier), the record that holds task as an earlier id. "" when
+// none.
+func byTask(idx *index, task string) string {
+	if idx.Sessions[task] != nil {
+		return task
+	}
+	key := ""
+	for k, r := range idx.Sessions {
+		if !slices.Contains(r.Earlier, task) {
+			continue
+		}
+		if b := idx.Sessions[key]; key == "" || b.EndedAt != nil && r.EndedAt == nil || (b.EndedAt == nil) == (r.EndedAt == nil) && r.UpdatedAt.After(b.UpdatedAt) {
+			key = k
+		}
+	}
+	return key
+}
+
+func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Record {
+	// A writer that only adds goes to the record of its own repository
+	// session wherever it is now: held by another task id, or kept after
+	// its run ended (a late answer, a run's last lines).
+	if m.NoClaim && m.SessionID != "" {
+		for _, o := range idx.Sessions {
+			if o.SessionID == m.SessionID {
+				addHeldMeta(o, task, m)
+				return o
+			}
+		}
+	}
+	r := idx.Sessions[task]
+	if r != nil && r.EndedAt != nil && m.SessionID != "" && m.SessionID != r.SessionID {
+		// The task's conversation ended and it starts another repository
+		// session (a terminal session run again): the ended one is kept, by
+		// its own key, and a new record starts.
+		idx.Sessions[task+"#"+r.SessionID] = r
+		delete(idx.Sessions, task)
+		r = nil
+	}
+	if r == nil {
+		id := m.SessionID
+		if id == "" {
+			id = newID()
+		}
+		start := StatusRunning
+		if m.Idle {
+			start = StatusIdle
+		}
+		r = &Record{SessionID: id, Workspace: ws, Task: task, Status: start, StartedAt: now, UpdatedAt: now}
+		// The same repository session under another task id before (a
+		// terminal session turned into this task, or back): it goes on
+		// from there, its seq continuing, instead of a second record.
+		for k, o := range idx.Sessions {
+			if m.SessionID != "" && o.SessionID == m.SessionID {
+				if m.NoClaim {
+					addHeldMeta(o, task, m)
+					return o // held by k: added to, not taken
+				}
+				r = o
+				delete(idx.Sessions, k)
+				if !slices.Contains(r.Earlier, k) {
+					r.Earlier = append(r.Earlier, k)
+				}
+				r.Task, r.Status, r.EndedAt, r.UpdatedAt = task, start, nil, now
+				// The entries of this task's view count from its own start:
+				// the marks it had when it last held the conversation, none
+				// the first time. Those of the task it comes from are kept
+				// for when that one takes it back.
+				if r.Views == nil {
+					r.Views = map[string]Marks{}
+				}
+				if len(r.Hashes) > 0 {
+					r.Views[k] = Marks{Hashes: r.Hashes, EntrySeq: r.EntrySeq}
+				}
+				mk := r.Views[task]
+				delete(r.Views, task)
+				r.Hashes, r.EntrySeq = mk.Hashes, mk.EntrySeq
+				break
+			}
+		}
+		idx.Sessions[task] = r
+	}
+	addMeta(r, m)
 	return r
 }
 
@@ -298,30 +361,45 @@ func (s *Store) AppendEntries(ws, task string, base int, entries []events.Entry,
 	if err := s.reconcile(ws, r); err != nil {
 		return Record{}, 0, err
 	}
+	// The holder's entries are the record's marks; another task id adding
+	// to it (NoClaim) keeps its own, in Views.
+	holder := r.Task == task
+	mk := Marks{Hashes: r.Hashes, EntrySeq: r.EntrySeq}
+	if !holder {
+		mk = r.Views[task]
+	}
 	var lines []map[string]any
 	for i, e := range entries {
 		at := base + i
 		h := entryHash(e)
 		ev := FromEntry(e)
 		switch {
-		case at < len(r.Hashes) && r.Hashes[at] == h:
+		case at < len(mk.Hashes) && mk.Hashes[at] == h:
 			continue
-		case at < len(r.Hashes):
+		case at < len(mk.Hashes):
 			r.Seq++
-			lines = append(lines, map[string]any{"seq": r.Seq, "type": "revise", "ref": r.EntrySeq[at], "entry": ev})
-			r.Hashes[at] = h
+			lines = append(lines, map[string]any{"seq": r.Seq, "type": "revise", "ref": mk.EntrySeq[at], "entry": ev})
+			mk.Hashes[at] = h
 		default:
-			for len(r.Hashes) < at {
+			for len(mk.Hashes) < at {
 				// A gap (entries the view never saw again): keep indexes aligned.
-				r.Hashes, r.EntrySeq = append(r.Hashes, ""), append(r.EntrySeq, 0)
+				mk.Hashes, mk.EntrySeq = append(mk.Hashes, ""), append(mk.EntrySeq, 0)
 			}
 			r.Seq++
 			ev["seq"] = r.Seq
 			lines = append(lines, ev)
-			r.Hashes, r.EntrySeq = append(r.Hashes, h), append(r.EntrySeq, r.Seq)
+			mk.Hashes, mk.EntrySeq = append(mk.Hashes, h), append(mk.EntrySeq, r.Seq)
 		}
 	}
-	if status != "" && r.Status != StatusDone {
+	if holder {
+		r.Hashes, r.EntrySeq = mk.Hashes, mk.EntrySeq
+	} else {
+		if r.Views == nil {
+			r.Views = map[string]Marks{}
+		}
+		r.Views[task] = mk
+	}
+	if status != "" && holder && r.EndedAt == nil {
 		// An ended conversation stays ended: a later flush of its view
 		// (the runtime exiting) only adds what was left.
 		r.Status = status
@@ -386,21 +464,60 @@ func (s *Store) Ensure(ws, task string, m Meta) (Record, error) {
 	return *r, s.save(ws, idx)
 }
 
-// End marks task's conversation over.
-func (s *Store) End(ws, task, status string) (Record, bool, error) {
+// End marks a conversation over: the one of repository session sessionID
+// when given, else task's (also as an earlier id, byTask). held reports
+// whether another task id that holds the conversation now still goes on
+// with it; then it is not ended. An ended conversation keeps its end. m's
+// kind and agent session are added first, so a session that ends before
+// any entry still names them.
+func (s *Store) End(ws, task, sessionID, status string, m Meta, held func(holder string) bool) (Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx, err := s.load(ws)
 	if err != nil {
 		return Record{}, false, err
 	}
-	r := idx.Sessions[byTask(idx, task)]
-	if r == nil {
+	key := ""
+	if sessionID != "" {
+		for k, r := range idx.Sessions {
+			if r.SessionID == sessionID {
+				key = k
+				break
+			}
+		}
+	} else {
+		key = byTask(idx, task)
+	}
+	r := idx.Sessions[key]
+	if r == nil || r.EndedAt != nil {
+		return Record{}, false, nil
+	}
+	if key != task && held != nil && held(key) {
 		return Record{}, false, nil
 	}
 	now := time.Now().UTC()
+	if key == task {
+		addMeta(r, m)
+	}
 	r.Status, r.EndedAt, r.UpdatedAt = status, &now, now
 	return *r, true, s.save(ws, idx)
+}
+
+// SetStatus records that task's conversation is running or idle now, when
+// task holds it and it has not ended.
+func (s *Store) SetStatus(ws, task, status string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, err := s.load(ws)
+	if err != nil {
+		return err
+	}
+	r := idx.Sessions[task]
+	if r == nil || r.EndedAt != nil || r.Status == status {
+		return nil
+	}
+	r.Status, r.UpdatedAt = status, time.Now().UTC()
+	return s.save(ws, idx)
 }
 
 // Lookup finds the record of a task (by task id) or of a repository

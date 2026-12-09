@@ -1,0 +1,67 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T13:03:29.743671Z",
+      "role": "user",
+      "seq": 1,
+      "text": "第一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:03:29.743671Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "收到：第一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:03:29.99504Z",
+      "role": "user",
+      "seq": 3,
+      "text": "命令 跑一下",
+      "type": "message"
+    },
+    {
+      "args": "{\"command\":\"echo hi from claude\"}",
+      "at": "2026-12-09T13:03:29.99504Z",
+      "isError": false,
+      "result": "hi from claude",
+      "seq": 4,
+      "tool": "Bash",
+      "type": "tool"
+    },
+    {
+      "at": "2026-12-09T13:03:29.99504Z",
+      "role": "assistant",
+      "seq": 5,
+      "text": "收到：命令 跑一下",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 5,
+  "manifest": {
+    "agentSessions": [
+      "1b23152f-4a2c-497b-a6f9-259ddd2e83ab"
+    ],
+    "executor": "claude",
+    "id": "f802a4c4-2b2e-49c4-a0c0-534996cde2d5",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T13:03:28.493045Z",
+    "status": "idle",
+    "tasks": [
+      "term-62fb56caa19defeb"
+    ],
+    "title": "第一句",
+    "workspace": "5636e112a4f7"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

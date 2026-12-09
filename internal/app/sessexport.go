@@ -447,7 +447,7 @@ func (a *App) exportEnd(w *workspace.Workspace, task *tasks.Task) {
 		return
 	}
 	a.exportWrite(w.ID, w.OwnerName(), func() {
-		rec, ok, err := a.Export.End(w.ID, task.ID, sessexport.StatusDone)
+		rec, ok, err := a.Export.End(w.ID, task.ID, "", sessexport.StatusDone, sessexport.Meta{}, a.exportHeld(w.ID))
 		if err != nil || !ok {
 			return
 		}

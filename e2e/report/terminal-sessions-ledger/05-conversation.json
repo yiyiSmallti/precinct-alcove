@@ -1,0 +1,155 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T13:03:29.743671Z",
+      "role": "user",
+      "seq": 1,
+      "text": "第一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:03:29.743671Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "收到：第一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:03:29.99504Z",
+      "role": "user",
+      "seq": 3,
+      "text": "命令 跑一下",
+      "type": "message"
+    },
+    {
+      "args": "{\"command\":\"echo hi from claude\"}",
+      "at": "2026-12-09T13:03:29.99504Z",
+      "isError": false,
+      "result": "hi from claude",
+      "seq": 4,
+      "tool": "Bash",
+      "type": "tool"
+    },
+    {
+      "at": "2026-12-09T13:03:29.99504Z",
+      "role": "assistant",
+      "seq": 5,
+      "text": "收到：命令 跑一下",
+      "type": "message"
+    },
+    {
+      "answeredIn": "alcove",
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T13:03:30.44148Z",
+      "device": "{{DOMAIN_ibwsyq25}}",
+      "outcome": "allow",
+      "reason": "",
+      "requestId": "term-ask-8c9924bfcbcd",
+      "seq": 6,
+      "tool": "Bash",
+      "type": "approval"
+    },
+    {
+      "at": "2026-12-09T13:03:30.494626Z",
+      "role": "user",
+      "seq": 7,
+      "text": "要权限的一步",
+      "type": "message"
+    },
+    {
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T13:03:30.494626Z",
+      "isError": false,
+      "result": "removed build/",
+      "seq": 8,
+      "tool": "Bash",
+      "type": "tool"
+    },
+    {
+      "at": "2026-12-09T13:03:30.494626Z",
+      "role": "assistant",
+      "seq": 9,
+      "text": "收到：要权限的一步",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:03:31.242933Z",
+      "role": "assistant",
+      "seq": 10,
+      "text": "收到：任务里说一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:03:32.213791Z",
+      "role": "user",
+      "seq": 11,
+      "text": "终端里要权限",
+      "type": "message"
+    },
+    {
+      "answeredIn": "terminal",
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T13:03:32.435673Z",
+      "device": "{{DOMAIN_ibwsyq25}}",
+      "outcome": "deny",
+      "reason": "",
+      "requestId": "term-ask-3b3c6fbcf456",
+      "seq": 12,
+      "tool": "Bash",
+      "type": "approval"
+    },
+    {
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T13:03:32.451199Z",
+      "isError": true,
+      "result": "The user doesn't want to proceed with this tool use. The tool use was rejected.",
+      "seq": 13,
+      "tool": "Bash",
+      "type": "tool"
+    },
+    {
+      "at": "2026-12-09T13:03:32.451199Z",
+      "role": "assistant",
+      "seq": 14,
+      "text": "收到：终端里要权限",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:03:32.94525Z",
+      "role": "assistant",
+      "seq": 15,
+      "text": "收到：回到任务",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 15,
+  "manifest": {
+    "agentSessions": [
+      "1b23152f-4a2c-497b-a6f9-259ddd2e83ab"
+    ],
+    "executor": "claude-code-native",
+    "id": "f802a4c4-2b2e-49c4-a0c0-534996cde2d5",
+    "kind": "task",
+    "kinds": [
+      "terminal",
+      "task"
+    ],
+    "mode": "local",
+    "runtime": "claude-code-native",
+    "startedAt": "2026-12-09T13:03:28.493045Z",
+    "status": "idle",
+    "tasks": [
+      "term-62fb56caa19defeb",
+      "chat-8b43dcc7ecc32390"
+    ],
+    "title": "第一句",
+    "workspace": "5636e112a4f7"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {
+      "DOMAIN": 2
+    },
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

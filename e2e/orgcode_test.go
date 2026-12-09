@@ -123,7 +123,7 @@ func TestOrgCode(t *testing.T) {
 		}
 	}
 	access, admin, projectAPI := cloud["CLOISTER_E2E_ACCESS"], cloud["CLOISTER_E2E_ADMIN"], cloud["CLOISTER_E2E_PROJECT"]
-	giteaURL, repoName, repoDir, appProject := cloud["CLOISTER_E2E_GITEA"], cloud["CLOISTER_E2E_REPO"], cloud["CLOISTER_E2E_REPO_DIR"], cloud["CLOISTER_E2E_APP_PROJECT"]
+	giteaURL, repoName, appProject := cloud["CLOISTER_E2E_GITEA"], cloud["CLOISTER_E2E_REPO"], cloud["CLOISTER_E2E_APP_PROJECT"]
 	memberB := cloud["CLOISTER_E2E_MEMBER_ID"]
 	ctx := context.Background()
 	work := shortTemp(t)
@@ -135,10 +135,7 @@ func TestOrgCode(t *testing.T) {
 	}()
 
 	git := func(dir string, args ...string) (string, error) {
-		// With ALCOVE_E2E_SANDBOX=1 the cloud (and the stand-in Gitea's bare
-		// repository) is root's; git refuses another user's repository unless
-		// told it is safe.
-		cmd := exec.Command("git", append([]string{"-c", "safe.directory=*", "-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+		cmd := exec.Command("git", append([]string{"-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "init.defaultBranch=main"}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 		out, err := cmd.CombinedOutput()
@@ -146,6 +143,22 @@ func TestOrgCode(t *testing.T) {
 			return "", fmt.Errorf("git %v: %v: %s", args, err, out)
 		}
 		return strings.TrimSpace(string(out)), nil
+	}
+	// remoteGit runs git on a fresh fetch of the stand-in Gitea's branches,
+	// fetched anonymously over HTTP as any reader would: with
+	// ALCOVE_E2E_SANDBOX=1 the cloud is root's and so is the bare repository
+	// on disk, which this test cannot enter.
+	remoteView := filepath.Join(work, "remote-view")
+	remoteGit := func(args ...string) (string, error) {
+		if _, err := os.Stat(remoteView); err != nil {
+			if _, err := git(work, "init", "-q", "--bare", remoteView); err != nil {
+				return "", err
+			}
+		}
+		if _, err := git(remoteView, "fetch", "-q", "--prune", giteaURL+"/"+repoName+".git", "+refs/heads/*:refs/heads/*"); err != nil {
+			return "", err
+		}
+		return git(remoteView, args...)
 	}
 	gitea := func(method, path string, body any, out any) (int, error) {
 		return adminCall(method, giteaURL+path, "", body, out)
@@ -532,7 +545,7 @@ func TestOrgCode(t *testing.T) {
 		}
 		return out
 	}
-	if _, gerr := git(repoDir, "rev-parse", "--verify", "refs/heads/"+branch); gerr == nil {
+	if _, gerr := remoteGit("rev-parse", "--verify", "refs/heads/"+branch); gerr == nil {
 		err = fmt.Errorf("%s exists before 开工", branch)
 	} else if n := len(cards()); n > 0 {
 		err = fmt.Errorf("%d cards for the Issue before 开工", n)
@@ -570,9 +583,9 @@ func TestOrgCode(t *testing.T) {
 	// The coding task's push: issue-<id>, B's git, no force.
 	var head1, lastShow string
 	err = waitFor(func() bool {
-		out, gerr := git(repoDir, "show", "refs/heads/"+branch+":greet.go")
+		out, gerr := remoteGit("show", "refs/heads/"+branch+":greet.go")
 		if gerr == nil && strings.Contains(out, `"你好"`) {
-			head1, _ = git(repoDir, "rev-parse", "refs/heads/"+branch)
+			head1, _ = remoteGit("rev-parse", "refs/heads/"+branch)
 			return true
 		}
 		lastShow = out
@@ -681,11 +694,11 @@ func TestOrgCode(t *testing.T) {
 	var head2 string
 	if err == nil {
 		err = waitFor(func() bool {
-			out, gerr := git(repoDir, "show", "refs/heads/"+branch+":greet.go")
+			out, gerr := remoteGit("show", "refs/heads/"+branch+":greet.go")
 			if gerr != nil || !strings.Contains(out, "你好，世界") {
 				return false
 			}
-			head2, _ = git(repoDir, "rev-parse", "refs/heads/"+branch)
+			head2, _ = remoteGit("rev-parse", "refs/heads/"+branch)
 			second = issue()
 			return len(second.Deliveries) == 2
 		}, 6*time.Minute)
@@ -701,7 +714,7 @@ func TestOrgCode(t *testing.T) {
 		}
 	}
 	if err == nil {
-		if base, _ := git(repoDir, "merge-base", "--is-ancestor", head1, head2); base != "" {
+		if base, _ := remoteGit("merge-base", "--is-ancestor", head1, head2); base != "" {
 			err = fmt.Errorf("the rework is not a fast-forward of %s: %s", head1, base)
 		}
 	}
