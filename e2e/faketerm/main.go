@@ -26,6 +26,9 @@
 //   - 命令: runs a command (a tool step with its output);
 //   - 退出: exits with code 3.
 //
+// "/clear" starts a new session as claude's does: a new session id, a new
+// transcript file, SessionStart with source "clear", and no turn.
+//
 // A question (提问) answered by the hook (PreToolUse's updatedInput with
 // answers, ADR 0014 phase 2) is not asked in the terminal; the answers go
 // to <name>.input as "ANSWER {...}". Image paths pasted before a message
@@ -193,6 +196,16 @@ func main() {
 			line = nil
 			appendFile(name+".input", "SUBMIT "+text+"\n")
 			out("\r\n")
+			if strings.TrimSpace(text) == "/clear" && name != "codex" {
+				tmu.Lock()
+				tfile.Close()
+				sid, last, trans = uuid(), "", ""
+				tmu.Unlock()
+				openTranscript(false)
+				hook("SessionStart", map[string]any{"source": "clear"})
+				out("> ")
+				continue
+			}
 			if strings.TrimSpace(text) != "" {
 				if code, quit := turn(text, in); quit {
 					out("\x1b[?2004l")

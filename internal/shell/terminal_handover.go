@@ -144,7 +144,7 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 	// it: the turns of both sides.
 	term := ts.term
 	if term != nil {
-		s.endTerminal(v, tk, -1) // gives k back too, once its program is gone
+		s.endTerminalByAlcove(v, tk) // gives k back too, once its program is gone
 	}
 	// The runtime's own event watermark stays: a new task starts at 0.
 	// A transcript not yet read in full (a terminal opened a moment ago)

@@ -11,8 +11,11 @@ import (
 // empty; one that shrank (rewritten) starts over, with reset set.
 type Tail struct {
 	Path string
-	off  int64
-	part []byte
+	// Final is set once the program that writes the file ended: a last
+	// line it left without a newline is a line too.
+	Final bool
+	off   int64
+	part  []byte
 }
 
 // maxRead bounds one Read, so a long transcript is taken in a few steps
@@ -22,6 +25,10 @@ const maxRead = 8 << 20
 // Offset is where the next complete line starts: the bytes of the lines
 // returned so far, each with its newline.
 func (t *Tail) Offset() int64 { return t.off - int64(len(t.part)) }
+
+// Consumed is how many bytes of the file were read so far, a line not yet
+// complete included: it grows with each Read that took anything.
+func (t *Tail) Consumed() int64 { return t.off }
 
 // Read returns the new complete lines. reset reports that the file was
 // rewritten: the lines are then from its start.
@@ -42,7 +49,10 @@ func (t *Tail) Read() (lines [][]byte, reset bool, err error) {
 		t.off, t.part, reset = 0, nil, true
 	}
 	if fi.Size() == t.off {
-		return nil, reset, nil
+		if t.Final && len(t.part) > 0 {
+			lines, t.part = [][]byte{t.part}, nil
+		}
+		return lines, reset, nil
 	}
 	if _, err := f.Seek(t.off, io.SeekStart); err != nil {
 		return nil, reset, err
@@ -63,7 +73,11 @@ func (t *Tail) Read() (lines [][]byte, reset bool, err error) {
 		data = data[i+1:]
 	}
 	if len(data) > 0 {
-		t.part = append([]byte(nil), data...)
+		if t.Final && t.off >= fi.Size() {
+			lines = append(lines, append([]byte(nil), data...))
+		} else {
+			t.part = append([]byte(nil), data...)
+		}
 	}
 	return lines, reset, nil
 }

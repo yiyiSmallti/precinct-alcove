@@ -155,7 +155,7 @@ func (a *App) makeBot(ctx context.Context, maker string, raw json.RawMessage) (a
 		return nil, makeErr("bot %q 不在本机", maker)
 	}
 	if m.Source != bots.SourceFirstParty || !bots.Allowed(m.Tools, bots.MakeTool) {
-		return nil, makeErr("只有第一方「造 bot」能造 bot")
+		return nil, makeErr("只有第一方的 Loom 能造 bot")
 	}
 	// The engine's bot_make sends bot.json as bot_json; bot is the caller.
 	var q makeParams
@@ -232,7 +232,7 @@ func (a *App) makeTools() (any, error) {
 	return map[string]any{
 		"builtin": builtin,
 		"plugins": plugins,
-		"rule":    "能复用就不新写：①已装插件的工具（tools 里写 <插件>_*，requires.plugins 写插件名）②内置工具 ③新写 SOUL、技能 ④沙盒小脚本（≤200 行、只用标准库）⑤更大的代码交给编码 bot。缺插件要主人去插件页装。",
+		"rule":    "能复用就不新写：①已装插件的工具（tools 里写 <插件>_*，requires.plugins 写插件名）②内置工具 ③新写 SOUL、技能 ④沙盒小脚本（≤200 行、只用标准库）⑤更大的代码交给 Mason。缺插件要主人去插件页装。",
 	}, nil
 }
 
@@ -328,7 +328,7 @@ func (a *App) transcript(maker string, since time.Time) string {
 		if m.TS.Before(since) {
 			continue
 		}
-		who := "造 bot"
+		who := "Loom"
 		if m.From == "me" {
 			who = "主人"
 		}
@@ -354,7 +354,7 @@ func (a *App) makeSpec(ctx context.Context, maker string, q makeParams) (any, er
 		return nil, makeErr("bot.json 的 id %q 和 id %q 不一样", d.ID, q.ID)
 	}
 	if q.ID == maker {
-		return nil, makeErr("造 bot 不改自己")
+		return nil, makeErr("Loom 不改自己")
 	}
 	st, err := a.Workshop.State(q.ID)
 	if err != nil && !errors.Is(err, bots.ErrNotFound) {
@@ -476,7 +476,7 @@ func (a *App) logSpec(maker string, ev specEvent) error {
 
 func (a *App) makeOpen(maker, id string) (any, error) {
 	if id == maker {
-		return nil, makeErr("造 bot 不改自己")
+		return nil, makeErr("Loom 不改自己")
 	}
 	if st, err := a.Workshop.State(id); err == nil && st.Stage == bots.StageTrial {
 		return nil, makeErr("草稿 %s 正在试跑", id)
@@ -583,21 +583,21 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 			}
 		}
 		if err := a.Workshop.WriteFiles(q.ID, back); err != nil {
-			return nil, makeErr("取回编码 bot 交付的脚本：%v", err)
+			return nil, makeErr("取回 Mason 交付的脚本：%v", err)
 		}
 	}
 	var delegated []map[string]string
 	var ws *workspace.Workspace
 	if len(asks) > 0 {
 		if ws, err = a.draftWorkspace(ctx, q.ID, d.Name); err != nil {
-			return nil, makeErr("给编码 bot 准备工作区：%v", err)
+			return nil, makeErr("给 Mason 准备工作区：%v", err)
 		}
 		st.Workspace = ws.Dir
 	}
 	for _, s := range asks {
 		c, err := a.createCard(ctx, CardInput{Title: fmt.Sprintf("为 bot「%s」写脚本 %s", d.Name, s.Path), Assignee: "code", WorkspaceID: ws.ID, Body: scriptCardBody(ws.Dir, d, s)}, "bot:"+maker)
 		if err != nil {
-			return nil, makeErr("给编码 bot 建卡：%v", err)
+			return nil, makeErr("给 Mason 建卡：%v", err)
 		}
 		st.Delegated = append(st.Delegated, c.ID)
 		if !slices.Contains(st.Coded, s.Path) {
@@ -616,7 +616,7 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 	case len(delegated) > 0:
 		st.Stage = bots.StageCoding
 		out["delegated"] = delegated
-		out["next"] = "脚本交给编码 bot 了（卡片在「提议」，主人点派出才开工）；它交付合进草稿区后再 op=generate"
+		out["next"] = "脚本交给 Mason 了（卡片在「提议」，主人点派出才开工）；它交付合进草稿区后再 op=generate"
 	case !check.OK:
 		st.Stage = bots.StageConfirmed
 		out["next"] = "检查没过：按 errors 改好再 op=generate"
@@ -647,7 +647,7 @@ func (a *App) draftWorkspace(ctx context.Context, id, name string) (*workspace.W
 	if err != nil {
 		return nil, errors.New("这台设备没有 git")
 	}
-	if _, err := a.Workshop.Commit(ctx, id, "交给编码 bot 前"); err != nil {
+	if _, err := a.Workshop.Commit(ctx, id, "交给 Mason 前"); err != nil {
 		return nil, err
 	}
 	dir := filepath.Join(scratch, "造 bot", id)
@@ -695,12 +695,12 @@ func truncate(s string, n int) string {
 func partsTable(parts []makePart, asks []scriptAsk) string {
 	var b strings.Builder
 	b.WriteString("# 部件表\n\n| 部件 | 来源 | 说明 |\n| --- | --- | --- |\n")
-	label := map[string]string{"plugin": "已装插件的工具", "builtin": "内置工具", "soul": "新写 SOUL", "skill": "新写技能", "script": "沙盒小脚本", "coding": "编码 bot"}
+	label := map[string]string{"plugin": "已装插件的工具", "builtin": "内置工具", "soul": "新写 SOUL", "skill": "新写技能", "script": "沙盒小脚本", "coding": "Mason"}
 	for _, p := range parts {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", p.Part, label[p.Source], strings.ReplaceAll(p.What, "|", "\\|"))
 	}
 	for _, s := range asks {
-		fmt.Fprintf(&b, "| %s | 编码 bot | 超出 200 行或要装依赖，开卡片交给编码 bot |\n", s.Path)
+		fmt.Fprintf(&b, "| %s | Mason | 超出 200 行或要装依赖，开卡片交给 Mason |\n", s.Path)
 	}
 	return b.String()
 }
@@ -710,7 +710,7 @@ func scriptCardBody(dir string, d bots.Def, s scriptAsk) string {
 	if len(s.Deps) > 0 {
 		deps = "要装：" + strings.Join(s.Deps, "、")
 	}
-	return fmt.Sprintf("「造 bot」在做 bot「%s」（%s），它要的脚本 `%s` 超出造 bot 自己写的界线（≤ %d 行、只用标准库、不装依赖），交给你写。\n\n"+
+	return fmt.Sprintf("Loom 在做 bot「%s」（%s），它要的脚本 `%s` 超出 Loom 自己写的界线（≤ %d 行、只用标准库、不装依赖），交给你写。\n\n"+
 		"- 要做什么：%s\n- 估计 %d 行；%s\n- 工作区：`%s`（草稿区的克隆，卡片已绑定它）\n- 网络白名单：%s\n\n"+
 		"交付：合进这个工作区的 `%s`，合并前主人确认（ADR 0011 第 3 节）；造 bot 再 op=generate 时把它取回草稿区。脚本只在 bot 的沙盒里跑。",
 		d.Name, d.ID, s.Path, bots.MaxScriptLines, s.Purpose, s.Lines, deps, dir, strings.Join(d.Permissions.Network, "、"), s.Path)

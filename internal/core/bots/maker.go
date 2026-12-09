@@ -76,7 +76,7 @@ var BuiltinTools = []Tool{
 	{"sandbox_read", "读沙盒里的文件"},
 	{"sandbox_write", "写沙盒里的文件"},
 	{"sandbox_list", "列沙盒里的文件"},
-	{MakeTool, "造 bot（只给第一方「造 bot」）"},
+	{MakeTool, "造 bot（只给第一方的 Loom）"},
 }
 
 // builtinMatch reports whether a tools entry names builtin tools.
@@ -667,7 +667,7 @@ func (w *Workshop) Check(id string, plugins []string, firstParty bool, coded []s
 	// requires.plugins and installed).
 	for _, t := range d.Tools {
 		if t == MakeTool && !firstParty {
-			bad("工具 %s 只给第一方「造 bot」", t)
+			bad("工具 %s 只给第一方的 Loom", t)
 			continue
 		}
 		if builtinMatch(t) {
@@ -748,7 +748,7 @@ func (w *Workshop) Check(id string, plugins []string, firstParty bool, coded []s
 		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
 		if why := ScriptTooBig(rel, string(raw)); why != "" && !slices.Contains(coded, rel) {
-			bad("%s：要交给编码 bot", why)
+			bad("%s：要交给 Mason", why)
 		}
 		for _, m := range urlRe.FindAllStringSubmatch(string(raw), -1) {
 			if !hostAllowed(d.Permissions.Network, m[1]) {

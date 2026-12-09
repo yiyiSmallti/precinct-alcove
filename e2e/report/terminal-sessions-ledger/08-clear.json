@@ -1,0 +1,74 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T13:10:21.295389Z",
+      "role": "user",
+      "seq": 1,
+      "text": "清空前一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:10:21.295389Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "收到：清空前一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:10:21.796953Z",
+      "role": "user",
+      "seq": 3,
+      "text": "清空后一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:10:21.796953Z",
+      "role": "assistant",
+      "seq": 4,
+      "text": "收到：清空后一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:10:21.992897Z",
+      "role": "user",
+      "seq": 5,
+      "text": "退出",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:10:21.992897Z",
+      "role": "assistant",
+      "seq": 6,
+      "text": "再见",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 6,
+  "manifest": {
+    "agentSessions": [
+      "1d7327bd-7195-4d51-8c87-27223ff3d83c",
+      "98b9beed-f22f-4b1b-b130-2cd2acd7c413"
+    ],
+    "endedAt": "2026-12-09T13:10:22.014065Z",
+    "executor": "claude",
+    "id": "be9114cd-29a1-4351-8a87-8bd2cbb46361",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T13:10:20.544474Z",
+    "status": "failed",
+    "tasks": [
+      "term-fec85d835731548f"
+    ],
+    "title": "清空前一句",
+    "workspace": "fa9c4830b614"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

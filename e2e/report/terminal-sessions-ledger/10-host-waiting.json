@@ -1,0 +1,44 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T13:10:41.082734Z",
+      "role": "user",
+      "seq": 1,
+      "text": "宿主第一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T13:10:41.082734Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "收到：宿主第一句",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 2,
+  "manifest": {
+    "agentSessions": [
+      "13d44340-0554-45c8-bb6b-6bab81fd6e1b"
+    ],
+    "executor": "claude",
+    "id": "9e2dd66d-24f6-4f2b-bb36-edd770fd1989",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T13:10:40.080626Z",
+    "status": "running",
+    "tasks": [
+      "term-b937dd11f627c6f6"
+    ],
+    "title": "Claude Code",
+    "workspace": "fa9c4830b614"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

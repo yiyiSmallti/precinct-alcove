@@ -58,7 +58,7 @@ const OrgCodeID = orgKey + "code"
 const MaxOrgPackage = 512 << 10
 
 // OrgCodeName is how the board names it.
-const OrgCodeName = "编码（组织）"
+const OrgCodeName = "Mason（组织）"
 
 // botPolicy is the policy's alcove_bots, read each time.
 type botPolicy struct {

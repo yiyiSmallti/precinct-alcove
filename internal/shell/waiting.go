@@ -38,7 +38,7 @@ func (s *Shell) waitingCards() []waitingCard {
 
 // waitingTotal counts what waits on the user, for the sidebar.
 func (s *Shell) waitingTotal() int {
-	n := len(s.waitingCards()) + len(s.taskAsks)
+	n := len(s.waitingCards()) + len(s.taskAsks) + len(s.bots.drafts)
 	for _, v := range s.views {
 		for _, a := range v.approvals {
 			if !a.answered {
@@ -72,51 +72,122 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	pageColumn(c, pal, fmt.Sprintf("有 %d 件事等你处理", n), "任务要你确认或回答的事，以及助手和云端 bot 想在工作区里运行的任务。", func() {
-		for _, w := range s.workspaces {
-			v := s.views[w.ID]
-			if v == nil {
-				continue
-			}
-			for _, tk := range ordered(v) {
-				if tk.term == nil || !tk.term.needsTerminal {
-					continue
-				}
-				s.waitingContext(c, pal, v, tk.meta.ID, "term")
-				why := "需要在终端里操作"
-				if tk.term.why != "" {
-					why += "：" + clip(tk.term.why, 200)
-				}
-				noteBar(c, pal, icTerminal, why, "去终端", func() {
-					s.openTask(v, tk.meta.ID)
-					s.setTermView(v, tk, viewTerminal)
-				})
-			}
-			for _, a := range v.approvals {
-				if a.answered {
-					continue
-				}
-				s.waitingContext(c, pal, v, a.req.SessionID, a.req.RequestID)
-				s.approvalCard(c, pal, v, a)
-			}
-			for _, q := range v.questions {
-				if q.answered {
-					continue
-				}
-				s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
-				s.questionCard(c, pal, q)
+	// One group per kind of thing to do, the most pressing first: what a
+	// running task is stopped on, then what the assistant and plugins ask.
+	var approvals, questions, terms int
+	for _, v := range s.views {
+		for _, a := range v.approvals {
+			if !a.answered {
+				approvals++
 			}
 		}
-		for i, ask := range s.taskAsks {
-			s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.plugin, ask.req.ID))
+		for _, q := range v.questions {
+			if !q.answered {
+				questions++
+			}
 		}
-		for _, wc := range s.waitingCards() {
-			ui.Row(c).Key("ctx:"+wc.plugin+wc.item.ID).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
-				ui.Icon(c, icCloud).Size(13, 13).TextColor(t.TextMuted)
-				ui.Text(c, "来自 "+displayName(wc.plugin)).FontSize(12).TextColor(t.TextMuted)
+		for _, tk := range v.tasks {
+			if tk.term != nil && tk.term.needsTerminal {
+				terms++
+			}
+		}
+	}
+	cards := s.waitingCards()
+	asks := len(s.taskAsks) + len(cards) + len(s.bots.drafts)
+	var parts []string
+	for _, p := range []struct {
+		n    int
+		word string
+	}{{approvals, "个要确认"}, {questions, "个要回答"}, {terms, "个要去终端"}, {asks, "个请求"}} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprint(p.n, " ", p.word))
+		}
+	}
+	pageColumn(c, pal, fmt.Sprintf("有 %d 件事等你处理", n), strings.Join(parts, " · ")+"。处理完的会从这里消失，任务接着做。", func() {
+		if approvals > 0 {
+			waitingHead(c, pal, "approvals", "需要你确认", "任务要做的操作超出了它的权限", approvals)
+			s.eachWorkspace(func(v *wsView) {
+				for _, a := range v.approvals {
+					if a.answered {
+						continue
+					}
+					s.waitingContext(c, pal, v, a.req.SessionID, a.req.RequestID)
+					s.approvalCard(c, pal, v, a)
+				}
 			})
-			s.cardView(c, pal, wc.plugin, wc.item, "w:"+wc.plugin+wc.item.ID)
 		}
+		if questions > 0 {
+			waitingHead(c, pal, "questions", "需要你回答", "任务问你一个问题才能往下做", questions)
+			s.eachWorkspace(func(v *wsView) {
+				for _, q := range v.questions {
+					if q.answered {
+						continue
+					}
+					s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
+					s.questionCard(c, pal, q)
+				}
+			})
+		}
+		if terms > 0 {
+			waitingHead(c, pal, "terms", "需要你去终端", "终端会话里有一步要你亲手操作", terms)
+			s.eachWorkspace(func(v *wsView) {
+				for _, tk := range ordered(v) {
+					if tk.term == nil || !tk.term.needsTerminal {
+						continue
+					}
+					s.waitingContext(c, pal, v, tk.meta.ID, "term")
+					why := "需要在终端里操作"
+					if tk.term.why != "" {
+						why += "：" + clip(tk.term.why, 200)
+					}
+					noteBar(c, pal, icTerminal, why, "去终端", func() {
+						s.openTask(v, tk.meta.ID)
+						s.setTermView(v, tk, viewTerminal)
+					})
+				}
+			})
+		}
+		if asks > 0 {
+			waitingHead(c, pal, "asks", "助手和插件的请求", "想在你的工作区里开任务、加一个新 bot，或者等你点一下按钮", asks)
+			// Bots Loom made, waiting to be added.
+			for _, pg := range s.bots.drafts {
+				s.draftPage(c, pal, pg)
+			}
+			for i, ask := range s.taskAsks {
+				s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.plugin, ask.req.ID))
+			}
+			for _, wc := range cards {
+				ui.Row(c).Key("ctx:"+wc.plugin+wc.item.ID).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
+					ui.Icon(c, icCloud).Size(13, 13).TextColor(t.TextMuted)
+					ui.Text(c, "来自 "+s.pluginTitle(wc.plugin)).FontSize(12).TextColor(t.TextMuted)
+				})
+				s.cardView(c, pal, wc.plugin, wc.item, "w:"+wc.plugin+wc.item.ID)
+			}
+		}
+	})
+}
+
+// eachWorkspace runs fn on each workspace's view, in the sidebar's order.
+func (s *Shell) eachWorkspace(fn func(v *wsView)) {
+	for _, w := range s.workspaces {
+		if v := s.views[w.ID]; v != nil {
+			fn(v)
+		}
+	}
+}
+
+// waitingHead opens a group of the 等你处理 page: its title and count, and
+// a line on what the group's items are.
+func waitingHead(c *ui.Context, pal *palette, key, title, about string, n int) {
+	t := c.Theme()
+	ui.Row(c).Key("head:"+key).Gap(8).AlignItems(ui.Center).Padding(12, 2, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(0, 0, 8).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, title).FontSize(14).FontWeight(600)
+				countBadge(c, pal.waiting, n)
+			})
+			ui.Text(c, about).FontSize(12).TextColor(t.TextMuted)
+		})
 	})
 }
 

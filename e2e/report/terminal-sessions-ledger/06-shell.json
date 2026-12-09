@@ -1,0 +1,51 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T13:10:19.601344Z",
+      "base": "58fd2f25506c6e4ae8821796263692d4d722e20c",
+      "branch": "",
+      "files": [
+        {
+          "added": 1,
+          "binary": false,
+          "oldPath": "",
+          "path": "shell-made.txt",
+          "removed": 0,
+          "status": "added",
+          "text": "diff --git a/shell-made.txt b/shell-made.txt\nnew file mode 100644\n--- /dev/null\n+++ b/shell-made.txt\n@@ -0,0 +1,1 @@\n+SCROLLBACK-MARK",
+          "tooBig": false
+        }
+      ],
+      "kind": "diff",
+      "reason": "end",
+      "seq": 1,
+      "type": "artifact",
+      "uncommitted": true
+    }
+  ],
+  "lastSeq": 1,
+  "manifest": {
+    "agentSessions": [],
+    "endedAt": "2026-12-09T13:10:19.60604Z",
+    "executor": "shell",
+    "id": "7f53cecf-ac89-40da-8cd5-3f1347e47029",
+    "kind": "shell",
+    "kinds": [
+      "shell"
+    ],
+    "mode": "local",
+    "runtime": "shell",
+    "startedAt": "2026-12-09T13:10:19.521061Z",
+    "status": "done",
+    "tasks": [
+      "term-c89ebe2243346009"
+    ],
+    "title": "终端",
+    "workspace": "fa9c4830b614"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

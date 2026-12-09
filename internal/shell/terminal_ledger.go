@@ -121,11 +121,22 @@ func (s *Shell) exportTerminal(v *wsView, tk *taskView) {
 		c.Key, c.Streaming = "", false
 		entries = append(entries, c)
 	}
+	ws, task, m := v.ws.ID, tk.meta.ID, s.ledgerMeta(v, tk)
 	if len(entries) == 0 {
+		// A turn that added nothing still ended.
+		s.ledgerWrite(func() { s.App.ExportTerminalStatus(ws, task, sessexport.StatusIdle) })
 		return
 	}
-	ws, task, m := v.ws.ID, tk.meta.ID, s.ledgerMeta(v, tk)
 	s.ledgerWrite(func() { s.App.ExportTerminalEntries(ws, task, from, entries, m, sessexport.StatusIdle) })
+}
+
+// exportTerminalRunning records that a turn of the session started.
+func (s *Shell) exportTerminalRunning(v *wsView, tk *taskView) {
+	if !s.exportsTerminal(v, tk) || tk.term.term == nil {
+		return
+	}
+	ws, task := v.ws.ID, tk.meta.ID
+	s.ledgerWrite(func() { s.App.ExportTerminalStatus(ws, task, sessexport.StatusRunning) })
 }
 
 // termDecide records a permission decision in the session's
@@ -146,6 +157,9 @@ func (s *Shell) termDecide(v *wsView, tk *taskView, d termsess.Decision) {
 		return
 	}
 	ws, task, m, reason := v.ws.ID, tk.meta.ID, s.ledgerMeta(v, tk), permissionReason(d.Tool, d.Input)
+	if d.SessionID != "" {
+		m.SessionID = d.SessionID // the run that asked
+	}
 	s.ledgerWrite(func() {
 		rec.Decide(d)
 		s.App.ExportTerminalDecision(ws, task, d, reason, m)
@@ -159,13 +173,18 @@ func (s *Shell) termDecide(v *wsView, tk *taskView, d termsess.Decision) {
 // was opened from), its end.
 func (s *Shell) exportTerminalEnd(v *wsView, tk *taskView) {
 	ts := tk.term
-	if !s.exportsTerminal(v, tk) || ts.term != nil || ts.launching {
-		return // a new run started meanwhile
+	if !s.exportsTerminal(v, tk) || ts.term != nil || ts.run > 0 && ts.endQueued == ts.run {
+		return // a new run started meanwhile, or this one's end is queued
 	}
+	ts.endQueued = ts.run
 	s.exportTerminal(v, tk)
 	t := tk.meta.Terminal
-	diff := t.Program == termsess.Shell || ts.unreadable != ""
+	// A shell, or an agent whose transcript gave nothing this session's own
+	// (not found, unreadable): the folder's diff since the program started.
+	none := ts.ledgerFrom >= len(ts.conv.Entries)
+	diff := t.Program == termsess.Shell || ts.unreadable != "" || none
 	end := s.linkedTask(v, tk) == nil
-	ws, task, dir, wt, m := v.ws.ID, tk.meta.ID, ts.dir, tk.meta.Worktree, s.ledgerMeta(v, tk)
-	s.ledgerWrite(func() { s.App.ExportTerminalEnd(ws, task, dir, wt, diff, end, m) })
+	status := sessexport.EndStatus(t.Program == termsess.Shell || ts.byAlcove, t.ExitCode)
+	ws, task, dir, wt, base, m := v.ws.ID, tk.meta.ID, ts.dir, tk.meta.Worktree, ts.base, s.ledgerMeta(v, tk)
+	s.ledgerWrite(func() { s.App.ExportTerminalEnd(ws, task, dir, wt, base, diff, end, status, m) })
 }

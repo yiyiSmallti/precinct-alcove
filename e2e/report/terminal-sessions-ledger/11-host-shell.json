@@ -1,0 +1,28 @@
+{
+  "events": [],
+  "lastSeq": 0,
+  "manifest": {
+    "agentSessions": [],
+    "endedAt": "2026-12-09T13:10:45.439804Z",
+    "executor": "shell",
+    "id": "b488c789-61df-431a-9e5b-f9df9fddf01d",
+    "kind": "shell",
+    "kinds": [
+      "shell"
+    ],
+    "mode": "local",
+    "runtime": "shell",
+    "startedAt": "2026-12-09T13:10:44.849696Z",
+    "status": "done",
+    "tasks": [
+      "term-8314950e06b28a17"
+    ],
+    "title": "终端",
+    "workspace": "fa9c4830b614"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}
