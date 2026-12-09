@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Ledger keeps on disk the runtime processes Alcove started and has not seen
@@ -83,16 +84,29 @@ func (l *Ledger) Reap() int {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// The ledger was last written before the crash: what the runtimes left
+	// started between their own start and then.
+	var written time.Time
+	if st, err := os.Stat(l.Path); err == nil {
+		written = st.ModTime()
+	}
 	n := 0
 	for _, e := range l.load() {
 		started := startTime(e.Pid)
 		switch {
 		case started == "":
-			// The runtime itself is gone. Its group's id cannot be reused
-			// while a member lives, so what still runs in it is what the
-			// runtime left (tool subprocesses).
-			if kill(-e.Pid) == nil {
-				n++
+			// The runtime itself is gone; members of its group may still
+			// run (tool subprocesses). Its group id may have been taken by
+			// another group since, so only members started after the
+			// runtime and before the ledger's last write are its own.
+			from, err := time.ParseInLocation(lstartLayout, e.Started, time.Local)
+			if err != nil {
+				continue
+			}
+			for _, m := range groupMembers(e.Pid) {
+				if !m.started.Before(from) && !m.started.After(written) && kill(m.pid) == nil {
+					n++
+				}
 			}
 		case e.Started != "" && started == e.Started:
 			if kill(-e.Pid) == nil {
@@ -103,6 +117,39 @@ func (l *Ledger) Reap() int {
 	}
 	l.save(nil)
 	return n
+}
+
+// lstartLayout is ps's lstart format.
+const lstartLayout = "Mon Jan _2 15:04:05 2006"
+
+type member struct {
+	pid     int
+	started time.Time
+}
+
+// groupMembers are the live processes of process group pgid.
+func groupMembers(pgid int) []member {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,pgid=,lstart=").Output()
+	if err != nil {
+		return nil
+	}
+	var ms []member
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 7 {
+			continue
+		}
+		pid, _ := strconv.Atoi(f[0])
+		g, _ := strconv.Atoi(f[1])
+		if g != pgid || pid <= 0 {
+			continue
+		}
+		t, err := time.ParseInLocation(lstartLayout, strings.Join(f[2:7], " "), time.Local)
+		if err == nil {
+			ms = append(ms, member{pid: pid, started: t})
+		}
+	}
+	return ms
 }
 
 // startTime is ps's start time of pid, "" when it does not run.

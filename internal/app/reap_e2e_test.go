@@ -64,6 +64,7 @@ func TestReapRuntimesAfterCrash(t *testing.T) {
 	defer sleeper.Process.Kill()
 	// A runtime that exited after the crash, leaving a tool subprocess in
 	// its group: the group is ended too.
+	leaderStart := time.Now().Add(-time.Second).Format("Mon Jan _2 15:04:05 2006")
 	leader := exec.Command("/bin/sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!")
 	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out, err := leader.Output()
@@ -75,7 +76,7 @@ func TestReapRuntimesAfterCrash(t *testing.T) {
 	b, _ := os.ReadFile(ledger)
 	os.WriteFile(ledger, []byte(strings.TrimSuffix(strings.TrimSpace(string(b)), "]")+
 		`,{"pid":`+strconv.Itoa(sleeper.Process.Pid)+`,"command":"/x/fakeruntime","started":"Mon Jan  1 00:00:00 2001"}`+
-		`,{"pid":`+strconv.Itoa(leader.Process.Pid)+`,"command":"/bin/sh"}]`), 0o600)
+		`,{"pid":`+strconv.Itoa(leader.Process.Pid)+`,"command":"/bin/sh","started":"`+leaderStart+`"}]`), 0o600)
 
 	// "Crash": a is never closed. The next Alcove reaps on start.
 	b2 := open()
