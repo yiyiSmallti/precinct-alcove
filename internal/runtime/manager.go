@@ -88,6 +88,9 @@ type ProviderInfo struct {
 
 // Manager starts runtimes on demand and keeps at most one per Key.
 type Manager struct {
+	// Ledger records the runtime processes running, for the next start to
+	// end the ones a crash left behind; nil keeps none.
+	Ledger         *Ledger
 	Node           string
 	DataDir        string
 	IndexBin       string
@@ -376,7 +379,12 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			spec.Node = m.Node
 			spec.DataDir = m.DataDir
 			spec.RuntimeModules = m.RuntimeModules
+			startedPid := 0
+			spec.OnStarted = func(pid int) { startedPid = pid; m.Ledger.Started(pid, spec.Command) }
 			p, err := Launch(ctx, spec)
+			if err != nil && startedPid > 0 {
+				m.Ledger.Ended(startedPid)
+			}
 			var revoked, stopped bool
 			m.mu.Lock()
 			stopped = st.stopped
@@ -385,6 +393,9 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					if _, ok := m.providers[spec.Kind]; !ok {
 						revoked = true
 					}
+				}
+				if pid := p.Pid(); pid > 0 {
+					go func() { <-p.Exited(); m.Ledger.Ended(pid) }()
 				}
 				if !revoked && !stopped {
 					m.procs[k] = p

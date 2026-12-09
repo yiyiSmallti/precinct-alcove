@@ -413,7 +413,8 @@ func New(cfg Config) (*App, error) {
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
-		Node: cfg.Node, DataDir: l.Root, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
+		Ledger: &alrt.Ledger{Path: filepath.Join(l.HostState(), "children.json")},
+		Node:   cfg.Node, DataDir: l.Root, IndexBin: cfg.IndexBin, IndexHome: l.IndexHome(), RuntimeModules: cfg.RuntimeModules,
 		Bridge: a.Bridge, LocalEnabled: a.localEnabled,
 		OnExit: a.runtimeExited,
 		OnProvidersChanged: func() {
@@ -529,6 +530,12 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.prunePluginVersions()
+	// Runtimes a crash of this Alcove left running end now, with what they
+	// started; their tasks resume on their next message (ADR 0017 决定 3).
+	if n := a.Runtimes.Ledger.Reap(); n > 0 {
+		a.pluginLog("host", "warn", fmt.Sprintf("ended %d runtime process(es) left by an earlier run", n))
+	}
+	go a.Runtimes.Ledger.Beat(ctx) // ends with Close
 	// The runtimes pinned before the restart stay pinned (ADR 0017 决定 2).
 	a.restorePins()
 	if a.Mesh != nil {
