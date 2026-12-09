@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -280,6 +281,9 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		ui.Text(c, tk.meta.Title).FontSize(14).Bold().SingleLine().MinWidth(0)
 	}, func() {
 		ui.Text(c, "在常驻宿主上运行").FontSize(12).TextColor(pal.subtle)
+		if n := s.prLink(v, tk); n > 0 {
+			tag(c, pal, fmt.Sprintf("PR #%d", n))
+		}
 	}, func() {
 		if tk.meta.Terminal != nil && tk.meta.Terminal.Exited && flatButton(c, "继续").Clicked() {
 			s.resumeHostTerminal(v, tk)
@@ -288,14 +292,14 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			tk.hostScreenOn = false
 		}
 	})
-	if hs.err != "" {
-		ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
-		return
-	}
-	if hs.term == nil {
-		return
-	}
-	ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(6, 8).Children(func() {
-		vterm.View(c, hs.term).Fill().AutoFocus()
+	s.prPanel(c, pal, v, tk, func() {
+		switch {
+		case hs.err != "":
+			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
+		case hs.term != nil:
+			ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(6, 8).Children(func() {
+				vterm.View(c, hs.term).Fill().AutoFocus()
+			})
+		}
 	})
 }

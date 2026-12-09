@@ -167,6 +167,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		s.layerPill(c, pal, v, tk)
 		s.permissionPill(c, pal, tk)
+		if tk.isTerminal() && s.showsHost() {
+			if n := s.prLink(v, tk); n > 0 {
+				tag(c, pal, fmt.Sprintf("PR #%d", n))
+			}
+		}
 	}, func() {
 		s.taskMeta(c, pal, v, tk)
 	}, func() {
@@ -221,85 +226,93 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			}
 		})
 	})
-	// At the end (and at first), the conversation stays at its end as it
-	// grows; scrolled up, it stays put.
-	if tk.scroll.Y >= tk.scroll.MaxY-1 {
-		tk.scroll.Y = math.MaxFloat32
-	}
-	scrollFading(c, pal, &tk.scroll, func() {
-		ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(18).Children(func() {
-				if len(sess.Entries) == 0 {
-					msg := "在下面输入，Alcove 会在这个文件夹里执行。"
-					if tk.legacy {
-						msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
+	body := func() {
+		// At the end (and at first), the conversation stays at its end as it
+		// grows; scrolled up, it stays put.
+		if tk.scroll.Y >= tk.scroll.MaxY-1 {
+			tk.scroll.Y = math.MaxFloat32
+		}
+		scrollFading(c, pal, &tk.scroll, func() {
+			ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(18).Children(func() {
+					if len(sess.Entries) == 0 {
+						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
+						if tk.legacy {
+							msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
+						}
+						if readOnly {
+							msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在 dsh 数据目录中。"
+						}
+						ui.Text(c, msg).TextColor(t.TextMuted)
 					}
-					if readOnly {
-						msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在 dsh 数据目录中。"
+					s.entries(c, pal, v, tk, as)
+					// Index at the foot while she works. When she waits on the
+					// user the slip over the composer says so, and where she
+					// stopped, so the foot does not say it again.
+					if m := s.moodOf(v, tk); m == moodWorking {
+						s.indexLine(c, pal, v, tk, m)
 					}
-					ui.Text(c, msg).TextColor(t.TextMuted)
+					// Only a turn that completed is summed up as done; one that
+					// failed or was stopped ends on its notice.
+					if !running && sess.AgentsRunning() == 0 && tk.err == "" && short == nil && len(as)+len(qs) == 0 {
+						s.turnSummary(c, pal, v, tk)
+					}
+					if tk.err != "" {
+						errorNote(c, tk.err)
+					}
+				})
+			})
+		})
+		ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
+				if readOnly {
+					s.legacyTaskNotice(c, pal, v)
+					s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
+					return
 				}
-				s.entries(c, pal, v, tk, as)
-				// Index at the foot while she works. When she waits on the
-				// user the slip over the composer says so, and where she
-				// stopped, so the foot does not say it again.
-				if m := s.moodOf(v, tk); m == moodWorking {
-					s.indexLine(c, pal, v, tk, m)
+				s.layerSlips(c, pal, v, tk)
+				for _, a := range as {
+					s.approvalCard(c, pal, v, a)
 				}
-				// Only a turn that completed is summed up as done; one that
-				// failed or was stopped ends on its notice.
-				if !running && sess.AgentsRunning() == 0 && tk.err == "" && short == nil && len(as)+len(qs) == 0 {
-					s.turnSummary(c, pal, v, tk)
+				for _, q := range qs {
+					s.questionCard(c, pal, q)
 				}
-				if tk.err != "" {
-					errorNote(c, tk.err)
+				s.sessionNotice(c, v)
+				s.handedNotes(c, pal, v, tk)
+				held := tk.meta.HeldBy != "" || tk.meta.HandedTo != ""
+				if tk.meta.HeldBy != "" {
+					noteBar(c, pal, icTerminal, "你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。", "去终端", func() {
+						s.openTask(v, tk.meta.HeldBy)
+					})
+				}
+				s.queuedMessagesCard(c, pal, v, tk, running)
+				var onStop func()
+				if sess.Running() && !tk.stopping {
+					onStop = func() { s.stop(v, tk) }
+				}
+				placeholder := "补充要求或继续追问，输入 / 看命令和技能…"
+				if tk.meta.RuntimeKind() == "dsh" {
+					placeholder = "补充要求或继续追问…"
+				}
+				if running && !held {
+					s.composerRunning(c, pal, v, tk, &tk.input, "任务进行中，回车排队，或点「立即发送」插入…", 1, false,
+						func(text string) { s.queueMessage(v, tk, text) },
+						func(text string) { s.sendImmediately(v, tk, text) },
+						onStop)
+				} else {
+					s.composer(c, pal, v, tk, &tk.input, placeholder, 1, held, func(text string) {
+						s.send(v, tk, text)
+					}, onStop)
 				}
 			})
 		})
-	})
-	ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
-			if readOnly {
-				s.legacyTaskNotice(c, pal, v)
-				s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
-				return
-			}
-			s.layerSlips(c, pal, v, tk)
-			for _, a := range as {
-				s.approvalCard(c, pal, v, a)
-			}
-			for _, q := range qs {
-				s.questionCard(c, pal, q)
-			}
-			s.sessionNotice(c, v)
-			s.handedNotes(c, pal, v, tk)
-			held := tk.meta.HeldBy != "" || tk.meta.HandedTo != ""
-			if tk.meta.HeldBy != "" {
-				noteBar(c, pal, icTerminal, "你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。", "去终端", func() {
-					s.openTask(v, tk.meta.HeldBy)
-				})
-			}
-			s.queuedMessagesCard(c, pal, v, tk, running)
-			var onStop func()
-			if sess.Running() && !tk.stopping {
-				onStop = func() { s.stop(v, tk) }
-			}
-			placeholder := "补充要求或继续追问，输入 / 看命令和技能…"
-			if tk.meta.RuntimeKind() == "dsh" {
-				placeholder = "补充要求或继续追问…"
-			}
-			if running && !held {
-				s.composerRunning(c, pal, v, tk, &tk.input, "任务进行中，回车排队，或点「立即发送」插入…", 1, false,
-					func(text string) { s.queueMessage(v, tk, text) },
-					func(text string) { s.sendImmediately(v, tk, text) },
-					onStop)
-			} else {
-				s.composer(c, pal, v, tk, &tk.input, placeholder, 1, held, func(text string) {
-					s.send(v, tk, text)
-				}, onStop)
-			}
-		})
-	})
+	}
+	// A session the resident host runs here: its pull request beside it.
+	if tk.isTerminal() && s.showsHost() {
+		s.prPanel(c, pal, v, tk, body)
+	} else {
+		body()
+	}
 }
 
 // filesChip is the title bar's count of the files the task changed; a

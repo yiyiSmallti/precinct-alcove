@@ -254,6 +254,8 @@ type taskView struct {
 	scroll ui.ScrollState
 	// term is a terminal session's live state; nil for a task.
 	term *termState
+	// pr is the side panel's 拉取请求 of a terminal session (prpanel.go).
+	pr prState
 	// confirmFull is set while raising the task to 完全放行 waits for the
 	// user's confirmation (ADR 0018 决定 3).
 	confirmFull bool
