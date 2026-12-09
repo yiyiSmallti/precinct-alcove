@@ -159,11 +159,40 @@ func pluginSlug(plugin string) string {
 	return r.Replace(plugin)
 }
 
+// checkTaskShape checks a task.start's worktree, branch and base, here and
+// on a device a task is handed to.
+func checkTaskShape(req sidecar.TaskRequest) error {
+	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
+		return invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+	}
+	if req.Branch != "" && !issueBranch.MatchString(req.Branch) {
+		return invalidParams("branch 必须是 issue- 开头的分支名")
+	}
+	switch req.Base {
+	case "", baseHead:
+	case baseRemoteDefault:
+		if req.Worktree == "" {
+			return invalidParams("base remote-default 要和 worktree 一起用")
+		}
+	default:
+		return invalidParams("base 只能是 head 或 remote-default")
+	}
+	return nil
+}
+
 // startTask is the sidecars' task.start.
 func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequest) (sidecar.TaskStart, error) {
 	sid := TaskSessionID(plugin, req.ID)
 	if !pluginSessionID.MatchString(sid) {
 		return sidecar.TaskStart{}, fmt.Errorf("%w: a task id may hold letters, digits and . _ : - only", sidecar.ErrNotPermitted)
+	}
+	// Another device of the user's runs it (ADR 0019 决定 3); the executor
+	// and the tier are that device's to check.
+	if req.Device != "" && req.Device != a.Identity.ID {
+		if err := checkTaskShape(req); err != nil {
+			return sidecar.TaskStart{}, err
+		}
+		return a.dispatchStart(ctx, plugin, req, sid)
 	}
 	if req.CardID != "" {
 		if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
@@ -182,26 +211,14 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 		}
 		rtKind = kind
 	}
-	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
-		return sidecar.TaskStart{}, invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
-	}
-	if req.Branch != "" && !issueBranch.MatchString(req.Branch) {
-		return sidecar.TaskStart{}, invalidParams("branch 必须是 issue- 开头的分支名")
+	if err := checkTaskShape(req); err != nil {
+		return sidecar.TaskStart{}, err
 	}
 	// The tier only narrows (ADR 0018 决定 3): a plugin's task runs at most at
 	// the user's default for new tasks, the tier its requester works at.
 	tier, why := a.taskPermission(req.Permission)
 	if why != "" {
 		return sidecar.TaskStart{Reason: why}, nil
-	}
-	switch req.Base {
-	case "", baseHead:
-	case baseRemoteDefault:
-		if req.Worktree == "" {
-			return sidecar.TaskStart{}, invalidParams("base remote-default 要和 worktree 一起用")
-		}
-	default:
-		return sidecar.TaskStart{}, invalidParams("base 只能是 head 或 remote-default")
 	}
 	// Asked again after the plugin restarted: the answer stands, and a
 	// start that failed is tried again.
@@ -255,6 +272,12 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 			return sidecar.TaskStart{Reason: reason}, nil
 		}
 	}
+	return a.startIn(ctx, plugin, req, sid, rtKind, tier, ws, orgOwner)
+}
+
+// startIn runs a plugin's task.start in workspace ws, chosen by the user, the
+// plugin's own org workspace (orgOwner), or a device that sent it (dispatch).
+func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskRequest, sid, rtKind, tier, ws string, orgOwner bool) (sidecar.TaskStart, error) {
 	w, err := a.Workspaces.Find(ws)
 	if err != nil {
 		return sidecar.TaskStart{}, err
