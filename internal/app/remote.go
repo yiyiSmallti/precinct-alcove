@@ -70,6 +70,7 @@ type pendingApprovalEntry struct {
 	remote    chan RemoteApprovalAnswer
 	remoteVal RemoteApprovalAnswer
 	answered  bool
+	by        string // the device whose answer came on answer
 }
 
 type pendingQuestionEntry struct {
@@ -113,6 +114,20 @@ func newRemoteBroker(a *App, local alrt.Answerer) *remoteBroker {
 }
 
 func (b *remoteBroker) Approve(ctx context.Context, runtimeID string, req alrt.ApprovalRequest) (string, error) {
+	out, _, err := b.ApproveBy(ctx, runtimeID, req)
+	return out, err
+}
+
+// ApproveBy is Approve that also names the device whose window or phone
+// answered: "" when the answer came from this host's own side (its local
+// answerer) or there was none.
+func (b *remoteBroker) ApproveBy(ctx context.Context, runtimeID string, req alrt.ApprovalRequest) (out, device string, err error) {
+	out, err = b.approve(ctx, runtimeID, req, &device)
+	return out, device, err
+}
+
+// approve asks; by gets the device whose answer won, once it returns.
+func (b *remoteBroker) approve(ctx context.Context, runtimeID string, req alrt.ApprovalRequest, by *string) (string, error) {
 	wsID := b.a.RuntimeWorkspace(runtimeID)
 	entry := &pendingApprovalEntry{
 		info:   mesh.PendingApproval{WorkspaceID: wsID, RuntimeID: runtimeID, Request: req},
@@ -125,6 +140,7 @@ func (b *remoteBroker) Approve(ctx context.Context, runtimeID string, req alrt.A
 	defer func() {
 		b.mu.Lock()
 		delete(b.approvals, req.RequestID)
+		*by = entry.by
 		b.mu.Unlock()
 		if b.a.Mesh != nil {
 			b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalResolved, mesh.ResolvedPush{RequestID: req.RequestID})
@@ -263,6 +279,7 @@ func (b *remoteBroker) AnswerApprovalAs(requestID, outcome, deviceName string) e
 		entry.remoteVal = RemoteApprovalAnswer{Outcome: outcome, DeviceName: deviceName}
 		entry.remote <- entry.remoteVal
 	} else {
+		entry.by = deviceName
 		entry.answer <- outcome // buffered (cap 1) and only the claimant sends
 	}
 	return nil
@@ -612,6 +629,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		} else if err := a.heldError(ws.ID, sid); err != nil {
 			// In the user's hands in a terminal on this device: nothing
 			// goes in from another either (ADR 0011).
+			return nil, err
+		} else if err := a.handedError(ws.ID, sid); err != nil {
+			// Another agent goes on with it in the same folder.
 			return nil, err
 		}
 		if sid != "" {

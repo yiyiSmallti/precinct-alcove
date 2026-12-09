@@ -146,9 +146,16 @@ type Shell struct {
 	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
 	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
+	agents       agentsState
 	saves        transcriptSaves
-	prefs        prefsState
-	remote       remoteState
+	ledger       ledgerQueue // terminal sessions' session-ledger writes, in order
+	// followers counts the terminal transcript followers; quitting makes
+	// post run at once, so their last read and the ledger's end of each
+	// session land before Alcove closes (HangUpTerminals).
+	followers sync.WaitGroup
+	quitting  atomic.Bool
+	prefs     prefsState
+	remote    remoteState
 	// AttachHost and hostID are set on a window of a resident host
 	// (UseHost): how to connect to it, and its device.
 	AttachHost   func(context.Context) (string, error)
@@ -306,7 +313,7 @@ func New(a *app.App) *Shell {
 }
 
 func (s *Shell) post(fn func()) {
-	if s.Post != nil {
+	if s.Post != nil && !s.quitting.Load() {
 		s.Post(func() { s.mu.Lock(); defer s.mu.Unlock(); fn() })
 		return
 	}
@@ -1109,7 +1116,11 @@ func (s *Shell) saveSettings(st app.Settings) {
 		}()
 		return
 	}
+	// Counted with the other saves: quitting (and a test's cleanup) waits
+	// for the write instead of racing it.
+	s.saves.pending.Add(1)
 	go func() {
+		defer s.saves.pending.Done()
 		err := s.App.SaveSettings(st)
 		s.reload()
 		if err != nil {

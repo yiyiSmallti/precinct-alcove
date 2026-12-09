@@ -39,13 +39,16 @@ import (
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -105,13 +108,26 @@ type termState struct {
 	tail        *termsess.Tail
 	rec         *termsess.Records
 	dir         string // where the program runs
-	stop        chan struct{}
-	gen         int  // counts launches; callbacks of an earlier one are dropped
-	codexHooks  bool // wait for a hook identity before discovering a new rollout
-	starts      int  // programs started, for the e2e's pid check
+	// exited is closed once the running program's process exited (wait
+	// off the UI thread); set with term.
+	exited     func() <-chan struct{}
+	stop       chan struct{}
+	gen        int  // counts launches; callbacks of an earlier one are dropped
+	codexHooks bool // wait for a hook identity before discovering a new rollout
+	starts     int  // programs started, for the e2e's pid check
 
 	launching bool
-	started   time.Time
+	// run is the gen of the program that runs (or last ran); gen moves on
+	// as a new one is being launched. followDone closes once that run's
+	// transcript follower returned, its end in the ledger queued.
+	run        int
+	followDone chan struct{}
+	endQueued  int // the run whose end the ledger has queued: once each
+	// byAlcove: Alcove ended the program (hang-up, handover, the
+	// workspace's removal, quitting), not the program itself.
+	byAlcove bool
+	base     string // the folder's HEAD when the program started
+	started  time.Time
 	// sessionStarted is set once the program's SessionStart hook came.
 	sessionStarted bool
 	// nextSend is when a message may be pasted: after the Enter of the
@@ -156,11 +172,22 @@ type termState struct {
 	// remote controllers can tell a newer snapshot from an older one even
 	// when a tool result updates an existing entry in place.
 	convSeq int
+	// ledgerFrom is how many of conv's entries the session ledger had
+	// before this program started: a resumed agent session's transcript
+	// also holds the turns of the task it was handed from (that task
+	// exported them) and of this session's earlier runs. ledgerUntil is the
+	// transcript's size at the start; until the tail has read that far
+	// (ledgerReady) nothing is exported, as the entries would be copies.
+	ledgerFrom  int
+	ledgerUntil int64
+	ledgerReady bool
 }
 
 type termPending struct {
 	reqID, tool, callID string
 	input               json.RawMessage
+	// session is the repository session of the run that asked.
+	session string
 }
 
 type termChange struct{ code, path string }
@@ -173,6 +200,9 @@ type termAsk struct {
 	tool   string
 	input  json.RawMessage
 	callID string
+	// session is the repository session of the run that asked: an answer
+	// that comes after the run ended is that run's, not a later one's.
+	session string
 }
 
 // isTerminal reports whether tk is a terminal session.
@@ -182,7 +212,7 @@ func (tk *taskView) isTerminal() bool { return tk != nil && tk.meta.Terminal != 
 // last chose the terminal, a shell (no transcript) or an unreadable
 // transcript.
 func termView(tk *taskView) string {
-	if tk.meta.Terminal.Program == termsess.Shell {
+	if !termsess.Rich(tk.meta.Terminal.Program) {
 		return viewTerminal
 	}
 	if tk.meta.Terminal.View == viewTerminal || tk.term != nil && tk.term.unreadable != "" {
@@ -248,12 +278,13 @@ func (s *Shell) reloadTranscript(v *wsView, tk *taskView) {
 		conv := termsess.NewConversation(program)
 		tail := &termsess.Tail{Path: path}
 		for {
+			took := tail.Consumed()
 			lines, _, err := tail.Read()
 			if err != nil {
 				s.post(func() { ts.unreadable = "读不了这个会话的转录：" + describe(err) })
 				return
 			}
-			if len(lines) == 0 {
+			if len(lines) == 0 && tail.Consumed() == took {
 				break
 			}
 			for _, l := range lines {
@@ -285,6 +316,9 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 	}
 	if ts.conv.Program == termsess.Codex && ts.term != nil {
 		if ts.conv.Running {
+			if tk.session.Status != "running" {
+				s.exportTerminalRunning(v, tk)
+			}
 			tk.session.Status = "running"
 		} else if tk.session.Status == "running" && ts.conv.Known > 0 {
 			tk.session.Status = "idle"
@@ -362,13 +396,30 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 		v.err = remoteTerminalErr
 		return nil
 	}
+	return s.startTerminal(v, program, worktree, nil, "", "", first)
+}
+
+// newTerminalIn starts a terminal session that takes over task from (切换
+// Agent 继续): in from's worktree when it has one, titled as from.
+func (s *Shell) newTerminalIn(v *wsView, program string, wt *worktree.Info, title, from, first string) *taskView {
+	if s.isRemote() {
+		v.err = remoteTerminalErr
+		return nil
+	}
+	return s.startTerminal(v, program, false, wt, title, from, first)
+}
+
+func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string) *taskView {
 	id := "term-" + newID()[:16]
-	meta := tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
+	if title == "" {
+		title = termsess.Title(program)
+	}
+	meta := tasks.Task{ID: id, Title: title, Runtime: tasks.RuntimeTerminal, Worktree: wt, HandedFrom: from,
 		Terminal: &tasks.Terminal{Program: program, RepoSession: uuid4(), View: viewConversation}}
 	if program == termsess.Claude {
 		meta.Terminal.AgentSession = uuid4()
 	}
-	if program == termsess.Shell {
+	if !termsess.Rich(program) {
 		meta.Terminal.View = viewTerminal
 	}
 	tk := s.addTask(v, meta)
@@ -400,7 +451,17 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 	gen := ts.gen
 	wsRec, meta := v.ws, *tk.meta.Terminal
 	id := tk.meta.ID
+	prevFollower := ts.followDone
 	go func() {
+		// The last run's follower first reads its transcript to the end and
+		// closes that run in the ledger (bounded: a stuck read does not
+		// keep the session from starting).
+		if prevFollower != nil {
+			select {
+			case <-prevFollower:
+			case <-time.After(10 * time.Second):
+			}
+		}
 		// The first message stays in the input when the program does not
 		// start, to send once it does.
 		keep := func() {
@@ -451,6 +512,38 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	ts.launching = false
+	prevExited := tk.meta.Terminal.Exited
+	// The last run's follower still reading (launchTerminal gave up waiting
+	// for it): this start ends that run in the ledger with what was read of
+	// it, before the session's id may change below; the follower, finding
+	// ts.run moved on, then writes nothing more.
+	stuck := false
+	if d := ts.followDone; d != nil && prevExited {
+		select {
+		case <-d:
+		default:
+			stuck = true
+		}
+	}
+	if stuck {
+		s.resolvePending(v, tk)
+	}
+	// Approvals the last run left unsettled (its follower's last word came
+	// after this start) are that run's: unknown.
+	s.flushPending(v, tk)
+	if stuck {
+		s.exportTerminalEnd(v, tk)
+	}
+	// A run no follower of this Alcove ever read (Alcove quit or crashed
+	// with it running; attachTerminal marked it exited): its record is
+	// still open. It ends now, under its own id, before the id changes
+	// below: otherwise the record stays open and takes the new run's
+	// entries. Alcove ended that program, so it is done.
+	if ts.followDone == nil && ts.run == 0 && prevExited && s.exportsTerminal(v, tk) && s.linkedTask(v, tk) == nil {
+		ws, task, dir, m := v.ws.ID, tk.meta.ID, ts.dir, s.ledgerMeta(v, tk)
+		s.ledgerWrite(func() { s.App.ExportTerminalEnd(ws, task, dir, nil, "", false, true, sessexport.StatusDone, m) })
+	}
+	ts.run = gen
 	defer func() {
 		if ts.term == nil {
 			// It did not start: a task it was to take is the task's again.
@@ -477,6 +570,16 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	l := termsess.Launch{Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), AgentSession: meta.AgentSession, Resume: resume}
+	if a, ok := agents.Get(meta.Program); ok && !termsess.Rich(meta.Program) {
+		// Another agent of the agent page: its first message goes on its
+		// command line when it takes one there, else in a paste once its
+		// screen settles.
+		if a.TakesPrompt() && first != "" {
+			l.Argv, first = a.Argv(first), ""
+		} else {
+			l.Argv = a.Argv("")
+		}
+	}
 	if meta.Program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
 			server.Close()
@@ -550,10 +653,24 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	ts.term, ts.hooks, ts.hist = term, server, nil
+	ts.byAlcove = false
+	// What says the program itself is gone: the pseudo-terminal's process
+	// where Alcove runs it, else MyGo's terminal (Windows).
+	if conn != nil {
+		ts.exited = conn.Exited
+	} else {
+		ts.exited = term.Done
+	}
 	ts.starts++
 	ts.codexHooks = meta.Program == termsess.Codex && hookFile != ""
 	ts.started = time.Now()
 	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
+	// The folder's HEAD now: a session the ledger cannot read leaves its
+	// diff since then, commits it made included.
+	ts.base = ""
+	if head, err := worktree.Head(&worktree.Info{Path: ts.dir}); err == nil {
+		ts.base = head
+	}
 	ts.stop = make(chan struct{})
 	meta.Exited, meta.ExitCode, meta.EndedAt = false, 0, time.Time{}
 	if !resume {
@@ -563,14 +680,42 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	tk.session.Status = "idle"
 	tk.meta.UpdatedAt = time.Now().UTC()
+	ts.ledgerFrom, ts.ledgerUntil, ts.ledgerReady = 0, 0, true
+	if resume {
+		ts.ledgerFrom = len(ts.conv.Entries)
+		if p := transcriptPath(tk, ts.dir); p != "" {
+			if fi, err := os.Stat(p); err == nil {
+				ts.ledgerUntil, ts.ledgerReady = fi.Size(), false
+			}
+		}
+	}
+	// The ledger's record of this session ended (the program exited with no
+	// task going on): Cloister keeps an ended session ended, so this run is
+	// a new repository session; the old one stays as it was.
+	// Decided as the last run's end decided it (exportTerminalEnd): the end
+	// itself is queued before this start, not necessarily written yet.
+	if s.exportsTerminal(v, tk) && prevExited && s.linkedTask(v, tk) == nil {
+		meta.RepoSession = uuid4()
+	}
 	s.saveTask(v, tk)
 	s.saveTerminalManifest(v, tk)
+	s.exportTerminalStart(v, tk)
 	s.notifyTerminalRemote(v, tk, true)
 	if s.App != nil {
 		s.App.BroadcastTerminalStateChanged("terminal.started")
 	}
-	if meta.Program != termsess.Shell {
-		go s.followTranscript(v, tk, gen, ts.stop)
+	if !termsess.Rich(meta.Program) && meta.Program != termsess.Shell {
+		go s.watchSettle(v, tk, gen, ts.stop)
+	}
+	if termsess.Rich(meta.Program) {
+		s.followers.Add(1)
+		done := make(chan struct{})
+		ts.followDone = done
+		go func() {
+			defer s.followers.Done()
+			defer close(done)
+			s.followTranscript(v, tk, gen, ts.stop)
+		}()
 		go func(stop chan struct{}) {
 			startup := fmt.Sprintf("%s 还没准备好：可能要先登录，或确认信任这个文件夹、Alcove 的 hooks。请在终端里完成，完成后切回对话。", termsess.Title(meta.Program))
 			grace := time.After(startupGrace)
@@ -662,6 +807,49 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 }
 
+// watchSettle counts the session of an agent Alcove has no hooks for as
+// started once its screen has drawn and stayed still a moment: its input
+// is up then, and a message can be pasted.
+func (s *Shell) watchSettle(v *wsView, tk *taskView, gen int, stop chan struct{}) {
+	const still = 1500 * time.Millisecond
+	deadline := time.Now().Add(30 * time.Second)
+	last, since := "", time.Time{}
+	select {
+	case <-stop:
+		return
+	case <-time.After(time.Second):
+	}
+	tick := time.NewTicker(300 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+		}
+		done := false
+		s.now(func() {
+			ts := tk.term
+			if ts == nil || ts.gen != gen || ts.term == nil || ts.sessionStarted {
+				done = true
+				return
+			}
+			screen := strings.TrimSpace(ts.term.Text())
+			switch {
+			case screen == "" || screen != last:
+				last, since = screen, time.Now()
+			case time.Since(since) >= still || time.Now().After(deadline):
+				ts.sessionStarted, done = true, true
+				// A phone watching it waits for this to send (Ready).
+				s.notifyTerminalRemote(v, tk, false)
+			}
+		})
+		if done {
+			return
+		}
+	}
+}
+
 // stripLine drops a path's :line:col.
 func stripLine(p string) string {
 	for i := 0; i < 2; i++ {
@@ -684,17 +872,27 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	var tail *termsess.Tail
-	read := func() {
+	final := false // the program ended: a last line without a newline counts
+	// read takes the transcript's next chunk (at most termsess's maxRead)
+	// and reports whether it got anything. What it read goes into the
+	// session at once, under mu on this goroutine, not queued for the UI
+	// thread: the end that follows (and quitting, which waits for it) sees
+	// every line. ts.run is the run this follower reads for; a new run
+	// starts only once it returned (launchTerminal waits).
+	read := func() bool {
 		var path, agentID string
+		var until int64
 		var active, waitForHook bool
+		ready := true
 		s.now(func() {
-			active = ts.gen == gen
+			active = ts.run == gen
 			if active {
 				path, agentID = transcriptPath(tk, dir), tk.meta.Terminal.AgentSession
 				waitForHook = ts.codexHooks && agentID == ""
 				if ts.tail != nil && ts.tail.Path == path {
 					tail = ts.tail
 				}
+				until, ready = ts.ledgerUntil, ts.ledgerReady
 			}
 		})
 		if active && path == "" && program == termsess.Codex && !waitForHook {
@@ -702,48 +900,76 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 			s.now(func() {
 				s.withLocalState(func() {
 					meta := tk.meta.Terminal
-					if p != "" && ts.gen == gen && meta.Transcript == "" && meta.AgentSession == agentID {
+					if p != "" && ts.run == gen && meta.Transcript == "" && meta.AgentSession == agentID {
 						meta.Transcript, meta.AgentSession = p, id
 						s.saveTask(v, tk)
 						s.saveTerminalManifest(v, tk)
 					}
-					if ts.gen == gen {
+					if ts.run == gen {
 						path = transcriptPath(tk, dir)
 					}
 				})
 			})
 		}
 		if path == "" {
-			return
+			return false
 		}
 		if tail == nil || tail.Path != path {
 			tail = &termsess.Tail{Path: path}
 		}
+		tail.Final = final
+		start, took := tail.Offset(), tail.Consumed()
 		lines, reset, err := tail.Read()
-		if err != nil || len(lines) == 0 && !reset {
-			return
+		if reset {
+			start = 0
+		}
+		// Caught up with what the transcript held at the start: what
+		// follows is this run's own.
+		caughtUp := !ready && tail.Offset() >= until
+		if err != nil {
+			return false
+		}
+		if len(lines) == 0 && !reset && !caughtUp {
+			// A chunk inside a line longer than one read: progress all the
+			// same, so the final drain goes on.
+			return tail.Consumed() > took
 		}
 		t := tail
-		s.post(func() {
+		s.now(func() {
 			s.withLocalState(func() {
-				if ts.gen != gen || transcriptPath(tk, dir) != t.Path {
+				if ts.run != gen || transcriptPath(tk, dir) != t.Path {
 					return
 				}
 				if ts.tail != t || reset {
-					if reset || ts.tail != nil && ts.tail.Path != t.Path {
+					// A truncated transcript is read again from the start. A
+					// new one (/clear) goes on in the same conversation, as
+					// the resident host's does: the ledger takes its entries
+					// after those it has, and nothing it has is revised.
+					if reset {
 						ts.conv = termsess.NewConversation(program)
+					} else if ts.tail != nil && ts.tail.Path != t.Path {
+						ts.ledgerReady = true // all of the new file is this run's own
 					}
 					ts.tail = t
 				}
 				changed := false
+				off := start
 				for _, l := range lines {
 					if ts.conv.Feed(l) {
 						changed = true
 					}
+					off += int64(len(l)) + 1
+					if !ts.ledgerReady && off <= ts.ledgerUntil {
+						ts.ledgerFrom = len(ts.conv.Entries)
+					}
+				}
+				if !ts.ledgerReady && off >= ts.ledgerUntil {
+					ts.ledgerReady = true
 				}
 				if changed || reset {
 					s.showConversation(v, tk)
 					s.saveTerminalConversation(tk)
+					s.exportTerminal(v, tk)
 				} else if ts.conv.Unreadable() && ts.unreadable == "" {
 					// Lines none of which this version reads change no
 					// entry: say so and show the terminal.
@@ -752,11 +978,30 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 				}
 			})
 		})
+		return tail.Consumed() > took || reset
 	}
 	for {
 		select {
 		case <-stop:
-			read()
+			time.Sleep(e2eDelay("ALCOVE_E2E_FOLLOW_END_DELAY"))
+			// Everything the program wrote, not only the next chunk: a
+			// follower far behind needs several reads (bounded, as a
+			// transcript that keeps growing must not hold the end).
+			final = true
+			for n := 0; n < 256 && read(); n++ {
+			}
+			// After the last lines: approvals whose outcome the transcript
+			// never told, then the end of this run in the session ledger.
+			s.now(func() {
+				s.withLocalState(func() {
+					if ts.run != gen || ts.term != nil {
+						return // a new run started (its start gave up waiting)
+					}
+					s.resolvePending(v, tk)
+					s.flushPending(v, tk)
+					s.exportTerminalEnd(v, tk)
+				})
+			})
 			return
 		case <-tick.C:
 			read()
@@ -802,6 +1047,9 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 	case "UserPromptSubmit":
 		ts.sessionStarted = true
 		ts.needsTerminal, ts.why = false, ""
+		if tk.session.Status != "running" {
+			s.exportTerminalRunning(v, tk)
+		}
 		tk.session.Status = "running"
 		tk.meta.UpdatedAt = time.Now().UTC()
 		s.saveTask(v, tk)
@@ -809,9 +1057,14 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		h.Abstain()
 	case "Stop":
 		tk.session.Status = "idle"
+		// The turn is over: what the TUI waited on in the terminal (a
+		// permission or question answered there; its own notice of it may
+		// have come in before this) is done.
+		ts.needsTerminal, ts.why, ts.statusWaits = false, "", false
 		ts.lastStop = time.Now()
 		tk.meta.UpdatedAt = time.Now().UTC()
 		s.saveTask(v, tk)
+		s.exportTerminal(v, tk)
 		s.staleFiles(ts.dir)
 		ts.changesAt = time.Time{}
 		s.notifyTerminalRemote(v, tk, false)
@@ -859,7 +1112,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		reqID := "term-ask-" + newID()[:12]
 		a := &approval{runtimeID: "terminal:" + tk.meta.ID, answer: make(chan string, 1), cancel: make(chan struct{}),
 			req:  alrt.ApprovalRequest{RequestID: reqID, SessionID: tk.meta.ID, ToolName: tool, Reason: permissionReason(tool, p.Input)},
-			term: &termAsk{tk: tk, hook: h, tool: tool, input: p.Input, callID: h.Field("tool_use_id")}}
+			term: &termAsk{tk: tk, hook: h, tool: tool, input: p.Input, callID: h.Field("tool_use_id"), session: meta.RepoSession}}
 		v.approvals = append(v.approvals, a)
 		remoteReq := a.req
 		remoteReq.Reason = remotePermissionReason(meta.Program, tool, p.Input)
@@ -885,8 +1138,12 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 				}
 				s.post(func() { s.withLocalState(func() { s.terminalAnswered(v, tk, a, ans.Outcome, ans.DeviceName) }) })
 			case <-a.cancel:
+				// The card went (the program ended, or it was answered in
+				// the terminal); an answer a device already gave stands.
 				if finishRemote != nil {
-					finishRemote()
+					if ans, remoteWon := finishRemote(); remoteWon {
+						s.post(func() { s.withLocalState(func() { s.terminalAnswered(v, tk, a, ans.Outcome, ans.DeviceName) }) })
+					}
 				}
 			}
 		}()
@@ -911,7 +1168,7 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 	if device == "" {
 		device = s.localDeviceName()
 	}
-	d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: a.req.RequestID, Tool: ta.tool, Input: ta.input, Device: device}
+	d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: ta.session, RequestID: a.req.RequestID, Tool: ta.tool, Input: ta.input, Device: device}
 	switch out {
 	case alrt.AllowedOnce:
 		ta.hook.Answer(termsess.PermissionAnswer(true, ""))
@@ -928,7 +1185,7 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 		}
 		s.setTermView(v, tk, viewTerminal)
 		if ta.callID != "" {
-			tk.term.pending = append(tk.term.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, callID: ta.callID})
+			tk.term.pending = append(tk.term.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, callID: ta.callID, session: ta.session})
 			s.resolvePending(v, tk)
 			s.notifyTerminalRemote(v, tk, false)
 			return
@@ -937,8 +1194,7 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 		d.Outcome, d.AnsweredIn = "unknown", "terminal"
 	}
 	s.notifyTerminalRemote(v, tk, false)
-	rec := tk.term.rec
-	s.termWrite(func() { rec.Decide(d) })
+	s.termDecide(v, tk, d)
 }
 
 // termAsking reports whether a permission card of tk is open.
@@ -971,10 +1227,9 @@ func (s *Shell) resolvePending(v *wsView, tk *taskView) {
 			kept = append(kept, p)
 			continue
 		}
-		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
+		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: p.session, RequestID: p.reqID, Tool: p.tool,
 			Input: p.input, Outcome: outcome, AnsweredIn: "terminal", Device: s.localDeviceName()}
-		rec := ts.rec
-		s.termWrite(func() { rec.Decide(d) })
+		s.termDecide(v, tk, d)
 	}
 	ts.pending = kept
 }
@@ -997,7 +1252,7 @@ func permissionReason(tool string, input json.RawMessage) string {
 // the program's own notice of that.
 func (s *Shell) terminalAttention(v *wsView, tk *taskView, gen int, what string) {
 	ts := tk.term
-	if ts.gen != gen || ts.term == nil || tk.meta.Terminal.Program == termsess.Shell {
+	if ts.gen != gen || ts.term == nil || !termsess.Rich(tk.meta.Terminal.Program) {
 		return
 	}
 	if time.Since(ts.lastStop) < 2*time.Second || s.termAsking(v, tk) {
@@ -1029,6 +1284,9 @@ func (s *Shell) terminalStatus(v *wsView, tk *taskView, gen int, r progstatus.Re
 	}
 	switch r.State {
 	case progstatus.Working:
+		if tk.session.Status != "running" {
+			s.exportTerminalRunning(v, tk)
+		}
 		tk.session.Status = "running"
 		clear()
 	case progstatus.Blocked:
@@ -1044,8 +1302,14 @@ func (s *Shell) terminalStatus(v *wsView, tk *taskView, gen int, r progstatus.Re
 		}
 		ts.needsTerminal, ts.why, ts.statusWaits = true, clip(why, 200), true
 	default:
+		wasRunning := tk.session.Status == "running"
 		tk.session.Status = "idle"
 		clear()
+		if wasRunning {
+			// The turn's last lines may have been read while it still ran:
+			// the ledger takes the turn now, not at the next change.
+			s.exportTerminal(v, tk)
+		}
 	}
 }
 
@@ -1056,6 +1320,25 @@ func (s *Shell) terminalExited(v *wsView, tk *taskView, gen int, code int) {
 		return
 	}
 	s.endTerminal(v, tk, code)
+}
+
+// flushPending records the approvals answered in the terminal whose
+// outcome the transcript never told as unknown.
+func (s *Shell) flushPending(v *wsView, tk *taskView) {
+	ts := tk.term
+	for _, p := range ts.pending {
+		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: p.session, RequestID: p.reqID, Tool: p.tool,
+			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
+		s.termDecide(v, tk, d)
+	}
+	ts.pending = nil
+}
+
+// endTerminalByAlcove ends the session's program on Alcove's behalf: its
+// end is done in the ledger, whatever signal it took.
+func (s *Shell) endTerminalByAlcove(v *wsView, tk *taskView) {
+	tk.term.byAlcove = true
+	s.endTerminal(v, tk, -1)
 }
 
 // endTerminal records that the session's program ended with code, keeping
@@ -1083,9 +1366,24 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		ts.hooks.Close()
 		ts.hooks = nil
 	}
-	if ts.stop != nil {
-		close(ts.stop)
+	// The program's process gone: the terminal's output ending (term.Done)
+	// does not mean that.
+	gone := term.Done()
+	if ts.exited != nil {
+		gone = ts.exited()
+	}
+	if stop := ts.stop; stop != nil {
+		// Hanging up only signals the program: what it writes as it exits
+		// (its transcript's last lines, files) is there once it is gone,
+		// so the follower's last read waits for that (bounded).
 		ts.stop = nil
+		go func() {
+			select {
+			case <-gone:
+			case <-time.After(5 * time.Second):
+			}
+			close(stop)
+		}()
 	}
 	ts.needsTerminal, ts.why = false, ""
 	kept := v.approvals[:0]
@@ -1099,12 +1397,12 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	}
 	v.approvals = kept
 	dropTermQuestions(v, tk)
-	for _, p := range ts.pending {
-		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: p.reqID, Tool: p.tool,
-			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
-		s.termWrite(func() { rec.Decide(d) })
+	if !termsess.Rich(tk.meta.Terminal.Program) {
+		s.flushPending(v, tk) // no transcript to settle them from
 	}
-	ts.pending = nil
+	// Otherwise the transcript may still hold the outcome of an approval
+	// answered just before the program ended: followTranscript settles the
+	// pending ones after its last read.
 	meta := tk.meta.Terminal
 	meta.Exited, meta.ExitCode, meta.EndedAt = true, code, time.Now().UTC()
 	tk.session.Status = "idle"
@@ -1117,6 +1415,33 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 		s.App.BroadcastTerminalStateChanged("terminal.exited")
 	}
 	s.staleFiles(ts.dir)
+	if !termsess.Rich(tk.meta.Terminal.Program) {
+		// No transcript to follow to its end (a shell, an agent Alcove
+		// cannot read; followTranscript does this for the others). A
+		// hang-up only signals the program, which may still save files as
+		// it handles it: its diff is taken once it is gone (bounded),
+		// counted in followers so quitting waits for it.
+		// Done like an agent's follower: a restart waits for it.
+		run := ts.run
+		done := make(chan struct{})
+		ts.followDone = done
+		s.followers.Add(1)
+		go func() {
+			defer s.followers.Done()
+			defer close(done)
+			select {
+			case <-gone:
+			case <-time.After(5 * time.Second):
+			}
+			s.now(func() {
+				s.withLocalState(func() {
+					if ts.run == run && ts.term == nil {
+						s.exportTerminalEnd(v, tk)
+					}
+				})
+			})
+		}()
+	}
 	// A task it held (在终端里打开) is the task's again, once the program
 	// let go of the agent session.
 	go func() {
@@ -1137,7 +1462,8 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 // ALCOVE_E2E_HISTORY_SAVE_DELAY the save of an ended session's history.vt,
 // ALCOVE_E2E_WATCH_DELAY a raw-screen watch before it takes its turn,
 // ALCOVE_E2E_UNWATCH_DELAY an unwatch after it took its turn,
-// ALCOVE_E2E_CLOSE_CLEANUP_DELAY the cleanup after a closed connection.
+// ALCOVE_E2E_CLOSE_CLEANUP_DELAY the cleanup after a closed connection,
+// ALCOVE_E2E_FOLLOW_END_DELAY a transcript follower's last read.
 func e2eDelay(name string) time.Duration {
 	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(name))); err == nil && d > 0 {
 		return d
@@ -1212,7 +1538,7 @@ func (s *Shell) hangUp(v *wsView, tk *taskView) {
 	if tk.term == nil || tk.term.term == nil {
 		return
 	}
-	s.endTerminal(v, tk, -1)
+	s.endTerminalByAlcove(v, tk)
 }
 
 // setTermView switches the session's view and remembers it.
@@ -1281,18 +1607,30 @@ func (s *Shell) UpdateReady() string {
 // HangUpTerminals ends every running terminal session, keeping each one's
 // scrollback and record, before Alcove quits.
 func (s *Shell) HangUpTerminals() {
+	// From here the window's UI thread may be the one waiting below: what
+	// the followers post runs at once instead of queueing behind it.
+	s.quitting.Store(true)
 	s.stopAllTerminalWatchers()
 	s.mu.Lock()
 	s.withLocalState(func() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
 				if tk.term != nil && tk.term.term != nil {
-					s.endTerminal(v, tk, -1)
+					s.endTerminalByAlcove(v, tk)
 				}
 			}
 		}
 	})
 	s.mu.Unlock()
+	// Each follower reads its transcript a last time and exports the end of
+	// its session (counted in saves) before it returns; bounded, so a stuck
+	// read does not keep Alcove from quitting.
+	done := make(chan struct{})
+	go func() { s.followers.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+	}
 	s.saves.pending.Wait()
 }
 
@@ -1320,7 +1658,7 @@ func (s *Shell) hangUpWorkspace(v *wsView) {
 	}
 	for _, tk := range v.tasks {
 		if tk.term != nil && tk.term.term != nil {
-			s.endTerminal(v, tk, -1)
+			s.endTerminalByAlcove(v, tk)
 		}
 	}
 }

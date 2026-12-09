@@ -891,6 +891,7 @@ var capNames = map[string]string{
 	"workspace_task":      "请你选一个工作区来运行它的任务（每次都由你确认）",
 	"task_source":         "把任务推进任务面板，并接收你在面板上的改动",
 	"session_export":      "读取它管理的组织工作区里的会话（已在本机脱敏），上传到组织的会话仓库",
+	"code_delivery":       "替编码任务把它管理的组织工作区里的提交，用你本机的 git 凭据推到组织 Issue 的分支，并读 Issue 的交付状态",
 	"deep_link":           "处理 alcove:// 链接",
 	"policy_write":        "修改策略设置（例如关闭本地执行）",
 	"plugin_install":      "从插件市场安装和更新插件（每次都由你确认）",

@@ -45,7 +45,12 @@ type Task struct {
 	HeldBy string `json:"heldBy,omitempty"`
 	// Permission is the tier the task's executor runs at (ADR 0018): one of
 	// permission.Tiers; "" is permission.Workspace, what tasks did before.
-	Permission string    `json:"permission,omitempty"`
+	Permission string `json:"permission,omitempty"`
+	// HandedTo is the task another agent took this one over in (切换
+	// Agent 继续): the task takes no more input, the new one goes on in
+	// the same folder or worktree. HandedFrom is the other way round.
+	HandedTo   string    `json:"handedTo,omitempty"`
+	HandedFrom string    `json:"handedFrom,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
 }

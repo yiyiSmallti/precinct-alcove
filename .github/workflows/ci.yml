@@ -155,3 +155,15 @@ jobs:
           path: |
             ${{ runner.temp }}/alcove-dsh/*.log
             e2e/report/
+
+  # The resident host's terminal sessions on Windows (MyGo's pseudo-console).
+  windows-host-terminals:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: host terminal e2e
+        run: go test -tags e2e -count=1 -run TestHostTerminalWindows -v ./internal/app

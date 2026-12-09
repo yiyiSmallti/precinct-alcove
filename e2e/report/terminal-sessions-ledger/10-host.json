@@ -1,0 +1,74 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T14:29:17.45275Z",
+      "role": "user",
+      "seq": 1,
+      "text": "宿主第一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T14:29:17.45275Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "收到：宿主第一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T14:29:20.769507Z",
+      "role": "user",
+      "seq": 3,
+      "text": "等待 宿主",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T14:29:20.953042Z",
+      "role": "assistant",
+      "seq": 4,
+      "text": "收到：等待 宿主",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T14:29:21.09422Z",
+      "role": "user",
+      "seq": 5,
+      "text": "退出",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T14:29:21.09422Z",
+      "role": "assistant",
+      "seq": 6,
+      "text": "再见",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 6,
+  "manifest": {
+    "agentSessions": [
+      "e81e7688-fae0-41ba-9c3e-976728bf00b9",
+      "5c50d20a-8dbd-4bf2-ac09-eba0fa7e6e77"
+    ],
+    "endedAt": "2026-12-09T14:29:21.102938Z",
+    "executor": "claude",
+    "id": "cc8f29e9-43c0-433e-bdae-4913f7b929ca",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T14:29:16.451471Z",
+    "status": "failed",
+    "tasks": [
+      "term-ea390dd4787c4dbc"
+    ],
+    "title": "Claude Code",
+    "workspace": "24b06a073621"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

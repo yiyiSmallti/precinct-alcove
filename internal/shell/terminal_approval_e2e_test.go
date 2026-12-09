@@ -39,7 +39,7 @@ func TestWindowTerminalApprovalCorrelatesResults(t *testing.T) {
 	gen := 1
 	stop := make(chan struct{})
 	tk := &taskView{meta: tasks.Task{ID: id, Terminal: &tasks.Terminal{Program: termsess.Claude, RepoSession: "repo", Transcript: path}},
-		term:    &termState{term: &vterm.Terminal{}, gen: gen, dir: w.Dir, rec: rec, conv: termsess.NewConversation(termsess.Claude)},
+		term:    &termState{term: &vterm.Terminal{}, gen: gen, run: gen, dir: w.Dir, rec: rec, conv: termsess.NewConversation(termsess.Claude)},
 		session: events.NewSession(id)}
 	v := &wsView{ws: *w}
 	for _, payload := range []string{

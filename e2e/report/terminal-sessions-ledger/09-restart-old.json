@@ -1,0 +1,45 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T14:28:59.292043Z",
+      "role": "user",
+      "seq": 1,
+      "text": "卡住前一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T14:28:59.292043Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "收到：卡住前一句",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 2,
+  "manifest": {
+    "agentSessions": [
+      "56f064a4-a0fe-4bb1-887e-0212ab2a6df6"
+    ],
+    "endedAt": "2026-12-09T14:29:10.351984Z",
+    "executor": "claude",
+    "id": "302e6e3a-a971-4de5-879f-10b7946f281f",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T14:28:58.54116Z",
+    "status": "done",
+    "tasks": [
+      "term-a8fe42c8fbdd923c"
+    ],
+    "title": "卡住前一句",
+    "workspace": "24b06a073621"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

@@ -26,6 +26,13 @@
 //   - 命令: runs a command (a tool step with its output);
 //   - 退出: exits with code 3.
 //
+// With FAKE_TERM_HUP_LAST set, a hang-up (SIGHUP) writes, a second later,
+// a transcript line longer than one read of it and then a reply of that
+// text before exiting.
+//
+// "/clear" starts a new session as claude's does: a new session id, a new
+// transcript file, SessionStart with source "clear", and no turn.
+//
 // A question (提问) answered by the hook (PreToolUse's updatedInput with
 // answers, ADR 0014 phase 2) is not asked in the terminal; the answers go
 // to <name>.input as "ANSWER {...}". Image paths pasted before a message
@@ -73,6 +80,11 @@ var (
 
 func main() {
 	name = filepath.Base(os.Args[0])
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		// As the real programs do (the agent page asks): no session.
+		fmt.Println("1.0.0 (fake " + name + ")")
+		return
+	}
 	cwd, _ = os.Getwd()
 	appendFile(name+".pid", fmt.Sprintf("%d\n", os.Getpid()))
 	args := os.Args[1:]
@@ -111,7 +123,16 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
-		<-sig
+		if <-sig == syscall.SIGHUP && os.Getenv("FAKE_TERM_HUP_LAST") != "" {
+			// Hung up: a second later the transcript takes a line longer
+			// than one read of it (9 MiB) and then a last reply, as an
+			// agent saving its session on its way out.
+			time.Sleep(time.Second)
+			writeLine(map[string]any{"type": "file-history-snapshot", "messageId": uuid(), "snapshot": strings.Repeat("x", 9<<20)})
+			writeAssistant(os.Getenv("FAKE_TERM_HUP_LAST"))
+			appendFile(name+".input", "HUP-LAST\n")
+		}
+		close(hupDone)
 		exit(0)
 	}()
 	if print {
@@ -193,6 +214,16 @@ func main() {
 			line = nil
 			appendFile(name+".input", "SUBMIT "+text+"\n")
 			out("\r\n")
+			if strings.TrimSpace(text) == "/clear" && name != "codex" {
+				tmu.Lock()
+				tfile.Close()
+				sid, last, trans = uuid(), "", ""
+				tmu.Unlock()
+				openTranscript(false)
+				hook("SessionStart", map[string]any{"source": "clear"})
+				out("> ")
+				continue
+			}
 			if strings.TrimSpace(text) != "" {
 				if code, quit := turn(text, in); quit {
 					out("\x1b[?2004l")
@@ -341,7 +372,12 @@ func turn(text string, in chan byte) (code int, quit bool) {
 			appendFile(name+".decisions", "terminal="+behavior+"\n")
 			out("%s\r\n", behavior)
 		}
-		writeResult(call, "Bash", behavior == "allow", map[bool]string{true: "removed build/", false: "The user doesn't want to proceed with this tool use. The tool use was rejected."}[behavior == "allow"])
+		if behavior == "allow" || name == "codex" {
+			writeResult(call, "Bash", behavior == "allow", map[bool]string{true: "removed build/", false: "The user doesn't want to proceed with this tool use. The tool use was rejected."}[behavior == "allow"])
+		} else {
+			claudeLineWith("user", []any{map[string]any{"type": "tool_result", "tool_use_id": call, "content": "The user doesn't want to proceed with this tool use. The tool use was rejected.", "is_error": true}},
+				map[string]any{"toolDenialKind": "user-rejected"})
+		}
 	}
 	if strings.Contains(text, "提问") {
 		input := map[string]any{"questions": []any{map[string]any{"question": "红色还是蓝色？", "header": "颜色", "multiSelect": false,
@@ -455,9 +491,19 @@ func writeLine(v any) {
 }
 
 func claudeLine(typ string, content any) {
+	claudeLineWith(typ, content, nil)
+}
+
+// claudeLineWith writes a line carrying extra top-level fields, as
+// Claude Code marks a refused tool result with toolDenialKind.
+func claudeLineWith(typ string, content any, extra map[string]any) {
 	id := uuid()
-	writeLine(map[string]any{"type": typ, "uuid": id, "parentUuid": last, "sessionId": sid, "cwd": cwd, "isSidechain": false,
-		"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": typ, "content": content}})
+	v := map[string]any{"type": typ, "uuid": id, "parentUuid": last, "sessionId": sid, "cwd": cwd, "isSidechain": false,
+		"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": typ, "content": content}}
+	for k, x := range extra {
+		v[k] = x
+	}
+	writeLine(v)
 	last = id
 }
 
@@ -657,7 +703,19 @@ func holder(what string) {
 var exitOnce sync.Once
 
 // exit notes the end of the hold, then exits.
+// hupDone is closed once the signal handler is through with what it
+// writes.
+var hupDone = make(chan struct{})
+
 func exit(code int) {
+	if os.Getenv("FAKE_TERM_HUP_LAST") != "" {
+		// The input ending (the terminal closed) comes with the hang-up:
+		// what the handler writes goes first (bounded).
+		select {
+		case <-hupDone:
+		case <-time.After(5 * time.Second):
+		}
+	}
 	exitOnce.Do(func() { holder("end") })
 	os.Exit(code)
 }

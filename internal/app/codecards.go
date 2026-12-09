@@ -353,7 +353,7 @@ func (a *App) flushHandIdle(ctx context.Context) {
 // handIdleHome is the home hearing that an executor of one of its cards
 // ended a turn on device: the brain gets it as that session's idle.
 func (a *App) handIdleHome(device string, req mesh.HandIdleRequest) error {
-	c, err := a.Board.Get(req.CardID)
+	c, err := a.homeCardGet(req.CardID)
 	if err != nil || c.Assignee != req.BotID || c.Hand == nil || c.Hand.Device != device {
 		return errCard("卡片 %s 的手不在这台设备上", req.CardID)
 	}
@@ -539,7 +539,7 @@ func (a *App) cardExec(plugin, ws, sid string) (board.Card, bool) {
 	if !a.Sidecars.IsBotsBrain(plugin) {
 		return board.Card{}, false
 	}
-	cards, _ := a.Board.List()
+	cards, _ := a.homeCardList()
 	for _, c := range cards {
 		if c.Hand == nil {
 			continue

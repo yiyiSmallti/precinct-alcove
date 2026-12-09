@@ -1,0 +1,44 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T14:29:25.416256Z",
+      "role": "user",
+      "seq": 1,
+      "text": "崩溃后一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T14:29:25.416256Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "收到：崩溃后一句",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 2,
+  "manifest": {
+    "agentSessions": [
+      "bd6affb8-ac7f-423a-8439-fd69e7e721a2"
+    ],
+    "executor": "claude",
+    "id": "55671e39-2f9c-4b5a-acd1-399ce41d869e",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T14:29:24.372202Z",
+    "status": "idle",
+    "tasks": [
+      "term-3519fc4e95e92ec1"
+    ],
+    "title": "崩溃前一句",
+    "workspace": "24b06a073621"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

@@ -17,7 +17,9 @@ type Settings struct {
 	Dir string
 	// Defaults resolves effective values by namespace at read time.
 	Defaults map[string]func(json.RawMessage) json.RawMessage
-	mu       sync.Mutex
+	// Written, when set, is told each namespace written, after the write.
+	Written func(ns string)
+	mu      sync.Mutex
 }
 
 // MaxSettingsSize bounds one namespace's value.
@@ -63,6 +65,16 @@ func (s *Settings) Write(ns string, v json.RawMessage) error {
 	if len(v) > MaxSettingsSize {
 		return fmt.Errorf("settings value over %d bytes", MaxSettingsSize)
 	}
+	if err := s.write(ns, v); err != nil {
+		return err
+	}
+	if s.Written != nil {
+		s.Written(ns)
+	}
+	return nil
+}
+
+func (s *Settings) write(ns string, v json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {

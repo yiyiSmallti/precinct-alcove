@@ -1,0 +1,52 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T14:29:26.382293Z",
+      "role": "user",
+      "seq": 1,
+      "text": "挂断前一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T14:29:26.382293Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "收到：挂断前一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T14:29:27.460712Z",
+      "role": "assistant",
+      "seq": 3,
+      "text": "临走前一句",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 3,
+  "manifest": {
+    "agentSessions": [
+      "eb351df0-28a2-4b00-aebd-491182f3464e"
+    ],
+    "endedAt": "2026-12-09T14:29:27.479147Z",
+    "executor": "claude",
+    "id": "415c28ed-7eaa-447f-8e6f-4514ca21a763",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T14:29:25.631636Z",
+    "status": "done",
+    "tasks": [
+      "term-6b7470c569698cca"
+    ],
+    "title": "挂断前一句",
+    "workspace": "24b06a073621"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

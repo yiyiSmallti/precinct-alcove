@@ -92,7 +92,11 @@ public struct TaskMeta: Codable, Sendable, Identifiable, Equatable {
     /// The task's permission tier, or Index mode (Permission.tiers); nil
     /// and "" are 工作区内放行.
     public var permission: String?
+    /// The task that took this one over (切换 Agent 继续 on the desktop):
+    /// set, it takes no more input; "-" while the handover is under way.
+    public var handedTo: String?
 
+    public var isHandedOff: Bool { !(handedTo ?? "").isEmpty }
     public var runtimeKind: String { (runtime ?? "").isEmpty ? "dsh" : runtime! }
     public var isTerminal: Bool { terminal != nil || runtime == "terminal" }
     /// Whether Index carries the task out, so it takes Index's modes.

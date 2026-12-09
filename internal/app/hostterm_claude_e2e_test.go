@@ -9,7 +9,8 @@ package app
 //
 // Failure modes: the conversation only shows once the session ended; the
 // request falls back to the terminal while a window could answer; the
-// window's answer does not reach the program.
+// window's answer does not reach the program; the decision names the host
+// instead of the device that answered.
 
 import (
 	"context"
@@ -140,7 +141,8 @@ func TestHostTerminalClaude(t *testing.T) {
 		return strings.Contains(string(b), "hook=allow")
 	})
 	wait("the turn after the answer", func() bool { return said("收到：权限 清一下") })
-	if b, _ := os.ReadFile(filepath.Join(a.TerminalDir(sid), "decisions.jsonl")); !strings.Contains(string(b), `"outcome":"allow"`) || !strings.Contains(string(b), `"answeredIn":"alcove"`) {
+	if b, _ := os.ReadFile(filepath.Join(a.TerminalDir(sid), "decisions.jsonl")); !strings.Contains(string(b), `"outcome":"allow"`) || !strings.Contains(string(b), `"answeredIn":"alcove"`) ||
+		!strings.Contains(string(b), `"device":"本机窗口"`) { // the device that answered, not the host
 		t.Fatalf("the decision is not kept: %s", b)
 	}
 
