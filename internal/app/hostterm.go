@@ -1,0 +1,232 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	vterm "github.com/egoist/mygo/plugins/terminal"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
+)
+
+// HostTerminals runs terminal sessions in the resident host itself (ADR 0017
+// 第 2 期 决定 4): the pseudo-terminal, the program and its hooks live as long
+// as the host, not a window. Windows and phones see them through
+// TerminalHost, as they see a window's. It is the host's side only: the
+// conversation view and the approval cards are read from the session's
+// records by whoever shows it.
+type HostTerminals struct {
+	a        *App
+	mu       sync.Mutex
+	sessions map[string]*hostTerm // by session id
+}
+
+type hostTerm struct {
+	ws, id, program string
+	term            *vterm.Terminal
+	hooks           *termsess.Server
+	status          string // running | idle | waiting | exited
+	why             string
+	exitCode        int
+	exited          bool
+}
+
+// NewHostTerminals is the host's terminal sessions, set as App.Terminals.
+func NewHostTerminals(a *App) *HostTerminals {
+	return &HostTerminals{a: a, sessions: map[string]*hostTerm{}}
+}
+
+// Start opens a terminal session running program (claude, codex, shell) in
+// workspace wsID and returns its id.
+func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string, error) {
+	if !progstatus.Supported {
+		return "", errors.New("这台电脑上的 Alcove 宿主还不能跑终端会话")
+	}
+	if why := h.a.TerminalCheck(ctx, wsID, program); why != "" {
+		return "", errors.New(why)
+	}
+	w, err := h.a.Workspaces.Find(wsID)
+	if err != nil {
+		return "", err
+	}
+	if program != termsess.Shell && termsess.Find(ctx, program) == "" {
+		return "", errors.New("登录 shell 里找不到 " + program)
+	}
+	id := "term-" + shortRandHex(8)
+	dir := h.a.TerminalDir(id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle"}
+	server, err := termsess.Listen(dir, func(hk *termsess.Hook) { h.hook(t, hk) })
+	if err != nil {
+		return "", err
+	}
+	node, hookFile, _ := h.a.TerminalHook()
+	l := termsess.Launch{Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
+		SettingsFile: filepath.Join(dir, termsess.SettingsName)}
+	if program == termsess.Claude && hookFile != "" {
+		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
+			server.Close()
+			return "", err
+		}
+	}
+	conn, err := progstatus.NewConn(l.Command(), w.Dir, l.Env(), func(r progstatus.Report) { h.report(t, r) })
+	if err != nil {
+		server.Close()
+		return "", err
+	}
+	term, err := vterm.New(vterm.Options{Conn: conn, OnExit: func(int) { h.exited(t, conn.ExitCode()) }})
+	if err != nil {
+		conn.Close()
+		server.Close()
+		return "", err
+	}
+	t.term, t.hooks = term, server
+	now := time.Now().UTC()
+	meta := tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
+		Terminal: &tasks.Terminal{Program: program, RepoSession: shortRandHex(16)}, CreatedAt: now, UpdatedAt: now}
+	if err := h.a.Tasks.Put(wsID, meta); err != nil {
+		term.Close()
+		server.Close()
+		return "", err
+	}
+	h.mu.Lock()
+	h.sessions[id] = t
+	h.mu.Unlock()
+	h.a.BroadcastTerminalStateChanged("terminal.created")
+	return id, nil
+}
+
+func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
+	h.mu.Lock()
+	switch hk.Event {
+	case "UserPromptSubmit":
+		t.status, t.why = "running", ""
+	case "Stop":
+		t.status = "idle"
+	case "Notification":
+		if hk.Field("notification_type") != "idle_prompt" {
+			t.status, t.why = "waiting", hk.Field("message")
+		}
+	}
+	h.mu.Unlock()
+	hk.Abstain()
+	h.push(t)
+}
+
+func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
+	h.mu.Lock()
+	if t.program == termsess.Claude {
+		h.mu.Unlock()
+		return // its hooks say it, and more
+	}
+	switch r.State {
+	case progstatus.Working:
+		t.status, t.why = "running", ""
+	case progstatus.Blocked:
+		t.status, t.why = "waiting", r.Message
+	default:
+		t.status, t.why = "idle", ""
+	}
+	h.mu.Unlock()
+	h.push(t)
+}
+
+func (h *HostTerminals) exited(t *hostTerm, code int) {
+	h.mu.Lock()
+	t.exited, t.exitCode, t.status = true, code, "exited"
+	if t.hooks != nil {
+		t.hooks.Close()
+	}
+	h.mu.Unlock()
+	if meta, ok := h.a.Tasks.Get(t.ws, t.id); ok && meta.Terminal != nil {
+		meta.Terminal.Exited, meta.Terminal.ExitCode, meta.Terminal.EndedAt = true, code, time.Now().UTC()
+		h.a.Tasks.Put(t.ws, meta)
+	}
+	h.push(t)
+}
+
+func (h *HostTerminals) info(t *hostTerm) mesh.TerminalSessionInfo {
+	return mesh.TerminalSessionInfo{WorkspaceID: t.ws, SessionID: t.id, Program: t.program, Status: t.status,
+		Alive: !t.exited, Ready: !t.exited, NeedsTerminal: t.status == "waiting", Why: t.why}
+}
+
+func (h *HostTerminals) push(t *hostTerm) {
+	h.mu.Lock()
+	info := h.info(t)
+	h.mu.Unlock()
+	h.a.BroadcastTerminalUpdate(t.ws, t.id, info, nil)
+}
+
+// RemoteTerminalInfos implements TerminalHost.
+func (h *HostTerminals) RemoteTerminalInfos() []mesh.TerminalSessionInfo {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []mesh.TerminalSessionInfo
+	for _, t := range h.sessions {
+		out = append(out, h.info(t))
+	}
+	return out
+}
+
+// RemoteTerminalSnapshot implements TerminalHost: the saved conversation.
+func (h *HostTerminals) RemoteTerminalSnapshot(_, sessionID string) (events.Snapshot, bool) {
+	return h.a.LoadTerminalConversation(sessionID)
+}
+
+// RemoteTerminalSend implements TerminalHost: text as a bracketed paste,
+// then Enter, as a window sends it.
+func (h *HostTerminals) RemoteTerminalSend(_ context.Context, _, sessionID, text string) error {
+	h.mu.Lock()
+	t := h.sessions[sessionID]
+	h.mu.Unlock()
+	if t == nil || t.exited {
+		return errors.New("终端会话不在运行")
+	}
+	t.term.Paste(text)
+	time.Sleep(40 * time.Millisecond)
+	t.term.Send([]byte("\r"))
+	return nil
+}
+
+// RemoteTerminalStop implements TerminalHost: hangs the program up.
+func (h *HostTerminals) RemoteTerminalStop(_ context.Context, _, sessionID string) (bool, error) {
+	h.mu.Lock()
+	t := h.sessions[sessionID]
+	h.mu.Unlock()
+	if t == nil || t.exited {
+		return false, nil
+	}
+	t.term.Close()
+	return true, nil
+}
+
+// RemoteTerminalWatch implements TerminalHost; the host's screens are not
+// mirrored yet.
+func (h *HostTerminals) RemoteTerminalWatch(context.Context, string, string, string, bool) (mesh.TerminalWatchResponse, error) {
+	return mesh.TerminalWatchResponse{}, errors.New("宿主上的终端画面还不能远程看")
+}
+
+// HangUp ends every running session, when the host stops.
+func (h *HostTerminals) HangUp() {
+	h.mu.Lock()
+	var ts []*hostTerm
+	for _, t := range h.sessions {
+		if !t.exited {
+			ts = append(ts, t)
+		}
+	}
+	h.mu.Unlock()
+	for _, t := range ts {
+		t.term.Close()
+	}
+}
