@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -153,6 +154,9 @@ type CardInput struct {
 	ParentID    string     `json:"parentId,omitempty"`
 	WorkspaceID string     `json:"workspaceId,omitempty"`
 	Due         *time.Time `json:"due,omitempty"`
+	// Project: the organisation's Index hands a code Issue on (ADR 0011
+	// C5); the card runs in the workspace that holds its repository.
+	Project *board.Project `json:"project,omitempty"`
 }
 
 // CardUpdate is a brain's change of a card: the state its Ticket is in, an
@@ -1489,6 +1493,28 @@ func (p *plugin) enqueue(fn func()) {
 			next()
 		}
 	}()
+}
+
+// CodeDelivery calls the onCodeDelivery of the plugin that owns an
+// organisation workspace (code_delivery capability, ADR 0011 C5): it pushes
+// a coding task's worktree to the Issue's generation branch with the
+// member's own git credentials, or reads the Issue's delivery.
+func (m *Manager) CodeDelivery(ctx context.Context, plugin string, params, out any) error {
+	p := m.get(plugin)
+	if p == nil {
+		return ErrNotRunning
+	}
+	p.mu.Lock()
+	granted := p.caps["code_delivery"]
+	p.mu.Unlock()
+	if !granted {
+		return fmt.Errorf("%w: %s did not declare code_delivery", ErrNotPermitted, plugin)
+	}
+	c := p.conn()
+	if c == nil {
+		return ErrNotRunning
+	}
+	return c.Call(ctx, "onCodeDelivery", params, out)
 }
 
 // UIAction forwards a click or form submit on a contribution to its owner.

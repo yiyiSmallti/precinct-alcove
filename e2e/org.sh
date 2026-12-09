@@ -5,7 +5,8 @@
 # 插件。假的：两个模型提供方、企业微信；云沙盒编排默认也是假的，云端任务一段记为没验。
 # ALCOVE_E2E_SANDBOX=1 时云端任务跑在真实沙盒里（Cloister 的编排服务，containerd，沙盒里是它的替身 runner）：
 # 云要 root，经 sudo 起（要免密 sudo、containerd 在 CONTAINERD_ADDRESS，默认 /run/containerd/containerd.sock）。
-# 写出 e2e/report/org-chain.md。
+# 再另起一朵带替身 Gitea 的云（CLOISTER_E2E_GITEA=1）跑 TestOrgCode：组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）。
+# 写出 e2e/report/org-chain.md、e2e/report/org-code.md。ALCOVE_E2E_ORG_ONLY=code 时只跑后一段。
 #
 # 用法：e2e/org.sh        要 DATABASE_URL（一个能 CREATE DATABASE 的 Postgres）、go、node ≥ 22.18、pnpm
 #   DOVETAIL_DIR、CLOISTER_DIR、GATEHOUSE_DIR   三个仓库的检出，默认是本仓库旁边的 precinct-*；
@@ -21,15 +22,20 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d)
 CLOUD_PID=""
+CLOUD_LOG=/dev/null
 # 带真实沙盒时云是 root 的进程：查它在不在、停它都得经 sudo。
 SUDO=""; [ "${ALCOVE_E2E_SANDBOX:-}" = 1 ] && SUDO=sudo
 alive() { ps -p "$CLOUD_PID" >/dev/null 2>&1; }
-cleanup() {
-  rc=$?
+stop_cloud() {
   if [ -n "$CLOUD_PID" ] && alive; then
     $SUDO kill -TERM "$CLOUD_PID" 2>/dev/null || true
     wait "$CLOUD_PID" 2>/dev/null || true
   fi
+  CLOUD_PID=""
+}
+cleanup() {
+  rc=$?
+  stop_cloud
   rm -rf "$W"
   exit "$rc"
 }
@@ -52,6 +58,20 @@ CLOISTER=$(repo "${CLOISTER_DIR:-}" precinct-cloister CLOISTER_DIR)
 GATEHOUSE=$(repo "${GATEHOUSE_DIR:-}" precinct-gatehouse GATEHOUSE_DIR)
 [ -d "$CLOISTER/node_modules" ] || fail "precinct-cloister has no node_modules: run npm ci there first"
 
+# 宿主版本：测试按 mygo.json 的版本起 Alcove。兄弟仓库同名分支里的插件可能已经要「这个分支合并后发的版本」
+# （合并到 main 自动发下一个修订号），这时按那个版本起，别的情况照旧按 mygo.json，要的更高就直接失败。
+if [ -z "${ALCOVE_E2E_ALCOVE_VERSION:-}" ]; then
+  cur=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$ROOT/mygo.json" | head -1)
+  next=$(echo "$cur" | awk -F. '{printf "%d.%d.%d", $1, $2, $3+1}')
+  for pj in "$DOVETAIL/plugins/alcove/daily/package.json" "$DOVETAIL/plugins/alcove/cloister/package.json"; do
+    min=$(sed -n 's/^ *"host": *">=\([0-9.]*\).*/\1/p' "$pj" | head -1)
+    [ -z "$min" ] || [ "$min" = "$cur" ] || [ "$(printf '%s\n%s\n' "$min" "$cur" | sort -V | tail -1)" = "$cur" ] && continue
+    [ "$min" = "$next" ] || fail "$pj 要 Alcove >=$min，这个分支是 $cur，合并后发的是 $next"
+    export ALCOVE_E2E_ALCOVE_VERSION="$next"
+  done
+  [ -n "${ALCOVE_E2E_ALCOVE_VERSION:-}" ] && printf '\n== 插件要 Alcove %s（这个分支合并后发的版本），宿主按 %s 起\n' "$next" "$next"
+fi
+
 printf '\n== 打插件包、构建网关（%s）\n' "$DOVETAIL"
 (cd "$DOVETAIL" && go build -o "$W/dovetail" ./registry/cli)
 # 赋值与 export 分开写：`export X=$(cmd)` 的退出码是 export 的，cmd 失败会被吞掉，留下一个空路径；
@@ -73,37 +93,55 @@ export ALCOVE_E2E_GATEHOUSE="$W/gatehouse" ALCOVE_E2E_GATEHOUSE_CLOISTER="$W/gat
 printf '\n== 编译 e2e\n'
 (cd "$ROOT" && go test -tags e2e -c -o "$W/e2e.test" ./e2e/)
 
-printf '\n== 起 Cloister（%s）\n' "$CLOISTER"
-PORT=$("$ALCOVE_E2E_NODE" -e 's=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
-export ALCOVE_E2E_GATEWAY_LISTEN="127.0.0.1:$PORT"
 npm install --prefix "$W/cloud-dsh" --no-audit --no-fund --silent @deepseek-ai/dsh@0.2.1-rc.5
 DSH_MODULES="$W/cloud-dsh/node_modules"
-# 云端的引擎闲 10 秒就退：本机设的提醒在云端到点时没有引擎在跑，云端自己发出（引擎还没听说），切回本机时要先交给引擎。
-# 云端的引擎装的是上面打好的 daily 包（以 root 起的云不在调用者的检出里构建）。
-CLOUD_ENV=(CLOISTER_E2E_GATEWAY_URL="http://127.0.0.1:$PORT" CLOISTER_E2E_ENGINE=1 CLOISTER_E2E_DAILY_IDLE_S=10 DOVETAIL_DIR="$DOVETAIL" DSH_NODE_MODULES="$DSH_MODULES" CLOISTER_E2E_DAILY_TGZ="$CLOUD_DAILY")
-if [ -n "$SUDO" ]; then
-  # sudo 不带调用者的环境：要的变量逐个交过去（HOME 不交，root 的 Go 与 npm 缓存不写进调用者的家目录）。
-  CLOUD_ENV+=(CLOISTER_E2E_SANDBOX=1 "PATH=$PATH" "DATABASE_URL=$DATABASE_URL" "CONTAINERD_ADDRESS=${CONTAINERD_ADDRESS:-/run/containerd/containerd.sock}")
-  [ -n "${GOTOOLCHAIN:-}" ] && CLOUD_ENV+=("GOTOOLCHAIN=$GOTOOLCHAIN")
-  [ -n "${CLOISTER_E2E_LOG_DIR:-}" ] && CLOUD_ENV+=("CLOISTER_E2E_LOG_DIR=$CLOISTER_E2E_LOG_DIR")
-  (cd "$CLOISTER" && exec sudo env "${CLOUD_ENV[@]}" node e2e/serve.ts "$W/cloud.env") >"$W/cloud.log" 2>&1 &
-else
-  (cd "$CLOISTER" && exec env "${CLOUD_ENV[@]}" node e2e/serve.ts "$W/cloud.env") >"$W/cloud.log" 2>&1 &
-fi
-CLOUD_PID=$!
-# 先要把 daily 包装进 bot 的 daily profile。
-for _ in $(seq 3000); do
-  [ -f "$W/cloud.env" ] && break
-  alive || { tail -30 "$W/cloud.log" >&2; fail "the cloud did not start"; }
-  sleep 0.1
-done
-[ -f "$W/cloud.env" ] || { tail -30 "$W/cloud.log" >&2; fail "the cloud did not come up in 5 minutes"; }
-# shellcheck disable=SC1091
-. "$W/cloud.env"
-
-printf '\n== 跑整链（网关 %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN"
-# 失败时也要往下走：pipefail 加 set -e 会在管道失败时直接退出，云端的日志就打不出来了。
+# start_cloud <dir> [VAR=value...]：在 <dir> 下起一朵云，等它写出 <dir>/cloud.env 并读进来；每朵云一个新的网关端口。
+start_cloud() {
+  local dir=$1; shift
+  mkdir -p "$dir"
+  printf '\n== 起 Cloister（%s，%s）\n' "$CLOISTER" "$*"
+  PORT=$("$ALCOVE_E2E_NODE" -e 's=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+  export ALCOVE_E2E_GATEWAY_LISTEN="127.0.0.1:$PORT"
+  # 云端的引擎闲 10 秒就退：本机设的提醒在云端到点时没有引擎在跑，云端自己发出（引擎还没听说），切回本机时要先交给引擎。
+  # 云端的引擎装的是上面打好的 daily 包（以 root 起的云不在调用者的检出里构建）。
+  CLOUD_ENV=(CLOISTER_E2E_GATEWAY_URL="http://127.0.0.1:$PORT" CLOISTER_E2E_ENGINE=1 CLOISTER_E2E_DAILY_IDLE_S=10 DOVETAIL_DIR="$DOVETAIL" DSH_NODE_MODULES="$DSH_MODULES" CLOISTER_E2E_DAILY_TGZ="$CLOUD_DAILY" "$@")
+  if [ -n "$SUDO" ]; then
+    # sudo 不带调用者的环境：要的变量逐个交过去（HOME 不交，root 的 Go 与 npm 缓存不写进调用者的家目录）。
+    CLOUD_ENV+=(CLOISTER_E2E_SANDBOX=1 "PATH=$PATH" "DATABASE_URL=$DATABASE_URL" "CONTAINERD_ADDRESS=${CONTAINERD_ADDRESS:-/run/containerd/containerd.sock}")
+    [ -n "${GOTOOLCHAIN:-}" ] && CLOUD_ENV+=("GOTOOLCHAIN=$GOTOOLCHAIN")
+    [ -n "${CLOISTER_E2E_LOG_DIR:-}" ] && CLOUD_ENV+=("CLOISTER_E2E_LOG_DIR=$CLOISTER_E2E_LOG_DIR")
+    (cd "$CLOISTER" && exec sudo env "${CLOUD_ENV[@]}" node e2e/serve.ts "$dir/cloud.env") >"$dir/cloud.log" 2>&1 &
+  else
+    (cd "$CLOISTER" && exec env "${CLOUD_ENV[@]}" node e2e/serve.ts "$dir/cloud.env") >"$dir/cloud.log" 2>&1 &
+  fi
+  CLOUD_PID=$!
+  CLOUD_LOG="$dir/cloud.log"
+  # 先要把 daily 包装进 bot 的 daily profile。
+  for _ in $(seq 3000); do
+    [ -f "$dir/cloud.env" ] && break
+    alive || { tail -30 "$CLOUD_LOG" >&2; fail "the cloud did not start"; }
+    sleep 0.1
+  done
+  [ -f "$dir/cloud.env" ] || { tail -30 "$CLOUD_LOG" >&2; fail "the cloud did not come up in 5 minutes"; }
+  # shellcheck disable=SC1090
+  . "$dir/cloud.env"
+}
+# run_test <name>：跑一个测试，只认它真的跑过并通过（测试缺东西时跳过，跳过的退出码也是 0）。
+run_test() {
+  # 失败时也要往下走：pipefail 加 set -e 会在管道失败时直接退出，云端的日志就打不出来了。
+  (cd "$ROOT/e2e" && "$W/e2e.test" -test.run "^$1\$" -test.count=1 -test.v) 2>&1 | tee "$W/$1.log" || true
+  grep -q -- "^--- PASS: $1" "$W/$1.log" || { tail -150 "$CLOUD_LOG" >&2; [ -n "${ALCOVE_E2E_DUMP:-}" ] && mkdir -p "$ALCOVE_E2E_DUMP" && cp "$CLOUD_LOG" "$ALCOVE_E2E_DUMP/$1-cloud.log"; fail "$1 did not run to a pass (skipped or not run)"; }
+}
 device_env
-(cd "$ROOT/e2e" && "$W/e2e.test" -test.run '^TestOrgChain$' -test.count=1 -test.v) 2>&1 | tee "$W/test.log" || true
-# 测试自己会在缺东西时跳过，跳过的退出码也是 0：这里只认它真的跑过并通过。
-grep -q -- '^--- PASS: TestOrgChain' "$W/test.log" || { tail -150 "$W/cloud.log" >&2; fail "TestOrgChain did not run to a pass (skipped or not run)"; }
+
+if [ "${ALCOVE_E2E_ORG_ONLY:-}" != code ]; then
+  start_cloud "$W/chain"
+  printf '\n== 跑整链（网关 %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN"
+  run_test TestOrgChain
+  stop_cloud
+fi
+
+# 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）：另起一朵带替身 Gitea 的云。
+start_cloud "$W/code" CLOISTER_E2E_GITEA=1
+printf '\n== 跑组织代码类 Issue（网关 %s，Gitea %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN" "$CLOISTER_E2E_GITEA"
+run_test TestOrgCode

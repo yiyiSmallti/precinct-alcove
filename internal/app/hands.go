@@ -210,7 +210,7 @@ func (a *App) hostOpen(ctx context.Context, home, homeName string, req mesh.Sand
 		}
 	}
 	if req.Workspace != "" {
-		if w, err := a.Workspaces.Find(req.Workspace); err != nil || w.OwnerName() != workspace.Personal {
+		if w, err := a.Workspaces.Find(req.Workspace); err != nil || !a.handWorkspace(w, home, req.BotID) {
 			return mesh.SandboxOpenResponse{}, errCard("工作区 %s 不在这台设备上", req.Workspace)
 		}
 	}
@@ -432,7 +432,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 		return mesh.TaskStartResponse{}, errCard("这台设备没有可用的执行者 %s", req.Executor)
 	}
 	w, err := a.Workspaces.Find(req.WorkspaceID)
-	if err != nil || w.OwnerName() != workspace.Personal {
+	if err != nil || !a.handWorkspace(w, home, h.BotID) {
 		return mesh.TaskStartResponse{}, errCard("工作区 %s 不在这台设备上", req.WorkspaceID)
 	}
 	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
@@ -494,6 +494,18 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 		out.WorktreePath = wt.Path
 	}
 	return out, nil
+}
+
+// handWorkspace reports whether the hand of bot, whose home is home, may
+// work in w: a personal bot only in personal workspaces (design 8), the
+// coding bot's organisation instance only in a workspace an organisation's
+// plugin owns (an Issue's repository, ADR 0011 C5), and only for this
+// device itself: no other device's bot reaches an organisation workspace.
+func (a *App) handWorkspace(w *workspace.Workspace, home, bot string) bool {
+	if bot == OrgCodeID {
+		return home == a.Identity.ID && w.OwnerName() != workspace.Personal
+	}
+	return w.OwnerName() == workspace.Personal
 }
 
 func (a *App) runtimeOf(k alrt.Key) (alrt.Info, bool) {
@@ -637,7 +649,7 @@ func (a *App) handEnded(card, device, reason string) {
 	unlock := a.lockCard(card)
 	defer unlock()
 	var execs []board.HandExec
-	_, _ = a.Board.Update(card, func(c *board.Card) error {
+	_, _ = a.homeCardUpdate(card, func(c *board.Card) error {
 		if c.Hand == nil || c.Hand.Device != device {
 			return nil
 		}
@@ -714,11 +726,11 @@ func (a *App) StopFromBanner(ctx context.Context, card string) error {
 
 // cardForHand is a card of bot b kept here, still open.
 func (a *App) cardForHand(botID, cardID string) (board.Card, bots.Bot, error) {
-	b, err := a.Bots.Get(botID)
+	b, err := a.handBot(botID)
 	if err != nil {
 		return board.Card{}, bots.Bot{}, errCard("bot %q 不在本机", botID)
 	}
-	c, err := a.Board.Get(cardID)
+	c, err := a.homeCardGet(cardID)
 	if err != nil {
 		return board.Card{}, bots.Bot{}, errCard("卡片 %s 不在本机", cardID)
 	}
@@ -815,7 +827,7 @@ func (a *App) openHand(ctx context.Context, c board.Card, b bots.Bot, deviceID, 
 		}
 	}
 	now := a.now()
-	out, err := a.Board.Update(c.ID, func(x *board.Card) error {
+	out, err := a.homeCardUpdate(c.ID, func(x *board.Card) error {
 		if board.Terminal(x.State) || x.Assignee != b.ID || x.Hand != nil {
 			return errHandGone
 		}
@@ -864,7 +876,7 @@ var errHandGone = errors.New("card changed while its hand opened")
 func (a *App) undoOpen(card, device string) {
 	unlock := a.lockCard(card)
 	defer unlock()
-	if c, err := a.Board.Get(card); err == nil && c.Hand != nil && c.Hand.Device == device && c.Hand.State != board.HandStopping {
+	if c, err := a.homeCardGet(card); err == nil && c.Hand != nil && c.Hand.Device == device && c.Hand.State != board.HandStopping {
 		return
 	}
 	if device == a.Identity.ID {
@@ -945,7 +957,7 @@ func (a *App) leaveRefusedDevice(c board.Card) string {
 	}
 	moved := false
 	var execs []board.HandExec
-	_, _ = a.Board.Update(c.ID, func(x *board.Card) error {
+	_, _ = a.homeCardUpdate(c.ID, func(x *board.Card) error {
 		if x.Hand != nil && x.Hand.Device == c.Hand.Device && x.Hand.State == board.HandOpen {
 			x.Hand.State, moved = board.HandStopping, true
 			x.Note = "停止中：" + why
@@ -1040,7 +1052,7 @@ func (a *App) CardTaskStart(ctx context.Context, botID, cardID string, in CardTa
 			return res, err
 		}
 	}
-	_, _ = a.Board.Update(cardID, func(x *board.Card) error {
+	_, _ = a.homeCardUpdate(cardID, func(x *board.Card) error {
 		if x.Hand != nil && !slices.ContainsFunc(x.Hand.Executors, func(e board.HandExec) bool { return e.SessionID == res.SessionID }) {
 			x.Hand.Executors = append(x.Hand.Executors, board.HandExec{WorkspaceID: res.WorkspaceID, SessionID: res.SessionID, Executor: alrt.NormalizeKind(in.Executor)})
 		}
@@ -1064,12 +1076,12 @@ func endRun(c *board.Card, now time.Time, result string) {
 func (a *App) stopHand(ctx context.Context, cardID, why string) bool {
 	unlock := a.lockCard(cardID)
 	defer unlock()
-	c, err := a.Board.Get(cardID)
+	c, err := a.homeCardGet(cardID)
 	if err != nil || c.Hand == nil {
 		return true
 	}
 	if c.Hand.State != board.HandStopping {
-		c, _ = a.Board.Update(cardID, func(x *board.Card) error {
+		c, _ = a.homeCardUpdate(cardID, func(x *board.Card) error {
 			if x.Hand != nil {
 				x.Hand.State = board.HandStopping
 				x.Note = "停止中：等『" + x.Hand.DeviceName + "』确认停下"
@@ -1097,7 +1109,7 @@ func (a *App) stopHand(ctx context.Context, cardID, why string) bool {
 		cancel()
 		var rpcErr *jsonrpc.Error
 		if err != nil && !errors.As(err, &rpcErr) {
-			_, _ = a.Board.Update(cardID, func(x *board.Card) error {
+			_, _ = a.homeCardUpdate(cardID, func(x *board.Card) error {
 				x.Note = "停止中：『" + h.DeviceName + "』连不上，它一连上就先停下那里的执行者"
 				return nil
 			})
@@ -1116,7 +1128,7 @@ func (a *App) stopHand(ctx context.Context, cardID, why string) bool {
 		if err != nil {
 			detail = err.Error()
 		}
-		_, _ = a.Board.Update(cardID, func(x *board.Card) error {
+		_, _ = a.homeCardUpdate(cardID, func(x *board.Card) error {
 			x.Note = "停止中：『" + h.DeviceName + "』还没确认全部停下（" + detail + "）"
 			return nil
 		})
@@ -1125,7 +1137,7 @@ func (a *App) stopHand(ctx context.Context, cardID, why string) bool {
 	}
 	now := a.now()
 	note := fmt.Sprintf("已停止（%s）：『%s』上的 %d 个执行者已退出，沙盒已关闭", why, h.DeviceName, len(res.Executors))
-	_, _ = a.Board.Update(cardID, func(x *board.Card) error {
+	_, _ = a.homeCardUpdate(cardID, func(x *board.Card) error {
 		endRun(x, now, "stopped")
 		x.Hand = nil
 		if why == whyReassigned {
@@ -1144,7 +1156,7 @@ func (a *App) stopHand(ctx context.Context, cardID, why string) bool {
 
 // handAction runs the owner's 停止 and 换一台 on a card kept here.
 func (a *App) handAction(ctx context.Context, req mesh.CardUpdateRequest) (board.Card, error) {
-	c, err := a.Board.Get(req.ID)
+	c, err := a.homeCardGet(req.ID)
 	if err != nil {
 		return board.Card{}, err
 	}
@@ -1163,11 +1175,11 @@ func (a *App) handAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 		case board.HandOffline:
 			return c, errCard("『%s』离线，那里的执行者停不下来，「换一台」不可用", c.Hand.DeviceName)
 		}
-		b, err := a.Bots.Get(c.Assignee)
+		b, err := a.handBot(c.Assignee)
 		if err != nil {
 			return c, errCard("bot %q 不在本机", c.Assignee)
 		}
-		out, _ := a.Board.Update(c.ID, func(x *board.Card) error {
+		out, _ := a.homeCardUpdate(c.ID, func(x *board.Card) error {
 			if x.Hand != nil {
 				x.Hand.Switch, x.Hand.SwitchTo = true, req.Device
 			}
@@ -1185,7 +1197,7 @@ func (a *App) handAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 // anywhere else; then the bot's ranking picks the next device (or the one
 // the owner named) and the owner is told again.
 func (a *App) switchHand(ctx context.Context, cardID string, b bots.Bot, want string) {
-	c, err := a.Board.Get(cardID)
+	c, err := a.homeCardGet(cardID)
 	if err != nil || c.Hand == nil {
 		return
 	}
@@ -1206,7 +1218,7 @@ func (a *App) switchOpen(ctx context.Context, cardID string, b bots.Bot, h board
 	}
 	unlock := a.lockCard(cardID)
 	defer unlock()
-	c, err := a.Board.Get(cardID)
+	c, err := a.homeCardGet(cardID)
 	if err != nil || c.Hand != nil || board.Terminal(c.State) {
 		return
 	}
@@ -1221,7 +1233,7 @@ func (a *App) switchOpen(ctx context.Context, cardID string, b bots.Bot, h board
 		for _, x := range p.Excluded {
 			why = append(why, x.DeviceName+"："+strings.Join(x.Why, "、"))
 		}
-		_, _ = a.Board.Update(cardID, func(x *board.Card) error {
+		_, _ = a.homeCardUpdate(cardID, func(x *board.Card) error {
 			x.Note = "没有别的设备能接这张卡片：" + strings.Join(why, "；")
 			return nil
 		})
@@ -1229,7 +1241,7 @@ func (a *App) switchOpen(ctx context.Context, cardID string, b bots.Bot, h board
 		return
 	}
 	if _, err := a.openHand(ctx, c, b, target, "", needs, old); err != nil {
-		_, _ = a.Board.Update(cardID, func(x *board.Card) error {
+		_, _ = a.homeCardUpdate(cardID, func(x *board.Card) error {
 			x.Note = "换一台没成：" + err.Error()
 			return nil
 		})
@@ -1242,7 +1254,7 @@ func (a *App) switchOpen(ctx context.Context, cardID string, b bots.Bot, h board
 // (one that went away puts its card in 等你), and sandboxes opened here for
 // an offline home close once idle.
 func (a *App) pumpHands(ctx context.Context) {
-	cards, _ := a.Board.List()
+	cards, _ := a.homeCardList()
 	byDevice := map[string][]board.Card{}
 	var local []board.Card
 	for _, c := range cards {
@@ -1255,7 +1267,7 @@ func (a *App) pumpHands(ctx context.Context) {
 				why = "换一台"
 			}
 			if a.stopHand(ctx, c.ID, why) && c.Hand.Switch {
-				if b, err := a.Bots.Get(c.Assignee); err == nil {
+				if b, err := a.handBot(c.Assignee); err == nil {
 					go a.switchOpen(context.WithoutCancel(ctx), c.ID, b, *c.Hand, c.Hand.SwitchTo)
 				}
 			}
@@ -1316,7 +1328,7 @@ func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reacha
 	unlock := a.lockCard(c.ID)
 	defer unlock()
 	changed := false
-	_, _ = a.Board.Update(c.ID, func(x *board.Card) error {
+	_, _ = a.homeCardUpdate(c.ID, func(x *board.Card) error {
 		if x.Hand == nil || x.Hand.Device != dev || x.Hand.State == board.HandStopping {
 			return nil
 		}
@@ -1385,7 +1397,7 @@ func (a *App) handsOnCardEnd(ctx context.Context, c board.Card, why string) {
 	}
 	// 停止中 at once, so the card's next bot cannot take the old hand as
 	// its own; the stop confirms in the background.
-	_, _ = a.Board.Update(c.ID, func(x *board.Card) error {
+	_, _ = a.homeCardUpdate(c.ID, func(x *board.Card) error {
 		if x.Hand != nil {
 			x.Hand.State = board.HandStopping
 		}
@@ -1561,4 +1573,43 @@ func (s botsService) Hands(ctx context.Context, _ string, method string, raw jso
 		return a.CardTaskStart(ctx, q.Bot, q.CardID, q.CardTaskRequest)
 	}
 	return nil, invalidParams("unknown method %s", method)
+}
+
+// homeCardGet, homeCardUpdate and homeCardList reach the cards kept here,
+// the organisation's (bot-org/) as well as the owner's: an organisation's
+// code Issue card runs its hands like any card (ADR 0011 C5).
+func (a *App) homeCardGet(id string) (board.Card, error) {
+	if s, c, ok := a.cardStore(id); ok && s != nil {
+		return c, nil
+	}
+	return board.Card{}, board.ErrNotFound
+}
+
+func (a *App) homeCardUpdate(id string, fn func(*board.Card) error) (board.Card, error) {
+	s, _, ok := a.cardStore(id)
+	if !ok {
+		return board.Card{}, board.ErrNotFound
+	}
+	return s.Update(id, fn)
+}
+
+func (a *App) homeCardList() ([]board.Card, error) {
+	out, err := a.Board.List()
+	if err != nil {
+		return nil, err
+	}
+	org, err := a.OrgBoard.List()
+	return append(out, org...), err
+}
+
+// handBot is a bot whose cards may have hands here: the owner's, or the
+// organisation's instance or bot by its contact id (org:<id>).
+func (a *App) handBot(id string) (bots.Bot, error) {
+	if isOrgBot(id) {
+		if b, ok := a.localBot(id); ok {
+			return b, nil
+		}
+		return bots.Bot{}, fmt.Errorf("bot %q is not here", id)
+	}
+	return a.Bots.Get(id)
 }

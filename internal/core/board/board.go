@@ -131,9 +131,25 @@ type Card struct {
 	// Hand is where the card's work is running now (ADR 0012 design 4):
 	// the device the bot chose, why, and what it started there. nil while
 	// nothing runs on any device.
-	Hand      *Hand     `json:"hand,omitempty"`
+	Hand *Hand `json:"hand,omitempty"`
+	// Project is the organisation's Issue a code card works on (ADR 0011
+	// C5): its delivery goes through the workspace owner's generation
+	// branch, and its sessions are filed under the Issue (ADR 0013 S5).
+	Project   *Project  `json:"project,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// Project names an organisation's Issue: the project, the Issue, its
+// dispatch generation and repository, and the Ticket and task of the
+// organisation's Index that handed it on.
+type Project struct {
+	ProjectID  string `json:"projectId"`
+	IssueID    string `json:"issueId"`
+	Generation int    `json:"generation,omitempty"`
+	Repo       string `json:"repo,omitempty"`
+	TicketID   string `json:"ticketId,omitempty"`
+	TaskID     string `json:"taskId,omitempty"`
 }
 
 // Hand states.

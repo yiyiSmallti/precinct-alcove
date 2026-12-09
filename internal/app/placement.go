@@ -289,7 +289,16 @@ func (a *App) whyNot(dv deviceView, b bots.Bot, c board.Card, needs HandNeeds) [
 			why = append(why, "没装执行者 "+ex)
 		}
 	}
-	if c.WorkspaceID != "" && !slices.ContainsFunc(f.Workspaces, func(w mesh.WorkspaceFact) bool { return w.ID == c.WorkspaceID }) {
+	switch {
+	case c.WorkspaceID == "":
+	case b.ID == OrgCodeID:
+		// An organisation Issue's card is bound to the repository's
+		// workspace here, which the facts leave out (they list the
+		// workspaces personal bots may use): it runs only where that is.
+		if !dv.self || !a.orgWorkspaceHere(c.WorkspaceID) {
+			why = append(why, "卡片的组织仓库工作区不在这台设备上")
+		}
+	case !slices.ContainsFunc(f.Workspaces, func(w mesh.WorkspaceFact) bool { return w.ID == c.WorkspaceID }):
 		why = append(why, "卡片的工作区不在这台设备上")
 	}
 	for _, s := range b.Permissions.Secrets {

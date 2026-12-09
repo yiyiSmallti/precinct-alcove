@@ -26,6 +26,13 @@
 //   - 命令: runs a command (a tool step with its output);
 //   - 退出: exits with code 3.
 //
+// With FAKE_TERM_HUP_LAST set, a hang-up (SIGHUP) writes, a second later,
+// a transcript line longer than one read of it and then a reply of that
+// text before exiting.
+//
+// "/clear" starts a new session as claude's does: a new session id, a new
+// transcript file, SessionStart with source "clear", and no turn.
+//
 // A question (提问) answered by the hook (PreToolUse's updatedInput with
 // answers, ADR 0014 phase 2) is not asked in the terminal; the answers go
 // to <name>.input as "ANSWER {...}". Image paths pasted before a message
@@ -116,7 +123,16 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
-		<-sig
+		if <-sig == syscall.SIGHUP && os.Getenv("FAKE_TERM_HUP_LAST") != "" {
+			// Hung up: a second later the transcript takes a line longer
+			// than one read of it (9 MiB) and then a last reply, as an
+			// agent saving its session on its way out.
+			time.Sleep(time.Second)
+			writeLine(map[string]any{"type": "file-history-snapshot", "messageId": uuid(), "snapshot": strings.Repeat("x", 9<<20)})
+			writeAssistant(os.Getenv("FAKE_TERM_HUP_LAST"))
+			appendFile(name+".input", "HUP-LAST\n")
+		}
+		close(hupDone)
 		exit(0)
 	}()
 	if print {
@@ -198,6 +214,16 @@ func main() {
 			line = nil
 			appendFile(name+".input", "SUBMIT "+text+"\n")
 			out("\r\n")
+			if strings.TrimSpace(text) == "/clear" && name != "codex" {
+				tmu.Lock()
+				tfile.Close()
+				sid, last, trans = uuid(), "", ""
+				tmu.Unlock()
+				openTranscript(false)
+				hook("SessionStart", map[string]any{"source": "clear"})
+				out("> ")
+				continue
+			}
 			if strings.TrimSpace(text) != "" {
 				if code, quit := turn(text, in); quit {
 					out("\x1b[?2004l")
@@ -661,7 +687,19 @@ func holder(what string) {
 var exitOnce sync.Once
 
 // exit notes the end of the hold, then exits.
+// hupDone is closed once the signal handler is through with what it
+// writes.
+var hupDone = make(chan struct{})
+
 func exit(code int) {
+	if os.Getenv("FAKE_TERM_HUP_LAST") != "" {
+		// The input ending (the terminal closed) comes with the hang-up:
+		// what the handler writes goes first (bounded).
+		select {
+		case <-hupDone:
+		case <-time.After(5 * time.Second):
+		}
+	}
 	exitOnce.Do(func() { holder("end") })
 	os.Exit(code)
 }
