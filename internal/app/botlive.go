@@ -49,7 +49,11 @@ type liveCall struct {
 func (c *liveCall) reply() bool { return strings.HasSuffix(c.name, replyTool) }
 
 type botLive struct {
-	mu sync.Mutex
+	// notify is held from a change of a draft through telling the window
+	// of it, so the window hears of them in the order they happened (a
+	// clear never comes before the update it ends). OnBotDraft only queues.
+	notify sync.Mutex
+	mu     sync.Mutex
 	// bots maps a runtime id to the bot whose brain it is ("" for none).
 	bots map[string]string
 	// calls are the tool calls being streamed, by key; drafts the reply
@@ -157,6 +161,8 @@ func (a *App) botLiveEvent(id string, e alrt.Event) {
 		return
 	}
 	key := fmt.Sprintf("%s/%s/%d/%d/%d", id, env.SessionID, d.Turn, d.Step, d.Chunk.Index)
+	a.botLive.notify.Lock()
+	defer a.botLive.notify.Unlock()
 	a.botLive.mu.Lock()
 	if a.botLive.calls == nil {
 		a.botLive.calls = map[string]*liveCall{}
@@ -225,6 +231,8 @@ func (a *App) dropBotDraft(bot string) {
 // dropDrafts forgets the calls match picks, and tells the window of the
 // replies among them that were shown.
 func (a *App) dropDrafts(match func(*liveCall) bool) {
+	a.botLive.notify.Lock()
+	defer a.botLive.notify.Unlock()
 	a.botLive.mu.Lock()
 	var gone []string
 	for bot, c := range a.botLive.drafts {

@@ -396,7 +396,8 @@ type App struct {
 	// it before Start.
 	OnBots func()
 	// OnBotDraft is called as a bot whose home is here writes a reply
-	// (botlive.go): the draft so far, nil once it is over.
+	// (botlive.go): the draft so far, nil once it is over. Calls come in
+	// order, one at a time; it must not block or call back into the app.
 	OnBotDraft func(bot string, d *BotDraft)
 	botLive    botLive
 	// Terminals bridges live terminal sessions (owned by the UI shell) with
