@@ -20,6 +20,7 @@ import (
 
 // hostScreen is one session's view of the host's screen.
 type hostScreen struct {
+	wsID, sid string
 	term   *vterm.Terminal
 	conn   *frameConn
 	watch  uint64
@@ -32,12 +33,19 @@ type hostScreen struct {
 	early map[uint64][]mesh.TerminalFramePush
 }
 
-// close ends the screen: its terminal and Conn (their goroutines end).
-// The host's watch ends at its next frame to a peer that no longer asks.
+// close ends the screen: its terminal and Conn (their goroutines end), and
+// the host's watch, told so on the connection it was made on.
 func (hs *hostScreen) close() {
 	hs.conn.Close()
 	if hs.term != nil {
 		hs.term.Close()
+	}
+	if rc := hs.client; rc != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: hs.wsID, SessionID: hs.sid, Watch: false}, nil)
+		}()
 	}
 }
 
@@ -162,7 +170,7 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 			rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid, Data: b}, nil)
 		}
 	})
-	hs := &hostScreen{conn: conn}
+	hs := &hostScreen{conn: conn, wsID: wsID, sid: sid}
 	term, err := vterm.New(vterm.Options{Conn: conn, ResizeByConn: true})
 	if err != nil {
 		hs.err = err.Error()
