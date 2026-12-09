@@ -1,0 +1,17 @@
+# Index 权限模式：计划模式、自动接受编辑、确认每一步，从窗口到运行时
+
+darwin/arm64 · 2026-12-09T04:24:00Z
+
+复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestPermissionModesEndToEnd$' -count=1 -v`（三个路径写绝对路径；Index 用 stage-runtime.sh 打好的）。真实 Index 运行时，模型是按「第 N 轮」脚本作答的假模型；窗口由 ui.Tester 驱动，确认卡片和问题卡片都由窗口自己回答。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 输入框旁的权限菜单列出 Index 的五个模式 | PASS | 确认每一步、自动接受编辑、计划模式、工作区内放行（默认）、完全放行 |
+| 计划模式：write 被拒、命令写不进工作区 | PASS | write 结果「ERR 计划模式下不能改文件：先只读调研，用 exit_plan_mode 交计划，用户批准后再改」；bash 结果「/bin/bash: bash.txt: Operation not permitted done」；工作区在临时目录下 |
+| 计划以问题卡片交给人，Markdown 渲染 | PASS | 标题「改动」、编号列表、加粗「检查」；选项三个 |
+| 批准「开始做，自动接受编辑」：同一轮接着做，改文件不问、跑命令问 | PASS | 弹出的确认：["运行命令：echo ok"] |
+| 批准后窗口跟着切：芯片、顶栏、存盘的任务、对话里的提示 | PASS | 任务存成 accept-edits；对话显示「计划已批准，切到「自动接受编辑」」，这一轮显示已完成 |
+| 切到确认每一步：下一条消息带上模式，改文件先问 | PASS | 「改文件：/private<工作区>/hello.txt」 |
+| 拒绝后不改，模型拿到错误 | PASS | hello.txt 仍是 hello |
+| 运行中切到确认每一步：本轮下一个工具调用就生效 | PASS | 这一轮按工作区内放行开始，切换后 write 弹确认 |
+| 允许后照做 | PASS | hello.txt 改成 hello3 |

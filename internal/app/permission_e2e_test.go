@@ -120,7 +120,7 @@ func TestPermissionTiers(t *testing.T) {
 		t.Fatalf("decision annotation %+v", rec)
 	}
 	// An org cap narrows: effectivePermission bounds by PRECINCT_PERMISSION_MAX.
-	if tier, _ := effectivePermission(permission.Full, permission.Ask, true, indexPermissions, "Index"); tier != permission.Ask {
+	if tier, _ := effectivePermission(permission.Full, permission.Ask, true, []string{permission.Ask, permission.Full}, "tiered"); tier != permission.Ask {
 		t.Fatalf("org cap: %q", tier)
 	}
 }

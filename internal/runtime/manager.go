@@ -291,7 +291,8 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				// or cut off is waited out below, as reuse refuses it.
 				routeChanged := p.Spec.RouteGeneration != spec.RouteGeneration
 				packagesChanged := p.Spec.Mode != "native" && hostPluginPackages(p.Spec.HostEnv) != hostPluginPackages(spec.HostEnv)
-				if (routeChanged || packagesChanged || p.Spec.ReadOnly != spec.ReadOnly) && p.alive() {
+				capChanged := p.Spec.PermissionMax != spec.PermissionMax
+				if (routeChanged || packagesChanged || capChanged || p.Spec.ReadOnly != spec.ReadOnly) && p.alive() {
 					p.mu.Lock()
 					if len(p.busy) != 0 || p.held || p.prompting != 0 {
 						p.mu.Unlock()
@@ -304,6 +305,9 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 						}
 						if packagesChanged {
 							return nil, errors.New("工作区插件包已变更，请在当前任务结束并关闭占用运行时的页面后重试")
+						}
+						if capChanged && p.Spec.ReadOnly == spec.ReadOnly {
+							return nil, errors.New("组织的权限上限已变更，请在当前任务结束并关闭占用运行时的页面后重试")
 						}
 						return nil, errors.New("工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试")
 					}

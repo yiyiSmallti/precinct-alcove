@@ -149,7 +149,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		// created by the prompt.
 		p.Resume(ctx, sessionID)
 	}
-	msg, err := p.PromptText(ctx, sessionID, entry.prompt)
+	msg, err := a.promptTask(ctx, p, wsID, sessionID, entry.prompt)
 	if err != nil {
 		return "", err
 	}

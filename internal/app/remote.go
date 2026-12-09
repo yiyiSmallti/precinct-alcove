@@ -20,6 +20,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -626,12 +627,19 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		if isNew {
 			now := time.Now().UTC()
+			// A new task gets this device's default mode, as one started
+			// in the window does (ADR 0018 决定 1).
+			perm := a.DefaultPermission()
+			if perm == permission.Workspace {
+				perm = ""
+			}
 			_ = a.Tasks.Put(ws.ID, tasks.Task{
-				ID:        sid,
-				Title:     truncateTitle(req.Text),
-				Runtime:   rtKind,
-				CreatedAt: now,
-				UpdatedAt: now,
+				ID:         sid,
+				Title:      truncateTitle(req.Text),
+				Runtime:    rtKind,
+				Permission: perm,
+				CreatedAt:  now,
+				UpdatedAt:  now,
 			})
 			a.broadcastStateChanged("task.created")
 		} else {
@@ -639,7 +647,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			// freshly launched after idle exit, stop, or restart.
 			_ = proc.Resume(ctx, sid)
 		}
-		if _, err := proc.PromptText(ctx, sid, req.Text); err != nil {
+		if _, err := a.promptTask(ctx, proc, ws.ID, sid, req.Text); err != nil {
 			return nil, err
 		}
 		return mesh.TaskSendResponse{

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
@@ -12,6 +13,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // What another device may do with panel tasks, diffs and their comments
@@ -141,7 +143,7 @@ func (a *App) reviewSend(ctx context.Context, peer mesh.TrustedPeer, req mesh.Re
 // next turn.
 func (a *App) SetTaskPermission(wsID, taskID, tier string) error {
 	if tier != "" && tier != permission.Norm(tier) {
-		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 read-only、ask、workspace、full"}
+		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
 	}
 	t, ok := a.Tasks.Get(wsID, taskID)
 	if !ok {
@@ -155,7 +157,27 @@ func (a *App) SetTaskPermission(wsID, taskID, tier string) error {
 		t.Permission = ""
 	}
 	t.UpdatedAt = time.Now().UTC()
-	return a.Tasks.Put(wsID, t)
+	if err := a.Tasks.Put(wsID, t); err != nil {
+		return err
+	}
+	// An Index task's session takes the mode at once, mid-turn included,
+	// on whichever of the workspace's Index runtimes holds it: one that has
+	// not loaded the session ignores it, and one that fails to take it gets
+	// the mode with the task's next prompt.
+	if alrt.NormalizeKind(t.RuntimeKind()) == alrt.KindIndex {
+		if w, err := a.Workspaces.Find(wsID); err == nil {
+			for _, info := range a.Runtimes.List() {
+				if info.Kind == alrt.KindIndex && info.Cwd == w.Dir {
+					if p := a.Runtimes.Get(info.Key); p != nil {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						p.SetPermissionMode(ctx, taskID, permission.Norm(tier))
+						cancel()
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // handleADERequest serves the ADR 0019 methods; ok is false for others.

@@ -429,7 +429,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	a.hands.mu.Lock()
 	h.Executors = append(h.Executors, ex)
 	a.hands.mu.Unlock()
-	if _, err := proc.PromptText(context.WithoutCancel(ctx), sid, req.Brief); err != nil {
+	if _, err := a.promptTask(context.WithoutCancel(ctx), proc, w.ID, sid, req.Brief); err != nil {
 		return mesh.TaskStartResponse{}, err
 	}
 	a.broadcastStateChanged("task.created")

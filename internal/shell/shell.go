@@ -216,6 +216,9 @@ type taskView struct {
 	// confirmFull is set while raising the task to 完全放行 waits for the
 	// user's confirmation (ADR 0018 决定 3).
 	confirmFull bool
+	// modeChanges is how many of the runtime's own mode switches (a plan
+	// approved) the task has taken from its session view.
+	modeChanges int
 }
 
 type approval struct {

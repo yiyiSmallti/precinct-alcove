@@ -132,6 +132,19 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		t.meta.Title = title
 		changed = true
 	}
+	// Index switched the session's mode itself (a plan approved): that is
+	// the task's mode now, sent with its later prompts.
+	if n := t.session.ModeChanges; n != t.modeChanges {
+		t.modeChanges = n
+		mode := permission.Norm(t.session.PermissionMode)
+		if mode == permission.Workspace {
+			mode = ""
+		}
+		if mode != t.meta.Permission {
+			t.meta.Permission = mode
+			changed = true
+		}
+	}
 	if running := t.session.Running(); running != wasRunning {
 		t.meta.UpdatedAt = time.Now().UTC()
 		changed = true
@@ -464,7 +477,12 @@ func (s *Shell) send(v *wsView, t *taskView, text string) {
 			if n > 0 && prefix != "" {
 				prompt = prefix + "\n\n" + text
 			}
-			_, err = p.PromptText(ctx, sid, prompt)
+			// An Index session takes the task's mode with every prompt.
+			mode := ""
+			if alrt.NormalizeKind(rtKind) == alrt.KindIndex {
+				mode = permission.Norm(meta.Permission)
+			}
+			_, err = p.PromptMode(ctx, sid, prompt, mode)
 			if err == nil {
 				commitPins()
 			} else {

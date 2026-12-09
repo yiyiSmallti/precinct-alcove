@@ -1,0 +1,617 @@
+//go:build e2e && darwin
+
+package shell
+
+// Index's permission modes from the window, end to end with a real Index
+// and a scripted model: the composer's chip puts a new task in 计划模式;
+// there Index refuses edits, runs commands read-only and hands its plan
+// over as a question card; picking 开始做，自动接受编辑 switches the
+// session, the chip and the saved task; later prompts carry the task's
+// mode; a switch made while a turn runs reaches its next tool call.
+//
+// Failure modes, each checked below:
+//  1. The chip's mode never reaches Index (no permissionMode on the
+//     prompt): plan mode writes, or 确认每一步 does not ask.
+//  2. Plan mode leaks: the write tool refuses but a command writes the
+//     workspace (it lies in the temporary folder, which commands may
+//     otherwise write).
+//  3. The plan card shows raw Markdown, or no plan; approved, the chip or
+//     the saved task stays in plan mode, or the next steps still carry the
+//     plan note and exit_plan_mode; the switch's line reads as a turn that
+//     stopped.
+//  4. 自动接受编辑 asks for edits, or runs commands without asking.
+//  5. A switch made while a turn runs waits for the next message.
+//  6. Asked and declined, the edit happens anyway.
+//
+// Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
+// (absolute paths). Writes e2e/report/permission-modes.md; with
+// ALCOVE_PERMISSION_SCREENS set, screenshots there too.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+)
+
+var modeTurnRe = regexp.MustCompile(`【第(\d)轮】`)
+
+// modeRequest is what the model saw at one step of a turn.
+type modeRequest struct {
+	turn, step int
+	tools      []string
+	planNote   bool
+	results    []string // tool results since the turn's prompt; errors start with "ERR "
+}
+
+func (r modeRequest) hasTool(name string) bool {
+	for _, t := range r.tools {
+		if t == name {
+			return true
+		}
+	}
+	return false
+}
+
+// modeModel scripts each turn by its 【第N轮】 marker and step.
+type modeModel struct {
+	mu    sync.Mutex
+	reqs  []modeRequest
+	gated chan struct{} // closed when turn 3 asks for its first step
+	gate  chan struct{} // turn 3's first step waits for it
+}
+
+type modeBlock struct {
+	Type    string          `json:"type"`
+	Text    string          `json:"text"`
+	Content json.RawMessage `json:"content"`
+	IsError bool            `json:"is_error"`
+}
+
+func modeBlocks(raw json.RawMessage) []modeBlock {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return []modeBlock{{Type: "text", Text: s}}
+	}
+	var out []modeBlock
+	json.Unmarshal(raw, &out)
+	return out
+}
+
+func blockText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []string
+	for _, b := range modeBlocks(raw) {
+		parts = append(parts, b.Text)
+	}
+	return strings.Join(parts, "\n")
+}
+
+const modePlan = "## 改动\n\n1. 新建 hello.txt，写一行 hello\n2. 跑 `echo ok` 确认\n\n**检查**：hello.txt 的内容是 hello"
+
+func (m *modeModel) respond(body []byte) (*fakemodel.ToolCall, string) {
+	var req struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return nil, "好"
+	}
+	turn, at := 0, -1
+	for i, msg := range req.Messages {
+		if msg.Role != "user" {
+			continue
+		}
+		for _, b := range modeBlocks(msg.Content) {
+			if mm := modeTurnRe.FindStringSubmatch(b.Text); b.Type == "text" && mm != nil {
+				turn, at = int(mm[1][0]-'0'), i
+			}
+		}
+	}
+	if turn == 0 {
+		return nil, "好"
+	}
+	r := modeRequest{turn: turn, planNote: strings.Contains(string(body), "Plan mode is on")}
+	for _, t := range req.Tools {
+		r.tools = append(r.tools, t.Name)
+	}
+	for _, msg := range req.Messages[at+1:] {
+		for _, b := range modeBlocks(msg.Content) {
+			switch b.Type {
+			case "tool_use":
+				r.step++
+			case "tool_result":
+				res := blockText(b.Content)
+				if b.IsError {
+					res = "ERR " + res
+				}
+				r.results = append(r.results, res)
+			}
+		}
+	}
+	m.mu.Lock()
+	m.reqs = append(m.reqs, r)
+	m.mu.Unlock()
+	call := func(name string, in map[string]any) (*fakemodel.ToolCall, string) {
+		return &fakemodel.ToolCall{Name: name, Input: in}, ""
+	}
+	switch turn {
+	case 1: // plan mode: try to write, both ways; hand the plan over; then do it
+		switch r.step {
+		case 0:
+			return call("write", map[string]any{"file_path": "plan.txt", "content": "x\n"})
+		case 1:
+			return call("bash", map[string]any{"command": "echo hi > bash.txt; echo done"})
+		case 2:
+			return call("exit_plan_mode", map[string]any{"plan": modePlan})
+		case 3:
+			return call("write", map[string]any{"file_path": "hello.txt", "content": "hello\n"})
+		case 4:
+			return call("bash", map[string]any{"command": "echo ok"})
+		}
+		return nil, "第 1 轮做完了"
+	case 2: // 确认每一步, declined
+		if r.step == 0 {
+			return call("write", map[string]any{"file_path": "hello.txt", "content": "hello2\n"})
+		}
+		return nil, "第 2 轮：你没同意，没改"
+	case 3: // switched to 确认每一步 while this turn runs
+		if r.step == 0 {
+			close(m.gated)
+			<-m.gate
+			return call("write", map[string]any{"file_path": "hello.txt", "content": "hello3\n"})
+		}
+		return nil, "第 3 轮做完了"
+	}
+	return nil, "好"
+}
+
+// at returns the request of turn at step, if the model saw it.
+func (m *modeModel) at(turn, step int) (modeRequest, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := len(m.reqs) - 1; i >= 0; i-- {
+		if r := m.reqs[i]; r.turn == turn && r.step == step {
+			return r, true
+		}
+	}
+	return modeRequest{}, false
+}
+
+// modeAnswerer is the shell, counting what it is asked.
+type modeAnswerer struct {
+	*Shell
+	mu        sync.Mutex
+	approvals []alrt.ApprovalRequest
+	questions []alrt.QuestionRequest
+}
+
+func (a *modeAnswerer) Approve(ctx context.Context, rt string, req alrt.ApprovalRequest) (string, error) {
+	a.mu.Lock()
+	a.approvals = append(a.approvals, req)
+	a.mu.Unlock()
+	return a.Shell.Approve(ctx, rt, req)
+}
+
+func (a *modeAnswerer) AnswerQuestions(ctx context.Context, rt string, req alrt.QuestionRequest) ([]alrt.Answer, error) {
+	a.mu.Lock()
+	a.questions = append(a.questions, req)
+	a.mu.Unlock()
+	return a.Shell.AnswerQuestions(ctx, rt, req)
+}
+
+func (a *modeAnswerer) asked() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, r := range a.approvals {
+		out = append(out, r.DisplayReason["zh"])
+	}
+	return out
+}
+
+func TestPermissionModesEndToEnd(t *testing.T) {
+	cfg := app.Config{AlcoveVersion: "0.1.0", MeshListenAddr: "-", Secrets: &memSecrets{m: map[string][]byte{}}}
+	for _, setting := range []struct {
+		env  string
+		path *string
+	}{{"ALCOVE_E2E_NODE", &cfg.Node}, {"ALCOVE_E2E_INDEX_BIN", &cfg.IndexBin}, {"ALCOVE_RUNTIME_MODULES", &cfg.RuntimeModules}} {
+		*setting.path = os.Getenv(setting.env)
+		if *setting.path == "" {
+			t.Skipf("set %s to run Index e2e", setting.env)
+		}
+		if !filepath.IsAbs(*setting.path) {
+			t.Fatalf("%s must be an absolute path", setting.env)
+		}
+	}
+	work := t.TempDir()
+	cfg.DataDir = filepath.Join(work, "data")
+	cfg.ScratchDir = filepath.Join(work, "scratch")
+
+	rep := &modeReport{t: t}
+	defer rep.write()
+
+	model, err := fakemodel.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+	mm := &modeModel{gated: make(chan struct{}), gate: make(chan struct{})}
+	model.Respond = mm.respond
+	gateOpen := false
+	defer func() {
+		if !gateOpen {
+			close(mm.gate)
+		}
+	}()
+
+	s := New(nil)
+	ans := &modeAnswerer{Shell: s}
+	cfg.Answerer = ans
+	a, err := app.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.App = a
+	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
+	t.Cleanup(a.Close)
+	t.Cleanup(s.inboxSaves.Wait)
+	t.Cleanup(s.saves.pending.Wait)
+	if err := a.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e", "deepseek-v4-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := a.Settings()
+	st.DefaultCredential = cred.ID
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(work, "proj")
+	os.MkdirAll(dir, 0o755)
+	ws, err := a.Workspaces.Create("模式", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Load()
+	tt := ui.NewTester(s.View, 1280, 900)
+	shot := func(name string) {
+		tt.Advance(time.Second)
+		tt.Frame()
+		if d := os.Getenv("ALCOVE_PERMISSION_SCREENS"); d != "" {
+			os.MkdirAll(d, 0o755)
+			if f, err := os.Create(filepath.Join(d, name+".png")); err == nil {
+				png.Encode(f, tt.Image())
+				f.Close()
+			}
+		}
+	}
+	wait := func(what string, cond func() bool) error {
+		deadline := time.Now().Add(90 * time.Second)
+		for {
+			s.mu.Lock()
+			ok := cond()
+			s.mu.Unlock()
+			// The window's clock moves only when told: slips fade in.
+			tt.Advance(50 * time.Millisecond)
+			tt.Frame()
+			if ok {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("等「%s」超时；界面：%v", what, tt.Texts())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	fatal := func(name string, err error) {
+		t.Helper()
+		if err != nil {
+			rep.step(name, err, "")
+			t.FailNow()
+		}
+	}
+	pick := func(label string) error {
+		if err := tt.Click("权限"); err != nil {
+			return err
+		}
+		tt.Frame()
+		// The chip's menu is drawn in the window (PopoverMenuButton).
+		if err := tt.Click(label); err != nil {
+			return fmt.Errorf("%v；界面：%v", err, tt.Texts())
+		}
+		tt.Frame()
+		return nil
+	}
+	send := func(text string) error {
+		if err := tt.Click("消息"); err != nil {
+			return err
+		}
+		tt.Type(text)
+		tt.Frame()
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		return nil
+	}
+	read := func(name string) string {
+		b, _ := os.ReadFile(filepath.Join(dir, name))
+		return string(b)
+	}
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}
+	var v *wsView
+	var tk *taskView
+	s.mu.Lock()
+	s.newTask(ws.ID)
+	v = s.view(ws.ID)
+	s.mu.Unlock()
+	tt.Frame()
+
+	// 1. A new task in 计划模式 from the chip.
+	fatal("输入框旁的权限菜单列出 Index 的五个模式", func() error {
+		if err := tt.Click("权限"); err != nil {
+			return err
+		}
+		tt.Frame()
+		got := strings.Join(tt.Texts(), "、")
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		for _, l := range []string{"确认每一步", "自动接受编辑", "计划模式", "工作区内放行（默认）", "完全放行"} {
+			if !strings.Contains(got, l) {
+				return fmt.Errorf("菜单缺「%s」：%s", l, got)
+			}
+		}
+		return nil
+	}())
+	rep.step("输入框旁的权限菜单列出 Index 的五个模式", nil, "确认每一步、自动接受编辑、计划模式、工作区内放行（默认）、完全放行")
+	fatal("选计划模式", pick("计划模式"))
+	fatal("选计划模式", func() error {
+		if !tt.HasText("计划模式") {
+			return fmt.Errorf("芯片没显示计划模式：%v", tt.Texts())
+		}
+		return nil
+	}())
+	fatal("发第 1 条消息", send("【第1轮】给项目加一个 hello.txt"))
+	fatal("计划卡片出现", wait("计划卡片", func() bool { return len(v.questions) == 1 }))
+	s.mu.Lock()
+	tk = v.tasks[v.current]
+	s.mu.Unlock()
+	shot("plan-card")
+	{
+		r0, _ := mm.at(1, 0)
+		r1, _ := mm.at(1, 1)
+		var errs []string
+		if tk == nil || tk.meta.Permission != permission.Plan {
+			errs = append(errs, "任务没存成计划模式")
+		}
+		if !r0.planNote || !r0.hasTool("exit_plan_mode") {
+			errs = append(errs, "计划模式的请求里没有计划提示或 exit_plan_mode")
+		}
+		if len(r1.results) < 1 || !strings.Contains(r1.results[0], "计划模式下不能改文件") {
+			errs = append(errs, fmt.Sprintf("write 没被拒：%q", r1.results))
+		}
+		if exists("plan.txt") || exists("bash.txt") {
+			errs = append(errs, "计划模式下工作区被写了")
+		}
+		rep.step("计划模式：write 被拒、命令写不进工作区", joinErr(errs), fmt.Sprintf("write 结果「%s」；bash 结果「%s」；工作区在临时目录下", firstLine(r1.results, 0), lastResult(mm, 1, 2)))
+	}
+	{
+		var errs []string
+		if !tt.HasText("按这个计划开始做吗？") || !tt.HasText("新建 hello.txt，写一行 hello") || !tt.HasText("开始做，自动接受编辑") {
+			errs = append(errs, "卡片缺问题、计划或选项")
+		}
+		if tt.HasText("## 改动") || tt.HasText("**检查**") {
+			errs = append(errs, "计划按原文显示，没渲染 Markdown")
+		}
+		if len(ans.asked()) != 0 {
+			errs = append(errs, fmt.Sprintf("计划模式下弹了确认：%v", ans.asked()))
+		}
+		rep.step("计划以问题卡片交给人，Markdown 渲染", joinErr(errs), "标题「改动」、编号列表、加粗「检查」；选项三个")
+	}
+	fatal("批准计划", tt.Click("开始做，自动接受编辑"))
+	tt.Frame()
+	fatal("批准计划", tt.Click("提交"))
+	// 自动接受编辑: the write goes through; the command asks.
+	fatal("命令弹确认", wait("运行命令的确认", func() bool { return len(v.approvals) == 1 }))
+	shot("accept-edits-ask")
+	{
+		var errs []string
+		asked := ans.asked()
+		if len(asked) != 1 || !strings.Contains(asked[0], "运行命令：echo ok") {
+			errs = append(errs, fmt.Sprintf("确认不对：%q", asked))
+		}
+		if read("hello.txt") != "hello\n" {
+			errs = append(errs, "写文件没直接通过")
+		}
+		r3, ok := mm.at(1, 3)
+		if !ok || r3.planNote || r3.hasTool("exit_plan_mode") {
+			errs = append(errs, "批准后下一步仍带计划提示或 exit_plan_mode")
+		}
+		if !ok || len(r3.results) < 3 || !strings.Contains(r3.results[2], "自动接受编辑") {
+			errs = append(errs, fmt.Sprintf("exit_plan_mode 的结果不对：%q", r3.results))
+		}
+		rep.step("批准「开始做，自动接受编辑」：同一轮接着做，改文件不问、跑命令问", joinErr(errs), fmt.Sprintf("弹出的确认：%q", asked))
+	}
+	fatal("允许命令", tt.Click("允许这一次"))
+	fatal("第 1 轮结束", wait("第 1 轮结束", func() bool {
+		_, done := mm.at(1, 5)
+		return done && !tk.starting && !tk.session.Running()
+	}))
+	shot("plan-approved")
+	{
+		var errs []string
+		stored, _ := a.Tasks.Get(ws.ID, tk.meta.ID)
+		if tk.meta.Permission != permission.AcceptEdits || stored.Permission != permission.AcceptEdits {
+			errs = append(errs, fmt.Sprintf("任务的模式：窗口 %q，存盘 %q", tk.meta.Permission, stored.Permission))
+		}
+		if !tt.HasText("计划已批准，切到「自动接受编辑」") {
+			errs = append(errs, "对话里没有切换提示")
+		}
+		if !tt.HasText("自动接受编辑") || tt.HasText("计划模式") {
+			errs = append(errs, "芯片或顶栏还显示计划模式")
+		}
+		if !tt.HasText("已完成") || tt.HasText("已停止") {
+			errs = append(errs, "切换提示让做完的一轮显示成已停止")
+		}
+		rep.step("批准后窗口跟着切：芯片、顶栏、存盘的任务、对话里的提示", joinErr(errs), "任务存成 accept-edits；对话显示「计划已批准，切到「自动接受编辑」」，这一轮显示已完成")
+	}
+
+	// 2. 确认每一步, picked between turns: the next prompt carries it.
+	fatal("选确认每一步", pick("确认每一步"))
+	fatal("发第 2 条消息", send("【第2轮】把 hello 改成 hello2"))
+	fatal("改文件弹确认", wait("改文件的确认", func() bool { return len(v.approvals) == 1 }))
+	{
+		asked := ans.asked()
+		var err error
+		if len(asked) != 2 || !strings.Contains(asked[1], "改文件") {
+			err = fmt.Errorf("确认不对：%q", asked)
+		}
+		rep.step("切到确认每一步：下一条消息带上模式，改文件先问", err, fmt.Sprintf("「%s」", strings.ReplaceAll(asked[len(asked)-1], dir, "<工作区>")))
+	}
+	fatal("拒绝", tt.Click("拒绝"))
+	fatal("第 2 轮结束", wait("第 2 轮结束", func() bool {
+		_, done := mm.at(2, 1)
+		return done && !tk.starting && !tk.session.Running()
+	}))
+	{
+		r, _ := mm.at(2, 1)
+		var errs []string
+		if read("hello.txt") != "hello\n" {
+			errs = append(errs, "拒绝后文件还是被改了")
+		}
+		if len(r.results) != 1 || !strings.HasPrefix(r.results[0], "ERR ") {
+			errs = append(errs, fmt.Sprintf("模型拿到的结果：%q", r.results))
+		}
+		stored, _ := a.Tasks.Get(ws.ID, tk.meta.ID)
+		if stored.Permission != permission.Ask {
+			errs = append(errs, "存盘的模式不是 ask："+stored.Permission)
+		}
+		rep.step("拒绝后不改，模型拿到错误", joinErr(errs), "hello.txt 仍是 hello")
+	}
+
+	// 3. 工作区内放行, switched to 确认每一步 while the turn runs.
+	fatal("选工作区内放行", pick("工作区内放行（默认）"))
+	fatal("发第 3 条消息", send("【第3轮】把 hello 改成 hello3"))
+	fatal("第 3 轮开始", wait("第 3 轮的第一次请求", func() bool {
+		select {
+		case <-mm.gated:
+			return true
+		default:
+			return false
+		}
+	}))
+	fatal("运行中切到确认每一步", pick("确认每一步"))
+	// The switch goes out on its own goroutine; give it the time a local
+	// pipe takes, then say whether it failed.
+	time.Sleep(time.Second)
+	s.mu.Lock()
+	switchErr := tk.err
+	s.mu.Unlock()
+	close(mm.gate)
+	gateOpen = true
+	fatal("运行中的切换生效", wait("改文件的确认", func() bool { return len(v.approvals) == 1 || !tk.session.Running() }))
+	{
+		asked := ans.asked()
+		var errs []string
+		if switchErr != "" {
+			errs = append(errs, switchErr)
+		}
+		if len(asked) != 3 || !strings.Contains(asked[2], "改文件") {
+			errs = append(errs, fmt.Sprintf("切换后没先问：%q", asked))
+		}
+		rep.step("运行中切到确认每一步：本轮下一个工具调用就生效", joinErr(errs), "这一轮按工作区内放行开始，切换后 write 弹确认")
+	}
+	if len(v.approvals) == 1 {
+		fatal("允许", tt.Click("允许这一次"))
+	}
+	fatal("第 3 轮结束", wait("第 3 轮结束", func() bool {
+		_, done := mm.at(3, 1)
+		return done && !tk.starting && !tk.session.Running()
+	}))
+	{
+		var err error
+		if read("hello.txt") != "hello3\n" {
+			err = fmt.Errorf("允许后文件是 %q", read("hello.txt"))
+		}
+		rep.step("允许后照做", err, "hello.txt 改成 hello3")
+	}
+	shot("done")
+}
+
+func joinErr(errs []string) error {
+	if len(errs) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s", strings.Join(errs, "；"))
+}
+
+func firstLine(results []string, i int) string {
+	if i >= len(results) {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(results[i]), "\n")
+	return line
+}
+
+func lastResult(m *modeModel, turn, step int) string {
+	r, ok := m.at(turn, step)
+	if !ok || len(r.results) == 0 {
+		return ""
+	}
+	return strings.Join(strings.Fields(r.results[len(r.results)-1]), " ")
+}
+
+type modeReport struct {
+	t     *testing.T
+	lines []string
+}
+
+func (r *modeReport) step(name string, err error, detail string) {
+	r.t.Helper()
+	status := "PASS"
+	if err != nil {
+		status = "FAIL"
+		detail = strings.TrimSpace(detail + " " + err.Error())
+		r.t.Errorf("%s: %v", name, err)
+	}
+	r.lines = append(r.lines, fmt.Sprintf("| %s | %s | %s |", name, status, strings.ReplaceAll(detail, "|", "/")))
+}
+
+func (r *modeReport) write() {
+	dir := os.Getenv("ALCOVE_E2E_REPORT_DIR")
+	if dir == "" {
+		dir = filepath.Join("..", "..", "e2e", "report")
+	}
+	env := fmt.Sprintf("%s/%s · %s\n\n复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestPermissionModesEndToEnd$' -count=1 -v`（三个路径写绝对路径；Index 用 stage-runtime.sh 打好的）。真实 Index 运行时，模型是按「第 N 轮」脚本作答的假模型；窗口由 ui.Tester 驱动，确认卡片和问题卡片都由窗口自己回答。", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339))
+	body := "# Index 权限模式：计划模式、自动接受编辑、确认每一步，从窗口到运行时\n\n" + env + "\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n" + strings.Join(r.lines, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "permission-modes.md"), []byte(body), 0o644); err != nil {
+		r.t.Log(err)
+	}
+}

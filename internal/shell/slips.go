@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -136,7 +137,8 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 				}
 				ui.Text(c, qq.Question).FontSize(14).FontWeight(600).LineHeight(1.45).Selectable()
 				if qq.Detail != "" {
-					ui.Text(c, qq.Detail).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+					// Details may be Markdown: a plan from plan mode is.
+					ui.Column(c).Key("detail").Children(func() { markdown.View(c, qq.Detail, pal.md) })
 				}
 				// A single pick counts only while no answer is typed.
 				own := strings.TrimSpace(q.custom[i]) != ""

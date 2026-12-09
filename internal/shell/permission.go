@@ -1,15 +1,20 @@
 package shell
 
 import (
+	"context"
+
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // Executors' permission tiers on the window (ADR 0018): a chip by the
 // runtime in the composer picks a new task's tier and changes a task's;
 // the task's top bar says when it is not the default, and when its executor
-// runs it at a stricter tier than chosen.
+// runs it at a stricter tier than chosen. For Index tasks the chip offers
+// modes like Claude Code's (permission.IndexModes), and a change reaches a
+// running turn at its next tool call.
 
 // defaultPermission is the tier new tasks get on this device.
 func (s *Shell) defaultPermission() string {
@@ -30,9 +35,21 @@ func (s *Shell) taskPermission(v *wsView, tk *taskView) string {
 	return s.defaultPermission()
 }
 
+// indexTask reports whether tk, or the draft when tk is nil, runs on Index.
+func (s *Shell) indexTask(v *wsView, tk *taskView) bool {
+	if tk != nil {
+		return alrt.NormalizeKind(tk.meta.RuntimeKind()) == alrt.KindIndex
+	}
+	kind := v.draftRuntime
+	if kind == "" {
+		kind = s.settings.RuntimeFor("")
+	}
+	return alrt.NormalizeKind(kind) == alrt.KindIndex
+}
+
 // permissionChip is the composer's tier picker. Raising a task to 完全放行
-// asks once more; a change applies from the next turn, on a process of the
-// tier's own.
+// asks once more. Another executor's task takes a change from its next
+// turn, on a process of the tier's own; an Index task's session at once.
 func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	if tk != nil && tk.isTerminal() {
 		return // the user's own TUI: no tiers (ADR 0014)
@@ -55,7 +72,11 @@ func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	})
 	chip.PopoverMenuButton(func(mn *ui.Menu) {
 		def := s.defaultPermission()
-		for _, tier := range permission.Tiers {
+		tiers := permission.ExecutorTiers
+		if s.indexTask(v, tk) {
+			tiers = permission.IndexModes
+		}
+		for _, tier := range tiers {
 			label := permission.Labels[tier]
 			if tier == def {
 				label += "（默认）"
@@ -95,6 +116,17 @@ func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 		tk.meta.Permission = ""
 	}
 	s.saveTask(v, tk)
+	if rt := tk.runtimeID; rt != "" && s.indexTask(v, tk) {
+		// The running session switches now, from its next tool call.
+		sid := tk.meta.ID
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			defer cancel()
+			if err := s.App.SetSessionMode(ctx, rt, sid, tier); err != nil {
+				s.post(func() { tk.err = "切换模式没送到正在跑的会话，下一条消息时生效：" + describe(err) })
+			}
+		}()
+	}
 }
 
 // permissionPill is the task's tier in its top bar when it is not the
@@ -104,14 +136,19 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 	if tk.isTerminal() {
 		return
 	}
-	if got := s.App.RuntimePermission(tk.runtimeID); got != "" && got != want {
+	if alrt.NormalizeKind(tk.meta.RuntimeKind()) == alrt.KindIndex {
+		if got := s.App.IndexMode(tk.runtimeID, want); got != want {
+			statusPill(c, pal, markWait, "组织上限是「"+permission.Labels[got]+"」，按「"+permission.Labels[got]+"」运行")
+			return
+		}
+	} else if got := s.App.RuntimePermission(tk.runtimeID); got != "" && got != want {
 		statusPill(c, pal, markWait, "执行者做不到「"+permission.Labels[want]+"」，按「"+permission.Labels[got]+"」运行")
 		return
 	}
 	switch want {
 	case permission.Full:
 		statusPill(c, pal, markFail, "完全放行")
-	case permission.ReadOnly, permission.Ask:
+	case permission.ReadOnly, permission.Plan, permission.Ask, permission.AcceptEdits:
 		statusPill(c, pal, markRest, permission.Labels[want])
 	}
 }
@@ -119,10 +156,10 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 // permissionSettings is the 新任务的默认权限 row of the settings page.
 func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "权限", func() {
-		prefRow(c, pal, "新任务的默认权限", "执行者不经你确认就能做的事；每个任务可以在输入框旁单独调。「完全放行」只能逐个任务选。", func() {
+		prefRow(c, pal, "新任务的默认权限", "执行者不经你确认就能做的事；每个任务可以在输入框旁单独调。「自动接受编辑」「计划模式」只有 Index 做得到，别的执行者按更严的一档跑。「完全放行」只能逐个任务选。", func() {
 			cur := s.defaultPermission()
-			ui.Row(c).Gap(6).Children(func() {
-				for _, tier := range permission.Tiers[:3] {
+			ui.Row(c).Gap(6).Wrap().Children(func() {
+				for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace} {
 					b := flatButton(c, permission.Labels[tier])
 					if tier == cur {
 						b.Background(pal.code).Border(1, pal.hairline)
