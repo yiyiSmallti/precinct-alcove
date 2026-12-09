@@ -38,6 +38,11 @@ type hostTerm struct {
 	why             string
 	exitCode        int
 	exited          bool
+	// The conversation, read from the program's transcript as it grows.
+	transcript string
+	conv       *termsess.Conversation
+	rec        *termsess.Records
+	stop       chan struct{}
 }
 
 // NewHostTerminals is the host's terminal sessions, set as App.Terminals.
@@ -66,7 +71,8 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle"}
+	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle", conv: termsess.NewConversation(program),
+		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{})}
 	server, err := termsess.Listen(dir, func(hk *termsess.Hook) { h.hook(t, hk) })
 	if err != nil {
 		return "", err
@@ -103,6 +109,7 @@ func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string
 	h.mu.Lock()
 	h.sessions[id] = t
 	h.mu.Unlock()
+	go h.follow(t)
 	h.a.BroadcastTerminalStateChanged("terminal.created")
 	return id, nil
 }
@@ -115,6 +122,9 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		return
 	}
 	h.mu.Lock()
+	if p := hk.Field("transcript_path"); p != "" {
+		t.transcript = p
+	}
 	switch hk.Event {
 	case "UserPromptSubmit":
 		t.status, t.why = "running", ""
@@ -173,12 +183,82 @@ func (h *HostTerminals) exited(t *hostTerm, code int) {
 	if t.hooks != nil {
 		t.hooks.Close()
 	}
+	select {
+	case <-t.stop:
+	default:
+		close(t.stop)
+	}
 	h.mu.Unlock()
 	if meta, ok := h.a.Tasks.Get(t.ws, t.id); ok && meta.Terminal != nil {
 		meta.Terminal.Exited, meta.Terminal.ExitCode, meta.Terminal.EndedAt = true, code, time.Now().UTC()
 		h.a.Tasks.Put(t.ws, meta)
 	}
 	h.push(t)
+}
+
+// follow reads the program's transcript while the session lives: each
+// change of the conversation is saved (conversation.json) and pushed with
+// its snapshot to the host's windows and phones.
+func (h *HostTerminals) follow(t *hostTerm) {
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	var tail *termsess.Tail
+	read := func() {
+		h.mu.Lock()
+		path := t.transcript
+		h.mu.Unlock()
+		if path == "" {
+			return
+		}
+		if tail == nil || tail.Path != path {
+			tail = &termsess.Tail{Path: path}
+		}
+		lines, reset, err := tail.Read()
+		if err != nil || len(lines) == 0 && !reset {
+			return
+		}
+		h.mu.Lock()
+		if reset {
+			t.conv = termsess.NewConversation(t.program)
+		}
+		changed := reset
+		for _, l := range lines {
+			if t.conv.Feed(l) {
+				changed = true
+			}
+		}
+		var snap events.Snapshot
+		if changed {
+			snap = conversationSnapshot(t)
+		}
+		info := h.info(t)
+		h.mu.Unlock()
+		if changed {
+			t.rec.SaveConversation(snap)
+			h.a.BroadcastTerminalUpdate(t.ws, t.id, info, &snap)
+		}
+	}
+	for {
+		select {
+		case <-t.stop:
+			read()
+			return
+		case <-tick.C:
+			read()
+		}
+	}
+}
+
+// conversationSnapshot is t's conversation as remote controllers read it.
+// The caller holds h.mu.
+func conversationSnapshot(t *hostTerm) events.Snapshot {
+	snap := events.Snapshot{Title: t.conv.Title, Seq: len(t.conv.Entries)}
+	for _, e := range t.conv.Entries {
+		c := *e
+		c.Key = ""
+		snap.Entries = append(snap.Entries, c)
+	}
+	return snap
 }
 
 func (h *HostTerminals) info(t *hostTerm) mesh.TerminalSessionInfo {
@@ -204,8 +284,17 @@ func (h *HostTerminals) RemoteTerminalInfos() []mesh.TerminalSessionInfo {
 	return out
 }
 
-// RemoteTerminalSnapshot implements TerminalHost: the saved conversation.
+// RemoteTerminalSnapshot implements TerminalHost: the live conversation,
+// or the saved one of a session that ended before this host started.
 func (h *HostTerminals) RemoteTerminalSnapshot(_, sessionID string) (events.Snapshot, bool) {
+	h.mu.Lock()
+	t := h.sessions[sessionID]
+	if t != nil && len(t.conv.Entries) > 0 {
+		snap := conversationSnapshot(t)
+		h.mu.Unlock()
+		return snap, true
+	}
+	h.mu.Unlock()
 	return h.a.LoadTerminalConversation(sessionID)
 }
 
