@@ -493,6 +493,9 @@ type Contact struct {
 	Unread int           `json:"unread,omitempty"`
 	Queued int           `json:"queued,omitempty"` // the owner's messages waiting for the home
 	Assign []string      `json:"assign,omitempty"`
+	// AvatarFile is the picture the owner uploaded for a bot whose home is
+	// here, "" without one.
+	AvatarFile string `json:"-"`
 }
 
 // localSummaries are this device's own bots as other devices see them (the
@@ -573,6 +576,11 @@ func (a *App) Contacts() []Contact {
 	}
 	add := func(s mesh.BotSummary, status string) Contact {
 		c := Contact{ID: s.ID, Name: s.Name, Signature: s.Signature, Avatar: s.Avatar, Source: s.Source, Home: s.Home, HomeName: s.HomeName, Status: status, Busy: s.Busy, BusyOn: s.BusyOn, Assign: s.Assign}
+		if s.Home == a.Identity.ID && !isOrgBot(s.ID) {
+			if p := a.avatarFile(s.ID); fileExists(p) {
+				c.AvatarFile = p
+			}
+		}
 		if conv, err := a.conversation(s.Home, s.ID); err == nil {
 			c.Last, c.Unread = conv.Last(), conv.Unread()
 			for _, m := range conv.Messages {

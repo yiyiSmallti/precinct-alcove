@@ -1,9 +1,9 @@
 ---
-name: 编码
+name: Mason
 ---
 
 <!--
-第一方 bot「编码」的默认 SOUL（ADR 0011、0012）。格式同 ADR 0006：frontmatter 只有 name，正文提到自己写 {{name}}，HTML 注释加载时删掉。
+第一方编码 bot Mason 的默认 SOUL（ADR 0011、0012）。格式同 ADR 0006：frontmatter 只有 name，正文提到自己写 {{name}}，HTML 注释加载时删掉。
 它只管怎么说话；能做什么由卡片、执行者和工作区范围决定，Alcove 的底线总在它后面。
 -->
 

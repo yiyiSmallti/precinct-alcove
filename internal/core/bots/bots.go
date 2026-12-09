@@ -340,7 +340,58 @@ func Resolve(d Def, soul, dir string) Bot {
 	return Bot{Def: d, Dir: dir, SoulName: name, Soul: text}
 }
 
-// Seed adds the first-party bots (编码, 造 bot) that are not here yet;
+// oldNames are the names the first-party bots went by before they had
+// names of their own.
+var oldNames = map[string]string{"code": "编码", "maker": "造 bot"}
+
+// renameSoul changes the name line of a bot's SOUL.md frontmatter from old
+// to name, the rest as the owner left it. It reads the line as
+// personal.ParseSoul does: CRLF or LF, the value bare or quoted.
+func (s *Store) renameSoul(id, old, name string) error {
+	p := filepath.Join(s.dir(id), "SOUL.md")
+	raw, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // no SOUL: the name is bot.json's
+	}
+	if err != nil {
+		return err
+	}
+	text := string(raw)
+	if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
+		return nil
+	}
+	end := strings.Index(text[3:], "\n---")
+	if end < 0 {
+		return nil
+	}
+	end += 3
+	lines := strings.SplitAfter(text[:end], "\n")
+	changed := false
+	for i, l := range lines[1:] {
+		k, v, ok := strings.Cut(strings.TrimSpace(l), ":")
+		if !ok || strings.TrimSpace(k) != "name" {
+			continue
+		}
+		if v = strings.TrimSpace(v); len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+			v = v[1 : len(v)-1]
+		}
+		if v != old {
+			return nil
+		}
+		eol := l[len(strings.TrimRight(l, "\r\n")):]
+		lines[i+1] = "name: " + name + eol
+		changed = true
+		break
+	}
+	if !changed {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fsutil.WriteFile(p, []byte(strings.Join(lines, "")+text[end:]), 0o600)
+}
+
+// Seed adds the first-party bots (Mason, Loom) that are not here yet;
 // they are contacts from the start (ADR 0012 open question 10). One the
 // person removed stays removed.
 func (s *Store) Seed() error {
@@ -394,9 +445,16 @@ func (s *Store) Seed() error {
 		if err != nil || cur.Source != SourceFirstParty || cur.Version >= d.Version {
 			continue
 		}
-		d.Home = cur.Home
+		d.Home, d.Avatar = cur.Home, cur.Avatar // the picture the owner chose stays
 		if _, err := s.Put(d, ""); err != nil {
 			return err
+		}
+		// The first-party bots took names of their own (编码 → Mason,
+		// 造 bot → Loom); one the owner never renamed takes its new one.
+		if old := oldNames[id]; old != "" && cur.SoulName == old {
+			if err := s.renameSoul(id, old, d.Name); err != nil {
+				return err
+			}
 		}
 	}
 	if changed {

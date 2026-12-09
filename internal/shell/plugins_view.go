@@ -481,7 +481,14 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 		editable = false
 	}
 	footer := editable || f.err != ""
+	// The market lists its plugins by what can be done with them, its
+	// address at the foot: set once, seldom looked at again.
+	groups := marketGroups(plugin, ct.ID, f.page.Sections, cards)
 	ui.Column(c).Key(ct.ID).Gap(16).Children(func() {
+		if groups != nil {
+			s.marketView(c, pal, plugin, ct.ID, f, groups, rows, narrow)
+			return
+		}
 		if len(rows) > 0 || footer {
 			settingsGroup(c, pal, title, func() {
 				for _, i := range rows {
@@ -522,6 +529,67 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 		grid.Children(func() {
 			for _, i := range cards {
 				s.sectionCard(c, pal, plugin, ct.ID, f, f.page.Sections[i], i, narrow)
+			}
+		})
+	})
+}
+
+// marketView is the market's page: a line of how many plugins there are
+// and how many have updates, the cards under a heading per group, then
+// where the market reads its plugins from.
+func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, groups []marketGroup, rows []int, narrow bool) {
+	t := c.Theme()
+	total := 0
+	for _, g := range groups {
+		total += len(g.cards)
+	}
+	if total > 0 {
+		about := fmt.Sprintf("%d 个插件", total)
+		if n := len(groups[0].cards); n > 0 {
+			about += fmt.Sprintf(" · %d 个有更新", n)
+		}
+		if n := len(groups[2].cards); n > 0 {
+			about += fmt.Sprintf(" · 已安装 %d 个", n)
+		}
+		ui.Text(c, about+"。安装和更新都会先请你确认它要的权限。").FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
+	}
+	for gi, g := range groups {
+		if len(g.cards) == 0 {
+			continue
+		}
+		ui.Column(c).Key(fmt.Sprint("mg:", gi)).Gap(10).Padding(4, 0, 0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
+				ui.Text(c, g.title).FontSize(14).FontWeight(600)
+				ui.Text(c, fmt.Sprint(len(g.cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+				if g.about != "" {
+					ui.Text(c, g.about).FontSize(12).TextColor(pal.subtle)
+				}
+			})
+			grid := ui.Row(c).Gap(12).Wrap().AlignItems(ui.Stretch)
+			if narrow {
+				grid = ui.Column(c).Gap(10)
+			}
+			grid.Children(func() {
+				for _, i := range g.cards {
+					s.sectionCard(c, pal, plugin, id, f, f.page.Sections[i], i, narrow)
+				}
+			})
+		})
+	}
+	if len(rows) == 0 {
+		return
+	}
+	ui.Column(c).Key("source").Padding(8, 0, 0).Children(func() {
+		settingsGroup(c, pal, "插件从哪里来", func() {
+			for _, i := range rows {
+				ui.Column(c).Key(i).Children(func() {
+					s.sectionView(c, pal, plugin, id, f, f.page.Sections[i], narrow)
+				})
+			}
+			if f.err != "" {
+				ui.Row(c).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+					ui.Text(c, f.err).FontSize(12.5).TextColor(t.Danger).Selectable()
+				})
 			}
 		})
 	})

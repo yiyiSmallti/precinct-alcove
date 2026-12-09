@@ -44,3 +44,50 @@ func pluginLogoTile(c *ui.Context, logo *ui.Bitmap, size float32) {
 		ui.Image(c, logo).Fit(ui.Contain).Size(size*0.75, size*0.75)
 	})
 }
+
+// marketGroup is a heading of the market page and the cards under it.
+type marketGroup struct {
+	title, about string
+	cards        []int
+}
+
+// marketGroups sorts the market's cards (indices into sections) by what
+// the user can do with each: update, install, nothing (installed), or not
+// yet (needs a newer Alcove). nil for any other plugin's page.
+func marketGroups(plugin, page string, sections []settingsSection, cards []int) []marketGroup {
+	if plugin != "@precinct/dovetail" || page != "market" {
+		return nil
+	}
+	gs := []marketGroup{
+		{title: "有更新", about: "装着的插件有新版本"},
+		{title: "可以安装", about: "还没装的插件"},
+		{title: "已安装"},
+		{title: "需要更新 Alcove", about: "这些插件要新版 Alcove 才能装"},
+	}
+	for _, i := range cards {
+		sec := sections[i]
+		g := 1
+		switch {
+		case marketButton(sec, "更新"):
+			g = 0
+		case marketButton(sec, "安装"):
+			g = 1
+		case strings.Contains(sec.Caption, "需要更新 Alcove"):
+			g = 3
+		case strings.Contains(sec.Caption, "已安装"):
+			g = 2
+		}
+		gs[g].cards = append(gs[g].cards, i)
+	}
+	return gs
+}
+
+// marketButton reports whether a card offers a button labelled label.
+func marketButton(sec settingsSection, label string) bool {
+	for _, fd := range sec.Fields {
+		if fd.Type == "button" && fd.Label == label {
+			return true
+		}
+	}
+	return false
+}
