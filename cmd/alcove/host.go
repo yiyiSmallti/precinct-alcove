@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
@@ -43,8 +45,17 @@ func runHost() error {
 	}
 	defer unlock()
 	log.Printf("alcove %s starting without a window (--host)", Version)
-	exe, _ := os.Executable()
-	rt := filepath.Join(filepath.Dir(exe), "runtime")
+	// The packaged version and runtime, as the window reads them.
+	if v := mygo.App.Version(); v != "" {
+		Version = v
+	}
+	nodeDir, rt := bundledRuntime()
+	if !exists(rt) {
+		// A bare binary: runtime/ beside it.
+		exe, _ := os.Executable()
+		nodeDir = filepath.Join(filepath.Dir(exe), "runtime")
+		rt = nodeDir
+	}
 	node := "node"
 	if runtime.GOOS == "windows" {
 		node = "node.exe"
@@ -54,7 +65,7 @@ func runHost() error {
 		// No credential store to unlock without a desktop session.
 		Secrets:        credentials.FileSecrets{Dir: filepath.Join(data, "host", "secrets")},
 		AlcoveVersion:  strings.TrimSuffix(Version, "-dev"),
-		Node:           env("ALCOVE_NODE", filepath.Join(rt, node)),
+		Node:           env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
 		IndexBin:       env("ALCOVE_INDEX", filepath.Join(rt, "index", "bin.js")),
 		RuntimeModules: env("ALCOVE_RUNTIME_MODULES", filepath.Join(rt, "node_modules")),
 		LayerFS:        env("ALCOVE_LAYERFS", filepath.Join(rt, "layerfs", "layerfs")),
@@ -75,6 +86,10 @@ func runHost() error {
 	if err := a.Start(ctx); err != nil {
 		a.Close()
 		return fmt.Errorf("start: %w", err)
+	}
+	// The default folder's workspace, as the window's first start makes it.
+	if _, err := a.EnsureWorkspace(ctx); err != nil {
+		log.Printf("default workspace: %v", err)
 	}
 	log.Printf("alcove host ready; device %s (%s)", a.Identity.Device, a.Identity.ID)
 	// This computer's windows connect here (ADR 0017 第 2 期).
