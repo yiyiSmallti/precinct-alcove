@@ -14,6 +14,11 @@ package shell
 //     folder names it, not its front matter) or misses one added since:
 //     the list follows the runtimes' rule and is read anew each time the
 //     menu opens;
+//   - it lists the skills of a folder the task does not run in (its
+//     session layer's mount holds skills not merged back yet; a window
+//     mirroring another device has neither the folder nor that device's
+//     plugins): the device the task is on lists them, for the folder it
+//     launches the runtime in;
 //   - a list read for another task or runtime shows: it is kept with what
 //     it was read for and dropped when that changes.
 //
@@ -27,11 +32,14 @@ package shell
 //     it is when the key comes, and a composer with no menu drawn has none.
 
 import (
+	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -119,9 +127,9 @@ func slashKey(input *string, k ui.TextKey) bool {
 
 // slashMenu lists the commands matching what is typed after a 「/」 at the
 // start of input; a click, or the keyboard (slashKey), puts one in.
-// commands is asked only while the menu shows, and reports whether the
-// list is still being read.
-func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands func() ([]termsess.Command, bool)) {
+// commands is asked only while the menu shows; its note is shown when
+// nothing matches (the list still being read, or why it could not be).
+func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands func() (list []termsess.Command, note string)) {
 	text := *input
 	p := slashPicks[input]
 	if !slashTyped(text) || p != nil && p.dismissed == text {
@@ -135,7 +143,7 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 		slashPicks[input] = p
 	}
 	p.dismissed = ""
-	list, loading := commands()
+	list, note := commands()
 	p.all = list
 	shown := slashMatches(list, text)
 	if p.query != text {
@@ -151,8 +159,8 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 				ui.Column(c).Padding(6).Children(func() {
 					if len(shown) == 0 {
 						msg := "没有匹配的命令"
-						if loading {
-							msg = "正在读取命令…"
+						if note != "" {
+							msg = note
 						}
 						ui.Text(c, msg).FontSize(12.5).TextColor(pal.subtle).Padding(6, 8)
 					}
@@ -195,19 +203,23 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 }
 
 // runtimeSlash is a task composer's 「/」 commands: read in the background
-// for key (the runtime and the folder it runs in) each time the menu
-// opens, since skills come and go with files and plugins (UI thread).
+// for key (the device, the task, its runtime) each time the menu opens,
+// since skills come and go with files and plugins (UI thread).
 type runtimeSlash struct {
 	key     string
 	list    []termsess.Command
 	loading bool
+	err     string // why the list could not be read
 	// open is set while the menu shows: typing on in it reads nothing anew.
 	open bool
 }
 
 // runtimeSlashMenu is the 「/」 menu of a task's composer (tk nil: a task
 // not started yet, on the runtime picked for it). A terminal session not
-// started yet and a dsh task have none.
+// started yet and a dsh task have none. The device the task is on lists
+// them (App.RuntimeCommands): it alone knows the folder the task runs in
+// (a worktree, a session layer) and the skills there; a window mirroring
+// another device asks that one.
 func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string) {
 	if s.slashes == nil {
 		s.slashes = map[*string]*runtimeSlash{}
@@ -217,14 +229,17 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 		st = &runtimeSlash{}
 		s.slashes[input] = st
 	}
-	if !slashTyped(*input) || s.App == nil {
+	none := func() {
 		st.open = false
 		dropSlash(input)
+	}
+	if !slashTyped(*input) {
+		none()
 		return
 	}
-	kind, dir := "", v.ws.Dir
+	kind, sid := "", ""
 	if tk != nil {
-		kind, dir = tk.meta.RuntimeKind(), taskDir(v, tk)
+		kind, sid = tk.meta.RuntimeKind(), tk.meta.ID
 	} else {
 		kind = s.settings.RuntimeFor("")
 		if v.draftRuntime != "" {
@@ -232,25 +247,66 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 	}
 	if kind == "dsh" || strings.HasPrefix(kind, draftTerminal) {
-		st.open = false
-		dropSlash(input)
+		none()
 		return
 	}
-	key := kind + "\x00" + dir
+	var rc *mesh.RemoteClient
+	if s.isRemote() {
+		// A read-only controller sends nothing, so has no commands to put
+		// in.
+		if rc = s.remote.activeClient; rc == nil || s.remote.activeRole == mesh.RoleReadOnly {
+			none()
+			return
+		}
+	} else if s.App == nil {
+		none()
+		return
+	}
+	key := strings.Join([]string{s.remote.activeID, v.ws.ID, sid, kind}, "\x00")
 	if st.key != key {
-		st.key, st.list, st.open = key, nil, false
+		st.key, st.list, st.err, st.open = key, nil, "", false
 	}
 	if !st.open {
 		st.open, st.loading = true, true
 		wsID := v.ws.ID
 		go func() {
-			list := s.App.RuntimeCommands(wsID, kind, dir)
+			var list []termsess.Command
+			why := ""
+			if rc != nil {
+				list, why = remoteCommands(rc, wsID, sid, kind)
+			} else {
+				list = s.App.RuntimeCommands(wsID, sid, kind)
+			}
 			s.post(func() {
 				if st.key == key {
-					st.list, st.loading = list, false
+					st.list, st.loading, st.err = list, false, why
 				}
 			})
 		}()
 	}
-	s.slashMenu(c, pal, input, func() ([]termsess.Command, bool) { return st.list, st.loading })
+	s.slashMenu(c, pal, input, func() ([]termsess.Command, string) {
+		if st.loading {
+			return st.list, "正在读取命令…"
+		}
+		return st.list, st.err
+	})
+}
+
+// remoteCommands asks the device rc is connected to for a task's 「/」
+// commands; why says what went wrong when it could not tell.
+func remoteCommands(rc *mesh.RemoteClient, wsID, sid, kind string) (list []termsess.Command, why string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var resp mesh.RuntimeCommandsResponse
+	err := rc.Call(ctx, mesh.MethodRuntimeCommands, mesh.RuntimeCommandsRequest{WorkspaceID: wsID, SessionID: sid, RuntimeKind: kind}, &resp)
+	switch {
+	case notSupported(err):
+		return nil, "这台设备上的 Alcove 较旧，列不出命令"
+	case err != nil:
+		return nil, "读不到命令：" + describe(err)
+	}
+	for _, c := range resp.Commands {
+		list = append(list, termsess.Command{Name: c.Name, Description: c.Description, Skill: c.Skill})
+	}
+	return list, ""
 }
