@@ -99,6 +99,9 @@ const (
 	// MethodUIList is the resident host's plugin UI, for a window that
 	// attaches; NotifyUI pushes each change after.
 	MethodUIList = "remote.ui.list"
+	// MethodPluginInstallFile installs a plugin package at a path on this
+	// computer in the resident host (its window picked and showed it).
+	MethodPluginInstallFile = "remote.plugin.installFile"
 	// MethodPluginSecretSet keeps a plugin form's secret in the resident
 	// host's store, where its plugin reads it.
 	MethodPluginSecretSet = "remote.plugin.secret.set"

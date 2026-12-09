@@ -1,0 +1,58 @@
+//go:build e2e
+
+// ADR 0017 第 2 期: a window of the resident host installs a plugin package
+// from a file into the host: the host checks it again itself and installs
+// it; an unsigned package is refused there.
+package e2e
+
+import (
+	"context"
+	"crypto/ed25519"
+	"os"
+	"testing"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+)
+
+func TestHostInstallsPluginFile(t *testing.T) {
+	work := shortTemp(t)
+	ctx := context.Background()
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	cfg := testConfig(t, work, app.Config{TrustedKeys: []ed25519.PublicKey{pub}})
+	a := testApp(t, work, cfg)
+	defer a.Close()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ServeWindows(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := app.DialHost(ctx, cfg.DataDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	pack := slashPack(t, work, priv)
+	// Unsigned: the host refuses it.
+	unsigned := pack + ".unsigned.tgz"
+	b, _ := os.ReadFile(pack)
+	os.WriteFile(unsigned, b, 0o600)
+	if err := rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"path": unsigned}, nil); err == nil {
+		t.Fatal("the host installed an unsigned package")
+	}
+	var res struct {
+		Name string `json:"name"`
+	}
+	if err := rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"path": pack}, &res); err != nil || res.Name != slashPlugin {
+		t.Fatalf("install: %v %+v", err, res)
+	}
+	list, _ := a.Plugins.List()
+	found := false
+	for _, p := range list {
+		found = found || p.Name == slashPlugin
+	}
+	if !found {
+		t.Fatalf("not installed in the host: %+v", list)
+	}
+}

@@ -613,6 +613,36 @@ func (s *Shell) installPlan() {
 		return
 	}
 	s.planBusy, s.planErr = true, ""
+	// A window of the resident host: the host installs the package (it
+	// checks it again itself); the window's own check only showed it.
+	if s.showsHost() {
+		path, hostID := plan.Path, s.hostID
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			var res struct {
+				Name string `json:"name"`
+			}
+			rc, err := s.App.Mesh.Connect(ctx, hostID)
+			if err == nil {
+				err = rc.Call(ctx, mesh.MethodPluginInstallFile, map[string]string{"path": path}, &res)
+			}
+			s.App.DiscardPlugin(plan)
+			s.post(func() {
+				s.planBusy = false
+				if s.plan == plan {
+					s.plan = nil
+				}
+				if err != nil {
+					s.planErr = describe(err)
+					return
+				}
+				s.refreshActiveRemote()
+				s.page = pagePlugin + res.Name
+			})
+		}()
+		return
+	}
 	// Keep the install card's plan separate from the in-flight install.
 	work := *plan
 	go func() {

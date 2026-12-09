@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -276,6 +277,27 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		}
 		ref, err := a.SetPluginSecret(req.Plugin, req.Name, req.Value)
 		return map[string]string{"ref": ref}, true, err
+	case mesh.MethodPluginInstallFile:
+		var req struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(params, &req); err != nil || req.Path == "" {
+			return bad(errors.New("remote.plugin.installFile needs path"))
+		}
+		plan, err := a.PreparePlugin(ctx, req.Path)
+		if err != nil {
+			return nil, true, err
+		}
+		if !plan.OK() {
+			a.DiscardPlugin(plan)
+			return nil, true, fmt.Errorf("插件包检查没通过：%v", plan.Problems)
+		}
+		rec, err := a.InstallPlugin(ctx, plan)
+		if err != nil {
+			return nil, true, err
+		}
+		a.broadcastStateChanged("plugin.installed")
+		return map[string]string{"name": rec.Name}, true, nil
 	case mesh.MethodUIList:
 		r, _ := a.cfg.SidecarUI.(*UIRelay)
 		if r == nil {
