@@ -96,8 +96,16 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 				s.page = n.page
 			}
 		}
-		if as := s.assistants(); len(as) > 0 {
-			sectionLabel(c, "助手")
+		as, others := s.assistants(), s.otherContacts()
+		if len(as)+len(others) > 0 {
+			// 新建 bot starts Loom's interview.
+			action := ""
+			if _, ok := s.maker(); ok {
+				action = "新建 bot"
+			}
+			if sectionHead(c, pal, "助手", icPlus, action) {
+				s.newBot()
+			}
 			for _, n := range as {
 				// The assistant's own pages belong to it too.
 				own := s.page == n.page || strings.HasPrefix(s.page, pageView+strings.TrimPrefix(n.page, pageInbox)+"#")
@@ -108,6 +116,10 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 				}) {
 					s.page = n.page
 				}
+			}
+			// The other bots, by latest message (ADR 0012).
+			for _, ct := range others {
+				s.contactRow(c, pal, ct)
 			}
 		}
 	})

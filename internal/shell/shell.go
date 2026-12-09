@@ -139,6 +139,8 @@ type Shell struct {
 	legacyInstallErr string
 
 	pluginsState
+	// bots are the contacts besides Index and their conversations.
+	bots         botsState
 	panels       panelState
 	panelDetails map[string]bool // expandable task details open in the task panel
 	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
@@ -332,8 +334,12 @@ func (s *Shell) Load() {
 		s.App.Mesh.OnPeerConnected = s.OnMeshPeerConnected
 		s.App.Mesh.OnInboundClosed = s.stopTerminalWatchersForConn
 	}
+	if s.App != nil && s.App.OnBots == nil {
+		s.App.OnBots = s.refreshContacts
+	}
 	s.reload()
 	s.refreshPeers()
+	s.refreshContacts()
 	s.post(func() {
 		s.preparing = s.scratchID == ""
 		s.openFirst()

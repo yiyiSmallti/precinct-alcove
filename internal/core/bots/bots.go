@@ -340,7 +340,40 @@ func Resolve(d Def, soul, dir string) Bot {
 	return Bot{Def: d, Dir: dir, SoulName: name, Soul: text}
 }
 
-// Seed adds the first-party bots (编码, 造 bot) that are not here yet;
+// oldNames are the names the first-party bots went by before they had
+// names of their own.
+var oldNames = map[string]string{"code": "编码", "maker": "造 bot"}
+
+// renameSoul changes the name line of a bot's SOUL.md frontmatter from old
+// to name, the rest as the owner left it.
+func (s *Store) renameSoul(id, old, name string) error {
+	p := filepath.Join(s.dir(id), "SOUL.md")
+	raw, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // no SOUL: the name is bot.json's
+	}
+	if err != nil {
+		return err
+	}
+	text := string(raw)
+	head, ok := strings.CutPrefix(text, "---\n")
+	if !ok {
+		return nil
+	}
+	end := strings.Index(head, "\n---")
+	if end < 0 {
+		return nil
+	}
+	front := strings.Replace(head[:end], "name: "+old, "name: "+name, 1)
+	if front == head[:end] {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fsutil.WriteFile(p, []byte("---\n"+front+head[end:]), 0o600)
+}
+
+// Seed adds the first-party bots (Mason, Loom) that are not here yet;
 // they are contacts from the start (ADR 0012 open question 10). One the
 // person removed stays removed.
 func (s *Store) Seed() error {
@@ -394,9 +427,16 @@ func (s *Store) Seed() error {
 		if err != nil || cur.Source != SourceFirstParty || cur.Version >= d.Version {
 			continue
 		}
-		d.Home = cur.Home
+		d.Home, d.Avatar = cur.Home, cur.Avatar // the picture the owner chose stays
 		if _, err := s.Put(d, ""); err != nil {
 			return err
+		}
+		// The first-party bots took names of their own (编码 → Mason,
+		// 造 bot → Loom); one the owner never renamed takes its new one.
+		if old := oldNames[id]; old != "" && cur.SoulName == old {
+			if err := s.renameSoul(id, old, d.Name); err != nil {
+				return err
+			}
 		}
 	}
 	if changed {
