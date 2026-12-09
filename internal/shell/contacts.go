@@ -48,6 +48,9 @@ type botsState struct {
 	// confirming is the draft whose 加为联系人 or 不要了 is under way.
 	confirming string
 	draftErr   string
+	// live are the replies the bots whose home is here are writing, by bot
+	// (App.OnBotDraft).
+	live map[string]*app.BotDraft
 }
 
 // botChat is one bot's composer and what is being sent or clicked.
@@ -57,6 +60,8 @@ type botChat struct {
 	err     string
 	// busy marks the card whose button was clicked, by message id.
 	busy map[string]bool
+	// picking is set while a model pick is being saved.
+	picking bool
 }
 
 // otherContacts are the contacts besides Index, as the sidebar lists them.
@@ -264,6 +269,9 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 					}
 					s.botMessage(c, pal, ct, ch, msg, i, answered)
 				}
+				if d := s.liveDraft(ct); d != nil {
+					s.draftReply(c, pal, ct, d)
+				}
 				if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) {
 					// What this device's Loom made waits here for the
 					// owner's yes; a paired device's Loom keeps its own.
@@ -280,9 +288,13 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 				ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
 			}
 			disabled := ct.Status == "disabled"
+			var controls func()
+			if s.picksModel(ct) {
+				controls = func() { s.botModelChip(c, pal, ct, ch) }
+			}
 			messageBoxState(c, pal, &ch.input, "给"+ct.Name+"发消息…", 1, ch.sending, func(text string) {
 				s.sendBot(ct, ch, text)
-			}, nil, nil, disabled)
+			}, nil, controls, disabled)
 		})
 	})
 }
