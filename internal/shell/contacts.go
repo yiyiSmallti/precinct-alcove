@@ -264,8 +264,9 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 					}
 					s.botMessage(c, pal, ct, ch, msg, i, answered)
 				}
-				if isMaker(ct) {
-					// What Loom made waits here for the owner's yes.
+				if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) {
+					// What this device's Loom made waits here for the
+					// owner's yes; a paired device's Loom keeps its own.
 					for _, pg := range s.bots.drafts {
 						s.draftPage(c, pal, pg)
 					}
@@ -319,6 +320,11 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		}
 		if cd.Body != "" {
 			markdown.View(c, cd.Body, pal.md)
+		}
+		if cd.Title == "" && cd.Body == "" && msg.Text != "" {
+			// A card that carries no text of its own (Loom's add-contact,
+			// whose trial evidence is the message): the message is it.
+			markdown.View(c, msg.Text, pal.md)
 		}
 		if len(cd.Actions) == 0 {
 			return
@@ -488,7 +494,14 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 	}
 	ticks := s.bots.ticks[pg.Draft]
 	if ticks == nil {
+		// An update keeps what the bot may already do on its own: the
+		// page ticks those (bots.BuildPage).
 		ticks = map[string]bool{}
+		for _, it := range pg.Items {
+			if it.Tick != "" && it.Checked {
+				ticks[it.Tick] = true
+			}
+		}
 		s.bots.ticks[pg.Draft] = ticks
 	}
 	busy := s.bots.confirming == pg.Draft

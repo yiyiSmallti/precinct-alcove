@@ -345,7 +345,8 @@ func Resolve(d Def, soul, dir string) Bot {
 var oldNames = map[string]string{"code": "编码", "maker": "造 bot"}
 
 // renameSoul changes the name line of a bot's SOUL.md frontmatter from old
-// to name, the rest as the owner left it.
+// to name, the rest as the owner left it. It reads the line as
+// personal.ParseSoul does: CRLF or LF, the value bare or quoted.
 func (s *Store) renameSoul(id, old, name string) error {
 	p := filepath.Join(s.dir(id), "SOUL.md")
 	raw, err := os.ReadFile(p)
@@ -356,21 +357,38 @@ func (s *Store) renameSoul(id, old, name string) error {
 		return err
 	}
 	text := string(raw)
-	head, ok := strings.CutPrefix(text, "---\n")
-	if !ok {
+	if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
 		return nil
 	}
-	end := strings.Index(head, "\n---")
+	end := strings.Index(text[3:], "\n---")
 	if end < 0 {
 		return nil
 	}
-	front := strings.Replace(head[:end], "name: "+old, "name: "+name, 1)
-	if front == head[:end] {
+	end += 3
+	lines := strings.SplitAfter(text[:end], "\n")
+	changed := false
+	for i, l := range lines[1:] {
+		k, v, ok := strings.Cut(strings.TrimSpace(l), ":")
+		if !ok || strings.TrimSpace(k) != "name" {
+			continue
+		}
+		if v = strings.TrimSpace(v); len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+			v = v[1 : len(v)-1]
+		}
+		if v != old {
+			return nil
+		}
+		eol := l[len(strings.TrimRight(l, "\r\n")):]
+		lines[i+1] = "name: " + name + eol
+		changed = true
+		break
+	}
+	if !changed {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fsutil.WriteFile(p, []byte("---\n"+front+head[end:]), 0o600)
+	return fsutil.WriteFile(p, []byte(strings.Join(lines, "")+text[end:]), 0o600)
 }
 
 // Seed adds the first-party bots (Mason, Loom) that are not here yet;
