@@ -169,8 +169,14 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}, func() {
 		// A session the resident host runs: its screen, for what only the
 		// TUI asks (a plan to confirm).
-		if tk.isTerminal() && s.showsHost() && flatButton(c, "终端画面").Clicked() {
-			tk.hostScreenOn = true
+		if tk.isTerminal() && s.showsHost() {
+			if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
+				if flatButton(c, "继续").Clicked() {
+					s.resumeHostTerminal(v, tk)
+				}
+			} else if flatButton(c, "终端画面").Clicked() {
+				tk.hostScreenOn = true
+			}
 		}
 		if why := s.handoverBlocked(v, tk); why != "-" {
 			// ADR 0011「在终端里接手」: the user's own terminal on this

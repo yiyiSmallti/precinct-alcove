@@ -87,6 +87,7 @@ func runHost() error {
 	ui.App = a
 	// Terminal sessions live in the host (ADR 0017 决定 4).
 	terms := app.NewHostTerminals(a)
+	terms.Recover() // what ran before this start ended with it
 	a.Terminals = terms
 	defer terms.HangUp()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

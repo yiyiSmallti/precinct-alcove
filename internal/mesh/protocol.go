@@ -69,6 +69,8 @@ const (
 	// MethodTerminalStart opens a terminal session on a host that runs them
 	// itself (alcove --host, ADR 0017 第 2 期).
 	MethodTerminalStart = "remote.terminal.start"
+	// MethodTerminalResume opens again a session the resident host ran.
+	MethodTerminalResume = "remote.terminal.resume"
 	// MethodTerminalInput is keys typed into a window's view of it.
 	MethodTerminalInput = "remote.terminal.input"
 	// A coding card's executors on the called device (ADR 0012 B6, ADR 0011
