@@ -533,4 +533,12 @@ func (h *HostTerminals) HangUp() {
 		saveScreen(t)
 		t.term.Close()
 	}
+	// Wait for each program's end to be recorded: nothing of a session
+	// writes into the data directory after the host stopped.
+	for _, t := range ts {
+		select {
+		case <-t.stop:
+		case <-time.After(5 * time.Second):
+		}
+	}
 }
