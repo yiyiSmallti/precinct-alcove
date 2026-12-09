@@ -374,6 +374,7 @@ func (s *Shell) restoreLocalLocked() {
 	loc := s.remote.local
 	s.remote.local = nil
 	retirePromptsLocked(s.views, never, never)
+	closeHostScreens(s.views)
 	s.remote.activeID = ""
 	s.remote.activeName = ""
 	s.remote.activeTransport = ""
@@ -415,6 +416,10 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		// Switching to a different remote device creates fresh task views, so
 		// clear fetched-transcript markers from the previous device.
 		s.remote.transcriptSeen = map[string]bool{}
+		// The host screens of the views left behind go with them.
+		if wasRemote {
+			closeHostScreens(s.views)
+		}
 	}
 	// Pending prompts still pending in the new snapshot keep their view
 	// state and answer goroutine if they were attached through this same

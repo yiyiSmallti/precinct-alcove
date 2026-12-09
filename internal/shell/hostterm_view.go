@@ -32,6 +32,27 @@ type hostScreen struct {
 	early map[uint64][]mesh.TerminalFramePush
 }
 
+// close ends the screen: its terminal and Conn (their goroutines end).
+// The host's watch ends at its next frame to a peer that no longer asks.
+func (hs *hostScreen) close() {
+	hs.conn.Close()
+	if hs.term != nil {
+		hs.term.Close()
+	}
+}
+
+// closeHostScreens closes the host screens of views being discarded.
+func closeHostScreens(views map[string]*wsView) {
+	for _, v := range views {
+		for _, tk := range v.tasks {
+			if tk.hostScreen != nil {
+				tk.hostScreen.close()
+				tk.hostScreen = nil
+			}
+		}
+	}
+}
+
 // hostFramePush shows a pushed frame of watch p.Watch, or keeps it until
 // that watch is the one shown (UI thread).
 func (s *Shell) hostFramePush(hs *hostScreen, p mesh.TerminalFramePush) {
