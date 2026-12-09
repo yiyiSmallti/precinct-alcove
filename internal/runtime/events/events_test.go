@@ -137,3 +137,27 @@ func TestSnapshotRestore(t *testing.T) {
 		t.Error("old event applied")
 	}
 }
+
+// A turn that ends other than completed says, in the user's words, what
+// happened, as Index and dsh each report it; the service's text stays as
+// the why.
+func TestTurnEndNotice(t *testing.T) {
+	for _, c := range []struct{ reason, want string }{
+		{`{"kind":"error","message":"529 {\"type\":\"overloaded_error\"}"}`, "模型服务繁忙，稍后再试（529 {\"type\":\"overloaded_error\"}）"},
+		{`{"kind":"error","error":{"message":"529 overloaded: the model provider is busy, retried 3 times","code":"OVERLOADED"}}`, "模型服务繁忙，稍后再试（529 overloaded: the model provider is busy, retried 3 times）"},
+		{`{"kind":"error","message":"429 Too Many Requests"}`, "模型服务限流了，稍后再试（429 Too Many Requests）"},
+		{`{"kind":"error","message":"401 invalid_api_key"}`, "模型服务不认这个 key，请到设置里检查（401 invalid_api_key）"},
+		{`{"kind":"error","message":"prompt is too long: 210000 tokens > 200000 maximum"}`, "对话超出了模型的上下文上限（prompt is too long: 210000 tokens > 200000 maximum）"},
+		{`{"kind":"error","message":"fetch failed"}`, "连不上模型服务，检查网络或接口地址（fetch failed）"},
+		{`{"kind":"error","message":"model unavailable"}`, "这一轮出错了（model unavailable）"},
+		{`{"kind":"aborted","by":"user"}`, "你停下了这一轮"},
+		{`{"kind":"aborted","reason":{"kind":"user"}}`, "你停下了这一轮"},
+		{`{"kind":"aborted"}`, "这一轮中途停了"},
+	} {
+		s := NewSession("x")
+		s.Apply(ev("x", "turn/end", 1, `{"turn":1,"reason":`+c.reason+`}`))
+		if n := len(s.Entries); n == 0 || s.Entries[n-1].Text != c.want {
+			t.Errorf("%s: got %+v, want %q", c.reason, s.Entries, c.want)
+		}
+	}
+}
