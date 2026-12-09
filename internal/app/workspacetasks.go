@@ -298,7 +298,17 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 // A failed disk write can leave an unstarted grant without its task. Save
 // the worktree reference before the first prompt, including on a retry.
 func (a *App) recordGrantedTask(g TaskGrant, title string) error {
-	if _, ok := a.Tasks.Get(g.Workspace, g.Session); ok {
+	if t, ok := a.Tasks.Get(g.Workspace, g.Session); ok {
+		// Listed already (the shell adds an agreed task right away), maybe
+		// without its worktree: fill it in, or the first prompt refuses
+		// the task as deleted.
+		if t.Worktree != nil || g.WorktreeInfo == nil {
+			return nil
+		}
+		t.Worktree = g.WorktreeInfo
+		if err := a.Tasks.Put(g.Workspace, t); err != nil {
+			return fmt.Errorf("recording the task: %w", err)
+		}
 		return nil
 	}
 	t := tasks.Task{ID: g.Session, Title: title, Source: g.Plugin, Runtime: alrt.NormalizeKind(g.Runtime), Worktree: g.WorktreeInfo, Permission: g.Permission, CreatedAt: g.At, UpdatedAt: g.At}
