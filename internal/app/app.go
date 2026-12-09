@@ -81,6 +81,9 @@ type Config struct {
 	// RuntimesChanged is called when a runtime_provider plugin registers or
 	// unregisters a runtime.
 	RuntimesChanged func()
+	// TaskChanged is called after another device changed a task's record
+	// (its permission mode, from the phone), so the window shows it.
+	TaskChanged func(wsID, taskID string)
 	// Preinstall are signed packages shipped with Alcove (the market): each
 	// is installed on the first start that finds it, and updated when the
 	// shipped version is newer. One the user uninstalled stays uninstalled.

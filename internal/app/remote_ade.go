@@ -160,6 +160,9 @@ func (a *App) SetTaskPermission(wsID, taskID, tier string) error {
 	if err := a.Tasks.Put(wsID, t); err != nil {
 		return err
 	}
+	if a.cfg.TaskChanged != nil {
+		a.cfg.TaskChanged(wsID, taskID)
+	}
 	// An Index task's session takes the mode at once, mid-turn included,
 	// on whichever of the workspace's Index runtimes holds it: one that has
 	// not loaded the session ignores it, and one that fails to take it gets

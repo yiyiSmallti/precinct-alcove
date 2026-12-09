@@ -178,8 +178,15 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 	}
 	gen := s.saves.next()
 	s.saves.background(ws+"\x00"+meta.ID+"\x00meta", gen, func() {
+		before, _ := s.App.Tasks.Get(ws, meta.ID)
 		if err := s.App.Tasks.Put(ws, meta); err != nil {
 			s.post(func() { t.err = "无法保存任务：" + describe(err) })
+			return
+		}
+		// A phone shows the task's mode: tell it when the window, or a
+		// plan approved in plan mode, changed it.
+		if before.Permission != meta.Permission {
+			s.App.TasksChanged("task.permission")
 		}
 	})
 }

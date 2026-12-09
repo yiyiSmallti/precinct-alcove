@@ -22,6 +22,8 @@ package shell
 //  4. 自动接受编辑 asks for edits, or runs commands without asking.
 //  5. A switch made while a turn runs waits for the next message.
 //  6. Asked and declined, the edit happens anyway.
+//  7. Another device (the phone) changes the task's mode and the window
+//     keeps showing the old one until it reloads.
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
 // (absolute paths). Writes e2e/report/permission-modes.md; with
@@ -271,6 +273,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 	s := New(nil)
 	ans := &modeAnswerer{Shell: s}
 	cfg.Answerer = ans
+	cfg.TaskChanged = s.TaskChanged
 	a, err := app.New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -493,7 +496,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		if len(asked) != 2 || !strings.Contains(asked[1], "改文件") {
 			err = fmt.Errorf("确认不对：%q", asked)
 		}
-		rep.step("切到确认每一步：下一条消息带上模式，改文件先问", err, fmt.Sprintf("「%s」", strings.ReplaceAll(asked[len(asked)-1], dir, "<工作区>")))
+		rep.step("切到确认每一步：下一条消息带上模式，改文件先问", err, fmt.Sprintf("「%s」", strings.ReplaceAll(strings.ReplaceAll(asked[len(asked)-1], "/private"+dir, "<工作区>"), dir, "<工作区>")))
 	}
 	fatal("拒绝", tt.Click("拒绝"))
 	fatal("第 2 轮结束", wait("第 2 轮结束", func() bool {
@@ -563,6 +566,28 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		rep.step("允许后照做", err, "hello.txt 改成 hello3")
 	}
 	shot("done")
+
+	// 4. The phone puts the task in 计划模式: the window shows it at once.
+	fatal("另一台设备改模式", a.SetTaskPermission(ws.ID, tk.meta.ID, permission.Plan))
+	{
+		err := wait("窗口显示计划模式", func() bool { return tk.meta.Permission == permission.Plan })
+		if err == nil && !tt.HasText("计划模式") {
+			err = fmt.Errorf("芯片没跟着变：%v", tt.Texts())
+		}
+		s.mu.Lock()
+		var indexed string
+		for _, m := range s.index[ws.ID] {
+			if m.ID == tk.meta.ID {
+				indexed = m.Permission
+			}
+		}
+		s.mu.Unlock()
+		if err == nil && indexed != permission.Plan {
+			err = fmt.Errorf("侧栏的任务记录还是 %q", indexed)
+		}
+		rep.step("另一台设备改模式：窗口不用重开就跟着变", err, "SetTaskPermission(plan) 后芯片显示计划模式")
+	}
+	shot("remote-switch")
 }
 
 func joinErr(errs []string) error {

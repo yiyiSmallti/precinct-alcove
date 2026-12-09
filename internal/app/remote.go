@@ -1153,6 +1153,10 @@ func (a *App) broadcastRuntimeExit(k alrt.Key, runtimeID string, err error) {
 	})
 }
 
+// TasksChanged tells the paired devices a task's record changed here (its
+// permission mode, say), so they read it again.
+func (a *App) TasksChanged(reason string) { a.broadcastStateChanged(reason) }
+
 func (a *App) broadcastStateChanged(reason string) {
 	if a.Mesh == nil {
 		return

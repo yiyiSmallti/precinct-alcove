@@ -435,6 +435,31 @@ func (s *Shell) RuntimesChanged() {
 	s.post(func() { s.availRuntimes = avail })
 }
 
+// TaskChanged is App's TaskChanged: another device changed a task's
+// record. The window takes its permission mode, the field the phone
+// changes; the rest of the record is the window's own.
+func (s *Shell) TaskChanged(wsID, taskID string) {
+	if s.App == nil {
+		return
+	}
+	stored, ok := s.App.Tasks.Get(wsID, taskID)
+	if !ok {
+		return
+	}
+	s.post(func() {
+		for i := range s.index[wsID] {
+			if s.index[wsID][i].ID == taskID {
+				s.index[wsID][i].Permission = stored.Permission
+			}
+		}
+		if v := s.views[wsID]; v != nil {
+			if tk := v.tasks[taskID]; tk != nil {
+				tk.meta.Permission, tk.confirmFull = stored.Permission, false
+			}
+		}
+	})
+}
+
 // OnEvent is App.OnEvent: it folds the event into the workspace whose
 // runtime sent it.
 func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
