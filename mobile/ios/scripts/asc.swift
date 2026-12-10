@@ -138,13 +138,20 @@ func distribute(_ bundle: String, _ version: String, _ build: String, _ groupNam
     let external = attrs(detail["data"] as? JSON ?? [:])["externalBuildState"] as? String ?? ""
     switch external {
     case "READY_FOR_BETA_SUBMISSION":
-        try await call("POST", "betaAppReviewSubmissions", body: [
-            "data": [
-                "type": "betaAppReviewSubmissions",
-                "relationships": ["build": ["data": ["type": "builds", "id": buildID]]],
-            ],
-        ])
-        print("submitted to beta app review")
+        do {
+            try await call("POST", "betaAppReviewSubmissions", body: [
+                "data": [
+                    "type": "betaAppReviewSubmissions",
+                    "relationships": ["build": ["data": ["type": "builds", "id": buildID]]],
+                ],
+            ])
+            print("submitted to beta app review")
+        } catch let f as Failure where f.description.contains("ANOTHER_BUILD_IN_REVIEW") {
+            // Apple reviews one build of a version at a time. This one waits
+            // in the group; the next merge submits its newer build, or submit
+            // this one by hand once the review ends.
+            print("::warning::Build \(build) is in \(groupName) but not submitted: another build of \(version) is still in beta app review")
+        }
     case "MISSING_EXPORT_COMPLIANCE":
         throw Failure("build \(build) misses export compliance: set ITSAppUsesNonExemptEncryption in the app")
     default:
