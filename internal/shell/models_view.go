@@ -556,9 +556,10 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if chip.Clicked() {
 		s.runMenu = !s.runMenu
 	}
+	running := tk != nil && tk.session.Running()
 	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
 		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6))
-		s.runPanel(c, pal, *def, m, used, limit)
+		s.runPanel(c, pal, *def, m, used, limit, running)
 
 	})
 	// The foot always says how full the context is: the four things the old
@@ -756,8 +757,9 @@ func (s *Shell) runChip(c *ui.Context, pal *palette, m catalog.Model) ui.Element
 
 // runPanel switches the model among the enabled ones of every service,
 // slides the thinking effort among those the model takes, and tells how
-// much of its context the task took.
-func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential, m catalog.Model, used, limit int) {
+// much of its context the task took. running says the task's current turn
+// is still going, so a model picked now reaches it at its next round.
+func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential, m catalog.Model, used, limit int, running bool) {
 	t := c.Theme()
 	heading := func(text string) {
 		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(6, 8, 2)
@@ -765,6 +767,9 @@ func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential
 	rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(6, 4) }
 
 	heading("模型")
+	if running {
+		ui.Text(c, "这一轮还在跑：换了模型从下一轮起生效。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 8, 6)
+	}
 	ui.Column(c).Gap(1).MaxHeight(240).Children(func() {
 		ui.Scroll(c).Children(func() {
 			for _, cr := range s.creds {
