@@ -98,3 +98,46 @@ func TestDiffItemsFoldAndOpen(t *testing.T) {
 		t.Errorf("the opened diff shows %d of its %d lines", shown, len(gapped.lines))
 	}
 }
+
+// TestDiffLinesKeepTheCodeFont: a line whose words changed is drawn in the
+// code font, the same as every other line of a diff, so that it starts at
+// the same x and is as wide as an unchanged line of as many characters. No
+// line of a diff is laid out in the text face.
+func TestDiffLinesKeepTheCodeFont(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1100, 760)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-font"}
+	r.status(s, "running")
+	r.user(s, "把问候改成全称")
+	openPage(s, v, "chat-font")
+	old := "package greet\nreturn \"hi\"\n// hello there\n"
+	next := "package greet\nreturn \"hello\"\n// hello there\n"
+	r.tool(s, "e1", "edit",
+		fmt.Sprintf(`{"file_path":"greet.go","old_string":%q,"new_string":%q}`, old, next), "ok", true)
+	s.mu.Lock()
+	for _, e := range v.tasks["chat-font"].session.Entries {
+		v.tasks["chat-font"].open[e.Key] = true
+	}
+	s.mu.Unlock()
+	tt.Frame()
+
+	rect := func(text string) ui.Rect {
+		t.Helper()
+		box, ok := tt.Find(text)
+		if !ok {
+			t.Fatalf("the diff shows no %q; texts: %v", text, tt.Texts())
+		}
+		return box
+	}
+	added := rect(`return "hello"`) // 14 characters, its words changed
+	removed := rect(`return "hi"`)  // 11 characters, its words changed
+	same := rect(`// hello there`)  // 14 characters, unchanged
+	near := func(a, b float32) bool { return a-b < 0.5 && b-a < 0.5 }
+	if !near(added.X, same.X) || !near(removed.X, same.X) {
+		t.Errorf("the changed lines start at %v and %v, the unchanged one at %v", added.X, removed.X, same.X)
+	}
+	if !near(added.W, same.W) {
+		t.Errorf("the changed line is %v wide, the unchanged one of as many characters %v", added.W, same.W)
+	}
+}

@@ -234,7 +234,10 @@ func diffLine(c *ui.Context, pal *palette, col *diffColors, d diffDraw, i int, o
 			case linediff.Del:
 				word = col.delWord
 			}
-			ui.RichText(c, diffSpans(l.Spans, ink, word)...).NoWrap().Shrink(0)
+			// The runs keep the line's own font and lead, so that a line
+			// whose words changed reads as wide as one that did not.
+			ui.RichText(c, diffSpans(l.Spans, ink, word, pal.mono)...).
+				LineHeight(diffLead).NoWrap().Shrink(0)
 		default:
 			ui.Text(c, l.Text).FontSize(diffFont).Font(pal.mono).LineHeight(diffLead).
 				TextColor(ink).NoWrap().Shrink(0)
@@ -252,12 +255,12 @@ func diffNum(c *ui.Context, pal *palette, n int, w float32) {
 		TextAlign(ui.End).FontFeatures("tnum").Shrink(0)
 }
 
-// diffSpans is a line's words in its ink, the runs that changed on the
-// deeper ground of its tone.
-func diffSpans(spans []linediff.Span, ink, word ui.Color) []ui.Span {
+// diffSpans is a line's words in the code font and its ink, the runs
+// that changed on the deeper ground of its tone.
+func diffSpans(spans []linediff.Span, ink, word ui.Color, mono string) []ui.Span {
 	out := make([]ui.Span, 0, len(spans))
 	for _, sp := range spans {
-		span := ui.Span{Text: sp.Text, Size: diffFont, Color: ink}
+		span := ui.Span{Text: sp.Text, Font: mono, Size: diffFont, Color: ink}
 		if sp.Changed {
 			span.Background, span.Radius = word, 2
 		}
