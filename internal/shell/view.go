@@ -152,6 +152,21 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	}
 	s.collapsibleGroup(c, pal, "other:advanced", "高级与诊断", proxySummary, s.diagBusy || s.diagStatus != "" || s.updates.sourceErr != "", func() {
 		s.networkProxyRows(c, pal)
+		prefRow(c, pal, "诊断包", "", func() {
+			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					if usableButton(c, btnSecondary, "导出诊断包…", !s.diagBusy).Clicked() && !s.diagBusy {
+						s.exportDiagnostics()
+					}
+					if s.diagBusy {
+						ui.Spinner(c)
+					}
+				})
+				if s.diagStatus != "" {
+					ui.Text(c, s.diagStatus).FontSize(12).TextColor(t.TextMuted).Selectable()
+				}
+			})
+		})
 		if def := s.App.DefaultScratchDir(); def != "" {
 			prefRow(c, pal, "默认会话文件夹", "", func() {
 				dir := s.settings.ScratchDir
@@ -179,21 +194,6 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 		}
 		s.updateSourceRow(c, pal)
 		s.layerRows(c, pal)
-		prefRow(c, pal, "诊断包", "", func() {
-			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if usableButton(c, btnSecondary, "导出诊断包…", !s.diagBusy).Clicked() && !s.diagBusy {
-						s.exportDiagnostics()
-					}
-					if s.diagBusy {
-						ui.Spinner(c)
-					}
-				})
-				if s.diagStatus != "" {
-					ui.Text(c, s.diagStatus).FontSize(12).TextColor(t.TextMuted).Selectable()
-				}
-			})
-		})
 	})
 }
 

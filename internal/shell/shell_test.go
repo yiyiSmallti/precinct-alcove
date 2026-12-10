@@ -397,7 +397,8 @@ func TestStartFailedRefusesTasks(t *testing.T) {
 }
 
 func TestExportDiagnostics(t *testing.T) {
-	s, tt := newShell(t)
+	s, _ := newShell(t)
+	tt := ui.NewTester(s.View, 1100, 1000)
 	out := filepath.Join(t.TempDir(), "diag.zip")
 	s.SaveFile = func(string) (string, error) { return out, nil }
 	if _, err := s.App.Creds.Add("k", "deepseek-official", "", "sk-shell-diag-123456", ""); err != nil {
@@ -406,6 +407,10 @@ func TestExportDiagnostics(t *testing.T) {
 	s.mu.Lock()
 	s.page, s.prefs.tab = PageSettings, tabOther
 	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("高级与诊断"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if err := tt.Click("导出诊断包…"); err != nil {
 		t.Fatal(err)

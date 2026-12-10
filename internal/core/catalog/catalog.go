@@ -118,18 +118,7 @@ func (c *Catalog) Lookup(route, model string) (m Model, ok bool) {
 		if model == "deepseek-flash" || model == "deepseek-v4-pro" {
 			window = 1048576
 		}
-		efforts := deepseekEfforts
-		if c != nil {
-			if found, listed := c.route("deepseek")[model]; listed {
-				efforts = found.Efforts
-				if found.Context > 0 {
-					window = found.Context
-				}
-			} else if found, listed := c.bareOf(model); listed {
-				efforts = found.Efforts
-			}
-		}
-		return Model{ID: model, Context: window, Max: window, Efforts: efforts, Listed: true}, true
+		return Model{ID: model, Context: window, Max: window, Efforts: deepseekEfforts, Listed: true}, true
 	}
 	if route == customRoute {
 		if c != nil {
