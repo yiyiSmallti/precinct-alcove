@@ -1,12 +1,13 @@
-# Alcove 打洞协调与转发服务：协议 `alcove-signal/1`
+# Alcove 打洞协调、转发与账号目录服务：协议 `alcove-signal/1`
 
 状态：服务端已实现（本目录）：打洞信令已部署；转发（第 7 节）随本次改动上线。客户端（Go 的 `internal/mesh`、Swift 的 `mobile/AlcoveKit`）还没有做。设计背景见 `docs/mesh-nat-traversal.md` 第 8 节。
 
 ## 1. 它做什么，不做什么
 
 - **做**：手机想连家里的电脑时，帮两边交换一次地址：各自的候选地址列表（加密的）和服务看到的公网 IP。交换完手机就断开，两边自己打洞，直接用 UDP / QUIC 连，之后照常跑 `alcove-e2ee/1` 握手。
+- **同一账号的设备互相找到**（第 8 节）：设了信任口令的账号，各设备能列出本账号现在在线的电脑（名片是加密的），不扫码就能按下面的流程连过去。服务只是目录，信任仍由电脑在端到端握手里决定。
 - **打不通时转发**（第 7 节）：手机证明配过对之后，服务可以在手机和这台电脑之间转发它们端到端加密的字节流，服务看不到内容。先打洞，打不通才转发。
-- **不做**：不做 STUN（见第 8 节），不保存日志，不解析任何密文。信令连接上服务只转这几条消息：手机的 `punch` 变成发给电脑的 `offer`，电脑的 `answer` 原样回给手机（每条不超过 1 KiB 的密文），以及第 7 节的 `relay`（只含服务自己生成的会话 id 和令牌）。
+- **不做**：不做 STUN（见第 9 节），不保存日志，不解析任何密文。信令连接上服务只转这几条消息：手机的 `punch` 变成发给电脑的 `offer`，电脑的 `answer` 原样回给手机（每条不超过 1 KiB 的密文），以及第 7 节的 `relay`（只含服务自己生成的会话 id 和令牌）。
 - **默认关闭**：电脑只在用户打开「通过 Alcove 协调服务寻找直连路径」后才连它；手机只在要连这样一台电脑时才连它。
 
 地址：`wss://signal.precinct.cloud`。部署在 Cloudflare（Worker `alcove-signal` 加 Durable Object `Rendezvous`），只开自定义域名，不开 `workers.dev`（国内连不上）。
@@ -190,7 +191,106 @@ Cloudflare 按收到的 WebSocket 消息计费（每 20 条算 1 次请求），
 
 时长才是瓶颈，请求数不是。免费套餐大约撑得住**每天 25–30 个用户小时**的转发；超了以后当天剩下的请求会失败（转发和打洞信令都会受影响），第二天恢复。真有一定用户量，应当换 Workers Paid，成本大约是**每个转发的用户小时 0.6 美分**。如果终端大多数时间是安静的（对象能休眠），实际会低很多；如果有人用它传大文件，会撞上 64 KiB/s 和 256 MiB 的上限被断开。
 
-## 8. STUN
+## 8. 账号组：同一账号的设备不扫码就能找到彼此
+
+登录了同一个 Alcove 账号（#183 的邮箱、GitHub、Google 绑定）的设备，可以在服务上列出这个账号**现在登记着**的电脑，然后按第 4–7 节原样打洞或转发过去，不用先扫配对码。这不是系统 VPN，只影响 Alcove 自己的连接。跟打洞、转发在同一个开关后面，默认关闭。
+
+服务在这里**只是目录**：它告诉你「这个账号有哪几台电脑在线、各自的密封名片是什么」。信任仍然由电脑自己在端到端握手里决定：没配对过的设备连上来以后，电脑照 #183 的规则要求账号证明（`requireAccountProof`：信任口令派生的 `AccountMAC`，或邮箱的设备证明），不满足就拒绝。服务说了谎（多列、少列、换名片），最坏是连不上，不会让陌生设备被信任。
+
+### 8.1 共享秘密从哪来
+
+账号体系里**只有信任口令是同一账号各设备共有的秘密**：
+
+- `AccountKey = sha256(provider | issuer | subject)`（`internal/mesh/auth.AccountKeyFor`）不是秘密：知道邮箱或 GitHub 数字 id 的人都算得出来，GitHub id 还能直接枚举。拿它当组标识，外人就能列出别人的设备，服务也能反查出邮箱。
+- 邮箱登录的设备证明里有明文邮箱，交给服务验证就等于告诉服务邮箱。
+- 信任口令派生的 `AccountSecret = sha256("alcove-account-secret-v1|" ‖ AccountKey ‖ "|" ‖ 口令)`（`auth.DeriveAccountSecret`）是用户在每台设备上输入的同一个口令，各设备都存着，服务和外人都不知道。#183 已经要求 GitHub、Google 登录在自动信任前设口令。
+
+所以**账号组只给设了信任口令的账号用**。下面的派生都从 `AccountSecret`（32 字节）出发。没设口令的账号（只靠邮箱设备证明的）在设置里提示「设一个信任口令才能在外网找到你的其他设备」。
+
+没设口令的邮箱账号以后可以这样补（需要改 `services/email-auth-worker` 和客户端，没在这一版做）：`auth.precinct.cloud` 本来就知道邮箱，可以在验证码通过后给设备发一个按账号固定的组秘密 `HMAC(服务端密钥, AccountKey)`，当作 `AccountSecret` 用。这样协调服务仍然只看到不可逆的组标识，邮箱只留在本来就知道它的认证服务里。
+
+### 8.2 派生
+
+`S` 是 `AccountSecret`，`L(name)` 同第 2 节：
+
+| 名字 | 计算 | 服务知道吗 | 用途 |
+|---|---|---|---|
+| `gid` | `hex(SHA256(L("group") ‖ S))`，64 个小写十六进制字符 | 知道 | 组标识，服务按它找到组 |
+| `groupKey` | `SHA256(L("group-auth") ‖ S)` | 电脑登记组时交给它 | 列出设备前证明自己是这个账号的 |
+| `groupSealKey` | `SHA256(L("group-seal") ‖ S)` | **不知道** | 加密名片 |
+
+服务从 `gid` 和 `groupKey` 推不出 `S`，也就推不出口令、`AccountKey` 和邮箱。口令很弱时，知道你邮箱的服务方可以离线猜口令；这跟今天 `AccountMAC` 面对的风险一样，设置页要提醒用户别用太短的口令。
+
+### 8.3 电脑：把自己列进组
+
+登记成功（`registered`）以后，在同一条信令连接上发：
+
+```json
+{"t":"group","gid":"<hex>","groupKey":"<base64，32 字节>","card":"<base64>"}
+```
+
+- `card` 是密封的名片，解码后 1 到 512 字节：
+
+  ```
+  card = iv（12 字节随机）‖ AES-256-GCM(groupSealKey, iv, 明文, aad)（含 16 字节标签）
+  aad  = L("card") ‖ gid（64 字节 ASCII）‖ rid（64 字节 ASCII）
+  明文 = {"v":1,"deviceId":"<设备 id>","name":"<设备名>","pub":"<Ed25519 身份公钥，base64>","ts":<unix 秒>}
+  ```
+
+  以后要加字段（比如是否接受转发）往明文里加，服务不用改。
+- 服务回 `{"t":"grouped","ok":true}`。失败时是 `{"t":"grouped","ok":false,"code":"conflict"}`（这个 `gid` 已经用别的 `groupKey` 登记着，说明 `S` 不一样：口令不同）或 `"full"`（组里已经有 16 台）。**失败不断开**：电脑仍然登记着，配过对的设备照常能连。这里不用 `error`，因为已发布的客户端把信令连接上的 `error` 当成要重连。
+- 再发一次 `group` 就是更新名片（改了设备名）或换组（换了账号或口令）；每台电脑每分钟最多 6 次。
+- 名单跟着登记走：信令连接断开、被新的登记顶替（`replaced`）、24 小时到期（`expired`）、掉线（`stale`），这台电脑就从组里拿掉。重连登记后要重新发 `group`。
+- 只有电脑登记组。手机是控制方，不被别人连，不进组。
+
+### 8.4 任何一台本账号设备：列出组
+
+```
+GET wss://signal.precinct.cloud/v1/group?gid=<gid>
+```
+
+服务先发 `{"t":"hello","v":1,"nonce":"<base64>","ip":"…"}`，10 秒内回：
+
+```json
+{"t":"list","proof":"<base64，32 字节>"}
+```
+
+`proof = HMAC-SHA256(groupKey, L("list") ‖ nonce)`。成功时收到下面这条，随即以 1000 关闭：
+
+```json
+{"t":"members","members":[{"rid":"<hex>","card":"<base64>"}, …]}
+```
+
+组不存在、没有成员、`proof` 不对，都是同一个 `{"t":"error","code":"unavailable"}`，外人分不出「这个组存在」和「不存在」。
+
+拿到名单后，对每一项：
+
+1. 用 `aad = L("card") ‖ gid ‖ rid` 打开 `card`；打不开的跳过（服务换了名片或者是别的口令登记的）。
+2. 检查 `hex(SHA256(L("rid") ‖ pub)) == rid`，不等就跳过。
+3. 跳过自己的 `rid`。
+4. 从 `pub` 算出第 2 节的 `authKey`、`sealKey`，就能按第 5 节打洞、第 7 节转发，跟扫过码的设备一样。握手时 `requireAccountProof` 为真（`dialAndHandshake` 的账号模式），对方不是同一账号就失败。
+
+**为什么手机用 `authKey` 就够了**：`authKey` 只证明「知道这台电脑的公钥」，过去只有扫过码的设备知道；现在同一账号的设备通过打开名片也知道了。这正是账号成员关系授予的东西。真正的授权（让不让这台设备连、给什么角色）在电脑的握手里，不在服务上。
+
+### 8.5 上限
+
+| 限制 | 值 | 超了怎么样 |
+|---|---|---|
+| 每组成员（同时登记的电脑） | 16 | `grouped` 回 `ok:false, code:"full"` |
+| 名片 | 解码后 512 字节 | `bad_request`（协议错误，断开） |
+| 每台电脑发 `group` | 6 次 / 分钟 | `rate_limited` |
+| 每组 `list` | 30 次 / 分钟（含证明错误的） | `rate_limited` |
+| 每来源地址打开 `/v1/group` | 60 次 / 分钟，跟别的端点分开计 | HTTP `429` |
+| `list` 期限 | 连上后 10 秒 | `timeout` |
+
+组的存储只有「`groupKey`、每个成员的 `rid`、名片、到期时间」。最后一个成员离开时整个组的存储都删掉，所以没有长期留存；下一台电脑再登记时由它重新定下 `groupKey`。
+
+### 8.6 兼容
+
+- 已发布的 0.1.41、0.1.42 不发 `group`、不连 `/v1/group`，服务对它们的行为一个字节都没变。它们的信令读循环本来就忽略不认识的 `t`。
+- 新的 Durable Object 类 `Group` 需要一次存储迁移（`wrangler.jsonc` 的 `v2`，只新增类，不动 `Rendezvous` 的数据），`wrangler deploy` 时自动执行。
+
+## 9. STUN
 
 服务不做 STUN。客户端直接用 Cloudflare 的公共 STUN：`stun.cloudflare.com:3478`（UDP，RFC 5389 Binding）。这个服务本来就跑在 Cloudflare 上，Cloudflare 已经看得到连进来的 IP，用它的 STUN 不会多出一个第三方。
 
@@ -198,7 +298,7 @@ Cloudflare 按收到的 WebSocket 消息计费（每 20 条算 1 次请求），
 - 手机：4G/5G 上 IPv4 多是对称 NAT，STUN 测出的端口对打洞没用；手机只在 Wi-Fi 上做 STUN。IPv6 不需要 STUN（文档 9.4 节）。
 - 想判断 NAT 类型，可以从同一个本地端口分别问 `stun.cloudflare.com` 的两个解析结果，比较外部端口。
 
-## 9. 错误码和限制
+## 10. 错误码和限制
 
 服务出错时先发 `{"t":"error","code":"…"}` 再关闭连接。
 
@@ -220,9 +320,9 @@ Cloudflare 按收到的 WebSocket 消息计费（每 20 条算 1 次请求），
 | `quota` | 1000 | 转发会话满 256 MiB |
 | `idle` | 1000 | 转发会话 15 分钟没有数据 |
 
-转发会话里的 `timeout` 是另一边 15 秒内没加入，`expired` 是会话满 12 小时。
+转发会话里的 `timeout` 是另一边 15 秒内没加入，`expired` 是会话满 12 小时。`/v1/group` 上的 `unavailable`、`rate_limited`、`timeout` 见第 8.4、8.5 节；电脑登记组失败不是 `error`，而是 `grouped` 里的 `ok:false`（8.3 节）。
 
-升级请求阶段的 HTTP 错误：`400`（`rid`、`sid` 或 `token` 格式不对）、`403`（转发会话加入不了，见 7.2 节）、`404`（路径不对）、`426`（不是 WebSocket）、`429`（来源地址连接太频繁，或这台电脑同时有 4 个手机在等）。
+升级请求阶段的 HTTP 错误：`400`（`rid`、`gid`、`sid` 或 `token` 格式不对）、`403`（转发会话加入不了，见 7.2 节）、`404`（路径不对）、`426`（不是 WebSocket）、`429`（来源地址连接太频繁，或这台电脑同时有 4 个手机在等）。
 
 | 限制 | 值 | 在哪 |
 |---|---|---|
@@ -239,17 +339,18 @@ Cloudflare 按收到的 WebSocket 消息计费（每 20 条算 1 次请求），
 
 每 `rid` 的计数只在内存里。对象只有空闲一阵后才会被移出内存，所以有人持续刷的时候计数一直在；移出后计数清零，无害。
 
-## 10. 服务能看到什么
+## 11. 服务能看到什么
 
 - 电脑在线时的公网 IP（IPv4 或 IPv6，取决于它用哪个连过来）、上线和掉线时间、`rid`、信令公钥、`authKey`。
 - 手机连过来时的公网 IP，它要连哪个 `rid`，什么时候，成没成功（有没有 `answer`）。
 - 走转发时：两边的公网 IP、会话开始和结束的时间、每个方向转发了多少字节、多少帧、什么时候。
-- **看不到**：设备 id、设备名、账号、Ed25519 身份公钥、`sealed` 里的候选地址（含局域网地址）、两端之间传的任何内容（打洞直连时根本不经过它；转发时经过它的是 `alcove-e2ee/1` 密文）。
-- 服务只在 Durable Object 存储里存「`rid` → 信令公钥、`authKey`、最后登记时间」，30 天后删除；以及转发会话进行期间的「`sid` → 两把令牌的哈希、加入期限」，会话结束就删。转发的字节数只在内存和连接附件里，用来执行上限，会话结束就没有了。IP 只存在打开的连接上，连接断了就没有了。`wrangler.jsonc` 关掉了 Workers 的日志（`observability.enabled: false`），也没有配 Logpush。Cloudflare 作为平台自己还能看到什么，以它的隐私政策为准。
+- 用账号组时：一个不可逆的组标识 `gid`，哪几台电脑（`rid`）同属一个组、各自什么时候在组里，名片的大小，以及谁（IP）什么时候列过这个组。也就是说，服务能把同一个人的几台电脑关联起来，但不知道这个人是谁。
+- **看不到**：设备 id、设备名、账号（邮箱、GitHub/Google 账号、`AccountKey`）、信任口令、Ed25519 身份公钥、名片内容、`sealed` 里的候选地址（含局域网地址）、两端之间传的任何内容（打洞直连时根本不经过它；转发时经过它的是 `alcove-e2ee/1` 密文）。
+- 服务只在 Durable Object 存储里存「`rid` → 信令公钥、`authKey`、最后登记时间」，30 天后删除；以及转发会话进行期间的「`sid` → 两把令牌的哈希、加入期限」，会话结束就删。转发的字节数只在内存和连接附件里，用来执行上限，会话结束就没有了。账号组存「`gid` → `groupKey`、成员的 `rid`、名片、到期时间」，成员离开就删，最后一个离开时整组删掉。IP 只存在打开的连接上，连接断了就没有了。`wrangler.jsonc` 关掉了 Workers 的日志（`observability.enabled: false`），也没有配 Logpush。Cloudflare 作为平台自己还能看到什么，以它的隐私政策为准。
 
-## 11. 测试向量
+## 12. 测试向量
 
-`test/signal.test.ts` 的 `test vectors` 和 `test/relay.test.ts` 的 `relay test vector` 用同一组数在 workerd 里重算，结果在 Node 的 `crypto` 下单独算过一遍。Go 和 Swift 客户端应当得到相同的值（十六进制，除非另说）：
+`test/signal.test.ts` 的 `test vectors` 、`test/relay.test.ts` 的 `relay test vector` 和 `test/group.test.ts` 的 `group test vectors` 用同一组数在 workerd 里重算，结果在 Node 的 `crypto` 下单独算过一遍。Go 和 Swift 客户端应当得到相同的值（十六进制，除非另说）：
 
 ```
 seed        0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
@@ -269,11 +370,22 @@ punch 的 proof
 relay 的 proof（同一个 nonce）
             1a7f0a6cc20c26ba697feb31bccad9cb77781a8d0b7e0a845a3d3d49f28b89ce
 
+账号组（第 8 节），AccountSecret = 42 × 32：
+gid           fa842a9b657ac16e3783caea0a799378591c87148329120da2611a6c4717fc52
+groupKey      46a5c777599b58c57e5cf4baab05349384adc187a85cc6ac660668d9daece472
+groupSealKey  4985842dc1b1ede5b9cc47fc77093155338ca2a92da553a1fe213db20ec8535e
+list 的 proof（nonce = aa × 32）
+              7d70750c866e862336fc3d04a1c3da3eda60175fc1a0ca74c51044439476cb6e
+
 offer 的 sealed（iv = 0c × 12，明文是第 6 节的例子，ts = 1765324800），base64：
 DAwMDAwMDAwMDAwMT/H3wYMVXIlFbL83SknhMMlZ2p+I0ERYS2wk0iedz3CCJeDgfm5XSkA3M22+INT0TnH6SIu0y9YluDaRUosr4C8/2NETjLgtX7/3TE50j46+PsBfaWTeNOGpnHILg1MlT/orz7SUA6OiDT4cxPLiVg==
+
+名片（iv = 0c × 12，rid 就是上面的 rid，明文：
+{"v":1,"deviceId":"3f2a9c1e5b7d40a8b6e1c2d3f4a5b6c7","name":"Studio Mac","pub":"ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=","ts":1765324800}），base64：
+DAwMDAwMDAwMDAwModbl8oy+n0LjlBVKZ3+Habr8zgQiaBIL4lDFFQWLU0/fTjDrB05lFBr7MhE4lRzuv/JbyECpqMX+zurpMWu0V/UWGpJ8se+6YrrTtlsOSUIXwjsnTKrPBSiGw5tMnGcMpYLx1OyB07p8Moga7xYCkMpznQNu98juwhLVwPtReVlx4O0fs0i/kotNPC2vk4TF3ZGPVv9QHuS3RkYU9wk=
 ```
 
-## 12. 开发和部署
+## 13. 开发和部署
 
 ```bash
 cd services/signal
@@ -283,7 +395,7 @@ npm run typecheck
 npx wrangler dev    # 本地跑，ws://localhost:8787
 ```
 
-`.github/workflows/signal.yml`：改到 `services/signal/` 的 PR 跑类型检查和测试；合并到 `main` 后自动 `wrangler deploy`。转发不需要新的绑定、密钥或存储迁移，部署方式不变。
+`.github/workflows/signal.yml`：改到 `services/signal/` 的 PR 跑类型检查和测试；合并到 `main` 后自动 `wrangler deploy`。转发不需要新的绑定、密钥或存储迁移。账号组新增 Durable Object 类 `Group`（`wrangler.jsonc` 的迁移 `v2`），`wrangler deploy` 自动建好，不需要在控制台操作，也不需要新的密钥。
 
 第一次部署前要做的（都在 Cloudflare 控制台，或由仓库管理员做）：
 
@@ -292,8 +404,9 @@ npx wrangler dev    # 本地跑，ws://localhost:8787
 3. **套餐**：SQLite 存储的 Durable Object 在免费套餐上可用，但免费套餐每天有请求数和 Durable Object 时长的上限；Rate Limiting 绑定对套餐的要求以 Cloudflare 当时的文档为准。部署前在控制台确认当前套餐支持这两样、配额够用。用户多起来以后（几千台电脑常驻）换 Workers Paid 更稳妥。
 4. 部署后检查：`curl -i https://signal.precinct.cloud/v1/phone?rid=$(printf '0%.0s' {1..64})` 应当返回 `426`。
 
-## 13. 还没做的
+## 14. 还没做的
 
-- Go 和 Swift 客户端，包括打洞和转发两部分。
+- 账号组的 Go 和 Swift 客户端（第 8 节）。
+- 没设信任口令的邮箱账号用账号组：由 `auth.precinct.cloud` 发组秘密（8.1 节末尾）。
 - 按设备对、每天轮换的 `rid`（第 2 节末尾）。
 - 电脑在 `answer` 里拒绝的显式消息：现在不想接受就不回，手机等 15 秒超时。

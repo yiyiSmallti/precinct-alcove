@@ -16,9 +16,16 @@
 	// connected (see the privacy policy on the site).
 	"observability": { "enabled": false },
 	"durable_objects": {
-		"bindings": [{ "name": "RENDEZVOUS", "class_name": "Rendezvous" }]
+		"bindings": [
+			{ "name": "RENDEZVOUS", "class_name": "Rendezvous" },
+			{ "name": "GROUP", "class_name": "Group" }
+		]
 	},
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Rendezvous"] }],
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["Rendezvous"] },
+		// Account groups (PROTOCOL.md §8): adds a class, touches nothing stored.
+		{ "tag": "v2", "new_sqlite_classes": ["Group"] }
+	],
 	// New WebSocket connections per client address (IPv6 by /64) and role,
 	// counted per Cloudflare location. Generous because carrier-grade NAT puts
 	// many users behind one IPv4 address.
