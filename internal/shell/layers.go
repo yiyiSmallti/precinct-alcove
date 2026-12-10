@@ -166,7 +166,7 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 			if button(c, btnSecondary, "取消").Clicked() {
 				v.layer.confirm = false
 			}
-			if button(c, btnPrimary, "清理").Clicked() {
+			if button(c, btnDanger, "清理").Clicked() {
 				v.layer.confirm = false
 				s.compactLayers(v)
 			}
@@ -221,7 +221,7 @@ func (s *Shell) layerSettings(c *ui.Context, pal *palette) {
 							ui.Spinner(c).Size(12, 12)
 							ui.Text(c, "正在清理…").FontSize(12).TextColor(t.TextMuted)
 						case v.layer.confirm:
-							if button(c, btnPrimary, "确认清理").Clicked() {
+							if button(c, btnDanger, "确认清理").Clicked() {
 								v.layer.confirm = false
 								s.compactLayers(v)
 							}

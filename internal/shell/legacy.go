@@ -66,7 +66,7 @@ func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView) {
 					}
 				}
 			}
-			if button(c, btnPrimary, "新建任务").Clicked() {
+			if button(c, btnSecondary, "新建任务").Clicked() {
 				s.newTask(v.ws.ID)
 			}
 		})

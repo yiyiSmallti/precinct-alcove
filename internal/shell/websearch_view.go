@@ -169,11 +169,11 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					setKey(key)
 				}
 				if f.kept[api.ID] && strings.TrimSpace(f.key) == "" {
-					label := "删除"
+					b := removalButton(c, "删除")
 					if f.confirmDrop {
-						label = "确认删除"
+						b = smallButton(c, btnDanger, "确认删除")
 					}
-					if button(c, btnDanger, label).Clicked() {
+					if b.Clicked() {
 						if f.confirmDrop {
 							f.confirmDrop = false
 							setKey("")

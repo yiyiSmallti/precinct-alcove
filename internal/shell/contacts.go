@@ -344,7 +344,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		busy := ch.busy[msg.ID]
 		ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
 			for _, a := range cd.Actions {
-				if usableButton(c, styledLevel(a.Style), a.Label, !busy).Key(a.ID).Clicked() && !busy {
+				if cardButton(c, a.Style, a.Label, !busy).Key(a.ID).Clicked() && !busy {
 					s.botCardAction(ct, ch, msg.ID, a.ID)
 				}
 			}
@@ -422,7 +422,7 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 				if i == 0 && o == bots.ConfirmWords {
 					style = "primary"
 				}
-				if usableButton(c, styledLevel(style), o, !(answered || ch.sending)).Key(i).Clicked() && !answered && !ch.sending {
+				if cardButton(c, style, o, !(answered || ch.sending)).Key(i).Clicked() && !answered && !ch.sending {
 					s.sendBot(ct, ch, o)
 				}
 			}

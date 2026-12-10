@@ -1317,7 +1317,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 				ui.Text(c, "在远程设备新建工作区：").FontSize(12.5).FontWeight(600)
 				ui.TextInput(c, &s.remote.newWSDir).Placeholder("远程设备目录路径（如 /Users/me/project）").Grow(1)
 				ui.TextInput(c, &s.remote.newWSName).Placeholder("名称（可选）").Width(140)
-				if button(c, btnPrimary, "创建").Clicked() {
+				if smallButton(c, btnSecondary, "创建").Clicked() {
 					s.remoteCreateWorkspace(s.remote.newWSName, s.remote.newWSDir)
 				}
 				if button(c, btnSecondary, "取消").Clicked() {
@@ -1393,7 +1393,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.TextInput(c, &s.remote.relayInput).Placeholder("如 relay.example.com:9443（留空则仅直连）").Grow(1)
-					if button(c, btnPrimary, "保存").Clicked() {
+					if smallButton(c, btnSecondary, "保存").Clicked() {
 						st := s.settings
 						st.Remote.RelayAddr = strings.TrimSpace(s.remote.relayInput)
 						s.settings = st
@@ -1440,7 +1440,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.TextInput(c, &s.remote.pairInput).Placeholder("粘贴 alcove-pair:v1:...").Grow(1)
-					if usableButton(c, btnPrimary, "配对并连接", !s.remote.pairBusy).Clicked() && !s.remote.pairBusy {
+					if smallUsableButton(c, btnSecondary, "配对并连接", !s.remote.pairBusy).Clicked() && !s.remote.pairBusy {
 						code := strings.TrimSpace(s.remote.pairInput)
 						s.remote.pairBusy = true
 						s.remote.pairErr = ""
@@ -1497,7 +1497,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 								})
 							}()
 						}
-						if button(c, btnDanger, "解除绑定").Clicked() {
+						if removalButton(c, "解除绑定").Clicked() {
 							_ = m.UnbindAccount()
 							s.remote.discovered = nil
 						}
@@ -1509,7 +1509,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						dp := dp
 						ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
 							ui.Text(c, dp.DeviceName+" ("+dp.DeviceID[:min(8, len(dp.DeviceID))]+")").FontSize(12.5).Grow(1)
-							if button(c, btnPrimary, "信任并连接").Clicked() {
+							if smallButton(c, btnSecondary, "信任并连接").Clicked() {
 								go func() {
 									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 									defer cancel()
@@ -1578,7 +1578,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						ui.Text(c, "允许同账号设备自动建立 E2EE 信任").FontSize(12.5)
 					})
 					ui.Row(c).Gap(8).Children(func() {
-						if usableButton(c, btnPrimary, "验证令牌并绑定", !(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == "")).Clicked() && !s.remote.authBusy {
+						if smallUsableButton(c, btnSecondary, "验证令牌并绑定", !(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == "")).Clicked() && !s.remote.authBusy {
 							s.runAccountBind(false)
 						}
 						if usableButton(c, btnSecondary, browserBtnLabel, !(s.remote.authBusy || strings.TrimSpace(s.remote.authClientID) == "")).Clicked() && !s.remote.authBusy {
@@ -1630,14 +1630,14 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			desc := fmt.Sprintf("指纹 %s · 安全码 %s · %s · 权限：%s", p.Fingerprint, p.SafetyNumber, stateText, roleText)
 			prefRow(c, pal, name, desc, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if !p.ControllerOnly && button(c, btnPrimary, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {
+					if !p.ControllerOnly && smallButton(c, btnSecondary, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {
 						s.switchToDeviceLocked(p.DeviceID)
 					}
 					if button(c, btnSecondary, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {
 						_ = m.SetPeerRole(p.DeviceID, nextRole)
 						s.refreshPeers()
 					}
-					if button(c, btnDanger, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
+					if removalButton(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
 						if s.remote.activeID == p.DeviceID {
 							s.switchToDeviceLocked("")
 						}

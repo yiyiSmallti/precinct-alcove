@@ -236,13 +236,13 @@ func (s *Shell) pluginActions(c *ui.Context, r host.Installed, st sidecar.Status
 		}
 	}
 	if s.confirm == r.Name {
-		if button(c, btnSecondary, "不卸载").Clicked() {
+		if smallButton(c, btnSecondary, "不卸载").Clicked() {
 			s.confirm = ""
 		}
-		if button(c, btnDanger, "确认卸载").Clicked() {
+		if smallButton(c, btnDanger, "确认卸载").Clicked() {
 			s.uninstall(r.Name)
 		}
-	} else if usableButton(c, btnDanger, "卸载", !busy).Clicked() && !busy {
+	} else if removalButtonIf(c, "卸载", !busy).Clicked() && !busy {
 		s.confirm = r.Name
 	}
 }
@@ -624,7 +624,7 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 				if label == "" {
 					label = fd.ID
 				}
-				if usableButton(c, styledLevel(fd.Style), label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
+				if cardButton(c, fd.Style, label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
 					s.submit(plugin, id, f, fd.ID)
 				}
 			}
@@ -671,7 +671,7 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			if label == "" {
 				label = fd.ID
 			}
-			if usableButton(c, styledLevel(fd.Style), label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
+			if rowButton(c, fd.Style, label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
 				s.submit(plugin, id, f, fd.ID)
 			}
 		}
@@ -1064,7 +1064,7 @@ func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxIt
 		if len(it.Card.Actions) > 0 {
 			ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
 				for _, a := range it.Card.Actions {
-					if usableButton(c, styledLevel(a.Style), a.Label, it.busy == "").Key(a.ID).Clicked() && it.busy == "" {
+					if cardButton(c, a.Style, a.Label, it.busy == "").Key(a.ID).Clicked() && it.busy == "" {
 						s.cardAction(plugin, it, a.ID)
 					}
 				}

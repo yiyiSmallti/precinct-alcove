@@ -161,7 +161,7 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 				case cm.Sent():
 					tag(c, pal, "已发出")
 				default:
-					if smallButton(c, btnDanger, "删除").Key("del:" + cm.ID).Clicked() {
+					if removalButton(c, "删除").Key("del:" + cm.ID).Clicked() {
 						d.comments = append(d.comments[:i:i], d.comments[i+1:]...)
 						s.saveReview(d)
 					}

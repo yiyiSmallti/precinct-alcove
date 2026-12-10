@@ -508,7 +508,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 					if style == "" {
 						style = "default"
 					}
-					if button(c, styledLevel(style), a.Label).Clicked() {
+					if rowButton(c, style, a.Label, true).Clicked() {
 						s.PanelActionClick(task.Plugin, task.ID, a.ID)
 					}
 				}

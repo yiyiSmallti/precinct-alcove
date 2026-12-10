@@ -248,7 +248,7 @@ func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 			ui.Text(c, "还没有模型凭据").FontSize(13).FontWeight(600)
 			ui.Text(c, "添加一个模型 API key 后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
 		})
-		if button(c, btnPrimary, "去添加").Clicked() {
+		if button(c, btnSecondary, "去添加").Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabModel
 		}
 	})

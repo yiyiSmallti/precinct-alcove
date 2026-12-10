@@ -346,7 +346,7 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 				if style == "" {
 					style = "default"
 				}
-				if b := usableButton(c, styledLevel(style), a.Label, !task.PendingEdit); b.Clicked() && !task.PendingEdit {
+				if b := cardButton(c, style, a.Label, !task.PendingEdit); b.Clicked() && !task.PendingEdit {
 					s.PanelActionClick(task.Plugin, task.ID, a.ID)
 				}
 			}
