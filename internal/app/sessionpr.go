@@ -13,13 +13,17 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
+// LookupPR reads a folder's pull request; tests point it at a stand-in
+// forge instead of a network.
+var LookupPR = forge.Lookup
+
 // SessionPullRequest is the pull request of a session's folder dir in
 // workspace wsID, for its side panel: the one at known once the session
 // is linked to it, else the one of dir's branch (nil when there is none).
 // Gitea is read with the member's git credential, GitHub through the
 // GitHub CLI plugin's gh or else the user's own, as their agent runs it.
 func (a *App) SessionPullRequest(ctx context.Context, wsID, dir, known string) (*forge.PR, error) {
-	return forge.Lookup(ctx, dir, known, forge.Options{GitHubCLI: func(ctx context.Context) (string, []string) {
+	return LookupPR(ctx, dir, known, forge.Options{GitHubCLI: func(ctx context.Context) (string, []string) {
 		if w, err := a.Workspaces.Find(wsID); err == nil {
 			lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
 			if dir != w.Dir {

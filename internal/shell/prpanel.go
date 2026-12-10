@@ -3,11 +3,16 @@ package shell
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 // How often the side panel reads the session's pull request again: soon
@@ -19,14 +24,20 @@ const (
 	prEveryDone    = 10 * time.Minute
 )
 
-// prState is what the panel knows of a terminal session's pull request:
-// the one it is linked to (App.SessionPRLink, read once), and the latest
-// read of it, every every; err is why that read failed. wake redraws when
-// the next read is due, so a session nobody touches still refreshes.
+// prState is what the panel knows of a session's pull request: the one it
+// is linked to (App.SessionPRLink, read once), and the latest read of it,
+// every every; err is why that read failed. dir is the folder a command
+// pushed from when that is not the task's own; scanned is how far the
+// conversation was read for such a command, by entry key (entries move as
+// a call's arguments stop streaming). wake redraws when the next read is
+// due, so a session nobody touches still refreshes.
 type prState struct {
 	linkRead bool
 	linkURL  string
 	linkNum  int
+	dir      string
+	scanned  int
+	seen     string // the key of the entry scanned last
 	pr       *forge.PR
 	at       time.Time
 	busy     bool
@@ -35,19 +46,130 @@ type prState struct {
 	wake     *time.Timer
 }
 
-// prDir is the folder the session's pull request is looked up in: its own
-// on this computer, a local terminal session's or one the resident host on
-// this computer runs; "" for a task or another device's session.
-func (s *Shell) prDir(v *wsView, tk *taskView) string {
-	switch {
-	case !tk.isTerminal():
-		return ""
-	case tk.term != nil && tk.term.dir != "":
-		return tk.term.dir
-	case tk.term != nil || s.showsHost():
-		return terminalDir(v, tk)
+// prLocal reports whether the session's pull request is this computer's to
+// read: a task's here, a local terminal session's, or one the resident host
+// on this computer runs. Another device's session is not.
+func (s *Shell) prLocal(tk *taskView) bool {
+	if tk.isTerminal() {
+		return tk.term != nil || s.showsHost()
 	}
-	return ""
+	return !s.isRemote() || s.showsHost()
+}
+
+// prDir is the folder the session's pull request is looked up in: the one a
+// command pushed from, else the task's own (its worktree, or the workspace
+// folder), a local terminal session's, or one the resident host on this
+// computer runs; "" for another device's session.
+func (s *Shell) prDir(v *wsView, tk *taskView) string {
+	if !s.prLocal(tk) {
+		return ""
+	}
+	if tk.pr.dir != "" {
+		return tk.pr.dir
+	}
+	if !tk.isTerminal() {
+		return taskDir(v, tk)
+	}
+	if tk.term != nil && tk.term.dir != "" {
+		return tk.term.dir
+	}
+	return terminalDir(v, tk)
+}
+
+var (
+	// prPush is a command that sends a branch, prCreate one that opens a
+	// pull request with gh, and prURL the pull request link it prints.
+	prPush   = regexp.MustCompile(`\bgit\b.*\bpush\b`)
+	prCreate = regexp.MustCompile(`\bgh\b.*\bpr\s+create\b`)
+	prURL    = regexp.MustCompile(`https?://\S+/(?:pulls?)/\d+`)
+)
+
+// prCommands reads the task's tool calls it has not read yet for the folder
+// a push came from and for the pull request gh opened: a push has the panel
+// read that folder's pull request again, and gh pr create links the task to
+// the one it printed. A terminal session's commands are not read: its
+// branch's pull request is looked up as it is.
+func (s *Shell) prCommands(v *wsView, tk *taskView) {
+	if tk.isTerminal() || !s.prLocal(tk) {
+		return
+	}
+	p := &tk.pr
+	es := tk.session.Entries
+	if p.scanned > 0 && (p.scanned > len(es) || es[p.scanned-1].Key != p.seen) {
+		p.scanned, p.seen = 0, "" // the entries before it moved: read them again
+	}
+	for ; p.scanned < len(es); p.scanned++ {
+		e := es[p.scanned]
+		p.seen = e.Key
+		if e.Kind != events.Tool || !e.Done || e.IsError {
+			continue
+		}
+		cmd := firstString(e.Args, "command", "cmd")
+		if cmd == "" {
+			continue
+		}
+		switch {
+		case prCreate.MatchString(cmd):
+			// The folder it ran in, and the link it printed.
+			if url := prURL.FindString(e.Result); url != "" && forge.NumberOf(url) > 0 {
+				s.linkPR(v, tk, prCommandDir(taskDir(v, tk), cmd), url, forge.NumberOf(url))
+			}
+		case prPush.MatchString(cmd):
+			// The branch is the folder's own: the panel reads the pull
+			// request of the folder the push ran in.
+			if dir := prCommandDir(taskDir(v, tk), cmd); dir != p.dir {
+				p.dir, p.at = dir, time.Time{}
+			}
+		}
+	}
+}
+
+// prCommandDir is the folder a command pushes or opens a pull request in,
+// when it cd's into another checkout first (or names one with git -C): ""
+// when it runs in the task's own folder.
+func prCommandDir(base, cmd string) string {
+	dir := base
+	for _, seg := range strings.FieldsFunc(cmd, func(r rune) bool { return r == '&' || r == ';' || r == '|' || r == '\n' }) {
+		fields := strings.Fields(seg)
+		for i, f := range fields {
+			switch {
+			case f == "cd" && i+1 < len(fields):
+				dir = absIn(dir, strings.Trim(fields[i+1], `"'`))
+			case f == "-C" && i > 0 && fields[i-1] == "git" && i+1 < len(fields):
+				dir = absIn(dir, strings.Trim(fields[i+1], `"'`))
+			}
+		}
+		if prPush.MatchString(seg) || prCreate.MatchString(seg) {
+			break
+		}
+	}
+	if dir == "" || filepath.Clean(dir) == filepath.Clean(base) {
+		return ""
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// linkPR links the task to the pull request a command opened, and has the
+// panel read it at once.
+func (s *Shell) linkPR(v *wsView, tk *taskView, dir, url string, num int) {
+	p := &tk.pr
+	if p.linkURL == url {
+		if dir != "" {
+			p.dir = dir
+		}
+		return
+	}
+	p.dir, p.linkRead, p.linkURL, p.linkNum = dir, true, url, num
+	p.at = time.Time{}
+	ws, id := v.ws.ID, tk.meta.ID
+	go func() {
+		if err := s.App.LinkSessionPR(ws, id, url, num); err != nil {
+			s.post(func() { p.err = "无法保存任务和 PR 的关联：" + describe(err) })
+		}
+	}()
 }
 
 // prLink is the number of the pull request the session is linked to, 0
@@ -66,11 +188,12 @@ func (s *Shell) prLink(v *wsView, tk *taskView) int {
 // session then keeps it once the branch is merged and gone.
 func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 	p := &tk.pr
+	s.prLink(v, tk)
+	s.prCommands(v, tk)
 	dir := s.prDir(v, tk)
 	if dir == "" {
 		return
 	}
-	s.prLink(v, tk)
 	every := p.every
 	if every == 0 {
 		every = prEveryNone
@@ -122,11 +245,11 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 	}()
 }
 
-// prPanel is the side panel of a session the resident host runs: only its
-// pull request, beside body, while there is one to show.
+// prPanel is the side panel of a task: only its pull request, beside body,
+// while there is one to show.
 func (s *Shell) prPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, body func()) {
 	s.refreshPR(v, tk)
-	if !s.homePanelShown(v) || (tk.pr.pr == nil && tk.pr.err == "") {
+	if !s.homePanelShown(v) || !prShown(tk) {
 		body()
 		return
 	}
@@ -136,6 +259,16 @@ func (s *Shell) prPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, bo
 			s.prCard(c, pal, v, tk)
 		})
 	})
+}
+
+// prShown reports whether the panel has anything to say: the pull request,
+// or for a terminal session why it could not be read. A task's page takes no
+// room while there is neither.
+func prShown(tk *taskView) bool {
+	if tk.pr.pr != nil {
+		return true
+	}
+	return tk.isTerminal() && tk.pr.err != ""
 }
 
 // prStateWord is a pull request's state as the panel words it, and its mark.

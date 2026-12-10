@@ -155,7 +155,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		s.layerPill(c, pal, v, tk)
 		s.permissionPill(c, pal, tk)
-		if tk.isTerminal() && s.showsHost() {
+		// The pull request the task is linked to, beside its title.
+		if s.prLocal(tk) {
 			if n := s.prLink(v, tk); n > 0 {
 				tag(c, pal, fmt.Sprintf("PR #%d", n))
 			}
@@ -295,12 +296,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			})
 		})
 	}
-	// A session the resident host runs here: its pull request beside it.
-	if tk.isTerminal() && s.showsHost() {
-		s.prPanel(c, pal, v, tk, body)
-	} else {
-		body()
-	}
+	// The task's pull request beside it, while it has one: a terminal session's
+	// the resident host runs here, or a task's own.
+	s.prPanel(c, pal, v, tk, body)
 }
 
 // filesChip is the title bar's count of the files the task changed; a

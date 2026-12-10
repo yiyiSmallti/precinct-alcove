@@ -1,0 +1,174 @@
+package shell
+
+// The task page's 拉取请求: a task (Index's own, not a terminal session) shows
+// the pull request it pushes to or opens. Failure modes, written before the
+// code:
+//   - the panel is only built for terminal sessions the resident host runs,
+//     so a task's push or gh pr create leaves its page without it;
+//   - gh pr create's link is not read from the call's output, so the task is
+//     not linked to the pull request it opened;
+//   - a push from a checkout the command cd'd into is looked up in the
+//     workspace's folder instead;
+//   - a task without a pull request takes the panel's room anyway.
+//
+// The forge is a stand-in (app.LookupPR): no network, no git.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+	"testing"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
+)
+
+// standInForge answers the panel's reads for one folder: no pull request
+// until opened is set, then the one its openedat URL names.
+type standInForge struct {
+	mu     sync.Mutex
+	for_   string
+	asked  []string
+	opened bool
+}
+
+func (f *standInForge) lookup(ctx context.Context, dir, known string, o forge.Options) (*forge.PR, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, dir)
+	if known == "" && (!f.opened || dir != f.for_) {
+		return nil, nil
+	}
+	return &forge.PR{Forge: "gitea", URL: "https://gitea.test/acme/app/pulls/7", Number: 7,
+		Title: "给问候加上名字", State: "open", Branch: "feat/greet", Base: "main",
+		Checks: []forge.Check{{Name: "ci / test", State: "pending"}}}, nil
+}
+
+func (f *standInForge) dirs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.asked...)
+}
+
+func (f *standInForge) setOpened() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opened = true
+}
+
+// taskPage is a workspace of the given folder whose tasks are read, focused
+// and ready to show one's page.
+func taskPage(t *testing.T, s *Shell, dir string) *wsView {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.workspaces = append(s.workspaces, workspace.Workspace{ID: "w1", Name: "项目", Dir: dir, Profile: "ws-w1"})
+	v := s.view("w1")
+	v.runtimeID = "rt1"
+	s.byRuntime["rt1"] = "w1"
+	s.focus("w1")
+	return v
+}
+
+func openPage(s *Shell, v *wsView, ids ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if v.tasks[id] == nil {
+			v.tasks[id] = s.addTask(v, tasks.Task{ID: id, Title: "改问候"})
+		}
+	}
+	s.page, v.current = pageWS+v.ws.ID, ids[len(ids)-1]
+}
+
+// TestTaskShowsThePullRequestItOpened: a task whose command printed gh pr
+// create's link shows that pull request beside its conversation, with the
+// state the forge reports, and keeps the link.
+func TestTaskShowsThePullRequestItOpened(t *testing.T) {
+	f := &standInForge{for_: t.TempDir()}
+	old := app.LookupPR
+	app.LookupPR = f.lookup
+	t.Cleanup(func() { app.LookupPR = old })
+
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, f.for_)
+
+	r := &ev{sid: "chat-pr"}
+	r.status(s, "running")
+	r.user(s, "把问候加上名字，推上去开个 PR")
+	openPage(s, v, "chat-pr")
+	tt.Frame()
+	if tt.HasText("拉取请求") {
+		t.Fatalf("a panel without a pull request; texts: %v", tt.Texts())
+	}
+
+	f.setOpened()
+	r.tool(s, "c1", "bash", `{"command":"gh pr create --fill --base main"}`,
+		"Creating pull request for feat/greet into main in acme/app\n\nhttps://gitea.test/acme/app/pulls/7\n", true)
+
+	until(t, tt, s, func() bool {
+		tk := v.tasks["chat-pr"]
+		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
+	})
+	tt.Frame()
+	for _, want := range []string{"拉取请求 #7", "给问候加上名字", "检查中", "feat/greet → main", "PR #7"} {
+		if !tt.HasText(want) {
+			t.Errorf("%q is not on the page; panel error %q; texts: %v", want, v.tasks["chat-pr"].pr.err, tt.Texts())
+		}
+	}
+	if u, n := s.App.SessionPRLink(v.ws.ID, "chat-pr"); n != 7 || u != "https://gitea.test/acme/app/pulls/7" {
+		t.Fatalf("the task is linked to %q #%d", u, n)
+	}
+	if got := f.dirs(); len(got) == 0 || got[len(got)-1] != f.for_ {
+		t.Fatalf("the panel read %v, want the task's folder %q", got, f.for_)
+	}
+}
+
+// TestTaskLooksUpTheFolderItPushedFrom: a task with its own worktree reads
+// there, and a command that cd's into another checkout has the panel read
+// that checkout's pull request instead.
+func TestTaskLooksUpTheFolderItPushedFrom(t *testing.T) {
+	wt, elsewhere := t.TempDir(), t.TempDir()
+	f := &standInForge{for_: wt, opened: true}
+	old := app.LookupPR
+	app.LookupPR = f.lookup
+	t.Cleanup(func() { app.LookupPR = old })
+
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, t.TempDir())
+	s.mu.Lock()
+	if err := s.App.Tasks.Put(v.ws.ID, tasks.Task{ID: "chat-wt", Title: "在独立副本里改",
+		Worktree: &worktree.Info{Name: "wt", Path: wt, Branch: "feat/greet", Base: "main"}}); err != nil {
+		s.mu.Unlock()
+		t.Fatal(err)
+	}
+	s.mu.Unlock()
+
+	r := &ev{sid: "chat-wt"}
+	r.status(s, "running")
+	r.user(s, "在独立副本里改问候")
+	openPage(s, v, "chat-wt")
+	until(t, tt, s, func() bool {
+		tk := v.tasks["chat-wt"]
+		return tk != nil && tk.meta.Worktree != nil && tk.pr.pr != nil && !tk.pr.busy
+	})
+	tt.Frame()
+	if got := f.dirs(); len(got) == 0 || got[len(got)-1] != wt {
+		t.Fatalf("the panel read %v, want the worktree %q", got, wt)
+	}
+
+	// The command moves to another checkout before pushing: the panel reads
+	// that checkout's pull request, not the worktree's.
+	args, _ := json.Marshal(map[string]string{"command": fmt.Sprintf("cd %s && git push -u origin feat/greet", elsewhere)})
+	r.tool(s, "c1", "bash", string(args), "To gitea.test:acme/app.git\n * [new branch] feat/greet -> feat/greet", true)
+	until(t, tt, s, func() bool { return v.tasks["chat-wt"].pr.dir == elsewhere })
+	if got := f.dirs(); got[len(got)-1] != elsewhere {
+		t.Fatalf("the panel read %v, want the checkout the command cd'd into, %q", got, elsewhere)
+	}
+}

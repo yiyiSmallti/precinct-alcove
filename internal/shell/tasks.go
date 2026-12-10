@@ -171,8 +171,10 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	t.clearSteeredEntries(prevEntries)
 	if t.session.Finished != finished {
 		// A tool call ended and may have written files: the file tree
-		// reads the workspace again.
+		// reads the workspace again. It may also have pushed a branch or
+		// opened its pull request: the panel links the task to it.
 		s.staleFiles(v.ws.Dir)
+		s.prCommands(v, t)
 	}
 	if !applied {
 		return
