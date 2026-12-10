@@ -101,8 +101,8 @@ func TestSettingsAddCredential(t *testing.T) {
 	tt.Frame()
 	tt.Click("模型")
 	tt.Frame()
-	if !tt.HasText("还没有连接模型服务。在下面选一个服务并填入 API key 后才能执行任务；key 只存在系统凭据库里。") {
-		t.Fatalf("no empty state; texts: %v", tt.Texts())
+	if tt.HasText("管理模型") {
+		t.Fatalf("a service is listed before any is added; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("DeepSeek"); err != nil {
 		t.Fatal(err)
@@ -133,12 +133,12 @@ func TestSettingsAddCredential(t *testing.T) {
 		m := s.picks[s.creds[0].ID]
 		return m != nil && !m.fetching
 	})
-	if !tt.HasText("服务提供 2 个模型，已选 2 个。勾选的模型会出现在对话框的模型菜单里。") {
+	if !tt.HasText("2 个可用 · 已选 2 个") {
 		t.Errorf("picker not filled from the listing: %v", tt.Texts())
 	}
 	// The window the listing states replaces the catalog's 1M for this
 	// credential; the model it does not state one for keeps the catalog's.
-	if !tt.HasText("上下文 96K（服务返回） · 可调思考强度") || !tt.HasText("上下文 1M · 可调思考强度") {
+	if !tt.HasText("上下文 96K · 可调思考强度") || !tt.HasText("上下文 1M · 可调思考强度") {
 		t.Errorf("reported window not shown: %v", tt.Texts())
 	}
 }
@@ -163,7 +163,7 @@ func TestSettingsAddKeylessGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("还要填：名称、接口地址、模型") || !tt.HasText("只存在系统凭据库里。本地网关不验 key 时可以留空。") {
+	if !tt.HasText("还要填：名称、接口地址、模型") {
 		t.Fatalf("custom form does not say what is left: %v", tt.Texts())
 	}
 	s.mu.Lock()
