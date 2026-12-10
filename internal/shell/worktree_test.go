@@ -92,11 +92,9 @@ func TestWorktreeTaskToolPaths(t *testing.T) {
 	s.openTask(v, sid)
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("做完的 2 步"); err != nil {
-		t.Fatal(err)
-	}
+	clickLine(t, tt, "写了 hello.txt")
 	tt.Frame()
-	if err := tt.Click("写入文件"); err != nil {
+	if err := tt.Click("hello.txt"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

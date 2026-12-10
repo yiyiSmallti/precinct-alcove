@@ -519,6 +519,9 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if tk != nil {
 		used = tk.session.Context
 	}
+	// The model and its effort are the window's own in a personal workspace;
+	// an org's workspace runs with what the org gives it, which is not the
+	// personal default and is not named here.
 	var def *credentials.Credential
 	personalWS := v.ws.OwnerName() == workspace.Personal
 	if personalWS {
@@ -558,9 +561,9 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		s.runPanel(c, pal, *def, m, used, limit)
 
 	})
-	if used > 0 {
-		meter(limit)
-	}
+	// The foot always says how full the context is: the four things the old
+	// composer kept in the box are all under it now.
+	meter(limit)
 }
 
 // runtimeControl shows the runtime selector on a new personal task, or the

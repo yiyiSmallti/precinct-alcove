@@ -75,6 +75,11 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 		t.legacy = meta.ID == app.LegacySessionID(v.ws.ID)
 	}
 	v.tasks[meta.ID] = t
+	if t.retitle() && s.indexed(v.ws.ID, meta.ID) {
+		// A title the old build made from the folder is taken again as the
+		// task comes back, not on its next event: the list says what it is.
+		s.saveTask(v, t)
+	}
 	if meta.Terminal != nil && saved && s.App != nil {
 		s.attachTerminal(v, t)
 	}
@@ -181,34 +186,34 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	if !applied {
 		return
 	}
-	title := t.session.Title
-	if app.IsPinIntroTitle(title) {
-		title = ""
-	}
-	if title == "" && t.meta.Title == "" {
-		for _, en := range t.session.Entries {
-			if en.Kind == events.User {
-				txt := en.Text
-				if app.IsPinIntroTitle(txt) {
-					if idx := strings.Index(txt, "\n\n"); idx >= 0 {
-						txt = txt[idx+2:]
-					}
-				}
-				title = titleFrom(txt)
-				break
+	// Running tool calls: when each started, for the rail's 后台.
+	busy := map[string]time.Time{}
+	for _, en := range t.session.Entries {
+		if en.Busy() {
+			if at, ok := t.stepAt[en.Key]; ok {
+				busy[en.Key] = at
+			} else {
+				busy[en.Key] = time.Now()
 			}
 		}
 	}
-	changed := false
-	if title != "" && title != t.meta.Title {
-		t.meta.Title = title
-		changed = true
-	}
+	t.stepAt = busy
+	changed := t.retitle()
 	var dispatchNext string
 	if running := t.session.Running(); running != wasRunning {
 		t.meta.UpdatedAt = time.Now().UTC()
 		changed = true
-		if !running {
+		if running {
+			t.turnAt = time.Now()
+		} else if !t.turnAt.IsZero() {
+			// The turn that just ended: how long it took, for its line.
+			if key := lastTurnKey(t.session.Entries); key != "" {
+				if t.turnTook == nil {
+					t.turnTook = map[string]time.Duration{}
+				}
+				t.turnTook[key] = time.Since(t.turnAt)
+			}
+			t.turnAt = time.Time{}
 			s.staleFiles(v.ws.Dir)
 			s.saveTranscript(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
@@ -320,16 +325,69 @@ func (ts *transcriptSaves) remove(keys []string, gen uint64, del func() error) e
 	return err
 }
 
-// titleFrom makes a task title from what the user typed: its first line,
-// cut to about 40 characters.
+// lastTurnKey is the key of the message that started the turn now over:
+// the last one the user sent.
+func lastTurnKey(es []*events.Entry) string {
+	for i := len(es) - 1; i >= 0; i-- {
+		if es[i].Kind == events.User {
+			return es[i].Key
+		}
+	}
+	return ""
+}
+
+// titleFrom makes a task title from what the user first asked: its first
+// sentence, cut to about 16 characters, so that the list of tasks says what
+// each one is about.
 func titleFrom(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	line = strings.TrimSpace(line)
-	if utf8.RuneCountInString(line) > 40 {
+	if i := strings.IndexAny(line, "。！？!?;；"); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	if utf8.RuneCountInString(line) > 16 {
 		r := []rune(line)
-		line = string(r[:40]) + "…"
+		line = strings.TrimSpace(string(r[:16])) + "…"
 	}
 	return line
+}
+
+// retitle names a task for the first thing the user asked it to do, in a few
+// words, and reports whether it took a name: a runtime's own title only
+// stands when there is no such message (a plugin's task), its placeholder is
+// no name at all, and a title the old build made from the folder is no name
+// at all either, so it is taken from the first message again.
+func (t *taskView) retitle() bool {
+	if strings.HasPrefix(strings.TrimSpace(t.meta.Title), "新任务，在") {
+		t.meta.Title = ""
+	}
+	if t.meta.Title != "" {
+		return false
+	}
+	title := ""
+	for _, en := range t.session.Entries {
+		if en.Kind == events.User {
+			txt := en.Text
+			if app.IsPinIntroTitle(txt) {
+				if idx := strings.Index(txt, "\n\n"); idx >= 0 {
+					txt = txt[idx+2:]
+				}
+			}
+			title = titleFrom(txt)
+			break
+		}
+	}
+	if title == "" {
+		title = t.session.Title
+		if app.IsPinIntroTitle(title) || strings.HasPrefix(strings.TrimSpace(title), "新任务") {
+			title = ""
+		}
+	}
+	if title == "" || title == t.meta.Title {
+		return false
+	}
+	t.meta.Title = title
+	return true
 }
 
 // taskTitle is what the list and header call a task.

@@ -17,10 +17,12 @@ import (
 // an approval of a step past the workspace's bounds, and the agent's
 // questions.
 
-// approvalCard asks the user to allow a step once or refuse it: which step
-// and why, and, when the request names a call of the conversation, exactly
-// what it runs. Only the call the request names is shown, never a guess at
-// which it might be.
+// approvalCard asks the user to allow a step past the workspace's bounds,
+// or to refuse it: what it is about to do, why, and the command itself, two
+// lines of it until the user asks for all of it. It stands at the top of
+// the composer's place, over the queue, and does not move with the
+// conversation; once answered it leaves, and the conversation keeps a line
+// of what was chosen.
 func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
 	if a.term != nil {
 		s.terminalApprovalCard(c, pal, v, a)
@@ -31,13 +33,10 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 	if reason == "" {
 		reason = a.req.Reason
 	}
+	tk, _, _ := v.owner(a.req.SessionID)
 	var call *events.Entry
-	stopped := ""
-	if tk := v.tasks[a.req.SessionID]; tk != nil {
+	if tk != nil {
 		call = tk.session.Call(a.req.CallID)
-		if n := stepOfTurn(tk.session.Entries, call); n > 0 {
-			stopped = fmt.Sprintf("%s 停在第 %d 步", s.executorName(tk), n)
-		}
 	}
 	ink := pal.waiting
 	var cmd, what string
@@ -47,58 +46,48 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			what = toolSummary(call.Args)
 		}
 	}
-	collapsible := approvalCollapsible(reason, cmd, what)
-	compact := collapsible && !a.expanded
+	title := approvalTitle(a.req.ToolName, reason)
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
-		s.agentSource(c, pal, v, a.req.SessionID)
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-			ui.Text(c, "需要你确认").FontSize(13.5).Bold().Shrink(0)
-			ui.Text(c, toolVerb(a.req.ToolName)).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
-			if stopped != "" || collapsible {
-				ui.Spacer(c)
+		details := func() {
+			s.agentSource(c, pal, v, a.req.SessionID)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
+				ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			})
+			if reason != "" {
+				ui.Text(c, reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(reason)
 			}
-			if stopped != "" {
-				ui.Text(c, stopped).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).SingleLine().Shrink(0)
+			long := false
+			switch {
+			case cmd != "":
+				long = approvalLong(c, pal, cmd, approvalCommand(c, pal, cmd, a.expanded))
+			case what != "":
+				codeBoxPreview(c, pal, what, true)
 			}
-			if collapsible {
-				label := "展开详情"
+			if long {
+				label := "完整命令"
 				if a.expanded {
-					label = "收起"
+					label = "收起命令"
 				}
-				if smallButton(c, btnGhost, label).Key("toggle").Shrink(0).Clicked() {
+				if smallButton(c, btnGhost, label).Key("cmd-toggle").Clicked() {
 					a.expanded = !a.expanded
 				}
 			}
-		})
-		body := func() {
-			if reason != "" {
-				txt := ui.Text(c, reason).FontSize(13.5).LineHeight(1.5).Selectable()
-				if compact {
-					txt.MaxLines(2).Ellipsis("…")
-				}
-			}
-			switch {
-			case cmd != "" && compact:
-				terminalPreview(c, pal, clip(cmd, 2000))
-			case cmd != "":
-				terminal(c, pal, clip(cmd, 2000), "")
-			case what != "" && compact:
-				codeBoxPreview(c, pal, what, true)
-			case what != "":
-				codeBox(c, pal, what, true)
-			}
 		}
-		if collapsible && a.expanded {
-			approvalScrollBody(c, body)
+		// An expanded body scrolls in a bounded box, so 允许/拒绝 stay in the
+		// window and clickable however long the command is.
+		if a.expanded {
+			approvalScrollBody(c, details)
 		} else {
-			body()
+			details()
 		}
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			if button(c, btnPrimary, "允许这一次").Tooltip(s.keyTip(a, "允许这一次")).Clicked() {
+			if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
+				s.decide(v, tk, a, "允许", cmd, what)
 				answer(a, alrt.AllowedOnce)
 			}
 			if button(c, btnSecondary, "拒绝").Clicked() {
+				s.decide(v, tk, a, "拒绝", cmd, what)
 				answer(a, alrt.Rejected)
 			}
 			s.slipKeyHint(c, pal, a, "允许")
@@ -106,31 +95,20 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 	})
 }
 
-const approvalExpandedMaxH = 260
-
-// approvalCollapsible reports whether an approval card's body is long enough
-// to start folded in compact mode with an expand/collapse toggle.
-func approvalCollapsible(texts ...string) bool {
-	totalLines := 0
-	totalRunes := 0
-	for _, s := range texts {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			continue
-		}
-		lines := strings.Count(s, "\n") + 1
-		runes := len([]rune(s))
-		if lines > 3 || runes > 180 {
-			return true
-		}
-		totalLines += lines
-		totalRunes += runes
+// approvalTitle is what an approval is about in one sentence: the kind of
+// step it is, and that it goes past the workspace when its reason says so.
+func approvalTitle(tool, reason string) string {
+	verb := toolVerb(tool)
+	if strings.Contains(reason, "工作区外") {
+		return "要在工作区外" + verb
 	}
-	return totalLines > 4 || totalRunes > 240
+	return "要" + verb
 }
 
-// approvalScrollBody bounds an expanded approval card's detail body so its
-// action buttons remain pinned and clickable.
+const approvalExpandedMaxH = 260
+
+// approvalScrollBody bounds an expanded approval card's details so its
+// action buttons stay pinned and clickable.
 func approvalScrollBody(c *ui.Context, body func()) {
 	ui.Column(c).MaxHeight(approvalExpandedMaxH).Children(func() {
 		ui.Scroll(c).Children(func() {
@@ -139,14 +117,100 @@ func approvalScrollBody(c *ui.Context, body func()) {
 	})
 }
 
-// terminalPreview shows the first few lines of a command in compact mode.
-func terminalPreview(c *ui.Context, pal *palette, cmd string) {
-	ui.Column(c).Padding(8, 12).Radius(radL).Background(pal.term).Children(func() {
+// approvalLong reports whether a command needs the whole-command toggle: more
+// than the box's two lines, measured in the room the box itself gives the
+// text, in the font it draws it: a Chinese character counts its width, and a
+// line of the command that wraps by itself counts the lines it takes.
+func approvalLong(c *ui.Context, pal *palette, cmd string, txt ui.Element) bool {
+	if strings.TrimSpace(cmd) == "" {
+		return false
+	}
+	lines := strings.Split(strings.TrimRight(cmd, "\n"), "\n")
+	if len(lines) > 2 {
+		return true
+	}
+	usable := txt.LayoutBounds().W
+	if usable <= 0 {
+		// The first frame, before the box is laid out: the conversation's
+		// column on a window this wide, less the sidebar, the side panel and
+		// the padding the card and the box take.
+		w, _ := c.Size()
+		usable = max(160, min(660, w-2*gutter-sideW-homePanelW-2*32-2*16-2*12-24))
+	}
+	n := 0
+	for _, line := range lines {
+		fw, _ := c.MeasureText(0, ui.Span{Text: line, Font: pal.mono, Size: 12})
+		n += max(1, int(math.Ceil(float64(fw/usable))))
+		if n > 2 {
+			return true
+		}
+	}
+	return n > 2
+}
+
+// approvalCommand is the command an approval runs: two lines of it, until
+// the user asks for all of it. It returns the text, whose width from the last
+// frame is the room the command had.
+func approvalCommand(c *ui.Context, pal *palette, cmd string, expanded bool) ui.Element {
+	var txt ui.Element
+	ui.Column(c).Padding(8, 12, 8).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
-			ui.Text(c, cmd).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).MaxLines(3).Ellipsis("…").Selectable().Grow(1).MinWidth(0)
+			txt = ui.Text(c, cmd).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
+			if !expanded {
+				txt.MaxLines(2).Ellipsis("…")
+			}
 		})
 	})
+	return txt
+}
+
+// decide records what the user chose on a slip: the line the conversation
+// keeps of it, and the reason the task's line in the sidebar changes from
+// 等你 to 在跑 as the answer lands.
+func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what string) {
+	if tk == nil {
+		return
+	}
+	doing := strings.TrimSpace(cmd)
+	if doing == "" {
+		doing = strings.TrimSpace(what)
+	}
+	if doing == "" {
+		doing = toolVerb(a.req.ToolName)
+	}
+	tk.decidedN++
+	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), text: "你选了" + choice + "：" + clip(oneLine(doing), 80), n: tk.decidedN})
+}
+
+// decision is one answer the user gave on an approval, the turn it belongs
+// to (the message that started it) and its place among the task's answers:
+// two answers of one turn may read the same.
+type decision struct {
+	turn, text string
+	n          int
+}
+
+// decisionTurn is the turn an approval's call was made in: the key of the
+// user message that started it, even when another message came in before
+// the answer. The call is found by the runtime's call id, which names it in
+// the session's own map: an entry's key is never a call id.
+func decisionTurn(tk *taskView, callID string) string {
+	es := tk.session.Entries
+	if call := tk.session.Call(callID); call != nil {
+		for i := len(es) - 1; i >= 0; i-- {
+			if es[i] != call {
+				continue
+			}
+			for j := i; j >= 0; j-- {
+				if es[j].Kind == events.User {
+					return es[j].Key
+				}
+			}
+			break
+		}
+	}
+	return lastTurnKey(es)
 }
 
 // codeBoxPreview shows the first few lines of code or text in compact mode.
@@ -157,27 +221,6 @@ func codeBoxPreview(c *ui.Context, pal *palette, text string, mono bool) {
 			txt.Font(pal.mono)
 		}
 	})
-}
-
-// stepOfTurn is which step of its turn call is, counting the tool calls
-// since the user's last message; 0 when call is not among them.
-func stepOfTurn(es []*events.Entry, call *events.Entry) int {
-	if call == nil {
-		return 0
-	}
-	n := 0
-	for _, e := range es {
-		switch {
-		case e.Kind == events.User:
-			n = 0
-		case e.Kind == events.Tool:
-			n++
-			if e == call {
-				return n
-			}
-		}
-	}
-	return 0
 }
 
 // firstString is the first of keys that is a non-empty string field of

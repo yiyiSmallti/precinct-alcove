@@ -124,10 +124,16 @@ func TestKeyboardAndUndo(t *testing.T) {
 			}
 		})
 
-		// The home tells of the task waiting here, and opens it.
+		// The home tells of the task waiting here, and opens it; the line
+		// names the task by its short title now.
 		state(func() { v.current = "" })
 		shot("home-waiting")
-		if err := tt.Click("「" + clipRunes("把 data/ 下的报表汇总成季度报告，输出到 report/Q3.md，再转一份 docx 放桌面", 24) + "」等你确认"); err != nil {
+		wait := ""
+		state(func() {
+			tk := v.tasks["chat-report"]
+			wait = "「" + clipRunes(taskTitle(tk), 24) + "」等你" + v.waitWord(tk)
+		})
+		if err := tt.Click(wait); err != nil {
 			t.Fatalf("no waiting line on the home: %v; texts %v", err, tt.Texts())
 		}
 		tt.Frame()
@@ -140,7 +146,7 @@ func TestKeyboardAndUndo(t *testing.T) {
 		// ⌘↵ on 等你处理 allows the slip there: it leaves at once.
 		tt.Key(ui.Cmd, ui.Key1)
 		tt.Frame()
-		if !tt.HasText("允许这一次") || !tt.HasText(keyHint("↵", false)+" 允许") {
+		if !tt.HasText("允许") || !tt.HasText(keyHint("↵", false)+" 允许") {
 			t.Fatalf("no slip with its key: %v", tt.Texts())
 		}
 		tt.Key(ui.Cmd, ui.KeyEnter)
@@ -150,7 +156,7 @@ func TestKeyboardAndUndo(t *testing.T) {
 				t.Fatal("⌘↵ did not answer the slip")
 			}
 		})
-		if tt.HasText("允许这一次") {
+		if tt.HasText("允许") {
 			t.Fatal("the answered slip still shows")
 		}
 		until(t, tt, s, func() bool { return len(v.approvals) == 0 })

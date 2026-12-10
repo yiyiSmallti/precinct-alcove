@@ -170,6 +170,23 @@ type taskView struct {
 	// pendingImmediate holds a message waiting to be sent right after the
 	// running turn stops, for runtimes that do not support mid-turn steer.
 	pendingImmediate string
+	// turnAt is when the turn now running began, and turnTook how long each
+	// turn that ended took, by the key of the message that started it: what
+	// a turn's line says after what it did.
+	turnAt   time.Time
+	turnTook map[string]time.Duration
+	// decided keeps the answers the user gave on the task's approvals, each
+	// with the turn it was given in; decidedN numbers them, so that two that
+	// read alike still have a key each.
+	decided  []decision
+	decidedN int
+	// railFiles shows the task's file tree in the rail, rather than its
+	// summary; prOpen opens its pull request's checks.
+	railFiles bool
+	prOpen    bool
+	// stepAt is when each running tool call started, by its entry key, for
+	// the rail's 后台.
+	stepAt map[string]time.Time
 	// confirmDiscard is set after removing the task was refused for its
 	// unmerged worktree: the menu then offers to discard the changes.
 	confirmDiscard bool

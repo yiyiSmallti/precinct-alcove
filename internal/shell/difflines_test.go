@@ -115,9 +115,16 @@ func TestDiffLinesKeepTheCodeFont(t *testing.T) {
 	next := "package greet\nreturn \"hello\"\n// hello there\n"
 	r.tool(s, "e1", "edit",
 		fmt.Sprintf(`{"file_path":"greet.go","old_string":%q,"new_string":%q}`, old, next), "ok", true)
+	// The turn is over, so its work is one line; the step under it opens the
+	// diff.
+	r.status(s, "idle")
 	s.mu.Lock()
-	for _, e := range v.tasks["chat-font"].session.Entries {
-		v.tasks["chat-font"].open[e.Key] = true
+	tk := v.tasks["chat-font"]
+	for _, e := range tk.session.Entries {
+		// The turn's work is one folded line over its steps, and a step
+		// opens its own card.
+		tk.open["fold:"+e.Key] = true
+		tk.open["step:"+e.Key] = true
 	}
 	s.mu.Unlock()
 	tt.Frame()

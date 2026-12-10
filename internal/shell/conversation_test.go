@@ -3,19 +3,17 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"testing"
-	"time"
 
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // TestReasoningStreamKeepsItsHeight feeds a long reasoning in a line at a
-// time, as a model writes one, and checks the block under 思考中 keeps its
-// height and its place as the text comes: the newest of it shows at the
-// bottom of a window of a fixed height, the rest is cut, and what follows
-// the window does not move from frame to frame. The window then closes
-// over a moment once the reasoning is done, rather than in one frame.
+// time, as a model writes one, and checks the conversation stays one line
+// while it comes: the line of what is going on keeps its height and its
+// place, and the thinking itself is not on screen, neither as it streams
+// nor once the reply landed, until its line is opened. (The live window the
+// thinking used to fill is gone with the folding: one line says it now.)
 func TestReasoningStreamKeepsItsHeight(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1100, 900)
@@ -36,33 +34,40 @@ func TestReasoningStreamKeepsItsHeight(t *testing.T) {
 			"chunk": map[string]any{"type": "reasoning-delta", "index": 0, "text": text}})
 	}
 	// A reasoning as DeepSeek writes one: many lines, each long enough to
-	// wrap, so that cutting it by lines would change the block's height.
+	// wrap, so that showing it would change the conversation's height.
 	line := func(i int) string {
 		return fmt.Sprintf("第 %d 步：先看这条失败是不是偶发的，再看它和上一次的改动有没有关系，最后把这几个测试跑一遍确认。\n", i)
 	}
 	window := func() (h, y float32) {
 		t.Helper()
-		r, ok := tt.Find("思考的内容")
+		r, ok := tt.Find("正在想下一步")
 		if !ok {
-			t.Fatalf("no reasoning window; texts: %v", tt.Texts())
+			t.Fatalf("no line of what is going on; texts: %v", tt.Texts())
 		}
 		return r.H, r.Y
 	}
 	think(line(1))
 	tt.Frame()
 	high, top := window()
-	if math.Abs(float64(high-thinkH)) > 1 {
-		t.Fatalf("the window is %v high, want %v", high, thinkH)
+	if high > 25 {
+		t.Fatalf("the line of what is going on is %v high, want one line", high)
+	}
+	if tt.HasText("第 1 步：先看") {
+		t.Fatalf("the thinking is on screen while it comes; texts: %v", tt.Texts())
 	}
 	for i := 2; i <= 20; i++ {
 		think(line(i))
 		tt.Frame()
 		if h, y := window(); h != high || y != top {
-			t.Fatalf("after %d lines the window is %v high at %v, was %v high at %v", i, h, y, high, top)
+			t.Fatalf("after %d lines the line is %v high at %v, was %v high at %v", i, h, y, high, top)
 		}
 	}
-	// The model is done thinking: the window closes over a moment, so the
-	// reply does not jump up in the frame the text stops.
+	if tt.HasText("第 1 步：先看") {
+		t.Fatalf("the thinking is on screen as it comes; texts: %v", tt.Texts())
+	}
+	// The model is done thinking: the reply lands where the line of what is
+	// going on was, and the thinking is one folded line that opens to its
+	// text, so the reply does not jump up in a wall of raw thinking.
 	text := ""
 	for i := 1; i <= 20; i++ {
 		text += line(i)
@@ -71,13 +76,20 @@ func TestReasoningStreamKeepsItsHeight(t *testing.T) {
 		{"type": "reasoning", "text": text},
 		{"type": "text", "text": "是偶发失败。"},
 	}}})
+	r.status(s, "idle")
 	tt.Frame()
-	if h, _ := window(); h <= 0 {
-		t.Errorf("the window went in one frame, %v high", h)
+	if tt.HasText("正在想下一步") {
+		t.Fatalf("the line of what is going on outlived the turn; texts: %v", tt.Texts())
 	}
-	tt.Advance(2 * time.Second)
+	if !tt.HasText("是偶发失败。") {
+		t.Fatalf("the reply is not there; texts: %v", tt.Texts())
+	}
+	if tt.HasText("第 1 步：先看") {
+		t.Fatalf("the thinking shows without opening its line; texts: %v", tt.Texts())
+	}
+	clickLine(t, tt, "思考了")
 	tt.Frame()
-	if h, _ := window(); h > 0.5 {
-		t.Errorf("the window is still open after the reasoning ended: %v high", h)
+	if !tt.HasText("第 1 步：先看这条失败") {
+		t.Fatalf("the opened line does not show the thinking; texts: %v", tt.Texts())
 	}
 }

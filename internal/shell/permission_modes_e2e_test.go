@@ -480,7 +480,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		}
 		rep.step("批准「开始做，自动接受编辑」：同一轮接着做，改文件不问、跑命令问", joinErr(errs), fmt.Sprintf("弹出的确认：%q", asked))
 	}
-	fatal("允许命令", tt.Click("允许这一次"))
+	fatal("允许命令", tt.Click("允许"))
 	fatal("第 1 轮结束", wait("第 1 轮结束", func() bool {
 		_, done := mm.at(1, 5)
 		return done && !tk.starting && !tk.session.Running()
@@ -570,7 +570,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		rep.step("运行中切到确认每一步：本轮下一个工具调用就生效", joinErr(errs), "这一轮按工作区内放行开始，切换后 write 弹确认")
 	}
 	if len(v.approvals) == 1 {
-		fatal("允许", tt.Click("允许这一次"))
+		fatal("允许", tt.Click("允许"))
 	}
 	fatal("第 3 轮结束", wait("第 3 轮结束", func() bool {
 		_, done := mm.at(3, 1)

@@ -2,8 +2,6 @@ package shell
 
 import (
 	"github.com/egoist/mygo/ui"
-
-	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 // The marks of state, after the Precinct design system: each state has a
@@ -84,103 +82,5 @@ func status(c *ui.Context, pal *palette, m mark, text string) {
 func wsTile(c *ui.Context, pal *palette, text string, size float32) {
 	ui.Column(c).Size(size, size).Radius(size * 0.3).Background(pal.avatar).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 		ui.Text(c, text).FontSize(size * 0.52).FontWeight(600).Font(pal.display).TextColor(c.Theme().TextMuted)
-	})
-}
-
-// sparkMode is what Index is doing, as her ring at the foot shows it:
-// think, work (a tool runs), reply, wait (on the user), or rest.
-type sparkMode int
-
-const (
-	sparkThink sparkMode = iota
-	sparkWork
-	sparkReply
-	sparkWait
-	sparkRest
-)
-
-// sparkOf is what Index is doing on a task in a mood: at work, the last
-// thing going on, thinking, a tool, or the reply.
-func sparkOf(tk *taskView, m mood) sparkMode {
-	switch m {
-	case moodAsking:
-		return sparkWait
-	case moodWorking:
-		for i := len(tk.session.Entries) - 1; i >= 0; i-- {
-			e := tk.session.Entries[i]
-			switch {
-			case e.Busy():
-				return sparkWork
-			case e.Kind == events.Reasoning && e.Streaming:
-				return sparkThink
-			case e.Kind == events.Assistant && e.Streaming:
-				return sparkReply
-			}
-		}
-		return sparkThink
-	}
-	return sparkRest
-}
-
-// sparkLevel is the effort intensity tasks run at (effortLevels), which
-// Index's ring follows: it moves a little faster the more she thinks.
-func (s *Shell) sparkLevel() (float32, string) {
-	def := s.defaultCred()
-	if def == nil {
-		return 3, ""
-	}
-	m, _ := s.runModel(*def)
-	stops := effortStops(m)
-	i := indexOf(stops, s.runEffort(m))
-	name := ""
-	if len(stops) > 1 {
-		name = effortName(stops[i])
-	}
-	return effortLevels(stops)[i], name
-}
-
-// indexLine is Index at the foot of a conversation while she is at work
-// or waits on the user: her ring (ring.go) on the thread's column, her name, and
-// what is going on, with the thinking effort she runs at.
-func (s *Shell) indexLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, m mood) {
-	t := c.Theme()
-	mode := sparkOf(tk, m)
-	lv, effort := s.sparkLevel()
-	ink := t.Text // one ink, the text's
-	still := c.Preferences().ReduceMotion
-	tip := "Index " + moodWord(v, tk, m)
-	if effort != "" {
-		tip += "，思考强度：" + effort
-	}
-	ui.Row(c).Key("index-line").Height(stepH).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(nodeD, nodeD).Shrink(0).Tooltip(tip).Draw(func(p *ui.Painter, r ui.Rect) {
-			f := ringFrame{size: ringSize, ink: ink, alpha: 1, still: true}
-			slow := mode == sparkThink || mode == sparkWait
-			if slow {
-				f.alpha = ringThinkInk
-			}
-			if !still {
-				rate := levelAt(ringRate, lv)
-				if slow {
-					rate *= ringThinkPace
-				}
-				f.real, f.motion = s.ring.tick(p.Now(), rate)
-				f.rate = rate
-				f.still = false
-				p.AnimationFrameRate(30)
-			}
-			paintRing(p, r, f)
-		})
-		ui.Row(c).Grow(1).MinWidth(0).Padding(0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, s.agentName()).FontSize(13).FontWeight(600).Shrink(0)
-			now := moodWord(v, tk, m)
-			if line := nowLine(v, tk, m); line != "" {
-				now += " · " + line
-			}
-			ui.Text(c, now).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if effort != "" && mode != sparkWait {
-				ui.Text(c, "思考强度 "+effort).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(0)
-			}
-		})
 	})
 }
