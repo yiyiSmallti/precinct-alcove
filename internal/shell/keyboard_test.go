@@ -140,7 +140,7 @@ func TestKeyboardAndUndo(t *testing.T) {
 		// ⌘↵ on 等你处理 allows the slip there: it leaves at once.
 		tt.Key(ui.Cmd, ui.Key1)
 		tt.Frame()
-		if !tt.HasText("允许这一次") || !tt.HasText(keyHint("↵", false)+" 允许") {
+		if !tt.HasText("允许") || !tt.HasText(keyHint("↵", false)+" 允许") {
 			t.Fatalf("no slip with its key: %v", tt.Texts())
 		}
 		tt.Key(ui.Cmd, ui.KeyEnter)
@@ -150,7 +150,7 @@ func TestKeyboardAndUndo(t *testing.T) {
 				t.Fatal("⌘↵ did not answer the slip")
 			}
 		})
-		if tt.HasText("允许这一次") {
+		if tt.HasText("允许") {
 			t.Fatal("the answered slip still shows")
 		}
 		until(t, tt, s, func() bool { return len(v.approvals) == 0 })

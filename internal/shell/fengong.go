@@ -177,7 +177,7 @@ func (s *Shell) taskSide(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 	s.refreshPR(v, tk)
 	agents := subagents(tk)
 	if len(agents) == 0 || !s.fengongInline(c, v, tk) {
-		s.prPanel(c, pal, v, tk, body)
+		s.taskRail(c, pal, v, tk, body)
 		return
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {

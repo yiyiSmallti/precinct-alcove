@@ -303,7 +303,7 @@ func TestApprovalCard(t *testing.T) {
 	if !tt.HasText("要在工作区外写文件") {
 		t.Fatalf("card missing: %v", tt.Texts())
 	}
-	if err := tt.Click("允许这一次"); err != nil {
+	if err := tt.Click("允许"); err != nil {
 		t.Fatal(err)
 	}
 	if out := <-got; out != alrt.AllowedOnce {
