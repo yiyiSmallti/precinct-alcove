@@ -45,26 +45,38 @@ func TestStepAndTaskLineCounts(t *testing.T) {
 	r.tool(s, "w1", "write", `{"file_path":"notes.md","content":"one\ntwo\nthree\n"}`, "ok", true)
 	tt.Frame()
 
+	// The turn is over: its calls are one line, and each step in it says the
+	// lines it changed once the line is open.
+	r.status(s, "idle")
+	tt.Frame()
+	clickLine(t, tt, "改了 2 个文件")
+	tt.Frame()
 	for _, want := range []string{"+1 −1", "+2", "+3"} {
 		if !tt.HasText(want) {
 			t.Errorf("no step line counts %q; texts: %v", want, tt.Texts())
 		}
 	}
-	// greet.go is +3 −1 over the two edits, notes.md +3: +6 −1 in all.
+	// greet.go is +3 −1 over the two edits, notes.md +3: +6 −1 in all, in the
+	// rail's 改动 section.
 	if !tt.HasText("2 个文件 +6 −1") {
-		t.Errorf("the title bar does not read 2 个文件 +6 −1; texts: %v", tt.Texts())
+		t.Errorf("the rail does not read 2 个文件 +6 −1; texts: %v", tt.Texts())
 	}
 
-	// The list beside it counts each file on its own, twice-edited greet.go
-	// added up, and opens on a click.
-	if err := tt.Click("改动的文件"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	for _, want := range []string{"查看全部改动", "+3 −1", "+3"} {
+	// The section counts each file on its own, twice-edited greet.go added
+	// up. (The popover the title bar's 改动的文件 chip used to open is gone
+	// with the rail's 改动 section: the same list, with the same counts, and
+	// the chip keeps the task's total while the rail is folded away.)
+	for _, want := range []string{"greet.go", "+3 −1", "notes.md", "浏览全部文件"} {
 		if !tt.HasText(want) {
-			t.Errorf("the files list does not show %q; texts: %v", want, tt.Texts())
+			t.Errorf("the 改动 section does not show %q; texts: %v", want, tt.Texts())
 		}
+	}
+	s.mu.Lock()
+	s.panels.folded = true
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("改动的文件") || !tt.HasText("2 个文件 +6 −1") {
+		t.Errorf("the folded rail's chip does not sum the task up; texts: %v", tt.Texts())
 	}
 }
 

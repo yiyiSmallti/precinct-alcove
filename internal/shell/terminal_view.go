@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -234,7 +235,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					}
 					ui.Text(c, msg).TextColor(t.TextMuted).LineHeight(1.5)
 				}
-				s.entries(c, pal, v, tk, as, changesIn(tk.session.Entries))
+				s.entries(c, pal, v, tk, changesIn(tk.session.Entries))
 				if tk.session.Running() && !s.termAsking(v, tk) && ts.term != nil {
 					s.replyingLine(c, pal, tk)
 				}
@@ -479,8 +480,9 @@ func (s *Shell) terminalPanel(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 	})
 }
 
-// terminalApprovalCard is a terminal session's permission request: what
-// the tool wants, allow or deny, or answer in the terminal.
+// terminalApprovalCard is a terminal session's permission request, in the
+// shape every approval has: what it is about in one sentence, why, the
+// command or the change itself, and 允许 or 拒绝.
 func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
 	t := c.Theme()
 	ta := a.term
@@ -494,70 +496,50 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	if cmd == "" && oldStr == "" && newStr == "" && content == "" && plan == "" && args != "" && args != "null" && args != "{}" {
 		rawArgs = prettyArgs(args)
 	}
-	collapsible := approvalCollapsible(a.req.Reason, cmd, oldStr, newStr, content, plan, rawArgs)
-	compact := collapsible && !a.expanded
+	long := strings.Contains(cmd, "\n") || len([]rune(cmd)) > 120 || oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != ""
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(ta.tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-			ui.Text(c, "需要你确认").FontSize(13.5).Bold().Shrink(0)
-			ui.Text(c, toolVerb(ta.tool)).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, approvalTitle(ta.tool, a.req.Reason)).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			ui.Spacer(c)
 			ui.Text(c, termsess.Title(ta.tk.meta.Terminal.Program)+" 在终端里请求").FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
-			if collapsible {
-				label := "展开详情"
-				if a.expanded {
-					label = "收起"
-				}
-				if smallButton(c, btnGhost, label).Key("toggle").Shrink(0).Clicked() {
-					a.expanded = !a.expanded
-				}
-			}
 		})
-		body := func() {
-			if a.req.Reason != "" {
-				txt := ui.Text(c, a.req.Reason).FontSize(13.5).LineHeight(1.5).Selectable()
-				if compact {
-					txt.MaxLines(2).Ellipsis("…")
-				}
+		if a.req.Reason != "" {
+			ui.Text(c, a.req.Reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(a.req.Reason)
+		}
+		switch {
+		case cmd != "":
+			approvalCommand(c, pal, clip(cmd, 2000), a.expanded)
+		case oldStr != "" || newStr != "":
+			s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
+			if a.expanded {
+				s.drawDiff(c, pal, diffDraw{lines: linediff.Lines(oldStr, newStr), key: "ask:" + a.req.RequestID, open: ta.tk.open, context: diffCtx, fold: diffFold})
 			}
-			switch {
-			case cmd != "" && compact:
-				terminalPreview(c, pal, clip(cmd, 2000))
-			case cmd != "":
-				terminal(c, pal, clip(cmd, 2000), "")
-			case oldStr != "" || newStr != "":
-				s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
-				// A compact slip shows the start of the change; 展开详情
-				// shows it whole.
-				fold := 3
-				if !compact {
-					fold = diffFold
-				}
-				s.drawDiff(c, pal, diffDraw{
-					lines: linediff.Lines(oldStr, newStr), key: "ask:" + a.req.RequestID,
-					open: ta.tk.open, context: diffCtx, fold: fold,
-				})
-			case content != "":
-				s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
-				if compact {
-					codeBoxPreview(c, pal, headLines(content, 30), true)
-				} else {
-					codeBox(c, pal, headLines(content, 30), true)
-				}
-			case plan != "" && compact:
-				codeBoxPreview(c, pal, clip(plan, 4000), false)
-			case plan != "":
+		case content != "":
+			s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
+			if a.expanded {
+				codeBox(c, pal, headLines(content, 30), true)
+			}
+		case plan != "":
+			if a.expanded {
 				codeBox(c, pal, clip(plan, 4000), false)
-			case rawArgs != "" && compact:
-				codeBoxPreview(c, pal, clip(rawArgs, 2000), true)
-			case rawArgs != "":
+			}
+		case rawArgs != "":
+			if a.expanded {
 				codeBox(c, pal, clip(rawArgs, 2000), true)
 			}
 		}
-		if collapsible && a.expanded {
-			approvalScrollBody(c, body)
-		} else {
-			body()
+		if long {
+			label := "完整命令"
+			if cmd == "" {
+				label = "展开详情"
+			}
+			if a.expanded {
+				label = "收起"
+			}
+			if smallButton(c, btnGhost, label).Key("toggle").Clicked() {
+				a.expanded = !a.expanded
+			}
 		}
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
 			if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
