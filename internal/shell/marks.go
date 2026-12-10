@@ -31,6 +31,11 @@ var (
 
 // markColor is a mark's color.
 func markColor(c *ui.Context, pal *palette, m mark) ui.Color {
+	return markColorOf(c.Theme(), pal, m)
+}
+
+// markColorOf is markColor without a build, for the checks the tests make.
+func markColorOf(th *ui.Theme, pal *palette, m mark) ui.Color {
 	switch m {
 	case markRun:
 		return pal.running
@@ -39,7 +44,7 @@ func markColor(c *ui.Context, pal *palette, m mark) ui.Color {
 	case markDone:
 		return pal.done
 	case markFail:
-		return c.Theme().Danger
+		return th.Danger
 	}
 	return pal.subtle
 }

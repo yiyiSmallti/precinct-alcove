@@ -34,7 +34,11 @@ func (p settingsPage) flow() bool {
 // toneColor is a tone's color: the task states' colors, the theme's
 // danger and accent, and the faint gray of anything else.
 func toneColor(c *ui.Context, pal *palette, tone string) ui.Color {
-	t := c.Theme()
+	return toneColorOf(c.Theme(), pal, tone)
+}
+
+// toneColorOf is toneColor without a build, for the checks the tests make.
+func toneColorOf(th *ui.Theme, pal *palette, tone string) ui.Color {
 	switch tone {
 	case "running":
 		return pal.running
@@ -43,9 +47,9 @@ func toneColor(c *ui.Context, pal *palette, tone string) ui.Color {
 	case "done":
 		return pal.done
 	case "danger":
-		return t.Danger
+		return th.Danger
 	case "accent":
-		return t.Accent
+		return th.Accent
 	}
 	return pal.subtle
 }

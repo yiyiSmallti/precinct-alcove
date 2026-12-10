@@ -213,6 +213,16 @@ func statusTag(c *ui.Context, pal *palette, m mark, text string) {
 // tagH is the height a tag with a mark takes, so that a row of them lines up.
 const tagH float32 = 22
 
+// countInk is a count's words on its capsule: what reads on the color, mixed
+// toward the text until it reaches 4.5:1.
+func countInk(th *ui.Theme, color ui.Color) ui.Color {
+	ink := onAccent(color)
+	for i := 0; i < 20 && contrast(ink, color) < 4.5; i++ {
+		ink = ink.Mix(th.Text, 0.1)
+	}
+	return ink
+}
+
 // countTag is a count in a capsule of its color; nothing at 0.
 func countTag(c *ui.Context, color ui.Color, n int) {
 	if n <= 0 {
@@ -222,10 +232,7 @@ func countTag(c *ui.Context, color ui.Color, n int) {
 	if n > 99 {
 		text = "99+"
 	}
-	ink := onAccent(color)
-	for i := 0; i < 20 && contrast(ink, color) < 4.5; i++ {
-		ink = ink.Mix(c.Theme().Text, 0.1)
-	}
+	ink := countInk(c.Theme(), color)
 	ui.Text(c, text).FontSize(10.5).Bold().FontFeatures("tnum").TextColor(ink).
 		Background(color).Padding(1, 6).Radius(radS).Shrink(0)
 }
