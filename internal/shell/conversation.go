@@ -32,8 +32,11 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 			s.taskView(c, pal, v, tk)
 		}
 	})
-	if v.browsing {
+	switch {
+	case v.browsing:
 		s.browserPane(c, pal, v)
+	case v.filePreview != nil:
+		s.filePreviewPane(c, pal, v)
 	}
 }
 
@@ -186,6 +189,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			}
 		}
 		s.filesChip(c, pal, v, tk)
+		s.homePanelToggle(c, pal, v)
 		s.browserToggle(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
@@ -295,10 +299,17 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			})
 		})
 	}
-	// A session the resident host runs here: its pull request beside it.
-	if tk.isTerminal() && s.showsHost() {
+	// A session the resident host runs here: its pull request and workspace files
+	// beside it. Regular tasks show the collapsible workspace/worktree file tree.
+	switch {
+	case tk.isTerminal() && s.showsHost():
 		s.prPanel(c, pal, v, tk, body)
-	} else {
+	case s.homePanelShown(v):
+		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
+			s.filesPanel(c, pal, v, taskDir(v, tk), false)
+		})
+	default:
 		body()
 	}
 }

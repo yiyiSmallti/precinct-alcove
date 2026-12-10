@@ -281,6 +281,7 @@ func (s *Shell) agentActed(ws string, tab *browserTab) {
 		tab.agentAt = time.Now()
 		if v := s.views[ws]; v != nil {
 			v.cancelPendingPreview()
+			v.filePreview = nil
 			v.browsing = true
 		}
 		s.paneChanged(ws)
@@ -375,6 +376,7 @@ func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) er
 		}
 		tab.address, tab.failed, tab.url, tab.agentAt = shownURL(addr), "", addr, time.Time{}
 		if v != nil {
+			v.filePreview = nil
 			v.browsing = true
 		}
 	})
@@ -409,6 +411,7 @@ func (s *Shell) openPreview(ws, path string) {
 			v.previewSeq++
 			seq = v.previewSeq
 			v.previewCancel = cancel
+			v.filePreview = nil
 			v.browsing, v.previewing = true, filepath.Base(path)
 		}
 	})
@@ -460,7 +463,9 @@ func (s *Shell) browserToggle(c *ui.Context, pal *palette, v *wsView) {
 	}
 	if iconButton(c, pal, icGlobe, label, v.browsing).Clicked() {
 		v.browsing = !v.browsing
-		if !v.browsing {
+		if v.browsing {
+			v.filePreview = nil
+		} else {
 			v.cancelPendingPreview()
 		}
 		s.paneChanged(v.ws.ID)
@@ -548,6 +553,12 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 				if pill(c, "接手", t.AccentText, t.Accent, "暂停 Agent 使用浏览器，由你来操作").Clicked() {
 					tab.held, tab.agentAt = true, time.Time{}
 				}
+			}
+			if iconButton(c, pal, icPanel, "显示文件列表", false).Clicked() {
+				s.panels.folded = false
+				v.cancelPendingPreview()
+				v.browsing = false
+				s.paneChanged(v.ws.ID)
 			}
 			if iconButton(c, pal, icHide, "隐藏浏览器", false).Clicked() {
 				v.cancelPendingPreview()
