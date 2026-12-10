@@ -83,6 +83,10 @@ type remoteState struct {
 	relayInput         string
 	relayLoaded        bool
 	relayMsg           string
+	punchConsent       bool // the consent shown before punching is turned on
+	punchURLInput      string
+	punchURLLoaded     bool
+	punchMsg           string
 	authProvider       string
 	authIssuer         string
 	authToken          string
@@ -1199,11 +1203,7 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	if s.isRemote() {
 		currentName = s.remote.activeName
 		statusColor = t.Accent
-		tr := "直连"
-		if s.remote.activeTransport == mesh.TransportRelay {
-			tr = "中继"
-		}
-		subtitle = "远程 · E2EE · " + tr
+		subtitle = "远程 · E2EE · " + transportLabel(s.remote.activeTransport)
 	}
 
 	b := ui.Row(c).Key("device-switcher").Height(38).Padding(0, 10).Gap(8).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
@@ -1258,11 +1258,7 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 			tag := "离线/按需连"
 			if ps.Connected {
 				dot = pal.running
-				if ps.Transport == mesh.TransportRelay {
-					tag = "中继"
-				} else {
-					tag = "直连"
-				}
+				tag = transportLabel(ps.Transport)
 			}
 			if listRow(c, pal, "dev:"+p.DeviceID, p.DeviceName, sel, func() {
 				ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
@@ -1294,10 +1290,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	tr := "直连"
-	if s.remote.activeTransport == mesh.TransportRelay {
-		tr = "中继"
-	}
+	tr := transportLabel(s.remote.activeTransport)
 	roleLabel := "完全控制"
 	if s.remote.activeRole == mesh.RoleReadOnly {
 		roleLabel = "只读"
@@ -1408,7 +1401,10 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
-	// 3. One-time pairing code.
+	// 3. Hole punching through the signaling service (opt-in).
+	s.punchSettings(c, pal, m)
+
+	// 4. One-time pairing code.
 	settingsGroup(c, pal, "快速配对", func() {
 		prefRow(c, pal, "生成本机配对码", "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
@@ -1434,6 +1430,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					}
 					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 10).Radius(radL).Selectable()
 				}
+				ui.Text(c, pairReachNote(m)).FontSize(12).TextColor(t.TextMuted).Selectable()
 			})
 		})
 		prefRow(c, pal, "配对另一台设备", "", func() {
@@ -1472,7 +1469,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
-	// 4. Identity Provider Binding (Email OTP / GitHub / Google + Enterprise OIDC).
+	// 5. Identity Provider Binding (Email OTP / GitHub / Google + Enterprise OIDC).
 	settingsGroup(c, pal, "账号绑定", func() {
 		binding := m.AccountBinding()
 		if binding != nil {
@@ -1740,11 +1737,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			p := ps.Peer
 			stateText := "未连接"
 			if ps.Connected {
-				if ps.Transport == mesh.TransportRelay {
-					stateText = "已连接 · 中继"
-				} else {
-					stateText = "已连接 · 直连"
-				}
+				stateText = "已连接 · " + transportLabel(ps.Transport)
 			} else if ps.Inbound {
 				stateText = "正在控制本机"
 			}

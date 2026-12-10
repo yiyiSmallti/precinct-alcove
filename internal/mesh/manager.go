@@ -71,7 +71,7 @@ type RemoteNotification struct {
 type PeerStatus struct {
 	Peer      TrustedPeer
 	Connected bool
-	Transport string // TransportDirect, TransportRelay, or ""
+	Transport string // TransportDirect, TransportRelay, TransportPunched, or ""
 	LastError string
 	// Inbound is set while the peer controls this device over at least one
 	// session it opened (a phone has no other kind).
@@ -131,6 +131,12 @@ type Manager struct {
 
 	// knock bounds handshakes from public source addresses (knock.go).
 	knock knockGate
+
+	// baseCtx is Start's context: what runs until Close (hole punching).
+	baseCtx context.Context
+	// punch is the opt-in hole punching through the signaling service
+	// (signal_client.go).
+	punch punchState
 }
 
 type notifyItem struct {
@@ -195,7 +201,7 @@ type RemoteClient struct {
 	DeviceName   string
 	Fingerprint  string
 	SafetyNumber string
-	Transport    string // TransportDirect or TransportRelay
+	Transport    string // TransportDirect, TransportRelay or TransportPunched
 
 	sc   *meshcrypto.SecureConn
 	rpc  *jsonrpc.Conn
@@ -334,6 +340,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	m.mu.Lock()
 	m.cancel = cancel
+	m.baseCtx = ctx
 	listenAddr := m.listenAddr
 	relayAddr := m.relayAddr
 	m.mu.Unlock()
@@ -349,12 +356,16 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 		m.mu.Lock()
 		m.ln = ln
+		if a, ok := ln.Addr().(*net.TCPAddr); ok {
+			m.punch.listenPort = a.Port
+		}
 		m.mu.Unlock()
 		go m.acceptLoop(ctx, ln)
 	}
 	if relayAddr != "" {
 		m.startRelayLocked(ctx, relayAddr)
 	}
+	m.syncPunch()
 	return nil
 }
 
@@ -381,6 +392,7 @@ func (m *Manager) Close() {
 	if rc != nil {
 		rc.Stop()
 	}
+	m.stopPunch()
 	for _, list := range in {
 		for _, s := range list {
 			_ = s.close()
@@ -432,6 +444,8 @@ func (m *Manager) Configure(ctx context.Context, allowControl bool, relayAddr st
 			_ = s.close()
 		}
 	}
+	// Hole punching registers only while remote control is allowed.
+	m.syncPunch()
 	m.notifyPeersChanged()
 }
 
@@ -543,6 +557,15 @@ func (m *Manager) GeneratePairingCode(ttl time.Duration) (string, time.Time, err
 	m.mu.Lock()
 	m.activePair = &pendingPair{token: tok, expiresAt: exp}
 	relayAddr := m.relayAddr
+	signal := ""
+	if m.punch.enabled {
+		// The code tells the other device it may find this one through
+		// the signaling service when its addresses do not answer.
+		signal = m.punch.url
+		if signal == "" {
+			signal = DefaultSignalURL
+		}
+	}
 	m.mu.Unlock()
 
 	pubB64 := base64.StdEncoding.EncodeToString(m.PrivateKey.Public().(ed25519.PublicKey))
@@ -553,6 +576,7 @@ func (m *Manager) GeneratePairingCode(ttl time.Duration) (string, time.Time, err
 		Token:      tok,
 		Addrs:      m.DirectAddrs(),
 		RelayAddr:  relayAddr,
+		Signal:     signal,
 		ExpiresAt:  exp,
 	})
 	return code, exp, err
@@ -757,7 +781,7 @@ func (m *Manager) PairWithCode(ctx context.Context, code string) (*RemoteClient,
 		return nil, errors.New("配对码中的设备公钥无效")
 	}
 
-	rc, err := m.dialAndHandshake(ctx, inv.DeviceID, inv.Addrs, inv.RelayAddr, inv.Token, ed25519.PublicKey(expectedPub), false)
+	rc, err := m.dialAndHandshake(ctx, inv.DeviceID, inv.Addrs, inv.RelayAddr, inv.Signal, inv.Token, ed25519.PublicKey(expectedPub), false)
 	if err != nil {
 		return nil, err
 	}
@@ -775,6 +799,7 @@ func (m *Manager) PairWithCode(ctx context.Context, code string) (*RemoteClient,
 		"pairing-code",
 		"",
 	)
+	peer.Signal = inv.Signal
 	_ = m.Peers.ClearRevoked(rc.DeviceID)
 	if err := m.Peers.Upsert(peer); err != nil {
 		_ = rc.Close()
@@ -800,7 +825,7 @@ func (m *Manager) PairAccountPeer(ctx context.Context, presence relay.PeerPresen
 		return nil, errors.New("目标设备公钥无效")
 	}
 	relayAddr := m.RelayAddr()
-	rc, err := m.dialAndHandshake(ctx, presence.DeviceID, presence.Addrs, relayAddr, "", ed25519.PublicKey(expectedPub), true)
+	rc, err := m.dialAndHandshake(ctx, presence.DeviceID, presence.Addrs, relayAddr, "", "", ed25519.PublicKey(expectedPub), true)
 	if err != nil {
 		return nil, err
 	}
@@ -859,7 +884,7 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	if relayAddr == "" {
 		relayAddr = fallbackRelay
 	}
-	rc, err := m.dialAndHandshake(ctx, peer.DeviceID, peer.DirectAddrs, relayAddr, "", expectedPub, false)
+	rc, err := m.dialAndHandshake(ctx, peer.DeviceID, peer.DirectAddrs, relayAddr, peer.Signal, "", expectedPub, false)
 	if err != nil {
 		m.mu.Lock()
 		m.lastErr[deviceID] = err.Error()
@@ -1048,7 +1073,27 @@ func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw, proofClaim json.R
 	return claimRaw, proofClaim, accountSecret
 }
 
-func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr, pairToken string, expectedPub ed25519.PublicKey, requireAccountProof bool) (*RemoteClient, error) {
+// punchStartDelay is how long a dial tries the direct addresses alone
+// before it also asks the signaling service: on the same network a direct
+// address answers well within it, and the service never hears of the
+// connection.
+var punchStartDelay = 1500 * time.Millisecond
+
+// punchRelayWait is how long, once the direct addresses failed, a dial
+// waits for a punch still under way before it goes to the relay.
+const punchRelayWait = 6 * time.Second
+
+type punchResult struct {
+	conn net.Conn
+	err  error
+}
+
+// dialAndHandshake reaches targetDeviceID and runs the handshake: the
+// direct addresses one by one; from punchStartDelay on, in parallel, a
+// punch through signalURL when the target advertised one; then the relay.
+// Transports may come up in parallel, but handshakes run one at a time, so
+// a pairing token is only ever used on one of them (INV-M4).
+func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr, signalURL, pairToken string, expectedPub ed25519.PublicKey, requireAccountProof bool) (*RemoteClient, error) {
 	// The claim carrying the reusable IdP proof token is handed to the
 	// handshake separately: it is sent only after the target device has
 	// proven the account secret, never to a device that merely claims to be
@@ -1123,6 +1168,66 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		lastErr   error
 	)
 
+	// The punch, when the target can be found through a signaling service.
+	var (
+		punchCh    chan punchResult
+		punchTaken bool
+	)
+	directDone := make(chan struct{})
+	closeDirect := sync.OnceFunc(func() { close(directDone) })
+	defer closeDirect()
+	if signalURL != "" && len(expectedPub) == ed25519.PublicKeySize {
+		punchCh = make(chan punchResult, 1)
+		pctx, pcancel := context.WithCancel(ctx)
+		go func() {
+			select {
+			case <-time.After(punchStartDelay):
+			case <-directDone:
+			case <-pctx.Done():
+				punchCh <- punchResult{err: pctx.Err()}
+				return
+			}
+			c, err := m.punchDial(pctx, signalURL, expectedPub)
+			punchCh <- punchResult{c, err}
+		}()
+		defer func() {
+			pcancel()
+			if !punchTaken {
+				// Still under way, or done unused: close what it brings.
+				go func() {
+					if r := <-punchCh; r.conn != nil {
+						_ = r.conn.Close()
+					}
+				}()
+			}
+		}()
+	}
+	usePunch := func(r punchResult) {
+		punchTaken = true
+		if r.err != nil {
+			lastErr = r.err
+			return
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, 8*time.Second)
+		s, err := handshakeOne(attemptCtx, r.conn)
+		attemptCancel()
+		if err != nil {
+			lastErr = err
+			return
+		}
+		sc, transport = s, TransportPunched
+	}
+	takeReadyPunch := func() {
+		if punchCh == nil || punchTaken {
+			return
+		}
+		select {
+		case r := <-punchCh:
+			usePunch(r)
+		default:
+		}
+	}
+
 	// Try each direct address first. If TCP connects to an unrelated listener
 	// (e.g. our own 127.0.0.1:29443 on another network) and E2EE handshake fails,
 	// continue to the remaining addresses and fall back to the blind relay.
@@ -1132,6 +1237,9 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if takeReadyPunch(); sc != nil {
+			break
 		}
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, 4*time.Second)
 		d := &net.Dialer{Timeout: 2 * time.Second}
@@ -1148,6 +1256,25 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 			break
 		}
 		lastErr = err
+	}
+	closeDirect()
+
+	// The direct addresses are done: wait for the punch (with a relay to
+	// fall back on, only so long).
+	if sc == nil && punchCh != nil && !punchTaken {
+		var wait <-chan time.Time
+		if relayAddr != "" {
+			t := time.NewTimer(punchRelayWait)
+			defer t.Stop()
+			wait = t.C
+		}
+		select {
+		case r := <-punchCh:
+			usePunch(r)
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 
 	if sc == nil && relayAddr != "" {
@@ -1343,13 +1470,16 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 
 	// A direct connection from a public address must knock in its
 	// ClientHello and is rate limited; one that is refused gets no reply at
-	// all (docs/mesh-nat-traversal.md §3, INV-N1).
+	// all (docs/mesh-nat-traversal.md §3, INV-N1). So must every punched
+	// one, whatever its source: the punch socket is open to anyone who
+	// learns its address.
 	hsTimeout := 15 * time.Second
 	var (
 		requireKnock bool
 		srcIP        netip.Addr
 	)
-	if transport == TransportDirect {
+	switch transport {
+	case TransportDirect:
 		if ip, public := publicSource(raw.RemoteAddr()); public {
 			if !m.knock.admit(ip) {
 				return
@@ -1357,6 +1487,13 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 			requireKnock, srcIP = true, ip
 			hsTimeout = 8 * time.Second
 		}
+	case TransportPunched:
+		ip := udpAddrPort(raw.RemoteAddr()).Addr()
+		if !m.knock.admit(ip) {
+			return
+		}
+		requireKnock, srcIP = true, ip
+		hsTimeout = 8 * time.Second
 	}
 
 	hsCtx, hsCancel := context.WithTimeout(ctx, hsTimeout)

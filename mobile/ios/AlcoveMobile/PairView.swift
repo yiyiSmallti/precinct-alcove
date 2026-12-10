@@ -225,6 +225,16 @@ private struct SafetyCheck: View {
                         .foregroundStyle(Pc.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: desk.reachableOutside ? "globe" : "wifi").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                    Text(desk.reachableOutside
+                         ? "\(desk.reachNote)。"
+                         : "这台电脑只开了局域网连接：手机离开这个网络后一般连不上。要在外面也能连，在电脑上打开 设置 › 设备 ›「通过 Cloudflare 打洞连接」，或者设置中继，再重新配对。")
+                        .font(.footnote)
+                        .foregroundStyle(Pc.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityIdentifier("pair-reach")
                 Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
                 Button {
                     withAnimation(.snappy(duration: 0.22)) { showPrints.toggle() }

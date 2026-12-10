@@ -29,13 +29,16 @@ const (
 
 // TrustedPeer is a paired device stored in mesh/peers.json.
 type TrustedPeer struct {
-	DeviceID     string    `json:"deviceId"`
-	DeviceName   string    `json:"deviceName"`
-	PublicKey    string    `json:"publicKey"` // base64 Ed25519 pubkey
-	Fingerprint  string    `json:"fingerprint"`
-	SafetyNumber string    `json:"safetyNumber"`
-	DirectAddrs  []string  `json:"directAddrs,omitempty"`
-	RelayAddr    string    `json:"relayAddr,omitempty"`
+	DeviceID     string   `json:"deviceId"`
+	DeviceName   string   `json:"deviceName"`
+	PublicKey    string   `json:"publicKey"` // base64 Ed25519 pubkey
+	Fingerprint  string   `json:"fingerprint"`
+	SafetyNumber string   `json:"safetyNumber"`
+	DirectAddrs  []string `json:"directAddrs,omitempty"`
+	RelayAddr    string   `json:"relayAddr,omitempty"`
+	// Signal is the signaling service the peer said (in its pairing code)
+	// it can be found through for hole punching; "" when it said none.
+	Signal       string    `json:"signal,omitempty"`
 	Role         string    `json:"role"` // RoleFull or RoleReadOnly
 	AuthProvider string    `json:"authProvider,omitempty"`
 	AccountLabel string    `json:"accountLabel,omitempty"`
@@ -58,14 +61,17 @@ func (p TrustedPeer) PubKey() (ed25519.PublicKey, error) {
 
 // PairingInvite is encoded into a shareable one-time pairing string.
 type PairingInvite struct {
-	Version    int       `json:"v"`
-	DeviceID   string    `json:"id"`
-	DeviceName string    `json:"name"`
-	PublicKey  string    `json:"pub"`
-	Token      string    `json:"tok"`
-	Addrs      []string  `json:"addrs,omitempty"`
-	RelayAddr  string    `json:"relay,omitempty"`
-	ExpiresAt  time.Time `json:"exp"`
+	Version    int      `json:"v"`
+	DeviceID   string   `json:"id"`
+	DeviceName string   `json:"name"`
+	PublicKey  string   `json:"pub"`
+	Token      string   `json:"tok"`
+	Addrs      []string `json:"addrs,omitempty"`
+	RelayAddr  string   `json:"relay,omitempty"`
+	// Signal is the signaling service the device registers at for hole
+	// punching (docs/mesh-nat-traversal.md §8.0), when it is turned on.
+	Signal    string    `json:"sig,omitempty"`
+	ExpiresAt time.Time `json:"exp"`
 }
 
 const pairPrefix = "alcove-pair:v1:"
