@@ -32,8 +32,11 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 			s.taskView(c, pal, v, tk)
 		}
 	})
-	if v.browsing {
+	switch {
+	case v.browsing:
 		s.browserPane(c, pal, v)
+	case v.filePreview != nil:
+		s.filePreviewPane(c, pal, v)
 	}
 }
 
@@ -195,6 +198,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			s.fengongButton(c, pal, v, tk, agents)
 		}
 		s.filesChip(c, pal, v, tk, ch)
+		s.homePanelToggle(c, pal, v)
 		s.browserToggle(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
@@ -305,8 +309,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			})
 		})
 	}
-	// The 分工 rail beside it while it started subagents, else the task's pull
-	// request's own panel while it has one: a terminal session's the resident
+	// The 分工 rail beside it while it started subagents, else the panel of its
+	// pull request and the files it works in: a terminal session's the resident
 	// host runs here, or a task's own.
 	s.taskSide(c, pal, v, tk, body)
 }

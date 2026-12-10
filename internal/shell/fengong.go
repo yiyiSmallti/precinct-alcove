@@ -171,17 +171,13 @@ func (s *Shell) fengongInline(c *ui.Context, v *wsView, tk *taskView) bool {
 }
 
 // taskSide lays a task's page with what belongs beside its conversation: the
-// 分工 rail while it started subagents, the pull request's own panel while
-// that is all it has.
+// 分工 rail while it started subagents and the window has room for it, else
+// the panel of its pull request and the files it works in.
 func (s *Shell) taskSide(c *ui.Context, pal *palette, v *wsView, tk *taskView, body func()) {
 	s.refreshPR(v, tk)
 	agents := subagents(tk)
-	if len(agents) == 0 {
+	if len(agents) == 0 || !s.fengongInline(c, v, tk) {
 		s.prPanel(c, pal, v, tk, body)
-		return
-	}
-	if !s.fengongInline(c, v, tk) {
-		body()
 		return
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {

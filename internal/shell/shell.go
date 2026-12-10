@@ -28,6 +28,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/filepreview"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -68,9 +69,10 @@ type Shell struct {
 	// SaveFile asks where to save a file named name; "" means cancelled.
 	SaveFile func(name string) (string, error)
 	// OpenPath opens a file with its default application; Reveal shows it
-	// in the file manager. Nil hides what needs them.
+	// in the file manager; CopyText writes text to the clipboard. Nil hides what needs them.
 	OpenPath func(path string) error
 	Reveal   func(path string)
+	CopyText func(text string)
 	// OnBackground is called (on the UI thread) when Alcove starts or stops
 	// having a plugin that runs in the background: the window then hides to
 	// the tray / menu bar on close instead of quitting (SPEC 3.2 常驻).
@@ -136,7 +138,11 @@ type Shell struct {
 	hostUIEpoch   string           // the host run hostUISeq counts in
 	contribN      int
 	browsers      map[string]*browserTab // by workspace id
-	paneMu        sync.Mutex             // one paneChanged report at a time
+	previewViews  map[string]*mygo.WebView
+	previewSrvMu  sync.Mutex
+	previewSrv    *filepreview.Server
+	lastDark      bool
+	paneMu        sync.Mutex // one paneChanged report at a time
 	updates       updatesState
 	// keepAwake is this device's Settings.KeepAwake, for the menu bar's
 	// keeper, which reads it off the UI thread.
@@ -174,6 +180,10 @@ type Shell struct {
 	pendingUndo  *undoState      // a removal that can still be undone
 	hiddenWS     map[string]bool // workspaces removed on screen, waiting on their undo
 	hiddenTasks  map[string]bool // tasks so removed, by workspace id + "\x00" + task id
+	renamingWS   string          // workspace of the sidebar task being renamed inline
+	renamingID   string          // task id being renamed inline; "" when none
+	renameDraft  string          // editable title while renaming inline
+	renameFocus  bool            // focus the inline rename input on its first frame
 	termWatchMu  sync.Mutex      // guards termWatchers and termWatchTurns
 	termWatchers map[termWatcherKey]*termWatcher
 	// termWatchTurns is the latest watch or unwatch request of each key,
@@ -210,6 +220,8 @@ type wsView struct {
 	previewing    string
 	previewSeq    uint64
 	previewCancel context.CancelFunc
+	// filePreview is the built-in right-hand file preview open for this workspace.
+	filePreview *filePreviewState
 }
 
 // queuedMsg is a user message waiting to be sent after the running turn ends.
@@ -319,7 +331,7 @@ type credForm struct {
 // New returns a shell for a; call Load once a is started.
 func New(a *app.App) *Shell {
 	s := &Shell{App: a, Lang: "zh", views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{}, panelDetails: map[string]bool{},
-		contribs: map[string]sidecar.Contribution{}, browsers: map[string]*browserTab{},
+		contribs: map[string]sidecar.Contribution{}, browsers: map[string]*browserTab{}, previewViews: map[string]*mygo.WebView{},
 		pluginsState: pluginsState{sidecars: map[string]sidecar.Status{}, busy: map[string]bool{},
 			forms: map[string]*settingsForm{}, chats: map[string]*chat{}, cards: map[string]*contribCard{}}}
 	if a != nil {
@@ -999,6 +1011,7 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 		if err == nil {
 			// After reload: a plugin can no longer make a new page for it.
 			s.closeBrowser(id)
+			s.closeFilePreview(id)
 		}
 		s.post(func() {
 			if err != nil {

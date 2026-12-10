@@ -51,6 +51,8 @@ type Task struct {
 	// the same folder or worktree. HandedFrom is the other way round.
 	HandedTo   string    `json:"handedTo,omitempty"`
 	HandedFrom string    `json:"handedFrom,omitempty"`
+	Pinned     bool      `json:"pinned,omitempty"`
+	Unread     bool      `json:"unread,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
@@ -323,6 +325,28 @@ func (s *Store) Rename(ws, id, title string) error {
 		for i, t := range f.Workspaces[ws] {
 			if t.ID == id {
 				f.Workspaces[ws][i].Title = title
+			}
+		}
+	})
+}
+
+// SetPinned pins or unpins a task at the top of its workspace's sidebar list.
+func (s *Store) SetPinned(ws, id string, pinned bool) error {
+	return s.edit(func(f *file) {
+		for i, t := range f.Workspaces[ws] {
+			if t.ID == id {
+				f.Workspaces[ws][i].Pinned = pinned
+			}
+		}
+	})
+}
+
+// SetUnread marks a task as unread or read in the sidebar.
+func (s *Store) SetUnread(ws, id string, unread bool) error {
+	return s.edit(func(f *file) {
+		for i, t := range f.Workspaces[ws] {
+			if t.ID == id {
+				f.Workspaces[ws][i].Unread = unread
 			}
 		}
 	})
