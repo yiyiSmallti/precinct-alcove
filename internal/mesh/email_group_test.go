@@ -223,10 +223,10 @@ func TestEmailGroupSecrets(t *testing.T) {
 	if !bytes.Equal(a.accountSecretNow(), f.secret("k2", key)) || len(a.groupSecretsNow()) != 2 {
 		t.Fatal("A did not move to k2")
 	}
-	waitGroupListed(t, a)
-	if gids := w.sig.GroupMembers(deriveGroupKeys(f.secret("k2", key)).gid); len(gids) != 1 {
-		t.Fatalf("k2 group: %v", gids)
-	}
+	// A re-registers under k2 only; B stays in k1.
+	k1, k2 := deriveGroupKeys(f.secret("k1", key)).gid, deriveGroupKeys(f.secret("k2", key)).gid
+	waitMembers(t, w, k2, 1)
+	waitMembers(t, w, k1, 1)
 	if got := listIDs(t, a); got != "bbbb" {
 		t.Fatalf("A lists %q during the rotation", got)
 	}
@@ -237,7 +237,7 @@ func TestEmailGroupSecrets(t *testing.T) {
 	if err := b.refreshEmailGroup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	waitGroupListed(t, b)
+	waitMembers(t, w, k2, 2)
 	if got := listIDs(t, b); got != "aaaa" {
 		t.Fatalf("B lists %q after its refresh", got)
 	}
@@ -329,5 +329,17 @@ func TestEmailGroupFromLogin(t *testing.T) {
 	key := auth.AccountKeyFor(auth.ProviderEmail, f.srv.URL, "someone@example.com")
 	if len(v.GroupSecrets) != 2 || v.GroupSecrets[0].Kid != "k2" || !bytes.Equal(v.GroupSecrets[0].Secret, f.secret("k2", key)) {
 		t.Fatalf("group secrets from login: %+v", v.GroupSecrets)
+	}
+}
+
+// waitMembers waits until group gid has n members at the signaling service.
+func waitMembers(t *testing.T, w *groupWorld, gid string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(w.sig.GroupMembers(gid)) != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("group %.8s has %d members, want %d", gid, len(w.sig.GroupMembers(gid)), n)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
