@@ -8,8 +8,9 @@
 #
 # For each platform it takes the signed app mygo left in build/<platform>,
 # builds <slug>-<version>-<arch>.dmg next to it with dmgbuild (the name mygo
-# gives its images), signs it like mygo does when ALCOVE_SIGN is set, and
-# adds its SHA-256 to build/SHA256SUMS. The app, its signature and the update
+# gives its images), signs it like mygo does when ALCOVE_SIGN is set,
+# notarizes and staples it when ALCOVE_NOTARIZE=1 (installer/notarize.sh),
+# and adds its SHA-256 to build/SHA256SUMS. The app, its signature and the update
 # files are untouched.
 #
 # dmgbuild (pinned below) is installed into a virtualenv under
@@ -38,6 +39,10 @@ for plat in "$@"; do
     "$(basename "$app" .app)" "$dmg" >/dev/null
   if [ -n "${ALCOVE_SIGN:-}" ]; then
     codesign --force --timestamp --sign "$ALCOVE_SIGN" "$dmg"
+  fi
+  # Stapling changes the image, so it comes before the checksum.
+  if [ "${ALCOVE_NOTARIZE:-0}" = 1 ]; then
+    installer/notarize.sh "$dmg"
   fi
 
   # SHA256SUMS lists the files to publish, sorted by name as mygo writes it.

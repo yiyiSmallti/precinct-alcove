@@ -81,7 +81,7 @@ mygo 打出的 `.dmg` 窗口是白底，所以 `installer/build.sh` 让 mygo 跳
 
 还差用户提供的部分，到位后加进 `mygo.json`：
 
-- macOS 签名公证：`macos.signingIdentity` 填 `Developer ID Application: … (QHNTJ2FBJY)`，`macos.notarize.keychainProfile` 填 `xcrun notarytool store-credentials` 存的配置名。没有时为临时签名，只能在构建它的 Mac 上运行。
+- macOS 签名公证：`ALCOVE_SIGN` 设为 `Developer ID Application: chendetai liu (48MNNLZ7C3)`，再给出公证凭据，`installer/build.sh` 就在打包后用 `installer/notarize.sh` 公证并 staple `.app` 和 `.dmg`，任何 Mac 打开都不再提示。本机用 `xcrun notarytool store-credentials alcove-notary --apple-id <团队里的 Apple ID> --team-id 48MNNLZ7C3` 存一次 App 专用密码，之后设 `ALCOVE_NOTARY_PROFILE=alcove-notary`；CI 用 `ALCOVE_NOTARY_APPLE_ID` 与 `ALCOVE_NOTARY_PASSWORD`。公证一般几分钟，团队第一次可能要半小时以上。`ALCOVE_UPLOAD=1` 时 mygo 自己打 `.dmg`，不能公证。没有 `ALCOVE_SIGN` 时为临时签名，只能在构建它的 Mac 上运行；Apple Development 证书签的只能在开发机上打开。
 - Windows 代码签名：`windows.certificate`（.pfx，口令在 `MYGO_WINDOWS_CERTIFICATE_PASSWORD`）。
 - 自动更新已配置：`updates` 指向本仓库 `yiyiSmallti/precinct-alcove`（0.1.6 起；0.1.1–0.1.5 指向 `yiyiSmallti/alcove-releases`，见下文过渡期），公钥写在 `mygo.json`。私钥是 `go tool mygo keygen` 在发布机上生成的 `~/Library/Application Support/mygo/update-keys/mygo-update.key`，不进仓库，另存一份到密码管理器；丢了它，已装的应用就再也收不到更新。`installer/build.sh` 自动读这个文件（或 `MYGO_UPDATER_PRIVATE_KEY`）。
 
@@ -95,7 +95,7 @@ git tag v<版本> origin/main && git push origin v<版本>
 
 `.github/scripts/auto-release-test.sh` 在临时的仓库副本里把这些情况各跑一遍（只读查本仓库的 Release 和 PR 标题，只推到临时副本）；改了 `auto-release.sh` 就跑它。手动运行 `release.yml`（`gh workflow run release.yml --ref <分支>`）会打印现在合并会发什么，再照常试打包，不碰 `main` 和 Release。
 
-`.github/workflows/release.yml` 接手其余的事：核对 tag 在 `main` 上、与 `mygo.json` 和 `CHANGELOG.md` 一致；在 macOS 上用证书签名打两个 `.dmg` 与差量包、签更新清单，传进草稿；在 Linux 上用 NSIS 打 Windows 安装包传进同一个草稿；对照 `SHA256SUMS` 核对全部文件后发布；最后跑 `installer/mirror-legacy.sh` 镜像到老仓库。带 `-` 的版本（`0.2.0-rc.1`）发成预发布，不镜像。用到的 Secrets 见 workflow 文件开头：更新私钥 `MYGO_UPDATER_PRIVATE_KEY`、第一方插件私钥 `PRECINCT_SIGNING_KEY`、签名证书 `ALCOVE_SIGN_P12` 与其密码、能写 `alcove-releases` 的 `ALCOVE_RELEASES_TOKEN`。
+`.github/workflows/release.yml` 接手其余的事：核对 tag 在 `main` 上、与 `mygo.json` 和 `CHANGELOG.md` 一致；在 macOS 上用 Developer ID 签名、公证，打两个 `.dmg` 与差量包、签更新清单，传进草稿；在 Linux 上用 NSIS 打 Windows 安装包传进同一个草稿；对照 `SHA256SUMS` 核对全部文件后发布；最后跑 `installer/mirror-legacy.sh` 镜像到老仓库。带 `-` 的版本（`0.2.0-rc.1`）发成预发布，不镜像。用到的 Secrets 见 workflow 文件开头：更新私钥 `MYGO_UPDATER_PRIVATE_KEY`、第一方插件私钥 `PRECINCT_SIGNING_KEY`、Developer ID 签名证书 `ALCOVE_SIGN_P12` 与其密码、公证用的 `ALCOVE_NOTARY_APPLE_ID` 与 App 专用密码 `ALCOVE_NOTARY_PASSWORD`、能写 `alcove-releases` 的 `ALCOVE_RELEASES_TOKEN`。
 
 发布后它成为本仓库的 latest，已装的应用下次检查就能看到；所以本仓库不要发别的 release，否则它会顶掉 latest，应用读不到更新清单。本机的 `ALCOVE_UPLOAD=1 installer/build.sh` 与 `installer/build-windows.sh` 仍可用来试打包，正式版本只走 CI。
 

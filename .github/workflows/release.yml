@@ -32,9 +32,13 @@ name: release
 #                             it installed apps cannot verify the update
 #   PRECINCT_SIGNING_KEY      the first-party plugin key (the key file's
 #                             content), which signs the preinstalled plugins
-#   ALCOVE_SIGN_P12           the code signing certificate and its key, a
-#                             base64 .p12 exported from Keychain Access
+#   ALCOVE_SIGN_P12           the Developer ID Application certificate and
+#                             its key, a base64 .p12 exported from Keychain
+#                             Access
 #   ALCOVE_SIGN_P12_PASSWORD  the password the .p12 was exported with
+#   ALCOVE_NOTARY_APPLE_ID    an Apple ID of the certificate's team, which
+#                             notarizes the macOS app and .dmg
+#   ALCOVE_NOTARY_PASSWORD    its app-specific password (account.apple.com)
 #   ALCOVE_RELEASES_TOKEN     a token that may write releases of
 #                             yiyiSmallti/alcove-releases
 on:
@@ -118,7 +122,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Apple's notarization usually takes minutes, now and then much longer.
+    timeout-minutes: 90
     permissions:
       contents: write
     strategy:
@@ -170,7 +175,9 @@ jobs:
         with:
           node-version: 24
       # Signed with the same certificate as before, the Keychain keeps the
-      # access users granted; an ad hoc signature asks for it again.
+      # access users granted; an ad hoc signature asks for it again. A
+      # Developer ID, notarized by the build, opens on any Mac without a
+      # warning from Gatekeeper.
       - name: Import the code signing certificate
         if: runner.os == 'macOS'
         env:
@@ -190,6 +197,13 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *1) [0-9A-F]* "\(.*\)"$/\1/p')
           [ -n "$identity" ] || { echo "::error::No code signing identity in ALCOVE_SIGN_P12"; exit 1; }
+          case $identity in
+            "Developer ID Application:"*) ;;
+            *) echo "::error::ALCOVE_SIGN_P12 holds $identity, not a Developer ID Application certificate, which notarization needs"; exit 1 ;;
+          esac
+          # The team is the identity's last parenthesized word.
+          team=${identity##*(} team=${team%)}
+          echo "ALCOVE_NOTARY_TEAM_ID=$team" >> "$GITHUB_ENV"
           echo "ALCOVE_SIGN=$identity" >> "$GITHUB_ENV"
       - name: Install NSIS
         if: runner.os == 'Linux'
@@ -201,10 +215,17 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           SIGNING_KEY: ${{ secrets.PRECINCT_SIGNING_KEY }}
           TARGET: ${{ matrix.target }}
+          # installer/build.sh notarizes the macOS app and .dmg with these.
+          ALCOVE_NOTARY_APPLE_ID: ${{ runner.os == 'macOS' && secrets.ALCOVE_NOTARY_APPLE_ID || '' }}
+          ALCOVE_NOTARY_PASSWORD: ${{ runner.os == 'macOS' && secrets.ALCOVE_NOTARY_PASSWORD || '' }}
         run: |
           set -euo pipefail
           : "${MYGO_UPDATER_PRIVATE_KEY:?Missing the MYGO_UPDATER_PRIVATE_KEY secret}"
           : "${SIGNING_KEY:?Missing the PRECINCT_SIGNING_KEY secret}"
+          if [ "$RUNNER_OS" = macOS ]; then
+            : "${ALCOVE_NOTARY_APPLE_ID:?Missing the ALCOVE_NOTARY_APPLE_ID secret}"
+            : "${ALCOVE_NOTARY_PASSWORD:?Missing the ALCOVE_NOTARY_PASSWORD secret}"
+          fi
           export PRECINCT_SIGNING_KEY="$RUNNER_TEMP/precinct-first-party.key"
           printf '%s\n' "$SIGNING_KEY" > "$PRECINCT_SIGNING_KEY"
           installer/build.sh "$TARGET"
