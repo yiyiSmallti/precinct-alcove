@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 // The right rail of a task's page is one column of summaries, each fact
@@ -41,8 +42,8 @@ func (s *Shell) taskRail(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 					// The files section stays for a task that changed nothing
 					// yet: it is the way to its tree.
 					railSection(c, pal, func() { s.railChanges(c, pal, v, tk) })
-					if railCommands(tk) {
-						railSection(c, pal, func() { s.railBackground(c, pal, tk) })
+					if railCommands(v, tk) {
+						railSection(c, pal, func() { s.railBackground(c, pal, v, tk) })
 					}
 					ui.Box(c).Height(6).Background(pal.canvas)
 				})
@@ -254,11 +255,31 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	railLink(c, pal, "浏览全部文件", func() { tk.railFiles = true })
 }
 
+// waitingAnswer is the task's steps that wait on the user: a command it has
+// not been allowed yet is not one running in the background.
+func waitingAnswer(v *wsView, tk *taskView) map[*events.Entry]bool {
+	if len(v.approvals) == 0 {
+		return nil
+	}
+	out := map[*events.Entry]bool{}
+	for _, a := range v.approvals {
+		if a.answered {
+			continue
+		}
+		if e := tk.session.Call(a.req.CallID); e != nil {
+			out[e] = true
+		}
+	}
+	return out
+}
+
 // railCommands reports whether the task has a command running now: the
-// 后台 section is about commands, not about a read or an edit.
-func railCommands(tk *taskView) bool {
+// 后台 section is about commands, not about a read or an edit, and not one
+// that waits on the user's answer.
+func railCommands(v *wsView, tk *taskView) bool {
+	waiting := waitingAnswer(v, tk)
 	for _, e := range tk.session.Entries {
-		if e.Busy() && toolVerb(e.ToolName) == "运行命令" {
+		if e.Busy() && commandTool(e.ToolName) && !waiting[e] {
 			return true
 		}
 	}
@@ -267,11 +288,12 @@ func railCommands(tk *taskView) bool {
 
 // railBackground is what the task runs now: each command, and how long it
 // has been at it.
-func (s *Shell) railBackground(c *ui.Context, pal *palette, tk *taskView) {
+func (s *Shell) railBackground(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	railHead(c, pal, "后台", nil)
+	waiting := waitingAnswer(v, tk)
 	for _, e := range tk.session.Entries {
-		if !e.Busy() || toolVerb(e.ToolName) != "运行命令" {
+		if !e.Busy() || !commandTool(e.ToolName) || waiting[e] {
 			continue
 		}
 		e := e

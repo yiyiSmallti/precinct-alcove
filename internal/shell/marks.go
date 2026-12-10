@@ -84,15 +84,3 @@ func wsTile(c *ui.Context, pal *palette, text string, size float32) {
 		ui.Text(c, text).FontSize(size * 0.52).FontWeight(600).Font(pal.display).TextColor(c.Theme().TextMuted)
 	})
 }
-
-// sparkMode is what Index is doing, as her ring at the foot shows it:
-// think, work (a tool runs), reply, wait (on the user), or rest.
-type sparkMode int
-
-const (
-	sparkThink sparkMode = iota
-	sparkWork
-	sparkReply
-	sparkWait
-	sparkRest
-)

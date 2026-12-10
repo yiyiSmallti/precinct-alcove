@@ -120,13 +120,9 @@ func TestReviewKeyboardAnswerKeepsItsLine(t *testing.T) {
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	s.mu.Lock()
 	s.slipTarget = v.approvals[0]
-	n := len(v.tasks["chat-key"].decided)
 	s.mu.Unlock()
 	s.answerTarget()
-	if n != 0 || !tt.HasText("你选了允许") {
-		// The line is drawn on the next frame.
-		tt.Frame()
-	}
+	tt.Frame()
 	if !tt.HasText("你选了允许：echo hi") {
 		t.Fatalf("the line ⌘↵ keeps is not the one the button keeps; texts: %v", tt.Texts())
 	}
@@ -463,6 +459,57 @@ func TestReviewOrgFootKeepsItsModel(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("deepseek-v4-pro") || tt.HasText("上下文") {
 		t.Fatalf("an org task shows the personal default model; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewOrgRailKeepsItsModel: the cards of an org workspace's 分工 rail
+// name the device they run on, not the personal default model.
+func TestReviewOrgRailKeepsItsModel(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
+	s.mu.Lock()
+	s.workspaces = append(s.workspaces, workspace.Workspace{ID: "w9", Name: "组织项目", Dir: t.TempDir(), Profile: "ws-w9", Owner: "@acme/org"})
+	v := s.view("w9")
+	v.runtimeID = "rt1"
+	s.byRuntime["rt1"] = "w9"
+	s.focus("w9")
+	s.mu.Unlock()
+	taskWithSubagents(t, s, v, "chat-org-rail", []struct{ child, task string }{
+		{"sub-org", "改 build.sh 的路径解析"},
+	}, true)
+	tt.Frame()
+	if !tt.HasText("分工") {
+		t.Fatalf("no 分工 rail; texts: %v", tt.Texts())
+	}
+	if tt.HasText("deepseek-v4-pro") {
+		t.Fatalf("an org workspace's rail names the personal model; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewWaitingCommandIsNotBackground: a command that waits for the
+// user's answer is not one running in the background, and another runtime's
+// command tool is one.
+func TestReviewWaitingCommandIsNotBackground(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-bg-wait"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "chat-bg-wait")
+	r.tool(s, "b1", "bash", `{"command":"touch /tmp/x"}`, "", false)
+	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-bg-wait", ToolName: "bash",
+		CallID: "b1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
+	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
+	tt.Frame()
+	if tt.HasText("后台") {
+		t.Fatalf("a command waiting on the user is listed in 后台; texts: %v", tt.Texts())
+	}
+	r.tool(s, "c1", "exec_command", `{"command":"sleep 30"}`, "", false)
+	tt.Frame()
+	if !tt.HasText("后台") {
+		t.Fatalf("exec_command is not a command in 后台; texts: %v", tt.Texts())
 	}
 }
 

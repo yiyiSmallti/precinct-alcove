@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -95,14 +96,18 @@ func agentTask(e events.Entry) string {
 }
 
 // where is where a subagent runs: the task's device, and the model its
-// executor runs with, as the composer's model picker names it.
-func (s *Shell) where() string {
+// executor runs with, as the composer's model picker names it. An org's
+// workspace runs with what the org gives it: the personal default is not its
+// own, and is not named here.
+func (s *Shell) where(v *wsView) string {
 	var parts []string
 	if d := s.taskDevice(); d != "" {
 		parts = append(parts, d)
 	}
-	if m := s.taskModel(); m != "" {
-		parts = append(parts, m)
+	if v == nil || v.ws.OwnerName() == workspace.Personal {
+		if m := s.taskModel(); m != "" {
+			parts = append(parts, m)
+		}
 	}
 	return strings.Join(parts, " · ")
 }
@@ -366,7 +371,7 @@ func (s *Shell) fengongCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			}
 			ui.Text(c, agentDoing(*e)).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
-		if where := s.where(); where != "" {
+		if where := s.where(v); where != "" {
 			ui.Text(c, where).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		}
 		if open {

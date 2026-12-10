@@ -1281,11 +1281,23 @@ func jsonStringAt(raw string, i int) (string, int, bool) {
 	return v, len(raw), false
 }
 
+// commandTool reports whether a tool runs a command: bash and its kin, and
+// the names other runtimes give the same step (exec_command, run_command).
+func commandTool(name string) bool {
+	switch strings.ToLower(name) {
+	case "bash", "shell", "exec", "sh", "zsh", "command", "terminal",
+		"exec_command", "run_command", "shell_command", "execute_command":
+		return true
+	}
+	return false
+}
+
 // toolVerb names a tool call the way a person would.
 func toolVerb(name string) string {
-	switch strings.ToLower(name) {
-	case "bash", "shell", "exec":
+	if commandTool(name) {
 		return "运行命令"
+	}
+	switch strings.ToLower(name) {
 	case "read", "read_file", "view":
 		return "读取文件"
 	case "write", "write_file", "create":
