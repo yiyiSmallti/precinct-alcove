@@ -53,18 +53,15 @@ func toneColor(c *ui.Context, pal *palette, tone string) ui.Color {
 // chips draws each chip as a word on a capsule tinted in its tone; an
 // untoned chip is a quiet tag.
 func chips(c *ui.Context, pal *palette, list []chip) {
-	t := c.Theme()
-	for i, ch := range list {
+	for _, ch := range list {
 		if ch.Label == "" {
 			continue
 		}
-		txt := ui.Text(c, ch.Label).Key(i).FontSize(11).FontWeight(500).Padding(1, 7).Radius(6).SingleLine().Shrink(0)
 		if ch.Tone == "" {
-			txt.TextColor(t.TextMuted).Background(pal.selected)
+			tag(c, pal, ch.Label)
 			continue
 		}
-		col := toneColor(c, pal, ch.Tone)
-		txt.TextColor(col.Mix(t.Text, 0.3)).Background(col.Alpha(0.12))
+		toneTag(c, pal, ch.Tone, ch.Label)
 	}
 }
 

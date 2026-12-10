@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -64,18 +63,6 @@ func navRow(c *ui.Context, pal *palette, key string, ic *ui.SVG, label string, s
 	})
 }
 
-// countBadge is a count in a capsule of color; nothing at 0.
-func countBadge(c *ui.Context, color ui.Color, n int) {
-	if n <= 0 {
-		return
-	}
-	text := fmt.Sprint(n)
-	if n > 99 {
-		text = "99+"
-	}
-	ui.Text(c, text).FontSize(10.5).Bold().FontFeatures("tnum").TextColor(onAccent(color)).Background(color).Padding(1, 6).Radius(8).Shrink(0)
-}
-
 // toggle is a switch as ui.Switch draws it, but with its knob in the color
 // that reads on the accent: ui.Switch's knob is always white, lost on a
 // white track (the ink accent in the dark).
@@ -107,9 +94,6 @@ func glow(c *ui.Context, pal *palette, a float32) ui.Color {
 	}
 	return c.Theme().Accent.Alpha(a)
 }
-
-// unreadBadge is a conversation's unread count in the sidebar.
-func unreadBadge(c *ui.Context, pal *palette, n int) { countBadge(c, pal.running, n) }
 
 // iconButton is a quiet square button showing an icon.
 func iconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) ui.Element {
@@ -264,9 +248,4 @@ func cardHead(c *ui.Context, pal *palette, ic *ui.SVG, title string, trailing fu
 			trailing()
 		}
 	})
-}
-
-// tag is a quiet word beside a name, such as 组织.
-func tag(c *ui.Context, pal *palette, text string) {
-	ui.Text(c, text).FontSize(10.5).FontWeight(500).TextColor(c.Theme().TextMuted).Background(pal.selected).Padding(1, 6).Radius(5).Shrink(0).SingleLine()
 }

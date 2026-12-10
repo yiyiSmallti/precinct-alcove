@@ -74,17 +74,6 @@ func status(c *ui.Context, pal *palette, m mark, text string) {
 	})
 }
 
-// statusPill is a state as a word on a capsule tinted in its color, led
-// by its mark.
-func statusPill(c *ui.Context, pal *palette, m mark, text string) {
-	col := markColor(c, pal, m)
-	ink := col.Mix(c.Theme().Text, 0.25)
-	ui.Row(c).Height(24).Padding(0, 10, 0, 7).Gap(6).AlignItems(ui.Center).Radius(12).Background(col.Alpha(0.12)).Shrink(0).Children(func() {
-		stateMark(c, pal, m)
-		ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
-	})
-}
-
 // wsTile is a workspace's initial on a rounded square of 笺: workspaces
 // are squares, people are round.
 func wsTile(c *ui.Context, pal *palette, text string, size float32) {

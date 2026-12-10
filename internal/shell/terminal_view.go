@@ -54,7 +54,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			ui.Icon(c, icTerminal).Size(16, 16).TextColor(t.TextMuted)
 		}
 		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().Font(pal.display).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		statusPill(c, pal, m, word)
+		statusTag(c, pal, m, word)
 	}, func() {
 		parts := []string{v.ws.Name, termsess.Title(meta.Program), "终端会话"}
 		if !tk.meta.CreatedAt.IsZero() {
@@ -85,11 +85,8 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			if view == viewTerminal {
 				label, ic, to = "对话", icChat, viewConversation
 			}
-			b := ui.Row(c).Key("view-switch").Height(30).Padding(0, 12, 0, 10).Gap(6).AlignItems(ui.Center).Radius(15).Border(1, pal.hairline).
-				Cursor(ui.CursorPointer).Focusable().Label("切到" + label + "视图").Tooltip("切到" + label + "视图，程序不重开").Transition(fade)
-			if b.Hovered() {
-				b.Background(pal.hover)
-			}
+			b := chipButton(c, pal, "view-switch", "切到"+label+"视图", false).Tooltip("切到" + label + "视图，程序不重开")
+			b.Gap(6)
 			b.Children(func() {
 				ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted)
 				ui.Text(c, label).FontSize(12.5).FontWeight(550).SingleLine()
@@ -447,7 +444,7 @@ func (s *Shell) terminalPanel(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 							} else if ch.code == "D" {
 								mark, color = "删", t.Danger
 							}
-							ui.Text(c, mark).FontSize(10.5).Bold().TextColor(color).Background(color.Alpha(0.12)).Padding(1, 5).Radius(4).Shrink(0)
+							markTag(c, pal, color, mark)
 							ui.Text(c, ch.path).FontSize(12).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						})
 						if r.Clicked() {

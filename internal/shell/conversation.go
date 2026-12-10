@@ -151,7 +151,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		// page the title does not say 等你确认 a second time.
 		asked := !readOnly && len(as)+len(qs) > 0
 		if st, ok := s.statusOf(v, tk); ok && !(asked && st.mark == markWait) {
-			statusPill(c, pal, st.mark, st.word)
+			statusTag(c, pal, st.mark, st.word)
 		}
 		s.layerPill(c, pal, v, tk)
 		s.permissionPill(c, pal, tk)
@@ -311,10 +311,8 @@ func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 		return
 	}
 	t := c.Theme()
-	chip := ui.Row(c).Key("files").Height(28).Padding(0, 11, 0, 9).Gap(6).AlignItems(ui.Center).Radius(14).Border(1, pal.hairline).Shrink(0).Cursor(ui.CursorPointer).Focusable().Label("改动的文件").Tooltip("这个任务写入或修改的文件").Transition(fade)
-	if chip.Hovered() || s.filesMenu {
-		chip.Background(pal.hover)
-	}
+	chip := chipButton(c, pal, "files", "改动的文件", s.filesMenu)
+	chip.Tooltip("这个任务写入或修改的文件").Gap(6)
 	chip.Children(func() {
 		ui.Icon(c, icPencil).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, fmt.Sprintf("%d 个文件", len(paths))).FontSize(12.5).FontFeatures("tnum").SingleLine()
@@ -348,7 +346,7 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, pat
 			if created[p] {
 				mark, color = "新", pal.done
 			}
-			ui.Text(c, mark).FontSize(10.5).Bold().TextColor(color).Background(color.Alpha(0.12)).Padding(1, 5).Radius(4).Shrink(0)
+			markTag(c, pal, color, mark)
 			ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if hot {
 				ui.Icon(c, icOpen).Size(13, 13).TextColor(t.TextMuted)
@@ -416,20 +414,20 @@ func (s *Shell) queuedMessagesCard(c *ui.Context, pal *palette, v *wsView, tk *t
 	cardBox(c, pal, cardPlain).Key("queued-messages").Padding(6, 10).Gap(4).Children(func() {
 		for i, st := range tk.steering {
 			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(26).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "即将插入").FontSize(10.5).Bold().TextColor(t.Accent).Background(t.Accent.Alpha(0.12)).Padding(1, 6).Radius(4).Shrink(0)
+				markTag(c, pal, t.Accent, "即将插入")
 				ui.Text(c, singleLinePreview(st)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
 		if tk.pendingImmediate != "" {
 			ui.Row(c).Key("pending-immediate").Height(26).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "即将发送").FontSize(10.5).Bold().TextColor(t.Accent).Background(t.Accent.Alpha(0.12)).Padding(1, 6).Radius(4).Shrink(0)
+				markTag(c, pal, t.Accent, "即将发送")
 				ui.Text(c, singleLinePreview(tk.pendingImmediate)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
 		for _, q := range tk.queued {
 			q := q
 			ui.Row(c).Key("q:" + q.id).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "排队中").FontSize(10.5).Bold().TextColor(t.TextMuted).Background(pal.hover).Padding(1, 6).Radius(4).Shrink(0)
+				tag(c, pal, "排队中")
 				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				actionLabel := "发送"
 				if running {

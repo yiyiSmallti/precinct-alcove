@@ -131,13 +131,8 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	if n > 1 {
 		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
 	}
-	b := ui.Row(c).Key("waiting-here").Margin(6, 0, 0).Height(30).Padding(0, 12, 0, 10).Gap(8).AlignItems(ui.Center).Radius(15).
-		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
-	if b.Hovered() {
-		b.Background(pal.waiting.Alpha(0.16))
-	} else {
-		b.Background(pal.waiting.Alpha(0.09))
-	}
+	b := chipButton(c, pal, "waiting-here", label, false).Margin(6, 0, 0).Background(pal.waiting.Alpha(0.1))
+	b.Gap(8)
 	b.Children(func() {
 		stateMark(c, pal, markWait)
 		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)

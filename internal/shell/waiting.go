@@ -255,7 +255,7 @@ func waitingHead(c *ui.Context, pal *palette, key, title, about string, n int) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(0, 0, 8).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).FontSize(14).FontWeight(600)
-				countBadge(c, pal.waiting, n)
+				countTag(c, pal.waiting, n)
 			})
 			ui.Text(c, about).FontSize(12).TextColor(t.TextMuted)
 		})
@@ -325,7 +325,7 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 			if task.State == "waiting" {
 				what = "等你做个决定"
 			}
-			statusPill(c, pal, markWait, what)
+			statusTag(c, pal, markWait, what)
 		})
 		ui.Text(c, task.Title).FontSize(13.5).FontWeight(600)
 		if task.State == "waiting" && task.Detail != "" {

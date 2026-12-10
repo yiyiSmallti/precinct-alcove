@@ -73,7 +73,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 				ic.TextColor(pal.waiting)
 			}
 			ui.Text(c, "等你处理").FontSize(13).Grow(1)
-			countBadge(c, pal.waiting, n)
+			countTag(c, pal.waiting, n)
 		}) {
 			s.page = PageWaiting
 		}
@@ -91,7 +91,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			if listRow(c, pal, n.page, n.title, s.page == n.page, func() {
 				ui.Icon(c, n.icon).Size(15, 15).TextColor(t.TextMuted)
 				ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-				unreadBadge(c, pal, unread)
+				unreadTag(c, pal, unread)
 			}) {
 				s.page = n.page
 			}
@@ -116,7 +116,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			ui.Icon(c, icGear).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "设置").FontSize(13).SingleLine().Grow(1).MinWidth(0)
 			if asking {
-				countBadge(c, pal.waiting, 1)
+				countTag(c, pal.waiting, 1)
 			}
 		}) {
 			s.page = PageSettings
@@ -246,7 +246,7 @@ func (s *Shell) workspaceRow(c *ui.Context, pal *palette, v *wsView) {
 		case v.ws.Missing():
 			ui.Icon(c, icAlert).Size(13, 13).TextColor(t.Danger)
 		case waiting > 0:
-			countBadge(c, pal.waiting, waiting)
+			countTag(c, pal.waiting, waiting)
 		case running > 0 && !open:
 			stateMark(c, pal, markRun)
 		}
@@ -401,7 +401,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			txt.TextColor(t.Text.Alpha(0.86))
 		}
 		if s.readOnly(tk) {
-			ui.Text(c, wordReadOnly).FontSize(10.5).TextColor(pal.subtle).Shrink(0)
+			tag(c, pal, wordReadOnly)
 		}
 		logo := s.localAgent(tk) != ""
 		switch {
@@ -509,7 +509,7 @@ func (s *Shell) assistantSection(c *ui.Context, pal *palette) {
 			if listRow(c, pal, n.page, n.title, own, func() {
 				avatar(c, n.avatar, 20)
 				ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-				unreadBadge(c, pal, s.unread(strings.TrimPrefix(n.page, pageInbox)))
+				unreadTag(c, pal, s.unread(strings.TrimPrefix(n.page, pageInbox)))
 			}) {
 				s.page = n.page
 			}

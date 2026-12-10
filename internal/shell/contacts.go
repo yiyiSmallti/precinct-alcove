@@ -180,9 +180,9 @@ func (s *Shell) contactRow(c *ui.Context, pal *palette, ct app.Contact) {
 		})
 		ui.Text(c, ct.Name).FontSize(13).SingleLine().Grow(1).MinWidth(0)
 		if ct.Source == bots.SourceOrg || strings.HasPrefix(ct.ID, "org:") {
-			ui.Text(c, "组织").FontSize(10.5).TextColor(pal.subtle).Shrink(0)
+			tag(c, pal, "组织")
 		}
-		unreadBadge(c, pal, ct.Unread)
+		unreadTag(c, pal, ct.Unread)
 	}) {
 		s.openBot(ct)
 	}

@@ -232,12 +232,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 					if n := s.panelCount(f.key); n > 0 {
 						shown += fmt.Sprintf(" %d", n)
 					}
-					chip := ui.Row(c).Key("pf:"+f.key).Height(26).Padding(0, 12).AlignItems(ui.Center).Radius(13).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("筛选 " + f.label)
-					if s.panelFilter == f.key {
-						chip.Background(pal.selected)
-					} else if chip.Hovered() {
-						chip.Background(pal.hover)
-					}
+					chip := chipButton(c, pal, "pf:"+f.key, "筛选 "+f.label, s.panelFilter == f.key)
 					chip.Children(func() { ui.Text(c, shown).FontSize(12) })
 					if chip.Clicked() {
 						s.panelFilter = f.key
@@ -359,7 +354,7 @@ func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
 		if state == "" {
 			state = it.State
 		}
-		statusPill(c, pal, panelTaskMark(it.State), state)
+		statusTag(c, pal, panelTaskMark(it.State), state)
 	})
 	if row.Clicked() {
 		for _, ct := range s.bots.contacts {
@@ -410,13 +405,13 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 		}
 		switch {
 		case row.term, row.waiting:
-			statusPill(c, pal, row.mark, row.state)
+			statusTag(c, pal, row.mark, row.state)
 		case row.queued:
-			statusPill(c, pal, markRest, wordQueued)
+			statusTag(c, pal, markRest, wordQueued)
 		case row.running:
-			statusPill(c, pal, markRun, wordRunning)
+			statusTag(c, pal, markRun, wordRunning)
 		case row.state != "":
-			statusPill(c, pal, row.mark, row.state)
+			statusTag(c, pal, row.mark, row.state)
 		}
 		if row.readOnly {
 			tag(c, pal, wordReadOnly)
@@ -466,7 +461,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 					s.openPanelDiff(task.Title, wt, task.Plugin, task.ID)
 				}
 			}
-			statusPill(c, pal, panelTaskMark(task.State), state)
+			statusTag(c, pal, panelTaskMark(task.State), state)
 		})
 		if task.Offline || task.Restored {
 			label := "来源离线"
@@ -541,9 +536,7 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "执行者").FontSize(11.5).TextColor(th.TextMuted)
 		cur := task.Executor
-		chip := ui.Row(c).Key("ex:"+task.Plugin+task.ID).Height(24).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(12).
-			Cursor(ui.CursorPointer).Focusable().Label("执行者").Shrink(0)
-		chip.Background(pal.code).Border(1, pal.hairline)
+		chip := chipButton(c, pal, "ex:"+task.Plugin+task.ID, "执行者", false)
 		chip.Children(func() {
 			ui.Text(c, s.panelExecutorLabel(cur)).FontSize(11.5).FontWeight(500).TextColor(th.Text).SingleLine()
 			ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)

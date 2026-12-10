@@ -863,10 +863,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 				// The intro's examples stay at hand once the conversation started.
 				ui.Row(c).Key("chips").Gap(6).Wrap().Children(func() {
 					for i, sg := range intro.Suggestions {
-						chip := ui.Row(c).Key(i).Padding(4, 11).Radius(13).Border(1, t.Border).Background(pal.content).Cursor(ui.CursorPointer).Focusable().Label(sg.Text).Tooltip(sg.Text).Transition(fade)
-						if chip.Hovered() {
-							chip.Background(pal.hover)
-						}
+						chip := chipButton(c, pal, i, sg.Text, false).Tooltip(sg.Text)
 						chip.Children(func() { ui.Text(c, sg.Label).FontSize(12).TextColor(t.TextMuted).SingleLine() })
 						if chip.Clicked() {
 							ch.input = sg.Text
@@ -1042,7 +1039,7 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 func fileChip(c *ui.Context, pal *palette, name string, key int, removable bool) bool {
 	t := c.Theme()
 	removed := false
-	ui.Row(c).Key(key).Gap(5).Padding(3, 8).Radius(10).Border(1, t.Border).Background(pal.content).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+	chipButton(c, pal, key, name, false).MinWidth(0).Shrink(1).Padding(3, 8).Children(func() {
 		ui.Icon(c, icFile).Size(12, 12).TextColor(t.TextMuted)
 		ui.Text(c, name).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(180).Tooltip(name)
 		if removable && smallIconButton(c, pal, icX, "移除 "+name).Clicked() {

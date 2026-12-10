@@ -333,19 +333,19 @@ func (s *Shell) layerPill(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 	st := s.App.LayerStatus(v.ws.ID, tk.meta.ID)
 	if st.Layer == nil {
 		if st.Fallback != "" {
-			statusPill(c, pal, markRest, "未开会话层")
+			statusTag(c, pal, markRest, "未开会话层")
 		}
 		return
 	}
 	switch st.Layer.State {
 	case layers.StateMerged:
-		statusPill(c, pal, markDone, "已合回")
+		statusTag(c, pal, markDone, "已合回")
 	case layers.StateWaiting:
-		statusPill(c, pal, markWait, "等写入权")
+		statusTag(c, pal, markWait, "等写入权")
 	case layers.StateConflict:
-		statusPill(c, pal, markFail, "有冲突")
+		statusTag(c, pal, markFail, "有冲突")
 	case layers.StateError:
-		statusPill(c, pal, markFail, "合回出错")
+		statusTag(c, pal, markFail, "合回出错")
 	}
 }
 

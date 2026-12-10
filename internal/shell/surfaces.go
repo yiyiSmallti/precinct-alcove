@@ -1,6 +1,10 @@
 package shell
 
-import "github.com/egoist/mygo/ui"
+import (
+	"fmt"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // The window's surfaces next to its buttons: cards, fields and tags. As
 // buttons.go keeps one definition of a button in five levels, this keeps one
@@ -147,6 +151,122 @@ func areaField(c *ui.Context, pal *palette, value *string, sz btnSize, usable bo
 		in.Disabled(true)
 	}
 	return in
+}
+
+// tagGround is a tag's ground: its tone, faint, over the paper it lies on.
+func tagGround(pal *palette, tone ui.Color) ui.Color {
+	return tone.Alpha(0.12).Over(pal.content)
+}
+
+// tagInk is a tag's words: its tone, mixed toward the text until it reads at
+// 4.5:1 on the ground it lies on, in either mode.
+func tagInk(th *ui.Theme, pal *palette, tone ui.Color) ui.Color {
+	ground := tagGround(pal, tone)
+	ink := tone.Mix(th.Text, 0.25)
+	for i := 0; i < 20 && contrast(ink, ground) < 4.5; i++ {
+		ink = ink.Mix(th.Text, 0.1)
+	}
+	return ink
+}
+
+// tag is a quiet word beside a name: 组织, a version, a branch. It carries no
+// color of its own, only the faintest ground.
+func tag(c *ui.Context, pal *palette, text string) {
+	ui.Text(c, text).FontSize(11).FontWeight(500).TextColor(c.Theme().TextMuted).
+		Background(pal.selected).Padding(1, 7).Radius(radS).Shrink(0).SingleLine()
+}
+
+// markTag is a word on a capsule of a color that is not one of the palette's
+// tones: a file's 新 or 改, a queue's 即将发送, a review's 批准.
+func markTag(c *ui.Context, pal *palette, col ui.Color, text string) {
+	t := c.Theme()
+	ui.Text(c, text).FontSize(10.5).FontWeight(600).Padding(1, 6).Radius(radS).Shrink(0).SingleLine().
+		TextColor(tagInk(t, pal, col)).Background(col.Alpha(0.12))
+}
+
+// tagLabel is tag at the size of a row's aside, for a device's 中继 or 直连.
+func tagLabel(c *ui.Context, pal *palette, text string) {
+	ui.Text(c, text).FontSize(10.5).FontWeight(500).TextColor(pal.subtle).Shrink(0).SingleLine()
+}
+
+// toneTag is a word on a capsule of its tone, for a tag whose color carries
+// a meaning: a state, a kind, a tone a plugin names.
+func toneTag(c *ui.Context, pal *palette, tone string, text string) {
+	t := c.Theme()
+	col := toneColor(c, pal, tone)
+	ui.Text(c, text).FontSize(11).FontWeight(500).Padding(1, 7).Radius(radS).SingleLine().Shrink(0).
+		TextColor(tagInk(t, pal, col)).Background(col.Alpha(0.12))
+}
+
+// statusTag is a state as a word on a capsule tinted in its color, led by its
+// mark, so that the state reads without color too.
+func statusTag(c *ui.Context, pal *palette, m mark, text string) {
+	t := c.Theme()
+	col := markColor(c, pal, m)
+	ui.Row(c).Height(tagH).Padding(0, 8, 0, 6).Gap(5).AlignItems(ui.Center).Radius(radM).
+		Background(col.Alpha(0.12)).Shrink(0).Children(func() {
+		stateMark(c, pal, m)
+		ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(tagInk(t, pal, col)).SingleLine()
+	})
+}
+
+// tagH is the height a tag with a mark takes, so that a row of them lines up.
+const tagH float32 = 22
+
+// countTag is a count in a capsule of its color; nothing at 0.
+func countTag(c *ui.Context, color ui.Color, n int) {
+	if n <= 0 {
+		return
+	}
+	text := fmt.Sprint(n)
+	if n > 99 {
+		text = "99+"
+	}
+	ink := onAccent(color)
+	for i := 0; i < 20 && contrast(ink, color) < 4.5; i++ {
+		ink = ink.Mix(c.Theme().Text, 0.1)
+	}
+	ui.Text(c, text).FontSize(10.5).Bold().FontFeatures("tnum").TextColor(ink).
+		Background(color).Padding(1, 6).Radius(radS).Shrink(0)
+}
+
+// unreadTag is a conversation's unread count in the sidebar.
+func unreadTag(c *ui.Context, pal *palette, n int) { countTag(c, pal.running, n) }
+
+// footChip is a chip of the composer's foot: a picker, a toggle, the model.
+// The foot lies on paper, so a chip there answers with its ground alone and
+// keeps the row's height, rather than carrying the edge a card would.
+func footChip(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
+	t := c.Theme()
+	e := ui.Row(c).Key(key).Height(footChipH).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(radM).
+		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	switch {
+	case on:
+		e.Background(t.Accent.Alpha(0.12))
+	case e.Hovered():
+		e.Background(pal.hover)
+	}
+	return e
+}
+
+// footChipH is the height of the composer's foot: a chip of it is the small
+// button's height plus the room its chevron needs.
+const footChipH float32 = 26
+
+// chipButton is a tag that takes the pointer: a filter, a pick. It keeps the
+// tag's corner and the small button's height, and answers with its ground and
+// its edge alone.
+func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
+	t := c.Theme()
+	e := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 10).Gap(5).AlignItems(ui.Center).Radius(radM).
+		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	switch {
+	case on:
+		e.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45))
+	case e.Hovered():
+		e.Background(pal.hover)
+	}
+	return e
 }
 
 // bareField is a field with no box of its own: a search in the head of a

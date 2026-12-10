@@ -1260,7 +1260,7 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 			if listRow(c, pal, "dev:"+p.DeviceID, p.DeviceName, sel, func() {
 				ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
 				ui.Text(c, p.DeviceName).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-				ui.Text(c, tag).FontSize(10.5).TextColor(t.TextMuted).Shrink(0)
+				tagLabel(c, pal, tag)
 			}) {
 				s.switchToDeviceLocked(p.DeviceID)
 			}

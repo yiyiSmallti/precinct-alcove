@@ -210,7 +210,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				ui.Text(c, pr.Title).FontSize(13).FontWeight(600).LineHeight(1.4).MaxLines(2).Ellipsis("…").Selectable()
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					m, word := prStateWord(pr)
-					statusPill(c, pal, m, word)
+					statusTag(c, pal, m, word)
 					where := pr.Branch
 					if pr.Base != "" {
 						where += " → " + pr.Base
@@ -254,9 +254,9 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 							ui.Text(c, cm.Author).FontSize(12).FontWeight(600).SingleLine().Shrink(0)
 							switch cm.Review {
 							case "approved":
-								ui.Text(c, "批准").FontSize(10.5).Bold().TextColor(pal.done).Background(pal.done.Alpha(0.12)).Padding(1, 5).Radius(4).Shrink(0)
+								markTag(c, pal, pal.done, "批准")
 							case "changes_requested":
-								ui.Text(c, "要求修改").FontSize(10.5).Bold().TextColor(pal.waiting).Background(pal.waiting.Alpha(0.14)).Padding(1, 5).Radius(4).Shrink(0)
+								markTag(c, pal, pal.waiting, "要求修改")
 							}
 							if cm.Path != "" {
 								ui.Text(c, cm.Path).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
