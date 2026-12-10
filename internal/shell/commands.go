@@ -56,6 +56,13 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.answerTarget()
 	case s.pendingUndo != nil && c.Shortcut(ui.Cmd, ui.KeyZ):
 		s.undoNow()
+	case s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyD, sideChanges),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, sideBrowser),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyF, sideFiles),
+		s.sideShortcut(c, ui.Cmd, ui.KeyJ, sideTerminal),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyG, sideFengong),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, sideBackground),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyI, sideSummary):
 	}
 }
 
@@ -281,12 +288,16 @@ func (s *Shell) commands() []command {
 	add(command{key: "settings-agents", icon: icGear, title: "设置 › Agent", sub: "检测、安装与卸载本机的编程 Agent", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
 	add(command{key: "settings-plugins", icon: icPuzzle, title: "设置 › 插件", run: func() { s.page, s.prefs.tab = PageSettings, tabPlugins }})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
-	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID && v.current == "" {
-		label := "收起文件"
-		if !s.homePanelShown(v) {
-			label = "显示文件"
+	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
+		label := "收起右栏"
+		if !s.sideShown(v) {
+			label = "显示右栏"
 		}
-		add(command{key: "files", icon: icPanel, title: label, run: func() { s.panels.folded = !s.panels.folded }})
+		add(command{key: "side", icon: icPanel, title: label, run: func() {
+			if st := s.sideOf(v); st != nil {
+				st.folded = !st.folded
+			}
+		}})
 	}
 	if v := s.updateReady(); v != "" {
 		add(command{key: "relaunch-update", icon: icReload, title: "重启更新到 " + v, sub: "新版本已下载好", run: s.Updater.Relaunch})

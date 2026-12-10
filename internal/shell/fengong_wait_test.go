@@ -62,8 +62,12 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	if !tt.HasText("子代理 · 写更新说明") {
 		t.Fatalf("the card does not name its subagent; texts: %v", tt.Texts())
 	}
+	if err := tt.Click("分工"); err != nil {
+		t.Fatalf("the column's menu has no 分工: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if !tt.HasText("1 在跑 · 1 等你 · 0 完成") {
-		t.Fatalf("the rail does not count the wait; texts: %v", tt.Texts())
+		t.Fatalf("the panel does not count the wait; texts: %v", tt.Texts())
 	}
 	// Where the card says it comes from opens that subagent's card on the
 	// rail, its task in full.

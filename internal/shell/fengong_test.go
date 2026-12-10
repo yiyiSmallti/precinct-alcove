@@ -71,6 +71,11 @@ func TestTaskShowsItsDivisionOfWork(t *testing.T) {
 		return tk != nil && len(subagents(tk)) == 3
 	})
 	tt.Frame()
+	// The 分工 panel of the column, from the menu.
+	if err := tt.Click("分工"); err != nil {
+		t.Fatalf("the column's menu has no 分工: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 
 	// The card names the device the task runs on, from the same place the
 	// rail takes it, and the model the window knows.
@@ -166,9 +171,9 @@ func TestTaskWithoutSubagentsKeepsItsLayout(t *testing.T) {
 	}
 }
 
-// TestNarrowWindowFoldsTheRail: a window without room for two columns holds
-// the rail behind its count on the title bar, which opens it over the page.
-func TestNarrowWindowFoldsTheRail(t *testing.T) {
+// TestNarrowWindowCoversThePageWithTheColumn: a window without room for two
+// columns has the column cover the page; Escape folds it away.
+func TestNarrowWindowCoversThePageWithTheColumn(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1000, 860)
 	v := taskPage(t, s, t.TempDir())
@@ -181,17 +186,24 @@ func TestNarrowWindowFoldsTheRail(t *testing.T) {
 		return tk != nil && len(subagents(tk)) == 2
 	})
 	tt.Frame()
-	if !tt.HasText("分工 2") {
-		t.Fatalf("no 分工 2 on the title bar; texts: %v", tt.Texts())
-	}
 	if tt.HasText("写更新说明") {
-		t.Fatalf("the rail shows beside a narrow conversation; texts: %v", tt.Texts())
+		t.Fatalf("the panel shows beside a narrow conversation; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("分工 2"); err != nil {
-		t.Fatal(err)
+	// The column is asked for: it covers the page with its menu.
+	if err := tt.Click("显示右栏"); err != nil {
+		t.Fatalf("no way to show the column: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click("分工"); err != nil {
+		t.Fatalf("the column's menu has no 分工: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("写更新说明") {
-		t.Fatalf("the folded rail did not open; texts: %v", tt.Texts())
+		t.Fatalf("the column did not open over the page; texts: %v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.HasText("写更新说明") {
+		t.Fatalf("Escape did not fold the column away; texts: %v", tt.Texts())
 	}
 }

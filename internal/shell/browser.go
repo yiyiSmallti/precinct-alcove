@@ -282,8 +282,8 @@ func (s *Shell) agentActed(ws string, tab *browserTab) {
 		tab.agentAt = time.Now()
 		if v := s.views[ws]; v != nil {
 			v.cancelPendingPreview()
-			v.filePreview = nil
-			v.browsing = true
+			s.sideShow(v, sideBrowser)
+			return
 		}
 		s.paneChanged(ws)
 	})
@@ -298,7 +298,9 @@ func (s *Shell) closeBrowser(ws string) {
 	delete(s.browsers, ws)
 	if v := s.views[ws]; v != nil {
 		v.cancelPendingPreview()
-		v.browsing = false
+		if st := s.sideOf(v); st != nil {
+			st.close(sideBrowser)
+		}
 	}
 	s.mu.Unlock()
 	if tab != nil {
@@ -322,7 +324,7 @@ func (s *Shell) paneChanged(ws string) {
 		defer s.paneMu.Unlock()
 		s.mu.Lock()
 		shown := ""
-		if tab, v := s.browsers[ws], s.views[ws]; tab != nil && v != nil && v.browsing {
+		if tab, v := s.browsers[ws], s.views[ws]; tab != nil && v != nil && s.browsing(v) {
 			shown = tab.url
 		}
 		s.mu.Unlock()
@@ -377,8 +379,7 @@ func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) er
 		}
 		tab.address, tab.failed, tab.url, tab.agentAt = shownURL(addr), "", addr, time.Time{}
 		if v != nil {
-			v.filePreview = nil
-			v.browsing = true
+			s.sideShow(v, sideBrowser)
 		}
 	})
 	if superseded {
@@ -405,15 +406,15 @@ func (s *Shell) openPreview(ws, path string) {
 	var seq uint64
 	s.now(func() {
 		if v := s.view(ws); v != nil {
-			was = v.browsing
+			was = s.browsing(v)
 			if v.previewCancel != nil {
 				v.previewCancel()
 			}
 			v.previewSeq++
 			seq = v.previewSeq
 			v.previewCancel = cancel
-			v.filePreview = nil
-			v.browsing, v.previewing = true, filepath.Base(path)
+			v.previewing = filepath.Base(path)
+			s.sideShow(v, sideBrowser)
 		}
 	})
 	addr, err := s.App.OpenPreview(ctx, ws, path)
@@ -429,8 +430,11 @@ func (s *Shell) openPreview(ws, path string) {
 		}
 		v.previewCancel = nil
 		v.previewing = ""
-		if err != nil {
-			v.browsing = was
+		if err != nil && !was {
+			// Nothing to preview: the browser panel it opened goes back.
+			if st := s.sideOf(v); st != nil && st.cur == sideBrowser {
+				st.close(sideBrowser)
+			}
 		}
 		if err != nil && !errors.Is(err, app.ErrNoPreview) && !errors.Is(err, context.Canceled) {
 			s.notice = "预览没有打开：" + describePreview(err) + "。已改用默认程序打开 " + filepath.Base(path)
@@ -456,36 +460,11 @@ func describePreview(err error) string {
 	return describe(err)
 }
 
-// browserToggle shows or hides the workspace's browser pane.
-func (s *Shell) browserToggle(c *ui.Context, pal *palette, v *wsView) {
-	label := "打开浏览器"
-	if v.browsing {
-		label = "隐藏浏览器"
-	}
-	if iconButton(c, pal, icGlobe, label, v.browsing).Clicked() {
-		v.browsing = !v.browsing
-		if v.browsing {
-			v.filePreview = nil
-		} else {
-			v.cancelPendingPreview()
-		}
-		s.paneChanged(v.ws.ID)
-		if v.browsing && s.browsers[v.ws.ID] == nil {
-			ws := v.ws.ID
-			go func() {
-				if _, err := s.browserTab(ws, true); err != nil {
-					s.post(func() { s.notice = err.Error() })
-				}
-			}()
-		}
-	}
-}
-
-// browserPane is the workspace's page, on a sheet of its own beside the
-// conversation's, under its toolbar: back, forward, reload, the address,
-// and while a plugin acts on the page, a note that the Agent is at work,
-// which the page's accent ring repeats.
-func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
+// browserPanel is the workspace's page in the right column's 浏览器 panel,
+// under its toolbar: back, forward, reload, the address, and while a plugin
+// acts on the page, a note that the Agent is at work, which the page's
+// accent ring repeats.
+func (s *Shell) browserPanel(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	tab := s.browsers[v.ws.ID]
 	agent := tab != nil && time.Since(tab.agentAt) < agentShown
@@ -497,7 +476,7 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 	if pal.inkAccent {
 		hand = pal.running
 	}
-	sheet(pal, ui.Column(c).Grow(1.3).Basis(0).MinWidth(420)).Children(func() {
+	ui.Column(c).Key("browser-panel").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
 		r := ui.Row(c).Height(52).Shrink(0).Padding(0, 10).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
@@ -555,17 +534,6 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 					tab.held, tab.agentAt = true, time.Time{}
 				}
 			}
-			if iconButton(c, pal, icPanel, "显示文件列表", false).Clicked() {
-				s.panels.folded = false
-				v.cancelPendingPreview()
-				v.browsing = false
-				s.paneChanged(v.ws.ID)
-			}
-			if iconButton(c, pal, icHide, "隐藏浏览器", false).Clicked() {
-				v.cancelPendingPreview()
-				v.browsing = false
-				s.paneChanged(v.ws.ID)
-			}
 		})
 		if tab != nil && tab.held {
 			ui.Row(c).Padding(6, 14).Gap(8).AlignItems(ui.Center).Background(pal.hover).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
@@ -583,13 +551,10 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 		if tab != nil && tab.view.Page().IsLoading() {
 			bar.Background(hand.Alpha(0.8))
 		}
-		// The page is a hole through the window, rounded only as it says:
-		// its foot as round as the sheet's, inside the ring.
-		body := ui.Column(c).Grow(1).Radius(0, 0, sheetR, sheetR)
-		inner := float32(sheetR)
+		// The Agent's hand on the page is a ring around it.
+		body := ui.Column(c).Grow(1).MinHeight(0)
 		if agent {
 			body.Border(2, hand.Alpha(0.7))
-			inner = sheetR - 2
 		}
 		body.Children(func() {
 			switch {
@@ -602,7 +567,7 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 					ui.Text(c, v.previewing).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(80)
 				})
 			case tab != nil:
-				ui.WebView(c, tab.view).Grow(1).Radius(0, 0, inner, inner)
+				ui.WebView(c, tab.view).Grow(1)
 			}
 		})
 	})

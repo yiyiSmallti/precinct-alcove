@@ -11,46 +11,11 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// The right rail of a task's page is one column of summaries, each fact
-// said once: where the task runs, its pull request, the files it changed,
-// and what it runs in the background. A section is a sheet of paper on the
-// window's ground, and a band of that ground is what tells one from the
-// next.
-
-// taskRail lays a task's page with its conversation and, beside it, that
-// column; folded away, the conversation keeps the page.
-func (s *Shell) taskRail(c *ui.Context, pal *palette, v *wsView, tk *taskView, body func()) {
-	s.refreshPR(v, tk)
-	if !s.homePanelShown(v) {
-		body()
-		return
-	}
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
-		ui.Column(c).Key("task-rail").Width(homePanelW).Shrink(0).MinHeight(0).Background(pal.canvas).
-			BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-			if tk.railFiles {
-				s.railFiles(c, pal, v, tk)
-				return
-			}
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Children(func() {
-					railSection(c, pal, func() { s.railEnv(c, pal, v, tk) })
-					if prShown(tk) {
-						railSection(c, pal, func() { s.railPR(c, pal, tk) })
-					}
-					// The files section stays for a task that changed nothing
-					// yet: it is the way to its tree.
-					railSection(c, pal, func() { s.railChanges(c, pal, v, tk) })
-					if railCommands(v, tk) {
-						railSection(c, pal, func() { s.railBackground(c, pal, v, tk) })
-					}
-					ui.Box(c).Height(6).Background(pal.canvas)
-				})
-			})
-		})
-	})
-}
+// A task's summaries, one sheet each: where the task runs, its pull
+// request, the files it changed, and what it runs in the background. The
+// right column shows them as panels (sidepanel.go); a section is a sheet of
+// paper on the window's ground, and a band of that ground is what tells one
+// from the next.
 
 // railSection is one sheet of the rail: its content on paper, and a band of
 // the window's ground under it, which is what tells one section from the
@@ -252,7 +217,7 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if s.canShowChanges(v, tk) {
 		s.allChangesRow(c, pal, v, tk, ch)
 	}
-	railLink(c, pal, "浏览全部文件", func() { tk.railFiles = true })
+	railLink(c, pal, "浏览全部文件", func() { s.sideShow(v, sideFiles) })
 }
 
 // waitingAnswer is the task's steps that wait on the user: a command it has
@@ -312,24 +277,4 @@ func (s *Shell) railBackground(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			}
 		})
 	}
-}
-
-// railFiles is the task's whole file tree, in the rail the summary gave up
-// for it; 「任务摘要」 takes it back.
-func (s *Shell) railFiles(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	dir := taskDir(v, tk)
-	cardHead(c, pal, icFolder, "文件", func() {
-		if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
-			s.panels.dirs = nil
-		}
-		if s.Reveal != nil && iconButton(c, pal, icOpen, "在文件夹中显示", false).Size(26, 26).Clicked() {
-			go s.Reveal(dir)
-		}
-	})
-	ui.Row(c).Key("back").Padding(2, 10).Children(func() {
-		railLink(c, pal, "← 任务摘要", func() { tk.railFiles = false })
-	})
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
-	})
 }

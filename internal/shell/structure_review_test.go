@@ -329,22 +329,28 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	if !tt.HasText("分工") {
-		t.Fatalf("no 分工 rail; texts: %v", tt.Texts())
+		t.Fatalf("no 分工 in the menu; texts: %v", tt.Texts())
 	}
+	// The changes are a panel of their own; its way into the tree opens the
+	// 文件 panel beside it.
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	for _, want := range []string{"浏览全部文件", "查看全部改动"} {
 		if !tt.HasText(want) {
-			t.Fatalf("no %q beside the 分工 rail; texts: %v", want, tt.Texts())
+			t.Fatalf("no %q in the 改动 panel; texts: %v", want, tt.Texts())
 		}
 	}
 	if err := tt.Click("浏览全部文件"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("← 任务摘要") {
-		t.Fatalf("the file tree did not open in the rail; texts: %v", tt.Texts())
+	if st := s.sideOf(v); st.cur != sideFiles {
+		t.Fatalf("the file tree did not open in the column; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("← 任务摘要"); err != nil {
-		t.Fatal(err)
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("no 改动 tab to go back to: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if err := tt.Click("rail:" + filepath.Join(dir, "notes.md")); err != nil {
@@ -384,6 +390,10 @@ func TestReviewChangeRowWithoutADiffOpensTheFile(t *testing.T) {
 	r.status(s, "idle")
 	openPage(s, v, "chat-inplace")
 	tt.Frame()
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if err := tt.Click("rail:notes.md"); err != nil {
 		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
 	}
@@ -407,17 +417,18 @@ func TestReviewNoChangesKeepsTheTree(t *testing.T) {
 	}, true)
 	tt.Frame()
 	if !tt.HasText("分工") {
-		t.Fatalf("no 分工 rail; texts: %v", tt.Texts())
+		t.Fatalf("no 分工 in the menu; texts: %v", tt.Texts())
 	}
 	if tt.HasText("查看全部改动") {
 		t.Fatalf("a way into a diff the task has none of; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("浏览全部文件"); err != nil {
+	// 文件 is the way to its tree.
+	if err := tt.Click("文件"); err != nil {
 		t.Fatalf("no way to the tree: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("← 任务摘要") {
-		t.Fatalf("the file tree did not open in the rail; texts: %v", tt.Texts())
+	if st := s.sideOf(v); st.cur != sideFiles {
+		t.Fatalf("the file tree did not open in the column; texts: %v", tt.Texts())
 	}
 }
 
@@ -520,6 +531,10 @@ func TestReviewRailNamesItsForge(t *testing.T) {
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return v.tasks["chat-forge"].pr.pr != nil })
 	tt.Frame()
+	if err := tt.Click("摘要"); err != nil {
+		t.Fatalf("the column's menu has no 摘要: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if !tt.HasText("在 Gitea 打开") {
 		t.Fatalf("the way out does not name the forge; texts: %v", tt.Texts())
 	}
@@ -586,12 +601,17 @@ func TestReviewWaitingCommandIsNotBackground(t *testing.T) {
 		CallID: "b1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	tt.Frame()
-	if tt.HasText("后台") {
+	// 后台 is greyed in the menu: nothing runs that waits on the user.
+	if !tt.HasText("没有正在运行的命令") {
 		t.Fatalf("a command waiting on the user is listed in 后台; texts: %v", tt.Texts())
 	}
 	r.tool(s, "c1", "exec_command", `{"command":"sleep 30"}`, "", false)
 	tt.Frame()
-	if !tt.HasText("后台") {
+	if err := tt.Click("后台"); err != nil {
+		t.Fatalf("the column's menu has no 后台: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("1 个正在运行") {
 		t.Fatalf("exec_command is not a command in 后台; texts: %v", tt.Texts())
 	}
 }
@@ -608,12 +628,16 @@ func TestReviewBackgroundIsCommands(t *testing.T) {
 	openPage(s, v, "chat-bg")
 	r.tool(s, "r1", "read", `{"file_path":"data.csv"}`, "", false)
 	tt.Frame()
-	if tt.HasText("后台") {
+	if !tt.HasText("没有正在运行的命令") {
 		t.Fatalf("a read is listed in 后台; texts: %v", tt.Texts())
 	}
 	r.tool(s, "b1", "bash", `{"command":"sleep 30"}`, "", false)
 	tt.Frame()
-	if !tt.HasText("后台") {
+	if err := tt.Click("后台"); err != nil {
+		t.Fatalf("the column's menu has no 后台: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("1 个正在运行") {
 		t.Fatalf("a running command is not in 后台; texts: %v", tt.Texts())
 	}
 }
@@ -691,7 +715,7 @@ func TestReviewAnswerAfterRestore(t *testing.T) {
 	v.approvals = append(v.approvals, a)
 	s.mu.Unlock()
 	tt.Frame()
-	if tt.HasText("后台") {
+	if !tt.HasText("没有正在运行的命令") {
 		t.Fatalf("a command waiting for its answer is in 后台; texts: %v", tt.Texts())
 	}
 	s.mu.Lock()

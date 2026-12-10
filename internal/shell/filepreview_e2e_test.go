@@ -37,6 +37,11 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	s.panels.dirs = nil
 	s.mu.Unlock()
 
+	// The new-task page's column is a menu: 文件 opens the tree.
+	tt.Frame()
+	if err := tt.Click("文件"); err != nil {
+		t.Fatalf("the column's menu has no 文件: %v; texts: %v", err, tt.Texts())
+	}
 	// Wait for background dir listing to populate and click the file in the right file tree.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -80,13 +85,15 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 		t.Fatalf("preview HTTP response unexpected: status=%d", resp.StatusCode)
 	}
 
-	// Verify the right-hand preview pane renders with header controls and hides the file tree.
+	// Verify the preview renders in the column's 文件 panel, in place of the
+	// tree, with its header controls.
 	tt.Frame()
 	s.mu.Lock()
-	panelShown := s.homePanelShown(v)
+	st := s.sideOf(v)
+	inFiles := st != nil && !st.folded && st.cur == sideFiles && v.filePreview != nil
 	s.mu.Unlock()
-	if panelShown {
-		t.Fatal("expected home file tree panel to fold while file preview pane is open")
+	if !inFiles {
+		t.Fatal("expected the file preview to show in the column's 文件 panel")
 	}
 
 	// Clicking "用默认程序打开" invokes s.OpenPath with the previewed path.
@@ -120,7 +127,7 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	}
 	tt.Frame()
 	s.mu.Lock()
-	closed := v.filePreview == nil && s.homePanelShown(v)
+	closed := v.filePreview == nil && s.sideShown(v)
 	s.mu.Unlock()
 	if !closed {
 		t.Fatal("expected file preview to close and home panel to restore")
@@ -133,8 +140,8 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	s.openTask(v, "task-preview-1")
 	s.mu.Unlock()
 	tt.Frame()
-	// The task's tree lives behind 浏览全部文件 in the rail's 改动 section.
-	if err := tt.Click("浏览全部文件"); err != nil {
+	// The task's tree lives behind 文件 in its own column's menu.
+	if err := tt.Click("文件"); err != nil {
 		t.Fatalf("no way into the task's files: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
@@ -155,15 +162,15 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	tt.Frame()
-	if err := tt.Click("返回文件列表"); err != nil {
-		t.Fatalf("click 返回文件列表: %v; texts: %v", err, tt.Texts())
+	if err := tt.Click("关闭预览"); err != nil {
+		t.Fatalf("click 关闭预览: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	s.mu.Lock()
-	backToFiles := v.filePreview == nil && s.homePanelShown(v)
+	backToFiles := v.filePreview == nil && s.sideShown(v)
 	s.mu.Unlock()
 	if !backToFiles {
-		t.Fatal("expected 返回文件列表 to restore file tree in task view")
+		t.Fatal("expected 关闭预览 to restore file tree in task view")
 	}
 }
 

@@ -116,8 +116,13 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
 	})
 	tt.Frame()
-	// The rail names the request by its title, how its checks stand, where it
-	// goes, and the way out; the number is the forge's, not the page's.
+	// The 摘要 panel of the column names the request by its title, how its
+	// checks stand, where it goes, and the way out; the number is the
+	// forge's, not the page's.
+	if err := tt.Click("摘要"); err != nil {
+		t.Fatalf("the column's menu has no 摘要: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	for _, want := range []string{"拉取请求", "给问候加上名字", "1 项检查中", "feat/greet → main", "在 Gitea 打开"} {
 		if !tt.HasText(want) {
 			t.Errorf("%q is not on the page; panel error %q; texts: %v", want, v.tasks["chat-pr"].pr.err, tt.Texts())
@@ -223,8 +228,12 @@ func TestTaskShowsNoPullRequestItDidNotMake(t *testing.T) {
 		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
 	})
 	tt.Frame()
+	if err := tt.Click("摘要"); err != nil {
+		t.Fatalf("the column's menu has no 摘要: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if !tt.HasText("拉取请求") || !tt.HasText("给问候加上名字") {
-		t.Fatalf("the rail did not show the pull request it pushed; texts: %v", tt.Texts())
+		t.Fatalf("the panel did not show the pull request it pushed; texts: %v", tt.Texts())
 	}
 	if got := f.dirs(); len(got) == 0 || got[len(got)-1] != dir {
 		t.Fatalf("the panel read %v, want the task's folder %q", got, dir)

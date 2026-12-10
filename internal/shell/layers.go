@@ -176,7 +176,7 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 			ui.Spinner(c).Size(13, 13)
 			ui.Text(c, "正在清理会话层，已停掉本工作区空闲的会话层，可能需要一两分钟…").FontSize(12.5).TextColor(t.TextMuted)
 		})
-	case v.layer.compactErr != "" && !s.homePanelShown(v):
+	case v.layer.compactErr != "" && !s.sideShown(v):
 		errorNote(c, v.layer.compactErr)
 	}
 }

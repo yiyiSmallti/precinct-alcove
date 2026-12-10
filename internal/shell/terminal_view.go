@@ -127,7 +127,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.launchTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
 			}
 		}
-		s.homePanelToggle(c, pal, v)
+		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(mn *ui.Menu) {
 			if tk.meta.Worktree != nil && mn.Item("查看改动").Chosen() {
@@ -139,7 +139,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			}
 		})
 	})
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+	s.sideColumn(c, pal, v, tk, func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			switch {
 			case ts.missing:
@@ -150,9 +150,6 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.termConversation(c, pal, v, tk)
 			}
 		})
-		if s.homePanelShown(v) {
-			s.terminalPanel(c, pal, v, tk)
-		}
 	})
 }
 
@@ -410,7 +407,9 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 
 // terminalPanel is the side panel: the session folder's files, and what
 // git says changed in it.
-func (s *Shell) terminalPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+// terminalChanges is a terminal session's uncommitted changes, as the
+// right column's 改动 panel shows them.
+func (s *Shell) terminalChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	ts := tk.term
 	dir := ts.dir
@@ -419,8 +418,7 @@ func (s *Shell) terminalPanel(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		ts.dir = dir
 	}
 	s.refreshChanges(tk)
-	ui.Column(c).Key("term-panel").Width(homePanelW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-		s.prCard(c, pal, v, tk)
+	ui.Column(c).Key("term-changes").Children(func() {
 		cardHead(c, pal, icPencil, fmt.Sprintf("改动（%d）", len(ts.changes)), func() {
 			// The whole diff, where lines take comments for the TUI (ADR 0018).
 			if (tk.meta.Worktree != nil || len(ts.changes) > 0) && iconButton(c, pal, icOpen, "查看改动并评论", false).Size(26, 26).Clicked() {
@@ -466,15 +464,6 @@ func (s *Shell) terminalPanel(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 					}
 				})
 			})
-		})
-		cardHead(c, pal, icFolder, "文件", func() {
-			if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
-				s.panels.dirs = nil
-				ts.changesAt = ts.changesAt.Add(-1e10)
-			}
-		})
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
 		})
 	})
 }

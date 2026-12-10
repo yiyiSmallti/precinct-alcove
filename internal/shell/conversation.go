@@ -33,12 +33,6 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 			s.taskView(c, pal, v, tk)
 		}
 	})
-	switch {
-	case v.browsing:
-		s.browserPane(c, pal, v)
-	case v.filePreview != nil:
-		s.filePreviewPane(c, pal, v)
-	}
 }
 
 // topBar is a page's title bar on the sheet: 52 DIPs, draggable where the
@@ -113,14 +107,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	topBar(c, pal, func() {
 		ui.Text(c, taskTitle(tk)).FontSize(15).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Spacer(c)
-		if agents := subagents(tk); len(agents) > 0 && !s.fengongInline(c, v, tk) {
-			// The rail has no room beside the conversation here: its count on
-			// the title bar opens it over the page.
-			s.fengongButton(c, pal, v, tk, agents)
-		}
 		s.filesChip(c, pal, v, tk, ch)
-		s.homePanelToggle(c, pal, v)
-		s.browserToggle(c, pal, v)
+		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
 			if tk.isTerminal() && s.showsHost() {
@@ -243,17 +231,16 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			})
 		})
 	}
-	// The 分工 rail beside it while it started subagents, else the panel of its
-	// pull request and the files it works in: a terminal session's the resident
-	// host runs here, or a task's own.
-	s.taskSide(c, pal, v, tk, body)
+	// The right column beside it: a terminal session's the resident host
+	// runs here, or a task's own.
+	s.sideColumn(c, pal, v, tk, body)
 }
 
 // filesChip is the title bar's count of the files the task changed and of
-// the lines they gained and lost, while the rail that says more is folded
-// away: a click unfolds it.
+// the lines they gained and lost, while the right column that says more is
+// folded away: a click unfolds it on the 改动 panel.
 func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
-	if len(ch.files) == 0 || s.homePanelShown(v) {
+	if len(ch.files) == 0 || s.sideShown(v) {
 		return
 	}
 	t := c.Theme()
@@ -264,13 +251,7 @@ func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 	})
 	if chip.Clicked() {
-		s.panels.folded = false
-		v.filePreview = nil
-		if v.browsing {
-			v.browsing = false
-			v.cancelPendingPreview()
-			s.paneChanged(v.ws.ID)
-		}
+		s.sideShow(v, sideChanges)
 	}
 }
 

@@ -133,16 +133,10 @@ func (s *Shell) openFilePreview(ws, path string) {
 	s.mu.Unlock()
 
 	u := srv.URL(meta.Path, dark)
-	var hidBrowser bool
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
 			return
-		}
-		if v.browsing {
-			v.cancelPendingPreview()
-			v.browsing = false
-			hidBrowser = true
 		}
 		v.filePreview = &filePreviewState{
 			path: meta.Path,
@@ -150,10 +144,8 @@ func (s *Shell) openFilePreview(ws, path string) {
 			url:  u,
 			dark: dark,
 		}
+		s.sideShow(v, sideFiles)
 	})
-	if hidBrowser {
-		s.paneChanged(ws)
-	}
 
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
@@ -208,9 +200,9 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 	}
 }
 
-// filePreviewPane renders the workspace's built-in file preview in the
-// right-hand sheet beside the workspace content.
-func (s *Shell) filePreviewPane(c *ui.Context, pal *palette, v *wsView) {
+// filePreviewBody renders the workspace's built-in file preview in the
+// right column's 文件 panel.
+func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView) {
 	fp := v.filePreview
 	if fp == nil {
 		return
@@ -228,7 +220,7 @@ func (s *Shell) filePreviewPane(c *ui.Context, pal *palette, v *wsView) {
 		rel = filepath.ToSlash(r)
 	}
 
-	sheet(pal, ui.Column(c).Key("file-preview-pane").Grow(1.3).Basis(0).MinWidth(420)).Children(func() {
+	ui.Column(c).Key("file-preview-pane").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
 		r := ui.Row(c).Height(52).Shrink(0).Padding(0, 10, 0, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
@@ -246,10 +238,6 @@ func (s *Shell) filePreviewPane(c *ui.Context, pal *palette, v *wsView) {
 					ui.Text(c, rel).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 				}
 			})
-			if iconButton(c, pal, icPanel, "返回文件列表", false).Clicked() {
-				s.panels.folded = false
-				v.filePreview = nil
-			}
 			if iconButton(c, pal, icReload, "刷新预览", false).Clicked() {
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
@@ -267,7 +255,7 @@ func (s *Shell) filePreviewPane(c *ui.Context, pal *palette, v *wsView) {
 			}
 		})
 
-		body := ui.Column(c).Grow(1).MinHeight(0).Radius(0, 0, sheetR, sheetR)
+		body := ui.Column(c).Grow(1).MinHeight(0)
 		body.Children(func() {
 			switch {
 			case fp.err != "":
@@ -280,7 +268,7 @@ func (s *Shell) filePreviewPane(c *ui.Context, pal *palette, v *wsView) {
 					}
 				})
 			case view != nil:
-				ui.WebView(c, view).Grow(1).Radius(0, 0, sheetR, sheetR)
+				ui.WebView(c, view).Grow(1)
 			default:
 				ui.Column(c).Grow(1).Padding(32, 24).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Icon(c, icFile).Size(24, 24).TextColor(t.TextMuted)

@@ -365,14 +365,18 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 
+	// 摘要 says where the task runs and what its pull request is.
+	if err := tt.Click("摘要"); err != nil {
+		t.Fatalf("the column's menu has no 摘要: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	env, ok := tt.Find("环境")
 	pr, okPR := tt.Find("拉取请求")
-	changes, okCh := tt.Find("改动")
-	if !ok || !okPR || !okCh {
-		t.Fatalf("the rail is missing 环境, 拉取请求 or 改动; texts: %v", tt.Texts())
+	if !ok || !okPR {
+		t.Fatalf("the 摘要 panel is missing 环境 or 拉取请求; texts: %v", tt.Texts())
 	}
-	if !(env.Y < pr.Y && pr.Y < changes.Y) {
-		t.Fatalf("the rail runs 环境 %v, 拉取请求 %v, 改动 %v", env.Y, pr.Y, changes.Y)
+	if !(env.Y < pr.Y) {
+		t.Fatalf("the panel runs 环境 %v, 拉取请求 %v", env.Y, pr.Y)
 	}
 	if tt.HasText("上下文") {
 		t.Fatalf("a 上下文 section in the rail; texts: %v", tt.Texts())
@@ -389,8 +393,17 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 			t.Errorf("the opened pull request does not show %q; texts: %v", want, tt.Texts())
 		}
 	}
+	// 改动 is a panel of its own, with the way into the tree.
+	if err := tt.Click("打开面板"); err != nil {
+		t.Fatalf("no way to open another panel: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("the 打开面板 menu has no 改动: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if !tt.HasText("浏览全部文件") {
-		t.Fatalf("the 改动 section has no way into the tree; texts: %v", tt.Texts())
+		t.Fatalf("the 改动 panel has no way into the tree; texts: %v", tt.Texts())
 	}
 
 	// No pull request, no section.
@@ -398,6 +411,10 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	tt2.SetSize(1280, 860)
 	v2 := taskPage(t, s2, t.TempDir())
 	openPage(s2, v2, "chat-none")
+	tt2.Frame()
+	if err := tt2.Click("摘要"); err != nil {
+		t.Fatalf("the column's menu has no 摘要: %v; texts: %v", err, tt2.Texts())
+	}
 	tt2.Frame()
 	if tt2.HasText("拉取请求") {
 		t.Fatalf("a 拉取请求 section on a task that has none; texts: %v", tt2.Texts())
@@ -477,7 +494,7 @@ func TestStructureScreens(t *testing.T) {
 	v := demo(t, s)
 	s.mu.Lock()
 	v.current = "chat-report"
-	s.panels.folded = true
+	v.tasks["chat-report"].side.folded = true
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Advance(time.Second)
