@@ -36,14 +36,18 @@ type prState struct {
 	linkURL  string
 	linkNum  int
 	dir      string
-	scanned  int
-	seen     string // the key of the entry scanned last
-	pr       *forge.PR
-	at       time.Time
-	busy     bool
-	err      string
-	every    time.Duration
-	wake     *time.Timer
+	// pushed is set once a command of the session sent a branch: a task that
+	// pushed is the one whose pull request the panel reads, not the
+	// workspace's own branch.
+	pushed  bool
+	scanned int
+	seen    string // the key of the entry scanned last
+	pr      *forge.PR
+	at      time.Time
+	busy    bool
+	err     string
+	every   time.Duration
+	wake    *time.Timer
 }
 
 // prLocal reports whether the session's pull request is this computer's to
@@ -68,6 +72,12 @@ func (s *Shell) prDir(v *wsView, tk *taskView) string {
 		return tk.pr.dir
 	}
 	if !tk.isTerminal() {
+		// A workspace's branch is not the task's: only a task that sent a
+		// branch or opened a pull request there, or one in a worktree of its
+		// own, has a pull request to read rather than the workspace's.
+		if tk.meta.Worktree == nil && !tk.pr.pushed && tk.pr.linkURL == "" {
+			return ""
+		}
 		return taskDir(v, tk)
 	}
 	if tk.term != nil && tk.term.dir != "" {
@@ -78,8 +88,10 @@ func (s *Shell) prDir(v *wsView, tk *taskView) string {
 
 var (
 	// prPush is a command that sends a branch, prCreate one that opens a
-	// pull request with gh, and prURL the pull request link it prints.
-	prPush   = regexp.MustCompile(`\bgit\b.*\bpush\b`)
+	// pull request with gh, and prURL the pull request link it prints. Only
+	// git push and git -C <dir> push send a branch: git stash push does not,
+	// nor does any other subcommand that happens to be called push.
+	prPush   = regexp.MustCompile(`\bgit(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+push\b`)
 	prCreate = regexp.MustCompile(`\bgh\b.*\bpr\s+create\b`)
 	prURL    = regexp.MustCompile(`https?://\S+/(?:pulls?)/\d+`)
 )
@@ -117,6 +129,7 @@ func (s *Shell) prCommands(v *wsView, tk *taskView) {
 		case prPush.MatchString(cmd):
 			// The branch is the folder's own: the panel reads the pull
 			// request of the folder the push ran in.
+			p.pushed = true
 			if dir := prCommandDir(taskDir(v, tk), cmd); dir != p.dir {
 				p.dir, p.at = dir, time.Time{}
 			}

@@ -1,0 +1,163 @@
+package shell
+
+// The task page's 分工 rail: the subagents a task started, one card each,
+// under the executor that started them, with the count of how they are doing
+// and the task's pull request at their foot.
+// Failure modes, written before the code:
+//   - a task that started subagents shows no rail, so which one waits and
+//     which one runs is only in the conversation, scrolled away;
+//   - the rail counts a subagent that finished as still at work, or loses one
+//     that was stopped;
+//   - a card says nothing about where its subagent runs;
+//   - clicking the conversation's subagent line opens nothing on the rail, or
+//     opens it without bringing the card into view;
+//   - a card's task and answer open nowhere, the rail only saying what it is
+//     doing now.
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+)
+
+// taskWithSubagents opens page's task with the given subagent calls: each
+// starts, runs a step, and (for ok) answers.
+func taskWithSubagents(t *testing.T, s *Shell, v *wsView, sid string, calls []struct{ child, task string }, okLast bool) {
+	t.Helper()
+	r := &ev{sid: sid}
+	r.status(s, "running")
+	r.user(s, "把这件事拆开做")
+	openPage(s, v, sid)
+	for i, c := range calls {
+		agent := func(method, extra string) {
+			s.OnEvent("rt1", alrt.Event{Method: method, Params: json.RawMessage(
+				fmt.Sprintf(`{"parentSessionId":%q,"childSessionId":%q%s}`, sid, c.child, extra))})
+		}
+		agent("subagent.started", "")
+		args, _ := json.Marshal(map[string]string{
+			"description": "子代理 " + c.child,
+			"prompt":      c.task + "\n这是交给它的完整任务。",
+		})
+		r.tool(s, fmt.Sprintf("c%d", i+1), "subagent", string(args), "started subagent "+c.child, true)
+		(&ev{sid: c.child}).tool(s, "t1", "read", `{"file_path":"data.csv"}`, "ok", true)
+		if okLast && i == len(calls)-1 {
+			agent("subagent.finished", `,"status":"ok","lastAssistantMessage":[{"type":"text","text":"做好了一份。"}]`)
+		}
+	}
+}
+
+// TestTaskShowsItsDivisionOfWork: a task whose subagents run, finish and run
+// shows the 分工 rail, its counts and its cards; a click on a card opens the
+// task it was given in full.
+func TestTaskShowsItsDivisionOfWork(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	v := taskPage(t, s, t.TempDir())
+	taskWithSubagents(t, s, v, "chat-fg", []struct{ child, task string }{
+		{"sub-a", "改 build.sh 的路径解析"},
+		{"sub-b", "写更新说明"},
+		{"sub-c", "在 Linux 上验证构建"},
+	}, true)
+	until(t, tt, s, func() bool {
+		tk := v.tasks["chat-fg"]
+		return tk != nil && len(subagents(tk)) == 3
+	})
+	tt.Frame()
+
+	for _, want := range []string{"分工", "2 在跑 · 0 等你 · 1 完成",
+		"改 build.sh 的路径解析", "写更新说明", "在 Linux 上验证构建"} {
+		if !tt.HasText(want) {
+			t.Fatalf("%q is not on the rail; texts: %v", want, tt.Texts())
+		}
+	}
+
+	// The card's prompt's second line is the rail's alone: the conversation's
+	// line says the description.
+	if tt.HasText("这是交给它的完整任务。") {
+		t.Fatal("a closed card shows its whole prompt")
+	}
+	if err := tt.Click("改 build.sh 的路径解析"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("这是交给它的完整任务。") {
+		t.Fatalf("the card did not open; texts: %v", tt.Texts())
+	}
+}
+
+// TestConversationLineOpensItsCard: clicking a subagent's line in the
+// conversation opens its card on the rail, and the card comes into view, so
+// the full task is readable where the rail is.
+func TestConversationLineOpensItsCard(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	v := taskPage(t, s, t.TempDir())
+	taskWithSubagents(t, s, v, "chat-line", []struct{ child, task string }{
+		{"sub-a", "改 build.sh 的路径解析"},
+		{"sub-b", "写更新说明"},
+	}, true)
+	until(t, tt, s, func() bool {
+		tk := v.tasks["chat-line"]
+		return tk != nil && len(subagents(tk)) == 2
+	})
+	tt.Frame()
+
+	// The conversation line says the call's description; clicking it opens
+	// the card, whose task is the prompt, in full under it.
+	if err := tt.Click("子代理 sub-a"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("这是交给它的完整任务。") {
+		t.Fatalf("the line did not open its card; texts: %v", tt.Texts())
+	}
+}
+
+// TestTaskWithoutSubagentsKeepsItsLayout: a task that started no subagent has
+// no 分工 rail, and the conversation takes the page.
+func TestTaskWithoutSubagentsKeepsItsLayout(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-plain"}
+	r.status(s, "running")
+	r.user(s, "改问候")
+	openPage(s, v, "chat-plain")
+	r.tool(s, "c1", "bash", `{"command":"ls"}`, "README.md", true)
+	tt.Frame()
+	if tt.HasText("分工") {
+		t.Fatalf("a rail for a task that started no subagent; texts: %v", tt.Texts())
+	}
+}
+
+// TestNarrowWindowFoldsTheRail: a window without room for two columns holds
+// the rail behind its count on the title bar, which opens it over the page.
+func TestNarrowWindowFoldsTheRail(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1000, 860)
+	v := taskPage(t, s, t.TempDir())
+	taskWithSubagents(t, s, v, "chat-narrow", []struct{ child, task string }{
+		{"sub-a", "改 build.sh 的路径解析"},
+		{"sub-b", "写更新说明"},
+	}, true)
+	until(t, tt, s, func() bool {
+		tk := v.tasks["chat-narrow"]
+		return tk != nil && len(subagents(tk)) == 2
+	})
+	tt.Frame()
+	if !tt.HasText("分工 2") {
+		t.Fatalf("no 分工 2 on the title bar; texts: %v", tt.Texts())
+	}
+	if tt.HasText("写更新说明") {
+		t.Fatalf("the rail shows beside a narrow conversation; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("分工 2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("写更新说明") {
+		t.Fatalf("the folded rail did not open; texts: %v", tt.Texts())
+	}
+}

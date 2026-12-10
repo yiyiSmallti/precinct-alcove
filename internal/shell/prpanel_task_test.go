@@ -172,3 +172,51 @@ func TestTaskLooksUpTheFolderItPushedFrom(t *testing.T) {
 		t.Fatalf("the panel read %v, want the checkout the command cd'd into, %q", got, elsewhere)
 	}
 }
+
+// TestTaskShowsNoPullRequestItDidNotMake: a workspace itself on a branch
+// with a pull request does not put that pull request on each of its tasks;
+// only a task that pushed, opened one, or runs in a worktree of its own has
+// one, and git stash push is not a push.
+func TestTaskShowsNoPullRequestItDidNotMake(t *testing.T) {
+	dir := t.TempDir()
+	f := &standInForge{for_: dir, opened: true}
+	old := app.LookupPR
+	app.LookupPR = f.lookup
+	t.Cleanup(func() { app.LookupPR = old })
+
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, dir)
+	r := &ev{sid: "chat-mine"}
+	r.status(s, "running")
+	r.user(s, "改问候")
+	openPage(s, v, "chat-mine")
+	tt.Frame()
+	if tt.HasText("拉取请求") {
+		t.Fatalf("a panel for the workspace's own branch; texts: %v", tt.Texts())
+	}
+
+	// git stash push keeps work aside; it sends no branch.
+	r.tool(s, "c1", "bash", `{"command":"git stash push -m wip"}`, "Saved working directory and index state", true)
+	tt.Frame()
+	if tt.HasText("拉取请求") {
+		t.Fatalf("git stash push read a pull request; texts: %v", tt.Texts())
+	}
+	if got := f.dirs(); len(got) != 0 {
+		t.Fatalf("the panel read %v before the task pushed", got)
+	}
+
+	// Its own push: now the folder's pull request is the task's to show.
+	r.tool(s, "c2", "bash", `{"command":"git push -u origin feat/greet"}`, "To gitea.test:acme/app.git\n * [new branch] feat/greet -> feat/greet", true)
+	until(t, tt, s, func() bool {
+		tk := v.tasks["chat-mine"]
+		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
+	})
+	tt.Frame()
+	if !tt.HasText("拉取请求 #7") {
+		t.Fatalf("the panel did not show the pull request it pushed; texts: %v", tt.Texts())
+	}
+	if got := f.dirs(); len(got) == 0 || got[len(got)-1] != dir {
+		t.Fatalf("the panel read %v, want the task's folder %q", got, dir)
+	}
+}

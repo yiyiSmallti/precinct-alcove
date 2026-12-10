@@ -189,6 +189,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				s.openInTerminal(v, tk)
 			}
 		}
+		if agents := subagents(tk); len(agents) > 0 && !s.fengongInline(c, v, tk) {
+			// The rail has no room beside the conversation here: its count on
+			// the title bar opens it over the page.
+			s.fengongButton(c, pal, v, tk, agents)
+		}
 		s.filesChip(c, pal, v, tk, ch)
 		s.browserToggle(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
@@ -299,9 +304,10 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			})
 		})
 	}
-	// The task's pull request beside it, while it has one: a terminal session's
-	// the resident host runs here, or a task's own.
-	s.prPanel(c, pal, v, tk, body)
+	// The 分工 rail beside it while it started subagents, else the task's pull
+	// request's own panel while it has one: a terminal session's the resident
+	// host runs here, or a task's own.
+	s.taskSide(c, pal, v, tk, body)
 }
 
 // filesChip is the title bar's count of the files the task changed and of
@@ -977,9 +983,15 @@ func foldPhrase(verb string, n int, what string) string {
 
 func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, first, last, asked bool, ch changes) {
 	t := c.Theme()
+	// A subagent's task and answer live on the 分工 rail: its line here opens
+	// the card there, in view, rather than a copy of it under the line.
+	agent := e.Agent != ""
 	open := tk.open[e.Key]
+	if agent {
+		open = tk.fengong[e.Key]
+	}
 	var body func()
-	if open {
+	if open && !agent {
 		body = func() { stepBody(c, func() { s.stepDetail(c, pal, v, tk, e) }) }
 	}
 	if step(c, pal, e.Key, e.ToolName, first, last, open, true, func() {
@@ -1016,7 +1028,11 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 			ui.Text(c, "等你确认").FontSize(11.5).FontWeight(600).TextColor(t.Text).Shrink(0)
 		}
 	}, body) {
-		tk.open[e.Key] = !open
+		if agent {
+			s.fengongOpen(c, v, tk, e.Key)
+		} else {
+			tk.open[e.Key] = !open
+		}
 	}
 }
 
@@ -1048,16 +1064,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	ui.Column(c).Gap(8).Children(func() {
 		switch {
 		case e.Agent != "":
-			if p := str("prompt"); p != "" {
-				label("交给子代理的任务")
-				codeBox(c, pal, clip(p, 4000), false)
-			}
-			if e.AgentResult != "" {
-				label("子代理的回答")
-				well(c, pal).Padding(10, 12).Children(func() {
-					markdown.View(c, clip(e.AgentResult, 4000), pal.md)
-				})
-			}
+			s.agentDetail(c, pal, e)
 		case verb == "运行命令" && complete && str("command", "cmd") != "":
 			out := e.Result
 			if out == "" {
@@ -1570,32 +1577,44 @@ func toolVerb(name string) string {
 // agentProgress is what a subagent call's line says after its task: its
 // steps so far and what it is doing, or how it ended.
 func agentProgress(e events.Entry) string {
-	steps := ""
+	return joinParts(agentStepWord(e), agentDoing(e))
+}
+
+// agentStepWord is how many steps a subagent has taken, "" before its first.
+func agentStepWord(e events.Entry) string {
 	if e.AgentSteps > 0 {
-		steps = fmt.Sprintf("%d 步", e.AgentSteps)
+		return fmt.Sprintf("%d 步", e.AgentSteps)
 	}
-	join := func(parts ...string) string {
-		var out []string
-		for _, p := range parts {
-			if p != "" {
-				out = append(out, p)
-			}
-		}
-		return strings.Join(out, " · ")
-	}
+	return ""
+}
+
+// agentDoing is what a subagent is doing now, or how it ended, said after
+// how many steps it has taken.
+func agentDoing(e events.Entry) string {
 	switch e.AgentStatus {
 	case "running":
-		doing := "开始"
 		if e.AgentTool != "" {
-			doing = strings.TrimSpace("正在" + toolVerb(e.AgentTool) + " " + toolSummary(e.AgentArgs))
+			return strings.TrimSpace("正在" + toolVerb(e.AgentTool) + " " + toolSummary(e.AgentArgs))
 		}
-		return join(steps, doing)
+		return "开始"
 	case "ok":
-		return join(steps, "已完成")
+		return "已完成"
 	case "stopped":
-		return join(steps, "已停止")
+		return "已停止"
 	}
-	return join(steps, "出错")
+	return "出错"
+}
+
+// joinParts joins what a line says in parts with a middle dot, leaving out
+// the parts that have nothing to say.
+func joinParts(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " · ")
 }
 
 // entrySummary is what a tool entry's line shows after its verb. A click
