@@ -147,7 +147,10 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			agentMark(c, id, 20)
 		}
 		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().Font(pal.display).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		if st, ok := s.statusOf(v, tk); ok {
+		// The cards below ask for the answer already: while they are on the
+		// page the title does not say 等你确认 a second time.
+		asked := !readOnly && len(as)+len(qs) > 0
+		if st, ok := s.statusOf(v, tk); ok && !(asked && st.mark == markWait) {
 			statusPill(c, pal, st.mark, st.word)
 		}
 		s.layerPill(c, pal, v, tk)
