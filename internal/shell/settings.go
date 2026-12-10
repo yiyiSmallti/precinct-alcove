@@ -53,14 +53,14 @@ var zooms = []struct {
 func (s *Shell) settingsTabs() []struct{ label, about string } {
 	name := s.agentName()
 	return []struct{ label, about string }{
-		{"外观", "模式、机构色、代码字体、界面大小，以及思考强度控件的样式。"},
-		{"模型", "模型服务与密钥、任务用的模型，以及上下文压缩。"},
-		{"运行时", "默认运行时、已安装的运行时，以及正在运行的进程。"},
-		{"Agent", "这台电脑上装的编程 Agent：检测、一键安装与卸载。装好的 Agent 可以开会话，也可以在任务做到一半时接手。"},
-		{"插件", "已安装的插件：打开、重新启动或卸载，也可以从文件安装。在插件市场点安装或更新后，也在这里确认。"},
-		{"通用", "默认文件夹、更新与诊断。"},
-		{name, name + " 的名字与说话气质（SOUL.md），在所有运行时之间共用。"},
-		{"设备", "多设备端到端加密、直连与中继、身份认证绑定，以及跨设备远程控制。"},
+		{"外观", ""},
+		{"模型", ""},
+		{"运行时", ""},
+		{"Agent", ""},
+		{"插件", ""},
+		{"通用", ""},
+		{name, ""},
+		{"设备", ""},
 	}
 }
 
@@ -72,7 +72,7 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 		ui.Spacer(c)
 		// The tabs as one segmented control: a track, the chosen one raised
 		// on it.
-		ui.Row(c).Padding(3).Gap(2).Radius(10).Background(pal.code).Border(1, pal.hairline).Children(func() {
+		wellLook(pal, ui.Row(c)).Padding(3).Gap(2).Children(func() {
 			for i, tab := range tabs {
 				if tabButton(c, pal, tab.label, s.prefs.tab == i) {
 					s.prefs.tab = i
@@ -158,7 +158,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	s.listFonts()
 
 	settingsGroup(c, pal, "主题", func() {
-		prefRow(c, pal, "模式", "窗口底和侧栏用系统材质：Mac 是液态玻璃，Windows 是云母。模式和系统不同时改用石色底。", func() {
+		prefRow(c, pal, "模式", "", func() {
 			ui.Row(c).Gap(12).Children(func() {
 				for _, m := range []struct{ id, label string }{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}} {
 					if modeCard(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
@@ -168,7 +168,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		})
-		prefRow(c, pal, "机构色", "主按钮、运行中的状态和链接用这个颜色。浅色和深色下各自调到在纸面上看得清的深浅。", func() {
+		prefRow(c, pal, "主题色", "", func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0).Children(func() {
 				cur := institutionHex(ap)
 				for i, in := range institutions {
@@ -193,7 +193,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	})
 
 	settingsGroup(c, pal, "文字", func() {
-		prefRow(c, pal, "代码字体", "工具调用的命令、参数和输出。", func() {
+		prefRow(c, pal, "代码字体", "", func() {
 			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
 				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, sysMono)
 			}
@@ -203,7 +203,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				s.setAppearance(ap)
 			}
 		})
-		prefRow(c, pal, "界面大小", "整个窗口的文字和间距一起缩放。", func() {
+		prefRow(c, pal, "界面大小", "", func() {
 			cur := 1
 			for i, z := range zooms {
 				if ap.Zoom == z.z || ap.Zoom == 0 && z.z == 1 {
@@ -223,7 +223,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		prefRow(c, pal, "预览", "", func() {
-			ui.Column(c).Gap(6).Padding(12, 14).Radius(8).Background(pal.code).Grow(1).Children(func() {
+			well(c, pal).Gap(6).Padding(12, 14).Grow(1).Children(func() {
 				ui.Text(c, "汇总好了：第三季度收入 41.2 万，比上季度多 8%。")
 				ui.Text(c, "pandoc report/Q3.md -o ~/Desktop/Q3.docx").FontSize(12).Font(pal.mono).TextColor(t.TextMuted)
 			})
@@ -234,10 +234,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 		// The looks side by side and at work, wider than a row's control
 		// leaves room for.
 		ui.Column(c).Padding(14, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Column(c).Gap(3).Children(func() {
-				ui.Text(c, "样式").FontSize(13)
-				ui.Text(c, "点开输入框上的模型按钮后，调思考强度用的控件。档位越高粒子越多、动得越快；系统打开「减少动态效果」时粒子静止。").FontSize(11.5).TextColor(t.TextMuted)
-			})
+			ui.Text(c, "样式").FontSize(13)
 			ui.Row(c).Gap(12).Wrap().Children(func() {
 				cur := effortStyleOf(ap)
 				for _, st := range effortStyles {
@@ -252,7 +249,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 
 	if ap != (app.Appearance{}) {
 		ui.Row(c).Children(func() {
-			if flatButton(c, "恢复默认外观").Clicked() {
+			if button(c, btnSecondary, "恢复默认外观").Clicked() {
 				s.prefs.custom = ui.Color{}
 				s.setAppearance(app.Appearance{})
 			}
@@ -294,7 +291,7 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 		}
 		// The rows' bottom hairlines would double the box's own at the
 		// end: the last one is pushed under the clipped edge.
-		ui.Column(c).Radius(12).Border(1, pal.hairline).Background(pal.content).Clip().Children(func() {
+		cardBox(c, pal, cardPlain).Clip().Children(func() {
 			ui.Column(c).Margin(0, 0, -1, 0).Children(rows)
 		})
 	})
@@ -320,7 +317,7 @@ func modeCard(c *ui.Context, pal *palette, ap app.Appearance, mode, label string
 	t := c.Theme()
 	col := ui.Column(c).Key("mode-" + mode).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label)
 	col.Children(func() {
-		frame := ui.Row(c).Size(112, 70).Radius(8).Clip().BorderWidth(2)
+		frame := ui.Row(c).Size(112, 70).Radius(radL).Clip().BorderWidth(2)
 		if sel {
 			frame.BorderColor(t.Accent)
 		} else if col.Hovered() {
@@ -373,14 +370,14 @@ func miniSidebar(c *ui.Context, l *look, col ui.Element) {
 // message, a reply, and the composer with its accent.
 func miniSheet(c *ui.Context, l *look, col ui.Element) {
 	p, th := &l.pal, l.theme
-	col.Radius(4).Background(p.content).Shadow(0, 1, 3, 0, p.shadow.Alpha(2)).Padding(6, 5).Gap(4).Children(func() {
+	col.Radius(radS).Background(p.content).Border(0.5, th.Border).Padding(6, 5).Gap(4).Children(func() {
 		ui.Row(c).Justify(ui.End).Children(func() {
 			ui.Box(c).Size(26, 6).Radius(3).Background(p.userMsg)
 		})
 		ui.Box(c).Width(34).Height(3.5).Radius(1.75).Background(th.Text.Alpha(0.5))
 		ui.Box(c).Width(26).Height(3.5).Radius(1.75).Background(th.Text.Alpha(0.3))
 		ui.Spacer(c)
-		ui.Row(c).Height(10).Radius(4).Border(0.5, th.Border).Background(p.content).Justify(ui.End).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+		ui.Row(c).Height(10).Radius(radS).Border(0.5, th.Border).Background(p.content).Justify(ui.End).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(th.Accent)
 		})
 	})
@@ -414,7 +411,7 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 	if !custom {
 		cur = s.prefs.custom
 	}
-	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 10, 0, 4).Gap(6).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义机构色").BorderWidth(1)
+	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 10, 0, 4).Gap(6).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义主题色").BorderWidth(1)
 	switch {
 	case custom:
 		ring.BorderColor(cur).Background(pal.selected)

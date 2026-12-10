@@ -96,15 +96,12 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	s.ensureAgents()
 	st := &s.agents
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-		var sub string
-		switch {
-		case st.detecting:
-			sub = "正在检测…"
-		case st.report != nil:
-			sub = fmt.Sprintf("在登录 shell 的 PATH 里找到 %d 个，%s 检测", len(st.report.Installed()), st.report.At.Local().Format("15:04:05"))
+		if st.detecting {
+			ui.Text(c, "正在检测…").FontSize(12).TextColor(t.TextMuted).Grow(1)
+		} else {
+			ui.Spacer(c)
 		}
-		ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Grow(1)
-		if flatButton(c, "重新检测").Disabled(st.detecting).Clicked() {
+		if usableButton(c, btnSecondary, "重新检测", !st.detecting).Clicked() {
 			s.detectAgents()
 		}
 	})
@@ -121,7 +118,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	}
 	settingsGroup(c, pal, fmt.Sprintf("已安装 · %d", len(installed)), func() {
 		if len(installed) == 0 {
-			ui.Text(c, "还没有装任何 Agent。在下面挑一个安装。").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
+			ui.Text(c, "暂无").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
 		}
 		for _, a := range installed {
 			s.agentRow(c, pal, a)
@@ -132,7 +129,6 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			s.agentRow(c, pal, a)
 		}
 	})
-	ui.Text(c, "Agent 用你自己的账号、登录与配置运行，和在系统终端里一样。新建会话时在输入框下方的运行时菜单里选它；任务做到一半，可以点任务的运行时，切换给另一个 Agent 接着做：它在同一个文件夹或 worktree 里继续，并收到之前的对话和目录现状。Claude Code 与 Codex 有对话视图，其余 Agent 在终端视图里运行。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5).Padding(0, 2)
 }
 
 func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
@@ -151,29 +147,19 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, a.Title).FontSize(13.5).FontWeight(600)
 					tag(c, pal, a.Vendor)
-					if a.Installed() && a.Version != "" {
-						tag(c, pal, "v"+strings.TrimPrefix(a.Version, "v"))
-					}
 					if s.agentIsRuntime(a.ID) {
 						tag(c, pal, "也可作运行时")
 					}
 				})
-				var desc string
-				switch {
-				case a.Installed():
-					desc = shortDir(a.Path)
-				case !a.Supported():
-					desc = "这台电脑的系统上没有一键安装，见 " + a.Home
-				default:
-					desc = a.InstallCommand()
+				if !a.Installed() && !a.Supported() {
+					ui.Text(c, "当前系统不支持一键安装").FontSize(11.5).TextColor(t.TextMuted)
 				}
-				ui.Text(c, desc).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Selectable()
 			})
 			switch {
 			case busy:
 				status(c, pal, markRun, "正在"+op.verb)
 			case !a.Installed():
-				b := ui.PrimaryButton(c, "安装").Label("安装 " + a.Title).Disabled(anyBusy || !a.Supported() || !a.HasManager)
+				b := smallUsableButton(c, btnSecondary, "安装", !(anyBusy || !a.Supported() || !a.HasManager)).Label("安装 " + a.Title)
 				if !a.HasManager && a.Supported() {
 					b.Tooltip("登录 shell 的 PATH 里没有 " + a.Needs())
 				}
@@ -181,17 +167,17 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 					s.agentOp(a, "安装", a.InstallCommand())
 				}
 			default:
-				if a.Managed && flatButton(c, "更新").Label("更新 "+a.Title).Disabled(anyBusy).Clicked() && !anyBusy {
+				if a.Managed && smallUsableButton(c, btnSecondary, "更新", !anyBusy).Label("更新 "+a.Title).Clicked() && !anyBusy {
 					s.agentOp(a, "更新", a.InstallCommand())
 				}
 				if a.Managed {
-					var b ui.Element
+					label := "卸载"
+					b := removalButtonIf(c, label, !anyBusy)
 					if st.confirm == a.ID {
-						b = styledButton(c, "确认卸载", "danger").Label("确认卸载 " + a.Title)
-					} else {
-						b = flatButton(c, "卸载").Label("卸载 " + a.Title)
+						label = "确认卸载"
+						b = smallUsableButton(c, btnDanger, label, !anyBusy)
 					}
-					if b.Disabled(anyBusy).Clicked() && !anyBusy {
+					if b.Label(label+" "+a.Title).Clicked() && !anyBusy {
 						if st.confirm != a.ID {
 							st.confirm = a.ID
 						} else {
@@ -205,14 +191,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 		// What goes under the row lines up with its text, past the logo.
 		ui.Column(c).Padding(0, 0, 0, 44).Gap(6).Children(func() {
 			if !a.Installed() && a.Supported() && !a.HasManager {
-				ui.Text(c, "需要先装 "+a.Needs()+"（登录 shell 的 PATH 里没有找到）。").FontSize(11.5).TextColor(t.TextMuted)
-			}
-			if a.Installed() && !a.Managed {
-				hint := "不是 Alcove 能一键管理的安装（比如官方安装脚本装的），更新和卸载请按它自己的方式做。"
-				if a.UninstallCommand() == "" {
-					hint = "用官方安装脚本装的，更新和卸载请按它自己的方式做。"
-				}
-				ui.Text(c, hint).FontSize(11.5).TextColor(pal.subtle)
+				ui.Text(c, "需要先装 "+a.Needs()).FontSize(11.5).TextColor(t.TextMuted)
 			}
 			if op != nil && (op.running || op.err != "") {
 				if op.err != "" {

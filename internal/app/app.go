@@ -203,6 +203,17 @@ type BotsSettings struct {
 	// same-account desktops, off for devices only paired).
 	Allow  string   `json:"allow,omitempty"`
 	Labels []string `json:"labels,omitempty"`
+	// Models are the models the owner picked for the bots whose home is
+	// this device, by bot id; a bot without one runs on the default
+	// credential and its model, as Index does.
+	Models map[string]BotModel `json:"models,omitempty"`
+}
+
+// BotModel is a bot's own model: one of a credential's models.
+type BotModel struct {
+	Credential string `json:"credential"`
+	// Model is one of the credential's models; "" is the one it is set to.
+	Model string `json:"model,omitempty"`
 }
 
 // ToolModel is a fast, cheap model plugins' engines do background work
@@ -384,6 +395,11 @@ type App struct {
 	// of bots working on this device changed (the UI's redraw hook); set
 	// it before Start.
 	OnBots func()
+	// OnBotDraft is called as a bot whose home is here writes a reply
+	// (botlive.go): the draft so far, nil once it is over. Calls come in
+	// order, one at a time; it must not block or call back into the app.
+	OnBotDraft func(bot string, d *BotDraft)
+	botLive    botLive
 	// Terminals bridges live terminal sessions (owned by the UI shell) with
 	// remote-control RPCs and snapshots (ADR 0014 phase 3).
 	Terminals TerminalHost
@@ -447,6 +463,7 @@ func New(cfg Config) (*App, error) {
 		a.taskModeEvent(id, e)
 		a.layerEvent(id, e)
 		a.exportEvent(id, e)
+		a.botLiveEvent(id, e)
 		a.broadcastEvent(id, e)
 		if a.OnEvent != nil {
 			a.OnEvent(id, e)
@@ -904,6 +921,9 @@ type runtimeCmd struct {
 	// permissionMax is the organization's cap an Index launch keeps its
 	// sessions' modes within; "" is none.
 	permissionMax string
+	// botModel is the model a bot's brain runs on (botmodel.go); nil runs
+	// on the default credential and its model.
+	botModel *BotModel
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -1130,6 +1150,7 @@ func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 	defer a.prunePluginVersions()
 	a.forgetPluginRuntime(runtimeID)
 	a.exportRuntimeExited(runtimeID)
+	a.forgetLiveRuntime(runtimeID)
 	a.lifeMu.Lock()
 	// A runtime not seen yet exited before OpenWorkspace got it back;
 	// opened closes it then.
@@ -1247,6 +1268,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		})
 	}
 	credID := s.DefaultCredential
+	if bm := a.usableBotModel(rc.botModel); bm != nil {
+		credID = bm.Credential
+	}
 	if credID == "" {
 		list, err := a.Creds.List()
 		if err != nil {
@@ -1268,6 +1292,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if err != nil {
 		soulCleanup()
 		return nil, err
+	}
+	if bm := a.usableBotModel(rc.botModel); bm != nil && bm.Credential == credID && bm.Model != "" {
+		model = bm.Model
 	}
 	var tr *toolRoute
 	if tool {
@@ -1682,7 +1709,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	case "dsh":
 		provider, ok := a.Runtimes.Provider(kind)
 		if !ok {
-			return handle, &jsonrpc.Error{Code: -32021, Message: "dsh 运行时未安装或尚未就绪"}
+			return handle, &jsonrpc.Error{Code: -32021, Message: "旧版运行时未安装或尚未就绪"}
 		}
 		rc.command, rc.args = provider.Command, slices.Clone(provider.Args)
 		env = append(slices.Clone(provider.Env), env...)
@@ -1719,6 +1746,10 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		// workspace (ADR 0010 decision 4); a runtime an organisation holds
 		// never does, whatever the plugin asked.
 		env = append(env, PersonalHomeEnv+"="+a.Layout.PersonalHome())
+	}
+	if owner == "" {
+		// A bot's brain runs on the model its owner picked for it.
+		rc.botModel = a.botModelForDir(cwd)
 	}
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {

@@ -226,15 +226,27 @@ func TestPreviewClick(t *testing.T) {
 
 	err = tt.Click("notes.txt")
 	if err == nil {
-		err = see(func() bool { return wasOpened(txt) }, 5*time.Second)
+		err = see(func() bool { return shows("关闭预览") && shows("用默认程序打开") }, 5*time.Second)
 	}
 	if err == nil && len(a.RunningRuntimes()) != 0 {
 		err = errors.New("a runtime was started")
 	}
 	if err == nil && shows("正在启动预览") {
-		err = errors.New("the pane came up for a file nothing previews")
+		err = errors.New("plugin preview startup state appeared for built-in preview")
 	}
-	r.step("点没人预览的文件：默认程序打开，不拉运行时，窗格不动（B1）", err, "")
+	if err == nil {
+		err = tt.Click("用默认程序打开")
+	}
+	if err == nil {
+		err = see(func() bool { return wasOpened(txt) }, 5*time.Second)
+	}
+	if err == nil {
+		err = tt.Click("返回文件列表")
+	}
+	if err == nil {
+		err = see(func() bool { return tt.HasText("a.docx") }, 5*time.Second)
+	}
+	r.step("点无插件预览的文件：右侧内置预览打开、不拉运行时，可切用默认程序并返回文件列表（B1）", err, "")
 
 	t0 := time.Now()
 	err = tt.Click("a.docx")

@@ -137,11 +137,8 @@ extension SettingsView {
     private var linkCard: some View {
         let phase: IndexMark.Phase = model.online ? .idle : .stopped
         return VStack(spacing: 12) {
-            ZStack {
-                MarkGlow(phase: phase, size: 120)
-                IndexMark(phase: phase, size: 52)
-            }
-            .frame(height: 60)
+            AgentAvatar(agent: model.contact(for: Permission.indexKind), size: 64)
+                .opacity(phase == .stopped ? 0.6 : 1)
             VStack(spacing: 5) {
                 Text(model.agentName).font(.system(size: 24, weight: .semibold, design: .serif)).foregroundStyle(Pc.ink)
                 HStack(spacing: 6) {

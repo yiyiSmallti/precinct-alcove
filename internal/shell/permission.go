@@ -64,11 +64,7 @@ func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	}
 	t := c.Theme()
 	cur := s.taskPermission(v, tk)
-	chip := ui.Row(c).Key("perm-pick").Height(26).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
-		Cursor(ui.CursorPointer).Focusable().Label("权限").Tooltip("执行者不经你确认就能做的事").Shrink(0).Transition(fade)
-	if chip.Hovered() {
-		chip.Background(pal.hover)
-	}
+	chip := footChip(c, pal, "perm-pick", "权限", false).Tooltip("执行者不经你确认就能做的事").Shrink(0)
 	ink := t.Text
 	if cur == permission.Full {
 		ink = t.Danger
@@ -89,17 +85,41 @@ func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			if tier == def {
 				label += "（默认）"
 			}
+			// What the tier means, beside its name: four tiers are not
+			// self-explaining.
+			label += " · " + permission.Hints[tier]
 			if mn.Item(label).Radio(tier == cur).Chosen() {
 				s.setPermission(v, tk, tier)
 			}
 		}
+		if tk != nil && !s.indexTask(v, tk) {
+			mn.Separator()
+			mn.Item("这个执行者从下一轮起按新档位运行").Disabled(true)
+		}
 	})
-	if tk != nil && tk.confirmFull {
-		if ui.Button(c, "确认完全放行").Key("perm-full").Tooltip("执行者做什么都不再问你，直到你调回来").Clicked() {
+}
+
+// fullConfirm is the bar above the composer that asks once more before a
+// task goes to 完全放行: in its own row, the composer's foot keeps its room.
+func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	if tk == nil || !tk.confirmFull {
+		return
+	}
+	t := c.Theme()
+	ui.Row(c).Key("perm-full-bar").Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(radL).
+		Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, "切到「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
+			ui.Text(c, permission.Hints[permission.Full]+"，直到你调回来。").FontSize(12).TextColor(pal.subtle)
+		})
+		if button(c, btnSecondary, "取消").Key("perm-full-cancel").Clicked() {
+			tk.confirmFull = false
+		}
+		if button(c, btnDanger, "确认完全放行").Key("perm-full").Clicked() {
 			tk.confirmFull = false
 			s.applyPermission(v, tk, permission.Full)
 		}
-	}
+	})
 }
 
 // setPermission picks a draft's tier, or changes a task's; raising a task
@@ -186,36 +206,40 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 	}
 	if alrt.NormalizeKind(tk.meta.RuntimeKind()) == alrt.KindIndex {
 		if got := s.App.IndexMode(tk.runtimeID, want); got != want {
-			statusPill(c, pal, markWait, "组织上限是「"+permission.Labels[got]+"」，按「"+permission.Labels[got]+"」运行")
+			statusTag(c, pal, markWait, "组织上限是「"+permission.Labels[got]+"」，按「"+permission.Labels[got]+"」运行")
 			return
 		}
 	} else if got := s.App.RuntimePermission(tk.runtimeID); got != "" && got != want {
-		statusPill(c, pal, markWait, "执行者做不到「"+permission.Labels[want]+"」，按「"+permission.Labels[got]+"」运行")
+		statusTag(c, pal, markWait, "执行者做不到「"+permission.Labels[want]+"」，按「"+permission.Labels[got]+"」运行")
 		return
 	}
 	switch want {
 	case permission.Full:
-		statusPill(c, pal, markFail, "完全放行")
+		statusTag(c, pal, markFail, "完全放行")
 	case permission.ReadOnly, permission.Plan, permission.Ask, permission.AcceptEdits:
-		statusPill(c, pal, markRest, permission.Labels[want])
+		statusTag(c, pal, markRest, permission.Labels[want])
 	}
 }
 
 // permissionSettings is the 新任务的默认权限 row of the settings page.
 func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "权限", func() {
-		prefRow(c, pal, "新任务的默认权限", "执行者不经你确认就能做的事；每个任务可以在输入框旁单独调。「自动接受编辑」「计划模式」只有 Index 做得到，别的执行者按更严的一档跑。「完全放行」只能逐个任务选。", func() {
+		prefRow(c, pal, "新任务的默认权限", "", func() {
 			cur := s.defaultPermission()
-			ui.Row(c).Gap(6).Wrap().Children(func() {
-				for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace} {
-					b := flatButton(c, permission.Labels[tier])
-					if tier == cur {
-						b.Background(pal.code).Border(1, pal.hairline)
+			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+				ui.Row(c).Gap(6).Wrap().Children(func() {
+					for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace} {
+						b := button(c, btnGhost, permission.Labels[tier])
+						if tier == cur {
+							// The chosen tier reads at a glance.
+							b.Background(c.Theme().Accent.Alpha(0.14)).Border(1, c.Theme().Accent.Alpha(0.5)).TextColor(c.Theme().Accent)
+						}
+						if b.Clicked() && tier != cur {
+							s.saveDefaultPermission(tier)
+						}
 					}
-					if b.Clicked() && tier != cur {
-						s.saveDefaultPermission(tier)
-					}
-				}
+				})
+				ui.Text(c, permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
 			})
 		})
 	})

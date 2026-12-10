@@ -34,7 +34,7 @@ struct RootView: View {
         } else if model.desktops.isEmpty || model.onboarding {
             NavigationStack { PairView(onboarding: true) }
         } else {
-            AgentView()
+            MainTabs()
         }
     }
 }

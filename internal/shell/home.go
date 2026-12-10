@@ -57,11 +57,11 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		} else {
 			wsTile(c, pal, initial(name), 22)
 		}
-		ui.Text(c, name).FontSize(14).Bold().SingleLine().Shrink(0)
+		// The folder is the workspace's name; its path is for the curious.
+		ui.Text(c, name).FontSize(14).Bold().SingleLine().Shrink(0).Tooltip(shortDir(v.ws.Dir))
 		if v.ws.OwnerName() != workspace.Personal {
 			tag(c, pal, "组织")
 		}
-		ui.Text(c, shortDir(v.ws.Dir)).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		s.homePanelToggle(c, pal, v)
 		s.browserToggle(c, pal, v)
@@ -75,7 +75,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 						ui.Column(c).Gap(10).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
 							display(c, pal, "要做什么？", 32)
 							where := "在「" + name + "」里"
-							ui.Text(c, "描述一个任务，Alcove 会"+where+"动手完成；越界的操作会先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(520).LineHeight(1.5)
+							ui.Text(c, "描述一个任务，Alcove 会"+where+"完成，越界前先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(600).LineHeight(1.5)
 							s.waitingHere(c, pal, v)
 						})
 					})
@@ -94,7 +94,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 						s.approvalCard(c, pal, v, a)
 					}
 					for _, q := range qs {
-						s.questionCard(c, pal, q)
+						s.questionCard(c, pal, v, q)
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
@@ -131,13 +131,8 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	if n > 1 {
 		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
 	}
-	b := ui.Row(c).Key("waiting-here").Margin(6, 0, 0).Height(30).Padding(0, 12, 0, 10).Gap(8).AlignItems(ui.Center).Radius(15).
-		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
-	if b.Hovered() {
-		b.Background(pal.waiting.Alpha(0.16))
-	} else {
-		b.Background(pal.waiting.Alpha(0.09))
-	}
+	b := chipButton(c, pal, "waiting-here", label, false).Margin(6, 0, 0).Background(pal.waiting.Alpha(0.1))
+	b.Gap(8)
 	b.Children(func() {
 		stateMark(c, pal, markWait)
 		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
@@ -149,13 +144,13 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 }
 
 // homePanelShown reports whether the home's side panel shows: unless the
-// user folded it, or the browser pane takes the right of the window.
+// user folded it, or the browser / file preview pane takes the right of the window.
 func (s *Shell) homePanelShown(v *wsView) bool {
-	return !s.panels.folded && !v.browsing
+	return !s.panels.folded && !v.browsing && v.filePreview == nil
 }
 
 // homePanelToggle is the title bar's button that shows or folds the side
-// panel; showing it hides the browser pane, which takes the same place.
+// panel; showing it hides the browser or file preview pane, which takes the same place.
 func (s *Shell) homePanelToggle(c *ui.Context, pal *palette, v *wsView) {
 	shown := s.homePanelShown(v)
 	label := "显示文件"
@@ -170,6 +165,7 @@ func (s *Shell) homePanelToggle(c *ui.Context, pal *palette, v *wsView) {
 		return
 	}
 	s.panels.folded = false
+	v.filePreview = nil
 	if v.browsing {
 		v.browsing = false
 		v.cancelPendingPreview()
@@ -179,19 +175,31 @@ func (s *Shell) homePanelToggle(c *ui.Context, pal *palette, v *wsView) {
 
 // homePanel is the home's side panel: the workspace's files as a tree.
 func (s *Shell) homePanel(c *ui.Context, pal *palette, v *wsView) {
+	s.filesPanel(c, pal, v, v.ws.Dir, true)
+}
+
+// filesPanel is the right-hand file tree panel for dir (either the workspace
+// folder or a worktree task's checkout). Clicking any file opens it in the
+// right-hand preview pane (or its plugin preview).
+func (s *Shell) filesPanel(c *ui.Context, pal *palette, v *wsView, dir string, showLayerBar bool) {
+	if dir == "" {
+		dir = v.ws.Dir
+	}
 	ui.Column(c).Key("home-panel").Width(homePanelW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 		cardHead(c, pal, icFolder, "文件", func() {
 			if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
 				s.panels.dirs = nil
 			}
 			if s.Reveal != nil && iconButton(c, pal, icOpen, "在文件夹中显示", false).Size(26, 26).Clicked() {
-				go s.Reveal(v.ws.Dir)
+				go s.Reveal(dir)
 			}
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, v.ws.Dir, 0) })
+			ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
 		})
-		s.homeLayerBar(c, pal, v)
+		if showLayerBar {
+			s.homeLayerBar(c, pal, v)
+		}
 	})
 }
 
@@ -242,13 +250,13 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 // credentialHint asks for a model credential before the first task.
 func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	ui.Row(c).Gap(12).Padding(12, 14).Radius(12).AlignItems(ui.Center).Background(t.Accent.Alpha(0.07).Over(pal.content)).Border(1, t.Accent.Alpha(0.2)).Children(func() {
+	cardBox(c, pal, cardPlain).Gap(12).Padding(12, 14).AlignItems(ui.Center).Background(t.Accent.Alpha(0.07).Over(pal.content)).Border(1, t.Accent.Alpha(0.2)).Children(func() {
 		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Accent)
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, "还没有模型凭据").FontSize(13).FontWeight(600)
 			ui.Text(c, "添加一个模型 API key 后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
 		})
-		if ui.PrimaryButton(c, "去添加").Clicked() {
+		if button(c, btnSecondary, "去添加").Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabModel
 		}
 	})
@@ -377,26 +385,15 @@ func changedFiles(sess *events.Session) (paths []string, created map[string]bool
 	return filesIn(sess.Entries)
 }
 
-// filesIn lists the files the tool calls among entries wrote or edited.
+// filesIn lists the files the tool calls among entries wrote or edited, in
+// the order first touched, and the ones they made.
 func filesIn(entries []*events.Entry) (paths []string, created map[string]bool) {
+	ch := changesIn(entries)
 	created = map[string]bool{}
-	seen := map[string]bool{}
-	for _, e := range entries {
-		if e.Kind != events.Tool || e.IsError {
-			continue
-		}
-		verb := toolVerb(e.ToolName)
-		if verb != "写入文件" && verb != "修改文件" {
-			continue
-		}
-		p := argPath(e.Args)
-		if p == "" || seen[p] {
-			continue
-		}
-		seen[p] = true
-		paths = append(paths, p)
-		if verb == "写入文件" {
-			created[p] = true
+	for _, f := range ch.files {
+		paths = append(paths, f.path)
+		if f.created {
+			created[f.path] = true
 		}
 	}
 	return paths, created
@@ -435,15 +432,15 @@ func absIn(dir, p string) string {
 
 // openPath opens a file of workspace ws, wherever in the window it was
 // clicked (the files card, a task's changed files, a call's path): in the
-// pane, when a plugin of the workspace previews its kind (openPreview),
-// else with its default application.
+// pane through a plugin when one previews its kind (openPreview), else in
+// the built-in right-hand file preview pane (openFilePreview).
 func (s *Shell) openPath(ws, path string) {
 	go func() {
 		if s.App != nil && s.App.Previews(ws, path) {
 			s.openPreview(ws, path)
 			return
 		}
-		s.openDefault(path)
+		s.openFilePreview(ws, path)
 	}()
 }
 

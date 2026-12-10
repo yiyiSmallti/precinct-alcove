@@ -8,6 +8,11 @@
 #   PSTACK_DIR              precinct-pstack checkout (default ../precinct-pstack)
 #   PRECINCT_SIGNING_KEY    first-party private key (default ~/.precinct/keys/precinct-first-party.key)
 #   DOVETAIL_DEFAULT_INDEX  the index the market reads until the user sets one
+#   ALCOVE_SIGN             a Developer ID Application identity: the macOS
+#                           programs in the plugins are signed with it (with
+#                           the hardened runtime and a timestamp) before they
+#                           are packed, as notarizing the app requires, and
+#                           the packed plugins are checked for any left out
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd)
@@ -20,11 +25,33 @@ key=${PRECINCT_SIGNING_KEY:-$HOME/.precinct/keys/precinct-first-party.key}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 (cd "$dovetail" && go build -o "$tmp/dovetail" ./registry/cli)
+# Apple's notary service looks inside the plugins' tarballs, so with a
+# Developer ID their macOS programs (cloister's sidecar) carry its signature.
+devid=
+case ${ALCOVE_SIGN:-} in "Developer ID Application:"*) devid=$ALCOVE_SIGN ;; esac
+is_macho() { file -b "$1" | grep -q '^Mach-O'; }
+sign_macho() {
+  [ -n "$devid" ] && [ -d "$1" ] || return 0
+  while IFS= read -r -d '' f; do
+    if is_macho "$f"; then
+      codesign --force --options runtime --timestamp --sign "$devid" "$f"
+    fi
+  done < <(find "$1" -type f -print0)
+}
 for plugin in dovetail daily cloister; do
   "$dovetail/plugins/alcove/$plugin/build.sh"
+  sign_macho "$dovetail/plugins/alcove/$plugin/bin"
   "$tmp/dovetail" pack "$dovetail/plugins/alcove/$plugin" -o "$tmp/out" >/dev/null
 done
 "$runtimes/build.sh" "$tmp/out" pi codex dsh
+# runtimes' build packs each provider and leaves its directory next to the
+# tarball: sign the managed runtime there and pack it again.
+if [ -n "$devid" ]; then
+  for provider in pi codex dsh; do
+    sign_macho "$tmp/out/$provider/bin"
+    (cd "$tmp/out/$provider" && npm pack --silent --pack-destination "$tmp/out" >/dev/null)
+  done
+fi
 # pstack's build checks its skills against the pinned upstream commit, as
 # its own release does; a checkout without that upstream fetches it.
 if [ ! -d "$pstack/.upstream/.git" ]; then
@@ -38,6 +65,20 @@ fi
 for tgz in "$tmp"/out/*.tgz; do
   "$tmp/dovetail" sign "$tgz" -key "$key" >/dev/null
 done
+
+if [ -n "$devid" ]; then
+  for tgz in "$tmp"/out/*.tgz; do
+    x=$tmp/check/$(basename "$tgz" .tgz)
+    mkdir -p "$x" && tar -xzf "$tgz" -C "$x"
+    while IFS= read -r -d '' f; do
+      # Not piped into grep -q: under pipefail its early exit fails codesign.
+      if is_macho "$f" && [[ $'\n'$(codesign -dvv "$f" 2>&1)$'\n' != *$'\n'"Authority=$devid"$'\n'* ]]; then
+        echo "stage-plugins: ${f#"$x"/} in $(basename "$tgz") is not signed with $devid; notarization would reject it" >&2
+        exit 1
+      fi
+    done < <(find "$x" -type f -print0)
+  done
+fi
 
 for p in "$@"; do
   dest=resources/$p/runtime/plugins

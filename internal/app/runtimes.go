@@ -78,7 +78,7 @@ func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) er
 			}
 		}
 		if !verified {
-			return fmt.Errorf("dsh 运行时需要已安装的第一方签名插件")
+			return fmt.Errorf("旧版运行时需要已安装的第一方签名插件")
 		}
 	}
 	return a.Runtimes.RegisterProvider(alrt.ProviderSpec{

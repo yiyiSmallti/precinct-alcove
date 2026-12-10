@@ -23,6 +23,7 @@ func TestNewWorktreeTaskIndexed(t *testing.T) {
 		t.Skip("no git")
 	}
 	s, tt := newShell(t)
+	defer s.ClosePreviewServer()
 	dir := t.TempDir()
 	for _, args := range [][]string{{"init"}, {"-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "base"}} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
@@ -59,6 +60,7 @@ func TestNewWorktreeTaskIndexed(t *testing.T) {
 // workspace folder.
 func TestWorktreeTaskToolPaths(t *testing.T) {
 	s, tt := newShell(t)
+	defer s.ClosePreviewServer()
 	var mu sync.Mutex
 	var opened []string
 	s.OpenPath = func(p string) error {
@@ -102,6 +104,25 @@ func TestWorktreeTaskToolPaths(t *testing.T) {
 		t.Fatalf("%v; texts: %v", err, tt.Texts())
 	}
 	want := filepath.Join(wt.Dir(), "hello.txt") // the tool names it relative
+	for i := 0; ; i++ {
+		s.mu.Lock()
+		fp := v.filePreview
+		s.mu.Unlock()
+		if fp != nil {
+			if fp.path != want {
+				t.Fatalf("previewed %q, want %q", fp.path, want)
+			}
+			break
+		}
+		if i > 200 {
+			t.Fatal("nothing previewed")
+		}
+		tt.Frame()
+	}
+	tt.Frame()
+	if err := tt.Click("用默认程序打开"); err != nil {
+		t.Fatalf("%v; texts: %v", err, tt.Texts())
+	}
 	for i := 0; ; i++ {
 		mu.Lock()
 		got := append([]string(nil), opened...)

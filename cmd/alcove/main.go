@@ -194,6 +194,7 @@ func main() {
 		if !quitAgreed.Load() {
 			s.HangUpTerminals()
 		}
+		s.ClosePreviewServer()
 		a.Close()
 	})
 	// alcove:// links: the one Alcove was started with, and those of later
@@ -234,7 +235,7 @@ func main() {
 		}
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
-		a.OnPanelTasks = win.Invalidate
+		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }
 		a.OnLayers = s.OnLayers
 		// The browser's pages keep their sign-ins and site data apart from
 		// the user's browsers and from Alcove's own.
@@ -245,6 +246,7 @@ func main() {
 		}
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder
+		s.CopyText = mygo.Clipboard.WriteText
 		s.PickFolder = func() (string, error) {
 			dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择工作区文件夹", Directory: true, CreateDirectories: true})
 			if err != nil || len(dirs) == 0 {

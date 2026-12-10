@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -37,6 +39,23 @@ type Identity struct {
 	PublicKey string    `json:"publicKey,omitempty"` // base64-encoded 32-byte Ed25519 public key
 }
 
+// deviceName is what people call this computer: on a Mac the name in
+// System Settings (「yi 的 Mac mini」), elsewhere the host name.
+func deviceName() string {
+	if runtime.GOOS == "darwin" {
+		if out, err := exec.Command("/usr/sbin/scutil", "--get", "ComputerName").Output(); err == nil {
+			if name := strings.TrimSpace(string(out)); name != "" {
+				return name
+			}
+		}
+	}
+	host, _ := os.Hostname()
+	if host = strings.TrimSuffix(host, ".local"); host == "" {
+		return "Alcove Device"
+	}
+	return host
+}
+
 // LoadOrCreate reads the identity at path, creating it on first start.
 func LoadOrCreate(path string) (*Identity, error) {
 	b, err := os.ReadFile(path)
@@ -44,6 +63,11 @@ func LoadOrCreate(path string) (*Identity, error) {
 		var id Identity
 		if err := json.Unmarshal(b, &id); err != nil || id.ID == "" {
 			return nil, fmt.Errorf("identity file %s is damaged: %v", path, err)
+		}
+		// Identities made before deviceName kept the raw host name
+		// ("yis-Mac-mini.local"); show the computer's own name instead.
+		if host, _ := os.Hostname(); id.Device == host {
+			id.Device = deviceName()
 		}
 		return &id, nil
 	}
@@ -54,11 +78,7 @@ func LoadOrCreate(path string) (*Identity, error) {
 	if _, err := rand.Read(raw); err != nil {
 		return nil, err
 	}
-	host, _ := os.Hostname()
-	if host == "" {
-		host = "Alcove Device"
-	}
-	id := &Identity{ID: hex.EncodeToString(raw), CreatedAt: time.Now().UTC(), Device: host}
+	id := &Identity{ID: hex.EncodeToString(raw), CreatedAt: time.Now().UTC(), Device: deviceName()}
 	if err := fsutil.WriteJSON(path, id, 0o600); err != nil {
 		return nil, err
 	}

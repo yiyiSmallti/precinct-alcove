@@ -200,7 +200,7 @@ func (a *App) taskPermission(want string) (tier, why string) {
 		return "", fmt.Sprintf("permission %q 不是 %s 之一", want, strings.Join(permission.Tiers, "、"))
 	}
 	if permission.Stricter(def, want) {
-		return "", fmt.Sprintf("子任务的权限不能比发起它的更宽：要「%s」，上限是「%s」", permission.Labels[want], permission.Labels[def])
+		return "", fmt.Sprintf("插件发起的任务不能比你的默认权限更宽：要「%s」，默认是「%s」。要放宽，到 设置 › 权限 调高「新任务的默认权限」后再试", permission.Labels[want], permission.Labels[def])
 	}
 	return want, ""
 }

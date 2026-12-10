@@ -731,6 +731,8 @@ func (a *App) SendToBot(ctx context.Context, home, bot, text string) (string, er
 // deliverInput hands a message to the local brain; on failure it stays
 // queued for the pump.
 func (a *App) deliverInput(ctx context.Context, bot, id, text string, ts time.Time) {
+	// A brain still on the model picked before restarts on the new one.
+	a.refreshBotRuntime(bot)
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := a.Sidecars.BotInput(cctx, bot, id, text, ts); err != nil {
@@ -827,6 +829,8 @@ func (a *App) botPost(bot string, item json.RawMessage) error {
 	if _, err := a.upsertMessage(a.Identity.ID, bot, m); err != nil {
 		return err
 	}
+	// The reply being written is this message now.
+	a.dropBotDraft(bot)
 	a.broadcastBotMessage(bot, m)
 	a.botsChanged()
 	return nil

@@ -478,7 +478,14 @@ func TestScreens(t *testing.T) {
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b1", From: "bot", Kind: "message", Text: "好的。这是个编码任务，我先确认在哪台设备、哪个工作区做。", TS: now.Add(-2 * time.Minute)})
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b2", From: "bot", Kind: "card", TS: now.Add(-time.Minute),
 			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个 worktree，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"退回"}]}`)})
-		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me", State: board.Running}); err != nil {
+		// Loom's card runs on another device, so the 分工全图 has two
+		// device nodes and the card is lined to its own; Mason's waits on
+		// the user.
+		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me", State: board.Running,
+			Hand: &board.Hand{Device: "d2", DeviceName: "另一台 Mac", State: board.HandOpen}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.App.Board.Put(board.Card{ID: "card-2", Title: "对一下客户访谈的要点", Assignee: "code", Home: home, Origin: "me", State: board.Waiting}); err != nil {
 			t.Fatal(err)
 		}
 		s.mu.Lock()
@@ -542,12 +549,37 @@ func TestScreens(t *testing.T) {
 		until(t, tt, s, func() bool { return len(s.bots.faces) == 1 && !s.bots.loading })
 		shot("bot-uploaded-face")
 		s.App.SetBotAvatar("code", "", "")
+		// The bots' rows in the sidebar while each has something going (Loom
+		// at work, Mason waiting on the user), and Loom's page saying what
+		// it is doing.
 		s.mu.Lock()
 		s.bots.drafts = nil
+		s.page, v.current = pageWS+v.ws.ID, ""
+		s.mu.Unlock()
+		shot("sidebar-bots")
+		s.mu.Lock()
+		for _, ct := range s.bots.contacts {
+			if ct.ID == "maker" {
+				s.page = botPage(ct.Home, ct.ID)
+			}
+		}
+		s.loadContacts()
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { _, ok := s.bots.convs[s.page]; return ok && !s.bots.loading })
+		tt.SetSize(1280, 900)
+		shot("bot-working")
+		tt.SetSize(1280, 800)
+		s.mu.Lock()
 		s.page = PageTasks
 		s.mu.Unlock()
 		tt.SetSize(1280, 1280)
 		shot("tasks-bots")
+		// The 分工全图 over the page, and in a window too narrow for its
+		// four columns.
+		tt.SetSize(1280, 1000)
+		shot("tasks-board")
+		tt.SetSize(1000, 1000)
+		shot("tasks-board-narrow")
 		tt.SetSize(1280, 800)
 		s.mu.Lock()
 		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}

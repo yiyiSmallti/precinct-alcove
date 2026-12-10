@@ -14,6 +14,7 @@ func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pal := useTheme(c, s.settings.Appearance)
+	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
 	s.shortcuts(c)
 	s.slipTarget = s.firstSlip()
@@ -24,6 +25,7 @@ func (s *Shell) View(c *ui.Context) {
 	root.Children(func() {
 		s.window(c, pal, ui.Row(c).Fill())
 		s.undoToast(c, pal)
+		s.planDialog(c, pal)
 		s.paletteView(c, pal)
 	})
 }
@@ -85,7 +87,7 @@ func (s *Shell) noticeBar(c *ui.Context, pal *palette) {
 	ui.Row(c).Padding(8, 12, 8, 16).Gap(8).AlignItems(ui.Center).Background(t.Danger.Alpha(0.08)).BorderWidth(0, 0, 1, 0).BorderColor(t.Danger.Alpha(0.16)).Children(func() {
 		ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
 		ui.Text(c, s.notice).FontSize(13).TextColor(t.Danger).Grow(1).Selectable()
-		if flatButton(c, "关闭").Clicked() {
+		if smallButton(c, btnSecondary, "关闭").Clicked() {
 			s.notice = ""
 		}
 	})
@@ -101,7 +103,7 @@ func (s *Shell) welcomeView(c *ui.Context) {
 			return
 		}
 		emptyState(c, icFolder, t.Accent, "先添加一个工作区", "工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。", func() {
-			if ui.PrimaryButton(c, "添加工作区…").Clicked() {
+			if button(c, btnPrimary, "添加工作区…").Clicked() {
 				s.createWorkspace()
 			}
 		})
@@ -122,7 +124,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.networkProxySettings(c, pal)
 	if def := s.App.DefaultScratchDir(); def != "" {
 		settingsGroup(c, pal, "会话", func() {
-			prefRow(c, pal, "默认文件夹", "不属于任何工作区的会话在这里进行，侧栏的「最近会话」列出它们。换文件夹时会话记录跟着走，正在运行的会停下。", func() {
+			prefRow(c, pal, "默认文件夹", "", func() {
 				dir := s.settings.ScratchDir
 				if dir == "" {
 					dir = def
@@ -133,10 +135,10 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
 					})
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if flatButton(c, "更改…").Disabled(s.scratchBusy).Clicked() && !s.scratchBusy {
+						if usableButton(c, btnSecondary, "更改…", !s.scratchBusy).Clicked() && !s.scratchBusy {
 							s.pickScratchDir()
 						}
-						if s.settings.ScratchDir != "" && flatButton(c, "恢复默认").Disabled(s.scratchBusy).Clicked() && !s.scratchBusy {
+						if s.settings.ScratchDir != "" && usableButton(c, btnSecondary, "恢复默认", !s.scratchBusy).Clicked() && !s.scratchBusy {
 							s.setScratchDir("")
 						}
 						if s.scratchBusy {
@@ -150,10 +152,10 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.layerSettings(c, pal)
 	s.updatesView(c, pal)
 	settingsGroup(c, pal, "诊断", func() {
-		prefRow(c, pal, "诊断包", "把日志和设置打包成 zip，发给支持人员。key、token 和对话内容都不会包含在内。", func() {
+		prefRow(c, pal, "诊断包", "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if flatButton(c, "导出诊断包…").Disabled(s.diagBusy).Clicked() && !s.diagBusy {
+					if usableButton(c, btnSecondary, "导出诊断包…", !s.diagBusy).Clicked() && !s.diagBusy {
 						s.exportDiagnostics()
 					}
 					if s.diagBusy {

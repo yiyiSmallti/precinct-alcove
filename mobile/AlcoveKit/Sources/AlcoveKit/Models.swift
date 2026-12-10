@@ -23,6 +23,8 @@ public enum RemoteMethod {
     public static let reviewSend = "remote.review.send"
     public static let taskPermissionSet = "remote.task.permission.set"
     public static let terminalWatch = "remote.terminal.watch"
+    public static let terminalInput = "remote.terminal.input"
+    public static let terminalResume = "remote.terminal.resume"
 
     public static let notifyEvent = "remote.event"
     public static let notifyRuntimeExit = "remote.runtimeExit"

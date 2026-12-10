@@ -42,6 +42,7 @@ final class AppModel {
     private var terminalInfoClock = 0
     private var terminalInfoMarks: [String: Int] = [:]
     private var terminalMirrors: [String: TerminalMirrorState] = [:]
+    @ObservationIgnored private var terminalInputs: [String: TerminalInputQueue] = [:]
     private var terminalSnapClock = 0
     private var latestTerminalSnapshots: [String: (snap: TranscriptSnapshot, alive: Bool, clock: Int)] = [:]
     /// Events of sessions nobody opened yet, so opening one mid-turn still
@@ -631,6 +632,37 @@ final class AppModel {
 
     func cancel(workspace ws: String, session sid: String) async {
         do { _ = try await live().cancel(workspaceID: ws, sessionID: sid) } catch { report(error) }
+    }
+
+    /// Types into a terminal session as its keyboard would. Keys go in the
+    /// order typed, one send at a time (see TerminalInputQueue); a send that
+    /// fails drops what was queued behind it and says why.
+    func typeIntoTerminal(workspace ws: String, session sid: String, _ data: Data) {
+        let queue: TerminalInputQueue
+        if let q = terminalInputs[sid] {
+            queue = q
+        } else {
+            queue = TerminalInputQueue(send: { [weak self] data in
+                guard let self else { return }
+                let s = try await self.live()
+                try await s.terminalInput(workspaceID: ws, sessionID: sid, data: data)
+            }, onError: { [weak self] error in
+                Task { @MainActor in self?.report(error) }
+            })
+            terminalInputs[sid] = queue
+        }
+        Task { await queue.enqueue(data) }
+    }
+
+    /// Opens again a terminal session whose program exited, as the
+    /// desktop's 继续 button does.
+    func resumeTerminal(workspace ws: String, session sid: String) async {
+        do {
+            try await live().resumeTerminal(workspaceID: ws, sessionID: sid)
+        } catch {
+            report(error)
+        }
+        await refresh()
     }
 
     func answer(_ a: PendingApproval, allow: Bool) async {

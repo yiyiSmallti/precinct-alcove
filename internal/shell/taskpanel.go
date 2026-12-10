@@ -45,7 +45,11 @@ func (s *Shell) panelExecutorLabel(kind string) string {
 
 // panelActionClick sends a task's button to its plugin.
 func (s *Shell) PanelActionClick(plugin, id, action string) {
-	go s.App.EditPanelTask(context.Background(), plugin, id, map[string]any{"action": action})
+	go func() {
+		if err := s.App.EditPanelTask(context.Background(), plugin, id, map[string]any{"action": action}); err != nil {
+			s.post(func() { s.notice = "没送到插件：" + describe(err) })
+		}
+	}()
 }
 
 // panelExecutorChange asks the plugin to run the task on kind instead.
@@ -113,6 +117,12 @@ type panelGroup struct {
 // panelBuiltin is the user's own tasks across the workspaces, open tasks
 // first, then by last activity.
 func (s *Shell) panelBuiltin() []panelBuiltinRow {
+	return s.panelBuiltinFiltered(s.panelFilter)
+}
+
+// panelBuiltinFiltered is panelBuiltin under a filter of the panel, "" for
+// the user's own tasks whatever they need.
+func (s *Shell) panelBuiltinFiltered(filter string) []panelBuiltinRow {
 	var out []panelBuiltinRow
 	for _, w := range s.workspaces {
 		v := s.views[w.ID]
@@ -128,14 +138,9 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 			if v != nil {
 				if tk := v.tasks[meta.ID]; tk != nil {
 					row.running = tk.session.Running() || tk.starting
-					short := endedShort(tk.session)
-					switch {
-					case v.waiting(tk):
-						row.mark, row.state, row.waiting = markWait, "等你"+v.waitWord(tk), true
-					case tk.err != "" || short != nil && short.IsError:
-						row.mark, row.state = markFail, "出错"
-					case short != nil && !row.running:
-						row.mark, row.state = markRest, "已停止"
+					row.readOnly = s.readOnly(tk)
+					if st, ok := s.statusOf(v, tk); ok && st.mark != markDone {
+						row.mark, row.state, row.waiting = st.mark, st.word, st.mark == markWait
 					}
 					if tk.term != nil {
 						row.term = true
@@ -145,7 +150,7 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 					}
 				}
 			}
-			if !row.passes(s.panelFilter) {
+			if !row.passes(filter) {
 				continue
 			}
 			row.queued = s.App.TaskQueued(w.ID, meta.ID)
@@ -185,12 +190,13 @@ type panelBuiltinRow struct {
 	program, state string
 	mark           mark
 	updated        time.Time
+	readOnly       bool
 }
 
-// tasksView is the panel page: a line of what is at work and waiting, the
-// filters, then the user's own tasks in three groups (等你处理, 进行中,
-// 最近), the bots' cards, and each plugin's tasks, every group a list in a
-// box.
+// tasksView is the panel page: the 分工全图 while anything is going, the
+// filters, then the user's own tasks in three groups (等你处理, 运行中,
+// 最近), the bots' cards under the bot that took them, and each plugin's
+// tasks, every group a list in a box.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	builtin := s.panelBuiltin()
@@ -201,6 +207,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		// a filter shows the user's own only.
 		groups, cards = nil, nil
 	}
+	boardAgents, boardWorks := s.boardWorks()
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, "任务").FontSize(14).Bold().Grow(1)
@@ -208,43 +215,28 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	// With a filter on, its chips stay even when nothing passes it.
 	if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 && s.panelFilter == "" {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icList, pal.done, "还没有任务", "你开的任务、助手和 bot 接的活、插件的计划都会出现在这里。", func() {
-				if ui.PrimaryButton(c, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
+			emptyState(c, icList, pal.done, "还没有任务", "", func() {
+				if button(c, btnPrimary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
 					s.newTaskHere()
 				}
 			})
 		})
 		return
 	}
-	waiting, running := s.panelCount(panelFilterWaiting), s.panelCount(panelFilterRunning)
-	about := fmt.Sprintf("共 %d 个", s.panelCount(""))
-	if running > 0 {
-		about += fmt.Sprintf(" · %d 个进行中", running)
-	}
-	if waiting > 0 {
-		about += fmt.Sprintf(" · %d 个等你", waiting)
-	}
 	pageColumn(c, pal, "", "", func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(6).Wrap().Grow(1).MinWidth(0).Children(func() {
-				for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterWaiting, "等你"}, {panelFilterRunning, "进行中"}, {panelFilterTerminal, "终端会话"}} {
-					shown := f.label
-					if n := s.panelCount(f.key); n > 0 {
-						shown += fmt.Sprintf(" %d", n)
-					}
-					chip := ui.Row(c).Key("pf:"+f.key).Height(26).Padding(0, 12).AlignItems(ui.Center).Radius(13).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("筛选 " + f.label)
-					if s.panelFilter == f.key {
-						chip.Background(pal.selected)
-					} else if chip.Hovered() {
-						chip.Background(pal.hover)
-					}
-					chip.Children(func() { ui.Text(c, shown).FontSize(12) })
-					if chip.Clicked() {
-						s.panelFilter = f.key
-					}
+		s.taskBoard(c, pal, boardAgents, boardWorks)
+		ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+			for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterWaiting, "等你处理"}, {panelFilterRunning, wordRunning}, {panelFilterTerminal, "终端会话"}} {
+				shown := f.label
+				if n := s.panelCount(f.key); n > 0 {
+					shown += fmt.Sprintf(" %d", n)
 				}
-			})
-			ui.Text(c, about).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+				chip := chipButton(c, pal, "pf:"+f.key, "筛选 "+f.label, s.panelFilter == f.key)
+				chip.Children(func() { ui.Text(c, shown).FontSize(12) })
+				if chip.Clicked() {
+					s.panelFilter = f.key
+				}
+			}
 		})
 		if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 {
 			ui.Text(c, "没有符合的任务。").TextColor(t.TextMuted).Padding(12, 2)
@@ -264,7 +256,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		for _, g := range []struct {
 			key, title string
 			rows       []panelBuiltinRow
-		}{{"wait", "等你处理", wait}, {"run", "进行中", run}, {"rest", "最近", rest}} {
+		}{{"wait", "等你处理", wait}, {"run", wordRunning, run}, {"rest", "最近", rest}} {
 			if len(g.rows) == 0 {
 				continue
 			}
@@ -274,9 +266,15 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 				}
 			})
 		}
-		if len(cards) > 0 {
-			panelGroupBox(c, pal, "cards", func() { panelGroupTitle(c, "bot 接的活", len(cards), nil) }, func() {
-				for _, it := range cards {
+		// The bots' cards under the bot that took them, each group as its
+		// plugin's is: the bot's picture and name.
+		for _, g := range s.botCardGroups(cards) {
+			var lead func()
+			if g.face != nil {
+				lead = func() { avatar(c, g.face, 16) }
+			}
+			panelGroupBox(c, pal, "bg:"+g.key, func() { panelGroupTitle(c, g.name, len(g.cards), lead) }, func() {
+				for _, it := range g.cards {
 					s.botCardRow(c, pal, it)
 				}
 			})
@@ -306,11 +304,32 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 func panelGroupBox(c *ui.Context, pal *palette, key string, head, rows func()) {
 	ui.Column(c).Key(key).Gap(8).Padding(8, 0, 0).Children(func() {
 		head()
-		ui.Column(c).Radius(12).Border(1, pal.hairline).Background(pal.content).Clip().Children(func() {
+		cardBox(c, pal, cardPlain).Clip().Children(func() {
 			// The last row's hairline goes under the box's own edge.
 			ui.Column(c).Margin(0, 0, -1, 0).Children(rows)
 		})
 	})
+}
+
+// panelStateWord is a plugin's task state in the window's words: the two
+// states statusOf also names (运行中, 已完成) keep that vocabulary, and the
+// rest are the plugin's own labels (排队, 待确认, 失败).
+func panelStateWord(state string) string {
+	// The states a task_source plugin pushes; the same keys sidecar validates.
+	switch state {
+	case "running":
+		return wordRunning
+	case "done":
+		return wordDone
+	case "failed":
+		return wordFailed
+	case "queued":
+		return wordQueued
+	}
+	if w := sidecar.PanelTaskStates[state]; w != "" {
+		return w
+	}
+	return state
 }
 
 // panelGroupTitle is a group's title: its picture, if any, its name and
@@ -338,6 +357,36 @@ func (s *Shell) botCards() []app.BoardItem {
 	return out
 }
 
+// botCardGroup is the cards of one bot, for the panel's group of them under
+// the bot's picture.
+type botCardGroup struct {
+	key, name string
+	face      *ui.Bitmap
+	cards     []app.BoardItem
+}
+
+// botCardGroups groups the bots' cards by the bot that took them, in the
+// order the cards came.
+func (s *Shell) botCardGroups(cards []app.BoardItem) []botCardGroup {
+	var out []botCardGroup
+	at := map[string]int{}
+	for _, it := range cards {
+		key := it.Home + "/" + it.Assignee
+		i, ok := at[key]
+		if !ok {
+			g := botCardGroup{key: key, name: it.AssigneeName}
+			if ct, found := s.boardContact(it); found {
+				g.name, g.face = ct.Name, s.botAvatar(ct)
+			}
+			out = append(out, g)
+			i = len(out) - 1
+			at[key] = i
+		}
+		out[i].cards = append(out[i].cards, it)
+	}
+	return out
+}
+
 // botCardRow is a bot's card: its title, who has it and its state; it
 // opens the bot's conversation.
 func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
@@ -355,18 +404,12 @@ func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
 			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
-		state := sidecar.PanelTaskStates[it.State]
-		if state == "" {
-			state = it.State
-		}
-		statusPill(c, pal, panelTaskMark(it.State), state)
+		state := panelStateWord(it.State)
+		statusTag(c, pal, panelTaskMark(it.State), state)
 	})
 	if row.Clicked() {
-		for _, ct := range s.bots.contacts {
-			if ct.ID == it.Assignee && (it.Home == "" || ct.Home == it.Home) {
-				s.openBot(ct)
-				return
-			}
+		if ct, found := s.boardContact(it); found {
+			s.openBot(ct)
 		}
 	}
 }
@@ -405,18 +448,21 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
-		if row.branch != "" && flatButton(c, "查看改动").Clicked() {
+		if row.branch != "" && smallButton(c, btnGhost, "查看改动").Clicked() {
 			s.openTaskDiff(row.ws, row.id)
 		}
 		switch {
 		case row.term, row.waiting:
-			statusPill(c, pal, row.mark, row.state)
+			statusTag(c, pal, row.mark, row.state)
 		case row.queued:
-			statusPill(c, pal, markRest, "排队中")
+			statusTag(c, pal, markRest, wordQueued)
 		case row.running:
-			statusPill(c, pal, markRun, "进行中")
+			statusTag(c, pal, markRun, wordRunning)
 		case row.state != "":
-			statusPill(c, pal, row.mark, row.state)
+			statusTag(c, pal, row.mark, row.state)
+		}
+		if row.readOnly {
+			tag(c, pal, wordReadOnly)
 		}
 	})
 	if card.Clicked() {
@@ -454,16 +500,13 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 					ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).TextColor(th.TextMuted).SingleLine()
 				}
 			})
-			state := sidecar.PanelTaskStates[task.State]
-			if state == "" {
-				state = task.State
-			}
+			state := panelStateWord(task.State)
 			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
-				if flatButton(c, "查看改动").Clicked() {
+				if smallButton(c, btnGhost, "查看改动").Clicked() {
 					s.openPanelDiff(task.Title, wt, task.Plugin, task.ID)
 				}
 			}
-			statusPill(c, pal, panelTaskMark(task.State), state)
+			statusTag(c, pal, panelTaskMark(task.State), state)
 		})
 		if task.Offline || task.Restored {
 			label := "来源离线"
@@ -492,7 +535,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 		if task.Deliverable != nil {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, task.Deliverable.Summary).FontSize(12).TextColor(th.Text).Grow(1).MinWidth(0)
-				if task.Deliverable.URL != "" && flatButton(c, "打开链接").Clicked() {
+				if task.Deliverable.URL != "" && smallButton(c, btnGhost, "打开链接").Clicked() {
 					openURL(task.Deliverable.URL)
 				}
 			})
@@ -505,7 +548,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 					if style == "" {
 						style = "default"
 					}
-					if styledButton(c, a.Label, style).Clicked() {
+					if rowButton(c, style, a.Label, true).Clicked() {
 						s.PanelActionClick(task.Plugin, task.ID, a.ID)
 					}
 				}
@@ -521,7 +564,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 			if open {
 				label = "详情 ▾"
 			}
-			if flatButton(c, label).Clicked() {
+			if smallButton(c, btnGhost, label).Clicked() {
 				s.panelDetails[key] = !open
 			}
 			if open {
@@ -538,9 +581,7 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "执行者").FontSize(11.5).TextColor(th.TextMuted)
 		cur := task.Executor
-		chip := ui.Row(c).Key("ex:"+task.Plugin+task.ID).Height(24).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(12).
-			Cursor(ui.CursorPointer).Focusable().Label("执行者").Shrink(0)
-		chip.Background(pal.code).Border(1, pal.hairline)
+		chip := chipButton(c, pal, "ex:"+task.Plugin+task.ID, "执行者", false)
 		chip.Children(func() {
 			ui.Text(c, s.panelExecutorLabel(cur)).FontSize(11.5).FontWeight(500).TextColor(th.Text).SingleLine()
 			ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
@@ -553,13 +594,13 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 				}
 			}
 		})
-		if flatButton(c, "取消").Clicked() {
+		if smallButton(c, btnSecondary, "取消").Clicked() {
 			s.PanelCancelClick(task.Plugin, task.ID)
 		}
-		if flatButton(c, "上移").Clicked() {
+		if smallButton(c, btnGhost, "上移").Clicked() {
 			s.PanelMoveClick(task, -1)
 		}
-		if flatButton(c, "下移").Clicked() {
+		if smallButton(c, btnGhost, "下移").Clicked() {
 			s.PanelMoveClick(task, +1)
 		}
 	})

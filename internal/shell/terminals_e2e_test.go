@@ -366,10 +366,10 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	send("要权限的一步")
 	err = wait("the card", func() bool { a, _ := v.pending(ctk); return len(a) == 1 })
 	card := shot("claude-permission-card")
-	if err == nil && (status(ctk) != "等你处理" || !tt.HasText("在终端里回答")) {
+	if err == nil && (status(ctk) != "等你确认" || !tt.HasText("在终端里回答")) {
 		err = fmt.Errorf("status %q", status(ctk))
 	}
-	r.step("3", "PermissionRequest 出确认卡，侧栏标「等你处理」", err, card)
+	r.step("3", "PermissionRequest 出确认卡，侧栏标「等你确认」", err, card)
 	if err == nil {
 		err = tt.Click("允许")
 	}

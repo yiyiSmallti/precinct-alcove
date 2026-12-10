@@ -34,7 +34,11 @@ func (p settingsPage) flow() bool {
 // toneColor is a tone's color: the task states' colors, the theme's
 // danger and accent, and the faint gray of anything else.
 func toneColor(c *ui.Context, pal *palette, tone string) ui.Color {
-	t := c.Theme()
+	return toneColorOf(c.Theme(), pal, tone)
+}
+
+// toneColorOf is toneColor without a build, for the checks the tests make.
+func toneColorOf(th *ui.Theme, pal *palette, tone string) ui.Color {
 	switch tone {
 	case "running":
 		return pal.running
@@ -43,9 +47,9 @@ func toneColor(c *ui.Context, pal *palette, tone string) ui.Color {
 	case "done":
 		return pal.done
 	case "danger":
-		return t.Danger
+		return th.Danger
 	case "accent":
-		return t.Accent
+		return th.Accent
 	}
 	return pal.subtle
 }
@@ -53,18 +57,15 @@ func toneColor(c *ui.Context, pal *palette, tone string) ui.Color {
 // chips draws each chip as a word on a capsule tinted in its tone; an
 // untoned chip is a quiet tag.
 func chips(c *ui.Context, pal *palette, list []chip) {
-	t := c.Theme()
-	for i, ch := range list {
+	for _, ch := range list {
 		if ch.Label == "" {
 			continue
 		}
-		txt := ui.Text(c, ch.Label).Key(i).FontSize(11).FontWeight(500).Padding(1, 7).Radius(6).SingleLine().Shrink(0)
 		if ch.Tone == "" {
-			txt.TextColor(t.TextMuted).Background(pal.selected)
+			tag(c, pal, ch.Label)
 			continue
 		}
-		col := toneColor(c, pal, ch.Tone)
-		txt.TextColor(col.Mix(t.Text, 0.3)).Background(col.Alpha(0.12))
+		toneTag(c, pal, ch.Tone, ch.Label)
 	}
 }
 
@@ -104,7 +105,7 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 			display(c, pal, title, 22)
 		}
 		if f.err != "" {
-			ui.Row(c).Padding(10, 14).Gap(8).AlignItems(ui.Center).Radius(10).Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.16)).Children(func() {
+			ui.Row(c).Padding(10, 14).Gap(8).AlignItems(ui.Center).Radius(radL).Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.16)).Children(func() {
 				ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
 				ui.Text(c, f.err).FontSize(13).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
 			})
@@ -143,7 +144,7 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 					if f.busy {
 						ui.Spinner(c)
 					}
-					if primaryButton(c, "保存", !f.busy) {
+					if usableButton(c, btnPrimary, "保存", !f.busy).Clicked() {
 						s.submit(plugin, ct.ID, f, "submit")
 					}
 				})
@@ -182,7 +183,7 @@ func (s *Shell) buttons(c *ui.Context, plugin, id string, f *settingsForm, field
 		if label == "" {
 			label = fd.ID
 		}
-		if styledButton(c, label, fd.Style).Key(fd.ID).Disabled(f.busy).Clicked() && !f.busy {
+		if usableButton(c, styledLevel(fd.Style), label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
 			s.submit(plugin, id, f, fd.ID)
 		}
 	}
@@ -277,7 +278,7 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 
 func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, it laneItem, key int, laneCol ui.Color) {
 	t := c.Theme()
-	card := ui.Column(c).Key(key).Gap(8).Padding(10, 12).Radius(10).Background(pal.content).Border(1, pal.hairline).Transition(fade)
+	card := cardBox(c, pal, cardClick).Key(key).Gap(8).Padding(10, 12)
 	if it.ID != "" {
 		card.Cursor(ui.CursorPointer).Focusable().Label(it.Title)
 		if card.Hovered() || card.FocusVisible() {
@@ -320,7 +321,7 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
 	t := c.Theme()
 	timeline := sec.Display == "timeline"
-	paperCard(c, pal).Key(key).Padding(6, 0).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Padding(6, 0).Children(func() {
 		if sec.Title != "" {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 16, 4).Children(func() {
 				ui.Text(c, sec.Title).FontSize(14).FontWeight(600)
@@ -380,7 +381,7 @@ func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
 // buttons, then its lines, added on green and removed on red.
 func (s *Shell) diffView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
 	t := c.Theme()
-	paperCard(c, pal).Key(key).Clip().Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Clip().Children(func() {
 		ui.Row(c).Padding(10, 12, 10, 14).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted)
 			ui.Text(c, sec.Title).Font(pal.mono).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
