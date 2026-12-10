@@ -1,0 +1,420 @@
+// Package designlint checks design values in Go UI code the way Eta checks
+// them in TypeScript (apps/client/lint/ast-grep plus
+// scripts/check-design-values.ts, MIT, github.com/0xfe-project/eta):
+// colors come from the palette, spacing stays on the grid, corner radii
+// and font sizes stay on the scales the codebase already uses. A line
+// that keeps its own value says why with a trailing
+// // design-value: <reason> comment (or alone on the line above).
+// Existing violations are grandfathered through an allowlist keyed by
+// file and line content, never by line number, so new code cannot add
+// more without either fixing the value or saying why.
+package designlint
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Rules.
+const (
+	RuleColor          = "design-color"
+	RuleSpacing        = "design-spacing"
+	RuleRadius         = "design-radius"
+	RuleFontSize       = "type-scale"
+	RuleReason         = "design-value-reason"
+	designValueComment = "design-value:"
+)
+
+// RadiusScale is the set of corner radii in use: the rad* scale of
+// internal/shell/surfaces.go, the sheet's own radius from widgets.go and
+// the middle button rung's radius from buttons.go. 0 (square) is allowed.
+var RadiusScale = []float64{0, 4, 6, 7, 8, 12, 14}
+
+// radiusTokens names the radius scale's tokens for suggestions.
+var radiusTokens = map[float64]string{
+	4: "radS", 6: "radM", 8: "radL", 12: "radXL", 14: "sheetR", 7: "btnM.r",
+}
+
+// FontScale is the font-size table in use across internal/shell (the
+// theme's 13 in theme.go sits in the middle of it). Sizes outside it are
+// new steps of the scale and need a token, not a fresh literal.
+var FontScale = []float64{10.5, 11, 11.5, 12, 12.5, 13, 13.5, 14, 15, 16, 17, 19, 20, 22}
+
+// colorTokenFiles define colors: the palette lives in theme.go, so
+// literal colors there are tokens being defined, not uses of them.
+var colorTokenFiles = map[string]bool{"theme.go": true}
+
+// numericTokenFiles define the scales themselves (radius constants,
+// button rungs, the sheet radius): their literals are the table, not
+// violations of it.
+var numericTokenFiles = map[string]bool{
+	"theme.go": true, "surfaces.go": true, "buttons.go": true, "widgets.go": true,
+}
+
+var spacingMethods = map[string]bool{
+	"Gap": true, "Padding": true, "PaddingX": true, "PaddingY": true,
+	"PaddingStart": true, "PaddingEnd": true, "Margin": true, "MarginX": true,
+	"MarginY": true, "MarginStart": true, "MarginEnd": true, "Inset": true,
+}
+
+var colorConstructors = map[string]bool{
+	"RGB": true, "RGBA": true, "Hex": true, "Oklch": true,
+}
+
+// Finding is one design value written in place of a token.
+type Finding struct {
+	File       string // path as scanned, slash-separated
+	Line       int
+	Rule       string
+	Value      string // the literal value found
+	Suggestion string // the token or on-scale value to use instead
+	Text       string // trimmed source line, the allowlist key's other half
+}
+
+func (f Finding) String() string {
+	return fmt.Sprintf("%s:%d [%s] %s: %s", f.File, f.Line, f.Rule, f.Value, f.Suggestion)
+}
+
+// AllowKey is a finding's allowlist identity: file plus line content.
+// Line numbers shift as files are edited; content does not.
+func (f Finding) AllowKey() string { return f.File + "\t" + f.Text }
+
+// ParseAllowlist reads allowlist lines of the form "file<TAB>line content".
+// Blank lines and lines starting with # are ignored.
+func ParseAllowlist(content string) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !strings.Contains(line, "\t") {
+			continue
+		}
+		out[line] = true
+	}
+	return out
+}
+
+// AllowlistContent renders findings as an allowlist file, sorted so the
+// file is stable across runs.
+func AllowlistContent(findings []Finding) string {
+	keys := map[string]bool{}
+	for _, f := range findings {
+		keys[f.AllowKey()] = true
+	}
+	sorted := make([]string, 0, len(keys))
+	for k := range keys {
+		sorted = append(sorted, k)
+	}
+	sort.Strings(sorted)
+	var b strings.Builder
+	b.WriteString("# Existing design value violations, grandfathered by file + line content\n")
+	b.WriteString("# (never by line number). New code must not add entries: fix the value,\n")
+	b.WriteString("# use a token, or keep it with a // design-value: <reason> comment.\n")
+	b.WriteString("# Regenerate with DESIGNLINT_UPDATE=1 go test ./internal/shell/\n")
+	for _, k := range sorted {
+		b.WriteString(k + "\n")
+	}
+	return b.String()
+}
+
+// Check scans the .go files directly under dir (test files excluded) and
+// reports every design value not covered by allow (keys from
+// Finding.AllowKey) or a reasoned // design-value: comment.
+func Check(dir string, allow map[string]bool) ([]Finding, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	var out []Finding
+	for _, name := range names {
+		fs, err := checkFile(filepath.Join(dir, name), name)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range fs {
+			if allow[f.AllowKey()] {
+				continue
+			}
+			out = append(out, f)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].File != out[j].File {
+			return out[i].File < out[j].File
+		}
+		if out[i].Line != out[j].Line {
+			return out[i].Line < out[j].Line
+		}
+		return out[i].Value < out[j].Value
+	})
+	return out, nil
+}
+
+func checkFile(path, base string) ([]Finding, error) {
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	lines := strings.Split(string(src), "\n")
+	trimLine := func(n int) string {
+		if n-1 < 0 || n-1 >= len(lines) {
+			return ""
+		}
+		return strings.TrimSpace(strings.TrimRight(lines[n-1], "\r"))
+	}
+	// Lines carrying a reasoned allowance, and lines whose allowance
+	// has no reason (a finding of its own, as in Eta).
+	allowed := map[int]bool{}
+	var findings []Finding
+	add := func(f Finding) { findings = append(findings, f) }
+	for _, group := range file.Comments {
+		for _, c := range group.List {
+			i := strings.Index(c.Text, designValueComment)
+			if i < 0 {
+				continue
+			}
+			line := fset.Position(c.Pos()).Line
+			reason := strings.TrimSpace(c.Text[i+len(designValueComment):])
+			reason = strings.TrimSuffix(reason, "*/")
+			reason = strings.TrimSpace(reason)
+			if reason == "" {
+				add(Finding{File: base, Line: line, Rule: RuleReason,
+					Value: "design-value:", Text: trimLine(line),
+					Suggestion: "`design-value:` needs a reason after it, e.g. // design-value: sits on a photo"})
+				continue
+			}
+			allowed[line] = true
+			// A comment alone on the line above covers the line below.
+			if strings.HasPrefix(c.Text, "//") && trimLine(line) == c.Text {
+				allowed[line+1] = true
+			}
+		}
+	}
+	suppressed := func(line int) bool { return allowed[line] || allowed[line-1] }
+
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.CallExpr:
+			sel, ok := node.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			line := fset.Position(node.Pos()).Line
+			if suppressed(line) {
+				return true
+			}
+			if X, ok := sel.X.(*ast.Ident); ok && X.Name == "ui" && colorConstructors[sel.Sel.Name] && !colorTokenFiles[base] {
+				if lit, found := firstLiteral(node.Args); found {
+					add(Finding{File: base, Line: line, Rule: RuleColor, Value: lit, Text: trimLine(line),
+						Suggestion: "take the color from the palette (theme.go palette / Theme) instead of writing it here"})
+				}
+				return true
+			}
+			method := sel.Sel.Name
+			for _, arg := range node.Args {
+				v, ok := constFloat(arg)
+				if !ok {
+					continue
+				}
+				switch {
+				case spacingMethods[method] && !numericTokenFiles[base]:
+					if !onSpacingGrid(v) {
+						add(Finding{File: base, Line: line, Rule: RuleSpacing, Value: formatNum(v), Text: trimLine(line),
+							Suggestion: fmt.Sprintf("spacing is 0, 1, 2 or a multiple of 4; nearest on-grid value is %s (or t.Space(n))", formatNum(nearestSpacing(v)))})
+					}
+				case method == "Radius" && !numericTokenFiles[base]:
+					if !inScale(v, RadiusScale) {
+						add(Finding{File: base, Line: line, Rule: RuleRadius, Value: formatNum(v), Text: trimLine(line),
+							Suggestion: fmt.Sprintf("corner radii come from the rad* scale (%s)", radiusSuggestion(v))})
+					}
+				case method == "FontSize" && !numericTokenFiles[base]:
+					if !inScale(v, FontScale) {
+						add(Finding{File: base, Line: line, Rule: RuleFontSize, Value: formatNum(v), Text: trimLine(line),
+							Suggestion: fmt.Sprintf("text sizes come from the font scale; nearest step is %s", formatNum(nearestInScale(v, FontScale)))})
+					}
+				}
+			}
+		case *ast.CompositeLit:
+			if colorTokenFiles[base] {
+				return true
+			}
+			sel, ok := node.Type.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Color" {
+				return true
+			}
+			if X, ok := sel.X.(*ast.Ident); !ok || X.Name != "ui" {
+				return true
+			}
+			line := fset.Position(node.Pos()).Line
+			if suppressed(line) || len(node.Elts) == 0 {
+				return true
+			}
+			var lits []string
+			for _, e := range node.Elts {
+				if kv, ok := e.(*ast.KeyValueExpr); ok {
+					e = kv.Value
+				}
+				if lit, found := firstLiteral([]ast.Expr{e}); found {
+					lits = append(lits, lit)
+				}
+			}
+			if len(lits) > 0 {
+				add(Finding{File: base, Line: line, Rule: RuleColor, Value: strings.Join(lits, ", "), Text: trimLine(line),
+					Suggestion: "take the color from the palette (theme.go palette / Theme) instead of a ui.Color literal"})
+			}
+		}
+		return true
+	})
+	return findings, nil
+}
+
+// firstLiteral returns the first basic literal inside exprs, if any.
+func firstLiteral(exprs []ast.Expr) (string, bool) {
+	for _, e := range exprs {
+		switch x := e.(type) {
+		case *ast.BasicLit:
+			return x.Value, true
+		case *ast.ParenExpr:
+			if lit, ok := firstLiteral([]ast.Expr{x.X}); ok {
+				return lit, true
+			}
+		case *ast.UnaryExpr:
+			if lit, ok := firstLiteral([]ast.Expr{x.X}); ok {
+				return lit, true
+			}
+		}
+	}
+	return "", false
+}
+
+// constFloat evaluates an argument made only of numeric literals and
+// + - * / over them. Anything through a name (a token, a variable, a
+// call like t.Space(2)) is not a literal and returns false: a value
+// reached through a name is said once, where the name is defined.
+func constFloat(e ast.Expr) (float64, bool) {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		if x.Kind != token.FLOAT && x.Kind != token.INT {
+			return 0, false
+		}
+		v, err := strconv.ParseFloat(strings.ReplaceAll(x.Value, "_", ""), 64)
+		return v, err == nil
+	case *ast.ParenExpr:
+		return constFloat(x.X)
+	case *ast.UnaryExpr:
+		if x.Op != token.SUB {
+			return 0, false
+		}
+		v, ok := constFloat(x.X)
+		return -v, ok
+	case *ast.BinaryExpr:
+		a, ok1 := constFloat(x.X)
+		b, ok2 := constFloat(x.Y)
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		switch x.Op {
+		case token.ADD:
+			return a + b, true
+		case token.SUB:
+			return a - b, true
+		case token.MUL:
+			return a * b, true
+		case token.QUO:
+			if b == 0 {
+				return 0, false
+			}
+			return a / b, true
+		}
+	}
+	return 0, false
+}
+
+func onSpacingGrid(v float64) bool {
+	a := v
+	if a < 0 {
+		a = -a
+	}
+	if a == 0 || a == 1 || a == 2 {
+		return true
+	}
+	return a == float64(int64(a)) && int64(a)%4 == 0
+}
+
+func nearestSpacing(v float64) float64 {
+	best, bestD := 0.0, 1e18
+	for _, c := range []float64{0, 1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 64, 96} {
+		d := abs(v - c)
+		if d < bestD {
+			best, bestD = c, d
+		}
+	}
+	if v < 0 {
+		return -best
+	}
+	return best
+}
+
+func inScale(v float64, scale []float64) bool {
+	for _, s := range scale {
+		if abs(v-s) < 1e-9 {
+			return true
+		}
+	}
+	return false
+}
+
+func nearestInScale(v float64, scale []float64) float64 {
+	best, bestD := scale[0], 1e18
+	for _, s := range scale {
+		d := abs(v - s)
+		if d < bestD {
+			best, bestD = s, d
+		}
+	}
+	return best
+}
+
+func radiusSuggestion(v float64) string {
+	near := nearestInScale(v, RadiusScale)
+	if name, ok := radiusTokens[near]; ok {
+		return fmt.Sprintf("nearest is %s (%s)", formatNum(near), name)
+	}
+	return "nearest is " + formatNum(near)
+}
+
+func formatNum(v float64) string {
+	if v == float64(int64(v)) {
+		return strconv.FormatInt(int64(v), 10)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func abs(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
