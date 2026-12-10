@@ -162,13 +162,13 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
 		if pick != nil {
-			if flatButton(c, "收起").Clicked() {
+			if smallButton(c, btnGhost, "收起").Clicked() {
 				delete(s.picks, cr.ID)
 			}
-		} else if flatButton(c, "管理模型").Clicked() {
+		} else if button(c, btnSecondary, "管理模型").Clicked() {
 			s.openPick(cr)
 		}
-		if flatButton(c, "删除").Clicked() {
+		if removalButton(c, "删除").Clicked() {
 			s.removeCredential(cr.ID)
 		}
 	})
@@ -204,7 +204,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			s.contextSelect(c, cr, m)
 			if current {
 				ui.Text(c, "使用中").FontSize(12).TextColor(t.Accent).MinWidth(64).TextAlign(ui.Center).Shrink(0)
-			} else if flatButton(c, "使用").MinWidth(64).Shrink(0).Clicked() {
+			} else if button(c, btnSecondary, "使用").MinWidth(64).Clicked() {
 				s.switchModel(cr.ID, model)
 			}
 		})
@@ -296,13 +296,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 // serviceChip is one service to connect.
 func serviceChip(c *ui.Context, pal *palette, name string, on bool) bool {
 	t := c.Theme()
-	chip := ui.Row(c).Key("svc:"+name).Height(28).Padding(0, 11).AlignItems(ui.Center).Radius(14).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
-	switch {
-	case on:
-		chip.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45))
-	case chip.Hovered():
-		chip.Background(pal.hover)
-	}
+	chip := chipButton(c, pal, "svc:"+name, name, on)
 	chip.Children(func() {
 		ui.Text(c, name).FontSize(12.5).TextColor(t.Text).SingleLine()
 	})
@@ -321,11 +315,11 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		if custom {
 			name = "公司网关"
 		}
-		ui.TextInput(c, &f.label).Placeholder("例如：" + name).Grow(1)
+		textField(c, pal, &f.label, btnM, true).Placeholder("例如：" + name).Grow(1)
 	})
 	if custom {
 		prefRow(c, pal, "接口地址", "服务商文档里的 Base URL。", func() {
-			ui.TextInput(c, &f.baseURL).Placeholder("https://api.example.com/v1").Grow(1)
+			textField(c, pal, &f.baseURL, btnM, true).Placeholder("https://api.example.com/v1").Grow(1)
 		})
 		prefRow(c, pal, "协议", "接口兼容哪家的 API。", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260) })
 	}
@@ -334,15 +328,15 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		keyNote = "只存在系统凭据库里。本地网关不验 key 时可以留空。"
 	}
 	prefRow(c, pal, "API key", keyNote, func() {
-		ui.TextInput(c, &f.key).Password().Grow(1)
+		textField(c, pal, &f.key, btnM, true).Password().Grow(1)
 	})
 	if custom {
 		prefRow(c, pal, "模型", "接口支持的模型名。", func() {
-			ui.TextInput(c, &f.model).Placeholder("例如：qwen3-coder").Grow(1)
+			textField(c, pal, &f.model, btnM, true).Placeholder("例如：qwen3-coder").Grow(1)
 		})
 	} else if p.BaseEnv != "" {
 		prefRow(c, pal, "接口地址", "可选，留空用服务的默认地址。", func() {
-			ui.TextInput(c, &f.baseURL).Placeholder("https://…").Grow(1)
+			textField(c, pal, &f.baseURL, btnM, true).Placeholder("https://…").Grow(1)
 		})
 	}
 	missing := f.missing(custom)
@@ -359,10 +353,10 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 			}
 			ui.Text(c, hint).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
 		}
-		if flatButton(c, "取消").Clicked() {
+		if button(c, btnSecondary, "取消").Clicked() {
 			s.form = credForm{}
 		}
-		if primaryButton(c, "保存", len(missing) == 0) {
+		if usableButton(c, btnPrimary, "保存", len(missing) == 0).Clicked() {
 			s.addCredential()
 		}
 	})
@@ -407,7 +401,7 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 				ui.Spinner(c)
 			}
 		})
-		in := ui.TextInput(c, &m.filter).Placeholder("筛选；或输入模型名后按回车添加")
+		in := textField(c, pal, &m.filter, btnM, true).Placeholder("筛选；或输入模型名后按回车添加")
 		typed := strings.TrimSpace(m.filter)
 		if in.Submitted() && typed != "" {
 			if !m.has(typed) {
@@ -444,10 +438,10 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 			ui.Text(c, fmt.Sprintf("还有 %d 个，输入关键词筛选。", more)).FontSize(11.5).TextColor(pal.subtle)
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if flatButton(c, "取消").Clicked() {
+			if button(c, btnSecondary, "取消").Clicked() {
 				delete(s.picks, cr.ID)
 			}
-			if primaryButton(c, "保存", len(m.picked) > 0 && !m.saving) {
+			if usableButton(c, btnPrimary, "保存", len(m.picked) > 0 && !m.saving).Clicked() {
 				s.savePick(cr, m)
 			}
 		})
@@ -457,13 +451,7 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 // pickChip is one model to tick on or off.
 func pickChip(c *ui.Context, pal *palette, model string, on bool) bool {
 	t := c.Theme()
-	chip := ui.Row(c).Key("pick:"+model).Height(26).Padding(0, 10).Gap(5).AlignItems(ui.Center).Radius(13).Border(1, pal.hairline).Background(pal.content).Cursor(ui.CursorPointer).Focusable().Label(model).Transition(fade)
-	switch {
-	case on:
-		chip.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45))
-	case chip.Hovered():
-		chip.Background(pal.hover)
-	}
+	chip := chipButton(c, pal, "pick:"+model, model, on)
 	chip.Children(func() {
 		if on {
 			ui.Icon(c, icCheck).Size(12, 12).TextColor(t.Accent)
@@ -558,9 +546,7 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			s.ctxMenu = !s.ctxMenu
 		}
 		ui.PopoverBase(c, m, &s.ctxMenu, func(panel ui.Element) {
-			t := c.Theme()
-			panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14).Radius(12).
-				Background(t.Background).Border(1, t.Border).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.2))
+			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14))
 			contextPanel(c, pal, used, limit, u, s.settings.Compaction)
 		})
 	}
@@ -579,10 +565,9 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		s.runMenu = !s.runMenu
 	}
 	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
-		t := c.Theme()
-		panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6).Radius(12).
-			Background(t.Background).Border(1, t.Border).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.2))
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6))
 		s.runPanel(c, pal, *def, m, used, limit)
+
 	})
 	if used > 0 {
 		meter(limit)
@@ -596,16 +581,12 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	if tk != nil {
 		kind := tk.meta.RuntimeKind()
 		canSwitch := s.switchBlocked(tk) == ""
-		chip := ui.Row(c).Key("rt-locked").Height(24).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(12).
-			Background(pal.code).Border(1, pal.hairline).Shrink(0).
-			Label("运行时 " + s.runtimeTitle(kind))
+		chip := footChip(c, pal, "rt-locked", "运行时 "+s.runtimeTitle(kind), false).Padding(0, 8).Gap(4).Background(pal.code).Shrink(0)
 		if canSwitch {
-			chip.Cursor(ui.CursorPointer).Focusable().Tooltip("会话创建后固定使用该运行时；点这里可以切换给别的 Agent 接着做")
-			if chip.Hovered() {
-				chip.Background(pal.hover)
-			}
+			chip.Tooltip("会话创建后固定使用该运行时；点这里可以切换给别的 Agent 接着做")
 		} else {
 			chip.Tooltip("会话创建后固定使用该运行时")
+			chip.Cursor(0).Focusable()
 		}
 		chip.Children(func() {
 			ui.Text(c, s.runtimeTitle(kind)).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
@@ -632,11 +613,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
 		label += s.runtimeUnavailableSuffix(curKind)
 	}
-	chip := ui.Row(c).Key("rt-pick").Height(26).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
-		Cursor(ui.CursorPointer).Focusable().Label("运行时").Shrink(0).Transition(fade)
-	if chip.Hovered() {
-		chip.Background(pal.hover)
-	}
+	chip := footChip(c, pal, "rt-pick", "运行时", false).Shrink(0)
 	chip.Children(func() {
 		ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine()
 		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
@@ -694,15 +671,11 @@ func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 	}
 	t := c.Theme()
 	on := v.draftWorktree && v.wtReason == ""
-	wt := ui.Row(c).Key("wt-pick").Height(26).Padding(0, 8, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
-		Focusable().Label("独立副本").Shrink(0).Transition(fade)
+	wt := footChip(c, pal, "wt-pick", "独立副本", on).Padding(0, 8, 0, 9).Shrink(0)
 	if v.wtReason != "" {
 		wt.Tooltip("不能用独立副本：" + v.wtReason)
 	} else {
-		wt.Cursor(ui.CursorPointer).Tooltip("在独立的副本里运行，改动不会直接写进当前文件夹")
-	}
-	if wt.Hovered() && v.wtReason == "" {
-		wt.Background(pal.hover)
+		wt.Tooltip("在独立的副本里运行，改动不会直接写进当前文件夹")
 	}
 	if on {
 		wt.Background(pal.code).Border(1, pal.hairline)
@@ -761,11 +734,8 @@ func (s *Shell) runEffort(m catalog.Model) string {
 // with the effort's name; a click opens the run panel.
 func (s *Shell) runChip(c *ui.Context, pal *palette, m catalog.Model) ui.Element {
 	t := c.Theme()
-	chip := ui.Row(c).Key("run").Height(26).Padding(0, 7, 0, 10).Gap(6).AlignItems(ui.Center).Radius(13).
-		Cursor(ui.CursorPointer).Focusable().Label("模型与思考强度").Shrink(1).MinWidth(0).Transition(fade)
-	if chip.Hovered() || s.runMenu {
-		chip.Background(pal.hover)
-	}
+	chip := footChip(c, pal, "run", "模型与思考强度", s.runMenu).Gap(6).Padding(0, 7, 0, 10)
+	chip.MinWidth(0).Shrink(1)
 	chip.Children(func() {
 		ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0)
 		if len(m.Efforts) > 0 {
@@ -913,11 +883,8 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 			tip += fmt.Sprintf("，用到 %d%% 时自动压缩", threshold(cp))
 		}
 	}
-	row := ui.Row(c).Key("ctx").Height(26).Padding(0, 8).Gap(6).AlignItems(ui.Center).Radius(13).Tooltip(tip).Label(tip).Shrink(0).
-		Cursor(ui.CursorPointer).Focusable()
-	if row.Hovered() {
-		row.Background(pal.hover)
-	}
+	row := chipButton(c, pal, "ctx", tip, false).Tooltip(tip)
+	row.Gap(6)
 	row.Children(func() {
 		if limit == 0 {
 			ui.Text(c, "上下文 "+tokens(used)).FontSize(12).TextColor(t.TextMuted)

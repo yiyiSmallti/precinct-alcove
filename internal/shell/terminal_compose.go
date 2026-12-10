@@ -232,7 +232,7 @@ func (s *Shell) attachments(c *ui.Context, pal *palette, tk *taskView) {
 	}
 	ui.Row(c).Key("attachments").Gap(8).Children(func() {
 		for i, p := range ts.attach {
-			ui.Row(c).Key("att:"+p).Gap(6).Padding(4, 6, 4, 4).AlignItems(ui.Center).Radius(10).Border(1, pal.hairline).Background(pal.content).Children(func() {
+			chipButton(c, pal, "att:"+p, filepath.Base(p), false).Padding(4, 6, 4, 4).Children(func() {
 				if img := s.thumbFile(p); img != nil {
 					ui.Box(c).Size(36, 36).Radius(6).Clip().Shrink(0).Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(36, 36) })
 				} else {

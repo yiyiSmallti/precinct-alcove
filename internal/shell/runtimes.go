@@ -301,13 +301,11 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 				s.App.PinRuntime(info.Key, pinned)
 			}
 		}
-		var b ui.Element
+		label, level := "停止", btnSecondary
 		if st.confirm == key {
-			b = styledButton(c, "确认停止", "danger")
-		} else {
-			b = flatButton(c, "停止")
+			label, level = "确认停止", btnDanger
 		}
-		if b.Disabled(stopping).Clicked() && !stopping {
+		if b := smallUsableButton(c, level, label, !stopping); b.Clicked() && !stopping {
 			if info.Busy && st.confirm != key {
 				st.confirm = key
 				return

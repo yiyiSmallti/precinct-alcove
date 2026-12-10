@@ -273,7 +273,7 @@ func (s *Shell) filePreviewPane(c *ui.Context, pal *palette, v *wsView) {
 				ui.Column(c).Grow(1).Padding(32, 24).Gap(12).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Icon(c, icAlert).Size(24, 24).TextColor(t.Danger)
 					ui.Text(c, "无法加载预览："+fp.err).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(360)
-					if s.OpenPath != nil && ui.PrimaryButton(c, "用默认程序打开").Clicked() {
+					if s.OpenPath != nil && button(c, btnPrimary, "用默认程序打开").Clicked() {
 						path := fp.path
 						go s.openDefault(path)
 					}
@@ -285,7 +285,7 @@ func (s *Shell) filePreviewPane(c *ui.Context, pal *palette, v *wsView) {
 					ui.Icon(c, icFile).Size(24, 24).TextColor(t.TextMuted)
 					ui.Text(c, fp.meta.Name).FontSize(15).FontWeight(600)
 					ui.Text(c, fp.meta.KindLabel+" · "+rel).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(380)
-					if s.OpenPath != nil && flatButton(c, "用默认程序打开").Clicked() {
+					if s.OpenPath != nil && button(c, btnGhost, "用默认程序打开").Clicked() {
 						path := fp.path
 						go s.openDefault(path)
 					}

@@ -19,6 +19,13 @@ const (
 	wordQueued   = "排队中"
 )
 
+// Words of a bot's own work, at the end of its row in the sidebar and over
+// its page: how many of its cards run, and that one waits on the user.
+const (
+	wordAtWork = "在跑"
+	wordWaits  = "等你"
+)
+
 // waiting is the status of a task that waits on the user.
 func (v *wsView) waitingStatus(tk *taskView) taskStatus {
 	return taskStatus{markWait, "等你" + v.waitWord(tk)}

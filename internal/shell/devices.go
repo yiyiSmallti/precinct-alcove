@@ -1234,7 +1234,7 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	if !s.remote.switcherOpen {
 		return
 	}
-	ui.Column(c).Key("device-switcher-menu").Padding(6).Gap(2).Radius(10).Background(pal.content).Border(1, pal.hairline).Shadow(0, 6, 18, -4, pal.shadow).Children(func() {
+	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Padding(6).Gap(2)).Children(func() {
 		if listRow(c, pal, "dev:local", "本机", !s.isRemote(), func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(pal.running).Shrink(0)
 			ui.Text(c, s.localDeviceName()+"（本机）").FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
@@ -1260,7 +1260,7 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 			if listRow(c, pal, "dev:"+p.DeviceID, p.DeviceName, sel, func() {
 				ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
 				ui.Text(c, p.DeviceName).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-				ui.Text(c, tag).FontSize(10.5).TextColor(t.TextMuted).Shrink(0)
+				tagLabel(c, pal, tag)
 			}) {
 				s.switchToDeviceLocked(p.DeviceID)
 			}
@@ -1301,26 +1301,26 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 			info := fmt.Sprintf("正在远程控制「%s」 · 端到端加密（%s · %s） · 安全码 %s",
 				s.remote.activeName, tr, roleLabel, s.remote.activeSafety)
 			ui.Text(c, info).FontSize(12.5).FontWeight(500).TextColor(t.Text).Grow(1).SingleLine().Ellipsis("…")
-			if flatButton(c, "刷新").Clicked() {
+			if button(c, btnSecondary, "刷新").Clicked() {
 				if s.remote.activeClient == nil && s.remote.activeID != "" {
 					s.switchToDeviceLocked(s.remote.activeID)
 				} else {
 					s.refreshActiveRemote()
 				}
 			}
-			if ui.PrimaryButton(c, "切回本机").Clicked() {
+			if button(c, btnPrimary, "切回本机").Clicked() {
 				s.switchToDeviceLocked("")
 			}
 		})
 		if s.remote.newWSOpen {
 			ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Text(c, "在远程设备新建工作区：").FontSize(12.5).FontWeight(600)
-				ui.TextInput(c, &s.remote.newWSDir).Placeholder("远程设备目录路径（如 /Users/me/project）").Grow(1)
-				ui.TextInput(c, &s.remote.newWSName).Placeholder("名称（可选）").Width(140)
-				if ui.PrimaryButton(c, "创建").Clicked() {
+				textField(c, pal, &s.remote.newWSDir, btnS, true).Placeholder("远程设备目录路径（如 /Users/me/project）").Grow(1)
+				textField(c, pal, &s.remote.newWSName, btnS, true).Placeholder("名称（可选）").Width(140)
+				if smallButton(c, btnSecondary, "创建").Clicked() {
 					s.remoteCreateWorkspace(s.remote.newWSName, s.remote.newWSDir)
 				}
-				if flatButton(c, "取消").Clicked() {
+				if button(c, btnSecondary, "取消").Clicked() {
 					s.remote.newWSOpen = false
 					s.remote.newWSErr = ""
 				}
@@ -1392,8 +1392,8 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		prefRow(c, pal, "自建中继地址（可选）", status, func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c, &s.remote.relayInput).Placeholder("如 relay.example.com:9443（留空则仅直连）").Grow(1)
-					if ui.PrimaryButton(c, "保存").Clicked() {
+					textField(c, pal, &s.remote.relayInput, btnS, true).Placeholder("如 relay.example.com:9443（留空则仅直连）").Grow(1)
+					if smallButton(c, btnSecondary, "保存").Clicked() {
 						st := s.settings
 						st.Remote.RelayAddr = strings.TrimSpace(s.remote.relayInput)
 						s.settings = st
@@ -1413,7 +1413,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		prefRow(c, pal, "生成本机配对码", "配对码包含本机公钥指纹、可达地址和 10 分钟有效的一次性口令，用完即失效。手机上的 Alcove 扫二维码即可配对。", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if flatButton(c, "生成配对码").Clicked() {
+					if button(c, btnSecondary, "生成配对码").Clicked() {
 						code, exp, err := m.GeneratePairingCode(10 * time.Minute)
 						if err != nil {
 							s.remote.pairErr = describe(err)
@@ -1432,15 +1432,15 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					if s.remote.pairQR != nil {
 						ui.Image(c, s.remote.pairQR).Fit(ui.Contain).Size(220, 220).Radius(8)
 					}
-					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 10).Radius(8).Selectable()
+					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 10).Radius(radL).Selectable()
 				}
 			})
 		})
 		prefRow(c, pal, "配对另一台设备", "粘贴目标设备生成的 alcove-pair:v1: 配对码，建立双向端到端加密信任。", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c, &s.remote.pairInput).Placeholder("粘贴 alcove-pair:v1:...").Grow(1)
-					if ui.PrimaryButton(c, "配对并连接").Disabled(s.remote.pairBusy).Clicked() && !s.remote.pairBusy {
+					textField(c, pal, &s.remote.pairInput, btnS, true).Placeholder("粘贴 alcove-pair:v1:...").Grow(1)
+					if smallUsableButton(c, btnSecondary, "配对并连接", !s.remote.pairBusy).Clicked() && !s.remote.pairBusy {
 						code := strings.TrimSpace(s.remote.pairInput)
 						s.remote.pairBusy = true
 						s.remote.pairErr = ""
@@ -1480,7 +1480,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Text(c, binding.Display).FontSize(13).FontWeight(600).Selectable()
 					ui.Row(c).Gap(8).Children(func() {
-						if flatButton(c, "发现同账号在线设备").Disabled(s.remote.discoverBusy).Clicked() && !s.remote.discoverBusy {
+						if usableButton(c, btnSecondary, "发现同账号在线设备", !s.remote.discoverBusy).Clicked() && !s.remote.discoverBusy {
 							s.remote.discoverBusy = true
 							s.remote.discoverErr = ""
 							go func() {
@@ -1497,7 +1497,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 								})
 							}()
 						}
-						if flatButton(c, "解除绑定").Clicked() {
+						if removalButton(c, "解除绑定").Clicked() {
 							_ = m.UnbindAccount()
 							s.remote.discovered = nil
 						}
@@ -1509,7 +1509,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						dp := dp
 						ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
 							ui.Text(c, dp.DeviceName+" ("+dp.DeviceID[:min(8, len(dp.DeviceID))]+")").FontSize(12.5).Grow(1)
-							if ui.PrimaryButton(c, "信任并连接").Clicked() {
+							if smallButton(c, btnSecondary, "信任并连接").Clicked() {
 								go func() {
 									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 									defer cancel()
@@ -1541,11 +1541,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					})
 					switch s.remote.authProvider {
 					case auth.ProviderOIDC:
-						ui.TextInput(c, &s.remote.authIssuer).Placeholder("OIDC Issuer URL（如 https://auth.example.com）")
+						textField(c, pal, &s.remote.authIssuer, btnM, true).Placeholder("OIDC Issuer URL（如 https://auth.example.com）")
 					case auth.ProviderFeishu:
-						ui.TextInput(c, &s.remote.authIssuer).Placeholder("接口地址（可选，留空默认飞书 https://open.feishu.cn，国际版填 https://open.larksuite.com）")
+						textField(c, pal, &s.remote.authIssuer, btnM, true).Placeholder("接口地址（可选，留空默认飞书 https://open.feishu.cn，国际版填 https://open.larksuite.com）")
 					case auth.ProviderWeCom:
-						ui.TextInput(c, &s.remote.authIssuer).Placeholder("接口地址（可选，留空默认 https://qyapi.weixin.qq.com）")
+						textField(c, pal, &s.remote.authIssuer, btnM, true).Placeholder("接口地址（可选，留空默认 https://qyapi.weixin.qq.com）")
 					}
 					tokenPH := "Access Token / PAT（快速验证）"
 					clientIDPH := "或填入 OAuth Client ID 走浏览器 PKCE 登录"
@@ -1560,28 +1560,28 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						clientIDPH = "企业微信 CorpID（扫码登录）"
 						browserBtnLabel = "企业微信扫码登录"
 					}
-					ui.TextInput(c, &s.remote.authToken).Placeholder(tokenPH).Password()
-					ui.TextInput(c, &s.remote.authClientID).Placeholder(clientIDPH)
+					textField(c, pal, &s.remote.authToken, btnM, true).Placeholder(tokenPH).Password()
+					textField(c, pal, &s.remote.authClientID, btnM, true).Placeholder(clientIDPH)
 					if s.remote.authProvider == auth.ProviderWeCom || s.remote.authProvider == auth.ProviderFeishu {
 						secPH := "飞书 App Secret（浏览器登录可选）"
 						if s.remote.authProvider == auth.ProviderWeCom {
 							secPH = "企业微信 CorpSecret（扫码登录必填）"
 						}
-						ui.TextInput(c, &s.remote.authClientSecret).Placeholder(secPH).Password()
+						textField(c, pal, &s.remote.authClientSecret, btnM, true).Placeholder(secPH).Password()
 					}
 					if s.remote.authProvider == auth.ProviderWeCom {
-						ui.TextInput(c, &s.remote.authAgentID).Placeholder("企业微信 AgentID（扫码登录）")
+						textField(c, pal, &s.remote.authAgentID, btnM, true).Placeholder("企业微信 AgentID（扫码登录）")
 					}
-					ui.TextInput(c, &s.remote.authPassphrase).Placeholder("同账号设备互信口令（开启自动信任时必填，仅用于本地零知识认证）").Password()
+					textField(c, pal, &s.remote.authPassphrase, btnM, true).Placeholder("同账号设备互信口令（开启自动信任时必填，仅用于本地零知识认证）").Password()
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						toggle(c, &s.remote.authAutoTrust)
 						ui.Text(c, "允许同账号设备自动建立 E2EE 信任").FontSize(12.5)
 					})
 					ui.Row(c).Gap(8).Children(func() {
-						if ui.PrimaryButton(c, "验证令牌并绑定").Disabled(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == "").Clicked() && !s.remote.authBusy {
+						if smallUsableButton(c, btnSecondary, "验证令牌并绑定", !(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == "")).Clicked() && !s.remote.authBusy {
 							s.runAccountBind(false)
 						}
-						if flatButton(c, browserBtnLabel).Disabled(s.remote.authBusy || strings.TrimSpace(s.remote.authClientID) == "").Clicked() && !s.remote.authBusy {
+						if usableButton(c, btnSecondary, browserBtnLabel, !(s.remote.authBusy || strings.TrimSpace(s.remote.authClientID) == "")).Clicked() && !s.remote.authBusy {
 							s.runAccountBind(true)
 						}
 					})
@@ -1630,14 +1630,14 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			desc := fmt.Sprintf("指纹 %s · 安全码 %s · %s · 权限：%s", p.Fingerprint, p.SafetyNumber, stateText, roleText)
 			prefRow(c, pal, name, desc, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if !p.ControllerOnly && ui.PrimaryButton(c, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {
+					if !p.ControllerOnly && smallButton(c, btnSecondary, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {
 						s.switchToDeviceLocked(p.DeviceID)
 					}
-					if flatButton(c, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {
+					if button(c, btnSecondary, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {
 						_ = m.SetPeerRole(p.DeviceID, nextRole)
 						s.refreshPeers()
 					}
-					if flatButton(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
+					if removalButton(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
 						if s.remote.activeID == p.DeviceID {
 							s.switchToDeviceLocked("")
 						}

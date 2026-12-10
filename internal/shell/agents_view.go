@@ -104,7 +104,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			sub = fmt.Sprintf("在登录 shell 的 PATH 里找到 %d 个，%s 检测", len(st.report.Installed()), st.report.At.Local().Format("15:04:05"))
 		}
 		ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Grow(1)
-		if flatButton(c, "重新检测").Disabled(st.detecting).Clicked() {
+		if usableButton(c, btnSecondary, "重新检测", !st.detecting).Clicked() {
 			s.detectAgents()
 		}
 	})
@@ -173,7 +173,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 			case busy:
 				status(c, pal, markRun, "正在"+op.verb)
 			case !a.Installed():
-				b := ui.PrimaryButton(c, "安装").Label("安装 " + a.Title).Disabled(anyBusy || !a.Supported() || !a.HasManager)
+				b := smallUsableButton(c, btnSecondary, "安装", !(anyBusy || !a.Supported() || !a.HasManager)).Label("安装 " + a.Title)
 				if !a.HasManager && a.Supported() {
 					b.Tooltip("登录 shell 的 PATH 里没有 " + a.Needs())
 				}
@@ -181,17 +181,17 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 					s.agentOp(a, "安装", a.InstallCommand())
 				}
 			default:
-				if a.Managed && flatButton(c, "更新").Label("更新 "+a.Title).Disabled(anyBusy).Clicked() && !anyBusy {
+				if a.Managed && smallUsableButton(c, btnSecondary, "更新", !anyBusy).Label("更新 "+a.Title).Clicked() && !anyBusy {
 					s.agentOp(a, "更新", a.InstallCommand())
 				}
 				if a.Managed {
-					var b ui.Element
+					label := "卸载"
+					b := removalButtonIf(c, label, !anyBusy)
 					if st.confirm == a.ID {
-						b = styledButton(c, "确认卸载", "danger").Label("确认卸载 " + a.Title)
-					} else {
-						b = flatButton(c, "卸载").Label("卸载 " + a.Title)
+						label = "确认卸载"
+						b = smallUsableButton(c, btnDanger, label, !anyBusy)
 					}
-					if b.Disabled(anyBusy).Clicked() && !anyBusy {
+					if b.Label(label+" "+a.Title).Clicked() && !anyBusy {
 						if st.confirm != a.ID {
 							st.confirm = a.ID
 						} else {

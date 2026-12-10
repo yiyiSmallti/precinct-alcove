@@ -268,6 +268,13 @@ type taskView struct {
 	undoErr string
 	open    map[string]bool // tool entries shown in full, by entry key
 	legacy  bool            // the conversation from before tasks; no transcript
+	// fengong is the 分工 rail's state: the subagent cards opened by entry
+	// key, the one to bring into view in the frame it is built (fengongReveal),
+	// and whether the rail shows over the page, a window too narrow for it
+	// beside the conversation.
+	fengong       map[string]bool
+	fengongReveal string
+	fengongFloat  bool
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState

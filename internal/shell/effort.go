@@ -253,7 +253,7 @@ func effortStyleCard(c *ui.Context, pal *palette, st effortStyle, sel bool) bool
 	still := c.Preferences().ReduceMotion
 	card := ui.Column(c).Key("effort-" + st.name).Width(218).Gap(6).Cursor(ui.CursorPointer).Focusable().Label(st.name)
 	card.Children(func() {
-		frame := ui.Column(c).Height(66).Padding(0, 12).Justify(ui.Center).Radius(8).BorderWidth(2).Background(t.Background)
+		frame := ui.Column(c).Height(66).Padding(0, 12).Justify(ui.Center).Radius(radL).BorderWidth(2).Background(t.Background)
 		switch {
 		case sel:
 			frame.BorderColor(t.Accent)

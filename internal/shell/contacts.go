@@ -164,9 +164,10 @@ func contactPresence(ct app.Contact) (mark, string) {
 }
 
 // contactRow is a contact in the sidebar's 助手: its picture with its state
-// on it, its name and unread count.
+// on it, its name, how much of its work is going, and unread count.
 func (s *Shell) contactRow(c *ui.Context, pal *palette, ct app.Contact) {
 	page := botPage(ct.Home, ct.ID)
+	waiting, running := s.botWork(ct)
 	if listRow(c, pal, page, ct.Name, s.page == page, func() {
 		ui.Box(c).Size(20, 20).Shrink(0).Children(func() {
 			s.botFace(c, ct, 20)
@@ -180,12 +181,72 @@ func (s *Shell) contactRow(c *ui.Context, pal *palette, ct app.Contact) {
 		})
 		ui.Text(c, ct.Name).FontSize(13).SingleLine().Grow(1).MinWidth(0)
 		if ct.Source == bots.SourceOrg || strings.HasPrefix(ct.ID, "org:") {
-			ui.Text(c, "组织").FontSize(10.5).TextColor(pal.subtle).Shrink(0)
+			tag(c, pal, "组织")
 		}
-		unreadBadge(c, pal, ct.Unread)
+		workTag(c, pal, len(running), len(waiting))
+		unreadTag(c, pal, ct.Unread)
 	}) {
 		s.openBot(ct)
 	}
+}
+
+// botWork is a bot's cards that are still going: the ones waiting on the
+// user, and the ones at work. A card counts wherever it is listed, a
+// workspace's among them: it is the bot's work all the same.
+func (s *Shell) botWork(ct app.Contact) (waiting, running []app.BoardItem) {
+	for _, it := range s.bots.board {
+		if it.ReadOnly || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
+			continue
+		}
+		switch panelTaskMark(it.State) {
+		case markWait:
+			waiting = append(waiting, it)
+		case markRun:
+			running = append(running, it)
+		}
+	}
+	return waiting, running
+}
+
+// workTag is how much of a bot's work is going, at the end of its row: 等你
+// while one of its cards waits on the user (what needs the user comes
+// first), else how many are at work. Nothing while it has none.
+func workTag(c *ui.Context, pal *palette, running, waiting int) {
+	switch {
+	case waiting > 0:
+		ui.Text(c, wordWaits).FontSize(11).FontWeight(500).TextColor(markColor(c, pal, markWait)).Shrink(0)
+	case running > 0:
+		ui.Text(c, fmt.Sprintf("%d %s", running, wordAtWork)).FontSize(11).FontWeight(500).
+			FontFeatures("tnum").TextColor(markColor(c, pal, markRun)).Shrink(0)
+	}
+}
+
+// botDoing is 正在做 over a bot's conversation: the cards it has still
+// going, those waiting on the user first, each as the task page lists it.
+// Nothing is drawn while it has none.
+func (s *Shell) botDoing(c *ui.Context, pal *palette, ct app.Contact) {
+	waiting, running := s.botWork(ct)
+	cards := append(append([]app.BoardItem{}, waiting...), running...)
+	if len(cards) == 0 {
+		return
+	}
+	t := c.Theme()
+	ui.Column(c).Key("doing").Shrink(0).Padding(0, 32).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Padding(16, 0, 0).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+				ui.Text(c, "正在做").FontSize(13).FontWeight(600)
+				ui.Text(c, fmt.Sprint(len(cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+			})
+			cardBox(c, pal, cardPlain).Clip().Children(func() {
+				// The last row's hairline goes under the box's own edge.
+				ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+					for _, it := range cards {
+						s.botCardRow(c, pal, it)
+					}
+				})
+			})
+		})
+	})
 }
 
 // botView is a bot's conversation: who it is and what it is doing, the
@@ -241,6 +302,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		ui.Spacer(c)
 		status(c, pal, m, presence)
 	})
+	s.botDoing(c, pal, ct)
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 32, 32).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
@@ -326,7 +388,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	}
 	var cd card
 	json.Unmarshal(msg.Card, &cd)
-	ui.Column(c).Key(key).Gap(8).Padding(14, 16).Radius(12).Border(1, t.Border).Background(pal.content).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(14, 16).Children(func() {
 		if cd.Title != "" {
 			ui.Text(c, cd.Title).FontSize(13.5).Bold()
 		}
@@ -344,7 +406,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		busy := ch.busy[msg.ID]
 		ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
 			for _, a := range cd.Actions {
-				if styledButton(c, a.Label, a.Style).Key(a.ID).Disabled(busy).Clicked() && !busy {
+				if cardButton(c, a.Style, a.Label, !busy).Key(a.ID).Clicked() && !busy {
 					s.botCardAction(ct, ch, msg.ID, a.ID)
 				}
 			}
@@ -398,7 +460,6 @@ func (s *Shell) botCardAction(ct app.Contact, ch *botChat, msgID, action string)
 // its spec's 按这个做): the question, and a button per option that sends
 // it as the owner's answer. Answered, the buttons rest.
 func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, options []string, key int, answered bool) {
-	t := c.Theme()
 	text := msg.Text
 	// The text lists the options numbered, for where no buttons are drawn.
 	lines := strings.Split(text, "\n")
@@ -411,7 +472,7 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		break
 	}
 	text = strings.Join(lines, "\n")
-	ui.Column(c).Key(key).Gap(10).Padding(14, 16).Radius(12).Border(1, t.Border).Background(pal.content).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Gap(10).Padding(14, 16).Children(func() {
 		markdown.View(c, text, pal.md)
 		if len(options) == 0 {
 			return
@@ -422,7 +483,7 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 				if i == 0 && o == bots.ConfirmWords {
 					style = "primary"
 				}
-				if styledButton(c, o, style).Key(i).Disabled(answered || ch.sending).Clicked() && !answered && !ch.sending {
+				if cardButton(c, style, o, !(answered || ch.sending)).Key(i).Clicked() && !answered && !ch.sending {
 					s.sendBot(ct, ch, o)
 				}
 			}
@@ -518,7 +579,7 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 	}
 	busy := s.bots.confirming == pg.Draft
 	face := app.Contact{ID: pg.ID, Name: pg.Name, Avatar: pg.Avatar}
-	ui.Column(c).Key("draft:"+pg.Draft).Gap(12).Padding(16, 18).Radius(14).Border(1, t.Accent.Alpha(0.35)).Background(pal.content).Shadow(0, 6, 18, -8, pal.shadow).Children(func() {
+	castShadow(cardBox(c, pal, cardPlain).Key("draft:"+pg.Draft).Gap(12).Padding(16, 18).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest).Children(func() {
 		ui.Text(c, "加为联系人？").FontSize(12).FontWeight(600).TextColor(t.Accent)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			s.botFace(c, face, 44)
@@ -533,7 +594,7 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 				}
 			})
 		})
-		ui.Column(c).Radius(10).Border(1, pal.hairline).Clip().Children(func() {
+		well(c, pal).Clip().Children(func() {
 			ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
 				for i, it := range pg.Items {
 					ui.Row(c).Key(i).Padding(9, 12).Gap(12).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
@@ -570,10 +631,10 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 			ui.Text(c, s.bots.draftErr).FontSize(12.5).TextColor(t.Danger)
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if styledButton(c, "加为联系人", "primary").Disabled(busy || !pg.Check.OK).Clicked() && !busy && pg.Check.OK {
+			if usableButton(c, btnPrimary, "加为联系人", !(busy || !pg.Check.OK)).Clicked() && !busy && pg.Check.OK {
 				s.confirmDraft(pg, ticks)
 			}
-			if flatButton(c, "不要了").Disabled(busy).Clicked() && !busy {
+			if usableButton(c, btnSecondary, "不要了", !busy).Clicked() && !busy {
 				s.declineDraft(pg)
 			}
 			if busy {

@@ -50,6 +50,7 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 	collapsible := approvalCollapsible(reason, cmd, what)
 	compact := collapsible && !a.expanded
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
+		s.agentSource(c, pal, v, a.req.SessionID)
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
 			ui.Text(c, "需要你确认").FontSize(13.5).Bold().Shrink(0)
@@ -65,7 +66,7 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 				if a.expanded {
 					label = "收起"
 				}
-				if quietButton(c, pal, label).Key("toggle").Height(24).Shrink(0).Clicked() {
+				if smallButton(c, btnGhost, label).Key("toggle").Shrink(0).Clicked() {
 					a.expanded = !a.expanded
 				}
 			}
@@ -94,10 +95,10 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			body()
 		}
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			if ui.PrimaryButton(c, "允许这一次").Tooltip(s.keyTip(a, "允许这一次")).Clicked() {
+			if button(c, btnPrimary, "允许这一次").Tooltip(s.keyTip(a, "允许这一次")).Clicked() {
 				answer(a, alrt.AllowedOnce)
 			}
-			if flatButton(c, "拒绝").Clicked() {
+			if button(c, btnSecondary, "拒绝").Clicked() {
 				answer(a, alrt.Rejected)
 			}
 			s.slipKeyHint(c, pal, a, "允许")
@@ -140,7 +141,7 @@ func approvalScrollBody(c *ui.Context, body func()) {
 
 // terminalPreview shows the first few lines of a command in compact mode.
 func terminalPreview(c *ui.Context, pal *palette, cmd string) {
-	ui.Column(c).Padding(8, 12).Radius(10).Background(pal.term).Children(func() {
+	ui.Column(c).Padding(8, 12).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).MaxLines(3).Ellipsis("…").Selectable().Grow(1).MinWidth(0)
@@ -203,7 +204,7 @@ func answer(a *approval, outcome string) {
 // questionCard is the agent's questions on a slip: each with its options
 // (one to pick, or several to tick) and a line for an answer of the user's
 // own, which stands in for a single pick; 提交 sends them all.
-func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
+func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question) {
 	t := c.Theme()
 	ink := t.Accent
 	// In the ink the mark is solid, the one dark spot on the slip.
@@ -212,6 +213,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 		mark, sign = ink, t.AccentText
 	}
 	slip(c, pal, "ask:"+q.req.RequestID).Children(func() {
+		s.agentSource(c, pal, v, q.req.SessionID)
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().Font(pal.display).TextColor(sign) })
 			ui.Text(c, "想先问你").FontSize(13.5).Bold()
@@ -241,7 +243,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 						}
 					}
 				}
-				ui.TextInput(c, &q.custom[i]).Placeholder("其他（可选）")
+				textField(c, pal, &q.custom[i], btnM, true).Placeholder("其他（可选）")
 			})
 		}
 		ui.Row(c).Padding(2, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -249,7 +251,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 				// A terminal session's: its own dialog can take it instead.
 				defer func() {
 					ui.Spacer(c)
-					if flatButton(c, "在终端里回答").Clicked() {
+					if button(c, btnSecondary, "在终端里回答").Clicked() {
 						select {
 						case q.answer <- nil:
 							q.answered = true
@@ -258,7 +260,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 					}
 				}()
 			}
-			if ui.PrimaryButton(c, "提交").Tooltip(s.keyTip(q, "提交")).Clicked() {
+			if button(c, btnPrimary, "提交").Tooltip(s.keyTip(q, "提交")).Clicked() {
 				submitAnswers(q)
 			}
 			s.slipKeyHint(c, pal, q, "提交")

@@ -173,8 +173,10 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	t.clearSteeredEntries(prevEntries)
 	if t.session.Finished != finished {
 		// A tool call ended and may have written files: the file tree
-		// reads the workspace again.
+		// reads the workspace again. It may also have pushed a branch or
+		// opened its pull request: the panel links the task to it.
 		s.staleFiles(v.ws.Dir)
+		s.prCommands(v, t)
 	}
 	if !applied {
 		return
@@ -362,14 +364,63 @@ func ordered(v *wsView) []*taskView {
 	return out
 }
 
-// pending lists what a task waits on the user for. Requests whose session
-// the window does not know go with the task shown (or the new-task page).
+// owner finds the task a session belongs to: a task's own session, or the
+// task that started the subagent whose session it is, with that subagent's
+// call. ok is false for a session the window knows of no task for.
+func (v *wsView) owner(sid string) (tk *taskView, agent *events.Entry, ok bool) {
+	if sid == "" {
+		return nil, nil, false
+	}
+	if t := v.tasks[sid]; t != nil {
+		return t, nil, true
+	}
+	for _, t := range v.tasks {
+		for _, e := range t.session.Entries {
+			if e.Agent == sid {
+				return t, e, true
+			}
+		}
+	}
+	return nil, nil, false
+}
+
+// owns reports whether a session is a task's own, or one of its subagents'.
+func (v *wsView) owns(t *taskView, sid string) bool {
+	if t == nil {
+		return false
+	}
+	if sid == t.meta.ID {
+		return true
+	}
+	tk, _, ok := v.owner(sid)
+	return ok && tk == t
+}
+
+// asks is what a session waits on the user for, "" when it waits on nothing:
+// its own approval (等你确认) or question (等你回答).
+func (v *wsView) asks(sid string) string {
+	for _, a := range v.approvals {
+		if !a.answered && a.req.SessionID == sid {
+			return "等你确认"
+		}
+	}
+	for _, q := range v.questions {
+		if !q.answered && q.req.SessionID == sid {
+			return "等你回答"
+		}
+	}
+	return ""
+}
+
+// pending lists what a task waits on the user for: its own requests, and
+// those of the subagents it started. A request from a session the window
+// knows of no task for goes with the task shown (or the new-task page).
 func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 	mine := func(sid string) bool {
-		if t != nil && sid == t.meta.ID {
-			return true
+		if _, _, ok := v.owner(sid); ok {
+			return v.owns(t, sid)
 		}
-		return v.tasks[sid] == nil && (t == nil && v.current == "" || t != nil && v.current == t.meta.ID)
+		return t == nil && v.current == "" || t != nil && v.current == t.meta.ID
 	}
 	for _, a := range v.approvals {
 		if !a.answered && mine(a.req.SessionID) {
@@ -384,18 +435,19 @@ func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 	return as, qs
 }
 
-// waiting reports whether a task has an approval or question open.
+// waiting reports whether a task waits on the user: its own approval or
+// question, one of its subagents', or a step it needs a terminal for.
 func (v *wsView) waiting(t *taskView) bool {
 	if t.term != nil && t.term.needsTerminal {
 		return true
 	}
 	for _, a := range v.approvals {
-		if !a.answered && a.req.SessionID == t.meta.ID {
+		if !a.answered && v.owns(t, a.req.SessionID) {
 			return true
 		}
 	}
 	for _, q := range v.questions {
-		if !q.answered && q.req.SessionID == t.meta.ID {
+		if !q.answered && v.owns(t, q.req.SessionID) {
 			return true
 		}
 	}
