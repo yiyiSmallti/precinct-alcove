@@ -302,10 +302,9 @@ func (s *Shell) prPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, bo
 // or for a terminal session why it could not be read. A task's page takes no
 // room while there is neither.
 func prShown(tk *taskView) bool {
-	if tk.pr.pr != nil {
-		return true
-	}
-	return tk.isTerminal() && tk.pr.err != ""
+	// A read that failed says so in the section, for any task: a task that
+	// pushed and could not be read is not the same as one with no request.
+	return tk.pr.pr != nil || tk.pr.err != ""
 }
 
 // prStateWord is a pull request's state as the panel words it, and its mark.

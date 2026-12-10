@@ -240,15 +240,13 @@ func TestConversationFromRuntimeEvents(t *testing.T) {
 	}
 	tt.Frame()
 	// The two calls are over and the reply came after them: they fold into
-	// one line, which opens on a click.
+	// one line, which opens on a click; each step in it says what it did.
 	if tt.HasText("运行命令") || !tt.HasText("写了 hello.txt，运行了 echo step 1") {
 		t.Errorf("finished steps not folded; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("做完的 2 步"); err != nil {
-		t.Fatal(err)
-	}
+	clickLine(t, tt, "写了 hello.txt")
 	tt.Frame()
-	for _, want := range []string{"写入文件", "运行命令", "echo step 1", "done after 2 tool calls"} {
+	for _, want := range []string{"hello.txt", "echo step 1", "done after 2 tool calls"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q; texts: %v", want, tt.Texts())
 		}
@@ -308,7 +306,7 @@ func TestApprovalCard(t *testing.T) {
 	if !tt.HasText("要在工作区外写文件") {
 		t.Fatalf("card missing: %v", tt.Texts())
 	}
-	if err := tt.Click("允许这一次"); err != nil {
+	if err := tt.Click("允许"); err != nil {
 		t.Fatal(err)
 	}
 	if out := <-got; out != alrt.AllowedOnce {
@@ -543,10 +541,12 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	}
 	tt.Frame()
 
-	// Running composer exposes both 排队 and 立即发送.
-	for _, want := range []string{"排队", "立即发送"} {
-		if !tt.HasText(want) {
-			t.Fatalf("missing %q while running; texts: %v", want, tt.Texts())
+	// The running composer is the box and its send/stop alone: Enter queues,
+	// and the old 排队 and 立即发送 buttons are gone with the queue's own
+	// list above the box.
+	for _, gone := range []string{"排队", "立即发送"} {
+		if tt.HasText(gone) {
+			t.Fatalf("%q is still in the composer; texts: %v", gone, tt.Texts())
 		}
 	}
 
@@ -559,12 +559,9 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 
-	// Clicking 排队 queues a second message.
+	// Enter queues a second one the same way.
 	tt.Type("第二条排队")
-	tt.Frame()
-	if err := tt.Click("排队"); err != nil {
-		t.Fatal(err)
-	}
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 
 	s.mu.Lock()
@@ -582,8 +579,9 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 		t.Fatalf("queued messages not rendered; texts: %v", tt.Texts())
 	}
 
-	// Removing a queued message drops it from the queue.
-	if err := tt.Click("移除排队消息"); err != nil {
+	// 撤回编辑 puts the first back in the box: it leaves the queue there to
+	// be edited and sent again.
+	if err := tt.Click("撤回编辑"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -593,10 +591,25 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	if qlen == 1 {
 		remaining = tk.queued[0].text
 	}
+	back := tk.input
+	tk.input = ""
 	s.mu.Unlock()
-	if qlen != 1 || remaining != "第二条排队" {
-		t.Fatalf("after remove: queued = %d (%q), want 1 (第二条排队)", qlen, remaining)
+	if qlen != 1 || remaining != "第二条排队" || back != "第一条排队" {
+		t.Fatalf("after 撤回编辑: queued = %d (%q), input %q; want 1 (第二条排队) and 第一条排队 back in the box", qlen, remaining, back)
 	}
+
+	// 插入 hands the queued message to the running turn at once: with no
+	// workspace in App.Workspaces the async send fails and puts it back at
+	// the front of the queue rather than losing it.
+	if err := tt.Click("插入"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool {
+		return tk.err != "" && len(tk.queued) == 1 && tk.queued[0].text == "第二条排队"
+	})
+	s.mu.Lock()
+	tk.err = ""
+	s.mu.Unlock()
 
 	// Cmd+Enter triggers immediate send (Index uses mid-turn steer); with no
 	// workspace in App.Workspaces the async send reports an error, clears

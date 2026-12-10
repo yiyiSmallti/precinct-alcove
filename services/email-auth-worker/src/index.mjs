@@ -4,6 +4,12 @@
 //   - SIGNING_PRIVATE_KEY_PKCS8_B64 : base64 PKCS#8 Ed25519 private key
 //   - SIGNING_PUBLIC_KEY_B64        : base64 raw 32-byte Ed25519 public key
 //   - RESEND_API_KEY                : Resend API key (or set BREVO_API_KEY)
+//   - GROUP_KEY                     : "<kid>:<base64 key of at least 32 bytes>", the
+//                                     key behind email account group secrets
+//                                     (services/signal/PROTOCOL.md §8.1). Without it
+//                                     no group secret is issued; login still works.
+//   - GROUP_KEY_PREVIOUS            : optional, same format, the key being rotated
+//                                     out; its secret is issued too during the overlap
 //
 // Optional vars (in wrangler.jsonc):
 //   - ISSUER                        : default "https://auth.precinct.cloud"
@@ -13,6 +19,9 @@
 const OTP_TTL_SECONDS = 600;
 const SEND_COOLDOWN_SECONDS = 55;
 const MAX_VERIFY_ATTEMPTS = 5;
+// How far a group-secret request's timestamp may be from the server clock.
+const GROUP_FETCH_SKEW_SECONDS = 300;
+const KID_RE = /^[a-z0-9-]{1,16}$/;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -119,12 +128,82 @@ async function sendEmailCode(env, email, code) {
   throw new Error('未配置发信密钥（请设置 RESEND_API_KEY 或 BREVO_API_KEY）');
 }
 
-async function signAttestation(env, att) {
+function attestationPayload(att) {
+  return `alcove-email-attest-v1|${att.issuer}|${att.email}|${att.accountKey}|${att.deviceId}|${att.devicePubKey}|${att.issuedAt}|${att.expiresAt}`;
+}
+
+async function signPayload(env, payload) {
   const pkcs8 = b64ToBytes(env.SIGNING_PRIVATE_KEY_PKCS8_B64);
   const key = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, false, ['sign']);
-  const payload = `alcove-email-attest-v1|${att.issuer}|${att.email}|${att.accountKey}|${att.deviceId}|${att.devicePubKey}|${att.issuedAt}|${att.expiresAt}`;
   const sig = await crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(payload));
   return bytesToB64(new Uint8Array(sig));
+}
+
+async function signAttestation(env, att) {
+  return signPayload(env, attestationPayload(att));
+}
+
+async function verifyEd25519(pubB64, sigB64, payload) {
+  try {
+    const pub = b64ToBytes(pubB64);
+    const sig = b64ToBytes(sigB64);
+    if (pub.length !== 32 || sig.length !== 64) return false;
+    const key = await crypto.subtle.importKey('raw', pub, { name: 'Ed25519' }, false, ['verify']);
+    return await crypto.subtle.verify('Ed25519', key, sig, new TextEncoder().encode(payload));
+  } catch {
+    return false;
+  }
+}
+
+// --- email account group secrets (services/signal/PROTOCOL.md §8.1) -------
+
+// Parses "<kid>:<base64>"; anything else (missing, short, malformed) is null,
+// and a null key means no group secret is issued: fail closed.
+export function parseGroupKey(raw) {
+  if (typeof raw !== 'string') return null;
+  const i = raw.indexOf(':');
+  if (i < 0) return null;
+  const kid = raw.slice(0, i).trim();
+  if (!KID_RE.test(kid)) return null;
+  let key;
+  try {
+    key = b64ToBytes(raw.slice(i + 1));
+  } catch {
+    return null;
+  }
+  if (key.length < 32) return null;
+  return { kid, key };
+}
+
+// S = HMAC-SHA256(K, "alcove-email-group/1" 0x00 kid 0x00 accountKey)
+export async function groupSecretFor(key, kid, accountKey) {
+  const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const msg = new TextEncoder().encode(`alcove-email-group/1\0${kid}\0${accountKey}`);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, msg));
+}
+
+export function groupGrantPayload(g) {
+  return `alcove-email-group-v1|${g.issuer}|${g.accountKey}|${g.deviceId}|${g.devicePubKey}|${g.kid}|${g.secretHash}|${g.issuedAt}`;
+}
+
+// The group secrets for accountKey, current key first, each with an issuer
+// signature binding it to this device like the attestation is. Empty when
+// GROUP_KEY is not configured.
+async function issueGroupSecrets(env, issuer, accountKey, deviceId, devicePubKey, now) {
+  const keys = [parseGroupKey(env.GROUP_KEY)];
+  if (keys[0]) keys.push(parseGroupKey(env.GROUP_KEY_PREVIOUS));
+  const out = [];
+  for (const k of keys) {
+    if (!k || out.some((o) => o.kid === k.kid)) continue;
+    const secret = await groupSecretFor(k.key, k.kid, accountKey);
+    const grant = { issuer, accountKey, deviceId, devicePubKey, kid: k.kid, secretHash: bytesToHex(await crypto.subtle.digest('SHA-256', secret)), issuedAt: now };
+    out.push({ kid: k.kid, secret: bytesToB64(secret), issuedAt: now, signature: await signPayload(env, groupGrantPayload(grant)) });
+  }
+  return out;
+}
+
+export function groupFetchPayload(issuer, deviceId, ts) {
+  return `alcove-email-group-fetch-v1|${issuer}|${deviceId}|${ts}`;
 }
 
 export default {
@@ -225,13 +304,45 @@ export default {
         expiresAt: now + ttl,
       };
       attestation.signature = await signAttestation(env, attestation);
+      const groupSecrets = await issueGroupSecrets(env, issuer, accountKey, deviceId, devicePubKey, now);
 
-      return json({
-        issuer,
-        email,
-        accountKey,
-        attestation,
-      });
+      const out = { issuer, email, accountKey, attestation };
+      // Older clients ignore the extra field.
+      if (groupSecrets.length) out.groupSecrets = groupSecrets;
+      return json(out);
+    }
+
+    // A device that already holds an attestation from this issuer gets (or
+    // refreshes, after a key rotation) its account's group secrets without a
+    // new code: it shows the attestation and signs a fresh timestamp with the
+    // device key the attestation names.
+    if (request.method === 'POST' && url.pathname === '/v1/email/group-secret') {
+      if (!parseGroupKey(env.GROUP_KEY)) {
+        return json({ error: 'group secrets not configured' }, 503);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: '无效的 JSON 请求' }, 400);
+      }
+      const att = body && body.attestation;
+      const ts = Number(body && body.ts);
+      if (!att || typeof att !== 'object' || !Number.isInteger(ts) || typeof body.signature !== 'string') {
+        return json({ error: 'bad request' }, 400);
+      }
+      const now = Math.floor(Date.now() / 1000);
+      const deny = () => json({ error: 'unauthorized' }, 401);
+      if (Math.abs(now - ts) > GROUP_FETCH_SKEW_SECONDS) return deny();
+      const fields = ['issuer', 'email', 'accountKey', 'deviceId', 'devicePubKey', 'signature'];
+      if (fields.some((f) => typeof att[f] !== 'string') || !Number.isInteger(att.issuedAt) || !Number.isInteger(att.expiresAt)) return deny();
+      if (att.issuer.replace(/\/+$/, '') !== issuer || att.expiresAt <= now) return deny();
+      if (!env.SIGNING_PUBLIC_KEY_B64 || !(await verifyEd25519(env.SIGNING_PUBLIC_KEY_B64, att.signature, attestationPayload(att)))) return deny();
+      if (att.accountKey !== (await accountKeyForEmail(issuer, normalizeEmail(att.email)))) return deny();
+      if (!(await verifyEd25519(att.devicePubKey, body.signature, groupFetchPayload(issuer, att.deviceId, ts)))) return deny();
+
+      const groupSecrets = await issueGroupSecrets(env, issuer, att.accountKey, att.deviceId, att.devicePubKey, now);
+      return json({ issuer, accountKey: att.accountKey, groupSecrets });
     }
 
     return json({ error: 'not found' }, 404);

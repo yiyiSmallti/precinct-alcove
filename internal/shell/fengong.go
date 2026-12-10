@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -95,14 +96,18 @@ func agentTask(e events.Entry) string {
 }
 
 // where is where a subagent runs: the task's device, and the model its
-// executor runs with, as the composer's model picker names it.
-func (s *Shell) where() string {
+// executor runs with, as the composer's model picker names it. An org's
+// workspace runs with what the org gives it: the personal default is not its
+// own, and is not named here.
+func (s *Shell) where(v *wsView) string {
 	var parts []string
 	if d := s.taskDevice(); d != "" {
 		parts = append(parts, d)
 	}
-	if m := s.taskModel(); m != "" {
-		parts = append(parts, m)
+	if v == nil || v.ws.OwnerName() == workspace.Personal {
+		if m := s.taskModel(); m != "" {
+			parts = append(parts, m)
+		}
 	}
 	return strings.Join(parts, " · ")
 }
@@ -177,12 +182,18 @@ func (s *Shell) taskSide(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 	s.refreshPR(v, tk)
 	agents := subagents(tk)
 	if len(agents) == 0 || !s.fengongInline(c, v, tk) {
-		s.prPanel(c, pal, v, tk, body)
+		s.taskRail(c, pal, v, tk, body)
 		return
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
 		ui.Column(c).Key("fengong").Width(fengongW).Shrink(0).MinHeight(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+			// 浏览全部文件 in the 改动 section shows the tree in this rail too,
+			// where the task rail has no room.
+			if tk.railFiles {
+				s.railFiles(c, pal, v, tk)
+				return
+			}
 			s.fengongBody(c, pal, v, tk, agents)
 		})
 	})
@@ -255,6 +266,11 @@ func (s *Shell) fengongBody(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				s.prCard(c, pal, v, tk)
 			})
 		}
+		// The changes stay reachable while the 分工 rail takes the side, and so
+		// does the tree: a task that changed nothing yet keeps the way to it.
+		ui.Column(c).Key("fengong-changes").Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+			railSection(c, pal, func() { s.railChanges(c, pal, v, tk) })
+		})
 	})
 }
 
@@ -281,7 +297,13 @@ func (s *Shell) fengongRoot(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				ui.Text(c, "已用 "+elapsedWords(taskElapsed(tk))).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
 			})
 			if st, ok := s.statusOf(v, tk); ok {
-				statusTag(c, pal, st.mark, st.word)
+				word := st.word
+				if st.mark == markWait {
+					// The task's row in the sidebar already says 等你确认: the
+					// rail says the same wait another way.
+					word = "在等你"
+				}
+				statusTag(c, pal, st.mark, word)
 			}
 		})
 	})
@@ -349,7 +371,7 @@ func (s *Shell) fengongCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			}
 			ui.Text(c, agentDoing(*e)).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
-		if where := s.where(); where != "" {
+		if where := s.where(v); where != "" {
 			ui.Text(c, where).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		}
 		if open {

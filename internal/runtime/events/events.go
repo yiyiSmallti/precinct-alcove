@@ -52,7 +52,9 @@ type Entry struct {
 	// it), a tool call whose arguments the model is still writing, or a
 	// compaction still under way.
 	Streaming bool `json:"-"`
-	// Tool calls only.
+	// Tool calls only. CallID is the runtime's id of the call, kept in a
+	// snapshot so that a restored session finds its calls by it again.
+	CallID   string `json:"callId,omitempty"`
 	ToolName string `json:"toolName,omitempty"`
 	Args     string `json:"args,omitempty"`
 	Result   string `json:"result,omitempty"`
@@ -692,6 +694,7 @@ func (s *Session) streamCall(key, id, name, delta string) {
 	}
 	if id != "" && s.tools[id] == nil {
 		s.tools[id] = en
+		en.CallID = id
 	}
 	if name != "" {
 		en.ToolName = name
@@ -833,7 +836,7 @@ func firstMessage(v any) string {
 func (s *Session) tool(id, name, args string) *Entry {
 	t := s.tools[id]
 	if t == nil {
-		t = &Entry{Kind: Tool}
+		t = &Entry{Kind: Tool, CallID: id}
 		s.add(t)
 		s.tools[id] = t
 	}
@@ -1007,6 +1010,15 @@ func (s *Session) RestoreLive(snap Snapshot) {
 	for i := range snap.Entries {
 		e := snap.Entries[i]
 		s.add(&e)
+		s.restoreCall(&e)
+	}
+}
+
+// restoreCall finds a restored tool call by its id again, as Call does for
+// one that came live.
+func (s *Session) restoreCall(e *Entry) {
+	if e.Kind == Tool && e.CallID != "" && s.tools[e.CallID] == nil {
+		s.tools[e.CallID] = e
 	}
 }
 
@@ -1030,6 +1042,7 @@ func (s *Session) Restore(snap Snapshot) {
 			e.AgentStatus = "stopped"
 		}
 		s.add(&e)
+		s.restoreCall(&e)
 	}
 }
 

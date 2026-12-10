@@ -159,11 +159,55 @@ func (s *Shell) firstSlip() any {
 func (s *Shell) answerTarget() {
 	switch x := s.slipTarget.(type) {
 	case *approval:
+		// The line the conversation keeps of the choice, as its buttons do.
+		s.chooseApproval(x, "允许")
 		answer(x, alrt.AllowedOnce)
 	case *question:
 		submitAnswers(x)
 	}
 	s.slipTarget = nil
+}
+
+// chooseApproval records the answer given on an approval away from its
+// buttons (⌘↵, the terminal's card), found by its session.
+func (s *Shell) chooseApproval(a *approval, choice string) {
+	v, tk := s.taskForSession(a.req.SessionID)
+	if tk == nil {
+		return
+	}
+	var cmd, what string
+	switch {
+	case a.term != nil:
+		// A terminal's request names no call of the session: what it runs is
+		// in the hook that asked.
+		args := string(a.term.input)
+		if c := firstString(args, "command", "cmd"); c != "" {
+			cmd = c
+		} else {
+			what = toolSummary(args)
+		}
+	default:
+		// The call by the id the runtime gave it, never by an entry's key.
+		if call := tk.session.Call(a.req.CallID); call != nil {
+			if c := firstString(call.Args, "command", "cmd"); c != "" {
+				cmd = c
+			} else {
+				what = toolSummary(call.Args)
+			}
+		}
+	}
+	s.decide(v, tk, a, choice, cmd, what)
+}
+
+// taskForSession finds the workspace's task for a session id: its own, or the
+// task whose subagent it is, as a slip's buttons find it.
+func (s *Shell) taskForSession(sid string) (*wsView, *taskView) {
+	for _, v := range s.views {
+		if tk, _, ok := v.owner(sid); ok {
+			return v, tk
+		}
+	}
+	return nil, nil
 }
 
 // keyTip is a slip button's tooltip: its label, with ⌘↵ on the slip the
