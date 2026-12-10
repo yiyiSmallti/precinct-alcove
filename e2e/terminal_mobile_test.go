@@ -129,6 +129,8 @@ type termProbeOut struct {
 	CancelCode        int        `json:"cancelCode"`
 	ApproveCode       int        `json:"approveCode"`
 	QuestionCode      int        `json:"questionCode"`
+	InputCode         int        `json:"inputCode"`
+	ResumeCode        int        `json:"resumeCode"`
 	BusyAfter         bool       `json:"busyAfter"`
 	ReloadBusy        bool       `json:"reloadBusy"`
 	LegacyBusy        bool       `json:"legacyBusy"`
@@ -573,32 +575,42 @@ func TestMobileTerminalSessions(t *testing.T) {
 			}
 		}
 	}
-	// Unblock fake claude by switching to terminal view and typing a key on desktop.
-	_ = tt.Click("切到终端视图")
-	tt.Frame()
-	if err == nil {
-		// Re-focus desktop terminal or send key via desktop UI: open a fresh session or send newline.
-		// Press Enter in the desktop UI tester to unblock `<-in` in faketerm.
-		tt.Key(0, ui.KeyEnter)
-		tt.Frame()
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			tt.Frame()
-			done := false
-			for _, info := range sh.RemoteTerminalInfos() {
-				if info.SessionID == claudeSID && !info.NeedsTerminal && info.Status == "idle" {
-					done = true
-				}
+	// The phone answers the prompt itself: Enter typed on its terminal
+	// view reaches the program and the session is idle again.
+	unblocked := func() bool {
+		for _, info := range sh.RemoteTerminalInfos() {
+			if info.SessionID == claudeSID && !info.NeedsTerminal && info.Status == "idle" {
+				return true
 			}
-			if done {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
 		}
+		return false
+	}
+	waitUnblocked := func() bool {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			tt.Frame()
+			if unblocked() {
+				return true
+			}
+		}
+		return false
+	}
+	if err == nil {
+		if _, inErr := runTermProbe(ctx, bin, phoneState, "term-input", "--workspace", wsID, "--session", claudeSID, "--key", "enter"); inErr != nil {
+			err = fmt.Errorf("phone input: %w", inErr)
+		} else if !waitUnblocked() {
+			err = errors.New("Enter typed on the phone did not unblock the waiting TUI")
+		}
+	}
+	if !unblocked() {
+		// Unblock on the desktop so the steps after still run.
+		_ = tt.Click("切到终端视图")
+		tt.Frame()
+		tt.Key(0, ui.KeyEnter)
+		waitUnblocked()
 		_ = tt.Click("切到对话视图")
 		tt.Frame()
 	}
-	r.step("7. TUI 等人操作时手机收到 needsTerminal 并拦截发消息，切到原样画面可见提示", err, "")
+	r.step("7. TUI 等人操作时手机收到 needsTerminal 并拦截发消息，原样画面可见提示，手机按回车即可继续", err, "")
 
 	// 8. Read-only phone enforcement: can read snapshot, transcript, and Mirror, cannot send/stop/approve/answer.
 	if err := desk.Mesh.SetPeerRole(paired.PhoneID, mesh.RoleReadOnly); err != nil {
@@ -616,9 +628,11 @@ func TestMobileTerminalSessions(t *testing.T) {
 		case roOut.SendCode != -32041 || roOut.CancelCode != -32041 || roOut.ApproveCode != -32041 || roOut.QuestionCode != -32041:
 			err = fmt.Errorf("read-only rejection codes: send=%d cancel=%d approve=%d question=%d (want -32041)",
 				roOut.SendCode, roOut.CancelCode, roOut.ApproveCode, roOut.QuestionCode)
+		case roOut.InputCode != -32041 || roOut.ResumeCode != -32041:
+			err = fmt.Errorf("read-only rejection codes: input=%d resume=%d (want -32041)", roOut.InputCode, roOut.ResumeCode)
 		}
 	}
-	r.step("8. 只读手机能看对话与原样终端画面，发消息/停止/审批/回答均被 -32041 拒绝", err, "")
+	r.step("8. 只读手机能看对话与原样终端画面，发消息/停止/审批/回答/终端输入/继续均被 -32041 拒绝", err, "")
 	// Restore full role for exit test.
 	_ = desk.Mesh.SetPeerRole(paired.PhoneID, mesh.RoleFull)
 
@@ -667,6 +681,24 @@ func TestMobileTerminalSessions(t *testing.T) {
 	}
 	r.step("9. 终端退出后手机收到已退出状态，history.vt 还没存完（e2e 推迟保存）也能一次读到终端最后画面，之后照常存盘", err,
 		fmt.Sprintf("保存推迟 %v", saveDelay))
+
+	// 9b. The phone opens the exited session again, as the window's 继续
+	// button does, and can type into it once it runs.
+	resumeOut, err := runTermProbe(ctx, bin, phoneState, "term-resume", "--workspace", wsID, "--session", claudeSID)
+	if err == nil && !resumeOut.Alive {
+		err = errors.New("session not alive after the phone resumed it")
+	}
+	if err == nil {
+		ready := false
+		for deadline := time.Now().Add(15 * time.Second); !ready && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			tt.Frame()
+			for _, info := range sh.RemoteTerminalInfos() {
+				ready = ready || info.SessionID == claudeSID && info.Alive && info.Ready
+			}
+		}
+		_, err = runTermProbe(ctx, bin, phoneState, "term-send", "--workspace", wsID, "--session", claudeSID, "--text", "继续之后")
+	}
+	r.step("9b. 已退出的终端会话可在手机上点「继续」重开，重开后可照常发消息", err, "")
 
 	// 10. Codex terminal session on mobile.
 	codexSID, err := openTerminal("Codex")
@@ -821,4 +853,44 @@ func TestMobileTerminalSessions(t *testing.T) {
 		}
 	}
 	r.step("11. 经盲转发中继收发终端消息与 Mirror VT 画面，中继全程不可见明文", err, relayDetail)
+}
+
+// TestMobileTerminalKeys checks the bytes the phone's shell keyboard sends,
+// as a terminal would under the modes the program set (cursor keys,
+// bracketed paste, the Kitty keyboard protocol), and back after they reset.
+func TestMobileTerminalKeys(t *testing.T) {
+	bin := os.Getenv("ALCOVE_E2E_MOBILE_PROBE")
+	if bin == "" {
+		bin = filepath.Join("..", "mobile", "AlcoveKit", ".build", "debug", "alcove-mobile-probe")
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Skip("set ALCOVE_E2E_MOBILE_PROBE (or run `swift build` in mobile/AlcoveKit)")
+	}
+	encode := func(args ...string) []string {
+		t.Helper()
+		out, err := exec.Command(bin, append([]string{"--state", t.TempDir(), "term-encode"}, args...)...).Output()
+		if err != nil {
+			t.Fatalf("term-encode %v: %v", args, err)
+		}
+		var r struct{ Hex []string }
+		if err := json.Unmarshal(out, &r); err != nil {
+			t.Fatalf("term-encode %v: %v (%s)", args, err, out)
+		}
+		return r.Hex
+	}
+	check := func(name string, got, want []string) {
+		t.Helper()
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("%s: got %v, want %v", name, got, want)
+		}
+	}
+	keys := []string{"--key", "up", "--key", "up+ctrl", "--key", "escape", "--key", "tab+shift", "--key", "backspace", "--key", "enter+alt",
+		"--char", "c+ctrl", "--char", "b+alt", "--char", "你", "--paste", "a\nb"}
+	check("plain", encode(keys...), []string{"1b5b41", "1b5b313b3541", "1b", "1b5b5a", "7f", "1b0d", "03", "1b62", "e4bda0", "610d62"})
+	on := []string{"--feed", `\e[?1h\e[?2004h\e[=1;1u`}
+	check("modes on", encode(append(on, keys...)...),
+		[]string{"1b4f41", "1b5b313b3541", "1b5b323775", "1b5b5a", "7f", "1b5b31333b3375", "1b5b39393b3575", "1b5b39383b3375", "e4bda0", "1b5b3230307e610d621b5b3230317e"})
+	check("modes reset", encode(append([]string{"--feed", `\e[?1h\e[?2004h\e[=1;1u\e[?1l\e[?2004l\e[=0;1u`}, keys...)...),
+		[]string{"1b5b41", "1b5b313b3541", "1b", "1b5b5a", "7f", "1b0d", "03", "1b62", "e4bda0", "610d62"})
+	check("paste drops ESC", encode("--feed", `\e[?2004h`, "--paste", "x\x1b[201~y"), []string{"1b5b3230307e785b3230317e791b5b3230317e"})
 }

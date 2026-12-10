@@ -1161,6 +1161,18 @@ func (h *HostTerminals) Input(sessionID string, data []byte) error {
 	return nil
 }
 
+var _ TerminalController = (*HostTerminals)(nil)
+
+// RemoteTerminalInput implements TerminalController.
+func (h *HostTerminals) RemoteTerminalInput(_, sessionID string, data []byte) error {
+	return h.Input(sessionID, data)
+}
+
+// RemoteTerminalResume implements TerminalController.
+func (h *HostTerminals) RemoteTerminalResume(ctx context.Context, wsID, sessionID string) error {
+	return h.Resume(ctx, wsID, sessionID)
+}
+
 // RemoteTerminalStop implements TerminalHost: hangs the program up.
 func (h *HostTerminals) RemoteTerminalStop(_ context.Context, _, sessionID string) (bool, error) {
 	t := h.running(sessionID)
