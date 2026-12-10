@@ -460,12 +460,8 @@ public struct DesktopSettings: Sendable, Equatable {
     public var reasoningEffort: String { raw["reasoningEffort"].string }
     /// The runtime kind of new conversations; "" is Index.
     public var defaultRuntime: String { raw["defaultRuntime"].string }
-    /// The tier new tasks get: its saved default, never 完全放行
-    /// (app.DefaultPermission).
-    public var defaultPermission: String {
-        let t = Permission.norm(raw["defaultPermission"].string)
-        return t == Permission.full ? Permission.workspace : t
-    }
+    /// The tier new tasks get: its saved default (app.DefaultPermission).
+    public var defaultPermission: String { Permission.norm(raw["defaultPermission"].string) }
     public var compactionOff: Bool { raw["compaction"]["off"].bool }
     /// Percent of the window; 0 is the desktop's default (80).
     public var compactionThreshold: Int { raw["compaction"]["threshold"].int }

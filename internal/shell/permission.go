@@ -19,10 +19,7 @@ import (
 
 // defaultPermission is the tier new tasks get on this device.
 func (s *Shell) defaultPermission() string {
-	if t := permission.Norm(s.settings.DefaultPermission); t != permission.Full {
-		return t
-	}
-	return permission.Workspace
+	return permission.Norm(s.settings.DefaultPermission)
 }
 
 // taskPermission is a task's tier; a draft's when tk is nil.
@@ -222,23 +219,48 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 }
 
 // permissionSettings is the 新任务的默认权限 row of the settings page.
+// Making 完全放行 the default asks once more, as raising a task to it does.
 func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "权限", func() {
 		prefRow(c, pal, "新任务的默认权限", "", func() {
 			cur := s.defaultPermission()
+			t := c.Theme()
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(6).Wrap().Children(func() {
-					for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace} {
-						b := button(c, btnGhost, permission.Labels[tier])
+					for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace, permission.Full} {
+						b := button(c, btnGhost, permission.Labels[tier]).Key("perm-default-" + tier)
 						if tier == cur {
 							// The chosen tier reads at a glance.
-							b.Background(c.Theme().Accent.Alpha(0.14)).Border(1, c.Theme().Accent.Alpha(0.5)).TextColor(c.Theme().Accent)
+							tint := t.Accent
+							if tier == permission.Full {
+								tint = t.Danger
+							}
+							b.Background(tint.Alpha(0.14)).Border(1, tint.Alpha(0.5)).TextColor(tint)
 						}
 						if b.Clicked() && tier != cur {
-							s.saveDefaultPermission(tier)
+							s.confirmDefaultFull = tier == permission.Full
+							if !s.confirmDefaultFull {
+								s.saveDefaultPermission(tier)
+							}
 						}
 					}
 				})
+				if s.confirmDefaultFull {
+					ui.Row(c).Key("perm-default-full-bar").Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(radL).
+						Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, "新任务默认「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
+							ui.Text(c, "之后新建的任务"+permission.Hints[permission.Full]+"；插件发起的任务也能要这一档。").FontSize(12).TextColor(pal.subtle)
+						})
+						if button(c, btnSecondary, "取消").Key("perm-default-full-cancel").Clicked() {
+							s.confirmDefaultFull = false
+						}
+						if button(c, btnDanger, "确认").Key("perm-default-full").Clicked() {
+							s.confirmDefaultFull = false
+							s.saveDefaultPermission(permission.Full)
+						}
+					})
+				}
 				ui.Text(c, permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
 			})
 		})

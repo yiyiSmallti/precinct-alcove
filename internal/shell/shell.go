@@ -67,7 +67,10 @@ type Shell struct {
 	preparing     bool   // 最近会话's workspace is being added on first start
 	scratchBusy   bool   // 最近会话 is moving to another folder
 	diagBusy      bool
-	diagStatus    string
+	// confirmDefaultFull is set while making 完全放行 the default for new
+	// tasks waits for the user's confirmation.
+	confirmDefaultFull bool
+	diagStatus         string
 	// inboxSaves counts conversation views still being written, so tests can
 	// wait for them before their data directory goes.
 	inboxSaves sync.WaitGroup
