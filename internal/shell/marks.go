@@ -185,7 +185,7 @@ func (s *Shell) indexLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 			ui.Text(c, now).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if effort != "" && mode != sparkWait {
-				ui.Text(c, "思考 "+effort).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(0)
+				ui.Text(c, "思考强度 "+effort).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(0)
 			}
 		})
 	})

@@ -57,11 +57,11 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		} else {
 			wsTile(c, pal, initial(name), 22)
 		}
-		ui.Text(c, name).FontSize(14).Bold().SingleLine().Shrink(0)
+		// The folder is the workspace's name; its path is for the curious.
+		ui.Text(c, name).FontSize(14).Bold().SingleLine().Shrink(0).Tooltip(shortDir(v.ws.Dir))
 		if v.ws.OwnerName() != workspace.Personal {
 			tag(c, pal, "组织")
 		}
-		ui.Text(c, shortDir(v.ws.Dir)).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		s.homePanelToggle(c, pal, v)
 		s.browserToggle(c, pal, v)
@@ -75,7 +75,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 						ui.Column(c).Gap(10).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
 							display(c, pal, "要做什么？", 32)
 							where := "在「" + name + "」里"
-							ui.Text(c, "描述一个任务，Alcove 会"+where+"动手完成；越界的操作会先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(520).LineHeight(1.5)
+							ui.Text(c, "描述一个任务，Alcove 会"+where+"完成，越界前先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(600).LineHeight(1.5)
 							s.waitingHere(c, pal, v)
 						})
 					})

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -139,6 +140,51 @@ func TestSettingsAddCredential(t *testing.T) {
 	// credential; the model it does not state one for keeps the catalog's.
 	if !tt.HasText("上下文 96K（服务返回） · 可调思考强度") || !tt.HasText("上下文 1M · 可调思考强度") {
 		t.Errorf("reported window not shown: %v", tt.Texts())
+	}
+}
+
+// A local gateway that checks no key: the custom endpoint saves without
+// one, nothing goes to the keychain, and the runtime still gets a key.
+// A listed service keeps requiring its key, and the form says what is left.
+func TestSettingsAddKeylessGateway(t *testing.T) {
+	s, _ := newShell(t)
+	tt := ui.NewTester(s.View, 1100, 1100) // the custom form runs past 760
+	tt.Frame()
+	tt.Click("模型")
+	tt.Frame()
+	if err := tt.Click("DeepSeek"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("还要填：名称、API key") {
+		t.Fatalf("listed service does not ask for its key: %v", tt.Texts())
+	}
+	if err := tt.Click("自定义（兼容接口）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("还要填：名称、接口地址、模型") || !tt.HasText("只存在系统凭据库里。本地网关不验 key 时可以留空。") {
+		t.Fatalf("custom form does not say what is left: %v", tt.Texts())
+	}
+	s.mu.Lock()
+	s.form.label, s.form.baseURL, s.form.model = "本地网关", "http://127.0.0.1:3425/v1", "deepseek-flash"
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return len(s.creds) == 1 })
+	id := s.creds[0].ID
+	if _, err := s.App.Creds.Secrets.Get("credential/" + id); !errors.Is(err, credentials.ErrNotFound) {
+		t.Errorf("keychain entry for a keyless gateway: %v", err)
+	}
+	_, _, env, err := s.App.Creds.LaunchEnv(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := credentials.ProviderOf(credentials.Custom)
+	if !slices.Contains(env, p.KeyEnv+"=alcove-no-key") {
+		t.Errorf("runtime env has no key: %v", env)
 	}
 }
 

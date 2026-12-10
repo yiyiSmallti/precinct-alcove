@@ -655,7 +655,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					if mode == "steer" {
 						t.dropSteering(text)
 					}
-					t.err = "创建 worktree 失败：" + describe(werr)
+					t.err = "创建独立副本失败：" + describe(werr)
 					t.wantWorktree = true // a resend retries the worktree
 					restore()
 				})

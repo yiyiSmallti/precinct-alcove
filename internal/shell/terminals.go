@@ -501,7 +501,7 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 		if worktree && wsRec.OwnerName() == workspace.Personal {
 			wt, err := s.App.PrepareWorktree(&wsRec, id)
 			if err != nil {
-				fail("创建 worktree 失败：" + describe(err))
+				fail("创建独立副本失败：" + describe(err))
 				return
 			}
 			s.post(func() {

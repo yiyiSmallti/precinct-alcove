@@ -30,9 +30,10 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 	case ts.term == nil:
 		return markRest, "未启动"
 	case v.waiting(tk):
-		return markWait, "等你处理"
+		st := v.waitingStatus(tk)
+		return st.mark, st.word
 	case tk.session.Running():
-		return markRun, "运行中"
+		return markRun, wordRunning
 	}
 	return markDone, "空闲"
 }
@@ -588,7 +589,7 @@ func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
 					v.wtReason = err.Error()
 				}
 			}
-			if sm.Item("新建 worktree").Checked(v.draftWorktree && v.wtReason == "").Disabled(v.wtReason != "").Chosen() {
+			if sm.Item("新建独立副本").Checked(v.draftWorktree && v.wtReason == "").Disabled(v.wtReason != "").Chosen() {
 				v.draftWorktree = !v.draftWorktree
 			}
 		}
