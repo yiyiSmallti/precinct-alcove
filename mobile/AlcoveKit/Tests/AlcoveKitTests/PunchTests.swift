@@ -181,4 +181,65 @@ final class PunchTests: XCTestCase {
         XCTAssertTrue(RelayClosed(code: "rate_limited").errorDescription!.contains("太快"))
         XCTAssertEqual(TransportKind.alcoveRelay("wss://x").label, "经 Alcove 中继（端到端加密）")
     }
+
+    /// PROTOCOL.md §12: the account group's derivations, list proof and
+    /// card; forged cards are refused.
+    func testAccountGroup() throws {
+        let k = AccountGroup.Keys(secret: Data(repeating: 0x42, count: 32))
+        func hx(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
+        XCTAssertEqual(k.gid, "fa842a9b657ac16e3783caea0a799378591c87148329120da2611a6c4717fc52")
+        XCTAssertEqual(hx(k.groupKey), "46a5c777599b58c57e5cf4baab05349384adc187a85cc6ac660668d9daece472")
+        XCTAssertEqual(hx(k.sealKey), "4985842dc1b1ede5b9cc47fc77093155338ca2a92da553a1fe213db20ec8535e")
+        XCTAssertEqual(hx(k.listProof(nonce: Data(repeating: 0xaa, count: 32))), "7d70750c866e862336fc3d04a1c3da3eda60175fc1a0ca74c51044439476cb6e")
+        let rid = "45bddbe59a62759eb793529c824578ad433a2d76bf89bb3b8b65e27b9cdc4859"
+        let card = Data(base64Encoded: "DAwMDAwMDAwMDAwModbl8oy+n0LjlBVKZ3+Habr8zgQiaBIL4lDFFQWLU0/fTjDrB05lFBr7MhE4lRzuv/JbyECpqMX+zurpMWu0V/UWGpJ8se+6YrrTtlsOSUIXwjsnTKrPBSiGw5tMnGcMpYLx1OyB07p8Moga7xYCkMpznQNu98juwhLVwPtReVlx4O0fs0i/kotNPC2vk4TF3ZGPVv9QHuS3RkYU9wk=")!
+        let m = try XCTUnwrap(k.openCard(rid: rid, sealed: card))
+        XCTAssertEqual(m.name, "Studio Mac")
+        XCTAssertEqual(m.deviceID, "3f2a9c1e5b7d40a8b6e1c2d3f4a5b6c7")
+        // Moved to another rid, or opened under another secret: refused.
+        XCTAssertNil(k.openCard(rid: String(repeating: "0", count: 64), sealed: card))
+        XCTAssertNil(AccountGroup.Keys(secret: Data(repeating: 0x43, count: 32)).openCard(rid: rid, sealed: card))
+        var bad = card; bad[bad.count - 1] ^= 1
+        XCTAssertNil(k.openCard(rid: rid, sealed: bad))
+        XCTAssertEqual(AccountGroup.endpoint("https://s.example.com/", gid: k.gid)?.absoluteString,
+                       "wss://s.example.com/v1/group?gid=\(k.gid)")
+    }
+
+    /// The phone's account claim and account MAC match Go's
+    /// auth.claimPayload and crypto.computeAccountMAC (vectors from Go).
+    func testAccountClaim() throws {
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(count: 32))
+        let local = DeviceIdentity(deviceID: "ph0ne", deviceName: "p", signingKey: key)
+        let akey = "905ebc8e3bae7b004dd036f344ed0bc7989a0e7d9c02e1b90cfc05f7fc570a7e"
+        let v = AccountGrant.Voucher(accountKey: akey, deviceId: "ph0ne", devicePubKey: local.publicKey.base64EncodedString(),
+                                     voucherId: "desk", voucherKey: "", issuedAt: "2025-12-10T08:00:00Z", signature: "")
+        let g = AccountGrant(granted: true, provider: "github", issuer: "https://github.com", subject: "583231",
+                             display: "u", accountKey: akey, secret: Data(count: 32), voucher: v)
+        let desk = TrustedDesktop(deviceID: "desk", deviceName: "Studio", publicKey: Data(count: 32), fingerprint: "",
+                                  safetyNumber: "", directAddrs: [], relayAddr: nil, signalURL: "https://s.example.com",
+                                  pairedAt: Date(), lastSeen: nil)
+        let a = try XCTUnwrap(PhoneAccount(g, from: desk, local: local))
+        XCTAssertEqual(a.signalURL, "https://s.example.com")
+        // A grant made for another phone, or by another desktop, is refused.
+        XCTAssertNil(PhoneAccount(g, from: desk, local: DeviceIdentity.generate(name: "x")))
+        var other = desk; other.deviceID = "else"
+        XCTAssertNil(PhoneAccount(g, from: other, local: local))
+
+        let c = try AccountClaim.sign(a, local: local, at: Date(timeIntervalSince1970: 1765353600.7))
+        XCTAssertEqual(c.issuedAt, "2025-12-10T08:00:00Z")
+        let want = "alcove-claim-v1|github|https://github.com|583231|\(akey)|ph0ne|O2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2ik=|1765353600"
+        let payload = AccountClaim.payload([a.provider, a.issuer, a.subject, a.accountKey, "ph0ne", c.devicePubKey], unix: 1765353600)
+        XCTAssertEqual(String(decoding: payload, as: UTF8.self), want)
+        XCTAssertTrue(key.publicKey.isValidSignature(try XCTUnwrap(Data(base64Encoded: c.signature)), for: payload))
+        // Go's own signature over the same payload verifies too.
+        XCTAssertTrue(key.publicKey.isValidSignature(Data(base64Encoded: "TuTkDKeNp2buguvSKjnqpA6ZlIg+Z9TvrMgXZk/mI8BYdgZt2iKWYKq1LTJUseeR+zn5USJR1eoeuOpmxMToBA==")!, for: payload))
+        let v2 = AccountClaim.payload(["github", "https://a|b", "583231", "ea24bd66a4565360434e0241ceb5a4d297c03f3ac3a26cffcf204ff2f499fa6c", "ph0ne", c.devicePubKey], unix: 1765353600)
+        XCTAssertEqual(String(decoding: v2, as: UTF8.self),
+                       "alcove-claim-v2|6:github11:https://a|b6:58323164:ea24bd66a4565360434e0241ceb5a4d297c03f3ac3a26cffcf204ff2f499fa6c5:ph0ne44:O2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2ik=1765353600")
+        XCTAssertEqual(E2EE.accountMAC(Data(count: 32), role: "client", transcript: Data([1, 2, 3])).map { String(format: "%02x", $0) }.joined(),
+                       "3556c70323e133b362e3c677d050faa56b638758ec7e718a0eb6feda733c1e8a")
+        // The claim goes out as auth.SignedAccountClaim's JSON.
+        let o = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(c)) as? [String: Any])
+        XCTAssertEqual(Set(o.keys), ["provider", "issuer", "subject", "display", "accountKey", "deviceId", "devicePubKey", "issuedAt", "signature", "voucher"])
+    }
 }

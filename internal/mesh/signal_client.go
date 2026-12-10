@@ -102,6 +102,9 @@ type PunchStatus struct {
 	// Network notes a proxy's TUN mode in the way, and whether punching
 	// gets around it, in the user's words ("" when there is none).
 	Network string
+	// Group says whether this desktop is listed in its account's group,
+	// in the user's words ("" when there is nothing to say).
+	Group string
 }
 
 // wsConn is a signaling WebSocket: JSON text frames, one writer at a time.
@@ -278,6 +281,8 @@ func (m *Manager) signalOnce(ctx context.Context, run *punchRun, keys signalKeys
 		return &signalCodeError{code: "unexpected_" + reg.T}
 	}
 	m.setPunchState(run, "registered", "")
+	// The account group is joined anew on every registration (§8.3).
+	m.sendGroup(ws, keys)
 	go func() {
 		t := time.NewTicker(signalPingEvery)
 		defer t.Stop()
@@ -303,6 +308,8 @@ func (m *Manager) signalOnce(ctx context.Context, run *punchRun, keys signalKeys
 			go m.answerOffer(ctx, ws, keys, run, msg)
 		case "relay":
 			go m.acceptRelay(ctx, run, keys, msg)
+		case "grouped":
+			m.groupReply(msg)
 		case "error":
 			return &signalCodeError{code: msg.Code}
 		}
@@ -500,6 +507,9 @@ type punchState struct {
 	// listenLoopback: the mesh listens on loopback only (tests, a desktop
 	// kept to itself), and so does the punch socket.
 	listenLoopback bool
+	// group is the account group state of the running registration:
+	// "", "listing", "listed", "conflict", "full" or "failed".
+	group string
 }
 
 // punchRun is one period of being on: the socket, the registration loop,
@@ -573,6 +583,7 @@ func (m *Manager) PunchStatus() PunchStatus {
 		sock := m.punch.running.sock
 		st.Port = int(sock.port())
 		st.Network = sock.path.note(sock.bound)
+		st.Group = groupNote(m.punch.group)
 	}
 	return st
 }
@@ -666,6 +677,7 @@ func (m *Manager) syncPunch() {
 	}
 	m.punch.running = run
 	m.punch.status = PunchStatus{State: "connecting"}
+	m.punch.group = ""
 	m.mu.Unlock()
 	switch {
 	case sock.path.Tunnel != "" && sock.bound:
