@@ -1,0 +1,52 @@
+name: signal
+
+# The hole-punching coordination service in services/signal/ (a Worker plus a
+# Durable Object, services/signal/wrangler.jsonc) at wss://signal.precinct.cloud.
+# It only swaps address lists between a phone and a desktop; see
+# services/signal/PROTOCOL.md. Alcove uses it only when the user turns it on.
+#
+# Pull requests that touch it run the type check and tests. Pushes to main
+# also publish it.
+#
+# Secrets (the same ones site.yml uses):
+#   CLOUDFLARE_API_TOKEN   an API token from the "Edit Cloudflare Workers" template,
+#                          limited to this account and the zone precinct.cloud
+#   CLOUDFLARE_ACCOUNT_ID  the account the Worker is in
+on:
+  push:
+    branches: [main]
+    paths: ['services/signal/**', '.github/workflows/signal.yml']
+  pull_request:
+    paths: ['services/signal/**', '.github/workflows/signal.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signal-${{ github.event_name == 'pull_request' && github.head_ref || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/signal
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: services/signal/.node-version
+          cache: npm
+          cache-dependency-path: services/signal/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Publish to Cloudflare
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --message "$GITHUB_SHA"
