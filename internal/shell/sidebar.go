@@ -400,6 +400,9 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if !sel {
 			txt.TextColor(t.Text.Alpha(0.86))
 		}
+		if s.readOnly(tk) {
+			ui.Text(c, wordReadOnly).FontSize(10.5).TextColor(pal.subtle).Shrink(0)
+		}
 		logo := s.localAgent(tk) != ""
 		switch {
 		case waiting:

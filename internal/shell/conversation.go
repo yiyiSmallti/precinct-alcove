@@ -139,7 +139,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	sess := tk.session
 	running := sess.Running() || tk.starting
-	readOnly := tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
+	readOnly := s.readOnly(tk)
 	as, qs := v.pending(tk)
 	short := endedShort(sess)
 	titleBar(c, pal, func() {

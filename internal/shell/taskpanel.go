@@ -132,6 +132,7 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 			if v != nil {
 				if tk := v.tasks[meta.ID]; tk != nil {
 					row.running = tk.session.Running() || tk.starting
+					row.readOnly = s.readOnly(tk)
 					if st, ok := s.statusOf(v, tk); ok && st.mark != markDone {
 						row.mark, row.state, row.waiting = st.mark, st.word, st.mark == markWait
 					}
@@ -183,6 +184,7 @@ type panelBuiltinRow struct {
 	program, state string
 	mark           mark
 	updated        time.Time
+	readOnly       bool
 }
 
 // tasksView is the panel page: a line of what is at work and waiting, the
@@ -415,6 +417,9 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			statusPill(c, pal, markRun, wordRunning)
 		case row.state != "":
 			statusPill(c, pal, row.mark, row.state)
+		}
+		if row.readOnly {
+			tag(c, pal, wordReadOnly)
 		}
 	})
 	if card.Clicked() {

@@ -24,6 +24,14 @@ func (v *wsView) waitingStatus(tk *taskView) taskStatus {
 	return taskStatus{markWait, "等你" + v.waitWord(tk)}
 }
 
+// readOnly is a task whose runtime cannot run here: the legacy runtime is
+// gone, so its transcript still reads but nothing new goes in. It is not a
+// state of its own: the task keeps the state it ended in, and 只读 is drawn
+// beside it where the task is listed.
+func (s *Shell) readOnly(tk *taskView) bool {
+	return tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
+}
+
 // statusOf is a built-in task's status, most pressing first: waiting on
 // the user, then failed, running, stopped and done.
 func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
@@ -31,8 +39,6 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 	short := endedShort(sess)
 	as, qs := v.pending(tk)
 	switch {
-	case tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady:
-		return taskStatus{markRest, wordReadOnly}, true
 	case len(as)+len(qs) > 0 || v.waiting(tk):
 		return v.waitingStatus(tk), true
 	case tk.err != "":
