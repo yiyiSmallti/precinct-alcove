@@ -308,6 +308,27 @@ func panelGroupBox(c *ui.Context, pal *palette, key string, head, rows func()) {
 	})
 }
 
+// panelStateWord is a plugin's task state in the window's words: the two
+// states statusOf also names (运行中, 已完成) keep that vocabulary, and the
+// rest are the plugin's own labels (排队, 待确认, 失败).
+func panelStateWord(state string) string {
+	// The states a task_source plugin pushes; the same keys sidecar validates.
+	switch state {
+	case "running":
+		return wordRunning
+	case "done":
+		return wordDone
+	case "failed":
+		return wordFailed
+	case "queued":
+		return wordQueued
+	}
+	if w := sidecar.PanelTaskStates[state]; w != "" {
+		return w
+	}
+	return state
+}
+
 // panelGroupTitle is a group's title: its picture, if any, its name and
 // how many it holds.
 func panelGroupTitle(c *ui.Context, title string, n int, lead func()) {
@@ -350,10 +371,7 @@ func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
 			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
-		state := sidecar.PanelTaskStates[it.State]
-		if state == "" {
-			state = it.State
-		}
+		state := panelStateWord(it.State)
 		statusTag(c, pal, panelTaskMark(it.State), state)
 	})
 	if row.Clicked() {
@@ -452,10 +470,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 					ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).TextColor(th.TextMuted).SingleLine()
 				}
 			})
-			state := sidecar.PanelTaskStates[task.State]
-			if state == "" {
-				state = task.State
-			}
+			state := panelStateWord(task.State)
 			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
 				if smallButton(c, btnGhost, "查看改动").Clicked() {
 					s.openPanelDiff(task.Title, wt, task.Plugin, task.ID)
