@@ -35,6 +35,17 @@ final class AppModel {
     private(set) var onboarding = false
     /// A short message for the latest failed action.
     var notice: String?
+    /// The account a paired desktop handed this phone, if any.
+    private(set) var account: PhoneAccount?
+    /// Why the desktop in front has not handed the account over (shown
+    /// while the phone has none).
+    private(set) var accountHint: String?
+    /// The account's desktops online now, from the last look in its group.
+    private(set) var myComputers: [AccountGroup.Member] = []
+    private(set) var myComputersLoaded = false
+    private(set) var myComputersBusy = false
+    private(set) var myComputersError: String?
+    private(set) var joining: String?
 
     private var session: RemoteSession?
     private var transcripts: [String: TaskTranscript] = [:]
@@ -78,6 +89,7 @@ final class AppModel {
             activeID = desktops.first?.id
         }
         onboarding = desktops.isEmpty
+        account = TrustStore.loadAccount()
     }
 
     func finishPairing() { onboarding = false }
@@ -258,6 +270,83 @@ final class AppModel {
             await refresh()
             for t in transcripts.values { Task { await load(t) } }
         }
+        Task { await syncAccount(s, desk: desk, generation: gen) }
+    }
+
+    // MARK: the account
+
+    /// Picks up the account if the desktop in front was told to hand it to
+    /// this phone, and drops it if the desktop that handed it took it back.
+    private func syncAccount(_ s: RemoteSession, desk: TrustedDesktop, generation gen: Int) async {
+        guard let identity, let g = try? await s.accountGrant(), gen == generation else { return }
+        if let a = PhoneAccount(g, from: desk, local: identity) {
+            if a != account {
+                try? TrustStore.saveAccount(a)
+                account = a
+            }
+            accountHint = nil
+        } else {
+            if !g.granted, account?.grantedBy == desk.id {
+                TrustStore.deleteAccount()
+                account = nil
+                myComputers = []
+            }
+            accountHint = g.reason
+        }
+    }
+
+    /// Lists the account's desktops online now.
+    func findMyComputers() async {
+        guard let account, !myComputersBusy else { return }
+        guard let signal = account.signalURL, !signal.isEmpty else {
+            myComputersError = "交出账号的电脑「\(account.grantedByName)」没打开「通过 Alcove 服务从外网连接」"
+            return
+        }
+        myComputersBusy = true
+        defer { myComputersBusy = false }
+        do {
+            myComputers = try await AccountGroup.list(signalURL: signal, secret: account.secret)
+            myComputersError = nil
+        } catch {
+            myComputersError = error.localizedDescription
+        }
+        myComputersLoaded = true
+    }
+
+    func isPaired(_ m: AccountGroup.Member) -> Bool {
+        desktops.contains { $0.id == m.deviceID && $0.publicKey == m.publicKey }
+    }
+
+    /// Connects to one of the account's desktops: one already paired is
+    /// just selected; another is joined on the account and then kept.
+    @discardableResult
+    func join(_ m: AccountGroup.Member) async -> Bool {
+        if isPaired(m) {
+            select(m.deviceID)
+            return true
+        }
+        guard let identity, let account, joining == nil else { return false }
+        joining = m.deviceID
+        defer { joining = nil }
+        do {
+            let (desk, s) = try await Connector.join(m, account: account, local: identity)
+            remember(desk)
+            select(desk.id, connect: false)
+            attach(s, desk: desk, generation: generation)
+            return true
+        } catch {
+            notice = "连接「\(m.name)」失败：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Forgets the account on this phone. Desktops that accepted the phone
+    /// keep trusting it until it is removed there.
+    func forgetAccount() {
+        TrustStore.deleteAccount()
+        account = nil
+        myComputers = []
+        myComputersLoaded = false
     }
 
     private func closed(_ err: Error?, generation gen: Int) {

@@ -121,6 +121,10 @@ type SignedAccountClaim struct {
 	// authority (e.g. auth.precinct.cloud). Because it is bound to DevicePubKey
 	// and holds no reusable API privileges, it may be stored and presented safely.
 	Attestation *DeviceAttestation `json:"attestation,omitempty"`
+	// Voucher is carried by a phone that was handed the account by one of
+	// its desktops (see AccountVoucher). It is not part of the signed
+	// claim: it is signed on its own by the vouching desktop.
+	Voucher *AccountVoucher `json:"voucher,omitempty"`
 }
 
 // AccountKeyFor computes a privacy-preserving deterministic key for an account

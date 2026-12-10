@@ -121,7 +121,7 @@ public enum TransportKind: Sendable, Equatable {
 public final class RemoteSession: @unchecked Sendable {
     public let peer: RemotePeer
     public let transport: TransportKind
-    private let rpc: RPCConnection
+    let rpc: RPCConnection
     private let lock = NSLock()
     private var handlers: [UUID: @Sendable (RemoteNotification) -> Void] = [:]
     private var closeHandlers: [UUID: @Sendable (Error?) -> Void] = [:]
@@ -421,7 +421,7 @@ public enum Connector {
 
     static func open(local: DeviceIdentity, deviceID: String, deviceName: String? = nil, publicKey: Data,
                      directAddrs: [String], relayAddr: String?, signalURL: String? = nil,
-                     pairToken: String?) async throws -> RemoteSession {
+                     pairToken: String?, account: PhoneAccount? = nil) async throws -> RemoteSession {
         var lastErr: Error = AlcoveError.refused("没有可用的直连地址或中继服务")
         let addrs = orderedAddrs(directAddrs)
         let signal = signalURL?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -452,7 +452,7 @@ public enum Connector {
                     case .alcoveRelay: timeout = 10
                     default: timeout = 6
                     }
-                    let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, timeout: timeout)
+                    let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, account: account, timeout: timeout)
                     return RemoteSession(peer: ch.peer, transport: kind, rpc: RPCConnection(channel: ch))
                 } catch let e as AlcoveError {
                     lastErr = e
@@ -465,7 +465,7 @@ public enum Connector {
         }
         if !relay.isEmpty {
             let (stream, reader) = try await dialRelay(relay, from: local, target: deviceID)
-            let ch = try await handshake(stream, reader, local, pairToken, deviceID, publicKey, timeout: 15)
+            let ch = try await handshake(stream, reader, local, pairToken, deviceID, publicKey, account: account, timeout: 15)
             return RemoteSession(peer: ch.peer, transport: .relay(relay), rpc: RPCConnection(channel: ch))
         }
         // Without a relay, why the punch failed says the most.
@@ -519,7 +519,8 @@ public enum Connector {
     }
 
     static func handshake(_ stream: NWStream, _ reader: StreamReader, _ local: DeviceIdentity,
-                          _ pairToken: String?, _ deviceID: String, _ key: Data, timeout: TimeInterval) async throws -> SecureChannel {
+                          _ pairToken: String?, _ deviceID: String, _ key: Data,
+                          account: PhoneAccount? = nil, timeout: TimeInterval) async throws -> SecureChannel {
         // Whoever passes the gate first decides: the handshake finishing, or
         // the timer closing the stream under it.
         let gate = Once()
@@ -529,7 +530,7 @@ public enum Connector {
         defer { timer.cancel() }
         do {
             let ch = try await E2EE.handshake(stream: stream, reader: reader, local: local,
-                                              pairToken: pairToken, expectID: deviceID, expectKey: key)
+                                              pairToken: pairToken, expectID: deviceID, expectKey: key, account: account)
             var won = false
             gate.run { won = true }
             if !won { throw AlcoveError.timeout("加密握手") }

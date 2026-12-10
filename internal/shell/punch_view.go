@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -81,6 +83,9 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 				if st.Network != "" {
 					ui.Text(c, st.Network).FontSize(12).TextColor(t.TextMuted).Selectable()
 				}
+				if st.Group != "" {
+					ui.Text(c, st.Group).FontSize(12).TextColor(t.TextMuted).Selectable()
+				}
 			})
 		})
 		if s.remote.punchConsent && !st.Enabled {
@@ -131,4 +136,78 @@ func (s *Shell) savePunch(on bool) {
 	s.settings = st
 	s.remote.punchMsg = ""
 	s.saveSettings(st)
+}
+
+// groupDevicesView lists, under the bound account, the account's other
+// desktops online through the Alcove service (the account group), to
+// connect to without a pairing code; or says what it needs.
+func (s *Shell) groupDevicesView(c *ui.Context, pal *palette, m *mesh.Manager) {
+	t := c.Theme()
+	ready, why := m.GroupReady()
+	ui.Column(c).Gap(6).Children(func() {
+		ui.Text(c, "在外网找到的我的电脑").FontSize(12.5).FontWeight(600)
+		if !ready {
+			ui.Text(c, why).FontSize(12).TextColor(t.TextMuted)
+			return
+		}
+		refresh := func() {
+			s.remote.groupBusy = true
+			s.remote.groupErr = ""
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				list, err := m.ListGroupDevices(ctx)
+				s.post(func() {
+					s.remote.groupBusy = false
+					s.remote.groupLoaded = true
+					if err != nil {
+						s.remote.groupErr = describe(err)
+						return
+					}
+					s.remote.groupDevices = list
+				})
+			}()
+		}
+		if usableButton(c, btnSecondary, "查找在线的电脑", !s.remote.groupBusy).Clicked() && !s.remote.groupBusy {
+			refresh()
+		}
+		if s.remote.groupLoaded && len(s.remote.groupDevices) == 0 && s.remote.groupErr == "" {
+			ui.Text(c, "现在没有同一账号的其他电脑在线（对方也要打开「通过 Alcove 服务从外网连接」并用同一个信任口令）").FontSize(12).TextColor(t.TextMuted)
+		}
+		for _, d := range s.remote.groupDevices {
+			d := d
+			ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
+				ui.Text(c, d.Name).FontSize(12.5).Grow(1)
+				label := "信任并连接"
+				if d.Trusted {
+					label = "连接"
+				}
+				if smallUsableButton(c, btnSecondary, label, !s.remote.groupBusy).Clicked() && !s.remote.groupBusy {
+					s.remote.groupBusy = true
+					s.remote.groupErr, s.remote.groupMsg = "", ""
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+						defer cancel()
+						rc, err := m.ConnectGroupDevice(ctx, d)
+						s.post(func() {
+							s.remote.groupBusy = false
+							if err != nil {
+								s.remote.groupErr = describe(err)
+								return
+							}
+							s.remote.groupMsg = "已连接：" + rc.DeviceName + "（" + transportLabel(rc.Transport) + "）"
+						})
+						s.refreshPeers()
+						refresh()
+					}()
+				}
+			})
+		}
+		if s.remote.groupErr != "" {
+			ui.Text(c, s.remote.groupErr).FontSize(12).TextColor(t.Danger)
+		}
+		if s.remote.groupMsg != "" {
+			ui.Text(c, s.remote.groupMsg).FontSize(12).TextColor(pal.running)
+		}
+	})
 }

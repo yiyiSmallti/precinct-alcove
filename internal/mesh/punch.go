@@ -571,6 +571,23 @@ func (c *quicStreamConn) Close() error {
 	return nil
 }
 
+// lingerReject gives the ack that rejected a handshake time to reach the
+// peer before raw is closed: closing a QUIC connection drops stream data
+// not yet acknowledged, and the peer would see a reset instead of why it
+// was refused. It sends the stream's FIN after the ack and waits up to a
+// second for the peer to read it and close.
+func lingerReject(raw net.Conn) {
+	q, ok := raw.(*quicStreamConn)
+	if !ok {
+		return
+	}
+	_ = q.Stream.Close()
+	select {
+	case <-q.conn.Context().Done():
+	case <-time.After(time.Second):
+	}
+}
+
 func (c *quicStreamConn) LocalAddr() net.Addr  { return c.conn.LocalAddr() }
 func (c *quicStreamConn) RemoteAddr() net.Addr { return c.conn.RemoteAddr() }
 

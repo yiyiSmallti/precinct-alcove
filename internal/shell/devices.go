@@ -107,8 +107,14 @@ type remoteState struct {
 	authErr            string
 	authMsg            string
 	discovered         []relay.PeerPresence
-	discoverBusy       bool
-	discoverErr        string
+	// The account group through the Alcove service (punch_view.go).
+	groupBusy    bool
+	groupLoaded  bool
+	groupDevices []mesh.GroupDevice
+	groupErr     string
+	groupMsg     string
+	discoverBusy bool
+	discoverErr  string
 }
 
 func (s *Shell) isRemote() bool {
@@ -1532,6 +1538,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					if s.remote.authMsg != "" {
 						ui.Text(c, s.remote.authMsg).FontSize(12).TextColor(pal.running)
 					}
+					s.groupDevicesView(c, pal, m)
 					for _, dp := range s.remote.discovered {
 						dp := dp
 						ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
@@ -1754,10 +1761,23 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				nextRoleLabel = "改为完全控制"
 			}
 			desc := fmt.Sprintf("%s · %s", stateText, roleText)
+			if p.AccountGranted {
+				desc += " · 已交给它我的账号，它能直接连同一账号的其他电脑"
+			}
 			prefRow(c, pal, name, desc, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					if !p.ControllerOnly && smallButton(c, btnSecondary, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {
 						s.switchToDeviceLocked(p.DeviceID)
+					}
+					if p.ControllerOnly && m.AccountBinding() != nil {
+						label, on := "把我的账号给这部手机", true
+						if p.AccountGranted {
+							label, on = "收回账号", false
+						}
+						if smallButton(c, btnSecondary, label).Key("grant:" + p.DeviceID).Clicked() {
+							_ = m.GrantAccount(p.DeviceID, on)
+							s.refreshPeers()
+						}
 					}
 					if button(c, btnSecondary, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {
 						_ = m.SetPeerRole(p.DeviceID, nextRole)

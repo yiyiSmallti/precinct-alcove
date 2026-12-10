@@ -4,8 +4,9 @@ import Foundation
 /// Client side of alcove-e2ee/1 (internal/mesh/crypto/e2ee.go): an
 /// ephemeral X25519 exchange authenticated by both devices' Ed25519 keys,
 /// then AES-256-GCM frames with per-direction salts and counters. The phone
-/// always dials; it never runs the server side or the account-proof variant
-/// (it pairs with one-time codes only).
+/// always dials and never runs the server side. It pairs with one-time
+/// codes, or, once a desktop handed it the account, proves the account to
+/// the account's other desktops (account claim, voucher and account MAC).
 public enum E2EE {
     public static let protocolVersion = "alcove-e2ee/1"
     static let maxHandshakeFrame = 64 * 1024
@@ -44,6 +45,24 @@ public enum E2EE {
         var controller: Bool?
     }
 
+    /// ClientAuth as the phone sends it: AuthPayload plus its account claim.
+    struct ClientAuth: Encodable {
+        var deviceId: String
+        var deviceName: String?
+        var pubKey: Data
+        var sig: Data
+        var pairToken: String?
+        var authClaim: AccountClaim?
+        var accountMac: Data?
+        var controller: Bool?
+    }
+
+    /// HMAC-SHA256(S, "alcove-acct-v1:" ‖ role ‖ ":" ‖ transcript), as
+    /// computeAccountMAC in internal/mesh/crypto/e2ee.go.
+    static func accountMAC(_ secret: Data, role: String, transcript: Data) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data("alcove-acct-v1:\(role):".utf8) + transcript, using: SymmetricKey(data: secret)))
+    }
+
     struct Ack: Codable {
         var ok: Bool
         var error: String?
@@ -55,7 +74,7 @@ public enum E2EE {
     /// pin the desktop the pairing code or the trust store named.
     static func handshake(
         stream: NWStream, reader: StreamReader, local: DeviceIdentity,
-        pairToken: String?, expectID: String, expectKey: Data
+        pairToken: String?, expectID: String, expectKey: Data, account: PhoneAccount? = nil
     ) async throws -> SecureChannel {
         let eph = Curve25519.KeyAgreement.PrivateKey()
         let ephPub = eph.publicKey.rawRepresentation
@@ -107,9 +126,12 @@ public enum E2EE {
 
         // ClientAuth.
         let sig = try local.signingKey.signature(for: signInput("client", transcript))
-        let cAuth = AuthPayload(
+        let cAuth = ClientAuth(
             deviceId: local.deviceID, deviceName: local.deviceName, pubKey: local.publicKey, sig: sig,
-            pairToken: pairToken?.isEmpty == false ? pairToken : nil, controller: true)
+            pairToken: pairToken?.isEmpty == false ? pairToken : nil,
+            authClaim: try account.map { try AccountClaim.sign($0, local: local) },
+            accountMac: account.map { accountMAC($0.secret, role: "client", transcript: transcript) },
+            controller: true)
         let cAuthPlain = try JSONEncoder().encode(cAuth)
         try await stream.write(frame(sealHandshake(hsC2S, seq: 1, cAuthPlain, aad: transcript)))
 
@@ -122,7 +144,13 @@ public enum E2EE {
             throw AlcoveError.rejected(describeRejection(ack.error))
         }
         guard ack.claimWanted != true else {
-            throw AlcoveError.protocolError("对方要求账号证明，手机端只支持配对码")
+            throw AlcoveError.protocolError("对方要求身份提供方的凭证，手机端不持有")
+        }
+        // A desktop that accepted the phone on its account proof proves the
+        // same secret back; a wrong proof means it is not the account's.
+        if let account, let mac = ack.accountMac,
+           mac != accountMAC(account.secret, role: "server", transcript: transcript) {
+            throw AlcoveError.protocolError("对方没能证明是同一账号的电脑，已断开")
         }
 
         let c2s = deriveBytes(ikm, transcript, "alcove-e2ee/1/app-c2s", 36)
@@ -146,6 +174,10 @@ public enum E2EE {
         case "device is not trusted": return "这台电脑已不信任这部手机，请重新配对"
         case let m where m.contains("revoked"): return "这部手机已被电脑移除，请重新配对"
         case let m where m.contains("public key does not match"): return "手机的密钥与电脑记录的不符，请重新配对"
+        case let m where m.contains("voucher from an untrusted"):
+            return "这台电脑还不信任把账号交给这部手机的那台电脑：先让两台电脑互相信任，或扫这台电脑的配对码"
+        case let m where m.contains("account claim"):
+            return "这台电脑没认可这部手机的账号：确认两台电脑登录的是同一账号、信任口令相同，且开着「同账号自动信任」"
         case "": return "未说明原因"
         case let m: return m
         }

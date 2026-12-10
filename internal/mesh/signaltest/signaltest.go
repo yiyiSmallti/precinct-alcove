@@ -27,19 +27,29 @@ import (
 func label(name string) []byte { return append([]byte("alcove-signal/1 "+name), 0) }
 
 type msg struct {
-	T       string `json:"t"`
-	V       int    `json:"v,omitempty"`
-	Nonce   []byte `json:"nonce,omitempty"`
-	IP      string `json:"ip,omitempty"`
-	SigKey  []byte `json:"sigKey,omitempty"`
-	AuthKey []byte `json:"authKey,omitempty"`
-	Sig     []byte `json:"sig,omitempty"`
-	TTL     int    `json:"ttl,omitempty"`
-	SID     []byte `json:"sid,omitempty"`
-	Proof   []byte `json:"proof,omitempty"`
-	Sealed  []byte `json:"sealed,omitempty"`
-	Code    string `json:"code,omitempty"`
-	Relay   bool   `json:"relay,omitempty"`
+	T        string `json:"t"`
+	V        int    `json:"v,omitempty"`
+	Nonce    []byte `json:"nonce,omitempty"`
+	IP       string `json:"ip,omitempty"`
+	SigKey   []byte `json:"sigKey,omitempty"`
+	AuthKey  []byte `json:"authKey,omitempty"`
+	Sig      []byte `json:"sig,omitempty"`
+	TTL      int    `json:"ttl,omitempty"`
+	SID      []byte `json:"sid,omitempty"`
+	Proof    []byte `json:"proof,omitempty"`
+	Sealed   []byte `json:"sealed,omitempty"`
+	Code     string `json:"code,omitempty"`
+	Relay    bool   `json:"relay,omitempty"`
+	GID      string `json:"gid,omitempty"`
+	GroupKey []byte `json:"groupKey,omitempty"`
+	Card     []byte `json:"card,omitempty"`
+}
+
+// group is an account group (PROTOCOL.md §8): its key and its members'
+// cards by rid.
+type group struct {
+	key     []byte
+	members map[string][]byte
 }
 
 // relayMsg is a relay message: sid and token are hex.
@@ -80,6 +90,8 @@ type Server struct {
 	offers   int
 	answers  int
 	sessions map[string]*session // relay sessions by sid
+	groups   map[string]*group   // account groups by gid
+	lists    int                 // group listings answered
 	relays   int                 // sessions that became ready
 	frames   int                 // binary frames relayed
 	maxFrame int
@@ -92,11 +104,12 @@ var ridRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Start runs a fake signaling service on loopback.
 func Start() *Server {
-	s := &Server{bindings: map[string]string{}, desks: map[string]*desk{}, waiting: map[string]chan msg{}, sessions: map[string]*session{}}
+	s := &Server{bindings: map[string]string{}, desks: map[string]*desk{}, waiting: map[string]chan msg{}, sessions: map[string]*session{}, groups: map[string]*group{}}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/desktop", websocket.Server{Handler: s.desktop})
 	mux.Handle("/v1/phone", websocket.Server{Handler: s.phone})
 	mux.HandleFunc("/v1/relay", s.relayJoin)
+	mux.Handle("/v1/group", websocket.Server{Handler: s.groupList})
 	s.srv = httptest.NewServer(mux)
 	s.URL = "ws://" + strings.TrimPrefix(s.srv.URL, "http://")
 	return s
@@ -209,6 +222,7 @@ func (s *Server) desktop(c *websocket.Conn) {
 		s.mu.Lock()
 		if s.desks[rid] == d {
 			delete(s.desks, rid)
+			s.leaveGroupsLocked(rid)
 		}
 		s.mu.Unlock()
 	}()
@@ -224,6 +238,14 @@ func (s *Server) desktop(c *websocket.Conn) {
 			continue
 		}
 		var m msg
+		if json.Unmarshal([]byte(raw), &m) == nil && m.T == "group" {
+			if !ridRE.MatchString(m.GID) || len(m.GroupKey) != 32 || len(m.Card) == 0 || len(m.Card) > 512 {
+				sendErr(c, "bad_request")
+				return
+			}
+			_ = d.send(s.joinGroup(rid, m))
+			continue
+		}
 		if json.Unmarshal([]byte(raw), &m) != nil || m.T != "answer" || len(m.SID) != 16 || len(m.Sealed) == 0 || len(m.Sealed) > 1024 {
 			continue
 		}
@@ -591,5 +613,118 @@ func (s *Server) NoRelay(rid string) {
 	defer s.mu.Unlock()
 	if d := s.desks[rid]; d != nil {
 		d.relay = false
+	}
+}
+
+type groupedMsg struct {
+	T    string `json:"t"`
+	OK   bool   `json:"ok"`
+	Code string `json:"code,omitempty"`
+}
+
+// joinGroup lists desktop rid in group m.GID, or says why not.
+func (s *Server) joinGroup(rid string, m msg) groupedMsg {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.leaveGroupsLocked(rid) // a new group message moves the desktop
+	g := s.groups[m.GID]
+	if g == nil {
+		g = &group{key: m.GroupKey, members: map[string][]byte{}}
+		s.groups[m.GID] = g
+	}
+	if !hmac.Equal(g.key, m.GroupKey) {
+		return groupedMsg{T: "grouped", Code: "conflict"}
+	}
+	if len(g.members) >= 16 {
+		return groupedMsg{T: "grouped", Code: "full"}
+	}
+	g.members[rid] = m.Card
+	return groupedMsg{T: "grouped", OK: true}
+}
+
+func (s *Server) leaveGroupsLocked(rid string) {
+	for gid, g := range s.groups {
+		delete(g.members, rid)
+		if len(g.members) == 0 {
+			delete(s.groups, gid)
+		}
+	}
+}
+
+type memberMsg struct {
+	RID  string `json:"rid"`
+	Card []byte `json:"card"`
+}
+
+// groupList is GET /v1/group?gid=: hello, list with its proof, members.
+func (s *Server) groupList(c *websocket.Conn) {
+	defer c.Close()
+	gid := c.Request().URL.Query().Get("gid")
+	if !ridRE.MatchString(gid) {
+		sendErr(c, "bad_request")
+		return
+	}
+	n := nonce()
+	b, _ := json.Marshal(msg{T: "hello", V: 1, Nonce: n, IP: hostIP(c.Request())})
+	if websocket.Message.Send(c, string(b)) != nil {
+		return
+	}
+	raw, err := recv(c, 10*time.Second)
+	if err != nil {
+		return
+	}
+	var p msg
+	if json.Unmarshal([]byte(raw), &p) != nil || p.T != "list" || len(p.Proof) != 32 {
+		sendErr(c, "bad_request")
+		return
+	}
+	s.mu.Lock()
+	g := s.groups[gid]
+	var members []memberMsg
+	ok := false
+	if g != nil {
+		mac := hmac.New(sha256.New, g.key)
+		mac.Write(label("list"))
+		mac.Write(n)
+		ok = hmac.Equal(mac.Sum(nil), p.Proof) && len(g.members) > 0
+		for rid, card := range g.members {
+			members = append(members, memberMsg{rid, card})
+		}
+	}
+	if ok {
+		s.lists++
+	}
+	s.mu.Unlock()
+	if !ok {
+		sendErr(c, "unavailable")
+		return
+	}
+	b, _ = json.Marshal(struct {
+		T       string      `json:"t"`
+		Members []memberMsg `json:"members"`
+	}{"members", members})
+	_ = websocket.Message.Send(c, string(b))
+}
+
+// GroupMembers reports the rids listed in group gid.
+func (s *Server) GroupMembers(gid string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	if g := s.groups[gid]; g != nil {
+		for rid := range g.members {
+			out = append(out, rid)
+		}
+	}
+	return out
+}
+
+// PutMember lists rid in group gid with card, as a lying service would
+// (tests of forged cards). The group must exist.
+func (s *Server) PutMember(gid, rid string, card []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g := s.groups[gid]; g != nil {
+		g.members[rid] = card
 	}
 }

@@ -98,6 +98,9 @@ struct SettingsView: View {
                     .buttonStyle(RowButtonStyle())
                 }
 
+                SectionTitle("我的电脑")
+                MyComputersGroup { path = [] }
+
                 SectionTitle("关于")
                 PaperGroup {
                     ValueRow(title: "加密", icon: "lock") { Text("alcove-e2ee/1").font(.pcMonoSmall).foregroundStyle(Pc.ink2) }
@@ -258,3 +261,104 @@ private struct DesktopRow: View {
         return parts.joined(separator: " · ")
     }
 }
+
+/// The account's desktops: once a paired desktop handed this phone the
+/// account, the others online can be connected with one tap, no code.
+private struct MyComputersGroup: View {
+    @Environment(AppModel.self) private var model
+    var opened: () -> Void
+    @State private var forgetting = false
+
+    var body: some View {
+        PaperGroup {
+            if let account = model.account {
+                ValueRow(title: "账号", icon: "person.crop.circle") {
+                    Text(account.label).foregroundStyle(Pc.ink2).lineLimit(1)
+                }
+                GroupDivider()
+                ForEach(model.myComputers) { m in
+                    memberRow(m)
+                    GroupDivider()
+                }
+                if model.myComputersLoaded, model.myComputers.isEmpty, model.myComputersError == nil {
+                    note("没找到在线的其他电脑：同一账号的电脑要开着，并打开「通过 Alcove 服务从外网连接」")
+                    GroupDivider()
+                }
+                if let e = model.myComputersError {
+                    note(e)
+                    GroupDivider()
+                }
+                Button { Task { await model.findMyComputers() } } label: {
+                    HStack(spacing: 12) {
+                        Group {
+                            if model.myComputersBusy { ProgressView() } else { Image(systemName: "magnifyingglass") }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                        Text("查找在线的电脑")
+                    }
+                    .foregroundStyle(Pc.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                }
+                .buttonStyle(RowButtonStyle())
+                .disabled(model.myComputersBusy)
+                .accessibilityIdentifier("my-computers-find")
+                GroupDivider()
+                Button("在这部手机上忘记账号", role: .destructive) { forgetting = true }
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+            } else {
+                note(model.accountHint ?? "在已配对的电脑上，到 设置 › 设备 ›「已信任设备」里点这部手机旁的「把我的账号给这部手机」，之后同一账号的其他电脑点一下就能连，不用再扫码。电脑的账号要设了信任口令。")
+            }
+        }
+        .task { if model.account != nil, !model.myComputersLoaded { await model.findMyComputers() } }
+        .confirmationDialog("在这部手机上忘记账号？", isPresented: $forgetting, titleVisibility: .visible) {
+            Button("忘记账号", role: .destructive) { model.forgetAccount() }
+        } message: {
+            Text("已连过的电脑仍会信任这部手机")
+        }
+    }
+
+    private func memberRow(_ m: AccountGroup.Member) -> some View {
+        Button {
+            Task {
+                if await model.join(m) { opened() }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "desktopcomputer")
+                    .font(.subheadline)
+                    .foregroundStyle(Pc.ink2)
+                    .frame(width: 32, height: 32)
+                    .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(m.name.isEmpty ? "未命名的电脑" : m.name).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
+                    Text(model.isPaired(m) ? "已配对" : "在线 · 点一下连接").font(.footnote).foregroundStyle(Pc.ink3)
+                }
+                Spacer(minLength: 4)
+                if model.joining == m.deviceID { ProgressView() }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowButtonStyle())
+        .disabled(model.joining != nil)
+        .accessibilityIdentifier("my-computer-\(m.deviceID)")
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(Pc.ink2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+    }
+}
+
