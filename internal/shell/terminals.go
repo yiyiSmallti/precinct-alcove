@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
@@ -1883,4 +1884,14 @@ func sameDir(a, b string) bool {
 		b = rb
 	}
 	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// terminalsLife is the terminal sessions' bookkeeping kept on Shell.
+type terminalsLife struct {
+	ledger ledgerQueue // terminal sessions' session-ledger writes, in order
+	// followers counts the terminal transcript followers; quitting makes
+	// post run at once, so their last read and the ledger's end of each
+	// session land before Alcove closes (HangUpTerminals).
+	followers sync.WaitGroup
+	quitting  atomic.Bool
 }

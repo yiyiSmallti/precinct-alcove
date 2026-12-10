@@ -578,3 +578,12 @@ func (s *Shell) stopAllTerminalWatchers() {
 		w.close()
 	}
 }
+
+// termWatchState is the remote terminal watchers kept on Shell.
+type termWatchState struct {
+	termWatchMu  sync.Mutex // guards termWatchers and termWatchTurns
+	termWatchers map[termWatcherKey]*termWatcher
+	// termWatchTurns is the latest watch or unwatch request of each key,
+	// so an earlier one still being answered does not undo it.
+	termWatchTurns map[termWatcherKey]termWatchTurn
+}

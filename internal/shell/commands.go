@@ -483,3 +483,12 @@ func clipRunes(s string, n int) string {
 	}
 	return string(r[:n]) + "…"
 }
+
+// commandsUI is the command palette's, slips' and undo's state kept on Shell.
+type commandsUI struct {
+	palette     paletteState    // the command palette (⌘K)
+	slipTarget  any             // the slip ⌘↵ answers on the page shown: *approval or *question
+	pendingUndo *undoState      // a removal that can still be undone
+	hiddenWS    map[string]bool // workspaces removed on screen, waiting on their undo
+	hiddenTasks map[string]bool // tasks so removed, by workspace id + "\x00" + task id
+}

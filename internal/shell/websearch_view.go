@@ -243,3 +243,9 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 		})
 	})
 }
+
+// searchUI is the web search settings' state kept on Shell.
+type searchUI struct {
+	search    searchForm
+	searchGen int // counts 搜索方式 switches; a 试一下 from before one is dropped
+}

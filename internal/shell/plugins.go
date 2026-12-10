@@ -1044,3 +1044,13 @@ func (s *Shell) contribCard(plugin string, ct sidecar.Contribution) *inboxItem {
 	}
 	return cc.item
 }
+
+// contribState is what plugins registered with the window, kept on Shell.
+type contribState struct {
+	contribs     map[string]sidecar.Contribution
+	contribSeq   map[string]int   // when each was registered: the plugin's order
+	hostContribs map[string]bool  // the keys of contribs the resident host registered (applyHostUI)
+	hostUISeq    map[string]int64 // per key, the Seq of the newest host UI change applied
+	hostUIEpoch  string           // the host run hostUISeq counts in
+	contribN     int
+}
