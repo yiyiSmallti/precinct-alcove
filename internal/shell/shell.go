@@ -95,6 +95,9 @@ type Shell struct {
 	termWatchState
 	hostLink
 
+	skills skillsState
+	mcp    mcpState
+
 	updates  updatesState
 	bots     botsState // the contacts besides Index and their conversations
 	panels   panelState

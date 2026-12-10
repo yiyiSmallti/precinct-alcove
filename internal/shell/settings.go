@@ -24,6 +24,7 @@ const (
 	tabOther    = 5
 	tabSoul     = 6
 	tabDevices  = 7
+	tabMCP      = 8
 )
 
 // prefsState is the settings page's own state.
@@ -61,6 +62,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{"通用", ""},
 		{name, ""},
 		{"设备", ""},
+		{"MCP 服务", ""},
 	}
 }
 
@@ -99,6 +101,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 			s.soulSettings(c, pal)
 		case tabDevices:
 			s.devicesSettings(c, pal)
+		case tabMCP:
+			s.mcpSettings(c, pal)
 		default:
 			s.otherSettings(c, pal)
 		}
