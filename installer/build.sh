@@ -66,6 +66,9 @@ for p in "${plats[@]}"; do
   case $p in darwin-*) macs+=("$p") ;; esac
 done
 [ ${#upload[@]} -eq 0 ] && [ ${#macs[@]} -gt 0 ] && skipdmg=(-skip-dmg)
+if [ -n "${ALCOVE_GOOGLE_CLIENT_SECRET:-}" ]; then
+  export GOFLAGS="${GOFLAGS:+$GOFLAGS }-ldflags=-X=github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth.DefaultGoogleClientSecret=${ALCOVE_GOOGLE_CLIENT_SECRET}"
+fi
 go tool mygo build -platform "$(IFS=,; echo "${targets[*]}")" ${sign[@]+"${sign[@]}"} ${upload[@]+"${upload[@]}"} ${skipdmg[@]+"${skipdmg[@]}"}
 [ ${#skipdmg[@]} -eq 0 ] || installer/dmg/relayout.sh "${macs[@]}"
 installer/check-no-dsh.sh
