@@ -525,7 +525,7 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 				}
 				ui.Text(c, opening).FontSize(13).TextColor(t.TextMuted).Grow(1)
 			} else {
-				in := ui.TextInput(c, &tab.address).Placeholder("输入网址或搜索").Height(30).Grow(1).MinWidth(0).Label("网址")
+				in := textField(c, pal, &tab.address, btnM, true).Placeholder("输入网址或搜索").Grow(1).MinWidth(0).Label("网址")
 				if in.Submitted() && strings.TrimSpace(tab.address) != "" {
 					v.cancelPendingPreview()
 					u := typedURL(tab.address)

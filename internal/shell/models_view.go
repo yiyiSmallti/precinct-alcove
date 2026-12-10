@@ -321,11 +321,11 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		if custom {
 			name = "公司网关"
 		}
-		ui.TextInput(c, &f.label).Placeholder("例如：" + name).Grow(1)
+		textField(c, pal, &f.label, btnM, true).Placeholder("例如：" + name).Grow(1)
 	})
 	if custom {
 		prefRow(c, pal, "接口地址", "服务商文档里的 Base URL。", func() {
-			ui.TextInput(c, &f.baseURL).Placeholder("https://api.example.com/v1").Grow(1)
+			textField(c, pal, &f.baseURL, btnM, true).Placeholder("https://api.example.com/v1").Grow(1)
 		})
 		prefRow(c, pal, "协议", "接口兼容哪家的 API。", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260) })
 	}
@@ -334,15 +334,15 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		keyNote = "只存在系统凭据库里。本地网关不验 key 时可以留空。"
 	}
 	prefRow(c, pal, "API key", keyNote, func() {
-		ui.TextInput(c, &f.key).Password().Grow(1)
+		textField(c, pal, &f.key, btnM, true).Password().Grow(1)
 	})
 	if custom {
 		prefRow(c, pal, "模型", "接口支持的模型名。", func() {
-			ui.TextInput(c, &f.model).Placeholder("例如：qwen3-coder").Grow(1)
+			textField(c, pal, &f.model, btnM, true).Placeholder("例如：qwen3-coder").Grow(1)
 		})
 	} else if p.BaseEnv != "" {
 		prefRow(c, pal, "接口地址", "可选，留空用服务的默认地址。", func() {
-			ui.TextInput(c, &f.baseURL).Placeholder("https://…").Grow(1)
+			textField(c, pal, &f.baseURL, btnM, true).Placeholder("https://…").Grow(1)
 		})
 	}
 	missing := f.missing(custom)
@@ -407,7 +407,7 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 				ui.Spinner(c)
 			}
 		})
-		in := ui.TextInput(c, &m.filter).Placeholder("筛选；或输入模型名后按回车添加")
+		in := textField(c, pal, &m.filter, btnM, true).Placeholder("筛选；或输入模型名后按回车添加")
 		typed := strings.TrimSpace(m.filter)
 		if in.Submitted() && typed != "" {
 			if !m.has(typed) {

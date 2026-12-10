@@ -764,19 +764,19 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 			}()
 			switch fd.Type {
 			case "text":
-				changed = ui.TextInput(c, &v.text).Placeholder(fd.Placeholder).Disabled(f.busy).Grow(1).Changed()
+				changed = textField(c, pal, &v.text, btnM, !f.busy).Placeholder(fd.Placeholder).Grow(1).Changed()
 			case "textarea":
 				lines := 8
 				if narrow || f.page.flow() {
 					lines = 4
 				}
-				changed = ui.TextArea(c, &v.text).Placeholder(fd.Placeholder).Label(label).Disabled(f.busy).Lines(lines, 24).Grow(1).Changed()
+				changed = areaField(c, pal, &v.text, btnM, !f.busy).Placeholder(fd.Placeholder).Label(label).Lines(lines, 24).Grow(1).Changed()
 			case "secretRef":
 				ph := "输入后保存，只存在系统凭据库里"
 				if v.hasRef {
 					ph = "已保存；输入新值可替换"
 				}
-				changed = ui.TextInput(c, &v.text).Password().Placeholder(ph).Disabled(f.busy).Grow(1).Changed()
+				changed = textField(c, pal, &v.text, btnM, !f.busy).Password().Placeholder(ph).Grow(1).Changed()
 			case "toggle":
 				ui.Row(c).Grow(1).Justify(ui.End).Padding(4, 0, 0).Children(func() {
 					changed = toggle(c, &v.on).Label(label).Disabled(f.busy).Changed()

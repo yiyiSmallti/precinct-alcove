@@ -32,10 +32,10 @@ func (s *Shell) networkProxySettings(c *ui.Context, pal *palette) {
 		})
 		if d.mode == 1 {
 			prefRow(c, pal, "HTTP 代理", "仅支持 http://host:port；可包含用户名和密码。", func() {
-				ui.TextInput(c, &d.url).Label("代理地址").Placeholder("http://127.0.0.1:7897").Grow(1)
+				textField(c, pal, &d.url, btnM, true).Label("代理地址").Placeholder("http://127.0.0.1:7897").Grow(1)
 			})
 			prefRow(c, pal, "不走代理", "用逗号分隔主机或域名；留空表示没有例外。", func() {
-				ui.TextInput(c, &d.noProxy).Label("不走代理列表").Grow(1)
+				textField(c, pal, &d.noProxy, btnM, true).Label("不走代理列表").Grow(1)
 			})
 		}
 		prefRow(c, pal, "保存", "跟随系统不执行 PAC；TUN 模式可手动填写代理监听地址。", func() {

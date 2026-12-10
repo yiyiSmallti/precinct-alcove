@@ -100,7 +100,7 @@ func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState, diff strin
 			where += "-" + strconv.Itoa(d.selTo)
 		}
 		ui.Text(c, "评论 "+where).FontSize(12).FontWeight(600)
-		ui.TextArea(c, &d.draft).Placeholder("要 agent 怎么改这几行").Label("评论内容").Lines(2, 6).AutoFocus()
+		areaField(c, pal, &d.draft, btnM, true).Placeholder("要 agent 怎么改这几行").Label("评论内容").Lines(2, 6).AutoFocus()
 		ui.Row(c).Gap(6).Children(func() {
 			ui.Spacer(c)
 			if button(c, btnSecondary, "取消").Clicked() {

@@ -336,7 +336,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 		prefRow(c, pal, "更新源", "留空用官方源；企业镜像填放更新文件的 https 目录。", func() {
 			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).Children(func() {
-					in := ui.TextInput(c, &u.source).Placeholder("https://…").Grow(1)
+					in := textField(c, pal, &u.source, btnM, true).Placeholder("https://…").Grow(1)
 					changed := strings.TrimSpace(u.source) != s.settings.UpdateSource
 					if (usableButton(c, btnSecondary, "保存", changed).Clicked() || in.Submitted()) && changed {
 						s.saveUpdateSource()

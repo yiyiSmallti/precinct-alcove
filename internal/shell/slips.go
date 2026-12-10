@@ -241,7 +241,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 						}
 					}
 				}
-				ui.TextInput(c, &q.custom[i]).Placeholder("其他（可选）")
+				textField(c, pal, &q.custom[i], btnM, true).Placeholder("其他（可选）")
 			})
 		}
 		ui.Row(c).Padding(2, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {

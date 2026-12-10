@@ -556,7 +556,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 			refocusInput = nil
 		}
 		ui.Column(c).Key(composerGen[input]).MinHeight(0).Children(func() {
-			area := ui.TextArea(c, input).Placeholder(placeholder).Label("消息").Disabled(disabled).Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(14).Lines(lines, 10).MinHeight(0)
+			area := bareArea(c, input, 14, lines).Placeholder(placeholder).Label("消息").Disabled(disabled)
 			if refocus {
 				area.Focus()
 			}

@@ -1315,8 +1315,8 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 		if s.remote.newWSOpen {
 			ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Text(c, "在远程设备新建工作区：").FontSize(12.5).FontWeight(600)
-				ui.TextInput(c, &s.remote.newWSDir).Placeholder("远程设备目录路径（如 /Users/me/project）").Grow(1)
-				ui.TextInput(c, &s.remote.newWSName).Placeholder("名称（可选）").Width(140)
+				textField(c, pal, &s.remote.newWSDir, btnS, true).Placeholder("远程设备目录路径（如 /Users/me/project）").Grow(1)
+				textField(c, pal, &s.remote.newWSName, btnS, true).Placeholder("名称（可选）").Width(140)
 				if smallButton(c, btnSecondary, "创建").Clicked() {
 					s.remoteCreateWorkspace(s.remote.newWSName, s.remote.newWSDir)
 				}
@@ -1392,7 +1392,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		prefRow(c, pal, "自建中继地址（可选）", status, func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c, &s.remote.relayInput).Placeholder("如 relay.example.com:9443（留空则仅直连）").Grow(1)
+					textField(c, pal, &s.remote.relayInput, btnS, true).Placeholder("如 relay.example.com:9443（留空则仅直连）").Grow(1)
 					if smallButton(c, btnSecondary, "保存").Clicked() {
 						st := s.settings
 						st.Remote.RelayAddr = strings.TrimSpace(s.remote.relayInput)
@@ -1439,7 +1439,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		prefRow(c, pal, "配对另一台设备", "粘贴目标设备生成的 alcove-pair:v1: 配对码，建立双向端到端加密信任。", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c, &s.remote.pairInput).Placeholder("粘贴 alcove-pair:v1:...").Grow(1)
+					textField(c, pal, &s.remote.pairInput, btnS, true).Placeholder("粘贴 alcove-pair:v1:...").Grow(1)
 					if smallUsableButton(c, btnSecondary, "配对并连接", !s.remote.pairBusy).Clicked() && !s.remote.pairBusy {
 						code := strings.TrimSpace(s.remote.pairInput)
 						s.remote.pairBusy = true
@@ -1541,11 +1541,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					})
 					switch s.remote.authProvider {
 					case auth.ProviderOIDC:
-						ui.TextInput(c, &s.remote.authIssuer).Placeholder("OIDC Issuer URL（如 https://auth.example.com）")
+						textField(c, pal, &s.remote.authIssuer, btnM, true).Placeholder("OIDC Issuer URL（如 https://auth.example.com）")
 					case auth.ProviderFeishu:
-						ui.TextInput(c, &s.remote.authIssuer).Placeholder("接口地址（可选，留空默认飞书 https://open.feishu.cn，国际版填 https://open.larksuite.com）")
+						textField(c, pal, &s.remote.authIssuer, btnM, true).Placeholder("接口地址（可选，留空默认飞书 https://open.feishu.cn，国际版填 https://open.larksuite.com）")
 					case auth.ProviderWeCom:
-						ui.TextInput(c, &s.remote.authIssuer).Placeholder("接口地址（可选，留空默认 https://qyapi.weixin.qq.com）")
+						textField(c, pal, &s.remote.authIssuer, btnM, true).Placeholder("接口地址（可选，留空默认 https://qyapi.weixin.qq.com）")
 					}
 					tokenPH := "Access Token / PAT（快速验证）"
 					clientIDPH := "或填入 OAuth Client ID 走浏览器 PKCE 登录"
@@ -1560,19 +1560,19 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						clientIDPH = "企业微信 CorpID（扫码登录）"
 						browserBtnLabel = "企业微信扫码登录"
 					}
-					ui.TextInput(c, &s.remote.authToken).Placeholder(tokenPH).Password()
-					ui.TextInput(c, &s.remote.authClientID).Placeholder(clientIDPH)
+					textField(c, pal, &s.remote.authToken, btnM, true).Placeholder(tokenPH).Password()
+					textField(c, pal, &s.remote.authClientID, btnM, true).Placeholder(clientIDPH)
 					if s.remote.authProvider == auth.ProviderWeCom || s.remote.authProvider == auth.ProviderFeishu {
 						secPH := "飞书 App Secret（浏览器登录可选）"
 						if s.remote.authProvider == auth.ProviderWeCom {
 							secPH = "企业微信 CorpSecret（扫码登录必填）"
 						}
-						ui.TextInput(c, &s.remote.authClientSecret).Placeholder(secPH).Password()
+						textField(c, pal, &s.remote.authClientSecret, btnM, true).Placeholder(secPH).Password()
 					}
 					if s.remote.authProvider == auth.ProviderWeCom {
-						ui.TextInput(c, &s.remote.authAgentID).Placeholder("企业微信 AgentID（扫码登录）")
+						textField(c, pal, &s.remote.authAgentID, btnM, true).Placeholder("企业微信 AgentID（扫码登录）")
 					}
-					ui.TextInput(c, &s.remote.authPassphrase).Placeholder("同账号设备互信口令（开启自动信任时必填，仅用于本地零知识认证）").Password()
+					textField(c, pal, &s.remote.authPassphrase, btnM, true).Placeholder("同账号设备互信口令（开启自动信任时必填，仅用于本地零知识认证）").Password()
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						toggle(c, &s.remote.authAutoTrust)
 						ui.Text(c, "允许同账号设备自动建立 E2EE 信任").FontSize(12.5)

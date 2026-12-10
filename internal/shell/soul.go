@@ -43,7 +43,7 @@ func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
 			})
 			ui.Text(c, "所有个人工作区运行时（旧版运行时、Index、Pi、Codex）启动时都会注入这份 SOUL.md。顶部的 name 字段决定它的名字；组织工作区只会使用名字，不会把自定义正文发往组织网关。修改后从下一次启动的运行时生效。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
 			s.soulPresetRow(c, pal)
-			if ui.TextArea(c, &s.prefs.soulDraft).Label("SOUL.md").Font(pal.mono).FontSize(12.5).Lines(14, 26).Disabled(s.prefs.soulSaving).Changed() {
+			if areaField(c, pal, &s.prefs.soulDraft, btnM, !s.prefs.soulSaving).Label("SOUL.md").Font(pal.mono).Lines(14, 26).Changed() {
 				s.prefs.soulSaved = false
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

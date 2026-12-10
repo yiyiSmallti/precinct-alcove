@@ -82,6 +82,85 @@ func floatSurface(c *ui.Context, pal *palette, e ui.Element) ui.Element {
 	return castShadow(e, pal, shadowFloat)
 }
 
+// fieldState is how a field reads. The keyboard's focus is the framework's
+// own: a field in focus takes the theme's color on its edge whatever state it
+// rests in, which is why fieldFocus is not passed to fieldLook.
+type fieldState int
+
+const (
+	fieldRest     fieldState = iota
+	fieldError               // 朱砂 on the edge: what is in it is wrong
+	fieldDisabled            // the muted face of what cannot be typed into
+)
+
+// fieldLook gives a text control the window's one field: the height of the
+// button in its row, radL corners, the room at its sides and the size of its
+// words, on the state it is in.
+func fieldLook(c *ui.Context, pal *palette, in ui.Element, sz btnSize, st fieldState) ui.Element {
+	t := c.Theme()
+	bg, edge, fg := pal.content, pal.hairline, t.Text
+	switch st {
+	case fieldError:
+		edge, fg = t.Danger, t.Text
+	case fieldDisabled:
+		bg, edge, fg = pal.code, pal.hairline, pal.subtle
+	}
+	in.Height(sz.h).Radius(radL).Padding(0, 10).FontSize(sz.font)
+	return in.Background(bg).Border(1, edge).TextColor(fg)
+}
+
+// textField is a field of one line at a rung of the button scale; it reports
+// its own state as buttons do, and usable false is the muted field that takes
+// no typing.
+func textField(c *ui.Context, pal *palette, value *string, sz btnSize, usable bool) ui.Element {
+	st := fieldRest
+	if !usable {
+		st = fieldDisabled
+	}
+	in := fieldLook(c, pal, ui.TextInput(c, value), sz, st)
+	if !usable {
+		in.Disabled(true)
+	}
+	return in
+}
+
+// badTextField is textField whose value is wrong: 朱砂 on its edge.
+func badTextField(c *ui.Context, pal *palette, value *string, sz btnSize) ui.Element {
+	return fieldLook(c, pal, ui.TextInput(c, value), sz, fieldError)
+}
+
+// areaField is textField of several lines: it grows with what is typed, so it
+// takes the smallest height rather than a fixed one.
+func areaField(c *ui.Context, pal *palette, value *string, sz btnSize, usable bool) ui.Element {
+	st := fieldRest
+	if !usable {
+		st = fieldDisabled
+	}
+	t := c.Theme()
+	bg, edge, fg := pal.content, pal.hairline, t.Text
+	if st == fieldDisabled {
+		bg, edge, fg = pal.code, pal.hairline, pal.subtle
+	}
+	in := ui.TextArea(c, value).Radius(radL).Padding(6, 10).FontSize(sz.font).MinHeight(sz.h)
+	in.Background(bg).Border(1, edge).TextColor(fg)
+	if !usable {
+		in.Disabled(true)
+	}
+	return in
+}
+
+// bareField is a field with no box of its own: a search in the head of a
+// dialog, where the box around it is the dialog's.
+func bareField(c *ui.Context, value *string, font float32) ui.Element {
+	return ui.TextInput(c, value).Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(font)
+}
+
+// bareArea is bareField of several lines: the composer's words, inside the box
+// the composer draws.
+func bareArea(c *ui.Context, value *string, font float32, lines int) ui.Element {
+	return ui.TextArea(c, value).Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(font).Lines(lines, 10).MinHeight(0)
+}
+
 // well is a box inside a card that holds code, a command's output or a
 // picture of the window in miniature: the quiet ground, radL corners.
 func well(c *ui.Context, pal *palette) ui.Element {

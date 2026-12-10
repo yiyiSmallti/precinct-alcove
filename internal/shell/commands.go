@@ -325,8 +325,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label("指令")
 		ui.Row(c).Height(52).Padding(0, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
-			in := ui.TextInput(c, &s.palette.query).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").
-				Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(15).Grow(1).AutoFocus()
+			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
 			switch {
 			case in.Changed():
 				s.palette.sel, s.palette.reveal = 0, true
