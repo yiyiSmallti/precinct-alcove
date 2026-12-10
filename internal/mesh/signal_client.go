@@ -34,15 +34,16 @@ const (
 
 // PunchConsentText is what the switch explains before it is turned on:
 // what the signaling service gets to see (PROTOCOL.md §9).
-const PunchConsentText = `打开后，这台电脑会一直连着 Cloudflare 上的 Alcove 打洞协调服务（默认 signal.precinct.cloud），并在需要时向 Cloudflare 的公共 STUN 服务（stun.cloudflare.com）查询自己的公网地址。手机在外面连这台电脑时，两边通过它交换一次地址，然后直接连接，内容不经过它。
+const PunchConsentText = `打开后，这台电脑会一直连着 Cloudflare 上的 Alcove 服务（默认 signal.precinct.cloud），并在需要时向 Cloudflare 的公共 STUN 服务（stun.cloudflare.com）查询自己的公网地址。手机在外面连这台电脑时，先通过它交换一次地址、打洞直连，内容不经过它；打洞打不通（比如两边都在对称 NAT 后面、都用手机流量），内容会经 Alcove 服务转发：转发的是端到端加密后的数据，服务和 Cloudflare 都解不开。
 
 它能看到：
 · 这台电脑和你的手机的公网 IP，以及在线、连接的时间；
-· 一个由这台电脑公钥算出的固定标识（不是设备 ID，也推不出公钥），以及哪部设备在什么时候想连它、成没成功。
+· 一个由这台电脑公钥算出的固定标识（不是设备 ID，也推不出公钥），以及哪部设备在什么时候想连它、成没成功；
+· 经它转发时：转发了多少字节、什么时候开始和结束。
 
 它看不到：设备名、账号、局域网地址（交换的地址是加密的），以及你们之间传的任何内容。服务不保存日志，只记住「标识 → 登记用的公钥」，30 天不用就删除。Cloudflare 作为平台还能看到什么，以它的隐私政策为准。
 
-两边都在对称 NAT 后面（比如都用手机流量）时打不通，这时只能设置自己的中继。随时可以关掉；关掉后这台电脑就断开协调服务。`
+转发只适合终端这类小流量：传得太快、一次传了 256 MB 或者连了 12 小时，服务会断开，重新连接即可。随时可以关掉；关掉后这台电脑就断开 Alcove 服务。`
 
 // Punch failure kinds, told apart for the user (docs/mesh-nat-traversal.md §8.3).
 const (
@@ -64,9 +65,9 @@ func (e *PunchError) Error() string {
 	case PunchUnreachable:
 		return "打洞协调服务暂时连不上，只能试局域网和你填的地址"
 	case PunchOffline:
-		return "对方现在不在线，或者没有打开「通过 Cloudflare 打洞连接」"
+		return "对方现在不在线，或者没有打开「通过 Alcove 服务从外网连接」"
 	case PunchSymmetric:
-		return "你们俩的网络不允许直接互连（对称 NAT），可以设置中继"
+		return "你们俩的网络不允许直接互连（对称 NAT）"
 	case PunchBlocked:
 		return "你这边的网络拦了直连需要的 UDP 流量"
 	default:
@@ -161,8 +162,23 @@ func (c *wsConn) recv(timeout time.Duration) (sigMsg, error) {
 		if err := websocket.Message.Receive(c.ws, &s); err != nil {
 			return sigMsg{}, err
 		}
+		var head struct {
+			T   string `json:"t"`
+			SID string `json:"sid"`
+		}
+		if json.Unmarshal([]byte(s), &head) != nil || head.T == "" {
+			continue
+		}
+		if head.T == "relay" {
+			var m sigMsg
+			if json.Unmarshal([]byte(s), &m) != nil {
+				continue
+			}
+			m.RelaySID = head.SID
+			return m, nil
+		}
 		var m sigMsg
-		if json.Unmarshal([]byte(s), &m) == nil && m.T != "" {
+		if json.Unmarshal([]byte(s), &m) == nil {
 			return m, nil
 		}
 	}
@@ -247,6 +263,7 @@ func (m *Manager) signalOnce(ctx context.Context, run *punchRun, keys signalKeys
 		SigKey:  keys.sign.Public().(ed25519.PublicKey),
 		AuthKey: keys.authKey,
 		Sig:     keys.registerSig(hello.Nonce),
+		Relay:   true,
 	}); err != nil {
 		return err
 	}
@@ -284,6 +301,8 @@ func (m *Manager) signalOnce(ctx context.Context, run *punchRun, keys signalKeys
 		switch msg.T {
 		case "offer":
 			go m.answerOffer(ctx, ws, keys, run, msg)
+		case "relay":
+			go m.acceptRelay(ctx, run, keys, msg)
 		case "error":
 			return &signalCodeError{code: msg.Code}
 		}

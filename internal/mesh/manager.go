@@ -71,7 +71,7 @@ type RemoteNotification struct {
 type PeerStatus struct {
 	Peer      TrustedPeer
 	Connected bool
-	Transport string // TransportDirect, TransportRelay, TransportPunched, or ""
+	Transport string // TransportDirect, TransportRelay, TransportPunched, TransportAlcoveRelay, or ""
 	LastError string
 	// Inbound is set while the peer controls this device over at least one
 	// session it opened (a phone has no other kind).
@@ -201,7 +201,7 @@ type RemoteClient struct {
 	DeviceName   string
 	Fingerprint  string
 	SafetyNumber string
-	Transport    string // TransportDirect, TransportRelay or TransportPunched
+	Transport    string // TransportDirect, TransportRelay, TransportPunched or TransportAlcoveRelay
 
 	sc   *meshcrypto.SecureConn
 	rpc  *jsonrpc.Conn
@@ -1085,8 +1085,9 @@ var punchStartDelay = 1500 * time.Millisecond
 const punchRelayWait = 6 * time.Second
 
 type punchResult struct {
-	conn net.Conn
-	err  error
+	conn      net.Conn
+	transport string // TransportPunched or TransportAlcoveRelay
+	err       error
 }
 
 // dialAndHandshake reaches targetDeviceID and runs the handshake: the
@@ -1188,8 +1189,8 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 				punchCh <- punchResult{err: pctx.Err()}
 				return
 			}
-			c, err := m.punchDial(pctx, signalURL, expectedPub)
-			punchCh <- punchResult{c, err}
+			r := m.outsideDial(pctx, signalURL, expectedPub)
+			punchCh <- punchResult{r.conn, r.transport, r.err}
 		}()
 		defer func() {
 			pcancel()
@@ -1216,7 +1217,7 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 			lastErr = err
 			return
 		}
-		sc, transport = s, TransportPunched
+		sc, transport = s, r.transport
 	}
 	takeReadyPunch := func() {
 		if punchCh == nil || punchTaken {
@@ -1490,6 +1491,18 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		}
 	case TransportPunched:
 		ip := udpAddrPort(raw.RemoteAddr()).Addr()
+		if !m.knock.admit(ip) {
+			return
+		}
+		requireKnock, srcIP = true, ip
+		hsTimeout = 8 * time.Second
+	case TransportAlcoveRelay:
+		// From the internet through the signaling service: the source is
+		// the phone's public IP as the service saw it.
+		ip := netip.IPv4Unspecified()
+		if a, ok := raw.RemoteAddr().(relayPeerAddr); ok && a.ip.IsValid() {
+			ip = a.ip
+		}
 		if !m.knock.admit(ip) {
 			return
 		}

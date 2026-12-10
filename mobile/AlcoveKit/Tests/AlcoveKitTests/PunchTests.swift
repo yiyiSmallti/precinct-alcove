@@ -90,7 +90,7 @@ final class PunchTests: XCTestCase {
         XCTAssertEqual(PunchFailure.classify(local: nil, remote: "symmetric").kind, .symmetric)
         XCTAssertEqual(PunchFailure.classify(local: "symmetric", remote: nil).kind, .symmetric)
         XCTAssertEqual(PunchFailure.classify(local: "cone", remote: "cone").kind, .noAnswer)
-        XCTAssertEqual(PunchFailure(.offline, deviceName: "书房的 Mac").errorDescription, "「书房的 Mac」现在不在线，或者没有打开「通过 Cloudflare 打洞连接」")
+        XCTAssertEqual(PunchFailure(.offline, deviceName: "书房的 Mac").errorDescription, "「书房的 Mac」现在不在线，或者没有打开「通过 Alcove 服务从外网连接」")
         XCTAssertTrue(PunchFailure(.unreachable).errorDescription!.contains("协调服务"))
     }
 
@@ -162,5 +162,23 @@ final class PunchTests: XCTestCase {
         print("STUN around the tunnel: \(r)")
         XCTAssertNotNil(r.mapped)
         XCTAssertFalse(FakeIP.contains(splitHostPort(r.mapped ?? "")?.0 ?? ""))
+    }
+
+    /// PROTOCOL.md §11: the relay proof; the join URL; limit messages.
+    func testRelay() {
+        var seed = Data()
+        for i in 1...32 { seed.append(UInt8(i)) }
+        let pub = try! Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRepresentation
+        let k = Signal.Keys(desktopKey: pub)
+        let proof = k.relayProof(nonce: Data(repeating: 0xaa, count: 32)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(proof, "1a7f0a6cc20c26ba697feb31bccad9cb77781a8d0b7e0a845a3d3d49f28b89ce")
+        let sid = String(repeating: "5", count: 32), tok = String(repeating: "a", count: 64)
+        XCTAssertEqual(Signal.relayEndpoint("https://signal.example.com/", rid: k.rid, sid: sid, token: tok)?.absoluteString,
+                       "wss://signal.example.com/v1/relay?rid=\(k.rid)&sid=\(sid)&token=\(tok)")
+        XCTAssertTrue(Signal.isHex(sid, count: 32))
+        XCTAssertFalse(Signal.isHex("5555", count: 32) || Signal.isHex(String(repeating: "G", count: 32), count: 32))
+        XCTAssertTrue(RelayClosed(code: "quota").errorDescription!.contains("256 MB"))
+        XCTAssertTrue(RelayClosed(code: "rate_limited").errorDescription!.contains("太快"))
+        XCTAssertEqual(TransportKind.alcoveRelay("wss://x").label, "经 Alcove 中继（端到端加密）")
     }
 }

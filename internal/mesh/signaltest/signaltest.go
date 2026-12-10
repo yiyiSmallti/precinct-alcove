@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -38,16 +39,27 @@ type msg struct {
 	Proof   []byte `json:"proof,omitempty"`
 	Sealed  []byte `json:"sealed,omitempty"`
 	Code    string `json:"code,omitempty"`
+	Relay   bool   `json:"relay,omitempty"`
+}
+
+// relayMsg is a relay message: sid and token are hex.
+type relayMsg struct {
+	T     string `json:"t"`
+	SID   string `json:"sid,omitempty"`
+	Token string `json:"token,omitempty"`
+	IP    string `json:"ip,omitempty"`
+	Code  string `json:"code,omitempty"`
 }
 
 type desk struct {
 	conn    *websocket.Conn
 	authKey []byte
 	ip      string
+	relay   bool
 	wmu     sync.Mutex
 }
 
-func (d *desk) send(m msg) error {
+func (d *desk) send(m any) error {
 	b, _ := json.Marshal(m)
 	d.wmu.Lock()
 	defer d.wmu.Unlock()
@@ -67,6 +79,10 @@ type Server struct {
 	waiting  map[string]chan msg // sid → the phone waiting for its answer
 	offers   int
 	answers  int
+	sessions map[string]*session // relay sessions by sid
+	relays   int                 // sessions that became ready
+	frames   int                 // binary frames relayed
+	maxFrame int
 	// Drop, when set, swallows offers instead of passing them on (a desktop
 	// that never answers).
 	Drop bool
@@ -76,10 +92,11 @@ var ridRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Start runs a fake signaling service on loopback.
 func Start() *Server {
-	s := &Server{bindings: map[string]string{}, desks: map[string]*desk{}, waiting: map[string]chan msg{}}
+	s := &Server{bindings: map[string]string{}, desks: map[string]*desk{}, waiting: map[string]chan msg{}, sessions: map[string]*session{}}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/desktop", websocket.Server{Handler: s.desktop})
 	mux.Handle("/v1/phone", websocket.Server{Handler: s.phone})
+	mux.HandleFunc("/v1/relay", s.relayJoin)
 	s.srv = httptest.NewServer(mux)
 	s.URL = "ws://" + strings.TrimPrefix(s.srv.URL, "http://")
 	return s
@@ -171,7 +188,7 @@ func (s *Server) desktop(c *websocket.Conn) {
 		sendErr(c, "bad_signature")
 		return
 	}
-	d := &desk{conn: c, authKey: reg.AuthKey, ip: ip}
+	d := &desk{conn: c, authKey: reg.AuthKey, ip: ip, relay: reg.Relay}
 	s.mu.Lock()
 	if k, ok := s.bindings[rid]; ok && k != string(reg.SigKey) {
 		s.mu.Unlock()
@@ -241,7 +258,15 @@ func (s *Server) phone(c *websocket.Conn) {
 		return
 	}
 	var p msg
-	if json.Unmarshal([]byte(raw), &p) != nil || p.T != "punch" || len(p.SID) != 16 || len(p.Proof) != 32 || len(p.Sealed) == 0 || len(p.Sealed) > 1024 {
+	if json.Unmarshal([]byte(raw), &p) != nil {
+		sendErr(c, "bad_request")
+		return
+	}
+	if p.T == "relay" {
+		s.relayRequest(c, rid, n, ip, p)
+		return
+	}
+	if p.T != "punch" || len(p.SID) != 16 || len(p.Proof) != 32 || len(p.Sealed) == 0 || len(p.Sealed) > 1024 {
 		sendErr(c, "bad_request")
 		return
 	}
@@ -354,4 +379,217 @@ func bindingSuccess(txid [12]byte, from *net.UDPAddr) []byte {
 	attr := []byte{0x00, 0x20, 0, 0}
 	binary.BigEndian.PutUint16(attr[2:], uint16(len(val)))
 	return append(append(b, attr...), val...)
+}
+
+// session is one relay session (PROTOCOL.md §7).
+type session struct {
+	rid     string
+	tokens  [2]string // hex; "" once used
+	ends    [2]*websocket.Conn
+	ready   chan struct{}
+	created time.Time
+	once    sync.Once
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (s *Server) relayRequest(c *websocket.Conn, rid string, nonce []byte, ip string, p msg) {
+	if len(p.Proof) != 32 {
+		sendErr(c, "bad_request")
+		return
+	}
+	s.mu.Lock()
+	d := s.desks[rid]
+	s.mu.Unlock()
+	if d == nil {
+		sendErr(c, "unavailable")
+		return
+	}
+	mac := hmac.New(sha256.New, d.authKey)
+	mac.Write(label("relay"))
+	mac.Write(nonce)
+	if !hmac.Equal(mac.Sum(nil), p.Proof) {
+		sendErr(c, "unavailable")
+		return
+	}
+	if !d.relay {
+		sendErr(c, "no_relay")
+		return
+	}
+	sid := randHex(16)
+	sess := &session{rid: rid, tokens: [2]string{randHex(32), randHex(32)}, ready: make(chan struct{}), created: time.Now()}
+	s.mu.Lock()
+	n := 0
+	for _, x := range s.sessions {
+		if x.rid == rid {
+			n++
+		}
+	}
+	if n >= 2 {
+		s.mu.Unlock()
+		sendErr(c, "busy")
+		return
+	}
+	s.sessions[sid] = sess
+	drop := s.Drop
+	s.mu.Unlock()
+	b, _ := json.Marshal(relayMsg{T: "relay", SID: sid, Token: sess.tokens[0]})
+	_ = websocket.Message.Send(c, string(b))
+	if !drop {
+		_ = d.send(relayMsg{T: "relay", SID: sid, Token: sess.tokens[1], IP: ip})
+	}
+	time.AfterFunc(15*time.Second, func() {
+		select {
+		case <-sess.ready:
+		default:
+			s.endSession(sid, "timeout")
+		}
+	})
+}
+
+// relayJoin is GET /v1/relay?rid&sid&token.
+func (s *Server) relayJoin(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	sid, token := q.Get("sid"), q.Get("token")
+	s.mu.Lock()
+	sess := s.sessions[sid]
+	side := -1
+	if sess != nil && sess.rid == q.Get("rid") {
+		for i, t := range sess.tokens {
+			if t != "" && t == token {
+				side = i
+				sess.tokens[i] = ""
+			}
+		}
+	}
+	s.mu.Unlock()
+	if side < 0 {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	websocket.Server{Handler: func(c *websocket.Conn) { s.relayEnd(sid, sess, side, c) }}.ServeHTTP(w, r)
+}
+
+type frame struct {
+	data   []byte
+	binary bool
+}
+
+var frames = websocket.Codec{
+	Marshal: func(v interface{}) ([]byte, byte, error) {
+		f := v.(frame)
+		if f.binary {
+			return f.data, websocket.BinaryFrame, nil
+		}
+		return f.data, websocket.TextFrame, nil
+	},
+	Unmarshal: func(data []byte, t byte, v interface{}) error {
+		*(v.(*frame)) = frame{append([]byte(nil), data...), t == websocket.BinaryFrame}
+		return nil
+	},
+}
+
+func (s *Server) relayEnd(sid string, sess *session, side int, c *websocket.Conn) {
+	s.mu.Lock()
+	sess.ends[side] = c
+	both := sess.ends[0] != nil && sess.ends[1] != nil
+	s.mu.Unlock()
+	if both {
+		for _, e := range sess.ends {
+			_ = frames.Send(e, frame{data: []byte(`{"t":"ready"}`)})
+		}
+		s.mu.Lock()
+		s.relays++
+		s.mu.Unlock()
+		close(sess.ready)
+	}
+	select {
+	case <-sess.ready:
+	case <-time.After(16 * time.Second):
+		return
+	}
+	other := sess.ends[1-side]
+	for {
+		var f frame
+		if err := frames.Receive(c, &f); err != nil {
+			s.endSession(sid, "peer_closed")
+			return
+		}
+		if !f.binary {
+			if string(f.data) == "ping" {
+				_ = frames.Send(c, frame{data: []byte("pong")})
+				continue
+			}
+			s.endSession(sid, "bad_request")
+			return
+		}
+		s.mu.Lock()
+		s.frames++
+		s.maxFrame = max(s.maxFrame, len(f.data))
+		s.mu.Unlock()
+		if len(f.data) > 64<<10 {
+			s.endSession(sid, "too_large")
+			return
+		}
+		if frames.Send(other, f) != nil {
+			s.endSession(sid, "peer_closed")
+			return
+		}
+	}
+}
+
+// endSession closes both ends of a relay session with code.
+func (s *Server) endSession(sid, code string) {
+	s.mu.Lock()
+	sess := s.sessions[sid]
+	delete(s.sessions, sid)
+	s.mu.Unlock()
+	if sess == nil {
+		return
+	}
+	sess.once.Do(func() {
+		b, _ := json.Marshal(relayMsg{T: "error", Code: code})
+		for _, e := range sess.ends {
+			if e != nil {
+				_ = frames.Send(e, frame{data: b})
+				e.Close()
+			}
+		}
+	})
+}
+
+// EndRelays closes every relay session with code, as the service does
+// when one hits a limit ("rate_limited", "quota", "idle", …).
+func (s *Server) EndRelays(code string) {
+	s.mu.Lock()
+	var sids []string
+	for sid := range s.sessions {
+		sids = append(sids, sid)
+	}
+	s.mu.Unlock()
+	for _, sid := range sids {
+		s.endSession(sid, code)
+	}
+}
+
+// RelayCounts reports relay sessions that became ready, binary frames
+// relayed and the largest one.
+func (s *Server) RelayCounts() (sessions, frames, maxFrame int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.relays, s.frames, s.maxFrame
+}
+
+// NoRelay makes the desktop registered under rid look like one that did
+// not ask for relay sessions.
+func (s *Server) NoRelay(rid string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d := s.desks[rid]; d != nil {
+		d.relay = false
+	}
 }
