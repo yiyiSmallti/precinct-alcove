@@ -597,34 +597,6 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 	})
 }
 
-// marketIndexNotice explains that the installed market plugin is too old to
-// read the index, and the two ways forward: update the one shipped with
-// Alcove, or install a newer one from a file.
-func (s *Shell) marketIndexNotice(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	cardBox(c, pal, cardPlain).Gap(10).Padding(14, 16).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
-			ui.Text(c, "市场插件版本太旧，读不了新版市场索引").FontSize(13).FontWeight(600)
-		})
-		ui.Text(c, "索引已经换成新格式，现在这个 Dovetail 还不认识。更新 Dovetail 插件后再打开市场，或从文件安装一个更新的插件包。").FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.5)
-		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			if usableButton(c, btnPrimary, "更新 Dovetail 插件", !s.dovetailBusy).Clicked() && !s.dovetailBusy {
-				s.updateDovetail()
-			}
-			if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
-				s.pickPlugin()
-			}
-			if s.dovetailBusy {
-				ui.Spinner(c)
-			}
-		})
-		if s.dovetailErr != "" {
-			errorNote(c, s.dovetailErr)
-		}
-	})
-}
-
 // sectionCard is a card section: a small card with its icon, title,
 // caption and a few lines of description, its buttons at the foot.
 func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int, narrow bool) {

@@ -3,6 +3,8 @@ package shell
 import (
 	"encoding/json"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +12,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
@@ -76,11 +77,21 @@ func TestSettingsDeepLinks(t *testing.T) {
 	}
 }
 
-// Saving a custom service collapses its form, lists the service first and
-// lights it for a moment.
+// Saving a custom service collapses its form, says it is connected, lists
+// the service first and lights it. A custom endpoint's /models is not asked
+// for, so a 404 does not turn into a red failure.
 func TestSettingsCustomSaveFeedback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
 	s, tt := newShell(t)
 	tt.SetSize(1100, 1100)
+	if _, err := s.App.Creds.Add("DeepSeek 个人", "deepseek-official", "", "sk-x", "deepseek-v4-flash"); err != nil {
+		t.Fatal(err)
+	}
+	s.reload()
+	until(t, tt, s, func() bool { return len(s.creds) == 1 })
 	tt.Frame()
 	if err := tt.Click("模型服务"); err != nil {
 		t.Fatal(err)
@@ -91,37 +102,51 @@ func TestSettingsCustomSaveFeedback(t *testing.T) {
 	}
 	tt.Frame()
 	s.mu.Lock()
-	s.form.label, s.form.baseURL, s.form.model = "公司网关", "https://llm.example.com/v1", "qwen3-coder"
+	s.form.label, s.form.baseURL, s.form.model = "公司网关", srv.URL+"/v1", "qwen3-coder"
 	s.mu.Unlock()
 	tt.Frame()
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, tt, s, func() bool { return len(s.creds) == 1 })
+	until(t, tt, s, func() bool { return len(s.creds) == 2 })
 	tt.Frame()
+	var id string
 	s.mu.Lock()
 	open := s.form.open
-	id := s.creds[0].ID
-	added := s.prefs.addedCred
-	first := ""
-	if len(s.orderedCreds()) > 0 {
-		first = s.orderedCreds()[0].ID
+	_, picked := s.picks[id]
+	for _, cr := range s.creds {
+		if cr.Label == "公司网关" {
+			id = cr.ID
+		}
 	}
+	_, picked = s.picks[id]
 	s.mu.Unlock()
 	if open {
 		t.Errorf("form still open after save")
 	}
+	if picked {
+		t.Errorf("a custom endpoint's picker opened; it has no model list")
+	}
 	if tt.HasText("连接 自定义（兼容接口）") {
 		t.Errorf("form's title still shown; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("公司网关") {
-		t.Errorf("service not listed; texts: %v", tt.Texts())
+	if tt.HasText("获取失败") {
+		t.Errorf("a custom endpoint's missing /models shows as a failure; texts: %v", tt.Texts())
 	}
-	if added != id || first != id {
-		t.Errorf("new service not lit or not first: added %q first %q id %q", added, first, id)
+	if !tt.HasText("已连接「公司网关」") {
+		t.Errorf("no connected confirmation; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("刚连接") {
-		t.Errorf("new service not highlighted; texts: %v", tt.Texts())
+		t.Errorf("new service not marked; texts: %v", tt.Texts())
+	}
+	// The new service is above the older one on screen.
+	newR, ok := tt.Find("公司网关")
+	oldR, ok2 := tt.Find("DeepSeek 个人")
+	if !ok || !ok2 {
+		t.Fatalf("services not both listed: %v", tt.Texts())
+	}
+	if newR.Y >= oldR.Y {
+		t.Errorf("new service is not first: 公司网关 y=%v, DeepSeek 个人 y=%v", newR.Y, oldR.Y)
 	}
 }
 
@@ -158,13 +183,52 @@ func TestSettingsCustomSaveError(t *testing.T) {
 	}
 }
 
-// When the market plugin is too old for the index schema, the market page
-// says what that means and what to do, instead of echoing the error.
-func TestMarketIndexTooNew(t *testing.T) {
+// Two clicks on 保存 still make one credential.
+func TestSettingsCustomSaveOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	s, tt := newShell(t)
+	tt.SetSize(1100, 1100)
+	tt.Frame()
+	if err := tt.Click("模型服务"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("自定义（兼容接口）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.mu.Lock()
+	s.form.label, s.form.baseURL, s.form.model = "公司网关", srv.URL+"/v1", "qwen3-coder"
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return len(s.creds) == 1 })
+	time.Sleep(200 * time.Millisecond)
+	tt.Frame()
+	s.mu.Lock()
+	n := len(s.creds)
+	s.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("double click saved %d credentials", n)
+	}
+}
+
+// marketShell opens @precinct/dovetail's market page with its index field's
+// help set to help.
+func marketShell(t *testing.T, help string) (*Shell, *ui.Tester) {
+	t.Helper()
 	s, tt := newShell(t)
 	market := `{"id":"market","type":"settings_page","title":"插件市场","submit":false,"sections":[
 		{"fields":[
-			{"id":"index","type":"text","label":"索引地址","help":"索引签名不可信：unsupported index schemaVersion 2","value":"https://plugins.example.com/"},
+			{"id":"index","type":"text","label":"索引地址","help":` + jsonStr(help) + `,"value":"https://plugins.example.com/"},
 			{"id":"refresh","type":"button","label":"刷新"}]}]}`
 	if err := s.Register("@precinct/dovetail", sidecar.Contribution{ID: "market", Type: "settings_page", Raw: json.RawMessage(market)}); err != nil {
 		t.Fatal(err)
@@ -175,61 +239,132 @@ func TestMarketIndexTooNew(t *testing.T) {
 	s.page = pageView + "@precinct/dovetail#market"
 	s.mu.Unlock()
 	tt.Frame()
+	return s, tt
+}
+
+func jsonStr(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// When the market plugin is too old for the index schema, the market page
+// explains it and offers the update it can act on, or a file install.
+func TestMarketIndexTooNew(t *testing.T) {
+	s, tt := marketShell(t, "索引签名不可信：unsupported index schemaVersion 2")
+	s.Updater = &fakeUpdater{}
+	tt.Frame()
 	if !tt.HasText("市场插件版本太旧，读不了新版市场索引") {
 		t.Fatalf("no explanation; texts: %v", tt.Texts())
 	}
 	if tt.HasText("schemaVersion 2") {
 		t.Errorf("raw error still echoed; texts: %v", tt.Texts())
 	}
-	for _, action := range []string{"更新 Dovetail 插件", "从文件安装"} {
+	for _, action := range []string{"检查 Alcove 更新", "从文件安装"} {
 		if !tt.HasText(action) {
 			t.Errorf("no %q action; texts: %v", action, tt.Texts())
 		}
 	}
+	if err := tt.Click("检查 Alcove 更新"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.page != PageSettings || s.prefs.tab != tabOther {
+		t.Fatalf("update action opened page %q tab %d", s.page, s.prefs.tab)
+	}
+	until(t, tt, s, func() bool { return !s.updates.checked.IsZero() })
 }
 
-// TestSettingsRegroupScreens draws the regrouped settings and a just-saved
-// custom service into $ALCOVE_SETTINGS_SCREENS, for review.
+// Without an updater the market page only offers the file install.
+func TestMarketIndexNoUpdater(t *testing.T) {
+	s, tt := marketShell(t, "索引签名不可信：unsupported index schemaVersion 2")
+	s.Updater = nil
+	tt.Frame()
+	if tt.HasText("检查 Alcove 更新") {
+		t.Errorf("update action offered without an updater; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("从文件安装") {
+		t.Errorf("no file install action; texts: %v", tt.Texts())
+	}
+}
+
+// A signature failure that is not a schemaVersion refusal is not called too
+// old; its own reason stays on the page.
+func TestMarketIndexOtherSignatureError(t *testing.T) {
+	_, tt := marketShell(t, "索引签名不可信：no trusted key signs this index (key id abc)")
+	tt.Frame()
+	if tt.HasText("市场插件版本太旧，读不了新版市场索引") {
+		t.Errorf("a non-version signature error says the plugin is too old; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("no trusted key") {
+		t.Errorf("the real signature reason is gone; texts: %v", tt.Texts())
+	}
+}
+
+// TestSettingsRegroupScreens draws the regrouped settings, a custom service
+// saved through the page, and the market's index notice into
+// $ALCOVE_SETTINGS_SCREENS, for review.
 func TestSettingsRegroupScreens(t *testing.T) {
 	dir := os.Getenv("ALCOVE_SETTINGS_SCREENS")
 	if dir == "" {
 		t.Skip("set ALCOVE_SETTINGS_SCREENS to a folder")
 	}
 	os.MkdirAll(dir, 0o755)
+	shot := func(tt *ui.Tester, name, suffix string) {
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
 	for _, dark := range []bool{false, true} {
+		suffix := "light"
+		if dark {
+			suffix = "dark"
+		}
 		s, tt := newShell(t)
 		tt.SetDark(dark)
 		tt.SetScale(2)
 		tt.SetSize(1280, 800)
 		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-		suffix := "light"
-		if dark {
-			suffix = "dark"
+		if _, err := s.App.Creds.Add("DeepSeek 个人", "deepseek-official", "", "sk-x", "deepseek-v4-flash"); err != nil {
+			t.Fatal(err)
 		}
-		shot := func(name string) {
-			tt.Frame()
-			tt.Advance(time.Second)
-			tt.Frame()
-			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer f.Close()
-			if err := png.Encode(f, tt.Image()); err != nil {
-				t.Fatal(err)
-			}
+		s.reload()
+		until(t, tt, s, func() bool { return len(s.creds) == 1 && s.page == PageSettings })
+		tt.Frame()
+		if err := tt.Click("模型服务"); err != nil {
+			t.Fatal(err)
 		}
+		tt.Frame()
+		shot(tt, "settings-groups", suffix)
+		if err := tt.Click("自定义（兼容接口）"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
 		s.mu.Lock()
-		s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek 个人", Provider: "deepseek-official"}}
-		s.settings.DefaultCredential = "c1"
-		s.page, s.prefs.tab = PageSettings, tabModel
+		s.form.label, s.form.baseURL, s.form.model = "公司网关", srv.URL+"/v1", "qwen3-coder"
 		s.mu.Unlock()
-		shot("settings-groups")
-		s.mu.Lock()
-		s.creds = append(s.creds, credentials.Credential{ID: "c3", Label: "公司网关", Provider: credentials.Custom, BaseURL: "https://llm.example.com/v1", API: "openai-completions", Model: "qwen3-coder"})
-		s.prefs.addedCred = "c3"
-		s.form = credForm{}
-		s.mu.Unlock()
-		shot("settings-model-saved")
+		tt.Frame()
+		if err := tt.Click("保存"); err != nil {
+			t.Fatal(err)
+		}
+		until(t, tt, s, func() bool { return len(s.creds) == 2 })
+		tt.Frame()
+		shot(tt, "settings-model-saved", suffix)
+
+		ms, mt := marketShell(t, "索引签名不可信：unsupported index schemaVersion 2")
+		ms.Updater = &fakeUpdater{}
+		mt.SetDark(dark)
+		mt.SetScale(2)
+		mt.SetSize(1280, 800)
+		mt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+		shot(mt, "settings-market-note", suffix)
 	}
 }

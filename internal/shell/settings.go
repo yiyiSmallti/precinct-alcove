@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -44,7 +45,8 @@ type prefsState struct {
 	soulErr    string
 	soulSaved  bool
 	proxyDraft appProxyDraft
-	addedCred  string // the service just connected, listed first and lit
+	addedCred  string // the service just connected, lit for a moment
+	addedLabel string // its label, when a remote device adds it by name
 }
 
 var zooms = []struct {
@@ -83,16 +85,16 @@ var settingsNavGroups = []settingsNavGroup{
 
 func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	tabs := s.settingsTabs()
+	tab := tabs[min(max(s.prefs.tab, 0), len(tabs)-1)]
 	topBar(c, pal, func() {
 		ui.Icon(c, icGear).Size(15, 15).TextColor(c.Theme().TextMuted)
-		ui.Text(c, "设置").FontSize(14).Bold().Shrink(0)
+		ui.Text(c, "设置 › "+tab.label).FontSize(14).Bold().Shrink(0)
 		ui.Spacer(c)
 	})
-	tab := tabs[min(max(s.prefs.tab, 0), len(tabs)-1)]
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.settingsDirectory(c, pal, tabs)
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			pageColumn(c, pal, tab.label, tab.about, func() {
+			pageColumn(c, pal, "", "", func() {
 				switch s.prefs.tab {
 				case tabLook:
 					s.appearanceSettings(c, pal)
@@ -118,22 +120,20 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 
 // settingsDirectory is the settings' left column: the pages grouped under
 // their headings, the chosen one lit, scrolled on its own. Deep links set
-// prefs.tab, and the directory follows it.
+// prefs.tab, and the directory follows it. Up and Down move the focus among
+// the rows; Enter opens the focused one.
 func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label, about string }) {
 	t := c.Theme()
 	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(14, 10).Gap(2).Children(func() {
+			ui.Column(c).Padding(14, 10).Gap(2).FocusGroup(ui.Vertical).Children(func() {
 				for gi, g := range settingsNavGroups {
 					if gi > 0 {
 						ui.Box(c).Height(10)
 					}
 					ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
 					for _, ti := range g.tabs {
-						label := tabs[ti].label
-						if listRow(c, pal, "settings:"+label, label, s.prefs.tab == ti, func() {
-							ui.Text(c, label).FontSize(13).SingleLine()
-						}) {
+						if s.settingsDirRow(c, pal, ti, tabs[ti].label) {
 							s.prefs.tab = ti
 						}
 					}
@@ -141,6 +141,85 @@ func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ la
 			})
 		})
 	})
+}
+
+// settingsDirRow is one page in the directory: its icon, name and a short
+// count, lit when it is the page shown.
+func (s *Shell) settingsDirRow(c *ui.Context, pal *palette, tab int, label string) bool {
+	t := c.Theme()
+	sel := s.prefs.tab == tab
+	r := ui.Row(c).Key(fmt.Sprintf("settings-tab:%d", tab)).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	switch {
+	case sel:
+		r.Background(t.Accent.Alpha(0.14).Over(pal.content))
+	case r.Hovered():
+		r.Background(pal.hover)
+	}
+	r.Children(func() {
+		col := t.TextMuted
+		if sel {
+			col = t.Accent
+		}
+		ui.Icon(c, settingsTabIcon(tab)).Size(14, 14).TextColor(col).Shrink(0)
+		txt := ui.Text(c, label).FontSize(13).SingleLine().Grow(1).MinWidth(0)
+		if sel {
+			txt.FontWeight(600).TextColor(t.Text)
+		}
+		if n := s.settingsTabSummary(tab); n != "" {
+			ui.Text(c, n).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
+		}
+	})
+	return r.Clicked()
+}
+
+// settingsTabIcon is the mark of a page in the directory.
+func settingsTabIcon(tab int) *ui.SVG {
+	switch tab {
+	case tabAgents:
+		return icAgent
+	case tabModel:
+		return icCloud
+	case tabRuntimes:
+		return icTerminal
+	case tabSoul:
+		return icBulb
+	case tabDevices:
+		return icPanel
+	case tabPlugins:
+		return icPuzzle
+	case tabLook:
+		return icImage
+	}
+	return icGear
+}
+
+// settingsTabSummary is the short count beside a page, like Eta's summaries.
+func (s *Shell) settingsTabSummary(tab int) string {
+	switch tab {
+	case tabModel:
+		return fmt.Sprint(len(s.creds))
+	case tabRuntimes:
+		return fmt.Sprint(len(s.readyRuntimes()))
+	case tabPlugins:
+		return fmt.Sprint(len(s.plugins))
+	case tabAgents:
+		if s.agents.report != nil {
+			n := 0
+			for _, a := range s.agents.report.Agents {
+				if a.Installed() {
+					n++
+				}
+			}
+			return fmt.Sprint(n)
+		}
+	case tabDevices:
+		if s.App != nil && s.App.Mesh != nil {
+			if list, err := s.App.Mesh.PeerStatuses(); err == nil {
+				return fmt.Sprint(len(list))
+			}
+		}
+	}
+	return ""
 }
 
 // tabButton is one segment of a segmented control: raised on the track
