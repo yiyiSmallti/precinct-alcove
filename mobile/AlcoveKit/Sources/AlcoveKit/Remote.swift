@@ -367,17 +367,29 @@ public enum Connector {
     static func open(local: DeviceIdentity, deviceID: String, publicKey: Data,
                      directAddrs: [String], relayAddr: String?, pairToken: String?) async throws -> RemoteSession {
         var lastErr: Error = AlcoveError.refused("没有可用的直连地址或中继服务")
-        for addr in orderedAddrs(directAddrs) {
-            do {
-                let stream = try await TCPStream.connect(addr, timeout: 2.5)
-                let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, timeout: 6)
-                return RemoteSession(peer: ch.peer, transport: .direct(addr), rpc: RPCConnection(channel: ch))
-            } catch let e as AlcoveError {
-                lastErr = e
-                // A desktop that answered and said no will say no again.
-                if case .rejected = e { throw e }
-            } catch {
-                lastErr = error
+        let addrs = orderedAddrs(directAddrs)
+        if !addrs.isEmpty {
+            let dials = StaggeredDial(addrs)
+            defer { dials.finish() }
+            // Connections come back in the order they connect; handshakes run
+            // one at a time, so a one-time pairing token is only ever used on
+            // one of them (INV-M4).
+            while let result = await dials.next() {
+                switch result {
+                case .failure(let e):
+                    lastErr = e
+                case .success(let (addr, stream)):
+                    do {
+                        let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, timeout: 6)
+                        return RemoteSession(peer: ch.peer, transport: .direct(addr), rpc: RPCConnection(channel: ch))
+                    } catch let e as AlcoveError {
+                        lastErr = e
+                        // A desktop that answered and said no will say no again.
+                        if case .rejected = e { throw e }
+                    } catch {
+                        lastErr = error
+                    }
+                }
             }
         }
         if let relay = relayAddr?.trimmingCharacters(in: .whitespaces), !relay.isEmpty {
@@ -388,13 +400,50 @@ public enum Connector {
         throw lastErr
     }
 
-    /// Private LAN and Tailscale addresses before loopback: loopback only
-    /// reaches a desktop on the same machine (the simulator).
+    /// How a direct address is tried, best first.
+    enum AddrClass: Int, Comparable {
+        case privateV4, tailscale, globalV6, other, loopback
+        static func < (a: AddrClass, b: AddrClass) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    static func classify(_ addr: String) -> AddrClass {
+        guard let (host, _) = splitHostPort(addr) else { return .other }
+        let h = host.lowercased()
+        if h == "localhost" || h == "::1" || h.hasPrefix("127.") { return .loopback }
+        if h.contains(":") {
+            if h.hasPrefix("fd7a:115c:a1e0:") { return .tailscale }
+            // 2000::/3: global unicast, reachable from a phone on 4G/5G when
+            // the desktop's router lets it in.
+            if let first = h.first, first == "2" || first == "3" { return .globalV6 }
+            return .other
+        }
+        let o = h.split(separator: ".").compactMap { Int($0) }
+        guard o.count == 4 else { return .other }
+        switch (o[0], o[1]) {
+        case (10, _), (192, 168), (172, 16...31): return .privateV4
+        case (100, 64...127): return .tailscale
+        default: return .other
+        }
+    }
+
+    /// Private LAN, then Tailscale, then global IPv6, then the rest;
+    /// loopback last, it only reaches a desktop on the same machine (the
+    /// simulator). Order within a class is kept.
     static func orderedAddrs(_ addrs: [String]) -> [String] {
         var seen = Set<String>()
         let uniq = addrs.filter { !$0.isEmpty && seen.insert($0).inserted }
-        func loop(_ a: String) -> Bool { a.hasPrefix("127.") || a.hasPrefix("[::1]") || a.hasPrefix("localhost:") }
-        return uniq.filter { !loop($0) } + uniq.filter(loop)
+        return uniq.enumerated()
+            .sorted { (classify($0.element), $0.offset) < (classify($1.element), $1.offset) }
+            .map(\.element)
+    }
+
+    /// A LAN address that does not answer is usually one the phone is not
+    /// on; give it less time than an address across the internet.
+    static func connectTimeout(_ addr: String) -> TimeInterval {
+        switch classify(addr) {
+        case .privateV4, .loopback: return 1.5
+        default: return 2.5
+        }
     }
 
     static func handshake(_ stream: TCPStream, _ reader: StreamReader, _ local: DeviceIdentity,
@@ -461,5 +510,86 @@ public enum Connector {
             }
         }
         return (stream, reader)
+    }
+}
+
+/// Starts TCP connections to addrs 200 ms apart (RFC 8305 style), so a
+/// silently dropped address does not hold up the next one, and hands them
+/// back in the order they connect. Streams nobody took are closed by finish().
+final class StaggeredDial: @unchecked Sendable {
+    typealias Result = Swift.Result<(String, TCPStream), Error>
+
+    private let lock = NSLock()
+    private var ready: [Result] = []
+    private var waiter: CheckedContinuation<Result?, Never>?
+    private var remaining: Int
+    private var finished = false
+    private var tasks: [Task<Void, Never>] = []
+
+    init(_ addrs: [String], stagger: TimeInterval = 0.2) {
+        remaining = addrs.count
+        for (i, addr) in addrs.enumerated() {
+            tasks.append(Task {
+                if i > 0 { try? await Task.sleep(nanoseconds: UInt64(Double(i) * stagger * 1e9)) }
+                let r: Result
+                if Task.isCancelled {
+                    r = .failure(CancellationError())
+                } else {
+                    do { r = .success((addr, try await TCPStream.connect(addr, timeout: Connector.connectTimeout(addr)))) } catch { r = .failure(error) }
+                }
+                self.deliver(r)
+            })
+        }
+    }
+
+    private func deliver(_ r: Result) {
+        lock.lock()
+        remaining -= 1
+        if finished {
+            lock.unlock()
+            if case .success(let (_, s)) = r { s.close() }
+            return
+        }
+        if let w = waiter {
+            waiter = nil
+            lock.unlock()
+            w.resume(returning: r)
+            return
+        }
+        ready.append(r)
+        lock.unlock()
+    }
+
+    /// The next connection attempt to finish, or nil when none are left.
+    func next() async -> Result? {
+        await withCheckedContinuation { (cont: CheckedContinuation<Result?, Never>) in
+            lock.lock()
+            if !ready.isEmpty {
+                let r = ready.removeFirst()
+                lock.unlock()
+                cont.resume(returning: r)
+            } else if remaining == 0 || finished {
+                lock.unlock()
+                cont.resume(returning: nil)
+            } else {
+                waiter = cont
+                lock.unlock()
+            }
+        }
+    }
+
+    /// Stops attempts not yet started and closes connections not handed out.
+    func finish() {
+        lock.lock()
+        finished = true
+        let left = ready
+        ready = []
+        let w = waiter
+        waiter = nil
+        let ts = tasks
+        lock.unlock()
+        w?.resume(returning: nil)
+        for t in ts { t.cancel() }
+        for r in left { if case .success(let (_, s)) = r { s.close() } }
     }
 }

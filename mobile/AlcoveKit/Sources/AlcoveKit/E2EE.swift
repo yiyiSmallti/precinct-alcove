@@ -16,6 +16,18 @@ public enum E2EE {
         var p: String
         var e: Data
         var n: Data
+        /// The knock (client hello only): proves the phone knows the
+        /// desktop's public key, which the desktop requires before it answers
+        /// a connection from a public address. See knock(serverKey:eph:nonce:).
+        var k: Data?
+    }
+
+    /// k = HMAC-SHA256(key = SHA256("alcove-knock/1" ‖ desktop Ed25519 public key),
+    ///                 msg = phone ephemeral public key ‖ phone nonce),
+    /// as crypto.KnockMAC in internal/mesh/crypto/e2ee.go.
+    static func knock(serverKey: Data, eph: Data, nonce: Data) -> Data {
+        let key = SymmetricKey(data: Data(SHA256.hash(data: Data("alcove-knock/1".utf8) + serverKey)))
+        return Data(HMAC<SHA256>.authenticationCode(for: eph + nonce, using: key))
     }
 
     struct AuthPayload: Codable {
@@ -46,7 +58,11 @@ public enum E2EE {
         pairToken: String?, expectID: String, expectKey: Data
     ) async throws -> SecureChannel {
         let eph = Curve25519.KeyAgreement.PrivateKey()
-        let cHello = try JSONEncoder().encode(Hello(p: protocolVersion, e: eph.publicKey.rawRepresentation, n: randomBytes(32)))
+        let ephPub = eph.publicKey.rawRepresentation
+        let nonce = randomBytes(32)
+        let cHello = try JSONEncoder().encode(Hello(
+            p: protocolVersion, e: ephPub, n: nonce,
+            k: expectKey.count == 32 ? knock(serverKey: expectKey, eph: ephPub, nonce: nonce) : nil))
         try await stream.write(frame(cHello))
 
         let sHelloBytes = try await readFrame(reader, max: maxHandshakeFrame)

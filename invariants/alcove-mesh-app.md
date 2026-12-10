@@ -31,7 +31,7 @@ go test ./internal/mesh/crypto/ -run '^$' -fuzz FuzzReadRawFrame -fuzztime 60s  
 | INV-C8 | 同一方向 nonce = salt‖BE64(seq) 对 seq 单射 | e2ee.go:500-503、531-534 | Z3 位向量 | **已证明** | `proofs/.../nonce.py`；`TestInv_WriteSeqAdvancesPerFrame`（第 i 帧恰用 seq=i） | — |
 | INV-C9 | 同一 SecureConn 不会用同一 (key, nonce) 加密两段不同明文 | e2ee.go:516-545 | 故障注入测试 | 已修复（反例测试转正） | `internal/mesh/crypto/e2ee_invariant_fixed_test.go`：`TestCex_NonceReuseAfterFailedWrite` | CEX-C1：底层写失败后 wSeq 不前进、连接不作废，下一次 Write 复用 nonce |
 | INV-C10 | AccountVerified ⟺ 双方 AccountSecret 相同；MAC 绑定 client/server 角色 | e2ee.go:354-385 | 测试 | 仅测试未证伪 | `TestInv_AccountProofIffSameSecret`、`TestInv_AccountMACRoleBound` | — |
-| INV-C11 | 未被认证/授权的对端拿不到可离线验证账号口令的材料 | e2ee.go:295-305（ServerAuth 先于验证客户端发送）、auth.go:210 | 反例测试 | 已修复（反例测试转正） | `internal/mesh/crypto/e2ee_invariant_fixed_test.go`：`TestCex_UnauthenticatedClientGetsOfflinePassphraseOracle`（现走“未泄露”分支）、`TestFix_ServerAccountMACOnlyAfterClientProof`、`TestFix_ClientAcceptsLegacyServerAccountMAC`；残余风险见下方“修复说明” | CEX-C2：任意客户端一次连接拿到 AccountMAC，离线字典恢复口令 |
+| INV-C11 | 未被认证/授权的对端拿不到可离线验证账号口令的材料 | e2ee.go:295-305（ServerAuth 先于验证客户端发送）、auth.go:210 | 反例测试 | 已修复（反例测试转正） | `internal/mesh/crypto/e2ee_invariant_fixed_test.go`：`TestCex_UnauthenticatedClientGetsOfflinePassphraseOracle`（现走“未泄露”分支）、`TestFix_ServerAccountMACOnlyAfterClientProof`、`TestFix_ServerAuthClaimOnlyInAck`（服务端 `AuthClaim` 也只在最终 ack 里给已授权的客户端）、`TestFix_ClientAcceptsLegacyServerAccountMAC`；残余风险见下方“修复说明” | CEX-C2：任意客户端一次连接拿到 AccountMAC，离线字典恢复口令 |
 
 ## 二、设备管理 internal/mesh（manager.go / store.go / protocol.go）
 
@@ -53,6 +53,8 @@ go test ./internal/mesh/crypto/ -run '^$' -fuzz FuzzReadRawFrame -fuzztime 60s  
 | INV-M12 | Upsert 更新已有记录时保留原 PairedAt | store.go:201-230（207 行先填 now，217 行保留分支为死代码） | 测试 | 已修复（反例测试转正） | `internal/mesh/mesh_invariant_fixed_test.go`：`TestCex_UpsertDoesNotPreservePairedAt` | CEX-M8：配对时间被改成现在 |
 | INV-M13 | 吊销表读/解析失败时 fail-closed（不把被吊销设备当作未吊销），MarkRevoked 不丢旧记录 | store.go:117-157 | 测试 | 已修复（反例测试转正） | `internal/mesh/mesh_invariant_fixed_test.go`：`TestCex_CorruptRevokedFileFailsOpen` | CEX-M9：IsRevoked 吞错返回 false；MarkRevoked 覆盖旧吊销 |
 | INV-M14 | 配对单向：仅加入方信任发起方，发起方需另行确认 | manager.go:511-548、986-1000 | 审查 | 不变量不成立（设计如此） | 注释 manager.go:511-512 “saves both sides as trusted peers” | 配对码一用，双方互相以 full 角色信任——文档化行为 |
+| INV-N1 | 敲门：来自公网地址、ClientHello 里 `k` 缺失或错误的直连，主机写出的字节数为 0；私网/回环/ULA/Tailscale/中继来源可以不带 `k`（带了照样校验）；公网来源有握手并发上限与按来源（IPv4 地址、IPv6 /64）的限速和拉黑 | crypto/e2ee.go（HandshakeServer 的 `RequireKnock`）、knock.go、manager.go handleInbound | 测试 + fuzz | 仅测试未证伪 | `TestInv_KnockRejectedWritesNothing`、`TestKnockAccepted`、`TestKnockOptionalWhenNotRequired`、`TestInv_KnockInbound`、`TestPublicSource`、`TestKnockGateLimits`；`FuzzHandshakeServer` 加了带 `k` 的种子并检查被敲门拒绝时写出 0 字节 | — |
+| INV-N3 | 地址发布：`DirectAddrs` 不含链路本地、回环、带 zone 的 IPv6，在能读到标志的平台（macOS）上不含临时、已弃用的 IPv6；每网卡至多 2 个、总数至多 4 个 IPv6 | addrs.go、addrflags_darwin.go、manager.go DirectAddrs | 表驱动测试 + 本机实测 | 仅测试未证伪 | `TestPickIPv6`、`TestInv_DirectAddrsIPv6` | — |
 
 ## 三、中继 internal/mesh/relay
 
@@ -102,8 +104,8 @@ go test ./internal/mesh/crypto/ -run '^$' -fuzz FuzzReadRawFrame -fuzztime 60s  
 
 ## 统计
 
-共 53 条：已证明 2（INV-C8、INV-S3；另有 INV-C7 的 64 位部分、INV-A6 的“无 `|`”条件、INV-T1/T2 的修复模型已证明，但这些条目本身按反例计）；
-找到反例 22（fix-B 已全部修复、反例测试转正；INV-S6 的确定性形式仍留在 cex 文件，见该行）；仅测试未证伪 27；不变量不成立（设计如此）1；未处理 1。
+共 55 条：已证明 2（INV-C8、INV-S3；另有 INV-C7 的 64 位部分、INV-A6 的“无 `|`”条件、INV-T1/T2 的修复模型已证明，但这些条目本身按反例计）；
+找到反例 22（fix-B 已全部修复、反例测试转正；INV-S6 的确定性形式仍留在 cex 文件，见该行）；仅测试未证伪 29；不变量不成立（设计如此）1；未处理 1。
 
 ## 修复说明（fix-B）
 
