@@ -20,9 +20,9 @@ import (
 // state tags lead with their mark, the quiet ones only have the faintest
 // ground.
 
-// The corners of the window's surfaces, one scale: radM for a word on a
-// capsule or a small control, radL for a field and a card's inside, radXL for
-// a card and a panel over the page.
+// The corners of the window's surfaces, one scale: radS for a word on a
+// capsule, radM for a tag with a mark and a small control, radL for a field
+// and a card's inside, radXL for a card and a panel over the page.
 const (
 	radS  float32 = 4
 	radM  float32 = 6
