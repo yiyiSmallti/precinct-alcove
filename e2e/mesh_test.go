@@ -490,7 +490,7 @@ func TestMeshMultiDeviceE2EEAndRemoteControl(t *testing.T) {
 		t.Fatalf("Shell did not switch to devC in time")
 	}
 	tester.Frame()
-	if !tester.HasText("正在远程控制「NAT-Laptop」") || !tester.HasText("切回本机") {
+	if !tester.HasText("远程控制「NAT-Laptop」") || !tester.HasText("切回本机") {
 		t.Fatalf("expected remote control banner on page, got texts: %v", tester.Texts())
 	}
 	// Click "切回本机" directly in the UI to return to local device!

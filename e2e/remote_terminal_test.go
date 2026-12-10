@@ -82,7 +82,7 @@ func TestRemoteViewTerminal(t *testing.T) {
 		check("切到 B、侧栏出现 B 的工作区", false, fmt.Sprintf("active=%q", sh.ActiveDeviceID()))
 		return
 	}
-	check("切到 B、侧栏出现 B 的工作区", true, "正在远程控制「Desk-B」")
+	check("切到 B、侧栏出现 B 的工作区", true, "远程控制「Desk-B」")
 
 	clickErr := tt.Click("新建")
 	tt.Frame()
