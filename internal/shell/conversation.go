@@ -188,6 +188,14 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						ui.Text(c, msg).TextColor(t.TextMuted)
 					}
 					s.entries(c, pal, v, tk, ch)
+					// The answers the user gave on this task's approvals, one
+					// quiet line each, where the slip was.
+					for _, line := range tk.decided {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, icCheck).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
+							ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Selectable()
+						})
+					}
 					// Only a turn that completed is summed up as done; one that
 					// failed or was stopped ends on its notice.
 					if !running && sess.AgentsRunning() == 0 && tk.err == "" && short == nil && len(as)+len(qs) == 0 {
@@ -231,7 +239,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					placeholder = "补充要求或继续追问…"
 				}
 				if running && !held {
-					s.composerRunning(c, pal, v, tk, &tk.input, "任务进行中，回车排队，或点「立即发送」插入…", 1, false,
+					s.composerRunning(c, pal, v, tk, &tk.input, "任务进行中，回车排队；排队里点「插入」马上交给它…", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
 						func(text string) { s.sendImmediately(v, tk, text) },
 						onStop)

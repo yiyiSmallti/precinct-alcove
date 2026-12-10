@@ -124,10 +124,16 @@ func TestKeyboardAndUndo(t *testing.T) {
 			}
 		})
 
-		// The home tells of the task waiting here, and opens it.
+		// The home tells of the task waiting here, and opens it; the line
+		// names the task by its short title now.
 		state(func() { v.current = "" })
 		shot("home-waiting")
-		if err := tt.Click("「" + clipRunes("把 data/ 下的报表汇总成季度报告，输出到 report/Q3.md，再转一份 docx 放桌面", 24) + "」等你确认"); err != nil {
+		wait := ""
+		state(func() {
+			tk := v.tasks["chat-report"]
+			wait = "「" + clipRunes(taskTitle(tk), 24) + "」等你" + v.waitWord(tk)
+		})
+		if err := tt.Click(wait); err != nil {
 			t.Fatalf("no waiting line on the home: %v; texts %v", err, tt.Texts())
 		}
 		tt.Frame()

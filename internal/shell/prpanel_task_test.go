@@ -116,10 +116,20 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
 	})
 	tt.Frame()
-	for _, want := range []string{"拉取请求 #7", "给问候加上名字", "检查中", "feat/greet → main", "PR #7"} {
+	// The rail names the request by its title, how its checks stand, where it
+	// goes, and the way out; the number is the forge's, not the page's.
+	for _, want := range []string{"拉取请求", "给问候加上名字", "1 项检查中", "feat/greet → main", "在 GitHub 打开"} {
 		if !tt.HasText(want) {
 			t.Errorf("%q is not on the page; panel error %q; texts: %v", want, v.tasks["chat-pr"].pr.err, tt.Texts())
 		}
+	}
+	// The state pill opens the checks under it.
+	if err := tt.Click("1 项检查中"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("ci / test") {
+		t.Errorf("the checks do not open; texts: %v", tt.Texts())
 	}
 	if u, n := s.App.SessionPRLink(v.ws.ID, "chat-pr"); n != 7 || u != "https://gitea.test/acme/app/pulls/7" {
 		t.Fatalf("the task is linked to %q #%d", u, n)
@@ -213,8 +223,8 @@ func TestTaskShowsNoPullRequestItDidNotMake(t *testing.T) {
 		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
 	})
 	tt.Frame()
-	if !tt.HasText("拉取请求 #7") {
-		t.Fatalf("the panel did not show the pull request it pushed; texts: %v", tt.Texts())
+	if !tt.HasText("拉取请求") || !tt.HasText("给问候加上名字") {
+		t.Fatalf("the rail did not show the pull request it pushed; texts: %v", tt.Texts())
 	}
 	if got := f.dirs(); len(got) == 0 || got[len(got)-1] != dir {
 		t.Fatalf("the panel read %v, want the task's folder %q", got, dir)

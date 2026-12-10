@@ -133,6 +133,11 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	s.openTask(v, "task-preview-1")
 	s.mu.Unlock()
 	tt.Frame()
+	// The task's tree lives behind 浏览全部文件 in the rail's 改动 section.
+	if err := tt.Click("浏览全部文件"); err != nil {
+		t.Fatalf("no way into the task's files: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if err := tt.Click("notes.md"); err != nil {
 		t.Fatalf("expected file tree in task view; click notes.md: %v; texts: %v", err, tt.Texts())
 	}

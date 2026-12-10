@@ -519,11 +519,10 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if tk != nil {
 		used = tk.session.Context
 	}
-	var def *credentials.Credential
+	// The foot names the model and its effort in every workspace; an org's
+	// workspace keeps the picker to itself, but still says what it runs with.
+	def := s.defaultCred()
 	personalWS := v.ws.OwnerName() == workspace.Personal
-	if personalWS {
-		def = s.defaultCred()
-	}
 	// The meter opens what the context holds.
 	meter := func(limit int) {
 		var u events.Usage
@@ -550,17 +549,21 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	}
 	m, limit := s.runModel(*def)
 	chip := s.runChip(c, pal, m)
-	if chip.Clicked() {
-		s.runMenu = !s.runMenu
-	}
-	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6))
-		s.runPanel(c, pal, *def, m, used, limit)
+	if personalWS {
+		if chip.Clicked() {
+			s.runMenu = !s.runMenu
+		}
+		ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
+			floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6))
+			s.runPanel(c, pal, *def, m, used, limit)
 
-	})
-	if used > 0 {
-		meter(limit)
+		})
+	} else {
+		chip.Tooltip("这个工作区由组织决定模型和思考强度，不能在这里改")
 	}
+	// The foot always says how full the context is: the four things the old
+	// composer kept in the box are all under it now.
+	meter(limit)
 }
 
 // runtimeControl shows the runtime selector on a new personal task, or the

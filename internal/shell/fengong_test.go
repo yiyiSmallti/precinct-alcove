@@ -131,6 +131,12 @@ func TestConversationLineOpensItsCard(t *testing.T) {
 		return tk != nil && len(subagents(tk)) == 2
 	})
 	tt.Frame()
+	// The turn is over: its calls are one line, which opens into the
+	// subagents' own lines; a click on one opens its card in full.
+	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(`{"sessionId":"chat-line","status":"idle"}`)})
+	tt.Frame()
+	clickLine(t, tt, "派了 2 个子代理")
+	tt.Frame()
 
 	// The conversation line says the call's description; clicking it opens
 	// the card, whose task is the prompt, in full under it.

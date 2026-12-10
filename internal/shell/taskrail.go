@@ -38,9 +38,9 @@ func (s *Shell) taskRail(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 					if prShown(tk) {
 						railSection(c, pal, func() { s.railPR(c, pal, tk) })
 					}
-					if ch := changesIn(tk.session.Entries); len(ch.files) > 0 {
-						railSection(c, pal, func() { s.railChanges(c, pal, tk, ch) })
-					}
+					// The files section stays for a task that changed nothing
+					// yet: it is the way to its tree.
+					railSection(c, pal, func() { s.railChanges(c, pal, tk) })
 					if railBusy(tk) {
 						railSection(c, pal, func() { s.railBackground(c, pal, tk) })
 					}
@@ -199,12 +199,19 @@ func prPill(pr *forge.PR) (mark, string) {
 }
 
 // railChanges is what the task changed: the files, and the lines each took,
-// with the whole tree of the task behind 「浏览全部文件」.
-func (s *Shell) railChanges(c *ui.Context, pal *palette, tk *taskView, ch changes) {
+// with the whole tree of the task behind 「浏览全部文件」. A task that changed
+// nothing yet keeps the way into its tree.
+func (s *Shell) railChanges(c *ui.Context, pal *palette, tk *taskView) {
 	t := c.Theme()
+	ch := changesIn(tk.session.Entries)
 	railHead(c, pal, "改动", func() {
-		changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
+		if len(ch.files) > 0 {
+			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
+		}
 	})
+	if len(ch.files) == 0 {
+		ui.Text(c, "还没有改动").FontSize(12).TextColor(pal.subtle).Padding(2, 0)
+	}
 	shown := ch.files
 	if len(shown) > 6 {
 		shown = shown[:6]
