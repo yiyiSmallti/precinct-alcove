@@ -13,7 +13,6 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -126,9 +125,6 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 func (s *Shell) panelBuiltinFiltered(filter string) []panelBuiltinRow {
 	var out []panelBuiltinRow
 	for _, w := range s.workspaces {
-		if s.wsFilter != "" && w.ID != s.wsFilter {
-			continue
-		}
 		v := s.views[w.ID]
 		for _, meta := range s.index[w.ID] {
 			row := panelBuiltinRow{ws: w.ID, wsName: w.Name, id: meta.ID, title: meta.Title, runtime: meta.RuntimeKind(), updated: meta.UpdatedAt}
@@ -155,12 +151,6 @@ func (s *Shell) panelBuiltinFiltered(filter string) []panelBuiltinRow {
 				}
 			}
 			if !row.passes(filter) {
-				continue
-			}
-			if s.execFilter != "" && executorKey(row.runtime) != s.execFilter {
-				continue
-			}
-			if s.readOnlyOnly && !row.readOnly {
 				continue
 			}
 			row.queued = s.App.TaskQueued(w.ID, meta.ID)
@@ -203,29 +193,14 @@ type panelBuiltinRow struct {
 	readOnly       bool
 }
 
-// tasksView is the task page: the user's own tasks as a 列表 or a 看板
-// (whichever was chosen last), under the filters — by state, by workspace,
-// by executor, and only the read-only sessions — the bots' cards under the
-// bot that took them, and each plugin's tasks. The board lays the tasks out
-// in four columns by how they are going; the list groups them by what they
-// need.
+// tasksView is the task page (structure v2, multi-bot): the head's filters
+// — by state, by the bot that does it, by title — and a new task; the list
+// grouped by how each task is going, each row naming the bot; and, beside
+// it, the latest progress of the row chosen, with a box to add to it.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	builtin := s.panelBuiltin()
-	groups := s.panelPluginGroups()
-	cards := s.botCards()
-	if s.taskFiltersActive() {
-		// A filter is the sessions' own: the bots' cards and the plugins'
-		// tasks carry none of that state.
-		groups, cards = nil, nil
-	}
-	topBar(c, pal, func() {
-		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "任务").FontSize(14).Bold().Shrink(0)
-		ui.Spacer(c)
-		s.taskViewSwitch(c, pal)
-	})
-	if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 && !s.taskFiltersActive() {
+	rows := s.taskRows()
+	if len(rows) == 0 && !s.taskFiltersActive() {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "", func() {
 				if button(c, btnPrimary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
@@ -235,202 +210,31 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	ui.Row(c).Padding(10, 20, 6).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-		s.taskFilterChips(c, pal)
+	topBar(c, pal, func() {
+		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
+		ui.Text(c, "任务").FontSize(14).Bold().Grow(1)
+		s.newTaskMenuButton(c, pal)
 	})
-	if s.taskLayout() == "board" {
-		s.taskBoard(c, pal)
-		return
-	}
-	pageColumn(c, pal, "", "", func() {
-		if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 {
-			ui.Text(c, "没有符合的任务。").TextColor(t.TextMuted).Padding(12, 2)
-		}
-		// The user's own tasks, by what they need.
-		var wait, run, rest []panelBuiltinRow
-		for _, row := range builtin {
-			switch {
-			case row.waiting:
-				wait = append(wait, row)
-			case row.running:
-				run = append(run, row)
-			default:
-				rest = append(rest, row)
-			}
-		}
-		for _, g := range []struct {
-			key, title string
-			rows       []panelBuiltinRow
-		}{{"wait", "等你处理", wait}, {"run", wordRunning, run}, {"rest", "最近", rest}} {
-			if len(g.rows) == 0 {
-				continue
-			}
-			panelGroupBox(c, pal, g.key, func() { panelGroupTitle(c, g.title, len(g.rows), nil) }, func() {
-				for _, row := range g.rows {
-					s.panelBuiltinRow(c, pal, row)
-				}
-			})
-		}
-		// The bots' cards under the bot that took them.
-		for _, g := range s.botCardGroups(cards) {
-			var lead func()
-			if g.face != nil {
-				lead = func() { avatar(c, g.face, 16) }
-			}
-			panelGroupBox(c, pal, "bg:"+g.key, func() { panelGroupTitle(c, g.name, len(g.cards), lead) }, func() {
-				for _, it := range g.cards {
-					s.botCardRow(c, pal, it)
-				}
-			})
-		}
-		for _, g := range groups {
-			label := s.pluginTitle(g.plugin)
-			if g.origin != "" {
-				label += " · " + g.origin
-			}
-			var lead func()
-			if b := s.face(g.plugin); b != nil {
-				lead = func() { avatar(c, b, 16) }
-			}
-			panelGroupBox(c, pal, "pg:"+g.plugin+g.origin, func() { panelGroupTitle(c, label, len(g.tasks), lead) }, func() {
-				for i := range g.tasks {
-					s.panelTaskRow(c, pal, &g.tasks[i])
-				}
-			})
+	ui.Row(c).Padding(10, 20, 8).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		s.taskStateFilters(c, pal, rows)
+		ui.Box(c).Width(1).Height(20).Background(pal.hairline).Shrink(0)
+		s.botFilters(c, pal)
+		ui.Spacer(c)
+		taskSearchField(c, pal, &s.boardSearch)
+	})
+	visible := s.filterTaskRows(rows)
+	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible) })
+		if r, ok := s.selectedTaskRow(visible); ok {
+			ui.Column(c).Key("task-preview").Width(400).Shrink(0).MinHeight(0).Background(pal.content).
+				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })
 		}
 	})
 }
 
-// taskView is how the page lists: "board" unless the user chose "list".
-func (s *Shell) taskLayout() string {
-	if s.settings.TaskView == "list" {
-		return "list"
-	}
-	return "board"
-}
-
-// setTaskView switches the page's view and remembers it across starts.
-func (s *Shell) setTaskView(v string) {
-	s.settings.TaskView = v
-	s.saveSettings(s.settings)
-}
-
-// taskViewSwitch is the 看板 / 列表 switch in the page's head.
-func (s *Shell) taskViewSwitch(c *ui.Context, pal *palette) {
-	for _, v := range []struct{ key, label string }{{"board", "看板"}, {"list", "列表"}} {
-		v := v
-		on := s.taskLayout() == v.key
-		chip := chipButton(c, pal, "tv:"+v.key, "切换到"+v.label+"视图", on)
-		chip.Children(func() { ui.Text(c, v.label).FontSize(12) })
-		if chip.Clicked() {
-			s.setTaskView(v.key)
-		}
-	}
-}
-
-// taskFiltersActive reports whether the page is narrowed by any filter: the
-// bots' cards and the plugins' tasks carry none of the sessions' state, so
-// they are left out then.
+// taskFiltersActive reports whether the page is narrowed by any filter.
 func (s *Shell) taskFiltersActive() bool {
-	return s.panelFilter != "" || s.wsFilter != "" || s.execFilter != "" || s.readOnlyOnly
-}
-
-// taskFilterChips are the page's filters: its states, the workspace, the
-// executor, and only the read-only sessions.
-func (s *Shell) taskFilterChips(c *ui.Context, pal *palette) {
-	for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterWaiting, "等你处理"}, {panelFilterRunning, wordRunning}, {panelFilterTerminal, "终端会话"}} {
-		f := f
-		shown := f.label
-		if n := s.panelCount(f.key); n > 0 {
-			shown += fmt.Sprintf(" %d", n)
-		}
-		chip := chipButton(c, pal, "pf:"+f.key, "筛选 "+f.label, s.panelFilter == f.key)
-		chip.Children(func() { ui.Text(c, shown).FontSize(12) })
-		if chip.Clicked() {
-			s.panelFilter = f.key
-		}
-	}
-	s.workspaceFilterChip(c, pal)
-	s.executorFilterChip(c, pal)
-	ro := chipButton(c, pal, "pf:readonly", "筛选 只读对话", s.readOnlyOnly)
-	ro.Children(func() { ui.Text(c, "只读对话").FontSize(12) })
-	if ro.Clicked() {
-		s.readOnlyOnly = !s.readOnlyOnly
-	}
-}
-
-// workspaceFilterChip narrows the page to one workspace.
-func (s *Shell) workspaceFilterChip(c *ui.Context, pal *palette) {
-	label := "全部工作区"
-	if w := s.find(s.wsFilter); w != nil {
-		label = w.Name
-	}
-	chip := chipButton(c, pal, "pf:ws", "按工作区筛选", s.wsFilter != "")
-	chip.Children(func() {
-		ui.Text(c, label).FontSize(12).SingleLine().Ellipsis("…")
-		ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
-	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		if mn.Item("全部工作区").Radio(s.wsFilter == "").Chosen() {
-			s.wsFilter = ""
-		}
-		for _, w := range s.workspaces {
-			w := w
-			if mn.Item(w.Name).Radio(s.wsFilter == w.ID).Chosen() {
-				s.wsFilter = w.ID
-			}
-		}
-	})
-}
-
-// executorFilterChip narrows the page to one executor.
-func (s *Shell) executorFilterChip(c *ui.Context, pal *palette) {
-	label := "全部执行者"
-	if s.execFilter != "" {
-		label = s.runtimeTitle(s.execFilter)
-	}
-	chip := chipButton(c, pal, "pf:exec", "按执行者筛选", s.execFilter != "")
-	chip.Children(func() {
-		ui.Text(c, label).FontSize(12).SingleLine().Ellipsis("…")
-		ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
-	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		if mn.Item("全部执行者").Radio(s.execFilter == "").Chosen() {
-			s.execFilter = ""
-		}
-		for _, k := range s.executorKinds() {
-			k := k
-			if mn.Item(s.runtimeTitle(k)).Radio(s.execFilter == k).Chosen() {
-				s.execFilter = k
-			}
-		}
-	})
-}
-
-// executorKey is the executor a task's runtime kind belongs to: Index runs
-// as both "dsh" and "index".
-func executorKey(kind string) string {
-	if kind == "dsh" || alrt.NormalizeKind(kind) == alrt.KindIndex {
-		return alrt.KindIndex
-	}
-	return alrt.NormalizeKind(kind)
-}
-
-// executorKinds are the executors the user's tasks run on, once each.
-func (s *Shell) executorKinds() []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, w := range s.workspaces {
-		for _, meta := range s.index[w.ID] {
-			k := executorKey(meta.RuntimeKind())
-			if !seen[k] {
-				seen[k] = true
-				out = append(out, k)
-			}
-		}
-	}
-	sort.Strings(out)
-	return out
+	return s.panelFilter != "" || s.botFilter != "" || strings.TrimSpace(s.boardSearch) != ""
 }
 
 // panelGroupBox is a group of the task panel: its title over a box whose
@@ -775,8 +579,9 @@ func panelTaskMark(state string) mark {
 // taskPanelUI is the task panel's state kept on Shell.
 type taskPanelUI struct {
 	panelDetails map[string]bool // expandable task details open in the task panel
-	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
-	wsFilter     string          // narrow to one workspace; "" all
-	execFilter   string          // narrow to one executor kind; "" all
-	readOnlyOnly bool            // show only the read-only sessions
+	panelFilter  string          // the head's state filter: "" all, run, wait, stuck
+	botFilter    string          // narrow to one bot, by name; "" all
+	boardSearch  string          // the head's search over the titles
+	taskSel      string          // the row the preview shows, by key
+	previewInput string          // the preview's box, being typed
 }

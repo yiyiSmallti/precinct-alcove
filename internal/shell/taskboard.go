@@ -2,156 +2,516 @@ package shell
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// The task page's 看板: every one of the user's tasks in the column of how
-// it is going — 进行中, 等你确认, 已完成, 失败 — each card saying what it
-// is, where it runs, who carries it out, what it changed and the pull
-// request it opened, and opening the task on a click. Empty columns keep
-// their head and a 0, so the four states read at a glance.
+// The task page (structure v2, multi-bot): the head filters — by state, by
+// the bot that does it, by title — and a new task; the list grouped by how
+// each task is going (进行中, 等你, 卡住, 完成), each row naming the bot, the
+// tokens it took and when it last moved; and, beside the list, the latest
+// progress of the row chosen with a box to add to it. A double click, or
+// 打开, goes to the task's workbench.
 
-// boardCard is one task of the board.
-type boardCard struct {
-	ws, id         string
-	title, wsName  string
-	executor       string
-	added, removed int
-	prNum          int
-	readOnly       bool
-	mark           mark
-	open           func()
-}
-
-// boardColumns are the board's columns in their order: what they are called
-// and the mark that falls in each.
-var boardColumns = []struct {
+// taskGroup is one group of the list: what it is called, its mark, and its
+// place in the order.
+var taskGroups = []struct {
 	key, title string
 	m          mark
 }{
 	{"run", "进行中", markRun},
-	{"wait", "等你确认", markWait},
-	{"done", "已完成", markDone},
-	{"fail", "失败", markFail},
+	{"wait", "等你", markWait},
+	{"stuck", "卡住", markFail},
+	{"done", "完成", markDone},
 }
 
-// boardCol is the column a status falls in: at rest (stopped, and a task
-// with nothing to say yet) settles with the finished ones.
-func boardCol(m mark) int {
+// groupOf is the group a state falls in: at rest settles with the finished.
+func groupOf(m mark) int {
 	switch m {
+	case markRun:
+		return 0
 	case markWait:
 		return 1
-	case markDone, markRest:
-		return 2
 	case markFail:
-		return 3
+		return 2
 	}
-	return 0
+	return 3
 }
 
-// boardCards is the user's own tasks as the board shows them, in the panel's
-// order and under its filters, each with where it runs, who carries it out
-// and what it changed.
-func (s *Shell) boardCards() []boardCard {
-	var out []boardCard
-	for _, row := range s.panelBuiltin() {
-		card := boardCard{
-			ws: row.ws, id: row.id, title: row.title, wsName: row.wsName,
-			executor: s.panelExecutorLabel(row.runtime),
-			readOnly: row.readOnly,
-			mark:     markRun, // a task with nothing to say yet is on its way
+// taskRow is one task of the page: what it is, how it is going, who does it,
+// the tokens it took, and a way to open it and to preview it.
+type taskRow struct {
+	key     string
+	title   string
+	botName string
+	face    func(*ui.Context, float32) // the bot's picture, nil for none
+	mark    mark
+	state   string
+	tokens  int
+	updated string
+	group   int
+	// v and tk are a session's own: its preview and its input draw on them.
+	// card body is a bot's card's note.
+	body string
+	open func()
+	v    *wsView
+	tk   *taskView
+}
+
+// taskRows is every task the page shows: the user's own sessions (Index's
+// work), the bots' cards, and the plugins' tasks, each with the bot that
+// does it.
+func (s *Shell) taskRows() []taskRow {
+	var out []taskRow
+	idx := s.indexContact()
+	for _, row := range s.panelBuiltinFiltered("") {
+		v := s.views[row.ws]
+		if v == nil {
+			continue
 		}
-		if v := s.views[row.ws]; v != nil {
-			if tk := v.tasks[row.id]; tk != nil {
-				card.executor = s.executorName(tk)
-				ch := changesIn(tk.session.Entries)
-				card.added, card.removed = ch.added, ch.removed
-				card.prNum = s.prLink(v, tk)
-				switch {
-				case row.term && tk.term != nil:
-					card.mark, _ = s.termStatus(v, tk)
-				default:
-					if st, ok := s.statusOf(v, tk); ok {
-						card.mark = st.mark
-					}
-				}
+		tk := v.tasks[row.id]
+		if tk == nil {
+			continue
+		}
+		m, word := markRun, wordRunning
+		switch {
+		case row.term:
+			m, word = s.termStatus(v, tk)
+		default:
+			if st, ok := s.statusOf(v, tk); ok {
+				m, word = st.mark, st.word
+			} else {
+				m, word = markRest, ""
 			}
+		}
+		title := row.title
+		if title == "" {
+			title = taskTitle(tk)
 		}
 		ws, id := row.ws, row.id
-		card.open = func() {
-			if v := s.view(ws); v != nil {
-				s.openTask(v, id)
-			}
+		out = append(out, taskRow{
+			key: "t:" + ws + "/" + id, title: title,
+			botName: idxName(s, idx),
+			face:    func(c *ui.Context, size float32) { s.botFace(c, idx, size) },
+			mark:    m, state: word, tokens: taskTokens(tk), updated: when(row.updated),
+			group: groupOf(m), v: v, tk: tk,
+			open: func() {
+				if v := s.view(ws); v != nil {
+					s.openTask(v, id)
+				}
+			},
+		})
+	}
+	for _, it := range s.bots.board {
+		it := it
+		if it.Title == "" {
+			continue
 		}
-		out = append(out, card)
+		ct, found := s.boardContact(it)
+		name := it.AssigneeName
+		var face func(*ui.Context, float32)
+		if found {
+			name = ct.Name
+			face = func(c *ui.Context, size float32) { s.botFace(c, ct, size) }
+		}
+		m := panelTaskMark(it.State)
+		var open func()
+		if found {
+			open = func() { s.openBot(ct) }
+		}
+		out = append(out, taskRow{
+			key: "b:" + it.ID, title: it.Title, botName: name, face: face,
+			mark: m, state: panelStateWord(it.State), tokens: cardTokens(it), updated: when(it.UpdatedAt),
+			group: groupOf(m), body: cardNote(it), open: open,
+		})
+	}
+	if s.App == nil {
+		return out
+	}
+	pts := s.App.PanelTasks()
+	for i := range pts {
+		t := pts[i]
+		plugin := t.Plugin
+		var face func(*ui.Context, float32)
+		if b := s.face(plugin); b != nil {
+			face = func(c *ui.Context, size float32) { avatar(c, b, size) }
+		}
+		m := panelTaskMark(t.State)
+		out = append(out, taskRow{
+			key: "p:" + t.Plugin + "/" + t.ID, title: t.Title, botName: s.pluginTitle(plugin), face: face,
+			mark: m, state: panelStateWord(t.State), group: groupOf(m), body: t.Detail,
+		})
 	}
 	return out
 }
 
-// taskBoard is the board over the page: the four columns with their heads
-// and the work in each.
-func (s *Shell) taskBoard(c *ui.Context, pal *palette) {
+// indexContact is Index among the contacts, or a stand-in named as her.
+func (s *Shell) indexContact() app.Contact {
+	for _, ct := range s.bots.contacts {
+		if ct.ID == bots.IndexID {
+			return ct
+		}
+	}
+	return app.Contact{ID: bots.IndexID, Name: s.agentName()}
+}
+
+func idxName(s *Shell, ct app.Contact) string {
+	if ct.Name != "" {
+		return ct.Name
+	}
+	return s.agentName()
+}
+
+// taskTokens is a session's tokens all told: the sum of its replies, or what
+// its context holds when no reply history was kept.
+func taskTokens(tk *taskView) int {
+	if tk == nil {
+		return 0
+	}
+	if n := len(tk.session.UsageLog); n > 0 {
+		total := 0
+		for _, e := range tk.session.UsageLog {
+			total += e.Usage.Total()
+		}
+		return total
+	}
+	return tk.session.Context
+}
+
+// cardTokens is a bot's card's tokens, over its runs.
+func cardTokens(it app.BoardItem) int {
+	total := 0
+	for _, r := range it.Runs {
+		total += r.Tokens
+	}
+	return total
+}
+
+// cardNote is a bot's card's latest word: what it is doing, or the question
+// it waits on the user for.
+func cardNote(it app.BoardItem) string {
+	if it.Question != "" {
+		return it.Question
+	}
+	if it.Body != "" {
+		return it.Body
+	}
+	if n := len(it.Runs); n > 0 {
+		return it.Runs[n-1].Result
+	}
+	return ""
+}
+
+// filterTaskRows narrows the rows to the page's filters, in group and then
+// most recent order.
+func (s *Shell) filterTaskRows(rows []taskRow) []taskRow {
+	q := strings.ToLower(strings.TrimSpace(s.boardSearch))
+	var out []taskRow
+	for _, r := range rows {
+		if s.panelFilter != "" && taskGroups[r.group].key != s.panelFilter {
+			continue
+		}
+		if s.botFilter != "" && r.botKey() != s.botFilter {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(r.title), q) {
+			continue
+		}
+		out = append(out, r)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].group != out[j].group {
+			return out[i].group < out[j].group
+		}
+		return out[i].updated > out[j].updated
+	})
+	return out
+}
+
+// botKey is the bot a row is filtered by.
+func (r taskRow) botKey() string {
+	if r.botName == "" {
+		return ""
+	}
+	return r.botName
+}
+
+// taskStateFilters are the state filter's chips, each with its count.
+func (s *Shell) taskStateFilters(c *ui.Context, pal *palette, rows []taskRow) {
+	for _, d := range []struct{ key, label string }{{"", "全部"}, {"run", "进行中"}, {"wait", "等你"}, {"stuck", "卡住"}} {
+		d := d
+		n := 0
+		for _, r := range rows {
+			if d.key == "" || taskGroups[r.group].key == d.key {
+				n++
+			}
+		}
+		chip := chipButton(c, pal, "ts:"+d.key, "筛选 "+d.label, s.panelFilter == d.key)
+		chip.Children(func() { ui.Text(c, fmt.Sprintf("%s %d", d.label, n)).FontSize(12) })
+		if chip.Clicked() {
+			s.panelFilter = d.key
+		}
+	}
+}
+
+// botFilters are the bots' pictures, each a filter; clicking one narrows the
+// list to its work, clicking it again lets go.
+func (s *Shell) botFilters(c *ui.Context, pal *palette) {
+	for _, ct := range s.bots.contacts {
+		ct := ct
+		on := s.botFilter == ct.Name
+		b := ui.Row(c).Key("bf:"+ct.ID).Size(26, 26).Radius(13).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("按 " + ct.Name + " 筛选").Transition(fade)
+		switch {
+		case on:
+			b.Background(pal.selected)
+		case b.Hovered():
+			b.Background(pal.hover)
+		}
+		b.Children(func() {
+			size := float32(20)
+			if on {
+				size = 22
+			}
+			s.botFace(c, ct, size)
+		})
+		if b.Clicked() {
+			if on {
+				s.botFilter = ""
+			} else {
+				s.botFilter = ct.Name
+			}
+		}
+	}
+}
+
+// taskSearchField is the head's search over the titles.
+func taskSearchField(c *ui.Context, pal *palette, value *string) {
+	ui.Row(c).Height(btnS.h).Width(200).Padding(0, 9).Gap(6).AlignItems(ui.Center).Radius(radL).Border(1, pal.hairline).Background(pal.content).Children(func() {
+		ui.Icon(c, icSearch).Size(13, 13).TextColor(pal.subtle).Shrink(0)
+		ui.TextInput(c, value).Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(12).Grow(1).MinWidth(0).Label("搜索编号或标题")
+	})
+}
+
+// newTaskButton is the head's 新任务: Index takes it by default and hands it
+// out, or a bot can take it straight.
+func (s *Shell) newTaskMenuButton(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	cards := s.boardCards()
-	var cols [4][]boardCard
-	for _, card := range cards {
-		i := boardCol(card.mark)
-		cols[i] = append(cols[i], card)
+	b := ui.Row(c).Key("new-task").Height(28).Padding(0, 11).Gap(5).AlignItems(ui.Center).Radius(radM).Background(t.Accent).Cursor(ui.CursorPointer).Focusable().Label("新任务（选执行者）").Transition(fade)
+	b.Children(func() {
+		ui.Icon(c, icPlus).Size(13, 13).TextColor(t.AccentText)
+		ui.Text(c, "新任务").FontSize(12).FontWeight(500).TextColor(t.AccentText)
+	})
+	b.PopoverMenuButton(func(mn *ui.Menu) {
+		if mn.Item("交给 Index，由她分派").Chosen() {
+			s.newTaskHere()
+		}
+		for _, ct := range s.bots.contacts {
+			ct := ct
+			if ct.ID == bots.IndexID {
+				continue
+			}
+			if mn.Item("交给 " + ct.Name).Chosen() {
+				s.openBot(ct)
+			}
+		}
+	})
+}
+
+// taskList is the left column: the rows grouped by how they are going.
+func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow) {
+	t := c.Theme()
+	if len(rows) == 0 {
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Text(c, "没有符合的任务。").FontSize(13).TextColor(t.TextMuted)
+		})
+		return
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(14, 20, 28).Children(func() {
-			ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-				for i, col := range boardColumns {
-					i, col := i, col
-					items := cols[i]
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(8).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(2, 2, 4).Children(func() {
-							dot(c, markColor(c, pal, col.m))
-							ui.Text(c, col.title).FontSize(12.5).FontWeight(600).Shrink(0)
-							ui.Text(c, fmt.Sprint(len(items))).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
-						})
-						if len(items) == 0 {
-							ui.Text(c, "没有").FontSize(12).TextColor(pal.subtle).Padding(8, 6)
+		ui.Column(c).Padding(4, 0, 24).Children(func() {
+			last := -1
+			for _, r := range rows {
+				r := r
+				if r.group != last {
+					last = r.group
+					g := taskGroups[r.group]
+					ui.Row(c).Height(32).Padding(6, 16).Gap(7).AlignItems(ui.Center).Children(func() {
+						dot(c, markColor(c, pal, g.m))
+						ui.Text(c, g.title).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
+						n := 0
+						for _, o := range rows {
+							if o.group == r.group {
+								n++
+							}
 						}
-						for _, card := range items {
-							s.boardCard(c, pal, card)
-						}
+						ui.Text(c, fmt.Sprint(n)).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
 					})
 				}
-			})
+				s.taskRowView(c, pal, r)
+			}
 		})
 	})
 }
 
-// boardCard is one task on the board: what it is, where it runs and who
-// carries it out, what it changed and the pull request it opened; a click
-// opens the task.
-func (s *Shell) boardCard(c *ui.Context, pal *palette, card boardCard) {
+// taskRowView is one row: its state, title, tag, tokens, the bot that does
+// it and when it last moved. A click selects it for the preview; a double
+// click opens it.
+func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 	t := c.Theme()
-	box := cardBox(c, pal, cardClick).Key("bd:"+card.ws+"/"+card.id).Padding(9, 10).Gap(5).Label(card.title)
-	box.Children(func() {
-		ui.Text(c, card.title).FontSize(13).FontWeight(500).MaxLines(2).Ellipsis("…")
-		meta := card.wsName
-		if card.executor != "" {
-			meta += " · " + card.executor
+	sel := s.taskSel == r.key
+	row := ui.Row(c).Key("tr:"+r.key).Height(36).Padding(0, 16).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(r.title + " · " + r.botName).Transition(fade)
+	switch {
+	case sel:
+		row.Background(pal.selected)
+	case row.Hovered():
+		row.Background(pal.hover)
+	}
+	row.Children(func() {
+		stateMark(c, pal, r.mark)
+		ui.Text(c, r.title).FontSize(13).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		if r.state != "" {
+			statusTag(c, pal, r.mark, r.state)
 		}
-		ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			changeStat(c, pal, pal.content, card.added, card.removed)
-			if card.prNum > 0 {
-				tag(c, pal, fmt.Sprintf("#%d", card.prNum))
+		if r.tokens > 0 {
+			ui.Text(c, tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0)
+		}
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+			if r.face != nil {
+				r.face(c, 16)
 			}
-			if card.readOnly {
-				tag(c, pal, wordReadOnly)
+			ui.Text(c, r.botName).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+		})
+		if r.updated != "" {
+			ui.Text(c, r.updated).FontSize(11).TextColor(pal.subtle).Shrink(0)
+		}
+	})
+	if row.DoubleClicked() && r.open != nil {
+		r.open()
+		return
+	}
+	if row.Clicked() {
+		s.taskSel = r.key
+	}
+}
+
+// selectedTaskRow is the row the preview shows, if it is still listed.
+func (s *Shell) selectedTaskRow(rows []taskRow) (taskRow, bool) {
+	for _, r := range rows {
+		if r.key == s.taskSel {
+			return r, true
+		}
+	}
+	return taskRow{}, false
+}
+
+// taskPreview is the right column: the row's latest progress and a box to
+// add to it, with a way to open the task.
+func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
+	t := c.Theme()
+	ui.Row(c).Height(46).Shrink(0).Padding(0, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		stateMark(c, pal, r.mark)
+		ui.Text(c, r.title).FontSize(13).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		if r.open != nil {
+			if smallButton(c, btnSecondary, "打开").Clicked() {
+				r.open()
+			}
+		}
+		if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
+			s.taskSel = ""
+		}
+	})
+	ui.Row(c).Shrink(0).Padding(6, 14).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, taskGroups[r.group].title).FontSize(11.5).TextColor(markColor(c, pal, r.mark)).Shrink(0)
+		ui.Box(c).Size(2.5, 2.5).Radius(1.25).Background(pal.subtle).Shrink(0)
+		ui.Text(c, r.botName).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
+		if r.updated != "" {
+			ui.Box(c).Size(2.5, 2.5).Radius(1.25).Background(pal.subtle).Shrink(0)
+			ui.Text(c, r.updated).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+		}
+	})
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(10, 14, 14).Gap(9).Children(func() {
+			lines := s.previewLines(r)
+			if len(lines) == 0 {
+				ui.Text(c, "还没有内容。").FontSize(12.5).TextColor(pal.subtle)
+			}
+			for _, ln := range lines {
+				ui.Text(c, ln).FontSize(12.5).LineHeight(1.5).TextColor(t.Text).Selectable()
 			}
 		})
 	})
-	if box.Clicked() {
-		card.open()
+	ui.Row(c).Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		in := ui.TextInput(c, &s.previewInput).Height(28).Padding(0, 10).Radius(radL).Border(1, pal.hairline).Background(pal.content).FontSize(12).Grow(1).MinWidth(0).Label("补充要求或追问")
+		if in.Submitted() && strings.TrimSpace(s.previewInput) != "" {
+			text := s.previewInput
+			s.previewInput = ""
+			s.sendPreview(r, text)
+		}
+		send := roundButton(c, pal, icSend, "发送", true, strings.TrimSpace(s.previewInput) == "")
+		if send {
+			text := s.previewInput
+			s.previewInput = ""
+			s.sendPreview(r, text)
+		}
+	})
+}
+
+// previewLines are a row's latest progress: the last few words of a session,
+// in order, else a card's note.
+func (s *Shell) previewLines(r taskRow) []string {
+	if r.tk == nil {
+		if r.body != "" {
+			return []string{r.body}
+		}
+		return nil
+	}
+	var lines []string
+	for _, e := range r.tk.session.Entries {
+		if e.Kind != events.User && e.Kind != events.Assistant {
+			continue
+		}
+		if strings.TrimSpace(e.Text) == "" {
+			continue
+		}
+		lines = append(lines, e.Text)
+	}
+	if len(lines) > 6 {
+		lines = lines[len(lines)-6:]
+	}
+	return lines
+}
+
+// sendPreview sends the preview's words to the row's task or bot.
+func (s *Shell) sendPreview(r taskRow, text string) {
+	if r.tk != nil && r.v != nil {
+		s.queueMessage(r.v, r.tk, text)
+		return
+	}
+	if r.face == nil {
+		return
+	}
+	// A bot's card: the words go to the bot's conversation.
+	for _, ct := range s.bots.contacts {
+		if ct.Name != r.botName {
+			continue
+		}
+		page := botPage(ct.Home, ct.ID)
+		if s.bots.chats == nil {
+			s.bots.chats = map[string]*botChat{}
+		}
+		ch := s.bots.chats[page]
+		if ch == nil {
+			ch = &botChat{busy: map[string]bool{}}
+			s.bots.chats[page] = ch
+		}
+		s.sendBot(ct, ch, text)
+		return
 	}
 }
 

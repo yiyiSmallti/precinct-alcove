@@ -1,69 +1,50 @@
 package shell
 
-// The task page's board: every one of the user's tasks in the column of how
-// it is going — 进行中, 等你确认, 已完成, 失败 — each card saying what it is,
-// where it runs, who carries it out and what it changed, and opening the task
-// on a click. The list and the board switch, and the choice is kept.
-// Failure modes, written before the code:
-//   - a task lands in the wrong column, so a run reads as a wait;
-//   - an empty column shows no head nor its 0, so the four states do not read
-//     at a glance;
-//   - a card says nothing of where it runs or what it changed;
-//   - the read-only filter lets the sessions that cannot go on back in.
+// The task page, structure v2 (multi-bot): the list grouped by how each task
+// is going (进行中, 等你, 卡住, 完成), each row naming the bot that does it,
+// the tokens it took and when it last moved; a click previews the row's
+// latest progress beside it; 打开 (or a double click) opens the task. The
+// head filters by state and the list says so. Failure modes, written before
+// the code:
+//   - a task lands in the wrong group, so a run reads as a wait;
+//   - a row does not name the bot that does it;
+//   - a click opens the task instead of previewing it, losing the list;
+//   - 打开 does not go to the task.
 
 import (
 	"context"
+	"strings"
 	"testing"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
-// boardSpan is where the four columns begin and end in the frame's texts:
-// the index of each column's head and the count under it, and where the
-// next column starts.
-type boardSpan struct {
-	start, end int    // text indexes in [start, end)
-	count      string // the "0"/"1"/… right after the head
-}
-
-// boardSpans finds the four columns in the last frame, in their order.
-func boardSpans(t *testing.T, texts []string) [4]boardSpan {
-	t.Helper()
-	heads := []string{"进行中", "等你确认", "已完成", "失败"}
-	var out [4]boardSpan
-	cursor := 0
-	for i, head := range heads {
-		at := -1
-		for j := cursor; j < len(texts); j++ {
-			if texts[j] == head {
-				at = j
-				break
-			}
-		}
-		if at < 0 {
-			t.Fatalf("no %q column in %v", head, texts)
-		}
-		if at+1 >= len(texts) {
-			t.Fatalf("%q has no count after it", head)
-		}
-		out[i].start = at
-		out[i].count = texts[at+1]
-		cursor = at + 1
-	}
-	for i := range out {
-		if i+1 < len(out) {
-			out[i].end = out[i+1].start
-		} else {
-			out[i].end = len(texts)
+// headerIndex is where a group's exact name sits in the frame's texts, -1
+// for none.
+func headerIndex(texts []string, name string) int {
+	for i, t := range texts {
+		if t == name {
+			return i
 		}
 	}
-	return out
+	return -1
 }
 
-// inColumn reports whether a task's title sits in column i.
-func (sp boardSpan) inColumn(texts []string, title string) bool {
-	for j := sp.start; j < sp.end; j++ {
+// inGroup reports whether title shows between group head and the next one.
+func inGroup(texts []string, head, title string, heads []string) bool {
+	at := headerIndex(texts, head)
+	if at < 0 {
+		return false
+	}
+	end := len(texts)
+	for _, h := range heads {
+		if i := headerIndex(texts, h); i > at && i < end {
+			end = i
+		}
+	}
+	for j := at; j < end; j++ {
 		if texts[j] == title {
 			return true
 		}
@@ -71,35 +52,28 @@ func (sp boardSpan) inColumn(texts []string, title string) bool {
 	return false
 }
 
-// TestTasksBoardGroupsByStatus: four tasks in the four states read off the
-// board in the right columns, the counts matching, and a click opens the
-// task.
-func TestTasksBoardGroupsByStatus(t *testing.T) {
+// TestTasksV2GroupsByStatus: four tasks in the four states read off the
+// list in the right group, the groups' heads there, each row naming Index.
+func TestTasksV2GroupsByStatus(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1280, 1000)
+	tt.SetSize(1280, 900)
 	v := taskPage(t, s, t.TempDir())
 
-	// Two at work.
-	for _, sid := range []string{"chat-run1", "chat-run2"} {
-		r := &ev{sid: sid}
-		r.status(s, "running")
-		r.user(s, "跑着的活儿"+sid)
-	}
-	// One done.
+	r := &ev{sid: "chat-run"}
+	r.status(s, "running")
+	r.user(s, "跑着的活")
 	d := &ev{sid: "chat-done"}
-	d.user(s, "做完的活儿")
+	d.user(s, "做完的活")
 	d.say(s, 1, 1, "好了。")
-	// One failed: its turn ended in an error.
 	f := &ev{sid: "chat-fail"}
-	f.user(s, "出错的活儿")
+	f.user(s, "出错的活")
 	f.emit(s, "turn/end", map[string]any{"turn": 1, "reason": map[string]any{"kind": "error",
 		"error": map[string]any{"message": "529 overloaded", "code": "OVERLOADED"}}})
-	// One waiting on the user's confirmation.
 	openPage(s, v, "chat-wait")
 	done := make(chan string, 1)
 	go func() {
 		out, _ := s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r-w", SessionID: "chat-wait", ToolName: "bash",
-			CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "要把报告写到工作区外"}})
+			CallID: "c1", Reason: "write outside"})
 		done <- out
 	}()
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
@@ -109,168 +83,130 @@ func TestTasksBoardGroupsByStatus(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	spans := boardSpans(t, tt.Texts())
-	if spans[0].count != "2" {
-		t.Errorf("进行中 holds %q, want 2", spans[0].count)
-	}
-	for i, want := range []string{"1", "1", "1"} {
-		if spans[i+1].count != want {
-			t.Errorf("%s holds %q, want 1", []string{"", "", "等你确认", "已完成", "失败"}[i+2], spans[i+1].count)
+	texts := tt.Texts()
+	heads := []string{"进行中", "等你", "卡住", "完成"}
+	for _, h := range heads {
+		if headerIndex(texts, h) < 0 {
+			t.Fatalf("no %q group head; texts: %v", h, texts)
 		}
 	}
-	texts := tt.Texts()
-	cases := []struct {
-		col   int
-		title string
-	}{
-		{0, "跑着的活儿chat-run1"},
-		{0, "跑着的活儿chat-run2"},
-		{1, "改问候"},
-		{2, "做完的活儿"},
-		{3, "出错的活儿"},
+	cases := []struct{ head, title string }{
+		{"进行中", "跑着的活"},
+		{"等你", "改问候"},
+		{"卡住", "出错的活"},
+		{"完成", "做完的活"},
 	}
 	for _, c := range cases {
-		if !spans[c.col].inColumn(texts, c.title) {
-			t.Errorf("%q is not in column %d; texts: %v", c.title, c.col, texts)
+		if !inGroup(texts, c.head, c.title, heads) {
+			t.Errorf("%q is not under %q; texts: %v", c.title, c.head, texts)
 		}
 	}
+	// Each row names the bot that does it.
+	if !tt.HasText("Index") {
+		t.Fatalf("the rows do not name the bot; texts: %v", texts)
+	}
+	done <- ""
+}
 
-	// A card opens its task.
-	if err := tt.Click("跑着的活儿chat-run1"); err != nil {
+// TestTasksV2PreviewAndOpen: a click previews the row's latest progress
+// beside the list, and 打开 goes to the task.
+func TestTasksV2PreviewAndOpen(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	v := taskPage(t, s, t.TempDir())
+	d := &ev{sid: "chat-done"}
+	d.user(s, "做完的活")
+	d.say(s, 1, 1, "报告写好了，放在 report/Q3.md。")
+	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+
+	// A click only selects: the task's own page is not opened.
+	if err := tt.Click("做完的活 · Index"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("报告写好了") {
+		t.Fatalf("the preview does not show the latest progress; texts: %v", tt.Texts())
+	}
+	s.mu.Lock()
+	sel := s.taskSel
+	s.mu.Unlock()
+	if sel == "" {
+		t.Fatal("the row is not selected for the preview")
+	}
+	// 打开 goes to the task.
+	if err := tt.Click("打开"); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.Lock()
 	cur := v.current
 	s.mu.Unlock()
-	if cur != "chat-run1" {
-		t.Fatalf("the card opened %q", cur)
+	if cur != "chat-done" {
+		t.Fatalf("打开 opened %q, not the task", cur)
 	}
-	done <- ""
 }
 
-// TestTasksBoardEmptyColumnShowsZero: a state with nothing in it keeps its
-// head and its 0.
-func TestTasksBoardEmptyColumnShowsZero(t *testing.T) {
+// TestTasksV2StateFilter: the state filter narrows the list to one group.
+func TestTasksV2StateFilter(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
-	v := taskPage(t, s, t.TempDir())
+	taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-run"}
+	r.status(s, "running")
+	r.user(s, "跑着的活")
 	d := &ev{sid: "chat-done"}
-	d.user(s, "做完的活儿")
+	d.user(s, "做完的活")
 	d.say(s, 1, 1, "好了。")
 	s.mu.Lock()
 	s.page = PageTasks
 	s.mu.Unlock()
 	tt.Frame()
 
-	spans := boardSpans(t, tt.Texts())
-	if spans[2].count != "1" {
-		t.Errorf("已完成 holds %q, want 1", spans[2].count)
-	}
-	for _, i := range []int{0, 1, 3} {
-		if spans[i].count != "0" {
-			t.Errorf("an empty column holds %q, want 0", spans[i].count)
-		}
-	}
-	_ = v
-}
-
-// TestTasksReadOnlyFilter: narrowing to the read-only sessions leaves only
-// those, and the board keeps the rest out.
-func TestTasksReadOnlyFilter(t *testing.T) {
-	s, tt := newShell(t)
-	tt.SetSize(1280, 900)
-	v := taskPage(t, s, t.TempDir())
-
-	// One session whose runtime is gone (dsh, not ready here) is read-only.
-	s.mu.Lock()
-	s.addTask(v, tasks.Task{ID: "chat-ro", Title: "留在旧运行时里的会话"})
-	s.mu.Unlock()
-	ro := &ev{sid: "chat-ro"}
-	ro.user(s, "留在旧运行时里的会话")
-	ro.say(s, 1, 1, "旧的回答。")
-	// One on Index carries on.
-	s.mu.Lock()
-	s.addTask(v, tasks.Task{ID: "chat-live", Title: "能继续的活儿", Runtime: alrt.KindIndex})
-	s.mu.Unlock()
-	live := &ev{sid: "chat-live"}
-	live.user(s, "能继续的活儿")
-	live.say(s, 1, 1, "继续。")
-
-	s.mu.Lock()
-	s.page = PageTasks
-	if !s.readOnly(v.tasks["chat-ro"]) {
-		s.mu.Unlock()
-		t.Fatal("the dsh session is not read-only, cannot test the filter")
-	}
-	s.mu.Unlock()
-	tt.Frame()
-
-	// Both are on the board to start with.
-	if !tt.HasText("能继续的活儿") || !tt.HasText("留在旧运行时里的会话") {
-		t.Fatalf("both tasks should be on the board; texts: %v", tt.Texts())
-	}
-
-	if err := tt.Click("筛选 只读对话"); err != nil {
+	if err := tt.Click("筛选 进行中"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	texts := tt.Texts()
-	spans := boardSpans(t, texts)
-	// The board still names the four columns; the writable session is gone
-	// from it (it may still show in the sidebar tree).
-	boardLive := false
-	for _, sp := range spans {
-		if sp.inColumn(texts, "能继续的活儿") {
-			boardLive = true
-		}
+	if headerIndex(texts, "完成") >= 0 {
+		t.Fatalf("the 完成 group is still there under the 进行中 filter; texts: %v", texts)
 	}
-	if boardLive {
-		t.Fatalf("the writable session is still on the read-only board; texts: %v", texts)
-	}
-	found := false
-	for _, sp := range spans {
-		if sp.inColumn(texts, "留在旧运行时里的会话") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("the read-only session is not on the board; texts: %v", texts)
+	if !tt.HasText("跑着的活") {
+		t.Fatalf("the running task is gone under its own filter; texts: %v", texts)
 	}
 }
 
-// TestTasksViewSwitchKept: the list and the board switch, and the choice is
-// remembered in the settings.
-func TestTasksViewSwitchKept(t *testing.T) {
+// TestTasksV2NewTaskMenu: 新任务 offers Index to hand the work out, and
+// picking her starts a new task page.
+func TestTasksV2NewTaskMenu(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
 	v := taskPage(t, s, t.TempDir())
 	d := &ev{sid: "chat-done"}
-	d.user(s, "做完的活儿")
+	d.user(s, "做完的活")
 	d.say(s, 1, 1, "好了。")
 	s.mu.Lock()
+	s.bots.contacts = []app.Contact{{ID: bots.IndexID, Name: "Index"}, {ID: "loom", Name: "Loom", Home: "h1"}}
 	s.page = PageTasks
-	s.settings.TaskView = ""
 	s.mu.Unlock()
 	tt.Frame()
 
-	// The board by default: its columns.
-	if !tt.HasText("进行中") || !tt.HasText("等你确认") {
-		t.Fatalf("the board is not the default view; texts: %v", tt.Texts())
-	}
-	if err := tt.Click("切换到列表视图"); err != nil {
+	if err := tt.Click("新任务（选执行者）"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, tt, s, func() bool { return s.settings.TaskView == "list" })
 	tt.Frame()
-	if tt.HasText("等你确认") && tt.HasText("失败") {
-		// Columns are gone in the list; its groups are there.
-		if !tt.HasText("最近") && !tt.HasText("等你处理") {
-			t.Fatalf("the list view did not show its groups; texts: %v", tt.Texts())
-		}
+	if !tt.HasText("交给 Index") {
+		t.Fatalf("新任务 does not offer Index to hand it out; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("切换到看板视图"); err != nil {
+	if err := tt.Click("交给 Index，由她分派"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, tt, s, func() bool { return s.settings.TaskView == "board" })
-	_ = v
+	tt.Frame()
+	s.mu.Lock()
+	page, cur := s.page, v.current
+	s.mu.Unlock()
+	if cur != "" || !strings.HasPrefix(page, pageWS) {
+		t.Fatalf("新任务 did not start a new task; page %q, current %q", page, cur)
+	}
 }

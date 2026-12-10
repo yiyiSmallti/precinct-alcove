@@ -573,17 +573,19 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.page = PageTasks
 		s.mu.Unlock()
-		// The tasks page as a board (four columns by how each task is
-		// going), then as the list, side by side.
+		// The tasks page (structure v2): the list grouped by state, each row
+		// naming the bot; then the same with a row's latest progress previewed
+		// beside it.
+		tt.SetSize(1440, 1000)
+		shot("tasks")
 		s.mu.Lock()
-		s.settings.TaskView = "board"
+		s.taskSel = "t:" + v.ws.ID + "/chat-report"
 		s.mu.Unlock()
 		tt.SetSize(1440, 1000)
-		shot("tasks-board")
+		shot("tasks-preview")
 		s.mu.Lock()
-		s.settings.TaskView = "list"
+		s.taskSel = ""
 		s.mu.Unlock()
-		shot("tasks-list")
 		// The usage page: two weeks of replies read back as a trend, the
 		// month's total and the workspace ranking.
 		seedUsageScreens(t, s)
@@ -595,9 +597,6 @@ func TestScreens(t *testing.T) {
 		tt.SetSize(1280, 1100)
 		shot("usage")
 		tt.SetSize(1280, 800)
-		s.mu.Lock()
-		s.settings.TaskView = "board"
-		s.mu.Unlock()
 		s.mu.Lock()
 		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}
 		s.page = PageWaiting
