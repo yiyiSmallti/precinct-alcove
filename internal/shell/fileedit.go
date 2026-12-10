@@ -286,13 +286,15 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				ui.Text(c, "有未保存的修改").FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
 				ui.Text(c, "要先保存吗").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine()
 				if smallButton(c, btnPrimary, "保存并继续").Clicked() {
+					// Capture the target before a Markdown save clears the editor.
+					pending, isClose := e.pending, e.close
 					s.saveEdit(v)
 					if fp.edit == nil || !fp.edit.conflict {
-						s.applyPending(v, fp, true)
+						s.finishPending(v, pending, isClose, true)
 					}
 				}
 				if smallButton(c, btnSecondary, "放弃修改").Clicked() {
-					s.applyPending(v, fp, false)
+					s.finishPending(v, e.pending, e.close, false)
 				}
 				if smallButton(c, btnGhost, "取消").Clicked() {
 					fp.edit.pending, fp.edit.close = "", false
@@ -309,14 +311,9 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	})
 }
 
-// applyPending carries out a click that waited on unsaved changes: a file to
-// open, or closing the preview. save says the buffer was just saved.
-func (s *Shell) applyPending(v *wsView, fp *filePreviewState, save bool) {
-	pending, close := "", false
-	if fp.edit != nil {
-		pending, close = fp.edit.pending, fp.edit.close
-		fp.edit.pending, fp.edit.close = "", false
-	}
+// finishPending carries out a click that waited on unsaved changes: a file
+// to open, or closing the preview. saved says the buffer was just saved.
+func (s *Shell) finishPending(v *wsView, pending string, close, saved bool) {
 	if close {
 		if st := s.sideOf(v); st != nil {
 			st.filePreview = nil
@@ -326,7 +323,7 @@ func (s *Shell) applyPending(v *wsView, fp *filePreviewState, save bool) {
 	if pending == "" {
 		return
 	}
-	if !save {
+	if !saved {
 		// The changes are dropped: the buffer goes back to the file on disk
 		// so the next file opens clean.
 		s.reloadEdit(v)
