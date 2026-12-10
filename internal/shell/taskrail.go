@@ -239,14 +239,16 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				changeStat(c, pal, pal.content, f.added, f.removed)
 			})
 			if r.Clicked() {
-				s.openPath(v.ws.ID, abs)
+				s.openTaskChangesAt(v, tk, f.path)
 			}
 		}
 		if more := len(ch.files) - len(shown); more > 0 {
 			ui.Text(c, fmt.Sprintf("…另 %d 个", more)).FontSize(12).TextColor(pal.subtle).Padding(2, 0)
 		}
 	})
-	if len(ch.files) > 0 {
+	// The way to the whole diff stands only where there is a diff to open: a
+	// task with no worktree and no session layer has none.
+	if s.canShowChanges(v, tk) {
 		s.allChangesRow(c, pal, v, tk, ch)
 	}
 	railLink(c, pal, "浏览全部文件", func() { tk.railFiles = true })

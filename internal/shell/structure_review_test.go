@@ -20,6 +20,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // TestReviewApprovalCommandFits: a command of a few lines can be opened in
@@ -270,13 +271,16 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
-	v := taskPage(t, s, t.TempDir())
+	dir := t.TempDir()
+	v := taskPage(t, s, dir)
 	taskWithSubagents(t, s, v, "chat-fg-ch", []struct{ child, task string }{
 		{"sub-a", "改 build.sh 的路径解析"},
 	}, true)
-	// The task wrote a file: the 分工 rail keeps the way to it.
+	// The task wrote a file: the 分工 rail keeps the way to it, and a row of
+	// it opens that file's diff.
 	s.mu.Lock()
 	tk := v.tasks["chat-fg-ch"]
+	tk.meta.Worktree = &worktree.Info{Name: "wt", Path: dir, Branch: "feat/greet", Base: "main"}
 	tk.session.Entries = append(tk.session.Entries, &events.Entry{Key: "w1", Kind: events.Tool,
 		ToolName: "write", Args: `{"file_path":"notes.md","content":"one\n"}`, Result: "ok", Done: true})
 	s.mu.Unlock()
@@ -295,6 +299,108 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("← 任务摘要") {
 		t.Fatalf("the file tree did not open in the rail; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("← 任务摘要"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("rail:notes.md"); err != nil {
+		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("改动 · ") {
+		t.Fatalf("the row did not open a diff; texts: %v", tt.Texts())
+	}
+	if v.filePreview != nil {
+		t.Fatalf("the row opened the file, not its diff")
+	}
+}
+
+// TestReviewNoChangesKeepsTheTree: a task that changed nothing keeps the way
+// to its tree, and has no button for a diff it has none of.
+func TestReviewNoChangesKeepsTheTree(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	v := taskPage(t, s, t.TempDir())
+	taskWithSubagents(t, s, v, "chat-fg-tree", []struct{ child, task string }{
+		{"sub-b", "看看这些文件"},
+	}, true)
+	tt.Frame()
+	if !tt.HasText("分工") {
+		t.Fatalf("no 分工 rail; texts: %v", tt.Texts())
+	}
+	if tt.HasText("查看全部改动") {
+		t.Fatalf("a way into a diff the task has none of; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("浏览全部文件"); err != nil {
+		t.Fatalf("no way to the tree: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("← 任务摘要") {
+		t.Fatalf("the file tree did not open in the rail; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewWorkingLineIsOne: a task at work whose last message is the
+// user's own says what it is going on in one line, not two.
+func TestReviewWorkingLineIsOne(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-live"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "chat-live")
+	r.tool(s, "c1", "bash", `{"command":"sleep 30"}`, "", false)
+	r.user(s, "顺便说一句")
+	tt.Frame()
+	if n := countText(tt, "正在"); n != 1 {
+		t.Fatalf("%d lines of what is going on, want 1; texts: %v", n, tt.Texts())
+	}
+}
+
+// TestReviewTerminalWorkingLineIsOne: a terminal session whose program is
+// not running, while the session is, says it too, in one line.
+func TestReviewTerminalWorkingLineIsOne(t *testing.T) {
+	s, tt := newShell(t)
+	dir := t.TempDir()
+	v := taskPage(t, s, dir)
+	const sid = "term-live"
+	s.mu.Lock()
+	tk := s.addTask(v, tasks.Task{ID: sid, Runtime: tasks.RuntimeTerminal, Title: "跑一下",
+		Terminal: &tasks.Terminal{Program: termsess.Claude, Exited: true}})
+	s.attachTerminal(v, tk)
+	s.page, v.current = pageWS+v.ws.ID, sid
+	s.mu.Unlock()
+	(&ev{sid: sid}).status(s, "running")
+	tt.Frame()
+	// The row's own name is its label, not a second line: one line says it.
+	if n := countText(tt, "正在回复…"); n != 1 {
+		t.Fatalf("%d lines of what is going on, want 1; texts: %v", n, tt.Texts())
+	}
+}
+
+// TestReviewOldFolderTitleOnRestore: a task the old build named from its
+// folder is named again as it comes back, before any new event.
+func TestReviewOldFolderTitleOnRestore(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	const sid = "chat-restored"
+	snap := events.Snapshot{Seq: 1, Entries: []events.Entry{
+		{Kind: events.User, Text: "修一下 PR 186 的 CI"},
+	}}
+	if err := s.App.Tasks.SaveTranscript(v.ws.ID, sid, snap); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	tk := s.addTask(v, tasks.Task{ID: sid, Title: "新任务，在 /Users/liuliu/Projects/x"})
+	s.mu.Unlock()
+	if title := taskTitle(tk); strings.Contains(title, "新任务，在") {
+		t.Fatalf("the restored task is still called %q", title)
+	}
+	openPage(s, v, sid)
+	tt.Frame()
+	if tt.HasText("新任务，在") {
+		t.Fatalf("the list still says 新任务，在; texts: %v", tt.Texts())
 	}
 }
 

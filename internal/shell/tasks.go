@@ -75,6 +75,11 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 		t.legacy = meta.ID == app.LegacySessionID(v.ws.ID)
 	}
 	v.tasks[meta.ID] = t
+	if t.retitle() && s.indexed(v.ws.ID, meta.ID) {
+		// A title the old build made from the folder is taken again as the
+		// task comes back, not on its next event: the list says what it is.
+		s.saveTask(v, t)
+	}
 	if meta.Terminal != nil && saved && s.App != nil {
 		s.attachTerminal(v, t)
 	}
@@ -193,40 +198,7 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		}
 	}
 	t.stepAt = busy
-	// The task is named for the first thing the user asked it to do, in a
-	// few words. A runtime's own title only stands when there is no such
-	// message (a plugin's task), and its placeholder is no name at all.
-	// A title the old build made from the folder is no name at all: it is
-	// taken from the first message again.
-	if strings.HasPrefix(strings.TrimSpace(t.meta.Title), "新任务，在") {
-		t.meta.Title = ""
-	}
-	title := ""
-	if t.meta.Title == "" {
-		for _, en := range t.session.Entries {
-			if en.Kind == events.User {
-				txt := en.Text
-				if app.IsPinIntroTitle(txt) {
-					if idx := strings.Index(txt, "\n\n"); idx >= 0 {
-						txt = txt[idx+2:]
-					}
-				}
-				title = titleFrom(txt)
-				break
-			}
-		}
-		if title == "" {
-			title = t.session.Title
-			if app.IsPinIntroTitle(title) || strings.HasPrefix(strings.TrimSpace(title), "新任务") {
-				title = ""
-			}
-		}
-	}
-	changed := false
-	if title != "" && title != t.meta.Title {
-		t.meta.Title = title
-		changed = true
-	}
+	changed := t.retitle()
 	var dispatchNext string
 	if running := t.session.Running(); running != wasRunning {
 		t.meta.UpdatedAt = time.Now().UTC()
@@ -378,6 +350,44 @@ func titleFrom(text string) string {
 		line = strings.TrimSpace(string(r[:16])) + "…"
 	}
 	return line
+}
+
+// retitle names a task for the first thing the user asked it to do, in a few
+// words, and reports whether it took a name: a runtime's own title only
+// stands when there is no such message (a plugin's task), its placeholder is
+// no name at all, and a title the old build made from the folder is no name
+// at all either, so it is taken from the first message again.
+func (t *taskView) retitle() bool {
+	if strings.HasPrefix(strings.TrimSpace(t.meta.Title), "新任务，在") {
+		t.meta.Title = ""
+	}
+	if t.meta.Title != "" {
+		return false
+	}
+	title := ""
+	for _, en := range t.session.Entries {
+		if en.Kind == events.User {
+			txt := en.Text
+			if app.IsPinIntroTitle(txt) {
+				if idx := strings.Index(txt, "\n\n"); idx >= 0 {
+					txt = txt[idx+2:]
+				}
+			}
+			title = titleFrom(txt)
+			break
+		}
+	}
+	if title == "" {
+		title = t.session.Title
+		if app.IsPinIntroTitle(title) || strings.HasPrefix(strings.TrimSpace(title), "新任务") {
+			title = ""
+		}
+	}
+	if title == "" || title == t.meta.Title {
+		return false
+	}
+	t.meta.Title = title
+	return true
 }
 
 // taskTitle is what the list and header call a task.

@@ -46,6 +46,8 @@ type diffState struct {
 	// shown holds what the reader opened in the diffs: the gaps between
 	// their hunks and the lines past a fold.
 	shown map[string]bool
+	// at is the file the overlay opens on, when the rail's 改动 sent it here.
+	at string
 }
 
 // expanded is what the reader opened in this overlay's diffs, made on the
@@ -235,7 +237,12 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 			// Per-file diffs, each under the head naming its file.
 			for _, f := range d.res.Files {
 				f := f
-				ui.Column(c).Key("d:" + f.Path).Gap(4).Children(func() {
+				col := ui.Column(c).Key("d:" + f.Path).Gap(4)
+				if d.at == f.Path {
+					col.ScrollIntoView()
+					d.at = ""
+				}
+				col.Children(func() {
 					switch {
 					case f.Binary:
 						nameDiffFile(c, pal, f.Path)

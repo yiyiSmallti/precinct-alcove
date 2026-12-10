@@ -595,7 +595,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 	}
 	// Nothing came back yet (a worktree is being made, the runtime is
 	// starting, the first token is on its way): the line still says so.
-	if (len(es) == 0 || es[len(es)-1].Kind == events.User) && !tk.isTerminal() &&
+	if (len(es) == 0 || es[len(es)-1].Kind == events.User) && tk.liveHere() &&
 		(tk.session.Running() || tk.starting) {
 		liveRow(c, pal, v, tk)
 	}
@@ -649,7 +649,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				}
 			})
 		}
-		if running && !tk.isTerminal() {
+		if running && tk.liveHere() {
 			liveRow(c, pal, v, tk)
 		}
 	})
@@ -803,6 +803,11 @@ func tookWords(d time.Duration) string {
 	}
 	return fmt.Sprintf("%d 小时 %d 分钟", int(d/time.Hour), int(d/time.Minute)%60)
 }
+
+// liveHere reports whether the conversation itself says what a task at work
+// is doing: a terminal session with the program's screen of its own says it
+// there instead.
+func (tk *taskView) liveHere() bool { return !tk.isTerminal() || tk.term == nil }
 
 // liveRow is a turn at work as one line: what is going on now, under a
 // spinner, in the place its steps will stand once it is done.

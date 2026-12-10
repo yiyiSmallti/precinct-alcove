@@ -261,12 +261,11 @@ func (s *Shell) fengongBody(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				s.prCard(c, pal, v, tk)
 			})
 		}
-		// The changes stay reachable while the 分工 rail takes the side.
-		if len(changesIn(tk.session.Entries).files) > 0 {
-			ui.Column(c).Key("fengong-changes").Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-				railSection(c, pal, func() { s.railChanges(c, pal, v, tk) })
-			})
-		}
+		// The changes stay reachable while the 分工 rail takes the side, and so
+		// does the tree: a task that changed nothing yet keeps the way to it.
+		ui.Column(c).Key("fengong-changes").Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+			railSection(c, pal, func() { s.railChanges(c, pal, v, tk) })
+		})
 	})
 }
 

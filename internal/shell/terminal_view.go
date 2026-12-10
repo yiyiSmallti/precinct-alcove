@@ -235,7 +235,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					ui.Text(c, msg).TextColor(t.TextMuted).LineHeight(1.5)
 				}
 				s.entries(c, pal, v, tk, changesIn(tk.session.Entries))
-				if tk.session.Running() && !s.termAsking(v, tk) && ts.term != nil {
+				if tk.session.Running() && !s.termAsking(v, tk) {
 					s.replyingLine(c, pal, tk)
 				}
 				if ts.err != "" {

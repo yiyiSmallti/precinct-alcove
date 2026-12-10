@@ -453,6 +453,20 @@ func (s *Shell) openTaskChanges(v *wsView, tk *taskView) {
 	}
 }
 
+// openTaskChangesAt opens a task's changes at one of its files: a row of the
+// rail's 改动 opens that file's diff, not the file.
+func (s *Shell) openTaskChangesAt(v *wsView, tk *taskView, path string) {
+	switch {
+	case tk.meta.Worktree != nil:
+		s.diff = &diffState{ws: v.ws.ID, taskID: tk.meta.ID, title: taskTitle(tk), info: *tk.meta.Worktree, at: path}
+	case s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil:
+		s.diff = &diffState{title: taskTitle(tk), layerWS: v.ws.ID, layerSession: tk.meta.ID, at: path}
+	default:
+		return
+	}
+	s.reloadDiff()
+}
+
 // canShowChanges reports whether the task has a diff to open.
 func (s *Shell) canShowChanges(v *wsView, tk *taskView) bool {
 	return tk.meta.Worktree != nil || s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil
