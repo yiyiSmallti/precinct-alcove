@@ -88,7 +88,7 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	}
 
 	// Allowed once: everything goes back to running.
-	if err := tt.Click("允许这一次"); err != nil {
+	if err := tt.Click("允许"); err != nil {
 		t.Fatal(err)
 	}
 	if out := <-done; out != alrt.AllowedOnce {
