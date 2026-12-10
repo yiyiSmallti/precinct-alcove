@@ -84,6 +84,7 @@ type remoteState struct {
 	relayLoaded        bool
 	relayMsg           string
 	punchConsent       bool // the consent shown before punching is turned on
+	groupConsent       bool // the same consent, asked from「我的其他电脑」
 	punchURLInput      string
 	punchURLLoaded     bool
 	punchMsg           string
@@ -1482,16 +1483,46 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			prefRow(c, pal, "已绑定账号", binding.Provider, func() {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Text(c, binding.Display).FontSize(13).FontWeight(600).Selectable()
-					ui.Row(c).Gap(8).Wrap().Children(func() {
-						if binding.AutoTrustSameAccount {
-							if usableButton(c, btnPrimary, "自动关联同账号设备", !s.remote.discoverBusy).Clicked() && !s.remote.discoverBusy {
+					// The one way to find the account's other computers: the
+					// account group, through the Alcove service.
+					s.groupDevicesView(c, pal, m)
+					// The older discovery goes through a self-hosted relay
+					// only; without one it could only fail.
+					if m.RelayAddr() != "" {
+						ui.Row(c).Gap(8).Wrap().Children(func() {
+							if binding.AutoTrustSameAccount {
+								if usableButton(c, btnSecondary, "经自建中继自动关联", !s.remote.discoverBusy).Clicked() && !s.remote.discoverBusy {
+									s.remote.discoverBusy = true
+									s.remote.discoverErr = ""
+									s.remote.authMsg = ""
+									go func() {
+										ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+										defer cancel()
+										n := m.AutoPairAccountPeers(ctx)
+										list, err := m.DiscoverAccountPeers(ctx)
+										s.post(func() {
+											s.remote.discoverBusy = false
+											if err != nil {
+												s.remote.discoverErr = describe(err)
+												return
+											}
+											s.remote.discovered = list
+											if n > 0 {
+												s.remote.authMsg = fmt.Sprintf("已自动关联 %d 台同账号设备", n)
+											} else {
+												s.remote.authMsg = "已完成扫描，暂无新的同账号在线设备"
+											}
+										})
+										s.refreshPeers()
+									}()
+								}
+							}
+							if usableButton(c, btnSecondary, "经自建中继查找", !s.remote.discoverBusy).Clicked() && !s.remote.discoverBusy {
 								s.remote.discoverBusy = true
 								s.remote.discoverErr = ""
-								s.remote.authMsg = ""
 								go func() {
-									ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+									ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 									defer cancel()
-									n := m.AutoPairAccountPeers(ctx)
 									list, err := m.DiscoverAccountPeers(ctx)
 									s.post(func() {
 										s.remote.discoverBusy = false
@@ -1500,36 +1531,16 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 											return
 										}
 										s.remote.discovered = list
-										if n > 0 {
-											s.remote.authMsg = fmt.Sprintf("已自动关联 %d 台同账号设备", n)
-										} else {
-											s.remote.authMsg = "已完成扫描，暂无新的同账号在线设备"
-										}
 									})
-									s.refreshPeers()
 								}()
 							}
-						}
-						if usableButton(c, btnSecondary, "发现同账号在线设备", !s.remote.discoverBusy).Clicked() && !s.remote.discoverBusy {
-							s.remote.discoverBusy = true
-							s.remote.discoverErr = ""
-							go func() {
-								ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-								defer cancel()
-								list, err := m.DiscoverAccountPeers(ctx)
-								s.post(func() {
-									s.remote.discoverBusy = false
-									if err != nil {
-										s.remote.discoverErr = describe(err)
-										return
-									}
-									s.remote.discovered = list
-								})
-							}()
-						}
+						})
+					}
+					ui.Row(c).Gap(8).Wrap().Children(func() {
 						if removalButton(c, "解除绑定").Clicked() {
 							_ = m.UnbindAccount()
 							s.remote.discovered = nil
+							s.remote.groupDevices, s.remote.groupLoaded = nil, false
 						}
 					})
 					if s.remote.discoverErr != "" {
@@ -1538,7 +1549,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					if s.remote.authMsg != "" {
 						ui.Text(c, s.remote.authMsg).FontSize(12).TextColor(pal.running)
 					}
-					s.groupDevicesView(c, pal, m)
+					// Filled only by the self-hosted relay's buttons above.
 					for _, dp := range s.remote.discovered {
 						dp := dp
 						ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
