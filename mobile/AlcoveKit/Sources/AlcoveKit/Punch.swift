@@ -137,8 +137,8 @@ public struct PunchFailure: Error, Equatable, LocalizedError {
         case .unreachable: return "打洞协调服务暂时连不上，只能试局域网和你填的地址"
         case .offline:
             let who = (deviceName ?? "").isEmpty ? "电脑" : "「\(deviceName!)」"
-            return "\(who)现在不在线，或者没有打开「通过 Cloudflare 打洞连接」"
-        case .symmetric: return "你们俩的网络不允许直接互连（对称 NAT），可以在电脑上设置中继"
+            return "\(who)现在不在线，或者没有打开「通过 Alcove 服务从外网连接」"
+        case .symmetric: return "你们俩的网络不允许直接互连（对称 NAT）"
         case .blocked: return "你这边的网络拦了直连需要的 UDP 流量"
         case .noAnswer: return "电脑那边的网络没有回应"
         case .vpn: return "手机上开着的 VPN/代理（比如 Shadowrocket、Clash）不让连接绕开它，打洞走不通。可以先关掉它再连，或者在它的设置里关掉「包含所有网络」"

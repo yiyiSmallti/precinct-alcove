@@ -14,6 +14,8 @@ func transportLabel(t string) string {
 		return "中继"
 	case mesh.TransportPunched:
 		return "直连（打洞）"
+	case mesh.TransportAlcoveRelay:
+		return "经 Alcove 中继（端到端加密）"
 	default:
 		return "直连"
 	}
@@ -25,13 +27,13 @@ func transportLabel(t string) string {
 func pairReachNote(m *mesh.Manager) string {
 	switch {
 	case m.PunchEnabled() && m.RelayAddr() != "":
-		return "在外面时，对方先通过 Cloudflare 打洞直连这台电脑，打不通再走你的中继。"
+		return "在外面时，对方先打洞直连这台电脑，打不通再经 Alcove 服务或你的中继转发（都是端到端加密）。"
 	case m.PunchEnabled():
-		return "在外面时，对方通过 Cloudflare 打洞直连这台电脑。两边都在对称 NAT 后面（比如都用手机流量）时打不通，那时需要中继。"
+		return "在外面时，对方先打洞直连这台电脑，打不通（比如都用手机流量）再经 Alcove 服务转发（端到端加密）。"
 	case m.RelayAddr() != "":
 		return "在外面时，对方经你的中继连这台电脑（端到端加密）。"
 	default:
-		return "这个配对码只用于同一局域网：对方离开这个网络后一般连不上（这台电脑有公网 IPv6 且路由器放行时例外）。要在外面（比如 4G/5G）也能连，先打开上面的「通过 Cloudflare 打洞连接」或者设置中继，再生成配对码。"
+		return "这个配对码只用于同一局域网：对方离开这个网络后一般连不上（这台电脑有公网 IPv6 且路由器放行时例外）。要在外面（比如 4G/5G）也能连，先打开上面的「通过 Alcove 服务从外网连接」或者设置中继，再生成配对码。"
 	}
 }
 
@@ -59,7 +61,7 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 	}
 	settingsGroup(c, pal, "在外面连这台电脑", func() {
 		on := st.Enabled || s.remote.punchConsent
-		prefRow(c, pal, "通过 Cloudflare 打洞连接", punchStatusText(st), func() {
+		prefRow(c, pal, "通过 Alcove 服务从外网连接", punchStatusText(st), func() {
 			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
 				if toggle(c, &on).Changed() {
 					if on {
@@ -71,7 +73,7 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 					}
 				}
 				if !st.Enabled && !s.remote.punchConsent {
-					ui.Text(c, "默认关闭。打开后，手机在外面也能直接连这台电脑：Cloudflare 只帮两边交换一次地址，内容直接传，不经过它，也不经过任何转发服务器。").FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, "默认关闭。打开后，手机在外面也能连这台电脑：先打洞直连，内容不经过任何服务器；打不通时经 Alcove 服务（在 Cloudflare 上）转发端到端加密的数据。").FontSize(12).TextColor(t.TextMuted)
 				}
 				if st.Detail != "" {
 					ui.Text(c, st.Detail).FontSize(12).TextColor(t.TextMuted).Selectable()
