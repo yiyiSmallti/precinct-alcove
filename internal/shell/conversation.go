@@ -588,7 +588,9 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 			j++
 		}
 		s.turnTrace(c, pal, v, tk, es[i:j], j == len(es), turn, ch)
-		s.decidedLines(c, pal, tk, turn)
+		if turn != "" {
+			s.decidedLines(c, pal, tk, turn)
+		}
 		i = j
 	}
 	// Nothing came back yet (a worktree is being made, the runtime is
@@ -607,7 +609,7 @@ func (s *Shell) decidedLines(c *ui.Context, pal *palette, tk *taskView, turn str
 		if d.turn != turn {
 			continue
 		}
-		ui.Row(c).Key("decided:" + d.turn + d.text).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key(fmt.Sprintf("decided:%d", d.n)).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icCheck).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
 			ui.Text(c, d.text).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Selectable()
 		})

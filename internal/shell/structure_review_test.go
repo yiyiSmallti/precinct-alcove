@@ -126,8 +126,142 @@ func TestReviewKeyboardAnswerKeepsItsLine(t *testing.T) {
 		// The line is drawn on the next frame.
 		tt.Frame()
 	}
+	if !tt.HasText("你选了允许：echo hi") {
+		t.Fatalf("the line ⌘↵ keeps is not the one the button keeps; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewAnswerOnTheCallKeepsItsTurn: the answer sits after the turn whose
+// call it answers, even when a message came in before it, and it carries the
+// command ⌘↵ ran, not a stand-in.
+func TestReviewAnswerOnTheCallKeepsItsTurn(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-turn"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "chat-turn")
+	r.tool(s, "c1", "bash", `{"command":"echo hi"}`, "", false)
+	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-turn", ToolName: "bash",
+		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
+	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
+	// The user says something else before answering: the line still belongs
+	// to the turn of the call it answers.
+	r.user(s, "顺便说一句")
+	s.mu.Lock()
+	s.slipTarget = v.approvals[0]
+	s.mu.Unlock()
+	s.answerTarget()
+	tt.Frame()
+	line, okLine := tt.Find("你选了允许：echo hi")
+	said, okSaid := tt.Find("顺便说一句")
+	if !okLine || !okSaid || line.Y > said.Y {
+		t.Fatalf("the answer is not in the turn of its call; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewAnswerOnASubagentKeepsItsLine: ⌘↵ on a subagent's approval writes
+// the line in the task that owns it.
+func TestReviewAnswerOnASubagentKeepsItsLine(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	taskWithSubagents(t, s, v, "chat-sub-key", []struct{ child, task string }{
+		{"sub-key", "改 build.sh 的路径解析"},
+	}, false)
+	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r9", SessionID: "sub-key", ToolName: "bash",
+		CallID: "c9", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
+	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
+	s.mu.Lock()
+	s.slipTarget = v.approvals[0]
+	s.mu.Unlock()
+	s.answerTarget()
+	tt.Frame()
 	if !tt.HasText("你选了允许") {
-		t.Fatalf("⌘↵ left no line of the choice; texts: %v", tt.Texts())
+		t.Fatalf("⌘↵ on a subagent's approval left no line; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewAnswerTwiceInATurn: two answers in one turn, reading alike, each
+// keep their own line.
+func TestReviewAnswerTwiceInATurn(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-twice"}
+	r.status(s, "running")
+	r.user(s, "跑两下")
+	openPage(s, v, "chat-twice")
+	r.tool(s, "c1", "bash", `{"command":"echo hi"}`, "", false)
+	r.tool(s, "c2", "bash", `{"command":"echo hi"}`, "", false)
+	a1 := &approval{runtimeID: "rt1", answer: make(chan string, 1),
+		req: alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-twice", ToolName: "bash", CallID: "c1"}}
+	a2 := &approval{runtimeID: "rt1", answer: make(chan string, 1),
+		req: alrt.ApprovalRequest{RequestID: "r2", SessionID: "chat-twice", ToolName: "bash", CallID: "c2"}}
+	for _, a := range []*approval{a1, a2} {
+		s.mu.Lock()
+		v.approvals = append(v.approvals, a)
+		s.slipTarget = a
+		s.mu.Unlock()
+		s.answerTarget()
+	}
+	tt.Frame()
+	if n := countText(tt, "你选了允许：echo hi"); n != 2 {
+		t.Fatalf("%d lines of the same answer, want 2; texts: %v", n, tt.Texts())
+	}
+}
+
+// TestReviewAnswerBeforeAnyMessage: an approval answered before the user said
+// anything keeps one line, not two.
+func TestReviewAnswerBeforeAnyMessage(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-bare"}
+	r.status(s, "running")
+	openPage(s, v, "chat-bare")
+	r.tool(s, "c1", "bash", `{"command":"echo hi"}`, "", false)
+	a := &approval{runtimeID: "rt1", answer: make(chan string, 1),
+		req: alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-bare", ToolName: "bash", CallID: "c1"}}
+	s.mu.Lock()
+	v.approvals = append(v.approvals, a)
+	s.slipTarget = a
+	s.mu.Unlock()
+	s.answerTarget()
+	tt.Frame()
+	if n := countText(tt, "你选了允许：echo hi"); n != 1 {
+		t.Fatalf("%d lines of the answer, want 1; texts: %v", n, tt.Texts())
+	}
+}
+
+// TestReviewLongCommandInANarrowWindow: with the side panel open and little
+// room, a 130-character command still offers 完整命令, and the whole of it
+// shows once opened.
+func TestReviewLongCommandInANarrowWindow(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1100, 800)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-narrow"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "chat-narrow")
+	cmd := "echo " + strings.Repeat("a", 120) + " done"
+	r.tool(s, "c1", "bash", `{"command":`+quote(cmd)+`}`, "", false)
+	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-narrow", ToolName: "bash",
+		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
+	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
+	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
+	before, ok := tt.Find(cmd)
+	if !ok {
+		t.Fatalf("the command is not drawn; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("完整命令"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("收起命令") {
+		t.Fatalf("the opened card has no 收起命令; texts: %v", tt.Texts())
+	}
+	after, ok := tt.Find(cmd)
+	if !ok || after.H <= before.H || after.H < 30 {
+		t.Fatalf("the whole command did not open: %v then %v", before, after)
 	}
 }
 

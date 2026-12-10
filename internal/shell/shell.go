@@ -261,8 +261,10 @@ type taskView struct {
 	turnAt   time.Time
 	turnTook map[string]time.Duration
 	// decided keeps the answers the user gave on the task's approvals, each
-	// with the turn it was given in.
-	decided []decision
+	// with the turn it was given in; decidedN numbers them, so that two that
+	// read alike still have a key each.
+	decided  []decision
+	decidedN int
 	// railFiles shows the task's file tree in the rail, rather than its
 	// summary; prOpen opens its pull request's checks.
 	railFiles bool

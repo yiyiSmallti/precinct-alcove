@@ -47,7 +47,6 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		}
 	}
 	title := approvalTitle(a.req.ToolName, reason)
-	long := approvalLong(c, cmd)
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
 			s.agentSource(c, pal, v, a.req.SessionID)
@@ -58,9 +57,10 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			if reason != "" {
 				ui.Text(c, reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(reason)
 			}
+			long := false
 			switch {
 			case cmd != "":
-				approvalCommand(c, pal, cmd, a.expanded)
+				long = approvalLong(c, pal, cmd, approvalCommand(c, pal, cmd, a.expanded))
 			case what != "":
 				codeBoxPreview(c, pal, what, true)
 			}
@@ -117,37 +117,52 @@ func approvalScrollBody(c *ui.Context, body func()) {
 	})
 }
 
-// approvalLong reports whether a command needs the whole-command toggle: a
-// line past the box's two, or a single line that wraps past two in the room
-// the window leaves for it.
-func approvalLong(c *ui.Context, cmd string) bool {
+// approvalLong reports whether a command needs the whole-command toggle: more
+// than the box's two lines, measured in the room the box itself gives the
+// text, in the font it draws it: a Chinese character counts its width, and a
+// line of the command that wraps by itself counts the lines it takes.
+func approvalLong(c *ui.Context, pal *palette, cmd string, txt ui.Element) bool {
 	if strings.TrimSpace(cmd) == "" {
 		return false
 	}
-	if strings.Count(strings.TrimRight(cmd, "\n"), "\n") > 1 {
+	lines := strings.Split(strings.TrimRight(cmd, "\n"), "\n")
+	if len(lines) > 2 {
 		return true
 	}
-	w, _ := c.Size()
-	usable := float64(w) - 80
-	if usable > 660 {
-		usable = 660 // the conversation's column
+	usable := txt.LayoutBounds().W
+	if usable <= 0 {
+		// The first frame, before the box is laid out: the conversation's
+		// column on a window this wide, less the sidebar, the side panel and
+		// the padding the card and the box take.
+		w, _ := c.Size()
+		usable = max(160, min(660, w-2*gutter-sideW-homePanelW-2*32-2*16-2*12-24))
 	}
-	// The command draws in the code font at 12: about 7.4 px a character.
-	return float64(len([]rune(cmd)))*7.4 > 2*usable
+	n := 0
+	for _, line := range lines {
+		fw, _ := c.MeasureText(0, ui.Span{Text: line, Font: pal.mono, Size: 12})
+		n += max(1, int(math.Ceil(float64(fw/usable))))
+		if n > 2 {
+			return true
+		}
+	}
+	return n > 2
 }
 
 // approvalCommand is the command an approval runs: two lines of it, until
-// the user asks for all of it.
-func approvalCommand(c *ui.Context, pal *palette, cmd string, expanded bool) {
+// the user asks for all of it. It returns the text, whose width from the last
+// frame is the room the command had.
+func approvalCommand(c *ui.Context, pal *palette, cmd string, expanded bool) ui.Element {
+	var txt ui.Element
 	ui.Column(c).Padding(8, 12, 8).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
-			txt := ui.Text(c, cmd).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
+			txt = ui.Text(c, cmd).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
 			if !expanded {
 				txt.MaxLines(2).Ellipsis("…")
 			}
 		})
 	})
+	return txt
 }
 
 // decide records what the user chose on a slip: the line the conversation
@@ -164,27 +179,36 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	if doing == "" {
 		doing = toolVerb(a.req.ToolName)
 	}
-	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), text: "你选了" + choice + "：" + clip(oneLine(doing), 80)})
+	tk.decidedN++
+	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), text: "你选了" + choice + "：" + clip(oneLine(doing), 80), n: tk.decidedN})
 }
 
-// decision is one answer the user gave on an approval, and the turn it
-// belongs to (the message that started it).
-type decision struct{ turn, text string }
+// decision is one answer the user gave on an approval, the turn it belongs
+// to (the message that started it) and its place among the task's answers:
+// two answers of one turn may read the same.
+type decision struct {
+	turn, text string
+	n          int
+}
 
 // decisionTurn is the turn an approval's call was made in: the key of the
-// user message that started it.
+// user message that started it, even when another message came in before
+// the answer. The call is found by the runtime's call id, which names it in
+// the session's own map: an entry's key is never a call id.
 func decisionTurn(tk *taskView, callID string) string {
 	es := tk.session.Entries
-	for i := len(es) - 1; i >= 0; i-- {
-		if es[i].Key != callID {
-			continue
-		}
-		for j := i; j >= 0; j-- {
-			if es[j].Kind == events.User {
-				return es[j].Key
+	if call := tk.session.Call(callID); call != nil {
+		for i := len(es) - 1; i >= 0; i-- {
+			if es[i] != call {
+				continue
 			}
+			for j := i; j >= 0; j-- {
+				if es[j].Kind == events.User {
+					return es[j].Key
+				}
+			}
+			break
 		}
-		break
 	}
 	return lastTurnKey(es)
 }

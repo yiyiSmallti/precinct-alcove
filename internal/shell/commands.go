@@ -176,23 +176,34 @@ func (s *Shell) chooseApproval(a *approval, choice string) {
 		return
 	}
 	var cmd, what string
-	for _, e := range tk.session.Entries {
-		if e.Key != a.req.CallID {
-			continue
-		}
-		if c := firstString(e.Args, "command", "cmd"); c != "" {
+	switch {
+	case a.term != nil:
+		// A terminal's request names no call of the session: what it runs is
+		// in the hook that asked.
+		args := string(a.term.input)
+		if c := firstString(args, "command", "cmd"); c != "" {
 			cmd = c
 		} else {
-			what = toolSummary(e.Args)
+			what = toolSummary(args)
+		}
+	default:
+		// The call by the id the runtime gave it, never by an entry's key.
+		if call := tk.session.Call(a.req.CallID); call != nil {
+			if c := firstString(call.Args, "command", "cmd"); c != "" {
+				cmd = c
+			} else {
+				what = toolSummary(call.Args)
+			}
 		}
 	}
 	s.decide(v, tk, a, choice, cmd, what)
 }
 
-// taskForSession finds the workspace's task for a session id.
+// taskForSession finds the workspace's task for a session id: its own, or the
+// task whose subagent it is, as a slip's buttons find it.
 func (s *Shell) taskForSession(sid string) (*wsView, *taskView) {
 	for _, v := range s.views {
-		if tk := v.tasks[sid]; tk != nil {
+		if tk, _, ok := v.owner(sid); ok {
 			return v, tk
 		}
 	}

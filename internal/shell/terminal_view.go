@@ -495,7 +495,7 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	if cmd == "" && oldStr == "" && newStr == "" && content == "" && plan == "" && args != "" && args != "null" && args != "{}" {
 		rawArgs = prettyArgs(args)
 	}
-	long := oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != "" || approvalLong(c, cmd)
+	long := oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != ""
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -509,7 +509,8 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 			}
 			switch {
 			case cmd != "":
-				approvalCommand(c, pal, clip(cmd, 2000), a.expanded)
+				shown := clip(cmd, 2000)
+				long = long || approvalLong(c, pal, shown, approvalCommand(c, pal, shown, a.expanded))
 			case oldStr != "" || newStr != "":
 				s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
 				if a.expanded {
