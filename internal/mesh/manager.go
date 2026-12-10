@@ -96,9 +96,6 @@ type Manager struct {
 	Peers      *PeerStore
 	AuthPath   string
 	Handler    HostHandler
-	// SecretSources supply the account secret S when the trust passphrase
-	// gave none (see AccountSecretSource).
-	SecretSources []AccountSecretSource
 
 	// Callbacks for UI updates.
 	OnPeersChanged  func()
@@ -128,6 +125,7 @@ type Manager struct {
 	// user handed the account to, inside its E2EE session (AccountGrant).
 	accountSecret []byte
 	accountProof  accountProof
+	emailGroup    emailGroupState
 	activePair    *pendingPair
 	inbound       map[string][]*inboundSession // peerDeviceID -> active inbound sessions
 	outbound      map[string]*RemoteClient     // peerDeviceID -> active outbound client
@@ -326,6 +324,7 @@ func NewManager(cfg Config) (*Manager, error) {
 			m.binding = b
 		}
 	}
+	m.loadEmailGroup()
 	if cfg.Secrets != nil {
 		if sec, err := cfg.Secrets.Get(accountSecretName); err == nil && len(sec) == 32 {
 			m.accountSecret = sec
@@ -373,6 +372,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.startRelayLocked(ctx, relayAddr)
 	}
 	m.syncPunch()
+	go m.runEmailGroupRefresh(ctx)
 	return nil
 }
 
@@ -650,6 +650,19 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 			_ = m.Secrets.Delete(accountProofName)
 		}
 	}
+	if binding.Provider == auth.ProviderEmail {
+		m.setEmailGroup(binding.AccountKey, verified.GroupSecrets)
+		if len(verified.GroupSecrets) == 0 {
+			// An older login answer without them: ask now, not tomorrow.
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_ = m.refreshEmailGroup(ctx)
+			}()
+		}
+	} else {
+		m.clearEmailGroup()
+	}
 	m.mu.Lock()
 	m.binding = binding
 	m.accountSecret = acctSec
@@ -685,6 +698,7 @@ func (m *Manager) UnbindAccount() error {
 		_ = m.Secrets.Delete(accountSecretName)
 		_ = m.Secrets.Delete(accountProofName)
 	}
+	m.clearEmailGroup()
 	m.mu.Lock()
 	m.binding = nil
 	m.accountSecret = nil
@@ -1073,7 +1087,7 @@ func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw, proofClaim json.R
 		return nil, nil, accountSecret
 	}
 	if len(accountSecret) == 0 {
-		accountSecret = m.accountSecretNow()
+		accountSecret = m.handshakeSecretNow()
 	}
 	c.ProofToken = "" // never transmit reusable OAuth tokens unless explicitly pairing
 	c.ProofClientID = ""

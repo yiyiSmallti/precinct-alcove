@@ -302,10 +302,14 @@ final class AppModel {
             myComputersError = "交出账号的电脑「\(account.grantedByName)」没打开「通过 Alcove 服务从外网连接」"
             return
         }
+        guard !account.groupSecrets.isEmpty else {
+            myComputersError = "这个账号暂时不能在外网找到其他电脑：在「\(account.grantedByName)」上收回再重新把账号交给这部手机试试"
+            return
+        }
         myComputersBusy = true
         defer { myComputersBusy = false }
         do {
-            myComputers = try await AccountGroup.list(signalURL: signal, secret: account.secret)
+            myComputers = try await AccountGroup.list(signalURL: signal, secrets: account.groupSecrets)
             myComputersError = nil
         } catch {
             myComputersError = error.localizedDescription

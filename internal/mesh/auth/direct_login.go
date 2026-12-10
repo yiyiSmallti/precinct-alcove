@@ -353,6 +353,8 @@ func VerifyEmailCode(ctx context.Context, req LoginRequest) (*VerifiedIdentity, 
 		Email       string             `json:"email"`
 		AccountKey  string             `json:"accountKey"`
 		Attestation *DeviceAttestation `json:"attestation"`
+		// GroupSecrets: §8.1.1; absent when the service issues none.
+		GroupSecrets []EmailGroupSecret `json:"groupSecrets"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return nil, err
@@ -376,12 +378,16 @@ func VerifyEmailCode(ctx context.Context, req LoginRequest) (*VerifiedIdentity, 
 	if err := VerifyDeviceAttestation(ctx, out.Attestation, issuer, req.DeviceID, ed25519.PublicKey(pubBytes), expectedKey, req.HTTPClient); err != nil {
 		return nil, fmt.Errorf("邮箱设备证明校验失败: %w", err)
 	}
+	// Group secrets that do not verify are dropped: the account group is
+	// then unavailable, login is not affected.
+	groups, _ := VerifyEmailGroupSecrets(ctx, out.GroupSecrets, issuer, expectedKey, req.DeviceID, ed25519.PublicKey(pubBytes), req.HTTPClient)
 	return &VerifiedIdentity{
-		Provider:    ProviderEmail,
-		Issuer:      issuer,
-		Subject:     verifiedEmail,
-		Display:     verifiedEmail,
-		Attestation: out.Attestation,
+		Provider:     ProviderEmail,
+		Issuer:       issuer,
+		Subject:      verifiedEmail,
+		Display:      verifiedEmail,
+		Attestation:  out.Attestation,
+		GroupSecrets: groups,
 	}, nil
 }
 

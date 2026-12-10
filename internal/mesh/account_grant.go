@@ -26,14 +26,19 @@ const MethodAccountGrant = "mesh.accountGrant"
 type AccountGrant struct {
 	Granted bool `json:"granted"`
 	// Reason says why there is no grant (not granted, no account, no S).
-	Reason     string               `json:"reason,omitempty"`
-	Provider   string               `json:"provider,omitempty"`
-	Issuer     string               `json:"issuer,omitempty"`
-	Subject    string               `json:"subject,omitempty"`
-	Display    string               `json:"display,omitempty"`
-	AccountKey string               `json:"accountKey,omitempty"`
-	Secret     []byte               `json:"secret,omitempty"`
-	Voucher    *auth.AccountVoucher `json:"voucher,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	Issuer     string `json:"issuer,omitempty"`
+	Subject    string `json:"subject,omitempty"`
+	Display    string `json:"display,omitempty"`
+	AccountKey string `json:"accountKey,omitempty"`
+	// Secret is the handshake's account proof secret (the trust
+	// passphrase's, or the account's current S without one).
+	Secret []byte `json:"secret,omitempty"`
+	// GroupSecrets are the account group's S values, current first, to
+	// list the account's desktops with.
+	GroupSecrets [][]byte             `json:"groupSecrets,omitempty"`
+	Voucher      *auth.AccountVoucher `json:"voucher,omitempty"`
 }
 
 // GrantAccount records whether the user handed this desktop's account to
@@ -71,24 +76,25 @@ func (m *Manager) accountGrantFor(peer TrustedPeer) AccountGrant {
 	if b == nil {
 		return AccountGrant{Reason: "这台电脑没有登录账号"}
 	}
-	secret := m.accountSecretNow()
-	if secret == nil {
-		return AccountGrant{Reason: "这台电脑的账号没有设信任口令：在电脑的「账号绑定」里解除绑定，重新绑定时填上信任口令"}
+	if ok, why := m.GroupReady(); !ok && m.accountSecretNow() == nil {
+		return AccountGrant{Reason: "这台电脑还不能在外网找到同一账号的电脑：" + why}
 	}
+	secret, groups := m.handshakeSecretNow(), m.groupSecretsNow()
 	pub, err := peer.PubKey()
 	if err != nil {
 		return AccountGrant{Reason: "这部手机的密钥记录无效，请重新配对"}
 	}
 	v := auth.SignVoucher(b.AccountKey, peer.DeviceID, pub, m.Identity.ID, m.PrivateKey)
 	return AccountGrant{
-		Granted:    true,
-		Provider:   b.Claim.Provider,
-		Issuer:     b.Claim.Issuer,
-		Subject:    b.Claim.Subject,
-		Display:    b.Claim.Display,
-		AccountKey: b.AccountKey,
-		Secret:     secret,
-		Voucher:    &v,
+		Granted:      true,
+		Provider:     b.Claim.Provider,
+		Issuer:       b.Claim.Issuer,
+		Subject:      b.Claim.Subject,
+		Display:      b.Claim.Display,
+		AccountKey:   b.AccountKey,
+		Secret:       secret,
+		GroupSecrets: groups,
+		Voucher:      &v,
 	}
 }
 

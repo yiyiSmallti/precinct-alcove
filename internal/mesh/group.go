@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
 	"log"
 	"strings"
 	"time"
@@ -125,44 +126,71 @@ func groupEndpoint(base, gid string) string {
 	return strings.TrimSuffix(e, "?rid=") + "?gid=" + gid
 }
 
-// AccountSecretSource is where the account secret S comes from (§8): the
-// account group's keys, the handshake's account proof and what a desktop
-// hands a phone all derive from it. Today S is derived from the trust
-// passphrase; an account bound by email will get one issued by the auth
-// service (§8.1), added to Manager.SecretSources.
+// AccountSecretSource is where the account group's secret S comes from
+// (§8.1): an email account takes the secrets the email auth service issues
+// (emailGroupSecret), any other account the one derived from the trust
+// passphrase (passphraseSecret).
 type AccountSecretSource interface {
-	// AccountSecret returns S for the account bound now, or nil.
-	AccountSecret() []byte
+	// AccountSecrets returns the S values for the account bound now, the
+	// current one first (more than one only while the auth service rotates
+	// its key), or nil.
+	AccountSecrets() [][]byte
 }
 
 // passphraseSecret is S = auth.DeriveAccountSecret(AccountKey, trust
 // passphrase), kept in memory since BindAccount.
 type passphraseSecret struct{ m *Manager }
 
-func (p passphraseSecret) AccountSecret() []byte {
-	p.m.mu.Lock()
-	defer p.m.mu.Unlock()
-	if p.m.binding == nil || len(p.m.accountSecret) == 0 {
-		return nil
+func (p passphraseSecret) AccountSecrets() [][]byte {
+	if s := p.m.passphraseSecretNow(); s != nil {
+		return [][]byte{s}
 	}
-	return append([]byte(nil), p.m.accountSecret...)
+	return nil
 }
 
-// accountSecretNow is the account's shared secret S from the first source
-// that has one, or nil (no account, or no source has a secret for it).
-func (m *Manager) accountSecretNow() []byte {
+func (m *Manager) passphraseSecretNow() []byte {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.binding == nil || len(m.accountSecret) == 0 {
+		return nil
+	}
+	return append([]byte(nil), m.accountSecret...)
+}
+
+// secretSource is where this account's S comes from.
+func (m *Manager) secretSource() AccountSecretSource {
+	if b := m.AccountBinding(); b != nil && b.Provider == auth.ProviderEmail {
+		return emailGroupSecret{m}
+	}
+	return passphraseSecret{m}
+}
+
+// groupSecretsNow are the account's S values, current first, or nil.
+func (m *Manager) groupSecretsNow() [][]byte {
 	if m.AccountBinding() == nil {
 		return nil
 	}
-	if s := (passphraseSecret{m}).AccountSecret(); len(s) > 0 {
-		return s
-	}
-	for _, src := range m.SecretSources {
-		if s := src.AccountSecret(); len(s) > 0 {
-			return s
-		}
+	return m.secretSource().AccountSecrets()
+}
+
+// accountSecretNow is the account's current S, or nil (no account, or no
+// secret for it).
+func (m *Manager) accountSecretNow() []byte {
+	if all := m.groupSecretsNow(); len(all) > 0 {
+		return all[0]
 	}
 	return nil
+}
+
+// handshakeSecretNow is the secret the handshake's account proof uses:
+// the trust passphrase's when there is one (§8.1 keeps it there), else the
+// account's current S, so an email account without a passphrase still has
+// one.
+func (m *Manager) handshakeSecretNow() []byte {
+	if s := m.passphraseSecretNow(); s != nil {
+		return s
+	}
+	return m.accountSecretNow()
 }
 
 // GroupReady reports whether this device can use the account group: an
@@ -171,6 +199,8 @@ func (m *Manager) GroupReady() (ready bool, why string) {
 	switch {
 	case m.AccountBinding() == nil:
 		return false, "登录账号后，同一账号的电脑能在外网互相找到"
+	case m.accountSecretNow() == nil && m.AccountBinding().Provider == auth.ProviderEmail:
+		return false, "邮箱认证服务暂时没有发组秘密，同一账号的电脑暂时不能在外网互相找到；配过对的设备照常能连"
 	case m.accountSecretNow() == nil:
 		return false, "设一个信任口令才能在外网找到你的其他设备：在「账号绑定」里解除绑定，重新绑定时填上信任口令（每台设备填同一个）"
 	case !m.PunchEnabled():
@@ -259,7 +289,35 @@ func (m *Manager) ListGroupDevices(ctx context.Context) ([]GroupDevice, error) {
 	if ok, why := m.GroupReady(); !ok {
 		return nil, errors.New(why)
 	}
-	gk := deriveGroupKeys(m.accountSecretNow())
+	// While the auth service rotates its key there are two groups: list
+	// both, merged by rid, so desktops not moved over yet are found too.
+	seen := map[string]bool{}
+	var out []GroupDevice
+	for i, secret := range m.groupSecretsNow() {
+		got, err := m.listGroup(ctx, deriveGroupKeys(secret))
+		if err != nil {
+			if i == 0 {
+				return nil, err
+			}
+			continue
+		}
+		for _, g := range got {
+			if !seen[g.rid] {
+				seen[g.rid] = true
+				out = append(out, g.GroupDevice)
+			}
+		}
+	}
+	return out, nil
+}
+
+type listedDevice struct {
+	GroupDevice
+	rid string
+}
+
+// listGroup lists one group at the signaling service.
+func (m *Manager) listGroup(ctx context.Context, gk groupKeys) ([]listedDevice, error) {
 	ctx, cancel := context.WithTimeout(ctx, groupListTimeout+5*time.Second)
 	defer cancel()
 	ws, err := dialSignal(ctx, groupEndpoint(m.SignalURL(), gk.gid))
@@ -289,7 +347,7 @@ func (m *Manager) ListGroupDevices(ctx context.Context) ([]GroupDevice, error) {
 		return nil, &PunchError{Kind: PunchUnreachable, Err: errors.New("unexpected " + reply.T)}
 	}
 	self := deriveSignalKeys(m.PrivateKey.Public().(ed25519.PublicKey)).rid
-	var out []GroupDevice
+	var out []listedDevice
 	for _, mem := range reply.Members {
 		if mem.RID == self {
 			continue
@@ -304,7 +362,7 @@ func (m *Manager) ListGroupDevices(ctx context.Context) ([]GroupDevice, error) {
 				d.Trusted = true
 			}
 		}
-		out = append(out, d)
+		out = append(out, listedDevice{d, mem.RID})
 	}
 	return out, nil
 }

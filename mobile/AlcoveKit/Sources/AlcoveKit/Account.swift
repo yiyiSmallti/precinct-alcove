@@ -14,7 +14,11 @@ public struct AccountGrant: Codable, Sendable, Equatable {
     public var subject: String?
     public var display: String?
     public var accountKey: String?
+    /// The handshake's account proof secret.
     public var secret: Data?
+    /// The account group's S values, current first (two while the email
+    /// auth service rotates its key).
+    public var groupSecrets: [Data]?
     public var voucher: Voucher?
 
     /// auth.AccountVoucher. Kept as received: the desktops that check it
@@ -38,6 +42,9 @@ public struct PhoneAccount: Codable, Sendable, Equatable {
     public var display: String
     public var accountKey: String
     public var secret: Data
+    /// What the account's desktops list themselves under; see
+    /// AccountGrant.groupSecrets.
+    public var groupSecrets: [Data]
     public var voucher: AccountGrant.Voucher
     /// The desktop that handed it over, and the signaling service its
     /// group is listed at.
@@ -58,6 +65,7 @@ public struct PhoneAccount: Codable, Sendable, Equatable {
         display = g.display ?? ""
         accountKey = key
         self.secret = secret
+        groupSecrets = (g.groupSecrets ?? []).filter { $0.count == 32 }
         voucher = v
         grantedBy = desk.deviceID
         grantedByName = desk.deviceName

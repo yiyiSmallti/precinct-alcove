@@ -58,11 +58,25 @@ public enum AccountGroup {
         return URL(string: phone.replacingOccurrences(of: "/v1/phone?rid=", with: "/v1/group?gid=") + gid)
     }
 
-    /// Lists the account's desktops online at the signaling service. Cards
-    /// that do not open or do not match their rid are skipped, and so is
-    /// selfKey's own entry.
-    public static func list(signalURL: String, secret: Data, selfKey: Data? = nil) async throws -> [Member] {
-        let keys = Keys(secret: secret)
+    /// Lists the account's desktops online at the signaling service, in
+    /// every group of secrets (current first; two while the email auth
+    /// service rotates its key), merged by rid. Cards that do not open or
+    /// do not match their rid are skipped, and so is selfKey's own entry.
+    public static func list(signalURL: String, secrets: [Data], selfKey: Data? = nil) async throws -> [Member] {
+        var seen = Set<String>()
+        var out: [Member] = []
+        for (i, secret) in secrets.enumerated() {
+            let got: [(String, Member)]
+            do { got = try await listOne(signalURL: signalURL, keys: Keys(secret: secret), selfKey: selfKey) } catch {
+                if i == 0 { throw error }
+                continue
+            }
+            for (rid, m) in got where seen.insert(rid).inserted { out.append(m) }
+        }
+        return out
+    }
+
+    static func listOne(signalURL: String, keys: Keys, selfKey: Data?) async throws -> [(String, Member)] {
         guard let url = endpoint(signalURL, gid: keys.gid) else { throw PunchFailure(.unreachable) }
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.resume()
@@ -84,12 +98,12 @@ public enum AccountGroup {
         default: throw PunchFailure(.unreachable)
         }
         let selfRID = selfKey.map { Signal.Keys(desktopKey: $0).rid }
-        var out: [Member] = []
+        var out: [(String, Member)] = []
         for m in reply["members"] as? [[String: Any]] ?? [] {
             guard let rid = m["rid"] as? String, rid != selfRID,
                   let b64 = m["card"] as? String, let card = Data(base64Encoded: b64),
                   let member = keys.openCard(rid: rid, sealed: card) else { continue }
-            out.append(member)
+            out.append((rid, member))
         }
         return out
     }
