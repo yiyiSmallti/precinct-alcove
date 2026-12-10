@@ -86,6 +86,7 @@ struct TerminalMirrorView: View {
     @Environment(AppModel.self) private var model
     var workspace: String
     var session: String
+    var program: String
     var unreadable: String?
     @State private var mirror: TerminalMirrorState?
     @State private var copied = false
@@ -150,8 +151,8 @@ struct TerminalMirrorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if canType {
-                TerminalInputBar { data in
+            if canType, let mirror {
+                ShellKeyboard(modes: { mirror.screen.keyModes }) { data in
                     model.typeIntoTerminal(workspace: workspace, session: session, data)
                 }
             }
@@ -166,8 +167,9 @@ struct TerminalMirrorView: View {
         }
     }
 
-    /// Keys go to the program only while it runs and this phone may act.
-    private var canType: Bool { model.online && !model.readOnly && mirror?.alive == true }
+    /// A shell is typed into here, while it runs and this phone may act;
+    /// Claude and Codex are driven from the conversation view.
+    private var canType: Bool { program == "shell" && model.online && !model.readOnly && mirror?.alive == true }
 
     @ViewBuilder
     private var footer: some View {
@@ -176,7 +178,7 @@ struct TerminalMirrorView: View {
             Circle()
                 .fill(liveOnline ? Pc.done : Pc.ink3)
                 .frame(width: 7, height: 7)
-            Text(!model.online ? "连接已断开，重连后将自动刷新画面" : mirror?.alive == true ? (model.readOnly ? "终端原样画面（只读）" : "终端原样画面") : "程序已退出，显示最后的终端内容")
+            Text(!model.online ? "连接已断开，重连后将自动刷新画面" : mirror?.alive == true ? (model.readOnly ? "终端原样画面（只读）" : program == "shell" ? "终端" : "终端原样画面（只看）") : "程序已退出，显示最后的终端内容")
                 .font(.caption)
                 .foregroundStyle(Self.surfaceFg.opacity(0.75))
                 .lineLimit(1)
@@ -277,67 +279,116 @@ struct TerminalMirrorView: View {
     }
 }
 
-/// Typing into a terminal from the phone: a line of text sent with Return
-/// (an empty line sends Return alone, as "press any key" prompts want), and
-/// the keys a phone keyboard lacks.
-struct TerminalInputBar: View {
+/// A modifier on the key bar: one tap holds it for the next key, a second
+/// locks it, a third lets go.
+enum StickyModifier {
+    case off, once, locked
+
+    mutating func tap() {
+        switch self {
+        case .off: self = .once
+        case .once: self = .locked
+        case .locked: self = .off
+        }
+    }
+
+    mutating func used() { if self == .once { self = .off } }
+    var held: Bool { self != .off }
+}
+
+/// Typing into a shell from the phone. Each key goes as it is pressed
+/// (text the input method is still composing waits until it is chosen),
+/// with the keys a phone keyboard lacks, sticky Ctrl and Alt, and the
+/// shell's everyday Ctrl keys. Keys are encoded the way the program asked
+/// (cursor key mode, bracketed paste, the Kitty keyboard protocol), as the
+/// desktop's terminal would.
+struct ShellKeyboard: View {
+    /// The modes the program set, read when a key is sent.
+    var modes: () -> TerminalKeyModes
     var send: (Data) -> Void
-    @State private var text = ""
-    @FocusState private var focused: Bool
+    @State private var ctrl = StickyModifier.off
+    @State private var alt = StickyModifier.off
+    @State private var focused = false
 
     private static let bg = Color(red: 0.12, green: 0.13, blue: 0.16)
-    private static let keyBg = Color(red: 0.20, green: 0.21, blue: 0.25)
-    private static let fg = Color(red: 0.90, green: 0.91, blue: 0.93)
-    private static let ctrlLetters: [Character] = ["C", "D", "Z", "L", "R", "A", "E", "U", "W", "K"]
+    static let keyBg = Color(red: 0.20, green: 0.21, blue: 0.25)
+    static let fg = Color(red: 0.90, green: 0.91, blue: 0.93)
+
+    private static let shortcuts: [(Character, String)] = [
+        ("c", "中断"), ("r", "搜历史"), ("l", "清屏"), ("u", "删整行"), ("w", "删词"), ("d", "退出"), ("z", "挂起"),
+    ]
+    private static let symbols: [String] = ["|", "~", "/", "-", "`", "\\", "$", "*"]
+
+    private var mods: TerminalModifiers {
+        var m: TerminalModifiers = []
+        if ctrl.held { m.insert(.ctrl) }
+        if alt.held { m.insert(.alt) }
+        return m
+    }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    key("Esc", .escape)
-                    key("Tab", .tab)
-                    Menu {
-                        ForEach(Self.ctrlLetters, id: \.self) { c in
-                            Button("Ctrl-\(String(c))") {
-                                if let d = TerminalKey.control(c) { send(d) }
-                            }
+                    ForEach(Self.shortcuts, id: \.0) { c, name in
+                        Button {
+                            tapped()
+                            send(TerminalKey.character(c, .ctrl, modes()))
+                        } label: {
+                            Text("^\(String(c).uppercased()) \(name)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Self.fg)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 28)
+                                .background(Self.keyBg.opacity(0.6), in: Capsule())
                         }
-                    } label: {
-                        keyLabel("Ctrl")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ctrl-\(String(c).uppercased())，\(name)")
                     }
-                    .accessibilityLabel("Ctrl 组合键")
-                    key("↑", .up, label: "上")
-                    key("↓", .down, label: "下")
-                    key("←", .left, label: "左")
-                    key("→", .right, label: "右")
-                    key("⌫", .backspace, label: "退格")
-                    key("PgUp", .pageUp)
-                    key("PgDn", .pageDown)
+                }
+                .padding(.horizontal, 14)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    keyButton("Esc", "Esc") { key(.escape) }
+                    keyButton("Tab", "Tab") { key(.tab) }
+                    stickyButton("Ctrl", ctrl) { ctrl.tap() }
+                    stickyButton("Alt", alt) { alt.tap() }
+                    RepeatKey(title: "↑", label: "上") { key(.up) }
+                    RepeatKey(title: "↓", label: "下") { key(.down) }
+                    RepeatKey(title: "←", label: "左") { key(.left) }
+                    RepeatKey(title: "→", label: "右") { key(.right) }
+                    ForEach(Self.symbols, id: \.self) { sym in
+                        keyButton(sym, sym) { typed(sym) }
+                    }
+                    keyButton("Home", "Home") { key(.home) }
+                    keyButton("End", "End") { key(.end) }
+                    keyButton("PgUp", "上一页") { key(.pageUp) }
+                    keyButton("PgDn", "下一页") { key(.pageDown) }
                 }
                 .padding(.horizontal, 14)
             }
             HStack(spacing: 8) {
-                TextField("", text: $text, prompt: Text("输入后按回车发送").foregroundStyle(Self.fg.opacity(0.4)))
-                    .font(.system(size: 14, design: .monospaced))
-                    .foregroundStyle(Self.fg)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.send)
-                    .focused($focused)
-                    .onSubmit(submit)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Self.keyBg, in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityIdentifier("terminal-input")
-                Button(action: submit) {
-                    Image(systemName: "return")
+                KeystrokeField(focused: $focused, onText: typed, onKey: { k, m in
+                    key(k, extra: m)
+                }, onPaste: { text in
+                    send(TerminalKey.paste(text, modes()))
+                }, onChar: { c, m in
+                    send(TerminalKey.character(c, m, modes()))
+                })
+                .frame(height: 36)
+                .padding(.horizontal, 10)
+                .background(Self.keyBg, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityIdentifier("terminal-input")
+                Button { focused.toggle() } label: {
+                    Image(systemName: focused ? "keyboard.chevron.compact.down" : "keyboard")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Self.fg)
-                        .frame(width: 38, height: 36)
+                        .frame(width: 40, height: 36)
                         .background(Self.keyBg, in: RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("回车")
+                .accessibilityLabel(focused ? "收起键盘" : "打开键盘")
             }
             .padding(.horizontal, 14)
         }
@@ -345,26 +396,215 @@ struct TerminalInputBar: View {
         .background(Self.bg)
     }
 
-    private func submit() {
-        var data = TerminalKey.text(text)
-        data.append(TerminalKey.enter.bytes)
-        send(data)
-        text = ""
-        focused = true
+    private func key(_ k: TerminalKey, extra: TerminalModifiers = []) {
+        tapped()
+        send(k.encode(mods.union(extra), modes()))
+        ctrl.used()
+        alt.used()
     }
 
-    private func key(_ title: String, _ k: TerminalKey, label: String? = nil) -> some View {
-        Button { send(k.bytes) } label: { keyLabel(title) }
+    private func typed(_ text: String) {
+        send(TerminalKey.typed(text, mods, modes()))
+        if !mods.isEmpty {
+            ctrl.used()
+            alt.used()
+        }
+    }
+
+    private func tapped() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    private func keyButton(_ title: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { KeyCap(title: title) }
             .buttonStyle(.plain)
-            .accessibilityLabel(label ?? title)
+            .accessibilityLabel(label)
     }
 
-    private func keyLabel(_ title: String) -> some View {
+    private func stickyButton(_ title: String, _ state: StickyModifier, action: @escaping () -> Void) -> some View {
+        Button {
+            tapped()
+            action()
+        } label: {
+            KeyCap(title: state == .locked ? "\(title)🔒" : title, on: state.held)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(state == .off ? "未按下" : state == .once ? "按下一次" : "锁定")
+    }
+}
+
+struct KeyCap: View {
+    var title: String
+    var on = false
+
+    var body: some View {
         Text(title)
             .font(.system(size: 13, weight: .medium, design: .monospaced))
-            .foregroundStyle(Self.fg)
+            .foregroundStyle(on ? Color.black : ShellKeyboard.fg)
             .padding(.horizontal, 10)
-            .frame(minWidth: 36, minHeight: 30)
-            .background(Self.keyBg, in: RoundedRectangle(cornerRadius: 6))
+            .frame(minWidth: 36, minHeight: 32)
+            .background(on ? ShellKeyboard.fg : ShellKeyboard.keyBg, in: RoundedRectangle(cornerRadius: 6))
     }
+}
+
+/// A key that repeats while held, as a keyboard's arrow keys do.
+struct RepeatKey: View {
+    var title: String
+    var label: String
+    var action: () -> Void
+    @State private var repeating: Task<Void, Never>?
+
+    var body: some View {
+        KeyCap(title: title, on: repeating != nil)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard repeating == nil else { return }
+                    action()
+                    repeating = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(400))
+                        while !Task.isCancelled {
+                            action()
+                            try? await Task.sleep(for: .milliseconds(70))
+                        }
+                    }
+                }
+                .onEnded { _ in
+                    repeating?.cancel()
+                    repeating = nil
+                })
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
+    }
+}
+
+/// The field keys are typed into. What the keyboard commits goes out at
+/// once and the field empties; text the input method is composing (pinyin)
+/// stays until it is chosen. Delete on an empty field is Backspace, Return
+/// is Enter, a paste is a paste, and a hardware keyboard's arrows, Esc,
+/// Tab and Ctrl-letters work.
+struct KeystrokeField: UIViewRepresentable {
+    @Binding var focused: Bool
+    var onText: (String) -> Void
+    var onKey: (TerminalKey, TerminalModifiers) -> Void
+    var onPaste: (String) -> Void
+    var onChar: (Character, TerminalModifiers) -> Void
+
+    func makeUIView(context: Context) -> KeystrokeTextField {
+        let f = KeystrokeTextField()
+        f.autocorrectionType = .no
+        f.autocapitalizationType = .none
+        f.spellCheckingType = .no
+        f.smartQuotesType = .no
+        f.smartDashesType = .no
+        f.smartInsertDeleteType = .no
+        f.returnKeyType = .default
+        f.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
+        f.textColor = UIColor(ShellKeyboard.fg)
+        f.tintColor = UIColor(ShellKeyboard.fg)
+        f.attributedPlaceholder = NSAttributedString(string: "直接输入，按一个键发一个键",
+                                                     attributes: [.foregroundColor: UIColor(ShellKeyboard.fg.opacity(0.4))])
+        f.delegate = context.coordinator
+        f.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        f.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return f
+    }
+
+    func updateUIView(_ f: KeystrokeTextField, context: Context) {
+        context.coordinator.parent = self
+        f.onKey = { onKey($0, $1) }
+        f.onPaste = { onPaste($0) }
+        f.onChar = { onChar($0, $1) }
+        if focused, !f.isFirstResponder {
+            DispatchQueue.main.async { f.becomeFirstResponder() }
+        } else if !focused, f.isFirstResponder {
+            DispatchQueue.main.async { f.resignFirstResponder() }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: KeystrokeField
+        init(_ parent: KeystrokeField) { self.parent = parent }
+
+        @objc func changed(_ f: UITextField) {
+            guard f.markedTextRange == nil, let t = f.text, !t.isEmpty else { return }
+            f.text = ""
+            parent.onText(t)
+        }
+
+        func textFieldShouldReturn(_ f: UITextField) -> Bool {
+            parent.onKey(.enter, [])
+            return false
+        }
+
+        func textFieldDidBeginEditing(_ f: UITextField) {
+            if !parent.focused { parent.focused = true }
+        }
+
+        func textFieldDidEndEditing(_ f: UITextField) {
+            if parent.focused { parent.focused = false }
+        }
+    }
+}
+
+final class KeystrokeTextField: UITextField {
+    var onKey: ((TerminalKey, TerminalModifiers) -> Void)?
+    var onPaste: ((String) -> Void)?
+
+    override func deleteBackward() {
+        if (text ?? "").isEmpty {
+            onKey?(.backspace, [])
+        } else {
+            super.deleteBackward()
+        }
+    }
+
+    override func paste(_ sender: Any?) {
+        if let s = UIPasteboard.general.string, !s.isEmpty { onPaste?(s) }
+    }
+
+    private static let named: [(String, TerminalKey)] = [
+        (UIKeyCommand.inputUpArrow, .up), (UIKeyCommand.inputDownArrow, .down),
+        (UIKeyCommand.inputLeftArrow, .left), (UIKeyCommand.inputRightArrow, .right),
+        (UIKeyCommand.inputEscape, .escape), (UIKeyCommand.inputHome, .home), (UIKeyCommand.inputEnd, .end),
+        (UIKeyCommand.inputPageUp, .pageUp), (UIKeyCommand.inputPageDown, .pageDown), ("\t", .tab),
+    ]
+
+    override var keyCommands: [UIKeyCommand]? {
+        var cmds: [UIKeyCommand] = []
+        for flags: UIKeyModifierFlags in [[], .shift, .control, .alternate] {
+            for (input, _) in Self.named {
+                let c = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(hardwareKey(_:)))
+                c.wantsPriorityOverSystemBehavior = true
+                cmds.append(c)
+            }
+        }
+        for u in UnicodeScalar("a").value...UnicodeScalar("z").value {
+            let c = UIKeyCommand(input: String(UnicodeScalar(u)!), modifierFlags: .control, action: #selector(hardwareKey(_:)))
+            c.wantsPriorityOverSystemBehavior = true
+            cmds.append(c)
+        }
+        return cmds
+    }
+
+    @objc private func hardwareKey(_ c: UIKeyCommand) {
+        guard let input = c.input else { return }
+        var m: TerminalModifiers = []
+        if c.modifierFlags.contains(.shift) { m.insert(.shift) }
+        if c.modifierFlags.contains(.control) { m.insert(.ctrl) }
+        if c.modifierFlags.contains(.alternate) { m.insert(.alt) }
+        if let k = Self.named.first(where: { $0.0 == input })?.1 {
+            onKey?(k, m)
+        } else if let ch = input.first {
+            onChar?(ch, m)
+        }
+    }
+
+    var onChar: ((Character, TerminalModifiers) -> Void)?
 }

@@ -15,6 +15,7 @@
 //   alcove-mobile-probe --state DIR set-model --credential ID --model MODEL
 //   alcove-mobile-probe --state DIR set-context --credential ID --model MODEL --tokens N
 //   alcove-mobile-probe --state DIR term-input --workspace ID --session ID [--text T]... [--key K]... [--ctrl C]...
+//   alcove-mobile-probe --state DIR term-encode [--feed BYTES]... [--key K[+ctrl]]... [--char C[+alt]]... [--paste T]...
 //   alcove-mobile-probe --state DIR term-resume --workspace ID --session ID [--timeout SECONDS]
 import AlcoveKit
 import CryptoKit
@@ -1015,6 +1016,37 @@ do {
         session.close()
         if let e = failed.get() { throw e }
         emit(["ok": true, "chunks": chunks.count])
+
+    case "term-encode":
+        // Prints the bytes (hex) the phone sends for keys, under the modes
+        // a frame stream sets (--feed, escapes as \e): --key NAME[+ctrl+alt+shift],
+        // --char C[+ctrl+alt], --paste TEXT. No desktop needed.
+        let screen = TerminalScreen()
+        for f in options("--feed") { screen.feed(Data(f.replacingOccurrences(of: "\\e", with: "\u{1b}").utf8)) }
+        let modes = screen.keyModes
+        func mods(_ parts: ArraySlice<Substring>) -> TerminalModifiers {
+            var m: TerminalModifiers = []
+            for p in parts {
+                switch p { case "ctrl": m.insert(.ctrl); case "alt": m.insert(.alt); case "shift": m.insert(.shift); default: break }
+            }
+            return m
+        }
+        var out: [String] = []
+        for k in options("--key") {
+            let parts = k.split(separator: "+")
+            guard let key = TerminalKey(rawValue: String(parts[0])) else { throw ProbeError(message: "unknown key \(k)") }
+            out.append(key.encode(mods(parts.dropFirst()), modes).map { String(format: "%02x", $0) }.joined())
+        }
+        for c in options("--char") {
+            let parts = c.split(separator: "+")
+            guard let ch = parts.first?.first else { continue }
+            out.append(TerminalKey.character(ch, mods(parts.dropFirst()), modes).map { String(format: "%02x", $0) }.joined())
+        }
+        for t in options("--paste") {
+            out.append(TerminalKey.paste(t, modes).map { String(format: "%02x", $0) }.joined())
+        }
+        emit(["ok": true, "hex": out, "appCursorKeys": modes.appCursorKeys,
+              "bracketedPaste": modes.bracketedPaste, "kittyFlags": modes.kittyFlags])
 
     case "term-resume":
         // Opens again an exited terminal session, then waits (--timeout)

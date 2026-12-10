@@ -40,7 +40,7 @@ struct ConversationScreen: View {
 
         Group {
             if isTerm && (showTerminal || forceTerminal) {
-                TerminalMirrorView(workspace: conversation.workspace, session: conversation.session, unreadable: unreadable.isEmpty ? nil : unreadable)
+                TerminalMirrorView(workspace: conversation.workspace, session: conversation.session, program: program, unreadable: unreadable.isEmpty ? nil : unreadable)
             } else if let transcript {
                 Conversation(transcript: transcript, agent: agent, isTerminal: isTerm, showTerminal: $showTerminal, draft: $draft, answering: $answering, onRepair: onRepair)
             } else {
@@ -118,8 +118,24 @@ private struct Conversation: View {
                     }
                     if isTerminal, termInfo?.needsTerminal == true {
                         let detail = (termInfo?.why ?? "").isEmpty ? nil : termInfo?.why
-                        Banner(tone: .waiting, text: model.readOnly ? "需要在电脑终端里操作" : "需要在终端里操作", detail: detail) {
-                            Button(model.readOnly ? "看终端画面" : "去终端操作") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                        // The program waits on a key in its terminal ("press
+                        // Enter to continue", a dialog to leave): the keys it
+                        // most often wants are here, the screen a tap away.
+                        let canKey = model.online && !model.readOnly
+                        Banner(tone: .waiting, text: canKey ? "程序在终端里等你按键" : "需要在电脑终端里操作", detail: detail) {
+                            HStack(spacing: 8) {
+                                if canKey {
+                                    Button("回车") {
+                                        model.typeIntoTerminal(workspace: transcript.workspaceID, session: transcript.sessionID, TerminalKey.enter.bytes)
+                                    }
+                                    .buttonStyle(.pc(.primary))
+                                    Button("Esc") {
+                                        model.typeIntoTerminal(workspace: transcript.workspaceID, session: transcript.sessionID, TerminalKey.escape.bytes)
+                                    }
+                                    .buttonStyle(.pc(.secondary))
+                                }
+                                Button("看终端画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                            }
                         }
                     }
                     if isTerminal, !termAlive {
@@ -128,19 +144,21 @@ private struct Conversation: View {
                         let how = canResume ? "点「继续」重开。" : "可在电脑上点「继续」重开。"
                         let msg = code > 0 ? "程序已退出（退出码 \(code)），\(how)" : "程序已退出，\(how)"
                         Banner(tone: .quiet, text: msg) {
-                            if canResume {
-                                Button(resuming ? "正在重开…" : "继续") {
-                                    resuming = true
-                                    Task {
-                                        await model.resumeTerminal(workspace: transcript.workspaceID, session: transcript.sessionID)
-                                        resuming = false
+                            HStack(spacing: 8) {
+                                if canResume {
+                                    Button(resuming ? "正在重开…" : "继续") {
+                                        resuming = true
+                                        Task {
+                                            await model.resumeTerminal(workspace: transcript.workspaceID, session: transcript.sessionID)
+                                            resuming = false
+                                        }
                                     }
+                                    .buttonStyle(.pc(.primary))
+                                    .disabled(resuming)
                                 }
-                                .buttonStyle(.pc(.primary))
-                                .disabled(resuming)
-                            }
-                            if termInfo?.hasHistory == true {
-                                Button("看最后画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                                if termInfo?.hasHistory == true {
+                                    Button("看最后画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                                }
                             }
                         }
                     }

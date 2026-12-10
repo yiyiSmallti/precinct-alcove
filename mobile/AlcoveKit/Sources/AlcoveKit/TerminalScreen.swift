@@ -72,6 +72,16 @@ public final class TerminalScreen {
     public private(set) var cursorCol = 0
     public private(set) var cursorVisible = true
     public private(set) var inAltScreen = false
+    /// The modes the program set that change what keys send: DECCKM
+    /// (cursor keys in application mode), bracketed paste (2004) and the
+    /// Kitty keyboard protocol's flags.
+    public var keyModes: TerminalKeyModes {
+        TerminalKeyModes(appCursorKeys: appCursorKeys, bracketedPaste: bracketedPaste, kittyFlags: kittyFlags)
+    }
+    private var appCursorKeys = false
+    private var bracketedPaste = false
+    private var kittyFlags = 0
+    private var kittyStack: [Int] = []
 
     private var grid: [[Cell]]
     private var scrollback: [[Cell]] = []
@@ -461,6 +471,34 @@ public final class TerminalScreen {
         cursorVisible = true
         scrollTop = 0
         scrollBottom = rows - 1
+        appCursorKeys = false
+        bracketedPaste = false
+        kittyFlags = 0
+        kittyStack = []
+    }
+
+    private func kittyKeyboard(_ op: Character, _ args: String) {
+        let ps = args.split(separator: ";", omittingEmptySubsequences: false).map { Int($0) }
+        let a = ps.first.flatMap { $0 }
+        switch op {
+        case "=":
+            let flags = a ?? 0
+            switch ps.count > 1 ? (ps[1] ?? 1) : 1 {
+            case 2: kittyFlags |= flags
+            case 3: kittyFlags &= ~flags
+            default: kittyFlags = flags
+            }
+        case ">":
+            if kittyStack.count < 64 { kittyStack.append(kittyFlags) }
+            kittyFlags = a ?? 0
+        case "<":
+            for _ in 0..<max(1, a ?? 1) {
+                guard let f = kittyStack.popLast() else { kittyFlags = 0; break }
+                kittyFlags = f
+            }
+        default:
+            break
+        }
     }
 
     // MARK: - CSI Dispatch
@@ -468,8 +506,11 @@ public final class TerminalScreen {
     private func handleCSI(_ raw: String, final: UInt8) {
         let priv = raw.hasPrefix("?")
         let clean = priv ? String(raw.dropFirst()) : raw
-        // Ignore non-private prefixed CSI (e.g. '>' Kitty keyboard / DA2, '<', '=').
+        // Prefixed CSI ('>' '<' '='): only the Kitty keyboard protocol's
+        // flags are kept (CSI = flags ; how u, CSI > flags u, CSI < n u);
+        // the rest (DA2, modifyOtherKeys, ...) is ignored.
         if !priv, let first = clean.first, first == ">" || first == "<" || first == "=" {
+            if final == 0x75 { kittyKeyboard(first, String(clean.dropFirst())) }
             return
         }
         let parts = clean.isEmpty ? [] : clean.split(separator: ";", omittingEmptySubsequences: false).map(String.init)
@@ -490,6 +531,10 @@ public final class TerminalScreen {
                     if set { enterAltScreen() } else { leaveAltScreen() }
                 case 25:
                     cursorVisible = set
+                case 1:
+                    appCursorKeys = set
+                case 2004:
+                    bracketedPaste = set
                 case 7:
                     autoWrap = set
                 default:

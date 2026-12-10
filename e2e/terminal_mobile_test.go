@@ -854,3 +854,43 @@ func TestMobileTerminalSessions(t *testing.T) {
 	}
 	r.step("11. 经盲转发中继收发终端消息与 Mirror VT 画面，中继全程不可见明文", err, relayDetail)
 }
+
+// TestMobileTerminalKeys checks the bytes the phone's shell keyboard sends,
+// as a terminal would under the modes the program set (cursor keys,
+// bracketed paste, the Kitty keyboard protocol), and back after they reset.
+func TestMobileTerminalKeys(t *testing.T) {
+	bin := os.Getenv("ALCOVE_E2E_MOBILE_PROBE")
+	if bin == "" {
+		bin = filepath.Join("..", "mobile", "AlcoveKit", ".build", "debug", "alcove-mobile-probe")
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Skip("set ALCOVE_E2E_MOBILE_PROBE (or run `swift build` in mobile/AlcoveKit)")
+	}
+	encode := func(args ...string) []string {
+		t.Helper()
+		out, err := exec.Command(bin, append([]string{"--state", t.TempDir(), "term-encode"}, args...)...).Output()
+		if err != nil {
+			t.Fatalf("term-encode %v: %v", args, err)
+		}
+		var r struct{ Hex []string }
+		if err := json.Unmarshal(out, &r); err != nil {
+			t.Fatalf("term-encode %v: %v (%s)", args, err, out)
+		}
+		return r.Hex
+	}
+	check := func(name string, got, want []string) {
+		t.Helper()
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("%s: got %v, want %v", name, got, want)
+		}
+	}
+	keys := []string{"--key", "up", "--key", "up+ctrl", "--key", "escape", "--key", "tab+shift", "--key", "backspace", "--key", "enter+alt",
+		"--char", "c+ctrl", "--char", "b+alt", "--char", "你", "--paste", "a\nb"}
+	check("plain", encode(keys...), []string{"1b5b41", "1b5b313b3541", "1b", "1b5b5a", "7f", "1b0d", "03", "1b62", "e4bda0", "610d62"})
+	on := []string{"--feed", `\e[?1h\e[?2004h\e[=1;1u`}
+	check("modes on", encode(append(on, keys...)...),
+		[]string{"1b4f41", "1b5b313b3541", "1b5b323775", "1b5b5a", "7f", "1b5b31333b3375", "1b5b39393b3575", "1b5b39383b3375", "e4bda0", "1b5b3230307e610d621b5b3230317e"})
+	check("modes reset", encode(append([]string{"--feed", `\e[?1h\e[?2004h\e[=1;1u\e[?1l\e[?2004l\e[=0;1u`}, keys...)...),
+		[]string{"1b5b41", "1b5b313b3541", "1b", "1b5b5a", "7f", "1b0d", "03", "1b62", "e4bda0", "610d62"})
+	check("paste drops ESC", encode("--feed", `\e[?2004h`, "--paste", "x\x1b[201~y"), []string{"1b5b3230307e785b3230317e791b5b3230317e"})
+}
