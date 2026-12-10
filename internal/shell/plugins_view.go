@@ -527,6 +527,12 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 // where the market reads its plugins from.
 func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, groups []marketGroup, rows []int, narrow bool) {
 	t := c.Theme()
+	// A market too old for the index says so in its own words (a gray line,
+	// usually the schemaVersion); say what it means and what to do instead.
+	broken := marketIndexError(f.page) || indexReadFailed(f.err)
+	if broken {
+		s.marketIndexNotice(c, pal)
+	}
 	total := 0
 	for _, g := range groups {
 		total += len(g.cards)
@@ -559,7 +565,11 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 			}
 			grid.Children(func() {
 				for _, i := range g.cards {
-					s.sectionCard(c, pal, plugin, id, f, f.page.Sections[i], i, narrow)
+					sec := f.page.Sections[i]
+					if broken {
+						sec = withoutIndexError(sec)
+					}
+					s.sectionCard(c, pal, plugin, id, f, sec, i, narrow)
 				}
 			})
 		})
@@ -570,16 +580,48 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 	ui.Column(c).Key("source").Padding(8, 0, 0).Children(func() {
 		settingsGroup(c, pal, "插件从哪里来", func() {
 			for _, i := range rows {
+				sec := f.page.Sections[i]
+				if broken {
+					sec = withoutIndexError(sec)
+				}
 				ui.Column(c).Key(i).Children(func() {
-					s.sectionView(c, pal, plugin, id, f, f.page.Sections[i], narrow)
+					s.sectionView(c, pal, plugin, id, f, sec, narrow)
 				})
 			}
-			if f.err != "" {
+			if f.err != "" && !(broken && indexReadFailed(f.err)) {
 				ui.Row(c).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 					ui.Text(c, f.err).FontSize(12.5).TextColor(t.Danger).Selectable()
 				})
 			}
 		})
+	})
+}
+
+// marketIndexNotice explains that the installed market plugin is too old to
+// read the index, and the two ways forward: update the one shipped with
+// Alcove, or install a newer one from a file.
+func (s *Shell) marketIndexNotice(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	cardBox(c, pal, cardPlain).Gap(10).Padding(14, 16).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
+			ui.Text(c, "市场插件版本太旧，读不了新版市场索引").FontSize(13).FontWeight(600)
+		})
+		ui.Text(c, "索引已经换成新格式，现在这个 Dovetail 还不认识。更新 Dovetail 插件后再打开市场，或从文件安装一个更新的插件包。").FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.5)
+		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			if usableButton(c, btnPrimary, "更新 Dovetail 插件", !s.dovetailBusy).Clicked() && !s.dovetailBusy {
+				s.updateDovetail()
+			}
+			if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
+				s.pickPlugin()
+			}
+			if s.dovetailBusy {
+				ui.Spinner(c)
+			}
+		})
+		if s.dovetailErr != "" {
+			errorNote(c, s.dovetailErr)
+		}
 	})
 }
 

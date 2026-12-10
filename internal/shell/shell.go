@@ -1015,10 +1015,27 @@ func (s *Shell) addCredential() {
 				return
 			}
 			s.form = credForm{}
-			// Its models come next, from the service's own list.
-			s.openPick(*c)
+			s.litAddedCred(c.ID)
+			// Its models come next, from the service's own list (a custom
+			// endpoint has no list to fetch).
+			if credentials.CanList(*c) {
+				s.openPick(*c)
+			}
 		})
 	}()
+}
+
+// litAddedCred marks the service just connected so it is listed first and
+// lit for a moment, then clears the mark.
+func (s *Shell) litAddedCred(id string) {
+	s.prefs.addedCred = id
+	time.AfterFunc(2500*time.Millisecond, func() {
+		s.post(func() {
+			if s.prefs.addedCred == id {
+				s.prefs.addedCred = ""
+			}
+		})
+	})
 }
 
 func (s *Shell) removeCredential(id string) {

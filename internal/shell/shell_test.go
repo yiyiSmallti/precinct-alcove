@@ -99,7 +99,7 @@ func TestSettingsAddCredential(t *testing.T) {
 	defer srv.Close()
 	s, tt := newShell(t)
 	tt.Frame()
-	tt.Click("模型")
+	tt.Click("模型服务")
 	tt.Frame()
 	// No connected services yet: the page goes straight to the list of
 	// services to add (the empty-state sentence was dropped in c894b82).
@@ -152,7 +152,7 @@ func TestSettingsAddKeylessGateway(t *testing.T) {
 	s, _ := newShell(t)
 	tt := ui.NewTester(s.View, 1100, 1100) // the custom form runs past 760
 	tt.Frame()
-	tt.Click("模型")
+	tt.Click("模型服务")
 	tt.Frame()
 	if err := tt.Click("DeepSeek"); err != nil {
 		t.Fatal(err)

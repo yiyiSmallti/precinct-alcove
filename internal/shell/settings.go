@@ -9,10 +9,11 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
-// The settings page: 外观 (the window's look), 模型 (credentials and the
-// model), 运行时 (the running runtimes), 插件 (the installed plugins and
-// the install card), 通用 (最近会话's folder, updates and diagnostics), the
-// agent's soul and 设备.
+// The settings page: a directory on the left, grouped as Eta's settings are
+// (the executor and its models, the devices, the extensions, the window's
+// look and the general settings), and the chosen page on the right. The
+// pages themselves are unchanged: 外观, 模型服务, 运行时, Agent, 插件,
+// 通用, the agent's soul and 设备.
 
 const (
 	sysMono     = "默认等宽字体"
@@ -43,6 +44,7 @@ type prefsState struct {
 	soulErr    string
 	soulSaved  bool
 	proxyDraft appProxyDraft
+	addedCred  string // the service just connected, listed first and lit
 }
 
 var zooms = []struct {
@@ -54,7 +56,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 	name := s.agentName()
 	return []struct{ label, about string }{
 		{"外观", ""},
-		{"模型", ""},
+		{"模型服务", ""},
 		{"运行时", ""},
 		{"Agent", ""},
 		{"插件", ""},
@@ -64,44 +66,80 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 	}
 }
 
+// settingsNavGroup is one heading of the settings' left directory and the
+// tabs under it. A group whose pages do not exist is left out (the spec
+// asks for 权限与通知 and 更新, which live inside 通用 here).
+type settingsNavGroup struct {
+	title string
+	tabs  []int
+}
+
+var settingsNavGroups = []settingsNavGroup{
+	{"执行者与模型", []int{tabAgents, tabModel, tabRuntimes, tabSoul}},
+	{"设备与连接", []int{tabDevices}},
+	{"扩展", []int{tabPlugins}},
+	{"外观与通用", []int{tabLook, tabOther}},
+}
+
 func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	tabs := s.settingsTabs()
 	topBar(c, pal, func() {
 		ui.Icon(c, icGear).Size(15, 15).TextColor(c.Theme().TextMuted)
 		ui.Text(c, "设置").FontSize(14).Bold().Shrink(0)
 		ui.Spacer(c)
-		// The tabs as one segmented control: a track, the chosen one raised
-		// on it.
-		wellLook(pal, ui.Row(c)).Padding(3).Gap(2).Children(func() {
-			for i, tab := range tabs {
-				if tabButton(c, pal, tab.label, s.prefs.tab == i) {
-					s.prefs.tab = i
-				}
-			}
-		})
-		ui.Spacer(c)
-		ui.Box(c).Width(60)
 	})
 	tab := tabs[min(max(s.prefs.tab, 0), len(tabs)-1)]
-	pageColumn(c, pal, tab.label, tab.about, func() {
-		switch s.prefs.tab {
-		case tabLook:
-			s.appearanceSettings(c, pal)
-		case tabModel:
-			s.modelSettings(c, pal)
-		case tabRuntimes:
-			s.runtimeSettings(c, pal)
-		case tabAgents:
-			s.agentSettings(c, pal)
-		case tabPlugins:
-			s.pluginSettings(c, pal)
-		case tabSoul:
-			s.soulSettings(c, pal)
-		case tabDevices:
-			s.devicesSettings(c, pal)
-		default:
-			s.otherSettings(c, pal)
-		}
+	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		s.settingsDirectory(c, pal, tabs)
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			pageColumn(c, pal, tab.label, tab.about, func() {
+				switch s.prefs.tab {
+				case tabLook:
+					s.appearanceSettings(c, pal)
+				case tabModel:
+					s.modelSettings(c, pal)
+				case tabRuntimes:
+					s.runtimeSettings(c, pal)
+				case tabAgents:
+					s.agentSettings(c, pal)
+				case tabPlugins:
+					s.pluginSettings(c, pal)
+				case tabSoul:
+					s.soulSettings(c, pal)
+				case tabDevices:
+					s.devicesSettings(c, pal)
+				default:
+					s.otherSettings(c, pal)
+				}
+			})
+		})
+	})
+}
+
+// settingsDirectory is the settings' left column: the pages grouped under
+// their headings, the chosen one lit, scrolled on its own. Deep links set
+// prefs.tab, and the directory follows it.
+func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label, about string }) {
+	t := c.Theme()
+	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(14, 10).Gap(2).Children(func() {
+				for gi, g := range settingsNavGroups {
+					if gi > 0 {
+						ui.Box(c).Height(10)
+					}
+					ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
+					for _, ti := range g.tabs {
+						label := tabs[ti].label
+						if listRow(c, pal, "settings:"+label, label, s.prefs.tab == ti, func() {
+							ui.Text(c, label).FontSize(13).SingleLine()
+						}) {
+							s.prefs.tab = ti
+						}
+					}
+				}
+			})
+		})
 	})
 }
 

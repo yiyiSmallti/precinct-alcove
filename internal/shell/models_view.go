@@ -38,13 +38,14 @@ var effortNames = map[string]string{
 var thresholds = []int{50, 60, 70, 80, 90}
 
 func (s *Shell) modelSettings(c *ui.Context, pal *palette) {
-	for i, cr := range s.creds {
+	for i, cr := range s.orderedCreds() {
 		title := ""
 		if i == 0 {
 			title = "已连接的服务"
 		}
+		lit := cr.ID == s.prefs.addedCred
 		ui.Column(c).Key(cr.ID).Children(func() {
-			settingsGroup(c, pal, title, func() { s.serviceBox(c, pal, cr) })
+			settingsGroup(c, pal, title, func() { s.serviceBox(c, pal, cr, lit) })
 		})
 	}
 	s.addService(c, pal)
@@ -141,16 +142,48 @@ func (s *Shell) toolModelSettings(c *ui.Context, pal *palette) {
 	})
 }
 
+// orderedCreds lists the connected services, the one just added first
+// while it is still lit.
+func (s *Shell) orderedCreds() []credentials.Credential {
+	if s.prefs.addedCred == "" {
+		return s.creds
+	}
+	out := make([]credentials.Credential, 0, len(s.creds))
+	for _, cr := range s.creds {
+		if cr.ID == s.prefs.addedCred {
+			out = append(out, cr)
+		}
+	}
+	for _, cr := range s.creds {
+		if cr.ID != s.prefs.addedCred {
+			out = append(out, cr)
+		}
+	}
+	return out
+}
+
 // serviceBox is one connected service: its name, the picker of its models
 // when open, and the models it switches between, each with its context cap.
-func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credential) {
+// lit is the service just added, shown highlighted.
+func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credential, lit bool) {
 	t := c.Theme()
 	def := s.defaultCred()
 	p, _ := credentials.ProviderOf(cr.Provider)
 	pick := s.picks[cr.ID]
-	ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	head := ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Transition(fade)
+	if lit {
+		head.Background(t.Accent.Alpha(0.1).Over(pal.code))
+	} else {
+		head.Background(pal.code)
+	}
+	head.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, cr.Label).FontSize(13).FontWeight(600).SingleLine()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, cr.Label).FontSize(13).FontWeight(600).SingleLine()
+				if lit {
+					tag(c, pal, "刚连接")
+				}
+			})
 			sub := p.Name
 			if cr.BaseURL != "" {
 				sub += " · " + hostOf(cr.BaseURL)

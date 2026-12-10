@@ -131,6 +131,10 @@ type pluginsState struct {
 	cards      map[string]*contribCard // card contributions, by plugin#id
 	avatars    map[string]*ui.Bitmap   // alcove.avatar of installed plugins, by name
 	taskAsks   []*taskAsk              // workspace task requests waiting for the user
+	// dovetailBusy and dovetailErr are the market plugin's update, from its
+	// own page when the installed one is too old to read the index.
+	dovetailBusy bool
+	dovetailErr  string
 }
 
 // contribCard is a card contribution (ui.register type card) with its
@@ -551,6 +555,25 @@ func (s *Shell) attachFiles(plugin string) {
 				if len(c.attached) < maxAttached && !slices.ContainsFunc(c.attached, func(a sidecar.InboxFile) bool { return a.Path == f.Path }) {
 					c.attached = append(c.attached, f)
 				}
+			}
+		})
+	}()
+}
+
+// updateDovetail reinstalls the market plugin shipped with Alcove, for when
+// the installed one is too old to read the current market index.
+func (s *Shell) updateDovetail() {
+	if s.App == nil || s.dovetailBusy {
+		return
+	}
+	s.dovetailBusy, s.dovetailErr = true, ""
+	go func() {
+		_, err := s.App.ReinstallBundledPlugin(context.Background(), "@precinct/dovetail")
+		s.reloadPlugins()
+		s.post(func() {
+			s.dovetailBusy = false
+			if err != nil {
+				s.dovetailErr = "更新 Dovetail 插件失败：" + describeInstall(err)
 			}
 		})
 	}()
