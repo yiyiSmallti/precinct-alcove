@@ -548,6 +548,12 @@ func TestScreens(t *testing.T) {
 		s.mu.Unlock()
 		tt.SetSize(1280, 1280)
 		shot("tasks-bots")
+		// The 分工全图 over the page, and in a window too narrow for its
+		// four columns.
+		tt.SetSize(1280, 1000)
+		shot("tasks-board")
+		tt.SetSize(1000, 1000)
+		shot("tasks-board-narrow")
 		tt.SetSize(1280, 800)
 		s.mu.Lock()
 		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}

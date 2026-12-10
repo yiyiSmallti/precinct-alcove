@@ -117,6 +117,12 @@ type panelGroup struct {
 // panelBuiltin is the user's own tasks across the workspaces, open tasks
 // first, then by last activity.
 func (s *Shell) panelBuiltin() []panelBuiltinRow {
+	return s.panelBuiltinFiltered(s.panelFilter)
+}
+
+// panelBuiltinFiltered is panelBuiltin under a filter of the panel, "" for
+// the user's own tasks whatever they need.
+func (s *Shell) panelBuiltinFiltered(filter string) []panelBuiltinRow {
 	var out []panelBuiltinRow
 	for _, w := range s.workspaces {
 		v := s.views[w.ID]
@@ -144,7 +150,7 @@ func (s *Shell) panelBuiltin() []panelBuiltinRow {
 					}
 				}
 			}
-			if !row.passes(s.panelFilter) {
+			if !row.passes(filter) {
 				continue
 			}
 			row.queued = s.App.TaskQueued(w.ID, meta.ID)
@@ -187,10 +193,10 @@ type panelBuiltinRow struct {
 	readOnly       bool
 }
 
-// tasksView is the panel page: a line of what is at work and waiting, the
+// tasksView is the panel page: the 分工全图 while anything is going, the
 // filters, then the user's own tasks in three groups (等你处理, 运行中,
-// 最近), the bots' cards, and each plugin's tasks, every group a list in a
-// box.
+// 最近), the bots' cards under the bot that took them, and each plugin's
+// tasks, every group a list in a box.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	builtin := s.panelBuiltin()
@@ -201,6 +207,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		// a filter shows the user's own only.
 		groups, cards = nil, nil
 	}
+	boardAgents, boardWorks := s.boardWorks()
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, "任务").FontSize(14).Bold().Grow(1)
@@ -208,7 +215,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	// With a filter on, its chips stay even when nothing passes it.
 	if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 && s.panelFilter == "" {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icList, pal.done, "还没有任务", "你开的任务、助手和 bot 接的活、插件的计划都会出现在这里。", func() {
+			emptyState(c, icList, pal.done, "还没有任务", "你开的任务、助手接的活和插件的计划都会出现在这里。", func() {
 				if button(c, btnPrimary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
 					s.newTaskHere()
 				}
@@ -225,6 +232,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		about += fmt.Sprintf(" · %d 个等你处理", waiting)
 	}
 	pageColumn(c, pal, "", "", func() {
+		s.taskBoard(c, pal, boardAgents, boardWorks)
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Gap(6).Wrap().Grow(1).MinWidth(0).Children(func() {
 				for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterWaiting, "等你处理"}, {panelFilterRunning, wordRunning}, {panelFilterTerminal, "终端会话"}} {
@@ -269,9 +277,15 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 				}
 			})
 		}
-		if len(cards) > 0 {
-			panelGroupBox(c, pal, "cards", func() { panelGroupTitle(c, "bot 接的活", len(cards), nil) }, func() {
-				for _, it := range cards {
+		// The bots' cards under the bot that took them, each group as its
+		// plugin's is: the bot's picture and name.
+		for _, g := range s.botCardGroups(cards) {
+			var lead func()
+			if g.face != nil {
+				lead = func() { avatar(c, g.face, 16) }
+			}
+			panelGroupBox(c, pal, "bg:"+g.key, func() { panelGroupTitle(c, g.name, len(g.cards), lead) }, func() {
+				for _, it := range g.cards {
 					s.botCardRow(c, pal, it)
 				}
 			})
@@ -354,6 +368,36 @@ func (s *Shell) botCards() []app.BoardItem {
 	return out
 }
 
+// botCardGroup is the cards of one bot, for the panel's group of them under
+// the bot's picture.
+type botCardGroup struct {
+	key, name string
+	face      *ui.Bitmap
+	cards     []app.BoardItem
+}
+
+// botCardGroups groups the bots' cards by the bot that took them, in the
+// order the cards came.
+func (s *Shell) botCardGroups(cards []app.BoardItem) []botCardGroup {
+	var out []botCardGroup
+	at := map[string]int{}
+	for _, it := range cards {
+		key := it.Home + "/" + it.Assignee
+		i, ok := at[key]
+		if !ok {
+			g := botCardGroup{key: key, name: it.AssigneeName}
+			if ct, found := s.boardContact(it); found {
+				g.name, g.face = ct.Name, s.botAvatar(ct)
+			}
+			out = append(out, g)
+			i = len(out) - 1
+			at[key] = i
+		}
+		out[i].cards = append(out[i].cards, it)
+	}
+	return out
+}
+
 // botCardRow is a bot's card: its title, who has it and its state; it
 // opens the bot's conversation.
 func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
@@ -375,11 +419,8 @@ func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
 		statusTag(c, pal, panelTaskMark(it.State), state)
 	})
 	if row.Clicked() {
-		for _, ct := range s.bots.contacts {
-			if ct.ID == it.Assignee && (it.Home == "" || ct.Home == it.Home) {
-				s.openBot(ct)
-				return
-			}
+		if ct, found := s.boardContact(it); found {
+			s.openBot(ct)
 		}
 	}
 }
