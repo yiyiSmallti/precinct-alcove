@@ -543,8 +543,10 @@ func (s *Shell) focus(id string) {
 
 // openTask shows one task.
 func (s *Shell) openTask(v *wsView, id string) {
+	was := s.browsing(v)
 	v.current = id
 	s.focus(v.ws.ID)
+	s.sideChanged(v, was)
 	if tk := v.tasks[id]; tk != nil && tk.meta.Unread {
 		s.setTaskUnread(v, tk, false)
 	}

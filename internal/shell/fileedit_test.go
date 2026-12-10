@@ -4,12 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // The 文件 panel's editing (item 7) and the Office file through a plugin's
@@ -191,4 +193,99 @@ func contains(hay, needle string) bool {
 		}
 	}
 	return false
+}
+
+// TestSidePanelEditDoneAndMarkdown: 完成 leaves the editor for the rendered
+// preview, and a Markdown save (⌘S) writes the file and goes back to it.
+func TestSidePanelEditDoneAndMarkdown(t *testing.T) {
+	s, tt := newShell(t)
+	defer s.ClosePreviewServer()
+	tt.SetSize(1280, 860)
+	v, dir := editWS(t, s, tt, map[string]string{"a.md": "# hello\n"})
+	file := filepath.Join(dir, "a.md")
+	openTreeFile(t, tt, "a.md")
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil && s.previewOf(v).path == file })
+	tt.Frame()
+	if err := tt.Click("编辑"); err != nil {
+		t.Fatalf("no 编辑 on a Markdown file: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click("完成"); err != nil {
+		t.Fatalf("no 完成 in the editor: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if tt.HasText("保存") || !tt.HasText("关闭预览") {
+		t.Fatalf("完成 did not return to the rendered preview; texts: %v", tt.Texts())
+	}
+
+	// Again, and save a Markdown edit with ⌘S: it writes and renders again.
+	if err := tt.Click("编辑"); err != nil {
+		t.Fatalf("no 编辑 the second time: %v", err)
+	}
+	tt.Frame()
+	tt.Type("x")
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyS)
+	tt.Frame()
+	got, _ := os.ReadFile(file)
+	if !contains(string(got), "x") {
+		t.Fatalf("⌘S did not write the Markdown edit: %q", string(got))
+	}
+	if !tt.HasText("关闭预览") || tt.HasText("保存") {
+		t.Fatalf("a Markdown save did not return to the rendered view; texts: %v", tt.Texts())
+	}
+}
+
+// TestSidePanelEditCRLF: saving a CRLF file keeps its line endings.
+func TestSidePanelEditCRLF(t *testing.T) {
+	s, tt := newShell(t)
+	defer s.ClosePreviewServer()
+	tt.SetSize(1280, 860)
+	v, dir := editWS(t, s, tt, map[string]string{"crlf.txt": "a\r\nb\r\n"})
+	file := filepath.Join(dir, "crlf.txt")
+	openTreeFile(t, tt, "crlf.txt")
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil && s.previewOf(v).path == file })
+	tt.Frame()
+	if err := tt.Click("编辑"); err != nil {
+		t.Fatalf("no 编辑 on a text file; texts: %v", tt.Texts())
+	}
+	tt.Frame()
+	tt.Type("Z")
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyS)
+	tt.Frame()
+	got, _ := os.ReadFile(file)
+	if !strings.HasPrefix(string(got), "Z") {
+		t.Fatalf("the edit was not saved: %q", string(got))
+	}
+	if !strings.Contains(string(got), "\r\n") || strings.Count(string(got), "\n") != strings.Count(string(got), "\r\n") {
+		t.Fatalf("a CRLF file was saved with mixed line endings: %q", string(got))
+	}
+}
+
+// TestSidePanelPendingAtDefaultWidth: 待处理 is reachable at the default
+// column width, and shows the task's waiting approvals.
+func TestSidePanelPendingAtDefaultWidth(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-pend"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "chat-pend")
+	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-pend", ToolName: "bash",
+		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
+	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
+	tt.Frame()
+	// The default width is not widened here.
+	if s.sideOf(v).width != 0 {
+		t.Fatalf("the width was widened: %v", s.sideOf(v).width)
+	}
+	if err := tt.Click("待处理"); err != nil {
+		t.Fatalf("no 待处理 tab at the default width: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("命令要写工作区外") {
+		t.Fatalf("the 待处理 panel does not show the approval; texts: %v", tt.Texts())
+	}
 }

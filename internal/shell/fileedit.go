@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -78,7 +79,11 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 	buf := editor.NewBuffer(string(data))
 	buf.SetLanguage(editor.LanguageFor(fp.path))
 	st := &editor.State{Buffer: buf, LineNumbers: editor.LineNumbersOn}
-	e := &fileEdit{buf: buf, st: st, mtime: fp.meta.ModTime, autofocus: true}
+	mtime := fp.meta.ModTime
+	if info, err := os.Stat(fp.path); err == nil {
+		mtime = info.ModTime()
+	}
+	e := &fileEdit{buf: buf, st: st, mtime: mtime, autofocus: true}
 	// ⌘S saves, as a code editor's does.
 	st.OnInput = func(ev ui.InputEvent) bool {
 		if ev.Kind == ui.InputKeyDown && ev.Mods&ui.Cmd != 0 && ev.Key == ui.KeyS {
@@ -102,7 +107,7 @@ func (s *Shell) saveEdit(v *wsView) {
 		e.conflict = true
 		return
 	}
-	if err := writeAtomic(fp.path, e.buf.String()); err != nil {
+	if err := writeAtomic(fp.path, e.buf); err != nil {
 		s.notice = "保存失败：" + describe(err)
 		return
 	}
@@ -122,17 +127,17 @@ func (s *Shell) afterSaved(v *wsView, fp *filePreviewState) {
 	}
 }
 
-// endEdit leaves the editor for the rendered preview again.
+// endEdit leaves the editor for the rendered preview again. It runs on the
+// UI thread, under the frame's lock, so it takes no lock itself and reloads
+// the preview on its own goroutine.
 func (s *Shell) endEdit(v *wsView) {
 	fp := s.previewOf(v)
 	if fp == nil || fp.edit == nil {
 		return
 	}
 	fp.edit = nil
-	s.mu.Lock()
-	dark := s.lastDark
-	s.mu.Unlock()
-	s.reloadFilePreview(v.ws.ID, fp.path, dark)
+	ws, path, dark := v.ws.ID, fp.path, s.lastDark
+	go s.reloadFilePreview(ws, path, dark)
 }
 
 // reloadEdit throws the buffer away for the file as it is on disk now.
@@ -163,7 +168,7 @@ func (s *Shell) overwriteEdit(v *wsView) {
 		return
 	}
 	e := fp.edit
-	if err := writeAtomic(fp.path, e.buf.String()); err != nil {
+	if err := writeAtomic(fp.path, e.buf); err != nil {
 		s.notice = "保存失败：" + describe(err)
 		return
 	}
@@ -175,16 +180,25 @@ func (s *Shell) overwriteEdit(v *wsView) {
 	s.afterSaved(v, fp)
 }
 
-// writeAtomic writes content to path through a temporary file in the same
-// folder, renamed into place, so a half-written file is never read.
-func writeAtomic(path, content string) error {
+// writeAtomic writes buf's text to path through a temporary file in the same
+// folder, renamed into place, so a half-written file is never read. It writes
+// with the buffer's line ending (a CRLF file stays CRLF), follows a link to
+// its target, and syncs before the rename.
+func writeAtomic(path string, buf *editor.Buffer) error {
+	// Write over what a link points at, not the link.
+	if target, err := filepath.EvalSymlinks(path); err == nil && target != path {
+		path = target
+	}
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".alcove-*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
-	_, werr := f.WriteString(content)
+	_, werr := buf.WriteTo(f)
+	if werr == nil {
+		werr = f.Sync()
+	}
 	cerr := f.Close()
 	if werr == nil {
 		werr = cerr
@@ -329,34 +343,102 @@ func (s *Shell) openPluginFile(ws, path string) {
 		s.openDefault(path)
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	addr, err := s.previewAddr(ctx, ws, path)
-	if err != nil || addr == "" {
-		s.openFilePreview(ws, path)
-		return
-	}
-	view, err := s.previewWebView(ws, true)
-	if err != nil {
-		s.openFilePreview(ws, path)
-		return
-	}
-	if view != nil {
-		_ = view.Page().LoadURL(addr)
-	}
-	s.mu.Lock()
-	dark := s.lastDark
-	s.mu.Unlock()
+	// Show that the plugin's editor is starting (the runtime may have to
+	// start first), and remember the request so a newer one supersedes it.
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	var seq uint64
+	ok := false
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
 			return
 		}
-		if st := s.sideOf(v); st != nil {
-			st.filePreview = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: dark}
+		st := s.sideOf(v)
+		if st == nil {
+			return
 		}
+		if st.previewCancel != nil {
+			st.previewCancel()
+		}
+		st.previewSeq++
+		seq = st.previewSeq
+		st.previewCancel = cancel
+		st.filePreview = &filePreviewState{path: meta.Path, meta: meta, starting: true}
 		s.sideShow(v, sideFiles)
+		ok = true
 	})
+	if !ok {
+		cancel()
+		return
+	}
+	addr, err := s.previewAddr(ctx, ws, path)
+	if err != nil || addr == "" {
+		s.pluginPreviewFailed(ws, path, meta, seq, err)
+		return
+	}
+	view, verr := s.previewWebView(ws, true)
+	if verr != nil {
+		s.pluginPreviewFailed(ws, path, meta, seq, verr)
+		return
+	}
+	s.now(func() {
+		v := s.view(ws)
+		if v == nil {
+			return
+		}
+		st := s.sideOf(v)
+		if st == nil || st.previewSeq != seq {
+			return // a newer open superseded this one
+		}
+		st.previewCancel = nil
+		st.filePreview = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark}
+		s.previewLoad(ws, addr)
+	})
+	if view != nil {
+		_ = view.Page().LoadURL(addr)
+	}
+}
+
+// pluginPreviewFailed says why a plugin's editor did not open: an unhandled
+// file falls back to the built-in preview (with the way to the plugin), a
+// plugin that failed to start opens with its default application and the
+// notice says why, and a superseded request says nothing.
+func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, seq uint64, err error) {
+	ours := false
+	s.now(func() {
+		v := s.view(ws)
+		if v == nil {
+			return
+		}
+		st := s.sideOf(v)
+		if st == nil || st.previewSeq != seq {
+			return
+		}
+		st.previewCancel = nil
+		fp := st.filePreview
+		if fp == nil || fp.path != meta.Path || !fp.starting {
+			return
+		}
+		st.filePreview = nil
+		ours = true
+	})
+	if !ours {
+		return
+	}
+	switch {
+	case err == nil || errors.Is(err, app.ErrNoPreview):
+		// No plugin edits this kind here: the built-in preview, and the way
+		// to install or enable the plugin.
+		s.openFilePreview(ws, path)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		// A newer open or the user's own action superseded it: nothing to say.
+	default:
+		name := meta.Name
+		s.post(func() {
+			s.notice = "预览没有打开：" + describePreview(err) + "。已改用默认程序打开 " + name
+		})
+		s.openDefault(meta.Path)
+	}
 }
 
 // previewAddr asks the plugin that previews path for its page's address.

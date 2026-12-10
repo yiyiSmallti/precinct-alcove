@@ -62,6 +62,7 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.sideShortcut(c, ui.Cmd, ui.KeyJ, sideTerminal),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyG, sideFengong),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, sideBackground),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyP, sidePending),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyI, sideContext):
 	}
 }

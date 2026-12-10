@@ -49,8 +49,12 @@ type sideState struct {
 	width      float32
 	treeW      float32
 	treeFolded bool
-	// filePreview is the file previewed in this task's 文件 tab.
-	filePreview *filePreviewState
+	// filePreview is the file previewed in this task's 文件 tab, and
+	// previewSeq/previewCancel invalidate an in-flight plugin preview when a
+	// newer one or an explicit action supersedes it.
+	filePreview   *filePreviewState
+	previewSeq    uint64
+	previewCancel func()
 }
 
 // The column's width at rest and the widest it drags to; the least room the
@@ -179,6 +183,29 @@ func sideName(p sidePanel) string {
 		return "分工"
 	}
 	return string(p)
+}
+
+// sideIcon is a tab's icon.
+func sideIcon(p sidePanel) *ui.SVG {
+	switch p {
+	case sideContext:
+		return icList
+	case sideChanges:
+		return icPencil
+	case sideFiles:
+		return icFolder
+	case sideBrowser:
+		return icGlobe
+	case sideTerminal:
+		return icTerminal
+	case sideBackground:
+		return icReload
+	case sidePending:
+		return icInbox
+	case sideFengong:
+		return icBranch
+	}
+	return icFile
 }
 
 // sideKey is a tab's shortcut letter, and whether it takes shift.
@@ -355,10 +382,14 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 	if tk != nil {
 		s.refreshPR(v, tk)
 	}
-	_, h := c.Size()
+	w, h := c.Size()
+	pw := min(w-24, s.sideWidth(c, v, st))
+	if pw < sidePanelW {
+		pw = sidePanelW
+	}
 	ui.PopoverBase(c, b, &st.float, func(panel ui.Element) {
 		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).
-			Margin(6, 0, 0, 0).Width(sidePanelW).Height(max(320, h-64-6-12)).Clip())
+			Margin(6, 0, 0, 0).Width(pw).Height(max(320, h-64-6-12)).Clip())
 		ui.Column(c).Key("side-panel").Grow(1).MinHeight(0).Children(func() {
 			s.sideContent(c, pal, v, tk, st)
 		})
@@ -386,6 +417,12 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		body()
 		return
 	}
+	wasBrowsing := s.browsing(v)
+	defer func() {
+		if wasBrowsing != s.browsing(v) {
+			s.paneChanged(v.ws.ID)
+		}
+	}()
 	st.narrow = !sideRoom(c)
 	if st.narrow {
 		// No room for both: the switch in the title bar carries the column
@@ -462,6 +499,9 @@ func (s *Shell) sideContent(c *ui.Context, pal *palette, v *wsView, tk *taskView
 // panel to the front; the switch at the end folds the whole column away.
 func (s *Shell) sideTabs(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
 	t := c.Theme()
+	// A column too narrow for every name shows icons and their counts, with
+	// the name as the accessible label (so a click still finds it).
+	compact := s.sideWidth(c, v, st) < 440
 	ui.Row(c).Key("side-tabs").Height(40).Shrink(0).Padding(0, 6).Gap(2).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Clip().Children(func() {
 		for _, p := range s.sideTabsFor(v, tk) {
@@ -469,7 +509,11 @@ func (s *Shell) sideTabs(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 			name := sideName(p)
 			sel := p == st.cur
 			key, shift := sideKey(p)
-			tab := ui.Row(c).Key("side-tab:"+string(p)).Height(28).Gap(5).Padding(0, 7).AlignItems(ui.Center).Radius(7).
+			pad := float32(7)
+			if compact {
+				pad = 6
+			}
+			tab := ui.Row(c).Key("side-tab:"+string(p)).Height(28).Gap(5).Padding(0, pad).AlignItems(ui.Center).Radius(7).
 				Cursor(ui.CursorPointer).Focusable().Label(name).Tooltip(name + "（" + keyHint(key, shift) + "）").Transition(fade).Shrink(0)
 			if sel {
 				tab.Background(pal.selected)
@@ -481,7 +525,10 @@ func (s *Shell) sideTabs(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 				if sel {
 					col = t.Text
 				}
-				ui.Text(c, name).FontSize(12.5).FontWeight(550).TextColor(col).SingleLine().Shrink(0)
+				ui.Icon(c, sideIcon(p)).Size(14, 14).TextColor(col).Shrink(0)
+				if !compact {
+					ui.Text(c, name).FontSize(12.5).FontWeight(550).TextColor(col).SingleLine().Shrink(0)
+				}
 				switch p {
 				case sideChanges:
 					s.sideChangeBadge(c, pal, v, tk)
@@ -573,7 +620,7 @@ func (s *Shell) sideFiles(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 	if st.treeFolded {
 		ui.Row(c).Key("side-files").Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).Width(34).Shrink(0).Background(pal.content).AlignItems(ui.Center).Padding(6, 0).Children(func() {
-				if iconButton(c, pal, icPanel, "展开文件树", false).Clicked() {
+				if iconButton(c, pal, icHide, "展开文件树", false).Clicked() {
 					st.treeFolded = false
 				}
 			})
@@ -598,7 +645,7 @@ func (s *Shell) sideFiles(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 // that holds it as a narrow strip beside the preview.
 func (s *Shell) fileTree(c *ui.Context, pal *palette, v *wsView, dir string, foldable bool) {
 	cardHead(c, pal, icFolder, "文件", func() {
-		if foldable && iconButton(c, pal, icPanel, "折叠文件树", false).Size(26, 26).Clicked() {
+		if foldable && iconButton(c, pal, icHide, "折叠文件树", false).Size(26, 26).Clicked() {
 			s.sideOf(v).treeFolded = true
 		}
 		if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
@@ -657,20 +704,28 @@ func (s *Shell) sideBackground(c *ui.Context, pal *palette, v *wsView, tk *taskV
 // request, and how much of its context it took and how many steps it ran.
 func (s *Shell) sideContextPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.Scroll(c).Key("side-context").Grow(1).Children(func() {
-		ui.Column(c).Children(func() {
-			railSection(c, pal, func() { s.railEnv(c, pal, v, tk) })
-			if tk.isTerminal() && tk.term != nil {
+		ui.Column(c).Background(pal.content).Padding(14, 16).Gap(14).Children(func() {
+			s.sideContextSection(c, pal, func() { s.railEnv(c, pal, v, tk) })
+			if tk != nil && tk.isTerminal() && tk.term != nil {
 				if prShown(tk) {
-					railSection(c, pal, func() { s.prCard(c, pal, v, tk) })
+					s.sideContextSection(c, pal, func() { s.prCard(c, pal, v, tk) })
 				}
 			} else if tk != nil && prShown(tk) {
-				railSection(c, pal, func() { s.railPR(c, pal, tk) })
+				s.sideContextSection(c, pal, func() { s.railPR(c, pal, tk) })
 			}
 			if tk != nil {
-				railSection(c, pal, func() { s.sideContextUsage(c, pal, v, tk) })
+				s.sideContextSection(c, pal, func() { s.sideContextUsage(c, pal, v, tk) })
 			}
-			ui.Box(c).Height(6).Background(pal.canvas)
 		})
+	})
+}
+
+// sideContextSection is one group of the 上下文 tab, divided from the next
+// by a thin line rather than a band of the window's ground.
+func (s *Shell) sideContextSection(c *ui.Context, pal *palette, body func()) {
+	ui.Column(c).Children(func() {
+		body()
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 0, -6)
 	})
 }
 
@@ -678,7 +733,7 @@ func (s *Shell) sideContextPanel(c *ui.Context, pal *palette, v *wsView, tk *tas
 // how many steps the task has run.
 func (s *Shell) sideContextUsage(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
-	railHead(c, pal, "上下文", nil)
+	railHead(c, pal, "用量", nil)
 	used := tk.session.Context
 	limit := 0
 	if v.ws.OwnerName() == workspace.Personal {
