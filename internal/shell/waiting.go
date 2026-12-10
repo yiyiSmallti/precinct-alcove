@@ -130,7 +130,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	n := s.waitingTotal()
 	if n == 0 {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icCheck, pal.done, "没有要你处理的事", "任务需要确认、提问，或助手和云端 bot 想在工作区里运行任务时，会出现在这里。", nil)
+			emptyState(c, icCheck, pal.done, "没有要你处理的事", "", nil)
 		})
 		return
 	}
@@ -157,18 +157,9 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	cards := s.waitingCards()
 	panel := s.waitingPanel()
 	asks := len(s.taskAsks) + len(cards) + len(s.bots.drafts)
-	var parts []string
-	for _, p := range []struct {
-		n    int
-		word string
-	}{{approvals, "个要确认"}, {questions, "个要回答"}, {len(panel), "个要你定"}, {terms, "个要去终端"}, {asks, "个请求"}} {
-		if p.n > 0 {
-			parts = append(parts, fmt.Sprint(p.n, " ", p.word))
-		}
-	}
-	pageColumn(c, pal, fmt.Sprintf("有 %d 件事等你处理", n), strings.Join(parts, " · ")+"。处理完的会从这里消失，任务接着做。", func() {
+	pageColumn(c, pal, fmt.Sprintf("有 %d 件事等你处理", n), "", func() {
 		if approvals > 0 {
-			waitingHead(c, pal, "approvals", "需要你确认", "任务要做的操作超出了它的权限", approvals)
+			waitingHead(c, pal, "approvals", "需要你确认", "", approvals)
 			s.eachWorkspace(func(v *wsView) {
 				for _, a := range v.approvals {
 					if a.answered {
@@ -180,7 +171,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 			})
 		}
 		if questions > 0 {
-			waitingHead(c, pal, "questions", "需要你回答", "任务问你一个问题才能往下做", questions)
+			waitingHead(c, pal, "questions", "需要你回答", "", questions)
 			s.eachWorkspace(func(v *wsView) {
 				for _, q := range v.questions {
 					if q.answered {
@@ -192,7 +183,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 			})
 		}
 		if len(panel) > 0 {
-			waitingHead(c, pal, "panel", "需要你定", "插件的任务等你确认开工，或等你在几个选项里挑一个", len(panel))
+			waitingHead(c, pal, "panel", "需要你定", "", len(panel))
 			ui.Column(c).Key("panel-wait").Radius(10).Border(1, pal.hairline).Children(func() {
 				for i := range panel {
 					s.waitingPanelRow(c, pal, &panel[i], i == len(panel)-1)
@@ -200,7 +191,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 			})
 		}
 		if terms > 0 {
-			waitingHead(c, pal, "terms", "需要你去终端", "终端会话里有一步要你亲手操作", terms)
+			waitingHead(c, pal, "terms", "需要你去终端", "", terms)
 			s.eachWorkspace(func(v *wsView) {
 				for _, tk := range ordered(v) {
 					if tk.term == nil || !tk.term.needsTerminal {
@@ -219,7 +210,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 			})
 		}
 		if asks > 0 {
-			waitingHead(c, pal, "asks", "助手和插件的请求", "想在你的工作区里开任务、加一个新 bot，或者等你点一下按钮", asks)
+			waitingHead(c, pal, "asks", "助手和插件的请求", "", asks)
 			// Bots Loom made, waiting to be added.
 			for _, pg := range s.bots.drafts {
 				s.draftPage(c, pal, pg)
@@ -257,7 +248,9 @@ func waitingHead(c *ui.Context, pal *palette, key, title, about string, n int) {
 				ui.Text(c, title).FontSize(14).FontWeight(600)
 				countBadge(c, pal.waiting, n)
 			})
-			ui.Text(c, about).FontSize(12).TextColor(t.TextMuted)
+			if about != "" {
+				ui.Text(c, about).FontSize(12).TextColor(t.TextMuted)
+			}
 		})
 	})
 }

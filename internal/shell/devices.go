@@ -1289,7 +1289,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	tr := "直连"
 	if s.remote.activeTransport == mesh.TransportRelay {
-		tr = "盲转发中继"
+		tr = "中继"
 	}
 	roleLabel := "完全控制"
 	if s.remote.activeRole == mesh.RoleReadOnly {
@@ -1298,8 +1298,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 	ui.Column(c).Children(func() {
 		ui.Row(c).Padding(8, 12, 8, 16).Gap(10).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).BorderWidth(0, 0, 1, 0).BorderColor(t.Accent.Alpha(0.22)).Children(func() {
 			ui.Box(c).Size(8, 8).Radius(4).Background(t.Accent).Shrink(0)
-			info := fmt.Sprintf("正在远程控制「%s」 · 端到端加密（%s · %s） · 安全码 %s",
-				s.remote.activeName, tr, roleLabel, s.remote.activeSafety)
+			info := fmt.Sprintf("远程控制「%s」 · %s · %s", s.remote.activeName, tr, roleLabel)
 			ui.Text(c, info).FontSize(12.5).FontWeight(500).TextColor(t.Text).Grow(1).SingleLine().Ellipsis("…")
 			if flatButton(c, "刷新").Clicked() {
 				if s.remote.activeClient == nil && s.remote.activeID != "" {
@@ -1357,19 +1356,13 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		s.remote.authAutoTrust = true
 	}
 
-	// 1. Local device & E2EE identity.
-	settingsGroup(c, pal, "本机设备与端到端加密", func() {
-		prefRow(c, pal, "设备名称与指纹", "所有跨设备通信均采用临时 X25519 前向保密 + Ed25519 双向认证 + AES-256-GCM 端到端加密。", func() {
-			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, fmt.Sprintf("%s  (ID: %s)", s.localDeviceName(), m.Identity.ID)).FontSize(13).FontWeight(600).Selectable()
-				ui.Text(c, "公钥指纹："+m.Fingerprint()).FontSize(12.5).TextColor(t.TextMuted).Selectable()
-				if addrs := m.DirectAddrs(); len(addrs) > 0 {
-					ui.Text(c, "直连地址："+strings.Join(addrs, ", ")).FontSize(12).TextColor(pal.subtle).Selectable()
-				}
-			})
+	// 1. Local device.
+	settingsGroup(c, pal, "本机设备", func() {
+		prefRow(c, pal, "设备名称", "", func() {
+			ui.Text(c, s.localDeviceName()).FontSize(13).FontWeight(600).Selectable()
 		})
 		allow := !s.settings.Remote.Disabled
-		prefRow(c, pal, "允许已配对设备远程控制本机", "关闭后将立刻断开所有入站远程控制会话；不影响本机去控制其他设备。", func() {
+		prefRow(c, pal, "允许远程控制本机", "", func() {
 			if toggle(c, &allow).Changed() {
 				st := s.settings
 				st.Remote.Disabled = !allow
@@ -1379,25 +1372,25 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
-	// 2. Network & blind relay.
-	settingsGroup(c, pal, "网络与盲转发中继（直连优先）", func() {
-		status := "未配置（仅局域网/Tailscale 直连）"
+	// 2. Network relay.
+	settingsGroup(c, pal, "网络中继", func() {
+		status := ""
 		if addr := m.RelayAddr(); addr != "" {
 			if m.RelayConnected() {
-				status = "已连接盲转发中继 " + addr + "（中继仅转发密文，无法解密）"
+				status = "已连接"
 			} else {
-				status = "正在连接中继 " + addr + "…"
+				status = "连接中…"
 			}
 		}
-		prefRow(c, pal, "自建中继地址（可选）", status, func() {
+		prefRow(c, pal, "中继地址", status, func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c, &s.remote.relayInput).Placeholder("如 relay.example.com:9443（留空则仅直连）").Grow(1)
+					ui.TextInput(c, &s.remote.relayInput).Placeholder("relay.example.com:9443（留空仅直连）").Grow(1)
 					if ui.PrimaryButton(c, "保存").Clicked() {
 						st := s.settings
 						st.Remote.RelayAddr = strings.TrimSpace(s.remote.relayInput)
 						s.settings = st
-						s.remote.relayMsg = "已保存中继设置。"
+						s.remote.relayMsg = "已保存"
 						s.saveSettings(st)
 					}
 				})
@@ -1409,8 +1402,8 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	})
 
 	// 3. One-time pairing code.
-	settingsGroup(c, pal, "快速配对（一次性配对码）", func() {
-		prefRow(c, pal, "生成本机配对码", "配对码包含本机公钥指纹、可达地址和 10 分钟有效的一次性口令，用完即失效。手机上的 Alcove 扫二维码即可配对。", func() {
+	settingsGroup(c, pal, "快速配对", func() {
+		prefRow(c, pal, "生成本机配对码", "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					if flatButton(c, "生成配对码").Clicked() {
@@ -1436,10 +1429,10 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		})
-		prefRow(c, pal, "配对另一台设备", "粘贴目标设备生成的 alcove-pair:v1: 配对码，建立双向端到端加密信任。", func() {
+		prefRow(c, pal, "配对另一台设备", "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c, &s.remote.pairInput).Placeholder("粘贴 alcove-pair:v1:...").Grow(1)
+					ui.TextInput(c, &s.remote.pairInput).Placeholder("粘贴配对码").Grow(1)
 					if ui.PrimaryButton(c, "配对并连接").Disabled(s.remote.pairBusy).Clicked() && !s.remote.pairBusy {
 						code := strings.TrimSpace(s.remote.pairInput)
 						s.remote.pairBusy = true
@@ -1456,7 +1449,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 									return
 								}
 								s.remote.pairInput = ""
-								s.remote.pairMsg = fmt.Sprintf("已与「%s」建立端到端加密信任（安全码：%s）", rc.DeviceName, rc.SafetyNumber)
+								s.remote.pairMsg = fmt.Sprintf("已配对「%s」", rc.DeviceName)
 							})
 							s.refreshPeers()
 						}()
@@ -1473,10 +1466,10 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	})
 
 	// 4. Common Identity Provider Binding (GitHub / Google / WeCom / Feishu / Custom OIDC).
-	settingsGroup(c, pal, "身份认证绑定（GitHub / Google / 企业微信 / 飞书 / OIDC）", func() {
+	settingsGroup(c, pal, "账号绑定", func() {
 		binding := m.AccountBinding()
 		if binding != nil {
-			prefRow(c, pal, "当前已绑定账号", fmt.Sprintf("提供商：%s · 同账号设备自动信任：%v（底层仍为设备间 E2EE）", binding.Provider, binding.AutoTrustSameAccount), func() {
+			prefRow(c, pal, "已绑定账号", binding.Provider, func() {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Text(c, binding.Display).FontSize(13).FontWeight(600).Selectable()
 					ui.Row(c).Gap(8).Children(func() {
@@ -1508,7 +1501,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					for _, dp := range s.remote.discovered {
 						dp := dp
 						ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
-							ui.Text(c, dp.DeviceName+" ("+dp.DeviceID[:min(8, len(dp.DeviceID))]+")").FontSize(12.5).Grow(1)
+							ui.Text(c, dp.DeviceName).FontSize(12.5).Grow(1)
 							if ui.PrimaryButton(c, "信任并连接").Clicked() {
 								go func() {
 									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -1519,7 +1512,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 											s.remote.discoverErr = describe(err)
 											return
 										}
-										s.remote.authMsg = "已连接同账号设备：" + rc.DeviceName
+										s.remote.authMsg = "已连接：" + rc.DeviceName
 									})
 									s.refreshPeers()
 								}()
@@ -1529,7 +1522,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				})
 			})
 		} else {
-			prefRow(c, pal, "绑定身份提供商", "同一身份账号下的设备可自动发现并建立 E2EE 信任，无需每次复制配对码。", func() {
+			prefRow(c, pal, "绑定账号", "", func() {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Row(c).Gap(6).Wrap().Children(func() {
 						for _, p := range auth.Providers {
@@ -1599,7 +1592,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	// 5. Trusted peers list.
 	settingsGroup(c, pal, "已信任设备", func() {
 		if len(s.remote.peers) == 0 {
-			ui.Text(c, "还没有已配对的设备。可使用上方配对码或身份认证绑定添加设备。").FontSize(13).TextColor(t.TextMuted).Padding(8, 4)
+			ui.Text(c, "暂无已信任设备").FontSize(13).TextColor(t.TextMuted).Padding(12, 16)
 			return
 		}
 		for _, ps := range s.remote.peers {
@@ -1608,12 +1601,12 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			stateText := "未连接"
 			if ps.Connected {
 				if ps.Transport == mesh.TransportRelay {
-					stateText = "已连接 · 中继 · E2EE"
+					stateText = "已连接 · 中继"
 				} else {
-					stateText = "已连接 · 直连 · E2EE"
+					stateText = "已连接 · 直连"
 				}
 			} else if ps.Inbound {
-				stateText = "正在控制本机 · E2EE"
+				stateText = "正在控制本机"
 			}
 			name := p.DeviceName
 			if p.ControllerOnly {
@@ -1627,7 +1620,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				nextRole = mesh.RoleFull
 				nextRoleLabel = "改为完全控制"
 			}
-			desc := fmt.Sprintf("指纹 %s · 安全码 %s · %s · 权限：%s", p.Fingerprint, p.SafetyNumber, stateText, roleText)
+			desc := fmt.Sprintf("%s · %s", stateText, roleText)
 			prefRow(c, pal, name, desc, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					if !p.ControllerOnly && ui.PrimaryButton(c, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {

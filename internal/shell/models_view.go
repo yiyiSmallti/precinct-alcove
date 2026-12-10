@@ -38,10 +38,6 @@ var effortNames = map[string]string{
 var thresholds = []int{50, 60, 70, 80, 90}
 
 func (s *Shell) modelSettings(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	if len(s.creds) == 0 {
-		ui.Text(c, "还没有连接模型服务。在下面选一个服务并填入 API key 后才能执行任务；key 只存在系统凭据库里。").FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
-	}
 	for i, cr := range s.creds {
 		title := ""
 		if i == 0 {
@@ -112,7 +108,7 @@ func (s *Shell) toolModelSettings(c *ui.Context, pal *palette) {
 	def := s.defaultCred()
 	cur := s.settings.ToolModel
 	settingsGroup(c, pal, "工具模型", func() {
-		prefRow(c, pal, "后台活用的模型", s.agentName()+"闲时整理记忆、从对话里学习时用它，选一个快又便宜的小模型更省。和对话用的服务相同但 key 不同的连接不能同时用，不在列表里。修改从助手下次启动开始生效。", func() {
+		prefRow(c, pal, "后台活用的模型", "", func() {
 			choices := s.toolChoices(def)
 			var options []string
 			pick := choices[0].label
@@ -189,12 +185,6 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 				meta := "上下文 " + tokens(m.Context)
 				if m.Max > m.Context {
 					meta += "，最大 " + tokens(m.Max)
-				}
-				switch {
-				case cr.ReportedContext[model] > 0:
-					meta += "（服务返回）"
-				case !m.Listed:
-					meta += "（运行时未收录，按默认值）"
 				}
 				if len(m.Efforts) > 0 {
 					meta += " · 可调思考强度"
@@ -316,7 +306,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	t := c.Theme()
 	f := &s.form
 	custom := p.ID == credentials.Custom
-	prefRow(c, pal, "名称", "在列表里认出它。", func() {
+	prefRow(c, pal, "名称", "", func() {
 		name := p.Name + " 个人"
 		if custom {
 			name = "公司网关"
@@ -324,25 +314,28 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		ui.TextInput(c, &f.label).Placeholder("例如：" + name).Grow(1)
 	})
 	if custom {
-		prefRow(c, pal, "接口地址", "服务商文档里的 Base URL。", func() {
+		prefRow(c, pal, "接口地址", "", func() {
 			ui.TextInput(c, &f.baseURL).Placeholder("https://api.example.com/v1").Grow(1)
 		})
-		prefRow(c, pal, "协议", "接口兼容哪家的 API。", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260) })
+		prefRow(c, pal, "协议", "", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260) })
 	}
-	keyNote := "只存在系统凭据库里。"
+	keyPlaceholder := ""
 	if custom {
-		keyNote = "只存在系统凭据库里。本地网关不验 key 时可以留空。"
+		keyPlaceholder = "本地网关可留空"
 	}
-	prefRow(c, pal, "API key", keyNote, func() {
-		ui.TextInput(c, &f.key).Password().Grow(1)
+	prefRow(c, pal, "API key", "", func() {
+		in := ui.TextInput(c, &f.key).Password().Grow(1)
+		if keyPlaceholder != "" {
+			in.Placeholder(keyPlaceholder)
+		}
 	})
 	if custom {
-		prefRow(c, pal, "模型", "接口支持的模型名。", func() {
+		prefRow(c, pal, "模型", "", func() {
 			ui.TextInput(c, &f.model).Placeholder("例如：qwen3-coder").Grow(1)
 		})
 	} else if p.BaseEnv != "" {
-		prefRow(c, pal, "接口地址", "可选，留空用服务的默认地址。", func() {
-			ui.TextInput(c, &f.baseURL).Placeholder("https://…").Grow(1)
+		prefRow(c, pal, "接口地址", "", func() {
+			ui.TextInput(c, &f.baseURL).Placeholder("可选，默认地址").Grow(1)
 		})
 	}
 	missing := f.missing(custom)
@@ -353,11 +346,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		case len(missing) > 0:
 			ui.Text(c, "还要填："+strings.Join(missing, "、")).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
 		default:
-			hint := "保存后会向服务获取可用模型，勾选要用的。"
-			if custom || p.Listing == "" {
-				hint = "保存后可以在「管理模型」里添加模型名。"
-			}
-			ui.Text(c, hint).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
+			ui.Spacer(c)
 		}
 		if flatButton(c, "取消").Clicked() {
 			s.form = credForm{}
@@ -393,14 +382,14 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 	t := c.Theme()
 	ui.Column(c).Padding(12, 16, 14).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			status, col := fmt.Sprintf("这个服务不提供模型列表，可以输入模型名添加。已选 %d 个", len(m.picked)), t.TextMuted
+			status, col := fmt.Sprintf("已选 %d 个", len(m.picked)), t.TextMuted
 			switch {
 			case m.fetching:
-				status = "正在向服务获取模型列表…"
+				status = "正在获取模型列表…"
 			case m.err != "":
-				status, col = "获取失败："+m.err+"。可以输入模型名添加。", t.Danger
+				status, col = "获取失败："+m.err, t.Danger
 			case m.remote != nil:
-				status = fmt.Sprintf("服务提供 %d 个模型，已选 %d 个。勾选的模型会出现在对话框的模型菜单里。", len(m.remote), len(m.picked))
+				status = fmt.Sprintf("%d 个可用 · 已选 %d 个", len(m.remote), len(m.picked))
 			}
 			ui.Text(c, status).FontSize(12).TextColor(col).Grow(1).MinWidth(0).Selectable()
 			if m.fetching {
@@ -478,7 +467,7 @@ func pickChip(c *ui.Context, pal *palette, model string, on bool) bool {
 func (s *Shell) compactionSettings(c *ui.Context, pal *palette) {
 	cp := s.settings.Compaction
 	settingsGroup(c, pal, "上下文与压缩", func() {
-		prefRow(c, pal, "自动压缩", "对话接近上下文上限时，把较早的内容总结成摘要，腾出空间继续。关掉后上下文满了这一轮会失败。", func() {
+		prefRow(c, pal, "自动压缩", "", func() {
 			on := !cp.Off
 			if toggle(c, &on).Label("自动压缩").Changed() {
 				st := s.settings
@@ -486,7 +475,7 @@ func (s *Shell) compactionSettings(c *ui.Context, pal *palette) {
 				s.saveSettings(st)
 			}
 		})
-		prefRow(c, pal, "压缩时机", "上下文用到上限的这个比例时压缩。越早压缩越省 token，但较早的细节丢得越多。修改从下一次发送开始生效。", func() {
+		prefRow(c, pal, "压缩时机", "", func() {
 			cur := cp.Threshold
 			if cur <= 0 || cur >= 100 {
 				cur = app.DefaultThreshold

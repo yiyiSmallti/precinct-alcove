@@ -204,11 +204,7 @@ func (s *Shell) layerSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	settingsGroup(c, pal, "会话层", func() {
 		for _, v := range active {
-			hint := "清理会停掉该工作区空闲的会话层，回收已删会话的空间，下次发消息时自动挂回。"
-			if v.layer.info.Shared {
-				hint = "个人工作区共用存储；清理会停掉该工作区空闲的会话层，回收已删会话的空间。"
-			}
-			prefRow(c, pal, v.ws.Name, hint, func() {
+			prefRow(c, pal, v.ws.Name, "", func() {
 				ui.Column(c).Key("settings-layer:" + v.ws.ID).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					label := "会话层占用 计算中…"
 					if v.layer.spaceLoaded {

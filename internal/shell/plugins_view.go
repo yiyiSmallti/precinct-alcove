@@ -111,11 +111,8 @@ func (s *Shell) pluginSettings(c *ui.Context, pal *palette) {
 	if s.planErr != "" {
 		errorNote(c, s.planErr)
 	}
-	if s.plan != nil {
-		s.planCard(c, pal, s.plan)
-	}
 	if len(s.plugins) == 0 {
-		emptyState(c, icPuzzle, c.Theme().Accent, "还没有安装插件", "可以在侧栏的「插件市场」里安装，或者从文件安装。", nil)
+		emptyState(c, icPuzzle, c.Theme().Accent, "还没有安装插件", "", nil)
 	} else {
 		settingsGroup(c, pal, fmt.Sprintf("已安装 · %d", len(s.plugins)), func() {
 			for _, r := range s.plugins {
@@ -124,7 +121,7 @@ func (s *Shell) pluginSettings(c *ui.Context, pal *palette) {
 		})
 	}
 	settingsGroup(c, pal, "从文件安装", func() {
-		prefRow(c, pal, "插件包", "插件包是 .tgz 文件，旁边带同名 .sig 签名文件；安装前会列出插件要用到的能力。", func() {
+		prefRow(c, pal, "插件包", "", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if flatButton(c, "从文件安装…").Disabled(s.planBusy).Clicked() && !s.planBusy {
 					s.pickPlugin()
@@ -137,18 +134,29 @@ func (s *Shell) pluginSettings(c *ui.Context, pal *palette) {
 	})
 }
 
-func (s *Shell) planCard(c *ui.Context, pal *palette, plan *host.Plan) {
+// planDialog shows a plugin install or update confirmation as a centered
+// modal dialog over the window rather than pushing page content down.
+func (s *Shell) planDialog(c *ui.Context, pal *palette) {
+	plan := s.plan
+	if plan == nil {
+		return
+	}
 	t := c.Theme()
 	p := plan.Package
 	verb, title := "安装", "安装 "+displayName(p.Name)+" "+p.Version+"？"
 	if r := plan.Replaces; r != nil {
 		verb, title = "更新", "更新 "+displayName(p.Name)+" "+r.Version+" → "+p.Version+"？"
 	}
-	ui.Column(c).Gap(14).Padding(16, 18).Radius(10).Border(1, t.Accent.Alpha(0.45)).Background(pal.content).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+	open := true
+	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
+		panel.Key("plan-dialog").Width(520).MaxWidthPercent(90).MaxHeightPercent(80).Radius(14).
+			Background(pal.content).Border(1, pal.hairline).
+			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label(title)
+		ui.Row(c).Gap(12).Padding(18, 20, 14).AlignItems(ui.Center).Children(func() {
 			pluginTile(c, 36)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, title).FontSize(14).FontWeight(600)
+				ui.Text(c, title).FontSize(15).FontWeight(600)
 				signed, col := "签名有效", pal.done
 				if plan.SignedBy < 0 {
 					signed, col = "未签名（只在开发模式下允许）", pal.waiting
@@ -158,25 +166,29 @@ func (s *Shell) planCard(c *ui.Context, pal *palette, plan *host.Plan) {
 				}
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					dot(c, col)
-					ui.Text(c, p.Name+" · "+signed).FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, signed).FontSize(11.5).TextColor(t.TextMuted)
 				})
 			})
 		})
-		if p.Description != "" {
-			ui.Text(c, p.Description).FontSize(13)
-		}
-		if p.Alcove != nil && len(p.Alcove.Capabilities) > 0 {
-			ui.Column(c).Gap(7).Padding(12, 14).Radius(8).Background(pal.code).Children(func() {
-				ui.Text(c, "它会").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
-				for _, cp := range p.Alcove.Capabilities {
-					capLine(c, cp)
+		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
+			ui.Column(c).Gap(12).Padding(0, 20, 16).Children(func() {
+				if p.Description != "" {
+					ui.Text(c, p.Description).FontSize(13)
+				}
+				if p.Alcove != nil && len(p.Alcove.Capabilities) > 0 {
+					ui.Column(c).Gap(7).Padding(12, 14).Radius(8).Background(pal.code).Children(func() {
+						ui.Text(c, "它会").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+						for _, cp := range p.Alcove.Capabilities {
+							capLine(c, cp)
+						}
+					})
+				}
+				for _, pr := range plan.Problems {
+					errorNote(c, pr.Message)
 				}
 			})
-		}
-		for _, pr := range plan.Problems {
-			errorNote(c, pr.Message)
-		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		})
+		ui.Row(c).Gap(8).Padding(12, 20).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			if flatButton(c, "取消").Disabled(s.planBusy).Clicked() && !s.planBusy {
 				s.cancelPlan()
 			}
@@ -185,6 +197,9 @@ func (s *Shell) planCard(c *ui.Context, pal *palette, plan *host.Plan) {
 			}
 		})
 	})
+	if !open && !s.planBusy && s.plan == plan {
+		s.cancelPlan()
+	}
 }
 
 // capLine is one thing a plugin may do, with a check mark.
@@ -205,11 +220,10 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
-					tag(c, pal, r.Version)
 				})
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					stateMark(c, pal, stateMarkOf(r, st, known))
-					ui.Text(c, stateText(r, st, known)+" · "+r.Name).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, stateText(r, st, known)).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 				})
 			})
 			if s.busy[r.Name] {
@@ -279,18 +293,12 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(720).Children(func() {
-			if s.plan != nil && s.planFrom != "" {
-				s.planCard(c, pal, s.plan)
-			}
 			settingsGroup(c, pal, "概况", func() {
 				ui.Row(c).Padding(14, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 					s.pluginMark(c, name, 40)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
-							tag(c, pal, r.Version)
-						})
-						ui.Text(c, name).FontSize(11.5).TextColor(t.TextMuted).Selectable()
+					ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
+						tag(c, pal, r.Version)
 					})
 				})
 				prefRow(c, pal, "状态", "", func() {
@@ -308,7 +316,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 					})
 				})
 				if len(r.Capabilities) > 0 {
-					prefRow(c, pal, "权限", "安装时你确认过的能力。", func() {
+					prefRow(c, pal, "权限", "", func() {
 						ui.Column(c).Gap(7).Padding(4, 0, 0).Children(func() {
 							for _, cp := range r.Capabilities {
 								capLine(c, cp)
@@ -401,20 +409,6 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		}
 		s.pageLinkBar(c, pal, name, others, "插件详情")
 	})
-	// What the plugin (a market) asks to install or update waits on the
-	// user over its page, not scrolled away above the button clicked. A
-	// card asking for many capabilities scrolls in its own region, so its
-	// buttons stay reachable in a short window.
-	if s.plan != nil && s.planFrom == name {
-		ui.Column(c).Key("plan").Shrink(0).MaxHeightPercent(70).Children(func() {
-			ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
-				ui.Column(c).Padding(16, 40, 4).Children(func() {
-					// The width of the page's column under it (760 less its padding).
-					ui.Column(c).MaxWidth(680).Children(func() { s.planCard(c, pal, s.plan) })
-				})
-			})
-		})
-	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		col := ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(760)
 		if f.page.Layout == "wide" {

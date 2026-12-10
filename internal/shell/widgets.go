@@ -207,7 +207,9 @@ func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, a
 			ui.Icon(c, ic).Size(24, 24).TextColor(color)
 		})
 		ui.Text(c, title).Font(displayFont).FontSize(19).FontWeight(600).LetterSpacing(0.3)
-		ui.Text(c, body).FontSize(13).TextColor(t.TextMuted).MaxWidth(400).TextAlign(ui.Center).LineHeight(1.5)
+		if body != "" {
+			ui.Text(c, body).FontSize(13).TextColor(t.TextMuted).MaxWidth(400).TextAlign(ui.Center).LineHeight(1.5)
+		}
 		if action != nil {
 			ui.Row(c).Padding(10, 0, 0).Children(action)
 		}

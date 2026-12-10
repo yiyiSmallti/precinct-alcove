@@ -31,7 +31,7 @@ func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
 	}
 	dirty := strings.TrimSpace(s.prefs.soulDraft) != strings.TrimSpace(raw)
 
-	settingsGroup(c, pal, "身份与气质（SOUL.md）", func() {
+	settingsGroup(c, pal, "身份与气质", func() {
 		ui.Column(c).Padding(14, 16).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "当前名字："+s.agentName()).FontSize(13).FontWeight(600)
@@ -41,7 +41,6 @@ func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
 					tag(c, pal, "内置默认")
 				}
 			})
-			ui.Text(c, "所有个人工作区运行时（旧版运行时、Index、Pi、Codex）启动时都会注入这份 SOUL.md。顶部的 name 字段决定它的名字；组织工作区只会使用名字，不会把自定义正文发往组织网关。修改后从下一次启动的运行时生效。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
 			s.soulPresetRow(c, pal)
 			if ui.TextArea(c, &s.prefs.soulDraft).Label("SOUL.md").Font(pal.mono).FontSize(12.5).Lines(14, 26).Disabled(s.prefs.soulSaving).Changed() {
 				s.prefs.soulSaved = false
@@ -105,7 +104,7 @@ func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
 		})
 		for i, p := range personal.Presets {
 			if labels[i] == s.prefs.soulPreset {
-				ui.Text(c, p.Blurb+"。换上后正文整篇替换，学到的说话习惯和你自己起的名字保留，点保存才生效。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
+				ui.Text(c, p.Blurb).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
 			}
 		}
 	})

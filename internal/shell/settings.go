@@ -53,14 +53,14 @@ var zooms = []struct {
 func (s *Shell) settingsTabs() []struct{ label, about string } {
 	name := s.agentName()
 	return []struct{ label, about string }{
-		{"外观", "浅色或深色、主题色、代码字体、界面大小和思考强度控件的样式。"},
-		{"模型", "模型服务与密钥、任务用的模型，以及上下文压缩。"},
-		{"运行时", "默认运行时、已安装的运行时，以及正在运行的进程。"},
-		{"Agent", "这台电脑上装的编程 Agent：检测、一键安装与卸载。装好的 Agent 可以开会话，也可以在任务做到一半时接手。"},
-		{"插件", "已安装的插件：打开、重新启动或卸载，也可以从文件安装。在插件市场点安装或更新后，也在这里确认。"},
-		{"通用", "默认文件夹、更新与诊断。"},
-		{name, name + " 的名字与说话气质（SOUL.md），在所有运行时之间共用。"},
-		{"设备", "多设备端到端加密、直连与中继、身份认证绑定，以及跨设备远程控制。"},
+		{"外观", ""},
+		{"模型", ""},
+		{"运行时", ""},
+		{"Agent", ""},
+		{"插件", ""},
+		{"通用", ""},
+		{name, ""},
+		{"设备", ""},
 	}
 }
 
@@ -158,7 +158,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	s.listFonts()
 
 	settingsGroup(c, pal, "主题", func() {
-		prefRow(c, pal, "模式", "跟随系统时，窗口底和侧栏透出桌面；单独选浅色或深色时用纯色底。", func() {
+		prefRow(c, pal, "模式", "", func() {
 			ui.Row(c).Gap(12).Children(func() {
 				for _, m := range []struct{ id, label string }{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}} {
 					if modeCard(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
@@ -168,7 +168,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		})
-		prefRow(c, pal, "主题色", "主按钮、运行中的状态和链接用这个颜色，浅色和深色下会自动调到看得清的深浅。", func() {
+		prefRow(c, pal, "主题色", "", func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0).Children(func() {
 				cur := institutionHex(ap)
 				for i, in := range institutions {
@@ -193,7 +193,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	})
 
 	settingsGroup(c, pal, "文字", func() {
-		prefRow(c, pal, "代码字体", "工具调用的命令、参数和输出。", func() {
+		prefRow(c, pal, "代码字体", "", func() {
 			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
 				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, sysMono)
 			}
@@ -203,7 +203,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				s.setAppearance(ap)
 			}
 		})
-		prefRow(c, pal, "界面大小", "整个窗口的文字和间距一起缩放。", func() {
+		prefRow(c, pal, "界面大小", "", func() {
 			cur := 1
 			for i, z := range zooms {
 				if ap.Zoom == z.z || ap.Zoom == 0 && z.z == 1 {
@@ -234,10 +234,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 		// The looks side by side and at work, wider than a row's control
 		// leaves room for.
 		ui.Column(c).Padding(14, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Column(c).Gap(3).Children(func() {
-				ui.Text(c, "样式").FontSize(13)
-				ui.Text(c, "点开输入框上的模型按钮后，调思考强度用的控件。档位越高粒子越多、动得越快；系统打开「减少动态效果」时粒子静止。").FontSize(11.5).TextColor(t.TextMuted)
-			})
+			ui.Text(c, "样式").FontSize(13)
 			ui.Row(c).Gap(12).Wrap().Children(func() {
 				cur := effortStyleOf(ap)
 				for _, st := range effortStyles {
