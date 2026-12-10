@@ -84,6 +84,9 @@ func Parse(avatar string) (f Face, ok bool) {
 	return f, ok
 }
 
+// Index is Index's own face: she is not a bot, but she goes by a stone too.
+var Index = Face{"pebble", "amber"}
+
 // ForID is the face a bot without one gets: Mason's and Loom's for the
 // first-party bots, else one picked by its id, the same on every device.
 func ForID(id string) Face {
