@@ -427,6 +427,13 @@ func (s *Shell) panelCount(filter string) int {
 // panelBuiltinRow is one of the user's own tasks.
 func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow) {
 	t := c.Theme()
+	// The task's own menu (rename, pin, unread, copy, remove) lives on its
+	// row here: the sidebar no longer lists sessions.
+	v, tk := s.view(row.ws), (*taskView)(nil)
+	if v != nil {
+		tk = v.tasks[row.id]
+	}
+	renaming := tk != nil && s.renamingWS == row.ws && s.renamingID == row.id
 	card := ui.Row(c).Key("pb:"+row.ws+row.id).Padding(10, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(row.title).Transition(fade)
 	if card.Hovered() {
 		card.Background(pal.hover)
@@ -438,7 +445,11 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			ui.Icon(c, icTerminal).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 		}
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, row.title).FontSize(13).FontWeight(500).SingleLine()
+			if renaming {
+				s.taskRenameField(c, v, tk)
+			} else {
+				ui.Text(c, row.title).FontSize(13).FontWeight(500).SingleLine()
+			}
 			meta := row.wsName + " · " + s.panelExecutorLabel(row.runtime) + " · " + when(row.updated)
 			if row.term {
 				meta = row.wsName + " · 终端会话 · " + termsess.Title(row.program) + " · " + when(row.updated)
@@ -465,9 +476,14 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			tag(c, pal, wordReadOnly)
 		}
 	})
-	if card.Clicked() {
-		if v := s.view(row.ws); v != nil {
-			s.openTask(v, row.id)
+	if !renaming {
+		if v != nil && tk != nil {
+			card.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, false) })
+		}
+		if card.Clicked() {
+			if v := s.view(row.ws); v != nil {
+				s.openTask(v, row.id)
+			}
 		}
 	}
 }

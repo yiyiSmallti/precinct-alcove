@@ -121,7 +121,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.filesChip(c, pal, v, tk, ch)
 		s.homePanelToggle(c, pal, v)
 		s.browserToggle(c, pal, v)
-		more := iconButton(c, pal, icMore, "更多", false)
+		more := iconButton(c, pal, icMore, "更多操作", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
 			if tk.isTerminal() && s.showsHost() {
 				if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
