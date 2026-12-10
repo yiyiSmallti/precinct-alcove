@@ -2,8 +2,9 @@ name: testflight
 
 # Every merge to main that changes the phone app sends it to TestFlight as
 # AlcoveGO: built with the next build number, signed, uploaded, and once
-# Apple has processed it, added to the external group 公测 with what to test
-# (mobile/ios/what-to-test.txt) and submitted to beta app review. Only the
+# Apple has processed it, given what to test (mobile/ios/what-to-test.txt),
+# added to the internal group 内测, whose testers get it at once, and to the
+# external group 公测, and submitted to beta app review. Only the
 # first build of a version waits for Apple's review; later builds of the
 # same version reach the testers without one. Raise MARKETING_VERSION in
 # the Xcode project to start a new version.
@@ -41,7 +42,8 @@ concurrency:
 env:
   BUNDLE_ID: com.precinct.alcove.mobile
   TEAM_ID: 48MNNLZ7C3
-  GROUP: 公测
+  # Internal groups first: they need no review.
+  GROUPS: 内测,公测
 
 jobs:
   testflight:
@@ -113,7 +115,7 @@ jobs:
         env:
           VERSION: ${{ steps.number.outputs.version }}
           BUILD: ${{ steps.number.outputs.build }}
-        run: swift mobile/ios/scripts/asc.swift distribute "$BUNDLE_ID" "$VERSION" "$BUILD" "$GROUP" mobile/ios/what-to-test.txt
+        run: swift mobile/ios/scripts/asc.swift distribute "$BUNDLE_ID" "$VERSION" "$BUILD" "$GROUPS" mobile/ios/what-to-test.txt
       - name: Remove the API key
         if: always()
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"

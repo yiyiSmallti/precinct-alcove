@@ -2,11 +2,11 @@
 //
 //   swift asc.swift next-build <bundle id>
 //       prints one more than the highest build number uploaded for the app
-//   swift asc.swift distribute <bundle id> <version> <build> <group> <what to test file>
+//   swift asc.swift distribute <bundle id> <version> <build> <group,group…> <what to test file>
 //       waits until Apple has processed the build, writes what to test (in
 //       Simplified Chinese, the app's test information language), adds it
-//       to the external group and submits it to beta app review if it needs
-//       to be
+//       to the tester groups and, when one of them is external, submits it
+//       to beta app review if it needs to be
 //
 // The API key comes from ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_PATH (the
 // .p8 file App Store Connect gave). Only Foundation and CryptoKit, so it
@@ -87,7 +87,7 @@ func nextBuild(_ bundle: String) async throws {
     print(highest + 1)
 }
 
-func distribute(_ bundle: String, _ version: String, _ build: String, _ groupName: String, _ notesFile: String) async throws {
+func distribute(_ bundle: String, _ version: String, _ build: String, _ groupNames: [String], _ notesFile: String) async throws {
     let notes = try String(contentsOfFile: notesFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !notes.isEmpty else { throw Failure("\(notesFile) is empty; testers must be told what to test") }
     let app = try await appID(bundle)
@@ -125,14 +125,30 @@ func distribute(_ bundle: String, _ version: String, _ build: String, _ groupNam
         ])
     }
 
-    let groups = items(try await call("GET", "betaGroups", ["filter[app]": app, "filter[name]": groupName]))
-    guard let group = groups.first(where: { attrs($0)["name"] as? String == groupName }), let groupID = group["id"] as? String else {
-        throw Failure("AlcoveGO has no tester group named \(groupName)")
+    // Internal groups get the build at once; external ones once beta app
+    // review lets it through.
+    var anyExternal = false
+    for groupName in groupNames {
+        let groups = items(try await call("GET", "betaGroups", [
+            "filter[app]": app, "filter[name]": groupName,
+            "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds",
+        ]))
+        guard let group = groups.first(where: { attrs($0)["name"] as? String == groupName }), let groupID = group["id"] as? String else {
+            throw Failure("AlcoveGO has no tester group named \(groupName)")
+        }
+        let internalGroup = attrs(group)["isInternalGroup"] as? Bool ?? false
+        if !internalGroup { anyExternal = true }
+        if internalGroup, attrs(group)["hasAccessToAllBuilds"] as? Bool == true {
+            print("\(groupName) gets every build already")
+            continue
+        }
+        try await call("POST", "betaGroups/\(groupID)/relationships/builds", body: [
+            "data": [["type": "builds", "id": buildID]],
+        ])
+        print("added to \(groupName)")
     }
-    try await call("POST", "betaGroups/\(groupID)/relationships/builds", body: [
-        "data": [["type": "builds", "id": buildID]],
-    ])
-    print("added to \(groupName)")
+    guard anyExternal else { return }
+    let groupName = groupNames.joined(separator: ", ")
 
     let detail = try await call("GET", "builds/\(buildID)/buildBetaDetail")
     let external = attrs(detail["data"] as? JSON ?? [:])["externalBuildState"] as? String ?? ""
@@ -165,9 +181,9 @@ do {
     case "next-build" where args.count == 2:
         try await nextBuild(args[1])
     case "distribute" where args.count == 6:
-        try await distribute(args[1], args[2], args[3], args[4], args[5])
+        try await distribute(args[1], args[2], args[3], args[4].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }, args[5])
     default:
-        throw Failure("usage: asc.swift next-build <bundle id> | distribute <bundle id> <version> <build> <group> <what to test file>")
+        throw Failure("usage: asc.swift next-build <bundle id> | distribute <bundle id> <version> <build> <group,group…> <what to test file>")
     }
 } catch {
     FileHandle.standardError.write(Data("asc: \(error)\n".utf8))

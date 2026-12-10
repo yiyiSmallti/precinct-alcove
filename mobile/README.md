@@ -47,7 +47,7 @@ Xcode 不在 `/Applications` 时，先设置 `DEVELOPER_DIR=/path/to/Xcode.app/C
 
 ## 发 TestFlight
 
-不用做什么，合并到 `main` 就发：PR 改了 `mobile/` 时，`.github/workflows/testflight.yml` 在合并后打包（构建号取 App Store Connect 里已有的最大值加一）、签名、上传为 AlcoveGO（`com.precinct.alcove.mobile`，团队 48MNNLZ7C3），等 Apple 处理完，用 `ios/scripts/asc.swift` 写上测试内容（`ios/what-to-test.txt`）、加进外部测试组「公测」并提交 Beta 审核。同一版本只有第一个构建要等 Apple 审核，之后的构建处理完就推给测试员；要开一个新版本，在 PR 里改 Xcode 项目的 `MARKETING_VERSION`。PR 上它只用 GitHub 的 Xcode 试打包，不签名不上传；手动运行（`gh workflow run testflight.yml`）会签名但不上传。
+不用做什么，合并到 `main` 就发：PR 改了 `mobile/` 时，`.github/workflows/testflight.yml` 在合并后打包（构建号取 App Store Connect 里已有的最大值加一）、签名、上传为 AlcoveGO（`com.precinct.alcove.mobile`，团队 48MNNLZ7C3），等 Apple 处理完，用 `ios/scripts/asc.swift` 写上测试内容（`ios/what-to-test.txt`）、加进内部测试组「内测」（不用审核，几分钟后就能在 TestFlight 里更新）和外部测试组「公测」，并提交 Beta 审核。同一版本只有第一个构建要等 Apple 审核，之后的构建处理完就推给测试员；要开一个新版本，在 PR 里改 Xcode 项目的 `MARKETING_VERSION`。PR 上它只用 GitHub 的 Xcode 试打包，不签名不上传；手动运行（`gh workflow run testflight.yml`）会签名但不上传。
 
 签名用 Apple 云端管理的分发证书，不往 GitHub 放证书。用到的 Secrets 是一把 App Store Connect API 密钥（用户和访问 › 集成 › 团队密钥，角色要 Admin，云端签名需要）：`ASC_KEY_ID`、`ASC_ISSUER_ID`，以及 `.p8` 文件的内容 `ASC_KEY`。加密声明（`ITSAppUsesNonExemptEncryption = NO`）写在项目里，上传后不再问出口合规。
 
