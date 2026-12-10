@@ -97,6 +97,8 @@ git tag v<版本> origin/main && git push origin v<版本>
 
 `.github/workflows/release.yml` 接手其余的事：核对 tag 在 `main` 上、与 `mygo.json` 和 `CHANGELOG.md` 一致；在 macOS 上用 Developer ID 签名、公证，打两个 `.dmg` 与差量包、签更新清单，传进草稿；在 Linux 上用 NSIS 打 Windows 安装包传进同一个草稿；对照 `SHA256SUMS` 核对全部文件后发布；最后跑 `installer/mirror-legacy.sh` 镜像到老仓库。带 `-` 的版本（`0.2.0-rc.1`）发成预发布，不镜像。用到的 Secrets 见 workflow 文件开头：更新私钥 `MYGO_UPDATER_PRIVATE_KEY`、第一方插件私钥 `PRECINCT_SIGNING_KEY`、Developer ID 签名证书 `ALCOVE_SIGN_P12` 与其密码、公证用的 `ALCOVE_NOTARY_APPLE_ID` 与 App 专用密码 `ALCOVE_NOTARY_PASSWORD`、能写 `alcove-releases` 的 `ALCOVE_RELEASES_TOKEN`。
 
+手机端不跟桌面版本走：改了 `mobile/` 的合并由 `.github/workflows/testflight.yml` 发到 TestFlight，见 `mobile/README.md`「发 TestFlight」。
+
 发布后它成为本仓库的 latest，已装的应用下次检查就能看到；所以本仓库不要发别的 release，否则它会顶掉 latest，应用读不到更新清单。本机的 `ALCOVE_UPLOAD=1 installer/build.sh` 与 `installer/build-windows.sh` 仍可用来试打包，正式版本只走 CI。
 
 过渡期：0.1.1–0.1.5 只会去 `yiyiSmallti/alcove-releases` 找更新。`installer/mirror-legacy.sh` 把本仓库已发布的版本（含更新清单）原样复制到那里并发布；清单里的下载地址指向本仓库，老版本照它升级后就改从本仓库检查更新。必须先发布本仓库的版本再运行它，草稿里的文件匿名下载不到。差量包按本仓库已发布的清单生成，0.1.6 是这里的第一版，没有差量包，0.1.7 起恢复。等装着 0.1.5 及更早版本的用户很少了，就停止镜像。
