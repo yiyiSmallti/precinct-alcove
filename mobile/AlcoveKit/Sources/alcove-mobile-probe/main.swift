@@ -14,6 +14,8 @@
 //   alcove-mobile-probe --state DIR settings [--effort E] [--runtime KIND] [--compaction on|off] [--threshold N] [--each]
 //   alcove-mobile-probe --state DIR set-model --credential ID --model MODEL
 //   alcove-mobile-probe --state DIR set-context --credential ID --model MODEL --tokens N
+//   alcove-mobile-probe --state DIR term-input --workspace ID --session ID [--text T]... [--key K]... [--ctrl C]...
+//   alcove-mobile-probe --state DIR term-resume --workspace ID --session ID [--timeout SECONDS]
 import AlcoveKit
 import CryptoKit
 import Foundation
@@ -49,6 +51,21 @@ func option(_ name: String) -> String? {
     let v = args[i + 1]
     args.removeSubrange(i...(i + 1))
     return v
+}
+
+/// Every value of a repeatable option, in the order given.
+func options(_ name: String) -> [String] {
+    var out: [String] = []
+    while let v = option(name) { out.append(v) }
+    return out
+}
+
+/// Holds the first error a callback reports.
+final class FailureBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var err: Error?
+    func set(_ e: Error) { lock.lock(); if err == nil { err = e }; lock.unlock() }
+    func get() -> Error? { lock.lock(); defer { lock.unlock() }; return err }
 }
 
 guard let stateDir = option("--state") else { fail(ProbeError(message: "--state is required")) }
@@ -961,10 +978,65 @@ do {
         let questionCode = await rpcCodeOf {
             try await session.answerQuestion(requestID: "term-q-fake", answers: [QuestionAnswer(id: "0", selected: ["x"])])
         }
+        let inputCode = await rpcCodeOf {
+            try await session.terminalInput(workspaceID: ws, sessionID: sid, data: TerminalKey.enter.bytes)
+        }
+        let resumeCode = await rpcCodeOf { try await session.resumeTerminal(workspaceID: ws, sessionID: sid) }
         session.close()
         emit(["ok": true, "role": snap.role, "transcriptFound": tr.found,
               "watchText": screen.plainText, "sendCode": sendCode,
-              "cancelCode": cancelCode, "approveCode": approveCode, "questionCode": questionCode])
+              "cancelCode": cancelCode, "approveCode": approveCode, "questionCode": questionCode,
+              "inputCode": inputCode, "resumeCode": resumeCode])
+
+    case "term-input":
+        // Types into a terminal session as the phone's terminal view does:
+        // --text (line breaks become Enter), then --key (escape, tab, enter,
+        // up, ...) and --ctrl (a letter), each repeatable in that order, all
+        // through one TerminalInputQueue so they arrive in order.
+        guard let ws = option("--workspace"), let sid = option("--session") else {
+            throw ProbeError(message: "term-input needs --workspace and --session")
+        }
+        var chunks: [Data] = options("--text").map { TerminalKey.text($0) }
+        for name in options("--key") {
+            guard let k = TerminalKey(rawValue: name) else { throw ProbeError(message: "unknown key \(name)") }
+            chunks.append(k.bytes)
+        }
+        for c in options("--ctrl") {
+            guard let ch = c.first, let d = TerminalKey.control(ch) else { throw ProbeError(message: "no Ctrl-\(c)") }
+            chunks.append(d)
+        }
+        let session = try await connectFirst(local)
+        let failed = FailureBox()
+        let queue = TerminalInputQueue(send: { data in
+            try await session.terminalInput(workspaceID: ws, sessionID: sid, data: data)
+        }, onError: { failed.set($0) })
+        for c in chunks { await queue.enqueue(c) }
+        await queue.flush()
+        session.close()
+        if let e = failed.get() { throw e }
+        emit(["ok": true, "chunks": chunks.count])
+
+    case "term-resume":
+        // Opens again an exited terminal session, then waits (--timeout)
+        // for the snapshot to list it alive.
+        guard let ws = option("--workspace"), let sid = option("--session") else {
+            throw ProbeError(message: "term-resume needs --workspace and --session")
+        }
+        let timeout = Double(option("--timeout") ?? "20") ?? 20
+        let session = try await connectFirst(local)
+        try await session.resumeTerminal(workspaceID: ws, sessionID: sid)
+        var alive = false
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let snap = try await session.snapshot()
+            if snap.terminalSessions?.contains(where: { $0.sessionId == sid && $0.alive }) == true {
+                alive = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        session.close()
+        emit(["ok": true, "alive": alive])
 
     default:
         throw ProbeError(message: "unknown command \(command)")

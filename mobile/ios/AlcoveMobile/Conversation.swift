@@ -74,6 +74,7 @@ private struct Conversation: View {
     @State private var atBottom = true
     /// Set by sending: the list keeps up with the reply until you scroll.
     @State private var following = false
+    @State private var resuming = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -117,14 +118,27 @@ private struct Conversation: View {
                     }
                     if isTerminal, termInfo?.needsTerminal == true {
                         let detail = (termInfo?.why ?? "").isEmpty ? nil : termInfo?.why
-                        Banner(tone: .waiting, text: "需要在电脑终端里操作", detail: detail) {
-                            Button("看终端画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                        Banner(tone: .waiting, text: model.readOnly ? "需要在电脑终端里操作" : "需要在终端里操作", detail: detail) {
+                            Button(model.readOnly ? "看终端画面" : "去终端操作") { showTerminal = true }.buttonStyle(.pc(.secondary))
                         }
                     }
                     if isTerminal, !termAlive {
                         let code = taskMeta?.terminal?.exitCode ?? 0
-                        let msg = code > 0 ? "程序已退出（退出码 \(code)），可在电脑上点「继续」重开。" : "程序已退出，可在电脑上点「继续」重开。"
+                        let canResume = model.online && !model.readOnly
+                        let how = canResume ? "点「继续」重开。" : "可在电脑上点「继续」重开。"
+                        let msg = code > 0 ? "程序已退出（退出码 \(code)），\(how)" : "程序已退出，\(how)"
                         Banner(tone: .quiet, text: msg) {
+                            if canResume {
+                                Button(resuming ? "正在重开…" : "继续") {
+                                    resuming = true
+                                    Task {
+                                        await model.resumeTerminal(workspace: transcript.workspaceID, session: transcript.sessionID)
+                                        resuming = false
+                                    }
+                                }
+                                .buttonStyle(.pc(.primary))
+                                .disabled(resuming)
+                            }
                             if termInfo?.hasHistory == true {
                                 Button("看最后画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
                             }

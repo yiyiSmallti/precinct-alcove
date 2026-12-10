@@ -239,11 +239,11 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
 		}
-		ht, ok := a.Terminals.(*HostTerminals)
+		tc, ok := a.Terminals.(TerminalController)
 		if !ok {
-			return nil, true, errors.New("这台设备的终端会话由窗口开")
+			return nil, true, errors.New("这台设备不能从别的设备打开终端会话")
 		}
-		if err := ht.Resume(ctx, req.WorkspaceID, req.SessionID); err != nil {
+		if err := tc.RemoteTerminalResume(ctx, req.WorkspaceID, req.SessionID); err != nil {
 			return nil, true, err
 		}
 		return map[string]bool{"ok": true}, true, nil
@@ -252,11 +252,17 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
 		}
-		ht, ok := a.Terminals.(*HostTerminals)
-		if !ok {
-			return nil, true, errors.New("这台设备的终端会话由窗口开")
+		if len(req.Data) == 0 {
+			return map[string]bool{"ok": true}, true, nil
 		}
-		return map[string]bool{"ok": true}, true, ht.Input(req.SessionID, req.Data)
+		if len(req.Data) > maxTerminalInput {
+			return bad(fmt.Errorf("一次输入不能超过 %d KB", maxTerminalInput>>10))
+		}
+		tc, ok := a.Terminals.(TerminalController)
+		if !ok {
+			return nil, true, errors.New("这台设备不能从别的设备输入终端")
+		}
+		return map[string]bool{"ok": true}, true, tc.RemoteTerminalInput(req.WorkspaceID, req.SessionID, req.Data)
 	case mesh.MethodTerminalStart:
 		var req mesh.TerminalStartRequest
 		if err := json.Unmarshal(params, &req); err != nil {

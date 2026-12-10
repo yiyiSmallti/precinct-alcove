@@ -89,6 +89,7 @@ struct TerminalMirrorView: View {
     var unreadable: String?
     @State private var mirror: TerminalMirrorState?
     @State private var copied = false
+    @State private var resuming = false
 
     private static let surfaceBg = Color(red: 0.086, green: 0.094, blue: 0.114)
     private static let surfaceFg = Color(red: 0.90, green: 0.91, blue: 0.93)
@@ -149,6 +150,11 @@ struct TerminalMirrorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            if canType {
+                TerminalInputBar { data in
+                    model.typeIntoTerminal(workspace: workspace, session: session, data)
+                }
+            }
             footer
         }
         .accessibilityIdentifier("terminal-mirror-view")
@@ -160,6 +166,9 @@ struct TerminalMirrorView: View {
         }
     }
 
+    /// Keys go to the program only while it runs and this phone may act.
+    private var canType: Bool { model.online && !model.readOnly && mirror?.alive == true }
+
     @ViewBuilder
     private var footer: some View {
         let liveOnline = model.online && mirror?.alive == true
@@ -167,7 +176,7 @@ struct TerminalMirrorView: View {
             Circle()
                 .fill(liveOnline ? Pc.done : Pc.ink3)
                 .frame(width: 7, height: 7)
-            Text(!model.online ? "连接已断开，重连后将自动刷新画面" : mirror?.alive == true ? "终端原样画面（只看）" : "程序已退出，显示最后的终端内容")
+            Text(!model.online ? "连接已断开，重连后将自动刷新画面" : mirror?.alive == true ? (model.readOnly ? "终端原样画面（只读）" : "终端原样画面") : "程序已退出，显示最后的终端内容")
                 .font(.caption)
                 .foregroundStyle(Self.surfaceFg.opacity(0.75))
                 .lineLimit(1)
@@ -177,6 +186,22 @@ struct TerminalMirrorView: View {
                     .foregroundStyle(Self.surfaceFg.opacity(0.45))
             }
             Spacer(minLength: 4)
+            if let mirror, !mirror.alive, !mirror.loading, model.online, !model.readOnly {
+                Button {
+                    resuming = true
+                    Task {
+                        await model.resumeTerminal(workspace: workspace, session: session)
+                        resuming = false
+                    }
+                } label: {
+                    Label("继续", systemImage: "play.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Self.surfaceFg)
+                }
+                .buttonStyle(.plain)
+                .disabled(resuming)
+                .accessibilityIdentifier("terminal-resume")
+            }
             if let mirror, !mirror.screen.plainText.isEmpty {
                 Button {
                     UIPasteboard.general.string = mirror.screen.plainText
@@ -249,5 +274,97 @@ struct TerminalMirrorView: View {
             let gray = Double(8 + (i - 232) * 10) / 255
             return Color(red: gray, green: gray, blue: gray)
         }
+    }
+}
+
+/// Typing into a terminal from the phone: a line of text sent with Return
+/// (an empty line sends Return alone, as "press any key" prompts want), and
+/// the keys a phone keyboard lacks.
+struct TerminalInputBar: View {
+    var send: (Data) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private static let bg = Color(red: 0.12, green: 0.13, blue: 0.16)
+    private static let keyBg = Color(red: 0.20, green: 0.21, blue: 0.25)
+    private static let fg = Color(red: 0.90, green: 0.91, blue: 0.93)
+    private static let ctrlLetters: [Character] = ["C", "D", "Z", "L", "R", "A", "E", "U", "W", "K"]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    key("Esc", .escape)
+                    key("Tab", .tab)
+                    Menu {
+                        ForEach(Self.ctrlLetters, id: \.self) { c in
+                            Button("Ctrl-\(String(c))") {
+                                if let d = TerminalKey.control(c) { send(d) }
+                            }
+                        }
+                    } label: {
+                        keyLabel("Ctrl")
+                    }
+                    .accessibilityLabel("Ctrl 组合键")
+                    key("↑", .up, label: "上")
+                    key("↓", .down, label: "下")
+                    key("←", .left, label: "左")
+                    key("→", .right, label: "右")
+                    key("⌫", .backspace, label: "退格")
+                    key("PgUp", .pageUp)
+                    key("PgDn", .pageDown)
+                }
+                .padding(.horizontal, 14)
+            }
+            HStack(spacing: 8) {
+                TextField("", text: $text, prompt: Text("输入后按回车发送").foregroundStyle(Self.fg.opacity(0.4)))
+                    .font(.system(size: 14, design: .monospaced))
+                    .foregroundStyle(Self.fg)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.send)
+                    .focused($focused)
+                    .onSubmit(submit)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Self.keyBg, in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityIdentifier("terminal-input")
+                Button(action: submit) {
+                    Image(systemName: "return")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Self.fg)
+                        .frame(width: 38, height: 36)
+                        .background(Self.keyBg, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("回车")
+            }
+            .padding(.horizontal, 14)
+        }
+        .padding(.vertical, 8)
+        .background(Self.bg)
+    }
+
+    private func submit() {
+        var data = TerminalKey.text(text)
+        data.append(TerminalKey.enter.bytes)
+        send(data)
+        text = ""
+        focused = true
+    }
+
+    private func key(_ title: String, _ k: TerminalKey, label: String? = nil) -> some View {
+        Button { send(k.bytes) } label: { keyLabel(title) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label ?? title)
+    }
+
+    private func keyLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .medium, design: .monospaced))
+            .foregroundStyle(Self.fg)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 36, minHeight: 30)
+            .background(Self.keyBg, in: RoundedRectangle(cornerRadius: 6))
     }
 }
