@@ -128,14 +128,17 @@ struct ConversationItemView: View {
     }
 }
 
-/// The agent's name at the start of its turn, with Index's particle mark.
+/// The agent's name at the start of its turn, with its picture as the
+/// desktop shows it.
 private struct AgentHeader: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.chatAgent) private var chatAgent
     var name: String
     var phase: IndexMark.Phase
 
     var body: some View {
         HStack(spacing: 4) {
-            IndexMark(phase: phase, size: 24).padding(.leading, -4)
+            AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 22)
             Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
             if phase == .waiting {
                 Text("等你确认").font(.caption).foregroundStyle(Pc.wait)
