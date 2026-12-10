@@ -216,6 +216,25 @@ func activity(v *wsView) (running, waiting int) {
 	return running, waiting
 }
 
+// indexWork counts Index's own work: the tasks she runs that are at work,
+// and those waiting on the user.
+func (s *Shell) indexWork() (running, waiting int) {
+	for _, v := range s.views {
+		for _, tk := range v.tasks {
+			if !onIndex(tk) {
+				continue
+			}
+			switch {
+			case v.waiting(tk):
+				waiting++
+			case tk.session.Running() || tk.starting:
+				running++
+			}
+		}
+	}
+	return running, waiting
+}
+
 // treeOpen reports whether a workspace lists its tasks.
 func (s *Shell) treeOpen(v *wsView) bool {
 	if open, ok := s.wsOpen[v.ws.ID]; ok {
@@ -506,9 +525,16 @@ func (s *Shell) assistantSection(c *ui.Context, pal *palette) {
 		for _, n := range as {
 			// The assistant's own pages belong to it too.
 			own := s.page == n.page || strings.HasPrefix(s.page, pageView+strings.TrimPrefix(n.page, pageInbox)+"#")
+			// Index's row counts her own tasks, as the bots' count their
+			// cards.
+			index := s.assistantPlugin() != "" && n.page == pageInbox+s.assistantPlugin()
 			if listRow(c, pal, n.page, n.title, own, func() {
 				avatar(c, n.avatar, 20)
 				ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
+				if index {
+					running, waiting := s.indexWork()
+					workTag(c, pal, running, waiting)
+				}
 				unreadTag(c, pal, s.unread(strings.TrimPrefix(n.page, pageInbox)))
 			}) {
 				s.page = n.page

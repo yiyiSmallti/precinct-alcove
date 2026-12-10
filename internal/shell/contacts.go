@@ -164,9 +164,10 @@ func contactPresence(ct app.Contact) (mark, string) {
 }
 
 // contactRow is a contact in the sidebar's 助手: its picture with its state
-// on it, its name and unread count.
+// on it, its name, how much of its work is going, and unread count.
 func (s *Shell) contactRow(c *ui.Context, pal *palette, ct app.Contact) {
 	page := botPage(ct.Home, ct.ID)
+	waiting, running := s.botWork(ct)
 	if listRow(c, pal, page, ct.Name, s.page == page, func() {
 		ui.Box(c).Size(20, 20).Shrink(0).Children(func() {
 			s.botFace(c, ct, 20)
@@ -182,10 +183,70 @@ func (s *Shell) contactRow(c *ui.Context, pal *palette, ct app.Contact) {
 		if ct.Source == bots.SourceOrg || strings.HasPrefix(ct.ID, "org:") {
 			tag(c, pal, "组织")
 		}
+		workTag(c, pal, len(running), len(waiting))
 		unreadTag(c, pal, ct.Unread)
 	}) {
 		s.openBot(ct)
 	}
+}
+
+// botWork is a bot's cards that are still going: the ones waiting on the
+// user, and the ones at work. A card counts wherever it is listed, a
+// workspace's among them: it is the bot's work all the same.
+func (s *Shell) botWork(ct app.Contact) (waiting, running []app.BoardItem) {
+	for _, it := range s.bots.board {
+		if it.ReadOnly || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
+			continue
+		}
+		switch panelTaskMark(it.State) {
+		case markWait:
+			waiting = append(waiting, it)
+		case markRun:
+			running = append(running, it)
+		}
+	}
+	return waiting, running
+}
+
+// workTag is how much of a bot's work is going, at the end of its row: 等你
+// while one of its cards waits on the user (what needs the user comes
+// first), else how many are at work. Nothing while it has none.
+func workTag(c *ui.Context, pal *palette, running, waiting int) {
+	switch {
+	case waiting > 0:
+		ui.Text(c, wordWaits).FontSize(11).FontWeight(500).TextColor(markColor(c, pal, markWait)).Shrink(0)
+	case running > 0:
+		ui.Text(c, fmt.Sprintf("%d %s", running, wordAtWork)).FontSize(11).FontWeight(500).
+			FontFeatures("tnum").TextColor(markColor(c, pal, markRun)).Shrink(0)
+	}
+}
+
+// botDoing is 正在做 over a bot's conversation: the cards it has still
+// going, those waiting on the user first, each as the task page lists it.
+// Nothing is drawn while it has none.
+func (s *Shell) botDoing(c *ui.Context, pal *palette, ct app.Contact) {
+	waiting, running := s.botWork(ct)
+	cards := append(append([]app.BoardItem{}, waiting...), running...)
+	if len(cards) == 0 {
+		return
+	}
+	t := c.Theme()
+	ui.Column(c).Key("doing").Shrink(0).Padding(0, 32).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Padding(16, 0, 0).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+				ui.Text(c, "正在做").FontSize(13).FontWeight(600)
+				ui.Text(c, fmt.Sprint(len(cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+			})
+			cardBox(c, pal, cardPlain).Clip().Children(func() {
+				// The last row's hairline goes under the box's own edge.
+				ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+					for _, it := range cards {
+						s.botCardRow(c, pal, it)
+					}
+				})
+			})
+		})
+	})
 }
 
 // botView is a bot's conversation: who it is and what it is doing, the
@@ -241,6 +302,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		ui.Spacer(c)
 		status(c, pal, m, presence)
 	})
+	s.botDoing(c, pal, ct)
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 32, 32).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {

@@ -321,7 +321,8 @@ func (s *Shell) boardMap(c *ui.Context, pal *palette, agents []boardAgent, works
 		key: "you", w: boardYouW, h: boardYouH, kind: cardPlain,
 		body: func() {
 			ui.Text(c, "你").FontSize(13).FontWeight(600).SingleLine()
-			ui.Text(c, fmt.Sprintf("交代了 %d 件事", len(works))).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			// The node is narrow: 交代了 N 件, never the whole count.
+			ui.Text(c, fmt.Sprintf("%d 件", len(works))).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		},
 	}}
 	for _, a := range agents {
