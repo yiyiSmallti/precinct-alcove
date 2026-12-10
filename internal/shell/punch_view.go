@@ -103,30 +103,40 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 				})
 			})
 		}
-		if st.Enabled {
-			prefRow(c, pal, "协调服务地址", "", func() {
-				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						textField(c, pal, &s.remote.punchURLInput, btnS, true).Placeholder(mesh.DefaultSignalURL + "（留空用默认）").Grow(1)
-						if smallButton(c, btnSecondary, "保存").Clicked() {
-							u := strings.TrimSpace(s.remote.punchURLInput)
-							if u != "" && !mesh.ValidSignalURL(u) {
-								s.remote.punchMsg = "地址要以 wss:// 开头，比如 " + mesh.DefaultSignalURL
-							} else {
-								st := s.settings
-								st.Remote.SignalURL = u
-								s.settings = st
-								s.saveSettings(st)
-								s.remote.punchMsg = "已保存"
-							}
-						}
-					})
-					if s.remote.punchMsg != "" {
-						ui.Text(c, s.remote.punchMsg).FontSize(12).TextColor(t.TextMuted)
+	})
+}
+
+func (s *Shell) punchAdvancedRow(c *ui.Context, pal *palette, m *mesh.Manager) {
+	t := c.Theme()
+	st := m.PunchStatus()
+	if !st.Enabled {
+		return
+	}
+	if !s.remote.punchURLLoaded {
+		s.remote.punchURLInput = s.settings.Remote.SignalURL
+		s.remote.punchURLLoaded = true
+	}
+	prefRow(c, pal, "协调服务地址", "", func() {
+		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				textField(c, pal, &s.remote.punchURLInput, btnS, true).Placeholder(mesh.DefaultSignalURL + "（留空用默认）").Grow(1)
+				if smallButton(c, btnSecondary, "保存").Clicked() {
+					u := strings.TrimSpace(s.remote.punchURLInput)
+					if u != "" && !mesh.ValidSignalURL(u) {
+						s.remote.punchMsg = "地址要以 wss:// 开头，比如 " + mesh.DefaultSignalURL
+					} else {
+						st := s.settings
+						st.Remote.SignalURL = u
+						s.settings = st
+						s.saveSettings(st)
+						s.remote.punchMsg = "已保存"
 					}
-				})
+				}
 			})
-		}
+			if s.remote.punchMsg != "" {
+				ui.Text(c, s.remote.punchMsg).FontSize(12).TextColor(t.TextMuted)
+			}
+		})
 	})
 }
 

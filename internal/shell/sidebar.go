@@ -122,6 +122,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			s.page = PageSettings
 			if asking {
 				s.prefs.tab = tabPlugins
+				s.setSectionOpen("other:plugins", true)
 			}
 		}
 	})

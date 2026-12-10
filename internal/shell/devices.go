@@ -1379,40 +1379,74 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
-	// 2. Network relay.
-	settingsGroup(c, pal, "网络中继", func() {
-		status := ""
-		if addr := m.RelayAddr(); addr != "" {
-			if m.RelayConnected() {
-				status = "已连接"
-			} else {
-				status = "连接中…"
-			}
-		}
-		prefRow(c, pal, "中继地址", status, func() {
-			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					textField(c, pal, &s.remote.relayInput, btnS, true).Placeholder("relay.example.com:9443（留空仅直连）").Grow(1)
-					if smallButton(c, btnSecondary, "保存").Clicked() {
-						st := s.settings
-						st.Remote.RelayAddr = strings.TrimSpace(s.remote.relayInput)
-						s.settings = st
-						s.remote.relayMsg = "已保存"
-						s.saveSettings(st)
-					}
-				})
-				if s.remote.relayMsg != "" {
-					ui.Text(c, s.remote.relayMsg).FontSize(12).TextColor(t.TextMuted)
-				}
-			})
-		})
-	})
-
-	// 3. Hole punching through the signaling service (opt-in).
+	// 2. Hole punching through the signaling service (opt-in).
 	s.punchSettings(c, pal, m)
 
-	// 4. One-time pairing code.
-	settingsGroup(c, pal, "快速配对", func() {
+	// 3. Trusted peers list (moved up since it's the most frequently inspected).
+	settingsGroup(c, pal, "已信任设备", func() {
+		if len(s.remote.peers) == 0 {
+			ui.Text(c, "暂无已信任设备").FontSize(13).TextColor(t.TextMuted).Padding(12, 16)
+			return
+		}
+		for _, ps := range s.remote.peers {
+			ps := ps
+			p := ps.Peer
+			stateText := "未连接"
+			if ps.Connected {
+				stateText = "已连接 · " + transportLabel(ps.Transport)
+			} else if ps.Inbound {
+				stateText = "正在控制本机"
+			}
+			name := p.DeviceName
+			if p.ControllerOnly {
+				name += "（手机）"
+			}
+			roleText := "完全控制"
+			nextRole := mesh.RoleReadOnly
+			nextRoleLabel := "改为只读"
+			if p.Role == mesh.RoleReadOnly {
+				roleText = "只读"
+				nextRole = mesh.RoleFull
+				nextRoleLabel = "改为完全控制"
+			}
+			desc := fmt.Sprintf("%s · %s", stateText, roleText)
+			if p.AccountGranted {
+				desc += " · 已交给它我的账号，它能直接连同一账号的其他电脑"
+			}
+			prefRow(c, pal, name, desc, func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					if !p.ControllerOnly && smallButton(c, btnSecondary, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {
+						s.switchToDeviceLocked(p.DeviceID)
+					}
+					if p.ControllerOnly && m.AccountBinding() != nil {
+						label, on := "把我的账号给这部手机", true
+						if p.AccountGranted {
+							label, on = "收回账号", false
+						}
+						if smallButton(c, btnSecondary, label).Key("grant:" + p.DeviceID).Clicked() {
+							_ = m.GrantAccount(p.DeviceID, on)
+							s.refreshPeers()
+						}
+					}
+					if button(c, btnSecondary, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {
+						_ = m.SetPeerRole(p.DeviceID, nextRole)
+						s.refreshPeers()
+					}
+					if removalButton(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
+						if s.remote.activeID == p.DeviceID {
+							s.switchToDeviceLocked("")
+						}
+						_ = m.RevokePeer(p.DeviceID)
+						s.refreshPeers()
+					}
+				})
+			})
+		}
+	})
+
+	// 4. One-time pairing code (collapsed until needed).
+	pairOpen := s.remote.pairCode != "" || s.remote.pairBusy || s.remote.pairErr != "" || s.remote.pairMsg != ""
+	s.collapsibleGroup(c, pal, "devices:pair", "快速配对", "生成或输入配对码", pairOpen, func() {
 		prefRow(c, pal, "生成本机配对码", "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1476,9 +1510,14 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
-	// 5. Identity Provider Binding (Email OTP / GitHub / Google + Enterprise OIDC).
-	settingsGroup(c, pal, "账号绑定", func() {
-		binding := m.AccountBinding()
+	// 5. Identity Provider Binding (collapsed until needed).
+	binding := m.AccountBinding()
+	authSummary := "未绑定"
+	if binding != nil {
+		authSummary = binding.Display
+	}
+	authOpen := s.remote.authBusy || s.remote.authErr != "" || s.remote.authMsg != "" || s.remote.authEmailSending || !s.remote.authEmailSentUntil.IsZero()
+	s.collapsibleGroup(c, pal, "devices:auth", "账号绑定", authSummary, authOpen, func() {
 		if binding != nil {
 			prefRow(c, pal, "已绑定账号", binding.Provider, func() {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
@@ -1744,66 +1783,42 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		}
 	})
 
-	// 5. Trusted peers list.
-	settingsGroup(c, pal, "已信任设备", func() {
-		if len(s.remote.peers) == 0 {
-			ui.Text(c, "暂无已信任设备").FontSize(13).TextColor(t.TextMuted).Padding(12, 16)
-			return
+	// 6. Advanced network settings (relay & custom signaling URL).
+	netSummary := "默认直连"
+	if addr := m.RelayAddr(); addr != "" {
+		if m.RelayConnected() {
+			netSummary = "中继已连接"
+		} else {
+			netSummary = "中继连接中…"
 		}
-		for _, ps := range s.remote.peers {
-			ps := ps
-			p := ps.Peer
-			stateText := "未连接"
-			if ps.Connected {
-				stateText = "已连接 · " + transportLabel(ps.Transport)
-			} else if ps.Inbound {
-				stateText = "正在控制本机"
+	}
+	s.collapsibleGroup(c, pal, "devices:network", "网络高级设置", netSummary, false, func() {
+		status := ""
+		if addr := m.RelayAddr(); addr != "" {
+			if m.RelayConnected() {
+				status = "已连接"
+			} else {
+				status = "连接中…"
 			}
-			name := p.DeviceName
-			if p.ControllerOnly {
-				name += "（手机）"
-			}
-			roleText := "完全控制"
-			nextRole := mesh.RoleReadOnly
-			nextRoleLabel := "改为只读"
-			if p.Role == mesh.RoleReadOnly {
-				roleText = "只读"
-				nextRole = mesh.RoleFull
-				nextRoleLabel = "改为完全控制"
-			}
-			desc := fmt.Sprintf("%s · %s", stateText, roleText)
-			if p.AccountGranted {
-				desc += " · 已交给它我的账号，它能直接连同一账号的其他电脑"
-			}
-			prefRow(c, pal, name, desc, func() {
+		}
+		prefRow(c, pal, "中继地址", status, func() {
+			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if !p.ControllerOnly && smallButton(c, btnSecondary, "切换到此设备").Key("sw:"+p.DeviceID).Clicked() {
-						s.switchToDeviceLocked(p.DeviceID)
-					}
-					if p.ControllerOnly && m.AccountBinding() != nil {
-						label, on := "把我的账号给这部手机", true
-						if p.AccountGranted {
-							label, on = "收回账号", false
-						}
-						if smallButton(c, btnSecondary, label).Key("grant:" + p.DeviceID).Clicked() {
-							_ = m.GrantAccount(p.DeviceID, on)
-							s.refreshPeers()
-						}
-					}
-					if button(c, btnSecondary, nextRoleLabel).Key("role:" + p.DeviceID).Clicked() {
-						_ = m.SetPeerRole(p.DeviceID, nextRole)
-						s.refreshPeers()
-					}
-					if removalButton(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
-						if s.remote.activeID == p.DeviceID {
-							s.switchToDeviceLocked("")
-						}
-						_ = m.RevokePeer(p.DeviceID)
-						s.refreshPeers()
+					textField(c, pal, &s.remote.relayInput, btnS, true).Placeholder("relay.example.com:9443（留空仅直连）").Grow(1)
+					if smallButton(c, btnSecondary, "保存").Clicked() {
+						st := s.settings
+						st.Remote.RelayAddr = strings.TrimSpace(s.remote.relayInput)
+						s.settings = st
+						s.remote.relayMsg = "已保存"
+						s.saveSettings(st)
 					}
 				})
+				if s.remote.relayMsg != "" {
+					ui.Text(c, s.remote.relayMsg).FontSize(12).TextColor(t.TextMuted)
+				}
 			})
-		}
+		})
+		s.punchAdvancedRow(c, pal, m)
 	})
 }
 

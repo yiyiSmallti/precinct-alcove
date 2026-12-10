@@ -140,7 +140,7 @@ func TestSettingsAddCredential(t *testing.T) {
 	}
 	// The window the listing states replaces the catalog's 1M for this
 	// credential; the model it does not state one for keeps the catalog's.
-	if !tt.HasText("上下文 96K · 可调思考强度") || !tt.HasText("上下文 1M · 可调思考强度") {
+	if !tt.HasText("96K · 思考：关闭/低/高/极限") || !tt.HasText("1M · 思考：关闭/低/高/极限") {
 		t.Errorf("reported window not shown: %v", tt.Texts())
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
@@ -67,13 +68,24 @@ func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
 		return nil, err
 	}
 	windows := map[string]int{}
-	for m, n := range models {
-		if n > 0 {
-			windows[m] = n
+	efforts := map[string][]string{}
+	for m, info := range models {
+		if info.window > 0 {
+			windows[m] = info.window
+		}
+		if info.hasEfforts {
+			if info.efforts == nil {
+				efforts[m] = []string{}
+			} else {
+				efforts[m] = info.efforts
+			}
 		}
 	}
 	if len(windows) == 0 {
 		windows = nil
+	}
+	if len(efforts) == 0 {
+		efforts = nil
 	}
 	// Load again under the lock: a pick or a cap may have changed while the
 	// request was out, or the credential may be gone.
@@ -87,8 +99,16 @@ func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
 	if i < 0 {
 		return nil, fmt.Errorf("no credential %s", id)
 	}
+	changed := false
 	if !maps.Equal(all[i].ReportedContext, windows) {
 		all[i].ReportedContext = windows
+		changed = true
+	}
+	if !effortsMapEqual(all[i].ReportedEfforts, efforts) {
+		all[i].ReportedEfforts = efforts
+		changed = true
+	}
+	if changed {
 		if err := fsutil.WriteJSON(s.Path, all, 0o600); err != nil {
 			return nil, err
 		}
@@ -96,20 +116,115 @@ func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
 	return slices.Sorted(maps.Keys(models)), nil
 }
 
+func effortsMapEqual(a, b map[string][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !slices.Equal(va, vb) {
+			return false
+		}
+	}
+	return true
+}
+
+type remoteModelInfo struct {
+	window     int
+	efforts    []string
+	hasEfforts bool
+}
+
 // modelCard is one entry of an OpenAI- or Anthropic-style list. Services
 // that state a window put it under one of these names; a field that is
 // missing or malformed leaves the model listed without a window.
 type modelCard struct {
-	ID               string          `json:"id"`
-	ContextWindow    json.RawMessage `json:"context_window"`
-	CamelWindow      json.RawMessage `json:"contextWindow"`
-	ContextLength    json.RawMessage `json:"context_length"`
-	MaxModelLen      json.RawMessage `json:"max_model_len"`
-	MaxContextLength json.RawMessage `json:"max_context_length"`
-	MaxInputTokens   json.RawMessage `json:"max_input_tokens"`
-	Limit            struct {
+	ID                       string             `json:"id"`
+	ContextWindow            json.RawMessage    `json:"context_window"`
+	CamelWindow              json.RawMessage    `json:"contextWindow"`
+	ContextLength            json.RawMessage    `json:"context_length"`
+	MaxModelLen              json.RawMessage    `json:"max_model_len"`
+	MaxContextLength         json.RawMessage    `json:"max_context_length"`
+	MaxInputTokens           json.RawMessage    `json:"max_input_tokens"`
+	Reasoning                *bool              `json:"reasoning"`
+	ReasoningLevels          json.RawMessage    `json:"reasoning_levels"`
+	ThinkingLevels           json.RawMessage    `json:"thinking_levels"`
+	ReasoningEfforts         json.RawMessage    `json:"reasoning_efforts"`
+	SupportedReasoningLevels json.RawMessage    `json:"supported_reasoning_levels"`
+	ThinkingLevelMap         map[string]*string `json:"thinkingLevelMap"`
+	Limit                    struct {
 		Context json.RawMessage `json:"context"`
 	} `json:"limit"`
+}
+
+func parseCardEfforts(m modelCard) ([]string, bool) {
+	// 1. Explicit string array fields (Magpie reasoning_levels, thinking_levels, reasoning_efforts).
+	for _, raw := range []json.RawMessage{m.ReasoningLevels, m.ThinkingLevels, m.ReasoningEfforts} {
+		if len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		var list []string
+		if json.Unmarshal(raw, &list) == nil {
+			norm := catalog.NormalizeEfforts(list)
+			if norm == nil {
+				return []string{}, true
+			}
+			return norm, true
+		}
+	}
+	// 2. Structured array: supported_reasoning_levels: [{"effort": "low"}, ...] or ["low", ...].
+	if len(m.SupportedReasoningLevels) > 0 && string(m.SupportedReasoningLevels) != "null" {
+		var objs []struct {
+			Effort string `json:"effort"`
+			Level  string `json:"level"`
+			ID     string `json:"id"`
+		}
+		if json.Unmarshal(m.SupportedReasoningLevels, &objs) == nil {
+			var list []string
+			for _, o := range objs {
+				switch {
+				case o.Effort != "":
+					list = append(list, o.Effort)
+				case o.Level != "":
+					list = append(list, o.Level)
+				case o.ID != "":
+					list = append(list, o.ID)
+				}
+			}
+			norm := catalog.NormalizeEfforts(list)
+			if norm == nil {
+				return []string{}, true
+			}
+			return norm, true
+		}
+		var list []string
+		if json.Unmarshal(m.SupportedReasoningLevels, &list) == nil {
+			norm := catalog.NormalizeEfforts(list)
+			if norm == nil {
+				return []string{}, true
+			}
+			return norm, true
+		}
+	}
+	// 3. pi-ai style thinkingLevelMap: {"off": null, "low": "low", ...}.
+	if len(m.ThinkingLevelMap) > 0 {
+		var list []string
+		for k, v := range m.ThinkingLevelMap {
+			if v != nil {
+				list = append(list, k)
+			}
+		}
+		norm := catalog.NormalizeEfforts(list)
+		if norm == nil {
+			return []string{}, true
+		}
+		return norm, true
+	}
+	// 4. Explicit reasoning: false means no reasoning effort control.
+	if m.Reasoning != nil && !*m.Reasoning {
+		return []string{}, true
+	}
+	return nil, false
 }
 
 // tokenLimit is the first of fields that is a positive token count, or 0.
@@ -124,8 +239,8 @@ func tokenLimit(fields ...json.RawMessage) int {
 }
 
 // listModels is the models c's service lists for key, each with the window
-// the list states for it (0: none).
-func listModels(ctx context.Context, c Credential, key string) (map[string]int, error) {
+// and reasoning efforts the list states for it.
+func listModels(ctx context.Context, c Credential, key string) (map[string]remoteModelInfo, error) {
 	base, how, ok := listing(c)
 	if !ok {
 		return nil, errors.New("this service does not list its models")
@@ -197,17 +312,24 @@ func listModels(ctx context.Context, c Credential, key string) (map[string]int, 
 	if list.Data == nil && list.Models == nil {
 		return nil, errors.New("the service's answer has no model list")
 	}
-	out := map[string]int{}
+	out := map[string]remoteModelInfo{}
 	for _, m := range list.Data {
 		if m.ID != "" {
-			out[m.ID] = tokenLimit(m.MaxModelLen, m.ContextWindow, m.CamelWindow, m.ContextLength, m.MaxContextLength, m.MaxInputTokens, m.Limit.Context)
+			eff, has := parseCardEfforts(m)
+			out[m.ID] = remoteModelInfo{
+				window:     tokenLimit(m.MaxModelLen, m.ContextWindow, m.CamelWindow, m.ContextLength, m.MaxContextLength, m.MaxInputTokens, m.Limit.Context),
+				efforts:    eff,
+				hasEfforts: has,
+			}
 		}
 	}
 	for _, m := range list.Models {
 		// Gemini lists embedding and other models too; only those that
 		// generate content can run a task.
 		if m.Name != "" && slices.Contains(m.Methods, "generateContent") {
-			out[strings.TrimPrefix(m.Name, "models/")] = tokenLimit(m.InputLimit)
+			out[strings.TrimPrefix(m.Name, "models/")] = remoteModelInfo{
+				window: tokenLimit(m.InputLimit),
+			}
 		}
 	}
 	return out, nil
