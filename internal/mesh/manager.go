@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -127,6 +128,9 @@ type Manager struct {
 	lastErr       map[string]string
 	closed        bool
 	cancel        context.CancelFunc
+
+	// knock bounds handshakes from public source addresses (knock.go).
+	knock knockGate
 }
 
 type notifyItem struct {
@@ -494,6 +498,7 @@ func (m *Manager) DirectAddrs() []string {
 			out = append(out, a)
 		}
 	}
+	var v6 []ipv6Cand
 	if ifaces, err := net.Interfaces(); err == nil {
 		for _, iface := range ifaces {
 			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
@@ -507,9 +512,21 @@ func (m *Manager) DirectAddrs() []string {
 				}
 				if ip4 := ipNet.IP.To4(); ip4 != nil {
 					add(ip4.String())
+					continue
+				}
+				if ip, ok := netip.AddrFromSlice(ipNet.IP); ok && ip.Is6() {
+					c := ipv6Cand{iface: iface.Name, ip: ip}
+					c.skip, c.stable, c.known = ipv6AddrInfo(iface.Name, ip)
+					v6 = append(v6, c)
 				}
 			}
 		}
+	}
+	// IPv6 after IPv4: on the same LAN the IPv4 address answers first; away
+	// from it (a phone on 4G/5G) a global IPv6 address may be the only way
+	// in without a relay. Public sources must knock (knock.go).
+	for _, ip := range pickIPv6(v6) {
+		add(ip.String())
 	}
 	// Include loopback as fallback for same-host testing / SSH tunnels.
 	add("127.0.0.1")
@@ -852,7 +869,10 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	// Only refresh connection metadata of the record as it is NOW: writing
 	// back the snapshot read before the handshake would resurrect a peer
 	// revoked meanwhile or undo a concurrent role change (INV-T1/T2).
-	_, _ = m.Peers.Touch(peer.DeviceID, peer.PublicKey, rc.DeviceName, nil, time.Now().UTC())
+	// The addresses the peer just advertised replace the stored ones, so a
+	// changed IPv6 prefix or DHCP lease does not strand this record until
+	// the peer happens to connect back.
+	_, _ = m.Peers.Touch(peer.DeviceID, peer.PublicKey, rc.DeviceName, rc.sc.Peer().DirectAddrs, time.Now().UTC())
 	// Another Connect may have connected and stored its client while this
 	// one shook hands: that one stays, and this one goes unused, so neither
 	// caller holds a client the other closed.
@@ -1049,6 +1069,9 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		ProofClaim:    proofClaim,
 		DirectAddrs:   m.DirectAddrs(),
 		AccountSecret: acctSec,
+		// The caller always knows the target's key here (pairing code,
+		// trust store or account list), so it always knocks.
+		KnockKey: expectedPub,
 	}
 	authFn := func(peer meshcrypto.RemotePeer) error {
 		if peer.DeviceID != targetDeviceID {
@@ -1059,6 +1082,11 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		}
 		if requireAccountProof {
 			if hasDeviceAttestation && len(acctSec) == 0 {
+				// The server's claim comes with its final ack; the
+				// authorizer runs again once it is there.
+				if peer.AuthClaimPending {
+					return nil
+				}
 				var rc auth.SignedAccountClaim
 				if err := json.Unmarshal(peer.AuthClaim, &rc); err != nil {
 					return errors.New("target device missing signed email attestation")
@@ -1313,7 +1341,25 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		return
 	}
 
-	hsCtx, hsCancel := context.WithTimeout(ctx, 15*time.Second)
+	// A direct connection from a public address must knock in its
+	// ClientHello and is rate limited; one that is refused gets no reply at
+	// all (docs/mesh-nat-traversal.md §3, INV-N1).
+	hsTimeout := 15 * time.Second
+	var (
+		requireKnock bool
+		srcIP        netip.Addr
+	)
+	if transport == TransportDirect {
+		if ip, public := publicSource(raw.RemoteAddr()); public {
+			if !m.knock.admit(ip) {
+				return
+			}
+			requireKnock, srcIP = true, ip
+			hsTimeout = 8 * time.Second
+		}
+	}
+
+	hsCtx, hsCancel := context.WithTimeout(ctx, hsTimeout)
 	stopCancel := context.AfterFunc(hsCtx, func() { _ = raw.Close() })
 
 	claimRaw, _, acctSec := m.handshakeAuthInfo(false)
@@ -1324,6 +1370,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		AuthClaim:     claimRaw,
 		DirectAddrs:   m.DirectAddrs(),
 		AccountSecret: acctSec,
+		RequireKnock:  requireKnock,
 	}
 
 	var authorizedPeer TrustedPeer
@@ -1337,8 +1384,14 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	})
 	stopCancel()
 	hsCancel()
+	if requireKnock {
+		m.knock.done(srcIP, err == nil)
+	}
 	if err != nil {
-		log.Printf("mesh inbound (%s) rejected: %v", transport, err)
+		// Knock failures from the internet are scanner noise: not logged.
+		if !errors.Is(err, meshcrypto.ErrKnockRejected) {
+			log.Printf("mesh inbound (%s) rejected: %v", transport, err)
+		}
 		return
 	}
 
