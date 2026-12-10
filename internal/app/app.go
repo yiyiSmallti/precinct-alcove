@@ -165,7 +165,7 @@ type Settings struct {
 	// 0017 决定 6); off by default.
 	KeepAwake bool `json:"keepAwake,omitempty"`
 	// DefaultPermission is the tier new tasks get (ADR 0018); "" is
-	// permission.Workspace. Full is never a default.
+	// permission.Workspace.
 	DefaultPermission string `json:"defaultPermission,omitempty"`
 	// AcceptRemoteTasks lets other paired devices hand this one plugins'
 	// tasks (ADR 0019 决定 3); off by default.

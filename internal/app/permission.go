@@ -178,14 +178,10 @@ func (a *App) taskModeLock(wsID, taskID string) *sync.Mutex {
 // permissionOfKey is k's tier.
 func permissionOfKey(k alrt.Key) string { return permission.Norm(k.Permission) }
 
-// DefaultPermission is the tier new tasks get: Settings.DefaultPermission,
-// never full (ADR 0018 决定 1).
+// DefaultPermission is the tier new tasks get: Settings.DefaultPermission.
 func (a *App) DefaultPermission() string {
 	st, _ := a.Settings()
-	if t := permission.Norm(st.DefaultPermission); t != permission.Full {
-		return t
-	}
-	return permission.Workspace
+	return permission.Norm(st.DefaultPermission)
 }
 
 // taskPermission is the tier of a plugin's task.start asking for want: the

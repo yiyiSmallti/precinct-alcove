@@ -130,20 +130,23 @@ type Shell struct {
 	preparing     bool                  // 最近会话's workspace is being added on first start
 	scratchBusy   bool                  // 最近会话 is moving to another folder
 	diagBusy      bool
-	diagStatus    string
-	contribs      map[string]sidecar.Contribution
-	contribSeq    map[string]int   // when each was registered: the plugin's order
-	hostContribs  map[string]bool  // the keys of contribs the resident host registered (applyHostUI)
-	hostUISeq     map[string]int64 // per key, the Seq of the newest host UI change applied
-	hostUIEpoch   string           // the host run hostUISeq counts in
-	contribN      int
-	browsers      map[string]*browserTab // by workspace id
-	previewViews  map[string]*mygo.WebView
-	previewSrvMu  sync.Mutex
-	previewSrv    *filepreview.Server
-	lastDark      bool
-	paneMu        sync.Mutex // one paneChanged report at a time
-	updates       updatesState
+	// confirmDefaultFull is set while making 完全放行 the default for new
+	// tasks waits for the user's confirmation.
+	confirmDefaultFull bool
+	diagStatus         string
+	contribs           map[string]sidecar.Contribution
+	contribSeq         map[string]int   // when each was registered: the plugin's order
+	hostContribs       map[string]bool  // the keys of contribs the resident host registered (applyHostUI)
+	hostUISeq          map[string]int64 // per key, the Seq of the newest host UI change applied
+	hostUIEpoch        string           // the host run hostUISeq counts in
+	contribN           int
+	browsers           map[string]*browserTab // by workspace id
+	previewViews       map[string]*mygo.WebView
+	previewSrvMu       sync.Mutex
+	previewSrv         *filepreview.Server
+	lastDark           bool
+	paneMu             sync.Mutex // one paneChanged report at a time
+	updates            updatesState
 	// keepAwake is this device's Settings.KeepAwake, for the menu bar's
 	// keeper, which reads it off the UI thread.
 	keepAwake atomic.Bool

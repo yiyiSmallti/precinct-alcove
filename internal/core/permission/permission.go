@@ -25,7 +25,8 @@ const (
 	// workspace, and asks for what goes beyond it. It is what executors did
 	// before tiers, and the default.
 	Workspace = "workspace"
-	// Full does everything without asking. Never a default.
+	// Full does everything without asking. A default only when the user
+	// picks it in settings, after a confirmation.
 	Full = "full"
 )
 
