@@ -6,7 +6,7 @@ import { Client, type Keys, connect, desktopKeys, fromHex, newSid, punchMsg, ran
 
 // PROTOCOL.md §12; computed independently with Node's crypto.
 const V = {
-	accountSecret: '42'.repeat(32),
+	accountSecret: '42'.repeat(32), // any S (PROTOCOL.md §8.1)
 	gid: 'fa842a9b657ac16e3783caea0a799378591c87148329120da2611a6c4717fc52',
 	groupKey: '46a5c777599b58c57e5cf4baab05349384adc187a85cc6ac660668d9daece472',
 	groupSealKey: '4985842dc1b1ede5b9cc47fc77093155338ca2a92da553a1fe213db20ec8535e',
@@ -81,6 +81,13 @@ async function list(gid: string, groupKey: Uint8Array, ip = '198.51.100.80') {
 const groupStub = (gid: string) => env.GROUP.get(env.GROUP.idFromName(gid)) as unknown as DurableObjectStub;
 
 describe('group test vectors', () => {
+	it('an email account group secret (PROTOCOL.md §8.1.1) derives like any S', async () => {
+		const g = await groupKeys(fromHex('46c4f2cfdbcffc78d2a6602485ac4384265b1e6547adeae53c6c4e10ea476d0a'));
+		expect(g.gid).toBe('56d1ec825990be96fa3a49208d84555955f93fc4fe0a97ce965c0ebfb428bbfa');
+		expect(hex(g.groupKey)).toBe('a2779c63d1f6c8a5906ecb784d4ca55f5c397ba4f990a0af12991657346315eb');
+		expect(hex(g.sealKey)).toBe('f1acde3d7c94a067c062d7836c1939bbcced59f79270f4d1a1cb5f3fd407ae4a');
+	});
+
 	it('derivations, list proof and card', async () => {
 		const g = await groupKeys(fromHex(V.accountSecret));
 		expect(g.gid).toBe(V.gid);
