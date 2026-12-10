@@ -1516,7 +1516,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	if binding != nil {
 		authSummary = binding.Display
 	}
-	authOpen := s.remote.authBusy || s.remote.authErr != "" || s.remote.authMsg != "" || s.remote.authEmailSending || !s.remote.authEmailSentUntil.IsZero()
+	authOpen := binding != nil || s.remote.authBusy || s.remote.authErr != "" || s.remote.authMsg != "" || s.remote.authEmailSending || !s.remote.authEmailSentUntil.IsZero()
 	s.collapsibleGroup(c, pal, "devices:auth", "账号绑定", authSummary, authOpen, func() {
 		if binding != nil {
 			prefRow(c, pal, "已绑定账号", binding.Provider, func() {
