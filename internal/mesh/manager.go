@@ -358,6 +358,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.ln = ln
 		if a, ok := ln.Addr().(*net.TCPAddr); ok {
 			m.punch.listenPort = a.Port
+			m.punch.listenLoopback = a.IP.IsLoopback()
 		}
 		m.mu.Unlock()
 		go m.acceptLoop(ctx, ln)

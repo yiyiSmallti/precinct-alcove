@@ -207,7 +207,7 @@ func punchTargetOK(ap netip.AddrPort) bool {
 	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsLinkLocalMulticast() {
 		return false
 	}
-	if ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+	if ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) || isFakeIP(ip) {
 		return false
 	}
 	return true

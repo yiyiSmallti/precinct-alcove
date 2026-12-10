@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"log"
 	"math/big"
 	"net"
 	"net/netip"
@@ -92,8 +93,13 @@ type punchSocket struct {
 	natAt   time.Time
 	natMap  netip.AddrPort
 	natKind string
-	done    chan struct{}
-	once    sync.Once
+	// path is where traffic to the internet went when the socket opened;
+	// bound is whether the socket is bound to path's physical interface
+	// (a proxy's TUN mode took the default route).
+	path  netPath
+	bound bool
+	done  chan struct{}
+	once  sync.Once
 }
 
 // openPunchSocket binds addr ("" or ":0" for any port) and, with listen,
@@ -102,15 +108,32 @@ func openPunchSocket(addr string, listen bool) (*punchSocket, error) {
 	if addr == "" {
 		addr = ":0"
 	}
-	ua, err := net.ResolveUDPAddr("udp", addr)
-	if err != nil {
-		return nil, err
+	path := detectNetPath()
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		if ip, err := netip.ParseAddr(h); err == nil && ip.IsLoopback() {
+			path = netPath{} // loopback needs no way around anything
+		}
 	}
-	udp, err := net.ListenUDP("udp", ua)
-	if err != nil {
-		return nil, err
+	bound := false
+	var pc net.PacketConn
+	var err error
+	if ctl := path.bindControl(); ctl != nil {
+		lc := net.ListenConfig{Control: ctl}
+		if pc, err = lc.ListenPacket(context.Background(), "udp", addr); err == nil {
+			bound = true
+		} else {
+			log.Printf("mesh punch: binding to %s to get around %s failed: %v", path.Phys, path.Tunnel, err)
+		}
 	}
+	if pc == nil {
+		if pc, err = net.ListenPacket("udp", addr); err != nil {
+			return nil, err
+		}
+	}
+	udp := pc.(*net.UDPConn)
 	p := &punchSocket{
+		path:   path,
+		bound:  bound,
 		udp:    udp,
 		tr:     &quic.Transport{Conn: udp},
 		stun:   map[[stunTransactionSize]byte]chan netip.AddrPort{},
@@ -253,7 +276,7 @@ func (p *punchSocket) natProbe(ctx context.Context, server string) (netip.AddrPo
 	}
 	p.mu.Unlock()
 
-	servers := resolveSTUN(ctx, server)
+	servers := resolveSTUN(ctx, server, p.path, p.bound)
 	if len(servers) == 0 {
 		return netip.AddrPort{}, natUnknown
 	}
@@ -298,9 +321,12 @@ func (p *punchSocket) natProbe(ctx context.Context, server string) (netip.AddrPo
 	return mapped, kind
 }
 
-// resolveSTUN resolves host:port to at most two IPv4 addresses (the probe
-// is for the IPv4 NAT; IPv6 needs none).
-func resolveSTUN(ctx context.Context, server string) []netip.AddrPort {
+// resolveSTUN resolves host:port to its IPv4 addresses (the probe is for
+// the IPv4 NAT; IPv6 needs none). A proxy's fake-IP DNS answers with
+// addresses that lead into the proxy: when the path goes through a tunnel,
+// or the system's answer is fake, the name is asked of public DNS servers
+// directly (over the physical interface when the socket is bound to it).
+func resolveSTUN(ctx context.Context, server string, path netPath, bound bool) []netip.AddrPort {
 	host, portStr, err := net.SplitHostPort(server)
 	if err != nil {
 		return nil
@@ -310,24 +336,52 @@ func resolveSTUN(ctx context.Context, server string) []netip.AddrPort {
 		return nil
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
+		if isFakeIP(ip) {
+			return nil
+		}
 		return []netip.AddrPort{netip.AddrPortFrom(ip.Unmap(), uint16(port))}
 	}
-	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(rctx, "ip4", host)
-	if err != nil {
-		return nil
+	lookup := func(r *net.Resolver) (real []netip.AddrPort, fake bool) {
+		rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		ips, _ := r.LookupNetIP(rctx, "ip4", host)
+		for _, ip := range ips {
+			if ip = ip.Unmap(); isFakeIP(ip) {
+				fake = true
+				continue
+			}
+			real = append(real, netip.AddrPortFrom(ip, uint16(port)))
+		}
+		return real, fake
 	}
-	var out []netip.AddrPort
-	for _, ip := range ips {
-		out = append(out, netip.AddrPortFrom(ip.Unmap(), uint16(port)))
+	if path.Tunnel == "" {
+		out, fake := lookup(net.DefaultResolver)
+		if !fake {
+			return out
+		}
+	}
+	if !bound {
+		path = netPath{}
+	}
+	out, fake := lookup(path.directResolver())
+	if fake {
+		log.Printf("mesh punch: public DNS gave a fake IP for %s too: DNS is hijacked", host)
+	}
+	if len(out) == 0 && host == defaultSTUNHost {
+		// Every way of asking was intercepted: Cloudflare's anycast
+		// address for its STUN service (seen 2026-12-10).
+		out = []netip.AddrPort{netip.AddrPortFrom(cloudflareSTUNIP, uint16(port))}
 	}
 	return out
 }
 
+const defaultSTUNHost = "stun.cloudflare.com"
+
+var cloudflareSTUNIP = netip.MustParseAddr("162.159.207.0")
+
 // isLocalAddr reports whether ip is one of this machine's addresses.
 func isLocalAddr(ip netip.Addr) bool {
-	v4, v6 := interfaceAddrs()
+	v4, v6 := interfaceAddrs(0)
 	for _, a := range append(v4, v6...) {
 		if a == ip {
 			return true
@@ -338,21 +392,25 @@ func isLocalAddr(ip netip.Addr) bool {
 
 // interfaceAddrs lists this machine's private and public IPv4 addresses and
 // the IPv6 addresses DirectAddrs would advertise (pickIPv6), skipping
-// loopback and link-local.
-func interfaceAddrs() (v4, v6 []netip.Addr) {
+// loopback, link-local, VPN and proxy tunnels and fake IPs; only those of
+// interface index only, when it is not 0.
+func interfaceAddrs(only int) (v4, v6 []netip.Addr) {
 	var cands []ipv6Cand
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil, nil
 	}
 	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isTunnelName(iface.Name) || (only != 0 && iface.Index != only) {
 			continue
 		}
 		addrs, _ := iface.Addrs()
 		for _, a := range addrs {
 			ipNet, ok := a.(*net.IPNet)
 			if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() || ipNet.IP.IsLinkLocalUnicast() {
+				continue
+			}
+			if ip, ok := netip.AddrFromSlice(ipNet.IP); ok && isFakeIP(ip) {
 				continue
 			}
 			if ip4 := ipNet.IP.To4(); ip4 != nil {
@@ -371,9 +429,10 @@ func interfaceAddrs() (v4, v6 []netip.Addr) {
 }
 
 // candidates lists where the other side can send to this socket, best
-// first: the STUN-mapped IPv4 address, global IPv6, the IPv4 the
-// signaling service saw (with the mapped port) if it differs, LAN IPv4,
-// then loopback. At most signalMaxAddrs.
+// first: the STUN-mapped IPv4 address, global IPv6, LAN IPv4, ULA IPv6,
+// then loopback. At most signalMaxAddrs. Never a tunnel's or a fake
+// address; on a socket bound to the physical interface, only that
+// interface's addresses (and no loopback: the socket hears nothing else).
 func (p *punchSocket) candidates(mapped netip.AddrPort) []string {
 	port := p.port()
 	var out []string
@@ -385,10 +444,14 @@ func (p *punchSocket) candidates(mapped netip.AddrPort) []string {
 		seen[ap] = true
 		out = append(out, ap.String())
 	}
-	if mapped.IsValid() && mapped.Addr().Is4() {
+	if mapped.IsValid() && mapped.Addr().Is4() && !isFakeIP(mapped.Addr()) {
 		add(mapped)
 	}
-	v4, v6 := interfaceAddrs()
+	only := 0
+	if p.bound {
+		only = p.path.PhysIndex
+	}
+	v4, v6 := interfaceAddrs(only)
 	for _, ip := range v6 {
 		if !ip.IsPrivate() { // global first; ULA after LAN IPv4
 			add(netip.AddrPortFrom(ip, port))
@@ -400,7 +463,9 @@ func (p *punchSocket) candidates(mapped netip.AddrPort) []string {
 	for _, ip := range v6 {
 		add(netip.AddrPortFrom(ip, port))
 	}
-	add(netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), port))
+	if !p.bound {
+		add(netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), port))
+	}
 	return out
 }
 

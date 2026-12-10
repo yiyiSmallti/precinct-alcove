@@ -76,6 +76,9 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 				if st.Detail != "" {
 					ui.Text(c, st.Detail).FontSize(12).TextColor(t.TextMuted).Selectable()
 				}
+				if st.Network != "" {
+					ui.Text(c, st.Network).FontSize(12).TextColor(t.TextMuted).Selectable()
+				}
 			})
 		})
 		if s.remote.punchConsent && !st.Enabled {
