@@ -31,6 +31,10 @@ func TestPunchConsentAndPairingGate(t *testing.T) {
 	if !tt.HasText("通过 Alcove 服务从外网连接") {
 		t.Fatalf("no punch switch: %v", tt.Texts())
 	}
+	if err := tt.Click("快速配对"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("生成配对码"); err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +85,10 @@ func TestPunchConsentAndPairingGate(t *testing.T) {
 	if err != nil || inv.Signal != mesh.DefaultSignalURL {
 		t.Fatalf("pairing code signal %q (%v)", inv.Signal, err)
 	}
+	if err := tt.Click("网络高级设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if !tt.HasText("协调服务地址") {
 		t.Fatal("no service address once on")
 	}

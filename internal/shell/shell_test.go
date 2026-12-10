@@ -140,7 +140,7 @@ func TestSettingsAddCredential(t *testing.T) {
 	}
 	// The window the listing states replaces the catalog's 1M for this
 	// credential; the model it does not state one for keeps the catalog's.
-	if !tt.HasText("上下文 96K · 可调思考强度") || !tt.HasText("上下文 1M · 可调思考强度") {
+	if !tt.HasText("96K · 思考：关闭/低/高/极限") || !tt.HasText("1M · 思考：关闭/低/高/极限") {
 		t.Errorf("reported window not shown: %v", tt.Texts())
 	}
 }
@@ -397,7 +397,8 @@ func TestStartFailedRefusesTasks(t *testing.T) {
 }
 
 func TestExportDiagnostics(t *testing.T) {
-	s, tt := newShell(t)
+	s, _ := newShell(t)
+	tt := ui.NewTester(s.View, 1100, 1000)
 	out := filepath.Join(t.TempDir(), "diag.zip")
 	s.SaveFile = func(string) (string, error) { return out, nil }
 	if _, err := s.App.Creds.Add("k", "deepseek-official", "", "sk-shell-diag-123456", ""); err != nil {
@@ -406,6 +407,10 @@ func TestExportDiagnostics(t *testing.T) {
 	s.mu.Lock()
 	s.page, s.prefs.tab = PageSettings, tabOther
 	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("高级与诊断"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if err := tt.Click("导出诊断包…"); err != nil {
 		t.Fatal(err)
