@@ -88,12 +88,14 @@ type Shell struct {
 	slashState
 	conversationUI
 	taskPanelUI
+	usage usageState
 	waitingState
 	browserTabsState
 	previewViewsState
 	terminalsLife
 	termWatchState
 	hostLink
+	usageState
 
 	updates  updatesState
 	bots     botsState // the contacts besides Index and their conversations
