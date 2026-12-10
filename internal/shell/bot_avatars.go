@@ -1,63 +1,49 @@
 package shell
 
 import (
-	"embed"
-	"hash/fnv"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 )
 
-// The bots' pictures, drawn as Index's is: Mason's and Loom's, and a set
-// a bot made by the owner goes by. bot.json's avatar names one of the set
-// (Loom picks it); without one, the bot's id picks one, so a bot keeps its
-// face across restarts and devices.
+// The bots' pictures are little stones with eyes, drawn here: bot.json's
+// avatar names a shape and a colour (Loom picks them, the owner can change
+// them); without one, the bot's id picks them, so a bot keeps its face
+// across restarts and devices.
 
-//go:embed bot-avatars/*.png
-var botAvatarFiles embed.FS
+// stoneSize is the side a stone is drawn at; the window scales it down.
+const stoneSize = 128
 
-// avatarSet is the set a made bot's avatar names, in the order ids pick.
-var avatarSet = []string{"sky", "sage", "ink", "amber", "rose", "night"}
+var stones sync.Map // stoneface.Face → *ui.Bitmap
 
-var botAvatars = func() map[string]*ui.Bitmap {
-	out := map[string]*ui.Bitmap{}
-	for _, name := range append([]string{"mason", "loom"}, avatarSet...) {
-		data, err := botAvatarFiles.ReadFile("bot-avatars/" + name + ".png")
-		if err != nil {
-			panic(err)
-		}
-		b, err := ui.DecodeBitmap(data)
-		if err != nil {
-			panic(err)
-		}
-		out[name] = b
+func stoneBitmap(f stoneface.Face) *ui.Bitmap {
+	if b, ok := stones.Load(f); ok {
+		return b.(*ui.Bitmap)
 	}
-	return out
-}()
+	b, _ := stones.LoadOrStore(f, ui.NewBitmap(stoneface.Draw(f, stoneSize)))
+	return b.(*ui.Bitmap)
+}
 
-// botAvatar is a contact's picture: the one the owner uploaded, the one
-// of the set bot.json names, Mason's for the coding bot (its organisation
-// instance too) and Loom's for the bot maker, else one of the set by its
-// id.
+// botFaceOf is the stone a contact's picture is when it has no upload.
+func botFaceOf(ct app.Contact) stoneface.Face {
+	if f, ok := stoneface.Parse(ct.Avatar); ok {
+		return f
+	}
+	return stoneface.ForID(ct.ID)
+}
+
+// botAvatar is a contact's picture: the one the owner uploaded, else its
+// stone.
 func (s *Shell) botAvatar(ct app.Contact) *ui.Bitmap {
 	if b := s.bots.faces[ct.Home+"/"+ct.ID]; b != nil {
 		return b
 	}
-	if b := botAvatars[strings.TrimPrefix(ct.Avatar, "builtin:")]; b != nil {
-		return b
-	}
-	switch strings.TrimPrefix(ct.ID, "org:") {
-	case "code":
-		return botAvatars["mason"]
-	case "maker":
-		return botAvatars["loom"]
-	}
-	h := fnv.New32a()
-	h.Write([]byte(ct.ID))
-	return botAvatars[avatarSet[h.Sum32()%uint32(len(avatarSet))]]
+	return stoneBitmap(botFaceOf(ct))
 }
 
 // uploadedFaces decodes the pictures owners uploaded, by home/id.
@@ -78,9 +64,9 @@ func uploadedFaces(list []app.Contact) map[string]*ui.Bitmap {
 	return out
 }
 
-// avatarMenu is the menu of a bot's picture: one of the set, an image of
-// the owner's, or the default again. Only a bot whose home is here, and
-// not the organisation's, takes one.
+// avatarMenu is the menu of a bot's picture: its stone's shape and
+// colour, an image of the owner's, or the default again. Only a bot whose
+// home is here, and not the organisation's, takes one.
 func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label("换头像").Tooltip("换头像").Radius(11)
 	b.Children(func() { avatar(c, s.botAvatar(ct), 22) })
@@ -88,12 +74,22 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 		return
 	}
 	b.PopoverMenuButton(func(m *ui.Menu) {
-		cur := strings.TrimPrefix(ct.Avatar, "builtin:")
-		for _, name := range app.BuiltinAvatars {
-			if m.Item(avatarNames[name]).Radio(ct.AvatarFile == "" && cur == name).Chosen() {
-				s.setAvatar(ct, name, "")
+		cur := botFaceOf(ct)
+		stone := ct.AvatarFile == ""
+		m.Submenu("形状", func(m *ui.Menu) {
+			for _, sh := range stoneface.Shapes {
+				if m.Item(sh.Name).Radio(stone && cur.Shape == sh.ID).Chosen() {
+					s.setAvatar(ct, stoneface.Face{Shape: sh.ID, Colour: cur.Colour}.String(), "")
+				}
 			}
-		}
+		})
+		m.Submenu("颜色", func(m *ui.Menu) {
+			for _, co := range stoneface.Colours {
+				if m.Item(co.Name).Radio(stone && cur.Colour == co.ID).Chosen() {
+					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: co.ID}.String(), "")
+				}
+			}
+		})
 		m.Separator()
 		if s.PickImages != nil && m.Item("上传图片…").Chosen() {
 			go func() {
@@ -110,16 +106,10 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	})
 }
 
-// avatarNames are the set's pictures as the menu names them.
-var avatarNames = map[string]string{
-	"mason": "Mason 的", "loom": "Loom 的", "sky": "晴空", "sage": "鼠尾草",
-	"ink": "墨", "amber": "琥珀", "rose": "蔷薇", "night": "夜",
-}
-
 // setAvatar changes a bot's picture off the UI thread.
-func (s *Shell) setAvatar(ct app.Contact, builtin, file string) {
+func (s *Shell) setAvatar(ct app.Contact, face, file string) {
 	go func() {
-		err := s.App.SetBotAvatar(ct.ID, builtin, file)
+		err := s.App.SetBotAvatar(ct.ID, face, file)
 		s.post(func() {
 			if err != nil {
 				s.notice = "没换成头像：" + err.Error()
