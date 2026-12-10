@@ -94,6 +94,13 @@ type RemotePeer struct {
 	// The client Authorizer is invoked a second time with the final
 	// AccountVerified value once the ack has been processed.
 	AccountProofPending bool
+	// AuthClaimPending is set on the client side while the server's
+	// AuthClaim has not been received yet: servers send it with the final
+	// ack, only to clients they authorized. The client Authorizer is invoked
+	// a second time with the claim once the ack has been processed; an
+	// authorizer that needs the claim should accept while this is set and
+	// decide on the second call.
+	AuthClaimPending bool
 	// Controller is set by a device that only controls others and never
 	// accepts connections (the mobile app), so it is not offered as a
 	// device to switch to.
@@ -281,6 +288,9 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	// client; the proof (if any) arrives with the ack. Older servers still send
 	// it in ServerAuth and are verified above.
 	peer.AccountProofPending = len(local.AccountSecret) > 0 && len(sAuth.AccountMAC) == 0
+	// Likewise the server's AuthClaim: older servers sent it in ServerAuth,
+	// newer ones only in the final ack.
+	peer.AuthClaimPending = len(sAuth.AuthClaim) == 0
 	if auth != nil {
 		if err := auth(peer); err != nil {
 			return nil, fmt.Errorf("authorize server: %w", err)
@@ -378,19 +388,28 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 			}
 			return nil, errors.New("remote rejected connection")
 		}
-		if len(fin.AuthClaim) > 0 {
+		if peer.AuthClaimPending {
+			peer.AuthClaimPending = false
 			peer.AuthClaim = fin.AuthClaim
+			if auth != nil {
+				if err := auth(peer); err != nil {
+					return nil, fmt.Errorf("authorize server: %w", err)
+				}
+			}
 		}
 		return newSecureConn(raw, peer, shared, transcript, true)
 	}
-	if len(ack.AuthClaim) > 0 {
-		peer.AuthClaim = ack.AuthClaim
-	}
-	if peer.AccountProofPending {
-		peer.AccountProofPending = false
-		if len(ack.AccountMAC) > 0 {
-			want := computeAccountMAC(local.AccountSecret, "server", transcript)
-			peer.AccountVerified = hmac.Equal(ack.AccountMAC, want)
+	if peer.AccountProofPending || peer.AuthClaimPending {
+		if peer.AuthClaimPending {
+			peer.AuthClaimPending = false
+			peer.AuthClaim = ack.AuthClaim
+		}
+		if peer.AccountProofPending {
+			peer.AccountProofPending = false
+			if len(ack.AccountMAC) > 0 {
+				want := computeAccountMAC(local.AccountSecret, "server", transcript)
+				peer.AccountVerified = hmac.Equal(ack.AccountMAC, want)
+			}
 		}
 		if auth != nil {
 			if err := auth(peer); err != nil {

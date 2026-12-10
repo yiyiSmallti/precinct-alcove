@@ -1082,6 +1082,11 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		}
 		if requireAccountProof {
 			if hasDeviceAttestation && len(acctSec) == 0 {
+				// The server's claim comes with its final ack; the
+				// authorizer runs again once it is there.
+				if peer.AuthClaimPending {
+					return nil
+				}
 				var rc auth.SignedAccountClaim
 				if err := json.Unmarshal(peer.AuthClaim, &rc); err != nil {
 					return errors.New("target device missing signed email attestation")

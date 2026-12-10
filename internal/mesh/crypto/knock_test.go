@@ -93,14 +93,26 @@ func TestFix_ServerAuthClaimOnlyInAck(t *testing.T) {
 
 	// Authorized client: gets the claim.
 	var seen RemotePeer
+	calls := 0
 	cc, sc, cerr, serr := handshakePair(t, LocalPeer{DeviceID: "c", PrivateKey: ck}, sv, func(p RemotePeer) error {
-		if len(p.AuthClaim) != 0 {
-			t.Error("server AuthClaim visible before the ack")
+		calls++
+		switch calls {
+		case 1:
+			if len(p.AuthClaim) != 0 || !p.AuthClaimPending {
+				t.Errorf("first authorizer call: claim %s, pending %v; want none, pending", p.AuthClaim, p.AuthClaimPending)
+			}
+		case 2:
+			if !bytes.Equal(p.AuthClaim, claim) || p.AuthClaimPending {
+				t.Errorf("second authorizer call: claim %s, pending %v; want the claim", p.AuthClaim, p.AuthClaimPending)
+			}
 		}
 		return nil
 	}, nil)
 	if cerr != nil || serr != nil {
 		t.Fatalf("client %v, server %v", cerr, serr)
+	}
+	if calls != 2 {
+		t.Fatalf("client authorizer ran %d times, want 2 (before ClientAuth, then with the claim)", calls)
 	}
 	seen = cc.Peer()
 	if !bytes.Equal(seen.AuthClaim, claim) {
@@ -163,4 +175,20 @@ func handshakePairCounting(t *testing.T, cl, sv LocalPeer, wrote *int) (*SecureC
 	mu.Lock()
 	defer mu.Unlock()
 	return cc, sc, cerr, serr
+}
+
+// A client authorizer that rejects the claim from the ack fails the
+// handshake on the client side.
+func TestServerAuthClaimRejectedAfterAck(t *testing.T) {
+	ck, sk := newKey(t), newKey(t)
+	sv := LocalPeer{DeviceID: "s", PrivateKey: sk, AuthClaim: json.RawMessage(`{"display":"x"}`)}
+	_, _, cerr, _ := handshakePair(t, LocalPeer{DeviceID: "c", PrivateKey: ck}, sv, func(p RemotePeer) error {
+		if p.AuthClaimPending {
+			return nil
+		}
+		return errors.New("claim rejected")
+	}, nil)
+	if cerr == nil {
+		t.Fatal("client accepted a server whose claim its authorizer rejected")
+	}
 }
