@@ -1,64 +1,209 @@
 import AlcoveKit
 import SwiftUI
 
-/// 对话: Index's page. It opens on a new conversation with her, the
-/// conversations that moved last listed under her like a chat list; a
-/// conversation opens over it, the tab bar out of the way.
+/// 消息: the agents on the desktop like chats, each with its latest
+/// conversation, and at the foot a composer that writes to Index. Nothing
+/// to set up first: how a message runs waits behind the composer's options
+/// button and the conversation's header.
 struct ChatTab: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @State private var query = ""
+    @State private var draft = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         @Bindable var nav = nav
         NavigationStack(path: $nav.chat) {
-            AgentHome(target: $nav.target) { nav.chat.append(.pair) }
-                .background(Pc.paper.ignoresSafeArea())
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { nav.chat.append(.settings) } label: {
-                            Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    LinkStatus { nav.push(.pair) }
+                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        if model.waitingCount > 0 {
+                            WaitingLine(count: model.waitingCount) { nav.tab = .inbox }
+                                .padding(.top, 8)
+                                .padding(.bottom, 4)
                         }
-                        .tint(Pc.ink)
-                        .accessibilityLabel("设置")
-                        .accessibilityIdentifier("open-settings")
-                    }
-                    ToolbarItem(placement: .principal) {
-                        DeskMenu(addDesktop: { nav.chat.append(.pair) }) {
-                            HStack(spacing: 6) {
-                                LinkDot()
-                                Text(model.active?.deviceName ?? "电脑").font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
-                                if model.readOnly { Text("只读").font(.caption2.weight(.medium)).foregroundStyle(Pc.ink3) }
-                                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Pc.ink3)
-                            }
-                            .frame(maxWidth: 220)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { nav.startNew(in: nil) } label: {
-                            Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .medium))
-                        }
-                        .tint(Pc.ink)
-                        .accessibilityLabel("新会话")
-                        .accessibilityIdentifier("new-task")
+                        threads
+                    } else {
+                        results
                     }
                 }
-                .navigationDestination(for: Route.self) { RouteDestination(route: $0, path: $nav.chat) }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 12)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Pc.paper.ignoresSafeArea())
+            .navigationTitle("消息")
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $query, prompt: "搜索会话")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { MeButton() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { nav.startNew(in: nil, kind: nav.target.kind) } label: {
+                        Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .medium))
+                    }
+                    .tint(Pc.ink)
+                    .accessibilityLabel("新会话")
+                    .accessibilityIdentifier("new-task")
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Composer(mode: .new($nav.target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }
+            }
+            .navigationDestination(for: Route.self) { RouteDestination(route: $0, path: $nav.chat) }
         }
         .onChange(of: nav.chat) { dismissKeyboard() }
     }
+
+    /// One row per agent, Index first.
+    private var threads: some View {
+        let agents = model.agentContacts
+        return LazyVStack(spacing: 0) {
+            ForEach(Array(agents.enumerated()), id: \.element.id) { i, a in
+                AgentThreadRow(agent: a)
+                if i < agents.count - 1 { RowDivider() }
+            }
+        }
+        .padding(.top, 6)
+    }
+
+    /// Conversations anywhere whose title or place holds the query.
+    @ViewBuilder
+    private var results: some View {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let found = model.recentConversations(limit: .max).filter {
+            $0.task.title.localizedCaseInsensitiveContains(q) || model.place($0.workspace).localizedCaseInsensitiveContains(q)
+                || model.agentTitle($0.workspace, $0.task).localizedCaseInsensitiveContains(q)
+        }
+        if found.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.system(size: 24)).foregroundStyle(Pc.ink3)
+                Text("没有含「\(q)」的会话").font(.footnote).foregroundStyle(Pc.ink3)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 48)
+        } else {
+            ListSection(title: "会话", count: found.count, tone: .quiet)
+            LazyVStack(spacing: 0) {
+                ForEach(found, id: \.task.id) { c in
+                    Button { nav.open(c.workspace, c.task.id) } label: { ChatRow(workspace: c.workspace, task: c.task) }
+                        .buttonStyle(RowPress())
+                }
+            }
+        }
+    }
 }
 
-/// One conversation over 对话: its title and where it runs on top, which
-/// opens its menu, and for a Claude or Codex terminal session a switch
-/// between the conversation and the terminal itself.
+/// An agent as a chat: its picture, name, its latest conversation, and
+/// when that moved or that it waits on you. A tap opens that conversation
+/// (a new one when there is none); long-pressed, a new one or the others.
+private struct AgentThreadRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    var agent: AgentContact
+
+    var body: some View {
+        let convs = model.conversations(by: agent.kind)
+        let latest = convs.first
+        let running = convs.filter { model.isRunning($0.task.id) }.count
+        let waiting = convs.filter { model.waiting($0.task.id) }.count
+        Button {
+            if let latest { nav.open(latest.workspace, latest.task.id) } else { startNew() }
+        } label: {
+            HStack(spacing: 12) {
+                AgentAvatar(agent: agent, size: 50)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(agent.title).font(.body.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let latest {
+                            Text(model.isRunning(latest.task.id) ? "进行中" : When.ago(latest.task.updatedAt))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(model.isRunning(latest.task.id) ? Pc.accent : Pc.ink3)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        Text(preview(latest)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if waiting > 0 {
+                            StatusChip(text: "\(waiting) 待处理", tone: .waiting)
+                        } else if running > 1 {
+                            StatusChip(text: "\(running) 个进行中", tone: .running)
+                        } else if running == 1 {
+                            StatusMark(tone: .running, size: 12)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPress())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("agent-\(agent.kind)")
+        .contextMenu {
+            if canStart { Button("新会话", systemImage: "square.and.pencil") { startNew() } }
+            if !convs.isEmpty {
+                Button("全部会话（\(convs.count)）", systemImage: "clock.arrow.circlepath") { nav.push(.agent(agent.kind)) }
+            }
+        }
+    }
+
+    private var canStart: Bool { agent.runtime != nil && !model.readOnly && model.online }
+
+    private func startNew() {
+        guard canStart else { nav.push(.agent(agent.kind)); return }
+        nav.startNew(in: nil, kind: model.newKind(for: agent.kind))
+    }
+
+    private func preview(_ c: (workspace: String, task: TaskMeta)?) -> String {
+        guard let c else {
+            switch agent.kind {
+            case Permission.indexKind: return "随时吩咐，在电脑上替你做事"
+            case "shell": return "电脑终端里的会话"
+            default: return "还没有会话，点开开始"
+            }
+        }
+        let title = c.task.title.isEmpty ? "新会话" : c.task.title
+        return c.workspace == model.scratchID ? title : "\(model.place(c.workspace)) · \(title)"
+    }
+}
+
+/// Who a page talks with, as its header shows: the agent's mark and name
+/// in a pill, where it runs under them.
+private struct ChatHeader: View {
+    var agent: AgentContact
+    var place: String
+    var phase: IndexMark.Phase = .idle
+
+    var body: some View {
+        VStack(spacing: 1) {
+            HStack(spacing: 5) {
+                AgentAvatar(agent: agent, size: 20)
+                Text(agent.title).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Pc.ink3)
+            }
+            HStack(spacing: 4) {
+                if phase == .working { StatusMark(tone: .running, size: 9) }
+                if phase == .waiting { StatusMark(tone: .waiting, size: 9) }
+                Text(place).font(.caption2).foregroundStyle(Pc.ink3).lineLimit(1)
+            }
+        }
+        .frame(maxWidth: 230)
+    }
+}
+
+/// One conversation: the agent on top, which opens the conversation's own
+/// page (mode, model, changes, terminal, the agent's other conversations),
+/// a new conversation with the same agent beside it.
 struct ConversationPage: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     var conversation: OpenConversation
     @Binding var path: [Route]
     @State private var showTerminal = false
+    @State private var info = false
     @State private var reviewing: OpenConversation?
 
     var body: some View {
@@ -70,89 +215,58 @@ struct ConversationPage: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .tabBar)
             .toolbar {
-                ToolbarItem(placement: .principal) { header }
-                if canToggleTerminal {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { showTerminal.toggle() } label: {
-                            HStack(spacing: 4) {
+                ToolbarItem(placement: .principal) {
+                    Button { info = true } label: {
+                        ChatHeader(agent: agent, place: "\(title) · \(model.place(c.workspace))", phase: phase)
+                            .accessibilityElement(children: .combine)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("会话信息")
+                    .accessibilityIdentifier("conversation-header")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 12) {
+                        if canToggleTerminal {
+                            Button { showTerminal.toggle() } label: {
                                 Image(systemName: showTerminal ? "bubble.left.and.bubble.right" : "terminal")
-                                    .font(.system(size: 13, weight: .semibold))
-                                Text(showTerminal ? "对话" : "终端")
-                                    .font(.caption.weight(.semibold))
+                                    .font(.system(size: 15, weight: .medium))
                             }
-                            .foregroundStyle(Pc.ink)
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            .background(Pc.btn, in: Capsule())
+                            .tint(Pc.ink)
+                            .accessibilityLabel(showTerminal ? "切到对话视图" : "切到终端画面")
+                            .accessibilityIdentifier("terminal-view-toggle")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(showTerminal ? "切到对话视图" : "切到终端画面")
-                        .accessibilityIdentifier("terminal-view-toggle")
+                        if agent.runtime != nil, !model.readOnly {
+                            Button {
+                                nav.startNew(in: c.workspace == model.scratchID ? nil : c.workspace, kind: model.newKind(for: agent.kind))
+                            } label: {
+                                Image(systemName: "square.and.pencil").font(.system(size: 16, weight: .medium))
+                            }
+                            .tint(Pc.ink)
+                            .accessibilityLabel("和 \(agent.title) 新会话")
+                            .accessibilityIdentifier("conversation-new")
+                        }
                     }
                 }
+            }
+            .sheet(isPresented: $info) {
+                ConversationInfoSheet(conversation: c, showTerminal: $showTerminal, canToggleTerminal: canToggleTerminal) {
+                    reviewing = c
+                }
+                .environment(nav)
             }
             .sheet(item: $reviewing) { c in ReviewSheet(workspace: c.workspace, task: c.session) }
     }
 
-    private var header: some View {
+    private var agent: AgentContact {
         let c = conversation
-        return Menu {
-            if let ws = model.workspace(c.workspace) {
-                Section(c.workspace == model.scratchID ? "默认文件夹" : ws.name) {
-                    Text(ws.dir)
-                }
-            }
-            if canToggleTerminal {
-                Button { showTerminal.toggle() } label: {
-                    Label(showTerminal ? "回到对话视图" : "查看终端画面", systemImage: showTerminal ? "bubble.left.and.bubble.right" : "terminal")
-                }
-            }
-            Button { Task { await model.load(model.transcript(workspace: c.workspace, session: c.session)) } } label: {
-                Label("重新读取会话", systemImage: "arrow.clockwise")
-            }
-            Button { reviewing = c } label: {
-                Label("查看改动并评论", systemImage: "text.bubble")
-            }
-            if c.workspace != model.scratchID {
-                Button {
-                    nav.contacts = [.project(c.workspace)]
-                    nav.tab = .contacts
-                } label: { Label("查看项目", systemImage: "folder") }
-            }
-            if model.isRunning(c.session), !model.readOnly {
-                Button(role: .destructive) {
-                    Task { await model.cancel(workspace: c.workspace, session: c.session) }
-                } label: { Label("停止这一轮", systemImage: "stop.circle") }
-            }
-        } label: {
-            VStack(spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Pc.ink3)
-                }
-                HStack(spacing: 2) {
-                    IndexMark(phase: phase, size: 16)
-                    Text("\(agent) · \(model.place(c.workspace))")
-                        .font(.caption2).foregroundStyle(Pc.ink3).lineLimit(1)
-                }
-            }
-            .frame(maxWidth: 230)
-            .accessibilityElement(children: .combine)
-        }
-        .buttonStyle(.plain)
+        guard let t = model.task(c.workspace, c.session) else { return model.contact(for: Permission.indexKind) }
+        return model.contact(for: model.agentKey(c.workspace, t))
     }
 
     private var phase: IndexMark.Phase {
         if !model.online { return .stopped }
         if model.waiting(conversation.session) { return .waiting }
         return model.isRunning(conversation.session) ? .working : .idle
-    }
-
-    private var agent: String {
-        let c = conversation
-        if model.isTerminal(c.workspace, c.session) { return model.terminalTitle(c.workspace, c.session) }
-        let kind = model.task(c.workspace, c.session)?.runtimeKind ?? "dsh"
-        return kind == "dsh" ? model.agentName : model.runtimeTitle(kind)
     }
 
     private var canToggleTerminal: Bool {
@@ -171,138 +285,160 @@ struct ConversationPage: View {
     }
 }
 
-/// The desktops this phone is paired with, to switch between, and 添加电脑.
-struct DeskMenu<Label: View>: View {
-    @Environment(AppModel.self) private var model
-    var addDesktop: () -> Void
-    @ViewBuilder var label: Label
-
-    var body: some View {
-        Menu {
-            Section {
-                ForEach(model.desktops) { d in
-                    Button { model.select(d.id) } label: {
-                        if d.id == model.activeID { SwiftUI.Label(d.deviceName, systemImage: "checkmark") } else { Text(d.deviceName) }
-                    }
-                }
-            }
-            Button(action: addDesktop) { SwiftUI.Label("添加电脑", systemImage: "plus") }
-        } label: { label }
-        .accessibilityLabel("切换电脑")
-    }
-}
-
-/// The link to the desktop as one small mark: connected, connecting, or not.
-struct LinkDot: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Group {
-            switch model.link {
-            case .online: Circle().fill(Pc.done).frame(width: 7, height: 7)
-            case .connecting: Spinner(size: 11)
-            case .offline, .idle: Circle().strokeBorder(Pc.danger, lineWidth: 1.5).frame(width: 8, height: 8)
-            }
-        }
-        .frame(width: 11, height: 11)
-    }
-}
-
-/// A new conversation: her greeting, a line for what waits on you, the
-/// conversations that moved last, and at the foot a few ways to start and
-/// the composer.
-private struct AgentHome: View {
+/// A conversation not yet begun with an agent, in a place: who it is, and
+/// the composer. Sent, the conversation takes this page's place.
+struct NewChatPage: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
-    @Binding var target: NewTarget
-    var onRepair: () -> Void
+    @State private var target: NewTarget
     @State private var draft = ""
     @FocusState private var focused: Bool
 
+    init(kind: String, workspace: String?) {
+        _target = State(initialValue: NewTarget(workspace: workspace, kind: kind))
+    }
+
     var body: some View {
-        let waiting = model.waitingCount
-        let recent = model.recentConversations(limit: 30)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                LinkStatus(onRepair: onRepair)
-                greeting
-                    .padding(.top, 20)
-                    .padding(.bottom, 22)
-                if waiting > 0 {
-                    WaitingLine(count: waiting) { nav.tab = .inbox }
-                        .padding(.bottom, 6)
-                }
-                if !recent.isEmpty {
-                    ListSection(title: "最近会话")
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(recent.enumerated()), id: \.element.task.id) { i, r in
-                            Button { nav.open(r.workspace, r.task.id) } label: {
-                                ChatRow(workspace: r.workspace, task: r.task)
-                            }
-                            .buttonStyle(RowPress())
-                            if i < recent.count - 1 { RowDivider() }
+        let agent = contact
+        VStack(spacing: 12) {
+            Spacer()
+            AgentAvatar(agent: agent, size: 72)
+            Text("和 \(agent.title) 开始新会话").font(.pcTitle).foregroundStyle(Pc.ink).multilineTextAlignment(.center)
+            Text("在「\(model.place(target.workspace ?? model.scratchID ?? ""))」里做").font(.subheadline).foregroundStyle(Pc.ink3)
+            Spacer()
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = false }
+        .background(Pc.paper.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                ChatHeader(agent: agent, place: model.place(target.workspace ?? model.scratchID ?? ""))
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Composer(mode: .new($target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }
+        }
+        .onAppear { focused = true }
+    }
+
+    private var contact: AgentContact {
+        let k = target.kind
+        if model.runsOnIndex(k) { return model.contact(for: Permission.indexKind) }
+        return model.contact(for: AppModel.agentKey(kind: k))
+    }
+}
+
+/// 我: the phone, the desktops it is paired with (switch or add one), the
+/// runtimes running there, and 设置 — kept off the pages you work on.
+struct MeSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [Route] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(spacing: 6) {
+                        Image(systemName: "iphone")
+                            .font(.system(size: 30, weight: .light))
+                            .foregroundStyle(Pc.ink2)
+                            .frame(width: 72, height: 72)
+                            .background(Pc.well, in: Circle())
+                        Text(model.phoneName).font(.pcTitle).foregroundStyle(Pc.ink)
+                        HStack(spacing: 5) {
+                            LinkDot()
+                            Text(linkLine).font(.subheadline).foregroundStyle(Pc.ink3)
                         }
                     }
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 12)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                // Ways to start, while nothing waits on you.
-                if draft.isEmpty, !focused, model.online, !model.readOnly, waiting == 0 {
-                    Starters { prompt in
-                        draft = prompt
-                        focused = true
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 8)
+
+                    ListSection(title: "电脑")
+                    ForEach(model.desktops) { d in
+                        Button { model.select(d.id) } label: {
+                            ContactRow(title: d.deviceName, subtitle: d.id == model.activeID ? "正在使用" : "点一下切换") {
+                                Image(systemName: "desktopcomputer")
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(Pc.ink2)
+                                    .frame(width: 42, height: 42)
+                                    .background(Pc.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            } trailing: {
+                                if d.id == model.activeID {
+                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Pc.accent)
+                                }
+                            }
+                        }
+                        .buttonStyle(RowPress())
+                        RowDivider(inset: 54)
                     }
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    Button { path.append(.pair) } label: {
+                        ContactRow(title: "添加电脑", subtitle: "在电脑的设置 › 设备里生成配对码") {
+                            Image(systemName: "plus")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(Pc.accent)
+                                .frame(width: 42, height: 42)
+                                .background(Pc.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                    .buttonStyle(RowPress())
+                    .accessibilityIdentifier("me-add-desktop")
+
+                    if !model.runtimes.isEmpty {
+                        ListSection(title: "正在运行", count: model.runtimes.count, tone: .running)
+                        VStack(spacing: 8) {
+                            ForEach(model.runtimes) { RuntimeRow(runtime: $0) }
+                        }
+                    }
+
+                    ListSection(title: "更多")
+                    Button { path.append(.settings) } label: {
+                        ContactRow(title: "设置", subtitle: "模型、自动压缩、项目、手机名字和加密") {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 17))
+                                .foregroundStyle(Pc.ink2)
+                                .frame(width: 42, height: 42)
+                                .background(Pc.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                    .buttonStyle(RowPress())
+                    .accessibilityIdentifier("me-settings")
                 }
-                Composer(mode: .new($target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 24)
             }
-            .background {
-                // The page fades out under the ways to start too.
-                LinearGradient(stops: [.init(color: Pc.paper.opacity(0), location: 0), .init(color: Pc.paper, location: 0.35)],
-                               startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                    .allowsHitTesting(false)
+            .background(Pc.paper.ignoresSafeArea())
+            .navigationTitle("我")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }.accessibilityIdentifier("me-done")
+                }
             }
-            .animation(.snappy(duration: 0.25), value: focused)
+            .navigationDestination(for: Route.self) { r in
+                switch r {
+                case .settings: SettingsView(path: $path)
+                default: PairView()
+                }
+            }
         }
+        .onChange(of: model.activeID) { dismiss() }
     }
 
-    /// Her mark in its light and the hour's greeting.
-    private var greeting: some View {
-        HStack(alignment: .center, spacing: 16) {
-            ZStack {
-                MarkGlow(phase: heroPhase, size: 96)
-                IndexMark(phase: heroPhase, size: 52)
-            }
-            .frame(width: 52, height: 52)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(Greeting.now()).font(.pcDisplay).foregroundStyle(Pc.ink)
-                Text(question).font(.subheadline).foregroundStyle(Pc.ink3)
-            }
-            .fixedSize(horizontal: false, vertical: true)
+    private var linkLine: String {
+        var parts = [model.active?.deviceName ?? "电脑"]
+        switch model.link {
+        case .online(let t): parts.append(t.label)
+        case .connecting: parts.append("连接中…")
+        case .offline, .idle: parts.append("未连接")
         }
-        .padding(.horizontal, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var question: String {
-        let waiting = model.waitingCount
-        if waiting == 1 { return "有一件事在等你点头。" }
-        if waiting > 1 { return "有 \(waiting) 件事在等你点头。" }
-        if !model.online { return "等电脑连上就能开始。" }
-        if !model.runningConversations.isEmpty { return "我在忙，还能再接一件。" }
-        return "今天要做点什么？"
-    }
-
-    private var heroPhase: IndexMark.Phase {
-        if !model.online { return .stopped }
-        if model.waitingCount > 0 { return .waiting }
-        return model.runningConversations.isEmpty ? .idle : .working
+        if model.readOnly { parts.append("只读") }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -329,6 +465,22 @@ private struct WaitingLine: View {
     }
 }
 
+/// The link to the desktop as one small mark: connected, connecting, or not.
+struct LinkDot: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Group {
+            switch model.link {
+            case .online: Circle().fill(Pc.done).frame(width: 7, height: 7)
+            case .connecting: Spinner(size: 11)
+            case .offline, .idle: Circle().strokeBorder(Pc.danger, lineWidth: 1.5).frame(width: 8, height: 8)
+            }
+        }
+        .frame(width: 11, height: 11)
+    }
+}
+
 /// A card that sinks a little while pressed.
 struct CardPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -336,40 +488,5 @@ struct CardPress: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
-/// Ways to start, over the composer: each fills it in to send or change.
-private struct Starters: View {
-    var pick: (String) -> Void
-
-    private static let items: [(icon: String, title: String, prompt: String)] = [
-        ("doc.text.magnifyingglass", "看看最近改了什么", "看看这里最近的提交和还没提交的改动，用几句话告诉我改了什么。"),
-        ("checkmark.seal", "跑一遍测试", "跑一遍这里的测试，有失败的话找出原因告诉我。"),
-        ("map", "讲讲这个项目", "读一下这里的代码，讲讲它的结构和主要模块。"),
-        ("checklist", "整理待办", "找出代码里的 TODO 和 FIXME，按文件列个清单。"),
-    ]
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(Self.items, id: \.title) { s in
-                    Button { pick(s.prompt) } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: s.icon).font(.system(size: 13, weight: .medium)).foregroundStyle(Pc.ink3)
-                            Text(s.title).font(.footnote.weight(.medium)).foregroundStyle(Pc.ink)
-                        }
-                        .padding(.horizontal, 14)
-                        .frame(height: 38)
-                        .background(Pc.raised, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Pc.line, lineWidth: 1 / UIScreen.main.scale))
-                    }
-                    .buttonStyle(CardPress())
-                }
-            }
-            .padding(.horizontal, 14)
-        }
-        .scrollIndicators(.hidden)
-        .padding(.top, 8)
     }
 }

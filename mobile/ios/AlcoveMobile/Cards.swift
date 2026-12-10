@@ -6,10 +6,13 @@ enum Route: Hashable {
     case settings
     case pair
     case conversation(OpenConversation)
-    /// A project's page in 通讯录, by its workspace id.
+    /// A project's page, by its workspace id.
     case project(String)
-    /// An agent's page in 通讯录, by its runtime kind.
+    /// An agent's conversations, by its runtime kind.
     case agent(String)
+    /// A new conversation with an agent (its runtime kind, "" the
+    /// desktop's default), in a project (nil: the default folder).
+    case newChat(kind: String, workspace: String?)
 }
 
 /// Connection trouble with the desktop being looked at, and how to fix it.
@@ -81,11 +84,7 @@ struct RuntimeRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "cpu")
-                .font(.subheadline)
-                .foregroundStyle(Pc.ink2)
-                .frame(width: 32, height: 32)
-                .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+            AgentAvatar(agent: model.contact(for: AppModel.agentKey(kind: runtime.key.Kind)), size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(model.runtimeTitle(runtime.key.Kind)).font(.body.weight(.medium)).foregroundStyle(Pc.ink)

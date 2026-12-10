@@ -6,34 +6,86 @@ enum MainTab: Hashable {
     case chat, contacts, inbox
 }
 
-/// Where the phone is: the tab on screen, each tab's stack, and the new
-/// conversation being written. Every conversation opens on 对话's stack, so
-/// one conversation (and its terminal watch) is never on screen twice.
+/// Where the phone is: the tab on screen and each tab's stack. A
+/// conversation opens on the tab it was opened from, and leaves any other
+/// tab's stack, so it (and its terminal watch) is never on screen twice.
 @Observable
 final class Navigator {
     var tab: MainTab = .chat
     var chat: [Route] = []
     var contacts: [Route] = []
     var inbox: [Route] = []
-    /// Where a new conversation on 对话 goes and who does it.
+    /// Where 消息's own composer sends: Index, in the default folder, unless
+    /// changed behind its options button.
     var target = NewTarget()
     /// The question being answered, over whichever tab asked it.
     var answering: PendingQuestion?
+    /// 我: the desktop, settings and pairing, over whichever tab.
+    var me = false
 
-    /// Opens a conversation on 对话.
+    /// The stack of the tab on screen.
+    var path: [Route] {
+        get {
+            switch tab {
+            case .chat: chat
+            case .contacts: contacts
+            case .inbox: inbox
+            }
+        }
+        set {
+            switch tab {
+            case .chat: chat = newValue
+            case .contacts: contacts = newValue
+            case .inbox: inbox = newValue
+            }
+        }
+    }
+
+    func push(_ r: Route) {
+        dismissKeyboard()
+        path.append(r)
+    }
+
+    /// Opens a conversation on the tab on screen; a new conversation's page
+    /// there gives way to it.
     func open(_ ws: String, _ sid: String) {
         let c = OpenConversation(workspace: ws, session: sid)
         dismissKeyboard()
-        if chat != [.conversation(c)] { chat = [.conversation(c)] }
-        tab = .chat
+        let here = tab
+        for t in [MainTab.chat, .contacts, .inbox] where t != here {
+            var p = stack(t)
+            if let i = p.firstIndex(of: .conversation(c)) {
+                p = Array(p.prefix(i))
+                setStack(t, p)
+            }
+        }
+        var p = path
+        if case .newChat = p.last { p.removeLast() }
+        if let i = p.firstIndex(of: .conversation(c)) { p = Array(p.prefix(i)) }
+        p.append(.conversation(c))
+        path = p
     }
 
-    /// A new conversation on 对话, in a project (nil: the default folder)
-    /// and by a runtime ("" : the desktop's default).
+    /// A new conversation with an agent, in a project (nil: the default
+    /// folder), on the tab on screen.
     func startNew(in ws: String?, kind: String = "") {
-        target = NewTarget(workspace: ws, kind: kind)
-        chat = []
-        tab = .chat
+        push(.newChat(kind: kind, workspace: ws))
+    }
+
+    private func stack(_ t: MainTab) -> [Route] {
+        switch t {
+        case .chat: chat
+        case .contacts: contacts
+        case .inbox: inbox
+        }
+    }
+
+    private func setStack(_ t: MainTab, _ p: [Route]) {
+        switch t {
+        case .chat: chat = p
+        case .contacts: contacts = p
+        case .inbox: inbox = p
+        }
     }
 
     /// Back to the top of every tab, as on another desktop.
@@ -51,6 +103,7 @@ final class Navigator {
             switch r {
             case .conversation(let c): return ids.contains(c.workspace)
             case .project(let w): return ids.contains(w)
+            case .newChat(_, let w): return w.map { ids.contains($0) } ?? true
             default: return true
             }
         }
@@ -61,7 +114,7 @@ final class Navigator {
     }
 }
 
-/// 对话, 通讯录 and 待办 under a tab bar: Liquid Glass on iOS 26 and later,
+/// 消息, 项目 and 待办 under a tab bar: Liquid Glass on iOS 26 and later,
 /// the system's translucent bar before.
 struct MainTabs: View {
     @Environment(AppModel.self) private var model
@@ -71,10 +124,10 @@ struct MainTabs: View {
         @Bindable var nav = nav
         TabView(selection: $nav.tab) {
             ChatTab()
-                .tabItem { Label("对话", systemImage: "bubble.left.and.bubble.right") }
+                .tabItem { Label("消息", systemImage: "bubble.left.and.bubble.right") }
                 .tag(MainTab.chat)
             ContactsTab()
-                .tabItem { Label("通讯录", systemImage: "person.2") }
+                .tabItem { Label("项目", systemImage: "folder") }
                 .tag(MainTab.contacts)
             InboxTab()
                 .tabItem { Label("待办", systemImage: "tray.full") }
@@ -85,6 +138,7 @@ struct MainTabs: View {
         .environment(nav)
         .noticeBanner()
         .sheet(item: $nav.answering) { q in QuestionSheet(question: q) }
+        .sheet(isPresented: $nav.me) { MeSheet().environment(nav) }
         .onChange(of: model.activeID) { nav.reset() }
         .onChange(of: model.workspaces.map(\.id)) { _, ids in
             // A project removed (here or on the desktop) takes its
@@ -92,6 +146,27 @@ struct MainTabs: View {
             nav.forget(missing: ids)
         }
         .onChange(of: nav.tab) { dismissKeyboard() }
+    }
+}
+
+/// The round picture top left of every tab that opens 我, with the link's
+/// dot on it.
+struct MeButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+
+    var body: some View {
+        Button { nav.me = true } label: {
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(Pc.ink2)
+                .overlay(alignment: .bottomTrailing) {
+                    LinkDot().scaleEffect(0.8).offset(x: 3, y: 3)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("我")
+        .accessibilityIdentifier("open-me")
     }
 }
 
@@ -159,6 +234,7 @@ struct RouteDestination: View {
         case .conversation(let c): ConversationPage(conversation: c, path: $path)
         case .project(let id): ProjectPage(workspace: id, path: $path)
         case .agent(let kind): AgentPage(kind: kind)
+        case .newChat(let kind, let ws): NewChatPage(kind: kind, workspace: ws)
         }
     }
 }
@@ -232,23 +308,8 @@ struct ChatAvatar: View {
             } else {
                 WorkspaceAvatar(name: model.place(workspace), size: 46)
             }
-            Group {
-                if task.isTerminal {
-                    Image(systemName: "terminal").font(.system(size: 9, weight: .bold)).foregroundStyle(Pc.termInk)
-                        .frame(width: 20, height: 20)
-                        .background(Pc.term, in: Circle())
-                } else if task.runtimeKind == "dsh" || task.isIndex {
-                    IndexMark(phase: .idle, size: 18)
-                        .frame(width: 20, height: 20)
-                        .background(Pc.paper, in: Circle())
-                } else {
-                    Text(String(model.runtimeTitle(task.runtimeKind).prefix(1)))
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Pc.onAccent)
-                        .frame(width: 20, height: 20)
-                        .background(Pc.accent, in: Circle())
-                }
-            }
+            AgentAvatar(agent: model.contact(for: model.agentKey(workspace, task)), size: 20)
+                .clipShape(Circle())
             .overlay(Circle().stroke(Pc.paper, lineWidth: 2))
             .offset(x: 4, y: 4)
         }

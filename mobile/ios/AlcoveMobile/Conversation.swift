@@ -50,6 +50,7 @@ struct ConversationScreen: View {
         .task {
             if transcript == nil { transcript = model.transcript(workspace: conversation.workspace, session: conversation.session) }
         }
+        .environment(\.chatAgent, model.task(conversation.workspace, conversation.session).map { model.contact(for: model.agentKey(conversation.workspace, $0)) })
     }
 
     /// Index, or the runtime / terminal program that runs this conversation.
@@ -305,6 +306,8 @@ private struct ConversationIntro: View {
 
 /// While the turn runs: what she is doing right now.
 private struct LiveLine: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.chatAgent) private var chatAgent
     var rows: [TranscriptRow]
     var agent: String
 
@@ -313,7 +316,8 @@ private struct LiveLine: View {
         let streaming = rows.last?.streaming == true && rows.last?.kind == .assistant
         if !streaming {
             HStack(spacing: 8) {
-                IndexMark(phase: .working, size: 22).padding(.leading, -3)
+                AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 20)
+                Spinner(size: 12)
                 Text(line(busy)).font(.footnote).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)
             }
             .transition(.opacity)
@@ -352,36 +356,16 @@ struct Composer: View {
 
     var body: some View {
         Group {
-            if case .new(let target) = mode {
-                VStack(alignment: .leading, spacing: 12) {
-                    field.padding(.horizontal, 6).padding(.top, 6)
-                    HStack(spacing: 6) {
-                        // More chips than a narrow phone has room for
-                        // scroll rather than squeeze.
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                WhereChip(target: target)
-                                if model.providers.count > 1 { WhoChip(target: target) }
-                                if !model.readOnly { ModeChip(target: target) }
-                                if !model.credentials.isEmpty { RunChip() }
-                            }
-                        }
-                        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                        action
-                    }
-                }
-                .padding(10)
-            } else {
-                HStack(alignment: .bottom, spacing: 8) {
-                    if let m = modeTask { ModeButton(workspace: m.0, task: m.1) }
-                    if !isTerminalFollow, !model.credentials.isEmpty { RunButton() }
-                    field.padding(.vertical, 7)
-                    action
-                }
-                .padding(.leading, (modeTask != nil || (!isTerminalFollow && !model.credentials.isEmpty)) ? 8 : 16)
-                .padding(.trailing, 8)
-                .padding(.vertical, 8)
+            HStack(alignment: .bottom, spacing: 8) {
+                // A new conversation goes out with the desktop's defaults;
+                // where, who, the mode and the model wait behind one button.
+                if case .new(let target) = mode, !model.readOnly { NewOptionsButton(target: target) }
+                field.padding(.vertical, 7)
+                action
             }
+            .padding(.leading, isNew && !model.readOnly ? 8 : 16)
+            .padding(.trailing, 8)
+            .padding(.vertical, 8)
         }
         .background {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -404,21 +388,6 @@ struct Composer: View {
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: .bottom)
         }
-    }
-
-    /// The task followed, when the phone may change its mode: not a
-    /// terminal session (the user's own program has no tiers).
-    private var modeTask: (String, TaskMeta)? {
-        guard case .follow(let t) = mode, !model.readOnly, !isTerminalFollow,
-              let tk = model.task(t.workspaceID, t.sessionID) else { return nil }
-        return (t.workspaceID, tk)
-    }
-
-    private var isTerminalFollow: Bool {
-        if case .follow(let t) = mode {
-            return model.isTerminal(t.workspaceID, t.sessionID)
-        }
-        return false
     }
 
     /// Why the conversation takes no message now, nil when it does.
@@ -449,7 +418,7 @@ struct Composer: View {
     private var field: some View {
         TextField(placeholder, text: $draft, axis: .vertical)
             .font(.body)
-            .lineLimit(isNew ? 2...6 : 1...6)
+            .lineLimit(1...6)
             .focused(focused)
             .disabled(!canWrite)
             .accessibilityIdentifier("composer")
@@ -499,7 +468,10 @@ struct Composer: View {
         if model.readOnly { return "这部手机只有只读权限" }
         if !model.online { return "连上电脑后才能发送" }
         if let why = blockReason { return why }
-        if case .new = mode { return "描述要做的事…" }
+        if case .new(let target) = mode {
+            let kind = target.wrappedValue.kind
+            return "给 \(model.runsOnIndex(kind) ? model.agentName : model.runtimeTitle(kind)) 发消息…"
+        }
         if case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) {
             return "发给 \(model.terminalTitle(t.workspaceID, t.sessionID))…"
         }
@@ -543,7 +515,7 @@ struct Composer: View {
 }
 
 /// Which folder a new conversation works in: 默认文件夹 or a project.
-private struct WhereChip: View {
+struct WhereChip: View {
     @Environment(AppModel.self) private var model
     @Binding var target: NewTarget
     @State private var creating = false
@@ -576,7 +548,7 @@ private struct WhereChip: View {
 }
 
 /// Who does a new conversation: the desktop's default or a chosen runtime.
-private struct WhoChip: View {
+struct WhoChip: View {
     @Environment(AppModel.self) private var model
     @Binding var target: NewTarget
 
@@ -597,7 +569,7 @@ private struct WhoChip: View {
 
 /// What a new conversation's executor may do without asking: the
 /// desktop's default or a tier picked here.
-private struct ModeChip: View {
+struct ModeChip: View {
     @Environment(AppModel.self) private var model
     @Binding var target: NewTarget
 
@@ -617,7 +589,7 @@ private struct ModeChip: View {
 /// The same for the conversation followed, as a round button beside its
 /// one-line composer; an Index session running takes it from its next
 /// tool call.
-private struct ModeButton: View {
+struct ModeButton: View {
     @Environment(AppModel.self) private var model
     var workspace: String
     var task: TaskMeta
@@ -687,7 +659,7 @@ extension Permission {
     }
 }
 
-private struct ChipLabel: View {
+struct ChipLabel: View {
     var icon: String
     var text: String
     var danger = false

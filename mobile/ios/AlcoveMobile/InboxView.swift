@@ -44,6 +44,7 @@ struct InboxTab: View {
             .background(Pc.paper.ignoresSafeArea())
             .navigationTitle("待办")
             .navigationBarTitleDisplayMode(.large)
+            .toolbar { ToolbarItem(placement: .topBarLeading) { MeButton() } }
             .navigationDestination(for: Route.self) { RouteDestination(route: $0, path: $nav.inbox) }
         }
     }
