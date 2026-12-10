@@ -177,7 +177,7 @@ func (s *Shell) taskSide(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 	s.refreshPR(v, tk)
 	agents := subagents(tk)
 	if len(agents) == 0 || !s.fengongInline(c, v, tk) {
-		s.prPanel(c, pal, v, tk, body)
+		s.taskRail(c, pal, v, tk, body)
 		return
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
@@ -281,7 +281,13 @@ func (s *Shell) fengongRoot(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				ui.Text(c, "已用 "+elapsedWords(taskElapsed(tk))).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
 			})
 			if st, ok := s.statusOf(v, tk); ok {
-				statusTag(c, pal, st.mark, st.word)
+				word := st.word
+				if st.mark == markWait {
+					// The task's row in the sidebar already says 等你确认: the
+					// rail says the same wait another way.
+					word = "在等你"
+				}
+				statusTag(c, pal, st.mark, word)
 			}
 		})
 	})
