@@ -10,6 +10,9 @@ public struct PairingInvite: Codable, Sendable, Equatable {
     public var tok: String
     public var addrs: [String]?
     public var relay: String?
+    /// The signaling service the desktop registered at for hole punching,
+    /// when that is turned on (mesh.PairingInvite.Signal).
+    public var sig: String?
     public var exp: Date?
 
     public static let prefix = "alcove-pair:v1:"
@@ -53,21 +56,60 @@ public struct TrustedDesktop: Codable, Sendable, Identifiable, Equatable {
     public var safetyNumber: String
     public var directAddrs: [String]
     public var relayAddr: String?
+    /// The signaling service to punch through when the addresses do not
+    /// answer; nil while the desktop has hole punching off.
+    public var signalURL: String?
     public var pairedAt: Date
     public var lastSeen: Date?
 
     public var id: String { deviceID }
+
+    /// Why a desktop paired for the local network only did not answer, and
+    /// how to reach it from outside (the pairing gate of 2026-12-10).
+    public static let lanOnlyHint = "电脑的地址都没有回应：电脑没开着，或者手机不在电脑所在的局域网里。要在外面（比如 4G/5G）也能连，在电脑上打开 设置 › 设备 ›「通过 Cloudflare 打洞连接」，或者设置中继。"
+
+    /// How this phone reaches the desktop from outside its network.
+    public var reachNote: String {
+        switch (!(signalURL ?? "").isEmpty, !(relayAddr ?? "").isEmpty) {
+        case (true, true): return "在外面先打洞直连，打不通走中继"
+        case (true, false): return "在外面经 Cloudflare 打洞直连"
+        case (false, true): return "在外面经中继连接"
+        case (false, false): return "只在局域网里能连"
+        }
+    }
+
+    /// Whether the phone can reach the desktop from outside its network
+    /// without the user doing more: hole punching or a relay.
+    public var reachableOutside: Bool {
+        !(signalURL ?? "").isEmpty || !(relayAddr ?? "").isEmpty
+    }
+
+    /// The record with hole punching as the desktop's settings say now
+    /// (they come with every snapshot).
+    public func withSignal(from settings: DesktopSettings) -> TrustedDesktop {
+        var d = self
+        if settings.punch {
+            let u = settings.signalURL
+            d.signalURL = u.isEmpty ? Signal.defaultURL : u
+        } else {
+            d.signalURL = nil
+        }
+        return d
+    }
 }
 
 /// How a session reached the desktop.
 public enum TransportKind: Sendable, Equatable {
     case direct(String)
     case relay(String)
+    /// QUIC over a UDP path punched with the signaling service's help.
+    case punched(String)
 
     public var label: String {
         switch self {
         case .direct: return "局域网直连"
         case .relay: return "经中继（端到端加密）"
+        case .punched: return "直连（打洞）"
         }
     }
 }
@@ -335,9 +377,10 @@ public enum Connector {
     /// record to keep along with the open session.
     public static func pair(code: String, local: DeviceIdentity) async throws -> (TrustedDesktop, RemoteSession) {
         let inv = try PairingInvite.decode(code)
+        let signal = (inv.sig ?? "").isEmpty ? nil : inv.sig
         let session = try await open(
-            local: local, deviceID: inv.id, publicKey: inv.publicKey,
-            directAddrs: inv.addrs ?? [], relayAddr: inv.relay, pairToken: inv.tok)
+            local: local, deviceID: inv.id, deviceName: inv.name, publicKey: inv.publicKey,
+            directAddrs: inv.addrs ?? [], relayAddr: inv.relay, signalURL: signal, pairToken: inv.tok)
         let now = Date()
         let desk = TrustedDesktop(
             deviceID: session.peer.deviceID,
@@ -347,6 +390,7 @@ public enum Connector {
             safetyNumber: session.peer.safetyNumber,
             directAddrs: session.peer.directAddrs.isEmpty ? (inv.addrs ?? []) : session.peer.directAddrs,
             relayAddr: (inv.relay ?? "").isEmpty ? nil : inv.relay,
+            signalURL: signal,
             pairedAt: now, lastSeen: now)
         return (desk, session)
     }
@@ -355,8 +399,8 @@ public enum Connector {
     /// addresses the desktop advertised this time.
     public static func connect(_ desk: TrustedDesktop, local: DeviceIdentity) async throws -> (TrustedDesktop, RemoteSession) {
         let session = try await open(
-            local: local, deviceID: desk.deviceID, publicKey: desk.publicKey,
-            directAddrs: desk.directAddrs, relayAddr: desk.relayAddr, pairToken: nil)
+            local: local, deviceID: desk.deviceID, deviceName: desk.deviceName, publicKey: desk.publicKey,
+            directAddrs: desk.directAddrs, relayAddr: desk.relayAddr, signalURL: desk.signalURL, pairToken: nil)
         var updated = desk
         if !session.peer.directAddrs.isEmpty { updated.directAddrs = session.peer.directAddrs }
         if !session.peer.deviceName.isEmpty { updated.deviceName = session.peer.deviceName }
@@ -364,40 +408,62 @@ public enum Connector {
         return (updated, session)
     }
 
-    static func open(local: DeviceIdentity, deviceID: String, publicKey: Data,
-                     directAddrs: [String], relayAddr: String?, pairToken: String?) async throws -> RemoteSession {
+    /// How long the direct addresses are tried alone before the punch
+    /// starts too: on the same network one answers well within it, and the
+    /// signaling service never hears of the connection.
+    static let punchStartDelay: TimeInterval = 1.5
+    /// How long, once the direct addresses failed, a punch still under way
+    /// is waited for before the relay.
+    static let punchRelayWait: TimeInterval = 6
+
+    static func open(local: DeviceIdentity, deviceID: String, deviceName: String? = nil, publicKey: Data,
+                     directAddrs: [String], relayAddr: String?, signalURL: String? = nil,
+                     pairToken: String?) async throws -> RemoteSession {
         var lastErr: Error = AlcoveError.refused("没有可用的直连地址或中继服务")
         let addrs = orderedAddrs(directAddrs)
-        if !addrs.isEmpty {
-            let dials = StaggeredDial(addrs)
-            defer { dials.finish() }
-            // Connections come back in the order they connect; handshakes run
-            // one at a time, so a one-time pairing token is only ever used on
-            // one of them (INV-M4).
-            while let result = await dials.next() {
-                switch result {
-                case .failure(let e):
+        let signal = signalURL?.trimmingCharacters(in: .whitespaces) ?? ""
+        let relay = relayAddr?.trimmingCharacters(in: .whitespaces) ?? ""
+        let dials = StaggeredDial(addrs)
+        defer { dials.finish() }
+        if !signal.isEmpty {
+            // Runs alongside the direct addresses from punchStartDelay on, or
+            // as soon as they all failed.
+            dials.add(punchAfter: punchStartDelay) {
+                let (addr, stream) = try await Puncher.dial(signalURL: signal, desktopKey: publicKey, deviceName: deviceName)
+                return (.punched(addr), stream)
+            }
+        }
+        // Connections come back in the order they come up; handshakes run
+        // one at a time, so a one-time pairing token is only ever used on
+        // one of them (INV-M4).
+        var punchError: Error?
+        while let result = await dials.next(relayWait: relay.isEmpty ? nil : punchRelayWait) {
+            switch result {
+            case .failure(let e):
+                lastErr = e
+                if e is PunchFailure { punchError = e }
+            case .success(let (kind, stream)):
+                do {
+                    let timeout: TimeInterval
+                    if case .punched = kind { timeout = 8 } else { timeout = 6 }
+                    let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, timeout: timeout)
+                    return RemoteSession(peer: ch.peer, transport: kind, rpc: RPCConnection(channel: ch))
+                } catch let e as AlcoveError {
                     lastErr = e
-                case .success(let (addr, stream)):
-                    do {
-                        let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, timeout: 6)
-                        return RemoteSession(peer: ch.peer, transport: .direct(addr), rpc: RPCConnection(channel: ch))
-                    } catch let e as AlcoveError {
-                        lastErr = e
-                        // A desktop that answered and said no will say no again.
-                        if case .rejected = e { throw e }
-                    } catch {
-                        lastErr = error
-                    }
+                    // A desktop that answered and said no will say no again.
+                    if case .rejected = e { throw e }
+                } catch {
+                    lastErr = error
                 }
             }
         }
-        if let relay = relayAddr?.trimmingCharacters(in: .whitespaces), !relay.isEmpty {
+        if !relay.isEmpty {
             let (stream, reader) = try await dialRelay(relay, from: local, target: deviceID)
             let ch = try await handshake(stream, reader, local, pairToken, deviceID, publicKey, timeout: 15)
             return RemoteSession(peer: ch.peer, transport: .relay(relay), rpc: RPCConnection(channel: ch))
         }
-        throw lastErr
+        // Without a relay, why the punch failed says the most.
+        throw punchError ?? lastErr
     }
 
     /// How a direct address is tried, best first.
@@ -446,7 +512,7 @@ public enum Connector {
         }
     }
 
-    static func handshake(_ stream: TCPStream, _ reader: StreamReader, _ local: DeviceIdentity,
+    static func handshake(_ stream: NWStream, _ reader: StreamReader, _ local: DeviceIdentity,
                           _ pairToken: String?, _ deviceID: String, _ key: Data, timeout: TimeInterval) async throws -> SecureChannel {
         // Whoever passes the gate first decides: the handshake finishing, or
         // the timer closing the stream under it.
@@ -485,8 +551,8 @@ public enum Connector {
     }
 
     /// Asks the blind relay to splice a stream to the desktop (relay "dial").
-    static func dialRelay(_ relay: String, from local: DeviceIdentity, target: String) async throws -> (TCPStream, StreamReader) {
-        let stream = try await TCPStream.connect(relay, timeout: 8)
+    static func dialRelay(_ relay: String, from local: DeviceIdentity, target: String) async throws -> (NWStream, StreamReader) {
+        let stream = try await NWStream.connect(relay, timeout: 8)
         let reader = StreamReader(stream)
         var req = try JSONEncoder().encode(RelayMsg(type: "dial", fromDeviceId: local.deviceID,
                                                     fromDeviceName: local.deviceName, targetDeviceId: target))
@@ -515,19 +581,23 @@ public enum Connector {
 
 /// Starts TCP connections to addrs 200 ms apart (RFC 8305 style), so a
 /// silently dropped address does not hold up the next one, and hands them
-/// back in the order they connect. Streams nobody took are closed by finish().
+/// back in the order they connect. A punch may run alongside (add). Streams
+/// nobody took are closed by finish().
 final class StaggeredDial: @unchecked Sendable {
-    typealias Result = Swift.Result<(String, TCPStream), Error>
+    typealias Result = Swift.Result<(TransportKind, NWStream), Error>
 
     private let lock = NSLock()
     private var ready: [Result] = []
     private var waiter: CheckedContinuation<Result?, Never>?
     private var remaining: Int
+    private var directLeft: Int
+    private var punching = false
     private var finished = false
     private var tasks: [Task<Void, Never>] = []
 
     init(_ addrs: [String], stagger: TimeInterval = 0.2) {
         remaining = addrs.count
+        directLeft = addrs.count
         for (i, addr) in addrs.enumerated() {
             tasks.append(Task {
                 if i > 0 { try? await Task.sleep(nanoseconds: UInt64(Double(i) * stagger * 1e9)) }
@@ -535,16 +605,47 @@ final class StaggeredDial: @unchecked Sendable {
                 if Task.isCancelled {
                     r = .failure(CancellationError())
                 } else {
-                    do { r = .success((addr, try await TCPStream.connect(addr, timeout: Connector.connectTimeout(addr)))) } catch { r = .failure(error) }
+                    do { r = .success((.direct(addr), try await NWStream.connect(addr, timeout: Connector.connectTimeout(addr)))) } catch { r = .failure(error) }
                 }
-                self.deliver(r)
+                self.deliver(r, direct: true)
             })
         }
     }
 
-    private func deliver(_ r: Result) {
+    /// Adds a punch, started after delay or once every direct address
+    /// failed, whichever comes first.
+    func add(punchAfter delay: TimeInterval, _ punch: @escaping @Sendable () async throws -> (TransportKind, NWStream)) {
+        lock.lock()
+        remaining += 1
+        punching = true
+        lock.unlock()
+        let task = Task {
+            let start = Date()
+            while Date().timeIntervalSince(start) < delay, !Task.isCancelled, self.directPending {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            let r: Result
+            if Task.isCancelled {
+                r = .failure(CancellationError())
+            } else {
+                do { r = .success(try await punch()) } catch { r = .failure(error) }
+            }
+            self.deliver(r, direct: false)
+        }
+        lock.lock()
+        tasks.append(task)
+        lock.unlock()
+    }
+
+    private var directPending: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return directLeft > 0
+    }
+
+    private func deliver(_ r: Result, direct: Bool) {
         lock.lock()
         remaining -= 1
+        if direct { directLeft -= 1 } else { punching = false }
         if finished {
             lock.unlock()
             if case .success(let (_, s)) = r { s.close() }
@@ -560,9 +661,22 @@ final class StaggeredDial: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// The next connection attempt to finish, or nil when none are left.
-    func next() async -> Result? {
-        await withCheckedContinuation { (cont: CheckedContinuation<Result?, Never>) in
+    /// The next attempt to finish, or nil when none are left. With
+    /// relayWait, once every direct address is done, a punch still under
+    /// way is only waited for so long (the caller then goes to the relay).
+    func next(relayWait: TimeInterval? = nil) async -> Result? {
+        let timer: Task<Void, Never>? = relayWait.map { wait in
+            Task {
+                while !Task.isCancelled, self.directPending {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+                guard !Task.isCancelled else { return }
+                self.giveUpWaiting()
+            }
+        }
+        defer { timer?.cancel() }
+        return await withCheckedContinuation { (cont: CheckedContinuation<Result?, Never>) in
             lock.lock()
             if !ready.isEmpty {
                 let r = ready.removeFirst()
@@ -576,6 +690,15 @@ final class StaggeredDial: @unchecked Sendable {
                 lock.unlock()
             }
         }
+    }
+
+    /// Wakes a waiter with nil: the caller stops waiting for what is left.
+    private func giveUpWaiting() {
+        lock.lock()
+        let w = waiter
+        waiter = nil
+        lock.unlock()
+        w?.resume(returning: nil)
     }
 
     /// Stops attempts not yet started and closes connections not handed out.

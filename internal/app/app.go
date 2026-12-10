@@ -493,6 +493,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.ConfigurePunch(curSettings.Remote.Punch, curSettings.Remote.SignalURL)
 	m.Handler = a
 	a.Mesh = m
 	a.initBots()
@@ -1959,6 +1960,7 @@ func (a *App) SaveSettings(s Settings) error {
 	a.mu.Unlock()
 	if err == nil && a.Mesh != nil {
 		a.Mesh.Configure(context.Background(), !s.Remote.Disabled, s.Remote.RelayAddr)
+		a.Mesh.ConfigurePunch(s.Remote.Punch, s.Remote.SignalURL)
 	}
 	return err
 }

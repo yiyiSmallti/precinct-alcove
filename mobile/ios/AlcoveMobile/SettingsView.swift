@@ -254,6 +254,7 @@ private struct DesktopRow: View {
     private var detail: String {
         var parts = ["配对于 \(When.day(desk.pairedAt))"]
         if let seen = desk.lastSeen { parts.append("最近连接 \(When.ago(seen))") }
+        parts.append(desk.reachNote)
         return parts.joined(separator: " · ")
     }
 }

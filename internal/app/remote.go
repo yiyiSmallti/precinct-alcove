@@ -39,6 +39,12 @@ type RemoteSettings struct {
 	ListenAddr string `json:"listenAddr,omitempty"`
 	// RelayAddr is an optional blind-forwarding relay address (e.g. "relay.example.com:9443").
 	RelayAddr string `json:"relayAddr,omitempty"`
+	// Punch turns on hole punching through the signaling service
+	// (「通过 Cloudflare 打洞连接」). Off by default: while it is off Alcove
+	// talks to no service of the project's (docs/mesh-nat-traversal.md §8).
+	Punch bool `json:"punch,omitempty"`
+	// SignalURL is the signaling service; "" is mesh.DefaultSignalURL.
+	SignalURL string `json:"signalUrl,omitempty"`
 }
 
 // remoteBroker wraps the local UI Answerer so pending approvals and questions
@@ -850,6 +856,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s = restoreSettingsSecrets(s, cur)
 			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
 			s.Bots = cur.Bots
+			// So is hole punching: turning it on takes the user's consent
+			// to what the signaling service sees, given on this computer.
+			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL
 		}
 		if err := a.SaveSettings(s); err != nil {
 			return nil, err

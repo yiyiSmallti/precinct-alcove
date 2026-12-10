@@ -76,18 +76,20 @@ func splitHostPort(_ addr: String) -> (String, UInt16)? {
     return (String(host), port)
 }
 
-/// One TCP connection (Network.framework). Reads come from a single
-/// consumer (StreamReader); sends keep the order they were enqueued in.
-public final class TCPStream: @unchecked Sendable {
+/// One byte stream over a Network.framework connection: a TCP connection,
+/// or the stream of a punched QUIC connection (Punch.swift). Reads come from
+/// a single consumer (StreamReader); sends keep the order they were enqueued
+/// in.
+public final class NWStream: @unchecked Sendable {
     private let conn: NWConnection
-    private let queue = DispatchQueue(label: "alcove.tcp")
+    private let queue = DispatchQueue(label: "alcove.stream")
     private let lock = NSLock()
     private var isClosed = false
 
     private init(conn: NWConnection) { self.conn = conn }
 
     /// Opens a TCP connection to addr ("host:port"), failing after timeout.
-    public static func connect(_ addr: String, timeout: TimeInterval) async throws -> TCPStream {
+    public static func connect(_ addr: String, timeout: TimeInterval) async throws -> NWStream {
         guard let (host, port) = splitHostPort(addr), let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw AlcoveError.refused("地址无效：\(addr)")
         }
@@ -96,34 +98,44 @@ public final class TCPStream: @unchecked Sendable {
         tcp.connectionTimeout = max(1, Int(timeout.rounded(.up)))
         let params = NWParameters(tls: nil, tcp: tcp)
         let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
-        let stream = TCPStream(conn: conn)
+        return try await start(conn, name: addr, timeout: timeout)
+    }
+
+    /// Starts conn and waits until it is ready, failing after timeout. A
+    /// task cancelled meanwhile cancels the connection.
+    static func start(_ conn: NWConnection, name addr: String, timeout: TimeInterval) async throws -> NWStream {
+        let stream = NWStream(conn: conn)
         let once = Once()
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            conn.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    once.run { cont.resume() }
-                case .failed(let err):
-                    once.run { cont.resume(throwing: AlcoveError.refused("无法连接 \(addr)：\(err.localizedDescription)")) }
-                    conn.cancel()
-                case .waiting(let err):
-                    // Refused or unreachable: a direct address that does not
-                    // answer now is skipped rather than retried.
-                    once.run { cont.resume(throwing: AlcoveError.refused("无法连接 \(addr)：\(err.localizedDescription)")) }
-                    conn.cancel()
-                case .cancelled:
-                    once.run { cont.resume(throwing: AlcoveError.closed) }
-                default:
-                    break
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                conn.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        once.run { cont.resume() }
+                    case .failed(let err):
+                        once.run { cont.resume(throwing: AlcoveError.refused("无法连接 \(addr)：\(err.localizedDescription)")) }
+                        conn.cancel()
+                    case .waiting(let err):
+                        // Refused or unreachable: a direct address that does not
+                        // answer now is skipped rather than retried.
+                        once.run { cont.resume(throwing: AlcoveError.refused("无法连接 \(addr)：\(err.localizedDescription)")) }
+                        conn.cancel()
+                    case .cancelled:
+                        once.run { cont.resume(throwing: AlcoveError.closed) }
+                    default:
+                        break
+                    }
+                }
+                conn.start(queue: stream.queue)
+                stream.queue.asyncAfter(deadline: .now() + timeout) {
+                    once.run {
+                        cont.resume(throwing: AlcoveError.timeout("连接 \(addr) "))
+                        conn.cancel()
+                    }
                 }
             }
-            conn.start(queue: stream.queue)
-            stream.queue.asyncAfter(deadline: .now() + timeout) {
-                once.run {
-                    cont.resume(throwing: AlcoveError.timeout("连接 \(addr) "))
-                    conn.cancel()
-                }
-            }
+        } onCancel: {
+            conn.cancel()
         }
         conn.stateUpdateHandler = { [weak stream] state in
             switch state {
@@ -195,14 +207,14 @@ final class Once: @unchecked Sendable {
     }
 }
 
-/// Buffered reads over a TCPStream: exact byte counts for frames, lines for
+/// Buffered reads over a NWStream: exact byte counts for frames, lines for
 /// the relay's control messages. One reader per stream.
 final class StreamReader: @unchecked Sendable {
-    let stream: TCPStream
+    let stream: NWStream
     private var buf = Data()
     private var head = 0
 
-    init(_ stream: TCPStream) { self.stream = stream }
+    init(_ stream: NWStream) { self.stream = stream }
 
     private var available: Int { buf.count - head }
 

@@ -186,7 +186,11 @@ final class AppModel {
                 guard gen == generation else { return }
                 var rejected = false
                 if case AlcoveError.rejected = error { rejected = true }
-                link = .offline(error.localizedDescription, rejected: rejected)
+                var why = error.localizedDescription
+                // A desktop paired for the local network only: say how to
+                // reach it from outside rather than which address timed out.
+                if !rejected, !(error is PunchFailure), !desk.reachableOutside { why = TrustedDesktop.lanOnlyHint }
+                link = .offline(why, rejected: rejected)
                 if !rejected { scheduleRetry(gen) }
             }
         }
@@ -273,6 +277,12 @@ final class AppModel {
             let snap = try await s.snapshot()
             guard s === session else { return }
             snapshot = snap
+            // Hole punching follows the desktop's switch, which comes with
+            // every snapshot.
+            if let desk = active {
+                let updated = desk.withSignal(from: snap.settings)
+                if updated.signalURL != desk.signalURL { remember(updated) }
+            }
             var infos: [String: TerminalSessionInfo] = [:]
             for info in snap.terminalSessions ?? [] {
                 infos[info.sessionId] = info

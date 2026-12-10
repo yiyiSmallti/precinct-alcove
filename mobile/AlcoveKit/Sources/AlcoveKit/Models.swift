@@ -469,6 +469,10 @@ public struct DesktopSettings: Sendable, Equatable {
     public var compactionOff: Bool { raw["compaction"]["off"].bool }
     /// Percent of the window; 0 is the desktop's default (80).
     public var compactionThreshold: Int { raw["compaction"]["threshold"].int }
+    /// 「通过 Cloudflare 打洞连接」 on the desktop (app.RemoteSettings.Punch).
+    public var punch: Bool { raw["remote"]["punch"].bool }
+    /// The signaling service it uses; "" is the default.
+    public var signalURL: String { raw["remote"]["signalUrl"].string }
 
     /// The settings with key set to value.
     public func setting(_ key: String, _ value: JSONValue) -> DesktopSettings {

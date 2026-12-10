@@ -54,7 +54,7 @@ public enum E2EE {
     /// Runs the initiator side over a connected stream. expectID/expectKey
     /// pin the desktop the pairing code or the trust store named.
     static func handshake(
-        stream: TCPStream, reader: StreamReader, local: DeviceIdentity,
+        stream: NWStream, reader: StreamReader, local: DeviceIdentity,
         pairToken: String?, expectID: String, expectKey: Data
     ) async throws -> SecureChannel {
         let eph = Curve25519.KeyAgreement.PrivateKey()
@@ -230,7 +230,7 @@ public struct RemotePeer: Sendable, Equatable {
 /// An established alcove-e2ee/1 session: AES-256-GCM frames, nonce = 4-byte
 /// salt + 8-byte big-endian counter per direction, no associated data.
 final class SecureChannel: @unchecked Sendable {
-    let stream: TCPStream
+    let stream: NWStream
     let peer: RemotePeer
     private let reader: StreamReader
     private let writeKey: SymmetricKey
@@ -241,7 +241,7 @@ final class SecureChannel: @unchecked Sendable {
     private var writeSeq: UInt64 = 0
     private var readSeq: UInt64 = 0 // the single reader only
 
-    init(stream: TCPStream, reader: StreamReader, peer: RemotePeer,
+    init(stream: NWStream, reader: StreamReader, peer: RemotePeer,
          writeKey: SymmetricKey, writeSalt: Data, readKey: SymmetricKey, readSalt: Data) {
         self.stream = stream
         self.reader = reader
