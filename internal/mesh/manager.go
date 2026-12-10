@@ -558,9 +558,15 @@ func (m *Manager) GeneratePairingCode(ttl time.Duration) (string, time.Time, err
 	return code, exp, err
 }
 
-// BindAccount verifies an identity via GitHub, Google, or OIDC and binds it to
-// this device's Ed25519 key.
+// BindAccount verifies an identity via GitHub, Google, Email OTP, or OIDC and
+// binds it to this device's Ed25519 key.
 func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKCE bool, autoTrust bool) (*auth.AccountBinding, error) {
+	if req.DeviceID == "" && m.Identity != nil {
+		req.DeviceID = m.Identity.ID
+	}
+	if req.DevicePubKey == "" && len(m.PrivateKey) == ed25519.PrivateKeySize {
+		req.DevicePubKey = base64.StdEncoding.EncodeToString(m.PrivateKey.Public().(ed25519.PublicKey))
+	}
 	var verified *auth.VerifiedIdentity
 	var err error
 	if usePKCE {
@@ -572,10 +578,15 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 		return nil, err
 	}
 	claim := auth.SignClaim(verified.Provider, verified.Issuer, verified.Subject, verified.Display, m.Identity.ID, m.PrivateKey)
+	if verified.Attestation != nil {
+		claim.Attestation = verified.Attestation
+	}
 	acctSec := auth.DeriveAccountSecret(claim.AccountKey, req.TrustPassphrase)
-	if autoTrust && len(acctSec) == 0 {
+	hasDeviceAttestation := claim.Provider == auth.ProviderEmail && claim.Attestation != nil
+	if autoTrust && len(acctSec) == 0 && !hasDeviceAttestation {
 		// Require a shared trust passphrase before enabling same-account auto-trust
-		// so public account IDs alone can never grant automatic access.
+		// for reusable OAuth tokens so public account IDs alone can never grant
+		// automatic access or leak tokens to an impersonating peer.
 		autoTrust = false
 	}
 	binding := &auth.AccountBinding{
@@ -622,6 +633,9 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 	}
 	if relayAddr != "" {
 		m.startRelayLocked(context.Background(), relayAddr)
+		if binding.AutoTrustSameAccount {
+			go m.autoPairAfterDelay(2 * time.Second)
+		}
 	}
 	m.notifyPeersChanged()
 	return binding, nil
@@ -682,6 +696,50 @@ func (m *Manager) DiscoverAccountPeers(ctx context.Context) ([]relay.PeerPresenc
 		return nil, errors.New("中继服务未连接")
 	}
 	return rc.ListAccountPeers(ctx, b.AccountKey)
+}
+
+// AutoPairAccountPeers discovers online devices bound to the same identity
+// account and automatically establishes E2EE trust with any unrevoked device
+// that is not yet trusted. Returns the number of newly paired devices.
+func (m *Manager) AutoPairAccountPeers(ctx context.Context) int {
+	b := m.AccountBinding()
+	if b == nil || !b.AutoTrustSameAccount {
+		return 0
+	}
+	peers, err := m.DiscoverAccountPeers(ctx)
+	if err != nil || len(peers) == 0 {
+		return 0
+	}
+	paired := 0
+	for _, dp := range peers {
+		if dp.DeviceID == "" || dp.DeviceID == m.Identity.ID {
+			continue
+		}
+		if m.Peers != nil {
+			if _, ok, _ := m.Peers.Get(dp.DeviceID); ok {
+				continue
+			}
+			if m.Peers.IsRevoked(dp.DeviceID) {
+				continue
+			}
+		}
+		pctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		rc, err := m.PairAccountPeer(pctx, dp)
+		cancel()
+		if err == nil && rc != nil {
+			paired++
+		}
+	}
+	return paired
+}
+
+func (m *Manager) autoPairAfterDelay(delay time.Duration) {
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_ = m.AutoPairAccountPeers(ctx)
 }
 
 // PairWithCode connects to a remote device using a one-time pairing code,
@@ -994,9 +1052,12 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 	// The claim carrying the reusable IdP proof token is handed to the
 	// handshake separately: it is sent only after the target device has
 	// proven the account secret, never to a device that merely claims to be
-	// on the same account.
+	// on the same account. Device-bound email attestations carry no reusable
+	// credentials and can be verified directly via the issuer's Ed25519 key.
+	b := m.AccountBinding()
+	hasDeviceAttestation := b != nil && b.Provider == auth.ProviderEmail && b.Claim.Attestation != nil
 	claimRaw, proofClaim, acctSec := m.handshakeAuthInfo(requireAccountProof)
-	if requireAccountProof && len(acctSec) == 0 {
+	if requireAccountProof && len(acctSec) == 0 && !hasDeviceAttestation {
 		return nil, errors.New("同账号自动信任需要先设置账号互信口令，否则请使用一次性配对码")
 	}
 	local := meshcrypto.LocalPeer{
@@ -1019,11 +1080,23 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		if len(expectedPub) == ed25519.PublicKeySize && subtle.ConstantTimeCompare(peer.PublicKey, expectedPub) != 1 {
 			return errors.New("remote device public key fingerprint mismatch (possible MITM)")
 		}
-		// The server's account proof arrives with its final ack (it is never
-		// disclosed to unauthenticated clients); the authorizer runs again
-		// once it has been checked.
-		if requireAccountProof && !peer.AccountVerified && !peer.AccountProofPending {
-			return errors.New("target device failed zero-knowledge account proof (possible relay spoofing)")
+		if requireAccountProof {
+			if hasDeviceAttestation && len(acctSec) == 0 {
+				var rc auth.SignedAccountClaim
+				if err := json.Unmarshal(peer.AuthClaim, &rc); err != nil {
+					return errors.New("target device missing signed email attestation")
+				}
+				if err := auth.VerifyClaimOwnership(ctx, rc, peer.DeviceID, peer.PublicKey, b.AccountKey); err != nil {
+					return fmt.Errorf("target device email attestation rejected: %w", err)
+				}
+				return nil
+			}
+			// The server's account proof arrives with its final ack (it is never
+			// disclosed to unauthenticated clients); the authorizer runs again
+			// once it has been checked.
+			if !peer.AccountVerified && !peer.AccountProofPending {
+				return errors.New("target device failed zero-knowledge account proof (possible relay spoofing)")
+			}
 		}
 		return nil
 	}
@@ -1422,38 +1495,43 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 		return TrustedPeer{}, errors.New("invalid or expired pairing token")
 	}
 
-	// 3. Same bound identity account (OIDC/OAuth) with AutoTrustSameAccount enabled.
-	//    Explicitly revoked peers cannot silently rejoin, the peer MUST prove
-	//    knowledge of the shared zero-knowledge AccountSecret via per-transcript HMAC,
-	//    AND its claim must be independently verified with the identity provider:
-	//    a self-signed claim only needs the (public) account ID, and the
-	//    passphrase is low-entropy, so neither alone may grant control.
-	if b := m.AccountBinding(); b != nil && b.AutoTrustSameAccount && remote.AccountVerified && len(remote.AuthClaim) > 0 {
-		if m.Peers.IsRevoked(remote.DeviceID) {
-			return TrustedPeer{}, errors.New("device trust was revoked; re-pair explicitly to restore access")
-		}
-		var claim auth.SignedAccountClaim
-		if err := json.Unmarshal(remote.AuthClaim, &claim); err == nil {
-			if err := auth.VerifyClaimOwnership(ctx, claim, remote.DeviceID, remote.PublicKey, b.AccountKey); err != nil {
-				return TrustedPeer{}, fmt.Errorf("account claim not verified: %w", err)
+	// 3. Same bound identity account (OIDC/OAuth or Email OTP device attestation)
+	//    with AutoTrustSameAccount enabled. Explicitly revoked peers cannot
+	//    silently rejoin. OAuth/OIDC peers must prove both AccountSecret HMAC
+	//    and IdP ownership; Email OTP peers present a device-bound Ed25519
+	//    attestation signed by the email auth issuer.
+	if b := m.AccountBinding(); b != nil && b.AutoTrustSameAccount && len(remote.AuthClaim) > 0 {
+		emailAttestEligible := b.Provider == auth.ProviderEmail && b.Claim.Attestation != nil
+		if remote.AccountVerified || emailAttestEligible {
+			if m.Peers.IsRevoked(remote.DeviceID) {
+				return TrustedPeer{}, errors.New("device trust was revoked; re-pair explicitly to restore access")
 			}
-			if claim.AccountKey == b.AccountKey {
-				peer := makeTrustedPeer(
-					m.PrivateKey.Public().(ed25519.PublicKey),
-					remote.DeviceID,
-					remote.DeviceName,
-					remote.PublicKey,
-					remote.DirectAddrs,
-					m.RelayAddr(),
-					claim.Provider,
-					claim.Display,
-				)
-				peer.ControllerOnly = remote.Controller
-				if err := m.Peers.Upsert(peer); err != nil {
-					return TrustedPeer{}, err
+			var claim auth.SignedAccountClaim
+			if err := json.Unmarshal(remote.AuthClaim, &claim); err == nil {
+				if !remote.AccountVerified && (claim.Provider != auth.ProviderEmail || claim.Attestation == nil) {
+					return TrustedPeer{}, errors.New("account claim requires zero-knowledge account proof")
 				}
-				m.notifyPeersChanged()
-				return peer, nil
+				if err := auth.VerifyClaimOwnership(ctx, claim, remote.DeviceID, remote.PublicKey, b.AccountKey); err != nil {
+					return TrustedPeer{}, fmt.Errorf("account claim not verified: %w", err)
+				}
+				if claim.AccountKey == b.AccountKey {
+					peer := makeTrustedPeer(
+						m.PrivateKey.Public().(ed25519.PublicKey),
+						remote.DeviceID,
+						remote.DeviceName,
+						remote.PublicKey,
+						remote.DirectAddrs,
+						m.RelayAddr(),
+						claim.Provider,
+						claim.Display,
+					)
+					peer.ControllerOnly = remote.Controller
+					if err := m.Peers.Upsert(peer); err != nil {
+						return TrustedPeer{}, err
+					}
+					m.notifyPeersChanged()
+					return peer, nil
+				}
 			}
 		}
 	}
