@@ -215,7 +215,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	// With a filter on, its chips stay even when nothing passes it.
 	if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 && s.panelFilter == "" {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icList, pal.done, "还没有任务", "你开的任务、助手接的活和插件的计划都会出现在这里。", func() {
+			emptyState(c, icList, pal.done, "还没有任务", "", func() {
 				if button(c, btnPrimary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
 					s.newTaskHere()
 				}
@@ -223,31 +223,20 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	waiting, running := s.panelCount(panelFilterWaiting), s.panelCount(panelFilterRunning)
-	about := fmt.Sprintf("共 %d 个", s.panelCount(""))
-	if running > 0 {
-		about += fmt.Sprintf(" · %d 个运行中", running)
-	}
-	if waiting > 0 {
-		about += fmt.Sprintf(" · %d 个等你处理", waiting)
-	}
 	pageColumn(c, pal, "", "", func() {
 		s.taskBoard(c, pal, boardAgents, boardWorks)
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(6).Wrap().Grow(1).MinWidth(0).Children(func() {
-				for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterWaiting, "等你处理"}, {panelFilterRunning, wordRunning}, {panelFilterTerminal, "终端会话"}} {
-					shown := f.label
-					if n := s.panelCount(f.key); n > 0 {
-						shown += fmt.Sprintf(" %d", n)
-					}
-					chip := chipButton(c, pal, "pf:"+f.key, "筛选 "+f.label, s.panelFilter == f.key)
-					chip.Children(func() { ui.Text(c, shown).FontSize(12) })
-					if chip.Clicked() {
-						s.panelFilter = f.key
-					}
+		ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+			for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterWaiting, "等你处理"}, {panelFilterRunning, wordRunning}, {panelFilterTerminal, "终端会话"}} {
+				shown := f.label
+				if n := s.panelCount(f.key); n > 0 {
+					shown += fmt.Sprintf(" %d", n)
 				}
-			})
-			ui.Text(c, about).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+				chip := chipButton(c, pal, "pf:"+f.key, "筛选 "+f.label, s.panelFilter == f.key)
+				chip.Children(func() { ui.Text(c, shown).FontSize(12) })
+				if chip.Clicked() {
+					s.panelFilter = f.key
+				}
+			}
 		})
 		if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 {
 			ui.Text(c, "没有符合的任务。").TextColor(t.TextMuted).Padding(12, 2)

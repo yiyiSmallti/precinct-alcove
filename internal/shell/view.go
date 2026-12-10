@@ -25,6 +25,7 @@ func (s *Shell) View(c *ui.Context) {
 	root.Children(func() {
 		s.window(c, pal, ui.Row(c).Fill())
 		s.undoToast(c, pal)
+		s.planDialog(c, pal)
 		s.paletteView(c, pal)
 	})
 }
@@ -123,7 +124,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.networkProxySettings(c, pal)
 	if def := s.App.DefaultScratchDir(); def != "" {
 		settingsGroup(c, pal, "会话", func() {
-			prefRow(c, pal, "默认文件夹", "不属于任何工作区的会话在这里进行，侧栏的「最近会话」列出它们。换文件夹时会话记录跟着走，正在运行的会停下。", func() {
+			prefRow(c, pal, "默认文件夹", "", func() {
 				dir := s.settings.ScratchDir
 				if dir == "" {
 					dir = def
@@ -151,7 +152,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.layerSettings(c, pal)
 	s.updatesView(c, pal)
 	settingsGroup(c, pal, "诊断", func() {
-		prefRow(c, pal, "诊断包", "把日志和设置打包成 zip，发给支持人员。key、token 和对话内容都不会包含在内。", func() {
+		prefRow(c, pal, "诊断包", "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					if usableButton(c, btnSecondary, "导出诊断包…", !s.diagBusy).Clicked() && !s.diagBusy {

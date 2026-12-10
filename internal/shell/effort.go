@@ -22,13 +22,13 @@ import (
 // it shows, and holds still when the desktop asks for less motion.
 
 // effortStyle is a look of the control.
-type effortStyle struct{ id, name, about string }
+type effortStyle struct{ id, name string }
 
 // effortStyles are the looks to choose from, the default first.
 var effortStyles = []effortStyle{
-	{"", "星核", "旋钮是一团绕着核心转的粒子。"},
-	{"stream", "流光", "轨道是一条流向旋钮的粒子流。"},
-	{"embers", "火星", "档位写在按钮上，选中的往上冒火星。"},
+	{"", "星核"},
+	{"stream", "流光"},
+	{"embers", "火星"},
 }
 
 // effortStyleOf is the look an appearance draws effort in: the default
@@ -274,14 +274,13 @@ func effortStyleCard(c *ui.Context, pal *palette, st effortStyle, sel bool) bool
 				paintEffort(st.id, p, r, &fx)
 			})
 		})
-		ui.Column(c).Gap(2).Padding(0, 2).Children(func() {
+		ui.Row(c).Padding(0, 2).Children(func() {
 			label := ui.Text(c, st.name).FontSize(12.5)
 			if sel {
 				label.FontWeight(600)
 			} else {
 				label.TextColor(t.TextMuted)
 			}
-			ui.Text(c, st.about).FontSize(11.5).TextColor(pal.subtle)
 		})
 	})
 	return card.Clicked()

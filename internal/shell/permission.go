@@ -224,7 +224,7 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 // permissionSettings is the 新任务的默认权限 row of the settings page.
 func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "权限", func() {
-		prefRow(c, pal, "新任务的默认权限", "执行者不经你确认就能做的事；每个任务可以在输入框旁单独调。「自动接受编辑」「计划模式」只有 Index 做得到，别的执行者按更严的一档跑。「完全放行」只能逐个任务选。插件替你发起的任务也不会比这里更宽。", func() {
+		prefRow(c, pal, "新任务的默认权限", "", func() {
 			cur := s.defaultPermission()
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(6).Wrap().Children(func() {
@@ -239,7 +239,7 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 						}
 					}
 				})
-				ui.Text(c, permission.Labels[cur]+"："+permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
 			})
 		})
 	})
