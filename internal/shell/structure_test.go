@@ -24,6 +24,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,6 +162,20 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 860)
 	s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
+	// What a goroutine posts to the window runs at once, unless hold is
+	// set: then it waits in held until the test lets it run.
+	var hold atomic.Bool
+	var heldMu sync.Mutex
+	var held []func()
+	s.Post = func(fn func()) {
+		if hold.Load() {
+			heldMu.Lock()
+			held = append(held, fn)
+			heldMu.Unlock()
+			return
+		}
+		fn()
+	}
 	v := taskPage(t, s, t.TempDir())
 	r := &ev{sid: "chat-q"}
 	r.status(s, "running")
@@ -240,10 +256,13 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	}
 
 	// It goes back to the queue, and 插入 hands it to the running turn at
-	// once: out of the queue, into the turn's own lines.
+	// once: out of the queue, into the turn's own lines. The send runs off
+	// the UI thread; with no runtime behind it, it fails and its answer is
+	// held back until the check is made, so the check never races it.
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
+	hold.Store(true)
 	if err := tt.Click("插入"); err != nil {
 		t.Fatal(err)
 	}
@@ -252,6 +271,14 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	s.mu.Unlock()
 	if queued != 0 || len(steer) != 1 || steer[0] != "先看发票" {
 		t.Fatalf("插入 left queued %d, steering %v", queued, steer)
+	}
+	hold.Store(false)
+	heldMu.Lock()
+	later := held
+	held = nil
+	heldMu.Unlock()
+	for _, fn := range later {
+		fn()
 	}
 	// The runtime takes it: the message is the conversation's own user line.
 	// (With no workspace behind the send it fails and restores the text to

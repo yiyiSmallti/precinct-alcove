@@ -581,6 +581,11 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 				}
 			})
 			i++
+			// A turn with nothing back yet (an approval answered before its
+			// call is in the transcript) still shows what the user chose.
+			if i == len(es) || es[i].Kind == events.User {
+				s.decidedLines(c, pal, tk, turn)
+			}
 			continue
 		}
 		j := i

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -454,14 +455,25 @@ func (s *Shell) openTaskChanges(v *wsView, tk *taskView) {
 }
 
 // openTaskChangesAt opens a task's changes at one of its files: a row of the
-// rail's 改动 opens that file's diff, not the file.
+// rail's 改动 opens that file's diff, not the file. The path is the one the
+// tool call named (Claude Code's is absolute); the diff names its files
+// relative to the task's folder. A task with no diff to open (it edited the
+// workspace in place) opens the file itself.
 func (s *Shell) openTaskChangesAt(v *wsView, tk *taskView, path string) {
+	dir := taskDir(v, tk)
+	abs := absIn(dir, path)
+	root := dir // a worktree's diff names its files from the repository's top
+	if tk.meta.Worktree != nil {
+		root = tk.meta.Worktree.Path
+	}
+	at := filepath.ToSlash(filepath.Clean(relTo(root, abs)))
 	switch {
 	case tk.meta.Worktree != nil:
-		s.diff = &diffState{ws: v.ws.ID, taskID: tk.meta.ID, title: taskTitle(tk), info: *tk.meta.Worktree, at: path}
-	case s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil:
-		s.diff = &diffState{title: taskTitle(tk), layerWS: v.ws.ID, layerSession: tk.meta.ID, at: path}
+		s.diff = &diffState{ws: v.ws.ID, taskID: tk.meta.ID, title: taskTitle(tk), info: *tk.meta.Worktree, at: at}
+	case s.App != nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil:
+		s.diff = &diffState{title: taskTitle(tk), layerWS: v.ws.ID, layerSession: tk.meta.ID, at: at}
 	default:
+		s.openPath(v.ws.ID, abs)
 		return
 	}
 	s.reloadDiff()

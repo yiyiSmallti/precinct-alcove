@@ -9,9 +9,15 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
@@ -245,6 +251,10 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
+	// Both sides stand open: the sidebar and the task's rail.
+	if !tt.HasText("新任务") || !tt.HasText("改动") {
+		t.Fatalf("the sidebar or the rail is not open; texts: %v", tt.Texts())
+	}
 	before, ok := tt.Find(cmd)
 	if !ok {
 		t.Fatalf("the command is not drawn; texts: %v", tt.Texts())
@@ -260,25 +270,62 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 	if !ok || after.H <= before.H || after.H < 30 {
 		t.Fatalf("the whole command did not open: %v then %v", before, after)
 	}
+	// Its end, 「done」, is on screen: the opened box is in the window.
+	if after.Y < 0 || after.Y+after.H > 800 {
+		t.Fatalf("the opened command runs out of the window: %v", after)
+	}
 }
 
 // TestReviewChangesUnderTheDivisionRail: a task with subagents and room for
-// the 分工 rail still reaches its changes.
+// the 分工 rail still reaches its changes, and a row of them opens that
+// file's diff, at that file, even when the call named it by its absolute
+// path.
 func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
 	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A long change in a file before it, so that the diff opens far from
+	// notes.md unless it goes there.
+	var long, longer strings.Builder
+	for i := 0; i < 120; i++ {
+		fmt.Fprintf(&long, "line %d\n", i)
+		fmt.Fprintf(&longer, "line %d changed\n", i)
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.email", "t@example.com")
+	git("config", "user.name", "t")
+	write("aaa.txt", long.String())
+	write("notes.md", "one\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "init")
+	write("aaa.txt", longer.String())
+	write("notes.md", "one\nsecond line of notes\n")
+
 	v := taskPage(t, s, dir)
 	taskWithSubagents(t, s, v, "chat-fg-ch", []struct{ child, task string }{
 		{"sub-a", "改 build.sh 的路径解析"},
 	}, true)
-	// The task wrote a file: the 分工 rail keeps the way to it, and a row of
-	// it opens that file's diff.
 	s.mu.Lock()
 	tk := v.tasks["chat-fg-ch"]
-	tk.meta.Worktree = &worktree.Info{Name: "wt", Path: dir, Branch: "feat/greet", Base: "main"}
-	tk.session.Entries = append(tk.session.Entries, &events.Entry{Key: "w1", Kind: events.Tool,
-		ToolName: "write", Args: `{"file_path":"notes.md","content":"one\n"}`, Result: "ok", Done: true})
+	tk.meta.Worktree = &worktree.Info{Name: "wt", Path: dir, Branch: "main", Base: "HEAD"}
+	tk.session.Entries = append(tk.session.Entries,
+		&events.Entry{Key: "w0", Kind: events.Tool, ToolName: "write", Args: `{"file_path":"aaa.txt","content":"x"}`, Result: "ok", Done: true},
+		&events.Entry{Key: "w1", Kind: events.Tool, ToolName: "write", Args: `{"file_path":` + quote(filepath.Join(dir, "notes.md")) + `,"content":"one\n"}`, Result: "ok", Done: true})
 	s.mu.Unlock()
 	tt.Frame()
 	if !tt.HasText("分工") {
@@ -300,15 +347,52 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("rail:notes.md"); err != nil {
+	if err := tt.Click("rail:" + filepath.Join(dir, "notes.md")); err != nil {
 		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
 	}
-	tt.Frame()
-	if !tt.HasText("改动 · ") {
-		t.Fatalf("the row did not open a diff; texts: %v", tt.Texts())
+	// The diff loads, with notes.md's own change, and it is in view.
+	until(t, tt, s, func() bool { return s.diff != nil && s.diff.res != nil })
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	line, ok := tt.Find("second line of notes")
+	if !ok {
+		t.Fatalf("the diff does not show the file's change; texts: %v", tt.Texts())
+	}
+	if line.Y < 0 || line.Y > 900 {
+		t.Fatalf("the diff did not open at the file: its change is at y=%v", line.Y)
 	}
 	if v.filePreview != nil {
 		t.Fatalf("the row opened the file, not its diff")
+	}
+}
+
+// TestReviewChangeRowWithoutADiffOpensTheFile: a task that edited the
+// workspace in place has no diff to open; its row opens the file.
+func TestReviewChangeRowWithoutADiffOpensTheFile(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	v := taskPage(t, s, dir)
+	r := &ev{sid: "chat-inplace"}
+	r.status(s, "running")
+	r.user(s, "记一笔")
+	r.tool(s, "w1", "write", `{"file_path":"notes.md","content":"one\n"}`, "ok", true)
+	r.status(s, "idle")
+	openPage(s, v, "chat-inplace")
+	tt.Frame()
+	if err := tt.Click("rail:notes.md"); err != nil {
+		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
+	}
+	until(t, tt, s, func() bool { return v.filePreview != nil })
+	if v.filePreview.path != filepath.Join(dir, "notes.md") {
+		t.Fatalf("the row opened %q", v.filePreview.path)
+	}
+	if s.diff != nil {
+		t.Fatalf("a diff opened for a task with none")
 	}
 }
 
@@ -349,7 +433,7 @@ func TestReviewWorkingLineIsOne(t *testing.T) {
 	r.tool(s, "c1", "bash", `{"command":"sleep 30"}`, "", false)
 	r.user(s, "顺便说一句")
 	tt.Frame()
-	if n := countText(tt, "正在"); n != 1 {
+	if n := workingLines(tt); n != 1 {
 		t.Fatalf("%d lines of what is going on, want 1; texts: %v", n, tt.Texts())
 	}
 }
@@ -369,8 +453,7 @@ func TestReviewTerminalWorkingLineIsOne(t *testing.T) {
 	s.mu.Unlock()
 	(&ev{sid: sid}).status(s, "running")
 	tt.Frame()
-	// The row's own name is its label, not a second line: one line says it.
-	if n := countText(tt, "正在回复…"); n != 1 {
+	if n := workingLines(tt); n != 1 {
 		t.Fatalf("%d lines of what is going on, want 1; texts: %v", n, tt.Texts())
 	}
 }
@@ -539,4 +622,84 @@ func TestReviewBackgroundIsCommands(t *testing.T) {
 func quote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// workingLines is how many lines on screen say what is going on: the texts
+// that start with 正在, less a row's own name that a text of it repeats
+// (「正在回复」 beside 「正在回复…」 is one line).
+func workingLines(tt *ui.Tester) int {
+	var lines []string
+	for _, t := range tt.Texts() {
+		if strings.HasPrefix(t, "正在") {
+			lines = append(lines, t)
+		}
+	}
+	n := 0
+	for i, a := range lines {
+		name := false
+		for j, b := range lines {
+			if i != j && len(b) > len(a) && strings.HasPrefix(b, a) {
+				name = true
+			}
+		}
+		if !name {
+			n++
+		}
+	}
+	return n
+}
+
+// TestReviewAnswerBeforeTheCall: an approval answered before its call is in
+// the transcript shows what the user chose at once, not at the next reply.
+func TestReviewAnswerBeforeTheCall(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-early"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "chat-early")
+	a := &approval{runtimeID: "rt1", answer: make(chan string, 1),
+		req: alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-early", ToolName: "bash", CallID: "c-not-yet"}}
+	s.mu.Lock()
+	v.approvals = append(v.approvals, a)
+	s.slipTarget = a
+	s.mu.Unlock()
+	s.answerTarget()
+	tt.Frame()
+	if n := countText(tt, "你选了允许"); n != 1 {
+		t.Fatalf("%d lines of the answer, want 1; texts: %v", n, tt.Texts())
+	}
+}
+
+// TestReviewAnswerAfterRestore: a task restored from its snapshot (the app
+// restarted, or a live session resynced) still finds an approval's call: the
+// line names its command, and the command waiting is not in 后台.
+func TestReviewAnswerAfterRestore(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-back"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "chat-back")
+	r.tool(s, "c1", "bash", `{"command":"echo restored"}`, "", false)
+	s.mu.Lock()
+	tk := v.tasks["chat-back"]
+	tk.session.RestoreLive(tk.session.Snapshot())
+	a := &approval{runtimeID: "rt1", answer: make(chan string, 1),
+		req: alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-back", ToolName: "bash", CallID: "c1"}}
+	v.approvals = append(v.approvals, a)
+	s.mu.Unlock()
+	tt.Frame()
+	if tt.HasText("后台") {
+		t.Fatalf("a command waiting for its answer is in 后台; texts: %v", tt.Texts())
+	}
+	s.mu.Lock()
+	s.slipTarget = a
+	s.mu.Unlock()
+	s.answerTarget()
+	tt.Frame()
+	if !tt.HasText("你选了允许：echo restored") {
+		t.Fatalf("the line lost its command after a restore; texts: %v", tt.Texts())
+	}
 }
