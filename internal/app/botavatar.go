@@ -10,19 +10,20 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 )
 
-// A bot's picture: one of the set Alcove ships (bot.json's avatar,
-// "builtin:<name>"), or an image the owner uploads, kept as avatar.png in
-// the bot's folder (where an exported package carries it too). The upload
-// wins over the set; with neither, the window picks one of the set by id.
+// A bot's picture: a stone Alcove draws, of a shape and colour bot.json's
+// avatar names ("stone:<shape>/<colour>", see stoneface), or an image the
+// owner uploads, kept as avatar.png in the bot's folder (where an exported
+// package carries it too). The upload wins over the stone; with neither,
+// the window picks a stone by id.
 
 // AvatarSize is the side of an uploaded avatar as it is kept.
 const AvatarSize = 256
@@ -30,18 +31,15 @@ const AvatarSize = 256
 // maxAvatarUpload bounds the file the owner picks.
 const maxAvatarUpload = 16 << 20
 
-// BuiltinAvatars are the names of the set a bot's avatar may name.
-var BuiltinAvatars = []string{"mason", "loom", "sky", "sage", "ink", "amber", "rose", "night"}
-
 // avatarFile is where an uploaded avatar of a bot whose home is here is.
 func (a *App) avatarFile(id string) string {
 	return filepath.Join(a.Bots.Dir, id, "avatar.png")
 }
 
-// SetBotAvatar sets the picture of a bot whose home is here: one of the set
-// by name, or the image at file (cropped to a square, kept at AvatarSize),
-// or with both empty the default again.
-func (a *App) SetBotAvatar(id, builtin, file string) error {
+// SetBotAvatar sets the picture of a bot whose home is here: a stone face
+// ("stone:<shape>/<colour>"), or the image at file (cropped to a square,
+// kept at AvatarSize), or with both empty the default again.
+func (a *App) SetBotAvatar(id, face, file string) error {
 	if strings.HasPrefix(id, orgKey) {
 		return errors.New("组织下发的 bot 用组织给的头像")
 	}
@@ -49,8 +47,12 @@ func (a *App) SetBotAvatar(id, builtin, file string) error {
 	if err != nil {
 		return err
 	}
-	if builtin != "" && !slices.Contains(BuiltinAvatars, builtin) {
-		return fmt.Errorf("没有叫 %q 的头像", builtin)
+	if face != "" {
+		f, ok := stoneface.Parse(face)
+		if !ok {
+			return fmt.Errorf("没有叫 %q 的头像", face)
+		}
+		face = f.String()
 	}
 	var pic []byte
 	if file != "" {
@@ -59,10 +61,7 @@ func (a *App) SetBotAvatar(id, builtin, file string) error {
 		}
 	}
 	d := b.Def
-	d.Avatar = ""
-	if builtin != "" {
-		d.Avatar = "builtin:" + builtin
-	}
+	d.Avatar = face
 	if _, err := a.Bots.Put(d, ""); err != nil {
 		return err
 	}

@@ -532,7 +532,7 @@ func TestScreens(t *testing.T) {
 			return len(s.bots.convs[s.page].Messages) >= 2 && ct.Unread == 0 && len(s.bots.marking) == 0 && !s.bots.loading
 		})
 		s.mu.Lock()
-		s.bots.drafts = []bots.Page{{Stamp: "r1.1.", Draft: "news", ID: "news", Name: "晨报", Signature: "每天早上 8 点把你关心的新闻整理成一页", Avatar: "builtin:sky", Source: bots.SourceSelf, Version: 1,
+		s.bots.drafts = []bots.Page{{Stamp: "r1.1.", Draft: "news", ID: "news", Name: "晨报", Signature: "每天早上 8 点把你关心的新闻整理成一页", Avatar: "stone:pebble/aqua", Source: bots.SourceSelf, Version: 1,
 			Items: []bots.PermItem{{Key: "triggers", Label: "什么时候干活", Value: "每天 08:00（Asia/Shanghai）；你找它聊天时"}, {Key: "network", Label: "能上哪些网站", Value: "所有网站", Tick: bots.TickNetworkAll}, {Key: "send", Label: "能往外发什么", Value: "不往外发，结果发在和你的对话里"}},
 			Check: bots.CheckResult{OK: true}, Trial: &bots.TrialReport{Round: 1, Passed: 2, Cases: make([]bots.TrialCase, 2)}}}
 		s.mu.Unlock()

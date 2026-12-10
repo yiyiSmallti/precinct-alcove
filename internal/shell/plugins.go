@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"crypto/rand"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,11 +12,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -836,18 +835,10 @@ func (s *Shell) packageTitle(name string) string {
 // none is installed.
 func (s *Shell) assistantPlugin() string { return host.Assistant(s.plugins) }
 
-//go:embed index-avatar.png
-var indexAvatarPNG []byte
-
-// indexAvatar is Index's picture (Charter docs/brand/index), which the
-// assistant plugin is shown with whatever its package carries.
-var indexAvatar = sync.OnceValue(func() *ui.Bitmap {
-	b, err := ui.DecodeBitmap(indexAvatarPNG)
-	if err != nil {
-		panic(err)
-	}
-	return b
-})
+// indexAvatar is Index's picture, a stone like the bots' (the phone app's
+// and the site's index-avatar.png are drawn from it), which the assistant
+// plugin is shown with whatever its package carries.
+func indexAvatar() *ui.Bitmap { return stoneBitmap(stoneface.Index) }
 
 // SoulChanged rereads SOUL.md after a plugin rewrote it.
 func (s *Shell) SoulChanged() {
