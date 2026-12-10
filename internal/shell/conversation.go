@@ -666,8 +666,10 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 			steps := es[i:j]
 			// A run of steps that is over, with the conversation gone on past
 			// it, folds into one line; what is still going on, or waits on
-			// the user, stays open.
-			fold := j < len(es) && len(steps) >= 2 && settled(steps, asked)
+			// the user, stays open. A run folds only once its turn is over:
+			// folding it as the reply starts would close it up under the
+			// reader as the text comes in.
+			fold := j < len(es) && len(steps) >= 2 && settled(steps, asked) && turnOver(es[j:], asked)
 			key := "fold:" + e.Key
 			open := !fold || tk.open[key]
 			// What went wrong outside the calls stays in view under the fold,
@@ -780,10 +782,16 @@ func step(c *ui.Context, pal *palette, key, label string, first, last, open, ope
 		})
 		clicked = openable && row.Clicked()
 		if body != nil {
-			ui.Column(c).Padding(2, 0, 10, nodeD+8).Children(body)
+			body()
 		}
 	})
 	return clicked
+}
+
+// stepBody insets what opens under a step's line: just under the line, and
+// clear of the thread's mark.
+func stepBody(c *ui.Context, body func()) {
+	ui.Column(c).Padding(2, 0, 10, nodeD+8).Children(body)
 }
 
 // node is a step's mark on the thread: on paper, so that the thread
@@ -812,6 +820,21 @@ func settled(steps []*events.Entry, asked map[*events.Entry]bool) bool {
 		}
 	}
 	return calls > 0
+}
+
+// turnOver reports whether what comes after a run of steps shows its turn
+// over: a user message starts a new one, so that what came before is past,
+// and until one comes, nothing there still streams or runs.
+func turnOver(es []*events.Entry, asked map[*events.Entry]bool) bool {
+	for _, e := range es {
+		switch {
+		case e.Kind == events.User:
+			return true
+		case e.Streaming || e.Busy() || asked[e]:
+			return false
+		}
+	}
+	return true
 }
 
 // foldStep is a run of finished steps folded into one line on the thread:
@@ -905,7 +928,7 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 	open := tk.open[e.Key]
 	var body func()
 	if open {
-		body = func() { s.stepDetail(c, pal, v, taskDir(v, tk), e) }
+		body = func() { stepBody(c, func() { s.stepDetail(c, pal, v, taskDir(v, tk), e) }) }
 	}
 	if step(c, pal, e.Key, e.ToolName, first, last, open, true, func() {
 		switch {
@@ -1019,7 +1042,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e
 			if e.Args != "" && (!complete || len(args) > 1) {
 				label("参数")
 				if e.Streaming {
-					codeBox(c, pal, "…"+events.Tail(e.Args, 2000), true)
+					liveCodeBox(c, pal, "…"+events.Tail(e.Args, 2000))
 				} else {
 					codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)
 				}
@@ -1075,6 +1098,26 @@ func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 		}
 	})
 	return txt
+}
+
+// The room a tool call's arguments take while the model writes them: a
+// window of argLines of them, in the code font.
+const (
+	argLines = 6
+	argFont  = 12
+	argLead  = 1.5
+	argH     = argLines * argFont * argLead
+)
+
+// liveCodeBox is a box of a fixed height for what is still being written,
+// in the code font: the newest at its bottom and what runs over the top
+// cut, so that the box keeps its height as the text comes in.
+func liveCodeBox(c *ui.Context, pal *palette, text string) {
+	well(c, pal).Padding(10, 12).Children(func() {
+		ui.Column(c).Height(argH).Clip().Reverse().Children(func() {
+			ui.Text(c, text).FontSize(argFont).LineHeight(argLead).Font(pal.mono).Selectable()
+		})
+	})
 }
 
 // terminal shows a command and what it printed, as a terminal would, in
@@ -1163,6 +1206,19 @@ func headLines(text string, n int) string {
 	return strings.Join(limitLines(text, n), "\n")
 }
 
+// The room the reasoning takes under its line while it is written: a
+// window of thinkLines of its text, and the gap between it and the step
+// under it. thinkH is the window's height, its padding included.
+const (
+	thinkLines = 5
+	thinkFont  = 12.5
+	thinkLead  = 1.55
+	thinkPadH  = 12
+	thinkH     = thinkLines*thinkFont*thinkLead + thinkPadH
+	// thinkGrow is the key of the window's height, which animates.
+	thinkGrow = "think"
+)
+
 // reasoningStep is the model's reasoning: while it streams, its latest
 // lines follow under a "思考中" line; once done, its first line is on its
 // line, and the rest opens on a click.
@@ -1173,14 +1229,14 @@ func (s *Shell) reasoningStep(c *ui.Context, pal *palette, tk *taskView, e *even
 	head, rest, _ := strings.Cut(text, "\n")
 	openable := !e.Streaming && (strings.TrimSpace(rest) != "" || len([]rune(head)) > 60)
 	thought := func(text string) {
-		ui.Text(c, text).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable()
+		ui.Text(c, text).FontSize(thinkFont).LineHeight(thinkLead).TextColor(t.TextMuted).Selectable()
 	}
 	var body func()
 	switch {
-	case e.Streaming && text != "":
-		body = func() { thought(tailLines(e.Text, 4)) }
 	case open:
-		body = func() { thought(text) }
+		body = func() { stepBody(c, func() { thought(text) }) }
+	case text != "":
+		body = func() { thoughtWindow(c, e) }
 	}
 	if step(c, pal, e.Key, "思考", first, last, open, openable, func() {
 		if e.Streaming {
@@ -1204,6 +1260,31 @@ func (s *Shell) reasoningStep(c *ui.Context, pal *palette, tk *taskView, e *even
 	}
 }
 
+// thoughtWindow is the reasoning under its line while it is written: a
+// window of a fixed height, the newest text at its bottom and what runs
+// over the top cut, so that the page under it stays put as the text comes
+// in. Once the reasoning is done the window closes to nothing, over a
+// moment rather than in one frame, so that the page does not jump there
+// either.
+func thoughtWindow(c *ui.Context, e *events.Entry) {
+	t := c.Theme()
+	box := ui.Column(c).Key("think:" + e.Key).Clip().Label("思考的内容")
+	to := float32(0)
+	if e.Streaming {
+		to = thinkH
+	}
+	h := box.AnimateTo(thinkGrow, to, ui.Smooth)
+	box.Height(h)
+	if h < 1 {
+		return
+	}
+	box.Reverse().Children(func() {
+		ui.Column(c).Padding(2, 0, thinkPadH-2, nodeD+8).Children(func() {
+			ui.Text(c, events.Tail(e.Text, 8<<10)).FontSize(thinkFont).LineHeight(thinkLead).TextColor(t.TextMuted).Selectable()
+		})
+	})
+}
+
 // compactionStep is a compaction of the conversation's context, a step
 // like a tool call's: the summary scrolls under it while it is written,
 // and opens in full on a click.
@@ -1214,17 +1295,19 @@ func (s *Shell) compactionStep(c *ui.Context, pal *palette, tk *taskView, e *eve
 	switch {
 	case open && (e.Text != "" || e.Result != ""):
 		body = func() {
-			ui.Column(c).Gap(6).Children(func() {
-				if e.Text != "" {
-					codeBox(c, pal, clip(e.Text, 8000), false)
-				}
-				if e.Result != "" {
-					ui.Text(c, e.Result).FontSize(12).TextColor(t.Danger).Selectable()
-				}
+			stepBody(c, func() {
+				ui.Column(c).Gap(6).Children(func() {
+					if e.Text != "" {
+						codeBox(c, pal, clip(e.Text, 8000), false)
+					}
+					if e.Result != "" {
+						ui.Text(c, e.Result).FontSize(12).TextColor(t.Danger).Selectable()
+					}
+				})
 			})
 		}
 	case e.Streaming && e.Text != "":
-		body = func() { liveBox(c, pal, tailLines(e.Text, 6), false, false) }
+		body = func() { stepBody(c, func() { liveBox(c, pal, tailLines(e.Text, 6), false, false) }) }
 	}
 	verb := "已压缩上下文"
 	switch {
@@ -1262,7 +1345,9 @@ func noticeStep(c *ui.Context, pal *palette, e *events.Entry, first, last bool) 
 	var body func()
 	if why != "" {
 		body = func() {
-			ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+			stepBody(c, func() {
+				ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+			})
 		}
 	}
 	step(c, pal, e.Key, e.Text, first, last, false, false, func() {
