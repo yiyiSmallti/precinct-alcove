@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/linediff"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -233,7 +234,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					}
 					ui.Text(c, msg).TextColor(t.TextMuted).LineHeight(1.5)
 				}
-				s.entries(c, pal, v, tk, as)
+				s.entries(c, pal, v, tk, as, changesIn(tk.session.Entries))
 				if tk.session.Running() && !s.termAsking(v, tk) && ts.term != nil {
 					s.replyingLine(c, pal, tk)
 				}
@@ -455,7 +456,12 @@ func (s *Shell) terminalPanel(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 							}
 						}
 						if p, ok := ts.patches[ch.path]; ok && p != "…" {
-							ui.Column(c).Key("patch:"+ch.path).Padding(2, 4, 6).Children(func() { patchView(c, pal, clip(p, 6000)) })
+							ui.Column(c).Key("patch:"+ch.path).Padding(2, 4, 6).Children(func() {
+								s.drawDiff(c, pal, diffDraw{
+									lines: linediff.Patch(clip(p, 6000)), key: "patch:" + ch.path,
+									path: ch.path, dir: dir, ws: v.ws.ID, open: tk.open, fold: diffFold,
+								})
+							})
 						}
 					}
 				})
@@ -521,11 +527,16 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 				terminal(c, pal, clip(cmd, 2000), "")
 			case oldStr != "" || newStr != "":
 				s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
-				if compact {
-					diffViewLines(c, pal, oldStr, newStr, 3)
-				} else {
-					diffView(c, pal, oldStr, newStr)
+				// A compact slip shows the start of the change; 展开详情
+				// shows it whole.
+				fold := 3
+				if !compact {
+					fold = diffFold
 				}
+				s.drawDiff(c, pal, diffDraw{
+					lines: linediff.Lines(oldStr, newStr), key: "ask:" + a.req.RequestID,
+					open: ta.tk.open, context: diffCtx, fold: fold,
+				})
 			case content != "":
 				s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
 				if compact {

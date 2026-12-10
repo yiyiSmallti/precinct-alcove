@@ -138,6 +138,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 	t := c.Theme()
 	sess := tk.session
+	// What the task's steps did to its files, read once for the title bar
+	// and the thread alike.
+	ch := changesIn(sess.Entries)
 	running := sess.Running() || tk.starting
 	readOnly := s.readOnly(tk)
 	as, qs := v.pending(tk)
@@ -186,7 +189,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				s.openInTerminal(v, tk)
 			}
 		}
-		s.filesChip(c, pal, v, tk)
+		s.filesChip(c, pal, v, tk, ch)
 		s.browserToggle(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
@@ -234,7 +237,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						}
 						ui.Text(c, msg).TextColor(t.TextMuted)
 					}
-					s.entries(c, pal, v, tk, as)
+					s.entries(c, pal, v, tk, as, ch)
 					// Index at the foot while she works. When she waits on the
 					// user the slip over the composer says so, and where she
 					// stopped, so the foot does not say it again.
@@ -301,51 +304,78 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	s.prPanel(c, pal, v, tk, body)
 }
 
-// filesChip is the title bar's count of the files the task changed; a
-// click lists them, each opening on a click.
-func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	paths, created := changedFiles(tk.session)
-	if len(paths) == 0 {
+// filesChip is the title bar's count of the files the task changed and of
+// the lines they gained and lost; a click lists them, each with its own
+// count and a bar of them, and a way into the task's whole diff.
+func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
+	if len(ch.files) == 0 {
 		return
 	}
 	t := c.Theme()
 	chip := chipButton(c, pal, "files", "改动的文件", s.filesMenu)
-	chip.Tooltip("这个任务写入或修改的文件").Gap(6)
+	chip.Tooltip("这个任务写入或修改的文件，和它们加了多少行、删了多少行").Gap(6)
 	chip.Children(func() {
 		ui.Icon(c, icPencil).Size(13, 13).TextColor(t.TextMuted)
-		ui.Text(c, fmt.Sprintf("%d 个文件", len(paths))).FontSize(12.5).FontFeatures("tnum").SingleLine()
+		changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 	})
 	if chip.Clicked() {
 		s.filesMenu = !s.filesMenu
 	}
 	ui.PopoverBase(c, chip, &s.filesMenu, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(340).Padding(6))
-		ui.Text(c, "这个任务改动的文件").FontSize(11.5).FontWeight(600).TextColor(pal.subtle).Padding(6, 8, 4)
-		ui.Column(c).MaxHeight(320).Children(func() {
-			ui.Scroll(c).Children(func() { s.fileRows(c, pal, v, taskDir(v, tk), paths, created) })
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(360).Padding(6))
+		ui.Column(c).MaxHeight(340).Children(func() {
+			ui.Scroll(c).Children(func() {
+				if s.canShowChanges(v, tk) {
+					s.allChangesRow(c, pal, v, tk, ch)
+				}
+				s.fileRows(c, pal, v, taskDir(v, tk), ch.files)
+			})
 		})
 		ui.Text(c, "命令行里改的文件不在这里统计，可以到工作区首页的「文件」里看。").FontSize(11).TextColor(pal.subtle).Padding(6, 8, 4)
 	})
 }
 
-// fileRows lists changed files, new ones marked 新 and edited ones 改; a
-// click opens one.
-func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, paths []string, created map[string]bool) {
+// allChangesRow is the list's way into the task's whole diff, over the
+// files it lists.
+func (s *Shell) allChangesRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	t := c.Theme()
-	for _, p := range paths {
-		abs := absIn(dir, p)
-		r := ui.Row(c).Key(p).Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(p).Tooltip("打开 " + abs).Transition(fade)
+	r := ui.Row(c).Key("all").Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).
+		Cursor(ui.CursorPointer).Focusable().Label("查看全部改动").Transition(fade)
+	if r.Hovered() {
+		r.Background(pal.hover)
+	}
+	r.Children(func() {
+		ui.Icon(c, icList).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, "查看全部改动").FontSize(12.5).Grow(1).MinWidth(0)
+		changeStat(c, pal, pal.content, ch.added, ch.removed)
+	})
+	if r.Clicked() {
+		s.filesMenu = false
+		s.openTaskChanges(v, tk)
+	}
+	ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4)
+}
+
+// fileRows lists changed files, new ones marked 新 and edited ones 改, each
+// with the lines it gained and lost and a bar of them; a click opens one.
+func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, files []fileChange) {
+	t := c.Theme()
+	for _, f := range files {
+		abs := absIn(dir, f.path)
+		r := ui.Row(c).Key(f.path).Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(f.path).Tooltip("打开 " + abs).Transition(fade)
 		hot := r.Hovered()
 		if hot {
 			r.Background(pal.hover)
 		}
 		r.Children(func() {
 			mark, color := "改", t.Accent
-			if created[p] {
+			if f.created {
 				mark, color = "新", pal.done
 			}
 			markTag(c, pal, color, mark)
-			ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, relTo(dir, f.path)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			changeStat(c, pal, pal.content, f.added, f.removed)
+			changeBar(c, pal, f)
 			if hot {
 				ui.Icon(c, icOpen).Size(13, 13).TextColor(t.TextMuted)
 			}
@@ -354,6 +384,30 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, pat
 			s.openPath(v.ws.ID, abs)
 		}
 	}
+}
+
+// changeBar is a file's added and removed lines as one bar, the done tone
+// and danger in their share of it.
+func changeBar(c *ui.Context, pal *palette, f fileChange) {
+	const w float32 = 36
+	total := f.added + f.removed
+	if total == 0 {
+		ui.Box(c).Width(w).Height(3).Radius(1.5).Background(pal.hairline).Shrink(0)
+		return
+	}
+	if f.removed == 0 {
+		ui.Box(c).Size(w, 3).Radius(1.5).Background(pal.done).Shrink(0)
+		return
+	}
+	if f.added == 0 {
+		ui.Box(c).Size(w, 3).Radius(1.5).Background(c.Theme().Danger).Shrink(0)
+		return
+	}
+	green := max(2, w*float32(f.added)/float32(total))
+	ui.Row(c).Size(w, 3).Radius(1.5).Clip().Gap(0).Shrink(0).Children(func() {
+		ui.Box(c).Size(green, 3).Background(pal.done)
+		ui.Box(c).Grow(1).Height(3).Background(c.Theme().Danger)
+	})
 }
 
 // turnSummary closes a finished turn that used tools: how many steps it
@@ -378,7 +432,7 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		return
 	}
 	t := c.Theme()
-	paths, created := filesIn(turn)
+	ch := changesIn(turn)
 	cardBox(c, pal, cardPlain).Key("summary").Children(func() {
 		ui.Row(c).Padding(12, 14).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Size(28, 28).Radius(14).Background(pal.done.Alpha(0.13)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
@@ -387,16 +441,16 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 				ui.Text(c, "这一轮做完了").FontSize(13.5).FontWeight(600)
 				meta := fmt.Sprintf("%d 步", calls)
-				if len(paths) > 0 {
-					meta += fmt.Sprintf("，改了 %d 个文件", len(paths))
+				if len(ch.files) > 0 {
+					meta += fmt.Sprintf("，改了 %d 个文件", len(ch.files))
 				}
 				ui.Text(c, meta).FontSize(12.5).TextColor(t.TextMuted)
 			})
 		})
-		if len(paths) > 0 {
+		if len(ch.files) > 0 {
 			ui.Column(c).Padding(0, 6, 6).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Box(c).Height(4)
-				s.fileRows(c, pal, v, taskDir(v, tk), paths, created)
+				s.fileRows(c, pal, v, taskDir(v, tk), ch.files)
 			})
 		}
 	})
@@ -625,7 +679,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 // entries draws the conversation: the user's messages on the right, the
 // replies as text, and between them the work as a thread of steps, each a
 // line opened on a click. Steps waiting on an approval (as) are marked.
-func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as []*approval) {
+func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as []*approval, ch changes) {
 	asked := map[*events.Entry]bool{}
 	for _, a := range as {
 		if e := tk.session.Call(a.req.CallID); e != nil {
@@ -700,7 +754,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 					first, last := k == 0 && !fold, k == len(steps)-1
 					switch st.Kind {
 					case events.Tool:
-						s.toolStep(c, pal, v, tk, st, first, last, asked[st])
+						s.toolStep(c, pal, v, tk, st, first, last, asked[st], ch)
 					case events.Reasoning:
 						s.reasoningStep(c, pal, tk, st, first, last)
 					case events.Compaction:
@@ -921,12 +975,12 @@ func foldPhrase(verb string, n int, what string) string {
 	return fmt.Sprintf("%s %d 次", verb, n)
 }
 
-func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, first, last, asked bool) {
+func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, first, last, asked bool, ch changes) {
 	t := c.Theme()
 	open := tk.open[e.Key]
 	var body func()
 	if open {
-		body = func() { stepBody(c, func() { s.stepDetail(c, pal, v, taskDir(v, tk), e) }) }
+		body = func() { stepBody(c, func() { s.stepDetail(c, pal, v, tk, e) }) }
 	}
 	if step(c, pal, e.Key, e.ToolName, first, last, open, true, func() {
 		switch {
@@ -954,6 +1008,10 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 				txt.Tooltip(clip(summary, 600))
 			}
 		}
+		// What the step did to a file, in lines, at the end of its row.
+		if st, ok := ch.steps[e.Key]; ok && !e.Streaming {
+			changeStat(c, pal, pal.content, st.added, st.removed)
+		}
 		if asked {
 			ui.Text(c, "等你确认").FontSize(11.5).FontWeight(600).TextColor(t.Text).Shrink(0)
 		}
@@ -967,8 +1025,9 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 // the lines it took out and put in, a file written as its start, a
 // subagent's task and answer, and anything else as its arguments and
 // output.
-func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e *events.Entry) {
+func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry) {
 	t := c.Theme()
+	dir := taskDir(v, tk)
 	verb := toolVerb(e.ToolName)
 	var args map[string]any
 	complete := !e.Streaming && json.Unmarshal([]byte(e.Args), &args) == nil
@@ -1006,20 +1065,30 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e
 			}
 			terminal(c, pal, str("command", "cmd"), out)
 		case verb == "修改文件" && complete:
-			s.pathLine(c, pal, v, dir, argPath(e.Args))
+			path := argPath(e.Args)
+			key := "diff:" + e.Key
+			// The head of a diff names the file, so the step's own line is
+			// not said again beside it.
 			switch edits, _ := args["edits"].([]any); {
 			case str("old_string", "new_string") != "":
-				diffView(c, pal, str("old_string"), str("new_string"))
+				s.diffOfText(c, pal, v, tk, dir, path, key, str("old_string"), str("new_string"))
 			case len(edits) > 0:
 				for i, ed := range edits {
 					m, _ := ed.(map[string]any)
 					old, _ := m["old_string"].(string)
 					new, _ := m["new_string"].(string)
-					ui.Column(c).Key(i).Children(func() { diffView(c, pal, old, new) })
+					p := path
+					if i > 0 {
+						p = "" // one head names the file, for every edit of it
+					}
+					ui.Column(c).Key(i).Children(func() {
+						s.diffOfText(c, pal, v, tk, dir, p, fmt.Sprintf("%s:%d", key, i), old, new)
+					})
 				}
 			case str("patch", "input", "diff") != "":
-				patchView(c, pal, str("patch", "input", "diff"))
+				s.diffOfPatch(c, pal, v, tk, dir, path, key, str("patch", "input", "diff"))
 			default:
+				s.pathLine(c, pal, v, dir, path)
 				codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)
 			}
 			failure()
@@ -1129,58 +1198,6 @@ func terminal(c *ui.Context, pal *palette, cmd, out string) {
 		if out = tailLines(out, 80); strings.TrimSpace(out) != "" {
 			col := pal.termText.Alpha(0.72)
 			ui.Text(c, out).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(col).Selectable()
-		}
-	})
-}
-
-// diffView shows an edit as the lines it took out and those it put in.
-func diffView(c *ui.Context, pal *palette, old, new string) {
-	diffViewLines(c, pal, old, new, 30)
-}
-
-func diffViewLines(c *ui.Context, pal *palette, old, new string, maxLines int) {
-	t := c.Theme()
-	well(c, pal).Clip().Children(func() {
-		for i, l := range limitLines(old, maxLines) {
-			diffLine(c, pal, fmt.Sprint("-", i), "−", l, t.Danger)
-		}
-		for i, l := range limitLines(new, maxLines) {
-			diffLine(c, pal, fmt.Sprint("+", i), "+", l, pal.done)
-		}
-	})
-}
-
-// patchView shows a patch, its added and removed lines in their colors.
-func patchView(c *ui.Context, pal *palette, patch string) {
-	t := c.Theme()
-	well(c, pal).Clip().Children(func() {
-		for i, l := range limitLines(patch, 60) {
-			key := fmt.Sprint(i)
-			switch {
-			case strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++"):
-				diffLine(c, pal, key, "+", l[1:], pal.done)
-			case strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---"):
-				diffLine(c, pal, key, "−", l[1:], t.Danger)
-			default:
-				diffLine(c, pal, key, "", l, ui.Transparent)
-			}
-		}
-	})
-}
-
-// diffLine is one line of a diff: its sign in the margin, tinted in its
-// color.
-func diffLine(c *ui.Context, pal *palette, key, sign, text string, color ui.Color) {
-	t := c.Theme()
-	r := ui.Row(c).Key(key).Padding(1, 10, 1, 0).Gap(0)
-	if color != ui.Transparent {
-		r.Background(color.Alpha(0.1))
-	}
-	r.Children(func() {
-		ui.Text(c, sign).FontSize(12).Font(pal.mono).TextColor(color).Width(22).TextAlign(ui.Center).Shrink(0)
-		txt := ui.Text(c, text).FontSize(12).Font(pal.mono).LineHeight(1.45).Selectable().Grow(1).MinWidth(0)
-		if color == ui.Transparent {
-			txt.TextColor(t.TextMuted)
 		}
 	})
 }

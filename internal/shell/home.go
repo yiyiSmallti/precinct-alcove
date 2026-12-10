@@ -372,26 +372,15 @@ func changedFiles(sess *events.Session) (paths []string, created map[string]bool
 	return filesIn(sess.Entries)
 }
 
-// filesIn lists the files the tool calls among entries wrote or edited.
+// filesIn lists the files the tool calls among entries wrote or edited, in
+// the order first touched, and the ones they made.
 func filesIn(entries []*events.Entry) (paths []string, created map[string]bool) {
+	ch := changesIn(entries)
 	created = map[string]bool{}
-	seen := map[string]bool{}
-	for _, e := range entries {
-		if e.Kind != events.Tool || e.IsError {
-			continue
-		}
-		verb := toolVerb(e.ToolName)
-		if verb != "写入文件" && verb != "修改文件" {
-			continue
-		}
-		p := argPath(e.Args)
-		if p == "" || seen[p] {
-			continue
-		}
-		seen[p] = true
-		paths = append(paths, p)
-		if verb == "写入文件" {
-			created[p] = true
+	for _, f := range ch.files {
+		paths = append(paths, f.path)
+		if f.created {
+			created[f.path] = true
 		}
 	}
 	return paths, created
