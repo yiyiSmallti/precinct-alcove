@@ -310,3 +310,9 @@ func remoteCommands(rc *mesh.RemoteClient, wsID, sid, kind string) (list []terms
 	}
 	return list, ""
 }
+
+// slashState is the composers' 「/」 menus kept on Shell.
+type slashState struct {
+	// slashes are the task composers' 「/」 commands, by composer.
+	slashes map[*string]*runtimeSlash
+}

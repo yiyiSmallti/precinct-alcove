@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -293,4 +294,12 @@ func (s *Shell) filePreviewPane(c *ui.Context, pal *palette, v *wsView) {
 			}
 		})
 	})
+}
+
+// previewViewsState is the file preview's state kept on Shell.
+type previewViewsState struct {
+	previewViews map[string]*mygo.WebView
+	previewSrvMu sync.Mutex
+	previewSrv   *filepreview.Server
+	lastDark     bool
 }

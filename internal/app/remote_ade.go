@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
@@ -387,4 +388,14 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		return map[string]bool{"ok": true}, true, nil
 	}
 	return nil, false, nil
+}
+
+// remotePlanState is the packages windows had the host check, kept on App.
+type remotePlanState struct {
+	// remotePlans are packages a window had the host check, by digest.
+	remotePlans struct {
+		sync.Mutex
+		m  map[string]*host.Plan
+		by map[string]string // device → the token of what it last had checked
+	}
 }

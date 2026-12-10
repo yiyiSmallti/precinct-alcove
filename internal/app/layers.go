@@ -840,3 +840,15 @@ func (a *App) layerBusy(w *workspace.Workspace, sid string) bool {
 	}
 	return false
 }
+
+// layerHooks are the UI's hooks for session layers, kept on App.
+type layerHooks struct {
+	// OnLayers is called after a session layer's state changed (the UI's
+	// redraw hook); set it before Start.
+	OnLayers func(wsID, sessionID string)
+	// OnLayerEvent is told each merge back's outcome (layerEventOut).
+	OnLayerEvent func(wsID, sessionID string, ev map[string]any)
+	// OnPurgeSessions hangs up an org workspace's sessions the runtime
+	// manager does not hold (terminal sessions) before its layers go.
+	OnPurgeSessions func(wsID string)
+}

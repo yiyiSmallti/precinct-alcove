@@ -1733,3 +1733,8 @@ func (s *Shell) sessionNotice(c *ui.Context, v *wsView) {
 	}
 	ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
 }
+
+// conversationUI is the task conversation's state kept on Shell.
+type conversationUI struct {
+	filesMenu bool // the list of the files the shown task changed is open
+}

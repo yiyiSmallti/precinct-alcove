@@ -637,3 +637,9 @@ func panelTaskMark(state string) mark {
 	}
 	return markRest
 }
+
+// taskPanelUI is the task panel's state kept on Shell.
+type taskPanelUI struct {
+	panelDetails map[string]bool // expandable task details open in the task panel
+	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
+}

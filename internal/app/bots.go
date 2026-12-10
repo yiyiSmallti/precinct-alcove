@@ -1947,3 +1947,31 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 	return a.storeCard(ctx, board.Card{ID: req.ID, Title: strings.TrimSpace(req.Title), Body: req.Body, Assignee: to.ID, Home: a.Identity.ID,
 		Origin: req.Origin, ParentID: req.ParentID, Depth: depth, WorkspaceID: req.WorkspaceID, Device: req.Device, Due: req.Due, State: state})
 }
+
+// botStores are the bots' stores and the UI's hooks for them, kept on App.
+type botStores struct {
+	// Bots is the bot registry, Board the cards kept here, Chats the
+	// conversations with bots as this device shows them (ADR 0012).
+	Bots  *bots.Store
+	Board *board.Store
+	Chats *bots.Chats
+	// Workshop is 造 bot's draft area; maker its interviews and trials
+	// (botmaker.go).
+	Workshop *bots.Workshop
+	// OrgBots, OrgBoard and OrgChats are the organisation's bots, their
+	// cards and conversations, under bot-org/ (botshare.go); imports and
+	// orgIncoming are the packages waiting on the add-contact page.
+	OrgBots     *bots.Store
+	OrgBoard    *board.Store
+	OrgChats    *bots.Chats
+	imports     *bots.Workshop
+	orgIncoming *bots.Workshop
+	// OnBots is called after contacts, conversations, cards or the banners
+	// of bots working on this device changed (the UI's redraw hook); set
+	// it before Start.
+	OnBots func()
+	// OnBotDraft is called as a bot whose home is here writes a reply
+	// (botlive.go): the draft so far, nil once it is over. Calls come in
+	// order, one at a time; it must not block or call back into the app.
+	OnBotDraft func(bot string, d *BotDraft)
+}

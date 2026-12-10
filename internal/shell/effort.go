@@ -586,3 +586,10 @@ func clamp01(x float32) float32    { return min(max(x, 0), 1) }
 func absf(x float32) float32       { return float32(math.Abs(float64(x))) }
 func sinf(x float32) float32       { return float32(math.Sin(float64(x))) }
 func cosf(x float32) float32       { return float32(math.Cos(float64(x))) }
+
+// effortUI is the effort control's and Index's ring's motion kept on Shell.
+type effortUI struct {
+	effortPos   float64     // the effort control's position
+	effortClock effortClock // how far its particles have gone
+	ring        ringClock   // how far Index's ring at the foot has gone
+}
