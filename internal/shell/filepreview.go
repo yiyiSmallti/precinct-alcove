@@ -106,7 +106,9 @@ func (s *Shell) closeFilePreview(ws string) {
 	view := s.previewViews[ws]
 	delete(s.previewViews, ws)
 	if v := s.views[ws]; v != nil {
-		v.filePreview = nil
+		if st := s.sideOf(v); st != nil {
+			st.filePreview = nil
+		}
 	}
 	s.mu.Unlock()
 	if view != nil {
@@ -138,11 +140,13 @@ func (s *Shell) openFilePreview(ws, path string) {
 		if v == nil {
 			return
 		}
-		v.filePreview = &filePreviewState{
-			path: meta.Path,
-			meta: meta,
-			url:  u,
-			dark: dark,
+		if st := s.sideOf(v); st != nil {
+			st.filePreview = &filePreviewState{
+				path: meta.Path,
+				meta: meta,
+				url:  u,
+				dark: dark,
+			}
 		}
 		s.sideShow(v, sideFiles)
 	})
@@ -150,8 +154,8 @@ func (s *Shell) openFilePreview(ws, path string) {
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
 		s.post(func() {
-			if v := s.views[ws]; v != nil && v.filePreview != nil && v.filePreview.path == meta.Path {
-				v.filePreview.err = describe(err)
+			if v := s.views[ws]; v != nil && s.previewOf(v) != nil && s.previewOf(v).path == meta.Path {
+				s.previewOf(v).err = describe(err)
 			}
 		})
 		return
@@ -159,8 +163,8 @@ func (s *Shell) openFilePreview(ws, path string) {
 	if view != nil {
 		if err := view.Page().LoadURL(u); err != nil {
 			s.post(func() {
-				if v := s.views[ws]; v != nil && v.filePreview != nil && v.filePreview.path == meta.Path {
-					v.filePreview.err = describe(err)
+				if v := s.views[ws]; v != nil && s.previewOf(v) != nil && s.previewOf(v).path == meta.Path {
+					s.previewOf(v).err = describe(err)
 				}
 			})
 		}
@@ -178,19 +182,20 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 	u := srv.URL(meta.Path, dark)
 	s.now(func() {
 		v := s.views[ws]
-		if v == nil || v.filePreview == nil || v.filePreview.path != path {
+		fp := s.previewOf(v)
+		if v == nil || fp == nil || fp.path != path {
 			return
 		}
-		v.filePreview.meta = meta
-		v.filePreview.url = u
-		v.filePreview.dark = dark
-		v.filePreview.err = ""
+		fp.meta = meta
+		fp.url = u
+		fp.dark = dark
+		fp.err = ""
 	})
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
 		s.post(func() {
-			if v := s.views[ws]; v != nil && v.filePreview != nil && v.filePreview.path == path {
-				v.filePreview.err = describe(err)
+			if v := s.views[ws]; v != nil && s.previewOf(v) != nil && s.previewOf(v).path == path {
+				s.previewOf(v).err = describe(err)
 			}
 		})
 		return
@@ -203,7 +208,7 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 // filePreviewBody renders the workspace's built-in file preview in the
 // right column's 文件 panel.
 func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView) {
-	fp := v.filePreview
+	fp := s.previewOf(v)
 	if fp == nil {
 		return
 	}
@@ -251,7 +256,9 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView) {
 				go s.openDefault(path)
 			}
 			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
-				v.filePreview = nil
+				if st := s.sideOf(v); st != nil {
+					st.filePreview = nil
+				}
 			}
 		})
 

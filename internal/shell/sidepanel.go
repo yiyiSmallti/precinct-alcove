@@ -6,93 +6,75 @@ import (
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// 任务页右边的唯一栏位：浏览器、文件、终端、改动、分工、后台、摘要都在
-// 这里打开，不再各自占一块。栏里没打开任何东西时是一列菜单（图标 + 名字
-// + 快捷键，有的带一行小字）；点一项就在这个栏里打开它，栏顶一排标签，
-// 可以开多个、切换、关掉，关到最后一个回到菜单。标题栏的右栏开关控制整
-// 个栏的显隐，窄窗口下栏盖在对话上方。
+// 任务页右边的唯一栏位：照 Eta 的做法，栏顶是一排固定标签，各有内容时
+// 出现，默认打开「上下文」。标签有：上下文、改动、文件、浏览器、终端、
+// 后台、待处理、分工。栏里只换容器，面板内容沿用各处的组件。
 //
-// 每个任务记住自己打开了哪些面板、当前是哪个标签、栏是否收起；新任务页
-// 用工作区自己的一份。面板里的内容沿用各处的组件（文件树、预览、diff、
-// 浏览器、分工卡片、终端），这里只换容器。
+// 标题栏的右栏开关控制整栏显隐，窄窗口下栏盖在对话上方，按 Esc 收起。
+// 栏宽可拖（320–720），每个任务记住自己的宽度和当前标签；打开文件预览时
+// 自动加宽到够放文件树和预览。每个任务也记住自己有没有预览的文件。
 
-// sidePanel names a panel the column can show.
+// sidePanel names a tab of the column.
 type sidePanel string
 
 const (
-	sideChanges    sidePanel = "changes"
-	sideBrowser    sidePanel = "browser"
-	sideFiles      sidePanel = "files"
+	sideContext    sidePanel = "context" // 上下文
+	sideChanges    sidePanel = "changes" // 改动
+	sideFiles      sidePanel = "files"   // 文件
+	sideBrowser    sidePanel = "browser" // 浏览器
 	sideTerminal   sidePanel = "terminal"
-	sideFengong    sidePanel = "fengong"
 	sideBackground sidePanel = "background"
-	sideSummary    sidePanel = "summary"
+	sidePending    sidePanel = "pending" // 待处理
+	sideFengong    sidePanel = "fengong" // 分工
 )
 
 // sideState is what a task remembers of the column.
 type sideState struct {
-	open   []sidePanel // the panels opened, in the order they were opened
-	cur    sidePanel   // the tab shown; "" while none is open
-	folded bool        // the column is folded away
+	cur    sidePanel // the tab in front
+	folded bool      // the column is folded away
 	// float is set while the column covers the page, and narrow while the
 	// window has no room for it beside the conversation (said when it is
 	// laid out). A narrow window does not cover the page until the column
-	// is asked for; a press outside it or Escape takes it away again.
+	// is asked for; a press outside it or Escape folds it away.
 	float  bool
 	narrow bool
+	// width is the column's width (0: sidePanelW), within sidePanelW and
+	// sideColMax; treeW the file tree's width in the 文件 tab (0: 220),
+	// treeFolded holds it as a narrow strip.
+	width      float32
+	treeW      float32
+	treeFolded bool
+	// filePreview is the file previewed in this task's 文件 tab.
+	filePreview *filePreviewState
 }
 
-// sidePanelW is the column's width; sideConv the least room the conversation
-// keeps beside it: narrower than both, the column covers the page.
+// The column's width at rest and the widest it drags to; the least room the
+// conversation keeps beside it. Narrower than both, the column covers the
+// page.
 const (
 	sidePanelW float32 = 320
+	sideColMax float32 = 720
 	sideConv   float32 = 460
+	sideTreeW  float32 = 220
 )
 
-// isOpen reports whether p is open in the column.
-func (st *sideState) isOpen(p sidePanel) bool {
-	for _, q := range st.open {
-		if q == p {
-			return true
-		}
-	}
-	return false
-}
-
-// show opens p, brings it to the front and unfolds the column.
+// show brings p to the front and unfolds the column; a narrow window covers
+// the page with it.
 func (st *sideState) show(p sidePanel) {
-	if !st.isOpen(p) {
-		st.open = append(st.open, p)
-	}
 	st.cur = p
 	st.folded = false
-	st.float = true
+	if st.narrow {
+		st.float = true
+	}
 }
 
 // hide folds the column away, wherever it shows.
 func (st *sideState) hide() { st.folded, st.float = true, false }
-
-// close shuts p; the tab before it comes to the front, and the last tab
-// closed leaves the menu.
-func (st *sideState) close(p sidePanel) {
-	kept := st.open[:0]
-	for _, q := range st.open {
-		if q != p {
-			kept = append(kept, q)
-		}
-	}
-	st.open = kept
-	if st.cur != p {
-		return
-	}
-	st.cur = ""
-	if len(st.open) > 0 {
-		st.cur = st.open[len(st.open)-1]
-	}
-}
 
 // sideOf is the column's state for what the workspace shows: the current
 // task's, or the workspace's own on the new-task page.
@@ -104,6 +86,15 @@ func (s *Shell) sideOf(v *wsView) *sideState {
 		return &tk.side
 	}
 	return &v.homeSide
+}
+
+// previewOf is the file previewed in what the workspace shows, nil when none.
+func (s *Shell) previewOf(v *wsView) *filePreviewState {
+	st := s.sideOf(v)
+	if st == nil {
+		return nil
+	}
+	return st.filePreview
 }
 
 // sideShown reports whether the column shows: beside the conversation, or
@@ -135,9 +126,17 @@ func (s *Shell) sideChanged(v *wsView, was bool) {
 // sideShow opens p in the workspace's column and brings it to the front.
 // It runs on the UI thread.
 func (s *Shell) sideShow(v *wsView, p sidePanel) {
-	st := s.sideOf(v)
-	if st == nil {
+	s.sideShowTask(v, v.tasks[v.current], p)
+}
+
+// sideShowTask opens p in tk's column of the workspace.
+func (s *Shell) sideShowTask(v *wsView, tk *taskView, p sidePanel) {
+	if v == nil {
 		return
+	}
+	st := &v.homeSide
+	if tk != nil {
+		st = &tk.side
 	}
 	was := s.browsing(v)
 	st.show(p)
@@ -159,80 +158,57 @@ func (s *Shell) sideOpened(v *wsView, p sidePanel) {
 	}()
 }
 
-// sideEntry is one line of the menu.
-type sideEntry struct {
-	panel sidePanel
-	name  string
-	icon  *ui.SVG
-	key   string // the shortcut's letter
-	shift bool
-	info  string // the small print beside the name
-	show  bool   // a panel with nothing to show here is not listed
-	why   string // set when it is listed but cannot be opened: the reason
-}
-
+// sideName is a tab's name.
 func sideName(p sidePanel) string {
 	switch p {
+	case sideContext:
+		return "上下文"
 	case sideChanges:
 		return "改动"
-	case sideBrowser:
-		return "浏览器"
 	case sideFiles:
 		return "文件"
+	case sideBrowser:
+		return "浏览器"
 	case sideTerminal:
 		return "终端"
-	case sideFengong:
-		return "分工"
 	case sideBackground:
 		return "后台"
-	case sideSummary:
-		return "摘要"
+	case sidePending:
+		return "待处理"
+	case sideFengong:
+		return "分工"
 	}
 	return string(p)
 }
 
-func sideIcon(p sidePanel) *ui.SVG {
+// sideKey is a tab's shortcut letter, and whether it takes shift.
+func sideKey(p sidePanel) (key string, shift bool) {
 	switch p {
-	case sideChanges:
-		return icPencil
-	case sideBrowser:
-		return icGlobe
-	case sideFiles:
-		return icFolder
-	case sideTerminal:
-		return icTerminal
-	case sideFengong:
-		return icBranch
-	case sideBackground:
-		return icReload
-	case sideSummary:
-		return icList
-	}
-	return icFile
-}
-
-func sideKey(p sidePanel) (string, bool) {
-	switch p {
+	case sideContext:
+		return "I", true
 	case sideChanges:
 		return "D", true
-	case sideBrowser:
-		return "B", true
 	case sideFiles:
 		return "F", true
+	case sideBrowser:
+		return "B", true
 	case sideTerminal:
 		return "J", false
-	case sideFengong:
-		return "G", true
 	case sideBackground:
 		return "K", true
-	case sideSummary:
-		return "I", true
+	case sidePending:
+		return "P", true
+	case sideFengong:
+		return "G", true
 	}
 	return "", false
 }
 
 // railRunning counts the commands the task runs in the background now.
 func railRunning(v *wsView, tk *taskView) int {
+	if tk == nil {
+		return 0
+	}
 	waiting := waitingAnswer(v, tk)
 	n := 0
 	for _, e := range tk.session.Entries {
@@ -241,54 +217,6 @@ func railRunning(v *wsView, tk *taskView) int {
 		}
 	}
 	return n
-}
-
-// sideEntries is the menu: what the column can show for this page. A panel
-// with nothing to show here is not listed; one that is listed but cannot be
-// opened says why.
-func (s *Shell) sideEntries(v *wsView, tk *taskView) []sideEntry {
-	browser := sideEntry{panel: sideBrowser, name: "浏览器", icon: icGlobe, show: true}
-	files := sideEntry{panel: sideFiles, name: "文件", icon: icFolder, show: true}
-	if tk == nil {
-		return []sideEntry{browser, files}
-	}
-	ch := changesIn(tk.session.Entries)
-	changes := sideEntry{panel: sideChanges, name: "改动", icon: icPencil, show: true}
-	if n := len(ch.files); n == 0 {
-		changes.why = "这个任务还没有改动"
-	} else {
-		changes.info = fmt.Sprintf("%d 个文件 +%d −%d", n, ch.added, ch.removed)
-	}
-	running := railRunning(v, tk)
-	background := sideEntry{panel: sideBackground, name: "后台", icon: icReload, show: true}
-	if running == 0 {
-		background.why = "没有正在运行的命令"
-	} else {
-		background.info = fmt.Sprintf("%d 个正在运行", running)
-	}
-	summary := sideEntry{panel: sideSummary, name: "摘要", icon: icList, show: true}
-	out := []sideEntry{changes, browser, files}
-	if tk.isTerminal() {
-		term := sideEntry{panel: sideTerminal, name: "终端", icon: icTerminal, show: true}
-		if !s.sideTerminalFree(v, tk) {
-			term.why = "终端正在页面上显示"
-		}
-		out = append(out, term)
-	}
-	if agents := subagents(tk); len(agents) > 0 {
-		run, wait := 0, 0
-		for _, e := range agents {
-			switch m, _ := v.subagentState(e); m {
-			case markRun:
-				run++
-			case markWait:
-				wait++
-			}
-		}
-		out = append(out, sideEntry{panel: sideFengong, name: "分工", icon: icBranch, show: true,
-			info: fmt.Sprintf("%d 个子代理", len(agents)) + subagentBrief(run, wait)})
-	}
-	return append(out, background, summary)
 }
 
 // subagentBrief says what the subagents are doing in a few words, "" when
@@ -305,19 +233,74 @@ func subagentBrief(run, wait int) string {
 	return ""
 }
 
-// sideUsable reports whether p can be opened here.
+// pendingCount is how many decisions a task waits on the user for: its own
+// approvals and questions, and its subagents'.
+func pendingCount(v *wsView, tk *taskView) int {
+	as, qs := v.pending(tk)
+	return len(as) + len(qs)
+}
+
+// stepsOf is how many steps a task has taken: its tool calls.
+func stepsOf(tk *taskView) int {
+	if tk == nil {
+		return 0
+	}
+	n := 0
+	for _, e := range tk.session.Entries {
+		if e.Kind == events.Tool {
+			n++
+		}
+	}
+	return n
+}
+
+// sideChangeFiles is how many files the task changed: the terminal's git
+// status for a terminal session, its tool calls' files otherwise.
+func sideChangeFiles(v *wsView, tk *taskView) int {
+	if tk == nil {
+		return 0
+	}
+	if tk.isTerminal() && tk.term != nil {
+		return len(tk.term.changes)
+	}
+	return len(changesIn(tk.session.Entries).files)
+}
+
+// sideTabsFor is the column's tabs for this page, in order: only those with
+// something to show. 上下文 and 文件 are always there.
+func (s *Shell) sideTabsFor(v *wsView, tk *taskView) []sidePanel {
+	out := []sidePanel{sideContext}
+	if sideChangeFiles(v, tk) > 0 {
+		out = append(out, sideChanges)
+	}
+	out = append(out, sideFiles, sideBrowser)
+	if tk != nil && tk.isTerminal() && s.sideTerminalFree(v, tk) {
+		out = append(out, sideTerminal)
+	}
+	if railRunning(v, tk) > 0 {
+		out = append(out, sideBackground)
+	}
+	if pendingCount(v, tk) > 0 {
+		out = append(out, sidePending)
+	}
+	if tk != nil && len(subagents(tk)) > 0 {
+		out = append(out, sideFengong)
+	}
+	return out
+}
+
+// sideUsable reports whether p is a tab of the column here.
 func (s *Shell) sideUsable(v *wsView, tk *taskView, p sidePanel) bool {
-	for _, e := range s.sideEntries(v, tk) {
-		if e.panel == p {
-			return e.show && e.why == ""
+	for _, q := range s.sideTabsFor(v, tk) {
+		if q == p {
+			return true
 		}
 	}
 	return false
 }
 
-// sideShortcut is a key that opens p in the column, or brings it to the
-// front; pressed again while it shows, it folds the column away. It works
-// anywhere on a workspace's page.
+// sideShortcut is a key that brings p to the front; pressed again while it
+// shows, it folds the column away. It works anywhere on a workspace's page.
 func (s *Shell) sideShortcut(c *ui.Context, mods ui.Modifiers, key ui.Key, p sidePanel) bool {
 	if !c.Shortcut(mods, key) {
 		return false
@@ -367,7 +350,7 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 		return
 	}
 	// A window too narrow for both: the column hangs under the switch and
-	// covers the page.
+	// covers the page; Escape or a press outside folds it away.
 	tk := v.tasks[v.current]
 	if tk != nil {
 		s.refreshPR(v, tk)
@@ -380,6 +363,9 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 			s.sideContent(c, pal, v, tk, st)
 		})
 	})
+	if !st.float {
+		st.hide()
+	}
 }
 
 // sideRoom reports whether the page has room for the conversation and the
@@ -393,7 +379,7 @@ func sideRoom(c *ui.Context) bool {
 // sideColumn lays a page with its body and, beside it, the column; folded
 // away, the body keeps the page. In a window too narrow for both, the
 // column covers the body once it is asked for: a press outside it or
-// Escape takes it away.
+// Escape folds it away.
 func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView, body func()) {
 	st := s.sideOf(v)
 	if st == nil {
@@ -415,149 +401,108 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	if tk != nil {
 		s.refreshPR(v, tk)
 	}
+	// The current tab comes back to 上下文 when it left the tabs it had.
+	s.sideNormalize(v, tk, st)
+	col := s.sideWidth(c, v, st)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
-		ui.Column(c).Key("side-panel").Width(sidePanelW).Shrink(0).MinHeight(0).Background(pal.canvas).
+		// The column's left edge: dragged, it widens or narrows the column.
+		edge := ui.Box(c).Key("side-edge").Width(5).Shrink(0).Cursor(ui.CursorResizeEW)
+		if edge.Hovered() || edge.Dragging() {
+			edge.Background(pal.hairline)
+		}
+		if dx, _, ok := edge.Dragged(); ok {
+			st.width = max(sidePanelW, min(sideColMax, col-dx))
+		}
+		ui.Column(c).Key("side-panel").Width(col).Shrink(0).MinHeight(0).Background(pal.canvas).
 			BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 			s.sideContent(c, pal, v, tk, st)
 		})
 	})
 }
 
-// sideContent is what the column shows: the tabs of the open panels over
-// the one in front, or the menu when none is open.
-func (s *Shell) sideContent(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
-	if len(st.open) == 0 {
-		s.sideMenu(c, pal, v, tk, st)
+// sideNormalize brings a task's current tab to one it has, 上下文 by
+// default.
+func (s *Shell) sideNormalize(v *wsView, tk *taskView, st *sideState) {
+	if s.sideUsable(v, tk, st.cur) {
 		return
 	}
+	st.cur = sideContext
+}
+
+// sideWidth is the column's width: its own, between sidePanelW and
+// sideColMax, grown to fit the file tree and the preview while a file is
+// open, and never more than the window leaves the conversation.
+func (s *Shell) sideWidth(c *ui.Context, v *wsView, st *sideState) float32 {
+	w, _ := c.Size()
+	col := st.width
+	if col == 0 {
+		col = sidePanelW
+	}
+	if fp := s.previewOf(v); fp != nil {
+		tree := st.treeW
+		if tree == 0 {
+			tree = sideTreeW
+		}
+		col = max(col, tree+300)
+	}
+	col = max(sidePanelW, min(col, sideColMax))
+	room := w - 2*gutter - sideW - gutter
+	return max(sidePanelW, min(col, room-320))
+}
+
+// sideContent is the column: its tabs over the one in front.
+func (s *Shell) sideContent(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
+	s.sideNormalize(v, tk, st)
 	s.sideTabs(c, pal, v, tk, st)
 	s.sideBody(c, pal, v, tk, st)
 }
 
-// sideMenu is the column with nothing open: one list in the middle, each
-// line an icon, a name, what there is to say about it in small print, and
-// its shortcut at the end.
-func (s *Shell) sideMenu(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
-	t := c.Theme()
-	ui.Column(c).Key("side-menu").Grow(1).MinHeight(0).Padding(16, 12).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Column(c).Width(272).MaxWidthPercent(100).Gap(2).Children(func() {
-			for _, e := range s.sideEntries(v, tk) {
-				if !e.show {
-					continue
-				}
-				usable := e.why == ""
-				key, shift := sideKey(e.panel)
-				hint := keyHint(key, shift)
-				r := ui.Row(c).Key("side-menu:"+string(e.panel)).Height(42).Gap(10).Padding(0, 10).AlignItems(ui.Center).Radius(9).
-					Label(e.name).Tooltip(e.name + "（" + hint + "）")
-				if usable {
-					r.Cursor(ui.CursorPointer).Focusable().Transition(fade)
-					if r.Hovered() {
-						r.Background(pal.hover)
-					}
-				} else {
-					r.Opacity(0.55)
-				}
-				r.Children(func() {
-					ui.Icon(c, e.icon).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
-					ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, e.name).FontSize(13.5).SingleLine().Shrink(0)
-						small := e.info
-						if !usable {
-							small = e.why
-						}
-						if small != "" {
-							ui.Text(c, small).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
-						}
-					})
-					if hint != "" {
-						ui.Text(c, hint).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine().Shrink(0)
-					}
-				})
-				if usable && r.Clicked() {
-					was := s.browsing(v)
-					st.show(e.panel)
-					s.sideOpened(v, e.panel)
-					s.sideChanged(v, was)
-				}
-			}
-		})
-	})
-}
-
-// sideTabs is the row of open panels at the top of the column: each tab
-// switches to its panel and closes it; the switch at the end folds the
-// whole column away.
+// sideTabs is the row of the column's tabs at its top: each brings its
+// panel to the front; the switch at the end folds the whole column away.
 func (s *Shell) sideTabs(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
 	t := c.Theme()
 	ui.Row(c).Key("side-tabs").Height(40).Shrink(0).Padding(0, 6).Gap(2).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		for _, p := range st.open {
+		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Clip().Children(func() {
+		for _, p := range s.sideTabsFor(v, tk) {
 			p := p
 			name := sideName(p)
 			sel := p == st.cur
-			ui.Row(c).Key("side-tab:" + string(p)).Height(28).Gap(2).AlignItems(ui.Center).Radius(7).Children(func() {
-				tab := ui.Row(c).Key("side-tab-open:"+string(p)).Height(28).Gap(6).Padding(0, 4, 0, 8).AlignItems(ui.Center).Radius(7).
-					Cursor(ui.CursorPointer).Focusable().Label(name).Tooltip(name).Transition(fade)
+			key, shift := sideKey(p)
+			tab := ui.Row(c).Key("side-tab:"+string(p)).Height(28).Gap(5).Padding(0, 7).AlignItems(ui.Center).Radius(7).
+				Cursor(ui.CursorPointer).Focusable().Label(name).Tooltip(name + "（" + keyHint(key, shift) + "）").Transition(fade).Shrink(0)
+			if sel {
+				tab.Background(pal.selected)
+			} else if tab.Hovered() {
+				tab.Background(pal.hover)
+			}
+			tab.Children(func() {
+				col := t.TextMuted
 				if sel {
-					tab.Background(pal.selected)
-				} else if tab.Hovered() {
-					tab.Background(pal.hover)
+					col = t.Text
 				}
-				tab.Children(func() {
-					col := t.TextMuted
-					if sel {
-						col = t.Text
+				ui.Text(c, name).FontSize(12.5).FontWeight(550).TextColor(col).SingleLine().Shrink(0)
+				switch p {
+				case sideChanges:
+					s.sideChangeBadge(c, pal, v, tk)
+				case sideBackground:
+					if n := railRunning(v, tk); n > 0 {
+						ui.Text(c, fmt.Sprintf("%d", n)).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine().Shrink(0)
 					}
-					ui.Icon(c, sideIcon(p)).Size(13, 13).TextColor(col).Shrink(0)
-					ui.Text(c, name).FontSize(12.5).FontWeight(550).SingleLine().Shrink(0)
-					switch p {
-					case sideChanges:
-						if tk != nil {
-							ch := changesIn(tk.session.Entries)
-							changeStat(c, pal, pal.content, ch.added, ch.removed)
-						}
-					case sideBackground:
-						if tk != nil {
-							if n := railRunning(v, tk); n > 0 {
-								ui.Text(c, fmt.Sprintf("%d 个正在运行", n)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(0)
-							}
-						}
+				case sidePending:
+					if n := pendingCount(v, tk); n > 0 {
+						ui.Text(c, fmt.Sprintf("%d", n)).FontSize(11.5).TextColor(pal.waiting).FontFeatures("tnum").SingleLine().Shrink(0)
 					}
-				})
-				if tab.Clicked() && !sel {
-					was := s.browsing(v)
-					st.cur = p
-					s.sideChanged(v, was)
-				}
-				if smallIconButton(c, pal, icClose, "关闭「"+name+"」").Clicked() {
-					was := s.browsing(v)
-					st.close(p)
-					s.sideChanged(v, was)
 				}
 			})
+			if tab.Clicked() && !sel {
+				was := s.browsing(v)
+				st.show(p)
+				s.sideOpened(v, p)
+				s.sideChanged(v, was)
+			}
 		}
 		ui.Spacer(c)
-		// What is not open yet is one click away, as in the menu.
-		iconButton(c, pal, icPlus, "打开面板", false).PopoverMenuButton(func(m *ui.Menu) {
-			any := false
-			for _, e := range s.sideEntries(v, tk) {
-				if !e.show || st.isOpen(e.panel) {
-					continue
-				}
-				any = true
-				if m.Item(e.name).Disabled(e.why != "").Chosen() {
-					was := s.browsing(v)
-					st.show(e.panel)
-					s.sideOpened(v, e.panel)
-					s.sideChanged(v, was)
-				}
-			}
-			if !any {
-				m.Item("没有别的面板可开").Disabled(true)
-			}
-		})
 		if iconButton(c, pal, icHide, "收起右栏", false).Clicked() {
 			was := s.browsing(v)
 			st.hide()
@@ -566,9 +511,26 @@ func (s *Shell) sideTabs(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 	})
 }
 
+// sideChangeBadge is the 改动 tab's +a −b, or a terminal's file count.
+func (s *Shell) sideChangeBadge(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	if tk != nil && tk.isTerminal() && tk.term != nil {
+		if n := len(tk.term.changes); n > 0 {
+			ui.Text(c, fmt.Sprintf("%d 个文件", n)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(0)
+		}
+		return
+	}
+	if tk == nil {
+		return
+	}
+	ch := changesIn(tk.session.Entries)
+	changeStat(c, pal, pal.content, ch.added, ch.removed)
+}
+
 // sideBody is the panel in front.
 func (s *Shell) sideBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
 	switch st.cur {
+	case sideContext:
+		s.sideContextPanel(c, pal, v, tk)
 	case sideBrowser:
 		s.browserPanel(c, pal, v)
 	case sideFiles:
@@ -581,38 +543,86 @@ func (s *Shell) sideBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 		s.sideFengong(c, pal, v, tk)
 	case sideBackground:
 		s.sideBackground(c, pal, v, tk)
-	case sideSummary:
-		s.sideSummary(c, pal, v, tk)
+	case sidePending:
+		s.sidePendingPanel(c, pal, v, tk)
 	}
 }
 
-// sideFiles is the 文件 panel: the tree of the task's directory (the
-// worktree's when it has one), and the preview of the file opened in it.
+// sideFiles is the 文件 tab: the tree of the task's directory (the
+// worktree's when it has one), and the preview of the file opened in it,
+// side by side.
 func (s *Shell) sideFiles(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	dir := v.ws.Dir
 	if tk != nil {
 		dir = taskDir(v, tk)
 	}
-	if v.filePreview != nil {
-		s.filePreviewBody(c, pal, v)
+	st := s.sideOf(v)
+	if s.previewOf(v) == nil {
+		ui.Column(c).Key("side-files").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
+			s.fileTree(c, pal, v, dir, false)
+			if tk == nil {
+				s.homeLayerBar(c, pal, v)
+			}
+		})
 		return
 	}
-	ui.Column(c).Key("side-files").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
-		cardHead(c, pal, icFolder, "文件", func() {
-			if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
-				s.panels.dirs = nil
-			}
-			if s.Reveal != nil && iconButton(c, pal, icOpen, "在文件夹中显示", false).Size(26, 26).Clicked() {
-				go s.Reveal(dir)
-			}
+	// A file is open: the tree stays on the left, the preview on the right.
+	if st.treeW == 0 {
+		st.treeW = sideTreeW
+	}
+	if st.treeFolded {
+		ui.Row(c).Key("side-files").Grow(1).MinHeight(0).Children(func() {
+			ui.Column(c).Width(34).Shrink(0).Background(pal.content).AlignItems(ui.Center).Padding(6, 0).Children(func() {
+				if iconButton(c, pal, icPanel, "展开文件树", false).Clicked() {
+					st.treeFolded = false
+				}
+			})
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+				s.filePreviewBody(c, pal, v)
+			})
 		})
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
+		return
+	}
+	ui.Split(c, &st.treeW, func() {
+		ui.Column(c).Key("side-files").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
+			s.fileTree(c, pal, v, dir, true)
 		})
-		if tk == nil {
-			s.homeLayerBar(c, pal, v)
+	}, func() {
+		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+			s.filePreviewBody(c, pal, v)
+		})
+	}).Grow(1).MinHeight(0)
+}
+
+// fileTree is the tree of dir under its head; foldable adds the button
+// that holds it as a narrow strip beside the preview.
+func (s *Shell) fileTree(c *ui.Context, pal *palette, v *wsView, dir string, foldable bool) {
+	cardHead(c, pal, icFolder, "文件", func() {
+		if foldable && iconButton(c, pal, icPanel, "折叠文件树", false).Size(26, 26).Clicked() {
+			s.sideOf(v).treeFolded = true
+		}
+		if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
+			s.panels.dirs = nil
+		}
+		if s.Reveal != nil && iconButton(c, pal, icOpen, "在文件夹中显示", false).Size(26, 26).Clicked() {
+			go s.Reveal(dir)
 		}
 	})
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
+	})
+}
+
+// selectedFile is the file shown in the workspace's preview, "" when none.
+func (s *Shell) selectedFile(ws string) string {
+	v := s.views[ws]
+	if v == nil {
+		return ""
+	}
+	if fp := s.previewOf(v); fp != nil {
+		return fp.path
+	}
+	return ""
 }
 
 // sideChanges is the 改动 panel: what the task changed and the way into
@@ -643,25 +653,101 @@ func (s *Shell) sideBackground(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	})
 }
 
-// sideSummary is the 摘要 panel: where the task runs and its pull request.
-func (s *Shell) sideSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	ui.Scroll(c).Key("side-summary").Grow(1).Children(func() {
+// sideContextPanel is the 上下文 panel: where the task runs, its pull
+// request, and how much of its context it took and how many steps it ran.
+func (s *Shell) sideContextPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	ui.Scroll(c).Key("side-context").Grow(1).Children(func() {
 		ui.Column(c).Children(func() {
 			railSection(c, pal, func() { s.railEnv(c, pal, v, tk) })
 			if tk.isTerminal() && tk.term != nil {
 				if prShown(tk) {
 					railSection(c, pal, func() { s.prCard(c, pal, v, tk) })
 				}
-			} else if prShown(tk) {
+			} else if tk != nil && prShown(tk) {
 				railSection(c, pal, func() { s.railPR(c, pal, tk) })
+			}
+			if tk != nil {
+				railSection(c, pal, func() { s.sideContextUsage(c, pal, v, tk) })
 			}
 			ui.Box(c).Height(6).Background(pal.canvas)
 		})
 	})
 }
 
+// sideContextUsage says how full a task's context is and how it split, and
+// how many steps the task has run.
+func (s *Shell) sideContextUsage(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	t := c.Theme()
+	railHead(c, pal, "上下文", nil)
+	used := tk.session.Context
+	limit := 0
+	if v.ws.OwnerName() == workspace.Personal {
+		if def := s.defaultCred(); def != nil {
+			_, limit = s.runModel(*def)
+		}
+	}
+	line := func(label, value string) {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(1, 0).Children(func() {
+			ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+			ui.Text(c, value).FontSize(12).FontFeatures("tnum").Shrink(0)
+		})
+	}
+	if used == 0 {
+		ui.Text(c, "发出消息后显示这个任务占用了多少。").FontSize(12).TextColor(pal.subtle).LineHeight(1.45)
+	} else {
+		frac := 0.0
+		if limit > 0 {
+			frac = min(1, float64(used)/float64(limit))
+		}
+		// The ring, as the composer's meter draws it.
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(2, 0, 6).Children(func() {
+			if limit > 0 {
+				col := contextColor(c, pal, frac, s.settings.Compaction)
+				f := float32(frac)
+				ui.Box(c).Size(16, 16).Radius(8).BorderWidth(2).Shrink(0).BorderConicGradient(ui.ConicGradient{Stops: []ui.GradientStop{
+					{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
+				}})
+				ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(13).FontWeight(600).TextColor(contextColor(c, pal, frac, s.settings.Compaction)).Shrink(0)
+			}
+			ui.Text(c, tokens(used)).FontSize(12.5).TextColor(t.Text).FontFeatures("tnum").Shrink(0)
+			if limit > 0 {
+				ui.Text(c, "/ "+tokens(limit)).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").SingleLine().Shrink(0)
+			}
+		})
+		if u := tk.session.Usage; u != (events.Usage{}) {
+			in := u.Input + u.CacheRead + u.CacheWrite
+			line("输入", tokens(in))
+			if u.CacheRead > 0 {
+				line("其中缓存", tokens(u.CacheRead))
+			}
+			line("输出", tokens(u.Output))
+		}
+	}
+	line("步数", fmt.Sprintf("%d", stepsOf(tk)))
+}
+
+// sidePendingPanel is the 待处理 panel: what the task waits on the user
+// for, the same approvals and questions the composer shows.
+func (s *Shell) sidePendingPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	as, qs := v.pending(tk)
+	ui.Scroll(c).Key("side-pending").Grow(1).Children(func() {
+		ui.Column(c).Background(pal.content).Padding(14, 16).Gap(10).Children(func() {
+			if len(as)+len(qs) == 0 {
+				ui.Text(c, "这个任务没有等你处理的事。").FontSize(12).TextColor(pal.subtle)
+				return
+			}
+			for _, a := range as {
+				s.approvalCard(c, pal, v, a)
+			}
+			for _, q := range qs {
+				s.questionCard(c, pal, v, q)
+			}
+		})
+	})
+}
+
 // sideFengong is the 分工 panel: the subagents the task started, one card
-// each. The pull request and the changes are panels of their own now.
+// each.
 func (s *Shell) sideFengong(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	agents := subagents(tk)
 	if len(agents) == 0 {

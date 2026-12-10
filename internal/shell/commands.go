@@ -62,7 +62,7 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.sideShortcut(c, ui.Cmd, ui.KeyJ, sideTerminal),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyG, sideFengong),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, sideBackground),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyI, sideSummary):
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyI, sideContext):
 	}
 }
 
@@ -295,7 +295,13 @@ func (s *Shell) commands() []command {
 		}
 		add(command{key: "side", icon: icPanel, title: label, run: func() {
 			if st := s.sideOf(v); st != nil {
-				st.folded = !st.folded
+				was := s.browsing(v)
+				if s.sideShown(v) {
+					st.hide()
+				} else {
+					st.folded, st.float = false, true
+				}
+				s.sideChanged(v, was)
 			}
 		}})
 	}

@@ -92,7 +92,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Unlock()
 		shot("task-browser")
 		s.mu.Lock()
-		s.sideOf(v).close(sideBrowser)
+		s.sideOf(v).cur = sideContext
 		v.current = ""
 		s.mu.Unlock()
 		shot("home")

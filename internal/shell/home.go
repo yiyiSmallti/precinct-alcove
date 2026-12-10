@@ -214,7 +214,10 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 		isDir := e.IsDir()
 		open := s.panels.open[path]
 		r := ui.Row(c).Key(path).Height(28).Gap(7).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name()).Transition(fade)
-		if r.Hovered() {
+		switch {
+		case s.selectedFile(ws) == path:
+			r.Background(pal.selected)
+		case r.Hovered():
 			r.Background(pal.hover)
 		}
 		r.Children(func() {

@@ -75,6 +75,9 @@ func (s *Shell) railEnv(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		device = s.remote.activeName
 	}
 	railLine(c, pal, device, "设备", false)
+	if tk == nil {
+		return
+	}
 	if tk.meta.Worktree != nil {
 		railLine(c, pal, tk.meta.Worktree.Branch, "分支", true)
 	}

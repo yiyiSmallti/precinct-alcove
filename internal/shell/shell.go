@@ -137,8 +137,6 @@ type wsView struct {
 	previewing    string
 	previewSeq    uint64
 	previewCancel context.CancelFunc
-	// filePreview is the built-in right-hand file preview open for this workspace.
-	filePreview *filePreviewState
 }
 
 // queuedMsg is a user message waiting to be sent after the running turn ends.

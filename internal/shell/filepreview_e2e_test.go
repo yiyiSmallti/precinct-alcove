@@ -55,12 +55,12 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 
-	// Wait for openFilePreview goroutine to populate v.filePreview.
+	// Wait for openFilePreview goroutine to populate the preview.
 	var previewURL string
 	deadline = time.Now().Add(3 * time.Second)
 	for {
 		s.mu.Lock()
-		fp := v.filePreview
+		fp := s.previewOf(v)
 		if fp != nil {
 			previewURL = fp.url
 		}
@@ -90,7 +90,7 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	tt.Frame()
 	s.mu.Lock()
 	st := s.sideOf(v)
-	inFiles := st != nil && !st.folded && st.cur == sideFiles && v.filePreview != nil
+	inFiles := st != nil && !st.folded && st.cur == sideFiles && s.previewOf(v) != nil
 	s.mu.Unlock()
 	if !inFiles {
 		t.Fatal("expected the file preview to show in the column's 文件 panel")
@@ -127,7 +127,7 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	}
 	tt.Frame()
 	s.mu.Lock()
-	closed := v.filePreview == nil && s.sideShown(v)
+	closed := s.previewOf(v) == nil && s.sideShown(v)
 	s.mu.Unlock()
 	if !closed {
 		t.Fatal("expected file preview to close and home panel to restore")
@@ -151,7 +151,7 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for {
 		s.mu.Lock()
-		opened := v.filePreview != nil && v.filePreview.path == mdFile
+		opened := s.previewOf(v) != nil && s.previewOf(v).path == mdFile
 		s.mu.Unlock()
 		if opened {
 			break
@@ -167,7 +167,7 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	}
 	tt.Frame()
 	s.mu.Lock()
-	backToFiles := v.filePreview == nil && s.sideShown(v)
+	backToFiles := s.previewOf(v) == nil && s.sideShown(v)
 	s.mu.Unlock()
 	if !backToFiles {
 		t.Fatal("expected 关闭预览 to restore file tree in task view")

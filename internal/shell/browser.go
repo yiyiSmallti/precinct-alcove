@@ -275,20 +275,33 @@ func (v *wsView) cancelPendingPreview() {
 	}
 }
 
-// agentActed shows the pane in the workspace and says the Agent is at
-// work in it, for agentShown.
+// agentActed says the Agent is at work in the workspace's page, for
+// agentShown, and shows the page in the column of the task whose agent it
+// is: only while that task is the one on screen, so a background agent does
+// not pop the column of the task the user reads.
 func (s *Shell) agentActed(ws string, tab *browserTab) {
 	s.post(func() {
 		tab.agentAt = time.Now()
 		if v := s.views[ws]; v != nil {
 			v.cancelPendingPreview()
-			s.sideShow(v, sideBrowser)
-			return
+			if tk := runningTask(v); tk != nil && tk.meta.ID == v.current {
+				s.sideShowTask(v, tk, sideBrowser)
+			}
 		}
 		s.paneChanged(ws)
 	})
 	time.AfterFunc(agentShown+50*time.Millisecond, func() { s.post(func() {}) })
 	time.AfterFunc(agentLately+50*time.Millisecond, func() { s.post(func() {}) })
+}
+
+// runningTask is the task of the workspace at work now, nil when none is.
+func runningTask(v *wsView) *taskView {
+	for _, tk := range v.tasks {
+		if tk.session.Running() || tk.starting {
+			return tk
+		}
+	}
+	return nil
 }
 
 // closeBrowser drops the workspace's page and hides its pane.
@@ -298,8 +311,15 @@ func (s *Shell) closeBrowser(ws string) {
 	delete(s.browsers, ws)
 	if v := s.views[ws]; v != nil {
 		v.cancelPendingPreview()
-		if st := s.sideOf(v); st != nil {
-			st.close(sideBrowser)
+		// No task of the workspace shows the browser once its page is gone;
+		// clicking the 浏览器 tab again opens a new one.
+		for _, tk := range v.tasks {
+			if tk.side.cur == sideBrowser {
+				tk.side.cur = sideContext
+			}
+		}
+		if v.homeSide.cur == sideBrowser {
+			v.homeSide.cur = sideContext
 		}
 	}
 	s.mu.Unlock()
@@ -431,9 +451,9 @@ func (s *Shell) openPreview(ws, path string) {
 		v.previewCancel = nil
 		v.previewing = ""
 		if err != nil && !was {
-			// Nothing to preview: the browser panel it opened goes back.
+			// Nothing to preview: the browser tab it opened goes back.
 			if st := s.sideOf(v); st != nil && st.cur == sideBrowser {
-				st.close(sideBrowser)
+				st.cur = sideContext
 			}
 		}
 		if err != nil && !errors.Is(err, app.ErrNoPreview) && !errors.Is(err, context.Canceled) {

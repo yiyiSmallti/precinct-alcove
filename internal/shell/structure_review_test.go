@@ -251,8 +251,8 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
-	// Both sides stand open: the sidebar and the task's rail.
-	if !tt.HasText("新任务") || !tt.HasText("改动") {
+	// Both sides stand open: the sidebar and the column's 上下文 tab.
+	if !tt.HasText("新任务") || !tt.HasText("上下文") {
 		t.Fatalf("the sidebar or the rail is not open; texts: %v", tt.Texts())
 	}
 	before, ok := tt.Find(cmd)
@@ -368,7 +368,7 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 	if line.Y < 0 || line.Y > 900 {
 		t.Fatalf("the diff did not open at the file: its change is at y=%v", line.Y)
 	}
-	if v.filePreview != nil {
+	if s.previewOf(v) != nil {
 		t.Fatalf("the row opened the file, not its diff")
 	}
 }
@@ -397,9 +397,9 @@ func TestReviewChangeRowWithoutADiffOpensTheFile(t *testing.T) {
 	if err := tt.Click("rail:notes.md"); err != nil {
 		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
 	}
-	until(t, tt, s, func() bool { return v.filePreview != nil })
-	if v.filePreview.path != filepath.Join(dir, "notes.md") {
-		t.Fatalf("the row opened %q", v.filePreview.path)
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil })
+	if s.previewOf(v).path != filepath.Join(dir, "notes.md") {
+		t.Fatalf("the row opened %q", s.previewOf(v).path)
 	}
 	if s.diff != nil {
 		t.Fatalf("a diff opened for a task with none")
@@ -531,8 +531,8 @@ func TestReviewRailNamesItsForge(t *testing.T) {
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return v.tasks["chat-forge"].pr.pr != nil })
 	tt.Frame()
-	if err := tt.Click("摘要"); err != nil {
-		t.Fatalf("the column's menu has no 摘要: %v; texts: %v", err, tt.Texts())
+	if err := tt.Click("上下文"); err != nil {
+		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("在 Gitea 打开") {
@@ -555,7 +555,11 @@ func TestReviewOrgFootKeepsItsModel(t *testing.T) {
 	s.mu.Unlock()
 	openPage(s, v, "chat-org")
 	tt.Frame()
-	if tt.HasText("deepseek-v4-pro") || tt.HasText("上下文") {
+	if err := tt.Click("上下文"); err != nil {
+		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if tt.HasText("deepseek-v4-pro") {
 		t.Fatalf("an org task shows the personal default model; texts: %v", tt.Texts())
 	}
 }
@@ -601,17 +605,13 @@ func TestReviewWaitingCommandIsNotBackground(t *testing.T) {
 		CallID: "b1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	tt.Frame()
-	// 后台 is greyed in the menu: nothing runs that waits on the user.
-	if !tt.HasText("没有正在运行的命令") {
+	// No 后台 tab while the only command waits on the user.
+	if tt.HasText("后台") {
 		t.Fatalf("a command waiting on the user is listed in 后台; texts: %v", tt.Texts())
 	}
 	r.tool(s, "c1", "exec_command", `{"command":"sleep 30"}`, "", false)
 	tt.Frame()
-	if err := tt.Click("后台"); err != nil {
-		t.Fatalf("the column's menu has no 后台: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
-	if !tt.HasText("1 个正在运行") {
+	if !tt.HasText("后台") {
 		t.Fatalf("exec_command is not a command in 后台; texts: %v", tt.Texts())
 	}
 }
@@ -628,16 +628,12 @@ func TestReviewBackgroundIsCommands(t *testing.T) {
 	openPage(s, v, "chat-bg")
 	r.tool(s, "r1", "read", `{"file_path":"data.csv"}`, "", false)
 	tt.Frame()
-	if !tt.HasText("没有正在运行的命令") {
+	if tt.HasText("后台") {
 		t.Fatalf("a read is listed in 后台; texts: %v", tt.Texts())
 	}
 	r.tool(s, "b1", "bash", `{"command":"sleep 30"}`, "", false)
 	tt.Frame()
-	if err := tt.Click("后台"); err != nil {
-		t.Fatalf("the column's menu has no 后台: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
-	if !tt.HasText("1 个正在运行") {
+	if !tt.HasText("后台") {
 		t.Fatalf("a running command is not in 后台; texts: %v", tt.Texts())
 	}
 }
@@ -715,7 +711,7 @@ func TestReviewAnswerAfterRestore(t *testing.T) {
 	v.approvals = append(v.approvals, a)
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("没有正在运行的命令") {
+	if tt.HasText("后台") {
 		t.Fatalf("a command waiting for its answer is in 后台; texts: %v", tt.Texts())
 	}
 	s.mu.Lock()
