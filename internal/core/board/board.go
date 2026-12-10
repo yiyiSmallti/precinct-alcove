@@ -102,14 +102,17 @@ type Answer struct {
 
 // Card is one card.
 type Card struct {
-	ID          string       `json:"id"`
-	Title       string       `json:"title"`
-	Body        string       `json:"body,omitempty"`
-	Assignee    string       `json:"assignee"`
-	Home        string       `json:"home"` // the assignee's home device
-	Origin      string       `json:"origin"`
-	WorkspaceID string       `json:"workspaceId,omitempty"`
-	Worktree    string       `json:"worktree,omitempty"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Body        string `json:"body,omitempty"`
+	Assignee    string `json:"assignee"`
+	Home        string `json:"home"` // the assignee's home device
+	Origin      string `json:"origin"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	Worktree    string `json:"worktree,omitempty"`
+	// Automation is the schedule trigger the card came from (its trigger
+	// id), so the 自动化 page can show the runs of each one.
+	Automation  string       `json:"automation,omitempty"`
 	Device      string       `json:"device,omitempty"` // "auto" or a deviceId
 	State       string       `json:"state"`
 	Question    string       `json:"question,omitempty"`

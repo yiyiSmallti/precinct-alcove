@@ -95,15 +95,17 @@ type Shell struct {
 	termWatchState
 	hostLink
 
-	updates  updatesState
-	bots     botsState // the contacts besides Index and their conversations
-	panels   panelState
-	diff     *diffState // the diff overlay, when open
-	runtimes runtimesState
-	agents   agentsState
-	saves    transcriptSaves
-	prefs    prefsState
-	remote   remoteState
+	updates       updatesState
+	bots          botsState     // the contacts besides Index and their conversations
+	autos         automationsUI // the 自动化 page: the bots' schedule triggers
+	automationsUI               // the 自动化 page: the bots' schedule triggers
+	panels        panelState
+	diff          *diffState // the diff overlay, when open
+	runtimes      runtimesState
+	agents        agentsState
+	saves         transcriptSaves
+	prefs         prefsState
+	remote        remoteState
 }
 
 // wsView is one workspace: its tasks, the runtime they run in, and the
