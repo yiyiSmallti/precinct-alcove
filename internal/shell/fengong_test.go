@@ -72,9 +72,11 @@ func TestTaskShowsItsDivisionOfWork(t *testing.T) {
 	})
 	tt.Frame()
 
+	// The card names the device the task runs on, from the same place the
+	// rail takes it, and the model the window knows.
 	for _, want := range []string{"分工", "2 在跑 · 0 等你 · 1 完成",
 		"改 build.sh 的路径解析", "写更新说明", "在 Linux 上验证构建",
-		"1的Mac mini · deepseek-v4-pro"} {
+		s.localDeviceName() + " · deepseek-v4-pro"} {
 		if !tt.HasText(want) {
 			t.Fatalf("%q is not on the rail; texts: %v", want, tt.Texts())
 		}
