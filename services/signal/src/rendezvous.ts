@@ -1,36 +1,58 @@
 // One Durable Object per rendezvous id (rid), i.e. per desktop. It holds the
 // desktop's long-lived WebSocket (hibernatable, so an idle desktop costs next
-// to nothing) and the short-lived sockets of phones asking to punch through to
-// it. The only things it relays are the `offer` and `answer` messages of
-// PROTOCOL.md, each at most once per phone connection and size-capped.
+// to nothing), the short-lived sockets of phones asking to reach it, and the
+// two sockets of each relay session to it.
+//
+// Signaling relays only the `offer`/`answer` and `relay` messages of
+// PROTOCOL.md. Relay sessions pipe binary frames between a phone that proved
+// pairing and the registered desktop; the frames are alcove-e2ee/1 ciphertext,
+// opaque here. Relay sessions live in this same object (not one object per
+// session) so the per-desktop session cap and the join tokens never leave it.
 
 import { DurableObject } from 'cloudflare:workers';
 import {
 	BINDING_TTL_MS,
+	type Bucket,
 	DESKTOP_SESSION_MS,
 	DESKTOP_STALE_MS,
 	MAX_FRAME_BYTES,
 	MAX_PENDING_PHONES,
+	MAX_RELAYS,
+	MAX_RELAY_FRAME,
 	MAX_SEALED_BYTES,
 	PHONE_DEADLINE_MS,
 	PROTOCOL_VERSION,
 	PUNCH_LIMIT,
 	REGISTER_DEADLINE_MS,
 	REGISTER_LIMIT,
+	RELAY_BYTES,
+	RELAY_CHECK_MS,
+	RELAY_FRAMES,
+	RELAY_IDLE_MS,
+	RELAY_JOIN_MS,
+	RELAY_LIMIT,
+	RELAY_MAX_MS,
+	RELAY_SESSION_BYTES,
+	RELAY_STALE_MS,
 	Window,
 	b64decode,
 	b64encode,
 	equalBytes,
+	hex,
 	punchInput,
 	registerInput,
+	relayInput,
+	sha256,
+	takeBucket,
 	verifyEd25519,
 	verifyHmac,
 } from './protocol';
 
 type Role = 'desktop' | 'phone';
+type Side = 'phone' | 'desktop';
 
 /** Per-socket state, kept as the WebSocket attachment so it survives hibernation. */
-interface Attachment {
+interface SignalAttachment {
 	role: Role;
 	rid: string;
 	ip: string;
@@ -40,9 +62,27 @@ interface Attachment {
 	/** desktop: set once `register` verified. */
 	verified?: boolean;
 	registeredAt?: number;
+	/** desktop: said in `register` that it accepts relay sessions. */
+	relay?: boolean;
 	/** phone: set once its `punch` went to the desktop. */
 	sid?: string;
 }
+
+interface RelayAttachment {
+	role: 'relay';
+	side: Side;
+	sid: string; // hex
+	/** Join deadline until both sides are in, then the session's hard end. */
+	deadline: number;
+	ready: boolean;
+	joinedAt: number;
+	lastData: number;
+	sent: number;
+	bytes: Bucket;
+	frames: Bucket;
+}
+
+type Attachment = SignalAttachment | RelayAttachment;
 
 /** rid → desktop signal key, trust on first use, forgotten after BINDING_TTL_MS. */
 interface Binding {
@@ -51,11 +91,23 @@ interface Binding {
 	lastSeen: number;
 }
 
+/** A relay session issued to a phone and the desktop: storage key `relay:<sid>`. */
+interface RelayRecord {
+	phone: string; // hex SHA-256 of the phone's token
+	desktop: string; // hex SHA-256 of the desktop's token
+	expires: number; // join deadline
+	joined: Partial<Record<Side, true>>;
+}
+
+const other = (s: Side): Side => (s === 'phone' ? 'desktop' : 'phone');
+const att = (ws: WebSocket) => ws.deserializeAttachment() as Attachment;
+
 export class Rendezvous extends DurableObject<Env> {
 	// Rate-limit windows live in memory only. An object is evicted from memory
 	// only after it has been idle, so while someone is hammering a rid the
 	// windows stay put; after eviction they start fresh, which is harmless.
 	private punches = new Window(PUNCH_LIMIT.max, PUNCH_LIMIT.windowMs);
+	private relays = new Window(RELAY_LIMIT.max, RELAY_LIMIT.windowMs);
 	private registers = new Window(REGISTER_LIMIT.max, REGISTER_LIMIT.windowMs);
 	private binding: Binding | null | undefined;
 
@@ -66,7 +118,8 @@ export class Rendezvous extends DurableObject<Env> {
 	}
 
 	async fetch(req: Request): Promise<Response> {
-		const role = req.headers.get('x-alcove-role') as Role;
+		const role = req.headers.get('x-alcove-role');
+		if (role === 'relay') return this.join(req);
 		const rid = req.headers.get('x-alcove-rid') ?? '';
 		const ip = req.headers.get('x-alcove-ip') ?? '';
 		const now = Date.now();
@@ -76,22 +129,25 @@ export class Rendezvous extends DurableObject<Env> {
 		}
 
 		const { 0: client, 1: server } = new WebSocketPair();
-		this.ctx.acceptWebSocket(server, [role]);
+		this.ctx.acceptWebSocket(server, [role as Role]);
 		const nonce = crypto.getRandomValues(new Uint8Array(32));
-		const att: Attachment = {
-			role,
+		const a: SignalAttachment = {
+			role: role as Role,
 			rid,
 			ip,
 			nonce: b64encode(nonce),
 			deadline: now + (role === 'desktop' ? REGISTER_DEADLINE_MS : PHONE_DEADLINE_MS),
 		};
-		server.serializeAttachment(att);
-		server.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, nonce: att.nonce, ip }));
-		await this.scheduleAlarm(att.deadline);
+		server.serializeAttachment(a);
+		server.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, nonce: a.nonce, ip }));
+		await this.scheduleAlarm(a.deadline);
 		return new Response(null, { status: 101, webSocket: client });
 	}
 
 	async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+		const a = att(ws);
+		if (a.role === 'relay') return this.pipe(ws, a, raw);
+
 		if (typeof raw !== 'string') return this.fail(ws, 'bad_request');
 		if (new TextEncoder().encode(raw).length > MAX_FRAME_BYTES) return this.fail(ws, 'too_large', 1009);
 		let msg: Record<string, unknown>;
@@ -102,12 +158,13 @@ export class Rendezvous extends DurableObject<Env> {
 		}
 		if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return this.fail(ws, 'bad_request');
 
-		const att = ws.deserializeAttachment() as Attachment;
-		if (att.role === 'desktop') {
-			if (!att.verified && msg.t === 'register') return this.register(ws, att, msg);
-			if (att.verified && msg.t === 'answer') return this.answer(ws, att, msg);
-		} else if (!att.sid && msg.t === 'punch') {
-			return this.punch(ws, att, msg);
+		if (a.role === 'desktop') {
+			if (!a.verified && msg.t === 'register') return this.register(ws, a, msg);
+			if (a.verified && msg.t === 'answer') return this.answer(ws, a, msg);
+		} else if (!a.sid && msg.t === 'punch') {
+			return this.punch(ws, a, msg);
+		} else if (!a.sid && msg.t === 'relay') {
+			return this.issueRelay(ws, a, msg);
 		}
 		return this.fail(ws, 'bad_request');
 	}
@@ -118,20 +175,31 @@ export class Rendezvous extends DurableObject<Env> {
 		} catch {
 			// already closed
 		}
-		this.afterClose(ws);
+		await this.afterClose(ws);
 	}
 
 	async webSocketError(ws: WebSocket): Promise<void> {
-		this.afterClose(ws);
+		await this.afterClose(ws);
 	}
 
 	async alarm(): Promise<void> {
 		const now = Date.now();
+		const relaySessions = new Set<string>();
 		for (const ws of this.ctx.getWebSockets()) {
-			const att = ws.deserializeAttachment() as Attachment;
-			if (att.deadline > now) continue;
-			if (att.role === 'desktop' && att.verified) this.fail(ws, 'expired', 1000);
+			const a = att(ws);
+			if (a.role === 'relay') {
+				relaySessions.add(a.sid);
+				continue;
+			}
+			if (a.deadline > now) continue;
+			if (a.role === 'desktop' && a.verified) this.fail(ws, 'expired', 1000);
 			else this.fail(ws, 'timeout', 1000);
+		}
+		for (const sid of relaySessions) await this.checkRelay(sid, now);
+		// Issued sessions nobody joined in time.
+		for (const [key, rec] of await this.ctx.storage.list<RelayRecord>({ prefix: 'relay:' })) {
+			const sid = key.slice(6);
+			if (rec.expires <= now && this.ctx.getWebSockets(`r:${sid}`).length === 0) await this.ctx.storage.delete(key);
 		}
 		const b = await this.loadBinding();
 		if (b && b.lastSeen + BINDING_TTL_MS <= now && !this.liveDesktop(now)) {
@@ -143,16 +211,17 @@ export class Rendezvous extends DurableObject<Env> {
 
 	// --- desktop ---------------------------------------------------------
 
-	private async register(ws: WebSocket, att: Attachment, msg: Record<string, unknown>): Promise<void> {
+	private async register(ws: WebSocket, a: SignalAttachment, msg: Record<string, unknown>): Promise<void> {
 		const now = Date.now();
 		if (!this.registers.take(now)) return this.fail(ws, 'rate_limited');
 		const sigKey = b64decode(msg.sigKey);
 		const authKey = b64decode(msg.authKey);
 		const sig = b64decode(msg.sig);
 		if (sigKey?.length !== 32 || authKey?.length !== 32 || sig?.length !== 64) return this.fail(ws, 'bad_request');
+		if (msg.relay !== undefined && typeof msg.relay !== 'boolean') return this.fail(ws, 'bad_request');
 
-		const nonce = b64decode(att.nonce)!;
-		if (!(await verifyEd25519(sigKey, sig, registerInput(nonce, att.rid, authKey)))) {
+		const nonce = b64decode(a.nonce)!;
+		if (!(await verifyEd25519(sigKey, sig, registerInput(nonce, a.rid, authKey)))) {
 			return this.fail(ws, 'bad_signature');
 		}
 
@@ -164,37 +233,48 @@ export class Rendezvous extends DurableObject<Env> {
 		await this.ctx.storage.put('binding', this.binding);
 
 		// One desktop per rid: the newest registration wins.
-		for (const other of this.ctx.getWebSockets('desktop')) {
-			if (other !== ws && (other.deserializeAttachment() as Attachment).verified) this.fail(other, 'replaced', 1000);
+		for (const o of this.ctx.getWebSockets('desktop')) {
+			if (o !== ws && (att(o) as SignalAttachment).verified) this.fail(o, 'replaced', 1000);
 		}
 
-		att.verified = true;
-		att.registeredAt = now;
-		att.deadline = now + DESKTOP_SESSION_MS;
-		ws.serializeAttachment(att);
+		a.verified = true;
+		a.registeredAt = now;
+		a.relay = msg.relay === true;
+		a.deadline = now + DESKTOP_SESSION_MS;
+		ws.serializeAttachment(a);
 		ws.send(JSON.stringify({ t: 'registered', ttl: DESKTOP_SESSION_MS / 1000 }));
-		await this.scheduleAlarm(Math.min(att.deadline, now + BINDING_TTL_MS));
+		await this.scheduleAlarm(Math.min(a.deadline, now + BINDING_TTL_MS));
 	}
 
-	private async answer(ws: WebSocket, att: Attachment, msg: Record<string, unknown>): Promise<void> {
+	private async answer(ws: WebSocket, a: SignalAttachment, msg: Record<string, unknown>): Promise<void> {
 		const sid = b64decode(msg.sid);
 		const sealed = b64decode(msg.sealed);
 		if (sid?.length !== 16 || !sealed || sealed.length === 0 || sealed.length > MAX_SEALED_BYTES) {
 			return this.fail(ws, 'bad_request');
 		}
 		const sidStr = b64encode(sid);
-		const phone = this.ctx
-			.getWebSockets('phone')
-			.find((p) => (p.deserializeAttachment() as Attachment).sid === sidStr);
+		const phone = this.ctx.getWebSockets('phone').find((p) => (att(p) as SignalAttachment).sid === sidStr);
 		// An answer for a phone that already left is dropped; nothing else is relayed.
 		if (!phone) return;
-		phone.send(JSON.stringify({ t: 'answer', sid: sidStr, sealed: b64encode(sealed), ip: att.ip }));
+		phone.send(JSON.stringify({ t: 'answer', sid: sidStr, sealed: b64encode(sealed), ip: a.ip }));
 		phone.close(1000, 'done');
 	}
 
 	// --- phone -----------------------------------------------------------
 
-	private async punch(ws: WebSocket, att: Attachment, msg: Record<string, unknown>): Promise<void> {
+	/**
+	 * Checks a phone's pairing proof. Not registered, desktop offline and wrong
+	 * proof all look the same, so a stranger learns nothing about whether the
+	 * desktop exists or is online.
+	 */
+	private async provePhone(a: SignalAttachment, proof: Uint8Array, input: Uint8Array, now: number): Promise<WebSocket | null> {
+		const b = await this.loadBinding();
+		const desktop = this.liveDesktop(now);
+		const ok = b !== null && (await verifyHmac(b64decode(b.authKey)!, proof, input));
+		return ok ? desktop : null;
+	}
+
+	private async punch(ws: WebSocket, a: SignalAttachment, msg: Record<string, unknown>): Promise<void> {
 		const now = Date.now();
 		if (!this.punches.take(now)) return this.fail(ws, 'rate_limited');
 		const sid = b64decode(msg.sid);
@@ -203,22 +283,149 @@ export class Rendezvous extends DurableObject<Env> {
 		if (sid?.length !== 16 || proof?.length !== 32 || !sealed || sealed.length === 0 || sealed.length > MAX_SEALED_BYTES) {
 			return this.fail(ws, 'bad_request');
 		}
-
-		// Not registered, desktop offline and wrong proof all look the same, so a
-		// stranger learns nothing about whether the desktop exists or is online.
-		const b = await this.loadBinding();
-		const desktop = this.liveDesktop(now);
-		const nonce = b64decode(att.nonce)!;
-		const ok = b !== null && (await verifyHmac(b64decode(b.authKey)!, proof, punchInput(nonce, sid)));
-		if (!ok || !desktop) return this.fail(ws, 'unavailable');
+		const desktop = await this.provePhone(a, proof, punchInput(b64decode(a.nonce)!, sid), now);
+		if (!desktop) return this.fail(ws, 'unavailable');
 
 		const sidStr = b64encode(sid);
-		if (this.ctx.getWebSockets('phone').some((p) => (p.deserializeAttachment() as Attachment).sid === sidStr)) {
+		if (this.ctx.getWebSockets('phone').some((p) => (att(p) as SignalAttachment).sid === sidStr)) {
 			return this.fail(ws, 'bad_request');
 		}
-		att.sid = sidStr;
-		ws.serializeAttachment(att);
-		desktop.send(JSON.stringify({ t: 'offer', sid: sidStr, sealed: b64encode(sealed), ip: att.ip }));
+		a.sid = sidStr;
+		ws.serializeAttachment(a);
+		desktop.send(JSON.stringify({ t: 'offer', sid: sidStr, sealed: b64encode(sealed), ip: a.ip }));
+	}
+
+	// --- relay -----------------------------------------------------------
+
+	/** A paired phone asks for a relay session; both sides get a single-use token. */
+	private async issueRelay(ws: WebSocket, a: SignalAttachment, msg: Record<string, unknown>): Promise<void> {
+		const now = Date.now();
+		if (!this.relays.take(now)) return this.fail(ws, 'rate_limited');
+		const proof = b64decode(msg.proof);
+		if (proof?.length !== 32) return this.fail(ws, 'bad_request');
+		const desktop = await this.provePhone(a, proof, relayInput(b64decode(a.nonce)!), now);
+		if (!desktop) return this.fail(ws, 'unavailable');
+		if (!(att(desktop) as SignalAttachment).relay) return this.fail(ws, 'no_relay');
+
+		const open = await this.ctx.storage.list<RelayRecord>({ prefix: 'relay:' });
+		let live = 0;
+		for (const [key, rec] of open) {
+			if (rec.expires > now || this.ctx.getWebSockets(`r:${key.slice(6)}`).length > 0) live++;
+		}
+		if (live >= MAX_RELAYS) return this.fail(ws, 'busy');
+
+		const sid = hex(crypto.getRandomValues(new Uint8Array(16)));
+		const phoneToken = crypto.getRandomValues(new Uint8Array(32));
+		const desktopToken = crypto.getRandomValues(new Uint8Array(32));
+		const rec: RelayRecord = {
+			phone: hex(await sha256(phoneToken)),
+			desktop: hex(await sha256(desktopToken)),
+			expires: now + RELAY_JOIN_MS,
+			joined: {},
+		};
+		await this.ctx.storage.put(`relay:${sid}`, rec);
+		a.sid = sid;
+		ws.serializeAttachment(a);
+		desktop.send(JSON.stringify({ t: 'relay', sid, token: hex(desktopToken), ip: a.ip }));
+		ws.send(JSON.stringify({ t: 'relay', sid, token: hex(phoneToken) }));
+		ws.close(1000, 'done');
+		await this.scheduleAlarm(rec.expires);
+	}
+
+	/** GET /v1/relay: one side joins with its token. */
+	private async join(req: Request): Promise<Response> {
+		const sid = req.headers.get('x-alcove-sid') ?? '';
+		const token = req.headers.get('x-alcove-token') ?? '';
+		const now = Date.now();
+		const key = `relay:${sid}`;
+		const rec = await this.ctx.storage.get<RelayRecord>(key);
+		const h = hex(await sha256(fromHex(token)));
+		const side: Side | null = !rec ? null : h === rec.phone ? 'phone' : h === rec.desktop ? 'desktop' : null;
+		// Unknown session, wrong token, a token used twice and a late join all get the same answer.
+		if (!rec || !side || rec.joined[side] || rec.expires <= now) {
+			return new Response('unavailable', { status: 403 });
+		}
+
+		rec.joined[side] = true;
+		await this.ctx.storage.put(key, rec);
+		const { 0: client, 1: server } = new WebSocketPair();
+		this.ctx.acceptWebSocket(server, ['relay', `r:${sid}`, `r:${sid}:${side}`]);
+		const a: RelayAttachment = {
+			role: 'relay',
+			side,
+			sid,
+			deadline: rec.expires,
+			ready: false,
+			joinedAt: now,
+			lastData: now,
+			sent: 0,
+			bytes: { tokens: RELAY_BYTES.burst, at: now },
+			frames: { tokens: RELAY_FRAMES.burst, at: now },
+		};
+		server.serializeAttachment(a);
+
+		const peer = this.peer(sid, side);
+		if (peer) {
+			for (const ws of [server, peer]) {
+				const x = att(ws) as RelayAttachment;
+				x.ready = true;
+				x.deadline = now + RELAY_MAX_MS;
+				x.lastData = now;
+				ws.serializeAttachment(x);
+				ws.send(JSON.stringify({ t: 'ready' }));
+			}
+			await this.scheduleAlarm(now + RELAY_CHECK_MS);
+		} else {
+			await this.scheduleAlarm(rec.expires);
+		}
+		return new Response(null, { status: 101, webSocket: client });
+	}
+
+	private async pipe(ws: WebSocket, a: RelayAttachment, raw: string | ArrayBuffer): Promise<void> {
+		// `ping` never gets here: the runtime answers it. Any other text is a mistake.
+		if (typeof raw === 'string' || !a.ready) return this.endRelay(a.sid, 'bad_request');
+		const n = raw.byteLength;
+		if (n > MAX_RELAY_FRAME) return this.endRelay(a.sid, 'too_large', 1009);
+		const now = Date.now();
+		if (
+			!takeBucket(a.frames, 1, RELAY_FRAMES.rate, RELAY_FRAMES.burst, now) ||
+			!takeBucket(a.bytes, n, RELAY_BYTES.rate, RELAY_BYTES.burst, now)
+		) {
+			return this.endRelay(a.sid, 'rate_limited');
+		}
+		const peer = this.peer(a.sid, a.side);
+		if (!peer) return this.endRelay(a.sid, 'peer_closed', 1000);
+		if (a.sent + n + (att(peer) as RelayAttachment).sent > RELAY_SESSION_BYTES) return this.endRelay(a.sid, 'quota', 1000);
+		peer.send(raw);
+		a.sent += n;
+		a.lastData = now;
+		ws.serializeAttachment(a);
+	}
+
+	private async checkRelay(sid: string, now: number): Promise<void> {
+		const socks = this.ctx.getWebSockets(`r:${sid}`);
+		const atts = socks.map((s) => att(s) as RelayAttachment);
+		if (atts.length === 0) return;
+		if (!atts[0].ready) {
+			if (atts[0].deadline <= now) await this.endRelay(sid, 'timeout', 1000);
+			return;
+		}
+		if (atts.some((x) => x.deadline <= now)) return this.endRelay(sid, 'expired', 1000);
+		if (now - Math.max(...atts.map((x) => x.lastData)) > RELAY_IDLE_MS) return this.endRelay(sid, 'idle', 1000);
+		for (let i = 0; i < socks.length; i++) {
+			const ping = this.ctx.getWebSocketAutoResponseTimestamp(socks[i])?.getTime() ?? 0;
+			if (now - Math.max(ping, atts[i].lastData) > RELAY_STALE_MS) return this.endRelay(sid, 'stale', 1000);
+		}
+	}
+
+	private peer(sid: string, side: Side): WebSocket | null {
+		return this.ctx.getWebSockets(`r:${sid}:${other(side)}`).find((w) => w.readyState === WebSocket.OPEN) ?? null;
+	}
+
+	/** Closes both sides of a relay session and forgets it. */
+	private async endRelay(sid: string, code: string, closeCode = 1008): Promise<void> {
+		for (const ws of this.ctx.getWebSockets(`r:${sid}`)) this.fail(ws, code, closeCode);
+		await this.ctx.storage.delete(`relay:${sid}`);
 	}
 
 	// --- helpers ---------------------------------------------------------
@@ -226,10 +433,10 @@ export class Rendezvous extends DurableObject<Env> {
 	/** The registered desktop socket, if it has pinged recently. Closes a stale one. */
 	private liveDesktop(now: number): WebSocket | null {
 		for (const ws of this.ctx.getWebSockets('desktop')) {
-			const att = ws.deserializeAttachment() as Attachment;
-			if (!att.verified) continue;
+			const a = att(ws) as SignalAttachment;
+			if (!a.verified) continue;
 			const ping = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
-			if (now - Math.max(ping, att.registeredAt ?? 0) > DESKTOP_STALE_MS) {
+			if (now - Math.max(ping, a.registeredAt ?? 0) > DESKTOP_STALE_MS) {
 				this.fail(ws, 'stale', 1000);
 				continue;
 			}
@@ -238,13 +445,18 @@ export class Rendezvous extends DurableObject<Env> {
 		return null;
 	}
 
-	private afterClose(ws: WebSocket): void {
-		const att = ws.deserializeAttachment() as Attachment | null;
-		if (att?.role !== 'desktop' || !att.verified) return;
-		if (this.ctx.getWebSockets('desktop').some((d) => d !== ws && (d.deserializeAttachment() as Attachment).verified)) return;
+	private async afterClose(ws: WebSocket): Promise<void> {
+		const a = ws.deserializeAttachment() as Attachment | null;
+		if (a?.role === 'relay') {
+			// One side left: the session is over for the other too.
+			return this.endRelay(a.sid, 'peer_closed', 1000);
+		}
+		if (a?.role !== 'desktop' || !a.verified) return;
+		if (this.ctx.getWebSockets('desktop').some((d) => d !== ws && (att(d) as SignalAttachment).verified)) return;
 		// The desktop left: phones waiting on it get told now rather than timing out.
+		// Relay sessions already joined carry on; they do not need the signaling socket.
 		for (const p of this.ctx.getWebSockets('phone')) {
-			if ((p.deserializeAttachment() as Attachment).sid) this.fail(p, 'unavailable', 1000);
+			if ((att(p) as SignalAttachment).sid) this.fail(p, 'unavailable', 1000);
 		}
 	}
 
@@ -268,12 +480,22 @@ export class Rendezvous extends DurableObject<Env> {
 	}
 
 	private async rescheduleAlarm(): Promise<void> {
+		const now = Date.now();
 		const times: number[] = [];
 		for (const ws of this.ctx.getWebSockets()) {
-			if (ws.readyState === WebSocket.OPEN) times.push((ws.deserializeAttachment() as Attachment).deadline);
+			if (ws.readyState !== WebSocket.OPEN) continue;
+			const a = att(ws);
+			times.push(a.role === 'relay' && a.ready ? Math.min(a.deadline, now + RELAY_CHECK_MS) : a.deadline);
+		}
+		for (const [, rec] of await this.ctx.storage.list<RelayRecord>({ prefix: 'relay:' })) {
+			if (rec.expires > now) times.push(rec.expires);
 		}
 		const b = await this.loadBinding();
 		if (b) times.push(b.lastSeen + BINDING_TTL_MS);
-		if (times.length) await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, Math.min(...times)));
+		if (times.length) await this.ctx.storage.setAlarm(Math.max(now + 1000, Math.min(...times)));
 	}
+}
+
+function fromHex(s: string): Uint8Array {
+	return new Uint8Array((s.match(/../g) ?? []).map((x) => parseInt(x, 16)));
 }
