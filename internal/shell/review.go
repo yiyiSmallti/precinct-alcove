@@ -94,7 +94,7 @@ func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState, diff strin
 	if reviewKey(d) == "" {
 		return
 	}
-	ui.Column(c).Key("comment-box").Gap(6).Padding(8).Margin(4, 0).Radius(8).Background(pal.content).Border(1, pal.hairline).Children(func() {
+	cardBox(c, pal, cardPlain).Key("comment-box").Gap(6).Padding(8).Margin(4, 0).Children(func() {
 		where := d.selFile + ":" + strconv.Itoa(d.selFrom)
 		if d.selTo != d.selFrom {
 			where += "-" + strconv.Itoa(d.selTo)
@@ -134,7 +134,7 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 		return
 	}
 	unsent := 0
-	ui.Column(c).Key("review").Gap(6).Padding(10, 12).Radius(10).Background(pal.content).Border(1, pal.hairline).Children(func() {
+	cardBox(c, pal, cardPlain).Key("review").Gap(6).Padding(10, 12).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "评审").FontSize(13).FontWeight(600).Grow(1)
 			for _, cm := range d.comments {

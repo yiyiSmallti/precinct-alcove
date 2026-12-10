@@ -47,7 +47,7 @@ func (s *Shell) legacyDSHMessage() string {
 }
 
 func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView) {
-	ui.Column(c).Gap(8).Padding(12, 14).Radius(12).Background(pal.content).Border(1, pal.hairline).Children(func() {
+	cardBox(c, pal, cardPlain).Gap(8).Padding(12, 14).Children(func() {
 		ui.Text(c, s.legacyDSHMessage()).FontSize(12.5).Selectable()
 		if err := s.legacyInstallErr; err != "" {
 			errorNote(c, err)

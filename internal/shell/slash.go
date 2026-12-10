@@ -153,7 +153,7 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 		p.sel = 0
 	}
 	t := c.Theme()
-	paperCard(c, pal).Key("slash-menu").Children(func() {
+	cardBox(c, pal, cardPlain).Key("slash-menu").Children(func() {
 		ui.Column(c).MaxHeight(300).Children(func() {
 			ui.Scroll(c).Children(func() {
 				ui.Column(c).Padding(6).Children(func() {

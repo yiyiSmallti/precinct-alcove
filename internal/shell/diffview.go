@@ -245,7 +245,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 // picked and commented lines are tinted.
 func (s *Shell) diffText(c *ui.Context, pal *palette, d *diffState, file, text string) {
 	t := c.Theme()
-	ui.Column(c).Gap(0).Radius(8).Background(pal.code).Padding(8, 10).Children(func() {
+	well(c, pal).Gap(0).Padding(8, 10).Children(func() {
 		for i, l := range review.Lines(text) {
 			n := l.Number()
 			row := ui.Row(c).Key(i).Padding(0, 4).Radius(3)

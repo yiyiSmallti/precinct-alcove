@@ -144,7 +144,7 @@ func (s *Shell) planCard(c *ui.Context, pal *palette, plan *host.Plan) {
 	if r := plan.Replaces; r != nil {
 		verb, title = "更新", "更新 "+displayName(p.Name)+" "+r.Version+" → "+p.Version+"？"
 	}
-	ui.Column(c).Gap(14).Padding(16, 18).Radius(10).Border(1, t.Accent.Alpha(0.45)).Background(pal.content).Children(func() {
+	cardBox(c, pal, cardPlain).Gap(14).Padding(16, 18).Border(1, t.Accent.Alpha(0.45)).Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			pluginTile(c, 36)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
@@ -166,7 +166,7 @@ func (s *Shell) planCard(c *ui.Context, pal *palette, plan *host.Plan) {
 			ui.Text(c, p.Description).FontSize(13)
 		}
 		if p.Alcove != nil && len(p.Alcove.Capabilities) > 0 {
-			ui.Column(c).Gap(7).Padding(12, 14).Radius(8).Background(pal.code).Children(func() {
+			well(c, pal).Gap(7).Padding(12, 14).Children(func() {
 				ui.Text(c, "它会").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 				for _, cp := range p.Alcove.Capabilities {
 					capLine(c, cp)
@@ -593,7 +593,7 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 // caption and a few lines of description, its buttons at the foot.
 func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int, narrow bool) {
 	t := c.Theme()
-	card := ui.Column(c).Key(key).Gap(10).Padding(14).Radius(10).Border(1, pal.hairline).Background(pal.content)
+	card := cardBox(c, pal, cardPlain).Key(key).Gap(10).Padding(14)
 	if !narrow {
 		card.Width(216).MinHeight(150)
 	}
@@ -996,7 +996,7 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 		ui.Text(c, "试试这样说").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(8, 0, 0)
 		ui.Row(c).Gap(10).Wrap().Children(func() {
 			for i, sg := range in.Suggestions {
-				card := ui.Column(c).Key(i).Width(355).MaxWidthPercent(100).Gap(4).Padding(12, 14).Radius(12).Border(1, t.Border).Background(pal.content).Cursor(ui.CursorPointer).Focusable().Label(sg.Label).Transition(fade)
+				card := cardBox(c, pal, cardClick).Key(i).Width(355).MaxWidthPercent(100).Gap(4).Padding(12, 14).Label(sg.Label)
 				if card.Hovered() {
 					card.Border(1, t.Accent.Alpha(0.45)).Background(pal.hover)
 				}
@@ -1054,7 +1054,7 @@ func fileChip(c *ui.Context, pal *palette, name string, key int, removable bool)
 
 func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxItem, key any) {
 	t := c.Theme()
-	ui.Column(c).Key(key).Gap(8).Padding(14, 16).Radius(12).Border(1, t.Border).Background(pal.content).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(14, 16).Children(func() {
 		if it.Card.Title != "" {
 			ui.Text(c, it.Card.Title).FontSize(13.5).Bold()
 		}

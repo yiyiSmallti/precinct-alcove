@@ -140,7 +140,7 @@ func approvalScrollBody(c *ui.Context, body func()) {
 
 // terminalPreview shows the first few lines of a command in compact mode.
 func terminalPreview(c *ui.Context, pal *palette, cmd string) {
-	ui.Column(c).Padding(8, 12).Radius(10).Background(pal.term).Children(func() {
+	ui.Column(c).Padding(8, 12).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).MaxLines(3).Ellipsis("…").Selectable().Grow(1).MinWidth(0)

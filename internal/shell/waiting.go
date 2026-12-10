@@ -193,7 +193,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		}
 		if len(panel) > 0 {
 			waitingHead(c, pal, "panel", "需要你定", "插件的任务等你确认开工，或等你在几个选项里挑一个", len(panel))
-			ui.Column(c).Key("panel-wait").Radius(10).Border(1, pal.hairline).Children(func() {
+			cardBox(c, pal, cardPlain).Clip().Key("panel-wait").Children(func() {
 				for i := range panel {
 					s.waitingPanelRow(c, pal, &panel[i], i == len(panel)-1)
 				}

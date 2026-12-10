@@ -1234,7 +1234,7 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	if !s.remote.switcherOpen {
 		return
 	}
-	ui.Column(c).Key("device-switcher-menu").Padding(6).Gap(2).Radius(10).Background(pal.content).Border(1, pal.hairline).Shadow(0, 6, 18, -4, pal.shadow).Children(func() {
+	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Padding(6).Gap(2)).Children(func() {
 		if listRow(c, pal, "dev:local", "本机", !s.isRemote(), func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(pal.running).Shrink(0)
 			ui.Text(c, s.localDeviceName()+"（本机）").FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
@@ -1432,7 +1432,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					if s.remote.pairQR != nil {
 						ui.Image(c, s.remote.pairQR).Fit(ui.Contain).Size(220, 220).Radius(8)
 					}
-					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 10).Radius(8).Selectable()
+					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 10).Radius(radL).Selectable()
 				}
 			})
 		})

@@ -23,8 +23,8 @@ var fade = ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}
 // sheet lays a page on paper: opaque, rounded, edged by a hairline and
 // lifted off the window's ground by a soft shadow.
 func sheet(pal *palette, e ui.Element) ui.Element {
-	return e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.hairline).
-		Shadow(0, 1, 2, 0, pal.shadow).Shadow(0, 8, 24, -10, pal.shadow)
+	e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.hairline)
+	return castShadow(e, pal, shadowRest)
 }
 
 // listRow is a clickable row of a side list, highlighted when chosen or
@@ -252,11 +252,6 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 			})
 		})
 	})
-}
-
-// paperCard is a box of the sheet: paper on paper, edged by a hairline.
-func paperCard(c *ui.Context, pal *palette) ui.Element {
-	return ui.Column(c).Radius(12).Border(1, pal.hairline).Background(pal.content)
 }
 
 // cardHead is a card's title row: an icon, the title and what follows it.

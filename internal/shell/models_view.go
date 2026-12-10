@@ -558,9 +558,7 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			s.ctxMenu = !s.ctxMenu
 		}
 		ui.PopoverBase(c, m, &s.ctxMenu, func(panel ui.Element) {
-			t := c.Theme()
-			panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14).Radius(12).
-				Background(t.Background).Border(1, t.Border).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.2))
+			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14))
 			contextPanel(c, pal, used, limit, u, s.settings.Compaction)
 		})
 	}
@@ -579,9 +577,7 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		s.runMenu = !s.runMenu
 	}
 	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
-		t := c.Theme()
-		panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6).Radius(12).
-			Background(t.Background).Border(1, t.Border).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.2))
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6))
 		s.runPanel(c, pal, *def, m, used, limit)
 	})
 	if used > 0 {

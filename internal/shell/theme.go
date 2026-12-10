@@ -36,7 +36,8 @@ type palette struct {
 	running  ui.Color // a running task
 	waiting  ui.Color // a task waiting on the user
 	done     ui.Color // a finished task
-	shadow   ui.Color // under floating cards and the composer
+	shadow   ui.Color // under a card that rests on the sheet
+	lift     ui.Color // under a menu, a popover or a toast over the page
 	avatar   ui.Color // a workspace's tile
 	term     ui.Color // a command's output, as a terminal shows it
 	termText ui.Color
@@ -261,7 +262,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		userMsg: hx(n.well), code: hx(n.well), hairline: hx(n.line),
 		subtle: hx(n.ink3), avatar: hx(n.well),
 		running: acc, waiting: hx(n.wait), done: hx(n.done),
-		shadow: text.Alpha(0.09), term: hx(n.term), termText: hx(n.termInk),
+		shadow: text.Alpha(0.09), lift: ui.RGBA(0, 0, 0, 0.18), term: hx(n.term), termText: hx(n.termInk),
 		link: acc, inkAccent: d.ink,
 		btn: ink.Alpha(0.06), btnHover: ink.Alpha(0.095), btnPress: ink.Alpha(0.14),
 		bevelHi: white.Alpha(0.95), bevelLo: text.Alpha(0.2), streak: acc.Mix(white, 0.28),
@@ -277,7 +278,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		p.selected, p.hover = text.Alpha(0.09), text.Alpha(0.05)
 		p.btn, p.btnHover, p.btnPress = ink.Alpha(0.08), ink.Alpha(0.115), ink.Alpha(0.16)
 		t.Surface, t.SurfaceHover, t.SurfacePressed = p.btn, p.btnHover, p.btnPress
-		p.shadow = ui.RGBA(0, 0, 0, 0.42)
+		p.shadow, p.lift = ui.RGBA(0, 0, 0, 0.42), ui.RGBA(0, 0, 0, 0.55)
 		p.bevelHi, p.bevelLo, p.streak = white.Alpha(0.32), white.Alpha(0.04), acc.Mix(white, 0.45)
 	}
 	if d.ink {

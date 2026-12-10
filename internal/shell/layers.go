@@ -154,7 +154,7 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	switch {
 	case v.layer.confirm:
-		ui.Row(c).Key("compact-confirm:"+v.ws.ID).Gap(12).Padding(12, 14).Radius(12).AlignItems(ui.Center).Background(pal.code).Border(1, pal.hairline).Children(func() {
+		wellLook(pal, ui.Row(c)).Key("compact-confirm:"+v.ws.ID).Gap(12).Padding(12, 14).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 				title := "清理这个工作区的会话层？"
 				if v.layer.spaceLoaded {
@@ -172,7 +172,7 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 			}
 		})
 	case v.layer.compacting:
-		ui.Row(c).Key("compact-busy:"+v.ws.ID).Gap(10).Padding(10, 14).Radius(10).AlignItems(ui.Center).Background(pal.code).Border(1, pal.hairline).Children(func() {
+		wellLook(pal, ui.Row(c)).Key("compact-busy:"+v.ws.ID).Gap(10).Padding(10, 14).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c).Size(13, 13)
 			ui.Text(c, "正在清理会话层，已停掉本工作区空闲的会话层，可能需要一两分钟…").FontSize(12.5).TextColor(t.TextMuted)
 		})

@@ -306,7 +306,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 func panelGroupBox(c *ui.Context, pal *palette, key string, head, rows func()) {
 	ui.Column(c).Key(key).Gap(8).Padding(8, 0, 0).Children(func() {
 		head()
-		ui.Column(c).Radius(12).Border(1, pal.hairline).Background(pal.content).Clip().Children(func() {
+		cardBox(c, pal, cardPlain).Clip().Children(func() {
 			// The last row's hairline goes under the box's own edge.
 			ui.Column(c).Margin(0, 0, -1, 0).Children(rows)
 		})

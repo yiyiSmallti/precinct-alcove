@@ -326,7 +326,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	}
 	var cd card
 	json.Unmarshal(msg.Card, &cd)
-	ui.Column(c).Key(key).Gap(8).Padding(14, 16).Radius(12).Border(1, t.Border).Background(pal.content).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(14, 16).Children(func() {
 		if cd.Title != "" {
 			ui.Text(c, cd.Title).FontSize(13.5).Bold()
 		}
@@ -398,7 +398,6 @@ func (s *Shell) botCardAction(ct app.Contact, ch *botChat, msgID, action string)
 // its spec's 按这个做): the question, and a button per option that sends
 // it as the owner's answer. Answered, the buttons rest.
 func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, options []string, key int, answered bool) {
-	t := c.Theme()
 	text := msg.Text
 	// The text lists the options numbered, for where no buttons are drawn.
 	lines := strings.Split(text, "\n")
@@ -411,7 +410,7 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		break
 	}
 	text = strings.Join(lines, "\n")
-	ui.Column(c).Key(key).Gap(10).Padding(14, 16).Radius(12).Border(1, t.Border).Background(pal.content).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Gap(10).Padding(14, 16).Children(func() {
 		markdown.View(c, text, pal.md)
 		if len(options) == 0 {
 			return
@@ -518,7 +517,7 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 	}
 	busy := s.bots.confirming == pg.Draft
 	face := app.Contact{ID: pg.ID, Name: pg.Name, Avatar: pg.Avatar}
-	ui.Column(c).Key("draft:"+pg.Draft).Gap(12).Padding(16, 18).Radius(14).Border(1, t.Accent.Alpha(0.35)).Background(pal.content).Shadow(0, 6, 18, -8, pal.shadow).Children(func() {
+	castShadow(cardBox(c, pal, cardPlain).Key("draft:"+pg.Draft).Gap(12).Padding(16, 18).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest).Children(func() {
 		ui.Text(c, "加为联系人？").FontSize(12).FontWeight(600).TextColor(t.Accent)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			s.botFace(c, face, 44)
@@ -533,7 +532,7 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 				}
 			})
 		})
-		ui.Column(c).Radius(10).Border(1, pal.hairline).Clip().Children(func() {
+		well(c, pal).Clip().Children(func() {
 			ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
 				for i, it := range pg.Items {
 					ui.Row(c).Key(i).Padding(9, 12).Gap(12).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {

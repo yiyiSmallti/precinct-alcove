@@ -323,8 +323,7 @@ func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 		s.filesMenu = !s.filesMenu
 	}
 	ui.PopoverBase(c, chip, &s.filesMenu, func(panel ui.Element) {
-		panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(340).Padding(6).Radius(12).
-			Background(t.Background).Border(1, t.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.18))
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(340).Padding(6))
 		ui.Text(c, "这个任务改动的文件").FontSize(11.5).FontWeight(600).TextColor(pal.subtle).Padding(6, 8, 4)
 		ui.Column(c).MaxHeight(320).Children(func() {
 			ui.Scroll(c).Children(func() { s.fileRows(c, pal, v, taskDir(v, tk), paths, created) })
@@ -384,7 +383,7 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	}
 	t := c.Theme()
 	paths, created := filesIn(turn)
-	paperCard(c, pal).Key("summary").Children(func() {
+	cardBox(c, pal, cardPlain).Key("summary").Children(func() {
 		ui.Row(c).Padding(12, 14).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Size(28, 28).Radius(14).Background(pal.done.Alpha(0.13)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 				ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done)
@@ -414,7 +413,7 @@ func (s *Shell) queuedMessagesCard(c *ui.Context, pal *palette, v *wsView, tk *t
 		return
 	}
 	t := c.Theme()
-	paperCard(c, pal).Key("queued-messages").Padding(6, 10).Gap(4).Children(func() {
+	cardBox(c, pal, cardPlain).Key("queued-messages").Padding(6, 10).Gap(4).Children(func() {
 		for i, st := range tk.steering {
 			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(26).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "即将插入").FontSize(10.5).Bold().TextColor(t.Accent).Background(t.Accent.Alpha(0.12)).Padding(1, 6).Radius(4).Shrink(0)
@@ -538,14 +537,13 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 	t := c.Theme()
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away.
-	box := ui.Column(c).Key("message-box").Padding(12, 10, 10, 14).Gap(8).Radius(16).Background(pal.content).Transition(fade)
+	box := cardBox(c, pal, cardPlain).Key("message-box").Padding(12, 10, 10, 14).Gap(8).Transition(fade)
 	// Typing lights the box in the accent.
 	focused := box.FocusWithin()
 	if focused {
-		box.Border(1, t.Accent.Alpha(0.5)).Shadow(0, 10, 30, -8, glow(c, pal, 0.25))
-	} else {
-		box.Border(1, t.Border).Shadow(0, 8, 24, -10, pal.shadow.Alpha(2.2))
+		box.Border(1, t.Accent.Alpha(0.5))
 	}
+	castShadow(box, pal, shadowRest)
 	box.Children(func() {
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
@@ -978,7 +976,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e
 			}
 			if e.AgentResult != "" {
 				label("子代理的回答")
-				ui.Column(c).Padding(10, 12).Radius(8).Background(pal.code).Border(1, pal.hairline).Children(func() {
+				well(c, pal).Padding(10, 12).Children(func() {
 					markdown.View(c, clip(e.AgentResult, 4000), pal.md)
 				})
 			}
@@ -1072,7 +1070,7 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 // the text, to color.
 func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 	var txt ui.Element
-	ui.Column(c).Padding(10, 12).Radius(8).Background(pal.code).Border(1, pal.hairline).Children(func() {
+	well(c, pal).Padding(10, 12).Children(func() {
 		txt = ui.Text(c, text).FontSize(12).LineHeight(1.5).Selectable()
 		if mono {
 			txt.Font(pal.mono)
@@ -1084,7 +1082,7 @@ func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 // terminal shows a command and what it printed, as a terminal would, in
 // one ink whether or not it failed.
 func terminal(c *ui.Context, pal *palette, cmd, out string) {
-	ui.Column(c).Padding(10, 14, 12).Gap(6).Radius(10).Background(pal.term).Children(func() {
+	ui.Column(c).Padding(10, 14, 12).Gap(6).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
@@ -1103,7 +1101,7 @@ func diffView(c *ui.Context, pal *palette, old, new string) {
 
 func diffViewLines(c *ui.Context, pal *palette, old, new string, maxLines int) {
 	t := c.Theme()
-	ui.Column(c).Radius(8).Clip().Border(1, pal.hairline).Background(pal.code).Children(func() {
+	well(c, pal).Clip().Children(func() {
 		for i, l := range limitLines(old, maxLines) {
 			diffLine(c, pal, fmt.Sprint("-", i), "−", l, t.Danger)
 		}
@@ -1116,7 +1114,7 @@ func diffViewLines(c *ui.Context, pal *palette, old, new string, maxLines int) {
 // patchView shows a patch, its added and removed lines in their colors.
 func patchView(c *ui.Context, pal *palette, patch string) {
 	t := c.Theme()
-	ui.Column(c).Radius(8).Clip().Border(1, pal.hairline).Background(pal.code).Children(func() {
+	well(c, pal).Clip().Children(func() {
 		for i, l := range limitLines(patch, 60) {
 			key := fmt.Sprint(i)
 			switch {
@@ -1302,7 +1300,7 @@ func noticeParts(text string) (head, why string) {
 // code font when mono.
 func liveBox(c *ui.Context, pal *palette, text string, term, mono bool) {
 	t := c.Theme()
-	box := ui.Column(c).Padding(8, 12).Radius(8)
+	box := ui.Column(c).Padding(8, 12).Radius(radL)
 	col := t.TextMuted
 	if term {
 		box.Background(pal.term)
