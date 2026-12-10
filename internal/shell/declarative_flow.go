@@ -143,7 +143,7 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 					if f.busy {
 						ui.Spinner(c)
 					}
-					if primaryButton(c, "保存", !f.busy) {
+					if usableButton(c, btnPrimary, "保存", !f.busy).Clicked() {
 						s.submit(plugin, ct.ID, f, "submit")
 					}
 				})
@@ -182,7 +182,7 @@ func (s *Shell) buttons(c *ui.Context, plugin, id string, f *settingsForm, field
 		if label == "" {
 			label = fd.ID
 		}
-		if styledButton(c, label, fd.Style).Key(fd.ID).Disabled(f.busy).Clicked() && !f.busy {
+		if usableButton(c, styledLevel(fd.Style), label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
 			s.submit(plugin, id, f, fd.ID)
 		}
 	}

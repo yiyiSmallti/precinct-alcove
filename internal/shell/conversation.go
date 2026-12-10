@@ -167,17 +167,17 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		// TUI asks (a plan to confirm).
 		if tk.isTerminal() && s.showsHost() {
 			if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
-				if flatButton(c, "继续").Clicked() {
+				if button(c, btnSecondary, "继续").Clicked() {
 					s.resumeHostTerminal(v, tk)
 				}
-			} else if flatButton(c, "终端画面").Clicked() {
+			} else if button(c, btnSecondary, "终端画面").Clicked() {
 				tk.hostScreenOn = true
 			}
 		}
 		if why := s.handoverBlocked(v, tk); why != "-" {
 			// ADR 0011「在终端里接手」: the user's own terminal on this
 			// agent session; the task takes no input meanwhile.
-			b := flatButton(c, "在终端里打开").Tooltip("在你自己的终端里接着这个会话，期间任务不接收别的输入")
+			b := button(c, btnSecondary, "在终端里打开").Tooltip("在你自己的终端里接着这个会话，期间任务不接收别的输入")
 			if why != "" {
 				b.Tooltip(why)
 			}
@@ -1062,7 +1062,7 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, icFile).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
-		if s.OpenPath != nil && quietButton(c, pal, "打开").Height(24).Clicked() {
+		if s.OpenPath != nil && smallButton(c, btnGhost, "打开").Clicked() {
 			s.openPath(v.ws.ID, abs)
 		}
 	})

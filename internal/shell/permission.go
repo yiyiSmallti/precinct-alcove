@@ -116,10 +116,10 @@ func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			ui.Text(c, "切到「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
 			ui.Text(c, permission.Hints[permission.Full]+"，直到你调回来。").FontSize(12).TextColor(pal.subtle)
 		})
-		if flatButton(c, "取消").Key("perm-full-cancel").Clicked() {
+		if button(c, btnSecondary, "取消").Key("perm-full-cancel").Clicked() {
 			tk.confirmFull = false
 		}
-		if ui.Button(c, "确认完全放行").Key("perm-full").Clicked() {
+		if button(c, btnDanger, "确认完全放行").Key("perm-full").Clicked() {
 			tk.confirmFull = false
 			s.applyPermission(v, tk, permission.Full)
 		}
@@ -233,7 +233,7 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(6).Wrap().Children(func() {
 					for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace} {
-						b := flatButton(c, permission.Labels[tier])
+						b := button(c, btnGhost, permission.Labels[tier])
 						if tier == cur {
 							// The chosen tier reads at a glance.
 							b.Background(c.Theme().Accent.Alpha(0.14)).Border(1, c.Theme().Accent.Alpha(0.5)).TextColor(c.Theme().Accent)

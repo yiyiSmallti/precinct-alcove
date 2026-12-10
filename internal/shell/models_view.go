@@ -162,13 +162,13 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
 		if pick != nil {
-			if flatButton(c, "收起").Clicked() {
+			if smallButton(c, btnGhost, "收起").Clicked() {
 				delete(s.picks, cr.ID)
 			}
-		} else if flatButton(c, "管理模型").Clicked() {
+		} else if button(c, btnSecondary, "管理模型").Clicked() {
 			s.openPick(cr)
 		}
-		if flatButton(c, "删除").Clicked() {
+		if button(c, btnDanger, "删除").Clicked() {
 			s.removeCredential(cr.ID)
 		}
 	})
@@ -204,7 +204,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			s.contextSelect(c, cr, m)
 			if current {
 				ui.Text(c, "使用中").FontSize(12).TextColor(t.Accent).MinWidth(64).TextAlign(ui.Center).Shrink(0)
-			} else if flatButton(c, "使用").MinWidth(64).Shrink(0).Clicked() {
+			} else if button(c, btnSecondary, "使用").MinWidth(64).Clicked() {
 				s.switchModel(cr.ID, model)
 			}
 		})
@@ -359,10 +359,10 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 			}
 			ui.Text(c, hint).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
 		}
-		if flatButton(c, "取消").Clicked() {
+		if button(c, btnSecondary, "取消").Clicked() {
 			s.form = credForm{}
 		}
-		if primaryButton(c, "保存", len(missing) == 0) {
+		if usableButton(c, btnPrimary, "保存", len(missing) == 0).Clicked() {
 			s.addCredential()
 		}
 	})
@@ -444,10 +444,10 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 			ui.Text(c, fmt.Sprintf("还有 %d 个，输入关键词筛选。", more)).FontSize(11.5).TextColor(pal.subtle)
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if flatButton(c, "取消").Clicked() {
+			if button(c, btnSecondary, "取消").Clicked() {
 				delete(s.picks, cr.ID)
 			}
-			if primaryButton(c, "保存", len(m.picked) > 0 && !m.saving) {
+			if usableButton(c, btnPrimary, "保存", len(m.picked) > 0 && !m.saving).Clicked() {
 				s.savePick(cr, m)
 			}
 		})

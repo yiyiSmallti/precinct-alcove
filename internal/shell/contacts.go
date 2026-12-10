@@ -344,7 +344,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		busy := ch.busy[msg.ID]
 		ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
 			for _, a := range cd.Actions {
-				if styledButton(c, a.Label, a.Style).Key(a.ID).Disabled(busy).Clicked() && !busy {
+				if usableButton(c, styledLevel(a.Style), a.Label, !busy).Key(a.ID).Clicked() && !busy {
 					s.botCardAction(ct, ch, msg.ID, a.ID)
 				}
 			}
@@ -422,7 +422,7 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 				if i == 0 && o == bots.ConfirmWords {
 					style = "primary"
 				}
-				if styledButton(c, o, style).Key(i).Disabled(answered || ch.sending).Clicked() && !answered && !ch.sending {
+				if usableButton(c, styledLevel(style), o, !(answered || ch.sending)).Key(i).Clicked() && !answered && !ch.sending {
 					s.sendBot(ct, ch, o)
 				}
 			}
@@ -570,10 +570,10 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 			ui.Text(c, s.bots.draftErr).FontSize(12.5).TextColor(t.Danger)
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if styledButton(c, "加为联系人", "primary").Disabled(busy || !pg.Check.OK).Clicked() && !busy && pg.Check.OK {
+			if usableButton(c, btnPrimary, "加为联系人", !(busy || !pg.Check.OK)).Clicked() && !busy && pg.Check.OK {
 				s.confirmDraft(pg, ticks)
 			}
-			if flatButton(c, "不要了").Disabled(busy).Clicked() && !busy {
+			if usableButton(c, btnSecondary, "不要了", !busy).Clicked() && !busy {
 				s.declineDraft(pg)
 			}
 			if busy {

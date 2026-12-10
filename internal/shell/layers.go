@@ -128,7 +128,7 @@ func (s *Shell) homeLayerBar(c *ui.Context, pal *palette, v *wsView) {
 			ui.Text(c, label).FontSize(12.5).FontWeight(500).FontFeatures("tnum").Grow(1).MinWidth(0)
 			if v.layer.compacting {
 				ui.Spinner(c).Size(12, 12)
-			} else if flatButton(c, "清理").Clicked() {
+			} else if button(c, btnSecondary, "清理").Clicked() {
 				v.layer.confirm = true
 				v.layer.compactErr = ""
 				v.layer.compactNote = ""
@@ -163,10 +163,10 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 				ui.Text(c, title).FontSize(13).FontWeight(600).FontFeatures("tnum")
 				ui.Text(c, "会先停掉本工作区空闲的会话层并回收已删会话的空间，下次发消息时自动挂回；有任务在跑时请等这一轮结束。").FontSize(12.5).TextColor(t.TextMuted)
 			})
-			if flatButton(c, "取消").Clicked() {
+			if button(c, btnSecondary, "取消").Clicked() {
 				v.layer.confirm = false
 			}
-			if ui.PrimaryButton(c, "清理").Clicked() {
+			if button(c, btnPrimary, "清理").Clicked() {
 				v.layer.confirm = false
 				s.compactLayers(v)
 			}
@@ -221,15 +221,15 @@ func (s *Shell) layerSettings(c *ui.Context, pal *palette) {
 							ui.Spinner(c).Size(12, 12)
 							ui.Text(c, "正在清理…").FontSize(12).TextColor(t.TextMuted)
 						case v.layer.confirm:
-							if ui.PrimaryButton(c, "确认清理").Clicked() {
+							if button(c, btnPrimary, "确认清理").Clicked() {
 								v.layer.confirm = false
 								s.compactLayers(v)
 							}
-							if flatButton(c, "取消").Clicked() {
+							if button(c, btnSecondary, "取消").Clicked() {
 								v.layer.confirm = false
 							}
 						default:
-							if flatButton(c, "清理").Clicked() {
+							if button(c, btnSecondary, "清理").Clicked() {
 								v.layer.confirm = true
 								v.layer.compactErr = ""
 								v.layer.compactNote = ""
@@ -403,7 +403,7 @@ func (s *Shell) conflictCard(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, markColor(c, pal, markFail).Alpha(0.16), func() { ui.Text(c, "!").FontSize(14).Bold().Font(pal.display) })
 			ui.Text(c, fmt.Sprintf("合回工作区时有 %d 个文件冲突", len(l.Conflicts))).FontSize(13.5).Bold().Grow(1)
-			if flatButton(c, "查看 diff").Clicked() {
+			if smallButton(c, btnGhost, "查看 diff").Clicked() {
 				s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
 			}
 		})
@@ -421,7 +421,7 @@ func (s *Shell) conflictCard(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 						{layers.UseSession, "用会话的"},
 						{layers.KeepBoth, "两份都留"},
 					} {
-						if flatButton(c, ch.label).Disabled(busy).Clicked() {
+						if usableButton(c, btnSecondary, ch.label, !busy).Clicked() {
 							s.resolveConflict(v, tk, x.Path, ch.choice)
 						}
 					}
@@ -479,7 +479,7 @@ func (s *Shell) layerTurnLine(c *ui.Context, v *wsView, tk *taskView, l *layers.
 			ui.Spinner(c).Size(12, 12)
 			ui.Text(c, "正在撤销这一轮…").FontSize(12.5).TextColor(t.TextMuted)
 		case undo:
-			if flatButton(c, "撤销这一轮").Clicked() {
+			if button(c, btnSecondary, "撤销这一轮").Clicked() {
 				s.undoLayerTurn(v, tk)
 			}
 		}

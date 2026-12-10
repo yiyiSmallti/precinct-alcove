@@ -271,37 +271,6 @@ func cardHead(c *ui.Context, pal *palette, ic *ui.SVG, title string, trailing fu
 	})
 }
 
-// primaryButton is the theme's primary button while it can be used, and a
-// plain one while it cannot: a dimmed ink face reads as a muddy gray.
-func primaryButton(c *ui.Context, label string, enabled bool) bool {
-	if !enabled {
-		flatButton(c, label).Disabled(true)
-		return false
-	}
-	return ui.PrimaryButton(c, label).Clicked()
-}
-
-// flatButton is a button that is not the primary one: a flat fill of ink,
-// darker under the pointer and pressed, without an edge, so that buttons
-// differ by color alone.
-func flatButton(c *ui.Context, label string) ui.Element {
-	return ui.Button(c, label).BorderWidth(0)
-}
-
-// dangerButton is a flat button for what removes or cannot be undone: a
-// light fill of 朱砂, with 朱砂 words.
-func dangerButton(c *ui.Context, label string) ui.Element {
-	d := c.Theme().Danger
-	b := ui.Button(c, label).BorderWidth(0).TextColor(d).Transition(fade)
-	switch {
-	case b.Pressed():
-		return b.Background(d.Alpha(0.2))
-	case b.Hovered():
-		return b.Background(d.Alpha(0.14))
-	}
-	return b.Background(d.Alpha(0.09))
-}
-
 // tag is a quiet word beside a name, such as 组织.
 func tag(c *ui.Context, pal *palette, text string) {
 	ui.Text(c, text).FontSize(10.5).FontWeight(500).TextColor(c.Theme().TextMuted).Background(pal.selected).Padding(1, 6).Radius(5).Shrink(0).SingleLine()

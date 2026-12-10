@@ -56,17 +56,17 @@ func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
 					ui.Spacer(c)
 				}
 				if s.soul.Custom {
-					if flatButton(c, "恢复默认").Disabled(s.prefs.soulSaving).Clicked() {
+					if usableButton(c, btnSecondary, "恢复默认", !s.prefs.soulSaving).Clicked() {
 						s.saveSoul("")
 					}
 				}
 				if dirty {
-					if flatButton(c, "还原修改").Disabled(s.prefs.soulSaving).Clicked() {
+					if usableButton(c, btnSecondary, "还原修改", !s.prefs.soulSaving).Clicked() {
 						s.prefs.soulDraft = raw
 						s.prefs.soulErr = ""
 					}
 				}
-				if primaryButton(c, "保存", dirty && !s.prefs.soulSaving) {
+				if usableButton(c, btnPrimary, "保存", dirty && !s.prefs.soulSaving).Clicked() {
 					s.saveSoul(s.prefs.soulDraft)
 				}
 			})
@@ -89,7 +89,7 @@ func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
 	ui.Column(c).Gap(6).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Select(c, &s.prefs.soulPreset, labels).Label("从预设开始").Width(240)
-			if flatButton(c, "用这个开始").Disabled(s.prefs.soulSaving).Clicked() {
+			if usableButton(c, btnSecondary, "用这个开始", !s.prefs.soulSaving).Clicked() {
 				for i, l := range labels {
 					if l != s.prefs.soulPreset {
 						continue

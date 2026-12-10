@@ -16,9 +16,10 @@ import (
 // Precinct design system. The window's ground is the system's material
 // (Liquid Glass on macOS, Mica on Windows) or 石 where there is none; the
 // sidebar lies on it, and the page is a sheet of paper, opaque so that
-// reading is easy. Buttons are flat fills told apart by color alone. Color
-// is kept for state (running, waiting on you, done, failed) and the
-// institution's color for primary actions; the slips that wait on the
+// reading is easy. Buttons come in the five levels of buttons.go, so that a
+// page says what it is for before it is read. Color is kept for state
+// (running, waiting on you, done, failed) and the institution's color for
+// primary actions; the slips that wait on the
 // user are the only things edged in metal. Settings → 外观 changes the
 // mode, the institution's color, the code font, the effort control's look
 // and the window's zoom.

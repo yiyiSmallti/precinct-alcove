@@ -126,7 +126,7 @@ func (s *Shell) pluginSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "从文件安装", func() {
 		prefRow(c, pal, "插件包", "插件包是 .tgz 文件，旁边带同名 .sig 签名文件；安装前会列出插件要用到的能力。", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if flatButton(c, "从文件安装…").Disabled(s.planBusy).Clicked() && !s.planBusy {
+				if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
 					s.pickPlugin()
 				}
 				if s.planBusy {
@@ -177,10 +177,10 @@ func (s *Shell) planCard(c *ui.Context, pal *palette, plan *host.Plan) {
 			errorNote(c, pr.Message)
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if flatButton(c, "取消").Disabled(s.planBusy).Clicked() && !s.planBusy {
+			if usableButton(c, btnSecondary, "取消", !s.planBusy).Clicked() && !s.planBusy {
 				s.cancelPlan()
 			}
-			if primaryButton(c, verb, plan.OK() && !s.planBusy) {
+			if usableButton(c, btnPrimary, verb, plan.OK() && !s.planBusy).Clicked() {
 				s.installPlan()
 			}
 		})
@@ -215,7 +215,7 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 			if s.busy[r.Name] {
 				ui.Spinner(c)
 			}
-			if flatButton(c, "打开").Clicked() {
+			if smallButton(c, btnGhost, "打开").Clicked() {
 				s.page = pagePlugin + r.Name
 			}
 			s.pluginActions(c, r, st, known)
@@ -231,18 +231,18 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 func (s *Shell) pluginActions(c *ui.Context, r host.Installed, st sidecar.Status, known bool) {
 	busy := s.busy[r.Name]
 	if r.Sidecar != "" && known && (st.State == sidecar.Crashed || st.State == sidecar.Stopped) {
-		if flatButton(c, "重新启动").Disabled(busy).Clicked() && !busy {
+		if usableButton(c, btnSecondary, "重新启动", !busy).Clicked() && !busy {
 			s.restart(r.Name)
 		}
 	}
 	if s.confirm == r.Name {
-		if flatButton(c, "不卸载").Clicked() {
+		if button(c, btnSecondary, "不卸载").Clicked() {
 			s.confirm = ""
 		}
-		if styledButton(c, "确认卸载", "danger").Clicked() {
+		if button(c, btnDanger, "确认卸载").Clicked() {
 			s.uninstall(r.Name)
 		}
-	} else if flatButton(c, "卸载").Disabled(busy).Clicked() && !busy {
+	} else if usableButton(c, btnDanger, "卸载", !busy).Clicked() && !busy {
 		s.confirm = r.Name
 	}
 }
@@ -505,7 +505,7 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 					if f.busy {
 						ui.Spinner(c)
 					}
-					if editable && primaryButton(c, "保存", !f.busy) {
+					if editable && usableButton(c, btnPrimary, "保存", !f.busy).Clicked() {
 						s.submit(plugin, ct.ID, f, "submit")
 					}
 				})
@@ -624,7 +624,7 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 				if label == "" {
 					label = fd.ID
 				}
-				if styledButton(c, label, fd.Style).Key(fd.ID).Disabled(f.busy).Clicked() && !f.busy {
+				if usableButton(c, styledLevel(fd.Style), label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
 					s.submit(plugin, id, f, fd.ID)
 				}
 			}
@@ -671,7 +671,7 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			if label == "" {
 				label = fd.ID
 			}
-			if styledButton(c, label, fd.Style).Key(fd.ID).Disabled(f.busy).Clicked() && !f.busy {
+			if usableButton(c, styledLevel(fd.Style), label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
 				s.submit(plugin, id, f, fd.ID)
 			}
 		}
@@ -927,7 +927,7 @@ func (s *Shell) pageLinkBar(c *ui.Context, pal *palette, name string, links []pa
 		shown = links[:maxHeaderLinks-1]
 	}
 	for _, pg := range shown {
-		if quietButton(c, pal, pg.title).Key("page:" + pg.id).Clicked() {
+		if smallButton(c, btnGhost, pg.title).Key("page:" + pg.id).Clicked() {
 			s.page = pageView + name + "#" + pg.id
 		}
 	}
@@ -948,19 +948,6 @@ func (s *Shell) pageLinkBar(c *ui.Context, pal *palette, name string, links []pa
 			s.page = pagePlugin + name
 		}
 	})
-}
-
-// quietButton is a text button of a title bar: muted, tinted on hover.
-func quietButton(c *ui.Context, pal *palette, label string) ui.Element {
-	t := c.Theme()
-	b := ui.Row(c).Height(28).Padding(0, 10).AlignItems(ui.Center).Radius(6).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
-	col := t.TextMuted
-	if b.Hovered() {
-		b.Background(pal.hover)
-		col = t.Text
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(13).TextColor(col).SingleLine() })
-	return b
 }
 
 // inboxIntroSpec is an inbox_intro contribution: what a plugin's empty
@@ -1042,7 +1029,7 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 		case outFailed:
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "未送达").FontSize(12).TextColor(t.Danger)
-				if flatButton(c, "重发").Clicked() {
+				if smallButton(c, btnSecondary, "重发").Clicked() {
 					s.deliver(plugin, o)
 				}
 			})
@@ -1077,7 +1064,7 @@ func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxIt
 		if len(it.Card.Actions) > 0 {
 			ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
 				for _, a := range it.Card.Actions {
-					if styledButton(c, a.Label, a.Style).Key(a.ID).Disabled(it.busy != "").Clicked() && it.busy == "" {
+					if usableButton(c, styledLevel(a.Style), a.Label, it.busy == "").Key(a.ID).Clicked() && it.busy == "" {
 						s.cardAction(plugin, it, a.ID)
 					}
 				}
@@ -1090,15 +1077,4 @@ func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxIt
 			ui.Text(c, it.err).FontSize(12.5).TextColor(t.Danger)
 		}
 	})
-}
-
-// styledButton is a button in one of the schema's styles.
-func styledButton(c *ui.Context, label, style string) ui.Element {
-	switch style {
-	case "primary":
-		return ui.PrimaryButton(c, label)
-	case "danger":
-		return dangerButton(c, label)
-	}
-	return flatButton(c, label)
 }

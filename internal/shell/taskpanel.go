@@ -209,7 +209,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 && s.panelFilter == "" {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "你开的任务、助手和 bot 接的活、插件的计划都会出现在这里。", func() {
-				if ui.PrimaryButton(c, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
+				if button(c, btnPrimary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
 					s.newTaskHere()
 				}
 			})
@@ -405,7 +405,7 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
-		if row.branch != "" && flatButton(c, "查看改动").Clicked() {
+		if row.branch != "" && smallButton(c, btnGhost, "查看改动").Clicked() {
 			s.openTaskDiff(row.ws, row.id)
 		}
 		switch {
@@ -462,7 +462,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 				state = task.State
 			}
 			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
-				if flatButton(c, "查看改动").Clicked() {
+				if smallButton(c, btnGhost, "查看改动").Clicked() {
 					s.openPanelDiff(task.Title, wt, task.Plugin, task.ID)
 				}
 			}
@@ -495,7 +495,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 		if task.Deliverable != nil {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, task.Deliverable.Summary).FontSize(12).TextColor(th.Text).Grow(1).MinWidth(0)
-				if task.Deliverable.URL != "" && flatButton(c, "打开链接").Clicked() {
+				if task.Deliverable.URL != "" && smallButton(c, btnGhost, "打开链接").Clicked() {
 					openURL(task.Deliverable.URL)
 				}
 			})
@@ -508,7 +508,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 					if style == "" {
 						style = "default"
 					}
-					if styledButton(c, a.Label, style).Clicked() {
+					if button(c, styledLevel(style), a.Label).Clicked() {
 						s.PanelActionClick(task.Plugin, task.ID, a.ID)
 					}
 				}
@@ -524,7 +524,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 			if open {
 				label = "详情 ▾"
 			}
-			if flatButton(c, label).Clicked() {
+			if smallButton(c, btnGhost, label).Clicked() {
 				s.panelDetails[key] = !open
 			}
 			if open {
@@ -556,13 +556,13 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 				}
 			}
 		})
-		if flatButton(c, "取消").Clicked() {
+		if smallButton(c, btnSecondary, "取消").Clicked() {
 			s.PanelCancelClick(task.Plugin, task.ID)
 		}
-		if flatButton(c, "上移").Clicked() {
+		if smallButton(c, btnGhost, "上移").Clicked() {
 			s.PanelMoveClick(task, -1)
 		}
-		if flatButton(c, "下移").Clicked() {
+		if smallButton(c, btnGhost, "下移").Clicked() {
 			s.PanelMoveClick(task, +1)
 		}
 	})

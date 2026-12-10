@@ -122,15 +122,15 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
 				label := fmt.Sprintf("在「%s」里运行", w.Name)
 				var b ui.Element
 				if i == 0 {
-					b = ui.PrimaryButton(c, label)
+					b = button(c, btnPrimary, label)
 				} else {
-					b = flatButton(c, label)
+					b = button(c, btnSecondary, label)
 				}
 				if b.Key(w.ID).Clicked() {
 					s.answerAsk(ask, w.ID)
 				}
 			}
-			if flatButton(c, "拒绝").Key("decline").Clicked() {
+			if button(c, btnSecondary, "拒绝").Key("decline").Clicked() {
 				s.answerAsk(ask, "")
 			}
 		})

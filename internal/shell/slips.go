@@ -65,7 +65,7 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 				if a.expanded {
 					label = "收起"
 				}
-				if quietButton(c, pal, label).Key("toggle").Height(24).Shrink(0).Clicked() {
+				if smallButton(c, btnGhost, label).Key("toggle").Shrink(0).Clicked() {
 					a.expanded = !a.expanded
 				}
 			}
@@ -94,10 +94,10 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			body()
 		}
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			if ui.PrimaryButton(c, "允许这一次").Tooltip(s.keyTip(a, "允许这一次")).Clicked() {
+			if button(c, btnPrimary, "允许这一次").Tooltip(s.keyTip(a, "允许这一次")).Clicked() {
 				answer(a, alrt.AllowedOnce)
 			}
-			if flatButton(c, "拒绝").Clicked() {
+			if button(c, btnSecondary, "拒绝").Clicked() {
 				answer(a, alrt.Rejected)
 			}
 			s.slipKeyHint(c, pal, a, "允许")
@@ -249,7 +249,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 				// A terminal session's: its own dialog can take it instead.
 				defer func() {
 					ui.Spacer(c)
-					if flatButton(c, "在终端里回答").Clicked() {
+					if button(c, btnSecondary, "在终端里回答").Clicked() {
 						select {
 						case q.answer <- nil:
 							q.answered = true
@@ -258,7 +258,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 					}
 				}()
 			}
-			if ui.PrimaryButton(c, "提交").Tooltip(s.keyTip(q, "提交")).Clicked() {
+			if button(c, btnPrimary, "提交").Tooltip(s.keyTip(q, "提交")).Clicked() {
 				submitAnswers(q)
 			}
 			s.slipKeyHint(c, pal, q, "提交")

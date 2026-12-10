@@ -101,7 +101,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		if why := s.convertBlocked(v, tk); why != "-" {
 			// 转成任务 (ADR 0014 决定 6): the same agent session goes on
 			// as a task of the user's own executor.
-			b := flatButton(c, "转成任务").Tooltip("挂断终端，由本机执行者接着这个会话做")
+			b := button(c, btnSecondary, "转成任务").Tooltip("挂断终端，由本机执行者接着这个会话做")
 			if why != "" {
 				b.Tooltip(why)
 			}
@@ -111,21 +111,21 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 		switch {
 		case ts.term != nil:
-			if flatButton(c, "结束").Clicked() {
+			if button(c, btnSecondary, "结束").Clicked() {
 				s.hangUp(v, tk)
 			}
 		case meta.Exited && !ts.launching && tk.meta.HandedTo != "":
-			if to := tk.meta.HandedTo; to != "-" && ui.PrimaryButton(c, "去接手的会话").Clicked() {
+			if to := tk.meta.HandedTo; to != "-" && button(c, btnPrimary, "去接手的会话").Clicked() {
 				s.openTask(v, to)
 			}
 		case meta.Exited && !ts.launching && s.linkedTask(v, tk) != nil:
 			// The session went on as a task: it comes back to the
 			// terminal from there, the hold moving with it.
-			if ui.PrimaryButton(c, "在终端里打开").Clicked() {
+			if button(c, btnPrimary, "在终端里打开").Clicked() {
 				s.openInTerminal(v, s.linkedTask(v, tk))
 			}
 		case meta.Exited && !ts.launching:
-			if ui.PrimaryButton(c, "继续").Clicked() {
+			if button(c, btnPrimary, "继续").Clicked() {
 				s.launchTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
 			}
 		}
@@ -201,12 +201,12 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 }
 
 // noteBar is a one-line notice over the conversation, with a button.
-func noteBar(c *ui.Context, pal *palette, ic *ui.SVG, text, button string, click func()) {
+func noteBar(c *ui.Context, pal *palette, ic *ui.SVG, text, action string, click func()) {
 	t := c.Theme()
 	ui.Row(c).Key("note:"+text).Padding(9, 12).Gap(10).AlignItems(ui.Center).Radius(10).Background(pal.waiting.Alpha(0.1)).Border(1, pal.waiting.Alpha(0.35)).Children(func() {
 		ui.Icon(c, ic).Size(15, 15).TextColor(pal.waiting.Mix(t.Text, 0.25)).Shrink(0)
 		ui.Text(c, text).FontSize(13).LineHeight(1.45).Grow(1).MinWidth(0)
-		if button != "" && ui.PrimaryButton(c, button).Clicked() && click != nil {
+		if action != "" && button(c, btnPrimary, action).Clicked() && click != nil {
 			click()
 		}
 	})
@@ -349,13 +349,13 @@ func (s *Shell) installCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 					ui.Text(c, "也可以在「设置 › 运行时」里装 Codex 运行时插件，它会下载 Codex。").FontSize(12.5).TextColor(t.TextMuted)
 				}
 				ui.Row(c).Gap(8).Children(func() {
-					if cmd != "" && ui.PrimaryButton(c, "在终端里运行安装命令").Clicked() {
+					if cmd != "" && button(c, btnPrimary, "在终端里运行安装命令").Clicked() {
 						s.runInstall(v, tk, cmd)
 					}
-					if program == termsess.Codex && flatButton(c, "打开运行时设置").Clicked() {
+					if program == termsess.Codex && button(c, btnSecondary, "打开运行时设置").Clicked() {
 						s.page, s.prefs.tab = PageSettings, tabRuntimes
 					}
-					if flatButton(c, "重新检测").Clicked() && !ts.launching {
+					if button(c, btnSecondary, "重新检测").Clicked() && !ts.launching {
 						s.launchTerminal(v, tk, false, false, "")
 					}
 				})
@@ -505,7 +505,7 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 				if a.expanded {
 					label = "收起"
 				}
-				if quietButton(c, pal, label).Key("toggle").Height(24).Shrink(0).Clicked() {
+				if smallButton(c, btnGhost, label).Key("toggle").Shrink(0).Clicked() {
 					a.expanded = !a.expanded
 				}
 			}
@@ -552,15 +552,15 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 			body()
 		}
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			if ui.PrimaryButton(c, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
+			if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
 				answer(a, alrt.AllowedOnce)
 			}
-			if flatButton(c, "拒绝").Clicked() {
+			if button(c, btnSecondary, "拒绝").Clicked() {
 				answer(a, alrt.Rejected)
 			}
 			ui.Spacer(c)
 			s.slipKeyHint(c, pal, a, "允许")
-			if flatButton(c, "在终端里回答").Clicked() {
+			if button(c, btnSecondary, "在终端里回答").Clicked() {
 				answer(a, answerInTerminal)
 			}
 		})

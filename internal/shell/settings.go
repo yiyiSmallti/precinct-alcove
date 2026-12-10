@@ -252,7 +252,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 
 	if ap != (app.Appearance{}) {
 		ui.Row(c).Children(func() {
-			if flatButton(c, "恢复默认外观").Clicked() {
+			if button(c, btnSecondary, "恢复默认外观").Clicked() {
 				s.prefs.custom = ui.Color{}
 				s.setAppearance(app.Appearance{})
 			}
