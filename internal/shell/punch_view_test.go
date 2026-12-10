@@ -1,11 +1,14 @@
 package shell
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
 )
 
 // 设置 › 设备: hole punching is off by default and a pairing code says it
@@ -80,5 +83,74 @@ func TestPunchConsentAndPairingGate(t *testing.T) {
 	}
 	if !tt.HasText("协调服务地址") {
 		t.Fatal("no service address once on")
+	}
+}
+
+// 设置 › 设备 › 账号绑定 with a Google account: the one way to find the
+// account's other computers is「我的其他电脑」right under the account. It
+// says a trust passphrase is needed without one; with one and the outside
+// switch off, it offers the switch (after the same consent); then the
+// search. The self-hosted relay's discovery, which can only fail without a
+// relay, is not shown.
+func TestGroupSectionUnderAccount(t *testing.T) {
+	for _, withPass := range []bool{false, true} {
+		dir := t.TempDir()
+		b := &auth.AccountBinding{Provider: auth.ProviderGoogle, Issuer: "https://accounts.google.com", Subject: "1",
+			Display: "someone", AccountKey: auth.AccountKeyFor(auth.ProviderGoogle, "https://accounts.google.com", "1"), AutoTrustSameAccount: withPass}
+		if err := auth.SaveBinding(paths.Layout{Root: dir}.MeshAuth(), b); err != nil {
+			t.Fatal(err)
+		}
+		secrets := &memSecrets{m: map[string][]byte{}}
+		if withPass {
+			secrets.m["alcove/mesh-account-secret"] = auth.DeriveAccountSecret(b.AccountKey, "pass")
+		}
+		a, err := app.New(app.Config{DataDir: dir, Secrets: secrets, MeshListenAddr: "-"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := New(a)
+		s.mu.Lock()
+		s.page, s.prefs.tab = PageSettings, tabDevices
+		s.mu.Unlock()
+		tt := ui.NewTester(s.View, 1280, 3200)
+		tt.Frame()
+		tt.Frame()
+		if !tt.HasText("我的其他电脑") || !tt.HasText("someone") {
+			t.Fatalf("no group section under the account: %v", tt.Texts())
+		}
+		for _, legacy := range []string{"经自建中继查找", "经自建中继自动关联", "发现同账号在线设备", "中继服务未连接"} {
+			if tt.HasText(legacy) {
+				t.Fatalf("relay discovery shown without a relay: %q", legacy)
+			}
+		}
+		if !withPass {
+			_, why := a.Mesh.GroupReady()
+			if !strings.Contains(why, "信任口令") || !tt.HasText(why) {
+				t.Fatalf("no passphrase reason: %q %v", why, tt.Texts())
+			}
+			if tt.HasText("打开「通过 Alcove 服务从外网连接」") {
+				t.Fatal("offered the switch although the passphrase is missing")
+			}
+			s.saves.pending.Wait()
+			a.Close()
+			continue
+		}
+		if err := tt.Click("打开「通过 Alcove 服务从外网连接」"); err != nil {
+			t.Fatalf("switch not offered: %v (%v)", err, tt.Texts())
+		}
+		tt.Frame()
+		if !tt.HasText(mesh.PunchConsentText) || a.Mesh.PunchEnabled() {
+			t.Fatal("the switch was turned on without the consent")
+		}
+		if err := tt.Click("同意并打开"); err != nil {
+			t.Fatal(err)
+		}
+		s.saves.pending.Wait()
+		tt.Frame()
+		tt.Frame()
+		if !a.Mesh.PunchEnabled() || !tt.HasText("查找我的其他电脑") {
+			t.Fatalf("after agreeing: punch %v, texts %v", a.Mesh.PunchEnabled(), tt.Texts())
+		}
+		a.Close()
 	}
 }

@@ -144,10 +144,30 @@ func (s *Shell) savePunch(on bool) {
 func (s *Shell) groupDevicesView(c *ui.Context, pal *palette, m *mesh.Manager) {
 	t := c.Theme()
 	ready, why := m.GroupReady()
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, "在外网找到的我的电脑").FontSize(12.5).FontWeight(600)
+	ui.Column(c).Gap(6).Padding(10, 12).Background(pal.code).Radius(8).Children(func() {
+		ui.Text(c, "我的其他电脑").FontSize(12.5).FontWeight(600)
 		if !ready {
-			ui.Text(c, why).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, why).FontSize(12).TextColor(t.TextMuted).Selectable()
+			// Only the outside switch missing: turn it on right here, after
+			// the same notice as in「在外面连这台电脑」.
+			if m.GroupSecretReady() && !m.PunchEnabled() {
+				if !s.remote.groupConsent {
+					if button(c, btnPrimary, "打开「通过 Alcove 服务从外网连接」").Clicked() {
+						s.remote.groupConsent = true
+					}
+					return
+				}
+				ui.Text(c, mesh.PunchConsentText).FontSize(12).Selectable()
+				ui.Row(c).Gap(8).Children(func() {
+					if button(c, btnPrimary, "同意并打开").Key("group-consent").Clicked() {
+						s.remote.groupConsent = false
+						s.savePunch(true)
+					}
+					if button(c, btnSecondary, "取消").Key("group-consent-cancel").Clicked() {
+						s.remote.groupConsent = false
+					}
+				})
+			}
 			return
 		}
 		refresh := func() {
@@ -168,11 +188,15 @@ func (s *Shell) groupDevicesView(c *ui.Context, pal *palette, m *mesh.Manager) {
 				})
 			}()
 		}
-		if usableButton(c, btnSecondary, "查找在线的电脑", !s.remote.groupBusy).Clicked() && !s.remote.groupBusy {
+		label := "查找我的其他电脑"
+		if s.remote.groupBusy {
+			label = "正在查找…"
+		}
+		if usableButton(c, btnPrimary, label, !s.remote.groupBusy).Clicked() && !s.remote.groupBusy {
 			refresh()
 		}
 		if s.remote.groupLoaded && len(s.remote.groupDevices) == 0 && s.remote.groupErr == "" {
-			ui.Text(c, "现在没有同一账号的其他电脑在线（对方也要打开「通过 Alcove 服务从外网连接」并用同一个信任口令）").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, "现在没有同一账号的其他电脑在线：对方要开着 Alcove、登录同一账号，并打开「通过 Alcove 服务从外网连接」").FontSize(12).TextColor(t.TextMuted)
 		}
 		for _, d := range s.remote.groupDevices {
 			d := d
