@@ -352,7 +352,7 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, want := range []string{"ci / test", "lint", "在 GitHub 打开"} {
+	for _, want := range []string{"ci / test", "lint", "在 Gitea 打开"} {
 		if !tt.HasText(want) {
 			t.Errorf("the opened pull request does not show %q; texts: %v", want, tt.Texts())
 		}

@@ -177,7 +177,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		scrollFading(c, pal, &tk.scroll, func() {
 			ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(700).MaxWidthPercent(100).Gap(18).Children(func() {
-					if len(sess.Entries) == 0 {
+					if len(sess.Entries) == 0 && !running {
 						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
 						if tk.legacy {
 							msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
@@ -188,14 +188,6 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						ui.Text(c, msg).TextColor(t.TextMuted)
 					}
 					s.entries(c, pal, v, tk, ch)
-					// The answers the user gave on this task's approvals, one
-					// quiet line each, where the slip was.
-					for _, line := range tk.decided {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, icCheck).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
-							ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Selectable()
-						})
-					}
 					// Only a turn that completed is summed up as done; one that
 					// failed or was stopped ends on its notice.
 					if !running && sess.AgentsRunning() == 0 && tk.err == "" && short == nil && len(as)+len(qs) == 0 {
@@ -400,7 +392,13 @@ func (s *Shell) recallQueued(tk *taskView, input *string, id string) {
 		if q.id == id {
 			tk.queued = append(tk.queued[:i], tk.queued[i+1:]...)
 			if input != nil {
-				*input = q.text
+				// The box may hold a draft: the queued message goes after
+				// it, an empty line between, so neither is lost.
+				if draft := strings.TrimRight(*input, "\n"); strings.TrimSpace(draft) != "" {
+					*input = draft + "\n\n" + q.text
+				} else {
+					*input = q.text
+				}
 				refocusInput = input
 			}
 			return
@@ -590,7 +588,29 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 			j++
 		}
 		s.turnTrace(c, pal, v, tk, es[i:j], j == len(es), turn, ch)
+		s.decidedLines(c, pal, tk, turn)
 		i = j
+	}
+	// Nothing came back yet (a worktree is being made, the runtime is
+	// starting, the first token is on its way): the line still says so.
+	if (len(es) == 0 || es[len(es)-1].Kind == events.User) && !tk.isTerminal() &&
+		(tk.session.Running() || tk.starting) {
+		liveRow(c, pal, v, tk)
+	}
+	s.decidedLines(c, pal, tk, "")
+}
+
+// decidedLines draws the answers the user gave on approvals in one turn.
+func (s *Shell) decidedLines(c *ui.Context, pal *palette, tk *taskView, turn string) {
+	t := c.Theme()
+	for _, d := range tk.decided {
+		if d.turn != turn {
+			continue
+		}
+		ui.Row(c).Key("decided:" + d.turn + d.text).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icCheck).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, d.text).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Selectable()
+		})
 	}
 }
 
@@ -627,7 +647,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				}
 			})
 		}
-		if running {
+		if running && !tk.isTerminal() {
 			liveRow(c, pal, v, tk)
 		}
 	})

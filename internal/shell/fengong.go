@@ -183,6 +183,12 @@ func (s *Shell) taskSide(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
 		ui.Column(c).Key("fengong").Width(fengongW).Shrink(0).MinHeight(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+			// 浏览全部文件 in the 改动 section shows the tree in this rail too,
+			// where the task rail has no room.
+			if tk.railFiles {
+				s.railFiles(c, pal, v, tk)
+				return
+			}
 			s.fengongBody(c, pal, v, tk, agents)
 		})
 	})
@@ -253,6 +259,12 @@ func (s *Shell) fengongBody(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		if prShown(tk) {
 			ui.Column(c).Key("fengong-pr").Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 				s.prCard(c, pal, v, tk)
+			})
+		}
+		// The changes stay reachable while the 分工 rail takes the side.
+		if len(changesIn(tk.session.Entries).files) > 0 {
+			ui.Column(c).Key("fengong-changes").Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+				railSection(c, pal, func() { s.railChanges(c, pal, v, tk) })
 			})
 		}
 	})

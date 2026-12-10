@@ -40,8 +40,8 @@ func (s *Shell) taskRail(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 					}
 					// The files section stays for a task that changed nothing
 					// yet: it is the way to its tree.
-					railSection(c, pal, func() { s.railChanges(c, pal, tk) })
-					if railBusy(tk) {
+					railSection(c, pal, func() { s.railChanges(c, pal, v, tk) })
+					if railCommands(tk) {
 						railSection(c, pal, func() { s.railBackground(c, pal, tk) })
 					}
 					ui.Box(c).Height(6).Background(pal.canvas)
@@ -116,10 +116,15 @@ func (s *Shell) railEnv(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 }
 
 // railPR is the task's pull request in one line: what it is, and how it
-// stands, with its checks under it once they are asked for.
+// stands, with its checks under it once they are asked for, and a way to
+// read it again.
 func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
 	t := c.Theme()
-	railHead(c, pal, "拉取请求", nil)
+	railHead(c, pal, "拉取请求", func() {
+		if iconButton(c, pal, icReload, "刷新拉取请求", false).Size(24, 24).Clicked() {
+			tk.pr.at = time.Time{}
+		}
+	})
 	pr := tk.pr.pr
 	if tk.pr.err != "" {
 		ui.Text(c, "读取失败："+tk.pr.err).FontSize(12).TextColor(t.Danger).LineHeight(1.45).Selectable()
@@ -165,7 +170,11 @@ func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
 		})
 	}
 	if pr.URL != "" {
-		railLink(c, pal, "在 GitHub 打开 ↗", func() { go openURL(pr.URL) })
+		name := "GitHub"
+		if strings.EqualFold(pr.Forge, "gitea") {
+			name = "Gitea"
+		}
+		railLink(c, pal, "在 "+name+" 打开 ↗", func() { go openURL(pr.URL) })
 	}
 }
 
@@ -199,11 +208,13 @@ func prPill(pr *forge.PR) (mark, string) {
 }
 
 // railChanges is what the task changed: the files, and the lines each took,
-// with the whole tree of the task behind 「浏览全部文件」. A task that changed
-// nothing yet keeps the way into its tree.
-func (s *Shell) railChanges(c *ui.Context, pal *palette, tk *taskView) {
+// each opening its own diff, with the whole diff and the task's tree behind
+// 「查看全部改动」 and 「浏览全部文件」. A task that changed nothing yet keeps
+// the way into its tree.
+func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	ch := changesIn(tk.session.Entries)
+	dir := taskDir(v, tk)
 	railHead(c, pal, "改动", func() {
 		if len(ch.files) > 0 {
 			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
@@ -218,22 +229,34 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, tk *taskView) {
 	}
 	ui.Column(c).Gap(2).Children(func() {
 		for _, f := range shown {
-			ui.Row(c).Key("f:"+f.path).Gap(8).AlignItems(ui.Center).Padding(2, 0).Children(func() {
-				ui.Text(c, f.path).FontSize(12).Font(pal.mono).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(f.path)
+			abs := absIn(dir, f.path)
+			r := ui.Row(c).Key("f:"+f.path).Height(24).Gap(8).AlignItems(ui.Center).Padding(2, 0).Radius(6).Cursor(ui.CursorPointer).Focusable().Label("rail:" + f.path).Tooltip("打开 " + abs).Transition(fade)
+			if r.Hovered() {
+				r.Background(pal.hover)
+			}
+			r.Children(func() {
+				ui.Text(c, f.path).FontSize(12).Font(pal.mono).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				changeStat(c, pal, pal.content, f.added, f.removed)
 			})
+			if r.Clicked() {
+				s.openPath(v.ws.ID, abs)
+			}
 		}
 		if more := len(ch.files) - len(shown); more > 0 {
 			ui.Text(c, fmt.Sprintf("…另 %d 个", more)).FontSize(12).TextColor(pal.subtle).Padding(2, 0)
 		}
 	})
+	if len(ch.files) > 0 {
+		s.allChangesRow(c, pal, v, tk, ch)
+	}
 	railLink(c, pal, "浏览全部文件", func() { tk.railFiles = true })
 }
 
-// railBusy reports whether the task has a command running now.
-func railBusy(tk *taskView) bool {
+// railCommands reports whether the task has a command running now: the
+// 后台 section is about commands, not about a read or an edit.
+func railCommands(tk *taskView) bool {
 	for _, e := range tk.session.Entries {
-		if e.Busy() {
+		if e.Busy() && toolVerb(e.ToolName) == "运行命令" {
 			return true
 		}
 	}
@@ -246,7 +269,7 @@ func (s *Shell) railBackground(c *ui.Context, pal *palette, tk *taskView) {
 	t := c.Theme()
 	railHead(c, pal, "后台", nil)
 	for _, e := range tk.session.Entries {
-		if !e.Busy() {
+		if !e.Busy() || toolVerb(e.ToolName) != "运行命令" {
 			continue
 		}
 		e := e

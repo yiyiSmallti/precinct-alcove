@@ -159,11 +159,44 @@ func (s *Shell) firstSlip() any {
 func (s *Shell) answerTarget() {
 	switch x := s.slipTarget.(type) {
 	case *approval:
+		// The line the conversation keeps of the choice, as its buttons do.
+		s.chooseApproval(x, "允许")
 		answer(x, alrt.AllowedOnce)
 	case *question:
 		submitAnswers(x)
 	}
 	s.slipTarget = nil
+}
+
+// chooseApproval records the answer given on an approval away from its
+// buttons (⌘↵, the terminal's card), found by its session.
+func (s *Shell) chooseApproval(a *approval, choice string) {
+	v, tk := s.taskForSession(a.req.SessionID)
+	if tk == nil {
+		return
+	}
+	var cmd, what string
+	for _, e := range tk.session.Entries {
+		if e.Key != a.req.CallID {
+			continue
+		}
+		if c := firstString(e.Args, "command", "cmd"); c != "" {
+			cmd = c
+		} else {
+			what = toolSummary(e.Args)
+		}
+	}
+	s.decide(v, tk, a, choice, cmd, what)
+}
+
+// taskForSession finds the workspace's task for a session id.
+func (s *Shell) taskForSession(sid string) (*wsView, *taskView) {
+	for _, v := range s.views {
+		if tk := v.tasks[sid]; tk != nil {
+			return v, tk
+		}
+	}
+	return nil, nil
 }
 
 // keyTip is a slip button's tooltip: its label, with ⌘↵ on the slip the

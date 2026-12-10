@@ -196,6 +196,11 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	// The task is named for the first thing the user asked it to do, in a
 	// few words. A runtime's own title only stands when there is no such
 	// message (a plugin's task), and its placeholder is no name at all.
+	// A title the old build made from the folder is no name at all: it is
+	// taken from the first message again.
+	if strings.HasPrefix(strings.TrimSpace(t.meta.Title), "新任务，在") {
+		t.meta.Title = ""
+	}
 	title := ""
 	if t.meta.Title == "" {
 		for _, en := range t.session.Entries {

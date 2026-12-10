@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"runtime"
-	"strings"
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -496,56 +495,65 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	if cmd == "" && oldStr == "" && newStr == "" && content == "" && plan == "" && args != "" && args != "null" && args != "{}" {
 		rawArgs = prettyArgs(args)
 	}
-	long := strings.Contains(cmd, "\n") || len([]rune(cmd)) > 120 || oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != ""
+	long := oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != "" || approvalLong(c, cmd)
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(ta.tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-			ui.Text(c, approvalTitle(ta.tool, a.req.Reason)).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			ui.Spacer(c)
-			ui.Text(c, termsess.Title(ta.tk.meta.Terminal.Program)+" 在终端里请求").FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
-		})
-		if a.req.Reason != "" {
-			ui.Text(c, a.req.Reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(a.req.Reason)
+		details := func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(ta.tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
+				ui.Text(c, approvalTitle(ta.tool, a.req.Reason)).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				ui.Spacer(c)
+				ui.Text(c, termsess.Title(ta.tk.meta.Terminal.Program)+" 在终端里请求").FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
+			})
+			if a.req.Reason != "" {
+				ui.Text(c, a.req.Reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(a.req.Reason)
+			}
+			switch {
+			case cmd != "":
+				approvalCommand(c, pal, clip(cmd, 2000), a.expanded)
+			case oldStr != "" || newStr != "":
+				s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
+				if a.expanded {
+					s.drawDiff(c, pal, diffDraw{lines: linediff.Lines(oldStr, newStr), key: "ask:" + a.req.RequestID, open: ta.tk.open, context: diffCtx, fold: diffFold})
+				}
+			case content != "":
+				s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
+				if a.expanded {
+					codeBox(c, pal, headLines(content, 30), true)
+				}
+			case plan != "":
+				if a.expanded {
+					codeBox(c, pal, clip(plan, 4000), false)
+				}
+			case rawArgs != "":
+				if a.expanded {
+					codeBox(c, pal, clip(rawArgs, 2000), true)
+				}
+			}
+			if long {
+				label := "完整命令"
+				if cmd == "" {
+					label = "展开详情"
+				}
+				if a.expanded {
+					label = "收起"
+				}
+				if smallButton(c, btnGhost, label).Key("toggle").Clicked() {
+					a.expanded = !a.expanded
+				}
+			}
 		}
-		switch {
-		case cmd != "":
-			approvalCommand(c, pal, clip(cmd, 2000), a.expanded)
-		case oldStr != "" || newStr != "":
-			s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
-			if a.expanded {
-				s.drawDiff(c, pal, diffDraw{lines: linediff.Lines(oldStr, newStr), key: "ask:" + a.req.RequestID, open: ta.tk.open, context: diffCtx, fold: diffFold})
-			}
-		case content != "":
-			s.pathLine(c, pal, v, ta.tk.term.dir, str("file_path"))
-			if a.expanded {
-				codeBox(c, pal, headLines(content, 30), true)
-			}
-		case plan != "":
-			if a.expanded {
-				codeBox(c, pal, clip(plan, 4000), false)
-			}
-		case rawArgs != "":
-			if a.expanded {
-				codeBox(c, pal, clip(rawArgs, 2000), true)
-			}
-		}
-		if long {
-			label := "完整命令"
-			if cmd == "" {
-				label = "展开详情"
-			}
-			if a.expanded {
-				label = "收起"
-			}
-			if smallButton(c, btnGhost, label).Key("toggle").Clicked() {
-				a.expanded = !a.expanded
-			}
+		if a.expanded {
+			approvalScrollBody(c, details)
+		} else {
+			details()
 		}
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
 			if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
+				s.chooseApproval(a, "允许")
 				answer(a, alrt.AllowedOnce)
 			}
 			if button(c, btnSecondary, "拒绝").Clicked() {
+				s.chooseApproval(a, "拒绝")
 				answer(a, alrt.Rejected)
 			}
 			ui.Spacer(c)

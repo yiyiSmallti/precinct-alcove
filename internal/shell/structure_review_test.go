@@ -1,0 +1,255 @@
+package shell
+
+// The review of PR 186: the approval card fits the window, a recalled
+// message keeps the draft, a task that just started says what it is doing,
+// the answers to approvals sit in their turn, the changes stay reachable
+// under the 分工 rail, old folder titles are taken again, the rail names the
+// forge it read, an org workspace keeps its own model, and 后台 is commands.
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+)
+
+// TestReviewApprovalCommandFits: a command of a few lines can be opened in
+// full, and 允许/拒绝 stay in the window under it.
+func TestReviewApprovalCommandFits(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(760, 700)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-long"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "chat-long")
+	cmd := "echo " + strings.Repeat("a", 60) + "\n" + strings.Repeat("b", 60) + "\necho done"
+	r.tool(s, "c1", "bash", `{"command":`+quote(cmd)+`}`, "", false)
+	done := make(chan string, 1)
+	go func() {
+		out, _ := s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-long", ToolName: "bash",
+			CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
+		done <- out
+	}()
+	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
+	tt.Frame()
+	if err := tt.Click("完整命令"); err != nil {
+		t.Fatalf("no 完整命令 for a three-line command: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("收起命令") {
+		t.Fatalf("the expanded card has no 收起命令; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("允许"); err != nil {
+		t.Fatalf("允许 is not in the window after opening the command: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("允许 did not answer")
+	}
+}
+
+// TestReviewRecallKeepsTheDraft: 撤回编辑 puts a queued message after what
+// the box already holds, losing neither.
+func TestReviewRecallKeepsTheDraft(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-draft"}
+	r.status(s, "running")
+	r.user(s, "整理待办")
+	openPage(s, v, "chat-draft")
+	s.mu.Lock()
+	tk := v.tasks["chat-draft"]
+	tk.input = "草稿"
+	tk.queued = append(tk.queued, queuedMsg{id: "q1", text: "排队的话"})
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("撤回编辑"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.mu.Lock()
+	got, n := tk.input, len(tk.queued)
+	s.mu.Unlock()
+	if n != 0 || got != "草稿\n\n排队的话" {
+		t.Fatalf("after 撤回编辑: queued %d, input %q", n, got)
+	}
+}
+
+// TestReviewStartingTaskSaysSo: a task that just started, before anything
+// came back, says it is starting instead of asking for input.
+func TestReviewStartingTaskSaysSo(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	openPage(s, v, "chat-start")
+	s.mu.Lock()
+	v.tasks["chat-start"].starting = true
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("正在启动") {
+		t.Fatalf("no line of what is going on; texts: %v", tt.Texts())
+	}
+	if tt.HasText("在下面输入") {
+		t.Fatalf("a task at work still asks for input; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewKeyboardAnswerKeepsItsLine: ⌘↵ on a slip writes the same line
+// its button does.
+func TestReviewKeyboardAnswerKeepsItsLine(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-key"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "chat-key")
+	r.tool(s, "c1", "bash", `{"command":"echo hi"}`, "", false)
+	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-key", ToolName: "bash",
+		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
+	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
+	s.mu.Lock()
+	s.slipTarget = v.approvals[0]
+	n := len(v.tasks["chat-key"].decided)
+	s.mu.Unlock()
+	s.answerTarget()
+	if n != 0 || !tt.HasText("你选了允许") {
+		// The line is drawn on the next frame.
+		tt.Frame()
+	}
+	if !tt.HasText("你选了允许") {
+		t.Fatalf("⌘↵ left no line of the choice; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewChangesUnderTheDivisionRail: a task with subagents and room for
+// the 分工 rail still reaches its changes.
+func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	v := taskPage(t, s, t.TempDir())
+	taskWithSubagents(t, s, v, "chat-fg-ch", []struct{ child, task string }{
+		{"sub-a", "改 build.sh 的路径解析"},
+	}, true)
+	// The task wrote a file: the 分工 rail keeps the way to it.
+	s.mu.Lock()
+	tk := v.tasks["chat-fg-ch"]
+	tk.session.Entries = append(tk.session.Entries, &events.Entry{Key: "w1", Kind: events.Tool,
+		ToolName: "write", Args: `{"file_path":"notes.md","content":"one\n"}`, Result: "ok", Done: true})
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("分工") {
+		t.Fatalf("no 分工 rail; texts: %v", tt.Texts())
+	}
+	for _, want := range []string{"浏览全部文件", "查看全部改动"} {
+		if !tt.HasText(want) {
+			t.Fatalf("no %q beside the 分工 rail; texts: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("浏览全部文件"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("← 任务摘要") {
+		t.Fatalf("the file tree did not open in the rail; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewOldFolderTitleIsTakenAgain: a title the old build made from the
+// folder is replaced by the first sentence.
+func TestReviewOldFolderTitleIsTakenAgain(t *testing.T) {
+	s, tt := newShell(t)
+	v := openWorkspace(s, "rt1")
+	const sid = "chat-old-title"
+	s.mu.Lock()
+	s.addTask(v, tasks.Task{ID: sid, Title: "新任务，在 /Users/liuliu/Projects/x"})
+	s.mu.Unlock()
+	r := &ev{sid: sid}
+	r.user(s, "修一下 PR 186 的 CI")
+	tt.Frame()
+	s.mu.Lock()
+	title := taskTitle(v.tasks[sid])
+	s.mu.Unlock()
+	if title != "修一下 PR 186 的 CI" {
+		t.Fatalf("the old folder title stayed: %q", title)
+	}
+}
+
+// TestReviewRailNamesItsForge: the way out says Gitea on a Gitea request,
+// and the section can be read again.
+func TestReviewRailNamesItsForge(t *testing.T) {
+	dir := t.TempDir()
+	f := &twoFailures{dir: dir}
+	old := app.LookupPR
+	app.LookupPR = f.lookup
+	t.Cleanup(func() { app.LookupPR = old })
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, dir)
+	openPage(s, v, "chat-forge")
+	s.mu.Lock()
+	v.tasks["chat-forge"].meta.Worktree = &worktree.Info{Name: "wt", Path: dir, Branch: "feat/greet", Base: "main"}
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return v.tasks["chat-forge"].pr.pr != nil })
+	tt.Frame()
+	if !tt.HasText("在 Gitea 打开") {
+		t.Fatalf("the way out does not name the forge; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("刷新") {
+		t.Fatalf("no way to read the request again; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewOrgFootKeepsItsModel: an org workspace does not show the
+// personal default model and effort under the box.
+func TestReviewOrgFootKeepsItsModel(t *testing.T) {
+	s, tt := newShell(t)
+	s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
+	s.mu.Lock()
+	s.workspaces = append(s.workspaces, workspace.Workspace{ID: "w9", Name: "组织项目", Dir: t.TempDir(), Profile: "ws-w9", Owner: "@acme/org"})
+	v := s.view("w9")
+	s.focus("w9")
+	s.mu.Unlock()
+	openPage(s, v, "chat-org")
+	tt.Frame()
+	if tt.HasText("deepseek-v4-pro") || tt.HasText("上下文") {
+		t.Fatalf("an org task shows the personal default model; texts: %v", tt.Texts())
+	}
+}
+
+// TestReviewBackgroundIsCommands: 后台 lists running commands only, not a
+// read or an edit.
+func TestReviewBackgroundIsCommands(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-bg"}
+	r.status(s, "running")
+	r.user(s, "看看文件")
+	openPage(s, v, "chat-bg")
+	r.tool(s, "r1", "read", `{"file_path":"data.csv"}`, "", false)
+	tt.Frame()
+	if tt.HasText("后台") {
+		t.Fatalf("a read is listed in 后台; texts: %v", tt.Texts())
+	}
+	r.tool(s, "b1", "bash", `{"command":"sleep 30"}`, "", false)
+	tt.Frame()
+	if !tt.HasText("后台") {
+		t.Fatalf("a running command is not in 后台; texts: %v", tt.Texts())
+	}
+}
+
+// quote is a JSON string literal for a command in a test.
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

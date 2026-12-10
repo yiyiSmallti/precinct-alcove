@@ -260,9 +260,9 @@ type taskView struct {
 	// a turn's line says after what it did.
 	turnAt   time.Time
 	turnTook map[string]time.Duration
-	// decided keeps the answers the user gave on the task's approvals, the
-	// lines the conversation says them in.
-	decided []string
+	// decided keeps the answers the user gave on the task's approvals, each
+	// with the turn it was given in.
+	decided []decision
 	// railFiles shows the task's file tree in the rail, rather than its
 	// summary; prOpen opens its pull request's checks.
 	railFiles bool

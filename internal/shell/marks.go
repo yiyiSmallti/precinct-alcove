@@ -2,8 +2,6 @@ package shell
 
 import (
 	"github.com/egoist/mygo/ui"
-
-	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 // The marks of state, after the Precinct design system: each state has a
@@ -98,43 +96,3 @@ const (
 	sparkWait
 	sparkRest
 )
-
-// sparkOf is what Index is doing on a task in a mood: at work, the last
-// thing going on, thinking, a tool, or the reply.
-func sparkOf(tk *taskView, m mood) sparkMode {
-	switch m {
-	case moodAsking:
-		return sparkWait
-	case moodWorking:
-		for i := len(tk.session.Entries) - 1; i >= 0; i-- {
-			e := tk.session.Entries[i]
-			switch {
-			case e.Busy():
-				return sparkWork
-			case e.Kind == events.Reasoning && e.Streaming:
-				return sparkThink
-			case e.Kind == events.Assistant && e.Streaming:
-				return sparkReply
-			}
-		}
-		return sparkThink
-	}
-	return sparkRest
-}
-
-// sparkLevel is the effort intensity tasks run at (effortLevels), which
-// Index's ring follows: it moves a little faster the more she thinks.
-func (s *Shell) sparkLevel() (float32, string) {
-	def := s.defaultCred()
-	if def == nil {
-		return 3, ""
-	}
-	m, _ := s.runModel(*def)
-	stops := effortStops(m)
-	i := indexOf(stops, s.runEffort(m))
-	name := ""
-	if len(stops) > 1 {
-		name = effortName(stops[i])
-	}
-	return effortLevels(stops)[i], name
-}

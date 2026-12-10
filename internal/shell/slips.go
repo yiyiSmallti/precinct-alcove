@@ -47,30 +47,39 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		}
 	}
 	title := approvalTitle(a.req.ToolName, reason)
-	long := strings.Contains(cmd, "\n") || len([]rune(cmd)) > 120
+	long := approvalLong(c, cmd)
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
-		s.agentSource(c, pal, v, a.req.SessionID)
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-			ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		})
-		if reason != "" {
-			ui.Text(c, reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(reason)
-		}
-		switch {
-		case cmd != "":
-			approvalCommand(c, pal, cmd, a.expanded)
-		case what != "":
-			codeBoxPreview(c, pal, what, true)
-		}
-		if long {
-			label := "完整命令"
-			if a.expanded {
-				label = "收起命令"
+		details := func() {
+			s.agentSource(c, pal, v, a.req.SessionID)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
+				ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			})
+			if reason != "" {
+				ui.Text(c, reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(reason)
 			}
-			if smallButton(c, btnGhost, label).Key("cmd-toggle").Clicked() {
-				a.expanded = !a.expanded
+			switch {
+			case cmd != "":
+				approvalCommand(c, pal, cmd, a.expanded)
+			case what != "":
+				codeBoxPreview(c, pal, what, true)
 			}
+			if long {
+				label := "完整命令"
+				if a.expanded {
+					label = "收起命令"
+				}
+				if smallButton(c, btnGhost, label).Key("cmd-toggle").Clicked() {
+					a.expanded = !a.expanded
+				}
+			}
+		}
+		// An expanded body scrolls in a bounded box, so 允许/拒绝 stay in the
+		// window and clickable however long the command is.
+		if a.expanded {
+			approvalScrollBody(c, details)
+		} else {
+			details()
 		}
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
 			if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
@@ -94,6 +103,37 @@ func approvalTitle(tool, reason string) string {
 		return "要在工作区外" + verb
 	}
 	return "要" + verb
+}
+
+const approvalExpandedMaxH = 260
+
+// approvalScrollBody bounds an expanded approval card's details so its
+// action buttons stay pinned and clickable.
+func approvalScrollBody(c *ui.Context, body func()) {
+	ui.Column(c).MaxHeight(approvalExpandedMaxH).Children(func() {
+		ui.Scroll(c).Children(func() {
+			ui.Column(c).Gap(10).Children(body)
+		})
+	})
+}
+
+// approvalLong reports whether a command needs the whole-command toggle: a
+// line past the box's two, or a single line that wraps past two in the room
+// the window leaves for it.
+func approvalLong(c *ui.Context, cmd string) bool {
+	if strings.TrimSpace(cmd) == "" {
+		return false
+	}
+	if strings.Count(strings.TrimRight(cmd, "\n"), "\n") > 1 {
+		return true
+	}
+	w, _ := c.Size()
+	usable := float64(w) - 80
+	if usable > 660 {
+		usable = 660 // the conversation's column
+	}
+	// The command draws in the code font at 12: about 7.4 px a character.
+	return float64(len([]rune(cmd)))*7.4 > 2*usable
 }
 
 // approvalCommand is the command an approval runs: two lines of it, until
@@ -124,7 +164,29 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	if doing == "" {
 		doing = toolVerb(a.req.ToolName)
 	}
-	tk.decided = append(tk.decided, "你选了"+choice+"："+clip(oneLine(doing), 80))
+	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), text: "你选了" + choice + "：" + clip(oneLine(doing), 80)})
+}
+
+// decision is one answer the user gave on an approval, and the turn it
+// belongs to (the message that started it).
+type decision struct{ turn, text string }
+
+// decisionTurn is the turn an approval's call was made in: the key of the
+// user message that started it.
+func decisionTurn(tk *taskView, callID string) string {
+	es := tk.session.Entries
+	for i := len(es) - 1; i >= 0; i-- {
+		if es[i].Key != callID {
+			continue
+		}
+		for j := i; j >= 0; j-- {
+			if es[j].Kind == events.User {
+				return es[j].Key
+			}
+		}
+		break
+	}
+	return lastTurnKey(es)
 }
 
 // codeBoxPreview shows the first few lines of code or text in compact mode.
