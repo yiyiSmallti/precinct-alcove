@@ -42,6 +42,7 @@ final class AppModel {
     private var terminalInfoClock = 0
     private var terminalInfoMarks: [String: Int] = [:]
     private var terminalMirrors: [String: TerminalMirrorState] = [:]
+    @ObservationIgnored private var terminalInputs: [String: TerminalInputQueue] = [:]
     private var terminalSnapClock = 0
     private var latestTerminalSnapshots: [String: (snap: TranscriptSnapshot, alive: Bool, clock: Int)] = [:]
     /// Events of sessions nobody opened yet, so opening one mid-turn still
@@ -600,8 +601,8 @@ final class AppModel {
     /// Starts a task (sessionID nil) or sends a follow-up. Returns the
     /// session the message went to.
     @discardableResult
-    func send(workspace ws: String, session sid: String?, text: String, runtimeKind: String? = nil) async throws -> String {
-        let r = try await live().send(workspaceID: ws, sessionID: sid, text: text, runtimeKind: runtimeKind)
+    func send(workspace ws: String, session sid: String?, text: String, runtimeKind: String? = nil, permission: String? = nil) async throws -> String {
+        let r = try await live().send(workspaceID: ws, sessionID: sid, text: text, runtimeKind: runtimeKind, permission: permission)
         if transcripts[r.sessionId] == nil {
             _ = transcript(workspace: r.workspaceId, session: r.sessionId)
         }
@@ -609,8 +610,59 @@ final class AppModel {
         return r.sessionId
     }
 
+    /// The tier new tasks get on the desktop.
+    var defaultPermission: String { settings?.defaultPermission ?? Permission.workspace }
+
+    /// Whether a new conversation of kind ("" the desktop's default) runs on Index.
+    func runsOnIndex(_ kind: String) -> Bool {
+        let k = kind.isEmpty ? (settings?.defaultRuntime ?? "") : kind
+        return k.isEmpty || k == Permission.indexKind
+    }
+
+    /// Changes a task's permission tier or Index mode on the desktop; an
+    /// Index session running there takes it from its next tool call.
+    func setPermission(workspace ws: String, task id: String, to tier: String) async {
+        if var snap = snapshot, let i = snap.tasks[ws]?.firstIndex(where: { $0.id == id }) {
+            snap.tasks[ws]?[i].permission = tier == Permission.workspace ? nil : tier
+            snapshot = snap
+        }
+        do { try await live().setPermission(workspaceID: ws, taskID: id, permission: tier) } catch { report(error) }
+        await refresh()
+    }
+
     func cancel(workspace ws: String, session sid: String) async {
         do { _ = try await live().cancel(workspaceID: ws, sessionID: sid) } catch { report(error) }
+    }
+
+    /// Types into a terminal session as its keyboard would. Keys go in the
+    /// order typed, one send at a time (see TerminalInputQueue); a send that
+    /// fails drops what was queued behind it and says why.
+    func typeIntoTerminal(workspace ws: String, session sid: String, _ data: Data) {
+        let queue: TerminalInputQueue
+        if let q = terminalInputs[sid] {
+            queue = q
+        } else {
+            queue = TerminalInputQueue(send: { [weak self] data in
+                guard let self else { return }
+                let s = try await self.live()
+                try await s.terminalInput(workspaceID: ws, sessionID: sid, data: data)
+            }, onError: { [weak self] error in
+                Task { @MainActor in self?.report(error) }
+            })
+            terminalInputs[sid] = queue
+        }
+        Task { await queue.enqueue(data) }
+    }
+
+    /// Opens again a terminal session whose program exited, as the
+    /// desktop's 继续 button does.
+    func resumeTerminal(workspace ws: String, session sid: String) async {
+        do {
+            try await live().resumeTerminal(workspaceID: ws, sessionID: sid)
+        } catch {
+            report(error)
+        }
+        await refresh()
     }
 
     func answer(_ a: PendingApproval, allow: Bool) async {

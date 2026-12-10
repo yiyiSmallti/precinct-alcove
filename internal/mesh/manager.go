@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"sync"
@@ -134,11 +135,23 @@ type notifyItem struct {
 }
 
 type inboundSession struct {
-	peer     TrustedPeer
+	peer TrustedPeer
+	// closer ends the session: the E2EE tunnel, or a local window's
+	// connection (ServeLocal).
+	closer   io.Closer
+	local    bool // a window of this computer (ServeLocal)
 	sc       *meshcrypto.SecureConn
 	rpc      *jsonrpc.Conn
 	notifyCh chan notifyItem
 	done     chan struct{}
+}
+
+// close ends the session's connection.
+func (s *inboundSession) close() error {
+	if s.closer != nil {
+		return s.closer.Close()
+	}
+	return s.sc.Close()
 }
 
 func (s *inboundSession) enqueue(method string, params any) {
@@ -148,7 +161,7 @@ func (s *inboundSession) enqueue(method string, params any) {
 	default:
 		// Controller stalled and filled its bounded queue: drop it so it cannot
 		// slow down local runtime events or other controllers.
-		_ = s.sc.Close()
+		_ = s.close()
 	}
 }
 
@@ -160,7 +173,7 @@ func (s *inboundSession) runNotifier() {
 			err := s.rpc.Notify(ctx, item.method, item.params)
 			cancel()
 			if err != nil {
-				_ = s.sc.Close()
+				_ = s.close()
 				return
 			}
 		case <-s.done:
@@ -171,6 +184,9 @@ func (s *inboundSession) runNotifier() {
 
 // RemoteClient is an active outbound E2EE JSON-RPC connection to a remote Alcove.
 type RemoteClient struct {
+	// local is set on a client of this computer's own resident host
+	// (NewLocalClient): no tunnel, the connection is closed directly.
+	local        io.Closer
 	DeviceID     string
 	DeviceName   string
 	Fingerprint  string
@@ -189,7 +205,83 @@ func (rc *RemoteClient) Call(ctx context.Context, method string, params, result 
 
 // Close closes the encrypted session.
 func (rc *RemoteClient) Close() error {
+	if rc.local != nil {
+		return rc.local.Close()
+	}
 	return rc.sc.Close()
+}
+
+// NewLocalClient is a client of this computer's resident host over conn, a
+// connection only this user can open (ADR 0017 第 2 期): the same methods
+// and pushes as a paired device's, without the tunnel. handler gets the
+// host's notifications.
+func NewLocalClient(conn io.ReadWriteCloser, deviceID, deviceName string, handler jsonrpc.Handler) *RemoteClient {
+	rc := &RemoteClient{local: conn, DeviceID: deviceID, DeviceName: deviceName, Transport: TransportLocal, done: make(chan struct{})}
+	rc.rpc = jsonrpc.New(conn, conn, handler)
+	go func() { rc.rpc.Serve(context.Background()); close(rc.done) }()
+	return rc
+}
+
+// AdoptLocal makes a client of this computer's resident host the manager's
+// connection to that device (ADR 0017 第 2 期): Connect returns it, its
+// pushes go to OnNotification as a paired device's do, and its end is
+// reported through OnPeerConnected. conn is the endpoint's connection after
+// the handshake (app.DialHost).
+func (m *Manager) AdoptLocal(conn io.ReadWriteCloser, deviceID, deviceName string) *RemoteClient {
+	rc := NewLocalClient(conn, deviceID, deviceName, clientNotifyHandler{m: m, deviceID: deviceID})
+	m.mu.Lock()
+	m.outbound[deviceID] = rc
+	cb := m.OnPeerConnected
+	m.mu.Unlock()
+	if cb != nil {
+		cb(deviceID, TransportLocal, true)
+	}
+	go func() {
+		<-rc.Done()
+		m.mu.Lock()
+		if m.outbound[deviceID] == rc {
+			delete(m.outbound, deviceID)
+		}
+		cb := m.OnPeerConnected
+		m.mu.Unlock()
+		if cb != nil {
+			cb(deviceID, TransportLocal, false)
+		}
+	}()
+	return rc
+}
+
+// TransportLocal is a client of this computer's own resident host.
+const TransportLocal = "local"
+
+// ServeLocal serves a window of this computer on conn as a full controller
+// (ADR 0017 第 2 期), until conn ends: its calls go to the host as a paired
+// device's do, and it gets the same pushes. The caller has checked that conn
+// is this user's (the endpoint's file mode and token).
+func (m *Manager) ServeLocal(ctx context.Context, conn io.ReadWriteCloser, peer TrustedPeer) {
+	sess := &inboundSession{peer: peer, closer: conn, local: true, notifyCh: make(chan notifyItem, 1024), done: make(chan struct{})}
+	sess.rpc = jsonrpc.New(conn, conn, &inboundHandler{m: m, sess: sess})
+	m.mu.Lock()
+	m.inbound[peer.DeviceID] = append(m.inbound[peer.DeviceID], sess)
+	m.mu.Unlock()
+	go sess.runNotifier()
+	defer func() {
+		close(sess.done)
+		m.mu.Lock()
+		list := m.inbound[peer.DeviceID]
+		for i, s := range list {
+			if s == sess {
+				m.inbound[peer.DeviceID] = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		if len(m.inbound[peer.DeviceID]) == 0 {
+			delete(m.inbound, peer.DeviceID)
+		}
+		m.mu.Unlock()
+		_ = conn.Close()
+	}()
+	_ = sess.rpc.Serve(ctx)
 }
 
 // Done is closed when the underlying connection terminates.
@@ -287,7 +379,7 @@ func (m *Manager) Close() {
 	}
 	for _, list := range in {
 		for _, s := range list {
-			_ = s.sc.Close()
+			_ = s.close()
 		}
 	}
 	for _, c := range out {
@@ -317,17 +409,37 @@ func (m *Manager) Configure(ctx context.Context, allowControl bool, relayAddr st
 	}
 	if !allowControl {
 		// Disconnect active inbound control sessions when remote control is disabled.
+		// This computer's windows (ServeLocal) are no remote control: they stay.
 		m.mu.Lock()
-		in := m.inbound
-		m.inbound = map[string][]*inboundSession{}
-		m.mu.Unlock()
-		for _, list := range in {
+		var drop []*inboundSession
+		kept := map[string][]*inboundSession{}
+		for id, list := range m.inbound {
 			for _, s := range list {
-				_ = s.sc.Close()
+				if s.local {
+					kept[id] = append(kept[id], s)
+				} else {
+					drop = append(drop, s)
+				}
 			}
+		}
+		m.inbound = kept
+		m.mu.Unlock()
+		for _, s := range drop {
+			_ = s.close()
 		}
 	}
 	m.notifyPeersChanged()
+}
+
+// Controllers is how many windows and devices control this one now.
+func (m *Manager) Controllers() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, list := range m.inbound {
+		n += len(list)
+	}
+	return n
 }
 
 // AllowControl reports whether inbound remote control is currently enabled.
@@ -783,7 +895,7 @@ func (m *Manager) RevokePeer(deviceID string) error {
 	m.mu.Unlock()
 
 	for _, s := range in {
-		_ = s.sc.Close()
+		_ = s.close()
 	}
 	if out != nil {
 		_ = out.Close()
@@ -814,7 +926,14 @@ func (m *Manager) PeerStatuses() ([]PeerStatus, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]PeerStatus, 0, len(peers))
+	out := make([]PeerStatus, 0, len(peers)+1)
+	// The resident host a window attached to (AdoptLocal) is a device to
+	// pick as well, though it was never paired.
+	for id, rc := range m.outbound {
+		if rc.Transport == TransportLocal {
+			out = append(out, PeerStatus{Peer: TrustedPeer{DeviceID: id, DeviceName: rc.DeviceName, Role: RoleFull}, Connected: true, Transport: TransportLocal})
+		}
+	}
 	for _, p := range peers {
 		st := PeerStatus{Peer: p, LastError: m.lastErr[p.DeviceID], Inbound: len(m.inbound[p.DeviceID]) > 0}
 		if rc, ok := m.outbound[p.DeviceID]; ok {
@@ -1225,6 +1344,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 
 	sess := &inboundSession{
 		peer:     authorizedPeer,
+		closer:   sc,
 		sc:       sc,
 		notifyCh: make(chan notifyItem, 128),
 		done:     make(chan struct{}),
@@ -1383,7 +1503,7 @@ type inboundHandler struct {
 }
 
 func (h *inboundHandler) Request(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	if !h.m.AllowControl() {
+	if !h.sess.local && !h.m.AllowControl() {
 		return nil, &jsonrpc.Error{Code: -32040, Message: "remote control is disabled on this device"}
 	}
 	// SetPeerRole updates sess.peer under m.mu; read it under the same lock.

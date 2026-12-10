@@ -15,7 +15,14 @@ import (
 )
 
 // CheckEvery is how often Alcove looks for a new version while it runs.
-const CheckEvery = 24 * time.Hour
+// Every merge to main is a release, so a day is far too long to wait.
+const CheckEvery = time.Hour
+
+// checkTick is how often the update loop wakes to see whether CheckEvery has
+// passed by the wall clock. A plain time.Ticker runs on the monotonic clock,
+// which stops while the Mac sleeps, so a laptop that sleeps between uses
+// would only ever check at launch; this also checks soon after a wake.
+var checkTick = time.Minute
 
 // RetryAfter is how long Alcove waits to download a new version again after
 // a download failed.
@@ -50,10 +57,17 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 	}
 	s.post(func() { s.updates.source, s.updates.manual = st.UpdateSource, st.ManualUpdates })
 	go func() {
-		t := time.NewTicker(CheckEvery)
+		t := time.NewTicker(checkTick)
 		defer t.Stop()
+		var next time.Time // wall clock: Round(0) drops the monotonic reading
 		for {
-			s.checkUpdates(ctx)
+			if now := time.Now().Round(0); !now.Before(next) {
+				next = now.Add(CheckEvery)
+				if err := s.checkUpdates(ctx); err != nil {
+					// Offline right after a wake, say: try again sooner.
+					next = now.Add(RetryAfter)
+				}
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -67,7 +81,7 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 // goroutine) and, unless the 自动下载更新 setting is off, downloads it
 // right away: what is left to the user is the restart, from the sidebar or
 // the 更新 settings.
-func (s *Shell) checkUpdates(ctx context.Context) {
+func (s *Shell) checkUpdates(ctx context.Context) error {
 	s.post(func() { s.updates.checking, s.updates.err = true, "" })
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	rel, err := s.Updater.Check(ctx)
@@ -87,6 +101,7 @@ func (s *Shell) checkUpdates(ctx context.Context) {
 			s.autoInstall()
 		}
 	})
+	return err
 }
 
 // autoInstall downloads the release found, unless it is downloading or
@@ -136,8 +151,7 @@ func (s *Shell) KeepAwake() bool { return s.keepAwake.Load() }
 // backgroundView is the 后台运行 section of the settings page (ADR 0017).
 func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "后台运行", func() {
-		prefRow(c, pal, "关闭窗口", "关掉窗口后 Alcove 留在菜单栏里，任务接着跑；从菜单栏选「退出 Alcove」才会全部停下。", func() {})
-		prefRow(c, pal, "接受派来的任务", "让已配对的其他设备把任务派到这台电脑上跑，在这里同一个 git 仓库的工作区里做。", func() {
+		prefRow(c, pal, "接受派来的任务", "", func() {
 			on := s.settings.AcceptRemoteTasks
 			if toggle(c, &on).Label("接受别的设备派来的任务").Changed() {
 				s.settings.AcceptRemoteTasks = on
@@ -153,7 +167,7 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 				}()
 			}
 		})
-		prefRow(c, pal, "防止睡眠", "有任务在跑时不让电脑进入睡眠；合上盖子仍会睡。", func() {
+		prefRow(c, pal, "防止睡眠", "", func() {
 			on := s.keepAwake.Load()
 			if toggle(c, &on).Label("有任务在跑时不睡眠").Changed() {
 				s.setKeepAwake(on)
@@ -181,6 +195,16 @@ func (s *Shell) setKeepAwake(on bool) {
 // so it saves this device's settings even while another one is controlled.
 func (s *Shell) setAutoDownload(on bool) {
 	s.updates.manual = !on
+	// The cached settings are what other settings pages save whole; keep
+	// this device's copy current, or the next theme or proxy change writes
+	// the old preference back.
+	if s.isRemote() {
+		if s.remote.local != nil {
+			s.remote.local.settings.ManualUpdates = !on
+		}
+	} else {
+		s.settings.ManualUpdates = !on
+	}
 	if on {
 		s.autoInstall()
 	}
@@ -234,10 +258,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "更新", func() {
 		if s.Updater == nil || !s.Updater.Enabled() {
 			prefRow(c, pal, "当前版本", "", func() {
-				ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, version).FontSize(13).FontWeight(500)
-					ui.Text(c, "这个版本不能自动更新：开发版，或装在当前用户不能写的位置。").FontSize(12).TextColor(t.TextMuted)
-				})
+				ui.Text(c, version).FontSize(13).FontWeight(500)
 			})
 			return
 		}
@@ -249,14 +270,14 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 					case u.release != nil:
 						ui.Text(c, "有新版本 "+u.release.Version).FontSize(12).TextColor(t.Accent)
 					case !u.checked.IsZero():
-						ui.Text(c, "已是最新（"+u.checked.Format("01-02 15:04")+" 检查）").FontSize(12).TextColor(t.TextMuted)
+						ui.Text(c, "已是最新").FontSize(12).TextColor(t.TextMuted)
 					}
 				})
 				if u.checking {
 					ui.Spinner(c)
 				}
 				busy := u.checking || u.installing
-				if flatButton(c, "检查更新").Disabled(busy).Clicked() && !busy {
+				if usableButton(c, btnSecondary, "检查更新", !busy).Clicked() && !busy {
 					go s.checkUpdates(context.Background())
 				}
 			})
@@ -275,7 +296,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				case u.installed == r.Version:
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "已下载好，重启后生效。").Grow(1)
-						if ui.PrimaryButton(c, "重启更新").Clicked() {
+						if button(c, btnPrimary, "重启更新").Clicked() {
 							s.Updater.Relaunch()
 						}
 					})
@@ -292,7 +313,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 						label = "重新下载"
 					}
 					ui.Row(c).Children(func() {
-						if ui.PrimaryButton(c, label).Clicked() {
+						if button(c, btnPrimary, label).Clicked() {
 							s.installUpdate()
 						}
 					})
@@ -302,18 +323,18 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 		if u.err != "" {
 			ui.Text(c, u.err).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(10, 16)
 		}
-		prefRow(c, pal, "自动下载更新", "发现新版本就在后台下载，下好后点「重启更新」生效。关掉后在这里手动下载。", func() {
+		prefRow(c, pal, "自动下载更新", "", func() {
 			on := !u.manual
 			if toggle(c, &on).Label("自动下载新版本").Changed() {
 				s.setAutoDownload(on)
 			}
 		})
-		prefRow(c, pal, "更新源", "留空用官方源；企业镜像填放更新文件的 https 目录。", func() {
+		prefRow(c, pal, "更新源", "", func() {
 			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).Children(func() {
-					in := ui.TextInput(c, &u.source).Placeholder("https://…").Grow(1)
+					in := textField(c, pal, &u.source, btnM, true).Placeholder("https://…").Grow(1)
 					changed := strings.TrimSpace(u.source) != s.settings.UpdateSource
-					if (flatButton(c, "保存").Disabled(!changed).Clicked() || in.Submitted()) && changed {
+					if (usableButton(c, btnSecondary, "保存", changed).Clicked() || in.Submitted()) && changed {
 						s.saveUpdateSource()
 					}
 				})
@@ -343,7 +364,7 @@ func (s *Shell) relaunchButton(c *ui.Context) {
 		return
 	}
 	ui.Row(c).Padding(2, 0, 6).Children(func() {
-		if ui.PrimaryButton(c, "重启更新到 "+v).Key("relaunch-update").Grow(1).Tooltip("Alcove " + v + " 已下载好，重启后生效").Clicked() {
+		if button(c, btnPrimary, "重启更新到 "+v).Key("relaunch-update").Grow(1).Tooltip("Alcove " + v + " 已下载好，重启后生效").Clicked() {
 			s.Updater.Relaunch()
 		}
 	})

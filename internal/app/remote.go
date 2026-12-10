@@ -20,6 +20,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -69,6 +70,7 @@ type pendingApprovalEntry struct {
 	remote    chan RemoteApprovalAnswer
 	remoteVal RemoteApprovalAnswer
 	answered  bool
+	by        string // the device whose answer came on answer
 }
 
 type pendingQuestionEntry struct {
@@ -112,6 +114,20 @@ func newRemoteBroker(a *App, local alrt.Answerer) *remoteBroker {
 }
 
 func (b *remoteBroker) Approve(ctx context.Context, runtimeID string, req alrt.ApprovalRequest) (string, error) {
+	out, _, err := b.ApproveBy(ctx, runtimeID, req)
+	return out, err
+}
+
+// ApproveBy is Approve that also names the device whose window or phone
+// answered: "" when the answer came from this host's own side (its local
+// answerer) or there was none.
+func (b *remoteBroker) ApproveBy(ctx context.Context, runtimeID string, req alrt.ApprovalRequest) (out, device string, err error) {
+	out, err = b.approve(ctx, runtimeID, req, &device)
+	return out, device, err
+}
+
+// approve asks; by gets the device whose answer won, once it returns.
+func (b *remoteBroker) approve(ctx context.Context, runtimeID string, req alrt.ApprovalRequest, by *string) (string, error) {
 	wsID := b.a.RuntimeWorkspace(runtimeID)
 	entry := &pendingApprovalEntry{
 		info:   mesh.PendingApproval{WorkspaceID: wsID, RuntimeID: runtimeID, Request: req},
@@ -124,6 +140,7 @@ func (b *remoteBroker) Approve(ctx context.Context, runtimeID string, req alrt.A
 	defer func() {
 		b.mu.Lock()
 		delete(b.approvals, req.RequestID)
+		*by = entry.by
 		b.mu.Unlock()
 		if b.a.Mesh != nil {
 			b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalResolved, mesh.ResolvedPush{RequestID: req.RequestID})
@@ -262,6 +279,7 @@ func (b *remoteBroker) AnswerApprovalAs(requestID, outcome, deviceName string) e
 		entry.remoteVal = RemoteApprovalAnswer{Outcome: outcome, DeviceName: deviceName}
 		entry.remote <- entry.remoteVal
 	} else {
+		entry.by = deviceName
 		entry.answer <- outcome // buffered (cap 1) and only the claimant sends
 	}
 	return nil
@@ -612,6 +630,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			// In the user's hands in a terminal on this device: nothing
 			// goes in from another either (ADR 0011).
 			return nil, err
+		} else if err := a.handedError(ws.ID, sid); err != nil {
+			// Another agent goes on with it in the same folder.
+			return nil, err
 		}
 		if sid != "" {
 			if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.IsTerminal() {
@@ -632,11 +653,24 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if rtKind == "" {
 			rtKind = a.DefaultRuntimeFor("")
 		}
+		// A new task gets the mode the phone picked, else this device's
+		// default, as one started in the window does (ADR 0018 决定 1); an
+		// executor other than Index takes it at launch.
+		perm := a.DefaultPermission()
+		if req.Permission != "" {
+			if req.Permission != permission.Norm(req.Permission) {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
+			}
+			perm = req.Permission
+		}
+		if perm == permission.Workspace {
+			perm = ""
+		}
 		var proc *alrt.Process
 		if saved, ok := a.Tasks.Get(ws.ID, sid); !isNew && ok {
 			proc, err = a.OpenTaskRuntime(ctx, ws.ID, &saved)
 		} else {
-			proc, err = a.OpenSessionRuntime(ctx, ws.ID, sid, rtKind)
+			proc, err = a.OpenSessionRuntime(withPermission(ctx, perm), ws.ID, sid, rtKind)
 		}
 		if err != nil {
 			return nil, err
@@ -644,11 +678,12 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if isNew {
 			now := time.Now().UTC()
 			_ = a.Tasks.Put(ws.ID, tasks.Task{
-				ID:        sid,
-				Title:     truncateTitle(req.Text),
-				Runtime:   rtKind,
-				CreatedAt: now,
-				UpdatedAt: now,
+				ID:         sid,
+				Title:      truncateTitle(req.Text),
+				Runtime:    rtKind,
+				Permission: perm,
+				CreatedAt:  now,
+				UpdatedAt:  now,
 			})
 			a.broadcastStateChanged("task.created")
 		} else {
@@ -656,7 +691,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			// freshly launched after idle exit, stop, or restart.
 			_ = proc.Resume(ctx, sid)
 		}
-		var promptOpts alrt.PromptOptions
+		// An Index session takes the task's mode with the prompt.
+		promptOpts := alrt.PromptOptions{PermissionMode: a.taskMode(proc, ws.ID, sid)}
 		if req.Mode == "steer" || req.Mode == "queue" {
 			promptOpts.Mode = req.Mode
 		}
@@ -749,6 +785,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		if req.WorkspaceID == "" || req.SessionID == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.terminal.watch needs workspaceId and sessionId"}
+		}
+		if ht, ok := a.Terminals.(*HostTerminals); ok && !req.Watch && req.Gen != 0 {
+			return ht.Unwatch(peer.DeviceID, req.WorkspaceID, req.SessionID, req.Gen), nil
 		}
 		if a.Terminals != nil {
 			return a.Terminals.RemoteTerminalWatch(ctx, peer.DeviceID, req.WorkspaceID, req.SessionID, req.Watch)
@@ -975,7 +1014,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.card.update needs id"}
 		}
 		store, c, ok := a.cardStore(req.ID)
-		if !ok || ((store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer.DeviceID, req.OrgID)) {
+		if !ok || ((store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer.DeviceID, req.OrgClaim)) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "卡片不在这台设备上"}
 		}
 		return a.applyCardAction(ctx, req)
@@ -1151,6 +1190,10 @@ func (a *App) broadcastRuntimeExit(k alrt.Key, runtimeID string, err error) {
 		Error:     errStr,
 	})
 }
+
+// TasksChanged tells the paired devices a task's record changed here (its
+// permission mode, say), so they read it again.
+func (a *App) TasksChanged(reason string) { a.broadcastStateChanged(reason) }
 
 func (a *App) broadcastStateChanged(reason string) {
 	if a.Mesh == nil {

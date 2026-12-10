@@ -225,6 +225,11 @@ func TestPluginsPagePlan(t *testing.T) {
 	if busy {
 		t.Error("installing a plan with problems")
 	}
+	tt.Click("取消")
+	tt.Frame()
+	if s.plan != nil {
+		t.Error("plan kept after cancel")
+	}
 	// Uninstall asks once more.
 	if err := tt.Click("卸载"); err != nil {
 		t.Fatal(err)
@@ -235,11 +240,6 @@ func TestPluginsPagePlan(t *testing.T) {
 	}
 	tt.Click("不卸载")
 	tt.Frame()
-	tt.Click("取消")
-	tt.Frame()
-	if s.plan != nil {
-		t.Error("plan kept after cancel")
-	}
 }
 
 func TestSelectWithRepeatedLabels(t *testing.T) {

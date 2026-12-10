@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
+
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -75,6 +77,15 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	v.tasks[meta.ID] = t
 	if meta.Terminal != nil && saved && s.App != nil {
 		s.attachTerminal(v, t)
+	}
+	if meta.HandedTo == "-" && saved {
+		// Alcove quit while the task was being handed over: it is the
+		// task's own again, in the store too (the host's handedError and
+		// the phone read it there). One not yet indexed is saved below.
+		t.meta.HandedTo = ""
+		if s.App != nil && s.indexed(v.ws.ID, meta.ID) {
+			s.saveTask(v, t)
+		}
 	}
 	if meta.HeldBy != "" && saved && s.App != nil {
 		// Read back after a restart: no terminal runs to hold it.
@@ -162,8 +173,10 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	t.clearSteeredEntries(prevEntries)
 	if t.session.Finished != finished {
 		// A tool call ended and may have written files: the file tree
-		// reads the workspace again.
+		// reads the workspace again. It may also have pushed a branch or
+		// opened its pull request: the panel links the task to it.
 		s.staleFiles(v.ws.Dir)
+		s.prCommands(v, t)
 	}
 	if !applied {
 		return
@@ -230,8 +243,15 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 	}
 	gen := s.saves.next()
 	s.saves.background(ws+"\x00"+meta.ID+"\x00meta", gen, func() {
+		before, _ := s.App.Tasks.Get(ws, meta.ID)
 		if err := s.App.Tasks.Put(ws, meta); err != nil {
 			s.post(func() { t.err = "无法保存任务：" + describe(err) })
+			return
+		}
+		// A phone shows the task's mode: tell it when the window, or a
+		// plan approved in plan mode, changed it.
+		if before.Permission != meta.Permission {
+			s.App.TasksChanged("task.permission")
 		}
 	})
 }
@@ -333,6 +353,9 @@ func ordered(v *wsView) []*taskView {
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i].meta, out[j].meta
+		if a.Pinned != b.Pinned {
+			return a.Pinned
+		}
 		if !a.UpdatedAt.Equal(b.UpdatedAt) {
 			return a.UpdatedAt.After(b.UpdatedAt)
 		}
@@ -341,14 +364,63 @@ func ordered(v *wsView) []*taskView {
 	return out
 }
 
-// pending lists what a task waits on the user for. Requests whose session
-// the window does not know go with the task shown (or the new-task page).
+// owner finds the task a session belongs to: a task's own session, or the
+// task that started the subagent whose session it is, with that subagent's
+// call. ok is false for a session the window knows of no task for.
+func (v *wsView) owner(sid string) (tk *taskView, agent *events.Entry, ok bool) {
+	if sid == "" {
+		return nil, nil, false
+	}
+	if t := v.tasks[sid]; t != nil {
+		return t, nil, true
+	}
+	for _, t := range v.tasks {
+		for _, e := range t.session.Entries {
+			if e.Agent == sid {
+				return t, e, true
+			}
+		}
+	}
+	return nil, nil, false
+}
+
+// owns reports whether a session is a task's own, or one of its subagents'.
+func (v *wsView) owns(t *taskView, sid string) bool {
+	if t == nil {
+		return false
+	}
+	if sid == t.meta.ID {
+		return true
+	}
+	tk, _, ok := v.owner(sid)
+	return ok && tk == t
+}
+
+// asks is what a session waits on the user for, "" when it waits on nothing:
+// its own approval (等你确认) or question (等你回答).
+func (v *wsView) asks(sid string) string {
+	for _, a := range v.approvals {
+		if !a.answered && a.req.SessionID == sid {
+			return "等你确认"
+		}
+	}
+	for _, q := range v.questions {
+		if !q.answered && q.req.SessionID == sid {
+			return "等你回答"
+		}
+	}
+	return ""
+}
+
+// pending lists what a task waits on the user for: its own requests, and
+// those of the subagents it started. A request from a session the window
+// knows of no task for goes with the task shown (or the new-task page).
 func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 	mine := func(sid string) bool {
-		if t != nil && sid == t.meta.ID {
-			return true
+		if _, _, ok := v.owner(sid); ok {
+			return v.owns(t, sid)
 		}
-		return v.tasks[sid] == nil && (t == nil && v.current == "" || t != nil && v.current == t.meta.ID)
+		return t == nil && v.current == "" || t != nil && v.current == t.meta.ID
 	}
 	for _, a := range v.approvals {
 		if !a.answered && mine(a.req.SessionID) {
@@ -363,18 +435,19 @@ func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 	return as, qs
 }
 
-// waiting reports whether a task has an approval or question open.
+// waiting reports whether a task waits on the user: its own approval or
+// question, one of its subagents', or a step it needs a terminal for.
 func (v *wsView) waiting(t *taskView) bool {
 	if t.term != nil && t.term.needsTerminal {
 		return true
 	}
 	for _, a := range v.approvals {
-		if !a.answered && a.req.SessionID == t.meta.ID {
+		if !a.answered && v.owns(t, a.req.SessionID) {
 			return true
 		}
 	}
 	for _, q := range v.questions {
-		if !q.answered && q.req.SessionID == t.meta.ID {
+		if !q.answered && v.owns(t, q.req.SessionID) {
 			return true
 		}
 	}
@@ -414,9 +487,72 @@ func (s *Shell) focus(id string) {
 func (s *Shell) openTask(v *wsView, id string) {
 	v.current = id
 	s.focus(v.ws.ID)
+	if tk := v.tasks[id]; tk != nil && tk.meta.Unread {
+		s.setTaskUnread(v, tk, false)
+	}
 	if s.isRemote() {
 		s.fetchRemoteTranscript(v.ws.ID, id)
 	}
+}
+
+func (s *Shell) renameTask(v *wsView, tk *taskView, title string) {
+	title = strings.TrimSpace(title)
+	if v == nil || tk == nil || title == "" {
+		return
+	}
+	tk.meta.Title = title
+	s.syncIndexMeta(v.ws.ID, tk.meta)
+	if s.App != nil {
+		wsID, id := v.ws.ID, tk.meta.ID
+		go func() { _ = s.App.Tasks.Rename(wsID, id, title) }()
+	}
+}
+
+func (s *Shell) setTaskPinned(v *wsView, tk *taskView, pinned bool) {
+	if v == nil || tk == nil {
+		return
+	}
+	tk.meta.Pinned = pinned
+	s.syncIndexMeta(v.ws.ID, tk.meta)
+	if s.App != nil {
+		wsID, id := v.ws.ID, tk.meta.ID
+		go func() { _ = s.App.Tasks.SetPinned(wsID, id, pinned) }()
+	}
+}
+
+func (s *Shell) setTaskUnread(v *wsView, tk *taskView, unread bool) {
+	if v == nil || tk == nil {
+		return
+	}
+	tk.meta.Unread = unread
+	s.syncIndexMeta(v.ws.ID, tk.meta)
+	if s.App != nil {
+		wsID, id := v.ws.ID, tk.meta.ID
+		go func() { _ = s.App.Tasks.SetUnread(wsID, id, unread) }()
+	}
+}
+
+func (s *Shell) syncIndexMeta(wsID string, meta tasks.Task) {
+	list := s.index[wsID]
+	for i := range list {
+		if list[i].ID == meta.ID {
+			list[i].Title = meta.Title
+			list[i].Pinned = meta.Pinned
+			list[i].Unread = meta.Unread
+			return
+		}
+	}
+}
+
+func (s *Shell) copyText(text string) {
+	if text == "" {
+		return
+	}
+	if s.CopyText != nil {
+		s.CopyText(text)
+		return
+	}
+	mygo.Clipboard.WriteText(text)
 }
 
 // send starts the workspace's runtime if needed and sends the message on
@@ -517,6 +653,13 @@ func (s *Shell) sendWithMode(v *wsView, t *taskView, text, mode string) {
 }
 
 func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, restoreOnErr bool) {
+	// A terminal destination picked for a new task opens on the resident
+	// host the window shows (ADR 0017 第 2 期).
+	if s.isRemote() && t == nil && s.showsHost() && strings.HasPrefix(v.draftRuntime, draftTerminal) {
+		v.err = ""
+		s.newTerminal(v, strings.TrimPrefix(v.draftRuntime, draftTerminal), false, text)
+		return
+	}
 	if s.isRemote() {
 		s.remoteSend(v, t, text, mode, restoreOnErr)
 		return
@@ -551,6 +694,16 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	}
 	if t != nil && t.isTerminal() {
 		s.terminalSend(v, t, text)
+		return
+	}
+	if t != nil && t.meta.HandedTo != "" {
+		t.err = "这个任务已经切换给别的 Agent，不再接收输入。"
+		if mode == "steer" {
+			t.dropSteering(text)
+		}
+		if !restoreOnErr {
+			t.input = text
+		}
 		return
 	}
 	if t != nil && t.meta.HeldBy != "" {
@@ -622,7 +775,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					if mode == "steer" {
 						t.dropSteering(text)
 					}
-					t.err = "创建 worktree 失败：" + describe(werr)
+					t.err = "创建独立副本失败：" + describe(werr)
 					t.wantWorktree = true // a resend retries the worktree
 					restore()
 				})
@@ -662,14 +815,22 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			if n > 0 && prefix != "" {
 				prompt = prefix + "\n\n" + text
 			}
-			blocks := []any{map[string]string{"type": "text", "text": prompt}}
-			if mode != "" {
-				_, err = p.PromptWith(ctx, sid, blocks, alrt.PromptOptions{Mode: mode})
-			} else {
-				_, err = p.Prompt(ctx, sid, blocks)
+			// An Index session takes the task's mode with every prompt:
+			// the one it has now, for the user may have changed it while
+			// the runtime started, when no session was there to take it.
+			index := alrt.NormalizeKind(rtKind) == alrt.KindIndex
+			opts := alrt.PromptOptions{Mode: mode}
+			if index {
+				opts.PermissionMode = s.permissionNow(t)
 			}
+			_, err = p.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, opts)
 			if err == nil {
 				commitPins()
+				// A change made while the prompt was on its way raced it
+				// to the session: send the latest after it.
+				if index && s.permissionNow(t) != opts.PermissionMode {
+					s.pushSessionMode(t, p.ID, sid)
+				}
 			} else {
 				abortPins()
 			}

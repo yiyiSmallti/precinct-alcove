@@ -12,7 +12,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
-	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The 模型 settings tab: one box per connected service with the models it
@@ -39,10 +38,6 @@ var effortNames = map[string]string{
 var thresholds = []int{50, 60, 70, 80, 90}
 
 func (s *Shell) modelSettings(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	if len(s.creds) == 0 {
-		ui.Text(c, "还没有连接模型服务。在下面选一个服务并填入 API key 后才能执行任务；key 只存在系统凭据库里。").FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
-	}
 	for i, cr := range s.creds {
 		title := ""
 		if i == 0 {
@@ -113,7 +108,7 @@ func (s *Shell) toolModelSettings(c *ui.Context, pal *palette) {
 	def := s.defaultCred()
 	cur := s.settings.ToolModel
 	settingsGroup(c, pal, "工具模型", func() {
-		prefRow(c, pal, "后台活用的模型", s.agentName()+"闲时整理记忆、从对话里学习时用它，选一个快又便宜的小模型更省。和对话用的服务相同但 key 不同的连接不能同时用，不在列表里。修改从助手下次启动开始生效。", func() {
+		prefRow(c, pal, "后台活用的模型", "", func() {
 			choices := s.toolChoices(def)
 			var options []string
 			pick := choices[0].label
@@ -163,13 +158,13 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
 		if pick != nil {
-			if flatButton(c, "收起").Clicked() {
+			if smallButton(c, btnGhost, "收起").Clicked() {
 				delete(s.picks, cr.ID)
 			}
-		} else if flatButton(c, "管理模型").Clicked() {
+		} else if button(c, btnSecondary, "管理模型").Clicked() {
 			s.openPick(cr)
 		}
-		if flatButton(c, "删除").Clicked() {
+		if removalButton(c, "删除").Clicked() {
 			s.removeCredential(cr.ID)
 		}
 	})
@@ -191,12 +186,6 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 				if m.Max > m.Context {
 					meta += "，最大 " + tokens(m.Max)
 				}
-				switch {
-				case cr.ReportedContext[model] > 0:
-					meta += "（服务返回）"
-				case !m.Listed:
-					meta += "（运行时未收录，按默认值）"
-				}
 				if len(m.Efforts) > 0 {
 					meta += " · 可调思考强度"
 				}
@@ -205,7 +194,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			s.contextSelect(c, cr, m)
 			if current {
 				ui.Text(c, "使用中").FontSize(12).TextColor(t.Accent).MinWidth(64).TextAlign(ui.Center).Shrink(0)
-			} else if flatButton(c, "使用").MinWidth(64).Shrink(0).Clicked() {
+			} else if button(c, btnSecondary, "使用").MinWidth(64).Clicked() {
 				s.switchModel(cr.ID, model)
 			}
 		})
@@ -297,13 +286,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 // serviceChip is one service to connect.
 func serviceChip(c *ui.Context, pal *palette, name string, on bool) bool {
 	t := c.Theme()
-	chip := ui.Row(c).Key("svc:"+name).Height(28).Padding(0, 11).AlignItems(ui.Center).Radius(14).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
-	switch {
-	case on:
-		chip.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45))
-	case chip.Hovered():
-		chip.Background(pal.hover)
-	}
+	chip := chipButton(c, pal, "svc:"+name, name, on)
 	chip.Children(func() {
 		ui.Text(c, name).FontSize(12.5).TextColor(t.Text).SingleLine()
 	})
@@ -317,52 +300,74 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	t := c.Theme()
 	f := &s.form
 	custom := p.ID == credentials.Custom
-	prefRow(c, pal, "名称", "在列表里认出它。", func() {
+	prefRow(c, pal, "名称", "", func() {
 		name := p.Name + " 个人"
 		if custom {
 			name = "公司网关"
 		}
-		ui.TextInput(c, &f.label).Placeholder("例如：" + name).Grow(1)
+		textField(c, pal, &f.label, btnM, true).Placeholder("例如：" + name).Grow(1)
 	})
 	if custom {
-		prefRow(c, pal, "接口地址", "服务商文档里的 Base URL。", func() {
-			ui.TextInput(c, &f.baseURL).Placeholder("https://api.example.com/v1").Grow(1)
+		prefRow(c, pal, "接口地址", "", func() {
+			textField(c, pal, &f.baseURL, btnM, true).Placeholder("https://api.example.com/v1").Grow(1)
 		})
-		prefRow(c, pal, "协议", "接口兼容哪家的 API。", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260) })
+		prefRow(c, pal, "协议", "", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260) })
 	}
-	prefRow(c, pal, "API key", "只存在系统凭据库里。", func() {
-		ui.TextInput(c, &f.key).Password().Grow(1)
+	keyPlaceholder := ""
+	if custom {
+		keyPlaceholder = "本地网关可留空"
+	}
+	prefRow(c, pal, "API key", "", func() {
+		in := textField(c, pal, &f.key, btnM, true).Password().Grow(1)
+		if keyPlaceholder != "" {
+			in.Placeholder(keyPlaceholder)
+		}
 	})
 	if custom {
-		prefRow(c, pal, "模型", "接口支持的模型名。", func() {
-			ui.TextInput(c, &f.model).Placeholder("例如：qwen3-coder").Grow(1)
+		prefRow(c, pal, "模型", "", func() {
+			textField(c, pal, &f.model, btnM, true).Placeholder("例如：qwen3-coder").Grow(1)
 		})
 	} else if p.BaseEnv != "" {
-		prefRow(c, pal, "接口地址", "可选，留空用服务的默认地址。", func() {
-			ui.TextInput(c, &f.baseURL).Placeholder("https://…").Grow(1)
+		prefRow(c, pal, "接口地址", "", func() {
+			textField(c, pal, &f.baseURL, btnM, true).Placeholder("可选，默认地址").Grow(1)
 		})
 	}
+	missing := f.missing(custom)
 	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		if f.err != "" {
+		switch {
+		case f.err != "":
 			ui.Text(c, f.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
-		} else {
-			hint := "保存后会向服务获取可用模型，勾选要用的。"
-			if custom || p.Listing == "" {
-				hint = "保存后可以在「管理模型」里添加模型名。"
-			}
-			ui.Text(c, hint).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
+		case len(missing) > 0:
+			ui.Text(c, "还要填："+strings.Join(missing, "、")).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
+		default:
+			ui.Spacer(c)
 		}
-		if flatButton(c, "取消").Clicked() {
+		if button(c, btnSecondary, "取消").Clicked() {
 			s.form = credForm{}
 		}
-		ok := strings.TrimSpace(f.label) != "" && strings.TrimSpace(f.key) != ""
-		if custom {
-			ok = ok && strings.TrimSpace(f.baseURL) != "" && strings.TrimSpace(f.model) != ""
-		}
-		if primaryButton(c, "保存", ok) {
+		if usableButton(c, btnPrimary, "保存", len(missing) == 0).Clicked() {
 			s.addCredential()
 		}
 	})
+}
+
+// missing names the form's empty required fields, in the order shown. A
+// custom endpoint's key is optional: a local gateway may check none.
+func (f *credForm) missing(custom bool) []string {
+	var out []string
+	need := func(v, name string) {
+		if strings.TrimSpace(v) == "" {
+			out = append(out, name)
+		}
+	}
+	need(f.label, "名称")
+	if custom {
+		need(f.baseURL, "接口地址")
+		need(f.model, "模型")
+	} else {
+		need(f.key, "API key")
+	}
+	return out
 }
 
 // modelPicker lists a credential's models to tick: the service's list
@@ -371,21 +376,21 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 	t := c.Theme()
 	ui.Column(c).Padding(12, 16, 14).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			status, col := fmt.Sprintf("这个服务不提供模型列表，可以输入模型名添加。已选 %d 个", len(m.picked)), t.TextMuted
+			status, col := fmt.Sprintf("已选 %d 个", len(m.picked)), t.TextMuted
 			switch {
 			case m.fetching:
-				status = "正在向服务获取模型列表…"
+				status = "正在获取模型列表…"
 			case m.err != "":
-				status, col = "获取失败："+m.err+"。可以输入模型名添加。", t.Danger
+				status, col = "获取失败："+m.err, t.Danger
 			case m.remote != nil:
-				status = fmt.Sprintf("服务提供 %d 个模型，已选 %d 个。勾选的模型会出现在对话框的模型菜单里。", len(m.remote), len(m.picked))
+				status = fmt.Sprintf("%d 个可用 · 已选 %d 个", len(m.remote), len(m.picked))
 			}
 			ui.Text(c, status).FontSize(12).TextColor(col).Grow(1).MinWidth(0).Selectable()
 			if m.fetching {
 				ui.Spinner(c)
 			}
 		})
-		in := ui.TextInput(c, &m.filter).Placeholder("筛选；或输入模型名后按回车添加")
+		in := textField(c, pal, &m.filter, btnM, true).Placeholder("筛选；或输入模型名后按回车添加")
 		typed := strings.TrimSpace(m.filter)
 		if in.Submitted() && typed != "" {
 			if !m.has(typed) {
@@ -422,10 +427,10 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 			ui.Text(c, fmt.Sprintf("还有 %d 个，输入关键词筛选。", more)).FontSize(11.5).TextColor(pal.subtle)
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if flatButton(c, "取消").Clicked() {
+			if button(c, btnSecondary, "取消").Clicked() {
 				delete(s.picks, cr.ID)
 			}
-			if primaryButton(c, "保存", len(m.picked) > 0 && !m.saving) {
+			if usableButton(c, btnPrimary, "保存", len(m.picked) > 0 && !m.saving).Clicked() {
 				s.savePick(cr, m)
 			}
 		})
@@ -435,13 +440,7 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 // pickChip is one model to tick on or off.
 func pickChip(c *ui.Context, pal *palette, model string, on bool) bool {
 	t := c.Theme()
-	chip := ui.Row(c).Key("pick:"+model).Height(26).Padding(0, 10).Gap(5).AlignItems(ui.Center).Radius(13).Border(1, pal.hairline).Background(pal.content).Cursor(ui.CursorPointer).Focusable().Label(model).Transition(fade)
-	switch {
-	case on:
-		chip.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45))
-	case chip.Hovered():
-		chip.Background(pal.hover)
-	}
+	chip := chipButton(c, pal, "pick:"+model, model, on)
 	chip.Children(func() {
 		if on {
 			ui.Icon(c, icCheck).Size(12, 12).TextColor(t.Accent)
@@ -456,7 +455,7 @@ func pickChip(c *ui.Context, pal *palette, model string, on bool) bool {
 func (s *Shell) compactionSettings(c *ui.Context, pal *palette) {
 	cp := s.settings.Compaction
 	settingsGroup(c, pal, "上下文与压缩", func() {
-		prefRow(c, pal, "自动压缩", "对话接近上下文上限时，把较早的内容总结成摘要，腾出空间继续。关掉后上下文满了这一轮会失败。", func() {
+		prefRow(c, pal, "自动压缩", "", func() {
 			on := !cp.Off
 			if toggle(c, &on).Label("自动压缩").Changed() {
 				st := s.settings
@@ -464,7 +463,7 @@ func (s *Shell) compactionSettings(c *ui.Context, pal *palette) {
 				s.saveSettings(st)
 			}
 		})
-		prefRow(c, pal, "压缩时机", "上下文用到上限的这个比例时压缩。越早压缩越省 token，但较早的细节丢得越多。修改从下一次发送开始生效。", func() {
+		prefRow(c, pal, "压缩时机", "", func() {
 			cur := cp.Threshold
 			if cur <= 0 || cur >= 100 {
 				cur = app.DefaultThreshold
@@ -536,9 +535,7 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			s.ctxMenu = !s.ctxMenu
 		}
 		ui.PopoverBase(c, m, &s.ctxMenu, func(panel ui.Element) {
-			t := c.Theme()
-			panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14).Radius(12).
-				Background(t.Background).Border(1, t.Border).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.2))
+			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14))
 			contextPanel(c, pal, used, limit, u, s.settings.Compaction)
 		})
 	}
@@ -557,10 +554,9 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		s.runMenu = !s.runMenu
 	}
 	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
-		t := c.Theme()
-		panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6).Radius(12).
-			Background(t.Background).Border(1, t.Border).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.2))
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6))
 		s.runPanel(c, pal, *def, m, used, limit)
+
 	})
 	if used > 0 {
 		meter(limit)
@@ -573,12 +569,23 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	t := c.Theme()
 	if tk != nil {
 		kind := tk.meta.RuntimeKind()
-		ui.Row(c).Key("rt-locked").Height(24).Padding(0, 8).AlignItems(ui.Center).Radius(12).
-			Background(pal.code).Border(1, pal.hairline).Shrink(0).
-			Tooltip("会话创建后固定使用该运行时").Label("运行时 " + s.runtimeTitle(kind)).
-			Children(func() {
-				ui.Text(c, s.runtimeTitle(kind)).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
-			})
+		canSwitch := s.switchBlocked(tk) == ""
+		chip := footChip(c, pal, "rt-locked", "运行时 "+s.runtimeTitle(kind), false).Padding(0, 8).Gap(4).Background(pal.code).Shrink(0)
+		if canSwitch {
+			chip.Tooltip("会话创建后固定使用该运行时；点这里可以切换给别的 Agent 接着做")
+		} else {
+			chip.Tooltip("会话创建后固定使用该运行时")
+			chip.Cursor(0).Focusable()
+		}
+		chip.Children(func() {
+			ui.Text(c, s.runtimeTitle(kind)).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
+			if canSwitch {
+				ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+			}
+		})
+		if canSwitch {
+			chip.PopoverMenuButton(func(mn *ui.Menu) { s.switchMenu(mn, v, tk) })
+		}
 		s.permissionChip(c, pal, v, tk)
 		return
 	}
@@ -595,11 +602,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
 		label += s.runtimeUnavailableSuffix(curKind)
 	}
-	chip := ui.Row(c).Key("rt-pick").Height(26).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
-		Cursor(ui.CursorPointer).Focusable().Label("运行时").Shrink(0).Transition(fade)
-	if chip.Hovered() {
-		chip.Background(pal.hover)
-	}
+	chip := footChip(c, pal, "rt-pick", "运行时", false).Shrink(0)
 	chip.Children(func() {
 		ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine()
 		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
@@ -621,18 +624,23 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 				}
 			}
 		}
-		// The user's own Claude Code and Codex, in a terminal session
-		// (ADR 0014「入口」).
-		mn.Separator()
-		for _, p := range []string{termsess.Claude, termsess.Codex} {
-			k := draftTerminal + p
-			if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
-				v.draftRuntime = k
+		// The user's own agents, in a terminal session (ADR 0014「入口」),
+		// on this device or its resident host (sessionAgents).
+		if !s.isRemote() || s.showsHost() {
+			mn.Separator()
+			for _, a := range s.sessionAgents() {
+				k := draftTerminal + a.ID
+				if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
+					v.draftRuntime = k
+				}
 			}
 		}
 		mn.Separator()
 		if mn.Item("运行时设置…").Chosen() {
 			s.page, s.prefs.tab = PageSettings, tabRuntimes
+		}
+		if !s.isRemote() && mn.Item("管理 Agent…").Chosen() {
+			s.page, s.prefs.tab = PageSettings, tabAgents
 		}
 	})
 	if !strings.HasPrefix(curKind, draftTerminal) {
@@ -641,7 +649,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	s.worktreeChip(c, pal, v)
 }
 
-// worktreeChip is the composer's 「独立 worktree」 toggle for a new task,
+// worktreeChip is the composer's 「独立副本」 toggle for a new task,
 // greyed with the reason when the workspace cannot grow worktrees.
 func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 	if !v.wtChecked {
@@ -652,15 +660,11 @@ func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 	}
 	t := c.Theme()
 	on := v.draftWorktree && v.wtReason == ""
-	wt := ui.Row(c).Key("wt-pick").Height(26).Padding(0, 8, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
-		Focusable().Label("独立 worktree").Shrink(0).Transition(fade)
+	wt := footChip(c, pal, "wt-pick", "独立副本", on).Padding(0, 8, 0, 9).Shrink(0)
 	if v.wtReason != "" {
-		wt.Tooltip("不能用独立 worktree：" + v.wtReason)
+		wt.Tooltip("不能用独立副本：" + v.wtReason)
 	} else {
-		wt.Cursor(ui.CursorPointer).Tooltip("在独立的 git worktree 里运行，改动不直接落在工作区")
-	}
-	if wt.Hovered() && v.wtReason == "" {
-		wt.Background(pal.hover)
+		wt.Tooltip("在独立的副本里运行，改动不会直接写进当前文件夹")
 	}
 	if on {
 		wt.Background(pal.code).Border(1, pal.hairline)
@@ -670,7 +674,7 @@ func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 		if on {
 			col = t.Text
 		}
-		ui.Text(c, "独立 worktree").FontSize(12).FontWeight(600).TextColor(col).SingleLine()
+		ui.Text(c, "独立副本").FontSize(12).FontWeight(600).TextColor(col).SingleLine()
 	})
 	if v.wtReason == "" && wt.Clicked() {
 		v.draftWorktree = !v.draftWorktree
@@ -719,11 +723,8 @@ func (s *Shell) runEffort(m catalog.Model) string {
 // with the effort's name; a click opens the run panel.
 func (s *Shell) runChip(c *ui.Context, pal *palette, m catalog.Model) ui.Element {
 	t := c.Theme()
-	chip := ui.Row(c).Key("run").Height(26).Padding(0, 7, 0, 10).Gap(6).AlignItems(ui.Center).Radius(13).
-		Cursor(ui.CursorPointer).Focusable().Label("模型与思考强度").Shrink(1).MinWidth(0).Transition(fade)
-	if chip.Hovered() || s.runMenu {
-		chip.Background(pal.hover)
-	}
+	chip := footChip(c, pal, "run", "模型与思考强度", s.runMenu).Gap(6).Padding(0, 7, 0, 10)
+	chip.MinWidth(0).Shrink(1)
 	chip.Children(func() {
 		ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0)
 		if len(m.Efforts) > 0 {
@@ -871,11 +872,8 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 			tip += fmt.Sprintf("，用到 %d%% 时自动压缩", threshold(cp))
 		}
 	}
-	row := ui.Row(c).Key("ctx").Height(26).Padding(0, 8).Gap(6).AlignItems(ui.Center).Radius(13).Tooltip(tip).Label(tip).Shrink(0).
-		Cursor(ui.CursorPointer).Focusable()
-	if row.Hovered() {
-		row.Background(pal.hover)
-	}
+	row := chipButton(c, pal, "ctx", tip, false).Tooltip(tip)
+	row.Gap(6)
 	row.Children(func() {
 		if limit == 0 {
 			ui.Text(c, "上下文 "+tokens(used)).FontSize(12).TextColor(t.TextMuted)
@@ -886,7 +884,7 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 		ui.Box(c).Size(14, 14).Radius(7).BorderWidth(2).Shrink(0).BorderConicGradient(ui.ConicGradient{Stops: []ui.GradientStop{
 			{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
 		}})
-		ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, fmt.Sprintf("上下文 %.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted)
 	})
 	return row
 }

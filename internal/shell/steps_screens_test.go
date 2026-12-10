@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"image/png"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -125,6 +127,60 @@ func TestStepScreens(t *testing.T) {
 		v.current = "chat-steps"
 		s.mu.Unlock()
 		shot("index-wait")
+		// A task whose work Index split among three subagents: the 分工 rail
+		// beside its conversation, one card opened. The window knows a model,
+		// so its cards name one.
+		s.mu.Lock()
+		s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
+		s.mu.Unlock()
+		fg := &ev{sid: "chat-fengong"}
+		fg.status(s, "running")
+		fg.user(s, "修 build.sh 的路径，Linux 上也要能跑，再写一条更新说明")
+		openPage(s, v, "chat-fengong")
+		for i, c := range []struct{ child, desc, task string }{
+			{"sub-r", "改 build.sh 的路径解析", "把 build.sh 里的路径改成 $(dirname \"$0\")，macOS 和 Linux 都要能跑"},
+			{"sub-w", "写更新说明", "为这次路径修复写一条更新说明"},
+			{"sub-d", "在 Linux 上验证构建", "在 Linux 容器里跑一遍 ./build.sh，确认能出包"},
+		} {
+			s.OnEvent("rt1", alrt.Event{Method: "subagent.started", Params: json.RawMessage(
+				fmt.Sprintf(`{"parentSessionId":"chat-fengong","childSessionId":%q}`, c.child))})
+			args, _ := json.Marshal(map[string]string{"description": c.desc, "prompt": c.task})
+			fg.tool(s, fmt.Sprintf("f%d", i+1), "subagent", string(args), "started subagent "+c.child, true)
+			(&ev{sid: c.child}).tool(s, "t1", "read", `{"file_path":"build.sh"}`, "ok", true)
+			if c.child == "sub-d" {
+				s.OnEvent("rt1", alrt.Event{Method: "subagent.finished", Params: json.RawMessage(
+					`{"parentSessionId":"chat-fengong","childSessionId":"sub-d","status":"ok","lastAssistantMessage":[{"type":"text","text":"Linux 上构建通过，产物在 dist/。"}]}`)})
+			}
+		}
+		until(t, tt, s, func() bool {
+			tk := v.tasks["chat-fengong"]
+			return tk != nil && len(subagents(tk)) == 3
+		})
+		s.mu.Lock()
+		v.current = "chat-fengong"
+		tk = v.tasks["chat-fengong"]
+		if tk.fengong == nil {
+			tk.fengong = map[string]bool{}
+		}
+		tk.fengong[subagents(tk)[0].Key] = true
+		s.mu.Unlock()
+		shot("fengong")
+		// A subagent waiting on the user: its card on the rail, the task's
+		// row and count, and the slip naming the subagent it came from.
+		go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "fw1", SessionID: "sub-r", ToolName: "bash", CallID: "f1",
+			Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要改工作区外的 build.sh"}})
+		until(t, tt, s, func() bool {
+			for _, a := range v.approvals {
+				if a.req.RequestID == "fw1" {
+					return true
+				}
+			}
+			return false
+		})
+		s.mu.Lock()
+		v.current = "chat-fengong"
+		s.mu.Unlock()
+		shot("fengong-wait")
 		// Reduced motion: the same, still.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		s.mu.Lock()

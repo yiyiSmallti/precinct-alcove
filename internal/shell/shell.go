@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/filepreview"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -67,9 +69,10 @@ type Shell struct {
 	// SaveFile asks where to save a file named name; "" means cancelled.
 	SaveFile func(name string) (string, error)
 	// OpenPath opens a file with its default application; Reveal shows it
-	// in the file manager. Nil hides what needs them.
+	// in the file manager; CopyText writes text to the clipboard. Nil hides what needs them.
 	OpenPath func(path string) error
 	Reveal   func(path string)
+	CopyText func(text string)
 	// OnBackground is called (on the UI thread) when Alcove starts or stops
 	// having a plugin that runs in the background: the window then hides to
 	// the tray / menu bar on close instead of quitting (SPEC 3.2 常驻).
@@ -86,9 +89,15 @@ type Shell struct {
 	// conversation view; SetBadge shows the unread total on the app icon
 	// ("" clears it); Active reports whether the window is in front. Nil:
 	// none of these.
-	Notify   func(plugin, title, subtitle, body string)
-	SetBadge func(text string)
-	Active   func() bool
+	Notify func(plugin, title, subtitle, body string)
+	// panelSeen are the panel tasks already waiting on the user, as last
+	// told (PanelTasksChanged): only new ones notify.
+	panelSeen map[string]bool
+	// panelTasks stands in for App.PanelTasks in screen tests, where no
+	// plugin runs to push them.
+	panelTasks func() []app.PanelTask
+	SetBadge   func(text string)
+	Active     func() bool
 
 	mu            sync.Mutex
 	page          string
@@ -123,10 +132,17 @@ type Shell struct {
 	diagBusy      bool
 	diagStatus    string
 	contribs      map[string]sidecar.Contribution
-	contribSeq    map[string]int // when each was registered: the plugin's order
+	contribSeq    map[string]int   // when each was registered: the plugin's order
+	hostContribs  map[string]bool  // the keys of contribs the resident host registered (applyHostUI)
+	hostUISeq     map[string]int64 // per key, the Seq of the newest host UI change applied
+	hostUIEpoch   string           // the host run hostUISeq counts in
 	contribN      int
 	browsers      map[string]*browserTab // by workspace id
-	paneMu        sync.Mutex             // one paneChanged report at a time
+	previewViews  map[string]*mygo.WebView
+	previewSrvMu  sync.Mutex
+	previewSrv    *filepreview.Server
+	lastDark      bool
+	paneMu        sync.Mutex // one paneChanged report at a time
 	updates       updatesState
 	// keepAwake is this device's Settings.KeepAwake, for the menu bar's
 	// keeper, which reads it off the UI thread.
@@ -136,14 +152,27 @@ type Shell struct {
 	legacyInstallErr string
 
 	pluginsState
+	// bots are the contacts besides Index and their conversations.
+	bots         botsState
 	panels       panelState
 	panelDetails map[string]bool // expandable task details open in the task panel
 	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
 	diff         *diffState      // the diff overlay, when open
 	runtimes     runtimesState
+	agents       agentsState
 	saves        transcriptSaves
-	prefs        prefsState
-	remote       remoteState
+	ledger       ledgerQueue // terminal sessions' session-ledger writes, in order
+	// followers counts the terminal transcript followers; quitting makes
+	// post run at once, so their last read and the ledger's end of each
+	// session land before Alcove closes (HangUpTerminals).
+	followers sync.WaitGroup
+	quitting  atomic.Bool
+	prefs     prefsState
+	remote    remoteState
+	// AttachHost and hostID are set on a window of a resident host
+	// (UseHost): how to connect to it, and its device.
+	AttachHost   func(context.Context) (string, error)
+	hostID       string
 	sidecarCalls sidecarCalls // nil: App.Sidecars
 
 	palette      paletteState    // the command palette (⌘K)
@@ -151,6 +180,10 @@ type Shell struct {
 	pendingUndo  *undoState      // a removal that can still be undone
 	hiddenWS     map[string]bool // workspaces removed on screen, waiting on their undo
 	hiddenTasks  map[string]bool // tasks so removed, by workspace id + "\x00" + task id
+	renamingWS   string          // workspace of the sidebar task being renamed inline
+	renamingID   string          // task id being renamed inline; "" when none
+	renameDraft  string          // editable title while renaming inline
+	renameFocus  bool            // focus the inline rename input on its first frame
 	termWatchMu  sync.Mutex      // guards termWatchers and termWatchTurns
 	termWatchers map[termWatcherKey]*termWatcher
 	// termWatchTurns is the latest watch or unwatch request of each key,
@@ -161,13 +194,16 @@ type Shell struct {
 // wsView is one workspace: its tasks, the runtime they run in, and the
 // approvals and questions that runtime is waiting on.
 type wsView struct {
-	ws            workspace.Workspace
-	runtimeID     string
-	tasks         map[string]*taskView // by session id
-	current       string               // the task shown; "" is a new task
-	draft         string               // what is typed for a new task
-	draftRuntime  string               // runtime chosen for a new task; "" uses default
-	draftWorktree bool                 // the new task gets its own git worktree
+	ws        workspace.Workspace
+	runtimeID string
+	tasks     map[string]*taskView // by session id
+	current   string               // the task shown; "" is a new task
+	// pendingCurrent is a session opened on the shown device (the resident
+	// host), current once its state lists it.
+	pendingCurrent string
+	draft          string // what is typed for a new task
+	draftRuntime   string // runtime chosen for a new task; "" uses default
+	draftWorktree  bool   // the new task gets its own git worktree
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string
@@ -184,6 +220,8 @@ type wsView struct {
 	previewing    string
 	previewSeq    uint64
 	previewCancel context.CancelFunc
+	// filePreview is the built-in right-hand file preview open for this workspace.
+	filePreview *filePreviewState
 }
 
 // queuedMsg is a user message waiting to be sent after the running turn ends.
@@ -194,8 +232,13 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
-	meta      tasks.Task
-	runtimeID string
+	// hostScreen is the screen of a session the resident host runs, once
+	// shown; hostScreenOn shows it in place of an agent's conversation
+	// (always for a shell), as the host's dialogs need (ExitPlanMode).
+	hostScreen   *hostScreen
+	hostScreenOn bool
+	meta         tasks.Task
+	runtimeID    string
 	// wantWorktree asks send to give this new task its own worktree.
 	wantWorktree bool
 	session      *events.Session
@@ -225,14 +268,25 @@ type taskView struct {
 	undoErr string
 	open    map[string]bool // tool entries shown in full, by entry key
 	legacy  bool            // the conversation from before tasks; no transcript
+	// fengong is the 分工 rail's state: the subagent cards opened by entry
+	// key, the one to bring into view in the frame it is built (fengongReveal),
+	// and whether the rail shows over the page, a window too narrow for it
+	// beside the conversation.
+	fengong       map[string]bool
+	fengongReveal string
+	fengongFloat  bool
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState
 	// term is a terminal session's live state; nil for a task.
 	term *termState
+	// pr is the side panel's 拉取请求 of a terminal session (prpanel.go).
+	pr prState
 	// confirmFull is set while raising the task to 完全放行 waits for the
 	// user's confirmation (ADR 0018 决定 3).
 	confirmFull bool
+	// modeSend lets one of the task's mode sends out at a time (pushMode).
+	modeSend sync.Mutex
 }
 
 type approval struct {
@@ -277,7 +331,7 @@ type credForm struct {
 // New returns a shell for a; call Load once a is started.
 func New(a *app.App) *Shell {
 	s := &Shell{App: a, Lang: "zh", views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{}, panelDetails: map[string]bool{},
-		contribs: map[string]sidecar.Contribution{}, browsers: map[string]*browserTab{},
+		contribs: map[string]sidecar.Contribution{}, browsers: map[string]*browserTab{}, previewViews: map[string]*mygo.WebView{},
 		pluginsState: pluginsState{sidecars: map[string]sidecar.Status{}, busy: map[string]bool{},
 			forms: map[string]*settingsForm{}, chats: map[string]*chat{}, cards: map[string]*contribCard{}}}
 	if a != nil {
@@ -287,7 +341,7 @@ func New(a *app.App) *Shell {
 }
 
 func (s *Shell) post(fn func()) {
-	if s.Post != nil {
+	if s.Post != nil && !s.quitting.Load() {
 		s.Post(func() { s.mu.Lock(); defer s.mu.Unlock(); fn() })
 		return
 	}
@@ -323,8 +377,15 @@ func (s *Shell) Load() {
 		s.App.Mesh.OnPeerConnected = s.OnMeshPeerConnected
 		s.App.Mesh.OnInboundClosed = s.stopTerminalWatchersForConn
 	}
+	if s.App != nil && s.App.OnBots == nil {
+		s.App.OnBots = s.refreshContacts
+	}
+	if s.App != nil && s.App.OnBotDraft == nil {
+		s.App.OnBotDraft = s.onBotDraft
+	}
 	s.reload()
 	s.refreshPeers()
+	s.refreshContacts()
 	s.post(func() {
 		s.preparing = s.scratchID == ""
 		s.openFirst()
@@ -445,6 +506,34 @@ func (s *Shell) RuntimesChanged() {
 	}
 	avail := s.App.AvailableRuntimes()
 	s.post(func() { s.availRuntimes = avail })
+}
+
+// TaskChanged is App's TaskChanged: another device changed a task's
+// record. The window takes its permission mode, the field the phone
+// changes; the rest of the record is the window's own.
+func (s *Shell) TaskChanged(wsID, taskID string) {
+	if s.App == nil {
+		return
+	}
+	stored, ok := s.App.Tasks.Get(wsID, taskID)
+	if !ok {
+		return
+	}
+	// The task is this device's, also while the window mirrors another.
+	s.post(func() {
+		s.withLocalState(func() {
+			for i := range s.index[wsID] {
+				if s.index[wsID][i].ID == taskID {
+					s.index[wsID][i].Permission = stored.Permission
+				}
+			}
+			if v := s.views[wsID]; v != nil {
+				if tk := v.tasks[taskID]; tk != nil {
+					tk.meta.Permission, tk.confirmFull = stored.Permission, false
+				}
+			}
+		})
+	})
 }
 
 // OnEvent is App.OnEvent: it folds the event into the workspace whose
@@ -702,36 +791,44 @@ func (s *Shell) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.
 // Register, Update and Unregister are the sidecars' UI sink. Contributions
 // are kept for the plugin views.
 func (s *Shell) Register(plugin string, c sidecar.Contribution) error {
-	s.post(func() {
-		key := plugin + "#" + c.ID
-		if _, ok := s.contribSeq[key]; !ok {
-			if s.contribSeq == nil {
-				s.contribSeq = map[string]int{}
-			}
-			s.contribN++
-			s.contribSeq[key] = s.contribN
-		}
-		s.contribs[key] = c
-	})
+	s.post(func() { s.registerLocked(plugin, c) })
 	return nil
 }
 
 func (s *Shell) Update(plugin, id string, data json.RawMessage) error {
-	s.post(func() {
-		if c, ok := s.contribs[plugin+"#"+id]; ok {
-			c.Raw = data
-			s.contribs[plugin+"#"+id] = c
-		}
-	})
+	s.post(func() { s.updateLocked(plugin, id, data) })
 	return nil
 }
 
 func (s *Shell) Unregister(plugin, id string) {
-	s.post(func() {
-		delete(s.contribs, plugin+"#"+id)
-		// A new version registers its pages afresh, in its own order.
-		delete(s.contribSeq, plugin+"#"+id)
-	})
+	s.post(func() { s.unregisterLocked(plugin, id) })
+}
+
+// registerLocked, updateLocked and unregisterLocked keep a contribution;
+// the caller holds s.mu. A resident host's come through applyHostUI.
+func (s *Shell) registerLocked(plugin string, c sidecar.Contribution) {
+	key := plugin + "#" + c.ID
+	if _, ok := s.contribSeq[key]; !ok {
+		if s.contribSeq == nil {
+			s.contribSeq = map[string]int{}
+		}
+		s.contribN++
+		s.contribSeq[key] = s.contribN
+	}
+	s.contribs[key] = c
+}
+
+func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
+	if c, ok := s.contribs[plugin+"#"+id]; ok {
+		c.Raw = data
+		s.contribs[plugin+"#"+id] = c
+	}
+}
+
+func (s *Shell) unregisterLocked(plugin, id string) {
+	delete(s.contribs, plugin+"#"+id)
+	// A new version registers its pages afresh, in its own order.
+	delete(s.contribSeq, plugin+"#"+id)
 }
 
 // createWorkspace asks for a folder and adds it.
@@ -914,6 +1011,7 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 		if err == nil {
 			// After reload: a plugin can no longer make a new page for it.
 			s.closeBrowser(id)
+			s.closeFilePreview(id)
 		}
 		s.post(func() {
 			if err != nil {
@@ -1050,7 +1148,11 @@ func (s *Shell) saveSettings(st app.Settings) {
 		}()
 		return
 	}
+	// Counted with the other saves: quitting (and a test's cleanup) waits
+	// for the write instead of racing it.
+	s.saves.pending.Add(1)
 	go func() {
+		defer s.saves.pending.Done()
 		err := s.App.SaveSettings(st)
 		s.reload()
 		if err != nil {
@@ -1270,6 +1372,10 @@ func describe(err error) string {
 		return "请选择一个文件夹"
 	case errors.Is(err, alrt.ErrLocalDisabled):
 		return "本地执行已被策略关闭"
+	case errors.Is(err, fs.ErrNotExist):
+		return "它已被移动或删除"
+	case errors.Is(err, fs.ErrPermission):
+		return "Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权"
 	}
 	return fmt.Sprint(err)
 }

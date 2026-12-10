@@ -136,7 +136,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 
 	settingsGroup(c, pal, "默认运行时", func() {
-		prefRow(c, pal, "新建会话", "未设置时使用 Index。新建工作区会话时默认选中此运行时，发第一条消息前可以在输入框下方切换。", func() {
+		prefRow(c, pal, "新建会话", "", func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
@@ -153,7 +153,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		prefRow(c, pal, s.agentName()+" 派的任务", s.agentName()+"（助手）在个人工作区为你派任务时使用的运行时。", func() {
+		prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话（未设置时 Index）")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
@@ -170,7 +170,7 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		prefRow(c, pal, "定时任务", "定时触发的任务在个人工作区执行时使用的运行时。", func() {
+		prefRow(c, pal, "定时任务", "", func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随日常任务")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
@@ -193,23 +193,11 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "已安装的运行时", func() {
 		for _, rt := range avail {
 			ui.Row(c).Key("avail:"+rt.Kind).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, rt.Title).FontSize(13).FontWeight(600)
-						if rt.Builtin {
-							tag(c, pal, "内置")
-						} else if rt.Plugin != "" {
-							tag(c, pal, rt.Plugin)
-						}
-					})
-					desc := "Alcove 宿主内置运行时"
-					switch rt.Kind {
-					case alrt.KindIndex:
-						desc = "内置轻量自研运行时（@precinct/index），共享系统凭据、审批与个人上下文。"
-					default:
-						desc = "由插件提供的可选运行时，使用 Alcove 系统凭据与隔离目录运行。"
+				ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, rt.Title).FontSize(13).FontWeight(600)
+					if rt.Builtin {
+						tag(c, pal, "内置")
 					}
-					ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
 				})
 				if rt.Ready {
 					status(c, pal, markDone, "已就绪")
@@ -219,7 +207,6 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 			})
 		}
 	})
-	ui.Text(c, "dsh（@precinct/dsh）、Pi（@precinct/pi）与 Codex（@precinct/codex）由插件提供；卸载后旧任务保留原运行时绑定，不会静默切换。旧 dsh 任务可从随包插件重新安装运行时。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 2)
 
 	var list []alrt.Info
 	if s.isRemote() {
@@ -229,14 +216,13 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 	}
 	settingsGroup(c, pal, fmt.Sprintf("运行中 · %d", len(list)), func() {
 		if len(list) == 0 {
-			ui.Text(c, "没有运行中的运行时。在工作区里发消息时按需启动，空闲 10 分钟后自动退出。").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
+			ui.Text(c, "没有运行中的运行时").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
 			return
 		}
 		for _, info := range list {
 			s.runtimeRow(c, pal, info)
 		}
 	})
-	ui.Text(c, "钉住的运行时空闲时也不退出，重新启动后仍然钉住，直到取消或退出 Alcove。停止会中断正在进行的任务，下次发消息时接着原来的会话。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 2)
 	// Runtimes come and go on their own (idle exits, plugins): look again
 	// in a while.
 	if !s.runtimes.ticking {
@@ -301,13 +287,11 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 				s.App.PinRuntime(info.Key, pinned)
 			}
 		}
-		var b ui.Element
+		label, level := "停止", btnSecondary
 		if st.confirm == key {
-			b = styledButton(c, "确认停止", "danger")
-		} else {
-			b = flatButton(c, "停止")
+			label, level = "确认停止", btnDanger
 		}
-		if b.Disabled(stopping).Clicked() && !stopping {
+		if b := smallUsableButton(c, level, label, !stopping); b.Clicked() && !stopping {
 			if info.Busy && st.confirm != key {
 				st.confirm = key
 				return

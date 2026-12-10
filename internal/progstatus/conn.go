@@ -124,22 +124,66 @@ func (c *Conn) Write(b []byte) (int, error) {
 	return c.p.Write(b)
 }
 
-// Close hangs up the program (SIGHUP), or keeps it from starting.
+// killAfter is how long a hung-up program has to exit before it is killed.
+const killAfter = 2 * time.Second
+
+// Close hangs up the program (SIGHUP), or keeps it from starting. A
+// program that ignores the hang-up is killed, with its process group,
+// after a moment, as MyGo's terminal does with the programs it starts.
 func (c *Conn) Close() error {
 	c.mu.Lock()
 	c.closed = true
 	p := c.p
 	c.mu.Unlock()
 	c.start(0, 0, 0, 0) // releases readers of a program that never started
-	if p != nil {
-		return p.Close()
+	if p == nil {
+		return nil
 	}
-	return nil
+	err := p.Close()
+	go func() {
+		select {
+		case <-p.Exited():
+		case <-time.After(killAfter):
+			p.Kill()
+		}
+	}()
+	return err
+}
+
+// Exited is closed once the program exited, or at once when it never
+// started. Its output ending (Read's EOF) does not say so: a program that
+// ignores the hang-up outlives its terminal.
+func (c *Conn) Exited() <-chan struct{} {
+	<-c.started
+	c.mu.Lock()
+	p := c.p
+	c.mu.Unlock()
+	if p == nil {
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+	return p.Exited()
 }
 
 // ExitCode is the program's exit code once it exited: 128 plus the signal
-// for one a signal ended, -1 for one that did not start.
-func (c *Conn) ExitCode() int { return int(c.code.Load()) }
+// for one a signal ended, -1 for one that did not start. Read once the
+// process exited (Exited), it is that exit's, however late it came after
+// the terminal's end.
+func (c *Conn) ExitCode() int {
+	c.mu.Lock()
+	p := c.p
+	c.mu.Unlock()
+	if p != nil {
+		select {
+		case <-p.Exited():
+			code, _ := p.Wait()
+			c.code.Store(int64(code))
+		default:
+		}
+	}
+	return int(c.code.Load())
+}
 
 // program returns the program to run and its arguments, with args[0] its
 // name: the user's shell as a login shell ("-zsh") when cmd is empty, as

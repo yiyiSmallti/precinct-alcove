@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 )
 
 // Kind is what an Entry shows.
@@ -34,6 +36,10 @@ const (
 	// summary, streamed in while it is written; IsError and Result tell a
 	// compaction that failed.
 	Compaction Kind = "compaction"
+	// ModeSwitch is the runtime switching the session's permission mode
+	// itself, as Index does when a plan from plan mode is approved. It does
+	// not end the turn: unlike a Notice, the turn goes on past it.
+	ModeSwitch Kind = "mode"
 )
 
 // Entry is one item of the conversation.
@@ -511,6 +517,20 @@ func (s *Session) applyEvent(e event) bool {
 			}
 		}
 		return true
+	case "session/permission-mode":
+		var d struct {
+			Mode   string `json:"mode"`
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(e.Data, &d) != nil || d.Mode == "" {
+			return false
+		}
+		text := "切到「" + permission.Labels[permission.Norm(d.Mode)] + "」"
+		if d.Reason == "plan-approved" {
+			text = "计划已批准，" + text
+		}
+		s.add(&Entry{Kind: ModeSwitch, Text: text})
+		return true
 	case "session/title":
 		var d struct {
 			Title string `json:"title"`
@@ -975,6 +995,21 @@ func (s *Session) Snapshot() Snapshot {
 	return out
 }
 
+// RestoreLive replaces s's entries with the snapshot of a conversation
+// still going on (a terminal session another device runs): tool calls and
+// subagents under way stay so.
+func (s *Session) RestoreLive(snap Snapshot) {
+	s.reset()
+	s.Title, s.seq, s.Context = snap.Title, snap.Seq, snap.Context
+	if snap.Usage != nil {
+		s.Usage = *snap.Usage
+	}
+	for i := range snap.Entries {
+		e := snap.Entries[i]
+		s.add(&e)
+	}
+}
+
 // Restore replaces s's entries with a snapshot's. Tool calls that never
 // finished are shown as such.
 func (s *Session) Restore(snap Snapshot) {
@@ -1009,7 +1044,35 @@ type turnEnd struct {
 		Message string `json:"message"`
 		Code    string `json:"code"`
 	} `json:"error"`
-	By json.RawMessage `json:"reason"`
+	By json.RawMessage `json:"reason"` // dsh: {"kind":"user"}
+	// ByName is who stopped it as Index says it: "user".
+	ByName string `json:"by"`
+}
+
+// failures name, in the user's words, what a model service's error
+// means. The service's own text stays as the why, matched lowercased.
+var failures = []struct {
+	head  string
+	match []string
+}{
+	{"模型服务繁忙，稍后再试", []string{"529", "503", "overloaded"}},
+	{"模型服务限流了，稍后再试", []string{"429", "rate limit", "rate_limit", "too many requests"}},
+	{"模型服务不认这个 key，请到设置里检查", []string{"401", "403", "invalid api key", "invalid_api_key", "unauthorized", "authentication"}},
+	{"对话超出了模型的上下文上限", []string{"context length", "context_length", "context window", "too long", "maximum context"}},
+	{"连不上模型服务，检查网络或接口地址", []string{"econnrefused", "enotfound", "etimedout", "timeout", "timed out", "fetch failed", "socket hang up"}},
+}
+
+// failureHead is what a failed turn says happened, from its why.
+func failureHead(why string) string {
+	low := strings.ToLower(why)
+	for _, f := range failures {
+		for _, m := range f.match {
+			if strings.Contains(low, m) {
+				return f.head
+			}
+		}
+	}
+	return "这一轮出错了"
 }
 
 // notice is what a turn that ended other than completed says: what
@@ -1020,18 +1083,21 @@ func (r turnEnd) notice() string {
 	head, why := "回合结束："+r.Kind, r.Message
 	switch r.Kind {
 	case "error":
-		head = "这一轮出错了"
 		for _, w := range []string{r.Error.Message, r.Error.Code} {
 			if why == "" {
 				why = w
 			}
 		}
+		head = failureHead(why)
 	case "aborted":
 		var by struct {
 			Kind   string `json:"kind"`
 			Reason string `json:"reason"`
 		}
 		json.Unmarshal(r.By, &by)
+		if by.Kind == "" {
+			by.Kind = r.ByName
+		}
 		switch by.Kind {
 		case "user":
 			head = "你停下了这一轮"

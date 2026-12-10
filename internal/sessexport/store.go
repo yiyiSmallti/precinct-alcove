@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -37,7 +38,20 @@ const (
 	StatusRunning = "running"
 	StatusIdle    = "idle"
 	StatusDone    = "done"
+	// StatusFailed ends a conversation whose program exited with an error.
+	StatusFailed = "failed"
 )
+
+// EndStatus is how a terminal session's run ended, by its program's exit
+// code: a plain shell is done whatever the code (its last command's code
+// says nothing of the session); an agent that exited non-zero, crashed or
+// was killed by a signal (128+n, -1 when it never ran) failed.
+func EndStatus(shell bool, code int) string {
+	if shell || code == 0 {
+		return StatusDone
+	}
+	return StatusFailed
+}
 
 // Record is one conversation of an organization workspace as the
 // repository knows it. SessionID is the repository's own id, made when the
@@ -68,6 +82,29 @@ type Record struct {
 	// changed entry becomes a revise event instead of a second copy.
 	Hashes   []string `json:"hashes,omitempty"`
 	EntrySeq []int    `json:"entrySeq,omitempty"`
+	// Views keep Hashes and EntrySeq of the other task ids the conversation
+	// had (Earlier), by task id: a task whose runtime still holds its view
+	// when the conversation comes back to it (terminal → task → terminal →
+	// task) goes on from its own entries instead of exporting them again.
+	Views map[string]Marks `json:"views,omitempty"`
+	// Kind is the conversation's current kind (task, issue-run, terminal,
+	// shell); Kinds every kind it had, oldest first (ADR 0013 §2: 互转后取
+	// 当前的，变过就都列). AgentSessions are the agent's own session ids it
+	// went through (claude, codex), oldest first.
+	Kind          string   `json:"kind,omitempty"`
+	Kinds         []string `json:"kinds,omitempty"`
+	AgentSessions []string `json:"agentSessions,omitempty"`
+	// Link is what the manifest says of the organisation Issue a coding
+	// card's conversation runs for (ADR 0013 S5), kept from while the card
+	// ran so a later read still names it.
+	Link map[string]any `json:"link,omitempty"`
+}
+
+// Marks are one task's exported entries: what each looked like and which
+// seq carried it, by entry index.
+type Marks struct {
+	Hashes   []string `json:"hashes,omitempty"`
+	EntrySeq []int    `json:"entrySeq,omitempty"`
 }
 
 // Meta is what the caller knows about a conversation when it exports.
@@ -79,6 +116,20 @@ type Meta struct {
 	Runtime, Source, Title, Model string
 	Worktree, Branch, Base        string
 	Tokens                        int
+	// Kind is the conversation's kind now; AgentSession the agent's own
+	// session id, when known. Both are added to the record's lists.
+	Kind, AgentSession string
+	// Link, when set, replaces the record's Link.
+	Link map[string]any
+	// NoClaim is a writer that only adds to the conversation (a terminal
+	// session's turns, decisions, end): when another task id holds it
+	// now, the write goes to that record, under this task's own marks,
+	// instead of taking the conversation back. Only a start claims it.
+	NoClaim bool
+	// Idle starts the conversation idle instead of running, when this
+	// write makes or takes its record: a terminal session waits for its
+	// first prompt.
+	Idle bool
 }
 
 // Store is the ledger of every organization workspace.
@@ -126,6 +177,9 @@ func (s *Store) save(ws string, idx *index) error {
 	return fsutil.WriteJSON(filepath.Join(s.wsDir(ws), "index.json"), idx, 0o600)
 }
 
+// NewID is a new repository session id (a UUID, ADR 0013).
+func NewID() string { return newID() }
+
 func newID() string {
 	var b [16]byte
 	rand.Read(b[:])
@@ -135,32 +189,22 @@ func newID() string {
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
-func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Record {
-	r := idx.Sessions[task]
-	if r == nil {
-		id := m.SessionID
-		if id == "" {
-			id = newID()
-		}
-		r = &Record{SessionID: id, Workspace: ws, Task: task, Status: StatusRunning, StartedAt: now, UpdatedAt: now}
-		// The same repository session under another task id before (a
-		// terminal session turned into this task, or back): it goes on
-		// from there, its seq continuing, instead of a second record.
-		for k, o := range idx.Sessions {
-			if m.SessionID != "" && o.SessionID == m.SessionID {
-				r = o
-				delete(idx.Sessions, k)
-				if !slices.Contains(r.Earlier, k) {
-					r.Earlier = append(r.Earlier, k)
-				}
-				r.Task, r.Status, r.EndedAt, r.UpdatedAt = task, StatusRunning, nil, now
-				// The entries of this task's view count from its own start.
-				r.Hashes, r.EntrySeq = nil, nil
-				break
-			}
-		}
-		idx.Sessions[task] = r
+// addHeldMeta is addMeta for a writer that does not claim r (NoClaim):
+// all of m when task holds r, else only the agent session it ran (the
+// holder's kind, title and runtime stay the holder's), so an agent session
+// that ended before the conversation does (/clear) is still listed.
+func addHeldMeta(r *Record, task string, m Meta) {
+	if r.Task == task {
+		addMeta(r, m)
+		return
 	}
+	if m.AgentSession != "" && !slices.Contains(r.AgentSessions, m.AgentSession) {
+		r.AgentSessions = append(r.AgentSessions, m.AgentSession)
+	}
+}
+
+// addMeta puts what m knows into r.
+func addMeta(r *Record, m Meta) {
 	if m.Runtime != "" {
 		r.Runtime = m.Runtime
 	}
@@ -179,6 +223,105 @@ func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Reco
 	if m.Tokens > 0 {
 		r.Tokens = m.Tokens
 	}
+	if m.Kind != "" {
+		r.Kind = m.Kind
+		if !slices.Contains(r.Kinds, m.Kind) {
+			r.Kinds = append(r.Kinds, m.Kind)
+		}
+	}
+	if m.AgentSession != "" && !slices.Contains(r.AgentSessions, m.AgentSession) {
+		r.AgentSessions = append(r.AgentSessions, m.AgentSession)
+	}
+	if m.Link != nil {
+		r.Link = m.Link
+	}
+}
+
+// byTask finds the key of task's record: its own, or, after a terminal took
+// the conversation over (the record moved to the terminal's task id, task
+// kept in Earlier), the record that holds task as an earlier id. "" when
+// none.
+func byTask(idx *index, task string) string {
+	if idx.Sessions[task] != nil {
+		return task
+	}
+	key := ""
+	for k, r := range idx.Sessions {
+		if !slices.Contains(r.Earlier, task) {
+			continue
+		}
+		if b := idx.Sessions[key]; key == "" || b.EndedAt != nil && r.EndedAt == nil || (b.EndedAt == nil) == (r.EndedAt == nil) && r.UpdatedAt.After(b.UpdatedAt) {
+			key = k
+		}
+	}
+	return key
+}
+
+func (s *Store) ensure(idx *index, ws, task string, m Meta, now time.Time) *Record {
+	// A writer that only adds goes to the record of its own repository
+	// session wherever it is now: held by another task id, or kept after
+	// its run ended (a late answer, a run's last lines).
+	if m.NoClaim && m.SessionID != "" {
+		for _, o := range idx.Sessions {
+			if o.SessionID == m.SessionID {
+				addHeldMeta(o, task, m)
+				return o
+			}
+		}
+	}
+	r := idx.Sessions[task]
+	if r != nil && r.EndedAt != nil && m.SessionID != "" && m.SessionID != r.SessionID {
+		// The task's conversation ended and it starts another repository
+		// session (a terminal session run again): the ended one is kept, by
+		// its own key, and a new record starts.
+		idx.Sessions[task+"#"+r.SessionID] = r
+		delete(idx.Sessions, task)
+		r = nil
+	}
+	if r == nil {
+		id := m.SessionID
+		if id == "" {
+			id = newID()
+		}
+		start := StatusRunning
+		if m.Idle {
+			start = StatusIdle
+		}
+		r = &Record{SessionID: id, Workspace: ws, Task: task, Status: start, StartedAt: now, UpdatedAt: now}
+		// The same repository session under another task id before (a
+		// terminal session turned into this task, or back): it goes on
+		// from there, its seq continuing, instead of a second record.
+		for k, o := range idx.Sessions {
+			if m.SessionID != "" && o.SessionID == m.SessionID {
+				if m.NoClaim {
+					addHeldMeta(o, task, m)
+					return o // held by k: added to, not taken
+				}
+				r = o
+				delete(idx.Sessions, k)
+				if !slices.Contains(r.Earlier, k) {
+					r.Earlier = append(r.Earlier, k)
+				}
+				r.Task, r.Status, r.EndedAt, r.UpdatedAt = task, start, nil, now
+				// The entries of this task's view count from its own start:
+				// the marks it had when it last held the conversation, none
+				// the first time. Those of the task it comes from are kept
+				// for when that one takes it back.
+				if r.Views == nil {
+					r.Views = map[string]Marks{}
+				}
+				if len(r.Hashes) > 0 {
+					r.Views[k] = Marks{Hashes: r.Hashes, EntrySeq: r.EntrySeq}
+				}
+				mk := r.Views[task]
+				delete(r.Views, task)
+				r.Hashes, r.EntrySeq = mk.Hashes, mk.EntrySeq
+				break
+			}
+		}
+		idx.Sessions[task] = r
+	}
+	addMeta(r, m)
 	return r
 }
 
@@ -187,10 +330,65 @@ func (s *Store) Exported(ws, task string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx, err := s.load(ws)
-	if err != nil || idx.Sessions[task] == nil {
+	if err != nil {
 		return 0
 	}
-	return len(idx.Sessions[task].Hashes)
+	if r := idx.Sessions[task]; r != nil {
+		return len(r.Hashes)
+	}
+	// The conversation is with another task id now (a terminal session
+	// holds it): this task's own marks.
+	for _, r := range idx.Sessions {
+		if mk, ok := r.Views[task]; ok {
+			return len(mk.Hashes)
+		}
+	}
+	return 0
+}
+
+// entryMark keeps the entry checkpoint beside the event that commits it.
+type entryMark struct {
+	Task  string `json:"task"`
+	Index int    `json:"index"`
+	Hash  string `json:"hash"`
+}
+
+type logHeader struct {
+	Seq  int        `json:"seq"`
+	Ref  *int       `json:"ref"`
+	Mark *entryMark `json:"_entry"`
+}
+
+// prepareAppend reserves the session ID before its first event can reach disk.
+func (s *Store) prepareAppend(ws, task string, m Meta, now time.Time) (*index, *Record, error) {
+	idx, err := s.load(ws)
+	if err != nil {
+		return nil, nil, err
+	}
+	reserve := idx.Sessions[task] == nil
+	r := s.ensure(idx, ws, task, m, now)
+	if reserve {
+		if err := s.save(ws, idx); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := s.reconcile(ws, r); err != nil {
+		return nil, nil, err
+	}
+	return idx, r, nil
+}
+
+// commitAppend invalidates reconciliation if any part of the write fails.
+// The file may already contain complete events that are absent from the index.
+func (s *Store) commitAppend(ws string, idx *index, r *Record, lines []map[string]any, now time.Time) error {
+	err := s.appendLines(ws, r.SessionID, lines, now)
+	if err == nil {
+		err = s.save(ws, idx)
+	}
+	if err != nil {
+		delete(s.checked, ws+"\x00"+r.SessionID)
+	}
+	return err
 }
 
 // AppendEntries exports the transcript entries of task starting at entry
@@ -199,14 +397,17 @@ func (s *Store) Exported(ws, task string) int {
 func (s *Store) AppendEntries(ws, task string, base int, entries []events.Entry, m Meta, status string) (Record, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	idx, err := s.load(ws)
+	now := time.Now().UTC()
+	idx, r, err := s.prepareAppend(ws, task, m, now)
 	if err != nil {
 		return Record{}, 0, err
 	}
-	now := time.Now().UTC()
-	r := s.ensure(idx, ws, task, m, now)
-	if err := s.reconcile(ws, r); err != nil {
-		return Record{}, 0, err
+	// The holder's entries are the record's marks; another task id adding
+	// to it (NoClaim) keeps its own, in Views.
+	holder := r.Task == task
+	mk := Marks{Hashes: r.Hashes, EntrySeq: r.EntrySeq}
+	if !holder {
+		mk = r.Views[task]
 	}
 	var lines []map[string]any
 	for i, e := range entries {
@@ -214,55 +415,71 @@ func (s *Store) AppendEntries(ws, task string, base int, entries []events.Entry,
 		h := entryHash(e)
 		ev := FromEntry(e)
 		switch {
-		case at < len(r.Hashes) && r.Hashes[at] == h:
+		case at < len(mk.Hashes) && mk.Hashes[at] == h:
 			continue
-		case at < len(r.Hashes):
+		case at < len(mk.Hashes):
 			r.Seq++
-			lines = append(lines, map[string]any{"seq": r.Seq, "type": "revise", "ref": r.EntrySeq[at], "entry": ev})
-			r.Hashes[at] = h
+			lines = append(lines, map[string]any{"seq": r.Seq, "type": "revise", "ref": mk.EntrySeq[at], "entry": ev})
+			mk.Hashes[at] = h
 		default:
-			for len(r.Hashes) < at {
+			for len(mk.Hashes) < at {
 				// A gap (entries the view never saw again): keep indexes aligned.
-				r.Hashes, r.EntrySeq = append(r.Hashes, ""), append(r.EntrySeq, 0)
+				mk.Hashes, mk.EntrySeq = append(mk.Hashes, ""), append(mk.EntrySeq, 0)
 			}
 			r.Seq++
 			ev["seq"] = r.Seq
 			lines = append(lines, ev)
-			r.Hashes, r.EntrySeq = append(r.Hashes, h), append(r.EntrySeq, r.Seq)
+			mk.Hashes, mk.EntrySeq = append(mk.Hashes, h), append(mk.EntrySeq, r.Seq)
 		}
+		lines[len(lines)-1]["_entry"] = entryMark{Task: task, Index: at, Hash: h}
 	}
-	if status != "" && r.Status != StatusDone {
+	if holder {
+		r.Hashes, r.EntrySeq = mk.Hashes, mk.EntrySeq
+	} else {
+		if r.Views == nil {
+			r.Views = map[string]Marks{}
+		}
+		r.Views[task] = mk
+	}
+	if status != "" && holder && r.EndedAt == nil {
 		// An ended conversation stays ended: a later flush of its view
 		// (the runtime exiting) only adds what was left.
 		r.Status = status
 	}
 	r.UpdatedAt = now
-	if err := s.appendLines(ws, r.SessionID, lines, now); err != nil {
+	if err := s.commitAppend(ws, idx, r, lines, now); err != nil {
 		return Record{}, 0, err
 	}
-	return *r, len(lines), s.save(ws, idx)
+	return *r, len(lines), nil
 }
 
 // AppendEvent adds one event (approval, artifact) to task's ledger.
 func (s *Store) AppendEvent(ws, task string, ev map[string]any, m Meta) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	idx, err := s.load(ws)
-	if err != nil {
-		return Record{}, err
-	}
 	now := time.Now().UTC()
-	r := s.ensure(idx, ws, task, m, now)
-	if err := s.reconcile(ws, r); err != nil {
+	// An event without a session id (a diff, a layer merge) goes to the
+	// conversation task holds now, also after a terminal took it over.
+	if m.SessionID == "" {
+		idx, err := s.load(ws)
+		if err != nil {
+			return Record{}, err
+		}
+		if k := byTask(idx, task); k != "" {
+			task = k
+		}
+	}
+	idx, r, err := s.prepareAppend(ws, task, m, now)
+	if err != nil {
 		return Record{}, err
 	}
 	r.Seq++
 	ev["seq"] = r.Seq
 	r.UpdatedAt = now
-	if err := s.appendLines(ws, r.SessionID, []map[string]any{ev}, now); err != nil {
+	if err := s.commitAppend(ws, idx, r, []map[string]any{ev}, now); err != nil {
 		return Record{}, err
 	}
-	return *r, s.save(ws, idx)
+	return *r, nil
 }
 
 // Ensure returns task's record, making it (and its repository id) the
@@ -274,29 +491,75 @@ func (s *Store) Ensure(ws, task string, m Meta) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	_, had := idx.Sessions[task]
+	old := idx.Sessions[task]
+	var before Record
+	if old != nil {
+		before = *old
+	}
 	r := s.ensure(idx, ws, task, m, time.Now().UTC())
-	if had {
+	// Nothing to write only when the same record came back unchanged: a
+	// replacement (an ended conversation started again) or a new Issue link
+	// must reach the index even before any entry is appended.
+	if old != nil && r == old && reflect.DeepEqual(before, *r) {
 		return *r, nil
 	}
 	return *r, s.save(ws, idx)
 }
 
-// End marks task's conversation over.
-func (s *Store) End(ws, task, status string) (Record, bool, error) {
+// End marks a conversation over: the one of repository session sessionID
+// when given, else task's (also as an earlier id, byTask). held reports
+// whether another task id that holds the conversation now still goes on
+// with it; then it is not ended. An ended conversation keeps its end. m's
+// kind and agent session are added first, so a session that ends before
+// any entry still names them.
+func (s *Store) End(ws, task, sessionID, status string, m Meta, held func(holder string) bool) (Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx, err := s.load(ws)
 	if err != nil {
 		return Record{}, false, err
 	}
-	r := idx.Sessions[task]
-	if r == nil {
+	key := ""
+	if sessionID != "" {
+		for k, r := range idx.Sessions {
+			if r.SessionID == sessionID {
+				key = k
+				break
+			}
+		}
+	} else {
+		key = byTask(idx, task)
+	}
+	r := idx.Sessions[key]
+	if r == nil || r.EndedAt != nil {
+		return Record{}, false, nil
+	}
+	if key != task && held != nil && held(key) {
 		return Record{}, false, nil
 	}
 	now := time.Now().UTC()
+	if key == task {
+		addMeta(r, m)
+	}
 	r.Status, r.EndedAt, r.UpdatedAt = status, &now, now
 	return *r, true, s.save(ws, idx)
+}
+
+// SetStatus records that task's conversation is running or idle now, when
+// task holds it and it has not ended.
+func (s *Store) SetStatus(ws, task, status string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, err := s.load(ws)
+	if err != nil {
+		return err
+	}
+	r := idx.Sessions[task]
+	if r == nil || r.EndedAt != nil || r.Status == status {
+		return nil
+	}
+	r.Status, r.UpdatedAt = status, time.Now().UTC()
+	return s.save(ws, idx)
 }
 
 // Lookup finds the record of a task (by task id) or of a repository
@@ -309,17 +572,24 @@ func (s *Store) Lookup(ws, task, sessionID string) (Record, bool) {
 		return Record{}, false
 	}
 	if task != "" {
-		if r := idx.Sessions[task]; r != nil {
+		if r := idx.Sessions[byTask(idx, task)]; r != nil {
 			return *r, true
 		}
 		return Record{}, false
 	}
-	for _, r := range idx.Sessions {
-		if r.SessionID == sessionID {
-			return *r, true
-		}
+	if r := idx.bySessionID(sessionID); r != nil {
+		return *r, true
 	}
 	return Record{}, false
+}
+
+func (idx *index) bySessionID(sessionID string) *Record {
+	for _, r := range idx.Sessions {
+		if r.SessionID == sessionID {
+			return r
+		}
+	}
+	return nil
 }
 
 // List returns a workspace's conversations, those updated at or after
@@ -346,6 +616,30 @@ func (s *Store) List(ws string, since time.Time) ([]Record, error) {
 func (s *Store) Read(ws, sessionID string, from, limit, maxBytes int) ([]json.RawMessage, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.read(ws, sessionID, from, limit, maxBytes, -1)
+}
+
+// ReadPage returns the manifest and an event page from the same committed
+// index snapshot. A log tail whose index write failed is not yet visible.
+func (s *Store) ReadPage(ws, sessionID string, from, limit, maxBytes int) (Record, bool, []json.RawMessage, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, err := s.load(ws)
+	if err != nil {
+		return Record{}, false, nil, false, err
+	}
+	r := idx.bySessionID(sessionID)
+	if r == nil {
+		return Record{}, false, nil, false, nil
+	}
+	page, more, err := s.read(ws, sessionID, from, limit, maxBytes, r.Seq)
+	return *r, true, page, more, err
+}
+
+func (s *Store) read(ws, sessionID string, from, limit, maxBytes, lastSeq int) ([]json.RawMessage, bool, error) {
+	if lastSeq >= 0 && from > lastSeq {
+		return nil, false, nil
+	}
 	f, err := os.Open(filepath.Join(s.wsDir(ws), safe(sessionID)+".jsonl"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
@@ -360,11 +654,23 @@ func (s *Store) Read(ws, sessionID string, from, limit, maxBytes int) ([]json.Ra
 	size := 0
 	for sc.Scan() {
 		line := sc.Bytes()
-		var head struct {
-			Seq int `json:"seq"`
-		}
+		var head logHeader
 		if json.Unmarshal(line, &head) != nil || head.Seq < from {
 			continue
+		}
+		if lastSeq >= 0 && head.Seq > lastSeq {
+			break
+		}
+		if head.Mark != nil {
+			var event map[string]json.RawMessage
+			if err := json.Unmarshal(line, &event); err != nil {
+				return nil, false, err
+			}
+			delete(event, "_entry")
+			line, err = json.Marshal(event)
+			if err != nil {
+				return nil, false, err
+			}
 		}
 		if len(out) >= limit || (len(out) > 0 && size+len(line) > maxBytes) {
 			return out, true, nil
@@ -391,8 +697,8 @@ func (s *Store) Remove(ws string) error {
 // reconcile makes r's seq follow its ledger once per process: the ledger
 // is written before the index, so a crash between the two leaves events the
 // index does not count. Their seqs are taken over (never handed out twice);
-// a torn last line is cut off. The entries those events carried may be
-// exported again, as new events: a copy, never a lost or reused seq.
+// a torn last line is cut off. New events carry the entry checkpoints
+// needed to make retries idempotent, including revisions.
 func (s *Store) reconcile(ws string, r *Record) error {
 	key := ws + "\x00" + r.SessionID
 	if s.checked[key] {
@@ -412,11 +718,19 @@ func (s *Store) reconcile(ws string, r *Record) error {
 		if nl < 0 {
 			break // no newline: a torn write
 		}
-		var head struct {
-			Seq int `json:"seq"`
-		}
+		var head logHeader
 		if json.Unmarshal(b[off:off+nl], &head) == nil {
 			last = max(last, head.Seq)
+			if mark := head.Mark; head.Seq > r.Seq && mark != nil && mark.Task == r.Task && mark.Index >= 0 {
+				for len(r.Hashes) <= mark.Index {
+					r.Hashes, r.EntrySeq = append(r.Hashes, ""), append(r.EntrySeq, 0)
+				}
+				r.Hashes[mark.Index] = mark.Hash
+				r.EntrySeq[mark.Index] = head.Seq
+				if head.Ref != nil {
+					r.EntrySeq[mark.Index] = *head.Ref
+				}
+			}
 		}
 		// A whole line that does not parse is kept (Read skips it); only
 		// what follows the last newline is a torn write.

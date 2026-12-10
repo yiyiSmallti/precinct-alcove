@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,13 +69,35 @@ func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string,
 		}
 		return false, kind, nil
 	}
-	if g, ok := a.grantFor(plugin, session); ok && w.OwnerName() == workspace.Personal && g.Workspace == wsID {
+	if g, ok := a.grantFor(plugin, session); ok && g.Workspace == wsID && (w.OwnerName() == workspace.Personal || a.orgCodeHand(plugin)) {
 		if meta, ok := a.Tasks.Get(wsID, session); ok {
 			return true, meta.RuntimeKind(), nil
 		}
 		return true, alrt.NormalizeKind(g.Runtime), nil
 	}
 	return false, "", fmt.Errorf("%w: workspace %s does not belong to %s", sidecar.ErrNotPermitted, wsID, plugin)
+}
+
+// orgCodeHand reports whether plugin is the hand of this device's coding
+// bot's organisation instance (ADR 0011 C5): its card's task runs in the
+// organisation's repository workspace.
+func (a *App) orgCodeHand(plugin string) bool {
+	home, bot, ok := splitHandPlugin(plugin)
+	return ok && bot == OrgCodeID && home == a.Identity.ID
+}
+
+// grantedOwner is the route a granted task of plugin runs on in wsID: none
+// (the person's) in their own workspaces; the owning organisation plugin's
+// for the coding bot's organisation instance, so its executors reach the
+// model only through the organisation's gateway.
+func (a *App) grantedOwner(plugin, wsID string) string {
+	if !a.orgCodeHand(plugin) {
+		return ""
+	}
+	if w, err := a.Workspaces.Find(wsID); err == nil && w.OwnerName() != workspace.Personal {
+		return w.OwnerName()
+	}
+	return ""
 }
 
 // promptForPlugin queues text on the plugin's session in its workspace,
@@ -136,7 +159,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	}
 	// A detach between the check above and the open gives a runtime on
 	// another route: never send the plugin's task there.
-	if granted && p.Spec.Owner != "" || !granted && p.Spec.Owner != plugin {
+	if granted && p.Spec.Owner != a.grantedOwner(plugin, wsID) || !granted && p.Spec.Owner != plugin {
 		return "", fmt.Errorf("%w: workspace %s no longer belongs to %s", sidecar.ErrNotPermitted, wsID, plugin)
 	}
 	a.sessions.mu.Lock()
@@ -153,7 +176,19 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		// created by the prompt.
 		p.Resume(ctx, sessionID)
 	}
-	msg, err := p.PromptText(ctx, sessionID, entry.prompt)
+	// Only the acceptance is waited for, and not forever: callers may
+	// hold a card's or a task's lock meanwhile.
+	pctx, cancel := context.WithTimeout(ctx, a.promptAckWait())
+	msg, err := a.promptTask(pctx, p, wsID, sessionID, entry.prompt)
+	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
+	cancel()
+	if timedOut {
+		// The runtime may still run the prompt it never accepted: the
+		// queue slot (this folder's turn) is let go only once it cannot,
+		// so the wedged runtime is stopped first.
+		_ = p.Stop(0)
+		return "", fmt.Errorf("运行时在 %s 内没有接下这条消息，已停下它", humanWait(a.promptAckWait()))
+	}
 	if err != nil {
 		return "", err
 	}
@@ -407,6 +442,10 @@ func (a *App) RuntimeWorkspace(runtimeID string) string {
 	defer a.lifeMu.Unlock()
 	if l := a.life[runtimeID]; l != nil && !l.closed {
 		return l.ws.ID
+	}
+	// A terminal session the resident host runs (HostTerminals).
+	if ht, ok := a.Terminals.(*HostTerminals); ok && strings.HasPrefix(runtimeID, "terminal:") {
+		return ht.Workspace(runtimeID)
 	}
 	return ""
 }

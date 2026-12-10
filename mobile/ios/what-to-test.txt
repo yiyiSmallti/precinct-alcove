@@ -1,0 +1,1 @@
+AlcoveGO 是 Alcove 桌面端的手机遥控端。在 Mac 上打开 Alcove，用手机扫码配对后，可以在手机上和 Index 及其他助手对话、查看项目和待办，并远程操作 Shell 终端。请重点试试配对、发消息和终端输入，遇到问题直接在 TestFlight 里截图反馈。

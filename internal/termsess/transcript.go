@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -30,9 +31,35 @@ func Title(program string) string {
 		return "Claude Code"
 	case Codex:
 		return "Codex"
+	case Shell, "":
+		return "终端"
 	}
-	return "终端"
+	titlesMu.RLock()
+	t, ok := titles[program]
+	titlesMu.RUnlock()
+	if ok {
+		return t
+	}
+	return program
 }
+
+var (
+	titlesMu sync.RWMutex
+	titles   = map[string]string{}
+)
+
+// RegisterTitle names another agent a terminal session may run (the agent
+// page's catalog).
+func RegisterTitle(program, title string) {
+	titlesMu.Lock()
+	titles[program] = title
+	titlesMu.Unlock()
+}
+
+// Rich reports whether Alcove reads program's transcript and hooks, and so
+// draws its conversation view: Claude Code and Codex. Any other agent
+// runs in the terminal view alone, as the login shell does.
+func Rich(program string) bool { return program == Claude || program == Codex }
 
 // Conversation is a transcript folded into the conversation's entries. Feed
 // it the transcript's lines in order; it is not safe for concurrent use.
@@ -57,14 +84,15 @@ type Conversation struct {
 	// version reads or knowingly skips.
 	Lines, Typed, Known int
 
-	tools map[string]*events.Entry // by call id
-	agent *events.Entry            // claude's subagent call whose sidechain lines come
-	n     int
+	tools        map[string]*events.Entry // by call id
+	toolOutcomes map[string]string        // structured non-execution outcomes by call id
+	agent        *events.Entry            // claude's subagent call whose sidechain lines come
+	n            int
 }
 
 // NewConversation returns an empty conversation of program's transcript.
 func NewConversation(program string) *Conversation {
-	return &Conversation{Program: program, tools: map[string]*events.Entry{}}
+	return &Conversation{Program: program, tools: map[string]*events.Entry{}, toolOutcomes: map[string]string{}}
 }
 
 // Unreadable reports whether the transcript is not one this version reads:
@@ -75,6 +103,25 @@ func (c *Conversation) Unreadable() bool { return c.Lines >= 3 && c.Typed == 0 }
 
 // Call is the tool call with id, or nil.
 func (c *Conversation) Call(id string) *events.Entry { return c.tools[id] }
+
+// PermissionOutcome reports the outcome of a delegated approval once the
+// transcript identifies its result. A command that ran can still fail.
+func (c *Conversation) PermissionOutcome(id string) string {
+	call := c.Call(id)
+	if call == nil {
+		return ""
+	}
+	if outcome := c.toolOutcomes[id]; outcome != "" {
+		return outcome
+	}
+	if !call.Done {
+		return ""
+	}
+	if call.IsError && call.Result == InterruptedResult {
+		return "unknown"
+	}
+	return "allow"
+}
 
 func (c *Conversation) add(e *events.Entry) *events.Entry {
 	c.n++
@@ -135,6 +182,7 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 	}
 	var l struct {
 		SessionID        string `json:"sessionId"`
+		ToolDenialKind   string `json:"toolDenialKind"`
 		IsSidechain      bool   `json:"isSidechain"`
 		IsMeta           bool   `json:"isMeta"`
 		IsCompactSummary bool   `json:"isCompactSummary"`
@@ -206,6 +254,13 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 			case "tool_result":
 				if t := c.tools[b.ToolUseID]; t != nil {
 					t.Result, t.IsError, t.Done = claudeResult(b.Content), b.IsError, true
+					if b.IsError && l.ToolDenialKind != "" {
+						if l.ToolDenialKind == "user-rejected" {
+							c.toolOutcomes[b.ToolUseID] = "deny"
+						} else {
+							c.toolOutcomes[b.ToolUseID] = "unknown"
+						}
+					}
 					if t.Agent != "" {
 						t.AgentStatus, t.AgentResult = "ok", t.Result
 						if b.IsError {
@@ -389,6 +444,7 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		Arguments string          `json:"arguments"`
 		Input     string          `json:"input"`
 		CallID    string          `json:"call_id"`
+		Status    string          `json:"status"`
 		Output    json.RawMessage `json:"output"`
 		Message   string          `json:"message"`
 		Reason    string          `json:"reason"`
@@ -412,6 +468,11 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		switch p.Type {
 		case "user_message":
 			return c.codexUser(p.Message)
+		case "exec_command_end", "patch_apply_end":
+			if p.CallID != "" && p.Status == "declined" {
+				c.toolOutcomes[p.CallID] = "deny"
+				return true
+			}
 		case "task_started":
 			c.Running = true
 			return true

@@ -88,6 +88,9 @@ type ProviderInfo struct {
 
 // Manager starts runtimes on demand and keeps at most one per Key.
 type Manager struct {
+	// Ledger records the runtime processes running, for the next start to
+	// end the ones a crash left behind; nil keeps none.
+	Ledger         *Ledger
 	Node           string
 	DataDir        string
 	IndexBin       string
@@ -303,7 +306,8 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				// or cut off is waited out below, as reuse refuses it.
 				routeChanged := p.Spec.RouteGeneration != spec.RouteGeneration
 				packagesChanged := p.Spec.Mode != "native" && hostPluginPackages(p.Spec.HostEnv) != hostPluginPackages(spec.HostEnv)
-				if (routeChanged || packagesChanged || p.Spec.ReadOnly != spec.ReadOnly) && p.alive() {
+				capChanged := p.Spec.PermissionMax != spec.PermissionMax
+				if (routeChanged || packagesChanged || capChanged || p.Spec.ReadOnly != spec.ReadOnly) && p.alive() {
 					p.mu.Lock()
 					if len(p.busy) != 0 || p.held || p.prompting != 0 {
 						p.mu.Unlock()
@@ -316,6 +320,9 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 						}
 						if packagesChanged {
 							return nil, errors.New("工作区插件包已变更，请在当前任务结束并关闭占用运行时的页面后重试")
+						}
+						if capChanged && p.Spec.ReadOnly == spec.ReadOnly {
+							return nil, errors.New("组织的权限上限已变更，请在当前任务结束并关闭占用运行时的页面后重试")
 						}
 						return nil, errors.New("工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试")
 					}
@@ -376,7 +383,12 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			spec.Node = m.Node
 			spec.DataDir = m.DataDir
 			spec.RuntimeModules = m.RuntimeModules
+			startedPid := 0
+			spec.OnStarted = func(pid int) { startedPid = pid; m.Ledger.Started(pid, spec.Command) }
 			p, err := Launch(ctx, spec)
+			if err != nil && startedPid > 0 {
+				m.Ledger.Ended(startedPid)
+			}
 			var revoked, stopped bool
 			m.mu.Lock()
 			stopped = st.stopped
@@ -385,6 +397,9 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					if _, ok := m.providers[spec.Kind]; !ok {
 						revoked = true
 					}
+				}
+				if pid := p.Pid(); pid > 0 {
+					go func() { <-p.Exited(); m.Ledger.Ended(pid) }()
 				}
 				if !revoked && !stopped {
 					m.procs[k] = p

@@ -153,6 +153,22 @@ type Store struct {
 
 func secretKey(id string) string { return "credential/" + id }
 
+// noKey is what a custom endpoint saved without a key (a local gateway
+// that checks none) is given: SDKs refuse an empty key.
+const noKey = "alcove-no-key"
+
+// keyOf reads credential c's key. A custom endpoint may have none stored.
+func (s *Store) keyOf(c Credential) (string, error) {
+	v, err := s.Secrets.Get(secretKey(c.ID))
+	switch {
+	case errors.Is(err, ErrNotFound) && c.Provider == Custom:
+		return noKey, nil
+	case err != nil:
+		return "", fmt.Errorf("read key for %s: %w", c.Label, err)
+	}
+	return string(v), nil
+}
+
 // Add stores a new credential of a listed provider. The key goes to the
 // secret store first, so a record never points at a missing key.
 func (s *Store) Add(label, provider, baseURL, key, model string) (*Credential, error) {
@@ -184,7 +200,8 @@ func (s *Store) AddCustom(label, baseURL, api, key, model string) (*Credential, 
 }
 
 func (s *Store) add(c Credential, key string) (*Credential, error) {
-	if strings.TrimSpace(key) == "" {
+	key = strings.TrimSpace(key)
+	if key == "" && c.Provider != Custom {
 		return nil, errors.New("key is empty")
 	}
 	if c.BaseURL != "" {
@@ -202,8 +219,10 @@ func (s *Store) add(c Credential, key string) (*Credential, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Secrets.Set(secretKey(c.ID), []byte(key)); err != nil {
-		return nil, fmt.Errorf("store key: %w", err)
+	if key != "" {
+		if err := s.Secrets.Set(secretKey(c.ID), []byte(key)); err != nil {
+			return nil, fmt.Errorf("store key: %w", err)
+		}
 	}
 	all = append(all, c)
 	if err := fsutil.WriteJSON(s.Path, all, 0o600); err != nil {
@@ -307,11 +326,11 @@ func (s *Store) SearchKey(api string) (string, error) {
 
 // Key is the key of credential id.
 func (s *Store) Key(id string) (string, error) {
-	v, err := s.Secrets.Get(secretKey(id))
+	c, err := s.Get(id)
 	if err != nil {
 		return "", err
 	}
-	return string(v), nil
+	return s.keyOf(c)
 }
 
 // SearchEndpoint is the Anthropic Messages address (with /v1; /messages
@@ -517,11 +536,11 @@ func (s *Store) LaunchEnv(id string) (provider, model string, env []string, err 
 			continue
 		}
 		p, _ := ProviderOf(c.Provider)
-		key, err := s.Secrets.Get(secretKey(id))
+		key, err := s.keyOf(c)
 		if err != nil {
-			return "", "", nil, fmt.Errorf("read key for %s: %w", c.Label, err)
+			return "", "", nil, err
 		}
-		env = []string{p.KeyEnv + "=" + string(key)}
+		env = []string{p.KeyEnv + "=" + key}
 		if c.BaseURL != "" {
 			env = append(env, p.BaseEnv+"="+c.BaseURL)
 		}

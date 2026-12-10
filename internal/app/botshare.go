@@ -58,7 +58,7 @@ const OrgCodeID = orgKey + "code"
 const MaxOrgPackage = 512 << 10
 
 // OrgCodeName is how the board names it.
-const OrgCodeName = "编码（组织）"
+const OrgCodeName = "Mason（组织）"
 
 // botPolicy is the policy's alcove_bots, read each time.
 type botPolicy struct {
@@ -73,6 +73,11 @@ type botPolicy struct {
 	// own (bots run only on the member's own devices).
 	OrgID      string
 	DevicesOwn bool
+	// OrgUserID is the member this device belongs to; ClaimKeys check the
+	// member claims of the member's other devices (_snapshot.member_claim_keys,
+	// orgclaim.go).
+	OrgUserID string
+	ClaimKeys []ed25519.PublicKey
 	// Problem is why the organisation's bots did not come with the policy
 	// (alcove_bots.bots_error, set by the cloister plugin when they did not
 	// fit the policy's 1 MiB).
@@ -98,7 +103,9 @@ func (a *App) botPolicy() botPolicy {
 	}
 	var pol struct {
 		Snapshot struct {
-			OrgID string `json:"org_id"`
+			OrgID     string   `json:"org_id"`
+			OrgUserID string   `json:"org_user_id"`
+			ClaimKeys []string `json:"member_claim_keys"`
 		} `json:"_snapshot"`
 		Bots struct {
 			Enabled *bool         `json:"enabled"`
@@ -114,7 +121,12 @@ func (a *App) botPolicy() botPolicy {
 	if err := json.Unmarshal(raw, &pol); err != nil {
 		return botPolicy{Member: true, Broken: true}
 	}
-	out.Member, out.OrgID = pol.Snapshot.OrgID != "", pol.Snapshot.OrgID
+	out.Member, out.OrgID, out.OrgUserID = pol.Snapshot.OrgID != "", pol.Snapshot.OrgID, pol.Snapshot.OrgUserID
+	for _, k := range pol.Snapshot.ClaimKeys {
+		if pk, err := base64.StdEncoding.DecodeString(k); err == nil && len(pk) == ed25519.PublicKeySize {
+			out.ClaimKeys = append(out.ClaimKeys, ed25519.PublicKey(pk))
+		}
+	}
 	// enabled: false stops the member's own brains (self-made and imported
 	// bots, and importing more); the organisation's bots are not those.
 	if pol.Bots.Enabled != nil && !*pol.Bots.Enabled {

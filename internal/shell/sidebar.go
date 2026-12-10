@@ -73,7 +73,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 				ic.TextColor(pal.waiting)
 			}
 			ui.Text(c, "等你处理").FontSize(13).Grow(1)
-			countBadge(c, pal.waiting, n)
+			countTag(c, pal.waiting, n)
 		}) {
 			s.page = PageWaiting
 		}
@@ -91,28 +91,17 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			if listRow(c, pal, n.page, n.title, s.page == n.page, func() {
 				ui.Icon(c, n.icon).Size(15, 15).TextColor(t.TextMuted)
 				ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-				unreadBadge(c, pal, unread)
+				unreadTag(c, pal, unread)
 			}) {
 				s.page = n.page
-			}
-		}
-		if as := s.assistants(); len(as) > 0 {
-			sectionLabel(c, "助手")
-			for _, n := range as {
-				// The assistant's own pages belong to it too.
-				own := s.page == n.page || strings.HasPrefix(s.page, pageView+strings.TrimPrefix(n.page, pageInbox)+"#")
-				if listRow(c, pal, n.page, n.title, own, func() {
-					avatar(c, n.avatar, 20)
-					ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-					unreadBadge(c, pal, s.unread(strings.TrimPrefix(n.page, pageInbox)))
-				}) {
-					s.page = n.page
-				}
 			}
 		}
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(0, 10, 12).Gap(1).Children(func() {
+			// The contacts scroll with the workspaces: imported and
+			// paired bots can be many.
+			s.assistantSection(c, pal)
 			s.workspaceTree(c, pal)
 			s.recentList(c, pal)
 		})
@@ -127,7 +116,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			ui.Icon(c, icGear).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "设置").FontSize(13).SingleLine().Grow(1).MinWidth(0)
 			if asking {
-				countBadge(c, pal.waiting, 1)
+				countTag(c, pal.waiting, 1)
 			}
 		}) {
 			s.page = PageSettings
@@ -227,6 +216,25 @@ func activity(v *wsView) (running, waiting int) {
 	return running, waiting
 }
 
+// indexWork counts Index's own work: the tasks she runs that are at work,
+// and those waiting on the user.
+func (s *Shell) indexWork() (running, waiting int) {
+	for _, v := range s.views {
+		for _, tk := range v.tasks {
+			if !onIndex(tk) {
+				continue
+			}
+			switch {
+			case v.waiting(tk):
+				waiting++
+			case tk.session.Running() || tk.starting:
+				running++
+			}
+		}
+	}
+	return running, waiting
+}
+
 // treeOpen reports whether a workspace lists its tasks.
 func (s *Shell) treeOpen(v *wsView) bool {
 	if open, ok := s.wsOpen[v.ws.ID]; ok {
@@ -257,7 +265,7 @@ func (s *Shell) workspaceRow(c *ui.Context, pal *palette, v *wsView) {
 		case v.ws.Missing():
 			ui.Icon(c, icAlert).Size(13, 13).TextColor(t.Danger)
 		case waiting > 0:
-			countBadge(c, pal.waiting, waiting)
+			countTag(c, pal.waiting, waiting)
 		case running > 0 && !open:
 			stateMark(c, pal, markRun)
 		}
@@ -321,7 +329,7 @@ func (s *Shell) showAll(id string, all bool) {
 func (s *Shell) treeTasks(v *wsView, list []*taskView) (shown []*taskView, more int) {
 	var active, rest []*taskView
 	for _, tk := range list {
-		if tk.session.Running() || tk.starting || v.waiting(tk) {
+		if tk.meta.Pinned || tk.session.Running() || tk.starting || v.waiting(tk) {
 			active = append(active, tk)
 		} else {
 			rest = append(rest, tk)
@@ -398,6 +406,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	title := taskTitle(tk)
 	waiting := v.waiting(tk)
 	running := tk.session.Running() || tk.starting
+	renaming := s.renamingWS == v.ws.ID && s.renamingID == tk.meta.ID
 	r := ui.Row(c).Key(tk.meta.ID).Height(30).Padding(0, 8, 0, 18).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
 	switch {
 	case sel:
@@ -407,20 +416,138 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 	r.Children(func() {
 		s.taskGlyph(c, pal, v, tk)
+		if renaming {
+			in := ui.TextInput(c, &s.renameDraft).Height(24).Grow(1).MinWidth(0).Label("重命名会话")
+			if s.renameFocus {
+				in.AutoFocus()
+				s.renameFocus = false
+			}
+			switch {
+			case in.Submitted():
+				s.renameTask(v, tk, s.renameDraft)
+				s.renamingWS, s.renamingID = "", ""
+			case in.Shortcut(0, ui.KeyEscape):
+				s.renamingWS, s.renamingID = "", ""
+			}
+			return
+		}
 		txt := ui.Text(c, title).FontSize(13).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-		if !sel {
+		if tk.meta.Unread {
+			txt.FontWeight(600)
+		} else if !sel {
 			txt.TextColor(t.Text.Alpha(0.86))
 		}
+		if s.readOnly(tk) {
+			tag(c, pal, wordReadOnly)
+		}
+		if tk.meta.Pinned {
+			ui.Icon(c, icPin).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		}
+		if tk.meta.Unread {
+			ui.Box(c).Size(6, 6).Radius(3).Background(pal.running).Shrink(0)
+		}
+		logo := s.localAgent(tk) != ""
 		switch {
 		case waiting:
-			ui.Text(c, "待"+v.waitWord(tk)).FontSize(11).FontWeight(500).TextColor(pal.waiting).Shrink(0)
+			ui.Text(c, v.waitingStatus(tk).word).FontSize(11).FontWeight(500).TextColor(pal.waiting).Shrink(0)
+		case running && logo:
+			// The logo holds the glyph's place: the state goes here.
+			stateMark(c, pal, markRun)
 		case running:
+		case logo && (tk.err != "" || endedShort(tk.session) != nil && endedShort(tk.session).IsError):
+			stateMark(c, pal, markFail)
 		default:
 			ui.Text(c, when(tk.meta.UpdatedAt)).FontSize(11).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 		}
 	})
-	if r.Clicked() {
+	if !renaming {
+		r.PopoverMenu(func(m *ui.Menu) {
+			s.taskContextMenu(m, v, tk, sel)
+		})
+		if r.Clicked() {
+			s.openTask(v, tk.meta.ID)
+		}
+	}
+}
+
+// taskContextMenu populates the right-click menu of a session row in the left
+// sidebar (both workspace tasks and 最近会话), modeled after Codex's session menu.
+func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, sel bool) {
+	sess := tk.session
+	if m.Item("重命名").Chosen() {
+		s.renamingWS, s.renamingID = v.ws.ID, tk.meta.ID
+		s.renameDraft = taskTitle(tk)
+		s.renameFocus = true
+	}
+	pinLabel := "置顶"
+	if tk.meta.Pinned {
+		pinLabel = "取消置顶"
+	}
+	if m.Item(pinLabel).Chosen() {
+		s.setTaskPinned(v, tk, !tk.meta.Pinned)
+	}
+	unreadLabel := "标记为未读"
+	if tk.meta.Unread {
+		unreadLabel = "标记为已读"
+	}
+	if m.Item(unreadLabel).Chosen() {
+		s.setTaskUnread(v, tk, !tk.meta.Unread)
+	}
+
+	m.Separator()
+	if !sel && m.Item("打开会话").Chosen() {
 		s.openTask(v, tk.meta.ID)
+	}
+	if !tk.isTerminal() && sess.Running() && !tk.stopping && m.Item("停止任务").Chosen() {
+		s.stop(v, tk)
+	}
+	if tk.meta.Worktree != nil {
+		if m.Item("查看改动").Chosen() {
+			s.openTaskDiff(v.ws.ID, tk.meta.ID)
+		}
+		if !tk.isTerminal() {
+			busy := sess.Running() || tk.merging
+			if m.Item("合并到工作区").Disabled(busy).Chosen() {
+				s.mergeTask(v, tk)
+			}
+		}
+	} else if !tk.isTerminal() && s.App != nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
+		if m.Item("查看改动").Chosen() {
+			s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
+		}
+	}
+	if s.handoverBlocked(v, tk) == "" && m.Item("在终端里打开").Chosen() {
+		s.openInTerminal(v, tk)
+	}
+	dir := taskDir(v, tk)
+	if s.Reveal != nil && dir != "" && m.Item("在文件夹中显示").Chosen() {
+		go s.Reveal(dir)
+	}
+	m.Submenu("复制", func(sub *ui.Menu) {
+		if sub.Item("复制标题").Chosen() {
+			s.copyText(taskTitle(tk))
+		}
+		if sub.Item("复制会话 ID").Chosen() {
+			s.copyText(tk.meta.ID)
+		}
+		if dir != "" && sub.Item("复制目录路径").Chosen() {
+			s.copyText(dir)
+		}
+	})
+
+	m.Separator()
+	removeDisabled := sess.Running()
+	if tk.isTerminal() && tk.term != nil {
+		removeDisabled = tk.term.term != nil
+	}
+	if m.Item("从列表移除").Disabled(removeDisabled).Chosen() {
+		s.removeTask(v, tk)
+	}
+	if tk.confirmDiscard {
+		if m.Item("丢弃改动并删除").Disabled(sess.Running()).Chosen() {
+			tk.confirmDiscard = false
+			s.forgetDiscard(v, tk, true)
+		}
 	}
 }
 
@@ -428,7 +555,13 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 // running, failed, started by a plugin or the cloud bot, or at rest.
 func (s *Shell) taskGlyph(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	short := endedShort(tk.session)
-	ui.Row(c).Width(12).Justify(ui.Center).Shrink(0).Children(func() {
+	ui.Row(c).Width(14).Justify(ui.Center).Shrink(0).Children(func() {
+		if id := s.localAgent(tk); id != "" {
+			// The user's own agent (a terminal session's, a native
+			// runtime's): its logo; the state is at the row's end.
+			agentMark(c, id, 14)
+			return
+		}
 		switch {
 		case v.waiting(tk):
 			stateMark(c, pal, markWait)
@@ -484,4 +617,42 @@ func when(t time.Time) string {
 		return fmt.Sprintf("%d月%d日", t.Month(), t.Day())
 	}
 	return t.Format("2006-01-02")
+}
+
+// assistantSection is the sidebar's 助手: Index and the plugins'
+// assistants, then the other bots, under 新建 bot.
+func (s *Shell) assistantSection(c *ui.Context, pal *palette) {
+	as, others := s.assistants(), s.otherContacts()
+	if len(as)+len(others) > 0 {
+		// 新建 bot starts Loom's interview.
+		action := ""
+		if _, ok := s.maker(); ok {
+			action = "新建 bot"
+		}
+		if sectionHead(c, pal, "助手", icPlus, action) {
+			s.newBot()
+		}
+		for _, n := range as {
+			// The assistant's own pages belong to it too.
+			own := s.page == n.page || strings.HasPrefix(s.page, pageView+strings.TrimPrefix(n.page, pageInbox)+"#")
+			// Index's row counts her own tasks, as the bots' count their
+			// cards.
+			index := s.assistantPlugin() != "" && n.page == pageInbox+s.assistantPlugin()
+			if listRow(c, pal, n.page, n.title, own, func() {
+				avatar(c, n.avatar, 20)
+				ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
+				if index {
+					running, waiting := s.indexWork()
+					workTag(c, pal, running, waiting)
+				}
+				unreadTag(c, pal, s.unread(strings.TrimPrefix(n.page, pageInbox)))
+			}) {
+				s.page = n.page
+			}
+		}
+		// The other bots, by latest message (ADR 0012).
+		for _, ct := range others {
+			s.contactRow(c, pal, ct)
+		}
+	}
 }

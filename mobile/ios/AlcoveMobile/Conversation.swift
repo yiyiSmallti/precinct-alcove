@@ -14,6 +14,8 @@ struct NewTarget: Equatable {
     var workspace: String?
     /// Empty: the desktop's default runtime.
     var kind = ""
+    /// Empty: the desktop's default tier (Permission.tiers).
+    var permission = ""
 }
 
 /// One conversation on paper, live, with the composer to continue it.
@@ -38,7 +40,7 @@ struct ConversationScreen: View {
 
         Group {
             if isTerm && (showTerminal || forceTerminal) {
-                TerminalMirrorView(workspace: conversation.workspace, session: conversation.session, unreadable: unreadable.isEmpty ? nil : unreadable)
+                TerminalMirrorView(workspace: conversation.workspace, session: conversation.session, program: program, unreadable: unreadable.isEmpty ? nil : unreadable)
             } else if let transcript {
                 Conversation(transcript: transcript, agent: agent, isTerminal: isTerm, showTerminal: $showTerminal, draft: $draft, answering: $answering, onRepair: onRepair)
             } else {
@@ -48,6 +50,7 @@ struct ConversationScreen: View {
         .task {
             if transcript == nil { transcript = model.transcript(workspace: conversation.workspace, session: conversation.session) }
         }
+        .environment(\.chatAgent, model.task(conversation.workspace, conversation.session).map { model.contact(for: model.agentKey(conversation.workspace, $0)) })
     }
 
     /// Index, or the runtime / terminal program that runs this conversation.
@@ -72,6 +75,7 @@ private struct Conversation: View {
     @State private var atBottom = true
     /// Set by sending: the list keeps up with the reply until you scroll.
     @State private var following = false
+    @State private var resuming = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -115,16 +119,47 @@ private struct Conversation: View {
                     }
                     if isTerminal, termInfo?.needsTerminal == true {
                         let detail = (termInfo?.why ?? "").isEmpty ? nil : termInfo?.why
-                        Banner(tone: .waiting, text: "需要在电脑终端里操作", detail: detail) {
-                            Button("看终端画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                        // The program waits on a key in its terminal ("press
+                        // Enter to continue", a dialog to leave): the keys it
+                        // most often wants are here, the screen a tap away.
+                        let canKey = model.online && !model.readOnly
+                        Banner(tone: .waiting, text: canKey ? "程序在终端里等你按键" : "需要在电脑终端里操作", detail: detail) {
+                            HStack(spacing: 8) {
+                                if canKey {
+                                    Button("回车") {
+                                        model.typeIntoTerminal(workspace: transcript.workspaceID, session: transcript.sessionID, TerminalKey.enter.bytes)
+                                    }
+                                    .buttonStyle(.pc(.primary))
+                                    Button("Esc") {
+                                        model.typeIntoTerminal(workspace: transcript.workspaceID, session: transcript.sessionID, TerminalKey.escape.bytes)
+                                    }
+                                    .buttonStyle(.pc(.secondary))
+                                }
+                                Button("看终端画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                            }
                         }
                     }
                     if isTerminal, !termAlive {
                         let code = taskMeta?.terminal?.exitCode ?? 0
-                        let msg = code > 0 ? "程序已退出（退出码 \(code)），可在电脑上点「继续」重开。" : "程序已退出，可在电脑上点「继续」重开。"
+                        let canResume = model.online && !model.readOnly
+                        let how = canResume ? "点「继续」重开。" : "可在电脑上点「继续」重开。"
+                        let msg = code > 0 ? "程序已退出（退出码 \(code)），\(how)" : "程序已退出，\(how)"
                         Banner(tone: .quiet, text: msg) {
-                            if termInfo?.hasHistory == true {
-                                Button("看最后画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                            HStack(spacing: 8) {
+                                if canResume {
+                                    Button(resuming ? "正在重开…" : "继续") {
+                                        resuming = true
+                                        Task {
+                                            await model.resumeTerminal(workspace: transcript.workspaceID, session: transcript.sessionID)
+                                            resuming = false
+                                        }
+                                    }
+                                    .buttonStyle(.pc(.primary))
+                                    .disabled(resuming)
+                                }
+                                if termInfo?.hasHistory == true {
+                                    Button("看最后画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                                }
                             }
                         }
                     }
@@ -143,6 +178,7 @@ private struct Conversation: View {
             }
             .modifier(ChatAnchor())
             .scrollDismissesKeyboard(.interactively)
+            .accessibilityIdentifier("transcript")
             .onChange(of: tailKey(approvals.count + questions.count)) {
                 guard atBottom || following else { return }
                 // After the new rows are laid out, or the end moves on
@@ -223,6 +259,22 @@ private struct ConversationIntro: View {
                     .frame(height: 20)
                     .background(Pc.btn, in: Capsule())
                 }
+                // The task's mode when it is not the usual one, as the
+                // desktop's top bar says it.
+                if let t, !isTerminal, Permission.norm(t.permission) != Permission.workspace {
+                    let cur = Permission.norm(t.permission)
+                    HStack(spacing: 3) {
+                        Image(systemName: Permission.icon(cur)).font(.system(size: 10, weight: .semibold))
+                        Text(Permission.label(cur))
+                    }
+                    .font(.caption)
+                    .foregroundStyle(cur == Permission.full ? Pc.danger : Pc.ink3)
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(Pc.btn, in: Capsule())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("task-mode")
+                }
                 if let b = t?.worktree?.branch, !b.isEmpty {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold))
@@ -254,6 +306,8 @@ private struct ConversationIntro: View {
 
 /// While the turn runs: what she is doing right now.
 private struct LiveLine: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.chatAgent) private var chatAgent
     var rows: [TranscriptRow]
     var agent: String
 
@@ -262,7 +316,8 @@ private struct LiveLine: View {
         let streaming = rows.last?.streaming == true && rows.last?.kind == .assistant
         if !streaming {
             HStack(spacing: 8) {
-                IndexMark(phase: .working, size: 22).padding(.leading, -3)
+                AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 20)
+                Spinner(size: 12)
                 Text(line(busy)).font(.footnote).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)
             }
             .transition(.opacity)
@@ -275,7 +330,7 @@ private struct LiveLine: View {
         }
         if !b.agent.isEmpty { return "子代理 \(b.agent) 在做事…" }
         let v = ToolVerb.of(b.toolName)
-        let what = ToolArgs.summary(b.args)
+        let what = ToolArgs.summary(b.args, tool: b.toolName)
         return what.isEmpty ? "正在\(v.verb)…" : "正在\(v.verb)：\(what)"
     }
 }
@@ -301,28 +356,16 @@ struct Composer: View {
 
     var body: some View {
         Group {
-            if case .new(let target) = mode {
-                VStack(alignment: .leading, spacing: 12) {
-                    field.padding(.horizontal, 6).padding(.top, 6)
-                    HStack(spacing: 6) {
-                        WhereChip(target: target)
-                        if model.providers.count > 1 { WhoChip(target: target) }
-                        if !model.credentials.isEmpty { RunChip() }
-                        Spacer(minLength: 0)
-                        action
-                    }
-                }
-                .padding(10)
-            } else {
-                HStack(alignment: .bottom, spacing: 8) {
-                    if !isTerminalFollow, !model.credentials.isEmpty { RunButton() }
-                    field.padding(.vertical, 7)
-                    action
-                }
-                .padding(.leading, (!isTerminalFollow && !model.credentials.isEmpty) ? 8 : 16)
-                .padding(.trailing, 8)
-                .padding(.vertical, 8)
+            HStack(alignment: .bottom, spacing: 8) {
+                // A new conversation goes out with the desktop's defaults;
+                // where, who, the mode and the model wait behind one button.
+                if case .new(let target) = mode, !model.readOnly { NewOptionsButton(target: target) }
+                field.padding(.vertical, 7)
+                action
             }
+            .padding(.leading, isNew && !model.readOnly ? 8 : 16)
+            .padding(.trailing, 8)
+            .padding(.vertical, 8)
         }
         .background {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -347,15 +390,13 @@ struct Composer: View {
         }
     }
 
-    private var isTerminalFollow: Bool {
-        if case .follow(let t) = mode {
-            return model.isTerminal(t.workspaceID, t.sessionID)
+    /// Why the conversation takes no message now, nil when it does.
+    private var blockReason: String? {
+        guard case .follow(let t) = mode else { return nil }
+        if model.task(t.workspaceID, t.sessionID)?.isHandedOff == true {
+            return "已经切换给别的 Agent 接着做，这里不再接收输入"
         }
-        return false
-    }
-
-    private var terminalBlockReason: String? {
-        guard case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) else { return nil }
+        guard model.isTerminal(t.workspaceID, t.sessionID) else { return nil }
         let info = model.terminalInfo(t.sessionID)
         let meta = model.task(t.workspaceID, t.sessionID)?.terminal
         if info?.alive == false || (info == nil && meta?.exited == true) {
@@ -370,14 +411,14 @@ struct Composer: View {
         return nil
     }
 
-    private var canWrite: Bool { model.online && !model.readOnly && terminalBlockReason == nil }
+    private var canWrite: Bool { model.online && !model.readOnly && blockReason == nil }
 
     private var isNew: Bool { if case .new = mode { return true } else { return false } }
 
     private var field: some View {
         TextField(placeholder, text: $draft, axis: .vertical)
             .font(.body)
-            .lineLimit(isNew ? 2...6 : 1...6)
+            .lineLimit(1...6)
             .focused(focused)
             .disabled(!canWrite)
             .accessibilityIdentifier("composer")
@@ -426,8 +467,11 @@ struct Composer: View {
     private var placeholder: String {
         if model.readOnly { return "这部手机只有只读权限" }
         if !model.online { return "连上电脑后才能发送" }
-        if let why = terminalBlockReason { return why }
-        if case .new = mode { return "描述要做的事…" }
+        if let why = blockReason { return why }
+        if case .new(let target) = mode {
+            let kind = target.wrappedValue.kind
+            return "给 \(model.runsOnIndex(kind) ? model.agentName : model.runtimeTitle(kind)) 发消息…"
+        }
         if case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) {
             return "发给 \(model.terminalTitle(t.workspaceID, t.sessionID))…"
         }
@@ -451,7 +495,9 @@ struct Composer: View {
                 case .new(let target):
                     guard let ws = target.wrappedValue.workspace ?? model.scratchID ?? model.workspaces.first?.id else { break }
                     let kind = target.wrappedValue.kind
-                    let sid = try await model.send(workspace: ws, session: nil, text: text, runtimeKind: kind.isEmpty ? nil : kind)
+                    let perm = target.wrappedValue.permission
+                    let sid = try await model.send(workspace: ws, session: nil, text: text, runtimeKind: kind.isEmpty ? nil : kind,
+                                                   permission: perm.isEmpty ? nil : perm)
                     clearSent()
                     if draft.isEmpty { focused.wrappedValue = false }
                     sent(ws, sid)
@@ -469,7 +515,7 @@ struct Composer: View {
 }
 
 /// Which folder a new conversation works in: 默认文件夹 or a project.
-private struct WhereChip: View {
+struct WhereChip: View {
     @Environment(AppModel.self) private var model
     @Binding var target: NewTarget
     @State private var creating = false
@@ -502,7 +548,7 @@ private struct WhereChip: View {
 }
 
 /// Who does a new conversation: the desktop's default or a chosen runtime.
-private struct WhoChip: View {
+struct WhoChip: View {
     @Environment(AppModel.self) private var model
     @Binding var target: NewTarget
 
@@ -521,9 +567,102 @@ private struct WhoChip: View {
     }
 }
 
-private struct ChipLabel: View {
+/// What a new conversation's executor may do without asking: the
+/// desktop's default or a tier picked here.
+struct ModeChip: View {
+    @Environment(AppModel.self) private var model
+    @Binding var target: NewTarget
+
+    var body: some View {
+        let def = model.defaultPermission
+        let cur = target.permission.isEmpty ? def : target.permission
+        ModeMenu(current: cur, options: Permission.options(index: model.runsOnIndex(target.kind)), defaultTier: def) { t in
+            target.permission = t == def ? "" : t
+        } face: {
+            ChipLabel(icon: Permission.icon(cur), text: Permission.label(cur), danger: cur == Permission.full)
+        }
+        .accessibilityLabel("权限：\(Permission.label(cur))")
+        .accessibilityIdentifier("task-permission")
+    }
+}
+
+/// The same for the conversation followed, as a round button beside its
+/// one-line composer; an Index session running takes it from its next
+/// tool call.
+struct ModeButton: View {
+    @Environment(AppModel.self) private var model
+    var workspace: String
+    var task: TaskMeta
+
+    var body: some View {
+        let cur = Permission.norm(task.permission)
+        let full = cur == Permission.full
+        ModeMenu(current: cur, options: Permission.options(index: task.isIndex), defaultTier: model.defaultPermission) { t in
+            UISelectionFeedbackGenerator().selectionChanged()
+            Task { await model.setPermission(workspace: workspace, task: task.id, to: t) }
+        } face: {
+            Image(systemName: Permission.icon(cur))
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(full ? Pc.danger : Pc.ink2)
+                .frame(width: 34, height: 34)
+                .background(full ? Pc.danger.opacity(0.12) : Pc.btn, in: Circle())
+        }
+        .disabled(!model.canTune)
+        .accessibilityLabel("权限：\(Permission.label(cur))")
+        .accessibilityIdentifier("mode-button")
+    }
+}
+
+/// The tiers to pick from (ADR 0018), Index's modes for her tasks;
+/// 完全放行 asks once more, as on the desktop.
+struct ModeMenu<Face: View>: View {
+    var current: String
+    var options: [String]
+    var defaultTier: String
+    var pick: (String) -> Void
+    @ViewBuilder var face: Face
+    @State private var confirmingFull = false
+
+    var body: some View {
+        Menu {
+            Picker("权限", selection: Binding(get: { current }, set: { t in
+                guard t != current else { return }
+                if t == Permission.full { confirmingFull = true } else { pick(t) }
+            })) {
+                ForEach(options, id: \.self) { t in
+                    Label(Permission.label(t) + (t == defaultTier ? "（默认）" : ""), systemImage: Permission.icon(t)).tag(t)
+                }
+            }
+        } label: {
+            face
+        }
+        .confirmationDialog("完全放行？", isPresented: $confirmingFull, titleVisibility: .visible) {
+            Button("完全放行", role: .destructive) { pick(Permission.full) }
+                .accessibilityIdentifier("mode-full-confirm")
+        } message: {
+            Text("执行者做什么都不再问你，直到你调回来。")
+        }
+    }
+}
+
+extension Permission {
+    /// The symbol a tier shows by.
+    static func icon(_ tier: String) -> String {
+        switch norm(tier) {
+        case readOnly: return "eye"
+        case plan: return "list.bullet.clipboard"
+        case ask: return "hand.raised"
+        case acceptEdits: return "pencil.line"
+        case full: return "exclamationmark.shield"
+        default: return "checkmark.shield"
+        }
+    }
+}
+
+struct ChipLabel: View {
     var icon: String
     var text: String
+    var danger = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -532,10 +671,10 @@ private struct ChipLabel: View {
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
         }
         .font(.footnote.weight(.medium))
-        .foregroundStyle(Pc.ink2)
+        .foregroundStyle(danger ? Pc.danger : Pc.ink2)
         .padding(.horizontal, 11)
         .frame(height: 32)
-        .background(Pc.btn, in: Capsule())
+        .background(danger ? Pc.danger.opacity(0.12) : Pc.btn, in: Capsule())
     }
 }
 

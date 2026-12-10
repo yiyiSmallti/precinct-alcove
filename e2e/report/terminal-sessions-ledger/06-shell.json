@@ -1,0 +1,61 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T15:41:26.244127Z",
+      "base": "11a46251b668643cce4f9003d75adfba44564d43",
+      "branch": "",
+      "files": [
+        {
+          "added": 1,
+          "binary": false,
+          "oldPath": "",
+          "path": "shell-late.txt",
+          "removed": 0,
+          "status": "added",
+          "text": "diff --git a/shell-late.txt b/shell-late.txt\nnew file mode 100644\n--- /dev/null\n+++ b/shell-late.txt\n@@ -0,0 +1,1 @@\n+LATE",
+          "tooBig": false
+        },
+        {
+          "added": 1,
+          "binary": false,
+          "oldPath": "",
+          "path": "shell-made.txt",
+          "removed": 0,
+          "status": "added",
+          "text": "diff --git a/shell-made.txt b/shell-made.txt\nnew file mode 100644\n--- /dev/null\n+++ b/shell-made.txt\n@@ -0,0 +1,1 @@\n+SCROLLBACK-MARK",
+          "tooBig": false
+        }
+      ],
+      "kind": "diff",
+      "reason": "end",
+      "seq": 1,
+      "type": "artifact",
+      "uncommitted": true
+    }
+  ],
+  "lastSeq": 1,
+  "manifest": {
+    "agentSessions": [],
+    "endedAt": "2026-12-09T15:41:26.259379Z",
+    "executor": "shell",
+    "id": "c105159e-1ce3-4a86-b576-dadbbfe90f37",
+    "kind": "shell",
+    "kinds": [
+      "shell"
+    ],
+    "mode": "local",
+    "runtime": "shell",
+    "startedAt": "2026-12-09T15:41:24.74485Z",
+    "status": "done",
+    "tasks": [
+      "term-8d4da10fb3f8258f"
+    ],
+    "title": "终端",
+    "workspace": "e2ae209b3048"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
 // PageWaiting gathers everything waiting on the user: approvals and
@@ -36,9 +38,69 @@ func (s *Shell) waitingCards() []waitingCard {
 	return out
 }
 
+// waitingPanel lists the panel's tasks that wait on a click of the user's:
+// to start (待确认) or a decision (a question, ADR 0016), with buttons.
+func (s *Shell) waitingPanel() []app.PanelTask {
+	if s.App == nil {
+		return nil
+	}
+	list := s.App.PanelTasks
+	if s.panelTasks != nil {
+		list = s.panelTasks
+	}
+	var out []app.PanelTask
+	for _, t := range list() {
+		if !t.Offline && len(t.Actions) > 0 && (t.State == "waiting" || t.State == "awaiting_start") {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// PanelTasksChanged tells the user (a system notification while the window
+// is not in front) of a panel task that newly waits on them. App calls it
+// wherever the panel changed, some of them on the UI thread with s.mu
+// held: the work is a goroutine's, which takes s.mu itself.
+func (s *Shell) PanelTasksChanged() { go s.notePanelTasks() }
+
+func (s *Shell) notePanelTasks() {
+	s.mu.Lock()
+	if s.panelSeen == nil {
+		s.panelSeen = map[string]bool{}
+	}
+	type note struct{ title, what, body string }
+	var fresh []note
+	now := map[string]bool{}
+	for _, t := range s.waitingPanel() {
+		key := t.Plugin + "\x00" + t.ID + "\x00" + t.State + "\x00" + t.Actions[0].ID
+		now[key] = true
+		if !s.panelSeen[key] {
+			what := "等你确认开工"
+			if t.State == "waiting" {
+				what = "等你做个决定"
+			}
+			// The title is read under s.mu: plugins and the SOUL change under it.
+			fresh = append(fresh, note{s.pluginTitle(t.Plugin), what, plainText(t.Title, 200)})
+		}
+	}
+	s.panelSeen = now
+	notify, active := s.Notify, s.Active
+	s.mu.Unlock()
+	if notify == nil || active != nil && active() {
+		return
+	}
+	for _, n := range fresh {
+		// A click opens 等你处理, where its buttons are (OpenInbox).
+		go notify(waitingNote, n.title, n.what, n.body)
+	}
+}
+
+// waitingNote is the "plugin" of the notifications that open 等你处理.
+const waitingNote = "alcove:waiting"
+
 // waitingTotal counts what waits on the user, for the sidebar.
 func (s *Shell) waitingTotal() int {
-	n := len(s.waitingCards()) + len(s.taskAsks)
+	n := len(s.waitingCards()) + len(s.taskAsks) + len(s.bots.drafts) + len(s.waitingPanel())
 	for _, v := range s.views {
 		for _, a := range v.approvals {
 			if !a.answered {
@@ -68,74 +130,151 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	n := s.waitingTotal()
 	if n == 0 {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icCheck, pal.done, "没有要你处理的事", "任务需要确认、提问，或助手和云端 bot 想在工作区里运行任务时，会出现在这里。", nil)
+			emptyState(c, icCheck, pal.done, "没有要你处理的事", "", nil)
 		})
 		return
 	}
-	pageColumn(c, pal, fmt.Sprintf("有 %d 件事等你处理", n), "任务要你确认或回答的事，以及助手和云端 bot 想在工作区里运行的任务。", func() {
-		for _, w := range s.workspaces {
-			v := s.views[w.ID]
-			if v == nil {
-				continue
-			}
-			for _, tk := range ordered(v) {
-				if tk.term == nil || !tk.term.needsTerminal {
-					continue
-				}
-				s.waitingContext(c, pal, v, tk.meta.ID, "term")
-				why := "需要在终端里操作"
-				if tk.term.why != "" {
-					why += "：" + clip(tk.term.why, 200)
-				}
-				noteBar(c, pal, icTerminal, why, "去终端", func() {
-					s.openTask(v, tk.meta.ID)
-					s.setTermView(v, tk, viewTerminal)
-				})
-			}
-			for _, a := range v.approvals {
-				if a.answered {
-					continue
-				}
-				s.waitingContext(c, pal, v, a.req.SessionID, a.req.RequestID)
-				s.approvalCard(c, pal, v, a)
-			}
-			for _, q := range v.questions {
-				if q.answered {
-					continue
-				}
-				s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
-				s.questionCard(c, pal, q)
+	// One group per kind of thing to do, the most pressing first: what a
+	// running task is stopped on, then what the assistant and plugins ask.
+	var approvals, questions, terms int
+	for _, v := range s.views {
+		for _, a := range v.approvals {
+			if !a.answered {
+				approvals++
 			}
 		}
-		for i, ask := range s.taskAsks {
-			s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.plugin, ask.req.ID))
+		for _, q := range v.questions {
+			if !q.answered {
+				questions++
+			}
 		}
-		for _, wc := range s.waitingCards() {
-			ui.Row(c).Key("ctx:"+wc.plugin+wc.item.ID).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
-				ui.Icon(c, icCloud).Size(13, 13).TextColor(t.TextMuted)
-				ui.Text(c, "来自 "+displayName(wc.plugin)).FontSize(12).TextColor(t.TextMuted)
+		for _, tk := range v.tasks {
+			if tk.term != nil && tk.term.needsTerminal {
+				terms++
+			}
+		}
+	}
+	cards := s.waitingCards()
+	panel := s.waitingPanel()
+	asks := len(s.taskAsks) + len(cards) + len(s.bots.drafts)
+	pageColumn(c, pal, fmt.Sprintf("有 %d 件事等你处理", n), "", func() {
+		if approvals > 0 {
+			waitingHead(c, pal, "approvals", "需要你确认", "", approvals)
+			s.eachWorkspace(func(v *wsView) {
+				for _, a := range v.approvals {
+					if a.answered {
+						continue
+					}
+					s.waitingContext(c, pal, v, a.req.SessionID, a.req.RequestID)
+					s.approvalCard(c, pal, v, a)
+				}
 			})
-			s.cardView(c, pal, wc.plugin, wc.item, "w:"+wc.plugin+wc.item.ID)
+		}
+		if questions > 0 {
+			waitingHead(c, pal, "questions", "需要你回答", "", questions)
+			s.eachWorkspace(func(v *wsView) {
+				for _, q := range v.questions {
+					if q.answered {
+						continue
+					}
+					s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
+					s.questionCard(c, pal, v, q)
+				}
+			})
+		}
+		if len(panel) > 0 {
+			waitingHead(c, pal, "panel", "需要你定", "", len(panel))
+			cardBox(c, pal, cardPlain).Clip().Key("panel-wait").Children(func() {
+				for i := range panel {
+					s.waitingPanelRow(c, pal, &panel[i], i == len(panel)-1)
+				}
+			})
+		}
+		if terms > 0 {
+			waitingHead(c, pal, "terms", "需要你去终端", "", terms)
+			s.eachWorkspace(func(v *wsView) {
+				for _, tk := range ordered(v) {
+					if tk.term == nil || !tk.term.needsTerminal {
+						continue
+					}
+					s.waitingContext(c, pal, v, tk.meta.ID, "term")
+					why := "需要在终端里操作"
+					if tk.term.why != "" {
+						why += "：" + clip(tk.term.why, 200)
+					}
+					noteBar(c, pal, icTerminal, why, "去终端", func() {
+						s.openTask(v, tk.meta.ID)
+						s.setTermView(v, tk, viewTerminal)
+					})
+				}
+			})
+		}
+		if asks > 0 {
+			waitingHead(c, pal, "asks", "助手和插件的请求", "", asks)
+			// Bots Loom made, waiting to be added.
+			for _, pg := range s.bots.drafts {
+				s.draftPage(c, pal, pg)
+			}
+			for i, ask := range s.taskAsks {
+				s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.plugin, ask.req.ID))
+			}
+			for _, wc := range cards {
+				ui.Row(c).Key("ctx:"+wc.plugin+wc.item.ID).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
+					ui.Icon(c, icCloud).Size(13, 13).TextColor(t.TextMuted)
+					ui.Text(c, "来自 "+s.pluginTitle(wc.plugin)).FontSize(12).TextColor(t.TextMuted)
+				})
+				s.cardView(c, pal, wc.plugin, wc.item, "w:"+wc.plugin+wc.item.ID)
+			}
 		}
 	})
 }
 
+// eachWorkspace runs fn on each workspace's view, in the sidebar's order.
+func (s *Shell) eachWorkspace(fn func(v *wsView)) {
+	for _, w := range s.workspaces {
+		if v := s.views[w.ID]; v != nil {
+			fn(v)
+		}
+	}
+}
+
+// waitingHead opens a group of the 等你处理 page: its title and count, and
+// a line on what the group's items are.
+func waitingHead(c *ui.Context, pal *palette, key, title, about string, n int) {
+	t := c.Theme()
+	ui.Row(c).Key("head:"+key).Gap(8).AlignItems(ui.Center).Padding(12, 2, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(0, 0, 8).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, title).FontSize(14).FontWeight(600)
+				countTag(c, pal.waiting, n)
+			})
+			if about != "" {
+				ui.Text(c, about).FontSize(12).TextColor(t.TextMuted)
+			}
+		})
+	})
+}
+
 // waitingContext names the workspace, task, executor and worktree branch a
-// request comes from, with a way to open the task.
+// request comes from, with a way to open the task. A request a subagent
+// makes names the task it was given, after the task that started it.
 func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqID string) {
 	t := c.Theme()
 	title := "当前任务"
 	extra := ""
-	tk := v.tasks[sid]
-	if tk != nil {
+	tk, agent, ok := v.owner(sid)
+	if ok {
 		title = taskTitle(tk)
-		extra = s.waitingLabels(v, sid)
+		if agent != nil {
+			title += " · 子代理 " + agentTask(*agent)
+		}
+		extra = s.waitingLabels(v, tk.meta.ID)
 	}
 	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
 		ui.Icon(c, icFolder).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, v.ws.Name+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-		if tk != nil && flatButton(c, "打开任务").Clicked() {
-			s.openTask(v, sid)
+		if tk != nil && smallButton(c, btnGhost, "打开任务").Clicked() {
+			s.openTask(v, tk.meta.ID)
 		}
 	})
 }
@@ -160,4 +299,54 @@ func (s *Shell) waitingLabels(v *wsView, sid string) string {
 		return ""
 	}
 	return " · " + strings.Join(parts, " · ")
+}
+
+// waitingPanelRow is a panel task on 等你处理: where it comes from, what it
+// asks (a decision's question is in its detail, shown, not folded), and its
+// buttons.
+func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask, last bool) {
+	th := c.Theme()
+	row := ui.Column(c).Key("wp:"+task.Plugin+task.ID).Padding(12, 14).Gap(8)
+	if !last {
+		row.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	}
+	row.Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icCloud).Size(12, 12).TextColor(th.TextMuted)
+			src := "来自 " + s.pluginTitle(task.Plugin)
+			if v := s.views[task.WorkspaceID]; v != nil {
+				src += " · " + v.ws.Name
+			}
+			ui.Text(c, src).FontSize(11.5).TextColor(th.TextMuted).Grow(1).SingleLine()
+			what := "等你确认开工"
+			if task.State == "waiting" {
+				what = "等你做个决定"
+			}
+			statusTag(c, pal, markWait, what)
+		})
+		ui.Text(c, task.Title).FontSize(13.5).FontWeight(600)
+		if task.State == "waiting" && task.Detail != "" {
+			ui.Text(c, clip(task.Detail, 600)).FontSize(12.5).TextColor(th.Text).Selectable()
+		}
+		// What became of a click: sent and waiting for the plugin, or not.
+		switch {
+		case task.EditRefused != "":
+			ui.Text(c, "没被采纳："+task.EditRefused).FontSize(12).TextColor(th.Danger)
+		case task.EditTimedOut:
+			ui.Text(c, "插件还没确认这个选择，过一会儿再看看").FontSize(12).TextColor(th.Danger)
+		case task.PendingEdit:
+			ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
+		}
+		ui.Row(c).Gap(6).Children(func() {
+			for _, a := range task.Actions {
+				style := a.Style
+				if style == "" {
+					style = "default"
+				}
+				if b := cardButton(c, style, a.Label, !task.PendingEdit); b.Clicked() && !task.PendingEdit {
+					s.PanelActionClick(task.Plugin, task.ID, a.ID)
+				}
+			}
+		})
+	})
 }

@@ -1,0 +1,113 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T15:41:20.163025Z",
+      "role": "user",
+      "seq": 1,
+      "text": "第一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T15:41:20.163025Z",
+      "role": "assistant",
+      "seq": 2,
+      "text": "收到：第一句",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T15:41:20.412877Z",
+      "role": "user",
+      "seq": 3,
+      "text": "命令 跑一下",
+      "type": "message"
+    },
+    {
+      "args": "{\"command\":\"echo hi from claude\"}",
+      "at": "2026-12-09T15:41:20.412877Z",
+      "isError": false,
+      "result": "hi from claude",
+      "seq": 4,
+      "tool": "Bash",
+      "type": "tool"
+    },
+    {
+      "at": "2026-12-09T15:41:20.412877Z",
+      "role": "assistant",
+      "seq": 5,
+      "text": "收到：命令 跑一下",
+      "type": "message"
+    },
+    {
+      "answeredIn": "alcove",
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T15:41:20.884139Z",
+      "device": "{{DOMAIN_ibwsyq25}}",
+      "outcome": "allow",
+      "reason": "",
+      "requestId": "term-ask-9b08adf5fb7d",
+      "seq": 6,
+      "tool": "Bash",
+      "type": "approval"
+    },
+    {
+      "at": "2026-12-09T15:41:20.98623Z",
+      "role": "user",
+      "seq": 7,
+      "text": "要权限的一步",
+      "type": "message"
+    },
+    {
+      "args": "{\"command\":\"rm -rf build\"}",
+      "at": "2026-12-09T15:41:20.98623Z",
+      "isError": false,
+      "result": "removed build/",
+      "seq": 8,
+      "tool": "Bash",
+      "type": "tool"
+    },
+    {
+      "at": "2026-12-09T15:41:20.98623Z",
+      "role": "assistant",
+      "seq": 9,
+      "text": "收到：要权限的一步",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T15:41:21.866081Z",
+      "role": "assistant",
+      "seq": 10,
+      "text": "收到：任务里说一句",
+      "type": "message"
+    }
+  ],
+  "lastSeq": 10,
+  "manifest": {
+    "agentSessions": [
+      "130e562b-821d-4c23-bb2a-eccdc916db67"
+    ],
+    "executor": "claude-code-native",
+    "id": "47cf2a70-221f-46f2-a8a5-163ee83824ed",
+    "kind": "task",
+    "kinds": [
+      "terminal",
+      "task"
+    ],
+    "mode": "local",
+    "runtime": "claude-code-native",
+    "startedAt": "2026-12-09T15:41:18.91194Z",
+    "status": "idle",
+    "tasks": [
+      "term-4ca97c4a6a9a3623",
+      "chat-de0720be6c8185fe"
+    ],
+    "title": "第一句",
+    "workspace": "e2ae209b3048"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {
+      "DOMAIN": 1
+    },
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

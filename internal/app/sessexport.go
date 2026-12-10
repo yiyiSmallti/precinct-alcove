@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -257,6 +258,7 @@ func (a *App) exportMeta(ws, task, runtimeID string) sessexport.Meta {
 	if t, ok := a.Tasks.Get(ws, task); ok {
 		m.Title, m.Source, m.Runtime = t.Title, t.Source, t.RuntimeKind()
 		m.SessionID = t.RepoSession
+		m.Kind = taskKind(task, t.Source)
 		if t.Terminal != nil {
 			m.SessionID = t.Terminal.RepoSession
 		}
@@ -269,6 +271,11 @@ func (a *App) exportMeta(ws, task, runtimeID string) sessexport.Meta {
 			m.Runtime = alrt.NormalizeKind(p.Spec.Kind)
 		}
 		m.Model = p.Spec.Model
+	}
+	// A coding card's Issue, while its hand is here: kept in the record
+	// for reads after the card ended.
+	if link, ok := a.orgTaskLink(ws, task); ok {
+		m.Link = link
 	}
 	return m
 }
@@ -320,8 +327,13 @@ func (a *App) annotateDecision(runtimeID, session string) map[string]any {
 		return nil
 	}
 	out := map[string]any{"workspaceId": ws.ID}
-	// The tier the approval was asked under (ADR 0018 决定 1).
-	if tier := a.RuntimePermission(runtimeID); tier != "" {
+	// The tier the approval was asked under (ADR 0018 决定 1): an Index
+	// session's own mode, within its runtime's cap.
+	tier := a.RuntimePermission(runtimeID)
+	if p := a.runtimeProcess(runtimeID); p != nil && alrt.NormalizeKind(p.Spec.Kind) == alrt.KindIndex {
+		tier = a.IndexMode(runtimeID, a.taskMode(p, ws.ID, session))
+	}
+	if tier != "" {
 		out["permission"] = tier
 	}
 	if orgOwned(ws) && exportable(session) && a.pluginHas(ws.Owner, sessionExportCap) {
@@ -378,13 +390,7 @@ func (a *App) exportDiff(w *workspace.Workspace, task *tasks.Task, why string) {
 		a.pluginLog("host", "warn", "session export diff: "+err.Error())
 		return
 	}
-	files := make([]map[string]any, 0, len(d.Files))
-	for _, f := range d.Files {
-		files = append(files, map[string]any{"path": f.Path, "oldPath": f.OldPath, "status": f.Status, "added": f.Added,
-			"removed": f.Removed, "binary": f.Binary, "tooBig": f.TooBig, "text": f.Text})
-	}
-	ev := map[string]any{"type": "artifact", "kind": "diff", "reason": why, "base": task.Worktree.Base,
-		"branch": task.Worktree.Branch, "uncommitted": d.Uncommitted, "files": files}
+	ev := diffEvent(d, task.Worktree, why)
 	a.exportWrite(w.ID, w.OwnerName(), func() {
 		rec, err := a.Export.AppendEvent(w.ID, task.ID, ev, sessexport.Meta{})
 		if err != nil {
@@ -393,6 +399,17 @@ func (a *App) exportDiff(w *workspace.Workspace, task *tasks.Task, why string) {
 		}
 		a.notifySession(w.OwnerName(), rec, "turn")
 	})
+}
+
+// diffEvent is the artifact event of a diff against wt's base.
+func diffEvent(d *worktree.Diff, wt *worktree.Info, why string) map[string]any {
+	files := make([]map[string]any, 0, len(d.Files))
+	for _, f := range d.Files {
+		files = append(files, map[string]any{"path": f.Path, "oldPath": f.OldPath, "status": f.Status, "added": f.Added,
+			"removed": f.Removed, "binary": f.Binary, "tooBig": f.TooBig, "text": f.Text})
+	}
+	return map[string]any{"type": "artifact", "kind": "diff", "reason": why, "base": wt.Base,
+		"branch": wt.Branch, "uncommitted": d.Uncommitted, "files": files}
 }
 
 // exportLayer records a session layer's merge-back event (ADR 0015) in the
@@ -430,7 +447,7 @@ func (a *App) exportEnd(w *workspace.Workspace, task *tasks.Task) {
 		return
 	}
 	a.exportWrite(w.ID, w.OwnerName(), func() {
-		rec, ok, err := a.Export.End(w.ID, task.ID, sessexport.StatusDone)
+		rec, ok, err := a.Export.End(w.ID, task.ID, "", sessexport.StatusDone, sessexport.Meta{}, a.exportHeld(w.ID))
 		if err != nil || !ok {
 			return
 		}
@@ -586,18 +603,17 @@ func (a *App) sessionsCall(ctx context.Context, plugin, method string, raw json.
 	if err != nil {
 		return nil, invalidParams("%s", err.Error())
 	}
-	rec, ok := a.Export.Lookup(w.ID, "", q.SessionID)
-	if !ok {
-		return nil, invalidParams("no session %s in this workspace", q.SessionID)
-	}
 	limit := q.Limit
 	if limit <= 0 || limit > 2000 {
 		limit = 500
 	}
 	from := max(q.FromSeq, 1)
-	raws, more, err := a.Export.Read(w.ID, rec.SessionID, from, limit, 1<<20)
+	rec, ok, raws, more, err := a.Export.ReadPage(w.ID, q.SessionID, from, limit, 1<<20)
 	if err != nil {
 		return nil, err
+	}
+	if !ok {
+		return nil, invalidParams("no session %s in this workspace", q.SessionID)
 	}
 	evs := make([]map[string]any, 0, len(raws))
 	for _, r := range raws {
@@ -607,11 +623,36 @@ func (a *App) sessionsCall(ctx context.Context, plugin, method string, raw json.
 		}
 		evs = append(evs, ev)
 	}
-	man := map[string]any{"id": rec.SessionID, "workspace": rec.Workspace, "tasks": recordTasks(rec), "agentSessions": []string{},
-		"kind": "task", "runtime": rec.Runtime, "executor": rec.Runtime, "mode": "local", "status": rec.Status,
+	agents := rec.AgentSessions
+	if agents == nil {
+		agents = []string{}
+	}
+	kind := rec.Kind
+	if kind == "" {
+		// A record from before kinds were kept.
+		kind = taskKind(rec.Task, rec.Source)
+	}
+	kinds := rec.Kinds
+	if len(kinds) == 0 {
+		kinds = []string{kind}
+	}
+	// kind is the current one, as the contract has it; kinds (additive)
+	// lists every kind a conversation that went terminal ↔ task had.
+	man := map[string]any{"id": rec.SessionID, "workspace": rec.Workspace, "tasks": recordTasks(rec), "agentSessions": agents,
+		"kind": kind, "kinds": kinds, "runtime": rec.Runtime, "executor": rec.Runtime, "mode": "local", "status": rec.Status,
 		"startedAt": rec.StartedAt.Format(time.RFC3339Nano), "title": red.Text(rec.Title)}
-	if strings.HasPrefix(rec.Task, "task-") && rec.Source != "" {
-		man["kind"] = "issue-run"
+	link, ok := a.orgTaskLink(w.ID, rec.Task)
+	if !ok && rec.Link != nil {
+		// The card ended and its hand is gone: what the record kept.
+		link, ok = rec.Link, true
+	}
+	if ok {
+		// A coding task of an organisation Issue (ADR 0013 S5): its lead and
+		// its reviewers hang on the same Issue.
+		maps.Copy(man, link)
+		if k, _ := link["kind"].(string); k != "" && len(rec.Kinds) == 0 {
+			man["kinds"] = []string{k}
+		}
 	}
 	for k, v := range map[string]string{"model": rec.Model, "worktree": rec.Worktree, "branch": rec.Branch, "base": rec.Base} {
 		if v != "" {
@@ -623,6 +664,14 @@ func (a *App) sessionsCall(ctx context.Context, plugin, method string, raw json.
 	}
 	return map[string]any{"manifest": man, "events": evs, "lastSeq": rec.Seq, "more": more,
 		"redaction": map[string]any{"version": sessexport.Version, "hits": red.Hits}}, nil
+}
+
+// taskKind is the manifest kind of a host task: an Issue's run, or a task.
+func taskKind(task, source string) string {
+	if strings.HasPrefix(task, "task-") && source != "" {
+		return "issue-run"
+	}
+	return "task"
 }
 
 // recordTasks are the task ids a conversation had, oldest first, each once:

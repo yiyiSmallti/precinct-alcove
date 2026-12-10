@@ -110,9 +110,10 @@ func TestRuntimeProviderProcesses(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := map[string]string{"ALCOVE_NODE": exe, "ALCOVE_DATA_DIR": "host-data", "ALCOVE_RUNTIME_MODULES": "host-modules", "ALCOVE_PROFILE": "ws-a1"}
+			// Native gets the host's skill folders too (ADR 0011 决定 7), never the package list.
+			want["ALCOVE_PLUGIN_SKILL_DIRS"] = "host-skills"
 			if mode == "managed" {
 				want["ALCOVE_PLUGIN_PACKAGES"] = "host-packages"
-				want["ALCOVE_PLUGIN_SKILL_DIRS"] = "host-skills"
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("process env = %v, want %v", got, want)

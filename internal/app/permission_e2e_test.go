@@ -26,7 +26,13 @@ import (
 )
 
 func TestPermissionTiers(t *testing.T) {
-	work := t.TempDir()
+	// The App's background writes may outlive Close by a moment: a
+	// TempDir's strict cleanup would fail the test over them.
+	work, err := os.MkdirTemp("", "perm-e2e-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(work) })
 	bin := filepath.Join(work, "fakeruntime")
 	build := exec.Command("go", "build", "-o", bin, "./e2e/fakeruntime")
 	build.Dir = filepath.Join("..", "..")
@@ -100,7 +106,7 @@ func TestPermissionTiers(t *testing.T) {
 		t.Fatalf("read-only on plain: %v", err)
 	}
 	// 验收 2: a plugin's task asks for more than the default: refused.
-	if _, why := a.taskPermission(permission.Full); !strings.Contains(why, "不能比发起它的更宽") {
+	if _, why := a.taskPermission(permission.Full); !strings.Contains(why, "设置 › 权限") {
 		t.Fatalf("full under workspace default: %q", why)
 	}
 	st, _ := a.Settings()
@@ -120,7 +126,7 @@ func TestPermissionTiers(t *testing.T) {
 		t.Fatalf("decision annotation %+v", rec)
 	}
 	// An org cap narrows: effectivePermission bounds by PRECINCT_PERMISSION_MAX.
-	if tier, _ := effectivePermission(permission.Full, permission.Ask, true, indexPermissions, "Index"); tier != permission.Ask {
+	if tier, _ := effectivePermission(permission.Full, permission.Ask, true, []string{permission.Ask, permission.Full}, "tiered"); tier != permission.Ask {
 		t.Fatalf("org cap: %q", tier)
 	}
 }

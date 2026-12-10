@@ -94,7 +94,7 @@ func (s *Shell) linkedTerminal(v *wsView, k *taskView) *taskView {
 // is not offered at all, "" when it can.
 func (s *Shell) convertBlocked(v *wsView, tk *taskView) string {
 	ts, meta := tk.term, tk.meta.Terminal
-	if meta.Program == termsess.Shell || s.isRemote() || ts.missing {
+	if !termsess.Rich(meta.Program) || s.isRemote() || ts.missing || tk.meta.HandedTo != "" {
 		return "-"
 	}
 	if ts.term == nil && s.linkedTask(v, tk) != nil {
@@ -144,7 +144,7 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 	// it: the turns of both sides.
 	term := ts.term
 	if term != nil {
-		s.endTerminal(v, tk, -1) // gives k back too, once its program is gone
+		s.endTerminalByAlcove(v, tk) // gives k back too, once its program is gone
 	}
 	// The runtime's own event watermark stays: a new task starts at 0.
 	// A transcript not yet read in full (a terminal opened a moment ago)
@@ -226,8 +226,10 @@ func (s *Shell) handoverBlocked(v *wsView, k *taskView) string {
 	if k.isTerminal() || s.isRemote() || programOfKind(k.meta.RuntimeKind()) == "" {
 		return "-"
 	}
-	if k.meta.HeldBy != "" {
-		return "-" // held: the page says so, with the way to the terminal
+	if k.meta.HeldBy != "" || k.meta.HandedTo != "" {
+		// Held: the page says so, with the way to the terminal. Handed
+		// over (切换 Agent 继续): another agent goes on with it.
+		return "-"
 	}
 	switch {
 	case k.session.Running() || k.starting || k.stopping:

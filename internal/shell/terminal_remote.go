@@ -17,6 +17,7 @@ import (
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -121,7 +122,7 @@ func (s *Shell) notifyTerminalRemote(v *wsView, tk *taskView, includeSnapshot bo
 	}
 	info := s.termRemoteInfo(v, tk)
 	var snap *events.Snapshot
-	if includeSnapshot && tk.meta.Terminal.Program != termsess.Shell {
+	if includeSnapshot && termsess.Rich(tk.meta.Terminal.Program) {
 		cp := s.termConversationSnapshot(tk)
 		snap = &cp
 	}
@@ -236,6 +237,82 @@ func (s *Shell) RemoteTerminalSend(_ context.Context, wsID, sessionID, text stri
 			// Paste remote text directly without touching desktop draft
 			// attachments or input state.
 			s.terminalPaste(v, tk, []string{text}, false)
+		})
+	})
+	return err
+}
+
+var _ app.TerminalController = (*Shell)(nil)
+
+// RemoteTerminalInput implements app.TerminalController: writes the bytes of
+// keys another device typed into a live session's terminal, as the
+// window's own terminal view does, so a phone can answer a dialog of the
+// TUI or drive a shell.
+func (s *Shell) RemoteTerminalInput(wsID, sessionID string, data []byte) error {
+	var (
+		err  error
+		term *vterm.Terminal
+	)
+	s.now(func() {
+		s.withLocalState(func() {
+			v := s.views[wsID]
+			if v == nil {
+				err = errors.New("找不到工作区")
+				return
+			}
+			tk := v.tasks[sessionID]
+			if tk == nil || !tk.isTerminal() {
+				err = errors.New("找不到终端会话")
+				return
+			}
+			if tk.term == nil || tk.term.term == nil {
+				err = errors.New("终端会话已退出")
+				return
+			}
+			term = tk.term.term
+		})
+	})
+	if err != nil {
+		return err
+	}
+	term.Send(data)
+	return nil
+}
+
+// RemoteTerminalResume implements app.TerminalController: opens again a
+// session whose program ended, as its 继续 button does. A session that runs
+// or is starting is left alone.
+func (s *Shell) RemoteTerminalResume(_ context.Context, wsID, sessionID string) error {
+	var err error
+	s.now(func() {
+		s.withLocalState(func() {
+			v := s.views[wsID]
+			if v == nil {
+				err = errors.New("找不到工作区")
+				return
+			}
+			tk := v.tasks[sessionID]
+			if tk == nil || !tk.isTerminal() {
+				err = errors.New("找不到终端会话")
+				return
+			}
+			ts, meta := tk.term, tk.meta.Terminal
+			switch {
+			case ts == nil:
+				err = errors.New("终端会话还没准备好")
+				return
+			case ts.term != nil || ts.launching:
+				return
+			case !meta.Exited:
+				return
+			case tk.meta.HandedTo != "":
+				err = errors.New("这个会话已交给别的会话接着做")
+				return
+			case s.linkedTask(v, tk) != nil:
+				err = errors.New("这个会话已转成任务，请在电脑上从任务里打开")
+				return
+			}
+			s.launchTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
 		})
 	})
 	return err

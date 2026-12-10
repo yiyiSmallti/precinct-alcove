@@ -24,12 +24,14 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
@@ -65,15 +67,25 @@ func main() {
 	}
 	setupLogs(paths.Layout{Root: data}.Logs())
 	// A host without a window may hold the data directory: one Alcove at a time.
+	// A resident host (alcove --host) may hold the data directory: then this
+	// window is its client (ADR 0017 第 2 期), with an Alcove of its own in
+	// <data>/host/window only to drive the window, switched to the host.
+	hostData := ""
 	unlockHost, err := lockHost(data)
 	if err != nil {
-		mygo.App.WhenReady(func() {
-			mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Alcove 已在运行",
-				Message: err.Error(), Detail: "先停掉在后台运行的 alcove --host，再打开窗口。"})
-			mygo.App.Quit()
-		})
-		mygo.App.Run()
-		return
+		if _, ok := hostEndpointExists(data); !ok {
+			mygo.App.WhenReady(func() {
+				mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Alcove 已在运行",
+					Message: err.Error(), Detail: "先停掉另一个 Alcove，再打开窗口。"})
+				mygo.App.Quit()
+			})
+			mygo.App.Run()
+			return
+		}
+		hostData, data = data, filepath.Join(data, "host", "window")
+		if unlockHost, err = lockHost(data); err != nil {
+			log.Fatal(err)
+		}
 	}
 	defer unlockHost()
 	log.Printf("alcove %s starting", Version)
@@ -122,10 +134,14 @@ func main() {
 	cfg.Answerer, cfg.SidecarUI, cfg.Inbox, cfg.Browser, cfg.Pane = s, s, s.Inbox, s, s
 	cfg.ConfirmInstall, cfg.PluginsChanged = s.ConfirmInstall, s.PluginsChanged
 	cfg.RuntimesChanged = s.RuntimesChanged
+	cfg.TaskChanged = s.TaskChanged
 	cfg.SoulChanged = s.SoulChanged
 	cfg.ConfirmTask = s.ConfirmTask
 	// The plugin market ships with Alcove (installer/stage-market.sh).
-	cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))
+	// A window of a resident host runs no plugins of its own: the host's show.
+	if hostData == "" {
+		cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))
+	}
 	a, err := app.New(cfg)
 	if err != nil {
 		log.Fatal(err)
@@ -178,6 +194,7 @@ func main() {
 		if !quitAgreed.Load() {
 			s.HangUpTerminals()
 		}
+		s.ClosePreviewServer()
 		a.Close()
 	})
 	// alcove:// links: the one Alcove was started with, and those of later
@@ -186,6 +203,19 @@ func main() {
 	mygo.App.OnOpenURL(func(u string) {
 		go func() {
 			<-ready
+			// Attached to a resident host: its plugins take the link.
+			if id := s.HostID(); id != "" {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				rc, err := a.Mesh.Connect(ctx, id)
+				if err == nil {
+					err = rc.Call(ctx, mesh.MethodDeepLink, map[string]string{"url": u}, nil)
+				}
+				if err != nil {
+					log.Printf("deep link %s to the resident host: %v", u, err)
+				}
+				return
+			}
 			if err := a.Sidecars.DeepLink(context.Background(), u); err != nil {
 				log.Printf("deep link %s: %v", u, err)
 			}
@@ -205,7 +235,7 @@ func main() {
 		}
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
-		a.OnPanelTasks = win.Invalidate
+		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }
 		a.OnLayers = s.OnLayers
 		// The browser's pages keep their sign-ins and site data apart from
 		// the user's browsers and from Alcove's own.
@@ -216,6 +246,7 @@ func main() {
 		}
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder
+		s.CopyText = mygo.Clipboard.WriteText
 		s.PickFolder = func() (string, error) {
 			dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择工作区文件夹", Directory: true, CreateDirectories: true})
 			if err != nil || len(dirs) == 0 {
@@ -278,6 +309,13 @@ func main() {
 				s.StartFailed(err)
 			}
 			s.Load()
+			if hostData != "" {
+				// The tasks run in the resident host: show it, and come
+				// back to it after it restarts.
+				if err := s.UseHost(func(ctx context.Context) (string, error) { return a.AttachHost(ctx, hostData) }); err != nil {
+					log.Printf("attach to the resident host: %v", err)
+				}
+			}
 			close(ready)
 			s.StartUpdates(context.Background())
 		}()

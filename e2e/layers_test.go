@@ -16,7 +16,9 @@
 //     用会话的 / 两份都留 leaves the wrong content (no 名字.会话修改-… copy),
 //     or writes the folder without write permission.
 //  4. A user's edit during a turn is overwritten, or not brought into the
-//     layer at the next turn.
+//     layer at the next turn; or a prompt queued on a running turn brings
+//     it in mid-turn because the task runs at a tier of its own (its
+//     process is keyed by the tier its executor keeps to).
 //  5. An org workspace without write permission: the folder changes, the
 //     state is not 等写入权, a waiting deletion is missing from the diff,
 //     or layers.flush does not merge once allowed.
@@ -71,6 +73,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -721,6 +724,43 @@ func TestSessionLayers(t *testing.T) {
 	}
 	r.step("11 撤销这一轮：同一文件里与这一轮一起合回的别处改动（用户改的另一行）撤销后还在，只撤这一轮自己的行", err, strconv.Quote(inFolder(ws, "撤销丁.txt")))
 
+	// A task at 确认每一步 on an executor that keeps only to read-only: its
+	// process is keyed read-only. A prompt queued on its running turn finds
+	// that process busy and brings nothing in; the next turn does.
+	a.Tasks.Put(ws.ID, tasks.Task{ID: "q1", Title: "q1", Runtime: "fakeslow", Permission: permission.Ask, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	pq, err := open(ws, "q1")
+	queued := filepath.Join(ws.Dir, "排队带入.txt")
+	var tier string
+	if err == nil {
+		tier = pq.Spec.Permission
+		if _, err = pq.PromptText(ctx, "q1", script()); err == nil {
+			err = waitFor(pq.Busy, 5*time.Second)
+		}
+	}
+	if err == nil {
+		os.WriteFile(queued, []byte("轮中写的\n"), 0o644)
+		_, err = open(ws, "q1") // what a prompt queued on the turn does first
+	}
+	if err == nil {
+		mount := session(ws, "q1").Mount
+		switch {
+		case !pq.Busy():
+			err = fmt.Errorf("the turn ended before the queued prompt")
+		case fileExists(filepath.Join(mount, "排队带入.txt")):
+			err = fmt.Errorf("the queued prompt brought the folder in mid-turn (runtime keyed %q)", tier)
+		}
+	}
+	if err == nil {
+		err = waitFor(func() bool { return !pq.Busy() }, 30*time.Second)
+	}
+	if err == nil {
+		if _, err = open(ws, "q1"); err == nil && !fileExists(filepath.Join(session(ws, "q1").Mount, "排队带入.txt")) {
+			err = fmt.Errorf("the next turn did not bring 排队带入.txt in")
+		}
+	}
+	os.Remove(queued)
+	r.step("4 带入：任务有自己的权限档位（确认每一步，执行者按「"+permission.Labels[permission.Norm(tier)]+"」跑），排在运行中这一轮后面的消息不带入；下一轮才带入", err, "")
+
 	// A turn whose merge back met conflict cards, settled 用会话的 on one
 	// file and 留工作区的 on another: undoing it gives the first back what the
 	// folder held before 用会话的 (the user's version), leaves the second as
@@ -1058,14 +1098,19 @@ func TestSessionLayers(t *testing.T) {
 			err = fmt.Errorf("检查点.txt reached the folder before merge")
 		}
 	}
-	// Assert no mount holder in any session of ws still points to a dead PID.
+	// Assert no mount holder in any session of ws still points to a dead PID,
+	// and the live daemon's own holders (the mounted sessions) were kept: the
+	// owner evidence (pid, start, boot) is read as LayerFS records it.
+	liveHolders, liveSample := 0, ""
 	checkDeadHolders := func() error {
 		c := cliOf(ws)
+		liveHolders, liveSample = 0, ""
 		for _, s := range a.Layers.List(ws.ID) {
 			var list struct {
 				Items []struct {
 					Operation string `json:"operation"`
 					Owner     string `json:"owner_runtime"`
+					Boot      string `json:"owner_boot"`
 				} `json:"items"`
 			}
 			if rerr := c.Run(ctx, &list, "store", "repair-mount-holders", s.Project, s.Branch, "list", "--detail"); rerr != nil {
@@ -1078,6 +1123,8 @@ func TestSessionLayers(t *testing.T) {
 						if serr := syscall.Kill(pid, 0); serr != nil && !errors.Is(serr, syscall.EPERM) {
 							return fmt.Errorf("branch %s still has dead mount holder %s (%s)", s.Branch, it.Operation, it.Owner)
 						}
+						liveHolders++
+						liveSample = it.Owner + " " + it.Boot
 					}
 				}
 			}
@@ -1087,6 +1134,9 @@ func TestSessionLayers(t *testing.T) {
 	if err == nil {
 		err = waitFor(func() bool {
 			holderErr = checkDeadHolders()
+			if holderErr == nil && liveHolders == 0 {
+				holderErr = fmt.Errorf("no live mount holder left: the mounted sessions' own holders were released")
+			}
 			return holderErr == nil
 		}, 15*time.Second)
 		if err != nil && holderErr != nil {
@@ -1105,7 +1155,7 @@ func TestSessionLayers(t *testing.T) {
 		}
 	}
 	r.step("7 守护进程被杀（一轮进行中 + 2s 检查点）：死挂载强制卸掉、死进程挂载持有者释放、store compact 成功，已提交的轮和检查点改动都在并能合回", err,
-		fmt.Sprintf("检查点提交 %s → %s；一轮进行中 kill -9 layerfs-daemon %v；无死进程持有者；store compact 成功", short(headBefore), short(headAfter), killed))
+		fmt.Sprintf("检查点提交 %s → %s；一轮进行中 kill -9 layerfs-daemon %v；无死进程持有者，新守护进程的 %d 个持有者保留（如 %s）；store compact 成功", short(headBefore), short(headAfter), killed, liveHolders, liveSample))
 
 	// ================= 8. 清理 =================
 	lw := layers.Workspace{ID: ws.ID, Dir: ws.Dir}

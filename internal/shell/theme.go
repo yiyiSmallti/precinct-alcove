@@ -16,9 +16,10 @@ import (
 // Precinct design system. The window's ground is the system's material
 // (Liquid Glass on macOS, Mica on Windows) or 石 where there is none; the
 // sidebar lies on it, and the page is a sheet of paper, opaque so that
-// reading is easy. Buttons are flat fills told apart by color alone. Color
-// is kept for state (running, waiting on you, done, failed) and the
-// institution's color for primary actions; the slips that wait on the
+// reading is easy. Buttons come in the five levels of buttons.go, so that a
+// page says what it is for before it is read. Color is kept for state
+// (running, waiting on you, done, failed) and the institution's color for
+// primary actions; the slips that wait on the
 // user are the only things edged in metal. Settings → 外观 changes the
 // mode, the institution's color, the code font, the effort control's look
 // and the window's zoom.
@@ -35,7 +36,8 @@ type palette struct {
 	running  ui.Color // a running task
 	waiting  ui.Color // a task waiting on the user
 	done     ui.Color // a finished task
-	shadow   ui.Color // under floating cards and the composer
+	shadow   ui.Color // under a card that rests on the sheet
+	lift     ui.Color // under a menu, a popover or a toast over the page
 	avatar   ui.Color // a workspace's tile
 	term     ui.Color // a command's output, as a terminal shows it
 	termText ui.Color
@@ -260,7 +262,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		userMsg: hx(n.well), code: hx(n.well), hairline: hx(n.line),
 		subtle: hx(n.ink3), avatar: hx(n.well),
 		running: acc, waiting: hx(n.wait), done: hx(n.done),
-		shadow: text.Alpha(0.09), term: hx(n.term), termText: hx(n.termInk),
+		shadow: text.Alpha(0.09), lift: ui.RGBA(0, 0, 0, 0.18), term: hx(n.term), termText: hx(n.termInk),
 		link: acc, inkAccent: d.ink,
 		btn: ink.Alpha(0.06), btnHover: ink.Alpha(0.095), btnPress: ink.Alpha(0.14),
 		bevelHi: white.Alpha(0.95), bevelLo: text.Alpha(0.2), streak: acc.Mix(white, 0.28),
@@ -276,7 +278,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		p.selected, p.hover = text.Alpha(0.09), text.Alpha(0.05)
 		p.btn, p.btnHover, p.btnPress = ink.Alpha(0.08), ink.Alpha(0.115), ink.Alpha(0.16)
 		t.Surface, t.SurfaceHover, t.SurfacePressed = p.btn, p.btnHover, p.btnPress
-		p.shadow = ui.RGBA(0, 0, 0, 0.42)
+		p.shadow, p.lift = ui.RGBA(0, 0, 0, 0.42), ui.RGBA(0, 0, 0, 0.55)
 		p.bevelHi, p.bevelLo, p.streak = white.Alpha(0.32), white.Alpha(0.04), acc.Mix(white, 0.45)
 	}
 	if d.ink {
@@ -356,6 +358,7 @@ var (
 	icList     = icon(`<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/>`)
 	icInbox    = icon(`<path d="M4 13h4l1.5 2.5h5L16 13h4"/><path d="M5.5 6.5 4 13v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5l-1.5-6.5a1 1 0 0 0-1-.8H6.5a1 1 0 0 0-1 .8z"/>`)
 	icFile     = icon(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>`)
+	icPin      = icon(`<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>`)
 	icTerminal = icon(`<path d="m5 8 4 4-4 4M12 17h7"/>`)
 	icImage    = icon(`<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/>`)
 	icGlobe    = icon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>`)
@@ -366,6 +369,7 @@ var (
 	icHide     = icon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M8 10l2 2-2 2"/>`)
 	icClose    = icon(`<path d="M6 6l12 12M18 6 6 18"/>`)
 	icAlert    = icon(`<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/>`)
+	icBranch   = icon(`<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="6" r="2"/><path d="M7 8v8M17 8v2a4 4 0 0 1-4 4H7"/>`)
 
 	// The kinds of a task's steps, on the thread of its work.
 	icRead    = icon(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>`)

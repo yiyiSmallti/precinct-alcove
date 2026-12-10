@@ -1,0 +1,125 @@
+name: testflight
+
+# Every merge to main that changes the phone app sends it to TestFlight as
+# AlcoveGO: built with the next build number, signed, uploaded, and once
+# Apple has processed it, given what to test (mobile/ios/what-to-test.txt),
+# added to the internal group 内测, whose testers get it at once, and to the
+# external group 公测, and submitted to beta app review. Only the
+# first build of a version waits for Apple's review; later builds of the
+# same version reach the testers without one. Raise MARKETING_VERSION in
+# the Xcode project to start a new version.
+#
+# Run by hand (workflow_dispatch) it builds and signs the same way but
+# uploads nothing: a dry run of a change to the build or to this workflow.
+# On a pull request that changes the app it only archives, with no key: a
+# check that the runner's Xcode still builds it.
+#
+# Secrets, an App Store Connect API key (Users and Access › Integrations ›
+# Team Keys) with the Admin role, which signing with Apple's cloud managed
+# distribution certificate needs:
+#   ASC_KEY_ID     its key ID
+#   ASC_ISSUER_ID  the issuer ID shown above the keys
+#   ASC_KEY        the content of the AuthKey_<key ID>.p8 file
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/testflight.yml'
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/testflight.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-${{ github.event_name == 'pull_request' && github.head_ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUNDLE_ID: com.precinct.alcove.mobile
+  TEAM_ID: 48MNNLZ7C3
+  # Internal groups first: they need no review.
+  GROUPS: 内测,公测
+
+jobs:
+  testflight:
+    # The Xcode 27 image: App Store Connect wants the iOS 27 SDK from April
+    # 2027. 27.2 is what the app is developed with (mobile/README.md).
+    runs-on: xcode-27
+    # Apple's processing usually takes minutes, now and then much longer.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
+      - name: Write the API key
+        if: github.event_name != 'pull_request'
+        env:
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          : "${ASC_KEY:?Missing the ASC_KEY secret}"
+          : "${ASC_KEY_ID:?Missing the ASC_KEY_ID secret}"
+          : "${ASC_ISSUER_ID:?Missing the ASC_ISSUER_ID secret}"
+          key=$RUNNER_TEMP/AuthKey.p8
+          printf '%s\n' "$ASC_KEY" > "$key"
+          chmod 600 "$key"
+          { echo "ASC_KEY_PATH=$key"; echo "ASC_KEY_ID=$ASC_KEY_ID"; echo "ASC_ISSUER_ID=$ASC_ISSUER_ID"; } >> "$GITHUB_ENV"
+      - name: Pick the build number
+        id: number
+        run: |
+          set -euo pipefail
+          build=0
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            build=$(swift mobile/ios/scripts/asc.swift next-build "$BUNDLE_ID")
+          fi
+          version=$(xcodebuild -project mobile/ios/AlcoveMobile.xcodeproj -target AlcoveMobile -configuration Release -showBuildSettings 2>/dev/null \
+            | awk -F' = ' '$1 ~ /^ *MARKETING_VERSION$/ { print $2; exit }')
+          [ -n "$version" ] || { echo "::error::No MARKETING_VERSION in the Xcode project"; exit 1; }
+          echo "AlcoveGO $version ($build)"
+          printf 'build=%s\nversion=%s\n' "$build" "$version" >> "$GITHUB_OUTPUT"
+      # Archived unsigned: signing a development build would make a new
+      # development certificate on every run. The export signs it for the
+      # App Store with the cloud managed distribution certificate.
+      - name: Archive
+        env:
+          BUILD: ${{ steps.number.outputs.build }}
+        run: |
+          set -euo pipefail
+          xcodebuild -project mobile/ios/AlcoveMobile.xcodeproj -scheme AlcoveMobile -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/AlcoveMobile.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
+            archive -quiet
+      - name: Sign${{ github.event_name == 'push' && ' and upload' || '' }}
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          destination=export
+          [ "$GITHUB_EVENT_NAME" = push ] && destination=upload
+          plist=$RUNNER_TEMP/ExportOptions.plist
+          plutil -create xml1 "$plist"
+          plutil -insert method -string app-store-connect "$plist"
+          plutil -insert destination -string "$destination" "$plist"
+          plutil -insert teamID -string "$TEAM_ID" "$plist"
+          plutil -insert signingStyle -string automatic "$plist"
+          plutil -insert uploadSymbols -bool YES "$plist"
+          plutil -insert manageAppVersionAndBuildNumber -bool NO "$plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/AlcoveMobile.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$plist" \
+            -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Send it to the testers
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.number.outputs.version }}
+          BUILD: ${{ steps.number.outputs.build }}
+        run: swift mobile/ios/scripts/asc.swift distribute "$BUNDLE_ID" "$VERSION" "$BUILD" "$GROUPS" mobile/ios/what-to-test.txt
+      - name: Remove the API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"

@@ -15,6 +15,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -468,7 +470,126 @@ func TestScreens(t *testing.T) {
 		for i := range 2 {
 			s.App.Sidecars.Services.RemoveTask("@precinct/daily", fmt.Sprint("p", i))
 		}
+		// The other bots under Index in 助手: 编码 with a conversation and
+		// a card at work, 造 bot as Alcove ships it.
+		home := s.App.Identity.ID
+		now := time.Now()
+		s.App.Chats.Upsert(home, "code", bots.Message{ID: "u1", From: "me", Kind: "message", Text: "帮我给 precinct-alcove 的侧栏加上其它 bot", TS: now.Add(-3 * time.Minute), Status: "sent"})
+		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b1", From: "bot", Kind: "message", Text: "好的。这是个编码任务，我先确认在哪台设备、哪个工作区做。", TS: now.Add(-2 * time.Minute)})
+		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b2", From: "bot", Kind: "card", TS: now.Add(-time.Minute),
+			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个 worktree，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"退回"}]}`)})
+		// Loom's card runs on another device, so the 分工全图 has two
+		// device nodes and the card is lined to its own; Mason's waits on
+		// the user.
+		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me", State: board.Running,
+			Hand: &board.Hand{Device: "d2", DeviceName: "另一台 Mac", State: board.HandOpen}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.App.Board.Put(board.Card{ID: "card-2", Title: "对一下客户访谈的要点", Assignee: "code", Home: home, Origin: "me", State: board.Waiting}); err != nil {
+			t.Fatal(err)
+		}
 		s.mu.Lock()
+		s.loadContacts()
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { return len(s.otherContacts()) >= 2 && !s.bots.loading })
+		s.mu.Lock()
+		for _, ct := range s.bots.contacts {
+			if ct.ID == "code" {
+				s.page = botPage(ct.Home, ct.ID)
+			}
+		}
+		s.loadContacts()
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { return len(s.bots.convs[s.page].Messages) == 3 && !s.bots.loading })
+		shot("bot-chat")
+		s.mu.Lock()
+		for _, ct := range s.bots.contacts {
+			if ct.ID == "maker" {
+				s.page = botPage(ct.Home, ct.ID)
+			}
+		}
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { _, ok := s.bots.convs[s.page]; return ok && !s.bots.loading })
+		shot("bot-intro")
+		// 新建 bot: Loom's conversation opens with the owner's first line
+		// sent; Loom's interview question and the add-contact page of what
+		// it made, as it would show them.
+		s.mu.Lock()
+		s.newBot()
+		s.mu.Unlock()
+		until(t, tt, s, func() bool {
+			conv := s.bots.convs[s.page]
+			return len(conv.Messages) > 0 && conv.Messages[len(conv.Messages)-1].Text == newBotWords && !s.bots.loading
+		})
+		s.App.Chats.Upsert(home, "maker", bots.Message{ID: "ask-1", From: "bot", Kind: "question", TS: time.Now(),
+			Text: "（1/5）你想让这个新 bot 帮你做什么？\n1. 每天整理新闻\n2. 盯着网页变化\n3. 帮我回邮件",
+			Card: json.RawMessage(`{"kind":"choice","question":"你想让这个新 bot 帮你做什么？","options":["每天整理新闻","盯着网页变化","帮我回邮件"],"round":1,"of":5}`)})
+		s.mu.Lock()
+		s.loadContacts()
+		s.mu.Unlock()
+		until(t, tt, s, func() bool {
+			ct, _ := s.contact(s.page)
+			return len(s.bots.convs[s.page].Messages) >= 2 && ct.Unread == 0 && len(s.bots.marking) == 0 && !s.bots.loading
+		})
+		s.mu.Lock()
+		s.bots.drafts = []bots.Page{{Stamp: "r1.1.", Draft: "news", ID: "news", Name: "晨报", Signature: "每天早上 8 点把你关心的新闻整理成一页", Avatar: "builtin:sky", Source: bots.SourceSelf, Version: 1,
+			Items: []bots.PermItem{{Key: "triggers", Label: "什么时候干活", Value: "每天 08:00（Asia/Shanghai）；你找它聊天时"}, {Key: "network", Label: "能上哪些网站", Value: "所有网站", Tick: bots.TickNetworkAll}, {Key: "send", Label: "能往外发什么", Value: "不往外发，结果发在和你的对话里"}},
+			Check: bots.CheckResult{OK: true}, Trial: &bots.TrialReport{Round: 1, Passed: 2, Cases: make([]bots.TrialCase, 2)}}}
+		s.mu.Unlock()
+		tt.SetSize(1280, 1100)
+		shot("bot-new")
+		tt.SetSize(1280, 800)
+		// An avatar the owner uploaded, on Mason.
+		if err := s.App.SetBotAvatar("code", "", "testdata/daily-avatar.png"); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		s.loadContacts()
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { return len(s.bots.faces) == 1 && !s.bots.loading })
+		shot("bot-uploaded-face")
+		s.App.SetBotAvatar("code", "", "")
+		// The bots' rows in the sidebar while each has something going (Loom
+		// at work, Mason waiting on the user), and Loom's page saying what
+		// it is doing.
+		s.mu.Lock()
+		s.bots.drafts = nil
+		s.page, v.current = pageWS+v.ws.ID, ""
+		s.mu.Unlock()
+		shot("sidebar-bots")
+		s.mu.Lock()
+		for _, ct := range s.bots.contacts {
+			if ct.ID == "maker" {
+				s.page = botPage(ct.Home, ct.ID)
+			}
+		}
+		s.loadContacts()
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { _, ok := s.bots.convs[s.page]; return ok && !s.bots.loading })
+		tt.SetSize(1280, 900)
+		shot("bot-working")
+		tt.SetSize(1280, 800)
+		s.mu.Lock()
+		s.page = PageTasks
+		s.mu.Unlock()
+		tt.SetSize(1280, 1280)
+		shot("tasks-bots")
+		// The 分工全图 over the page, and in a window too narrow for its
+		// four columns.
+		tt.SetSize(1280, 1000)
+		shot("tasks-board")
+		tt.SetSize(1000, 1000)
+		shot("tasks-board-narrow")
+		tt.SetSize(1280, 800)
+		s.mu.Lock()
+		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}
+		s.page = PageWaiting
+		s.mu.Unlock()
+		tt.SetSize(1280, 1100)
+		shot("waiting-groups")
+		tt.SetSize(1280, 800)
+		s.mu.Lock()
+		s.taskAsks = nil
 		s.plugins, s.sidecars, s.avatars = nil, nil, nil
 		s.mu.Unlock()
 	}

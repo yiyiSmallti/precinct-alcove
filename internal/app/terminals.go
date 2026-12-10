@@ -26,6 +26,22 @@ type TerminalHost interface {
 	RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID string, watch bool) (mesh.TerminalWatchResponse, error)
 }
 
+// maxTerminalInput bounds one remote.terminal.input: keys and short pastes,
+// not files.
+const maxTerminalInput = 64 << 10
+
+// TerminalController is a TerminalHost whose sessions another device (a
+// window of the resident host, a phone) may type into and open again once
+// their program ended, as the window that shows them can.
+type TerminalController interface {
+	// RemoteTerminalInput writes data, the bytes keys send, to the
+	// session's program as typed into its terminal.
+	RemoteTerminalInput(wsID, sessionID string, data []byte) error
+	// RemoteTerminalResume opens again a session whose program ended, as
+	// its 继续 button does.
+	RemoteTerminalResume(ctx context.Context, wsID, sessionID string) error
+}
+
 // TerminalDir is a terminal session's directory (termsess.Records).
 func (a *App) TerminalDir(id string) string {
 	return filepath.Join(a.Layout.Root, "terminals", id)
@@ -88,8 +104,8 @@ func (a *App) TerminalCheck(ctx context.Context, wsID, program string) string {
 		return why
 	}
 	if envValue(env, "PRECINCT_READ_ONLY") == "1" {
-		if program == termsess.Shell {
-			return "执行者 终端 做不到只读，工作区只读期间不在组织工作区里拉起"
+		if !termsess.Rich(program) {
+			return "执行者 " + termsess.Title(program) + " 做不到只读，工作区只读期间不在组织工作区里拉起"
 		}
 		return "工作区只读期间暂时不能开终端会话（会话层上线后可以）"
 	}

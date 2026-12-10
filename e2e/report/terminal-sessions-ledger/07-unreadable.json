@@ -1,0 +1,53 @@
+{
+  "events": [
+    {
+      "at": "2026-12-09T15:41:27.179652Z",
+      "base": "11a46251b668643cce4f9003d75adfba44564d43",
+      "branch": "",
+      "files": [
+        {
+          "added": 1,
+          "binary": false,
+          "oldPath": "",
+          "path": "README.md",
+          "removed": 1,
+          "status": "modified",
+          "text": "diff --git a/README.md b/README.md\nindex ce01362..6a5eb7e 100644\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-hello\n+hello from claude",
+          "tooBig": false
+        }
+      ],
+      "kind": "diff",
+      "reason": "end",
+      "seq": 1,
+      "type": "artifact",
+      "uncommitted": true
+    }
+  ],
+  "lastSeq": 1,
+  "manifest": {
+    "agentSessions": [
+      "113ad1e5-5c99-4d4f-a8be-f378f2ff8364"
+    ],
+    "endedAt": "2026-12-09T15:41:27.188607Z",
+    "executor": "claude",
+    "id": "180a4d8d-c014-4fe2-98c2-ebbc1972d2cc",
+    "kind": "terminal",
+    "kinds": [
+      "terminal"
+    ],
+    "mode": "local",
+    "runtime": "claude",
+    "startedAt": "2026-12-09T15:41:26.382829Z",
+    "status": "done",
+    "tasks": [
+      "term-bfeb65a50ddf6ba0"
+    ],
+    "title": "Claude Code",
+    "workspace": "e2ae209b3048"
+  },
+  "more": false,
+  "redaction": {
+    "hits": {},
+    "version": "alcove-sessions/1+gatehouse-rules/1"
+  }
+}

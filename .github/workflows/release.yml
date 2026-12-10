@@ -1,8 +1,13 @@
 name: release
 
-# A v<version> tag on main publishes that version of Alcove. Merging a
-# change of the version in mygo.json to main makes the tag itself: gate
-# tags the merge and the same run publishes it. The macOS app
+# Every merge to main releases what it brings: .github/scripts/auto-release.sh
+# checks whether anything that goes into the app changed since the last
+# version and, if so, commits the next version (mygo.json, its section of
+# CHANGELOG.md from changes/*.md) on main, tags it v<version>, and this run
+# publishes it. A version set in mygo.json by hand is released as it is.
+# Pushing a v<version> tag on main by hand still publishes that version.
+# Merges that come while a release runs wait for it, and only the latest
+# of them runs, with all of main. The macOS app
 # of each CPU and the Windows installer build side by side, each with its
 # signed update files and SHA256SUMS; publish then puts them all in one
 # draft release, checks it against the merged SHA256SUMS and publishes it,
@@ -16,26 +21,30 @@ name: release
 # release stays a draft until all of it is there, so users see all the
 # platforms of a version at once or none.
 #
-# Run by hand (workflow_dispatch), even on a tag, it builds the version in
-# mygo.json and checks the files the same way, but leaves the releases
-# alone: a dry run of a change to the build or to this workflow. Only the
-# push of a tag uploads and publishes.
+# Run by hand (workflow_dispatch), even on a tag, it prints what a merge to
+# main would release now, builds the version in mygo.json and checks the
+# files the same way, but leaves main and the releases alone: a dry run of
+# a change to the build or to this workflow. Only a push uploads and
+# publishes.
 #
 # Secrets:
 #   MYGO_UPDATER_PRIVATE_KEY  the update key of `go tool mygo keygen`; without
 #                             it installed apps cannot verify the update
 #   PRECINCT_SIGNING_KEY      the first-party plugin key (the key file's
 #                             content), which signs the preinstalled plugins
-#   ALCOVE_SIGN_P12           the code signing certificate and its key, a
-#                             base64 .p12 exported from Keychain Access
+#   ALCOVE_SIGN_P12           the Developer ID Application certificate and
+#                             its key, a base64 .p12 exported from Keychain
+#                             Access
 #   ALCOVE_SIGN_P12_PASSWORD  the password the .p12 was exported with
+#   ALCOVE_NOTARY_APPLE_ID    an Apple ID of the certificate's team, which
+#                             notarizes the macOS app and .dmg
+#   ALCOVE_NOTARY_PASSWORD    its app-specific password (account.apple.com)
 #   ALCOVE_RELEASES_TOKEN     a token that may write releases of
 #                             yiyiSmallti/alcove-releases
 on:
   push:
     tags: ['v*']
     branches: [main]
-    paths: [mygo.json]
   workflow_dispatch:
 
 permissions:
@@ -55,35 +64,27 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       prerelease: ${{ steps.check.outputs.prerelease }}
       release: ${{ steps.check.outputs.release }}
+      # The commit to build: the release commit on main, or the tag's.
+      sha: ${{ steps.check.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: The tag is on main and matches mygo.json and CHANGELOG.md
+      - name: Decide what to release
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          version=$(jq -r .version mygo.json)
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ]; then
-            # A merge to main that changed mygo.json: a new version tags
-            # itself and goes on here. A tag pushed with the job's token
-            # starts no other run. When the tag is already there (another
-            # change to mygo.json, or a tag pushed by hand, whose own run
-            # publishes it) there is nothing to do.
-            tag=v$version
-            if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
-              echo "$tag already exists, nothing to release"
-              echo "release=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            grep -qxF "## $version" CHANGELOG.md \
-              || { echo "::error::mygo.json says $version but CHANGELOG.md has no '## $version' section"; exit 1; }
-            git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
-              tag -a "$tag" -m "$tag" "$GITHUB_SHA"
-            git push origin "refs/tags/$tag"
-          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            # A merge to main: the script releases what it brings, if
+            # anything, and leaves the release commit checked out.
+            exec .github/scripts/auto-release.sh
+          fi
+          version=$(jq -r .version mygo.json)
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # A tag pushed by hand: it is on main and matches mygo.json.
             tag=$GITHUB_REF_NAME
             git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
               || { echo "::error::$tag is not on main"; exit 1; }
@@ -92,12 +93,14 @@ jobs:
             if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) && [ "$draft" != true ]; then
               echo "::error::$tag is already published"; exit 1
             fi
+          else
+            .github/scripts/auto-release.sh --dry-run
           fi
           grep -qxF "## $version" CHANGELOG.md \
             || { echo "::error::CHANGELOG.md has no '## $version' section"; exit 1; }
           prerelease=false
           [[ $version == *-* ]] && prerelease=true
-          printf 'version=%s\nprerelease=%s\nrelease=true\n' "$version" "$prerelease" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\nprerelease=%s\nrelease=true\nsha=%s\n' "$version" "$prerelease" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - name: Create the draft release
         if: github.event_name == 'push' && steps.check.outputs.release == 'true'
         env:
@@ -119,7 +122,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Apple's notarization usually takes minutes, now and then much longer.
+    timeout-minutes: 90
     permissions:
       contents: write
     strategy:
@@ -132,8 +136,11 @@ jobs:
       PRECINCT_INDEX_DIR: ${{ github.workspace }}/.deps/precinct-index
       DOVETAIL_DIR: ${{ github.workspace }}/.deps/precinct-dovetail
       RUNTIMES_DIR: ${{ github.workspace }}/.deps/precinct-runtimes
+      PSTACK_DIR: ${{ github.workspace }}/.deps/precinct-pstack
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
       - uses: actions/checkout@v4
         with:
           repository: yiyiSmallti/precinct-index
@@ -146,12 +153,17 @@ jobs:
         with:
           repository: yiyiSmallti/precinct-runtimes
           path: .deps/precinct-runtimes
+      # Preinstalled with Alcove: the coding bot Mason runs its poteto-mode.
+      - uses: actions/checkout@v4
+        with:
+          repository: yiyiSmallti/precinct-pstack
+          path: .deps/precinct-pstack
       # precinct-runtimes' go.mod replaces precinct-dovetail with the sibling
       # ../precinct-dovetail-runtimes, pinned to the commit ci.yml uses.
       - uses: actions/checkout@v4
         with:
           repository: yiyiSmallti/precinct-dovetail
-          ref: ab5acf19b7472921815eae4a52e27a2c17e53789
+          ref: e8a0c8f3ba6a989c844616a3c20687771495207d
           path: .deps/precinct-dovetail-runtimes
       - uses: actions/setup-go@v5
         with:
@@ -163,7 +175,9 @@ jobs:
         with:
           node-version: 24
       # Signed with the same certificate as before, the Keychain keeps the
-      # access users granted; an ad hoc signature asks for it again.
+      # access users granted; an ad hoc signature asks for it again. A
+      # Developer ID, notarized by the build, opens on any Mac without a
+      # warning from Gatekeeper.
       - name: Import the code signing certificate
         if: runner.os == 'macOS'
         env:
@@ -183,6 +197,13 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *1) [0-9A-F]* "\(.*\)"$/\1/p')
           [ -n "$identity" ] || { echo "::error::No code signing identity in ALCOVE_SIGN_P12"; exit 1; }
+          case $identity in
+            "Developer ID Application:"*) ;;
+            *) echo "::error::ALCOVE_SIGN_P12 holds $identity, not a Developer ID Application certificate, which notarization needs"; exit 1 ;;
+          esac
+          # The team is the identity's last parenthesized word.
+          team=${identity##*(} team=${team%)}
+          echo "ALCOVE_NOTARY_TEAM_ID=$team" >> "$GITHUB_ENV"
           echo "ALCOVE_SIGN=$identity" >> "$GITHUB_ENV"
       - name: Install NSIS
         if: runner.os == 'Linux'
@@ -195,10 +216,17 @@ jobs:
           SIGNING_KEY: ${{ secrets.PRECINCT_SIGNING_KEY }}
           ALCOVE_GOOGLE_CLIENT_SECRET: ${{ secrets.ALCOVE_GOOGLE_CLIENT_SECRET }}
           TARGET: ${{ matrix.target }}
+          # installer/build.sh notarizes the macOS app and .dmg with these.
+          ALCOVE_NOTARY_APPLE_ID: ${{ runner.os == 'macOS' && secrets.ALCOVE_NOTARY_APPLE_ID || '' }}
+          ALCOVE_NOTARY_PASSWORD: ${{ runner.os == 'macOS' && secrets.ALCOVE_NOTARY_PASSWORD || '' }}
         run: |
           set -euo pipefail
           : "${MYGO_UPDATER_PRIVATE_KEY:?Missing the MYGO_UPDATER_PRIVATE_KEY secret}"
           : "${SIGNING_KEY:?Missing the PRECINCT_SIGNING_KEY secret}"
+          if [ "$RUNNER_OS" = macOS ]; then
+            : "${ALCOVE_NOTARY_APPLE_ID:?Missing the ALCOVE_NOTARY_APPLE_ID secret}"
+            : "${ALCOVE_NOTARY_PASSWORD:?Missing the ALCOVE_NOTARY_PASSWORD secret}"
+          fi
           export PRECINCT_SIGNING_KEY="$RUNNER_TEMP/precinct-first-party.key"
           printf '%s\n' "$SIGNING_KEY" > "$PRECINCT_SIGNING_KEY"
           installer/build.sh "$TARGET"
@@ -252,6 +280,8 @@ jobs:
       PRERELEASE: ${{ needs.gate.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -329,6 +359,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
       - name: Mirror the release to yiyiSmallti/alcove-releases
         env:
           GH_TOKEN: ${{ secrets.ALCOVE_RELEASES_TOKEN }}

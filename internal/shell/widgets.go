@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -23,8 +22,8 @@ var fade = ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}
 // sheet lays a page on paper: opaque, rounded, edged by a hairline and
 // lifted off the window's ground by a soft shadow.
 func sheet(pal *palette, e ui.Element) ui.Element {
-	return e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.hairline).
-		Shadow(0, 1, 2, 0, pal.shadow).Shadow(0, 8, 24, -10, pal.shadow)
+	e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.hairline)
+	return castShadow(e, pal, shadowRest)
 }
 
 // listRow is a clickable row of a side list, highlighted when chosen or
@@ -64,18 +63,6 @@ func navRow(c *ui.Context, pal *palette, key string, ic *ui.SVG, label string, s
 	})
 }
 
-// countBadge is a count in a capsule of color; nothing at 0.
-func countBadge(c *ui.Context, color ui.Color, n int) {
-	if n <= 0 {
-		return
-	}
-	text := fmt.Sprint(n)
-	if n > 99 {
-		text = "99+"
-	}
-	ui.Text(c, text).FontSize(10.5).Bold().FontFeatures("tnum").TextColor(onAccent(color)).Background(color).Padding(1, 6).Radius(8).Shrink(0)
-}
-
 // toggle is a switch as ui.Switch draws it, but with its knob in the color
 // that reads on the accent: ui.Switch's knob is always white, lost on a
 // white track (the ink accent in the dark).
@@ -107,9 +94,6 @@ func glow(c *ui.Context, pal *palette, a float32) ui.Color {
 	}
 	return c.Theme().Accent.Alpha(a)
 }
-
-// unreadBadge is a conversation's unread count in the sidebar.
-func unreadBadge(c *ui.Context, pal *palette, n int) { countBadge(c, pal.running, n) }
 
 // iconButton is a quiet square button showing an icon.
 func iconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) ui.Element {
@@ -207,7 +191,9 @@ func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, a
 			ui.Icon(c, ic).Size(24, 24).TextColor(color)
 		})
 		ui.Text(c, title).Font(displayFont).FontSize(19).FontWeight(600).LetterSpacing(0.3)
-		ui.Text(c, body).FontSize(13).TextColor(t.TextMuted).MaxWidth(400).TextAlign(ui.Center).LineHeight(1.5)
+		if body != "" {
+			ui.Text(c, body).FontSize(13).TextColor(t.TextMuted).MaxWidth(400).TextAlign(ui.Center).LineHeight(1.5)
+		}
 		if action != nil {
 			ui.Row(c).Padding(10, 0, 0).Children(action)
 		}
@@ -254,11 +240,6 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 	})
 }
 
-// paperCard is a box of the sheet: paper on paper, edged by a hairline.
-func paperCard(c *ui.Context, pal *palette) ui.Element {
-	return ui.Column(c).Radius(12).Border(1, pal.hairline).Background(pal.content)
-}
-
 // cardHead is a card's title row: an icon, the title and what follows it.
 func cardHead(c *ui.Context, pal *palette, ic *ui.SVG, title string, trailing func()) {
 	t := c.Theme()
@@ -269,40 +250,4 @@ func cardHead(c *ui.Context, pal *palette, ic *ui.SVG, title string, trailing fu
 			trailing()
 		}
 	})
-}
-
-// primaryButton is the theme's primary button while it can be used, and a
-// plain one while it cannot: a dimmed ink face reads as a muddy gray.
-func primaryButton(c *ui.Context, label string, enabled bool) bool {
-	if !enabled {
-		flatButton(c, label).Disabled(true)
-		return false
-	}
-	return ui.PrimaryButton(c, label).Clicked()
-}
-
-// flatButton is a button that is not the primary one: a flat fill of ink,
-// darker under the pointer and pressed, without an edge, so that buttons
-// differ by color alone.
-func flatButton(c *ui.Context, label string) ui.Element {
-	return ui.Button(c, label).BorderWidth(0)
-}
-
-// dangerButton is a flat button for what removes or cannot be undone: a
-// light fill of 朱砂, with 朱砂 words.
-func dangerButton(c *ui.Context, label string) ui.Element {
-	d := c.Theme().Danger
-	b := ui.Button(c, label).BorderWidth(0).TextColor(d).Transition(fade)
-	switch {
-	case b.Pressed():
-		return b.Background(d.Alpha(0.2))
-	case b.Hovered():
-		return b.Background(d.Alpha(0.14))
-	}
-	return b.Background(d.Alpha(0.09))
-}
-
-// tag is a quiet word beside a name, such as 组织.
-func tag(c *ui.Context, pal *palette, text string) {
-	ui.Text(c, text).FontSize(10.5).FontWeight(500).TextColor(c.Theme().TextMuted).Background(pal.selected).Padding(1, 6).Radius(5).Shrink(0).SingleLine()
 }

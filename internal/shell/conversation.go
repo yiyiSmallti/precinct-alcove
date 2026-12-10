@@ -32,8 +32,11 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 			s.taskView(c, pal, v, tk)
 		}
 	})
-	if v.browsing {
+	switch {
+	case v.browsing:
 		s.browserPane(c, pal, v)
+	case v.filePreview != nil:
+		s.filePreviewPane(c, pal, v)
 	}
 }
 
@@ -131,41 +134,57 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.terminalTaskView(c, pal, v, tk)
 		return
 	}
+	// A shell the resident host runs has no conversation: its screen shows.
+	if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && (tk.meta.Terminal.Program == "shell" || tk.hostScreenOn) {
+		s.hostTerminalView(c, pal, v, tk)
+		return
+	}
 	t := c.Theme()
 	sess := tk.session
+	// What the task's steps did to its files, read once for the title bar
+	// and the thread alike.
+	ch := changesIn(sess.Entries)
 	running := sess.Running() || tk.starting
-	readOnly := tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
+	readOnly := s.readOnly(tk)
 	as, qs := v.pending(tk)
 	short := endedShort(sess)
 	titleBar(c, pal, func() {
+		if id := s.localAgent(tk); id != "" {
+			agentMark(c, id, 20)
+		}
 		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().Font(pal.display).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		switch {
-		case readOnly:
-			statusPill(c, pal, markRest, "只读")
-		case len(as)+len(qs) > 0 || v.waiting(tk):
-			statusPill(c, pal, markWait, "等你"+v.waitWord(tk))
-		case tk.err != "":
-			statusPill(c, pal, markFail, "出错")
-		case running:
-			statusPill(c, pal, markRun, "运行中")
-		case sess.AgentsRunning() > 0:
-			statusPill(c, pal, markRun, "子代理运行中")
-		case short != nil && short.IsError:
-			statusPill(c, pal, markFail, "出错")
-		case short != nil:
-			statusPill(c, pal, markRest, "已停止")
-		case len(sess.Entries) > 0:
-			statusPill(c, pal, markDone, "已完成")
+		// The cards below ask for the answer already: while they are on the
+		// page the title does not say 等你确认 a second time.
+		asked := !readOnly && len(as)+len(qs) > 0
+		if st, ok := s.statusOf(v, tk); ok && !(asked && st.mark == markWait) {
+			statusTag(c, pal, st.mark, st.word)
 		}
 		s.layerPill(c, pal, v, tk)
 		s.permissionPill(c, pal, tk)
+		// The pull request the task is linked to, beside its title.
+		if s.prLocal(tk) {
+			if n := s.prLink(v, tk); n > 0 {
+				tag(c, pal, fmt.Sprintf("PR #%d", n))
+			}
+		}
 	}, func() {
 		s.taskMeta(c, pal, v, tk)
 	}, func() {
+		// A session the resident host runs: its screen, for what only the
+		// TUI asks (a plan to confirm).
+		if tk.isTerminal() && s.showsHost() {
+			if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
+				if button(c, btnSecondary, "继续").Clicked() {
+					s.resumeHostTerminal(v, tk)
+				}
+			} else if button(c, btnSecondary, "终端画面").Clicked() {
+				tk.hostScreenOn = true
+			}
+		}
 		if why := s.handoverBlocked(v, tk); why != "-" {
 			// ADR 0011「在终端里接手」: the user's own terminal on this
 			// agent session; the task takes no input meanwhile.
-			b := flatButton(c, "在终端里打开").Tooltip("在你自己的终端里接着这个会话，期间任务不接收别的输入")
+			b := button(c, btnSecondary, "在终端里打开").Tooltip("在你自己的终端里接着这个会话，期间任务不接收别的输入")
 			if why != "" {
 				b.Tooltip(why)
 			}
@@ -173,7 +192,13 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				s.openInTerminal(v, tk)
 			}
 		}
-		s.filesChip(c, pal, v, tk)
+		if agents := subagents(tk); len(agents) > 0 && !s.fengongInline(c, v, tk) {
+			// The rail has no room beside the conversation here: its count on
+			// the title bar opens it over the page.
+			s.fengongButton(c, pal, v, tk, agents)
+		}
+		s.filesChip(c, pal, v, tk, ch)
+		s.homePanelToggle(c, pal, v)
 		s.browserToggle(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
@@ -202,134 +227,166 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			}
 		})
 	})
-	// At the end (and at first), the conversation stays at its end as it
-	// grows; scrolled up, it stays put.
-	if tk.scroll.Y >= tk.scroll.MaxY-1 {
-		tk.scroll.Y = math.MaxFloat32
-	}
-	scrollFading(c, pal, &tk.scroll, func() {
-		ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(18).Children(func() {
-				if len(sess.Entries) == 0 {
-					msg := "在下面输入，Alcove 会在这个文件夹里执行。"
-					if tk.legacy {
-						msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
+	body := func() {
+		// At the end (and at first), the conversation stays at its end as it
+		// grows; scrolled up, it stays put.
+		if tk.scroll.Y >= tk.scroll.MaxY-1 {
+			tk.scroll.Y = math.MaxFloat32
+		}
+		scrollFading(c, pal, &tk.scroll, func() {
+			ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(18).Children(func() {
+					if len(sess.Entries) == 0 {
+						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
+						if tk.legacy {
+							msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
+						}
+						if readOnly {
+							msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在旧版运行时的数据目录中。"
+						}
+						ui.Text(c, msg).TextColor(t.TextMuted)
 					}
-					if readOnly {
-						msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在 dsh 数据目录中。"
+					s.entries(c, pal, v, tk, as, ch)
+					// Index at the foot while she works. When she waits on the
+					// user the slip over the composer says so, and where she
+					// stopped, so the foot does not say it again. A subagent's
+					// wait is on the rail, not on her slip: the foot says it.
+					if m := s.moodOf(v, tk); m == moodWorking || m == moodAsking && v.asks(tk.meta.ID) == "" && v.agentWait(tk) != "" {
+						s.indexLine(c, pal, v, tk, m)
 					}
-					ui.Text(c, msg).TextColor(t.TextMuted)
+					// Only a turn that completed is summed up as done; one that
+					// failed or was stopped ends on its notice.
+					if !running && sess.AgentsRunning() == 0 && tk.err == "" && short == nil && len(as)+len(qs) == 0 {
+						s.turnSummary(c, pal, v, tk)
+					}
+					if tk.err != "" {
+						errorNote(c, tk.err)
+					}
+				})
+			})
+		})
+		ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
+				if readOnly {
+					s.legacyTaskNotice(c, pal, v)
+					s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
+					return
 				}
-				s.entries(c, pal, v, tk, as)
-				// Index at the foot while she works. When she waits on the
-				// user the slip over the composer says so, and where she
-				// stopped, so the foot does not say it again.
-				if m := s.moodOf(v, tk); m == moodWorking {
-					s.indexLine(c, pal, v, tk, m)
+				s.layerSlips(c, pal, v, tk)
+				for _, a := range as {
+					s.approvalCard(c, pal, v, a)
 				}
-				// Only a turn that completed is summed up as done; one that
-				// failed or was stopped ends on its notice.
-				if !running && sess.AgentsRunning() == 0 && tk.err == "" && short == nil && len(as)+len(qs) == 0 {
-					s.turnSummary(c, pal, v, tk)
+				for _, q := range qs {
+					s.questionCard(c, pal, v, q)
 				}
-				if tk.err != "" {
-					errorNote(c, tk.err)
+				s.sessionNotice(c, v)
+				s.handedNotes(c, pal, v, tk)
+				held := tk.meta.HeldBy != "" || tk.meta.HandedTo != ""
+				if tk.meta.HeldBy != "" {
+					noteBar(c, pal, icTerminal, "你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。", "去终端", func() {
+						s.openTask(v, tk.meta.HeldBy)
+					})
+				}
+				s.queuedMessagesCard(c, pal, v, tk, running)
+				var onStop func()
+				if sess.Running() && !tk.stopping {
+					onStop = func() { s.stop(v, tk) }
+				}
+				placeholder := "补充要求或继续追问，输入 / 看命令和技能…"
+				if tk.meta.RuntimeKind() == "dsh" {
+					placeholder = "补充要求或继续追问…"
+				}
+				if running && !held {
+					s.composerRunning(c, pal, v, tk, &tk.input, "任务进行中，回车排队，或点「立即发送」插入…", 1, false,
+						func(text string) { s.queueMessage(v, tk, text) },
+						func(text string) { s.sendImmediately(v, tk, text) },
+						onStop)
+				} else {
+					s.composer(c, pal, v, tk, &tk.input, placeholder, 1, held, func(text string) {
+						s.send(v, tk, text)
+					}, onStop)
 				}
 			})
 		})
-	})
-	ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
-			if readOnly {
-				s.legacyTaskNotice(c, pal, v)
-				s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
-				return
-			}
-			s.layerSlips(c, pal, v, tk)
-			for _, a := range as {
-				s.approvalCard(c, pal, v, a)
-			}
-			for _, q := range qs {
-				s.questionCard(c, pal, q)
-			}
-			s.sessionNotice(c, v)
-			held := tk.meta.HeldBy != ""
-			if held {
-				noteBar(c, pal, icTerminal, "你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。", "去终端", func() {
-					s.openTask(v, tk.meta.HeldBy)
-				})
-			}
-			s.queuedMessagesCard(c, pal, v, tk, running)
-			var onStop func()
-			if sess.Running() && !tk.stopping {
-				onStop = func() { s.stop(v, tk) }
-			}
-			placeholder := "补充要求或继续追问，输入 / 看命令和技能…"
-			if tk.meta.RuntimeKind() == "dsh" {
-				placeholder = "补充要求或继续追问…"
-			}
-			if running && !held {
-				s.composerRunning(c, pal, v, tk, &tk.input, "任务进行中，回车排队，或点「立即发送」插入…", 1, false,
-					func(text string) { s.queueMessage(v, tk, text) },
-					func(text string) { s.sendImmediately(v, tk, text) },
-					onStop)
-			} else {
-				s.composer(c, pal, v, tk, &tk.input, placeholder, 1, held, func(text string) {
-					s.send(v, tk, text)
-				}, onStop)
-			}
-		})
-	})
+	}
+	// The 分工 rail beside it while it started subagents, else the panel of its
+	// pull request and the files it works in: a terminal session's the resident
+	// host runs here, or a task's own.
+	s.taskSide(c, pal, v, tk, body)
 }
 
-// filesChip is the title bar's count of the files the task changed; a
-// click lists them, each opening on a click.
-func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	paths, created := changedFiles(tk.session)
-	if len(paths) == 0 {
+// filesChip is the title bar's count of the files the task changed and of
+// the lines they gained and lost; a click lists them, each with its own
+// count and a bar of them, and a way into the task's whole diff.
+func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
+	if len(ch.files) == 0 {
 		return
 	}
 	t := c.Theme()
-	chip := ui.Row(c).Key("files").Height(28).Padding(0, 11, 0, 9).Gap(6).AlignItems(ui.Center).Radius(14).Border(1, pal.hairline).Shrink(0).Cursor(ui.CursorPointer).Focusable().Label("改动的文件").Tooltip("这个任务写入或修改的文件").Transition(fade)
-	if chip.Hovered() || s.filesMenu {
-		chip.Background(pal.hover)
-	}
+	chip := chipButton(c, pal, "files", "改动的文件", s.filesMenu)
+	chip.Tooltip("这个任务写入或修改的文件，和它们加了多少行、删了多少行").Gap(6)
 	chip.Children(func() {
 		ui.Icon(c, icPencil).Size(13, 13).TextColor(t.TextMuted)
-		ui.Text(c, fmt.Sprintf("%d 个文件", len(paths))).FontSize(12.5).FontFeatures("tnum").SingleLine()
+		changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 	})
 	if chip.Clicked() {
 		s.filesMenu = !s.filesMenu
 	}
 	ui.PopoverBase(c, chip, &s.filesMenu, func(panel ui.Element) {
-		panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(340).Padding(6).Radius(12).
-			Background(t.Background).Border(1, t.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.18))
-		ui.Text(c, "这个任务改动的文件").FontSize(11.5).FontWeight(600).TextColor(pal.subtle).Padding(6, 8, 4)
-		ui.Column(c).MaxHeight(320).Children(func() {
-			ui.Scroll(c).Children(func() { s.fileRows(c, pal, v, taskDir(v, tk), paths, created) })
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(360).Padding(6))
+		ui.Column(c).MaxHeight(340).Children(func() {
+			ui.Scroll(c).Children(func() {
+				if s.canShowChanges(v, tk) {
+					s.allChangesRow(c, pal, v, tk, ch)
+				}
+				s.fileRows(c, pal, v, taskDir(v, tk), ch.files)
+			})
 		})
 		ui.Text(c, "命令行里改的文件不在这里统计，可以到工作区首页的「文件」里看。").FontSize(11).TextColor(pal.subtle).Padding(6, 8, 4)
 	})
 }
 
-// fileRows lists changed files, new ones marked 新 and edited ones 改; a
-// click opens one.
-func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, paths []string, created map[string]bool) {
+// allChangesRow is the list's way into the task's whole diff, over the
+// files it lists.
+func (s *Shell) allChangesRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	t := c.Theme()
-	for _, p := range paths {
-		abs := absIn(dir, p)
-		r := ui.Row(c).Key(p).Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(p).Tooltip("打开 " + abs).Transition(fade)
+	r := ui.Row(c).Key("all").Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).
+		Cursor(ui.CursorPointer).Focusable().Label("查看全部改动").Transition(fade)
+	if r.Hovered() {
+		r.Background(pal.hover)
+	}
+	r.Children(func() {
+		ui.Icon(c, icList).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, "查看全部改动").FontSize(12.5).Grow(1).MinWidth(0)
+		changeStat(c, pal, pal.content, ch.added, ch.removed)
+	})
+	if r.Clicked() {
+		s.filesMenu = false
+		s.openTaskChanges(v, tk)
+	}
+	ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4)
+}
+
+// fileRows lists changed files, new ones marked 新 and edited ones 改, each
+// with the lines it gained and lost and a bar of them; a click opens one.
+func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, files []fileChange) {
+	t := c.Theme()
+	for _, f := range files {
+		abs := absIn(dir, f.path)
+		r := ui.Row(c).Key(f.path).Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(f.path).Tooltip("打开 " + abs).Transition(fade)
 		hot := r.Hovered()
 		if hot {
 			r.Background(pal.hover)
 		}
 		r.Children(func() {
 			mark, color := "改", t.Accent
-			if created[p] {
+			if f.created {
 				mark, color = "新", pal.done
 			}
-			ui.Text(c, mark).FontSize(10.5).Bold().TextColor(color).Background(color.Alpha(0.12)).Padding(1, 5).Radius(4).Shrink(0)
-			ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			markTag(c, pal, color, mark)
+			ui.Text(c, relTo(dir, f.path)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			changeStat(c, pal, pal.content, f.added, f.removed)
+			changeBar(c, pal, f)
 			if hot {
 				ui.Icon(c, icOpen).Size(13, 13).TextColor(t.TextMuted)
 			}
@@ -338,6 +395,30 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, pat
 			s.openPath(v.ws.ID, abs)
 		}
 	}
+}
+
+// changeBar is a file's added and removed lines as one bar, the done tone
+// and danger in their share of it.
+func changeBar(c *ui.Context, pal *palette, f fileChange) {
+	const w float32 = 36
+	total := f.added + f.removed
+	if total == 0 {
+		ui.Box(c).Width(w).Height(3).Radius(1.5).Background(pal.hairline).Shrink(0)
+		return
+	}
+	if f.removed == 0 {
+		ui.Box(c).Size(w, 3).Radius(1.5).Background(pal.done).Shrink(0)
+		return
+	}
+	if f.added == 0 {
+		ui.Box(c).Size(w, 3).Radius(1.5).Background(c.Theme().Danger).Shrink(0)
+		return
+	}
+	green := max(2, w*float32(f.added)/float32(total))
+	ui.Row(c).Size(w, 3).Radius(1.5).Clip().Gap(0).Shrink(0).Children(func() {
+		ui.Box(c).Size(green, 3).Background(pal.done)
+		ui.Box(c).Grow(1).Height(3).Background(c.Theme().Danger)
+	})
 }
 
 // turnSummary closes a finished turn that used tools: how many steps it
@@ -362,8 +443,8 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		return
 	}
 	t := c.Theme()
-	paths, created := filesIn(turn)
-	paperCard(c, pal).Key("summary").Children(func() {
+	ch := changesIn(turn)
+	cardBox(c, pal, cardPlain).Key("summary").Children(func() {
 		ui.Row(c).Padding(12, 14).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Size(28, 28).Radius(14).Background(pal.done.Alpha(0.13)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 				ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done)
@@ -371,16 +452,16 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 				ui.Text(c, "这一轮做完了").FontSize(13.5).FontWeight(600)
 				meta := fmt.Sprintf("%d 步", calls)
-				if len(paths) > 0 {
-					meta += fmt.Sprintf("，改了 %d 个文件", len(paths))
+				if len(ch.files) > 0 {
+					meta += fmt.Sprintf("，改了 %d 个文件", len(ch.files))
 				}
 				ui.Text(c, meta).FontSize(12.5).TextColor(t.TextMuted)
 			})
 		})
-		if len(paths) > 0 {
+		if len(ch.files) > 0 {
 			ui.Column(c).Padding(0, 6, 6).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Box(c).Height(4)
-				s.fileRows(c, pal, v, taskDir(v, tk), paths, created)
+				s.fileRows(c, pal, v, taskDir(v, tk), ch.files)
 			})
 		}
 	})
@@ -393,23 +474,23 @@ func (s *Shell) queuedMessagesCard(c *ui.Context, pal *palette, v *wsView, tk *t
 		return
 	}
 	t := c.Theme()
-	paperCard(c, pal).Key("queued-messages").Padding(6, 10).Gap(4).Children(func() {
+	cardBox(c, pal, cardPlain).Key("queued-messages").Padding(6, 10).Gap(4).Children(func() {
 		for i, st := range tk.steering {
 			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(26).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "即将插入").FontSize(10.5).Bold().TextColor(t.Accent).Background(t.Accent.Alpha(0.12)).Padding(1, 6).Radius(4).Shrink(0)
+				markTag(c, pal, t.Accent, "即将插入")
 				ui.Text(c, singleLinePreview(st)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
 		if tk.pendingImmediate != "" {
 			ui.Row(c).Key("pending-immediate").Height(26).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "即将发送").FontSize(10.5).Bold().TextColor(t.Accent).Background(t.Accent.Alpha(0.12)).Padding(1, 6).Radius(4).Shrink(0)
+				markTag(c, pal, t.Accent, "即将发送")
 				ui.Text(c, singleLinePreview(tk.pendingImmediate)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
 		for _, q := range tk.queued {
 			q := q
 			ui.Row(c).Key("q:" + q.id).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "排队中").FontSize(10.5).Bold().TextColor(t.TextMuted).Background(pal.hover).Padding(1, 6).Radius(4).Shrink(0)
+				tag(c, pal, "排队中")
 				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				actionLabel := "发送"
 				if running {
@@ -457,6 +538,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
+	s.fullConfirm(c, pal, v, tk)
 	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, send, immediate, stop, func() { s.runControls(c, pal, v, tk) }, disabled)
 }
 
@@ -516,14 +598,13 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 	t := c.Theme()
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away.
-	box := ui.Column(c).Key("message-box").Padding(12, 10, 10, 14).Gap(8).Radius(16).Background(pal.content).Transition(fade)
+	box := cardBox(c, pal, cardPlain).Key("message-box").Padding(12, 10, 10, 14).Gap(8).Transition(fade)
 	// Typing lights the box in the accent.
 	focused := box.FocusWithin()
 	if focused {
-		box.Border(1, t.Accent.Alpha(0.5)).Shadow(0, 10, 30, -8, glow(c, pal, 0.25))
-	} else {
-		box.Border(1, t.Border).Shadow(0, 8, 24, -10, pal.shadow.Alpha(2.2))
+		box.Border(1, t.Accent.Alpha(0.5))
 	}
+	castShadow(box, pal, shadowRest)
 	box.Children(func() {
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
@@ -536,7 +617,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 			refocusInput = nil
 		}
 		ui.Column(c).Key(composerGen[input]).MinHeight(0).Children(func() {
-			area := ui.TextArea(c, input).Placeholder(placeholder).Label("消息").Disabled(disabled).Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(14).Lines(lines, 10).MinHeight(0)
+			area := bareArea(c, input, 14, lines).Placeholder(placeholder).Label("消息").Disabled(disabled)
 			if refocus {
 				area.Focus()
 			}
@@ -609,7 +690,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 // entries draws the conversation: the user's messages on the right, the
 // replies as text, and between them the work as a thread of steps, each a
 // line opened on a click. Steps waiting on an approval (as) are marked.
-func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as []*approval) {
+func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as []*approval, ch changes) {
 	asked := map[*events.Entry]bool{}
 	for _, a := range as {
 		if e := tk.session.Call(a.req.CallID); e != nil {
@@ -648,17 +729,20 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 			steps := es[i:j]
 			// A run of steps that is over, with the conversation gone on past
 			// it, folds into one line; what is still going on, or waits on
-			// the user, stays open.
-			fold := j < len(es) && len(steps) >= 2 && settled(steps, asked)
+			// the user, stays open. A run folds only once its turn is over:
+			// folding it as the reply starts would close it up under the
+			// reader as the text comes in.
+			fold := j < len(es) && len(steps) >= 2 && settled(steps, asked) && turnOver(es[j:], asked)
 			key := "fold:" + e.Key
 			open := !fold || tk.open[key]
 			// What went wrong outside the calls stays in view under the fold,
 			// with why: a turn that failed or was stopped, a compaction that
-			// failed. The fold's line counts only the calls.
+			// failed; and a switch of permission mode. The fold's line counts
+			// only the calls.
 			var kept []*events.Entry
 			if fold {
 				for _, st := range steps {
-					if st.Kind == events.Notice || st.Kind == events.Compaction && st.IsError {
+					if st.Kind == events.Notice || st.Kind == events.ModeSwitch || st.Kind == events.Compaction && st.IsError {
 						kept = append(kept, st)
 					}
 				}
@@ -681,7 +765,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, as
 					first, last := k == 0 && !fold, k == len(steps)-1
 					switch st.Kind {
 					case events.Tool:
-						s.toolStep(c, pal, v, tk, st, first, last, asked[st])
+						s.toolStep(c, pal, v, tk, st, first, last, asked[st], ch)
 					case events.Reasoning:
 						s.reasoningStep(c, pal, tk, st, first, last)
 					case events.Compaction:
@@ -761,10 +845,16 @@ func step(c *ui.Context, pal *palette, key, label string, first, last, open, ope
 		})
 		clicked = openable && row.Clicked()
 		if body != nil {
-			ui.Column(c).Padding(2, 0, 10, nodeD+8).Children(body)
+			body()
 		}
 	})
 	return clicked
+}
+
+// stepBody insets what opens under a step's line: just under the line, and
+// clear of the thread's mark.
+func stepBody(c *ui.Context, body func()) {
+	ui.Column(c).Padding(2, 0, 10, nodeD+8).Children(body)
 }
 
 // node is a step's mark on the thread: on paper, so that the thread
@@ -793,6 +883,21 @@ func settled(steps []*events.Entry, asked map[*events.Entry]bool) bool {
 		}
 	}
 	return calls > 0
+}
+
+// turnOver reports whether what comes after a run of steps shows its turn
+// over: a user message starts a new one, so that what came before is past,
+// and until one comes, nothing there still streams or runs.
+func turnOver(es []*events.Entry, asked map[*events.Entry]bool) bool {
+	for _, e := range es {
+		switch {
+		case e.Kind == events.User:
+			return true
+		case e.Streaming || e.Busy() || asked[e]:
+			return false
+		}
+	}
+	return true
 }
 
 // foldStep is a run of finished steps folded into one line on the thread:
@@ -881,12 +986,18 @@ func foldPhrase(verb string, n int, what string) string {
 	return fmt.Sprintf("%s %d 次", verb, n)
 }
 
-func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, first, last, asked bool) {
+func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, first, last, asked bool, ch changes) {
 	t := c.Theme()
+	// A subagent's task and answer live on the 分工 rail: its line here opens
+	// the card there, in view, rather than a copy of it under the line.
+	agent := e.Agent != ""
 	open := tk.open[e.Key]
+	if agent {
+		open = tk.fengong[e.Key]
+	}
 	var body func()
-	if open {
-		body = func() { s.stepDetail(c, pal, v, taskDir(v, tk), e) }
+	if open && !agent {
+		body = func() { stepBody(c, func() { s.stepDetail(c, pal, v, tk, e) }) }
 	}
 	if step(c, pal, e.Key, e.ToolName, first, last, open, true, func() {
 		switch {
@@ -914,11 +1025,19 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 				txt.Tooltip(clip(summary, 600))
 			}
 		}
+		// What the step did to a file, in lines, at the end of its row.
+		if st, ok := ch.steps[e.Key]; ok && !e.Streaming {
+			changeStat(c, pal, pal.content, st.added, st.removed)
+		}
 		if asked {
 			ui.Text(c, "等你确认").FontSize(11.5).FontWeight(600).TextColor(t.Text).Shrink(0)
 		}
 	}, body) {
-		tk.open[e.Key] = !open
+		if agent {
+			s.fengongOpen(c, v, tk, e.Key)
+		} else {
+			tk.open[e.Key] = !open
+		}
 	}
 }
 
@@ -927,8 +1046,9 @@ func (s *Shell) toolStep(c *ui.Context, pal *palette, v *wsView, tk *taskView, e
 // the lines it took out and put in, a file written as its start, a
 // subagent's task and answer, and anything else as its arguments and
 // output.
-func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e *events.Entry) {
+func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry) {
 	t := c.Theme()
+	dir := taskDir(v, tk)
 	verb := toolVerb(e.ToolName)
 	var args map[string]any
 	complete := !e.Streaming && json.Unmarshal([]byte(e.Args), &args) == nil
@@ -949,16 +1069,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e
 	ui.Column(c).Gap(8).Children(func() {
 		switch {
 		case e.Agent != "":
-			if p := str("prompt"); p != "" {
-				label("交给子代理的任务")
-				codeBox(c, pal, clip(p, 4000), false)
-			}
-			if e.AgentResult != "" {
-				label("子代理的回答")
-				ui.Column(c).Padding(10, 12).Radius(8).Background(pal.code).Border(1, pal.hairline).Children(func() {
-					markdown.View(c, clip(e.AgentResult, 4000), pal.md)
-				})
-			}
+			s.agentDetail(c, pal, e)
 		case verb == "运行命令" && complete && str("command", "cmd") != "":
 			out := e.Result
 			if out == "" {
@@ -966,20 +1077,30 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e
 			}
 			terminal(c, pal, str("command", "cmd"), out)
 		case verb == "修改文件" && complete:
-			s.pathLine(c, pal, v, dir, argPath(e.Args))
+			path := argPath(e.Args)
+			key := "diff:" + e.Key
+			// The head of a diff names the file, so the step's own line is
+			// not said again beside it.
 			switch edits, _ := args["edits"].([]any); {
 			case str("old_string", "new_string") != "":
-				diffView(c, pal, str("old_string"), str("new_string"))
+				s.diffOfText(c, pal, v, tk, dir, path, key, str("old_string"), str("new_string"))
 			case len(edits) > 0:
 				for i, ed := range edits {
 					m, _ := ed.(map[string]any)
 					old, _ := m["old_string"].(string)
 					new, _ := m["new_string"].(string)
-					ui.Column(c).Key(i).Children(func() { diffView(c, pal, old, new) })
+					p := path
+					if i > 0 {
+						p = "" // one head names the file, for every edit of it
+					}
+					ui.Column(c).Key(i).Children(func() {
+						s.diffOfText(c, pal, v, tk, dir, p, fmt.Sprintf("%s:%d", key, i), old, new)
+					})
 				}
 			case str("patch", "input", "diff") != "":
-				patchView(c, pal, str("patch", "input", "diff"))
+				s.diffOfPatch(c, pal, v, tk, dir, path, key, str("patch", "input", "diff"))
 			default:
+				s.pathLine(c, pal, v, dir, path)
 				codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)
 			}
 			failure()
@@ -1000,7 +1121,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, dir string, e
 			if e.Args != "" && (!complete || len(args) > 1) {
 				label("参数")
 				if e.Streaming {
-					codeBox(c, pal, "…"+events.Tail(e.Args, 2000), true)
+					liveCodeBox(c, pal, "…"+events.Tail(e.Args, 2000))
 				} else {
 					codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)
 				}
@@ -1039,7 +1160,7 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, icFile).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
-		if s.OpenPath != nil && quietButton(c, pal, "打开").Height(24).Clicked() {
+		if s.OpenPath != nil && smallButton(c, btnGhost, "打开").Clicked() {
 			s.openPath(v.ws.ID, abs)
 		}
 	})
@@ -1049,7 +1170,7 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 // the text, to color.
 func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 	var txt ui.Element
-	ui.Column(c).Padding(10, 12).Radius(8).Background(pal.code).Border(1, pal.hairline).Children(func() {
+	well(c, pal).Padding(10, 12).Children(func() {
 		txt = ui.Text(c, text).FontSize(12).LineHeight(1.5).Selectable()
 		if mono {
 			txt.Font(pal.mono)
@@ -1058,10 +1179,30 @@ func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 	return txt
 }
 
+// The room a tool call's arguments take while the model writes them: a
+// window of argLines of them, in the code font.
+const (
+	argLines = 6
+	argFont  = 12
+	argLead  = 1.5
+	argH     = argLines * argFont * argLead
+)
+
+// liveCodeBox is a box of a fixed height for what is still being written,
+// in the code font: the newest at its bottom and what runs over the top
+// cut, so that the box keeps its height as the text comes in.
+func liveCodeBox(c *ui.Context, pal *palette, text string) {
+	well(c, pal).Padding(10, 12).Children(func() {
+		ui.Column(c).Height(argH).Clip().Reverse().Children(func() {
+			ui.Text(c, text).FontSize(argFont).LineHeight(argLead).Font(pal.mono).Selectable()
+		})
+	})
+}
+
 // terminal shows a command and what it printed, as a terminal would, in
 // one ink whether or not it failed.
 func terminal(c *ui.Context, pal *palette, cmd, out string) {
-	ui.Column(c).Padding(10, 14, 12).Gap(6).Radius(10).Background(pal.term).Children(func() {
+	ui.Column(c).Padding(10, 14, 12).Gap(6).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
@@ -1069,58 +1210,6 @@ func terminal(c *ui.Context, pal *palette, cmd, out string) {
 		if out = tailLines(out, 80); strings.TrimSpace(out) != "" {
 			col := pal.termText.Alpha(0.72)
 			ui.Text(c, out).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(col).Selectable()
-		}
-	})
-}
-
-// diffView shows an edit as the lines it took out and those it put in.
-func diffView(c *ui.Context, pal *palette, old, new string) {
-	diffViewLines(c, pal, old, new, 30)
-}
-
-func diffViewLines(c *ui.Context, pal *palette, old, new string, maxLines int) {
-	t := c.Theme()
-	ui.Column(c).Radius(8).Clip().Border(1, pal.hairline).Background(pal.code).Children(func() {
-		for i, l := range limitLines(old, maxLines) {
-			diffLine(c, pal, fmt.Sprint("-", i), "−", l, t.Danger)
-		}
-		for i, l := range limitLines(new, maxLines) {
-			diffLine(c, pal, fmt.Sprint("+", i), "+", l, pal.done)
-		}
-	})
-}
-
-// patchView shows a patch, its added and removed lines in their colors.
-func patchView(c *ui.Context, pal *palette, patch string) {
-	t := c.Theme()
-	ui.Column(c).Radius(8).Clip().Border(1, pal.hairline).Background(pal.code).Children(func() {
-		for i, l := range limitLines(patch, 60) {
-			key := fmt.Sprint(i)
-			switch {
-			case strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++"):
-				diffLine(c, pal, key, "+", l[1:], pal.done)
-			case strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---"):
-				diffLine(c, pal, key, "−", l[1:], t.Danger)
-			default:
-				diffLine(c, pal, key, "", l, ui.Transparent)
-			}
-		}
-	})
-}
-
-// diffLine is one line of a diff: its sign in the margin, tinted in its
-// color.
-func diffLine(c *ui.Context, pal *palette, key, sign, text string, color ui.Color) {
-	t := c.Theme()
-	r := ui.Row(c).Key(key).Padding(1, 10, 1, 0).Gap(0)
-	if color != ui.Transparent {
-		r.Background(color.Alpha(0.1))
-	}
-	r.Children(func() {
-		ui.Text(c, sign).FontSize(12).Font(pal.mono).TextColor(color).Width(22).TextAlign(ui.Center).Shrink(0)
-		txt := ui.Text(c, text).FontSize(12).Font(pal.mono).LineHeight(1.45).Selectable().Grow(1).MinWidth(0)
-		if color == ui.Transparent {
-			txt.TextColor(t.TextMuted)
 		}
 	})
 }
@@ -1144,6 +1233,19 @@ func headLines(text string, n int) string {
 	return strings.Join(limitLines(text, n), "\n")
 }
 
+// The room the reasoning takes under its line while it is written: a
+// window of thinkLines of its text, and the gap between it and the step
+// under it. thinkH is the window's height, its padding included.
+const (
+	thinkLines = 5
+	thinkFont  = 12.5
+	thinkLead  = 1.55
+	thinkPadH  = 12
+	thinkH     = thinkLines*thinkFont*thinkLead + thinkPadH
+	// thinkGrow is the key of the window's height, which animates.
+	thinkGrow = "think"
+)
+
 // reasoningStep is the model's reasoning: while it streams, its latest
 // lines follow under a "思考中" line; once done, its first line is on its
 // line, and the rest opens on a click.
@@ -1154,14 +1256,14 @@ func (s *Shell) reasoningStep(c *ui.Context, pal *palette, tk *taskView, e *even
 	head, rest, _ := strings.Cut(text, "\n")
 	openable := !e.Streaming && (strings.TrimSpace(rest) != "" || len([]rune(head)) > 60)
 	thought := func(text string) {
-		ui.Text(c, text).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable()
+		ui.Text(c, text).FontSize(thinkFont).LineHeight(thinkLead).TextColor(t.TextMuted).Selectable()
 	}
 	var body func()
 	switch {
-	case e.Streaming && text != "":
-		body = func() { thought(tailLines(e.Text, 4)) }
 	case open:
-		body = func() { thought(text) }
+		body = func() { stepBody(c, func() { thought(text) }) }
+	case text != "":
+		body = func() { thoughtWindow(c, e) }
 	}
 	if step(c, pal, e.Key, "思考", first, last, open, openable, func() {
 		if e.Streaming {
@@ -1185,6 +1287,31 @@ func (s *Shell) reasoningStep(c *ui.Context, pal *palette, tk *taskView, e *even
 	}
 }
 
+// thoughtWindow is the reasoning under its line while it is written: a
+// window of a fixed height, the newest text at its bottom and what runs
+// over the top cut, so that the page under it stays put as the text comes
+// in. Once the reasoning is done the window closes to nothing, over a
+// moment rather than in one frame, so that the page does not jump there
+// either.
+func thoughtWindow(c *ui.Context, e *events.Entry) {
+	t := c.Theme()
+	box := ui.Column(c).Key("think:" + e.Key).Clip().Label("思考的内容")
+	to := float32(0)
+	if e.Streaming {
+		to = thinkH
+	}
+	h := box.AnimateTo(thinkGrow, to, ui.Smooth)
+	box.Height(h)
+	if h < 1 {
+		return
+	}
+	box.Reverse().Children(func() {
+		ui.Column(c).Padding(2, 0, thinkPadH-2, nodeD+8).Children(func() {
+			ui.Text(c, events.Tail(e.Text, 8<<10)).FontSize(thinkFont).LineHeight(thinkLead).TextColor(t.TextMuted).Selectable()
+		})
+	})
+}
+
 // compactionStep is a compaction of the conversation's context, a step
 // like a tool call's: the summary scrolls under it while it is written,
 // and opens in full on a click.
@@ -1195,17 +1322,19 @@ func (s *Shell) compactionStep(c *ui.Context, pal *palette, tk *taskView, e *eve
 	switch {
 	case open && (e.Text != "" || e.Result != ""):
 		body = func() {
-			ui.Column(c).Gap(6).Children(func() {
-				if e.Text != "" {
-					codeBox(c, pal, clip(e.Text, 8000), false)
-				}
-				if e.Result != "" {
-					ui.Text(c, e.Result).FontSize(12).TextColor(t.Danger).Selectable()
-				}
+			stepBody(c, func() {
+				ui.Column(c).Gap(6).Children(func() {
+					if e.Text != "" {
+						codeBox(c, pal, clip(e.Text, 8000), false)
+					}
+					if e.Result != "" {
+						ui.Text(c, e.Result).FontSize(12).TextColor(t.Danger).Selectable()
+					}
+				})
 			})
 		}
 	case e.Streaming && e.Text != "":
-		body = func() { liveBox(c, pal, tailLines(e.Text, 6), false, false) }
+		body = func() { stepBody(c, func() { liveBox(c, pal, tailLines(e.Text, 6), false, false) }) }
 	}
 	verb := "已压缩上下文"
 	switch {
@@ -1243,7 +1372,9 @@ func noticeStep(c *ui.Context, pal *palette, e *events.Entry, first, last bool) 
 	var body func()
 	if why != "" {
 		body = func() {
-			ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+			stepBody(c, func() {
+				ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+			})
 		}
 	}
 	step(c, pal, e.Key, e.Text, first, last, false, false, func() {
@@ -1279,7 +1410,7 @@ func noticeParts(text string) (head, why string) {
 // code font when mono.
 func liveBox(c *ui.Context, pal *palette, text string, term, mono bool) {
 	t := c.Theme()
-	box := ui.Column(c).Padding(8, 12).Radius(8)
+	box := ui.Column(c).Padding(8, 12).Radius(radL)
 	col := t.TextMuted
 	if term {
 		box.Background(pal.term)
@@ -1442,6 +1573,8 @@ func toolVerb(name string) string {
 		return "截图"
 	case "subagent":
 		return "子代理"
+	case "exit_plan_mode":
+		return "提交计划"
 	}
 	return name
 }
@@ -1449,32 +1582,44 @@ func toolVerb(name string) string {
 // agentProgress is what a subagent call's line says after its task: its
 // steps so far and what it is doing, or how it ended.
 func agentProgress(e events.Entry) string {
-	steps := ""
+	return joinParts(agentStepWord(e), agentDoing(e))
+}
+
+// agentStepWord is how many steps a subagent has taken, "" before its first.
+func agentStepWord(e events.Entry) string {
 	if e.AgentSteps > 0 {
-		steps = fmt.Sprintf("%d 步", e.AgentSteps)
+		return fmt.Sprintf("%d 步", e.AgentSteps)
 	}
-	join := func(parts ...string) string {
-		var out []string
-		for _, p := range parts {
-			if p != "" {
-				out = append(out, p)
-			}
-		}
-		return strings.Join(out, " · ")
-	}
+	return ""
+}
+
+// agentDoing is what a subagent is doing now, or how it ended, said after
+// how many steps it has taken.
+func agentDoing(e events.Entry) string {
 	switch e.AgentStatus {
 	case "running":
-		doing := "开始"
 		if e.AgentTool != "" {
-			doing = strings.TrimSpace("正在" + toolVerb(e.AgentTool) + " " + toolSummary(e.AgentArgs))
+			return strings.TrimSpace("正在" + toolVerb(e.AgentTool) + " " + toolSummary(e.AgentArgs))
 		}
-		return join(steps, doing)
+		return "开始"
 	case "ok":
-		return join(steps, "已完成")
+		return "已完成"
 	case "stopped":
-		return join(steps, "已停止")
+		return "已停止"
 	}
-	return join(steps, "出错")
+	return "出错"
+}
+
+// joinParts joins what a line says in parts with a middle dot, leaving out
+// the parts that have nothing to say.
+func joinParts(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " · ")
 }
 
 // entrySummary is what a tool entry's line shows after its verb. A click
@@ -1506,8 +1651,31 @@ func entrySummary(e events.Entry) string {
 		return a.Ref
 	case "browser_snapshot", "browser_back", "browser_screenshot":
 		return ""
+	case "exit_plan_mode":
+		// The plan itself is on the question card: here its first line.
+		return planHead(e.Args)
 	}
 	return toolSummary(e.Args)
+}
+
+// planHead is the first line of a plan handed over from plan mode, without
+// its heading marks.
+func planHead(args string) string {
+	var a struct {
+		Plan string `json:"plan"`
+	}
+	var plan string
+	if json.Unmarshal([]byte(args), &a) == nil {
+		plan = a.Plan
+	} else {
+		plan = partialStrings(args)["plan"]
+	}
+	for _, line := range strings.Split(plan, "\n") {
+		if l := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#")); l != "" {
+			return oneLine(l)
+		}
+	}
+	return ""
 }
 
 // toolSummary is the one argument that says what a call does: the command,

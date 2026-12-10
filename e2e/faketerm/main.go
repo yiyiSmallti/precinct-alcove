@@ -1,5 +1,3 @@
-//go:build !windows
-
 // Command faketerm stands in for claude and codex (by the name it runs
 // as) in the terminal-session e2e (ADR 0014「验收」). It runs in a
 // pseudo-terminal like the real TUIs: raw input, bracketed paste, Esc to
@@ -24,7 +22,19 @@
 //   - 改文件: edits README.md in its working directory ("hello" becomes
 //     "hello from <name>");
 //   - 命令: runs a command (a tool step with its output);
-//   - 退出: exits with code 3.
+//   - 退出: exits with code 3;
+//   - 压缩转录: writes a long snapshot line, and a moment later rewrites
+//     its transcript without it (shorter: read as truncated), then
+//     answers;
+//   - 慢退出: lets go of its terminal (its output ends) and exits with
+//     code 3 a moment later, longer than its terminal's end waits for it.
+//
+// With FAKE_TERM_HUP_LAST set, a hang-up (SIGHUP) writes, a second later,
+// a transcript line longer than one read of it and then a reply of that
+// text before exiting.
+//
+// "/clear" starts a new session as claude's does: a new session id, a new
+// transcript file, SessionStart with source "clear", and no turn.
 //
 // A question (提问) answered by the hook (PreToolUse's updatedInput with
 // answers, ADR 0014 phase 2) is not asked in the terminal; the answers go
@@ -49,16 +59,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 var (
@@ -72,7 +80,12 @@ var (
 )
 
 func main() {
-	name = filepath.Base(os.Args[0])
+	name = strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		// As the real programs do (the agent page asks): no session.
+		fmt.Println("1.0.0 (fake " + name + ")")
+		return
+	}
 	cwd, _ = os.Getwd()
 	appendFile(name+".pid", fmt.Sprintf("%d\n", os.Getpid()))
 	args := os.Args[1:]
@@ -111,7 +124,16 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
-		<-sig
+		if <-sig == syscall.SIGHUP && os.Getenv("FAKE_TERM_HUP_LAST") != "" {
+			// Hung up: a second later the transcript takes a line longer
+			// than one read of it (9 MiB) and then a last reply, as an
+			// agent saving its session on its way out.
+			time.Sleep(time.Second)
+			writeLine(map[string]any{"type": "file-history-snapshot", "messageId": uuid(), "snapshot": strings.Repeat("x", 9<<20)})
+			writeAssistant(os.Getenv("FAKE_TERM_HUP_LAST"))
+			appendFile(name+".input", "HUP-LAST\n")
+		}
+		close(hupDone)
 		exit(0)
 	}()
 	if print {
@@ -124,15 +146,7 @@ func main() {
 		exit(0)
 	}
 
-	old, err := unix.IoctlGetTermios(0, getTermios)
-	if err == nil {
-		raw := *old
-		raw.Lflag &^= unix.ECHO | unix.ICANON | unix.ISIG | unix.IEXTEN
-		raw.Iflag &^= unix.ICRNL | unix.IXON
-		raw.Cc[unix.VMIN], raw.Cc[unix.VTIME] = 1, 0
-		unix.IoctlSetTermios(0, setTermios, &raw)
-		defer unix.IoctlSetTermios(0, setTermios, old)
-	}
+	defer makeRaw()()
 	out("\x1b[?2004h") // bracketed paste
 	if name == "codex" {
 		// Codex (0.174) runs no SessionStart for its session at startup,
@@ -151,6 +165,10 @@ func main() {
 		b := make([]byte, 1024)
 		for {
 			n, err := os.Stdin.Read(b)
+			if detaching.Load() {
+				close(parked) // out of the read: its terminal can close
+				select {}
+			}
 			for _, c := range b[:n] {
 				in <- c
 			}
@@ -193,6 +211,16 @@ func main() {
 			line = nil
 			appendFile(name+".input", "SUBMIT "+text+"\n")
 			out("\r\n")
+			if strings.TrimSpace(text) == "/clear" && name != "codex" {
+				tmu.Lock()
+				tfile.Close()
+				sid, last, trans = uuid(), "", ""
+				tmu.Unlock()
+				openTranscript(false)
+				hook("SessionStart", map[string]any{"source": "clear"})
+				out("> ")
+				continue
+			}
 			if strings.TrimSpace(text) != "" {
 				if code, quit := turn(text, in); quit {
 					out("\x1b[?2004l")
@@ -268,9 +296,30 @@ func turn(text string, in chan byte) (code int, quit bool) {
 	hook("UserPromptSubmit", map[string]any{"prompt": text})
 	images, text := pastedImages(text)
 	writeUserImages(text, images)
+	if strings.Contains(text, "慢退出") {
+		// The terminal's end comes first; the exit, with its code, only
+		// after Alcove stopped waiting for it there (1 s), before it would
+		// kill the program it hung up (2 s).
+		writeAssistant("再见")
+		appendFile(name+".input", "SLOW-EXIT\n")
+		signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+		// Closing a terminal waits for a read of it in progress (macOS):
+		// the reader is woken with a byte of its own input and stops. Then
+		// the terminal is let go, as controlling terminal (which holds it
+		// open on macOS) and as stdin/stdout/stderr.
+		detaching.Store(true)
+		detachTerminal()
+		time.Sleep(1500 * time.Millisecond)
+		exit(3)
+	}
 	if strings.Contains(text, "退出") {
 		writeAssistant("再见")
 		return 3, true
+	}
+	if strings.Contains(text, "压缩转录") && name != "codex" {
+		writeLine(map[string]any{"type": "file-history-snapshot", "messageId": uuid(), "snapshot": strings.Repeat("x", 4096)})
+		time.Sleep(1500 * time.Millisecond) // read before it goes
+		compactTranscript()
 	}
 	long := strings.Contains(text, "长命令") // the command (命令) runs during the slow work
 	if strings.Contains(text, "慢") || long {
@@ -310,7 +359,12 @@ func turn(text string, in chan byte) (code int, quit bool) {
 	}
 	if strings.Contains(text, "权限") {
 		input := map[string]any{"command": "rm -rf build"}
-		reply := hook("PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": input, "permission_suggestions": []any{}})
+		call := writeCall("Bash", input)
+		req := map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": call, "permission_suggestions": []any{}}
+		if strings.Contains(text, "无ID") {
+			delete(req, "tool_use_id") // as some agents send it
+		}
+		reply := hook("PermissionRequest", req)
 		var r struct {
 			Out struct {
 				Decision struct {
@@ -340,7 +394,12 @@ func turn(text string, in chan byte) (code int, quit bool) {
 			appendFile(name+".decisions", "terminal="+behavior+"\n")
 			out("%s\r\n", behavior)
 		}
-		writeTool("Bash", input, behavior == "allow", map[bool]string{true: "removed build/", false: "The user doesn't want to proceed with this tool use. The tool use was rejected."}[behavior == "allow"])
+		if behavior == "allow" || name == "codex" {
+			writeResult(call, "Bash", behavior == "allow", map[bool]string{true: "removed build/", false: "The user doesn't want to proceed with this tool use. The tool use was rejected."}[behavior == "allow"])
+		} else {
+			claudeLineWith("user", []any{map[string]any{"type": "tool_result", "tool_use_id": call, "content": "The user doesn't want to proceed with this tool use. The tool use was rejected.", "is_error": true}},
+				map[string]any{"toolDenialKind": "user-rejected"})
+		}
 	}
 	if strings.Contains(text, "提问") {
 		input := map[string]any{"questions": []any{map[string]any{"question": "红色还是蓝色？", "header": "颜色", "multiSelect": false,
@@ -454,9 +513,19 @@ func writeLine(v any) {
 }
 
 func claudeLine(typ string, content any) {
+	claudeLineWith(typ, content, nil)
+}
+
+// claudeLineWith writes a line carrying extra top-level fields, as
+// Claude Code marks a refused tool result with toolDenialKind.
+func claudeLineWith(typ string, content any, extra map[string]any) {
 	id := uuid()
-	writeLine(map[string]any{"type": typ, "uuid": id, "parentUuid": last, "sessionId": sid, "cwd": cwd, "isSidechain": false,
-		"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": typ, "content": content}})
+	v := map[string]any{"type": typ, "uuid": id, "parentUuid": last, "sessionId": sid, "cwd": cwd, "isSidechain": false,
+		"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": typ, "content": content}}
+	for k, x := range extra {
+		v[k] = x
+	}
+	writeLine(v)
 	last = id
 }
 
@@ -638,7 +707,7 @@ func hookIn(dir, event string, extra map[string]any) []byte {
 		p[k] = v
 	}
 	b, _ := json.Marshal(p)
-	c := exec.Command("/bin/sh", "-c", cmd)
+	c := shellCommand(cmd)
 	c.Stdin = bytes.NewReader(b)
 	c.Dir = dir
 	o, err := c.Output()
@@ -655,8 +724,27 @@ func holder(what string) {
 
 var exitOnce sync.Once
 
+// detaching stops the input's reader (慢退出); parked is closed once it
+// stopped.
+var (
+	detaching atomic.Bool
+	parked    = make(chan struct{})
+)
+
 // exit notes the end of the hold, then exits.
+// hupDone is closed once the signal handler is through with what it
+// writes.
+var hupDone = make(chan struct{})
+
 func exit(code int) {
+	if os.Getenv("FAKE_TERM_HUP_LAST") != "" {
+		// The input ending (the terminal closed) comes with the hang-up:
+		// what the handler writes goes first (bounded).
+		select {
+		case <-hupDone:
+		case <-time.After(5 * time.Second):
+		}
+	}
 	exitOnce.Do(func() { holder("end") })
 	os.Exit(code)
 }
@@ -691,4 +779,23 @@ func uuid() string {
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, name+":", err)
 	exit(1)
+}
+
+// compactTranscript rewrites the transcript without its snapshot lines, in
+// place: shorter, so a reader sees it truncated and reads it again.
+func compactTranscript() {
+	tmu.Lock()
+	defer tmu.Unlock()
+	b, err := os.ReadFile(trans)
+	if err != nil {
+		return
+	}
+	var kept []byte
+	for _, l := range bytes.SplitAfter(b, []byte("\n")) {
+		if !bytes.Contains(l, []byte(`"type":"file-history-snapshot"`)) {
+			kept = append(kept, l...)
+		}
+	}
+	os.WriteFile(trans, kept, 0o644)
+	appendFile(name+".input", "COMPACTED\n")
 }

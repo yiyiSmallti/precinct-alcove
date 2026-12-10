@@ -223,7 +223,7 @@ func (s *Shell) submit(plugin, id string, f *settingsForm, action string) {
 		var err error
 		for _, sc := range secrets {
 			var ref string
-			if ref, err = s.App.SetPluginSecret(plugin, sc.field, []byte(sc.value)); err != nil {
+			if ref, err = s.setPluginSecret(plugin, sc.field, []byte(sc.value)); err != nil {
 				break
 			}
 			values[sc.field] = map[string]string{"ref": ref}

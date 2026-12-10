@@ -152,8 +152,17 @@ func TestDiff(t *testing.T) {
 			err = fmt.Errorf("missing status %q", want)
 		}
 	}
-	if err == nil && (!has("+document diff --git a/example b/example") || slices.Contains(tt.Texts(), "example")) {
+	// The patch's own line stays one line of edit.txt's diff: a diff line
+	// draws its sign in a column of its own, so the words come without the
+	// + and the sign stands beside them, and no file named example is listed.
+	if err == nil && !has("document diff --git a/example b/example") {
+		err = fmt.Errorf("patch text is not a line of edit.txt's diff")
+	}
+	if err == nil && slices.Contains(tt.Texts(), "example") {
 		err = fmt.Errorf("patch text was split into a spurious file")
+	}
+	if err == nil && !addedLine(tt.Texts(), "document diff --git a/example b/example") {
+		err = fmt.Errorf("patch text is not drawn as an added line")
 	}
 	if err == nil && !has("有未提交的改动") {
 		err = fmt.Errorf("missing uncommitted note")
@@ -161,8 +170,8 @@ func TestDiff(t *testing.T) {
 	if err == nil && !has("alcove/"+tkID) {
 		err = fmt.Errorf("missing branch")
 	}
-	if err == nil && !has("+2 -1") { // file.txt: one line changed, one added
-		err = fmt.Errorf("missing +2 -1 count")
+	if err == nil && !has("+2 −1") { // file.txt: one line changed, one added
+		err = fmt.Errorf("missing +2 −1 count")
 	}
 	if err == nil && !has("old.txt → renamed.txt") {
 		err = fmt.Errorf("missing rename row")
@@ -235,6 +244,25 @@ func TestDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	sh.OpenTaskDiff(w.ID, plainID)
-	err = see(func() bool { return has("这个任务没有独立 worktree，看不到 diff") }, 10*time.Second)
+	err = see(func() bool { return has("这个任务没在独立副本里跑，没有改动可以对比") }, 10*time.Second)
 	r.step("无 worktree 的任务显示提示（D5）", err, "")
+}
+
+// addedLine reports whether the diff draws text as a line it added: the sign
+// column beside its words holds +, and its old number's column is empty, as a
+// line the change brings has no line before it. A diff line draws its sign in
+// a column of its own, so the words alone never carry the +.
+func addedLine(texts []string, text string) bool {
+	for i, x := range texts {
+		if x != text {
+			continue
+		}
+		// The row reads: its label, its old number, its new number, its sign,
+		// then its words.
+		if i < 3 {
+			return false
+		}
+		return texts[i-1] == "+" && texts[i-3] == ""
+	}
+	return false
 }

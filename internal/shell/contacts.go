@@ -1,0 +1,682 @@
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+)
+
+// The bots besides Index (ADR 0012 「联系人与对话」): the sidebar's 助手
+// lists them under her, each opening its conversation with the owner. The
+// list and the conversations come from the app (Contacts, BotConversation);
+// the window keeps a copy, read again whenever the app says contacts,
+// conversations or cards changed (OnBots).
+
+// pageBot is a bot's conversation: "bot:" + home + "/" + id.
+const pageBot = "bot:"
+
+// botPage is the page of a contact's conversation.
+func botPage(home, id string) string { return pageBot + home + "/" + id }
+
+// botsState is the window's copy of the contacts and the open conversation.
+type botsState struct {
+	contacts []app.Contact
+	// board is the bots' cards, for the 任务 page.
+	board []app.BoardItem
+	// convs are the conversations read, by page; chats the composers.
+	convs map[string]bots.Conversation
+	chats map[string]*botChat
+	// loading is set while a read is under way, so frames do not pile them
+	// up; again asks for one more once it ends.
+	loading, again bool
+	// marking is set while a conversation is being marked read, by page.
+	marking map[string]bool
+	// drafts are the add-contact pages of bots Loom made, waiting on the
+	// owner; ticks the boxes ticked on them, by draft.
+	drafts []bots.Page
+	// faces are the pictures owners uploaded, by home/id.
+	faces map[string]*ui.Bitmap
+	ticks map[string]map[string]bool
+	// confirming is the draft whose 加为联系人 or 不要了 is under way.
+	confirming string
+	draftErr   string
+	// live are the replies the bots whose home is here are writing, by bot
+	// (App.OnBotDraft).
+	live map[string]*app.BotDraft
+}
+
+// botChat is one bot's composer and what is being sent or clicked.
+type botChat struct {
+	input   string
+	sending bool
+	err     string
+	// busy marks the card whose button was clicked, by message id.
+	busy map[string]bool
+	// picking is set while a model pick is being saved.
+	picking bool
+}
+
+// otherContacts are the contacts besides Index, as the sidebar lists them.
+func (s *Shell) otherContacts() []app.Contact {
+	var out []app.Contact
+	for _, c := range s.bots.contacts {
+		if c.ID != bots.IndexID {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// contact is the contact of a bot page, if it is still a contact.
+func (s *Shell) contact(page string) (app.Contact, bool) {
+	for _, c := range s.bots.contacts {
+		if botPage(c.Home, c.ID) == page {
+			return c, true
+		}
+	}
+	return app.Contact{}, false
+}
+
+// refreshContacts reads the contacts again, with the open bot's
+// conversation, off the UI thread.
+func (s *Shell) refreshContacts() {
+	s.post(func() { s.loadContacts() })
+}
+
+// loadContacts starts a read of the contacts; call it under mu.
+func (s *Shell) loadContacts() {
+	if s.App == nil || s.App.Bots == nil {
+		return
+	}
+	if s.bots.loading {
+		s.bots.again = true
+		return
+	}
+	s.bots.loading = true
+	page := s.page
+	go func() {
+		list := s.App.Contacts()
+		board := s.App.BoardView()
+		faces := uploadedFaces(list)
+		var drafts []bots.Page
+		if s.App.Workshop != nil {
+			drafts = s.App.BotDraftPages()
+		}
+		var conv *bots.Conversation
+		for _, c := range list {
+			if botPage(c.Home, c.ID) == page {
+				if cv, err := s.App.BotConversation(c.Home, c.ID); err == nil {
+					conv = &cv
+				}
+			}
+		}
+		s.post(func() {
+			s.bots.contacts, s.bots.board, s.bots.drafts, s.bots.faces = list, board, drafts, faces
+			if conv != nil {
+				if s.bots.convs == nil {
+					s.bots.convs = map[string]bots.Conversation{}
+				}
+				s.bots.convs[page] = *conv
+			}
+			s.bots.loading = false
+			if s.bots.again {
+				s.bots.again = false
+				s.loadContacts()
+			}
+		})
+	}()
+}
+
+// openBot shows a contact's conversation and marks it read.
+func (s *Shell) openBot(ct app.Contact) {
+	s.page = botPage(ct.Home, ct.ID)
+	delete(s.bots.marking, s.page)
+	s.loadContacts() // botView marks it read
+}
+
+// botFace is a contact's picture, cropped to a circle size across.
+func (s *Shell) botFace(c *ui.Context, ct app.Contact, size float32) {
+	avatar(c, s.botAvatar(ct), size)
+}
+
+// contactPresence is a contact's state: its mark and the words for it.
+func contactPresence(ct app.Contact) (mark, string) {
+	switch ct.Status {
+	case "busy":
+		if len(ct.BusyOn) > 0 {
+			return markRun, fmt.Sprintf("在「%s」上做 %d 件事", strings.Join(ct.BusyOn, "、"), ct.Busy)
+		}
+		return markRun, fmt.Sprintf("在做 %d 件事", ct.Busy)
+	case "offline":
+		return markRest, "离线 · 消息等它上线后送达"
+	case "disabled":
+		return markFail, "已被组织停用"
+	}
+	return markDone, "在线"
+}
+
+// contactRow is a contact in the sidebar's 助手: its picture with its state
+// on it, its name, how much of its work is going, and unread count.
+func (s *Shell) contactRow(c *ui.Context, pal *palette, ct app.Contact) {
+	page := botPage(ct.Home, ct.ID)
+	waiting, running := s.botWork(ct)
+	if listRow(c, pal, page, ct.Name, s.page == page, func() {
+		ui.Box(c).Size(20, 20).Shrink(0).Children(func() {
+			s.botFace(c, ct, 20)
+			if ct.Status == "busy" || ct.Status == "offline" {
+				col := pal.running
+				if ct.Status == "offline" {
+					col = pal.subtle
+				}
+				ui.Box(c).Size(8, 8).Radius(4).Background(col).Border(1.5, pal.sidebar).Absolute().Right(-1).Bottom(-1)
+			}
+		})
+		ui.Text(c, ct.Name).FontSize(13).SingleLine().Grow(1).MinWidth(0)
+		if ct.Source == bots.SourceOrg || strings.HasPrefix(ct.ID, "org:") {
+			tag(c, pal, "组织")
+		}
+		workTag(c, pal, len(running), len(waiting))
+		unreadTag(c, pal, ct.Unread)
+	}) {
+		s.openBot(ct)
+	}
+}
+
+// botWork is a bot's cards that are still going: the ones waiting on the
+// user, and the ones at work. A card counts wherever it is listed, a
+// workspace's among them: it is the bot's work all the same.
+func (s *Shell) botWork(ct app.Contact) (waiting, running []app.BoardItem) {
+	for _, it := range s.bots.board {
+		if it.ReadOnly || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
+			continue
+		}
+		switch panelTaskMark(it.State) {
+		case markWait:
+			waiting = append(waiting, it)
+		case markRun:
+			running = append(running, it)
+		}
+	}
+	return waiting, running
+}
+
+// workTag is how much of a bot's work is going, at the end of its row: 等你
+// while one of its cards waits on the user (what needs the user comes
+// first), else how many are at work. Nothing while it has none.
+func workTag(c *ui.Context, pal *palette, running, waiting int) {
+	switch {
+	case waiting > 0:
+		ui.Text(c, wordWaits).FontSize(11).FontWeight(500).TextColor(markColor(c, pal, markWait)).Shrink(0)
+	case running > 0:
+		ui.Text(c, fmt.Sprintf("%d %s", running, wordAtWork)).FontSize(11).FontWeight(500).
+			FontFeatures("tnum").TextColor(markColor(c, pal, markRun)).Shrink(0)
+	}
+}
+
+// botDoing is 正在做 over a bot's conversation: the cards it has still
+// going, those waiting on the user first, each as the task page lists it.
+// Nothing is drawn while it has none.
+func (s *Shell) botDoing(c *ui.Context, pal *palette, ct app.Contact) {
+	waiting, running := s.botWork(ct)
+	cards := append(append([]app.BoardItem{}, waiting...), running...)
+	if len(cards) == 0 {
+		return
+	}
+	t := c.Theme()
+	ui.Column(c).Key("doing").Shrink(0).Padding(0, 32).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Padding(16, 0, 0).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+				ui.Text(c, "正在做").FontSize(13).FontWeight(600)
+				ui.Text(c, fmt.Sprint(len(cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+			})
+			cardBox(c, pal, cardPlain).Clip().Children(func() {
+				// The last row's hairline goes under the box's own edge.
+				ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+					for _, it := range cards {
+						s.botCardRow(c, pal, it)
+					}
+				})
+			})
+		})
+	})
+}
+
+// botView is a bot's conversation: who it is and what it is doing, the
+// messages (its cards with their buttons), and a box to write to it.
+func (s *Shell) botView(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	ct, ok := s.contact(s.page)
+	if !ok {
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if s.bots.loading || s.bots.contacts == nil {
+				ui.Spinner(c)
+				s.loadContacts()
+				return
+			}
+			emptyState(c, icChat, pal.subtle, "联系人不在了", "这个 bot 已经删除，或者它所在的设备不再和这台配对。", nil)
+		})
+		return
+	}
+	if s.bots.chats == nil {
+		s.bots.chats = map[string]*botChat{}
+	}
+	ch := s.bots.chats[s.page]
+	if ch == nil {
+		ch = &botChat{busy: map[string]bool{}}
+		s.bots.chats[s.page] = ch
+	}
+	if ct.Unread > 0 && !s.bots.marking[s.page] && s.App != nil {
+		// What arrives while the conversation is open is read.
+		if s.bots.marking == nil {
+			s.bots.marking = map[string]bool{}
+		}
+		s.bots.marking[s.page] = true
+		page, home, id := s.page, ct.Home, ct.ID
+		go func() {
+			err := s.App.MarkBotRead(home, id)
+			s.post(func() {
+				if err == nil {
+					// A failed mark is not tried again until the page reopens.
+					delete(s.bots.marking, page)
+				}
+				s.loadContacts()
+			})
+		}()
+	}
+	conv, read := s.bots.convs[s.page]
+	if !read {
+		s.loadContacts()
+	}
+	m, presence := contactPresence(ct)
+	topBar(c, pal, func() {
+		s.avatarMenu(c, pal, ct)
+		ui.Text(c, ct.Name).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
+		ui.Spacer(c)
+		status(c, pal, m, presence)
+	})
+	s.botDoing(c, pal, ct)
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(28, 32, 32).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
+				if len(conv.Messages) == 0 {
+					ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
+						s.botFace(c, ct, 44)
+						ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
+						if ct.Signature != "" {
+							ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
+						}
+						where := "住在「" + ct.HomeName + "」"
+						if ct.Source == bots.SourceFirstParty {
+							where = "Alcove 自带 · " + where
+						}
+						ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「任务」页。").FontSize(12.5).TextColor(pal.subtle)
+					})
+				}
+				for i, msg := range conv.Messages {
+					// A question is answered once the owner wrote after it.
+					answered := false
+					for _, later := range conv.Messages[i+1:] {
+						if later.From == "me" {
+							answered = true
+							break
+						}
+					}
+					s.botMessage(c, pal, ct, ch, msg, i, answered)
+				}
+				if d := s.liveDraft(ct); d != nil {
+					s.draftReply(c, pal, ct, d)
+				}
+				if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) {
+					// What this device's Loom made waits here for the
+					// owner's yes; a paired device's Loom keeps its own.
+					for _, pg := range s.bots.drafts {
+						s.draftPage(c, pal, pg)
+					}
+				}
+			})
+		})
+	})
+	ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
+			if ch.err != "" {
+				ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
+			}
+			disabled := ct.Status == "disabled"
+			var controls func()
+			if s.picksModel(ct) {
+				controls = func() { s.botModelChip(c, pal, ct, ch) }
+			}
+			messageBoxState(c, pal, &ch.input, "给"+ct.Name+"发消息…", 1, ch.sending, func(text string) {
+				s.sendBot(ct, ch, text)
+			}, nil, controls, disabled)
+		})
+	})
+}
+
+// botMessage is one line of a bot's conversation: the owner's on the
+// right, the bot's as text or a card.
+func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, key int, answered bool) {
+	t := c.Theme()
+	if msg.From == "me" {
+		ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
+			ui.Text(c, msg.Text).FontSize(14).Selectable().Padding(10, 15).Radius(18).Background(pal.userMsg).MaxWidth(540)
+			if msg.Status == "queued" {
+				ui.Text(c, "排队中，还没送到它那里").FontSize(12).TextColor(t.TextMuted)
+			}
+		})
+		return
+	}
+	if len(msg.Card) == 0 {
+		ui.Column(c).Key(key).Children(func() { markdown.View(c, msg.Text, pal.md) })
+		return
+	}
+	var choice struct {
+		Kind    string   `json:"kind"`
+		Options []string `json:"options"`
+	}
+	if json.Unmarshal(msg.Card, &choice) == nil && choice.Kind == "choice" {
+		s.choiceCard(c, pal, ct, ch, msg, choice.Options, key, answered)
+		return
+	}
+	var cd card
+	json.Unmarshal(msg.Card, &cd)
+	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(14, 16).Children(func() {
+		if cd.Title != "" {
+			ui.Text(c, cd.Title).FontSize(13.5).Bold()
+		}
+		if cd.Body != "" {
+			markdown.View(c, cd.Body, pal.md)
+		}
+		if cd.Title == "" && cd.Body == "" && msg.Text != "" {
+			// A card that carries no text of its own (Loom's add-contact,
+			// whose trial evidence is the message): the message is it.
+			markdown.View(c, msg.Text, pal.md)
+		}
+		if len(cd.Actions) == 0 {
+			return
+		}
+		busy := ch.busy[msg.ID]
+		ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
+			for _, a := range cd.Actions {
+				if cardButton(c, a.Style, a.Label, !busy).Key(a.ID).Clicked() && !busy {
+					s.botCardAction(ct, ch, msg.ID, a.ID)
+				}
+			}
+			if busy {
+				ui.Spinner(c)
+			}
+		})
+	})
+}
+
+// sendBot sends text to a contact; the message shows once the app has it.
+func (s *Shell) sendBot(ct app.Contact, ch *botChat, text string) {
+	if strings.TrimSpace(text) == "" || ch.sending {
+		return
+	}
+	ch.sending, ch.err = true, ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, err := s.App.SendToBot(ctx, ct.Home, ct.ID, text)
+		s.post(func() {
+			ch.sending = false
+			if err != nil {
+				ch.err = "没发出去：" + err.Error()
+				if ch.input == "" {
+					ch.input = text // the box cleared it on send
+				}
+				return
+			}
+			s.loadContacts()
+		})
+	}()
+}
+
+// botCardAction sends a card's button to the bot's brain.
+func (s *Shell) botCardAction(ct app.Contact, ch *botChat, msgID, action string) {
+	ch.busy[msgID], ch.err = true, ""
+	go func() {
+		err := s.App.BotCardAction(context.Background(), ct.Home, ct.ID, msgID, action)
+		s.post(func() {
+			delete(ch.busy, msgID)
+			if err != nil {
+				ch.err = err.Error()
+			}
+			s.loadContacts()
+		})
+	}()
+}
+
+// choiceCard is a bot's question with options to pick (Loom's interview,
+// its spec's 按这个做): the question, and a button per option that sends
+// it as the owner's answer. Answered, the buttons rest.
+func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, options []string, key int, answered bool) {
+	text := msg.Text
+	// The text lists the options numbered, for where no buttons are drawn.
+	lines := strings.Split(text, "\n")
+	for len(lines) > 0 && len(options) > 0 {
+		last := strings.TrimSpace(lines[len(lines)-1])
+		if last == "" || strings.HasSuffix(last, ". "+options[len(options)-1]) || numberedOption(last, options) {
+			lines = lines[:len(lines)-1]
+			continue
+		}
+		break
+	}
+	text = strings.Join(lines, "\n")
+	cardBox(c, pal, cardPlain).Key(key).Gap(10).Padding(14, 16).Children(func() {
+		markdown.View(c, text, pal.md)
+		if len(options) == 0 {
+			return
+		}
+		ui.Row(c).Gap(8).Wrap().Children(func() {
+			for i, o := range options {
+				style := ""
+				if i == 0 && o == bots.ConfirmWords {
+					style = "primary"
+				}
+				if cardButton(c, style, o, !(answered || ch.sending)).Key(i).Clicked() && !answered && !ch.sending {
+					s.sendBot(ct, ch, o)
+				}
+			}
+		})
+		if !answered {
+			ui.Text(c, "点一个，或者在下面直接说。").FontSize(12).TextColor(pal.subtle)
+		}
+	})
+}
+
+// numberedOption reports whether a line is one of the options, numbered.
+func numberedOption(line string, options []string) bool {
+	_, rest, ok := strings.Cut(line, ". ")
+	if !ok {
+		return false
+	}
+	for _, o := range options {
+		if rest == o {
+			return true
+		}
+	}
+	return false
+}
+
+// isMaker reports whether a contact is Loom, the bot that makes bots, on
+// this device.
+func isMaker(ct app.Contact) bool {
+	return ct.ID == "maker" && ct.Source == bots.SourceFirstParty
+}
+
+// maker is Loom's contact, if it is one.
+func (s *Shell) maker() (app.Contact, bool) {
+	for _, ct := range s.bots.contacts {
+		if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) {
+			return ct, true
+		}
+	}
+	return app.Contact{}, false
+}
+
+// newBotWords start Loom's interview from the sidebar's 新建 bot.
+const newBotWords = "我想做一个新的 bot。"
+
+// newBot opens Loom's conversation and starts making a bot: the owner's
+// first line goes to Loom, which interviews them from there. A
+// conversation Loom is still in the middle of is just shown.
+func (s *Shell) newBot() {
+	ct, ok := s.maker()
+	if !ok {
+		s.bots.draftErr = ""
+		s.notice = "联系人里没有 Loom：它被删除了，或者组织停用了自建 bot。"
+		return
+	}
+	s.openBot(ct)
+	if s.bots.chats == nil {
+		s.bots.chats = map[string]*botChat{}
+	}
+	page := botPage(ct.Home, ct.ID)
+	ch := s.bots.chats[page]
+	if ch == nil {
+		ch = &botChat{busy: map[string]bool{}}
+		s.bots.chats[page] = ch
+	}
+	if conv, ok := s.bots.convs[page]; ok && len(conv.Messages) > 0 {
+		last := conv.Messages[len(conv.Messages)-1]
+		if last.From == "me" && last.Text == newBotWords && time.Since(last.TS) < time.Minute {
+			return // just asked
+		}
+	}
+	s.sendBot(ct, ch, newBotWords)
+}
+
+// draftPage is the add-contact page of a bot Loom made (ADR 0012 design
+// 8): who it is, what it may do (the boxes for network and sends it may do
+// on its own, unticked), the check and the trial run, and the owner's
+// 加为联系人 or 不要了.
+func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
+	t := c.Theme()
+	if s.bots.ticks == nil {
+		s.bots.ticks = map[string]map[string]bool{}
+	}
+	ticks := s.bots.ticks[pg.Draft]
+	if ticks == nil {
+		// An update keeps what the bot may already do on its own: the
+		// page ticks those (bots.BuildPage).
+		ticks = map[string]bool{}
+		for _, it := range pg.Items {
+			if it.Tick != "" && it.Checked {
+				ticks[it.Tick] = true
+			}
+		}
+		s.bots.ticks[pg.Draft] = ticks
+	}
+	busy := s.bots.confirming == pg.Draft
+	face := app.Contact{ID: pg.ID, Name: pg.Name, Avatar: pg.Avatar}
+	castShadow(cardBox(c, pal, cardPlain).Key("draft:"+pg.Draft).Gap(12).Padding(16, 18).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest).Children(func() {
+		ui.Text(c, "加为联系人？").FontSize(12).FontWeight(600).TextColor(t.Accent)
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			s.botFace(c, face, 44)
+			ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
+				title := pg.Name
+				if pg.Base > 0 {
+					title += fmt.Sprintf(" · 第 %d 版", pg.Version)
+				}
+				ui.Text(c, title).FontSize(16).FontWeight(650)
+				if pg.Signature != "" {
+					ui.Text(c, pg.Signature).FontSize(12.5).TextColor(t.TextMuted)
+				}
+			})
+		})
+		well(c, pal).Clip().Children(func() {
+			ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+				for i, it := range pg.Items {
+					ui.Row(c).Key(i).Padding(9, 12).Gap(12).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+						lab := ui.Text(c, it.Label).FontSize(12.5).TextColor(t.TextMuted).Width(120).Shrink(0)
+						if it.Expanded {
+							lab.TextColor(t.Danger)
+						}
+						ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+							ui.Text(c, it.Value).FontSize(12.5).Selectable()
+							if it.Tick != "" {
+								on := ticks[it.Tick]
+								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+									if toggle(c, &on).Changed() {
+										ticks[it.Tick] = on
+									}
+									ui.Text(c, "允许它不问就做").FontSize(12).TextColor(t.TextMuted)
+								})
+							}
+						})
+					})
+				}
+			})
+		})
+		if pg.Trial != nil {
+			ui.Text(c, fmt.Sprintf("试跑第 %d 轮：%d/%d 个例子通过", pg.Trial.Round, pg.Trial.Passed, len(pg.Trial.Cases))).FontSize(12.5).TextColor(t.TextMuted)
+		}
+		for _, w := range pg.Check.Warnings {
+			ui.Text(c, "注意："+w).FontSize(12).TextColor(pal.waiting)
+		}
+		for _, e := range pg.Check.Errors {
+			ui.Text(c, e).FontSize(12).TextColor(t.Danger)
+		}
+		if s.bots.draftErr != "" && !busy {
+			ui.Text(c, s.bots.draftErr).FontSize(12.5).TextColor(t.Danger)
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if usableButton(c, btnPrimary, "加为联系人", !(busy || !pg.Check.OK)).Clicked() && !busy && pg.Check.OK {
+				s.confirmDraft(pg, ticks)
+			}
+			if usableButton(c, btnSecondary, "不要了", !busy).Clicked() && !busy {
+				s.declineDraft(pg)
+			}
+			if busy {
+				ui.Spinner(c)
+			}
+		})
+	})
+}
+
+// confirmDraft adds the bot Loom made as a contact.
+func (s *Shell) confirmDraft(pg bots.Page, ticks map[string]bool) {
+	s.bots.confirming, s.bots.draftErr = pg.Draft, ""
+	picked := map[string]bool{}
+	for k, v := range ticks {
+		picked[k] = v
+	}
+	go func() {
+		b, err := s.App.ConfirmBotDraft(context.Background(), pg.Draft, pg.Stamp, picked)
+		s.post(func() {
+			s.bots.confirming = ""
+			if err != nil {
+				s.bots.draftErr = err.Error()
+			} else {
+				delete(s.bots.ticks, pg.Draft)
+				s.notice = "「" + b.SoulName + "」已经加进助手。"
+			}
+			s.loadContacts()
+		})
+	}()
+}
+
+// declineDraft turns the add-contact page down.
+func (s *Shell) declineDraft(pg bots.Page) {
+	s.bots.confirming, s.bots.draftErr = pg.Draft, ""
+	go func() {
+		err := s.App.DeclineBotDraft(pg.Draft)
+		s.post(func() {
+			s.bots.confirming = ""
+			if err != nil {
+				s.bots.draftErr = err.Error()
+			}
+			s.loadContacts()
+		})
+	}()
+}

@@ -92,6 +92,9 @@ type LaunchSpec struct {
 	// ReadOnly records the effective organization policy enforced by this
 	// process's launch environment. A policy change requires a new process.
 	ReadOnly bool
+	// PermissionMax is the organization's cap on an Index process's
+	// session modes (ALCOVE_PERMISSION_MAX); "" is none.
+	PermissionMax string
 	// Permission is the tier its tasks run at (ADR 0018), set in its
 	// environment as ALCOVE_PERMISSION; "" is permission.Workspace.
 	Permission string
@@ -109,6 +112,9 @@ type LaunchSpec struct {
 	IdleTimeout  time.Duration // <0 disables idle exit
 	// OnCleanup runs after the process exits (e.g. removing temporary soul file).
 	OnCleanup func()
+	// OnStarted gets the process's pid as soon as it started, before it
+	// answered initialize.
+	OnStarted func(pid int)
 }
 
 // Event is one notification from the runtime.
@@ -216,6 +222,9 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		return nil, fmt.Errorf("start %s: %w", spec.Kind, err)
 	}
 	proctree.Contain(cmd)
+	if spec.OnStarted != nil {
+		spec.OnStarted(cmd.Process.Pid)
+	}
 	p.conn = jsonrpc.New(stdout, stdin, p)
 	go func() {
 		// Once the connection has ended nothing can talk to the runtime:
@@ -304,7 +313,8 @@ func launchEnv(spec LaunchSpec) []string {
 		env = append(env, kv)
 	}
 	roots := func(key string) bool {
-		return strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS")
+		return strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") ||
+			strings.EqualFold(key, "ALCOVE_PLUGIN_READ_DIRS")
 	}
 	base := os.Environ()
 	if spec.ClearProxyEnv {
@@ -318,14 +328,20 @@ func launchEnv(spec LaunchSpec) []string {
 	}
 	for _, kv := range spec.Env {
 		key, _, _ := strings.Cut(kv, "=")
-		if strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || (spec.Mode == "native" && roots(key)) {
+		// The package roots a native executor may read are the host's
+		// alone; so is every root of a native one (a provider's own value
+		// must not reach it).
+		if strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_READ_DIRS") || (spec.Mode == "native" && roots(key)) {
 			continue
 		}
 		add(kv)
 	}
 	for _, kv := range spec.HostEnv {
 		key, _, _ := strings.Cut(kv, "=")
-		if spec.Mode != "native" || !roots(key) {
+		// A native executor gets the enabled plugins' skill folders and their
+		// packages to read (Charter ADR 0011 决定 7), never the package list
+		// a managed runtime loads plugins from.
+		if spec.Mode != "native" || !strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") {
 			add(kv)
 		}
 	}
@@ -423,6 +439,9 @@ type PromptOptions struct {
 	Mode      string            `json:"mode,omitempty"`
 	Agent     json.RawMessage   `json:"agent,omitempty"`
 	Source    map[string]string `json:"source,omitempty"`
+	// PermissionMode is an Index session's permission mode (Alcove's mode
+	// picker), from this prompt on; "" leaves the session's as it is.
+	PermissionMode string `json:"permissionMode,omitempty"`
 }
 
 type PromptResult struct {
@@ -468,6 +487,25 @@ func (p *Process) Prompt(ctx context.Context, sessionID string, blocks []any) (s
 // PromptText is Prompt with one text block.
 func (p *Process) PromptText(ctx context.Context, sessionID, text string) (string, error) {
 	return p.Prompt(ctx, sessionID, []any{map[string]string{"type": "text", "text": text}})
+}
+
+// PromptMode is PromptText carrying the session's permission mode; "" is
+// PromptText.
+func (p *Process) PromptMode(ctx context.Context, sessionID, text, mode string) (string, error) {
+	res, err := p.PromptWith(ctx, sessionID, []any{map[string]string{"type": "text", "text": text}}, PromptOptions{PermissionMode: mode})
+	return res.MessageID, err
+}
+
+// SetPermissionMode switches an Index session's permission mode now: it
+// applies from the session's next tool call, mid-turn included. A runtime
+// without modes ignores it.
+func (p *Process) SetPermissionMode(ctx context.Context, sessionID, mode string) error {
+	err := p.call(ctx, "session/permission-mode/set", map[string]any{"sessionId": sessionID, "mode": mode}, nil)
+	var rpcErr *jsonrpc.Error
+	if errors.As(err, &rpcErr) && rpcErr.Code == jsonrpc.CodeMethodNotFound {
+		return nil
+	}
+	return err
 }
 
 // Wait blocks until the session is idle with no progressing descendants.
@@ -754,4 +792,12 @@ func (t *tailBuffer) Tail(lines int) string {
 		ls = ls[len(ls)-lines:]
 	}
 	return strings.Join(ls, "\n")
+}
+
+// Pid is the runtime process's id, 0 before it started.
+func (p *Process) Pid() int {
+	if p.cmd == nil || p.cmd.Process == nil {
+		return 0
+	}
+	return p.cmd.Process.Pid
 }

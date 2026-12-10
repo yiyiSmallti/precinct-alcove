@@ -5,6 +5,14 @@ import SwiftUI
 enum Route: Hashable {
     case settings
     case pair
+    case conversation(OpenConversation)
+    /// A project's page, by its workspace id.
+    case project(String)
+    /// An agent's conversations, by its runtime kind.
+    case agent(String)
+    /// A new conversation with an agent (its runtime kind, "" the
+    /// desktop's default), in a project (nil: the default folder).
+    case newChat(kind: String, workspace: String?)
 }
 
 /// Connection trouble with the desktop being looked at, and how to fix it.
@@ -76,11 +84,7 @@ struct RuntimeRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "cpu")
-                .font(.subheadline)
-                .foregroundStyle(Pc.ink2)
-                .frame(width: 32, height: 32)
-                .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+            AgentAvatar(agent: model.contact(for: AppModel.agentKey(kind: runtime.key.Kind)), size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(model.runtimeTitle(runtime.key.Kind)).font(.body.weight(.medium)).foregroundStyle(Pc.ink)
@@ -128,6 +132,8 @@ enum ToolVerb {
             return ("访问网页", "globe")
         case "click", "type", "press", "key", "scroll", "hover":
             return ("操作网页", "cursorarrow")
+        case "exit_plan_mode":
+            return ("提交计划", "list.bullet.clipboard")
         default:
             return (name, "wrench.and.screwdriver")
         }
@@ -274,7 +280,9 @@ struct QuestionSheet: View {
                         PaperGroup {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(q.question).font(.body).foregroundStyle(Pc.ink)
-                                if let d = q.detail, !d.isEmpty { Text(d).font(.footnote).foregroundStyle(Pc.ink2) }
+                                // A plan handed over from plan mode is Markdown,
+                                // drawn as replies are.
+                                if let d = q.detail, !d.isEmpty { AssistantText(text: d, streaming: false).accessibilityIdentifier("question-detail") }
                             }
                             .padding(.horizontal, 16).padding(.vertical, 12)
                             ForEach(q.options ?? [], id: \.self) { opt in

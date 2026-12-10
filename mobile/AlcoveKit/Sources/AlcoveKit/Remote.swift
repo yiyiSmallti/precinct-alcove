@@ -158,11 +158,13 @@ public final class RemoteSession: @unchecked Sendable {
     }
 
     /// Starts a task (sessionID nil) or continues one with a message.
-    public func send(workspaceID: String, sessionID: String?, text: String, runtimeKind: String? = nil) async throws -> TaskSendResponse {
-        struct P: Encodable { var workspaceId: String; var sessionId: String?; var text: String; var runtimeKind: String? }
+    /// permission is a new task's tier (Permission.tiers); nil is the
+    /// desktop's default. A task continued keeps its own.
+    public func send(workspaceID: String, sessionID: String?, text: String, runtimeKind: String? = nil, permission: String? = nil) async throws -> TaskSendResponse {
+        struct P: Encodable { var workspaceId: String; var sessionId: String?; var text: String; var runtimeKind: String?; var permission: String? }
         // Starting a runtime can take a while on a cold desktop.
         return try await rpc.call(RemoteMethod.taskSend,
-                                  P(workspaceId: workspaceID, sessionId: sessionID, text: text, runtimeKind: runtimeKind),
+                                  P(workspaceId: workspaceID, sessionId: sessionID, text: text, runtimeKind: runtimeKind, permission: permission),
                                   as: TaskSendResponse.self, timeout: 120)
     }
 
@@ -230,6 +232,22 @@ public final class RemoteSession: @unchecked Sendable {
         let rpc = rpc
         let reply = rpc.send(RemoteMethod.terminalWatch, P(workspaceId: workspaceID, sessionId: sessionID, watch: watch))
         return Task { try rpc.decode(await reply.line, RemoteMethod.terminalWatch, as: TerminalWatchResponse.self) }
+    }
+
+    /// Writes the bytes of keys typed on the phone into a terminal session's
+    /// program, as typed into its terminal on the desktop. The desktop
+    /// answers requests concurrently: send a session's input one call at a
+    /// time (TerminalInputQueue) so that it arrives in order.
+    public func terminalInput(workspaceID: String, sessionID: String, data: Data) async throws {
+        struct P: Encodable { var workspaceId: String; var sessionId: String; var data: Data }
+        _ = try await rpc.call(RemoteMethod.terminalInput, P(workspaceId: workspaceID, sessionId: sessionID, data: data), as: RPCConnection.Empty.self)
+    }
+
+    /// Opens again a terminal session whose program ended, as its 继续
+    /// button on the desktop does.
+    public func resumeTerminal(workspaceID: String, sessionID: String) async throws {
+        struct P: Encodable { var workspaceId: String; var sessionId: String }
+        _ = try await rpc.call(RemoteMethod.terminalResume, P(workspaceId: workspaceID, sessionId: sessionID), as: RPCConnection.Empty.self)
     }
 
     // MARK: projects and settings

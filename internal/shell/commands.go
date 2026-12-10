@@ -234,6 +234,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "tasks", icon: icList, title: "任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
 	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
 	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
+	add(command{key: "settings-agents", icon: icGear, title: "设置 › Agent", sub: "检测、安装与卸载本机的编程 Agent", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
 	add(command{key: "settings-plugins", icon: icPuzzle, title: "设置 › 插件", run: func() { s.page, s.prefs.tab = PageSettings, tabPlugins }})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID && v.current == "" {
@@ -267,13 +268,8 @@ func (s *Shell) commands() []command {
 			v, id := v, tk.meta.ID
 			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), run: func() { s.openTask(v, id) }}
 			m, word := markRest, when(tk.meta.UpdatedAt)
-			switch {
-			case v.waiting(tk):
-				m, word = markWait, "等你"+v.waitWord(tk)
-			case tk.session.Running() || tk.starting:
-				m, word = markRun, "运行中"
-			case tk.err != "":
-				m, word = markFail, "出错"
+			if st, ok := s.statusOf(v, tk); ok && (st.mark == markWait || st.mark == markRun || st.mark == markFail) {
+				m, word = st.mark, st.word
 			}
 			cmd.mark, cmd.sub = &m, where+" · "+word
 			if m == markWait {
@@ -326,12 +322,10 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 	var run func()
 	ui.DialogBase(c, &s.palette.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.18)).Justify(ui.Start).Padding(96, 0, 0)
-		panel.Width(600).MaxWidthPercent(90).Radius(14).Background(t.Background).Border(1, t.Border).
-			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label("指令")
+		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label("指令")
 		ui.Row(c).Height(52).Padding(0, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
-			in := ui.TextInput(c, &s.palette.query).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").
-				Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(15).Grow(1).AutoFocus()
+			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
 			switch {
 			case in.Changed():
 				s.palette.sel, s.palette.reveal = 0, true
@@ -463,8 +457,7 @@ func (s *Shell) undoToast(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(10).Padding(10, 8, 10, 14).AlignItems(ui.Center).
-		Radius(12).Background(t.Background).Border(1, t.Border).Shadow(0, 12, 32, -6, ui.RGBA(0, 0, 0, 0.22)).
+	floatSurface(c, pal, ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(10).Padding(10, 8, 10, 14).AlignItems(ui.Center)).
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 14}}).Children(func() {
 		ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done).Shrink(0)
 		ui.Text(c, u.text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

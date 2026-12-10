@@ -1,0 +1,307 @@
+package shell
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	vterm "github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+)
+
+// The screen of a terminal session the resident host runs, in a window
+// attached to it (ADR 0017 第 2 期): a terminal here shows the host's mirror
+// frames (remote.terminal.watch, then remote.terminal.frame) and sends what
+// is typed to the host (remote.terminal.input). The program and its
+// terminal stay in the host.
+
+// hostScreen is one session's view of the host's screen.
+type hostScreen struct {
+	wsID, sid string
+	term      *vterm.Terminal
+	conn      *frameConn
+	watch     uint64
+	cols      int
+	rows      int
+	err       string
+	client    *mesh.RemoteClient // the connection the watch is on
+	closed    bool               // discarded: a watch answered after is cancelled
+	// early holds frames of a watch whose answer has not come yet: the host
+	// streams before it answers, and frames build on each other.
+	early map[uint64][]mesh.TerminalFramePush
+}
+
+// close ends the screen: its terminal and Conn (their goroutines end), and
+// the host's watch, told so on the connection it was made on.
+func (hs *hostScreen) close() {
+	hs.closed = true
+	hs.conn.Close()
+	if hs.term != nil {
+		hs.term.Close()
+	}
+	if rc, gen := hs.client, hs.watch; rc != nil && gen != 0 {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: hs.wsID, SessionID: hs.sid, Watch: false, Gen: gen}, nil)
+		}()
+	}
+}
+
+// closeHostScreens closes the host screens of views being discarded.
+func closeHostScreens(views map[string]*wsView) {
+	for _, v := range views {
+		for _, tk := range v.tasks {
+			if tk.hostScreen != nil {
+				tk.hostScreen.close()
+				tk.hostScreen = nil
+			}
+		}
+	}
+}
+
+// hostFramePush shows a pushed frame of watch p.Watch, or keeps it until
+// that watch is the one shown (UI thread).
+func (s *Shell) hostFramePush(hs *hostScreen, p mesh.TerminalFramePush) {
+	switch {
+	case p.Watch == 0 || p.Watch == hs.watch:
+		s.hostFrame(hs, p.Cols, p.Rows, p.Data)
+	case p.Watch > hs.watch:
+		if hs.early == nil {
+			hs.early = map[uint64][]mesh.TerminalFramePush{}
+		}
+		hs.early[p.Watch] = append(hs.early[p.Watch], p)
+	}
+}
+
+// frameConn is the view terminal's Conn: frames from the host come out of
+// Read, keys typed go to the host.
+type frameConn struct {
+	mu     sync.Mutex
+	out    []byte        // frames received, in order, not read yet
+	more   chan struct{} // signalled when out grows
+	keys   chan []byte   // typed keys, sent to the host in order by one goroutine
+	send   func([]byte)
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newFrameConn(send func([]byte)) *frameConn {
+	c := &frameConn{more: make(chan struct{}, 1), keys: make(chan []byte, 1024), send: send, closed: make(chan struct{})}
+	go func() {
+		for {
+			select {
+			case b := <-c.keys:
+				c.send(b) // one at a time: keys reach the host as typed
+			case <-c.closed:
+				return
+			}
+		}
+	}()
+	return c
+}
+
+// feed queues a frame after those before it (UI thread, never blocks).
+func (c *frameConn) feed(b []byte) {
+	c.mu.Lock()
+	c.out = append(c.out, b...)
+	c.mu.Unlock()
+	select {
+	case c.more <- struct{}{}:
+	default:
+	}
+}
+
+func (c *frameConn) Read(p []byte) (int, error) {
+	for {
+		c.mu.Lock()
+		if len(c.out) > 0 {
+			n := copy(p, c.out)
+			c.out = c.out[n:]
+			c.mu.Unlock()
+			return n, nil
+		}
+		c.mu.Unlock()
+		select {
+		case <-c.more:
+		case <-c.closed:
+			return 0, io.EOF
+		}
+	}
+}
+
+func (c *frameConn) Write(p []byte) (int, error) {
+	select {
+	case c.keys <- append([]byte(nil), p...):
+	case <-c.closed:
+		return 0, io.EOF
+	}
+	return len(p), nil
+}
+
+func (c *frameConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}
+
+// resumeHostTerminal opens again a session the resident host ran: claude
+// and codex go on with their agent session (UI thread).
+func (s *Shell) resumeHostTerminal(v *wsView, tk *taskView) {
+	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
+	if tk.hostScreen != nil {
+		tk.hostScreen.close()
+		tk.hostScreen = nil
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		rc, err := s.App.Mesh.Connect(ctx, hostID)
+		if err == nil {
+			err = rc.Call(ctx, mesh.MethodTerminalResume, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid}, nil)
+		}
+		s.post(func() {
+			if err != nil {
+				if vv := s.views[wsID]; vv != nil {
+					vv.err = "在宿主上继续终端会话失败：" + describe(err)
+				}
+				return
+			}
+			// The screen of the program just started, not of the one that ended.
+			if vv := s.views[wsID]; vv != nil {
+				if tk := vv.tasks[sid]; tk != nil && tk.hostScreen != nil {
+					tk.hostScreen.close()
+					tk.hostScreen = nil
+				}
+			}
+			s.refreshActiveRemote()
+		})
+	}()
+}
+
+// showsHost reports whether the window shows this computer's resident
+// host. The caller holds s.mu.
+func (s *Shell) showsHost() bool {
+	return s.hostID != "" && s.remote.activeID == s.hostID
+}
+
+// hostScreenFor is the host session's screen, watched from the first time
+// it is shown. The caller holds s.mu.
+func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
+	if hs := tk.hostScreen; hs != nil {
+		// A new connection to the host (it or the window reconnected):
+		// the old watch ended with the old one; watch again.
+		if hs.client != s.remote.activeClient && hs.term != nil {
+			s.watchHost(v, tk, hs)
+		}
+		return hs
+	}
+	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
+	conn := newFrameConn(func(b []byte) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
+			rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid, Data: b}, nil)
+		}
+	})
+	hs := &hostScreen{conn: conn, wsID: wsID, sid: sid}
+	term, err := vterm.New(vterm.Options{Conn: conn, ResizeByConn: true})
+	if err != nil {
+		hs.err = err.Error()
+	}
+	hs.term = term
+	tk.hostScreen = hs
+	s.watchHost(v, tk, hs)
+	return hs
+}
+
+// watchHost asks the host for the session's screen on the current
+// connection. The caller holds s.mu.
+func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
+	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
+	hs.client = s.remote.activeClient
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		rc, err := s.App.Mesh.Connect(ctx, hostID)
+		var resp mesh.TerminalWatchResponse
+		if err == nil {
+			err = rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: wsID, SessionID: sid, Watch: true}, &resp)
+		}
+		s.post(func() {
+			if err != nil {
+				hs.err = describe(err)
+				return
+			}
+			// Discarded while its watch was asked for: cancel that watch.
+			if hs.closed {
+				gen := resp.Watch
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: wsID, SessionID: sid, Watch: false, Gen: gen}, nil)
+				}()
+				return
+			}
+			hs.watch, hs.err = resp.Watch, ""
+			s.hostFrame(hs, resp.Cols, resp.Rows, resp.Data)
+			for _, p := range hs.early[resp.Watch] {
+				s.hostFrame(hs, p.Cols, p.Rows, p.Data)
+			}
+			for w := range hs.early {
+				if w <= resp.Watch {
+					delete(hs.early, w)
+				}
+			}
+		})
+	}()
+}
+
+// hostFrame shows one frame of the host's screen (UI thread).
+func (s *Shell) hostFrame(hs *hostScreen, cols, rows int, data []byte) {
+	if hs.term == nil {
+		return
+	}
+	if cols > 0 && rows > 0 && (cols != hs.cols || rows != hs.rows) {
+		hs.cols, hs.rows = cols, rows
+		hs.term.Resize(cols, rows)
+	}
+	if len(data) > 0 {
+		hs.conn.feed(data)
+	}
+}
+
+// hostTerminalView is a host session's screen in place of its conversation.
+func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	hs := s.hostScreenFor(v, tk)
+	titleBar(c, pal, func() {
+		ui.Text(c, tk.meta.Title).FontSize(14).Bold().SingleLine().MinWidth(0)
+	}, func() {
+		ui.Text(c, "在常驻宿主上运行").FontSize(12).TextColor(pal.subtle)
+		if n := s.prLink(v, tk); n > 0 {
+			tag(c, pal, fmt.Sprintf("PR #%d", n))
+		}
+	}, func() {
+		if tk.meta.Terminal != nil && tk.meta.Terminal.Exited && button(c, btnSecondary, "继续").Clicked() {
+			s.resumeHostTerminal(v, tk)
+		}
+		if tk.meta.Terminal != nil && tk.meta.Terminal.Program != "shell" && button(c, btnSecondary, "回到对话").Clicked() {
+			tk.hostScreenOn = false
+		}
+		s.homePanelToggle(c, pal, v)
+		s.browserToggle(c, pal, v)
+	})
+	s.prPanel(c, pal, v, tk, func() {
+		switch {
+		case hs.err != "":
+			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
+		case hs.term != nil:
+			ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(6, 8).Children(func() {
+				vterm.View(c, hs.term).Fill().AutoFocus()
+			})
+		}
+	})
+}
