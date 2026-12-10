@@ -5,6 +5,11 @@ import SwiftUI
 enum Route: Hashable {
     case settings
     case pair
+    case conversation(OpenConversation)
+    /// A project's page in 通讯录, by its workspace id.
+    case project(String)
+    /// An agent's page in 通讯录, by its runtime kind.
+    case agent(String)
 }
 
 /// Connection trouble with the desktop being looked at, and how to fix it.

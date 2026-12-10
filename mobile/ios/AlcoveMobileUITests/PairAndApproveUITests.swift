@@ -2,8 +2,8 @@ import XCTest
 
 /// Drives the app the way a person does, against a real Alcove core that
 /// e2e/mobile_ui_test.go starts: paste the pairing code, check the safety
-/// number, find the desktop's project in the drawer, start a conversation in
-/// it from the agent page, allow its command on the phone, read the reply,
+/// number, find the desktop's project in 通讯录, start a conversation in
+/// it from 对话, allow its command on the phone, read the reply,
 /// send a follow-up; change the conversation's permission mode and approve
 /// a plan from plan mode; then make a project in a new folder, rename one,
 /// pick the model, effort and context over the composer, turn compaction off
@@ -11,15 +11,16 @@ import XCTest
 ///
 /// Failure modes checked (the Go side checks the desktop's half):
 ///  1. Pairing from the app fails or shows no safety number.
-///  2. The phone does not open on the agent, or the drawer or the
-///     composer's folder picker does not show the desktop's workspace.
+///  2. The phone does not open on the agent, or 通讯录 or the composer's
+///     folder picker does not show the desktop's workspace.
 ///  3. A new conversation does not start, or its approval never reaches
 ///     the phone.
 ///  4. Allowing on the phone does not resume the turn: no reply appears.
 ///  5. A follow-up from the composer is not delivered.
 ///  6. The new-project sheet does not offer the folder where projects are,
 ///     or making a folder there does not open a conversation in it.
-///  7. A rename from the drawer does not show.
+///  7. A rename from 通讯录 does not show.
+/// 14. 待办 does not list the conversation that ran.
 ///  8. The composer offers no model, effort or context to pick, a pick
 ///     does not show on the chip, or 设置 does not offer compaction.
 ///  9. A removed project stays in the list.
@@ -70,16 +71,19 @@ final class PairAndApproveUITests: XCTestCase {
         element("pair-confirm").tap()
 
         // 2. After pairing the phone opens on the agent; the desktop's
-        // workspace is a project in the drawer.
+        // workspace is a project in 通讯录.
         let composer = element("composer")
         XCTAssertTrue(composer.waitForExistence(timeout: 30), "配对后没有进入 Index 的对话页")
         shot("2-agent")
-        element("drawer").tap()
+        tab("通讯录")
         let project = app.buttons.matching(NSPredicate(format: "label == %@", workspace)).firstMatch
-        XCTAssertTrue(project.waitForExistence(timeout: 30), "侧栏里没有电脑上的工作区「\(workspace)」")
+        XCTAssertTrue(project.waitForExistence(timeout: 30), "通讯录里没有电脑上的工作区「\(workspace)」")
         observed["homeShowsWorkspace"] = true
-        shot("3-drawer")
-        element("drawer-new").tap()
+        shot("3-contacts")
+        tab("待办")
+        shot("3a-inbox")
+        tab("对话")
+        element("new-task").tap()
 
         // 3. A new conversation in that project, picked under the composer.
         let picker = element("task-workspace")
@@ -118,11 +122,13 @@ final class PairAndApproveUITests: XCTestCase {
         observed["replyShown"] = true
         shot("5-reply")
 
-        // 5. A follow-up from the composer gets a second reply.
-        XCTAssertTrue(composer.waitForExistence(timeout: 15))
-        composer.tap()
-        composer.typeText("谢谢，再确认一次")
-        element("composer-send").tap()
+        // 5. A follow-up from the composer gets a second reply. 对话's own
+        // composer stays in the tree under the conversation: use the one on
+        // screen.
+        XCTAssertTrue(visible("composer").waitForExistence(timeout: 15))
+        visible("composer").tap()
+        visible("composer").typeText("谢谢，再确认一次")
+        visible("composer-send").tap()
         let second = expectation(for: NSPredicate(format: "count >= 2"), evaluatedWith: replies)
         wait(for: [second], timeout: 120)
         observed["followUpReplies"] = replies.count
@@ -165,9 +171,9 @@ final class PairAndApproveUITests: XCTestCase {
 
         // 5c. In plan mode the plan comes as a question; approved, the
         // task goes on in 自动接受编辑.
-        composer.tap()
-        composer.typeText(env["ALCOVE_PLAN_PROMPT"] ?? "先出个方案")
-        element("composer-send").tap()
+        visible("composer").tap()
+        visible("composer").typeText(env["ALCOVE_PLAN_PROMPT"] ?? "先出个方案")
+        visible("composer-send").tap()
         let answer = app.buttons["回答"].firstMatch
         XCTAssertTrue(answer.waitForExistence(timeout: 120), "计划没有以问题到手机上")
         answer.tap()
@@ -186,13 +192,27 @@ final class PairAndApproveUITests: XCTestCase {
         XCTAssertTrue(head.waitForLabel(containing: "自动接受编辑", timeout: 30), "批准后对话开头没跟着变：\(head.label)")
         observed["modeAfterPlan"] = "accept-edits"
 
+        // 5d. 待办 lists the conversation among what ended or runs; 对话
+        // lists it under 最近会话.
+        tab("待办")
+        let filter = app.segmentedControls.firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 10), "待办没有分类")
+        // Still running after the plan, or ended by now.
+        let listed = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", workspace)).firstMatch
+        filter.buttons.element(boundBy: 2).tap()
+        if !listed.waitForExistence(timeout: 5) { filter.buttons.element(boundBy: 1).tap() }
+        XCTAssertTrue(listed.waitForExistence(timeout: 15), "待办里没有这个会话")
+        shot("6f-inbox-ended")
+        tab("对话")
+        shot("6g-chat-recent")
+
         // 6. A project in a new folder, next to the desktop's projects.
         let place = env["ALCOVE_PLACE"] ?? ""
         let newProject = env["ALCOVE_NEW_PROJECT"] ?? "手机建的项目"
         let renamed = env["ALCOVE_RENAMED"] ?? "改名后的项目"
         let removed = env["ALCOVE_REMOVE"] ?? "待移除的项目"
-        element("drawer").tap()
-        element("drawer-new-project").tap()
+        tab("通讯录")
+        element("contacts-new-project").tap()
         let placeRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", place)).firstMatch
         XCTAssertTrue(placeRow.waitForExistence(timeout: 30), "新建项目里没有「常用位置」\(place)")
         shot("7-new-project")
@@ -211,8 +231,8 @@ final class PairAndApproveUITests: XCTestCase {
         observed["projectCreated"] = newProject
         shot("8-project-made")
 
-        // 7. Rename the project the task ran in, from the drawer.
-        element("drawer").tap()
+        // 7. Rename the project the task ran in, from 通讯录.
+        tab("通讯录")
         let row = app.buttons.matching(NSPredicate(format: "label == %@", workspace)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         row.press(forDuration: 1.0)
@@ -220,7 +240,13 @@ final class PairAndApproveUITests: XCTestCase {
         let renameField = app.alerts["给项目改名"].textFields.firstMatch
         XCTAssertTrue(renameField.waitForExistence(timeout: 10))
         renameField.clearAndType(renamed)
-        app.alerts.buttons["保存"].tap()
+        // The keyboard can come up late and move the alert under the tap:
+        // tap again while it is still there.
+        let renameAlert = app.alerts["给项目改名"]
+        for _ in 0..<3 where renameAlert.exists {
+            renameAlert.buttons["保存"].tap()
+            _ = renameAlert.waitForNonExistence(timeout: 3)
+        }
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", renamed)).firstMatch.waitForExistence(timeout: 15), "改名没有显示")
         observed["projectRenamed"] = renamed
 
@@ -228,7 +254,8 @@ final class PairAndApproveUITests: XCTestCase {
         // composer, compaction in 设置.
         let runModel = env["ALCOVE_RUN_MODEL"] ?? "deepseek-v4-pro"
         let runContext = Int(env["ALCOVE_RUN_CONTEXT"] ?? "") ?? 128000
-        element("drawer-new").tap()
+        tab("对话")
+        element("new-task").tap()
         let chip = element("run-chip")
         XCTAssertTrue(chip.waitForExistence(timeout: 15), "输入框下面没有模型")
         chip.tap()
@@ -246,8 +273,7 @@ final class PairAndApproveUITests: XCTestCase {
         observed["model"] = runModel
         observed["effort"] = "high"
         observed["context"] = runContext
-        element("drawer").tap()
-        element("drawer-settings").tap()
+        element("open-settings").tap()
         let compaction = element("settings-compaction")
         XCTAssertTrue(compaction.waitForExistence(timeout: 10))
         compaction.switches.firstMatch.exists ? compaction.switches.firstMatch.tap() : compaction.tap()
@@ -269,6 +295,28 @@ final class PairAndApproveUITests: XCTestCase {
         shot("11-settings-after")
 
         try write(observed)
+    }
+
+    /// Goes to a tab, first back out of a conversation, where the tab bar
+    /// steps aside.
+    private func tab(_ name: String) {
+        let button = app.tabBars.buttons[name]
+        for _ in 0..<4 where !button.isHittable {
+            let back = app.navigationBars.buttons.element(boundBy: 0)
+            guard back.exists else { break }
+            back.tap()
+            _ = button.waitForExistence(timeout: 2)
+        }
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "没有「\(name)」页签")
+        button.tap()
+    }
+
+    /// The element with an identifier that is on screen, where a page
+    /// under the one shown has one too.
+    private func visible(_ id: String) -> XCUIElement {
+        let all = app.descendants(matching: .any).matching(identifier: id)
+        _ = all.firstMatch.waitForExistence(timeout: 10)
+        return all.allElementsBoundByIndex.last { $0.isHittable } ?? all.firstMatch
     }
 
     private func element(_ id: String) -> XCUIElement {
