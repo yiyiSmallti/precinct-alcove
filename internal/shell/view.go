@@ -14,6 +14,7 @@ func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pal := useTheme(c, s.settings.Appearance)
+	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
 	s.shortcuts(c)
 	s.slipTarget = s.firstSlip()

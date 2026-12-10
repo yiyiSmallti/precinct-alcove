@@ -122,18 +122,41 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 	}()
 }
 
-// prPanel is the side panel of a session the resident host runs: only its
-// pull request, beside body, while there is one to show.
+// prPanel is the side panel of a session the resident host runs: its pull
+// request (when there is one) together with the workspace file tree so files
+// can be previewed right beside the session.
 func (s *Shell) prPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, body func()) {
 	s.refreshPR(v, tk)
-	if !s.homePanelShown(v) || (tk.pr.pr == nil && tk.pr.err == "") {
+	if !s.homePanelShown(v) {
 		body()
 		return
 	}
+	hasPR := tk.pr.pr != nil || tk.pr.err != ""
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
+		if !hasPR {
+			s.filesPanel(c, pal, v, taskDir(v, tk), false)
+			return
+		}
+		dir := taskDir(v, tk)
+		if dir == "" {
+			dir = v.ws.Dir
+		}
 		ui.Column(c).Key("pr-panel").Width(homePanelW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 			s.prCard(c, pal, v, tk)
+			ui.Column(c).Grow(1).MinHeight(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+				cardHead(c, pal, icFolder, "文件", func() {
+					if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
+						s.panels.dirs = nil
+					}
+					if s.Reveal != nil && iconButton(c, pal, icOpen, "在文件夹中显示", false).Size(26, 26).Clicked() {
+						go s.Reveal(dir)
+					}
+				})
+				ui.Scroll(c).Grow(1).Children(func() {
+					ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
+				})
+			})
 		})
 	})
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
+
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -349,6 +351,9 @@ func ordered(v *wsView) []*taskView {
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i].meta, out[j].meta
+		if a.Pinned != b.Pinned {
+			return a.Pinned
+		}
 		if !a.UpdatedAt.Equal(b.UpdatedAt) {
 			return a.UpdatedAt.After(b.UpdatedAt)
 		}
@@ -430,9 +435,72 @@ func (s *Shell) focus(id string) {
 func (s *Shell) openTask(v *wsView, id string) {
 	v.current = id
 	s.focus(v.ws.ID)
+	if tk := v.tasks[id]; tk != nil && tk.meta.Unread {
+		s.setTaskUnread(v, tk, false)
+	}
 	if s.isRemote() {
 		s.fetchRemoteTranscript(v.ws.ID, id)
 	}
+}
+
+func (s *Shell) renameTask(v *wsView, tk *taskView, title string) {
+	title = strings.TrimSpace(title)
+	if v == nil || tk == nil || title == "" {
+		return
+	}
+	tk.meta.Title = title
+	s.syncIndexMeta(v.ws.ID, tk.meta)
+	if s.App != nil {
+		wsID, id := v.ws.ID, tk.meta.ID
+		go func() { _ = s.App.Tasks.Rename(wsID, id, title) }()
+	}
+}
+
+func (s *Shell) setTaskPinned(v *wsView, tk *taskView, pinned bool) {
+	if v == nil || tk == nil {
+		return
+	}
+	tk.meta.Pinned = pinned
+	s.syncIndexMeta(v.ws.ID, tk.meta)
+	if s.App != nil {
+		wsID, id := v.ws.ID, tk.meta.ID
+		go func() { _ = s.App.Tasks.SetPinned(wsID, id, pinned) }()
+	}
+}
+
+func (s *Shell) setTaskUnread(v *wsView, tk *taskView, unread bool) {
+	if v == nil || tk == nil {
+		return
+	}
+	tk.meta.Unread = unread
+	s.syncIndexMeta(v.ws.ID, tk.meta)
+	if s.App != nil {
+		wsID, id := v.ws.ID, tk.meta.ID
+		go func() { _ = s.App.Tasks.SetUnread(wsID, id, unread) }()
+	}
+}
+
+func (s *Shell) syncIndexMeta(wsID string, meta tasks.Task) {
+	list := s.index[wsID]
+	for i := range list {
+		if list[i].ID == meta.ID {
+			list[i].Title = meta.Title
+			list[i].Pinned = meta.Pinned
+			list[i].Unread = meta.Unread
+			return
+		}
+	}
+}
+
+func (s *Shell) copyText(text string) {
+	if text == "" {
+		return
+	}
+	if s.CopyText != nil {
+		s.CopyText(text)
+		return
+	}
+	mygo.Clipboard.WriteText(text)
 }
 
 // send starts the workspace's runtime if needed and sends the message on
