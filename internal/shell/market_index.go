@@ -76,9 +76,6 @@ func (s *Shell) marketIndexNotice(c *ui.Context, pal *palette) {
 				ui.Spinner(c)
 			}
 		})
-		if s.planErr != "" {
-			errorNote(c, s.planErr)
-		}
 	})
 }
 

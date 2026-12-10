@@ -50,6 +50,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.waitingView(c, pal) })
 		case s.page == PageTasks:
 			s.onSheet(c, pal, func() { s.tasksView(c, pal) })
+		case s.page == pagePlugins:
+			s.onSheet(c, pal, func() { s.pluginsPage(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
 			s.onSheet(c, pal, func() { s.pluginView(c, pal, strings.TrimPrefix(s.page, pagePlugin)) })
 		case strings.HasPrefix(s.page, pageView):

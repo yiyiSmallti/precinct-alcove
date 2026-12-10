@@ -22,10 +22,9 @@ const (
 	tabModel    = 1
 	tabRuntimes = 2
 	tabAgents   = 3
-	tabPlugins  = 4
-	tabOther    = 5
-	tabSoul     = 6
-	tabDevices  = 7
+	tabOther    = 4
+	tabSoul     = 5
+	tabDevices  = 6
 )
 
 // prefsState is the settings page's own state.
@@ -61,7 +60,6 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{"模型服务", ""},
 		{"运行时", ""},
 		{"Agent", ""},
-		{"插件", ""},
 		{"通用", ""},
 		{name, ""},
 		{"设备", ""},
@@ -78,8 +76,7 @@ type settingsNavGroup struct {
 
 var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel, tabRuntimes, tabSoul}},
-	{"设备与连接", []int{tabDevices}},
-	{"扩展", []int{tabPlugins}},
+	{"设备", []int{tabDevices}},
 	{"外观与通用", []int{tabLook, tabOther}},
 }
 
@@ -104,8 +101,6 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 					s.runtimeSettings(c, pal)
 				case tabAgents:
 					s.agentSettings(c, pal)
-				case tabPlugins:
-					s.pluginSettings(c, pal)
 				case tabSoul:
 					s.soulSettings(c, pal)
 				case tabDevices:
@@ -185,8 +180,6 @@ func settingsTabIcon(tab int) *ui.SVG {
 		return icBulb
 	case tabDevices:
 		return icPanel
-	case tabPlugins:
-		return icPuzzle
 	case tabLook:
 		return icImage
 	}
@@ -200,8 +193,6 @@ func (s *Shell) settingsTabSummary(tab int) string {
 		return fmt.Sprint(len(s.creds))
 	case tabRuntimes:
 		return fmt.Sprint(len(s.readyRuntimes()))
-	case tabPlugins:
-		return fmt.Sprint(len(s.plugins))
 	case tabAgents:
 		if s.agents.report != nil {
 			n := 0

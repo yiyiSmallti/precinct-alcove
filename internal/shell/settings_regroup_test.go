@@ -21,10 +21,13 @@ import (
 func TestSettingsGroups(t *testing.T) {
 	s, tt := newShell(t)
 	until(t, tt, s, func() bool { return s.page == PageSettings })
-	for _, g := range []string{"执行者与模型", "设备与连接", "扩展", "外观与通用"} {
+	for _, g := range []string{"执行者与模型", "设备", "外观与通用"} {
 		if !tt.HasText(g) {
 			t.Errorf("no group %q; texts: %v", g, tt.Texts())
 		}
+	}
+	if tt.HasText("扩展") {
+		t.Errorf("the removed 扩展 group is still there; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("模型服务"); err != nil {
 		t.Fatal(err)
@@ -50,7 +53,6 @@ func TestSettingsDeepLinks(t *testing.T) {
 	}{
 		{"settings-model", tabModel, "添加服务"},
 		{"settings-agents", tabAgents, "重新检测"},
-		{"settings-plugins", tabPlugins, "从文件安装"},
 	} {
 		s.mu.Lock()
 		var run func()
@@ -73,6 +75,53 @@ func TestSettingsDeepLinks(t *testing.T) {
 		}
 		if !tt.HasText(tc.text) {
 			t.Fatalf("%s did not open its page; texts: %v", tc.key, tt.Texts())
+		}
+	}
+}
+
+// The old settings › 插件 entry opens the plugin market now, or the plugin
+// list when no market plugin is installed.
+func TestPluginsDeepLink(t *testing.T) {
+	s, tt := newShell(t)
+	until(t, tt, s, func() bool { return s.page == PageSettings })
+	s.mu.Lock()
+	var run func()
+	for _, cmd := range s.commands() {
+		if cmd.key == "settings-plugins" {
+			run = cmd.run
+		}
+	}
+	s.page, s.prefs.tab = "", -1
+	if run != nil {
+		run()
+	}
+	s.mu.Unlock()
+	if run == nil {
+		t.Fatal("no settings-plugins command")
+	}
+	tt.Frame()
+	if s.page != pagePlugins {
+		t.Fatalf("settings-plugins opened %q, want the plugin list", s.page)
+	}
+	if !tt.HasText("从文件安装") {
+		t.Fatalf("plugin list not shown; texts: %v", tt.Texts())
+	}
+}
+
+// With the market installed, the plugin entry opens it, and the installed
+// plugins are managed there.
+func TestPluginsOpenMarket(t *testing.T) {
+	s, tt := marketShell(t, "3 个插件")
+	s.mu.Lock()
+	s.openPlugins()
+	s.mu.Unlock()
+	tt.Frame()
+	if s.page != pageView+marketPlugin+"#market" {
+		t.Fatalf("openPlugins opened %q", s.page)
+	}
+	for _, want := range []string{"已安装", "从文件安装"} {
+		if !tt.HasText(want) {
+			t.Errorf("market lacks %q; texts: %v", want, tt.Texts())
 		}
 	}
 }

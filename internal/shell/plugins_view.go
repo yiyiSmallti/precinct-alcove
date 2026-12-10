@@ -99,15 +99,37 @@ func errorNote(c *ui.Context, text string) {
 	ui.Text(c, text).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(10, 14).Radius(8).Background(t.Danger.Alpha(0.08))
 }
 
-// openPlugins shows the installed plugins: the 插件 tab of the settings.
+// openPlugins shows the plugin market, where a plugin is installed, updated
+// and managed. Without a market it falls back to the plugin list page, so
+// plugins can still be installed from a file.
 func (s *Shell) openPlugins() {
-	s.page, s.prefs.tab = PageSettings, tabPlugins
+	if s.settingsPage(marketPlugin, "market") != nil {
+		s.page = pageView + marketPlugin + "#market"
+		return
+	}
+	s.page = pagePlugins
 }
 
-// pluginSettings is the settings tab of the installed plugins, with the
-// install card: of a picked file, or of what a plugin market asks to
-// install or update (also on the market's own page).
-func (s *Shell) pluginSettings(c *ui.Context, pal *palette) {
+// pluginsPage is the fallback plugin list: the installed plugins and the
+// install card, for when no market plugin offers a page of its own.
+func (s *Shell) pluginsPage(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	topBar(c, pal, func() {
+		ui.Icon(c, icPuzzle).Size(15, 15).TextColor(t.TextMuted)
+		ui.Text(c, "插件").FontSize(14).Bold().Shrink(0)
+		ui.Spacer(c)
+	})
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(720).Children(func() {
+			s.pluginManage(c, pal)
+		})
+	})
+}
+
+// pluginManage is the installed plugins with their state and actions, and
+// the install card: of a picked file, or of what a plugin market asks to
+// install or update. The market page shows it under 已安装.
+func (s *Shell) pluginManage(c *ui.Context, pal *palette) {
 	if s.planErr != "" {
 		errorNote(c, s.planErr)
 	}
@@ -267,16 +289,15 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	r, ok := s.installed(name)
 	if !ok {
 		s.openPlugins()
-		s.settingsView(c, pal)
 		return
 	}
 	t := c.Theme()
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
-		// 设置 / 插件 / the plugin: the plugins are a tab of the settings.
-		back := ui.Row(c).Cursor(ui.CursorPointer).Label("设置 › 插件")
+		// 插件市场 / the plugin: the market lists and manages plugins.
+		back := ui.Row(c).Cursor(ui.CursorPointer).Label("插件市场")
 		back.Children(func() {
-			txt := ui.Text(c, "设置 › 插件").FontSize(14).TextColor(t.TextMuted)
+			txt := ui.Text(c, "插件市场").FontSize(14).TextColor(t.TextMuted)
 			if back.Hovered() {
 				txt.TextColor(t.Text)
 			}
@@ -548,7 +569,9 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 		ui.Text(c, about+"。安装和更新都会先请你确认它要的权限。").FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
 	}
 	for gi, g := range groups {
-		if len(g.cards) == 0 {
+		// 已安装 is the host's own management list, below the update and
+		// install cards: a market card there has no action anyway.
+		if gi == 2 || len(g.cards) == 0 {
 			continue
 		}
 		ui.Column(c).Key(fmt.Sprint("mg:", gi)).Gap(10).Padding(4, 0, 0).Children(func() {
@@ -574,6 +597,7 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 			})
 		})
 	}
+	s.pluginManage(c, pal)
 	if len(rows) == 0 {
 		return
 	}
@@ -814,7 +838,6 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	r, ok := s.installed(name)
 	if !ok {
 		s.openPlugins()
-		s.settingsView(c, pal)
 		return
 	}
 	ch := s.chat(name)
