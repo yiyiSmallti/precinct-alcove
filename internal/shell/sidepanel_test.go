@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 )
 
 // The right column of a task's page: its fixed tabs (item 10, Eta's
@@ -282,7 +284,7 @@ func TestSidePanelScreens(t *testing.T) {
 		s, tt := newShell(t)
 		tt.SetDark(dark)
 		tt.SetScale(2)
-		tt.SetSize(1280, 800)
+		tt.SetSize(1500, 820)
 		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
 		v := demo(t, s)
 		suffix := map[bool]string{false: "light", true: "dark"}[dark]
@@ -299,7 +301,7 @@ func TestSidePanelScreens(t *testing.T) {
 		}
 		s.mu.Lock()
 		v.current = "chat-report"
-		s.sideOf(v).width = 560
+		s.sideOf(v).width = 700
 		s.mu.Unlock()
 		shot("side-panel-tabs")
 
@@ -318,19 +320,37 @@ func TestSidePanelScreens(t *testing.T) {
 			shot("side-panel-office")
 		}
 
-		// Edit: the code file in the editor, with an unsaved change.
-		openTreeFile(t, tt, "summarize.py")
-		until(t, tt, s, func() bool { return s.previewOf(v) != nil && filepath.Base(s.previewOf(v).path) == "summarize.py" })
-		tt.Frame()
-		if err := tt.Click("编辑"); err == nil {
-			tt.Type("\nx = 1\n")
-			shot("side-panel-edit")
+		// Edit: on a personal workspace (an org's files are read-only), the
+		// code file in the editor, with an unsaved change.
+		dir2 := t.TempDir()
+		code := "package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n"
+		if err := os.WriteFile(filepath.Join(dir2, "main.go"), []byte(code), 0o644); err != nil {
+			t.Fatal(err)
 		}
-
-		tt.SetSize(900, 800)
 		s.mu.Lock()
-		s.sideOf(v).show(sideContext)
-		s.sideOf(v).float = true
+		s.workspaces = append(s.workspaces, workspace.Workspace{ID: "w-edit", Name: "代码练习", Dir: dir2, Profile: "ws-edit", Owner: "personal"})
+		ve := s.view("w-edit")
+		ve.current = ""
+		s.focus("w-edit")
+		s.panels.dirs = nil
+		s.sideOf(ve).width = 700
+		s.mu.Unlock()
+		tt.Frame()
+		openTreeFile(t, tt, "main.go")
+		until(t, tt, s, func() bool { return s.previewOf(ve) != nil && filepath.Base(s.previewOf(ve).path) == "main.go" })
+		tt.Frame()
+		// Enter the editor directly: the click path is the tested one.
+		s.mu.Lock()
+		s.beginEdit(ve, ve.tasks[ve.current])
+		s.mu.Unlock()
+		tt.Frame()
+		tt.Type("\n// edited\n")
+		shot("side-panel-edit")
+
+		tt.SetSize(900, 820)
+		s.mu.Lock()
+		s.sideOf(ve).show(sideContext)
+		s.sideOf(ve).float = true
 		s.mu.Unlock()
 		shot("side-panel-narrow")
 	}
