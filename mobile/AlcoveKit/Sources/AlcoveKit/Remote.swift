@@ -234,6 +234,22 @@ public final class RemoteSession: @unchecked Sendable {
         return Task { try rpc.decode(await reply.line, RemoteMethod.terminalWatch, as: TerminalWatchResponse.self) }
     }
 
+    /// Writes the bytes of keys typed on the phone into a terminal session's
+    /// program, as typed into its terminal on the desktop. The desktop
+    /// answers requests concurrently: send a session's input one call at a
+    /// time (TerminalInputQueue) so that it arrives in order.
+    public func terminalInput(workspaceID: String, sessionID: String, data: Data) async throws {
+        struct P: Encodable { var workspaceId: String; var sessionId: String; var data: Data }
+        _ = try await rpc.call(RemoteMethod.terminalInput, P(workspaceId: workspaceID, sessionId: sessionID, data: data), as: RPCConnection.Empty.self)
+    }
+
+    /// Opens again a terminal session whose program ended, as its 继续
+    /// button on the desktop does.
+    public func resumeTerminal(workspaceID: String, sessionID: String) async throws {
+        struct P: Encodable { var workspaceId: String; var sessionId: String }
+        _ = try await rpc.call(RemoteMethod.terminalResume, P(workspaceId: workspaceID, sessionId: sessionID), as: RPCConnection.Empty.self)
+    }
+
     // MARK: projects and settings
 
     /// The folders in path on the desktop; nil is its home folder.

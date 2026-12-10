@@ -26,6 +26,22 @@ type TerminalHost interface {
 	RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID string, watch bool) (mesh.TerminalWatchResponse, error)
 }
 
+// maxTerminalInput bounds one remote.terminal.input: keys and short pastes,
+// not files.
+const maxTerminalInput = 64 << 10
+
+// TerminalController is a TerminalHost whose sessions another device (a
+// window of the resident host, a phone) may type into and open again once
+// their program ended, as the window that shows them can.
+type TerminalController interface {
+	// RemoteTerminalInput writes data, the bytes keys send, to the
+	// session's program as typed into its terminal.
+	RemoteTerminalInput(wsID, sessionID string, data []byte) error
+	// RemoteTerminalResume opens again a session whose program ended, as
+	// its 继续 button does.
+	RemoteTerminalResume(ctx context.Context, wsID, sessionID string) error
+}
+
 // TerminalDir is a terminal session's directory (termsess.Records).
 func (a *App) TerminalDir(id string) string {
 	return filepath.Join(a.Layout.Root, "terminals", id)

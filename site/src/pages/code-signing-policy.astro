@@ -1,0 +1,40 @@
+---
+import Base from '../layouts/Base.astro';
+import { REPO_URL } from '../lib/release';
+
+const team = [{ login: 'yiyiSmallti', roles: 'Committer, Reviewer' }];
+---
+<Base title="Code signing policy" description="Alcove 安装包怎样签名、由谁维护，以及 Alcove 会连接哪些服务。">
+  <section class="room" aria-labelledby="csp-title">
+    <div class="room-head">
+      <h1 id="csp-title">Code signing policy</h1>
+      <p class="lead">macOS installers are signed with an Apple Developer ID and notarized by Apple. Windows installers are not code signed yet.</p>
+      <p class="lead">macOS 安装包用 Apple Developer ID 签名，并经过 Apple 公证。Windows 安装包暂时还没有代码签名。</p>
+    </div>
+
+    <h2>What is signed / 签名什么</h2>
+    <p>Only installers and programs built by this project's <a href={`${REPO_URL}/actions/workflows/release.yml`} rel="noopener">release workflow</a> on GitHub Actions, from the source in <a href={REPO_URL} rel="noopener">{REPO_URL.replace('https://', '')}</a>. A release is built and signed when a committer merges a change into <code>main</code>.</p>
+    <p>只签由本仓库源码、经 GitHub Actions 上的发版流程自动构建的安装包与程序；提交者把改动合并到 <code>main</code> 时自动构建并签名。</p>
+
+    <h2>Team roles / 团队</h2>
+    <ul>
+      {team.map((m) => (
+        <li><a href={`https://github.com/${m.login}`} rel="noopener">{m.login}</a>: {m.roles}</li>
+      ))}
+    </ul>
+    <p>Committers may change the source without further review; pull requests from anyone else are reviewed by a committer before they are merged.</p>
+    <p>提交者可直接修改源码；其他人的 PR 由提交者审过才合并。</p>
+  </section>
+
+  <section class="room" aria-labelledby="privacy-title">
+    <h2 id="privacy-title">Privacy policy / 隐私</h2>
+    <p>Alcove collects no telemetry and has no servers of its own. It connects to:</p>
+    <ul>
+      <li>the AI providers, chat platforms (such as Feishu/Lark or WeCom) and other services you set up in it, sending them what you ask it to, under their own privacy policies;</li>
+      <li>GitHub, to check for and download updates of Alcove and its plugins, and the plugin market index at <code>yiyismallti.github.io</code>. These requests carry no personal data;</li>
+      <li>your other devices, when you link them, end to end encrypted, directly or through a relay you configure.</li>
+    </ul>
+    <p>Your sessions, settings and credentials stay on your computer.</p>
+    <p>Alcove 不收集遥测数据，也没有自己的服务器。它只连接：你在其中配置的 AI 服务、聊天平台（如飞书、企业微信）等服务，按你的要求发送内容，适用这些服务各自的隐私政策；以及 GitHub 与 <code>yiyismallti.github.io</code> 上的插件市场索引，用来检查和下载 Alcove 与插件的更新，这些请求不带个人数据；以及你连接的其他设备，端到端加密，直连或经过你配置的中继。会话、设置和凭据都保存在你的电脑上。</p>
+  </section>
+</Base>

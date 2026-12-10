@@ -63,7 +63,7 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
       <p class="lead">装好以后 Alcove 会自己检查更新，校验签名后替换。每个文件的 SHA-256 都在 <a href={release.checksumsUrl} rel="noopener">SHA256SUMS</a> 里。</p>
     </div>
     <dl class="traits">
-      <div><dt>macOS</dt><dd>安装包还没有经过 Apple 公证。用 .dmg 安装时，第一次打开会提示无法验证开发者：到「系统设置 › 隐私与安全性」，点「仍要打开」。</dd></div>
+      <div><dt>macOS</dt><dd>安装包经过 Apple 公证，打开 .dmg 把 Alcove 拖进「应用程序」即可。</dd></div>
       <div><dt>Windows</dt><dd>安装程序还没有代码签名，SmartScreen 可能会拦下它：点「更多信息」，再点「仍要运行」。</dd></div>
     </dl>
   </section>
