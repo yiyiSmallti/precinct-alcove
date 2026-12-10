@@ -5,7 +5,7 @@ import { Client, type Keys, connect, desktopKeys, fromHex, joinRelay, randomSeed
 
 const PHONE_IP = '198.51.100.50';
 
-// PROTOCOL.md §11; computed independently with Node's crypto.
+// PROTOCOL.md §12; computed independently with Node's crypto.
 const V = {
 	seed: '0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20',
 	nonce: 'aa'.repeat(32),

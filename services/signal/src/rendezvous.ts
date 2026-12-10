@@ -15,6 +15,9 @@ import {
 	type Bucket,
 	DESKTOP_SESSION_MS,
 	DESKTOP_STALE_MS,
+	GID_RE,
+	GROUP_JOIN_LIMIT,
+	MAX_CARD_BYTES,
 	MAX_FRAME_BYTES,
 	MAX_PENDING_PHONES,
 	MAX_RELAYS,
@@ -64,6 +67,8 @@ interface SignalAttachment {
 	registeredAt?: number;
 	/** desktop: said in `register` that it accepts relay sessions. */
 	relay?: boolean;
+	/** desktop: the account group it listed itself in with `group`. */
+	group?: string;
 	/** phone: set once its `punch` went to the desktop. */
 	sid?: string;
 }
@@ -109,6 +114,7 @@ export class Rendezvous extends DurableObject<Env> {
 	private punches = new Window(PUNCH_LIMIT.max, PUNCH_LIMIT.windowMs);
 	private relays = new Window(RELAY_LIMIT.max, RELAY_LIMIT.windowMs);
 	private registers = new Window(REGISTER_LIMIT.max, REGISTER_LIMIT.windowMs);
+	private groupJoins = new Window(GROUP_JOIN_LIMIT.max, GROUP_JOIN_LIMIT.windowMs);
 	private binding: Binding | null | undefined;
 
 	constructor(ctx: DurableObjectState, env: Env) {
@@ -161,6 +167,7 @@ export class Rendezvous extends DurableObject<Env> {
 		if (a.role === 'desktop') {
 			if (!a.verified && msg.t === 'register') return this.register(ws, a, msg);
 			if (a.verified && msg.t === 'answer') return this.answer(ws, a, msg);
+			if (a.verified && msg.t === 'group') return this.joinGroup(ws, a, msg);
 		} else if (!a.sid && msg.t === 'punch') {
 			return this.punch(ws, a, msg);
 		} else if (!a.sid && msg.t === 'relay') {
@@ -192,7 +199,7 @@ export class Rendezvous extends DurableObject<Env> {
 				continue;
 			}
 			if (a.deadline > now) continue;
-			if (a.role === 'desktop' && a.verified) this.fail(ws, 'expired', 1000);
+			if (a.role === 'desktop' && a.verified) await this.dropDesktop(ws, 'expired');
 			else this.fail(ws, 'timeout', 1000);
 		}
 		for (const sid of relaySessions) await this.checkRelay(sid, now);
@@ -234,7 +241,7 @@ export class Rendezvous extends DurableObject<Env> {
 
 		// One desktop per rid: the newest registration wins.
 		for (const o of this.ctx.getWebSockets('desktop')) {
-			if (o !== ws && (att(o) as SignalAttachment).verified) this.fail(o, 'replaced', 1000);
+			if (o !== ws && (att(o) as SignalAttachment).verified) await this.dropDesktop(o, 'replaced');
 		}
 
 		a.verified = true;
@@ -428,6 +435,46 @@ export class Rendezvous extends DurableObject<Env> {
 		await this.ctx.storage.delete(`relay:${sid}`);
 	}
 
+	// --- account group ---------------------------------------------------
+
+	/** A registered desktop lists itself (sealed) under its account group. */
+	private async joinGroup(ws: WebSocket, a: SignalAttachment, msg: Record<string, unknown>): Promise<void> {
+		if (!this.groupJoins.take(Date.now())) return this.fail(ws, 'rate_limited');
+		const gid = msg.gid;
+		const groupKey = b64decode(msg.groupKey);
+		const card = b64decode(msg.card);
+		if (typeof gid !== 'string' || !GID_RE.test(gid) || groupKey?.length !== 32 || !card || card.length === 0 || card.length > MAX_CARD_BYTES) {
+			return this.fail(ws, 'bad_request');
+		}
+		if (a.group && a.group !== gid) await this.leaveGroup(a);
+		const res = await this.groupStub(gid).join(a.rid, a.nonce, b64encode(groupKey), b64encode(card), a.deadline);
+		if (res !== 'ok') {
+			a.group = undefined;
+			ws.serializeAttachment(a);
+			// Not an `error`: the desktop stays registered for its paired devices.
+			ws.send(JSON.stringify({ t: 'grouped', ok: false, code: res }));
+			return;
+		}
+		a.group = gid;
+		ws.serializeAttachment(a);
+		ws.send(JSON.stringify({ t: 'grouped', ok: true }));
+	}
+
+	private async leaveGroup(a: SignalAttachment): Promise<void> {
+		if (!a.group) return;
+		await this.groupStub(a.group).leave(a.rid, a.nonce);
+	}
+
+	private groupStub(gid: string) {
+		return this.env.GROUP.get(this.env.GROUP.idFromName(gid));
+	}
+
+	/** Closes a registered desktop's socket and takes it off its account group. */
+	private async dropDesktop(ws: WebSocket, code: string): Promise<void> {
+		this.fail(ws, code, 1000);
+		await this.leaveGroup(att(ws) as SignalAttachment);
+	}
+
 	// --- helpers ---------------------------------------------------------
 
 	/** The registered desktop socket, if it has pinged recently. Closes a stale one. */
@@ -437,7 +484,7 @@ export class Rendezvous extends DurableObject<Env> {
 			if (!a.verified) continue;
 			const ping = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
 			if (now - Math.max(ping, a.registeredAt ?? 0) > DESKTOP_STALE_MS) {
-				this.fail(ws, 'stale', 1000);
+				void this.dropDesktop(ws, 'stale');
 				continue;
 			}
 			return ws;
@@ -452,6 +499,7 @@ export class Rendezvous extends DurableObject<Env> {
 			return this.endRelay(a.sid, 'peer_closed', 1000);
 		}
 		if (a?.role !== 'desktop' || !a.verified) return;
+		await this.leaveGroup(a);
 		if (this.ctx.getWebSockets('desktop').some((d) => d !== ws && (att(d) as SignalAttachment).verified)) return;
 		// The desktop left: phones waiting on it get told now rather than timing out.
 		// Relay sessions already joined carry on; they do not need the signaling socket.

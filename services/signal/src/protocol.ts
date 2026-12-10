@@ -50,6 +50,26 @@ export const RELAY_MAX_MS = 12 * 60 * 60 * 1000;
 /** How often the object checks idle/stale relay sessions. */
 export const RELAY_CHECK_MS = 60_000;
 
+// --- account groups (PROTOCOL.md §8) -------------------------------------
+
+/** Desktops listed under one account group at the same time. */
+export const MAX_GROUP_MEMBERS = 16;
+/** Largest decoded member card (nonce + ciphertext + tag). */
+export const MAX_CARD_BYTES = 512;
+/** `list` requests per group (sliding window). */
+export const LIST_LIMIT = { max: 30, windowMs: 60_000 };
+/** `group` messages per rid (sliding window). */
+export const GROUP_JOIN_LIMIT = { max: 6, windowMs: 60_000 };
+/** A lister must send `list` within this long of connecting. */
+export const LIST_DEADLINE_MS = 10_000;
+
+export const GID_RE = RID_RE;
+
+/** Bytes a lister MACs with groupKey in `list`. */
+export function listInput(nonce: Uint8Array): Uint8Array {
+	return concat(label('list'), nonce);
+}
+
 export const SID_HEX_RE = /^[0-9a-f]{32}$/;
 export const TOKEN_HEX_RE = /^[0-9a-f]{64}$/;
 
