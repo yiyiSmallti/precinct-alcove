@@ -197,21 +197,102 @@ Cloudflare 按收到的 WebSocket 消息计费（每 20 条算 1 次请求），
 
 服务在这里**只是目录**：它告诉你「这个账号有哪几台电脑在线、各自的密封名片是什么」。信任仍然由电脑自己在端到端握手里决定：没配对过的设备连上来以后，电脑照 #183 的规则要求账号证明（`requireAccountProof`：信任口令派生的 `AccountMAC`，或邮箱的设备证明），不满足就拒绝。服务说了谎（多列、少列、换名片），最坏是连不上，不会让陌生设备被信任。
 
-### 8.1 共享秘密从哪来
+### 8.1 组秘密 `S` 从哪来
 
-账号体系里**只有信任口令是同一账号各设备共有的秘密**：
+同一账号的各台设备要算出同一个 `S`，而服务和外人算不出来。账号体系里能用的有两个来源：
 
-- `AccountKey = sha256(provider | issuer | subject)`（`internal/mesh/auth.AccountKeyFor`）不是秘密：知道邮箱或 GitHub 数字 id 的人都算得出来，GitHub id 还能直接枚举。拿它当组标识，外人就能列出别人的设备，服务也能反查出邮箱。
-- 邮箱登录的设备证明里有明文邮箱，交给服务验证就等于告诉服务邮箱。
-- 信任口令派生的 `AccountSecret = sha256("alcove-account-secret-v1|" ‖ AccountKey ‖ "|" ‖ 口令)`（`auth.DeriveAccountSecret`）是用户在每台设备上输入的同一个口令，各设备都存着，服务和外人都不知道。#183 已经要求 GitHub、Google 登录在自动信任前设口令。
+- `AccountKey = sha256(provider | issuer | subject)`（`internal/mesh/auth.AccountKeyFor`）**不能用**：知道邮箱或 GitHub 数字 id 的人都算得出来，GitHub id 还能直接枚举。拿它当组标识，外人就能列出别人的设备，服务也能反查出邮箱。邮箱登录的设备证明里有明文邮箱，交给协调服务验证就等于告诉它邮箱，也不能用。
+- **信任口令**：`AccountSecret = sha256("alcove-account-secret-v1|" ‖ AccountKey ‖ "|" ‖ 口令)`（`auth.DeriveAccountSecret`），用户在每台设备上输入同一个口令。#183 已经要求 GitHub、Google 登录在自动信任前设口令。
+- **邮箱认证服务发的组秘密**（下面 8.1.1）：`auth.precinct.cloud` 本来就知道邮箱，验证码通过后给设备发一个按账号固定的秘密。
 
-所以**账号组只给设了信任口令的账号用**。下面的派生都从 `AccountSecret`（32 字节）出发。没设口令的账号（只靠邮箱设备证明的）在设置里提示「设一个信任口令才能在外网找到你的其他设备」。
+**选哪个**：
 
-没设口令的邮箱账号以后可以这样补（需要改 `services/email-auth-worker` 和客户端，没在这一版做）：`auth.precinct.cloud` 本来就知道邮箱，可以在验证码通过后给设备发一个按账号固定的组秘密 `HMAC(服务端密钥, AccountKey)`，当作 `AccountSecret` 用。这样协调服务仍然只看到不可逆的组标识，邮箱只留在本来就知道它的认证服务里。
+| 账号 | `S` |
+|---|---|
+| 邮箱登录（`provider = "email"`），不管设没设口令 | 认证服务发的组秘密（8.1.1） |
+| GitHub、Google 登录 | 信任口令派生的 `AccountSecret`；没设口令就不能用账号组 |
+
+**为什么邮箱账号设了口令也用认证服务的秘密**：同一个邮箱账号下，有的设备可能设了口令，有的没设，有的口令输得不一样；如果设了口令就用口令，同一个人就会分裂成两个组，互相看不见。认证服务的秘密是这个邮箱账号的**每一台**设备都拿得到、而且一定相同的值（验证过同一个邮箱就行），所以用它只会有一个组。口令仍然照旧用在握手里的账号证明（`AccountMAC`），这里只是不再用它算组标识。
+
+**代价**：项目方同时运营认证服务（知道邮箱）和协调服务（看到组），如果项目方存心把两边对起来，就能知道某个邮箱有哪些电脑在线、名片上的设备名是什么。只用口令的 GitHub/Google 账号没有这个问题。认证服务的组密钥一旦泄露，任何人都能对任何邮箱算出 `S`、列出名单（然后拿到公钥，过敲门），所以它必须是 Worker 密钥、只存在 Cloudflare 上，怀疑泄露就按 8.1.2 立即轮换。
+
+#### 8.1.1 邮箱认证服务发组秘密
+
+服务端密钥 `K` 存在 `auth.precinct.cloud` 的 Worker 密钥 `GROUP_KEY` 里，格式 `<kid>:<base64>`：`kid` 是 1–16 个小写字母、数字或 `-`，密钥解码后至少 32 字节。
+
+```
+S = HMAC-SHA256(K, "alcove-email-group/1" ‖ 0x00 ‖ kid ‖ 0x00 ‖ AccountKey（64 字节小写十六进制 ASCII）)
+```
+
+`S` 是 32 字节，之后按 8.2 节算 `gid`、`groupKey`、`groupSealKey`，跟口令派生的 `S` 完全一样处理。`kid` 进了 HMAC，所以换密钥就换组。
+
+**两种拿法**，返回的都是：
+
+```json
+"groupSecrets": [
+  {"kid":"k2","secret":"<base64，32 字节>","issuedAt":<unix 秒>,"signature":"<base64>"},
+  {"kid":"k1", …}
+]
+```
+
+第一项是当前密钥，第二项（只在轮换期间有）是上一把。`signature` 是认证服务的 Ed25519 签名（跟设备证明同一把签名密钥，公钥在 `/.well-known/alcove-auth.json`），签的是：
+
+```
+alcove-email-group-v1|<issuer>|<AccountKey>|<deviceId>|<devicePubKey>|<kid>|<hex(SHA256(secret))>|<issuedAt>
+```
+
+它跟设备证明一样绑在这台设备（`deviceId`、`devicePubKey`）上，客户端按验证设备证明的同一套代码验证它，确认秘密确实出自这个认证服务、发给的是自己。`S` 本身对同一账号的所有设备都相同（这正是它的用处），所以它不是只有这台设备能用的东西；它的保护在于只交给验证过邮箱的设备，以及客户端只把它存在系统钥匙串里。
+
+1. **验证码通过时**：`POST /v1/email/verify` 的返回里多一个 `groupSecrets`。旧客户端忽略这个字段。
+2. **已经绑定过的设备，不用再收验证码**：
+
+   ```
+   POST https://auth.precinct.cloud/v1/email/group-secret
+   {"attestation":<之前拿到的设备证明，原样>,"ts":<unix 秒>,"signature":"<base64>"}
+   ```
+
+   `signature = Ed25519Sign(设备私钥, "alcove-email-group-fetch-v1|" ‖ issuer ‖ "|" ‖ deviceId ‖ "|" ‖ ts)`。服务检查：设备证明是自己签的、没过期、`AccountKey` 与邮箱对得上；`ts` 与服务器时间相差不超过 300 秒；签名对得上证明里的 `devicePubKey`。都通过时返回 `{"issuer","accountKey","groupSecrets":[…]}`，否则 `401`。0.1.41/0.1.42 时绑定的邮箱设备用这个拿到 `S`，不用重新登录。
+
+**失败关闭**：`GROUP_KEY` 没设、格式不对或太短时，`/v1/email/verify` 照常登录、照常发设备证明，只是**不带** `groupSecrets`；`/v1/email/group-secret` 回 `503`。认证服务永远不会用一个缺失或弱的密钥发秘密。客户端拿不到 `S` 时，邮箱账号就暂时不能用账号组，其他功能不受影响。
+
+**客户端什么时候取**：登录时拿到就存；之后每天调用一次 `/v1/email/group-secret`（以及设备证明续期时），`kid` 变了就换组（8.1.2）。
+
+#### 8.1.2 轮换密钥
+
+1. 在认证服务上把旧值移到 `GROUP_KEY_PREVIOUS`，生成新的 `GROUP_KEY`（新 `kid`）。
+2. 轮换期间两把都发。**电脑**只登记当前那个（列表第一项）的 `gid`，`kid` 一变就在信令连接上重发 `group`（服务允许换组，8.3 节）；**列名单的设备**两个 `gid` 都列、合并结果（按 `rid` 去重），这样还没换过去的电脑也找得到。
+3. 等所有电脑都换过去（客户端每天刷新一次，所以至少留 7 天；要照顾很久没开机的电脑，就留到设备证明的有效期 30 天），删掉 `GROUP_KEY_PREVIOUS`。旧组没有成员后，协调服务自动删掉它（8.5 节）。
+
+怀疑密钥泄露时不要等：直接换新 `GROUP_KEY`、**不设** `GROUP_KEY_PREVIOUS`，旧 `S` 立即作废，电脑在下一次刷新时进新组。名片、组标识都换了，泄露的密钥不再能找到任何电脑（已经从旧名单拿到的公钥还在对方手里，这跟丢了配对码一样，只能靠敲门以外的握手授权兜底）。
+
+#### 8.1.3 第一次设置（认证服务的管理员做）
+
+认证服务 `services/email-auth-worker` 没有自动部署，合并后要手动部署。
+
+```bash
+cd services/email-auth-worker
+printf 'k1:%s' "$(openssl rand -base64 32)" | npx wrangler secret put GROUP_KEY
+npx wrangler deploy
+```
+
+不需要 GitHub secret：密钥只存在 Cloudflare 上，不要存到别处，也不要写进仓库。轮换时（8.1.2）：
+
+```bash
+npx wrangler secret put GROUP_KEY_PREVIOUS   # 粘贴当前 GROUP_KEY 的值（kid:base64）
+printf 'k2:%s' "$(openssl rand -base64 32)" | npx wrangler secret put GROUP_KEY
+```
+
+过了轮换期：
+
+```bash
+npx wrangler secret delete GROUP_KEY_PREVIOUS
+```
+
+Cloudflare 控制台里看不到已存密钥的值，所以「粘贴当前值」要求管理员在生成时就把它存进自己的密码管理器。没有保存的话，就按「怀疑泄露」的做法直接换，不设 `GROUP_KEY_PREVIOUS`：代价只是电脑在下一次刷新前列不出来。
 
 ### 8.2 派生
 
-`S` 是 `AccountSecret`，`L(name)` 同第 2 节：
+`S` 按 8.1 节选（邮箱账号用认证服务发的组秘密，其他账号用 `AccountSecret`），`L(name)` 同第 2 节：
 
 | 名字 | 计算 | 服务知道吗 | 用途 |
 |---|---|---|---|
@@ -219,7 +300,7 @@ Cloudflare 按收到的 WebSocket 消息计费（每 20 条算 1 次请求），
 | `groupKey` | `SHA256(L("group-auth") ‖ S)` | 电脑登记组时交给它 | 列出设备前证明自己是这个账号的 |
 | `groupSealKey` | `SHA256(L("group-seal") ‖ S)` | **不知道** | 加密名片 |
 
-服务从 `gid` 和 `groupKey` 推不出 `S`，也就推不出口令、`AccountKey` 和邮箱。口令很弱时，知道你邮箱的服务方可以离线猜口令；这跟今天 `AccountMAC` 面对的风险一样，设置页要提醒用户别用太短的口令。
+服务从 `gid` 和 `groupKey` 推不出 `S`，也就推不出口令、`AccountKey` 和邮箱。口令派生的 `S`：口令很弱时，知道你邮箱的服务方可以离线猜口令，这跟今天 `AccountMAC` 面对的风险一样，设置页要提醒用户别用太短的口令。认证服务发的 `S`：见 8.1 节的「代价」。
 
 ### 8.3 电脑：把自己列进组
 
@@ -350,7 +431,7 @@ GET wss://signal.precinct.cloud/v1/group?gid=<gid>
 
 ## 12. 测试向量
 
-`test/signal.test.ts` 的 `test vectors` 、`test/relay.test.ts` 的 `relay test vector` 和 `test/group.test.ts` 的 `group test vectors` 用同一组数在 workerd 里重算，结果在 Node 的 `crypto` 下单独算过一遍。Go 和 Swift 客户端应当得到相同的值（十六进制，除非另说）：
+`test/signal.test.ts` 的 `test vectors` 、`test/relay.test.ts` 的 `relay test vector` 和 `test/group.test.ts` 的 `group test vectors`（以及 `services/email-auth-worker/test` 里邮箱组秘密的那一组）用同一组数在 workerd 里重算，结果在 Node 的 `crypto` 下单独算过一遍。Go 和 Swift 客户端应当得到相同的值（十六进制，除非另说）：
 
 ```
 seed        0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
@@ -370,7 +451,7 @@ punch 的 proof
 relay 的 proof（同一个 nonce）
             1a7f0a6cc20c26ba697feb31bccad9cb77781a8d0b7e0a845a3d3d49f28b89ce
 
-账号组（第 8 节），AccountSecret = 42 × 32：
+账号组（第 8 节），S = 42 × 32：
 gid           fa842a9b657ac16e3783caea0a799378591c87148329120da2611a6c4717fc52
 groupKey      46a5c777599b58c57e5cf4baab05349384adc187a85cc6ac660668d9daece472
 groupSealKey  4985842dc1b1ede5b9cc47fc77093155338ca2a92da553a1fe213db20ec8535e
@@ -383,6 +464,16 @@ DAwMDAwMDAwMDAwMT/H3wYMVXIlFbL83SknhMMlZ2p+I0ERYS2wk0iedz3CCJeDgfm5XSkA3M22+INT0
 名片（iv = 0c × 12，rid 就是上面的 rid，明文：
 {"v":1,"deviceId":"3f2a9c1e5b7d40a8b6e1c2d3f4a5b6c7","name":"Studio Mac","pub":"ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=","ts":1765324800}），base64：
 DAwMDAwMDAwMDAwModbl8oy+n0LjlBVKZ3+Habr8zgQiaBIL4lDFFQWLU0/fTjDrB05lFBr7MhE4lRzuv/JbyECpqMX+zurpMWu0V/UWGpJ8se+6YrrTtlsOSUIXwjsnTKrPBSiGw5tMnGcMpYLx1OyB07p8Moga7xYCkMpznQNu98juwhLVwPtReVlx4O0fs0i/kotNPC2vk4TF3ZGPVv9QHuS3RkYU9wk=
+
+邮箱账号的组秘密（8.1.1）：
+issuer        https://auth.precinct.cloud
+email         alice@example.com
+AccountKey    c94df9353fbd43fde56cef52e921bf56eecccf20996d8f7f8ce8a03db045c9ef
+GROUP_KEY     k1:ERERERERERERERERERERERERERERERERERERERERERE=   （K = 11 × 32）
+S             46c4f2cfdbcffc78d2a6602485ac4384265b1e6547adeae53c6c4e10ea476d0a
+gid           56d1ec825990be96fa3a49208d84555955f93fc4fe0a97ce965c0ebfb428bbfa
+groupKey      a2779c63d1f6c8a5906ecb784d4ca55f5c397ba4f990a0af12991657346315eb
+groupSealKey  f1acde3d7c94a067c062d7836c1939bbcced59f79270f4d1a1cb5f3fd407ae4a
 ```
 
 ## 13. 开发和部署
@@ -407,6 +498,6 @@ npx wrangler dev    # 本地跑，ws://localhost:8787
 ## 14. 还没做的
 
 - 账号组的 Go 和 Swift 客户端（第 8 节）。
-- 没设信任口令的邮箱账号用账号组：由 `auth.precinct.cloud` 发组秘密（8.1 节末尾）。
+- 邮箱账号组秘密的客户端部分：登录时保存 `groupSecrets`、每天刷新、轮换期间列两个组（8.1.1、8.1.2）。
 - 按设备对、每天轮换的 `rid`（第 2 节末尾）。
 - 电脑在 `answer` 里拒绝的显式消息：现在不想接受就不回，手机等 15 秒超时。
