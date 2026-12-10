@@ -142,9 +142,21 @@ func distribute(_ bundle: String, _ version: String, _ build: String, _ groupNam
             print("\(groupName) gets every build already")
             continue
         }
-        try await call("POST", "betaGroups/\(groupID)/relationships/builds", body: [
-            "data": [["type": "builds", "id": buildID]],
-        ])
+        // A build Apple just called VALID can be unknown to the group for a
+        // little longer (404 NOT_FOUND on the build): try again for a while.
+        var tries = 0
+        while true {
+            do {
+                try await call("POST", "betaGroups/\(groupID)/relationships/builds", body: [
+                    "data": [["type": "builds", "id": buildID]],
+                ])
+                break
+            } catch let f as Failure where f.description.contains("HTTP 404") && tries < 20 {
+                tries += 1
+                print("\(groupName) does not see the build yet, trying again")
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
         print("added to \(groupName)")
     }
     guard anyExternal else { return }
