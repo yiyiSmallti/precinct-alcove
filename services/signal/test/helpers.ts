@@ -1,5 +1,5 @@
 import { env, exports } from 'cloudflare:workers';
-import { b64decode, b64encode, concat, hex, label, punchInput, registerInput, sha256 } from '../src/protocol';
+import { b64decode, b64encode, concat, hex, label, punchInput, registerInput, relayInput, sha256 } from '../src/protocol';
 
 export function fromHex(s: string): Uint8Array {
 	return new Uint8Array(s.match(/../g)!.map((x) => parseInt(x, 16)));
@@ -33,9 +33,16 @@ export function randomSeed(): Uint8Array {
 	return crypto.getRandomValues(new Uint8Array(32));
 }
 
-export async function registerMsg(k: Keys, nonceB64: string, rid = k.rid) {
+export async function registerMsg(k: Keys, nonceB64: string, rid = k.rid, relay?: boolean) {
 	const sig = await crypto.subtle.sign({ name: 'Ed25519' }, k.sigPriv, registerInput(b64decode(nonceB64)!, rid, k.authKey));
-	return { t: 'register', sigKey: b64encode(k.sigPub), authKey: b64encode(k.authKey), sig: b64encode(new Uint8Array(sig)) };
+	const m = { t: 'register', sigKey: b64encode(k.sigPub), authKey: b64encode(k.authKey), sig: b64encode(new Uint8Array(sig)) };
+	return relay === undefined ? m : { ...m, relay };
+}
+
+export async function relayMsg(authKey: Uint8Array, nonceB64: string) {
+	const key = await crypto.subtle.importKey('raw', authKey, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+	const proof = new Uint8Array(await crypto.subtle.sign('HMAC', key, relayInput(b64decode(nonceB64)!)));
+	return { t: 'relay', proof: b64encode(proof) };
 }
 
 export async function punchMsg(authKey: Uint8Array, nonceB64: string, sid: Uint8Array, sealed = new Uint8Array(64)) {
@@ -62,6 +69,7 @@ export class Client {
 	closed: Promise<{ code: number; reason: string }>;
 
 	constructor(readonly ws: WebSocket) {
+		ws.binaryType = 'arraybuffer';
 		ws.accept();
 		ws.addEventListener('message', (e) => {
 			const data = typeof e.data === 'string' && e.data.startsWith('{') ? JSON.parse(e.data) : e.data;
@@ -128,10 +136,16 @@ export async function connect(role: 'desktop' | 'phone', rid: string, ip?: strin
 }
 
 /** Connects and registers a desktop; returns once `registered` arrived. */
-export async function registeredDesktop(k: Keys, ip = '203.0.113.7') {
+export async function registeredDesktop(k: Keys, ip = '203.0.113.7', relay?: boolean) {
 	const { c, hello } = await connect('desktop', k.rid, ip);
-	c.send(await registerMsg(k, hello.nonce));
+	c.send(await registerMsg(k, hello.nonce, k.rid, relay));
 	const r = await c.next();
 	if (r.t !== 'registered') throw new Error(`register failed: ${JSON.stringify(r)}`);
 	return c;
+}
+
+export async function joinRelay(rid: string, sid: string, token: string, ip = '198.51.100.60'): Promise<Response> {
+	return exports.default.fetch(`https://signal.precinct.cloud/v1/relay?rid=${rid}&sid=${sid}&token=${token}`, {
+		headers: { Upgrade: 'websocket', 'CF-Connecting-IP': ip },
+	});
 }

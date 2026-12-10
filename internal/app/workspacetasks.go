@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -440,4 +441,15 @@ func (a *App) firstPrompt(ctx context.Context, g TaskGrant, prompt string) (side
 		a.pluginLog(g.Plugin, "warn", "recording that task "+g.Session+" started: "+err.Error())
 	}
 	return grantStart(g, g.Session), nil
+}
+
+// grantState is the workspace task grants kept on App.
+type grantState struct {
+	// grants are the workspace tasks the user agreed to (task.start),
+	// loaded on first use.
+	grantsMu sync.Mutex
+	// wtMu serializes worktree lookup+creation+grant recording of
+	// task.start, so two concurrent same-name tasks share one worktree.
+	wtMu   sync.Mutex
+	grants []TaskGrant
 }

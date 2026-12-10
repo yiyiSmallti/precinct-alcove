@@ -460,16 +460,12 @@ public struct DesktopSettings: Sendable, Equatable {
     public var reasoningEffort: String { raw["reasoningEffort"].string }
     /// The runtime kind of new conversations; "" is Index.
     public var defaultRuntime: String { raw["defaultRuntime"].string }
-    /// The tier new tasks get: its saved default, never 完全放行
-    /// (app.DefaultPermission).
-    public var defaultPermission: String {
-        let t = Permission.norm(raw["defaultPermission"].string)
-        return t == Permission.full ? Permission.workspace : t
-    }
+    /// The tier new tasks get: its saved default (app.DefaultPermission).
+    public var defaultPermission: String { Permission.norm(raw["defaultPermission"].string) }
     public var compactionOff: Bool { raw["compaction"]["off"].bool }
     /// Percent of the window; 0 is the desktop's default (80).
     public var compactionThreshold: Int { raw["compaction"]["threshold"].int }
-    /// 「通过 Cloudflare 打洞连接」 on the desktop (app.RemoteSettings.Punch).
+    /// 「通过 Alcove 服务从外网连接」 on the desktop (app.RemoteSettings.Punch).
     public var punch: Bool { raw["remote"]["punch"].bool }
     /// The signaling service it uses; "" is the default.
     public var signalURL: String { raw["remote"]["signalUrl"].string }

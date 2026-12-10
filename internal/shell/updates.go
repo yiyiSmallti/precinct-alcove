@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -41,6 +42,9 @@ type updatesState struct {
 	sourceErr  string
 	retrying   bool // a download is to be tried again after RetryAfter
 	manual     bool // 自动下载更新 is off (this device's Settings.ManualUpdates)
+	// keepAwake is this device's Settings.KeepAwake, for the menu bar's
+	// keeper, which reads it off the UI thread.
+	keepAwake atomic.Bool
 }
 
 // StartUpdates reads whether to keep awake (ADR 0017), applies the saved update source and checks for a new version
@@ -48,7 +52,7 @@ type updatesState struct {
 // that cannot update themselves.
 func (s *Shell) StartUpdates(ctx context.Context) {
 	st, _ := s.App.Settings()
-	s.keepAwake.Store(st.KeepAwake)
+	s.updates.keepAwake.Store(st.KeepAwake)
 	if s.Updater == nil || !s.Updater.Enabled() {
 		return
 	}
@@ -146,7 +150,7 @@ func (s *Shell) installUpdate() {
 
 // KeepAwake reports whether this device keeps from sleeping while tasks
 // run (Settings.KeepAwake). Safe from any goroutine.
-func (s *Shell) KeepAwake() bool { return s.keepAwake.Load() }
+func (s *Shell) KeepAwake() bool { return s.updates.keepAwake.Load() }
 
 // backgroundView is the 后台运行 section of the settings page (ADR 0017).
 func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
@@ -168,7 +172,7 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 			}
 		})
 		prefRow(c, pal, "防止睡眠", "", func() {
-			on := s.keepAwake.Load()
+			on := s.updates.keepAwake.Load()
 			if toggle(c, &on).Label("有任务在跑时不睡眠").Changed() {
 				s.setKeepAwake(on)
 			}
@@ -178,7 +182,7 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 
 // setKeepAwake saves this device's Settings.KeepAwake.
 func (s *Shell) setKeepAwake(on bool) {
-	s.keepAwake.Store(on)
+	s.updates.keepAwake.Store(on)
 	go func() {
 		st, err := s.App.Settings()
 		if err == nil {

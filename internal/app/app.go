@@ -18,8 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
@@ -165,7 +163,7 @@ type Settings struct {
 	// 0017 决定 6); off by default.
 	KeepAwake bool `json:"keepAwake,omitempty"`
 	// DefaultPermission is the tier new tasks get (ADR 0018); "" is
-	// permission.Workspace. Full is never a default.
+	// permission.Workspace.
 	DefaultPermission string `json:"defaultPermission,omitempty"`
 	// AcceptRemoteTasks lets other paired devices hand this one plugins'
 	// tasks (ADR 0019 决定 3); off by default.
@@ -266,19 +264,12 @@ type Appearance struct {
 }
 
 // App is one running Alcove.
+//
+// Only what every part of Alcove shares lives in this body. A feature keeps
+// its state in a struct declared in its own file and embedded or named here
+// on one line, so parallel changes to features touch their own files, not
+// these lines.
 type App struct {
-	// claims are the member claims the member's other devices last showed
-	// that checked out, by device (orgclaim.go).
-	memberClaimsMu sync.Mutex
-	memberClaims   map[string]string
-	// claims are runtimes of plugins' own profiles other plugins hold.
-	claims           claims
-	proxyNotice      sync.Once
-	proxyReadNotice  sync.Once
-	pluginVersionsMu sync.RWMutex // launch preparation must finish before version reclamation
-	// pluginChan is alcove-plugin/1, the host channel of plugins' MCP servers.
-	pluginChan pluginChannel
-
 	Layout     paths.Layout
 	Identity   *identity.Identity
 	Creds      *credentials.Store
@@ -297,16 +288,11 @@ type App struct {
 	// Layers are the session layers of folders that are not git
 	// repositories (ADR 0015).
 	Layers *layers.Manager
-	// OnLayers is called after a session layer's state changed (the UI's
-	// redraw hook); set it before Start.
-	OnLayers func(wsID, sessionID string)
-	// OnLayerEvent is told each merge back's outcome (layerEventOut).
-	OnLayerEvent func(wsID, sessionID string, ev map[string]any)
-	// OnPurgeSessions hangs up an org workspace's sessions the runtime
-	// manager does not hold (terminal sessions) before its layers go.
-	OnPurgeSessions func(wsID string)
 	// Sandboxes opens bot sandboxes on this device (ADR 0012 §5).
 	Sandboxes *sandbox.Manager
+	// Terminals bridges live terminal sessions (owned by the UI shell) with
+	// remote-control RPCs and snapshots (ADR 0014 phase 3).
+	Terminals TerminalHost
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
@@ -316,42 +302,43 @@ type App struct {
 	OnEvent func(runtimeID string, e alrt.Event)
 	// OnSidecarState receives every sidecar state change (the UI's hook).
 	OnSidecarState func(name string, st sidecar.Status)
+	// OnPanelTasks is called after the panel's tasks changed (the UI's
+	// redraw hook); set it before Start.
+	OnPanelTasks func()
 
-	cfg Config
-	mu  sync.Mutex
+	cfg    Config
+	mu     sync.Mutex
+	cancel context.CancelFunc
 	// Workspace lifecycle (opened/closed), by runtime id: each started
 	// workspace runtime gets one opened and one closed, in that order.
 	lifeMu sync.Mutex
 	life   map[string]*lifecycle
-	// Export is the session repository ledger (ADR 0013); exp folds the
-	// conversations of plugin-owned workspaces into it.
-	Export *sessexport.Store
-	exp    exporter
-	held   holds
-	// OnSessionNotice, if set, hears that a workspace's upload notice
-	// changed (sessions.configure).
-	OnSessionNotice func(wsID string)
 	// ownMu serializes workspace.attach and workspace.detach, so an owner
 	// check and the change it allows cannot interleave with another.
 	ownMu   sync.Mutex
 	wsEpoch map[string]uint64
-	cancel  context.CancelFunc
+	// modeLocks holds a *sync.Mutex per task (taskModeLock).
+	modeLocks        sync.Map
+	proxyNotice      sync.Once
+	proxyReadNotice  sync.Once
+	pluginVersionsMu sync.RWMutex // launch preparation must finish before version reclamation
+
+	// Features' state, each declared in its own file.
+	layerHooks
+	exportState
+	grantState
+	remotePlanState
+	memberClaimState
+	botStores
+
+	// claims are runtimes of plugins' own profiles other plugins hold.
+	claims claims
+	// pluginChan is alcove-plugin/1, the host channel of plugins' MCP servers.
+	pluginChan pluginChannel
+	held       holds
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
-	// remotePlans are packages a window had the host check, by digest.
-	remotePlans struct {
-		sync.Mutex
-		m  map[string]*host.Plan
-		by map[string]string // device → the token of what it last had checked
-	}
 	dispatch dispatchState
-	// grants are the workspace tasks the user agreed to (task.start),
-	// loaded on first use.
-	grantsMu sync.Mutex
-	// wtMu serializes worktree lookup+creation+grant recording of
-	// task.start, so two concurrent same-name tasks share one worktree.
-	wtMu   sync.Mutex
-	grants []TaskGrant
 	// delivery is the coding tasks' commit/publish service (codedelivery.go).
 	delivery *codeDelivery
 	inbox    inboxFiles
@@ -361,51 +348,17 @@ type App struct {
 	panel panelState
 	// queues serialize worktree tasks that share a slot (taskqueue.go).
 	queues taskQueues
-	// OnPanelTasks is called after the panel's tasks changed (the UI's
-	// redraw hook); set it before Start.
-	OnPanelTasks func()
 	// remote bridges local approvals/questions with connected remote controllers.
 	remote *remoteBroker
-
-	// Bots is the bot registry, Board the cards kept here, Chats the
-	// conversations with bots as this device shows them (ADR 0012).
-	Bots  *bots.Store
-	Board *board.Store
-	Chats *bots.Chats
-	bots  botsState
-	// Workshop is 造 bot's draft area; maker its interviews and trials
-	// (botmaker.go).
-	Workshop *bots.Workshop
-	maker    makerState
-	// OrgBots, OrgBoard and OrgChats are the organisation's bots, their
-	// cards and conversations, under bot-org/ (botshare.go); imports and
-	// orgIncoming are the packages waiting on the add-contact page.
-	OrgBots     *bots.Store
-	OrgBoard    *board.Store
-	OrgChats    *bots.Chats
-	imports     *bots.Workshop
-	orgIncoming *bots.Workshop
+	bots   botsState
+	maker  makerState
 	// handIdle is the coding cards' turn reports waiting for their home
 	// (codecards.go).
 	handIdle handIdleState
 	// hands are cards' hands: the ones this device runs (for its own cards
 	// or another device's) and the stops waiting for a device (hands.go).
-	hands handsState
-	// OnBots is called after contacts, conversations, cards or the banners
-	// of bots working on this device changed (the UI's redraw hook); set
-	// it before Start.
-	OnBots func()
-	// OnBotDraft is called as a bot whose home is here writes a reply
-	// (botlive.go): the draft so far, nil once it is over. Calls come in
-	// order, one at a time; it must not block or call back into the app.
-	OnBotDraft func(bot string, d *BotDraft)
-	botLive    botLive
-	// Terminals bridges live terminal sessions (owned by the UI shell) with
-	// remote-control RPCs and snapshots (ADR 0014 phase 3).
-	Terminals TerminalHost
-
-	// modeLocks holds a *sync.Mutex per task (taskModeLock).
-	modeLocks sync.Map
+	hands   handsState
+	botLive botLive
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.

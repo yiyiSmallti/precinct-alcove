@@ -26,6 +26,33 @@ export const MAX_PENDING_PHONES = 4;
 
 export const RID_RE = /^[0-9a-f]{64}$/;
 
+// --- relay (PROTOCOL.md §7) ---------------------------------------------
+
+/** Both sides must join a relay session within this long of it being issued. */
+export const RELAY_JOIN_MS = 15_000;
+/** Relay sessions (pending or active) per rid at the same time. */
+export const MAX_RELAYS = 2;
+/** `relay` requests per rid (sliding window), counted apart from punches. */
+export const RELAY_LIMIT = { max: 6, windowMs: 60_000 };
+/** Largest binary frame a relay side may send. */
+export const MAX_RELAY_FRAME = 64 * 1024;
+/** Per side: sustained bytes/s and burst, sustained frames/s and burst. */
+export const RELAY_BYTES = { rate: 64 * 1024, burst: 1024 * 1024 };
+export const RELAY_FRAMES = { rate: 50, burst: 500 };
+/** Bytes through one session, both directions together. */
+export const RELAY_SESSION_BYTES = 256 * 1024 * 1024;
+/** Closed when no data frame went either way for this long. */
+export const RELAY_IDLE_MS = 15 * 60 * 1000;
+/** A side that sent neither data nor `ping` for this long is gone. */
+export const RELAY_STALE_MS = 150_000;
+/** Hard cap on one session's length. */
+export const RELAY_MAX_MS = 12 * 60 * 60 * 1000;
+/** How often the object checks idle/stale relay sessions. */
+export const RELAY_CHECK_MS = 60_000;
+
+export const SID_HEX_RE = /^[0-9a-f]{32}$/;
+export const TOKEN_HEX_RE = /^[0-9a-f]{64}$/;
+
 const enc = new TextEncoder();
 
 export function label(name: string): Uint8Array {
@@ -74,6 +101,11 @@ export function registerInput(nonce: Uint8Array, rid: string, authKey: Uint8Arra
 	return concat(label('register'), nonce, enc.encode(rid), authKey);
 }
 
+/** Bytes the phone MACs with authKey in `relay`. */
+export function relayInput(nonce: Uint8Array): Uint8Array {
+	return concat(label('relay'), nonce);
+}
+
 /** Bytes the phone MACs with authKey in `punch`. */
 export function punchInput(nonce: Uint8Array, sid: Uint8Array): Uint8Array {
 	return concat(label('punch'), nonce, sid);
@@ -117,6 +149,20 @@ export function ipKey(ip: string): string {
 		.slice(0, 4)
 		.map((g) => (parseInt(g || '0', 16) || 0).toString(16))
 		.join(':') + '::/64';
+}
+
+/** Token bucket; state is plain data so it can live in a WebSocket attachment. */
+export interface Bucket {
+	tokens: number;
+	at: number;
+}
+
+export function takeBucket(b: Bucket, cost: number, rate: number, burst: number, now: number): boolean {
+	b.tokens = Math.min(burst, b.tokens + ((now - b.at) / 1000) * rate);
+	b.at = now;
+	if (b.tokens < cost) return false;
+	b.tokens -= cost;
+	return true;
 }
 
 /** Sliding-window counter kept in memory; see the note in rendezvous.ts. */

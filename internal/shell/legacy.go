@@ -86,3 +86,9 @@ func (s *Shell) reinstallLegacyDSH() {
 		})
 	}()
 }
+
+// legacyState is the legacy install's progress kept on Shell.
+type legacyState struct {
+	legacyInstalling bool
+	legacyInstallErr string
+}

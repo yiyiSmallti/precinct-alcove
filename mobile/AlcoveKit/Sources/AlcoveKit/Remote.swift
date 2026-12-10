@@ -66,13 +66,13 @@ public struct TrustedDesktop: Codable, Sendable, Identifiable, Equatable {
 
     /// Why a desktop paired for the local network only did not answer, and
     /// how to reach it from outside (the pairing gate of 2026-12-10).
-    public static let lanOnlyHint = "电脑的地址都没有回应：电脑没开着，或者手机不在电脑所在的局域网里。要在外面（比如 4G/5G）也能连，在电脑上打开 设置 › 设备 ›「通过 Cloudflare 打洞连接」，或者设置中继。"
+    public static let lanOnlyHint = "电脑的地址都没有回应：电脑没开着，或者手机不在电脑所在的局域网里。要在外面（比如 4G/5G）也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继。"
 
     /// How this phone reaches the desktop from outside its network.
     public var reachNote: String {
         switch (!(signalURL ?? "").isEmpty, !(relayAddr ?? "").isEmpty) {
-        case (true, true): return "在外面先打洞直连，打不通走中继"
-        case (true, false): return "在外面经 Cloudflare 打洞直连"
+        case (true, true): return "在外面先打洞直连，打不通经 Alcove 服务或你的中继转发"
+        case (true, false): return "在外面先打洞直连，打不通经 Alcove 服务转发"
         case (false, true): return "在外面经中继连接"
         case (false, false): return "只在局域网里能连"
         }
@@ -104,12 +104,15 @@ public enum TransportKind: Sendable, Equatable {
     case relay(String)
     /// QUIC over a UDP path punched with the signaling service's help.
     case punched(String)
+    /// Relayed by the signaling service at this URL when the punch failed.
+    case alcoveRelay(String)
 
     public var label: String {
         switch self {
         case .direct: return "局域网直连"
         case .relay: return "经中继（端到端加密）"
         case .punched: return "直连（打洞）"
+        case .alcoveRelay: return "经 Alcove 中继（端到端加密）"
         }
     }
 }
@@ -429,8 +432,7 @@ public enum Connector {
             // Runs alongside the direct addresses from punchStartDelay on, or
             // as soon as they all failed.
             dials.add(punchAfter: punchStartDelay) {
-                let (addr, stream) = try await Puncher.dial(signalURL: signal, desktopKey: publicKey, deviceName: deviceName)
-                return (.punched(addr), stream)
+                try await Outside.dial(signalURL: signal, desktopKey: publicKey, deviceName: deviceName)
             }
         }
         // Connections come back in the order they come up; handshakes run
@@ -441,11 +443,15 @@ public enum Connector {
             switch result {
             case .failure(let e):
                 lastErr = e
-                if e is PunchFailure { punchError = e }
+                if e is PunchFailure || e is RelayClosed { punchError = e }
             case .success(let (kind, stream)):
                 do {
                     let timeout: TimeInterval
-                    if case .punched = kind { timeout = 8 } else { timeout = 6 }
+                    switch kind {
+                    case .punched: timeout = 8
+                    case .alcoveRelay: timeout = 10
+                    default: timeout = 6
+                    }
                     let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, timeout: timeout)
                     return RemoteSession(peer: ch.peer, transport: kind, rpc: RPCConnection(channel: ch))
                 } catch let e as AlcoveError {

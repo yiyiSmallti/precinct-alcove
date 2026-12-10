@@ -7,7 +7,8 @@
 //
 // --no-direct (any command) leaves out the desktop's direct addresses, so
 // the connection goes through the punch or the relay. ALCOVE_STUN_SERVER
-// (host:port) points the punch's STUN queries elsewhere.
+// (host:port) points the punch's STUN queries elsewhere; ALCOVE_RELAY_ONLY=1
+// skips the punch, so the signaling service's relay carries the connection.
 //   alcove-mobile-probe --state DIR snapshot
 //   alcove-mobile-probe --state DIR chat --workspace ID --text TEXT [--approve OUTCOME] [--timeout SECONDS]
 //   alcove-mobile-probe --state DIR interrupt --workspace ID --text TEXT [--timeout SECONDS]
@@ -84,6 +85,10 @@ if let s = ProcessInfo.processInfo.environment["ALCOVE_STUN_SERVER"], let colon 
    let port = UInt16(s[s.index(after: colon)...]) {
     Signal.stunServer = (String(s[..<colon]), port)
 }
+if ProcessInfo.processInfo.environment["ALCOVE_RELAY_ONLY"] == "1" {
+    Signal.punchDisabled = true
+    Signal.relayAfter = 0
+}
 
 /// code without its direct addresses (--no-direct).
 func withoutAddrs(_ code: String) -> String {
@@ -136,6 +141,7 @@ func transportJSON(_ t: TransportKind) -> [String: Any] {
     case .direct(let a): return ["kind": "direct", "addr": a]
     case .relay(let a): return ["kind": "relay", "addr": a]
     case .punched(let a): return ["kind": "punched", "addr": a]
+    case .alcoveRelay(let u): return ["kind": "alcove-relay", "addr": u]
     }
 }
 

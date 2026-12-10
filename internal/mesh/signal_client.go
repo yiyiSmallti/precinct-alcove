@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,15 +34,16 @@ const (
 
 // PunchConsentText is what the switch explains before it is turned on:
 // what the signaling service gets to see (PROTOCOL.md §9).
-const PunchConsentText = `打开后，这台电脑会一直连着 Cloudflare 上的 Alcove 打洞协调服务（默认 signal.precinct.cloud），并在需要时向 Cloudflare 的公共 STUN 服务（stun.cloudflare.com）查询自己的公网地址。手机在外面连这台电脑时，两边通过它交换一次地址，然后直接连接，内容不经过它。
+const PunchConsentText = `打开后，这台电脑会一直连着 Cloudflare 上的 Alcove 服务（默认 signal.precinct.cloud），并在需要时向 Cloudflare 的公共 STUN 服务（stun.cloudflare.com）查询自己的公网地址。手机在外面连这台电脑时，先通过它交换一次地址、打洞直连，内容不经过它；打洞打不通（比如两边都在对称 NAT 后面、都用手机流量），内容会经 Alcove 服务转发：转发的是端到端加密后的数据，服务和 Cloudflare 都解不开。
 
 它能看到：
 · 这台电脑和你的手机的公网 IP，以及在线、连接的时间；
-· 一个由这台电脑公钥算出的固定标识（不是设备 ID，也推不出公钥），以及哪部设备在什么时候想连它、成没成功。
+· 一个由这台电脑公钥算出的固定标识（不是设备 ID，也推不出公钥），以及哪部设备在什么时候想连它、成没成功；
+· 经它转发时：转发了多少字节、什么时候开始和结束。
 
 它看不到：设备名、账号、局域网地址（交换的地址是加密的），以及你们之间传的任何内容。服务不保存日志，只记住「标识 → 登记用的公钥」，30 天不用就删除。Cloudflare 作为平台还能看到什么，以它的隐私政策为准。
 
-两边都在对称 NAT 后面（比如都用手机流量）时打不通，这时只能设置自己的中继。随时可以关掉；关掉后这台电脑就断开协调服务。`
+转发只适合终端这类小流量：传得太快、一次传了 256 MB 或者连了 12 小时，服务会断开，重新连接即可。随时可以关掉；关掉后这台电脑就断开 Alcove 服务。`
 
 // Punch failure kinds, told apart for the user (docs/mesh-nat-traversal.md §8.3).
 const (
@@ -63,9 +65,9 @@ func (e *PunchError) Error() string {
 	case PunchUnreachable:
 		return "打洞协调服务暂时连不上，只能试局域网和你填的地址"
 	case PunchOffline:
-		return "对方现在不在线，或者没有打开「通过 Cloudflare 打洞连接」"
+		return "对方现在不在线，或者没有打开「通过 Alcove 服务从外网连接」"
 	case PunchSymmetric:
-		return "你们俩的网络不允许直接互连（对称 NAT），可以设置中继"
+		return "你们俩的网络不允许直接互连（对称 NAT）"
 	case PunchBlocked:
 		return "你这边的网络拦了直连需要的 UDP 流量"
 	default:
@@ -97,6 +99,9 @@ type PunchStatus struct {
 	State  string
 	Detail string // why it is failing, in the user's words
 	Port   int    // the punch socket's UDP port, while on
+	// Network notes a proxy's TUN mode in the way, and whether punching
+	// gets around it, in the user's words ("" when there is none).
+	Network string
 }
 
 // wsConn is a signaling WebSocket: JSON text frames, one writer at a time.
@@ -157,8 +162,23 @@ func (c *wsConn) recv(timeout time.Duration) (sigMsg, error) {
 		if err := websocket.Message.Receive(c.ws, &s); err != nil {
 			return sigMsg{}, err
 		}
+		var head struct {
+			T   string `json:"t"`
+			SID string `json:"sid"`
+		}
+		if json.Unmarshal([]byte(s), &head) != nil || head.T == "" {
+			continue
+		}
+		if head.T == "relay" {
+			var m sigMsg
+			if json.Unmarshal([]byte(s), &m) != nil {
+				continue
+			}
+			m.RelaySID = head.SID
+			return m, nil
+		}
 		var m sigMsg
-		if json.Unmarshal([]byte(s), &m) == nil && m.T != "" {
+		if json.Unmarshal([]byte(s), &m) == nil {
 			return m, nil
 		}
 	}
@@ -243,6 +263,7 @@ func (m *Manager) signalOnce(ctx context.Context, run *punchRun, keys signalKeys
 		SigKey:  keys.sign.Public().(ed25519.PublicKey),
 		AuthKey: keys.authKey,
 		Sig:     keys.registerSig(hello.Nonce),
+		Relay:   true,
 	}); err != nil {
 		return err
 	}
@@ -280,6 +301,8 @@ func (m *Manager) signalOnce(ctx context.Context, run *punchRun, keys signalKeys
 		switch msg.T {
 		case "offer":
 			go m.answerOffer(ctx, ws, keys, run, msg)
+		case "relay":
+			go m.acceptRelay(ctx, run, keys, msg)
 		case "error":
 			return &signalCodeError{code: msg.Code}
 		}
@@ -336,8 +359,10 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 		return
 	}
 	mapped, nat := run.sock.natProbe(ctx, m.stunServer())
+	addrs := run.sock.candidates(mapped)
+	log.Printf("mesh punch: answering a punch request: NAT %s, STUN %s, %d addresses", natOrUnknown(nat), map[bool]string{true: "answered", false: "no answer"}[mapped.IsValid()], len(addrs))
 	sealed, err := keys.seal(sealAnswer, offer.SID, candidateList{
-		V: signalVersion, TS: time.Now().Unix(), Addrs: run.sock.candidates(mapped), NAT: nat,
+		V: signalVersion, TS: time.Now().Unix(), Addrs: addrs, NAT: nat,
 	}, nil)
 	if err != nil {
 		return
@@ -438,6 +463,7 @@ func (m *Manager) punchDial(ctx context.Context, signalURL string, pub ed25519.P
 	go sock.sendProbes(pctx, sid, t)
 	c, err := sock.dialQUIC(ctx, t)
 	if err != nil {
+		log.Printf("mesh punch: no way through to %d addresses (NAT here %s, there %s): %v", len(t.list()), natOrUnknown(local.kind), natOrUnknown(remote.NAT), err)
 		return fail(classifyPunchFailure(local.kind, remote.NAT, err))
 	}
 	if own {
@@ -471,6 +497,9 @@ type punchState struct {
 	seen       map[string]time.Time
 	active     int
 	listenPort int
+	// listenLoopback: the mesh listens on loopback only (tests, a desktop
+	// kept to itself), and so does the punch socket.
+	listenLoopback bool
 }
 
 // punchRun is one period of being on: the socket, the registration loop,
@@ -541,7 +570,9 @@ func (m *Manager) PunchStatus() PunchStatus {
 			st.Detail = "允许远程控制本机关着，不登记"
 		}
 	} else {
-		st.Port = int(m.punch.running.sock.port())
+		sock := m.punch.running.sock
+		st.Port = int(sock.port())
+		st.Network = sock.path.note(sock.bound)
 	}
 	return st
 }
@@ -589,6 +620,10 @@ func (m *Manager) syncPunch() {
 	url := m.punch.url
 	cur := m.punch.running
 	port := m.punch.listenPort
+	host := ""
+	if m.punch.listenLoopback {
+		host = "127.0.0.1"
+	}
 	if cur != nil && (!want || cur.url != url) {
 		m.punch.running = nil
 		m.punch.status = PunchStatus{}
@@ -608,10 +643,10 @@ func (m *Manager) syncPunch() {
 	var sock *punchSocket
 	var err error
 	if port > 0 {
-		sock, err = openPunchSocket(fmt.Sprintf(":%d", port), true)
+		sock, err = openPunchSocket(net.JoinHostPort(host, strconv.Itoa(port)), true)
 	}
 	if sock == nil {
-		sock, err = openPunchSocket(":0", true)
+		sock, err = openPunchSocket(net.JoinHostPort(host, "0"), true)
 	}
 	if err != nil {
 		log.Printf("mesh punch: %v", err)
@@ -632,8 +667,60 @@ func (m *Manager) syncPunch() {
 	m.punch.running = run
 	m.punch.status = PunchStatus{State: "connecting"}
 	m.mu.Unlock()
+	switch {
+	case sock.path.Tunnel != "" && sock.bound:
+		log.Printf("mesh punch: UDP %d; proxy tunnel %s carries the default route, punch socket bound to %s", sock.port(), sock.path.Tunnel, sock.path.Phys)
+	case sock.path.Tunnel != "":
+		log.Printf("mesh punch: UDP %d; proxy tunnel %s carries the default route and no physical interface was found to bind to: punching will likely fail", sock.port(), sock.path.Tunnel)
+	default:
+		log.Printf("mesh punch: UDP %d", sock.port())
+	}
 	go m.acceptPunched(ctx, sock)
 	go m.runSignal(ctx, run)
+	go m.watchNetPath(ctx, run)
+}
+
+// netPathEvery is how often a running punch checks whether a proxy's TUN
+// mode came or went, or the physical interface changed.
+var netPathEvery = 20 * time.Second
+
+// watchNetPath reopens the punch socket when the way out changes: a socket
+// bound to the physical interface (or not) stays so until reopened.
+func (m *Manager) watchNetPath(ctx context.Context, run *punchRun) {
+	t := time.NewTicker(netPathEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if now := detectNetPath(); !now.same(run.sock.path) {
+			log.Printf("mesh punch: the way out changed (tunnel %q → %q, interface %q → %q); reopening", run.sock.path.Tunnel, now.Tunnel, run.sock.path.Phys, now.Phys)
+			go m.restartPunch(run)
+			return
+		}
+	}
+}
+
+// restartPunch stops run, if it is still the running one, and starts anew.
+func (m *Manager) restartPunch(run *punchRun) {
+	m.punch.sync.Lock()
+	m.mu.Lock()
+	if m.punch.running != run {
+		m.mu.Unlock()
+		m.punch.sync.Unlock()
+		return
+	}
+	m.punch.running = nil
+	m.punch.status = PunchStatus{}
+	m.mu.Unlock()
+	run.cancel()
+	run.sock.close()
+	<-run.done
+	m.punch.sync.Unlock()
+	m.syncPunch()
+	m.notifyPeersChanged()
 }
 
 // stopPunch stops the punch machinery for good (Manager.Close).
@@ -671,4 +758,11 @@ func (m *Manager) acceptPunched(ctx context.Context, sock *punchSocket) {
 			m.handleInbound(ctx, &quicStreamConn{Stream: s, conn: c}, TransportPunched)
 		}()
 	}
+}
+
+func natOrUnknown(kind string) string {
+	if kind == natUnknown {
+		return "unknown"
+	}
+	return kind
 }

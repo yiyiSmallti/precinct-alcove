@@ -25,7 +25,7 @@ func TestPunchConsentAndPairingGate(t *testing.T) {
 	tt := ui.NewTester(s.View, 1280, 2400)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("通过 Cloudflare 打洞连接") {
+	if !tt.HasText("通过 Alcove 服务从外网连接") {
 		t.Fatalf("no punch switch: %v", tt.Texts())
 	}
 	if err := tt.Click("生成配对码"); err != nil {
@@ -37,7 +37,7 @@ func TestPunchConsentAndPairingGate(t *testing.T) {
 	}
 
 	// The switch sits just above its hint.
-	hint, ok := tt.Find("默认关闭。打开后，手机在外面也能直接连这台电脑：Cloudflare 只帮两边交换一次地址，内容直接传，不经过它，也不经过任何转发服务器。")
+	hint, ok := tt.Find("默认关闭。打开后，手机在外面也能连这台电脑：先打洞直连，内容不经过任何服务器；打不通时经 Alcove 服务（在 Cloudflare 上）转发端到端加密的数据。")
 	if !ok {
 		t.Fatalf("no hint: %v", tt.Texts())
 	}

@@ -346,3 +346,10 @@ func dropEscape(p string) string {
 	}
 	return b.String()
 }
+
+// composeState is the composers' state kept on Shell.
+type composeState struct {
+	// thumbs are decoded pictures: of an image file by its path, of a
+	// user message's images by its entry.
+	thumbs map[any][]ui.ImageSource
+}

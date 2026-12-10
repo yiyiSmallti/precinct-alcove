@@ -997,3 +997,12 @@ func (s *Shell) setContext(id, model string, n int) {
 		}
 	}()
 }
+
+// modelsUI is the model and credential controls' state kept on Shell.
+type modelsUI struct {
+	runMenu    bool // the run panel (model, effort, context) is open
+	ctxMenu    bool // the context panel (what the task's context holds) is open
+	form       credForm
+	picks      map[string]*modelPick // credential id → its open model picker
+	modelLists map[string]bool       // credential ids whose service is being asked for its models
+}

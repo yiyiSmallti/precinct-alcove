@@ -1851,3 +1851,12 @@ func (s *Shell) runAccountBind(usePKCE bool) {
 		s.refreshPeers()
 	}()
 }
+
+// hostLink is how a window of a resident host reaches it, kept on Shell.
+type hostLink struct {
+	// AttachHost and hostID are set on a window of a resident host
+	// (UseHost): how to connect to it, and its device.
+	AttachHost   func(context.Context) (string, error)
+	hostID       string
+	sidecarCalls sidecarCalls // nil: App.Sidecars
+}

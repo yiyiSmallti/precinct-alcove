@@ -656,3 +656,13 @@ func (s *Shell) assistantSection(c *ui.Context, pal *palette) {
 		}
 	}
 }
+
+// sidebarState is the sidebar tree's state kept on Shell.
+type sidebarState struct {
+	wsOpen      map[string]bool // workspaces opened or folded in the sidebar's tree, by id
+	wsAll       map[string]bool // workspaces listing all their tasks, by id
+	renamingWS  string          // workspace of the sidebar task being renamed inline
+	renamingID  string          // task id being renamed inline; "" when none
+	renameDraft string          // editable title while renaming inline
+	renameFocus bool            // focus the inline rename input on its first frame
+}

@@ -100,6 +100,20 @@ func TestMobilePunch(t *testing.T) {
 		r.step("协调服务只转了两次 offer / answer", fmt.Errorf("offers %d answers %d", offers, answers), "")
 	}
 
+	// The punch fails (here: skipped): the service relays, end-to-end
+	// encrypted as ever (AlcoveKit's URLSessionWebSocketTask ↔ Go).
+	t.Setenv("ALCOVE_RELAY_ONLY", "1")
+	snap, err = phone.run(ctx, "snapshot", "--no-direct")
+	if err == nil && snap.Transport.Kind != "alcove-relay" {
+		err = fmt.Errorf("transport %s, want alcove-relay", snap.Transport.Kind)
+	}
+	sessions, frames, maxFrame := sig.RelayCounts()
+	if err == nil && sessions != 1 {
+		err = fmt.Errorf("%d relay sessions", sessions)
+	}
+	r.step("打洞不通时经 Alcove 中继连接，镜像电脑状态", err, fmt.Sprintf("%d 帧，最大 %d 字节", frames, maxFrame))
+	t.Setenv("ALCOVE_RELAY_ONLY", "")
+
 	// The desktop turns punching off: the phone is told it is offline.
 	st.Remote.Punch = false
 	if err := desk.SaveSettings(st); err != nil {

@@ -90,7 +90,7 @@ final class PunchTests: XCTestCase {
         XCTAssertEqual(PunchFailure.classify(local: nil, remote: "symmetric").kind, .symmetric)
         XCTAssertEqual(PunchFailure.classify(local: "symmetric", remote: nil).kind, .symmetric)
         XCTAssertEqual(PunchFailure.classify(local: "cone", remote: "cone").kind, .noAnswer)
-        XCTAssertEqual(PunchFailure(.offline, deviceName: "书房的 Mac").errorDescription, "「书房的 Mac」现在不在线，或者没有打开「通过 Cloudflare 打洞连接」")
+        XCTAssertEqual(PunchFailure(.offline, deviceName: "书房的 Mac").errorDescription, "「书房的 Mac」现在不在线，或者没有打开「通过 Alcove 服务从外网连接」")
         XCTAssertTrue(PunchFailure(.unreachable).errorDescription!.contains("协调服务"))
     }
 
@@ -116,5 +116,69 @@ final class PunchTests: XCTestCase {
         let code = PairingInvite.prefix + Data(inv.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         XCTAssertEqual(try PairingInvite.decode(code).sig, "wss://signal.precinct.cloud")
+    }
+
+    /// Proxy apps' fake IPs and VPN tunnels never become candidates or
+    /// targets; a VPN that lets nothing around it gets its own message.
+    func testFakeIPsAndVPN() {
+        for a in ["198.18.0.1", "198.19.255.254", "28.3.4.5", "fdfe:dcba:9876::1", "::ffff:198.18.0.9"] {
+            XCTAssertTrue(FakeIP.contains(a), a)
+        }
+        for a in ["198.17.0.1", "198.20.0.1", "192.168.1.5", "2001:db8::1", "29.0.0.1"] {
+            XCTAssertFalse(FakeIP.contains(a), a)
+        }
+        XCTAssertFalse(Puncher.targetOK("198.18.0.202:3478"))
+        XCTAssertTrue(Puncher.targetOK("203.0.113.5:3478"))
+        XCTAssertTrue(TunnelName.contains("utun3") && TunnelName.contains("ipsec0"))
+        XCTAssertFalse(TunnelName.contains("en0") || TunnelName.contains("pdp_ip0"))
+        XCTAssertFalse(LocalAddrs.list().v4.contains { FakeIP.contains($0) })
+        XCTAssertEqual(PunchFailure.classify(local: "blocked", remote: nil, vpnLocked: true).kind, .vpn)
+        XCTAssertTrue(PunchFailure(.vpn).errorDescription!.contains("VPN"))
+    }
+
+    func testDNSParse() throws {
+        let (req, id) = try XCTUnwrap(DNS.request("stun.cloudflare.com"))
+        XCTAssertEqual(req.count, 12 + 1 + 4 + 1 + 10 + 1 + 3 + 1 + 4)
+        // The question echoed, then one A answer with a compressed name.
+        var resp = [UInt8](req)
+        resp[2] = 0x81; resp[3] = 0x80; resp[7] = 1
+        resp += [0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 162, 159, 207, 0]
+        XCTAssertEqual(DNS.parseA(Data(resp), id: id), ["162.159.207.0"])
+        XCTAssertNil(DNS.parseA(Data(resp), id: id &+ 1))
+    }
+
+    /// On a machine with a proxy in TUN mode (ALCOVE_LIVE_NET=1): DNS and
+    /// STUN go around the tunnel and see real addresses.
+    func testLiveAroundTunnel() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["ALCOVE_LIVE_NET"] == nil, "set ALCOVE_LIVE_NET=1")
+        let path = await PathInfo.current()
+        print("path: vpn \(path.vpn), physical \(String(describing: path.physical))")
+        let sys = STUNProbe.resolveIPv4("stun.cloudflare.com")
+        let dns = await DNS.queryA("stun.cloudflare.com", server: "1.1.1.1", via: path.physical)
+        print("system resolver: \(sys); 1.1.1.1 around the tunnel: \(dns)")
+        XCTAssertFalse((dns.value ?? []).isEmpty)
+        XCTAssertFalse((dns.value ?? []).contains { FakeIP.contains($0) })
+        let r = await STUNProbe.run(localPort: UInt16.random(in: 49152...65000), host: "stun.cloudflare.com", port: 3478, via: path.physical)
+        print("STUN around the tunnel: \(r)")
+        XCTAssertNotNil(r.mapped)
+        XCTAssertFalse(FakeIP.contains(splitHostPort(r.mapped ?? "")?.0 ?? ""))
+    }
+
+    /// PROTOCOL.md §11: the relay proof; the join URL; limit messages.
+    func testRelay() {
+        var seed = Data()
+        for i in 1...32 { seed.append(UInt8(i)) }
+        let pub = try! Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRepresentation
+        let k = Signal.Keys(desktopKey: pub)
+        let proof = k.relayProof(nonce: Data(repeating: 0xaa, count: 32)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(proof, "1a7f0a6cc20c26ba697feb31bccad9cb77781a8d0b7e0a845a3d3d49f28b89ce")
+        let sid = String(repeating: "5", count: 32), tok = String(repeating: "a", count: 64)
+        XCTAssertEqual(Signal.relayEndpoint("https://signal.example.com/", rid: k.rid, sid: sid, token: tok)?.absoluteString,
+                       "wss://signal.example.com/v1/relay?rid=\(k.rid)&sid=\(sid)&token=\(tok)")
+        XCTAssertTrue(Signal.isHex(sid, count: 32))
+        XCTAssertFalse(Signal.isHex("5555", count: 32) || Signal.isHex(String(repeating: "G", count: 32), count: 32))
+        XCTAssertTrue(RelayClosed(code: "quota").errorDescription!.contains("256 MB"))
+        XCTAssertTrue(RelayClosed(code: "rate_limited").errorDescription!.contains("太快"))
+        XCTAssertEqual(TransportKind.alcoveRelay("wss://x").label, "经 Alcove 中继（端到端加密）")
     }
 }

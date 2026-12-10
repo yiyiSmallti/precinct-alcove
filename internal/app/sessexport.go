@@ -685,3 +685,14 @@ func recordTasks(rec sessexport.Record) []string {
 	}
 	return out
 }
+
+// exportState is the session repository ledger kept on App.
+type exportState struct {
+	// Export is the session repository ledger (ADR 0013); exp folds the
+	// conversations of plugin-owned workspaces into it.
+	Export *sessexport.Store
+	exp    exporter
+	// OnSessionNotice, if set, hears that a workspace's upload notice
+	// changed (sessions.configure).
+	OnSessionNotice func(wsID string)
+}
