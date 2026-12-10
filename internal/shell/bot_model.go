@@ -87,11 +87,8 @@ func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 		}
 		label = curModel
 	}
-	chip := ui.Row(c).Key("bot-model").Height(26).Padding(0, 7, 0, 10).Gap(4).AlignItems(ui.Center).Radius(13).
-		Cursor(ui.CursorPointer).Focusable().Label("模型").Tooltip(ct.Name + " 用的模型，只对它生效").Shrink(1).MinWidth(0).Transition(fade)
-	if chip.Hovered() {
-		chip.Background(pal.hover)
-	}
+	chip := chipButton(c, pal, "bot-model", "模型", false).Tooltip(ct.Name + " 用的模型，只对它生效")
+	chip.Gap(4).Shrink(1).MinWidth(0)
 	chip.Children(func() {
 		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0)
 		if ch.picking {

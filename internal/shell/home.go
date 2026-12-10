@@ -94,7 +94,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 						s.approvalCard(c, pal, v, a)
 					}
 					for _, q := range qs {
-						s.questionCard(c, pal, q)
+						s.questionCard(c, pal, v, q)
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
@@ -131,13 +131,8 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	if n > 1 {
 		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
 	}
-	b := ui.Row(c).Key("waiting-here").Margin(6, 0, 0).Height(30).Padding(0, 12, 0, 10).Gap(8).AlignItems(ui.Center).Radius(15).
-		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
-	if b.Hovered() {
-		b.Background(pal.waiting.Alpha(0.16))
-	} else {
-		b.Background(pal.waiting.Alpha(0.09))
-	}
+	b := chipButton(c, pal, "waiting-here", label, false).Margin(6, 0, 0).Background(pal.waiting.Alpha(0.1))
+	b.Gap(8)
 	b.Children(func() {
 		stateMark(c, pal, markWait)
 		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
@@ -255,13 +250,13 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 // credentialHint asks for a model credential before the first task.
 func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	ui.Row(c).Gap(12).Padding(12, 14).Radius(12).AlignItems(ui.Center).Background(t.Accent.Alpha(0.07).Over(pal.content)).Border(1, t.Accent.Alpha(0.2)).Children(func() {
+	cardBox(c, pal, cardPlain).Gap(12).Padding(12, 14).AlignItems(ui.Center).Background(t.Accent.Alpha(0.07).Over(pal.content)).Border(1, t.Accent.Alpha(0.2)).Children(func() {
 		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Accent)
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, "还没有模型凭据").FontSize(13).FontWeight(600)
 			ui.Text(c, "添加一个模型 API key 后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
 		})
-		if ui.PrimaryButton(c, "去添加").Clicked() {
+		if button(c, btnSecondary, "去添加").Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabModel
 		}
 	})
@@ -390,26 +385,15 @@ func changedFiles(sess *events.Session) (paths []string, created map[string]bool
 	return filesIn(sess.Entries)
 }
 
-// filesIn lists the files the tool calls among entries wrote or edited.
+// filesIn lists the files the tool calls among entries wrote or edited, in
+// the order first touched, and the ones they made.
 func filesIn(entries []*events.Entry) (paths []string, created map[string]bool) {
+	ch := changesIn(entries)
 	created = map[string]bool{}
-	seen := map[string]bool{}
-	for _, e := range entries {
-		if e.Kind != events.Tool || e.IsError {
-			continue
-		}
-		verb := toolVerb(e.ToolName)
-		if verb != "写入文件" && verb != "修改文件" {
-			continue
-		}
-		p := argPath(e.Args)
-		if p == "" || seen[p] {
-			continue
-		}
-		seen[p] = true
-		paths = append(paths, p)
-		if verb == "写入文件" {
-			created[p] = true
+	for _, f := range ch.files {
+		paths = append(paths, f.path)
+		if f.created {
+			created[f.path] = true
 		}
 	}
 	return paths, created

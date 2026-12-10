@@ -64,11 +64,7 @@ func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	}
 	t := c.Theme()
 	cur := s.taskPermission(v, tk)
-	chip := ui.Row(c).Key("perm-pick").Height(26).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
-		Cursor(ui.CursorPointer).Focusable().Label("权限").Tooltip("执行者不经你确认就能做的事").Shrink(0).Transition(fade)
-	if chip.Hovered() {
-		chip.Background(pal.hover)
-	}
+	chip := footChip(c, pal, "perm-pick", "权限", false).Tooltip("执行者不经你确认就能做的事").Shrink(0)
 	ink := t.Text
 	if cur == permission.Full {
 		ink = t.Danger
@@ -110,16 +106,16 @@ func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).Key("perm-full-bar").Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(10).
+	ui.Row(c).Key("perm-full-bar").Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(radL).
 		Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, "切到「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
 			ui.Text(c, permission.Hints[permission.Full]+"，直到你调回来。").FontSize(12).TextColor(pal.subtle)
 		})
-		if flatButton(c, "取消").Key("perm-full-cancel").Clicked() {
+		if button(c, btnSecondary, "取消").Key("perm-full-cancel").Clicked() {
 			tk.confirmFull = false
 		}
-		if ui.Button(c, "确认完全放行").Key("perm-full").Clicked() {
+		if button(c, btnDanger, "确认完全放行").Key("perm-full").Clicked() {
 			tk.confirmFull = false
 			s.applyPermission(v, tk, permission.Full)
 		}
@@ -210,18 +206,18 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 	}
 	if alrt.NormalizeKind(tk.meta.RuntimeKind()) == alrt.KindIndex {
 		if got := s.App.IndexMode(tk.runtimeID, want); got != want {
-			statusPill(c, pal, markWait, "组织上限是「"+permission.Labels[got]+"」，按「"+permission.Labels[got]+"」运行")
+			statusTag(c, pal, markWait, "组织上限是「"+permission.Labels[got]+"」，按「"+permission.Labels[got]+"」运行")
 			return
 		}
 	} else if got := s.App.RuntimePermission(tk.runtimeID); got != "" && got != want {
-		statusPill(c, pal, markWait, "执行者做不到「"+permission.Labels[want]+"」，按「"+permission.Labels[got]+"」运行")
+		statusTag(c, pal, markWait, "执行者做不到「"+permission.Labels[want]+"」，按「"+permission.Labels[got]+"」运行")
 		return
 	}
 	switch want {
 	case permission.Full:
-		statusPill(c, pal, markFail, "完全放行")
+		statusTag(c, pal, markFail, "完全放行")
 	case permission.ReadOnly, permission.Plan, permission.Ask, permission.AcceptEdits:
-		statusPill(c, pal, markRest, permission.Labels[want])
+		statusTag(c, pal, markRest, permission.Labels[want])
 	}
 }
 
@@ -233,7 +229,7 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(6).Wrap().Children(func() {
 					for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace} {
-						b := flatButton(c, permission.Labels[tier])
+						b := button(c, btnGhost, permission.Labels[tier])
 						if tier == cur {
 							// The chosen tier reads at a glance.
 							b.Background(c.Theme().Accent.Alpha(0.14)).Border(1, c.Theme().Accent.Alpha(0.5)).TextColor(c.Theme().Accent)

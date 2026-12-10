@@ -530,7 +530,7 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 				}
 				ui.Text(c, opening).FontSize(13).TextColor(t.TextMuted).Grow(1)
 			} else {
-				in := ui.TextInput(c, &tab.address).Placeholder("输入网址或搜索").Height(30).Grow(1).MinWidth(0).Label("网址")
+				in := textField(c, pal, &tab.address, btnM, true).Placeholder("输入网址或搜索").Grow(1).MinWidth(0).Label("网址")
 				if in.Submitted() && strings.TrimSpace(tab.address) != "" {
 					v.cancelPendingPreview()
 					u := typedURL(tab.address)
@@ -540,17 +540,17 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 			}
 			switch {
 			case tab != nil && tab.held:
-				if pill(c, "交还给 Agent", t.Text, pal.selected, "让 Agent 继续使用浏览器").Clicked() {
+				if smallButton(c, btnSecondary, "交还给 Agent").Tooltip("让 Agent 继续使用浏览器").Clicked() {
 					tab.held = false
 				}
 			case lately:
 				if agent {
-					ui.Row(c).Height(24).Padding(0, 10).Gap(6).AlignItems(ui.Center).Radius(12).Background(hand.Alpha(0.14)).Shrink(0).Children(func() {
+					ui.Row(c).Height(btnS.h).Padding(0, 10).Gap(6).AlignItems(ui.Center).Radius(radM).Background(hand.Alpha(0.14)).Shrink(0).Children(func() {
 						ui.Row(c).Size(7, 7).Radius(4).Background(hand)
-						ui.Text(c, "Agent 正在操作").FontSize(12).FontWeight(600).TextColor(hand)
+						ui.Text(c, "Agent 正在操作").FontSize(12).FontWeight(600).TextColor(tagInk(t, pal, hand))
 					})
 				}
-				if pill(c, "接手", t.AccentText, t.Accent, "暂停 Agent 使用浏览器，由你来操作").Clicked() {
+				if smallButton(c, btnPrimary, "接手").Tooltip("暂停 Agent 使用浏览器，由你来操作").Clicked() {
 					tab.held, tab.agentAt = true, time.Time{}
 				}
 			}
@@ -605,15 +605,4 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 			}
 		})
 	})
-}
-
-// pill is a small rounded button of the browser's toolbar.
-func pill(c *ui.Context, label string, fg, bg ui.Color, tip string) ui.Element {
-	b := ui.Row(c).Height(24).Padding(0, 10).AlignItems(ui.Center).Radius(12).Background(bg).Shrink(0).
-		Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(tip).Transition(fade)
-	if b.Hovered() {
-		b.Opacity(0.85)
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(fg) })
-	return b
 }

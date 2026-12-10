@@ -72,7 +72,7 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 		ui.Spacer(c)
 		// The tabs as one segmented control: a track, the chosen one raised
 		// on it.
-		ui.Row(c).Padding(3).Gap(2).Radius(10).Background(pal.code).Border(1, pal.hairline).Children(func() {
+		wellLook(pal, ui.Row(c)).Padding(3).Gap(2).Children(func() {
 			for i, tab := range tabs {
 				if tabButton(c, pal, tab.label, s.prefs.tab == i) {
 					s.prefs.tab = i
@@ -223,7 +223,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		prefRow(c, pal, "预览", "", func() {
-			ui.Column(c).Gap(6).Padding(12, 14).Radius(8).Background(pal.code).Grow(1).Children(func() {
+			well(c, pal).Gap(6).Padding(12, 14).Grow(1).Children(func() {
 				ui.Text(c, "汇总好了：第三季度收入 41.2 万，比上季度多 8%。")
 				ui.Text(c, "pandoc report/Q3.md -o ~/Desktop/Q3.docx").FontSize(12).Font(pal.mono).TextColor(t.TextMuted)
 			})
@@ -249,7 +249,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 
 	if ap != (app.Appearance{}) {
 		ui.Row(c).Children(func() {
-			if flatButton(c, "恢复默认外观").Clicked() {
+			if button(c, btnSecondary, "恢复默认外观").Clicked() {
 				s.prefs.custom = ui.Color{}
 				s.setAppearance(app.Appearance{})
 			}
@@ -291,7 +291,7 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 		}
 		// The rows' bottom hairlines would double the box's own at the
 		// end: the last one is pushed under the clipped edge.
-		ui.Column(c).Radius(12).Border(1, pal.hairline).Background(pal.content).Clip().Children(func() {
+		cardBox(c, pal, cardPlain).Clip().Children(func() {
 			ui.Column(c).Margin(0, 0, -1, 0).Children(rows)
 		})
 	})
@@ -317,7 +317,7 @@ func modeCard(c *ui.Context, pal *palette, ap app.Appearance, mode, label string
 	t := c.Theme()
 	col := ui.Column(c).Key("mode-" + mode).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label)
 	col.Children(func() {
-		frame := ui.Row(c).Size(112, 70).Radius(8).Clip().BorderWidth(2)
+		frame := ui.Row(c).Size(112, 70).Radius(radL).Clip().BorderWidth(2)
 		if sel {
 			frame.BorderColor(t.Accent)
 		} else if col.Hovered() {
@@ -370,14 +370,14 @@ func miniSidebar(c *ui.Context, l *look, col ui.Element) {
 // message, a reply, and the composer with its accent.
 func miniSheet(c *ui.Context, l *look, col ui.Element) {
 	p, th := &l.pal, l.theme
-	col.Radius(4).Background(p.content).Shadow(0, 1, 3, 0, p.shadow.Alpha(2)).Padding(6, 5).Gap(4).Children(func() {
+	col.Radius(radS).Background(p.content).Border(0.5, th.Border).Padding(6, 5).Gap(4).Children(func() {
 		ui.Row(c).Justify(ui.End).Children(func() {
 			ui.Box(c).Size(26, 6).Radius(3).Background(p.userMsg)
 		})
 		ui.Box(c).Width(34).Height(3.5).Radius(1.75).Background(th.Text.Alpha(0.5))
 		ui.Box(c).Width(26).Height(3.5).Radius(1.75).Background(th.Text.Alpha(0.3))
 		ui.Spacer(c)
-		ui.Row(c).Height(10).Radius(4).Border(0.5, th.Border).Background(p.content).Justify(ui.End).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+		ui.Row(c).Height(10).Radius(radS).Border(0.5, th.Border).Background(p.content).Justify(ui.End).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(th.Accent)
 		})
 	})

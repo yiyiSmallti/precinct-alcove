@@ -277,7 +277,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 					ui.Spinner(c)
 				}
 				busy := u.checking || u.installing
-				if flatButton(c, "检查更新").Disabled(busy).Clicked() && !busy {
+				if usableButton(c, btnSecondary, "检查更新", !busy).Clicked() && !busy {
 					go s.checkUpdates(context.Background())
 				}
 			})
@@ -296,7 +296,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				case u.installed == r.Version:
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "已下载好，重启后生效。").Grow(1)
-						if ui.PrimaryButton(c, "重启更新").Clicked() {
+						if button(c, btnPrimary, "重启更新").Clicked() {
 							s.Updater.Relaunch()
 						}
 					})
@@ -313,7 +313,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 						label = "重新下载"
 					}
 					ui.Row(c).Children(func() {
-						if ui.PrimaryButton(c, label).Clicked() {
+						if button(c, btnPrimary, label).Clicked() {
 							s.installUpdate()
 						}
 					})
@@ -332,9 +332,9 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 		prefRow(c, pal, "更新源", "", func() {
 			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).Children(func() {
-					in := ui.TextInput(c, &u.source).Placeholder("https://…").Grow(1)
+					in := textField(c, pal, &u.source, btnM, true).Placeholder("https://…").Grow(1)
 					changed := strings.TrimSpace(u.source) != s.settings.UpdateSource
-					if (flatButton(c, "保存").Disabled(!changed).Clicked() || in.Submitted()) && changed {
+					if (usableButton(c, btnSecondary, "保存", changed).Clicked() || in.Submitted()) && changed {
 						s.saveUpdateSource()
 					}
 				})
@@ -364,7 +364,7 @@ func (s *Shell) relaunchButton(c *ui.Context) {
 		return
 	}
 	ui.Row(c).Padding(2, 0, 6).Children(func() {
-		if ui.PrimaryButton(c, "重启更新到 "+v).Key("relaunch-update").Grow(1).Tooltip("Alcove " + v + " 已下载好，重启后生效").Clicked() {
+		if button(c, btnPrimary, "重启更新到 "+v).Key("relaunch-update").Grow(1).Tooltip("Alcove " + v + " 已下载好，重启后生效").Clicked() {
 			s.Updater.Relaunch()
 		}
 	})

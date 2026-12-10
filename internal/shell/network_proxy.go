@@ -32,15 +32,15 @@ func (s *Shell) networkProxySettings(c *ui.Context, pal *palette) {
 		})
 		if d.mode == 1 {
 			prefRow(c, pal, "HTTP 代理", "", func() {
-				ui.TextInput(c, &d.url).Label("代理地址").Placeholder("http://127.0.0.1:7897").Grow(1)
+				textField(c, pal, &d.url, btnM, true).Label("代理地址").Placeholder("http://127.0.0.1:7897").Grow(1)
 			})
 			prefRow(c, pal, "不走代理", "", func() {
-				ui.TextInput(c, &d.noProxy).Label("不走代理列表").Grow(1)
+				textField(c, pal, &d.noProxy, btnM, true).Label("不走代理列表").Grow(1)
 			})
 		}
 		prefRow(c, pal, "保存", "", func() {
 			ui.Column(c).Gap(6).Children(func() {
-				if flatButton(c, "保存网络代理").Clicked() {
+				if button(c, btnSecondary, "保存网络代理").Clicked() {
 					no := d.noProxy
 					p := netproxy.Settings{Mode: []string{"", "manual", "off"}[d.mode], URL: d.url, NoProxy: &no}
 					if err := p.Validate(); err != nil {

@@ -178,13 +178,13 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 						continue
 					}
 					s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
-					s.questionCard(c, pal, q)
+					s.questionCard(c, pal, v, q)
 				}
 			})
 		}
 		if len(panel) > 0 {
 			waitingHead(c, pal, "panel", "需要你定", "", len(panel))
-			ui.Column(c).Key("panel-wait").Radius(10).Border(1, pal.hairline).Children(func() {
+			cardBox(c, pal, cardPlain).Clip().Key("panel-wait").Children(func() {
 				for i := range panel {
 					s.waitingPanelRow(c, pal, &panel[i], i == len(panel)-1)
 				}
@@ -246,7 +246,7 @@ func waitingHead(c *ui.Context, pal *palette, key, title, about string, n int) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(0, 0, 8).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).FontSize(14).FontWeight(600)
-				countBadge(c, pal.waiting, n)
+				countTag(c, pal.waiting, n)
 			})
 			if about != "" {
 				ui.Text(c, about).FontSize(12).TextColor(t.TextMuted)
@@ -256,21 +256,25 @@ func waitingHead(c *ui.Context, pal *palette, key, title, about string, n int) {
 }
 
 // waitingContext names the workspace, task, executor and worktree branch a
-// request comes from, with a way to open the task.
+// request comes from, with a way to open the task. A request a subagent
+// makes names the task it was given, after the task that started it.
 func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqID string) {
 	t := c.Theme()
 	title := "当前任务"
 	extra := ""
-	tk := v.tasks[sid]
-	if tk != nil {
+	tk, agent, ok := v.owner(sid)
+	if ok {
 		title = taskTitle(tk)
-		extra = s.waitingLabels(v, sid)
+		if agent != nil {
+			title += " · 子代理 " + agentTask(*agent)
+		}
+		extra = s.waitingLabels(v, tk.meta.ID)
 	}
 	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
 		ui.Icon(c, icFolder).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, v.ws.Name+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-		if tk != nil && flatButton(c, "打开任务").Clicked() {
-			s.openTask(v, sid)
+		if tk != nil && smallButton(c, btnGhost, "打开任务").Clicked() {
+			s.openTask(v, tk.meta.ID)
 		}
 	})
 }
@@ -318,7 +322,7 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 			if task.State == "waiting" {
 				what = "等你做个决定"
 			}
-			statusPill(c, pal, markWait, what)
+			statusTag(c, pal, markWait, what)
 		})
 		ui.Text(c, task.Title).FontSize(13.5).FontWeight(600)
 		if task.State == "waiting" && task.Detail != "" {
@@ -339,11 +343,7 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 				if style == "" {
 					style = "default"
 				}
-				b := styledButton(c, a.Label, style)
-				if task.PendingEdit {
-					b.Disabled(true)
-				}
-				if b.Clicked() && !task.PendingEdit {
+				if b := cardButton(c, style, a.Label, !task.PendingEdit); b.Clicked() && !task.PendingEdit {
 					s.PanelActionClick(task.Plugin, task.ID, a.ID)
 				}
 			}

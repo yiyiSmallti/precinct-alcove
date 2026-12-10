@@ -31,6 +31,11 @@ var (
 
 // markColor is a mark's color.
 func markColor(c *ui.Context, pal *palette, m mark) ui.Color {
+	return markColorOf(c.Theme(), pal, m)
+}
+
+// markColorOf is markColor without a build, for the checks the tests make.
+func markColorOf(th *ui.Theme, pal *palette, m mark) ui.Color {
 	switch m {
 	case markRun:
 		return pal.running
@@ -39,7 +44,7 @@ func markColor(c *ui.Context, pal *palette, m mark) ui.Color {
 	case markDone:
 		return pal.done
 	case markFail:
-		return c.Theme().Danger
+		return th.Danger
 	}
 	return pal.subtle
 }
@@ -71,17 +76,6 @@ func status(c *ui.Context, pal *palette, m mark, text string) {
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 		stateMark(c, pal, m)
 		ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
-	})
-}
-
-// statusPill is a state as a word on a capsule tinted in its color, led
-// by its mark.
-func statusPill(c *ui.Context, pal *palette, m mark, text string) {
-	col := markColor(c, pal, m)
-	ink := col.Mix(c.Theme().Text, 0.25)
-	ui.Row(c).Height(24).Padding(0, 10, 0, 7).Gap(6).AlignItems(ui.Center).Radius(12).Background(col.Alpha(0.12)).Shrink(0).Children(func() {
-		stateMark(c, pal, m)
-		ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
 	})
 }
 

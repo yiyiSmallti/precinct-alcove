@@ -322,12 +322,10 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 	var run func()
 	ui.DialogBase(c, &s.palette.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.18)).Justify(ui.Start).Padding(96, 0, 0)
-		panel.Width(600).MaxWidthPercent(90).Radius(14).Background(t.Background).Border(1, t.Border).
-			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label("指令")
+		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label("指令")
 		ui.Row(c).Height(52).Padding(0, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
-			in := ui.TextInput(c, &s.palette.query).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").
-				Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(15).Grow(1).AutoFocus()
+			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
 			switch {
 			case in.Changed():
 				s.palette.sel, s.palette.reveal = 0, true
@@ -459,8 +457,7 @@ func (s *Shell) undoToast(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(10).Padding(10, 8, 10, 14).AlignItems(ui.Center).
-		Radius(12).Background(t.Background).Border(1, t.Border).Shadow(0, 12, 32, -6, ui.RGBA(0, 0, 0, 0.22)).
+	floatSurface(c, pal, ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(10).Padding(10, 8, 10, 14).AlignItems(ui.Center)).
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 14}}).Children(func() {
 		ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done).Shrink(0)
 		ui.Text(c, u.text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
