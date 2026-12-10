@@ -214,7 +214,7 @@ final class PunchTests: XCTestCase {
         let v = AccountGrant.Voucher(accountKey: akey, deviceId: "ph0ne", devicePubKey: local.publicKey.base64EncodedString(),
                                      voucherId: "desk", voucherKey: "", issuedAt: "2025-12-10T08:00:00Z", signature: "")
         let g = AccountGrant(granted: true, provider: "github", issuer: "https://github.com", subject: "583231",
-                             display: "u", accountKey: akey, secret: Data(count: 32), voucher: v)
+                             display: "u", accountKey: akey, secret: Data(count: 32), groupSecrets: [Data(count: 32)], voucher: v)
         let desk = TrustedDesktop(deviceID: "desk", deviceName: "Studio", publicKey: Data(count: 32), fingerprint: "",
                                   safetyNumber: "", directAddrs: [], relayAddr: nil, signalURL: "https://s.example.com",
                                   pairedAt: Date(), lastSeen: nil)

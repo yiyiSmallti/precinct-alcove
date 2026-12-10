@@ -269,13 +269,13 @@ do {
 
     case "group":
         let a = try loadAccount()
-        let members = try await AccountGroup.list(signalURL: a.signalURL ?? "", secret: a.secret)
+        let members = try await AccountGroup.list(signalURL: a.signalURL ?? "", secrets: a.groupSecrets)
         emit(["ok": true, "members": members.map { ["deviceId": $0.deviceID, "name": $0.name] }])
 
     case "join":
         guard let id = option("--device") else { throw ProbeError(message: "join needs --device") }
         let a = try loadAccount()
-        let members = try await AccountGroup.list(signalURL: a.signalURL ?? "", secret: a.secret)
+        let members = try await AccountGroup.list(signalURL: a.signalURL ?? "", secrets: a.groupSecrets)
         guard let m = members.first(where: { $0.deviceID == id }) else { throw ProbeError(message: "\(id) is not in the group") }
         let (desk, session) = try await Connector.join(m, account: a, local: local)
         session.close()

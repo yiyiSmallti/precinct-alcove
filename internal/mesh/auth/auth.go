@@ -294,6 +294,9 @@ type VerifiedIdentity struct {
 	ProofToken    string // verified access token (stored in OS keychain, never in auth.json)
 	ProofClientID string
 	Attestation   *DeviceAttestation // device-bound signed proof (email OTP)
+	// GroupSecrets (email OTP) are the account group secrets the auth
+	// service issued along with the attestation, verified, current first.
+	GroupSecrets []EmailGroupSecret
 }
 
 // VerifyClaimOwnership checks the claim's Ed25519 signature AND independently

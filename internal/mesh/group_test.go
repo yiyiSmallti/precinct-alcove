@@ -253,12 +253,20 @@ func TestGroupReadyReasons(t *testing.T) {
 	if ok, why := m.GroupReady(); ok || !strings.Contains(why, "登录账号") {
 		t.Fatalf("no account: %v %q", ok, why)
 	}
-	key := auth.AccountKeyFor("email", "https://auth.example.com", "x")
-	m.binding = &auth.AccountBinding{Provider: "email", AccountKey: key}
+	// GitHub/Google: S comes from the trust passphrase.
+	gkey := auth.AccountKeyFor("github", "https://github.com", "1")
+	m.binding = &auth.AccountBinding{Provider: "github", AccountKey: gkey}
 	if ok, why := m.GroupReady(); ok || !strings.Contains(why, "信任口令") {
 		t.Fatalf("no passphrase: %v %q", ok, why)
 	}
+	// Email: S comes from the auth service, a passphrase does not stand in.
+	key := auth.AccountKeyFor("email", "https://auth.example.com", "x")
+	m.binding = &auth.AccountBinding{Provider: "email", AccountKey: key}
 	m.accountSecret = auth.DeriveAccountSecret(key, "p")
+	if ok, why := m.GroupReady(); ok || !strings.Contains(why, "邮箱认证服务") {
+		t.Fatalf("email without a group secret: %v %q", ok, why)
+	}
+	m.setEmailGroup(key, []auth.EmailGroupSecret{{Kid: "k1", Secret: bytes.Repeat([]byte{1}, 32)}})
 	if ok, why := m.GroupReady(); ok || !strings.Contains(why, "通过 Alcove 服务从外网连接") {
 		t.Fatalf("switch off: %v %q", ok, why)
 	}
