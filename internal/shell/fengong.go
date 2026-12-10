@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -94,14 +93,14 @@ func agentTask(e events.Entry) string {
 	return oneLine(toolSummary(e.Args))
 }
 
-// where is where a subagent runs on screen: the task's device, and the
-// model its executor runs with while the window knows of one.
-func (s *Shell) where(v *wsView) string {
+// where is where a subagent runs: the task's device, and the model its
+// executor runs with, as the composer's model picker names it.
+func (s *Shell) where() string {
 	var parts []string
 	if d := s.taskDevice(); d != "" {
 		parts = append(parts, d)
 	}
-	if m := s.taskModel(v); m != "" {
+	if m := s.taskModel(); m != "" {
 		parts = append(parts, m)
 	}
 	return strings.Join(parts, " · ")
@@ -116,12 +115,10 @@ func (s *Shell) taskDevice() string {
 	return s.localDeviceName()
 }
 
-// taskModel is the model a task's executor runs with, as the window knows
-// it: the default service's model, "" when there is none to name.
-func (s *Shell) taskModel(v *wsView) string {
-	if v.ws.OwnerName() != workspace.Personal {
-		return ""
-	}
+// taskModel is the model a task's executor runs with, from the same place
+// the composer's model picker takes it: the default service's model, "" when
+// the window knows of none.
+func (s *Shell) taskModel() string {
 	if def := s.defaultCred(); def != nil {
 		return credentials.ModelOf(*def)
 	}
@@ -293,33 +290,47 @@ func (s *Shell) fengongRoot(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	})
 }
 
-// fengongKids hangs each subagent's card under the root with the line that
-// connects them, the line running on to the next card and stopping at the
-// last one's elbow.
+// fengongKids hangs each subagent's card under the root, a branch of the
+// rail's line each: down from the executor, a rounded turn into the card,
+// and on to the card below; the last card's line stops at its turn.
 func (s *Shell) fengongKids(c *ui.Context, pal *palette, v *wsView, tk *taskView, agents []*events.Entry) {
-	ui.Column(c).Padding(10, 0, 0, 22).Children(func() {
+	line := threadColor(c, pal)
+	ui.Column(c).Children(func() {
 		for i, e := range agents {
-			first, last := i == 0, i == len(agents)-1
-			kid := ui.Row(c).Key("fg-kid:"+e.Key).AlignItems(ui.Stretch).Padding(0, 0, 10, 0)
-			kid.Draw(func(p *ui.Painter, r ui.Rect) {
-				line := threadColor(c, pal)
-				x := r.X - 12
-				top, bottom := r.Y, r.Y+r.H
-				elbow := r.Y + 18
-				if first {
-					top = r.Y - 10
-				}
-				if last {
-					bottom = elbow
-				}
-				if bottom > top {
-					p.Fill(ui.Rect{X: x - 0.5, Y: top, W: 1, H: bottom - top}, line, 0.5)
-				}
-				p.Fill(ui.Rect{X: x - 0.5, Y: elbow, W: 12.5, H: 1}, line, 0)
+			last := i == len(agents)-1
+			ui.Row(c).Key("fg-kid:" + e.Key).AlignItems(ui.Stretch).Children(func() {
+				ui.Column(c).Width(fengongElbow).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+					fengongBranch(p, r, last, line)
+				})
+				ui.Column(c).Grow(1).MinWidth(0).Padding(10, 0, 10, 0).Children(func() {
+					s.fengongCard(c, pal, v, tk, e)
+				})
 			})
-			kid.Children(func() { s.fengongCard(c, pal, v, tk, e) })
 		}
 	})
+}
+
+// The room a card's branch of the rail takes beside it (the line down and
+// the turn into the card), and how wide that turn rounds off.
+const (
+	fengongElbow float32 = 26
+	fengongTurn  float32 = 7
+)
+
+// fengongBranch paints one card's branch of the rail: the line down from the
+// executor, or from the card above, a rounded turn into the card's title,
+// and — for a card with another below it — the line on to that one. The
+// last card's line ends at its turn.
+func fengongBranch(p *ui.Painter, r ui.Rect, last bool, col ui.Color) {
+	x, turn := r.X+11, fengongTurn
+	elbow := r.Y + 29
+	branch := (&ui.Path{}).MoveTo(x, r.Y)
+	if last {
+		branch.LineTo(x, elbow-turn).QuadTo(x, elbow, x+turn, elbow).LineTo(x+fengongElbow, elbow)
+	} else {
+		branch.LineTo(x, r.Y+r.H).MoveTo(x, elbow).LineTo(x+fengongElbow, elbow)
+	}
+	p.StrokePath(branch, 1, col)
 }
 
 // fengongCard is one subagent on the rail: the task it was given, how it is
@@ -341,7 +352,7 @@ func (s *Shell) fengongCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			}
 			ui.Text(c, agentDoing(*e)).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
-		if where := s.where(v); where != "" {
+		if where := s.where(); where != "" {
 			ui.Text(c, where).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		}
 		if open {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -127,7 +128,11 @@ func TestStepScreens(t *testing.T) {
 		s.mu.Unlock()
 		shot("index-wait")
 		// A task whose work Index split among three subagents: the 分工 rail
-		// beside its conversation, one card opened.
+		// beside its conversation, one card opened. The window knows a model,
+		// so its cards name one.
+		s.mu.Lock()
+		s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
+		s.mu.Unlock()
 		fg := &ev{sid: "chat-fengong"}
 		fg.status(s, "running")
 		fg.user(s, "修 build.sh 的路径，Linux 上也要能跑，再写一条更新说明")

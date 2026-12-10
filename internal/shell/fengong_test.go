@@ -17,8 +17,12 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -54,6 +58,8 @@ func taskWithSubagents(t *testing.T, s *Shell, v *wsView, sid string, calls []st
 func TestTaskShowsItsDivisionOfWork(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
+	// The window knows a model, as the composer's picker would name it.
+	s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
 	v := taskPage(t, s, t.TempDir())
 	taskWithSubagents(t, s, v, "chat-fg", []struct{ child, task string }{
 		{"sub-a", "改 build.sh 的路径解析"},
@@ -67,9 +73,29 @@ func TestTaskShowsItsDivisionOfWork(t *testing.T) {
 	tt.Frame()
 
 	for _, want := range []string{"分工", "2 在跑 · 0 等你 · 1 完成",
-		"改 build.sh 的路径解析", "写更新说明", "在 Linux 上验证构建"} {
+		"改 build.sh 的路径解析", "写更新说明", "在 Linux 上验证构建",
+		"1的Mac mini · deepseek-v4-pro"} {
 		if !tt.HasText(want) {
 			t.Fatalf("%q is not on the rail; texts: %v", want, tt.Texts())
+		}
+	}
+
+	// Every card takes the rail's width: one narrower than the others would
+	// leave its edge (and the turn into it) off the line.
+	titles := []string{"改 build.sh 的路径解析", "写更新说明", "在 Linux 上验证构建"}
+	var first ui.Rect
+	for i, title := range titles {
+		r, ok := tt.Find(title)
+		if !ok {
+			t.Fatalf("no card shows %q", title)
+		}
+		if i == 0 {
+			first = r
+			continue
+		}
+		if math.Abs(float64(r.W-first.W)) > 0.5 || math.Abs(float64(r.X-first.X)) > 0.5 {
+			t.Fatalf("card %q is %.1f wide at %.1f, want %.1f wide at %.1f",
+				title, r.W, r.X, first.W, first.X)
 		}
 	}
 
