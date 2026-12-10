@@ -25,6 +25,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +37,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,6 +45,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/identity"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
 	meshcrypto "github.com/yiyiSmallti/precinct-alcove/internal/mesh/crypto"
@@ -487,7 +490,7 @@ func TestMeshMultiDeviceE2EEAndRemoteControl(t *testing.T) {
 		t.Fatalf("Shell did not switch to devC in time")
 	}
 	tester.Frame()
-	if !tester.HasText("远程控制「NAT-Laptop」 · ") || !tester.HasText("切回本机") {
+	if !tester.HasText("远程控制「NAT-Laptop」") || !tester.HasText("切回本机") {
 		t.Fatalf("expected remote control banner on page, got texts: %v", tester.Texts())
 	}
 	// Click "切回本机" directly in the UI to return to local device!
@@ -786,4 +789,230 @@ func TestMeshConcurrentConnect(t *testing.T) {
 	}
 	r.step("同一设备两路 Connect 并发：两个调用方拿到同一条活连接，落选的那条关闭时不报告设备断开", err,
 		fmt.Sprintf("%d 轮", rounds))
+}
+
+func TestMeshEmailOTPAndGitHubDeviceFlow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// 1. Fake email OTP authority (mirrors services/email-auth-worker protocol).
+	issuerPub, issuerPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuerPubB64 := base64.StdEncoding.EncodeToString(issuerPub)
+	var codesMu sync.Mutex
+	sentCodes := map[string]string{}
+	var emailAuthURL string
+	emailAuthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/alcove-auth.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":    emailAuthURL,
+				"publicKey": issuerPubB64,
+			})
+		case "/v1/email/start":
+			var body struct {
+				Email string `json:"email"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			codesMu.Lock()
+			sentCodes[body.Email] = "246810"
+			codesMu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "expiresIn": 600})
+		case "/v1/email/verify":
+			var body struct {
+				Email        string `json:"email"`
+				Code         string `json:"code"`
+				DeviceID     string `json:"deviceId"`
+				DevicePubKey string `json:"devicePubKey"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			codesMu.Lock()
+			want := sentCodes[body.Email]
+			codesMu.Unlock()
+			if want == "" || body.Code != want {
+				http.Error(w, `{"error":"验证码错误"}`, http.StatusBadRequest)
+				return
+			}
+			now := time.Now().Unix()
+			acctKey := auth.AccountKeyFor(auth.ProviderEmail, emailAuthURL, body.Email)
+			att := &auth.DeviceAttestation{
+				Issuer:       emailAuthURL,
+				Email:        body.Email,
+				AccountKey:   acctKey,
+				DeviceID:     body.DeviceID,
+				DevicePubKey: body.DevicePubKey,
+				IssuedAt:     now,
+				ExpiresAt:    now + 3600,
+			}
+			att.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(issuerPriv, auth.AttestationPayload(att)))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":      emailAuthURL,
+				"email":       body.Email,
+				"accountKey":  acctKey,
+				"attestation": att,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer emailAuthSrv.Close()
+	emailAuthURL = emailAuthSrv.URL
+
+	// 2. Start real blind relay + two isolated Alcove devices.
+	rs := relay.NewServer()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = rs.Serve(ln) }()
+	defer ln.Close()
+	relayAddr := ln.Addr().String()
+
+	newDev := func(id, name string) *mesh.Manager {
+		t.Helper()
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		m, err := mesh.NewManager(mesh.Config{
+			Identity:     &identity.Identity{ID: id, Device: name},
+			PrivateKey:   priv,
+			PeersPath:    filepath.Join(dir, "peers.json"),
+			AuthPath:     filepath.Join(dir, "auth.json"),
+			AllowControl: true,
+			ListenAddr:   "127.0.0.1:0",
+			RelayAddr:    relayAddr,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { m.Close() })
+		return m
+	}
+
+	devHome := newDev("dev-home", "Mac-Home")
+	devWork := newDev("dev-work", "Mac-Work")
+
+	// 3. Both devices verify the same email with OTP (NO trust passphrase).
+	if err := auth.RequestEmailCode(ctx, emailAuthURL, "alice@precinct.cloud", nil); err != nil {
+		t.Fatalf("RequestEmailCode: %v", err)
+	}
+	bHome, err := devHome.BindAccount(ctx, auth.LoginRequest{
+		Provider:  auth.ProviderEmail,
+		Issuer:    emailAuthURL,
+		Email:     "alice@precinct.cloud",
+		EmailCode: "246810",
+	}, false, true)
+	if err != nil {
+		t.Fatalf("BindAccount devHome: %v", err)
+	}
+	if !bHome.AutoTrustSameAccount || bHome.Claim.Attestation == nil {
+		t.Fatalf("devHome expected passphrase-free email auto-trust with attestation, got %+v", bHome)
+	}
+	bWork, err := devWork.BindAccount(ctx, auth.LoginRequest{
+		Provider:  auth.ProviderEmail,
+		Issuer:    emailAuthURL,
+		Email:     "ALICE@PRECINCT.CLOUD",
+		EmailCode: "246810",
+	}, false, true)
+	if err != nil {
+		t.Fatalf("BindAccount devWork: %v", err)
+	}
+	if bHome.AccountKey != bWork.AccountKey {
+		t.Fatalf("case-insensitive email should yield identical AccountKey: %s vs %s", bHome.AccountKey, bWork.AccountKey)
+	}
+
+	// Wait for relay registration, then auto-pair without passphrase or pairing code.
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = devWork.AutoPairAccountPeers(ctx)
+		_, homeTrustsWork, _ := devHome.Peers.Get(devWork.Identity.ID)
+		_, workTrustsHome, _ := devWork.Peers.Get(devHome.Identity.ID)
+		if homeTrustsWork && workTrustsHome {
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if _, ok, _ := devHome.Peers.Get(devWork.Identity.ID); !ok {
+		t.Fatal("devHome did not auto-trust devWork via email attestation")
+	}
+	if _, ok, _ := devWork.Peers.Get(devHome.Identity.ID); !ok {
+		t.Fatal("devWork did not auto-trust devHome via email attestation")
+	}
+
+	// 4. Forged email attestation signed by a rogue key must be rejected.
+	_, roguePriv, _ := ed25519.GenerateKey(rand.Reader)
+	evilPub, evilPriv, _ := ed25519.GenerateKey(rand.Reader)
+	evilClaim := auth.SignClaim(auth.ProviderEmail, emailAuthURL, "alice@precinct.cloud", "alice@precinct.cloud", "evil-device", evilPriv)
+	now := time.Now().Unix()
+	evilClaim.Attestation = &auth.DeviceAttestation{
+		Issuer:       emailAuthURL,
+		Email:        "alice@precinct.cloud",
+		AccountKey:   bHome.AccountKey,
+		DeviceID:     "evil-device",
+		DevicePubKey: base64.StdEncoding.EncodeToString(evilPub),
+		IssuedAt:     now,
+		ExpiresAt:    now + 3600,
+	}
+	evilClaim.Attestation.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(roguePriv, auth.AttestationPayload(evilClaim.Attestation)))
+	if err := auth.VerifyClaimOwnership(ctx, evilClaim, "evil-device", evilPub, bHome.AccountKey); err == nil {
+		t.Fatal("forged email attestation signed by rogue key was accepted")
+	}
+
+	// 5. GitHub Device Flow end-to-end (no client_secret, no callback port).
+	var polls atomic.Int32
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login/device/code":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code":      "dev-code-123",
+				"user_code":        "ABCD-1234",
+				"verification_uri": "https://github.com/login/device",
+				"expires_in":       300,
+				"interval":         1,
+			})
+		case "/login/oauth/access_token":
+			if polls.Add(1) == 1 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "authorization_pending"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "gho_device_tok"})
+		case "/user":
+			if r.Header.Get("Authorization") != "Bearer gho_device_tok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 778899, "login": "octo", "email": "octo@example.com"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ghSrv.Close()
+
+	var gotCode, openedURL string
+	v, err := auth.LoginPKCE(ctx, auth.LoginRequest{
+		Provider:      auth.ProviderGitHub,
+		Issuer:        ghSrv.URL,
+		ClientID:      "gh-public-client-id",
+		UseDeviceFlow: true,
+		OnDeviceCode: func(p auth.DeviceCodePrompt) {
+			gotCode = p.UserCode
+		},
+		BrowserOpener: func(u string) error {
+			openedURL = u
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("GitHub Device Flow failed: %v", err)
+	}
+	if gotCode != "ABCD-1234" || openedURL != "https://github.com/login/device" || v.Subject != "778899" {
+		t.Fatalf("unexpected GitHub Device Flow result: code=%q url=%q id=%+v", gotCode, openedURL, v)
+	}
 }

@@ -214,6 +214,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           SIGNING_KEY: ${{ secrets.PRECINCT_SIGNING_KEY }}
+          ALCOVE_GOOGLE_CLIENT_SECRET: ${{ secrets.ALCOVE_GOOGLE_CLIENT_SECRET }}
           TARGET: ${{ matrix.target }}
           # installer/build.sh notarizes the macOS app and .dmg with these.
           ALCOVE_NOTARY_APPLE_ID: ${{ runner.os == 'macOS' && secrets.ALCOVE_NOTARY_APPLE_ID || '' }}

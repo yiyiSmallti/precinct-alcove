@@ -101,8 +101,10 @@ func TestSettingsAddCredential(t *testing.T) {
 	tt.Frame()
 	tt.Click("模型")
 	tt.Frame()
-	if tt.HasText("管理模型") {
-		t.Fatalf("a service is listed before any is added; texts: %v", tt.Texts())
+	// No connected services yet: the page goes straight to the list of
+	// services to add (the empty-state sentence was dropped in c894b82).
+	if len(s.creds) != 0 || !tt.HasText("添加服务") {
+		t.Fatalf("no service list to add from; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("DeepSeek"); err != nil {
 		t.Fatal(err)
@@ -163,6 +165,9 @@ func TestSettingsAddKeylessGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	// That a local gateway may leave the key empty is now the key field's
+	// placeholder, which the tester does not see; saving without a key is
+	// checked below.
 	if !tt.HasText("还要填：名称、接口地址、模型") {
 		t.Fatalf("custom form does not say what is left: %v", tt.Texts())
 	}

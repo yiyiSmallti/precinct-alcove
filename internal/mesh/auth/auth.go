@@ -32,6 +32,7 @@ import (
 const (
 	ProviderGitHub = "github"
 	ProviderGoogle = "google"
+	ProviderEmail  = "email"
 	ProviderWeCom  = "wecom"
 	ProviderFeishu = "feishu"
 	ProviderOIDC   = "oidc"
@@ -58,6 +59,12 @@ var Providers = []ProviderSpec{
 		Name:          "Google",
 		DefaultIssuer: "https://accounts.google.com",
 		Help:          "使用 Google OAuth / OIDC 账号绑定同一用户下的多台设备。",
+	},
+	{
+		ID:            ProviderEmail,
+		Name:          "邮箱验证码",
+		DefaultIssuer: "https://auth.precinct.cloud",
+		Help:          "通过邮箱验证码验证账号归属并自动关联同一邮箱下的所有客户端。",
 	},
 	{
 		ID:            ProviderWeCom,
@@ -110,6 +117,10 @@ type SignedAccountClaim struct {
 	ProofToken string `json:"proofToken,omitempty"`
 	// ProofClientID optionally carries WeCom CorpID needed during independent verification.
 	ProofClientID string `json:"proofClientId,omitempty"`
+	// Attestation carries a device-bound Ed25519 proof issued by an email OTP
+	// authority (e.g. auth.precinct.cloud). Because it is bound to DevicePubKey
+	// and holds no reusable API privileges, it may be stored and presented safely.
+	Attestation *DeviceAttestation `json:"attestation,omitempty"`
 }
 
 // AccountKeyFor computes a privacy-preserving deterministic key for an account
@@ -239,7 +250,18 @@ type LoginRequest struct {
 	// auto-trust. Neither the passphrase nor any OAuth token is ever sent on
 	// the wire; only a per-session transcript HMAC is exchanged.
 	TrustPassphrase string
-	BrowserOpener   func(authURL string) error
+	// Email and EmailCode are used for ProviderEmail OTP verification.
+	Email     string
+	EmailCode string
+	// DeviceID and DevicePubKey identify the local device for device-bound
+	// attestations (populated automatically by mesh.Manager.BindAccount).
+	DeviceID     string
+	DevicePubKey string
+	// UseDeviceFlow instructs GitHub browser login to use OAuth Device Flow
+	// (requires only a public Client ID, no client_secret or loopback callback).
+	UseDeviceFlow bool
+	OnDeviceCode  func(DeviceCodePrompt)
+	BrowserOpener func(authURL string) error
 	// HTTPClient overrides http.DefaultClient when non-nil.
 	HTTPClient *http.Client
 }
@@ -267,18 +289,23 @@ type VerifiedIdentity struct {
 	Display       string
 	ProofToken    string // verified access token (stored in OS keychain, never in auth.json)
 	ProofClientID string
+	Attestation   *DeviceAttestation // device-bound signed proof (email OTP)
 }
 
 // VerifyClaimOwnership checks the claim's Ed25519 signature AND independently
 // verifies account ownership against the identity provider using the peer's
-// ProofToken (presented inside the E2EE handshake). This prevents a forged
-// self-signed claim with a public user ID from gaining automatic trust.
+// ProofToken (presented inside the E2EE handshake) or device-bound Attestation.
+// This prevents a forged self-signed claim with a public user ID from gaining
+// automatic trust.
 func VerifyClaimOwnership(ctx context.Context, c SignedAccountClaim, expectedDeviceID string, expectedPub ed25519.PublicKey, expectedAccountKey string) error {
 	if err := VerifyClaim(c, expectedDeviceID, expectedPub); err != nil {
 		return err
 	}
 	if c.AccountKey != expectedAccountKey {
 		return errors.New("account key mismatch")
+	}
+	if c.Provider == ProviderEmail && c.Attestation != nil {
+		return VerifyDeviceAttestation(ctx, c.Attestation, c.Issuer, expectedDeviceID, expectedPub, expectedAccountKey, nil)
 	}
 	if strings.TrimSpace(c.ProofToken) == "" {
 		return errors.New("missing independently verifiable identity proof token")
@@ -302,9 +329,13 @@ func VerifyClaimOwnership(ctx context.Context, c SignedAccountClaim, expectedDev
 	return nil
 }
 
-// VerifyWithToken verifies an access token against GitHub, Google, or an OIDC
-// provider's userinfo endpoint and returns the canonical account identity.
+// VerifyWithToken verifies an access token (or email OTP) against GitHub,
+// Google, Email, WeCom, Feishu, or an OIDC provider and returns the canonical
+// account identity.
 func VerifyWithToken(ctx context.Context, req LoginRequest) (*VerifiedIdentity, error) {
+	if req.Provider == ProviderEmail {
+		return VerifyEmailCode(ctx, req)
+	}
 	if strings.TrimSpace(req.AccessToken) == "" {
 		return nil, errors.New("access token is required")
 	}
@@ -363,10 +394,18 @@ func VerifyWithToken(ctx context.Context, req LoginRequest) (*VerifiedIdentity, 
 
 // LoginPKCE runs a standard OAuth 2.0 Authorization Code + PKCE flow using a
 // loopback callback server and opens the user's browser via req.BrowserOpener.
+// For GitHub with UseDeviceFlow enabled, it runs OAuth 2.0 Device Flow instead.
 func LoginPKCE(ctx context.Context, req LoginRequest) (*VerifiedIdentity, error) {
-	if strings.TrimSpace(req.ClientID) == "" {
+	if req.Provider == ProviderGitHub && req.UseDeviceFlow {
+		return LoginGitHubDevice(ctx, req)
+	}
+	clientID := ResolvedClientID(req.Provider, req.ClientID)
+	clientSecret := ResolvedClientSecret(req.Provider, req.ClientSecret)
+	if clientID == "" {
 		return nil, errors.New("OAuth client_id is required for browser login")
 	}
+	req.ClientID = clientID
+	req.ClientSecret = clientSecret
 	if req.BrowserOpener == nil {
 		return nil, errors.New("browser opener is not available")
 	}
@@ -496,6 +535,9 @@ func LoginPKCE(ctx context.Context, req LoginRequest) (*VerifiedIdentity, error)
 		"redirect_uri":  {redirectURI},
 		"client_id":     {req.ClientID},
 		"code_verifier": {verifier},
+	}
+	if req.ClientSecret != "" {
+		form.Set("client_secret", req.ClientSecret)
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEP, strings.NewReader(form.Encode()))
 	if err != nil {

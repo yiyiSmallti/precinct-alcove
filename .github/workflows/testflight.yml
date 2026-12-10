@@ -47,11 +47,15 @@ env:
 
 jobs:
   testflight:
-    runs-on: macos-26
+    # The Xcode 27 image: App Store Connect wants the iOS 27 SDK from April
+    # 2027. 27.2 is what the app is developed with (mobile/README.md).
+    runs-on: xcode-27
     # Apple's processing usually takes minutes, now and then much longer.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Use Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
       - name: Write the API key
         if: github.event_name != 'pull_request'
         env:

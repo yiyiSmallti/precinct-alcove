@@ -1,6 +1,6 @@
 # 多设备连接的 NAT 穿透：设计
 
-状态：草稿（2026-12-09，同日补充选项五，并按「先终端、后屏幕」调整重点，见 2.1 节），只是设计，还没有改实现代码。范围：`internal/mesh`、`internal/mesh/relay`、`cmd/alcove-relay`，以及手机端 `mobile/AlcoveKit` 里与之对应的部分。
+状态：第一期部分已实现（2026-12-10）：步骤 0（敲门、公网来源限速、`AuthClaim` 挪进 ack）、IPv6 直连的地址发布（4.1 第 1–4 点）、手机端错开并行连接与串行握手（4.3 第 5 点）。尚未实现：桌面端并行拨号（4.3 第 1–4 点）、「额外的直连地址」（4.1 第 5 点）、UPnP（第 5 节）、连接诊断，以及第二期。设计初稿 2026-12-09（同日补充选项五，并按「先终端、后屏幕」调整重点，见 2.1 节）。范围：`internal/mesh`、`internal/mesh/relay`、`cmd/alcove-relay`，以及手机端 `mobile/AlcoveKit` 里与之对应的部分。
 
 ## 1. 现状
 
@@ -69,6 +69,7 @@ k = HMAC-SHA256(key = SHA256("alcove-knock/1" ‖ 主机 Ed25519 公钥),
    - macOS：`golang.org/x/sys/unix`（已是依赖）的 `SIOCGIFAFLAG_IN6` 读 `IN6_IFF_TEMPORARY`、`IN6_IFF_DEPRECATED`。
    - Windows：`GetAdaptersAddresses` 的 `SuffixOrigin == IpSuffixOriginRandom` 即临时地址（`x/sys/windows` 有）。
    - 取不到标志时退回：每个网卡每个 /64 只发一个，优先 EUI-64 以外、字典序最小的那个。
+   - 实现说明（2026-12-10）：macOS 按上面读标志（`internal/mesh/addrflags_darwin.go`，常量取自系统头文件），并优先 `IN6_IFF_SECURED`（RFC 7217 稳定地址）；Windows 和其他平台暂用退回规则。没在 Windows 实机上核实 `SuffixOrigin` 能否区分 RFC 7217 稳定地址和临时地址（两者都可能是 `Random`），所以没用它；临时地址在有效期内（通常数天）仍能接入，加上 `Connect` 后会刷新地址，影响有限。
 3. 每个网卡最多 2 个 IPv6，总数最多 4 个。虚拟网卡（Docker、虚拟机桥接、`utun` 里不是 Tailscale 的）照现在的逻辑也会进来，这里不额外处理，由排序和并行拨号兜住。
 4. `Connect` 成功后用握手里拿到的地址更新信任库（`Touch` 传 `rc.sc.Peer().DirectAddrs`，不传 `nil`），否则 IPv6 前缀一换就要靠对端回连才能恢复。
 5. 设置里加「额外的直连地址」，用户可以填 DDNS 域名或固定公网地址（`home.example.com:29443`）。它跟自动发现的地址一起进配对码和握手。解析走系统 DNS，不引入新的服务方。很多家宽用户已经在路由器上配好了 DDNS，这个口子很便宜。
