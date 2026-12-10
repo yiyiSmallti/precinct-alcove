@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -70,7 +71,7 @@ type RemoteNotification struct {
 type PeerStatus struct {
 	Peer      TrustedPeer
 	Connected bool
-	Transport string // TransportDirect, TransportRelay, or ""
+	Transport string // TransportDirect, TransportRelay, TransportPunched, or ""
 	LastError string
 	// Inbound is set while the peer controls this device over at least one
 	// session it opened (a phone has no other kind).
@@ -127,6 +128,15 @@ type Manager struct {
 	lastErr       map[string]string
 	closed        bool
 	cancel        context.CancelFunc
+
+	// knock bounds handshakes from public source addresses (knock.go).
+	knock knockGate
+
+	// baseCtx is Start's context: what runs until Close (hole punching).
+	baseCtx context.Context
+	// punch is the opt-in hole punching through the signaling service
+	// (signal_client.go).
+	punch punchState
 }
 
 type notifyItem struct {
@@ -191,7 +201,7 @@ type RemoteClient struct {
 	DeviceName   string
 	Fingerprint  string
 	SafetyNumber string
-	Transport    string // TransportDirect or TransportRelay
+	Transport    string // TransportDirect, TransportRelay or TransportPunched
 
 	sc   *meshcrypto.SecureConn
 	rpc  *jsonrpc.Conn
@@ -330,6 +340,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	m.mu.Lock()
 	m.cancel = cancel
+	m.baseCtx = ctx
 	listenAddr := m.listenAddr
 	relayAddr := m.relayAddr
 	m.mu.Unlock()
@@ -345,12 +356,16 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 		m.mu.Lock()
 		m.ln = ln
+		if a, ok := ln.Addr().(*net.TCPAddr); ok {
+			m.punch.listenPort = a.Port
+		}
 		m.mu.Unlock()
 		go m.acceptLoop(ctx, ln)
 	}
 	if relayAddr != "" {
 		m.startRelayLocked(ctx, relayAddr)
 	}
+	m.syncPunch()
 	return nil
 }
 
@@ -377,6 +392,7 @@ func (m *Manager) Close() {
 	if rc != nil {
 		rc.Stop()
 	}
+	m.stopPunch()
 	for _, list := range in {
 		for _, s := range list {
 			_ = s.close()
@@ -428,6 +444,8 @@ func (m *Manager) Configure(ctx context.Context, allowControl bool, relayAddr st
 			_ = s.close()
 		}
 	}
+	// Hole punching registers only while remote control is allowed.
+	m.syncPunch()
 	m.notifyPeersChanged()
 }
 
@@ -494,6 +512,7 @@ func (m *Manager) DirectAddrs() []string {
 			out = append(out, a)
 		}
 	}
+	var v6 []ipv6Cand
 	if ifaces, err := net.Interfaces(); err == nil {
 		for _, iface := range ifaces {
 			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
@@ -507,9 +526,21 @@ func (m *Manager) DirectAddrs() []string {
 				}
 				if ip4 := ipNet.IP.To4(); ip4 != nil {
 					add(ip4.String())
+					continue
+				}
+				if ip, ok := netip.AddrFromSlice(ipNet.IP); ok && ip.Is6() {
+					c := ipv6Cand{iface: iface.Name, ip: ip}
+					c.skip, c.stable, c.known = ipv6AddrInfo(iface.Name, ip)
+					v6 = append(v6, c)
 				}
 			}
 		}
+	}
+	// IPv6 after IPv4: on the same LAN the IPv4 address answers first; away
+	// from it (a phone on 4G/5G) a global IPv6 address may be the only way
+	// in without a relay. Public sources must knock (knock.go).
+	for _, ip := range pickIPv6(v6) {
+		add(ip.String())
 	}
 	// Include loopback as fallback for same-host testing / SSH tunnels.
 	add("127.0.0.1")
@@ -526,6 +557,15 @@ func (m *Manager) GeneratePairingCode(ttl time.Duration) (string, time.Time, err
 	m.mu.Lock()
 	m.activePair = &pendingPair{token: tok, expiresAt: exp}
 	relayAddr := m.relayAddr
+	signal := ""
+	if m.punch.enabled {
+		// The code tells the other device it may find this one through
+		// the signaling service when its addresses do not answer.
+		signal = m.punch.url
+		if signal == "" {
+			signal = DefaultSignalURL
+		}
+	}
 	m.mu.Unlock()
 
 	pubB64 := base64.StdEncoding.EncodeToString(m.PrivateKey.Public().(ed25519.PublicKey))
@@ -536,14 +576,21 @@ func (m *Manager) GeneratePairingCode(ttl time.Duration) (string, time.Time, err
 		Token:      tok,
 		Addrs:      m.DirectAddrs(),
 		RelayAddr:  relayAddr,
+		Signal:     signal,
 		ExpiresAt:  exp,
 	})
 	return code, exp, err
 }
 
-// BindAccount verifies an identity via GitHub, Google, or OIDC and binds it to
-// this device's Ed25519 key.
+// BindAccount verifies an identity via GitHub, Google, Email OTP, or OIDC and
+// binds it to this device's Ed25519 key.
 func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKCE bool, autoTrust bool) (*auth.AccountBinding, error) {
+	if req.DeviceID == "" && m.Identity != nil {
+		req.DeviceID = m.Identity.ID
+	}
+	if req.DevicePubKey == "" && len(m.PrivateKey) == ed25519.PrivateKeySize {
+		req.DevicePubKey = base64.StdEncoding.EncodeToString(m.PrivateKey.Public().(ed25519.PublicKey))
+	}
 	var verified *auth.VerifiedIdentity
 	var err error
 	if usePKCE {
@@ -555,10 +602,15 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 		return nil, err
 	}
 	claim := auth.SignClaim(verified.Provider, verified.Issuer, verified.Subject, verified.Display, m.Identity.ID, m.PrivateKey)
+	if verified.Attestation != nil {
+		claim.Attestation = verified.Attestation
+	}
 	acctSec := auth.DeriveAccountSecret(claim.AccountKey, req.TrustPassphrase)
-	if autoTrust && len(acctSec) == 0 {
+	hasDeviceAttestation := claim.Provider == auth.ProviderEmail && claim.Attestation != nil
+	if autoTrust && len(acctSec) == 0 && !hasDeviceAttestation {
 		// Require a shared trust passphrase before enabling same-account auto-trust
-		// so public account IDs alone can never grant automatic access.
+		// for reusable OAuth tokens so public account IDs alone can never grant
+		// automatic access or leak tokens to an impersonating peer.
 		autoTrust = false
 	}
 	binding := &auth.AccountBinding{
@@ -605,6 +657,9 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 	}
 	if relayAddr != "" {
 		m.startRelayLocked(context.Background(), relayAddr)
+		if binding.AutoTrustSameAccount {
+			go m.autoPairAfterDelay(2 * time.Second)
+		}
 	}
 	m.notifyPeersChanged()
 	return binding, nil
@@ -667,6 +722,50 @@ func (m *Manager) DiscoverAccountPeers(ctx context.Context) ([]relay.PeerPresenc
 	return rc.ListAccountPeers(ctx, b.AccountKey)
 }
 
+// AutoPairAccountPeers discovers online devices bound to the same identity
+// account and automatically establishes E2EE trust with any unrevoked device
+// that is not yet trusted. Returns the number of newly paired devices.
+func (m *Manager) AutoPairAccountPeers(ctx context.Context) int {
+	b := m.AccountBinding()
+	if b == nil || !b.AutoTrustSameAccount {
+		return 0
+	}
+	peers, err := m.DiscoverAccountPeers(ctx)
+	if err != nil || len(peers) == 0 {
+		return 0
+	}
+	paired := 0
+	for _, dp := range peers {
+		if dp.DeviceID == "" || dp.DeviceID == m.Identity.ID {
+			continue
+		}
+		if m.Peers != nil {
+			if _, ok, _ := m.Peers.Get(dp.DeviceID); ok {
+				continue
+			}
+			if m.Peers.IsRevoked(dp.DeviceID) {
+				continue
+			}
+		}
+		pctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		rc, err := m.PairAccountPeer(pctx, dp)
+		cancel()
+		if err == nil && rc != nil {
+			paired++
+		}
+	}
+	return paired
+}
+
+func (m *Manager) autoPairAfterDelay(delay time.Duration) {
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_ = m.AutoPairAccountPeers(ctx)
+}
+
 // PairWithCode connects to a remote device using a one-time pairing code,
 // completes E2EE mutual authentication, and saves both sides as trusted peers.
 func (m *Manager) PairWithCode(ctx context.Context, code string) (*RemoteClient, error) {
@@ -682,7 +781,7 @@ func (m *Manager) PairWithCode(ctx context.Context, code string) (*RemoteClient,
 		return nil, errors.New("配对码中的设备公钥无效")
 	}
 
-	rc, err := m.dialAndHandshake(ctx, inv.DeviceID, inv.Addrs, inv.RelayAddr, inv.Token, ed25519.PublicKey(expectedPub), false)
+	rc, err := m.dialAndHandshake(ctx, inv.DeviceID, inv.Addrs, inv.RelayAddr, inv.Signal, inv.Token, ed25519.PublicKey(expectedPub), false)
 	if err != nil {
 		return nil, err
 	}
@@ -700,6 +799,7 @@ func (m *Manager) PairWithCode(ctx context.Context, code string) (*RemoteClient,
 		"pairing-code",
 		"",
 	)
+	peer.Signal = inv.Signal
 	_ = m.Peers.ClearRevoked(rc.DeviceID)
 	if err := m.Peers.Upsert(peer); err != nil {
 		_ = rc.Close()
@@ -725,7 +825,7 @@ func (m *Manager) PairAccountPeer(ctx context.Context, presence relay.PeerPresen
 		return nil, errors.New("目标设备公钥无效")
 	}
 	relayAddr := m.RelayAddr()
-	rc, err := m.dialAndHandshake(ctx, presence.DeviceID, presence.Addrs, relayAddr, "", ed25519.PublicKey(expectedPub), true)
+	rc, err := m.dialAndHandshake(ctx, presence.DeviceID, presence.Addrs, relayAddr, "", "", ed25519.PublicKey(expectedPub), true)
 	if err != nil {
 		return nil, err
 	}
@@ -784,7 +884,7 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	if relayAddr == "" {
 		relayAddr = fallbackRelay
 	}
-	rc, err := m.dialAndHandshake(ctx, peer.DeviceID, peer.DirectAddrs, relayAddr, "", expectedPub, false)
+	rc, err := m.dialAndHandshake(ctx, peer.DeviceID, peer.DirectAddrs, relayAddr, peer.Signal, "", expectedPub, false)
 	if err != nil {
 		m.mu.Lock()
 		m.lastErr[deviceID] = err.Error()
@@ -794,7 +894,10 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	// Only refresh connection metadata of the record as it is NOW: writing
 	// back the snapshot read before the handshake would resurrect a peer
 	// revoked meanwhile or undo a concurrent role change (INV-T1/T2).
-	_, _ = m.Peers.Touch(peer.DeviceID, peer.PublicKey, rc.DeviceName, nil, time.Now().UTC())
+	// The addresses the peer just advertised replace the stored ones, so a
+	// changed IPv6 prefix or DHCP lease does not strand this record until
+	// the peer happens to connect back.
+	_, _ = m.Peers.Touch(peer.DeviceID, peer.PublicKey, rc.DeviceName, rc.sc.Peer().DirectAddrs, time.Now().UTC())
 	// Another Connect may have connected and stored its client while this
 	// one shook hands: that one stays, and this one goes unused, so neither
 	// caller holds a client the other closed.
@@ -970,13 +1073,36 @@ func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw, proofClaim json.R
 	return claimRaw, proofClaim, accountSecret
 }
 
-func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr, pairToken string, expectedPub ed25519.PublicKey, requireAccountProof bool) (*RemoteClient, error) {
+// punchStartDelay is how long a dial tries the direct addresses alone
+// before it also asks the signaling service: on the same network a direct
+// address answers well within it, and the service never hears of the
+// connection.
+var punchStartDelay = 1500 * time.Millisecond
+
+// punchRelayWait is how long, once the direct addresses failed, a dial
+// waits for a punch still under way before it goes to the relay.
+const punchRelayWait = 6 * time.Second
+
+type punchResult struct {
+	conn net.Conn
+	err  error
+}
+
+// dialAndHandshake reaches targetDeviceID and runs the handshake: the
+// direct addresses one by one; from punchStartDelay on, in parallel, a
+// punch through signalURL when the target advertised one; then the relay.
+// Transports may come up in parallel, but handshakes run one at a time, so
+// a pairing token is only ever used on one of them (INV-M4).
+func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, directAddrs []string, relayAddr, signalURL, pairToken string, expectedPub ed25519.PublicKey, requireAccountProof bool) (*RemoteClient, error) {
 	// The claim carrying the reusable IdP proof token is handed to the
 	// handshake separately: it is sent only after the target device has
 	// proven the account secret, never to a device that merely claims to be
-	// on the same account.
+	// on the same account. Device-bound email attestations carry no reusable
+	// credentials and can be verified directly via the issuer's Ed25519 key.
+	b := m.AccountBinding()
+	hasDeviceAttestation := b != nil && b.Provider == auth.ProviderEmail && b.Claim.Attestation != nil
 	claimRaw, proofClaim, acctSec := m.handshakeAuthInfo(requireAccountProof)
-	if requireAccountProof && len(acctSec) == 0 {
+	if requireAccountProof && len(acctSec) == 0 && !hasDeviceAttestation {
 		return nil, errors.New("同账号自动信任需要先设置账号互信口令，否则请使用一次性配对码")
 	}
 	local := meshcrypto.LocalPeer{
@@ -988,6 +1114,9 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		ProofClaim:    proofClaim,
 		DirectAddrs:   m.DirectAddrs(),
 		AccountSecret: acctSec,
+		// The caller always knows the target's key here (pairing code,
+		// trust store or account list), so it always knocks.
+		KnockKey: expectedPub,
 	}
 	authFn := func(peer meshcrypto.RemotePeer) error {
 		if peer.DeviceID != targetDeviceID {
@@ -996,11 +1125,28 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		if len(expectedPub) == ed25519.PublicKeySize && subtle.ConstantTimeCompare(peer.PublicKey, expectedPub) != 1 {
 			return errors.New("remote device public key fingerprint mismatch (possible MITM)")
 		}
-		// The server's account proof arrives with its final ack (it is never
-		// disclosed to unauthenticated clients); the authorizer runs again
-		// once it has been checked.
-		if requireAccountProof && !peer.AccountVerified && !peer.AccountProofPending {
-			return errors.New("target device failed zero-knowledge account proof (possible relay spoofing)")
+		if requireAccountProof {
+			if hasDeviceAttestation && len(acctSec) == 0 {
+				// The server's claim comes with its final ack; the
+				// authorizer runs again once it is there.
+				if peer.AuthClaimPending {
+					return nil
+				}
+				var rc auth.SignedAccountClaim
+				if err := json.Unmarshal(peer.AuthClaim, &rc); err != nil {
+					return errors.New("target device missing signed email attestation")
+				}
+				if err := auth.VerifyClaimOwnership(ctx, rc, peer.DeviceID, peer.PublicKey, b.AccountKey); err != nil {
+					return fmt.Errorf("target device email attestation rejected: %w", err)
+				}
+				return nil
+			}
+			// The server's account proof arrives with its final ack (it is never
+			// disclosed to unauthenticated clients); the authorizer runs again
+			// once it has been checked.
+			if !peer.AccountVerified && !peer.AccountProofPending {
+				return errors.New("target device failed zero-knowledge account proof (possible relay spoofing)")
+			}
 		}
 		return nil
 	}
@@ -1022,6 +1168,66 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		lastErr   error
 	)
 
+	// The punch, when the target can be found through a signaling service.
+	var (
+		punchCh    chan punchResult
+		punchTaken bool
+	)
+	directDone := make(chan struct{})
+	closeDirect := sync.OnceFunc(func() { close(directDone) })
+	defer closeDirect()
+	if signalURL != "" && len(expectedPub) == ed25519.PublicKeySize {
+		punchCh = make(chan punchResult, 1)
+		pctx, pcancel := context.WithCancel(ctx)
+		go func() {
+			select {
+			case <-time.After(punchStartDelay):
+			case <-directDone:
+			case <-pctx.Done():
+				punchCh <- punchResult{err: pctx.Err()}
+				return
+			}
+			c, err := m.punchDial(pctx, signalURL, expectedPub)
+			punchCh <- punchResult{c, err}
+		}()
+		defer func() {
+			pcancel()
+			if !punchTaken {
+				// Still under way, or done unused: close what it brings.
+				go func() {
+					if r := <-punchCh; r.conn != nil {
+						_ = r.conn.Close()
+					}
+				}()
+			}
+		}()
+	}
+	usePunch := func(r punchResult) {
+		punchTaken = true
+		if r.err != nil {
+			lastErr = r.err
+			return
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, 8*time.Second)
+		s, err := handshakeOne(attemptCtx, r.conn)
+		attemptCancel()
+		if err != nil {
+			lastErr = err
+			return
+		}
+		sc, transport = s, TransportPunched
+	}
+	takeReadyPunch := func() {
+		if punchCh == nil || punchTaken {
+			return
+		}
+		select {
+		case r := <-punchCh:
+			usePunch(r)
+		default:
+		}
+	}
+
 	// Try each direct address first. If TCP connects to an unrelated listener
 	// (e.g. our own 127.0.0.1:29443 on another network) and E2EE handshake fails,
 	// continue to the remaining addresses and fall back to the blind relay.
@@ -1031,6 +1237,9 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if takeReadyPunch(); sc != nil {
+			break
 		}
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, 4*time.Second)
 		d := &net.Dialer{Timeout: 2 * time.Second}
@@ -1047,6 +1256,25 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 			break
 		}
 		lastErr = err
+	}
+	closeDirect()
+
+	// The direct addresses are done: wait for the punch (with a relay to
+	// fall back on, only so long).
+	if sc == nil && punchCh != nil && !punchTaken {
+		var wait <-chan time.Time
+		if relayAddr != "" {
+			t := time.NewTimer(punchRelayWait)
+			defer t.Stop()
+			wait = t.C
+		}
+		select {
+		case r := <-punchCh:
+			usePunch(r)
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 
 	if sc == nil && relayAddr != "" {
@@ -1240,7 +1468,35 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		return
 	}
 
-	hsCtx, hsCancel := context.WithTimeout(ctx, 15*time.Second)
+	// A direct connection from a public address must knock in its
+	// ClientHello and is rate limited; one that is refused gets no reply at
+	// all (docs/mesh-nat-traversal.md §3, INV-N1). So must every punched
+	// one, whatever its source: the punch socket is open to anyone who
+	// learns its address.
+	hsTimeout := 15 * time.Second
+	var (
+		requireKnock bool
+		srcIP        netip.Addr
+	)
+	switch transport {
+	case TransportDirect:
+		if ip, public := publicSource(raw.RemoteAddr()); public {
+			if !m.knock.admit(ip) {
+				return
+			}
+			requireKnock, srcIP = true, ip
+			hsTimeout = 8 * time.Second
+		}
+	case TransportPunched:
+		ip := udpAddrPort(raw.RemoteAddr()).Addr()
+		if !m.knock.admit(ip) {
+			return
+		}
+		requireKnock, srcIP = true, ip
+		hsTimeout = 8 * time.Second
+	}
+
+	hsCtx, hsCancel := context.WithTimeout(ctx, hsTimeout)
 	stopCancel := context.AfterFunc(hsCtx, func() { _ = raw.Close() })
 
 	claimRaw, _, acctSec := m.handshakeAuthInfo(false)
@@ -1251,6 +1507,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		AuthClaim:     claimRaw,
 		DirectAddrs:   m.DirectAddrs(),
 		AccountSecret: acctSec,
+		RequireKnock:  requireKnock,
 	}
 
 	var authorizedPeer TrustedPeer
@@ -1264,8 +1521,14 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	})
 	stopCancel()
 	hsCancel()
+	if requireKnock {
+		m.knock.done(srcIP, err == nil)
+	}
 	if err != nil {
-		log.Printf("mesh inbound (%s) rejected: %v", transport, err)
+		// Knock failures from the internet are scanner noise: not logged.
+		if !errors.Is(err, meshcrypto.ErrKnockRejected) {
+			log.Printf("mesh inbound (%s) rejected: %v", transport, err)
+		}
 		return
 	}
 
@@ -1374,38 +1637,43 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 		return TrustedPeer{}, errors.New("invalid or expired pairing token")
 	}
 
-	// 3. Same bound identity account (OIDC/OAuth) with AutoTrustSameAccount enabled.
-	//    Explicitly revoked peers cannot silently rejoin, the peer MUST prove
-	//    knowledge of the shared zero-knowledge AccountSecret via per-transcript HMAC,
-	//    AND its claim must be independently verified with the identity provider:
-	//    a self-signed claim only needs the (public) account ID, and the
-	//    passphrase is low-entropy, so neither alone may grant control.
-	if b := m.AccountBinding(); b != nil && b.AutoTrustSameAccount && remote.AccountVerified && len(remote.AuthClaim) > 0 {
-		if m.Peers.IsRevoked(remote.DeviceID) {
-			return TrustedPeer{}, errors.New("device trust was revoked; re-pair explicitly to restore access")
-		}
-		var claim auth.SignedAccountClaim
-		if err := json.Unmarshal(remote.AuthClaim, &claim); err == nil {
-			if err := auth.VerifyClaimOwnership(ctx, claim, remote.DeviceID, remote.PublicKey, b.AccountKey); err != nil {
-				return TrustedPeer{}, fmt.Errorf("account claim not verified: %w", err)
+	// 3. Same bound identity account (OIDC/OAuth or Email OTP device attestation)
+	//    with AutoTrustSameAccount enabled. Explicitly revoked peers cannot
+	//    silently rejoin. OAuth/OIDC peers must prove both AccountSecret HMAC
+	//    and IdP ownership; Email OTP peers present a device-bound Ed25519
+	//    attestation signed by the email auth issuer.
+	if b := m.AccountBinding(); b != nil && b.AutoTrustSameAccount && len(remote.AuthClaim) > 0 {
+		emailAttestEligible := b.Provider == auth.ProviderEmail && b.Claim.Attestation != nil
+		if remote.AccountVerified || emailAttestEligible {
+			if m.Peers.IsRevoked(remote.DeviceID) {
+				return TrustedPeer{}, errors.New("device trust was revoked; re-pair explicitly to restore access")
 			}
-			if claim.AccountKey == b.AccountKey {
-				peer := makeTrustedPeer(
-					m.PrivateKey.Public().(ed25519.PublicKey),
-					remote.DeviceID,
-					remote.DeviceName,
-					remote.PublicKey,
-					remote.DirectAddrs,
-					m.RelayAddr(),
-					claim.Provider,
-					claim.Display,
-				)
-				peer.ControllerOnly = remote.Controller
-				if err := m.Peers.Upsert(peer); err != nil {
-					return TrustedPeer{}, err
+			var claim auth.SignedAccountClaim
+			if err := json.Unmarshal(remote.AuthClaim, &claim); err == nil {
+				if !remote.AccountVerified && (claim.Provider != auth.ProviderEmail || claim.Attestation == nil) {
+					return TrustedPeer{}, errors.New("account claim requires zero-knowledge account proof")
 				}
-				m.notifyPeersChanged()
-				return peer, nil
+				if err := auth.VerifyClaimOwnership(ctx, claim, remote.DeviceID, remote.PublicKey, b.AccountKey); err != nil {
+					return TrustedPeer{}, fmt.Errorf("account claim not verified: %w", err)
+				}
+				if claim.AccountKey == b.AccountKey {
+					peer := makeTrustedPeer(
+						m.PrivateKey.Public().(ed25519.PublicKey),
+						remote.DeviceID,
+						remote.DeviceName,
+						remote.PublicKey,
+						remote.DirectAddrs,
+						m.RelayAddr(),
+						claim.Provider,
+						claim.Display,
+					)
+					peer.ControllerOnly = remote.Controller
+					if err := m.Peers.Upsert(peer); err != nil {
+						return TrustedPeer{}, err
+					}
+					m.notifyPeersChanged()
+					return peer, nil
+				}
 			}
 		}
 	}

@@ -81,6 +81,9 @@ for p in "${plats[@]}"; do
   case $p in darwin-*) macs+=("$p") ;; esac
 done
 [ ${#upload[@]} -eq 0 ] && [ ${#macs[@]} -gt 0 ] && skipdmg=(-skip-dmg)
+if [ -n "${ALCOVE_GOOGLE_CLIENT_SECRET:-}" ]; then
+  export GOFLAGS="${GOFLAGS:+$GOFLAGS }-ldflags=-X=github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth.DefaultGoogleClientSecret=${ALCOVE_GOOGLE_CLIENT_SECRET}"
+fi
 go tool mygo build -platform "$(IFS=,; echo "${targets[*]}")" ${sign[@]+"${sign[@]}"} ${upload[@]+"${upload[@]}"} ${skipdmg[@]+"${skipdmg[@]}"}
 # The app is notarized and stapled before its .dmg is made, and the .dmg
 # after (relayout.sh), so both open offline. The update archives mygo made

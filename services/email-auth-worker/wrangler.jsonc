@@ -1,0 +1,20 @@
+{
+	"$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+	"name": "alcove-email-auth",
+	"main": "src/index.mjs",
+	"compatibility_date": "2026-12-01",
+	"routes": [{ "pattern": "auth.precinct.cloud", "custom_domain": true }],
+	"workers_dev": false,
+	"preview_urls": false,
+	"vars": {
+		"ISSUER": "https://auth.precinct.cloud",
+		"EMAIL_FROM": "Alcove <noreply@precinct.cloud>",
+		"ATTESTATION_TTL_SECONDS": "2592000"
+	},
+	"kv_namespaces": [
+		{
+			"binding": "OTP_KV",
+			"id": "dea770462b9c49209e865e3c96f7b6c8"
+		}
+	]
+}

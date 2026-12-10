@@ -1,0 +1,133 @@
+// Wire constants and the few crypto checks the service does. See PROTOCOL.md.
+
+export const PROTOCOL_VERSION = 1;
+
+/** Largest text frame accepted from a client, in bytes (UTF-8). */
+export const MAX_FRAME_BYTES = 2048;
+/** Largest decoded `sealed` blob (nonce + ciphertext + tag). */
+export const MAX_SEALED_BYTES = 1024;
+
+/** A desktop must send `register` within this long of connecting. */
+export const REGISTER_DEADLINE_MS = 10_000;
+/** A phone must be done (punch sent and answered) within this long of connecting. */
+export const PHONE_DEADLINE_MS = 15_000;
+/** A registered desktop connection is closed after this long; it reconnects. */
+export const DESKTOP_SESSION_MS = 24 * 60 * 60 * 1000;
+/** A desktop that has not pinged for this long is treated as gone. */
+export const DESKTOP_STALE_MS = 150_000;
+/** The rid → key binding is forgotten this long after the last registration. */
+export const BINDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Per-rid limits (sliding window). */
+export const PUNCH_LIMIT = { max: 12, windowMs: 60_000 };
+export const REGISTER_LIMIT = { max: 6, windowMs: 60_000 };
+/** Phones waiting on one desktop at the same time. */
+export const MAX_PENDING_PHONES = 4;
+
+export const RID_RE = /^[0-9a-f]{64}$/;
+
+const enc = new TextEncoder();
+
+export function label(name: string): Uint8Array {
+	return enc.encode(`alcove-signal/1 ${name}\0`);
+}
+
+export function concat(...parts: Uint8Array[]): Uint8Array {
+	const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+	let off = 0;
+	for (const p of parts) {
+		out.set(p, off);
+		off += p.length;
+	}
+	return out;
+}
+
+export function b64encode(b: Uint8Array): string {
+	let s = '';
+	for (const x of b) s += String.fromCharCode(x);
+	return btoa(s);
+}
+
+/** Strict standard base64 (with padding). Returns null on anything else. */
+export function b64decode(s: unknown): Uint8Array | null {
+	if (typeof s !== 'string' || s.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(s)) return null;
+	try {
+		const bin = atob(s);
+		const out = new Uint8Array(bin.length);
+		for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+		return out;
+	} catch {
+		return null;
+	}
+}
+
+export function hex(b: Uint8Array): string {
+	return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+export async function sha256(data: Uint8Array): Promise<Uint8Array> {
+	return new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+}
+
+/** Bytes the desktop signs with its signal key in `register`. */
+export function registerInput(nonce: Uint8Array, rid: string, authKey: Uint8Array): Uint8Array {
+	return concat(label('register'), nonce, enc.encode(rid), authKey);
+}
+
+/** Bytes the phone MACs with authKey in `punch`. */
+export function punchInput(nonce: Uint8Array, sid: Uint8Array): Uint8Array {
+	return concat(label('punch'), nonce, sid);
+}
+
+export async function verifyEd25519(pub: Uint8Array, sig: Uint8Array, msg: Uint8Array): Promise<boolean> {
+	if (pub.length !== 32 || sig.length !== 64) return false;
+	try {
+		const key = await crypto.subtle.importKey('raw', pub, { name: 'Ed25519' }, false, ['verify']);
+		return await crypto.subtle.verify({ name: 'Ed25519' }, key, sig, msg);
+	} catch {
+		return false;
+	}
+}
+
+export async function verifyHmac(key: Uint8Array, mac: Uint8Array, msg: Uint8Array): Promise<boolean> {
+	if (key.length !== 32 || mac.length !== 32) return false;
+	const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+	// crypto.subtle.verify compares in constant time.
+	return crypto.subtle.verify('HMAC', k, mac, msg);
+}
+
+export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+	if (a.length !== b.length) return false;
+	let d = 0;
+	for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
+	return d === 0;
+}
+
+/**
+ * Rate-limit key for a client address: IPv4 as is, IPv6 by its /64 (one
+ * home or phone usually owns a whole /64).
+ */
+export function ipKey(ip: string): string {
+	if (!ip.includes(':')) return ip;
+	const [head, tail] = ip.split('::');
+	const h = head ? head.split(':') : [];
+	const t = tail !== undefined ? (tail ? tail.split(':') : []) : [];
+	const groups = tail !== undefined ? [...h, ...Array(8 - h.length - t.length).fill('0'), ...t] : h;
+	return groups
+		.slice(0, 4)
+		.map((g) => (parseInt(g || '0', 16) || 0).toString(16))
+		.join(':') + '::/64';
+}
+
+/** Sliding-window counter kept in memory; see the note in rendezvous.ts. */
+export class Window {
+	private hits: number[] = [];
+	constructor(private readonly max: number, private readonly windowMs: number) {}
+	/** Records a hit and reports whether it is within the limit. */
+	take(now: number): boolean {
+		this.hits = this.hits.filter((t) => now - t < this.windowMs);
+		if (this.hits.length >= this.max) return false;
+		this.hits.push(now);
+		return true;
+	}
+}

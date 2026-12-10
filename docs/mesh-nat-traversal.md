@@ -1,6 +1,6 @@
 # 多设备连接的 NAT 穿透：设计
 
-状态：草稿（2026-12-09，同日补充选项五，并按「先终端、后屏幕」调整重点，见 2.1 节），只是设计，还没有改实现代码。范围：`internal/mesh`、`internal/mesh/relay`、`cmd/alcove-relay`，以及手机端 `mobile/AlcoveKit` 里与之对应的部分。
+状态：第一期部分已实现（2026-12-10）：步骤 0（敲门、公网来源限速、`AuthClaim` 挪进 ack）、IPv6 直连的地址发布（4.1 第 1–4 点）、手机端错开并行连接与串行握手（4.3 第 5 点）。尚未实现：桌面端并行拨号（4.3 第 1–4 点）、「额外的直连地址」（4.1 第 5 点）、UPnP（第 5 节）、连接诊断，以及第二期。2026-12-10 决定做选项五，用 Cloudflare 承载，服务端已实现（`services/signal/`，见 8.0 节），客户端还没做。设计初稿 2026-12-09（同日补充选项五，并按「先终端、后屏幕」调整重点，见 2.1 节）。范围：`internal/mesh`、`internal/mesh/relay`、`cmd/alcove-relay`，以及手机端 `mobile/AlcoveKit` 里与之对应的部分。
 
 ## 1. 现状
 
@@ -24,7 +24,7 @@
 
 ## 2. 约束
 
-- 隐私承诺不变：不收集遥测；Alcove 没有自己的服务器；只有用户配置的中继，以及用户明确同意的服务，能看到连接元数据。隐私声明在网站的 Code signing policy 页面（`site/src/pages/code-signing-policy.astro` 的 Privacy policy 一节，目前在未合并的 PR #169 分支 `site/code-signing-policy` 上），现在写的是「直连或经过你配置的中继」。
+- 隐私承诺不变：不收集遥测；默认不连项目方的任何服务器；只有用户配置的中继，以及用户明确打开的服务（8.0 节的协调服务），能看到连接元数据。隐私声明在网站的 Code signing policy 页面（`site/src/pages/code-signing-policy.astro` 的 Privacy policy 一节，目前在未合并的 PR #169 分支 `site/code-signing-policy` 上），现在写的是「直连或经过你配置的中继」。
 - 端到端加密和握手不变：`alcove-e2ee/1` 的 X25519 + Ed25519 双向认证、配对令牌一次性、`requireAccountProof` 的账号证明顺序（INV-C11）。新传输只是给握手换一条字节流。
 - 手机端只依赖系统框架（CryptoKit、Network），不嵌 Go。任何新协议都要能在 Swift 里实现，或者明确只在桌面之间用。
 - `invariants/alcove-mesh-app.md` 的不变量逐条继续成立（第 10 节）。
@@ -69,6 +69,7 @@ k = HMAC-SHA256(key = SHA256("alcove-knock/1" ‖ 主机 Ed25519 公钥),
    - macOS：`golang.org/x/sys/unix`（已是依赖）的 `SIOCGIFAFLAG_IN6` 读 `IN6_IFF_TEMPORARY`、`IN6_IFF_DEPRECATED`。
    - Windows：`GetAdaptersAddresses` 的 `SuffixOrigin == IpSuffixOriginRandom` 即临时地址（`x/sys/windows` 有）。
    - 取不到标志时退回：每个网卡每个 /64 只发一个，优先 EUI-64 以外、字典序最小的那个。
+   - 实现说明（2026-12-10）：macOS 按上面读标志（`internal/mesh/addrflags_darwin.go`，常量取自系统头文件），并优先 `IN6_IFF_SECURED`（RFC 7217 稳定地址）；Windows 和其他平台暂用退回规则。没在 Windows 实机上核实 `SuffixOrigin` 能否区分 RFC 7217 稳定地址和临时地址（两者都可能是 `Random`），所以没用它；临时地址在有效期内（通常数天）仍能接入，加上 `Connect` 后会刷新地址，影响有限。
 3. 每个网卡最多 2 个 IPv6，总数最多 4 个。虚拟网卡（Docker、虚拟机桥接、`utun` 里不是 Tailscale 的）照现在的逻辑也会进来，这里不额外处理，由排序和并行拨号兜住。
 4. `Connect` 成功后用握手里拿到的地址更新信任库（`Touch` 传 `rc.sc.Peer().DirectAddrs`，不传 `nil`），否则 IPv6 前缀一换就要靠对端回连才能恢复。
 5. 设置里加「额外的直连地址」，用户可以填 DDNS 域名或固定公网地址（`home.example.com:29443`）。它跟自动发现的地址一起进配对码和握手。解析走系统 DNS，不引入新的服务方。很多家宽用户已经在路由器上配好了 DDNS，这个口子很便宜。
@@ -277,6 +278,19 @@ Network.framework 支持 QUIC（`NWProtocolQUIC`，iOS 15+），但打洞要求 
 选项五（项目方协调服务）不是换一套网络栈，而是给选项三换一个协调方，单独在第 8 节评估。
 
 ## 8. 选项五：项目方运营的协调服务（只协调、不转发）
+
+### 8.0 决定（2026-12-10）
+
+决定做这一项，做法跟下面 8.1–8.7 的原设想有几处不同：
+
+- **不经过任何项目方转发**：项目方不运营转发中继。打洞失败时退回用户自己配的中继；对称 NAT 打不通是预期内的。用户也不需要另装 Tailscale。
+- **用 Cloudflare 承载，不自己租机器**：一个 Worker 加 Durable Object（`services/signal/`，域名 `signal.precinct.cloud`，跟网站 `alcove` 在同一个 Cloudflare 账号），不是 8.6 节的 `alcove-relay -coordinate-only`。每台电脑一个 Durable Object，电脑的长连接用 WebSocket Hibernation：保活由运行时直接应答，不唤醒对象，空闲的电脑几乎不花钱。不需要运维机器，也就没有 8.5 节「放香港还是境内」的问题：Cloudflare 按任播就近接入（国内用户一般落到香港等境外节点，没有买 China Network 的话，跟 8.5 节「放境外」的情况相同），备案问题也跟网站一样。
+- **STUN 用 Cloudflare 的公共服务** `stun.cloudflare.com:3478`，不自己做（推翻了 6.2 节对公共 STUN 的顾虑：服务本来就跑在 Cloudflare 上，不多出第三方）。只在协调服务打开时用。
+- **默认关闭**：设置里打开「通过 Alcove 协调服务寻找直连路径」（打开前说明它能看到什么），或者填自己的中继，手机才能配对用于外网访问。
+- **服务不知道设备 id 和身份公钥**：电脑用公钥的哈希（`rid`）登记，用从身份私钥另外派生的信令密钥签名证明自己；手机用从公钥派生的 `authKey` 做 HMAC 证明配过对；候选地址用从公钥派生、服务算不出的密钥加密。理由：敲门（第 3 节）的密钥由公钥派生，服务若存着「在线电脑的 IP + 公钥」，这份名单泄露就等于敲门失效。按设备对每天轮换的会合标识（8.4 节）这一版没做。
+- 协议、限制、能看到什么、测试向量见 `services/signal/PROTOCOL.md`。8.1 节的界面要求和 8.3 节的失败提示仍然适用。
+
+下面 8.1–8.8 是决定前的评估，留作背景；跟 8.0 冲突的地方以 8.0 为准。
 
 设想：项目方运营一个公共的协调服务，只做两件事：交换地址（打洞信令，加上「这台设备现在在哪个地址」的查询），以及 STUN。它不转发任何连接数据。打洞失败时，退回用户自己配置的中继或 Tailscale；两样都没有就连不上。
 
@@ -616,5 +630,5 @@ Network.framework 支持 QUIC（`NWProtocolQUIC`，iOS 15+），但打洞要求 
 
 5. **媒体面**（第 9 节，网络部分约 7–9 周）：控制面留在 TCP；`remote.screen.start` 在控制面里交换证书指纹、会话 id 和候选地址；QUIC 每帧一条流加应用层码率控制；IPv6 打洞为主，IPv4 靠 UPnP 映射和全锥形 NAT；`alcove-relay` 加 UDP 转发模式，用户自建；都不通时降级到 TCP。抓屏和硬件编解码是更大的风险，要先做原型。
 6. **第 6 节（桌面之间整条连接走打洞）降级为可选**：屏幕流不需要它。等有桌面之间看屏幕或大流量的需求再做。
-7. **第 8 节（项目方协调服务）先不做**：媒体面的信令走控制面，用不着它；它只在控制面本身连不上时有用。用第一期的连接诊断看过真实情况后再决定。真要做，默认关闭、服务端是开源的 `alcove-relay -coordinate-only`、允许自建，第一版放香港。**项目方不运营转发**（9.6 节，带宽成本太高）。
+7. **第 8 节（项目方协调服务）**：2026-12-10 决定做，服务端放在 Cloudflare（8.0 节），已实现（`services/signal/`）；默认关闭。步骤 0 和 IPv6 直连已经合并，下一步是 Go 和 Swift 客户端。**项目方不运营转发**（9.6 节，带宽成本太高）；打不通时退回用户自己的中继。
 8. **不做**：嵌入 tsnet 或 go-libp2p。在文档和设置页里说明可以搭配 Tailscale / Headscale 等虚拟局域网。如果以后愿意放宽「手机只依赖系统框架」，WebRTC（9.3 节）是屏幕流最省事的现成方案，值得重新评估。

@@ -16,6 +16,18 @@ public enum E2EE {
         var p: String
         var e: Data
         var n: Data
+        /// The knock (client hello only): proves the phone knows the
+        /// desktop's public key, which the desktop requires before it answers
+        /// a connection from a public address. See knock(serverKey:eph:nonce:).
+        var k: Data?
+    }
+
+    /// k = HMAC-SHA256(key = SHA256("alcove-knock/1" ‖ desktop Ed25519 public key),
+    ///                 msg = phone ephemeral public key ‖ phone nonce),
+    /// as crypto.KnockMAC in internal/mesh/crypto/e2ee.go.
+    static func knock(serverKey: Data, eph: Data, nonce: Data) -> Data {
+        let key = SymmetricKey(data: Data(SHA256.hash(data: Data("alcove-knock/1".utf8) + serverKey)))
+        return Data(HMAC<SHA256>.authenticationCode(for: eph + nonce, using: key))
     }
 
     struct AuthPayload: Codable {
@@ -42,11 +54,15 @@ public enum E2EE {
     /// Runs the initiator side over a connected stream. expectID/expectKey
     /// pin the desktop the pairing code or the trust store named.
     static func handshake(
-        stream: TCPStream, reader: StreamReader, local: DeviceIdentity,
+        stream: NWStream, reader: StreamReader, local: DeviceIdentity,
         pairToken: String?, expectID: String, expectKey: Data
     ) async throws -> SecureChannel {
         let eph = Curve25519.KeyAgreement.PrivateKey()
-        let cHello = try JSONEncoder().encode(Hello(p: protocolVersion, e: eph.publicKey.rawRepresentation, n: randomBytes(32)))
+        let ephPub = eph.publicKey.rawRepresentation
+        let nonce = randomBytes(32)
+        let cHello = try JSONEncoder().encode(Hello(
+            p: protocolVersion, e: ephPub, n: nonce,
+            k: expectKey.count == 32 ? knock(serverKey: expectKey, eph: ephPub, nonce: nonce) : nil))
         try await stream.write(frame(cHello))
 
         let sHelloBytes = try await readFrame(reader, max: maxHandshakeFrame)
@@ -214,7 +230,7 @@ public struct RemotePeer: Sendable, Equatable {
 /// An established alcove-e2ee/1 session: AES-256-GCM frames, nonce = 4-byte
 /// salt + 8-byte big-endian counter per direction, no associated data.
 final class SecureChannel: @unchecked Sendable {
-    let stream: TCPStream
+    let stream: NWStream
     let peer: RemotePeer
     private let reader: StreamReader
     private let writeKey: SymmetricKey
@@ -225,7 +241,7 @@ final class SecureChannel: @unchecked Sendable {
     private var writeSeq: UInt64 = 0
     private var readSeq: UInt64 = 0 // the single reader only
 
-    init(stream: TCPStream, reader: StreamReader, peer: RemotePeer,
+    init(stream: NWStream, reader: StreamReader, peer: RemotePeer,
          writeKey: SymmetricKey, writeSalt: Data, readKey: SymmetricKey, readSalt: Data) {
         self.stream = stream
         self.reader = reader

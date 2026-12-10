@@ -59,6 +59,16 @@ type LocalPeer struct {
 	// DirectAddrs are this device's reachable direct TCP addresses exchanged
 	// inside the encrypted handshake so both sides can dial each other directly.
 	DirectAddrs []string
+	// KnockKey (client only) is the server's Ed25519 public key as the client
+	// expects it. When set, the ClientHello carries the knock k (see
+	// KnockMAC), which a server requires from connections that arrive from
+	// public addresses before it sends a single byte.
+	KnockKey ed25519.PublicKey
+	// RequireKnock (server only) makes the server close the connection
+	// without writing anything unless the ClientHello carries a valid knock.
+	// Set it for connections from public source addresses. A knock that is
+	// present is always checked, required or not.
+	RequireKnock bool
 	// AccountSecret is an optional shared secret derived from the user's bound
 	// account + trust passphrase. It is NEVER transmitted; only a per-transcript
 	// HMAC-SHA256 proof is exchanged so malicious relays or peers cannot steal
@@ -84,6 +94,13 @@ type RemotePeer struct {
 	// The client Authorizer is invoked a second time with the final
 	// AccountVerified value once the ack has been processed.
 	AccountProofPending bool
+	// AuthClaimPending is set on the client side while the server's
+	// AuthClaim has not been received yet: servers send it with the final
+	// ack, only to clients they authorized. The client Authorizer is invoked
+	// a second time with the claim once the ack has been processed; an
+	// authorizer that needs the claim should accept while this is set and
+	// decide on the second call.
+	AuthClaimPending bool
 	// Controller is set by a device that only controls others and never
 	// accepts connections (the mobile app), so it is not offered as a
 	// device to switch to.
@@ -102,6 +119,10 @@ type ackWire struct {
 	// AccountMAC is the server's account proof. It is only sent to clients
 	// that already proved knowledge of the same AccountSecret (see INV-C11).
 	AccountMAC []byte `json:"accountMac,omitempty"`
+	// AuthClaim is the server's signed identity claim. It travels in the
+	// final ack, so only an authorized client learns the account it is bound
+	// to; older servers sent it in ServerAuth.
+	AuthClaim json.RawMessage `json:"authClaim,omitempty"`
 	// ClaimWanted marks an interim ack: the client announced ClaimFollows and
 	// proved the account secret, so the server has sent its own proof above
 	// and now waits for the client's proof claim before authorizing.
@@ -118,6 +139,30 @@ type helloWire struct {
 	Protocol  string `json:"p"`
 	Ephemeral []byte `json:"e"` // 32-byte X25519 public key
 	Nonce     []byte `json:"n"` // 32-byte random nonce
+	// Knock (client hello only) proves the client knows the server's public
+	// key; see KnockMAC.
+	Knock []byte `json:"k,omitempty"`
+}
+
+// ErrKnockRejected is returned by HandshakeServer when the ClientHello lacks
+// a required knock or carries a wrong one. Nothing has been written to the
+// connection.
+var ErrKnockRejected = errors.New("client hello knock missing or invalid")
+
+// KnockMAC computes the knock a client puts in its ClientHello:
+//
+//	k = HMAC-SHA256(key = SHA256("alcove-knock/1" ‖ server Ed25519 public key),
+//	                msg = client ephemeral public key ‖ client nonce)
+//
+// Anyone who can reach the port but does not know the server's public key
+// (from a pairing code, the trust store or the account device list) cannot
+// produce it, so a server that requires it looks silent to scanners.
+func KnockMAC(serverPub ed25519.PublicKey, ephemeral, nonce []byte) []byte {
+	key := sha256.Sum256(append([]byte("alcove-knock/1"), serverPub...))
+	mac := hmac.New(sha256.New, key[:])
+	mac.Write(ephemeral)
+	mac.Write(nonce)
+	return mac.Sum(nil)
 }
 
 type authPayload struct {
@@ -184,6 +229,9 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 		Ephemeral: ephPriv.PublicKey().Bytes(),
 		Nonce:     clientNonce,
 	}
+	if len(local.KnockKey) == ed25519.PublicKeySize {
+		cHello.Knock = KnockMAC(local.KnockKey, cHello.Ephemeral, clientNonce)
+	}
 	cHelloBytes, err := json.Marshal(cHello)
 	if err != nil {
 		return nil, err
@@ -240,6 +288,9 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	// client; the proof (if any) arrives with the ack. Older servers still send
 	// it in ServerAuth and are verified above.
 	peer.AccountProofPending = len(local.AccountSecret) > 0 && len(sAuth.AccountMAC) == 0
+	// Likewise the server's AuthClaim: older servers sent it in ServerAuth,
+	// newer ones only in the final ack.
+	peer.AuthClaimPending = len(sAuth.AuthClaim) == 0
 	if auth != nil {
 		if err := auth(peer); err != nil {
 			return nil, fmt.Errorf("authorize server: %w", err)
@@ -337,13 +388,28 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 			}
 			return nil, errors.New("remote rejected connection")
 		}
+		if peer.AuthClaimPending {
+			peer.AuthClaimPending = false
+			peer.AuthClaim = fin.AuthClaim
+			if auth != nil {
+				if err := auth(peer); err != nil {
+					return nil, fmt.Errorf("authorize server: %w", err)
+				}
+			}
+		}
 		return newSecureConn(raw, peer, shared, transcript, true)
 	}
-	if peer.AccountProofPending {
-		peer.AccountProofPending = false
-		if len(ack.AccountMAC) > 0 {
-			want := computeAccountMAC(local.AccountSecret, "server", transcript)
-			peer.AccountVerified = hmac.Equal(ack.AccountMAC, want)
+	if peer.AccountProofPending || peer.AuthClaimPending {
+		if peer.AuthClaimPending {
+			peer.AuthClaimPending = false
+			peer.AuthClaim = ack.AuthClaim
+		}
+		if peer.AccountProofPending {
+			peer.AccountProofPending = false
+			if len(ack.AccountMAC) > 0 {
+				want := computeAccountMAC(local.AccountSecret, "server", transcript)
+				peer.AccountVerified = hmac.Equal(ack.AccountMAC, want)
+			}
 		}
 		if auth != nil {
 			if err := auth(peer); err != nil {
@@ -370,6 +436,13 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	}
 	if cHello.Protocol != ProtocolVersion || len(cHello.Nonce) != 32 {
 		return nil, errors.New("incompatible E2EE protocol version or client hello")
+	}
+	localPub := local.PrivateKey.Public().(ed25519.PublicKey)
+	if len(cHello.Knock) > 0 || local.RequireKnock {
+		want := KnockMAC(localPub, cHello.Ephemeral, cHello.Nonce)
+		if !hmac.Equal(cHello.Knock, want) {
+			return nil, ErrKnockRejected
+		}
 	}
 	clientEphPub, err := ecdh.X25519().NewPublicKey(cHello.Ephemeral)
 	if err != nil {
@@ -410,15 +483,15 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 	}
 
 	// Send encrypted ServerAuth.
-	localPub := local.PrivateKey.Public().(ed25519.PublicKey)
 	sig := ed25519.Sign(local.PrivateKey, signInput("server", transcript))
 	sAuth := authPayload{
 		DeviceID:    local.DeviceID,
 		DeviceName:  local.DeviceName,
 		PublicKey:   localPub,
 		Signature:   sig,
-		AuthClaim:   local.AuthClaim,
 		DirectAddrs: local.DirectAddrs,
+		// AuthClaim (the bound account's issuer, subject and display name)
+		// is withheld until the final ack, like AccountMAC.
 		// AccountMAC is deliberately withheld here: ServerAuth goes to any
 		// unauthenticated client, and the MAC over a low-entropy passphrase
 		// would be an offline dictionary oracle. It is sent with the ack once
@@ -482,7 +555,7 @@ func HandshakeServer(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 			return nil, fmt.Errorf("authorize client: %w", err)
 		}
 	}
-	if err := writeServerAck(raw, hsS2C, ackSeq, transcript, ackWire{OK: true, AccountMAC: ackMAC}); err != nil {
+	if err := writeServerAck(raw, hsS2C, ackSeq, transcript, ackWire{OK: true, AccountMAC: ackMAC, AuthClaim: local.AuthClaim}); err != nil {
 		return nil, fmt.Errorf("send server ack: %w", err)
 	}
 

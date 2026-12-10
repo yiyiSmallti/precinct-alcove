@@ -4,6 +4,10 @@
 // prints one JSON object per command on stdout.
 //
 //   alcove-mobile-probe --state DIR [--name NAME] pair CODE
+//
+// --no-direct (any command) leaves out the desktop's direct addresses, so
+// the connection goes through the punch or the relay. ALCOVE_STUN_SERVER
+// (host:port) points the punch's STUN queries elsewhere.
 //   alcove-mobile-probe --state DIR snapshot
 //   alcove-mobile-probe --state DIR chat --workspace ID --text TEXT [--approve OUTCOME] [--timeout SECONDS]
 //   alcove-mobile-probe --state DIR interrupt --workspace ID --text TEXT [--timeout SECONDS]
@@ -71,6 +75,27 @@ final class FailureBox: @unchecked Sendable {
 
 guard let stateDir = option("--state") else { fail(ProbeError(message: "--state is required")) }
 let name = option("--name") ?? "Probe iPhone"
+let noDirect: Bool = {
+    guard let i = args.firstIndex(of: "--no-direct") else { return false }
+    args.remove(at: i)
+    return true
+}()
+if let s = ProcessInfo.processInfo.environment["ALCOVE_STUN_SERVER"], let colon = s.lastIndex(of: ":"),
+   let port = UInt16(s[s.index(after: colon)...]) {
+    Signal.stunServer = (String(s[..<colon]), port)
+}
+
+/// code without its direct addresses (--no-direct).
+func withoutAddrs(_ code: String) -> String {
+    guard noDirect, let r = code.range(of: PairingInvite.prefix) else { return code }
+    var b64 = String(code[r.upperBound...]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    while b64.count % 4 != 0 { b64.append("=") }
+    guard let raw = Data(base64Encoded: b64), var obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { return code }
+    obj["addrs"] = nil
+    let out = try! JSONSerialization.data(withJSONObject: obj).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    return PairingInvite.prefix + out
+}
 let stateURL = URL(fileURLWithPath: stateDir)
 try? FileManager.default.createDirectory(at: stateURL, withIntermediateDirectories: true)
 let identityURL = stateURL.appendingPathComponent("identity.json")
@@ -98,7 +123,8 @@ func saveDesktops(_ list: [TrustedDesktop]) {
 
 func connectFirst(_ local: DeviceIdentity) async throws -> RemoteSession {
     var list = loadDesktops()
-    guard let desk = list.first else { throw ProbeError(message: "no paired desktop") }
+    guard var desk = list.first else { throw ProbeError(message: "no paired desktop") }
+    if noDirect { desk.directAddrs = [] }
     let (updated, session) = try await Connector.connect(desk, local: local)
     list[0] = updated
     saveDesktops(list)
@@ -109,6 +135,7 @@ func transportJSON(_ t: TransportKind) -> [String: Any] {
     switch t {
     case .direct(let a): return ["kind": "direct", "addr": a]
     case .relay(let a): return ["kind": "relay", "addr": a]
+    case .punched(let a): return ["kind": "punched", "addr": a]
     }
 }
 
@@ -187,7 +214,7 @@ do {
     switch command {
     case "pair":
         guard let code = args.first else { throw ProbeError(message: "pair needs a code") }
-        let (desk, session) = try await Connector.pair(code: code, local: local)
+        let (desk, session) = try await Connector.pair(code: withoutAddrs(code), local: local)
         var list = loadDesktops().filter { $0.deviceID != desk.deviceID }
         list.append(desk)
         saveDesktops(list)
