@@ -46,11 +46,16 @@ func TestGroupMobileProbe(t *testing.T) {
 		t.Skip("set ALCOVE_E2E_MOBILE_PROBE to the built alcove-mobile-probe")
 	}
 	w := newGroupWorld(t)
-	a := w.device(t, "aaaa", "tok-host", "pass", true)
-	b := w.device(t, "bbbb", "tok-lap", "pass", true)
+	// Named before they start, so their first cards carry the names.
+	a := w.device(t, "aaaa", "tok-host", "pass", false)
+	b := w.device(t, "bbbb", "tok-lap", "pass", false)
 	a.Identity.Device, b.Identity.Device = "Studio", "Laptop"
-	a.reregisterPunch()
-	b.reregisterPunch()
+	for _, m := range []*Manager{a, b} {
+		m.listenAddr = "127.0.0.1:0"
+		if err := m.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	waitGroupListed(t, a)
 	waitGroupListed(t, b)
 
