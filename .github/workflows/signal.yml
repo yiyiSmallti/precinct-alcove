@@ -2,8 +2,9 @@ name: signal
 
 # The hole-punching coordination service in services/signal/ (a Worker plus a
 # Durable Object, services/signal/wrangler.jsonc) at wss://signal.precinct.cloud.
-# It only swaps address lists between a phone and a desktop; see
-# services/signal/PROTOCOL.md. Alcove uses it only when the user turns it on.
+# It swaps address lists between a phone and a desktop, and relays their end-to-end
+# encrypted stream when hole punching fails; see services/signal/PROTOCOL.md.
+# Alcove uses it only when the user turns it on.
 #
 # Pull requests that touch it run the type check and tests. Pushes to main
 # also publish it.

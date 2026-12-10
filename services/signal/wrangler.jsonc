@@ -1,6 +1,7 @@
-// Cloudflare Worker "alcove-signal": hole-punching coordination for Alcove's
-// optional outside access (off by default in the app). It only swaps address
-// lists between a phone and a desktop; it never forwards connection data.
+// Cloudflare Worker "alcove-signal": Alcove's optional outside access (off by
+// default in the app). It swaps address lists so a phone and a desktop can
+// punch through to each other, and when that fails pipes their end-to-end
+// encrypted stream between them; it never sees content.
 // Protocol: PROTOCOL.md. Deployed by .github/workflows/signal.yml.
 {
 	"$schema": "./node_modules/wrangler/config-schema.json",
