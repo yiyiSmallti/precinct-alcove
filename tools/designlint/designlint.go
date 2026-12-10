@@ -6,8 +6,8 @@
 // that keeps its own value says why with a trailing
 // // design-value: <reason> comment (or alone on the line above).
 // Existing violations are grandfathered through an allowlist keyed by
-// file and line content, never by line number, so new code cannot add
-// more without either fixing the value or saying why.
+// file, line content and occurrence count, never by line number, so new
+// code cannot add more without either fixing the value or saying why.
 package designlint
 
 import (
@@ -24,11 +24,13 @@ import (
 
 // Rules.
 const (
-	RuleColor          = "design-color"
-	RuleSpacing        = "design-spacing"
-	RuleRadius         = "design-radius"
-	RuleFontSize       = "type-scale"
-	RuleReason         = "design-value-reason"
+	RuleColor    = "design-color"
+	RuleSpacing  = "design-spacing"
+	RuleRadius   = "design-radius"
+	RuleFontSize = "type-scale"
+	RuleReason   = "design-value-reason"
+	RuleStale    = "design-value-stale"
+
 	designValueComment = "design-value:"
 )
 
@@ -50,13 +52,6 @@ var FontScale = []float64{10.5, 11, 11.5, 12, 12.5, 13, 13.5, 14, 15, 16, 17, 19
 // colorTokenFiles define colors: the palette lives in theme.go, so
 // literal colors there are tokens being defined, not uses of them.
 var colorTokenFiles = map[string]bool{"theme.go": true}
-
-// numericTokenFiles define the scales themselves (radius constants,
-// button rungs, the sheet radius): their literals are the table, not
-// violations of it.
-var numericTokenFiles = map[string]bool{
-	"theme.go": true, "surfaces.go": true, "buttons.go": true, "widgets.go": true,
-}
 
 var spacingMethods = map[string]bool{
 	"Gap": true, "Padding": true, "PaddingX": true, "PaddingY": true,
@@ -86,50 +81,68 @@ func (f Finding) String() string {
 // Line numbers shift as files are edited; content does not.
 func (f Finding) AllowKey() string { return f.File + "\t" + f.Text }
 
-// ParseAllowlist reads allowlist lines of the form "file<TAB>line content".
-// Blank lines and lines starting with # are ignored.
-func ParseAllowlist(content string) map[string]bool {
-	out := map[string]bool{}
+// splitKey splits an allowlist key back into its file and line content.
+func splitKey(key string) (file, text string) {
+	if i := strings.Index(key, "\t"); i >= 0 {
+		return key[:i], key[i+1:]
+	}
+	return key, ""
+}
+
+// ParseAllowlist reads allowlist lines of the form
+// "file<TAB>count<TAB>line content" into key -> recorded count. Blank
+// lines and lines starting with # are ignored.
+func ParseAllowlist(content string) map[string]int {
+	out := map[string]int{}
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimRight(line, "\r")
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if !strings.Contains(line, "\t") {
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) != 3 {
 			continue
 		}
-		out[line] = true
+		n, err := strconv.Atoi(parts[1])
+		if err != nil || n < 1 {
+			n = 1
+		}
+		out[parts[0]+"\t"+parts[2]] = n
 	}
 	return out
 }
 
-// AllowlistContent renders findings as an allowlist file, sorted so the
-// file is stable across runs.
+// AllowlistContent renders findings as an allowlist file, counting how
+// many times each file + line content occurs, sorted so the file is
+// stable across runs.
 func AllowlistContent(findings []Finding) string {
-	keys := map[string]bool{}
+	counts := map[string]int{}
 	for _, f := range findings {
-		keys[f.AllowKey()] = true
+		counts[f.AllowKey()]++
 	}
-	sorted := make([]string, 0, len(keys))
-	for k := range keys {
-		sorted = append(sorted, k)
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
 	}
-	sort.Strings(sorted)
+	sort.Strings(keys)
 	var b strings.Builder
-	b.WriteString("# Existing design value violations, grandfathered by file + line content\n")
-	b.WriteString("# (never by line number). New code must not add entries: fix the value,\n")
-	b.WriteString("# use a token, or keep it with a // design-value: <reason> comment.\n")
+	b.WriteString("# Existing design value violations, grandfathered by file, line content and\n")
+	b.WriteString("# occurrence count (never by line number). New code must not add entries, and\n")
+	b.WriteString("# the code must not hold more occurrences than recorded: fix the value, use a\n")
+	b.WriteString("# token, or keep it with a // design-value: <reason> comment.\n")
 	b.WriteString("# Regenerate with DESIGNLINT_UPDATE=1 go test ./internal/shell/\n")
-	for _, k := range sorted {
-		b.WriteString(k + "\n")
+	for _, k := range keys {
+		file, text := splitKey(k)
+		b.WriteString(file + "\t" + strconv.Itoa(counts[k]) + "\t" + text + "\n")
 	}
 	return b.String()
 }
 
 // Check scans the .go files directly under dir (test files excluded) and
-// reports every design value not covered by allow (keys from
-// Finding.AllowKey) or a reasoned // design-value: comment.
-func Check(dir string, allow map[string]bool) ([]Finding, error) {
+// reports every design value not covered by allow or a reasoned
+// // design-value: comment, plus allowlist entries the code no longer
+// matches (stale) and occurrences beyond what the allowlist records.
+func Check(dir string, allow map[string]int) ([]Finding, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -142,17 +155,32 @@ func Check(dir string, allow map[string]bool) ([]Finding, error) {
 		names = append(names, e.Name())
 	}
 	sort.Strings(names)
-	var out []Finding
+	var all []Finding
 	for _, name := range names {
 		fs, err := checkFile(filepath.Join(dir, name), name)
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range fs {
-			if allow[f.AllowKey()] {
-				continue
-			}
-			out = append(out, f)
+		all = append(all, fs...)
+	}
+	byKey := map[string][]Finding{}
+	for _, f := range all {
+		byKey[f.AllowKey()] = append(byKey[f.AllowKey()], f)
+	}
+	var out []Finding
+	// Stale: the allowlist records more than the code still holds.
+	for key, want := range allow {
+		got := len(byKey[key])
+		if got < want {
+			file, text := splitKey(key)
+			out = append(out, Finding{File: file, Text: text, Rule: RuleStale, Value: fmt.Sprintf("%d recorded, %d found", want, got),
+				Suggestion: "delete the allowlist entry (or lower its count): the code no longer matches it"})
+		}
+	}
+	// Excess: the code holds more than the allowlist records (a copied line).
+	for key, fs := range byKey {
+		if over := len(fs) - allow[key]; over > 0 {
+			out = append(out, fs[len(fs)-over:]...)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -184,9 +212,12 @@ func checkFile(path, base string) ([]Finding, error) {
 		}
 		return strings.TrimSpace(strings.TrimRight(lines[n-1], "\r"))
 	}
-	// Lines carrying a reasoned allowance, and lines whose allowance
-	// has no reason (a finding of its own, as in Eta).
-	allowed := map[int]bool{}
+	// trailing marks a line with a comment on it; standalone marks the line
+	// below a comment that stands alone. Each covers exactly its own line:
+	// a trailing comment does not reach the next line, a standalone comment
+	// does not reach the line after.
+	trailing := map[int]bool{}
+	standalone := map[int]bool{}
 	var findings []Finding
 	add := func(f Finding) { findings = append(findings, f) }
 	for _, group := range file.Comments {
@@ -205,14 +236,14 @@ func checkFile(path, base string) ([]Finding, error) {
 					Suggestion: "`design-value:` needs a reason after it, e.g. // design-value: sits on a photo"})
 				continue
 			}
-			allowed[line] = true
-			// A comment alone on the line above covers the line below.
-			if strings.HasPrefix(c.Text, "//") && trimLine(line) == c.Text {
-				allowed[line+1] = true
+			if isCommentOnlyLine(trimLine(line)) {
+				standalone[line+1] = true
+			} else {
+				trailing[line] = true
 			}
 		}
 	}
-	suppressed := func(line int) bool { return allowed[line] || allowed[line-1] }
+	suppressed := func(line int) bool { return trailing[line] || standalone[line] }
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
@@ -221,7 +252,9 @@ func checkFile(path, base string) ([]Finding, error) {
 			if !ok {
 				return true
 			}
-			line := fset.Position(node.Pos()).Line
+			// The line is the method/id token, not the receiver: a call
+			// chained across lines belongs to the line its method is on.
+			line := fset.Position(sel.Sel.Pos()).Line
 			if suppressed(line) {
 				return true
 			}
@@ -239,17 +272,17 @@ func checkFile(path, base string) ([]Finding, error) {
 					continue
 				}
 				switch {
-				case spacingMethods[method] && !numericTokenFiles[base]:
+				case spacingMethods[method]:
 					if !onSpacingGrid(v) {
 						add(Finding{File: base, Line: line, Rule: RuleSpacing, Value: formatNum(v), Text: trimLine(line),
 							Suggestion: fmt.Sprintf("spacing is 0, 1, 2 or a multiple of 4; nearest on-grid value is %s (or t.Space(n))", formatNum(nearestSpacing(v)))})
 					}
-				case method == "Radius" && !numericTokenFiles[base]:
+				case method == "Radius":
 					if !inScale(v, RadiusScale) {
 						add(Finding{File: base, Line: line, Rule: RuleRadius, Value: formatNum(v), Text: trimLine(line),
 							Suggestion: fmt.Sprintf("corner radii come from the rad* scale (%s)", radiusSuggestion(v))})
 					}
-				case method == "FontSize" && !numericTokenFiles[base]:
+				case method == "FontSize":
 					if !inScale(v, FontScale) {
 						add(Finding{File: base, Line: line, Rule: RuleFontSize, Value: formatNum(v), Text: trimLine(line),
 							Suggestion: fmt.Sprintf("text sizes come from the font scale; nearest step is %s", formatNum(nearestInScale(v, FontScale)))})
@@ -267,7 +300,7 @@ func checkFile(path, base string) ([]Finding, error) {
 			if X, ok := sel.X.(*ast.Ident); !ok || X.Name != "ui" {
 				return true
 			}
-			line := fset.Position(node.Pos()).Line
+			line := fset.Position(sel.Sel.Pos()).Line
 			if suppressed(line) || len(node.Elts) == 0 {
 				return true
 			}
@@ -288,6 +321,12 @@ func checkFile(path, base string) ([]Finding, error) {
 		return true
 	})
 	return findings, nil
+}
+
+// isCommentOnlyLine reports whether a trimmed source line begins with a
+// comment and nothing else, i.e. the comment stands alone on its line.
+func isCommentOnlyLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*")
 }
 
 // firstLiteral returns the first basic literal inside exprs, if any.
