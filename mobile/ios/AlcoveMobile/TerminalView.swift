@@ -375,7 +375,7 @@ struct ShellKeyboard: View {
                     send(TerminalKey.paste(text, modes()))
                 }, onChar: { c, m in
                     send(TerminalKey.character(c, m, modes()))
-                })
+                }, modifierHeld: { ctrl.held || alt.held })
                 .frame(height: 36)
                 .padding(.horizontal, 10)
                 .background(Self.keyBg, in: RoundedRectangle(cornerRadius: 8))
@@ -492,6 +492,10 @@ struct KeystrokeField: UIViewRepresentable {
     var onKey: (TerminalKey, TerminalModifiers) -> Void
     var onPaste: (String) -> Void
     var onChar: (Character, TerminalModifiers) -> Void
+    /// Whether Ctrl or Alt is held on the bar: the next key then goes at
+    /// once, not into the input method's composition (pinyin would hold
+    /// the c of Ctrl-C).
+    var modifierHeld: () -> Bool = { false }
 
     func makeUIView(context: Context) -> KeystrokeTextField {
         let f = KeystrokeTextField()
@@ -519,10 +523,18 @@ struct KeystrokeField: UIViewRepresentable {
         f.onKey = { onKey($0, $1) }
         f.onPaste = { onPaste($0) }
         f.onChar = { onChar($0, $1) }
-        if focused, !f.isFirstResponder {
-            DispatchQueue.main.async { f.becomeFirstResponder() }
-        } else if !focused, f.isFirstResponder {
-            DispatchQueue.main.async { f.resignFirstResponder() }
+        f.modifierHeld = modifierHeld
+        f.onTyped = { onText($0) }
+        // Only a change of focused (the keyboard button) moves the focus: a
+        // tap on the field focuses it before the binding has caught up.
+        guard focused != context.coordinator.focused else { return }
+        context.coordinator.focused = focused
+        DispatchQueue.main.async {
+            if focused, !f.isFirstResponder {
+                f.becomeFirstResponder()
+            } else if !focused, f.isFirstResponder {
+                f.resignFirstResponder()
+            }
         }
     }
 
@@ -530,6 +542,8 @@ struct KeystrokeField: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: KeystrokeField
+        /// The focus last asked for or taken, so updateUIView acts on changes only.
+        var focused = false
         init(_ parent: KeystrokeField) { self.parent = parent }
 
         @objc func changed(_ f: UITextField) {
@@ -544,10 +558,12 @@ struct KeystrokeField: UIViewRepresentable {
         }
 
         func textFieldDidBeginEditing(_ f: UITextField) {
+            focused = true
             if !parent.focused { parent.focused = true }
         }
 
         func textFieldDidEndEditing(_ f: UITextField) {
+            focused = false
             if parent.focused { parent.focused = false }
         }
     }
@@ -556,6 +572,33 @@ struct KeystrokeField: UIViewRepresentable {
 final class KeystrokeTextField: UITextField {
     var onKey: ((TerminalKey, TerminalModifiers) -> Void)?
     var onPaste: ((String) -> Void)?
+
+    var modifierHeld: (() -> Bool)?
+    var onTyped: ((String) -> Void)?
+
+    /// With Ctrl or Alt held on the bar, what the input method starts to
+    /// compose goes at once as typed: the c of Ctrl-C is a key, not pinyin.
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        super.setMarkedText(markedText, selectedRange: selectedRange)
+        takeComposition()
+    }
+
+    override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+        super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+        takeComposition()
+    }
+
+    private func takeComposition() {
+        guard modifierHeld?() == true, let r = markedTextRange,
+              let t = text(in: r)?.replacingOccurrences(of: " ", with: ""), !t.isEmpty else { return }
+        // Committing it is a change of the field, which usually sends it
+        // (KeystrokeField.Coordinator.changed); send it here only if not.
+        unmarkText()
+        if let left = text, !left.isEmpty {
+            text = ""
+            onTyped?(left)
+        }
+    }
 
     override func deleteBackward() {
         if (text ?? "").isEmpty {
