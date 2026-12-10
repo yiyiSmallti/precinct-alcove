@@ -101,8 +101,10 @@ func TestSettingsAddCredential(t *testing.T) {
 	tt.Frame()
 	tt.Click("模型")
 	tt.Frame()
-	if !tt.HasText("还没有连接模型服务。在下面选一个服务并填入 API key 后才能执行任务；key 只存在系统凭据库里。") {
-		t.Fatalf("no empty state; texts: %v", tt.Texts())
+	// PR 179 dropped the long empty-state sentence: the page opens on the
+	// services to connect.
+	if !tt.HasText("添加服务") {
+		t.Fatalf("no 添加服务 group; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("DeepSeek"); err != nil {
 		t.Fatal(err)
@@ -133,12 +135,12 @@ func TestSettingsAddCredential(t *testing.T) {
 		m := s.picks[s.creds[0].ID]
 		return m != nil && !m.fetching
 	})
-	if !tt.HasText("服务提供 2 个模型，已选 2 个。勾选的模型会出现在对话框的模型菜单里。") {
+	if !tt.HasText("2 个可用 · 已选 2 个") {
 		t.Errorf("picker not filled from the listing: %v", tt.Texts())
 	}
 	// The window the listing states replaces the catalog's 1M for this
 	// credential; the model it does not state one for keeps the catalog's.
-	if !tt.HasText("上下文 96K（服务返回） · 可调思考强度") || !tt.HasText("上下文 1M · 可调思考强度") {
+	if !tt.HasText("上下文 96K · 可调思考强度") || !tt.HasText("上下文 1M · 可调思考强度") {
 		t.Errorf("reported window not shown: %v", tt.Texts())
 	}
 }
@@ -163,7 +165,10 @@ func TestSettingsAddKeylessGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("还要填：名称、接口地址、模型") || !tt.HasText("只存在系统凭据库里。本地网关不验 key 时可以留空。") {
+	// PR 179 took the long sentence away ("本地网关不验 key 时可以留空" is the
+	// key field's placeholder now): what is left names the key as optional by
+	// leaving it out of the list.
+	if !tt.HasText("还要填：名称、接口地址、模型") {
 		t.Fatalf("custom form does not say what is left: %v", tt.Texts())
 	}
 	s.mu.Lock()
@@ -235,15 +240,13 @@ func TestConversationFromRuntimeEvents(t *testing.T) {
 	}
 	tt.Frame()
 	// The two calls are over and the reply came after them: they fold into
-	// one line, which opens on a click.
+	// one line, which opens on a click; each step in it says what it did.
 	if tt.HasText("运行命令") || !tt.HasText("写了 hello.txt，运行了 echo step 1") {
 		t.Errorf("finished steps not folded; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("做完的 2 步"); err != nil {
-		t.Fatal(err)
-	}
+	clickLine(t, tt, "写了 hello.txt")
 	tt.Frame()
-	for _, want := range []string{"写入文件", "运行命令", "echo step 1", "done after 2 tool calls"} {
+	for _, want := range []string{"hello.txt", "echo step 1", "done after 2 tool calls"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q; texts: %v", want, tt.Texts())
 		}
@@ -303,7 +306,7 @@ func TestApprovalCard(t *testing.T) {
 	if !tt.HasText("要在工作区外写文件") {
 		t.Fatalf("card missing: %v", tt.Texts())
 	}
-	if err := tt.Click("允许这一次"); err != nil {
+	if err := tt.Click("允许"); err != nil {
 		t.Fatal(err)
 	}
 	if out := <-got; out != alrt.AllowedOnce {
@@ -538,10 +541,12 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	}
 	tt.Frame()
 
-	// Running composer exposes both 排队 and 立即发送.
-	for _, want := range []string{"排队", "立即发送"} {
-		if !tt.HasText(want) {
-			t.Fatalf("missing %q while running; texts: %v", want, tt.Texts())
+	// The running composer is the box and its send/stop alone: Enter queues,
+	// and the old 排队 and 立即发送 buttons are gone with the queue's own
+	// list above the box.
+	for _, gone := range []string{"排队", "立即发送"} {
+		if tt.HasText(gone) {
+			t.Fatalf("%q is still in the composer; texts: %v", gone, tt.Texts())
 		}
 	}
 
@@ -554,12 +559,9 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 
-	// Clicking 排队 queues a second message.
+	// Enter queues a second one the same way.
 	tt.Type("第二条排队")
-	tt.Frame()
-	if err := tt.Click("排队"); err != nil {
-		t.Fatal(err)
-	}
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 
 	s.mu.Lock()
@@ -577,8 +579,9 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 		t.Fatalf("queued messages not rendered; texts: %v", tt.Texts())
 	}
 
-	// Removing a queued message drops it from the queue.
-	if err := tt.Click("移除排队消息"); err != nil {
+	// 撤回编辑 puts the first back in the box: it leaves the queue there to
+	// be edited and sent again.
+	if err := tt.Click("撤回编辑"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -588,10 +591,25 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	if qlen == 1 {
 		remaining = tk.queued[0].text
 	}
+	back := tk.input
+	tk.input = ""
 	s.mu.Unlock()
-	if qlen != 1 || remaining != "第二条排队" {
-		t.Fatalf("after remove: queued = %d (%q), want 1 (第二条排队)", qlen, remaining)
+	if qlen != 1 || remaining != "第二条排队" || back != "第一条排队" {
+		t.Fatalf("after 撤回编辑: queued = %d (%q), input %q; want 1 (第二条排队) and 第一条排队 back in the box", qlen, remaining, back)
 	}
+
+	// 插入 hands the queued message to the running turn at once: with no
+	// workspace in App.Workspaces the async send fails and puts it back at
+	// the front of the queue rather than losing it.
+	if err := tt.Click("插入"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool {
+		return tk.err != "" && len(tk.queued) == 1 && tk.queued[0].text == "第二条排队"
+	})
+	s.mu.Lock()
+	tk.err = ""
+	s.mu.Unlock()
 
 	// Cmd+Enter triggers immediate send (Index uses mid-turn steer); with no
 	// workspace in App.Workspaces the async send reports an error, clears
