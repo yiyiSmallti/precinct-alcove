@@ -113,7 +113,7 @@ func TestTerminalProgramStatus(t *testing.T) {
 	r.step("4", "上报 working：会话为运行中", wait("running", func() bool { return tk.term.status == progstatus.Working && tk.session.Status == "running" }))
 	step("blocked")
 	err = wait("waiting", func() bool { return tk.term.needsTerminal && tk.term.why == "Apply 3 to add?" && s.waitingTotal() >= 1 })
-	r.step("4", "上报 blocked（kind=permission，msg 为 base64）：等你处理，说明是程序的原话", err)
+	r.step("4", "上报 blocked（kind=permission，msg 为 base64）：等你操作，说明是程序的原话", err)
 	step("done")
 	r.step("4", "上报 done：空闲，不再等你", wait("idle", func() bool { return tk.session.Status == "idle" && !tk.term.needsTerminal }))
 

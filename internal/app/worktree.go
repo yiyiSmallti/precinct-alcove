@@ -19,7 +19,7 @@ func (a *App) WorktreeAvailable(wsID string) (string, error) {
 		return "", err
 	}
 	if w.OwnerName() != workspace.Personal {
-		return "", errors.New("挂载的工作区不能用独立 worktree")
+		return "", errors.New("挂载的工作区不能用独立副本")
 	}
 	return worktree.Available(w.Dir)
 }
@@ -28,7 +28,7 @@ func (a *App) WorktreeAvailable(wsID string) (string, error) {
 // the data directory) and returns it for the task record.
 func (a *App) PrepareWorktree(w *workspace.Workspace, taskID string) (*worktree.Info, error) {
 	if w.OwnerName() != workspace.Personal {
-		return nil, errors.New("挂载的工作区不能用独立 worktree")
+		return nil, errors.New("挂载的工作区不能用独立副本")
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
@@ -78,7 +78,7 @@ func (a *App) worktreeBusy(w *workspace.Workspace, name string) bool {
 // checked-out branch.
 func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 	if task.Worktree == nil {
-		return errors.New("这个任务没有独立 worktree")
+		return errors.New("这个任务没在独立副本里跑")
 	}
 	if a.worktreeBusy(w, task.Worktree.Name) {
 		return errors.New("任务还在运行，等它结束后再合并")

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"sync"
@@ -1351,6 +1352,10 @@ func describe(err error) string {
 		return "请选择一个文件夹"
 	case errors.Is(err, alrt.ErrLocalDisabled):
 		return "本地执行已被策略关闭"
+	case errors.Is(err, fs.ErrNotExist):
+		return "它已被移动或删除"
+	case errors.Is(err, fs.ErrPermission):
+		return "Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权"
 	}
 	return fmt.Sprint(err)
 }

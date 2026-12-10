@@ -69,7 +69,7 @@ func (a *App) TaskDiff(ctx context.Context, req mesh.DiffRequest) (*worktree.Dif
 		}
 		wt := a.PanelTaskWorktree(req.Plugin, t.WorkspaceID, t.Worktree)
 		if wt == nil {
-			return nil, errors.New("这个任务没有独立 worktree，看不到 diff")
+			return nil, errors.New("这个任务没在独立副本里跑，没有改动可以对比")
 		}
 		return worktree.DiffWorktree(wt)
 	}
@@ -83,7 +83,7 @@ func (a *App) TaskDiff(ctx context.Context, req mesh.DiffRequest) (*worktree.Dif
 	if a.LayerStatus(req.WorkspaceID, req.TaskID).Layer != nil {
 		return a.LayerDiff(ctx, req.WorkspaceID, req.TaskID)
 	}
-	return nil, errors.New("这个任务没有独立 worktree，看不到 diff")
+	return nil, errors.New("这个任务没在独立副本里跑，没有改动可以对比")
 }
 
 // reviewList is a task's comments, the sent ones marked when their lines

@@ -139,7 +139,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	sess := tk.session
 	running := sess.Running() || tk.starting
-	readOnly := tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
+	readOnly := s.readOnly(tk)
 	as, qs := v.pending(tk)
 	short := endedShort(sess)
 	titleBar(c, pal, func() {
@@ -147,23 +147,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			agentMark(c, id, 20)
 		}
 		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().Font(pal.display).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		switch {
-		case readOnly:
-			statusPill(c, pal, markRest, "只读")
-		case len(as)+len(qs) > 0 || v.waiting(tk):
-			statusPill(c, pal, markWait, "等你"+v.waitWord(tk))
-		case tk.err != "":
-			statusPill(c, pal, markFail, "出错")
-		case running:
-			statusPill(c, pal, markRun, "运行中")
-		case sess.AgentsRunning() > 0:
-			statusPill(c, pal, markRun, "子代理运行中")
-		case short != nil && short.IsError:
-			statusPill(c, pal, markFail, "出错")
-		case short != nil:
-			statusPill(c, pal, markRest, "已停止")
-		case len(sess.Entries) > 0:
-			statusPill(c, pal, markDone, "已完成")
+		// The cards below ask for the answer already: while they are on the
+		// page the title does not say 等你确认 a second time.
+		asked := !readOnly && len(as)+len(qs) > 0
+		if st, ok := s.statusOf(v, tk); ok && !(asked && st.mark == markWait) {
+			statusPill(c, pal, st.mark, st.word)
 		}
 		s.layerPill(c, pal, v, tk)
 		s.permissionPill(c, pal, tk)
@@ -241,7 +229,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 							msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
 						}
 						if readOnly {
-							msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在 dsh 数据目录中。"
+							msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在旧版运行时的数据目录中。"
 						}
 						ui.Text(c, msg).TextColor(t.TextMuted)
 					}

@@ -329,7 +329,11 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		})
 		prefRow(c, pal, "协议", "接口兼容哪家的 API。", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260) })
 	}
-	prefRow(c, pal, "API key", "只存在系统凭据库里。", func() {
+	keyNote := "只存在系统凭据库里。"
+	if custom {
+		keyNote = "只存在系统凭据库里。本地网关不验 key 时可以留空。"
+	}
+	prefRow(c, pal, "API key", keyNote, func() {
 		ui.TextInput(c, &f.key).Password().Grow(1)
 	})
 	if custom {
@@ -341,10 +345,14 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 			ui.TextInput(c, &f.baseURL).Placeholder("https://…").Grow(1)
 		})
 	}
+	missing := f.missing(custom)
 	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		if f.err != "" {
+		switch {
+		case f.err != "":
 			ui.Text(c, f.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
-		} else {
+		case len(missing) > 0:
+			ui.Text(c, "还要填："+strings.Join(missing, "、")).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
+		default:
 			hint := "保存后会向服务获取可用模型，勾选要用的。"
 			if custom || p.Listing == "" {
 				hint = "保存后可以在「管理模型」里添加模型名。"
@@ -354,14 +362,29 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		if flatButton(c, "取消").Clicked() {
 			s.form = credForm{}
 		}
-		ok := strings.TrimSpace(f.label) != "" && strings.TrimSpace(f.key) != ""
-		if custom {
-			ok = ok && strings.TrimSpace(f.baseURL) != "" && strings.TrimSpace(f.model) != ""
-		}
-		if primaryButton(c, "保存", ok) {
+		if primaryButton(c, "保存", len(missing) == 0) {
 			s.addCredential()
 		}
 	})
+}
+
+// missing names the form's empty required fields, in the order shown. A
+// custom endpoint's key is optional: a local gateway may check none.
+func (f *credForm) missing(custom bool) []string {
+	var out []string
+	need := func(v, name string) {
+		if strings.TrimSpace(v) == "" {
+			out = append(out, name)
+		}
+	}
+	need(f.label, "名称")
+	if custom {
+		need(f.baseURL, "接口地址")
+		need(f.model, "模型")
+	} else {
+		need(f.key, "API key")
+	}
+	return out
 }
 
 // modelPicker lists a credential's models to tick: the service's list
@@ -660,7 +683,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	s.worktreeChip(c, pal, v)
 }
 
-// worktreeChip is the composer's 「独立 worktree」 toggle for a new task,
+// worktreeChip is the composer's 「独立副本」 toggle for a new task,
 // greyed with the reason when the workspace cannot grow worktrees.
 func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 	if !v.wtChecked {
@@ -672,11 +695,11 @@ func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	on := v.draftWorktree && v.wtReason == ""
 	wt := ui.Row(c).Key("wt-pick").Height(26).Padding(0, 8, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
-		Focusable().Label("独立 worktree").Shrink(0).Transition(fade)
+		Focusable().Label("独立副本").Shrink(0).Transition(fade)
 	if v.wtReason != "" {
-		wt.Tooltip("不能用独立 worktree：" + v.wtReason)
+		wt.Tooltip("不能用独立副本：" + v.wtReason)
 	} else {
-		wt.Cursor(ui.CursorPointer).Tooltip("在独立的 git worktree 里运行，改动不直接落在工作区")
+		wt.Cursor(ui.CursorPointer).Tooltip("在独立的副本里运行，改动不会直接写进当前文件夹")
 	}
 	if wt.Hovered() && v.wtReason == "" {
 		wt.Background(pal.hover)
@@ -689,7 +712,7 @@ func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 		if on {
 			col = t.Text
 		}
-		ui.Text(c, "独立 worktree").FontSize(12).FontWeight(600).TextColor(col).SingleLine()
+		ui.Text(c, "独立副本").FontSize(12).FontWeight(600).TextColor(col).SingleLine()
 	})
 	if v.wtReason == "" && wt.Clicked() {
 		v.draftWorktree = !v.draftWorktree
@@ -905,7 +928,7 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 		ui.Box(c).Size(14, 14).Radius(7).BorderWidth(2).Shrink(0).BorderConicGradient(ui.ConicGradient{Stops: []ui.GradientStop{
 			{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
 		}})
-		ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, fmt.Sprintf("上下文 %.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted)
 	})
 	return row
 }

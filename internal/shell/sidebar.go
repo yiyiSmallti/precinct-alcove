@@ -400,10 +400,13 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if !sel {
 			txt.TextColor(t.Text.Alpha(0.86))
 		}
+		if s.readOnly(tk) {
+			ui.Text(c, wordReadOnly).FontSize(10.5).TextColor(pal.subtle).Shrink(0)
+		}
 		logo := s.localAgent(tk) != ""
 		switch {
 		case waiting:
-			ui.Text(c, "待"+v.waitWord(tk)).FontSize(11).FontWeight(500).TextColor(pal.waiting).Shrink(0)
+			ui.Text(c, v.waitingStatus(tk).word).FontSize(11).FontWeight(500).TextColor(pal.waiting).Shrink(0)
 		case running && logo:
 			// The logo holds the glyph's place: the state goes here.
 			stateMark(c, pal, markRun)
