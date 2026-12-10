@@ -22,6 +22,10 @@ type filePreviewState struct {
 	url  string
 	dark bool
 	err  string
+	// plugin is set while the file is shown through a plugin's editor.
+	plugin bool
+	// edit is set while the file is being edited here.
+	edit *fileEdit
 }
 
 func (s *Shell) ensurePreviewServer() (*filepreview.Server, error) {
@@ -207,14 +211,18 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 
 // filePreviewBody renders the workspace's built-in file preview in the
 // right column's 文件 panel.
-func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView) {
+func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	fp := s.previewOf(v)
 	if fp == nil {
 		return
 	}
+	if fp.edit != nil {
+		s.fileEditBody(c, pal, v, tk)
+		return
+	}
 	t := c.Theme()
 	// Sync light/dark theme if the user switched appearance while previewing.
-	if fp.dark != t.Dark && fp.err == "" {
+	if !fp.plugin && fp.dark != t.Dark && fp.err == "" {
 		fp.dark = t.Dark
 		wsID, path, dark := v.ws.ID, fp.path, t.Dark
 		go s.reloadFilePreview(wsID, path, dark)
@@ -255,13 +263,30 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView) {
 				path := fp.path
 				go s.openDefault(path)
 			}
+			if ok, _ := s.editableFile(v, tk, fp.meta); ok {
+				if smallButton(c, btnSecondary, "编辑").Tooltip("在预览里编辑这个文件").Clicked() {
+					s.beginEdit(v, tk)
+				}
+			}
 			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
-				if st := s.sideOf(v); st != nil {
-					st.filePreview = nil
+				if !s.askCloseUnsaved(v) {
+					if st := s.sideOf(v); st != nil {
+						st.filePreview = nil
+					}
 				}
 			}
 		})
 
+		if !fp.plugin && officeKind(fp.meta.Kind) {
+			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waiting.Alpha(0.08)).
+				BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Icon(c, icPuzzle).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, "安装或启用 Quire 插件后可以在这里直接编辑这份文档").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine().Ellipsis("…")
+				if smallButton(c, btnPrimary, "用 Quire 插件编辑").Clicked() {
+					s.page, s.prefs.tab = PageSettings, tabPlugins
+				}
+			})
+		}
 		body := ui.Column(c).Grow(1).MinHeight(0)
 		body.Children(func() {
 			switch {

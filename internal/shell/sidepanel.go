@@ -578,7 +578,7 @@ func (s *Shell) sideFiles(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 				}
 			})
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				s.filePreviewBody(c, pal, v)
+				s.filePreviewBody(c, pal, v, tk)
 			})
 		})
 		return
@@ -589,7 +589,7 @@ func (s *Shell) sideFiles(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 		})
 	}, func() {
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-			s.filePreviewBody(c, pal, v)
+			s.filePreviewBody(c, pal, v, tk)
 		})
 	}).Grow(1).MinHeight(0)
 }

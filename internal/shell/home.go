@@ -245,6 +245,9 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 				}
 				s.panels.open[path] = !open
 			} else {
+				if mv := s.views[ws]; mv != nil && s.askUnsaved(mv, path) {
+					return
+				}
 				s.openPath(ws, path)
 			}
 		}
@@ -371,12 +374,20 @@ func absIn(dir, p string) string {
 // the built-in right-hand file preview pane (openFilePreview).
 func (s *Shell) openPath(ws, path string) {
 	go func() {
-		if s.App != nil && s.App.Previews(ws, path) {
-			s.openPreview(ws, path)
+		if s.previews(ws, path) {
+			s.openPluginFile(ws, path)
 			return
 		}
 		s.openFilePreview(ws, path)
 	}()
+}
+
+// previews reports whether a plugin previews a workspace file.
+func (s *Shell) previews(ws, path string) bool {
+	if s.Previews != nil {
+		return s.Previews(ws, path)
+	}
+	return s.App != nil && s.App.Previews(ws, path)
 }
 
 // openDefault opens a file with its default application.

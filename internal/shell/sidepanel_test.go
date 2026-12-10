@@ -302,6 +302,31 @@ func TestSidePanelScreens(t *testing.T) {
 		s.sideOf(v).width = 560
 		s.mu.Unlock()
 		shot("side-panel-tabs")
+
+		// 文件: the tree beside a code file.
+		openTreeFile(t, tt, "summarize.py")
+		until(t, tt, s, func() bool { return s.previewOf(v) != nil && filepath.Base(s.previewOf(v).path) == "summarize.py" })
+		shot("side-panel-files")
+
+		// Office: a .docx with no plugin installed.
+		if err := os.WriteFile(filepath.Join(v.ws.Dir, "报告.docx"), []byte("PK"), 0o644); err == nil {
+			s.mu.Lock()
+			s.panels.dirs = nil
+			s.mu.Unlock()
+			openTreeFile(t, tt, "报告.docx")
+			until(t, tt, s, func() bool { return s.previewOf(v) != nil && filepath.Base(s.previewOf(v).path) == "报告.docx" })
+			shot("side-panel-office")
+		}
+
+		// Edit: the code file in the editor, with an unsaved change.
+		openTreeFile(t, tt, "summarize.py")
+		until(t, tt, s, func() bool { return s.previewOf(v) != nil && filepath.Base(s.previewOf(v).path) == "summarize.py" })
+		tt.Frame()
+		if err := tt.Click("编辑"); err == nil {
+			tt.Type("\nx = 1\n")
+			shot("side-panel-edit")
+		}
+
 		tt.SetSize(900, 800)
 		s.mu.Lock()
 		s.sideOf(v).show(sideContext)
