@@ -1,5 +1,12 @@
 package shell
 
+// The 「MCP」 page: the servers the plugins here declare and the ones the
+// user adds, one of them open beside the list. A server reaches a task
+// through ALCOVE_MCP_CONFIG, written for each launch, so a change on this
+// page is in effect from the next task on; a running task keeps the servers
+// it started with. Values that look like credentials are kept in the system
+// credential store, never in mcp.json, and are shown masked.
+
 import (
 	"context"
 	"fmt"
@@ -11,27 +18,26 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
-// The MCP settings (设置 › MCP 服务): the servers plugins declare, and the
-// ones the user adds, stdio or HTTP. A server reaches a task through
-// ALCOVE_MCP_CONFIG, which is written for each launch, so a change here is
-// in effect from the next task on; a running task keeps the servers it
-// started with. Values that look like credentials are kept in the system
-// credential store (App.SetMCPSecret's side), never in mcp.json.
+const pageMCP = "mcp"
 
-// mcpState is the MCP settings' own state.
+// mcpState is the MCP page's own state.
 type mcpState struct {
 	list    []app.MCPServer
 	loaded  bool
 	loading bool
 	err     string
 
-	results map[string]app.MCPTest // by server key
+	query string // the search field
+	sel   string // the server shown, by mcpServerKey
+
+	results map[string]app.MCPTest // by server key, the last test of each
 	testing map[string]bool
 
 	form     *mcpForm
-	import_  bool
+	pasting  bool
 	paste    string
 	pasteErr string
+	confirm  string // the server whose delete waits for a second click
 }
 
 // mcpForm is a server being added or changed.
@@ -65,74 +71,10 @@ func mcpServerKey(v app.MCPServer) string {
 	return v.Plugin + "|" + v.Name
 }
 
-// mcpSettings is the MCP tab of the settings.
-func (s *Shell) mcpSettings(c *ui.Context, pal *palette) {
-	t := c.Theme()
+// openMCP shows the MCP page.
+func (s *Shell) openMCP() {
+	s.page = pageMCP
 	s.ensureMCP()
-	st := &s.mcp
-	ws := s.curWorkspaceName()
-	ui.Column(c).Gap(6).Padding(0, 2).Children(func() {
-		ui.Text(c, "插件带来的和你在「"+ws+"」里加的服务，都会给这个工作区的任务用；改动从下一个任务开始生效。").FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.5)
-		ui.Text(c, "带 token、key 之类的值存在系统钥匙串里，不写进配置文件。").FontSize(12).TextColor(pal.subtle)
-	})
-	if st.err != "" {
-		errorNote(c, st.err)
-	}
-	if st.loading && !st.loaded {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 2).Children(func() {
-			ui.Spinner(c)
-			ui.Text(c, "正在读取服务…").FontSize(12.5).TextColor(t.TextMuted)
-		})
-		return
-	}
-	var plugin, mine []app.MCPServer
-	for _, v := range st.list {
-		if v.Plugin != "" {
-			plugin = append(plugin, v)
-		} else {
-			mine = append(mine, v)
-		}
-	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(6, 0).Children(func() {
-		ui.Spacer(c)
-		if smallButton(c, btnSecondary, "从 JSON 导入").Clicked() {
-			st.import_, st.paste, st.pasteErr = true, "", ""
-		}
-		if smallButton(c, btnPrimary, "添加服务").Clicked() {
-			s.openMCPForm(nil)
-		}
-	})
-	if len(mine) == 0 && len(plugin) == 0 {
-		emptyState(c, icPuzzle, t.Accent, "还没有 MCP 服务", "MCP 服务给任务里加工具：自己加一个，或粘一段 mcpServers 的 JSON 配置进来。", func() {
-			if button(c, btnPrimary, "添加服务").Clicked() {
-				s.openMCPForm(nil)
-			}
-		})
-	}
-	if len(mine) > 0 {
-		settingsGroup(c, pal, "你加的 · "+fmt.Sprint(len(mine)), func() {
-			for _, v := range mine {
-				s.mcpRow(c, pal, v)
-			}
-		})
-	}
-	if len(plugin) > 0 {
-		settingsGroup(c, pal, "插件带来的 · "+fmt.Sprint(len(plugin)), func() {
-			for _, v := range plugin {
-				s.mcpRow(c, pal, v)
-			}
-		})
-	}
-	s.mcpFormDialog(c, pal)
-	s.mcpImportDialog(c, pal)
-}
-
-// curWorkspaceName is the workspace the settings' MCP tab speaks of.
-func (s *Shell) curWorkspaceName() string {
-	if w := s.find(s.curWS); w != nil {
-		return w.Name
-	}
-	return "当前工作区"
 }
 
 // ensureMCP reads the servers once per visit and after a change.
@@ -159,6 +101,9 @@ func (s *Shell) loadMCP() {
 			}
 			s.mcp.err = ""
 			s.mcp.list = list
+			if s.mcp.sel != "" && !s.hasMCPServer(s.mcp.sel) {
+				s.mcp.sel = ""
+			}
 		})
 	}()
 }
@@ -168,97 +113,387 @@ func (s *Shell) refreshMCP() {
 	s.loadMCP()
 }
 
-// mcpRow is one server: what it is, how it went last time, and what can be
-// done with it.
-func (s *Shell) mcpRow(c *ui.Context, pal *palette, v app.MCPServer) {
+// hasMCPServer reports whether the server of key is in the list just read.
+func (s *Shell) hasMCPServer(key string) bool {
+	for _, v := range s.mcp.list {
+		if mcpServerKey(v) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpView is the page: the list at the left, the chosen server's connection
+// at the right.
+func (s *Shell) mcpView(c *ui.Context, pal *palette) {
+	s.ensureMCP()
+	st := &s.mcp
+	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		s.mcpList(c, pal)
+		s.mcpDetail(c, pal)
+	})
+	_ = st
+	s.mcpFormDialog(c, pal)
+	s.mcpPasteDialog(c, pal)
+}
+
+// mcpList is the left column: the servers by who declared them, searched.
+func (s *Shell) mcpList(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	st := &s.mcp
-	key := mcpServerKey(v)
-	ui.Column(c).Key("mcp:"+key).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			m := markRest
-			word := "还没试过"
-			res, tried := st.results[key]
-			switch {
-			case st.testing[key]:
-				m, word = markRun, "正在连接…"
-			case tried && res.OK:
-				m, word = markDone, fmt.Sprintf("已连接 · %d 个工具", len(res.Tools))
-			case tried:
-				m, word = markFail, "出错"
+	q := strings.ToLower(strings.TrimSpace(st.query))
+	shown := make([]app.MCPServer, 0, len(st.list))
+	for _, v := range st.list {
+		if q != "" && !strings.Contains(strings.ToLower(v.Name+" "+v.Plugin), q) {
+			continue
+		}
+		shown = append(shown, v)
+	}
+	ui.Column(c).Width(320).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(52).Padding(0, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Icon(c, icPuzzle).Size(15, 15).TextColor(t.TextMuted)
+			ui.Text(c, "MCP").Bold().FontSize(14).Grow(1)
+			if smallButton(c, btnGhost, "粘贴 JSON").Clicked() {
+				st.pasting, st.paste, st.pasteErr = true, "", ""
 			}
-			ui.Row(c).Width(14).Shrink(0).Justify(ui.Center).Children(func() {
-				if st.testing[key] {
-					ui.Spinner(c).Size(12, 12)
-				} else {
-					stateMark(c, pal, m)
-				}
+			if smallButton(c, btnPrimary, "添加").Clicked() {
+				s.openMCPForm(nil)
+			}
+		})
+		ui.Row(c).Padding(10, 12, 8).Children(func() {
+			ui.SearchField(c, &st.query).Label("搜索服务").Grow(1)
+		})
+		if st.err != "" {
+			ui.Row(c).Padding(4, 12).Children(func() { errorNote(c, st.err) })
+			return
+		}
+		if st.loading && !st.loaded {
+			ui.Row(c).Padding(14, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Spinner(c)
+				ui.Text(c, "正在读取服务…").FontSize(12.5).TextColor(t.TextMuted)
 			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, v.Name).FontSize(13).FontWeight(500).SingleLine()
-					tag(c, pal, map[bool]string{true: "HTTP", false: "stdio"}[v.Type == app.MCPHTTP])
+			return
+		}
+		if len(shown) == 0 {
+			ui.Column(c).Padding(20, 16).Gap(6).Children(func() {
+				title := "还没有 MCP 服务"
+				if q != "" {
+					title = "没有找到「" + strings.TrimSpace(st.query) + "」"
+				}
+				ui.Text(c, title).FontSize(13).TextColor(t.TextMuted)
+				ui.Text(c, "MCP 服务给任务里加工具：自己加一个，或粘一段 mcpServers 配置进来。").FontSize(12).TextColor(pal.subtle).LineHeight(1.5)
+			})
+			return
+		}
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(6, 8, 12).Gap(1).Children(func() {
+				group := "\x00"
+				for _, v := range shown {
+					g := "我添加的"
 					if v.Plugin != "" {
-						tag(c, pal, displayName(v.Plugin))
+						g = "插件声明的"
 					}
-					if !v.Enabled {
-						tag(c, pal, "已停用")
+					if g != group {
+						sectionLabel(c, g+" · "+fmt.Sprint(countMCPGroup(shown, g)))
+						group = g
 					}
-				})
-				line := word
-				if len(res.Tools) > 0 && res.OK {
-					line = fmt.Sprintf("已连接 · %d 个工具：%s", len(res.Tools), strings.Join(clipList(res.Tools, 4), "、"))
-				}
-				if tried && !res.OK && res.Reason != "" {
-					line = "出错：" + res.Reason
-				}
-				col := t.TextMuted
-				if tried && !res.OK {
-					col = t.Danger
-				}
-				ui.Text(c, line).FontSize(11.5).TextColor(col).SingleLine().Ellipsis("…")
-			})
-			ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
-				if smallUsableButton(c, btnSecondary, "测试连接", !st.testing[key]).Label("测试 "+v.Name).Clicked() && !st.testing[key] {
-					s.testMCP(v)
-				}
-				if v.Plugin == "" {
-					if smallButton(c, btnGhost, "编辑").Label("编辑 " + v.Name).Clicked() {
-						s.openMCPForm(&v)
+					if s.mcpRow(c, pal, v, st.sel == mcpServerKey(v)) {
+						st.sel = mcpServerKey(v)
 					}
-					if removalButtonIf(c, "删除", true).Label("删除 " + v.Name).Clicked() {
-						s.deleteMCP(v)
-					}
-				}
-				on := v.Enabled
-				sw := toggle(c, &on).Label("在" + s.curWorkspaceName() + "里启用 " + v.Name)
-				sw.Tooltip("在「" + s.curWorkspaceName() + "」里启用")
-				if on != v.Enabled {
-					s.setMCPEnabled(v, on)
 				}
 			})
 		})
-		// What the server runs, as a line one can copy.
-		detail := v.Command
-		if len(v.Args) > 0 {
-			detail += " " + strings.Join(v.Args, " ")
+	})
+}
+
+// countMCPGroup is how many of shown are of group.
+func countMCPGroup(shown []app.MCPServer, group string) int {
+	n := 0
+	for _, v := range shown {
+		if (v.Plugin != "") == (group != "我添加的") {
+			n++
 		}
-		if v.Type == app.MCPHTTP {
-			detail = v.URL
+	}
+	return n
+}
+
+// mcpRow is one server in the list: its state, its name, what it is; it
+// reports a click.
+func (s *Shell) mcpRow(c *ui.Context, pal *palette, v app.MCPServer, sel bool) bool {
+	t := c.Theme()
+	st := &s.mcp
+	key := mcpServerKey(v)
+	res, tried := st.results[key]
+	r := ui.Row(c).Key("mcp:"+key).Height(46).Padding(6, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label(v.Name).Transition(fade)
+	if sel {
+		r.Background(pal.selected)
+	} else if r.Hovered() {
+		r.Background(pal.hover)
+	}
+	r.Children(func() {
+		ui.Row(c).Width(14).Shrink(0).Justify(ui.Center).Children(func() {
+			switch {
+			case st.testing[key]:
+				ui.Spinner(c).Size(11, 11)
+			case tried && res.OK:
+				stateMark(c, pal, markDone)
+			case tried:
+				stateMark(c, pal, markFail)
+			case !v.Enabled:
+				stateMark(c, pal, markRest)
+			default:
+				dot(c, pal.subtle)
+			}
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, v.Name).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if v.Plugin != "" {
+					tag(c, pal, "只读")
+				}
+			})
+			ui.Text(c, mcpSubtitle(v, res, tried, st.testing[key])).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+		})
+		if !v.Enabled {
+			tag(c, pal, "停用")
+		} else if tried && !res.OK {
+			ui.Text(c, "出错").FontSize(11).TextColor(t.Danger).Shrink(0)
 		}
-		if detail != "" {
-			ui.Text(c, detail).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Selectable().Padding(0, 0, 0, 26)
+	})
+	return r.Clicked()
+}
+
+// mcpSubtitle is a row's second line: what it is, and how it went.
+func mcpSubtitle(v app.MCPServer, res app.MCPTest, tried, testing bool) string {
+	kind := "stdio"
+	if v.Type == app.MCPHTTP {
+		kind = "HTTP"
+	}
+	if v.Plugin != "" {
+		kind = displayName(v.Plugin) + " · " + kind
+	}
+	switch {
+	case testing:
+		return kind + " · 正在连接…"
+	case tried && res.OK:
+		return fmt.Sprintf("%s · %d 个工具", kind, len(res.Tools))
+	case tried:
+		return kind + " · 出错：" + clipText(res.Reason, 40)
+	}
+	return kind
+}
+
+func clipText(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// mcpDetail is the right column: the chosen server's connection, its secrets
+// masked, and its tools.
+func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	st := &s.mcp
+	var v *app.MCPServer
+	for i := range st.list {
+		if mcpServerKey(st.list[i]) == st.sel {
+			v = &st.list[i]
+		}
+	}
+	if v == nil {
+		ui.Column(c).Grow(1).Basis(0).Children(func() {
+			emptyState(c, icPuzzle, t.Accent, "选一个 MCP 服务", "左边列出插件声明的和你在「"+s.curWorkspaceName()+"」里加的服务；点开一个可以测试连接、改它，或停用它。", func() {
+				if button(c, btnPrimary, "添加服务").Clicked() {
+					s.openMCPForm(nil)
+				}
+			})
+		})
+		return
+	}
+	res, tried := st.results[mcpServerKey(*v)]
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		s.mcpHeader(c, pal, *v)
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(20, 24, 40).MaxWidth(760).Gap(16).Children(func() {
+				// How it went the last time it was tried.
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+					switch {
+					case st.testing[mcpServerKey(*v)]:
+						ui.Spinner(c)
+						ui.Text(c, "正在连接…").FontSize(12.5).TextColor(t.TextMuted)
+					case tried && res.OK:
+						ui.Text(c, "已连接").FontSize(12.5).FontWeight(500).TextColor(tagInk(t, pal, pal.done))
+						ui.Text(c, fmt.Sprintf("· %d 个工具", len(res.Tools))).FontSize(12.5).TextColor(t.TextMuted)
+					case tried:
+						ui.Text(c, "出错").FontSize(12.5).FontWeight(500).TextColor(t.Danger)
+						ui.Text(c, "· "+res.Reason).FontSize(12.5).TextColor(t.TextMuted).Shrink(1).MinWidth(0)
+					default:
+						ui.Text(c, "还没试过：点「测试连接」起一次服务，看它列出哪些工具。").FontSize(12.5).TextColor(t.TextMuted)
+					}
+				})
+				settingsGroup(c, pal, "连接", func() {
+					mcpInfoRow(c, pal, "类型", map[bool]string{true: "HTTP", false: "stdio"}[v.Type == app.MCPHTTP])
+					if v.Plugin != "" {
+						mcpInfoRow(c, pal, "声明它的插件", displayName(v.Plugin))
+					} else if v.Type == app.MCPHTTP {
+						mcpInfoRow(c, pal, "地址", v.URL)
+					} else {
+						line := v.Command
+						if len(v.Args) > 0 {
+							line += " " + strings.Join(v.Args, " ")
+						}
+						mcpInfoRow(c, pal, "命令", line)
+					}
+					for _, kv := range v.Env {
+						s.mcpVarLine(c, pal, kv)
+					}
+					for _, kv := range v.Headers {
+						s.mcpVarLine(c, pal, kv)
+					}
+					prefRow(c, pal, "启用的工作区", "", func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							on := v.Enabled
+							ui.Text(c, s.curWorkspaceName()).FontSize(13).Grow(1)
+							toggle(c, &on).Label("在" + s.curWorkspaceName() + "里启用 " + v.Name)
+							if on != v.Enabled {
+								s.setMCPEnabled(*v, on)
+							}
+						})
+					})
+				})
+				settingsGroup(c, pal, mcpToolsTitle(*v, res, tried, st.testing[mcpServerKey(*v)]), func() {
+					if !tried || !res.OK || len(res.Tools) == 0 {
+						ui.Row(c).Padding(14, 16).Children(func() {
+							ui.Text(c, "测试连接后这里列出这个服务给任务的工具。").FontSize(12.5).TextColor(t.TextMuted)
+						})
+						return
+					}
+					ui.Row(c).Padding(12, 16).Gap(6).Wrap().Children(func() {
+						for i, name := range res.Tools {
+							if i >= 20 {
+								ui.Text(c, fmt.Sprintf("另 %d 个", len(res.Tools)-i)).FontSize(11.5).TextColor(pal.subtle)
+								break
+							}
+							ui.Text(c, name).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Padding(2, 7).Radius(radS).Border(1, pal.hairline)
+						}
+					})
+				})
+				if v.Plugin == "" {
+					ui.Text(c, "stdio 填命令、参数、环境变量；HTTP 填地址和请求头。名字带 KEY、SECRET、TOKEN 的值和 Authorization 只存钥匙串。").FontSize(12).TextColor(pal.subtle).LineHeight(1.5)
+				} else {
+					ui.Text(c, "这个服务由插件声明，内容跟随插件；可以停用，不能在这里改。").FontSize(12).TextColor(pal.subtle).LineHeight(1.5)
+				}
+			})
+		})
+	})
+}
+
+// mcpToolsTitle is the tools group's title, with what is known of them.
+func mcpToolsTitle(v app.MCPServer, res app.MCPTest, tried, testing bool) string {
+	if testing || !tried || !res.OK {
+		return "工具"
+	}
+	return fmt.Sprintf("工具 · %d", len(res.Tools))
+}
+
+// mcpInfoRow is one line of the connection card: a label and its value, the
+// value in the code font when it is a command or an address.
+func mcpInfoRow(c *ui.Context, pal *palette, label, value string) {
+	t := c.Theme()
+	mono := strings.HasPrefix(value, "http") || strings.Contains(value, " ") || strings.HasPrefix(value, "/")
+	ui.Row(c).Padding(12, 16).Gap(24).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Width(180).Shrink(0).Padding(2, 0, 0).Children(func() {
+			ui.Text(c, label).FontSize(13)
+		})
+		txt := ui.Text(c, value).FontSize(12.5).Selectable().Grow(1).MinWidth(0)
+		if mono {
+			txt.Font(pal.mono).FontSize(12)
+		} else {
+			txt.TextColor(t.Text)
 		}
 	})
 }
 
-// clipList is list as a line, cut after n items.
-func clipList(list []string, n int) []string {
-	if len(list) <= n {
-		return list
+// mcpVarLine is one environment variable or header of the connection card:
+// a secret's value is masked, with where it is kept beside it.
+func (s *Shell) mcpVarLine(c *ui.Context, pal *palette, kv app.MCPVar) {
+	t := c.Theme()
+	ui.Row(c).Padding(12, 16).Gap(24).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Width(180).Shrink(0).Children(func() {
+			ui.Text(c, kv.Key).FontSize(13).SingleLine().Ellipsis("…")
+		})
+		if kv.Secret {
+			ui.Text(c, "••••••••").FontSize(12.5).Font(pal.mono).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, "在钥匙串").FontSize(11.5).TextColor(pal.subtle).Grow(1)
+			return
+		}
+		ui.Text(c, kv.Value).FontSize(12.5).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Selectable()
+	})
+}
+
+// mcpHeader is the server's name and what can be done with it.
+func (s *Shell) mcpHeader(c *ui.Context, pal *palette, v app.MCPServer) {
+	st := &s.mcp
+	crumb := "我添加的 · " + s.curWorkspaceName()
+	if v.Plugin != "" {
+		crumb = "插件声明的 · " + displayName(v.Plugin)
 	}
-	out := append([]string(nil), list[:n]...)
-	return append(out, fmt.Sprintf("等 %d 个", len(list)))
+	ui.Column(c).Shrink(0).Gap(10).Padding(20, 24, 14).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				ui.Text(c, crumb).FontSize(11.5).TextColor(pal.subtle)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					display(c, pal, v.Name, 22)
+					tag(c, pal, map[bool]string{true: "HTTP", false: "stdio"}[v.Type == app.MCPHTTP])
+					if !v.Enabled {
+						tag(c, pal, "已停用")
+					}
+				})
+			})
+			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
+				key := mcpServerKey(v)
+				if smallUsableButton(c, btnSecondary, "测试连接", !st.testing[key]).Label("测试 "+v.Name).Clicked() && !st.testing[key] {
+					s.testMCP(v)
+				}
+				if v.Plugin == "" {
+					if smallButton(c, btnSecondary, "编辑").Label("编辑 " + v.Name).Clicked() {
+						s.openMCPForm(&v)
+					}
+					s.mcpMoreMenu(c, pal, v)
+				}
+			})
+		})
+	})
+}
+
+// curWorkspaceName is the workspace the pages speak of: 技能 scope, MCP
+// servers turned on or off, and what a change takes effect for.
+func (s *Shell) curWorkspaceName() string {
+	if w := s.find(s.curWS); w != nil {
+		return w.Name
+	}
+	return "当前工作区"
+}
+
+// mcpMoreMenu is 更多: 删除, asking once more before the server goes.
+func (s *Shell) mcpMoreMenu(c *ui.Context, pal *palette, v app.MCPServer) {
+	st := &s.mcp
+	if st.confirm == v.Name {
+		if smallButton(c, btnSecondary, "不删").Clicked() {
+			st.confirm = ""
+		}
+		if smallButton(c, btnDanger, "确认删除").Label("确认删除服务 " + v.Name).Clicked() {
+			st.confirm = ""
+			s.deleteMCP(v)
+		}
+		return
+	}
+	iconButton(c, pal, icMore, "更多", false).PopoverMenuButton(func(m *ui.Menu) {
+		if m.Item("删除服务…").Chosen() {
+			st.confirm = v.Name
+		}
+	})
 }
 
 // testMCP runs the server once and lists its tools.
@@ -309,6 +544,9 @@ func (s *Shell) deleteMCP(v app.MCPServer) {
 				s.notice = "没能删除这个服务：" + describe(err)
 				return
 			}
+			if s.mcp.sel == name {
+				s.mcp.sel = ""
+			}
 			s.refreshMCP()
 		})
 	}()
@@ -357,7 +595,7 @@ func (s *Shell) mcpFormDialog(c *ui.Context, pal *palette) {
 			ui.Column(c).Padding(0, 20, 12).Gap(12).Children(func() {
 				ui.Column(c).Gap(5).Children(func() {
 					ui.Text(c, "名字").FontSize(12).TextColor(t.TextMuted)
-					textField(c, pal, &f.name, btnM, f.editing == "" || !f.busy).Label("服务名").Placeholder("github").Disabled(f.editing != "")
+					textField(c, pal, &f.name, btnM, !f.busy).Label("服务名").Placeholder("github").Disabled(f.editing != "")
 				})
 				ui.Column(c).Gap(5).Children(func() {
 					ui.Text(c, "类型").FontSize(12).TextColor(t.TextMuted)
@@ -497,7 +735,7 @@ func (s *Shell) saveMCPForm() {
 				f.err = mcpSaveError(err)
 				return
 			}
-			s.mcp.form = nil
+			s.mcp.form, s.mcp.sel = nil, v.Name
 			s.refreshMCP()
 		})
 	}()
@@ -517,22 +755,22 @@ func mcpSaveError(err error) string {
 	return describe(err)
 }
 
-// mcpImportDialog pastes an mcpServers document in.
-func (s *Shell) mcpImportDialog(c *ui.Context, pal *palette) {
+// mcpPasteDialog pastes an mcpServers document in.
+func (s *Shell) mcpPasteDialog(c *ui.Context, pal *palette) {
 	st := &s.mcp
-	if !st.import_ {
+	if !st.pasting {
 		return
 	}
 	t := c.Theme()
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
-		panel.Key("mcp-import").Width(560).MaxWidthPercent(92).Radius(14).
+		panel.Key("mcp-paste").Width(560).MaxWidthPercent(92).Radius(14).
 			Background(pal.content).Border(1, pal.hairline).
-			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label("从 JSON 导入")
+			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label("粘贴 mcpServers")
 		ui.Column(c).Padding(18, 20, 14).Gap(10).Children(func() {
-			ui.Text(c, "从 JSON 导入").Font(pal.display).FontSize(17).FontWeight(600)
-			ui.Text(c, "粘一段 mcpServers 的配置，例如别的 MCP 客户端里的那段。").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, "粘贴一段 mcpServers 配置").Font(pal.display).FontSize(17).FontWeight(600)
+			ui.Text(c, "别的 MCP 客户端里的那段就成；名字带 KEY、SECRET、TOKEN 的值会存进钥匙串。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 			areaField(c, pal, &st.paste, btnM, true).Label("mcpServers JSON").Lines(10, 12)
 			if st.pasteErr != "" {
 				errorNote(c, st.pasteErr)
@@ -540,7 +778,7 @@ func (s *Shell) mcpImportDialog(c *ui.Context, pal *palette) {
 		})
 		ui.Row(c).Gap(8).Padding(12, 20).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			if usableButton(c, btnSecondary, "取消", true).Clicked() {
-				st.import_ = false
+				st.pasting = false
 			}
 			if usableButton(c, btnPrimary, "导入", true).Clicked() {
 				s.importMCP()
@@ -548,7 +786,7 @@ func (s *Shell) mcpImportDialog(c *ui.Context, pal *palette) {
 		})
 	})
 	if !open {
-		st.import_ = false
+		st.pasting = false
 	}
 }
 
@@ -564,7 +802,10 @@ func (s *Shell) importMCP() {
 				st.pasteErr = describe(err)
 				return
 			}
-			st.import_ = false
+			st.pasting = false
+			if len(added) > 0 {
+				st.sel = added[0]
+			}
 			s.notice = fmt.Sprintf("导入好了：%s", strings.Join(added, "、"))
 			s.refreshMCP()
 		})

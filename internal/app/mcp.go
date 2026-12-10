@@ -864,3 +864,44 @@ func (a *App) ForgetMCPProbe(plugin, name string) {
 func (a *App) MCPConfigFor(prof, cwd string) (string, error) {
 	return a.pluginMCPConfig(prof, cwd, false)
 }
+
+// botWorkspaceID is the workspace a bot's skills and MCP servers are read
+// for: the one of its most recent task, so that a bot's settings show what
+// its next task there would get. "" reads the personal context alone.
+func (a *App) botWorkspaceID(botID string) string {
+	if botID == "" || a.Tasks == nil {
+		return ""
+	}
+	all, err := a.workspaces()
+	if err != nil {
+		return ""
+	}
+	best, bestAt := "", time.Time{}
+	for _, w := range all {
+		list, err := a.Tasks.List(w.ID)
+		if err != nil {
+			continue
+		}
+		for _, t := range list {
+			if t.Source != botID || !t.UpdatedAt.After(bestAt) {
+				continue
+			}
+			best, bestAt = w.ID, t.UpdatedAt
+		}
+	}
+	return best
+}
+
+// BotSkills are the skills a bot can use, for its settings page: the ones
+// of the workspace of its latest task, and the personal context's. Each
+// says whether it is enabled; a bot has no switches of its own yet, so this
+// is the workspace's answer (bots.go's 技能 row).
+func (a *App) BotSkills(botID string) ([]Skill, error) {
+	return a.Skills(a.botWorkspaceID(botID))
+}
+
+// BotMCPServers are the MCP servers a bot's next task would get, for its
+// settings page (the 住处 and MCP rows there).
+func (a *App) BotMCPServers(botID string) ([]MCPServer, error) {
+	return a.MCPServers(a.botWorkspaceID(botID))
+}

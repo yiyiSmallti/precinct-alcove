@@ -52,6 +52,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.tasksView(c, pal) })
 		case s.page == pageSkills:
 			s.onSheet(c, pal, func() { s.skillsView(c, pal) })
+		case s.page == pageMCP:
+			s.onSheet(c, pal, func() { s.mcpView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
 			s.onSheet(c, pal, func() { s.pluginView(c, pal, strings.TrimPrefix(s.page, pagePlugin)) })
 		case strings.HasPrefix(s.page, pageView):

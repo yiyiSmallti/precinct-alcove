@@ -89,6 +89,12 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}) {
 			s.openSkills()
 		}
+		if listRow(c, pal, pageMCP, "MCP", s.page == pageMCP, func() {
+			ui.Icon(c, icPuzzle).Size(15, 15).TextColor(t.TextMuted)
+			ui.Text(c, "MCP").FontSize(13).Grow(1)
+		}) {
+			s.openMCP()
+		}
 		for _, n := range s.pluginNav() {
 			unread := 0
 			if p, ok := strings.CutPrefix(n.page, pageInbox); ok {

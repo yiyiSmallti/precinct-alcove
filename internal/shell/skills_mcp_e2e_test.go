@@ -98,10 +98,10 @@ func TestSkillsPage(t *testing.T) {
 	until(t, tt, s, func() bool { return hasName(runtimeSkillNames(s, ws.ID), "quarter-report") })
 }
 
-// TestMCPSettingsPage: a stdio server added on 设置 › MCP 服务 is tested
-// there, then in the next task's configuration with its secret, while the
-// file dug up on disk has no secret in it.
-func TestMCPSettingsPage(t *testing.T) {
+// TestMCPPage: a stdio server added on the MCP page is tested there, then in
+// the next task's configuration with its secret, while the file dug up on
+// disk has no secret in it.
+func TestMCPPage(t *testing.T) {
 	s, tt := newShell(t)
 	dir := t.TempDir()
 	ws, err := s.App.Workspaces.Create("项目", dir)
@@ -111,12 +111,13 @@ func TestMCPSettingsPage(t *testing.T) {
 	s.reload()
 	s.mu.Lock()
 	s.focus(ws.ID)
-	s.page, s.prefs.tab = PageSettings, tabMCP
+	s.page = pageMCP
 	s.mu.Unlock()
+	s.ensureMCP()
 	tt.Frame()
 
-	if err := tt.Click("添加服务"); err != nil {
-		t.Fatalf("no 添加服务: %v (%v)", err, tt.Texts())
+	if err := tt.Click("添加"); err != nil {
+		t.Fatalf("no 添加: %v (%v)", err, tt.Texts())
 	}
 	tt.Frame()
 	s.mu.Lock()
@@ -158,17 +159,15 @@ func TestMCPSettingsPage(t *testing.T) {
 	if len(res.Tools) != 2 {
 		t.Fatalf("tools: %v", res.Tools)
 	}
+	until(t, tt, s, func() bool { return s.mcp.sel == "echo" })
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	echo := ""
-	for _, line := range tt.Texts() {
-		if strings.Contains(line, "已连接") {
-			echo = line
-		}
+	if !tt.HasText("已连接") || !tt.HasText("工具 · 2") {
+		t.Errorf("the page does not say what it found: %v", tt.Texts())
 	}
-	if !strings.Contains(echo, "2 个工具") {
-		t.Errorf("the row does not say what it found: %v", tt.Texts())
+	if !tt.HasText("shout") {
+		t.Errorf("the tools are not listed: %v", tt.Texts())
 	}
 
 	// The next task's configuration has the server and its secret.

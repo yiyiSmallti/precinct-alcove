@@ -65,10 +65,10 @@ func TestSkillsMCPScreens(t *testing.T) {
 		until(t, tt, s, func() bool { return s.skills.text != "" && len(s.skills.files) > 0 })
 		shot("skills-detail")
 
-		// MCP 服务: plugin-declared and the user's, one tested and one that
-		// failed.
+		// The MCP page: the user's servers and the plugins', one tested and
+		// one that failed, one open beside them.
 		s.mu.Lock()
-		s.page, s.prefs.tab = PageSettings, tabMCP
+		s.page = pageMCP
 		s.mu.Unlock()
 		s.ensureMCP()
 		until(t, tt, s, func() bool { return s.mcp.loaded && len(s.mcp.list) > 0 })
@@ -77,6 +77,7 @@ func TestSkillsMCPScreens(t *testing.T) {
 			"github": {OK: true, Tools: []string{"create_issue", "get_pull_request", "search_code"}},
 			"remote": {Reason: "服务回了 401 Unauthorized"},
 		}
+		s.mcp.sel = "github"
 		s.mu.Unlock()
 		shot("mcp-servers")
 
