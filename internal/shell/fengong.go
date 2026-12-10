@@ -40,14 +40,15 @@ func subagents(tk *taskView) []*events.Entry {
 // subagentWait is what a subagent waits on the user for, "" when it waits on
 // nothing: its own session's approval or question.
 func (v *wsView) subagentWait(id string) string {
-	for _, a := range v.approvals {
-		if !a.answered && a.req.SessionID == id {
-			return "等你确认"
-		}
-	}
-	for _, q := range v.questions {
-		if !q.answered && q.req.SessionID == id {
-			return "等你回答"
+	return v.asks(id)
+}
+
+// agentWait is what a task's subagents wait on the user for, "" when none of
+// them does: the task itself may be at work still.
+func (v *wsView) agentWait(t *taskView) string {
+	for _, e := range subagents(t) {
+		if w := v.asks(e.Agent); w != "" {
+			return w
 		}
 	}
 	return ""
@@ -373,20 +374,51 @@ func (s *Shell) fengongCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 }
 
 // fengongOpen opens a subagent's card on the rail, or closes it, and brings
-// it into view: the rail opens over the page when the window has no room for
-// it beside the conversation.
+// it into view.
 func (s *Shell) fengongOpen(c *ui.Context, v *wsView, tk *taskView, key string) {
 	if tk.fengong == nil {
 		tk.fengong = map[string]bool{}
 	}
-	open := !tk.fengong[key]
-	tk.fengong[key] = open
-	if !open {
+	if tk.fengong[key] {
+		tk.fengong[key] = false
 		return
 	}
+	s.fengongShow(c, v, tk, key)
+}
+
+// fengongShow opens a subagent's card on the rail, whatever it was, and
+// brings it into view: the way to it from a request the subagent makes. The
+// rail opens over the page when the window has no room for it beside the
+// conversation.
+func (s *Shell) fengongShow(c *ui.Context, v *wsView, tk *taskView, key string) {
+	if tk.fengong == nil {
+		tk.fengong = map[string]bool{}
+	}
+	tk.fengong[key] = true
 	tk.fengongReveal = key
 	if !s.fengongInline(c, v, tk) {
 		tk.fengongFloat = true
+	}
+}
+
+// agentSource is a request's provenance when a subagent made it: the task
+// that subagent was given, as the rail's card reads, and a click that opens
+// the card there. It draws nothing for a task's own request.
+func (s *Shell) agentSource(c *ui.Context, pal *palette, v *wsView, sid string) {
+	tk, agent, ok := v.owner(sid)
+	if !ok || agent == nil {
+		return
+	}
+	t := c.Theme()
+	label := "子代理 · " + agentTask(*agent)
+	row := ui.Row(c).Key("from:" + agent.Key).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
+	row.Children(func() {
+		ui.Icon(c, icBranch).Size(12, 12).TextColor(t.TextMuted)
+		ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+	})
+	if row.Clicked() {
+		s.openTask(v, tk.meta.ID)
+		s.fengongShow(c, v, tk, agent.Key)
 	}
 }
 

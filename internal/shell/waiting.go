@@ -187,7 +187,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 						continue
 					}
 					s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
-					s.questionCard(c, pal, q)
+					s.questionCard(c, pal, v, q)
 				}
 			})
 		}
@@ -263,21 +263,25 @@ func waitingHead(c *ui.Context, pal *palette, key, title, about string, n int) {
 }
 
 // waitingContext names the workspace, task, executor and worktree branch a
-// request comes from, with a way to open the task.
+// request comes from, with a way to open the task. A request a subagent
+// makes names the task it was given, after the task that started it.
 func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqID string) {
 	t := c.Theme()
 	title := "当前任务"
 	extra := ""
-	tk := v.tasks[sid]
-	if tk != nil {
+	tk, agent, ok := v.owner(sid)
+	if ok {
 		title = taskTitle(tk)
-		extra = s.waitingLabels(v, sid)
+		if agent != nil {
+			title += " · 子代理 " + agentTask(*agent)
+		}
+		extra = s.waitingLabels(v, tk.meta.ID)
 	}
 	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
 		ui.Icon(c, icFolder).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, v.ws.Name+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
 		if tk != nil && smallButton(c, btnGhost, "打开任务").Clicked() {
-			s.openTask(v, sid)
+			s.openTask(v, tk.meta.ID)
 		}
 	})
 }

@@ -257,7 +257,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.approvalCard(c, pal, v, a)
 			}
 			for _, q := range qs {
-				s.questionCard(c, pal, q)
+				s.questionCard(c, pal, v, q)
 			}
 			s.handedNotes(c, pal, v, tk)
 			linked := s.linkedTask(v, tk)

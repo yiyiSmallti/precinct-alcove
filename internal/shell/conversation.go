@@ -245,8 +245,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					s.entries(c, pal, v, tk, as, ch)
 					// Index at the foot while she works. When she waits on the
 					// user the slip over the composer says so, and where she
-					// stopped, so the foot does not say it again.
-					if m := s.moodOf(v, tk); m == moodWorking {
+					// stopped, so the foot does not say it again. A subagent's
+					// wait is on the rail, not on her slip: the foot says it.
+					if m := s.moodOf(v, tk); m == moodWorking || m == moodAsking && v.asks(tk.meta.ID) == "" && v.agentWait(tk) != "" {
 						s.indexLine(c, pal, v, tk, m)
 					}
 					// Only a turn that completed is summed up as done; one that
@@ -272,7 +273,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					s.approvalCard(c, pal, v, a)
 				}
 				for _, q := range qs {
-					s.questionCard(c, pal, q)
+					s.questionCard(c, pal, v, q)
 				}
 				s.sessionNotice(c, v)
 				s.handedNotes(c, pal, v, tk)

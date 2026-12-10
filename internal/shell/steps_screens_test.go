@@ -165,6 +165,22 @@ func TestStepScreens(t *testing.T) {
 		tk.fengong[subagents(tk)[0].Key] = true
 		s.mu.Unlock()
 		shot("fengong")
+		// A subagent waiting on the user: its card on the rail, the task's
+		// row and count, and the slip naming the subagent it came from.
+		go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "fw1", SessionID: "sub-r", ToolName: "bash", CallID: "f1",
+			Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要改工作区外的 build.sh"}})
+		until(t, tt, s, func() bool {
+			for _, a := range v.approvals {
+				if a.req.RequestID == "fw1" {
+					return true
+				}
+			}
+			return false
+		})
+		s.mu.Lock()
+		v.current = "chat-fengong"
+		s.mu.Unlock()
+		shot("fengong-wait")
 		// Reduced motion: the same, still.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		s.mu.Lock()

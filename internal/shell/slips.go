@@ -50,6 +50,7 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 	collapsible := approvalCollapsible(reason, cmd, what)
 	compact := collapsible && !a.expanded
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
+		s.agentSource(c, pal, v, a.req.SessionID)
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
 			ui.Text(c, "需要你确认").FontSize(13.5).Bold().Shrink(0)
@@ -203,7 +204,7 @@ func answer(a *approval, outcome string) {
 // questionCard is the agent's questions on a slip: each with its options
 // (one to pick, or several to tick) and a line for an answer of the user's
 // own, which stands in for a single pick; 提交 sends them all.
-func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
+func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question) {
 	t := c.Theme()
 	ink := t.Accent
 	// In the ink the mark is solid, the one dark spot on the slip.
@@ -212,6 +213,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, q *question) {
 		mark, sign = ink, t.AccentText
 	}
 	slip(c, pal, "ask:"+q.req.RequestID).Children(func() {
+		s.agentSource(c, pal, v, q.req.SessionID)
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().Font(pal.display).TextColor(sign) })
 			ui.Text(c, "想先问你").FontSize(13.5).Bold()
