@@ -1,0 +1,31 @@
+// Cloudflare Worker "alcove-signal": hole-punching coordination for Alcove's
+// optional outside access (off by default in the app). It only swaps address
+// lists between a phone and a desktop; it never forwards connection data.
+// Protocol: PROTOCOL.md. Deployed by .github/workflows/signal.yml.
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "alcove-signal",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"routes": [{ "pattern": "signal.precinct.cloud", "custom_domain": true }],
+	// Only the custom domain: workers.dev is unreachable from mainland China.
+	"workers_dev": false,
+	"preview_urls": false,
+	// No request logs, traces or Logpush: the service keeps no record of who
+	// connected (see the privacy policy on the site).
+	"observability": { "enabled": false },
+	"durable_objects": {
+		"bindings": [{ "name": "RENDEZVOUS", "class_name": "Rendezvous" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Rendezvous"] }],
+	// New WebSocket connections per client address (IPv6 by /64) and role,
+	// counted per Cloudflare location. Generous because carrier-grade NAT puts
+	// many users behind one IPv4 address.
+	"ratelimits": [
+		{
+			"name": "IP_LIMIT",
+			"namespace_id": "29443",
+			"simple": { "limit": 60, "period": 60 }
+		}
+	]
+}
