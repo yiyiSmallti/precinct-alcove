@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.1.41
+
+- 修复：电脑上开着 Clash、mihomo、sing-box 等代理软件的 TUN 模式时，「通过 Cloudflare 打洞连接」现在会绕开代理，直接从真实网卡打洞，手机在外面也能连上；设置 › 设备里会显示检测到了 TUN 模式。
+- 修复：手机上开着 VPN/代理（比如 Shadowrocket）时，打洞也会绕开它直接走 Wi-Fi 或蜂窝网络；绕不开时会直接说明是 VPN 挡住了。
+
 ## 0.1.40
 
 - Cloudflare relay fallback when hole punching fails

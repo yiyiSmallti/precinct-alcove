@@ -81,12 +81,23 @@ func splitHostPort(_ addr: String) -> (String, UInt16)? {
 /// a single consumer (StreamReader); sends keep the order they were enqueued
 /// in.
 public final class NWStream: @unchecked Sendable {
-    private let conn: NWConnection
+    private let conn: NWConnection!
+    /// Set instead of conn for a session relayed by the signaling service
+    /// (CFRelay.swift).
+    private let relay: RelaySocket?
     private let queue = DispatchQueue(label: "alcove.stream")
     private let lock = NSLock()
     private var isClosed = false
 
-    private init(conn: NWConnection) { self.conn = conn }
+    private init(conn: NWConnection) {
+        self.conn = conn
+        relay = nil
+    }
+
+    init(relay: RelaySocket) {
+        conn = nil
+        self.relay = relay
+    }
 
     /// Opens a TCP connection to addr ("host:port"), failing after timeout.
     public static func connect(_ addr: String, timeout: TimeInterval) async throws -> NWStream {
@@ -151,13 +162,16 @@ public final class NWStream: @unchecked Sendable {
     }
 
     public var closed: Bool {
+        if let relay { return relay.isClosed }
         lock.lock(); defer { lock.unlock() }
         return isClosed
     }
 
-    /// Receives up to max bytes; throws AlcoveError.closed at the end.
+    /// Receives up to max bytes (a relay may hand more); throws
+    /// AlcoveError.closed at the end.
     func receive(max: Int) async throws -> Data {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+        if let relay { return try await relay.receive() }
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
             conn.receive(minimumIncompleteLength: 1, maximumLength: max) { data, _, isComplete, error in
                 if let data, !data.isEmpty {
                     cont.resume(returning: data)
@@ -174,6 +188,7 @@ public final class NWStream: @unchecked Sendable {
     /// Enqueues data; sends go out in the order they were enqueued. A failed
     /// send closes the connection.
     func enqueue(_ data: Data) {
+        if let relay { relay.enqueue(data); return }
         conn.send(content: data, completion: .contentProcessed { [weak self] err in
             if err != nil { self?.close() }
         })
@@ -181,6 +196,11 @@ public final class NWStream: @unchecked Sendable {
 
     /// Sends data and waits until the stack took it.
     func write(_ data: Data) async throws {
+        if let relay {
+            if relay.isClosed { throw AlcoveError.closed }
+            relay.enqueue(data)
+            return
+        }
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             conn.send(content: data, completion: .contentProcessed { err in
                 if let err { cont.resume(throwing: err) } else { cont.resume() }
@@ -190,6 +210,7 @@ public final class NWStream: @unchecked Sendable {
 
     public func close() {
         markClosed()
+        if let relay { relay.close(); return }
         conn.cancel()
     }
 }

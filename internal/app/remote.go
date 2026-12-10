@@ -40,7 +40,7 @@ type RemoteSettings struct {
 	// RelayAddr is an optional blind-forwarding relay address (e.g. "relay.example.com:9443").
 	RelayAddr string `json:"relayAddr,omitempty"`
 	// Punch turns on hole punching through the signaling service
-	// (「通过 Cloudflare 打洞连接」). Off by default: while it is off Alcove
+	// (「通过 Alcove 服务从外网连接」: hole punching, then the service's relay). Off by default: while it is off Alcove
 	// talks to no service of the project's (docs/mesh-nat-traversal.md §8).
 	Punch bool `json:"punch,omitempty"`
 	// SignalURL is the signaling service; "" is mesh.DefaultSignalURL.

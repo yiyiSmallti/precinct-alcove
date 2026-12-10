@@ -228,6 +228,12 @@ type sigMsg struct {
 	Proof   []byte `json:"proof,omitempty"`
 	Sealed  []byte `json:"sealed,omitempty"`
 	Code    string `json:"code,omitempty"`
+	// Relay, in register, asks for relay sessions (PROTOCOL.md §7).
+	Relay bool `json:"relay,omitempty"`
+	// RelaySID and Token are a relay message's session and join token,
+	// hex in the JSON (they go into a URL), so not the base64 SID above.
+	RelaySID string `json:"-"`
+	Token    string `json:"token,omitempty"`
 }
 
 // signalEndpoint joins the service URL and a role's path. An http(s) URL

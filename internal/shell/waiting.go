@@ -350,3 +350,13 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 		})
 	})
 }
+
+// waitingState is what 等你处理 keeps on Shell.
+type waitingState struct {
+	// panelSeen are the panel tasks already waiting on the user, as last
+	// told (PanelTasksChanged): only new ones notify.
+	panelSeen map[string]bool
+	// panelTasks stands in for App.PanelTasks in screen tests, where no
+	// plugin runs to push them.
+	panelTasks func() []app.PanelTask
+}

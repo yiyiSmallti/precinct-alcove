@@ -17,7 +17,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -28,12 +27,10 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
-	"github.com/yiyiSmallti/precinct-alcove/internal/filepreview"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
-	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
 
 // Page ids in the sidebar. Workspaces use "ws:<id>".
@@ -44,74 +41,19 @@ const (
 
 // Shell is the window's state and Alcove's UI services (approval answerer,
 // sidecar UI sink, inbox).
+//
+// Only state every screen shares lives in this body. A feature keeps its
+// state in a struct declared in its own file and embedded here on one line,
+// so parallel changes to features touch their own files, not these lines.
 type Shell struct {
-	// thumbs are decoded pictures: of an image file by its path, of a
-	// user message's images by its entry.
-	thumbs map[any][]ui.ImageSource
-	// slashes are the task composers' 「/」 commands, by composer.
-	slashes map[*string]*runtimeSlash
-	App     *app.App
-	// inboxSaves counts conversation views still being written, so tests can
-	// wait for them before their data directory goes.
-	inboxSaves sync.WaitGroup
-	// Post runs fn on the UI thread and redraws; nil runs fn under mu (tests).
-	Post func(fn func())
-	// PickFolder asks the user for a directory; "" means cancelled.
-	PickFolder func() (string, error)
-	// PickFile asks the user for a plugin package (.tgz); "" means cancelled.
-	PickFile func() (string, error)
-	// PickImages asks the user for images to attach (a terminal session's
-	// message); none means cancelled.
-	PickImages func() ([]string, error)
-	// PickFiles asks the user for files to attach to a message; none means
-	// cancelled.
-	PickFiles func() ([]string, error)
-	// SaveFile asks where to save a file named name; "" means cancelled.
-	SaveFile func(name string) (string, error)
-	// OpenPath opens a file with its default application; Reveal shows it
-	// in the file manager; CopyText writes text to the clipboard. Nil hides what needs them.
-	OpenPath func(path string) error
-	Reveal   func(path string)
-	CopyText func(text string)
-	// OnBackground is called (on the UI thread) when Alcove starts or stops
-	// having a plugin that runs in the background: the window then hides to
-	// the tray / menu bar on close instead of quitting (SPEC 3.2 常驻).
-	OnBackground func(on bool)
-	// Lang picks displayReason texts ("zh", "en").
-	Lang string
-	// Version is Alcove's version, shown in settings.
-	Version string
-	// Updater checks for and installs new versions; nil hides updates.
-	Updater update.Updater
-	// NewWebView makes a page for the browser; nil: no browser.
-	NewWebView func() (*mygo.WebView, error)
-	// Notify shows a system notification for a new item in plugin's
-	// conversation view; SetBadge shows the unread total on the app icon
-	// ("" clears it); Active reports whether the window is in front. Nil:
-	// none of these.
-	Notify func(plugin, title, subtitle, body string)
-	// panelSeen are the panel tasks already waiting on the user, as last
-	// told (PanelTasksChanged): only new ones notify.
-	panelSeen map[string]bool
-	// panelTasks stands in for App.PanelTasks in screen tests, where no
-	// plugin runs to push them.
-	panelTasks func() []app.PanelTask
-	SetBadge   func(text string)
-	Active     func() bool
+	App *app.App
+	windowHooks
 
 	mu            sync.Mutex
 	page          string
 	curWS         string                  // the workspace a new task goes to
 	curProj       string                  // the project last shown, open in the sidebar's tree
 	scratchID     string                  // the workspace of tasks outside a project (最近会话)
-	wsOpen        map[string]bool         // workspaces opened or folded in the sidebar's tree, by id
-	wsAll         map[string]bool         // workspaces listing all their tasks, by id
-	runMenu       bool                    // the run panel (model, effort, context) is open
-	ctxMenu       bool                    // the context panel (what the task's context holds) is open
-	filesMenu     bool                    // the list of the files the shown task changed is open
-	effortPos     float64                 // the effort control's position
-	effortClock   effortClock             // how far its particles have gone
-	ring          ringClock               // how far Index's ring at the foot has gone
 	index         map[string][]tasks.Task // tasks by workspace, as last read
 	workspaces    []workspace.Workspace
 	views         map[string]*wsView // by workspace id
@@ -120,78 +62,48 @@ type Shell struct {
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
 	settings      app.Settings
-	form          credForm
-	search        searchForm
-	searchGen     int                   // counts 搜索方式 switches; a 试一下 from before one is dropped
-	picks         map[string]*modelPick // credential id → its open model picker
-	modelLists    map[string]bool       // credential ids whose service is being asked for its models
-	notice        string                // one line shown at the top, e.g. an error
-	startErr      string                // why Alcove could not start; tasks are refused
-	preparing     bool                  // 最近会话's workspace is being added on first start
-	scratchBusy   bool                  // 最近会话 is moving to another folder
+	notice        string // one line shown at the top, e.g. an error
+	startErr      string // why Alcove could not start; tasks are refused
+	preparing     bool   // 最近会话's workspace is being added on first start
+	scratchBusy   bool   // 最近会话 is moving to another folder
 	diagBusy      bool
 	// confirmDefaultFull is set while making 完全放行 the default for new
 	// tasks waits for the user's confirmation.
 	confirmDefaultFull bool
 	diagStatus         string
-	contribs           map[string]sidecar.Contribution
-	contribSeq         map[string]int   // when each was registered: the plugin's order
-	hostContribs       map[string]bool  // the keys of contribs the resident host registered (applyHostUI)
-	hostUISeq          map[string]int64 // per key, the Seq of the newest host UI change applied
-	hostUIEpoch        string           // the host run hostUISeq counts in
-	contribN           int
-	browsers           map[string]*browserTab // by workspace id
-	previewViews       map[string]*mygo.WebView
-	previewSrvMu       sync.Mutex
-	previewSrv         *filepreview.Server
-	lastDark           bool
-	paneMu             sync.Mutex // one paneChanged report at a time
-	updates            updatesState
-	// keepAwake is this device's Settings.KeepAwake, for the menu bar's
-	// keeper, which reads it off the UI thread.
-	keepAwake atomic.Bool
+	// inboxSaves counts conversation views still being written, so tests can
+	// wait for them before their data directory goes.
+	inboxSaves sync.WaitGroup
 
-	legacyInstalling bool
-	legacyInstallErr string
-
+	// Features' state, each declared in its own file.
 	pluginsState
-	// bots are the contacts besides Index and their conversations.
-	bots         botsState
-	panels       panelState
-	panelDetails map[string]bool // expandable task details open in the task panel
-	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
-	diff         *diffState      // the diff overlay, when open
-	runtimes     runtimesState
-	agents       agentsState
-	saves        transcriptSaves
-	ledger       ledgerQueue // terminal sessions' session-ledger writes, in order
-	// followers counts the terminal transcript followers; quitting makes
-	// post run at once, so their last read and the ledger's end of each
-	// session land before Alcove closes (HangUpTerminals).
-	followers sync.WaitGroup
-	quitting  atomic.Bool
-	prefs     prefsState
-	remote    remoteState
-	// AttachHost and hostID are set on a window of a resident host
-	// (UseHost): how to connect to it, and its device.
-	AttachHost   func(context.Context) (string, error)
-	hostID       string
-	sidecarCalls sidecarCalls // nil: App.Sidecars
+	contribState
+	legacyState
+	sidebarState
+	commandsUI
+	modelsUI
+	searchUI
+	effortUI
+	composeState
+	slashState
+	conversationUI
+	taskPanelUI
+	waitingState
+	browserTabsState
+	previewViewsState
+	terminalsLife
+	termWatchState
+	hostLink
 
-	palette      paletteState    // the command palette (⌘K)
-	slipTarget   any             // the slip ⌘↵ answers on the page shown: *approval or *question
-	pendingUndo  *undoState      // a removal that can still be undone
-	hiddenWS     map[string]bool // workspaces removed on screen, waiting on their undo
-	hiddenTasks  map[string]bool // tasks so removed, by workspace id + "\x00" + task id
-	renamingWS   string          // workspace of the sidebar task being renamed inline
-	renamingID   string          // task id being renamed inline; "" when none
-	renameDraft  string          // editable title while renaming inline
-	renameFocus  bool            // focus the inline rename input on its first frame
-	termWatchMu  sync.Mutex      // guards termWatchers and termWatchTurns
-	termWatchers map[termWatcherKey]*termWatcher
-	// termWatchTurns is the latest watch or unwatch request of each key,
-	// so an earlier one still being answered does not undo it.
-	termWatchTurns map[termWatcherKey]termWatchTurn
+	updates  updatesState
+	bots     botsState // the contacts besides Index and their conversations
+	panels   panelState
+	diff     *diffState // the diff overlay, when open
+	runtimes runtimesState
+	agents   agentsState
+	saves    transcriptSaves
+	prefs    prefsState
+	remote   remoteState
 }
 
 // wsView is one workspace: its tasks, the runtime they run in, and the
@@ -333,8 +245,11 @@ type credForm struct {
 
 // New returns a shell for a; call Load once a is started.
 func New(a *app.App) *Shell {
-	s := &Shell{App: a, Lang: "zh", views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{}, panelDetails: map[string]bool{},
-		contribs: map[string]sidecar.Contribution{}, browsers: map[string]*browserTab{}, previewViews: map[string]*mygo.WebView{},
+	s := &Shell{App: a, windowHooks: windowHooks{Lang: "zh"}, views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{},
+		taskPanelUI:       taskPanelUI{panelDetails: map[string]bool{}},
+		contribState:      contribState{contribs: map[string]sidecar.Contribution{}},
+		browserTabsState:  browserTabsState{browsers: map[string]*browserTab{}},
+		previewViewsState: previewViewsState{previewViews: map[string]*mygo.WebView{}},
 		pluginsState: pluginsState{sidecars: map[string]sidecar.Status{}, busy: map[string]bool{},
 			forms: map[string]*settingsForm{}, chats: map[string]*chat{}, cards: map[string]*contribCard{}}}
 	if a != nil {

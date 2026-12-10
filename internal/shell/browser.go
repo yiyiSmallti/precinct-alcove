@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -605,4 +606,10 @@ func (s *Shell) browserPane(c *ui.Context, pal *palette, v *wsView) {
 			}
 		})
 	})
+}
+
+// browserTabsState is the browser pane's state kept on Shell.
+type browserTabsState struct {
+	browsers map[string]*browserTab // by workspace id
+	paneMu   sync.Mutex             // one paneChanged report at a time
 }
