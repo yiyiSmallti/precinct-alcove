@@ -408,7 +408,7 @@ final class RemoteDesktopController {
 
             let targetDisplay = activeDisplayID != 0 ? activeDisplayID : (displays.first(where: { $0.main == true })?.id ?? displays.first?.id)
             let started = try await sess.screenStart(ScreenStartRequest(
-                displayId: targetDisplay, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
+                displayId: targetDisplay, maxWidth: 0, fps: 60, bitrateKbps: 0, audio: true))
             guard gen == startGeneration else { return }
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
@@ -427,7 +427,7 @@ final class RemoteDesktopController {
         pipeline.reset()
         do {
             let started = try await sess.screenStart(ScreenStartRequest(
-                displayId: id, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
+                displayId: id, maxWidth: 0, fps: 60, bitrateKbps: 0, audio: true))
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
             videoHeight = max(1, started.height)
@@ -773,9 +773,9 @@ struct RemoteDesktopView: View {
             }
             netRow("本机网络", model.currentNetworkPath?.displayLabel ?? "检测中…")
             netRow("画面", "\(ctrl.videoWidth)×\(ctrl.videoHeight) · \(ctrl.fps) FPS")
-            netRow("实时码率", ctrl.bitrateKbps >= 1000
+            netRow("实时码率", (ctrl.bitrateKbps >= 1000
                    ? String(format: "%.2f Mbps", Double(ctrl.bitrateKbps) / 1000.0)
-                   : "\(ctrl.bitrateKbps) kbps")
+                   : "\(ctrl.bitrateKbps) kbps") + "（自适应）")
             netRow("已收帧数", "视频 \(ctrl.videoFramesReceived) · 音频 \(ctrl.audioFramesReceived)")
             netRow("解码状态", ctrl.decoderStatus)
             netRow("Mac 权限", "录屏\(ctrl.permissions.screenRecording ? "已授权" : "未授权") · 辅助功能\(ctrl.permissions.accessibility ? "已授权" : "未授权")")
