@@ -73,7 +73,9 @@ func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		if fit.permission {
 			ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
 		}
-		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		if fit.chevron {
+			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		}
 	})
 	chip.PopoverMenuButton(func(mn *ui.Menu) {
 		def := s.defaultPermission()

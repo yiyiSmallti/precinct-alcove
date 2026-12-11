@@ -747,7 +747,9 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			if fit.executor {
 				ui.Text(c, name).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(180)
 			}
-			ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+			if fit.chevron {
+				ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+			}
 		})
 		chip.PopoverMenuButton(func(mn *ui.Menu) { s.switchMenu(mn, v, tk) })
 		return
@@ -786,7 +788,9 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		if fit.executor {
 			ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(180)
 		}
-		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		if fit.chevron {
+			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		}
 	})
 	chip.PopoverMenuButton(func(mn *ui.Menu) { s.assigneeMenu(mn, v, curKind, defKind, name, toBot) })
 }
@@ -981,7 +985,9 @@ func (s *Shell) runChip(c *ui.Context, pal *palette, cr credentials.Credential, 
 				ui.Text(c, effortName(stops[cur])).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 			}
 		}
-		ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		if fit.chevron {
+			ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		}
 	})
 	return chip
 }

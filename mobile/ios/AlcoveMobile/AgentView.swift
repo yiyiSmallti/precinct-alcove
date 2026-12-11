@@ -536,19 +536,13 @@ struct CardPress: ButtonStyle {
 
 // MARK: - Synced Desktop Bots
 
-/// A synced desktop bot's avatar: its emoji/icon if set, else its initial on a tinted circle.
+/// A synced desktop bot's avatar: drawn as the same stone face the desktop uses.
 struct BotAvatar: View {
     var bot: BotSummary
     var size: CGFloat = 50
 
     var body: some View {
-        let label = (bot.avatar ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = label.isEmpty ? String(bot.name.prefix(1)).uppercased() : label
-        Text(text)
-            .font(.system(size: label.isEmpty ? size * 0.44 : size * 0.48, weight: .semibold))
-            .foregroundStyle(label.isEmpty ? Color.white : Pc.ink)
-            .frame(width: size, height: size)
-            .background(label.isEmpty ? Pc.accent : Pc.well, in: Circle())
+        StoneFaceView(face: StoneFace.resolve(avatar: bot.avatar, id: bot.id), size: size)
             .accessibilityHidden(true)
     }
 }

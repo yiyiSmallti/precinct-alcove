@@ -41,20 +41,24 @@ type composerFit struct {
 	effort     bool    // the effort's name beside its meter
 	percent    bool    // the context's share beside its ring
 	modelName  float32 // the widest the model's name gets; 0 is its mark alone
+	chevron    bool    // the ▾ on a chip; else the chip is its sign alone
 }
 
 // composerFits is the foot by the card's own width, widest first: all of it at
 // 600, then the model's name shorter and the tier's sign alone, then the
-// executor's mark alone and the effort's meter without its name, and under 380
-// the model's mark alone. The send button, the ＋ and the ring are at every
-// width, so the foot is one row at the narrowest card there is.
+// executor's mark alone and the effort's meter without its name, under 380
+// the model's mark alone, and under 280 (the window at its least with the
+// right column open) the chips without their ▾. The send button, the ＋ and
+// the ring are at every width, so the foot is one row at the narrowest card
+// there is.
 var composerFits = []struct {
 	from float32
 	fit  composerFit
 }{
-	{600, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200}},
-	{480, composerFit{executor: true, permission: false, effort: true, percent: true, modelName: 140}},
-	{380, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 140}},
+	{600, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200, chevron: true}},
+	{480, composerFit{executor: true, permission: false, effort: true, percent: true, modelName: 140, chevron: true}},
+	{380, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 140, chevron: true}},
+	{280, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0, chevron: true}},
 	{0, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0}},
 }
 
