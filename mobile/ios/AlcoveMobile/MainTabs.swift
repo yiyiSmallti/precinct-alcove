@@ -264,6 +264,7 @@ struct RouteDestination: View {
         case .conversation(let c): ConversationPage(conversation: c, path: $path)
         case .project(let id): ProjectPage(workspace: id, path: $path)
         case .agent(let kind): AgentPage(kind: kind)
+        case .bot(let id): BotChatPage(botID: id)
         case .newChat(let kind, let ws): NewChatPage(kind: kind, workspace: ws)
         case .review(let c): ReviewPage(workspace: c.workspace, task: c.session)
         }

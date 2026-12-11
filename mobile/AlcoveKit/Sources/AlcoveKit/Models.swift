@@ -25,6 +25,9 @@ public enum RemoteMethod {
     public static let terminalWatch = "remote.terminal.watch"
     public static let terminalInput = "remote.terminal.input"
     public static let terminalResume = "remote.terminal.resume"
+    public static let botSend = "remote.bot.send"
+    public static let botHistory = "remote.bot.history"
+    public static let botAction = "remote.bot.action"
     public static let screenList = "remote.screen.list"
     public static let screenStart = "remote.screen.start"
     public static let screenStop = "remote.screen.stop"
@@ -528,6 +531,8 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
     /// The task panel's plugin rows: Index's tickets, their runs and
     /// questions, the start confirmation (ADR 0019).
     public var panelTasks: [PanelTask]
+    /// The bots whose home is this desktop (mesh.BotSummary, ADR 0012).
+    public var bots: [BotSummary]
     public var terminalSessions: [TerminalSessionInfo]?
     public var capturedAt: Date?
 
@@ -550,7 +555,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case device, role, scratchId, workspaces, tasks, pendingApprovals, pendingQuestions
-        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, terminalSessions, capturedAt
+        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, bots, terminalSessions, capturedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -569,6 +574,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         try c.encode(models, forKey: .models)
         try c.encode(settings.raw, forKey: .settings)
         try c.encode(panelTasks, forKey: .panelTasks)
+        try c.encode(bots, forKey: .bots)
         try c.encodeIfPresent(terminalSessions, forKey: .terminalSessions)
         try c.encodeIfPresent(capturedAt, forKey: .capturedAt)
     }
@@ -592,6 +598,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         models = (try? c.decodeIfPresent([ModelChoice].self, forKey: .models)) ?? []
         settings = DesktopSettings(raw: (try? c.decodeIfPresent(JSONValue.self, forKey: .settings)) ?? .null)
         panelTasks = (try? c.decodeIfPresent([PanelTask].self, forKey: .panelTasks)) ?? []
+        bots = (try? c.decodeIfPresent([BotSummary].self, forKey: .bots)) ?? []
         terminalSessions = try? c.decodeIfPresent([TerminalSessionInfo].self, forKey: .terminalSessions)
         capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt)
     }
@@ -663,6 +670,7 @@ public struct StateChangedPush: Codable, Sendable {
 /// What the desktop pushed, decoded.
 public enum RemoteNotification: Sendable {
     case event(RuntimeEventPush)
+    case botMessage(BotMessagePush)
     case runtimeExit(RuntimeExitPush)
     case approvalNew(PendingApproval)
     case approvalResolved(String)
@@ -681,6 +689,9 @@ public enum RemoteNotification: Sendable {
         func params<T: Decodable>(_: T.Type) -> T? { try? GoJSON.decoder.decode(P<T>.self, from: line).params }
         switch method {
         case RemoteMethod.notifyEvent:
+            if let bp = params(BotEventEnvelope.self), let botId = bp.botId, !botId.isEmpty, let msg = bp.botMessage {
+                return .botMessage(BotMessagePush(botID: botId, home: bp.home ?? "", message: msg))
+            }
             guard let root = JSONValue.parse(line) else { return nil }
             let p = root["params"]
             let ev = p["event"]
@@ -792,4 +803,58 @@ public struct TaskDiff: Codable, Sendable, Equatable {
     public var files: [DiffFile]?
     public var baseShort: String?
     public var uncommitted: Bool?
+}
+
+/// A bot whose home is the desktop (mesh.BotSummary, ADR 0012).
+public struct BotSummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var signature: String?
+    public var avatar: String?
+    public var source: String
+    public var home: String
+    public var homeName: String?
+    /// online | busy | disabled | offline
+    public var status: String
+    public var busy: Int?
+    public var busyOn: [String]?
+    public var assign: [String]?
+}
+
+/// One message in a bot's conversation (bots.Message).
+public struct BotMessage: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    /// "me" (the owner) or "bot".
+    public var from: String
+    public var kind: String?
+    public var text: String?
+    public var ts: Date?
+    public var status: String?
+
+    public init(id: String, from: String, kind: String? = "message", text: String? = nil, ts: Date? = Date(), status: String? = nil) {
+        self.id = id
+        self.from = from
+        self.kind = kind
+        self.text = text
+        self.ts = ts
+        self.status = status
+    }
+}
+
+public struct BotHistoryResponse: Codable, Sendable, Equatable {
+    public var botId: String
+    public var messages: [BotMessage]
+}
+
+/// A live bot message pushed over remote.event (mesh.EventPush.BotMessage).
+public struct BotMessagePush: Sendable, Equatable {
+    public var botID: String
+    public var home: String
+    public var message: BotMessage
+}
+
+private struct BotEventEnvelope: Decodable {
+    var botId: String?
+    var home: String?
+    var botMessage: BotMessage?
 }
