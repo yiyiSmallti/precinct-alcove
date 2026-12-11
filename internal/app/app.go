@@ -488,6 +488,7 @@ func New(cfg Config) (*App, error) {
 		},
 		Services: sidecar.Services{
 			Workspaces:        workspace.Source{Store: a.Workspaces},
+			CreateWorkspace:   a.assistantWorkspace,
 			UI:                cfg.SidecarUI,
 			Inbox:             cfg.Inbox,
 			EnsureRuntime:     a.ensureForPlugin,
@@ -629,6 +630,42 @@ func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace
 	}
 	a.Sidecars.WorkspaceEvent(ctx, "created", sidecarView(w))
 	return w, nil
+}
+
+// assistantWorkspace is workspace.create: Index making the project folder
+// a task of hers runs in. "~/" is the user's home; the folder is made
+// when missing and must be under home; one that already is a workspace
+// gives that workspace back, so she may ask twice.
+func (a *App) assistantWorkspace(ctx context.Context, _ string, name, dir string) (*sidecar.Workspace, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	if rest, ok := strings.CutPrefix(dir, "~"); ok && (rest == "" || rest[0] == '/' || rest[0] == filepath.Separator) {
+		dir = filepath.Join(home, rest)
+	}
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("项目文件夹要写绝对路径或 ~/ 开头：%s", dir)
+	}
+	dir = filepath.Clean(dir)
+	if rel, err := filepath.Rel(home, dir); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("项目文件夹要在用户目录（%s）下面：%s", home, dir)
+	}
+	if w, err := a.Workspaces.ByDir(dir); err != nil {
+		return nil, err
+	} else if w != nil {
+		v := sidecarView(w)
+		return &v, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	w, err := a.CreateWorkspace(ctx, name, dir)
+	if err != nil {
+		return nil, err
+	}
+	v := sidecarView(w)
+	return &v, nil
 }
 
 // Scratch is the name of the workspace in ScratchDir, which holds every

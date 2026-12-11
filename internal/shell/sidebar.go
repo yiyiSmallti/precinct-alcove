@@ -33,7 +33,7 @@ func alcoveMark(c *ui.Context, pal *palette, size float32) {
 	})
 }
 
-// sidebar is the left pane: the pages at its head (新任务, 搜索, 待处理, 任务,
+// sidebar is the left pane: Index, then the pages at its head (新任务, 搜索, 待处理, 任务,
 // 自动化, 插件, 更多), then the tasks under the project each belongs to, the
 // ones outside a project under 无文件夹, and the bots; the device it runs on
 // and the settings at the foot.
@@ -46,6 +46,10 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		ui.Box(c).Height(6)
 	}
 	ui.Column(c).Padding(0, 8, 8).Gap(1).Children(func() {
+		// Index first: tell her what to do, and she makes the project, the
+		// task and hands it to a bot.
+		s.indexRow(c, pal)
+		ui.Box(c).Height(4)
 		if hintRow(c, pal, "new", "新任务", "N", false, func() {
 			ui.Icon(c, icPlus).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "新任务").FontSize(13).Grow(1)
@@ -130,7 +134,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
-		if smallIconButton(c, pal, icFolder, "添加项目文件夹").Clicked() {
+		if smallIconButton(c, pal, icFolder, "创建项目：选一个文件夹，或新建一个").Clicked() {
 			s.createWorkspace()
 		}
 	})
@@ -165,10 +169,8 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string) {
 		}
 		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 		ui.Spacer(c)
-		if head.Hovered() || s.page == pageWS+id && v.current == "" {
-			if smallIconButton(c, pal, icCompose, "在「"+name+"」里新建任务").Clicked() {
-				s.newTask(id)
-			}
+		if smallIconButton(c, pal, icPlus, "在「"+name+"」里新建任务").Clicked() {
+			s.newTask(id)
 		}
 	})
 	if head.Clicked() {
@@ -487,7 +489,6 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	if s.botsFolded {
 		return
 	}
-	s.indexRow(c, pal)
 	for _, ct := range s.otherContacts() {
 		s.botRow(c, pal, ct)
 	}

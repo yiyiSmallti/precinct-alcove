@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 )
 
@@ -236,6 +237,18 @@ func (s *Shell) botWork(ct app.Contact) (waiting, running []app.BoardItem) {
 	return waiting, running
 }
 
+// botQueued is the cards given to a bot that it has not taken up yet: a
+// task just handed to it shows in its hands at once.
+func (s *Shell) botQueued(ct app.Contact) []app.BoardItem {
+	var out []app.BoardItem
+	for _, it := range s.bots.board {
+		if !it.ReadOnly && it.Assignee == ct.ID && (it.Home == "" || ct.Home == it.Home) && it.State == board.Queued {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // workTag is how much of a bot's work is going, at the end of its row: 等你
 // while one of its cards waits on the user (what needs the user comes
 // first), else how many are at work. Nothing while it has none.
@@ -434,7 +447,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact) {
 					railRow(c, pal, "状态", presence)
 					_ = m
 				}
-				cards := append(append([]app.BoardItem{}, waiting...), running...)
+				cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
 				if len(cards) > 0 {
 					ui.Box(c).Height(1).Background(pal.hairline).Margin(10, 0)
 					ui.Text(c, "手上的任务").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
