@@ -996,6 +996,13 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		a.broadcastStateChanged("plugin.uninstalled")
 		return map[string]bool{"ok": true}, nil
 
+	case mesh.MethodBotHistory:
+		var req mesh.BotHistoryRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.history needs botId"}
+		}
+		return a.remoteBotHistory(peer.DeviceID, req)
+
 	case mesh.MethodBotSend:
 		var req mesh.BotSendRequest
 		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" || req.ID == "" || strings.TrimSpace(req.Text) == "" {

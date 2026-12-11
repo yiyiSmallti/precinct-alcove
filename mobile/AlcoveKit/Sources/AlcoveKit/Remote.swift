@@ -299,6 +299,26 @@ public final class RemoteSession: @unchecked Sendable {
         _ = try await rpc.call(RemoteMethod.terminalResume, P(workspaceId: workspaceID, sessionId: sessionID), as: RPCConnection.Empty.self)
     }
 
+    // MARK: bots (ADR 0012)
+
+    /// Conversation messages for a bot whose home is the desktop, oldest first.
+    public func botHistory(botID: String) async throws -> BotHistoryResponse {
+        struct P: Encodable { var botId: String }
+        return try await rpc.call(RemoteMethod.botHistory, P(botId: botID), as: BotHistoryResponse.self)
+    }
+
+    /// Sends a message to a bot whose home is the desktop.
+    public func botSend(botID: String, id: String = UUID().uuidString, text: String, ts: Date = Date()) async throws {
+        struct P: Encodable { var botId: String; var id: String; var text: String; var ts: Date }
+        _ = try await rpc.call(RemoteMethod.botSend, P(botId: botID, id: id, text: text, ts: ts), as: RPCConnection.Empty.self)
+    }
+
+    /// Clicks an action button on a card in a bot's conversation.
+    public func botAction(botID: String, messageID: String, action: String) async throws {
+        struct P: Encodable { var botId: String; var messageId: String; var action: String }
+        _ = try await rpc.call(RemoteMethod.botAction, P(botId: botID, messageId: messageID, action: action), as: RPCConnection.Empty.self)
+    }
+
     // MARK: projects and settings
 
     /// The folders in path on the desktop; nil is its home folder.

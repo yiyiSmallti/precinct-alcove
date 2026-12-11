@@ -44,8 +44,9 @@ const (
 	MethodPluginRestart        = "remote.plugin.restart"
 	MethodPluginUninstall      = "remote.plugin.uninstall"
 	// Bots and the board (ADR 0012): a message to a bot whose home is the
-	// called device, and cards made or changed there.
+	// called device, its conversation history, and cards made or changed there.
 	MethodBotSend    = "remote.bot.send"
+	MethodBotHistory = "remote.bot.history"
 	MethodCardCreate = "remote.card.create"
 	MethodCardUpdate = "remote.card.update"
 	// MethodBotAction is a click on a card in a bot's conversation (the
@@ -139,7 +140,7 @@ const (
 // IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.
 func IsReadOnlyMethod(method string) bool {
 	switch method {
-	case MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList:
+	case MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory:
 		return true
 	default:
 		return false
@@ -650,6 +651,20 @@ type BotSummary struct {
 	BusyOn []string `json:"busyOn,omitempty"`
 	// Assign is who it may propose cards for.
 	Assign []string `json:"assign,omitempty"`
+}
+
+// BotHistoryRequest fetches the conversation with a bot whose home is the
+// called device (remote.bot.history).
+type BotHistoryRequest struct {
+	BotID    string `json:"botId"`
+	OrgID    string `json:"orgId,omitempty"`
+	OrgClaim string `json:"orgClaim,omitempty"`
+}
+
+// BotHistoryResponse is the bot's conversation messages, oldest first.
+type BotHistoryResponse struct {
+	BotID    string         `json:"botId"`
+	Messages []bots.Message `json:"messages"`
 }
 
 // BotSendRequest is the owner's message to a bot whose home is the called

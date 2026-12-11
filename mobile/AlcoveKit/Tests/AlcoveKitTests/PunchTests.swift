@@ -242,4 +242,28 @@ final class PunchTests: XCTestCase {
         let o = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(c)) as? [String: Any])
         XCTAssertEqual(Set(o.keys), ["provider", "issuer", "subject", "display", "accountKey", "deviceId", "devicePubKey", "issuedAt", "signature", "voucher"])
     }
+
+    func testSnapshotBotsAndBotMessagePush() throws {
+        let snapJSON = #"{"device":{"deviceId":"d1","deviceName":"Mac"},"role":"full","workspaces":[],"tasks":{},"bots":[{"id":"b1","name":"研究助手","signature":"帮我查资料","avatar":"🔍","source":"self","home":"d1","status":"online"}]}"#
+        let snap = try GoJSON.decoder.decode(RemoteSnapshot.self, from: Data(snapJSON.utf8))
+        XCTAssertEqual(snap.bots.count, 1)
+        XCTAssertEqual(snap.bots[0].id, "b1")
+        XCTAssertEqual(snap.bots[0].name, "研究助手")
+        XCTAssertEqual(snap.bots[0].avatar, "🔍")
+
+        // Backwards compatible when an older desktop omits bots.
+        let oldJSON = #"{"device":{"deviceId":"d1","deviceName":"Mac"},"role":"full","workspaces":[],"tasks":{}}"#
+        let oldSnap = try GoJSON.decoder.decode(RemoteSnapshot.self, from: Data(oldJSON.utf8))
+        XCTAssertTrue(oldSnap.bots.isEmpty)
+
+        // Live botMessage notification over remote.event.
+        let line = #"{"jsonrpc":"2.0","method":"remote.event","params":{"botId":"b1","home":"d1","botMessage":{"id":"m1","from":"bot","kind":"message","text":"收到","ts":"2026-12-10T18:00:00Z"}}}"#
+        guard case .botMessage(let push)? = RemoteNotification.decode(method: RemoteMethod.notifyEvent, line: Data(line.utf8)) else {
+            return XCTFail("expected .botMessage")
+        }
+        XCTAssertEqual(push.botID, "b1")
+        XCTAssertEqual(push.message.id, "m1")
+        XCTAssertEqual(push.message.from, "bot")
+        XCTAssertEqual(push.message.text, "收到")
+    }
 }
