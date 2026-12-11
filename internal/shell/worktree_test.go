@@ -104,7 +104,7 @@ func TestWorktreeTaskToolPaths(t *testing.T) {
 	want := filepath.Join(wt.Dir(), "hello.txt") // the tool names it relative
 	for i := 0; ; i++ {
 		s.mu.Lock()
-		fp := v.filePreview
+		fp := s.previewOf(v)
 		s.mu.Unlock()
 		if fp != nil {
 			if fp.path != want {

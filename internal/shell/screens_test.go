@@ -88,11 +88,11 @@ func TestScreens(t *testing.T) {
 		// The browser on its own sheet, beside the task.
 		s.mu.Lock()
 		s.filesMenu = false
-		v.browsing = true
+		s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser("")})
 		s.mu.Unlock()
 		shot("task-browser")
 		s.mu.Lock()
-		v.browsing = false
+		s.sideOf(v).hide()
 		v.current = ""
 		s.mu.Unlock()
 		shot("home")
