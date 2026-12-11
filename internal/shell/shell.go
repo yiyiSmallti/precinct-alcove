@@ -92,6 +92,7 @@ type Shell struct {
 	usage usageState
 	waitingState
 	browserTabsState
+	winState
 	previewViewsState
 	terminalsLife
 	termWatchState

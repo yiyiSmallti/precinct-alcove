@@ -381,24 +381,14 @@ func TestAutomationForIndex(t *testing.T) {
 	}
 }
 
-// TestAutomationEntryUnderMore: 自动化 is a page under 更多, not a row of its
-// own beside 待处理 and 任务, and the entry opens it.
-func TestAutomationEntryUnderMore(t *testing.T) {
+// TestAutomationEntryInSidebar: 自动化 is a row of the sidebar's head,
+// beside 待处理 and 任务, and the row opens it.
+func TestAutomationEntryInSidebar(t *testing.T) {
 	s, tt := newShell(t)
 	s.mu.Lock()
 	s.page = PageTasks
 	s.mu.Unlock()
 	tt.Frame()
-	if tt.HasText("自动化") {
-		t.Fatalf("自动化 is a row of the sidebar's own; texts: %v", tt.Texts())
-	}
-	if err := tt.Click("更多"); err != nil {
-		t.Fatalf("no 更多 group: %v", err)
-	}
-	tt.Frame()
-	if !tt.HasText("插件市场") || !tt.HasText("自动化") {
-		t.Fatalf("更多 does not list 自动化; texts: %v", tt.Texts())
-	}
 	if err := tt.Click("自动化"); err != nil {
 		t.Fatalf("the 自动化 entry cannot be clicked: %v", err)
 	}

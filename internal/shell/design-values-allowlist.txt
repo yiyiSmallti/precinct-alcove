@@ -298,15 +298,8 @@ settings.go	1	ui.Column(c).Width(288).Padding(14).Children(func() {
 settings.go	1	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0).Children(func() {
 settings.go	1	ui.Row(c).Padding(14, 16).Gap(24).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 settings.go	2	well(c, pal).Gap(6).Padding(12, 14).Grow(1).Children(func() {
-sidebar.go	2	card := cardBox(c, pal, cardClick).Key("index-card").Padding(8, 10).Gap(10)
 sidebar.go	2	r := ui.Row(c).Key(page).Padding(7, 8).Gap(9).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Transition(fade)
-sidebar.go	1	ui.Column(c).Padding(0, 10, 12).Gap(1).Children(func() {
-sidebar.go	1	ui.Column(c).Padding(0, 10, 4).Gap(1).Children(func() {
-sidebar.go	3	ui.Column(c).Padding(6, 10, 10).Gap(1).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 sidebar.go	1	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-sidebar.go	1	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-sidebar.go	1	ui.Row(c).Height(30).Padding(10, 4, 0, 8).AlignItems(ui.Center).Children(func() {
-sidebar.go	2	ui.Row(c).Height(40).Padding(0, 6).Gap(10).AlignItems(ui.Center).DragWindow().Children(func() {
 sidepanel.go	1	Margin(6, 0, 0, 0).Width(pw).Height(max(320, h-64-6-12)).Clip())
 sidepanel.go	2	cell := ui.Row(c).Key("side-tab-cell:"+tab.id).Height(38).Gap(6).Padding(0, 6, 0, 8).AlignItems(ui.Center).
 sidepanel.go	1	ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip("未保存")

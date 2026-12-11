@@ -39,6 +39,11 @@ type windowHooks struct {
 	Version string
 	// Updater checks for and installs new versions; nil hides updates.
 	Updater update.Updater
+	// GrowWindow widens the window by dx DIPs (narrows it when negative)
+	// as far as the screen and the window's state allow, and returns by how
+	// much it did; nil: the window keeps its size. Not on the UI thread
+	// while mu is held: it waits for the UI thread.
+	GrowWindow func(dx int) int
 	// NewWebView makes a page for the browser; nil: no browser.
 	NewWebView func() (*mygo.WebView, error)
 	// Previews reports whether an installed plugin previews a workspace
