@@ -70,6 +70,7 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	r.user(s, "跑着的活")
 	d := &ev{sid: "chat-done"}
 	d.user(s, "做完的活")
+	d.tool(s, "call-1", "bash", `{"command":"ls"}`, "a.txt", true)
 	d.say(s, 1, 1, "好了。")
 	f := &ev{sid: "chat-fail"}
 	f.user(s, "出错的活")
@@ -122,6 +123,7 @@ func TestTasksV2PreviewAndOpen(t *testing.T) {
 	v := taskPage(t, s, t.TempDir())
 	d := &ev{sid: "chat-done"}
 	d.user(s, "做完的活")
+	d.tool(s, "call-1", "write", `{"path":"report/Q3.md"}`, "report/Q3.md", true)
 	d.say(s, 1, 1, "报告写好了，放在 report/Q3.md。")
 	s.mu.Lock()
 	s.page = PageTasks

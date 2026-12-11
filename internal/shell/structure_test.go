@@ -268,6 +268,11 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	hold.Store(true)
+	// 插入 asks first that a message put in cannot be taken back.
+	if err := tt.Click("插入"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("插入"); err != nil {
 		t.Fatal(err)
 	}
