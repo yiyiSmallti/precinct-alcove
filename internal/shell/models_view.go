@@ -763,15 +763,52 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
 		name += s.runtimeUnavailableSuffix(curKind)
 	}
-	chip := composerChip(c, pal, "rt-pick", "运行时", false).Tooltip("交给谁做这个任务；任务开始后固定").Shrink(0)
+	// 交给 is who takes the task: Index, who runs it here on a runtime of
+	// the user's choosing, or one of the bots, whose card it becomes. Both
+	// are in the one menu; a bot's task runs as the bot sets it.
+	ct, toBot := s.draftBot(v)
+	who := "交给 " + name
+	if toBot {
+		who = "交给 " + ct.Name
+	}
+	tip := "交给谁做这个任务；任务开始后固定"
+	if toBot {
+		tip = "交给「" + ct.Name + "」：它按自己的设定跑，任务开始后固定"
+	}
+	chip := composerChip(c, pal, "rt-pick", "运行时", false).Tooltip(tip).Shrink(0)
 	chip.Children(func() {
-		s.executorMark(c, curKind, 16)
+		if toBot {
+			s.botFace(c, ct, 16)
+		} else {
+			s.executorMark(c, curKind, 16)
+		}
 		if fit.executor {
-			ui.Text(c, "交给 "+name).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(180)
+			ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(180)
 		}
 		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) { s.runtimePickMenu(mn, v, curKind, defKind, name) })
+	chip.PopoverMenuButton(func(mn *ui.Menu) { s.assigneeMenu(mn, v, curKind, defKind, name, toBot) })
+}
+
+// assigneeMenu is 交给's menu: Index first, then the bots, then the runtime
+// Index would run on. A bot's task runs as the bot sets it, so its runtimes
+// stay out of the way.
+func (s *Shell) assigneeMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName string, toBot bool) {
+	if mn.Item("交给「" + s.agentName() + "」").Radio(!toBot).Chosen() {
+		v.draftBot = ""
+	}
+	for _, ct := range s.otherContacts() {
+		key := ct.Home + "/" + ct.ID
+		if mn.Item("交给「" + ct.Name + "」").Radio(toBot && v.draftBot == key).Chosen() {
+			v.draftBot = key
+		}
+	}
+	mn.Separator()
+	if toBot {
+		mn.Item("交给 bot 的任务按它的设定运行").Disabled(true)
+		return
+	}
+	s.runtimePickMenu(mn, v, curKind, defKind, curName)
 }
 
 // runtimePickMenu lists who can run a new task: the readies, the user's own

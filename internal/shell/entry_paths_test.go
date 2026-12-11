@@ -80,8 +80,14 @@ func TestNewTaskHandedToABot(t *testing.T) {
 	if !tt.HasText("交给") {
 		t.Fatalf("the new-task page has no 交给; texts: %v", tt.Texts())
 	}
+	// 交给 holds every way the task goes: a bot among them, in the one
+	// menu the foot has, not a second row of chips under the box.
+	if err := tt.Click("运行时"); err != nil {
+		t.Fatalf("the foot has no 交给 chip: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if err := tt.Click("交给「Mason」"); err != nil {
-		t.Fatalf("no Mason to hand to: %v", err)
+		t.Fatalf("no Mason to hand to: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("描述一个任务，「Mason」会在「季度报告」里完成，越界前先问你。") {
