@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
@@ -505,8 +506,13 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			if len(lines) == 0 {
 				ui.Text(c, "还没有内容。").FontSize(12.5).TextColor(pal.subtle)
 			}
-			for _, ln := range lines {
-				ui.Text(c, ln).FontSize(12.5).LineHeight(1.5).TextColor(t.Text).Selectable()
+			// The words render as the conversation renders them: Markdown,
+			// not its source.
+			for i, ln := range lines {
+				ln := ln
+				ui.Column(c).Key(fmt.Sprintf("preview:%d", i)).Children(func() {
+					markdown.View(c, ln, pal.md)
+				})
 			}
 		})
 	})

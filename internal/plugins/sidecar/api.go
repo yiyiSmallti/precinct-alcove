@@ -493,7 +493,7 @@ var PanelTaskStates = map[string]string{
 	"awaiting_start": "待确认",
 	"queued":         "排队",
 	"running":        "进行中",
-	"waiting":        "等你处理",
+	"waiting":        "待处理",
 	"done":           "完成",
 	"failed":         "失败",
 	"cancelled":      "已取消",
