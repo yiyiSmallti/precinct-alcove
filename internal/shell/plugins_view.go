@@ -329,7 +329,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 					s.pluginMark(c, name, 36)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 							ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
 							tag(c, pal, r.Version)
 							ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 0, 0, 4).Children(func() {
@@ -341,7 +341,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 					if n := len(r.Capabilities); n > 0 {
 						open := s.permOpen[name]
 						lbl := fmt.Sprintf("%d 项权限", n)
-						btn := ui.Row(c).Key("perms-toggle").Padding(4, 10).Gap(4).Radius(radM).Border(1, pal.hairline).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(lbl).Transition(fade)
+						btn := ui.Row(c).Key("perms-toggle").Padding(4, 8).Gap(4).Radius(radM).Border(1, pal.hairline).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(lbl).Transition(fade)
 						if btn.Hovered() {
 							btn.Background(pal.hover)
 						}
@@ -362,7 +362,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 					}
 				})
 				if known && st.State != sidecar.Running && (st.LastError != "" || st.Stderr != "") {
-					ui.Column(c).Padding(10, 16, 12).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+					ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 						if st.LastError != "" {
 							ui.Text(c, st.LastError).FontSize(12).TextColor(t.Danger).Selectable()
 						}
@@ -372,7 +372,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 					})
 				}
 				if len(r.Capabilities) > 0 && s.permOpen[name] {
-					ui.Column(c).Padding(12, 16).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Background(pal.code).Children(func() {
+					ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Background(pal.code).Children(func() {
 						for _, cp := range r.Capabilities {
 							capLine(c, cp)
 						}
@@ -761,9 +761,9 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		if toggleLabel == "" {
 			toggleLabel = "更多选项"
 		}
-		hdr := ui.Row(c).Key("fold:"+openKey).Padding(10, 16).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(toggleLabel).Transition(fade)
+		hdr := ui.Row(c).Key("fold:"+openKey).Padding(12, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(toggleLabel).Transition(fade)
 		if narrow {
-			hdr.Padding(10, 12)
+			hdr.Padding(12, 12)
 		}
 		if !expanded {
 			hdr.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
@@ -785,7 +785,7 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		if !expanded {
 			return
 		}
-		box.Padding(4, 16, 14)
+		box.Padding(4, 16, 12)
 		if narrow {
 			box.Padding(4, 12, 12)
 		}
