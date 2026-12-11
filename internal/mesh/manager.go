@@ -96,6 +96,8 @@ type Manager struct {
 	Peers      *PeerStore
 	AuthPath   string
 	Handler    HostHandler
+	// PluginMessages serves MethodPluginMessage (plugin mesh capability).
+	PluginMessages PluginMessageHandler
 
 	// Callbacks for UI updates.
 	OnPeersChanged  func()
@@ -1492,9 +1494,8 @@ func (m *Manager) startRelayLocked(ctx context.Context, relayAddr string) {
 func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport string) {
 	defer raw.Close()
 
-	if !m.AllowControl() {
-		return
-	}
+	// Remote control off still lets trusted devices in: such a session can
+	// only carry plugin messages (inboundHandler.Request refuses the rest).
 
 	// A direct connection from a public address must knock in its
 	// ClientHello and is rate limited; one that is refused gets no reply at
@@ -1587,7 +1588,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	// Configure may have run while the ack was being sent (INV-T1/T2, M10).
 	m.mu.Lock()
 	rec, ok := m.stillTrustedLocked(authorizedPeer.DeviceID, sc.Peer().PublicKey)
-	if !ok || !m.allowControl {
+	if !ok {
 		m.mu.Unlock()
 		_ = sc.Close()
 		log.Printf("mesh inbound (%s) dropped: %s is no longer authorized", transport, authorizedPeer.DeviceID)
@@ -1736,13 +1737,18 @@ type inboundHandler struct {
 }
 
 func (h *inboundHandler) Request(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	if !h.sess.local && !h.m.AllowControl() {
-		return nil, &jsonrpc.Error{Code: -32040, Message: "remote control is disabled on this device"}
-	}
 	// SetPeerRole updates sess.peer under m.mu; read it under the same lock.
 	h.m.mu.Lock()
 	peer := h.sess.peer
 	h.m.mu.Unlock()
+	if method == MethodPluginMessage {
+		// Not remote control: it only reaches a plugin the user installed
+		// and granted mesh, from a full-trust paired desktop.
+		return h.m.pluginMessageFor(ctx, peer, params)
+	}
+	if !h.sess.local && !h.m.AllowControl() {
+		return nil, &jsonrpc.Error{Code: -32040, Message: "remote control is disabled on this device"}
+	}
 	if method == MethodAccountGrant {
 		// Answered by the mesh itself: whether the user handed this
 		// desktop's account to the phone is decided here, on the desktop.

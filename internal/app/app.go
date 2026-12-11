@@ -454,6 +454,7 @@ func New(cfg Config) (*App, error) {
 	}
 	m.ConfigurePunch(curSettings.Remote.Punch, curSettings.Remote.SignalURL)
 	m.Handler = a
+	m.PluginMessages = a.pluginMessage
 	a.Mesh = m
 	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
@@ -505,6 +506,7 @@ func New(cfg Config) (*App, error) {
 			Layers:            a.layersCall,
 			Sessions:          a.sessionsCall,
 			Bots:              botsService{a},
+			Mesh:              pluginMesh{a},
 		},
 	}
 	a.pluginChan.a = a
