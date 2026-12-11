@@ -45,10 +45,19 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	}()
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 
-	// The task's row says it waits; the card is not on another task's page.
+	// The task's row on 任务 says it waits; the card is not on another
+	// task's page.
+	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
 	if !tt.HasText("等你确认") {
 		t.Fatalf("the task's row does not wait; texts: %v", tt.Texts())
 	}
+	s.mu.Lock()
+	s.page = pageWS + v.ws.ID
+	s.mu.Unlock()
+	tt.Frame()
 	if tt.HasText("要把更新说明写到工作区外") {
 		t.Fatalf("a card on a task that did not start the subagent; texts: %v", tt.Texts())
 	}

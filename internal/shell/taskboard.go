@@ -317,14 +317,18 @@ func taskSearchField(c *ui.Context, pal *palette, value *string) {
 	})
 }
 
-// newTaskButton is the head's 新任务: Index takes it by default and hands it
-// out, or a bot can take it straight.
-func (s *Shell) newTaskMenuButton(c *ui.Context, pal *palette) {
+// botHandMenu is the head's 交给 bot: the work goes to Index, who hands it
+// out, or a bot takes it straight. 新任务 itself stays the plain button the
+// sidebar had, so ⌘N and the tests' click land where they always did.
+func (s *Shell) botHandMenu(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	b := ui.Row(c).Key("new-task").Height(28).Padding(0, 11).Gap(5).AlignItems(ui.Center).Radius(radM).Background(t.Accent).Cursor(ui.CursorPointer).Focusable().Label("新任务（选执行者）").Transition(fade)
+	b := ui.Row(c).Key("bot-hand").Height(28).Padding(0, 9).Gap(5).AlignItems(ui.Center).Radius(radM).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("交给 bot").Transition(fade)
+	if b.Hovered() {
+		b.Background(pal.hover)
+	}
 	b.Children(func() {
-		ui.Icon(c, icPlus).Size(13, 13).TextColor(t.AccentText)
-		ui.Text(c, "新任务").FontSize(12).FontWeight(500).TextColor(t.AccentText)
+		ui.Text(c, "交给 bot").FontSize(12).TextColor(t.TextMuted)
+		ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
 	})
 	b.PopoverMenuButton(func(mn *ui.Menu) {
 		if mn.Item("交给 Index，由她分派").Chosen() {
@@ -383,7 +387,8 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow) {
 func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 	t := c.Theme()
 	sel := s.taskSel == r.key
-	row := ui.Row(c).Key("tr:"+r.key).Height(36).Padding(0, 16).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(r.title + " · " + r.botName).Transition(fade)
+	openFromTitle := false
+	row := ui.Row(c).Key("tr:"+r.key).Height(36).Padding(0, 16).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	switch {
 	case sel:
 		row.Background(pal.selected)
@@ -392,7 +397,24 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 	}
 	row.Children(func() {
 		stateMark(c, pal, r.mark)
-		ui.Text(c, r.title).FontSize(13).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		// The title is the way in, as the list has always been: a click on it
+		// opens the task, while a click anywhere else on the row previews it
+		// beside the list.
+		title := ui.Text(c, r.title).FontSize(13).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Cursor(ui.CursorPointer)
+		if r.open != nil {
+			title.PopoverMenu(func(m *ui.Menu) {
+				if r.tk != nil && r.v != nil {
+					s.taskContextMenu(m, r.v, r.tk, sel)
+					return
+				}
+				if m.Item("打开任务").Chosen() {
+					r.open()
+				}
+			})
+			if title.Clicked() {
+				openFromTitle = true
+			}
+		}
 		if r.state != "" {
 			statusTag(c, pal, r.mark, r.state)
 		}
@@ -423,6 +445,16 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 			ui.Text(c, r.updated).FontSize(11).TextColor(pal.subtle).Shrink(0)
 		}
 	})
+	// A session's row carries the menu the sidebar used to: rename, pin,
+	// unread, copy, reveal, open in the terminal, leave the list.
+	if r.tk != nil && r.v != nil {
+		v, tk := r.v, r.tk
+		row.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, sel) })
+	}
+	if openFromTitle && r.open != nil {
+		r.open()
+		return
+	}
 	if row.DoubleClicked() && r.open != nil {
 		r.open()
 		return

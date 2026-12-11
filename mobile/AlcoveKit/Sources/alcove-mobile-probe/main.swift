@@ -155,6 +155,7 @@ func transportJSON(_ t: TransportKind) -> [String: Any] {
     case .relay(let a): return ["kind": "relay", "addr": a]
     case .punched(let a): return ["kind": "punched", "addr": a]
     case .alcoveRelay(let u): return ["kind": "alcove-relay", "addr": u]
+    case .demo: return ["kind": "demo"]
     }
 }
 

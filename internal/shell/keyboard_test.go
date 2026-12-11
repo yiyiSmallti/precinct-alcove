@@ -164,7 +164,7 @@ func TestKeyboardAndUndo(t *testing.T) {
 		// 从列表移除 goes at once, with 撤销; 撤销 brings it back.
 		state(func() { s.openTask(v, "chat-today") })
 		tt.Frame()
-		if err := tt.Click("更多"); err != nil {
+		if err := tt.Click("更多操作"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
@@ -218,8 +218,12 @@ func TestKeyboardAndUndo(t *testing.T) {
 		shot("undo-workspace")
 		tt.Key(ui.Cmd, ui.KeyZ)
 		until(t, tt, s, func() bool { return s.find("w2") != nil })
-		if !tt.HasText("precinct-alcove") {
-			t.Fatal("⌘Z did not bring the workspace back")
-		}
+		state(func() {
+			// The sidebar no longer lists workspaces (IA v2): the undo is
+			// spent and the workspace is back where 任务 reads it.
+			if s.find("w2") == nil || s.pendingUndo != nil {
+				t.Fatal("⌘Z did not bring the workspace back")
+			}
+		})
 	}
 }

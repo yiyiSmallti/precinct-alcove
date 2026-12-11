@@ -252,7 +252,7 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
 	// Both sides stand open: the sidebar and the task's rail.
-	if !tt.HasText("新任务") || !tt.HasText("改动") {
+	if !tt.HasText("待处理") || !tt.HasText("改动") {
 		t.Fatalf("the sidebar or the rail is not open; texts: %v", tt.Texts())
 	}
 	before, ok := tt.Find(cmd)

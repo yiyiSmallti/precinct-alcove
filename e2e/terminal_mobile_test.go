@@ -287,6 +287,9 @@ func TestMobileTerminalSessions(t *testing.T) {
 			before[info.SessionID] = true
 		}
 		tt.Frame()
+		// The sidebar lists no workspaces (IA v2): 新建 starts from 任务.
+		tt.Key(ui.Cmd, ui.Key2)
+		tt.Frame()
 		if err := tt.Click("新建"); err != nil {
 			return "", err
 		}
@@ -795,6 +798,8 @@ func TestMobileTerminalSessions(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	// Open a Claude Code session on the relay-only desktop.
+	natTT.Frame()
+	natTT.Key(ui.Cmd, ui.Key2)
 	natTT.Frame()
 	_ = natTT.Click("新建")
 	natTT.Frame()

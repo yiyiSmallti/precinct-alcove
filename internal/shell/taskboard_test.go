@@ -122,8 +122,9 @@ func TestTasksV2PreviewAndOpen(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	// A click only selects: the task's own page is not opened.
-	if err := tt.Click("做完的活 · Index"); err != nil {
+	// A click on the row (not its title) only selects: the task's own page
+	// is not opened, its latest progress shows beside the list.
+	if err := tt.Click("已完成"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -192,7 +193,7 @@ func TestTasksV2NewTaskMenu(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	if err := tt.Click("新任务（选执行者）"); err != nil {
+	if err := tt.Click("交给 bot"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

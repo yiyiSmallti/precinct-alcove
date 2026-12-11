@@ -261,7 +261,7 @@ public struct RemotePeer: Sendable, Equatable {
 
 /// An established alcove-e2ee/1 session: AES-256-GCM frames, nonce = 4-byte
 /// salt + 8-byte big-endian counter per direction, no associated data.
-final class SecureChannel: @unchecked Sendable {
+final class SecureChannel: MessageChannel, @unchecked Sendable {
     let stream: NWStream
     let peer: RemotePeer
     private let reader: StreamReader

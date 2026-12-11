@@ -84,10 +84,14 @@ func TestRemoteViewTerminal(t *testing.T) {
 	}
 	check("切到 B、侧栏出现 B 的工作区", true, "远程控制「Desk-B」")
 
+	// The sidebar lists no workspaces (IA v2): 新任务 and 新会话 start from
+	// 任务, on the workspace new tasks go to.
+	tt.Key(ui.Cmd, ui.Key2)
+	tt.Frame()
 	clickErr := tt.Click("新建")
 	tt.Frame()
 	hasTask, hasSession := tt.HasText("新任务"), tt.HasText("新会话")
-	check("远程视图里工作区「+」只有新任务、没有新会话", clickErr == nil && hasTask && !hasSession,
+	check("远程视图里「+」只有新任务、没有新会话", clickErr == nil && hasTask && !hasSession,
 		fmt.Sprintf("点「新建」：%v；新任务=%v，新会话=%v", clickErr, hasTask, hasSession))
 	tt.Click("新任务")
 	tt.Frame()
@@ -120,7 +124,9 @@ func TestRemoteViewTerminal(t *testing.T) {
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && !tt.HasText("本机项目"); time.Sleep(30 * time.Millisecond) {
 		tt.Frame()
 	}
+	tt.Key(ui.Cmd, ui.Key2)
+	tt.Frame()
 	clickErr = tt.Click("新建")
 	tt.Frame()
-	check("切回本机后工作区「+」照常有新会话", clickErr == nil && tt.HasText("新会话"), fmt.Sprintf("点「新建」：%v", clickErr))
+	check("切回本机后「+」照常有新会话", clickErr == nil && tt.HasText("新会话"), fmt.Sprintf("点「新建」：%v", clickErr))
 }

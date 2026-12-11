@@ -200,6 +200,20 @@ type panelBuiltinRow struct {
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	rows := s.taskRows()
+	topBar(c, pal, func() {
+		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
+		ui.Text(c, "任务").FontSize(14).Bold().Grow(1)
+		// The sidebar lists no workspaces (IA v2): a new task and a new
+		// terminal session start from here, on the workspace new tasks go
+		// to. A device the window shows but does not run gets no session.
+		if v := s.view(s.curWS); v != nil {
+			if button(c, btnSecondary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
+				s.newTask(v.ws.ID)
+			}
+			s.botHandMenu(c, pal)
+			s.workspacePlus(c, pal, v)
+		}
+	})
 	if len(rows) == 0 && !s.taskFiltersActive() {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "", func() {
@@ -210,11 +224,6 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	topBar(c, pal, func() {
-		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "任务").FontSize(14).Bold().Grow(1)
-		s.newTaskMenuButton(c, pal)
-	})
 	ui.Row(c).Padding(10, 20, 8).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		s.taskStateFilters(c, pal, rows)
 		ui.Box(c).Width(1).Height(20).Background(pal.hairline).Shrink(0)
@@ -365,6 +374,13 @@ func (s *Shell) panelCount(filter string) int {
 // panelBuiltinRow is one of the user's own tasks.
 func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow) {
 	t := c.Theme()
+	// The task's own menu (rename, pin, unread, copy, remove) lives on its
+	// row here: the sidebar no longer lists sessions.
+	v, tk := s.view(row.ws), (*taskView)(nil)
+	if v != nil {
+		tk = v.tasks[row.id]
+	}
+	renaming := tk != nil && s.renamingWS == row.ws && s.renamingID == row.id
 	card := ui.Row(c).Key("pb:"+row.ws+row.id).Padding(10, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(row.title).Transition(fade)
 	if card.Hovered() {
 		card.Background(pal.hover)
@@ -376,7 +392,11 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			ui.Icon(c, icTerminal).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 		}
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, row.title).FontSize(13).FontWeight(500).SingleLine()
+			if renaming {
+				s.taskRenameField(c, v, tk)
+			} else {
+				ui.Text(c, row.title).FontSize(13).FontWeight(500).SingleLine()
+			}
 			meta := row.wsName + " · " + s.panelExecutorLabel(row.runtime) + " · " + when(row.updated)
 			if row.term {
 				meta = row.wsName + " · 终端会话 · " + termsess.Title(row.program) + " · " + when(row.updated)
@@ -403,9 +423,14 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			tag(c, pal, wordReadOnly)
 		}
 	})
-	if card.Clicked() {
-		if v := s.view(row.ws); v != nil {
-			s.openTask(v, row.id)
+	if !renaming {
+		if v != nil && tk != nil {
+			card.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, false) })
+		}
+		if card.Clicked() {
+			if v := s.view(row.ws); v != nil {
+				s.openTask(v, row.id)
+			}
 		}
 	}
 }
