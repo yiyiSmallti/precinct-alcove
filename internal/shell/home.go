@@ -1,15 +1,18 @@
 package shell
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -70,7 +73,12 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 						ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
 							display(c, pal, "要做什么？", 32)
 							where := "在「" + name + "」里"
-							ui.Text(c, "描述一个任务，Alcove 会"+where+"完成，越界前先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(600).LineHeight(1.5)
+							who := "Alcove 会"
+							if ct, ok := s.draftBot(v); ok {
+								who = "「" + ct.Name + "」会"
+							}
+							ui.Text(c, "描述一个任务，"+who+where+"完成，越界前先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(600).LineHeight(1.5)
+							s.assigneePicker(c, pal, v)
 							s.waitingHere(c, pal, v)
 						})
 					})
@@ -93,13 +101,101 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
-					s.composer(c, pal, v, nil, &v.draft, "例如：把 data/ 下的报表汇总成季度报告", 3, false, func(text string) {
+					s.composer(c, pal, v, nil, &v.draft, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
+						if ct, ok := s.draftBot(v); ok {
+							s.handToBot(v, ct, text)
+							return
+						}
 						s.send(v, nil, text)
 					}, nil)
 				})
 			})
 		})
 	})
+}
+
+// draftBot is the bot the new task goes to, if one is picked and is
+// still a contact.
+func (s *Shell) draftBot(v *wsView) (app.Contact, bool) {
+	if v.draftBot == "" {
+		return app.Contact{}, false
+	}
+	for _, ct := range s.otherContacts() {
+		if ct.Home+"/"+ct.ID == v.draftBot {
+			return ct, true
+		}
+	}
+	return app.Contact{}, false
+}
+
+// assigneePicker is, on the new-task page, who takes the task: Index, who
+// runs it here herself (or hands it on), or one of the bots, whose card is
+// bound to this workspace.
+func (s *Shell) assigneePicker(c *ui.Context, pal *palette, v *wsView) {
+	others := s.otherContacts()
+	if len(others) == 0 {
+		return
+	}
+	cur, _ := s.draftBot(v)
+	ui.Row(c).Key("assignee").Margin(8, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().Justify(ui.Center).Children(func() {
+		ui.Text(c, "交给").FontSize(12.5).TextColor(c.Theme().TextMuted)
+		b := chipButton(c, pal, "assignee:index", "交给「"+s.agentName()+"」", cur.ID == "")
+		b.Children(func() {
+			avatar(c, s.indexFace(), 16)
+			ui.Text(c, s.agentName()).FontSize(12.5).SingleLine()
+		})
+		if b.Clicked() {
+			v.draftBot = ""
+		}
+		for _, ct := range others {
+			ct := ct
+			key := ct.Home + "/" + ct.ID
+			b := chipButton(c, pal, "assignee:"+key, "交给「"+ct.Name+"」", v.draftBot == key && cur.ID != "")
+			b.Children(func() {
+				s.botFace(c, ct, 16)
+				ui.Text(c, ct.Name).FontSize(12.5).SingleLine()
+			})
+			if b.Clicked() {
+				v.draftBot = key
+			}
+		}
+	})
+}
+
+// handToBot gives the new task to a bot: a card bound to this workspace,
+// the first line its title and the words its body; the bot's page then
+// shows its conversation and the card in its hands.
+func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if v.handing {
+		if v.draft == "" {
+			v.draft = text // the box cleared it; keep it for after
+		}
+		return
+	}
+	title, _, _ := strings.Cut(text, "\n")
+	title = clipRunes(strings.TrimSpace(title), 60)
+	v.handing, v.err = true, ""
+	wsID := v.ws.ID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, err := s.App.CreateCard(ctx, app.CardInput{Title: title, Body: text, Assignee: ct.ID, Home: ct.Home, WorkspaceID: wsID})
+		s.post(func() {
+			v.handing = false
+			if err != nil {
+				v.err = "没交给「" + ct.Name + "」：" + err.Error()
+				if v.draft == "" {
+					v.draft = text
+				}
+				return
+			}
+			s.openBot(ct)
+		})
+	}()
 }
 
 // waitingHere is, on the new-task page, the workspace's tasks that wait

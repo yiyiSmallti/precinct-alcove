@@ -442,13 +442,13 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 
 func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
 	disabled, unavailable := false, false
-	if tk == nil {
+	if _, toBot := s.draftBot(v); tk == nil && !toBot {
 		kind := s.settings.RuntimeFor("")
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}
 		unavailable = !s.isRuntimeReady(kind) && !strings.HasPrefix(kind, draftTerminal)
-	} else {
+	} else if tk != nil {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
@@ -478,15 +478,22 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		send: attach(send), immediate: attach(immediate), stop: stop,
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
-			// one may do without asking.
+			// one may do without asking. A task handed to a bot runs as the
+			// bot sets it, not on these.
 			s.addToMessage(c, pal, v, tk, input)
-			s.executorChip(c, pal, v, tk, fit)
-			s.worktreeMark(c, pal, v)
-			if s.showsPermission(v, tk) {
-				s.permissionChip(c, pal, v, tk, fit)
+			if _, toBot := s.draftBot(v); tk != nil || !toBot {
+				s.executorChip(c, pal, v, tk, fit)
+				s.worktreeMark(c, pal, v)
+				if s.showsPermission(v, tk) {
+					s.permissionChip(c, pal, v, tk, fit)
+				}
 			}
 		},
-		trail: func(fit composerFit) { s.runTrail(c, pal, v, tk, fit) },
+		trail: func(fit composerFit) {
+			if _, toBot := s.draftBot(v); tk != nil || !toBot {
+				s.runTrail(c, pal, v, tk, fit)
+			}
+		},
 	})
 }
 

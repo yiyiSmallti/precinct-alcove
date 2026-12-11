@@ -26,7 +26,11 @@ const (
 // the matching methods answer CodeUnavailable.
 type Services struct {
 	Workspaces WorkspaceSource
-	UI         UISink
+	// CreateWorkspace makes a project folder a workspace for the
+	// assistant (workspace.create, bots cap): dir is made when missing, and
+	// a folder that already is one gives that workspace back.
+	CreateWorkspace func(ctx context.Context, plugin, name, dir string) (*Workspace, error)
+	UI              UISink
 	// Inbox shows an item in the general conversation view (inbox cap).
 	Inbox func(plugin string, item json.RawMessage) error
 	// EnsureRuntime starts the requested runtime for profile in cwd if it is not running
@@ -670,6 +674,7 @@ var methodCaps = map[string]string{
 	"sandbox.list":               "bots",
 	"sandbox.close":              "bots",
 	"bots.make":                  "bots",
+	"workspace.create":           "bots",
 	"card.task.start":            "bots",
 	"mesh.peers":                 MeshCap,
 	"mesh.send":                  MeshCap,
@@ -723,6 +728,22 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return svc.Workspaces.Get(ctx, q.ID)
+	case "workspace.create":
+		var q struct {
+			Name string `json:"name"`
+			Dir  string `json:"dir"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || strings.TrimSpace(q.Dir) == "" {
+			return nil, invalid(errors.New("workspace.create needs dir"))
+		}
+		if svc.CreateWorkspace == nil {
+			return nil, unavailable(method)
+		}
+		w, err := svc.CreateWorkspace(ctx, p.name, strings.TrimSpace(q.Name), strings.TrimSpace(q.Dir))
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return w, nil
 	case "workspace.attach", "workspace.detach":
 		var q struct {
 			WorkspaceID string `json:"workspaceId"`
