@@ -363,6 +363,8 @@ type App struct {
 	panel panelState
 	// queues serialize worktree tasks that share a slot (taskqueue.go).
 	queues taskQueues
+	// waits holds prompts whose runtime must restart first (runtimewait.go).
+	waits runtimeWaits
 	// remote bridges local approvals/questions with connected remote controllers.
 	remote *remoteBroker
 	bots   botsState
@@ -604,6 +606,7 @@ func (a *App) Close() {
 		a.Mesh.Close()
 	}
 	a.queueClose()
+	a.waitsClose()
 	if terms != nil {
 		terms.HangUp()
 	}

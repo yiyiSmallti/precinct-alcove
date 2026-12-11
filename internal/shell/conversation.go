@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -211,6 +212,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						s.openTask(v, tk.meta.HeldBy)
 					})
 				}
+				s.waitBar(c, pal, v, tk)
 				s.queueList(c, pal, v, tk, &tk.input)
 				var onStop func()
 				if sess.Running() && !tk.stopping {
@@ -416,6 +418,72 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					tk.confirmInsert = q.id
 				}
 			})
+		}
+	})
+}
+
+// waitOf is what a task's prompt waits for, when it waits for its runtime to
+// restart on a new spec.
+func (s *Shell) waitOf(wsID, sessionID string) (app.RuntimeWait, bool) {
+	for _, w := range s.App.RuntimeWaits() {
+		if w.WorkspaceID == wsID && w.SessionID == sessionID {
+			return w, true
+		}
+	}
+	return app.RuntimeWait{}, false
+}
+
+// waitingFor reports whether the task's prompt waits for its runtime.
+func (s *Shell) waitingFor(v *wsView, tk *taskView) bool {
+	if v == nil || tk == nil {
+		return false
+	}
+	_, ok := s.waitOf(v.ws.ID, tk.meta.ID)
+	return ok
+}
+
+// waitBar says a task's message waits for the runtime: what it waits on, the
+// tasks still running there (named, to open), and 现在重启 for a user who does
+// not want to wait — which interrupts those tasks, so it asks first.
+func (s *Shell) waitBar(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	w, ok := s.waitOf(v.ws.ID, tk.meta.ID)
+	if !ok {
+		return
+	}
+	t := c.Theme()
+	var names []string
+	for _, sid := range w.Occupants {
+		if other := v.tasks[sid]; other != nil {
+			names = append(names, taskTitle(other))
+		}
+	}
+	ui.Row(c).Key("runwait:"+tk.meta.ID).Height(28).Gap(4).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icClock).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, "等当前任务结束后开始").FontSize(12.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
+		for i, sid := range w.Occupants {
+			sid := sid
+			name := sid
+			if i < len(names) {
+				name = names[i]
+			}
+			if smallButton(c, btnGhost, name).Key("runwait-go:" + sid).Clicked() {
+				s.openTask(v, sid)
+			}
+		}
+		ui.Spacer(c)
+		if tk.confirmRestart {
+			ui.Text(c, "会中断正在跑的任务").FontSize(12).TextColor(t.Danger).Shrink(0).SingleLine()
+			if smallButton(c, btnDanger, "现在重启").Key("runwait-yes:" + tk.meta.ID).Clicked() {
+				tk.confirmRestart = false
+				s.App.RestartForWaiting(v.ws.ID, tk.meta.ID)
+			}
+			if smallButton(c, btnGhost, "取消").Key("runwait-no:" + tk.meta.ID).Clicked() {
+				tk.confirmRestart = false
+			}
+			return
+		}
+		if smallButton(c, btnSecondary, "现在重启").Key("runwait-ask:" + tk.meta.ID).Clicked() {
+			tk.confirmRestart = true
 		}
 	})
 }

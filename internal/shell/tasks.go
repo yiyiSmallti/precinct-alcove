@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -1003,6 +1004,23 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 				abortPins()
 			}
 		}
+		if br := busyRestart(err); br != nil &&
+			s.App.WaitForRuntime(id, sid, text, rtKind, 0, br.Proc) {
+			// The runtime has to restart on the new spec and is busy with
+			// other tasks: the message waits for it in the app and goes in
+			// by itself when they are done, so nothing is lost and nothing
+			// has to be sent again.
+			s.post(func() {
+				if !steerWhileRunning {
+					t.starting = false
+				}
+				if mode == "steer" {
+					t.dropSteering(text)
+				}
+				t.err = ""
+			})
+			return
+		}
 		s.post(func() {
 			if !steerWhileRunning {
 				t.starting = false
@@ -1016,6 +1034,16 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			}
 		})
 	}()
+}
+
+// busyRestart is the runtime that must restart before the task can run, when
+// the first error says so; nil otherwise.
+func busyRestart(err error) *alrt.BusyRestart {
+	var br *alrt.BusyRestart
+	if errors.As(err, &br) {
+		return br
+	}
+	return nil
 }
 
 // stop cancels a task's running turn.

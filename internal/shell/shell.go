@@ -182,6 +182,9 @@ type taskView struct {
 	// pendingImmediate holds a message waiting to be sent right after the
 	// running turn stops, for runtimes that do not support mid-turn steer.
 	pendingImmediate string
+	// confirmRestart is 现在重启 waiting for the user to know that it
+	// interrupts the tasks running on the runtime this task waits for.
+	confirmRestart bool
 	// confirmInsert is the queued message whose 插入 waits for the user to
 	// know that a message put in now cannot be taken back.
 	confirmInsert string

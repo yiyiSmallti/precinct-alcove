@@ -24,6 +24,9 @@ const (
 	wordDone     = "已完成"
 	wordReadOnly = "只读"
 	wordQueued   = "排队中"
+	// wordWaitRuntime is a task whose prompt waits for its runtime to restart
+	// on a new spec, when the tasks running on it are done.
+	wordWaitRuntime = "等待运行时"
 	// wordIdle is a turn that ended having done nothing: the user asked for
 	// work and none was done, so the task is stuck, not done.
 	wordIdle = "停下了 · 没有动手"
@@ -172,6 +175,8 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 		return taskStatus{markFail, wordFailed}, true
 	case short != nil:
 		return taskStatus{markRest, wordStopped}, true
+	case s.waitingFor(v, tk):
+		return taskStatus{markRest, wordWaitRuntime}, true
 	case idled(sess):
 		return taskStatus{markFail, wordIdle}, true
 	case len(sess.Entries) > 0:
