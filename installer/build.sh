@@ -81,10 +81,24 @@ for p in "${plats[@]}"; do
   case $p in darwin-*) macs+=("$p") ;; esac
 done
 [ ${#upload[@]} -eq 0 ] && [ ${#macs[@]} -gt 0 ] && skipdmg=(-skip-dmg)
+# Google's desktop OAuth clients need the client secret at the token
+# exchange. mygo passes its own -ldflags to go build, which overrides any in
+# GOFLAGS, so it goes in through MYGO_LDFLAGS, which mygo appends to its own.
 if [ -n "${ALCOVE_GOOGLE_CLIENT_SECRET:-}" ]; then
-  export GOFLAGS="${GOFLAGS:+$GOFLAGS }-ldflags=-X=github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth.DefaultGoogleClientSecret=${ALCOVE_GOOGLE_CLIENT_SECRET}"
+  export MYGO_LDFLAGS="${MYGO_LDFLAGS:+$MYGO_LDFLAGS }-X github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth.DefaultGoogleClientSecret=${ALCOVE_GOOGLE_CLIENT_SECRET}"
 fi
 go tool mygo build -platform "$(IFS=,; echo "${targets[*]}")" ${sign[@]+"${sign[@]}"} ${upload[@]+"${upload[@]}"} ${skipdmg[@]+"${skipdmg[@]}"}
+# A build that dropped the secret signs nobody in with Google (HTTP 400 at
+# the token exchange), so check the Mac apps carry it.
+if [ -n "${ALCOVE_GOOGLE_CLIENT_SECRET:-}" ]; then
+  for p in ${macs[@]+"${macs[@]}"}; do
+    app=$(find "build/$p" -maxdepth 1 -name '*.app' -print -quit)
+    if ! grep -a -q -F -r -- "$ALCOVE_GOOGLE_CLIENT_SECRET" "$app/Contents/MacOS"; then
+      echo "build.sh: $app lacks the Google client secret" >&2
+      exit 1
+    fi
+  done
+fi
 # The app is notarized and stapled before its .dmg is made, and the .dmg
 # after (relayout.sh), so both open offline. The update archives mygo made
 # hold the same signed app, which Apple already knows by its hash.

@@ -333,19 +333,27 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				s.setAutoDownload(on)
 			}
 		})
-		prefRow(c, pal, "更新源", "", func() {
-			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(8).Children(func() {
-					in := textField(c, pal, &u.source, btnM, true).Placeholder("https://…").Grow(1)
-					changed := strings.TrimSpace(u.source) != s.settings.UpdateSource
-					if (usableButton(c, btnSecondary, "保存", changed).Clicked() || in.Submitted()) && changed {
-						s.saveUpdateSource()
-					}
-				})
-				if u.sourceErr != "" {
-					ui.Text(c, u.sourceErr).FontSize(12).TextColor(t.Danger)
+	})
+}
+
+func (s *Shell) updateSourceRow(c *ui.Context, pal *palette) {
+	if s.Updater == nil || !s.Updater.Enabled() {
+		return
+	}
+	t := c.Theme()
+	u := &s.updates
+	prefRow(c, pal, "更新源", "", func() {
+		ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
+			ui.Row(c).Gap(8).Children(func() {
+				in := textField(c, pal, &u.source, btnM, true).Placeholder("https://…").Grow(1)
+				changed := strings.TrimSpace(u.source) != s.settings.UpdateSource
+				if (usableButton(c, btnSecondary, "保存", changed).Clicked() || in.Submitted()) && changed {
+					s.saveUpdateSource()
 				}
 			})
+			if u.sourceErr != "" {
+				ui.Text(c, u.sourceErr).FontSize(12).TextColor(t.Danger)
+			}
 		})
 	})
 }
