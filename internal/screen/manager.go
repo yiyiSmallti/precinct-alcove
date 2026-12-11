@@ -23,6 +23,9 @@ const (
 	frameControl = 0x01
 	frameVideo   = 0x02
 	frameAudio   = 0x03
+
+	PermissionScreenRecording = "screenRecording"
+	PermissionAccessibility   = "accessibility"
 )
 
 // Sink delivers live screen notifications strictly over direct/P2P sessions.
@@ -320,6 +323,83 @@ func (m *Manager) List(ctx context.Context) (mesh.ScreenListResponse, error) {
 		Permissions: rep.Permissions,
 		Reason:      rep.Error,
 	}, nil
+}
+
+// Permissions checks macOS Screen Recording and Accessibility authorization
+// without triggering a system permission prompt.
+func (m *Manager) Permissions(ctx context.Context) (mesh.ScreenPermissions, error) {
+	if runtime.GOOS != "darwin" {
+		return mesh.ScreenPermissions{}, errors.New("当前系统暂不支持屏幕共享（仅支持 macOS 13+）")
+	}
+	m.mu.Lock()
+	if err := m.ensureHelperLocked(); err != nil {
+		m.mu.Unlock()
+		return mesh.ScreenPermissions{}, err
+	}
+	m.drainRepliesLocked()
+	ch := m.waitCh
+	err := m.sendCmdLocked(map[string]any{"cmd": "permissions"})
+	m.mu.Unlock()
+	if err != nil {
+		return mesh.ScreenPermissions{}, err
+	}
+	rep, err := m.awaitReply(ctx, ch, "permissions")
+	if err != nil {
+		return mesh.ScreenPermissions{}, err
+	}
+	return rep.Permissions, nil
+}
+
+// RequestPermission triggers the macOS permission prompt (when the helper is
+// available) so Alcove appears in System Settings, and opens the corresponding
+// Privacy & Security pane.
+func (m *Manager) RequestPermission(ctx context.Context, kind string) (mesh.ScreenPermissions, error) {
+	if runtime.GOOS != "darwin" {
+		return mesh.ScreenPermissions{}, errors.New("当前系统暂不支持屏幕共享（仅支持 macOS 13+）")
+	}
+	var perms mesh.ScreenPermissions
+	var helperErr error
+	m.mu.Lock()
+	if err := m.ensureHelperLocked(); err != nil {
+		m.mu.Unlock()
+		helperErr = err
+	} else {
+		m.drainRepliesLocked()
+		ch := m.waitCh
+		err := m.sendCmdLocked(map[string]any{"cmd": "requestPermission", "kind": kind})
+		m.mu.Unlock()
+		if err != nil {
+			helperErr = err
+		} else if rep, err := m.awaitReply(ctx, ch, "permissions"); err != nil {
+			helperErr = err
+		} else {
+			perms = rep.Permissions
+		}
+	}
+	if err := OpenPermissionSettings(kind); err != nil {
+		return perms, err
+	}
+	return perms, helperErr
+}
+
+// permissionSettingsURL returns the macOS System Settings deep link for kind.
+func permissionSettingsURL(kind string) string {
+	switch kind {
+	case PermissionScreenRecording:
+		return "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+	case PermissionAccessibility:
+		return "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+	default:
+		return "x-apple.systempreferences:com.apple.preference.security?Privacy"
+	}
+}
+
+// OpenPermissionSettings opens the macOS System Settings pane for kind.
+func OpenPermissionSettings(kind string) error {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	return exec.Command("open", permissionSettingsURL(kind)).Start()
 }
 
 // Start begins screen + audio capture for peerID (direct/P2P session only).
