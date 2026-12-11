@@ -208,7 +208,7 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	// The whole foot: the thinking effort and the context usage are there,
 	// under the box, not only the executor and the permission.
 	effort, okEffort := tt.Find("默认")
-	context, okContext := tt.Find("上下文 50%")
+	context, okContext := tt.Find("上下文")
 	if !okEffort || !okContext || effort.Y < box.Y || context.Y < box.Y {
 		t.Fatalf("the foot is missing the thinking effort or the context: effort %v, context %v; texts: %v", okEffort, okContext, tt.Texts())
 	}
@@ -322,7 +322,7 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	box2, okBox2 := tt2.Find("消息")
 	model2, okModel2 := tt2.Find("deepseek-v4-pro")
 	effort2, okEffort2 := tt2.Find("默认")
-	context2, okContext2 := tt2.Find("上下文 50%")
+	context2, okContext2 := tt2.Find("上下文")
 	if !okBox2 || !okModel2 || !okEffort2 || !okContext2 ||
 		model2.Y < box2.Y || effort2.Y < box2.Y || context2.Y < box2.Y {
 		t.Fatalf("a read-only task's foot is missing the model, the effort or the context; texts: %v", tt2.Texts())
@@ -371,22 +371,15 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 
-	env, ok := tt.Find("环境")
-	pr, okPR := tt.Find("拉取请求")
-	changes, okCh := tt.Find("改动")
-	if !ok || !okPR || !okCh {
-		t.Fatalf("the rail is missing 环境, 拉取请求 or 改动; texts: %v", tt.Texts())
+	// The title bar's chip says how the pull request stands, and opens it.
+	if err := tt.Click("拉取请求"); err != nil {
+		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
 	}
-	if !(env.Y < pr.Y && pr.Y < changes.Y) {
-		t.Fatalf("the rail runs 环境 %v, 拉取请求 %v, 改动 %v", env.Y, pr.Y, changes.Y)
-	}
-	if tt.HasText("上下文") {
-		t.Fatalf("a 上下文 section in the rail; texts: %v", tt.Texts())
-	}
+	tt.Frame()
 	if !tt.HasText("2 项失败") {
 		t.Fatalf("the pull request does not say 2 项失败; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("2 项失败"); err != nil {
+	if err := tt.Click("拉取请求的检查"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -395,8 +388,13 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 			t.Errorf("the opened pull request does not show %q; texts: %v", want, tt.Texts())
 		}
 	}
+	// 改动 is a tab of its own, with the way into the tree.
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("the column has no 改动 tab: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if !tt.HasText("浏览全部文件") {
-		t.Fatalf("the 改动 section has no way into the tree; texts: %v", tt.Texts())
+		t.Fatalf("the 改动 panel has no way into the tree; texts: %v", tt.Texts())
 	}
 
 	// No pull request, no section.
@@ -404,6 +402,10 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	tt2.SetSize(1280, 860)
 	v2 := taskPage(t, s2, t.TempDir())
 	openPage(s2, v2, "chat-none")
+	tt2.Frame()
+	if err := tt2.Click("上下文"); err != nil {
+		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt2.Texts())
+	}
 	tt2.Frame()
 	if tt2.HasText("拉取请求") {
 		t.Fatalf("a 拉取请求 section on a task that has none; texts: %v", tt2.Texts())
@@ -488,7 +490,7 @@ func TestStructureScreens(t *testing.T) {
 	v := demo(t, s)
 	s.mu.Lock()
 	v.current = "chat-report"
-	s.panels.folded = true
+	v.tasks["chat-report"].side.folded = true
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Advance(time.Second)

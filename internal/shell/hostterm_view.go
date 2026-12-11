@@ -291,10 +291,9 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		if tk.meta.Terminal != nil && tk.meta.Terminal.Program != "shell" && button(c, btnSecondary, "回到对话").Clicked() {
 			tk.hostScreenOn = false
 		}
-		s.homePanelToggle(c, pal, v)
-		s.browserToggle(c, pal, v)
+		s.sideToggleButton(c, pal, v)
 	})
-	s.prPanel(c, pal, v, tk, func() {
+	s.sideColumn(c, pal, v, tk, func() {
 		switch {
 		case hs.err != "":
 			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)

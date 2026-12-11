@@ -381,6 +381,19 @@ func (s *Shell) badge() {
 	go s.SetBadge(text)
 }
 
+// OpenPlugin shows plugin's page (an alcove:// link for it was opened),
+// after raise brings the window to the front.
+func (s *Shell) OpenPlugin(plugin string, raise func()) {
+	s.post(func() {
+		if raise != nil {
+			raise()
+		}
+		if _, ok := s.installed(plugin); ok {
+			s.page = pagePlugin + plugin
+		}
+	})
+}
+
 // OpenInbox shows plugin's conversation view (a notification was clicked).
 func (s *Shell) OpenInbox(plugin string) {
 	s.post(func() {

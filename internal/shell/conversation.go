@@ -33,12 +33,6 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 			s.taskView(c, pal, v, tk)
 		}
 	})
-	switch {
-	case v.browsing:
-		s.browserPane(c, pal, v)
-	case v.filePreview != nil:
-		s.filePreviewPane(c, pal, v)
-	}
 }
 
 // topBar is a page's title bar on the sheet: 52 DIPs, draggable where the
@@ -113,14 +107,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	topBar(c, pal, func() {
 		ui.Text(c, taskTitle(tk)).FontSize(15).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Spacer(c)
-		if agents := subagents(tk); len(agents) > 0 && !s.fengongInline(c, v, tk) {
-			// The rail has no room beside the conversation here: its count on
-			// the title bar opens it over the page.
-			s.fengongButton(c, pal, v, tk, agents)
-		}
+		s.prChip(c, pal, v, tk)
 		s.filesChip(c, pal, v, tk, ch)
-		s.homePanelToggle(c, pal, v)
-		s.browserToggle(c, pal, v)
+		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多操作", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
 			if tk.isTerminal() && s.showsHost() {
@@ -243,17 +232,15 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			})
 		})
 	}
-	// The 分工 rail beside it while it started subagents, else the panel of its
-	// pull request and the files it works in: a terminal session's the resident
-	// host runs here, or a task's own.
-	s.taskSide(c, pal, v, tk, body)
+	// The right column beside it: a terminal session's the resident host
+	// runs here, or a task's own.
+	s.sideColumn(c, pal, v, tk, body)
 }
 
 // filesChip is the title bar's count of the files the task changed and of
-// the lines they gained and lost, while the rail that says more is folded
-// away: a click unfolds it.
+// the lines they gained and lost: a click opens the 改动 tab.
 func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
-	if len(ch.files) == 0 || s.homePanelShown(v) {
+	if len(ch.files) == 0 {
 		return
 	}
 	t := c.Theme()
@@ -264,14 +251,33 @@ func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 	})
 	if chip.Clicked() {
-		s.panels.folded = false
-		v.filePreview = nil
-		if v.browsing {
-			v.browsing = false
-			v.cancelPendingPreview()
-			s.paneChanged(v.ws.ID)
-		}
+		s.openKind(v, tk, tabChanges)
 	}
+}
+
+// prChip is the title bar's word on the task's pull request: how it stands,
+// and a click that opens it where it lives.
+func (s *Shell) prChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	pr := tk.pr.pr
+	if pr == nil {
+		return
+	}
+	m, word := prPill(pr)
+	chip := chipButton(c, pal, "pr", "拉取请求", tk.prChip).Gap(6)
+	chip.Tooltip(pr.Title)
+	chip.Children(func() {
+		stateMark(c, pal, m)
+		ui.Text(c, word).FontSize(12).SingleLine()
+	})
+	if chip.Clicked() {
+		tk.prChip = !tk.prChip
+	}
+	ui.PopoverBase(c, chip, &tk.prChip, func(panel ui.Element) {
+		// The pull request's panel, as the old 上下文 tab had it: what it is,
+		// how its checks stand, and the way to it.
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(340).Padding(12, 14))
+		s.railPR(c, pal, tk)
+	})
 }
 
 // allChangesRow is the list's way into the task's whole diff, over the

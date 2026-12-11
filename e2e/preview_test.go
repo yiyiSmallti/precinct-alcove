@@ -218,8 +218,11 @@ func TestPreviewClick(t *testing.T) {
 		}
 		return false
 	}
-	err = see(func() bool { return tt.HasText("a.docx") && tt.HasText("notes.txt") }, 30*time.Second)
-	r.step("窗口打开在默认文件夹，「文件」里列出两个文件", err, "")
+	err = tt.Click("文件")
+	if err == nil {
+		err = see(func() bool { return tt.HasText("a.docx") && tt.HasText("notes.txt") }, 30*time.Second)
+	}
+	r.step("窗口打开在默认文件夹，点「文件」标签，树里列出两个文件", err, "")
 	if err != nil {
 		return
 	}
@@ -241,12 +244,10 @@ func TestPreviewClick(t *testing.T) {
 		err = see(func() bool { return wasOpened(txt) }, 5*time.Second)
 	}
 	if err == nil {
-		err = tt.Click("返回文件列表")
+		// The tree stays beside the preview now, so a.docx is still listed.
+		err = see(func() bool { return tt.HasText("a.docx") && tt.HasText("notes.txt") }, 5*time.Second)
 	}
-	if err == nil {
-		err = see(func() bool { return tt.HasText("a.docx") }, 5*time.Second)
-	}
-	r.step("点无插件预览的文件：右侧内置预览打开、不拉运行时，可切用默认程序并返回文件列表（B1）", err, "")
+	r.step("点无插件预览的文件：右侧内置预览打开、不拉运行时，可切用默认程序，树与预览同屏（B1）", err, "")
 
 	t0 := time.Now()
 	err = tt.Click("a.docx")
