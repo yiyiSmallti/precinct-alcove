@@ -329,10 +329,12 @@ type App struct {
 	ownMu   sync.Mutex
 	wsEpoch map[string]uint64
 	// modeLocks holds a *sync.Mutex per task (taskModeLock).
-	modeLocks        sync.Map
-	proxyNotice      sync.Once
-	proxyReadNotice  sync.Once
-	pluginVersionsMu sync.RWMutex // launch preparation must finish before version reclamation
+	modeLocks           sync.Map
+	proxyNotice         sync.Once
+	proxyReadNotice     sync.Once
+	pluginVersionsMu    sync.RWMutex // launch preparation must finish before version reclamation
+	autoInstallRuntimes map[string]bool
+	autoInstallCall     func(ctx context.Context, plugin, pageID, action string, payload json.RawMessage) error
 
 	// Features' state, each declared in its own file.
 	layerHooks
@@ -490,7 +492,7 @@ func New(cfg Config) (*App, error) {
 		Services: sidecar.Services{
 			Workspaces:        workspace.Source{Store: a.Workspaces},
 			CreateWorkspace:   a.assistantWorkspace,
-			UI:                cfg.SidecarUI,
+			UI:                &runtimeAutoInstallSink{a: a, inner: cfg.SidecarUI},
 			Inbox:             cfg.Inbox,
 			EnsureRuntime:     a.ensureForPlugin,
 			PromptRuntime:     a.promptPluginRuntime,
@@ -1976,6 +1978,7 @@ func (a *App) InstallPlugin(ctx context.Context, plan *host.Plan) (*host.Install
 	if err != nil {
 		return nil, err
 	}
+	a.markRuntimeAutoInstall(*rec)
 	if rec.Sidecar != "" {
 		a.Sidecars.Start(ctx, a.sidecarSpec(*rec))
 	}
@@ -1984,6 +1987,7 @@ func (a *App) InstallPlugin(ctx context.Context, plan *host.Plan) (*host.Install
 
 // UninstallPlugin stops its sidecar, then removes the package everywhere.
 func (a *App) UninstallPlugin(ctx context.Context, name string) error {
+	a.clearRuntimeAutoInstall(name)
 	a.Sidecars.Stop(ctx, name)
 	a.stopOwnRuntimes(name)
 	// Secrets go first: if the credential store refuses, the plugin stays
