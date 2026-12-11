@@ -1,8 +1,6 @@
 package shell
 
 import (
-	"image/png"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -10,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -252,87 +249,6 @@ func TestSidePanelEmptyAndChanges(t *testing.T) {
 	}
 	if ch.added > 0 && !tt.HasText("+") {
 		t.Errorf("the 改动 tab has no line count; texts: %v", tt.Texts())
-	}
-}
-
-// TestSidePanelScreens draws the column into $ALCOVE_SIDEPANEL_SCREENS (PNG,
-// light and dark): its tabs, the file tree beside a file, and the context
-// window.
-func TestSidePanelScreens(t *testing.T) {
-	dir := os.Getenv("ALCOVE_SIDEPANEL_SCREENS")
-	if dir == "" {
-		t.Skip("set ALCOVE_SIDEPANEL_SCREENS to a folder")
-	}
-	os.MkdirAll(dir, 0o755)
-	for _, dark := range []bool{false, true} {
-		s, tt := newShell(t)
-		tt.SetDark(dark)
-		tt.SetScale(2)
-		tt.SetSize(1500, 820)
-		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-		v := demo(t, s)
-		suffix := map[bool]string{false: "light", true: "dark"}[dark]
-		shot := func(name string) {
-			tt.Frame()
-			tt.Advance(time.Second)
-			tt.Frame()
-			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			png.Encode(f, tt.Image())
-			f.Close()
-		}
-		s.mu.Lock()
-		v.current = "chat-report"
-		s.sideOf(v).width = 620
-		s.mu.Unlock()
-		shot("side-panel-empty")
-		if err := tt.Click("改动"); err == nil {
-			tt.Frame()
-			shot("side-panel-changes")
-		}
-		openTreeFile(t, tt, "summarize.py")
-		until(t, tt, s, func() bool { return s.previewOf(v) != nil })
-		shot("side-panel-tabs")
-		// The 改动 list with a pull request's row: one whose checks run, one
-		// merged, and the row under the pointer.
-		s.mu.Lock()
-		tk := v.tasks["chat-report"]
-		tk.meta.Worktree = &worktree.Info{Name: "wt-q3", Path: v.ws.Dir, Branch: "feat/q3", Base: "main"}
-		tk.pr = prState{at: time.Now().Add(time.Hour), pr: &forge.PR{Forge: "gitea", URL: "https://gitea.test/acme/app/pulls/7",
-			Number: 7, Title: "把问候加上名字", State: "open", Checks: []forge.Check{{Name: "ci / test", State: "running"}, {Name: "lint", State: "success"}}}}
-		st := s.sideOf(v)
-		st.tabs = nil
-		st.cur = ""
-		s.mu.Unlock()
-		tt.Frame()
-		if err := tt.Click("改动"); err == nil {
-			tt.Frame()
-			shot("side-panel-changes-pr")
-			if r, ok := tt.Find("把问候加上名字"); ok {
-				tt.Move(r.X+r.W/2, r.Y+r.H/2)
-				tt.Frame()
-				shot("side-panel-changes-pr-hover")
-			}
-			s.mu.Lock()
-			tk.pr.pr.State = "merged"
-			for i := range tk.pr.pr.Checks {
-				tk.pr.pr.Checks[i].State = "success"
-			}
-			s.mu.Unlock()
-			tt.Frame()
-			shot("side-panel-changes-merged")
-		}
-		if err := tt.Click("关闭预览"); err == nil {
-			tt.Frame()
-			s.mu.Lock()
-			s.sideOf(v).treeOn = false
-			s.mu.Unlock()
-			if err := tt.Click("上下文"); err == nil {
-				shot("side-panel-context")
-			}
-		}
 	}
 }
 

@@ -20,9 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"image/png"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -440,65 +437,4 @@ func TestStructureTaskNameFromTheFirstSentence(t *testing.T) {
 	if len([]rune(title)) > 16 || strings.Contains(title, "新任务，在") {
 		t.Fatalf("the task's name is %q", title)
 	}
-}
-
-// TestStructureScreens draws the task page the structure changed into
-// $ALCOVE_SCREENS: the folded turns and the rail, the confirmation above the
-// box, and the narrow window with the rail folded, light and dark.
-func TestStructureScreens(t *testing.T) {
-	dir := os.Getenv("ALCOVE_SCREENS")
-	if dir == "" {
-		t.Skip("set ALCOVE_SCREENS to a folder")
-	}
-	os.MkdirAll(dir, 0o755)
-	for _, dark := range []bool{false, true} {
-		s, tt := newShell(t)
-		tt.SetDark(dark)
-		tt.SetScale(2)
-		tt.SetSize(1280, 860)
-		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-		v := demo(t, s)
-		suffix := "light"
-		if dark {
-			suffix = "dark"
-		}
-		shot := func(name string) {
-			tt.Frame()
-			tt.Advance(time.Second)
-			tt.Frame()
-			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			png.Encode(f, tt.Image())
-			f.Close()
-		}
-		s.mu.Lock()
-		v.current = "chat-today"
-		s.mu.Unlock()
-		shot("task-structure")
-		s.mu.Lock()
-		v.current = "chat-report"
-		s.mu.Unlock()
-		shot("task-structure-approval")
-	}
-	// A narrow window: the rail folded away, its count on the title bar.
-	s, tt := newShell(t)
-	tt.SetScale(2)
-	tt.SetSize(1000, 860)
-	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-	v := demo(t, s)
-	s.mu.Lock()
-	v.current = "chat-report"
-	v.tasks["chat-report"].side.folded = true
-	s.mu.Unlock()
-	tt.Frame()
-	tt.Advance(time.Second)
-	tt.Frame()
-	f, err := os.Create(filepath.Join(dir, "task-structure-narrow.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	png.Encode(f, tt.Image())
-	f.Close()
 }
