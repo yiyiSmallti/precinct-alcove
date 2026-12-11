@@ -263,15 +263,21 @@ func (s *Shell) prChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		return
 	}
 	m, word := prPill(pr)
-	chip := chipButton(c, pal, "pr", "拉取请求", false).Gap(6)
+	chip := chipButton(c, pal, "pr", "拉取请求", tk.prChip).Gap(6)
 	chip.Tooltip(pr.Title)
 	chip.Children(func() {
 		stateMark(c, pal, m)
 		ui.Text(c, word).FontSize(12).SingleLine()
 	})
-	if chip.Clicked() && pr.URL != "" {
-		go openURL(pr.URL)
+	if chip.Clicked() {
+		tk.prChip = !tk.prChip
 	}
+	ui.PopoverBase(c, chip, &tk.prChip, func(panel ui.Element) {
+		// The pull request's panel, as the old 上下文 tab had it: what it is,
+		// how its checks stand, and the way to it.
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(340).Padding(12, 14))
+		s.railPR(c, pal, tk)
+	})
 }
 
 // allChangesRow is the list's way into the task's whole diff, over the

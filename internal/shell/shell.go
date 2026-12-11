@@ -184,6 +184,8 @@ type taskView struct {
 	// and whether the column is folded; prOpen opens its pull request's checks.
 	side   sideState
 	prOpen bool
+	// prChip opens the title bar's pull-request chip's panel.
+	prChip bool
 	// stepAt is when each running tool call started, by its entry key, for
 	// the rail's 后台.
 	stepAt map[string]time.Time

@@ -119,8 +119,8 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 	// The 摘要 panel of the column names the request by its title, how its
 	// checks stand, where it goes, and the way out; the number is the
 	// forge's, not the page's.
-	if err := tt.Click("上下文"); err != nil {
-		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt.Texts())
+	if err := tt.Click("拉取请求"); err != nil {
+		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	for _, want := range []string{"拉取请求", "给问候加上名字", "1 项检查中", "feat/greet → main", "在 Gitea 打开"} {
@@ -129,7 +129,7 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 		}
 	}
 	// The state pill opens the checks under it.
-	if err := tt.Click("1 项检查中"); err != nil {
+	if err := tt.Click("拉取请求的检查"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
