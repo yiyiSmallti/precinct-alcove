@@ -1584,19 +1584,31 @@ func (m *Manager) InboxInputFiles(ctx context.Context, plugin, id, text string, 
 	return fmt.Errorf("%w: %s (with inbox)", ErrNotRunning, plugin)
 }
 
-// DeepLink routes alcove://plugin/<name>/... to that plugin if it holds
-// deep_link.
-func (m *Manager) DeepLink(ctx context.Context, url string) error {
-	const prefix = "alcove://plugin/"
-	if !strings.HasPrefix(url, prefix) {
-		return fmt.Errorf("not a plugin link: %s", url)
+// LinkPlugin is the plugin an alcove://plugin/<name>/... link is for, or
+// "" for another link.
+func LinkPlugin(url string) string {
+	rest, ok := strings.CutPrefix(url, "alcove://plugin/")
+	if !ok {
+		return ""
 	}
-	rest := strings.TrimPrefix(url, prefix)
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
 	// Scoped names keep their slash: @scope/name/...
 	parts := strings.SplitN(rest, "/", 3)
 	name := parts[0]
 	if strings.HasPrefix(name, "@") && len(parts) > 1 {
 		name += "/" + parts[1]
+	}
+	return name
+}
+
+// DeepLink routes alcove://plugin/<name>/... to that plugin if it holds
+// deep_link.
+func (m *Manager) DeepLink(ctx context.Context, url string) error {
+	name := LinkPlugin(url)
+	if name == "" {
+		return fmt.Errorf("not a plugin link: %s", url)
 	}
 	for _, p := range m.running("deep_link") {
 		if c := p.conn(); p.name == name && c != nil {
