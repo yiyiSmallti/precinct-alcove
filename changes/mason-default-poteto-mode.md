@@ -1,1 +1,0 @@
-- Mason 默认开启 pstack 的 poteto-mode 技能，个人和组织工作区的编码任务都能直接按 poteto-mode 流程执行，侧栏也会展示该技能与插件。
