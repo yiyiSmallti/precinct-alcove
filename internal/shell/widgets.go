@@ -79,8 +79,8 @@ func toggle(c *ui.Context, on *bool) ui.Element {
 		in := t.Space(0.5)
 		d := r.H - 2*in
 		knob := ui.Rect{X: r.X + in + pos*(r.W-r.H), Y: r.Y + in, W: d, H: d}
-		p.Shadow(knob, d/2, 0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.25))
-		p.Fill(knob, ui.RGB(255, 255, 255).Mix(t.AccentText, pos), d/2)
+		p.Shadow(knob, d/2, 0, 1, 3, 0, black.Alpha(0.25))
+		p.Fill(knob, white.Mix(t.AccentText, pos), d/2)
 	})
 	return sw
 }
@@ -90,7 +90,7 @@ func toggle(c *ui.Context, on *bool) ui.Element {
 // so it lays a plain shadow instead.
 func glow(c *ui.Context, pal *palette, a float32) ui.Color {
 	if pal.inkAccent {
-		return ui.RGBA(0, 0, 0, a*0.6)
+		return black.Alpha(a * 0.6)
 	}
 	return c.Theme().Accent.Alpha(a)
 }
@@ -135,6 +135,7 @@ func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, dis
 			bg, fg = pal.selected, pal.subtle
 		}
 	}
+	// design-value: 圆形按钮: 半径是边长的一半
 	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(label).Transition(fade)
 	if !disabled {
 		b.Cursor(ui.CursorPointer).Focusable()
@@ -155,12 +156,13 @@ func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, dis
 
 // dot is a small round status mark.
 func dot(c *ui.Context, color ui.Color) {
+	// design-value: 圆点: 半径是边长的一半
 	ui.Box(c).Size(7, 7).Radius(3.5).Background(color).Shrink(0)
 }
 
 // sectionLabel is the small title over a group of a side list.
 func sectionLabel(c *ui.Context, title string) {
-	ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted).Padding(14, 8, 4)
+	ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted).Padding(12, 8, 4)
 }
 
 // sectionHead is a side list's group title with an action at its end; it
@@ -186,8 +188,8 @@ func display(c *ui.Context, pal *palette, text string, size float32) ui.Element 
 // appear, and an optional action.
 func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, action func()) {
 	t := c.Theme()
-	ui.Column(c).Padding(56, 24).AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Column(c).Size(56, 56).Radius(16).Background(color.Alpha(0.1)).AlignItems(ui.Center).Justify(ui.Center).Margin(0, 0, 8).Children(func() {
+	ui.Column(c).Padding(48, 24).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Column(c).Size(56, 56).Radius(14).Background(color.Alpha(0.1)).AlignItems(ui.Center).Justify(ui.Center).Margin(0, 0, 8).Children(func() {
 			ui.Icon(c, ic).Size(24, 24).TextColor(color)
 		})
 		ui.Text(c, title).Font(displayFont).FontSize(19).FontWeight(600).LetterSpacing(0.3)
@@ -195,7 +197,7 @@ func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, a
 			ui.Text(c, body).FontSize(13).TextColor(t.TextMuted).MaxWidth(400).TextAlign(ui.Center).LineHeight(1.5)
 		}
 		if action != nil {
-			ui.Row(c).Padding(10, 0, 0).Children(action)
+			ui.Row(c).Padding(8, 0, 0).Children(action)
 		}
 	})
 }
@@ -221,11 +223,11 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 // what the page is for.
 func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(30, 40, 48).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Padding(28, 40, 48).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
 				// A page whose title bar names it has no title here.
 				if title != "" || about != "" {
-					ui.Column(c).Gap(6).Padding(0, 2, 6).Children(func() {
+					ui.Column(c).Gap(4).Padding(0, 2, 4).Children(func() {
 						if title != "" {
 							display(c, pal, title, 28)
 						}
@@ -243,7 +245,7 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 // cardHead is a card's title row: an icon, the title and what follows it.
 func cardHead(c *ui.Context, pal *palette, ic *ui.SVG, title string, trailing func()) {
 	t := c.Theme()
-	ui.Row(c).Height(44).Padding(0, 10, 0, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Height(44).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted)
 		ui.Text(c, title).FontSize(13).FontWeight(600).Grow(1).SingleLine()
 		if trailing != nil {

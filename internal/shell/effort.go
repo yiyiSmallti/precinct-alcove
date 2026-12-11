@@ -171,7 +171,7 @@ func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur in
 	style := effortStyleOf(s.settings.Appearance)
 	named := style != "embers"
 	var name ui.Element
-	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 		ui.Text(c, "思考强度").FontSize(12.5).FontWeight(600).Grow(1)
 		if named {
 			// Filled in below, once the control tells what the pointer is
@@ -251,7 +251,7 @@ var previewStops = []string{"", "off", "low", "high", "max"}
 func effortStyleCard(c *ui.Context, pal *palette, st effortStyle, sel bool) bool {
 	t := c.Theme()
 	still := c.Preferences().ReduceMotion
-	card := ui.Column(c).Key("effort-" + st.name).Width(218).Gap(6).Cursor(ui.CursorPointer).Focusable().Label(st.name)
+	card := ui.Column(c).Key("effort-" + st.name).Width(218).Gap(4).Cursor(ui.CursorPointer).Focusable().Label(st.name)
 	card.Children(func() {
 		frame := ui.Column(c).Height(66).Padding(0, 12).Justify(ui.Center).Radius(radL).BorderWidth(2).Background(t.Background)
 		switch {
@@ -313,7 +313,7 @@ func newEffortFx(t *ui.Theme, pal *palette, stops []string, cur int) effortFx {
 		fx.trail[i] = fx.pos
 	}
 	if pal.inkAccent && !t.Dark {
-		fx.glow = ui.RGBA(0, 0, 0, 0.45)
+		fx.glow = black.Alpha(0.45)
 	}
 	return fx
 }
