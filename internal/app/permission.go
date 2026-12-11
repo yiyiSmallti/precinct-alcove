@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -36,6 +37,36 @@ func withPermission(ctx context.Context, tier string) context.Context {
 func permissionFrom(ctx context.Context) string {
 	t, _ := ctx.Value(permissionKey{}).(string)
 	return t
+}
+
+// pstackPlugin is the package of the method a coding task's executor
+// follows (ADR 0011).
+const pstackPlugin = "@precinct/pstack"
+
+type codingTaskKey struct{}
+
+// withCodingTask marks a launch as a coding task's executor's, which gets
+// pstack's skills whatever the workspace's profile.
+func withCodingTask(ctx context.Context) context.Context {
+	return context.WithValue(ctx, codingTaskKey{}, true)
+}
+
+func codingTask(ctx context.Context) bool {
+	v, _ := ctx.Value(codingTaskKey{}).(bool)
+	return v
+}
+
+// withTask carries a task's permission tier and coding-task flag onto the
+// runtime launch context.
+func withTask(ctx context.Context, task *tasks.Task) context.Context {
+	if task == nil {
+		return ctx
+	}
+	ctx = withPermission(ctx, task.Permission)
+	if strings.HasPrefix(task.Source, handPluginPrefix) || task.Source == "bot:code" {
+		ctx = withCodingTask(ctx)
+	}
+	return ctx
 }
 
 // effectivePermission is the tier a launch runs at: the one asked for,
