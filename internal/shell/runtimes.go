@@ -159,7 +159,7 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(10, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("任务与定时任务默认运行时")
+		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("任务与定时任务默认运行时")
 		if head.Hovered() {
 			head.Background(pal.hover)
 		}

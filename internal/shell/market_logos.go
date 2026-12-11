@@ -50,27 +50,29 @@ var (
 	icMarkBridge   = icon(`<path d="M4 16v-3a8 8 0 0 1 16 0v3" stroke-width="1.6"/><path d="M3 16h18" stroke-width="1.6"/><path d="M8 16v-5.5M12 16V8M16 16v-5.5" stroke-width="1.2"/>`)
 )
 
+// design-value: fixed per-plugin brand icon accent colors
 var pluginBrandIcons = map[string]pluginIconSpec{
-	"@precinct/daily":         {icMarkIndex, ui.Hex("#1F6E7A")},
-	"@precinct/cloister":      {icMarkCloister, ui.Hex("#3B5B8C")},
-	"@precinct/dovetail":      {icMarkDovetail, ui.Hex("#2A7B88")},
-	"@precinct/quire":         {icMarkQuire, ui.Hex("#B4691E")},
-	"@precinct/muniment":      {icMarkMuniment, ui.Hex("#6E4B8E")},
-	"@precinct/pstack":        {icMarkPstack, ui.Hex("#2E7D5B")},
-	"@precinct/pi":            {icMarkPi, ui.Hex("#4F46E5")},
-	"@precinct/dsh":           {icMarkRuntimes, ui.Hex("#475569")},
-	"@precinct/alcove-bridge": {icMarkBridge, ui.Hex("#2563EB")},
+	"@precinct/daily":         {icMarkIndex, ui.Hex("#1F6E7A")},    // design-value: plugin brand accent
+	"@precinct/cloister":      {icMarkCloister, ui.Hex("#3B5B8C")}, // design-value: plugin brand accent
+	"@precinct/dovetail":      {icMarkDovetail, ui.Hex("#2A7B88")}, // design-value: plugin brand accent
+	"@precinct/quire":         {icMarkQuire, ui.Hex("#B4691E")},    // design-value: plugin brand accent
+	"@precinct/muniment":      {icMarkMuniment, ui.Hex("#6E4B8E")}, // design-value: plugin brand accent
+	"@precinct/pstack":        {icMarkPstack, ui.Hex("#2E7D5B")},   // design-value: plugin brand accent
+	"@precinct/pi":            {icMarkPi, ui.Hex("#4F46E5")},       // design-value: plugin brand accent
+	"@precinct/dsh":           {icMarkRuntimes, ui.Hex("#475569")}, // design-value: plugin brand accent
+	"@precinct/alcove-bridge": {icMarkBridge, ui.Hex("#2563EB")},   // design-value: plugin brand accent
 }
 
+// design-value: deterministic brand palette for third-party plugin icons
 var pluginFallbackPalette = []ui.Color{
-	ui.Hex("#2A7B88"),
-	ui.Hex("#3B5B8C"),
-	ui.Hex("#2E7D5B"),
-	ui.Hex("#B4691E"),
-	ui.Hex("#6E4B8E"),
-	ui.Hex("#A3475C"),
-	ui.Hex("#4F46E5"),
-	ui.Hex("#475569"),
+	ui.Hex("#2A7B88"), // design-value: plugin brand accent
+	ui.Hex("#3B5B8C"), // design-value: plugin brand accent
+	ui.Hex("#2E7D5B"), // design-value: plugin brand accent
+	ui.Hex("#B4691E"), // design-value: plugin brand accent
+	ui.Hex("#6E4B8E"), // design-value: plugin brand accent
+	ui.Hex("#A3475C"), // design-value: plugin brand accent
+	ui.Hex("#4F46E5"), // design-value: plugin brand accent
+	ui.Hex("#475569"), // design-value: plugin brand accent
 }
 
 func pluginColor(name string) ui.Color {

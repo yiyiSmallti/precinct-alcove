@@ -309,7 +309,7 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 		}
 	})
 	if expanded {
-		ui.Column(c).Key("rtinline:"+r.Name).Padding(4, 0, 4, 44).Gap(10).Children(func() {
+		ui.Column(c).Key("rtinline:"+r.Name).Padding(4, 0, 4, 44).Gap(8).Children(func() {
 			for _, ct := range pages {
 				s.settingsPageView(c, pal, r.Name, ct, false, len(pages) > 1)
 			}
