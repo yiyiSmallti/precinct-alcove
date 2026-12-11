@@ -367,6 +367,19 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 	}
 	mapped, nat := run.sock.natProbe(ctx, m.stunServer())
 	addrs := run.sock.candidates(mapped)
+	if ext := m.portmap.externalAddr(); ext.IsValid() {
+		s := ext.String()
+		has := false
+		for _, a := range addrs {
+			if a == s {
+				has = true
+				break
+			}
+		}
+		if !has && len(addrs) < signalMaxAddrs {
+			addrs = append([]string{s}, addrs...)
+		}
+	}
 	log.Printf("mesh punch: answering a punch request: NAT %s, peer NAT %s, STUN %s, %d addresses", natOrUnknown(nat), natOrUnknown(remote.NAT), map[bool]string{true: "answered", false: "no answer"}[mapped.IsValid()], len(addrs))
 	sealed, err := keys.seal(sealAnswer, offer.SID, candidateList{
 		V: signalVersion, TS: time.Now().Unix(), Addrs: addrs, NAT: nat,
@@ -655,7 +668,13 @@ func (m *Manager) syncPunch() {
 		cur = nil
 	}
 	if !want || cur != nil {
+		if !want {
+			m.portmap.stop()
+		}
 		return
+	}
+	if host == "" && port > 0 {
+		m.portmap.start(base, uint16(port))
 	}
 	// The punch socket takes the TCP listener's port number when it is
 	// free (a NAT that keeps ports then maps both alike), else any.

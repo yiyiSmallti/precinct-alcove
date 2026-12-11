@@ -110,6 +110,14 @@ public enum TransportKind: Sendable, Equatable {
     /// The demo computer simulated inside the app (Demo.swift).
     case demo
 
+    /// True only for LAN / UPnP direct TCP or P2P-punched QUIC connections.
+    public var isDirectOrPunched: Bool {
+        switch self {
+        case .direct, .punched: return true
+        case .relay, .alcoveRelay, .demo: return false
+        }
+    }
+
     public var label: String {
         switch self {
         case .direct: return "局域网直连"
@@ -429,20 +437,32 @@ public enum Connector {
     /// is waited for before the relay.
     static let punchRelayWait: TimeInterval = 6
 
+    /// Connects to a paired desktop strictly over direct TCP (LAN/UPnP) or
+    /// P2P-punched QUIC, never falling back to any relay.
+    public static func connectDirectOnly(local: DeviceIdentity, to desktop: TrustedDesktop, account: PhoneAccount? = nil) async throws -> RemoteSession {
+        try await open(local: local, deviceID: desktop.deviceID, deviceName: desktop.deviceName,
+                       publicKey: desktop.publicKey, directAddrs: desktop.directAddrs,
+                       relayAddr: nil, signalURL: desktop.signalURL, pairToken: nil, account: account, allowRelay: false)
+    }
+
     static func open(local: DeviceIdentity, deviceID: String, deviceName: String? = nil, publicKey: Data,
                      directAddrs: [String], relayAddr: String?, signalURL: String? = nil,
-                     pairToken: String?, account: PhoneAccount? = nil) async throws -> RemoteSession {
-        var lastErr: Error = AlcoveError.refused("没有可用的直连地址或中继服务")
+                     pairToken: String?, account: PhoneAccount? = nil, allowRelay: Bool = true) async throws -> RemoteSession {
+        var lastErr: Error = AlcoveError.refused("没有可用的直连地址")
         let addrs = orderedAddrs(directAddrs)
         let signal = signalURL?.trimmingCharacters(in: .whitespaces) ?? ""
-        let relay = relayAddr?.trimmingCharacters(in: .whitespaces) ?? ""
+        let relay = allowRelay ? (relayAddr?.trimmingCharacters(in: .whitespaces) ?? "") : ""
         let dials = StaggeredDial(addrs)
         defer { dials.finish() }
         if !signal.isEmpty {
             // Runs alongside the direct addresses from punchStartDelay on, or
             // as soon as they all failed.
             dials.add(punchAfter: punchStartDelay) {
-                try await Outside.dial(signalURL: signal, desktopKey: publicKey, deviceName: deviceName)
+                if allowRelay {
+                    return try await Outside.dial(signalURL: signal, desktopKey: publicKey, deviceName: deviceName)
+                }
+                let (addr, stream) = try await Puncher.dial(signalURL: signal, desktopKey: publicKey, deviceName: deviceName)
+                return (.punched(addr), stream)
             }
         }
         // Connections come back in the order they come up; handshakes run

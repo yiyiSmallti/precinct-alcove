@@ -325,7 +325,12 @@ func (s *Shell) Load() {
 		s.App.Mesh.OnPeersChanged = s.refreshPeers
 		s.App.Mesh.OnNotification = s.OnMeshNotification
 		s.App.Mesh.OnPeerConnected = s.OnMeshPeerConnected
-		s.App.Mesh.OnInboundClosed = s.stopTerminalWatchersForConn
+		s.App.Mesh.OnInboundClosed = func(deviceID string, conn uint64) {
+			s.stopTerminalWatchersForConn(deviceID, conn)
+			if s.App.Screen != nil {
+				s.App.Screen.OnPeerDisconnected(deviceID, conn)
+			}
+		}
 	}
 	if s.App != nil && s.App.OnBots == nil {
 		s.App.OnBots = s.refreshContacts

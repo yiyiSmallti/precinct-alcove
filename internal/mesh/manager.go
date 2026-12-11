@@ -143,6 +143,9 @@ type Manager struct {
 	// punch is the opt-in hole punching through the signaling service
 	// (signal_client.go).
 	punch punchState
+	// portmap runs UPnP IGD / NAT-PMP on the physical interface to expose
+	// the listener port for direct IPv4 reachability without a relay.
+	portmap portMapper
 }
 
 type notifyItem struct {
@@ -154,12 +157,13 @@ type inboundSession struct {
 	peer TrustedPeer
 	// closer ends the session: the E2EE tunnel, or a local window's
 	// connection (ServeLocal).
-	closer   io.Closer
-	local    bool // a window of this computer (ServeLocal)
-	sc       *meshcrypto.SecureConn
-	rpc      *jsonrpc.Conn
-	notifyCh chan notifyItem
-	done     chan struct{}
+	closer    io.Closer
+	local     bool   // a window of this computer (ServeLocal)
+	transport string // TransportDirect, TransportPunched, TransportRelay, TransportAlcoveRelay
+	sc        *meshcrypto.SecureConn
+	rpc       *jsonrpc.Conn
+	notifyCh  chan notifyItem
+	done      chan struct{}
 }
 
 // close ends the session's connection.
@@ -402,6 +406,7 @@ func (m *Manager) Close() {
 		rc.Stop()
 	}
 	m.stopPunch()
+	m.portmap.stop()
 	for _, list := range in {
 		for _, s := range list {
 			_ = s.close()
@@ -543,6 +548,14 @@ func (m *Manager) DirectAddrs() []string {
 					v6 = append(v6, c)
 				}
 			}
+		}
+	}
+	// Include UPnP/NAT-PMP mapped external IPv4 if available.
+	if ext := m.portmap.externalAddr(); ext.IsValid() {
+		a := ext.String()
+		if !seen[a] {
+			seen[a] = true
+			out = append(out, a)
 		}
 	}
 	// IPv6 after IPv4: on the same LAN the IPv4 address answers first; away
@@ -1037,6 +1050,23 @@ func (m *Manager) BroadcastNotification(method string, params any) {
 func (m *Manager) NotifyPeer(deviceID, method string, params any) bool {
 	m.mu.Lock()
 	sessions := append([]*inboundSession(nil), m.inbound[deviceID]...)
+	m.mu.Unlock()
+	for _, s := range sessions {
+		s.enqueue(method, params)
+	}
+	return len(sessions) > 0
+}
+
+// NotifyPeerDirect enqueues a live notification only to direct or
+// P2P-punched inbound sessions of deviceID, never to relayed sessions.
+func (m *Manager) NotifyPeerDirect(deviceID, method string, params any) bool {
+	m.mu.Lock()
+	var sessions []*inboundSession
+	for _, s := range m.inbound[deviceID] {
+		if s.local || s.transport == TransportDirect || s.transport == TransportPunched {
+			sessions = append(sessions, s)
+		}
+	}
 	m.mu.Unlock()
 	for _, s := range sessions {
 		s.enqueue(method, params)
@@ -1575,11 +1605,12 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	}
 
 	sess := &inboundSession{
-		peer:     authorizedPeer,
-		closer:   sc,
-		sc:       sc,
-		notifyCh: make(chan notifyItem, 128),
-		done:     make(chan struct{}),
+		peer:      authorizedPeer,
+		closer:    sc,
+		transport: transport,
+		sc:        sc,
+		notifyCh:  make(chan notifyItem, 128),
+		done:      make(chan struct{}),
 	}
 	sess.rpc = jsonrpc.New(sc, sc, &inboundHandler{m: m, sess: sess})
 
@@ -1748,6 +1779,9 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	}
 	if !h.sess.local && !h.m.AllowControl() {
 		return nil, &jsonrpc.Error{Code: -32040, Message: "remote control is disabled on this device"}
+	}
+	if IsDirectOnlyMethod(method) && !h.sess.local && (h.sess.transport == TransportRelay || h.sess.transport == TransportAlcoveRelay) {
+		return nil, &jsonrpc.Error{Code: -32042, Message: "远程桌面仅支持直连（局域网或 P2P 打洞），不支持通过中继传输"}
 	}
 	if method == MethodAccountGrant {
 		// Answered by the mesh itself: whether the user handed this

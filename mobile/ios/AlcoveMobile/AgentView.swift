@@ -334,6 +334,7 @@ struct NewChatPage: View {
 /// runtimes running there, and 设置 — kept off the pages you work on.
 struct MeSheet: View {
     @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
     @Environment(\.dismiss) private var dismiss
     @State private var path: [Route] = []
 
@@ -394,6 +395,25 @@ struct MeSheet: View {
                     }
 
                     ListSection(title: "更多")
+                    if model.active != nil && model.active?.isDemo != true {
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                nav.remoteDesktop = true
+                            }
+                        } label: {
+                            ContactRow(title: "远程桌面", subtitle: "纯直连投屏 + 同步音频 + 键鼠控制（不走中继）") {
+                                Image(systemName: "macwindow.on.rectangle")
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(Pc.accent)
+                                    .frame(width: 42, height: 42)
+                                    .background(Pc.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                        }
+                        .buttonStyle(RowPress())
+                        .accessibilityIdentifier("me-remote-desktop")
+                        RowDivider(inset: 54)
+                    }
                     Button { path.append(.settings) } label: {
                         ContactRow(title: "设置", subtitle: "模型、自动压缩、项目、手机名字和加密") {
                             Image(systemName: "gearshape")
