@@ -68,6 +68,7 @@ func uploadedFaces(list []app.Contact) map[string]*ui.Bitmap {
 // colour, an image of the owner's, or the default again. Only a bot whose
 // home is here, and not the organisation's, takes one.
 func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
+	// design-value: 圆形头像: 半径是边长的一半
 	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label("换头像").Tooltip("换头像").Radius(11)
 	b.Children(func() { avatar(c, s.botAvatar(ct), 22) })
 	if s.App == nil || ct.Home != s.App.Identity.ID || strings.HasPrefix(ct.ID, "org:") {

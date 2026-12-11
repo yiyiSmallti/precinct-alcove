@@ -279,7 +279,7 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 		shown = append(shown, sk)
 	}
 	ui.Column(c).Width(320).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Height(52).Padding(0, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(52).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSparkle).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "技能").Bold().FontSize(14).Grow(1)
 			scope := app.SkillWorkspace
@@ -293,10 +293,10 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 				st.creating, st.newErr = true, ""
 			}
 		})
-		ui.Row(c).Padding(10, 12, 6).Children(func() {
+		ui.Row(c).Padding(8, 12, 4).Children(func() {
 			ui.SearchField(c, &st.query).Label("搜索技能").Placeholder("搜索技能").Grow(1)
 		})
-		ui.Row(c).Padding(4, 12).Gap(6).Wrap().Children(func() {
+		ui.Row(c).Padding(4, 12).Gap(4).Wrap().Children(func() {
 			for i, label := range []string{"全部", "个人", "当前工作区", "插件"} {
 				chip := chipButton(c, pal, fmt.Sprintf("skill-filter:%d", i), label, st.filter == i)
 				chip.Children(func() {
@@ -315,14 +315,14 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 			return
 		}
 		if st.loading && !st.loaded {
-			ui.Row(c).Padding(16, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
 				ui.Text(c, "正在读技能…").FontSize(12.5).TextColor(t.TextMuted)
 			})
 			return
 		}
 		if len(shown) == 0 {
-			ui.Column(c).Padding(28, 20).Gap(6).Children(func() {
+			ui.Column(c).Padding(28, 20).Gap(4).Children(func() {
 				title := "还没有技能"
 				if q != "" {
 					title = "没有找到「" + strings.TrimSpace(st.query) + "」"
@@ -333,7 +333,7 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 			return
 		}
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(6, 8, 12).Gap(1).Children(func() {
+			ui.Column(c).Padding(4, 8, 12).Gap(1).Children(func() {
 				lastScope, lastPlugin := "", ""
 				for _, sk := range shown {
 					switch {
@@ -368,7 +368,7 @@ func scopeTitleOf(scope string) string {
 // skillRow is one skill in the list; it reports a click.
 func (s *Shell) skillRow(c *ui.Context, pal *palette, sk app.Skill, sel bool) bool {
 	t := c.Theme()
-	r := ui.Row(c).Key("skill:"+sk.Scope+":"+sk.Plugin+":"+sk.Dir).Height(40).Padding(6, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label(sk.Name).Transition(fade)
+	r := ui.Row(c).Key("skill:"+sk.Scope+":"+sk.Plugin+":"+sk.Dir).Height(40).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label(sk.Name).Transition(fade)
 	if sel {
 		r.Background(pal.selected)
 	} else if r.Hovered() {
@@ -376,7 +376,7 @@ func (s *Shell) skillRow(c *ui.Context, pal *palette, sk app.Skill, sel bool) bo
 	}
 	r.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, sk.Name).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if sk.Scope == app.SkillPlugin {
 					tag(c, pal, "只读")
@@ -437,8 +437,8 @@ func (s *Shell) skillsDetail(c *ui.Context, pal *palette) {
 // skillHeader is the skill's name and what can be done with it.
 func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 	t := c.Theme()
-	ui.Column(c).Shrink(0).Gap(10).Padding(20, 24, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Shrink(0).Gap(8).Padding(20, 24, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					display(c, pal, sk.Name, 22)
@@ -474,7 +474,7 @@ func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 			})
 		})
 		if len(sk.Problems) > 0 {
-			ui.Column(c).Gap(4).Padding(8, 10).Radius(radL).Background(t.Danger.Alpha(0.07)).Children(func() {
+			ui.Column(c).Gap(4).Padding(8, 8).Radius(radL).Background(t.Danger.Alpha(0.07)).Children(func() {
 				ui.Text(c, "诊断").FontSize(11.5).FontWeight(600).TextColor(t.Danger)
 				for _, p := range sk.Problems {
 					ui.Text(c, "· "+p).FontSize(12).TextColor(t.Danger).Selectable().LineHeight(1.45)
@@ -536,15 +536,15 @@ func (s *Shell) skillFileTree(c *ui.Context, pal *palette, sk app.Skill) {
 			ui.Text(c, "文件").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(6, 6, 12).Gap(1).Children(func() {
+			ui.Column(c).Padding(4, 4, 12).Gap(1).Children(func() {
 				if st.filesOf != sk.Dir {
-					ui.Row(c).Padding(8, 6).Children(func() { ui.Spinner(c) })
+					ui.Row(c).Padding(8, 4).Children(func() { ui.Spinner(c) })
 					return
 				}
 				for _, f := range st.files {
 					label := f.Path
 					depth := strings.Count(f.Path, "/")
-					r := ui.Row(c).Key("skill-file:"+f.Path).Height(26).Padding(0, 8).Gap(6).AlignItems(ui.Center).Radius(radM).Label(f.Path)
+					r := ui.Row(c).Key("skill-file:"+f.Path).Height(26).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Label(f.Path)
 					r.Padding(0, float32(8+min(depth, 4)*10))
 					if !f.Dir {
 						r.Cursor(ui.CursorPointer).Focusable().Transition(fade)
@@ -577,7 +577,7 @@ func (s *Shell) skillReader(c *ui.Context, pal *palette, sk app.Skill) {
 	t := c.Theme()
 	st := &s.skills
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-		ui.Row(c).Height(32).Padding(0, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(32).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, st.file).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if smallIconButton(c, pal, icReload, "重新读取").Clicked() {
 				if st.file != "" {
@@ -613,7 +613,7 @@ func (s *Shell) skillMarkdown(c *ui.Context, pal *palette, text string) {
 	t := c.Theme()
 	meta, body := splitFrontMatter(text)
 	if len(meta) > 0 {
-		ui.Column(c).Gap(4).Padding(0, 0, 10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Gap(4).Padding(0, 0, 8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, "元数据").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 			for _, kv := range meta {
 				ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
@@ -666,22 +666,22 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
+		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("skill-create").Width(480).MaxWidthPercent(90).Radius(14).
 			Background(pal.content).Border(1, pal.hairline).
-			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label("新建技能")
-		ui.Column(c).Padding(18, 20, 16).Gap(12).Children(func() {
+			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label("新建技能")
+		ui.Column(c).Padding(16, 20, 16).Gap(12).Children(func() {
 			ui.Text(c, "新建技能").Font(pal.display).FontSize(17).FontWeight(600)
 			ui.Text(c, "技能是一个放着 SKILL.md 的文件夹，在对话里用 /名字 调用它。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
-			ui.Column(c).Gap(5).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "名字").FontSize(12).TextColor(t.TextMuted)
 				textField(c, pal, &st.newName, btnM, !st.newBusy).Label("技能名").Placeholder("quarter-report")
 			})
-			ui.Column(c).Gap(5).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "做什么").FontSize(12).TextColor(t.TextMuted)
 				areaField(c, pal, &st.newDesc, btnM, !st.newBusy).Label("技能描述").Lines(3, 10).Placeholder("把 data/ 下的报表汇总成一份季度报告")
 			})
-			ui.Column(c).Gap(5).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "放在").FontSize(12).TextColor(t.TextMuted)
 				ui.Segmented(c, &st.newScope, "当前工作区", "个人").Label("放在哪里").Width(240)
 			})
@@ -709,7 +709,7 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 // importButton is 导入: a folder with a skill, or a .zip of one.
 func (s *Shell) importButton(c *ui.Context, pal *palette, scope string) {
 	t := c.Theme()
-	btn := ui.Row(c).Key("skill-import").Height(btnS.h).Padding(0, 10, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
+	btn := ui.Row(c).Key("skill-import").Height(btnS.h).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
 		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("导入技能").Transition(fade)
 	if btn.Hovered() {
 		btn.Background(pal.hover)

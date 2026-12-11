@@ -170,15 +170,16 @@ func (s *Shell) fengongHead(c *ui.Context, pal *palette, v *wsView, agents []*ev
 			done++
 		}
 	}
-	ui.Column(c).Padding(14, 16, 10).Gap(10).Shrink(0).Children(func() {
+	ui.Column(c).Padding(12, 16, 8).Gap(8).Shrink(0).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "分工").FontSize(13).FontWeight(600)
 			ui.Spacer(c)
 			ui.Text(c, fmt.Sprintf("%d 在跑 · %d 等你 · %d 完成", run, wait, done)).
 				FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
 		})
-		ui.Row(c).Gap(3).Height(5).Children(func() {
+		ui.Row(c).Gap(2).Height(5).Children(func() {
 			for _, m := range states {
+				// design-value: 胶囊: 半径是高度的一半
 				ui.Box(c).Height(5).Radius(2.5).Grow(1).Background(fengongInk(c, pal, m))
 			}
 		})
@@ -197,9 +198,9 @@ func fengongInk(c *ui.Context, pal *palette, m mark) ui.Color {
 // fengongRoot is the executor that started the subagents: who it is, how
 // long the task has taken, and how the task as a whole is going.
 func (s *Shell) fengongRoot(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	card := cardBox(c, pal, cardPlain).Key("fg-root").Gap(2).Padding(11, 12)
+	card := cardBox(c, pal, cardPlain).Key("fg-root").Gap(2).Padding(12, 12)
 	card.Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if id := s.localAgent(tk); id != "" {
 				agentMark(c, id, 22)
 			}
@@ -232,7 +233,7 @@ func (s *Shell) fengongKids(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				ui.Column(c).Width(fengongElbow).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
 					fengongBranch(p, r, last, line)
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Padding(10, 0, 10, 0).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Padding(8, 0, 8, 0).Children(func() {
 					s.fengongCard(c, pal, v, tk, e)
 				})
 			})
@@ -270,7 +271,7 @@ func (s *Shell) fengongCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	t := c.Theme()
 	open := tk.fengong[e.Key]
 	m, word := v.subagentState(e)
-	card := cardBox(c, pal, cardClick).Key("fg:"+e.Key).Gap(6).Padding(10, 12).Label(agentTask(*e))
+	card := cardBox(c, pal, cardClick).Key("fg:"+e.Key).Gap(4).Padding(8, 12).Label(agentTask(*e))
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, agentTask(*e)).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -335,7 +336,7 @@ func (s *Shell) agentSource(c *ui.Context, pal *palette, v *wsView, sid string) 
 	}
 	t := c.Theme()
 	label := "子代理 · " + agentTask(*agent)
-	row := ui.Row(c).Key("from:" + agent.Key).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
+	row := ui.Row(c).Key("from:" + agent.Key).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
 	row.Children(func() {
 		ui.Icon(c, icBranch).Size(12, 12).TextColor(t.TextMuted)
 		ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -358,7 +359,7 @@ func (s *Shell) agentDetail(c *ui.Context, pal *palette, e *events.Entry) {
 	}
 	if e.AgentResult != "" {
 		label("子代理的回答")
-		well(c, pal).Padding(10, 12).Children(func() {
+		well(c, pal).Padding(8, 12).Children(func() {
 			markdown.View(c, clip(e.AgentResult, 4000), pal.md)
 		})
 	}

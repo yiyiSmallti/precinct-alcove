@@ -368,9 +368,9 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 	s.palette.sel = max(0, min(s.palette.sel, len(list)-1))
 	var run func()
 	ui.DialogBase(c, &s.palette.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.18)).Justify(ui.Start).Padding(96, 0, 0)
+		backdrop.Background(black.Alpha(0.18)).Justify(ui.Start).Padding(96, 0, 0)
 		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label("指令")
-		ui.Row(c).Height(52).Padding(0, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(52).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
 			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
 			switch {
@@ -387,9 +387,9 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 		})
 		ui.Column(c).MaxHeight(380).Children(func() {
 			ui.Scroll(c).Children(func() {
-				ui.Column(c).Padding(6).Gap(1).Children(func() {
+				ui.Column(c).Padding(4).Gap(1).Children(func() {
 					if len(list) == 0 {
-						ui.Text(c, "没有匹配的任务、工作区或命令").FontSize(13).TextColor(t.TextMuted).Padding(14, 10)
+						ui.Text(c, "没有匹配的任务、工作区或命令").FontSize(13).TextColor(t.TextMuted).Padding(12, 8)
 					}
 					for i, cmd := range list {
 						sel := i == s.palette.sel
@@ -401,7 +401,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 				})
 			})
 		})
-		ui.Row(c).Height(32).Padding(0, 14).Gap(14).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(32).Padding(0, 12).Gap(12).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			for _, h := range []string{"↑↓ 选择", "↵ 打开", "Esc 关闭"} {
 				ui.Text(c, h).FontSize(11).TextColor(pal.subtle)
 			}
@@ -419,7 +419,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 // it reports a click.
 func paletteRow(c *ui.Context, pal *palette, cmd command, sel, reveal bool) bool {
 	t := c.Theme()
-	r := ui.Row(c).Key(cmd.key).Height(38).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label(cmd.title).Transition(fade)
+	r := ui.Row(c).Key(cmd.key).Height(38).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label(cmd.title).Transition(fade)
 	if reveal {
 		r.ScrollIntoView()
 	}
@@ -504,7 +504,7 @@ func (s *Shell) undoToast(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	floatSurface(c, pal, ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(10).Padding(10, 8, 10, 14).AlignItems(ui.Center)).
+	floatSurface(c, pal, ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(8).Padding(8, 8, 8, 12).AlignItems(ui.Center)).
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 14}}).Children(func() {
 		ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done).Shrink(0)
 		ui.Text(c, u.text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

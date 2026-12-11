@@ -457,6 +457,14 @@ func (s *Store) Seed() error {
 			continue
 		}
 		d.Home, d.Avatar = cur.Home, cur.Avatar // the picture the owner chose stays
+		if cur.Brain != (Brain{}) {
+			d.Brain = cur.Brain
+		}
+		for _, tr := range cur.Triggers {
+			if tr.Kind != "chat" && tr.Kind != "card" {
+				d.Triggers = append(d.Triggers, tr)
+			}
+		}
 		if _, err := s.Put(d, ""); err != nil {
 			return err
 		}

@@ -245,7 +245,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 
 	ui.Column(c).Key("file-preview-pane").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
-		r := ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		r := ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
 		}
@@ -293,7 +293,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 		body.Children(func() {
 			switch {
 			case fp.starting:
-				ui.Column(c).Key("preview-starting").Grow(1).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Column(c).Key("preview-starting").Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Spinner(c).Size(18, 18)
 					ui.Text(c, "正在启动预览").FontSize(13).TextColor(t.TextMuted)
 					ui.Text(c, fp.meta.Name).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(80)
@@ -310,7 +310,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			case view != nil:
 				ui.WebView(c, view).Grow(1)
 			default:
-				ui.Column(c).Grow(1).Padding(32, 24).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Padding(32, 24).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Icon(c, icFile).Size(24, 24).TextColor(t.TextMuted)
 					ui.Text(c, fp.meta.Name).FontSize(15).FontWeight(600)
 					ui.Text(c, fp.meta.KindLabel+" · "+rel).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(380)

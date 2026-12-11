@@ -199,7 +199,7 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 			return a.OpenTaskRuntime(ctx, wsID, &task)
 		}
 		kind = task.RuntimeKind()
-		ctx = withPermission(ctx, task.Permission)
+		ctx = withTask(ctx, &task)
 	}
 	w, err := a.Workspaces.Find(wsID)
 	if err != nil {

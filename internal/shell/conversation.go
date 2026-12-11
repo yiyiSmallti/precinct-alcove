@@ -54,9 +54,9 @@ func titleBar(c *ui.Context, pal *palette, head, meta, end func()) {
 		r.DragWindow()
 	}
 	r.Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(head)
-			ui.Row(c).Gap(7).AlignItems(ui.Center).MinWidth(0).Children(meta)
+		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(head)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(meta)
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(end)
 	})
@@ -165,7 +165,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		scrollFading(c, pal, &tk.scroll, func() {
 			ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(700).MaxWidthPercent(100).Gap(18).Children(func() {
+				ui.Column(c).Width(700).MaxWidthPercent(100).Gap(16).Children(func() {
 					if len(sess.Entries) == 0 && !running {
 						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
 						if tk.legacy {
@@ -188,8 +188,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				})
 			})
 		})
-		ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(10).Children(func() {
+		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
 				if readOnly {
 					s.legacyTaskNotice(c, pal, v)
 					s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
@@ -245,7 +245,7 @@ func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	}
 	t := c.Theme()
 	chip := chipButton(c, pal, "files", "改动的文件", false)
-	chip.Tooltip("这个任务写入或修改的文件，和它们加了多少行、删了多少行；点开右栏看").Gap(6)
+	chip.Tooltip("这个任务写入或修改的文件，和它们加了多少行、删了多少行；点开右栏看").Gap(4)
 	chip.Children(func() {
 		ui.Icon(c, icPencil).Size(13, 13).TextColor(t.TextMuted)
 		changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
@@ -263,7 +263,7 @@ func (s *Shell) prChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		return
 	}
 	m, word := prPill(pr)
-	chip := chipButton(c, pal, "pr", "拉取请求", tk.prChip).Gap(6)
+	chip := chipButton(c, pal, "pr", "拉取请求", tk.prChip).Gap(4)
 	chip.Tooltip(pr.Title)
 	chip.Children(func() {
 		stateMark(c, pal, m)
@@ -275,7 +275,7 @@ func (s *Shell) prChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.PopoverBase(c, chip, &tk.prChip, func(panel ui.Element) {
 		// The pull request's panel, as the old 上下文 tab had it: what it is,
 		// how its checks stand, and the way to it.
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(340).Padding(12, 14))
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(340).Padding(12, 12))
 		s.railPR(c, pal, tk)
 	})
 }
@@ -346,21 +346,23 @@ func fileName(c *ui.Context, pal *palette, f fileChange, name string) ui.Element
 // and danger in their share of it.
 func changeBar(c *ui.Context, pal *palette, f fileChange) {
 	const w float32 = 36
+	// design-value: 胶囊: 半径是高度的一半
+	const barR float32 = 1.5
 	total := f.added + f.removed
 	if total == 0 {
-		ui.Box(c).Width(w).Height(3).Radius(1.5).Background(pal.hairline).Shrink(0)
+		ui.Box(c).Width(w).Height(3).Radius(barR).Background(pal.hairline).Shrink(0)
 		return
 	}
 	if f.removed == 0 {
-		ui.Box(c).Size(w, 3).Radius(1.5).Background(pal.done).Shrink(0)
+		ui.Box(c).Size(w, 3).Radius(barR).Background(pal.done).Shrink(0)
 		return
 	}
 	if f.added == 0 {
-		ui.Box(c).Size(w, 3).Radius(1.5).Background(c.Theme().Danger).Shrink(0)
+		ui.Box(c).Size(w, 3).Radius(barR).Background(c.Theme().Danger).Shrink(0)
 		return
 	}
 	green := max(2, w*float32(f.added)/float32(total))
-	ui.Row(c).Size(w, 3).Radius(1.5).Clip().Gap(0).Shrink(0).Children(func() {
+	ui.Row(c).Size(w, 3).Radius(barR).Clip().Gap(0).Shrink(0).Children(func() {
 		ui.Box(c).Size(green, 3).Background(pal.done)
 		ui.Box(c).Grow(1).Height(3).Background(c.Theme().Danger)
 	})
@@ -373,7 +375,7 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		return
 	}
 	t := c.Theme()
-	ui.Column(c).Key("queue").Gap(6).Children(func() {
+	ui.Column(c).Key("queue").Gap(4).Children(func() {
 		for i, st := range tk.steering {
 			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 				markTag(c, pal, t.Accent, "即将插入")
@@ -388,7 +390,7 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		}
 		for _, q := range tk.queued {
 			q := q
-			ui.Row(c).Key("q:"+q.id).Gap(8).AlignItems(ui.Center).Padding(6, 8, 6, 12).Radius(radL).Border(1, pal.hairline).Background(pal.code).Children(func() {
+			ui.Row(c).Key("q:"+q.id).Gap(8).AlignItems(ui.Center).Padding(4, 8, 4, 12).Radius(radL).Border(1, pal.hairline).Background(pal.code).Children(func() {
 				tag(c, pal, "排队")
 				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if smallButton(c, btnGhost, "撤回编辑").Key("recall:" + q.id).Clicked() {
@@ -440,13 +442,13 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 
 func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
 	disabled, unavailable := false, false
-	if tk == nil {
+	if _, toBot := s.draftBot(v); tk == nil && !toBot {
 		kind := s.settings.RuntimeFor("")
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}
 		unavailable = !s.isRuntimeReady(kind) && !strings.HasPrefix(kind, draftTerminal)
-	} else {
+	} else if tk != nil {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
@@ -472,7 +474,10 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, attach(send), attach(immediate), stop, func() {
 		s.attachControls(c, pal, input)
-		s.runControls(c, pal, v, tk)
+		// A task handed to a bot runs as the bot sets it, not on these.
+		if _, toBot := s.draftBot(v); tk != nil || !toBot {
+			s.runControls(c, pal, v, tk)
+		}
 	}, disabled)
 }
 
@@ -505,7 +510,8 @@ func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink,
 	} else if disabled {
 		bg, fg = pal.hover.Alpha(0.5), pal.subtle
 	}
-	b := ui.Row(c).Height(30).Padding(0, 11).Radius(15).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(tooltip).Shrink(0).Transition(fade)
+	// design-value: 胶囊: 半径是高度的一半
+	b := ui.Row(c).Height(30).Padding(0, 12).Radius(15).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(tooltip).Shrink(0).Transition(fade)
 	if !ink {
 		b.Border(1, pal.hairline)
 	}
@@ -532,7 +538,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 	t := c.Theme()
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away.
-	box := cardBox(c, pal, cardPlain).Key("message-box").Padding(10, 10, 10, 14).Gap(8).Transition(fade)
+	box := cardBox(c, pal, cardPlain).Key("message-box").Padding(8, 8, 8, 12).Gap(8).Transition(fade)
 	// Typing lights the box in the accent.
 	focused := box.FocusWithin()
 	if focused {
@@ -582,7 +588,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 				return true
 			})
 		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			text := strings.TrimSpace(*input)
 			off := (text == "" && !files) || busy || disabled
 			if text == "" && !files && stop != nil {
@@ -615,14 +621,15 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		e := es[i]
 		if e.Kind == events.User {
 			turn = e.Key
-			ui.Column(c).Key(e.Key).Gap(6).Children(func() {
+			ui.Column(c).Key(e.Key).Gap(4).Children(func() {
 				s.entryThumbs(c, e)
 				text, files := splitAttachments(e.Text)
 				s.userAttachments(c, pal, v, files)
 				if text != "" {
 					ui.Row(c).Children(func() {
 						ui.Spacer(c)
-						ui.Text(c, text).FontSize(14).LineHeight(1.5).Selectable().Padding(10, 15).Radius(18, 18, 6, 18).Background(pal.userMsg).MaxWidth(540)
+						// design-value: 气泡: 圆角按气泡的高度取, 末角留话尾
+						ui.Text(c, text).FontSize(14).LineHeight(1.5).Selectable().Padding(8, 16).Radius(14, 14, 6, 14).Background(pal.userMsg).MaxWidth(540)
 					})
 				}
 			})
@@ -741,7 +748,7 @@ func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 	label := strings.Join(parts, " · ")
 	key := "fold:" + steps[0].Key
 	open := tk.open[key]
-	row := ui.Row(c).Key(key).Height(26).Gap(6).Padding(0, 6).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key(key).Height(26).Gap(4).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
@@ -765,7 +772,7 @@ func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 // turnSteps is a turn's work opened: each step in a word, the thinking as
 // it was written, and a click on a call opens what it printed.
 func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes) {
-	ui.Column(c).Key("steps").Padding(0, 6, 2, 0).Children(func() {
+	ui.Column(c).Key("steps").Padding(0, 4, 2, 0).Children(func() {
 		ui.Column(c).Gap(1).Padding(2, 0, 2, 12).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 			for _, e := range steps {
 				e := e
@@ -773,7 +780,7 @@ func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				case events.Reasoning:
 					s.thinkingRow(c, pal, tk, e)
 				case events.Compaction:
-					ui.Text(c, "压缩了上下文").FontSize(12.5).TextColor(pal.subtle).Padding(2, 6)
+					ui.Text(c, "压缩了上下文").FontSize(12.5).TextColor(pal.subtle).Padding(2, 4)
 				default:
 					s.stepRow(c, pal, v, tk, e, ch)
 				}
@@ -810,7 +817,7 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 			cmd = full
 		}
 	}
-	row := ui.Row(c).Key(key).Height(24).Gap(8).Padding(0, 6).Radius(6).AlignItems(ui.Center).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key(key).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
@@ -848,7 +855,7 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		tk.open[key] = !open
 	}
 	if open {
-		ui.Column(c).Key("detail:"+e.Key).Padding(2, 6, 4, 6).Children(func() {
+		ui.Column(c).Key("detail:"+e.Key).Padding(2, 4, 4, 4).Children(func() {
 			s.stepDetail(c, pal, v, tk, e)
 		})
 	}
@@ -910,7 +917,7 @@ func (s *Shell) liveFold(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 	if calls > 0 {
 		line += fmt.Sprintf(" · 已运行 %d 步", calls)
 	}
-	row := ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 6).Radius(6).AlignItems(ui.Center).Label(line).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(line).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
@@ -947,7 +954,7 @@ func (s *Shell) thinkingRow(c *ui.Context, pal *palette, tk *taskView, e *events
 		label = "思考中"
 	}
 	ui.Column(c).Key(key).Children(func() {
-		row := ui.Row(c).Height(24).Gap(8).Padding(0, 6).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+		row := ui.Row(c).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 		if row.Hovered() {
 			row.Background(pal.hover)
 		}
@@ -968,7 +975,7 @@ func (s *Shell) thinkingRow(c *ui.Context, pal *palette, tk *taskView, e *events
 			tk.open[key] = !open
 		}
 		if open {
-			ui.Text(c, txt).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable().Padding(2, 6, 4, 24)
+			ui.Text(c, txt).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable().Padding(2, 4, 4, 24)
 		}
 	})
 }
@@ -988,7 +995,7 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 // spinner, in the place its steps will stand once it is done.
 func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
-	ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
 		ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
 		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 	})
@@ -999,7 +1006,7 @@ func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 func noticeRow(c *ui.Context, pal *palette, e *events.Entry) {
 	t := c.Theme()
 	head, why := noticeParts(e.Text)
-	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 6).Children(func() {
+	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {
 		ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
 		if why != "" {
 			ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
@@ -1023,13 +1030,13 @@ func (s *Shell) filesCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 		return
 	}
 	cardBox(c, pal, cardPlain).Key("files").Children(func() {
-		ui.Row(c).Padding(9, 12, 1).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(8, 12, 1).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icPencil).Size(13, 13).TextColor(pal.subtle).Shrink(0)
 			ui.Text(c, "改了的文件").FontSize(12.5).FontWeight(600).SingleLine().Shrink(0)
 			ui.Spacer(c)
 			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 		})
-		ui.Column(c).Padding(4, 6, 6).Children(func() {
+		ui.Column(c).Padding(4, 4, 4).Children(func() {
 			s.fileRows(c, pal, v, taskDir(v, tk), ch.files)
 		})
 	})
@@ -1235,7 +1242,7 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 // the text, to color.
 func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 	var txt ui.Element
-	well(c, pal).Padding(10, 12).Children(func() {
+	well(c, pal).Padding(8, 12).Children(func() {
 		txt = ui.Text(c, text).FontSize(12).LineHeight(1.5).Selectable()
 		if mono {
 			txt.Font(pal.mono)
@@ -1257,7 +1264,7 @@ const (
 // in the code font: the newest at its bottom and what runs over the top
 // cut, so that the box keeps its height as the text comes in.
 func liveCodeBox(c *ui.Context, pal *palette, text string) {
-	well(c, pal).Padding(10, 12).Children(func() {
+	well(c, pal).Padding(8, 12).Children(func() {
 		ui.Column(c).Height(argH).Clip().Reverse().Children(func() {
 			ui.Text(c, text).FontSize(argFont).LineHeight(argLead).Font(pal.mono).Selectable()
 		})
@@ -1267,7 +1274,7 @@ func liveCodeBox(c *ui.Context, pal *palette, text string) {
 // terminal shows a command and what it printed, as a terminal would, in
 // one ink whether or not it failed.
 func terminal(c *ui.Context, pal *palette, cmd, out string) {
-	ui.Column(c).Padding(10, 14, 12).Gap(6).Radius(radL).Background(pal.term).Children(func() {
+	ui.Column(c).Padding(8, 12, 12).Gap(4).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)

@@ -114,7 +114,7 @@ func iconTile(c *ui.Context, ic *ui.SVG, size float32) {
 // errorNote is an error in a tinted box, selectable for copying.
 func errorNote(c *ui.Context, text string) {
 	t := c.Theme()
-	ui.Text(c, text).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(10, 14).Radius(8).Background(t.Danger.Alpha(0.08))
+	ui.Text(c, text).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(8, 12).Radius(8).Background(t.Danger.Alpha(0.08))
 }
 
 // openPlugins shows the installed plugins under 通用 › 插件.
@@ -170,13 +170,13 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 	}
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
+		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("plan-dialog").Width(520).MaxWidthPercent(90).MaxHeightPercent(80).Radius(14).
 			Background(pal.content).Border(1, pal.hairline).
-			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label(title)
-		ui.Row(c).Gap(12).Padding(18, 20, 14).AlignItems(ui.Center).Children(func() {
+			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(title)
+		ui.Row(c).Gap(12).Padding(16, 20, 12).AlignItems(ui.Center).Children(func() {
 			s.pluginMark(c, p.Name, 36)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(15).FontWeight(600)
 				signed, col := "签名有效", pal.done
 				if plan.SignedBy < 0 {
@@ -185,7 +185,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 				if s.planFrom != "" {
 					signed = "由「" + displayName(s.planFrom) + "」发起 · " + signed
 				}
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					dot(c, col)
 					ui.Text(c, signed).FontSize(11.5).TextColor(t.TextMuted)
 				})
@@ -197,7 +197,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 					ui.Text(c, p.Description).FontSize(13)
 				}
 				if p.Alcove != nil && len(p.Alcove.Capabilities) > 0 {
-					well(c, pal).Gap(7).Padding(12, 14).Children(func() {
+					well(c, pal).Gap(8).Padding(12, 12).Children(func() {
 						ui.Text(c, "它会").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 						for _, cp := range p.Alcove.Capabilities {
 							capLine(c, cp)
@@ -238,11 +238,11 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 	ui.Column(c).Key(r.Name).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			s.pluginMark(c, r.Name, 32)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
 				})
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					stateMark(c, pal, stateMarkOf(r, st, known))
 					ui.Text(c, stateText(r, st, known)).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 				})
@@ -323,16 +323,16 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(720).Children(func() {
 			settingsGroup(c, pal, "概况", func() {
-				ui.Row(c).Padding(14, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 					s.pluginMark(c, name, 40)
-					ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
 						tag(c, pal, r.Version)
 					})
 				})
 				prefRow(c, pal, "状态", "", func() {
 					ui.Column(c).Gap(8).Grow(1).MinWidth(0).Padding(4, 0, 0).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 							stateMark(c, pal, stateMarkOf(r, st, known))
 							ui.Text(c, stateText(r, st, known)).FontSize(13)
 						})
@@ -340,13 +340,13 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 							ui.Text(c, st.LastError).FontSize(12).TextColor(t.Danger).Selectable()
 						}
 						if known && st.Stderr != "" && st.State != sidecar.Running {
-							ui.Text(c, st.Stderr).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().Padding(8, 10).Radius(6).Background(pal.code)
+							ui.Text(c, st.Stderr).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().Padding(8, 8).Radius(6).Background(pal.code)
 						}
 					})
 				})
 				if len(r.Capabilities) > 0 {
 					prefRow(c, pal, "权限", "", func() {
-						ui.Column(c).Gap(7).Padding(4, 0, 0).Children(func() {
+						ui.Column(c).Gap(8).Padding(4, 0, 0).Children(func() {
 							for _, cp := range r.Capabilities {
 								capLine(c, cp)
 							}
@@ -379,7 +379,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 // linkRow is a row of a settings group that opens a page.
 func linkRow(c *ui.Context, pal *palette, key string, ic *ui.SVG, label string) bool {
 	t := c.Theme()
-	r := ui.Row(c).Key(key).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	r := ui.Row(c).Key(key).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	if r.Hovered() {
 		r.Background(pal.hover)
 	}
@@ -541,7 +541,7 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 		}
 		grid := ui.Row(c).Gap(12).Wrap().AlignItems(ui.Stretch)
 		if narrow {
-			grid = ui.Column(c).Gap(10)
+			grid = ui.Column(c).Gap(8)
 		}
 		grid.Children(func() {
 			for _, i := range cards {
@@ -582,7 +582,7 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 		if gi == 2 || len(g.cards) == 0 {
 			continue
 		}
-		ui.Column(c).Key(fmt.Sprint("mg:", gi)).Gap(10).Padding(4, 0, 0).Children(func() {
+		ui.Column(c).Key(fmt.Sprint("mg:", gi)).Gap(8).Padding(4, 0, 0).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
 				ui.Text(c, g.title).FontSize(14).FontWeight(600)
 				ui.Text(c, fmt.Sprint(len(g.cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
@@ -592,7 +592,7 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 			})
 			grid := ui.Row(c).Gap(12).Wrap().AlignItems(ui.Stretch)
 			if narrow {
-				grid = ui.Column(c).Gap(10)
+				grid = ui.Column(c).Gap(8)
 			}
 			grid.Children(func() {
 				for _, i := range g.cards {
@@ -632,12 +632,12 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 // caption and a few lines of description, its buttons at the foot.
 func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int, narrow bool) {
 	t := c.Theme()
-	card := cardBox(c, pal, cardPlain).Key(key).Gap(10).Padding(14)
+	card := cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12)
 	if !narrow {
 		card.Width(216).MinHeight(150)
 	}
 	card.Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if pkg := marketCardPackage(plugin, id, sec.Caption); pkg != "" {
 				s.pluginMark(c, pkg, 32)
 			} else if ic := navIcons[sec.Icon]; ic != nil {
@@ -715,9 +715,9 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			}
 		}
 	}
-	box := ui.Column(c).Padding(14, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	box := ui.Column(c).Padding(12, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	if narrow {
-		box.Padding(12, 12).Gap(10)
+		box.Padding(12, 12).Gap(8)
 	}
 	if len(inputs) == 0 && !narrow {
 		box.Children(func() {
@@ -780,14 +780,14 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 	stacked := narrow || fd.Type == "textarea"
 	var row ui.Element
 	if stacked {
-		row = ui.Column(c).Key(fd.ID).Gap(6)
+		row = ui.Column(c).Key(fd.ID).Gap(4)
 	} else {
 		row = ui.Row(c).Key(fd.ID).Gap(24).AlignItems(ui.Start)
 	}
 	row.Children(func() {
-		lc := ui.Column(c).Gap(3)
+		lc := ui.Column(c).Gap(2)
 		if !stacked {
-			lc.Width(160).Shrink(0).Padding(7, 0, 0)
+			lc.Width(160).Shrink(0).Padding(8, 0, 0)
 		}
 		lc.Children(func() {
 			ui.Text(c, label).FontSize(13)
@@ -893,13 +893,13 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		})
 	})
 	ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
+		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
 			for i, ask := range s.asksOf(name) {
 				s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.req.ID))
 			}
 			if intro != nil && len(intro.Suggestions) > 0 && len(ch.entries) > 0 {
 				// The intro's examples stay at hand once the conversation started.
-				ui.Row(c).Key("chips").Gap(6).Wrap().Children(func() {
+				ui.Row(c).Key("chips").Gap(4).Wrap().Children(func() {
 					for i, sg := range intro.Suggestions {
 						chip := chipButton(c, pal, i, sg.Text, false).Tooltip(sg.Text)
 						chip.Children(func() { ui.Text(c, sg.Label).FontSize(12).TextColor(t.TextMuted).SingleLine() })
@@ -1029,9 +1029,9 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 			return
 		}
 		ui.Text(c, "试试这样说").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(8, 0, 0)
-		ui.Row(c).Gap(10).Wrap().Children(func() {
+		ui.Row(c).Gap(8).Wrap().Children(func() {
 			for i, sg := range in.Suggestions {
-				card := cardBox(c, pal, cardClick).Key(i).Width(355).MaxWidthPercent(100).Gap(4).Padding(12, 14).Label(sg.Label)
+				card := cardBox(c, pal, cardClick).Key(i).Width(355).MaxWidthPercent(100).Gap(4).Padding(12, 12).Label(sg.Label)
 				if card.Hovered() {
 					card.Border(1, t.Accent.Alpha(0.45)).Background(pal.hover)
 				}
@@ -1050,9 +1050,10 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outgoing, key int) {
 	t := c.Theme()
 	ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
-		ui.Text(c, o.text).FontSize(14).Selectable().Padding(10, 15).Radius(18).Background(pal.userMsg).MaxWidth(540)
+		// design-value: 气泡: 圆角按气泡的高度取
+		ui.Text(c, o.text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
 		if len(o.files) > 0 {
-			ui.Row(c).Gap(6).Wrap().Justify(ui.End).MaxWidth(540).Children(func() {
+			ui.Row(c).Gap(4).Wrap().Justify(ui.End).MaxWidth(540).Children(func() {
 				for i, f := range o.files {
 					fileChip(c, pal, f.Name, i, false)
 				}
@@ -1077,7 +1078,7 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 func fileChip(c *ui.Context, pal *palette, name string, key int, removable bool) bool {
 	t := c.Theme()
 	removed := false
-	chipButton(c, pal, key, name, false).MinWidth(0).Shrink(1).Padding(3, 8).Children(func() {
+	chipButton(c, pal, key, name, false).MinWidth(0).Shrink(1).Padding(2, 8).Children(func() {
 		ui.Icon(c, icFile).Size(12, 12).TextColor(t.TextMuted)
 		ui.Text(c, name).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(180).Tooltip(name)
 		if removable && smallIconButton(c, pal, icX, "移除 "+name).Clicked() {
@@ -1089,7 +1090,7 @@ func fileChip(c *ui.Context, pal *palette, name string, key int, removable bool)
 
 func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxItem, key any) {
 	t := c.Theme()
-	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(14, 16).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
 		if it.Card.Title != "" {
 			ui.Text(c, it.Card.Title).FontSize(13.5).Bold()
 		}

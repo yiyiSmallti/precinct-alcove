@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -490,6 +491,7 @@ func New(cfg Config) (*App, error) {
 		},
 		Services: sidecar.Services{
 			Workspaces:        workspace.Source{Store: a.Workspaces},
+			CreateWorkspace:   a.assistantWorkspace,
 			UI:                &runtimeAutoInstallSink{a: a, inner: cfg.SidecarUI},
 			Inbox:             cfg.Inbox,
 			EnsureRuntime:     a.ensureForPlugin,
@@ -631,6 +633,89 @@ func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace
 	}
 	a.Sidecars.WorkspaceEvent(ctx, "created", sidecarView(w))
 	return w, nil
+}
+
+// assistantWorkspace is workspace.create: Index making the project folder
+// a task of hers runs in. "~/" is the user's home; the folder is made
+// when missing and must be under home; one that already is a workspace
+// gives that workspace back, so she may ask twice.
+func (a *App) assistantWorkspace(ctx context.Context, _ string, name, dir string) (*sidecar.Workspace, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	if rest, ok := strings.CutPrefix(dir, "~"); ok && (rest == "" || rest[0] == '/' || rest[0] == filepath.Separator) {
+		dir = filepath.Join(home, rest)
+	}
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("项目文件夹要写绝对路径或 ~/ 开头：%s", dir)
+	}
+	dir = filepath.Clean(dir)
+	// Links count where they lead: ~/link → /etc must not make /etc/x.
+	realHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return nil, err
+	}
+	outside := fmt.Errorf("项目文件夹要在用户目录（%s）下面：%s", home, dir)
+	if !underDir(home, dir) {
+		return nil, outside
+	}
+	if real, err := realExisting(dir); err != nil {
+		return nil, err
+	} else if !underDir(realHome, real) {
+		return nil, outside
+	}
+	theirs := func(w *workspace.Workspace) (*sidecar.Workspace, error) {
+		if w.OwnerName() != workspace.Personal {
+			return nil, fmt.Errorf("「%s」是组织或插件的工作区，不能作为个人项目：%s", w.Name, w.Dir)
+		}
+		v := sidecarView(w)
+		return &v, nil
+	}
+	if w, err := a.Workspaces.ByDir(dir); err != nil {
+		return nil, err
+	} else if w != nil {
+		return theirs(w)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	w, err := a.CreateWorkspace(ctx, name, dir)
+	if errors.Is(err, workspace.ErrTaken) {
+		// Made meanwhile, by a call of hers for the same folder.
+		if w, err := a.Workspaces.ByDir(dir); err == nil && w != nil {
+			return theirs(w)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return theirs(w)
+}
+
+// underDir reports whether p is strictly inside dir.
+func underDir(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// realExisting is p with its links resolved: the deepest part of it that
+// exists, resolved, joined to the rest that does not exist yet.
+func realExisting(p string) (string, error) {
+	rest := ""
+	for {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest), nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return "", fmt.Errorf("找不到 %s 的上级目录", p)
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
 }
 
 // Scratch is the name of the workspace in ScratchDir, which holds every
@@ -798,9 +883,7 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
-	if task != nil {
-		ctx = withPermission(ctx, task.Permission)
-	}
+	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())
 	}
@@ -1157,7 +1240,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// It does get the skills of the plugins the workspace enables, which
 		// load only on the user's (or the coding bot's) `/name`, and may read
 		// their packages (Charter ADR 0011 决定 7: pstack for a coding task).
-		skillDirs, readDirs, err := a.pluginSkillRoots(prof)
+		skillDirs, readDirs, err := a.pluginSkillRoots(prof, codingTask(ctx))
 		if err != nil {
 			return nil, err
 		}
@@ -1180,7 +1263,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return nil, err
 	}
 	hostEnv := []string{"ALCOVE_PLUGIN_PACKAGES=" + packages}
-	skillDirs, err := a.pluginSkillDirs(prof)
+	skillDirs, err := a.pluginSkillDirs(prof, codingTask(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -1333,8 +1416,8 @@ const PluginReadDirsEnv = "ALCOVE_PLUGIN_READ_DIRS"
 
 // pluginSkillRoots is pluginSkillDirs for a native executor, and the
 // package directories those skills live in.
-func (a *App) pluginSkillRoots(prof string) (skillDirs, readDirs string, err error) {
-	skillDirs, err = a.pluginSkillDirs(prof)
+func (a *App) pluginSkillRoots(prof string, coding bool) (skillDirs, readDirs string, err error) {
+	skillDirs, err = a.pluginSkillDirs(prof, coding)
 	if err != nil || skillDirs == "" {
 		return "", "", err
 	}
@@ -1362,8 +1445,8 @@ func (a *App) pluginSkillRoots(prof string) (skillDirs, readDirs string, err err
 	return skillDirs, strings.Join(roots, string(filepath.ListSeparator)), nil
 }
 
-func (a *App) pluginSkillDirs(prof string) (string, error) {
-	dirs, err := a.pluginSkillDirList(prof, true)
+func (a *App) pluginSkillDirs(prof string, coding bool) (string, error) {
+	dirs, err := a.pluginSkillDirList(prof, true, coding)
 	if err != nil {
 		return "", err
 	}
@@ -1373,7 +1456,11 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 // pluginSkillDirList are the skill folders of the plugins enabled for
 // profile prof, by plugin name; warn logs an entry that is unavailable
 // (a launch does, the 「/」 menu reading them each time it opens does not).
-func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
+// A coding task's executor also gets pstack's whatever the profile (ADR
+// 0011 决定 7): Mason's brief starts with its /poteto-mode, in an
+// organisation workspace too, while the organisation's other tasks keep
+// their own list.
+func (a *App) pluginSkillDirList(prof string, warn, coding bool) ([]string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
 		return nil, err
@@ -1384,7 +1471,7 @@ func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
 	}
 	var dirs []string
 	for _, rec := range recs {
-		if !pluginEnabled(rec, kind) {
+		if !pluginEnabled(rec, kind) && !(coding && rec.Name == pstackPlugin && !rec.Incomplete) {
 			continue
 		}
 		root := a.Plugins.PackageDir(rec)
