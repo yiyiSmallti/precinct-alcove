@@ -339,7 +339,9 @@ type App struct {
 	claims claims
 	// pluginChan is alcove-plugin/1, the host channel of plugins' MCP servers.
 	pluginChan pluginChannel
-	held       holds
+	// mcpProbes are the last tests of the MCP servers (mcp.go).
+	mcpProbes mcpProbes
+	held      holds
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
 	dispatch dispatchState
@@ -1389,6 +1391,16 @@ func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
 					a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skillDirs entry %q unavailable: %v", prof, rel, err))
 				}
 				continue
+			}
+			dir, err = a.pluginSkillDirOn(rec.Name, dir)
+			if err != nil {
+				if warn {
+					a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skills of %q: %v", prof, rel, err))
+				}
+				continue
+			}
+			if dir == "" {
+				continue // every skill of it is turned off
 			}
 			dirs = append(dirs, dir)
 		}

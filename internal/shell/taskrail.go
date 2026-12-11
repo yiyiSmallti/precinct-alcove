@@ -182,7 +182,6 @@ func prPill(pr *forge.PR) (mark, string) {
 // 「查看全部改动」 and 「浏览全部文件」. A task that changed nothing yet keeps
 // the way into its tree.
 func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	t := c.Theme()
 	ch := changesIn(tk.session.Entries)
 	dir := taskDir(v, tk)
 	s.changeRows(c, pal, v, tk, ch)
@@ -201,7 +200,9 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				r.Background(pal.hover)
 			}
 			r.Children(func() {
-				ui.Text(c, shortChangeName(ch.files, f.path, dir)).FontSize(12).Font(pal.mono).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(relTo(dir, f.path))
+				fileTypeIcon(c, pal, f.path, 12)
+				fileName(c, pal, f, shortChangeName(ch.files, f.path, dir)).FontSize(12).Grow(1).Tooltip(relTo(dir, f.path))
+				fileTypeTag(c, pal, f.path)
 				changeStat(c, pal, pal.content, f.added, f.removed)
 			})
 			if r.Clicked() {

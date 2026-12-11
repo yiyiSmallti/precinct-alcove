@@ -344,13 +344,17 @@ func (a *App) sidecarPreview(w *workspace.Workspace, ext string) (tmpl string, e
 	return "", expect
 }
 
-// mcpConfigServer is one server of an ALCOVE_MCP_CONFIG file.
+// mcpConfigServer is one server of an ALCOVE_MCP_CONFIG file: a plugin's,
+// or the user's (MCPStdio with a command, MCPHTTP with a URL).
 type mcpConfigServer struct {
-	Plugin  string            `json:"plugin"`
-	Command string            `json:"command"`
-	Args    []string          `json:"args"`
-	Cwd     string            `json:"cwd"`
-	Env     map[string]string `json:"env"`
+	Plugin  string            `json:"plugin,omitempty"`
+	Type    string            `json:"type,omitempty"`
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Cwd     string            `json:"cwd,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // pluginMCPConfig writes the MCP servers of the plugins enabled for profile
@@ -421,6 +425,17 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 			key := mcpServerKey(rec, srv, servers)
 			servers[key] = mcpConfigServer{Plugin: rec.Name, Command: command, Args: args, Cwd: cwd, Env: env}
 		}
+	}
+	// The user's own servers (设置 › MCP 服务) go in beside the plugins',
+	// the servers turned off for this workspace left out; a name a plugin
+	// took is kept with a number after it.
+	mine, err := a.userMCPServers(wsID, servers)
+	if err != nil {
+		a.pluginLog("host", "warn", fmt.Sprintf("MCP servers of %s left out: %v", prof, err))
+		mine = nil
+	}
+	for k, v := range mine {
+		servers[k] = v
 	}
 	if len(servers) == 0 {
 		return "", nil

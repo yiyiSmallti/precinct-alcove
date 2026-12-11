@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"errors"
 	"log"
 	"math/big"
@@ -51,6 +52,16 @@ const (
 	punchDialTimeout = 12 * time.Second
 	stunTimeout      = 1500 * time.Millisecond
 	natCacheFor      = 30 * time.Second
+
+	// Symmetric NAT punching (NAT3 + NAT4): when a peer is behind a
+	// symmetric (or unknown) NAT, the desktop opens pinholes across a
+	// sequential window around the peer's STUN port (incremental NAT4) and
+	// a bounded set of random ports (birthday-paradox NAT4).
+	symmetricSeqBehind = 8
+	symmetricSeqAhead  = 40
+	symmetricRandPorts = 384
+	symmetricBurstSize = 32
+	symmetricBurstGap  = 15 * time.Millisecond
 )
 
 // probeMagic starts every probe. Its first byte is 0, so QUIC never takes a
@@ -277,6 +288,19 @@ func (p *punchSocket) natProbe(ctx context.Context, server string) (netip.AddrPo
 	p.mu.Unlock()
 
 	servers := resolveSTUN(ctx, server, p.path, p.bound)
+	if len(servers) < 2 && server == DefaultSTUNServer {
+		for _, sec := range secondarySTUNServers {
+			for _, ap := range resolveSTUN(ctx, sec, p.path, p.bound) {
+				if len(servers) == 0 || ap.Addr() != servers[0].Addr() {
+					servers = append(servers, ap)
+					break
+				}
+			}
+			if len(servers) >= 2 {
+				break
+			}
+		}
+	}
 	if len(servers) == 0 {
 		return netip.AddrPort{}, natUnknown
 	}
@@ -417,6 +441,11 @@ func resolvePublicSTUN(ctx context.Context, host string, port uint16, path netPa
 
 const defaultSTUNHost = "stun.cloudflare.com"
 
+// secondarySTUNServers supply a second distinct IPv4 address when
+// DefaultSTUNServer only resolves to one (stun.cloudflare.com is anycast
+// single-IP), so natProbe can tell cone from symmetric NAT.
+var secondarySTUNServers = []string{"stun.miwifi.com:3478", "stun.freeswitch.org:3478"}
+
 var cloudflareSTUNIP = netip.MustParseAddr("162.159.207.0")
 
 // isLocalAddr reports whether ip is one of this machine's addresses.
@@ -553,16 +582,105 @@ func (t *punchTargets) list() []netip.AddrPort {
 }
 
 // watchProbes routes probes carrying sid to targets until the returned
-// function is called.
+// function is called, and echoes a probe back immediately so a peer running
+// a birthday-attack port search discovers the colliding port in one RTT.
 func (p *punchSocket) watchProbes(sid []byte, targets *punchTargets) func() {
 	key := string(sid)
+	pkt := probePacket(sid)
 	p.mu.Lock()
-	p.probes[key] = func(src netip.AddrPort) { targets.add(src) }
+	p.probes[key] = func(src netip.AddrPort) {
+		targets.add(src)
+		if punchTargetOK(src) {
+			_, _ = p.tr.WriteTo(pkt, net.UDPAddrFromAddrPort(src))
+		}
+	}
 	p.mu.Unlock()
 	return func() {
 		p.mu.Lock()
 		delete(p.probes, key)
 		p.mu.Unlock()
+	}
+}
+
+func isPublicIPv4(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.Is4() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast() && !ip.IsUnspecified() && !isFakeIP(ip)
+}
+
+// symmetricSprayPorts returns distinct destination ports to probe for a
+// peer behind a symmetric NAT: first a sequential window around basePort
+// (incremental NAT4), then randCount random ports in [1024, 65535]
+// (birthday-paradox NAT4). basePort itself is omitted because sendProbeOnce
+// already probes it.
+func symmetricSprayPorts(basePort uint16, seqBehind, seqAhead, randCount int) []uint16 {
+	seen := make(map[uint16]bool, 1+seqBehind+seqAhead+randCount)
+	seen[basePort] = true
+	out := make([]uint16, 0, seqBehind+seqAhead+randCount)
+	add := func(p uint16) {
+		if p < 1024 || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for d := 1; d <= seqAhead; d++ {
+		if int(basePort)+d <= 65535 {
+			add(uint16(int(basePort) + d))
+		}
+	}
+	for d := 1; d <= seqBehind; d++ {
+		if int(basePort)-d >= 1024 {
+			add(uint16(int(basePort) - d))
+		}
+	}
+	var buf [2]byte
+	for added, tries := 0, 0; added < randCount && tries < randCount*4; tries++ {
+		if _, err := rand.Read(buf[:]); err != nil {
+			break
+		}
+		p := uint16(1024 + int(binary.BigEndian.Uint16(buf[:]))%(65536-1024))
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+			added++
+		}
+	}
+	return out
+}
+
+// spraySymmetric opens NAT pinholes on this side toward the first public
+// IPv4 target across sequential and random ports, letting a peer behind
+// symmetric NAT (NAT4) punch through this side's restricted-cone NAT (NAT3).
+func (p *punchSocket) spraySymmetric(ctx context.Context, sid []byte, targets []netip.AddrPort) {
+	var base netip.AddrPort
+	for _, a := range targets {
+		if isPublicIPv4(a.Addr()) {
+			base = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+			break
+		}
+	}
+	if !base.IsValid() {
+		return
+	}
+	ports := symmetricSprayPorts(base.Port(), symmetricSeqBehind, symmetricSeqAhead, symmetricRandPorts)
+	pkt := probePacket(sid)
+	ip := base.Addr().As4()
+	dst := &net.UDPAddr{IP: net.IPv4(ip[0], ip[1], ip[2], ip[3])}
+	for i, port := range ports {
+		dst.Port = int(port)
+		_, _ = p.tr.WriteTo(pkt, dst)
+		if (i+1)%symmetricBurstSize == 0 && i+1 < len(ports) {
+			t := time.NewTimer(symmetricBurstGap)
+			select {
+			case <-t.C:
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-p.done:
+				t.Stop()
+				return
+			}
+		}
 	}
 }
 
