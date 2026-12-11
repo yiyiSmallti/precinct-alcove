@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,23 @@ type botsState struct {
 	// live are the replies the bots whose home is here are writing, by bot
 	// (App.OnBotDraft).
 	live map[string]*app.BotDraft
+	// profiles are the bots' own pages' settings, by home/id, for the bots
+	// whose bot.json is on this device.
+	profiles map[string]app.BotProfile
+	// auto is the 给它加自动化 form of a bot's page.
+	auto botAutomation
+}
+
+// botAutomation is the small form a bot's page opens to give it a schedule
+// trigger: what to do and when. The 自动化 page (its own change) will take
+// the job over; until then a bot's page can add one.
+type botAutomation struct {
+	open    bool
+	what    string
+	at      string // 09:00
+	weekday bool   // 工作日 rather than 每天
+	err     string
+	busy    bool
 }
 
 // botChat is one bot's composer and what is being sent or clicked.
@@ -106,6 +124,15 @@ func (s *Shell) loadContacts() {
 		list := s.App.Contacts()
 		board := s.App.BoardView()
 		faces := uploadedFaces(list)
+		profiles := map[string]app.BotProfile{}
+		for _, ct := range list {
+			if ct.ID == bots.IndexID || ct.Home != s.App.Identity.ID {
+				continue
+			}
+			if p, ok := s.App.BotProfile(ct.ID); ok {
+				profiles[ct.Home+"/"+ct.ID] = p
+			}
+		}
 		var drafts []bots.Page
 		if s.App.Workshop != nil {
 			drafts = s.App.BotDraftPages()
@@ -120,6 +147,7 @@ func (s *Shell) loadContacts() {
 		}
 		s.post(func() {
 			s.bots.contacts, s.bots.board, s.bots.drafts, s.bots.faces = list, board, drafts, faces
+			s.bots.profiles = profiles
 			if conv != nil {
 				if s.bots.convs == nil {
 					s.bots.convs = map[string]bots.Conversation{}
@@ -302,63 +330,274 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		ui.Spacer(c)
 		status(c, pal, m, presence)
 	})
-	s.botDoing(c, pal, ct)
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(28, 32, 32).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
-				if len(conv.Messages) == 0 {
-					ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
-						s.botFace(c, ct, 44)
-						ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
-						if ct.Signature != "" {
-							ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
+	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Scroll(c).Grow(1).Children(func() {
+				ui.Column(c).Padding(28, 32, 32).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Width(700).MaxWidthPercent(100).Gap(16).Children(func() {
+						if len(conv.Messages) == 0 {
+							ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
+								s.botFace(c, ct, 44)
+								ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
+								if ct.Signature != "" {
+									ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
+								}
+								where := "住在「" + ct.HomeName + "」"
+								if ct.Source == bots.SourceFirstParty {
+									where = "Alcove 自带 · " + where
+								}
+								ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「任务」页。").FontSize(12.5).TextColor(pal.subtle)
+							})
 						}
-						where := "住在「" + ct.HomeName + "」"
-						if ct.Source == bots.SourceFirstParty {
-							where = "Alcove 自带 · " + where
+						for i, msg := range conv.Messages {
+							// A question is answered once the owner wrote after it.
+							answered := false
+							for _, later := range conv.Messages[i+1:] {
+								if later.From == "me" {
+									answered = true
+									break
+								}
+							}
+							s.botMessage(c, pal, ct, ch, msg, i, answered)
 						}
-						ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「任务」页。").FontSize(12.5).TextColor(pal.subtle)
+						if d := s.liveDraft(ct); d != nil {
+							s.draftReply(c, pal, ct, d)
+						}
+						if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) {
+							// What this device's Loom made waits here for the
+							// owner's yes; a paired device's Loom keeps its own.
+							for _, pg := range s.bots.drafts {
+								s.draftPage(c, pal, pg)
+							}
+						}
 					})
-				}
-				for i, msg := range conv.Messages {
-					// A question is answered once the owner wrote after it.
-					answered := false
-					for _, later := range conv.Messages[i+1:] {
-						if later.From == "me" {
-							answered = true
-							break
-						}
+				})
+			})
+			ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
+					if ch.err != "" {
+						ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
 					}
-					s.botMessage(c, pal, ct, ch, msg, i, answered)
+					if ct.ID == bots.IndexID {
+						// Index's messages go through her own conversation
+						// view; nothing is sent from here.
+						ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
+						return
+					}
+					disabled := ct.Status == "disabled"
+					var controls func()
+					if s.picksModel(ct) {
+						controls = func() { s.botModelChip(c, pal, ct, ch) }
+					}
+					messageBoxState(c, pal, &ch.input, "给"+ct.Name+"发消息…", 1, ch.sending, func(text string) {
+						s.sendBot(ct, ch, text)
+					}, nil, controls, disabled)
+				})
+			})
+		})
+		s.botRail(c, pal, ct)
+	})
+}
+
+// botRailW is the room a bot's own page takes beside its conversation.
+const botRailW float32 = 280
+
+// botRail is a bot's page beside its conversation: what it is set to do and
+// with what, the work it has in hand, and the way to give it a schedule.
+func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact) {
+	t := c.Theme()
+	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
+	waiting, running := s.botWork(ct)
+	ui.Column(c).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(16, 16, 20).Gap(6).Children(func() {
+				ui.Text(c, ct.Name+" 的设定").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
+				railRow(c, pal, "负责", ct.Signature)
+				railRow(c, pal, "住处", ct.HomeName)
+				if prof.Runtime != "" {
+					railRow(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime))
 				}
-				if d := s.liveDraft(ct); d != nil {
-					s.draftReply(c, pal, ct, d)
+				if len(prof.Executors) > 0 {
+					var names []string
+					for _, e := range prof.Executors {
+						names = append(names, s.panelExecutorLabel(e))
+					}
+					railRow(c, pal, "能用的", strings.Join(names, "、"))
 				}
-				if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) {
-					// What this device's Loom made waits here for the
-					// owner's yes; a paired device's Loom keeps its own.
-					for _, pg := range s.bots.drafts {
-						s.draftPage(c, pal, pg)
+				if len(prof.Skills) > 0 {
+					railRow(c, pal, "技能", fmt.Sprintf("%s 等 %d 个", prof.Skills[0], len(prof.Skills)))
+				}
+				if len(prof.Plugins) > 0 {
+					railRow(c, pal, "插件", strings.Join(prof.Plugins, "、"))
+				}
+				if m, presence := contactPresence(ct); presence != "" {
+					railRow(c, pal, "状态", presence)
+					_ = m
+				}
+				cards := append(append([]app.BoardItem{}, waiting...), running...)
+				if len(cards) > 0 {
+					ui.Box(c).Height(1).Background(pal.hairline).Margin(10, 0)
+					ui.Text(c, "手上的任务").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
+					for _, it := range cards {
+						s.railCardRow(c, pal, ct, it)
+					}
+				}
+				ui.Box(c).Height(1).Background(pal.hairline).Margin(10, 0)
+				ui.Text(c, "自动化").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
+				var sched []bots.Trigger
+				for _, tr := range prof.Triggers {
+					if tr.Kind == "schedule" {
+						sched = append(sched, tr)
+					}
+				}
+				for _, tr := range sched {
+					railRow(c, pal, "定时", cronText(tr.Cron, tr.TZ)+" · "+tr.Card)
+				}
+				if prof.CanAutomate {
+					if s.bots.auto.open {
+						s.botAutomationForm(c, pal, ct)
+					} else if smallButton(c, btnSecondary, "给它加自动化").Clicked() {
+						s.bots.auto = botAutomation{open: true, at: "09:00"}
 					}
 				}
 			})
 		})
 	})
-	ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
-			if ch.err != "" {
-				ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
+}
+
+// railRow is one line of a bot's settings: what it is, and what it says.
+func railRow(c *ui.Context, pal *palette, label, value string) {
+	if strings.TrimSpace(value) == "" {
+		return
+	}
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, label).FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
+		ui.Text(c, value).FontSize(12).TextColor(c.Theme().Text).Grow(1).MinWidth(0).LineHeight(1.5)
+	})
+}
+
+// railCardRow is one of a bot's cards on its page: how it is going and what
+// it is about.
+func (s *Shell) railCardRow(c *ui.Context, pal *palette, ct app.Contact, it app.BoardItem) {
+	t := c.Theme()
+	r := ui.Row(c).Key("rail:"+it.ID).Padding(3, 0).Gap(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(it.Title).Radius(6)
+	if r.Hovered() {
+		r.Background(pal.hover)
+	}
+	r.Children(func() {
+		stateMark(c, pal, panelTaskMark(it.State))
+		ui.Text(c, it.Title).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, panelStateWord(it.State)).FontSize(10.5).TextColor(t.TextMuted).Shrink(0)
+	})
+	if r.Clicked() {
+		s.openBot(ct)
+	}
+}
+
+// cronText is a trigger's cron in words: 每天 09:00, 工作日 09:00.
+func cronText(cron, tz string) string {
+	f := strings.Fields(cron)
+	if len(f) != 5 {
+		return cron
+	}
+	at := f[1] + ":" + f[0]
+	if len(f[1]) == 1 {
+		at = "0" + f[1] + ":" + f[0]
+	}
+	if len(f[0]) == 1 {
+		at = "0" + at
+	}
+	switch {
+	case f[4] == "1-5":
+		return "工作日 " + at
+	case f[2] == "*" && f[3] == "*" && f[4] == "*":
+		return "每天 " + at
+	}
+	return cron
+}
+
+// botAutomationForm is the small form a bot's page opens to give it a
+// schedule: what to do, every day or every working day, at a time.
+func (s *Shell) botAutomationForm(c *ui.Context, pal *palette, ct app.Contact) {
+	t := c.Theme()
+	form := &s.bots.auto
+	cardBox(c, pal, cardPlain).Gap(8).Padding(12, 12).Children(func() {
+		ui.Text(c, "交给 "+ct.Name).FontSize(12).FontWeight(600)
+		textField(c, pal, &form.what, btnM, !form.busy).Placeholder("做什么，比如：查昨天新开的 PR")
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			days := chipButton(c, pal, "auto-daily", "每天", !form.weekday)
+			days.Children(func() { ui.Text(c, "每天").FontSize(12) })
+			if days.Clicked() {
+				form.weekday = false
 			}
-			disabled := ct.Status == "disabled"
-			var controls func()
-			if s.picksModel(ct) {
-				controls = func() { s.botModelChip(c, pal, ct, ch) }
+			week := chipButton(c, pal, "auto-work", "工作日", form.weekday)
+			week.Children(func() { ui.Text(c, "工作日").FontSize(12) })
+			if week.Clicked() {
+				form.weekday = true
 			}
-			messageBoxState(c, pal, &ch.input, "给"+ct.Name+"发消息…", 1, ch.sending, func(text string) {
-				s.sendBot(ct, ch, text)
-			}, nil, controls, disabled)
+			textField(c, pal, &form.at, btnS, !form.busy).Width(72)
+		})
+		if form.err != "" {
+			ui.Text(c, form.err).FontSize(11.5).TextColor(t.Danger)
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if usableButton(c, btnPrimary, "保存", !form.busy).Clicked() && !form.busy {
+				s.addBotAutomation(ct)
+			}
+			if usableButton(c, btnSecondary, "取消", !form.busy).Clicked() && !form.busy {
+				*form = botAutomation{}
+			}
+			if form.busy {
+				ui.Spinner(c)
+			}
 		})
 	})
+}
+
+// addBotAutomation writes the form's schedule trigger to the bot's bot.json.
+func (s *Shell) addBotAutomation(ct app.Contact) {
+	form := &s.bots.auto
+	what := strings.TrimSpace(form.what)
+	if what == "" {
+		form.err = "写一句要它做什么。"
+		return
+	}
+	cron, err := scheduleCron(form.at, form.weekday)
+	if err != nil {
+		form.err = err.Error()
+		return
+	}
+	form.busy, form.err = true, ""
+	tr := bots.Trigger{Kind: "schedule", Cron: cron, Card: what}
+	go func() {
+		_, err := s.App.AddBotTrigger(ct.ID, tr)
+		s.post(func() {
+			form.busy = false
+			if err != nil {
+				form.err = describe(err)
+				return
+			}
+			*form = botAutomation{}
+			s.loadContacts()
+		})
+	}()
+}
+
+// scheduleCron turns 09:00 (and whether it is working days) into a cron.
+func scheduleCron(at string, weekday bool) (string, error) {
+	parts := strings.Split(strings.TrimSpace(at), ":")
+	if len(parts) != 2 {
+		return "", fmt.Errorf("时间写成 09:00 这样。")
+	}
+	h, err1 := strconv.Atoi(parts[0])
+	m, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return "", fmt.Errorf("时间写成 00:00 到 23:59 之间。")
+	}
+	if weekday {
+		return fmt.Sprintf("%d %d * * 1-5", m, h), nil
+	}
+	return fmt.Sprintf("%d %d * * *", m, h), nil
 }
 
 // botMessage is one line of a bot's conversation: the owner's on the

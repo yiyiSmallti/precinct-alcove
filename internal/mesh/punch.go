@@ -49,7 +49,7 @@ const (
 	punchMaxActive = 4
 	// punchDialTimeout bounds a dialer's whole punch: signaling, STUN, QUIC.
 	punchDialTimeout = 12 * time.Second
-	stunTimeout      = 900 * time.Millisecond
+	stunTimeout      = 1500 * time.Millisecond
 	natCacheFor      = 30 * time.Second
 )
 
@@ -313,7 +313,7 @@ func (p *punchSocket) natProbe(ctx context.Context, server string) (netip.AddrPo
 			kind = natCone
 		}
 	}
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && mapped.IsValid() {
 		p.mu.Lock()
 		p.natAt, p.natMap, p.natKind = time.Now(), mapped, kind
 		p.mu.Unlock()
@@ -363,7 +363,7 @@ func resolveSTUN(ctx context.Context, server string, path netPath, bound bool) [
 	if !bound {
 		path = netPath{}
 	}
-	out, fake := lookup(path.directResolver())
+	out, fake := resolvePublicSTUN(ctx, host, uint16(port), path)
 	if fake {
 		log.Printf("mesh punch: public DNS gave a fake IP for %s too: DNS is hijacked", host)
 	}
@@ -373,6 +373,46 @@ func resolveSTUN(ctx context.Context, server string, path netPath, bound bool) [
 		out = []netip.AddrPort{netip.AddrPortFrom(cloudflareSTUNIP, uint16(port))}
 	}
 	return out
+}
+
+// resolvePublicSTUN queries each publicDNS server concurrently over path's
+// physical interface and returns the first non-empty set of real IPv4
+// addresses, so one unreachable resolver (e.g. 1.1.1.1 UDP/53) does not
+// stall punching.
+func resolvePublicSTUN(ctx context.Context, host string, port uint16, path netPath) (real []netip.AddrPort, fake bool) {
+	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	type res struct {
+		real []netip.AddrPort
+		fake bool
+	}
+	ch := make(chan res, len(publicDNS))
+	for _, srv := range publicDNS {
+		srv := srv
+		go func() {
+			ips, _ := path.directResolverFor(srv).LookupNetIP(rctx, "ip4", host)
+			var out []netip.AddrPort
+			sawFake := false
+			for _, ip := range ips {
+				if ip = ip.Unmap(); isFakeIP(ip) {
+					sawFake = true
+					continue
+				}
+				out = append(out, netip.AddrPortFrom(ip, port))
+			}
+			ch <- res{out, sawFake}
+		}()
+	}
+	for range publicDNS {
+		r := <-ch
+		if r.fake {
+			fake = true
+		}
+		if len(r.real) > 0 {
+			return r.real, fake
+		}
+	}
+	return nil, fake
 }
 
 const defaultSTUNHost = "stun.cloudflare.com"
@@ -523,6 +563,15 @@ func (p *punchSocket) watchProbes(sid []byte, targets *punchTargets) func() {
 		p.mu.Lock()
 		delete(p.probes, key)
 		p.mu.Unlock()
+	}
+}
+
+// sendProbeOnce sends one probe to every current target, opening this
+// side's NAT mapping before the signaling answer reaches the peer.
+func (p *punchSocket) sendProbeOnce(sid []byte, targets *punchTargets) {
+	pkt := probePacket(sid)
+	for _, a := range targets.list() {
+		_, _ = p.tr.WriteTo(pkt, net.UDPAddrFromAddrPort(a))
 	}
 }
 

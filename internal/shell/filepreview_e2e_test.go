@@ -167,7 +167,7 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	}
 }
 
-func TestSidebarSessionContextMenuE2E(t *testing.T) {
+func TestTaskRowContextMenuE2E(t *testing.T) {
 	s, tt := newShell(t)
 	var mu sync.Mutex
 	var revealed []string
@@ -190,11 +190,20 @@ func TestSidebarSessionContextMenuE2E(t *testing.T) {
 	v.ws.Dir = wsDir
 	s.addTask(v, tasks.Task{ID: "ctx-task-older", Title: "旧会话", UpdatedAt: now.Add(-time.Hour)})
 	s.addTask(v, tasks.Task{ID: "ctx-task-newer", Title: "新会话", UpdatedAt: now})
-	s.wsOpen = map[string]bool{v.ws.ID: true}
+	// The sessions are listed on 任务 now, and their menu with them.
+	s.page = PageTasks
 	s.mu.Unlock()
 	tt.Frame()
+	// Opening a task leaves the list: go back to it before the next menu.
+	toTasks := func() {
+		s.mu.Lock()
+		s.page = PageTasks
+		s.mu.Unlock()
+		tt.Frame()
+	}
 
 	// Pin the older session via right-click menu and verify it sorts first.
+	toTasks()
 	if err := tt.RightClick("旧会话"); err != nil {
 		t.Fatalf("right-click session: %v; texts: %v", err, tt.Texts())
 	}
@@ -212,6 +221,7 @@ func TestSidebarSessionContextMenuE2E(t *testing.T) {
 	}
 
 	// Mark unread via right-click menu, then open it to verify unread clears.
+	toTasks()
 	if err := tt.RightClick("旧会话"); err != nil {
 		t.Fatalf("right-click for unread: %v", err)
 	}
@@ -227,11 +237,12 @@ func TestSidebarSessionContextMenuE2E(t *testing.T) {
 		t.Fatal("expected session to be marked unread")
 	}
 
+	toTasks()
 	if err := tt.RightClick("旧会话"); err != nil {
 		t.Fatalf("right-click for open: %v", err)
 	}
 	tt.Frame()
-	if err := tt.Click("打开会话"); err != nil {
+	if err := tt.Click("打开任务"); err != nil {
 		t.Fatalf("click 打开会话: %v", err)
 	}
 	tt.Frame()
@@ -244,6 +255,7 @@ func TestSidebarSessionContextMenuE2E(t *testing.T) {
 	}
 
 	// Copy submenu: copy session ID.
+	toTasks()
 	if err := tt.RightClick("旧会话"); err != nil {
 		t.Fatalf("right-click for copy: %v", err)
 	}
@@ -264,6 +276,7 @@ func TestSidebarSessionContextMenuE2E(t *testing.T) {
 	}
 
 	// Inline rename via right-click menu.
+	toTasks()
 	if err := tt.RightClick("旧会话"); err != nil {
 		t.Fatalf("right-click for rename: %v", err)
 	}
@@ -286,6 +299,7 @@ func TestSidebarSessionContextMenuE2E(t *testing.T) {
 	tt.Frame()
 
 	// Reveal folder via right-click menu.
+	toTasks()
 	if err := tt.RightClick("季度复盘"); err != nil {
 		t.Fatalf("right-click for reveal: %v", err)
 	}
@@ -315,6 +329,7 @@ func TestSidebarSessionContextMenuE2E(t *testing.T) {
 	}
 
 	// Remove from list via right-click menu.
+	toTasks()
 	if err := tt.RightClick("季度复盘"); err != nil {
 		t.Fatalf("right-click for remove: %v", err)
 	}

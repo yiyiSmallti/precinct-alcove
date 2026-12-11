@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -213,15 +212,13 @@ func (p netPath) bindControl() func(network, address string, c syscall.RawConn) 
 // when the system's resolver is the proxy's.
 var publicDNS = []string{"1.1.1.1:53", "223.5.5.5:53", "8.8.8.8:53"}
 
-// directResolver resolves names over the path's physical interface with
-// public DNS servers, bypassing a proxy's fake-IP DNS.
-func (p netPath) directResolver() *net.Resolver {
-	var n atomic.Uint32
+// directResolverFor resolves names over the path's physical interface with
+// one public DNS server, bypassing a proxy's fake-IP DNS.
+func (p netPath) directResolverFor(server string) *net.Resolver {
 	d := net.Dialer{Control: p.bindControl(), Timeout: 1500 * time.Millisecond}
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			server := publicDNS[int(n.Add(1)-1)%len(publicDNS)]
 			return d.DialContext(ctx, "udp4", server)
 		},
 	}
