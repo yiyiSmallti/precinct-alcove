@@ -10,6 +10,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -249,6 +250,33 @@ func (s *Shell) runtimeOnlyRow(c *ui.Context, pal *palette, r host.Installed) {
 	})
 }
 
+// runtimeInstallAction finds the 「安装运行时」 button inside a runtime
+// plugin's settings_page contributions, so the agent row can offer a direct
+// one-click install button without expanding the full settings form.
+func (s *Shell) runtimeInstallAction(plugin string, pages []sidecar.Contribution) (pageID, btnID string, form *settingsForm, ok bool) {
+	for _, ct := range pages {
+		f := s.pluginForm(plugin, ct)
+		for _, sec := range f.page.Sections {
+			for _, fd := range sec.Fields {
+				if fd.Type != "button" || fd.ID == "" {
+					continue
+				}
+				label := strings.TrimSpace(fd.Label)
+				if label == "安装运行时" {
+					return ct.ID, fd.ID, f, true
+				}
+				switch strings.ToLower(fd.ID) {
+				case "install", "install_managed", "install-managed", "install_runtime", "install-runtime":
+					if strings.Contains(label, "安装") {
+						return ct.ID, fd.ID, f, true
+					}
+				}
+			}
+		}
+	}
+	return "", "", nil, false
+}
+
 // runtimeLine is the runtime half of an agent row: ready, or why not and
 // where to set it up. When the plugin has declarative settings pages, they
 // expand inline right under the row so the user never leaves 设置 › Agent.
@@ -268,6 +296,8 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 			break
 		}
 	}
+	installPageID, installBtnID, installForm, hasInstall := s.runtimeInstallAction(r.Name, pages)
+	installing := hasInstall && installForm.busy
 	expanded := len(pages) > 0 && s.agents.openRuntime[r.Name]
 	ui.Row(c).Padding(0, 0, 0, 44).Gap(8).AlignItems(ui.Center).Children(func() {
 		if len(ready) > 0 {
@@ -277,15 +307,24 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 			} else if len(ready) > 1 {
 				ui.Text(c, "可在上方选作默认运行时").FontSize(11.5).TextColor(t.TextMuted)
 			}
+		} else if installing {
+			status(c, pal, markRun, "正在安装运行时")
 		} else {
 			status(c, pal, markRest, "运行时未就绪")
 			msg := "在运行时设置里安装，或改为复用本机命令"
-			if len(pages) > 0 {
+			if hasInstall {
+				msg = "点击安装运行时，或展开设置改为复用本机命令"
+			} else if len(pages) > 0 {
 				msg = "展开设置以安装，或改为复用本机命令"
 			}
 			ui.Text(c, msg).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 		}
 		ui.Spacer(c)
+		if len(ready) == 0 && hasInstall && !installing {
+			if smallUsableButton(c, btnPrimary, "安装运行时", true).Label("安装 " + s.runtimeTitle(kind) + " 运行时").Clicked() {
+				s.submit(r.Name, installPageID, installForm, installBtnID)
+			}
+		}
 		if len(ready) == 1 && !isDefault {
 			if smallUsableButton(c, btnSecondary, "设为默认", true).Label("将 " + s.runtimeTitle(ready[0].Kind) + " 设为默认运行时").Clicked() {
 				st := s.settings

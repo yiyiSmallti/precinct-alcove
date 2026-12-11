@@ -753,8 +753,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	}
 	if t == nil && strings.HasPrefix(v.draftRuntime, draftTerminal) {
 		v.err = ""
-		s.newTerminal(v, strings.TrimPrefix(v.draftRuntime, draftTerminal), v.draftWorktree && v.ws.OwnerName() == workspace.Personal, text)
-		v.draftWorktree = false
+		s.newTerminal(v, strings.TrimPrefix(v.draftRuntime, draftTerminal), s.newTaskWorktree(v), text)
 		return
 	}
 	if t != nil && t.isTerminal() {
@@ -800,10 +799,9 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind, Permission: perm})
 		v.draftPermission = ""
 		v.current = t.meta.ID
-		if v.draftWorktree && v.ws.OwnerName() == workspace.Personal {
-			t.wantWorktree = true
-		}
-		v.draftWorktree = false
+		// Every new task gets its own worktree where the folder can grow
+		// one; follow-ups on the task keep running in it.
+		t.wantWorktree = s.newTaskWorktree(v)
 	}
 	if t.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady {
 		t.err = s.legacyDSHMessage()

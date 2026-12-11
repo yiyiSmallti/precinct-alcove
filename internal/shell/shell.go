@@ -129,9 +129,8 @@ type wsView struct {
 	draftRuntime   string // runtime chosen for a new task; "" uses default
 	// draftBot is the bot a new task goes to ("home/id"); "" is Index,
 	// who runs it here on draftRuntime.
-	draftBot      string
-	handing       bool // a card for draftBot is being made
-	draftWorktree bool // the new task gets its own git worktree
+	draftBot string
+	handing  bool // a card for draftBot is being made
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string

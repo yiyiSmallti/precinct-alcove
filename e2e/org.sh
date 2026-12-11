@@ -11,6 +11,7 @@
 # 用法：e2e/org.sh        要 DATABASE_URL（一个能 CREATE DATABASE 的 Postgres）、go、node ≥ 22.18、pnpm
 #   DOVETAIL_DIR、CLOISTER_DIR、GATEHOUSE_DIR   三个仓库的检出，默认是本仓库旁边的 precinct-*；
 #                                              precinct-cloister 里要先装好依赖（npm ci）
+#   PSTACK_DIR   precinct-pstack 的检出（TestOrgCode 装上 pstack），默认是本仓库旁边的 precinct-pstack
 #   DOVETAIL_DAILY_TGZ、DOVETAIL_CLOISTER_TGZ   打好的两个插件包；不给就从 DOVETAIL_DIR 取包，缺包时构建
 #   CLOISTER_E2E_DAILY_TGZ   云端 dsh 版 daily 包，默认取同一版本的 dist/precinct-daily-dsh-<ver>.tgz
 #   ALCOVE_E2E_NODE、ALCOVE_E2E_INDEX_BIN、ALCOVE_RUNTIME_MODULES
@@ -56,6 +57,7 @@ repo() { (cd "${1:-$ROOT/../$2}" 2>/dev/null && pwd) || fail "no $2 checkout: se
 DOVETAIL=$(repo "${DOVETAIL_DIR:-}" "${DOVETAIL_SIBLING}" DOVETAIL_DIR)
 CLOISTER=$(repo "${CLOISTER_DIR:-}" precinct-cloister CLOISTER_DIR)
 GATEHOUSE=$(repo "${GATEHOUSE_DIR:-}" precinct-gatehouse GATEHOUSE_DIR)
+export ALCOVE_E2E_PSTACK_DIR=$(repo "${PSTACK_DIR:-}" precinct-pstack PSTACK_DIR)
 [ -d "$CLOISTER/node_modules" ] || fail "precinct-cloister has no node_modules: run npm ci there first"
 
 # 宿主版本：测试按 mygo.json 的版本起 Alcove。兄弟仓库同名分支里的插件可能已经要「这个分支合并后发的版本」

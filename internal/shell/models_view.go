@@ -11,6 +11,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -866,28 +867,38 @@ func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 	}
 }
 
-// worktreeReason is why the workspace cannot grow a copy of itself, "" when it
-// can; it is asked once, the first time a composer shows.
+// worktreeMark says, after 交给, that the new task runs in its own copy of
+// the folder: every new task does where the workspace can grow one.
+func (s *Shell) worktreeMark(c *ui.Context, pal *palette, v *wsView) {
+	if !s.newTaskWorktree(v) {
+		return
+	}
+	ui.Row(c).Key("wt-mark").Size(composerCtlH, composerCtlH).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
+		Tooltip("每个任务都在自己的独立副本里运行，改动不会直接写进当前文件夹；在任务里继续发消息补充需求，仍在同一个副本里改").Children(func() {
+		ui.Icon(c, icCopy).Size(15, 15).TextColor(c.Theme().Accent)
+	})
+}
+
+// worktreeReason is why the workspace cannot grow task worktrees, "" when
+// it can; probed once per view.
 func (s *Shell) worktreeReason(v *wsView) string {
 	if !v.wtChecked {
 		v.wtChecked = true
-		if _, err := s.App.WorktreeAvailable(v.ws.ID); err != nil {
+		v.wtReason = ""
+		if v.ws.OwnerName() != workspace.Personal {
+			v.wtReason = "挂载的工作区不能用独立副本"
+		} else if _, err := worktree.Available(v.ws.Dir); err != nil {
 			v.wtReason = err.Error()
 		}
 	}
 	return v.wtReason
 }
 
-// worktreeMark says, after 交给, that the new task runs in a copy of the
-// folder: a mark, not a chip of its own (the choice is in the ＋ menu).
-func (s *Shell) worktreeMark(c *ui.Context, pal *palette, v *wsView) {
-	if !v.draftWorktree || s.worktreeReason(v) != "" {
-		return
-	}
-	ui.Row(c).Key("wt-mark").Size(composerCtlH, composerCtlH).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
-		Tooltip("在独立副本里做：改动不会直接写进这个文件夹").Children(func() {
-		ui.Icon(c, icCopy).Size(15, 15).TextColor(c.Theme().Accent)
-	})
+// newTaskWorktree reports whether a new task in v gets its own worktree:
+// always, unless the workspace cannot grow one (not a git repository, or
+// an organization workspace), where it runs in the folder as before.
+func (s *Shell) newTaskWorktree(v *wsView) bool {
+	return s.worktreeReason(v) == ""
 }
 
 // runModel is what the runtime knows of cr's current model (ModelInfo) and

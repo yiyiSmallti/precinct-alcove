@@ -68,13 +68,12 @@ func (s *Shell) addToMessage(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			if hasFiles {
 				mn.Separator()
 			}
-			why := s.worktreeReason(v)
-			it := mn.Item("在独立副本里做").Checked(v.draftWorktree && why == "")
-			if why != "" {
-				it.Disabled(true)
+			// Every new task runs in its own worktree where the folder can
+			// grow one; the menu only says which it will be.
+			if why := s.worktreeReason(v); why != "" {
 				mn.Item("不能用独立副本：" + why).Disabled(true)
-			} else if it.Chosen() {
-				v.draftWorktree = !v.draftWorktree
+			} else {
+				mn.Item("在自己的独立副本里做").Checked(true).Disabled(true)
 			}
 		}
 	})
