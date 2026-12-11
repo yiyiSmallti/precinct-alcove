@@ -82,15 +82,8 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		if navRow(c, pal, "automations", icClock, "自动化", s.page == PageAutomations) {
 			s.openAutomationsPage()
 		}
-		if s.marketNav() == nil {
-			if navRow(c, pal, "market", icPuzzle, "插件", false) {
-				s.openPlugins()
-			}
-		} else {
-			n := *s.marketNav()
-			if navRow(c, pal, "market", icPuzzle, "插件", s.page == n.page) {
-				s.page = n.page
-			}
+		if navRow(c, pal, "market", icPuzzle, "插件", s.underPlugins()) {
+			s.openPlugins()
 		}
 		s.moreGroup(c, pal)
 	})
@@ -105,20 +98,9 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		s.deviceMenu(c, pal)
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() { s.deviceSwitcher(c, pal) })
-			// The installed plugins are a tab of the settings, a plugin's
-			// own page under it; a plugin market's install or update waits
-			// there on the user too.
-			asking := s.planAnswer != nil
-			b := iconButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings || s.underSettings())
-			if asking {
-				b.Border(1, pal.waiting)
-			}
+			b := iconButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
 			if b.Clicked() {
 				s.page = PageSettings
-				if asking {
-					s.prefs.tab = tabPlugins
-					s.setSectionOpen("other:plugins", true)
-				}
 			}
 		})
 	})
@@ -256,9 +238,15 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 }
 
-// underSettings reports whether the page shown is a plugin's own page that
-// the sidebar has no entry of: one opened from the settings' 插件 tab.
-func (s *Shell) underSettings() bool {
+// underPlugins reports whether the page shown is the unified 插件 page, the
+// market plugin's own page, or a plugin detail page that has no sidebar entry.
+func (s *Shell) underPlugins() bool {
+	if s.page == PagePlugins {
+		return true
+	}
+	if m := s.marketNav(); m != nil && s.page == m.page {
+		return true
+	}
 	if !strings.HasPrefix(s.page, pagePlugin) {
 		return false
 	}

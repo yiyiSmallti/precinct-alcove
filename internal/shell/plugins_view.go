@@ -117,40 +117,224 @@ func errorNote(c *ui.Context, text string) {
 	ui.Text(c, text).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(8, 12).Radius(8).Background(t.Danger.Alpha(0.08))
 }
 
-// openPlugins shows the installed plugins under 通用 › 插件.
+// openPlugins shows the unified 插件 page (installed and available plugins).
 func (s *Shell) openPlugins() {
-	s.page, s.prefs.tab = PageSettings, tabPlugins
-	s.setSectionOpen("other:plugins", true)
+	s.page = PagePlugins
 }
 
-// pluginSettings is the settings tab of the installed plugins, with the
-// install card: of a picked file, or of what a plugin market asks to
-// install or update (also on the market's own page).
-func (s *Shell) pluginSettings(c *ui.Context, pal *palette) {
-	settingsGroup(c, pal, "插件", func() {
-		s.pluginRows(c, pal)
+// pluginsPageView is the unified 插件 page: installed plugins (status, open,
+// restart, uninstall), available/updatable plugins from the market plugin,
+// file install, and the market's index source settings.
+func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
+	t := c.Theme()
+
+	// Collect market sections when @precinct/dovetail's market page is registered.
+	var (
+		marketCT     *sidecar.Contribution
+		marketForm   *settingsForm
+		marketRows   []int
+		updateCards  []int
+		installCards []int
+		compatCards  []int
+		marketTotal  int
+		marketBroken bool
+	)
+	if ct := s.settingsPage(marketPlugin, "market"); ct != nil {
+		marketCT = ct
+		marketForm = s.pluginForm(marketPlugin, *ct)
+		var cards []int
+		for i, sec := range marketForm.page.Sections {
+			if sec.Display == "card" {
+				cards = append(cards, i)
+			} else {
+				marketRows = append(marketRows, i)
+			}
+		}
+		groups := marketGroups(marketPlugin, ct.ID, marketForm.page.Sections, cards)
+		if len(groups) >= 4 {
+			updateCards = groups[0].cards
+			installCards = groups[1].cards
+			compatCards = groups[3].cards
+			for _, g := range groups {
+				marketTotal += len(g.cards)
+			}
+		}
+		marketBroken = marketIndexError(marketForm.page) || indexReadFailed(marketForm.err)
+	}
+
+	topBar(c, pal, func() {
+		ui.Icon(c, icPuzzle).Size(15, 15).TextColor(t.TextMuted)
+		ui.Text(c, "插件").FontSize(14).Bold().Shrink(0)
+		ui.Spacer(c)
+		if s.planBusy || (marketForm != nil && marketForm.busy) {
+			ui.Spinner(c)
+		}
+		if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
+			s.pickPlugin()
+		}
+	})
+
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(24, 40, 40).Gap(16).MaxWidth(760).Children(func() {
+			// Summary line and filter tabs (全部 / 已安装 / 未安装).
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
+				var parts []string
+				parts = append(parts, fmt.Sprintf("已安装 %d 个", len(s.plugins)))
+				if marketCT != nil {
+					parts = append(parts, fmt.Sprintf("未安装 %d 个", len(installCards)+len(compatCards)))
+					if len(updateCards) > 0 {
+						parts = append(parts, fmt.Sprintf("%d 个有更新", len(updateCards)))
+					}
+				}
+				ui.Text(c, strings.Join(parts, " · ")).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+				ui.Segmented(c, &s.pluginFilter, "全部", "已安装", "未安装").Label("插件筛选")
+			})
+
+			if s.planErr != "" {
+				errorNote(c, s.planErr)
+			}
+			if marketCT != nil && marketBroken {
+				s.marketIndexNotice(c, pal)
+			}
+
+			showInstalled := s.pluginFilter == 0 || s.pluginFilter == 1
+			showAvailable := s.pluginFilter == 0 || s.pluginFilter == 2
+
+			// Updatable installed plugins.
+			if showInstalled && marketCT != nil && len(updateCards) > 0 {
+				s.marketCardGroup(c, pal, "mg:0", "有更新", "装着的插件有新版本", marketPlugin, marketCT.ID, marketForm, updateCards, marketBroken, false)
+			}
+
+			// Installed plugins management list.
+			if showInstalled {
+				ui.Column(c).Key("plugins:installed").Gap(8).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
+						ui.Text(c, "已安装").FontSize(14).FontWeight(600)
+						ui.Text(c, fmt.Sprint(len(s.plugins))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+					})
+					settingsGroup(c, pal, "", func() {
+						if len(s.plugins) == 0 {
+							ui.Text(c, "还没有安装插件").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+							return
+						}
+						for _, r := range s.plugins {
+							s.pluginRow(c, pal, r)
+						}
+					})
+				})
+			}
+
+			// Available (uninstalled) plugins from the market.
+			if showAvailable {
+				switch {
+				case marketCT != nil:
+					if len(installCards) > 0 {
+						s.marketCardGroup(c, pal, "mg:1", "未安装", "安装和更新都会先请你确认它要的权限", marketPlugin, marketCT.ID, marketForm, installCards, marketBroken, false)
+					} else if !marketBroken {
+						msg := "当前插件市场没有可安装的插件"
+						if marketTotal > 0 {
+							msg = "市场里的插件都已安装"
+						}
+						ui.Column(c).Key("plugins:available-empty").Gap(8).Children(func() {
+							ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
+								ui.Text(c, "未安装").FontSize(14).FontWeight(600)
+								ui.Text(c, "0").FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+							})
+							settingsGroup(c, pal, "", func() {
+								ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+							})
+						})
+					}
+					if len(compatCards) > 0 {
+						s.marketCardGroup(c, pal, "mg:3", "需要更新 Alcove", "这些插件要新版 Alcove 才能装", marketPlugin, marketCT.ID, marketForm, compatCards, marketBroken, false)
+					}
+				default:
+					s.marketUnavailableGroup(c, pal)
+				}
+			}
+
+			// Market index source settings at the foot.
+			if showAvailable && marketCT != nil && len(marketRows) > 0 {
+				ui.Column(c).Key("source").Padding(8, 0, 0).Children(func() {
+					settingsGroup(c, pal, "插件从哪里来", func() {
+						for _, i := range marketRows {
+							sec := marketForm.page.Sections[i]
+							if marketBroken {
+								sec = withoutIndexError(sec)
+							}
+							ui.Column(c).Key(i).Children(func() {
+								s.sectionView(c, pal, marketPlugin, marketCT.ID, marketForm, sec, false)
+							})
+						}
+						if marketForm.err != "" && !(marketBroken && indexReadFailed(marketForm.err)) {
+							ui.Row(c).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+								ui.Text(c, marketForm.err).FontSize(12.5).TextColor(t.Danger).Selectable()
+							})
+						}
+					})
+				})
+			}
+		})
 	})
 }
 
-func (s *Shell) pluginRows(c *ui.Context, pal *palette) {
-	if s.planErr != "" {
-		ui.Box(c).Padding(12, 16, 0).Children(func() { errorNote(c, s.planErr) })
-	}
-	if len(s.plugins) == 0 {
-		ui.Text(c, "还没有安装插件").FontSize(12.5).TextColor(c.Theme().TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
-	} else {
-		for _, r := range s.plugins {
-			s.pluginRow(c, pal, r)
+// marketCardGroup renders a titled grid of market plugin cards.
+func (s *Shell) marketCardGroup(c *ui.Context, pal *palette, key, title, about, plugin, id string, f *settingsForm, cards []int, broken, narrow bool) {
+	t := c.Theme()
+	ui.Column(c).Key(key).Gap(8).Padding(4, 0, 0).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
+			ui.Text(c, title).FontSize(14).FontWeight(600)
+			ui.Text(c, fmt.Sprint(len(cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+			if about != "" {
+				ui.Text(c, about).FontSize(12).TextColor(pal.subtle)
+			}
+		})
+		grid := ui.Row(c).Gap(12).Wrap().AlignItems(ui.Stretch)
+		if narrow {
+			grid = ui.Column(c).Gap(8)
 		}
-	}
-	prefRow(c, pal, "从文件安装", "", func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if usableButton(c, btnSecondary, "选择插件包…", !s.planBusy).Clicked() && !s.planBusy {
-				s.pickPlugin()
+		grid.Children(func() {
+			for _, i := range cards {
+				sec := f.page.Sections[i]
+				if broken {
+					sec = withoutIndexError(sec)
+				}
+				s.sectionCard(c, pal, plugin, id, f, sec, i, narrow)
 			}
-			if s.planBusy {
-				ui.Spinner(c)
+		})
+	})
+}
+
+// marketUnavailableGroup explains why uninstalled plugins from the market are
+// not listed yet (market plugin starting, stopped/crashed, or not installed).
+func (s *Shell) marketUnavailableGroup(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	ui.Column(c).Key("plugins:market-unavailable").Gap(8).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
+			ui.Text(c, "未安装").FontSize(14).FontWeight(600)
+		})
+		settingsGroup(c, pal, "", func() {
+			r, hasMarket := s.installed(marketPlugin)
+			if !hasMarket {
+				ui.Text(c, "未安装插件市场，可通过右上角「从文件安装…」安装本地插件包。").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+				return
 			}
+			st, known := s.sidecars[r.Name]
+			msg := "插件市场正在启动，稍后可浏览未安装的插件…"
+			canRestart := false
+			if known && (st.State == sidecar.Crashed || st.State == sidecar.Stopped) {
+				msg = "插件市场未运行，启动后可浏览未安装的插件。"
+				canRestart = true
+			}
+			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+				if canRestart {
+					busy := s.busy[r.Name]
+					if usableButton(c, btnSecondary, "重新启动", !busy).Clicked() && !busy {
+						s.restart(r.Name)
+					}
+				}
+			})
 		})
 	})
 }
@@ -241,6 +425,9 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
+					if r.Version != "" {
+						tag(c, pal, r.Version)
+					}
 				})
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					stateMark(c, pal, stateMarkOf(r, st, known))
@@ -294,7 +481,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	t := c.Theme()
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
-		backLabel := "插件市场"
+		backLabel := "插件"
 		if s.pluginBackPage != "" && s.pluginBackName != "" {
 			backLabel = s.pluginBackName
 		}

@@ -306,3 +306,104 @@ func TestOpenPluginFromLink(t *testing.T) {
 	s.OpenPlugin("@precinct/daily", func() { raised++ })
 	until(t, tt, s, func() bool { return raised == 2 && s.page == pagePlugin+"@precinct/daily" })
 }
+
+// The unified 插件 page manages both installed plugins and uninstalled market
+// plugins in one place, with filter tabs and actions for both.
+func TestUnifiedPluginsPage(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1200, 960)
+	f := &fakeCalls{}
+	market := `{"id":"market","type":"settings_page","title":"插件市场","submit":false,"sections":[
+		{"display":"card","title":"日常助手","caption":"@precinct/daily\n已安装 0.1.0 · 最新 0.2.0","description":"日常提醒和日程","fields":[{"id":"update:@precinct/daily","type":"button","label":"更新","style":"primary"}]},
+		{"display":"card","title":"GitHub CLI","caption":"@precinct/github-cli\n最新 1.0.0","description":"管理 PR 和 Issue","fields":[{"id":"install:@precinct/github-cli","type":"button","label":"安装","style":"primary"}]},
+		{"display":"card","title":"插件市场","caption":"@precinct/dovetail\n已安装 0.1.0","description":"浏览与安装插件","fields":[]},
+		{"fields":[{"id":"index","type":"text","label":"索引地址","value":"https://plugins.example.com/"},{"id":"refresh","type":"button","label":"刷新"}]}
+	]}`
+	if err := s.Register(marketPlugin, sidecar.Contribution{ID: "market", Type: "settings_page", Raw: json.RawMessage(market)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Register(marketPlugin, sidecar.Contribution{ID: "market-nav", Type: "sidebar_item", Raw: json.RawMessage(`{"id":"market-nav","type":"sidebar_item","title":"插件市场","icon":"puzzle","viewId":"market"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.sidecarCalls = f
+	s.plugins = []host.Installed{
+		{Name: "@precinct/daily", Title: "日常助手", Version: "0.1.0", Sidecar: "bin/daily", Capabilities: []string{"inbox"}},
+		{Name: marketPlugin, Title: "插件市场", Version: "0.1.0", Sidecar: "bin/dovetail", Capabilities: []string{"settings_page", "sidebar_item", "plugin_install"}},
+	}
+	s.sidecars = map[string]sidecar.Status{
+		"@precinct/daily": {State: sidecar.Running},
+		marketPlugin:      {State: sidecar.Running},
+	}
+	s.mu.Unlock()
+	tt.Frame()
+
+	// Clicking 侧栏 › 插件 opens the unified PagePlugins.
+	if err := tt.Click("插件"); err != nil {
+		t.Fatalf("click sidebar 插件: %v", err)
+	}
+	tt.Frame()
+	if s.page != PagePlugins {
+		t.Fatalf("sidebar 插件 opened %q, want %q", s.page, PagePlugins)
+	}
+
+	// Default 全部 view shows updatable, installed, and uninstalled plugins together.
+	for _, want := range []string{"已安装 2 个 · 未安装 1 个 · 1 个有更新", "有更新", "日常助手", "GitHub CLI", "安装", "更新", "打开", "卸载", "插件从哪里来"} {
+		if !tt.HasText(want) {
+			t.Errorf("全部 view missing %q; texts: %v", want, tt.Texts())
+		}
+	}
+
+	// Clicking 安装 on an uninstalled plugin card triggers the market sidecar action.
+	if err := tt.Click("安装"); err != nil {
+		t.Fatalf("click 安装: %v", err)
+	}
+	until(t, tt, s, func() bool { _, a := f.got(); return len(a) == 1 })
+	if _, a := f.got(); !strings.HasPrefix(a[0], marketPlugin+"|market|install:@precinct/github-cli|") {
+		t.Errorf("install action = %q", a[0])
+	}
+
+	// Switching to 已安装 hides uninstalled cards while keeping installed plugins.
+	s.mu.Lock()
+	s.pluginFilter = 1
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("日常助手") || !tt.HasText("卸载") {
+		t.Errorf("已安装 filter missing installed plugins: %v", tt.Texts())
+	}
+	if tt.HasText("GitHub CLI") {
+		t.Errorf("已安装 filter still shows uninstalled plugin: %v", tt.Texts())
+	}
+
+	// Switching to 未安装 hides installed management rows while showing uninstalled cards.
+	s.mu.Lock()
+	s.pluginFilter = 2
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("GitHub CLI") || !tt.HasText("插件从哪里来") {
+		t.Errorf("未安装 filter missing available plugins: %v", tt.Texts())
+	}
+	if tt.HasText("卸载") {
+		t.Errorf("未安装 filter still shows installed plugin actions: %v", tt.Texts())
+	}
+
+	// Opening an installed plugin detail page and clicking its back crumb returns to PagePlugins.
+	s.mu.Lock()
+	s.pluginFilter = 1
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("打开"); err != nil {
+		t.Fatalf("click 打开: %v", err)
+	}
+	tt.Frame()
+	if !strings.HasPrefix(s.page, pagePlugin) {
+		t.Fatalf("expected plugin detail page, got %q", s.page)
+	}
+	if err := tt.Click("插件"); err != nil {
+		t.Fatalf("click back crumb 插件: %v", err)
+	}
+	tt.Frame()
+	if s.page != PagePlugins {
+		t.Fatalf("back crumb returned to %q, want %q", s.page, PagePlugins)
+	}
+}
