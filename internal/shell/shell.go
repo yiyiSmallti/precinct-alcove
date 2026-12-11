@@ -95,7 +95,6 @@ type Shell struct {
 	terminalsLife
 	termWatchState
 	hostLink
-	usageState
 
 	// clock is the window's time: nil for the wall clock (a test sets one).
 	clock    func() time.Time
