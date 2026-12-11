@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -10,14 +9,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// The right column of a task's page: its fixed tabs (item 10, Eta's
-// structure), the 上下文 tab by default, and the shortcuts that bring a tab
-// to the front and fold the column away.
+// 右栏的多标签（结构 v2）：文件、改动、终端（可多个）、浏览器（可多个）、
+// 后台、Office；关掉当前标签切到相邻的；每个任务记住自己的标签。
 
-// sideNow is the column's state for the page shown.
 func sideNow(t *testing.T, s *Shell, v *wsView) sideState {
 	t.Helper()
 	s.mu.Lock()
@@ -29,251 +27,234 @@ func sideNow(t *testing.T, s *Shell, v *wsView) sideState {
 	return *st
 }
 
-// sideWide widens the column so every tab of a demo task fits, for tests
-// that click tabs.
-func sideWide(s *Shell, v *wsView) {
+// frontTitle is the tab in front's name, "" when none is open.
+func frontTitle(t *testing.T, s *Shell, v *wsView) string {
+	t.Helper()
 	s.mu.Lock()
-	s.sideOf(v).width = 680
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	st := s.sideOf(v)
+	if t := st.front(); t != nil {
+		return s.tabTitle(*t, v)
+	}
+	return ""
 }
 
-// TestSidePanelTabs: the column opens on 上下文, not a menu; its tabs bring
-// their panels to the front, and no iOS simulator is offered.
-func TestSidePanelTabs(t *testing.T) {
-	s, tt := newShell(t)
-	tt.SetSize(1280, 860)
-	v := demo(t, s)
-	s.mu.Lock()
-	v.current = "chat-report"
-	s.mu.Unlock()
-	sideWide(s, v)
-	tt.Frame()
-
-	// 上下文 by default, and the tabs that have something to show.
-	if st := sideNow(t, s, v); st.cur != sideContext || st.folded {
-		t.Fatalf("the column does not open on 上下文: %+v", st)
-	}
-	for _, want := range []string{"上下文", "改动", "文件", "浏览器"} {
-		if !tt.HasText(want) {
-			t.Errorf("the tabs have no %q; texts: %v", want, tt.Texts())
+// clickTreeName clicks a file already shown in the tree.
+func clickTreeName(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		tt.Frame()
+		if err := tt.Click(name); err == nil {
+			return
 		}
-	}
-	if tt.HasText("iOS") {
-		t.Error("the column offers an iOS simulator")
-	}
-	// The title bar's old per-pane switches are gone.
-	for _, gone := range []string{"打开浏览器", "收起文件"} {
-		if tt.HasText(gone) {
-			t.Errorf("the title bar still has %q", gone)
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not show in the tree; texts: %v", name, tt.Texts())
 		}
-	}
-	// The 改动 tab carries +a −b.
-	s.mu.Lock()
-	ch := changesIn(v.tasks["chat-report"].session.Entries)
-	s.mu.Unlock()
-	if ch.added > 0 && !tt.HasText(fmt.Sprintf("+%d", ch.added)) {
-		t.Errorf("the 改动 tab does not show +%d; texts: %v", ch.added, tt.Texts())
-	}
-
-	// 浏览器 brings the browser to the front of the same column.
-	if err := tt.Click("浏览器"); err != nil {
-		t.Fatalf("click 浏览器: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
-	if st := sideNow(t, s, v); st.cur != sideBrowser || !s.sideShown(v) {
-		t.Fatalf("the 浏览器 tab did not come to the front: %+v", st)
-	}
-	if !tt.HasText("收起右栏") {
-		t.Errorf("the column lost its switch; texts: %v", tt.Texts())
-	}
-
-	// 文件 brings its panel to the front, switching works, in one column.
-	if err := tt.Click("文件"); err != nil {
-		t.Fatalf("click 文件: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
-	if st := sideNow(t, s, v); st.cur != sideFiles {
-		t.Fatalf("the 文件 tab did not come to the front: %+v", st)
-	}
-	if !tt.HasText("刷新文件") {
-		t.Errorf("the 文件 panel is not shown; texts: %v", tt.Texts())
-	}
-	if err := tt.Click("上下文"); err != nil {
-		t.Fatalf("click 上下文: %v", err)
-	}
-	tt.Frame()
-	if st := sideNow(t, s, v); st.cur != sideContext {
-		t.Fatalf("the 上下文 tab did not come back: %+v", st)
+		time.Sleep(15 * time.Millisecond)
 	}
 }
 
-// TestSidePanelShortcuts: ⇧⌘F brings the 文件 tab up and folds the column
-// on a second press; the changes capsule opens it on 改动; a task without
-// subagents has no 分工 tab.
-func TestSidePanelShortcuts(t *testing.T) {
-	s, tt := newShell(t)
-	tt.SetSize(1280, 860)
-	v := demo(t, s)
-	s.mu.Lock()
-	v.current = "chat-report"
-	s.mu.Unlock()
-	sideWide(s, v)
-	tt.Frame()
-
-	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
-	tt.Frame()
-	if st := sideNow(t, s, v); st.folded || st.cur != sideFiles {
-		t.Fatalf("⇧⌘F did not bring 文件 to the front: %+v", st)
-	}
-	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
-	tt.Frame()
-	if st := sideNow(t, s, v); !st.folded {
-		t.Fatalf("⇧⌘F again did not fold the column: %+v", st)
-	}
-	// The changes capsule shows while the column is folded; a click opens
-	// the column on 改动.
-	if !tt.HasText("改动的文件") {
-		t.Fatalf("the folded column has no changes capsule; texts: %v", tt.Texts())
-	}
-	if err := tt.Click("改动的文件"); err != nil {
-		t.Fatalf("click 改动的文件: %v", err)
-	}
-	tt.Frame()
-	if st := sideNow(t, s, v); st.folded || st.cur != sideChanges {
-		t.Fatalf("the capsule did not open 改动: %+v", st)
-	}
-
-	// A task that started no subagent has no 分工 tab.
-	s.mu.Lock()
-	v.current = "chat-today"
-	s.mu.Unlock()
-	sideWide(s, v)
-	tt.Frame()
-	if tt.HasText("分工") {
-		t.Errorf("a task without subagents shows a 分工 tab; texts: %v", tt.Texts())
-	}
-	tt.Key(ui.Cmd|ui.Shift, ui.KeyG)
-	tt.Frame()
-	if st := sideNow(t, s, v); st.cur == sideFengong {
-		t.Fatalf("⇧⌘G opened 分工 for a task without subagents: %+v", st)
-	}
-}
-
-// TestSidePanelNarrow: in a window too narrow for both, the column covers
-// the conversation from the title bar's switch, and Escape folds it away.
-func TestSidePanelNarrow(t *testing.T) {
-	s, tt := newShell(t)
-	tt.SetSize(900, 860)
-	v := demo(t, s)
-	s.mu.Lock()
-	v.current = "chat-report"
-	s.mu.Unlock()
-	tt.Frame()
-
-	// A narrow window does not cover the page until the column is asked for.
-	if s.sideShown(v) {
-		t.Fatal("the column covers the page before it was asked for")
-	}
-	if err := tt.Click("显示右栏"); err != nil {
-		t.Fatalf("no way to show the column: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
-	if !s.sideShown(v) {
-		t.Fatalf("the switch did not cover the page with the column: %+v", sideNow(t, s, v))
-	}
-	if !tt.HasText("上下文") {
-		t.Errorf("the covering column shows no tabs; texts: %v", tt.Texts())
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if s.sideShown(v) {
-		t.Fatalf("Escape did not fold the covering column away: %+v", sideNow(t, s, v))
-	}
-}
-
-// TestSidePanelFiles: the 文件 tab shows the tree and the preview at once;
-// another file in the tree swaps the preview and the tree's selection
-// follows; the folders the tree opened stay open; the tree folds to a strip.
-func TestSidePanelFiles(t *testing.T) {
+// TestSidePanelFileTabs: the tree opens two files as two tabs; a click on the
+// open one switches back; closing a tab brings its neighbour to the front.
+func TestSidePanelFileTabs(t *testing.T) {
 	s, tt := newShell(t)
 	defer s.ClosePreviewServer()
 	tt.SetSize(1280, 860)
+	v, dir := editWS(t, s, tt, map[string]string{"a.go": "package a\n", "b.go": "package b\n"})
+	s.mu.Lock()
+	s.sideOf(v).width = 620
+	s.mu.Unlock()
+
+	openTreeFile(t, tt, "a.go")
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil && filepath.Base(s.previewOf(v).path) == "a.go" })
+	clickTreeName(t, tt, "b.go")
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil && filepath.Base(s.previewOf(v).path) == "b.go" })
+	tt.Frame()
+
+	st := sideNow(t, s, v)
+	if len(st.tabs) != 2 {
+		t.Fatalf("%d tabs, want two files: %+v", len(st.tabs), st.tabs)
+	}
+	// Both tabs are on screen.
+	for _, want := range []string{"a.go", "b.go"} {
+		if !tt.HasText(want) {
+			t.Errorf("the tab strip lost %q; texts: %v", want, tt.Texts())
+		}
+	}
+	// The file clicked before is still open: its tab comes back.
+	if err := tt.Click("a.go"); err != nil {
+		t.Fatalf("click a.go's tab: %v", err)
+	}
+	tt.Frame()
+	if got := frontTitle(t, s, v); got != "a.go" {
+		t.Fatalf("the front tab is %q, want a.go", got)
+	}
+
+	// Closing a file tab brings the one after it to the front.
+	if err := tt.Click("关闭「a.go」"); err != nil {
+		t.Fatalf("close a.go: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if got := frontTitle(t, s, v); got != "b.go" {
+		t.Fatalf("after closing a.go the front tab is %q", got)
+	}
+	if s.previewOf(v) == nil || filepath.Base(s.previewOf(v).path) != "b.go" {
+		t.Fatalf("the preview did not move to b.go")
+	}
+	_ = dir
+}
+
+// TestSidePanelTerminalTabs: the ＋ menu opens a tab for each terminal
+// session, and they switch like any other.
+func TestSidePanelTerminalTabs(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := openWorkspace(s, "rt-term")
+	s.mu.Lock()
+	for _, m := range []tasks.Task{
+		{ID: "term-a", Title: "终端 A", Runtime: tasks.RuntimeTerminal, Terminal: &tasks.Terminal{Program: termsess.Shell}},
+		{ID: "term-b", Title: "终端 B", Runtime: tasks.RuntimeTerminal, Terminal: &tasks.Terminal{Program: termsess.Shell}},
+	} {
+		s.addTask(v, m)
+		v.tasks[m.ID].term = &termState{}
+	}
+	s.sideOf(v).width = 620
+	s.mu.Unlock()
+	tt.Frame()
+
+	for _, want := range []string{"终端 · 终端 A", "终端 · 终端 B"} {
+		if err := tt.Click("打开"); err != nil {
+			t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
+		}
+		tt.Frame()
+		if err := tt.Click(want); err != nil {
+			t.Fatalf("the ＋ menu has no %q: %v; texts: %v", want, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	st := sideNow(t, s, v)
+	if len(st.tabs) != 2 {
+		t.Fatalf("%d tabs, want two terminals: %+v", len(st.tabs), st.tabs)
+	}
+	if got := frontTitle(t, s, v); got != "终端 B" && got != "终端 A" {
+		t.Fatalf("the front tab is %q", got)
+	}
+	// At the default width the strip still names both: a terminal tab is
+	// short.
+	for _, want := range []string{"终端 A", "终端 B"} {
+		if !tt.HasText(want) {
+			t.Errorf("the strip lost %q; texts: %v", want, tt.Texts())
+		}
+	}
+}
+
+// TestSidePanelTabsPerTask: each task keeps its own tabs; going to another
+// task and back finds them again.
+func TestSidePanelTabsPerTask(t *testing.T) {
+	s, tt := newShell(t)
+	defer s.ClosePreviewServer()
+	tt.SetSize(1280, 860)
+	v, _ := editWS(t, s, tt, map[string]string{"a.go": "package a\n"})
+	for _, id := range []string{"task-a", "task-b"} {
+		r := &ev{sid: id}
+		r.status(s, "running")
+		r.user(s, "任务 "+id)
+	}
+	s.mu.Lock()
+	s.sideOf(v).width = 620
+	s.mu.Unlock()
+	openPage(s, v, "task-a")
+	tt.Frame()
+	openTreeFile(t, tt, "a.go")
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil })
+	opened := frontTitle(t, s, v)
+
+	// Another task: its column is its own.
+	openPage(s, v, "task-b")
+	tt.Frame()
+	if st := sideNow(t, s, v); len(st.tabs) != 0 {
+		t.Fatalf("the other task inherited %d tabs", len(st.tabs))
+	}
+
+	// Back: the file tab is still there, in front.
+	openPage(s, v, "task-a")
+	tt.Frame()
+	if got := frontTitle(t, s, v); got != opened {
+		t.Fatalf("the task's tab came back as %q, want %q", got, opened)
+	}
+	if !tt.HasText("关闭预览") {
+		t.Errorf("the file did not come back; texts: %v", tt.Texts())
+	}
+}
+
+// TestSidePanelContextPopover: the composer's ring shows the share taken, and
+// a click opens the context window with the task's facts.
+func TestSidePanelContextPopover(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v, dir := editWS(t, s, tt, map[string]string{"a.go": "package a\n"})
+	r := &ev{sid: "task-ctx"}
+	r.status(s, "running")
+	r.user(s, "跑一下")
+	openPage(s, v, "task-ctx")
+	r.tool(s, "c1", "bash", `{"command":"ls"}`, "a.go", true)
+	r.status(s, "idle")
+	s.mu.Lock()
+	v.tasks["task-ctx"].session.Context = 380000
+	v.tasks["task-ctx"].meta.Worktree = nil
+	s.mu.Unlock()
+	tt.Frame()
+
+	if !tt.HasText("上下文") {
+		t.Fatalf("no context ring under the box; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("上下文"); err != nil {
+		t.Fatalf("click 上下文: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	for _, want := range []string{"工作目录", "设备", "执行者", "步数"} {
+		if !tt.HasText(want) {
+			t.Errorf("the context window has no %q; texts: %v", want, tt.Texts())
+		}
+	}
+	if !tt.HasText(filepath.Base(dir)) {
+		t.Errorf("the context window does not name the working folder; texts: %v", tt.Texts())
+	}
+}
+
+// TestSidePanelEmptyAndChanges: an empty column says what can be opened, and
+// the 改动 tab counts the lines the task took.
+func TestSidePanelEmptyAndChanges(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
 	v := demo(t, s)
 	s.mu.Lock()
 	v.current = "chat-report"
+	s.sideOf(v).width = 620
 	s.mu.Unlock()
-	sideWide(s, v)
 	tt.Frame()
-	dir := v.ws.Dir
-	clickTree := func(name string) {
-		t.Helper()
-		for deadline := time.Now().Add(3 * time.Second); ; {
-			tt.Frame()
-			if err := tt.Click(name); err == nil {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s did not show in the tree; texts: %v", name, tt.Texts())
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-	}
-	preview := func(name string) {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		until(t, tt, s, func() bool { return s.previewOf(v) != nil && s.previewOf(v).path == path })
-		tt.Frame()
-	}
-	if err := tt.Click("文件"); err != nil {
-		t.Fatalf("the column has no 文件 tab: %v; texts: %v", err, tt.Texts())
-	}
-	clickTree("data")
-	clickTree("README.md")
-	preview("README.md")
 
-	// The tree is still there, left of the preview, with its folder open.
-	for _, want := range []string{"刷新文件", "折叠文件树", "关闭预览", "summarize.py", "2026-07.csv"} {
-		if !tt.HasText(want) {
-			t.Errorf("the tree and the preview are not both shown: no %q; texts: %v", want, tt.Texts())
-		}
+	if !tt.HasText("右栏里还没有打开的东西") {
+		t.Fatalf("the empty state is not there; texts: %v", tt.Texts())
 	}
-	tree, okTree := tt.Find("summarize.py")
-	head, okHead := tt.Find("关闭预览")
-	if !okTree || !okHead || tree.X+tree.W > head.X {
-		t.Fatalf("the tree is not left of the preview: %v %v", tree, head)
-	}
-
-	// Another file in the tree: the preview swaps, the selection follows,
-	// and the folder stays open.
-	clickTree("summarize.py")
-	preview("summarize.py")
-	if s.selectedFile(v.ws.ID) != filepath.Join(dir, "summarize.py") {
-		t.Errorf("the tree's selection is %q", s.selectedFile(v.ws.ID))
-	}
-	if !s.panels.open[filepath.Join(dir, "data")] {
-		t.Error("the tree lost its opened folder")
-	}
-
-	// The tree folds to a strip, and comes back.
-	if err := tt.Click("折叠文件树"); err != nil {
-		t.Fatalf("click 折叠文件树: %v", err)
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("the empty state's 改动: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if tt.HasText("刷新文件") || !tt.HasText("展开文件树") {
-		t.Errorf("the tree did not fold to a strip; texts: %v", tt.Texts())
+	s.mu.Lock()
+	ch := changesIn(v.tasks["chat-report"].session.Entries)
+	s.mu.Unlock()
+	if !tt.HasText("浏览全部文件") {
+		t.Errorf("the 改动 tab does not list the changes; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("展开文件树"); err != nil {
-		t.Fatalf("click 展开文件树: %v", err)
-	}
-	tt.Frame()
-	if !tt.HasText("刷新文件") || !tt.HasText("2026-07.csv") {
-		t.Errorf("the tree did not come back; texts: %v", tt.Texts())
+	if ch.added > 0 && !tt.HasText("+") {
+		t.Errorf("the 改动 tab has no line count; texts: %v", tt.Texts())
 	}
 }
 
 // TestSidePanelScreens draws the column into $ALCOVE_SIDEPANEL_SCREENS (PNG,
-// light and dark), for review: the tabs over 上下文, and the narrow window
-// with the column over the page.
+// light and dark): its tabs, the file tree beside a file, and the context
+// window.
 func TestSidePanelScreens(t *testing.T) {
 	dir := os.Getenv("ALCOVE_SIDEPANEL_SCREENS")
 	if dir == "" {
@@ -301,57 +282,20 @@ func TestSidePanelScreens(t *testing.T) {
 		}
 		s.mu.Lock()
 		v.current = "chat-report"
-		s.sideOf(v).width = 700
+		s.sideOf(v).width = 620
 		s.mu.Unlock()
-		shot("side-panel-tabs")
-
-		// 文件: the tree beside a code file.
+		shot("side-panel-empty")
 		openTreeFile(t, tt, "summarize.py")
-		until(t, tt, s, func() bool { return s.previewOf(v) != nil && filepath.Base(s.previewOf(v).path) == "summarize.py" })
-		shot("side-panel-files")
-
-		// Office: a .docx with no plugin installed.
-		if err := os.WriteFile(filepath.Join(v.ws.Dir, "报告.docx"), []byte("PK"), 0o644); err == nil {
+		until(t, tt, s, func() bool { return s.previewOf(v) != nil })
+		shot("side-panel-tabs")
+		if err := tt.Click("关闭预览"); err == nil {
+			tt.Frame()
 			s.mu.Lock()
-			s.panels.dirs = nil
+			s.sideOf(v).treeOn = false
 			s.mu.Unlock()
-			openTreeFile(t, tt, "报告.docx")
-			until(t, tt, s, func() bool { return s.previewOf(v) != nil && filepath.Base(s.previewOf(v).path) == "报告.docx" })
-			shot("side-panel-office")
+			if err := tt.Click("上下文"); err == nil {
+				shot("side-panel-context")
+			}
 		}
-
-		// Edit: on a personal workspace (an org's files are read-only), the
-		// code file in the editor, with an unsaved change.
-		dir2 := t.TempDir()
-		code := "package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n"
-		if err := os.WriteFile(filepath.Join(dir2, "main.go"), []byte(code), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		s.mu.Lock()
-		s.workspaces = append(s.workspaces, workspace.Workspace{ID: "w-edit", Name: "代码练习", Dir: dir2, Profile: "ws-edit", Owner: "personal"})
-		ve := s.view("w-edit")
-		ve.current = ""
-		s.focus("w-edit")
-		s.panels.dirs = nil
-		s.sideOf(ve).width = 700
-		s.mu.Unlock()
-		tt.Frame()
-		openTreeFile(t, tt, "main.go")
-		until(t, tt, s, func() bool { return s.previewOf(ve) != nil && filepath.Base(s.previewOf(ve).path) == "main.go" })
-		tt.Frame()
-		// Enter the editor directly: the click path is the tested one.
-		s.mu.Lock()
-		s.beginEdit(ve, ve.tasks[ve.current])
-		s.mu.Unlock()
-		tt.Frame()
-		tt.Type("\n// edited\n")
-		shot("side-panel-edit")
-
-		tt.SetSize(900, 820)
-		s.mu.Lock()
-		s.sideOf(ve).show(sideContext)
-		s.sideOf(ve).float = true
-		s.mu.Unlock()
-		shot("side-panel-narrow")
 	}
 }

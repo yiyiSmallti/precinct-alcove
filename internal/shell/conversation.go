@@ -107,6 +107,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	topBar(c, pal, func() {
 		ui.Text(c, taskTitle(tk)).FontSize(15).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Spacer(c)
+		s.prChip(c, pal, v, tk)
 		s.filesChip(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
@@ -237,10 +238,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 }
 
 // filesChip is the title bar's count of the files the task changed and of
-// the lines they gained and lost, while the right column that says more is
-// folded away: a click unfolds it on the 改动 panel.
+// the lines they gained and lost: a click opens the 改动 tab.
 func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
-	if len(ch.files) == 0 || s.sideShown(v) {
+	if len(ch.files) == 0 {
 		return
 	}
 	t := c.Theme()
@@ -251,7 +251,26 @@ func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 	})
 	if chip.Clicked() {
-		s.sideShow(v, sideChanges)
+		s.openKind(v, tk, tabChanges)
+	}
+}
+
+// prChip is the title bar's word on the task's pull request: how it stands,
+// and a click that opens it where it lives.
+func (s *Shell) prChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	pr := tk.pr.pr
+	if pr == nil {
+		return
+	}
+	m, word := prPill(pr)
+	chip := chipButton(c, pal, "pr", "拉取请求", false).Gap(6)
+	chip.Tooltip(pr.Title)
+	chip.Children(func() {
+		stateMark(c, pal, m)
+		ui.Text(c, word).FontSize(12).SingleLine()
+	})
+	if chip.Clicked() && pr.URL != "" {
+		go openURL(pr.URL)
 	}
 }
 

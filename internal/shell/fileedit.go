@@ -316,7 +316,9 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 func (s *Shell) finishPending(v *wsView, pending string, close, saved bool) {
 	if close {
 		if st := s.sideOf(v); st != nil {
-			st.filePreview = nil
+			if t := st.front(); t != nil && (t.kind == tabFile || t.kind == tabOffice) {
+				st.closeTab(t.id)
+			}
 		}
 		return
 	}
@@ -360,8 +362,10 @@ func (s *Shell) openPluginFile(ws, path string) {
 		st.previewSeq++
 		seq = st.previewSeq
 		st.previewCancel = cancel
-		st.filePreview = &filePreviewState{path: meta.Path, meta: meta, starting: true}
-		s.sideShow(v, sideFiles)
+		tab := sideTab{kind: tabOffice, id: fileTabID(meta.Path), path: meta.Path}
+		st.tab(tab)
+		st.ensurePreviews()
+		st.previews[tab.id] = &filePreviewState{path: meta.Path, meta: meta, starting: true}
 		ok = true
 	})
 	if !ok {
@@ -388,7 +392,8 @@ func (s *Shell) openPluginFile(ws, path string) {
 			return // a newer open superseded this one
 		}
 		st.previewCancel = nil
-		st.filePreview = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark}
+		st.ensurePreviews()
+		st.previews[fileTabID(meta.Path)] = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark}
 		s.previewLoad(ws, addr)
 	})
 	if view != nil {
@@ -412,11 +417,11 @@ func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, 
 			return
 		}
 		st.previewCancel = nil
-		fp := st.filePreview
-		if fp == nil || fp.path != meta.Path || !fp.starting {
+		fp := st.previewByPath(meta.Path)
+		if fp == nil || !fp.starting {
 			return
 		}
-		st.filePreview = nil
+		st.closeTab(fileTabID(meta.Path))
 		ours = true
 	})
 	if !ours {

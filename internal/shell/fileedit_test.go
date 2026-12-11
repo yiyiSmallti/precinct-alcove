@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // The 文件 panel's editing (item 7) and the Office file through a plugin's
@@ -162,8 +161,8 @@ func TestSidePanelOfficeInFiles(t *testing.T) {
 	openTreeFile(t, tt, "报告.docx")
 	until(t, tt, s, func() bool { return s.previewOf(v) != nil && s.previewOf(v).plugin })
 	tt.Frame()
-	if st := s.sideOf(v); st.cur != sideFiles {
-		t.Fatalf("the plugin editor is not in the 文件 panel: %+v", *st)
+	if st := s.sideOf(v); st.front() == nil || st.front().kind != tabOffice {
+		t.Fatalf("the plugin editor is not the tab in front: %+v", *st)
 	}
 	if s.browsing(v) {
 		t.Fatal("the plugin editor opened in the browser tab")
@@ -260,32 +259,5 @@ func TestSidePanelEditCRLF(t *testing.T) {
 	}
 	if !strings.Contains(string(got), "\r\n") || strings.Count(string(got), "\n") != strings.Count(string(got), "\r\n") {
 		t.Fatalf("a CRLF file was saved with mixed line endings: %q", string(got))
-	}
-}
-
-// TestSidePanelPendingAtDefaultWidth: 待处理 is reachable at the default
-// column width, and shows the task's waiting approvals.
-func TestSidePanelPendingAtDefaultWidth(t *testing.T) {
-	s, tt := newShell(t)
-	tt.SetSize(1280, 860)
-	v := taskPage(t, s, t.TempDir())
-	r := &ev{sid: "chat-pend"}
-	r.status(s, "running")
-	r.user(s, "跑一下")
-	openPage(s, v, "chat-pend")
-	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-pend", ToolName: "bash",
-		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
-	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
-	tt.Frame()
-	// The default width is not widened here.
-	if s.sideOf(v).width != 0 {
-		t.Fatalf("the width was widened: %v", s.sideOf(v).width)
-	}
-	if err := tt.Click("待处理"); err != nil {
-		t.Fatalf("no 待处理 tab at the default width: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
-	if !tt.HasText("命令要写工作区外") {
-		t.Fatalf("the 待处理 panel does not show the approval; texts: %v", tt.Texts())
 	}
 }

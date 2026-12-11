@@ -90,7 +90,7 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	tt.Frame()
 	s.mu.Lock()
 	st := s.sideOf(v)
-	inFiles := st != nil && !st.folded && st.cur == sideFiles && s.previewOf(v) != nil
+	inFiles := st != nil && !st.folded && s.previewOf(v) != nil && st.front() != nil && st.front().kind == tabFile
 	s.mu.Unlock()
 	if !inFiles {
 		t.Fatal("expected the file preview to show in the column's 文件 panel")

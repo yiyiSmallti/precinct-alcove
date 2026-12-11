@@ -56,14 +56,11 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.answerTarget()
 	case s.pendingUndo != nil && c.Shortcut(ui.Cmd, ui.KeyZ):
 		s.undoNow()
-	case s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyD, sideChanges),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, sideBrowser),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyF, sideFiles),
-		s.sideShortcut(c, ui.Cmd, ui.KeyJ, sideTerminal),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyG, sideFengong),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, sideBackground),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyP, sidePending),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyI, sideContext):
+	case s.treeShortcut(c),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyD, tabChanges),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, tabBrowser),
+		s.sideShortcut(c, ui.Cmd, ui.KeyJ, tabTerminal),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, tabBackground):
 	}
 }
 

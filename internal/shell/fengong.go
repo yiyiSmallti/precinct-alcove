@@ -323,7 +323,6 @@ func (s *Shell) fengongShow(c *ui.Context, v *wsView, tk *taskView, key string) 
 	}
 	tk.fengong[key] = true
 	tk.fengongReveal = key
-	s.sideShow(v, sideFengong)
 }
 
 // agentSource is a request's provenance when a subagent made it: the task

@@ -113,9 +113,10 @@ func (s *Shell) closeFilePreview(ws string) {
 	view := s.previewViews[ws]
 	delete(s.previewViews, ws)
 	if v := s.views[ws]; v != nil {
-		if st := s.sideOf(v); st != nil {
-			st.filePreview = nil
+		for _, tk := range v.tasks {
+			tk.side.previews = nil
 		}
+		v.homeSide.previews = nil
 	}
 	s.mu.Unlock()
 	if view != nil {
@@ -147,15 +148,18 @@ func (s *Shell) openFilePreview(ws, path string) {
 		if v == nil {
 			return
 		}
-		if st := s.sideOf(v); st != nil {
-			st.filePreview = &filePreviewState{
+		st := s.sideOf(v)
+		if st != nil {
+			tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}
+			st.tab(tab)
+			st.ensurePreviews()
+			st.previews[tab.id] = &filePreviewState{
 				path: meta.Path,
 				meta: meta,
 				url:  u,
 				dark: dark,
 			}
 		}
-		s.sideShow(v, sideFiles)
 	})
 
 	view, err := s.previewWebView(ws, true)
@@ -214,8 +218,7 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 
 // filePreviewBody renders the workspace's built-in file preview in the
 // right column's 文件 panel.
-func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	fp := s.previewOf(v)
+func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, fp *filePreviewState) {
 	if fp == nil {
 		return
 	}
@@ -275,7 +278,9 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
 				if !s.askCloseUnsaved(v) {
 					if st := s.sideOf(v); st != nil {
-						st.filePreview = nil
+						if t := st.front(); t != nil {
+							st.closeTab(t.id)
+						}
 					}
 				}
 			}

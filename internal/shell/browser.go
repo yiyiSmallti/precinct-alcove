@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -103,7 +102,13 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 	tab = &browserTab{view: view}
 	s.browsers[ws] = tab
 	s.mu.Unlock()
-	page := view.Page()
+	s.wireBrowser(ws, tab)
+	return tab, nil
+}
+
+// wireBrowser gives a page the callbacks the pane and the Agent's tools read.
+func (s *Shell) wireBrowser(ws string, tab *browserTab) {
+	page := tab.view.Page()
 	page.OnDidNavigate(func(u string) {
 		s.post(func() {
 			tab.address, tab.failed, tab.url = shownURL(u), "", u
@@ -128,7 +133,53 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 	})
 	// No camera, microphone, location or notifications.
 	page.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
+}
+
+// webTab is a browser tab's page: the workspace's own for id "web", or a tab
+// of its own that a newer click made.
+func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
+	if id == "" || id == "web" {
+		return s.browserTab(ws, create)
+	}
+	key := ws + "|" + id
+	s.mu.Lock()
+	tab := s.extraWeb[key]
+	known := s.find(ws) != nil
+	s.mu.Unlock()
+	if !known || tab != nil || !create {
+		return tab, nil
+	}
+	if s.NewWebView == nil {
+		return nil, errNoBrowser
+	}
+	view, err := s.NewWebView()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errNoBrowser, err)
+	}
+	s.mu.Lock()
+	if prev := s.extraWeb[key]; prev != nil {
+		s.mu.Unlock()
+		view.Destroy()
+		return prev, nil
+	}
+	if s.extraWeb == nil {
+		s.extraWeb = map[string]*browserTab{}
+	}
+	tab = &browserTab{view: view}
+	s.extraWeb[key] = tab
+	s.mu.Unlock()
+	s.wireBrowser(ws, tab)
 	return tab, nil
+}
+
+// webTabOf is a browser tab's page, nil when it has none yet.
+func (s *Shell) webTabOf(ws, id string) *browserTab {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == "" || id == "web" {
+		return s.browsers[ws]
+	}
+	return s.extraWeb[ws+"|"+id]
 }
 
 // web reports whether u is a page the browser opens: http(s) and about:blank.
@@ -285,7 +336,7 @@ func (s *Shell) agentActed(ws string, tab *browserTab) {
 		if v := s.views[ws]; v != nil {
 			v.cancelPendingPreview()
 			if tk := runningTask(v); tk != nil && tk.meta.ID == v.current {
-				s.sideShowTask(v, tk, sideBrowser)
+				s.sideShowTask(v, tk, sideTab{kind: tabBrowser, id: tabIDBrowser("")})
 			}
 		}
 		s.paneChanged(ws)
@@ -311,16 +362,11 @@ func (s *Shell) closeBrowser(ws string) {
 	delete(s.browsers, ws)
 	if v := s.views[ws]; v != nil {
 		v.cancelPendingPreview()
-		// No task of the workspace shows the browser once its page is gone;
-		// clicking the 浏览器 tab again opens a new one.
+		// No task of the workspace shows a browser once its pages are gone.
 		for _, tk := range v.tasks {
-			if tk.side.cur == sideBrowser {
-				tk.side.cur = sideContext
-			}
+			dropBrowserTabs(&tk.side)
 		}
-		if v.homeSide.cur == sideBrowser {
-			v.homeSide.cur = sideContext
-		}
+		dropBrowserTabs(&v.homeSide)
 	}
 	s.mu.Unlock()
 	if tab != nil {
@@ -399,7 +445,7 @@ func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) er
 		}
 		tab.address, tab.failed, tab.url, tab.agentAt = shownURL(addr), "", addr, time.Time{}
 		if v != nil {
-			s.sideShow(v, sideBrowser)
+			s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser("")})
 		}
 	})
 	if superseded {
@@ -410,63 +456,6 @@ func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) er
 	}
 	s.paneChanged(ws)
 	return tab.view.Page().LoadURL(addr)
-}
-
-// openPreview opens a file in the pane through the plugin that previews its
-// kind: the pane comes up saying the preview is starting (the runtime may
-// have to start first), then shows the plugin's page. When the preview does
-// not start, the file opens with its default application and the notice
-// says why. A newer openPreview or explicit pane action cancels and supersedes
-// an in-flight openPreview so an older request never overwrites a newer pane.
-func (s *Shell) openPreview(ws, path string) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	var was bool
-	var seq uint64
-	s.now(func() {
-		if v := s.view(ws); v != nil {
-			was = s.browsing(v)
-			if v.previewCancel != nil {
-				v.previewCancel()
-			}
-			v.previewSeq++
-			seq = v.previewSeq
-			v.previewCancel = cancel
-			v.previewing = filepath.Base(path)
-			s.sideShow(v, sideBrowser)
-		}
-	})
-	addr, err := s.App.OpenPreview(ctx, ws, path)
-	if err == nil {
-		err = s.showPageForPreview(ws, addr, true, seq)
-	}
-	superseded := false
-	s.now(func() {
-		v := s.views[ws]
-		if v == nil || v.previewSeq != seq {
-			superseded = true
-			return
-		}
-		v.previewCancel = nil
-		v.previewing = ""
-		if err != nil && !was {
-			// Nothing to preview: the browser tab it opened goes back.
-			if st := s.sideOf(v); st != nil && st.cur == sideBrowser {
-				st.cur = sideContext
-			}
-		}
-		if err != nil && !errors.Is(err, app.ErrNoPreview) && !errors.Is(err, context.Canceled) {
-			s.notice = "预览没有打开：" + describePreview(err) + "。已改用默认程序打开 " + filepath.Base(path)
-		}
-	})
-	if superseded {
-		return
-	}
-	s.paneChanged(ws)
-	if err != nil {
-		s.openDefault(path)
-	}
 }
 
 // describePreview says why a preview did not start.
@@ -484,9 +473,9 @@ func describePreview(err error) string {
 // under its toolbar: back, forward, reload, the address, and while a plugin
 // acts on the page, a note that the Agent is at work, which the page's
 // accent ring repeats.
-func (s *Shell) browserPanel(c *ui.Context, pal *palette, v *wsView) {
+func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id string) {
 	t := c.Theme()
-	tab := s.browsers[v.ws.ID]
+	tab := s.webTabOf(v.ws.ID, id)
 	agent := tab != nil && time.Since(tab.agentAt) < agentShown
 	lately := tab != nil && time.Since(tab.agentAt) < agentLately
 	// The agent's hand on the page is the accent, or the blue of work in
@@ -595,6 +584,24 @@ func (s *Shell) browserPanel(c *ui.Context, pal *palette, v *wsView) {
 
 // browserTabsState is the browser pane's state kept on Shell.
 type browserTabsState struct {
-	browsers map[string]*browserTab // by workspace id
+	browsers map[string]*browserTab // by workspace id: the workspace's own page
+	extraWeb map[string]*browserTab // by workspace id + "|" + tab id: the browser's other tabs
 	paneMu   sync.Mutex             // one paneChanged report at a time
+}
+
+// dropBrowserTabs takes every browser tab out of a column.
+func dropBrowserTabs(st *sideState) {
+	kept := st.tabs[:0]
+	for _, t := range st.tabs {
+		if t.kind != tabBrowser {
+			kept = append(kept, t)
+		}
+	}
+	st.tabs = kept
+	if t := st.front(); t == nil || t.kind == tabBrowser {
+		st.cur = ""
+		if len(st.tabs) > 0 {
+			st.cur = st.tabs[len(st.tabs)-1].id
+		}
+	}
 }

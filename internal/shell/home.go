@@ -245,7 +245,11 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 				}
 				s.panels.open[path] = !open
 			} else {
-				if mv := s.views[ws]; mv != nil && s.askUnsaved(mv, path) {
+				mv := s.views[ws]
+				if mv != nil && s.askUnsaved(mv, path) {
+					return
+				}
+				if mv != nil && s.switchToFile(mv, path) {
 					return
 				}
 				s.openPath(ws, path)

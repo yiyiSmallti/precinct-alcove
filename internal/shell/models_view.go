@@ -539,7 +539,7 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		}
 		ui.PopoverBase(c, m, &s.ctxMenu, func(panel ui.Element) {
 			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14))
-			contextPanel(c, pal, used, limit, u, s.settings.Compaction)
+			s.contextPanel(c, pal, v, tk, used, limit, u, s.settings.Compaction)
 		})
 	}
 	// The executor picker is the user's in every workspace, org ones
@@ -875,19 +875,22 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 			tip += fmt.Sprintf("，用到 %d%% 时自动压缩", threshold(cp))
 		}
 	}
-	row := chipButton(c, pal, "ctx", tip, false).Tooltip(tip)
+	row := chipButton(c, pal, "ctx", "上下文", false).Tooltip(tip)
+	row.Label("上下文")
 	row.Gap(6)
 	row.Children(func() {
 		if limit == 0 {
-			ui.Text(c, "上下文 "+tokens(used)).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tokens(used)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 			return
 		}
 		col := contextColor(c, pal, frac, cp)
 		f := float32(frac)
+		// The ring is the share taken, as the mockup's: a conic gradient
+		// masked to a ring by its border.
 		ui.Box(c).Size(14, 14).Radius(7).BorderWidth(2).Shrink(0).BorderConicGradient(ui.ConicGradient{Stops: []ui.GradientStop{
 			{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
 		}})
-		ui.Text(c, fmt.Sprintf("上下文 %.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 	})
 	return row
 }
@@ -895,7 +898,7 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 // contextPanel says what a task's context holds: how much of the limit is
 // taken and left, when it is compacted, and how the latest request split
 // between the cache and new input. limit 0 is a model not known.
-func contextPanel(c *ui.Context, pal *palette, used, limit int, u events.Usage, cp app.Compaction) {
+func (s *Shell) contextPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, used, limit int, u events.Usage, cp app.Compaction) {
 	t := c.Theme()
 	line := func(label, value string) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -932,6 +935,17 @@ func contextPanel(c *ui.Context, pal *palette, used, limit int, u events.Usage, 
 				}
 			}
 		}
+		// Where the task runs, and how far it has got: the facts the right
+		// column's 上下文 tab used to carry.
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(2, 0)
+		line("工作目录", shortDir(taskDir(v, tk)))
+		device := s.localDeviceName()
+		if s.isRemote() {
+			device = s.remote.activeName
+		}
+		line("设备", device)
+		line("执行者", s.executorName(tk))
+		line("步数", fmt.Sprintf("%d 步", stepsOf(tk)))
 		// Tasks saved before usage was kept have none until their next request.
 		if u != (events.Usage{}) {
 			ui.Box(c).Height(1).Background(pal.hairline).Margin(2, 0)

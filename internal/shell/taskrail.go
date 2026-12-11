@@ -220,7 +220,7 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if s.canShowChanges(v, tk) {
 		s.allChangesRow(c, pal, v, tk, ch)
 	}
-	railLink(c, pal, "浏览全部文件", func() { s.sideShow(v, sideFiles) })
+	railLink(c, pal, "浏览全部文件", func() { s.sideOf(v).treeOn = true })
 }
 
 // waitingAnswer is the task's steps that wait on the user: a command it has

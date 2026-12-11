@@ -346,7 +346,7 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if st := s.sideOf(v); st.cur != sideFiles {
+	if st := s.sideOf(v); !st.treeOn {
 		t.Fatalf("the file tree did not open in the column; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("改动"); err != nil {
@@ -427,7 +427,7 @@ func TestReviewNoChangesKeepsTheTree(t *testing.T) {
 		t.Fatalf("no way to the tree: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if st := s.sideOf(v); st.cur != sideFiles {
+	if st := s.sideOf(v); !st.treeOn {
 		t.Fatalf("the file tree did not open in the column; texts: %v", tt.Texts())
 	}
 }
