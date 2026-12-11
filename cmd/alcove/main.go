@@ -32,6 +32,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
@@ -214,10 +215,13 @@ func main() {
 				if err != nil {
 					log.Printf("deep link %s to the resident host: %v", u, err)
 				}
-				return
-			}
-			if err := a.Sidecars.DeepLink(context.Background(), u); err != nil {
+			} else if err := a.Sidecars.DeepLink(context.Background(), u); err != nil {
 				log.Printf("deep link %s: %v", u, err)
+			}
+			// The link is for a plugin: show its page, where what the link
+			// asks for (an org join to confirm, a sign-in in progress) is.
+			if name := sidecar.LinkPlugin(u); name != "" {
+				s.OpenPlugin(name, bg.show)
 			}
 		}()
 	})
