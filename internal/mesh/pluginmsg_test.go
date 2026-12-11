@@ -138,3 +138,30 @@ func TestPluginPeers_FullOnly(t *testing.T) {
 		t.Fatalf("peers = %+v", ps)
 	}
 }
+
+// Plugin messages are not remote control: they arrive with it switched off,
+// while other remote.* calls are still refused.
+func TestPluginMessage_RemoteControlOff(t *testing.T) {
+	a := pluginMsgManager(t, "aaaa")
+	b := pluginMsgManager(t, "bbbb")
+	pairPluginMsg(t, a, b, RoleFull)
+	a.mu.Lock()
+	a.allowControl = false
+	a.mu.Unlock()
+	a.PluginMessages = func(context.Context, TrustedPeer, string, json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`"ok"`), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	reply, err := b.SendPluginMessage(ctx, "aaaa", "cloister", json.RawMessage(`{}`))
+	if err != nil || string(reply) != `"ok"` {
+		t.Fatalf("plugin message with remote control off: %s, %v", reply, err)
+	}
+	rc, err := b.Connect(ctx, "aaaa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rc.Call(ctx, MethodSnapshot, nil, nil); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("snapshot with remote control off: %v", err)
+	}
+}
