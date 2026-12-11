@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -38,13 +39,23 @@ var effortNames = map[string]string{
 var thresholds = []int{50, 60, 70, 80, 90}
 
 func (s *Shell) modelSettings(c *ui.Context, pal *palette) {
-	for i, cr := range s.creds {
+	if s.prefs.addedCred == "" && s.prefs.addedLabel != "" {
+		for _, cr := range s.creds {
+			if cr.Label == s.prefs.addedLabel {
+				s.prefs.addedLabel = ""
+				s.litAddedCred(cr.ID)
+				break
+			}
+		}
+	}
+	for i, cr := range s.orderedCreds() {
 		title := ""
 		if i == 0 {
 			title = "已连接的服务"
 		}
+		lit := cr.ID == s.prefs.addedCred
 		ui.Column(c).Key(cr.ID).Children(func() {
-			settingsGroup(c, pal, title, func() { s.serviceBox(c, pal, cr) })
+			settingsGroup(c, pal, title, func() { s.serviceBox(c, pal, cr, lit) })
 		})
 	}
 	s.addService(c, pal)
@@ -159,16 +170,41 @@ func (s *Shell) toolModelRows(c *ui.Context, pal *palette) {
 	}
 }
 
+// orderedCreds lists the connected services newest first, so a service does
+// not move when its lit mark clears.
+func (s *Shell) orderedCreds() []credentials.Credential {
+	out := append([]credentials.Credential(nil), s.creds...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out
+}
+
+// credLabel is the label of a connected service, "" when it is not there.
+func (s *Shell) credLabel(id string) string {
+	for _, cr := range s.creds {
+		if cr.ID == id {
+			return cr.Label
+		}
+	}
+	return ""
+}
+
 // serviceBox is one connected service: its name, the picker of its models
 // when open, and the models it switches between, each with its context cap.
-func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credential) {
+// lit is the service just added, marked with a tag (the card itself is not
+// tinted, which swallowed the row's own colors).
+func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credential, lit bool) {
 	t := c.Theme()
 	def := s.defaultCred()
 	p, _ := credentials.ProviderOf(cr.Provider)
 	pick := s.picks[cr.ID]
 	ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, cr.Label).FontSize(13).FontWeight(600).SingleLine()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, cr.Label).FontSize(13).FontWeight(600).SingleLine()
+				if lit {
+					markTag(c, pal, t.Accent, "刚连接")
+				}
+			})
 			sub := p.Name
 			if cr.BaseURL != "" {
 				sub += " · " + hostOf(cr.BaseURL)
@@ -348,12 +384,21 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 								if open {
 									s.form = credForm{}
 								} else {
-									s.form = credForm{provider: p.Name, open: true, protocol: credentials.Protocols[0].Name}
+									s.formGen++
+									s.form = credForm{provider: p.Name, open: true, protocol: credentials.Protocols[0].Name, gen: s.formGen}
 								}
 							}
 						}
 					})
 				})
+			}
+			if !f.open && s.prefs.addedCred != "" {
+				if label := s.credLabel(s.prefs.addedCred); label != "" {
+					ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, icCheck).Size(14, 14).TextColor(pal.done)
+						ui.Text(c, "已连接「"+label+"」").FontSize(12.5).TextColor(pal.done)
+					})
+				}
 			}
 		})
 		if p, ok := providerNamed(f.provider); f.open && ok {
@@ -382,36 +427,37 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	t := c.Theme()
 	f := &s.form
 	custom := p.ID == credentials.Custom
+	usable := !f.saving
 	prefRow(c, pal, "名称", "", func() {
 		name := p.Name + " 个人"
 		if custom {
 			name = "公司网关"
 		}
-		textField(c, pal, &f.label, btnM, true).Placeholder("例如：" + name).Grow(1)
+		textField(c, pal, &f.label, btnM, usable).Placeholder("例如：" + name).Grow(1)
 	})
 	if custom {
 		prefRow(c, pal, "接口地址", "", func() {
-			textField(c, pal, &f.baseURL, btnM, true).Placeholder("https://api.example.com/v1").Grow(1)
+			textField(c, pal, &f.baseURL, btnM, usable).Placeholder("https://api.example.com/v1").Grow(1)
 		})
-		prefRow(c, pal, "协议", "", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260) })
+		prefRow(c, pal, "协议", "", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260).Disabled(f.saving) })
 	}
 	keyPlaceholder := ""
 	if custom {
 		keyPlaceholder = "本地网关可留空"
 	}
 	prefRow(c, pal, "API key", "", func() {
-		in := textField(c, pal, &f.key, btnM, true).Password().Grow(1)
+		in := textField(c, pal, &f.key, btnM, usable).Password().Grow(1)
 		if keyPlaceholder != "" {
 			in.Placeholder(keyPlaceholder)
 		}
 	})
 	if custom {
 		prefRow(c, pal, "模型", "", func() {
-			textField(c, pal, &f.model, btnM, true).Placeholder("例如：qwen3-coder").Grow(1)
+			textField(c, pal, &f.model, btnM, usable).Placeholder("例如：qwen3-coder").Grow(1)
 		})
 	} else if p.BaseEnv != "" {
 		prefRow(c, pal, "接口地址", "", func() {
-			textField(c, pal, &f.baseURL, btnM, true).Placeholder("可选，默认地址").Grow(1)
+			textField(c, pal, &f.baseURL, btnM, usable).Placeholder("可选，默认地址").Grow(1)
 		})
 	}
 	missing := f.missing(custom)
@@ -424,10 +470,14 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		default:
 			ui.Spacer(c)
 		}
-		if button(c, btnSecondary, "取消").Clicked() {
+		if f.saving {
+			ui.Spinner(c)
+		}
+		if button(c, btnSecondary, "取消").Clicked() && !f.saving {
 			s.form = credForm{}
 		}
-		if usableButton(c, btnPrimary, "保存", len(missing) == 0).Clicked() {
+		if usableButton(c, btnPrimary, "保存", len(missing) == 0 && !f.saving).Clicked() && !f.saving {
+			f.saving = true
 			s.addCredential()
 		}
 	})
@@ -462,13 +512,21 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 			switch {
 			case m.fetching:
 				status = "正在获取模型列表…"
+			case m.saveErr != "":
+				status, col = "保存失败："+m.saveErr, t.Danger
+			case m.saved:
+				status, col = "已保存", pal.done
 			case m.err != "":
-				status, col = "获取失败："+m.err, t.Danger
+				if modelsUnsupported(m.err) {
+					status = "这个服务不支持列出模型，直接输入模型名添加。"
+				} else {
+					status, col = "获取失败："+m.err, t.Danger
+				}
 			case m.remote != nil:
 				status = fmt.Sprintf("%d 个可用 · 已选 %d 个", len(m.remote), len(m.picked))
 			}
 			ui.Text(c, status).FontSize(12).TextColor(col).Grow(1).MinWidth(0).Selectable()
-			if m.fetching {
+			if m.fetching || m.saving {
 				ui.Spinner(c)
 			}
 		})
@@ -479,6 +537,7 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 				m.toggle(typed)
 			}
 			m.filter = ""
+			m.saved = false
 		}
 		// Ticked ones first, in the order ticked, then the service's.
 		all := append([]string(nil), m.picked...)
@@ -502,6 +561,7 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 			for _, id := range shown {
 				if pickChip(c, pal, id, m.has(id)) {
 					m.toggle(id)
+					m.saved = false
 				}
 			}
 		})
@@ -517,6 +577,15 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 			}
 		})
 	})
+}
+
+// modelsUnsupported reports whether err is the service saying it has no
+// model list (a 404 or an unimplemented endpoint). That is not a failure the
+// user can act on, so the picker says so instead of showing it in red.
+func modelsUnsupported(err string) bool {
+	l := strings.ToLower(err)
+	return strings.Contains(l, "404") || strings.Contains(l, "not found") ||
+		strings.Contains(l, "unsupported") || strings.Contains(l, "未实现") || strings.Contains(l, "不支持")
 }
 
 // pickChip is one model to tick on or off.
@@ -625,16 +694,16 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		}
 		ui.PopoverBase(c, m, &s.ctxMenu, func(panel ui.Element) {
 			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14))
-			contextPanel(c, pal, used, limit, u, s.settings.Compaction)
+			s.contextPanel(c, pal, v, tk, used, limit, u, s.settings.Compaction)
 		})
 	}
 	// The executor picker is the user's in every workspace, org ones
 	// included (ADR 0008 决定 8); the org rules apply at launch.
 	s.runtimeControl(c, pal, v, tk)
 	if def == nil {
-		if used > 0 {
-			meter(0)
-		}
+		// An org's workspace runs with what the org gives it: no model to
+		// pick here, but the ring still says how full the context is.
+		meter(0)
 		return
 	}
 	m, limit := s.runModel(*def)
@@ -968,19 +1037,20 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 			tip += fmt.Sprintf("，用到 %d%% 时自动压缩", threshold(cp))
 		}
 	}
-	row := chipButton(c, pal, "ctx", tip, false).Tooltip(tip)
+	row := chipButton(c, pal, "ctx", "上下文", false).Tooltip(tip)
+	row.Label("上下文")
 	row.Gap(6)
 	row.Children(func() {
-		if limit == 0 {
-			ui.Text(c, "上下文 "+tokens(used)).FontSize(12).TextColor(t.TextMuted)
-			return
-		}
+		// The ring is drawn whatever the model is known: with no limit it
+		// stays empty and the share reads 0%.
 		col := contextColor(c, pal, frac, cp)
 		f := float32(frac)
+		// The ring is the share taken, as the mockup's: a conic gradient
+		// masked to a ring by its border.
 		ui.Box(c).Size(14, 14).Radius(7).BorderWidth(2).Shrink(0).BorderConicGradient(ui.ConicGradient{Stops: []ui.GradientStop{
 			{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
 		}})
-		ui.Text(c, fmt.Sprintf("上下文 %.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 	})
 	return row
 }
@@ -988,7 +1058,7 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 // contextPanel says what a task's context holds: how much of the limit is
 // taken and left, when it is compacted, and how the latest request split
 // between the cache and new input. limit 0 is a model not known.
-func contextPanel(c *ui.Context, pal *palette, used, limit int, u events.Usage, cp app.Compaction) {
+func (s *Shell) contextPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, used, limit int, u events.Usage, cp app.Compaction) {
 	t := c.Theme()
 	line := func(label, value string) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1025,6 +1095,17 @@ func contextPanel(c *ui.Context, pal *palette, used, limit int, u events.Usage, 
 				}
 			}
 		}
+		// Where the task runs, and how far it has got: the facts the right
+		// column's 上下文 tab used to carry.
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(2, 0)
+		line("工作目录", shortDir(taskDir(v, tk)))
+		device := s.localDeviceName()
+		if s.isRemote() {
+			device = s.remote.activeName
+		}
+		line("设备", device)
+		line("执行者", s.executorName(tk))
+		line("步数", fmt.Sprintf("%d 步", stepsOf(tk)))
 		// Tasks saved before usage was kept have none until their next request.
 		if u != (events.Usage{}) {
 			ui.Box(c).Height(1).Background(pal.hairline).Margin(2, 0)
@@ -1111,6 +1192,7 @@ type modelsUI struct {
 	runMenu    bool // the run panel (model, effort, context) is open
 	ctxMenu    bool // the context panel (what the task's context holds) is open
 	form       credForm
+	formGen    int                   // the newest credential form
 	picks      map[string]*modelPick // credential id → its open model picker
 	modelLists map[string]bool       // credential ids whose service is being asked for its models
 }

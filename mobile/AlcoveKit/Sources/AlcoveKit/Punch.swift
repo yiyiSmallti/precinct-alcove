@@ -16,6 +16,9 @@ public enum Signal {
     /// Cloudflare's public STUN service (mesh.DefaultSTUNServer).
     static let stunHost = "stun.cloudflare.com"
     static let stunPort: UInt16 = 3478
+    /// Secondary STUN servers used when stunHost only resolves to a single
+    /// IPv4 address, so STUNProbe can distinguish cone from symmetric NAT.
+    static let secondaryStunHosts = ["stun.miwifi.com", "stun.freeswitch.org"]
     /// The STUN server punches ask; tests point it at a fake one.
     nonisolated(unsafe) public static var stunServer: (host: String, port: UInt16) = (stunHost, stunPort)
     /// The protocol inside QUIC (punch.go's punchALPN).
@@ -165,10 +168,12 @@ enum Puncher {
         let port = UInt16.random(in: 49152...65000)
         guard let url = Signal.endpoint(signalURL, rid: keys.rid) else { throw PunchFailure(.unreachable) }
 
-        // The phone's own STUN only helps on Wi-Fi: on 4G/5G the IPv4 NAT is
-        // nearly always symmetric and the port it reports is useless.
+        // Always probe STUN in parallel with the signaling WebSocket — even
+        // on 4G/5G: many carriers use cone NAT, and even behind symmetric
+        // NAT giving the desktop our public IPv4 lets it open its own
+        // address-restricted cone NAT pinhole toward us.
         let path = await PathInfo.current()
-        async let localNAT: STUNResult = !path.cellular ? STUNProbe.run(localPort: port, host: stun.0, port: stun.1, via: path.physical) : STUNResult()
+        async let localNAT: STUNResult = STUNProbe.run(localPort: port, host: stun.0, port: stun.1, via: path.physical)
 
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.resume()
@@ -185,9 +190,17 @@ enum Puncher {
         func add(_ a: String) { if !cands.contains(a) && cands.count < Signal.maxAddrs { cands.append(a) } }
         if let m = nat.mapped { add(m) }
         // The address the service saw is our own when it is IPv6 (no NAT):
-        // it is the source address the system picks for us. Not with a VPN
-        // on: then it is the VPN's exit (the WebSocket goes through it).
-        if !path.vpn, let ip = hello.ip, ip.contains(":"), targetOK("[\(ip)]:\(port)") { add("[\(ip)]:\(port)") }
+        // it is the source address the system picks for us. For IPv4, when
+        // STUN did not answer, still offer it so the desktop punches a
+        // pinhole toward our public IPv4. Not with a VPN on: then it is the
+        // VPN's exit (the WebSocket goes through it).
+        if !path.vpn, let ip = hello.ip {
+            if ip.contains(":"), targetOK("[\(ip)]:\(port)") {
+                add("[\(ip)]:\(port)")
+            } else if !ip.contains(":"), nat.mapped == nil, targetOK("\(ip):\(port)") {
+                add("\(ip):\(port)")
+            }
+        }
         let (v4, v6) = LocalAddrs.list()
         for ip in v6 { add("[\(ip)]:\(port)") }
         for ip in v4 { add("\(ip):\(port)") }
@@ -221,12 +234,38 @@ enum Puncher {
 
         do {
             let left = max(3, deadline.timeIntervalSinceNow)
-            return try await QUICRace.first(targets, localPort: port, timeout: left, via: path.physical)
+            let publicV4 = BirthdayPunch.firstPublicIPv4(targets)
+            let tryBirthday = publicV4 != nil && (nat.kind == "symmetric" || nat.kind == nil)
+            if !tryBirthday {
+                return try await QUICRace.first(targets, localPort: port, timeout: left, via: path.physical)
+            }
+            return try await withThrowingTaskGroup(of: (String, NWStream)?.self) { g in
+                g.addTask {
+                    try? await QUICRace.first(targets, localPort: port, timeout: left, via: path.physical)
+                }
+                if let pub = publicV4 {
+                    let delayNs: UInt64 = nat.kind == "symmetric" ? 250_000_000 : 800_000_000
+                    g.addTask {
+                        try? await Task.sleep(nanoseconds: delayNs)
+                        guard !Task.isCancelled else { return nil }
+                        guard let winPort = await BirthdayPunch.findPort(
+                            host: pub.host, port: pub.port, sid: sid, via: path.physical) else { return nil }
+                        guard !Task.isCancelled else { return nil }
+                        let rem = max(1.5, deadline.timeIntervalSinceNow)
+                        return try? await QUICRace.first([pub.addr], localPort: winPort, timeout: rem, via: path.physical)
+                    }
+                }
+                var won: (String, NWStream)?
+                while let r = try await g.next() {
+                    if let r {
+                        if won == nil { won = r; g.cancelAll() } else { r.1.close() }
+                    }
+                }
+                guard let won else { throw PunchFailure(.noAnswer) }
+                return won
+            }
         } catch {
-            // Find out why for the user: ask STUN now even off Wi-Fi, a
-            // couple of packets.
-            let diag = nat.kind != nil ? nat : await STUNProbe.run(localPort: UInt16.random(in: 49152...65000), host: stun.0, port: stun.1, via: path.physical)
-            var f = PunchFailure.classify(local: diag.kind, remote: remote.nat, vpnLocked: path.vpn && diag.noPath)
+            var f = PunchFailure.classify(local: nat.kind, remote: remote.nat, vpnLocked: path.vpn && nat.noPath)
             f.deviceName = deviceName
             throw f
         }
@@ -369,7 +408,7 @@ enum QUICRace {
                           let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
                     let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort,
                                             using: parameters(localPort: localPort, host: host, via: via))
-                    let s = try? await NWStream.start(conn, name: addr, timeout: max(1, timeout - Double(i) * 0.15))
+                    let s = try? await NWStream.start(conn, name: addr, timeout: max(1, timeout - Double(i) * 0.15), failOnWaiting: false)
                     return s.map { (addr, $0) }
                 }
             }
@@ -398,7 +437,16 @@ struct STUNResult: Sendable {
 enum STUNProbe {
     /// Asks up to two of the STUN server's IPv4 addresses from localPort.
     static func run(localPort: UInt16, host: String, port: UInt16, via: NWInterface? = nil) async -> STUNResult {
-        let servers = Array(await resolve(host, via: via).prefix(2))
+        var servers = Array(await resolve(host, via: via).prefix(2))
+        if servers.count < 2, host == Signal.stunHost, port == Signal.stunPort {
+            for sec in Signal.secondaryStunHosts {
+                let extra = await resolve(sec, via: via)
+                if let ip = extra.first(where: { !servers.contains($0) }) {
+                    servers.append(ip)
+                    break
+                }
+            }
+        }
         guard !servers.isEmpty else { return STUNResult() }
         var got: [String] = []
         var noPath = true
@@ -427,10 +475,21 @@ enum STUNProbe {
         let sys = resolveIPv4(host)
         let real = sys.filter { !FakeIP.contains($0) }
         if !real.isEmpty, real.count == sys.count { return real }
-        for server in ["1.1.1.1", "223.5.5.5"] {
-            let r = await DNS.queryA(host, server: server, via: via).value?.filter { !FakeIP.contains($0) } ?? []
-            if !r.isEmpty { return r }
+        let raced: [String] = await withTaskGroup(of: [String].self) { g in
+            for server in ["1.1.1.1", "223.5.5.5"] {
+                g.addTask {
+                    await DNS.queryA(host, server: server, via: via).value?.filter { !FakeIP.contains($0) } ?? []
+                }
+            }
+            for await r in g {
+                if !r.isEmpty {
+                    g.cancelAll()
+                    return r
+                }
+            }
+            return []
         }
+        if !raced.isEmpty { return raced }
         // Cloudflare's anycast address for its STUN service (seen
         // 2026-12-10), when every way of asking was intercepted.
         return host == "stun.cloudflare.com" ? ["162.159.207.0"] : real
@@ -460,11 +519,11 @@ enum STUNProbe {
         return out
     }
 
-    /// One Binding request (sent three times within 0.9 s); the mapped
+    /// One Binding request (sent three times within 1.5 s); the mapped
     /// address as "a.b.c.d:port".
     static func query(localPort: UInt16, server: String, port: UInt16, via: NWInterface?) async -> UDPExchange.Outcome<String> {
         let (req, txid) = STUN.request()
-        return await UDPExchange.run(host: server, port: port, localPort: localPort, via: via, request: req, timeout: 0.9) {
+        return await UDPExchange.run(host: server, port: port, localPort: localPort, via: via, request: req, timeout: 1.5) {
             STUN.parse($0, txid: txid)
         }
     }
@@ -655,5 +714,174 @@ enum LocalAddrs {
             }
         }
         return (v4, Array(v6.prefix(3)))
+    }
+}
+
+/// Birthday-paradox UDP hole punching for symmetric NAT (NAT4) against a
+/// desktop behind a restricted-cone NAT (NAT3): opens waves of lightweight
+/// POSIX UDP sockets, sends the 24-byte probe packet (\0alcoveP + sid), and
+/// returns the local port of the first socket that receives the desktop's
+/// probe echo back, so QUICRace can immediately reuse that punched port.
+enum BirthdayPunch {
+    static let probeMagic = Data([0x00, 0x61, 0x6c, 0x63, 0x6f, 0x76, 0x65, 0x50])
+
+    static func probePacket(sid: Data) -> Data { probeMagic + sid }
+
+    static func isPublicIPv4(_ host: String) -> Bool {
+        guard let v4 = IPv4Address(host), !FakeIP.contains(host) else { return false }
+        let b = [UInt8](v4.rawValue)
+        if b[0] == 0 || b[0] == 10 || b[0] == 127 || b[0] >= 224 { return false }
+        if b[0] == 169 && b[1] == 254 { return false }
+        if b[0] == 172 && (b[1] >= 16 && b[1] <= 31) { return false }
+        if b[0] == 192 && b[1] == 168 { return false }
+        if b[0] == 100 && (b[1] >= 64 && b[1] <= 127) { return false }
+        return true
+    }
+
+    static func firstPublicIPv4(_ targets: [String]) -> (addr: String, host: String, port: UInt16)? {
+        for addr in targets {
+            guard let (host, port) = splitHostPort(addr), port > 0, isPublicIPv4(host) else { continue }
+            return (addr, host, port)
+        }
+        return nil
+    }
+
+    /// Runs waves of UDP probes to (host, port) and returns the first local
+    /// port whose NAT mapping received a matching probe echo back.
+    static func findPort(host: String, port: UInt16, sid: Data, via: NWInterface? = nil,
+                         waves: Int = 4, socketsPerWave: Int = 64, waveDuration: TimeInterval = 0.7) async -> UInt16? {
+        guard let v4 = IPv4Address(host) else { return nil }
+        let pkt = probePacket(sid: sid)
+        let ifIndex = via.map { UInt32($0.index) }
+        let addrBytes = [UInt8](v4.rawValue)
+        let stop = AtomicStop()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<UInt16?, Never>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let found = runWaves(
+                        addrBytes: addrBytes, port: port, pkt: pkt, ifIndex: ifIndex,
+                        waves: waves, socketsPerWave: socketsPerWave, waveDuration: waveDuration, stop: stop)
+                    cont.resume(returning: found)
+                }
+            }
+        } onCancel: {
+            stop.cancel()
+        }
+    }
+
+    private final class AtomicStop: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+        func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    }
+
+    private static func runWaves(addrBytes: [UInt8], port: UInt16, pkt: Data, ifIndex: UInt32?,
+                                 waves: Int, socketsPerWave: Int, waveDuration: TimeInterval,
+                                 stop: AtomicStop) -> UInt16? {
+        var dst = sockaddr_in()
+        dst.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        dst.sin_family = sa_family_t(AF_INET)
+        dst.sin_port = port.bigEndian
+        let ipVal = (UInt32(addrBytes[0]) << 24) | (UInt32(addrBytes[1]) << 16)
+            | (UInt32(addrBytes[2]) << 8) | UInt32(addrBytes[3])
+        dst.sin_addr = in_addr(s_addr: ipVal.bigEndian)
+
+        for _ in 0..<waves {
+            if stop.isCancelled { return nil }
+            if let win = runOneWave(dst: dst, pkt: pkt, ifIndex: ifIndex,
+                                    count: socketsPerWave, duration: waveDuration, stop: stop) {
+                return win
+            }
+        }
+        return nil
+    }
+
+    private static func runOneWave(dst: sockaddr_in, pkt: Data, ifIndex: UInt32?,
+                                   count: Int, duration: TimeInterval, stop: AtomicStop) -> UInt16? {
+        var dstAddr = dst
+        var fds: [Int32] = []
+        fds.reserveCapacity(count)
+        defer { for fd in fds { Darwin.close(fd) } }
+
+        for _ in 0..<count {
+            let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            if fd < 0 { break }
+            var one: Int32 = 1
+            _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+            _ = setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, socklen_t(MemoryLayout<Int32>.size))
+            let flags = fcntl(fd, F_GETFL, 0)
+            if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+            if var idx = ifIndex, idx > 0 {
+                _ = setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &idx, socklen_t(MemoryLayout<UInt32>.size))
+            }
+            var local = sockaddr_in()
+            local.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            local.sin_family = sa_family_t(AF_INET)
+            local.sin_port = 0
+            local.sin_addr = in_addr(s_addr: INADDR_ANY)
+            let bound = withUnsafePointer(to: &local) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            if bound != 0 {
+                Darwin.close(fd)
+                continue
+            }
+            fds.append(fd)
+        }
+        guard !fds.isEmpty else { return nil }
+
+        let sendAll = {
+            pkt.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                withUnsafePointer(to: &dstAddr) { dptr in
+                    dptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        let saLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                        for fd in fds {
+                            _ = Darwin.sendto(fd, base, pkt.count, 0, sa, saLen)
+                        }
+                    }
+                }
+            }
+        }
+        sendAll()
+
+        var pfds = fds.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+        var buf = [UInt8](repeating: 0, count: 64)
+        let start = Date()
+        let deadline = start.addingTimeInterval(duration)
+        var resent = false
+
+        while !stop.isCancelled && Date() < deadline {
+            if !resent && Date().timeIntervalSince(start) >= 0.25 {
+                resent = true
+                sendAll()
+            }
+            for i in 0..<pfds.count { pfds[i].revents = 0 }
+            let n = pfds.withUnsafeMutableBufferPointer { bp in
+                Darwin.poll(bp.baseAddress, nfds_t(bp.count), 40)
+            }
+            if n <= 0 { continue }
+            for i in 0..<pfds.count where (pfds[i].revents & Int16(POLLIN)) != 0 {
+                let fd = pfds[i].fd
+                let got = Darwin.recv(fd, &buf, buf.count, 0)
+                if got == pkt.count && Data(buf[0..<got]) == pkt {
+                    var sin = sockaddr_in()
+                    var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+                    let ok = withUnsafeMutablePointer(to: &sin) { ptr in
+                        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                            Darwin.getsockname(fd, sa, &len)
+                        }
+                    }
+                    if ok == 0 {
+                        let localPort = UInt16(bigEndian: sin.sin_port)
+                        if localPort > 0 { return localPort }
+                    }
+                }
+            }
+        }
+        return nil
     }
 }

@@ -99,7 +99,7 @@ func TestSettingsAddCredential(t *testing.T) {
 	defer srv.Close()
 	s, tt := newShell(t)
 	tt.Frame()
-	tt.Click("模型")
+	tt.Click("模型服务")
 	tt.Frame()
 	// No connected services yet: the page goes straight to the list of
 	// services to add (the empty-state sentence was dropped in c894b82).
@@ -152,7 +152,7 @@ func TestSettingsAddKeylessGateway(t *testing.T) {
 	s, _ := newShell(t)
 	tt := ui.NewTester(s.View, 1100, 1100) // the custom form runs past 760
 	tt.Frame()
-	tt.Click("模型")
+	tt.Click("模型服务")
 	tt.Frame()
 	if err := tt.Click("DeepSeek"); err != nil {
 		t.Fatal(err)
@@ -232,13 +232,15 @@ func TestConversationFromRuntimeEvents(t *testing.T) {
 	if tk == nil {
 		t.Fatalf("no task for the session; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("do it") { // the title, from the first message
-		t.Errorf("task not listed: %v", tt.Texts())
-	}
-	if err := tt.Click("do it"); err != nil {
-		t.Fatal(err)
-	}
+	// The sidebar no longer lists sessions (IA v2): the task's own page
+	// opens on it, named by the first message.
+	s.mu.Lock()
+	s.openTask(v, sid)
+	s.mu.Unlock()
 	tt.Frame()
+	if !tt.HasText("do it") {
+		t.Errorf("the task is not named by its first message: %v", tt.Texts())
+	}
 	// The two calls are over and the reply came after them: they fold into
 	// one line, which opens on a click; each step in it says what it did.
 	if tt.HasText("运行命令") || !tt.HasText("写了 hello.txt，运行了 echo step 1") {
@@ -541,9 +543,9 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	v.tasks[sid].meta.Runtime = alrt.KindIndex
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("初始任务"); err != nil {
-		t.Fatal(err)
-	}
+	s.mu.Lock()
+	s.openTask(v, sid)
+	s.mu.Unlock()
 	tt.Frame()
 
 	// The running composer is the box and its send/stop alone: Enter queues,

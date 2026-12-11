@@ -13,19 +13,10 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// The 分工 rail beside a task's conversation: the subagents the task's
-// executor started, one card each, hung under the executor that started
-// them, with the task's pull request at their foot as what they made. A
-// task that started none keeps the pull request's own panel (prPanel), and
-// a window too narrow for two columns holds the rail in a button on the
-// title bar.
-
-const (
-	// fengongW is the rail's width, fengongConv the least room the
-	// conversation keeps beside it: narrower than both, the rail folds.
-	fengongW    float32 = 340
-	fengongConv float32 = 520
-)
+// The 分工 panel of the right column: the subagents the task's executor
+// started, one card each, hung under the executor that started them. A
+// task that started none has no panel. The pull request and the changes
+// are panels of their own beside it.
 
 // subagents are the calls that started a subagent, in the order they came.
 func subagents(tk *taskView) []*events.Entry {
@@ -162,69 +153,9 @@ func taskElapsed(tk *taskView) time.Duration {
 	return end.Sub(tk.meta.CreatedAt)
 }
 
-// fengongRoom reports whether the page has room for the conversation and the
-// rail side by side: the window's gutters, the sidebar and the sheet's own
-// edges take their room first.
-func fengongRoom(c *ui.Context) bool {
-	w, _ := c.Size()
-	return w-2*gutter-sideW-gutter >= fengongW+fengongConv
-}
-
-// fengongInline reports whether the 分工 rail shows beside the conversation.
-func (s *Shell) fengongInline(c *ui.Context, v *wsView, tk *taskView) bool {
-	return len(subagents(tk)) > 0 && s.homePanelShown(v) && fengongRoom(c)
-}
-
-// taskSide lays a task's page with what belongs beside its conversation: the
-// 分工 rail while it started subagents and the window has room for it, else
-// the panel of its pull request and the files it works in.
-func (s *Shell) taskSide(c *ui.Context, pal *palette, v *wsView, tk *taskView, body func()) {
-	s.refreshPR(v, tk)
-	agents := subagents(tk)
-	if len(agents) == 0 || !s.fengongInline(c, v, tk) {
-		s.taskRail(c, pal, v, tk, body)
-		return
-	}
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
-		ui.Column(c).Key("fengong").Width(fengongW).Shrink(0).MinHeight(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-			// 浏览全部文件 in the 改动 section shows the tree in this rail too,
-			// where the task rail has no room.
-			if tk.railFiles {
-				s.railFiles(c, pal, v, tk)
-				return
-			}
-			s.fengongBody(c, pal, v, tk, agents)
-		})
-	})
-}
-
-// fengongButton is the title bar's way into the rail while the window has no
-// room for it: 分工 N opens the rail over the page.
-func (s *Shell) fengongButton(c *ui.Context, pal *palette, v *wsView, tk *taskView, agents []*events.Entry) {
-	label := fmt.Sprintf("分工 %d", len(agents))
-	chip := chipButton(c, pal, "fengong-open", label, tk.fengongFloat).Gap(6)
-	chip.Label(label)
-	chip.Children(func() {
-		ui.Icon(c, icBranch).Size(12, 12).TextColor(c.Theme().TextMuted)
-		ui.Text(c, label).FontSize(12).FontWeight(500).SingleLine()
-	})
-	if chip.Clicked() {
-		tk.fengongFloat = !tk.fengongFloat
-	}
-	ui.PopoverBase(c, chip, &tk.fengongFloat, func(panel ui.Element) {
-		_, h := c.Size()
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).Width(fengongW).Clip())
-		ui.Column(c).Key("fengong-float").Height(max(320, min(560, h-160))).Children(func() {
-			s.fengongBody(c, pal, v, tk, agents)
-		})
-	})
-}
-
-// fengongBody is the rail's content: what the subagents are doing, counted
-// and barred at its head, the tree of them under the executor, and the pull
-// request at its foot.
-func (s *Shell) fengongBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, agents []*events.Entry) {
+// fengongHead is the panel's head: what the subagents are doing, counted
+// and barred.
+func (s *Shell) fengongHead(c *ui.Context, pal *palette, v *wsView, agents []*events.Entry) {
 	states := make([]mark, len(agents))
 	run, wait, done := 0, 0, 0
 	for i, e := range agents {
@@ -239,37 +170,17 @@ func (s *Shell) fengongBody(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			done++
 		}
 	}
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).Padding(14, 16, 10).Gap(10).Shrink(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "分工").FontSize(13).FontWeight(600)
-				ui.Spacer(c)
-				ui.Text(c, fmt.Sprintf("%d 在跑 · %d 等你 · %d 完成", run, wait, done)).
-					FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
-			})
-			ui.Row(c).Gap(3).Height(5).Children(func() {
-				for _, m := range states {
-					ui.Box(c).Height(5).Radius(2.5).Grow(1).Background(fengongInk(c, pal, m))
-				}
-			})
+	ui.Column(c).Padding(14, 16, 10).Gap(10).Shrink(0).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "分工").FontSize(13).FontWeight(600)
+			ui.Spacer(c)
+			ui.Text(c, fmt.Sprintf("%d 在跑 · %d 等你 · %d 完成", run, wait, done)).
+				FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
 		})
-		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Scroll(c).Children(func() {
-				ui.Column(c).Padding(2, 16, 16).Children(func() {
-					s.fengongRoot(c, pal, v, tk)
-					s.fengongKids(c, pal, v, tk, agents)
-				})
-			})
-		})
-		if prShown(tk) {
-			ui.Column(c).Key("fengong-pr").Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-				s.prCard(c, pal, v, tk)
-			})
-		}
-		// The changes stay reachable while the 分工 rail takes the side, and so
-		// does the tree: a task that changed nothing yet keeps the way to it.
-		ui.Column(c).Key("fengong-changes").Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			railSection(c, pal, func() { s.railChanges(c, pal, v, tk) })
+		ui.Row(c).Gap(3).Height(5).Children(func() {
+			for _, m := range states {
+				ui.Box(c).Height(5).Radius(2.5).Grow(1).Background(fengongInk(c, pal, m))
+			}
 		})
 	})
 }
@@ -404,19 +315,14 @@ func (s *Shell) fengongOpen(c *ui.Context, v *wsView, tk *taskView, key string) 
 	s.fengongShow(c, v, tk, key)
 }
 
-// fengongShow opens a subagent's card on the rail, whatever it was, and
-// brings it into view: the way to it from a request the subagent makes. The
-// rail opens over the page when the window has no room for it beside the
-// conversation.
+// fengongShow opens a subagent's card in the 分工 panel, whatever it was,
+// and brings it into view: the way to it from a request the subagent makes.
 func (s *Shell) fengongShow(c *ui.Context, v *wsView, tk *taskView, key string) {
 	if tk.fengong == nil {
 		tk.fengong = map[string]bool{}
 	}
 	tk.fengong[key] = true
 	tk.fengongReveal = key
-	if !s.fengongInline(c, v, tk) {
-		tk.fengongFloat = true
-	}
 }
 
 // agentSource is a request's provenance when a subagent made it: the task

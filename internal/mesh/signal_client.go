@@ -357,7 +357,7 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 		return
 	}
 	defer release()
-	_, targets, err := keys.open(sealOffer, offer.SID, offer.Sealed, time.Now())
+	remote, targets, err := keys.open(sealOffer, offer.SID, offer.Sealed, time.Now())
 	if err != nil {
 		return
 	}
@@ -367,19 +367,27 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 	}
 	mapped, nat := run.sock.natProbe(ctx, m.stunServer())
 	addrs := run.sock.candidates(mapped)
-	log.Printf("mesh punch: answering a punch request: NAT %s, STUN %s, %d addresses", natOrUnknown(nat), map[bool]string{true: "answered", false: "no answer"}[mapped.IsValid()], len(addrs))
+	log.Printf("mesh punch: answering a punch request: NAT %s, peer NAT %s, STUN %s, %d addresses", natOrUnknown(nat), natOrUnknown(remote.NAT), map[bool]string{true: "answered", false: "no answer"}[mapped.IsValid()], len(addrs))
 	sealed, err := keys.seal(sealAnswer, offer.SID, candidateList{
 		V: signalVersion, TS: time.Now().Unix(), Addrs: addrs, NAT: nat,
 	}, nil)
 	if err != nil {
 		return
 	}
-	if err := ws.send(sigMsg{T: "answer", SID: offer.SID, Sealed: sealed}); err != nil {
-		return
-	}
 	t := newPunchTargets(targets)
 	stop := run.sock.watchProbes(offer.SID, t)
 	defer stop()
+	// Open this side's NAT pinhole before the answer reaches the dialer,
+	// so its first QUIC Initial is not dropped by a restricted-cone NAT.
+	run.sock.sendProbeOnce(offer.SID, t)
+	if err := ws.send(sigMsg{T: "answer", SID: offer.SID, Sealed: sealed}); err != nil {
+		return
+	}
+	if remote.NAT == natSymmetric || remote.NAT == natUnknown {
+		sprayCtx, sprayCancel := context.WithCancel(ctx)
+		defer sprayCancel()
+		go run.sock.spraySymmetric(sprayCtx, offer.SID, targets)
+	}
 	run.sock.sendProbes(ctx, offer.SID, t)
 }
 

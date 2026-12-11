@@ -251,8 +251,8 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
-	// Both sides stand open: the sidebar and the task's rail.
-	if !tt.HasText("新任务") || !tt.HasText("改动") {
+	// Both sides stand open: the sidebar's 待处理 and the right column.
+	if !tt.HasText("待处理") || !tt.HasText("收起右栏") {
 		t.Fatalf("the sidebar or the rail is not open; texts: %v", tt.Texts())
 	}
 	before, ok := tt.Find(cmd)
@@ -328,26 +328,22 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 		&events.Entry{Key: "w1", Kind: events.Tool, ToolName: "write", Args: `{"file_path":` + quote(filepath.Join(dir, "notes.md")) + `,"content":"one\n"}`, Result: "ok", Done: true})
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("分工") {
-		t.Fatalf("no 分工 rail; texts: %v", tt.Texts())
+	// v2 has no 分工 tab: subagents live in the conversation.
+	if tt.HasText("分工") {
+		t.Fatalf("a 分工 tab is back; texts: %v", tt.Texts())
 	}
+	// The changes are a panel of their own; its way into the tree opens the
+	// 文件 panel beside it.
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	for _, want := range []string{"浏览全部文件", "查看全部改动"} {
 		if !tt.HasText(want) {
-			t.Fatalf("no %q beside the 分工 rail; texts: %v", want, tt.Texts())
+			t.Fatalf("no %q in the 改动 panel; texts: %v", want, tt.Texts())
 		}
 	}
-	if err := tt.Click("浏览全部文件"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("← 任务摘要") {
-		t.Fatalf("the file tree did not open in the rail; texts: %v", tt.Texts())
-	}
-	if err := tt.Click("← 任务摘要"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("rail:" + filepath.Join(dir, "notes.md")); err != nil {
+	if err := tt.Click("rail:notes.md"); err != nil {
 		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
 	}
 	// The diff loads, with notes.md's own change, and it is in view.
@@ -362,7 +358,7 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 	if line.Y < 0 || line.Y > 900 {
 		t.Fatalf("the diff did not open at the file: its change is at y=%v", line.Y)
 	}
-	if v.filePreview != nil {
+	if s.previewOf(v) != nil {
 		t.Fatalf("the row opened the file, not its diff")
 	}
 }
@@ -384,12 +380,16 @@ func TestReviewChangeRowWithoutADiffOpensTheFile(t *testing.T) {
 	r.status(s, "idle")
 	openPage(s, v, "chat-inplace")
 	tt.Frame()
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if err := tt.Click("rail:notes.md"); err != nil {
 		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
 	}
-	until(t, tt, s, func() bool { return v.filePreview != nil })
-	if v.filePreview.path != filepath.Join(dir, "notes.md") {
-		t.Fatalf("the row opened %q", v.filePreview.path)
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil })
+	if s.previewOf(v).path != filepath.Join(dir, "notes.md") {
+		t.Fatalf("the row opened %q", s.previewOf(v).path)
 	}
 	if s.diff != nil {
 		t.Fatalf("a diff opened for a task with none")
@@ -406,18 +406,16 @@ func TestReviewNoChangesKeepsTheTree(t *testing.T) {
 		{"sub-b", "看看这些文件"},
 	}, true)
 	tt.Frame()
-	if !tt.HasText("分工") {
-		t.Fatalf("no 分工 rail; texts: %v", tt.Texts())
-	}
 	if tt.HasText("查看全部改动") {
 		t.Fatalf("a way into a diff the task has none of; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("浏览全部文件"); err != nil {
+	// 文件 is the way to its tree.
+	if err := tt.Click("文件"); err != nil {
 		t.Fatalf("no way to the tree: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("← 任务摘要") {
-		t.Fatalf("the file tree did not open in the rail; texts: %v", tt.Texts())
+	if st := s.sideOf(v); !st.treeOn {
+		t.Fatalf("the file tree did not open in the column; texts: %v", tt.Texts())
 	}
 }
 
@@ -520,6 +518,10 @@ func TestReviewRailNamesItsForge(t *testing.T) {
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return v.tasks["chat-forge"].pr.pr != nil })
 	tt.Frame()
+	if err := tt.Click("拉取请求"); err != nil {
+		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if !tt.HasText("在 Gitea 打开") {
 		t.Fatalf("the way out does not name the forge; texts: %v", tt.Texts())
 	}
@@ -540,7 +542,7 @@ func TestReviewOrgFootKeepsItsModel(t *testing.T) {
 	s.mu.Unlock()
 	openPage(s, v, "chat-org")
 	tt.Frame()
-	if tt.HasText("deepseek-v4-pro") || tt.HasText("上下文") {
+	if tt.HasText("deepseek-v4-pro") {
 		t.Fatalf("an org task shows the personal default model; texts: %v", tt.Texts())
 	}
 }
@@ -562,11 +564,8 @@ func TestReviewOrgRailKeepsItsModel(t *testing.T) {
 		{"sub-org", "改 build.sh 的路径解析"},
 	}, true)
 	tt.Frame()
-	if !tt.HasText("分工") {
-		t.Fatalf("no 分工 rail; texts: %v", tt.Texts())
-	}
 	if tt.HasText("deepseek-v4-pro") {
-		t.Fatalf("an org workspace's rail names the personal model; texts: %v", tt.Texts())
+		t.Fatalf("an org workspace names the personal model; texts: %v", tt.Texts())
 	}
 }
 
@@ -586,12 +585,31 @@ func TestReviewWaitingCommandIsNotBackground(t *testing.T) {
 		CallID: "b1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	tt.Frame()
-	if tt.HasText("后台") {
+	// A command that waits on the user is not one running in the background.
+	if err := tt.Click("打开"); err != nil {
+		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if tt.HasText("个运行中") {
 		t.Fatalf("a command waiting on the user is listed in 后台; texts: %v", tt.Texts())
 	}
 	r.tool(s, "c1", "exec_command", `{"command":"sleep 30"}`, "", false)
+	// Time moves on the window's clock: past bgMinAge the command counts.
+	s.mu.Lock()
+	base := time.Now()
+	now := base
+	s.clock = func() time.Time { return now }
+	tk := v.tasks["chat-bg-wait"]
+	tk.stepAt = map[string]time.Time{}
+	for _, e := range tk.session.Entries {
+		if e.Busy() {
+			tk.stepAt[e.Key] = base
+		}
+	}
+	now = base.Add(2 * time.Second)
+	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("后台") {
+	if !tt.HasText("后台任务 · 1 个运行中") {
 		t.Fatalf("exec_command is not a command in 后台; texts: %v", tt.Texts())
 	}
 }
@@ -608,12 +626,29 @@ func TestReviewBackgroundIsCommands(t *testing.T) {
 	openPage(s, v, "chat-bg")
 	r.tool(s, "r1", "read", `{"file_path":"data.csv"}`, "", false)
 	tt.Frame()
-	if tt.HasText("后台") {
+	if err := tt.Click("打开"); err != nil {
+		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if tt.HasText("个运行中") {
 		t.Fatalf("a read is listed in 后台; texts: %v", tt.Texts())
 	}
 	r.tool(s, "b1", "bash", `{"command":"sleep 30"}`, "", false)
+	s.mu.Lock()
+	base := time.Now()
+	now := base
+	s.clock = func() time.Time { return now }
+	tk := v.tasks["chat-bg"]
+	tk.stepAt = map[string]time.Time{}
+	for _, e := range tk.session.Entries {
+		if e.Busy() {
+			tk.stepAt[e.Key] = base
+		}
+	}
+	now = base.Add(2 * time.Second)
+	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("后台") {
+	if !tt.HasText("后台任务 · 1 个运行中") {
 		t.Fatalf("a running command is not in 后台; texts: %v", tt.Texts())
 	}
 }

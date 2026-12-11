@@ -62,7 +62,11 @@ func TestPluginInboxConversation(t *testing.T) {
 	s, tt := newShell(t)
 	f := withPlugin(s, "inbox", "settings_page")
 	tt.Frame()
-	// A plugin holding inbox gets a conversation view in the sidebar.
+	// A plugin holding inbox gets a conversation view under 更多.
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("no 更多 group: %v (%v)", err, tt.Texts())
+	}
+	tt.Frame()
 	if err := tt.Click("daily"); err != nil {
 		t.Fatalf("no sidebar entry: %v (%v)", err, tt.Texts())
 	}
@@ -129,6 +133,10 @@ func TestPluginSettingsPage(t *testing.T) {
 		{"id":"test","type":"button","label":"测试连接"}]}]}`
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "main", Type: "settings_page", Raw: json.RawMessage(page)})
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "nav", Type: "sidebar_item", Raw: json.RawMessage(`{"id":"nav","type":"sidebar_item","title":"日常"}`)})
+	tt.Frame()
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("no 更多 group: %v (%v)", err, tt.Texts())
+	}
 	tt.Frame()
 	if err := tt.Click("日常"); err != nil {
 		t.Fatalf("sidebar item: %v (%v)", err, tt.Texts())
@@ -278,4 +286,23 @@ func TestBackgroundHook(t *testing.T) {
 	if fmt.Sprint(got) != "[true false]" {
 		t.Errorf("background changes %v", got)
 	}
+}
+
+// An alcove:// link for a plugin brings the window forward on that
+// plugin's page; one for a plugin that is not installed changes nothing.
+func TestOpenPluginFromLink(t *testing.T) {
+	s, tt := newShell(t)
+	withPlugin(s, "settings_page", "deep_link")
+	tt.Frame()
+	raised := 0
+	s.OpenPlugin("@precinct/nope", func() { raised++ })
+	until(t, tt, s, func() bool { return raised == 1 })
+	s.mu.Lock()
+	page := s.page
+	s.mu.Unlock()
+	if page == pagePlugin+"@precinct/nope" {
+		t.Fatal("opened the page of a plugin that is not installed")
+	}
+	s.OpenPlugin("@precinct/daily", func() { raised++ })
+	until(t, tt, s, func() bool { return raised == 2 && s.page == pagePlugin+"@precinct/daily" })
 }

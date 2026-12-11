@@ -7,7 +7,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 )
 
 // Alcove's mark in the Precinct series: a niche in the wall, an arch
@@ -32,18 +33,13 @@ func alcoveMark(c *ui.Context, pal *palette, size float32) {
 	})
 }
 
-// maxTreeTasks is how many tasks a workspace lists before 显示更多; tasks
-// that run or wait on the user, and the one shown, are always listed.
-const maxTreeTasks = 5
-
-// sidebar is the left pane: the wordmark and a new task, what waits on
-// you, the plugins' own entries (the market, their conversations) and the
-// assistants (plugins with a picture and a conversation view), every
-// workspace with its tasks as a tree, 最近会话 (the tasks outside a
-// project), and the way to the settings (the installed plugins among them).
+// sidebar is the left pane (IA v2): the wordmark and the device it runs on,
+// Index's card, the way to 待处理 (the red number), 任务 and 更多 (the pages
+// besides them), the bots as contacts with what each is doing, and the
+// settings at the foot. Sessions and workspaces are not listed here: a
+// task is opened from 任务, and a bot's own work from its page.
 func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	v := s.view(s.curWS)
 	if bar := c.TitleBar(); bar.Height > gutter {
 		// The window's buttons sit here.
 		ui.Row(c).Height(bar.Height - gutter).Shrink(0).DragWindow()
@@ -56,24 +52,17 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			ui.Text(c, "Alcove").Font(pal.display).FontSize(20).FontWeight(600).LetterSpacing(0.2)
 		})
 		s.deviceSwitcher(c, pal)
-		ui.Box(c).Height(4)
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			if v != nil && s.newTaskButton(c, pal) {
-				s.newTask(v.ws.ID)
-			}
-			if s.searchButton(c, pal) {
-				s.openPalette()
-			}
-		})
 		ui.Box(c).Height(8)
-		n := s.waitingTotal()
-		if hintRow(c, pal, "waiting", "等你处理", "1", s.page == PageWaiting, func() {
+		s.indexCard(c, pal)
+		ui.Box(c).Height(6)
+		n := s.inboxCount()
+		if hintRow(c, pal, "waiting", "待处理", "1", s.page == PageWaiting, func() {
 			ic := ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
 			if n > 0 {
-				ic.TextColor(pal.waiting)
+				ic.TextColor(t.Danger)
 			}
-			ui.Text(c, "等你处理").FontSize(13).Grow(1)
-			countTag(c, pal.waiting, n)
+			ui.Text(c, "待处理").FontSize(13).Grow(1)
+			countTag(c, t.Danger, n)
 		}) {
 			s.page = PageWaiting
 		}
@@ -83,27 +72,11 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}) {
 			s.page = PageTasks
 		}
-		for _, n := range s.pluginNav() {
-			unread := 0
-			if p, ok := strings.CutPrefix(n.page, pageInbox); ok {
-				unread = s.unread(p)
-			}
-			if listRow(c, pal, n.page, n.title, s.page == n.page, func() {
-				ui.Icon(c, n.icon).Size(15, 15).TextColor(t.TextMuted)
-				ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-				unreadTag(c, pal, unread)
-			}) {
-				s.page = n.page
-			}
-		}
+		s.moreGroup(c, pal)
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(0, 10, 12).Gap(1).Children(func() {
-			// The contacts scroll with the workspaces: imported and
-			// paired bots can be many.
-			s.assistantSection(c, pal)
-			s.workspaceTree(c, pal)
-			s.recentList(c, pal)
+			s.botSection(c, pal)
 		})
 	})
 	ui.Column(c).Padding(6, 10, 10).Gap(1).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
@@ -142,79 +115,200 @@ func (s *Shell) underSettings() bool {
 	return true
 }
 
-// newTaskButton is the sidebar's 新任务, a new task in the workspace new
-// tasks go to: a flat fill of ink, as the other buttons, with its shortcut
-// at its end.
-func (s *Shell) newTaskButton(c *ui.Context, pal *palette) bool {
+// indexCard is Index herself, at the head of the sidebar: her picture, what
+// she is doing, and when she last answered; a click opens her conversation.
+func (s *Shell) indexCard(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	b := ui.Row(c).Key("new").Height(36).Grow(1).Padding(0, 10).Gap(9).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().Label("新任务").Tooltip(withKey("新任务", "N")).Transition(fade)
-	switch {
-	case b.Pressed():
-		b.Background(pal.btnPress)
-	case b.Hovered():
-		b.Background(pal.btnHover)
-	default:
-		b.Background(pal.btn)
+	running, waiting := s.indexWork()
+	page := s.indexPage()
+	card := cardBox(c, pal, cardClick).Key("index-card").Padding(8, 10).Gap(10)
+	if page != "" && s.page == page {
+		card.Border(1, t.Accent.Alpha(0.45))
 	}
-	b.Children(func() {
-		ui.Icon(c, icCompose).Size(15, 15).TextColor(t.Accent)
-		ui.Text(c, "新任务").FontSize(13).FontWeight(600).Grow(1)
-		ui.Text(c, keyHint("N", false)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).Shrink(0)
+	card.Children(func() {
+		avatar(c, s.indexFace(), 26)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, s.agentName()).FontSize(13).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
+				if waiting > 0 {
+					countTag(c, pal.waiting, waiting)
+				}
+				ui.Spacer(c)
+				if at, ok := s.indexLastReply(); ok && at.After(startOfDay(time.Now())) {
+					ui.Text(c, at.Local().Format("15:04")).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+				}
+			})
+			ui.Text(c, indexState(running, waiting)).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+		})
 	})
-	return b.Clicked()
+	if card.Clicked() {
+		s.openIndex()
+	}
 }
 
-// searchButton is the square beside 新任务 that opens the command palette:
-// every task, workspace and page by typing.
-func (s *Shell) searchButton(c *ui.Context, pal *palette) bool {
-	t := c.Theme()
-	b := ui.Row(c).Key("search").Size(36, 36).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().
-		Label("搜索和指令").Tooltip(withKey("搜索任务、工作区和指令", "K")).Transition(fade)
+// indexState is what Index is doing, in a few words under her name.
+func indexState(running, waiting int) string {
 	switch {
-	case b.Pressed():
-		b.Background(pal.btnPress)
-	case b.Hovered():
-		b.Background(pal.btnHover)
-	default:
-		b.Background(pal.btn)
+	case waiting > 0:
+		return fmt.Sprintf("有 %d 件事等你", waiting)
+	case running > 0:
+		return fmt.Sprintf("在忙 · %d 个任务", running)
 	}
-	b.Children(func() { ui.Icon(c, icSearch).Size(15, 15).TextColor(t.TextMuted) })
-	return b.Clicked()
+	return "在线 · 说一句就开始"
 }
 
-// workspaceTree lists the projects, each with its tasks under it while it
-// is open: a project opens on its own while it is the one tasks go to, or
-// while one of its tasks runs or waits on the user.
-func (s *Shell) workspaceTree(c *ui.Context, pal *palette) {
-	if sectionHead(c, pal, "工作区", icPlus, "添加工作区…") {
-		s.createWorkspace()
+// indexPage is her conversation's page: her own view when her assistant
+// plugin is here, "" when she has none.
+func (s *Shell) indexPage() string {
+	if p := s.assistantPlugin(); p != "" {
+		return pageInbox + p
 	}
-	ps := s.projects()
-	if len(ps) == 0 {
-		if navRow(c, pal, "add-ws", icFolder, "添加工作区…", false) {
-			s.createWorkspace()
-		}
+	return ""
+}
+
+// indexFace is her picture: her assistant plugin's, else her stone.
+func (s *Shell) indexFace() *ui.Bitmap {
+	if b := s.face(s.assistantPlugin()); b != nil {
+		return b
+	}
+	return indexAvatar()
+}
+
+// openIndex opens her conversation: her own view when her assistant plugin
+// is here, else her card's page (her contact, which nothing is sent to).
+func (s *Shell) openIndex() {
+	if p := s.indexPage(); p != "" {
+		s.page = p
 		return
 	}
-	for _, w := range ps {
-		if v := s.view(w.ID); v != nil {
-			s.workspaceRow(c, pal, v)
+	for _, ct := range s.bots.contacts {
+		if ct.ID == bots.IndexID {
+			s.openBot(ct)
+			return
 		}
 	}
 }
 
-// activity counts a workspace's tasks at work and those waiting on the
-// user.
-func activity(v *wsView) (running, waiting int) {
-	for _, tk := range v.tasks {
-		switch {
-		case v.waiting(tk):
-			waiting++
-		case tk.session.Running() || tk.starting:
-			running++
+// indexLastReply is when Index last answered in her conversation.
+func (s *Shell) indexLastReply() (time.Time, bool) {
+	p := s.assistantPlugin()
+	if p == "" {
+		return time.Time{}, false
+	}
+	ch := s.chats[p]
+	if ch == nil {
+		return time.Time{}, false
+	}
+	var at time.Time
+	for _, e := range ch.entries {
+		if e.out != nil && e.out.ts.After(at) {
+			at = e.out.ts
+		}
+		if e.item != nil {
+			if ts, err := time.Parse(time.RFC3339, e.item.TS); err == nil && ts.After(at) {
+				at = ts
+			}
 		}
 	}
-	return running, waiting
+	return at, !at.IsZero()
+}
+
+// moreGroup is 更多: the pages besides 待处理 and 任务, folded away until
+// asked for.
+func (s *Shell) moreGroup(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	open := s.moreOpen
+	r := ui.Row(c).Key("more").Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label("更多").Transition(fade)
+	switch {
+	case open:
+		r.Background(pal.selected)
+	case r.Hovered():
+		r.Background(pal.hover)
+	}
+	r.Children(func() {
+		ui.Icon(c, icMore).Size(15, 15).TextColor(t.TextMuted)
+		ui.Text(c, "更多").FontSize(13).Grow(1)
+		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
+		target := float32(-90)
+		if open {
+			target = 0
+		}
+		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+	})
+	if r.Clicked() {
+		s.moreOpen = !open
+	}
+	if !open {
+		return
+	}
+	for _, m := range s.morePages() {
+		sel := s.page == m.page || m.here != nil && m.here()
+		if listRow(c, pal, "more:"+m.key, m.title, sel, func() {
+			ic := m.ic
+			if ic == nil {
+				ic = icChat
+			}
+			ui.Row(c).Width(15).Shrink(0)
+			ui.Text(c, m.title).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
+			if m.aside != nil {
+				m.aside()
+			}
+		}) {
+			m.open()
+		}
+	}
+}
+
+// morePage is one page under 更多.
+type morePage struct {
+	key, title string
+	ic         *ui.SVG
+	page       string      // the page a click shows, "" when open does the work
+	open       func()      // what a click does
+	here       func() bool // whether the page shown is this one, when it is not its id
+	aside      func()      // drawn at the row's end
+}
+
+// morePages are the pages under 更多, in the order of the structure
+// (ia-v2 §全局): 技能, MCP, 自动化, 插件市场, then the plugins' own pages.
+func (s *Shell) morePages() []morePage {
+	out := []morePage{
+		{key: pageSkills, title: "技能", ic: icSparkle, open: s.openSkills},
+		{key: pageMCP, title: "MCP", ic: icPuzzle, open: s.openMCP},
+		{key: "automations", title: "自动化", ic: icClock, page: PageAutomations, open: s.openAutomationsPage},
+		{key: "market", title: "插件市场", ic: icPuzzle, open: s.openPlugins},
+	}
+	for _, n := range s.pluginNav() {
+		n := n
+		out = append(out, morePage{key: n.page, title: n.title, ic: n.icon, open: func() { s.page = n.page }})
+	}
+	return out
+}
+
+// botSection is the bots, as contacts: each with its picture, its latest
+// news and when that was; its own waiting work is the number beside its
+// name. 新 bot and 搜索 sit in the section's head.
+func (s *Shell) botSection(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	clicked := false
+	ui.Row(c).Height(30).Padding(10, 4, 0, 8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "Bot").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
+		if smallIconButton(c, pal, icSearch, "搜索").Clicked() {
+			clicked = true
+		}
+		if _, ok := s.maker(); ok {
+			if smallIconButton(c, pal, icPlus, "新 bot").Clicked() {
+				clicked = true
+				s.newBot()
+			}
+		}
+	})
+	if clicked {
+		s.openPalette()
+	}
+	for _, ct := range s.otherContacts() {
+		s.botRow(c, pal, ct)
+	}
 }
 
 // indexWork counts Index's own work: the tasks she runs that are at work,
@@ -236,350 +330,66 @@ func (s *Shell) indexWork() (running, waiting int) {
 	return running, waiting
 }
 
-// treeOpen reports whether a workspace lists its tasks.
-func (s *Shell) treeOpen(v *wsView) bool {
-	if open, ok := s.wsOpen[v.ws.ID]; ok {
-		return open
-	}
-	running, waiting := activity(v)
-	return v.ws.ID == s.curProj || running+waiting > 0
-}
-
-// workspaceRow is one project and, open, its tasks. A click opens its home;
-// on its home, a click folds it.
-func (s *Shell) workspaceRow(c *ui.Context, pal *palette, v *wsView) {
-	t := c.Theme()
-	open := s.treeOpen(v)
-	home := s.page == pageWS+v.ws.ID && v.current == ""
-	running, waiting := activity(v)
-	if listRow(c, pal, "ws:"+v.ws.ID, v.ws.Name, home, func() {
-		wsTile(c, pal, initial(v.ws.Name), 20)
-		ui.Text(c, v.ws.Name).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
-		if v.ws.OwnerName() != workspace.Personal {
-			tag(c, pal, "组织")
-		}
-		ui.Spacer(c)
-		if !v.ws.Missing() {
-			s.workspacePlus(c, pal, v)
-		}
-		switch {
-		case v.ws.Missing():
-			ui.Icon(c, icAlert).Size(13, 13).TextColor(t.Danger)
-		case waiting > 0:
-			countTag(c, pal.waiting, waiting)
-		case running > 0 && !open:
-			stateMark(c, pal, markRun)
-		}
-		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
-		target := float32(0)
-		if !open {
-			target = -90
-		}
-		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-	}) {
-		if s.wsOpen == nil {
-			s.wsOpen = map[string]bool{}
-		}
-		if home {
-			s.wsOpen[v.ws.ID] = !open
-		} else {
-			s.wsOpen[v.ws.ID] = true
-			s.newTask(v.ws.ID)
-		}
-	}
-	if !open {
-		return
-	}
-	ui.Column(c).Key("tasks:"+v.ws.ID).Gap(1).Padding(0, 0, 4).Children(func() {
-		if v.ws.Missing() {
-			ui.Text(c, "文件夹不在了："+shortDir(v.ws.Dir)).FontSize(12).TextColor(t.Danger).Padding(4, 8, 4, 38)
-		}
-		list := ordered(v)
-		if len(list) == 0 {
-			ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8, 6, 38)
-			return
-		}
-		shown, more := s.treeTasks(v, list)
-		for _, tk := range shown {
-			s.taskRow(c, pal, v, tk)
-		}
-		switch {
-		case more > 0:
-			if moreRow(c, pal, "more:"+v.ws.ID, fmt.Sprintf("显示更多（%d）", more)) {
-				s.showAll(v.ws.ID, true)
-			}
-		case s.wsAll[v.ws.ID] && len(list) > maxTreeTasks:
-			if moreRow(c, pal, "less:"+v.ws.ID, "收起") {
-				s.showAll(v.ws.ID, false)
-			}
-		}
-	})
-}
-
-func (s *Shell) showAll(id string, all bool) {
-	if s.wsAll == nil {
-		s.wsAll = map[string]bool{}
-	}
-	s.wsAll[id] = all
-}
-
-// treeTasks picks the tasks a workspace lists: those at work or waiting on
-// the user first, then the most recent, up to maxTreeTasks unless all are
-// asked for; the task shown is always among them. more is how many are
-// left out.
-func (s *Shell) treeTasks(v *wsView, list []*taskView) (shown []*taskView, more int) {
-	var active, rest []*taskView
-	for _, tk := range list {
-		if tk.meta.Pinned || tk.session.Running() || tk.starting || v.waiting(tk) {
-			active = append(active, tk)
-		} else {
-			rest = append(rest, tk)
-		}
-	}
-	shown = active
-	for _, tk := range rest {
-		if s.wsAll[v.ws.ID] || len(shown) < maxTreeTasks || tk.meta.ID == v.current && s.page == pageWS+v.ws.ID {
-			shown = append(shown, tk)
-		} else {
-			more++
-		}
-	}
-	return shown, more
-}
-
-// moreRow is a quiet row that unfolds or folds a list.
-func moreRow(c *ui.Context, pal *palette, key, label string) bool {
-	r := ui.Row(c).Key(key).Height(26).Padding(0, 8, 0, 38).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
-	col := pal.subtle
-	if r.Hovered() {
-		r.Background(pal.hover)
-		col = c.Theme().TextMuted
-	}
-	r.Children(func() { ui.Text(c, label).FontSize(12).TextColor(col) })
-	return r.Clicked()
-}
-
-// recentList is 最近会话: the conversations outside a project, in the
-// default folder.
-func (s *Shell) recentList(c *ui.Context, pal *palette) {
-	sv := s.view(s.scratchID)
-	if sv == nil {
-		return
-	}
-	recent := ordered(sv)
-	ui.Box(c).Height(8)
-	action := ""
-	if len(recent) > 0 {
-		action = "新会话"
-	}
-	if sectionHead(c, pal, "最近会话", icCompose, action) {
-		s.newTask(s.scratchID)
-	}
-	// With a project chosen, 新任务 goes there: this is the way back to the
-	// default folder before it has a conversation.
-	if len(recent) == 0 {
-		if navRow(c, pal, "new-scratch", icCompose, "新会话", s.page == pageWS+s.scratchID && sv.current == "") {
-			s.newTask(s.scratchID)
-		}
-		return
-	}
-	shown, more := s.treeTasks(sv, recent)
-	for _, tk := range shown {
-		s.taskRow(c, pal, sv, tk)
-	}
+// botRow is one bot in the sidebar: its picture, its name (and how many of
+// its cards wait on the user), when it last said something, and a line of
+// what that was.
+func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
+	page := botPage(ct.Home, ct.ID)
+	waiting, running := s.botWork(ct)
+	r := ui.Row(c).Key(page).Padding(7, 8).Gap(9).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Transition(fade)
 	switch {
-	case more > 0:
-		if moreRow(c, pal, "more:"+sv.ws.ID, fmt.Sprintf("显示更多（%d）", more)) {
-			s.showAll(sv.ws.ID, true)
-		}
-	case s.wsAll[sv.ws.ID] && len(recent) > maxTreeTasks:
-		if moreRow(c, pal, "less:"+sv.ws.ID, "收起") {
-			s.showAll(sv.ws.ID, false)
-		}
-	}
-}
-
-// taskRow is one task in the tree: how it is going, its title, and when it
-// last moved (or that it waits on the user).
-func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	t := c.Theme()
-	sel := s.page == pageWS+v.ws.ID && v.current == tk.meta.ID
-	title := taskTitle(tk)
-	waiting := v.waiting(tk)
-	running := tk.session.Running() || tk.starting
-	renaming := s.renamingWS == v.ws.ID && s.renamingID == tk.meta.ID
-	r := ui.Row(c).Key(tk.meta.ID).Height(30).Padding(0, 8, 0, 18).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
-	switch {
-	case sel:
+	case s.page == page:
 		r.Background(pal.selected)
 	case r.Hovered():
 		r.Background(pal.hover)
 	}
 	r.Children(func() {
-		s.taskGlyph(c, pal, v, tk)
-		if renaming {
-			in := ui.TextInput(c, &s.renameDraft).Height(24).Grow(1).MinWidth(0).Label("重命名会话")
-			if s.renameFocus {
-				in.AutoFocus()
-				s.renameFocus = false
-			}
-			switch {
-			case in.Submitted():
-				s.renameTask(v, tk, s.renameDraft)
-				s.renamingWS, s.renamingID = "", ""
-			case in.Shortcut(0, ui.KeyEscape):
-				s.renamingWS, s.renamingID = "", ""
-			}
-			return
-		}
-		txt := ui.Text(c, title).FontSize(13).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-		if tk.meta.Unread {
-			txt.FontWeight(600)
-		} else if !sel {
-			txt.TextColor(t.Text.Alpha(0.86))
-		}
-		if s.readOnly(tk) {
-			tag(c, pal, wordReadOnly)
-		}
-		if tk.meta.Pinned {
-			ui.Icon(c, icPin).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-		}
-		if tk.meta.Unread {
-			ui.Box(c).Size(6, 6).Radius(3).Background(pal.running).Shrink(0)
-		}
-		logo := s.localAgent(tk) != ""
-		switch {
-		case waiting:
-			ui.Text(c, v.waitingStatus(tk).word).FontSize(11).FontWeight(500).TextColor(pal.waiting).Shrink(0)
-		case running && logo:
-			// The logo holds the glyph's place: the state goes here.
-			stateMark(c, pal, markRun)
-		case running:
-		case logo && (tk.err != "" || endedShort(tk.session) != nil && endedShort(tk.session).IsError):
-			stateMark(c, pal, markFail)
-		default:
-			ui.Text(c, when(tk.meta.UpdatedAt)).FontSize(11).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
-		}
-	})
-	if !renaming {
-		r.PopoverMenu(func(m *ui.Menu) {
-			s.taskContextMenu(m, v, tk, sel)
+		s.botFace(c, ct, 24)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, ct.Name).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
+				if ct.Status == "offline" {
+					tagLabel(c, pal, "离线")
+				}
+				countTag(c, pal.waiting, len(waiting))
+				ui.Spacer(c)
+				if ct.Last != nil && !ct.Last.TS.IsZero() {
+					ui.Text(c, when(ct.Last.TS)).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+				}
+			})
+			ui.Text(c, botLine(ct, waiting, running)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
-		if r.Clicked() {
-			s.openTask(v, tk.meta.ID)
-		}
+	})
+	if r.Clicked() {
+		s.openBot(ct)
 	}
 }
 
-// taskContextMenu populates the right-click menu of a session row in the left
-// sidebar (both workspace tasks and 最近会话), modeled after Codex's session menu.
-func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, sel bool) {
-	sess := tk.session
-	if m.Item("重命名").Chosen() {
-		s.renamingWS, s.renamingID = v.ws.ID, tk.meta.ID
-		s.renameDraft = taskTitle(tk)
-		s.renameFocus = true
-	}
-	pinLabel := "置顶"
-	if tk.meta.Pinned {
-		pinLabel = "取消置顶"
-	}
-	if m.Item(pinLabel).Chosen() {
-		s.setTaskPinned(v, tk, !tk.meta.Pinned)
-	}
-	unreadLabel := "标记为未读"
-	if tk.meta.Unread {
-		unreadLabel = "标记为已读"
-	}
-	if m.Item(unreadLabel).Chosen() {
-		s.setTaskUnread(v, tk, !tk.meta.Unread)
-	}
-
-	m.Separator()
-	if !sel && m.Item("打开会话").Chosen() {
-		s.openTask(v, tk.meta.ID)
-	}
-	if !tk.isTerminal() && sess.Running() && !tk.stopping && m.Item("停止任务").Chosen() {
-		s.stop(v, tk)
-	}
-	if tk.meta.Worktree != nil {
-		if m.Item("查看改动").Chosen() {
-			s.openTaskDiff(v.ws.ID, tk.meta.ID)
-		}
-		if !tk.isTerminal() {
-			busy := sess.Running() || tk.merging
-			if m.Item("合并到工作区").Disabled(busy).Chosen() {
-				s.mergeTask(v, tk)
-			}
-		}
-	} else if !tk.isTerminal() && s.App != nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
-		if m.Item("查看改动").Chosen() {
-			s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
+// botLine is a bot's latest news in one line: what it said last, else what
+// it is doing, else that it is there.
+func botLine(ct app.Contact, waiting, running []app.BoardItem) string {
+	if ct.Last != nil {
+		if text := oneLine(markdownPlain(ct.Last.Text)); text != "" {
+			return clipRunes(text, 40)
 		}
 	}
-	if s.handoverBlocked(v, tk) == "" && m.Item("在终端里打开").Chosen() {
-		s.openInTerminal(v, tk)
+	switch {
+	case len(waiting) > 0:
+		return fmt.Sprintf("%d 件事等你点头 · %s", len(waiting), waiting[0].Title)
+	case len(running) > 0:
+		return fmt.Sprintf("正在做「%s」", clipRunes(running[0].Title, 24))
 	}
-	dir := taskDir(v, tk)
-	if s.Reveal != nil && dir != "" && m.Item("在文件夹中显示").Chosen() {
-		go s.Reveal(dir)
-	}
-	m.Submenu("复制", func(sub *ui.Menu) {
-		if sub.Item("复制标题").Chosen() {
-			s.copyText(taskTitle(tk))
-		}
-		if sub.Item("复制会话 ID").Chosen() {
-			s.copyText(tk.meta.ID)
-		}
-		if dir != "" && sub.Item("复制目录路径").Chosen() {
-			s.copyText(dir)
-		}
-	})
-
-	m.Separator()
-	removeDisabled := sess.Running()
-	if tk.isTerminal() && tk.term != nil {
-		removeDisabled = tk.term.term != nil
-	}
-	if m.Item("从列表移除").Disabled(removeDisabled).Chosen() {
-		s.removeTask(v, tk)
-	}
-	if tk.confirmDiscard {
-		if m.Item("丢弃改动并删除").Disabled(sess.Running()).Chosen() {
-			tk.confirmDiscard = false
-			s.forgetDiscard(v, tk, true)
-		}
-	}
+	_, word := contactPresence(ct)
+	return word
 }
 
-// taskGlyph is a task's state before its title: waiting on the user,
-// running, failed, started by a plugin or the cloud bot, or at rest.
-func (s *Shell) taskGlyph(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	short := endedShort(tk.session)
-	ui.Row(c).Width(14).Justify(ui.Center).Shrink(0).Children(func() {
-		if id := s.localAgent(tk); id != "" {
-			// The user's own agent (a terminal session's, a native
-			// runtime's): its logo; the state is at the row's end.
-			agentMark(c, id, 14)
-			return
-		}
-		switch {
-		case v.waiting(tk):
-			stateMark(c, pal, markWait)
-		case tk.session.Running() || tk.starting:
-			stateMark(c, pal, markRun)
-		case tk.err != "" || short != nil && short.IsError:
-			stateMark(c, pal, markFail)
-		case tk.isTerminal():
-			ui.Icon(c, icTerminal).Size(12, 12).TextColor(pal.subtle)
-		case tk.meta.Source != "" && s.face(tk.meta.Source) != nil && tk.meta.Source != v.ws.OwnerName():
-			avatar(c, s.face(tk.meta.Source), 14)
-		case tk.meta.Source != "":
-			ui.Icon(c, icCloud).Size(12, 12).TextColor(pal.subtle)
-		default:
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(pal.subtle.Alpha(0.6))
-		}
-	})
+// markdownPlain is a message's text without its Markdown marks, for the one
+// line a sidebar row gives it.
+func markdownPlain(s string) string {
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.ReplaceAll(s, "`", "")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func initial(name string) string {
@@ -607,7 +417,7 @@ func startOfDay(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 }
 
-// when is a short time for the task list: the time today, else the date.
+// when is a short time for a list: the time today, else the date.
 func when(t time.Time) string {
 	t = t.Local()
 	now := time.Now()
@@ -620,50 +430,12 @@ func when(t time.Time) string {
 	return t.Format("2006-01-02")
 }
 
-// assistantSection is the sidebar's 助手: Index and the plugins'
-// assistants, then the other bots, under 新建 bot.
-func (s *Shell) assistantSection(c *ui.Context, pal *palette) {
-	as, others := s.assistants(), s.otherContacts()
-	if len(as)+len(others) > 0 {
-		// 新建 bot starts Loom's interview.
-		action := ""
-		if _, ok := s.maker(); ok {
-			action = "新建 bot"
-		}
-		if sectionHead(c, pal, "助手", icPlus, action) {
-			s.newBot()
-		}
-		for _, n := range as {
-			// The assistant's own pages belong to it too.
-			own := s.page == n.page || strings.HasPrefix(s.page, pageView+strings.TrimPrefix(n.page, pageInbox)+"#")
-			// Index's row counts her own tasks, as the bots' count their
-			// cards.
-			index := s.assistantPlugin() != "" && n.page == pageInbox+s.assistantPlugin()
-			if listRow(c, pal, n.page, n.title, own, func() {
-				avatar(c, n.avatar, 20)
-				ui.Text(c, n.title).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-				if index {
-					running, waiting := s.indexWork()
-					workTag(c, pal, running, waiting)
-				}
-				unreadTag(c, pal, s.unread(strings.TrimPrefix(n.page, pageInbox)))
-			}) {
-				s.page = n.page
-			}
-		}
-		// The other bots, by latest message (ADR 0012).
-		for _, ct := range others {
-			s.contactRow(c, pal, ct)
-		}
-	}
-}
-
-// sidebarState is the sidebar tree's state kept on Shell.
+// sidebarState is the sidebar's own state kept on Shell, and the inline
+// rename a task row of 任务 carries.
 type sidebarState struct {
-	wsOpen      map[string]bool // workspaces opened or folded in the sidebar's tree, by id
-	wsAll       map[string]bool // workspaces listing all their tasks, by id
-	renamingWS  string          // workspace of the sidebar task being renamed inline
-	renamingID  string          // task id being renamed inline; "" when none
-	renameDraft string          // editable title while renaming inline
-	renameFocus bool            // focus the inline rename input on its first frame
+	moreOpen    bool   // 更多 lists its pages
+	renamingWS  string // workspace of the task being renamed inline
+	renamingID  string // task id being renamed inline; "" when none
+	renameDraft string // editable title while renaming inline
+	renameFocus bool   // focus the inline rename input on its first frame
 }

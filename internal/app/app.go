@@ -177,6 +177,9 @@ type Settings struct {
 	ScratchDir string `json:"scratchDir,omitempty"`
 	// Appearance is how the window looks; zero is Alcove's default look.
 	Appearance Appearance `json:"appearance"`
+	// TaskView is how the 任务 page lists work: "board" or "list" ("和
+	// it was left). It is the page's own switch, kept across starts.
+	TaskView string `json:"taskView,omitempty"`
 	// ToolModel is what plugins' engines run background work on; zero is
 	// the model the runtime runs on.
 	ToolModel ToolModel `json:"toolModel"`
@@ -339,7 +342,9 @@ type App struct {
 	claims claims
 	// pluginChan is alcove-plugin/1, the host channel of plugins' MCP servers.
 	pluginChan pluginChannel
-	held       holds
+	// mcpProbes are the last tests of the MCP servers (mcp.go).
+	mcpProbes mcpProbes
+	held      holds
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
 	dispatch dispatchState
@@ -452,6 +457,7 @@ func New(cfg Config) (*App, error) {
 	}
 	m.ConfigurePunch(curSettings.Remote.Punch, curSettings.Remote.SignalURL)
 	m.Handler = a
+	m.PluginMessages = a.pluginMessage
 	a.Mesh = m
 	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
@@ -503,6 +509,7 @@ func New(cfg Config) (*App, error) {
 			Layers:            a.layersCall,
 			Sessions:          a.sessionsCall,
 			Bots:              botsService{a},
+			Mesh:              pluginMesh{a},
 		},
 	}
 	a.pluginChan.a = a
@@ -1389,6 +1396,16 @@ func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
 					a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skillDirs entry %q unavailable: %v", prof, rel, err))
 				}
 				continue
+			}
+			dir, err = a.pluginSkillDirOn(rec.Name, dir)
+			if err != nil {
+				if warn {
+					a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skills of %q: %v", prof, rel, err))
+				}
+				continue
+			}
+			if dir == "" {
+				continue // every skill of it is turned off
 			}
 			dirs = append(dirs, dir)
 		}

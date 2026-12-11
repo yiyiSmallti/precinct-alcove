@@ -22,15 +22,17 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
-// Plugin pages (PRD 3.4, SPEC 3.2): the plugin list with install and
-// uninstall (a tab of the settings, openPlugins), one page per plugin with
-// its declarative settings pages, a settings page of its own when a sidebar
+// Plugin pages (PRD 3.4, SPEC 3.2): the installed plugins under 通用 ›
+// 插件 (openPlugins) with the install card, one page per plugin with its
+// declarative settings pages, a settings page of its own when a sidebar
 // item opens it ("view:<plugin>#<id>"), and the conversation view of each
 // plugin that holds inbox.
 const (
 	pagePlugin = "plugin:"
 	pageInbox  = "inbox:"
 	pageView   = "view:"
+	// marketPlugin ships with Alcove and carries the plugin market page.
+	marketPlugin = "@precinct/dovetail"
 )
 
 // sidecarCalls is what the shell asks of running sidecars: App.Sidecars, or
@@ -377,6 +379,19 @@ func (s *Shell) badge() {
 		text = fmt.Sprint(min(n, 99))
 	}
 	go s.SetBadge(text)
+}
+
+// OpenPlugin shows plugin's page (an alcove:// link for it was opened),
+// after raise brings the window to the front.
+func (s *Shell) OpenPlugin(plugin string, raise func()) {
+	s.post(func() {
+		if raise != nil {
+			raise()
+		}
+		if _, ok := s.installed(plugin); ok {
+			s.page = pagePlugin + plugin
+		}
+	})
 }
 
 // OpenInbox shows plugin's conversation view (a notification was clicked).
@@ -895,6 +910,7 @@ var capNames = map[string]string{
 	"personal_context":    "改写个人工作区共用的「关于我」和全局技能（只有个人工作区读取）",
 	"runtime_provider":    "在个人工作区提供可选的运行时",
 	"bots":                "作为联系人里各个 bot 的大脑：替它们收发消息、接看板上派给它们的卡片",
+	"mesh":                "和你其他已完全信任的设备上的同一插件互通消息（不含只读设备和手机）",
 }
 
 func capName(c string) string {

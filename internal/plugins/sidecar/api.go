@@ -96,6 +96,9 @@ type Services struct {
 	// Bots serves the bots capability (ADR 0012): the plugin that is the
 	// bots' brain lists them, posts their messages and keeps their cards.
 	Bots BotService
+	// Mesh serves the mesh capability: the plugin talks to itself on the
+	// user's other full-trust paired devices.
+	Mesh MeshService
 }
 
 // BotService is the host side of the bots capability.
@@ -493,7 +496,7 @@ var PanelTaskStates = map[string]string{
 	"awaiting_start": "待确认",
 	"queued":         "排队",
 	"running":        "进行中",
-	"waiting":        "等你处理",
+	"waiting":        "待处理",
 	"done":           "完成",
 	"failed":         "失败",
 	"cancelled":      "已取消",
@@ -668,6 +671,8 @@ var methodCaps = map[string]string{
 	"sandbox.close":              "bots",
 	"bots.make":                  "bots",
 	"card.task.start":            "bots",
+	"mesh.peers":                 MeshCap,
+	"mesh.send":                  MeshCap,
 }
 
 type api struct {
@@ -1184,6 +1189,11 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return botsRequest(ctx, svc.Bots, p.name, method, raw)
+	case "mesh.peers", "mesh.send":
+		if svc.Mesh == nil {
+			return nil, unavailable(method)
+		}
+		return meshRequest(ctx, svc.Mesh, p.name, method, raw)
 	case "plugins.list", "plugins.trustedKeys", "plugins.install":
 		if svc.Market == nil {
 			return nil, unavailable(method)
@@ -1584,19 +1594,31 @@ func (m *Manager) InboxInputFiles(ctx context.Context, plugin, id, text string, 
 	return fmt.Errorf("%w: %s (with inbox)", ErrNotRunning, plugin)
 }
 
-// DeepLink routes alcove://plugin/<name>/... to that plugin if it holds
-// deep_link.
-func (m *Manager) DeepLink(ctx context.Context, url string) error {
-	const prefix = "alcove://plugin/"
-	if !strings.HasPrefix(url, prefix) {
-		return fmt.Errorf("not a plugin link: %s", url)
+// LinkPlugin is the plugin an alcove://plugin/<name>/... link is for, or
+// "" for another link.
+func LinkPlugin(url string) string {
+	rest, ok := strings.CutPrefix(url, "alcove://plugin/")
+	if !ok {
+		return ""
 	}
-	rest := strings.TrimPrefix(url, prefix)
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
 	// Scoped names keep their slash: @scope/name/...
 	parts := strings.SplitN(rest, "/", 3)
 	name := parts[0]
 	if strings.HasPrefix(name, "@") && len(parts) > 1 {
 		name += "/" + parts[1]
+	}
+	return name
+}
+
+// DeepLink routes alcove://plugin/<name>/... to that plugin if it holds
+// deep_link.
+func (m *Manager) DeepLink(ctx context.Context, url string) error {
+	name := LinkPlugin(url)
+	if name == "" {
+		return fmt.Errorf("not a plugin link: %s", url)
 	}
 	for _, p := range m.running("deep_link") {
 		if c := p.conn(); p.name == name && c != nil {

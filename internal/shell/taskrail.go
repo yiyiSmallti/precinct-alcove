@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -11,46 +12,11 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// The right rail of a task's page is one column of summaries, each fact
-// said once: where the task runs, its pull request, the files it changed,
-// and what it runs in the background. A section is a sheet of paper on the
-// window's ground, and a band of that ground is what tells one from the
-// next.
-
-// taskRail lays a task's page with its conversation and, beside it, that
-// column; folded away, the conversation keeps the page.
-func (s *Shell) taskRail(c *ui.Context, pal *palette, v *wsView, tk *taskView, body func()) {
-	s.refreshPR(v, tk)
-	if !s.homePanelShown(v) {
-		body()
-		return
-	}
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
-		ui.Column(c).Key("task-rail").Width(homePanelW).Shrink(0).MinHeight(0).Background(pal.canvas).
-			BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-			if tk.railFiles {
-				s.railFiles(c, pal, v, tk)
-				return
-			}
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Children(func() {
-					railSection(c, pal, func() { s.railEnv(c, pal, v, tk) })
-					if prShown(tk) {
-						railSection(c, pal, func() { s.railPR(c, pal, tk) })
-					}
-					// The files section stays for a task that changed nothing
-					// yet: it is the way to its tree.
-					railSection(c, pal, func() { s.railChanges(c, pal, v, tk) })
-					if railCommands(v, tk) {
-						railSection(c, pal, func() { s.railBackground(c, pal, v, tk) })
-					}
-					ui.Box(c).Height(6).Background(pal.canvas)
-				})
-			})
-		})
-	})
-}
+// A task's summaries, one sheet each: where the task runs, its pull
+// request, the files it changed, and what it runs in the background. The
+// right column shows them as panels (sidepanel.go); a section is a sheet of
+// paper on the window's ground, and a band of that ground is what tells one
+// from the next.
 
 // railSection is one sheet of the rail: its content on paper, and a band of
 // the window's ground under it, which is what tells one section from the
@@ -110,6 +76,9 @@ func (s *Shell) railEnv(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		device = s.remote.activeName
 	}
 	railLine(c, pal, device, "设备", false)
+	if tk == nil {
+		return
+	}
 	if tk.meta.Worktree != nil {
 		railLine(c, pal, tk.meta.Worktree.Branch, "分支", true)
 	}
@@ -213,14 +182,9 @@ func prPill(pr *forge.PR) (mark, string) {
 // 「查看全部改动」 and 「浏览全部文件」. A task that changed nothing yet keeps
 // the way into its tree.
 func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	t := c.Theme()
 	ch := changesIn(tk.session.Entries)
 	dir := taskDir(v, tk)
-	railHead(c, pal, "改动", func() {
-		if len(ch.files) > 0 {
-			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
-		}
-	})
+	s.changeRows(c, pal, v, tk, ch)
 	if len(ch.files) == 0 {
 		ui.Text(c, "还没有改动").FontSize(12).TextColor(pal.subtle).Padding(2, 0)
 	}
@@ -231,12 +195,14 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	ui.Column(c).Gap(2).Children(func() {
 		for _, f := range shown {
 			abs := absIn(dir, f.path)
-			r := ui.Row(c).Key("f:"+f.path).Height(24).Gap(8).AlignItems(ui.Center).Padding(2, 0).Radius(6).Cursor(ui.CursorPointer).Focusable().Label("rail:" + f.path).Tooltip("打开 " + abs).Transition(fade)
+			r := ui.Row(c).Key("f:"+f.path).Height(24).Gap(8).AlignItems(ui.Center).Padding(2, 0).Radius(6).Cursor(ui.CursorPointer).Focusable().Label("rail:" + shortChangeName(ch.files, f.path, dir)).Tooltip("打开 " + abs).Transition(fade)
 			if r.Hovered() {
 				r.Background(pal.hover)
 			}
 			r.Children(func() {
-				ui.Text(c, f.path).FontSize(12).Font(pal.mono).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				fileTypeIcon(c, pal, f.path, 12)
+				fileName(c, pal, f, shortChangeName(ch.files, f.path, dir)).FontSize(12).Grow(1).Tooltip(relTo(dir, f.path))
+				fileTypeTag(c, pal, f.path)
 				changeStat(c, pal, pal.content, f.added, f.removed)
 			})
 			if r.Clicked() {
@@ -252,7 +218,133 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if s.canShowChanges(v, tk) {
 		s.allChangesRow(c, pal, v, tk, ch)
 	}
-	railLink(c, pal, "浏览全部文件", func() { tk.railFiles = true })
+	railLink(c, pal, "浏览全部文件", func() { s.sideOf(v).treeOn = true })
+}
+
+// changeRows is the 改动 area's list of rows, as the desktop client's
+// 更改 has it: the worktree, and the pull request when the task has one.
+// Rows have no frame: a hover lights them, a click opens what they name.
+func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
+	t := c.Theme()
+	// The worktree: what the changes are in, and how many lines.
+	tree := ui.Row(c).Key("chg-tree").Height(32).Gap(8).Padding(0, 6).AlignItems(ui.Center).Radius(6).
+		Cursor(ui.CursorPointer).Focusable().Label("工作树 " + worktreeName(tk)).Transition(fade)
+	if tree.Hovered() {
+		tree.Background(pal.hover)
+	}
+	tree.Children(func() {
+		ui.Text(c, "±").FontSize(14).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, worktreeName(tk)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if len(ch.files) > 0 {
+			changeStat(c, pal, pal.content, ch.added, ch.removed)
+		}
+	})
+	if tree.Clicked() {
+		s.openKind(v, tk, tabChanges)
+	}
+
+	pr := tk.pr.pr
+	if pr == nil {
+		return
+	}
+	m, word := prPill(pr)
+	row := ui.Row(c).Key("chg-pr").Height(44).Gap(9).Padding(0, 6).AlignItems(ui.Center).Radius(6).
+		Cursor(ui.CursorPointer).Focusable().Label(pr.Title).Transition(fade)
+	if row.Hovered() {
+		row.Background(pal.hover)
+	}
+	row.Children(func() {
+		// The request's own color says how it stands.
+		ui.Icon(c, icBranch).Size(15, 15).TextColor(markColor(c, pal, m)).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, pr.Title).FontSize(12.5).SingleLine().Ellipsis("…")
+			ui.Text(c, prWhere(pr)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+		})
+		ui.Box(c).Size(6, 6).Radius(3).Background(markColor(c, pal, m)).Shrink(0).Tooltip(word)
+		more := iconButton(c, pal, icMore, "拉取请求的更多操作", false).Size(22, 22)
+		more.PopoverMenuButton(func(mu *ui.Menu) {
+			if mu.Item("在浏览器打开").Chosen() && pr.URL != "" {
+				go openURL(pr.URL)
+			}
+			if mu.Item("复制链接").Chosen() && s.CopyText != nil && pr.URL != "" {
+				s.CopyText(pr.URL)
+			}
+			if mu.Item("刷新").Chosen() {
+				tk.pr.at = time.Time{}
+			}
+		})
+	})
+	if row.Clicked() {
+		tk.prPanel = !tk.prPanel
+	}
+	if tk.prPanel {
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 0)
+		s.railPR(c, pal, tk)
+	}
+}
+
+// worktreeName is the task's worktree, or the workspace when it has none.
+func worktreeName(tk *taskView) string {
+	if tk != nil && tk.meta.Worktree != nil {
+		if tk.meta.Worktree.Name != "" {
+			return tk.meta.Worktree.Name
+		}
+		return tk.meta.Worktree.Branch
+	}
+	return "工作区"
+}
+
+// prWhere is a pull request's place, as its row's second line reads it:
+// 仓库 #7.
+func prWhere(pr *forge.PR) string {
+	repo := ""
+	u := strings.TrimPrefix(strings.TrimPrefix(pr.URL, "https://"), "http://")
+	if i := strings.Index(u, "/"); i >= 0 {
+		path := u[i+1:]
+		for _, sep := range []string{"/pulls/", "/pull/", "/-/"} {
+			if j := strings.Index(path, sep); j >= 0 {
+				path = path[:j]
+				break
+			}
+		}
+		repo = path
+	}
+	if repo == "" {
+		return fmt.Sprintf("#%d", pr.Number)
+	}
+	return fmt.Sprintf("%s #%d", repo, pr.Number)
+}
+
+// changeTitle is the 改动 list's title: the task's worktree when it has one,
+// so a list of names still says where they are.
+func changeTitle(tk *taskView) string {
+	if tk != nil && tk.meta.Worktree != nil {
+		name := tk.meta.Worktree.Name
+		if name == "" {
+			name = tk.meta.Worktree.Branch
+		}
+		if name != "" {
+			return "改动 · " + name
+		}
+	}
+	return "改动"
+}
+
+// shortChangeName is a changed file as the list names it: its file name, or
+// with its folder when another changed file has the same name.
+func shortChangeName(files []fileChange, path, dir string) string {
+	rel := relTo(dir, path)
+	name := filepath.Base(rel)
+	same := 0
+	for _, f := range files {
+		if filepath.Base(relTo(dir, f.path)) == name {
+			same++
+		}
+	}
+	if same > 1 {
+		return filepath.ToSlash(filepath.Join(filepath.Base(filepath.Dir(rel)), name))
+	}
+	return name
 }
 
 // waitingAnswer is the task's steps that wait on the user: a command it has
@@ -312,24 +404,4 @@ func (s *Shell) railBackground(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			}
 		})
 	}
-}
-
-// railFiles is the task's whole file tree, in the rail the summary gave up
-// for it; 「任务摘要」 takes it back.
-func (s *Shell) railFiles(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	dir := taskDir(v, tk)
-	cardHead(c, pal, icFolder, "文件", func() {
-		if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
-			s.panels.dirs = nil
-		}
-		if s.Reveal != nil && iconButton(c, pal, icOpen, "在文件夹中显示", false).Size(26, 26).Clicked() {
-			go s.Reveal(dir)
-		}
-	})
-	ui.Row(c).Key("back").Padding(2, 10).Children(func() {
-		railLink(c, pal, "← 任务摘要", func() { tk.railFiles = false })
-	})
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
-	})
 }

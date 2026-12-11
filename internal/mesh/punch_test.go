@@ -428,3 +428,99 @@ func TestPunchFollowsSettings(t *testing.T) {
 		t.Errorf("switched off: %+v", st)
 	}
 }
+
+// A transient STUN failure must not be cached for natCacheFor, or retries
+// would keep advertising no public address.
+func TestNatProbeDoesNotCacheFailure(t *testing.T) {
+	s, err := openPunchSocket("127.0.0.1:0", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	// A dead UDP port: first probe times out (natBlocked).
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := pc.LocalAddr().String()
+	pc.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	mapped, _ := s.natProbe(ctx, dead)
+	cancel()
+	if mapped.IsValid() {
+		t.Fatalf("dead STUN returned %v", mapped)
+	}
+	// Now query a live STUN server immediately: it must not return the cached failure.
+	stun, err := signaltest.StartSTUN()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stun.Close()
+	mapped, _ = s.natProbe(context.Background(), stun.Addr)
+	if !mapped.IsValid() {
+		t.Fatalf("live STUN after failure was not probed (cached failure)")
+	}
+}
+
+func TestSymmetricSprayPorts(t *testing.T) {
+	ports := symmetricSprayPorts(20000, 8, 40, 100)
+	if len(ports) != 8+40+100 {
+		t.Fatalf("got %d ports, want %d", len(ports), 8+40+100)
+	}
+	seen := map[uint16]bool{}
+	for _, p := range ports {
+		if p < 1024 {
+			t.Fatalf("privileged port %d", p)
+		}
+		if p == 20000 {
+			t.Fatalf("basePort 20000 should be omitted")
+		}
+		if seen[p] {
+			t.Fatalf("duplicate port %d", p)
+		}
+		seen[p] = true
+	}
+	// Sequential ahead ports must come first.
+	for i := 0; i < 40; i++ {
+		if want := uint16(20001 + i); ports[i] != want {
+			t.Fatalf("ports[%d] = %d, want %d", i, ports[i], want)
+		}
+	}
+}
+
+func TestWatchProbesEchoesImmediately(t *testing.T) {
+	srv, err := openPunchSocket("127.0.0.1:0", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.close()
+
+	sid := make([]byte, signalSIDSize)
+	for i := range sid {
+		sid[i] = byte(i + 1)
+	}
+	targets := newPunchTargets(nil)
+	stop := srv.watchProbes(sid, targets)
+	defer stop()
+
+	cli, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+
+	pkt := probePacket(sid)
+	if _, err := cli.WriteToUDP(pkt, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(srv.port())}); err != nil {
+		t.Fatal(err)
+	}
+	_ = cli.SetReadDeadline(time.Now().Add(time.Second))
+	buf := make([]byte, 64)
+	n, _, err := cli.ReadFromUDP(buf)
+	if err != nil {
+		t.Fatalf("did not receive probe echo: %v", err)
+	}
+	if string(buf[:n]) != string(pkt) {
+		t.Fatalf("echo mismatch: got %x, want %x", buf[:n], pkt)
+	}
+}

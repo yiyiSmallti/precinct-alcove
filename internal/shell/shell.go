@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/egoist/mygo/ui/markdown"
 	"io/fs"
 	"os"
 	"strings"
@@ -88,6 +89,7 @@ type Shell struct {
 	slashState
 	conversationUI
 	taskPanelUI
+	usage usageState
 	waitingState
 	browserTabsState
 	previewViewsState
@@ -95,8 +97,14 @@ type Shell struct {
 	termWatchState
 	hostLink
 
+	skills skillsState
+	mcp    mcpState
+
+	// clock is the window's time: nil for the wall clock (a test sets one).
+	clock    func() time.Time
 	updates  updatesState
-	bots     botsState // the contacts besides Index and their conversations
+	bots     botsState     // the contacts besides Index and their conversations
+	autos    automationsUI // the 自动化 page: the bots' schedule triggers
 	panels   panelState
 	diff     *diffState // the diff overlay, when open
 	runtimes runtimesState
@@ -128,15 +136,15 @@ type wsView struct {
 	approvals       []*approval
 	questions       []*question
 	layer           wsLayerState
-	browsing        bool // the browser pane shows
+	// homeSide is the right column's state on the new-task page; a task's
+	// is its own (taskView.side).
+	homeSide sideState
 	// previewing names the file whose preview is starting in the pane; ""
 	// when none is. previewSeq and previewCancel invalidate an in-flight
 	// openPreview when a newer preview or explicit pane action supersedes it.
 	previewing    string
 	previewSeq    uint64
 	previewCancel context.CancelFunc
-	// filePreview is the built-in right-hand file preview open for this workspace.
-	filePreview *filePreviewState
 }
 
 // queuedMsg is a user message waiting to be sent after the running turn ends.
@@ -180,10 +188,14 @@ type taskView struct {
 	// read alike still have a key each.
 	decided  []decision
 	decidedN int
-	// railFiles shows the task's file tree in the rail, rather than its
-	// summary; prOpen opens its pull request's checks.
-	railFiles bool
-	prOpen    bool
+	// side is the right column's state: the panels open, the tab in front,
+	// and whether the column is folded; prOpen opens its pull request's checks.
+	side   sideState
+	prOpen bool
+	// prChip opens the title bar's pull-request chip's panel.
+	prChip bool
+	// prPanel opens the pull request under its row in the 改动 list.
+	prPanel bool
 	// stepAt is when each running tool call started, by its entry key, for
 	// the rail's 后台.
 	stepAt map[string]time.Time
@@ -199,14 +211,16 @@ type taskView struct {
 	undoing bool
 	undoErr string
 	open    map[string]bool // tool entries shown in full, by entry key
-	legacy  bool            // the conversation from before tasks; no transcript
-	// fengong is the 分工 rail's state: the subagent cards opened by entry
-	// key, the one to bring into view in the frame it is built (fengongReveal),
-	// and whether the rail shows over the page, a window too narrow for it
-	// beside the conversation.
+	// md draws the replies, its pictures loaded from mdDir; mdBase is the
+	// palette's options it was copied from (replyMarkdown).
+	md, mdBase *markdown.Options
+	mdDir      string
+	legacy     bool // the conversation from before tasks; no transcript
+	// fengong is the 分工 panel's state: the subagent cards opened by entry
+	// key, and the one to bring into view in the frame it is built
+	// (fengongReveal).
 	fengong       map[string]bool
 	fengongReveal string
-	fengongFloat  bool
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState
@@ -258,6 +272,8 @@ type credForm struct {
 	provider                   string // the provider's Name
 	protocol                   string // a custom endpoint's protocol, by Name
 	err                        string
+	saving                     bool // the save is in flight
+	gen                        int  // which form this is, so a late save leaves a newer one alone
 }
 
 // New returns a shell for a; call Load once a is started.
@@ -983,11 +999,20 @@ func (s *Shell) addCredential() {
 				Key:      f.key,
 			}, nil)
 			s.post(func() {
+				same := s.form.gen == f.gen
 				if err != nil {
-					s.form.err = describe(err)
+					if same {
+						s.form.saving = false
+						s.form.err = describe(err)
+					} else {
+						s.notice = "无法连接远程服务：" + describe(err)
+					}
 					return
 				}
-				s.form = credForm{}
+				if same {
+					s.form = credForm{}
+				}
+				s.litAddedLabel(f.label)
 				s.refreshActiveRemote()
 			})
 		}()
@@ -996,7 +1021,8 @@ func (s *Shell) addCredential() {
 	go func() {
 		var c *credentials.Credential
 		var err error
-		if p, _ := providerNamed(f.provider); p.ID == credentials.Custom {
+		p, _ := providerNamed(f.provider)
+		if p.ID == credentials.Custom {
 			c, err = s.App.Creds.AddCustom(f.label, strings.TrimSpace(f.baseURL), protocolNamed(f.protocol), f.key, f.model)
 		} else {
 			c, err = s.App.Creds.Add(f.label, p.ID, f.baseURL, f.key, f.model)
@@ -1010,15 +1036,54 @@ func (s *Shell) addCredential() {
 		}
 		s.reload()
 		s.post(func() {
+			same := s.form.gen == f.gen
 			if err != nil {
-				s.form.err = describe(err)
+				if same {
+					s.form.saving = false
+					s.form.err = describe(err)
+				} else {
+					s.notice = "无法连接服务：" + describe(err)
+				}
 				return
 			}
-			s.form = credForm{}
-			// Its models come next, from the service's own list.
-			s.openPick(*c)
+			if same {
+				s.form = credForm{}
+			}
+			s.litAddedCred(c.ID)
+			// A listed service's models come next, from its own list. A
+			// custom endpoint has one model and no list to fetch.
+			if p.ID != credentials.Custom && credentials.CanList(*c) {
+				s.openPick(*c)
+			}
 		})
 	}()
+}
+
+// litAddedCred marks the service just connected so its card is lit for a
+// moment, then clears the mark. The list order is by creation, so clearing
+// the mark does not move the card.
+func (s *Shell) litAddedCred(id string) {
+	s.prefs.addedCred = id
+	time.AfterFunc(2500*time.Millisecond, func() {
+		s.post(func() {
+			if s.prefs.addedCred == id {
+				s.prefs.addedCred = ""
+			}
+		})
+	})
+}
+
+// litAddedLabel is litAddedCred for a service a remote device adds, whose id
+// is known only once its snapshot arrives.
+func (s *Shell) litAddedLabel(label string) {
+	s.prefs.addedLabel = label
+	time.AfterFunc(4*time.Second, func() {
+		s.post(func() {
+			if s.prefs.addedLabel == label {
+				s.prefs.addedLabel = ""
+			}
+		})
+	})
 }
 
 func (s *Shell) removeCredential(id string) {
@@ -1101,7 +1166,9 @@ func (s *Shell) saveSettings(st app.Settings) {
 type modelPick struct {
 	fetching bool
 	remote   []string
-	err      string
+	err      string // the service could not list its models
+	saveErr  string // the picked models could not be saved
+	saved    bool
 	picked   []string // in the order ticked
 	filter   string
 	saving   bool
@@ -1142,7 +1209,9 @@ func (s *Shell) openPick(cr credentials.Credential) {
 // the model rows and the next runtime. One request per credential at a
 // time; a picker opened meanwhile takes the answer of the one out.
 func (s *Shell) fetchModels(cr credentials.Credential) {
-	if !credentials.CanList(cr) {
+	// A custom endpoint has one fixed model and no list to ask for; asking
+	// anyway turns a 404 into a red failure the user cannot act on.
+	if cr.Provider == credentials.Custom || !credentials.CanList(cr) {
 		return
 	}
 	if m := s.picks[cr.ID]; m != nil {
@@ -1187,7 +1256,7 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 // runs is no longer among them, it runs the first ticked one.
 func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
 	picked := append([]string(nil), m.picked...)
-	m.saving, m.err = true, ""
+	m.saving, m.err, m.saveErr, m.saved = true, "", "", false
 	go func() {
 		err := s.App.Creds.SetModels(cr.ID, picked)
 		if err == nil && len(picked) > 0 {
@@ -1203,10 +1272,10 @@ func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
 		s.post(func() {
 			m.saving = false
 			if err != nil {
-				m.err = describe(err)
+				m.saveErr = describe(err)
 				return
 			}
-			delete(s.picks, cr.ID)
+			m.saved = true
 		})
 	}()
 }

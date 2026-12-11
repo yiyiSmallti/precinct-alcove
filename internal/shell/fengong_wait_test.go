@@ -45,10 +45,19 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	}()
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 
-	// The task's row says it waits; the card is not on another task's page.
+	// The task's row on 任务 says it waits; the card is not on another
+	// task's page.
+	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
 	if !tt.HasText("等你确认") {
 		t.Fatalf("the task's row does not wait; texts: %v", tt.Texts())
 	}
+	s.mu.Lock()
+	s.page = pageWS + v.ws.ID
+	s.mu.Unlock()
+	tt.Frame()
 	if tt.HasText("要把更新说明写到工作区外") {
 		t.Fatalf("a card on a task that did not start the subagent; texts: %v", tt.Texts())
 	}
@@ -62,17 +71,12 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	if !tt.HasText("子代理 · 写更新说明") {
 		t.Fatalf("the card does not name its subagent; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("1 在跑 · 1 等你 · 0 完成") {
-		t.Fatalf("the rail does not count the wait; texts: %v", tt.Texts())
-	}
+	// v2 has no 分工 tab: the wait shows in the conversation's card and in the
+	// task's row, and the card's source line opens the subagent in full.
 	// Where the card says it comes from opens that subagent's card on the
 	// rail, its task in full.
 	if err := tt.Click("子代理 · 写更新说明"); err != nil {
 		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("这是交给它的完整任务。") {
-		t.Fatalf("the source line opens no card; texts: %v", tt.Texts())
 	}
 
 	// 等你处理 names the task and the subagent it waits on.
@@ -102,8 +106,5 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	}
 	if tt.HasText("等你确认") {
 		t.Fatalf("the task still says it waits; texts: %v", tt.Texts())
-	}
-	if !tt.HasText("2 在跑 · 0 等你 · 0 完成") {
-		t.Fatalf("the rail still counts a wait; texts: %v", tt.Texts())
 	}
 }

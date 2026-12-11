@@ -25,6 +25,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 // TestScreens draws the main pages with example content into
@@ -88,11 +89,11 @@ func TestScreens(t *testing.T) {
 		// The browser on its own sheet, beside the task.
 		s.mu.Lock()
 		s.filesMenu = false
-		v.browsing = true
+		s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser("")})
 		s.mu.Unlock()
 		shot("task-browser")
 		s.mu.Lock()
-		v.browsing = false
+		s.sideOf(v).hide()
 		v.current = ""
 		s.mu.Unlock()
 		shot("home")
@@ -572,14 +573,29 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.page = PageTasks
 		s.mu.Unlock()
-		tt.SetSize(1280, 1280)
-		shot("tasks-bots")
-		// The 分工全图 over the page, and in a window too narrow for its
-		// four columns.
-		tt.SetSize(1280, 1000)
-		shot("tasks-board")
-		tt.SetSize(1000, 1000)
-		shot("tasks-board-narrow")
+		// The tasks page (structure v2): the list grouped by state, each row
+		// naming the bot; then the same with a row's latest progress previewed
+		// beside it.
+		tt.SetSize(1440, 1000)
+		shot("tasks")
+		s.mu.Lock()
+		s.taskSel = "t:" + v.ws.ID + "/chat-report"
+		s.mu.Unlock()
+		tt.SetSize(1440, 1000)
+		shot("tasks-preview")
+		s.mu.Lock()
+		s.taskSel = ""
+		s.mu.Unlock()
+		// The usage page: two weeks of replies read back as a trend, the
+		// month's total and the workspace ranking.
+		seedUsageScreens(t, s)
+		s.mu.Lock()
+		s.page, s.prefs.tab = PageSettings, tabUsage
+		s.usage.loaded = false
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { return s.usage.loaded })
+		tt.SetSize(1280, 1100)
+		shot("usage")
 		tt.SetSize(1280, 800)
 		s.mu.Lock()
 		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}
@@ -742,6 +758,40 @@ func demo(t *testing.T, s *Shell) *wsView {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return v
+}
+
+// seedUsageScreens puts two weeks of replies into two workspaces so the
+// usage page has a trend, a month's total and a ranking to draw. The report
+// reads the app's workspace store, so the workspaces go there too.
+func seedUsageScreens(t *testing.T, s *Shell) {
+	names := []struct {
+		name string
+		n    int
+	}{{"季度报表", 4}, {"precinct-alcove", 3}}
+	now := time.Now()
+	for wi, w := range names {
+		ws, err := s.App.CreateWorkspace(context.Background(), w.name, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < w.n; i++ {
+			id := fmt.Sprintf("chat-usage-%d-%d", wi, i)
+			if err := s.App.Tasks.Put(ws.ID, tasks.Task{ID: id, Title: w.name, UpdatedAt: now.UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			snap := events.Snapshot{}
+			for d := 0; d < 14; d++ {
+				base := 400 + (wi+1)*300 + d*120 + i*90
+				snap.UsageLog = append(snap.UsageLog, events.UsageEntry{
+					At:    now.AddDate(0, 0, -d),
+					Usage: events.Usage{Input: base, Output: base / 3, CacheRead: base / 2},
+				})
+			}
+			if err := s.App.Tasks.SaveTranscript(ws.ID, id, snap); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 }
 
 var _ = ui.Transparent

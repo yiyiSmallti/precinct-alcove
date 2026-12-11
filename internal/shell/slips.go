@@ -24,6 +24,17 @@ import (
 // conversation; once answered it leaves, and the conversation keeps a line
 // of what was chosen.
 func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
+	s.approvalCardIn(c, pal, v, a, false)
+}
+
+// approvalCardPlain is the same card without the slip's metal edge: on
+// 待处理 the preview frames it inside the page's own card, and a lit edge
+// under nothing reads as a second sheet behind the card.
+func (s *Shell) approvalCardPlain(c *ui.Context, pal *palette, v *wsView, a *approval) {
+	s.approvalCardIn(c, pal, v, a, true)
+}
+
+func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approval, plain bool) {
 	if a.term != nil {
 		s.terminalApprovalCard(c, pal, v, a)
 		return
@@ -47,7 +58,14 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		}
 	}
 	title := approvalTitle(a.req.ToolName, reason)
-	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
+	card := func(body func()) {
+		if plain {
+			cardBox(c, pal, cardPlain).Key("ask:"+a.req.RequestID).Gap(10).Padding(14, 16).Children(body)
+			return
+		}
+		slip(c, pal, "ask:"+a.req.RequestID).Children(body)
+	}
+	card(func() {
 		details := func() {
 			s.agentSource(c, pal, v, a.req.SessionID)
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -135,7 +153,7 @@ func approvalLong(c *ui.Context, pal *palette, cmd string, txt ui.Element) bool 
 		// column on a window this wide, less the sidebar, the side panel and
 		// the padding the card and the box take.
 		w, _ := c.Size()
-		usable = max(160, min(660, w-2*gutter-sideW-homePanelW-2*32-2*16-2*12-24))
+		usable = max(160, min(660, w-2*gutter-sideW-sidePanelW-2*32-2*16-2*12-24))
 	}
 	n := 0
 	for _, line := range lines {
@@ -248,6 +266,16 @@ func answer(a *approval, outcome string) {
 // (one to pick, or several to tick) and a line for an answer of the user's
 // own, which stands in for a single pick; 提交 sends them all.
 func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question) {
+	s.questionCardIn(c, pal, v, q, false)
+}
+
+// questionCardPlain is questionCard without the slip's metal edge, for the
+// preview on 待处理.
+func (s *Shell) questionCardPlain(c *ui.Context, pal *palette, v *wsView, q *question) {
+	s.questionCardIn(c, pal, v, q, true)
+}
+
+func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *question, plain bool) {
 	t := c.Theme()
 	ink := t.Accent
 	// In the ink the mark is solid, the one dark spot on the slip.
@@ -255,7 +283,14 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 	if pal.inkAccent {
 		mark, sign = ink, t.AccentText
 	}
-	slip(c, pal, "ask:"+q.req.RequestID).Children(func() {
+	card := func(body func()) {
+		if plain {
+			cardBox(c, pal, cardPlain).Key("ask:"+q.req.RequestID).Gap(10).Padding(14, 16).Children(body)
+			return
+		}
+		slip(c, pal, "ask:"+q.req.RequestID).Children(body)
+	}
+	card(func() {
 		s.agentSource(c, pal, v, q.req.SessionID)
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().Font(pal.display).TextColor(sign) })

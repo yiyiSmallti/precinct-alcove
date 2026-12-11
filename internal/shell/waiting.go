@@ -98,136 +98,8 @@ func (s *Shell) notePanelTasks() {
 // waitingNote is the "plugin" of the notifications that open 等你处理.
 const waitingNote = "alcove:waiting"
 
-// waitingTotal counts what waits on the user, for the sidebar.
-func (s *Shell) waitingTotal() int {
-	n := len(s.waitingCards()) + len(s.taskAsks) + len(s.bots.drafts) + len(s.waitingPanel())
-	for _, v := range s.views {
-		for _, a := range v.approvals {
-			if !a.answered {
-				n++
-			}
-		}
-		for _, q := range v.questions {
-			if !q.answered {
-				n++
-			}
-		}
-		for _, tk := range v.tasks {
-			if tk.term != nil && tk.term.needsTerminal {
-				n++
-			}
-		}
-	}
-	return n
-}
-
-func (s *Shell) waitingView(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	topBar(c, pal, func() {
-		ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "等你处理").FontSize(14).Bold().Grow(1)
-	})
-	n := s.waitingTotal()
-	if n == 0 {
-		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icCheck, pal.done, "没有要你处理的事", "", nil)
-		})
-		return
-	}
-	// One group per kind of thing to do, the most pressing first: what a
-	// running task is stopped on, then what the assistant and plugins ask.
-	var approvals, questions, terms int
-	for _, v := range s.views {
-		for _, a := range v.approvals {
-			if !a.answered {
-				approvals++
-			}
-		}
-		for _, q := range v.questions {
-			if !q.answered {
-				questions++
-			}
-		}
-		for _, tk := range v.tasks {
-			if tk.term != nil && tk.term.needsTerminal {
-				terms++
-			}
-		}
-	}
-	cards := s.waitingCards()
-	panel := s.waitingPanel()
-	asks := len(s.taskAsks) + len(cards) + len(s.bots.drafts)
-	pageColumn(c, pal, fmt.Sprintf("有 %d 件事等你处理", n), "", func() {
-		if approvals > 0 {
-			waitingHead(c, pal, "approvals", "需要你确认", "", approvals)
-			s.eachWorkspace(func(v *wsView) {
-				for _, a := range v.approvals {
-					if a.answered {
-						continue
-					}
-					s.waitingContext(c, pal, v, a.req.SessionID, a.req.RequestID)
-					s.approvalCard(c, pal, v, a)
-				}
-			})
-		}
-		if questions > 0 {
-			waitingHead(c, pal, "questions", "需要你回答", "", questions)
-			s.eachWorkspace(func(v *wsView) {
-				for _, q := range v.questions {
-					if q.answered {
-						continue
-					}
-					s.waitingContext(c, pal, v, q.req.SessionID, q.req.RequestID)
-					s.questionCard(c, pal, v, q)
-				}
-			})
-		}
-		if len(panel) > 0 {
-			waitingHead(c, pal, "panel", "需要你定", "", len(panel))
-			cardBox(c, pal, cardPlain).Clip().Key("panel-wait").Children(func() {
-				for i := range panel {
-					s.waitingPanelRow(c, pal, &panel[i], i == len(panel)-1)
-				}
-			})
-		}
-		if terms > 0 {
-			waitingHead(c, pal, "terms", "需要你去终端", "", terms)
-			s.eachWorkspace(func(v *wsView) {
-				for _, tk := range ordered(v) {
-					if tk.term == nil || !tk.term.needsTerminal {
-						continue
-					}
-					s.waitingContext(c, pal, v, tk.meta.ID, "term")
-					why := "需要在终端里操作"
-					if tk.term.why != "" {
-						why += "：" + clip(tk.term.why, 200)
-					}
-					noteBar(c, pal, icTerminal, why, "去终端", func() {
-						s.openTask(v, tk.meta.ID)
-						s.setTermView(v, tk, viewTerminal)
-					})
-				}
-			})
-		}
-		if asks > 0 {
-			waitingHead(c, pal, "asks", "助手和插件的请求", "", asks)
-			// Bots Loom made, waiting to be added.
-			for _, pg := range s.bots.drafts {
-				s.draftPage(c, pal, pg)
-			}
-			for i, ask := range s.taskAsks {
-				s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.plugin, ask.req.ID))
-			}
-			for _, wc := range cards {
-				ui.Row(c).Key("ctx:"+wc.plugin+wc.item.ID).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
-					ui.Icon(c, icCloud).Size(13, 13).TextColor(t.TextMuted)
-					ui.Text(c, "来自 "+s.pluginTitle(wc.plugin)).FontSize(12).TextColor(t.TextMuted)
-				})
-				s.cardView(c, pal, wc.plugin, wc.item, "w:"+wc.plugin+wc.item.ID)
-			}
-		}
-	})
-}
+// waitingTotal counts what waits on the user: every entry of 待处理.
+func (s *Shell) waitingTotal() int { return s.inboxCount() }
 
 // eachWorkspace runs fn on each workspace's view, in the sidebar's order.
 func (s *Shell) eachWorkspace(fn func(v *wsView)) {
@@ -236,23 +108,6 @@ func (s *Shell) eachWorkspace(fn func(v *wsView)) {
 			fn(v)
 		}
 	}
-}
-
-// waitingHead opens a group of the 等你处理 page: its title and count, and
-// a line on what the group's items are.
-func waitingHead(c *ui.Context, pal *palette, key, title, about string, n int) {
-	t := c.Theme()
-	ui.Row(c).Key("head:"+key).Gap(8).AlignItems(ui.Center).Padding(12, 2, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(0, 0, 8).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(14).FontWeight(600)
-				countTag(c, pal.waiting, n)
-			})
-			if about != "" {
-				ui.Text(c, about).FontSize(12).TextColor(t.TextMuted)
-			}
-		})
-	})
 }
 
 // waitingContext names the workspace, task, executor and worktree branch a
@@ -351,8 +206,16 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 	})
 }
 
-// waitingState is what 等你处理 keeps on Shell.
+// waitingState is what 待处理 keeps on Shell.
 type waitingState struct {
+	// inboxFilter is the chip chosen over the list ("" is 全部), inboxSel
+	// the entry the preview shows.
+	inboxFilter string
+	inboxSel    string
+	// inboxSeen are the failed runs the user has put away, by key.
+	inboxSeen map[string]bool
+	// inboxKeys are the lines typed on the page, by entry key.
+	inboxKeys map[string]*string
 	// panelSeen are the panel tasks already waiting on the user, as last
 	// told (PanelTasksChanged): only new ones notify.
 	panelSeen map[string]bool

@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 )
@@ -96,6 +97,9 @@ type Session struct {
 	Context int
 	// Usage is the token count of the latest reply, as it makes Context.
 	Usage Usage
+	// UsageLog is every reply's token count as it came, in order: what
+	// usage by day is later counted from. Snapshots keep it.
+	UsageLog []UsageEntry
 	// Entries in display order.
 	Entries []*Entry
 	// Finished counts the tool calls whose result came, the session's own
@@ -186,6 +190,15 @@ type Usage struct {
 	CacheWrite int `json:"cacheWriteTokens"`
 }
 
+// Total is a reply's tokens all told.
+func (u Usage) Total() int { return u.Input + u.CacheRead + u.CacheWrite + u.Output }
+
+// UsageEntry is one reply's token count and when it came.
+type UsageEntry struct {
+	At    time.Time `json:"at"`
+	Usage Usage     `json:"usage"`
+}
+
 // NewSession returns an empty session view for id.
 func NewSession(id string) *Session {
 	s := &Session{ID: id}
@@ -195,6 +208,7 @@ func NewSession(id string) *Session {
 
 func (s *Session) reset() {
 	s.Entries, s.next, s.seq = nil, 0, -1
+	s.UsageLog = nil
 	s.tools, s.live, s.think, s.calls = map[string]*Entry{}, map[string]*Entry{}, map[string]*Entry{}, map[string]*Entry{}
 	s.attempts, s.settled = map[string]string{}, map[string]bool{}
 	s.compactions, s.closed, s.compactCall = map[string]*Entry{}, map[string]bool{}, map[string]int{}
@@ -350,7 +364,8 @@ func (s *Session) applyEvent(e event) bool {
 			return false
 		}
 		if u := d.Usage; u != nil {
-			s.Context, s.Usage = u.Input+u.CacheRead+u.CacheWrite+u.Output, *u
+			s.Context, s.Usage = u.Total(), *u
+			s.UsageLog = append(s.UsageLog, UsageEntry{At: time.Now().UTC(), Usage: *u})
 		}
 		prefix := stepPrefix(d.Turn, d.Step)
 		s.settled[prefix] = true
@@ -972,17 +987,18 @@ func textOf(blocks []block) string {
 // does not replay a resumed session's history, so the UI saves the folded
 // entries itself.
 type Snapshot struct {
-	Title   string  `json:"title,omitempty"`
-	Seq     int     `json:"seq"`
-	Context int     `json:"context,omitempty"`
-	Usage   *Usage  `json:"usage,omitempty"`
-	Entries []Entry `json:"entries"`
+	Title    string       `json:"title,omitempty"`
+	Seq      int          `json:"seq"`
+	Context  int          `json:"context,omitempty"`
+	Usage    *Usage       `json:"usage,omitempty"`
+	UsageLog []UsageEntry `json:"usageLog,omitempty"`
+	Entries  []Entry      `json:"entries"`
 }
 
 // Snapshot returns the finished part of s: entries still streaming are
 // left out.
 func (s *Session) Snapshot() Snapshot {
-	out := Snapshot{Title: s.Title, Seq: s.seq, Context: s.Context}
+	out := Snapshot{Title: s.Title, Seq: s.seq, Context: s.Context, UsageLog: append([]UsageEntry(nil), s.UsageLog...)}
 	if s.Usage != (Usage{}) {
 		u := s.Usage
 		out.Usage = &u
@@ -1007,6 +1023,7 @@ func (s *Session) RestoreLive(snap Snapshot) {
 	if snap.Usage != nil {
 		s.Usage = *snap.Usage
 	}
+	s.UsageLog = append([]UsageEntry(nil), snap.UsageLog...)
 	for i := range snap.Entries {
 		e := snap.Entries[i]
 		s.add(&e)
@@ -1030,6 +1047,7 @@ func (s *Session) Restore(snap Snapshot) {
 	if snap.Usage != nil {
 		s.Usage = *snap.Usage
 	}
+	s.UsageLog = append([]UsageEntry(nil), snap.UsageLog...)
 	for i := range snap.Entries {
 		e := snap.Entries[i]
 		if e.Kind == Tool && !e.Done {
