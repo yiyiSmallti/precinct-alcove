@@ -181,6 +181,8 @@ func TestSlashMenuRemote(t *testing.T) {
 	r.step("被控机上的新任务输入「/」：列被控机的项目技能和个人技能，主控机的一个都不在", err, u.shot("09-remote-draft"))
 	u.clear()
 
+	u.tt.Key(ui.Cmd, ui.Key2)
+	u.tt.Frame()
 	err = u.tt.Click("被控机上的任务")
 	if err == nil {
 		err = u.menu("/far-skill", theirsWant, mineAbsent)

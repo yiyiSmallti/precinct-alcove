@@ -210,6 +210,9 @@ func (s *Shell) approvalEntry(v *wsView, a *approval) inboxEntry {
 	}
 	if tk != nil {
 		e.at = tk.meta.UpdatedAt
+		// The executor and the branch, as the page said before: which model
+		// carries it out, and what it is changing.
+		e.task += s.waitingLabels(v, tk.meta.ID)
 		id := tk.meta.ID
 		e.open = func() { s.openTask(v, id) }
 	}
@@ -239,6 +242,7 @@ func (s *Shell) questionEntry(v *wsView, q *question) inboxEntry {
 	}
 	if tk != nil {
 		e.at = tk.meta.UpdatedAt
+		e.task += s.waitingLabels(v, tk.meta.ID)
 		id := tk.meta.ID
 		e.open = func() { s.openTask(v, id) }
 	}
@@ -263,7 +267,7 @@ func (s *Shell) failEntry(v *wsView, tk *taskView) (inboxEntry, bool) {
 		key:   key,
 		kind:  kindFail,
 		face:  s.taskFace(tk),
-		task:  v.ws.Name + " · " + taskTitle(tk),
+		task:  v.ws.Name + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
 		at:    tk.meta.UpdatedAt,
 		title: taskTitle(tk),
 		sum:   oneLine(why),
@@ -284,7 +288,7 @@ func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
 		key:   "term:" + v.ws.ID + "/" + id,
 		kind:  kindTerm,
 		face:  s.taskFace(tk),
-		task:  v.ws.Name + " · " + taskTitle(tk),
+		task:  v.ws.Name + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
 		at:    tk.meta.UpdatedAt,
 		title: "需要在终端里操作",
 		sum:   oneLine(why),

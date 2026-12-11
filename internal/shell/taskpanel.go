@@ -211,6 +211,15 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, "任务").FontSize(14).Bold().Grow(1)
+		// The sidebar lists no workspaces (IA v2): a new task and a new
+		// terminal session start from here, on the workspace new tasks go
+		// to. A device the window shows but does not run gets no session.
+		if v := s.view(s.curWS); v != nil {
+			if button(c, btnSecondary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
+				s.newTask(v.ws.ID)
+			}
+			s.workspacePlus(c, pal, v)
+		}
 	})
 	// With a filter on, its chips stay even when nothing passes it.
 	if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 && s.panelFilter == "" {
