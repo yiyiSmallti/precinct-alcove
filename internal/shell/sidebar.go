@@ -85,9 +85,9 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 	})
 }
 
-// sidebar is the left pane: Index, 看板 (with what waits on the user) and
-// 自动化, then the tasks under the project each belongs to, the ones
-// outside a project under 无文件夹, and the bots; the device it runs on at
+// sidebar is the left pane: Index, 看板 (with what waits on the user),
+// 自动化 and a row of the bots, then the tasks under the project each
+// belongs to, the ones outside a project under 无文件夹; the device it runs on at
 // the foot. The pages one goes to now and then are on the rail.
 func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	t := c.Theme()
@@ -117,11 +117,11 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		if navRow(c, pal, "automations", icClock, "自动化", s.page == PageAutomations) {
 			s.openAutomationsPage()
 		}
+		s.botSection(c, pal)
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(4, 8, 12).Gap(1).Children(func() {
 			s.projectSection(c, pal)
-			s.botSection(c, pal)
 		})
 	})
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
@@ -412,45 +412,37 @@ func (s *Shell) marketNav() *navItem {
 	return nil
 }
 
-// botSection is the bots, as contacts: each with its picture, its latest
-// news and when that was; its own waiting work is the number beside its
-// name. 新 bot and 搜索 sit in the section's head.
+// botSection is the bots, as a row of their pictures under 自动化: each
+// with its own waiting work on its corner, its name on hover; 新 bot ends
+// the row.
 func (s *Shell) botSection(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	clicked := false
-	head := ui.Row(c).Key("bots").Height(30).Padding(8, 4, 0, 8).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	head.Children(func() {
-		ui.Text(c, "Bot").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
-		arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
-		target := float32(0)
-		if s.botsFolded {
-			target = -90
+	list := s.otherContacts()
+	_, canMake := s.maker()
+	if len(list) == 0 && !canMake {
+		return
+	}
+	ui.Row(c).Key("bots").Wrap().Gap(4).Padding(8, 4, 4).AlignItems(ui.Center).Children(func() {
+		for _, ct := range list {
+			s.botRow(c, pal, ct)
 		}
-		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-		ui.Spacer(c)
-		if smallIconButton(c, pal, icSearch, "搜索").Clicked() {
-			clicked = true
-		}
-		if _, ok := s.maker(); ok {
-			if smallIconButton(c, pal, icPlus, "新 bot").Clicked() {
-				clicked = true
+		if canMake {
+			b := ui.Row(c).Key("bots:new").Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+				Cursor(ui.CursorPointer).Focusable().Label("新 bot").Tooltip("新 bot").BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline)
+			if b.Hovered() {
+				b.Background(pal.hover)
+			}
+			b.Children(func() {
+				ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
+			})
+			if b.Clicked() {
 				s.newBot()
 			}
 		}
 	})
-	if !clicked && head.Clicked() {
-		s.botsFolded = !s.botsFolded
-	}
-	if clicked {
-		s.openPalette()
-	}
-	if s.botsFolded {
-		return
-	}
-	for _, ct := range s.otherContacts() {
-		s.botRow(c, pal, ct)
-	}
 }
+
+// botTileW is the side of a bot's square in the sidebar's row.
+const botTileW float32 = 36
 
 // indexWork counts Index's own work: the tasks she runs that are at work,
 // and those waiting on the user.
@@ -471,35 +463,34 @@ func (s *Shell) indexWork() (running, waiting int) {
 	return running, waiting
 }
 
-// botRow is one bot in the sidebar: its picture, its name (and how many of
-// its cards wait on the user), when it last said something, and a line of
-// what that was.
+// botRow is one bot in the sidebar's row: its picture, how many of its
+// cards wait on the user on its corner, and on hover its name and latest
+// news.
 func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	page := botPage(ct.Home, ct.ID)
 	waiting, running := s.botWork(ct)
-	r := ui.Row(c).Key(page).Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Transition(fade)
+	tip := ct.Name
+	if line := botLine(ct, waiting, running); line != "" {
+		tip += "\n" + line
+	}
+	r := ui.Row(c).Key(page).Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Transition(fade)
 	switch {
 	case s.page == page:
 		r.Background(pal.selected)
 	case r.Hovered():
 		r.Background(pal.hover)
 	}
+	if ct.Status == "offline" || ct.Status == "disabled" {
+		r.Opacity(0.5)
+	}
 	r.Children(func() {
-		s.botFace(c, ct, 24)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, ct.Name).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
-				if ct.Status == "offline" {
-					tagLabel(c, pal, "离线")
-				}
-				countTag(c, pal.waiting, len(waiting))
-				ui.Spacer(c)
-				if ct.Last != nil && !ct.Last.TS.IsZero() {
-					ui.Text(c, when(ct.Last.TS)).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
-				}
+		s.botFace(c, ct, 26)
+		if n := len(waiting); n > 0 {
+			ui.Row(c).Absolute().Top(-2).Right(-2).Children(func() {
+				countTag(c, pal.waiting, n)
 			})
-			ui.Text(c, botLine(ct, waiting, running)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
-		})
+		}
 	})
 	if r.Clicked() {
 		s.openBot(ct)
@@ -576,7 +567,6 @@ func when(t time.Time) string {
 type sidebarState struct {
 	wsFolded    map[string]bool // workspaces whose tasks the sidebar folds away
 	wsShowAll   map[string]bool // workspaces listing all their tasks, past sideTasksShown
-	botsFolded  bool            // the Bot section is folded away
 	renamingWS  string          // workspace of the task being renamed inline
 	renamingID  string          // task id being renamed inline; "" when none
 	renameDraft string          // editable title while renaming inline
