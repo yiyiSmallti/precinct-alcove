@@ -134,8 +134,15 @@ func TestPluginSettingsPage(t *testing.T) {
 		t.Fatalf("sidebar item: %v (%v)", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("日常助手") || !tt.HasText("添加设置页") {
-		t.Fatalf("plugin page: %v", tt.Texts())
+	if !tt.HasText("日常助手") || !tt.HasText("2 项权限") || tt.HasText("添加设置页") {
+		t.Fatalf("plugin page (permissions should start collapsed): %v", tt.Texts())
+	}
+	if err := tt.Click("2 项权限"); err != nil {
+		t.Fatalf("expand permissions: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("添加设置页") {
+		t.Fatalf("permissions drawer did not open: %v", tt.Texts())
 	}
 	s.mu.Lock()
 	form := s.forms["@precinct/daily#main"]
@@ -184,6 +191,41 @@ func TestPluginSettingsPage(t *testing.T) {
 	until(t, tt, s, func() bool { _, a := f.got(); return len(a) == 2 && !form.busy })
 	if _, a := f.got(); !strings.HasPrefix(a[1], "@precinct/daily|main|test|") {
 		t.Errorf("button action %q", a[1])
+	}
+}
+
+func TestPluginCollapsibleSection(t *testing.T) {
+	s, tt := newShell(t)
+	withPlugin(s, "settings_page")
+	page := `{"id":"org","type":"settings_page","title":"加入组织","submit":false,"sections":[
+		{"title":"加入组织","description":"粘贴链接或地址","fields":[
+			{"id":"join_input","type":"text","label":"加入链接或组织地址"},
+			{"id":"join_smart","type":"button","label":"加入组织","style":"primary"}
+		]},
+		{"title":"使用邀请码或修改设备名","collapsible":true,"fields":[
+			{"id":"invite_code","type":"text","label":"一次性邀请码"}
+		]}
+	]}`
+	s.Register("@precinct/daily", sidecar.Contribution{ID: "org", Type: "settings_page", Raw: json.RawMessage(page)})
+	s.mu.Lock()
+	s.page = pagePlugin + "@precinct/daily"
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("加入组织") || !tt.HasText("使用邀请码或修改设备名") {
+		t.Fatalf("missing expected texts: %v", tt.Texts())
+	}
+	if tt.HasText("一次性邀请码") {
+		t.Fatalf("collapsible section fields should start hidden: %v", tt.Texts())
+	}
+	if tt.HasText("保存") {
+		t.Fatalf("submit:false page should not render 保存: %v", tt.Texts())
+	}
+	if err := tt.Click("使用邀请码或修改设备名"); err != nil {
+		t.Fatalf("expand collapsible section: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("一次性邀请码") {
+		t.Fatalf("collapsible section did not expand: %v", tt.Texts())
 	}
 }
 
