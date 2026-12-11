@@ -269,13 +269,15 @@ type morePage struct {
 	aside      func()      // drawn at the row's end
 }
 
-// morePages are the pages under 更多: the plugin market, 自动化 and the
-// plugins' own pages. 技能 and MCP come with their own changes
-// (feat/skills-mcp-manage): each adds its entry to this list, so 更多 never
-// offers a page this build has not got.
+// morePages are the pages under 更多, in the order of the structure
+// (ia-v2 §全局): 技能, MCP, 自动化, 插件市场, then the plugins' own pages.
 func (s *Shell) morePages() []morePage {
-	out := []morePage{{key: "market", title: "插件市场", ic: icPuzzle, open: s.openPlugins},
-		{key: "automations", title: "自动化", ic: icClock, page: PageAutomations, open: s.openAutomationsPage}}
+	out := []morePage{
+		{key: pageSkills, title: "技能", ic: icSparkle, open: s.openSkills},
+		{key: pageMCP, title: "MCP", ic: icPuzzle, open: s.openMCP},
+		{key: "automations", title: "自动化", ic: icClock, page: PageAutomations, open: s.openAutomationsPage},
+		{key: "market", title: "插件市场", ic: icPuzzle, open: s.openPlugins},
+	}
 	for _, n := range s.pluginNav() {
 		n := n
 		out = append(out, morePage{key: n.page, title: n.title, ic: n.icon, open: func() { s.page = n.page }})
