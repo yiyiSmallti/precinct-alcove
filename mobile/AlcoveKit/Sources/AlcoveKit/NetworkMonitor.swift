@@ -59,6 +59,26 @@ public struct NetworkPathSnapshot: Equatable, Sendable {
         self.interfaceName = isSatisfied ? physical?.name : nil
         self.usesVPN = isSatisfied && path.usesInterfaceType(.other)
     }
+
+    public var displayLabel: String {
+        guard satisfied else { return "无网络" }
+        let base: String
+        switch interfaceKind {
+        case .wifi: base = "Wi-Fi"
+        case .cellular: base = "蜂窝数据"
+        case .wired: base = "有线网络"
+        case .other: base = "其他网络"
+        case .none: base = "未知网络"
+        }
+        var parts = [base]
+        if let name = interfaceName, !name.isEmpty {
+            parts[0] += " (\(name))"
+        }
+        if usesVPN {
+            parts.append("VPN")
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 /// A meaningful transition between consecutive network path snapshots.
@@ -106,7 +126,10 @@ public final class NetworkPathMonitor: @unchecked Sendable {
         stop()
     }
 
-    public func start(onChange: @escaping @Sendable (NetworkPathChange) -> Void) {
+    public func start(
+        onSnapshot: (@Sendable (NetworkPathSnapshot) -> Void)? = nil,
+        onChange: @escaping @Sendable (NetworkPathChange) -> Void
+    ) {
         lock.lock()
         if monitor != nil {
             lock.unlock()
@@ -123,6 +146,7 @@ public final class NetworkPathMonitor: @unchecked Sendable {
             self.lock.lock()
             let change = self.tracker.update(snap)
             self.lock.unlock()
+            onSnapshot?(snap)
             if change != .none {
                 onChange(change)
             }

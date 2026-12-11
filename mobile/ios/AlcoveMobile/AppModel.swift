@@ -71,6 +71,8 @@ final class AppModel {
     /// (e.g. LAN Wi-Fi <-> cellular) so views holding their own direct session
     /// (such as RemoteDesktopView) can re-establish it immediately.
     private(set) var networkGeneration = 0
+    /// Latest system network path snapshot reported by NWPathMonitor.
+    private(set) var currentNetworkPath: NetworkPathSnapshot?
 
     private let defaults = UserDefaults.standard
     private static let deviceIDKey = "alcove.deviceID"
@@ -96,13 +98,22 @@ final class AppModel {
         }
         onboarding = desktops.isEmpty
         account = TrustStore.loadAccount()
-        networkMonitor.start { [weak self] change in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self?.handleNetworkChange(change)
+        networkMonitor.start(
+            onSnapshot: { [weak self] snap in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.currentNetworkPath = snap
+                    }
+                }
+            },
+            onChange: { [weak self] change in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.handleNetworkChange(change)
+                    }
                 }
             }
-        }
+        )
     }
 
     func finishPairing() { onboarding = false }

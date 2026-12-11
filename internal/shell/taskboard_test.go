@@ -13,8 +13,14 @@ package shell
 
 import (
 	"context"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
@@ -209,5 +215,84 @@ func TestTasksV2NewTaskMenu(t *testing.T) {
 	s.mu.Unlock()
 	if cur != "" || !strings.HasPrefix(page, pageWS) {
 		t.Fatalf("新任务 did not start a new task; page %q, current %q", page, cur)
+	}
+}
+
+// TestTasksV2PolishAndPreview verifies collapsible groups and inline approval
+// actions inside the task preview pane, and optionally captures screenshots
+// when ALCOVE_SCREENS is set.
+func TestTasksV2PolishAndPreview(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetScale(2)
+	tt.SetSize(1440, 1000)
+	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	v := demo(t, s)
+
+	s.mu.Lock()
+	s.bots.contacts = []app.Contact{
+		{ID: bots.IndexID, Name: "Index"},
+		{ID: "loom", Name: "Loom", Home: "h1"},
+		{ID: "mason", Name: "Mason", Home: "h1"},
+	}
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	shot := func(name string) {
+		dir := os.Getenv("ALCOVE_SCREENS")
+		if dir == "" {
+			return
+		}
+		os.MkdirAll(dir, 0o755)
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		f, err := os.Create(filepath.Join(dir, name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		png.Encode(f, tt.Image())
+		f.Close()
+	}
+
+	shot("tasks-light")
+
+	// Select the waiting task ("chat-report") to preview its inline approval card.
+	s.mu.Lock()
+	s.taskSel = "t:" + v.ws.ID + "/chat-report"
+	s.mu.Unlock()
+	tt.Frame()
+	shot("tasks-preview-light")
+
+	if !tt.HasText("允许") {
+		t.Fatalf("waiting task preview should expose inline approval action; texts: %v", tt.Texts())
+	}
+
+	// Folding 完成 hides its rows until clicked again.
+	s.mu.Lock()
+	s.taskSel = ""
+	s.mu.Unlock()
+	tt.Frame()
+	countOf := func(want string) int {
+		n := 0
+		for _, tx := range tt.Texts() {
+			if tx == want {
+				n++
+			}
+		}
+		return n
+	}
+	before := countOf("总结 README")
+	if before < 2 {
+		t.Fatalf("expected 总结 README in both sidebar and task list, got %d", before)
+	}
+	if err := tt.Click("完成"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if after := countOf("总结 README"); after != before-1 {
+		t.Fatalf("expected completed task hidden from list after folding 完成 (before=%d, after=%d)", before, after)
 	}
 }

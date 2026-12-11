@@ -224,10 +224,13 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	ui.Row(c).Padding(8, 20, 8).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Padding(8, 16).Gap(8).Wrap().AlignItems(ui.Center).
+		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		s.taskStateFilters(c, pal, rows)
-		ui.Box(c).Width(1).Height(20).Background(pal.hairline).Shrink(0)
-		s.botFilters(c, pal)
+		if len(s.bots.contacts) > 0 {
+			ui.Box(c).Width(1).Height(16).Background(pal.hairline).Shrink(0)
+			s.botFilters(c, pal)
+		}
 		ui.Spacer(c)
 		taskSearchField(c, pal, &s.boardSearch)
 	})
@@ -609,4 +612,5 @@ type taskPanelUI struct {
 	boardSearch  string          // the head's search over the titles
 	taskSel      string          // the row the preview shows, by key
 	previewInput string          // the preview's box, being typed
+	taskFold     map[string]bool // folded status groups on the task page
 }
