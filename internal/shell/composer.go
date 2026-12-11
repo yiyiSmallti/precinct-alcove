@@ -142,14 +142,20 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 				return true
 			})
 		})
-		ui.Row(c).Height(composerFootH).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+		// The foot's two groups: how it goes on the left, what runs it on the
+		// right. One gap inside a group, the same on both sides, and the
+		// room left over between them; the send keeps that gap from the ring
+		// too, so the end of the row is spaced like the rest of it.
+		gap := t.Space(1)
+		ui.Row(c).Height(composerFootH).Gap(0).AlignItems(ui.Center).Children(func() {
 			if sp.lead != nil {
-				sp.lead(fit)
+				ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() { sp.lead(fit) })
 			}
 			ui.Spacer(c)
 			if sp.trail != nil {
-				sp.trail(fit)
+				ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() { sp.trail(fit) })
 			}
+			ui.Box(c).Width(gap).Height(1).Shrink(0)
 			composerSend(c, pal, sp)
 		})
 	})
@@ -185,7 +191,7 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 // words ellipsized rather than pushing the row about.
 func composerChip(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
 	t := c.Theme()
-	e := ui.Row(c).Key(key).Height(composerCtlH).Padding(0, t.Space(2)).Gap(4).AlignItems(ui.Center).
+	e := ui.Row(c).Key(key).Height(composerCtlH).Padding(0, t.Space(1.5)).Gap(4).AlignItems(ui.Center).
 		Radius(radL).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade).MinWidth(0)
 	switch {
 	case on:

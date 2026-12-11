@@ -900,8 +900,12 @@ func (s *Shell) runChip(c *ui.Context, pal *palette, cr credentials.Credential, 
 	t := c.Theme()
 	chip := composerChip(c, pal, "run", "模型与思考强度", s.runMenu).Tooltip("用什么跑：" + m.ID + " · " + effortName(s.runEffort(cr.ID, m)))
 	chip.Shrink(1)
+	// Under 380 the chip is one button of its parts: the mark, the effort's
+	// meter and the chevron, the meter's rule left out so the three read as
+	// one chip rather than as a row of things.
+	mark := fit.modelName <= 0
 	chip.Children(func() {
-		if fit.modelName <= 0 {
+		if mark {
 			ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 		} else {
 			ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
@@ -909,7 +913,9 @@ func (s *Shell) runChip(c *ui.Context, pal *palette, cr credentials.Credential, 
 		if len(m.Efforts) > 0 {
 			stops := effortStops(m)
 			cur := indexOf(stops, s.runEffort(cr.ID, m))
-			ui.Box(c).Width(1).Height(12).Background(pal.hairline).Shrink(0)
+			if !mark {
+				ui.Box(c).Width(1).Height(12).Background(pal.hairline).Shrink(0)
+			}
 			// One bar per effort, lit up to the chosen one; none lit at
 			// the service's default.
 			n := len(stops) - 1
@@ -1101,7 +1107,7 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 		}
 	}
 	row := composerChip(c, pal, "ctx", "上下文", false).Tooltip(tip).Shrink(1)
-	row.Padding(0, 4, 0, 4)
+	row.Padding(0, t.Space(1.5))
 	row.Gap(4)
 	row.Children(func() {
 		// The ring is drawn whatever the model is known: with no limit it

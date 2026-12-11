@@ -24,6 +24,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
@@ -191,6 +192,29 @@ func TestComposerFootIsOneRow(t *testing.T) {
 						}
 						if b.r.X+b.r.W > float32(size.w) || b.r.X < 0 {
 							t.Fatalf("%s: %q at %v is outside the window", name, b.label, b.r)
+						}
+					}
+					// Even spacing: neighbours stand one gap apart, the
+					// same on both sides of the row, and only the free
+					// room between the two groups is wider.
+					sorted := append([]box(nil), boxes...)
+					sort.Slice(sorted, func(i, j int) bool { return sorted[i].r.X < sorted[j].r.X })
+					gaps := make([]float32, 0, len(sorted)-1)
+					widest := 0
+					for i := 1; i < len(sorted); i++ {
+						g := sorted[i].r.X - (sorted[i-1].r.X + sorted[i-1].r.W)
+						gaps = append(gaps, g)
+						if g > gaps[widest] {
+							widest = i - 1
+						}
+					}
+					one := float32(4) // the foot's gap: t.Space(1)
+					for i, g := range gaps {
+						if g < one-1 {
+							t.Fatalf("%s: %q and %q are %v apart, the foot's gap is %v", name, sorted[i].label, sorted[i+1].label, g, one)
+						}
+						if i != widest && g > one+1 {
+							t.Fatalf("%s: %q and %q are %v apart, the rest of the row %v: the spacing is uneven", name, sorted[i].label, sorted[i+1].label, g, one)
 						}
 					}
 					// No two overlap: the row has room for each.
