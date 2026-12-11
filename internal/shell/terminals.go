@@ -387,6 +387,7 @@ func (s *Shell) startHostTerminal(v *wsView, program, first string) {
 			if vv := s.views[wsID]; vv != nil {
 				vv.pendingCurrent = started.SessionID
 			}
+			s.focus(wsID)
 			s.refreshActiveRemote()
 		})
 	}()

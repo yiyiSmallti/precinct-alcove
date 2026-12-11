@@ -15,6 +15,7 @@ import (
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -312,6 +313,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	l := termsess.Launch{Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), AgentSession: meta.Terminal.AgentSession,
 		Resume: resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+	if a, ok := agents.Get(program); ok && !termsess.Rich(program) {
+		l.Argv = a.Argv("")
+	}
 	if program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
 			server.Close()
@@ -375,9 +379,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	h.mu.Unlock()
 	started = true
 	go h.follow(t)
-	// Codex names its session at its first turn, so no hook says it is up:
-	// it takes input once its screen settled.
-	if program == termsess.Codex {
+	// Codex and non-Rich CLI agents have no startup hook saying they are up:
+	// mark them ready to take input once their screen settles.
+	if program == termsess.Codex || (program != termsess.Shell && !termsess.Rich(program)) {
 		go func() {
 			timer := time.NewTimer(3 * time.Second)
 			defer timer.Stop()

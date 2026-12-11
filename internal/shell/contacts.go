@@ -62,6 +62,10 @@ type botsState struct {
 	profiles map[string]app.BotProfile
 	// auto is the 给它加自动化 form of a bot's page.
 	auto botAutomation
+	// localLaunching / localErr track directory-picker CLI launches on a
+	// local-agent page.
+	localLaunching bool
+	localErr       string
 }
 
 // botAutomation is the small form a bot's page opens to give it a schedule
@@ -193,6 +197,7 @@ func (s *Shell) loadContacts() {
 // openBot shows a contact's conversation and marks it read.
 func (s *Shell) openBot(ct app.Contact) {
 	s.page = botPage(ct.Home, ct.ID)
+	s.bots.localErr = ""
 	delete(s.bots.marking, s.page)
 	s.loadContacts() // botView marks it read
 }
@@ -337,6 +342,10 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 			}
 			emptyState(c, icChat, pal.subtle, "联系人不在了", "这个 bot 已经删除，或者它所在的设备不再和这台配对。", nil)
 		})
+		return
+	}
+	if ct.Source == bots.SourceLocalAgent {
+		s.localAgentView(c, pal, ct)
 		return
 	}
 	ch := s.botChatState(s.page)

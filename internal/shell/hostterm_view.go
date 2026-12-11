@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The screen of a terminal session the resident host runs, in a window
@@ -277,18 +278,28 @@ func (s *Shell) hostFrame(hs *hostScreen, cols, rows int, data []byte) {
 // hostTerminalView is a host session's screen in place of its conversation.
 func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	hs := s.hostScreenFor(v, tk)
+	meta := tk.meta.Terminal
 	titleBar(c, pal, func() {
+		if meta != nil && meta.Program != termsess.Shell {
+			agentMark(c, meta.Program, 20)
+		} else {
+			ui.Icon(c, icTerminal).Size(16, 16).TextColor(c.Theme().TextMuted)
+		}
 		ui.Text(c, tk.meta.Title).FontSize(14).Bold().SingleLine().MinWidth(0)
 	}, func() {
-		ui.Text(c, "在常驻宿主上运行").FontSize(12).TextColor(pal.subtle)
+		sub := v.ws.Name + " · 在常驻宿主上运行"
+		if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {
+			sub = v.ws.Name + " · " + termsess.Title(meta.Program) + " · 终端会话"
+		}
+		ui.Text(c, sub).FontSize(12).TextColor(pal.subtle)
 		if n := s.prLink(v, tk); n > 0 {
 			tag(c, pal, fmt.Sprintf("PR #%d", n))
 		}
 	}, func() {
-		if tk.meta.Terminal != nil && tk.meta.Terminal.Exited && button(c, btnSecondary, "继续").Clicked() {
+		if meta != nil && meta.Exited && button(c, btnSecondary, "继续").Clicked() {
 			s.resumeHostTerminal(v, tk)
 		}
-		if tk.meta.Terminal != nil && tk.meta.Terminal.Program != "shell" && button(c, btnSecondary, "回到对话").Clicked() {
+		if meta != nil && termsess.Rich(meta.Program) && button(c, btnSecondary, "回到对话").Clicked() {
 			tk.hostScreenOn = false
 		}
 		s.sideToggleButton(c, pal, v)
