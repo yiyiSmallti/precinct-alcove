@@ -294,12 +294,21 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			}
 			messageBoxState(c, pal, &tk.input, placeholder, 1, false, func(text string) {
 				s.terminalSend(v, tk, text)
-			}, onStop, func() {
-				if iconButton(c, pal, icImage, "添加图片", false).Size(26, 26).Clicked() {
-					s.pickImages(tk)
-				}
-				ui.Text(c, "这是你自己的 "+termsess.Title(meta.Program)+"，用你的账号和设置运行；模型流量不经 Alcove。输入 / 看命令。").FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
-			}, paused)
+			}, onStop, func(composerFit) {
+				// A terminal session's own words: its ＋ adds a picture, and
+				// the mark beside it says whose account it runs on.
+				b := composerSquare(c, pal, icPlus, "加到这条消息")
+				b.PopoverMenuButton(func(mn *ui.Menu) {
+					if mn.Item("添加图片…").Chosen() {
+						s.pickImages(tk)
+					}
+				})
+				ui.Row(c).Key("term-own").Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).
+					Tooltip("这是你自己的 " + termsess.Title(meta.Program) + "，用你的账号和设置运行；模型流量不经 Alcove。输入 / 看命令。").Children(func() {
+					ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle).Shrink(0)
+					ui.Text(c, termsess.Title(meta.Program)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+				})
+			}, nil, paused)
 		})
 	})
 }

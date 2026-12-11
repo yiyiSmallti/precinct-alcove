@@ -44,7 +44,6 @@ chat_attach.go	4	"TGZ": ui.Hex("#8E6A3A"), "GZ": ui.Hex("#8E6A3A"), "MP4": ui.He
 chat_attach.go	4	"YML": ui.Hex("#CB171E"), "HTML": ui.Hex("#E34F26"), "CSS": ui.Hex("#663399"), "SQL": ui.Hex("#336791"),
 chat_attach.go	4	"ZSH": ui.Hex("#4EAA25"), "BASH": ui.Hex("#4EAA25"), "XML": ui.Hex("#8A6D3B"), "JSONL": ui.Hex("#8A6D3B"),
 chat_attach.go	1	b := ui.Box(c).Key(p).Size(120, 120).Radius(10).Clip().Shrink(0).Label(name).Tooltip(name).Cursor(ui.CursorPointer).Focusable()
-chat_attach.go	2	chipButton(c, pal, "attach:"+p, name, false).MinWidth(0).Shrink(1).Padding(3, 8, 3, 4).Children(func() {
 chat_attach.go	2	r := ui.Row(c).Key(p).Gap(8).Padding(7, 10).Radius(radL).Border(1, pal.hairline).Background(pal.code).AlignItems(ui.Center).
 chat_attach.go	1	ui.Box(c).Size(size, size).Radius(5).Clip().Shrink(0).Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(size, size) })
 chat_attach.go	1	ui.Row(c).Key("attached").Gap(6).Wrap().Justify(ui.End).Children(func() {
@@ -205,11 +204,9 @@ mcp_view.go	1	ui.Row(c).Padding(14, 12).Gap(8).AlignItems(ui.Center).Children(fu
 mcp_view.go	1	ui.Row(c).Padding(14, 16).Children(func() {
 mcp_view.go	1	ui.Row(c).Padding(18, 20, 12).Children(func() {
 mcp_view.go	1	ui.Text(c, name).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Padding(2, 7).Radius(radS).Border(1, pal.hairline)
-models_view.go	3	chip := footChip(c, pal, "run", "模型与思考强度", s.runMenu).Gap(6).Padding(0, 7, 0, 10)
 models_view.go	1	chip := ui.Row(c).Key("chip:"+label).Height(22).Padding(0, 4, 0, 6).Gap(2).AlignItems(ui.Center).Radius(6).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
 models_view.go	2	floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6))
 models_view.go	2	floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14))
-models_view.go	1	row.Gap(6)
 models_view.go	1	rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(6, 4) }
 models_view.go	1	ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
 models_view.go	4	ui.Column(c).Padding(12, 16, 14).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
@@ -228,7 +225,6 @@ models_view.go	1	ui.Text(c, "这一轮还在跑：换了模型从下一轮起生
 models_view.go	1	ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(6, 8, 2).SingleLine()
 models_view.go	1	ui.Text(c, g.title).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(5, 0, 0)
 models_view.go	1	ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(6, 8, 2)
-models_view.go	1	wt := footChip(c, pal, "wt-pick", "独立副本", on).Padding(0, 8, 0, 9).Shrink(0)
 network_proxy.go	1	ui.Text(c, d.err).TextColor(c.Theme().Danger).FontSize(12).Padding(0, 16, 10)
 permission.go	1	ui.Row(c).Gap(6).Wrap().Children(func() {
 permission.go	3	ui.Row(c).Key("perm-default-full-bar").Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(radL).

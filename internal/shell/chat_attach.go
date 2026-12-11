@@ -49,21 +49,50 @@ func (s *Shell) pickAttachments(input *string) {
 	}()
 }
 
-// attachControls are the composer foot's 添加附件 button and the files
-// waiting to go, each with its picture or type, and a way to take it off.
-func (s *Shell) attachControls(c *ui.Context, pal *palette, input *string) {
-	if !s.canAttach() {
+// addToMessage is the ＋ of a task's composer: the files that go with the
+// message, and the choice to run the new task in a copy of the folder. The
+// copy is no chip of its own — worktreeMark says it is on.
+func (s *Shell) addToMessage(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string) {
+	hasFiles, newTask := s.canAttach(), tk == nil
+	if !hasFiles && !newTask {
 		return
 	}
-	if iconButton(c, pal, icClip, "添加附件", false).Size(26, 26).Clicked() {
-		s.pickAttachments(input)
-	}
+	b := composerSquare(c, pal, icPlus, "加到这条消息")
+	b.PopoverMenuButton(func(mn *ui.Menu) {
+		if hasFiles {
+			if mn.Item("添加附件…").Chosen() {
+				s.pickAttachments(input)
+			}
+		}
+		if newTask {
+			if hasFiles {
+				mn.Separator()
+			}
+			why := s.worktreeReason(v)
+			it := mn.Item("在独立副本里做").Checked(v.draftWorktree && why == "")
+			if why != "" {
+				it.Disabled(true)
+				mn.Item("不能用独立副本：" + why).Disabled(true)
+			} else if it.Chosen() {
+				v.draftWorktree = !v.draftWorktree
+			}
+		}
+	})
+	s.pendingAttachments(c, pal, input)
+}
+
+// pendingAttachments are the files waiting to go with a message, each with
+// its picture or type and a way to take it off, after the ＋ that added them.
+func (s *Shell) pendingAttachments(c *ui.Context, pal *palette, input *string) {
 	files := composerAttach[input]
+	if len(files) == 0 {
+		return
+	}
 	drop := -1
 	for i, p := range files {
 		name := filepath.Base(p)
-		chipButton(c, pal, "attach:"+p, name, false).MinWidth(0).Shrink(1).Padding(3, 8, 3, 4).Children(func() {
-			s.fileThumb(c, pal, p, 22)
+		chipButton(c, pal, "attach:"+p, name, false).Height(composerCtlH).MinWidth(0).Shrink(1).Padding(2, 8, 2, 4).Children(func() {
+			s.fileThumb(c, pal, p, 20)
 			ui.Text(c, name).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).MaxWidth(160).Tooltip(p)
 			if smallIconButton(c, pal, icX, "移除 "+name).Clicked() {
 				drop = i

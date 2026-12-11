@@ -470,20 +470,37 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			next(full)
 		}
 	}
-	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, attach(send), attach(immediate), stop, func() {
-		s.attachControls(c, pal, input)
-		s.runControls(c, pal, v, tk)
-	}, disabled)
+	composerCard(c, pal, composerSpec{
+		input: input, placeholder: placeholder, lines: lines,
+		busy: busy || unavailable, disabled: disabled,
+		send: attach(send), immediate: attach(immediate), stop: stop,
+		lead: func(fit composerFit) {
+			// How the message goes: what it carries, who runs it, what that
+			// one may do without asking.
+			s.addToMessage(c, pal, v, tk, input)
+			s.executorChip(c, pal, v, tk, fit)
+			s.worktreeMark(c, pal, v)
+			if s.showsPermission(v, tk) {
+				s.permissionChip(c, pal, v, tk, fit)
+			}
+		},
+		trail: func(fit composerFit) { s.runTrail(c, pal, v, tk, fit) },
+	})
 }
 
-// messageBox is the rounded input with its send (and stop) button, shared
-// by tasks and plugin conversations; controls, if any, lead its foot.
-func messageBox(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), controls func()) {
-	messageBoxWithMode(c, pal, input, placeholder, lines, busy, send, nil, stop, controls, false)
+// messageBox is the rounded input with its send (and stop) button, shared by
+// plugin conversations and terminals; lead and trail, if any, stand left and
+// right of its foot.
+func messageBox(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit)) {
+	messageBoxState(c, pal, input, placeholder, lines, busy, send, stop, lead, trail, false)
 }
 
-func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), controls func(), disabled bool) {
-	messageBoxWithMode(c, pal, input, placeholder, lines, busy, send, nil, stop, controls, disabled)
+func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool) {
+	composerCard(c, pal, composerSpec{
+		input: input, placeholder: placeholder, lines: lines,
+		busy: busy, disabled: disabled, send: send, stop: stop,
+		lead: lead, trail: trail,
+	})
 }
 
 // refocusInput is the composer to give the keyboard back to in the next
