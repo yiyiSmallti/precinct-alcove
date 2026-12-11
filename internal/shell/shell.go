@@ -95,17 +95,18 @@ type Shell struct {
 	termWatchState
 	hostLink
 
-	updates       updatesState
-	bots          botsState     // the contacts besides Index and their conversations
-	autos         automationsUI // the 自动化 page: the bots' schedule triggers
-	automationsUI               // the 自动化 page: the bots' schedule triggers
-	panels        panelState
-	diff          *diffState // the diff overlay, when open
-	runtimes      runtimesState
-	agents        agentsState
-	saves         transcriptSaves
-	prefs         prefsState
-	remote        remoteState
+	// clock is the window's time: nil for the wall clock (a test sets one).
+	clock    func() time.Time
+	updates  updatesState
+	bots     botsState     // the contacts besides Index and their conversations
+	autos    automationsUI // the 自动化 page: the bots' schedule triggers
+	panels   panelState
+	diff     *diffState // the diff overlay, when open
+	runtimes runtimesState
+	agents   agentsState
+	saves    transcriptSaves
+	prefs    prefsState
+	remote   remoteState
 }
 
 // wsView is one workspace: its tasks, the runtime they run in, and the
@@ -130,15 +131,15 @@ type wsView struct {
 	approvals       []*approval
 	questions       []*question
 	layer           wsLayerState
-	browsing        bool // the browser pane shows
+	// homeSide is the right column's state on the new-task page; a task's
+	// is its own (taskView.side).
+	homeSide sideState
 	// previewing names the file whose preview is starting in the pane; ""
 	// when none is. previewSeq and previewCancel invalidate an in-flight
 	// openPreview when a newer preview or explicit pane action supersedes it.
 	previewing    string
 	previewSeq    uint64
 	previewCancel context.CancelFunc
-	// filePreview is the built-in right-hand file preview open for this workspace.
-	filePreview *filePreviewState
 }
 
 // queuedMsg is a user message waiting to be sent after the running turn ends.
@@ -182,10 +183,14 @@ type taskView struct {
 	// read alike still have a key each.
 	decided  []decision
 	decidedN int
-	// railFiles shows the task's file tree in the rail, rather than its
-	// summary; prOpen opens its pull request's checks.
-	railFiles bool
-	prOpen    bool
+	// side is the right column's state: the panels open, the tab in front,
+	// and whether the column is folded; prOpen opens its pull request's checks.
+	side   sideState
+	prOpen bool
+	// prChip opens the title bar's pull-request chip's panel.
+	prChip bool
+	// prPanel opens the pull request under its row in the 改动 list.
+	prPanel bool
 	// stepAt is when each running tool call started, by its entry key, for
 	// the rail's 后台.
 	stepAt map[string]time.Time
@@ -202,13 +207,11 @@ type taskView struct {
 	undoErr string
 	open    map[string]bool // tool entries shown in full, by entry key
 	legacy  bool            // the conversation from before tasks; no transcript
-	// fengong is the 分工 rail's state: the subagent cards opened by entry
-	// key, the one to bring into view in the frame it is built (fengongReveal),
-	// and whether the rail shows over the page, a window too narrow for it
-	// beside the conversation.
+	// fengong is the 分工 panel's state: the subagent cards opened by entry
+	// key, and the one to bring into view in the frame it is built
+	// (fengongReveal).
 	fengong       map[string]bool
 	fengongReveal string
-	fengongFloat  bool
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState
