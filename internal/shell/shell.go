@@ -95,6 +95,8 @@ type Shell struct {
 	termWatchState
 	hostLink
 
+	// clock is the window's time: nil for the wall clock (a test sets one).
+	clock    func() time.Time
 	updates  updatesState
 	bots     botsState // the contacts besides Index and their conversations
 	panels   panelState

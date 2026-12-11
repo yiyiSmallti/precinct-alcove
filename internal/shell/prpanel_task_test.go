@@ -228,8 +228,8 @@ func TestTaskShowsNoPullRequestItDidNotMake(t *testing.T) {
 		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
 	})
 	tt.Frame()
-	if err := tt.Click("上下文"); err != nil {
-		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt.Texts())
+	if err := tt.Click("拉取请求"); err != nil {
+		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("拉取请求") || !tt.HasText("给问候加上名字") {

@@ -319,14 +319,14 @@ func tabIcon(k tabKind) *ui.SVG {
 }
 
 // railRunning counts the commands the task runs in the background now.
-func railRunning(v *wsView, tk *taskView) int {
+func (s *Shell) railRunning(v *wsView, tk *taskView) int {
 	if tk == nil {
 		return 0
 	}
 	waiting := waitingAnswer(v, tk)
 	n := 0
 	for _, e := range tk.session.Entries {
-		if backgroundStep(tk, e, waiting) {
+		if s.backgroundStep(tk, e, waiting) {
 			n++
 		}
 	}
@@ -340,12 +340,21 @@ const bgMinAge = 1500 * time.Millisecond
 // backgroundStep reports whether e is a command still running in the
 // background: a command tool, not one waiting on the user, running for at
 // least bgMinAge.
-func backgroundStep(tk *taskView, e *events.Entry, waiting map[*events.Entry]bool) bool {
+func (s *Shell) backgroundStep(tk *taskView, e *events.Entry, waiting map[*events.Entry]bool) bool {
 	if !e.Busy() || !commandTool(e.ToolName) || waiting[e] {
 		return false
 	}
 	at, ok := tk.stepAt[e.Key]
-	return ok && time.Since(at) >= bgMinAge
+	return ok && s.nowT().Sub(at) >= bgMinAge
+}
+
+// nowT is the clock the window reads: the wall clock, or the one a test
+// sets to move time without waiting.
+func (s *Shell) nowT() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
 }
 
 // stepsOf is how many steps a task has taken: its tool calls.
@@ -630,7 +639,7 @@ func (s *Shell) sideWidth(c *ui.Context, v *wsView, st *sideState) float32 {
 // the empty state; the file tree stands beside either while it is on.
 func (s *Shell) sideContent(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
 	// 后台, with nothing running, is not a block at all.
-	if t := st.front(); t != nil && t.kind == tabBackground && railRunning(v, tk) == 0 {
+	if t := st.front(); t != nil && t.kind == tabBackground && s.railRunning(v, tk) == 0 {
 		st.closeTab(t.id)
 	}
 	s.sideStrip(c, pal, v, tk, st)
@@ -707,7 +716,7 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					s.newBrowserTab(v)
 				}
 				item := "后台任务"
-				if n := railRunning(v, tk); n > 0 {
+				if n := s.railRunning(v, tk); n > 0 {
 					item = fmt.Sprintf("后台任务 · %d 个运行中", n)
 				}
 				if m.Item(item).Chosen() {
@@ -730,7 +739,7 @@ func (s *Shell) tabBadge(c *ui.Context, pal *palette, v *wsView, tk *taskView, t
 		_, added, removed := sideChangeStats(v, tk)
 		changeStat(c, pal, pal.content, added, removed)
 	case tabBackground:
-		if n := railRunning(v, tk); n > 0 {
+		if n := s.railRunning(v, tk); n > 0 {
 			ui.Text(c, fmt.Sprintf("%d", n)).FontSize(11).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
 		}
 	}
@@ -850,7 +859,7 @@ func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 func (s *Shell) sideBackground(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.Scroll(c).Key("side-background").Grow(1).Children(func() {
 		ui.Column(c).Padding(14, 16).Children(func() {
-			if railRunning(v, tk) == 0 {
+			if s.railRunning(v, tk) == 0 {
 				return
 			}
 			s.railBackground(c, pal, v, tk)

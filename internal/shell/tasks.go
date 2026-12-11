@@ -198,6 +198,11 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		}
 	}
 	t.stepAt = busy
+	// A command still running past bgMinAge is a background task: redraw once
+	// it is, so its tab and count appear without waiting for another event.
+	if len(busy) > 0 {
+		time.AfterFunc(bgMinAge+100*time.Millisecond, func() { s.post(func() {}) })
+	}
 	changed := t.retitle()
 	var dispatchNext string
 	if running := t.session.Running(); running != wasRunning {

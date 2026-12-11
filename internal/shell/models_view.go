@@ -546,9 +546,9 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	// included (ADR 0008 决定 8); the org rules apply at launch.
 	s.runtimeControl(c, pal, v, tk)
 	if def == nil {
-		if used > 0 {
-			meter(0)
-		}
+		// An org's workspace runs with what the org gives it: no model to
+		// pick here, but the ring still says how full the context is.
+		meter(0)
 		return
 	}
 	m, limit := s.runModel(*def)

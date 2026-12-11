@@ -339,25 +339,56 @@ func TestSidePanelChangesNamesAndBackground(t *testing.T) {
 		t.Errorf("the title does not name the worktree; texts: %v", tt.Texts())
 	}
 
-	// A command that ends at once is not a background task; one still
-	// running after a moment is.
+	// A command that ends at once is not a background task: while it runs its
+	// first moment, 后台 does not count it.
 	r2 := &ev{sid: "chat-bg2"}
 	r2.status(s, "running")
 	r2.user(s, "跑命令")
 	openPage(s, v, "chat-bg2")
 	r2.tool(s, "c0", "bash", `{"command":"cd . && git status"}`, "", false)
-	tt.Frame()
-	if tt.HasText("后台") {
-		t.Fatalf("an instant command is listed in 后台; texts: %v", tt.Texts())
-	}
-	r2.tool(s, "c1", "bash", `{"command":"sleep 30"}`, "", false)
 	s.mu.Lock()
 	s.sideOf(v).width = 620
+	base := time.Now()
+	now := base
+	s.clock = func() time.Time { return now }
 	s.mu.Unlock()
 	tt.Frame()
-	time.Sleep(1700 * time.Millisecond)
+	if err := tt.Click("打开"); err != nil {
+		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
+	}
 	tt.Frame()
-	if !tt.HasText("后台任务") {
+	if tt.HasText("个运行中") {
+		t.Fatalf("an instant command is counted in 后台; texts: %v", tt.Texts())
+	}
+	// It ends at once; a command that goes on is one, once it has.
+	// The command's result closes it: no second call, which would be a step
+	// of its own.
+	r2.emit(s, "tool/result", map[string]any{"message": map[string]any{"toolCallId": "c0",
+		"content": []map[string]string{{"type": "text", "text": "ok"}}}})
+	r2.tool(s, "c1", "bash", `{"command":"sleep 30"}`, "", false)
+	s.mu.Lock()
+	tk := v.tasks["chat-bg2"]
+	tk.stepAt = map[string]time.Time{}
+	for _, e := range tk.session.Entries {
+		if e.Busy() {
+			tk.stepAt[e.Key] = base
+		}
+	}
+	now = base.Add(2 * time.Second)
+	s.mu.Unlock()
+	tt.Frame()
+	// The menu is still open, and is rebuilt each frame: it counts the command
+	// now that it has run past bgMinAge.
+	tt.Frame()
+	if !tt.HasText("后台任务 · 1 个运行中") {
 		t.Fatalf("a running command is not in 后台; texts: %v", tt.Texts())
 	}
+	if err := tt.Click("后台任务 · 1 个运行中"); err != nil {
+		t.Fatalf("the menu item does not open 后台: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("sleep 30") {
+		t.Fatalf("the 后台 tab does not list the command; texts: %v", tt.Texts())
+	}
+
 }

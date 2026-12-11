@@ -202,7 +202,7 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	// The whole foot: the thinking effort and the context usage are there,
 	// under the box, not only the executor and the permission.
 	effort, okEffort := tt.Find("默认")
-	context, okContext := tt.Find("上下文 50%")
+	context, okContext := tt.Find("上下文")
 	if !okEffort || !okContext || effort.Y < box.Y || context.Y < box.Y {
 		t.Fatalf("the foot is missing the thinking effort or the context: effort %v, context %v; texts: %v", okEffort, okContext, tt.Texts())
 	}
@@ -316,7 +316,7 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	box2, okBox2 := tt2.Find("消息")
 	model2, okModel2 := tt2.Find("deepseek-v4-pro")
 	effort2, okEffort2 := tt2.Find("默认")
-	context2, okContext2 := tt2.Find("上下文 50%")
+	context2, okContext2 := tt2.Find("上下文")
 	if !okBox2 || !okModel2 || !okEffort2 || !okContext2 ||
 		model2.Y < box2.Y || effort2.Y < box2.Y || context2.Y < box2.Y {
 		t.Fatalf("a read-only task's foot is missing the model, the effort or the context; texts: %v", tt2.Texts())
@@ -365,23 +365,15 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 
-	// 摘要 says where the task runs and what its pull request is.
-	if err := tt.Click("上下文"); err != nil {
-		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt.Texts())
+	// The title bar's chip says how the pull request stands, and opens it.
+	if err := tt.Click("拉取请求"); err != nil {
+		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	env, ok := tt.Find("环境")
-	pr, okPR := tt.Find("拉取请求")
-	if !ok || !okPR {
-		t.Fatalf("the 摘要 panel is missing 环境 or 拉取请求; texts: %v", tt.Texts())
-	}
-	if !(env.Y < pr.Y) {
-		t.Fatalf("the panel runs 环境 %v, 拉取请求 %v", env.Y, pr.Y)
-	}
 	if !tt.HasText("2 项失败") {
 		t.Fatalf("the pull request does not say 2 项失败; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("2 项失败"); err != nil {
+	if err := tt.Click("拉取请求的检查"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

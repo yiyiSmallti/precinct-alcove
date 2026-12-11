@@ -251,8 +251,8 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
-	// Both sides stand open: the sidebar and the column's 上下文 tab.
-	if !tt.HasText("新任务") || !tt.HasText("上下文") {
+	// Both sides stand open: the sidebar and the right column.
+	if !tt.HasText("新任务") || !tt.HasText("收起右栏") {
 		t.Fatalf("the sidebar or the rail is not open; texts: %v", tt.Texts())
 	}
 	before, ok := tt.Find(cmd)
@@ -343,17 +343,6 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 			t.Fatalf("no %q in the 改动 panel; texts: %v", want, tt.Texts())
 		}
 	}
-	if err := tt.Click("浏览全部文件"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if st := s.sideOf(v); !st.treeOn {
-		t.Fatalf("the file tree did not open in the column; texts: %v", tt.Texts())
-	}
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("no 改动 tab to go back to: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
 	if err := tt.Click("rail:notes.md"); err != nil {
 		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
 	}
@@ -417,9 +406,6 @@ func TestReviewNoChangesKeepsTheTree(t *testing.T) {
 		{"sub-b", "看看这些文件"},
 	}, true)
 	tt.Frame()
-	if !tt.HasText("分工") {
-		t.Fatalf("no 分工 in the menu; texts: %v", tt.Texts())
-	}
 	if tt.HasText("查看全部改动") {
 		t.Fatalf("a way into a diff the task has none of; texts: %v", tt.Texts())
 	}
@@ -532,8 +518,8 @@ func TestReviewRailNamesItsForge(t *testing.T) {
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return v.tasks["chat-forge"].pr.pr != nil })
 	tt.Frame()
-	if err := tt.Click("上下文"); err != nil {
-		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt.Texts())
+	if err := tt.Click("拉取请求"); err != nil {
+		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("在 Gitea 打开") {
@@ -555,10 +541,6 @@ func TestReviewOrgFootKeepsItsModel(t *testing.T) {
 	s.focus("w9")
 	s.mu.Unlock()
 	openPage(s, v, "chat-org")
-	tt.Frame()
-	if err := tt.Click("上下文"); err != nil {
-		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt.Texts())
-	}
 	tt.Frame()
 	if tt.HasText("deepseek-v4-pro") {
 		t.Fatalf("an org task shows the personal default model; texts: %v", tt.Texts())
@@ -582,11 +564,8 @@ func TestReviewOrgRailKeepsItsModel(t *testing.T) {
 		{"sub-org", "改 build.sh 的路径解析"},
 	}, true)
 	tt.Frame()
-	if !tt.HasText("分工") {
-		t.Fatalf("no 分工 rail; texts: %v", tt.Texts())
-	}
 	if tt.HasText("deepseek-v4-pro") {
-		t.Fatalf("an org workspace's rail names the personal model; texts: %v", tt.Texts())
+		t.Fatalf("an org workspace names the personal model; texts: %v", tt.Texts())
 	}
 }
 
@@ -606,13 +585,31 @@ func TestReviewWaitingCommandIsNotBackground(t *testing.T) {
 		CallID: "b1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	tt.Frame()
-	// No 后台 tab while the only command waits on the user.
-	if tt.HasText("后台") {
+	// A command that waits on the user is not one running in the background.
+	if err := tt.Click("打开"); err != nil {
+		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if tt.HasText("个运行中") {
 		t.Fatalf("a command waiting on the user is listed in 后台; texts: %v", tt.Texts())
 	}
 	r.tool(s, "c1", "exec_command", `{"command":"sleep 30"}`, "", false)
+	// Time moves on the window's clock: past bgMinAge the command counts.
+	s.mu.Lock()
+	base := time.Now()
+	now := base
+	s.clock = func() time.Time { return now }
+	tk := v.tasks["chat-bg-wait"]
+	tk.stepAt = map[string]time.Time{}
+	for _, e := range tk.session.Entries {
+		if e.Busy() {
+			tk.stepAt[e.Key] = base
+		}
+	}
+	now = base.Add(2 * time.Second)
+	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("后台") {
+	if !tt.HasText("后台任务 · 1 个运行中") {
 		t.Fatalf("exec_command is not a command in 后台; texts: %v", tt.Texts())
 	}
 }
@@ -629,12 +626,29 @@ func TestReviewBackgroundIsCommands(t *testing.T) {
 	openPage(s, v, "chat-bg")
 	r.tool(s, "r1", "read", `{"file_path":"data.csv"}`, "", false)
 	tt.Frame()
-	if tt.HasText("后台") {
+	if err := tt.Click("打开"); err != nil {
+		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if tt.HasText("个运行中") {
 		t.Fatalf("a read is listed in 后台; texts: %v", tt.Texts())
 	}
 	r.tool(s, "b1", "bash", `{"command":"sleep 30"}`, "", false)
+	s.mu.Lock()
+	base := time.Now()
+	now := base
+	s.clock = func() time.Time { return now }
+	tk := v.tasks["chat-bg"]
+	tk.stepAt = map[string]time.Time{}
+	for _, e := range tk.session.Entries {
+		if e.Busy() {
+			tk.stepAt[e.Key] = base
+		}
+	}
+	now = base.Add(2 * time.Second)
+	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("后台") {
+	if !tt.HasText("后台任务 · 1 个运行中") {
 		t.Fatalf("a running command is not in 后台; texts: %v", tt.Texts())
 	}
 }
