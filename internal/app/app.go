@@ -328,7 +328,7 @@ type App struct {
 	ownMu   sync.Mutex
 	wsEpoch map[string]uint64
 	// modeLocks holds a *sync.Mutex per task (taskModeLock).
-	modeLocks        sync.Map
+	modeLocks           sync.Map
 	proxyNotice         sync.Once
 	proxyReadNotice     sync.Once
 	pluginVersionsMu    sync.RWMutex // launch preparation must finish before version reclamation
