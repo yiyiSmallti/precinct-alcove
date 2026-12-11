@@ -77,6 +77,17 @@ type Trigger struct {
 	TZ         string   `json:"tz,omitempty"`
 	Card       string   `json:"card,omitempty"`
 	Extensions []string `json:"extensions,omitempty"`
+	// ID is the trigger's own name, so that the cards one schedule trigger
+	// makes can be told from another's after its name or time changes; a
+	// trigger without one (made before the 自动化 page) is matched by its
+	// card title instead.
+	ID string `json:"id,omitempty"`
+	// Prompt is what the bot is asked to do each time (the card's body).
+	Prompt string `json:"prompt,omitempty"`
+	// Workspace is the workspace the run works in ("" lets the bot pick).
+	Workspace string `json:"workspace,omitempty"`
+	// Paused keeps the schedule from firing until the owner turns it on.
+	Paused bool `json:"paused,omitempty"`
 }
 
 // Hands is where and with what the bot may act.

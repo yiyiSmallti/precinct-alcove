@@ -98,7 +98,8 @@ type Shell struct {
 	// clock is the window's time: nil for the wall clock (a test sets one).
 	clock    func() time.Time
 	updates  updatesState
-	bots     botsState // the contacts besides Index and their conversations
+	bots     botsState     // the contacts besides Index and their conversations
+	autos    automationsUI // the 自动化 page: the bots' schedule triggers
 	panels   panelState
 	diff     *diffState // the diff overlay, when open
 	runtimes runtimesState
