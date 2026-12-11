@@ -258,7 +258,7 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 			ui.Text(c, "在运行时设置里安装，或改为复用本机命令").FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 		}
 		ui.Spacer(c)
-		if smallUsableButton(c, btnSecondary, "运行时设置", true).Label(s.runtimeTitle(kind)+" 运行时设置").Clicked() {
+		if smallUsableButton(c, btnSecondary, "运行时设置", true).Label(s.runtimeTitle(kind) + " 运行时设置").Clicked() {
 			s.page = pagePlugin + r.Name
 		}
 	})
