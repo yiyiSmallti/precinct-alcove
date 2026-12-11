@@ -135,22 +135,8 @@ func (s *Shell) firstSlip() any {
 			return qs[0]
 		}
 	case s.page == PageWaiting:
-		for _, w := range s.workspaces {
-			v := s.views[w.ID]
-			if v == nil {
-				continue
-			}
-			for _, a := range v.approvals {
-				if !a.answered {
-					return a
-				}
-			}
-			for _, q := range v.questions {
-				if !q.answered {
-					return q
-				}
-			}
-		}
+		// The slip of the entry the page shows, else the first it lists.
+		return s.inboxSlip()
 	}
 	return nil
 }

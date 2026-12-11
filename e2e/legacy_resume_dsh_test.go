@@ -338,6 +338,9 @@ func openLegacyDSHTask(t *testing.T, tt *ui.Tester, a *app.App, seed legacyDSHSe
 	if !ok || task.Runtime != "" {
 		t.Fatal("missing legacy task with an empty runtime")
 	}
+	// The sidebar lists no sessions (IA v2): the task is opened from 任务.
+	tt.Key(ui.Cmd, ui.Key2)
+	tt.Frame()
 	mustDSH(t, tt.Click(task.Title))
 	tt.Frame()
 }
