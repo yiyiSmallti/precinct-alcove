@@ -149,6 +149,12 @@ func TestPluginIconsRender(t *testing.T) {
 	if got := pluginAgentLogoID("@precinct/codex"); got != "codex" {
 		t.Fatalf("pluginAgentLogoID(@precinct/codex) = %q, want codex", got)
 	}
+	if got := pluginAgentLogoID("@precinct/pi"); got != "pi" {
+		t.Fatalf("pluginAgentLogoID(@precinct/pi) = %q, want pi", got)
+	}
+	if got := pluginAgentLogoID("@precinct/dsh"); got != "dsh" {
+		t.Fatalf("pluginAgentLogoID(@precinct/dsh) = %q, want dsh", got)
+	}
 	for _, pkg := range []string{
 		"@precinct/daily", "@precinct/cloister", "@precinct/dovetail",
 		"@precinct/quire", "@precinct/muniment", "@precinct/pstack",
@@ -234,5 +240,31 @@ func TestRuntimeRowDirectInstallButton(t *testing.T) {
 
 	if !tt.HasText("安装运行时") {
 		t.Fatalf("expected direct 安装运行时 button on unready runtime row: %v", tt.Texts())
+	}
+
+	// Simulate async sidecar progress update in 「操作状态」 after onUiAction returns.
+	progressJSON := `{"id":"dsh-setup","type":"settings_page","title":"dsh","sections":[{"title":"操作状态","description":"正在下载并校验运行时…"},{"title":"托管二进制管理","fields":[{"id":"install_managed","type":"button","label":"安装运行时"}]}]}`
+	if err := s.Update(plugin, "dsh-setup", json.RawMessage(progressJSON)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("正在安装运行时") || !tt.HasText("正在下载并校验运行时…") {
+		t.Fatalf("expected installing progress on collapsed row: %v", tt.Texts())
+	}
+	if tt.HasText("安装 dsh 运行时") {
+		t.Fatalf("expected install button hidden while installing: %v", tt.Texts())
+	}
+
+	// Simulate async sidecar failure in 「操作状态」: error must surface on the collapsed row.
+	failJSON := `{"id":"dsh-setup","type":"settings_page","title":"dsh","sections":[{"title":"操作状态","description":"操作失败：release download returned HTTP 502"},{"title":"托管二进制管理","fields":[{"id":"install_managed","type":"button","label":"安装运行时"}]}]}`
+	if err := s.Update(plugin, "dsh-setup", json.RawMessage(failJSON)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("安装失败") || !tt.HasText("操作失败：release download returned HTTP 502") {
+		t.Fatalf("expected failure status and error message on collapsed row: %v", tt.Texts())
+	}
+	if !tt.HasText("安装运行时") {
+		t.Fatalf("expected retry install button after failure: %v", tt.Texts())
 	}
 }

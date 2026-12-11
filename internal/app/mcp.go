@@ -511,8 +511,10 @@ type MCPTest struct {
 }
 
 // TestMCPServer starts server (the user's, or plugin's read-only one),
-// initializes the connection and lists its tools.
-func (a *App) TestMCPServer(ctx context.Context, plugin, name string) MCPTest {
+// initializes the connection and lists its tools. A plugin's server is looked
+// up in workspace wsID, the one whose list showed it: plugins are enabled per
+// workspace kind, so another workspace may not have it.
+func (a *App) TestMCPServer(ctx context.Context, wsID, plugin, name string) MCPTest {
 	ctx, cancel := context.WithTimeout(ctx, mcpTestTimeout)
 	defer cancel()
 	var v MCPServer
@@ -530,7 +532,7 @@ func (a *App) TestMCPServer(ctx context.Context, plugin, name string) MCPTest {
 			return MCPTest{Reason: "找不到这个服务"}
 		}
 	} else {
-		list, err := a.MCPServers("")
+		list, err := a.MCPServers(wsID)
 		if err != nil {
 			return MCPTest{Reason: describeMCP(err)}
 		}

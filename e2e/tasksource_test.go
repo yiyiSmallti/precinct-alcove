@@ -704,7 +704,8 @@ func TestTaskSource(t *testing.T) {
 		}
 	}
 	if err == nil {
-		err = tt.Click("待处理")
+		// 待处理 is no longer a sidebar row (it went into 看板); ⌘1 opens it.
+		tt.Key(ui.Cmd, ui.Key1)
 		tt.Frame()
 		tt.Frame()
 	}

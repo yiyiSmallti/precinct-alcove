@@ -17,6 +17,7 @@ package shell
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,9 +50,9 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 			t.Fatalf("no %s in the Bot list; texts: %v", name, tt.Texts())
 		}
 	}
-	// What a bot is doing is on its row.
-	if !tt.HasText("正在做「整理 12 月的周报素材」") {
-		t.Fatalf("Loom's row does not say what it is doing; texts: %v", tt.Texts())
+	// What a bot is doing is on its picture, on hover.
+	if line := sidebarBotLine(s, "maker"); !strings.Contains(line, "正在做「整理 12 月的周报素材」") {
+		t.Fatalf("Loom's picture does not say what it is doing: %q", line)
 	}
 	// A click opens its page.
 	if err := tt.Click("Loom"); err != nil {

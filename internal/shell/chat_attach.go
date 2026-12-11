@@ -49,16 +49,44 @@ func (s *Shell) pickAttachments(input *string) {
 	}()
 }
 
-// attachControls are the composer foot's 添加附件 button and the files
-// waiting to go, each with its picture or type, and a way to take it off.
-func (s *Shell) attachControls(c *ui.Context, pal *palette, input *string) {
-	if !s.canAttach() {
+// addToMessage is the ＋ of a task's composer: the files that go with the
+// message, and the choice to run the new task in a copy of the folder. The
+// copy is no chip of its own — worktreeMark says it is on.
+func (s *Shell) addToMessage(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string) {
+	hasFiles, newTask := s.canAttach(), tk == nil
+	if !hasFiles && !newTask {
 		return
 	}
-	if iconButton(c, pal, icClip, "添加附件", false).Size(26, 26).Clicked() {
-		s.pickAttachments(input)
-	}
+	b := composerSquare(c, pal, icPlus, "加到这条消息")
+	b.PopoverMenuButton(func(mn *ui.Menu) {
+		if hasFiles {
+			if mn.Item("添加附件…").Chosen() {
+				s.pickAttachments(input)
+			}
+		}
+		if newTask {
+			if hasFiles {
+				mn.Separator()
+			}
+			// Every new task runs in its own worktree where the folder can
+			// grow one; the menu only says which it will be.
+			if why := s.worktreeReason(v); why != "" {
+				mn.Item("不能用独立副本：" + why).Disabled(true)
+			} else {
+				mn.Item("在自己的独立副本里做").Checked(true).Disabled(true)
+			}
+		}
+	})
+	s.pendingAttachments(c, pal, input)
+}
+
+// pendingAttachments are the files waiting to go with a message, each with
+// its picture or type and a way to take it off, after the ＋ that added them.
+func (s *Shell) pendingAttachments(c *ui.Context, pal *palette, input *string) {
 	files := composerAttach[input]
+	if len(files) == 0 {
+		return
+	}
 	drop := -1
 	for i, p := range files {
 		name := filepath.Base(p)

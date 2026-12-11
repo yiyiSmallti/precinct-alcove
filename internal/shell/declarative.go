@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
@@ -35,8 +36,9 @@ type settingsSection struct {
 	Title       string          `json:"title"`
 	Caption     string          `json:"caption"` // card: short facts under the title
 	Description string          `json:"description"`
-	Display     string          `json:"display"` // "card": one small card in a grid
-	Icon        string          `json:"icon"`    // card: a sidebar_item icon name
+	Display     string          `json:"display"`     // "card": one small card in a grid
+	Icon        string          `json:"icon"`        // card: a sidebar_item icon name
+	Collapsible bool            `json:"collapsible"` // starts collapsed behind a disclosure row
 	Fields      []settingsField `json:"fields"`
 
 	// Flow pages (SPEC 3.2, settings_page v1.1). Display also takes
@@ -133,6 +135,7 @@ type settingsForm struct {
 	raw    string // the contribution the form was built from
 	page   settingsPage
 	values map[string]*fieldValue
+	open   map[string]bool // collapsible sections currently expanded, by key
 	dirty  bool
 	busy   bool
 	status string
@@ -153,7 +156,14 @@ func (s *Shell) pluginForm(plugin string, c sidecar.Contribution) *settingsForm 
 	if f != nil && (f.raw == string(c.Raw) || f.dirty || f.busy) {
 		return f
 	}
-	f = &settingsForm{raw: string(c.Raw), values: map[string]*fieldValue{}}
+	var prevOpen map[string]bool
+	if f != nil {
+		prevOpen = f.open
+	}
+	if prevOpen == nil {
+		prevOpen = map[string]bool{}
+	}
+	f = &settingsForm{raw: string(c.Raw), values: map[string]*fieldValue{}, open: prevOpen}
 	json.Unmarshal(c.Raw, &f.page)
 	for _, sec := range f.page.Sections {
 		for _, fd := range sec.Fields {
@@ -186,9 +196,28 @@ func (s *Shell) pluginForm(plugin string, c sidecar.Contribution) *settingsForm 
 	return f
 }
 
+// runtimeInstallTimeout bounds a plugin UI action that downloads or installs a
+// managed runtime, matching internal/app/runtime_autoinstall.go.
+const runtimeInstallTimeout = 10 * time.Minute
+
+func uiActionTimeout(action string) time.Duration {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "install", "install_managed", "install-managed", "install_runtime", "install-runtime", "reinstall", "update":
+		return runtimeInstallTimeout
+	}
+	return callTimeout
+}
+
 // submit sends the form's values with action; new secrets are stored first
 // and replaced by their references.
 func (s *Shell) submit(plugin, id string, f *settingsForm, action string) {
+	s.submitWithTimeout(plugin, id, f, action, uiActionTimeout(action))
+}
+
+func (s *Shell) submitWithTimeout(plugin, id string, f *settingsForm, action string, timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = callTimeout
+	}
 	type secret struct{ field, value string }
 	values := map[string]any{}
 	var secrets []secret
@@ -230,7 +259,7 @@ func (s *Shell) submit(plugin, id string, f *settingsForm, action string) {
 		}
 		if err == nil {
 			payload, _ := json.Marshal(map[string]any{"values": values})
-			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			err = calls.UIAction(ctx, plugin, id, action, payload)
 			cancel()
 		}

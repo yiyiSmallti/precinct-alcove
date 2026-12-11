@@ -53,13 +53,13 @@ func TestBotWorkInTheSidebarAndItsPage(t *testing.T) {
 	until(t, tt, s, func() bool { return len(s.bots.board) >= 2 && !s.bots.loading })
 	tt.Frame()
 
-	// The bot list says what each is doing: Loom the card it is on, Mason
-	// the one waiting on the user.
-	if !tt.HasText("正在做「整理 12 月的周报素材」") {
-		t.Fatalf("Loom's row does not say what it is doing; texts: %v", tt.Texts())
+	// The bots' pictures say on hover what each is doing: Loom the card it
+	// is on, Mason the one waiting on the user, whose count is on its corner.
+	if line := sidebarBotLine(s, "maker"); !strings.Contains(line, "正在做「整理 12 月的周报素材」") {
+		t.Fatalf("Loom's picture does not say what it is doing: %q", line)
 	}
-	if !tt.HasText("件事等你点头") {
-		t.Fatalf("Mason's row does not say it waits; texts: %v", tt.Texts())
+	if line := sidebarBotLine(s, "code"); !strings.Contains(line, "件事等你点头") {
+		t.Fatalf("Mason's picture does not say it waits: %q", line)
 	}
 
 	// Loom's page lists the cards it has in hand beside its conversation.
@@ -110,4 +110,17 @@ func TestBotWithNothingGoingStaysQuiet(t *testing.T) {
 	if tt.HasText("手上的任务") {
 		t.Fatalf("a bot with nothing going lists no tasks, but the page says 手上的任务; texts: %v", tt.Texts())
 	}
+}
+
+// sidebarBotLine is what a bot's picture in the sidebar says on hover.
+func sidebarBotLine(s *Shell, id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ct := range s.bots.contacts {
+		if ct.ID == id {
+			waiting, running := s.botWork(ct)
+			return botLine(ct, waiting, running)
+		}
+	}
+	return ""
 }

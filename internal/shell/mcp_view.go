@@ -502,11 +502,11 @@ func (s *Shell) testMCP(v app.MCPServer) {
 		st.testing = map[string]bool{}
 	}
 	st.testing[key] = true
-	plugin, name := v.Plugin, v.Name
+	plugin, name, wsID := v.Plugin, v.Name, s.curWS
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
-		res := s.App.TestMCPServer(ctx, plugin, name)
+		res := s.App.TestMCPServer(ctx, wsID, plugin, name)
 		s.post(func() {
 			delete(st.testing, key)
 			if st.results == nil {
