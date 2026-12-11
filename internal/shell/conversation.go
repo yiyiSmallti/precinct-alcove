@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -713,7 +714,10 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	running := last && (tk.session.Running() || tk.starting)
 	ui.Column(c).Key("turn:" + run[0].Key).Gap(12).Children(func() {
 		if !running && len(steps) > 0 {
-			s.turnLine(c, pal, v, tk, steps, turn, ch)
+			s.turnLine(c, pal, v, tk, steps, replies, turn, ch)
+		}
+		if !running && last && len(steps) == 0 && lastTurn(tk.session).didNothing() {
+			s.idleTurnLine(c, pal, v, tk, replies)
 		}
 		for _, n := range notices {
 			noticeRow(c, pal, n)
@@ -741,7 +745,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 
 // turnLine is a finished turn's work as one line: what it did, the files it
 // changed and how long it took; a click opens each step in a word.
-func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, turn string, ch changes) {
+func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps, replies []*events.Entry, turn string, ch changes) {
 	t := c.Theme()
 	what, calls, failed, stopped := foldSummary(steps)
 	thoughts := 0
@@ -767,6 +771,7 @@ func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 		parts = append(parts, tookWords(took))
 	}
 	label := strings.Join(parts, " · ")
+	answered := turnModel(replies)
 	key := "fold:" + steps[0].Key
 	open := tk.open[key]
 	row := ui.Row(c).Key(key).Height(26).Gap(4).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
@@ -781,6 +786,9 @@ func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 		}
 		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 		ui.Text(c, label).FontSize(13).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if answered != "" {
+			s.turnModelMark(c, pal, v, answered)
+		}
 	})
 	if row.Clicked() {
 		tk.open[key] = !open
@@ -788,6 +796,77 @@ func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 	if open {
 		s.turnSteps(c, pal, v, tk, steps, ch)
 	}
+}
+
+// turnModel is the model that answered the turn, as the runtime named it in
+// its replies ("" when it names none).
+func turnModel(replies []*events.Entry) string {
+	for i := len(replies) - 1; i >= 0; i-- {
+		if replies[i].Model != "" {
+			return replies[i].Model
+		}
+	}
+	return ""
+}
+
+// askedModel is the model the task's chip asks for, "" when the window names
+// none (an organisation's workspace runs with what the organisation gives).
+func (s *Shell) askedModel(v *wsView) string {
+	if v == nil || v.ws.OwnerName() != workspace.Personal {
+		return ""
+	}
+	def := s.defaultCred()
+	if def == nil {
+		return ""
+	}
+	m, _ := s.runModel(*def)
+	return m.ID
+}
+
+// sameModel reports whether two names are one model: a route names it
+// provider/model where a service names it model.
+func sameModel(a, b string) bool {
+	if a == b {
+		return true
+	}
+	return strings.HasSuffix(a, "/"+b) || strings.HasSuffix(b, "/"+a)
+}
+
+// turnModelMark is the model that answered, small after a turn's line; when
+// the chip asked for another one, it says so, for the answer is not the
+// model the window chose.
+func (s *Shell) turnModelMark(c *ui.Context, pal *palette, v *wsView, answered string) {
+	t := c.Theme()
+	asked := s.askedModel(v)
+	word := answered
+	if asked != "" && !sameModel(answered, asked) {
+		word = "实际 " + answered + "（选的 " + asked + "）"
+	}
+	e := ui.Text(c, word).FontSize(11.5).TextColor(pal.subtle).Shrink(0).SingleLine()
+	if asked != "" && !sameModel(answered, asked) {
+		e.TextColor(t.Danger).Tooltip("这一轮是 " + answered + " 答的，不是芯片选的 " + asked)
+	}
+}
+
+// idleTurnLine is a turn that ended having done nothing, where a turn's
+// summary line stands: it says so, names the model that answered, and sends
+// the task on again — the task is stuck, not done.
+func (s *Shell) idleTurnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, replies []*events.Entry) {
+	t := c.Theme()
+	answered := turnModel(replies)
+	key := "idle:" + tk.meta.ID
+	ui.Row(c).Key(key).Height(26).Gap(4).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icAlert).Size(13, 13).TextColor(t.Danger).Shrink(0)
+		ui.Text(c, wordIdle).FontSize(13).TextColor(t.Danger).SingleLine()
+		ui.Text(c, "没有调用任何工具").FontSize(12).TextColor(pal.subtle).Shrink(0)
+		if answered != "" {
+			s.turnModelMark(c, pal, v, answered)
+		}
+		ui.Spacer(c)
+		if smallButton(c, btnSecondary, "继续").Key(key + ":go").Clicked() {
+			s.send(v, tk, "继续")
+		}
+	})
 }
 
 // turnSteps is a turn's work opened: each step in a word, the thinking as
