@@ -130,7 +130,7 @@ func TestDiff(t *testing.T) {
 
 	// Exercise the render callbacks with the same lock held as a window frame.
 	tt.Frame()
-	if err := tt.Click("任务"); err != nil {
+	if err := tt.Click("看板"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

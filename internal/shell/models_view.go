@@ -666,11 +666,11 @@ func menuChip(c *ui.Context, pal *palette, text, label string) ui.Element {
 	return chip
 }
 
-// runControls lead the composer's foot: the model the task runs with at
-// which thinking effort, switched in one panel (runPanel), and how full its
-// context is. A workspace not on the personal credentials shows only the
-// context it took. The panels open over the composer.
-func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+// runTrail is the right of a task composer's foot: the model the task runs
+// with at which thinking effort, switched in one panel (modelPanel), and how
+// full its context is. A workspace not on the personal credentials shows only
+// the context it took. The panels open over the composer.
+func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
 	used := 0
 	if tk != nil {
 		used = tk.session.Context
@@ -679,17 +679,16 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	// an org's workspace runs with what the org gives it, which is not the
 	// personal default and is not named here.
 	var def *credentials.Credential
-	personalWS := v.ws.OwnerName() == workspace.Personal
-	if personalWS {
+	if v.ws.OwnerName() == workspace.Personal {
 		def = s.defaultCred()
 	}
-	// The meter opens what the context holds.
+	// The ring opens what the context holds.
 	meter := func(limit int) {
 		var u events.Usage
 		if tk != nil {
 			u = tk.session.Usage
 		}
-		m := contextMeter(c, pal, used, limit, s.settings.Compaction)
+		m := contextMeter(c, pal, used, limit, s.settings.Compaction, fit.percent)
 		if m.Clicked() {
 			s.ctxMenu = !s.ctxMenu
 		}
@@ -698,9 +697,6 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			s.contextPanel(c, pal, v, tk, used, limit, u, s.settings.Compaction)
 		})
 	}
-	// The executor picker is the user's in every workspace, org ones
-	// included (ADR 0008 决定 8); the org rules apply at launch.
-	s.runtimeControl(c, pal, v, tk)
 	if def == nil {
 		// An org's workspace runs with what the org gives it: no model to
 		// pick here, but the ring still says how full the context is.
@@ -708,45 +704,54 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		return
 	}
 	m, limit := s.runModel(*def)
-	chip := s.runChip(c, pal, def.ID, m)
+	chip := s.runChip(c, pal, *def, m, fit)
 	if chip.Clicked() {
 		s.runMenu = !s.runMenu
 	}
 	running := tk != nil && tk.session.Running()
 	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
 		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(4, 0, 0, 0).Width(312).Padding(4))
-		s.runPanel(c, pal, *def, m, used, limit, running)
-
+		s.modelPanel(c, pal, modelMenu{
+			cur: *def, model: m, used: used, limit: limit, showCtx: true, running: running,
+			pick:  func(id, model string) { s.switchModel(id, model) },
+			setup: func() { s.runMenu = false; s.page, s.prefs.tab = PageSettings, tabModel },
+		})
 	})
-	// The foot always says how full the context is: the four things the old
-	// composer kept in the box are all under it now.
 	meter(limit)
 }
 
-// runtimeControl shows the runtime selector on a new personal task, or the
-// locked runtime badge once the task exists.
-func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+// executorChip is who runs this message. A task not started yet picks among
+// the readies (the user's picker in every workspace, org ones included, ADR
+// 0008 决定 8); a task that started says who runs it, in small words, and
+// offers only a hand-over to another agent.
+func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
 	t := c.Theme()
 	if tk != nil {
 		kind := tk.meta.RuntimeKind()
-		canSwitch := s.switchBlocked(tk) == ""
-		chip := footChip(c, pal, "rt-locked", "运行时 "+s.runtimeTitle(kind), false).Padding(0, 8).Gap(4).Background(pal.code).Shrink(0)
-		if canSwitch {
-			chip.Tooltip("会话创建后固定使用该运行时；点这里可以切换给别的 Agent 接着做")
-		} else {
-			chip.Tooltip("会话创建后固定使用该运行时")
-			chip.Cursor(0).Focusable()
+		name := s.runtimeTitle(kind)
+		if s.switchBlocked(tk) != "" {
+			// Fixed at launch: the words alone, no picker to open.
+			ui.Row(c).Key("rt-locked").Gap(4).AlignItems(ui.Center).Shrink(0).
+				Tooltip("会话创建后固定使用该运行时").Children(func() {
+				s.executorMark(c, kind, 16)
+				if fit.executor {
+					ui.Text(c, name).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(180)
+				}
+			})
+			return
 		}
+		chip := composerChip(c, pal, "rt-locked", "运行时", false).Tooltip("会话创建后固定使用该运行时；点这里可以切换给别的 Agent 接着做")
+		chip.Shrink(0)
 		chip.Children(func() {
-			ui.Text(c, s.runtimeTitle(kind)).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
-			if canSwitch {
+			s.executorMark(c, kind, 16)
+			if fit.executor {
+				ui.Text(c, name).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(180)
+			}
+			if fit.chevron {
 				ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
 			}
 		})
-		if canSwitch {
-			chip.PopoverMenuButton(func(mn *ui.Menu) { s.switchMenu(mn, v, tk) })
-		}
-		s.permissionChip(c, pal, v, tk)
+		chip.PopoverMenuButton(func(mn *ui.Menu) { s.switchMenu(mn, v, tk) })
 		return
 	}
 	defKind := s.settings.RuntimeFor("")
@@ -757,75 +762,124 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	if !strings.HasPrefix(curKind, draftTerminal) {
 		curKind = alrt.NormalizeKind(curKind)
 	}
-	ready := s.readyRuntimes()
-	label := s.runtimeTitle(curKind)
+	name := s.runtimeTitle(curKind)
 	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
-		label += s.runtimeUnavailableSuffix(curKind)
+		name += s.runtimeUnavailableSuffix(curKind)
 	}
-	chip := footChip(c, pal, "rt-pick", "运行时", false).Shrink(0)
+	// 交给 is who takes the task: Index, who runs it here on a runtime of
+	// the user's choosing, or one of the bots, whose card it becomes. Both
+	// are in the one menu; a bot's task runs as the bot sets it.
+	ct, toBot := s.draftBot(v)
+	who := "交给 " + name
+	if toBot {
+		who = "交给 " + ct.Name
+	}
+	tip := "交给谁做这个任务；任务开始后固定"
+	if toBot {
+		tip = "交给「" + ct.Name + "」：它按自己的设定跑，任务开始后固定"
+	}
+	chip := composerChip(c, pal, "rt-pick", "运行时", false).Tooltip(tip).Shrink(0)
 	chip.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine()
-		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
-			mn.Item(label).Radio(true).Disabled(true)
+		if toBot {
+			s.botFace(c, ct, 16)
+		} else {
+			s.executorMark(c, curKind, 16)
 		}
-		for _, rt := range ready {
-			itemLabel := rt.Title
-			if rt.Kind == defKind {
-				itemLabel += "（默认）"
-			}
-			if mn.Item(itemLabel).Radio(rt.Kind == curKind).Chosen() {
-				if rt.Kind == defKind {
-					v.draftRuntime = ""
-				} else {
-					v.draftRuntime = rt.Kind
-				}
-			}
+		if fit.executor {
+			ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(180)
 		}
-		// The user's own agents, in a terminal session (ADR 0014「入口」),
-		// on this device or its resident host (sessionAgents).
-		if !s.isRemote() || s.showsHost() {
-			mn.Separator()
-			for _, a := range s.sessionAgents() {
-				k := draftTerminal + a.ID
-				if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
-					v.draftRuntime = k
-				}
-			}
-		}
-		mn.Separator()
-		if mn.Item("Agent 与运行时设置…").Chosen() {
-			s.page, s.prefs.tab = PageSettings, tabAgents
+		if fit.chevron {
+			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 		}
 	})
-	if !strings.HasPrefix(curKind, draftTerminal) {
-		s.permissionChip(c, pal, v, nil)
-	}
-	s.worktreeChip(c, pal, v)
+	chip.PopoverMenuButton(func(mn *ui.Menu) { s.assigneeMenu(mn, v, curKind, defKind, name, toBot) })
 }
 
-// worktreeChip tells, on the new-task composer, whether the task will run
-// in its own worktree (every task does where the workspace can grow one),
-// greyed with the reason when it cannot.
-func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
-	t := c.Theme()
-	reason := s.worktreeReason(v)
-	on := reason == ""
-	wt := footChip(c, pal, "wt-pick", "独立副本", on).Padding(0, 8, 0, 8).Shrink(0)
-	if on {
-		wt.Tooltip("每个任务都在自己的独立副本里运行，改动不会直接写进当前文件夹；在任务里继续发消息补充需求，仍在同一个副本里改")
-		wt.Background(pal.code).Border(1, pal.hairline)
-	} else {
-		wt.Tooltip("不能用独立副本：" + reason)
+// assigneeMenu is 交给's menu: Index first, then the bots, then the runtime
+// Index would run on. A bot's task runs as the bot sets it, so its runtimes
+// stay out of the way.
+func (s *Shell) assigneeMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName string, toBot bool) {
+	if mn.Item("交给「" + s.agentName() + "」").Radio(!toBot).Chosen() {
+		v.draftBot = ""
 	}
-	wt.Children(func() {
-		col := t.TextMuted
-		if on {
-			col = t.Text
+	for _, ct := range s.otherContacts() {
+		key := ct.Home + "/" + ct.ID
+		if mn.Item("交给「" + ct.Name + "」").Radio(toBot && v.draftBot == key).Chosen() {
+			v.draftBot = key
 		}
-		ui.Text(c, "独立副本").FontSize(12).FontWeight(600).TextColor(col).SingleLine()
+	}
+	mn.Separator()
+	if toBot {
+		mn.Item("交给 bot 的任务按它的设定运行").Disabled(true)
+		return
+	}
+	s.runtimePickMenu(mn, v, curKind, defKind, curName)
+}
+
+// runtimePickMenu lists who can run a new task: the readies, the user's own
+// agents (ADR 0014「入口」), and the way to the settings.
+func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName string) {
+	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
+		mn.Item(curName).Radio(true).Disabled(true)
+	}
+	for _, rt := range s.readyRuntimes() {
+		itemLabel := rt.Title
+		if rt.Kind == defKind {
+			itemLabel += "（默认）"
+		}
+		if mn.Item(itemLabel).Radio(rt.Kind == curKind).Chosen() {
+			if rt.Kind == defKind {
+				v.draftRuntime = ""
+			} else {
+				v.draftRuntime = rt.Kind
+			}
+		}
+	}
+	// The user's own agents, in a terminal session (ADR 0014「入口」), on
+	// this device or its resident host (sessionAgents).
+	if !s.isRemote() || s.showsHost() {
+		mn.Separator()
+		for _, a := range s.sessionAgents() {
+			k := draftTerminal + a.ID
+			if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
+				v.draftRuntime = k
+			}
+		}
+	}
+	mn.Separator()
+	if mn.Item("运行时设置…").Chosen() {
+		s.page, s.prefs.tab = PageSettings, tabAgents
+		s.setSectionOpen("agents:runtimes", true)
+	}
+	if !s.isRemote() && mn.Item("管理 Agent…").Chosen() {
+		s.page, s.prefs.tab = PageSettings, tabAgents
+	}
+}
+
+// executorMark is the small picture of whoever runs a message: the agent's
+// logo, or Index's stone.
+func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
+	if id, ok := strings.CutPrefix(kind, draftTerminal); ok {
+		agentMark(c, id, size)
+		return
+	}
+	switch alrt.NormalizeKind(kind) {
+	case alrt.KindIndex:
+		avatar(c, s.indexFace(), size)
+	default:
+		agentMark(c, kind, size)
+	}
+}
+
+// worktreeMark says, after 交给, that the new task runs in its own copy of
+// the folder: every new task does where the workspace can grow one.
+func (s *Shell) worktreeMark(c *ui.Context, pal *palette, v *wsView) {
+	if !s.newTaskWorktree(v) {
+		return
+	}
+	ui.Row(c).Key("wt-mark").Size(composerCtlH, composerCtlH).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
+		Tooltip("每个任务都在自己的独立副本里运行，改动不会直接写进当前文件夹；在任务里继续发消息补充需求，仍在同一个副本里改").Children(func() {
+		ui.Icon(c, icCopy).Size(15, 15).TextColor(c.Theme().Accent)
 	})
 }
 
@@ -890,18 +944,30 @@ func (s *Shell) runEffort(credID string, m catalog.Model) string {
 	return ""
 }
 
-// runChip shows the model and, for one that thinks, a meter of its effort
-// with the effort's name; a click opens the run panel.
-func (s *Shell) runChip(c *ui.Context, pal *palette, credID string, m catalog.Model) ui.Element {
+// runChip shows what runs the task: the model's name and, for one that
+// thinks, a meter of its effort with the effort's name. A click opens the run
+// panel. The name ellipsizes to fit.modelName, and under 380 the chip is its
+// mark alone.
+func (s *Shell) runChip(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model, fit composerFit) ui.Element {
 	t := c.Theme()
-	chip := footChip(c, pal, "run", "模型与思考强度", s.runMenu).Gap(4).Padding(0, 8, 0, 8)
-	chip.MinWidth(0).Shrink(1)
+	chip := composerChip(c, pal, "run", "模型与思考强度", s.runMenu).Tooltip("用什么跑：" + m.ID + " · " + effortName(s.runEffort(cr.ID, m)))
+	chip.Shrink(1)
+	// Under 380 the chip is one button of its parts: the mark, the effort's
+	// meter and the chevron, the meter's rule left out so the three read as
+	// one chip rather than as a row of things.
+	mark := fit.modelName <= 0
 	chip.Children(func() {
-		ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0)
+		if mark {
+			ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
+		} else {
+			ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
+		}
 		if len(m.Efforts) > 0 {
 			stops := effortStops(m)
-			cur := indexOf(stops, s.runEffort(credID, m))
-			ui.Box(c).Width(1).Height(12).Background(pal.hairline)
+			cur := indexOf(stops, s.runEffort(cr.ID, m))
+			if !mark {
+				ui.Box(c).Width(1).Height(12).Background(pal.hairline).Shrink(0)
+			}
 			// One bar per effort, lit up to the chosen one; none lit at
 			// the service's default.
 			n := len(stops) - 1
@@ -915,49 +981,95 @@ func (s *Shell) runChip(c *ui.Context, pal *palette, credID string, m catalog.Mo
 					p.Fill(ui.Rect{X: r.X + float32(i-1)*4, Y: r.Y + r.H - h, W: 3, H: h}, col, 1)
 				}
 			})
-			ui.Text(c, effortName(stops[cur])).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
+			if fit.effort {
+				ui.Text(c, effortName(stops[cur])).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
+			}
 		}
-		ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		if fit.chevron {
+			ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		}
 	})
 	return chip
 }
 
-// runPanel switches the model among the enabled ones of every service,
-// slides the thinking effort among those the model takes, and tells how
-// much of its context the task took. running says the task's current turn
-// is still going, so a model picked now reaches it at its next round.
-func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential, m catalog.Model, used, limit int, running bool) {
+// modelMenu is what the model chip opens, for a task and for a bot alike: the
+// models of every service, grouped by service, the thinking effort under
+// them, and 模型设置… at the bottom. A bot's adds 跟随默认 on top, and a task's
+// says how much of the model's context it took.
+type modelMenu struct {
+	cur      credentials.Credential // the service of the model chosen
+	model    catalog.Model          // and the model itself
+	used     int                    // the context the task took of...
+	limit    int                    // ...the model's, when showCtx
+	showCtx  bool
+	running  bool   // a turn is going: a model picked now reaches it next round
+	bot      bool   // a bot's own model: 跟随默认 on top
+	defModel string // the default's name, for 跟随默认
+	follow   bool   // the bot runs on the default
+	pick     func(id, model string)
+	follow_  func() // the bot goes back to the default
+	setup    func() // 模型设置…
+}
+
+// modelPanel draws m: the choices, then the effort, then the way to settings.
+func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 	t := c.Theme()
 	heading := func(text string) {
 		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(4, 8, 2)
 	}
 	rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4) }
+	row := func(id, model string, on bool) bool {
+		as := credentials.Credential{}
+		for _, cr := range s.creds {
+			if cr.ID == id {
+				as = cr
+			}
+		}
+		as.Model = model
+		_, size := s.runModel(as)
+		return listRow(c, pal, "m:"+id+"/"+model, model, false, func() {
+			ui.Box(c).Size(14, 14).Shrink(0).Children(func() {
+				if on {
+					ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
+				}
+			})
+			ui.Text(c, model).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, tokens(size)).FontSize(11).TextColor(pal.subtle).Shrink(0)
+		})
+	}
 
 	heading("模型")
-	if running {
+	if m.bot {
+		if listRow(c, pal, "follow-default", "跟随默认", false, func() {
+			ui.Box(c).Size(14, 14).Shrink(0).Children(func() {
+				if m.follow {
+					ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
+				}
+			})
+			ui.Text(c, "跟随默认").FontSize(13).Grow(1).MinWidth(0)
+			ui.Text(c, m.defModel).FontSize(11.5).TextColor(pal.subtle).Shrink(0).SingleLine().Ellipsis("…")
+		}) && !m.follow && m.follow_ != nil {
+			m.follow_()
+		}
+	}
+	if m.running {
 		ui.Text(c, "这一轮还在跑：换了模型从下一轮起生效。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 8, 4)
 	}
+	// A service's name over its models, one service: no name, it says nothing.
 	ui.Column(c).Gap(1).MaxHeight(240).Children(func() {
 		ui.Scroll(c).Children(func() {
 			for _, cr := range s.creds {
+				models := credentials.EnabledModels(cr)
+				if len(models) == 0 {
+					continue
+				}
 				if len(s.creds) > 1 {
 					ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(4, 8, 2).SingleLine()
 				}
-				for _, model := range credentials.EnabledModels(cr) {
-					on := cr.ID == def.ID && model == m.ID
-					as := cr
-					as.Model = model
-					_, size := s.runModel(as)
-					if listRow(c, pal, "m:"+cr.ID+"/"+model, model, false, func() {
-						ui.Box(c).Size(14, 14).Shrink(0).Children(func() {
-							if on {
-								ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
-							}
-						})
-						ui.Text(c, model).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						ui.Text(c, tokens(size)).FontSize(11).TextColor(pal.subtle).Shrink(0)
-					}) && !on {
-						s.switchModel(cr.ID, model)
+				for _, model := range models {
+					on := cr.ID == m.cur.ID && model == m.model.ID
+					if row(cr.ID, model, on) && !on {
+						m.pick(cr.ID, model)
 					}
 				}
 			}
@@ -965,47 +1077,48 @@ func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential
 	})
 	rule()
 
-	stops := effortStops(m)
-	cur := indexOf(stops, s.runEffort(def.ID, m))
+	stops := effortStops(m.model)
+	cur := indexOf(stops, s.runEffort(m.cur.ID, m.model))
 	ui.Column(c).Padding(2, 8, 4).Gap(4).Children(func() {
-		if len(m.Efforts) == 0 {
+		if len(m.model.Efforts) == 0 {
 			ui.Text(c, "思考强度").FontSize(12.5).FontWeight(600)
 			ui.Text(c, "这个模型不能调思考强度，按服务商默认运行。").FontSize(12).TextColor(pal.subtle)
 			return
 		}
 		s.effortSlider(c, pal, stops, cur)
 	})
-	rule()
 
-	ui.Column(c).Padding(2, 8, 4).Gap(8).Children(func() {
-		cp := s.settings.Compaction
-		ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
-			ui.Text(c, "上下文").FontSize(12.5).FontWeight(600).Grow(1)
-			ui.Text(c, tokens(used)+" /").FontSize(12).TextColor(t.TextMuted)
-			// The size itself is a menu of the sizes the model takes.
-			sizes, cur := app.ContextSizes(def, m)
-			menuChip(c, pal, tokens(limit), "上下文大小").PopoverMenuButton(func(mn *ui.Menu) {
-				for _, n := range sizes {
-					if mn.Item(sizeName(m, n)).Radio(n == cur).Chosen() && n != cur {
-						s.setContext(def.ID, m.ID, n)
+	if m.showCtx {
+		rule()
+		ui.Column(c).Padding(2, 8, 4).Gap(8).Children(func() {
+			cp := s.settings.Compaction
+			ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
+				ui.Text(c, "上下文").FontSize(12.5).FontWeight(600).Grow(1)
+				ui.Text(c, tokens(m.used)+" /").FontSize(12).TextColor(t.TextMuted)
+				// The size itself is a menu of the sizes the model takes.
+				sizes, cur := app.ContextSizes(m.cur, m.model)
+				menuChip(c, pal, tokens(m.limit), "上下文大小").PopoverMenuButton(func(mn *ui.Menu) {
+					for _, n := range sizes {
+						if mn.Item(sizeName(m.model, n)).Radio(n == cur).Chosen() && n != cur {
+							s.setContext(m.cur.ID, m.model.ID, n)
+						}
 					}
-				}
+				})
 			})
+			contextBar(c, pal, m.used, m.limit, cp)
+			note := fmt.Sprintf("用到 %d%% 时自动压缩，较早的内容会被总结。", threshold(cp))
+			if cp.Off {
+				note = "自动压缩已关闭，上下文用满时任务会失败。"
+			}
+			if m.used == 0 {
+				note = "发出消息后显示这个任务占用了多少。" + note
+			}
+			ui.Text(c, note).FontSize(11.5).TextColor(pal.subtle)
 		})
-		contextBar(c, pal, used, limit, cp)
-		note := fmt.Sprintf("用到 %d%% 时自动压缩，较早的内容会被总结。", threshold(cp))
-		if cp.Off {
-			note = "自动压缩已关闭，上下文用满时任务会失败。"
-		}
-		if used == 0 {
-			note = "发出消息后显示这个任务占用了多少。" + note
-		}
-		ui.Text(c, note).FontSize(11.5).TextColor(pal.subtle)
-	})
+	}
 	rule()
-	if navRow(c, pal, "run:settings", icGear, "模型、上下文与压缩设置…", false) {
-		s.runMenu = false
-		s.page, s.prefs.tab = PageSettings, tabModel
+	if navRow(c, pal, "run:settings", icGear, "模型设置…", false) && m.setup != nil {
+		m.setup()
 	}
 }
 
@@ -1032,9 +1145,9 @@ func contextColor(c *ui.Context, pal *palette, frac float64, cp app.Compaction) 
 }
 
 // contextMeter is a ring filled as far as a task's context is taken, with
-// the share and the tokens; limit 0 (the model not known) shows the tokens
-// alone. A click opens contextPanel.
-func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compaction) ui.Element {
+// the share beside it while pct says the foot has room for it; limit 0 (the
+// model not known) shows the tokens alone. A click opens contextPanel.
+func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compaction, pct bool) ui.Element {
 	t := c.Theme()
 	tip := fmt.Sprintf("这个任务的上下文已用 %s tokens", tokens(used))
 	frac := 0.0
@@ -1047,8 +1160,8 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 			tip += fmt.Sprintf("，用到 %d%% 时自动压缩", threshold(cp))
 		}
 	}
-	row := chipButton(c, pal, "ctx", "上下文", false).Tooltip(tip)
-	row.Label("上下文")
+	row := composerChip(c, pal, "ctx", "上下文", false).Tooltip(tip).Shrink(1)
+	row.Padding(0, t.Space(1.5))
 	row.Gap(4)
 	row.Children(func() {
 		// The ring is drawn whatever the model is known: with no limit it
@@ -1060,7 +1173,9 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 		ui.Box(c).Size(14, 14).Radius(7).BorderWidth(2).Shrink(0).BorderConicGradient(ui.ConicGradient{Stops: []ui.GradientStop{
 			{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
 		}})
-		ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
+		if pct {
+			ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
+		}
 	})
 	return row
 }

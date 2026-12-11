@@ -910,12 +910,15 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 				})
 			}
 			// The assistant reads files: they go with the next message.
-			var controls func()
+			var lead func(composerFit)
 			if s.PickFiles != nil && name == s.assistantPlugin() {
-				controls = func() {
-					if iconButton(c, pal, icClip, "添加附件", false).Clicked() {
-						s.attachFiles(name)
-					}
+				lead = func(composerFit) {
+					b := composerSquare(c, pal, icPlus, "加到这条消息")
+					b.PopoverMenuButton(func(mn *ui.Menu) {
+						if mn.Item("添加附件…").Chosen() {
+							s.attachFiles(name)
+						}
+					})
 					drop := -1
 					for i, f := range ch.attached {
 						if fileChip(c, pal, f.Name, i, true) {
@@ -929,7 +932,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			}
 			messageBox(c, pal, &ch.input, "给"+s.pluginTitle(name)+"发消息…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
-			}, nil, controls)
+			}, nil, lead, nil)
 		})
 	})
 }

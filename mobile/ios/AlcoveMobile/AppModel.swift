@@ -25,6 +25,10 @@ final class AppModel {
     var approvals: [PendingApproval] { pending.approvals }
     /// Panel tasks waiting on the user: a start to confirm, a question to answer (ADR 0019).
     var panelWaiting: [PanelTask] { (snapshot?.panelTasks ?? []).filter { $0.waitsOnUser } }
+    /// Bots whose home is the active desktop (ADR 0012).
+    var bots: [BotSummary] { snapshot?.bots ?? [] }
+    private(set) var botMessages: [String: [BotMessage]] = [:]
+    private(set) var botLoading: Set<String> = []
     var questions: [PendingQuestion] { pending.questions }
     /// Status per session ("running", "idle", …): as reported, corrected
     /// by each snapshot.
@@ -216,6 +220,8 @@ final class AppModel {
         terminalMirrors = [:]
         latestTerminalSnapshots = [:]
         buffers = [:]
+        botMessages = [:]
+        botLoading = []
         if connect { self.connect() }
     }
 
@@ -589,6 +595,8 @@ final class AppModel {
         switch n {
         case .event(let e):
             route(e)
+        case .botMessage(let push):
+            upsertBotMessage(botID: push.botID, message: push.message)
         case .runtimeExit(let x):
             // Only its own conversations: another runtime of the same
             // folder may still be running subagents.
@@ -895,6 +903,54 @@ final class AppModel {
             scheduleRefresh()
         } catch {
             report(error)
+        }
+    }
+
+    // MARK: bots (ADR 0012)
+
+    func bot(id: String) -> BotSummary? { bots.first { $0.id == id } }
+
+    func upsertBotMessage(botID: String, message: BotMessage) {
+        var list = botMessages[botID] ?? []
+        if let i = list.firstIndex(where: { $0.id == message.id }) {
+            list[i] = message
+        } else {
+            list.append(message)
+        }
+        botMessages[botID] = list
+    }
+
+    func loadBotHistory(_ botID: String) async {
+        guard let s = session, !botLoading.contains(botID) else { return }
+        let gen = generation
+        botLoading.insert(botID)
+        defer { botLoading.remove(botID) }
+        do {
+            let res = try await s.botHistory(botID: botID)
+            guard gen == generation else { return }
+            var merged = res.messages
+            for existing in botMessages[botID] ?? [] where !merged.contains(where: { $0.id == existing.id }) {
+                merged.append(existing)
+            }
+            botMessages[botID] = merged
+        } catch {
+            // Older desktop without remote.bot.history: keep any live pushed messages.
+        }
+    }
+
+    func sendToBot(_ botID: String, text: String) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let id = UUID().uuidString
+        let now = Date()
+        upsertBotMessage(botID: botID, message: BotMessage(id: id, from: "me", kind: "message", text: trimmed, ts: now, status: "queued"))
+        do {
+            try await live().botSend(botID: botID, id: id, text: trimmed, ts: now)
+            upsertBotMessage(botID: botID, message: BotMessage(id: id, from: "me", kind: "message", text: trimmed, ts: now, status: "sent"))
+            return true
+        } catch {
+            report(error)
+            return false
         }
     }
 
