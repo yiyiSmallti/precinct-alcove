@@ -62,11 +62,7 @@ func TestPluginInboxConversation(t *testing.T) {
 	s, tt := newShell(t)
 	f := withPlugin(s, "inbox", "settings_page")
 	tt.Frame()
-	// A plugin holding inbox gets a conversation view under 更多.
-	if err := tt.Click("更多"); err != nil {
-		t.Fatalf("no 更多 group: %v (%v)", err, tt.Texts())
-	}
-	tt.Frame()
+	// A plugin holding inbox gets a conversation view on the rail.
 	if err := tt.Click("daily"); err != nil {
 		t.Fatalf("no sidebar entry: %v (%v)", err, tt.Texts())
 	}
@@ -134,16 +130,19 @@ func TestPluginSettingsPage(t *testing.T) {
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "main", Type: "settings_page", Raw: json.RawMessage(page)})
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "nav", Type: "sidebar_item", Raw: json.RawMessage(`{"id":"nav","type":"sidebar_item","title":"日常"}`)})
 	tt.Frame()
-	if err := tt.Click("更多"); err != nil {
-		t.Fatalf("no 更多 group: %v (%v)", err, tt.Texts())
-	}
-	tt.Frame()
 	if err := tt.Click("日常"); err != nil {
 		t.Fatalf("sidebar item: %v (%v)", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("日常助手") || !tt.HasText("添加设置页") {
-		t.Fatalf("plugin page: %v", tt.Texts())
+	if !tt.HasText("日常助手") || !tt.HasText("2 项权限") || tt.HasText("添加设置页") {
+		t.Fatalf("plugin page (permissions should start collapsed): %v", tt.Texts())
+	}
+	if err := tt.Click("2 项权限"); err != nil {
+		t.Fatalf("expand permissions: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("添加设置页") {
+		t.Fatalf("permissions drawer did not open: %v", tt.Texts())
 	}
 	s.mu.Lock()
 	form := s.forms["@precinct/daily#main"]
@@ -192,6 +191,41 @@ func TestPluginSettingsPage(t *testing.T) {
 	until(t, tt, s, func() bool { _, a := f.got(); return len(a) == 2 && !form.busy })
 	if _, a := f.got(); !strings.HasPrefix(a[1], "@precinct/daily|main|test|") {
 		t.Errorf("button action %q", a[1])
+	}
+}
+
+func TestPluginCollapsibleSection(t *testing.T) {
+	s, tt := newShell(t)
+	withPlugin(s, "settings_page")
+	page := `{"id":"org","type":"settings_page","title":"加入组织","submit":false,"sections":[
+		{"title":"加入组织","description":"粘贴链接或地址","fields":[
+			{"id":"join_input","type":"text","label":"加入链接或组织地址"},
+			{"id":"join_smart","type":"button","label":"加入组织","style":"primary"}
+		]},
+		{"title":"使用邀请码或修改设备名","collapsible":true,"fields":[
+			{"id":"invite_code","type":"text","label":"一次性邀请码"}
+		]}
+	]}`
+	s.Register("@precinct/daily", sidecar.Contribution{ID: "org", Type: "settings_page", Raw: json.RawMessage(page)})
+	s.mu.Lock()
+	s.page = pagePlugin + "@precinct/daily"
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("加入组织") || !tt.HasText("使用邀请码或修改设备名") {
+		t.Fatalf("missing expected texts: %v", tt.Texts())
+	}
+	if tt.HasText("一次性邀请码") {
+		t.Fatalf("collapsible section fields should start hidden: %v", tt.Texts())
+	}
+	if tt.HasText("保存") {
+		t.Fatalf("submit:false page should not render 保存: %v", tt.Texts())
+	}
+	if err := tt.Click("使用邀请码或修改设备名"); err != nil {
+		t.Fatalf("expand collapsible section: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("一次性邀请码") {
+		t.Fatalf("collapsible section did not expand: %v", tt.Texts())
 	}
 }
 
@@ -305,4 +339,105 @@ func TestOpenPluginFromLink(t *testing.T) {
 	}
 	s.OpenPlugin("@precinct/daily", func() { raised++ })
 	until(t, tt, s, func() bool { return raised == 2 && s.page == pagePlugin+"@precinct/daily" })
+}
+
+// The unified 插件 page manages both installed plugins and uninstalled market
+// plugins in one place, with filter tabs and actions for both.
+func TestUnifiedPluginsPage(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1200, 960)
+	f := &fakeCalls{}
+	market := `{"id":"market","type":"settings_page","title":"插件市场","submit":false,"sections":[
+		{"display":"card","title":"日常助手","caption":"@precinct/daily\n已安装 0.1.0 · 最新 0.2.0","description":"日常提醒和日程","fields":[{"id":"update:@precinct/daily","type":"button","label":"更新","style":"primary"}]},
+		{"display":"card","title":"GitHub CLI","caption":"@precinct/github-cli\n最新 1.0.0","description":"管理 PR 和 Issue","fields":[{"id":"install:@precinct/github-cli","type":"button","label":"安装","style":"primary"}]},
+		{"display":"card","title":"插件市场","caption":"@precinct/dovetail\n已安装 0.1.0","description":"浏览与安装插件","fields":[]},
+		{"fields":[{"id":"index","type":"text","label":"索引地址","value":"https://plugins.example.com/"},{"id":"refresh","type":"button","label":"刷新"}]}
+	]}`
+	if err := s.Register(marketPlugin, sidecar.Contribution{ID: "market", Type: "settings_page", Raw: json.RawMessage(market)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Register(marketPlugin, sidecar.Contribution{ID: "market-nav", Type: "sidebar_item", Raw: json.RawMessage(`{"id":"market-nav","type":"sidebar_item","title":"插件市场","icon":"puzzle","viewId":"market"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.sidecarCalls = f
+	s.plugins = []host.Installed{
+		{Name: "@precinct/daily", Title: "日常助手", Version: "0.1.0", Sidecar: "bin/daily", Capabilities: []string{"inbox"}},
+		{Name: marketPlugin, Title: "插件市场", Version: "0.1.0", Sidecar: "bin/dovetail", Capabilities: []string{"settings_page", "sidebar_item", "plugin_install"}},
+	}
+	s.sidecars = map[string]sidecar.Status{
+		"@precinct/daily": {State: sidecar.Running},
+		marketPlugin:      {State: sidecar.Running},
+	}
+	s.mu.Unlock()
+	tt.Frame()
+
+	// Clicking 侧栏 › 插件 opens the unified PagePlugins.
+	if err := tt.Click("插件"); err != nil {
+		t.Fatalf("click sidebar 插件: %v", err)
+	}
+	tt.Frame()
+	if s.page != PagePlugins {
+		t.Fatalf("sidebar 插件 opened %q, want %q", s.page, PagePlugins)
+	}
+
+	// Default 全部 view shows updatable, installed, and uninstalled plugins together.
+	for _, want := range []string{"已安装 2 个 · 未安装 1 个 · 1 个有更新", "有更新", "日常助手", "GitHub CLI", "安装", "更新", "打开", "卸载", "插件从哪里来"} {
+		if !tt.HasText(want) {
+			t.Errorf("全部 view missing %q; texts: %v", want, tt.Texts())
+		}
+	}
+
+	// Clicking 安装 on an uninstalled plugin card triggers the market sidecar action.
+	if err := tt.Click("安装"); err != nil {
+		t.Fatalf("click 安装: %v", err)
+	}
+	until(t, tt, s, func() bool { _, a := f.got(); return len(a) == 1 })
+	if _, a := f.got(); !strings.HasPrefix(a[0], marketPlugin+"|market|install:@precinct/github-cli|") {
+		t.Errorf("install action = %q", a[0])
+	}
+
+	// Switching to 已安装 hides uninstalled cards while keeping installed plugins.
+	s.mu.Lock()
+	s.pluginFilter = 1
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("日常助手") || !tt.HasText("卸载") {
+		t.Errorf("已安装 filter missing installed plugins: %v", tt.Texts())
+	}
+	if tt.HasText("GitHub CLI") {
+		t.Errorf("已安装 filter still shows uninstalled plugin: %v", tt.Texts())
+	}
+
+	// Switching to 未安装 hides installed management rows while showing uninstalled cards.
+	s.mu.Lock()
+	s.pluginFilter = 2
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("GitHub CLI") || !tt.HasText("插件从哪里来") {
+		t.Errorf("未安装 filter missing available plugins: %v", tt.Texts())
+	}
+	if tt.HasText("卸载") {
+		t.Errorf("未安装 filter still shows installed plugin actions: %v", tt.Texts())
+	}
+
+	// Opening an installed plugin detail page and clicking its back crumb returns to PagePlugins.
+	s.mu.Lock()
+	s.pluginFilter = 1
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("打开"); err != nil {
+		t.Fatalf("click 打开: %v", err)
+	}
+	tt.Frame()
+	if !strings.HasPrefix(s.page, pagePlugin) {
+		t.Fatalf("expected plugin detail page, got %q", s.page)
+	}
+	if err := tt.Click("插件"); err != nil {
+		t.Fatalf("click back crumb 插件: %v", err)
+	}
+	tt.Frame()
+	if s.page != PagePlugins {
+		t.Fatalf("back crumb returned to %q, want %q", s.page, PagePlugins)
+	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 )
 
@@ -62,14 +63,43 @@ func (s *Shell) picksModel(ct app.Contact) bool {
 }
 
 // botModelChip is the composer's model for a bot: its own pick, or the
-// default the way Index runs; a click lists the enabled models of every
-// service.
-func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
-	pick, picked := s.settings.Bots.Models[ct.ID]
-	defModel := ""
-	if def := s.defaultCred(); def != nil {
-		defModel = credentials.ModelOf(*def)
+// default the way Index runs. A click opens the same panel tasks open, with
+// 跟随默认 on top and no context (a bot's turns are not counted here).
+func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, fit composerFit) {
+	_, picked, cur, curModel := s.botModel(ct, ch)
+	label, def := curModel, s.defaultModelName()
+	chip := composerChip(c, pal, "bot-model", "模型", ch.modelChip).Tooltip(ct.Name + " 用的模型，只对它生效").Shrink(1)
+	chip.Children(func() {
+		if fit.modelName <= 0 {
+			ui.Icon(c, icModel).Size(15, 15).TextColor(c.Theme().TextMuted).Shrink(0)
+			return
+		}
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
+		if !picked {
+			// 跟随默认: the name, and a quiet tag saying it is the default's.
+			ui.Text(c, "默认").FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
+		}
+		if ch.picking {
+			ui.Spinner(c).Size(11, 11)
+		} else {
+			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		}
+	})
+	if chip.Clicked() {
+		ch.modelChip = !ch.modelChip
+		ch.modelRail = false
 	}
+	ui.PopoverBase(c, chip, &ch.modelChip, func(panel ui.Element) {
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(8, 0, 0, 0).Width(312).Padding(8))
+		s.botModelPanel(c, pal, ct, ch, cur, curModel, !picked, def)
+	})
+}
+
+// botModel is the model a bot runs on: its own pick and that service (nil when
+// it follows the default, or when the service it was set to is gone), and the
+// model it runs on now.
+func (s *Shell) botModel(ct app.Contact, ch *botChat) (app.BotModel, bool, credentials.Credential, string) {
+	pick, picked := s.settings.Bots.Models[ct.ID]
 	var cur credentials.Credential
 	if picked {
 		i := slices.IndexFunc(s.creds, func(cr credentials.Credential) bool { return cr.ID == pick.Credential })
@@ -79,45 +109,39 @@ func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 			cur = s.creds[i]
 		}
 	}
-	label, curModel := "默认 · "+defModel, ""
-	if picked {
-		curModel = pick.Model
-		if curModel == "" || !slices.Contains(app.BotModelChoices(cur), curModel) {
-			curModel = credentials.ModelOf(cur)
-		}
-		label = curModel
+	if !picked {
+		return pick, false, credentials.Credential{}, s.defaultModelName()
 	}
-	chip := chipButton(c, pal, "bot-model", "模型", false).Tooltip(ct.Name + " 用的模型，只对它生效")
-	chip.Gap(4).Shrink(1).MinWidth(0)
-	chip.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0)
-		if ch.picking {
-			ui.Spinner(c).Size(11, 11)
-		} else {
-			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-		}
-	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		if mn.Item("跟随默认（"+defModel+"）").Radio(!picked).Chosen() && picked {
-			s.setBotModel(ct, ch, nil)
-		}
-		mn.Separator()
-		for _, cr := range s.creds {
-			for _, model := range app.BotModelChoices(cr) {
-				name := model
-				if len(s.creds) > 1 {
-					name += " · " + cr.Label
-				}
-				on := picked && cr.ID == cur.ID && model == curModel
-				if mn.Item(name).Radio(on).Chosen() && !on {
-					s.setBotModel(ct, ch, &app.BotModel{Credential: cr.ID, Model: model})
-				}
-			}
-		}
-		mn.Separator()
-		if mn.Item("模型设置…").Chosen() {
+	model := pick.Model
+	if model == "" || !slices.Contains(app.BotModelChoices(cur), model) {
+		model = credentials.ModelOf(cur)
+	}
+	return pick, true, cur, model
+}
+
+// defaultModelName is the model Index runs on here, "" when there is none.
+func (s *Shell) defaultModelName() string {
+	if def := s.defaultCred(); def != nil {
+		return credentials.ModelOf(*def)
+	}
+	return ""
+}
+
+// botModelPanel is the model panel a bot's chip and its settings row open:
+// one state, one panel.
+func (s *Shell) botModelPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, cur credentials.Credential, curModel string, follow bool, defModel string) {
+	m := catalog.Model{ID: curModel}
+	if cur.ID != "" {
+		m, _ = s.runModel(cur)
+	}
+	s.modelPanel(c, pal, modelMenu{
+		cur: cur, model: m, bot: true, follow: follow, defModel: defModel,
+		pick:    func(id, model string) { s.setBotModel(ct, ch, &app.BotModel{Credential: id, Model: model}) },
+		follow_: func() { s.setBotModel(ct, ch, nil) },
+		setup: func() {
+			ch.modelChip, ch.modelRail = false, false
 			s.page, s.prefs.tab = PageSettings, tabModel
-		}
+		},
 	})
 }
 

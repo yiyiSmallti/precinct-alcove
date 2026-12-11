@@ -2,8 +2,8 @@ package shell
 
 // The task page, structure v2 (multi-bot): the list grouped by how each task
 // is going (进行中, 等你, 卡住, 完成), each row naming the bot that does it,
-// the tokens it took and when it last moved; a click previews the row's
-// latest progress beside it; 打开 (or a double click) opens the task. The
+// the tokens it took and when it last moved; clicking anywhere on a row
+// previews its latest progress beside it; 打开 in the preview opens the task. The
 // head filters by state and the list says so. Failure modes, written before
 // the code:
 //   - a task lands in the wrong group, so a run reads as a wait;
@@ -125,23 +125,37 @@ func TestTasksV2PreviewAndOpen(t *testing.T) {
 	d.say(s, 1, 1, "报告写好了，放在 report/Q3.md。")
 	s.mu.Lock()
 	s.page = PageTasks
+	// Fold the workspace in the sidebar so clicking the title hits the task
+	// board row rather than the sidebar entry.
+	s.wsFolded = map[string]bool{v.ws.ID: true}
 	s.mu.Unlock()
 	tt.Frame()
 
-	// A click on the row (not its title) only selects: the task's own page
+	// Clicking the title itself only selects for preview: the task's own page
 	// is not opened, its latest progress shows beside the list.
-	if err := tt.Click("已完成"); err != nil {
+	if err := tt.Click("做完的活"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if !tt.HasText("报告写好了") {
-		t.Fatalf("the preview does not show the latest progress; texts: %v", tt.Texts())
+		t.Fatalf("clicking the title did not show the preview; texts: %v", tt.Texts())
 	}
 	s.mu.Lock()
-	sel := s.taskSel
+	page, sel := s.page, s.taskSel
 	s.mu.Unlock()
-	if sel == "" {
-		t.Fatal("the row is not selected for the preview")
+	if page != PageTasks || sel == "" {
+		t.Fatalf("clicking the title left PageTasks or did not select: page=%q sel=%q", page, sel)
+	}
+	// Clicking another part of the row also only previews.
+	if err := tt.Click("已完成"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.mu.Lock()
+	page, sel = s.page, s.taskSel
+	s.mu.Unlock()
+	if page != PageTasks || sel == "" {
+		t.Fatalf("clicking the row left PageTasks or cleared selection: page=%q sel=%q", page, sel)
 	}
 	// 打开 goes to the task.
 	if err := tt.Click("打开"); err != nil {

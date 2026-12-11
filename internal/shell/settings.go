@@ -12,7 +12,7 @@ import (
 
 // The settings page: a directory on the left, grouped, and the chosen page
 // on the right. The pages are main's: 外观, 模型, Agent (agents + runtimes),
-// 通用 (permissions, updates, background, plugins, the agent's identity,
+// 通用 (permissions, updates, background, the agent's identity,
 // advanced and diagnostics) and 设备.
 
 const (
@@ -71,7 +71,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 
 // settingsNavGroup is one heading of the settings' left directory and the
 // pages under it. The pages are main's: runtimes live in Agent, and the
-// agent's identity and plugins live in 通用.
+// agent's identity lives in 通用.
 type settingsNavGroup struct {
 	title string
 	tabs  []int

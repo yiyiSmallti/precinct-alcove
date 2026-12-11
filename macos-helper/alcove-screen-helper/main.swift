@@ -166,11 +166,19 @@ final class H264Encoder {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * 2))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 2.0))
-        let bps = max(500, min(bitrateKbps, 12000)) * 1000
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
-        let bytesPerSec = bps / 8
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [bytesPerSec * 2, 1] as CFArray)
+        setBitrate(kbps: bitrateKbps > 0 ? bitrateKbps : 8000)
         VTCompressionSessionPrepareToEncodeFrames(session)
+    }
+
+    /// Dynamically updates target bitrate on the running VideoToolbox session
+    /// with no artificial upper cap (minimum 300 kbps for watchable quality).
+    func setBitrate(kbps: Int) {
+        guard let session else { return }
+        let clampedKbps = max(300, kbps)
+        let bps = Int64(clampedKbps) * 1000
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
+        let bytesPerSec = max(Int64(64_000), bps / 8)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [NSNumber(value: bytesPerSec * 2), NSNumber(value: 1)] as CFArray)
     }
 
     func requestKeyframe() {
@@ -438,16 +446,16 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
                 return
             }
 
-            let targetW = max(320, min(maxWidth > 0 ? maxWidth : 1920, display.width))
+            let targetW = maxWidth > 0 ? max(320, min(maxWidth, display.width)) : display.width
             let scale = Double(targetW) / Double(max(1, display.width))
             // H.264 requires even dimensions.
-            let encW = (targetW / 2) * 2
+            let encW = max(2, (targetW / 2) * 2)
             let encH = max(2, (Int(Double(display.height) * scale) / 2) * 2)
-            let targetFPS = max(10, min(fps > 0 ? fps : 30, 60))
+            let targetFPS = max(10, min(fps > 0 ? fps : 60, 120))
 
             captureBounds = CGDisplayBounds(display.displayID)
 
-            let vEnc = try H264Encoder(width: encW, height: encH, fps: targetFPS, bitrateKbps: bitrateKbps > 0 ? bitrateKbps : 4000)
+            let vEnc = try H264Encoder(width: encW, height: encH, fps: targetFPS, bitrateKbps: bitrateKbps > 0 ? bitrateKbps : 8000)
             let aEnc = captureAudio ? try AACEncoder(sampleRate: 48000, channels: 2) : nil
 
             let filter = SCContentFilter(display: display, excludingWindows: [])
@@ -512,6 +520,10 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func requestKeyframe() {
         videoEncoder?.requestKeyframe()
+    }
+
+    func setBitrate(_ kbps: Int) {
+        videoEncoder?.setBitrate(kbps: kbps)
     }
 
     func injectInput(_ cmd: StdinCommand) {
@@ -621,15 +633,19 @@ Task.detached {
         case "start":
             await controller.start(
                 displayId: cmd.displayId,
-                maxWidth: cmd.maxWidth ?? 1920,
-                fps: cmd.fps ?? 30,
-                bitrateKbps: cmd.bitrateKbps ?? 4000,
+                maxWidth: cmd.maxWidth ?? 0,
+                fps: cmd.fps ?? 60,
+                bitrateKbps: cmd.bitrateKbps ?? 0,
                 captureAudio: cmd.audio ?? true
             )
         case "stop":
             await controller.stop()
         case "keyframe":
             controller.requestKeyframe()
+        case "setBitrate":
+            if let kbps = cmd.bitrateKbps {
+                controller.setBitrate(kbps)
+            }
         case "input":
             controller.injectInput(cmd)
         default:
