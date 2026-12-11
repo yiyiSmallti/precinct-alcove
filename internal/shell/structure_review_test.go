@@ -328,8 +328,9 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 		&events.Entry{Key: "w1", Kind: events.Tool, ToolName: "write", Args: `{"file_path":` + quote(filepath.Join(dir, "notes.md")) + `,"content":"one\n"}`, Result: "ok", Done: true})
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("分工") {
-		t.Fatalf("no 分工 in the menu; texts: %v", tt.Texts())
+	// v2 has no 分工 tab: subagents live in the conversation.
+	if tt.HasText("分工") {
+		t.Fatalf("a 分工 tab is back; texts: %v", tt.Texts())
 	}
 	// The changes are a panel of their own; its way into the tree opens the
 	// 文件 panel beside it.
@@ -353,7 +354,7 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 		t.Fatalf("no 改动 tab to go back to: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if err := tt.Click("rail:" + filepath.Join(dir, "notes.md")); err != nil {
+	if err := tt.Click("rail:notes.md"); err != nil {
 		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
 	}
 	// The diff loads, with notes.md's own change, and it is in view.

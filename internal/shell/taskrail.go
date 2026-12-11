@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -184,7 +185,7 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	t := c.Theme()
 	ch := changesIn(tk.session.Entries)
 	dir := taskDir(v, tk)
-	railHead(c, pal, "改动", func() {
+	railHead(c, pal, changeTitle(tk), func() {
 		if len(ch.files) > 0 {
 			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 		}
@@ -199,12 +200,12 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	ui.Column(c).Gap(2).Children(func() {
 		for _, f := range shown {
 			abs := absIn(dir, f.path)
-			r := ui.Row(c).Key("f:"+f.path).Height(24).Gap(8).AlignItems(ui.Center).Padding(2, 0).Radius(6).Cursor(ui.CursorPointer).Focusable().Label("rail:" + f.path).Tooltip("打开 " + abs).Transition(fade)
+			r := ui.Row(c).Key("f:"+f.path).Height(24).Gap(8).AlignItems(ui.Center).Padding(2, 0).Radius(6).Cursor(ui.CursorPointer).Focusable().Label("rail:" + shortChangeName(ch.files, f.path, dir)).Tooltip("打开 " + abs).Transition(fade)
 			if r.Hovered() {
 				r.Background(pal.hover)
 			}
 			r.Children(func() {
-				ui.Text(c, f.path).FontSize(12).Font(pal.mono).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, shortChangeName(ch.files, f.path, dir)).FontSize(12).Font(pal.mono).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(relTo(dir, f.path))
 				changeStat(c, pal, pal.content, f.added, f.removed)
 			})
 			if r.Clicked() {
@@ -221,6 +222,38 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		s.allChangesRow(c, pal, v, tk, ch)
 	}
 	railLink(c, pal, "浏览全部文件", func() { s.sideOf(v).treeOn = true })
+}
+
+// changeTitle is the 改动 list's title: the task's worktree when it has one,
+// so a list of names still says where they are.
+func changeTitle(tk *taskView) string {
+	if tk != nil && tk.meta.Worktree != nil {
+		name := tk.meta.Worktree.Name
+		if name == "" {
+			name = tk.meta.Worktree.Branch
+		}
+		if name != "" {
+			return "改动 · " + name
+		}
+	}
+	return "改动"
+}
+
+// shortChangeName is a changed file as the list names it: its file name, or
+// with its folder when another changed file has the same name.
+func shortChangeName(files []fileChange, path, dir string) string {
+	rel := relTo(dir, path)
+	name := filepath.Base(rel)
+	same := 0
+	for _, f := range files {
+		if filepath.Base(relTo(dir, f.path)) == name {
+			same++
+		}
+	}
+	if same > 1 {
+		return filepath.ToSlash(filepath.Join(filepath.Base(filepath.Dir(rel)), name))
+	}
+	return name
 }
 
 // waitingAnswer is the task's steps that wait on the user: a command it has

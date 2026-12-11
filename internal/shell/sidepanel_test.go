@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -297,5 +298,66 @@ func TestSidePanelScreens(t *testing.T) {
 				shot("side-panel-context")
 			}
 		}
+	}
+}
+
+// TestSidePanelChangesNamesAndBackground: the 改动 list names files, not their
+// absolute paths, under the worktree's name; 后台 holds only commands still
+// running, and is not a block when none is.
+func TestSidePanelChangesNamesAndBackground(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	dir := t.TempDir()
+	v := taskPage(t, s, dir)
+	r := &ev{sid: "chat-chg"}
+	r.status(s, "running")
+	r.user(s, "改一下")
+	openPage(s, v, "chat-chg")
+	s.mu.Lock()
+	v.tasks["chat-chg"].meta.Worktree = &worktree.Info{Name: "wt-q3", Path: dir, Branch: "feat/q3"}
+	s.mu.Unlock()
+	r.tool(s, "w1", "write", `{"file_path":"`+filepath.Join(dir, "notes.md")+`","content":"x\n"}`, "ok", true)
+	r.status(s, "idle")
+	s.mu.Lock()
+	s.sideOf(v).width = 620
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("click 改动: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("notes.md") {
+		t.Fatalf("the list does not name the file; texts: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("rail:" + filepath.Join(dir, "notes.md")); ok {
+		t.Fatalf("the list is keyed by the absolute path; texts: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("rail:notes.md"); !ok {
+		t.Fatalf("the list does not name the file; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("wt-q3") {
+		t.Errorf("the title does not name the worktree; texts: %v", tt.Texts())
+	}
+
+	// A command that ends at once is not a background task; one still
+	// running after a moment is.
+	r2 := &ev{sid: "chat-bg2"}
+	r2.status(s, "running")
+	r2.user(s, "跑命令")
+	openPage(s, v, "chat-bg2")
+	r2.tool(s, "c0", "bash", `{"command":"cd . && git status"}`, "", false)
+	tt.Frame()
+	if tt.HasText("后台") {
+		t.Fatalf("an instant command is listed in 后台; texts: %v", tt.Texts())
+	}
+	r2.tool(s, "c1", "bash", `{"command":"sleep 30"}`, "", false)
+	s.mu.Lock()
+	s.sideOf(v).width = 620
+	s.mu.Unlock()
+	tt.Frame()
+	time.Sleep(1700 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("后台任务") {
+		t.Fatalf("a running command is not in 后台; texts: %v", tt.Texts())
 	}
 }

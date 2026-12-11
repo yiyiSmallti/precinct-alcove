@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -325,11 +326,26 @@ func railRunning(v *wsView, tk *taskView) int {
 	waiting := waitingAnswer(v, tk)
 	n := 0
 	for _, e := range tk.session.Entries {
-		if e.Busy() && commandTool(e.ToolName) && !waiting[e] {
+		if backgroundStep(tk, e, waiting) {
 			n++
 		}
 	}
 	return n
+}
+
+// bgMinAge is how long a command must have run to be a background task: one
+// that ends at once (cd, git status) is not one.
+const bgMinAge = 1500 * time.Millisecond
+
+// backgroundStep reports whether e is a command still running in the
+// background: a command tool, not one waiting on the user, running for at
+// least bgMinAge.
+func backgroundStep(tk *taskView, e *events.Entry, waiting map[*events.Entry]bool) bool {
+	if !e.Busy() || !commandTool(e.ToolName) || waiting[e] {
+		return false
+	}
+	at, ok := tk.stepAt[e.Key]
+	return ok && time.Since(at) >= bgMinAge
 }
 
 // stepsOf is how many steps a task has taken: its tool calls.
@@ -613,6 +629,10 @@ func (s *Shell) sideWidth(c *ui.Context, v *wsView, st *sideState) float32 {
 // sideContent is the column: its strip of tabs over the tab in front, or
 // the empty state; the file tree stands beside either while it is on.
 func (s *Shell) sideContent(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
+	// 后台, with nothing running, is not a block at all.
+	if t := st.front(); t != nil && t.kind == tabBackground && railRunning(v, tk) == 0 {
+		st.closeTab(t.id)
+	}
 	s.sideStrip(c, pal, v, tk, st)
 	s.sideBody(c, pal, v, tk, st)
 }
@@ -831,8 +851,6 @@ func (s *Shell) sideBackground(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	ui.Scroll(c).Key("side-background").Grow(1).Children(func() {
 		ui.Column(c).Padding(14, 16).Children(func() {
 			if railRunning(v, tk) == 0 {
-				railHead(c, pal, "后台", nil)
-				ui.Text(c, "没有正在运行的命令").FontSize(12).TextColor(pal.subtle).Padding(2, 0)
 				return
 			}
 			s.railBackground(c, pal, v, tk)
