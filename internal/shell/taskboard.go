@@ -286,6 +286,7 @@ func (s *Shell) botFilters(c *ui.Context, pal *palette) {
 	for _, ct := range s.bots.contacts {
 		ct := ct
 		on := s.botFilter == ct.Name
+		// design-value: 圆形按钮: 半径是边长的一半
 		b := ui.Row(c).Key("bf:"+ct.ID).Size(26, 26).Radius(13).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("按 " + ct.Name + " 筛选").Transition(fade)
 		switch {
 		case on:
@@ -312,7 +313,7 @@ func (s *Shell) botFilters(c *ui.Context, pal *palette) {
 
 // taskSearchField is the head's search over the titles.
 func taskSearchField(c *ui.Context, pal *palette, value *string) {
-	ui.Row(c).Height(btnS.h).Width(200).Padding(0, 9).Gap(6).AlignItems(ui.Center).Radius(radL).Border(1, pal.hairline).Background(pal.content).Children(func() {
+	ui.Row(c).Height(btnS.h).Width(200).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).Border(1, pal.hairline).Background(pal.content).Children(func() {
 		ui.Icon(c, icSearch).Size(13, 13).TextColor(pal.subtle).Shrink(0)
 		ui.TextInput(c, value).Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(12).Grow(1).MinWidth(0).Label("搜索编号或标题")
 	})
@@ -323,7 +324,7 @@ func taskSearchField(c *ui.Context, pal *palette, value *string) {
 // sidebar had, so ⌘N and the tests' click land where they always did.
 func (s *Shell) botHandMenu(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	b := ui.Row(c).Key("bot-hand").Height(28).Padding(0, 9).Gap(5).AlignItems(ui.Center).Radius(radM).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("交给 bot").Transition(fade)
+	b := ui.Row(c).Key("bot-hand").Height(28).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("交给 bot").Transition(fade)
 	if b.Hovered() {
 		b.Background(pal.hover)
 	}
@@ -364,7 +365,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow) {
 				if r.group != last {
 					last = r.group
 					g := taskGroups[r.group]
-					ui.Row(c).Height(32).Padding(6, 16).Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Height(32).Padding(4, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 						dot(c, markColor(c, pal, g.m))
 						ui.Text(c, g.title).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
 						n := 0
@@ -389,7 +390,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 	t := c.Theme()
 	sel := s.taskSel == r.key
 	openFromTitle := false
-	row := ui.Row(c).Key("tr:"+r.key).Height(36).Padding(0, 16).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key("tr:"+r.key).Height(36).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	switch {
 	case sel:
 		row.Background(pal.selected)
@@ -435,7 +436,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 			// is, as the task page always has.
 			ui.Text(c, "终端会话 · "+termsess.Title(r.program)).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
 		} else {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if r.face != nil {
 					r.face(c, 16)
 				}
@@ -479,7 +480,7 @@ func (s *Shell) selectedTaskRow(rows []taskRow) (taskRow, bool) {
 // add to it, with a way to open the task.
 func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	t := c.Theme()
-	ui.Row(c).Height(46).Shrink(0).Padding(0, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Height(46).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		stateMark(c, pal, r.mark)
 		ui.Text(c, r.title).FontSize(13).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		if r.open != nil {
@@ -491,17 +492,19 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			s.taskSel = ""
 		}
 	})
-	ui.Row(c).Shrink(0).Padding(6, 14).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Shrink(0).Padding(4, 12).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, taskGroups[r.group].title).FontSize(11.5).TextColor(markColor(c, pal, r.mark)).Shrink(0)
+		// design-value: 小圆点: 半径是边长的一半
 		ui.Box(c).Size(2.5, 2.5).Radius(1.25).Background(pal.subtle).Shrink(0)
 		ui.Text(c, r.botName).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 		if r.updated != "" {
+			// design-value: 小圆点: 半径是边长的一半
 			ui.Box(c).Size(2.5, 2.5).Radius(1.25).Background(pal.subtle).Shrink(0)
 			ui.Text(c, r.updated).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 		}
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(10, 14, 14).Gap(9).Children(func() {
+		ui.Column(c).Padding(8, 12, 12).Gap(8).Children(func() {
 			lines := s.previewLines(r)
 			if len(lines) == 0 {
 				ui.Text(c, "还没有内容。").FontSize(12.5).TextColor(pal.subtle)
@@ -517,7 +520,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		})
 	})
 	ui.Row(c).Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		in := ui.TextInput(c, &s.previewInput).Height(28).Padding(0, 10).Radius(radL).Border(1, pal.hairline).Background(pal.content).FontSize(12).Grow(1).MinWidth(0).Label("补充要求或追问")
+		in := ui.TextInput(c, &s.previewInput).Height(28).Padding(0, 8).Radius(radL).Border(1, pal.hairline).Background(pal.content).FontSize(12).Grow(1).MinWidth(0).Label("补充要求或追问")
 		if in.Submitted() && strings.TrimSpace(s.previewInput) != "" {
 			text := s.previewInput
 			s.previewInput = ""

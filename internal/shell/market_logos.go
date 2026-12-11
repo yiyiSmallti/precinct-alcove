@@ -116,7 +116,7 @@ func marketCardLogo(plugin, page, caption string) *ui.Bitmap {
 
 func pluginLogoTile(c *ui.Context, logo *ui.Bitmap, size float32) {
 	ui.Row(c).Size(size, size).Shrink(0).Radius(size/4).
-		Background(ui.RGB(255, 255, 255)).Border(1, c.Theme().Border).
+		Background(white).Border(1, c.Theme().Border).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		ui.Image(c, logo).Fit(ui.Contain).Size(size*0.75, size*0.75)
 	})

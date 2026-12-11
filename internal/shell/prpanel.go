@@ -329,7 +329,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	})
 	ui.Column(c).Key("pr-card").MaxHeight(320).Children(func() {
 		ui.Scroll(c).Children(func() {
-			ui.Column(c).Padding(10, 14, 12).Gap(10).Children(func() {
+			ui.Column(c).Padding(8, 12, 12).Gap(8).Children(func() {
 				if p.err != "" {
 					ui.Text(c, "读取失败："+p.err).FontSize(12).TextColor(t.Danger).LineHeight(1.45).Selectable()
 				}
@@ -356,7 +356,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					ui.Text(c, fmt.Sprintf("检查 %d/%d 通过", pr.Passed(), len(pr.Checks))).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
 					ui.Column(c).Gap(2).Children(func() {
 						for i, ck := range pr.Checks {
-							r := ui.Row(c).Key(fmt.Sprintf("check:%d", i)).Height(24).Gap(8).Padding(0, 6).AlignItems(ui.Center).Radius(6).Label(ck.Name)
+							r := ui.Row(c).Key(fmt.Sprintf("check:%d", i)).Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Radius(6).Label(ck.Name)
 							if ck.URL != "" {
 								r.Cursor(ui.CursorPointer).Focusable().Tooltip(ck.URL)
 								if r.Hovered() {
@@ -378,8 +378,8 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					ui.Text(c, "还没有评论").FontSize(12).TextColor(pal.subtle)
 				}
 				for _, cm := range pr.Comments {
-					ui.Column(c).Key("comment:"+cm.ID).Gap(3).Padding(7, 9).Radius(8).Background(pal.selected).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Key("comment:"+cm.ID).Gap(2).Padding(8, 8).Radius(8).Background(pal.selected).Children(func() {
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, cm.Author).FontSize(12).FontWeight(600).SingleLine().Shrink(0)
 							switch cm.Review {
 							case "approved":

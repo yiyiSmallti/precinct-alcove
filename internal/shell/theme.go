@@ -64,6 +64,33 @@ type palette struct {
 // states and the wordmark: 思源宋体, with the system's Song as fallback.
 const displayFont = "Noto Serif SC, Source Han Serif SC, Noto Serif CJK SC, Songti SC, STSong, SimSun, serif"
 
+// white and black end the palette: the ground a transparent logo sits on, the
+// knob of a switch, and the shade under what floats over the page. Colors are
+// named here and called on through these, never written at the use.
+var (
+	white = ui.RGB(255, 255, 255)
+	black = ui.RGB(0, 0, 0)
+)
+
+// fileTypeColors give the common kinds a tone of their own, so a list of
+// changed files reads by kind at a glance; the rest stay quiet.
+var fileTypeColors = map[string]ui.Color{
+	"GO": ui.Hex("#00ADD8"), "TS": ui.Hex("#3178C6"), "TSX": ui.Hex("#3178C6"), "JS": ui.Hex("#C9A400"),
+	"JSX": ui.Hex("#C9A400"), "MJS": ui.Hex("#C9A400"), "PY": ui.Hex("#3776AB"), "RS": ui.Hex("#CE422B"),
+	"SWIFT": ui.Hex("#F05138"), "MD": ui.Hex("#6E7781"), "JSON": ui.Hex("#8A6D3B"), "YAML": ui.Hex("#CB171E"),
+	"YML": ui.Hex("#CB171E"), "HTML": ui.Hex("#E34F26"), "CSS": ui.Hex("#663399"), "SQL": ui.Hex("#336791"),
+	"SH": ui.Hex("#4EAA25"), "PNG": ui.Hex("#9B59B6"), "JPG": ui.Hex("#9B59B6"), "JPEG": ui.Hex("#9B59B6"),
+	"SVG": ui.Hex("#9B59B6"), "GIF": ui.Hex("#9B59B6"), "WEBP": ui.Hex("#9B59B6"), "PDF": ui.Hex("#D93025"),
+	"JAVA": ui.Hex("#B07219"), "KT": ui.Hex("#A97BFF"), "C": ui.Hex("#555555"), "H": ui.Hex("#555555"),
+	"CPP": ui.Hex("#F34B7D"), "VUE": ui.Hex("#41B883"), "TOML": ui.Hex("#9C4221"),
+	"CSV": ui.Hex("#217346"), "TSV": ui.Hex("#217346"), "XLSX": ui.Hex("#217346"), "XLS": ui.Hex("#217346"),
+	"DOCX": ui.Hex("#2B579A"), "DOC": ui.Hex("#2B579A"), "TXT": ui.Hex("#6E7781"), "ZIP": ui.Hex("#8E6A3A"),
+	"TGZ": ui.Hex("#8E6A3A"), "GZ": ui.Hex("#8E6A3A"), "MP4": ui.Hex("#D35400"), "MOV": ui.Hex("#D35400"),
+	"MP3": ui.Hex("#D35400"), "WAV": ui.Hex("#D35400"), "SCSS": ui.Hex("#C6538C"), "RB": ui.Hex("#CC342D"),
+	"PHP": ui.Hex("#777BB4"), "DOCKER": ui.Hex("#2496ED"), "GO MOD": ui.Hex("#00ADD8"), "GO SUM": ui.Hex("#00ADD8"),
+	"ZSH": ui.Hex("#4EAA25"), "BASH": ui.Hex("#4EAA25"), "XML": ui.Hex("#8A6D3B"), "JSONL": ui.Hex("#8A6D3B"),
+}
+
 // neutrals are the design system's 石、纸、笺、线、墨 and the state pigments, in
 // light or dark.
 type neutrals struct {
@@ -249,7 +276,6 @@ func lookFor(ap app.Appearance, dark bool) *look {
 	n, t := lightNeutrals, ui.LightTheme()
 	acc, on := d.light, d.onLight
 	ink := hx(n.ink)
-	white, black := ui.RGB(255, 255, 255), ui.RGB(0, 0, 0)
 	if dark {
 		n, t = darkNeutrals, ui.DarkTheme()
 		acc, on = d.dark, d.onDark

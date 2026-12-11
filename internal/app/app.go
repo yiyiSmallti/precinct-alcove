@@ -796,9 +796,7 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
-	if task != nil {
-		ctx = withPermission(ctx, task.Permission)
-	}
+	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())
 	}
@@ -1155,7 +1153,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// It does get the skills of the plugins the workspace enables, which
 		// load only on the user's (or the coding bot's) `/name`, and may read
 		// their packages (Charter ADR 0011 决定 7: pstack for a coding task).
-		skillDirs, readDirs, err := a.pluginSkillRoots(prof)
+		skillDirs, readDirs, err := a.pluginSkillRoots(prof, codingTask(ctx))
 		if err != nil {
 			return nil, err
 		}
@@ -1178,7 +1176,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return nil, err
 	}
 	hostEnv := []string{"ALCOVE_PLUGIN_PACKAGES=" + packages}
-	skillDirs, err := a.pluginSkillDirs(prof)
+	skillDirs, err := a.pluginSkillDirs(prof, codingTask(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -1331,8 +1329,8 @@ const PluginReadDirsEnv = "ALCOVE_PLUGIN_READ_DIRS"
 
 // pluginSkillRoots is pluginSkillDirs for a native executor, and the
 // package directories those skills live in.
-func (a *App) pluginSkillRoots(prof string) (skillDirs, readDirs string, err error) {
-	skillDirs, err = a.pluginSkillDirs(prof)
+func (a *App) pluginSkillRoots(prof string, coding bool) (skillDirs, readDirs string, err error) {
+	skillDirs, err = a.pluginSkillDirs(prof, coding)
 	if err != nil || skillDirs == "" {
 		return "", "", err
 	}
@@ -1360,8 +1358,8 @@ func (a *App) pluginSkillRoots(prof string) (skillDirs, readDirs string, err err
 	return skillDirs, strings.Join(roots, string(filepath.ListSeparator)), nil
 }
 
-func (a *App) pluginSkillDirs(prof string) (string, error) {
-	dirs, err := a.pluginSkillDirList(prof, true)
+func (a *App) pluginSkillDirs(prof string, coding bool) (string, error) {
+	dirs, err := a.pluginSkillDirList(prof, true, coding)
 	if err != nil {
 		return "", err
 	}
@@ -1371,7 +1369,11 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 // pluginSkillDirList are the skill folders of the plugins enabled for
 // profile prof, by plugin name; warn logs an entry that is unavailable
 // (a launch does, the 「/」 menu reading them each time it opens does not).
-func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
+// A coding task's executor also gets pstack's whatever the profile (ADR
+// 0011 决定 7): Mason's brief starts with its /poteto-mode, in an
+// organisation workspace too, while the organisation's other tasks keep
+// their own list.
+func (a *App) pluginSkillDirList(prof string, warn, coding bool) ([]string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
 		return nil, err
@@ -1382,7 +1384,7 @@ func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
 	}
 	var dirs []string
 	for _, rec := range recs {
-		if !pluginEnabled(rec, kind) {
+		if !pluginEnabled(rec, kind) && !(coding && rec.Name == pstackPlugin && !rec.Incomplete) {
 			continue
 		}
 		root := a.Plugins.PackageDir(rec)

@@ -46,16 +46,17 @@ var agentLogos = func() map[string]*ui.Bitmap {
 func agentMark(c *ui.Context, id string, size float32) {
 	if logo := agentLogos[id]; logo != nil {
 		// White under it: some logos are drawn on a transparent ground.
-		ui.Row(c).Size(size, size).Shrink(0).Radius(size * 0.24).Clip().Background(ui.RGB(255, 255, 255)).Children(func() {
+		ui.Row(c).Size(size, size).Shrink(0).Radius(size * 0.24).Clip().Background(white).Children(func() {
 			ui.Image(c, logo).Fit(ui.Cover).Size(size, size)
 		})
 		return
 	}
+	// design-value: 没有 logo 的代理用石墨灰, 深浅两个模式同一个色
 	col := ui.Hex("#5B6472")
 	letter := initial(termsess.Title(id))
 	ui.Row(c).Size(size, size).Shrink(0).Radius(size * 0.24).Background(col).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, letter).FontSize(size * 0.58).FontWeight(700).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+		ui.Text(c, letter).FontSize(size * 0.58).FontWeight(700).TextColor(white).SingleLine()
 	})
 }
 

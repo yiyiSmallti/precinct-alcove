@@ -91,8 +91,8 @@ func (s *Shell) pendingAttachments(c *ui.Context, pal *palette, input *string) {
 	drop := -1
 	for i, p := range files {
 		name := filepath.Base(p)
-		chipButton(c, pal, "attach:"+p, name, false).Height(composerCtlH).MinWidth(0).Shrink(1).Padding(2, 8, 2, 4).Children(func() {
-			s.fileThumb(c, pal, p, 20)
+		chipButton(c, pal, "attach:"+p, name, false).MinWidth(0).Shrink(1).Padding(2, 8, 2, 4).Children(func() {
+			s.fileThumb(c, pal, p, 22)
 			ui.Text(c, name).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).MaxWidth(160).Tooltip(p)
 			if smallIconButton(c, pal, icX, "移除 "+name).Clicked() {
 				drop = i
@@ -188,12 +188,12 @@ func (s *Shell) userAttachments(c *ui.Context, pal *palette, v *wsView, files []
 	if len(files) == 0 {
 		return
 	}
-	ui.Row(c).Key("attached").Gap(6).Wrap().Justify(ui.End).Children(func() {
+	ui.Row(c).Key("attached").Gap(4).Wrap().Justify(ui.End).Children(func() {
 		for _, p := range files {
 			name := filepath.Base(p)
 			if isImagePath(p) {
 				if img := s.thumbFile(p); img != nil {
-					b := ui.Box(c).Key(p).Size(120, 120).Radius(10).Clip().Shrink(0).Label(name).Tooltip(name).Cursor(ui.CursorPointer).Focusable()
+					b := ui.Box(c).Key(p).Size(120, 120).Radius(radL).Clip().Shrink(0).Label(name).Tooltip(name).Cursor(ui.CursorPointer).Focusable()
 					b.Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(120, 120) })
 					if b.Clicked() {
 						s.openPath(v.ws.ID, p)
@@ -201,7 +201,7 @@ func (s *Shell) userAttachments(c *ui.Context, pal *palette, v *wsView, files []
 					continue
 				}
 			}
-			r := ui.Row(c).Key(p).Gap(8).Padding(7, 10).Radius(radL).Border(1, pal.hairline).Background(pal.code).AlignItems(ui.Center).
+			r := ui.Row(c).Key(p).Gap(8).Padding(8, 8).Radius(radL).Border(1, pal.hairline).Background(pal.code).AlignItems(ui.Center).
 				Label(name).Tooltip(p).Cursor(ui.CursorPointer).Focusable().MaxWidth(260)
 			if r.Hovered() {
 				r.Background(pal.hover)
@@ -222,7 +222,7 @@ func (s *Shell) userAttachments(c *ui.Context, pal *palette, v *wsView, files []
 func (s *Shell) fileThumb(c *ui.Context, pal *palette, p string, size float32) {
 	if isImagePath(p) {
 		if img := s.thumbFile(p); img != nil {
-			ui.Box(c).Size(size, size).Radius(5).Clip().Shrink(0).Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(size, size) })
+			ui.Box(c).Size(size, size).Radius(radS).Clip().Shrink(0).Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(size, size) })
 			return
 		}
 	}
@@ -315,25 +315,6 @@ func fileType(p string) string {
 	return strings.ToUpper(ext)
 }
 
-// fileTypeColors give the common kinds a tone of their own, so a list of
-// changed files reads by kind at a glance; the rest stay quiet.
-var fileTypeColors = map[string]ui.Color{
-	"GO": ui.Hex("#00ADD8"), "TS": ui.Hex("#3178C6"), "TSX": ui.Hex("#3178C6"), "JS": ui.Hex("#C9A400"),
-	"JSX": ui.Hex("#C9A400"), "MJS": ui.Hex("#C9A400"), "PY": ui.Hex("#3776AB"), "RS": ui.Hex("#CE422B"),
-	"SWIFT": ui.Hex("#F05138"), "MD": ui.Hex("#6E7781"), "JSON": ui.Hex("#8A6D3B"), "YAML": ui.Hex("#CB171E"),
-	"YML": ui.Hex("#CB171E"), "HTML": ui.Hex("#E34F26"), "CSS": ui.Hex("#663399"), "SQL": ui.Hex("#336791"),
-	"SH": ui.Hex("#4EAA25"), "PNG": ui.Hex("#9B59B6"), "JPG": ui.Hex("#9B59B6"), "JPEG": ui.Hex("#9B59B6"),
-	"SVG": ui.Hex("#9B59B6"), "GIF": ui.Hex("#9B59B6"), "WEBP": ui.Hex("#9B59B6"), "PDF": ui.Hex("#D93025"),
-	"JAVA": ui.Hex("#B07219"), "KT": ui.Hex("#A97BFF"), "C": ui.Hex("#555555"), "H": ui.Hex("#555555"),
-	"CPP": ui.Hex("#F34B7D"), "VUE": ui.Hex("#41B883"), "TOML": ui.Hex("#9C4221"),
-	"CSV": ui.Hex("#217346"), "TSV": ui.Hex("#217346"), "XLSX": ui.Hex("#217346"), "XLS": ui.Hex("#217346"),
-	"DOCX": ui.Hex("#2B579A"), "DOC": ui.Hex("#2B579A"), "TXT": ui.Hex("#6E7781"), "ZIP": ui.Hex("#8E6A3A"),
-	"TGZ": ui.Hex("#8E6A3A"), "GZ": ui.Hex("#8E6A3A"), "MP4": ui.Hex("#D35400"), "MOV": ui.Hex("#D35400"),
-	"MP3": ui.Hex("#D35400"), "WAV": ui.Hex("#D35400"), "SCSS": ui.Hex("#C6538C"), "RB": ui.Hex("#CC342D"),
-	"PHP": ui.Hex("#777BB4"), "DOCKER": ui.Hex("#2496ED"), "GO MOD": ui.Hex("#00ADD8"), "GO SUM": ui.Hex("#00ADD8"),
-	"ZSH": ui.Hex("#4EAA25"), "BASH": ui.Hex("#4EAA25"), "XML": ui.Hex("#8A6D3B"), "JSONL": ui.Hex("#8A6D3B"),
-}
-
 // fileTypeTag is a file's type as a small capsule beside its name.
 func fileTypeTag(c *ui.Context, pal *palette, p string) {
 	typ := fileType(p)
@@ -344,6 +325,6 @@ func fileTypeTag(c *ui.Context, pal *palette, p string) {
 	if !ok {
 		col = c.Theme().TextMuted
 	}
-	ui.Text(c, typ).FontSize(9.5).FontWeight(600).Font(pal.mono).Padding(1, 5).Radius(radS).Shrink(0).SingleLine().
+	ui.Text(c, typ).FontSize(10.5).FontWeight(600).Font(pal.mono).Padding(1, 4).Radius(radS).Shrink(0).SingleLine().
 		TextColor(tagInk(c.Theme(), pal, col)).Background(col.Alpha(0.12)).Label("类型 " + typ)
 }

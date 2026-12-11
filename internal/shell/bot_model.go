@@ -43,11 +43,11 @@ func (s *Shell) liveDraft(ct app.Contact) *app.BotDraft {
 // draftReply is a bot's reply as it is being written: the text so far, and
 // that it is still writing.
 func (s *Shell) draftReply(c *ui.Context, pal *palette, ct app.Contact, d *app.BotDraft) {
-	ui.Column(c).Key("live").Gap(6).Children(func() {
+	ui.Column(c).Key("live").Gap(4).Children(func() {
 		if d.Text != "" {
 			markdown.View(c, d.Text, pal.md)
 		}
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c).Size(12, 12)
 			ui.Text(c, ct.Name+" 正在输入…").FontSize(12).TextColor(pal.subtle)
 		})

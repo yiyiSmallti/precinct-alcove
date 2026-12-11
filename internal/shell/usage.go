@@ -68,14 +68,14 @@ func (s *Shell) usageSettings(c *ui.Context, pal *palette) {
 func (s *Shell) usageHead(c *ui.Context, pal *palette, rep app.UsageReport) {
 	t := c.Theme()
 	num := func(label, value, sub string) {
-		ui.Column(c).Gap(3).Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
 			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted)
-			ui.Text(c, value).FontSize(26).FontWeight(600).Font(pal.display).FontFeatures("tnum")
+			ui.Text(c, value).FontSize(22).FontWeight(600).Font(pal.display).FontFeatures("tnum")
 			ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 		})
 	}
 	settingsGroup(c, pal, "本月合计", func() {
-		ui.Row(c).Padding(14, 16).Gap(32).Wrap().AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Padding(12, 16).Gap(32).Wrap().AlignItems(ui.Start).Children(func() {
 			num("这个月", tokens(rep.Month.Total)+" tokens", fmt.Sprintf("%d 次回复", rep.Month.Replies))
 			ui.Box(c).Width(1).Height(54).Background(pal.hairline).Shrink(0)
 			num("全部", tokens(rep.Total.Total)+" tokens", fmt.Sprintf("%d 次回复", rep.Total.Replies))
@@ -98,7 +98,7 @@ func usageTrend(c *ui.Context, pal *palette, days []app.UsageDay) {
 	if len(shown) > 30 {
 		shown = shown[len(shown)-30:]
 	}
-	ui.Column(c).Padding(14, 16, 8).Children(func() {
+	ui.Column(c).Padding(12, 16, 8).Children(func() {
 		ui.Row(c).AlignItems(ui.End).Gap(4).Height(plotH).Children(func() {
 			for _, d := range shown {
 				d := d
@@ -120,12 +120,12 @@ func usageTrend(c *ui.Context, pal *palette, days []app.UsageDay) {
 				})
 			}
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(6, 0, 0).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(4, 0, 0).Children(func() {
 			for _, d := range shown {
 				d := d
 				label := d.Day[5:] // MM-DD
 				ui.Column(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, label).FontSize(10).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
+					ui.Text(c, label).FontSize(10.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
 				})
 			}
 		})
@@ -145,7 +145,7 @@ func usageRanking(c *ui.Context, pal *palette, rep app.UsageReport) {
 		frac := float32(w.Total) / float32(maxT)
 		ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, fmt.Sprint(i+1)).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Width(18).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, w.Name).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…")
 				ui.Box(c).Height(5).Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Fill(r, pal.hairline, 2.5)

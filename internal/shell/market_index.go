@@ -57,8 +57,8 @@ func withoutIndexError(sec settingsSection) settingsSection {
 func (s *Shell) marketIndexNotice(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	canUpdate := s.Updater != nil && s.Updater.Enabled()
-	cardBox(c, pal, cardPlain).Gap(10).Padding(14, 16).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+	cardBox(c, pal, cardPlain).Gap(8).Padding(12, 16).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icReload).Size(15, 15).TextColor(t.Accent)
 			ui.Text(c, "市场插件版本太旧，读不了新版市场索引").FontSize(13).FontWeight(600)
 		})

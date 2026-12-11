@@ -152,11 +152,11 @@ func (s *Shell) drawDiff(c *ui.Context, pal *palette, d diffDraw) {
 			s.diffHead(c, pal, d, added, removed)
 		}
 		if len(d.lines) == 0 {
-			ui.Text(c, "没有改动").FontSize(12).TextColor(t.TextMuted).Padding(8, 10)
+			ui.Text(c, "没有改动").FontSize(12).TextColor(t.TextMuted).Padding(8, 8)
 			return
 		}
 		ui.ScrollHorizontal(c).AlignSelf(ui.Stretch).Children(func() {
-			ui.Column(c).Shrink(0).Padding(4, 10, 6).Children(func() {
+			ui.Column(c).Shrink(0).Padding(4, 8, 4).Children(func() {
 				for _, it := range diffItems(d) {
 					switch {
 					case it.line == -2:
@@ -179,7 +179,7 @@ func (s *Shell) drawDiff(c *ui.Context, pal *palette, d diffDraw) {
 // and a way to open it.
 func (s *Shell) diffHead(c *ui.Context, pal *palette, d diffDraw, added, removed int) {
 	t := c.Theme()
-	ui.Row(c).Height(28).Padding(0, 10, 0, 6).Gap(8).AlignItems(ui.Center).
+	ui.Row(c).Height(28).Padding(0, 8, 0, 4).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		fileTypeIcon(c, pal, d.path, 12)
 		ui.Text(c, d.path).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).SingleLine().
@@ -274,7 +274,7 @@ func diffSpans(spans []linediff.Span, ink, word ui.Color, mono string) []ui.Span
 // diffGap is a run of lines two hunks leave out: said, and opened on a
 // click when the diff has the lines to open.
 func diffGap(c *ui.Context, pal *palette, d diffDraw, it diffItem) {
-	r := ui.Row(c).Key("gap:"+it.key).Height(diffRowH).Padding(0, 6).AlignItems(ui.Center).Radius(3)
+	r := ui.Row(c).Key("gap:"+it.key).Height(diffRowH).Padding(0, 4).AlignItems(ui.Center).Radius(radS)
 	if it.key != "" && d.open != nil {
 		r.Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("省略 %d 行", it.gap))
 		if r.Hovered() {
@@ -293,7 +293,7 @@ func diffGap(c *ui.Context, pal *palette, d diffDraw, it diffItem) {
 // left, and a click to show them.
 func diffMore(c *ui.Context, pal *palette, d diffDraw, rest int) {
 	if d.open == nil {
-		ui.Text(c, fmt.Sprintf("⋯ 还有 %d 行改动", rest)).FontSize(diffFont).TextColor(pal.subtle).Padding(4, 6)
+		ui.Text(c, fmt.Sprintf("⋯ 还有 %d 行改动", rest)).FontSize(diffFont).TextColor(pal.subtle).Padding(4, 4)
 		return
 	}
 	ui.Row(c).Height(diffRowH+6).Padding(0, 2).AlignItems(ui.Center).Children(func() {
