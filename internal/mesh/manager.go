@@ -179,6 +179,12 @@ func (s *inboundSession) enqueue(method string, params any) {
 	case s.notifyCh <- notifyItem{method: method, params: params}:
 	case <-s.done:
 	default:
+		// Real-time screen video/audio frames are droppable on transient
+		// congestion — never tear down the session just because a cellular
+		// link briefly backed up.
+		if method == NotifyScreenVideo || method == NotifyScreenAudio {
+			return
+		}
 		// Controller stalled and filled its bounded queue: drop it so it cannot
 		// slow down local runtime events or other controllers.
 		_ = s.close()

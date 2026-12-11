@@ -247,11 +247,15 @@ final class RemoteDesktopController {
 
     var state: State = .idle
     var transportLabel = ""
+    var transportEndpoint = ""
     var displays: [ScreenDisplay] = []
     var activeDisplayID: UInt32 = 0
     var videoWidth = 1920
     var videoHeight = 1080
     var fps = 0
+    var bitrateKbps = 0
+    var videoFramesReceived = 0
+    var audioFramesReceived = 0
     var audioMuted = false
     var trackpadMode = false
     var permissions = ScreenPermissions(screenRecording: true, accessibility: true)
@@ -266,6 +270,7 @@ final class RemoteDesktopController {
     private var closeToken: UUID?
     private var startGeneration = 0
     private var frameCount = 0
+    private var windowBytes = 0
     private var lastFPSAt = Date()
 
     func start(model: AppModel) async {
@@ -291,6 +296,14 @@ final class RemoteDesktopController {
             session = sess
             ownsSession = owned
             transportLabel = sess.transport.label
+            transportEndpoint = sess.transport.endpoint
+            fps = 0
+            bitrateKbps = 0
+            videoFramesReceived = 0
+            audioFramesReceived = 0
+            frameCount = 0
+            windowBytes = 0
+            lastFPSAt = Date()
 
             let list = try await sess.screenList()
             guard gen == startGeneration else { return }
@@ -306,9 +319,12 @@ final class RemoteDesktopController {
                 switch n {
                 case .screenVideo(let v):
                     self.pipeline.enqueueVideo(v)
-                    Task { @MainActor in self.recordFrame(w: v.width, h: v.height) }
+                    let bytes = v.data.count + (v.sps?.count ?? 0) + (v.pps?.count ?? 0)
+                    Task { @MainActor in self.recordVideoFrame(w: v.width, h: v.height, bytes: bytes) }
                 case .screenAudio(let a):
                     self.pipeline.enqueueAudio(a)
+                    let bytes = a.data.count
+                    Task { @MainActor in self.recordAudioFrame(bytes: bytes) }
                 case .screenState(let st):
                     Task { @MainActor in
                         if let p = st.permissions { self.permissions = p }
@@ -393,17 +409,26 @@ final class RemoteDesktopController {
         ownsSession = false
     }
 
-    private func recordFrame(w: Int?, h: Int?) {
+    private func recordVideoFrame(w: Int?, h: Int?, bytes: Int) {
         if let w, w > 0 { videoWidth = w }
         if let h, h > 0 { videoHeight = h }
+        videoFramesReceived += 1
         frameCount += 1
+        windowBytes += bytes
         let now = Date()
         let dt = now.timeIntervalSince(lastFPSAt)
         if dt >= 1.0 {
             fps = Int((Double(frameCount) / dt).rounded())
+            bitrateKbps = Int(((Double(windowBytes) * 8.0) / (dt * 1000.0)).rounded())
             frameCount = 0
+            windowBytes = 0
             lastFPSAt = now
         }
+    }
+
+    private func recordAudioFrame(bytes: Int) {
+        audioFramesReceived += 1
+        windowBytes += bytes
     }
 
     func sendInput(_ req: ScreenInputRequest) {
@@ -440,6 +465,7 @@ struct RemoteDesktopView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var ctrl = RemoteDesktopController()
     @State private var showToolbar = true
+    @State private var showNetworkInfo = false
     @State private var showKeyboard = false
     @State private var keyboardText = ""
     @State private var activeMods: UInt32 = 0
@@ -491,8 +517,12 @@ struct RemoteDesktopView: View {
             }
 
             if showToolbar {
-                VStack {
+                VStack(alignment: .leading, spacing: 8) {
                     topBar
+                    if showNetworkInfo {
+                        networkInfoCard
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                     Spacer()
                     if !ctrl.permissions.accessibility && ctrl.state == .streaming {
                         Text("提示：Mac 端尚未授予「辅助功能」权限，当前仅可观看，无法控制键鼠")
@@ -592,15 +622,25 @@ struct RemoteDesktopView: View {
             }
 
             if !ctrl.transportLabel.isEmpty {
-                HStack(spacing: 6) {
-                    Circle().fill(.green).frame(width: 7, height: 7)
-                    Text("\(ctrl.transportLabel) · \(ctrl.fps) FPS")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showNetworkInfo.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(.green).frame(width: 7, height: 7)
+                        Text("\(ctrl.transportLabel) · \(ctrl.fps) FPS")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                        Image(systemName: showNetworkInfo ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
+                .buttonStyle(.plain)
             }
 
             Spacer()
@@ -657,6 +697,44 @@ struct RemoteDesktopView: View {
                     .frame(width: 32, height: 32)
                     .background(.ultraThinMaterial, in: Circle())
             }
+        }
+    }
+
+    private var networkInfoCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            netRow("连接方式", ctrl.transportLabel.isEmpty ? "—" : ctrl.transportLabel)
+            if !ctrl.transportEndpoint.isEmpty {
+                netRow("对端地址", ctrl.transportEndpoint)
+            }
+            netRow("本机网络", model.currentNetworkPath?.displayLabel ?? "检测中…")
+            netRow("画面", "\(ctrl.videoWidth)×\(ctrl.videoHeight) · \(ctrl.fps) FPS")
+            netRow("实时码率", ctrl.bitrateKbps >= 1000
+                   ? String(format: "%.2f Mbps", Double(ctrl.bitrateKbps) / 1000.0)
+                   : "\(ctrl.bitrateKbps) kbps")
+            netRow("已收帧数", "视频 \(ctrl.videoFramesReceived) · 音频 \(ctrl.audioFramesReceived)")
+            netRow("Mac 权限", "录屏\(ctrl.permissions.screenRecording ? "已授权" : "未授权") · 辅助功能\(ctrl.permissions.accessibility ? "已授权" : "未授权")")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(.white.opacity(0.15), lineWidth: 0.5)
+        )
+        .frame(maxWidth: 300, alignment: .leading)
+    }
+
+    private func netRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.68))
+                .frame(width: 56, alignment: .leading)
+            Text(value)
+                .font(.caption2.monospacedDigit().weight(.medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
     }
 

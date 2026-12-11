@@ -2013,9 +2013,9 @@ func (s *Shell) screenPermissionSettings(c *ui.Context, pal *palette) {
 			})
 		})
 
-		note := "点击「添加权限」会打开系统设置的隐私与安全性页；授权后点右侧刷新状态。"
+		note := "点击「添加权限」会打开系统设置的隐私与安全性页；授权后点右侧刷新状态。若更新版本后仍显示未授权，请在系统设置里关闭再重新开启 Alcove 的开关。"
 		if s.remote.screenPermRequested {
-			note = "在系统设置里开启「屏幕录制」后，可能需要重启 Alcove 生效。"
+			note = "在系统设置里开启权限后点「重新检查」；若更新版本后仍显示未授权，请先关闭再重新开启 Alcove 的开关，必要时重启 Alcove。"
 		}
 		prefRow(c, pal, "权限状态", note, func() {
 			label := "重新检查"

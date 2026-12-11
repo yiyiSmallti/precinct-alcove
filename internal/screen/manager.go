@@ -123,6 +123,17 @@ func (m *Manager) ensureHelperLocked() error {
 	return nil
 }
 
+func (m *Manager) restartHelperLocked() {
+	if m.stdin != nil {
+		_ = m.stdin.Close()
+		m.stdin = nil
+	}
+	if m.cmd != nil && m.cmd.Process != nil {
+		_ = m.cmd.Process.Kill()
+	}
+	m.cmd = nil
+}
+
 func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 	r := bufio.NewReaderSize(stdout, 256<<10)
 	var hdr [5]byte
@@ -146,7 +157,9 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 				m.mu.Lock()
 				ch := m.waitCh
 				viewer := m.viewerID
-				if rep.Type == "error" || rep.Type == "stopped" {
+				if rep.Type == "started" && viewer != "" {
+					m.streaming = true
+				} else if rep.Type == "error" || rep.Type == "stopped" {
 					m.streaming = false
 				}
 				m.mu.Unlock()
@@ -302,6 +315,11 @@ func (m *Manager) List(ctx context.Context) (mesh.ScreenListResponse, error) {
 		return mesh.ScreenListResponse{Supported: false, Reason: "当前系统暂不支持屏幕共享（仅支持 macOS 13+）"}, nil
 	}
 	m.mu.Lock()
+	// Restart idle helper so freshly granted macOS TCC permissions
+	// (Screen Recording / Accessibility) are picked up immediately.
+	if !m.streaming && m.cmd != nil {
+		m.restartHelperLocked()
+	}
 	if err := m.ensureHelperLocked(); err != nil {
 		m.mu.Unlock()
 		return mesh.ScreenListResponse{Supported: false, Reason: err.Error()}, nil
@@ -332,6 +350,10 @@ func (m *Manager) Permissions(ctx context.Context) (mesh.ScreenPermissions, erro
 		return mesh.ScreenPermissions{}, errors.New("当前系统暂不支持屏幕共享（仅支持 macOS 13+）")
 	}
 	m.mu.Lock()
+	// Restart idle helper so macOS re-evaluates cached TCC permission state.
+	if !m.streaming && m.cmd != nil {
+		m.restartHelperLocked()
+	}
 	if err := m.ensureHelperLocked(); err != nil {
 		m.mu.Unlock()
 		return mesh.ScreenPermissions{}, err
@@ -437,6 +459,11 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 		m.Stop(peerID)
 		return mesh.ScreenStartResponse{}, errors.New(rep.Error)
 	}
+	m.mu.Lock()
+	if m.viewerID == peerID {
+		m.streaming = true
+	}
+	m.mu.Unlock()
 	return mesh.ScreenStartResponse{
 		DisplayID:   rep.DisplayID,
 		Width:       rep.Width,
