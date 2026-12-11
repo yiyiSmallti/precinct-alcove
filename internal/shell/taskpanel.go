@@ -193,21 +193,13 @@ type panelBuiltinRow struct {
 	readOnly       bool
 }
 
-// tasksView is the panel page: the 分工全图 while anything is going, the
-// filters, then the user's own tasks in three groups (等你处理, 运行中,
-// 最近), the bots' cards under the bot that took them, and each plugin's
-// tasks, every group a list in a box.
+// tasksView is the task page (structure v2, multi-bot): the head's filters
+// — by state, by the bot that does it, by title — and a new task; the list
+// grouped by how each task is going, each row naming the bot; and, beside
+// it, the latest progress of the row chosen, with a box to add to it.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	builtin := s.panelBuiltin()
-	groups := s.panelPluginGroups()
-	cards := s.botCards()
-	if s.panelFilter != "" {
-		// Plugins' tasks and the bots' cards are not the user's sessions:
-		// a filter shows the user's own only.
-		groups, cards = nil, nil
-	}
-	boardAgents, boardWorks := s.boardWorks()
+	rows := s.taskRows()
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, "任务").FontSize(14).Bold().Grow(1)
@@ -218,11 +210,11 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			if button(c, btnSecondary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
 				s.newTask(v.ws.ID)
 			}
+			s.botHandMenu(c, pal)
 			s.workspacePlus(c, pal, v)
 		}
 	})
-	// With a filter on, its chips stay even when nothing passes it.
-	if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 && s.panelFilter == "" {
+	if len(rows) == 0 && !s.taskFiltersActive() {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "", func() {
 				if button(c, btnPrimary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
@@ -232,80 +224,26 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	pageColumn(c, pal, "", "", func() {
-		s.taskBoard(c, pal, boardAgents, boardWorks)
-		ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-			for _, f := range []struct{ key, label string }{{"", "全部"}, {panelFilterWaiting, "等你处理"}, {panelFilterRunning, wordRunning}, {panelFilterTerminal, "终端会话"}} {
-				shown := f.label
-				if n := s.panelCount(f.key); n > 0 {
-					shown += fmt.Sprintf(" %d", n)
-				}
-				chip := chipButton(c, pal, "pf:"+f.key, "筛选 "+f.label, s.panelFilter == f.key)
-				chip.Children(func() { ui.Text(c, shown).FontSize(12) })
-				if chip.Clicked() {
-					s.panelFilter = f.key
-				}
-			}
-		})
-		if len(builtin) == 0 && len(groups) == 0 && len(cards) == 0 {
-			ui.Text(c, "没有符合的任务。").TextColor(t.TextMuted).Padding(12, 2)
-		}
-		// The user's own tasks, by what they need.
-		var wait, run, rest []panelBuiltinRow
-		for _, row := range builtin {
-			switch {
-			case row.waiting:
-				wait = append(wait, row)
-			case row.running:
-				run = append(run, row)
-			default:
-				rest = append(rest, row)
-			}
-		}
-		for _, g := range []struct {
-			key, title string
-			rows       []panelBuiltinRow
-		}{{"wait", "等你处理", wait}, {"run", wordRunning, run}, {"rest", "最近", rest}} {
-			if len(g.rows) == 0 {
-				continue
-			}
-			panelGroupBox(c, pal, g.key, func() { panelGroupTitle(c, g.title, len(g.rows), nil) }, func() {
-				for _, row := range g.rows {
-					s.panelBuiltinRow(c, pal, row)
-				}
-			})
-		}
-		// The bots' cards under the bot that took them, each group as its
-		// plugin's is: the bot's picture and name.
-		for _, g := range s.botCardGroups(cards) {
-			var lead func()
-			if g.face != nil {
-				lead = func() { avatar(c, g.face, 16) }
-			}
-			panelGroupBox(c, pal, "bg:"+g.key, func() { panelGroupTitle(c, g.name, len(g.cards), lead) }, func() {
-				for _, it := range g.cards {
-					s.botCardRow(c, pal, it)
-				}
-			})
-		}
-		for _, g := range groups {
-			label := s.pluginTitle(g.plugin)
-			if g.origin != "" {
-				label += " · " + g.origin
-			}
-			var lead func()
-			if b := s.face(g.plugin); b != nil {
-				// A plugin's group under its picture (Index's for her
-				// assistant), as in the sidebar.
-				lead = func() { avatar(c, b, 16) }
-			}
-			panelGroupBox(c, pal, "pg:"+g.plugin+g.origin, func() { panelGroupTitle(c, label, len(g.tasks), lead) }, func() {
-				for i := range g.tasks {
-					s.panelTaskRow(c, pal, &g.tasks[i])
-				}
-			})
+	ui.Row(c).Padding(10, 20, 8).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		s.taskStateFilters(c, pal, rows)
+		ui.Box(c).Width(1).Height(20).Background(pal.hairline).Shrink(0)
+		s.botFilters(c, pal)
+		ui.Spacer(c)
+		taskSearchField(c, pal, &s.boardSearch)
+	})
+	visible := s.filterTaskRows(rows)
+	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible) })
+		if r, ok := s.selectedTaskRow(visible); ok {
+			ui.Column(c).Key("task-preview").Width(400).Shrink(0).MinHeight(0).Background(pal.content).
+				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })
 		}
 	})
+}
+
+// taskFiltersActive reports whether the page is narrowed by any filter.
+func (s *Shell) taskFiltersActive() bool {
+	return s.panelFilter != "" || s.botFilter != "" || strings.TrimSpace(s.boardSearch) != ""
 }
 
 // panelGroupBox is a group of the task panel: its title over a box whose
@@ -666,5 +604,9 @@ func panelTaskMark(state string) mark {
 // taskPanelUI is the task panel's state kept on Shell.
 type taskPanelUI struct {
 	panelDetails map[string]bool // expandable task details open in the task panel
-	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
+	panelFilter  string          // the head's state filter: "" all, run, wait, stuck
+	botFilter    string          // narrow to one bot, by name; "" all
+	boardSearch  string          // the head's search over the titles
+	taskSel      string          // the row the preview shows, by key
+	previewInput string          // the preview's box, being typed
 }

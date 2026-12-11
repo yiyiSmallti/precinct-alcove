@@ -1,0 +1,181 @@
+package shell
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+)
+
+// The settings' 用量 page: what the sessions recorded as they ran — tokens
+// by day, this month's and all-time totals, and where the tokens went, by
+// workspace. It counts only what a reply carried (events.Usage, kept in each
+// task's transcript), so a block with nothing recorded is not drawn and no
+// number is made up. Alcove keeps no price, so no cost is shown.
+
+// usageState is the usage page's own state: the report last read, when, and
+// whether a read is under way.
+type usageState struct {
+	report  app.UsageReport
+	loaded  bool
+	loading bool
+	at      time.Time
+}
+
+// usageEvery is how old the report may be before the page reads it again.
+const usageEvery = 30 * time.Second
+
+// usageSettings is the 用量 tab.
+func (s *Shell) usageSettings(c *ui.Context, pal *palette) {
+	s.refreshUsage()
+	t := c.Theme()
+	if !s.usage.loaded {
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Spinner(c).Size(14, 14).TextColor(t.TextMuted)
+				ui.Text(c, "正在统计用量…").FontSize(12.5).TextColor(t.TextMuted)
+			})
+		})
+		return
+	}
+	rep := s.usage.report
+	if rep.Total.Total == 0 {
+		emptyState(c, icList, pal.done, "还没有用量记录", "任务跑过、模型回复之后，这里按天记下用掉的 token，按工作区排行。", nil)
+		return
+	}
+	s.usageHead(c, pal, rep)
+	if len(rep.Days) > 0 {
+		settingsGroup(c, pal, "按天的 token", func() {
+			usageTrend(c, pal, rep.Days)
+		})
+	}
+	if len(rep.Workspaces) > 0 {
+		settingsGroup(c, pal, "按工作区排行", func() {
+			usageRanking(c, pal, rep)
+		})
+	}
+	ui.Row(c).Padding(4, 2).Children(func() {
+		if smallButton(c, btnGhost, "重新统计").Clicked() {
+			s.usage.loaded = false
+			s.refreshUsage()
+		}
+	})
+}
+
+// usageHead is the month's total and the all-time total beside it.
+func (s *Shell) usageHead(c *ui.Context, pal *palette, rep app.UsageReport) {
+	t := c.Theme()
+	num := func(label, value, sub string) {
+		ui.Column(c).Gap(3).Children(func() {
+			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, value).FontSize(26).FontWeight(600).Font(pal.display).FontFeatures("tnum")
+			ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
+		})
+	}
+	settingsGroup(c, pal, "本月合计", func() {
+		ui.Row(c).Padding(14, 16).Gap(32).Wrap().AlignItems(ui.Start).Children(func() {
+			num("这个月", tokens(rep.Month.Total)+" tokens", fmt.Sprintf("%d 次回复", rep.Month.Replies))
+			ui.Box(c).Width(1).Height(54).Background(pal.hairline).Shrink(0)
+			num("全部", tokens(rep.Total.Total)+" tokens", fmt.Sprintf("%d 次回复", rep.Total.Replies))
+		})
+	})
+}
+
+// usageTrend is the daily bars: each day's tokens against the busiest day,
+// with the day under each bar.
+func usageTrend(c *ui.Context, pal *palette, days []app.UsageDay) {
+	t := c.Theme()
+	const plotH float32 = 120
+	maxT := 1
+	for _, d := range days {
+		if d.Total > maxT {
+			maxT = d.Total
+		}
+	}
+	shown := days
+	if len(shown) > 30 {
+		shown = shown[len(shown)-30:]
+	}
+	ui.Column(c).Padding(14, 16, 8).Children(func() {
+		ui.Row(c).AlignItems(ui.End).Gap(4).Height(plotH).Children(func() {
+			for _, d := range shown {
+				d := d
+				frac := float32(d.Total) / float32(maxT)
+				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Height(plotH).Justify(ui.End).Children(func() {
+					ui.Box(c).Grow(1).Height(plotH).Tooltip(fmt.Sprintf("%s · %s tokens", d.Day, tokens(d.Total))).
+						Draw(func(p *ui.Painter, r ui.Rect) {
+							bh := r.H * frac
+							if bh < 2 {
+								bh = 2
+							}
+							w := min(r.W-2, 18)
+							if w < 3 {
+								w = r.W
+							}
+							x := r.X + (r.W-w)/2
+							p.Fill(ui.Rect{X: x, Y: r.Y + r.H - bh, W: w, H: bh}, t.Accent, 3)
+						})
+				})
+			}
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(6, 0, 0).Children(func() {
+			for _, d := range shown {
+				d := d
+				label := d.Day[5:] // MM-DD
+				ui.Column(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, label).FontSize(10).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
+				})
+			}
+		})
+	})
+}
+
+// usageRanking is the tokens by workspace, busiest first, each against the
+// busiest.
+func usageRanking(c *ui.Context, pal *palette, rep app.UsageReport) {
+	t := c.Theme()
+	maxT := rep.Workspaces[0].Total
+	if maxT <= 0 {
+		maxT = 1
+	}
+	for i, w := range rep.Workspaces {
+		w := w
+		frac := float32(w.Total) / float32(maxT)
+		ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Text(c, fmt.Sprint(i+1)).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Width(18).Shrink(0)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+				ui.Text(c, w.Name).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…")
+				ui.Box(c).Height(5).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(r, pal.hairline, 2.5)
+					if frac > 0 {
+						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(2, r.W*frac), H: r.H}, t.Accent, 2.5)
+					}
+				})
+			})
+			ui.Column(c).Shrink(0).AlignItems(ui.End).Children(func() {
+				ui.Text(c, tokens(w.Total)).FontSize(13).FontWeight(600).FontFeatures("tnum")
+				ui.Text(c, fmt.Sprintf("%d 次", w.Replies)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
+			})
+		})
+	}
+}
+
+// refreshUsage reads the usage report again when the page has none yet or its
+// last is old, off the UI thread.
+func (s *Shell) refreshUsage() {
+	if s.App == nil || s.usage.loading {
+		return
+	}
+	if s.usage.loaded && s.usage.at.Add(usageEvery).After(time.Now()) {
+		return
+	}
+	s.usage.loading = true
+	go func() {
+		rep := s.App.UsageReport()
+		s.post(func() {
+			s.usage.report, s.usage.loaded, s.usage.loading, s.usage.at = rep, true, false, time.Now()
+		})
+	}()
+}

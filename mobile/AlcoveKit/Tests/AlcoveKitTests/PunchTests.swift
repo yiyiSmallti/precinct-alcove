@@ -305,4 +305,30 @@ final class PunchTests: XCTestCase {
         XCTAssertNotNil(winPort)
         XCTAssertGreaterThan(winPort ?? 0, 0)
     }
+
+    func testScreenTransportGuardAndPayloads() throws {
+        XCTAssertTrue(TransportKind.direct("192.168.1.55:29443").isDirectOrPunched)
+        XCTAssertTrue(TransportKind.punched("116.178.11.227:13270").isDirectOrPunched)
+        XCTAssertFalse(TransportKind.relay("r.example.com:443").isDirectOrPunched)
+        XCTAssertFalse(TransportKind.alcoveRelay("wss://signal.precinct.cloud").isDirectOrPunched)
+        XCTAssertFalse(TransportKind.demo.isDirectOrPunched)
+
+        let vJSON = #"{"jsonrpc":"2.0","method":"remote.screen.video","params":{"seq":1,"ptsUs":42000,"keyframe":true,"width":1920,"height":1080,"sps":"Z0IA","pps":"aM4=","data":"AAAAAmWI"}}"#
+        guard case .screenVideo(let v) = RemoteNotification.decode(method: RemoteMethod.notifyScreenVideo, line: Data(vJSON.utf8)) else {
+            return XCTFail("failed to decode screenVideo")
+        }
+        XCTAssertEqual(v.seq, 1)
+        XCTAssertEqual(v.ptsUs, 42000)
+        XCTAssertEqual(v.keyframe, true)
+        XCTAssertEqual(v.width, 1920)
+        XCTAssertEqual(v.height, 1080)
+
+        let aJSON = #"{"jsonrpc":"2.0","method":"remote.screen.audio","params":{"seq":2,"ptsUs":42000,"sampleRate":48000,"channels":2,"data":"3q2+7w=="}}"#
+        guard case .screenAudio(let a) = RemoteNotification.decode(method: RemoteMethod.notifyScreenAudio, line: Data(aJSON.utf8)) else {
+            return XCTFail("failed to decode screenAudio")
+        }
+        XCTAssertEqual(a.seq, 2)
+        XCTAssertEqual(a.sampleRate, 48000)
+        XCTAssertEqual(a.channels, 2)
+    }
 }

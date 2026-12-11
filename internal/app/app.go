@@ -36,6 +36,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
+	"github.com/yiyiSmallti/precinct-alcove/internal/screen"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
 )
 
@@ -177,6 +178,9 @@ type Settings struct {
 	ScratchDir string `json:"scratchDir,omitempty"`
 	// Appearance is how the window looks; zero is Alcove's default look.
 	Appearance Appearance `json:"appearance"`
+	// TaskView is how the 任务 page lists work: "board" or "list" ("和
+	// it was left). It is the page's own switch, kept across starts.
+	TaskView string `json:"taskView,omitempty"`
 	// ToolModel is what plugins' engines run background work on; zero is
 	// the model the runtime runs on.
 	ToolModel ToolModel `json:"toolModel"`
@@ -297,6 +301,8 @@ type App struct {
 	// Terminals bridges live terminal sessions (owned by the UI shell) with
 	// remote-control RPCs and snapshots (ADR 0014 phase 3).
 	Terminals TerminalHost
+	// Screen manages on-demand direct-only Remote Desktop capture and input.
+	Screen *screen.Manager
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
@@ -454,7 +460,9 @@ func New(cfg Config) (*App, error) {
 	}
 	m.ConfigurePunch(curSettings.Remote.Punch, curSettings.Remote.SignalURL)
 	m.Handler = a
+	m.PluginMessages = a.pluginMessage
 	a.Mesh = m
+	a.Screen = screen.New(m)
 	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.delivery = &codeDelivery{a: a}
@@ -505,6 +513,7 @@ func New(cfg Config) (*App, error) {
 			Layers:            a.layersCall,
 			Sessions:          a.sessionsCall,
 			Bots:              botsService{a},
+			Mesh:              pluginMesh{a},
 		},
 	}
 	a.pluginChan.a = a
@@ -583,6 +592,9 @@ func (a *App) Close() {
 	terms, _ := a.Terminals.(*HostTerminals)
 	if terms != nil {
 		terms.stopAdmission()
+	}
+	if a.Screen != nil {
+		a.Screen.Close()
 	}
 	if a.Mesh != nil {
 		a.Mesh.Close()
