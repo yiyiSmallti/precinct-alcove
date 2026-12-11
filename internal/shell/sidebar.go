@@ -292,7 +292,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	r.Children(func() {
 		avatar(c, s.indexFace(), 24)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.agentName()).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
 				countTag(c, pal.waiting, waiting)
 				ui.Spacer(c)
@@ -328,12 +328,9 @@ func (s *Shell) indexPage() string {
 	return ""
 }
 
-// indexFace is her picture: her assistant plugin's, else her stone.
+// indexFace is her picture, unified with her bot contact across all views.
 func (s *Shell) indexFace() *ui.Bitmap {
-	if b := s.face(s.assistantPlugin()); b != nil {
-		return b
-	}
-	return indexAvatar()
+	return s.botAvatar(s.indexContact())
 }
 
 // openIndex opens her conversation: her own view when her assistant plugin
@@ -480,7 +477,7 @@ func (s *Shell) indexWork() (running, waiting int) {
 func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	page := botPage(ct.Home, ct.ID)
 	waiting, running := s.botWork(ct)
-	r := ui.Row(c).Key(page).Padding(7, 8).Gap(9).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Transition(fade)
+	r := ui.Row(c).Key(page).Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Transition(fade)
 	switch {
 	case s.page == page:
 		r.Background(pal.selected)

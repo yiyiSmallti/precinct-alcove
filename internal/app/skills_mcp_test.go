@@ -298,7 +298,7 @@ func TestPluginSkillTurnOff(t *testing.T) {
 	if err := a.DeleteSkill(SkillPlugin, "@acme/skills", off); err != ErrSkillRead {
 		t.Fatalf("deleting a plugin's skill: %v", err)
 	}
-	dirs, err := a.pluginSkillDirList("personal", false)
+	dirs, err := a.pluginSkillDirList("personal", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

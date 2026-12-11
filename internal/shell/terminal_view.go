@@ -64,6 +64,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		dot := threadColor(c, pal)
 		for i, p := range parts {
 			if i > 0 {
+				// design-value: 圆点: 半径是边长的一半
 				ui.Box(c).Size(3, 3).Radius(1.5).Background(dot).Shrink(0)
 			}
 			txt := ui.Text(c, p).FontSize(12).TextColor(pal.subtle).SingleLine()
@@ -87,7 +88,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				label, ic, to = "对话", icChat, viewConversation
 			}
 			b := chipButton(c, pal, "view-switch", "切到"+label+"视图", false).Tooltip("切到" + label + "视图，程序不重开")
-			b.Gap(6)
+			b.Gap(4)
 			b.Children(func() {
 				ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted)
 				ui.Text(c, label).FontSize(12.5).FontWeight(550).SingleLine()
@@ -158,7 +159,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ts := tk.term
 	if ts.unreadable != "" || ts.err != "" {
-		ui.Column(c).Padding(10, 16, 0).Gap(6).Children(func() {
+		ui.Column(c).Padding(8, 16, 0).Gap(4).Children(func() {
 			if ts.unreadable != "" {
 				noteBar(c, pal, icAlert, ts.unreadable, "", nil)
 			}
@@ -184,21 +185,21 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		})
 		return
 	}
-	ui.Column(c).Key("term:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(6, 8).Children(func() {
+	ui.Column(c).Key("term:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
 		el := vterm.View(c, term).Fill()
 		if ts.term != nil {
 			el.AutoFocus()
 		}
 	})
 	if ts.term == nil {
-		ui.Text(c, "程序已退出，上面是它最后的终端内容。").FontSize(12).TextColor(pal.subtle).Padding(4, 16, 10)
+		ui.Text(c, "程序已退出，上面是它最后的终端内容。").FontSize(12).TextColor(pal.subtle).Padding(4, 16, 8)
 	}
 }
 
 // noteBar is a one-line notice over the conversation, with a button.
 func noteBar(c *ui.Context, pal *palette, ic *ui.SVG, text, action string, click func()) {
 	t := c.Theme()
-	ui.Row(c).Key("note:"+text).Padding(9, 12).Gap(10).AlignItems(ui.Center).Radius(radL).Background(pal.waiting.Alpha(0.1)).Border(1, pal.waiting.Alpha(0.35)).Children(func() {
+	ui.Row(c).Key("note:"+text).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(radL).Background(pal.waiting.Alpha(0.1)).Border(1, pal.waiting.Alpha(0.35)).Children(func() {
 		ui.Icon(c, ic).Size(15, 15).TextColor(pal.waiting.Mix(t.Text, 0.25)).Shrink(0)
 		ui.Text(c, text).FontSize(13).LineHeight(1.45).Grow(1).MinWidth(0)
 		if action != "" && button(c, btnPrimary, action).Clicked() && click != nil {
@@ -220,7 +221,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	scrollFading(c, pal, &tk.scroll, func() {
 		ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(18).Children(func() {
+			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
 				if len(tk.session.Entries) == 0 {
 					msg := fmt.Sprintf("这是你自己的 %s，在「%s」里运行。在下面输入，就像在终端里打字一样。", termsess.Title(meta.Program), v.ws.Name)
 					switch {
@@ -241,8 +242,8 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			})
 		})
 	})
-	ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
+	ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
 			if ts.needsTerminal {
 				why := "需要在终端里操作"
 				if ts.why != "" {
@@ -333,7 +334,7 @@ func (s *Shell) installCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	cmd := installCommand(program)
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Padding(32).Children(func() {
 		cardBox(c, pal, cardPlain).Width(560).MaxWidthPercent(100).Children(func() {
-			ui.Column(c).Padding(18, 20).Gap(12).Children(func() {
+			ui.Column(c).Padding(16, 20).Gap(12).Children(func() {
 				ui.Text(c, "没有找到 "+termsess.Title(program)).FontSize(16).Bold()
 				ui.Text(c, fmt.Sprintf("在你的登录 shell 的 PATH 里没有找到 `%s` 命令。装好以后，Alcove 用的就是你在系统终端里用的那一个。", program)).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
 				if cmd != "" {
@@ -341,15 +342,14 @@ func (s *Shell) installCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 					codeBox(c, pal, cmd, true)
 				}
 				if program == termsess.Codex {
-					ui.Text(c, "也可以在「设置 › 运行时」里装 Codex 运行时插件，它会下载 Codex。").FontSize(12.5).TextColor(t.TextMuted)
+					ui.Text(c, "也可以在「设置 › Agent」里装 Codex 运行时插件，它会下载 Codex。").FontSize(12.5).TextColor(t.TextMuted)
 				}
 				ui.Row(c).Gap(8).Children(func() {
 					if cmd != "" && button(c, btnSecondary, "在终端里运行安装命令").Clicked() {
 						s.runInstall(v, tk, cmd)
 					}
-					if program == termsess.Codex && button(c, btnSecondary, "打开运行时设置").Clicked() {
-						s.page, s.prefs.tab = PageSettings, tabRuntimes
-						s.setSectionOpen("agents:runtimes", true)
+					if program == termsess.Codex && button(c, btnSecondary, "打开 Agent 设置").Clicked() {
+						s.page, s.prefs.tab = PageSettings, tabAgents
 					}
 					if button(c, btnSecondary, "重新检测").Clicked() && !ts.launching {
 						s.launchTerminal(v, tk, false, false, "")
@@ -428,7 +428,7 @@ func (s *Shell) terminalChanges(c *ui.Context, pal *palette, v *wsView, tk *task
 		})
 		ui.Column(c).MaxHeight(260).Children(func() {
 			ui.Scroll(c).Children(func() {
-				ui.Column(c).Padding(6).Children(func() {
+				ui.Column(c).Padding(4).Children(func() {
 					if len(ts.changes) == 0 {
 						ui.Text(c, "没有未提交的改动").FontSize(12).TextColor(pal.subtle).Padding(4, 8)
 					}
@@ -455,7 +455,7 @@ func (s *Shell) terminalChanges(c *ui.Context, pal *palette, v *wsView, tk *task
 							}
 						}
 						if p, ok := ts.patches[ch.path]; ok && p != "…" {
-							ui.Column(c).Key("patch:"+ch.path).Padding(2, 4, 6).Children(func() {
+							ui.Column(c).Key("patch:"+ch.path).Padding(2, 4, 4).Children(func() {
 								s.drawDiff(c, pal, diffDraw{
 									lines: linediff.Patch(clip(p, 6000)), key: "patch:" + ch.path,
 									path: ch.path, dir: dir, ws: v.ws.ID, open: tk.open, fold: diffFold,
@@ -488,7 +488,7 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	long := oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != ""
 	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(ta.tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
 				ui.Text(c, approvalTitle(ta.tool, a.req.Reason)).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				ui.Spacer(c)

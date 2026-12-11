@@ -70,7 +70,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 			scrollFading(c, pal, nil, func() {
 				ui.Column(c).Padding(44, 32, 28).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Width(720).MaxWidthPercent(100).Gap(24).Children(func() {
-						ui.Column(c).Gap(10).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
+						ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
 							display(c, pal, "要做什么？", 32)
 							where := "在「" + name + "」里"
 							who := "Alcove 会"
@@ -84,8 +84,8 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 					})
 				})
 			})
-			ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(10).Children(func() {
+			ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
 					s.homeLayerCompactCard(c, pal, v)
 					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
 						s.credentialHint(c, pal)
@@ -219,7 +219,7 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	if n > 1 {
 		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
 	}
-	b := chipButton(c, pal, "waiting-here", label, false).Margin(6, 0, 0).Background(pal.waiting.Alpha(0.1))
+	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(pal.waiting.Alpha(0.1))
 	b.Gap(8)
 	b.Children(func() {
 		stateMark(c, pal, markWait)
@@ -278,7 +278,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 // credentialHint asks for a model credential before the first task.
 func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	cardBox(c, pal, cardPlain).Gap(12).Padding(12, 14).AlignItems(ui.Center).Background(t.Accent.Alpha(0.07).Over(pal.content)).Border(1, t.Accent.Alpha(0.2)).Children(func() {
+	cardBox(c, pal, cardPlain).Gap(12).Padding(12, 12).AlignItems(ui.Center).Background(t.Accent.Alpha(0.07).Over(pal.content)).Border(1, t.Accent.Alpha(0.2)).Children(func() {
 		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Accent)
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, "还没有模型凭据").FontSize(13).FontWeight(600)
@@ -296,10 +296,10 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 	indent := float32(8 + depth*16)
 	switch {
 	case l.loading:
-		ui.Row(c).Padding(6, indent).Children(func() { ui.Spinner(c).Size(12, 12) })
+		ui.Row(c).Padding(4, indent).Children(func() { ui.Spinner(c).Size(12, 12) })
 		return
 	case l.err != "":
-		ui.Text(c, l.err).FontSize(12).TextColor(t.Danger).Padding(6, indent)
+		ui.Text(c, l.err).FontSize(12).TextColor(t.Danger).Padding(4, indent)
 		return
 	case len(l.entries) == 0 && depth == 0:
 		ui.Text(c, "文件夹是空的。").FontSize(12.5).TextColor(t.TextMuted).Padding(8, 8)
@@ -309,7 +309,7 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 		path := filepath.Join(dir, e.Name())
 		isDir := e.IsDir()
 		open := s.panels.open[path]
-		r := ui.Row(c).Key(path).Height(28).Gap(7).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name()).Transition(fade)
+		r := ui.Row(c).Key(path).Height(28).Gap(8).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name()).Transition(fade)
 		switch {
 		case s.selectedFile(ws) == path:
 			r.Background(pal.selected)

@@ -224,10 +224,13 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	ui.Row(c).Padding(10, 20, 8).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Padding(8, 16).Gap(8).Wrap().AlignItems(ui.Center).
+		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		s.taskStateFilters(c, pal, rows)
-		ui.Box(c).Width(1).Height(20).Background(pal.hairline).Shrink(0)
-		s.botFilters(c, pal)
+		if len(s.bots.contacts) > 0 {
+			ui.Box(c).Width(1).Height(16).Background(pal.hairline).Shrink(0)
+			s.botFilters(c, pal)
+		}
 		ui.Spacer(c)
 		taskSearchField(c, pal, &s.boardSearch)
 	})
@@ -253,7 +256,7 @@ func panelGroupBox(c *ui.Context, pal *palette, key string, head, rows func()) {
 		head()
 		cardBox(c, pal, cardPlain).Clip().Children(func() {
 			// The last row's hairline goes under the box's own edge.
-			ui.Column(c).Margin(0, 0, -1, 0).Children(rows)
+			ui.Column(c).Margin(0, 0, 0, 0).Children(rows)
 		})
 	})
 }
@@ -283,7 +286,7 @@ func panelStateWord(state string) string {
 // how many it holds.
 func panelGroupTitle(c *ui.Context, title string, n int, lead func()) {
 	t := c.Theme()
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 4).Children(func() {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 4).Children(func() {
 		if lead != nil {
 			lead()
 		}
@@ -338,7 +341,7 @@ func (s *Shell) botCardGroups(cards []app.BoardItem) []botCardGroup {
 // opens the bot's conversation.
 func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
 	t := c.Theme()
-	row := ui.Row(c).Key("bc:"+it.ID).Padding(10, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(it.Title).Transition(fade)
+	row := ui.Row(c).Key("bc:"+it.ID).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(it.Title).Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
@@ -381,7 +384,7 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 		tk = v.tasks[row.id]
 	}
 	renaming := tk != nil && s.renamingWS == row.ws && s.renamingID == row.id
-	card := ui.Row(c).Key("pb:"+row.ws+row.id).Padding(10, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(row.title).Transition(fade)
+	card := ui.Row(c).Key("pb:"+row.ws+row.id).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(row.title).Transition(fade)
 	if card.Hovered() {
 		card.Background(pal.hover)
 	}
@@ -444,7 +447,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 	if task.ParentID != "" {
 		depth = 1
 	}
-	row := ui.Column(c).Key("pt:"+task.Plugin+task.ID).Padding(10, 14, 10, float32(14+depth*18)).Gap(6).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	row := ui.Column(c).Key("pt:"+task.Plugin+task.ID).Padding(8, 12, 8, float32(14+depth*18)).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	if task.Offline {
 		row.Opacity(0.55)
 	}
@@ -496,7 +499,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 			})
 		}
 		if task.Deliverable != nil {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, task.Deliverable.Summary).FontSize(12).TextColor(th.Text).Grow(1).MinWidth(0)
 				if task.Deliverable.URL != "" && smallButton(c, btnGhost, "打开链接").Clicked() {
 					openURL(task.Deliverable.URL)
@@ -504,7 +507,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 			})
 		}
 		if len(task.Actions) > 0 && !task.Offline {
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(4).Children(func() {
 				for _, a := range task.Actions {
 					a := a
 					style := a.Style
@@ -541,7 +544,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 // dropdown, 取消 and moving among its siblings.
 func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTask) {
 	th := c.Theme()
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "执行者").FontSize(11.5).TextColor(th.TextMuted)
 		cur := task.Executor
 		chip := chipButton(c, pal, "ex:"+task.Plugin+task.ID, "执行者", false)
@@ -609,4 +612,5 @@ type taskPanelUI struct {
 	boardSearch  string          // the head's search over the titles
 	taskSel      string          // the row the preview shows, by key
 	previewInput string          // the preview's box, being typed
+	taskFold     map[string]bool // folded status groups on the task page
 }

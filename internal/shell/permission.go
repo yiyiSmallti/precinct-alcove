@@ -103,7 +103,7 @@ func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).Key("perm-full-bar").Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(radL).
+	ui.Row(c).Key("perm-full-bar").Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(radL).
 		Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, "切到「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
@@ -226,7 +226,7 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 			cur := s.defaultPermission()
 			t := c.Theme()
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(6).Wrap().Children(func() {
+				ui.Row(c).Gap(4).Wrap().Children(func() {
 					for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace, permission.Full} {
 						b := button(c, btnGhost, permission.Labels[tier]).Key("perm-default-" + tier)
 						if tier == cur {
@@ -246,7 +246,7 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 					}
 				})
 				if s.confirmDefaultFull {
-					ui.Row(c).Key("perm-default-full-bar").Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(radL).
+					ui.Row(c).Key("perm-default-full-bar").Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(radL).
 						Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 							ui.Text(c, "新任务默认「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)

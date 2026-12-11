@@ -190,7 +190,7 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 		if len(failed) > 0 {
 			s.automationSection(c, pal, "需要关注", len(failed), false)
 			cardBox(c, pal, cardPlain).Clip().Children(func() {
-				ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+				ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
 					for i, at := range failed {
 						s.automationFailedRow(c, pal, at, i == len(failed)-1)
 					}
@@ -209,7 +209,7 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 		if len(on) > 0 {
 			s.automationSection(c, pal, "启用中", len(on), false)
 			cardBox(c, pal, cardPlain).Clip().Children(func() {
-				ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+				ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
 					for i, at := range on {
 						s.automationRow(c, pal, at, i == len(on)-1)
 					}
@@ -220,7 +220,7 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 			s.automationSection(c, pal, "已暂停", len(off), true)
 			if s.autos.pausedOpen {
 				cardBox(c, pal, cardPlain).Clip().Children(func() {
-					ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+					ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
 						for i, at := range off {
 							s.automationRow(c, pal, at, i == len(off)-1)
 						}
@@ -334,7 +334,7 @@ func (s *Shell) automationFilters(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		all := chipButton(c, pal, "af:", "筛选 全部", s.autos.filter == "")
 		all.Children(func() { ui.Text(c, "全部").FontSize(12) })
 		if all.Clicked() {
@@ -383,7 +383,7 @@ func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, la
 	// The switch is the automation being on, which is its schedule not being
 	// paused: bound to Paused itself, an automation that runs drew as off.
 	on := !at.Paused
-	ui.Row(c).Key("auto:"+at.ID).Height(44).Padding(0, 12).Gap(10).AlignItems(ui.Center).Transition(fade).
+	ui.Row(c).Key("auto:"+at.ID).Height(44).Padding(0, 12).Gap(8).AlignItems(ui.Center).Transition(fade).
 		BorderWidth(0, 0, boolInt(last), 0).BorderColor(pal.hairline).Children(func() {
 		if toggle(c, &on).Label(autoSwitchLabel(at.Name, on)).Changed() {
 			s.setAutomationPaused(at, !on)
@@ -393,7 +393,7 @@ func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, la
 				ui.Text(c, at.Name).FontSize(13).FontWeight(600).SingleLine().MinWidth(0).Shrink(1)
 				ui.Text(c, autoWords(at.Cron, at.TZ)).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				if ct, ok := s.automationContact(at.Bot); ok {
 					avatar(c, s.botAvatar(ct), 12)
 				}
@@ -416,7 +416,7 @@ func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, la
 func (s *Shell) automationFailedRow(c *ui.Context, pal *palette, at app.Automation, last bool) {
 	t := c.Theme()
 	f := at.Failed
-	ui.Row(c).Key("auto-fail:"+at.ID).Padding(10, 12).Gap(10).AlignItems(ui.Center).
+	ui.Row(c).Key("auto-fail:"+at.ID).Padding(8, 12).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, boolInt(last), 0).BorderColor(pal.hairline).Children(func() {
 		if ct, ok := s.automationContact(at.Bot); ok {
 			avatar(c, s.botAvatar(ct), 22)
@@ -488,7 +488,7 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 		title = "改自动化"
 	}
 	cardBox(c, pal, cardPlain).Children(func() {
-		ui.Row(c).Height(40).Padding(0, 10, 0, 12).Gap(8).AlignItems(ui.Center).
+		ui.Row(c).Height(40).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, title).FontSize(13).FontWeight(600).Grow(1)
 			if smallButton(c, btnGhost, "关闭").Tooltip("关闭表单").Clicked() {
@@ -498,7 +498,7 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 		ui.Column(c).Padding(12, 12, 12).Gap(12).Children(func() {
 			// 交给
 			s.formRow(c, pal, "交给", func() {
-				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 					for _, ct := range s.autos.contacts {
 						on := f.bot == ct.ID
 						b := chipButton(c, pal, "ab:"+ct.ID, "交给 "+ct.Name, on)
@@ -518,7 +518,7 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 			})
 			// 什么时候
 			s.formRow(c, pal, "什么时候", func() {
-				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 					for _, k := range []struct {
 						weekly bool
 						label  string
@@ -551,9 +551,9 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 					textField(c, pal, &f.at, btnS, true).Width(72)
 					ui.Text(c, time.Local.String()).FontSize(11.5).TextColor(pal.subtle)
 				})
-				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
+				ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
 					for _, k := range []string{"推 tag 时", "收到消息时"} {
-						disabled := ui.Row(c).Height(btnS.h).Padding(0, 10).Gap(5).AlignItems(ui.Center).Radius(radM).
+						disabled := ui.Row(c).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
 							Border(1, pal.hairline).Children(func() {
 							ui.Text(c, k).FontSize(12).TextColor(pal.subtle)
 						})
@@ -564,7 +564,7 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 			})
 			// 在哪
 			s.formRow(c, pal, "在哪", func() {
-				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 					for _, w := range s.workspaces {
 						w := w
 						on := f.ws == w.ID
@@ -606,7 +606,7 @@ func (s *Shell) formRow(c *ui.Context, pal *palette, label string, body func()) 
 		ui.Column(c).Width(56).Shrink(0).Padding(4, 0, 0).Children(func() {
 			ui.Text(c, label).FontSize(12).TextColor(t.TextMuted)
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(body)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(body)
 	})
 }
 
@@ -697,6 +697,7 @@ func runBars(c *ui.Context, pal *palette, runs []app.AutoRun) {
 					col, top = pal.subtle.Alpha(0.55), 14
 				}
 			}
+			// design-value: 胶囊: 半径是宽度的一半
 			ui.Box(c).Width(3).Height(top).Radius(1.5).Background(col).AlignSelf(ui.Center)
 		}
 	})

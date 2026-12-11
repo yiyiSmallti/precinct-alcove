@@ -60,7 +60,7 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 	title := approvalTitle(a.req.ToolName, reason)
 	card := func(body func()) {
 		if plain {
-			cardBox(c, pal, cardPlain).Key("ask:"+a.req.RequestID).Gap(10).Padding(14, 16).Children(body)
+			cardBox(c, pal, cardPlain).Key("ask:"+a.req.RequestID).Gap(8).Padding(12, 16).Children(body)
 			return
 		}
 		slip(c, pal, "ask:"+a.req.RequestID).Children(body)
@@ -68,7 +68,7 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 	card(func() {
 		details := func() {
 			s.agentSource(c, pal, v, a.req.SessionID)
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
 				ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
@@ -130,7 +130,7 @@ const approvalExpandedMaxH = 260
 func approvalScrollBody(c *ui.Context, body func()) {
 	ui.Column(c).MaxHeight(approvalExpandedMaxH).Children(func() {
 		ui.Scroll(c).Children(func() {
-			ui.Column(c).Gap(10).Children(body)
+			ui.Column(c).Gap(8).Children(body)
 		})
 	})
 }
@@ -285,14 +285,14 @@ func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *questi
 	}
 	card := func(body func()) {
 		if plain {
-			cardBox(c, pal, cardPlain).Key("ask:"+q.req.RequestID).Gap(10).Padding(14, 16).Children(body)
+			cardBox(c, pal, cardPlain).Key("ask:"+q.req.RequestID).Gap(8).Padding(12, 16).Children(body)
 			return
 		}
 		slip(c, pal, "ask:"+q.req.RequestID).Children(body)
 	}
 	card(func() {
 		s.agentSource(c, pal, v, q.req.SessionID)
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().Font(pal.display).TextColor(sign) })
 			ui.Text(c, "想先问你").FontSize(13.5).Bold()
 		})
@@ -378,7 +378,7 @@ func submitAnswers(q *question) {
 // (still when the system asks for less motion).
 func slip(c *ui.Context, pal *palette, key any) ui.Element {
 	still := c.Preferences().ReduceMotion
-	return ui.Column(c).Key(key).Gap(10).Padding(14, 16).Radius(slipR).Background(pal.content).
+	return ui.Column(c).Key(key).Gap(8).Padding(12, 16).Radius(slipR).Background(pal.content).
 		Shadow(0, 14, 36, -14, pal.shadow.Alpha(3)).Shadow(0, 1, 2, 0, pal.shadow).
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 8}}).
 		Draw(func(p *ui.Painter, r ui.Rect) { metalEdge(p, pal, r, still) })
@@ -429,6 +429,7 @@ func streakStops(c ui.Color) []ui.GradientStop {
 
 // slipMark is the round mark that leads a slip's title, on bg.
 func slipMark(c *ui.Context, bg ui.Color, mark func()) {
+	// design-value: 圆形标记: 半径是边长的一半
 	ui.Column(c).Size(26, 26).Radius(13).Background(bg).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(mark)
 }
 
@@ -436,7 +437,7 @@ func slipMark(c *ui.Context, bg ui.Color, mark func()) {
 // tick), its label, and what it means; it reports a click.
 func optionRow(c *ui.Context, pal *palette, key int, label, about string, on, multi bool) bool {
 	t := c.Theme()
-	r := ui.Row(c).Key(fmt.Sprint("opt", key)).Padding(9, 12).Gap(10).AlignItems(ui.Start).Radius(10).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	r := ui.Row(c).Key(fmt.Sprint("opt", key)).Padding(8, 12).Gap(8).AlignItems(ui.Start).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case on && pal.inkAccent:
 		// Chosen in the ink: outlined in it, not grayed.
@@ -465,6 +466,7 @@ func optionRow(c *ui.Context, pal *palette, key int, label, about string, on, mu
 			case on && multi:
 				ui.Icon(c, icCheck).Size(11, 11).TextColor(t.AccentText)
 			case on:
+				// design-value: 圆点: 半径是边长的一半
 				ui.Box(c).Size(6, 6).Radius(3).Background(t.AccentText)
 			}
 		})

@@ -17,16 +17,12 @@ package shell
 
 import (
 	"context"
-	"image/png"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
-	botsdef "github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -192,107 +188,5 @@ func TestInboxAnswersInPlace(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("没有要你处理的事") {
 		t.Fatalf("the answered approval is still listed; texts: %v", tt.Texts())
-	}
-}
-
-// TestNavBotsScreens draws the sidebar, a bot's page and 待处理 into
-// $ALCOVE_SCREENS (PNG, light and dark), for reviewing the look.
-func TestNavBotsScreens(t *testing.T) {
-	dir := os.Getenv("ALCOVE_SCREENS")
-	if dir == "" {
-		t.Skip("set ALCOVE_SCREENS to a folder")
-	}
-	os.MkdirAll(dir, 0o755)
-	for _, dark := range []bool{false, true} {
-		s, tt := newShell(t)
-		tt.SetDark(dark)
-		tt.SetScale(2)
-		tt.SetSize(1280, 820)
-		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-		suffix := "light"
-		if dark {
-			suffix = "dark"
-		}
-		shot := func(name string) {
-			tt.Frame()
-			tt.Advance(time.Second)
-			tt.Frame()
-			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			png.Encode(f, tt.Image())
-			f.Close()
-		}
-		demo(t, s)
-		// The sidebar, with the bots' work on their rows.
-		botCard(t, s, "card-loom", "整理 12 月的周报素材", "maker", board.Running)
-		botCard(t, s, "card-mason", "把访谈录音整理成稿", "code", board.Waiting)
-		s.mu.Lock()
-		s.loadContacts()
-		s.mu.Unlock()
-		until(t, tt, s, func() bool { return len(s.bots.board) >= 2 && !s.bots.loading })
-		shot("nav-sidebar")
-
-		// A bot's own page: its conversation, its settings beside it.
-		openBotPage(s, "maker")
-		until(t, tt, s, func() bool { return !s.bots.loading })
-		s.mu.Lock()
-		ch := s.bots.chats[s.page]
-		if ch == nil {
-			ch = &botChat{busy: map[string]bool{}}
-			s.bots.chats[s.page] = ch
-		}
-		s.mu.Unlock()
-		now := time.Now()
-		s.App.Chats.Upsert(s.App.Identity.ID, "maker", botsdef.Message{ID: "m1", From: "me", Kind: "message", Text: "把 PR 的审查意见修完。", TS: now.Add(-9 * time.Minute)})
-		s.App.Chats.Upsert(s.App.Identity.ID, "maker", botsdef.Message{ID: "m2", From: "bot", Kind: "message", Text: "好，开了任务「修插件市场死锁」，有一处要你定，已放进待处理。", TS: now.Add(-8 * time.Minute)})
-		s.mu.Lock()
-		s.loadContacts()
-		s.mu.Unlock()
-		until(t, tt, s, func() bool { return !s.bots.loading })
-		shot("bot-page")
-
-		// 待处理 gets its own window: an approval to give and a question to
-		// answer, on a task of the user's.
-		s2, tt2 := newShell(t)
-		tt2.SetDark(dark)
-		tt2.SetScale(2)
-		tt2.SetSize(1280, 820)
-		tt2.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-		iv := taskPage(t, s2, t.TempDir())
-		openPage(s2, iv, "chat-shot")
-		go s2.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r-shot", SessionID: "chat-shot", ToolName: "bash",
-			CallID: "c-shot", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "要推到 feat/uiux-nav-bots 并改 PR 说明"}})
-		q := alrt.Question{Question: "要不要同时改 Alcove 的预装规则？", Header: "预装"}
-		q.Options = append(q.Options, struct {
-			Label       string `json:"label"`
-			Description string `json:"description,omitempty"`
-		}{Label: "一起改"}, struct {
-			Label       string `json:"label"`
-			Description string `json:"description,omitempty"`
-		}{Label: "先不改"})
-		go s2.AnswerQuestions(context.Background(), "rt1", alrt.QuestionRequest{RequestID: "q-shot", SessionID: "chat-shot",
-			Questions: []alrt.Question{q}})
-		until(t, tt2, s2, func() bool { return len(iv.approvals) == 1 && len(iv.questions) == 1 })
-		s2.mu.Lock()
-		s2.page = PageWaiting
-		s2.mu.Unlock()
-		shot2 := func(name string) {
-			tt2.Frame()
-			tt2.Advance(time.Second)
-			tt2.Frame()
-			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			png.Encode(f, tt2.Image())
-			f.Close()
-		}
-		shot2("inbox-approval")
-		s2.mu.Lock()
-		s2.inboxSel = "q:q-shot"
-		s2.mu.Unlock()
-		shot2("inbox-question")
 	}
 }

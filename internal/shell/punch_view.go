@@ -64,7 +64,7 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 	settingsGroup(c, pal, "在外面连这台电脑", func() {
 		on := st.Enabled || s.remote.punchConsent
 		prefRow(c, pal, "通过 Alcove 服务从外网连接", punchStatusText(st), func() {
-			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
+			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
 				if toggle(c, &on).Changed() {
 					if on {
 						// Turning it on first shows what the service sees.
@@ -89,7 +89,7 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 			})
 		})
 		if s.remote.punchConsent && !st.Enabled {
-			ui.Column(c).Gap(10).Padding(12, 14).Background(pal.code).Radius(radL).Children(func() {
+			ui.Column(c).Gap(8).Padding(12, 12).Background(pal.code).Radius(radL).Children(func() {
 				ui.Text(c, "打开前请看一下").FontSize(13).FontWeight(600)
 				ui.Text(c, mesh.PunchConsentText).FontSize(12.5).Selectable()
 				ui.Row(c).Gap(8).Children(func() {
@@ -154,7 +154,7 @@ func (s *Shell) savePunch(on bool) {
 func (s *Shell) groupDevicesView(c *ui.Context, pal *palette, m *mesh.Manager) {
 	t := c.Theme()
 	ready, why := m.GroupReady()
-	ui.Column(c).Gap(6).Padding(10, 12).Background(pal.code).Radius(8).Children(func() {
+	ui.Column(c).Gap(4).Padding(8, 12).Background(pal.code).Radius(8).Children(func() {
 		ui.Text(c, "我的其他电脑").FontSize(12.5).FontWeight(600)
 		if !ready {
 			ui.Text(c, why).FontSize(12).TextColor(t.TextMuted).Selectable()
@@ -210,7 +210,7 @@ func (s *Shell) groupDevicesView(c *ui.Context, pal *palette, m *mesh.Manager) {
 		}
 		for _, d := range s.remote.groupDevices {
 			d := d
-			ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
+			ui.Row(c).Padding(4, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
 				ui.Text(c, d.Name).FontSize(12.5).Grow(1)
 				label := "信任并连接"
 				if d.Trusted {

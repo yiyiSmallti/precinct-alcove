@@ -21,10 +21,11 @@ const (
 	markRest             // stopped, queued or not started: at rest
 )
 
-// The cuts of the done and failed marks, drawn in the paper's color.
+// The done and failed marks: single centered SVGs (circle with check or cross)
+// so the glyph never drifts off-center inside a smaller container.
 var (
-	icCutTick  = icon(`<path d="M7.4 12.4l3.2 3.2 6-6.6" stroke-width="3"/>`)
-	icCutCross = icon(`<path d="M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8" stroke-width="3"/>`)
+	icCutTick  = icon(`<circle cx="12" cy="12" r="9.5" stroke-width="2.2"/><path d="M8.2 12.2l2.5 2.5 5.1-5.4" stroke-width="2.2"/>`)
+	icCutCross = icon(`<circle cx="12" cy="12" r="9.5" stroke-width="2.2"/><path d="M9 9l6 6M15 9l-6 6" stroke-width="2.2"/>`)
 )
 
 // markColor is a mark's color.
@@ -55,23 +56,25 @@ func stateMark(c *ui.Context, pal *palette, m mark) {
 	case markRun:
 		box.Children(func() { ui.Spinner(c).Size(11, 11).TextColor(col) })
 	case markWait:
+		// design-value: 印记的菱形: 圆角跟着尺寸走
 		box.Children(func() { ui.Box(c).Size(7.6, 7.6).Radius(1.4).Rotate(45).Background(col) })
 	case markDone, markFail:
-		cut := icCutTick
+		ic := icCutTick
 		if m == markFail {
-			cut = icCutCross
+			ic = icCutCross
 		}
-		box.Size(10.4, 10.4).Radius(5.2).Background(col).Margin(0.8).Children(func() {
-			ui.Icon(c, cut).Size(12, 12).TextColor(pal.content).Shrink(0)
+		box.Children(func() {
+			ui.Icon(c, ic).Size(12, 12).TextColor(col).Shrink(0)
 		})
 	default:
+		// design-value: 印记的圆: 半径是边长的一半
 		box.Children(func() { ui.Box(c).Size(8.8, 8.8).Radius(4.4).Border(1.5, col) })
 	}
 }
 
 // status is a state's mark and a word: 运行中, 等你确认, 已完成.
 func status(c *ui.Context, pal *palette, m mark, text string) {
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 		stateMark(c, pal, m)
 		ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
 	})

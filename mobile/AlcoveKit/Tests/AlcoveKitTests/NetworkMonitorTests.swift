@@ -52,4 +52,16 @@ final class NetworkMonitorTests: XCTestCase {
         let err = AlcoveError.rpc(code: -32601, message: "unknown remote method \"remote.screen.list\"")
         XCTAssertEqual(err.localizedDescription, "电脑上的 Alcove 版本过旧，不支持远程桌面，请更新电脑端")
     }
+
+    func testNetworkSnapshotDisplayLabelAndTransportEndpoint() {
+        let wifi = NetworkPathSnapshot(satisfied: true, interfaceKind: .wifi, interfaceName: "en0", usesVPN: false)
+        XCTAssertEqual(wifi.displayLabel, "Wi-Fi (en0)")
+        let cellVPN = NetworkPathSnapshot(satisfied: true, interfaceKind: .cellular, interfaceName: "pdp_ip0", usesVPN: true)
+        XCTAssertEqual(cellVPN.displayLabel, "蜂窝数据 (pdp_ip0) · VPN")
+        let offline = NetworkPathSnapshot(satisfied: false, interfaceKind: .none, interfaceName: nil, usesVPN: false)
+        XCTAssertEqual(offline.displayLabel, "无网络")
+
+        XCTAssertEqual(TransportKind.punched("1.2.3.4:5678").endpoint, "1.2.3.4:5678")
+        XCTAssertEqual(TransportKind.demo.endpoint, "")
+    }
 }

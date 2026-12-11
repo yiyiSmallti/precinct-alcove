@@ -231,10 +231,14 @@ final class H264Encoder {
             }
         }
 
-        var totalLen = 0
-        var ptr: UnsafeMutablePointer<Int8>?
-        guard CMBlockBufferGetDataPointer(dataBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &totalLen, dataPointerOut: &ptr) == kCMBlockBufferNoErr,
-              let rawPtr = ptr, totalLen > 0 else { return }
+        let totalLen = CMBlockBufferGetDataLength(dataBuffer)
+        guard totalLen > 0 else { return }
+        var frameBytes = Data(count: totalLen)
+        let copyStatus = frameBytes.withUnsafeMutableBytes { raw -> OSStatus in
+            guard let base = raw.baseAddress else { return OSStatus(-1) }
+            return CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: totalLen, destination: base)
+        }
+        guard copyStatus == kCMBlockBufferNoErr else { return }
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         if startPTS == nil { startPTS = pts }
@@ -255,7 +259,7 @@ final class H264Encoder {
         withUnsafeBytes(of: &ppsBE) { payload.append(contentsOf: $0) }
         payload.append(spsData)
         payload.append(ppsData)
-        payload.append(UnsafeBufferPointer(start: UnsafeRawPointer(rawPtr).assumingMemoryBound(to: UInt8.self), count: totalLen))
+        payload.append(frameBytes)
 
         writeFrame(type: 0x02, payload: payload)
     }
@@ -423,7 +427,7 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func start(displayId: UInt32?, maxWidth: Int, fps: Int, bitrateKbps: Int, captureAudio: Bool) async {
-        await stop()
+        await stop(silent: true)
         let perms = currentPermissions()
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -492,7 +496,7 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    func stop() async {
+    func stop(silent: Bool = false) async {
         if let s = stream {
             try? await s.stopCapture()
             stream = nil
@@ -501,7 +505,9 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
         audioEncoder?.close()
         videoEncoder = nil
         audioEncoder = nil
-        sendJSON(ControlReply(type: "stopped", permissions: currentPermissions()))
+        if !silent {
+            sendJSON(ControlReply(type: "stopped", permissions: currentPermissions()))
+        }
     }
 
     func requestKeyframe() {

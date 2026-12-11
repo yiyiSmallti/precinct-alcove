@@ -485,7 +485,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id strin
 		hand = pal.running
 	}
 	ui.Column(c).Key("browser-panel").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
-		r := ui.Row(c).Height(52).Shrink(0).Padding(0, 10).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		r := ui.Row(c).Height(52).Shrink(0).Padding(0, 8).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
 		}
@@ -533,7 +533,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id strin
 				}
 			case lately:
 				if agent {
-					ui.Row(c).Height(btnS.h).Padding(0, 10).Gap(6).AlignItems(ui.Center).Radius(radM).Background(hand.Alpha(0.14)).Shrink(0).Children(func() {
+					ui.Row(c).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Background(hand.Alpha(0.14)).Shrink(0).Children(func() {
 						ui.Row(c).Size(7, 7).Radius(4).Background(hand)
 						ui.Text(c, "Agent 正在操作").FontSize(12).FontWeight(600).TextColor(tagInk(t, pal, hand))
 					})
@@ -544,12 +544,12 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id strin
 			}
 		})
 		if tab != nil && tab.held {
-			ui.Row(c).Padding(6, 14).Gap(8).AlignItems(ui.Center).Background(pal.hover).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).Background(pal.hover).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Text(c, "你在操作浏览器，Agent 暂时不能用它；需要它继续时点“交还给 Agent”。").FontSize(12).TextColor(t.TextMuted).Grow(1)
 			})
 		}
 		if tab != nil && tab.failed != "" {
-			ui.Row(c).Padding(6, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Icon(c, icAlert).Size(14, 14).TextColor(t.Danger)
 				ui.Text(c, "打不开这个页面："+tab.failed).FontSize(12).TextColor(t.Danger).Grow(1).Selectable()
 			})
@@ -569,7 +569,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id strin
 			case v.previewing != "":
 				// The runtime may have to start, and its plugin to bring
 				// its page up, before there is anything to show.
-				ui.Column(c).Grow(1).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Spinner(c).Size(18, 18)
 					ui.Text(c, "正在启动预览").FontSize(13).TextColor(t.TextMuted)
 					ui.Text(c, v.previewing).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(80)

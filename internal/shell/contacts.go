@@ -274,13 +274,13 @@ func (s *Shell) botDoing(c *ui.Context, pal *palette, ct app.Contact) {
 	t := c.Theme()
 	ui.Column(c).Key("doing").Shrink(0).Padding(0, 32).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Padding(16, 0, 0).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 				ui.Text(c, "正在做").FontSize(13).FontWeight(600)
 				ui.Text(c, fmt.Sprint(len(cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 			})
 			cardBox(c, pal, cardPlain).Clip().Children(func() {
 				// The last row's hairline goes under the box's own edge.
-				ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+				ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
 					for _, it := range cards {
 						s.botCardRow(c, pal, it)
 					}
@@ -423,7 +423,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact) {
 	waiting, running := s.botWork(ct)
 	ui.Column(c).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(16, 16, 20).Gap(6).Children(func() {
+			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
 				ui.Text(c, ct.Name+" 的设定").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 				railRow(c, pal, "负责", ct.Signature)
 				railRow(c, pal, "住处", ct.HomeName)
@@ -437,7 +437,9 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact) {
 					}
 					railRow(c, pal, "能用的", strings.Join(names, "、"))
 				}
-				if len(prof.Skills) > 0 {
+				if len(prof.Skills) == 1 {
+					railRow(c, pal, "技能", prof.Skills[0])
+				} else if len(prof.Skills) > 1 {
 					railRow(c, pal, "技能", fmt.Sprintf("%s 等 %d 个", prof.Skills[0], len(prof.Skills)))
 				}
 				if len(prof.Plugins) > 0 {
@@ -449,13 +451,13 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact) {
 				}
 				cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
 				if len(cards) > 0 {
-					ui.Box(c).Height(1).Background(pal.hairline).Margin(10, 0)
+					ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
 					ui.Text(c, "手上的任务").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 					for _, it := range cards {
 						s.railCardRow(c, pal, ct, it)
 					}
 				}
-				ui.Box(c).Height(1).Background(pal.hairline).Margin(10, 0)
+				ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
 				ui.Text(c, "自动化").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 				var sched []bots.Trigger
 				for _, tr := range prof.Triggers {
@@ -493,7 +495,7 @@ func railRow(c *ui.Context, pal *palette, label, value string) {
 // it is about.
 func (s *Shell) railCardRow(c *ui.Context, pal *palette, ct app.Contact, it app.BoardItem) {
 	t := c.Theme()
-	r := ui.Row(c).Key("rail:"+it.ID).Padding(3, 0).Gap(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(it.Title).Radius(6)
+	r := ui.Row(c).Key("rail:"+it.ID).Padding(2, 0).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(it.Title).Radius(6)
 	if r.Hovered() {
 		r.Background(pal.hover)
 	}
@@ -537,7 +539,7 @@ func (s *Shell) botAutomationForm(c *ui.Context, pal *palette, ct app.Contact) {
 	cardBox(c, pal, cardPlain).Gap(8).Padding(12, 12).Children(func() {
 		ui.Text(c, "交给 "+ct.Name).FontSize(12).FontWeight(600)
 		textField(c, pal, &form.what, btnM, !form.busy).Placeholder("做什么，比如：查昨天新开的 PR")
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			days := chipButton(c, pal, "auto-daily", "每天", !form.weekday)
 			days.Children(func() { ui.Text(c, "每天").FontSize(12) })
 			if days.Clicked() {
@@ -619,7 +621,8 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	t := c.Theme()
 	if msg.From == "me" {
 		ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
-			ui.Text(c, msg.Text).FontSize(14).Selectable().Padding(10, 15).Radius(18).Background(pal.userMsg).MaxWidth(540)
+			// design-value: 气泡: 圆角按气泡的高度取
+			ui.Text(c, msg.Text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
 			if msg.Status == "queued" {
 				ui.Text(c, "排队中，还没送到它那里").FontSize(12).TextColor(t.TextMuted)
 			}
@@ -640,7 +643,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	}
 	var cd card
 	json.Unmarshal(msg.Card, &cd)
-	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(14, 16).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
 		if cd.Title != "" {
 			ui.Text(c, cd.Title).FontSize(13.5).Bold()
 		}
@@ -724,7 +727,7 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		break
 	}
 	text = strings.Join(lines, "\n")
-	cardBox(c, pal, cardPlain).Key(key).Gap(10).Padding(14, 16).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
 		markdown.View(c, text, pal.md)
 		if len(options) == 0 {
 			return
@@ -831,11 +834,11 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 	}
 	busy := s.bots.confirming == pg.Draft
 	face := app.Contact{ID: pg.ID, Name: pg.Name, Avatar: pg.Avatar}
-	castShadow(cardBox(c, pal, cardPlain).Key("draft:"+pg.Draft).Gap(12).Padding(16, 18).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest).Children(func() {
+	castShadow(cardBox(c, pal, cardPlain).Key("draft:"+pg.Draft).Gap(12).Padding(16, 16).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest).Children(func() {
 		ui.Text(c, "加为联系人？").FontSize(12).FontWeight(600).TextColor(t.Accent)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			s.botFace(c, face, 44)
-			ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
+			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 				title := pg.Name
 				if pg.Base > 0 {
 					title += fmt.Sprintf(" · 第 %d 版", pg.Version)
@@ -847,14 +850,14 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 			})
 		})
 		well(c, pal).Clip().Children(func() {
-			ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+			ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
 				for i, it := range pg.Items {
-					ui.Row(c).Key(i).Padding(9, 12).Gap(12).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+					ui.Row(c).Key(i).Padding(8, 12).Gap(12).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 						lab := ui.Text(c, it.Label).FontSize(12.5).TextColor(t.TextMuted).Width(120).Shrink(0)
 						if it.Expanded {
 							lab.TextColor(t.Danger)
 						}
-						ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 							ui.Text(c, it.Value).FontSize(12.5).Selectable()
 							if it.Tick != "" {
 								on := ticks[it.Tick]

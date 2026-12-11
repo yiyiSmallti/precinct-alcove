@@ -127,6 +127,13 @@ public enum TransportKind: Sendable, Equatable {
         case .demo: return "演示模式（本机模拟，没有连接真实电脑）"
         }
     }
+
+    public var endpoint: String {
+        switch self {
+        case .direct(let a), .relay(let a), .punched(let a), .alcoveRelay(let a): return a
+        case .demo: return ""
+        }
+    }
 }
 
 /// An open, authenticated remote-control session with one desktop.

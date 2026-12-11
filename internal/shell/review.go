@@ -94,14 +94,14 @@ func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState, diff strin
 	if reviewKey(d) == "" {
 		return
 	}
-	cardBox(c, pal, cardPlain).Key("comment-box").Gap(6).Padding(8).Margin(4, 0).Children(func() {
+	cardBox(c, pal, cardPlain).Key("comment-box").Gap(4).Padding(8).Margin(4, 0).Children(func() {
 		where := d.selFile + ":" + strconv.Itoa(d.selFrom)
 		if d.selTo != d.selFrom {
 			where += "-" + strconv.Itoa(d.selTo)
 		}
 		ui.Text(c, "评论 "+where).FontSize(12).FontWeight(600)
 		areaField(c, pal, &d.draft, btnM, true).Placeholder("要 agent 怎么改这几行").Label("评论内容").Lines(2, 6).AutoFocus()
-		ui.Row(c).Gap(6).Children(func() {
+		ui.Row(c).Gap(4).Children(func() {
 			ui.Spacer(c)
 			if button(c, btnSecondary, "取消").Clicked() {
 				d.selFile, d.selFrom, d.selTo, d.draft = "", 0, 0, ""
@@ -134,7 +134,7 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 		return
 	}
 	unsent := 0
-	cardBox(c, pal, cardPlain).Key("review").Gap(6).Padding(10, 12).Children(func() {
+	cardBox(c, pal, cardPlain).Key("review").Gap(4).Padding(8, 12).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "评审").FontSize(13).FontWeight(600).Grow(1)
 			for _, cm := range d.comments {
