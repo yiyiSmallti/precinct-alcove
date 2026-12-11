@@ -209,7 +209,9 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	if !okEffort || !okContext || effort.Y < box.Y || context.Y < box.Y {
 		t.Fatalf("the foot is missing the thinking effort or the context: effort %v, context %v; texts: %v", okEffort, okContext, tt.Texts())
 	}
-	if !tt.HasText("工作区内放行") {
+	// The permission chip: its tier's name only on a wide card, so found
+	// by the name a screen reader gives it.
+	if perm, ok := tt.Find("权限"); !ok || perm.Y < box.Y {
 		t.Fatalf("the foot has no permission; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("deepseek-v4-pro"); err != nil {
@@ -324,7 +326,7 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 		model2.Y < box2.Y || effort2.Y < box2.Y || context2.Y < box2.Y {
 		t.Fatalf("a read-only task's foot is missing the model, the effort or the context; texts: %v", tt2.Texts())
 	}
-	if !tt2.HasText("工作区内放行") {
+	if perm2, ok := tt2.Find("权限"); !ok || perm2.Y < box2.Y {
 		t.Fatalf("a read-only task's foot has no permission; texts: %v", tt2.Texts())
 	}
 }

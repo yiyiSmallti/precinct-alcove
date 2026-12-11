@@ -33,10 +33,47 @@ func alcoveMark(c *ui.Context, pal *palette, size float32) {
 	})
 }
 
-// sidebar is the left pane: Index, then the pages at its head (新任务, 搜索, 待处理, 任务,
-// 自动化, 插件, 更多), then the tasks under the project each belongs to, the
-// ones outside a project under 无文件夹, and the bots; the device it runs on
-// and the settings at the foot.
+// railW is the width of the rail left of the sidebar.
+const railW float32 = 44
+
+// rail is the strip left of the sidebar: the pages one goes to now and
+// then, as icons — 搜索, 插件, 技能, MCP and the plugins' own pages — and
+// the settings at its foot.
+func (s *Shell) rail(c *ui.Context, pal *palette) {
+	if bar := c.TitleBar(); bar.Height > gutter {
+		ui.Row(c).Height(bar.Height - gutter).Shrink(0).DragWindow()
+	} else {
+		ui.Box(c).Height(6)
+	}
+	ui.Column(c).Grow(1).AlignItems(ui.Center).Gap(4).Padding(4, 0, 8).Children(func() {
+		if iconButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
+			s.openPalette()
+		}
+		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
+		if iconButton(c, pal, icPuzzle, "插件", s.underPlugins()).Clicked() {
+			s.openPlugins()
+		}
+		for _, m := range s.morePages() {
+			ic := m.ic
+			if ic == nil {
+				ic = icChat
+			}
+			if iconButton(c, pal, ic, m.title, s.page == m.page || m.here != nil && m.here()).Key("rail:" + m.key).Clicked() {
+				m.open()
+			}
+		}
+		ui.Spacer(c)
+		b := iconButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
+		if b.Clicked() {
+			s.page = PageSettings
+		}
+	})
+}
+
+// sidebar is the left pane: Index, 看板 (with what waits on the user) and
+// 自动化, then the tasks under the project each belongs to, the ones
+// outside a project under 无文件夹, and the bots; the device it runs on at
+// the foot. The pages one goes to now and then are on the rail.
 func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if bar := c.TitleBar(); bar.Height > gutter {
@@ -50,42 +87,21 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		// task and hands it to a bot.
 		s.indexRow(c, pal)
 		ui.Box(c).Height(4)
-		if hintRow(c, pal, "new", "新任务", "N", false, func() {
-			ui.Icon(c, icPlus).Size(15, 15).TextColor(t.TextMuted)
-			ui.Text(c, "新任务").FontSize(13).Grow(1)
-		}) {
-			s.newTaskHere()
-		}
-		if hintRow(c, pal, "search", "搜索", "K", false, func() {
-			ui.Icon(c, icSearch).Size(15, 15).TextColor(t.TextMuted)
-			ui.Text(c, "搜索").FontSize(13).Grow(1)
-		}) {
-			s.openPalette()
-		}
+		// 看板 holds what waits on the user too: its count is 待处理's.
 		n := s.inboxCount()
-		if hintRow(c, pal, "waiting", "待处理", "1", s.page == PageWaiting, func() {
-			ic := ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
+		if hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
+			ic := ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 			if n > 0 {
 				ic.TextColor(t.Danger)
 			}
-			ui.Text(c, "待处理").FontSize(13).Grow(1)
+			ui.Text(c, "看板").FontSize(13).Grow(1)
 			countTag(c, t.Danger, n)
-		}) {
-			s.page = PageWaiting
-		}
-		if hintRow(c, pal, PageTasks, "任务", "2", s.page == PageTasks, func() {
-			ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-			ui.Text(c, "任务").FontSize(13).Grow(1)
 		}) {
 			s.page = PageTasks
 		}
 		if navRow(c, pal, "automations", icClock, "自动化", s.page == PageAutomations) {
 			s.openAutomationsPage()
 		}
-		if navRow(c, pal, "market", icPuzzle, "插件", s.underPlugins()) {
-			s.openPlugins()
-		}
-		s.moreGroup(c, pal)
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(4, 8, 12).Gap(1).Children(func() {
@@ -96,13 +112,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		s.relaunchButton(c)
 		s.deviceMenu(c, pal)
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() { s.deviceSwitcher(c, pal) })
-			b := iconButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
-			if b.Clicked() {
-				s.page = PageSettings
-			}
-		})
+		s.deviceSwitcher(c, pal)
 	})
 }
 
@@ -353,52 +363,6 @@ func (s *Shell) indexLastReply() (time.Time, bool) {
 	return at, !at.IsZero()
 }
 
-// moreGroup is 更多: the pages besides 待处理 and 任务, folded away until
-// asked for.
-func (s *Shell) moreGroup(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	open := s.moreOpen
-	r := ui.Row(c).Key("more").Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label("更多").Transition(fade)
-	switch {
-	case open:
-		r.Background(pal.selected)
-	case r.Hovered():
-		r.Background(pal.hover)
-	}
-	r.Children(func() {
-		ui.Icon(c, icMore).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "更多").FontSize(13).Grow(1)
-		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
-		target := float32(-90)
-		if open {
-			target = 0
-		}
-		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-	})
-	if r.Clicked() {
-		s.moreOpen = !open
-	}
-	if !open {
-		return
-	}
-	for _, m := range s.morePages() {
-		sel := s.page == m.page || m.here != nil && m.here()
-		if listRow(c, pal, "more:"+m.key, m.title, sel, func() {
-			ic := m.ic
-			if ic == nil {
-				ic = icChat
-			}
-			ui.Row(c).Width(15).Shrink(0)
-			ui.Text(c, m.title).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-			if m.aside != nil {
-				m.aside()
-			}
-		}) {
-			m.open()
-		}
-	}
-}
-
 // morePage is one page under 更多.
 type morePage struct {
 	key, title string
@@ -415,7 +379,7 @@ func (s *Shell) morePages() []morePage {
 	market := s.marketNav()
 	out := []morePage{
 		{key: pageSkills, title: "技能", ic: icSparkle, open: s.openSkills},
-		{key: pageMCP, title: "MCP", ic: icPuzzle, open: s.openMCP},
+		{key: pageMCP, title: "MCP", ic: icPlug, open: s.openMCP},
 	}
 	for _, n := range s.pluginNav() {
 		n := n
@@ -601,7 +565,6 @@ func when(t time.Time) string {
 // sidebarState is the sidebar's own state kept on Shell, and the inline
 // rename a task row of 任务 carries.
 type sidebarState struct {
-	moreOpen    bool            // 更多 lists its pages
 	wsFolded    map[string]bool // workspaces whose tasks the sidebar folds away
 	wsShowAll   map[string]bool // workspaces listing all their tasks, past sideTasksShown
 	botsFolded  bool            // the Bot section is folded away

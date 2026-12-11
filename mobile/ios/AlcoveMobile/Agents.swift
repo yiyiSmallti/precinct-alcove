@@ -112,6 +112,192 @@ struct AgentAvatar: View {
     }
 }
 
+/// Renders a desktop-identical stone avatar (`internal/core/stoneface`) on iOS.
+struct StoneFaceView: View {
+    var face: StoneFace
+    var size: CGFloat = 50
+
+    var body: some View {
+        Canvas { ctx, sz in
+            let s = Double(min(sz.width, sz.height))
+            let base = face.colour.rgb
+            let white: (UInt8, UInt8, UInt8) = (0xff, 0xff, 0xff)
+            let black: (UInt8, UInt8, UInt8) = (0x10, 0x12, 0x18)
+
+            func mix(_ a: (UInt8, UInt8, UInt8), _ b: (UInt8, UInt8, UInt8), _ t: Double) -> Color {
+                func lerp(_ x: UInt8, _ y: UInt8) -> Double {
+                    (Double(x) + (Double(y) - Double(x)) * t).rounded() / 255.0
+                }
+                return Color(red: lerp(a.0, b.0), green: lerp(a.1, b.1), blue: lerp(a.2, b.2))
+            }
+
+            func fill(_ color: Color, dx: Double = 0, dy: Double = 0, _ build: (inout StonePen) -> Void) {
+                var pen = StonePen(s: s, dx: dx, dy: dy)
+                build(&pen)
+                ctx.fill(pen.path, with: .color(color))
+            }
+
+            ctx.fill(Path(CGRect(origin: .zero, size: sz)), with: .color(mix(base, white, 0.84)))
+
+            // Shadow, underside, body, shine.
+            fill(mix(base, white, 0.66)) { $0.ellipse(0.5, 0.84, 0.31, 0.045) }
+            fill(mix(base, black, 0.28), dy: 0.035) { $0.drawBody(face.shape) }
+            fill(mix(base, white, 0.0)) { $0.drawBody(face.shape) }
+            fill(mix(base, white, 0.42)) { $0.drawShine(face.shape) }
+
+            // Eyes: sclera, dark pupil looking slightly up-right, glint.
+            let ink = mix(base, black, 0.78)
+            let y = face.shape.eyeY
+            for x in [0.415, 0.585] {
+                fill(.white) { $0.ellipse(x, y, 0.062, 0.075) }
+                fill(ink) { $0.ellipse(x + 0.012, y - 0.008, 0.036, 0.046) }
+                fill(.white) { $0.ellipse(x + 0.024, y - 0.026, 0.012, 0.012) }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+}
+
+private struct StonePen {
+    static let zoom = 1.14
+    static let lift = 0.035
+    static let k = 0.5523
+
+    let s: Double
+    let dx: Double
+    let dy: Double
+    var path = Path()
+
+    func pt(_ x: Double, _ y: Double) -> CGPoint {
+        let px = ((x + dx - 0.5) * Self.zoom + 0.5) * s
+        let py = ((y + dy - 0.5) * Self.zoom + 0.5 - Self.lift) * s
+        return CGPoint(x: px, y: py)
+    }
+
+    mutating func move(_ x: Double, _ y: Double) { path.move(to: pt(x, y)) }
+    mutating func line(_ x: Double, _ y: Double) { path.addLine(to: pt(x, y)) }
+    mutating func cube(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ x: Double, _ y: Double) {
+        path.addCurve(to: pt(x, y), control1: pt(x1, y1), control2: pt(x2, y2))
+    }
+
+    mutating func poly(_ pts: [Double]) {
+        guard pts.count >= 4 else { return }
+        move(pts[0], pts[1])
+        var i = 2
+        while i + 1 < pts.count {
+            line(pts[i], pts[i + 1])
+            i += 2
+        }
+        path.closeSubpath()
+    }
+
+    mutating func smooth(_ pts: [Double]) {
+        let n = pts.count / 2
+        guard n >= 3 else { return }
+        func at(_ i: Int) -> (Double, Double) {
+            let idx = ((i % n) + n) % n
+            return (pts[2 * idx], pts[2 * idx + 1])
+        }
+        let p0 = at(0)
+        move(p0.0, p0.1)
+        for i in 0..<n {
+            let a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2)
+            cube(b.0 + (c.0 - a.0) / 6, b.1 + (c.1 - a.1) / 6,
+                 c.0 - (d.0 - b.0) / 6, c.1 - (d.1 - b.1) / 6,
+                 c.0, c.1)
+        }
+        path.closeSubpath()
+    }
+
+    mutating func ellipse(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double) {
+        let k = Self.k
+        move(cx + rx, cy)
+        cube(cx + rx, cy + ry * k, cx + rx * k, cy + ry, cx, cy + ry)
+        cube(cx - rx * k, cy + ry, cx - rx, cy + ry * k, cx - rx, cy)
+        cube(cx - rx, cy - ry * k, cx - rx * k, cy - ry, cx, cy - ry)
+        cube(cx + rx * k, cy - ry, cx + rx, cy - ry * k, cx + rx, cy)
+        path.closeSubpath()
+    }
+
+    mutating func arc(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double, _ a0: Double, _ a1: Double, _ width: Double) {
+        let n = 24
+        func at(_ a: Double, _ grow: Double) -> (Double, Double) {
+            let r = a * .pi / 180
+            return (cx + (rx + grow) * cos(r), cy + (ry + grow) * sin(r))
+        }
+        let h = width / 2
+        let p0 = at(a0, h)
+        move(p0.0, p0.1)
+        for i in 1...n {
+            let p = at(a0 + (a1 - a0) * Double(i) / Double(n), h)
+            line(p.0, p.1)
+        }
+        for i in stride(from: n, through: 0, by: -1) {
+            let p = at(a0 + (a1 - a0) * Double(i) / Double(n), -h)
+            line(p.0, p.1)
+        }
+        path.closeSubpath()
+        for a in [a0, a1] {
+            let p = at(a, 0)
+            ellipse(p.0, p.1, h, h)
+        }
+    }
+
+    mutating func roundRect(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double, _ r: Double) {
+        let k = Self.k
+        move(x0 + r, y0)
+        line(x1 - r, y0)
+        cube(x1 - r + r * k, y0, x1, y0 + r - r * k, x1, y0 + r)
+        line(x1, y1 - r)
+        cube(x1, y1 - r + r * k, x1 - r + r * k, y1, x1 - r, y1)
+        line(x0 + r, y1)
+        cube(x0 + r - r * k, y1, x0, y1 - r + r * k, x0, y1 - r)
+        line(x0, y0 + r)
+        cube(x0, y0 + r - r * k, x0 + r - r * k, y0, x0 + r, y0)
+        path.closeSubpath()
+    }
+
+    mutating func drawBody(_ shape: StoneFace.Shape) {
+        switch shape {
+        case .pebble:
+            ellipse(0.5, 0.58, 0.34, 0.25)
+        case .boulder:
+            smooth([0.2, 0.7, 0.17, 0.52, 0.26, 0.35, 0.42, 0.26, 0.6, 0.27, 0.76, 0.36, 0.83, 0.55, 0.79, 0.72, 0.6, 0.8, 0.38, 0.8])
+        case .block:
+            roundRect(0.2, 0.33, 0.8, 0.8, 0.11)
+        case .crystal:
+            poly([0.5, 0.14, 0.72, 0.34, 0.7, 0.72, 0.5, 0.86, 0.3, 0.72, 0.28, 0.34])
+        case .peak:
+            smooth([0.16, 0.8, 0.22, 0.6, 0.34, 0.42, 0.46, 0.2, 0.54, 0.2, 0.66, 0.4, 0.8, 0.58, 0.84, 0.8])
+        case .drop:
+            move(0.5, 0.16)
+            cube(0.58, 0.3, 0.79, 0.47, 0.79, 0.64)
+            cube(0.79, 0.8, 0.66, 0.86, 0.5, 0.86)
+            cube(0.34, 0.86, 0.21, 0.8, 0.21, 0.64)
+            cube(0.21, 0.47, 0.42, 0.3, 0.5, 0.16)
+            path.closeSubpath()
+        }
+    }
+
+    mutating func drawShine(_ shape: StoneFace.Shape) {
+        switch shape {
+        case .pebble:
+            arc(0.5, 0.6, 0.27, 0.2, 200, 245, 0.028)
+        case .boulder:
+            arc(0.5, 0.56, 0.26, 0.23, 195, 245, 0.028)
+        case .block:
+            roundRect(0.27, 0.39, 0.5, 0.435, 0.022)
+        case .crystal:
+            poly([0.5, 0.19, 0.5, 0.36, 0.33, 0.37])
+        case .peak:
+            smooth([0.33, 0.5, 0.42, 0.32, 0.47, 0.26, 0.46, 0.33, 0.39, 0.46])
+        case .drop:
+            smooth([0.3, 0.6, 0.33, 0.5, 0.41, 0.4, 0.43, 0.44, 0.37, 0.52, 0.33, 0.62])
+        }
+    }
+}
+
 /// The agent of the conversation on screen, for the rows of its transcript.
 private struct ChatAgentKey: EnvironmentKey {
     static let defaultValue: AgentContact? = nil

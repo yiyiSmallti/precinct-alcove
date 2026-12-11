@@ -62,11 +62,7 @@ func TestPluginInboxConversation(t *testing.T) {
 	s, tt := newShell(t)
 	f := withPlugin(s, "inbox", "settings_page")
 	tt.Frame()
-	// A plugin holding inbox gets a conversation view under 更多.
-	if err := tt.Click("更多"); err != nil {
-		t.Fatalf("no 更多 group: %v (%v)", err, tt.Texts())
-	}
-	tt.Frame()
+	// A plugin holding inbox gets a conversation view on the rail.
 	if err := tt.Click("daily"); err != nil {
 		t.Fatalf("no sidebar entry: %v (%v)", err, tt.Texts())
 	}
@@ -133,10 +129,6 @@ func TestPluginSettingsPage(t *testing.T) {
 		{"id":"test","type":"button","label":"测试连接"}]}]}`
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "main", Type: "settings_page", Raw: json.RawMessage(page)})
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "nav", Type: "sidebar_item", Raw: json.RawMessage(`{"id":"nav","type":"sidebar_item","title":"日常"}`)})
-	tt.Frame()
-	if err := tt.Click("更多"); err != nil {
-		t.Fatalf("no 更多 group: %v (%v)", err, tt.Texts())
-	}
 	tt.Frame()
 	if err := tt.Click("日常"); err != nil {
 		t.Fatalf("sidebar item: %v (%v)", err, tt.Texts())

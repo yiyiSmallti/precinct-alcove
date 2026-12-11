@@ -1890,6 +1890,26 @@ func (a *App) orgHomeCards() []board.Card {
 	return out
 }
 
+// remoteBotHistory is remote.bot.history on the bot's home: returns the
+// bot's conversation messages so a phone or remote controller can read them.
+func (a *App) remoteBotHistory(peer string, req mesh.BotHistoryRequest) (any, error) {
+	if isOrgBot(req.BotID) && !a.orgCaller(peer, req.OrgClaim) {
+		return nil, errCard("组织的 bot 只和同一个组织的设备往来")
+	}
+	if _, ok := a.localBot(req.BotID); !ok {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("bot %q 的住处不是这台设备", req.BotID)}
+	}
+	conv, err := a.conversation(a.Identity.ID, req.BotID)
+	if err != nil {
+		return nil, err
+	}
+	msgs := conv.Messages
+	if msgs == nil {
+		msgs = []bots.Message{}
+	}
+	return mesh.BotHistoryResponse{BotID: req.BotID, Messages: msgs}, nil
+}
+
 // remoteBotSend is remote.bot.send on the bot's home: the message joins
 // the conversation here (and every connected device's) and goes to the
 // brain; the sender marks it sent once this answers.
