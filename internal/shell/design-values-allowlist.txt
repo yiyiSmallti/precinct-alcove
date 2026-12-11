@@ -145,19 +145,23 @@ models_view.go	2	floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, 
 models_view.go	2	floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14))
 models_view.go	1	row.Gap(6)
 models_view.go	1	rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(6, 4) }
+models_view.go	1	ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
 models_view.go	4	ui.Column(c).Padding(12, 16, 14).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 models_view.go	1	ui.Column(c).Padding(2, 8, 4).Gap(7).Children(func() {
 models_view.go	2	ui.Column(c).Padding(2, 8, 6).Gap(6).Children(func() {
-models_view.go	1	ui.Row(c).Gap(6).Wrap().Children(func() {
+models_view.go	1	ui.Column(c).Padding(8, 16, 12, 40).Gap(10).Background(pal.code.Alpha(0.55)).Children(func() {
+models_view.go	1	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+models_view.go	1	ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
+models_view.go	2	ui.Row(c).Gap(6).Wrap().Children(func() {
 models_view.go	1	ui.Row(c).Gap(6).Wrap().Grow(1).MinWidth(0).Children(func() {
-models_view.go	2	ui.Row(c).Key("m:"+model).Padding(9, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 models_view.go	1	ui.Row(c).Key(g.title).Gap(10).AlignItems(ui.Start).Children(func() {
 models_view.go	1	ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+models_view.go	2	ui.Row(c).Padding(9, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 models_view.go	1	ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(6, 8, 2).SingleLine()
 models_view.go	1	ui.Text(c, g.title).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(5, 0, 0)
 models_view.go	1	ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(6, 8, 2)
 models_view.go	1	wt := footChip(c, pal, "wt-pick", "独立副本", on).Padding(0, 8, 0, 9).Shrink(0)
-network_proxy.go	1	ui.Column(c).Gap(6).Children(func() {
+network_proxy.go	1	ui.Text(c, d.err).TextColor(c.Theme().Danger).FontSize(12).Padding(0, 16, 10)
 permission.go	1	ui.Row(c).Gap(6).Wrap().Children(func() {
 permission.go	3	ui.Row(c).Key("perm-default-full-bar").Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(radL).
 permission.go	3	ui.Row(c).Key("perm-full-bar").Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(radL).
@@ -196,19 +200,19 @@ prpanel.go	3	ui.Column(c).Padding(10, 14, 12).Gap(10).Children(func() {
 prpanel.go	1	ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
 prpanel.go	1	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 punch_view.go	2	ui.Column(c).Gap(10).Padding(12, 14).Background(pal.code).Radius(radL).Children(func() {
-punch_view.go	1	ui.Column(c).Gap(6).Children(func() {
 punch_view.go	1	ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
+punch_view.go	2	ui.Column(c).Gap(6).Padding(10, 12).Background(pal.code).Radius(8).Children(func() {
 punch_view.go	1	ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
 review.go	1	cardBox(c, pal, cardPlain).Key("comment-box").Gap(6).Padding(8).Margin(4, 0).Children(func() {
 review.go	2	cardBox(c, pal, cardPlain).Key("review").Gap(6).Padding(10, 12).Children(func() {
 review.go	1	ui.Row(c).Gap(6).Children(func() {
 runtimes.go	1	ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 runtimes.go	1	ui.Row(c).Key(key).Padding(14, 16).Gap(16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-runtimes.go	1	ui.Text(c, "没有运行中的运行时").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
 settings.go	1	col := ui.Column(c).Key("mode-" + mode).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label)
 settings.go	2	col.Padding(6, 3).Gap(4).Children(func() {
 settings.go	2	col.Radius(radS).Background(p.content).Border(0.5, th.Border).Padding(6, 5).Gap(4).Children(func() {
 settings.go	1	dotc := ui.Row(c).Size(18, 18).Radius(9).AlignItems(ui.Center).Justify(ui.Center)
+settings.go	1	head := ui.Row(c).Key("fold:"+key).Padding(12, 16).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
 settings.go	1	r := ui.Row(c).Key("tab:"+label).Height(26).Padding(0, 14).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 settings.go	3	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 10, 0, 4).Gap(6).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义主题色").BorderWidth(1)
 settings.go	1	ring := ui.Row(c).Key(key).Size(26, 26).Radius(13).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(name).Tooltip(name).BorderWidth(2)
