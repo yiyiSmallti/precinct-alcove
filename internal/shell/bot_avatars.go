@@ -41,11 +41,28 @@ func botFaceOf(ct app.Contact) stoneface.Face {
 	return stoneface.ForID(ct.ID)
 }
 
+// localAgentAvatarID returns the catalog agent ID when ct should show its
+// local agent logo (no custom stone face chosen).
+func localAgentAvatarID(ct app.Contact) (string, bool) {
+	if id, ok := strings.CutPrefix(ct.Avatar, app.LocalAgentAvatarPrefix); ok && id != "" {
+		return id, true
+	}
+	if ct.Source == bots.SourceLocalAgent && ct.Avatar == "" {
+		return ct.ID, true
+	}
+	return "", false
+}
+
 // botAvatar is a contact's picture: the one the owner uploaded, else its
-// stone.
+// agent logo (for local-agent bots), else its stone.
 func (s *Shell) botAvatar(ct app.Contact) *ui.Bitmap {
 	if b := s.bots.faces[ct.Home+"/"+ct.ID]; b != nil {
 		return b
+	}
+	if id, ok := localAgentAvatarID(ct); ok {
+		if logo := agentLogos[id]; logo != nil {
+			return logo
+		}
 	}
 	return stoneBitmap(botFaceOf(ct))
 }
@@ -74,13 +91,14 @@ func uploadedFaces(list []app.Contact) map[string]*ui.Bitmap {
 func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	// design-value: 圆形头像: 半径是边长的一半
 	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label("换头像").Tooltip("换头像").Radius(11)
-	b.Children(func() { avatar(c, s.botAvatar(ct), 22) })
+	b.Children(func() { s.botFace(c, ct, 22) })
 	if s.App == nil || ct.Home != s.App.Identity.ID || strings.HasPrefix(ct.ID, "org:") {
 		return
 	}
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		cur := botFaceOf(ct)
-		stone := ct.AvatarFile == ""
+		_, isAgentLogo := localAgentAvatarID(ct)
+		stone := ct.AvatarFile == "" && !isAgentLogo
 		m.Submenu("形状", func(m *ui.Menu) {
 			for _, sh := range stoneface.Shapes {
 				if m.Item(sh.Name).Radio(stone && cur.Shape == sh.ID).Chosen() {
@@ -106,7 +124,11 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 			}()
 		}
 		if m.Item("恢复默认").Chosen() {
-			s.setAvatar(ct, "", "")
+			def := ""
+			if ct.Source == bots.SourceLocalAgent {
+				def = app.LocalAgentAvatarPrefix + ct.ID
+			}
+			s.setAvatar(ct, def, "")
 		}
 	})
 }

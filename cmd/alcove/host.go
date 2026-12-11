@@ -63,12 +63,13 @@ func runHost() error {
 	cfg := app.Config{
 		DataDir: data,
 		// No credential store to unlock without a desktop session.
-		Secrets:        credentials.FileSecrets{Dir: filepath.Join(data, "host", "secrets")},
-		AlcoveVersion:  strings.TrimSuffix(Version, "-dev"),
-		Node:           env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
-		IndexBin:       env("ALCOVE_INDEX", filepath.Join(rt, "index", "bin.js")),
-		RuntimeModules: env("ALCOVE_RUNTIME_MODULES", filepath.Join(rt, "node_modules")),
-		LayerFS:        env("ALCOVE_LAYERFS", filepath.Join(rt, "layerfs", "layerfs")),
+		Secrets:           credentials.FileSecrets{Dir: filepath.Join(data, "host", "secrets")},
+		AlcoveVersion:     strings.TrimSuffix(Version, "-dev"),
+		Node:              env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
+		IndexBin:          env("ALCOVE_INDEX", filepath.Join(rt, "index", "bin.js")),
+		RuntimeModules:    env("ALCOVE_RUNTIME_MODULES", filepath.Join(rt, "node_modules")),
+		LayerFS:           env("ALCOVE_LAYERFS", filepath.Join(rt, "layerfs", "layerfs")),
+		DetectLocalAgents: true,
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		cfg.ScratchDir = filepath.Join(home, "Alcove")
