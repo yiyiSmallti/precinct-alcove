@@ -253,9 +253,13 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	// 1. 添加附件 puts both files on the box.
-	if err := tt.Click("添加附件"); err != nil {
-		t.Fatalf("没有添加附件按钮：%v；界面：%v", err, tt.Texts())
+	// 1. The ＋ by the box's words, 添加附件, puts both files on it.
+	if err := tt.Click("加到这条消息"); err != nil {
+		t.Fatalf("输入框里没有 ＋：%v；界面：%v", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("添加附件…"); err != nil {
+		t.Fatalf("＋ 里没有「添加附件…」：%v；菜单：%v", err, tt.Menu())
 	}
 	err = wait("两个附件上框", func() bool { return len(composerAttach[&v.draft]) == 2 })
 	step("点「添加附件」，图片和 CSV 出现在输入框下", err, "截图.png、数据.csv")

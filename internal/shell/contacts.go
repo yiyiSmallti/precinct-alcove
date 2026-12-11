@@ -81,6 +81,10 @@ type botChat struct {
 	busy map[string]bool
 	// picking is set while a model pick is being saved.
 	picking bool
+	// modelChip and modelRail are the model panel open on the chip under the
+	// box, or on the 模型 row of the bot's settings (one at a time).
+	modelChip bool
+	modelRail bool
 }
 
 // otherContacts are the contacts besides Index, as the sidebar lists them.
@@ -398,17 +402,31 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 						return
 					}
 					disabled := ct.Status == "disabled"
-					var controls func()
-					if s.picksModel(ct) {
-						controls = func() { s.botModelChip(c, pal, ct, ch) }
-					}
+					// A bot decides who and how it runs; the box carries the
+					// files, and offers the one thing that is the owner's to
+					// pick, the model it thinks with.
+					picks := s.picksModel(ct)
 					messageBoxState(c, pal, &ch.input, "给"+ct.Name+"发消息…", 1, ch.sending, func(text string) {
 						s.sendBot(ct, ch, text)
-					}, nil, controls, disabled)
+					}, nil, func(fit composerFit) {
+						if s.canAttach() {
+							b := composerSquare(c, pal, icPlus, "加到这条消息")
+							b.PopoverMenuButton(func(mn *ui.Menu) {
+								if mn.Item("添加附件…").Chosen() {
+									s.pickAttachments(&ch.input)
+								}
+							})
+							s.pendingAttachments(c, pal, &ch.input)
+						}
+					}, func(fit composerFit) {
+						if picks {
+							s.botModelChip(c, pal, ct, ch, fit)
+						}
+					}, disabled)
 				})
 			})
 		})
-		s.botRail(c, pal, ct)
+		s.botRail(c, pal, ct, ch)
 	})
 }
 
@@ -417,7 +435,7 @@ const botRailW float32 = 280
 
 // botRail is a bot's page beside its conversation: what it is set to do and
 // with what, the work it has in hand, and the way to give it a schedule.
-func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact) {
+func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
 	t := c.Theme()
 	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
 	waiting, running := s.botWork(ct)
@@ -427,6 +445,9 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact) {
 				ui.Text(c, ct.Name+" 的设定").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 				railRow(c, pal, "负责", ct.Signature)
 				railRow(c, pal, "住处", ct.HomeName)
+				if s.picksModel(ct) {
+					s.railModelRow(c, pal, ct, ch)
+				}
 				if prof.Runtime != "" {
 					railRow(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime))
 				}
@@ -477,6 +498,36 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact) {
 				}
 			})
 		})
+	})
+}
+
+// railModelRow is the 模型 line of a bot's settings: the same words its chip
+// under the box shows, opening the same panel (one state for both).
+func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
+	t := c.Theme()
+	_, picked, cur, curModel := s.botModel(ct, ch)
+	row := ui.Row(c).Key("rail:model").Padding(2, 0).Gap(8).AlignItems(ui.Start).Cursor(ui.CursorPointer).
+		Focusable().Label("模型：" + curModel).Radius(radM)
+	if row.Hovered() {
+		row.Background(pal.hover)
+	}
+	row.Children(func() {
+		ui.Text(c, "模型").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
+			ui.Text(c, curModel).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			if !picked {
+				ui.Text(c, "默认").FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
+			}
+			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		})
+	})
+	if row.Clicked() {
+		ch.modelRail = !ch.modelRail
+		ch.modelChip = false
+	}
+	ui.PopoverBase(c, row, &ch.modelRail, func(panel ui.Element) {
+		floatSurface(c, pal, panel.AttachTo(row, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(8, 0, 0, 0).Width(312).Padding(8))
+		s.botModelPanel(c, pal, ct, ch, cur, curModel, !picked, s.defaultModelName())
 	})
 }
 
