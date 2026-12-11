@@ -165,10 +165,12 @@ enum Puncher {
         let port = UInt16.random(in: 49152...65000)
         guard let url = Signal.endpoint(signalURL, rid: keys.rid) else { throw PunchFailure(.unreachable) }
 
-        // The phone's own STUN only helps on Wi-Fi: on 4G/5G the IPv4 NAT is
-        // nearly always symmetric and the port it reports is useless.
+        // Always probe STUN in parallel with the signaling WebSocket — even
+        // on 4G/5G: many carriers use cone NAT, and even behind symmetric
+        // NAT giving the desktop our public IPv4 lets it open its own
+        // address-restricted cone NAT pinhole toward us.
         let path = await PathInfo.current()
-        async let localNAT: STUNResult = !path.cellular ? STUNProbe.run(localPort: port, host: stun.0, port: stun.1, via: path.physical) : STUNResult()
+        async let localNAT: STUNResult = STUNProbe.run(localPort: port, host: stun.0, port: stun.1, via: path.physical)
 
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.resume()
@@ -185,9 +187,17 @@ enum Puncher {
         func add(_ a: String) { if !cands.contains(a) && cands.count < Signal.maxAddrs { cands.append(a) } }
         if let m = nat.mapped { add(m) }
         // The address the service saw is our own when it is IPv6 (no NAT):
-        // it is the source address the system picks for us. Not with a VPN
-        // on: then it is the VPN's exit (the WebSocket goes through it).
-        if !path.vpn, let ip = hello.ip, ip.contains(":"), targetOK("[\(ip)]:\(port)") { add("[\(ip)]:\(port)") }
+        // it is the source address the system picks for us. For IPv4, when
+        // STUN did not answer, still offer it so the desktop punches a
+        // pinhole toward our public IPv4. Not with a VPN on: then it is the
+        // VPN's exit (the WebSocket goes through it).
+        if !path.vpn, let ip = hello.ip {
+            if ip.contains(":"), targetOK("[\(ip)]:\(port)") {
+                add("[\(ip)]:\(port)")
+            } else if !ip.contains(":"), nat.mapped == nil, targetOK("\(ip):\(port)") {
+                add("\(ip):\(port)")
+            }
+        }
         let (v4, v6) = LocalAddrs.list()
         for ip in v6 { add("[\(ip)]:\(port)") }
         for ip in v4 { add("\(ip):\(port)") }
@@ -223,10 +233,7 @@ enum Puncher {
             let left = max(3, deadline.timeIntervalSinceNow)
             return try await QUICRace.first(targets, localPort: port, timeout: left, via: path.physical)
         } catch {
-            // Find out why for the user: ask STUN now even off Wi-Fi, a
-            // couple of packets.
-            let diag = nat.kind != nil ? nat : await STUNProbe.run(localPort: UInt16.random(in: 49152...65000), host: stun.0, port: stun.1, via: path.physical)
-            var f = PunchFailure.classify(local: diag.kind, remote: remote.nat, vpnLocked: path.vpn && diag.noPath)
+            var f = PunchFailure.classify(local: nat.kind, remote: remote.nat, vpnLocked: path.vpn && nat.noPath)
             f.deviceName = deviceName
             throw f
         }
@@ -369,7 +376,7 @@ enum QUICRace {
                           let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
                     let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort,
                                             using: parameters(localPort: localPort, host: host, via: via))
-                    let s = try? await NWStream.start(conn, name: addr, timeout: max(1, timeout - Double(i) * 0.15))
+                    let s = try? await NWStream.start(conn, name: addr, timeout: max(1, timeout - Double(i) * 0.15), failOnWaiting: false)
                     return s.map { (addr, $0) }
                 }
             }
@@ -427,10 +434,21 @@ enum STUNProbe {
         let sys = resolveIPv4(host)
         let real = sys.filter { !FakeIP.contains($0) }
         if !real.isEmpty, real.count == sys.count { return real }
-        for server in ["1.1.1.1", "223.5.5.5"] {
-            let r = await DNS.queryA(host, server: server, via: via).value?.filter { !FakeIP.contains($0) } ?? []
-            if !r.isEmpty { return r }
+        let raced: [String] = await withTaskGroup(of: [String].self) { g in
+            for server in ["1.1.1.1", "223.5.5.5"] {
+                g.addTask {
+                    await DNS.queryA(host, server: server, via: via).value?.filter { !FakeIP.contains($0) } ?? []
+                }
+            }
+            for await r in g {
+                if !r.isEmpty {
+                    g.cancelAll()
+                    return r
+                }
+            }
+            return []
         }
+        if !raced.isEmpty { return raced }
         // Cloudflare's anycast address for its STUN service (seen
         // 2026-12-10), when every way of asking was intercepted.
         return host == "stun.cloudflare.com" ? ["162.159.207.0"] : real
@@ -460,11 +478,11 @@ enum STUNProbe {
         return out
     }
 
-    /// One Binding request (sent three times within 0.9 s); the mapped
+    /// One Binding request (sent three times within 1.5 s); the mapped
     /// address as "a.b.c.d:port".
     static func query(localPort: UInt16, server: String, port: UInt16, via: NWInterface?) async -> UDPExchange.Outcome<String> {
         let (req, txid) = STUN.request()
-        return await UDPExchange.run(host: server, port: port, localPort: localPort, via: via, request: req, timeout: 0.9) {
+        return await UDPExchange.run(host: server, port: port, localPort: localPort, via: via, request: req, timeout: 1.5) {
             STUN.parse($0, txid: txid)
         }
     }

@@ -374,12 +374,15 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 	if err != nil {
 		return
 	}
-	if err := ws.send(sigMsg{T: "answer", SID: offer.SID, Sealed: sealed}); err != nil {
-		return
-	}
 	t := newPunchTargets(targets)
 	stop := run.sock.watchProbes(offer.SID, t)
 	defer stop()
+	// Open this side's NAT pinhole before the answer reaches the dialer,
+	// so its first QUIC Initial is not dropped by a restricted-cone NAT.
+	run.sock.sendProbeOnce(offer.SID, t)
+	if err := ws.send(sigMsg{T: "answer", SID: offer.SID, Sealed: sealed}); err != nil {
+		return
+	}
 	run.sock.sendProbes(ctx, offer.SID, t)
 }
 

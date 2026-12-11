@@ -51,8 +51,8 @@ const (
 var punchDialer = (*Manager).punchDial
 
 // relayAfter is how long a dial lets the punch try alone before it asks
-// for a relay too (PROTOCOL.md §7.2 suggests about 3 s); a var for tests.
-var relayAfter = 3 * time.Second
+// for a relay too (PROTOCOL.md §7.2); a var for tests.
+var relayAfter = 5 * time.Second
 
 // relayProof proves to the service that the phone knows the desktop's key:
 // HMAC(authKey, L("relay") ‖ nonce).

@@ -36,8 +36,8 @@ extension Signal.Keys {
 
 extension Signal {
     /// How long a dial lets the punch try alone before it asks for a relay
-    /// too (PROTOCOL.md §7.2 suggests about 3 s).
-    nonisolated(unsafe) public static var relayAfter: TimeInterval = 3
+    /// too (PROTOCOL.md §7.2).
+    nonisolated(unsafe) public static var relayAfter: TimeInterval = 5
     /// Skips the punch, as if it failed (tests of the relay).
     nonisolated(unsafe) public static var punchDisabled = false
 
