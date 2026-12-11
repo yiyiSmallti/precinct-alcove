@@ -56,6 +56,8 @@ var Catalog = []Agent{
 		Manager: NPM, Package: "@openai/codex", Prompt: []string{"%s"}, Windows: true},
 	{ID: "gemini", Title: "Gemini CLI", Vendor: "Google", Home: "https://github.com/google-gemini/gemini-cli",
 		Manager: NPM, Package: "@google/gemini-cli", Prompt: []string{"-i", "%s"}, Windows: true},
+	{ID: "agy", Title: "Antigravity CLI", Vendor: "Google", Home: "https://antigravity.google",
+		Manager: Script, Package: "https://antigravity.google/cli/install.sh", Prompt: []string{"-i", "%s"}},
 	{ID: "qwen", Title: "Qwen Code", Vendor: "Alibaba", Home: "https://github.com/QwenLM/qwen-code",
 		Manager: NPM, Package: "@qwen-code/qwen-code", Prompt: []string{"-i", "%s"}, Windows: true},
 	{ID: "copilot", Title: "GitHub Copilot CLI", Vendor: "GitHub", Home: "https://github.com/github/copilot-cli",
