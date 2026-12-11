@@ -1,1 +1,0 @@
-- 新增：自动把本机识别到的本地 Agent（如 Claude Code、Codex、Gemini CLI、OpenCode 等）直接加为侧栏 Bot 联系人并显示对应图标，移动端同步获取这些联系人并支持直接对话。
