@@ -153,7 +153,7 @@ func approvalLong(c *ui.Context, pal *palette, cmd string, txt ui.Element) bool 
 		// column on a window this wide, less the sidebar, the side panel and
 		// the padding the card and the box take.
 		w, _ := c.Size()
-		usable = max(160, min(660, w-2*gutter-sideW-homePanelW-2*32-2*16-2*12-24))
+		usable = max(160, min(660, w-2*gutter-sideW-sidePanelW-2*32-2*16-2*12-24))
 	}
 	n := 0
 	for _, line := range lines {

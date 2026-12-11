@@ -78,13 +78,15 @@ struct ConversationItemView: View {
     var item: ConversationItem
     var agent: String
     var phase: IndexMark.Phase
+    /// What the turn waits on you for, beside its header while it waits.
+    var waitText = "等你确认"
     /// The reply that closes a finished turn carries its actions.
     var actions = false
 
     var body: some View {
         switch item {
         case .header:
-            AgentHeader(name: agent, phase: phase)
+            AgentHeader(name: agent, phase: phase, waitText: waitText)
         case .steps(let rows):
             StepsBlock(rows: rows)
         case .row(let row):
@@ -135,13 +137,14 @@ private struct AgentHeader: View {
     @Environment(\.chatAgent) private var chatAgent
     var name: String
     var phase: IndexMark.Phase
+    var waitText: String
 
     var body: some View {
         HStack(spacing: 4) {
             AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 22)
             Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
             if phase == .waiting {
-                Text("等你确认").font(.caption).foregroundStyle(Pc.wait)
+                Text(waitText).font(.caption).foregroundStyle(Pc.wait)
             }
         }
         .padding(.top, 4)

@@ -29,10 +29,10 @@ import XCTest
 ///     picked does not show on it.
 /// 11. The conversation's mode button does not show the task's mode, or
 ///     完全放行 takes effect without asking once more.
-/// 12. A mode picked in the conversation does not show at its head.
+/// 12. A mode picked in the conversation does not show on its info sheet.
 /// 13. A plan from plan mode does not reach the phone as a question, shows
 ///     as raw Markdown, or approved does not switch the mode: no line in
-///     the conversation, the head still says 计划模式.
+///     the conversation, the info sheet still says 计划模式.
 ///
 /// Inputs come from the Go harness through TEST_RUNNER_ environment
 /// variables; screenshots and observed.json go to ALCOVE_UI_OUT.
@@ -135,7 +135,7 @@ final class PairAndApproveUITests: XCTestCase {
         shot("6-follow-up")
 
         // 5b. The conversation's mode, on its page under the header:
-        // 完全放行 asks once more (cancelled here); 计划模式 shows at its head.
+        // 完全放行 asks once more (cancelled here); 计划模式 stays on it.
         element("conversation-header").tap()
         let modeButton = element("mode-button")
         XCTAssertTrue(modeButton.waitForExistence(timeout: 15), "会话信息里没有权限")
@@ -167,15 +167,14 @@ final class PairAndApproveUITests: XCTestCase {
         app.buttons["计划模式"].firstMatch.tap()
         XCTAssertTrue(modeButton.waitForLabel(containing: "计划模式", timeout: 10), "改成计划模式没生效：\(modeButton.label)")
         element("info-done").tap()
-        let head = element("task-mode")
-        // The head is the transcript's first row: once the replies push it
-        // out of view it is not built (a lazy stack), so scroll back to it.
-        let transcriptView = app.scrollViews["transcript"].firstMatch
-        func scrollToHead() {
-            for _ in 0..<10 where !head.exists { transcriptView.swipeDown() }
+        // Reopened, the sheet still names the mode picked.
+        func modeOnSheet(_ name: String) -> Bool {
+            element("conversation-header").tap()
+            let ok = modeButton.waitForExistence(timeout: 15) && modeButton.waitForLabel(containing: name, timeout: 30)
+            element("info-done").tap()
+            return ok
         }
-        scrollToHead()
-        XCTAssertTrue(head.waitForExistence(timeout: 15) && head.waitForLabel(containing: "计划模式", timeout: 15), "对话开头没显示计划模式")
+        XCTAssertTrue(modeOnSheet("计划模式"), "会话信息里没显示计划模式：\(modeButton.label)")
         shot("6c-plan-mode")
 
         // 5c. In plan mode the plan comes as a question; approved, the
@@ -197,8 +196,7 @@ final class PairAndApproveUITests: XCTestCase {
         XCTAssertTrue(switched.waitForExistence(timeout: 60), "批准后对话里没有切换的一行")
         observed["modeSwitchLine"] = switched.label
         shot("6e-plan-approved")
-        scrollToHead()
-        XCTAssertTrue(head.waitForLabel(containing: "自动接受编辑", timeout: 30), "批准后对话开头没跟着变：\(head.label)")
+        XCTAssertTrue(modeOnSheet("自动接受编辑"), "批准后会话信息里的模式没跟着变：\(modeButton.label)")
         observed["modeAfterPlan"] = "accept-edits"
 
         // 5d. 待办 lists the conversation among what ended or runs; 消息

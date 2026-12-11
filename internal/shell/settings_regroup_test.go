@@ -264,14 +264,14 @@ func TestSettingsCustomSaveOnce(t *testing.T) {
 	s.form.label, s.form.baseURL, s.form.model = "公司网关", srv.URL+"/v1", "qwen3-coder"
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("保存"); err != nil {
-		t.Fatal(err)
+	// A double click lands twice on the same spot: once the first starts
+	// the save, the button no longer reads 保存, so aim at where it was.
+	r, ok := tt.Find("保存")
+	if !ok {
+		t.Fatalf("no 保存; texts: %v", tt.Texts())
 	}
-	// The save runs off the UI thread and may already be done, the form
-	// closed with it; only an open form must still show 保存 to click.
-	if err := tt.Click("保存"); err != nil && tt.HasText("连接 自定义（兼容接口）") {
-		t.Fatal(err)
-	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	until(t, tt, s, func() bool { return len(s.creds) == 1 })
 	time.Sleep(200 * time.Millisecond)
 	tt.Frame()
