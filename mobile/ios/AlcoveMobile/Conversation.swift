@@ -92,8 +92,6 @@ private struct Conversation: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     LinkStatus(onRepair: onRepair)
-                    ConversationIntro(workspace: transcript.workspaceID, session: transcript.sessionID, agent: agent, isTerminal: isTerminal)
-                        .padding(.bottom, 6)
                     if transcript.loading, transcript.rows.isEmpty {
                         Spinner(size: 22).frame(maxWidth: .infinity).padding(.top, 40)
                     }
@@ -109,7 +107,8 @@ private struct Conversation: View {
                             .frame(maxWidth: .infinity).padding(.top, 40)
                     }
                     ForEach(items) { item in
-                        ConversationItemView(item: item, agent: agent, phase: item.id == lastHeader ? phase : .done, actions: {
+                        ConversationItemView(item: item, agent: agent, phase: item.id == lastHeader ? phase : .done,
+                                             waitText: !approvals.isEmpty ? "等你确认" : !questions.isEmpty ? "等你回答" : "等你按键", actions: {
                             if case .row(let r) = item { return ends.contains(r.id) }
                             return false
                         }())
@@ -167,7 +166,7 @@ private struct Conversation: View {
                         ApprovalCard(approval: a, showTask: false)
                     }
                     ForEach(questions) { q in
-                        QuestionCard(question: q) { answering = q }
+                        QuestionCard(question: q, showPlace: false) { answering = q }
                     }
                     Color.clear.frame(height: 1).id("bottom")
                         .onAppear { atBottom = true }
@@ -225,82 +224,6 @@ private struct Conversation: View {
     private func tailKey(_ pending: Int) -> [Int] {
         let last = transcript.rows.last
         return [transcript.rows.count, last?.text.count ?? 0, last?.output.count ?? 0, last?.done == true ? 1 : 0, pending]
-    }
-}
-
-/// The head of a conversation: where it runs, its title, and when it began.
-private struct ConversationIntro: View {
-    @Environment(AppModel.self) private var model
-    var workspace: String
-    var session: String
-    var agent: String
-    var isTerminal = false
-
-    var body: some View {
-        let t = model.task(workspace, session)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                if workspace == model.scratchID {
-                    Image(systemName: "house").font(.system(size: 11, weight: .semibold)).foregroundStyle(Pc.ink2)
-                        .frame(width: 22, height: 22)
-                        .background(Pc.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                } else {
-                    WorkspaceAvatar(name: model.place(workspace), size: 22)
-                }
-                Text(model.place(workspace)).font(.footnote.weight(.medium)).foregroundStyle(Pc.ink2)
-                if isTerminal {
-                    HStack(spacing: 3) {
-                        Image(systemName: "terminal").font(.system(size: 10, weight: .semibold))
-                        Text("终端会话")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(Pc.ink3)
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
-                    .background(Pc.btn, in: Capsule())
-                }
-                // The task's mode when it is not the usual one, as the
-                // desktop's top bar says it.
-                if let t, !isTerminal, Permission.norm(t.permission) != Permission.workspace {
-                    let cur = Permission.norm(t.permission)
-                    HStack(spacing: 3) {
-                        Image(systemName: Permission.icon(cur)).font(.system(size: 10, weight: .semibold))
-                        Text(Permission.label(cur))
-                    }
-                    .font(.caption)
-                    .foregroundStyle(cur == Permission.full ? Pc.danger : Pc.ink3)
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
-                    .background(Pc.btn, in: Capsule())
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("task-mode")
-                }
-                if let b = t?.worktree?.branch, !b.isEmpty {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold))
-                        Text(b).lineLimit(1)
-                    }
-                    .font(.caption.monospaced())
-                    .foregroundStyle(Pc.ink3)
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
-                    .background(Pc.btn, in: Capsule())
-                }
-            }
-            Text(t.map { $0.title.isEmpty ? "新会话" : $0.title } ?? "新会话")
-                .font(.system(size: 22, weight: .semibold, design: .serif))
-                .foregroundStyle(Pc.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Text([agent, t?.createdAt.map { When.day($0) + " 开始" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption)
-                .foregroundStyle(Pc.ink3)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 14)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -586,9 +509,9 @@ struct ModeChip: View {
     }
 }
 
-/// The same for the conversation followed, as a round button beside its
-/// one-line composer; an Index session running takes it from its next
-/// tool call.
+/// The same for the conversation followed, on its info sheet, naming the
+/// tier it is in; an Index session running takes it from its next tool
+/// call.
 struct ModeButton: View {
     @Environment(AppModel.self) private var model
     var workspace: String
@@ -596,16 +519,11 @@ struct ModeButton: View {
 
     var body: some View {
         let cur = Permission.norm(task.permission)
-        let full = cur == Permission.full
         ModeMenu(current: cur, options: Permission.options(index: task.isIndex), defaultTier: model.defaultPermission) { t in
             UISelectionFeedbackGenerator().selectionChanged()
             Task { await model.setPermission(workspace: workspace, task: task.id, to: t) }
         } face: {
-            Image(systemName: Permission.icon(cur))
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(full ? Pc.danger : Pc.ink2)
-                .frame(width: 34, height: 34)
-                .background(full ? Pc.danger.opacity(0.12) : Pc.btn, in: Circle())
+            ChipLabel(icon: Permission.icon(cur), text: Permission.label(cur), danger: cur == Permission.full)
         }
         .disabled(!model.canTune)
         .accessibilityLabel("权限：\(Permission.label(cur))")
