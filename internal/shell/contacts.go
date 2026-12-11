@@ -40,6 +40,9 @@ type botsState struct {
 	// loading is set while a read is under way, so frames do not pile them
 	// up; again asks for one more once it ends.
 	loading, again bool
+	// startingNewBot is set while newBot is reading Loom's conversation from
+	// disk before deciding whether to send newBotWords.
+	startingNewBot bool
 	// marking is set while a conversation is being marked read, by page.
 	marking map[string]bool
 	// drafts are the add-contact pages of bots Loom made, waiting on the
@@ -392,7 +395,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 				})
 			})
 			ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
+				ui.Column(c).Width(cardMaxW).MaxWidthPercent(100).Gap(8).Children(func() {
 					if ch.err != "" {
 						ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
 					}
@@ -529,7 +532,7 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 		ch.modelChip = false
 	}
 	ui.PopoverBase(c, row, &ch.modelRail, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(row, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(8, 0, 0, 0).Width(312).Padding(8))
+		floatSurface(c, pal, panel.AttachTo(row, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(4, 0, 0, 0).Width(312).Padding(4))
 		s.botModelPanel(c, pal, ct, ch, cur, curModel, !picked, s.defaultModelName())
 	})
 }
@@ -908,6 +911,18 @@ func (s *Shell) maker() (app.Contact, bool) {
 // newBotWords start Loom's interview from the sidebar's 新建 bot.
 const newBotWords = "我想做一个新的 bot。"
 
+// needsNewBotPrompt reports whether clicking 新 bot should send newBotWords:
+// only on an empty conversation or after the previous draft was confirmed or
+// declined. Otherwise Loom is still in the middle of a conversation (waiting
+// to reply, or waiting on the owner's answer) and is just shown.
+func needsNewBotPrompt(conv bots.Conversation) bool {
+	if len(conv.Messages) == 0 {
+		return true
+	}
+	last := conv.Messages[len(conv.Messages)-1]
+	return strings.HasPrefix(last.ID, "added-") || strings.HasPrefix(last.ID, "declined-")
+}
+
 // newBot opens Loom's conversation and starts making a bot: the owner's
 // first line goes to Loom, which interviews them from there. A
 // conversation Loom is still in the middle of is just shown.
@@ -928,13 +943,42 @@ func (s *Shell) newBot() {
 		ch = &botChat{busy: map[string]bool{}}
 		s.bots.chats[page] = ch
 	}
-	if conv, ok := s.bots.convs[page]; ok && len(conv.Messages) > 0 {
-		last := conv.Messages[len(conv.Messages)-1]
-		if last.From == "me" && last.Text == newBotWords && time.Since(last.TS) < time.Minute {
-			return // just asked
-		}
+	if ch.sending || s.liveDraft(ct) != nil || len(s.bots.drafts) > 0 {
+		return
 	}
-	s.sendBot(ct, ch, newBotWords)
+	if conv, ok := s.bots.convs[page]; ok {
+		if needsNewBotPrompt(conv) {
+			s.sendBot(ct, ch, newBotWords)
+		}
+		return
+	}
+	if s.App == nil {
+		s.sendBot(ct, ch, newBotWords)
+		return
+	}
+	if s.bots.startingNewBot {
+		return
+	}
+	s.bots.startingNewBot = true
+	go func() {
+		conv, err := s.App.BotConversation(ct.Home, ct.ID)
+		s.post(func() {
+			s.bots.startingNewBot = false
+			if err != nil {
+				return
+			}
+			if s.bots.convs == nil {
+				s.bots.convs = map[string]bots.Conversation{}
+			}
+			s.bots.convs[page] = conv
+			if ch.sending || s.liveDraft(ct) != nil || len(s.bots.drafts) > 0 {
+				return
+			}
+			if needsNewBotPrompt(conv) {
+				s.sendBot(ct, ch, newBotWords)
+			}
+		})
+	}()
 }
 
 // draftPage is the add-contact page of a bot Loom made (ADR 0012 design
