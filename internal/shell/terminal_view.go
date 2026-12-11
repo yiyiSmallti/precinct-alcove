@@ -341,15 +341,14 @@ func (s *Shell) installCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 					codeBox(c, pal, cmd, true)
 				}
 				if program == termsess.Codex {
-					ui.Text(c, "也可以在「设置 › 运行时」里装 Codex 运行时插件，它会下载 Codex。").FontSize(12.5).TextColor(t.TextMuted)
+					ui.Text(c, "也可以在「设置 › Agent」里装 Codex 运行时插件，它会下载 Codex。").FontSize(12.5).TextColor(t.TextMuted)
 				}
 				ui.Row(c).Gap(8).Children(func() {
 					if cmd != "" && button(c, btnSecondary, "在终端里运行安装命令").Clicked() {
 						s.runInstall(v, tk, cmd)
 					}
-					if program == termsess.Codex && button(c, btnSecondary, "打开运行时设置").Clicked() {
-						s.page, s.prefs.tab = PageSettings, tabRuntimes
-						s.setSectionOpen("agents:runtimes", true)
+					if program == termsess.Codex && button(c, btnSecondary, "打开 Agent 设置").Clicked() {
+						s.page, s.prefs.tab = PageSettings, tabAgents
 					}
 					if button(c, btnSecondary, "重新检测").Clicked() && !ts.launching {
 						s.launchTerminal(v, tk, false, false, "")

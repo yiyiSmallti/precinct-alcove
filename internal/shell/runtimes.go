@@ -134,10 +134,13 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 }
 
 func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
+	t := c.Theme()
 	hint := ""
 	if pending := s.pendingRuntimePlugins(); len(pending) > 0 && !s.isRemote() {
 		hint = strings.Join(pending, "、") + " 的运行时就绪后才能选，见下方 Agent 列表"
 	}
+	hasTaskOverride := s.settings.DailyTaskRuntime != "" || s.settings.ScheduledTaskRuntime != ""
+	taskOpen := s.isSectionOpen("agents:task-defaults", hasTaskOverride)
 	settingsGroup(c, pal, "默认运行时", func() {
 		prefRow(c, pal, "新建会话", hint, func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
@@ -156,6 +159,62 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
+		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("任务与定时任务默认运行时")
+		if head.Hovered() {
+			head.Background(pal.hover)
+		}
+		head.Children(func() {
+			ui.Text(c, "任务与定时任务").FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
+			ui.Spacer(c)
+			if !taskOpen {
+				ui.Text(c, "跟随新建会话").FontSize(12).TextColor(pal.subtle).SingleLine()
+			}
+			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+			target := float32(0)
+			if !taskOpen {
+				target = -90
+			}
+			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+		})
+		if head.Clicked() {
+			s.setSectionOpen("agents:task-defaults", !taskOpen)
+		}
+		if taskOpen {
+			prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
+				opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话")
+				labels := make([]string, len(opts))
+				for i, o := range opts {
+					labels[i] = o.label
+				}
+				if ui.Select(c, &pick, labels).Label(s.agentName() + " 派的任务默认运行时").Width(220).Changed() {
+					for _, o := range opts {
+						if o.label == pick {
+							st := s.settings
+							st.DailyTaskRuntime = o.kind
+							s.saveSettings(st)
+							break
+						}
+					}
+				}
+			})
+			prefRow(c, pal, "定时任务", "", func() {
+				opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随日常任务")
+				labels := make([]string, len(opts))
+				for i, o := range opts {
+					labels[i] = o.label
+				}
+				if ui.Select(c, &pick, labels).Label("定时任务默认运行时").Width(220).Changed() {
+					for _, o := range opts {
+						if o.label == pick {
+							st := s.settings
+							st.ScheduledTaskRuntime = o.kind
+							s.saveSettings(st)
+							break
+						}
+					}
+				}
+			})
+		}
 	})
 }
 
@@ -167,42 +226,11 @@ func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
 	} else {
 		list = s.App.RunningRuntimes()
 	}
-	summary := fmt.Sprintf("运行中 %d", len(list))
-	s.collapsibleGroup(c, pal, "agents:runtimes", "任务默认运行时与运行中的运行时", summary, false, func() {
-		prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
-			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话（未设置时 Index）")
-			labels := make([]string, len(opts))
-			for i, o := range opts {
-				labels[i] = o.label
-			}
-			if ui.Select(c, &pick, labels).Label(s.agentName() + " 派的任务默认运行时").Width(220).Changed() {
-				for _, o := range opts {
-					if o.label == pick {
-						st := s.settings
-						st.DailyTaskRuntime = o.kind
-						s.saveSettings(st)
-						break
-					}
-				}
-			}
-		})
-		prefRow(c, pal, "定时任务", "", func() {
-			opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随日常任务")
-			labels := make([]string, len(opts))
-			for i, o := range opts {
-				labels[i] = o.label
-			}
-			if ui.Select(c, &pick, labels).Label("定时任务默认运行时").Width(220).Changed() {
-				for _, o := range opts {
-					if o.label == pick {
-						st := s.settings
-						st.ScheduledTaskRuntime = o.kind
-						s.saveSettings(st)
-						break
-					}
-				}
-			}
-		})
+	summary := "暂无"
+	if len(list) > 0 {
+		summary = fmt.Sprintf("%d 个运行中", len(list))
+	}
+	s.collapsibleGroup(c, pal, "agents:running", "运行中的运行时", summary, false, func() {
 		if len(list) == 0 {
 			ui.Text(c, "没有运行中的运行时").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		} else {

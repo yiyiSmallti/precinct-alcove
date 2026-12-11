@@ -9,7 +9,6 @@ agent_logos.go	1	ui.Text(c, letter).FontSize(size * 0.58).FontWeight(700).TextCo
 agents_view.go	1	ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 agents_view.go	1	ui.Column(c).Padding(0, 0, 0, 44).Gap(6).Children(func() {
 agents_view.go	1	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-agents_view.go	1	ui.Row(c).Padding(0, 0, 0, 44).Gap(10).AlignItems(ui.Center).Children(func() {
 agents_view.go	1	ui.Text(c, "暂无").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
 asks.go	1	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 automations_view.go	2	disabled := ui.Row(c).Height(btnS.h).Padding(0, 10).Gap(5).AlignItems(ui.Center).Radius(radM).

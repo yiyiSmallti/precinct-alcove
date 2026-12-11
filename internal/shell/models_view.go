@@ -795,11 +795,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			}
 		}
 		mn.Separator()
-		if mn.Item("运行时设置…").Chosen() {
-			s.page, s.prefs.tab = PageSettings, tabAgents
-			s.setSectionOpen("agents:runtimes", true)
-		}
-		if !s.isRemote() && mn.Item("管理 Agent…").Chosen() {
+		if mn.Item("Agent 与运行时设置…").Chosen() {
 			s.page, s.prefs.tab = PageSettings, tabAgents
 		}
 	})
