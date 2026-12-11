@@ -11,6 +11,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The task page (structure v2, multi-bot): the head filters — by state, by
@@ -57,6 +58,10 @@ type taskRow struct {
 	tokens  int
 	updated string
 	group   int
+	// A terminal session runs no executor: its row says which program it is
+	// and the state it rests in, rather than the bot that has it.
+	term    bool
+	program string
 	// v and tk are a session's own: its preview and its input draw on them.
 	// card body is a bot's card's note.
 	body string
@@ -101,7 +106,7 @@ func (s *Shell) taskRows() []taskRow {
 			botName: idxName(s, idx),
 			face:    func(c *ui.Context, size float32) { s.botFace(c, idx, size) },
 			mark:    m, state: word, tokens: taskTokens(tk), updated: when(row.updated),
-			group: groupOf(m), v: v, tk: tk,
+			group: groupOf(m), term: row.term, program: row.program, v: v, tk: tk,
 			open: func() {
 				if v := s.view(ws); v != nil {
 					s.openTask(v, id)
@@ -215,7 +220,11 @@ func (s *Shell) filterTaskRows(rows []taskRow) []taskRow {
 	q := strings.ToLower(strings.TrimSpace(s.boardSearch))
 	var out []taskRow
 	for _, r := range rows {
-		if s.panelFilter != "" && taskGroups[r.group].key != s.panelFilter {
+		if s.panelFilter == panelFilterTerminal {
+			if !r.term {
+				continue
+			}
+		} else if s.panelFilter != "" && taskGroups[r.group].key != s.panelFilter {
 			continue
 		}
 		if s.botFilter != "" && r.botKey() != s.botFilter {
@@ -245,11 +254,20 @@ func (r taskRow) botKey() string {
 
 // taskStateFilters are the state filter's chips, each with its count.
 func (s *Shell) taskStateFilters(c *ui.Context, pal *palette, rows []taskRow) {
-	for _, d := range []struct{ key, label string }{{"", "全部"}, {"run", "进行中"}, {"wait", "等你"}, {"stuck", "卡住"}} {
+	for _, d := range []struct{ key, label string }{
+		{"", "全部"}, {"run", "进行中"}, {"wait", "等你"}, {"stuck", "卡住"}, {panelFilterTerminal, "终端会话"},
+	} {
 		d := d
 		n := 0
 		for _, r := range rows {
-			if d.key == "" || taskGroups[r.group].key == d.key {
+			switch {
+			case d.key == "":
+				n++
+			case d.key == panelFilterTerminal:
+				if r.term {
+					n++
+				}
+			case taskGroups[r.group].key == d.key:
 				n++
 			}
 		}
@@ -389,12 +407,18 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 		if r.tokens > 0 {
 			ui.Text(c, tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0)
 		}
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if r.face != nil {
-				r.face(c, 16)
-			}
-			ui.Text(c, r.botName).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-		})
+		if r.term {
+			// A terminal session has no executor: it says which program it
+			// is, as the task page always has.
+			ui.Text(c, "终端会话 · "+termsess.Title(r.program)).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
+		} else {
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if r.face != nil {
+					r.face(c, 16)
+				}
+				ui.Text(c, r.botName).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			})
+		}
 		if r.updated != "" {
 			ui.Text(c, r.updated).FontSize(11).TextColor(pal.subtle).Shrink(0)
 		}
