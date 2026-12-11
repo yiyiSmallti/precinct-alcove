@@ -279,7 +279,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
 	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型服务", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
 	add(command{key: "settings-agents", icon: icGear, title: "设置 › Agent", sub: "检测、安装与卸载本机的编程 Agent", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
-	add(command{key: "settings-plugins", icon: icPuzzle, title: "插件市场", sub: "安装、更新和管理插件", run: s.openPlugins})
+	add(command{key: "settings-plugins", icon: icPuzzle, title: "设置 › 插件", run: func() { s.page, s.prefs.tab = PageSettings, tabPlugins; s.setSectionOpen("other:plugins", true) }})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID && v.current == "" {
 		label := "收起文件"

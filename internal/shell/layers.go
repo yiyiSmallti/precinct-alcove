@@ -184,8 +184,26 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 // layerSettings shows session-layer disk usage and cleanup controls in
 // 设置 › 通用 whenever at least one workspace has initialized layers.
 func (s *Shell) layerSettings(c *ui.Context, pal *palette) {
-	if s.App == nil || s.App.Layers == nil || s.isRemote() {
+	active := s.activeLayerViews()
+	if len(active) == 0 {
 		return
+	}
+	settingsGroup(c, pal, "会话层", func() {
+		s.renderLayerRows(c, pal, active)
+	})
+}
+
+func (s *Shell) layerRows(c *ui.Context, pal *palette) {
+	active := s.activeLayerViews()
+	if len(active) == 0 {
+		return
+	}
+	s.renderLayerRows(c, pal, active)
+}
+
+func (s *Shell) activeLayerViews() []*wsView {
+	if s.App == nil || s.App.Layers == nil || s.isRemote() {
+		return nil
 	}
 	var active []*wsView
 	for _, w := range s.projects() {
@@ -198,50 +216,49 @@ func (s *Shell) layerSettings(c *ui.Context, pal *palette) {
 			active = append(active, v)
 		}
 	}
-	if len(active) == 0 {
-		return
-	}
+	return active
+}
+
+func (s *Shell) renderLayerRows(c *ui.Context, pal *palette, active []*wsView) {
 	t := c.Theme()
-	settingsGroup(c, pal, "会话层", func() {
-		for _, v := range active {
-			prefRow(c, pal, v.ws.Name, "", func() {
-				ui.Column(c).Key("settings-layer:" + v.ws.ID).Gap(8).Grow(1).MinWidth(0).Children(func() {
-					label := "会话层占用 计算中…"
-					if v.layer.spaceLoaded {
-						label = "会话层占用 " + formatBytes(v.layer.space)
-					}
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, label).FontSize(13).FontFeatures("tnum")
-						switch {
-						case v.layer.compacting:
-							ui.Spinner(c).Size(12, 12)
-							ui.Text(c, "正在清理…").FontSize(12).TextColor(t.TextMuted)
-						case v.layer.confirm:
-							if button(c, btnDanger, "确认清理").Clicked() {
-								v.layer.confirm = false
-								s.compactLayers(v)
-							}
-							if button(c, btnSecondary, "取消").Clicked() {
-								v.layer.confirm = false
-							}
-						default:
-							if button(c, btnSecondary, "清理").Clicked() {
-								v.layer.confirm = true
-								v.layer.compactErr = ""
-								v.layer.compactNote = ""
-							}
+	for _, v := range active {
+		prefRow(c, pal, "会话层 · "+v.ws.Name, "", func() {
+			ui.Column(c).Key("settings-layer:" + v.ws.ID).Gap(8).Grow(1).MinWidth(0).Children(func() {
+				label := "会话层占用 计算中…"
+				if v.layer.spaceLoaded {
+					label = "会话层占用 " + formatBytes(v.layer.space)
+				}
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, label).FontSize(13).FontFeatures("tnum")
+					switch {
+					case v.layer.compacting:
+						ui.Spinner(c).Size(12, 12)
+						ui.Text(c, "正在清理…").FontSize(12).TextColor(t.TextMuted)
+					case v.layer.confirm:
+						if button(c, btnDanger, "确认清理").Clicked() {
+							v.layer.confirm = false
+							s.compactLayers(v)
 						}
-					})
-					if v.layer.compactNote != "" {
-						ui.Text(c, v.layer.compactNote).FontSize(12).TextColor(t.TextMuted)
-					}
-					if v.layer.compactErr != "" {
-						errorNote(c, v.layer.compactErr)
+						if button(c, btnSecondary, "取消").Clicked() {
+							v.layer.confirm = false
+						}
+					default:
+						if button(c, btnSecondary, "清理").Clicked() {
+							v.layer.confirm = true
+							v.layer.compactErr = ""
+							v.layer.compactNote = ""
+						}
 					}
 				})
+				if v.layer.compactNote != "" {
+					ui.Text(c, v.layer.compactNote).FontSize(12).TextColor(t.TextMuted)
+				}
+				if v.layer.compactErr != "" {
+					errorNote(c, v.layer.compactErr)
+				}
 			})
-		}
-	})
+		})
+	}
 }
 
 func (s *Shell) compactLayers(v *wsView) {

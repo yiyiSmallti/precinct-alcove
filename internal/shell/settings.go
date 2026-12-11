@@ -10,27 +10,31 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
-// The settings page: a directory on the left, grouped as Eta's settings are
-// (the executor and its models, the devices, the extensions, the window's
-// look and the general settings), and the chosen page on the right. The
-// pages themselves are unchanged: 外观, 模型服务, 运行时, Agent, 插件,
-// 通用, the agent's soul and 设备.
+// The settings page: a directory on the left, grouped, and the chosen page
+// on the right. The pages are main's: 外观, 模型, Agent (agents + runtimes),
+// 通用 (permissions, updates, background, plugins, the agent's identity,
+// advanced and diagnostics) and 设备.
 
 const (
-	sysMono     = "默认等宽字体"
-	tabLook     = 0
-	tabModel    = 1
-	tabRuntimes = 2
-	tabAgents   = 3
-	tabOther    = 4
-	tabSoul     = 5
-	tabDevices  = 6
+	sysMono    = "默认等宽字体"
+	tabLook    = 0
+	tabModel   = 1
+	tabAgents  = 2
+	tabOther   = 3
+	tabDevices = 4
+
+	// Legacy tab aliases kept for menu/command/test entry points after
+	// consolidating 8 tabs into 5.
+	tabRuntimes = tabAgents
+	tabPlugins  = tabOther
+	tabSoul     = tabOther
 )
 
 // prefsState is the settings page's own state.
 type prefsState struct {
 	tab        int
-	monos      []string // monospaced font families, once listed
+	open       map[string]bool // collapsible section open overrides, by key
+	monos      []string        // monospaced font families, once listed
 	listing    bool
 	codePick   string // the code font field's text
 	codeSet    string // what the field was last filled from
@@ -54,30 +58,43 @@ var zooms = []struct {
 }{{"小", 0.9}, {"标准", 1}, {"大", 1.1}, {"特大", 1.25}}
 
 func (s *Shell) settingsTabs() []struct{ label, about string } {
-	name := s.agentName()
 	return []struct{ label, about string }{
 		{"外观", ""},
 		{"模型服务", ""},
-		{"运行时", ""},
 		{"Agent", ""},
 		{"通用", ""},
-		{name, ""},
 		{"设备", ""},
 	}
 }
 
 // settingsNavGroup is one heading of the settings' left directory and the
-// tabs under it. A group whose pages do not exist is left out (the spec
-// asks for 权限与通知 and 更新, which live inside 通用 here).
+// pages under it. The pages are main's: runtimes live in Agent, and the
+// agent's identity and plugins live in 通用.
 type settingsNavGroup struct {
 	title string
 	tabs  []int
 }
 
 var settingsNavGroups = []settingsNavGroup{
-	{"执行者与模型", []int{tabAgents, tabModel, tabRuntimes, tabSoul}},
+	{"执行者与模型", []int{tabAgents, tabModel}},
 	{"设备", []int{tabDevices}},
 	{"外观与通用", []int{tabLook, tabOther}},
+}
+
+func (s *Shell) isSectionOpen(key string, def bool) bool {
+	if s.prefs.open != nil {
+		if v, ok := s.prefs.open[key]; ok {
+			return v
+		}
+	}
+	return def
+}
+
+func (s *Shell) setSectionOpen(key string, open bool) {
+	if s.prefs.open == nil {
+		s.prefs.open = map[string]bool{}
+	}
+	s.prefs.open[key] = open
 }
 
 func (s *Shell) settingsView(c *ui.Context, pal *palette) {
@@ -97,12 +114,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 					s.appearanceSettings(c, pal)
 				case tabModel:
 					s.modelSettings(c, pal)
-				case tabRuntimes:
-					s.runtimeSettings(c, pal)
 				case tabAgents:
-					s.agentSettings(c, pal)
-				case tabSoul:
-					s.soulSettings(c, pal)
+					s.agentsAndRuntimesSettings(c, pal)
 				case tabDevices:
 					s.devicesSettings(c, pal)
 				default:
@@ -174,10 +187,6 @@ func settingsTabIcon(tab int) *ui.SVG {
 		return icAgent
 	case tabModel:
 		return icCloud
-	case tabRuntimes:
-		return icTerminal
-	case tabSoul:
-		return icBulb
 	case tabDevices:
 		return icPanel
 	case tabLook:
@@ -191,8 +200,6 @@ func (s *Shell) settingsTabSummary(tab int) string {
 	switch tab {
 	case tabModel:
 		return fmt.Sprint(len(s.creds))
-	case tabRuntimes:
-		return fmt.Sprint(len(s.readyRuntimes()))
 	case tabAgents:
 		if s.agents.report != nil {
 			n := 0
@@ -300,17 +307,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
-	settingsGroup(c, pal, "文字", func() {
-		prefRow(c, pal, "代码字体", "", func() {
-			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
-				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, sysMono)
-			}
-			if fontField(c, &s.prefs.codePick, s.prefs.monos, "代码字体") {
-				ap.CodeFont = fromDefault(s.prefs.codePick, sysMono)
-				s.prefs.codeSet = ap.CodeFont
-				s.setAppearance(ap)
-			}
-		})
+	settingsGroup(c, pal, "显示", func() {
 		prefRow(c, pal, "界面大小", "", func() {
 			cur := 1
 			for i, z := range zooms {
@@ -330,19 +327,34 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				s.setAppearance(ap)
 			}
 		})
+	})
+
+	effortLabel := effortStyles[0].name
+	for _, st := range effortStyles {
+		if st.id == effortStyleOf(ap) {
+			effortLabel = st.name
+		}
+	}
+	lookSummary := orDefault(ap.CodeFont, sysMono) + " · 思考强度：" + effortLabel
+	s.collapsibleGroup(c, pal, "look:more", "字体与动效", lookSummary, false, func() {
+		prefRow(c, pal, "代码字体", "", func() {
+			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
+				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, sysMono)
+			}
+			if fontField(c, &s.prefs.codePick, s.prefs.monos, "代码字体") {
+				ap.CodeFont = fromDefault(s.prefs.codePick, sysMono)
+				s.prefs.codeSet = ap.CodeFont
+				s.setAppearance(ap)
+			}
+		})
 		prefRow(c, pal, "预览", "", func() {
 			well(c, pal).Gap(6).Padding(12, 14).Grow(1).Children(func() {
 				ui.Text(c, "汇总好了：第三季度收入 41.2 万，比上季度多 8%。")
 				ui.Text(c, "pandoc report/Q3.md -o ~/Desktop/Q3.docx").FontSize(12).Font(pal.mono).TextColor(t.TextMuted)
 			})
 		})
-	})
-
-	settingsGroup(c, pal, "思考强度", func() {
-		// The looks side by side and at work, wider than a row's control
-		// leaves room for.
 		ui.Column(c).Padding(14, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, "样式").FontSize(13)
+			ui.Text(c, "思考强度样式").FontSize(13)
 			ui.Row(c).Gap(12).Wrap().Children(func() {
 				cur := effortStyleOf(ap)
 				for _, st := range effortStyles {
@@ -402,6 +414,40 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 		cardBox(c, pal, cardPlain).Clip().Children(func() {
 			ui.Column(c).Margin(0, 0, -1, 0).Children(rows)
 		})
+	})
+}
+
+// collapsibleGroup is a setting card that stays collapsed into a single
+// summary row until clicked, keeping low-frequency options out of the way.
+func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summary string, defOpen bool, rows func()) {
+	open := s.isSectionOpen(key, defOpen)
+	cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip().Children(func() {
+		head := ui.Row(c).Key("fold:"+key).Padding(12, 16).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
+		if head.Hovered() {
+			head.Background(pal.hover)
+		}
+		if open {
+			head.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		}
+		head.Children(func() {
+			ui.Text(c, title).FontSize(13).FontWeight(600).Shrink(0)
+			ui.Spacer(c)
+			if !open && summary != "" {
+				ui.Text(c, summary).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+			}
+			arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+			target := float32(0)
+			if !open {
+				target = -90
+			}
+			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+		})
+		if head.Clicked() {
+			s.setSectionOpen(key, !open)
+		}
+		if open {
+			ui.Column(c).Margin(0, 0, -1, 0).Children(rows)
+		}
 	})
 }
 

@@ -121,19 +121,16 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}) {
 			s.page = PageSettings
 			if asking {
-				s.openPlugins()
+				s.prefs.tab = tabPlugins
+				s.setSectionOpen("other:plugins", true)
 			}
 		}
 	})
 }
 
-// underSettings reports whether the page shown is the plugin market, the
-// fallback plugin list, or a plugin's own page that the sidebar has no
-// entry of: one opened from the plugin market.
+// underSettings reports whether the page shown is a plugin's own page that
+// the sidebar has no entry of: one opened from the settings' 插件 tab.
 func (s *Shell) underSettings() bool {
-	if s.page == pagePlugins || strings.HasPrefix(s.page, pageView+marketPlugin+"#") {
-		return true
-	}
 	if !strings.HasPrefix(s.page, pagePlugin) {
 		return false
 	}

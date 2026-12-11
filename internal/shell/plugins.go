@@ -22,16 +22,15 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
-// Plugin pages (PRD 3.4, SPEC 3.2): the plugin market (openPlugins) with
-// the installed list and install card, one page per plugin with its
+// Plugin pages (PRD 3.4, SPEC 3.2): the installed plugins under 通用 ›
+// 插件 (openPlugins) with the install card, one page per plugin with its
 // declarative settings pages, a settings page of its own when a sidebar
 // item opens it ("view:<plugin>#<id>"), and the conversation view of each
 // plugin that holds inbox.
 const (
-	pagePlugin  = "plugin:"
-	pageInbox   = "inbox:"
-	pageView    = "view:"
-	pagePlugins = "plugins"
+	pagePlugin = "plugin:"
+	pageInbox  = "inbox:"
+	pageView   = "view:"
 	// marketPlugin ships with Alcove and carries the plugin market page.
 	marketPlugin = "@precinct/dovetail"
 )

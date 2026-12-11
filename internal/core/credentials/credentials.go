@@ -140,8 +140,16 @@ type Credential struct {
 	// the bundled catalog for this credential: a gateway can serve one
 	// model id at another capacity than the official service.
 	ReportedContext map[string]int `json:"reportedContext,omitempty"`
-	API             string         `json:"api,omitempty"` // a Custom endpoint's protocol
-	CreatedAt       time.Time      `json:"createdAt"`
+	// Efforts overrides the supported reasoning efforts for a model on this
+	// credential (empty slice means explicitly no effort control; missing key
+	// falls back to ReportedEfforts then the bundled catalog).
+	Efforts map[string][]string `json:"efforts,omitempty"`
+	// ReportedEfforts is the reasoning efforts the service last advertised
+	// in its model list, by exact model id (RemoteModels). Empty slice means
+	// the service explicitly reported no adjustable reasoning levels.
+	ReportedEfforts map[string][]string `json:"reportedEfforts,omitempty"`
+	API             string              `json:"api,omitempty"` // a Custom endpoint's protocol
+	CreatedAt       time.Time           `json:"createdAt"`
 }
 
 // Store keeps credential records in Path and keys in Secrets.
@@ -468,6 +476,38 @@ func (s *Store) SetContext(id, model string, tokens int) error {
 			all[i].Context[model] = tokens
 		} else {
 			delete(all[i].Context, model)
+		}
+		return fsutil.WriteJSON(s.Path, all, 0o600)
+	}
+	return fmt.Errorf("no credential %s", id)
+}
+
+// SetEfforts sets the user override for model's supported reasoning efforts on
+// credential id. When clear is true, the override is removed so automatic
+// detection (ReportedEfforts / catalog) applies again.
+func (s *Store) SetEfforts(id, model string, efforts []string, clear bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.load()
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		if all[i].ID != id {
+			continue
+		}
+		if clear {
+			delete(all[i].Efforts, model)
+			if len(all[i].Efforts) == 0 {
+				all[i].Efforts = nil
+			}
+		} else {
+			if all[i].Efforts == nil {
+				all[i].Efforts = map[string][]string{}
+			}
+			cp := make([]string, len(efforts))
+			copy(cp, efforts)
+			all[i].Efforts[model] = cp
 		}
 		return fsutil.WriteJSON(s.Path, all, 0o600)
 	}

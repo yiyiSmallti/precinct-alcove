@@ -193,6 +193,10 @@ func (m *Manager) handshakeSecretNow() []byte {
 	return m.accountSecretNow()
 }
 
+// GroupSecretReady reports whether the account has the secret the group
+// needs, so all that may be missing is the outside switch.
+func (m *Manager) GroupSecretReady() bool { return m.accountSecretNow() != nil }
+
 // GroupReady reports whether this device can use the account group: an
 // account bound with a trust passphrase, and the outside switch on.
 func (m *Manager) GroupReady() (ready bool, why string) {

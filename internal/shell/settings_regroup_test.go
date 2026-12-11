@@ -52,7 +52,7 @@ func TestSettingsDeepLinks(t *testing.T) {
 		text string
 	}{
 		{"settings-model", tabModel, "添加服务"},
-		{"settings-agents", tabAgents, "重新检测"},
+		{"settings-agents", tabAgents, "默认运行时"},
 	} {
 		s.mu.Lock()
 		var run func()
@@ -79,8 +79,7 @@ func TestSettingsDeepLinks(t *testing.T) {
 	}
 }
 
-// The old settings › 插件 entry opens the plugin market now, or the plugin
-// list when no market plugin is installed.
+// The old settings › 插件 entry opens 通用 with the plugins section open.
 func TestPluginsDeepLink(t *testing.T) {
 	s, tt := newShell(t)
 	until(t, tt, s, func() bool { return s.page == PageSettings })
@@ -100,30 +99,51 @@ func TestPluginsDeepLink(t *testing.T) {
 		t.Fatal("no settings-plugins command")
 	}
 	tt.Frame()
-	if s.page != pagePlugins {
-		t.Fatalf("settings-plugins opened %q, want the plugin list", s.page)
+	if s.page != PageSettings || s.prefs.tab != tabPlugins {
+		t.Fatalf("settings-plugins opened page %q tab %d", s.page, s.prefs.tab)
 	}
 	if !tt.HasText("从文件安装") {
-		t.Fatalf("plugin list not shown; texts: %v", tt.Texts())
+		t.Fatalf("plugin section not shown; texts: %v", tt.Texts())
 	}
 }
 
-// With the market installed, the plugin entry opens it, and the installed
-// plugins are managed there.
+// Best-effort: the installed plugins are managed under 通用 › 插件, which
+// openPlugins opens with the section shown.
 func TestPluginsOpenMarket(t *testing.T) {
 	s, tt := marketShell(t, "3 个插件")
 	s.mu.Lock()
 	s.openPlugins()
 	s.mu.Unlock()
 	tt.Frame()
-	if s.page != pageView+marketPlugin+"#market" {
-		t.Fatalf("openPlugins opened %q", s.page)
+	if s.page != PageSettings || s.prefs.tab != tabPlugins {
+		t.Fatalf("openPlugins opened page %q tab %d", s.page, s.prefs.tab)
 	}
-	for _, want := range []string{"已安装", "从文件安装"} {
-		if !tt.HasText(want) {
-			t.Errorf("market lacks %q; texts: %v", want, tt.Texts())
-		}
+	if !tt.HasText("从文件安装") {
+		t.Fatalf("plugin section not shown; texts: %v", tt.Texts())
 	}
+}
+
+// openAddService opens 添加服务 when it starts folded: it folds itself once a
+// service is connected, so a test with one connected has to open it again.
+func openAddService(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if tt.HasText("自定义（兼容接口）") {
+		return
+	}
+	if err := tt.Click("添加服务"); err != nil {
+		t.Fatalf("添加服务 does not open: %v", err)
+	}
+	tt.Frame()
+}
+
+// openCustomForm opens 添加服务, if folded, and picks the custom endpoint.
+func openCustomForm(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	openAddService(t, tt)
+	if err := tt.Click("自定义（兼容接口）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 }
 
 // Saving a custom service collapses its form, says it is connected, lists
@@ -146,10 +166,7 @@ func TestSettingsCustomSaveFeedback(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("自定义（兼容接口）"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	openCustomForm(t, tt)
 	s.mu.Lock()
 	s.form.label, s.form.baseURL, s.form.model = "公司网关", srv.URL+"/v1", "qwen3-coder"
 	s.mu.Unlock()
@@ -208,10 +225,7 @@ func TestSettingsCustomSaveError(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("自定义（兼容接口）"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	openCustomForm(t, tt)
 	s.mu.Lock()
 	s.form.label, s.form.baseURL, s.form.model = "坏网关", "not a url", "qwen3-coder"
 	s.mu.Unlock()
@@ -245,10 +259,7 @@ func TestSettingsCustomSaveOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("自定义（兼容接口）"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	openCustomForm(t, tt)
 	s.mu.Lock()
 	s.form.label, s.form.baseURL, s.form.model = "公司网关", srv.URL+"/v1", "qwen3-coder"
 	s.mu.Unlock()
@@ -393,10 +404,7 @@ func TestSettingsRegroupScreens(t *testing.T) {
 		}
 		tt.Frame()
 		shot(tt, "settings-groups", suffix)
-		if err := tt.Click("自定义（兼容接口）"); err != nil {
-			t.Fatal(err)
-		}
-		tt.Frame()
+		openCustomForm(t, tt)
 		s.mu.Lock()
 		s.form.label, s.form.baseURL, s.form.model = "公司网关", srv.URL+"/v1", "qwen3-coder"
 		s.mu.Unlock()

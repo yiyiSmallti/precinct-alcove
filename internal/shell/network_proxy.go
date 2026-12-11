@@ -12,6 +12,12 @@ type appProxyDraft struct {
 }
 
 func (s *Shell) networkProxySettings(c *ui.Context, pal *palette) {
+	settingsGroup(c, pal, "网络代理", func() {
+		s.networkProxyRows(c, pal)
+	})
+}
+
+func (s *Shell) networkProxyRows(c *ui.Context, pal *palette) {
 	d := &s.prefs.proxyDraft
 	if !d.loaded {
 		p := s.settings.NetworkProxy
@@ -26,35 +32,31 @@ func (s *Shell) networkProxySettings(c *ui.Context, pal *palette) {
 			d.mode = 2
 		}
 	}
-	settingsGroup(c, pal, "网络代理", func() {
-		prefRow(c, pal, "代理模式", "", func() {
+	prefRow(c, pal, "网络代理", "", func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Segmented(c, &d.mode, "跟随系统", "手动", "不用代理").Label("网络代理模式")
-		})
-		if d.mode == 1 {
-			prefRow(c, pal, "HTTP 代理", "", func() {
-				textField(c, pal, &d.url, btnM, true).Label("代理地址").Placeholder("http://127.0.0.1:7897").Grow(1)
-			})
-			prefRow(c, pal, "不走代理", "", func() {
-				textField(c, pal, &d.noProxy, btnM, true).Label("不走代理列表").Grow(1)
-			})
-		}
-		prefRow(c, pal, "保存", "", func() {
-			ui.Column(c).Gap(6).Children(func() {
-				if button(c, btnSecondary, "保存网络代理").Clicked() {
-					no := d.noProxy
-					p := netproxy.Settings{Mode: []string{"", "manual", "off"}[d.mode], URL: d.url, NoProxy: &no}
-					if err := p.Validate(); err != nil {
-						d.err = err.Error()
-					} else {
-						d.err = ""
-						s.settings.NetworkProxy = p
-						s.saveSettings(s.settings)
-					}
+			if button(c, btnSecondary, "保存网络代理").Clicked() {
+				no := d.noProxy
+				p := netproxy.Settings{Mode: []string{"", "manual", "off"}[d.mode], URL: d.url, NoProxy: &no}
+				if err := p.Validate(); err != nil {
+					d.err = err.Error()
+				} else {
+					d.err = ""
+					s.settings.NetworkProxy = p
+					s.saveSettings(s.settings)
 				}
-				if d.err != "" {
-					ui.Text(c, d.err).TextColor(c.Theme().Danger).FontSize(12)
-				}
-			})
+			}
 		})
 	})
+	if d.mode == 1 {
+		prefRow(c, pal, "HTTP 代理", "", func() {
+			textField(c, pal, &d.url, btnM, true).Label("代理地址").Placeholder("http://127.0.0.1:7897").Grow(1)
+		})
+		prefRow(c, pal, "不走代理", "", func() {
+			textField(c, pal, &d.noProxy, btnM, true).Label("不走代理列表").Grow(1)
+		})
+	}
+	if d.err != "" {
+		ui.Text(c, d.err).TextColor(c.Theme().Danger).FontSize(12).Padding(0, 16, 10)
+	}
 }
