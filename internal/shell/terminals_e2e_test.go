@@ -237,7 +237,11 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 		}
 	}
 
-	// ── 1. Claude Code from the sidebar's 「+」 ──────────────────────────
+	// ── 1. Claude Code from 任务's 「+」 ────────────────────────────────
+	// The sidebar lists no workspaces (IA v2): a new session starts from
+	// 任务, on the workspace new tasks go to.
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	must(tt.Click("新建"))
 	tt.Frame()
