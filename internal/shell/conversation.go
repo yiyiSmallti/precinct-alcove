@@ -472,7 +472,10 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, attach(send), attach(immediate), stop, func() {
 		s.attachControls(c, pal, input)
-		s.runControls(c, pal, v, tk)
+		// A task handed to a bot runs as the bot sets it, not on these.
+		if _, toBot := s.draftBot(v); tk != nil || !toBot {
+			s.runControls(c, pal, v, tk)
+		}
 	}, disabled)
 }
 

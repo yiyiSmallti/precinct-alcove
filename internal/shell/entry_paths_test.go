@@ -87,6 +87,11 @@ func TestNewTaskHandedToABot(t *testing.T) {
 	if !tt.HasText("描述一个任务，「Mason」会在「季度报告」里完成，越界前先问你。") {
 		t.Fatalf("the page does not say Mason takes it; texts: %v", tt.Texts())
 	}
+	// The runtime and permission chips are Index's; a bot's task runs as
+	// the bot sets it.
+	if tt.HasText("工作区内放行") || tt.HasText("独立副本") {
+		t.Fatalf("the runtime chips still show for Mason's task; texts: %v", tt.Texts())
+	}
 	shot("entry-new-task-mason")
 
 	if err := tt.Click("消息"); err != nil {
