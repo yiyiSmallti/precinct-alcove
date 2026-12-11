@@ -131,29 +131,34 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		}
 	})
 	for _, w := range s.projects() {
-		s.wsGroup(c, pal, w.ID, w.Name)
+		s.wsGroup(c, pal, w.ID, w.Name, icFolder)
 	}
 	if s.scratchID != "" {
-		s.wsGroup(c, pal, s.scratchID, "无文件夹")
+		s.wsGroup(c, pal, s.scratchID, "无文件夹", icChat)
 	}
 }
 
-// wsGroup is one workspace in the sidebar: its name, which folds it, and
-// its tasks, most recent first.
-func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string) {
+// sideTaskIndent is how far a project's tasks sit in from its head, so
+// their titles line up under the project's name, past its icon.
+const sideTaskIndent = 30
+
+// wsGroup is one workspace in the sidebar: its icon and name, which fold
+// it, and its tasks indented under it, most recent first.
+func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG) {
 	t := c.Theme()
 	v := s.view(id)
 	if v == nil {
 		return
 	}
 	folded := s.wsFolded[id]
-	head := ui.Row(c).Key("ws:"+id).Height(28).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(4).AlignItems(ui.Center).Radius(8).
+	head := ui.Row(c).Key("ws:"+id).Height(30).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
 	if head.Hovered() {
 		head.Background(pal.hover)
 	}
 	head.Children(func() {
-		ui.Text(c, name).FontSize(12).FontWeight(550).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
 		target := float32(0)
 		if folded {
@@ -176,7 +181,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string) {
 	}
 	tasks := ordered(v)
 	if len(tasks) == 0 {
-		ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8, 8)
+		ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8, 8, sideTaskIndent)
 		return
 	}
 	all := s.wsShowAll[id]
@@ -191,7 +196,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string) {
 		if all {
 			label = "收起"
 		}
-		r := ui.Row(c).Key("ws-more:"+id).Height(26).Padding(0, 8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label)
+		r := ui.Row(c).Key("ws-more:"+id).Height(26).Padding(0, 8, 0, sideTaskIndent).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label)
 		if r.Hovered() {
 			r.Background(pal.hover)
 		}
@@ -210,12 +215,12 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string) {
 func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	id := tk.meta.ID
 	if s.renamingWS == v.ws.ID && s.renamingID == id {
-		ui.Row(c).Key("task-rename:"+v.ws.ID+id).Padding(2, 4).Children(func() { s.taskRenameField(c, v, tk) })
+		ui.Row(c).Key("task-rename:"+v.ws.ID+id).Padding(2, 4, 2, sideTaskIndent-4).Children(func() { s.taskRenameField(c, v, tk) })
 		return
 	}
 	sel := s.page == pageWS+v.ws.ID && v.current == id
 	title := taskTitle(tk)
-	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
+	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8, 0, sideTaskIndent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
 	switch {
 	case sel:
