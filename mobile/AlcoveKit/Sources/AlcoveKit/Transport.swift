@@ -113,8 +113,11 @@ public final class NWStream: @unchecked Sendable {
     }
 
     /// Starts conn and waits until it is ready, failing after timeout. A
-    /// task cancelled meanwhile cancels the connection.
-    static func start(_ conn: NWConnection, name addr: String, timeout: TimeInterval) async throws -> NWStream {
+    /// task cancelled meanwhile cancels the connection. With failOnWaiting
+    /// false (QUIC hole punching), transient .waiting states (such as ICMP
+    /// port unreachable before the peer's probe opens its NAT) are waited
+    /// through until ready or timeout instead of cancelling immediately.
+    static func start(_ conn: NWConnection, name addr: String, timeout: TimeInterval, failOnWaiting: Bool = true) async throws -> NWStream {
         let stream = NWStream(conn: conn)
         let once = Once()
         try await withTaskCancellationHandler {
@@ -127,6 +130,7 @@ public final class NWStream: @unchecked Sendable {
                         once.run { cont.resume(throwing: AlcoveError.refused("无法连接 \(addr)：\(err.localizedDescription)")) }
                         conn.cancel()
                     case .waiting(let err):
+                        guard failOnWaiting else { break }
                         // Refused or unreachable: a direct address that does not
                         // answer now is skipped rather than retried.
                         once.run { cont.resume(throwing: AlcoveError.refused("无法连接 \(addr)：\(err.localizedDescription)")) }

@@ -1,0 +1,667 @@
+package shell
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
+)
+
+// 待处理 (IA v2): everything that waits on the user, listed on the left and
+// shown whole on the right, where it can be answered without leaving the
+// page. What waits is what waited before, one list: an approval to give, a
+// question to answer, a run that failed, a plugin's request, a bot waiting
+// to be added, a step that needs a terminal. The filters count the first
+// three; the rest are listed under 全部.
+
+// inboxListW is the room the list takes on the left.
+const inboxListW float32 = 360
+
+// inboxKind is what a thing on the page is.
+type inboxKind int
+
+const (
+	kindApproval inboxKind = iota // a step past the workspace's bounds
+	kindQuestion                  // the agent asks before going on
+	kindFail                      // a run that ended badly
+	kindAsk                       // a plugin asking to run a task
+	kindPanel                     // a plugin's task waiting to start or on a decision
+	kindTerm                      // a step that needs the user's terminal
+	kindDraft                     // a bot waiting to be added as a contact
+	kindCard                      // a plugin's card with buttons
+)
+
+// word is the kind's tag.
+func (k inboxKind) word() string {
+	switch k {
+	case kindApproval:
+		return "审批"
+	case kindQuestion:
+		return "提问"
+	case kindFail:
+		return "失败"
+	case kindAsk:
+		return "请求"
+	case kindPanel:
+		return "定夺"
+	case kindTerm:
+		return "终端"
+	case kindDraft:
+		return "加联系人"
+	}
+	return "通知"
+}
+
+// group is the filter the kind answers to: 审批, 提问, 失败, or "" for 全部 only.
+func (k inboxKind) group() string {
+	switch k {
+	case kindApproval:
+		return "approval"
+	case kindQuestion:
+		return "question"
+	case kindFail:
+		return "fail"
+	}
+	return ""
+}
+
+// tone is the kind's color.
+func (k inboxKind) tone(c *ui.Context, pal *palette) ui.Color {
+	switch k {
+	case kindApproval:
+		return pal.waiting
+	case kindQuestion:
+		return c.Theme().Accent
+	case kindFail:
+		return c.Theme().Danger
+	}
+	return pal.subtle
+}
+
+// inboxEntry is one thing on 待处理.
+type inboxEntry struct {
+	key   string
+	kind  inboxKind
+	face  func(c *ui.Context, size float32) // whose work it is
+	who   string                            // and its name: the bot, or the plugin
+	task  string                            // 工作区 · 任务
+	at    time.Time
+	title string
+	sum   string                            // a line of it, under the title in the list
+	open  func()                            // 打开任务, nil when there is nothing to open
+	body  func(c *ui.Context, pal *palette) // the preview
+	// reply, when the user can answer in a line instead of clicking: what
+	// is typed goes to the task as a message.
+	reply func(c *ui.Context, pal *palette)
+	slip  any // the approval or question it answers, for ⌘↵
+}
+
+// inboxCount is how many things wait on the user, for the sidebar.
+func (s *Shell) inboxCount() int { return len(s.inboxEntries()) }
+
+// inboxEntries is everything waiting on the user, the most pressing first:
+// approvals, questions, failed runs, then the rest.
+func (s *Shell) inboxEntries() []inboxEntry {
+	var approvals, questions, fails, rest []inboxEntry
+	s.eachWorkspace(func(v *wsView) {
+		for _, a := range v.approvals {
+			if !a.answered {
+				approvals = append(approvals, s.approvalEntry(v, a))
+			}
+		}
+		for _, q := range v.questions {
+			if !q.answered {
+				questions = append(questions, s.questionEntry(v, q))
+			}
+		}
+		for _, tk := range ordered(v) {
+			if e, ok := s.failEntry(v, tk); ok {
+				fails = append(fails, e)
+			}
+		}
+		for _, tk := range ordered(v) {
+			if tk.term == nil || !tk.term.needsTerminal {
+				continue
+			}
+			rest = append(rest, s.termEntry(v, tk))
+		}
+	})
+	for i := range s.waitingPanelList() {
+		rest = append(rest, s.panelEntry(i))
+	}
+	for i, ask := range s.taskAsks {
+		rest = append(rest, s.askEntry(ask, i))
+	}
+	for i := range s.bots.drafts {
+		rest = append(rest, s.draftEntry(i))
+	}
+	for _, wc := range s.waitingCards() {
+		rest = append(rest, s.cardEntry(wc))
+	}
+	out := make([]inboxEntry, 0, len(approvals)+len(questions)+len(fails)+len(rest))
+	out = append(out, approvals...)
+	out = append(out, questions...)
+	out = append(out, fails...)
+	return append(out, rest...)
+}
+
+// waitingPanelList is the panel's tasks that wait on the user.
+func (s *Shell) waitingPanelList() []app.PanelTask { return s.waitingPanel() }
+
+// inboxTask names where a request comes from: the workspace and the task,
+// and the subagent when one asked.
+func (s *Shell) inboxTask(v *wsView, sid string) string {
+	tk, agent, ok := v.owner(sid)
+	name := v.ws.Name
+	if ok {
+		name += " · " + taskTitle(tk)
+		if agent != nil {
+			name += " · 子代理 " + agentTask(*agent)
+		}
+	}
+	return name
+}
+
+// taskFace is the picture of whoever carries a task out: the user's own
+// agent when one runs it, Index's stone for her, else the executor's mark.
+func (s *Shell) taskFace(tk *taskView) func(c *ui.Context, size float32) {
+	if id := s.localAgent(tk); id != "" {
+		return func(c *ui.Context, size float32) { agentMark(c, id, size) }
+	}
+	if onIndex(tk) || tk == nil {
+		return func(c *ui.Context, size float32) { avatar(c, indexAvatar(), size) }
+	}
+	kind := tk.meta.RuntimeKind()
+	return func(c *ui.Context, size float32) { agentMark(c, kind, size) }
+}
+
+// taskWho is the name of whoever carries a task out, as its face is its
+// picture: the user's own agent, Index, or the executor.
+func (s *Shell) taskWho(tk *taskView) string {
+	if id := s.localAgent(tk); id != "" {
+		return termsess.Title(id)
+	}
+	if tk == nil || onIndex(tk) {
+		return s.agentName()
+	}
+	if title := s.runtimeTitle(tk.meta.RuntimeKind()); title != "" {
+		return title
+	}
+	return s.agentName()
+}
+
+// pluginFace is a plugin's picture beside what it asks.
+func (s *Shell) pluginFace(plugin string) func(c *ui.Context, size float32) {
+	return func(c *ui.Context, size float32) { s.speakerMark(c, plugin, size) }
+}
+
+// approvalEntry is a step waiting for the user's yes or no.
+func (s *Shell) approvalEntry(v *wsView, a *approval) inboxEntry {
+	reason := a.req.DisplayReason.Text(s.Lang)
+	if reason == "" {
+		reason = a.req.Reason
+	}
+	tk, _, _ := v.owner(a.req.SessionID)
+	var doing string
+	if tk != nil {
+		if call := tk.session.Call(a.req.CallID); call != nil {
+			doing = firstString(call.Args, "command", "cmd")
+			if doing == "" {
+				doing = toolSummary(call.Args)
+			}
+		}
+	}
+	sum := reason
+	if doing != "" {
+		sum = doing
+	}
+	e := inboxEntry{
+		key:   "ap:" + a.req.RequestID,
+		kind:  kindApproval,
+		face:  s.taskFace(tk),
+		who:   s.taskWho(tk),
+		task:  s.inboxTask(v, a.req.SessionID),
+		title: approvalTitle(a.req.ToolName, reason),
+		sum:   oneLine(sum),
+		slip:  a,
+		body:  func(c *ui.Context, pal *palette) { s.approvalCardPlain(c, pal, v, a) },
+	}
+	if tk != nil {
+		e.reply = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
+	}
+	if tk != nil {
+		e.at = tk.meta.UpdatedAt
+		// The executor and the branch, as the page said before: which model
+		// carries it out, and what it is changing.
+		e.task += s.waitingLabels(v, tk.meta.ID)
+		id := tk.meta.ID
+		e.open = func() { s.openTask(v, id) }
+	}
+	return e
+}
+
+// questionEntry is what the agent asks before going on.
+func (s *Shell) questionEntry(v *wsView, q *question) inboxEntry {
+	tk, _, _ := v.owner(q.req.SessionID)
+	title, sum := "想先问你", ""
+	if len(q.req.Questions) > 0 {
+		title = q.req.Questions[0].Question
+		sum = q.req.Questions[0].Detail
+		if sum == "" && len(q.req.Questions[0].Options) > 0 {
+			sum = q.req.Questions[0].Options[0].Label
+		}
+	}
+	e := inboxEntry{
+		key:   "q:" + q.req.RequestID,
+		kind:  kindQuestion,
+		face:  s.taskFace(tk),
+		who:   s.taskWho(tk),
+		task:  s.inboxTask(v, q.req.SessionID),
+		title: title,
+		sum:   oneLine(sum),
+		slip:  q,
+		body:  func(c *ui.Context, pal *palette) { s.questionCardPlain(c, pal, v, q) },
+	}
+	if tk != nil {
+		e.reply = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
+	}
+	if tk != nil {
+		e.at = tk.meta.UpdatedAt
+		e.task += s.waitingLabels(v, tk.meta.ID)
+		id := tk.meta.ID
+		e.open = func() { s.openTask(v, id) }
+	}
+	return e
+}
+
+// failEntry is a run that ended badly, until the user has seen it.
+func (s *Shell) failEntry(v *wsView, tk *taskView) (inboxEntry, bool) {
+	// A read-only task (an older session whose runtime is gone) is not a run
+	// that just failed: reinstall is its answer, not a line to the task.
+	if s.readOnly(tk) {
+		return inboxEntry{}, false
+	}
+	st, ok := s.statusOf(v, tk)
+	if !ok || st.mark != markFail {
+		return inboxEntry{}, false
+	}
+	key := "fail:" + v.ws.ID + "/" + tk.meta.ID
+	if s.inboxSeen[key] {
+		return inboxEntry{}, false
+	}
+	why := tk.err
+	if why == "" {
+		why = "这次运行出错了"
+	}
+	e := inboxEntry{
+		key:   key,
+		kind:  kindFail,
+		face:  s.taskFace(tk),
+		who:   s.taskWho(tk),
+		task:  v.ws.Name + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
+		at:    tk.meta.UpdatedAt,
+		title: taskTitle(tk),
+		sum:   oneLine(why),
+		open:  func() { s.openTask(v, tk.meta.ID) },
+		body:  func(c *ui.Context, pal *palette) { s.failBody(c, pal, tk, why) },
+		reply: func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, key) },
+	}
+	return e, true
+}
+
+// termEntry is a step that needs the user's own terminal.
+func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
+	why := tk.term.why
+	if why == "" {
+		why = "这一步要在终端里操作"
+	}
+	id := tk.meta.ID
+	return inboxEntry{
+		key:   "term:" + v.ws.ID + "/" + id,
+		kind:  kindTerm,
+		face:  s.taskFace(tk),
+		who:   s.taskWho(tk),
+		task:  v.ws.Name + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
+		at:    tk.meta.UpdatedAt,
+		title: "需要在终端里操作",
+		sum:   oneLine(why),
+		open:  func() { s.openTask(v, id) },
+		body: func(c *ui.Context, pal *palette) {
+			noteBar(c, pal, icTerminal, clip(why, 400), "去终端", func() {
+				s.openTask(v, id)
+				s.setTermView(v, tk, viewTerminal)
+			})
+		},
+	}
+}
+
+// panelEntry is a plugin's task waiting to start or on a decision.
+func (s *Shell) panelEntry(i int) inboxEntry {
+	panel := s.waitingPanel()
+	if i >= len(panel) {
+		return inboxEntry{key: fmt.Sprint("panel:", i), kind: kindPanel}
+	}
+	task := &panel[i]
+	kind := kindPanel
+	title := task.Title
+	sum := task.Detail
+	at := time.Time{}
+	return inboxEntry{
+		key:   "panel:" + task.Plugin + task.ID,
+		kind:  kind,
+		face:  s.pluginFace(task.Plugin),
+		who:   s.pluginTitle(task.Plugin),
+		task:  s.pluginTitle(task.Plugin),
+		at:    at,
+		title: title,
+		sum:   oneLine(sum),
+		body:  func(c *ui.Context, pal *palette) { s.waitingPanelRow(c, pal, task, true) },
+	}
+}
+
+// askEntry is a plugin asking to run a task in one of the user's workspaces.
+func (s *Shell) askEntry(ask *taskAsk, i int) inboxEntry {
+	return inboxEntry{
+		key:   fmt.Sprint("ask:", i, ask.plugin, ask.req.ID),
+		kind:  kindAsk,
+		face:  s.pluginFace(ask.plugin),
+		who:   s.pluginTitle(ask.plugin),
+		task:  s.pluginTitle(ask.plugin),
+		title: ask.req.Title,
+		sum:   oneLine(ask.req.Detail),
+		body: func(c *ui.Context, pal *palette) {
+			s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.plugin, ask.req.ID))
+		},
+	}
+}
+
+// draftEntry is a bot Loom made, waiting on the owner's yes.
+func (s *Shell) draftEntry(i int) inboxEntry {
+	if i >= len(s.bots.drafts) {
+		return inboxEntry{key: fmt.Sprint("draft:", i), kind: kindDraft}
+	}
+	pg := s.bots.drafts[i]
+	face := app.Contact{ID: pg.ID, Name: pg.Name, Avatar: pg.Avatar}
+	return inboxEntry{
+		key:   "draft:" + pg.Draft,
+		kind:  kindDraft,
+		face:  func(c *ui.Context, size float32) { s.botFace(c, face, size) },
+		who:   pg.Name,
+		task:  "造 bot",
+		title: "加为联系人：" + pg.Name,
+		sum:   oneLine(pg.Signature),
+		body:  func(c *ui.Context, pal *palette) { s.draftPage(c, pal, pg) },
+	}
+}
+
+// cardEntry is a plugin's card that still has buttons.
+func (s *Shell) cardEntry(wc waitingCard) inboxEntry {
+	title, sum := "等你点一下", ""
+	if wc.item.Card != nil {
+		title, sum = wc.item.Card.Title, wc.item.Card.Body
+	}
+	return inboxEntry{
+		key:   "card:" + wc.plugin + wc.item.ID,
+		kind:  kindCard,
+		face:  s.pluginFace(wc.plugin),
+		who:   s.pluginTitle(wc.plugin),
+		task:  s.pluginTitle(wc.plugin),
+		title: title,
+		sum:   oneLine(sum),
+		body: func(c *ui.Context, pal *palette) {
+			s.cardView(c, pal, wc.plugin, wc.item, "w:"+wc.plugin+wc.item.ID)
+		},
+	}
+}
+
+// inboxText is the line typed for one entry on the page, by its key.
+func (s *Shell) inboxText(key string) *string {
+	if s.inboxKeys == nil {
+		s.inboxKeys = map[string]*string{}
+	}
+	p := s.inboxKeys[key]
+	if p == nil {
+		text := ""
+		p = &text
+		s.inboxKeys[key] = p
+	}
+	return p
+}
+
+// inboxShown picks the entries a filter shows.
+func (s *Shell) inboxShown(items []inboxEntry) []inboxEntry {
+	if s.inboxFilter == "" {
+		return items
+	}
+	var out []inboxEntry
+	for _, e := range items {
+		if e.kind.group() == s.inboxFilter {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// selectedEntry is the entry the preview shows: the one chosen, else the
+// first of those a filter shows.
+func (s *Shell) selectedEntry(items []inboxEntry) (inboxEntry, bool) {
+	shown := s.inboxShown(items)
+	if len(shown) == 0 {
+		return inboxEntry{}, false
+	}
+	for _, e := range shown {
+		if e.key == s.inboxSel {
+			return e, true
+		}
+	}
+	return shown[0], true
+}
+
+// inboxSlip is the approval or question ⌘↵ answers on 待处理: the chosen
+// one's, else the first.
+func (s *Shell) inboxSlip() any {
+	items := s.inboxEntries()
+	if e, ok := s.selectedEntry(items); ok && e.slip != nil {
+		return e.slip
+	}
+	for _, e := range items {
+		if e.slip != nil {
+			return e.slip
+		}
+	}
+	return nil
+}
+
+// waitingView is 待处理.
+func (s *Shell) waitingView(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	items := s.inboxEntries()
+	n := len(items)
+	topBar(c, pal, func() {
+		ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
+		ui.Text(c, "待处理").FontSize(14).Bold()
+		ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+		ui.Spacer(c)
+	})
+	if n == 0 {
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			emptyState(c, icCheck, pal.done, "没有要你处理的事", "审批、提问和失败的运行都会到这里。", nil)
+		})
+		return
+	}
+	shown := s.inboxShown(items)
+	sel, ok := s.selectedEntry(items)
+	if !ok {
+		// A filter with nothing under it: the list says so.
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			emptyState(c, icInbox, pal.subtle, "这一类里没有事", "换一个筛选看看。", func() {
+				if button(c, btnSecondary, "看全部").Clicked() {
+					s.inboxFilter = ""
+				}
+			})
+		})
+		return
+	}
+	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+			s.inboxFilters(c, pal, items)
+			ui.Scroll(c).Grow(1).Children(func() {
+				ui.Column(c).Padding(6, 8, 14).Gap(2).Children(func() {
+					for _, e := range shown {
+						s.inboxRow(c, pal, e, e.key == sel.key)
+					}
+				})
+			})
+		})
+		s.inboxPreview(c, pal, sel)
+	})
+}
+
+// inboxFilters are the chips over the list: all, and the three kinds that
+// carry a number.
+func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
+	t := c.Theme()
+	count := func(group string) int {
+		if group == "" {
+			return len(items)
+		}
+		n := 0
+		for _, e := range items {
+			if e.kind.group() == group {
+				n++
+			}
+		}
+		return n
+	}
+	ui.Row(c).Padding(10, 8, 8).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+		for _, f := range []struct{ key, label string }{
+			{"", "全部"}, {"approval", "审批"}, {"question", "提问"}, {"fail", "失败"},
+		} {
+			label := f.label
+			if n := count(f.key); n > 0 && f.key != "" {
+				label = fmt.Sprintf("%s %d", f.label, n)
+			}
+			chip := chipButton(c, pal, "ib:"+f.key, label, s.inboxFilter == f.key)
+			chip.Children(func() { ui.Text(c, label).FontSize(12).TextColor(t.TextMuted) })
+			if chip.Clicked() {
+				s.inboxFilter = f.key
+				s.inboxSel = ""
+			}
+		}
+	})
+}
+
+// inboxRow is one thing in the list: whose work it is, what kind, where it
+// comes from, when, and what it is about.
+func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
+	t := c.Theme()
+	r := ui.Row(c).Key("ib:"+e.key).Padding(8, 9).Gap(9).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(e.title).Transition(fade)
+	switch {
+	case sel:
+		r.Background(pal.selected)
+	case r.Hovered():
+		r.Background(pal.hover)
+	}
+	r.Children(func() {
+		if e.face != nil {
+			e.face(c, 20)
+		}
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				markTag(c, pal, e.kind.tone(c, pal), e.kind.word())
+				ui.Text(c, e.task).FontSize(11).TextColor(pal.subtle).SingleLine().Grow(1).MinWidth(0)
+				if !e.at.IsZero() {
+					ui.Text(c, when(e.at)).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+				}
+			})
+			ui.Text(c, e.title).FontSize(13).FontWeight(550).SingleLine()
+			if e.sum != "" {
+				ui.Text(c, e.sum).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+			}
+		})
+	})
+	if r.Clicked() {
+		s.inboxSel = e.key
+	}
+}
+
+// inboxPreview is the chosen thing, whole, with its own buttons: answered
+// or refused here, or opened as its task.
+func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
+	t := c.Theme()
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		ui.Row(c).Height(44).Shrink(0).Padding(0, 12, 0, 20).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Text(c, e.task).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+			if e.open != nil {
+				if smallButton(c, btnSecondary, "打开任务").Clicked() {
+					e.open()
+				}
+			}
+		})
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(24, 32, 32).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(620).MaxWidthPercent(100).Gap(14).Children(func() {
+					// Whose work it is, what kind of thing it is, and when.
+					ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
+						if e.face != nil {
+							e.face(c, 24)
+						}
+						ui.Text(c, e.who).FontSize(13.5).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
+						markTag(c, pal, e.kind.tone(c, pal), e.kind.word())
+						ui.Spacer(c)
+						if !e.at.IsZero() {
+							ui.Text(c, when(e.at)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle)
+						}
+					})
+					if e.body != nil {
+						e.body(c, pal)
+					}
+					if e.reply != nil {
+						e.reply(c, pal)
+					}
+				})
+			})
+		})
+	})
+}
+
+// failBody is a failed run at large: what went wrong and how to get back to
+// it; the line to tell it what to do next is drawn under it.
+func (s *Shell) failBody(c *ui.Context, pal *palette, tk *taskView, why string) {
+	t := c.Theme()
+	cardBox(c, pal, cardPlain).Gap(10).Padding(16, 18).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			stateMark(c, pal, markFail)
+			ui.Text(c, tk.meta.Title).FontSize(14).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
+		})
+		ui.Text(c, clip(why, 800)).FontSize(13).TextColor(t.TextMuted).Selectable()
+		if s.inboxSeen == nil {
+			s.inboxSeen = map[string]bool{}
+		}
+		if smallButton(c, btnGhost, "知道了").Clicked() {
+			s.inboxSeen["fail:"+tk.meta.ID] = true
+		}
+	})
+}
+
+// opinionField is the line under a waiting item: what the user would rather
+// say than click. Enter sends it to the task as a message of theirs, and the
+// request stays where it is until it is answered.
+func (s *Shell) opinionField(c *ui.Context, pal *palette, v *wsView, tk *taskView, key string) {
+	draft := s.inboxText("opinion:" + key)
+	in := fieldLook(c, pal, ui.TextInput(c, draft), btnM, fieldRest).Label("一行意见").
+		Placeholder("或写一句意见，回车发回任务")
+	if !in.Submitted() {
+		return
+	}
+	text := strings.TrimSpace(*draft)
+	if text == "" {
+		return
+	}
+	*draft = ""
+	s.send(v, tk, text)
+}

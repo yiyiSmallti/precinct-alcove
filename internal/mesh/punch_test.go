@@ -428,3 +428,37 @@ func TestPunchFollowsSettings(t *testing.T) {
 		t.Errorf("switched off: %+v", st)
 	}
 }
+
+// A transient STUN failure must not be cached for natCacheFor, or retries
+// would keep advertising no public address.
+func TestNatProbeDoesNotCacheFailure(t *testing.T) {
+	s, err := openPunchSocket("127.0.0.1:0", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	// A dead UDP port: first probe times out (natBlocked).
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := pc.LocalAddr().String()
+	pc.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	mapped, _ := s.natProbe(ctx, dead)
+	cancel()
+	if mapped.IsValid() {
+		t.Fatalf("dead STUN returned %v", mapped)
+	}
+	// Now query a live STUN server immediately: it must not return the cached failure.
+	stun, err := signaltest.StartSTUN()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stun.Close()
+	mapped, _ = s.natProbe(context.Background(), stun.Addr)
+	if !mapped.IsValid() {
+		t.Fatalf("live STUN after failure was not probed (cached failure)")
+	}
+}
