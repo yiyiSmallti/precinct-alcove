@@ -267,6 +267,9 @@ func (s *Shell) commands() []command {
 	}
 	add(command{key: "waiting", icon: icInbox, title: "等你处理", sub: waiting, hint: keyHint("1", false), run: func() { s.page = PageWaiting }})
 	add(command{key: "tasks", icon: icList, title: "任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
+	if s.cloisterURL != "" {
+		add(command{key: "cloister", icon: icCloud, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
+	}
 	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
 	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型服务", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
 	add(command{key: "settings-agents", icon: icGear, title: "设置 › Agent", sub: "检测、安装与卸载本机的编程 Agent", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})

@@ -92,6 +92,11 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 				s.page = n.page
 			}
 		}
+		if s.cloisterURL != "" {
+			if navRow(c, pal, PageCloister, icCloud, "连廊", s.page == PageCloister) {
+				s.openCloisterPage()
+			}
+		}
 		s.moreGroup(c, pal)
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
