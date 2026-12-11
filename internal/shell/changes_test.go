@@ -62,21 +62,23 @@ func TestStepAndTaskLineCounts(t *testing.T) {
 		t.Errorf("the rail does not read 2 个文件 +6 −1; texts: %v", tt.Texts())
 	}
 
-	// The section counts each file on its own, twice-edited greet.go added
-	// up. (The popover the title bar's 改动的文件 chip used to open is gone
-	// with the rail's 改动 section: the same list, with the same counts, and
-	// the chip keeps the task's total while the rail is folded away.)
+	// The column's menu says the same total, and its 改动 panel counts each
+	// file on its own, twice-edited greet.go added up.
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	for _, want := range []string{"greet.go", "+3 −1", "notes.md", "浏览全部文件"} {
 		if !tt.HasText(want) {
-			t.Errorf("the 改动 section does not show %q; texts: %v", want, tt.Texts())
+			t.Errorf("the 改动 panel does not show %q; texts: %v", want, tt.Texts())
 		}
 	}
 	s.mu.Lock()
-	s.panels.folded = true
+	s.sideOf(v).folded = true
 	s.mu.Unlock()
 	tt.Frame()
 	if !tt.HasText("改动的文件") || !tt.HasText("2 个文件 +6 −1") {
-		t.Errorf("the folded rail's chip does not sum the task up; texts: %v", tt.Texts())
+		t.Errorf("the folded column's chip does not sum the task up; texts: %v", tt.Texts())
 	}
 }
 
