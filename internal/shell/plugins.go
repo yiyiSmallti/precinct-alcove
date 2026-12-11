@@ -1044,7 +1044,7 @@ func (s *Shell) assistants() []navItem {
 // assistant whatever its package carries, the package's avatar for others.
 func (s *Shell) face(name string) *ui.Bitmap {
 	if name != "" && name == s.assistantPlugin() {
-		return indexAvatar()
+		return s.indexFace()
 	}
 	return s.avatars[name]
 }

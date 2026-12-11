@@ -319,12 +319,9 @@ func (s *Shell) indexPage() string {
 	return ""
 }
 
-// indexFace is her picture: her assistant plugin's, else her stone.
+// indexFace is her picture, unified with her bot contact across all views.
 func (s *Shell) indexFace() *ui.Bitmap {
-	if b := s.face(s.assistantPlugin()); b != nil {
-		return b
-	}
-	return indexAvatar()
+	return s.botAvatar(s.indexContact())
 }
 
 // openIndex opens her conversation: her own view when her assistant plugin

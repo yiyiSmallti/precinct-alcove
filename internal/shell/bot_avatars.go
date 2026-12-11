@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 )
 
@@ -33,6 +34,9 @@ func stoneBitmap(f stoneface.Face) *ui.Bitmap {
 func botFaceOf(ct app.Contact) stoneface.Face {
 	if f, ok := stoneface.Parse(ct.Avatar); ok {
 		return f
+	}
+	if ct.ID == bots.IndexID {
+		return stoneface.Index
 	}
 	return stoneface.ForID(ct.ID)
 }
