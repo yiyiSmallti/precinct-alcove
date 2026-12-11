@@ -150,7 +150,7 @@ func (s *Shell) mcpList(c *ui.Context, pal *palette) {
 		shown = append(shown, v)
 	}
 	ui.Column(c).Width(320).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Height(52).Padding(0, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(52).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icPuzzle).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "MCP").Bold().FontSize(14).Grow(1)
 			if smallButton(c, btnGhost, "粘贴 JSON").Clicked() {
@@ -160,7 +160,7 @@ func (s *Shell) mcpList(c *ui.Context, pal *palette) {
 				s.openMCPForm(nil)
 			}
 		})
-		ui.Row(c).Padding(10, 12, 8).Children(func() {
+		ui.Row(c).Padding(8, 12, 8).Children(func() {
 			ui.SearchField(c, &st.query).Label("搜索服务").Placeholder("搜索服务").Grow(1)
 		})
 		if st.err != "" {
@@ -168,14 +168,14 @@ func (s *Shell) mcpList(c *ui.Context, pal *palette) {
 			return
 		}
 		if st.loading && !st.loaded {
-			ui.Row(c).Padding(14, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(12, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
 				ui.Text(c, "正在读取服务…").FontSize(12.5).TextColor(t.TextMuted)
 			})
 			return
 		}
 		if len(shown) == 0 {
-			ui.Column(c).Padding(20, 16).Gap(6).Children(func() {
+			ui.Column(c).Padding(20, 16).Gap(4).Children(func() {
 				title := "还没有 MCP 服务"
 				if q != "" {
 					title = "没有找到「" + strings.TrimSpace(st.query) + "」"
@@ -186,7 +186,7 @@ func (s *Shell) mcpList(c *ui.Context, pal *palette) {
 			return
 		}
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(6, 8, 12).Gap(1).Children(func() {
+			ui.Column(c).Padding(4, 8, 12).Gap(1).Children(func() {
 				group := "\x00"
 				for _, v := range shown {
 					g := "我添加的"
@@ -224,7 +224,7 @@ func (s *Shell) mcpRow(c *ui.Context, pal *palette, v app.MCPServer, sel bool) b
 	st := &s.mcp
 	key := mcpServerKey(v)
 	res, tried := st.results[key]
-	r := ui.Row(c).Key("mcp:"+key).Height(46).Padding(6, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label(v.Name).Transition(fade)
+	r := ui.Row(c).Key("mcp:"+key).Height(46).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label(v.Name).Transition(fade)
 	if sel {
 		r.Background(pal.selected)
 	} else if r.Hovered() {
@@ -246,7 +246,7 @@ func (s *Shell) mcpRow(c *ui.Context, pal *palette, v app.MCPServer, sel bool) b
 			}
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, v.Name).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if v.Plugin != "" {
 					tag(c, pal, "只读")
@@ -317,7 +317,7 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(20, 24, 40).MaxWidth(760).Gap(16).Children(func() {
 				// How it went the last time it was tried.
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					switch {
 					case st.testing[mcpServerKey(*v)]:
 						ui.Spinner(c)
@@ -364,18 +364,18 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 				})
 				settingsGroup(c, pal, mcpToolsTitle(*v, res, tried, st.testing[mcpServerKey(*v)]), func() {
 					if !tried || !res.OK || len(res.Tools) == 0 {
-						ui.Row(c).Padding(14, 16).Children(func() {
+						ui.Row(c).Padding(12, 16).Children(func() {
 							ui.Text(c, "测试连接后这里列出这个服务给任务的工具。").FontSize(12.5).TextColor(t.TextMuted)
 						})
 						return
 					}
-					ui.Row(c).Padding(12, 16).Gap(6).Wrap().Children(func() {
+					ui.Row(c).Padding(12, 16).Gap(4).Wrap().Children(func() {
 						for i, name := range res.Tools {
 							if i >= 20 {
 								ui.Text(c, fmt.Sprintf("另 %d 个", len(res.Tools)-i)).FontSize(11.5).TextColor(pal.subtle)
 								break
 							}
-							ui.Text(c, name).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Padding(2, 7).Radius(radS).Border(1, pal.hairline)
+							ui.Text(c, name).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Padding(2, 8).Radius(radS).Border(1, pal.hairline)
 						}
 					})
 				})
@@ -437,8 +437,8 @@ func (s *Shell) mcpHeader(c *ui.Context, pal *palette, v app.MCPServer) {
 	if v.Plugin != "" {
 		crumb = "插件声明的 · " + displayName(v.Plugin)
 	}
-	ui.Column(c).Shrink(0).Gap(10).Padding(20, 24, 14).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Shrink(0).Gap(8).Padding(20, 24, 12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, crumb).FontSize(11.5).TextColor(pal.subtle)
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -582,35 +582,35 @@ func (s *Shell) mcpFormDialog(c *ui.Context, pal *palette) {
 		title = "编辑 " + f.editing
 	}
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
+		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("mcp-form").Width(560).MaxWidthPercent(92).MaxHeightPercent(86).Radius(14).
 			Background(pal.content).Border(1, pal.hairline).
-			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label(title)
-		ui.Row(c).Padding(18, 20, 12).Children(func() {
+			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(title)
+		ui.Row(c).Padding(16, 20, 12).Children(func() {
 			ui.Text(c, title).Font(pal.display).FontSize(17).FontWeight(600)
 		})
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(0, 20, 12).Gap(12).Children(func() {
-				ui.Column(c).Gap(5).Children(func() {
+				ui.Column(c).Gap(4).Children(func() {
 					ui.Text(c, "名字").FontSize(12).TextColor(t.TextMuted)
 					textField(c, pal, &f.name, btnM, !f.busy).Label("服务名").Placeholder("github").Disabled(f.editing != "")
 				})
-				ui.Column(c).Gap(5).Children(func() {
+				ui.Column(c).Gap(4).Children(func() {
 					ui.Text(c, "类型").FontSize(12).TextColor(t.TextMuted)
 					ui.Segmented(c, &f.typ, "stdio（本地命令）", "HTTP（地址）").Label("服务类型").Width(280).Disabled(f.busy)
 				})
 				if f.typ == 0 {
-					ui.Column(c).Gap(5).Children(func() {
+					ui.Column(c).Gap(4).Children(func() {
 						ui.Text(c, "命令").FontSize(12).TextColor(t.TextMuted)
 						textField(c, pal, &f.command, btnM, !f.busy).Label("启动命令").Placeholder("npx -y @modelcontextprotocol/server-github")
 					})
-					ui.Column(c).Gap(5).Children(func() {
+					ui.Column(c).Gap(4).Children(func() {
 						ui.Text(c, "参数（一行一个）").FontSize(12).TextColor(t.TextMuted)
 						areaField(c, pal, &f.args, btnM, !f.busy).Label("参数").Lines(2, 10)
 					})
 					s.mcpVarsEditor(c, pal, f, "环境变量", &f.env)
 				} else {
-					ui.Column(c).Gap(5).Children(func() {
+					ui.Column(c).Gap(4).Children(func() {
 						ui.Text(c, "地址").FontSize(12).TextColor(t.TextMuted)
 						textField(c, pal, &f.url, btnM, !f.busy).Label("服务地址").Placeholder("https://example.com/mcp")
 					})
@@ -642,7 +642,7 @@ func (s *Shell) mcpFormDialog(c *ui.Context, pal *palette) {
 // stdio server, or the headers of an HTTP one.
 func (s *Shell) mcpVarsEditor(c *ui.Context, pal *palette, f *mcpForm, title string, rows *[]mcpVarRow) {
 	t := c.Theme()
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, title).FontSize(12).TextColor(t.TextMuted).Grow(1)
 			if smallButton(c, btnGhost, "+ 加一行").Clicked() && !f.busy {
@@ -656,7 +656,7 @@ func (s *Shell) mcpVarsEditor(c *ui.Context, pal *palette, f *mcpForm, title str
 		drop := -1
 		for i := range *rows {
 			row := &(*rows)[i]
-			ui.Row(c).Key(fmt.Sprintf("mcp-var:%s:%d", title, i)).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Key(fmt.Sprintf("mcp-var:%s:%d", title, i)).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(170).Shrink(0).Children(func() { textField(c, pal, &row.key, btnS, !f.busy).Label(title + "名").Placeholder("KEY") })
 				ph := "值"
 				if row.secret {
@@ -765,11 +765,11 @@ func (s *Shell) mcpPasteDialog(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
+		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("mcp-paste").Width(560).MaxWidthPercent(92).Radius(14).
 			Background(pal.content).Border(1, pal.hairline).
-			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label("粘贴 mcpServers")
-		ui.Column(c).Padding(18, 20, 14).Gap(10).Children(func() {
+			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label("粘贴 mcpServers")
+		ui.Column(c).Padding(16, 20, 12).Gap(8).Children(func() {
 			ui.Text(c, "粘贴一段 mcpServers 配置").Font(pal.display).FontSize(17).FontWeight(600)
 			ui.Text(c, "别的 MCP 客户端里的那段就成；名字带 KEY、SECRET、TOKEN 的值会存进钥匙串。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 			areaField(c, pal, &st.paste, btnM, true).Label("mcpServers JSON").Lines(10, 12)
