@@ -11,6 +11,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -805,25 +806,19 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	s.worktreeChip(c, pal, v)
 }
 
-// worktreeChip is the composer's 「独立副本」 toggle for a new task,
-// greyed with the reason when the workspace cannot grow worktrees.
+// worktreeChip tells, on the new-task composer, whether the task will run
+// in its own worktree (every task does where the workspace can grow one),
+// greyed with the reason when it cannot.
 func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
-	if !v.wtChecked {
-		v.wtChecked = true
-		if _, err := s.App.WorktreeAvailable(v.ws.ID); err != nil {
-			v.wtReason = err.Error()
-		}
-	}
 	t := c.Theme()
-	on := v.draftWorktree && v.wtReason == ""
+	reason := s.worktreeReason(v)
+	on := reason == ""
 	wt := footChip(c, pal, "wt-pick", "独立副本", on).Padding(0, 8, 0, 8).Shrink(0)
-	if v.wtReason != "" {
-		wt.Tooltip("不能用独立副本：" + v.wtReason)
-	} else {
-		wt.Tooltip("在独立的副本里运行，改动不会直接写进当前文件夹")
-	}
 	if on {
+		wt.Tooltip("每个任务都在自己的独立副本里运行，改动不会直接写进当前文件夹；在任务里继续发消息补充需求，仍在同一个副本里改")
 		wt.Background(pal.code).Border(1, pal.hairline)
+	} else {
+		wt.Tooltip("不能用独立副本：" + reason)
 	}
 	wt.Children(func() {
 		col := t.TextMuted
@@ -832,9 +827,28 @@ func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 		}
 		ui.Text(c, "独立副本").FontSize(12).FontWeight(600).TextColor(col).SingleLine()
 	})
-	if v.wtReason == "" && wt.Clicked() {
-		v.draftWorktree = !v.draftWorktree
+}
+
+// worktreeReason is why the workspace cannot grow task worktrees, "" when
+// it can; probed once per view.
+func (s *Shell) worktreeReason(v *wsView) string {
+	if !v.wtChecked {
+		v.wtChecked = true
+		v.wtReason = ""
+		if v.ws.OwnerName() != workspace.Personal {
+			v.wtReason = "挂载的工作区不能用独立副本"
+		} else if _, err := worktree.Available(v.ws.Dir); err != nil {
+			v.wtReason = err.Error()
+		}
 	}
+	return v.wtReason
+}
+
+// newTaskWorktree reports whether a new task in v gets its own worktree:
+// always, unless the workspace cannot grow one (not a git repository, or
+// an organization workspace), where it runs in the folder as before.
+func (s *Shell) newTaskWorktree(v *wsView) bool {
+	return s.worktreeReason(v) == ""
 }
 
 // runModel is what the runtime knows of cr's current model (ModelInfo) and

@@ -11,7 +11,6 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/linediff"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -557,7 +556,8 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 }
 
 // newSessionMenu is the 「新会话 ▸」 submenu of a workspace (ADR 0014
-// 「入口」): Claude Code, Codex or a terminal, in a new worktree if ticked.
+// 「入口」): Claude Code, Codex or a terminal, each in its own worktree
+// where the workspace can grow one.
 func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
 	m.Submenu("新会话", func(sm *ui.Menu) {
 		programs := []string{}
@@ -566,20 +566,7 @@ func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
 		}
 		for _, p := range append(programs, termsess.Shell) {
 			if sm.Item(termsess.Title(p)).Chosen() {
-				s.newTerminal(v, p, v.draftWorktree && v.wtReason == "", "")
-				v.draftWorktree = false
-			}
-		}
-		if v.ws.OwnerName() == workspace.Personal {
-			sm.Separator()
-			if !v.wtChecked {
-				v.wtChecked = true
-				if _, err := s.App.WorktreeAvailable(v.ws.ID); err != nil {
-					v.wtReason = err.Error()
-				}
-			}
-			if sm.Item("新建独立副本").Checked(v.draftWorktree && v.wtReason == "").Disabled(v.wtReason != "").Chosen() {
-				v.draftWorktree = !v.draftWorktree
+				s.newTerminal(v, p, s.newTaskWorktree(v), "")
 			}
 		}
 	})
