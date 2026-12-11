@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"context"
+
 	"github.com/egoist/mygo"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
@@ -39,6 +41,11 @@ type windowHooks struct {
 	Updater update.Updater
 	// NewWebView makes a page for the browser; nil: no browser.
 	NewWebView func() (*mygo.WebView, error)
+	// Previews reports whether an installed plugin previews a workspace
+	// file; OpenPreview asks such a plugin for its page's address, starting
+	// its runtime if needed. Nil falls back to the app's own check.
+	Previews    func(ws, path string) bool
+	OpenPreview func(ctx context.Context, ws, path string) (string, error)
 	// Notify shows a system notification for a new item in plugin's
 	// conversation view; SetBadge shows the unread total on the app icon
 	// ("" clears it); Active reports whether the window is in front. Nil:

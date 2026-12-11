@@ -287,3 +287,22 @@ func TestBackgroundHook(t *testing.T) {
 		t.Errorf("background changes %v", got)
 	}
 }
+
+// An alcove:// link for a plugin brings the window forward on that
+// plugin's page; one for a plugin that is not installed changes nothing.
+func TestOpenPluginFromLink(t *testing.T) {
+	s, tt := newShell(t)
+	withPlugin(s, "settings_page", "deep_link")
+	tt.Frame()
+	raised := 0
+	s.OpenPlugin("@precinct/nope", func() { raised++ })
+	until(t, tt, s, func() bool { return raised == 1 })
+	s.mu.Lock()
+	page := s.page
+	s.mu.Unlock()
+	if page == pagePlugin+"@precinct/nope" {
+		t.Fatal("opened the page of a plugin that is not installed")
+	}
+	s.OpenPlugin("@precinct/daily", func() { raised++ })
+	until(t, tt, s, func() bool { return raised == 2 && s.page == pagePlugin+"@precinct/daily" })
+}
