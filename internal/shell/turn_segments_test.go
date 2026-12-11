@@ -149,3 +149,33 @@ func TestTurnSegmentsKeepsOrder(t *testing.T) {
 		t.Fatalf("second steps = %v", steps)
 	}
 }
+
+func TestTurnBlocks(t *testing.T) {
+	tool := func(key string) *events.Entry { return &events.Entry{Key: key, Kind: events.Tool, ToolName: "Read", Done: true} }
+	text := func(key string) *events.Entry { return &events.Entry{Key: key, Kind: events.Assistant, Text: key} }
+	notice := func(key string) *events.Entry { return &events.Entry{Key: key, Kind: events.Notice, Text: key} }
+
+	// Words, two calls, a notice, one more call: the notice splits the work
+	// under the words, so the words open one block with the first two calls
+	// and the third call comes back in a block of its own.
+	blocks := turnBlocks(turnSegments([]*events.Entry{text("a"), tool("1"), tool("2"), notice("n"), tool("3"), text("b")}))
+	if len(blocks) != 4 {
+		t.Fatalf("blocks = %d, want 4: %+v", len(blocks), blocks)
+	}
+	if len(blocks[0].Texts) != 1 || blocks[0].Texts[0].Key != "a" {
+		t.Fatalf("first block words = %v", blocks[0].Texts)
+	}
+	if len(blocks[0].Steps) != 2 {
+		t.Fatalf("first block steps = %d, want 2", len(blocks[0].Steps))
+	}
+	if blocks[1].Notice == nil || blocks[1].Notice.Key != "n" {
+		t.Fatalf("second block = %+v, want the notice", blocks[1])
+	}
+	if len(blocks[2].Steps) != 1 || blocks[2].Steps[0].Key != "3" {
+		t.Fatalf("third block = %+v, want the last call", blocks[2])
+	}
+	// The words of "b" open a block with no work under them.
+	if blocks[3].Texts == nil || blocks[3].Texts[0].Key != "b" || len(blocks[3].Steps) != 0 {
+		t.Fatalf("fourth block = %+v", blocks[3])
+	}
+}

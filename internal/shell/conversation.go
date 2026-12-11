@@ -695,54 +695,117 @@ func (s *Shell) decidedLines(c *ui.Context, pal *palette, tk *taskView, turn str
 	}
 }
 
-// turnTrace draws one turn's work and words: what it did as one line (or,
-// while it is at work, the one line of what is going on now), how a turn
-// that failed ended, and the replies as they came.
+// turnTrace draws one turn as a timeline: the model's words and the work
+// that followed them, in the order they happened. Each stretch of work is
+// one line that opens into its steps; the last words of the turn keep the
+// reply's markdown.
 func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, run []*events.Entry, last bool, turn string, ch changes) {
-	var steps, replies, notices []*events.Entry
-	for _, e := range run {
-		switch e.Kind {
-		case events.Assistant:
-			replies = append(replies, e)
-		case events.Notice:
-			notices = append(notices, e)
-		default:
-			steps = append(steps, e)
+	blocks := turnBlocks(turnSegments(run))
+	running := last && (tk.session.Running() || tk.starting)
+	live := running && tk.liveHere()
+	// The last stretch of words is the turn's conclusion; the words before
+	// it are narration, drawn as the plain text they are.
+	concl := -1
+	liveAt := -1 // the block whose work is going on now
+	for i := range blocks {
+		if len(blocks[i].Texts) > 0 {
+			concl = i
+		}
+		if len(blocks[i].Steps) > 0 {
+			liveAt = i
 		}
 	}
-	running := last && (tk.session.Running() || tk.starting)
-	ui.Column(c).Key("turn:" + run[0].Key).Gap(12).Children(func() {
-		if !running && len(steps) > 0 {
-			s.turnLine(c, pal, v, tk, steps, turn, ch)
-		}
-		for _, n := range notices {
-			noticeRow(c, pal, n)
-		}
-		for _, r := range replies {
-			r := r
-			ui.Column(c).Key(r.Key).Children(func() {
-				md := s.replyMarkdown(pal, v, tk)
-				if r.Streaming {
-					markdown.Stream(c, r.Text, md)
-				} else {
-					markdown.View(c, r.Text, md)
-				}
-			})
-		}
-		if running && tk.liveHere() {
-			if len(steps) > 0 {
-				s.liveFold(c, pal, v, tk, steps, ch)
-			} else {
-				liveRow(c, pal, v, tk)
+	if !live {
+		liveAt = -1
+	}
+	key := "turn:" + run[0].Key
+	ui.Column(c).Key(key).Gap(12).Children(func() {
+		shown := blocks
+		// A long turn keeps its first blocks behind one line: 281 steps
+		// would render the same stretch every frame.
+		if n := len(blocks) - turnBlocksShown; n > 0 && !tk.open["turnold:"+key] {
+			s.turnOld(c, pal, tk, key, n)
+			shown = blocks[n:]
+			if liveAt >= 0 {
+				liveAt -= n
 			}
+			if concl >= 0 {
+				concl -= n
+			}
+		}
+		md := s.replyMarkdown(pal, v, tk)
+		for i, b := range shown {
+			i, b := i, b
+			if b.Notice != nil {
+				n := b.Notice
+				noticeRow(c, pal, n)
+				continue
+			}
+			for _, e := range b.Texts {
+				e := e
+				ui.Column(c).Key(e.Key).Children(func() {
+					switch {
+					case i != concl:
+						ui.Text(c, e.Text).FontSize(13).LineHeight(1.55).TextColor(c.Theme().Text).Selectable()
+					case e.Streaming:
+						markdown.Stream(c, e.Text, md)
+					default:
+						markdown.View(c, e.Text, md)
+					}
+				})
+			}
+			if len(b.Steps) > 0 {
+				s.stepGroup(c, pal, v, tk, b.Steps, i == liveAt, ch)
+			}
+		}
+		if live && liveAt < 0 {
+			liveRow(c, pal, v, tk)
+		}
+		if !running {
+			s.turnFoot(c, pal, tk, blocks, turn, last)
 		}
 	})
 }
 
-// turnLine is a finished turn's work as one line: what it did, the files it
-// changed and how long it took; a click opens each step in a word.
-func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, turn string, ch changes) {
+// turnBlocksShown is how much of a long turn draws: the blocks before the
+// last this many fold into one line above them.
+const turnBlocksShown = 20
+
+// turnOld is the fold a long turn keeps its first blocks behind, and a
+// click to draw them all.
+func (s *Shell) turnOld(c *ui.Context, pal *palette, tk *taskView, key string, n int) {
 	t := c.Theme()
+	k := "turnold:" + key
+	fold := tk.open[k]
+	label := fmt.Sprintf("前面还有 %d 段 · 展开", n)
+	row := ui.Row(c).Key(k).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	if row.Hovered() {
+		row.Background(pal.hover)
+	}
+	row.Children(func() {
+		ic := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		target := float32(-90)
+		if fold {
+			target = 0
+		}
+		ic.Rotate(ic.AnimateTo("turn", target, ui.Snappy))
+		ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+	})
+	if row.Clicked() {
+		tk.open[k] = !fold
+	}
+}
+
+// stepGroup is one stretch of a turn's work under the words it followed:
+// what it did in a line, and a click to see each step. A group at work is
+// open from the start, on its last few steps, so what runs now shows.
+func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, live bool, ch changes) {
+	t := c.Theme()
+	key := "fold:" + steps[0].Key
+	open, seen := tk.open[key]
+	if !seen {
+		open = live
+	}
 	what, calls, failed, stopped := foldSummary(steps)
 	thoughts := 0
 	for _, e := range steps {
@@ -751,42 +814,122 @@ func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 		}
 	}
 	switch {
+	case live:
+		// While the group is at work its line says what is going on now,
+		// and how much of the turn has already run.
+		what = nowLine(v, tk, moodWorking)
+		if calls > 0 {
+			what += fmt.Sprintf(" · 已运行 %d 步", calls)
+		}
 	case calls == 0 && thoughts == 0:
 		return
 	case calls == 0:
 		what = fmt.Sprintf("思考了 %d 段", thoughts)
 	}
 	parts := []string{what}
-	if failed > 0 {
+	if !live && failed > 0 {
 		parts = append(parts, fmt.Sprintf("%d 条失败", failed))
 	}
-	if stopped > 0 {
+	if !live && stopped > 0 {
 		parts = append(parts, fmt.Sprintf("%d 个已停止", stopped))
 	}
+	label := strings.Join(parts, " · ")
+	ui.Column(c).Key(key).Gap(2).Children(func() {
+		row := ui.Row(c).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+		if row.Hovered() {
+			row.Background(pal.hover)
+		}
+		row.Children(func() {
+			arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+			target := float32(-90)
+			if open {
+				target = 0
+			}
+			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+			if live {
+				ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
+			}
+			if failed > 0 {
+				// design-value: 圆点: 半径是边长的一半
+				ui.Box(c).Size(5, 5).Radius(2.5).Background(t.Danger).Shrink(0)
+			}
+			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		})
+		if row.Clicked() {
+			tk.open[key] = !open
+		}
+		if open {
+			// A group at work shows its last few calls; the thinking stays
+			// folded into its own line, as it does once the turn is done.
+			if live {
+				steps = recentSteps(callsOnly(steps), 3)
+			}
+			if len(steps) > 0 {
+				s.turnSteps(c, pal, v, tk, steps, ch)
+			}
+		}
+	})
+}
+
+// callsOnly is a stretch of work without its thinking: the calls a group at
+// work shows while the model's thinking keeps its own folded line.
+func callsOnly(steps []*events.Entry) []*events.Entry {
+	out := make([]*events.Entry, 0, len(steps))
+	for _, e := range steps {
+		if e.Kind == events.Tool {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// recentSteps is the last n of a stretch of work: what a group at work
+// shows while the calls before them rest collapsed.
+func recentSteps(steps []*events.Entry, n int) []*events.Entry {
+	if len(steps) <= n {
+		return steps
+	}
+	return steps[len(steps)-n:]
+}
+
+// turnFoot closes a finished turn in one small line: how many steps it
+// took, how long it ran, what it cost, and a click to open every group.
+func (s *Shell) turnFoot(c *ui.Context, pal *palette, tk *taskView, blocks []turnBlock, turn string, last bool) {
+	total := 0
+	for _, b := range blocks {
+		for _, e := range b.Steps {
+			if e.Kind == events.Tool {
+				total++
+			}
+		}
+	}
+	if total == 0 {
+		return
+	}
+	parts := []string{fmt.Sprintf("共 %d 步", total)}
 	if took := tk.turnTook[turn]; took >= 2*time.Second {
 		parts = append(parts, tookWords(took))
 	}
+	if last {
+		if u := tk.session.Usage.Total(); u > 0 {
+			parts = append(parts, fmt.Sprintf("%d token", u))
+		}
+	}
 	label := strings.Join(parts, " · ")
-	key := "fold:" + steps[0].Key
-	open := tk.open[key]
-	row := ui.Row(c).Key(key).Height(26).Gap(4).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	k := "foot:" + turn
+	row := ui.Row(c).Key(k).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label + " · 全部展开").Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
-		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-		target := float32(-90)
-		if open {
-			target = 0
-		}
-		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-		ui.Text(c, label).FontSize(13).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, label+" · 全部展开").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 	})
 	if row.Clicked() {
-		tk.open[key] = !open
-	}
-	if open {
-		s.turnSteps(c, pal, v, tk, steps, ch)
+		for _, b := range blocks {
+			if len(b.Steps) > 0 {
+				tk.open["fold:"+b.Steps[0].Key] = true
+			}
+		}
 	}
 }
 
@@ -925,40 +1068,6 @@ func tookWords(d time.Duration) string {
 // is doing: a terminal session with the program's screen of its own says it
 // there instead.
 func (tk *taskView) liveHere() bool { return !tk.isTerminal() || tk.term == nil }
-
-// liveFold is a turn at work that has taken steps: the line of what is going
-// on now, which opens, like a finished turn's line, into the steps so far,
-// each command as it was run.
-func (s *Shell) liveFold(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes) {
-	t := c.Theme()
-	key := "fold:" + steps[0].Key
-	open := tk.open[key]
-	_, calls, _, _ := foldSummary(steps)
-	line := nowLine(v, tk, moodWorking)
-	if calls > 0 {
-		line += fmt.Sprintf(" · 已运行 %d 步", calls)
-	}
-	row := ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(line).Cursor(ui.CursorPointer).Focusable().Transition(fade)
-	if row.Hovered() {
-		row.Background(pal.hover)
-	}
-	row.Children(func() {
-		ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
-		ui.Text(c, line).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-		target := float32(-90)
-		if open {
-			target = 0
-		}
-		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-	})
-	if row.Clicked() {
-		tk.open[key] = !open
-	}
-	if open {
-		s.turnSteps(c, pal, v, tk, steps, ch)
-	}
-}
 
 // thinkingRow is one stretch of the model's thinking among a turn's steps:
 // folded to its first words, as it is by default, or opened in full.

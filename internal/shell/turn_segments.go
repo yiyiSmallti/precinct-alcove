@@ -54,3 +54,38 @@ func turnSegments(run []*events.Entry) []turnSegment {
 	}
 	return segs
 }
+
+// turnBlock is one place on a turn's timeline: the model's words and the
+// work right under them, or a notice standing between two stretches of work.
+type turnBlock struct {
+	Texts  []*events.Entry // the words that open this block (may be none)
+	Steps  []*events.Entry // the work under those words, up to the next notice (may be none)
+	Notice *events.Entry   // a notice on its own (nil otherwise)
+}
+
+// turnBlocks lays a turn's segments out block by block: words with the work
+// right under them; a notice splits the work around it, so each stretch of
+// steps between notices is a block of its own.
+func turnBlocks(segs []turnSegment) []turnBlock {
+	out := make([]turnBlock, 0, len(segs))
+	for _, s := range segs {
+		open := -1 // the block at the end still collecting work
+		if len(s.Texts) > 0 {
+			out = append(out, turnBlock{Texts: s.Texts})
+			open = len(out) - 1
+		}
+		for _, e := range s.Items {
+			if e.Kind == events.Notice {
+				out = append(out, turnBlock{Notice: e})
+				open = -1
+				continue
+			}
+			if open < 0 {
+				out = append(out, turnBlock{})
+				open = len(out) - 1
+			}
+			out[open].Steps = append(out[open].Steps, e)
+		}
+	}
+	return out
+}
