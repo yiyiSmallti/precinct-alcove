@@ -89,6 +89,24 @@ type botChat struct {
 	// box, or on the 模型 row of the bot's settings (one at a time).
 	modelChip bool
 	modelRail bool
+	// list keeps the virtualized conversation's scroll position and row heights.
+	list ui.ListState
+}
+
+// botChatState returns a bot conversation's UI state, creating it on first use.
+func (s *Shell) botChatState(page string) *botChat {
+	if s.bots.chats == nil {
+		s.bots.chats = map[string]*botChat{}
+	}
+	ch := s.bots.chats[page]
+	if ch == nil {
+		ch = &botChat{
+			busy: map[string]bool{},
+			list: ui.ListState{FollowEnd: true},
+		}
+		s.bots.chats[page] = ch
+	}
+	return ch
 }
 
 // otherContacts are the contacts besides Index, as the sidebar lists them.
@@ -314,14 +332,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	if s.bots.chats == nil {
-		s.bots.chats = map[string]*botChat{}
-	}
-	ch := s.bots.chats[s.page]
-	if ch == nil {
-		ch = &botChat{busy: map[string]bool{}}
-		s.bots.chats[s.page] = ch
-	}
+	ch := s.botChatState(s.page)
 	if ct.Unread > 0 && !s.bots.marking[s.page] && s.App != nil {
 		// What arrives while the conversation is open is read.
 		if s.bots.marking == nil {
@@ -353,47 +364,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 	})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Padding(28, 32, 32).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Width(700).MaxWidthPercent(100).Gap(16).Children(func() {
-						if len(conv.Messages) == 0 {
-							ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
-								s.botFace(c, ct, 44)
-								ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
-								if ct.Signature != "" {
-									ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
-								}
-								where := "住在「" + ct.HomeName + "」"
-								if ct.Source == bots.SourceFirstParty {
-									where = "Alcove 自带 · " + where
-								}
-								ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「任务」页。").FontSize(12.5).TextColor(pal.subtle)
-							})
-						}
-						for i, msg := range conv.Messages {
-							// A question is answered once the owner wrote after it.
-							answered := false
-							for _, later := range conv.Messages[i+1:] {
-								if later.From == "me" {
-									answered = true
-									break
-								}
-							}
-							s.botMessage(c, pal, ct, ch, msg, i, answered)
-						}
-						if d := s.liveDraft(ct); d != nil {
-							s.draftReply(c, pal, ct, d)
-						}
-						if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) {
-							// What this device's Loom made waits here for the
-							// owner's yes; a paired device's Loom keeps its own.
-							for _, pg := range s.bots.drafts {
-								s.draftPage(c, pal, pg)
-							}
-						}
-					})
-				})
-			})
+			s.botMessageList(c, pal, ct, ch, conv)
 			ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(cardMaxW).MaxWidthPercent(100).Gap(8).Children(func() {
 					if ch.err != "" {
@@ -744,9 +715,103 @@ func scheduleCron(at string, weekday bool) (string, error) {
 	return fmt.Sprintf("%d %d * * *", m, h), nil
 }
 
+// botMessageList is the virtualized list of a bot's conversation: it builds
+// only the messages in view (plus a small overscan), follows the end as new
+// replies arrive, and keeps the user's place while scrolled up.
+func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, conv bots.Conversation) {
+	msgs := conv.Messages
+	introCount := 0
+	if len(msgs) == 0 {
+		introCount = 1
+	}
+	// A question is answered once the owner wrote after it.
+	lastMe := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].From == "me" {
+			lastMe = i
+			break
+		}
+	}
+	live := s.liveDraft(ct)
+	liveCount := 0
+	if live != nil {
+		liveCount = 1
+	}
+	var drafts []bots.Page
+	if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) {
+		// What this device's Loom made waits here for the owner's yes; a
+		// paired device's Loom keeps its own.
+		drafts = s.bots.drafts
+	}
+
+	msgStart := introCount
+	liveStart := msgStart + len(msgs)
+	draftStart := liveStart + liveCount
+	total := draftStart + len(drafts)
+
+	rowKey := func(i int) any {
+		switch {
+		case i < msgStart:
+			return "intro"
+		case i < liveStart:
+			m := msgs[i-msgStart]
+			if m.ID != "" {
+				return "msg:" + m.ID
+			}
+			return i - msgStart
+		case i < draftStart:
+			return "live"
+		default:
+			return "draft:" + drafts[i-draftStart].Draft
+		}
+	}
+
+	ui.List(c.Key(s.page), &ch.list, total).
+		Grow(1).
+		Padding(28, 32, 32).
+		Gap(16).
+		ItemKey(rowKey).
+		Rows(func(r ui.ListRow) {
+			rc := r.Context
+			i := r.Index
+			ui.Column(rc).AlignItems(ui.Center).Children(func() {
+				ui.Column(rc).Width(700).MaxWidthPercent(100).Children(func() {
+					switch {
+					case i < msgStart:
+						s.botIntro(rc, pal, ct)
+					case i < liveStart:
+						mi := i - msgStart
+						s.botMessage(rc, pal, ct, ch, msgs[mi], rowKey(i), mi < lastMe)
+					case i < draftStart:
+						s.draftReply(rc, pal, ct, live)
+					default:
+						s.draftPage(rc, pal, drafts[i-draftStart])
+					}
+				})
+			})
+		})
+}
+
+// botIntro is shown in an empty bot conversation before any messages exist.
+func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
+	t := c.Theme()
+	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
+		s.botFace(c, ct, 44)
+		ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
+		if ct.Signature != "" {
+			ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
+		}
+		where := "住在「" + ct.HomeName + "」"
+		if ct.Source == bots.SourceFirstParty {
+			where = "Alcove 自带 · " + where
+		}
+		ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「任务」页。").FontSize(12.5).TextColor(pal.subtle)
+	})
+}
+
 // botMessage is one line of a bot's conversation: the owner's on the
 // right, the bot's as text or a card.
-func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, key int, answered bool) {
+func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, key any, answered bool) {
 	t := c.Theme()
 	if msg.From == "me" {
 		ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
@@ -807,6 +872,7 @@ func (s *Shell) sendBot(ct app.Contact, ch *botChat, text string) {
 		return
 	}
 	ch.sending, ch.err = true, ""
+	ch.list.ScrollToEnd()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -843,7 +909,7 @@ func (s *Shell) botCardAction(ct app.Contact, ch *botChat, msgID, action string)
 // choiceCard is a bot's question with options to pick (Loom's interview,
 // its spec's 按这个做): the question, and a button per option that sends
 // it as the owner's answer. Answered, the buttons rest.
-func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, options []string, key int, answered bool) {
+func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, options []string, key any, answered bool) {
 	text := msg.Text
 	// The text lists the options numbered, for where no buttons are drawn.
 	lines := strings.Split(text, "\n")
@@ -934,15 +1000,8 @@ func (s *Shell) newBot() {
 		return
 	}
 	s.openBot(ct)
-	if s.bots.chats == nil {
-		s.bots.chats = map[string]*botChat{}
-	}
 	page := botPage(ct.Home, ct.ID)
-	ch := s.bots.chats[page]
-	if ch == nil {
-		ch = &botChat{busy: map[string]bool{}}
-		s.bots.chats[page] = ch
-	}
+	ch := s.botChatState(page)
 	if ch.sending || s.liveDraft(ct) != nil || len(s.bots.drafts) > 0 {
 		return
 	}

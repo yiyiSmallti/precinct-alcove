@@ -679,14 +679,7 @@ func (s *Shell) sendPreview(r taskRow, text string) {
 			continue
 		}
 		page := botPage(ct.Home, ct.ID)
-		if s.bots.chats == nil {
-			s.bots.chats = map[string]*botChat{}
-		}
-		ch := s.bots.chats[page]
-		if ch == nil {
-			ch = &botChat{busy: map[string]bool{}}
-			s.bots.chats[page] = ch
-		}
+		ch := s.botChatState(page)
 		s.sendBot(ct, ch, text)
 		return
 	}
