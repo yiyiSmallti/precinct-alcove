@@ -322,35 +322,60 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(720).Children(func() {
-			settingsGroup(c, pal, "概况", func() {
-				ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-					s.pluginMark(c, name, 40)
-					ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
-						tag(c, pal, r.Version)
-					})
-				})
-				prefRow(c, pal, "状态", "", func() {
-					ui.Column(c).Gap(8).Grow(1).MinWidth(0).Padding(4, 0, 0).Children(func() {
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-							stateMark(c, pal, stateMarkOf(r, st, known))
-							ui.Text(c, stateText(r, st, known)).FontSize(13)
+			// Compact plugin summary header: icon, name, version, running state,
+			// and a collapsible permissions drawer so the plugin's own settings
+			// appear immediately on the first screen.
+			settingsGroup(c, pal, "", func() {
+				ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+					s.pluginMark(c, name, 36)
+					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+						ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+							ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
+							tag(c, pal, r.Version)
+							ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 0, 0, 4).Children(func() {
+								stateMark(c, pal, stateMarkOf(r, st, known))
+								ui.Text(c, stateText(r, st, known)).FontSize(12.5).TextColor(t.TextMuted)
+							})
 						})
-						if known && st.LastError != "" && st.State != sidecar.Running {
+					})
+					if n := len(r.Capabilities); n > 0 {
+						open := s.permOpen[name]
+						lbl := fmt.Sprintf("%d 项权限", n)
+						btn := ui.Row(c).Key("perms-toggle").Padding(4, 10).Gap(4).Radius(radM).Border(1, pal.hairline).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(lbl).Transition(fade)
+						if btn.Hovered() {
+							btn.Background(pal.hover)
+						}
+						btn.Children(func() {
+							ui.Text(c, lbl).FontSize(12).TextColor(t.TextMuted).SingleLine()
+							rot := float32(-90)
+							if open {
+								rot = 0
+							}
+							ui.Icon(c, icChevron).Size(12, 12).TextColor(t.TextMuted).Rotate(rot)
+						})
+						if btn.Clicked() {
+							if s.permOpen == nil {
+								s.permOpen = map[string]bool{}
+							}
+							s.permOpen[name] = !open
+						}
+					}
+				})
+				if known && st.State != sidecar.Running && (st.LastError != "" || st.Stderr != "") {
+					ui.Column(c).Padding(10, 16, 12).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+						if st.LastError != "" {
 							ui.Text(c, st.LastError).FontSize(12).TextColor(t.Danger).Selectable()
 						}
-						if known && st.Stderr != "" && st.State != sidecar.Running {
+						if st.Stderr != "" {
 							ui.Text(c, st.Stderr).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().Padding(8, 8).Radius(6).Background(pal.code)
 						}
 					})
-				})
-				if len(r.Capabilities) > 0 {
-					prefRow(c, pal, "权限", "", func() {
-						ui.Column(c).Gap(8).Padding(4, 0, 0).Children(func() {
-							for _, cp := range r.Capabilities {
-								capLine(c, cp)
-							}
-						})
+				}
+				if len(r.Capabilities) > 0 && s.permOpen[name] {
+					ui.Column(c).Padding(12, 16).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Background(pal.code).Children(func() {
+						for _, cp := range r.Capabilities {
+							capLine(c, cp)
+						}
 					})
 				}
 			})
@@ -507,7 +532,11 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 			return
 		}
 		if len(rows) > 0 || footer {
-			settingsGroup(c, pal, title, func() {
+			groupTitle := title
+			if groupTitle != "" && len(rows) > 0 && f.page.Sections[rows[0]].Title == groupTitle {
+				groupTitle = ""
+			}
+			settingsGroup(c, pal, groupTitle, func() {
 				for _, i := range rows {
 					ui.Column(c).Key(i).Children(func() {
 						s.sectionView(c, pal, plugin, ct.ID, f, f.page.Sections[i], narrow)
@@ -719,6 +748,48 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 	if narrow {
 		box.Padding(12, 12).Gap(8)
 	}
+	if sec.Collapsible {
+		openKey := sec.Title
+		if openKey == "" {
+			openKey = "collapsible"
+		}
+		if f.open == nil {
+			f.open = map[string]bool{}
+		}
+		expanded := f.open[openKey]
+		toggleLabel := sec.Title
+		if toggleLabel == "" {
+			toggleLabel = "更多选项"
+		}
+		hdr := ui.Row(c).Key("fold:"+openKey).Padding(10, 16).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(toggleLabel).Transition(fade)
+		if narrow {
+			hdr.Padding(10, 12)
+		}
+		if !expanded {
+			hdr.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		}
+		if hdr.Hovered() {
+			hdr.Background(pal.hover)
+		}
+		hdr.Children(func() {
+			rot := float32(-90)
+			if expanded {
+				rot = 0
+			}
+			ui.Icon(c, icChevron).Size(12, 12).TextColor(t.TextMuted).Rotate(rot).Shrink(0)
+			ui.Text(c, toggleLabel).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		})
+		if hdr.Clicked() {
+			f.open[openKey] = !expanded
+		}
+		if !expanded {
+			return
+		}
+		box.Padding(4, 16, 14)
+		if narrow {
+			box.Padding(4, 12, 12)
+		}
+	}
 	if len(inputs) == 0 && !narrow {
 		box.Children(func() {
 			ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
@@ -729,8 +800,10 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		return
 	}
 	box.Children(func() {
-		if sec.Title != "" || sec.Description != "" {
+		if !sec.Collapsible && (sec.Title != "" || sec.Description != "") {
 			ui.Column(c).Gap(4).Children(header)
+		} else if sec.Collapsible && sec.Description != "" {
+			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Selectable()
 		}
 		// One input besides switches shares its line with the section's
 		// buttons: an address and 刷新, a time and 保存.
