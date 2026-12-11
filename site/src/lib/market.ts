@@ -1,7 +1,7 @@
 // 构建时读取 Alcove 插件市场的正式签名索引（与 precinct-alcove internal/app/market.go 的
 // officialMarketIndexJSON 是同一个地址）。读不到就让构建失败。
 
-export const MARKET_INDEX_URL = 'https://yiyismallti.github.io/alcove-releases/plugins/index.json';
+export const MARKET_INDEX_URL = 'https://market.precinct.cloud/plugins/index.json';
 
 export type GroupKey = 'daily' | 'tools' | 'work' | 'other';
 

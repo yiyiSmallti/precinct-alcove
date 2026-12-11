@@ -181,9 +181,10 @@ func (s *Shell) diffHead(c *ui.Context, pal *palette, d diffDraw, added, removed
 	t := c.Theme()
 	ui.Row(c).Height(28).Padding(0, 10, 0, 6).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Icon(c, icFile).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
+		fileTypeIcon(c, pal, d.path, 12)
 		ui.Text(c, d.path).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).SingleLine().
 			Ellipsis("…").Grow(1).MinWidth(0).Selectable()
+		fileTypeTag(c, pal, d.path)
 		changeStat(c, pal, pal.code, added, removed)
 		if s.OpenPath != nil && d.ws != "" {
 			if smallButton(c, btnGhost, "打开").Key("open").Clicked() {

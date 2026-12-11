@@ -23,6 +23,9 @@ type fileChange struct {
 	path           string
 	added, removed int
 	created        bool
+	// deleted is a file the task removed (rm, git rm, a patch's Delete
+	// File) and did not write again after.
+	deleted bool
 }
 
 // changes are the lines the steps of a session added and removed: each
@@ -45,6 +48,37 @@ func changesIn(entries []*events.Entry) changes {
 			continue
 		}
 		verb := toolVerb(e.ToolName)
+		if verb == "运行命令" || verb == "修改文件" {
+			for _, path := range deletedBy(verb, e.Args) {
+				lines := 0
+				if before, known := held[path]; known {
+					lines = countLines(before)
+				}
+				delete(held, path)
+				out.removed += lines
+				if i, ok := at[path]; ok {
+					f := &out.files[i]
+					if f.created {
+						// Made and removed in the same task: nothing is left
+						// of it to show.
+						out.added -= f.added
+						out.removed -= f.removed + lines
+						out.files = append(out.files[:i], out.files[i+1:]...)
+						delete(at, path)
+						for p, j := range at {
+							if j > i {
+								at[p] = j - 1
+							}
+						}
+						continue
+					}
+					f.deleted, f.removed = true, f.removed+lines
+				} else {
+					at[path] = len(out.files)
+					out.files = append(out.files, fileChange{path: path, removed: lines, deleted: true})
+				}
+			}
+		}
 		if verb != "写入文件" && verb != "修改文件" {
 			continue
 		}
@@ -72,6 +106,9 @@ func changesIn(entries []*events.Entry) changes {
 		if i, ok := at[path]; ok {
 			out.files[i].added += c.added
 			out.files[i].removed += c.removed
+			if out.files[i].deleted && verb == "写入文件" {
+				out.files[i].deleted, out.files[i].created = false, true
+			}
 		} else {
 			at[path] = len(out.files)
 			out.files = append(out.files, fileChange{path: path, added: c.added, removed: c.removed,
@@ -169,4 +206,41 @@ func countLines(text string) int {
 		return 0
 	}
 	return strings.Count(text, "\n") + 1
+}
+
+// deletedBy are the files a call removes: the plain paths an rm or git rm
+// of a command names (not globs or variables, whose files cannot be told
+// from the words), or the files a patch deletes.
+func deletedBy(verb, args string) []string {
+	var out []string
+	if verb == "修改文件" {
+		for _, k := range []string{"patch", "input", "diff"} {
+			for _, line := range strings.Split(jsonString(args, k), "\n") {
+				if p, ok := strings.CutPrefix(strings.TrimSpace(line), "*** Delete File:"); ok && strings.TrimSpace(p) != "" {
+					out = append(out, strings.TrimSpace(p))
+				}
+			}
+		}
+		return out
+	}
+	cmd := firstString(args, "command", "cmd")
+	for _, seg := range strings.FieldsFunc(cmd, func(r rune) bool { return r == '\n' || r == ';' || r == '&' || r == '|' }) {
+		words := strings.Fields(seg)
+		switch {
+		case len(words) > 1 && words[0] == "rm":
+			words = words[1:]
+		case len(words) > 2 && words[0] == "git" && words[1] == "rm":
+			words = words[2:]
+		default:
+			continue
+		}
+		for _, w := range words {
+			w = strings.Trim(w, `"'`)
+			if w == "" || strings.HasPrefix(w, "-") || strings.ContainsAny(w, "*?$`~{}[]<>()") || strings.HasSuffix(w, "/") {
+				continue
+			}
+			out = append(out, w)
+		}
+	}
+	return out
 }
