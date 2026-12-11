@@ -442,13 +442,13 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 
 func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
 	disabled, unavailable := false, false
-	if tk == nil {
+	if _, toBot := s.draftBot(v); tk == nil && !toBot {
 		kind := s.settings.RuntimeFor("")
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}
 		unavailable = !s.isRuntimeReady(kind) && !strings.HasPrefix(kind, draftTerminal)
-	} else {
+	} else if tk != nil {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
@@ -474,7 +474,10 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, attach(send), attach(immediate), stop, func() {
 		s.attachControls(c, pal, input)
-		s.runControls(c, pal, v, tk)
+		// A task handed to a bot runs as the bot sets it, not on these.
+		if _, toBot := s.draftBot(v); tk != nil || !toBot {
+			s.runControls(c, pal, v, tk)
+		}
 	}, disabled)
 }
 
