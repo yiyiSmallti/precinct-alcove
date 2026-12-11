@@ -84,9 +84,19 @@ func TestInsertAsksFirst(t *testing.T) {
 	if err := tt.Click("插入"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, tt, s, func() bool { return len(tk.queued) == 1 })
-	if !tt.HasText("第一条排队") {
-		t.Fatalf("the inserted message is still queued; texts: %v", tt.Texts())
+	// The confirmed 插入 hands the message over: it leaves the queue and the
+	// send runs. With no workspace behind App here the send fails and puts it
+	// back at the front of the queue, which is the end state to check: the
+	// message is still there, and it did go out.
+	until(t, tt, s, func() bool { return tk.err != "" })
+	s.mu.Lock()
+	queued, remaining, confirming := len(tk.queued), "", tk.confirmInsert
+	if queued > 0 {
+		remaining = tk.queued[0].text
+	}
+	s.mu.Unlock()
+	if queued != 2 || remaining != "第一条排队" || confirming != "" {
+		t.Fatalf("after the confirmed 插入: queued %d (%q), confirming %q", queued, remaining, confirming)
 	}
 	_ = v
 }
