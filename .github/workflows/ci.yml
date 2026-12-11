@@ -21,8 +21,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      # The e2e suite runs Index as the default runtime. Until the phase-4
-      # branches merge, use Index's same-named branch when there is one.
+      # The e2e suite runs Index as the default runtime. Use Index's
+      # same-named branch when there is one, so paired changes test together.
       - uses: actions/checkout@v4
         id: index_branch
         continue-on-error: true

@@ -12,7 +12,6 @@
 ```sh
 go test ./internal/mesh/... ./internal/app/ ./internal/shell/ -run 'Inv' -race     # 不变量测试（常规 go test 也会跑）
 go test ./internal/mesh/... ./internal/app/ ./internal/shell/ -run 'Cex|Fix' -race    # 已修复的反例与补充回归测试（普通测试）
-go test -tags invariants_cex ./internal/shell/ -run Cex -v                               # 仍保留的反例（预期失败），见 INV-S6
 GOARCH=386 go test ./internal/mesh/crypto/ -run TestCex_FrameLength32 -v                   # 32 位（已修复）
 go test ./internal/mesh/crypto/ -run '^$' -fuzz FuzzReadRawFrame -fuzztime 60s   # 其余 Fuzz*：FuzzHandshakeServer/Client、FuzzDecodeInvite、FuzzReadLine
 ```
@@ -100,7 +99,7 @@ go test ./internal/mesh/crypto/ -run '^$' -fuzz FuzzReadRawFrame -fuzztime 60s  
 | INV-S3 | 过期切换不生效：activeClient（若非空）总属于 activeID 对应的设备 | devices.go:178-236、593-620 | TLA+ 有界穷举（`DeviceSwitch_Match.cfg`） | **已证明**（有界：3 设备、gen≤4、连接≤3、刷新≤2） | TLC：26,297,663 个不同状态，无违反 | — |
 | INV-S4 | 静止时（无在途 goroutine 与待执行闭包）activeClient 若非空则是活连接；否则界面应显示可重连 | devices.go:178-236、593-601、864 | TLA+ + 真实代码 | 已修复（反例测试转正） | `internal/shell/devices_invariant_fixed_test.go`：`TestCex_SwitchAppliesDeadClient`；TLC `DeviceSwitchFixed.tla` | CEX-S2：断开通知先于切换结果执行，界面挂着已关闭的连接；“刷新”与重新选择该设备都不会重连 |
 | INV-S5 | 等待远端审批/提问答案的 goroutine 数 = 挂起项数（不随刷新增长） | devices.go:298-379、381-470 | 真实代码测试 | 已修复（反例测试转正） | `internal/shell/devices_invariant_fixed_test.go`：`TestCex_RemoteApprovalGoroutineLeakOnRefresh` | CEX-S1：200 次快照刷新泄漏 400 个 goroutine |
-| INV-S6 | 任务索引持久化的标题 = 界面上的标题 | shell/tasks.go:73（`go Tasks.Put`）、121（`go Tasks.Rename`） | 压力复现 + 确定性调度 | 已修复（反例测试转正） | `internal/shell/devices_invariant_fixed_test.go`：`TestCex_TaskTitleLostByUnorderedIndexWrites`；`TestConversationFromRuntimeEvents` 连跑 50 次（含 `-race`、`GOMAXPROCS=1`）不再偶发。确定性形式 `TestCex_TaskTitleLostDeterministicSchedule` 保留在 cex 文件（它直接测 `tasks.Store` 对乱序的容忍，见文件头说明） | CEX-S3：Rename 先于 Put 执行时标题丢失；也是现有 `TestConversationFromRuntimeEvents` 在高负载下偶发超时的原因 |
+| INV-S6 | 任务索引持久化的标题 = 界面上的标题 | shell/tasks.go:73（`go Tasks.Put`）、121（`go Tasks.Rename`） | 压力复现 + 确定性调度 | 已修复（反例测试转正） | `internal/shell/devices_invariant_fixed_test.go`：`TestCex_TaskTitleLostByUnorderedIndexWrites`；`TestConversationFromRuntimeEvents` 连跑 50 次（含 `-race`、`GOMAXPROCS=1`）不再偶发 | CEX-S3：Rename 先于 Put 执行时标题丢失；也是现有 `TestConversationFromRuntimeEvents` 在高负载下偶发超时的原因 |
 
 ## 统计
 

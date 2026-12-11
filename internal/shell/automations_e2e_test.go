@@ -14,9 +14,6 @@ package shell
 //     it.
 
 import (
-	"image/png"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -274,77 +271,6 @@ func TestAutomationRefusesWhatCannotRun(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("做什么") {
 		t.Fatalf("the form lost its fields; texts: %v", tt.Texts())
-	}
-}
-
-// TestAutomationsScreens draws the page with a few automations in $ALCOVE_SCREENS,
-// in both modes, for reviewing the look.
-func TestAutomationsScreens(t *testing.T) {
-	dir := os.Getenv("ALCOVE_SCREENS")
-	if dir == "" {
-		t.Skip("set ALCOVE_SCREENS to a folder")
-	}
-	os.MkdirAll(dir, 0o755)
-	for _, dark := range []bool{false, true} {
-		s, tt := newShell(t)
-		tt.SetDark(dark)
-		tt.SetScale(2)
-		tt.SetSize(1320, 940)
-		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-		seedAutomations(t, s)
-		s.mu.Lock()
-		s.openAutomationsPage()
-		s.mu.Unlock()
-		until(t, tt, s, func() bool { return len(s.autos.list) == 3 })
-		tt.Frame()
-		tt.Advance(time.Second)
-		tt.Frame()
-		suffix := map[bool]string{false: "light", true: "dark"}[dark]
-		f, err := os.Create(filepath.Join(dir, "auto-"+suffix+".png"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := png.Encode(f, tt.Image()); err != nil {
-			t.Fatal(err)
-		}
-		f.Close()
-	}
-}
-
-// seedAutomations puts three bots' automations on the page: one that failed
-// its last run, one with seven good runs, and one paused.
-func seedAutomations(t *testing.T, s *Shell) {
-	t.Helper()
-	autoBot(t, s, "ops", "巡检")
-	autoBot(t, s, "loom", "织")
-	now := time.Now()
-	save := func(in app.AutomationInput) app.Automation {
-		at, err := s.App.SaveAutomation(in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return at
-	}
-	pr := save(app.AutomationInput{Bot: "ops", Name: "每日 PR 巡检", Cron: "0 9 * * *", TZ: time.Local.String(),
-		Prompt: "检查 precinct 下所有仓库昨天新开的 PR，CI 失败的列出来发到群里。"})
-	audit := save(app.AutomationInput{Bot: "ops", Name: "依赖安全审计", Cron: "0 3 * * 1", TZ: time.Local.String(),
-		Prompt: "跑一遍依赖的安全审计，有高危的整理成一张表。"})
-	save(app.AutomationInput{Bot: "loom", Name: "写周报", Cron: "0 17 * * 5", TZ: time.Local.String(),
-		Prompt: "把这周的任务和改动整理成周报。", Paused: true})
-	run := func(at app.Automation, state, note string, at2 time.Time) {
-		if _, err := s.App.Board.Put(board.Card{ID: board.NewID(), Title: at.Name, Assignee: at.Bot,
-			Home: s.App.Identity.ID, Origin: "schedule", Automation: at.ID, State: state, Depth: 1,
-			Note: note, CreatedAt: at2, UpdatedAt: at2}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	today := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, time.Local)
-	for i := 7; i >= 1; i-- {
-		run(pr, board.Done, "", today.AddDate(0, 0, -i))
-	}
-	run(pr, board.Failed, "bot 用的 GitHub 令牌过期（401），去 MCP 页重新填写", today)
-	for i := 7; i >= 1; i-- {
-		run(audit, board.Done, "", today.AddDate(0, 0, -7*i))
 	}
 }
 

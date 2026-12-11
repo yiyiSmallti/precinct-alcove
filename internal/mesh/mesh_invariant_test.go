@@ -1,7 +1,7 @@
 package mesh
 
 // 隐式不变量测试（alcove-mesh-app 区域，见 invariants/alcove-mesh-app.md）。
-// 只新增测试，不改源码。反例见 mesh_invariant_cex_test.go（-tags invariants_cex）。
+// 只新增测试，不改源码。已修复的反例见 mesh_invariant_fixed_test.go。
 
 import (
 	"context"
