@@ -45,7 +45,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	} else {
 		ui.Box(c).Height(6)
 	}
-	ui.Column(c).Padding(0, 10, 6).Gap(1).Children(func() {
+	ui.Column(c).Padding(0, 8, 8).Gap(1).Children(func() {
 		if hintRow(c, pal, "new", "新任务", "N", false, func() {
 			ui.Icon(c, icPlus).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "新任务").FontSize(13).Grow(1)
@@ -91,12 +91,12 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		s.moreGroup(c, pal)
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(4, 10, 12).Gap(1).Children(func() {
+		ui.Column(c).Padding(4, 8, 12).Gap(1).Children(func() {
 			s.projectSection(c, pal)
 			s.botSection(c, pal)
 		})
 	})
-	ui.Column(c).Padding(6, 10, 10).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		s.relaunchButton(c)
 		s.deviceMenu(c, pal)
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -128,7 +128,7 @@ const sideTasksShown = 6
 // task in it.
 func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	ui.Row(c).Height(30).Padding(6, 4, 0, 8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
 		if smallIconButton(c, pal, icFolder, "添加项目文件夹").Clicked() {
 			s.createWorkspace()
@@ -151,7 +151,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string) {
 		return
 	}
 	folded := s.wsFolded[id]
-	head := ui.Row(c).Key("ws:"+id).Height(28).Margin(6, 0, 0, 0).Padding(0, 4, 0, 8).Gap(4).AlignItems(ui.Center).Radius(8).
+	head := ui.Row(c).Key("ws:"+id).Height(28).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(4).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
 	if head.Hovered() {
 		head.Background(pal.hover)
@@ -182,7 +182,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string) {
 	}
 	tasks := ordered(v)
 	if len(tasks) == 0 {
-		ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8, 6)
+		ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8, 8)
 		return
 	}
 	all := s.wsShowAll[id]
@@ -245,7 +245,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		case ok && (st.mark == markRun || st.mark == markWait || st.mark == markFail):
 			stateMark(c, pal, st.mark)
 		case tk.meta.Unread:
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(pal.running).Shrink(0)
+			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0)
 		}
 	})
 	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, sel) })
@@ -273,7 +273,7 @@ func (s *Shell) underSettings() bool {
 func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	running, waiting := s.indexWork()
 	page := s.indexPage()
-	r := ui.Row(c).Key("index-card").Padding(7, 8).Gap(9).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
+	r := ui.Row(c).Key("index-card").Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
 	switch {
 	case page != "" && s.page == page:
 		r.Background(pal.selected)
@@ -458,7 +458,7 @@ func (s *Shell) marketNav() *navItem {
 func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	clicked := false
-	head := ui.Row(c).Key("bots").Height(30).Padding(10, 4, 0, 8).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	head := ui.Row(c).Key("bots").Height(30).Padding(8, 4, 0, 8).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	head.Children(func() {
 		ui.Text(c, "Bot").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 		arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
@@ -528,7 +528,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	r.Children(func() {
 		s.botFace(c, ct, 24)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, ct.Name).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
 				if ct.Status == "offline" {
 					tagLabel(c, pal, "离线")
