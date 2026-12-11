@@ -307,22 +307,33 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, fil
 			r.Background(pal.hover)
 		}
 		r.Children(func() {
-			mark, color := "改", t.Accent
-			if f.created {
-				mark, color = "新", pal.done
-			}
-			markTag(c, pal, color, mark)
-			ui.Text(c, relTo(dir, f.path)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			fileTypeIcon(c, pal, f.path, 13)
+			fileName(c, pal, f, relTo(dir, f.path)).FontSize(12.5).Grow(1)
+			fileTypeTag(c, pal, f.path)
 			changeStat(c, pal, pal.content, f.added, f.removed)
 			changeBar(c, pal, f)
-			if hot {
+			if hot && !f.deleted {
 				ui.Icon(c, icOpen).Size(13, 13).TextColor(t.TextMuted)
 			}
 		})
-		if r.Clicked() {
+		if r.Clicked() && !f.deleted {
 			s.openPath(v.ws.ID, abs)
 		}
 	}
+}
+
+// fileName is a changed file's name in the list: green for a file the task
+// made, struck through in red for one it removed, plain for one it edited.
+func fileName(c *ui.Context, pal *palette, f fileChange, name string) ui.Element {
+	t := c.Theme()
+	txt := ui.Text(c, name).Font(pal.mono).SingleLine().Ellipsis("…").MinWidth(0)
+	switch {
+	case f.deleted:
+		txt.TextColor(t.Danger).Strikethrough().DecorationColor(t.Danger).Tooltip("已删除")
+	case f.created:
+		txt.TextColor(pal.done).Tooltip("新文件")
+	}
+	return txt
 }
 
 // changeBar is a file's added and removed lines as one bar, the done tone
@@ -407,6 +418,9 @@ func (s *Shell) recallQueued(tk *taskView, input *string, id string) {
 }
 
 func singleLinePreview(s string) string {
+	if body, files := splitAttachments(s); len(files) > 0 {
+		s = fmt.Sprintf("%s（%d 个附件）", body, len(files))
+	}
 	return strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", " "), "\n", " "))
 }
 
@@ -431,7 +445,29 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
 	s.fullConfirm(c, pal, v, tk)
-	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, send, immediate, stop, func() { s.runControls(c, pal, v, tk) }, disabled)
+	// Files waiting on the box go after the text of whatever it sends.
+	attach := func(next func(string)) func(string) {
+		if next == nil {
+			return nil
+		}
+		return func(text string) {
+			full, err := s.withAttachments(input, text)
+			if err != nil {
+				*input = text
+				if tk != nil {
+					tk.err = err.Error()
+				} else {
+					v.err = err.Error()
+				}
+				return
+			}
+			next(full)
+		}
+	}
+	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, attach(send), attach(immediate), stop, func() {
+		s.attachControls(c, pal, input)
+		s.runControls(c, pal, v, tk)
+	}, disabled)
 }
 
 // messageBox is the rounded input with its send (and stop) button, shared
@@ -501,6 +537,8 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
 		// own Enter never reaches it.
+		// Files waiting to go are something to send, without words too.
+		files := len(composerAttach[input]) > 0
 		refocus := refocusInput == input
 		if refocus {
 			// Something put text in for the user (a command from the 「/」
@@ -521,7 +559,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 					return false
 				}
 				if immediate != nil && k.Mods == ui.Cmd {
-					if text := strings.TrimSpace(k.Text()); text != "" && !busy && !disabled {
+					if text := strings.TrimSpace(k.Text()); (text != "" || files) && !busy && !disabled {
 						k.SetText("")
 						immediate(text)
 						return true
@@ -531,7 +569,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 				if k.Mods != 0 {
 					return false
 				}
-				if text := strings.TrimSpace(k.Text()); text != "" && !busy && !disabled {
+				if text := strings.TrimSpace(k.Text()); (text != "" || files) && !busy && !disabled {
 					k.SetText("")
 					send(text)
 				}
@@ -540,8 +578,8 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			text := strings.TrimSpace(*input)
-			off := text == "" || busy || disabled
-			if text == "" && stop != nil {
+			off := (text == "" && !files) || busy || disabled
+			if text == "" && !files && stop != nil {
 				if roundButton(c, pal, icStop, "停止", false, false) {
 					stop()
 				}
@@ -573,10 +611,12 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 			turn = e.Key
 			ui.Column(c).Key(e.Key).Gap(6).Children(func() {
 				s.entryThumbs(c, e)
-				if e.Text != "" {
+				text, files := splitAttachments(e.Text)
+				s.userAttachments(c, pal, v, files)
+				if text != "" {
 					ui.Row(c).Children(func() {
 						ui.Spacer(c)
-						ui.Text(c, e.Text).FontSize(14).LineHeight(1.5).Selectable().Padding(10, 15).Radius(18, 18, 6, 18).Background(pal.userMsg).MaxWidth(540)
+						ui.Text(c, text).FontSize(14).LineHeight(1.5).Selectable().Padding(10, 15).Radius(18, 18, 6, 18).Background(pal.userMsg).MaxWidth(540)
 					})
 				}
 			})
@@ -647,15 +687,20 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		for _, r := range replies {
 			r := r
 			ui.Column(c).Key(r.Key).Children(func() {
+				md := s.replyMarkdown(pal, v, tk)
 				if r.Streaming {
-					markdown.Stream(c, r.Text, pal.md)
+					markdown.Stream(c, r.Text, md)
 				} else {
-					markdown.View(c, r.Text, pal.md)
+					markdown.View(c, r.Text, md)
 				}
 			})
 		}
 		if running && tk.liveHere() {
-			liveRow(c, pal, v, tk)
+			if len(steps) > 0 {
+				s.liveFold(c, pal, v, tk, steps, ch)
+			} else {
+				liveRow(c, pal, v, tk)
+			}
 		}
 	})
 }
@@ -714,18 +759,13 @@ func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 // turnSteps is a turn's work opened: each step in a word, the thinking as
 // it was written, and a click on a call opens what it printed.
 func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes) {
-	t := c.Theme()
 	ui.Column(c).Key("steps").Padding(0, 6, 2, 0).Children(func() {
 		ui.Column(c).Gap(1).Padding(2, 0, 2, 12).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 			for _, e := range steps {
 				e := e
 				switch e.Kind {
 				case events.Reasoning:
-					if txt := strings.TrimSpace(e.Text); txt != "" {
-						ui.Column(c).Key("think:"+e.Key).Padding(2, 6, 4).Children(func() {
-							ui.Text(c, txt).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable()
-						})
-					}
+					s.thinkingRow(c, pal, tk, e)
 				case events.Compaction:
 					ui.Text(c, "压缩了上下文").FontSize(12.5).TextColor(pal.subtle).Padding(2, 6)
 				default:
@@ -747,14 +787,52 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	if brief == "" {
 		brief = toolVerb(e.ToolName)
 	}
+	// A file the user attached is in Alcove's data: by its name.
+	if s.App != nil && mono && strings.HasPrefix(brief, filepath.Join(s.App.Layout.Root, "attachments")+string(filepath.Separator)) {
+		brief, mono = "附件 "+filepath.Base(brief), false
+	}
+	// A command shows itself in full on the line, after what the call says
+	// it does: each step says what it ran without being opened.
+	cmd := ""
+	if toolVerb(e.ToolName) == "运行命令" {
+		full := oneLine(firstString(e.Args, "command", "cmd"))
+		switch {
+		case full == "":
+		case mono:
+			brief = full // no description: the whole command, not its head
+		case full != brief:
+			cmd = full
+		}
+	}
 	row := ui.Row(c).Key(key).Height(24).Gap(8).Padding(0, 6).Radius(6).AlignItems(ui.Center).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
-		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+		target := float32(-90)
+		if open {
+			target = 0
+		}
+		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+		ic := ui.Icon(c, stepIcon(e.ToolName)).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		if e.IsError {
+			ic.TextColor(t.Danger)
+		}
+		if e.Busy() {
+			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
+		}
+		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").MinWidth(0)
+		if cmd == "" {
+			txt.Grow(1)
+		} else {
+			txt.Shrink(0).MaxWidth(260)
+		}
 		if mono {
 			txt.Font(pal.mono).FontSize(12)
+		}
+		if cmd != "" {
+			ui.Text(c, cmd).Font(pal.mono).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(cmd)
 		}
 		if st, ok := ch.steps[e.Key]; ok && !e.Streaming {
 			changeStat(c, pal, pal.content, st.added, st.removed)
@@ -813,6 +891,92 @@ func tookWords(d time.Duration) string {
 // is doing: a terminal session with the program's screen of its own says it
 // there instead.
 func (tk *taskView) liveHere() bool { return !tk.isTerminal() || tk.term == nil }
+
+// liveFold is a turn at work that has taken steps: the line of what is going
+// on now, which opens, like a finished turn's line, into the steps so far,
+// each command as it was run.
+func (s *Shell) liveFold(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes) {
+	t := c.Theme()
+	key := "fold:" + steps[0].Key
+	open := tk.open[key]
+	_, calls, _, _ := foldSummary(steps)
+	line := nowLine(v, tk, moodWorking)
+	if calls > 0 {
+		line += fmt.Sprintf(" · 已运行 %d 步", calls)
+	}
+	row := ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 6).Radius(6).AlignItems(ui.Center).Label(line).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	if row.Hovered() {
+		row.Background(pal.hover)
+	}
+	row.Children(func() {
+		ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
+		ui.Text(c, line).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		target := float32(-90)
+		if open {
+			target = 0
+		}
+		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+	})
+	if row.Clicked() {
+		tk.open[key] = !open
+	}
+	if open {
+		s.turnSteps(c, pal, v, tk, steps, ch)
+	}
+}
+
+// thinkingRow is one stretch of the model's thinking among a turn's steps:
+// folded to its first words, as it is by default, or opened in full.
+func (s *Shell) thinkingRow(c *ui.Context, pal *palette, tk *taskView, e *events.Entry) {
+	txt := strings.TrimSpace(e.Text)
+	if txt == "" {
+		return
+	}
+	t := c.Theme()
+	key := "think:" + e.Key
+	open := tk.open[key]
+	label := "思考"
+	if e.Streaming {
+		label = "思考中"
+	}
+	ui.Column(c).Key(key).Children(func() {
+		row := ui.Row(c).Height(24).Gap(8).Padding(0, 6).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+		if row.Hovered() {
+			row.Background(pal.hover)
+		}
+		row.Children(func() {
+			arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+			target := float32(-90)
+			if open {
+				target = 0
+			}
+			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+			ui.Icon(c, icBulb).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
+			if !open {
+				ui.Text(c, oneLine(txt)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			}
+		})
+		if row.Clicked() {
+			tk.open[key] = !open
+		}
+		if open {
+			ui.Text(c, txt).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable().Padding(2, 6, 4, 24)
+		}
+	})
+}
+
+// replyMarkdown is how the task's replies are drawn: pictures they name by
+// a path in the task's folder (or anywhere, by an absolute one) show.
+func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.Options {
+	dir := taskDir(v, tk)
+	if tk.md == nil || tk.mdBase != pal.md || tk.mdDir != dir {
+		o := &markdown.Options{Theme: pal.md.Theme, Extensions: pal.md.Extensions, OnLink: pal.md.OnLink, LoadImage: markdown.FileImages(dir)}
+		tk.md, tk.mdBase, tk.mdDir = o, pal.md, dir
+	}
+	return tk.md
+}
 
 // liveRow is a turn at work as one line: what is going on now, under a
 // spinner, in the place its steps will stand once it is done.
@@ -992,6 +1156,13 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 				codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)
 			}
 			failure()
+		case verb == "读取文件" && complete && !e.IsError && isImagePath(argPath(e.Args)):
+			// The model looked at a picture: so does the person.
+			abs := absIn(dir, argPath(e.Args))
+			s.pathLine(c, pal, v, dir, argPath(e.Args))
+			if img := s.thumbFile(abs); img != nil {
+				ui.Image(c, img).Fit(ui.Contain).MaxWidth(420).MaxHeight(320).Radius(8).Label(filepath.Base(abs))
+			}
 		case verb == "读取文件" && complete:
 			s.pathLine(c, pal, v, dir, argPath(e.Args))
 			if e.Result != "" {
@@ -1043,11 +1214,11 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 	if p == "" {
 		return
 	}
-	t := c.Theme()
 	abs := absIn(dir, p)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icFile).Size(13, 13).TextColor(t.TextMuted)
+		fileTypeIcon(c, pal, p, 13)
 		ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
+		fileTypeTag(c, pal, p)
 		if s.OpenPath != nil && smallButton(c, btnGhost, "打开").Clicked() {
 			s.openPath(v.ws.ID, abs)
 		}
