@@ -148,9 +148,13 @@ type Config struct {
 type Settings struct {
 	NetworkProxy      netproxy.Settings `json:"networkProxy"`
 	DefaultCredential string            `json:"defaultCredential,omitempty"`
-	// ReasoningEffort is the effort tasks run at (catalog.Efforts); ""
-	// and one the model does not take leave the provider's default.
+	// ReasoningEffort is the legacy/global effort tasks run at (catalog.Efforts);
+	// "" and one the model does not take leave the provider's default.
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+	// ModelEfforts remembers the chosen reasoning effort per credential/model
+	// ("<credID>/<model>"), so switching between models with different effort
+	// sets does not clobber each model's choice.
+	ModelEfforts map[string]string `json:"modelEfforts,omitempty"`
 	// Compaction is when a conversation nearing its window is compacted.
 	Compaction Compaction `json:"compaction"`
 	// UpdateSource is a mirror of the release files (an https directory);
@@ -1466,16 +1470,54 @@ func (t *toolRoute) fingerprint() string {
 }
 
 // ModelInfo is what a runtime on cr's route knows of model: the bundled
-// catalog's facts, with the window cr's service states in its model list
-// (ReportedContext) in place of the catalog's. A gateway may serve a model
-// id at another capacity than its maker; what it reports is also the
-// widest a cap can take it to.
+// catalog's facts, overlaid with the window and reasoning efforts cr's
+// service advertised (ReportedContext / ReportedEfforts) and any per-model
+// user override (Efforts).
 func (a *App) ModelInfo(cr credentials.Credential, model string) catalog.Model {
 	m, _ := a.Catalog.Lookup(cr.Provider, model)
 	if n := cr.ReportedContext[model]; n > 0 {
 		m.Context, m.Max = n, n
 	}
+	if eff, ok := cr.ReportedEfforts[model]; ok {
+		m.Efforts = catalog.NormalizeEfforts(eff)
+	}
+	if eff, ok := cr.Efforts[model]; ok {
+		m.Efforts = catalog.NormalizeEfforts(eff)
+	}
 	return m
+}
+
+func modelEffortKey(credID, model string) string {
+	if credID == "" {
+		return model
+	}
+	return credID + "/" + model
+}
+
+// EffortFor returns the remembered reasoning effort for (credID, model),
+// falling back to the legacy global ReasoningEffort when none is stored.
+func (s Settings) EffortFor(credID, model string) string {
+	if s.ModelEfforts != nil {
+		if v, ok := s.ModelEfforts[modelEffortKey(credID, model)]; ok {
+			return v
+		}
+	}
+	return s.ReasoningEffort
+}
+
+// SetEffortFor records effort for (credID, model) and updates the global
+// ReasoningEffort field for compatibility with older clients.
+func (s *Settings) SetEffortFor(credID, model, effort string) {
+	s.ReasoningEffort = effort
+	if model == "" {
+		return
+	}
+	next := make(map[string]string, len(s.ModelEfforts)+1)
+	for k, v := range s.ModelEfforts {
+		next[k] = v
+	}
+	next[modelEffortKey(credID, model)] = effort
+	s.ModelEfforts = next
 }
 
 // ContextCaps are the context sizes offered besides a model's own
@@ -1527,8 +1569,8 @@ func (a *App) served(cr credentials.Credential, model string) servedModel {
 func (a *App) tuning(s Settings, cr credentials.Credential, model string, tool *toolRoute) (effort string, env []string) {
 	route := cr.Provider
 	main := a.served(cr, model)
-	if main.model.Supports(s.ReasoningEffort) {
-		effort = s.ReasoningEffort
+	if want := s.EffortFor(cr.ID, model); main.model.Supports(want) {
+		effort = want
 	}
 	// A cap past the runtime's window, up to the widest a catalog states,
 	// widens it; one below scales the compaction ratios, so a conversation

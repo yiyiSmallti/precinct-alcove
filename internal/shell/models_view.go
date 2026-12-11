@@ -48,11 +48,25 @@ func (s *Shell) modelSettings(c *ui.Context, pal *palette) {
 		})
 	}
 	s.addService(c, pal)
-	if len(s.creds) > 0 {
-		s.toolModelSettings(c, pal)
-	}
 	s.webSearchSettings(c, pal)
-	s.compactionSettings(c, pal)
+	s.modelAdvancedSettings(c, pal)
+}
+
+func (s *Shell) modelAdvancedSettings(c *ui.Context, pal *palette) {
+	cp := s.settings.Compaction
+	summary := fmt.Sprintf("自动压缩 %d%%", threshold(cp))
+	if cp.Off {
+		summary = "自动压缩已关闭"
+	}
+	if s.settings.ToolModel.Model != "" {
+		summary = "工具模型：" + s.settings.ToolModel.Model + " · " + summary
+	}
+	s.collapsibleGroup(c, pal, "model:advanced", "高级设置", summary, false, func() {
+		if len(s.creds) > 0 {
+			s.toolModelRows(c, pal)
+		}
+		s.compactionRows(c, pal)
+	})
 }
 
 // toolChoice is one model offered for background work.
@@ -104,41 +118,45 @@ func (s *Shell) toolChoices(def *credentials.Credential) []toolChoice {
 // toolModelSettings is the model plugins' background work runs on, such
 // as the daily bot's tidying and learning.
 func (s *Shell) toolModelSettings(c *ui.Context, pal *palette) {
+	settingsGroup(c, pal, "工具模型", func() {
+		s.toolModelRows(c, pal)
+	})
+}
+
+func (s *Shell) toolModelRows(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	def := s.defaultCred()
 	cur := s.settings.ToolModel
-	settingsGroup(c, pal, "工具模型", func() {
-		prefRow(c, pal, "后台活用的模型", "", func() {
-			choices := s.toolChoices(def)
-			var options []string
-			pick := choices[0].label
+	prefRow(c, pal, "后台活用的模型", "", func() {
+		choices := s.toolChoices(def)
+		var options []string
+		pick := choices[0].label
+		for _, ch := range choices {
+			options = append(options, ch.label)
+			if ch.tm == cur {
+				pick = ch.label
+			}
+		}
+		if ui.Select(c, &pick, options).Label("工具模型").Width(240).Changed() {
 			for _, ch := range choices {
-				options = append(options, ch.label)
-				if ch.tm == cur {
-					pick = ch.label
-				}
-			}
-			if ui.Select(c, &pick, options).Label("工具模型").Width(240).Changed() {
-				for _, ch := range choices {
-					if ch.label == pick {
-						st := s.settings
-						st.ToolModel = ch.tm
-						s.saveSettings(st)
-						break
-					}
-				}
-			}
-		})
-		// A choice the default credential no longer allows (it changed to
-		// another credential of the same service) is kept, unused.
-		if cur.Credential != "" && def != nil {
-			for _, cr := range s.creds {
-				if cr.ID == cur.Credential && app.ToolConflict(*def, cr) {
-					ui.Text(c, "选的工具模型和现在对话用的服务冲突，后台活暂时改用对话的模型。").FontSize(12).TextColor(t.Danger).Padding(8, 16)
+				if ch.label == pick {
+					st := s.settings
+					st.ToolModel = ch.tm
+					s.saveSettings(st)
+					break
 				}
 			}
 		}
 	})
+	// A choice the default credential no longer allows (it changed to
+	// another credential of the same service) is kept, unused.
+	if cur.Credential != "" && def != nil {
+		for _, cr := range s.creds {
+			if cr.ID == cur.Credential && app.ToolConflict(*def, cr) {
+				ui.Text(c, "选的工具模型和现在对话用的服务冲突，后台活暂时改用对话的模型。").FontSize(12).TextColor(t.Danger).Padding(8, 16)
+			}
+		}
+	}
 }
 
 // serviceBox is one connected service: its name, the picker of its models
@@ -173,32 +191,94 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 	}
 	for _, model := range credentials.EnabledModels(cr) {
 		current := def != nil && def.ID == cr.ID && credentials.ModelOf(*def) == model
-		ui.Row(c).Key("m:"+model).Padding(9, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Row(c).Width(14).Shrink(0).Justify(ui.Center).Children(func() {
+		m := s.App.ModelInfo(cr, model)
+		cfgKey := "mcfg:" + cr.ID + "/" + model
+		cfgOpen := s.isSectionOpen(cfgKey, false)
+		ui.Column(c).Key("m:"+model).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Row(c).Padding(9, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Width(14).Shrink(0).Justify(ui.Center).Children(func() {
+					if current {
+						ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
+					}
+				})
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, model).FontSize(13).SingleLine().Ellipsis("…").Selectable()
+					meta := tokens(m.Context)
+					if len(m.Efforts) > 0 {
+						var names []string
+						for _, e := range m.Efforts {
+							names = append(names, effortName(e))
+						}
+						meta += " · 思考：" + strings.Join(names, "/")
+					} else {
+						meta += " · 无思考档位"
+					}
+					ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
+				})
+				cfgLabel := "调参"
+				if cfgOpen {
+					cfgLabel = "收起"
+				}
+				if smallButton(c, btnGhost, cfgLabel).Key("cfg:" + model).Clicked() {
+					s.setSectionOpen(cfgKey, !cfgOpen)
+				}
 				if current {
-					ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
+					ui.Text(c, "使用中").FontSize(12).TextColor(t.Accent).MinWidth(56).TextAlign(ui.Center).Shrink(0)
+				} else if button(c, btnSecondary, "使用").MinWidth(56).Clicked() {
+					s.switchModel(cr.ID, model)
 				}
 			})
-			m := s.App.ModelInfo(cr, model)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, model).FontSize(13).SingleLine().Ellipsis("…").Selectable()
-				meta := "上下文 " + tokens(m.Context)
-				if m.Max > m.Context {
-					meta += "，最大 " + tokens(m.Max)
-				}
-				if len(m.Efforts) > 0 {
-					meta += " · 可调思考强度"
-				}
-				ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
-			})
-			s.contextSelect(c, cr, m)
-			if current {
-				ui.Text(c, "使用中").FontSize(12).TextColor(t.Accent).MinWidth(64).TextAlign(ui.Center).Shrink(0)
-			} else if button(c, btnSecondary, "使用").MinWidth(64).Clicked() {
-				s.switchModel(cr.ID, model)
+			if cfgOpen {
+				s.modelTuningDrawer(c, pal, cr, m)
 			}
 		})
 	}
+}
+
+func (s *Shell) modelTuningDrawer(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model) {
+	t := c.Theme()
+	_, customOverride := cr.Efforts[m.ID]
+	_, reported := cr.ReportedEfforts[m.ID]
+	source := "来自模型目录"
+	switch {
+	case customOverride:
+		source = "已手动配置"
+	case reported:
+		source = "来自服务商上报"
+	}
+	ui.Column(c).Padding(8, 16, 12, 40).Gap(10).Background(pal.code.Alpha(0.55)).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "上下文上限").FontSize(12).TextColor(t.TextMuted).Width(78).Shrink(0)
+			s.contextSelect(c, cr, m)
+		})
+		ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
+			ui.Text(c, "思考强度").FontSize(12).TextColor(t.TextMuted).Width(78).Shrink(0).Padding(4, 0, 0)
+			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
+				ui.Row(c).Gap(6).Wrap().Children(func() {
+					for _, lv := range catalog.Efforts {
+						on := m.Supports(lv)
+						if pickChip(c, pal, effortName(lv), on) {
+							var next []string
+							for _, e := range catalog.Efforts {
+								if (e == lv && !on) || (e != lv && m.Supports(e)) {
+									next = append(next, e)
+								}
+							}
+							s.setModelEfforts(cr.ID, m.ID, next, false)
+						}
+					}
+				})
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, source).FontSize(11.5).TextColor(pal.subtle)
+					if customOverride {
+						if smallButton(c, btnGhost, "恢复自动").Key("reset-eff:" + m.ID).Clicked() {
+							s.setModelEfforts(cr.ID, m.ID, nil, true)
+						}
+					}
+				})
+			})
+		})
+	})
 }
 
 // sizeName names a context size of m in a list of them.
@@ -246,11 +326,13 @@ func tokens(n int) string {
 	return fmt.Sprint(n)
 }
 
-// addService lists the services to connect; one picked opens its form.
+// addService lists the services to connect; collapsed when the user already
+// has at least one connected service (unless a form is currently open).
 func (s *Shell) addService(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	f := &s.form
-	settingsGroup(c, pal, "添加服务", func() {
+	defOpen := len(s.creds) == 0 || f.open
+	s.collapsibleGroup(c, pal, "model:add", "添加服务", "国内 / 国际 / 自定义网关", defOpen, func() {
 		ui.Column(c).Padding(12, 16, 14).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			for _, g := range providerGroups {
 				ui.Row(c).Key(g.title).Gap(10).AlignItems(ui.Start).Children(func() {
@@ -453,46 +535,50 @@ func pickChip(c *ui.Context, pal *palette, model string, on bool) bool {
 // compactionSettings is when a conversation nearing its window is
 // compacted, for every model; each model's cap is on its row above.
 func (s *Shell) compactionSettings(c *ui.Context, pal *palette) {
-	cp := s.settings.Compaction
 	settingsGroup(c, pal, "上下文与压缩", func() {
-		prefRow(c, pal, "自动压缩", "", func() {
-			on := !cp.Off
-			if toggle(c, &on).Label("自动压缩").Changed() {
-				st := s.settings
-				st.Compaction.Off = !on
-				s.saveSettings(st)
+		s.compactionRows(c, pal)
+	})
+}
+
+func (s *Shell) compactionRows(c *ui.Context, pal *palette) {
+	cp := s.settings.Compaction
+	prefRow(c, pal, "自动压缩", "", func() {
+		on := !cp.Off
+		if toggle(c, &on).Label("自动压缩").Changed() {
+			st := s.settings
+			st.Compaction.Off = !on
+			s.saveSettings(st)
+		}
+	})
+	prefRow(c, pal, "压缩时机", "", func() {
+		cur := cp.Threshold
+		if cur <= 0 || cur >= 100 {
+			cur = app.DefaultThreshold
+		}
+		var options []string
+		pick := ""
+		for _, n := range thresholds {
+			o := fmt.Sprintf("%d%%", n)
+			if n == app.DefaultThreshold {
+				o += "（默认）"
 			}
-		})
-		prefRow(c, pal, "压缩时机", "", func() {
-			cur := cp.Threshold
-			if cur <= 0 || cur >= 100 {
-				cur = app.DefaultThreshold
+			if n == cur {
+				pick = o
 			}
-			var options []string
-			pick := ""
-			for _, n := range thresholds {
-				o := fmt.Sprintf("%d%%", n)
-				if n == app.DefaultThreshold {
-					o += "（默认）"
-				}
-				if n == cur {
-					pick = o
-				}
-				options = append(options, o)
-			}
-			if ui.Select(c, &pick, options).Label("压缩时机").Width(140).Disabled(cp.Off).Changed() {
-				for i, o := range options {
-					if o == pick {
-						st := s.settings
-						st.Compaction.Threshold = thresholds[i]
-						if thresholds[i] == app.DefaultThreshold {
-							st.Compaction.Threshold = 0
-						}
-						s.saveSettings(st)
+			options = append(options, o)
+		}
+		if ui.Select(c, &pick, options).Label("压缩时机").Width(140).Disabled(cp.Off).Changed() {
+			for i, o := range options {
+				if o == pick {
+					st := s.settings
+					st.Compaction.Threshold = thresholds[i]
+					if thresholds[i] == app.DefaultThreshold {
+						st.Compaction.Threshold = 0
 					}
+					s.saveSettings(st)
 				}
 			}
-		})
+		}
 	})
 }
 
@@ -552,7 +638,7 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		return
 	}
 	m, limit := s.runModel(*def)
-	chip := s.runChip(c, pal, m)
+	chip := s.runChip(c, pal, def.ID, m)
 	if chip.Clicked() {
 		s.runMenu = !s.runMenu
 	}
@@ -640,7 +726,8 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		}
 		mn.Separator()
 		if mn.Item("运行时设置…").Chosen() {
-			s.page, s.prefs.tab = PageSettings, tabRuntimes
+			s.page, s.prefs.tab = PageSettings, tabAgents
+			s.setSectionOpen("agents:runtimes", true)
 		}
 		if !s.isRemote() && mn.Item("管理 Agent…").Chosen() {
 			s.page, s.prefs.tab = PageSettings, tabAgents
@@ -713,18 +800,19 @@ func effortName(effort string) string {
 	return effortNames[effort]
 }
 
-// runEffort is the effort tasks run m at: the chosen one if m takes it,
-// else "" (the service's default).
-func (s *Shell) runEffort(m catalog.Model) string {
-	if m.Supports(s.settings.ReasoningEffort) {
-		return s.settings.ReasoningEffort
+// runEffort is the effort tasks run m at on credential credID: the remembered
+// one for that model if m takes it, else "" (the service's default).
+func (s *Shell) runEffort(credID string, m catalog.Model) string {
+	want := s.settings.EffortFor(credID, m.ID)
+	if m.Supports(want) {
+		return want
 	}
 	return ""
 }
 
 // runChip shows the model and, for one that thinks, a meter of its effort
 // with the effort's name; a click opens the run panel.
-func (s *Shell) runChip(c *ui.Context, pal *palette, m catalog.Model) ui.Element {
+func (s *Shell) runChip(c *ui.Context, pal *palette, credID string, m catalog.Model) ui.Element {
 	t := c.Theme()
 	chip := footChip(c, pal, "run", "模型与思考强度", s.runMenu).Gap(6).Padding(0, 7, 0, 10)
 	chip.MinWidth(0).Shrink(1)
@@ -732,7 +820,7 @@ func (s *Shell) runChip(c *ui.Context, pal *palette, m catalog.Model) ui.Element
 		ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0)
 		if len(m.Efforts) > 0 {
 			stops := effortStops(m)
-			cur := indexOf(stops, s.runEffort(m))
+			cur := indexOf(stops, s.runEffort(credID, m))
 			ui.Box(c).Width(1).Height(12).Background(pal.hairline)
 			// One bar per effort, lit up to the chosen one; none lit at
 			// the service's default.
@@ -794,7 +882,7 @@ func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential
 	rule()
 
 	stops := effortStops(m)
-	cur := indexOf(stops, s.runEffort(m))
+	cur := indexOf(stops, s.runEffort(def.ID, m))
 	ui.Column(c).Padding(2, 8, 6).Gap(6).Children(func() {
 		if len(m.Efforts) == 0 {
 			ui.Text(c, "思考强度").FontSize(12.5).FontWeight(600)
@@ -979,11 +1067,26 @@ func indexOf(list []string, v string) int {
 	return 0
 }
 
-// setEffort makes effort the one tasks run at; the next send restarts an
-// idle runtime with it. It shows at once, before the save comes back.
+// setEffort makes effort the one tasks run at for the active model; the next
+// send restarts an idle runtime with it. It shows at once, before the save comes back.
 func (s *Shell) setEffort(effort string) {
-	s.settings.ReasoningEffort = effort
+	if def := s.defaultCred(); def != nil {
+		s.settings.SetEffortFor(def.ID, credentials.ModelOf(*def), effort)
+	} else {
+		s.settings.ReasoningEffort = effort
+	}
 	s.saveSettings(s.settings)
+}
+
+// setModelEfforts saves or clears the per-model reasoning effort override.
+func (s *Shell) setModelEfforts(id, model string, efforts []string, clear bool) {
+	go func() {
+		err := s.App.Creds.SetEfforts(id, model, efforts, clear)
+		s.reload()
+		if err != nil {
+			s.post(func() { s.notice = "无法保存思考强度配置：" + describe(err) })
+		}
+	}()
 }
 
 // setContext sets the context of model on credential id; 0 goes back to

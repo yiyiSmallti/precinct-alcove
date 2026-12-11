@@ -132,9 +132,7 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 	return opts, picked
 }
 
-func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
-	t := c.Theme()
-
+func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "默认运行时", func() {
 		prefRow(c, pal, "新建会话", "", func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
@@ -153,6 +151,20 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
+	})
+}
+
+func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	var list []alrt.Info
+	if s.isRemote() {
+		list = s.remote.remoteRuntimes
+	} else {
+		list = s.App.RunningRuntimes()
+	}
+	avail := s.runtimeList()
+	summary := fmt.Sprintf("已安装 %d · 运行中 %d", len(avail), len(list))
+	s.collapsibleGroup(c, pal, "agents:runtimes", "运行时管理与任务默认设置", summary, false, func() {
 		prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话（未设置时 Index）")
 			labels := make([]string, len(opts))
@@ -187,10 +199,6 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-	})
-
-	avail := s.runtimeList()
-	settingsGroup(c, pal, "已安装的运行时", func() {
 		for _, rt := range avail {
 			ui.Row(c).Key("avail:"+rt.Kind).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -206,29 +214,27 @@ func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		}
-	})
-
-	var list []alrt.Info
-	if s.isRemote() {
-		list = s.remote.remoteRuntimes
-	} else {
-		list = s.App.RunningRuntimes()
-	}
-	settingsGroup(c, pal, fmt.Sprintf("运行中 · %d", len(list)), func() {
 		if len(list) == 0 {
-			ui.Text(c, "没有运行中的运行时").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
-			return
+			ui.Text(c, "没有运行中的运行时").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		} else {
+			for _, info := range list {
+				s.runtimeRow(c, pal, info)
+			}
 		}
-		for _, info := range list {
-			s.runtimeRow(c, pal, info)
+		// Runtimes come and go on their own (idle exits, plugins): look again
+		// in a while when expanded.
+		if !s.runtimes.ticking {
+			s.runtimes.ticking = true
+			time.AfterFunc(5*time.Second, func() { s.post(func() { s.runtimes.ticking = false }) })
 		}
 	})
-	// Runtimes come and go on their own (idle exits, plugins): look again
-	// in a while.
-	if !s.runtimes.ticking {
-		s.runtimes.ticking = true
-		time.AfterFunc(5*time.Second, func() { s.post(func() { s.runtimes.ticking = false }) })
-	}
+}
+
+// runtimeSettings keeps compatibility with callers/tests that render runtime
+// settings directly.
+func (s *Shell) runtimeSettings(c *ui.Context, pal *palette) {
+	s.primaryRuntimeSettings(c, pal)
+	s.runtimeAdvancedSettings(c, pal)
 }
 
 func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {

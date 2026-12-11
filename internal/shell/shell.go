@@ -1169,6 +1169,7 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 				for i := range s.creds {
 					if s.creds[i].ID == cr.ID {
 						s.creds[i].ReportedContext = saved.ReportedContext
+						s.creds[i].ReportedEfforts = saved.ReportedEfforts
 					}
 				}
 			}

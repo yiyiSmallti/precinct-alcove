@@ -352,6 +352,7 @@ func (s *Shell) installCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 					}
 					if program == termsess.Codex && button(c, btnSecondary, "打开运行时设置").Clicked() {
 						s.page, s.prefs.tab = PageSettings, tabRuntimes
+						s.setSectionOpen("agents:runtimes", true)
 					}
 					if button(c, btnSecondary, "重新检测").Clicked() && !ts.launching {
 						s.launchTerminal(v, tk, false, false, "")
