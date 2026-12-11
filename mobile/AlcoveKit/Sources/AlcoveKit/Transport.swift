@@ -47,6 +47,7 @@ extension AlcoveError {
             ("permission denied", "电脑上的 Alcove 没有权限读这个文件夹"),
             ("operation not permitted", "电脑上的 Alcove 没有权限读这个文件夹"),
             ("no such file or directory", "电脑上没有这个文件夹"),
+            ("unknown remote method \"remote.screen.", "电脑上的 Alcove 版本过旧，不支持远程桌面，请更新电脑端"),
         ]
         for (needle, words) in known where message.localizedCaseInsensitiveContains(needle) {
             return words
@@ -107,6 +108,10 @@ public final class NWStream: @unchecked Sendable {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         tcp.connectionTimeout = max(1, Int(timeout.rounded(.up)))
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 15
+        tcp.keepaliveInterval = 5
+        tcp.keepaliveCount = 3
         let params = NWParameters(tls: nil, tcp: tcp)
         let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
         return try await start(conn, name: addr, timeout: timeout)
@@ -157,6 +162,13 @@ public final class NWStream: @unchecked Sendable {
             case .failed, .cancelled: stream?.markClosed()
             default: break
             }
+        }
+        // When the underlying interface disappears (e.g. Wi-Fi turned off
+        // while a LAN TCP or punched QUIC connection is open), iOS marks
+        // viability false long before .failed arrives; close immediately so
+        // callers reconnect on the new network instead of hanging.
+        conn.viabilityUpdateHandler = { [weak stream] isViable in
+            if !isViable { stream?.close() }
         }
         return stream
     }

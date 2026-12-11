@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -68,8 +69,9 @@ func (s *Shell) speakerMark(c *ui.Context, name string, size float32) {
 	s.pluginMark(c, name, size)
 }
 
-// pluginMark is a plugin's picture beside its package name: its avatar, or
-// the puzzle-piece mark.
+// pluginMark is a plugin's own picture beside its package name: its
+// package avatar, its brand PNG (market CLI or coding agent logo), its
+// first-party SVG mark, a CLI icon for -cli packages, or a tinted monogram.
 func (s *Shell) pluginMark(c *ui.Context, name string, size float32) {
 	if b := s.avatars[name]; b != nil {
 		avatar(c, b, size)
@@ -77,6 +79,22 @@ func (s *Shell) pluginMark(c *ui.Context, name string, size float32) {
 	}
 	if logo := marketLogos[name]; logo != nil {
 		pluginLogoTile(c, logo, size)
+		return
+	}
+	if id := pluginAgentLogoID(name); id != "" {
+		agentMark(c, id, size)
+		return
+	}
+	if spec, ok := pluginBrandIcons[name]; ok {
+		tintedIconTile(c, spec.svg, spec.col, size)
+		return
+	}
+	if strings.HasSuffix(displayName(name), "-cli") {
+		tintedIconTile(c, icMarkCLI, pluginColor(name), size)
+		return
+	}
+	if name != "" {
+		pluginMonogramTile(c, name, size)
 		return
 	}
 	pluginTile(c, size)
@@ -157,7 +175,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 			Background(pal.content).Border(1, pal.hairline).
 			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(title)
 		ui.Row(c).Gap(12).Padding(16, 20, 12).AlignItems(ui.Center).Children(func() {
-			pluginTile(c, 36)
+			s.pluginMark(c, p.Name, 36)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(15).FontWeight(600)
 				signed, col := "签名有效", pal.done
@@ -233,6 +251,7 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 				ui.Spinner(c)
 			}
 			if smallButton(c, btnGhost, "打开").Clicked() {
+				s.pluginBackPage, s.pluginBackName = "", ""
 				s.page = pagePlugin + r.Name
 			}
 			s.pluginActions(c, r, st, known)
@@ -275,16 +294,24 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	t := c.Theme()
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
-		// 插件市场 / the plugin: the market lists and manages plugins.
-		back := ui.Row(c).Cursor(ui.CursorPointer).Label("插件市场")
+		backLabel := "插件市场"
+		if s.pluginBackPage != "" && s.pluginBackName != "" {
+			backLabel = s.pluginBackName
+		}
+		back := ui.Row(c).Cursor(ui.CursorPointer).Label(backLabel)
 		back.Children(func() {
-			txt := ui.Text(c, "插件市场").FontSize(14).TextColor(t.TextMuted)
+			txt := ui.Text(c, backLabel).FontSize(14).TextColor(t.TextMuted)
 			if back.Hovered() {
 				txt.TextColor(t.Text)
 			}
 		})
 		if back.Clicked() {
-			s.openPlugins()
+			if s.pluginBackPage != "" {
+				s.page, s.prefs.tab = s.pluginBackPage, s.pluginBackTab
+				s.pluginBackPage, s.pluginBackName = "", ""
+			} else {
+				s.openPlugins()
+			}
 		}
 		ui.Text(c, "/").FontSize(14).TextColor(pal.subtle)
 		ui.Text(c, s.packageTitle(name)).FontSize(14).Bold().Grow(1).SingleLine()
@@ -611,8 +638,8 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 	}
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if logo := marketCardLogo(plugin, id, sec.Caption); logo != nil {
-				pluginLogoTile(c, logo, 32)
+			if pkg := marketCardPackage(plugin, id, sec.Caption); pkg != "" {
+				s.pluginMark(c, pkg, 32)
 			} else if ic := navIcons[sec.Icon]; ic != nil {
 				iconTile(c, ic, 32)
 			}

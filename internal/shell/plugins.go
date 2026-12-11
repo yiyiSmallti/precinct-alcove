@@ -133,6 +133,15 @@ type pluginsState struct {
 	cards      map[string]*contribCard // card contributions, by plugin#id
 	avatars    map[string]*ui.Bitmap   // alcove.avatar of installed plugins, by name
 	taskAsks   []*taskAsk              // workspace task requests waiting for the user
+	// Where pluginView's back crumb returns; empty returns to 插件市场 (openPlugins).
+	pluginBackPage string
+	pluginBackTab  int
+	pluginBackName string
+}
+
+func (s *Shell) openPluginFrom(name, backPage string, backTab int, backLabel string) {
+	s.pluginBackPage, s.pluginBackTab, s.pluginBackName = backPage, backTab, backLabel
+	s.page = pagePlugin + name
 }
 
 // contribCard is a card contribution (ui.register type card) with its

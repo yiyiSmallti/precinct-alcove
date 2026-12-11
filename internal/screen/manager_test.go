@@ -44,3 +44,15 @@ func TestParseVideoAndAudioFrames(t *testing.T) {
 		t.Fatalf("unexpected audio frame: %+v", af)
 	}
 }
+
+func TestPermissionSettingsURL(t *testing.T) {
+	if got := permissionSettingsURL(PermissionScreenRecording); got != "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" {
+		t.Fatalf("unexpected screen recording url: %s", got)
+	}
+	if got := permissionSettingsURL(PermissionAccessibility); got != "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" {
+		t.Fatalf("unexpected accessibility url: %s", got)
+	}
+	if got := permissionSettingsURL("unknown"); got != "x-apple.systempreferences:com.apple.preference.security?Privacy" {
+		t.Fatalf("unexpected fallback url: %s", got)
+	}
+}

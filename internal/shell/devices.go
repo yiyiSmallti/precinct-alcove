@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/screen"
 )
 
 // localSnapshot saves the local device's UI state while the window is
@@ -116,6 +118,13 @@ type remoteState struct {
 	groupMsg     string
 	discoverBusy bool
 	discoverErr  string
+
+	// macOS remote desktop permissions (屏幕录制 / 辅助功能).
+	screenPermLoaded    bool
+	screenPermBusy      bool
+	screenPerm          mesh.ScreenPermissions
+	screenPermErr       string
+	screenPermRequested bool
 }
 
 func (s *Shell) isRemote() bool {
@@ -1385,6 +1394,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
+	// 1b. macOS permissions for remote desktop (Screen Recording & Accessibility).
+	if runtime.GOOS == "darwin" {
+		s.screenPermissionSettings(c, pal)
+	}
+
 	// 2. Hole punching through the signaling service (opt-in).
 	s.punchSettings(c, pal, m)
 
@@ -1902,6 +1916,117 @@ func (s *Shell) runAccountBind(usePKCE bool) {
 		})
 		s.refreshPeers()
 	}()
+}
+
+// refreshScreenPermissions queries macOS Screen Recording and Accessibility
+// status asynchronously via App.Screen without triggering a system prompt.
+func (s *Shell) refreshScreenPermissions() {
+	if s.remote.screenPermBusy {
+		return
+	}
+	if s.App == nil || s.App.Screen == nil {
+		s.remote.screenPermLoaded = true
+		return
+	}
+	sc := s.App.Screen
+	s.remote.screenPermBusy = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		perms, err := sc.Permissions(ctx)
+		s.post(func() {
+			s.remote.screenPermBusy = false
+			s.remote.screenPermLoaded = true
+			if err != nil {
+				s.remote.screenPermErr = err.Error()
+				return
+			}
+			s.remote.screenPermErr = ""
+			s.remote.screenPerm = perms
+		})
+	}()
+}
+
+// requestScreenPermission triggers the macOS TCC permission request (so Alcove
+// appears in System Settings) and opens the matching Privacy & Security pane.
+func (s *Shell) requestScreenPermission(kind string) {
+	s.remote.screenPermRequested = true
+	sc := (*screen.Manager)(nil)
+	if s.App != nil {
+		sc = s.App.Screen
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var perms mesh.ScreenPermissions
+		var err error
+		if sc != nil {
+			perms, err = sc.RequestPermission(ctx, kind)
+		} else {
+			err = screen.OpenPermissionSettings(kind)
+		}
+		s.post(func() {
+			if err == nil {
+				s.remote.screenPermLoaded = true
+				s.remote.screenPermErr = ""
+				s.remote.screenPerm = perms
+			}
+		})
+	}()
+}
+
+// screenPermissionSettings renders the macOS 屏幕录制 / 辅助功能 authorization
+// controls in 设置 › 设备 so users can grant remote desktop permissions in one click.
+func (s *Shell) screenPermissionSettings(c *ui.Context, pal *palette) {
+	if !s.remote.screenPermLoaded && !s.remote.screenPermBusy {
+		s.refreshScreenPermissions()
+	}
+	perms := s.remote.screenPerm
+	checked := s.remote.screenPermLoaded && s.remote.screenPermErr == ""
+
+	settingsGroup(c, pal, "远程桌面权限", func() {
+		srHint := "手机直连查看本机画面和系统声音需要此权限"
+		if checked && !perms.ScreenRecording {
+			srHint = "未授权 · " + srHint
+		}
+		prefRow(c, pal, "屏幕录制", srHint, func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if checked && perms.ScreenRecording {
+					ui.Text(c, "已授权").FontSize(12).FontWeight(600).TextColor(pal.running)
+				} else if smallButton(c, btnPrimary, "添加权限").Key("perm:screen").Clicked() {
+					s.requestScreenPermission(screen.PermissionScreenRecording)
+				}
+			})
+		})
+
+		axHint := "手机远程控制本机鼠标和键盘需要此权限"
+		if checked && !perms.Accessibility {
+			axHint = "未授权 · " + axHint
+		}
+		prefRow(c, pal, "辅助功能", axHint, func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if checked && perms.Accessibility {
+					ui.Text(c, "已授权").FontSize(12).FontWeight(600).TextColor(pal.running)
+				} else if smallButton(c, btnSecondary, "添加权限").Key("perm:ax").Clicked() {
+					s.requestScreenPermission(screen.PermissionAccessibility)
+				}
+			})
+		})
+
+		note := "点击「添加权限」会打开系统设置的隐私与安全性页；授权后点右侧刷新状态。"
+		if s.remote.screenPermRequested {
+			note = "在系统设置里开启「屏幕录制」后，可能需要重启 Alcove 生效。"
+		}
+		prefRow(c, pal, "权限状态", note, func() {
+			label := "重新检查"
+			if s.remote.screenPermBusy {
+				label = "检查中…"
+			}
+			if smallButton(c, btnSecondary, label).Key("perm:refresh").Clicked() && !s.remote.screenPermBusy {
+				s.refreshScreenPermissions()
+			}
+		})
+	})
 }
 
 // hostLink is how a window of a resident host reaches it, kept on Shell.

@@ -21,10 +21,11 @@ import (
 // agentsState is the agent page's state, and the detection the composer's
 // agent menus use.
 type agentsState struct {
-	report    *agents.Report
-	detecting bool
-	ops       map[string]*agentOp // by agent id
-	confirm   string              // the agent whose uninstall waits for a second click
+	report      *agents.Report
+	detecting   bool
+	ops         map[string]*agentOp // by agent id
+	confirm     string              // the agent whose uninstall waits for a second click
+	openRuntime map[string]bool     // runtime plugins whose settings are expanded inline, by plugin name
 }
 
 // agentOp is an install, update or uninstall under way or just ended.
@@ -115,15 +116,22 @@ func (s *Shell) runtimePlugin(kind string) (host.Installed, bool) {
 	return r, true
 }
 
+// readyRuntimesFor returns the ready runtimes of kind or its modes (e.g.
+// codex, codex-native).
+func (s *Shell) readyRuntimesFor(kind string) []alrt.ProviderInfo {
+	var out []alrt.ProviderInfo
+	for _, r := range s.runtimeList() {
+		if r.Ready && (r.Kind == kind || strings.HasPrefix(r.Kind, kind+"-")) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // runtimeKindReady reports whether kind, or one of its modes (codex-native),
 // is a ready runtime.
 func (s *Shell) runtimeKindReady(kind string) bool {
-	for _, r := range s.runtimeList() {
-		if r.Ready && (r.Kind == kind || strings.HasPrefix(r.Kind, kind+"-")) {
-			return true
-		}
-	}
-	return false
+	return len(s.readyRuntimesFor(kind)) > 0
 }
 
 // pendingRuntimePlugins are the installed runtime plugins whose runtime is
@@ -242,26 +250,77 @@ func (s *Shell) runtimeOnlyRow(c *ui.Context, pal *palette, r host.Installed) {
 }
 
 // runtimeLine is the runtime half of an agent row: ready, or why not and
-// where to set it up. Nothing when no plugin runs the agent.
+// where to set it up. When the plugin has declarative settings pages, they
+// expand inline right under the row so the user never leaves 设置 › Agent.
 func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 	t := c.Theme()
 	r, ok := s.runtimePlugin(kind)
 	if !ok {
 		return
 	}
+	ready := s.readyRuntimesFor(kind)
+	pages := s.contributions(r.Name, "settings_page")
+	defKind := s.settings.RuntimeFor("")
+	isDefault := false
+	for _, rt := range ready {
+		if rt.Kind == defKind {
+			isDefault = true
+			break
+		}
+	}
+	expanded := len(pages) > 0 && s.agents.openRuntime[r.Name]
 	ui.Row(c).Padding(0, 0, 0, 44).Gap(8).AlignItems(ui.Center).Children(func() {
-		if s.runtimeKindReady(kind) {
+		if len(ready) > 0 {
 			status(c, pal, markDone, "运行时已就绪")
-			ui.Text(c, "可作新建会话和任务的运行时").FontSize(11.5).TextColor(t.TextMuted)
+			if isDefault {
+				tag(c, pal, "默认")
+			} else if len(ready) > 1 {
+				ui.Text(c, "可在上方选作默认运行时").FontSize(11.5).TextColor(t.TextMuted)
+			}
 		} else {
 			status(c, pal, markRest, "运行时未就绪")
-			ui.Text(c, "在运行时设置里安装，或改为复用本机命令").FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+			msg := "在运行时设置里安装，或改为复用本机命令"
+			if len(pages) > 0 {
+				msg = "展开设置以安装，或改为复用本机命令"
+			}
+			ui.Text(c, msg).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 		}
 		ui.Spacer(c)
-		if smallUsableButton(c, btnSecondary, "运行时设置", true).Label(s.runtimeTitle(kind) + " 运行时设置").Clicked() {
-			s.page = pagePlugin + r.Name
+		if len(ready) == 1 && !isDefault {
+			if smallUsableButton(c, btnSecondary, "设为默认", true).Label("将 " + s.runtimeTitle(ready[0].Kind) + " 设为默认运行时").Clicked() {
+				st := s.settings
+				st.DefaultRuntime = ready[0].Kind
+				s.saveSettings(st)
+			}
+		}
+		btnLabel := "运行时设置"
+		if expanded {
+			btnLabel = "收起设置"
+		}
+		if smallUsableButton(c, btnSecondary, btnLabel, true).Label(s.runtimeTitle(kind) + " 运行时设置").Clicked() {
+			if len(pages) > 0 {
+				if s.agents.openRuntime == nil {
+					s.agents.openRuntime = map[string]bool{}
+				}
+				s.agents.openRuntime[r.Name] = !expanded
+			} else {
+				s.openPluginFrom(r.Name, PageSettings, tabAgents, "Agent")
+			}
 		}
 	})
+	if expanded {
+		ui.Column(c).Key("rtinline:"+r.Name).Padding(4, 0, 4, 44).Gap(8).Children(func() {
+			for _, ct := range pages {
+				s.settingsPageView(c, pal, r.Name, ct, false, len(pages) > 1)
+			}
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if smallUsableButton(c, btnGhost, "插件详情…", true).Label(s.runtimeTitle(kind) + " 插件详情").Clicked() {
+					s.openPluginFrom(r.Name, PageSettings, tabAgents, "Agent")
+				}
+			})
+		})
+	}
 }
 
 func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {

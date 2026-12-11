@@ -108,6 +108,19 @@ func currentPermissions() -> PermissionsInfo {
     )
 }
 
+func requestPermission(_ kind: String) -> PermissionsInfo {
+    switch kind {
+    case "screenRecording":
+        _ = CGRequestScreenCaptureAccess()
+    case "accessibility":
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
+    default:
+        break
+    }
+    return currentPermissions()
+}
+
 // MARK: - H.264 Hardware Encoder (VideoToolbox)
 
 final class H264Encoder {
@@ -595,6 +608,10 @@ Task.detached {
         switch cmd.cmd {
         case "list":
             await controller.listDisplays()
+        case "permissions":
+            sendJSON(ControlReply(type: "permissions", permissions: currentPermissions()))
+        case "requestPermission":
+            sendJSON(ControlReply(type: "permissions", permissions: requestPermission(cmd.kind ?? "")))
         case "start":
             await controller.start(
                 displayId: cmd.displayId,

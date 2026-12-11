@@ -65,6 +65,12 @@ final class AppModel {
     private var retryDelay: Double = 1
     private var refreshing: Task<Void, Never>?
     private var foreground = true
+    private let networkMonitor = NetworkPathMonitor()
+    private var networkDebounce: Task<Void, Never>?
+    /// Incremented whenever the device switches to a new usable network path
+    /// (e.g. LAN Wi-Fi <-> cellular) so views holding their own direct session
+    /// (such as RemoteDesktopView) can re-establish it immediately.
+    private(set) var networkGeneration = 0
 
     private let defaults = UserDefaults.standard
     private static let deviceIDKey = "alcove.deviceID"
@@ -90,6 +96,13 @@ final class AppModel {
         }
         onboarding = desktops.isEmpty
         account = TrustStore.loadAccount()
+        networkMonitor.start { [weak self] change in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.handleNetworkChange(change)
+                }
+            }
+        }
     }
 
     func finishPairing() { onboarding = false }
@@ -242,7 +255,36 @@ final class AppModel {
             if !online, link != .connecting { connect() }
         } else {
             // iOS suspends the app soon anyway; let the desktop know now.
+            networkDebounce?.cancel()
+            networkDebounce = nil
             disconnect()
+        }
+    }
+
+    /// Reacts to network interface switches (e.g. LAN Wi-Fi <-> cellular) and
+    /// connectivity loss. Debounced briefly so rapid intermediate states during
+    /// Wi-Fi teardown + cellular activation collapse into a single reconnect.
+    private func handleNetworkChange(_ change: NetworkPathChange) {
+        networkDebounce?.cancel()
+        guard foreground else { return }
+        networkDebounce = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled, self.foreground else { return }
+            guard let desk = self.active, !desk.isDemo else { return }
+            switch change {
+            case .none:
+                break
+            case .lost:
+                if self.online || self.link == .connecting {
+                    self.disconnect()
+                    self.link = .offline("当前无网络连接", rejected: false)
+                }
+            case .switched:
+                if case .offline(_, rejected: true) = self.link { return }
+                self.networkGeneration += 1
+                self.retryDelay = 1
+                self.connect()
+            }
         }
     }
 
