@@ -87,6 +87,15 @@ func (s *Shell) installedAgents() []agents.Agent {
 	return out
 }
 
+// agentsAndRuntimesSettings is the unified Agent settings tab: primary runtime
+// picker and installed agents up front, with installable agents and runtime
+// internals collapsed by default.
+func (s *Shell) agentsAndRuntimesSettings(c *ui.Context, pal *palette) {
+	s.primaryRuntimeSettings(c, pal)
+	s.agentSettings(c, pal)
+	s.runtimeAdvancedSettings(c, pal)
+}
+
 func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if s.isRemote() {
@@ -95,40 +104,53 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	}
 	s.ensureAgents()
 	st := &s.agents
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-		if st.detecting {
-			ui.Text(c, "正在检测…").FontSize(12).TextColor(t.TextMuted).Grow(1)
-		} else {
-			ui.Spacer(c)
-		}
-		if usableButton(c, btnSecondary, "重新检测", !st.detecting).Clicked() {
-			s.detectAgents()
-		}
-	})
 	if st.report == nil {
+		if st.detecting {
+			ui.Text(c, "正在检测本机 Agent…").FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
+		}
 		return
 	}
 	var installed, others []agents.Status
+	otherBusy := false
 	for _, a := range st.report.Agents {
 		if a.Installed() {
 			installed = append(installed, a)
 		} else {
 			others = append(others, a)
+			if op := st.ops[a.ID]; op != nil && (op.running || op.err != "") {
+				otherBusy = true
+			}
 		}
 	}
-	settingsGroup(c, pal, fmt.Sprintf("已安装 · %d", len(installed)), func() {
-		if len(installed) == 0 {
-			ui.Text(c, "暂无").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
-		}
-		for _, a := range installed {
-			s.agentRow(c, pal, a)
-		}
+	ui.Column(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+			ui.Text(c, fmt.Sprintf("已安装 Agent · %d", len(installed))).FontSize(13).Bold()
+			ui.Spacer(c)
+			if st.detecting {
+				ui.Text(c, "正在检测…").FontSize(12).TextColor(t.TextMuted)
+			}
+			if smallUsableButton(c, btnSecondary, "重新检测", !st.detecting).Clicked() {
+				s.detectAgents()
+			}
+		})
+		cardBox(c, pal, cardPlain).Clip().Children(func() {
+			ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+				if len(installed) == 0 {
+					ui.Text(c, "暂无").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
+				}
+				for _, a := range installed {
+					s.agentRow(c, pal, a)
+				}
+			})
+		})
 	})
-	settingsGroup(c, pal, "可以安装", func() {
-		for _, a := range others {
-			s.agentRow(c, pal, a)
-		}
-	})
+	if len(others) > 0 {
+		s.collapsibleGroup(c, pal, "agents:installable", "可以安装", fmt.Sprintf("%d 个可选", len(others)), otherBusy, func() {
+			for _, a := range others {
+				s.agentRow(c, pal, a)
+			}
+		})
+	}
 }
 
 func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {

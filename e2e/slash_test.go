@@ -408,7 +408,10 @@ func TestSlashMenu(t *testing.T) {
 	r.step("键盘：Esc 关掉菜单；接着打字（「/p」）菜单按新输入再出来", err, closed)
 	erase(2)
 
-	// 4. Other runtimes, on new tasks.
+	// 4. Other runtimes, on new tasks, started from 任务 (the sidebar has
+	// no 新任务 of its own since IA v2).
+	tt.Key(ui.Cmd, ui.Key2)
+	tt.Frame()
 	err = tt.Click("新任务")
 	tt.Frame()
 	if err == nil {

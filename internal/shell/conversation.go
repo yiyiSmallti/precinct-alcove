@@ -110,7 +110,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.prChip(c, pal, v, tk)
 		s.filesChip(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
-		more := iconButton(c, pal, icMore, "更多", false)
+		more := iconButton(c, pal, icMore, "更多操作", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
 			if tk.isTerminal() && s.showsHost() {
 				if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {

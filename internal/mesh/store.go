@@ -48,6 +48,9 @@ type TrustedPeer struct {
 	// app): it dials in and never listens, so it is never dialed or offered
 	// as a device to switch to.
 	ControllerOnly bool `json:"controllerOnly,omitempty"`
+	// AccountGranted (phones only) records that the user handed this
+	// desktop's account to the phone; see AccountGrant.
+	AccountGranted bool `json:"accountGranted,omitempty"`
 }
 
 // PubKey decodes the peer's Ed25519 public key.
@@ -382,4 +385,22 @@ func newPairToken() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// SetAccountGranted records whether the user handed the account to the
+// trusted phone deviceID.
+func (s *PeerStore) SetAccountGranted(deviceID string, on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	peers, err := s.listLocked()
+	if err != nil {
+		return err
+	}
+	for i := range peers {
+		if peers[i].DeviceID == deviceID {
+			peers[i].AccountGranted = on
+			return fsutil.WriteJSON(s.Path, peers, 0o600)
+		}
+	}
+	return errors.New("peer not found")
 }

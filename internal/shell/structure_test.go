@@ -110,16 +110,22 @@ func TestStructureApprovalSitsAboveTheInput(t *testing.T) {
 	}()
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 
-	// Opening the task shows the block at once: no trip through 等你处理.
+	// 任务 says the task waits on the user, once, where tasks are listed.
 	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	if n := countText(tt, "等你确认"); n == 0 {
+		t.Fatalf("任务 does not say 等你确认; texts: %v", tt.Texts())
+	}
+	// Opening the task shows the block at once: no trip through 待处理.
+	s.mu.Lock()
+	s.page = pageWS + v.ws.ID
 	v.current = "chat-appr"
 	s.mu.Unlock()
 	tt.Frame()
 	if !tt.HasText("要在工作区外运行命令") || !tt.HasText("命令要写工作区外的桌面") {
 		t.Fatalf("the confirmation is not on the page it belongs to; texts: %v", tt.Texts())
-	}
-	if n := countText(tt, "等你确认"); n != 1 {
-		t.Fatalf("等你确认 is said %d times; texts: %v", n, tt.Texts())
 	}
 	card, ok := tt.Find("要在工作区外运行命令")
 	box, okBox := tt.Find("消息")
@@ -413,15 +419,20 @@ func TestStructureTaskNameFromTheFirstSentence(t *testing.T) {
 	v := openWorkspace(s, "rt1")
 	s.OnEvent("rt1", alrt.Event{Method: "session.event", Params: json.RawMessage(`{"sessionId":"chat-name","event":{"type":"user/message","seq":1,"data":{"id":"u1","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"修一下 PR 175 的 CI"}]}}}`)})
 	tt.Frame()
+	// 任务 lists it by its first message, never by its folder.
+	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
 	if !tt.HasText("修一下 PR 175 的 CI") {
-		t.Fatalf("the sidebar does not name the task; texts: %v", tt.Texts())
+		t.Fatalf("任务 does not name the task; texts: %v", tt.Texts())
 	}
 	if tt.HasText("新任务，在") {
 		t.Fatalf("the task is named after its folder; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("修一下 PR 175 的 CI"); err != nil {
-		t.Fatal(err)
-	}
+	s.mu.Lock()
+	s.openTask(v, "chat-name")
+	s.mu.Unlock()
 	tt.Frame()
 	s.mu.Lock()
 	title := taskTitle(v.tasks["chat-name"])

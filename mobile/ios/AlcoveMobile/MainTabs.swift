@@ -122,7 +122,28 @@ struct MainTabs: View {
 
     var body: some View {
         @Bindable var nav = nav
-        TabView(selection: $nav.tab) {
+        // Stacked above the tab view, not inset into it: the tabs'
+        // navigation bars ignore a top inset and would draw over it.
+        VStack(spacing: 0) {
+            if model.active?.isDemo == true { DemoBanner() }
+            tabs(nav)
+        }
+        .environment(nav)
+        .noticeBanner()
+        .sheet(item: $nav.answering) { q in QuestionSheet(question: q) }
+        .sheet(isPresented: $nav.me) { MeSheet().environment(nav) }
+        .onChange(of: model.activeID) { nav.reset() }
+        .onChange(of: model.workspaces.map(\.id)) { _, ids in
+            // A project removed (here or on the desktop) takes its
+            // conversations with it.
+            nav.forget(missing: ids)
+        }
+        .onChange(of: nav.tab) { dismissKeyboard() }
+    }
+
+    private func tabs(_ nav: Navigator) -> some View {
+        @Bindable var nav = nav
+        return TabView(selection: $nav.tab) {
             ChatTab()
                 .tabItem { Label("消息", systemImage: "bubble.left.and.bubble.right") }
                 .tag(MainTab.chat)
@@ -135,17 +156,23 @@ struct MainTabs: View {
                 .badge(model.waitingCount)
         }
         .glassTabBar()
-        .environment(nav)
-        .noticeBanner()
-        .sheet(item: $nav.answering) { q in QuestionSheet(question: q) }
-        .sheet(isPresented: $nav.me) { MeSheet().environment(nav) }
-        .onChange(of: model.activeID) { nav.reset() }
-        .onChange(of: model.workspaces.map(\.id)) { _, ids in
-            // A project removed (here or on the desktop) takes its
-            // conversations with it.
-            nav.forget(missing: ids)
+    }
+}
+
+/// Over every tab while the demo computer is in front, so nobody takes its
+/// canned projects for a real computer's.
+private struct DemoBanner: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "play.display").font(.caption.weight(.semibold))
+            Text("演示模式 · 本机模拟，没有连接真实电脑").font(.caption.weight(.medium))
         }
-        .onChange(of: nav.tab) { dismissKeyboard() }
+        .foregroundStyle(Pc.ink2)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(Pc.tint(Pc.wait), ignoresSafeAreaEdges: .top)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("demo-banner")
     }
 }
 

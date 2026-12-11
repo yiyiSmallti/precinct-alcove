@@ -19,6 +19,12 @@ func (s *Shell) agentName() string {
 }
 
 func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
+	settingsGroup(c, pal, "身份与气质", func() {
+		s.soulRows(c, pal)
+	})
+}
+
+func (s *Shell) soulRows(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	raw := s.soul.Raw
 	if raw == "" {
@@ -31,44 +37,42 @@ func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
 	}
 	dirty := strings.TrimSpace(s.prefs.soulDraft) != strings.TrimSpace(raw)
 
-	settingsGroup(c, pal, "身份与气质", func() {
-		ui.Column(c).Padding(14, 16).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "当前名字："+s.agentName()).FontSize(13).FontWeight(600)
-				if s.soul.Custom {
-					tag(c, pal, "已自定义")
-				} else {
-					tag(c, pal, "内置默认")
-				}
-			})
-			s.soulPresetRow(c, pal)
-			if areaField(c, pal, &s.prefs.soulDraft, btnM, !s.prefs.soulSaving).Label("SOUL.md").Font(pal.mono).Lines(14, 26).Changed() {
-				s.prefs.soulSaved = false
+	ui.Column(c).Padding(14, 16).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "当前名字："+s.agentName()).FontSize(13).FontWeight(600)
+			if s.soul.Custom {
+				tag(c, pal, "已自定义")
+			} else {
+				tag(c, pal, "内置默认")
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				switch {
-				case s.prefs.soulErr != "":
-					ui.Text(c, s.prefs.soulErr).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
-				case s.prefs.soulSaved && !dirty:
-					ui.Text(c, "已保存").FontSize(12).TextColor(pal.done).Grow(1)
-				default:
-					ui.Spacer(c)
+		})
+		s.soulPresetRow(c, pal)
+		if areaField(c, pal, &s.prefs.soulDraft, btnM, !s.prefs.soulSaving).Label("SOUL.md").Font(pal.mono).Lines(10, 22).Changed() {
+			s.prefs.soulSaved = false
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			switch {
+			case s.prefs.soulErr != "":
+				ui.Text(c, s.prefs.soulErr).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+			case s.prefs.soulSaved && !dirty:
+				ui.Text(c, "已保存").FontSize(12).TextColor(pal.done).Grow(1)
+			default:
+				ui.Spacer(c)
+			}
+			if s.soul.Custom {
+				if usableButton(c, btnSecondary, "恢复默认", !s.prefs.soulSaving).Clicked() {
+					s.saveSoul("")
 				}
-				if s.soul.Custom {
-					if usableButton(c, btnSecondary, "恢复默认", !s.prefs.soulSaving).Clicked() {
-						s.saveSoul("")
-					}
+			}
+			if dirty {
+				if usableButton(c, btnSecondary, "还原修改", !s.prefs.soulSaving).Clicked() {
+					s.prefs.soulDraft = raw
+					s.prefs.soulErr = ""
 				}
-				if dirty {
-					if usableButton(c, btnSecondary, "还原修改", !s.prefs.soulSaving).Clicked() {
-						s.prefs.soulDraft = raw
-						s.prefs.soulErr = ""
-					}
-				}
-				if usableButton(c, btnPrimary, "保存", dirty && !s.prefs.soulSaving).Clicked() {
-					s.saveSoul(s.prefs.soulDraft)
-				}
-			})
+			}
+			if usableButton(c, btnPrimary, "保存", dirty && !s.prefs.soulSaving).Clicked() {
+				s.saveSoul(s.prefs.soulDraft)
+			}
 		})
 	})
 }

@@ -704,7 +704,7 @@ func TestTaskSource(t *testing.T) {
 		}
 	}
 	if err == nil {
-		err = tt.Click("等你处理")
+		err = tt.Click("待处理")
 		tt.Frame()
 		tt.Frame()
 	}
@@ -723,7 +723,7 @@ func TestTaskSource(t *testing.T) {
 			err = fmt.Errorf("%v; navigated=%v", err, tt.HasText("打开任务") || tt.HasText("没有要你处理的事"))
 		}
 	}
-	r.step("两个运行时进程的审批都在「等你处理」，标任务标题与 worktree 分支（A13）", err, "")
+	r.step("两个运行时进程的审批都在「待处理」，标任务标题与 worktree 分支（A13）", err, "")
 
 	sharedOK := t.Run("shared worktree lifecycle", func(t *testing.T) {
 		task := func(id string) tasks.Task {

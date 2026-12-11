@@ -10,6 +10,10 @@
 // (host:port) points the punch's STUN queries elsewhere; ALCOVE_RELAY_ONLY=1
 // skips the punch, so the signaling service's relay carries the connection.
 //   alcove-mobile-probe --state DIR snapshot
+//   alcove-mobile-probe --state DIR link CODE              (pair, no snapshot)
+//   alcove-mobile-probe --state DIR account                (fetch the account grant from the first desktop)
+//   alcove-mobile-probe --state DIR group                  (list the account's desktops online)
+//   alcove-mobile-probe --state DIR join --device ID       (connect to one of them on the account)
 //   alcove-mobile-probe --state DIR chat --workspace ID --text TEXT [--approve OUTCOME] [--timeout SECONDS]
 //   alcove-mobile-probe --state DIR interrupt --workspace ID --text TEXT [--timeout SECONDS]
 //   alcove-mobile-probe --state DIR dirs [--path PATH]
@@ -117,6 +121,15 @@ func loadIdentity() -> DeviceIdentity {
     return id
 }
 
+let accountURL = stateURL.appendingPathComponent("account.json")
+
+func loadAccount() throws -> PhoneAccount {
+    guard let d = try? Data(contentsOf: accountURL), let a = try? JSONDecoder().decode(PhoneAccount.self, from: d) else {
+        throw ProbeError(message: "no account: run account first")
+    }
+    return a
+}
+
 func loadDesktops() -> [TrustedDesktop] {
     guard let d = try? Data(contentsOf: desktopsURL) else { return [] }
     return (try? TrustStore.decode(d)) ?? []
@@ -142,6 +155,7 @@ func transportJSON(_ t: TransportKind) -> [String: Any] {
     case .relay(let a): return ["kind": "relay", "addr": a]
     case .punched(let a): return ["kind": "punched", "addr": a]
     case .alcoveRelay(let u): return ["kind": "alcove-relay", "addr": u]
+    case .demo: return ["kind": "demo"]
     }
 }
 
@@ -231,6 +245,45 @@ do {
               "transport": transportJSON(session.transport), "phoneId": local.deviceID,
               "phoneFingerprint": local.fingerprint, "role": snap.role,
               "workspaces": snap.workspaces.map { ["id": $0.id, "name": $0.name] }])
+
+    case "link":
+        guard let code = args.first else { throw ProbeError(message: "link needs a code") }
+        let (desk, session) = try await Connector.pair(code: withoutAddrs(code), local: local)
+        var list = loadDesktops().filter { $0.deviceID != desk.deviceID }
+        list.append(desk)
+        saveDesktops(list)
+        session.close()
+        emit(["ok": true, "deviceId": desk.deviceID, "phoneId": local.deviceID, "transport": transportJSON(session.transport)])
+
+    case "account":
+        let session = try await connectFirst(local)
+        let g = try await session.accountGrant()
+        session.close()
+        guard let desk = loadDesktops().first else { throw ProbeError(message: "no paired desktop") }
+        if let a = PhoneAccount(g, from: desk, local: local) {
+            try JSONEncoder().encode(a).write(to: accountURL)
+            emit(["ok": true, "granted": true, "account": a.label, "accountKey": a.accountKey])
+        } else {
+            try? FileManager.default.removeItem(at: accountURL)
+            emit(["ok": true, "granted": false, "reason": g.reason ?? ""])
+        }
+
+    case "group":
+        let a = try loadAccount()
+        let members = try await AccountGroup.list(signalURL: a.signalURL ?? "", secrets: a.groupSecrets)
+        emit(["ok": true, "members": members.map { ["deviceId": $0.deviceID, "name": $0.name] }])
+
+    case "join":
+        guard let id = option("--device") else { throw ProbeError(message: "join needs --device") }
+        let a = try loadAccount()
+        let members = try await AccountGroup.list(signalURL: a.signalURL ?? "", secrets: a.groupSecrets)
+        guard let m = members.first(where: { $0.deviceID == id }) else { throw ProbeError(message: "\(id) is not in the group") }
+        let (desk, session) = try await Connector.join(m, account: a, local: local)
+        session.close()
+        var list = loadDesktops().filter { $0.deviceID != desk.deviceID }
+        list.append(desk)
+        saveDesktops(list)
+        emit(["ok": true, "deviceId": desk.deviceID, "deviceName": desk.deviceName, "transport": transportJSON(session.transport)])
 
     case "snapshot":
         let session = try await connectFirst(local)

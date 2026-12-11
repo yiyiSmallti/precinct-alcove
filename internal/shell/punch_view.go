@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -81,6 +83,9 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 				if st.Network != "" {
 					ui.Text(c, st.Network).FontSize(12).TextColor(t.TextMuted).Selectable()
 				}
+				if st.Group != "" {
+					ui.Text(c, st.Group).FontSize(12).TextColor(t.TextMuted).Selectable()
+				}
 			})
 		})
 		if s.remote.punchConsent && !st.Enabled {
@@ -98,30 +103,40 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 				})
 			})
 		}
-		if st.Enabled {
-			prefRow(c, pal, "协调服务地址", "", func() {
-				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						textField(c, pal, &s.remote.punchURLInput, btnS, true).Placeholder(mesh.DefaultSignalURL + "（留空用默认）").Grow(1)
-						if smallButton(c, btnSecondary, "保存").Clicked() {
-							u := strings.TrimSpace(s.remote.punchURLInput)
-							if u != "" && !mesh.ValidSignalURL(u) {
-								s.remote.punchMsg = "地址要以 wss:// 开头，比如 " + mesh.DefaultSignalURL
-							} else {
-								st := s.settings
-								st.Remote.SignalURL = u
-								s.settings = st
-								s.saveSettings(st)
-								s.remote.punchMsg = "已保存"
-							}
-						}
-					})
-					if s.remote.punchMsg != "" {
-						ui.Text(c, s.remote.punchMsg).FontSize(12).TextColor(t.TextMuted)
+	})
+}
+
+func (s *Shell) punchAdvancedRow(c *ui.Context, pal *palette, m *mesh.Manager) {
+	t := c.Theme()
+	st := m.PunchStatus()
+	if !st.Enabled {
+		return
+	}
+	if !s.remote.punchURLLoaded {
+		s.remote.punchURLInput = s.settings.Remote.SignalURL
+		s.remote.punchURLLoaded = true
+	}
+	prefRow(c, pal, "协调服务地址", "", func() {
+		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				textField(c, pal, &s.remote.punchURLInput, btnS, true).Placeholder(mesh.DefaultSignalURL + "（留空用默认）").Grow(1)
+				if smallButton(c, btnSecondary, "保存").Clicked() {
+					u := strings.TrimSpace(s.remote.punchURLInput)
+					if u != "" && !mesh.ValidSignalURL(u) {
+						s.remote.punchMsg = "地址要以 wss:// 开头，比如 " + mesh.DefaultSignalURL
+					} else {
+						st := s.settings
+						st.Remote.SignalURL = u
+						s.settings = st
+						s.saveSettings(st)
+						s.remote.punchMsg = "已保存"
 					}
-				})
+				}
 			})
-		}
+			if s.remote.punchMsg != "" {
+				ui.Text(c, s.remote.punchMsg).FontSize(12).TextColor(t.TextMuted)
+			}
+		})
 	})
 }
 
@@ -131,4 +146,102 @@ func (s *Shell) savePunch(on bool) {
 	s.settings = st
 	s.remote.punchMsg = ""
 	s.saveSettings(st)
+}
+
+// groupDevicesView lists, under the bound account, the account's other
+// desktops online through the Alcove service (the account group), to
+// connect to without a pairing code; or says what it needs.
+func (s *Shell) groupDevicesView(c *ui.Context, pal *palette, m *mesh.Manager) {
+	t := c.Theme()
+	ready, why := m.GroupReady()
+	ui.Column(c).Gap(6).Padding(10, 12).Background(pal.code).Radius(8).Children(func() {
+		ui.Text(c, "我的其他电脑").FontSize(12.5).FontWeight(600)
+		if !ready {
+			ui.Text(c, why).FontSize(12).TextColor(t.TextMuted).Selectable()
+			// Only the outside switch missing: turn it on right here, after
+			// the same notice as in「在外面连这台电脑」.
+			if m.GroupSecretReady() && !m.PunchEnabled() {
+				if !s.remote.groupConsent {
+					if button(c, btnPrimary, "打开「通过 Alcove 服务从外网连接」").Clicked() {
+						s.remote.groupConsent = true
+					}
+					return
+				}
+				ui.Text(c, mesh.PunchConsentText).FontSize(12).Selectable()
+				ui.Row(c).Gap(8).Children(func() {
+					if button(c, btnPrimary, "同意并打开").Key("group-consent").Clicked() {
+						s.remote.groupConsent = false
+						s.savePunch(true)
+					}
+					if button(c, btnSecondary, "取消").Key("group-consent-cancel").Clicked() {
+						s.remote.groupConsent = false
+					}
+				})
+			}
+			return
+		}
+		refresh := func() {
+			s.remote.groupBusy = true
+			s.remote.groupErr = ""
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				list, err := m.ListGroupDevices(ctx)
+				s.post(func() {
+					s.remote.groupBusy = false
+					s.remote.groupLoaded = true
+					if err != nil {
+						s.remote.groupErr = describe(err)
+						return
+					}
+					s.remote.groupDevices = list
+				})
+			}()
+		}
+		label := "查找我的其他电脑"
+		if s.remote.groupBusy {
+			label = "正在查找…"
+		}
+		if usableButton(c, btnPrimary, label, !s.remote.groupBusy).Clicked() && !s.remote.groupBusy {
+			refresh()
+		}
+		if s.remote.groupLoaded && len(s.remote.groupDevices) == 0 && s.remote.groupErr == "" {
+			ui.Text(c, "现在没有同一账号的其他电脑在线：对方要开着 Alcove、登录同一账号，并打开「通过 Alcove 服务从外网连接」").FontSize(12).TextColor(t.TextMuted)
+		}
+		for _, d := range s.remote.groupDevices {
+			d := d
+			ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
+				ui.Text(c, d.Name).FontSize(12.5).Grow(1)
+				label := "信任并连接"
+				if d.Trusted {
+					label = "连接"
+				}
+				if smallUsableButton(c, btnSecondary, label, !s.remote.groupBusy).Clicked() && !s.remote.groupBusy {
+					s.remote.groupBusy = true
+					s.remote.groupErr, s.remote.groupMsg = "", ""
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+						defer cancel()
+						rc, err := m.ConnectGroupDevice(ctx, d)
+						s.post(func() {
+							s.remote.groupBusy = false
+							if err != nil {
+								s.remote.groupErr = describe(err)
+								return
+							}
+							s.remote.groupMsg = "已连接：" + rc.DeviceName + "（" + transportLabel(rc.Transport) + "）"
+						})
+						s.refreshPeers()
+						refresh()
+					}()
+				}
+			})
+		}
+		if s.remote.groupErr != "" {
+			ui.Text(c, s.remote.groupErr).FontSize(12).TextColor(t.Danger)
+		}
+		if s.remote.groupMsg != "" {
+			ui.Text(c, s.remote.groupMsg).FontSize(12).TextColor(pal.running)
+		}
+	})
 }

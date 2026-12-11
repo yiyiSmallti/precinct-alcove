@@ -99,37 +99,40 @@ func errorNote(c *ui.Context, text string) {
 	ui.Text(c, text).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(10, 14).Radius(8).Background(t.Danger.Alpha(0.08))
 }
 
-// openPlugins shows the installed plugins: the 插件 tab of the settings.
+// openPlugins shows the installed plugins under 通用 › 插件.
 func (s *Shell) openPlugins() {
 	s.page, s.prefs.tab = PageSettings, tabPlugins
+	s.setSectionOpen("other:plugins", true)
 }
 
 // pluginSettings is the settings tab of the installed plugins, with the
 // install card: of a picked file, or of what a plugin market asks to
 // install or update (also on the market's own page).
 func (s *Shell) pluginSettings(c *ui.Context, pal *palette) {
+	settingsGroup(c, pal, "插件", func() {
+		s.pluginRows(c, pal)
+	})
+}
+
+func (s *Shell) pluginRows(c *ui.Context, pal *palette) {
 	if s.planErr != "" {
-		errorNote(c, s.planErr)
+		ui.Box(c).Padding(12, 16, 0).Children(func() { errorNote(c, s.planErr) })
 	}
 	if len(s.plugins) == 0 {
-		emptyState(c, icPuzzle, c.Theme().Accent, "还没有安装插件", "", nil)
+		ui.Text(c, "还没有安装插件").FontSize(12.5).TextColor(c.Theme().TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	} else {
-		settingsGroup(c, pal, fmt.Sprintf("已安装 · %d", len(s.plugins)), func() {
-			for _, r := range s.plugins {
-				s.pluginRow(c, pal, r)
-			}
-		})
+		for _, r := range s.plugins {
+			s.pluginRow(c, pal, r)
+		}
 	}
-	settingsGroup(c, pal, "从文件安装", func() {
-		prefRow(c, pal, "插件包", "", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
-					s.pickPlugin()
-				}
-				if s.planBusy {
-					ui.Spinner(c)
-				}
-			})
+	prefRow(c, pal, "从文件安装", "", func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if usableButton(c, btnSecondary, "选择插件包…", !s.planBusy).Clicked() && !s.planBusy {
+				s.pickPlugin()
+			}
+			if s.planBusy {
+				ui.Spinner(c)
+			}
 		})
 	})
 }
@@ -267,16 +270,15 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	r, ok := s.installed(name)
 	if !ok {
 		s.openPlugins()
-		s.settingsView(c, pal)
 		return
 	}
 	t := c.Theme()
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
-		// 设置 / 插件 / the plugin: the plugins are a tab of the settings.
-		back := ui.Row(c).Cursor(ui.CursorPointer).Label("设置 › 插件")
+		// 插件市场 / the plugin: the market lists and manages plugins.
+		back := ui.Row(c).Cursor(ui.CursorPointer).Label("插件市场")
 		back.Children(func() {
-			txt := ui.Text(c, "设置 › 插件").FontSize(14).TextColor(t.TextMuted)
+			txt := ui.Text(c, "插件市场").FontSize(14).TextColor(t.TextMuted)
 			if back.Hovered() {
 				txt.TextColor(t.Text)
 			}
@@ -527,6 +529,12 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 // where the market reads its plugins from.
 func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, groups []marketGroup, rows []int, narrow bool) {
 	t := c.Theme()
+	// A market too old for the index says so in its own words (a gray line,
+	// usually the schemaVersion); say what it means and what to do instead.
+	broken := marketIndexError(f.page) || indexReadFailed(f.err)
+	if broken {
+		s.marketIndexNotice(c, pal)
+	}
 	total := 0
 	for _, g := range groups {
 		total += len(g.cards)
@@ -542,7 +550,9 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 		ui.Text(c, about+"。安装和更新都会先请你确认它要的权限。").FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
 	}
 	for gi, g := range groups {
-		if len(g.cards) == 0 {
+		// 已安装 is the host's own management list, below the update and
+		// install cards: a market card there has no action anyway.
+		if gi == 2 || len(g.cards) == 0 {
 			continue
 		}
 		ui.Column(c).Key(fmt.Sprint("mg:", gi)).Gap(10).Padding(4, 0, 0).Children(func() {
@@ -559,7 +569,11 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 			}
 			grid.Children(func() {
 				for _, i := range g.cards {
-					s.sectionCard(c, pal, plugin, id, f, f.page.Sections[i], i, narrow)
+					sec := f.page.Sections[i]
+					if broken {
+						sec = withoutIndexError(sec)
+					}
+					s.sectionCard(c, pal, plugin, id, f, sec, i, narrow)
 				}
 			})
 		})
@@ -570,11 +584,15 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 	ui.Column(c).Key("source").Padding(8, 0, 0).Children(func() {
 		settingsGroup(c, pal, "插件从哪里来", func() {
 			for _, i := range rows {
+				sec := f.page.Sections[i]
+				if broken {
+					sec = withoutIndexError(sec)
+				}
 				ui.Column(c).Key(i).Children(func() {
-					s.sectionView(c, pal, plugin, id, f, f.page.Sections[i], narrow)
+					s.sectionView(c, pal, plugin, id, f, sec, narrow)
 				})
 			}
-			if f.err != "" {
+			if f.err != "" && !(broken && indexReadFailed(f.err)) {
 				ui.Row(c).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 					ui.Text(c, f.err).FontSize(12.5).TextColor(t.Danger).Selectable()
 				})
@@ -800,7 +818,6 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	r, ok := s.installed(name)
 	if !ok {
 		s.openPlugins()
-		s.settingsView(c, pal)
 		return
 	}
 	ch := s.chat(name)

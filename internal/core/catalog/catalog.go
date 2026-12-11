@@ -42,7 +42,50 @@ type Catalog struct {
 
 	mu     sync.Mutex
 	routes map[string]map[string]Model
-	widest map[string]int // by bare model id, over every provider file
+	widest map[string]int   // by bare model id, over every provider file
+	byBare map[string]Model // by bare model id, over every provider file
+}
+
+// NormalizeEfforts maps provider/gateway effort names (e.g. "none", "ultra")
+// into catalog.Efforts order, deduplicated.
+func NormalizeEfforts(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	has := map[string]bool{}
+	for _, r := range raw {
+		switch strings.ToLower(strings.TrimSpace(r)) {
+		case "off", "none", "disabled", "disable", "0":
+			has["off"] = true
+		case "minimal", "min":
+			has["minimal"] = true
+		case "low":
+			has["low"] = true
+		case "medium", "med":
+			has["medium"] = true
+		case "high":
+			has["high"] = true
+		case "xhigh", "extra_high", "extra-high":
+			has["xhigh"] = true
+		case "max", "ultra":
+			has["max"] = true
+		}
+	}
+	var out []string
+	for _, l := range Efforts {
+		if has[l] {
+			out = append(out, l)
+		}
+	}
+	if len(out) == 1 && out[0] == "off" {
+		return nil
+	}
+	return out
+}
+
+// BareID strips any vendor/routing prefix ("auto/deepseek-v4-pro" -> "deepseek-v4-pro").
+func BareID(model string) string {
+	return model[strings.LastIndex(model, "/")+1:]
 }
 
 // FromModules reads Alcove's runtime payload, independently of dsh.
@@ -78,12 +121,23 @@ func (c *Catalog) Lookup(route, model string) (m Model, ok bool) {
 		return Model{ID: model, Context: window, Max: window, Efforts: deepseekEfforts, Listed: true}, true
 	}
 	if route == customRoute {
+		if c != nil {
+			if found, listed := c.bareOf(model); listed {
+				w := found.Context
+				if w <= 0 {
+					w = DefaultContext
+				}
+				return Model{ID: model, Context: w, Max: max(w, found.Max), Efforts: found.Efforts, Listed: true}, true
+			}
+		}
 		return Model{ID: model, Context: DefaultContext, Max: DefaultContext, Efforts: levels(entry{Reasoning: true}), Listed: true}, true
 	}
 	m, ok = Model{ID: model, Context: DefaultContext}, false
 	if c != nil {
 		if found, listed := c.route(route)[model]; listed {
 			m, ok = found, true
+		} else if found, listed := c.bareOf(model); listed {
+			m.Efforts = found.Efforts
 		}
 	}
 	m.Max = m.Context
@@ -93,31 +147,70 @@ func (c *Catalog) Lookup(route, model string) (m Model, ok bool) {
 	return m, ok
 }
 
+// indexAll builds widest and byBare across every provider file once.
+// Caller must hold c.mu.
+func (c *Catalog) indexAll() {
+	if c.widest != nil {
+		return
+	}
+	c.widest = map[string]int{}
+	c.byBare = map[string]Model{}
+	if c.Dir == "" {
+		return
+	}
+	hasMap := map[string]bool{}
+	files, _ := filepath.Glob(filepath.Join(c.Dir, "*.json"))
+	for _, f := range files {
+		var apis map[string]map[string]entry
+		if b, err := os.ReadFile(f); err != nil || json.Unmarshal(b, &apis) != nil {
+			continue
+		}
+		for _, models := range apis {
+			for _, e := range models {
+				if e.ID == "" || (e.Type != "" && e.Type != "chat") {
+					continue
+				}
+				id := BareID(e.ID)
+				c.widest[id] = max(c.widest[id], e.ContextWindow)
+				cur, exists := c.byBare[id]
+				explicit := len(e.LevelMap) > 0
+				// Prefer entries that explicitly specify thinkingLevelMap over generic fallbacks.
+				if !exists || (explicit && !hasMap[id]) {
+					c.byBare[id] = Model{ID: id, Context: e.ContextWindow, Max: c.widest[id], Efforts: levels(e), Listed: true}
+					hasMap[id] = explicit
+				} else if cur.Max < c.widest[id] {
+					cur.Max = c.widest[id]
+					c.byBare[id] = cur
+				}
+			}
+		}
+	}
+	for id, m := range c.byBare {
+		m.Max = max(m.Context, c.widest[id])
+		c.byBare[id] = m
+	}
+}
+
+// bareOf looks up model by its bare id across every provider file.
+func (c *Catalog) bareOf(model string) (Model, bool) {
+	if c == nil || c.Dir == "" {
+		return Model{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.indexAll()
+	m, ok := c.byBare[BareID(model)]
+	return m, ok
+}
+
 // widestOf is the largest window any provider file states for model, by
 // its bare id (openrouter's "openai/gpt-6.1-sol" is "gpt-6.1-sol"); 0 for
 // a model none lists.
 func (c *Catalog) widestOf(model string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.widest == nil {
-		c.widest = map[string]int{}
-		files, _ := filepath.Glob(filepath.Join(c.Dir, "*.json"))
-		for _, f := range files {
-			var apis map[string]map[string]entry
-			if b, err := os.ReadFile(f); err != nil || json.Unmarshal(b, &apis) != nil {
-				continue
-			}
-			for _, models := range apis {
-				for _, e := range models {
-					id := e.ID[strings.LastIndex(e.ID, "/")+1:]
-					if e.Type == "chat" || e.Type == "" {
-						c.widest[id] = max(c.widest[id], e.ContextWindow)
-					}
-				}
-			}
-		}
-	}
-	return c.widest[model[strings.LastIndex(model, "/")+1:]]
+	c.indexAll()
+	return c.widest[BareID(model)]
 }
 
 // Routes reports whether route is one the catalog describes, so an

@@ -218,23 +218,34 @@ private struct SafetyCheck: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(desk.safetyNumber)
                 .accessibilityIdentifier("pair-safety")
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "desktopcomputer").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
-                    Text("电脑：设置 › 设备 › 已信任设备")
-                        .font(.footnote)
-                        .foregroundStyle(Pc.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
+                if desk.isDemo {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "play.display").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                        Text("这是演示电脑：它在手机里模拟，没有连接任何真实电脑，安全码只作展示。不需要时，可以像其他电脑一样在设置里忘记它。")
+                            .font(.footnote)
+                            .foregroundStyle(Pc.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityIdentifier("pair-demo")
+                } else {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "desktopcomputer").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                        Text("电脑：设置 › 设备 › 已信任设备")
+                            .font(.footnote)
+                            .foregroundStyle(Pc.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: desk.reachableOutside ? "globe" : "wifi").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                        Text(desk.reachableOutside
+                             ? "\(desk.reachNote)。"
+                             : "这台电脑只开了局域网连接：手机离开这个网络后一般连不上。要在外面也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继，再重新配对。")
+                            .font(.footnote)
+                            .foregroundStyle(Pc.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityIdentifier("pair-reach")
                 }
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: desk.reachableOutside ? "globe" : "wifi").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
-                    Text(desk.reachableOutside
-                         ? "\(desk.reachNote)。"
-                         : "这台电脑只开了局域网连接：手机离开这个网络后一般连不上。要在外面也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继，再重新配对。")
-                        .font(.footnote)
-                        .foregroundStyle(Pc.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityIdentifier("pair-reach")
                 Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
                 Button {
                     withAnimation(.snappy(duration: 0.22)) { showPrints.toggle() }

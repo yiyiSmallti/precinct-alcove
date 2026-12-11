@@ -53,27 +53,24 @@ func TestBotWorkInTheSidebarAndItsPage(t *testing.T) {
 	until(t, tt, s, func() bool { return len(s.bots.board) >= 2 && !s.bots.loading })
 	tt.Frame()
 
-	// The sidebar's rows: one card at work, one waiting on the user.
-	if _, ok := tt.Find("1 在跑"); !ok {
-		t.Fatalf("Loom's row does not say 1 在跑; texts: %v", tt.Texts())
+	// The bot list says what each is doing: Loom the card it is on, Mason
+	// the one waiting on the user.
+	if !tt.HasText("正在做「整理 12 月的周报素材」") {
+		t.Fatalf("Loom's row does not say what it is doing; texts: %v", tt.Texts())
 	}
-	if _, ok := tt.Find("等你"); !ok {
-		t.Fatalf("Mason's row does not say 等你; texts: %v", tt.Texts())
+	if !tt.HasText("件事等你点头") {
+		t.Fatalf("Mason's row does not say it waits; texts: %v", tt.Texts())
 	}
 
-	// Loom's page says what it is doing, the card listed as botCardRow
-	// lists it.
+	// Loom's page lists the cards it has in hand beside its conversation.
 	openBotPage(s, "maker")
 	until(t, tt, s, func() bool { _, ok := s.bots.convs[s.page]; return ok && !s.bots.loading })
 	tt.Frame()
-	if !tt.HasText("正在做") {
-		t.Fatalf("Loom's page says nothing about what it is doing; texts: %v", tt.Texts())
+	if !tt.HasText("手上的任务") {
+		t.Fatalf("Loom's page says nothing about what it has in hand; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("整理 12 月的周报素材") {
 		t.Fatalf("Loom's page does not list its card; texts: %v", tt.Texts())
-	}
-	if !tt.HasText("交给 Loom") {
-		t.Fatalf("the card is not drawn as botCardRow draws it; texts: %v", tt.Texts())
 	}
 	// A click on it goes where a click on the same row goes on the task
 	// page: to the bot's conversation.
@@ -110,7 +107,7 @@ func TestBotWithNothingGoingStaysQuiet(t *testing.T) {
 	openBotPage(s, "maker")
 	until(t, tt, s, func() bool { _, ok := s.bots.convs[s.page]; return ok && !s.bots.loading })
 	tt.Frame()
-	if tt.HasText("正在做") {
-		t.Fatalf("a bot with nothing going has 正在做; texts: %v", tt.Texts())
+	if tt.HasText("手上的任务") {
+		t.Fatalf("a bot with nothing going lists no tasks, but the page says 手上的任务; texts: %v", tt.Texts())
 	}
 }

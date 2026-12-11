@@ -113,15 +113,19 @@ type Manager struct {
 	HostNotification  func(RemoteNotification)
 	HostPeerConnected func(deviceID string, connected bool)
 
-	mu            sync.Mutex
-	allowControl  bool
-	listenAddr    string
-	relayAddr     string
-	ln            net.Listener
-	relayClient   *relay.Client
-	binding       *auth.AccountBinding
-	accountSecret []byte // 32-byte derived secret kept in memory / OS keychain only; NEVER sent on the wire
+	mu           sync.Mutex
+	allowControl bool
+	listenAddr   string
+	relayAddr    string
+	ln           net.Listener
+	relayClient  *relay.Client
+	binding      *auth.AccountBinding
+	// accountSecret is the 32-byte secret derived from the trust passphrase,
+	// kept in memory / OS keychain. It goes on the wire only to a phone the
+	// user handed the account to, inside its E2EE session (AccountGrant).
+	accountSecret []byte
 	accountProof  accountProof
+	emailGroup    emailGroupState
 	activePair    *pendingPair
 	inbound       map[string][]*inboundSession // peerDeviceID -> active inbound sessions
 	outbound      map[string]*RemoteClient     // peerDeviceID -> active outbound client
@@ -320,6 +324,7 @@ func NewManager(cfg Config) (*Manager, error) {
 			m.binding = b
 		}
 	}
+	m.loadEmailGroup()
 	if cfg.Secrets != nil {
 		if sec, err := cfg.Secrets.Get(accountSecretName); err == nil && len(sec) == 32 {
 			m.accountSecret = sec
@@ -367,6 +372,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.startRelayLocked(ctx, relayAddr)
 	}
 	m.syncPunch()
+	go m.runEmailGroupRefresh(ctx)
 	return nil
 }
 
@@ -644,6 +650,19 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 			_ = m.Secrets.Delete(accountProofName)
 		}
 	}
+	if binding.Provider == auth.ProviderEmail {
+		m.setEmailGroup(binding.AccountKey, verified.GroupSecrets)
+		if len(verified.GroupSecrets) == 0 {
+			// An older login answer without them: ask now, not tomorrow.
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_ = m.refreshEmailGroup(ctx)
+			}()
+		}
+	} else {
+		m.clearEmailGroup()
+	}
 	m.mu.Lock()
 	m.binding = binding
 	m.accountSecret = acctSec
@@ -662,6 +681,8 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 			go m.autoPairAfterDelay(2 * time.Second)
 		}
 	}
+	// Register anew, so the account group follows the account.
+	m.reregisterPunch()
 	m.notifyPeersChanged()
 	return binding, nil
 }
@@ -677,6 +698,7 @@ func (m *Manager) UnbindAccount() error {
 		_ = m.Secrets.Delete(accountSecretName)
 		_ = m.Secrets.Delete(accountProofName)
 	}
+	m.clearEmailGroup()
 	m.mu.Lock()
 	m.binding = nil
 	m.accountSecret = nil
@@ -692,6 +714,7 @@ func (m *Manager) UnbindAccount() error {
 	if relayAddr != "" {
 		m.startRelayLocked(context.Background(), relayAddr)
 	}
+	m.reregisterPunch()
 	m.notifyPeersChanged()
 	return nil
 }
@@ -1062,6 +1085,9 @@ func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw, proofClaim json.R
 	m.mu.Unlock()
 	if b == nil {
 		return nil, nil, accountSecret
+	}
+	if len(accountSecret) == 0 {
+		accountSecret = m.handshakeSecretNow()
 	}
 	c.ProofToken = "" // never transmit reusable OAuth tokens unless explicitly pairing
 	c.ProofClientID = ""
@@ -1542,6 +1568,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		// Knock failures from the internet are scanner noise: not logged.
 		if !errors.Is(err, meshcrypto.ErrKnockRejected) {
 			log.Printf("mesh inbound (%s) rejected: %v", transport, err)
+			lingerReject(raw)
 		}
 		return
 	}
@@ -1663,7 +1690,9 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 				return TrustedPeer{}, errors.New("device trust was revoked; re-pair explicitly to restore access")
 			}
 			var claim auth.SignedAccountClaim
-			if err := json.Unmarshal(remote.AuthClaim, &claim); err == nil {
+			if err := json.Unmarshal(remote.AuthClaim, &claim); err == nil && claim.Voucher != nil {
+				return m.acceptVouched(remote, claim, b)
+			} else if err == nil {
 				if !remote.AccountVerified && (claim.Provider != auth.ProviderEmail || claim.Attestation == nil) {
 					return TrustedPeer{}, errors.New("account claim requires zero-knowledge account proof")
 				}
@@ -1714,6 +1743,11 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	h.m.mu.Lock()
 	peer := h.sess.peer
 	h.m.mu.Unlock()
+	if method == MethodAccountGrant {
+		// Answered by the mesh itself: whether the user handed this
+		// desktop's account to the phone is decided here, on the desktop.
+		return h.m.accountGrantFor(peer), nil
+	}
 	if peer.Role == RoleReadOnly && !IsReadOnlyMethod(method) {
 		return nil, &jsonrpc.Error{Code: -32041, Message: "peer has read-only permission"}
 	}

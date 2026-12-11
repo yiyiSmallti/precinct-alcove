@@ -234,6 +234,18 @@ type sigMsg struct {
 	// hex in the JSON (they go into a URL), so not the base64 SID above.
 	RelaySID string `json:"-"`
 	Token    string `json:"token,omitempty"`
+	// The account group (PROTOCOL.md §8).
+	GID      string        `json:"gid,omitempty"`
+	GroupKey []byte        `json:"groupKey,omitempty"`
+	Card     []byte        `json:"card,omitempty"`
+	OK       *bool         `json:"ok,omitempty"`
+	Members  []groupMember `json:"members,omitempty"`
+}
+
+// groupMember is one entry of a group listing.
+type groupMember struct {
+	RID  string `json:"rid"`
+	Card []byte `json:"card"`
 }
 
 // signalEndpoint joins the service URL and a role's path. An http(s) URL
