@@ -58,7 +58,8 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			if ic == nil {
 				ic = icChat
 			}
-			if iconButton(c, pal, ic, m.title, s.page == m.page || m.here != nil && m.here()).Key("rail:" + m.key).Clicked() {
+			sel := (m.page != "" && s.page == m.page) || (m.here != nil && m.here())
+			if iconButton(c.Key("rail:"+m.key), pal, ic, m.title, sel).Clicked() {
 				m.open()
 			}
 		}
@@ -383,15 +384,15 @@ type morePage struct {
 func (s *Shell) morePages() []morePage {
 	market := s.marketNav()
 	out := []morePage{
-		{key: pageSkills, title: "技能", ic: icSparkle, open: s.openSkills},
-		{key: pageMCP, title: "MCP", ic: icPlug, open: s.openMCP},
+		{key: pageSkills, title: "技能", ic: icSparkle, page: pageSkills, open: s.openSkills},
+		{key: pageMCP, title: "MCP", ic: icPlug, page: pageMCP, open: s.openMCP},
 	}
 	for _, n := range s.pluginNav() {
 		n := n
 		if market != nil && n.page == market.page {
 			continue // the head's 插件
 		}
-		out = append(out, morePage{key: n.page, title: n.title, ic: n.icon, open: func() { s.page = n.page }})
+		out = append(out, morePage{key: n.page, title: n.title, ic: n.icon, page: n.page, open: func() { s.page = n.page }})
 	}
 	return out
 }
