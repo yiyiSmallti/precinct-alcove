@@ -89,6 +89,7 @@ type Shell struct {
 	slashState
 	conversationUI
 	taskPanelUI
+	usage usageState
 	waitingState
 	browserTabsState
 	previewViewsState

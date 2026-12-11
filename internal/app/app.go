@@ -177,6 +177,9 @@ type Settings struct {
 	ScratchDir string `json:"scratchDir,omitempty"`
 	// Appearance is how the window looks; zero is Alcove's default look.
 	Appearance Appearance `json:"appearance"`
+	// TaskView is how the 任务 page lists work: "board" or "list" ("和
+	// it was left). It is the page's own switch, kept across starts.
+	TaskView string `json:"taskView,omitempty"`
 	// ToolModel is what plugins' engines run background work on; zero is
 	// the model the runtime runs on.
 	ToolModel ToolModel `json:"toolModel"`
