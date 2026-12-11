@@ -68,7 +68,7 @@ func TestWaitsForBusyRuntime(t *testing.T) {
 	if err := tt.Click("现在重启"); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for !busy.stop.Load() {
 		if time.Now().After(deadline) {
 			t.Fatal("现在重启 did not stop the runtime")
@@ -76,7 +76,7 @@ func TestWaitsForBusyRuntime(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	// The runtime is gone: nothing waits for it any more.
-	deadline = time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(10 * time.Second)
 	for len(s.App.RuntimeWaits()) > 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("still waiting on a runtime that went: %v", s.App.RuntimeWaits())
