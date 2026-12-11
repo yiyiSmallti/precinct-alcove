@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -648,24 +649,71 @@ func (a *App) assistantWorkspace(ctx context.Context, _ string, name, dir string
 		return nil, fmt.Errorf("项目文件夹要写绝对路径或 ~/ 开头：%s", dir)
 	}
 	dir = filepath.Clean(dir)
-	if rel, err := filepath.Rel(home, dir); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("项目文件夹要在用户目录（%s）下面：%s", home, dir)
+	// Links count where they lead: ~/link → /etc must not make /etc/x.
+	realHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return nil, err
+	}
+	outside := fmt.Errorf("项目文件夹要在用户目录（%s）下面：%s", home, dir)
+	if !underDir(home, dir) {
+		return nil, outside
+	}
+	if real, err := realExisting(dir); err != nil {
+		return nil, err
+	} else if !underDir(realHome, real) {
+		return nil, outside
+	}
+	theirs := func(w *workspace.Workspace) (*sidecar.Workspace, error) {
+		if w.OwnerName() != workspace.Personal {
+			return nil, fmt.Errorf("「%s」是组织或插件的工作区，不能作为个人项目：%s", w.Name, w.Dir)
+		}
+		v := sidecarView(w)
+		return &v, nil
 	}
 	if w, err := a.Workspaces.ByDir(dir); err != nil {
 		return nil, err
 	} else if w != nil {
-		v := sidecarView(w)
-		return &v, nil
+		return theirs(w)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	w, err := a.CreateWorkspace(ctx, name, dir)
+	if errors.Is(err, workspace.ErrTaken) {
+		// Made meanwhile, by a call of hers for the same folder.
+		if w, err := a.Workspaces.ByDir(dir); err == nil && w != nil {
+			return theirs(w)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	v := sidecarView(w)
-	return &v, nil
+	return theirs(w)
+}
+
+// underDir reports whether p is strictly inside dir.
+func underDir(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// realExisting is p with its links resolved: the deepest part of it that
+// exists, resolved, joined to the rest that does not exist yet.
+func realExisting(p string) (string, error) {
+	rest := ""
+	for {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest), nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return "", fmt.Errorf("找不到 %s 的上级目录", p)
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
 }
 
 // Scratch is the name of the workspace in ScratchDir, which holds every

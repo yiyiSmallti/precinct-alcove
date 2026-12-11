@@ -440,13 +440,13 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 
 func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
 	disabled, unavailable := false, false
-	if tk == nil {
+	if _, toBot := s.draftBot(v); tk == nil && !toBot {
 		kind := s.settings.RuntimeFor("")
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}
 		unavailable = !s.isRuntimeReady(kind) && !strings.HasPrefix(kind, draftTerminal)
-	} else {
+	} else if tk != nil {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)

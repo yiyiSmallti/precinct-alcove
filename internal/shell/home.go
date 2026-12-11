@@ -101,7 +101,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
-					s.composer(c, pal, v, nil, &v.draft, "例如：把 data/ 下的报表汇总成季度报告", 3, false, func(text string) {
+					s.composer(c, pal, v, nil, &v.draft, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
 						if ct, ok := s.draftBot(v); ok {
 							s.handToBot(v, ct, text)
 							return
@@ -167,7 +167,13 @@ func (s *Shell) assigneePicker(c *ui.Context, pal *palette, v *wsView) {
 // shows its conversation and the card in its hands.
 func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 	text = strings.TrimSpace(text)
-	if text == "" || v.handing {
+	if text == "" {
+		return
+	}
+	if v.handing {
+		if v.draft == "" {
+			v.draft = text // the box cleared it; keep it for after
+		}
 		return
 	}
 	title, _, _ := strings.Cut(text, "\n")
