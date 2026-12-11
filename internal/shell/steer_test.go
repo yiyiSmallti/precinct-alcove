@@ -33,6 +33,7 @@ func steerTask(t *testing.T, s *Shell, tt *ui.Tester, sid string) (*wsView, *tas
 // says that a message put in cannot be taken back, and only 插入 there does.
 func TestInsertAsksFirst(t *testing.T) {
 	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
 	v, tk := steerTask(t, s, tt, "chat-q")
 	if err := tt.Click("消息"); err != nil {
 		t.Fatal(err)

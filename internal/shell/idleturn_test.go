@@ -39,6 +39,7 @@ func TestDidNothingShapes(t *testing.T) {
 // tool leaves the task stuck in 「没有动手」, with 继续 to send it on.
 func TestTurnThatDidNothingStops(t *testing.T) {
 	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
 	v := openWorkspace(s, "rt1")
 	r := &ev{sid: "chat-worker"}
 	r.user(s, "把 dogfood 里 7 个用着不顺的问题修完")

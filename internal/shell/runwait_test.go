@@ -28,6 +28,7 @@ func (f *fakeBusy) Stop(time.Duration) error { f.stop.Store(true); close(f.exite
 // for it, says so, names the task in the way, and lets the user restart now.
 func TestWaitsForBusyRuntime(t *testing.T) {
 	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
 	v, _ := steerTask(t, s, tt, "chat-a")
 	s.mu.Lock()
 	busy := &fakeBusy{exited: make(chan struct{}), on: []string{"chat-a"}}
