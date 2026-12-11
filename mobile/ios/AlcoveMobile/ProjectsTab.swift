@@ -303,8 +303,10 @@ struct AgentPage: View {
         let agent = model.contact(for: kind)
         ContactPage(title: agent.title, detail: detail,
                     conversations: model.conversations(by: kind), showWhere: true,
-                    canStart: agent.runtime != nil && !model.readOnly && model.online,
-                    start: { nav.startNew(in: nil, kind: model.newKind(for: kind)) },
+                    // One window per agent: new conversations start from
+                    // 消息 or a project, not from an agent's page.
+                    canStart: false,
+                    start: {},
                     open: nav.open) {
             AgentAvatar(agent: agent, size: 72)
         } actions: {
