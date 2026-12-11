@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -122,13 +123,56 @@ func hostOf(addr string) string {
 	return addr
 }
 
-// otherSettings is the settings tab of updates and diagnostics.
+// otherSettings is the 通用 settings tab: core preferences up front, with
+// assistant identity, plugins, and advanced/diagnostic options collapsed.
 func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	s.networkProxySettings(c, pal)
-	if def := s.App.DefaultScratchDir(); def != "" {
-		settingsGroup(c, pal, "会话", func() {
-			prefRow(c, pal, "默认文件夹", "", func() {
+	s.permissionSettings(c, pal)
+	s.updatesView(c, pal)
+	s.backgroundView(c, pal)
+
+	soulSummary := "内置默认"
+	if s.soul.Custom {
+		soulSummary = "已自定义"
+	}
+	s.collapsibleGroup(c, pal, "other:soul", s.agentName()+" · 身份与气质", soulSummary, false, func() {
+		s.soulRows(c, pal)
+	})
+
+	pluginSummary := "暂无"
+	if len(s.plugins) > 0 {
+		pluginSummary = fmt.Sprintf("已安装 %d 个", len(s.plugins))
+	}
+	s.collapsibleGroup(c, pal, "other:plugins", "插件", pluginSummary, s.planErr != "" || s.planBusy, func() {
+		s.pluginRows(c, pal)
+	})
+
+	proxySummary := "代理：跟随系统"
+	switch s.settings.NetworkProxy.Mode {
+	case "manual":
+		proxySummary = "代理：手动"
+	case "off":
+		proxySummary = "代理：关闭"
+	}
+	s.collapsibleGroup(c, pal, "other:advanced", "高级与诊断", proxySummary, s.diagBusy || s.diagStatus != "" || s.updates.sourceErr != "", func() {
+		s.networkProxyRows(c, pal)
+		prefRow(c, pal, "诊断包", "", func() {
+			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					if usableButton(c, btnSecondary, "导出诊断包…", !s.diagBusy).Clicked() && !s.diagBusy {
+						s.exportDiagnostics()
+					}
+					if s.diagBusy {
+						ui.Spinner(c)
+					}
+				})
+				if s.diagStatus != "" {
+					ui.Text(c, s.diagStatus).FontSize(12).TextColor(t.TextMuted).Selectable()
+				}
+			})
+		})
+		if def := s.App.DefaultScratchDir(); def != "" {
+			prefRow(c, pal, "默认会话文件夹", "", func() {
 				dir := s.settings.ScratchDir
 				if dir == "" {
 					dir = def
@@ -151,29 +195,10 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 					})
 				})
 			})
-		})
-	}
-	s.layerSettings(c, pal)
-	s.updatesView(c, pal)
-	settingsGroup(c, pal, "诊断", func() {
-		prefRow(c, pal, "诊断包", "", func() {
-			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if usableButton(c, btnSecondary, "导出诊断包…", !s.diagBusy).Clicked() && !s.diagBusy {
-						s.exportDiagnostics()
-					}
-					if s.diagBusy {
-						ui.Spinner(c)
-					}
-				})
-				if s.diagStatus != "" {
-					ui.Text(c, s.diagStatus).FontSize(12).TextColor(t.TextMuted).Selectable()
-				}
-			})
-		})
+		}
+		s.updateSourceRow(c, pal)
+		s.layerRows(c, pal)
 	})
-	s.permissionSettings(c, pal)
-	s.backgroundView(c, pal)
 }
 
 func clip(s string, n int) string {

@@ -74,21 +74,22 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	cur := s.settings.WebSearch
 	f := &s.search
-	settingsGroup(c, pal, "联网搜索", func() {
+	choices := s.searchChoices()
+	pick := ""
+	for _, ch := range choices {
+		if ch.ws.Key() == cur.Key() {
+			pick = ch.label
+		}
+	}
+	if pick == "" {
+		// The saved choice is gone (its service deleted or changed):
+		// show it as such, so picking DeepSeek's own is a change.
+		pick = "已失效的搜索方式"
+		choices = append([]searchChoice{{label: pick, ws: cur}}, choices...)
+	}
+	defOpen := f.problem != "" || f.err != "" || f.testing || f.result != ""
+	s.collapsibleGroup(c, pal, "model:websearch", "联网搜索", pick, defOpen, func() {
 		prefRow(c, pal, "搜索方式", "", func() {
-			choices := s.searchChoices()
-			pick := ""
-			for _, ch := range choices {
-				if ch.ws.Key() == cur.Key() {
-					pick = ch.label
-				}
-			}
-			if pick == "" {
-				// The saved choice is gone (its service deleted or changed):
-				// show it as such, so picking DeepSeek's own is a change.
-				pick = "已失效的搜索方式"
-				choices = append([]searchChoice{{label: pick, ws: cur}}, choices...)
-			}
 			var options []string
 			for _, ch := range choices {
 				options = append(options, ch.label)
