@@ -173,7 +173,7 @@ func (s *Shell) taskFace(tk *taskView) func(c *ui.Context, size float32) {
 		return func(c *ui.Context, size float32) { agentMark(c, id, size) }
 	}
 	if onIndex(tk) || tk == nil {
-		return func(c *ui.Context, size float32) { avatar(c, indexAvatar(), size) }
+		return func(c *ui.Context, size float32) { avatar(c, s.indexFace(), size) }
 	}
 	kind := tk.meta.RuntimeKind()
 	return func(c *ui.Context, size float32) { agentMark(c, kind, size) }
