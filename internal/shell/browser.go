@@ -172,10 +172,9 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 	return tab, nil
 }
 
-// webTabOf is a browser tab's page, nil when it has none yet.
+// webTabOf is a browser tab's page, nil when it has none yet. The caller
+// holds s.mu: it is read while the window is drawn, which holds it already.
 func (s *Shell) webTabOf(ws, id string) *browserTab {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if id == "" || id == "web" {
 		return s.browsers[ws]
 	}
