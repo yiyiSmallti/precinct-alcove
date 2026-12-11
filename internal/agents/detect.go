@@ -76,6 +76,30 @@ func (r Report) Installed() []Status {
 	return out
 }
 
+// InstalledAgents returns the catalog definitions of the installed agents.
+func (r Report) InstalledAgents() []Agent {
+	var out []Agent
+	for _, s := range r.Agents {
+		if s.Installed() {
+			out = append(out, s.Agent)
+		}
+	}
+	return out
+}
+
+// DetectInstalled returns the catalog agents found on the user's login shell
+// PATH, without running version or package-manager registry checks.
+func DetectInstalled(ctx context.Context) []Agent {
+	path := LoginPATH(ctx)
+	var out []Agent
+	for _, a := range Catalog {
+		if LookPath(a.ID, path) != "" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // Detect looks every agent of the catalog up as the user's login shell
 // does, asks each one found for its version and the package managers which
 // of them they installed. It takes a few seconds (one login shell, the

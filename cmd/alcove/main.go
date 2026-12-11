@@ -142,6 +142,7 @@ func main() {
 	// A window of a resident host runs no plugins of its own: the host's show.
 	if hostData == "" {
 		cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))
+		cfg.DetectLocalAgents = true
 	}
 	a, err := app.New(cfg)
 	if err != nil {

@@ -949,47 +949,60 @@ func (s *Shell) runEffort(credID string, m catalog.Model) string {
 // panel. The name ellipsizes to fit.modelName, and under 380 the chip is its
 // mark alone.
 func (s *Shell) runChip(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model, fit composerFit) ui.Element {
-	t := c.Theme()
 	chip := composerChip(c, pal, "run", "模型与思考强度", s.runMenu).Tooltip("用什么跑：" + m.ID + " · " + effortName(s.runEffort(cr.ID, m)))
 	chip.Shrink(1)
+	chip.Children(func() {
+		s.modelChipBody(c, pal, cr, m, fit, "", false)
+	})
+	return chip
+}
+
+// modelChipBody draws the inside of a composer's model chip, shared by tasks
+// and bots alike: the model's name (or mark when narrow), an optional quiet
+// tag (e.g. 默认), the thinking effort meter when the model supports effort,
+// and the chevron (or spinner while saving).
+func (s *Shell) modelChipBody(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model, fit composerFit, tag string, busy bool) {
+	t := c.Theme()
 	// Under 380 the chip is one button of its parts: the mark, the effort's
 	// meter and the chevron, the meter's rule left out so the three read as
 	// one chip rather than as a row of things.
 	mark := fit.modelName <= 0
-	chip.Children(func() {
-		if mark {
-			ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
-		} else {
-			ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
+	if mark {
+		ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
+	} else {
+		ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
+		if tag != "" {
+			ui.Text(c, tag).FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
 		}
-		if len(m.Efforts) > 0 {
-			stops := effortStops(m)
-			cur := indexOf(stops, s.runEffort(cr.ID, m))
-			if !mark {
-				ui.Box(c).Width(1).Height(12).Background(pal.hairline).Shrink(0)
-			}
-			// One bar per effort, lit up to the chosen one; none lit at
-			// the service's default.
-			n := len(stops) - 1
-			ui.Box(c).Size(float32(n*4-1), 11).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-				for i := 1; i <= n; i++ {
-					h := 4 + 7*float32(i)/float32(n)
-					col := pal.hairline
-					if i <= cur {
-						col = t.Accent
-					}
-					p.Fill(ui.Rect{X: r.X + float32(i-1)*4, Y: r.Y + r.H - h, W: 3, H: h}, col, 1)
+	}
+	if len(m.Efforts) > 0 {
+		stops := effortStops(m)
+		cur := indexOf(stops, s.runEffort(cr.ID, m))
+		if !mark {
+			ui.Box(c).Width(1).Height(12).Background(pal.hairline).Shrink(0)
+		}
+		// One bar per effort, lit up to the chosen one; none lit at
+		// the service's default.
+		n := len(stops) - 1
+		ui.Box(c).Size(float32(n*4-1), 11).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+			for i := 1; i <= n; i++ {
+				h := 4 + 7*float32(i)/float32(n)
+				col := pal.hairline
+				if i <= cur {
+					col = t.Accent
 				}
-			})
-			if fit.effort {
-				ui.Text(c, effortName(stops[cur])).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
+				p.Fill(ui.Rect{X: r.X + float32(i-1)*4, Y: r.Y + r.H - h, W: 3, H: h}, col, 1)
 			}
+		})
+		if fit.effort {
+			ui.Text(c, effortName(stops[cur])).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 		}
-		if fit.chevron {
-			ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-		}
-	})
-	return chip
+	}
+	if busy {
+		ui.Spinner(c).Size(11, 11)
+	} else if fit.chevron {
+		ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+	}
 }
 
 // modelMenu is what the model chip opens, for a task and for a bot alike: the
@@ -1067,7 +1080,7 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 					ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(4, 8, 2).SingleLine()
 				}
 				for _, model := range models {
-					on := cr.ID == m.cur.ID && model == m.model.ID
+					on := !m.follow && cr.ID == m.cur.ID && model == m.model.ID
 					if row(cr.ID, model, on) && !on {
 						m.pick(cr.ID, model)
 					}
@@ -1085,7 +1098,9 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 			ui.Text(c, "这个模型不能调思考强度，按服务商默认运行。").FontSize(12).TextColor(pal.subtle)
 			return
 		}
-		s.effortSlider(c, pal, stops, cur)
+		s.effortSlider(c, pal, stops, cur, func(effort string) {
+			s.setEffortFor(m.cur.ID, m.model.ID, effort)
+		})
 	})
 
 	if m.showCtx {
@@ -1282,7 +1297,16 @@ func indexOf(list []string, v string) int {
 // send restarts an idle runtime with it. It shows at once, before the save comes back.
 func (s *Shell) setEffort(effort string) {
 	if def := s.defaultCred(); def != nil {
-		s.settings.SetEffortFor(def.ID, credentials.ModelOf(*def), effort)
+		s.setEffortFor(def.ID, credentials.ModelOf(*def), effort)
+		return
+	}
+	s.setEffortFor("", "", effort)
+}
+
+// setEffortFor records effort for (credID, modelID) and saves settings.
+func (s *Shell) setEffortFor(credID, modelID, effort string) {
+	if credID != "" && modelID != "" {
+		s.settings.SetEffortFor(credID, modelID, effort)
 	} else {
 		s.settings.ReasoningEffort = effort
 	}

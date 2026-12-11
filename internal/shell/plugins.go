@@ -128,6 +128,7 @@ type pluginsState struct {
 	background bool            // an installed plugin holds background
 	confirm    string          // plugin whose uninstall waits for a second click
 	busy       map[string]bool // plugin → uninstall or restart running
+	permOpen   map[string]bool // plugin → permissions drawer expanded in pluginView
 	forms      map[string]*settingsForm
 	chats      map[string]*chat
 	chatGen    int                     // the newest chat's gen

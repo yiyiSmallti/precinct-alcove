@@ -32,6 +32,7 @@ const (
 	SourceOrg        = "org"
 	SourceSelf       = "self"
 	SourceImported   = "imported"
+	SourceLocalAgent = "local-agent"
 )
 
 // MaxSoul caps SOUL.md (design 9).
@@ -165,7 +166,7 @@ func Validate(d Def) error {
 		return fmt.Errorf("bot %s: the signature is at most 80 characters", d.ID)
 	}
 	switch d.Source {
-	case SourceFirstParty, SourceOrg, SourceSelf, SourceImported:
+	case SourceFirstParty, SourceOrg, SourceSelf, SourceImported, SourceLocalAgent:
 	default:
 		return fmt.Errorf("bot %s: unknown source %q", d.ID, d.Source)
 	}

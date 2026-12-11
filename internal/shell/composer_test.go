@@ -30,6 +30,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -362,4 +363,101 @@ func TestBotModelChipTwoClicks(t *testing.T) {
 		_, ok := s.settings.Bots.Models["maker"]
 		return !ok
 	})
+}
+
+// TestBotModelPanelResolvesActiveModelAndEffort verifies that a bot's model
+// chip and panel resolve the actual active model (both when following default
+// and when pinned to a non-default model on a credential) and expose thinking
+// effort controls the same way task composers do.
+func TestBotModelPanelResolvesActiveModelAndEffort(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	cr, err := s.App.Creds.Add("OpenAI", "openai", "", "sk-test", "model-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.App.Creds.SetModels(cr.ID, []string{"model-a", "model-b"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.App.Creds.SetEfforts(cr.ID, "model-a", []string{"low", "high"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.App.Creds.SetEfforts(cr.ID, "model-b", []string{"low", "medium", "high"}, false); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.App.Creds.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.creds = list
+	s.settings.SetEffortFor(cr.ID, "model-a", "high")
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return len(s.bots.contacts) > 1 && !s.bots.loading })
+	openBotPage(s, "maker")
+	tt.Frame()
+
+	// Following default: chip shows the model's thinking effort name, and the
+	// panel exposes the effort slider rather than claiming effort is unsupported.
+	if !tt.HasText("高") {
+		t.Fatalf("bot model chip does not show effort level like task composer: %v", tt.Texts())
+	}
+	if err := tt.Click("模型"); err != nil {
+		t.Fatalf("click bot model chip: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("这个模型不能调思考强度，按服务商默认运行。") {
+		t.Fatalf("bot model panel failed to resolve default model efforts: %v", tt.Texts())
+	}
+
+	// Pinning to model-b (different from cr.Model "model-a"): botActiveModel
+	// resolves model-b and its own efforts.
+	if err := tt.Click("model-b"); err != nil {
+		t.Fatalf("pick model-b: %v", err)
+	}
+	until(t, tt, s, func() bool {
+		p, ok := s.settings.Bots.Models["maker"]
+		return ok && p.Credential == cr.ID && p.Model == "model-b"
+	})
+	s.mu.Lock()
+	ct, _ := s.contact(botPage(s.App.Identity.ID, "maker"))
+	ch := s.bots.chats[botPage(s.App.Identity.ID, "maker")]
+	picked, activeCred, m, curModel := s.botActiveModel(ct, ch)
+	s.mu.Unlock()
+	if !picked || activeCred.ID != cr.ID || curModel != "model-b" || m.ID != "model-b" || len(m.Efforts) != 3 {
+		t.Fatalf("botActiveModel = (%v, %q, %+v, %q), want model-b with 3 efforts", picked, activeCred.ID, m, curModel)
+	}
+}
+
+// TestNeedsNewBotPrompt ensures clicking 新 bot does not keep resending
+// "我想做一个新的 bot。" while Loom is already waiting or mid-interview.
+func TestNeedsNewBotPrompt(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name string
+		msgs []bots.Message
+		want bool
+	}{
+		{"empty", nil, true},
+		{"just-asked", []bots.Message{{ID: "m-1", From: "me", Text: newBotWords, TS: now.Add(-5 * time.Minute)}}, false},
+		{"loom-replied", []bots.Message{
+			{ID: "m-1", From: "me", Text: newBotWords, TS: now.Add(-2 * time.Minute)},
+			{ID: "b-1", From: "bot", Text: "好呀，第一个问题…", TS: now.Add(-1 * time.Minute)},
+		}, false},
+		{"after-added", []bots.Message{
+			{ID: "m-1", From: "me", Text: newBotWords, TS: now.Add(-5 * time.Minute)},
+			{ID: "added-foo-1", From: "bot", Text: "已加为联系人", TS: now.Add(-1 * time.Minute)},
+		}, true},
+		{"after-declined", []bots.Message{
+			{ID: "declined-foo-1", From: "bot", Text: "好，这个先不加。", TS: now.Add(-1 * time.Minute)},
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := needsNewBotPrompt(bots.Conversation{Messages: tc.msgs}); got != tc.want {
+				t.Fatalf("needsNewBotPrompt(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
 }

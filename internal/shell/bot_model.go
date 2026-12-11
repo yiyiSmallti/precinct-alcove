@@ -63,36 +63,51 @@ func (s *Shell) picksModel(ct app.Contact) bool {
 }
 
 // botModelChip is the composer's model for a bot: its own pick, or the
-// default the way Index runs. A click opens the same panel tasks open, with
-// 跟随默认 on top and no context (a bot's turns are not counted here).
+// default the way Index runs. It shares the chip look and panel with tasks,
+// with 跟随默认 on top and no context (a bot's turns are not counted here).
 func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, fit composerFit) {
-	_, picked, cur, curModel := s.botModel(ct, ch)
-	label, def := curModel, s.defaultModelName()
-	chip := composerChip(c, pal, "bot-model", "模型", ch.modelChip).Tooltip(ct.Name + " 用的模型，只对它生效").Shrink(1)
+	picked, activeCred, m, curModel := s.botActiveModel(ct, ch)
+	def := s.defaultModelName()
+	tip := ct.Name + " 用的模型：" + curModel
+	if len(m.Efforts) > 0 {
+		tip += " · " + effortName(s.runEffort(activeCred.ID, m))
+	}
+	tip += "（只对它生效）"
+	tag := ""
+	if !picked {
+		tag = "默认"
+	}
+	chip := composerChip(c, pal, "bot-model", "模型", ch.modelChip).Tooltip(tip).Shrink(1)
 	chip.Children(func() {
-		if fit.modelName <= 0 {
-			ui.Icon(c, icModel).Size(15, 15).TextColor(c.Theme().TextMuted).Shrink(0)
-			return
-		}
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
-		if !picked {
-			// 跟随默认: the name, and a quiet tag saying it is the default's.
-			ui.Text(c, "默认").FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
-		}
-		if ch.picking {
-			ui.Spinner(c).Size(11, 11)
-		} else {
-			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-		}
+		s.modelChipBody(c, pal, activeCred, m, fit, tag, ch.picking)
 	})
 	if chip.Clicked() {
 		ch.modelChip = !ch.modelChip
 		ch.modelRail = false
 	}
 	ui.PopoverBase(c, chip, &ch.modelChip, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(8, 0, 0, 0).Width(312).Padding(8))
-		s.botModelPanel(c, pal, ct, ch, cur, curModel, !picked, def)
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(4, 0, 0, 0).Width(312).Padding(4))
+		s.botModelPanel(c, pal, ct, ch, activeCred, curModel, !picked, def)
 	})
+}
+
+// botActiveModel resolves the effective credential and catalog.Model a bot
+// runs on, whether pinned to its own pick or following the default.
+func (s *Shell) botActiveModel(ct app.Contact, ch *botChat) (picked bool, activeCred credentials.Credential, m catalog.Model, curModel string) {
+	_, picked, cur, curModel := s.botModel(ct, ch)
+	if picked && cur.ID != "" {
+		activeCred = cur
+		activeCred.Model = curModel
+	} else if def := s.defaultCred(); def != nil {
+		activeCred = *def
+	}
+	if activeCred.ID != "" && s.App != nil {
+		m, _ = s.runModel(activeCred)
+	}
+	if m.ID == "" {
+		m = catalog.Model{ID: curModel}
+	}
+	return picked, activeCred, m, curModel
 }
 
 // botModel is the model a bot runs on: its own pick and that service (nil when
@@ -129,13 +144,10 @@ func (s *Shell) defaultModelName() string {
 
 // botModelPanel is the model panel a bot's chip and its settings row open:
 // one state, one panel.
-func (s *Shell) botModelPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, cur credentials.Credential, curModel string, follow bool, defModel string) {
-	m := catalog.Model{ID: curModel}
-	if cur.ID != "" {
-		m, _ = s.runModel(cur)
-	}
+func (s *Shell) botModelPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, _ credentials.Credential, _ string, follow bool, defModel string) {
+	_, activeCred, m, _ := s.botActiveModel(ct, ch)
 	s.modelPanel(c, pal, modelMenu{
-		cur: cur, model: m, bot: true, follow: follow, defModel: defModel,
+		cur: activeCred, model: m, bot: true, follow: follow, defModel: defModel,
 		pick:    func(id, model string) { s.setBotModel(ct, ch, &app.BotModel{Credential: id, Model: model}) },
 		follow_: func() { s.setBotModel(ct, ch, nil) },
 		setup: func() {

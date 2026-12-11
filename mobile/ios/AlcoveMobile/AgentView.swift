@@ -536,14 +536,32 @@ struct CardPress: ButtonStyle {
 
 // MARK: - Synced Desktop Bots
 
-/// A synced desktop bot's avatar: drawn as the same stone face the desktop uses.
+/// A synced desktop bot's avatar: agent logo for local-agent bots, else
+/// the same stone face the desktop uses.
 struct BotAvatar: View {
     var bot: BotSummary
     var size: CGFloat = 50
 
+    private var localAgentKind: String? {
+        if let avatar = bot.avatar, avatar.hasPrefix("agent:") {
+            let kind = String(avatar.dropFirst("agent:".count))
+            return kind.isEmpty ? nil : kind
+        }
+        if bot.source == "local-agent", (bot.avatar ?? "").isEmpty {
+            return bot.id
+        }
+        return nil
+    }
+
     var body: some View {
-        StoneFaceView(face: StoneFace.resolve(avatar: bot.avatar, id: bot.id), size: size)
-            .accessibilityHidden(true)
+        Group {
+            if let kind = localAgentKind {
+                AgentAvatar(agent: AgentContact(kind: kind, title: bot.name, runtime: nil), size: size)
+            } else {
+                StoneFaceView(face: StoneFace.resolve(avatar: bot.avatar, id: bot.id), size: size)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

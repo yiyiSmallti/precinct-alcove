@@ -51,6 +51,9 @@ type botsState struct {
 	// policy is what the organisation's policy said of bots last time
 	// (botshare.go), so a change is pushed to the brain.
 	policy string
+	// delivering guards message ids currently being handed to a local brain
+	// so SendToBot and the background pump do not deliver the same message twice.
+	delivering map[string]bool
 }
 
 type peerBots struct {
@@ -732,6 +735,23 @@ func (a *App) SendToBot(ctx context.Context, home, bot, text string) (string, er
 // deliverInput hands a message to the local brain; on failure it stays
 // queued for the pump.
 func (a *App) deliverInput(ctx context.Context, bot, id, text string, ts time.Time) {
+	key := bot + "/" + id
+	a.bots.mu.Lock()
+	if a.bots.delivering == nil {
+		a.bots.delivering = map[string]bool{}
+	}
+	if a.bots.delivering[key] {
+		a.bots.mu.Unlock()
+		return
+	}
+	a.bots.delivering[key] = true
+	a.bots.mu.Unlock()
+	defer func() {
+		a.bots.mu.Lock()
+		delete(a.bots.delivering, key)
+		a.bots.mu.Unlock()
+	}()
+
 	// A brain still on the model picked before restarts on the new one.
 	a.refreshBotRuntime(bot)
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)

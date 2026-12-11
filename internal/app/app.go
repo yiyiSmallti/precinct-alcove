@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
@@ -139,6 +140,11 @@ type Config struct {
 	// card may sit idle while that home is offline; zero is
 	// DefaultRemoteSandboxIdle.
 	RemoteSandboxIdle time.Duration
+	// DetectLocalAgents enables automatic discovery of installed local CLI
+	// agents on Start, registering them as bot contacts.
+	DetectLocalAgents bool
+	// LocalAgentDetector overrides agents.DetectInstalled when non-nil (for tests).
+	LocalAgentDetector func(context.Context) []agents.Agent
 	// TrialWait is how long a test-run case of 造 bot waits for the
 	// trial bot's answer; TrialQuiet ends the wait once answers stop
 	// coming. Zero is DefaultTrialWait, DefaultTrialQuiet.
@@ -585,6 +591,9 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	started.Wait()
 	go a.runBots(ctx)
+	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
+		go a.detectLocalAgentBots(ctx)
+	}
 	if len(a.cfg.Preinstall) > 0 {
 		go a.preinstall(ctx)
 	}
