@@ -927,7 +927,7 @@ func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID stri
 			ui.Text(c, "这个终端没有连接").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
 		case tk.term != nil && termView(tk) != viewTerminal:
 			s.terminalPane(c, pal, v, tk)
-		case s.showsHost() && tk.meta.Terminal != nil && !tk.hostScreenOn && tk.meta.Terminal.Program != termsess.Shell:
+		case s.showsHost() && tk.meta.Terminal != nil && !tk.hostScreenOn && termsess.Rich(tk.meta.Terminal.Program):
 			hs := s.hostScreenFor(v, tk)
 			switch {
 			case hs.err != "":

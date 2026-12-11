@@ -14,6 +14,7 @@ import (
 
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // workspaceView is a workspace's page: its home or the task chosen in the
@@ -90,8 +91,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.terminalTaskView(c, pal, v, tk)
 		return
 	}
-	// A shell the resident host runs has no conversation: its screen shows.
-	if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && (tk.meta.Terminal.Program == "shell" || tk.hostScreenOn) {
+	// A shell or non-Rich CLI agent the resident host runs has no rich
+	// conversation view: show its live terminal screen directly.
+	if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && (!termsess.Rich(tk.meta.Terminal.Program) || tk.hostScreenOn) {
 		s.hostTerminalView(c, pal, v, tk)
 		return
 	}

@@ -248,7 +248,12 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	must(tt.Click("新会话"))
 	tt.Frame()
 	menu := shot("sidebar-plus-menu")
-	if err := tt.Click("Claude Code"); err != nil {
+	// The sidebar's local-agent strip can also contain a tile labeled
+	// "Claude Code" ahead of the popover in tree order; click the first item
+	// inside the open 新会话 submenu directly.
+	if sr, ok := tt.Find("新会话"); ok {
+		tt.ClickAt(sr.X-80, sr.Y+sr.H/2)
+	} else if err := tt.Click("Claude Code"); err != nil {
 		t.Fatalf("%v; texts %v", err, tt.Texts())
 	}
 	var ctk *taskView

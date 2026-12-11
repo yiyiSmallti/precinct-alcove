@@ -73,6 +73,10 @@ type remoteState struct {
 	newWSDir  string
 	newWSErr  string
 
+	// Pending focus after creating a workspace and starting a host terminal.
+	pendingFocusWS      string
+	pendingFocusSession string
+
 	// Settings › 设备 state.
 	peers              []mesh.PeerStatus
 	pairCode           string
@@ -523,6 +527,11 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		// A session this window just opened on the device is the one shown.
 		if v.pendingCurrent != "" && v.tasks[v.pendingCurrent] != nil {
 			v.current, v.pendingCurrent = v.pendingCurrent, ""
+		}
+		if s.remote.pendingFocusWS == w.ID && s.remote.pendingFocusSession != "" && v.tasks[s.remote.pendingFocusSession] != nil {
+			v.current = s.remote.pendingFocusSession
+			s.remote.pendingFocusWS, s.remote.pendingFocusSession = "", ""
+			s.focus(w.ID)
 		}
 		s.views[w.ID] = v
 	}
