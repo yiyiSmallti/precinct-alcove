@@ -51,8 +51,13 @@ func (s *Shell) detectAgents() {
 		return
 	}
 	s.agents.detecting = true
+	appRef := s.App
+	remote := s.isRemote()
 	go func() {
 		r := agents.Detect(context.Background())
+		if appRef != nil && !remote {
+			_, _ = appRef.SyncLocalAgentBots(r.InstalledAgents())
+		}
 		s.post(func() {
 			s.agents.detecting = false
 			s.agents.report = &r

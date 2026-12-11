@@ -197,8 +197,15 @@ func (s *Shell) openBot(ct app.Contact) {
 	s.loadContacts() // botView marks it read
 }
 
-// botFace is a contact's picture, cropped to a circle size across.
+// botFace is a contact's picture, cropped to a circle size across (or its
+// agent logo tile when it is a local-agent bot without an uploaded picture).
 func (s *Shell) botFace(c *ui.Context, ct app.Contact, size float32) {
+	if s.bots.faces[ct.Home+"/"+ct.ID] == nil {
+		if id, ok := localAgentAvatarID(ct); ok {
+			agentMark(c, id, size)
+			return
+		}
+	}
 	avatar(c, s.botAvatar(ct), size)
 }
 
@@ -804,6 +811,8 @@ func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
 		where := "住在「" + ct.HomeName + "」"
 		if ct.Source == bots.SourceFirstParty {
 			where = "Alcove 自带 · " + where
+		} else if ct.Source == bots.SourceLocalAgent {
+			where = "本机 Agent · " + where
 		}
 		ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「任务」页。").FontSize(12.5).TextColor(pal.subtle)
 	})

@@ -23,6 +23,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -64,6 +65,44 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 	ct, ok := s.contact(page)
 	if !ok || ct.ID != "maker" {
 		t.Fatalf("the bot's row opened %q", page)
+	}
+}
+
+// TestLocalAgentBotsInSidebar: detected local agents registered via
+// SyncLocalAgentBots show up in the sidebar bot strip and open their page.
+func TestLocalAgentBotsInSidebar(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	gemini, ok := agents.Get("gemini")
+	if !ok {
+		t.Fatal("missing gemini in catalog")
+	}
+	if _, err := s.App.SyncLocalAgentBots([]agents.Agent{gemini}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool {
+		if s.bots.loading {
+			return false
+		}
+		for _, ct := range s.bots.contacts {
+			if ct.ID == "gemini" {
+				return true
+			}
+		}
+		return false
+	})
+	tt.Frame()
+
+	if err := tt.Click("Gemini CLI"); err != nil {
+		t.Fatalf("local agent bot not clickable in sidebar: %v", err)
+	}
+	until(t, tt, s, func() bool { return !s.bots.loading })
+	tt.Frame()
+	if !tt.HasText("Gemini CLI 的设定") {
+		t.Fatalf("local agent bot page did not open; texts: %v", tt.Texts())
 	}
 }
 
