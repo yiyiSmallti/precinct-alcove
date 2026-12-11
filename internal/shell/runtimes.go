@@ -14,8 +14,9 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// The runtime panel (settings, 运行时): default runtimes for personal tasks,
-// installed built-in and plugin runtimes, and currently running processes.
+// The runtime half of 设置 › Agent: default runtimes for new conversations
+// and tasks, and the runtimes running now. Which runtimes are installed and
+// ready is told on the agent rows (agents_view.go).
 
 // runtimesState is the runtime panel's own state, by runtime key.
 type runtimesState struct {
@@ -133,8 +134,12 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 }
 
 func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
+	hint := ""
+	if pending := s.pendingRuntimePlugins(); len(pending) > 0 && !s.isRemote() {
+		hint = strings.Join(pending, "、") + " 的运行时就绪后才能选，见下方 Agent 列表"
+	}
 	settingsGroup(c, pal, "默认运行时", func() {
-		prefRow(c, pal, "新建会话", "", func() {
+		prefRow(c, pal, "新建会话", hint, func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
@@ -162,9 +167,8 @@ func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
 	} else {
 		list = s.App.RunningRuntimes()
 	}
-	avail := s.runtimeList()
-	summary := fmt.Sprintf("已安装 %d · 运行中 %d", len(avail), len(list))
-	s.collapsibleGroup(c, pal, "agents:runtimes", "运行时管理与任务默认设置", summary, false, func() {
+	summary := fmt.Sprintf("运行中 %d", len(list))
+	s.collapsibleGroup(c, pal, "agents:runtimes", "任务默认运行时与运行中的运行时", summary, false, func() {
 		prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话（未设置时 Index）")
 			labels := make([]string, len(opts))
@@ -199,21 +203,6 @@ func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		for _, rt := range avail {
-			ui.Row(c).Key("avail:"+rt.Kind).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, rt.Title).FontSize(13).FontWeight(600)
-					if rt.Builtin {
-						tag(c, pal, "内置")
-					}
-				})
-				if rt.Ready {
-					status(c, pal, markDone, "已就绪")
-				} else {
-					status(c, pal, markRest, "未就绪")
-				}
-			})
-		}
 		if len(list) == 0 {
 			ui.Text(c, "没有运行中的运行时").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		} else {

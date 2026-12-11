@@ -7,6 +7,7 @@
 | Claude Code | Claude 桌面应用（macOS）的应用图标，裁去外边距 |
 | Codex | ChatGPT 桌面应用（macOS）的应用图标（OpenAI 标识），裁去外边距 |
 | Gemini CLI | Gemini 桌面应用（macOS）的应用图标，裁去外边距 |
+| Antigravity CLI | Antigravity 桌面应用（macOS）的应用图标，裁去外边距 |
 | Qwen Code | GitHub 组织 QwenLM 的头像 |
 | GitHub Copilot CLI | GitHub 组织 github 的头像（Octocat） |
 | OpenCode | opencode.ai 的 apple-touch-icon |
