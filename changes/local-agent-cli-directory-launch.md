@@ -1,1 +1,0 @@
-- 修复：点击侧栏中的本机 CLI Agent（如 Antigravity CLI、Gemini CLI 等）改为先选择工作目录并在后台启动对应 CLI 渲染到 Alcove 界面，不再误进入无响应的普通 Bot 对话页；同时修复常驻宿主模式下非 Claude/Codex 类 CLI 启动参数缺失与终端画面未自动显示的问题。
