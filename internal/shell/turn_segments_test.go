@@ -151,7 +151,9 @@ func TestTurnSegmentsKeepsOrder(t *testing.T) {
 }
 
 func TestTurnBlocks(t *testing.T) {
-	tool := func(key string) *events.Entry { return &events.Entry{Key: key, Kind: events.Tool, ToolName: "Read", Done: true} }
+	tool := func(key string) *events.Entry {
+		return &events.Entry{Key: key, Kind: events.Tool, ToolName: "Read", Done: true}
+	}
 	text := func(key string) *events.Entry { return &events.Entry{Key: key, Kind: events.Assistant, Text: key} }
 	notice := func(key string) *events.Entry { return &events.Entry{Key: key, Kind: events.Notice, Text: key} }
 
