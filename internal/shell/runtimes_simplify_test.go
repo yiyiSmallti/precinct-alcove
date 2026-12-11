@@ -200,3 +200,39 @@ func TestPluginIconsRender(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeRowDirectInstallButton(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	until(t, tt, s, func() bool { return s.page == PageSettings })
+
+	const plugin = "@precinct/dsh"
+	pageJSON := `{"id":"dsh-setup","type":"settings_page","title":"dsh","sections":[{"title":"托管二进制管理","fields":[{"id":"install_managed","type":"button","label":"安装运行时"}]}]}`
+	if err := s.Register(plugin, sidecar.Contribution{
+		ID:   "dsh-setup",
+		Type: "settings_page",
+		Raw:  json.RawMessage(pageJSON),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.plugins = []host.Installed{{
+		Name:         plugin,
+		Version:      "0.1.0",
+		Title:        "dsh",
+		Sidecar:      "bin/dsh",
+		Capabilities: []string{"runtime_provider", "settings_page"},
+	}}
+	s.sidecars = map[string]sidecar.Status{plugin: {State: sidecar.Running}}
+	s.availRuntimes = []alrt.ProviderInfo{
+		{Kind: alrt.KindIndex, Title: "Index", Builtin: true, Ready: true},
+	}
+	s.agents.report = &agents.Report{}
+	s.page, s.prefs.tab = PageSettings, tabAgents
+	s.mu.Unlock()
+	tt.Frame()
+
+	if !tt.HasText("安装运行时") {
+		t.Fatalf("expected direct 安装运行时 button on unready runtime row: %v", tt.Texts())
+	}
+}
