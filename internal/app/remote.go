@@ -784,6 +784,53 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		return map[string]bool{"ok": true}, nil
 
+	case mesh.MethodScreenList:
+		if a.Screen == nil {
+			return mesh.ScreenListResponse{Supported: false, Reason: "屏幕共享未初始化"}, nil
+		}
+		return a.Screen.List(ctx)
+
+	case mesh.MethodScreenStart:
+		if a.Screen == nil {
+			return nil, errors.New("屏幕共享未初始化")
+		}
+		var req mesh.ScreenStartRequest
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+			}
+		}
+		order := jsonrpc.RequestOrder(ctx)
+		return a.Screen.Start(ctx, peer.DeviceID, order.Conn(), req)
+
+	case mesh.MethodScreenStop:
+		if a.Screen != nil {
+			a.Screen.Stop(peer.DeviceID)
+		}
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodScreenKeyframe:
+		if a.Screen == nil {
+			return nil, errors.New("屏幕共享未初始化")
+		}
+		if err := a.Screen.Keyframe(peer.DeviceID); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodScreenInput:
+		if a.Screen == nil {
+			return nil, errors.New("屏幕共享未初始化")
+		}
+		var req mesh.ScreenInputRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.Screen.Input(peer.DeviceID, req); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
+
 	case mesh.MethodTerminalWatch:
 		var req mesh.TerminalWatchRequest
 		if err := json.Unmarshal(params, &req); err != nil {

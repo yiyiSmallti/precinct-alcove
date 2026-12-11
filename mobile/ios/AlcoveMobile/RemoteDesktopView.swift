@@ -1,0 +1,709 @@
+import AlcoveKit
+import AVFoundation
+import CoreMedia
+import SwiftUI
+import UIKit
+
+/// Hardware-accelerated H.264 + AAC-LC A/V player for Alcove Remote Desktop.
+/// Runs strictly over direct/P2P transport (never over relay).
+final class ScreenAVPipeline: @unchecked Sendable {
+    let displayLayer = AVSampleBufferDisplayLayer()
+    private let audioRenderer = AVSampleBufferAudioRenderer()
+    private let synchronizer = AVSampleBufferRenderSynchronizer()
+    private let queue = DispatchQueue(label: "alcove.screen.av", qos: .userInteractive)
+
+    private var videoFormat: CMVideoFormatDescription?
+    private var audioFormat: CMAudioFormatDescription?
+    private var started = false
+    private var muted = false
+
+    init() {
+        displayLayer.videoGravity = .resizeAspect
+        synchronizer.addRenderer(displayLayer)
+        synchronizer.addRenderer(audioRenderer)
+        configureAudioSession()
+    }
+
+    private func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
+    }
+
+    func setMuted(_ isMuted: Bool) {
+        queue.async {
+            self.muted = isMuted
+            self.audioRenderer.isMuted = isMuted
+        }
+    }
+
+    func reset() {
+        queue.async {
+            self.synchronizer.rate = 0
+            self.displayLayer.flushAndRemoveImage()
+            self.audioRenderer.flush()
+            self.videoFormat = nil
+            self.audioFormat = nil
+            self.started = false
+        }
+    }
+
+    func enqueueVideo(_ frame: ScreenVideoPush) {
+        queue.async {
+            if let sps = frame.sps, !sps.isEmpty, let pps = frame.pps, !pps.isEmpty {
+                var fmt: CMVideoFormatDescription?
+                let status = sps.withUnsafeBytes { spsRaw in
+                    pps.withUnsafeBytes { ppsRaw in
+                        guard let spsPtr = spsRaw.bindMemory(to: UInt8.self).baseAddress,
+                              let ppsPtr = ppsRaw.bindMemory(to: UInt8.self).baseAddress else { return OSStatus(-1) }
+                        let ptrs: [UnsafePointer<UInt8>] = [spsPtr, ppsPtr]
+                        let sizes: [Int] = [sps.count, pps.count]
+                        return CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                            allocator: kCFAllocatorDefault,
+                            parameterSetCount: 2,
+                            parameterSetPointers: ptrs,
+                            parameterSetSizes: sizes,
+                            nalUnitHeaderLength: 4,
+                            formatDescriptionOut: &fmt
+                        )
+                    }
+                }
+                if status == noErr, let fmt {
+                    self.videoFormat = fmt
+                }
+            }
+            guard let fmt = self.videoFormat, !frame.data.isEmpty else { return }
+
+            var blockBuf: CMBlockBuffer?
+            let len = frame.data.count
+            let s1 = CMBlockBufferCreateWithMemoryBlock(
+                allocator: kCFAllocatorDefault,
+                memoryBlock: nil,
+                blockLength: len,
+                blockAllocator: kCFAllocatorDefault,
+                customBlockSource: nil,
+                offsetToData: 0,
+                dataLength: len,
+                flags: 0,
+                blockBufferOut: &blockBuf
+            )
+            guard s1 == kCMBlockBufferNoErr, let bb = blockBuf else { return }
+            let s2 = frame.data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return OSStatus(-1) }
+                return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: bb, offsetIntoDestination: 0, dataLength: len)
+            }
+            guard s2 == kCMBlockBufferNoErr else { return }
+
+            let pts = CMTime(value: frame.ptsUs, timescale: 1_000_000)
+            var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
+            var sampleSize = len
+            var sb: CMSampleBuffer?
+            let s3 = CMSampleBufferCreateReady(
+                allocator: kCFAllocatorDefault,
+                dataBuffer: bb,
+                formatDescription: fmt,
+                sampleCount: 1,
+                sampleTimingEntryCount: 1,
+                sampleTimingArray: &timing,
+                sampleSizeEntryCount: 1,
+                sampleSizeArray: &sampleSize,
+                sampleBufferOut: &sb
+            )
+            guard s3 == noErr, let sample = sb else { return }
+
+            if !self.started {
+                self.started = true
+                self.synchronizer.setRate(1.0, time: pts)
+            }
+            if self.displayLayer.status == .failed {
+                self.displayLayer.flush()
+            }
+            if self.displayLayer.isReadyForMoreMediaData {
+                self.displayLayer.enqueue(sample)
+            }
+        }
+    }
+
+    func enqueueAudio(_ frame: ScreenAudioPush) {
+        queue.async {
+            guard !self.muted, !frame.data.isEmpty else { return }
+            if self.audioFormat == nil {
+                var asbd = AudioStreamBasicDescription(
+                    mSampleRate: Double(frame.sampleRate ?? 48000),
+                    mFormatID: kAudioFormatMPEG4AAC,
+                    mFormatFlags: 0,
+                    mBytesPerPacket: 0,
+                    mFramesPerPacket: 1024,
+                    mBytesPerFrame: 0,
+                    mChannelsPerFrame: UInt32(frame.channels ?? 2),
+                    mBitsPerChannel: 0,
+                    mReserved: 0
+                )
+                var fmt: CMAudioFormatDescription?
+                if CMAudioFormatDescriptionCreate(
+                    allocator: kCFAllocatorDefault,
+                    asbd: &asbd,
+                    layoutSize: 0,
+                    layout: nil,
+                    magicCookieSize: 0,
+                    magicCookie: nil,
+                    extensions: nil,
+                    formatDescriptionOut: &fmt
+                ) == noErr {
+                    self.audioFormat = fmt
+                }
+            }
+            guard let fmt = self.audioFormat else { return }
+
+            var blockBuf: CMBlockBuffer?
+            let len = frame.data.count
+            let s1 = CMBlockBufferCreateWithMemoryBlock(
+                allocator: kCFAllocatorDefault,
+                memoryBlock: nil,
+                blockLength: len,
+                blockAllocator: kCFAllocatorDefault,
+                customBlockSource: nil,
+                offsetToData: 0,
+                dataLength: len,
+                flags: 0,
+                blockBufferOut: &blockBuf
+            )
+            guard s1 == kCMBlockBufferNoErr, let bb = blockBuf else { return }
+            let s2 = frame.data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return OSStatus(-1) }
+                return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: bb, offsetIntoDestination: 0, dataLength: len)
+            }
+            guard s2 == kCMBlockBufferNoErr else { return }
+
+            let pts = CMTime(value: frame.ptsUs, timescale: 1_000_000)
+            let dur = CMTime(value: 1024, timescale: CMTimeScale(frame.sampleRate ?? 48000))
+            var timing = CMSampleTimingInfo(duration: dur, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
+            var sampleSize = len
+            var sb: CMSampleBuffer?
+            let s3 = CMSampleBufferCreateReady(
+                allocator: kCFAllocatorDefault,
+                dataBuffer: bb,
+                formatDescription: fmt,
+                sampleCount: 1,
+                sampleTimingEntryCount: 1,
+                sampleTimingArray: &timing,
+                sampleSizeEntryCount: 1,
+                sampleSizeArray: &sampleSize,
+                sampleBufferOut: &sb
+            )
+            guard s3 == noErr, let sample = sb else { return }
+
+            if !self.started {
+                self.started = true
+                self.synchronizer.setRate(1.0, time: pts)
+            }
+            if self.audioRenderer.status == .failed {
+                self.audioRenderer.flush()
+            }
+            if self.audioRenderer.isReadyForMoreMediaData {
+                self.audioRenderer.enqueue(sample)
+            }
+        }
+    }
+}
+
+private struct ScreenDisplayCanvas: UIViewRepresentable {
+    let layer: AVSampleBufferDisplayLayer
+
+    func makeUIView(context: Context) -> CanvasUIView {
+        CanvasUIView(displayLayer: layer)
+    }
+
+    func updateUIView(_ uiView: CanvasUIView, context: Context) {}
+
+    final class CanvasUIView: UIView {
+        let displayLayer: AVSampleBufferDisplayLayer
+        init(displayLayer: AVSampleBufferDisplayLayer) {
+            self.displayLayer = displayLayer
+            super.init(frame: .zero)
+            backgroundColor = .black
+            layer.addSublayer(displayLayer)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            displayLayer.frame = bounds
+            CATransaction.commit()
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class RemoteDesktopController {
+    enum State: Equatable {
+        case idle
+        case connecting
+        case streaming
+        case failed(String)
+    }
+
+    var state: State = .idle
+    var transportLabel = ""
+    var displays: [ScreenDisplay] = []
+    var activeDisplayID: UInt32 = 0
+    var videoWidth = 1920
+    var videoHeight = 1080
+    var fps = 0
+    var audioMuted = false
+    var trackpadMode = false
+    var permissions = ScreenPermissions(screenRecording: true, accessibility: true)
+    var cursorX: Double = 0.5
+    var cursorY: Double = 0.5
+
+    let pipeline = ScreenAVPipeline()
+
+    private var session: RemoteSession?
+    private var ownsSession = false
+    private var notifToken: UUID?
+    private var frameCount = 0
+    private var lastFPSAt = Date()
+
+    func start(model: AppModel) async {
+        stop()
+        state = .connecting
+
+        do {
+            let sess: RemoteSession
+            if let direct = model.activeDirectSession {
+                sess = direct
+                ownsSession = false
+            } else {
+                // Strictly direct/P2P only — never falls back to relay.
+                sess = try await model.openDirectOnlySession()
+                ownsSession = true
+            }
+            session = sess
+            transportLabel = sess.transport.label
+
+            let list = try await sess.screenList()
+            displays = list.displays
+            permissions = list.permissions
+            if !list.supported {
+                state = .failed(list.reason ?? "电脑端不支持屏幕共享")
+                return
+            }
+
+            notifToken = sess.onNotification { [weak self] n in
+                guard let self else { return }
+                switch n {
+                case .screenVideo(let v):
+                    self.pipeline.enqueueVideo(v)
+                    Task { @MainActor in self.recordFrame(w: v.width, h: v.height) }
+                case .screenAudio(let a):
+                    self.pipeline.enqueueAudio(a)
+                case .screenState(let st):
+                    Task { @MainActor in
+                        if let p = st.permissions { self.permissions = p }
+                        if !st.running, let err = st.error, !err.isEmpty {
+                            self.state = .failed(err)
+                        }
+                    }
+                default:
+                    break
+                }
+            }
+
+            let targetDisplay = activeDisplayID != 0 ? activeDisplayID : (displays.first(where: { $0.main == true })?.id ?? displays.first?.id)
+            let started = try await sess.screenStart(ScreenStartRequest(
+                displayId: targetDisplay, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
+            activeDisplayID = started.displayId
+            videoWidth = max(1, started.width)
+            videoHeight = max(1, started.height)
+            permissions = started.permissions
+            state = .streaming
+        } catch {
+            state = .failed(error.localizedDescription)
+            cleanupSession()
+        }
+    }
+
+    func switchDisplay(_ id: UInt32) async {
+        guard let sess = session, id != activeDisplayID else { return }
+        pipeline.reset()
+        do {
+            let started = try await sess.screenStart(ScreenStartRequest(
+                displayId: id, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
+            activeDisplayID = started.displayId
+            videoWidth = max(1, started.width)
+            videoHeight = max(1, started.height)
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
+    }
+
+    func toggleMute() {
+        audioMuted.toggle()
+        pipeline.setMuted(audioMuted)
+    }
+
+    func stop() {
+        let sess = session
+        if let sess {
+            Task { try? await sess.screenStop() }
+        }
+        cleanupSession()
+        pipeline.reset()
+        state = .idle
+    }
+
+    private func cleanupSession() {
+        if let token = notifToken, let sess = session {
+            sess.removeHandler(token)
+        }
+        notifToken = nil
+        if ownsSession {
+            session?.close()
+        }
+        session = nil
+        ownsSession = false
+    }
+
+    private func recordFrame(w: Int?, h: Int?) {
+        if let w, w > 0 { videoWidth = w }
+        if let h, h > 0 { videoHeight = h }
+        frameCount += 1
+        let now = Date()
+        let dt = now.timeIntervalSince(lastFPSAt)
+        if dt >= 1.0 {
+            fps = Int((Double(frameCount) / dt).rounded())
+            frameCount = 0
+            lastFPSAt = now
+        }
+    }
+
+    func sendInput(_ req: ScreenInputRequest) {
+        guard let sess = session, state == .streaming else { return }
+        Task { try? await sess.screenInput(req) }
+    }
+
+    func tap(nx: Double, ny: Double) {
+        cursorX = nx; cursorY = ny
+        sendInput(ScreenInputRequest(kind: "move", x: nx, y: ny))
+        sendInput(ScreenInputRequest(kind: "leftDown", x: nx, y: ny))
+        sendInput(ScreenInputRequest(kind: "leftUp", x: nx, y: ny))
+    }
+
+    func rightClick(nx: Double, ny: Double) {
+        cursorX = nx; cursorY = ny
+        sendInput(ScreenInputRequest(kind: "rightDown", x: nx, y: ny))
+        sendInput(ScreenInputRequest(kind: "rightUp", x: nx, y: ny))
+    }
+
+    func sendKey(_ code: UInt16, modifiers: UInt32 = 0) {
+        sendInput(ScreenInputRequest(kind: "keyDown", keyCode: code, modifiers: modifiers))
+        sendInput(ScreenInputRequest(kind: "keyUp", keyCode: code, modifiers: modifiers))
+    }
+
+    func sendText(_ text: String) {
+        guard !text.isEmpty else { return }
+        sendInput(ScreenInputRequest(kind: "text", text: text))
+    }
+}
+
+struct RemoteDesktopView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var ctrl = RemoteDesktopController()
+    @State private var showToolbar = true
+    @State private var showKeyboard = false
+    @State private var keyboardText = ""
+    @State private var activeMods: UInt32 = 0
+    @State private var dragging = false
+    @State private var lastDragPt: CGPoint?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            switch ctrl.state {
+            case .streaming:
+                videoStage
+            case .connecting, .idle:
+                VStack(spacing: 14) {
+                    ProgressView().tint(.white).scaleEffect(1.2)
+                    Text("正在建立直连（局域网 / P2P 打洞，不走中继）…")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                .padding(24)
+            case .failed(let msg):
+                VStack(spacing: 16) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.system(size: 38))
+                        .foregroundStyle(.orange)
+                    Text("无法建立直连远程桌面")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text(msg)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    HStack(spacing: 12) {
+                        Button("重试直连") {
+                            Task { await ctrl.start(model: model) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("关闭") {
+                            ctrl.stop()
+                            dismiss()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                    }
+                }
+                .padding(24)
+            }
+
+            if showToolbar {
+                VStack {
+                    topBar
+                    Spacer()
+                    if !ctrl.permissions.accessibility && ctrl.state == .streaming {
+                        Text("提示：Mac 端尚未授予「辅助功能」权限，当前仅可观看，无法控制键鼠")
+                            .font(.caption)
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(.yellow.opacity(0.92), in: Capsule())
+                            .padding(.bottom, 6)
+                    }
+                    if showKeyboard {
+                        keyboardBar
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+        }
+        .statusBarHidden(ctrl.state == .streaming && !showToolbar)
+        .task {
+            await ctrl.start(model: model)
+        }
+        .onDisappear {
+            ctrl.stop()
+        }
+    }
+
+    private var videoStage: some View {
+        GeometryReader { geo in
+            let rect = aspectFitRect(
+                content: CGSize(width: ctrl.videoWidth, height: ctrl.videoHeight),
+                container: geo.size
+            )
+            ZStack {
+                ScreenDisplayCanvas(layer: ctrl.pipeline.displayLayer)
+                    .frame(width: geo.size.width, height: geo.size.height)
+
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(
+                        SpatialTapGesture()
+                            .onEnded { value in
+                                let (nx, ny) = normalized(point: value.location, in: rect)
+                                ctrl.tap(nx: nx, ny: ny)
+                            }
+                    )
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 4)
+                            .onChanged { value in
+                                if ctrl.trackpadMode {
+                                    if let prev = lastDragPt {
+                                        let dx = (value.location.x - prev.x) / max(1, rect.width)
+                                        let dy = (value.location.y - prev.y) / max(1, rect.height)
+                                        ctrl.cursorX = max(0, min(1, ctrl.cursorX + dx * 1.4))
+                                        ctrl.cursorY = max(0, min(1, ctrl.cursorY + dy * 1.4))
+                                        ctrl.sendInput(ScreenInputRequest(kind: "move", x: ctrl.cursorX, y: ctrl.cursorY))
+                                    }
+                                    lastDragPt = value.location
+                                } else {
+                                    let (nx, ny) = normalized(point: value.location, in: rect)
+                                    ctrl.cursorX = nx; ctrl.cursorY = ny
+                                    if !dragging {
+                                        dragging = true
+                                        ctrl.sendInput(ScreenInputRequest(kind: "leftDown", x: nx, y: ny))
+                                    } else {
+                                        ctrl.sendInput(ScreenInputRequest(kind: "leftDrag", x: nx, y: ny))
+                                    }
+                                }
+                            }
+                            .onEnded { value in
+                                lastDragPt = nil
+                                if dragging {
+                                    dragging = false
+                                    let (nx, ny) = normalized(point: value.location, in: rect)
+                                    ctrl.sendInput(ScreenInputRequest(kind: "leftUp", x: nx, y: ny))
+                                }
+                            }
+                    )
+            }
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                ctrl.stop()
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+
+            if !ctrl.transportLabel.isEmpty {
+                HStack(spacing: 6) {
+                    Circle().fill(.green).frame(width: 7, height: 7)
+                    Text("\(ctrl.transportLabel) · \(ctrl.fps) FPS")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+
+            Spacer()
+
+            if ctrl.displays.count > 1 {
+                Menu {
+                    ForEach(ctrl.displays) { d in
+                        Button(d.name) {
+                            Task { await ctrl.switchDisplay(d.id) }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "display.2")
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+            }
+
+            Button {
+                ctrl.rightClick(nx: ctrl.cursorX, ny: ctrl.cursorY)
+            } label: {
+                Image(systemName: "computermouse")
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .accessibilityLabel("右键")
+
+            Button {
+                ctrl.trackpadMode.toggle()
+            } label: {
+                Image(systemName: ctrl.trackpadMode ? "hand.draw.fill" : "hand.tap")
+                    .foregroundStyle(ctrl.trackpadMode ? .yellow : .white)
+                    .frame(width: 32, height: 32)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .accessibilityLabel(ctrl.trackpadMode ? "触控板模式" : "直触模式")
+
+            Button {
+                ctrl.toggleMute()
+            } label: {
+                Image(systemName: ctrl.audioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .foregroundStyle(ctrl.audioMuted ? .red : .white)
+                    .frame(width: 32, height: 32)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+
+            Button {
+                showKeyboard.toggle()
+            } label: {
+                Image(systemName: "keyboard")
+                    .foregroundStyle(showKeyboard ? .yellow : .white)
+                    .frame(width: 32, height: 32)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+        }
+    }
+
+    private var keyboardBar: some View {
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    modChip("⌘", mask: 8)
+                    modChip("⌃", mask: 2)
+                    modChip("⌥", mask: 4)
+                    modChip("⇧", mask: 1)
+                    keyChip("Esc", code: 53)
+                    keyChip("Tab", code: 48)
+                    keyChip("⌫", code: 51)
+                    keyChip("↵", code: 36)
+                    keyChip("↑", code: 126)
+                    keyChip("↓", code: 125)
+                    keyChip("←", code: 123)
+                    keyChip("→", code: 124)
+                }
+            }
+            HStack(spacing: 8) {
+                TextField("输入文字发送到 Mac…", text: $keyboardText)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.send)
+                    .onSubmit {
+                        ctrl.sendText(keyboardText)
+                        keyboardText = ""
+                    }
+                Button("发送") {
+                    ctrl.sendText(keyboardText)
+                    keyboardText = ""
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func modChip(_ title: String, mask: UInt32) -> some View {
+        let on = (activeMods & mask) != 0
+        return Button(title) {
+            if on { activeMods &= ~mask } else { activeMods |= mask }
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(on ? .black : .white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(on ? Color.yellow : Color.white.opacity(0.2), in: Capsule())
+    }
+
+    private func keyChip(_ title: String, code: UInt16) -> some View {
+        Button(title) {
+            ctrl.sendKey(code, modifiers: activeMods)
+            activeMods = 0
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.2), in: Capsule())
+    }
+
+    private func aspectFitRect(content: CGSize, container: CGSize) -> CGRect {
+        guard content.width > 0, content.height > 0, container.width > 0, container.height > 0 else {
+            return CGRect(origin: .zero, size: container)
+        }
+        let scale = min(container.width / content.width, container.height / content.height)
+        let w = content.width * scale
+        let h = content.height * scale
+        return CGRect(x: (container.width - w) / 2, y: (container.height - h) / 2, width: w, height: h)
+    }
+
+    private func normalized(point: CGPoint, in rect: CGRect) -> (Double, Double) {
+        let nx = max(0, min(1, Double((point.x - rect.minX) / max(1, rect.width))))
+        let ny = max(0, min(1, Double((point.y - rect.minY) / max(1, rect.height))))
+        return (nx, ny)
+    }
+}

@@ -36,6 +36,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
+	"github.com/yiyiSmallti/precinct-alcove/internal/screen"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
 )
 
@@ -300,6 +301,8 @@ type App struct {
 	// Terminals bridges live terminal sessions (owned by the UI shell) with
 	// remote-control RPCs and snapshots (ADR 0014 phase 3).
 	Terminals TerminalHost
+	// Screen manages on-demand direct-only Remote Desktop capture and input.
+	Screen *screen.Manager
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
@@ -459,6 +462,7 @@ func New(cfg Config) (*App, error) {
 	m.Handler = a
 	m.PluginMessages = a.pluginMessage
 	a.Mesh = m
+	a.Screen = screen.New(m)
 	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.delivery = &codeDelivery{a: a}
@@ -588,6 +592,9 @@ func (a *App) Close() {
 	terms, _ := a.Terminals.(*HostTerminals)
 	if terms != nil {
 		terms.stopAdmission()
+	}
+	if a.Screen != nil {
+		a.Screen.Close()
 	}
 	if a.Mesh != nil {
 		a.Mesh.Close()

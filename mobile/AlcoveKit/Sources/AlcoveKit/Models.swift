@@ -25,6 +25,11 @@ public enum RemoteMethod {
     public static let terminalWatch = "remote.terminal.watch"
     public static let terminalInput = "remote.terminal.input"
     public static let terminalResume = "remote.terminal.resume"
+    public static let screenList = "remote.screen.list"
+    public static let screenStart = "remote.screen.start"
+    public static let screenStop = "remote.screen.stop"
+    public static let screenKeyframe = "remote.screen.keyframe"
+    public static let screenInput = "remote.screen.input"
 
     public static let notifyEvent = "remote.event"
     public static let notifyRuntimeExit = "remote.runtimeExit"
@@ -35,6 +40,9 @@ public enum RemoteMethod {
     public static let notifyStateChanged = "remote.stateChanged"
     public static let notifyTerminalUpdate = "remote.terminal.update"
     public static let notifyTerminalFrame = "remote.terminal.frame"
+    public static let notifyScreenVideo = "remote.screen.video"
+    public static let notifyScreenAudio = "remote.screen.audio"
+    public static let notifyScreenState = "remote.screen.state"
 }
 
 public struct DeviceInfo: Codable, Sendable, Equatable {
@@ -663,6 +671,9 @@ public enum RemoteNotification: Sendable {
     case stateChanged(String)
     case terminalUpdate(TerminalUpdatePush)
     case terminalFrame(TerminalFramePush)
+    case screenVideo(ScreenVideoPush)
+    case screenAudio(ScreenAudioPush)
+    case screenState(ScreenStatePush)
 
     /// Decodes one JSON-RPC notification line from the desktop.
     static func decode(method: String, line: Data) -> RemoteNotification? {
@@ -692,6 +703,12 @@ public enum RemoteNotification: Sendable {
             return params(TerminalUpdatePush.self).map { .terminalUpdate($0) }
         case RemoteMethod.notifyTerminalFrame:
             return params(TerminalFramePush.self).map { .terminalFrame($0) }
+        case RemoteMethod.notifyScreenVideo:
+            return params(ScreenVideoPush.self).map { .screenVideo($0) }
+        case RemoteMethod.notifyScreenAudio:
+            return params(ScreenAudioPush.self).map { .screenAudio($0) }
+        case RemoteMethod.notifyScreenState:
+            return params(ScreenStatePush.self).map { .screenState($0) }
         default:
             return nil
         }
