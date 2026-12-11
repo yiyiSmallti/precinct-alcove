@@ -46,14 +46,15 @@ func TestComposerFootLevels(t *testing.T) {
 		w    float32
 		want composerFit
 	}{
-		{720, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200}},
-		{600, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200}},
-		{599, composerFit{executor: true, permission: false, effort: true, percent: true, modelName: 140}},
-		{480, composerFit{executor: true, permission: false, effort: true, percent: true, modelName: 140}},
-		{479, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 140}},
-		{380, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 140}},
-		{379, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0}},
-		{300, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0}},
+		{720, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200, chevron: true}},
+		{600, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200, chevron: true}},
+		{599, composerFit{executor: true, permission: false, effort: true, percent: true, modelName: 140, chevron: true}},
+		{480, composerFit{executor: true, permission: false, effort: true, percent: true, modelName: 140, chevron: true}},
+		{479, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 140, chevron: true}},
+		{380, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 140, chevron: true}},
+		{379, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0, chevron: true}},
+		{280, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0, chevron: true}},
+		{279, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0}},
 		// The send button, the ＋ and the ring are at every width.
 		{0, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0}},
 	} {
