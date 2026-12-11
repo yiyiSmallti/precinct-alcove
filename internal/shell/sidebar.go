@@ -273,9 +273,19 @@ type morePage struct {
 // own pages. 技能, MCP and 自动化 come with their own changes
 // (feat/skills-mcp-manage, feat/uiux-automations): each adds its entry
 // to this list, so 更多 never offers a page this build has not got.
+// When the market plugin puts its own 插件市场 in the sidebar (its market
+// page, with the count of updates), that one stands for the market alone.
 func (s *Shell) morePages() []morePage {
-	out := []morePage{{key: "market", title: "插件市场", ic: icPuzzle, open: s.openPlugins}}
-	for _, n := range s.pluginNav() {
+	nav := s.pluginNav()
+	var out []morePage
+	marketNav := false
+	for _, n := range nav {
+		marketNav = marketNav || n.page == pagePlugin+marketPlugin || strings.HasPrefix(n.page, pageView+marketPlugin+"#")
+	}
+	if !marketNav {
+		out = append(out, morePage{key: "market", title: "插件市场", ic: icPuzzle, open: s.openPlugins})
+	}
+	for _, n := range nav {
 		n := n
 		out = append(out, morePage{key: n.page, title: n.title, ic: n.icon, open: func() { s.page = n.page }})
 	}
