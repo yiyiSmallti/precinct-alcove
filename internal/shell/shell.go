@@ -92,6 +92,7 @@ type Shell struct {
 	usage usageState
 	waitingState
 	browserTabsState
+	cloisterViewState
 	winState
 	previewViewsState
 	terminalsLife
@@ -347,6 +348,7 @@ func (s *Shell) Load() {
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {
+		s.refreshCloisterStateLocked()
 		s.preparing = s.scratchID == ""
 		s.openFirst()
 		// The windows services state change with their deployments: ask
@@ -776,6 +778,9 @@ func (s *Shell) registerLocked(plugin string, c sidecar.Contribution) {
 		s.contribSeq[key] = s.contribN
 	}
 	s.contribs[key] = c
+	if plugin == cloisterPluginName {
+		s.refreshCloisterStateLocked()
+	}
 }
 
 func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
@@ -783,12 +788,18 @@ func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
 		c.Raw = data
 		s.contribs[plugin+"#"+id] = c
 	}
+	if plugin == cloisterPluginName {
+		s.refreshCloisterStateLocked()
+	}
 }
 
 func (s *Shell) unregisterLocked(plugin, id string) {
 	delete(s.contribs, plugin+"#"+id)
 	// A new version registers its pages afresh, in its own order.
 	delete(s.contribSeq, plugin+"#"+id)
+	if plugin == cloisterPluginName {
+		s.refreshCloisterStateLocked()
+	}
 }
 
 // createWorkspace asks for a folder and adds it.

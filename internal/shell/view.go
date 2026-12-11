@@ -57,6 +57,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.mcpView(c, pal) })
 		case s.page == PageAutomations:
 			s.onSheet(c, pal, func() { s.automationsView(c, pal) })
+		case s.page == PageCloister:
+			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
 		case s.page == PagePlugins:
 			s.onSheet(c, pal, func() { s.pluginsPageView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):

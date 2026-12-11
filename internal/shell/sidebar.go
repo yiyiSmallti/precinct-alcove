@@ -102,6 +102,11 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		if navRow(c, pal, "automations", icClock, "自动化", s.page == PageAutomations) {
 			s.openAutomationsPage()
 		}
+		if s.cloisterURL != "" {
+			if navRow(c, pal, PageCloister, icCloud, "连廊", s.page == PageCloister) {
+				s.openCloisterPage()
+			}
+		}
 		s.botSection(c, pal)
 	})
 	ui.Scroll(c).Grow(1).Children(func() {
