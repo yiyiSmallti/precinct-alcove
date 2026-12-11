@@ -22,15 +22,16 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
-// Plugin pages (PRD 3.4, SPEC 3.2): the installed plugins under 通用 ›
-// 插件 (openPlugins) with the install card, one page per plugin with its
-// declarative settings pages, a settings page of its own when a sidebar
+// Plugin pages (PRD 3.4, SPEC 3.2): the unified 插件 page (PagePlugins)
+// managing installed and available plugins together, one page per plugin with
+// its declarative settings pages, a settings page of its own when a sidebar
 // item opens it ("view:<plugin>#<id>"), and the conversation view of each
 // plugin that holds inbox.
 const (
-	pagePlugin = "plugin:"
-	pageInbox  = "inbox:"
-	pageView   = "view:"
+	PagePlugins = "plugins"
+	pagePlugin  = "plugin:"
+	pageInbox   = "inbox:"
+	pageView    = "view:"
 	// marketPlugin ships with Alcove and carries the plugin market page.
 	marketPlugin = "@precinct/dovetail"
 )
@@ -133,10 +134,12 @@ type pluginsState struct {
 	cards      map[string]*contribCard // card contributions, by plugin#id
 	avatars    map[string]*ui.Bitmap   // alcove.avatar of installed plugins, by name
 	taskAsks   []*taskAsk              // workspace task requests waiting for the user
-	// Where pluginView's back crumb returns; empty returns to 插件市场 (openPlugins).
+	// Where pluginView's back crumb returns; empty returns to 插件 (openPlugins).
 	pluginBackPage string
 	pluginBackTab  int
 	pluginBackName string
+	// pluginFilter filters the unified 插件 page: 0=全部, 1=已安装, 2=未安装.
+	pluginFilter int
 }
 
 func (s *Shell) openPluginFrom(name, backPage string, backTab int, backLabel string) {

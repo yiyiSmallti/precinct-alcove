@@ -50,11 +50,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			s.openPalette()
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
-		if n := s.marketNav(); n != nil {
-			if iconButton(c, pal, icPuzzle, "插件", s.page == n.page).Clicked() {
-				s.page = n.page
-			}
-		} else if iconButton(c, pal, icPuzzle, "插件", false).Clicked() {
+		if iconButton(c, pal, icPuzzle, "插件", s.underPlugins()).Clicked() {
 			s.openPlugins()
 		}
 		for _, m := range s.morePages() {
@@ -67,20 +63,9 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
-		// The installed plugins are a tab of the settings, a plugin's own
-		// page under it; a plugin market's install or update waits there on
-		// the user too.
-		asking := s.planAnswer != nil
-		b := iconButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings || s.underSettings())
-		if asking {
-			b.Border(1, pal.waiting)
-		}
+		b := iconButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
 		if b.Clicked() {
 			s.page = PageSettings
-			if asking {
-				s.prefs.tab = tabPlugins
-				s.setSectionOpen("other:plugins", true)
-			}
 		}
 	})
 }
@@ -263,9 +248,15 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 }
 
-// underSettings reports whether the page shown is a plugin's own page that
-// the sidebar has no entry of: one opened from the settings' 插件 tab.
-func (s *Shell) underSettings() bool {
+// underPlugins reports whether the page shown is the unified 插件 page, the
+// market plugin's own page, or a plugin detail page that has no sidebar entry.
+func (s *Shell) underPlugins() bool {
+	if s.page == PagePlugins {
+		return true
+	}
+	if m := s.marketNav(); m != nil && s.page == m.page {
+		return true
+	}
 	if !strings.HasPrefix(s.page, pagePlugin) {
 		return false
 	}

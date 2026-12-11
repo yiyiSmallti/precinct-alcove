@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -58,6 +57,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.mcpView(c, pal) })
 		case s.page == PageAutomations:
 			s.onSheet(c, pal, func() { s.automationsView(c, pal) })
+		case s.page == PagePlugins:
+			s.onSheet(c, pal, func() { s.pluginsPageView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
 			s.onSheet(c, pal, func() { s.pluginView(c, pal, strings.TrimPrefix(s.page, pagePlugin)) })
 		case strings.HasPrefix(s.page, pageView):
@@ -127,7 +128,7 @@ func hostOf(addr string) string {
 }
 
 // otherSettings is the 通用 settings tab: core preferences up front, with
-// assistant identity, plugins, and advanced/diagnostic options collapsed.
+// assistant identity and advanced/diagnostic options collapsed.
 func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s.permissionSettings(c, pal)
@@ -140,14 +141,6 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	}
 	s.collapsibleGroup(c, pal, "other:soul", s.agentName()+" · 身份与气质", soulSummary, false, func() {
 		s.soulRows(c, pal)
-	})
-
-	pluginSummary := "暂无"
-	if len(s.plugins) > 0 {
-		pluginSummary = fmt.Sprintf("已安装 %d 个", len(s.plugins))
-	}
-	s.collapsibleGroup(c, pal, "other:plugins", "插件", pluginSummary, s.planErr != "" || s.planBusy, func() {
-		s.pluginRows(c, pal)
 	})
 
 	proxySummary := "代理：跟随系统"
