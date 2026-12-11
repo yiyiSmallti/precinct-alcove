@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -451,7 +452,9 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 				if prof.Runtime != "" {
 					railRow(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime))
 				}
-				if len(prof.Executors) > 0 {
+				if prof.CanAutomate {
+					s.railExecutors(c, pal, ct, prof)
+				} else if len(prof.Executors) > 0 {
 					var names []string
 					for _, e := range prof.Executors {
 						names = append(names, s.panelExecutorLabel(e))
@@ -529,6 +532,78 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 		floatSurface(c, pal, panel.AttachTo(row, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(8, 0, 0, 0).Width(312).Padding(8))
 		s.botModelPanel(c, pal, ct, ch, cur, curModel, !picked, s.defaultModelName())
 	})
+}
+
+// railExecutors is the 能用的 line of a bot whose bot.json is here: the
+// executors ready on this device, each ticked on or off for its hands, and
+// those it names that are not ready here, to untick.
+func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof app.BotProfile) {
+	choices := s.botExecutorChoices(prof.Executors)
+	if len(choices) == 0 {
+		return
+	}
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, "能用的").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0)
+		ui.Row(c).Wrap().Gap(4).Grow(1).MinWidth(0).Children(func() {
+			for _, k := range choices {
+				on := slices.Contains(prof.Executors, k)
+				label := s.panelExecutorLabel(k)
+				if !s.runtimeKindReady(k) {
+					label += s.runtimeUnavailableSuffix(k)
+				}
+				if pickChip(c, pal, label, on) {
+					next := slices.DeleteFunc(slices.Clone(prof.Executors), func(e string) bool { return e == k })
+					if !on {
+						next = append(next, k)
+					}
+					s.setBotExecutors(ct, next)
+				}
+			}
+		})
+	})
+}
+
+// botExecutorChoices are the executors a bot's hands can be given here: the
+// runtimes ready on this device (a mode such as codex-native counts as its
+// kind), then those already named that are not.
+func (s *Shell) botExecutorChoices(named []string) []string {
+	var out []string
+	for _, r := range s.readyRuntimes() {
+		if r.Builtin {
+			continue
+		}
+		k := r.Kind
+		if r.Mode != "" {
+			k = strings.TrimSuffix(k, "-"+r.Mode)
+		}
+		if !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	for _, k := range named {
+		if !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// setBotExecutors writes a bot's executors, showing them at once.
+func (s *Shell) setBotExecutors(ct app.Contact, kinds []string) {
+	key := ct.Home + "/" + ct.ID
+	if p, ok := s.bots.profiles[key]; ok {
+		p.Executors = kinds
+		s.bots.profiles[key] = p
+	}
+	go func() {
+		_, err := s.App.SetBotExecutors(ct.ID, kinds)
+		s.post(func() {
+			if err != nil {
+				s.notice = "没改成：" + describe(err)
+			}
+			s.loadContacts()
+		})
+	}()
 }
 
 // railRow is one line of a bot's settings: what it is, and what it says.
