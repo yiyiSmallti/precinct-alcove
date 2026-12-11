@@ -378,6 +378,14 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 		if r.state != "" {
 			statusTag(c, pal, r.mark, r.state)
 		}
+		// A task with its own worktree or session layer opens its diff here,
+		// as the task page always has.
+		if r.v != nil && r.tk != nil && s.canShowChanges(r.v, r.tk) {
+			ws, id := r.v.ws.ID, r.tk.meta.ID
+			if smallButton(c, btnGhost, "查看改动").Clicked() {
+				s.openTaskDiff(ws, id)
+			}
+		}
 		if r.tokens > 0 {
 			ui.Text(c, tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0)
 		}

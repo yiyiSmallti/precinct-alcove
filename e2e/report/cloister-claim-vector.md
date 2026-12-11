@@ -1,6 +1,6 @@
 # 成员声明：Alcove 验 Cloister 签的声明（Charter ADR 0012 B7）
 
-darwin/arm64 · 2026-12-09T07:51:32Z
+darwin/arm64 · 2026-12-11T01:40:53Z
 
 复现：`go test -tags e2e ./e2e -run '^TestCloisterClaimVector$' -count=1 -v`。声明来自 precinct-cloister `npm run e2e:member-claim` 写的 e2e/report/member-claim-vector.json，复制在 e2e/testdata/ 下（或用 ALCOVE_E2E_CLAIM_VECTOR 指别处的）。
 
