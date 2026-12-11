@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/egoist/mygo/ui/markdown"
 	"io/fs"
 	"os"
 	"strings"
@@ -206,7 +207,11 @@ type taskView struct {
 	undoing bool
 	undoErr string
 	open    map[string]bool // tool entries shown in full, by entry key
-	legacy  bool            // the conversation from before tasks; no transcript
+	// md draws the replies, its pictures loaded from mdDir; mdBase is the
+	// palette's options it was copied from (replyMarkdown).
+	md, mdBase *markdown.Options
+	mdDir      string
+	legacy     bool // the conversation from before tasks; no transcript
 	// fengong is the 分工 panel's state: the subagent cards opened by entry
 	// key, and the one to bring into view in the frame it is built
 	// (fengongReveal).
