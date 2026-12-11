@@ -510,7 +510,10 @@ func taskTitle(t *taskView) string {
 	return "新任务"
 }
 
-// ordered lists a workspace's tasks, most recent first.
+// ordered lists a workspace's tasks for the sidebar: pinned first, then the
+// newest made. It does not follow what a task last did, so a task that takes
+// a turn stays where it was and the row under the pointer is the task the
+// pointer meant (the board sorts by activity instead).
 func ordered(v *wsView) []*taskView {
 	out := make([]*taskView, 0, len(v.tasks))
 	for _, t := range v.tasks {
@@ -521,8 +524,8 @@ func ordered(v *wsView) []*taskView {
 		if a.Pinned != b.Pinned {
 			return a.Pinned
 		}
-		if !a.UpdatedAt.Equal(b.UpdatedAt) {
-			return a.UpdatedAt.After(b.UpdatedAt)
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.After(b.CreatedAt)
 		}
 		return a.ID < b.ID
 	})
