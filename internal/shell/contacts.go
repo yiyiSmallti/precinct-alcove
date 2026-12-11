@@ -424,7 +424,9 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact) {
 					}
 					railRow(c, pal, "能用的", strings.Join(names, "、"))
 				}
-				if len(prof.Skills) > 0 {
+				if len(prof.Skills) == 1 {
+					railRow(c, pal, "技能", prof.Skills[0])
+				} else if len(prof.Skills) > 1 {
 					railRow(c, pal, "技能", fmt.Sprintf("%s 等 %d 个", prof.Skills[0], len(prof.Skills)))
 				}
 				if len(prof.Plugins) > 0 {
