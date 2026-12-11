@@ -284,6 +284,9 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 				if !a.Installed() && !a.Supported() {
 					ui.Text(c, "当前系统不支持一键安装").FontSize(11.5).TextColor(t.TextMuted)
 				}
+				if a.Installed() {
+					ui.Text(c, agentVersionLine(a)).FontSize(11.5).TextColor(t.TextMuted).Selectable()
+				}
 			})
 			switch {
 			case busy:
@@ -297,8 +300,15 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 					s.agentOp(a, "安装", a.InstallCommand())
 				}
 			default:
-				if a.Managed && smallUsableButton(c, btnSecondary, "更新", !anyBusy).Label("更新 "+a.Title).Clicked() && !anyBusy {
-					s.agentOp(a, "更新", a.InstallCommand())
+				// Already the newest the registry offers: nothing to update.
+				if a.Managed && (a.Latest == "" || a.Outdated()) {
+					label := "更新"
+					if a.Outdated() {
+						label = "更新到 " + a.Latest
+					}
+					if smallUsableButton(c, btnSecondary, label, !anyBusy).Label("更新 "+a.Title).Clicked() && !anyBusy {
+						s.agentOp(a, "更新", a.InstallCommand())
+					}
 				}
 				if a.Managed {
 					label := "卸载"
@@ -324,6 +334,15 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 			if !a.Installed() && a.Supported() && !a.HasManager {
 				ui.Text(c, "需要先装 "+a.Needs()).FontSize(11.5).TextColor(t.TextMuted)
 			}
+			// An install or update that went through says so, with the
+			// version it left; else a click seems to do nothing.
+			if op != nil && !op.running && op.err == "" && op.verb != "卸载" && a.Installed() && !st.detecting {
+				msg := op.verb + "完成"
+				if a.Version != "" {
+					msg += "，当前版本 " + a.Version
+				}
+				ui.Text(c, msg).FontSize(11.5).TextColor(t.Success)
+			}
 			if op != nil && (op.running || op.err != "") {
 				if op.err != "" {
 					ui.Text(c, op.verb+"失败："+op.err).FontSize(11.5).TextColor(t.Danger).Selectable()
@@ -334,6 +353,22 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 			}
 		})
 	})
+}
+
+// agentVersionLine is an installed agent's version and the newest one its
+// package manager offers.
+func agentVersionLine(a agents.Status) string {
+	cur := "当前版本未知"
+	if a.Version != "" {
+		cur = "当前 " + a.Version
+	}
+	switch {
+	case a.Latest == "":
+		return cur
+	case a.Version != "" && !a.Outdated():
+		return cur + " · 已是最新"
+	}
+	return cur + " · 最新 " + a.Latest
 }
 
 // agentOp runs an install, update or uninstall of a, keeping the last

@@ -271,14 +271,23 @@ type morePage struct {
 
 // morePages are the pages under 更多, in the order of the structure
 // (ia-v2 §全局): 技能, MCP, 自动化, 插件市场, then the plugins' own pages.
+// When the market plugin puts its own 插件市场 in the sidebar (its market
+// page, with the count of updates), that one stands for the market alone.
 func (s *Shell) morePages() []morePage {
+	nav := s.pluginNav()
+	marketNav := false
+	for _, n := range nav {
+		marketNav = marketNav || n.page == pagePlugin+marketPlugin || strings.HasPrefix(n.page, pageView+marketPlugin+"#")
+	}
 	out := []morePage{
 		{key: pageSkills, title: "技能", ic: icSparkle, open: s.openSkills},
 		{key: pageMCP, title: "MCP", ic: icPuzzle, open: s.openMCP},
 		{key: "automations", title: "自动化", ic: icClock, page: PageAutomations, open: s.openAutomationsPage},
-		{key: "market", title: "插件市场", ic: icPuzzle, open: s.openPlugins},
 	}
-	for _, n := range s.pluginNav() {
+	if !marketNav {
+		out = append(out, morePage{key: "market", title: "插件市场", ic: icPuzzle, open: s.openPlugins})
+	}
+	for _, n := range nav {
 		n := n
 		out = append(out, morePage{key: n.page, title: n.title, ic: n.icon, open: func() { s.page = n.page }})
 	}
