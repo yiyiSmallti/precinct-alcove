@@ -101,8 +101,11 @@ func TestLocalAgentBotsInSidebar(t *testing.T) {
 	}
 	until(t, tt, s, func() bool { return !s.bots.loading })
 	tt.Frame()
-	if !tt.HasText("Gemini CLI 的设定") {
-		t.Fatalf("local agent bot page did not open; texts: %v", tt.Texts())
+	if !tt.HasText("选择目录启动") || !tt.HasText("本机 CLI") {
+		t.Fatalf("local agent directory launcher did not open; texts: %v", tt.Texts())
+	}
+	if tt.HasText("Gemini CLI 的设定") || tt.HasText("执行者") {
+		t.Fatalf("local agent should not show LLM bot settings; texts: %v", tt.Texts())
 	}
 }
 
