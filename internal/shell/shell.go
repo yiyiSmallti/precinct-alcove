@@ -182,6 +182,9 @@ type taskView struct {
 	// pendingImmediate holds a message waiting to be sent right after the
 	// running turn stops, for runtimes that do not support mid-turn steer.
 	pendingImmediate string
+	// confirmInsert is the queued message whose 插入 waits for the user to
+	// know that a message put in now cannot be taken back.
+	confirmInsert string
 	// turnAt is when the turn now running began, and turnTook how long each
 	// turn that ended took, by the key of the message that started it: what
 	// a turn's line says after what it did.

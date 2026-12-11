@@ -396,9 +396,24 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if smallButton(c, btnGhost, "撤回编辑").Key("recall:" + q.id).Clicked() {
 					s.recallQueued(tk, input, q.id)
+					return
+				}
+				if tk.confirmInsert == q.id {
+					// Put in at once, it cannot be taken back: the runtime
+					// takes it with no way to drop it again, so the button
+					// asks first.
+					ui.Text(c, "插入后不能撤回").FontSize(12).TextColor(t.Danger).Shrink(0).SingleLine()
+					if smallButton(c, btnPrimary, "插入").Key("insert-yes:" + q.id).Clicked() {
+						tk.confirmInsert = ""
+						s.promoteQueued(v, tk, q.id)
+					}
+					if smallButton(c, btnGhost, "取消").Key("insert-no:" + q.id).Clicked() {
+						tk.confirmInsert = ""
+					}
+					return
 				}
 				if smallButton(c, btnSecondary, "插入").Key("insert:" + q.id).Clicked() {
-					s.promoteQueued(v, tk, q.id)
+					tk.confirmInsert = q.id
 				}
 			})
 		}
