@@ -802,6 +802,11 @@ func (s *Shell) turnOld(c *ui.Context, pal *palette, tk *taskView, key string, n
 func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, live bool, ch changes) {
 	t := c.Theme()
 	key := "fold:" + steps[0].Key
+	if live {
+		// The group at work opens on its own, and its open state is its
+		// own: once the turn is done every group starts folded.
+		key += "·live"
+	}
 	open, seen := tk.open[key]
 	if !seen {
 		open = live
@@ -862,7 +867,7 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			// A group at work shows its last few calls; the thinking stays
 			// folded into its own line, as it does once the turn is done.
 			if live {
-				steps = recentSteps(callsOnly(steps), 3)
+				steps = recentSteps(pendingOut(v, tk, callsOnly(steps)), 3)
 			}
 			if len(steps) > 0 {
 				s.turnSteps(c, pal, v, tk, steps, ch)
@@ -881,6 +886,29 @@ func callsOnly(steps []*events.Entry) []*events.Entry {
 		}
 	}
 	return out
+}
+
+// pendingOut is a stretch of work without the calls waiting on their
+// approval: their card stands in the conversation and says the same, and the
+// row comes back once the answer is in.
+func pendingOut(v *wsView, tk *taskView, steps []*events.Entry) []*events.Entry {
+	as, _ := v.pending(tk)
+	if len(as) == 0 {
+		return steps
+	}
+	waiting := make(map[string]bool, len(as))
+	for _, a := range as {
+		if a.req.CallID != "" {
+			waiting[a.req.CallID] = true
+		}
+	}
+	kept := steps[:0]
+	for _, e := range steps {
+		if !waiting[e.CallID] {
+			kept = append(kept, e)
+		}
+	}
+	return kept
 }
 
 // recentSteps is the last n of a stretch of work: what a group at work
