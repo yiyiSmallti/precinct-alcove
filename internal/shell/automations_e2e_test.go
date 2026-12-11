@@ -153,8 +153,46 @@ func TestAutomationToFailure(t *testing.T) {
 	}
 }
 
-// TestAutomationPaused: the row's switch pauses an automation, which takes it
-// out of 启用中 and stops it firing, and 已暂停 is where it goes.
+// switchShade reads the drawn state of the switch labeled label: "on" when its
+// track is the theme's accent, "off" when it is the track's gray, "" when it is
+// neither, so that a switch bound to the wrong value is caught where the owner
+// would see it.
+func switchShade(t *testing.T, tt *ui.Tester, s *Shell, label string) string {
+	t.Helper()
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("no switch is labeled %q", label)
+	}
+	img := tt.Image()
+	at := func(frac float32) ui.Color {
+		c := img.RGBAAt(int(r.X+r.W*frac), int(r.Y+r.H/2))
+		return ui.RGB(c.R, c.G, c.B)
+	}
+	// The knob rests at one end: what shows at the other end is the track, in
+	// the accent while the switch is on and in the track's gray while it is
+	// not.
+	l := lookFor(s.settings.Appearance, isDark(s.settings.Appearance, false))
+	near := func(a, b ui.Color) bool {
+		d := func(x, y uint8) int {
+			if x > y {
+				return int(x - y)
+			}
+			return int(y - x)
+		}
+		return d(a.R, b.R) <= 6 && d(a.G, b.G) <= 6 && d(a.B, b.B) <= 6
+	}
+	switch {
+	case near(at(0.22), l.theme.Accent):
+		return "on"
+	case near(at(0.78), l.theme.Border.Mix(l.theme.Text, 0.15)):
+		return "off"
+	}
+	return ""
+}
+
+// TestAutomationPaused: an automation that runs draws its switch on, one click
+// pauses it, the pause is written back to the bot's own trigger, and the row
+// then draws off under 已暂停.
 func TestAutomationPaused(t *testing.T) {
 	s, tt := newShell(t)
 	autoBot(t, s, "loom", "织")
@@ -167,6 +205,10 @@ func TestAutomationPaused(t *testing.T) {
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return len(s.autos.list) == 1 })
 	tt.Frame()
+	// The one that runs is drawn on, and its label says what a click would do.
+	if shade := switchShade(t, tt, s, "暂停 每日巡检"); shade != "on" {
+		t.Fatalf("the switch of a running automation reads %q, not on", shade)
+	}
 
 	if err := tt.Click("暂停 每日巡检"); err != nil {
 		t.Fatalf("the row has no switch: %v", err)
@@ -188,6 +230,14 @@ func TestAutomationPaused(t *testing.T) {
 	}
 	if len(trs) != 1 || !trs[0].Paused {
 		t.Fatalf("the trigger is not paused where it is kept: %+v", trs)
+	}
+	// Under 已暂停 it draws off, and its label says the click would turn it on.
+	if err := tt.Click("已暂停"); err != nil {
+		t.Fatalf("the paused group cannot be opened: %v", err)
+	}
+	tt.Frame()
+	if shade := switchShade(t, tt, s, "启用 每日巡检"); shade != "off" {
+		t.Fatalf("the switch of a paused automation reads %q, not off", shade)
 	}
 }
 

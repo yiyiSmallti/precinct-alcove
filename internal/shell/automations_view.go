@@ -245,8 +245,6 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 		if len(shown) == 0 && s.autos.editing == nil {
 			ui.Text(c, "这个 bot 还没有自动化。").FontSize(13).TextColor(t.TextMuted).Padding(12, 2)
 		}
-		ui.Text(c, "每条自动化都交给一个 bot，用它的技能、MCP 和凭据去跑；每次运行开一个任务挂在这个 bot 名下，失败进「等你处理」。").
-			FontSize(12).TextColor(pal.subtle).LineHeight(1.5).Padding(6, 2, 0)
 	})
 }
 
@@ -371,23 +369,24 @@ func inkOr(t *ui.Theme, muted bool) ui.Color {
 }
 
 // autoSwitchLabel is what the switch of a row is called: it says what the
-// click would do.
-func autoSwitchLabel(name string, paused bool) string {
-	if paused {
-		return "启用 " + name
+// click would do, so it reads 暂停 for the automation that runs.
+func autoSwitchLabel(name string, on bool) string {
+	if on {
+		return "暂停 " + name
 	}
-	return "暂停 " + name
+	return "启用 " + name
 }
 
 // automationRow is one automation turned on.
 func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, last bool) {
 	t := c.Theme()
-	paused := at.Paused
+	// The switch is the automation being on, which is its schedule not being
+	// paused: bound to Paused itself, an automation that runs drew as off.
+	on := !at.Paused
 	ui.Row(c).Key("auto:"+at.ID).Height(44).Padding(0, 12).Gap(10).AlignItems(ui.Center).Transition(fade).
 		BorderWidth(0, 0, boolInt(last), 0).BorderColor(pal.hairline).Children(func() {
-		ui.Switch(c, &paused).Label(autoSwitchLabel(at.Name, paused))
-		if paused != at.Paused {
-			s.setAutomationPaused(at, paused)
+		if toggle(c, &on).Label(autoSwitchLabel(at.Name, on)).Changed() {
+			s.setAutomationPaused(at, !on)
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
