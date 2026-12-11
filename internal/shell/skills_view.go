@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -293,7 +294,7 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 			}
 		})
 		ui.Row(c).Padding(10, 12, 6).Children(func() {
-			ui.SearchField(c, &st.query).Label("搜索技能").Grow(1)
+			ui.SearchField(c, &st.query).Label("搜索技能").Placeholder("搜索技能").Grow(1)
 		})
 		ui.Row(c).Padding(4, 12).Gap(6).Wrap().Children(func() {
 			for i, label := range []string{"全部", "个人", "当前工作区", "插件"} {
@@ -483,8 +484,26 @@ func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 				}
 			})
 		}
-		ui.Text(c, shortDir(sk.Dir)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Selectable()
+		// The path inside its scope, which is what names it; the whole one
+		// on hover (and 在 Finder 中显示 opens it).
+		ui.Text(c, s.skillRelPath(sk)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Selectable().Tooltip(sk.Dir)
 	})
+}
+
+// skillRelPath is a skill's folder inside its scope: quarter-report, or the
+// plugin's package-relative folder, and .disabled/… for one turned off. An
+// unknown root leaves the whole path.
+func (s *Shell) skillRelPath(sk app.Skill) string {
+	root := ""
+	if s.App != nil {
+		root = s.App.SkillRoot(sk.Scope, sk.Plugin, s.curWS)
+	}
+	if root != "" {
+		if rel, err := filepath.Rel(root, sk.Dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return shortDir(sk.Dir)
 }
 
 // skillMoreMenu is 更多: 删除, asking once more before the folder goes to

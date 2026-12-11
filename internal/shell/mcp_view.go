@@ -161,7 +161,7 @@ func (s *Shell) mcpList(c *ui.Context, pal *palette) {
 			}
 		})
 		ui.Row(c).Padding(10, 12, 8).Children(func() {
-			ui.SearchField(c, &st.query).Label("搜索服务").Grow(1)
+			ui.SearchField(c, &st.query).Label("搜索服务").Placeholder("搜索服务").Grow(1)
 		})
 		if st.err != "" {
 			ui.Row(c).Padding(4, 12).Children(func() { errorNote(c, st.err) })
@@ -379,9 +379,7 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 						}
 					})
 				})
-				if v.Plugin == "" {
-					ui.Text(c, "stdio 填命令、参数、环境变量；HTTP 填地址和请求头。名字带 KEY、SECRET、TOKEN 的值和 Authorization 只存钥匙串。").FontSize(12).TextColor(pal.subtle).LineHeight(1.5)
-				} else {
+				if v.Plugin != "" {
 					ui.Text(c, "这个服务由插件声明，内容跟随插件；可以停用，不能在这里改。").FontSize(12).TextColor(pal.subtle).LineHeight(1.5)
 				}
 			})
@@ -670,6 +668,9 @@ func (s *Shell) mcpVarsEditor(c *ui.Context, pal *palette, f *mcpForm, title str
 				sw.Tooltip("是机密：存进钥匙串，不写进配置文件")
 				if on != row.secret {
 					row.secret = on
+				}
+				if row.secret {
+					ui.Text(c, "存在钥匙串").FontSize(11).TextColor(t.TextMuted).Shrink(0)
 				}
 				if smallIconButton(c, pal, icX, "删掉这一行").Clicked() && !f.busy {
 					drop = i

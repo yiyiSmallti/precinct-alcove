@@ -368,6 +368,38 @@ func firstLine(text string) string {
 	return ""
 }
 
+// SkillRoot is the folder a skill of scope belongs to: the workspace's
+// .agents/skills, the personal context's skills/, or the package directory
+// of the plugin that brings it. The page shows a skill's path relative to
+// it.
+func (a *App) SkillRoot(scope, plugin, wsID string) string {
+	switch scope {
+	case SkillWorkspace:
+		all, err := a.workspaces()
+		if err != nil {
+			return ""
+		}
+		for _, w := range all {
+			if w.ID == wsID {
+				return filepath.Join(w.Dir, ".agents", "skills")
+			}
+		}
+	case SkillPersonal:
+		return filepath.Join(a.Layout.PersonalHome(), "skills")
+	case SkillPlugin:
+		recs, err := a.Plugins.List()
+		if err != nil {
+			return ""
+		}
+		for _, rec := range recs {
+			if rec.Name == plugin {
+				return a.Plugins.PackageDir(rec)
+			}
+		}
+	}
+	return ""
+}
+
 // SkillFiles lists a skill's folder, folders first, without what is never
 // part of a skill (the version control and module folders).
 func (a *App) SkillFiles(dir string) ([]SkillFile, error) {
