@@ -385,6 +385,8 @@ var (
 	icCompose = icon(`<path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/><path d="M18.4 2.6a2 2 0 0 1 3 3L12 15l-4 1 1-4z"/>`)
 	icOpen    = icon(`<path d="M7 17 17 7M9 7h8v8"/>`)
 	icHome    = icon(`<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/>`)
+	// icPlug is an MCP server: what plugs tools in.
+	icPlug    = icon(`<path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v5"/>`)
 	icSparkle = icon(`<path d="M12 3c.6 4.4 2.6 6.4 7 7-4.4.6-6.4 2.6-7 7-.6-4.4-2.6-6.4-7-7 4.4-.6 6.4-2.6 7-7z"/>`)
 )
 

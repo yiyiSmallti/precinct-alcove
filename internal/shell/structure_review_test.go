@@ -251,8 +251,8 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
-	// Both sides stand open: the sidebar's 待处理 and the right column.
-	if !tt.HasText("待处理") || !tt.HasText("收起右栏") {
+	// Both sides stand open: the sidebar's 看板 and the right column.
+	if !tt.HasText("看板") || !tt.HasText("收起右栏") {
 		t.Fatalf("the sidebar or the rail is not open; texts: %v", tt.Texts())
 	}
 	before, ok := tt.Find(cmd)
