@@ -248,7 +248,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		rel = filepath.ToSlash(r)
 	}
 	ui.Column(c).Key("file-edit").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
-		ui.Row(c).Height(44).Shrink(0).Padding(0, 10, 0, 14).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icPencil).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 			ui.Text(c, fp.meta.Name).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(rel)
 			if fp.meta.KindLabel != "" {

@@ -22,7 +22,7 @@ import (
 // the window's ground under it, which is what tells one section from the
 // next.
 func railSection(c *ui.Context, pal *palette, body func()) {
-	ui.Column(c).Background(pal.content).Padding(14, 16, 14).Children(body)
+	ui.Column(c).Background(pal.content).Padding(12, 16, 12).Children(body)
 	ui.Box(c).Height(6).Background(pal.canvas).Shrink(0)
 }
 
@@ -103,9 +103,9 @@ func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
 		return
 	}
 	ui.Text(c, pr.Title).FontSize(13).FontWeight(600).LineHeight(1.4).MaxLines(2).Ellipsis("…").Selectable()
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
 		m, word := prPill(pr)
-		pill := chipButton(c, pal, "pr-state", "拉取请求的检查", tk.prOpen).Gap(6)
+		pill := chipButton(c, pal, "pr-state", "拉取请求的检查", tk.prOpen).Gap(4)
 		pill.Children(func() {
 			stateMark(c, pal, m)
 			ui.Text(c, word).FontSize(12).SingleLine()
@@ -120,7 +120,7 @@ func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
 		ui.Text(c, where).FontSize(11.5).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 	})
 	if tk.prOpen {
-		ui.Column(c).Key("checks").Gap(2).Padding(6, 0, 0).Children(func() {
+		ui.Column(c).Key("checks").Gap(2).Padding(4, 0, 0).Children(func() {
 			for i, ck := range pr.Checks {
 				r := ui.Row(c).Key(fmt.Sprintf("check:%d", i)).Height(22).Gap(8).AlignItems(ui.Center).Label(ck.Name)
 				if ck.URL != "" {
@@ -227,7 +227,7 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	t := c.Theme()
 	// The worktree: what the changes are in, and how many lines.
-	tree := ui.Row(c).Key("chg-tree").Height(32).Gap(8).Padding(0, 6).AlignItems(ui.Center).Radius(6).
+	tree := ui.Row(c).Key("chg-tree").Height(32).Gap(8).Padding(0, 4).AlignItems(ui.Center).Radius(6).
 		Cursor(ui.CursorPointer).Focusable().Label("工作树 " + worktreeName(tk)).Transition(fade)
 	if tree.Hovered() {
 		tree.Background(pal.hover)
@@ -248,7 +248,7 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		return
 	}
 	m, word := prPill(pr)
-	row := ui.Row(c).Key("chg-pr").Height(44).Gap(9).Padding(0, 6).AlignItems(ui.Center).Radius(6).
+	row := ui.Row(c).Key("chg-pr").Height(44).Gap(8).Padding(0, 4).AlignItems(ui.Center).Radius(6).
 		Cursor(ui.CursorPointer).Focusable().Label(pr.Title).Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
@@ -260,6 +260,7 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			ui.Text(c, pr.Title).FontSize(12.5).SingleLine().Ellipsis("…")
 			ui.Text(c, prWhere(pr)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
+		// design-value: 圆点: 半径是边长的一半
 		ui.Box(c).Size(6, 6).Radius(3).Background(markColor(c, pal, m)).Shrink(0).Tooltip(word)
 		more := iconButton(c, pal, icMore, "拉取请求的更多操作", false).Size(22, 22)
 		more.PopoverMenuButton(func(mu *ui.Menu) {

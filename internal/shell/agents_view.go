@@ -193,7 +193,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	}
 	extra := s.pluginOnlyRuntimes()
 	ui.Column(c).Gap(8).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 			ui.Text(c, fmt.Sprintf("已安装 Agent · %d", len(installed)+len(extra))).FontSize(13).Bold()
 			ui.Spacer(c)
 			if st.detecting {
@@ -204,9 +204,9 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		cardBox(c, pal, cardPlain).Clip().Children(func() {
-			ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
+			ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
 				if len(installed)+len(extra) == 0 {
-					ui.Text(c, "暂无").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
+					ui.Text(c, "暂无").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16)
 				}
 				for _, a := range installed {
 					s.agentRow(c, pal, a)
@@ -249,7 +249,7 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 	if !ok {
 		return
 	}
-	ui.Row(c).Padding(0, 0, 0, 44).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Padding(0, 0, 0, 44).Gap(8).AlignItems(ui.Center).Children(func() {
 		if s.runtimeKindReady(kind) {
 			status(c, pal, markDone, "运行时已就绪")
 			ui.Text(c, "可作新建会话和任务的运行时").FontSize(11.5).TextColor(t.TextMuted)
@@ -276,7 +276,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 	ui.Column(c).Key("agent:"+a.ID).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			agentMark(c, a.ID, 32)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, a.Title).FontSize(13.5).FontWeight(600)
 					tag(c, pal, a.Vendor)
@@ -330,7 +330,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 		})
 		s.runtimeLine(c, pal, runtimeKindOf(a.ID))
 		// What goes under the row lines up with its text, past the logo.
-		ui.Column(c).Padding(0, 0, 0, 44).Gap(6).Children(func() {
+		ui.Column(c).Padding(0, 0, 0, 44).Gap(4).Children(func() {
 			if !a.Installed() && a.Supported() && !a.HasManager {
 				ui.Text(c, "需要先装 "+a.Needs()).FontSize(11.5).TextColor(t.TextMuted)
 			}

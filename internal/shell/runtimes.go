@@ -232,8 +232,8 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 	name, owned := s.runtimeName(info.Key)
 	st := &s.runtimes
 	stopping := st.stopping[key]
-	ui.Row(c).Key(key).Padding(14, 16).Gap(16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+	ui.Row(c).Key(key).Padding(12, 16).Gap(16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
 				tag(c, pal, s.runtimeTitle(info.Kind))

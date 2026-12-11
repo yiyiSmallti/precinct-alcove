@@ -37,7 +37,7 @@ func (s *Shell) soulRows(c *ui.Context, pal *palette) {
 	}
 	dirty := strings.TrimSpace(s.prefs.soulDraft) != strings.TrimSpace(raw)
 
-	ui.Column(c).Padding(14, 16).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "当前名字："+s.agentName()).FontSize(13).FontWeight(600)
 			if s.soul.Custom {
@@ -89,7 +89,7 @@ func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
 	if s.prefs.soulPreset == "" {
 		s.prefs.soulPreset = labels[0]
 	}
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Select(c, &s.prefs.soulPreset, labels).Label("从预设开始").Width(240)
 			if usableButton(c, btnSecondary, "用这个开始", !s.prefs.soulSaving).Clicked() {

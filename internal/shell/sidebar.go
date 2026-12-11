@@ -283,7 +283,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	r.Children(func() {
 		avatar(c, s.indexFace(), 24)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.agentName()).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
 				countTag(c, pal.waiting, waiting)
 				ui.Spacer(c)
@@ -518,7 +518,7 @@ func (s *Shell) indexWork() (running, waiting int) {
 func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	page := botPage(ct.Home, ct.ID)
 	waiting, running := s.botWork(ct)
-	r := ui.Row(c).Key(page).Padding(7, 8).Gap(9).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Transition(fade)
+	r := ui.Row(c).Key(page).Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Transition(fade)
 	switch {
 	case s.page == page:
 		r.Background(pal.selected)
