@@ -157,6 +157,7 @@ models_view.go	1	ui.Row(c).Gap(6).Wrap().Grow(1).MinWidth(0).Children(func() {
 models_view.go	1	ui.Row(c).Key(g.title).Gap(10).AlignItems(ui.Start).Children(func() {
 models_view.go	1	ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 models_view.go	2	ui.Row(c).Padding(9, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+models_view.go	1	ui.Text(c, "这一轮还在跑：换了模型从下一轮起生效。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 8, 6)
 models_view.go	1	ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(6, 8, 2).SingleLine()
 models_view.go	1	ui.Text(c, g.title).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(5, 0, 0)
 models_view.go	1	ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(6, 8, 2)
