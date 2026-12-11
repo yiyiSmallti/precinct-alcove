@@ -1041,10 +1041,8 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 	row.Label("上下文")
 	row.Gap(6)
 	row.Children(func() {
-		if limit == 0 {
-			ui.Text(c, tokens(used)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
-			return
-		}
+		// The ring is drawn whatever the model is known: with no limit it
+		// stays empty and the share reads 0%.
 		col := contextColor(c, pal, frac, cp)
 		f := float32(frac)
 		// The ring is the share taken, as the mockup's: a conic gradient
