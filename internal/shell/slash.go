@@ -156,17 +156,17 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 	cardBox(c, pal, cardPlain).Key("slash-menu").Children(func() {
 		ui.Column(c).MaxHeight(300).Children(func() {
 			ui.Scroll(c).Children(func() {
-				ui.Column(c).Padding(6).Children(func() {
+				ui.Column(c).Padding(4).Children(func() {
 					if len(shown) == 0 {
 						msg := "没有匹配的命令"
 						if note != "" {
 							msg = note
 						}
-						ui.Text(c, msg).FontSize(12.5).TextColor(pal.subtle).Padding(6, 8)
+						ui.Text(c, msg).FontSize(12.5).TextColor(pal.subtle).Padding(4, 8)
 					}
 					for i, cmd := range shown {
 						name := "/" + cmd.Name
-						r := ui.Row(c).Key("cmd:"+cmd.Name).Padding(7, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
+						r := ui.Row(c).Key("cmd:"+cmd.Name).Padding(8, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
 						if i == p.sel {
 							r.Background(pal.hover)
 							if p.reveal {
@@ -197,7 +197,7 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 			})
 		})
 		if len(shown) > 0 {
-			ui.Text(c, "↑↓ 选择 · Tab 或 ↵ 填入 · Esc 关闭").FontSize(11).TextColor(pal.subtle).Padding(6, 16, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
+			ui.Text(c, "↑↓ 选择 · Tab 或 ↵ 填入 · Esc 关闭").FontSize(11).TextColor(pal.subtle).Padding(4, 16, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
 		}
 	})
 }

@@ -197,7 +197,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 		return
 	}
 	if d.mergeErr != "" {
-		ui.Row(c).Padding(6, 12).Children(func() {
+		ui.Row(c).Padding(4, 12).Children(func() {
 			ui.Text(c, d.mergeErr).FontSize(12).TextColor(t.Danger).Selectable()
 		})
 	}
@@ -206,7 +206,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 		uncommitted = "有未提交的改动"
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(16, 20, 24).Gap(14).Children(func() {
+		ui.Column(c).Padding(16, 20, 24).Gap(12).Children(func() {
 			s.reviewPanel(c, pal, d)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				tag(c, pal, d.info.Branch)

@@ -105,7 +105,7 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 			display(c, pal, title, 22)
 		}
 		if f.err != "" {
-			ui.Row(c).Padding(10, 14).Gap(8).AlignItems(ui.Center).Radius(radL).Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.16)).Children(func() {
+			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(radL).Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.16)).Children(func() {
 				ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
 				ui.Text(c, f.err).FontSize(13).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
 			})
@@ -194,14 +194,14 @@ func (s *Shell) buttons(c *ui.Context, plugin, id string, f *settingsForm, field
 // caption as a line of news in the section's tone.
 func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
 	t := c.Theme()
-	ui.Column(c).Key(key).Gap(14).Padding(2, 2, 4).Children(func() {
+	ui.Column(c).Key(key).Gap(12).Padding(2, 2, 4).Children(func() {
 		ui.Row(c).Gap(20).Wrap().AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(10).Children(func() {
+			ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(8).Children(func() {
 				if sec.Title != "" {
 					display(c, pal, sec.Title, 30).LineHeight(1.25).Selectable()
 				}
 				if len(sec.Chips) > 0 {
-					ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() { chips(c, pal, sec.Chips) })
+					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() { chips(c, pal, sec.Chips) })
 				}
 				if sec.Description != "" {
 					ui.Text(c, sec.Description).FontSize(13.5).LineHeight(1.6).TextColor(t.TextMuted).MaxWidth(680).Selectable()
@@ -225,7 +225,7 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 		})
 		if sec.Caption != "" {
 			col := toneColor(c, pal, sec.Tone)
-			ui.Row(c).Padding(6, 12, 6, 10).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Start).Radius(14).Background(col.Alpha(0.1)).Children(func() {
+			ui.Row(c).Padding(4, 12, 4, 8).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Start).Radius(14).Background(col.Alpha(0.1)).Children(func() {
 				dot(c, col)
 				ui.Text(c, sec.Caption).FontSize(12.5).TextColor(t.Text.Mix(col, 0.25)).MinWidth(0).Selectable()
 			})
@@ -238,14 +238,14 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 // Lanes wrap onto a second row on a narrow sheet.
 func (s *Shell) lanesView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
 	t := c.Theme()
-	ui.Column(c).Key(key).Gap(10).Children(func() {
+	ui.Column(c).Key(key).Gap(8).Children(func() {
 		if sec.Title != "" || sec.Description != "" {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 				ui.Text(c, sec.Title).FontSize(13).Bold()
 				ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			})
 		}
-		ui.Row(c).Gap(10).Wrap().AlignItems(ui.Stretch).Children(func() {
+		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Stretch).Children(func() {
 			for li, ln := range sec.Lanes {
 				s.laneView(c, pal, plugin, id, f, ln, li)
 			}
@@ -256,9 +256,9 @@ func (s *Shell) lanesView(c *ui.Context, pal *palette, plugin, id string, f *set
 func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, ln lane, key int) {
 	t := c.Theme()
 	col := toneColor(c, pal, ln.Tone)
-	ui.Column(c).Key(key).Grow(1).Basis(168).MinWidth(0).Gap(8).Padding(12, 8, 8).Radius(24, 24, 12, 12).
+	ui.Column(c).Key(key).Grow(1).Basis(168).MinWidth(0).Gap(8).Padding(12, 8, 8).Radius(14, 14, 12, 12).
 		Background(col.Alpha(0.06)).Border(1, col.Alpha(0.14)).Children(func() {
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 6, 4).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(2, 4, 4).Children(func() {
 			dot(c, col)
 			ui.Text(c, ln.Title).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
 			count := len(ln.Items)
@@ -268,7 +268,7 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 		})
 		if len(ln.Items) == 0 {
-			ui.Text(c, ln.Empty).FontSize(12).TextColor(pal.subtle).TextAlign(ui.Center).Padding(18, 8)
+			ui.Text(c, ln.Empty).FontSize(12).TextColor(pal.subtle).TextAlign(ui.Center).Padding(16, 8)
 		}
 		for i, it := range ln.Items {
 			s.laneItemView(c, pal, plugin, id, f, it, i, col)
@@ -278,7 +278,7 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 
 func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, it laneItem, key int, laneCol ui.Color) {
 	t := c.Theme()
-	card := cardBox(c, pal, cardClick).Key(key).Gap(8).Padding(10, 12)
+	card := cardBox(c, pal, cardClick).Key(key).Gap(8).Padding(8, 12)
 	if it.ID != "" {
 		card.Cursor(ui.CursorPointer).Focusable().Label(it.Title)
 		if card.Hovered() || card.FocusVisible() {
@@ -300,7 +300,7 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 		if it.Person == "" && it.Caption == "" {
 			return
 		}
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			if it.Person != "" {
 				person(c, pal, it.Person, 18)
 				ui.Text(c, it.Person).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
@@ -321,7 +321,7 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
 	t := c.Theme()
 	timeline := sec.Display == "timeline"
-	cardBox(c, pal, cardPlain).Key(key).Padding(6, 0).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Padding(4, 0).Children(func() {
 		if sec.Title != "" {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 16, 4).Children(func() {
 				ui.Text(c, sec.Title).FontSize(14).FontWeight(600)
@@ -330,11 +330,11 @@ func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
 		}
 		ui.Column(c).Children(func() {
 			if len(sec.Entries) == 0 && sec.Description != "" {
-				ui.Text(c, sec.Description).FontSize(12.5).TextColor(t.TextMuted).Padding(10, 16)
+				ui.Text(c, sec.Description).FontSize(12.5).TextColor(t.TextMuted).Padding(8, 16)
 			}
 			last := len(sec.Entries) - 1
 			for j, e := range sec.Entries {
-				row := ui.Row(c).Key(j).Gap(12).AlignItems(ui.Start).Padding(9, 16)
+				row := ui.Row(c).Key(j).Gap(12).AlignItems(ui.Start).Padding(8, 16)
 				if timeline {
 					first, end := j == 0, j == last
 					row.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -351,11 +351,12 @@ func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
 				row.Children(func() {
 					switch {
 					case timeline:
-						ui.Box(c).Size(11, 11).Radius(5.5).Background(toneColor(c, pal, e.Tone)).Border(2, pal.content).Margin(3, 0, 0).Shrink(0)
+						// design-value: 圆点: 半径是边长的一半
+						ui.Box(c).Size(11, 11).Radius(5.5).Background(toneColor(c, pal, e.Tone)).Border(2, pal.content).Margin(2, 0, 0).Shrink(0)
 					case e.Person != "":
 						person(c, pal, e.Person, 28)
 					}
-					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 							ui.Text(c, e.Title).FontSize(13).FontWeight(500)
 							chips(c, pal, e.Chips)
@@ -382,7 +383,7 @@ func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
 func (s *Shell) diffView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
 	t := c.Theme()
 	cardBox(c, pal, cardPlain).Key(key).Clip().Children(func() {
-		ui.Row(c).Padding(10, 12, 10, 14).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Row(c).Padding(8, 12, 8, 12).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted)
 			ui.Text(c, sec.Title).Font(pal.mono).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			chips(c, pal, sec.Chips)
@@ -390,7 +391,7 @@ func (s *Shell) diffView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			s.buttons(c, plugin, id, f, sec.Fields)
 		})
 		if sec.Description != "" {
-			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Padding(0, 14, 10)
+			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Padding(0, 12, 8)
 		}
 		if len(sec.Lines) == 0 {
 			return
@@ -398,7 +399,7 @@ func (s *Shell) diffView(c *ui.Context, pal *palette, plugin, id string, f *sett
 		ui.Column(c).Padding(4, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Background(pal.code).Children(func() {
 			for j, ln := range sec.Lines {
 				sign, col := " ", t.TextMuted
-				row := ui.Row(c).Key(j).Gap(10).Padding(1, 14)
+				row := ui.Row(c).Key(j).Gap(8).Padding(1, 12)
 				switch ln.Op {
 				case "add":
 					sign, col = "+", pal.done

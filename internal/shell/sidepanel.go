@@ -555,7 +555,7 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 	}
 	ui.PopoverBase(c, b, &st.float, func(panel ui.Element) {
 		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).
-			Margin(6, 0, 0, 0).Width(pw).Height(max(320, h-64-6-12)).Clip())
+			Margin(4, 0, 0, 0).Width(pw).Height(max(320, h-64-4-12)).Clip())
 		ui.Column(c).Key("side-panel").Grow(1).MinHeight(0).Children(func() {
 			s.sideContent(c, pal, v, tk, st)
 		})
@@ -710,9 +710,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				for _, tab := range st.tabs {
 					tab := tab
 					sel := tab.id == st.cur
-					ui.Row(c).Key("side-tab:"+tab.id).Height(38).Gap(6).Padding(0, 6, 0, 8).AlignItems(ui.Center).
+					ui.Row(c).Key("side-tab:"+tab.id).Height(38).Gap(4).Padding(0, 4, 0, 8).AlignItems(ui.Center).
 						BorderWidth(0, 0, 0, 0).Children(func() {
-						cell := ui.Row(c).Key("side-tab-cell:"+tab.id).Height(38).Gap(6).Padding(0, 6, 0, 8).AlignItems(ui.Center).
+						cell := ui.Row(c).Key("side-tab-cell:"+tab.id).Height(38).Gap(4).Padding(0, 4, 0, 8).AlignItems(ui.Center).
 							Cursor(ui.CursorPointer).Focusable().Label(s.tabTitle(tab, v)).Tooltip(s.tabTitle(tab, v)).Shrink(0)
 						if sel {
 							cell.Background(pal.content)
@@ -728,6 +728,7 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 							ui.Text(c, s.tabTitle(tab, v)).FontSize(12.5).TextColor(col).SingleLine().Ellipsis("…").MaxWidth(150).Shrink(1).MinWidth(0)
 							s.tabBadge(c, pal, v, tk, tab)
 							if st.preview(tab.id) != nil && st.preview(tab.id).edit != nil && st.preview(tab.id).edit.buf.Modified() {
+								// design-value: 圆点: 半径是边长的一半
 								ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip("未保存")
 							}
 						})
@@ -891,7 +892,7 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 // whole diff.
 func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.Scroll(c).Key("side-changes").Grow(1).Children(func() {
-		ui.Column(c).Padding(14, 16).Children(func() {
+		ui.Column(c).Padding(12, 16).Children(func() {
 			if tk != nil && tk.isTerminal() && tk.term != nil {
 				s.terminalChanges(c, pal, v, tk)
 				return
@@ -908,7 +909,7 @@ func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 // sideBackground is the 后台任务 tab: the commands running now.
 func (s *Shell) sideBackground(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.Scroll(c).Key("side-background").Grow(1).Children(func() {
-		ui.Column(c).Padding(14, 16).Children(func() {
+		ui.Column(c).Padding(12, 16).Children(func() {
 			if s.railRunning(v, tk) == 0 {
 				return
 			}
@@ -923,7 +924,7 @@ func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID stri
 	ui.Column(c).Key("side-terminal").Grow(1).MinHeight(0).Children(func() {
 		switch {
 		case tk == nil || tk.term == nil:
-			ui.Text(c, "这个终端没有连接").FontSize(12.5).TextColor(pal.subtle).Padding(14, 16)
+			ui.Text(c, "这个终端没有连接").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
 		case tk.term != nil && termView(tk) != viewTerminal:
 			s.terminalPane(c, pal, v, tk)
 		case s.showsHost() && tk.meta.Terminal != nil && !tk.hostScreenOn && tk.meta.Terminal.Program != termsess.Shell:
@@ -932,12 +933,12 @@ func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID stri
 			case hs.err != "":
 				ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
 			case hs.term != nil:
-				ui.Column(c).Key("side-hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(6, 8).Children(func() {
+				ui.Column(c).Key("side-hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
 					vterm.View(c, hs.term).Fill()
 				})
 			}
 		default:
-			ui.Text(c, "终端正在页面上显示").FontSize(12.5).TextColor(pal.subtle).Padding(14, 16)
+			ui.Text(c, "终端正在页面上显示").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
 			if smallButton(c, btnSecondary, "切到终端视图").Clicked() {
 				s.setTermView(v, tk, viewTerminal)
 			}

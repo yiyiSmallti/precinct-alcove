@@ -232,7 +232,7 @@ func (s *Shell) attachments(c *ui.Context, pal *palette, tk *taskView) {
 	}
 	ui.Row(c).Key("attachments").Gap(8).Children(func() {
 		for i, p := range ts.attach {
-			chipButton(c, pal, "att:"+p, filepath.Base(p), false).Padding(4, 6, 4, 4).Children(func() {
+			chipButton(c, pal, "att:"+p, filepath.Base(p), false).Padding(4, 4, 4, 4).Children(func() {
 				if img := s.thumbFile(p); img != nil {
 					ui.Box(c).Size(36, 36).Radius(6).Clip().Shrink(0).Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(36, 36) })
 				} else {
@@ -289,10 +289,10 @@ func (s *Shell) entryThumbs(c *ui.Context, e *events.Entry) {
 		}
 		s.thumbs[e] = imgs
 	}
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(4).Children(func() {
 		ui.Spacer(c)
 		for i, img := range imgs {
-			ui.Box(c).Key(i).Size(96, 96).Radius(10).Clip().Shrink(0).Label("图片").Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(96, 96) })
+			ui.Box(c).Key(i).Size(96, 96).Radius(radL).Clip().Shrink(0).Label("图片").Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(96, 96) })
 		}
 	})
 }

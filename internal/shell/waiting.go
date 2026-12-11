@@ -125,7 +125,7 @@ func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqI
 		}
 		extra = s.waitingLabels(v, tk.meta.ID)
 	}
-	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(6).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
+	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(4).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
 		ui.Icon(c, icFolder).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, v.ws.Name+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
 		if tk != nil && smallButton(c, btnGhost, "打开任务").Clicked() {
@@ -161,12 +161,12 @@ func (s *Shell) waitingLabels(v *wsView, sid string) string {
 // buttons.
 func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask, last bool) {
 	th := c.Theme()
-	row := ui.Column(c).Key("wp:"+task.Plugin+task.ID).Padding(12, 14).Gap(8)
+	row := ui.Column(c).Key("wp:"+task.Plugin+task.ID).Padding(12, 12).Gap(8)
 	if !last {
 		row.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	}
 	row.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icCloud).Size(12, 12).TextColor(th.TextMuted)
 			src := "来自 " + s.pluginTitle(task.Plugin)
 			if v := s.views[task.WorkspaceID]; v != nil {
@@ -192,7 +192,7 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 		case task.PendingEdit:
 			ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
 		}
-		ui.Row(c).Gap(6).Children(func() {
+		ui.Row(c).Gap(4).Children(func() {
 			for _, a := range task.Actions {
 				style := a.Style
 				if style == "" {

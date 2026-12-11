@@ -510,7 +510,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 			s.inboxFilters(c, pal, items)
 			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Padding(6, 8, 14).Gap(2).Children(func() {
+				ui.Column(c).Padding(4, 8, 12).Gap(2).Children(func() {
 					for _, e := range shown {
 						s.inboxRow(c, pal, e, e.key == sel.key)
 					}
@@ -537,7 +537,7 @@ func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
 		}
 		return n
 	}
-	ui.Row(c).Padding(10, 8, 8).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Padding(8, 8, 8).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		for _, f := range []struct{ key, label string }{
 			{"", "全部"}, {"approval", "审批"}, {"question", "提问"}, {"fail", "失败"},
 		} {
@@ -559,7 +559,7 @@ func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
 // comes from, when, and what it is about.
 func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 	t := c.Theme()
-	r := ui.Row(c).Key("ib:"+e.key).Padding(8, 9).Gap(9).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(e.title).Transition(fade)
+	r := ui.Row(c).Key("ib:"+e.key).Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(e.title).Transition(fade)
 	switch {
 	case sel:
 		r.Background(pal.selected)
@@ -571,7 +571,7 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 			e.face(c, 20)
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				markTag(c, pal, e.kind.tone(c, pal), e.kind.word())
 				ui.Text(c, e.task).FontSize(11).TextColor(pal.subtle).SingleLine().Grow(1).MinWidth(0)
 				if !e.at.IsZero() {
@@ -604,9 +604,9 @@ func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(24, 32, 32).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(620).MaxWidthPercent(100).Gap(14).Children(func() {
+				ui.Column(c).Width(620).MaxWidthPercent(100).Gap(12).Children(func() {
 					// Whose work it is, what kind of thing it is, and when.
-					ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						if e.face != nil {
 							e.face(c, 24)
 						}
@@ -633,7 +633,7 @@ func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 // it; the line to tell it what to do next is drawn under it.
 func (s *Shell) failBody(c *ui.Context, pal *palette, tk *taskView, why string) {
 	t := c.Theme()
-	cardBox(c, pal, cardPlain).Gap(10).Padding(16, 18).Children(func() {
+	cardBox(c, pal, cardPlain).Gap(8).Padding(16, 16).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			stateMark(c, pal, markFail)
 			ui.Text(c, tk.meta.Title).FontSize(14).FontWeight(600).SingleLine().Grow(1).MinWidth(0)

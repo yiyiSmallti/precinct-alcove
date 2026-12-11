@@ -1223,7 +1223,7 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 		subtitle = "远程 · E2EE · " + transportLabel(s.remote.activeTransport)
 	}
 
-	b := ui.Row(c).Key("device-switcher").Height(38).Padding(0, 10).Gap(8).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
+	b := ui.Row(c).Key("device-switcher").Height(38).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
 	if s.isRemote() {
 		b.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35))
 	} else {
@@ -1263,7 +1263,7 @@ func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
 	if !s.remote.switcherOpen {
 		return
 	}
-	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Padding(6).Gap(2)).Children(func() {
+	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Padding(4).Gap(2)).Children(func() {
 		if listRow(c, pal, "dev:local", "本机", !s.isRemote(), func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(pal.running).Shrink(0)
 			ui.Text(c, s.localDeviceName()+"（本机）").FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
@@ -1318,7 +1318,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 		roleLabel = "只读"
 	}
 	ui.Column(c).Children(func() {
-		ui.Row(c).Padding(8, 12, 8, 16).Gap(10).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).BorderWidth(0, 0, 1, 0).BorderColor(t.Accent.Alpha(0.22)).Children(func() {
+		ui.Row(c).Padding(8, 12, 8, 16).Gap(8).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).BorderWidth(0, 0, 1, 0).BorderColor(t.Accent.Alpha(0.22)).Children(func() {
 			ui.Box(c).Size(8, 8).Radius(4).Background(t.Accent).Shrink(0)
 			info := fmt.Sprintf("远程控制「%s」 · %s · %s", s.remote.activeName, tr, roleLabel)
 			ui.Text(c, info).FontSize(12.5).FontWeight(500).TextColor(t.Text).Grow(1).SingleLine().Ellipsis("…")
@@ -1489,7 +1489,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					if s.remote.pairQR != nil {
 						ui.Image(c, s.remote.pairQR).Fit(ui.Contain).Size(220, 220).Radius(8)
 					}
-					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 10).Radius(radL).Selectable()
+					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 8).Radius(radL).Selectable()
 				}
 				ui.Text(c, pairReachNote(m)).FontSize(12).TextColor(t.TextMuted).Selectable()
 			})
@@ -1611,7 +1611,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					// Filled only by the self-hosted relay's buttons above.
 					for _, dp := range s.remote.discovered {
 						dp := dp
-						ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
+						ui.Row(c).Padding(4, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
 							ui.Text(c, dp.DeviceName).FontSize(12.5).Grow(1)
 							if smallButton(c, btnSecondary, "信任并连接").Clicked() {
 								go func() {
@@ -1645,7 +1645,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						{auth.ProviderFeishu, "飞书"},
 						{auth.ProviderOIDC, "自定义 OIDC"},
 					}
-					ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 						for _, p := range primaryProviders {
 							if tabButton(c, pal, p.label, s.remote.authProvider == p.id) {
 								s.remote.authProvider = p.id
@@ -1663,7 +1663,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						}
 					})
 					if s.remote.authAdvancedOpen {
-						ui.Row(c).Gap(6).Wrap().Children(func() {
+						ui.Row(c).Gap(4).Wrap().Children(func() {
 							for _, p := range enterpriseProviders {
 								if tabButton(c, pal, p.label, s.remote.authProvider == p.id) {
 									s.remote.authProvider = p.id
@@ -1720,7 +1720,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 							}
 						})
 						if s.remote.authDeviceCode != "" {
-							ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
+							ui.Row(c).Padding(8, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
 								ui.Text(c, "请在浏览器中输入授权码："+s.remote.authDeviceCode).FontSize(13).FontWeight(600).Selectable().Grow(1)
 								if smallButton(c, btnSecondary, "复制授权码").Clicked() {
 									mygo.Clipboard.WriteText(s.remote.authDeviceCode)

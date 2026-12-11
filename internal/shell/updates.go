@@ -268,7 +268,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 		}
 		prefRow(c, pal, "当前版本", "", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-				ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
+				ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 					ui.Text(c, version).FontSize(13).FontWeight(500)
 					switch {
 					case u.release != nil:
@@ -287,7 +287,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 			})
 		})
 		if r := u.release; r != nil {
-			ui.Column(c).Gap(8).Padding(14, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Column(c).Gap(8).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				title := "Alcove " + r.Version
 				if !r.Date.IsZero() {
 					title += " · " + r.Date.Format("2006-01-02")
@@ -325,7 +325,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 			})
 		}
 		if u.err != "" {
-			ui.Text(c, u.err).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(10, 16)
+			ui.Text(c, u.err).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(8, 16)
 		}
 		prefRow(c, pal, "自动下载更新", "", func() {
 			on := !u.manual
@@ -343,7 +343,7 @@ func (s *Shell) updateSourceRow(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	u := &s.updates
 	prefRow(c, pal, "更新源", "", func() {
-		ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
+		ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(8).Children(func() {
 				in := textField(c, pal, &u.source, btnM, true).Placeholder("https://…").Grow(1)
 				changed := strings.TrimSpace(u.source) != s.settings.UpdateSource
@@ -375,7 +375,7 @@ func (s *Shell) relaunchButton(c *ui.Context) {
 	if v == "" {
 		return
 	}
-	ui.Row(c).Padding(2, 0, 6).Children(func() {
+	ui.Row(c).Padding(2, 0, 4).Children(func() {
 		if button(c, btnPrimary, "重启更新到 "+v).Key("relaunch-update").Grow(1).Tooltip("Alcove " + v + " 已下载好，重启后生效").Clicked() {
 			s.Updater.Relaunch()
 		}
