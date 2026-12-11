@@ -106,7 +106,7 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 	dir := filepath.Join(work, "proj")
 	os.MkdirAll(dir, 0o755)
 	writePNG(t, filepath.Join(dir, "chart.png"), color.RGBA{40, 120, 220, 255})
-os.WriteFile(filepath.Join(dir, "old.txt"), []byte("1\n2\n3\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "old.txt"), []byte("1\n2\n3\n"), 0o644)
 
 	model, err := fakemodel.Start(0)
 	if err != nil {
@@ -367,32 +367,32 @@ os.WriteFile(filepath.Join(dir, "old.txt"), []byte("1\n2\n3\n"), 0o644)
 			errs = append(errs, fmt.Sprintf("改了的文件没带类型：%v", tt.Texts()))
 		}
 		step("「改了的文件」每个文件带类型标签", joinErr(errs), "main.go · GO，README.md · MD")
-ch := changesIn(tk.session.Entries)
-errs = nil
-state := map[string]string{}
-for _, f := range ch.files {
-	switch {
-	case f.deleted:
-		state[f.path] = "删除"
-	case f.created:
-		state[f.path] = "新建"
-	default:
-		state[f.path] = "修改"
-	}
-}
-if state["main.go"] != "新建" || state["README.md"] != "新建" || state["old.txt"] != "删除" {
-	errs = append(errs, fmt.Sprintf("文件状态：%v", state))
-}
-if _, err := os.Stat(filepath.Join(dir, "old.txt")); err == nil {
-	errs = append(errs, "old.txt 还在")
-}
-if !tt.HasText("old.txt") {
-	errs = append(errs, "删除的 old.txt 没列出来")
-}
-if hasExact(tt, "新") || hasExact(tt, "改") {
-	errs = append(errs, "还有「新/改」标签")
-}
-step("改动文件不写「新/改」：新建绿色、删除红色划线（old.txt）", joinErr(errs), fmt.Sprintf("%v", state))
+		ch := changesIn(tk.session.Entries)
+		errs = nil
+		state := map[string]string{}
+		for _, f := range ch.files {
+			switch {
+			case f.deleted:
+				state[f.path] = "删除"
+			case f.created:
+				state[f.path] = "新建"
+			default:
+				state[f.path] = "修改"
+			}
+		}
+		if state["main.go"] != "新建" || state["README.md"] != "新建" || state["old.txt"] != "删除" {
+			errs = append(errs, fmt.Sprintf("文件状态：%v", state))
+		}
+		if _, err := os.Stat(filepath.Join(dir, "old.txt")); err == nil {
+			errs = append(errs, "old.txt 还在")
+		}
+		if !tt.HasText("old.txt") {
+			errs = append(errs, "删除的 old.txt 没列出来")
+		}
+		if hasExact(tt, "新") || hasExact(tt, "改") {
+			errs = append(errs, "还有「新/改」标签")
+		}
+		step("改动文件不写「新/改」：新建绿色、删除红色划线（old.txt）", joinErr(errs), fmt.Sprintf("%v", state))
 	}
 	{
 		var errs []string
