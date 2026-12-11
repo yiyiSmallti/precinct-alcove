@@ -263,27 +263,37 @@ final class RemoteDesktopController {
     private var session: RemoteSession?
     private var ownsSession = false
     private var notifToken: UUID?
+    private var closeToken: UUID?
+    private var startGeneration = 0
     private var frameCount = 0
     private var lastFPSAt = Date()
 
     func start(model: AppModel) async {
         stop()
+        let gen = startGeneration
         state = .connecting
 
         do {
             let sess: RemoteSession
+            let owned: Bool
             if let direct = model.activeDirectSession {
                 sess = direct
-                ownsSession = false
+                owned = false
             } else {
                 // Strictly direct/P2P only — never falls back to relay.
                 sess = try await model.openDirectOnlySession()
-                ownsSession = true
+                owned = true
+            }
+            guard gen == startGeneration else {
+                if owned { sess.close() }
+                return
             }
             session = sess
+            ownsSession = owned
             transportLabel = sess.transport.label
 
             let list = try await sess.screenList()
+            guard gen == startGeneration else { return }
             displays = list.displays
             permissions = list.permissions
             if !list.supported {
@@ -310,16 +320,28 @@ final class RemoteDesktopController {
                     break
                 }
             }
+            closeToken = sess.onClose { [weak self, weak sess] err in
+                Task { @MainActor in
+                    guard let self, let sess, self.session === sess else { return }
+                    if self.state == .streaming || self.state == .connecting {
+                        self.cleanupSession()
+                        self.pipeline.reset()
+                        self.state = .failed(err?.localizedDescription ?? "直连已断开，请重试")
+                    }
+                }
+            }
 
             let targetDisplay = activeDisplayID != 0 ? activeDisplayID : (displays.first(where: { $0.main == true })?.id ?? displays.first?.id)
             let started = try await sess.screenStart(ScreenStartRequest(
                 displayId: targetDisplay, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
+            guard gen == startGeneration else { return }
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
             videoHeight = max(1, started.height)
             permissions = started.permissions
             state = .streaming
         } catch {
+            guard gen == startGeneration else { return }
             state = .failed(error.localizedDescription)
             cleanupSession()
         }
@@ -345,6 +367,7 @@ final class RemoteDesktopController {
     }
 
     func stop() {
+        startGeneration += 1
         let sess = session
         if let sess {
             Task { try? await sess.screenStop() }
@@ -358,7 +381,11 @@ final class RemoteDesktopController {
         if let token = notifToken, let sess = session {
             sess.removeHandler(token)
         }
+        if let token = closeToken, let sess = session {
+            sess.removeHandler(token)
+        }
         notifToken = nil
+        closeToken = nil
         if ownsSession {
             session?.close()
         }
@@ -487,6 +514,9 @@ struct RemoteDesktopView: View {
         .statusBarHidden(ctrl.state == .streaming && !showToolbar)
         .task {
             await ctrl.start(model: model)
+        }
+        .onChange(of: model.networkGeneration) { _, _ in
+            Task { await ctrl.start(model: model) }
         }
         .onDisappear {
             ctrl.stop()
