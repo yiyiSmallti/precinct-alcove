@@ -394,7 +394,9 @@ func (s *Shell) openPluginFile(ws, path string) {
 		st.previewCancel = nil
 		st.ensurePreviews()
 		st.previews[fileTabID(meta.Path)] = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark}
-		s.previewLoad(ws, addr)
+		// Loaded below, outside mu: a page's methods wait for the UI
+		// thread, which takes mu to draw.
+		s.markLoaded(ws, addr)
 	})
 	if view != nil {
 		_ = view.Page().LoadURL(addr)

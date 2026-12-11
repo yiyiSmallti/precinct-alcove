@@ -1200,8 +1200,9 @@ func (s *Shell) remoteCreateWorkspace(name, dir string) {
 	}()
 }
 
-// deviceSwitcher renders the compact device selector at the top of the sidebar,
-// letting the user switch between the local Alcove and any paired remote Alcove.
+// deviceSwitcher renders the compact device selector at the foot of the
+// sidebar, letting the user switch between the local Alcove and any paired
+// remote Alcove; deviceMenu, drawn above it, lists them.
 func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	currentName := s.localDeviceName()
@@ -1231,9 +1232,9 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 		if s.remote.switching {
 			ui.Spinner(c)
 		} else {
-			chev := "▾"
+			chev := "▴"
 			if s.remote.switcherOpen {
-				chev = "▴"
+				chev = "▾"
 			}
 			ui.Text(c, chev).FontSize(11).TextColor(t.TextMuted)
 		}
@@ -1245,6 +1246,11 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 		}
 	}
 
+}
+
+// deviceMenu is the device selector's list, open above it.
+func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
+	t := c.Theme()
 	if !s.remote.switcherOpen {
 		return
 	}

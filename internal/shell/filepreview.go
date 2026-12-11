@@ -369,7 +369,18 @@ func quEnabled(rec host.Installed, owner string) bool {
 	return rec.Name == owner
 }
 
-// previewLoad points the workspace's preview WebView at url, once.
+// markLoaded notes that the workspace's preview WebView is being pointed at
+// url by its caller, so the frame does not load it again. Under mu.
+func (s *Shell) markLoaded(ws, url string) {
+	if s.loaded == nil {
+		s.loaded = map[string]string{}
+	}
+	s.loaded[ws] = url
+}
+
+// previewLoad points the workspace's preview WebView at url, once. UI
+// thread only: a page's methods wait for it, so another goroutine holding
+// mu would deadlock with the frame.
 func (s *Shell) previewLoad(ws, url string) {
 	if s.loaded == nil {
 		s.loaded = map[string]string{}

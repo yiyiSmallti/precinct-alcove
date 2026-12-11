@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
@@ -25,30 +26,32 @@ func TestAgentVersionLine(t *testing.T) {
 	}
 }
 
-// The market plugin's own sidebar entry stands for the market: 更多 does
-// not list 插件市场 twice.
+// The sidebar's head has one 插件 row: the market plugin's own entry when
+// it adds one, which 更多 then does not list again.
 func TestMorePagesOneMarket(t *testing.T) {
 	s, _ := newShell(t)
 	count := func() int {
 		n := 0
 		for _, m := range s.morePages() {
-			if len(m.title) >= len("插件市场") && m.title[:len("插件市场")] == "插件市场" {
+			if strings.HasPrefix(m.title, "插件市场") {
 				n++
 			}
 		}
 		return n
 	}
-	if n := count(); n != 1 {
-		t.Fatalf("without the market plugin: %d 插件市场 entries", n)
+	s.mu.Lock()
+	if n, nav := count(), s.marketNav(); n != 0 || nav != nil {
+		t.Fatalf("without the market plugin: %d 插件市场 entries under 更多, head entry %v", n, nav)
 	}
+	s.mu.Unlock()
 	market := `{"id":"market","type":"settings_page","title":"插件市场","submit":false,"sections":[]}`
 	s.Register(marketPlugin, sidecar.Contribution{ID: "market", Type: "settings_page", Raw: json.RawMessage(market)})
 	s.Register(marketPlugin, sidecar.Contribution{ID: "market-nav", Type: "sidebar_item", Raw: json.RawMessage(`{"id":"market-nav","type":"sidebar_item","title":"插件市场","icon":"puzzle","viewId":"market"}`)})
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.plugins = []host.Installed{{Name: marketPlugin, Version: "0.1.0", Sidecar: "bin/dovetail", Capabilities: []string{"settings_page", "sidebar_item", "plugin_install"}}}
 	s.sidecars = map[string]sidecar.Status{marketPlugin: {State: sidecar.Running}}
-	s.mu.Unlock()
-	if n := count(); n != 1 {
-		t.Fatalf("with the market plugin: %d 插件市场 entries", n)
+	if n, nav := count(), s.marketNav(); n != 0 || nav == nil {
+		t.Fatalf("with the market plugin: %d 插件市场 entries under 更多, head entry %v", n, nav)
 	}
 }

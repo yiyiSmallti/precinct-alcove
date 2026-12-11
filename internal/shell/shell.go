@@ -91,6 +91,7 @@ type Shell struct {
 	taskPanelUI
 	waitingState
 	browserTabsState
+	winState
 	previewViewsState
 	terminalsLife
 	termWatchState

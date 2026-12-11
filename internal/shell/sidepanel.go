@@ -587,6 +587,7 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			s.paneChanged(v.ws.ID)
 		}
 	}()
+	s.fitWindow(v, st)
 	st.narrow = !sideRoom(c)
 	if st.narrow || !s.sideShown(v) {
 		// No room for both (the switch in the title bar carries the column
@@ -613,6 +614,55 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			s.sideContent(c, pal, v, tk, st)
 		})
 	})
+}
+
+// fitWindow makes room for the column outside the page: when the user opens
+// it the window widens by its width, and when they fold it away the window
+// narrows back by what it widened. Going to another task, whose column is
+// open or not, leaves the window as it is. A window that cannot widen (full
+// screen, maximized, at the screen's edge) shares its width as before.
+// It runs as the page is laid out, under mu: the window is resized from
+// another goroutine, which waits for the UI thread.
+func (s *Shell) fitWindow(v *wsView, st *sideState) {
+	if s.winGrowing {
+		return // a toggle meanwhile is seen once the resize is done
+	}
+	open := !st.folded && (!st.narrow || st.float)
+	was, same := s.winSideOpen, s.winSide == st
+	s.winSide, s.winSideOpen = st, open
+	if s.GrowWindow == nil || !same || open == was {
+		return
+	}
+	dx := 0
+	switch {
+	case open:
+		w := st.width
+		if w == 0 {
+			w = sidePanelW
+		}
+		dx = int(w + 5) // and the edge that drags it
+	case s.winGrown > 0:
+		dx = -s.winGrown
+	default:
+		return
+	}
+	s.winGrowing = true
+	grow := s.GrowWindow
+	go func() {
+		got := grow(dx)
+		s.post(func() {
+			s.winGrowing = false
+			s.winGrown = max(0, s.winGrown+got)
+		})
+	}()
+}
+
+// winState is how far the window widened for the column.
+type winState struct {
+	winGrown    int        // DIPs the window widened for the column
+	winGrowing  bool       // a resize is under way
+	winSide     *sideState // the column laid out last, and whether it was open
+	winSideOpen bool
 }
 
 // sideWidth is the column's width: its own, within sidePanelW and
