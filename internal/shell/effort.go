@@ -165,7 +165,7 @@ var effortTrail = [4]ui.Animation{
 // control, in the chosen look. Over a stop, the pointer marks it and the
 // name says it, muted. A stop reached saves at once; the next send
 // restarts an idle runtime with it.
-func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur int) {
+func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur int, onSet func(string)) {
 	t := c.Theme()
 	n := len(stops)
 	style := effortStyleOf(s.settings.Appearance)
@@ -193,7 +193,11 @@ func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur in
 	sl.PaddingX(colW / 2)
 	if sl.Changed() {
 		if i := int(math.Round(s.effortPos)); i >= 0 && i < n && i != cur {
-			s.setEffort(stops[i])
+			if onSet != nil {
+				onSet(stops[i])
+			} else {
+				s.setEffort(stops[i])
+			}
 			cur = i
 			sl.Jump("pop", 1)
 		}
