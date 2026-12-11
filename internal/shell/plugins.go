@@ -910,6 +910,7 @@ var capNames = map[string]string{
 	"personal_context":    "改写个人工作区共用的「关于我」和全局技能（只有个人工作区读取）",
 	"runtime_provider":    "在个人工作区提供可选的运行时",
 	"bots":                "作为联系人里各个 bot 的大脑：替它们收发消息、接看板上派给它们的卡片",
+	"mesh":                "和你其他已完全信任的设备上的同一插件互通消息（不含只读设备和手机）",
 }
 
 func capName(c string) string {

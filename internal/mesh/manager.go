@@ -96,6 +96,8 @@ type Manager struct {
 	Peers      *PeerStore
 	AuthPath   string
 	Handler    HostHandler
+	// PluginMessages serves MethodPluginMessage (plugin mesh capability).
+	PluginMessages PluginMessageHandler
 
 	// Callbacks for UI updates.
 	OnPeersChanged  func()
@@ -1747,6 +1749,9 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 		// Answered by the mesh itself: whether the user handed this
 		// desktop's account to the phone is decided here, on the desktop.
 		return h.m.accountGrantFor(peer), nil
+	}
+	if method == MethodPluginMessage {
+		return h.m.pluginMessageFor(ctx, peer, params)
 	}
 	if peer.Role == RoleReadOnly && !IsReadOnlyMethod(method) {
 		return nil, &jsonrpc.Error{Code: -32041, Message: "peer has read-only permission"}

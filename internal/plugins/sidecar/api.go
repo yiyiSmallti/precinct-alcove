@@ -96,6 +96,9 @@ type Services struct {
 	// Bots serves the bots capability (ADR 0012): the plugin that is the
 	// bots' brain lists them, posts their messages and keeps their cards.
 	Bots BotService
+	// Mesh serves the mesh capability: the plugin talks to itself on the
+	// user's other full-trust paired devices.
+	Mesh MeshService
 }
 
 // BotService is the host side of the bots capability.
@@ -668,6 +671,8 @@ var methodCaps = map[string]string{
 	"sandbox.close":              "bots",
 	"bots.make":                  "bots",
 	"card.task.start":            "bots",
+	"mesh.peers":                 MeshCap,
+	"mesh.send":                  MeshCap,
 }
 
 type api struct {
@@ -1184,6 +1189,11 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return botsRequest(ctx, svc.Bots, p.name, method, raw)
+	case "mesh.peers", "mesh.send":
+		if svc.Mesh == nil {
+			return nil, unavailable(method)
+		}
+		return meshRequest(ctx, svc.Mesh, p.name, method, raw)
 	case "plugins.list", "plugins.trustedKeys", "plugins.install":
 		if svc.Market == nil {
 			return nil, unavailable(method)

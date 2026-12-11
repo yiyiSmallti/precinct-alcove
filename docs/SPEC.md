@@ -177,6 +177,8 @@ package.json
   personal.setProfile({text})               需要 personal_context；整份替换「关于我」，空串即删除
   personal.putSkill({skill{ name, description, body }}) / personal.removeSkill({name})  需要 personal_context；name 为小写字母、数字与连字符（≤64），dsh 不收的名字回 -32602；写入时记下来源插件
   inbox.post(item)                         需要 inbox；向通用对话视图投递。item = { id, kind:"message", text, ts, replyTo? } 或 { id, kind:"card", card:{ title, body, actions:[{ id, label, style?:"primary"|"danger" }] } }；id 必填（缺失 -32602），同 id 再投视为更新；text/body 为 markdown 子集（段落、粗斜体、行内代码、代码块、链接、列表）；卡片按钮走 onUiAction(contributionId=item.id, action=按钮 id, payload={})
+  mesh.peers() → { peers: [{ device_id, name, public_key, online }] }  需要 mesh；用户已配对且完全信任（role full）的其他电脑，不含只读设备、手机和本机窗口；online 为当前有连接
+  mesh.send({ device_id, payload }) → { reply }  需要 mesh；payload 为任意 JSON（至多 64 KiB），经已认证的多设备通道送到那台设备上同名插件的 mesh.message，reply 是它的结果；设备不在、不是完全信任、没装这个插件或它没有 mesh 能力时报错。实现：`internal/mesh/pluginmsg.go`（remote.plugin.message）、`internal/plugins/sidecar/mesh.go`
   log(level, msg)
   pane.open({workspaceId, url}) / file.open({workspaceId, path}) / file.preview({workspaceId, path}) / pins.sync({workspaceId, rev, items}) → { ok, reason? }
                                            不需要能力，只对启用了本插件的工作区有效；语义同 3.1 bridge 的同名调用，file.preview 用登记了该扩展名的预览页在窗格里打开文件。缺 workspaceId 或参数不合法回 -32602
@@ -190,6 +192,7 @@ package.json
   onDeepLink(url)                          需要 deep_link
   onSessionIdle{ workspaceId?, runtimeId?, sessionId, text, error? }  session.prompt 的会话空闲（含其子代理）时的通知，地址与 prompt 一致，只带其中一个 id；text 为最后一个回合的最终回答，回合没正常结束（取消、出错）或运行时退出时带 error
   onTaskEdit({ id, change })              需要 task_source（ADE 增量，ADR 0008；M6 第二块已实现）；用户在面板上改了计划或点了按钮，宿主通知推这条任务的插件。change 恰是 { action: <按钮 id> }、{ executor: <kind> }、{ cancel: true }、{ order: <int> } 之一
+  mesh.message({ from: { device_id, name, public_key }, payload }) → 任意 JSON  需要 mesh；请求，另一台完全信任的设备上同名插件 mesh.send 来的消息，结果原样作为对方的 reply；只收 role full 的已配对设备（需开着「允许远程控制」）
   onClearPins{ workspaceId, items }        通知；边车经 pins.sync 给的标注随消息发出后，请插件清掉
   shutdown()
 ```
@@ -220,7 +223,7 @@ package.json
 
 - 拉起：可执行文件取 `storeDir` 下的 `alcove.sidecar[<GOOS>]`；`alcove.sidecar.node` 的边车用 Alcove 的 Node 跑那个脚本，工作目录为脚本所在目录；仅未完成迁移的旧记录回退到包仓 profile 的 `node_modules/<name>/`。工作目录为其所在目录，独立进程组（Windows 按进程树结束，macOS 按进程组结束）。包里缺当前平台的边车即安装被拒（`sidecar` 问题）。宿主解包保留执行位，不复制归档扩展属性；第一方边车仍用 Developer ID 签名，社区包至少要 ad-hoc 签名（Apple Silicon 不跑未签名代码，Go 链接器默认会 ad-hoc 签）。
 - 握手：宿主发请求 `hello{ protocol, alcoveVersion, dshVersion, grantedCaps[] }`，插件以结果 `ready{ name, version, uiContributions[] }` 应答；10 秒内未应答、`name` 与包名不符、或 ready 里的界面贡献未获授权，都算握手失败。
-- 把关：通过 runtimeId 调用会话方法需 `background`，工作区形式的 `session.prompt`、`session.cancel` 需 `workspace_session`（只对自己 attach 的工作区，或用户经 task.start 同意过的那个会话），`task.start` 需 `workspace_task`，`runtime.registerLaunchHook` 需 `runtime_launch_hook`，`runtime.ensure` 需 `background`，`inbox.post` 需 `inbox`，`plugins.*` 需 `plugin_install`，`browser.*` 需 `browser`，`personal.history` 需 `personal_history`，其余 `personal.*` 需 `personal_context`；界面贡献 `settings_page`、`sidebar_item` 需同名能力，`card`、`inbox_intro` 需 `inbox`；`ui.update` 只能改自己登记过的贡献；ready 里带的贡献在握手结束时登记，握手结束前到达的 `ui.update` 会等到握手结束再处理。设置命名空间：插件拥有与包名同名的命名空间及其下 `<name>/...`；`policy` 段人人可读，只有 `policy_write` 可写；其他插件的命名空间一律拒绝。
+- 把关：通过 runtimeId 调用会话方法需 `background`，工作区形式的 `session.prompt`、`session.cancel` 需 `workspace_session`（只对自己 attach 的工作区，或用户经 task.start 同意过的那个会话），`task.start` 需 `workspace_task`，`runtime.registerLaunchHook` 需 `runtime_launch_hook`，`runtime.ensure` 需 `background`，`inbox.post` 需 `inbox`，`plugins.*` 需 `plugin_install`，`browser.*` 需 `browser`，`personal.history` 需 `personal_history`，`mesh.peers`、`mesh.send` 需 `mesh`（`mesh.message` 只发给持 `mesh` 的同名插件），其余 `personal.*` 需 `personal_context`；界面贡献 `settings_page`、`sidebar_item` 需同名能力，`card`、`inbox_intro` 需 `inbox`；`ui.update` 只能改自己登记过的贡献；ready 里带的贡献在握手结束时登记，握手结束前到达的 `ui.update` 会等到握手结束再处理。设置命名空间：插件拥有与包名同名的命名空间及其下 `<name>/...`；`policy` 段人人可读，只有 `policy_write` 可写；其他插件的命名空间一律拒绝。
 - 错误码：`-32030` 能力或命名空间未授权；`-32031` 宿主暂未提供该服务（如 `keychain.resolveForRuntime`，随凭据 PR 提供）；`-32602` 参数错误；`-32601` 未知方法。`log` 既可作请求也可作通知。
 - 拉起钩子：每次拉起 dsh 前按插件名顺序调用已登记插件的 `launchHook(ctx{ workspaceId, profile, cwd })`，每个限时 3 秒；失败、超时或想设置保留变量（`ALCOVE_*`、`DSH_HOME`）的钩子被跳过并记日志，不阻塞拉起。例外是归插件的工作区（`workspace.attach`）：只用 owner 钩子给的 provider 路由与模型，不注入个人凭据；owner 的钩子失败、超时或没给 provider 时拒绝拉起，绝不退回个人凭据；拉起期间归属若被 attach/detach 改变，拉起后按新归属核对，不符就停掉重拉。owner 插件被卸载后工作区保留归属并拒绝拉起（文件夹里可能有组织数据），提示重装插件或移除工作区。个人工作区忽略钩子给的 provider。
 - 认领：插件用 `runtime.ensure` 拉起自己的 profile 时，钩子的 ctx 是 `{ plugin, profile, cwd }`（没有 `workspaceId`）。有 `provider_endpoint` 的插件可以认领这个运行时：回 `provider`，或回 `claim: true`（认领但这次不给路由，例如策略不允许）。被认领的运行时只按认领者的路由与 env 拉起（`runtime.ensure` 给的变量放在最后），不注入个人凭据，没给路由就拒绝拉起。Index 认领者提供 PRECINCT_GATEWAY_URL 时使用 3.1 的组织网关转换和 custom 路由。认领记在数据目录的 `runtime-claims.json`；之后认领者的钩子失败、超时、边车没在跑或插件已卸载都拒绝拉起，绝不退回个人凭据；认领者正常应答而不再认领，才放回个人凭据。不止一个插件认领、或别的插件想接走已被认领的运行时，都拒绝。归属一变（认领或放回），已在跑的运行时不论忙不忙都停掉。首个用例：`cloister` 插件认领 `daily` 插件的 bot 引擎（组织成员的 bot 工作区归组织，走组织网关）。
