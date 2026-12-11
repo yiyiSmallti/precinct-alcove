@@ -310,8 +310,12 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	node, hookFile, _ := h.a.TerminalHook()
 	t.codexHooks = program == termsess.Codex && hookFile != ""
 	l := termsess.Launch{Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
-		SettingsFile: filepath.Join(dir, termsess.SettingsName), AgentSession: meta.Terminal.AgentSession,
-		Resume: resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
+		AgentSession: meta.Terminal.AgentSession,
+		Resume:       resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+	if program == termsess.Agy {
+		_ = os.Remove(l.LogFile)
+	}
 	if program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
 			server.Close()
@@ -375,9 +379,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	h.mu.Unlock()
 	started = true
 	go h.follow(t)
-	// Codex names its session at its first turn, so no hook says it is up:
-	// it takes input once its screen settled.
-	if program == termsess.Codex {
+	// Codex and Antigravity CLI name their session at their first turn, so no
+	// hook says they are up: they take input once their screen settles.
+	if program == termsess.Codex || program == termsess.Agy {
 		go func() {
 			timer := time.NewTimer(3 * time.Second)
 			defer timer.Stop()
@@ -735,6 +739,19 @@ func (h *HostTerminals) follow(t *hostTerm) {
 		// guessing its rollout before that (another codex's could match).
 		waitForHook := t.codexHooks && agentID == ""
 		h.mu.Unlock()
+		// Antigravity CLI logs its conversation id to its per-session --log-file
+		// on first turn (and again on /clear or /resume).
+		if t.program == termsess.Agy {
+			if id := termsess.FindAgyConversation(filepath.Join(h.a.TerminalDir(t.id), termsess.AgyLogName)); id != "" && (id != agentID || path == "") {
+				p := termsess.AgyTranscript(id)
+				h.mu.Lock()
+				if t.agent != id || t.transcript != p {
+					h.noteAgent(t, id, p)
+				}
+				path = t.transcript
+				h.mu.Unlock()
+			}
+		}
 		// Codex may name no transcript in its hooks: find it by folder, time
 		// and, once known, its session.
 		if path == "" && t.program == termsess.Codex && !waitForHook {

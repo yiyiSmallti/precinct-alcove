@@ -94,7 +94,7 @@ func (s *Shell) linkedTerminal(v *wsView, k *taskView) *taskView {
 // is not offered at all, "" when it can.
 func (s *Shell) convertBlocked(v *wsView, tk *taskView) string {
 	ts, meta := tk.term, tk.meta.Terminal
-	if !termsess.Rich(meta.Program) || s.isRemote() || ts.missing || tk.meta.HandedTo != "" {
+	if !termsess.Rich(meta.Program) || nativeKind(meta.Program) == "" || s.isRemote() || ts.missing || tk.meta.HandedTo != "" {
 		return "-"
 	}
 	if ts.term == nil && s.linkedTask(v, tk) != nil {

@@ -46,9 +46,10 @@ type Agent struct {
 	Windows bool
 }
 
-// Catalog is the agents the page lists, most used first. Claude Code and
-// Codex also run as Alcove runtimes and have conversation views in
-// terminal sessions; the rest run in the terminal view.
+// Catalog is the agents the page lists, most used first. Claude Code,
+// Codex and Antigravity CLI have conversation views in terminal sessions
+// (Claude Code and Codex also run as Alcove runtimes); the rest run in
+// the terminal view.
 var Catalog = []Agent{
 	{ID: termsess.Claude, Title: "Claude Code", Vendor: "Anthropic", Home: "https://docs.anthropic.com/claude-code",
 		Manager: NPM, Package: "@anthropic-ai/claude-code", Prompt: []string{"%s"}, Windows: true},
@@ -56,7 +57,7 @@ var Catalog = []Agent{
 		Manager: NPM, Package: "@openai/codex", Prompt: []string{"%s"}, Windows: true},
 	{ID: "gemini", Title: "Gemini CLI", Vendor: "Google", Home: "https://github.com/google-gemini/gemini-cli",
 		Manager: NPM, Package: "@google/gemini-cli", Prompt: []string{"-i", "%s"}, Windows: true},
-	{ID: "agy", Title: "Antigravity CLI", Vendor: "Google", Home: "https://antigravity.google",
+	{ID: termsess.Agy, Title: "Antigravity CLI", Vendor: "Google", Home: "https://antigravity.google",
 		Manager: Script, Package: "https://antigravity.google/cli/install.sh", Prompt: []string{"-i", "%s"}},
 	{ID: "qwen", Title: "Qwen Code", Vendor: "Alibaba", Home: "https://github.com/QwenLM/qwen-code",
 		Manager: NPM, Package: "@qwen-code/qwen-code", Prompt: []string{"-i", "%s"}, Windows: true},
