@@ -1177,7 +1177,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 				}
 				if t == nil {
 					rv.current = resp.SessionID
-					rv.draft = ""
+					setDraft(&rv.draft, "")
 					rv.draftPermission = ""
 				}
 			}

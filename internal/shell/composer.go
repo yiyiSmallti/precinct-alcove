@@ -77,6 +77,7 @@ func composerFitAt(w float32) composerFit {
 // foot.
 type composerSpec struct {
 	input       *string
+	draft       string // what the box edits: a task, the page's draft, a bot's chat
 	placeholder string
 	lines       int
 	busy        bool
@@ -86,6 +87,29 @@ type composerSpec struct {
 	stop        func()
 	lead        func(fit composerFit) // ＋, who runs it, what it may do
 	trail       func(fit composerFit) // the model, the context
+}
+
+// composerEditor says which editor a box gets: the draft it edits and how
+// often the shell has rewritten that draft. mygo keeps an element's state by
+// its key, so a key without the draft is one editor for every box in the
+// window: a task's box would keep the caret, the undo history and the native
+// composition of the task shown before it. A rewrite of the draft (a send
+// that failed put the words back, 撤回编辑) makes a new editor, since an
+// editor holds its own text and does not take it from the string again.
+type composerEditor struct {
+	draft string
+	gen   int
+}
+
+// setDraft puts text into a box's draft and gives that draft a new editor,
+// so that what the shell wrote shows at once, with the caret after it.
+func setDraft(input *string, text string) {
+	if input == nil {
+		return
+	}
+	*input = text
+	composerGen[input]++
+	refocusInput = input
 }
 
 // composerCard draws sp's input box.
@@ -116,7 +140,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 			composerGen[sp.input]++
 			refocusInput = nil
 		}
-		ui.Column(c).Key(composerGen[sp.input]).MinHeight(0).Children(func() {
+		ui.Column(c).Key(composerEditor{draft: sp.draft, gen: composerGen[sp.input]}).MinHeight(0).Children(func() {
 			area := bareArea(c, sp.input, 14, sp.lines).Placeholder(sp.placeholder).Label("消息").Disabled(sp.disabled)
 			if refocus {
 				area.Focus()
@@ -186,7 +210,7 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 		sp.stop()
 	}
 	if roundButton(c, pal, icSend, "发送", true, off) && !off {
-		*sp.input = ""
+		setDraft(sp.input, "")
 		sp.send(text)
 	}
 }

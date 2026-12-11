@@ -192,7 +192,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
 				if readOnly {
 					s.legacyTaskNotice(c, pal, v)
-					s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
+					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
 					return
 				}
 				s.layerSlips(c, pal, v, tk)
@@ -220,12 +220,12 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					placeholder = "补充要求或继续追问…"
 				}
 				if running && !held {
-					s.composerRunning(c, pal, v, tk, &tk.input, "任务进行中，回车排队；排队里点「插入」马上交给它…", 1, false,
+					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "任务进行中，回车排队；排队里点「插入」马上交给它…", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
 						func(text string) { s.sendImmediately(v, tk, text) },
 						onStop)
 				} else {
-					s.composer(c, pal, v, tk, &tk.input, placeholder, 1, held, func(text string) {
+					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, placeholder, 1, held, func(text string) {
 						s.send(v, tk, text)
 					}, onStop)
 				}
@@ -436,11 +436,11 @@ func singleLinePreview(s string) string {
 // its thinking effort, and how full the context is) in its foot, and a
 // round send (and stop) button in its corner. tk is nil for a task not
 // started yet.
-func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send func(string), stop func()) {
-	s.composerRunning(c, pal, v, tk, input, placeholder, lines, busy, send, nil, stop)
+func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func()) {
+	s.composerRunning(c, pal, v, tk, input, draft, placeholder, lines, busy, send, nil, stop)
 }
 
-func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
+func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
 	disabled, unavailable := false, false
 	if _, toBot := s.draftBot(v); tk == nil && !toBot {
 		kind := s.settings.RuntimeFor("")
@@ -461,7 +461,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		return func(text string) {
 			full, err := s.withAttachments(input, text)
 			if err != nil {
-				*input = text
+				setDraft(input, text)
 				if tk != nil {
 					tk.err = err.Error()
 				} else {
@@ -473,7 +473,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		}
 	}
 	composerCard(c, pal, composerSpec{
-		input: input, placeholder: placeholder, lines: lines,
+		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled,
 		send: attach(send), immediate: attach(immediate), stop: stop,
 		lead: func(fit composerFit) {
@@ -500,13 +500,13 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 // messageBox is the rounded input with its send (and stop) button, shared by
 // plugin conversations and terminals; lead and trail, if any, stand left and
 // right of its foot.
-func messageBox(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit)) {
-	messageBoxState(c, pal, input, placeholder, lines, busy, send, stop, lead, trail, false)
+func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit)) {
+	messageBoxState(c, pal, input, draft, placeholder, lines, busy, send, stop, lead, trail, false)
 }
 
-func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool) {
+func messageBoxState(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool) {
 	composerCard(c, pal, composerSpec{
-		input: input, placeholder: placeholder, lines: lines,
+		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy, disabled: disabled, send: send, stop: stop,
 		lead: lead, trail: trail,
 	})
@@ -555,7 +555,7 @@ func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink,
 	return !disabled && b.Clicked()
 }
 
-func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func(), controls func(), disabled bool) {
+func messageBoxWithMode(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func(), controls func(), disabled bool) {
 	t := c.Theme()
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away.
@@ -579,7 +579,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 			composerGen[input]++
 			refocusInput = nil
 		}
-		ui.Column(c).Key(composerGen[input]).MinHeight(0).Children(func() {
+		ui.Column(c).Key(composerEditor{draft: draft, gen: composerGen[input]}).MinHeight(0).Children(func() {
 			area := bareArea(c, input, 14, lines).Placeholder(placeholder).Label("消息").Disabled(disabled)
 			if refocus {
 				area.Focus()

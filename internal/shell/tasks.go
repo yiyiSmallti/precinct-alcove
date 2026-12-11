@@ -635,7 +635,7 @@ func (s *Shell) queueMessage(v *wsView, t *taskView, text string) {
 	}
 	if t.meta.HeldBy != "" {
 		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
-		t.input = text
+		setDraft(&t.input, text)
 		return
 	}
 	t.err = ""
@@ -659,7 +659,7 @@ func (s *Shell) sendImmediatelyOpts(v *wsView, t *taskView, text string, restore
 		if restoreOnErr {
 			t.prependQueued(text)
 		} else {
-			t.input = text
+			setDraft(&t.input, text)
 		}
 		return
 	}
@@ -766,7 +766,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			t.dropSteering(text)
 		}
 		if !restoreOnErr {
-			t.input = text
+			setDraft(&t.input, text)
 		}
 		return
 	}
@@ -778,7 +778,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		if restoreOnErr {
 			restore()
 		} else {
-			t.input = text
+			setDraft(&t.input, text)
 		}
 		return
 	}
