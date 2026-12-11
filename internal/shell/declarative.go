@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
@@ -195,9 +196,28 @@ func (s *Shell) pluginForm(plugin string, c sidecar.Contribution) *settingsForm 
 	return f
 }
 
+// runtimeInstallTimeout bounds a plugin UI action that downloads or installs a
+// managed runtime, matching internal/app/runtime_autoinstall.go.
+const runtimeInstallTimeout = 10 * time.Minute
+
+func uiActionTimeout(action string) time.Duration {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "install", "install_managed", "install-managed", "install_runtime", "install-runtime", "reinstall", "update":
+		return runtimeInstallTimeout
+	}
+	return callTimeout
+}
+
 // submit sends the form's values with action; new secrets are stored first
 // and replaced by their references.
 func (s *Shell) submit(plugin, id string, f *settingsForm, action string) {
+	s.submitWithTimeout(plugin, id, f, action, uiActionTimeout(action))
+}
+
+func (s *Shell) submitWithTimeout(plugin, id string, f *settingsForm, action string, timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = callTimeout
+	}
 	type secret struct{ field, value string }
 	values := map[string]any{}
 	var secrets []secret
@@ -239,7 +259,7 @@ func (s *Shell) submit(plugin, id string, f *settingsForm, action string) {
 		}
 		if err == nil {
 			payload, _ := json.Marshal(map[string]any{"values": values})
-			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			err = calls.UIAction(ctx, plugin, id, action, payload)
 			cancel()
 		}

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -282,6 +283,36 @@ func (s *Shell) runtimeInstallAction(plugin string, pages []sidecar.Contribution
 	return "", "", nil, false
 }
 
+// runtimePageStatus reads live install progress or failure from a runtime
+// plugin's settings_page contributions (e.g. managed-runtime's 「操作状态」
+// section, which updates asynchronously after onUiAction returns).
+func runtimePageStatus(pages []sidecar.Contribution) (busy bool, progress, errMsg string) {
+	for _, ct := range pages {
+		var page settingsPage
+		if json.Unmarshal(ct.Raw, &page) != nil {
+			continue
+		}
+		for _, sec := range page.Sections {
+			desc := strings.TrimSpace(sec.Description)
+			if desc == "" {
+				continue
+			}
+			title := strings.TrimSpace(sec.Title)
+			if title == "操作状态" {
+				if strings.HasPrefix(desc, "正在") {
+					return true, desc, ""
+				}
+				if strings.HasPrefix(desc, "操作失败") || strings.Contains(desc, "失败") || strings.Contains(desc, "异常") {
+					return false, "", desc
+				}
+			} else if strings.HasPrefix(desc, "正在下载") || strings.HasPrefix(desc, "正在安装") || strings.HasPrefix(desc, "正在更新") {
+				return true, desc, ""
+			}
+		}
+	}
+	return false, "", ""
+}
+
 // runtimeLine is the runtime half of an agent row: ready, or why not and
 // where to set it up. When the plugin has declarative settings pages, they
 // expand inline right under the row so the user never leaves 设置 › Agent.
@@ -302,7 +333,14 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 		}
 	}
 	installPageID, installBtnID, installForm, hasInstall := s.runtimeInstallAction(r.Name, pages)
-	installing := hasInstall && installForm.busy
+	pageBusy, pageProgress, pageErr := runtimePageStatus(pages)
+	installing := (hasInstall && installForm.busy) || pageBusy
+	errMsg := ""
+	if hasInstall && installForm.err != "" {
+		errMsg = installForm.err
+	} else if pageErr != "" {
+		errMsg = pageErr
+	}
 	expanded := len(pages) > 0 && s.agents.openRuntime[r.Name]
 	ui.Row(c).Padding(0, 0, 0, 44).Gap(8).AlignItems(ui.Center).Children(func() {
 		if len(ready) > 0 {
@@ -314,6 +352,14 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 			}
 		} else if installing {
 			status(c, pal, markRun, "正在安装运行时")
+			if pageProgress != "" {
+				ui.Text(c, pageProgress).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+			}
+		} else if errMsg != "" {
+			status(c, pal, markFail, "安装失败")
+			if hasInstall {
+				ui.Text(c, "可重试安装，或展开设置改为复用本机命令").FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+			}
 		} else {
 			status(c, pal, markRest, "运行时未就绪")
 			msg := "在运行时设置里安装，或改为复用本机命令"
@@ -327,7 +373,7 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 		ui.Spacer(c)
 		if len(ready) == 0 && hasInstall && !installing {
 			if smallUsableButton(c, btnPrimary, "安装运行时", true).Label("安装 " + s.runtimeTitle(kind) + " 运行时").Clicked() {
-				s.submit(r.Name, installPageID, installForm, installBtnID)
+				s.submitWithTimeout(r.Name, installPageID, installForm, installBtnID, runtimeInstallTimeout)
 			}
 		}
 		if len(ready) == 1 && !isDefault {
@@ -352,6 +398,11 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 			}
 		}
 	})
+	if len(ready) == 0 && !installing && errMsg != "" && !expanded {
+		ui.Column(c).Padding(0, 0, 0, 44).Children(func() {
+			ui.Text(c, errMsg).FontSize(11.5).TextColor(t.Danger).Selectable()
+		})
+	}
 	if expanded {
 		ui.Column(c).Key("rtinline:"+r.Name).Padding(4, 0, 4, 44).Gap(8).Children(func() {
 			for _, ct := range pages {
