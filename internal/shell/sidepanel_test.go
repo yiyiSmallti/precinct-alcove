@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -286,6 +287,10 @@ func TestSidePanelScreens(t *testing.T) {
 		s.sideOf(v).width = 620
 		s.mu.Unlock()
 		shot("side-panel-empty")
+		if err := tt.Click("改动"); err == nil {
+			tt.Frame()
+			shot("side-panel-changes")
+		}
 		openTreeFile(t, tt, "summarize.py")
 		until(t, tt, s, func() bool { return s.previewOf(v) != nil })
 		shot("side-panel-tabs")
@@ -391,4 +396,56 @@ func TestSidePanelChangesNamesAndBackground(t *testing.T) {
 		t.Fatalf("the 后台 tab does not list the command; texts: %v", tt.Texts())
 	}
 
+}
+
+// TestSidePanelChangeRows: the 改动 list is rows: the worktree with its line
+// counts, and the pull request by its title, its place and its state; a click
+// on the row opens the request's panel.
+func TestSidePanelChangeRows(t *testing.T) {
+	dir := t.TempDir()
+	f := &twoFailures{dir: dir}
+	old := app.LookupPR
+	app.LookupPR = f.lookup
+	t.Cleanup(func() { app.LookupPR = old })
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, dir)
+	r := &ev{sid: "chat-rows"}
+	r.status(s, "running")
+	r.user(s, "改问候")
+	openPage(s, v, "chat-rows")
+	s.mu.Lock()
+	v.tasks["chat-rows"].meta.Worktree = &worktree.Info{Name: "wt-q3", Path: dir, Branch: "feat/greet", Base: "main"}
+	s.mu.Unlock()
+	r.tool(s, "c1", "write", `{"file_path":"greet.go","content":"package greet\n"}`, "ok", true)
+	until(t, tt, s, func() bool { return v.tasks["chat-rows"].pr.pr != nil })
+	r.status(s, "idle")
+	s.mu.Lock()
+	s.sideOf(v).width = 620
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("改动"); err != nil {
+		t.Fatalf("no 改动 tab: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	// The rows: the worktree, then the request.
+	for _, want := range []string{"wt-q3", "acme/app #7"} {
+		if !tt.HasText(want) {
+			t.Errorf("the 改动 list has no %q; texts: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("acme/app #7"); err != nil {
+		t.Fatalf("the pull request's row is not clickable: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("在 Gitea 打开") {
+		t.Fatalf("the row did not open the request's panel; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("拉取请求的检查"); err != nil {
+		t.Fatalf("no checks pill: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("ci / test") {
+		t.Fatalf("the checks did not open; texts: %v", tt.Texts())
+	}
 }

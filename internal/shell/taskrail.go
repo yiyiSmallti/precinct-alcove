@@ -185,11 +185,7 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	t := c.Theme()
 	ch := changesIn(tk.session.Entries)
 	dir := taskDir(v, tk)
-	railHead(c, pal, changeTitle(tk), func() {
-		if len(ch.files) > 0 {
-			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
-		}
-	})
+	s.changeRows(c, pal, v, tk, ch)
 	if len(ch.files) == 0 {
 		ui.Text(c, "还没有改动").FontSize(12).TextColor(pal.subtle).Padding(2, 0)
 	}
@@ -222,6 +218,100 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		s.allChangesRow(c, pal, v, tk, ch)
 	}
 	railLink(c, pal, "浏览全部文件", func() { s.sideOf(v).treeOn = true })
+}
+
+// changeRows is the 改动 area's list of rows, as the desktop client's
+// 更改 has it: the worktree, and the pull request when the task has one.
+// Rows have no frame: a hover lights them, a click opens what they name.
+func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
+	t := c.Theme()
+	// The worktree: what the changes are in, and how many lines.
+	tree := ui.Row(c).Key("chg-tree").Height(32).Gap(8).Padding(0, 6).AlignItems(ui.Center).Radius(6).
+		Cursor(ui.CursorPointer).Focusable().Label("工作树 " + worktreeName(tk)).Transition(fade)
+	if tree.Hovered() {
+		tree.Background(pal.hover)
+	}
+	tree.Children(func() {
+		ui.Text(c, "±").FontSize(14).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, worktreeName(tk)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if len(ch.files) > 0 {
+			changeStat(c, pal, pal.content, ch.added, ch.removed)
+		}
+	})
+	if tree.Clicked() {
+		s.openKind(v, tk, tabChanges)
+	}
+
+	pr := tk.pr.pr
+	if pr == nil {
+		return
+	}
+	m, word := prPill(pr)
+	row := ui.Row(c).Key("chg-pr").Height(44).Gap(9).Padding(0, 6).AlignItems(ui.Center).Radius(6).
+		Cursor(ui.CursorPointer).Focusable().Label(pr.Title).Transition(fade)
+	if row.Hovered() {
+		row.Background(pal.hover)
+	}
+	row.Children(func() {
+		// The request's own color says how it stands.
+		ui.Icon(c, icBranch).Size(15, 15).TextColor(markColor(c, pal, m)).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, pr.Title).FontSize(12.5).SingleLine().Ellipsis("…")
+			ui.Text(c, prWhere(pr)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+		})
+		ui.Box(c).Size(6, 6).Radius(3).Background(markColor(c, pal, m)).Shrink(0).Tooltip(word)
+		more := iconButton(c, pal, icMore, "拉取请求的更多操作", false).Size(22, 22)
+		more.PopoverMenuButton(func(mu *ui.Menu) {
+			if mu.Item("在浏览器打开").Chosen() && pr.URL != "" {
+				go openURL(pr.URL)
+			}
+			if mu.Item("复制链接").Chosen() && s.CopyText != nil && pr.URL != "" {
+				s.CopyText(pr.URL)
+			}
+			if mu.Item("刷新").Chosen() {
+				tk.pr.at = time.Time{}
+			}
+		})
+	})
+	if row.Clicked() {
+		tk.prPanel = !tk.prPanel
+	}
+	if tk.prPanel {
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 0)
+		s.railPR(c, pal, tk)
+	}
+}
+
+// worktreeName is the task's worktree, or the workspace when it has none.
+func worktreeName(tk *taskView) string {
+	if tk != nil && tk.meta.Worktree != nil {
+		if tk.meta.Worktree.Name != "" {
+			return tk.meta.Worktree.Name
+		}
+		return tk.meta.Worktree.Branch
+	}
+	return "工作区"
+}
+
+// prWhere is a pull request's place, as its row's second line reads it:
+// 仓库 #7.
+func prWhere(pr *forge.PR) string {
+	repo := ""
+	u := strings.TrimPrefix(strings.TrimPrefix(pr.URL, "https://"), "http://")
+	if i := strings.Index(u, "/"); i >= 0 {
+		path := u[i+1:]
+		for _, sep := range []string{"/pulls/", "/pull/", "/-/"} {
+			if j := strings.Index(path, sep); j >= 0 {
+				path = path[:j]
+				break
+			}
+		}
+		repo = path
+	}
+	if repo == "" {
+		return fmt.Sprintf("#%d", pr.Number)
+	}
+	return fmt.Sprintf("%s #%d", repo, pr.Number)
 }
 
 // changeTitle is the 改动 list's title: the task's worktree when it has one,

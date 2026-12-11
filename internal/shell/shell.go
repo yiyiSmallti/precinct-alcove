@@ -188,6 +188,8 @@ type taskView struct {
 	prOpen bool
 	// prChip opens the title bar's pull-request chip's panel.
 	prChip bool
+	// prPanel opens the pull request under its row in the 改动 list.
+	prPanel bool
 	// stepAt is when each running tool call started, by its entry key, for
 	// the rail's 后台.
 	stepAt map[string]time.Time
