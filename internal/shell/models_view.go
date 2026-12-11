@@ -197,7 +197,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 	def := s.defaultCred()
 	p, _ := credentials.ProviderOf(cr.Provider)
 	pick := s.picks[cr.ID]
-	ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, cr.Label).FontSize(13).FontWeight(600).SingleLine()
@@ -231,7 +231,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 		cfgKey := "mcfg:" + cr.ID + "/" + model
 		cfgOpen := s.isSectionOpen(cfgKey, false)
 		ui.Column(c).Key("m:"+model).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Row(c).Padding(9, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Row(c).Width(14).Shrink(0).Justify(ui.Center).Children(func() {
 					if current {
 						ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
@@ -282,15 +282,15 @@ func (s *Shell) modelTuningDrawer(c *ui.Context, pal *palette, cr credentials.Cr
 	case reported:
 		source = "来自服务商上报"
 	}
-	ui.Column(c).Padding(8, 16, 12, 40).Gap(10).Background(pal.code.Alpha(0.55)).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Padding(8, 16, 12, 40).Gap(8).Background(pal.code.Alpha(0.55)).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "上下文上限").FontSize(12).TextColor(t.TextMuted).Width(78).Shrink(0)
 			s.contextSelect(c, cr, m)
 		})
-		ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "思考强度").FontSize(12).TextColor(t.TextMuted).Width(78).Shrink(0).Padding(4, 0, 0)
-			ui.Column(c).Gap(6).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(6).Wrap().Children(func() {
+			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+				ui.Row(c).Gap(4).Wrap().Children(func() {
 					for _, lv := range catalog.Efforts {
 						on := m.Supports(lv)
 						if pickChip(c, pal, effortName(lv), on) {
@@ -369,11 +369,11 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 	f := &s.form
 	defOpen := len(s.creds) == 0 || f.open
 	s.collapsibleGroup(c, pal, "model:add", "添加服务", "国内 / 国际 / 自定义网关", defOpen, func() {
-		ui.Column(c).Padding(12, 16, 14).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Padding(12, 16, 12).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			for _, g := range providerGroups {
-				ui.Row(c).Key(g.title).Gap(10).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, g.title).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(5, 0, 0)
-					ui.Row(c).Gap(6).Wrap().Grow(1).MinWidth(0).Children(func() {
+				ui.Row(c).Key(g.title).Gap(8).AlignItems(ui.Start).Children(func() {
+					ui.Text(c, g.title).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(4, 0, 0)
+					ui.Row(c).Gap(4).Wrap().Grow(1).MinWidth(0).Children(func() {
 						for _, id := range g.ids {
 							p, ok := credentials.ProviderOf(id)
 							if !ok {
@@ -394,7 +394,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 			}
 			if !f.open && s.prefs.addedCred != "" {
 				if label := s.credLabel(s.prefs.addedCred); label != "" {
-					ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, icCheck).Size(14, 14).TextColor(pal.done)
 						ui.Text(c, "已连接「"+label+"」").FontSize(12.5).TextColor(pal.done)
 					})
@@ -506,7 +506,7 @@ func (f *credForm) missing(custom bool) []string {
 // when it gives one, and any model name typed in.
 func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credential, m *modelPick) {
 	t := c.Theme()
-	ui.Column(c).Padding(12, 16, 14).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Padding(12, 16, 12).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			status, col := fmt.Sprintf("已选 %d 个", len(m.picked)), t.TextMuted
 			switch {
@@ -557,7 +557,7 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 		if len(shown) > most {
 			more, shown = len(shown)-most, shown[:most]
 		}
-		ui.Row(c).Gap(6).Wrap().Children(func() {
+		ui.Row(c).Gap(4).Wrap().Children(func() {
 			for _, id := range shown {
 				if pickChip(c, pal, id, m.has(id)) {
 					m.toggle(id)
@@ -654,7 +654,7 @@ func (s *Shell) compactionRows(c *ui.Context, pal *palette) {
 // menuChip is a small menu button showing text.
 func menuChip(c *ui.Context, pal *palette, text, label string) ui.Element {
 	t := c.Theme()
-	chip := ui.Row(c).Key("chip:"+label).Height(22).Padding(0, 4, 0, 6).Gap(2).AlignItems(ui.Center).Radius(6).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
+	chip := ui.Row(c).Key("chip:"+label).Height(22).Padding(0, 4, 0, 4).Gap(2).AlignItems(ui.Center).Radius(6).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
 	if chip.Hovered() {
 		chip.Background(pal.hover)
 	}
@@ -693,17 +693,17 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			s.ctxMenu = !s.ctxMenu
 		}
 		ui.PopoverBase(c, m, &s.ctxMenu, func(panel ui.Element) {
-			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(280).Padding(12, 14))
-			contextPanel(c, pal, used, limit, u, s.settings.Compaction)
+			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(4, 0, 0, 0).Width(280).Padding(12, 12))
+			s.contextPanel(c, pal, v, tk, used, limit, u, s.settings.Compaction)
 		})
 	}
 	// The executor picker is the user's in every workspace, org ones
 	// included (ADR 0008 决定 8); the org rules apply at launch.
 	s.runtimeControl(c, pal, v, tk)
 	if def == nil {
-		if used > 0 {
-			meter(0)
-		}
+		// An org's workspace runs with what the org gives it: no model to
+		// pick here, but the ring still says how full the context is.
+		meter(0)
 		return
 	}
 	m, limit := s.runModel(*def)
@@ -713,7 +713,7 @@ func (s *Shell) runControls(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	}
 	running := tk != nil && tk.session.Running()
 	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).Width(312).Padding(6))
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(4, 0, 0, 0).Width(312).Padding(4))
 		s.runPanel(c, pal, *def, m, used, limit, running)
 
 	})
@@ -795,11 +795,7 @@ func (s *Shell) runtimeControl(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			}
 		}
 		mn.Separator()
-		if mn.Item("运行时设置…").Chosen() {
-			s.page, s.prefs.tab = PageSettings, tabAgents
-			s.setSectionOpen("agents:runtimes", true)
-		}
-		if !s.isRemote() && mn.Item("管理 Agent…").Chosen() {
+		if mn.Item("Agent 与运行时设置…").Chosen() {
 			s.page, s.prefs.tab = PageSettings, tabAgents
 		}
 	})
@@ -820,7 +816,7 @@ func (s *Shell) worktreeChip(c *ui.Context, pal *palette, v *wsView) {
 	}
 	t := c.Theme()
 	on := v.draftWorktree && v.wtReason == ""
-	wt := footChip(c, pal, "wt-pick", "独立副本", on).Padding(0, 8, 0, 9).Shrink(0)
+	wt := footChip(c, pal, "wt-pick", "独立副本", on).Padding(0, 8, 0, 8).Shrink(0)
 	if v.wtReason != "" {
 		wt.Tooltip("不能用独立副本：" + v.wtReason)
 	} else {
@@ -884,7 +880,7 @@ func (s *Shell) runEffort(credID string, m catalog.Model) string {
 // with the effort's name; a click opens the run panel.
 func (s *Shell) runChip(c *ui.Context, pal *palette, credID string, m catalog.Model) ui.Element {
 	t := c.Theme()
-	chip := footChip(c, pal, "run", "模型与思考强度", s.runMenu).Gap(6).Padding(0, 7, 0, 10)
+	chip := footChip(c, pal, "run", "模型与思考强度", s.runMenu).Gap(4).Padding(0, 8, 0, 8)
 	chip.MinWidth(0).Shrink(1)
 	chip.Children(func() {
 		ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0)
@@ -919,19 +915,19 @@ func (s *Shell) runChip(c *ui.Context, pal *palette, credID string, m catalog.Mo
 func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential, m catalog.Model, used, limit int, running bool) {
 	t := c.Theme()
 	heading := func(text string) {
-		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(6, 8, 2)
+		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(4, 8, 2)
 	}
-	rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(6, 4) }
+	rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4) }
 
 	heading("模型")
 	if running {
-		ui.Text(c, "这一轮还在跑：换了模型从下一轮起生效。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 8, 6)
+		ui.Text(c, "这一轮还在跑：换了模型从下一轮起生效。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 8, 4)
 	}
 	ui.Column(c).Gap(1).MaxHeight(240).Children(func() {
 		ui.Scroll(c).Children(func() {
 			for _, cr := range s.creds {
 				if len(s.creds) > 1 {
-					ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(6, 8, 2).SingleLine()
+					ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(4, 8, 2).SingleLine()
 				}
 				for _, model := range credentials.EnabledModels(cr) {
 					on := cr.ID == def.ID && model == m.ID
@@ -957,7 +953,7 @@ func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential
 
 	stops := effortStops(m)
 	cur := indexOf(stops, s.runEffort(def.ID, m))
-	ui.Column(c).Padding(2, 8, 6).Gap(6).Children(func() {
+	ui.Column(c).Padding(2, 8, 4).Gap(4).Children(func() {
 		if len(m.Efforts) == 0 {
 			ui.Text(c, "思考强度").FontSize(12.5).FontWeight(600)
 			ui.Text(c, "这个模型不能调思考强度，按服务商默认运行。").FontSize(12).TextColor(pal.subtle)
@@ -967,7 +963,7 @@ func (s *Shell) runPanel(c *ui.Context, pal *palette, def credentials.Credential
 	})
 	rule()
 
-	ui.Column(c).Padding(2, 8, 4).Gap(7).Children(func() {
+	ui.Column(c).Padding(2, 8, 4).Gap(8).Children(func() {
 		cp := s.settings.Compaction
 		ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
 			ui.Text(c, "上下文").FontSize(12.5).FontWeight(600).Grow(1)
@@ -1037,19 +1033,20 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 			tip += fmt.Sprintf("，用到 %d%% 时自动压缩", threshold(cp))
 		}
 	}
-	row := chipButton(c, pal, "ctx", tip, false).Tooltip(tip)
-	row.Gap(6)
+	row := chipButton(c, pal, "ctx", "上下文", false).Tooltip(tip)
+	row.Label("上下文")
+	row.Gap(4)
 	row.Children(func() {
-		if limit == 0 {
-			ui.Text(c, "上下文 "+tokens(used)).FontSize(12).TextColor(t.TextMuted)
-			return
-		}
+		// The ring is drawn whatever the model is known: with no limit it
+		// stays empty and the share reads 0%.
 		col := contextColor(c, pal, frac, cp)
 		f := float32(frac)
+		// The ring is the share taken, as the mockup's: a conic gradient
+		// masked to a ring by its border.
 		ui.Box(c).Size(14, 14).Radius(7).BorderWidth(2).Shrink(0).BorderConicGradient(ui.ConicGradient{Stops: []ui.GradientStop{
 			{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
 		}})
-		ui.Text(c, fmt.Sprintf("上下文 %.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 	})
 	return row
 }
@@ -1057,7 +1054,7 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 // contextPanel says what a task's context holds: how much of the limit is
 // taken and left, when it is compacted, and how the latest request split
 // between the cache and new input. limit 0 is a model not known.
-func contextPanel(c *ui.Context, pal *palette, used, limit int, u events.Usage, cp app.Compaction) {
+func (s *Shell) contextPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, used, limit int, u events.Usage, cp app.Compaction) {
 	t := c.Theme()
 	line := func(label, value string) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1094,6 +1091,17 @@ func contextPanel(c *ui.Context, pal *palette, used, limit int, u events.Usage, 
 				}
 			}
 		}
+		// Where the task runs, and how far it has got: the facts the right
+		// column's 上下文 tab used to carry.
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(2, 0)
+		line("工作目录", shortDir(taskDir(v, tk)))
+		device := s.localDeviceName()
+		if s.isRemote() {
+			device = s.remote.activeName
+		}
+		line("设备", device)
+		line("执行者", s.executorName(tk))
+		line("步数", fmt.Sprintf("%d 步", stepsOf(tk)))
 		// Tasks saved before usage was kept have none until their next request.
 		if u != (events.Usage{}) {
 			ui.Box(c).Height(1).Background(pal.hairline).Margin(2, 0)

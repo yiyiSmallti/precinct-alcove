@@ -15,6 +15,8 @@ enum Route: Hashable {
     /// A new conversation with an agent (its runtime kind, "" the
     /// desktop's default), in a project (nil: the default folder).
     case newChat(kind: String, workspace: String?)
+    /// A conversation's changes, to read and comment on.
+    case review(OpenConversation)
 }
 
 /// Connection trouble with the desktop being looked at, and how to fix it.
@@ -237,29 +239,87 @@ struct ApprovalCard: View {
 struct QuestionCard: View {
     @Environment(AppModel.self) private var model
     var question: PendingQuestion
+    /// Its project, for lists that gather questions from everywhere.
+    var showPlace = true
     var open: () -> Void
+    @State private var busy: String?
 
     var body: some View {
+        let first = question.request.questions.first
+        let quick = quickOptions
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Diamond().fill(Pc.wait).frame(width: 8, height: 8).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
                 Text("等你回答").font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
-                Text(model.workspace(question.workspaceId)?.name ?? "").font(.caption).foregroundStyle(Pc.ink3).lineLimit(1)
+                if showPlace {
+                    Text(model.workspace(question.workspaceId)?.name ?? "").font(.caption).foregroundStyle(Pc.ink3).lineLimit(1)
+                }
                 Spacer()
             }
-            Text(question.request.questions.first?.question ?? "")
+            Text(first?.question ?? "")
                 .font(.subheadline).foregroundStyle(Pc.ink).lineLimit(4)
             if question.request.questions.count > 1 {
                 Text("共 \(question.request.questions.count) 个问题").font(.footnote).foregroundStyle(Pc.ink3)
             }
-            Button("回答", action: open)
-                .buttonStyle(.pc(.primary, .medium))
-                .disabled(!model.online || model.readOnly)
+            if let quick, let q = first {
+                // One question, one pick: each option answers it with a
+                // tap; anything else is written on the form.
+                VStack(spacing: 6) {
+                    ForEach(quick, id: \.label) { opt in
+                        Button { pick(q, opt.label) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(opt.label).font(.callout.weight(.medium)).foregroundStyle(Pc.ink)
+                                    if let d = opt.description, !d.isEmpty {
+                                        Text(d).font(.caption).foregroundStyle(Pc.ink3).lineLimit(2)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                if busy == opt.label { Spinner(size: 14) }
+                            }
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .background(Pc.paper, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                        }
+                        .buttonStyle(CardPress())
+                        .accessibilityIdentifier("question-option")
+                    }
+                    Button("其他回答…", action: open)
+                        .buttonStyle(.pc(.quiet))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(busy != nil || !model.online || model.readOnly)
+            } else {
+                Button("回答", action: open)
+                    .buttonStyle(.pc(.primary, .medium))
+                    .disabled(!model.online || model.readOnly)
+            }
         }
         .padding(16)
         .background {
             RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous).fill(Pc.paper)
             RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous).fill(Pc.tint(Pc.wait))
+        }
+    }
+
+    /// The options to tap when the question is one plain pick: not several
+    /// questions, not a multiple choice, no plan or detail to read first.
+    private var quickOptions: [QuestionOption]? {
+        guard question.request.questions.count == 1, let q = question.request.questions.first,
+              q.multiSelect != true, (q.detail ?? "").isEmpty,
+              let opts = q.options, !opts.isEmpty, opts.count <= 4 else { return nil }
+        return opts
+    }
+
+    private func pick(_ q: Question, _ label: String) {
+        busy = label
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Task {
+            _ = await model.answer(question, [QuestionAnswer(id: q.id, selected: [label], custom: nil)])
+            busy = nil
         }
     }
 }
@@ -444,12 +504,12 @@ struct PanelTaskCard: View {
     }
 }
 
-/// A task's changes on the desktop, line by line: tap a line, tap another
-/// in the same file to take the range, write what to change; the comments
-/// gather and 发给 agent sends them as one message (ADR 0018, 0019).
-struct ReviewSheet: View {
+/// A task's changes on the desktop, line by line, as a page of the
+/// conversation's stack: tap a line, tap another in the same file to take
+/// the range, write what to change; the comments gather and the button in
+/// the top bar sends them to the agent as one message (ADR 0018, 0019).
+struct ReviewPage: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     var workspace: String
     var task: String
     @State private var diff: TaskDiff?
@@ -459,88 +519,226 @@ struct ReviewSheet: View {
     @State private var pick: (file: String, from: Int, to: Int)?
     @State private var text = ""
     @State private var sending = false
+    @FocusState private var writing: Bool
 
-    private struct Row: Identifiable { var id: Int; var text: String; var number: Int }
+    struct Row: Identifiable { var id: Int; var text: String; var number: Int }
 
-    private var allComments: [ReviewComment] { comments + drafts }
     private var files: [DiffFile] { diff?.files ?? [] }
+    /// Written here, or on the desktop and not sent yet.
+    private var unsent: Int { drafts.count + comments.filter { $0.sentAt == nil }.count }
 
-    private func fileSection(_ f: DiffFile) -> some View {
-        let path = f.path
-        let lines: [Row] = rows(f.text ?? "")
-        return Section(path) {
-            ForEach(lines) { (r: Row) in
-                lineView(path, r)
+    private var agent: String {
+        model.task(workspace, task).map { model.agentTitle(workspace, $0) } ?? model.agentName
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                if let error {
+                    Banner(tone: .failed, text: "读取改动失败", detail: error) {}
+                } else if diff == nil {
+                    Spinner(size: 22).frame(maxWidth: .infinity).padding(.top, 60)
+                } else if files.isEmpty {
+                    EmptyHint(icon: "checkmark.circle", text: "这个会话还没有改动文件")
+                } else {
+                    Text(model.readOnly ? "这部手机只读，只能看改动" : "点一行写评论；再点同一文件的另一行，选中一段")
+                        .font(.footnote).foregroundStyle(Pc.ink3)
+                    if !comments.isEmpty || !drafts.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(comments) { commentRow($0, removable: false) }
+                            ForEach(drafts) { commentRow($0, removable: true) }
+                        }
+                    }
+                    ForEach(files, id: \.path) { fileCard($0) }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Pc.paper.ignoresSafeArea())
+        .navigationTitle("改动")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            if unsent > 0, !model.readOnly {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(sending ? "发送中…" : "发给 \(agent)（\(unsent)）") { send() }
+                        .disabled(sending || !model.online)
+                        .accessibilityIdentifier("review-send")
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let p = pick { commentBar(p) }
+        }
+        .animation(.snappy(duration: 0.2), value: pick?.from)
+        .task {
+            do { (diff, comments) = try await model.diff(workspace: workspace, task: task) } catch { self.error = "\(error)" }
+        }
+    }
+
+    private func fileCard(_ f: DiffFile) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.text").font(.caption).foregroundStyle(Pc.ink3)
+                Text(f.path).font(.pcMonoSmall.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1).truncationMode(.head)
+                Spacer(minLength: 4)
+                if f.added > 0 { Text("+\(f.added)").font(.caption.monospacedDigit()).foregroundStyle(Pc.done) }
+                if f.removed > 0 { Text("−\(f.removed)").font(.caption.monospacedDigit()).foregroundStyle(Pc.danger) }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
+            if f.binary == true || f.tooBig == true {
+                Text(f.binary == true ? "二进制文件，不显示内容" : "改动太大，请在电脑上查看")
+                    .font(.footnote).foregroundStyle(Pc.ink3).padding(12)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Self.rows(f.text ?? "")) { r in lineView(f.path, r) }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func lineView(_ path: String, _ r: Row) -> some View {
+        let t = r.text
+        let hunk = t.hasPrefix("@@")
+        let meta = t.hasPrefix("+++") || t.hasPrefix("---") || t.hasPrefix("diff ") || t.hasPrefix("index ")
+        if meta {
+            EmptyView()
+        } else {
+            let add = t.hasPrefix("+"), del = t.hasPrefix("-")
+            let on = picked(path, r.number)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(r.number > 0 ? "\(r.number)" : "")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Pc.ink3)
+                    .frame(width: 30, alignment: .trailing)
+                Text(hunk ? t : (add ? "+" : del ? "−" : " "))
+                    .font(.pcMonoSmall)
+                    .foregroundStyle(add ? Pc.done : del ? Pc.danger : Pc.ink3)
+                    .frame(width: hunk ? nil : 10, alignment: .leading)
+                    .lineLimit(hunk ? 1 : nil)
+                if !hunk {
+                    Text(t.isEmpty ? " " : String(t.dropFirst()))
+                        .font(.pcMonoSmall)
+                        .foregroundStyle(del ? Pc.ink2 : Pc.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.trailing, 10)
+            .padding(.vertical, hunk ? 5 : 1.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Rectangle().fill(on ? Pc.wait.opacity(0.18) : add ? Pc.done.opacity(0.10) : del ? Pc.danger.opacity(0.08) : hunk ? Pc.btn : Color.clear))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard r.number > 0, !model.readOnly else { return }
+                UISelectionFeedbackGenerator().selectionChanged()
+                tap(path, r.number)
             }
         }
     }
 
-    private func lineView(_ path: String, _ r: Row) -> some View {
-        return Text(r.text)
-            .font(.pcMono)
-            .foregroundStyle(color(r.text))
-            .listRowBackground(Group { if picked(path, r.number) { Rectangle().fill(Pc.tint(Pc.wait)) } else { Color.clear } })
-            .onTapGesture { if r.number > 0 { tap(path, r.number) } }
+    private func commentRow(_ c: ReviewComment, removable: Bool) -> some View {
+        let draft = c.sentAt == nil
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: draft ? "text.bubble" : "checkmark.bubble")
+                .font(.system(size: 14)).foregroundStyle(draft ? Pc.accent : Pc.ink3)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(location(c)).font(.pcMonoSmall).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.head)
+                    Text(draft ? "待发送" : "已发出").font(.caption2).foregroundStyle(draft ? Pc.accent : Pc.ink3)
+                }
+                Text(c.text).font(.subheadline).foregroundStyle(Pc.ink).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if removable {
+                Button {
+                    drafts.removeAll { $0.id == c.id }
+                } label: {
+                    Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(Pc.ink3)
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删掉这条评论")
+            }
+        }
+        .padding(12)
+        .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
+    }
+
+    /// Writing on the lines picked: where, the text, add or let go.
+    private func commentBar(_ p: (file: String, from: Int, to: Int)) -> some View {
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(p.from == p.to ? "评论第 \(p.from) 行" : "评论第 \(p.from)–\(p.to) 行")
+                    .font(.caption.weight(.medium)).foregroundStyle(Pc.ink2)
+                Text((p.file as NSString).lastPathComponent).font(.caption.monospaced()).foregroundStyle(Pc.ink3).lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    pick = nil
+                    text = ""
+                    writing = false
+                } label: {
+                    Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(Pc.ink3)
+                        .frame(width: 26, height: 26).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("取消评论")
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("要怎么改…", text: $text, axis: .vertical)
+                    .lineLimit(1...5)
+                    .focused($writing)
+                    .padding(.vertical, 7)
+                    .accessibilityIdentifier("review-comment")
+                Button { add() } label: {
+                    Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(empty ? Pc.ink3 : Pc.onAccent)
+                        .frame(width: 34, height: 34)
+                        .background(empty ? Pc.btn : Pc.accent, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(empty)
+                .accessibilityLabel("添加评论")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Pc.raised)
+                .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Pc.line, lineWidth: 1 / UIScreen.main.scale)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .onAppear { writing = true }
     }
 
     private func location(_ c: ReviewComment) -> String {
         c.to == c.from ? "\(c.file):\(c.from)" : "\(c.file):\(c.from)-\(c.to)"
     }
 
-    private func color(_ text: String) -> Color {
-        if text.hasPrefix("+") { return Pc.done }
-        return text.hasPrefix("-") ? Pc.ink3 : Pc.ink2
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let error { Text(error).foregroundStyle(Pc.ink2) }
-                if !allComments.isEmpty {
-                    Section("评审") {
-                        ForEach(allComments) { c in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(location(c)).font(.pcMono).foregroundStyle(Pc.ink3)
-                                Text(c.text).font(.footnote)
-                                if c.sentAt != nil { Text("已发出").font(.caption2).foregroundStyle(Pc.ink3) }
-                            }
-                        }
-                    }
-                }
-                ForEach(files, id: \.path) { f in
-                    fileSection(f)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if let p = pick {
-                    HStack {
-                        TextField("评论 \(p.file):\(p.from)", text: $text, axis: .vertical)
-                        Button("添加") { add() }.disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    .padding(12)
-                    .background(Pc.paper)
-                }
-            }
-            .navigationTitle("改动")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(sending ? "发送中…" : "发给 agent") { send() }
-                        .disabled(sending || model.readOnly || !allComments.contains { $0.sentAt == nil })
-                }
-            }
-            .task {
-                do { (diff, comments) = try await model.diff(workspace: workspace, task: task) } catch { self.error = "\(error)" }
-            }
-        }
-    }
-
     /// The diff's lines with their numbers: the new file's, a removed line the old one's, 0 for headers.
-    private func rows(_ text: String) -> [Row] {
+    static func rows(_ text: String) -> [Row] {
         var out: [Row] = []
         var old = 0, new = 0
-        for (i, l) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        // The newline that ends the diff is not a line of it.
+        if lines.count > 1, lines.last?.isEmpty == true { lines.removeLast() }
+        for (i, l) in lines.enumerated() {
             let s = String(l)
             if s.hasPrefix("@@") {
                 let f = s.split(separator: " ")
@@ -577,11 +775,12 @@ struct ReviewSheet: View {
 
     private func add() {
         guard let p = pick, let f = diff?.files?.first(where: { $0.path == p.file }) else { return }
-        let lines = rows(f.text ?? "").filter { $0.number >= p.from && $0.number <= p.to }.map(\.text)
+        let lines = Self.rows(f.text ?? "").filter { $0.number >= p.from && $0.number <= p.to }.map(\.text)
         drafts.append(ReviewComment(id: UUID().uuidString, file: p.file, from: p.from, to: p.to, lines: lines,
                                     text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
         pick = nil
         text = ""
+        writing = false
     }
 
     private func send() {
@@ -593,5 +792,20 @@ struct ReviewSheet: View {
             }
             sending = false
         }
+    }
+}
+
+/// A quiet line in the middle of an empty page.
+private struct EmptyHint: View {
+    var icon: String
+    var text: String
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Pc.ink3)
+            Text(text).font(.footnote).foregroundStyle(Pc.ink3)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
     }
 }

@@ -33,12 +33,6 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 			s.taskView(c, pal, v, tk)
 		}
 	})
-	switch {
-	case v.browsing:
-		s.browserPane(c, pal, v)
-	case v.filePreview != nil:
-		s.filePreviewPane(c, pal, v)
-	}
 }
 
 // topBar is a page's title bar on the sheet: 52 DIPs, draggable where the
@@ -60,9 +54,9 @@ func titleBar(c *ui.Context, pal *palette, head, meta, end func()) {
 		r.DragWindow()
 	}
 	r.Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(head)
-			ui.Row(c).Gap(7).AlignItems(ui.Center).MinWidth(0).Children(meta)
+		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(head)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(meta)
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(end)
 	})
@@ -113,14 +107,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	topBar(c, pal, func() {
 		ui.Text(c, taskTitle(tk)).FontSize(15).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Spacer(c)
-		if agents := subagents(tk); len(agents) > 0 && !s.fengongInline(c, v, tk) {
-			// The rail has no room beside the conversation here: its count on
-			// the title bar opens it over the page.
-			s.fengongButton(c, pal, v, tk, agents)
-		}
+		s.prChip(c, pal, v, tk)
 		s.filesChip(c, pal, v, tk, ch)
-		s.homePanelToggle(c, pal, v)
-		s.browserToggle(c, pal, v)
+		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多操作", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
 			if tk.isTerminal() && s.showsHost() {
@@ -176,7 +165,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		scrollFading(c, pal, &tk.scroll, func() {
 			ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(700).MaxWidthPercent(100).Gap(18).Children(func() {
+				ui.Column(c).Width(700).MaxWidthPercent(100).Gap(16).Children(func() {
 					if len(sess.Entries) == 0 && !running {
 						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
 						if tk.legacy {
@@ -199,8 +188,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				})
 			})
 		})
-		ui.Column(c).Padding(0, 32, 18).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(10).Children(func() {
+		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
 				if readOnly {
 					s.legacyTaskNotice(c, pal, v)
 					s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
@@ -243,35 +232,52 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			})
 		})
 	}
-	// The 分工 rail beside it while it started subagents, else the panel of its
-	// pull request and the files it works in: a terminal session's the resident
-	// host runs here, or a task's own.
-	s.taskSide(c, pal, v, tk, body)
+	// The right column beside it: a terminal session's the resident host
+	// runs here, or a task's own.
+	s.sideColumn(c, pal, v, tk, body)
 }
 
 // filesChip is the title bar's count of the files the task changed and of
-// the lines they gained and lost, while the rail that says more is folded
-// away: a click unfolds it.
+// the lines they gained and lost: a click opens the 改动 tab.
 func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
-	if len(ch.files) == 0 || s.homePanelShown(v) {
+	if len(ch.files) == 0 {
 		return
 	}
 	t := c.Theme()
 	chip := chipButton(c, pal, "files", "改动的文件", false)
-	chip.Tooltip("这个任务写入或修改的文件，和它们加了多少行、删了多少行；点开右栏看").Gap(6)
+	chip.Tooltip("这个任务写入或修改的文件，和它们加了多少行、删了多少行；点开右栏看").Gap(4)
 	chip.Children(func() {
 		ui.Icon(c, icPencil).Size(13, 13).TextColor(t.TextMuted)
 		changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 	})
 	if chip.Clicked() {
-		s.panels.folded = false
-		v.filePreview = nil
-		if v.browsing {
-			v.browsing = false
-			v.cancelPendingPreview()
-			s.paneChanged(v.ws.ID)
-		}
+		s.openKind(v, tk, tabChanges)
 	}
+}
+
+// prChip is the title bar's word on the task's pull request: how it stands,
+// and a click that opens it where it lives.
+func (s *Shell) prChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	pr := tk.pr.pr
+	if pr == nil {
+		return
+	}
+	m, word := prPill(pr)
+	chip := chipButton(c, pal, "pr", "拉取请求", tk.prChip).Gap(4)
+	chip.Tooltip(pr.Title)
+	chip.Children(func() {
+		stateMark(c, pal, m)
+		ui.Text(c, word).FontSize(12).SingleLine()
+	})
+	if chip.Clicked() {
+		tk.prChip = !tk.prChip
+	}
+	ui.PopoverBase(c, chip, &tk.prChip, func(panel ui.Element) {
+		// The pull request's panel, as the old 上下文 tab had it: what it is,
+		// how its checks stand, and the way to it.
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(340).Padding(12, 12))
+		s.railPR(c, pal, tk)
+	})
 }
 
 // allChangesRow is the list's way into the task's whole diff, over the
@@ -307,43 +313,56 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, fil
 			r.Background(pal.hover)
 		}
 		r.Children(func() {
-			mark, color := "改", t.Accent
-			if f.created {
-				mark, color = "新", pal.done
-			}
-			markTag(c, pal, color, mark)
-			ui.Text(c, relTo(dir, f.path)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			fileTypeIcon(c, pal, f.path, 13)
+			fileName(c, pal, f, relTo(dir, f.path)).FontSize(12.5).Grow(1)
+			fileTypeTag(c, pal, f.path)
 			changeStat(c, pal, pal.content, f.added, f.removed)
 			changeBar(c, pal, f)
-			if hot {
+			if hot && !f.deleted {
 				ui.Icon(c, icOpen).Size(13, 13).TextColor(t.TextMuted)
 			}
 		})
-		if r.Clicked() {
+		if r.Clicked() && !f.deleted {
 			s.openPath(v.ws.ID, abs)
 		}
 	}
+}
+
+// fileName is a changed file's name in the list: green for a file the task
+// made, struck through in red for one it removed, plain for one it edited.
+func fileName(c *ui.Context, pal *palette, f fileChange, name string) ui.Element {
+	t := c.Theme()
+	txt := ui.Text(c, name).Font(pal.mono).SingleLine().Ellipsis("…").MinWidth(0)
+	switch {
+	case f.deleted:
+		txt.TextColor(t.Danger).Strikethrough().DecorationColor(t.Danger).Tooltip("已删除")
+	case f.created:
+		txt.TextColor(pal.done).Tooltip("新文件")
+	}
+	return txt
 }
 
 // changeBar is a file's added and removed lines as one bar, the done tone
 // and danger in their share of it.
 func changeBar(c *ui.Context, pal *palette, f fileChange) {
 	const w float32 = 36
+	// design-value: 胶囊: 半径是高度的一半
+	const barR float32 = 1.5
 	total := f.added + f.removed
 	if total == 0 {
-		ui.Box(c).Width(w).Height(3).Radius(1.5).Background(pal.hairline).Shrink(0)
+		ui.Box(c).Width(w).Height(3).Radius(barR).Background(pal.hairline).Shrink(0)
 		return
 	}
 	if f.removed == 0 {
-		ui.Box(c).Size(w, 3).Radius(1.5).Background(pal.done).Shrink(0)
+		ui.Box(c).Size(w, 3).Radius(barR).Background(pal.done).Shrink(0)
 		return
 	}
 	if f.added == 0 {
-		ui.Box(c).Size(w, 3).Radius(1.5).Background(c.Theme().Danger).Shrink(0)
+		ui.Box(c).Size(w, 3).Radius(barR).Background(c.Theme().Danger).Shrink(0)
 		return
 	}
 	green := max(2, w*float32(f.added)/float32(total))
-	ui.Row(c).Size(w, 3).Radius(1.5).Clip().Gap(0).Shrink(0).Children(func() {
+	ui.Row(c).Size(w, 3).Radius(barR).Clip().Gap(0).Shrink(0).Children(func() {
 		ui.Box(c).Size(green, 3).Background(pal.done)
 		ui.Box(c).Grow(1).Height(3).Background(c.Theme().Danger)
 	})
@@ -356,7 +375,7 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		return
 	}
 	t := c.Theme()
-	ui.Column(c).Key("queue").Gap(6).Children(func() {
+	ui.Column(c).Key("queue").Gap(4).Children(func() {
 		for i, st := range tk.steering {
 			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 				markTag(c, pal, t.Accent, "即将插入")
@@ -371,7 +390,7 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		}
 		for _, q := range tk.queued {
 			q := q
-			ui.Row(c).Key("q:"+q.id).Gap(8).AlignItems(ui.Center).Padding(6, 8, 6, 12).Radius(radL).Border(1, pal.hairline).Background(pal.code).Children(func() {
+			ui.Row(c).Key("q:"+q.id).Gap(8).AlignItems(ui.Center).Padding(4, 8, 4, 12).Radius(radL).Border(1, pal.hairline).Background(pal.code).Children(func() {
 				tag(c, pal, "排队")
 				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if smallButton(c, btnGhost, "撤回编辑").Key("recall:" + q.id).Clicked() {
@@ -407,6 +426,9 @@ func (s *Shell) recallQueued(tk *taskView, input *string, id string) {
 }
 
 func singleLinePreview(s string) string {
+	if body, files := splitAttachments(s); len(files) > 0 {
+		s = fmt.Sprintf("%s（%d 个附件）", body, len(files))
+	}
 	return strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", " "), "\n", " "))
 }
 
@@ -420,18 +442,43 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 
 func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
 	disabled, unavailable := false, false
-	if tk == nil {
+	if _, toBot := s.draftBot(v); tk == nil && !toBot {
 		kind := s.settings.RuntimeFor("")
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}
 		unavailable = !s.isRuntimeReady(kind) && !strings.HasPrefix(kind, draftTerminal)
-	} else {
+	} else if tk != nil {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
 	s.fullConfirm(c, pal, v, tk)
-	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, send, immediate, stop, func() { s.runControls(c, pal, v, tk) }, disabled)
+	// Files waiting on the box go after the text of whatever it sends.
+	attach := func(next func(string)) func(string) {
+		if next == nil {
+			return nil
+		}
+		return func(text string) {
+			full, err := s.withAttachments(input, text)
+			if err != nil {
+				*input = text
+				if tk != nil {
+					tk.err = err.Error()
+				} else {
+					v.err = err.Error()
+				}
+				return
+			}
+			next(full)
+		}
+	}
+	messageBoxWithMode(c, pal, input, placeholder, lines, busy || unavailable, attach(send), attach(immediate), stop, func() {
+		s.attachControls(c, pal, input)
+		// A task handed to a bot runs as the bot sets it, not on these.
+		if _, toBot := s.draftBot(v); tk != nil || !toBot {
+			s.runControls(c, pal, v, tk)
+		}
+	}, disabled)
 }
 
 // messageBox is the rounded input with its send (and stop) button, shared
@@ -463,7 +510,8 @@ func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink,
 	} else if disabled {
 		bg, fg = pal.hover.Alpha(0.5), pal.subtle
 	}
-	b := ui.Row(c).Height(30).Padding(0, 11).Radius(15).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(tooltip).Shrink(0).Transition(fade)
+	// design-value: 胶囊: 半径是高度的一半
+	b := ui.Row(c).Height(30).Padding(0, 12).Radius(15).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(tooltip).Shrink(0).Transition(fade)
 	if !ink {
 		b.Border(1, pal.hairline)
 	}
@@ -490,7 +538,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 	t := c.Theme()
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away.
-	box := cardBox(c, pal, cardPlain).Key("message-box").Padding(10, 10, 10, 14).Gap(8).Transition(fade)
+	box := cardBox(c, pal, cardPlain).Key("message-box").Padding(8, 8, 8, 12).Gap(8).Transition(fade)
 	// Typing lights the box in the accent.
 	focused := box.FocusWithin()
 	if focused {
@@ -501,6 +549,8 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
 		// own Enter never reaches it.
+		// Files waiting to go are something to send, without words too.
+		files := len(composerAttach[input]) > 0
 		refocus := refocusInput == input
 		if refocus {
 			// Something put text in for the user (a command from the 「/」
@@ -521,7 +571,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 					return false
 				}
 				if immediate != nil && k.Mods == ui.Cmd {
-					if text := strings.TrimSpace(k.Text()); text != "" && !busy && !disabled {
+					if text := strings.TrimSpace(k.Text()); (text != "" || files) && !busy && !disabled {
 						k.SetText("")
 						immediate(text)
 						return true
@@ -531,17 +581,17 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 				if k.Mods != 0 {
 					return false
 				}
-				if text := strings.TrimSpace(k.Text()); text != "" && !busy && !disabled {
+				if text := strings.TrimSpace(k.Text()); (text != "" || files) && !busy && !disabled {
 					k.SetText("")
 					send(text)
 				}
 				return true
 			})
 		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			text := strings.TrimSpace(*input)
-			off := text == "" || busy || disabled
-			if text == "" && stop != nil {
+			off := (text == "" && !files) || busy || disabled
+			if text == "" && !files && stop != nil {
 				if roundButton(c, pal, icStop, "停止", false, false) {
 					stop()
 				}
@@ -571,12 +621,15 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		e := es[i]
 		if e.Kind == events.User {
 			turn = e.Key
-			ui.Column(c).Key(e.Key).Gap(6).Children(func() {
+			ui.Column(c).Key(e.Key).Gap(4).Children(func() {
 				s.entryThumbs(c, e)
-				if e.Text != "" {
+				text, files := splitAttachments(e.Text)
+				s.userAttachments(c, pal, v, files)
+				if text != "" {
 					ui.Row(c).Children(func() {
 						ui.Spacer(c)
-						ui.Text(c, e.Text).FontSize(14).LineHeight(1.5).Selectable().Padding(10, 15).Radius(18, 18, 6, 18).Background(pal.userMsg).MaxWidth(540)
+						// design-value: 气泡: 圆角按气泡的高度取, 末角留话尾
+						ui.Text(c, text).FontSize(14).LineHeight(1.5).Selectable().Padding(8, 16).Radius(14, 14, 6, 14).Background(pal.userMsg).MaxWidth(540)
 					})
 				}
 			})
@@ -647,15 +700,20 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		for _, r := range replies {
 			r := r
 			ui.Column(c).Key(r.Key).Children(func() {
+				md := s.replyMarkdown(pal, v, tk)
 				if r.Streaming {
-					markdown.Stream(c, r.Text, pal.md)
+					markdown.Stream(c, r.Text, md)
 				} else {
-					markdown.View(c, r.Text, pal.md)
+					markdown.View(c, r.Text, md)
 				}
 			})
 		}
 		if running && tk.liveHere() {
-			liveRow(c, pal, v, tk)
+			if len(steps) > 0 {
+				s.liveFold(c, pal, v, tk, steps, ch)
+			} else {
+				liveRow(c, pal, v, tk)
+			}
 		}
 	})
 }
@@ -690,7 +748,7 @@ func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 	label := strings.Join(parts, " · ")
 	key := "fold:" + steps[0].Key
 	open := tk.open[key]
-	row := ui.Row(c).Key(key).Height(26).Gap(6).Padding(0, 6).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key(key).Height(26).Gap(4).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
@@ -714,20 +772,15 @@ func (s *Shell) turnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 // turnSteps is a turn's work opened: each step in a word, the thinking as
 // it was written, and a click on a call opens what it printed.
 func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes) {
-	t := c.Theme()
-	ui.Column(c).Key("steps").Padding(0, 6, 2, 0).Children(func() {
+	ui.Column(c).Key("steps").Padding(0, 4, 2, 0).Children(func() {
 		ui.Column(c).Gap(1).Padding(2, 0, 2, 12).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 			for _, e := range steps {
 				e := e
 				switch e.Kind {
 				case events.Reasoning:
-					if txt := strings.TrimSpace(e.Text); txt != "" {
-						ui.Column(c).Key("think:"+e.Key).Padding(2, 6, 4).Children(func() {
-							ui.Text(c, txt).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable()
-						})
-					}
+					s.thinkingRow(c, pal, tk, e)
 				case events.Compaction:
-					ui.Text(c, "压缩了上下文").FontSize(12.5).TextColor(pal.subtle).Padding(2, 6)
+					ui.Text(c, "压缩了上下文").FontSize(12.5).TextColor(pal.subtle).Padding(2, 4)
 				default:
 					s.stepRow(c, pal, v, tk, e, ch)
 				}
@@ -747,14 +800,52 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	if brief == "" {
 		brief = toolVerb(e.ToolName)
 	}
-	row := ui.Row(c).Key(key).Height(24).Gap(8).Padding(0, 6).Radius(6).AlignItems(ui.Center).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	// A file the user attached is in Alcove's data: by its name.
+	if s.App != nil && mono && strings.HasPrefix(brief, filepath.Join(s.App.Layout.Root, "attachments")+string(filepath.Separator)) {
+		brief, mono = "附件 "+filepath.Base(brief), false
+	}
+	// A command shows itself in full on the line, after what the call says
+	// it does: each step says what it ran without being opened.
+	cmd := ""
+	if toolVerb(e.ToolName) == "运行命令" {
+		full := oneLine(firstString(e.Args, "command", "cmd"))
+		switch {
+		case full == "":
+		case mono:
+			brief = full // no description: the whole command, not its head
+		case full != brief:
+			cmd = full
+		}
+	}
+	row := ui.Row(c).Key(key).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
-		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+		target := float32(-90)
+		if open {
+			target = 0
+		}
+		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+		ic := ui.Icon(c, stepIcon(e.ToolName)).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		if e.IsError {
+			ic.TextColor(t.Danger)
+		}
+		if e.Busy() {
+			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
+		}
+		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").MinWidth(0)
+		if cmd == "" {
+			txt.Grow(1)
+		} else {
+			txt.Shrink(0).MaxWidth(260)
+		}
 		if mono {
 			txt.Font(pal.mono).FontSize(12)
+		}
+		if cmd != "" {
+			ui.Text(c, cmd).Font(pal.mono).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(cmd)
 		}
 		if st, ok := ch.steps[e.Key]; ok && !e.Streaming {
 			changeStat(c, pal, pal.content, st.added, st.removed)
@@ -764,7 +855,7 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		tk.open[key] = !open
 	}
 	if open {
-		ui.Column(c).Key("detail:"+e.Key).Padding(2, 6, 4, 6).Children(func() {
+		ui.Column(c).Key("detail:"+e.Key).Padding(2, 4, 4, 4).Children(func() {
 			s.stepDetail(c, pal, v, tk, e)
 		})
 	}
@@ -814,11 +905,97 @@ func tookWords(d time.Duration) string {
 // there instead.
 func (tk *taskView) liveHere() bool { return !tk.isTerminal() || tk.term == nil }
 
+// liveFold is a turn at work that has taken steps: the line of what is going
+// on now, which opens, like a finished turn's line, into the steps so far,
+// each command as it was run.
+func (s *Shell) liveFold(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes) {
+	t := c.Theme()
+	key := "fold:" + steps[0].Key
+	open := tk.open[key]
+	_, calls, _, _ := foldSummary(steps)
+	line := nowLine(v, tk, moodWorking)
+	if calls > 0 {
+		line += fmt.Sprintf(" · 已运行 %d 步", calls)
+	}
+	row := ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(line).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	if row.Hovered() {
+		row.Background(pal.hover)
+	}
+	row.Children(func() {
+		ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
+		ui.Text(c, line).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		target := float32(-90)
+		if open {
+			target = 0
+		}
+		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+	})
+	if row.Clicked() {
+		tk.open[key] = !open
+	}
+	if open {
+		s.turnSteps(c, pal, v, tk, steps, ch)
+	}
+}
+
+// thinkingRow is one stretch of the model's thinking among a turn's steps:
+// folded to its first words, as it is by default, or opened in full.
+func (s *Shell) thinkingRow(c *ui.Context, pal *palette, tk *taskView, e *events.Entry) {
+	txt := strings.TrimSpace(e.Text)
+	if txt == "" {
+		return
+	}
+	t := c.Theme()
+	key := "think:" + e.Key
+	open := tk.open[key]
+	label := "思考"
+	if e.Streaming {
+		label = "思考中"
+	}
+	ui.Column(c).Key(key).Children(func() {
+		row := ui.Row(c).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+		if row.Hovered() {
+			row.Background(pal.hover)
+		}
+		row.Children(func() {
+			arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+			target := float32(-90)
+			if open {
+				target = 0
+			}
+			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+			ui.Icon(c, icBulb).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
+			if !open {
+				ui.Text(c, oneLine(txt)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			}
+		})
+		if row.Clicked() {
+			tk.open[key] = !open
+		}
+		if open {
+			ui.Text(c, txt).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable().Padding(2, 4, 4, 24)
+		}
+	})
+}
+
+// replyMarkdown is how the task's replies are drawn: pictures they name by
+// a path in the task's folder (or anywhere, by an absolute one) show.
+func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.Options {
+	dir := taskDir(v, tk)
+	if tk.md == nil || tk.mdBase != pal.md || tk.mdDir != dir {
+		o := &markdown.Options{Theme: pal.md.Theme, Extensions: pal.md.Extensions, OnLink: pal.md.OnLink, LoadImage: markdown.FileImages(dir)}
+		tk.md, tk.mdBase, tk.mdDir = o, pal.md, dir
+	}
+	return tk.md
+}
+
 // liveRow is a turn at work as one line: what is going on now, under a
 // spinner, in the place its steps will stand once it is done.
 func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
-	ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
 		ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
 		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 	})
@@ -829,7 +1006,7 @@ func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 func noticeRow(c *ui.Context, pal *palette, e *events.Entry) {
 	t := c.Theme()
 	head, why := noticeParts(e.Text)
-	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 6).Children(func() {
+	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {
 		ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
 		if why != "" {
 			ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
@@ -853,13 +1030,13 @@ func (s *Shell) filesCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 		return
 	}
 	cardBox(c, pal, cardPlain).Key("files").Children(func() {
-		ui.Row(c).Padding(9, 12, 1).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(8, 12, 1).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icPencil).Size(13, 13).TextColor(pal.subtle).Shrink(0)
 			ui.Text(c, "改了的文件").FontSize(12.5).FontWeight(600).SingleLine().Shrink(0)
 			ui.Spacer(c)
 			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 		})
-		ui.Column(c).Padding(4, 6, 6).Children(func() {
+		ui.Column(c).Padding(4, 4, 4).Children(func() {
 			s.fileRows(c, pal, v, taskDir(v, tk), ch.files)
 		})
 	})
@@ -992,6 +1169,13 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 				codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)
 			}
 			failure()
+		case verb == "读取文件" && complete && !e.IsError && isImagePath(argPath(e.Args)):
+			// The model looked at a picture: so does the person.
+			abs := absIn(dir, argPath(e.Args))
+			s.pathLine(c, pal, v, dir, argPath(e.Args))
+			if img := s.thumbFile(abs); img != nil {
+				ui.Image(c, img).Fit(ui.Contain).MaxWidth(420).MaxHeight(320).Radius(8).Label(filepath.Base(abs))
+			}
 		case verb == "读取文件" && complete:
 			s.pathLine(c, pal, v, dir, argPath(e.Args))
 			if e.Result != "" {
@@ -1043,11 +1227,11 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 	if p == "" {
 		return
 	}
-	t := c.Theme()
 	abs := absIn(dir, p)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icFile).Size(13, 13).TextColor(t.TextMuted)
+		fileTypeIcon(c, pal, p, 13)
 		ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
+		fileTypeTag(c, pal, p)
 		if s.OpenPath != nil && smallButton(c, btnGhost, "打开").Clicked() {
 			s.openPath(v.ws.ID, abs)
 		}
@@ -1058,7 +1242,7 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 // the text, to color.
 func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 	var txt ui.Element
-	well(c, pal).Padding(10, 12).Children(func() {
+	well(c, pal).Padding(8, 12).Children(func() {
 		txt = ui.Text(c, text).FontSize(12).LineHeight(1.5).Selectable()
 		if mono {
 			txt.Font(pal.mono)
@@ -1080,7 +1264,7 @@ const (
 // in the code font: the newest at its bottom and what runs over the top
 // cut, so that the box keeps its height as the text comes in.
 func liveCodeBox(c *ui.Context, pal *palette, text string) {
-	well(c, pal).Padding(10, 12).Children(func() {
+	well(c, pal).Padding(8, 12).Children(func() {
 		ui.Column(c).Height(argH).Clip().Reverse().Children(func() {
 			ui.Text(c, text).FontSize(argFont).LineHeight(argLead).Font(pal.mono).Selectable()
 		})
@@ -1090,7 +1274,7 @@ func liveCodeBox(c *ui.Context, pal *palette, text string) {
 // terminal shows a command and what it printed, as a terminal would, in
 // one ink whether or not it failed.
 func terminal(c *ui.Context, pal *palette, cmd, out string) {
-	ui.Column(c).Padding(10, 14, 12).Gap(6).Radius(radL).Background(pal.term).Children(func() {
+	ui.Column(c).Padding(8, 12, 12).Gap(4).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)

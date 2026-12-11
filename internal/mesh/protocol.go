@@ -125,6 +125,14 @@ const (
 	// `/name` loads there.
 	MethodRuntimeCommands = "remote.runtime.commands"
 
+	// Remote Desktop (screen sharing + synced audio + mouse/keyboard control).
+	// Strictly direct/P2P only: relayed sessions are always rejected.
+	MethodScreenList     = "remote.screen.list"
+	MethodScreenStart    = "remote.screen.start"
+	MethodScreenStop     = "remote.screen.stop"
+	MethodScreenKeyframe = "remote.screen.keyframe"
+	MethodScreenInput    = "remote.screen.input"
+
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
 	NotifyRuntimeExit      = "remote.runtimeExit"
@@ -135,7 +143,21 @@ const (
 	NotifyStateChanged     = "remote.stateChanged"
 	NotifyTerminalUpdate   = "remote.terminal.update"
 	NotifyTerminalFrame    = "remote.terminal.frame"
+	NotifyScreenVideo      = "remote.screen.video"
+	NotifyScreenAudio      = "remote.screen.audio"
+	NotifyScreenState      = "remote.screen.state"
 )
+
+// IsDirectOnlyMethod reports whether method requires a direct or P2P-punched
+// transport and must never run over a relay.
+func IsDirectOnlyMethod(method string) bool {
+	switch method {
+	case MethodScreenList, MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput:
+		return true
+	default:
+		return false
+	}
+}
 
 // IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.
 func IsReadOnlyMethod(method string) bool {

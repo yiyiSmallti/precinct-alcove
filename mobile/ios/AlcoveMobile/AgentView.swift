@@ -169,7 +169,6 @@ private struct AgentThreadRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("agent-\(agent.kind)")
         .contextMenu {
-            if canStart { Button("新会话", systemImage: "square.and.pencil") { startNew() } }
             if !convs.isEmpty {
                 Button("全部会话（\(convs.count)）", systemImage: "clock.arrow.circlepath") { nav.push(.agent(agent.kind)) }
             }
@@ -230,7 +229,6 @@ struct ConversationPage: View {
     @Binding var path: [Route]
     @State private var showTerminal = false
     @State private var info = false
-    @State private var reviewing: OpenConversation?
 
     var body: some View {
         @Bindable var nav = nav
@@ -243,44 +241,43 @@ struct ConversationPage: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Button { info = true } label: {
-                        ChatHeader(agent: agent, place: "\(title) · \(model.place(c.workspace))", phase: phase)
+                        ChatHeader(agent: agent, place: subtitle, phase: phase)
                             .accessibilityElement(children: .combine)
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("会话信息")
                     .accessibilityIdentifier("conversation-header")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
-                        if canToggleTerminal {
-                            Button { showTerminal.toggle() } label: {
-                                Image(systemName: showTerminal ? "bubble.left.and.bubble.right" : "terminal")
-                                    .font(.system(size: 15, weight: .medium))
-                            }
-                            .tint(Pc.ink)
-                            .accessibilityLabel(showTerminal ? "切到对话视图" : "切到终端画面")
-                            .accessibilityIdentifier("terminal-view-toggle")
+                // Only when there is a button: an empty item still draws
+                // an empty glass circle. No new conversation here: an agent
+                // keeps one window; new ones start from 消息 or a project.
+                if canToggleTerminal {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showTerminal.toggle() } label: {
+                            Image(systemName: showTerminal ? "bubble.left.and.bubble.right" : "terminal")
+                                .font(.system(size: 15, weight: .medium))
                         }
-                        if agent.runtime != nil, !model.readOnly {
-                            Button {
-                                nav.startNew(in: c.workspace == model.scratchID ? nil : c.workspace, kind: model.newKind(for: agent.kind))
-                            } label: {
-                                Image(systemName: "square.and.pencil").font(.system(size: 16, weight: .medium))
-                            }
-                            .tint(Pc.ink)
-                            .accessibilityLabel("和 \(agent.title) 新会话")
-                            .accessibilityIdentifier("conversation-new")
-                        }
+                        .tint(Pc.ink)
+                        .accessibilityLabel(showTerminal ? "切到对话视图" : "切到终端画面")
+                        .accessibilityIdentifier("terminal-view-toggle")
                     }
                 }
             }
             .sheet(isPresented: $info) {
                 ConversationInfoSheet(conversation: c, showTerminal: $showTerminal, canToggleTerminal: canToggleTerminal) {
-                    reviewing = c
+                    // The changes are a page of this stack, not a sheet
+                    // stacked on the info sheet.
+                    path.append(.review(c))
                 }
                 .environment(nav)
             }
-            .sheet(item: $reviewing) { c in ReviewSheet(workspace: c.workspace, task: c.session) }
+    }
+
+    /// The title and where it runs; a title that only repeats the agent's
+    /// name (a terminal's) is left out.
+    private var subtitle: String {
+        let place = model.place(conversation.workspace)
+        return title == agent.title ? place : "\(title) · \(place)"
     }
 
     private var agent: AgentContact {
@@ -363,6 +360,7 @@ struct NewChatPage: View {
 /// runtimes running there, and 设置 — kept off the pages you work on.
 struct MeSheet: View {
     @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
     @Environment(\.dismiss) private var dismiss
     @State private var path: [Route] = []
 
@@ -423,6 +421,25 @@ struct MeSheet: View {
                     }
 
                     ListSection(title: "更多")
+                    if model.active != nil && model.active?.isDemo != true {
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                nav.remoteDesktop = true
+                            }
+                        } label: {
+                            ContactRow(title: "远程桌面", subtitle: "纯直连投屏 + 同步音频 + 键鼠控制（不走中继）") {
+                                Image(systemName: "macwindow.on.rectangle")
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(Pc.accent)
+                                    .frame(width: 42, height: 42)
+                                    .background(Pc.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                        }
+                        .buttonStyle(RowPress())
+                        .accessibilityIdentifier("me-remote-desktop")
+                        RowDivider(inset: 54)
+                    }
                     Button { path.append(.settings) } label: {
                         ContactRow(title: "设置", subtitle: "模型、自动压缩、项目、手机名字和加密") {
                             Image(systemName: "gearshape")

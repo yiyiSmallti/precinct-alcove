@@ -51,6 +51,12 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.waitingView(c, pal) })
 		case s.page == PageTasks:
 			s.onSheet(c, pal, func() { s.tasksView(c, pal) })
+		case s.page == pageSkills:
+			s.onSheet(c, pal, func() { s.skillsView(c, pal) })
+		case s.page == pageMCP:
+			s.onSheet(c, pal, func() { s.mcpView(c, pal) })
+		case s.page == PageAutomations:
+			s.onSheet(c, pal, func() { s.automationsView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
 			s.onSheet(c, pal, func() { s.pluginView(c, pal, strings.TrimPrefix(s.page, pagePlugin)) })
 		case strings.HasPrefix(s.page, pageView):
@@ -174,7 +180,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 					dir = def
 				}
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, icFolder).Size(14, 14).TextColor(t.TextMuted)
 						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
 					})

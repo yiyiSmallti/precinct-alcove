@@ -2,11 +2,8 @@ package shell
 
 import (
 	"encoding/json"
-	"image/png"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -264,12 +261,14 @@ func TestSettingsCustomSaveOnce(t *testing.T) {
 	s.form.label, s.form.baseURL, s.form.model = "公司网关", srv.URL+"/v1", "qwen3-coder"
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("保存"); err != nil {
-		t.Fatal(err)
+	// A double click lands twice on the same spot: once the first starts
+	// the save, the button no longer reads 保存, so aim at where it was.
+	r, ok := tt.Find("保存")
+	if !ok {
+		t.Fatalf("no 保存; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("保存"); err != nil {
-		t.Fatal(err)
-	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	until(t, tt, s, func() bool { return len(s.creds) == 1 })
 	time.Sleep(200 * time.Millisecond)
 	tt.Frame()
@@ -354,74 +353,5 @@ func TestMarketIndexOtherSignatureError(t *testing.T) {
 	}
 	if !tt.HasText("no trusted key") {
 		t.Errorf("the real signature reason is gone; texts: %v", tt.Texts())
-	}
-}
-
-// TestSettingsRegroupScreens draws the regrouped settings, a custom service
-// saved through the page, and the market's index notice into
-// $ALCOVE_SETTINGS_SCREENS, for review.
-func TestSettingsRegroupScreens(t *testing.T) {
-	dir := os.Getenv("ALCOVE_SETTINGS_SCREENS")
-	if dir == "" {
-		t.Skip("set ALCOVE_SETTINGS_SCREENS to a folder")
-	}
-	os.MkdirAll(dir, 0o755)
-	shot := func(tt *ui.Tester, name, suffix string) {
-		tt.Frame()
-		tt.Advance(time.Second)
-		tt.Frame()
-		f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		if err := png.Encode(f, tt.Image()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.NotFound(w, r)
-	}))
-	defer srv.Close()
-	for _, dark := range []bool{false, true} {
-		suffix := "light"
-		if dark {
-			suffix = "dark"
-		}
-		s, tt := newShell(t)
-		tt.SetDark(dark)
-		tt.SetScale(2)
-		tt.SetSize(1280, 800)
-		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-		if _, err := s.App.Creds.Add("DeepSeek 个人", "deepseek-official", "", "sk-x", "deepseek-v4-flash"); err != nil {
-			t.Fatal(err)
-		}
-		s.reload()
-		until(t, tt, s, func() bool { return len(s.creds) == 1 && s.page == PageSettings })
-		tt.Frame()
-		if err := tt.Click("模型服务"); err != nil {
-			t.Fatal(err)
-		}
-		tt.Frame()
-		shot(tt, "settings-groups", suffix)
-		openCustomForm(t, tt)
-		s.mu.Lock()
-		s.form.label, s.form.baseURL, s.form.model = "公司网关", srv.URL+"/v1", "qwen3-coder"
-		s.mu.Unlock()
-		tt.Frame()
-		if err := tt.Click("保存"); err != nil {
-			t.Fatal(err)
-		}
-		until(t, tt, s, func() bool { return len(s.creds) == 2 })
-		tt.Frame()
-		shot(tt, "settings-model-saved", suffix)
-
-		ms, mt := marketShell(t, "索引签名不可信：unsupported index schemaVersion 2")
-		ms.Updater = &fakeUpdater{}
-		mt.SetDark(dark)
-		mt.SetScale(2)
-		mt.SetSize(1280, 800)
-		mt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-		shot(mt, "settings-market-note", suffix)
 	}
 }

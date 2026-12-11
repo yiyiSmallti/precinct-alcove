@@ -109,7 +109,7 @@ func fieldLook(c *ui.Context, pal *palette, in ui.Element, sz btnSize, st fieldS
 	case fieldDisabled:
 		bg, edge, fg = pal.code, pal.hairline, pal.subtle
 	}
-	in.Height(sz.h).Radius(radL).Padding(0, 10).FontSize(sz.font)
+	in.Height(sz.h).Radius(radL).Padding(0, 8).FontSize(sz.font)
 	return in.Background(bg).Border(1, edge).TextColor(fg)
 }
 
@@ -145,7 +145,7 @@ func areaField(c *ui.Context, pal *palette, value *string, sz btnSize, usable bo
 	if st == fieldDisabled {
 		bg, edge, fg = pal.code, pal.hairline, pal.subtle
 	}
-	in := ui.TextArea(c, value).Radius(radL).Padding(6, 10).FontSize(sz.font).MinHeight(sz.h)
+	in := ui.TextArea(c, value).Radius(radL).Padding(4, 8).FontSize(sz.font).MinHeight(sz.h)
 	in.Background(bg).Border(1, edge).TextColor(fg)
 	if !usable {
 		in.Disabled(true)
@@ -173,14 +173,14 @@ func tagInk(th *ui.Theme, pal *palette, tone ui.Color) ui.Color {
 // color of its own, only the faintest ground.
 func tag(c *ui.Context, pal *palette, text string) {
 	ui.Text(c, text).FontSize(11).FontWeight(500).TextColor(c.Theme().TextMuted).
-		Background(pal.selected).Padding(1, 7).Radius(radS).Shrink(0).SingleLine()
+		Background(pal.selected).Padding(1, 8).Radius(radS).Shrink(0).SingleLine()
 }
 
 // markTag is a word on a capsule of a color that is not one of the palette's
 // tones: a file's 新 or 改, a queue's 即将发送, a review's 批准.
 func markTag(c *ui.Context, pal *palette, col ui.Color, text string) {
 	t := c.Theme()
-	ui.Text(c, text).FontSize(10.5).FontWeight(600).Padding(1, 6).Radius(radS).Shrink(0).SingleLine().
+	ui.Text(c, text).FontSize(10.5).FontWeight(600).Padding(1, 4).Radius(radS).Shrink(0).SingleLine().
 		TextColor(tagInk(t, pal, col)).Background(col.Alpha(0.12))
 }
 
@@ -194,7 +194,7 @@ func tagLabel(c *ui.Context, pal *palette, text string) {
 func toneTag(c *ui.Context, pal *palette, tone string, text string) {
 	t := c.Theme()
 	col := toneColor(c, pal, tone)
-	ui.Text(c, text).FontSize(11).FontWeight(500).Padding(1, 7).Radius(radS).SingleLine().Shrink(0).
+	ui.Text(c, text).FontSize(11).FontWeight(500).Padding(1, 8).Radius(radS).SingleLine().Shrink(0).
 		TextColor(tagInk(t, pal, col)).Background(col.Alpha(0.12))
 }
 
@@ -203,7 +203,7 @@ func toneTag(c *ui.Context, pal *palette, tone string, text string) {
 func statusTag(c *ui.Context, pal *palette, m mark, text string) {
 	t := c.Theme()
 	col := markColor(c, pal, m)
-	ui.Row(c).Height(tagH).Padding(0, 8, 0, 6).Gap(5).AlignItems(ui.Center).Radius(radM).
+	ui.Row(c).Height(tagH).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(radM).
 		Background(col.Alpha(0.12)).Shrink(0).Children(func() {
 		stateMark(c, pal, m)
 		ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(tagInk(t, pal, col)).SingleLine()
@@ -234,7 +234,7 @@ func countTag(c *ui.Context, color ui.Color, n int) {
 	}
 	ink := countInk(c.Theme(), color)
 	ui.Text(c, text).FontSize(10.5).Bold().FontFeatures("tnum").TextColor(ink).
-		Background(color).Padding(1, 6).Radius(radS).Shrink(0)
+		Background(color).Padding(1, 4).Radius(radS).Shrink(0)
 }
 
 // unreadTag is a conversation's unread count in the sidebar.
@@ -245,7 +245,7 @@ func unreadTag(c *ui.Context, pal *palette, n int) { countTag(c, pal.running, n)
 // keeps the row's height, rather than carrying the edge a card would.
 func footChip(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
 	t := c.Theme()
-	e := ui.Row(c).Key(key).Height(footChipH).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(radM).
+	e := ui.Row(c).Key(key).Height(footChipH).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
 		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case on:
@@ -265,7 +265,7 @@ const footChipH float32 = 26
 // its edge alone.
 func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
 	t := c.Theme()
-	e := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 10).Gap(5).AlignItems(ui.Center).Radius(radM).
+	e := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
 		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case on:

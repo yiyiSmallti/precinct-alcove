@@ -32,6 +32,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
@@ -214,10 +215,13 @@ func main() {
 				if err != nil {
 					log.Printf("deep link %s to the resident host: %v", u, err)
 				}
-				return
-			}
-			if err := a.Sidecars.DeepLink(context.Background(), u); err != nil {
+			} else if err := a.Sidecars.DeepLink(context.Background(), u); err != nil {
 				log.Printf("deep link %s: %v", u, err)
+			}
+			// The link is for a plugin: show its page, where what the link
+			// asks for (an org join to confirm, a sign-in in progress) is.
+			if name := sidecar.LinkPlugin(u); name != "" {
+				s.OpenPlugin(name, bg.show)
 			}
 		}()
 	})
@@ -244,6 +248,7 @@ func main() {
 			return win.NewWebView(mygo.WebViewOptions{URL: "about:blank", BackgroundColor: "#ffffff",
 				Page: mygo.PageOptions{Session: browsing, SwipeNavigation: true, PinchZoom: true}})
 		}
+		s.GrowWindow = func(dx int) int { return growWindow(win, dx, opts.MinWidth) }
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder
 		s.CopyText = mygo.Clipboard.WriteText
@@ -349,4 +354,37 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// growWindow widens win by dx (narrows it when dx < 0, down to minW), within
+// the work area of the display it is on: it moves left when its right edge
+// would leave the screen. A full-screen or maximized window keeps its size.
+// It returns the change in width.
+func growWindow(win *mygo.Window, dx, minW int) int {
+	if dx == 0 || win.IsFullScreen() || win.IsMaximized() {
+		return 0
+	}
+	b := win.Bounds()
+	area := mygo.Rectangle{}
+	cx, cy := b.X+b.Width/2, b.Y+b.Height/2
+	for _, d := range mygo.Screen.Displays() {
+		wa := d.WorkArea
+		if area.Width == 0 || cx >= wa.X && cx < wa.X+wa.Width && cy >= wa.Y && cy < wa.Y+wa.Height {
+			area = wa
+		}
+	}
+	w := max(minW, b.Width+dx)
+	if area.Width > 0 {
+		w = min(w, max(b.Width, area.Width))
+		if right := area.X + area.Width; b.X+w > right {
+			b.X = max(area.X, right-w)
+		}
+	}
+	got := w - b.Width
+	if got == 0 {
+		return 0
+	}
+	b.Width = w
+	win.SetBounds(b)
+	return got
 }

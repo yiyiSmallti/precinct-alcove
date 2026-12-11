@@ -16,6 +16,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -1223,6 +1224,17 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 	if to.Status == "disabled" {
 		return board.Card{}, errCard("%s", disabledWhy)
 	}
+	// A brain's card names a project of the owner's own: one that does not
+	// exist, or an organisation's, would be placed on no device.
+	if _, brain := strings.CutPrefix(origin, "bot:"); in.WorkspaceID != "" && (brain || origin == "index") {
+		w, err := a.Workspaces.Find(in.WorkspaceID)
+		if err != nil {
+			return board.Card{}, errCard("workspace: 没有 id 为 %q 的项目", in.WorkspaceID)
+		}
+		if w.OwnerName() != workspace.Personal {
+			return board.Card{}, errCard("workspace: 「%s」不是个人项目", w.Name)
+		}
+	}
 	// The organisation's bots get cards from the owner and the
 	// organisation's Index only: the personal brains' cards carry personal
 	// context, and organisation cards never go to a personal bot.
@@ -1794,6 +1806,10 @@ func (a *App) fireSchedules() {
 			list = append(list, b)
 		}
 	}
+	// Index has no bot folder: her automations are kept beside the board.
+	if trs := a.indexTriggers(); len(trs) > 0 {
+		list = append(list, bots.Bot{Def: bots.Def{ID: bots.IndexID, Triggers: trs}})
+	}
 	now := a.now()
 	changed := false
 	for _, b := range list {
@@ -1804,11 +1820,16 @@ func (a *App) fireSchedules() {
 			key := fmt.Sprintf("%s#%d#%s#%s", b.ID, i, tr.Cron, tr.TZ)
 			a.bots.mu.Lock()
 			last, seen := a.bots.fired[key]
-			if !seen {
+			// A paused automation counts from when it is turned on again,
+			// so what it missed while paused does not fire then.
+			if !seen || tr.Paused {
 				a.bots.fired[key] = now
 				changed = true
 			}
 			a.bots.mu.Unlock()
+			if seen && tr.Paused {
+				continue
+			}
 			if !seen {
 				continue
 			}
@@ -1820,10 +1841,8 @@ func (a *App) fireSchedules() {
 			if next.IsZero() || next.After(now) {
 				continue
 			}
-			if _, err := a.storeCard(context.Background(), board.Card{
-				ID: board.NewID(), Title: tr.Card, Assignee: b.ID, Home: a.Identity.ID, Origin: "schedule",
-				State: board.Queued, Depth: 1, Device: "auto", Body: "定时触发：" + tr.Cron + " " + tr.TZ + "，原定 " + next.Format(time.RFC3339),
-			}); err != nil {
+			c := scheduleCard(b.ID, tr, "原定 "+next.Format(time.RFC3339))
+			if _, err := a.storeCard(context.Background(), c); err != nil {
 				a.pluginLog("host", "warn", "schedule card of "+b.ID+": "+err.Error())
 				continue
 			}

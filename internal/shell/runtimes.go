@@ -14,8 +14,9 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// The runtime panel (settings, 运行时): default runtimes for personal tasks,
-// installed built-in and plugin runtimes, and currently running processes.
+// The runtime half of 设置 › Agent: default runtimes for new conversations
+// and tasks, and the runtimes running now. Which runtimes are installed and
+// ready is told on the agent rows (agents_view.go).
 
 // runtimesState is the runtime panel's own state, by runtime key.
 type runtimesState struct {
@@ -133,8 +134,15 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 }
 
 func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	hint := ""
+	if pending := s.pendingRuntimePlugins(); len(pending) > 0 && !s.isRemote() {
+		hint = strings.Join(pending, "、") + " 的运行时就绪后才能选，见下方 Agent 列表"
+	}
+	hasTaskOverride := s.settings.DailyTaskRuntime != "" || s.settings.ScheduledTaskRuntime != ""
+	taskOpen := s.isSectionOpen("agents:task-defaults", hasTaskOverride)
 	settingsGroup(c, pal, "默认运行时", func() {
-		prefRow(c, pal, "新建会话", "", func() {
+		prefRow(c, pal, "新建会话", hint, func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
@@ -151,6 +159,62 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
+		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("任务与定时任务默认运行时")
+		if head.Hovered() {
+			head.Background(pal.hover)
+		}
+		head.Children(func() {
+			ui.Text(c, "任务与定时任务").FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
+			ui.Spacer(c)
+			if !taskOpen {
+				ui.Text(c, "跟随新建会话").FontSize(12).TextColor(pal.subtle).SingleLine()
+			}
+			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+			target := float32(0)
+			if !taskOpen {
+				target = -90
+			}
+			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+		})
+		if head.Clicked() {
+			s.setSectionOpen("agents:task-defaults", !taskOpen)
+		}
+		if taskOpen {
+			prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
+				opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话")
+				labels := make([]string, len(opts))
+				for i, o := range opts {
+					labels[i] = o.label
+				}
+				if ui.Select(c, &pick, labels).Label(s.agentName() + " 派的任务默认运行时").Width(220).Changed() {
+					for _, o := range opts {
+						if o.label == pick {
+							st := s.settings
+							st.DailyTaskRuntime = o.kind
+							s.saveSettings(st)
+							break
+						}
+					}
+				}
+			})
+			prefRow(c, pal, "定时任务", "", func() {
+				opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随日常任务")
+				labels := make([]string, len(opts))
+				for i, o := range opts {
+					labels[i] = o.label
+				}
+				if ui.Select(c, &pick, labels).Label("定时任务默认运行时").Width(220).Changed() {
+					for _, o := range opts {
+						if o.label == pick {
+							st := s.settings
+							st.ScheduledTaskRuntime = o.kind
+							s.saveSettings(st)
+							break
+						}
+					}
+				}
+			})
+		}
 	})
 }
 
@@ -162,58 +226,11 @@ func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
 	} else {
 		list = s.App.RunningRuntimes()
 	}
-	avail := s.runtimeList()
-	summary := fmt.Sprintf("已安装 %d · 运行中 %d", len(avail), len(list))
-	s.collapsibleGroup(c, pal, "agents:runtimes", "运行时管理与任务默认设置", summary, false, func() {
-		prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
-			opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话（未设置时 Index）")
-			labels := make([]string, len(opts))
-			for i, o := range opts {
-				labels[i] = o.label
-			}
-			if ui.Select(c, &pick, labels).Label(s.agentName() + " 派的任务默认运行时").Width(220).Changed() {
-				for _, o := range opts {
-					if o.label == pick {
-						st := s.settings
-						st.DailyTaskRuntime = o.kind
-						s.saveSettings(st)
-						break
-					}
-				}
-			}
-		})
-		prefRow(c, pal, "定时任务", "", func() {
-			opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随日常任务")
-			labels := make([]string, len(opts))
-			for i, o := range opts {
-				labels[i] = o.label
-			}
-			if ui.Select(c, &pick, labels).Label("定时任务默认运行时").Width(220).Changed() {
-				for _, o := range opts {
-					if o.label == pick {
-						st := s.settings
-						st.ScheduledTaskRuntime = o.kind
-						s.saveSettings(st)
-						break
-					}
-				}
-			}
-		})
-		for _, rt := range avail {
-			ui.Row(c).Key("avail:"+rt.Kind).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, rt.Title).FontSize(13).FontWeight(600)
-					if rt.Builtin {
-						tag(c, pal, "内置")
-					}
-				})
-				if rt.Ready {
-					status(c, pal, markDone, "已就绪")
-				} else {
-					status(c, pal, markRest, "未就绪")
-				}
-			})
-		}
+	summary := "暂无"
+	if len(list) > 0 {
+		summary = fmt.Sprintf("%d 个运行中", len(list))
+	}
+	s.collapsibleGroup(c, pal, "agents:running", "运行中的运行时", summary, false, func() {
 		if len(list) == 0 {
 			ui.Text(c, "没有运行中的运行时").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		} else {
@@ -243,8 +260,8 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 	name, owned := s.runtimeName(info.Key)
 	st := &s.runtimes
 	stopping := st.stopping[key]
-	ui.Row(c).Key(key).Padding(14, 16).Gap(16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+	ui.Row(c).Key(key).Padding(12, 16).Gap(16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
 				tag(c, pal, s.runtimeTitle(info.Kind))

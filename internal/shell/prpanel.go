@@ -258,46 +258,6 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 	}()
 }
 
-// prPanel is the side panel of a task: its pull request (when there is one)
-// over the files it works in, so a file can be previewed right beside the
-// conversation. A page whose panel is folded, or that the file preview takes,
-// keeps body across the window.
-func (s *Shell) prPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, body func()) {
-	s.refreshPR(v, tk)
-	if !s.homePanelShown(v) {
-		body()
-		return
-	}
-	hasPR := tk.pr.pr != nil || tk.pr.err != ""
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
-		if !hasPR {
-			s.filesPanel(c, pal, v, taskDir(v, tk), false)
-			return
-		}
-		dir := taskDir(v, tk)
-		if dir == "" {
-			dir = v.ws.Dir
-		}
-		ui.Column(c).Key("pr-panel").Width(homePanelW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-			s.prCard(c, pal, v, tk)
-			ui.Column(c).Grow(1).MinHeight(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-				cardHead(c, pal, icFolder, "文件", func() {
-					if iconButton(c, pal, icReload, "刷新文件", false).Size(26, 26).Clicked() {
-						s.panels.dirs = nil
-					}
-					if s.Reveal != nil && iconButton(c, pal, icOpen, "在文件夹中显示", false).Size(26, 26).Clicked() {
-						go s.Reveal(dir)
-					}
-				})
-				ui.Scroll(c).Grow(1).Children(func() {
-					ui.Column(c).Padding(6).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
-				})
-			})
-		})
-	})
-}
-
 // prShown reports whether the panel has anything to say: the pull request,
 // or for a terminal session why it could not be read. A task's page takes no
 // room while there is neither.
@@ -369,7 +329,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	})
 	ui.Column(c).Key("pr-card").MaxHeight(320).Children(func() {
 		ui.Scroll(c).Children(func() {
-			ui.Column(c).Padding(10, 14, 12).Gap(10).Children(func() {
+			ui.Column(c).Padding(8, 12, 12).Gap(8).Children(func() {
 				if p.err != "" {
 					ui.Text(c, "读取失败："+p.err).FontSize(12).TextColor(t.Danger).LineHeight(1.45).Selectable()
 				}
@@ -396,7 +356,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					ui.Text(c, fmt.Sprintf("检查 %d/%d 通过", pr.Passed(), len(pr.Checks))).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
 					ui.Column(c).Gap(2).Children(func() {
 						for i, ck := range pr.Checks {
-							r := ui.Row(c).Key(fmt.Sprintf("check:%d", i)).Height(24).Gap(8).Padding(0, 6).AlignItems(ui.Center).Radius(6).Label(ck.Name)
+							r := ui.Row(c).Key(fmt.Sprintf("check:%d", i)).Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Radius(6).Label(ck.Name)
 							if ck.URL != "" {
 								r.Cursor(ui.CursorPointer).Focusable().Tooltip(ck.URL)
 								if r.Hovered() {
@@ -418,8 +378,8 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					ui.Text(c, "还没有评论").FontSize(12).TextColor(pal.subtle)
 				}
 				for _, cm := range pr.Comments {
-					ui.Column(c).Key("comment:"+cm.ID).Gap(3).Padding(7, 9).Radius(8).Background(pal.selected).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Key("comment:"+cm.ID).Gap(2).Padding(8, 8).Radius(8).Background(pal.selected).Children(func() {
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, cm.Author).FontSize(12).FontWeight(600).SingleLine().Shrink(0)
 							switch cm.Review {
 							case "approved":

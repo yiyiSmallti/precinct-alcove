@@ -22,6 +22,8 @@ final class Navigator {
     var answering: PendingQuestion?
     /// 我: the desktop, settings and pairing, over whichever tab.
     var me = false
+    /// 远程桌面: full-screen direct-only P2P screen share + audio + control.
+    var remoteDesktop = false
 
     /// The stack of the tab on screen.
     var path: [Route] {
@@ -132,6 +134,7 @@ struct MainTabs: View {
         .noticeBanner()
         .sheet(item: $nav.answering) { q in QuestionSheet(question: q) }
         .sheet(isPresented: $nav.me) { MeSheet().environment(nav) }
+        .fullScreenCover(isPresented: $nav.remoteDesktop) { RemoteDesktopView() }
         .onChange(of: model.activeID) { nav.reset() }
         .onChange(of: model.workspaces.map(\.id)) { _, ids in
             // A project removed (here or on the desktop) takes its
@@ -263,6 +266,7 @@ struct RouteDestination: View {
         case .agent(let kind): AgentPage(kind: kind)
         case .bot(let id): BotChatPage(botID: id)
         case .newChat(let kind, let ws): NewChatPage(kind: kind, workspace: ws)
+        case .review(let c): ReviewPage(workspace: c.workspace, task: c.session)
         }
     }
 }

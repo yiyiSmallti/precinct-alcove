@@ -69,6 +69,14 @@ final class AppModel {
     private var retryDelay: Double = 1
     private var refreshing: Task<Void, Never>?
     private var foreground = true
+    private let networkMonitor = NetworkPathMonitor()
+    private var networkDebounce: Task<Void, Never>?
+    /// Incremented whenever the device switches to a new usable network path
+    /// (e.g. LAN Wi-Fi <-> cellular) so views holding their own direct session
+    /// (such as RemoteDesktopView) can re-establish it immediately.
+    private(set) var networkGeneration = 0
+    /// Latest system network path snapshot reported by NWPathMonitor.
+    private(set) var currentNetworkPath: NetworkPathSnapshot?
 
     private let defaults = UserDefaults.standard
     private static let deviceIDKey = "alcove.deviceID"
@@ -94,6 +102,22 @@ final class AppModel {
         }
         onboarding = desktops.isEmpty
         account = TrustStore.loadAccount()
+        networkMonitor.start(
+            onSnapshot: { [weak self] snap in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.currentNetworkPath = snap
+                    }
+                }
+            },
+            onChange: { [weak self] change in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.handleNetworkChange(change)
+                    }
+                }
+            }
+        )
     }
 
     func finishPairing() { onboarding = false }
@@ -121,6 +145,22 @@ final class AppModel {
     var readOnly: Bool { snapshot?.readOnly ?? false }
 
     var online: Bool { if case .online = link { return true } else { return false } }
+
+    /// Returns the active session only if it is already direct (LAN/UPnP) or
+    /// P2P-punched — never a relayed session.
+    var activeDirectSession: RemoteSession? {
+        guard let s = session, s.transport.isDirectOrPunched else { return nil }
+        return s
+    }
+
+    /// Opens a fresh session strictly over direct TCP or P2P-punched QUIC,
+    /// without ever falling back to a relay.
+    func openDirectOnlySession() async throws -> RemoteSession {
+        guard let local = identity else { throw AlcoveError.refused("设备密钥未就绪") }
+        guard let desktop = active else { throw AlcoveError.refused("未选择已配对的电脑") }
+        if desktop.isDemo { throw AlcoveError.refused("演示模式不支持远程桌面") }
+        return try await Connector.connectDirectOnly(local: local, to: desktop, account: account)
+    }
 
     private static var desktopsURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -232,7 +272,36 @@ final class AppModel {
             if !online, link != .connecting { connect() }
         } else {
             // iOS suspends the app soon anyway; let the desktop know now.
+            networkDebounce?.cancel()
+            networkDebounce = nil
             disconnect()
+        }
+    }
+
+    /// Reacts to network interface switches (e.g. LAN Wi-Fi <-> cellular) and
+    /// connectivity loss. Debounced briefly so rapid intermediate states during
+    /// Wi-Fi teardown + cellular activation collapse into a single reconnect.
+    private func handleNetworkChange(_ change: NetworkPathChange) {
+        networkDebounce?.cancel()
+        guard foreground else { return }
+        networkDebounce = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled, self.foreground else { return }
+            guard let desk = self.active, !desk.isDemo else { return }
+            switch change {
+            case .none:
+                break
+            case .lost:
+                if self.online || self.link == .connecting {
+                    self.disconnect()
+                    self.link = .offline("当前无网络连接", rejected: false)
+                }
+            case .switched:
+                if case .offline(_, rejected: true) = self.link { return }
+                self.networkGeneration += 1
+                self.retryDelay = 1
+                self.connect()
+            }
         }
     }
 
@@ -575,6 +644,8 @@ final class AppModel {
             }
         case .terminalFrame(let f):
             terminalMirrors[f.sessionId]?.applyFrame(f)
+        case .screenVideo, .screenAudio, .screenState:
+            break
         }
     }
 

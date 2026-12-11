@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -20,10 +22,11 @@ import (
 // agentsState is the agent page's state, and the detection the composer's
 // agent menus use.
 type agentsState struct {
-	report    *agents.Report
-	detecting bool
-	ops       map[string]*agentOp // by agent id
-	confirm   string              // the agent whose uninstall waits for a second click
+	report      *agents.Report
+	detecting   bool
+	ops         map[string]*agentOp // by agent id
+	confirm     string              // the agent whose uninstall waits for a second click
+	openRuntime map[string]bool     // runtime plugins whose settings are expanded inline, by plugin name
 }
 
 // agentOp is an install, update or uninstall under way or just ended.
@@ -87,13 +90,85 @@ func (s *Shell) installedAgents() []agents.Agent {
 	return out
 }
 
-// agentsAndRuntimesSettings is the unified Agent settings tab: primary runtime
-// picker and installed agents up front, with installable agents and runtime
-// internals collapsed by default.
+// agentsAndRuntimesSettings is the unified Agent settings tab: the
+// default runtime, then one list of agents where each row says both
+// whether its command is installed here and whether it runs as an Alcove
+// runtime, then running runtimes and task defaults, collapsed.
 func (s *Shell) agentsAndRuntimesSettings(c *ui.Context, pal *palette) {
 	s.primaryRuntimeSettings(c, pal)
 	s.agentSettings(c, pal)
 	s.runtimeAdvancedSettings(c, pal)
+}
+
+// runtimeKindOf is the runtime kind a catalog agent runs as.
+func runtimeKindOf(agentID string) string {
+	if agentID == termsess.Claude {
+		return "claude-code"
+	}
+	return agentID
+}
+
+// runtimePlugin is the installed plugin that provides runtime kind.
+func (s *Shell) runtimePlugin(kind string) (host.Installed, bool) {
+	r, ok := s.installed("@precinct/" + kind)
+	if !ok || r.Incomplete || !hasCap(r, "runtime_provider") {
+		return host.Installed{}, false
+	}
+	return r, true
+}
+
+// readyRuntimesFor returns the ready runtimes of kind or its modes (e.g.
+// codex, codex-native).
+func (s *Shell) readyRuntimesFor(kind string) []alrt.ProviderInfo {
+	var out []alrt.ProviderInfo
+	for _, r := range s.runtimeList() {
+		if r.Ready && (r.Kind == kind || strings.HasPrefix(r.Kind, kind+"-")) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// runtimeKindReady reports whether kind, or one of its modes (codex-native),
+// is a ready runtime.
+func (s *Shell) runtimeKindReady(kind string) bool {
+	return len(s.readyRuntimesFor(kind)) > 0
+}
+
+// pendingRuntimePlugins are the installed runtime plugins whose runtime is
+// not ready yet, by title, for the default runtime's hint.
+func (s *Shell) pendingRuntimePlugins() []string {
+	var out []string
+	for _, r := range s.plugins {
+		kind := displayName(r.Name)
+		if _, ok := s.runtimePlugin(kind); ok && !s.runtimeKindReady(kind) {
+			out = append(out, s.runtimeTitle(kind))
+		}
+	}
+	return out
+}
+
+// pluginOnlyRuntimes are installed runtime plugins with no agent in the
+// catalog (Pi, dsh): they get rows of their own in the agent list.
+func (s *Shell) pluginOnlyRuntimes() []host.Installed {
+	var out []host.Installed
+	for _, r := range s.plugins {
+		kind := displayName(r.Name)
+		if _, ok := s.runtimePlugin(kind); !ok {
+			continue
+		}
+		known := false
+		for _, a := range agents.Catalog {
+			if runtimeKindOf(a.ID) == kind {
+				known = true
+				break
+			}
+		}
+		if !known {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
@@ -110,10 +185,13 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 		}
 		return
 	}
+	// An agent is listed as installed when its command is here or a
+	// runtime plugin runs it.
 	var installed, others []agents.Status
 	otherBusy := false
 	for _, a := range st.report.Agents {
-		if a.Installed() {
+		_, hasPlugin := s.runtimePlugin(runtimeKindOf(a.ID))
+		if a.Installed() || hasPlugin {
 			installed = append(installed, a)
 		} else {
 			others = append(others, a)
@@ -122,9 +200,10 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			}
 		}
 	}
+	extra := s.pluginOnlyRuntimes()
 	ui.Column(c).Gap(8).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-			ui.Text(c, fmt.Sprintf("已安装 Agent · %d", len(installed))).FontSize(13).Bold()
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+			ui.Text(c, fmt.Sprintf("已安装 Agent · %d", len(installed)+len(extra))).FontSize(13).Bold()
 			ui.Spacer(c)
 			if st.detecting {
 				ui.Text(c, "正在检测…").FontSize(12).TextColor(t.TextMuted)
@@ -134,12 +213,15 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		cardBox(c, pal, cardPlain).Clip().Children(func() {
-			ui.Column(c).Margin(0, 0, -1, 0).Children(func() {
-				if len(installed) == 0 {
-					ui.Text(c, "暂无").FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
+			ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
+				if len(installed)+len(extra) == 0 {
+					ui.Text(c, "暂无").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16)
 				}
 				for _, a := range installed {
 					s.agentRow(c, pal, a)
+				}
+				for _, r := range extra {
+					s.runtimeOnlyRow(c, pal, r)
 				}
 			})
 		})
@@ -149,6 +231,133 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			for _, a := range others {
 				s.agentRow(c, pal, a)
 			}
+		})
+	}
+}
+
+// runtimeOnlyRow is a runtime plugin with no agent in the catalog.
+func (s *Shell) runtimeOnlyRow(c *ui.Context, pal *palette, r host.Installed) {
+	kind := displayName(r.Name)
+	ui.Column(c).Key("rtplugin:"+r.Name).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			s.pluginMark(c, r.Name, 32)
+			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, s.runtimeTitle(kind)).FontSize(13.5).FontWeight(600)
+				tag(c, pal, "运行时")
+			})
+		})
+		s.runtimeLine(c, pal, kind)
+	})
+}
+
+// runtimeInstallAction finds the 「安装运行时」 button inside a runtime
+// plugin's settings_page contributions, so the agent row can offer a direct
+// one-click install button without expanding the full settings form.
+func (s *Shell) runtimeInstallAction(plugin string, pages []sidecar.Contribution) (pageID, btnID string, form *settingsForm, ok bool) {
+	for _, ct := range pages {
+		f := s.pluginForm(plugin, ct)
+		for _, sec := range f.page.Sections {
+			for _, fd := range sec.Fields {
+				if fd.Type != "button" || fd.ID == "" {
+					continue
+				}
+				label := strings.TrimSpace(fd.Label)
+				if label == "安装运行时" {
+					return ct.ID, fd.ID, f, true
+				}
+				switch strings.ToLower(fd.ID) {
+				case "install", "install_managed", "install-managed", "install_runtime", "install-runtime":
+					if strings.Contains(label, "安装") {
+						return ct.ID, fd.ID, f, true
+					}
+				}
+			}
+		}
+	}
+	return "", "", nil, false
+}
+
+// runtimeLine is the runtime half of an agent row: ready, or why not and
+// where to set it up. When the plugin has declarative settings pages, they
+// expand inline right under the row so the user never leaves 设置 › Agent.
+func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
+	t := c.Theme()
+	r, ok := s.runtimePlugin(kind)
+	if !ok {
+		return
+	}
+	ready := s.readyRuntimesFor(kind)
+	pages := s.contributions(r.Name, "settings_page")
+	defKind := s.settings.RuntimeFor("")
+	isDefault := false
+	for _, rt := range ready {
+		if rt.Kind == defKind {
+			isDefault = true
+			break
+		}
+	}
+	installPageID, installBtnID, installForm, hasInstall := s.runtimeInstallAction(r.Name, pages)
+	installing := hasInstall && installForm.busy
+	expanded := len(pages) > 0 && s.agents.openRuntime[r.Name]
+	ui.Row(c).Padding(0, 0, 0, 44).Gap(8).AlignItems(ui.Center).Children(func() {
+		if len(ready) > 0 {
+			status(c, pal, markDone, "运行时已就绪")
+			if isDefault {
+				tag(c, pal, "默认")
+			} else if len(ready) > 1 {
+				ui.Text(c, "可在上方选作默认运行时").FontSize(11.5).TextColor(t.TextMuted)
+			}
+		} else if installing {
+			status(c, pal, markRun, "正在安装运行时")
+		} else {
+			status(c, pal, markRest, "运行时未就绪")
+			msg := "在运行时设置里安装，或改为复用本机命令"
+			if hasInstall {
+				msg = "点击安装运行时，或展开设置改为复用本机命令"
+			} else if len(pages) > 0 {
+				msg = "展开设置以安装，或改为复用本机命令"
+			}
+			ui.Text(c, msg).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		}
+		ui.Spacer(c)
+		if len(ready) == 0 && hasInstall && !installing {
+			if smallUsableButton(c, btnPrimary, "安装运行时", true).Label("安装 " + s.runtimeTitle(kind) + " 运行时").Clicked() {
+				s.submit(r.Name, installPageID, installForm, installBtnID)
+			}
+		}
+		if len(ready) == 1 && !isDefault {
+			if smallUsableButton(c, btnSecondary, "设为默认", true).Label("将 " + s.runtimeTitle(ready[0].Kind) + " 设为默认运行时").Clicked() {
+				st := s.settings
+				st.DefaultRuntime = ready[0].Kind
+				s.saveSettings(st)
+			}
+		}
+		btnLabel := "运行时设置"
+		if expanded {
+			btnLabel = "收起设置"
+		}
+		if smallUsableButton(c, btnSecondary, btnLabel, true).Label(s.runtimeTitle(kind) + " 运行时设置").Clicked() {
+			if len(pages) > 0 {
+				if s.agents.openRuntime == nil {
+					s.agents.openRuntime = map[string]bool{}
+				}
+				s.agents.openRuntime[r.Name] = !expanded
+			} else {
+				s.openPluginFrom(r.Name, PageSettings, tabAgents, "Agent")
+			}
+		}
+	})
+	if expanded {
+		ui.Column(c).Key("rtinline:"+r.Name).Padding(4, 0, 4, 44).Gap(8).Children(func() {
+			for _, ct := range pages {
+				s.settingsPageView(c, pal, r.Name, ct, false, len(pages) > 1)
+			}
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if smallUsableButton(c, btnGhost, "插件详情…", true).Label(s.runtimeTitle(kind) + " 插件详情").Clicked() {
+					s.openPluginFrom(r.Name, PageSettings, tabAgents, "Agent")
+				}
+			})
 		})
 	}
 }
@@ -165,16 +374,16 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 	ui.Column(c).Key("agent:"+a.ID).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			agentMark(c, a.ID, 32)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, a.Title).FontSize(13.5).FontWeight(600)
 					tag(c, pal, a.Vendor)
-					if s.agentIsRuntime(a.ID) {
-						tag(c, pal, "也可作运行时")
-					}
 				})
 				if !a.Installed() && !a.Supported() {
 					ui.Text(c, "当前系统不支持一键安装").FontSize(11.5).TextColor(t.TextMuted)
+				}
+				if a.Installed() {
+					ui.Text(c, agentVersionLine(a)).FontSize(11.5).TextColor(t.TextMuted).Selectable()
 				}
 			})
 			switch {
@@ -189,8 +398,15 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 					s.agentOp(a, "安装", a.InstallCommand())
 				}
 			default:
-				if a.Managed && smallUsableButton(c, btnSecondary, "更新", !anyBusy).Label("更新 "+a.Title).Clicked() && !anyBusy {
-					s.agentOp(a, "更新", a.InstallCommand())
+				// Already the newest the registry offers: nothing to update.
+				if a.Managed && (a.Latest == "" || a.Outdated()) {
+					label := "更新"
+					if a.Outdated() {
+						label = "更新到 " + a.Latest
+					}
+					if smallUsableButton(c, btnSecondary, label, !anyBusy).Label("更新 "+a.Title).Clicked() && !anyBusy {
+						s.agentOp(a, "更新", a.InstallCommand())
+					}
 				}
 				if a.Managed {
 					label := "卸载"
@@ -210,10 +426,20 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 				}
 			}
 		})
+		s.runtimeLine(c, pal, runtimeKindOf(a.ID))
 		// What goes under the row lines up with its text, past the logo.
-		ui.Column(c).Padding(0, 0, 0, 44).Gap(6).Children(func() {
+		ui.Column(c).Padding(0, 0, 0, 44).Gap(4).Children(func() {
 			if !a.Installed() && a.Supported() && !a.HasManager {
 				ui.Text(c, "需要先装 "+a.Needs()).FontSize(11.5).TextColor(t.TextMuted)
+			}
+			// An install or update that went through says so, with the
+			// version it left; else a click seems to do nothing.
+			if op != nil && !op.running && op.err == "" && op.verb != "卸载" && a.Installed() && !st.detecting {
+				msg := op.verb + "完成"
+				if a.Version != "" {
+					msg += "，当前版本 " + a.Version
+				}
+				ui.Text(c, msg).FontSize(11.5).TextColor(t.Success)
 			}
 			if op != nil && (op.running || op.err != "") {
 				if op.err != "" {
@@ -227,19 +453,20 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 	})
 }
 
-// agentIsRuntime reports whether agent id also runs as an Alcove runtime
-// (a plugin's, managed or native).
-func (s *Shell) agentIsRuntime(id string) bool {
-	want := id
-	if id == termsess.Claude {
-		want = "claude-code"
+// agentVersionLine is an installed agent's version and the newest one its
+// package manager offers.
+func agentVersionLine(a agents.Status) string {
+	cur := "当前版本未知"
+	if a.Version != "" {
+		cur = "当前 " + a.Version
 	}
-	for _, r := range s.runtimeList() {
-		if r.Ready && (r.Kind == want || strings.HasPrefix(r.Kind, want+"-")) {
-			return true
-		}
+	switch {
+	case a.Latest == "":
+		return cur
+	case a.Version != "" && !a.Outdated():
+		return cur + " · 已是最新"
 	}
-	return false
+	return cur + " · 最新 " + a.Latest
 }
 
 // agentOp runs an install, update or uninstall of a, keeping the last

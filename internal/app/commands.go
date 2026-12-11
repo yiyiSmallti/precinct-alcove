@@ -63,7 +63,7 @@ func (a *App) RuntimeCommands(wsID, sid, kind string) []termsess.Command {
 		if w.OwnerName() == workspace.Personal {
 			roots = append(roots, filepath.Join(a.Layout.PersonalHome(), "skills"))
 		}
-		plugins, _ := a.pluginSkillDirList(w.Profile, false)
+		plugins, _ := a.pluginSkillDirList(w.Profile, false, false)
 		roots = append(roots, plugins...)
 	}
 	return append(out, termsess.RuntimeSkills(roots...)...)

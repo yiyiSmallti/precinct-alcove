@@ -133,6 +133,15 @@ type pluginsState struct {
 	cards      map[string]*contribCard // card contributions, by plugin#id
 	avatars    map[string]*ui.Bitmap   // alcove.avatar of installed plugins, by name
 	taskAsks   []*taskAsk              // workspace task requests waiting for the user
+	// Where pluginView's back crumb returns; empty returns to 插件市场 (openPlugins).
+	pluginBackPage string
+	pluginBackTab  int
+	pluginBackName string
+}
+
+func (s *Shell) openPluginFrom(name, backPage string, backTab int, backLabel string) {
+	s.pluginBackPage, s.pluginBackTab, s.pluginBackName = backPage, backTab, backLabel
+	s.page = pagePlugin + name
 }
 
 // contribCard is a card contribution (ui.register type card) with its
@@ -379,6 +388,19 @@ func (s *Shell) badge() {
 		text = fmt.Sprint(min(n, 99))
 	}
 	go s.SetBadge(text)
+}
+
+// OpenPlugin shows plugin's page (an alcove:// link for it was opened),
+// after raise brings the window to the front.
+func (s *Shell) OpenPlugin(plugin string, raise func()) {
+	s.post(func() {
+		if raise != nil {
+			raise()
+		}
+		if _, ok := s.installed(plugin); ok {
+			s.page = pagePlugin + plugin
+		}
+	})
 }
 
 // OpenInbox shows plugin's conversation view (a notification was clicked).
@@ -897,6 +919,7 @@ var capNames = map[string]string{
 	"personal_context":    "改写个人工作区共用的「关于我」和全局技能（只有个人工作区读取）",
 	"runtime_provider":    "在个人工作区提供可选的运行时",
 	"bots":                "作为联系人里各个 bot 的大脑：替它们收发消息、接看板上派给它们的卡片",
+	"mesh":                "和你其他已完全信任的设备上的同一插件互通消息（不含只读设备和手机）",
 }
 
 func capName(c string) string {
@@ -1021,7 +1044,7 @@ func (s *Shell) assistants() []navItem {
 // assistant whatever its package carries, the package's avatar for others.
 func (s *Shell) face(name string) *ui.Bitmap {
 	if name != "" && name == s.assistantPlugin() {
-		return indexAvatar()
+		return s.indexFace()
 	}
 	return s.avatars[name]
 }

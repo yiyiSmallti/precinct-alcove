@@ -119,7 +119,7 @@ func (s *Shell) homeLayerBar(c *ui.Context, pal *palette, v *wsView) {
 		return
 	}
 	t := c.Theme()
-	ui.Column(c).Key("layer-space:"+v.ws.ID).Padding(12, 14).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Key("layer-space:"+v.ws.ID).Padding(12, 12).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			label := "会话层占用 计算中…"
 			if v.layer.spaceLoaded {
@@ -154,7 +154,7 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	switch {
 	case v.layer.confirm:
-		wellLook(pal, ui.Row(c)).Key("compact-confirm:"+v.ws.ID).Gap(12).Padding(12, 14).AlignItems(ui.Center).Children(func() {
+		wellLook(pal, ui.Row(c)).Key("compact-confirm:"+v.ws.ID).Gap(12).Padding(12, 12).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 				title := "清理这个工作区的会话层？"
 				if v.layer.spaceLoaded {
@@ -172,11 +172,11 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 			}
 		})
 	case v.layer.compacting:
-		wellLook(pal, ui.Row(c)).Key("compact-busy:"+v.ws.ID).Gap(10).Padding(10, 14).AlignItems(ui.Center).Children(func() {
+		wellLook(pal, ui.Row(c)).Key("compact-busy:"+v.ws.ID).Gap(8).Padding(8, 12).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c).Size(13, 13)
 			ui.Text(c, "正在清理会话层，已停掉本工作区空闲的会话层，可能需要一两分钟…").FontSize(12.5).TextColor(t.TextMuted)
 		})
-	case v.layer.compactErr != "" && !s.homePanelShown(v):
+	case v.layer.compactErr != "" && !s.sideShown(v):
 		errorNote(c, v.layer.compactErr)
 	}
 }
@@ -228,7 +228,7 @@ func (s *Shell) renderLayerRows(c *ui.Context, pal *palette, active []*wsView) {
 				if v.layer.spaceLoaded {
 					label = "会话层占用 " + formatBytes(v.layer.space)
 				}
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, label).FontSize(13).FontFeatures("tnum")
 					switch {
 					case v.layer.compacting:
@@ -413,7 +413,7 @@ func (s *Shell) layerSlips(c *ui.Context, pal *palette, v *wsView, tk *taskView)
 func (s *Shell) conflictCard(c *ui.Context, pal *palette, v *wsView, tk *taskView, l *layers.Session) {
 	t := c.Theme()
 	slip(c, pal, "layer-conflict:"+tk.meta.ID).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			slipMark(c, markColor(c, pal, markFail).Alpha(0.16), func() { ui.Text(c, "!").FontSize(14).Bold().Font(pal.display) })
 			ui.Text(c, fmt.Sprintf("合回工作区时有 %d 个文件冲突", len(l.Conflicts))).FontSize(13.5).Bold().Grow(1)
 			if smallButton(c, btnGhost, "查看 diff").Clicked() {
@@ -422,7 +422,7 @@ func (s *Shell) conflictCard(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		})
 		ui.Text(c, "工作区的版本留在原处；每个文件选一种做法，选完就接着合回。").FontSize(12.5).TextColor(t.TextMuted)
 		for i, x := range l.Conflicts {
-			ui.Column(c).Key(fmt.Sprint("cf", i)).Gap(6).Padding(8, 0, 0).Children(func() {
+			ui.Column(c).Key(fmt.Sprint("cf", i)).Gap(4).Padding(8, 0, 0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, x.Path).FontSize(13).FontWeight(600).Selectable().Shrink(1).MinWidth(0).Ellipsis("…")
 					tag(c, pal, conflictKind(x.Kind))
@@ -482,7 +482,7 @@ func (s *Shell) layerTurnLine(c *ui.Context, v *wsView, tk *taskView, l *layers.
 	if (l.State != layers.StateMerged || l.Merged == 0) && !undo && !tk.undoing && tk.undoErr == "" {
 		return
 	}
-	ui.Row(c).Key("layer-turn:" + tk.meta.ID).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key("layer-turn:" + tk.meta.ID).Gap(8).AlignItems(ui.Center).Children(func() {
 		if l.State == layers.StateMerged && l.Merged > 0 {
 			ui.Text(c, fmt.Sprintf("已合回 %d 个文件", l.Merged)).FontSize(12.5).TextColor(t.TextMuted)
 		}

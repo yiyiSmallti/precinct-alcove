@@ -266,4 +266,93 @@ final class PunchTests: XCTestCase {
         XCTAssertEqual(push.message.from, "bot")
         XCTAssertEqual(push.message.text, "收到")
     }
+
+    func testBirthdayPunchHelpersAndEcho() async throws {
+        let sid = Data((0..<16).map { UInt8($0) })
+        let pkt = BirthdayPunch.probePacket(sid: sid)
+        XCTAssertEqual(pkt.count, 24)
+        XCTAssertEqual(pkt.prefix(8), Data([0x00, 0x61, 0x6c, 0x63, 0x6f, 0x76, 0x65, 0x50]))
+
+        XCTAssertTrue(BirthdayPunch.isPublicIPv4("116.178.11.227"))
+        XCTAssertFalse(BirthdayPunch.isPublicIPv4("192.168.1.55"))
+        XCTAssertFalse(BirthdayPunch.isPublicIPv4("10.0.0.1"))
+        XCTAssertFalse(BirthdayPunch.isPublicIPv4("100.64.0.1"))
+        XCTAssertFalse(BirthdayPunch.isPublicIPv4("198.18.0.1"))
+        XCTAssertFalse(BirthdayPunch.isPublicIPv4("127.0.0.1"))
+
+        let pub = BirthdayPunch.firstPublicIPv4(["192.168.1.55:29443", "116.178.11.227:13270"])
+        XCTAssertEqual(pub?.addr, "116.178.11.227:13270")
+        XCTAssertEqual(pub?.host, "116.178.11.227")
+        XCTAssertEqual(pub?.port, 13270)
+
+        // Start a local UDP responder that echoes the first probe packet back.
+        let srv = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        XCTAssertGreaterThanOrEqual(srv, 0)
+        defer { Darwin.close(srv) }
+        var local = sockaddr_in()
+        local.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        local.sin_family = sa_family_t(AF_INET)
+        local.sin_port = 0
+        local.sin_addr = in_addr(s_addr: UInt32(0x7f000001).bigEndian)
+        let bindOK = withUnsafePointer(to: &local) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.bind(srv, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        XCTAssertEqual(bindOK, 0)
+        var boundLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &local) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.getsockname(srv, sa, &boundLen)
+            }
+        }
+        let srvPort = UInt16(bigEndian: local.sin_port)
+        DispatchQueue.global().async {
+            var buf = [UInt8](repeating: 0, count: 64)
+            var from = sockaddr_in()
+            var fromLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = withUnsafeMutablePointer(to: &from) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    Darwin.recvfrom(srv, &buf, buf.count, 0, sa, &fromLen)
+                }
+            }
+            if n > 0 {
+                _ = withUnsafePointer(to: &from) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        Darwin.sendto(srv, &buf, n, 0, sa, fromLen)
+                    }
+                }
+            }
+        }
+        let winPort = await BirthdayPunch.findPort(
+            host: "127.0.0.1", port: srvPort, sid: sid, waves: 1, socketsPerWave: 8, waveDuration: 0.5)
+        XCTAssertNotNil(winPort)
+        XCTAssertGreaterThan(winPort ?? 0, 0)
+    }
+
+    func testScreenTransportGuardAndPayloads() throws {
+        XCTAssertTrue(TransportKind.direct("192.168.1.55:29443").isDirectOrPunched)
+        XCTAssertTrue(TransportKind.punched("116.178.11.227:13270").isDirectOrPunched)
+        XCTAssertFalse(TransportKind.relay("r.example.com:443").isDirectOrPunched)
+        XCTAssertFalse(TransportKind.alcoveRelay("wss://signal.precinct.cloud").isDirectOrPunched)
+        XCTAssertFalse(TransportKind.demo.isDirectOrPunched)
+
+        let vJSON = #"{"jsonrpc":"2.0","method":"remote.screen.video","params":{"seq":1,"ptsUs":42000,"keyframe":true,"width":1920,"height":1080,"sps":"Z0IA","pps":"aM4=","data":"AAAAAmWI"}}"#
+        guard case .screenVideo(let v) = RemoteNotification.decode(method: RemoteMethod.notifyScreenVideo, line: Data(vJSON.utf8)) else {
+            return XCTFail("failed to decode screenVideo")
+        }
+        XCTAssertEqual(v.seq, 1)
+        XCTAssertEqual(v.ptsUs, 42000)
+        XCTAssertEqual(v.keyframe, true)
+        XCTAssertEqual(v.width, 1920)
+        XCTAssertEqual(v.height, 1080)
+
+        let aJSON = #"{"jsonrpc":"2.0","method":"remote.screen.audio","params":{"seq":2,"ptsUs":42000,"sampleRate":48000,"channels":2,"data":"3q2+7w=="}}"#
+        guard case .screenAudio(let a) = RemoteNotification.decode(method: RemoteMethod.notifyScreenAudio, line: Data(aJSON.utf8)) else {
+            return XCTFail("failed to decode screenAudio")
+        }
+        XCTAssertEqual(a.seq, 2)
+        XCTAssertEqual(a.sampleRate, 48000)
+        XCTAssertEqual(a.channels, 2)
+    }
 }

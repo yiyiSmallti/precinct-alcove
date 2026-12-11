@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/screen"
 )
 
 // localSnapshot saves the local device's UI state while the window is
@@ -116,6 +118,13 @@ type remoteState struct {
 	groupMsg     string
 	discoverBusy bool
 	discoverErr  string
+
+	// macOS remote desktop permissions (屏幕录制 / 辅助功能).
+	screenPermLoaded    bool
+	screenPermBusy      bool
+	screenPerm          mesh.ScreenPermissions
+	screenPermErr       string
+	screenPermRequested bool
 }
 
 func (s *Shell) isRemote() bool {
@@ -1200,8 +1209,9 @@ func (s *Shell) remoteCreateWorkspace(name, dir string) {
 	}()
 }
 
-// deviceSwitcher renders the compact device selector at the top of the sidebar,
-// letting the user switch between the local Alcove and any paired remote Alcove.
+// deviceSwitcher renders the compact device selector at the foot of the
+// sidebar, letting the user switch between the local Alcove and any paired
+// remote Alcove; deviceMenu, drawn above it, lists them.
 func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	currentName := s.localDeviceName()
@@ -1213,7 +1223,7 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 		subtitle = "远程 · E2EE · " + transportLabel(s.remote.activeTransport)
 	}
 
-	b := ui.Row(c).Key("device-switcher").Height(38).Padding(0, 10).Gap(8).AlignItems(ui.Center).Radius(10).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
+	b := ui.Row(c).Key("device-switcher").Height(38).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
 	if s.isRemote() {
 		b.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35))
 	} else {
@@ -1231,9 +1241,9 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 		if s.remote.switching {
 			ui.Spinner(c)
 		} else {
-			chev := "▾"
+			chev := "▴"
 			if s.remote.switcherOpen {
-				chev = "▴"
+				chev = "▾"
 			}
 			ui.Text(c, chev).FontSize(11).TextColor(t.TextMuted)
 		}
@@ -1245,10 +1255,15 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 		}
 	}
 
+}
+
+// deviceMenu is the device selector's list, open above it.
+func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
+	t := c.Theme()
 	if !s.remote.switcherOpen {
 		return
 	}
-	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Padding(6).Gap(2)).Children(func() {
+	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Padding(4).Gap(2)).Children(func() {
 		if listRow(c, pal, "dev:local", "本机", !s.isRemote(), func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(pal.running).Shrink(0)
 			ui.Text(c, s.localDeviceName()+"（本机）").FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
@@ -1303,7 +1318,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 		roleLabel = "只读"
 	}
 	ui.Column(c).Children(func() {
-		ui.Row(c).Padding(8, 12, 8, 16).Gap(10).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).BorderWidth(0, 0, 1, 0).BorderColor(t.Accent.Alpha(0.22)).Children(func() {
+		ui.Row(c).Padding(8, 12, 8, 16).Gap(8).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).BorderWidth(0, 0, 1, 0).BorderColor(t.Accent.Alpha(0.22)).Children(func() {
 			ui.Box(c).Size(8, 8).Radius(4).Background(t.Accent).Shrink(0)
 			info := fmt.Sprintf("远程控制「%s」 · %s · %s", s.remote.activeName, tr, roleLabel)
 			ui.Text(c, info).FontSize(12.5).FontWeight(500).TextColor(t.Text).Grow(1).SingleLine().Ellipsis("…")
@@ -1378,6 +1393,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			}
 		})
 	})
+
+	// 1b. macOS permissions for remote desktop (Screen Recording & Accessibility).
+	if runtime.GOOS == "darwin" {
+		s.screenPermissionSettings(c, pal)
+	}
 
 	// 2. Hole punching through the signaling service (opt-in).
 	s.punchSettings(c, pal, m)
@@ -1469,7 +1489,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					if s.remote.pairQR != nil {
 						ui.Image(c, s.remote.pairQR).Fit(ui.Contain).Size(220, 220).Radius(8)
 					}
-					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 10).Radius(radL).Selectable()
+					ui.Text(c, s.remote.pairCode).FontSize(11.5).Font(pal.mono).Background(pal.code).Padding(8, 8).Radius(radL).Selectable()
 				}
 				ui.Text(c, pairReachNote(m)).FontSize(12).TextColor(t.TextMuted).Selectable()
 			})
@@ -1591,7 +1611,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					// Filled only by the self-hosted relay's buttons above.
 					for _, dp := range s.remote.discovered {
 						dp := dp
-						ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
+						ui.Row(c).Padding(4, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
 							ui.Text(c, dp.DeviceName).FontSize(12.5).Grow(1)
 							if smallButton(c, btnSecondary, "信任并连接").Clicked() {
 								go func() {
@@ -1625,7 +1645,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						{auth.ProviderFeishu, "飞书"},
 						{auth.ProviderOIDC, "自定义 OIDC"},
 					}
-					ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 						for _, p := range primaryProviders {
 							if tabButton(c, pal, p.label, s.remote.authProvider == p.id) {
 								s.remote.authProvider = p.id
@@ -1643,7 +1663,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						}
 					})
 					if s.remote.authAdvancedOpen {
-						ui.Row(c).Gap(6).Wrap().Children(func() {
+						ui.Row(c).Gap(4).Wrap().Children(func() {
 							for _, p := range enterpriseProviders {
 								if tabButton(c, pal, p.label, s.remote.authProvider == p.id) {
 									s.remote.authProvider = p.id
@@ -1700,7 +1720,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 							}
 						})
 						if s.remote.authDeviceCode != "" {
-							ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
+							ui.Row(c).Padding(8, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
 								ui.Text(c, "请在浏览器中输入授权码："+s.remote.authDeviceCode).FontSize(13).FontWeight(600).Selectable().Grow(1)
 								if smallButton(c, btnSecondary, "复制授权码").Clicked() {
 									mygo.Clipboard.WriteText(s.remote.authDeviceCode)
@@ -1896,6 +1916,117 @@ func (s *Shell) runAccountBind(usePKCE bool) {
 		})
 		s.refreshPeers()
 	}()
+}
+
+// refreshScreenPermissions queries macOS Screen Recording and Accessibility
+// status asynchronously via App.Screen without triggering a system prompt.
+func (s *Shell) refreshScreenPermissions() {
+	if s.remote.screenPermBusy {
+		return
+	}
+	if s.App == nil || s.App.Screen == nil {
+		s.remote.screenPermLoaded = true
+		return
+	}
+	sc := s.App.Screen
+	s.remote.screenPermBusy = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		perms, err := sc.Permissions(ctx)
+		s.post(func() {
+			s.remote.screenPermBusy = false
+			s.remote.screenPermLoaded = true
+			if err != nil {
+				s.remote.screenPermErr = err.Error()
+				return
+			}
+			s.remote.screenPermErr = ""
+			s.remote.screenPerm = perms
+		})
+	}()
+}
+
+// requestScreenPermission triggers the macOS TCC permission request (so Alcove
+// appears in System Settings) and opens the matching Privacy & Security pane.
+func (s *Shell) requestScreenPermission(kind string) {
+	s.remote.screenPermRequested = true
+	sc := (*screen.Manager)(nil)
+	if s.App != nil {
+		sc = s.App.Screen
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var perms mesh.ScreenPermissions
+		var err error
+		if sc != nil {
+			perms, err = sc.RequestPermission(ctx, kind)
+		} else {
+			err = screen.OpenPermissionSettings(kind)
+		}
+		s.post(func() {
+			if err == nil {
+				s.remote.screenPermLoaded = true
+				s.remote.screenPermErr = ""
+				s.remote.screenPerm = perms
+			}
+		})
+	}()
+}
+
+// screenPermissionSettings renders the macOS 屏幕录制 / 辅助功能 authorization
+// controls in 设置 › 设备 so users can grant remote desktop permissions in one click.
+func (s *Shell) screenPermissionSettings(c *ui.Context, pal *palette) {
+	if !s.remote.screenPermLoaded && !s.remote.screenPermBusy {
+		s.refreshScreenPermissions()
+	}
+	perms := s.remote.screenPerm
+	checked := s.remote.screenPermLoaded && s.remote.screenPermErr == ""
+
+	settingsGroup(c, pal, "远程桌面权限", func() {
+		srHint := "手机直连查看本机画面和系统声音需要此权限"
+		if checked && !perms.ScreenRecording {
+			srHint = "未授权 · " + srHint
+		}
+		prefRow(c, pal, "屏幕录制", srHint, func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if checked && perms.ScreenRecording {
+					ui.Text(c, "已授权").FontSize(12).FontWeight(600).TextColor(pal.running)
+				} else if smallButton(c, btnPrimary, "添加权限").Key("perm:screen").Clicked() {
+					s.requestScreenPermission(screen.PermissionScreenRecording)
+				}
+			})
+		})
+
+		axHint := "手机远程控制本机鼠标和键盘需要此权限"
+		if checked && !perms.Accessibility {
+			axHint = "未授权 · " + axHint
+		}
+		prefRow(c, pal, "辅助功能", axHint, func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if checked && perms.Accessibility {
+					ui.Text(c, "已授权").FontSize(12).FontWeight(600).TextColor(pal.running)
+				} else if smallButton(c, btnSecondary, "添加权限").Key("perm:ax").Clicked() {
+					s.requestScreenPermission(screen.PermissionAccessibility)
+				}
+			})
+		})
+
+		note := "点击「添加权限」会打开系统设置的隐私与安全性页；授权后点右侧刷新状态。若更新版本后仍显示未授权，请在系统设置里关闭再重新开启 Alcove 的开关。"
+		if s.remote.screenPermRequested {
+			note = "在系统设置里开启权限后点「重新检查」；若更新版本后仍显示未授权，请先关闭再重新开启 Alcove 的开关，必要时重启 Alcove。"
+		}
+		prefRow(c, pal, "权限状态", note, func() {
+			label := "重新检查"
+			if s.remote.screenPermBusy {
+				label = "检查中…"
+			}
+			if smallButton(c, btnSecondary, label).Key("perm:refresh").Clicked() && !s.remote.screenPermBusy {
+				s.refreshScreenPermissions()
+			}
+		})
+	})
 }
 
 // hostLink is how a window of a resident host reaches it, kept on Shell.

@@ -1,157 +1,298 @@
 package shell
 
-// The task page's 分工全图: you, the assistant each piece of work in progress
-// is with, the executor carrying it out and the device it runs on, the four
-// columns drawn over the lists while anything is going.
-// Failure modes, written before the code:
-//   - the page lists the work without saying who has it and where it runs,
-//     so the user reads row after row to tell;
-//   - the bots' cards are one pile, so which bot took which, and on which
-//     device, is only in each row's second line;
-//   - the map counts work that is over, or misses one that waits;
-//   - a wait reads like a run, so what is stuck on the user is not what
-//     catches the eye;
-//   - the map is four columns in a window too narrow for them, and the
-//     device column goes off the page.
+// The task page, structure v2 (multi-bot): the list grouped by how each task
+// is going (进行中, 等你, 卡住, 完成), each row naming the bot that does it,
+// the tokens it took and when it last moved; a click previews the row's
+// latest progress beside it; 打开 (or a double click) opens the task. The
+// head filters by state and the list says so. Failure modes, written before
+// the code:
+//   - a task lands in the wrong group, so a run reads as a wait;
+//   - a row does not name the bot that does it;
+//   - a click opens the task instead of previewing it, losing the list;
+//   - 打开 does not go to the task.
 
 import (
 	"context"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
-// TestTasksBoardShowsWhoWorksWhere: three pieces of work going, an Index
-// task at work with two subagents, a wait of the user's, and a bot's card
-// on another device, read off the 分工全图: who, what, and where.
-func TestTasksBoardShowsWhoWorksWhere(t *testing.T) {
+// headerIndex is where a group's exact name sits in the frame's texts, -1
+// for none.
+func headerIndex(texts []string, name string) int {
+	for i, t := range texts {
+		if t == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// inGroup reports whether title shows between group head and the next one.
+func inGroup(texts []string, head, title string, heads []string) bool {
+	at := headerIndex(texts, head)
+	if at < 0 {
+		return false
+	}
+	end := len(texts)
+	for _, h := range heads {
+		if i := headerIndex(texts, h); i > at && i < end {
+			end = i
+		}
+	}
+	for j := at; j < end; j++ {
+		if texts[j] == title {
+			return true
+		}
+	}
+	return false
+}
+
+// TestTasksV2GroupsByStatus: four tasks in the four states read off the
+// list in the right group, the groups' heads there, each row naming Index.
+func TestTasksV2GroupsByStatus(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1280, 1000)
+	tt.SetSize(1280, 900)
 	v := taskPage(t, s, t.TempDir())
-	taskWithSubagents(t, s, v, "chat-board", []struct{ child, task string }{
-		{"sub-a", "改 build.sh 的路径解析"},
-		{"sub-b", "写更新说明"},
-	}, false)
-	until(t, tt, s, func() bool {
-		tk := v.tasks["chat-board"]
-		return tk != nil && len(subagents(tk)) == 2 && tk.session.Running()
-	})
-	// A task of the user's waiting on a confirmation.
+
+	r := &ev{sid: "chat-run"}
+	r.status(s, "running")
+	r.user(s, "跑着的活")
+	d := &ev{sid: "chat-done"}
+	d.user(s, "做完的活")
+	d.say(s, 1, 1, "好了。")
+	f := &ev{sid: "chat-fail"}
+	f.user(s, "出错的活")
+	f.emit(s, "turn/end", map[string]any{"turn": 1, "reason": map[string]any{"kind": "error",
+		"error": map[string]any{"message": "529 overloaded", "code": "OVERLOADED"}}})
 	openPage(s, v, "chat-wait")
 	done := make(chan string, 1)
 	go func() {
-		out, _ := s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r-b", SessionID: "chat-wait", ToolName: "bash",
-			CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "要把报告写到工作区外"}})
+		out, _ := s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r-w", SessionID: "chat-wait", ToolName: "bash",
+			CallID: "c1", Reason: "write outside"})
 		done <- out
 	}()
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
-	// A bot's card at work on another device.
-	home := s.App.Identity.ID
-	if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me",
-		State: board.Running, Hand: &board.Hand{Device: "d2", DeviceName: "另一台 Mac", State: board.HandOpen}}); err != nil {
-		t.Fatal(err)
-	}
+
 	s.mu.Lock()
-	s.loadContacts()
 	s.page = PageTasks
 	s.mu.Unlock()
-	until(t, tt, s, func() bool { return len(s.bots.board) > 0 && !s.bots.loading })
 	tt.Frame()
 
-	for _, want := range []string{"分工全图", "你", "Index", "Loom", s.localDeviceName(), "另一台 Mac",
-		"2 在跑 · 1 等你", "2 个子代理", "整理 12 月的周报素材"} {
-		if !tt.HasText(want) {
-			t.Fatalf("%q is not on the board; texts: %v", want, tt.Texts())
+	texts := tt.Texts()
+	heads := []string{"进行中", "等你", "卡住", "完成"}
+	for _, h := range heads {
+		if headerIndex(texts, h) < 0 {
+			t.Fatalf("no %q group head; texts: %v", h, texts)
 		}
 	}
-	// The bots' cards are under the bot that took them, not in one pile.
-	if tt.HasText("bot 接的活") {
-		t.Fatalf("the cards are still one pile; texts: %v", tt.Texts())
+	cases := []struct{ head, title string }{
+		{"进行中", "跑着的活"},
+		{"等你", "改问候"},
+		{"卡住", "出错的活"},
+		{"完成", "做完的活"},
 	}
-	// The board takes the four columns: 你, 助手, 执行者 and 设备.
-	for _, want := range []string{"助手", "执行者", "设备"} {
-		if !tt.HasText(want) {
-			t.Fatalf("no %s column; texts: %v", want, tt.Texts())
+	for _, c := range cases {
+		if !inGroup(texts, c.head, c.title, heads) {
+			t.Errorf("%q is not under %q; texts: %v", c.title, c.head, texts)
 		}
 	}
-
-	// The card's node opens the bot's conversation.
-	if err := tt.Click("整理 12 月的周报素材"); err != nil {
-		t.Fatal(err)
-	}
-	s.mu.Lock()
-	page := s.page
-	s.mu.Unlock()
-	if page != botPage(home, "maker") {
-		t.Fatalf("the card's node opened %q", page)
+	// Each row names the bot that does it.
+	if !tt.HasText("Index") {
+		t.Fatalf("the rows do not name the bot; texts: %v", texts)
 	}
 	done <- ""
 }
 
-// TestTasksBoardOnlyWithWorkInProgress: a page whose tasks are all over
-// holds no 分工全图.
-func TestTasksBoardOnlyWithWorkInProgress(t *testing.T) {
+// TestTasksV2PreviewAndOpen: a click previews the row's latest progress
+// beside the list, and 打开 goes to the task.
+func TestTasksV2PreviewAndOpen(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
 	v := taskPage(t, s, t.TempDir())
-	r := &ev{sid: "chat-done"}
-	r.user(s, "整理待办")
-	r.tool(s, "c1", "read", `{"file_path":"notes/meeting.md"}`, "ok", true)
-	r.say(s, 1, 1, "整理好了。")
-	openPage(s, v, "chat-done")
+	d := &ev{sid: "chat-done"}
+	d.user(s, "做完的活")
+	d.say(s, 1, 1, "报告写好了，放在 report/Q3.md。")
 	s.mu.Lock()
 	s.page = PageTasks
 	s.mu.Unlock()
 	tt.Frame()
-	if tt.HasText("分工全图") {
-		t.Fatalf("a board with nothing in progress; texts: %v", tt.Texts())
-	}
-}
 
-// TestTasksBoardInANarrowWindow: a window too narrow for four columns holds
-// the board as a list by assistant, each row naming its device, and nothing
-// runs off the page.
-func TestTasksBoardInANarrowWindow(t *testing.T) {
-	s, tt := newShell(t)
-	tt.SetSize(1000, 900)
-	v := taskPage(t, s, t.TempDir())
-	taskWithSubagents(t, s, v, "chat-narrow", []struct{ child, task string }{
-		{"sub-a", "改 build.sh 的路径解析"},
-		{"sub-b", "写更新说明"},
-	}, false)
-	until(t, tt, s, func() bool {
-		tk := v.tasks["chat-narrow"]
-		return tk != nil && len(subagents(tk)) == 2 && tk.session.Running()
-	})
-	home := s.App.Identity.ID
-	if _, err := s.App.Board.Put(board.Card{ID: "card-n", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me",
-		State: board.Running, Hand: &board.Hand{Device: "d2", DeviceName: "另一台 Mac", State: board.HandOpen}}); err != nil {
+	// A click on the row (not its title) only selects: the task's own page
+	// is not opened, its latest progress shows beside the list.
+	if err := tt.Click("已完成"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("报告写好了") {
+		t.Fatalf("the preview does not show the latest progress; texts: %v", tt.Texts())
+	}
+	s.mu.Lock()
+	sel := s.taskSel
+	s.mu.Unlock()
+	if sel == "" {
+		t.Fatal("the row is not selected for the preview")
+	}
+	// 打开 goes to the task.
+	if err := tt.Click("打开"); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.Lock()
-	s.loadContacts()
+	cur := v.current
+	s.mu.Unlock()
+	if cur != "chat-done" {
+		t.Fatalf("打开 opened %q, not the task", cur)
+	}
+}
+
+// TestTasksV2StateFilter: the state filter narrows the list to one group.
+func TestTasksV2StateFilter(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-run"}
+	r.status(s, "running")
+	r.user(s, "跑着的活")
+	d := &ev{sid: "chat-done"}
+	d.user(s, "做完的活")
+	d.say(s, 1, 1, "好了。")
+	s.mu.Lock()
 	s.page = PageTasks
 	s.mu.Unlock()
-	until(t, tt, s, func() bool { return len(s.bots.board) > 0 && !s.bots.loading })
 	tt.Frame()
 
-	for _, want := range []string{"分工全图", "Index", "Loom", "另一台 Mac", "整理 12 月的周报素材"} {
-		if !tt.HasText(want) {
-			t.Fatalf("%q is not on the narrow board; texts: %v", want, tt.Texts())
-		}
+	if err := tt.Click("筛选 进行中"); err != nil {
+		t.Fatal(err)
 	}
-	if tt.HasText("执行者") {
-		t.Fatalf("the narrow board still has a 执行者 column; texts: %v", tt.Texts())
+	tt.Frame()
+	texts := tt.Texts()
+	if headerIndex(texts, "完成") >= 0 {
+		t.Fatalf("the 完成 group is still there under the 进行中 filter; texts: %v", texts)
 	}
-	// Nothing is drawn off the window's edge.
-	for _, title := range []string{"整理 12 月的周报素材", "另一台 Mac"} {
-		r, ok := tt.Find(title)
-		if !ok {
-			t.Fatalf("no %q", title)
+	if !tt.HasText("跑着的活") {
+		t.Fatalf("the running task is gone under its own filter; texts: %v", texts)
+	}
+}
+
+// TestTasksV2NewTaskMenu: 新任务 offers Index to hand the work out, and
+// picking her starts a new task page.
+func TestTasksV2NewTaskMenu(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	v := taskPage(t, s, t.TempDir())
+	d := &ev{sid: "chat-done"}
+	d.user(s, "做完的活")
+	d.say(s, 1, 1, "好了。")
+	s.mu.Lock()
+	s.bots.contacts = []app.Contact{{ID: bots.IndexID, Name: "Index"}, {ID: "loom", Name: "Loom", Home: "h1"}}
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+
+	if err := tt.Click("交给 bot"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("交给 Index") {
+		t.Fatalf("新任务 does not offer Index to hand it out; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("交给 Index，由她分派"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.mu.Lock()
+	page, cur := s.page, v.current
+	s.mu.Unlock()
+	if cur != "" || !strings.HasPrefix(page, pageWS) {
+		t.Fatalf("新任务 did not start a new task; page %q, current %q", page, cur)
+	}
+}
+
+// TestTasksV2PolishAndPreview verifies collapsible groups and inline approval
+// actions inside the task preview pane, and optionally captures screenshots
+// when ALCOVE_SCREENS is set.
+func TestTasksV2PolishAndPreview(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetScale(2)
+	tt.SetSize(1440, 1000)
+	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	v := demo(t, s)
+
+	s.mu.Lock()
+	s.bots.contacts = []app.Contact{
+		{ID: bots.IndexID, Name: "Index"},
+		{ID: "loom", Name: "Loom", Home: "h1"},
+		{ID: "mason", Name: "Mason", Home: "h1"},
+	}
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	shot := func(name string) {
+		dir := os.Getenv("ALCOVE_SCREENS")
+		if dir == "" {
+			return
 		}
-		if r.X < 0 || r.X+r.W > 1000 {
-			t.Fatalf("%q runs off the page: %.1f+%.1f", title, r.X, r.W)
+		os.MkdirAll(dir, 0o755)
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		f, err := os.Create(filepath.Join(dir, name+".png"))
+		if err != nil {
+			t.Fatal(err)
 		}
+		png.Encode(f, tt.Image())
+		f.Close()
+	}
+
+	shot("tasks-light")
+
+	// Select the waiting task ("chat-report") to preview its inline approval card.
+	s.mu.Lock()
+	s.taskSel = "t:" + v.ws.ID + "/chat-report"
+	s.mu.Unlock()
+	tt.Frame()
+	shot("tasks-preview-light")
+
+	if !tt.HasText("允许") {
+		t.Fatalf("waiting task preview should expose inline approval action; texts: %v", tt.Texts())
+	}
+
+	// Folding 完成 hides its rows until clicked again.
+	s.mu.Lock()
+	s.taskSel = ""
+	s.mu.Unlock()
+	tt.Frame()
+	countOf := func(want string) int {
+		n := 0
+		for _, tx := range tt.Texts() {
+			if tx == want {
+				n++
+			}
+		}
+		return n
+	}
+	before := countOf("总结 README")
+	if before < 2 {
+		t.Fatalf("expected 总结 README in both sidebar and task list, got %d", before)
+	}
+	if err := tt.Click("完成"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if after := countOf("总结 README"); after != before-1 {
+		t.Fatalf("expected completed task hidden from list after folding 完成 (before=%d, after=%d)", before, after)
 	}
 }

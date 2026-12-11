@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/egoist/mygo/ui/markdown"
 	"io/fs"
 	"os"
 	"strings"
@@ -88,15 +89,23 @@ type Shell struct {
 	slashState
 	conversationUI
 	taskPanelUI
+	usage usageState
 	waitingState
 	browserTabsState
+	winState
 	previewViewsState
 	terminalsLife
 	termWatchState
 	hostLink
 
+	skills skillsState
+	mcp    mcpState
+
+	// clock is the window's time: nil for the wall clock (a test sets one).
+	clock    func() time.Time
 	updates  updatesState
-	bots     botsState // the contacts besides Index and their conversations
+	bots     botsState     // the contacts besides Index and their conversations
+	autos    automationsUI // the 自动化 page: the bots' schedule triggers
 	panels   panelState
 	diff     *diffState // the diff overlay, when open
 	runtimes runtimesState
@@ -118,7 +127,11 @@ type wsView struct {
 	pendingCurrent string
 	draft          string // what is typed for a new task
 	draftRuntime   string // runtime chosen for a new task; "" uses default
-	draftWorktree  bool   // the new task gets its own git worktree
+	// draftBot is the bot a new task goes to ("home/id"); "" is Index,
+	// who runs it here on draftRuntime.
+	draftBot      string
+	handing       bool // a card for draftBot is being made
+	draftWorktree bool // the new task gets its own git worktree
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string
@@ -128,15 +141,15 @@ type wsView struct {
 	approvals       []*approval
 	questions       []*question
 	layer           wsLayerState
-	browsing        bool // the browser pane shows
+	// homeSide is the right column's state on the new-task page; a task's
+	// is its own (taskView.side).
+	homeSide sideState
 	// previewing names the file whose preview is starting in the pane; ""
 	// when none is. previewSeq and previewCancel invalidate an in-flight
 	// openPreview when a newer preview or explicit pane action supersedes it.
 	previewing    string
 	previewSeq    uint64
 	previewCancel context.CancelFunc
-	// filePreview is the built-in right-hand file preview open for this workspace.
-	filePreview *filePreviewState
 }
 
 // queuedMsg is a user message waiting to be sent after the running turn ends.
@@ -180,10 +193,14 @@ type taskView struct {
 	// read alike still have a key each.
 	decided  []decision
 	decidedN int
-	// railFiles shows the task's file tree in the rail, rather than its
-	// summary; prOpen opens its pull request's checks.
-	railFiles bool
-	prOpen    bool
+	// side is the right column's state: the panels open, the tab in front,
+	// and whether the column is folded; prOpen opens its pull request's checks.
+	side   sideState
+	prOpen bool
+	// prChip opens the title bar's pull-request chip's panel.
+	prChip bool
+	// prPanel opens the pull request under its row in the 改动 list.
+	prPanel bool
 	// stepAt is when each running tool call started, by its entry key, for
 	// the rail's 后台.
 	stepAt map[string]time.Time
@@ -199,14 +216,16 @@ type taskView struct {
 	undoing bool
 	undoErr string
 	open    map[string]bool // tool entries shown in full, by entry key
-	legacy  bool            // the conversation from before tasks; no transcript
-	// fengong is the 分工 rail's state: the subagent cards opened by entry
-	// key, the one to bring into view in the frame it is built (fengongReveal),
-	// and whether the rail shows over the page, a window too narrow for it
-	// beside the conversation.
+	// md draws the replies, its pictures loaded from mdDir; mdBase is the
+	// palette's options it was copied from (replyMarkdown).
+	md, mdBase *markdown.Options
+	mdDir      string
+	legacy     bool // the conversation from before tasks; no transcript
+	// fengong is the 分工 panel's state: the subagent cards opened by entry
+	// key, and the one to bring into view in the frame it is built
+	// (fengongReveal).
 	fengong       map[string]bool
 	fengongReveal string
-	fengongFloat  bool
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState
@@ -312,7 +331,12 @@ func (s *Shell) Load() {
 		s.App.Mesh.OnPeersChanged = s.refreshPeers
 		s.App.Mesh.OnNotification = s.OnMeshNotification
 		s.App.Mesh.OnPeerConnected = s.OnMeshPeerConnected
-		s.App.Mesh.OnInboundClosed = s.stopTerminalWatchersForConn
+		s.App.Mesh.OnInboundClosed = func(deviceID string, conn uint64) {
+			s.stopTerminalWatchersForConn(deviceID, conn)
+			if s.App.Screen != nil {
+				s.App.Screen.OnPeerDisconnected(deviceID, conn)
+			}
+		}
 	}
 	if s.App != nil && s.App.OnBots == nil {
 		s.App.OnBots = s.refreshContacts

@@ -22,6 +22,7 @@ const (
 	tabAgents  = 2
 	tabOther   = 3
 	tabDevices = 4
+	tabUsage   = 5
 
 	// Legacy tab aliases kept for menu/command/test entry points after
 	// consolidating 8 tabs into 5.
@@ -64,6 +65,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{"Agent", ""},
 		{"通用", ""},
 		{"设备", ""},
+		{"用量", "在这台设备上，任务跑过的 token，按天、按工作区看。"},
 	}
 }
 
@@ -79,6 +81,7 @@ var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel}},
 	{"设备", []int{tabDevices}},
 	{"外观与通用", []int{tabLook, tabOther}},
+	{"用量", []int{tabUsage}},
 }
 
 func (s *Shell) isSectionOpen(key string, def bool) bool {
@@ -118,6 +121,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 					s.agentsAndRuntimesSettings(c, pal)
 				case tabDevices:
 					s.devicesSettings(c, pal)
+				case tabUsage:
+					s.usageSettings(c, pal)
 				default:
 					s.otherSettings(c, pal)
 				}
@@ -134,7 +139,7 @@ func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ la
 	t := c.Theme()
 	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(14, 10).Gap(2).FocusGroup(ui.Vertical).Children(func() {
+			ui.Column(c).Padding(12, 8).Gap(2).FocusGroup(ui.Vertical).Children(func() {
 				for gi, g := range settingsNavGroups {
 					if gi > 0 {
 						ui.Box(c).Height(10)
@@ -191,6 +196,8 @@ func settingsTabIcon(tab int) *ui.SVG {
 		return icPanel
 	case tabLook:
 		return icImage
+	case tabUsage:
+		return icList
 	}
 	return icGear
 }
@@ -224,7 +231,7 @@ func (s *Shell) settingsTabSummary(tab int) string {
 // when chosen. It reports a click.
 func tabButton(c *ui.Context, pal *palette, label string, sel bool) bool {
 	t := c.Theme()
-	r := ui.Row(c).Key("tab:"+label).Height(26).Padding(0, 14).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	r := ui.Row(c).Key("tab:"+label).Height(26).Padding(0, 12).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case sel:
 		r.Background(pal.content).Shadow(0, 1, 3, 0, pal.shadow.Alpha(2.5)).Shadow(0, 0, 0, 0.5, pal.shadow.Alpha(2))
@@ -284,7 +291,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			})
 		})
 		prefRow(c, pal, "主题色", "", func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0).Children(func() {
 				cur := institutionHex(ap)
 				for i, in := range institutions {
 					d := derive(in.hex)
@@ -348,12 +355,12 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		prefRow(c, pal, "预览", "", func() {
-			well(c, pal).Gap(6).Padding(12, 14).Grow(1).Children(func() {
+			well(c, pal).Gap(4).Padding(12, 12).Grow(1).Children(func() {
 				ui.Text(c, "汇总好了：第三季度收入 41.2 万，比上季度多 8%。")
 				ui.Text(c, "pandoc report/Q3.md -o ~/Desktop/Q3.docx").FontSize(12).Font(pal.mono).TextColor(t.TextMuted)
 			})
 		})
-		ui.Column(c).Padding(14, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Padding(12, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, "思考强度样式").FontSize(13)
 			ui.Row(c).Gap(12).Wrap().Children(func() {
 				cur := effortStyleOf(ap)
@@ -412,7 +419,7 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 		// The rows' bottom hairlines would double the box's own at the
 		// end: the last one is pushed under the clipped edge.
 		cardBox(c, pal, cardPlain).Clip().Children(func() {
-			ui.Column(c).Margin(0, 0, -1, 0).Children(rows)
+			ui.Column(c).Margin(0, 0, 0, 0).Children(rows)
 		})
 	})
 }
@@ -422,7 +429,7 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summary string, defOpen bool, rows func()) {
 	open := s.isSectionOpen(key, defOpen)
 	cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip().Children(func() {
-		head := ui.Row(c).Key("fold:"+key).Padding(12, 16).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
+		head := ui.Row(c).Key("fold:"+key).Padding(12, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
 		if head.Hovered() {
 			head.Background(pal.hover)
 		}
@@ -446,7 +453,7 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 			s.setSectionOpen(key, !open)
 		}
 		if open {
-			ui.Column(c).Margin(0, 0, -1, 0).Children(rows)
+			ui.Column(c).Margin(0, 0, 0, 0).Children(rows)
 		}
 	})
 }
@@ -455,8 +462,8 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 // the right.
 func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
 	t := c.Theme()
-	ui.Row(c).Padding(14, 16).Gap(24).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Width(180).Shrink(0).Gap(3).Padding(4, 0, 0).Children(func() {
+	ui.Row(c).Padding(12, 16).Gap(24).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Width(180).Shrink(0).Gap(2).Padding(4, 0, 0).Children(func() {
 			ui.Text(c, label).FontSize(13)
 			if hint != "" {
 				ui.Text(c, hint).FontSize(11.5).TextColor(t.TextMuted)
@@ -469,7 +476,7 @@ func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
 // modeCard is a small picture of the window in a mode, to choose it.
 func modeCard(c *ui.Context, pal *palette, ap app.Appearance, mode, label string, sel bool) bool {
 	t := c.Theme()
-	col := ui.Column(c).Key("mode-" + mode).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label)
+	col := ui.Column(c).Key("mode-" + mode).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label)
 	col.Children(func() {
 		frame := ui.Row(c).Size(112, 70).Radius(radL).Clip().BorderWidth(2)
 		if sel {
@@ -508,15 +515,24 @@ func miniWindow(c *ui.Context, l *look, w float32) {
 	})
 }
 
+// The window picture's corners are the picture's own: it is drawn at a
+// twelfth of the window, so its rows, pills and text lines are pictorial,
+// not the page's radii.
+const (
+	miniRowR  float32 = 2
+	miniPillR float32 = 3
+	miniLineR float32 = 1.75
+)
+
 // miniSidebar is a window picture's sidebar in col: its rows, the chosen
 // one lit.
 func miniSidebar(c *ui.Context, l *look, col ui.Element) {
 	th := l.theme
-	col.Padding(6, 3).Gap(4).Children(func() {
-		ui.Box(c).Height(4).Radius(2).Background(th.TextMuted.Alpha(0.55))
-		ui.Box(c).Height(6).Radius(2).Background(l.pal.selected)
-		ui.Box(c).Height(4).Radius(2).Background(th.TextMuted.Alpha(0.35))
-		ui.Box(c).Height(4).Radius(2).Background(th.TextMuted.Alpha(0.35))
+	col.Padding(4, 2).Gap(4).Children(func() {
+		ui.Box(c).Height(4).Radius(miniRowR).Background(th.TextMuted.Alpha(0.55))
+		ui.Box(c).Height(6).Radius(miniRowR).Background(l.pal.selected)
+		ui.Box(c).Height(4).Radius(miniRowR).Background(th.TextMuted.Alpha(0.35))
+		ui.Box(c).Height(4).Radius(miniRowR).Background(th.TextMuted.Alpha(0.35))
 	})
 }
 
@@ -524,21 +540,22 @@ func miniSidebar(c *ui.Context, l *look, col ui.Element) {
 // message, a reply, and the composer with its accent.
 func miniSheet(c *ui.Context, l *look, col ui.Element) {
 	p, th := &l.pal, l.theme
-	col.Radius(radS).Background(p.content).Border(0.5, th.Border).Padding(6, 5).Gap(4).Children(func() {
+	col.Radius(radS).Background(p.content).Border(0.5, th.Border).Padding(4, 4).Gap(4).Children(func() {
 		ui.Row(c).Justify(ui.End).Children(func() {
-			ui.Box(c).Size(26, 6).Radius(3).Background(p.userMsg)
+			ui.Box(c).Size(26, 6).Radius(miniPillR).Background(p.userMsg)
 		})
-		ui.Box(c).Width(34).Height(3.5).Radius(1.75).Background(th.Text.Alpha(0.5))
-		ui.Box(c).Width(26).Height(3.5).Radius(1.75).Background(th.Text.Alpha(0.3))
+		ui.Box(c).Width(34).Height(3.5).Radius(miniLineR).Background(th.Text.Alpha(0.5))
+		ui.Box(c).Width(26).Height(3.5).Radius(miniLineR).Background(th.Text.Alpha(0.3))
 		ui.Spacer(c)
 		ui.Row(c).Height(10).Radius(radS).Border(0.5, th.Border).Background(p.content).Justify(ui.End).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(th.Accent)
+			ui.Box(c).Size(6, 6).Radius(miniPillR).Background(th.Accent)
 		})
 	})
 }
 
 // swatch is a round color to choose, ringed when chosen.
 func swatch(c *ui.Context, pal *palette, key, name string, col ui.Color, sel bool) bool {
+	// design-value: 圆形色块: 半径是边长的一半
 	ring := ui.Row(c).Key(key).Size(26, 26).Radius(13).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(name).Tooltip(name).BorderWidth(2)
 	if sel {
 		ring.BorderColor(col)
@@ -548,6 +565,7 @@ func swatch(c *ui.Context, pal *palette, key, name string, col ui.Color, sel boo
 		ring.BorderColor(ui.Transparent)
 	}
 	ring.Children(func() {
+		// design-value: 圆点: 半径是边长的一半
 		ui.Box(c).Size(18, 18).Radius(9).Background(col)
 	})
 	return ring.Clicked()
@@ -565,7 +583,8 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 	if !custom {
 		cur = s.prefs.custom
 	}
-	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 10, 0, 4).Gap(6).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义主题色").BorderWidth(1)
+	// design-value: 胶囊: 半径是高度的一半
+	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义主题色").BorderWidth(1)
 	switch {
 	case custom:
 		ring.BorderColor(cur).Background(pal.selected)
@@ -575,6 +594,7 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 		ring.BorderColor(pal.hairline)
 	}
 	ring.Children(func() {
+		// design-value: 圆点: 半径是边长的一半
 		dotc := ui.Row(c).Size(18, 18).Radius(9).AlignItems(ui.Center).Justify(ui.Center)
 		if cur == (ui.Color{}) {
 			dotc.Border(1, t.TextMuted).Children(func() { ui.Icon(c, icPlus).Size(11, 11).TextColor(t.TextMuted) })
@@ -593,7 +613,7 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 		}
 	}
 	ui.Popover(c, ring, &s.prefs.picking, func() {
-		ui.Column(c).Width(288).Padding(14).Children(func() {
+		ui.Column(c).Width(288).Padding(12).Children(func() {
 			if ui.ColorPicker(c, &s.prefs.custom).Changed() {
 				col := s.prefs.custom
 				col.A = 255
