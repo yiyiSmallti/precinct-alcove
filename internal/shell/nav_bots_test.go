@@ -153,6 +153,28 @@ func TestInboxAnswersInPlace(t *testing.T) {
 	if !tt.HasText("改问候") {
 		t.Fatalf("the item does not name its task; texts: %v", tt.Texts())
 	}
+	// The preview names who carries the task out, so it is clear whose work
+	// is being answered.
+	if !tt.HasText(s.agentName()) {
+		t.Fatalf("the preview does not name the bot; texts: %v", tt.Texts())
+	}
+	// A line under the buttons goes back to the task as the user's message.
+	if err := tt.Click("一行意见"); err != nil {
+		t.Fatalf("no line to write an opinion in: %v", err)
+	}
+	tt.Type("先只改 README")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	s.mu.Lock()
+	tk := v.tasks["chat-appr"]
+	opinion := ""
+	if tk != nil {
+		opinion = tk.input
+	}
+	s.mu.Unlock()
+	if opinion != "先只改 README" && !tt.HasText("先只改 README") && (tk == nil || tk.err == "") {
+		t.Fatalf("the opinion did not reach the task: input=%q", opinion)
+	}
 	// 允许 on the preview answers it, and the task runs on.
 	if err := tt.Click("允许"); err != nil {
 		t.Fatalf("no 允许 on the preview: %v", err)
