@@ -331,8 +331,8 @@ func TestScreens(t *testing.T) {
 				{"id":"index","type":"text","label":"索引地址","help":"3 个插件 · 11月3日 07:15 读取","placeholder":"https://…/index.json 或本机文件夹","value":"https://plugins.example.com/"},
 				{"id":"refresh","type":"button","label":"刷新"}]},
 			{"title":"dovetail","caption":"@precinct/dovetail\n最新 0.1.1 · 已安装 0.1.0","description":"插件市场：从签名索引浏览、安装和更新 Alcove 插件，也能从本机镜像文件夹离线导入","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/dovetail","type":"button","label":"更新","style":"primary"}]},
-			{"title":"cloister","caption":"@precinct/cloister\n最新 0.1.0-alpha.0","description":"组织功能：加入组织、策略、事件流、组织 bot 回合、组织工作区、同步与租约、云端任务","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/cloister","type":"button","label":"安装","style":"primary"}]},
-			{"title":"daily","caption":"@precinct/daily\n最新 0.1.0-alpha.0","description":"个人日常助手：对话视图、定时提醒和 daily 运行时","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/daily","type":"button","label":"安装","style":"primary"}]}]}`
+			{"title":"cloister","caption":"@precinct/cloister\n最新 0.1.0-alpha.0","description":"在组织里干活：加入组织、看策略和事件流、和组织里的 bot 一起做事、同步工作区","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/cloister","type":"button","label":"安装","style":"primary"}]},
+			{"title":"daily","caption":"@precinct/daily\n最新 0.1.0-alpha.0","description":"个人日常助手：在对话里跟你说事、定时提醒、管待办","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/daily","type":"button","label":"安装","style":"primary"}]}]}`
 		if draft := os.Getenv("ALCOVE_SCREENS_MARKET"); draft != "" {
 			data, err := os.ReadFile(draft)
 			if err != nil {
@@ -397,8 +397,8 @@ func TestScreens(t *testing.T) {
 		memory := `{"id":"memory","type":"settings_page","title":"记忆","submit":false,"sections":[]}`
 		todos := `{"id":"todos","type":"settings_page","title":"待办","submit":false,"sections":[
 			{"title":"添加待办","fields":[{"id":"text","type":"text","label":"待办","placeholder":"比如：周五前交报销单"},{"id":"add","type":"button","label":"添加","style":"primary"}]},
-			{"title":"周五前交报销单","description":"⚠️ 已逾期 · 截止 昨天 18:00","fields":[{"id":"done:t1","type":"button","label":"完成","style":"primary"},{"id":"remove:t1","type":"button","label":"删除","style":"danger"}]},
-			{"title":"✓ 买牛奶","description":"已完成 · 今天 09:12","fields":[{"id":"reopen:t2","type":"button","label":"重新打开"},{"id":"remove:t2","type":"button","label":"删除","style":"danger"}]}]}`
+			{"title":"周五前交报销单","status":"overdue","description":"截止 昨天 18:00","fields":[{"id":"done:t1","type":"button","label":"完成","display":"check"},{"id":"remove:t1","type":"button","label":"删除","style":"danger"}]},
+			{"title":"买牛奶","status":"done","description":"已完成 · 今天 09:12","fields":[{"id":"reopen:t2","type":"button","label":"重新打开","display":"check"},{"id":"remove:t2","type":"button","label":"删除","style":"danger"}]}]}`
 		s.Register("@precinct/daily", sidecar.Contribution{ID: "intro", Type: "inbox_intro", Raw: json.RawMessage(intro)})
 		s.Register("@precinct/daily", sidecar.Contribution{ID: "todos", Type: "settings_page", Raw: json.RawMessage(todos)})
 		s.Register("@precinct/daily", sidecar.Contribution{ID: "reminders", Type: "settings_page", Raw: json.RawMessage(reminders)})
@@ -477,7 +477,7 @@ func TestScreens(t *testing.T) {
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "u1", From: "me", Kind: "message", Text: "帮我给 precinct-alcove 的侧栏加上其它 bot", TS: now.Add(-3 * time.Minute), Status: "sent"})
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b1", From: "bot", Kind: "message", Text: "好的。这是个编码任务，我先确认在哪台设备、哪个工作区做。", TS: now.Add(-2 * time.Minute)})
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b2", From: "bot", Kind: "card", TS: now.Add(-time.Minute),
-			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个 worktree，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"退回"}]}`)})
+			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个 worktree，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"先不做","style":"secondary"}]}`)})
 		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me", State: board.Running}); err != nil {
 			t.Fatal(err)
 		}
