@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -216,6 +217,10 @@ type waitingState struct {
 	inboxSeen map[string]bool
 	// inboxKeys are the lines typed on the page, by entry key.
 	inboxKeys map[string]*string
+	// inboxSince is when each entry first showed up: a plugin's request
+	// carries no time of its own, and the row still says how long it has
+	// waited rather than leaving the column empty.
+	inboxSince map[string]time.Time
 	// panelSeen are the panel tasks already waiting on the user, as last
 	// told (PanelTasksChanged): only new ones notify.
 	panelSeen map[string]bool
