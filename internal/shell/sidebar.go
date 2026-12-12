@@ -9,6 +9,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 )
 
 // Alcove's mark in the Precinct series: a niche in the wall, an arch
@@ -47,13 +48,16 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 	}
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Gap(4).Padding(4, 0, 8).Children(func() {
 		// The sidebar folds away to give the page its width, the rail staying
-		// where it is so the way back is always here.
-		label := "收起侧栏"
-		if s.sidebarOff {
-			label = "展开侧栏"
-		}
-		if iconButton(c, pal, icSidebar, label, !s.sidebarOff).Clicked() {
-			s.sidebarOff = !s.sidebarOff
+		// where it is so the way back is always here. In a window too narrow
+		// for the list the rail is all there is, so the switch is not drawn.
+		if w, _ := c.Size(); w >= narrowWin {
+			label := "收起侧栏"
+			if s.sidebarOff {
+				label = "展开侧栏"
+			}
+			if iconButton(c, pal, icSidebar, label, !s.sidebarOff).Clicked() {
+				s.sidebarOff = !s.sidebarOff
+			}
 		}
 		if iconButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
 			s.openPalette()
@@ -145,11 +149,29 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 			s.createWorkspace()
 		}
 	})
+	// The user's own projects first, then the organization's in a group of
+	// their own: opening a project of the organization does not take the
+	// local ones off the sidebar.
+	var org []string
 	for _, w := range s.projects() {
+		if w.OwnerName() != workspace.Personal {
+			org = append(org, w.ID)
+			continue
+		}
 		s.wsGroup(c, pal, w.ID, w.Name, icFolder)
 	}
 	if s.scratchID != "" {
 		s.wsGroup(c, pal, s.scratchID, "无文件夹", icChat)
+	}
+	if len(org) > 0 {
+		ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "组织项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
+		})
+		for _, id := range org {
+			if v := s.view(id); v != nil {
+				s.wsGroup(c, pal, v.ws.ID, v.ws.Name, icCloud)
+			}
+		}
 	}
 }
 
@@ -435,10 +457,16 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	if len(list) == 0 && !canMake {
 		return
 	}
-	ui.Row(c).Key("bots").Wrap().Gap(4).Padding(8, 4, 4).AlignItems(ui.Center).Children(func() {
-		for _, ct := range list {
-			s.botRow(c, pal, ct)
-		}
+	// One row, whatever the number of bots: the row of pictures scrolls
+	// aside, so 新 bot stays on the line instead of wrapping under it alone.
+	ui.Row(c).Key("bots").Gap(4).Padding(8, 4, 4).AlignItems(ui.Center).Children(func() {
+		ui.ScrollHorizontal(c).Grow(1).Shrink(1).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				for _, ct := range list {
+					s.botRow(c, pal, ct)
+				}
+			})
+		})
 		if canMake {
 			b := ui.Row(c).Key("bots:new").Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
 				Cursor(ui.CursorPointer).Focusable().Label("新 bot").Tooltip("新 bot").BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline)

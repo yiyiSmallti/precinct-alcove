@@ -176,7 +176,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 	must(tt.Click("重新安装"))
 	until(t, tt, s, func() bool { return !s.legacyInstalling && s.legacyDSHState() == legacyPreparing })
 	shot("legacy-preparing")
-	if !tt.HasText(s.legacyDSHMessage()) {
+	if !tt.HasText(legacyDSHPreparingTitle) {
 		t.Fatal("installed but unregistered provider was not shown as preparing")
 	}
 	blocked()

@@ -71,7 +71,10 @@ func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		// Its name while the foot has room, its sign alone after: the
 		// tooltip and the menu still say which tier it is.
 		if fit.permission {
-			ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
+			txt := ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
+			if fit.nameMax > 0 {
+				txt.MaxWidth(fit.nameMax)
+			}
 		}
 		if fit.chevron {
 			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)

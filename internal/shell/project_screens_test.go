@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
@@ -45,6 +46,14 @@ func TestProjectScreens(t *testing.T) {
 				s.plugins = []host.Installed{{Name: "@precinct/cloister", Version: "0.1.0", Title: "组织", Sidecar: "bin/cloister", Capabilities: []string{"settings_page"}}}
 				s.sidecars = map[string]sidecar.Status{"@precinct/cloister": {State: sidecar.Running}}
 				s.page = pageView + "@precinct/cloister#cloister-projects"
+				// The sidebar keeps the user's own projects while an
+				// organization's page is in front: the screen shows both.
+				s.workspaces = append(s.workspaces,
+					workspace.Workspace{ID: "w1", Name: "季度报表", Dir: os.TempDir(), Profile: "ws-w1"},
+					workspace.Workspace{ID: "w2", Name: "precinct-alcove", Dir: os.TempDir(), Profile: "ws-w2"},
+				)
+				s.view("w1")
+				s.view("w2")
 				s.mu.Unlock()
 				tt.Frame()
 				tt.Advance(time.Second)

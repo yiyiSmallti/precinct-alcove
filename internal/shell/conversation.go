@@ -197,7 +197,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					if !running && sess.AgentsRunning() == 0 && tk.err == "" && short == nil && len(as)+len(qs) == 0 {
 						s.filesCard(c, pal, v, tk)
 					}
-					if tk.err != "" {
+					if tk.err != "" && !s.envBlocks(tk) {
 						// A send that did not go: why, and the way out.
 						s.errorCard(c, pal, "err:"+tk.meta.ID, failureOf(tk.err), func() {
 							tk.err = ""
@@ -966,9 +966,6 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				target = 0
 			}
 			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-			if live {
-				ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
-			}
 			if failed > 0 {
 				// design-value: 圆点: 半径是边长的一半
 				ui.Box(c).Size(5, 5).Radius(2.5).Background(t.Danger).Shrink(0)
@@ -1227,7 +1224,12 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 			ic.TextColor(t.Danger)
 		}
 		if e.Busy() {
+			// The step at work is the only one that turns: it says how long
+			// it has been at it, so a slow call is not just a moving circle.
 			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
+			if at, ok := tk.stepAt[e.Key]; ok {
+				ui.Text(c, tookWords(s.nowT().Sub(at))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+			}
 		}
 		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").MinWidth(0)
 		if cmd == "" {
@@ -1375,14 +1377,34 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if head != "" && f.Raw == "" {
 			f.Reason = head
 		}
-		var retry func()
-		if resume == nil && tk != nil {
-			retry = func() {
-				tk.err = ""
-				s.send(v, tk, "继续")
+		// A task whose own executor is gone says that once, in the one card
+		// at its foot: this turn keeps its own words, folded, and no second
+		// card of its own.
+		if tk == nil || !s.envBlocks(tk) {
+			var retry func()
+			if resume == nil && tk != nil {
+				retry = func() {
+					tk.err = ""
+					s.send(v, tk, "继续")
+				}
 			}
+			s.errorCard(c, pal, "err:"+e.Key, f, retry)
+			return
 		}
-		s.errorCard(c, pal, "err:"+e.Key, f, retry)
+		s.quietFailure(c, pal, "err:"+e.Key, f)
+		return
+	}
+	if resume != nil {
+		// A turn the user stopped is a state of the task like any other, and
+		// speaks in the one card every state speaks in.
+		sp := statusCardSpec{
+			Icon: icStop, Ink: t.TextMuted, Title: head,
+			Main: "继续", MainUsable: true, MainOn: resume,
+		}
+		if why != "" {
+			sp.Note = why
+		}
+		s.statusCard(c, pal, "stop:"+e.Key, sp)
 		return
 	}
 	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {

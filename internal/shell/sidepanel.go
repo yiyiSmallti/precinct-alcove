@@ -604,10 +604,21 @@ func (s *Shell) sideRoom(c *ui.Context) bool {
 func (s *Shell) sheetW(c *ui.Context) float32 {
 	w, _ := c.Size()
 	w -= 2*gutter + railW + gutter
-	if !s.sidebarOff {
+	if s.sidebarShown(c) {
 		w -= sideW + gutter
 	}
 	return w
+}
+
+// sidebarShown reports whether the window draws the sidebar's list: folded
+// away by hand, or a window under narrowWin, leaves the rail alone and gives
+// the page the width.
+func (s *Shell) sidebarShown(c *ui.Context) bool {
+	if s.sidebarOff {
+		return false
+	}
+	w, _ := c.Size()
+	return w >= narrowWin
 }
 
 // sideColumn lays a page with its body and, beside it, the column; folded
@@ -755,8 +766,8 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	t := c.Theme()
 	ui.Row(c).Key("side-strip").Height(38).Shrink(0).AlignItems(ui.Stretch).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		if iconButton(c, pal, icFolder, "文件", st.treeOn).Size(26, 26).Clicked() {
-			st.treeOn = !st.treeOn
+		if iconButton(c, pal, icFolder, "文件", st.treeOn).Size(26, 26).Clicked() && !st.treeOn {
+			st.treeOn = true
 		}
 		ui.ScrollHorizontal(c).Grow(1).Shrink(1).Children(func() {
 			ui.Row(c).Height(38).AlignItems(ui.Stretch).Children(func() {
@@ -800,6 +811,13 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			})
 		})
 		ui.Row(c).Gap(2).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+			if st.treeOn {
+				// The tree closes from the strip's right end, in the row of
+				// the tabs it stands beside: no row of its own for a ×.
+				if smallIconButton(c, pal, icClose, "关闭文件树").Clicked() {
+					st.treeOn = false
+				}
+			}
 			iconButton(c, pal, icPlus, "打开", false).PopoverMenuButton(func(m *ui.Menu) {
 				m.Item("打开文件…").Chosen() // the tree is the way to files
 				if m.Item("改动").Chosen() {
@@ -882,9 +900,6 @@ func (s *Shell) sideBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 	}
 	tree := func() {
 		ui.Column(c).Key("side-tree").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
-			if iconButton(c, pal, icClose, "关闭文件树", false).Size(24, 24).Clicked() {
-				st.treeOn = false
-			}
 			ui.Scroll(c).Grow(1).Children(func() {
 				ui.Column(c).Padding(4).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
 			})

@@ -24,17 +24,16 @@ import (
 // conversation; once answered it leaves, and the conversation keeps a line
 // of what was chosen.
 func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
-	s.approvalCardIn(c, pal, v, a, false)
+	s.approvalCardIn(c, pal, v, a)
 }
 
-// approvalCardPlain is the same card without the slip's metal edge: on
-// 待处理 the preview frames it inside the page's own card, and a lit edge
-// under nothing reads as a second sheet behind the card.
+// approvalCardPlain is the same card, still the same card: on 待处理 the
+// preview frames it inside the page's own card.
 func (s *Shell) approvalCardPlain(c *ui.Context, pal *palette, v *wsView, a *approval) {
-	s.approvalCardIn(c, pal, v, a, true)
+	s.approvalCardIn(c, pal, v, a)
 }
 
-func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approval, plain bool) {
+func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approval) {
 	if a.term != nil {
 		s.terminalApprovalCard(c, pal, v, a)
 		return
@@ -58,12 +57,11 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 		}
 	}
 	title := approvalTitle(a.req.ToolName, reason)
+	// Paper with a hairline edge, wherever the card stands. The slip's metal
+	// edge carried a streak of the accent color round its rim, and on a card
+	// this wide that read as a blue halo over its top and bottom halves.
 	card := func(body func()) {
-		if plain {
-			cardBox(c, pal, cardPlain).Key("ask:"+a.req.RequestID).Gap(8).Padding(12, 16).Children(body)
-			return
-		}
-		slip(c, pal, "ask:"+a.req.RequestID).Children(body)
+		cardBox(c, pal, cardPlain).Key("ask:"+a.req.RequestID).Gap(8).Padding(12, 16).Children(body)
 	}
 	card(func() {
 		details := func() {

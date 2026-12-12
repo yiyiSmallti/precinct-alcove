@@ -145,7 +145,11 @@ func diffItems(d diffDraw) []diffItem {
 func (s *Shell) drawDiff(c *ui.Context, pal *palette, d diffDraw) {
 	t := c.Theme()
 	added, removed := linediff.Count(d.lines)
+	// Both columns take the same width, so a number in one sits on the same
+	// line as the number beside it however many digits each side has.
 	oldW, newW := diffNums(d.lines)
+	oldW = max(oldW, newW)
+	newW = oldW
 	col := diffColorsOf(t, pal)
 	well(c, pal).Clip().Children(func() {
 		if d.path != "" {

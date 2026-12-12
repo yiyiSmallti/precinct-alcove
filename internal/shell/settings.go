@@ -40,8 +40,10 @@ type prefsState struct {
 	codePick   string // the code font field's text
 	codeSet    string // what the field was last filled from
 	custom     ui.Color
-	picking    bool // the custom accent's picker is open
-	picked     bool // and a color was picked, not saved yet
+	hue        float32 // the custom accent's hue, kept while its hex is gray
+	hex        string  // the picker's hex field
+	picking    bool    // the custom accent's picker is open
+	picked     bool    // and a color was picked, not saved yet
 	soulDraft  string
 	soulPreset string // 从预设开始's pick
 	soulLoaded string
@@ -178,9 +180,6 @@ func (s *Shell) settingsDirRow(c *ui.Context, pal *palette, tab int, label strin
 		if sel {
 			txt.FontWeight(600).TextColor(t.Text)
 		}
-		if n := s.settingsTabSummary(tab); n != "" {
-			ui.Text(c, n).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
-		}
 	})
 	return r.Clicked()
 }
@@ -200,31 +199,6 @@ func settingsTabIcon(tab int) *ui.SVG {
 		return icList
 	}
 	return icGear
-}
-
-// settingsTabSummary is the short count beside a page, like Eta's summaries.
-func (s *Shell) settingsTabSummary(tab int) string {
-	switch tab {
-	case tabModel:
-		return fmt.Sprint(len(s.creds))
-	case tabAgents:
-		if s.agents.report != nil {
-			n := 0
-			for _, a := range s.agents.report.Agents {
-				if a.Installed() {
-					n++
-				}
-			}
-			return fmt.Sprint(n)
-		}
-	case tabDevices:
-		if s.App != nil && s.App.Mesh != nil {
-			if list, err := s.App.Mesh.PeerStatuses(); err == nil {
-				return fmt.Sprint(len(list))
-			}
-		}
-	}
-	return ""
 }
 
 // tabButton is one segment of a segmented control: raised on the track
@@ -615,6 +589,8 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance, und
 				s.prefs.custom = cur
 			}
 		}
+		// The bar starts where the color in hand is, and the field says it.
+		s.prefs.hue, s.prefs.hex = hueOf(s.prefs.custom), hexOf(s.prefs.custom)
 	}
 	// The panel hangs under the swatches, as far right as the window lets it
 	// and no further than t.Space(4) from the window's edge: a panel that
@@ -624,15 +600,14 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance, und
 		t := c.Theme()
 		// The panel hangs under the swatches with the page's right edge for
 		// its own: it keeps its room from the window's edge, and stands as
-		// far right as the page lets it.
-		floatSurface(c, pal, panel.AttachTo(under, ui.AnchorBottomRight, ui.AnchorTopRight).
-			Margin(t.Space(1), t.Space(1), 0, 0).Width(288).Padding(12))
-		if ui.ColorPicker(c, &s.prefs.custom).Changed() {
-			col := s.prefs.custom
-			col.A = 255
-			s.settings.Appearance.Accent = hexOf(col)
-			s.prefs.picked = true
-		}
+		// far right as the page lets it. It is as tall as a hue bar, the
+		// color in hex and one row of presets: the rows below it, 界面大小
+		// and 字体与动效, stay in sight.
+		// It hangs under the swatches, past their right end: the rows below
+		// the theme card, 界面大小 and 字体与动效, keep their faces.
+		floatSurface(c, pal, panel.AttachTo(under, ui.AnchorTopLeft, ui.AnchorTopRight).
+			Margin(t.Space(1), t.Space(1), 0, 0).Width(232).Padding(8))
+		s.accentPicker(c, pal)
 	})
 	if !s.prefs.picking && s.prefs.picked {
 		s.prefs.picked = false

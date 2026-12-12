@@ -115,8 +115,15 @@ func marketCardLogo(plugin, page, caption string) *ui.Bitmap {
 }
 
 func pluginLogoTile(c *ui.Context, logo *ui.Bitmap, size float32) {
+	// On the light sheet the logo's ground is the paper's white; in the dark
+	// a white tile reads as a sticker on the page, so it takes the surface's
+	// own wash as the agent marks do.
+	ground := white
+	if c.Theme().Dark {
+		ground = c.Theme().Text.Alpha(0.1)
+	}
 	ui.Row(c).Size(size, size).Shrink(0).Radius(size/4).
-		Background(white).Border(1, c.Theme().Border).
+		Background(ground).Border(1, c.Theme().Border).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		ui.Image(c, logo).Fit(ui.Contain).Size(size*0.75, size*0.75)
 	})
