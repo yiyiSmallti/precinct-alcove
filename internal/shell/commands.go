@@ -267,7 +267,7 @@ func (s *Shell) commands() []command {
 	}
 	add(command{key: "waiting", icon: icInbox, title: "等你处理", sub: waiting, hint: keyHint("1", false), run: func() { s.page = PageWaiting }})
 	add(command{key: "tasks", icon: icList, title: "任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
-	if s.cloisterURL != "" {
+	if s.cloisterMember.joined() {
 		add(command{key: "cloister", icon: icCloud, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
 	}
 	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
@@ -288,7 +288,7 @@ func (s *Shell) commands() []command {
 				if s.sideShown(v) {
 					st.hide()
 				} else {
-					st.folded, st.float = false, true
+					s.sideAsk(v)
 				}
 				s.sideChanged(v, was)
 			}

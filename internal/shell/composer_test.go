@@ -25,8 +25,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -459,5 +461,32 @@ func TestNeedsNewBotPrompt(t *testing.T) {
 				t.Fatalf("needsNewBotPrompt(%s) = %v, want %v", tc.name, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestComposerPlaceholderFitsItsBox: a placeholder too long for the box is
+// cut with an ellipsis, never at half a character: in a narrow window the
+// running task's box reads 「…马上交给它…」, not 「…点「插」.
+func TestComposerPlaceholderFitsItsBox(t *testing.T) {
+	const s = "任务进行中，回车排队；排队里点「插入」马上交给它…"
+	// Ten DIPs a rune, as a stand-in for the font.
+	measure := func(t string) float32 { return float32(len([]rune(t))) * 10 }
+	if got := composerPlaceholder(s, 10000, measure); got != s {
+		t.Fatalf("a placeholder with room to spare was cut: %q", got)
+	}
+	for _, w := range []float32{300, 210, 140, 60} {
+		got := composerPlaceholder(s, w, measure)
+		if !strings.HasSuffix(got, "…") {
+			t.Fatalf("at %v the placeholder does not end with an ellipsis: %q", w, got)
+		}
+		if measure(got) > w {
+			t.Fatalf("at %v the placeholder is %v wide: %q", w, measure(got), got)
+		}
+		if !strings.HasPrefix(s, strings.TrimSuffix(got, "…")) {
+			t.Fatalf("at %v the placeholder is not the front of the whole one: %q", w, got)
+		}
+		if !utf8.ValidString(got) {
+			t.Fatalf("at %v the placeholder stops at half a character: %q", w, got)
+		}
 	}
 }

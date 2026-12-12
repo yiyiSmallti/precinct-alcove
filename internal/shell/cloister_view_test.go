@@ -3,106 +3,80 @@ package shell
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
-func TestReadCloisterBoardURL(t *testing.T) {
-	dir := t.TempDir()
-	if got := readCloisterBoardURL(dir); got != "" {
-		t.Fatalf("missing state.json should return empty, got %q", got)
-	}
-	statePath := filepath.Join(dir, "cloister", "state.json")
-	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	cases := []struct {
-		name string
-		json string
-		want string
+func TestCloisterMembership(t *testing.T) {
+	for _, tc := range []struct {
+		server, state string
+		joined        bool
 	}{
-		{
-			name: "not joined",
-			json: `{"server":"https://cloister.example.com","device_state":""}`,
-			want: "",
-		},
-		{
-			name: "pending joined",
-			json: `{"server":"https://cloister.example.com/","device_state":"pending"}`,
-			want: "https://cloister.example.com/board/",
-		},
-		{
-			name: "approved joined",
-			json: `{"server":"https://cloister.example.com","device_state":"approved"}`,
-			want: "https://cloister.example.com/board/",
-		},
-		{
-			name: "invalid scheme",
-			json: `{"server":"javascript:alert(1)","device_state":"approved"}`,
-			want: "",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := os.WriteFile(statePath, []byte(tc.json), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if got := readCloisterBoardURL(dir); got != tc.want {
-				t.Fatalf("got %q, want %q", got, tc.want)
-			}
-		})
+		{"https://org.example.com", "", false},
+		{"https://org.example.com", "pending", true},
+		{"https://org.example.com", "approved", true},
+		{"https://org.example.com", "revoked", false},
+		{"javascript:alert(1)", "approved", false},
+	} {
+		if (cloisterMembership{Server: tc.server, State: tc.state}).joined() != tc.joined {
+			t.Errorf("unexpected membership for %+v", tc)
+		}
 	}
 }
 
-func TestCloisterSidebarAppearsAfterJoinAndLeavesCleanly(t *testing.T) {
-	dir := t.TempDir()
-	a, err := app.New(app.Config{DataDir: dir, MeshListenAddr: "-"})
+func TestCloisterNativeBoard(t *testing.T) {
+	s, tt := newShell(t)
+	dir := filepath.Join(s.App.Layout.Root, "cloister")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	state := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(`{"server":"https://org.example.com","device_state":"`+value+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Update(cloisterPluginName, "cloister", []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if s.cloisterMember.joined() {
+		t.Fatal("unexpected membership before join")
+	}
+	state("pending")
+	if err := tt.Click("连廊"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !slices.Contains(tt.Texts(), "设备待审批") {
+		t.Fatal(tt.Texts())
+	}
+	raw, err := os.ReadFile("testdata/project/board.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(a)
-
-	s.mu.Lock()
-	s.refreshCloisterStateLocked()
-	if s.cloisterURL != "" {
-		s.mu.Unlock()
-		t.Fatalf("expected empty cloisterURL before join, got %q", s.cloisterURL)
-	}
-	s.mu.Unlock()
-
-	statePath := filepath.Join(dir, "cloister", "state.json")
-	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
+	if err := s.Register(cloisterPluginName, sidecar.Contribution{ID: cloisterProjectsID, Type: "settings_page", Raw: raw}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(statePath, []byte(`{"server":"https://org.example.com/","device_state":"approved"}`), 0o600); err != nil {
-		t.Fatal(err)
+	state("approved")
+	for _, w := range []int{1358, 960} {
+		tt = ui.NewTester(s.View, w, 800)
+		tt.Frame()
+		texts := tt.Texts()
+		for _, label := range []string{"官网改版", "新建 Issue", "刷新"} {
+			if !slices.Contains(texts, label) {
+				t.Fatalf("missing %s: %v", label, texts)
+			}
+		}
+		if slices.Contains(texts, "在浏览器中打开") {
+			t.Fatal("unexpected browser controls")
+		}
 	}
-
-	if err := s.Update(cloisterPluginName, "cloister", []byte(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	s.mu.Lock()
-	if s.cloisterURL != "https://org.example.com/board/" {
-		s.mu.Unlock()
-		t.Fatalf("expected board URL after join, got %q", s.cloisterURL)
-	}
-	s.page = PageCloister
-	s.mu.Unlock()
-
-	if err := os.WriteFile(statePath, []byte(`{"server":"https://org.example.com/","device_state":""}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Update(cloisterPluginName, "cloister", []byte(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cloisterURL != "" {
-		t.Fatalf("expected empty cloisterURL after leave, got %q", s.cloisterURL)
-	}
-	if s.page != PageWaiting {
-		t.Fatalf("expected page to fall back to PageWaiting after leave, got %q", s.page)
+	state("")
+	if s.page != PageWaiting || s.cloisterMember.joined() {
+		t.Fatal("board stayed open after leave")
 	}
 }

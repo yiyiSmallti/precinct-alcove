@@ -37,11 +37,10 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	s.panels.dirs = nil
 	s.mu.Unlock()
 
-	// The new-task page's column is a menu: 文件 opens the tree.
+	// The column is folded with nothing in it: the title bar's switch opens
+	// it on its tree.
 	tt.Frame()
-	if err := tt.Click("文件"); err != nil {
-		t.Fatalf("the column's menu has no 文件: %v; texts: %v", err, tt.Texts())
-	}
+	openRailFiles(t, tt)
 	// Wait for background dir listing to populate and click the file in the right file tree.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -141,10 +140,7 @@ func TestFilePreviewRightSidebarE2E(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	// The task's tree lives behind 文件 in its own column's menu.
-	if err := tt.Click("文件"); err != nil {
-		t.Fatalf("no way into the task's files: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	openRailFiles(t, tt)
 	if err := tt.Click("notes.md"); err != nil {
 		t.Fatalf("expected file tree in task view; click notes.md: %v; texts: %v", err, tt.Texts())
 	}

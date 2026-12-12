@@ -64,10 +64,7 @@ func TestStepAndTaskLineCounts(t *testing.T) {
 
 	// The column's menu says the same total, and its 改动 panel counts each
 	// file on its own, twice-edited greet.go added up.
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	railOpen(t, tt, "改动")
 	for _, want := range []string{"greet.go", "+3 −1", "notes.md", "浏览全部文件"} {
 		if !tt.HasText(want) {
 			t.Errorf("the 改动 panel does not show %q; texts: %v", want, tt.Texts())

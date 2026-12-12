@@ -92,7 +92,7 @@ type Shell struct {
 	usage usageState
 	waitingState
 	browserTabsState
-	cloisterViewState
+	cloisterMember cloisterMembership
 	winState
 	previewViewsState
 	terminalsLife

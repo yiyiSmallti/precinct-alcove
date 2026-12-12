@@ -697,7 +697,7 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 			s.ctxMenu = !s.ctxMenu
 		}
 		ui.PopoverBase(c, m, &s.ctxMenu, func(panel ui.Element) {
-			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(4, 0, 0, 0).Width(280).Padding(12, 12))
+			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(280).Padding(12, 12))
 			s.contextPanel(c, pal, v, tk, used, limit, u, s.settings.Compaction)
 		})
 	}
@@ -714,7 +714,7 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 	}
 	running := tk != nil && tk.session.Running()
 	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(4, 0, 0, 0).Width(312).Padding(4))
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(312).Padding(4))
 		s.modelPanel(c, pal, modelMenu{
 			cur: *def, model: m, used: used, limit: limit, showCtx: true, running: running,
 			pick:  func(id, model string) { s.switchModel(id, model) },
