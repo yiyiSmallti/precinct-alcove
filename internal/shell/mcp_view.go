@@ -587,7 +587,7 @@ func (s *Shell) mcpFormDialog(c *ui.Context, pal *palette) {
 			Background(pal.content).Border(1, pal.hairline).
 			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(title)
 		ui.Row(c).Padding(16, 20, 12).Children(func() {
-			ui.Text(c, title).Font(pal.display).FontSize(17).FontWeight(600)
+			ui.Text(c, title).FontSize(17).FontWeight(600)
 		})
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(0, 20, 12).Gap(12).Children(func() {
@@ -770,7 +770,7 @@ func (s *Shell) mcpPasteDialog(c *ui.Context, pal *palette) {
 			Background(pal.content).Border(1, pal.hairline).
 			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label("粘贴 mcpServers")
 		ui.Column(c).Padding(16, 20, 12).Gap(8).Children(func() {
-			ui.Text(c, "粘贴一段 mcpServers 配置").Font(pal.display).FontSize(17).FontWeight(600)
+			ui.Text(c, "粘贴一段 mcpServers 配置").FontSize(17).FontWeight(600)
 			ui.Text(c, "别的 MCP 客户端里的那段就成；名字带 KEY、SECRET、TOKEN 的值会存进钥匙串。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 			areaField(c, pal, &st.paste, btnM, true).Label("mcpServers JSON").Lines(10, 12)
 			if st.pasteErr != "" {

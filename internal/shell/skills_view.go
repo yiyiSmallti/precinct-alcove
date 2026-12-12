@@ -671,7 +671,7 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 			Background(pal.content).Border(1, pal.hairline).
 			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label("新建技能")
 		ui.Column(c).Padding(16, 20, 16).Gap(12).Children(func() {
-			ui.Text(c, "新建技能").Font(pal.display).FontSize(17).FontWeight(600)
+			ui.Text(c, "新建技能").FontSize(17).FontWeight(600)
 			ui.Text(c, "技能是一个放着 SKILL.md 的文件夹，在对话里用 /名字 调用它。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "名字").FontSize(12).TextColor(t.TextMuted)

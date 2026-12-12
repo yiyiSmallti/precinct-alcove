@@ -53,7 +53,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		} else {
 			ui.Icon(c, icTerminal).Size(16, 16).TextColor(t.TextMuted)
 		}
-		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().Font(pal.display).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		statusTag(c, pal, m, word)
 	}, func() {
 		parts := []string{v.ws.Name, termsess.Title(meta.Program), "终端会话"}

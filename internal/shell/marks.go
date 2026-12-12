@@ -84,6 +84,6 @@ func status(c *ui.Context, pal *palette, m mark, text string) {
 // are squares, people are round.
 func wsTile(c *ui.Context, pal *palette, text string, size float32) {
 	ui.Column(c).Size(size, size).Radius(size * 0.3).Background(pal.avatar).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(size * 0.52).FontWeight(600).Font(pal.display).TextColor(c.Theme().TextMuted)
+		ui.Text(c, text).FontSize(size * 0.52).FontWeight(600).TextColor(c.Theme().TextMuted)
 	})
 }

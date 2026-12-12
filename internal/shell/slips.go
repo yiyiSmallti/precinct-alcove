@@ -293,7 +293,7 @@ func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *questi
 	card(func() {
 		s.agentSource(c, pal, v, q.req.SessionID)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().Font(pal.display).TextColor(sign) })
+			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().TextColor(sign) })
 			ui.Text(c, "想先问你").FontSize(13.5).Bold()
 		})
 		for i, qq := range q.req.Questions {
