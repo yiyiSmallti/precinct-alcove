@@ -70,7 +70,7 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 		s.errFolds = map[string]bool{}
 	}
 	fold := s.errFolds[key]
-	cardBox(c, pal, cardPlain).Key(key).Gap(4).Padding(10, 12).
+	cardBox(c, pal, cardPlain).Key(key).Gap(4).Padding(8, 12).
 		Border(1, t.Danger.Alpha(0.28)).Background(t.Danger.Alpha(0.06)).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Icon(c, icAlert).Size(13, 13).TextColor(t.Danger).Shrink(0)
@@ -114,7 +114,7 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 			}
 			if fold {
 				ui.Text(c, f.Raw).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().
-					Padding(6, 8).Radius(6).Background(pal.code)
+					Padding(4, 8).Background(pal.code)
 			}
 		}
 	})

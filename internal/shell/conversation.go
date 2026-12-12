@@ -203,7 +203,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					// what happened and the one button that answers it. The box
 					// below is really disabled and repeats none of it.
 					s.legacyTaskNotice(c, pal, v)
-					messageBoxState(c, pal, &tk.input, "task:"+tk.meta.ID, "", 1, false, func(string) {}, nil, nil, nil, true)
+					// The composer knows this task's executor is gone: it is
+					// disabled and its placeholder repeats nothing.
+					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "", 1, false, func(string) {}, nil)
 					return
 				}
 				s.layerSlips(c, pal, v, tk)
