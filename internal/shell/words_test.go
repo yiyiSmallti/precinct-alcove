@@ -19,7 +19,7 @@ func TestExecutorWords(t *testing.T) {
 	if strings.Contains(strings.ToLower(title), "dsh") {
 		t.Fatalf("the built-in executor is named after itself: %q", title)
 	}
-	if title != "内置执行者" {
+	if title != "Index" {
 		t.Fatalf("runtimeTitle(dsh) = %q", title)
 	}
 	tt.Frame()
