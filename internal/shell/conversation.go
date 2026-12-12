@@ -1179,6 +1179,8 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	if brief == "" {
 		brief = toolVerb(e.ToolName)
 	}
+	// A path a step names reads from the home folder, as ~.
+	brief = shortHomePaths(shortDir(brief))
 	// A file the user attached is in Alcove's data: by its name.
 	if s.App != nil && mono && strings.HasPrefix(brief, filepath.Join(s.App.Layout.Root, "attachments")+string(filepath.Separator)) {
 		brief, mono = "附件 "+filepath.Base(brief), false
@@ -1251,7 +1253,8 @@ func stepBrief(e *events.Entry) (brief string, mono bool) {
 	case "运行命令":
 		return oneLine(commandHead(firstString(e.Args, "command", "cmd"))), true
 	case "读取文件", "写入文件", "修改文件", "查看目录":
-		return oneLine(argPath(e.Args)), true
+		// The user's home is ~ in a step, as in any path the window shows.
+		return shortDir(oneLine(argPath(e.Args))), true
 	}
 	return entrySummary(*e), true
 }
@@ -1463,6 +1466,8 @@ var foldWords = map[string][2]string{
 // done to (a file by its name), or how many there were.
 func foldPhrase(verb string, n int, what string) string {
 	w, known := foldWords[verb]
+	// A path in what it worked on reads from the home folder, as ~.
+	what = shortHomePaths(what)
 	if n == 1 && what != "" {
 		switch verb {
 		case "读取文件", "写入文件", "修改文件":

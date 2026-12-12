@@ -537,6 +537,36 @@ func initial(name string) string {
 }
 
 // shortDir shows a folder with the home directory as ~.
+// shortHomePaths is the home folder as ~ anywhere in a string: a command a
+// step ran says ~/project, not /Users/someone/project.
+func shortHomePaths(s string) string {
+	for _, home := range []string{"/Users/", "/home/"} {
+		for {
+			i := strings.Index(s, home)
+			if i < 0 {
+				break
+			}
+			rest := s[i+len(home):]
+			// The path under the home folder, up to what ends it.
+			end := len(rest)
+			if k := strings.IndexAny(rest, " \t\n\"'`;|&)"); k >= 0 {
+				end = k
+			}
+			if end == 0 {
+				break
+			}
+			path := rest[:end]
+			if j := strings.IndexByte(path, '/'); j >= 0 {
+				path = path[j:] // the user's own folder is ~ itself
+			} else {
+				path = ""
+			}
+			s = s[:i] + "~" + path + rest[end:]
+		}
+	}
+	return s
+}
+
 func shortDir(dir string) string {
 	for _, home := range []string{"/Users/", "/home/"} {
 		if strings.HasPrefix(dir, home) {
