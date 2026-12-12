@@ -671,6 +671,15 @@ func (s *Shell) view(id string) *wsView {
 	return v
 }
 
+// wsName is a workspace's name as the window says it: the one holding the
+// tasks outside a project is 默认文件夹, whatever its record is called.
+func (s *Shell) wsName(w workspace.Workspace) string {
+	if w.ID != "" && w.ID == s.scratchID {
+		return scratchName
+	}
+	return w.Name
+}
+
 func (s *Shell) find(id string) *workspace.Workspace {
 	for i := range s.workspaces {
 		if s.workspaces[i].ID == id {

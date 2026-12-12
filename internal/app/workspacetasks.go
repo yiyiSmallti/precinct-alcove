@@ -164,7 +164,7 @@ func pluginSlug(plugin string) string {
 // on a device a task is handed to.
 func checkTaskShape(req sidecar.TaskRequest) error {
 	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
-		return invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+		return invalidParams("分支名由小写字母、数字和连字符组成，不超过 64 字")
 	}
 	if req.Branch != "" && !issueBranch.MatchString(req.Branch) {
 		return invalidParams("branch 必须是 issue- 开头的分支名")
@@ -173,7 +173,7 @@ func checkTaskShape(req sidecar.TaskRequest) error {
 	case "", baseHead:
 	case baseRemoteDefault:
 		if req.Worktree == "" {
-			return invalidParams("base remote-default 要和 worktree 一起用")
+			return invalidParams("base remote-default 要和分支一起用")
 		}
 	default:
 		return invalidParams("base 只能是 head 或 remote-default")
@@ -197,7 +197,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	}
 	if req.CardID != "" {
 		if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
-			return sidecar.TaskStart{}, invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+			return sidecar.TaskStart{}, invalidParams("分支名由小写字母、数字和连字符组成，不超过 64 字")
 		}
 		return a.cardTaskStart(ctx, plugin, req) // on the device of the card's workspace (codecards.go)
 	}

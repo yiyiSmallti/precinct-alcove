@@ -170,14 +170,14 @@ func (a *App) checkTaskWorktree(w *workspace.Workspace, task *tasks.Task, force 
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
-		return errors.New("这个任务的 worktree 有未合并的改动")
+		return errors.New("这个任务还有没合并的改动")
 	}
 	dirty, unmerged, err := worktree.Status(task.Worktree, root)
 	if err != nil {
 		return err
 	}
 	if dirty || unmerged != 0 {
-		return errors.New("这个任务的 worktree 有未合并的改动")
+		return errors.New("这个任务还有没合并的改动")
 	}
 	return nil
 }
@@ -188,7 +188,7 @@ func (a *App) removeTaskWorktree(w *workspace.Workspace, task *tasks.Task, force
 		// The workspace is no longer a usable repository: nothing to merge
 		// into, so the files on disk are all that is left.
 		if !force {
-			return errors.New("这个任务的 worktree 有未合并的改动")
+			return errors.New("这个任务还有没合并的改动")
 		}
 		return worktree.RemoveFiles(task.Worktree)
 	}

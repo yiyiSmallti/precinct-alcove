@@ -641,7 +641,7 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 func (a *App) draftWorkspace(ctx context.Context, id, name string) (*workspace.Workspace, error) {
 	scratch := a.ScratchDir()
 	if scratch == "" {
-		return nil, errors.New("没有放工作区的文件夹（最近会话）")
+		return nil, errors.New("没有放工作区的文件夹（默认文件夹）")
 	}
 	git, err := exec.LookPath("git")
 	if err != nil {

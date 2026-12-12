@@ -1216,7 +1216,7 @@ func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 // mergeTask merges the task's worktree branch into the workspace.
 func (s *Shell) mergeTask(v *wsView, t *taskView) {
 	if s.isRemote() {
-		s.notice = "暂不支持在远程镜像视图中合并远程工作树分支，请在该设备本机操作。"
+		s.notice = "远程设备的视图里还不能合并分支，请在那台设备上操作。"
 		return
 	}
 	t.merging, t.err = true, ""

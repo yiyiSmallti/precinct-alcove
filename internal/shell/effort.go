@@ -10,7 +10,7 @@ import (
 )
 
 // The run panel's thinking-effort control, in the look the user picks in
-// 外观 (app.Appearance.EffortStyle): 星核, a slider whose knob is a swirl
+// 外观 (app.Appearance.EffortStyle): 环绕, a slider whose knob is a swirl
 // of particles; 流光, a slider whose track is a stream of them flowing
 // into the knob; 火星, the efforts as labeled segments, embers rising
 // from the chosen one. More thinking is more particles, moving faster;
@@ -26,7 +26,7 @@ type effortStyle struct{ id, name string }
 
 // effortStyles are the looks to choose from, the default first.
 var effortStyles = []effortStyle{
-	{"", "星核"},
+	{"", "环绕"},
 	{"stream", "流光"},
 	{"embers", "火星"},
 }
@@ -340,7 +340,7 @@ func (fx *effortFx) stopX(r ui.Rect, i float32) float32 {
 	return r.X + r.W/float32(len(fx.stops))*(i+0.5)
 }
 
-// paintOrb paints 星核: a thin track with a dot for each stop, lit up to
+// paintOrb paints 环绕: a thin track with a dot for each stop, lit up to
 // the chosen one, and the knob, a core with particles circling it on a
 // tilted ring, the far ones dim. Gliding, the particles follow in four
 // groups, each on its own spring, and stretch into a tail; at the most

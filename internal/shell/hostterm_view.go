@@ -287,9 +287,9 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 		ui.Text(c, tk.meta.Title).FontSize(14).Bold().SingleLine().MinWidth(0)
 	}, func() {
-		sub := v.ws.Name + " · 在常驻宿主上运行"
+		sub := s.wsName(v.ws) + " · 在常驻宿主上运行"
 		if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {
-			sub = v.ws.Name + " · " + termsess.Title(meta.Program) + " · 终端会话"
+			sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + " · 终端会话"
 		}
 		ui.Text(c, sub).FontSize(12).TextColor(pal.subtle)
 		if n := s.prLink(v, tk); n > 0 {

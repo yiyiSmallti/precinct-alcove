@@ -272,7 +272,7 @@ type Appearance struct {
 	// Zoom scales the whole window; 0 is 1.
 	Zoom float32 `json:"zoom,omitempty"`
 	// EffortStyle is how the run panel draws the thinking effort: ""
-	// (星核, a knob of particles circling a core), "stream" (流光,
+	// (环绕, a knob of particles circling a core), "stream" (流光,
 	// particles flowing along the track into the knob) or "embers" (火星,
 	// the efforts as labeled segments, embers rising from the chosen one).
 	EffortStyle string `json:"effortStyle,omitempty"`
@@ -924,7 +924,7 @@ func (a *App) taskWorktree(wsID string, task *tasks.Task) (*worktree.Info, error
 	if root, err := worktree.Available(w.Dir); err == nil {
 		worktree.Prune(root)
 	}
-	return nil, fmt.Errorf("任务的 worktree 文件夹已不存在：%s", wt.Path)
+	return nil, fmt.Errorf("任务的分支文件夹已不存在：%s", wt.Path)
 }
 
 func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Info) (*alrt.Process, error) {

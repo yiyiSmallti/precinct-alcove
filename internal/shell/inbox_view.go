@@ -157,7 +157,7 @@ func (s *Shell) waitingPanelList() []app.PanelTask { return s.waitingPanel() }
 // and the subagent when one asked.
 func (s *Shell) inboxTask(v *wsView, sid string) string {
 	tk, agent, ok := v.owner(sid)
-	name := v.ws.Name
+	name := s.wsName(v.ws)
 	if ok {
 		name += " · " + taskTitle(tk)
 		if agent != nil {
@@ -303,7 +303,7 @@ func (s *Shell) failEntry(v *wsView, tk *taskView) (inboxEntry, bool) {
 		kind:  kindFail,
 		face:  s.taskFace(tk),
 		who:   s.taskWho(tk),
-		task:  v.ws.Name + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
+		task:  s.wsName(v.ws) + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
 		at:    tk.meta.UpdatedAt,
 		title: taskTitle(tk),
 		sum:   oneLine(why),
@@ -326,7 +326,7 @@ func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
 		kind:  kindTerm,
 		face:  s.taskFace(tk),
 		who:   s.taskWho(tk),
-		task:  v.ws.Name + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
+		task:  s.wsName(v.ws) + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
 		at:    tk.meta.UpdatedAt,
 		title: "需要在终端里操作",
 		sum:   oneLine(why),

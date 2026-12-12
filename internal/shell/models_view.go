@@ -254,7 +254,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 					}
 					ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				})
-				cfgLabel := "调参"
+				cfgLabel := "参数"
 				if cfgOpen {
 					cfgLabel = "收起"
 				}
