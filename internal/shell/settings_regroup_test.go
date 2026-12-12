@@ -49,7 +49,7 @@ func TestSettingsDeepLinks(t *testing.T) {
 		text string
 	}{
 		{"settings-model", tabModel, "添加服务"},
-		{"settings-agents", tabAgents, "默认运行时"},
+		{"settings-agents", tabAgents, "默认执行者"},
 	} {
 		s.mu.Lock()
 		var run func()

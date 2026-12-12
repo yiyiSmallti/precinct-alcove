@@ -115,7 +115,7 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 	for _, r := range s.readyRuntimes() {
 		lbl := r.Title
 		if followLabel == "" && r.Kind == alrt.KindIndex {
-			lbl += "（内置默认）"
+			lbl += "（内置）"
 		}
 		if r.Kind == normCur {
 			foundCur = true
@@ -139,18 +139,18 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	hint := ""
 	if pending := s.pendingRuntimePlugins(); len(pending) > 0 && !s.isRemote() {
-		hint = strings.Join(pending, "、") + " 的运行时就绪后才能选，见下方 Agent 列表"
+		hint = strings.Join(pending, "、") + " 就绪后才能选，见下方执行者列表"
 	}
 	hasTaskOverride := s.settings.DailyTaskRuntime != "" || s.settings.ScheduledTaskRuntime != ""
 	taskOpen := s.isSectionOpen("agents:task-defaults", hasTaskOverride)
-	settingsGroup(c, pal, "默认运行时", func() {
-		prefRow(c, pal, "新建会话", hint, func() {
+	settingsGroup(c, pal, "默认执行者", func() {
+		prefRow(c, pal, "新任务默认用", hint, func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
 			labels := make([]string, len(opts))
 			for i, o := range opts {
 				labels[i] = o.label
 			}
-			if ui.Select(c, &pick, labels).Label("新建会话默认运行时").Width(220).Changed() {
+			if ui.Select(c, &pick, labels).Label("新任务默认用的执行者").Width(220).Changed() {
 				for _, o := range opts {
 					if o.label == pick {
 						st := s.settings
@@ -161,15 +161,15 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("任务与定时任务默认运行时")
+		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("自动化默认用的执行者")
 		if head.Hovered() {
 			head.Background(pal.hover)
 		}
 		head.Children(func() {
-			ui.Text(c, "任务与定时任务").FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, "自动化默认用").FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
 			ui.Spacer(c)
 			if !taskOpen {
-				ui.Text(c, "跟随新建会话").FontSize(12).TextColor(pal.subtle).SingleLine()
+				ui.Text(c, "跟随新任务").FontSize(12).TextColor(pal.subtle).SingleLine()
 			}
 			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 			target := float32(0)
@@ -183,12 +183,12 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 		}
 		if taskOpen {
 			prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
-				opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话")
+				opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新任务")
 				labels := make([]string, len(opts))
 				for i, o := range opts {
 					labels[i] = o.label
 				}
-				if ui.Select(c, &pick, labels).Label(s.agentName() + " 派的任务默认运行时").Width(220).Changed() {
+				if ui.Select(c, &pick, labels).Label(s.agentName() + " 派的任务默认执行者").Width(220).Changed() {
 					for _, o := range opts {
 						if o.label == pick {
 							st := s.settings
@@ -200,12 +200,12 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 				}
 			})
 			prefRow(c, pal, "定时任务", "", func() {
-				opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随日常任务")
+				opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随 "+s.agentName()+" 派的任务")
 				labels := make([]string, len(opts))
 				for i, o := range opts {
 					labels[i] = o.label
 				}
-				if ui.Select(c, &pick, labels).Label("定时任务默认运行时").Width(220).Changed() {
+				if ui.Select(c, &pick, labels).Label("定时任务默认执行者").Width(220).Changed() {
 					for _, o := range opts {
 						if o.label == pick {
 							st := s.settings

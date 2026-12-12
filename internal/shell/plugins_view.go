@@ -1166,7 +1166,14 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
 		s.speakerMark(c, name, 22)
-		ui.Text(c, s.pluginTitle(name)).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
+		// The assistant's page names her and the plugin she is: Index is the
+		// one the user talks to, 日常助手 what runs her, and the title says so
+		// rather than leaving the two names side by side unexplained.
+		title := s.pluginTitle(name)
+		if name == s.assistantPlugin() {
+			title += " · " + s.packageTitle(name)
+		}
+		ui.Text(c, title).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		if !known || st.State != sidecar.Running {
 			status(c, pal, stateMarkOf(r, st, known), stateText(r, st, known))

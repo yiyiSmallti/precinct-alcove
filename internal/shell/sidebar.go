@@ -82,7 +82,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 
 // sidebar is the left pane: Index, 看板 (with what waits on the user),
 // 自动化 and a row of the bots, then the tasks under the project each
-// belongs to, the ones outside a project under 无文件夹; the device it runs on at
+// belongs to, the ones outside a project under 默认文件夹; the device it runs on at
 // the foot. The pages one goes to now and then are on the rail.
 func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	t := c.Theme()
@@ -135,7 +135,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 const sideTasksShown = 6
 
 // projectSection is the tasks, under the project each belongs to; those
-// outside a project under 无文件夹. A project's head folds it and starts a
+// outside a project under 默认文件夹. A project's head folds it and starts a
 // task in it.
 func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
@@ -149,7 +149,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		s.wsGroup(c, pal, w.ID, w.Name, icFolder)
 	}
 	if s.scratchID != "" {
-		s.wsGroup(c, pal, s.scratchID, "无文件夹", icChat)
+		s.wsGroup(c, pal, s.scratchID, scratchName, icChat)
 	}
 }
 

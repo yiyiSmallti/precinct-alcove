@@ -476,15 +476,15 @@ func (s *Shell) inboxSlip() any {
 	return nil
 }
 
-// waitingView is 待处理.
+// waitingView is 看板's 待处理 view.
 func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	items := s.inboxEntries()
 	n := s.waitingTotal()
 	topBar(c, pal, func() {
 		ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "待处理").FontSize(14).Bold()
-		ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
+		s.boardTabs(c, pal)
 		ui.Spacer(c)
 	})
 	if n == 0 {

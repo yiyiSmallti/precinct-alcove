@@ -202,7 +202,9 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	rows := s.taskRows()
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "看板").FontSize(14).Bold().Grow(1)
+		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
+		s.boardTabs(c, pal)
+		ui.Spacer(c)
 		// The sidebar lists no workspaces (IA v2): a new task, work handed
 		// out and a new terminal session all start from this one entry, on
 		// the workspace new tasks go to.
@@ -237,6 +239,21 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		if r, ok := s.selectedTaskRow(visible); ok {
 			ui.Column(c).Key("task-preview").Width(400).Shrink(0).MinHeight(0).Background(pal.content).
 				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })
+		}
+	})
+}
+
+// boardTabs are 看板's two views, in its title bar: what waits on the user
+// (待处理) and every task (任务). The sidebar's 看板 and the page's title are
+// the same word; which view is open is said by the tab, not by another name
+// for the page.
+func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
+	segmentTrack(c, pal, "board-tabs", func() {
+		if segment(c, pal, "board:waiting", "看板 · 待处理", "待处理", s.page == PageWaiting) {
+			s.page = PageWaiting
+		}
+		if segment(c, pal, "board:tasks", "看板 · 任务", "任务", s.page == PageTasks) {
+			s.page = PageTasks
 		}
 	})
 }
