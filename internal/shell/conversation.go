@@ -1299,13 +1299,14 @@ func stepBrief(e *events.Entry) (brief string, mono bool) {
 // model gave no description for still reads as a sentence, and the paths in
 // it stay behind the click.
 func commandWords(cmd string) string {
-	words := strings.Fields(shortHomePaths(shortDir(oneLine(cmd))))
+	words := strings.Fields(shortHomePaths(shortDir(commandHead(cmd))))
 	if len(words) == 0 {
 		return ""
 	}
 	keep := []string{words[0]}
 	for _, w := range words[1:] {
-		if strings.HasPrefix(w, "-") || strings.ContainsAny(w, "/\\") {
+		// A flag, a path or a shell's own word is not part of the sentence.
+		if strings.HasPrefix(w, "-") || strings.ContainsAny(w, "/\\&|;<>") {
 			break
 		}
 		keep = append(keep, w)
