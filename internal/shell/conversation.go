@@ -1599,12 +1599,16 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			if out == "" {
 				out = e.Output
 			}
+			// A command that failed says its exit code in the block's own
+			// head, beside the command it belongs to.
+			exit := ""
 			if e.IsError {
-				// A command that failed says its exit code above the output
-				// it printed, the two things worth seeing.
-				ui.Text(c, exitWord(e.Result)).FontSize(11.5).TextColor(t.Danger).SingleLine()
+				exit = exitWord(e.Result)
 			}
-			terminal(c, pal, shortHomePaths(shortDir(str("command", "cmd"))), out)
+			terminal(c, pal, shortHomePaths(shortDir(str("command", "cmd"))), out, exit)
+			if e.IsError {
+				s.stepOut(c, pal, v, tk, e)
+			}
 		case verb == "修改文件" && complete:
 			path := argPath(e.Args)
 			key := "diff:" + e.Key
@@ -1673,6 +1677,24 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 					box.TextColor(t.Danger)
 				}
 			}
+		}
+	})
+}
+
+// stepOut is the way out of a step that failed: ask Index to run it again,
+// or to go about it another way. Either is a message to the task, which is
+// what actually retries the work.
+func (s *Shell) stepOut(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry) {
+	cmd := firstString(e.Args, "command", "cmd")
+	if tk == nil || cmd == "" || s.readOnly(tk) {
+		return
+	}
+	ui.Row(c).Key("redo:" + e.Key).Gap(8).AlignItems(ui.Center).Children(func() {
+		if smallButton(c, btnSecondary, "再跑一次").Clicked() {
+			s.send(v, tk, "再跑一次："+oneLine(cmd))
+		}
+		if smallButton(c, btnGhost, "换个做法").Clicked() {
+			s.send(v, tk, "刚才那条命令失败了，换个做法接着做。")
 		}
 	})
 }
@@ -1765,11 +1787,17 @@ func exitStatus(result string) (string, bool) {
 	return "", false
 }
 
-func terminal(c *ui.Context, pal *palette, cmd, out string) {
+// exit is how a failed command reads in the block's head ("" for a command
+// that worked).
+func terminal(c *ui.Context, pal *palette, cmd, out, exit string) {
+	t := c.Theme()
 	ui.Column(c).Padding(8, 12, 12).Gap(4).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
+			if exit != "" {
+				ui.Text(c, exit).FontSize(11.5).FontFeatures("tnum").Shrink(0).TextColor(t.Danger)
+			}
 		})
 		if out = tailLines(out, 80); strings.TrimSpace(out) != "" {
 			col := pal.termText.Alpha(0.72)
