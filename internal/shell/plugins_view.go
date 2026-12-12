@@ -537,84 +537,82 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		}
 		s.pluginActions(c, r, st, known)
 	})
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(720).Children(func() {
-			// Compact plugin summary header: icon, name, version, running state,
-			// and a collapsible permissions drawer so the plugin's own settings
-			// appear immediately on the first screen.
-			settingsGroup(c, pal, "", func() {
-				ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-					s.pluginMark(c, name, 36)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-							ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
-							tag(c, pal, r.Version)
-							ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 0, 0, 4).Children(func() {
-								stateMark(c, pal, stateMarkOf(r, st, known))
-								ui.Text(c, stateText(r, st, known)).FontSize(12.5).TextColor(t.TextMuted)
-							})
+	columnPage(c, 720, func() {
+		// Compact plugin summary header: icon, name, version, running state,
+		// and a collapsible permissions drawer so the plugin's own settings
+		// appear immediately on the first screen.
+		settingsGroup(c, pal, "", func() {
+			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+				s.pluginMark(c, name, 36)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+						ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
+						tag(c, pal, r.Version)
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 0, 0, 4).Children(func() {
+							stateMark(c, pal, stateMarkOf(r, st, known))
+							ui.Text(c, stateText(r, st, known)).FontSize(12.5).TextColor(t.TextMuted)
 						})
 					})
-					if n := len(r.Capabilities); n > 0 {
-						open := s.permOpen[name]
-						lbl := fmt.Sprintf("%d 项权限", n)
-						btn := ui.Row(c).Key("perms-toggle").Padding(4, 8).Gap(4).Radius(radM).Border(1, pal.hairline).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(lbl).Transition(fade)
-						if btn.Hovered() {
-							btn.Background(pal.hover)
-						}
-						btn.Children(func() {
-							ui.Text(c, lbl).FontSize(12).TextColor(t.TextMuted).SingleLine()
-							rot := float32(-90)
-							if open {
-								rot = 0
-							}
-							ui.Icon(c, icChevron).Size(12, 12).TextColor(t.TextMuted).Rotate(rot)
-						})
-						if btn.Clicked() {
-							if s.permOpen == nil {
-								s.permOpen = map[string]bool{}
-							}
-							s.permOpen[name] = !open
-						}
-					}
 				})
-				if known && st.State != sidecar.Running && (st.LastError != "" || st.Stderr != "") {
-					ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-						if st.LastError != "" {
-							ui.Text(c, st.LastError).FontSize(12).TextColor(t.Danger).Selectable()
+				if n := len(r.Capabilities); n > 0 {
+					open := s.permOpen[name]
+					lbl := fmt.Sprintf("%d 项权限", n)
+					btn := ui.Row(c).Key("perms-toggle").Padding(4, 8).Gap(4).Radius(radM).Border(1, pal.hairline).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(lbl).Transition(fade)
+					if btn.Hovered() {
+						btn.Background(pal.hover)
+					}
+					btn.Children(func() {
+						ui.Text(c, lbl).FontSize(12).TextColor(t.TextMuted).SingleLine()
+						rot := float32(-90)
+						if open {
+							rot = 0
 						}
-						if st.Stderr != "" {
-							ui.Text(c, st.Stderr).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().Padding(8, 8).Radius(6).Background(pal.code)
-						}
+						ui.Icon(c, icChevron).Size(12, 12).TextColor(t.TextMuted).Rotate(rot)
 					})
-				}
-				if len(r.Capabilities) > 0 && s.permOpen[name] {
-					ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Background(pal.code).Children(func() {
-						for _, cp := range r.Capabilities {
-							capLine(c, cp)
+					if btn.Clicked() {
+						if s.permOpen == nil {
+							s.permOpen = map[string]bool{}
 						}
-					})
+						s.permOpen[name] = !open
+					}
 				}
 			})
-			// A conversation plugin's pages open on their own, as from its
-			// conversation's title bar; the others are drawn here.
-			if links := s.pageLinks(name); hasCap(r, "inbox") && len(links) > 0 {
-				settingsGroup(c, pal, "页面", func() {
-					if linkRow(c, pal, "inbox", icChat, "对话") {
-						s.page = pageInbox + name
+			if known && st.State != sidecar.Running && (st.LastError != "" || st.Stderr != "") {
+				ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+					if st.LastError != "" {
+						ui.Text(c, st.LastError).FontSize(12).TextColor(t.Danger).Selectable()
 					}
-					for _, pg := range links {
-						if linkRow(c, pal, "page:"+pg.id, icFile, pg.title) {
-							s.page = pageView + name + "#" + pg.id
-						}
+					if st.Stderr != "" {
+						ui.Text(c, st.Stderr).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().Padding(8, 8).Radius(6).Background(pal.code)
 					}
 				})
-				return
 			}
-			for _, ct := range s.contributions(name, "settings_page") {
-				s.settingsPageView(c, pal, name, ct, false, true)
+			if len(r.Capabilities) > 0 && s.permOpen[name] {
+				ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Background(pal.code).Children(func() {
+					for _, cp := range r.Capabilities {
+						capLine(c, cp)
+					}
+				})
 			}
 		})
+		// A conversation plugin's pages open on their own, as from its
+		// conversation's title bar; the others are drawn here.
+		if links := s.pageLinks(name); hasCap(r, "inbox") && len(links) > 0 {
+			settingsGroup(c, pal, "页面", func() {
+				if linkRow(c, pal, "inbox", icChat, "对话") {
+					s.page = pageInbox + name
+				}
+				for _, pg := range links {
+					if linkRow(c, pal, "page:"+pg.id, icFile, pg.title) {
+						s.page = pageView + name + "#" + pg.id
+					}
+				}
+			})
+			return
+		}
+		for _, ct := range s.contributions(name, "settings_page") {
+			s.settingsPageView(c, pal, name, ct, false, true)
+		}
 	})
 }
 
@@ -680,14 +678,18 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		}
 		s.pageLinkBar(c, pal, name, others, "插件详情")
 	})
-	ui.Scroll(c).Grow(1).Children(func() {
-		col := ui.Column(c).Padding(28, 40, 40).Gap(16).MaxWidth(760)
-		if f.page.Layout == "wide" {
-			col.Padding(24, 28, 36).FillWidth().MaxWidth(1440)
-		}
-		col.Children(func() {
-			s.settingsPageView(c, pal, name, *ct, false, false)
+	// A page of its own reads at the plugin's measure, centered on the
+	// sheet; a page the plugin asks to be wide keeps the whole width.
+	if f.page.Layout == "wide" {
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(24, 28, 36).Gap(16).FillWidth().MaxWidth(1440).Children(func() {
+				s.settingsPageView(c, pal, name, *ct, false, false)
+			})
 		})
+		return
+	}
+	columnPage(c, 760, func() {
+		s.settingsPageView(c, pal, name, *ct, false, false)
 	})
 }
 
