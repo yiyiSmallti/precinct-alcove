@@ -54,13 +54,20 @@ func railLine(c *ui.Context, pal *palette, value, name string, mono bool) {
 }
 
 // railLink is a section's way out, in the accent.
-func railLink(c *ui.Context, pal *palette, label string, fn func()) {
+// railLink is a line of the rail that goes somewhere else; open marks it
+// with the icon of a thing opened outside the window.
+func railLink(c *ui.Context, pal *palette, label string, open bool, fn func()) {
 	col := c.Theme().Accent
-	r := ui.Row(c).Key("link:"+label).Height(24).Padding(0, 2, 0, 0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	r := ui.Row(c).Key("link:"+label).Height(24).Padding(0, 2, 0, 0).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	if r.Hovered() {
 		col = c.Theme().AccentHover
 	}
-	r.Children(func() { ui.Text(c, label).FontSize(12).TextColor(col).SingleLine() })
+	r.Children(func() {
+		ui.Text(c, label).FontSize(12).TextColor(col).SingleLine()
+		if open {
+			ui.Icon(c, icOpen).Size(11, 11).TextColor(col).Shrink(0)
+		}
+	})
 	if r.Clicked() {
 		fn()
 	}
@@ -144,7 +151,7 @@ func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
 		if strings.EqualFold(pr.Forge, "gitea") {
 			name = "Gitea"
 		}
-		railLink(c, pal, "在 "+name+" 打开 ↗", func() { go openURL(pr.URL) })
+		railLink(c, pal, "在 "+name+" 打开", true, func() { go openURL(pr.URL) })
 	}
 }
 
@@ -218,7 +225,7 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if s.canShowChanges(v, tk) {
 		s.allChangesRow(c, pal, v, tk, ch)
 	}
-	railLink(c, pal, "浏览全部文件", func() { s.sideOf(v).treeOn = true })
+	railLink(c, pal, "浏览全部文件", false, func() { s.sideOf(v).treeOn = true })
 }
 
 // changeRows is the 改动 area's list of rows, as the desktop client's

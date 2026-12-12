@@ -526,11 +526,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 		if task.Detail != "" {
 			key := "dt:" + task.Plugin + task.ID
 			open := s.panelDetails[key]
-			label := "详情 ▸"
-			if open {
-				label = "详情 ▾"
-			}
-			if smallButton(c, btnGhost, label).Clicked() {
+			if disclosureButton(c, "详情", open).Clicked() {
 				s.panelDetails[key] = !open
 			}
 			if open {

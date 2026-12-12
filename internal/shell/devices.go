@@ -1250,11 +1250,11 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 		if s.remote.switching {
 			ui.Spinner(c)
 		} else {
-			chev := "▴"
+			rot := float32(180)
 			if s.remote.switcherOpen {
-				chev = "▾"
+				rot = 0
 			}
-			ui.Text(c, chev).FontSize(11).TextColor(t.TextMuted)
+			ui.Icon(c, icChevron).Size(12, 12).Rotate(rot).TextColor(t.TextMuted).Shrink(0)
 		}
 	})
 	if b.Clicked() {
@@ -1671,11 +1671,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 								s.remote.authDeviceURI = ""
 							}
 						}
-						advLabel := "更多 / 企业自建 ▸"
+						advLabel := "更多 / 企业自建"
 						if s.remote.authAdvancedOpen {
-							advLabel = "收起高级选项 ▾"
+							advLabel = "收起高级选项"
 						}
-						if smallButton(c, btnSecondary, advLabel).Clicked() {
+						if disclosureButton(c, advLabel, s.remote.authAdvancedOpen).Clicked() {
 							s.remote.authAdvancedOpen = !s.remote.authAdvancedOpen
 						}
 					})

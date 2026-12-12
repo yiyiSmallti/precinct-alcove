@@ -144,6 +144,14 @@ func (d *dangerConfirm) press(key string) bool {
 func (d *dangerConfirm) close() { d.armed = nil }
 
 func pushButton(c *ui.Context, level btnLevel, sz btnSize, label string, usable bool, tint btnTint) ui.Element {
+	return pushButtonBody(c, level, sz, label, usable, tint, func() {
+		ui.Text(c, label).FontSize(sz.font).SingleLine()
+	})
+}
+
+// pushButtonBody is pushButton with what it shows: its words, and the icon
+// that stands beside them (a disclosure's chevron, a link's arrow).
+func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usable bool, tint btnTint, body func()) ui.Element {
 	t := c.Theme()
 	if !usable {
 		level = btnDisabled
@@ -187,8 +195,19 @@ func pushButton(c *ui.Context, level btnLevel, sz btnSize, label string, usable 
 		b.Border(1, edge)
 	}
 	b.TextColor(fg)
-	b.Children(func() {
-		ui.Text(c, label).FontSize(sz.font).SingleLine()
-	})
+	b.Children(body)
 	return b
+}
+
+// disclosureButton is a small 幽灵 button whose words carry a chevron: it
+// points down when what it names is open, and right when it is closed.
+func disclosureButton(c *ui.Context, label string, open bool) ui.Element {
+	rot := float32(-90)
+	if open {
+		rot = 0
+	}
+	return pushButtonBody(c, btnGhost, btnS, label, true, tintNone, func() {
+		ui.Text(c, label).FontSize(btnS.font).SingleLine()
+		ui.Icon(c, icChevron).Size(12, 12).Rotate(rot).TextColor(c.Theme().TextMuted).Shrink(0)
+	})
 }
