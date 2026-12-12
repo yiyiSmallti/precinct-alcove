@@ -128,6 +128,7 @@ func distribute(_ bundle: String, _ version: String, _ build: String, _ groupNam
     // Internal groups get the build at once; external ones once beta app
     // review lets it through.
     var anyExternal = false
+    var missed: [String] = []
     for groupName in groupNames {
         let groups = items(try await call("GET", "betaGroups", [
             "filter[app]": app, "filter[name]": groupName,
@@ -137,30 +138,39 @@ func distribute(_ bundle: String, _ version: String, _ build: String, _ groupNam
             throw Failure("AlcoveGO has no tester group named \(groupName)")
         }
         let internalGroup = attrs(group)["isInternalGroup"] as? Bool ?? false
-        if !internalGroup { anyExternal = true }
         if internalGroup, attrs(group)["hasAccessToAllBuilds"] as? Bool == true {
             print("\(groupName) gets every build already")
             continue
         }
         // A build Apple just called VALID can be unknown to the group for a
-        // little longer (404 NOT_FOUND on the build): try again for a while.
-        var tries = 0
+        // while longer (404 NOT_FOUND on the build), usually 5 to 10 minutes
+        // but sometimes more: try again for half an hour. The build is in
+        // TestFlight by now either way, so running out of time only warns.
+        let groupDeadline = Date().addingTimeInterval(30 * 60)
+        var added = false
         while true {
             do {
                 try await call("POST", "betaGroups/\(groupID)/relationships/builds", body: [
                     "data": [["type": "builds", "id": buildID]],
                 ])
+                added = true
                 break
-            } catch let f as Failure where f.description.contains("HTTP 404") && tries < 20 {
-                tries += 1
+            } catch let f as Failure where f.description.contains("HTTP 404") {
+                if Date() > groupDeadline { break }
                 print("\(groupName) does not see the build yet, trying again")
                 try await Task.sleep(nanoseconds: 30_000_000_000)
             }
         }
-        print("added to \(groupName)")
+        if added {
+            print("added to \(groupName)")
+            if !internalGroup { anyExternal = true }
+        } else {
+            missed.append(groupName)
+            print("::warning::Build \(build) is in TestFlight but \(groupName) still did not see it after 30 minutes: add it to \(groupName) by hand")
+        }
     }
     guard anyExternal else { return }
-    let groupName = groupNames.joined(separator: ", ")
+    let groupName = groupNames.filter { !missed.contains($0) }.joined(separator: ", ")
 
     let detail = try await call("GET", "builds/\(buildID)/buildBetaDetail")
     let external = attrs(detail["data"] as? JSON ?? [:])["externalBuildState"] as? String ?? ""
