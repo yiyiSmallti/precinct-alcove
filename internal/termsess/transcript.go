@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -21,6 +22,7 @@ import (
 const (
 	Claude = "claude"
 	Codex  = "codex"
+	Agy    = "agy"
 	Shell  = "shell"
 )
 
@@ -31,6 +33,8 @@ func Title(program string) string {
 		return "Claude Code"
 	case Codex:
 		return "Codex"
+	case Agy:
+		return "Antigravity CLI"
 	case Shell, "":
 		return "终端"
 	}
@@ -56,10 +60,10 @@ func RegisterTitle(program, title string) {
 	titlesMu.Unlock()
 }
 
-// Rich reports whether Alcove reads program's transcript and hooks, and so
-// draws its conversation view: Claude Code and Codex. Any other agent
-// runs in the terminal view alone, as the login shell does.
-func Rich(program string) bool { return program == Claude || program == Codex }
+// Rich reports whether Alcove reads program's transcript and so draws its
+// conversation view: Claude Code, Codex and Antigravity CLI. Any other
+// agent runs in the terminal view alone, as the login shell does.
+func Rich(program string) bool { return program == Claude || program == Codex || program == Agy }
 
 // Conversation is a transcript folded into the conversation's entries. Feed
 // it the transcript's lines in order; it is not safe for concurrent use.
@@ -87,6 +91,7 @@ type Conversation struct {
 	tools        map[string]*events.Entry // by call id
 	toolOutcomes map[string]string        // structured non-execution outcomes by call id
 	agent        *events.Entry            // claude's subagent call whose sidechain lines come
+	agyPending   []*events.Entry          // agy tool calls awaiting their GENERIC result steps
 	n            int
 }
 
@@ -150,6 +155,8 @@ func (c *Conversation) Feed(line []byte) bool {
 		return c.claude(head.Type, line)
 	case Codex:
 		return c.codex(head.Type, line)
+	case Agy:
+		return c.agy(head.Type, line)
 	}
 	return false
 }
@@ -701,4 +708,199 @@ func codexOutput(raw json.RawMessage) (string, bool) {
 		return o.Output, o.Metadata.ExitCode != nil && *o.Metadata.ExitCode != 0
 	}
 	return s, false
+}
+
+// agyTypes are the step types Antigravity CLI writes to transcript.jsonl.
+var agyTypes = map[string]bool{
+	"USER_INPUT":       true,
+	"PLANNER_RESPONSE": true,
+	"GENERIC":          true,
+	"SYSTEM_MESSAGE":   true,
+}
+
+func (c *Conversation) agy(typ string, line []byte) bool {
+	if agyTypes[typ] {
+		c.Known++
+	}
+	var l struct {
+		Source    string `json:"source"`
+		Status    string `json:"status"`
+		Content   string `json:"content"`
+		Thinking  string `json:"thinking"`
+		ToolCalls []struct {
+			Name string                     `json:"name"`
+			Args map[string]json.RawMessage `json:"args"`
+		} `json:"tool_calls"`
+		Media []struct {
+			MimeType string `json:"mime_type"`
+			URI      string `json:"uri"`
+		} `json:"media"`
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return false
+	}
+	switch typ {
+	case "USER_INPUT":
+		if l.Source != "" && l.Source != "USER_EXPLICIT" {
+			return false
+		}
+		text := agyUserText(l.Content)
+		var images [][]byte
+		for _, m := range l.Media {
+			if strings.HasPrefix(m.MimeType, "image/") && m.URI != "" {
+				if img := readLocalImage(m.URI); img != nil {
+					images = append(images, img)
+				} else if text == "" {
+					text = "［图片］"
+				}
+			}
+		}
+		if text == "" && len(images) == 0 {
+			return false
+		}
+		c.Running = true
+		c.add(&events.Entry{Kind: events.User, Text: text, Images: images})
+		return true
+	case "PLANNER_RESPONSE":
+		changed := false
+		if strings.TrimSpace(l.Thinking) != "" {
+			c.add(&events.Entry{Kind: events.Reasoning, Text: l.Thinking, Done: true})
+			changed = true
+		}
+		for _, tc := range l.ToolCalls {
+			t := c.add(&events.Entry{Kind: events.Tool, ToolName: tc.Name, Args: agyArgs(tc.Args)})
+			c.agyPending = append(c.agyPending, t)
+			c.Running = true
+			changed = true
+		}
+		if strings.TrimSpace(l.Content) != "" {
+			c.add(&events.Entry{Kind: events.Assistant, Text: l.Content})
+			changed = true
+		}
+		if len(l.ToolCalls) == 0 && l.Status == "DONE" {
+			if c.Running {
+				c.Running = false
+				changed = true
+			}
+		}
+		return changed
+	case "GENERIC":
+		if l.Status == "CANCELED" {
+			c.Running = false
+		}
+		if len(c.agyPending) == 0 {
+			return false
+		}
+		t := c.agyPending[0]
+		if l.Status != "RUNNING" {
+			c.agyPending = c.agyPending[1:]
+		}
+		t.Result = agyGenericResult(l.Content)
+		t.IsError = l.Status == "ERROR" || l.Status == "CANCELED"
+		if l.Status == "CANCELED" && t.Result == "" {
+			t.Result = InterruptedResult
+		}
+		t.Done = l.Status != "RUNNING"
+		if l.Status == "CANCELED" {
+			for _, rem := range c.agyPending {
+				rem.Done, rem.IsError = true, true
+				if rem.Result == "" {
+					rem.Result = InterruptedResult
+				}
+			}
+			c.agyPending = nil
+		}
+		return true
+	case "SYSTEM_MESSAGE":
+		return false
+	}
+	return false
+}
+
+// agyUserText extracts the user's own message from an Antigravity USER_INPUT
+// step, which wraps the prompt in <USER_REQUEST>...</USER_REQUEST>.
+func agyUserText(content string) string {
+	if inner, ok := between(content, "<USER_REQUEST>", "</USER_REQUEST>"); ok {
+		return strings.TrimSpace(inner)
+	}
+	return strings.TrimSpace(content)
+}
+
+// agyGenericResult strips the leading Created At / Completed At timestamp
+// lines Antigravity prepends to tool results in transcript.jsonl.
+func agyGenericResult(content string) string {
+	s := content
+	for i := 0; i < 2; i++ {
+		if strings.HasPrefix(s, "Created At: ") || strings.HasPrefix(s, "Completed At: ") {
+			if _, rest, ok := strings.Cut(s, "\n"); ok {
+				s = rest
+				continue
+			}
+		}
+		break
+	}
+	return strings.TrimSpace(s)
+}
+
+// agyArgs normalizes Antigravity tool call arguments: each value in
+// transcript.jsonl is a JSON-encoded string (e.g. `"\"ls -la\""`), and
+// well-known PascalCase keys are mapped to the lowercase names the
+// conversation view recognizes for commands, files and diffs.
+func agyArgs(raw map[string]json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	out := make(map[string]any, len(raw))
+	for k, v := range raw {
+		var val any
+		var s string
+		if json.Unmarshal(v, &s) == nil {
+			var inner any
+			if json.Unmarshal([]byte(s), &inner) == nil {
+				val = inner
+			} else {
+				val = s
+			}
+		} else if json.Unmarshal(v, &val) != nil {
+			val = string(v)
+		}
+		out[k] = val
+		switch k {
+		case "CommandLine":
+			out["command"] = val
+		case "Path":
+			out["file_path"] = val
+		case "Target":
+			out["old_string"] = val
+		case "Replacement":
+			out["new_string"] = val
+		case "Content":
+			out["content"] = val
+		case "toolSummary":
+			out["description"] = val
+		case "Query":
+			out["query"] = val
+		case "Pattern":
+			out["pattern"] = val
+		case "Url":
+			out["url"] = val
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func readLocalImage(path string) []byte {
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() || fi.Size() == 0 || fi.Size() > 16<<20 {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	return b
 }

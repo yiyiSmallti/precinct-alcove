@@ -81,20 +81,39 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 	}, func() {
 		if termsess.Rich(meta.Program) && ts.unreadable == "" {
-			// The button names the view it goes to.
-			label, ic, to := "终端", icTerminal, viewTerminal
-			if view == viewTerminal {
-				label, ic, to = "对话", icChat, viewConversation
-			}
-			b := chipButton(c, pal, "view-switch", "切到"+label+"视图", false).Tooltip("切到" + label + "视图，程序不重开")
-			b.Gap(4)
-			b.Children(func() {
-				ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted)
-				ui.Text(c, label).FontSize(12.5).FontWeight(550).SingleLine()
+			// Segmented view switch: client conversation style vs terminal style.
+			ui.Row(c).Key("view-switch").Height(btnM.h).Padding(2).Gap(2).AlignItems(ui.Center).
+				Radius(radM).Background(pal.hover).Border(1, pal.hairline).Children(func() {
+				for _, opt := range []struct {
+					view, text, label, tip string
+					ic                     *ui.SVG
+				}{
+					{viewConversation, "客户端", "切到对话视图", "切到客户端对话视图，程序不重开", icChat},
+					{viewTerminal, "终端", "切到终端视图", "切到终端视图，程序不重开", icTerminal},
+				} {
+					active := view == opt.view
+					seg := ui.Row(c).Key("view:"+opt.view).Height(btnS.h).Padding(0, 8).Gap(4).
+						AlignItems(ui.Center).Radius(radS).Cursor(ui.CursorPointer).Focusable().
+						Label(opt.label).Tooltip(opt.tip).Transition(fade)
+					switch {
+					case active:
+						seg.Background(t.Surface).Border(1, pal.hairline)
+					case seg.Hovered():
+						seg.Background(pal.hover)
+					}
+					ink := t.TextMuted
+					if active {
+						ink = t.Text
+					}
+					seg.Children(func() {
+						ui.Icon(c, opt.ic).Size(14, 14).TextColor(ink)
+						ui.Text(c, opt.text).FontSize(12).FontWeight(550).TextColor(ink).SingleLine()
+					})
+					if seg.Clicked() && !active {
+						s.setTermView(v, tk, opt.view)
+					}
+				}
 			})
-			if b.Clicked() {
-				s.setTermView(v, tk, to)
-			}
 		}
 		if why := s.convertBlocked(v, tk); why != "-" {
 			// 转成任务 (ADR 0014 决定 6): the same agent session goes on

@@ -47,6 +47,9 @@ type Launch struct {
 	Node, HookFile string
 	// SettingsFile is where claude's hook settings are written.
 	SettingsFile string
+	// LogFile is where agy writes its per-session CLI log (--log-file),
+	// used to discover its conversation id and transcript path.
+	LogFile string
 	// AgentSession is the agent's session id: the new one claude is to
 	// take (--session-id), or the one to resume.
 	AgentSession string
@@ -138,6 +141,15 @@ func (l Launch) Args() []string {
 		}
 		if l.Resume && l.AgentSession != "" {
 			args = append(args, "resume", l.AgentSession)
+		}
+		return args
+	case Agy:
+		args := []string{"agy"}
+		if l.LogFile != "" {
+			args = append(args, "--log-file", l.LogFile)
+		}
+		if l.Resume && l.AgentSession != "" {
+			args = append(args, "--resume", l.AgentSession)
 		}
 		return args
 	}
@@ -282,6 +294,56 @@ func CodexHome() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".codex")
+}
+
+// AgyHome is Antigravity CLI's data directory.
+func AgyHome() string {
+	if d := os.Getenv("ANTIGRAVITY_CLI_HOME"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini", "antigravity-cli")
+}
+
+// AgyTranscript is where Antigravity CLI writes conversation id's transcript:
+// brain/<id>/.system_generated/logs/transcript.jsonl.
+func AgyTranscript(id string) string {
+	if id == "" {
+		return ""
+	}
+	return filepath.Join(AgyHome(), "brain", id, ".system_generated", "logs", "transcript.jsonl")
+}
+
+// FindAgyConversation scans an agy CLI --log-file and returns the latest
+// conversation id it created or started streaming, or "" when none is logged yet.
+func FindAgyConversation(logPath string) string {
+	if logPath == "" {
+		return ""
+	}
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 32<<10), 2<<20)
+	latest := ""
+	for sc.Scan() {
+		line := sc.Text()
+		for _, marker := range []string{"Streaming conversation ", "Created conversation "} {
+			if _, rest, ok := strings.Cut(line, marker); ok {
+				id := strings.TrimSpace(rest)
+				if i := strings.IndexAny(id, " \t\r\n("); i >= 0 {
+					id = id[:i]
+				}
+				if id != "" {
+					latest = id
+				}
+				break
+			}
+		}
+	}
+	return latest
 }
 
 // ClaudeTranscript is where claude writes session id's transcript when it

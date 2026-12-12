@@ -96,6 +96,32 @@ var codexSettle = 3 * time.Second
 // codexWaits is why a session waits while codexDialog holds.
 const codexWaits = "Codex 在终端里等你确认（信任文件夹、hooks 或它自己的提问）"
 
+// agyReady tells from Antigravity CLI's screen that its TUI is ready for
+// input: its shortcut hint is up and no blocking dialog is over it.
+func agyReady(screen string) bool {
+	return strings.Contains(screen, "for shortcuts") && !agyDialog(screen)
+}
+
+// agyDialog tells that Antigravity CLI is showing a blocking confirmation
+// or sign-in dialog in its TUI that the conversation view cannot answer.
+func agyDialog(screen string) bool {
+	for _, pat := range []string{
+		"Allow once", "Always allow", "Sign in to", "enter confirm", "enter continue",
+	} {
+		if strings.Contains(screen, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+// agySettle is how long Antigravity CLI's input has to show with no dialog
+// over it before its session counts as started.
+var agySettle = 1500 * time.Millisecond
+
+// agyWaits is why a session waits while agyDialog holds.
+const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或它自己的提问）"
+
 // termState is a terminal session's live state, on its task view.
 type termState struct {
 	term *vterm.Terminal // the running program; nil once it ended
@@ -270,6 +296,8 @@ func transcriptPath(tk *taskView, dir string) string {
 		return t.Transcript
 	case t.Program == termsess.Claude && t.AgentSession != "":
 		return termsess.ClaudeTranscript(dir, t.AgentSession)
+	case t.Program == termsess.Agy && t.AgentSession != "":
+		return termsess.AgyTranscript(t.AgentSession)
 	}
 	return ""
 }
@@ -323,7 +351,7 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 	if ts.conv.Unreadable() && ts.unreadable == "" {
 		ts.unreadable = fmt.Sprintf("这个 %s 版本的转录格式 Alcove 读不懂，已换成终端视图；终端照常可用。", termsess.Title(tk.meta.Terminal.Program))
 	}
-	if ts.conv.Program == termsess.Codex && ts.term != nil {
+	if (ts.conv.Program == termsess.Codex || ts.conv.Program == termsess.Agy) && ts.term != nil {
 		if ts.conv.Running {
 			if tk.session.Status != "running" {
 				s.exportTerminalRunning(v, tk)
@@ -579,7 +607,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		node, hookFile = "", ""
 	}
 	l := termsess.Launch{Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
-		SettingsFile: filepath.Join(dir, termsess.SettingsName), AgentSession: meta.AgentSession, Resume: resume}
+		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
+		AgentSession: meta.AgentSession, Resume: resume}
+	if meta.Program == termsess.Agy {
+		_ = os.Remove(l.LogFile)
+	}
 	if a, ok := agents.Get(meta.Program); ok && !termsess.Rich(meta.Program) {
 		// Another agent of the agent page: its first message goes on its
 		// command line when it takes one there, else in a paste once its
@@ -754,33 +786,34 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 						done = true
 						return
 					}
-					if meta.Program != termsess.Codex {
+					if meta.Program != termsess.Codex && meta.Program != termsess.Agy {
 						// Claude Code says it all with hooks.
 						done = ts.sessionStarted
 						return
 					}
-					// Codex is watched for as long as it runs.
+					// Codex and Antigravity CLI are watched for as long as they run.
 					screen := ts.term.Text()
-					// Its review of new hooks comes a moment after the input
-					// shows, and would take a message sent then: the input
-					// has to stay up a while.
-					if !codexReady(screen) {
+					isReady, hasDialog, settle, waits := codexReady(screen), codexDialog(screen), codexSettle, codexWaits
+					if meta.Program == termsess.Agy {
+						isReady, hasDialog, settle, waits = agyReady(screen), agyDialog(screen), agySettle, agyWaits
+					}
+					if !isReady {
 						readySince = time.Time{}
 					} else if readySince.IsZero() {
 						readySince = time.Now()
 					}
-					if !ts.sessionStarted && !readySince.IsZero() && time.Since(readySince) >= codexSettle {
+					if !ts.sessionStarted && !readySince.IsZero() && time.Since(readySince) >= settle {
 						ts.sessionStarted = true
 						if ts.needsTerminal && ts.why == startup {
 							ts.needsTerminal, ts.why = false, ""
 						}
 						s.notifyTerminalRemote(v, tk, false)
 					}
-					switch dialog := codexDialog(screen); {
-					case dialog && !ts.needsTerminal && !s.termAsking(v, tk):
-						ts.needsTerminal, ts.why = true, codexWaits
+					switch {
+					case hasDialog && !ts.needsTerminal && !s.termAsking(v, tk):
+						ts.needsTerminal, ts.why = true, waits
 						s.notifyTerminalRemote(v, tk, false)
-					case !dialog && ts.needsTerminal && ts.why == codexWaits:
+					case !hasDialog && ts.needsTerminal && ts.why == waits:
 						ts.needsTerminal, ts.why = false, ""
 						s.notifyTerminalRemote(v, tk, false)
 					}
@@ -906,6 +939,24 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 				until, ready = ts.ledgerUntil, ts.ledgerReady
 			}
 		})
+		if active && program == termsess.Agy {
+			if id := termsess.FindAgyConversation(filepath.Join(s.App.TerminalDir(tk.meta.ID), termsess.AgyLogName)); id != "" && (id != agentID || path == "") {
+				p := termsess.AgyTranscript(id)
+				s.now(func() {
+					s.withLocalState(func() {
+						meta := tk.meta.Terminal
+						if ts.run == gen && (meta.AgentSession != id || meta.Transcript != p) {
+							meta.AgentSession, meta.Transcript = id, p
+							s.saveTask(v, tk)
+							s.saveTerminalManifest(v, tk)
+						}
+						if ts.run == gen {
+							path = transcriptPath(tk, dir)
+						}
+					})
+				})
+			}
+		}
 		if active && path == "" && program == termsess.Codex && !waitForHook {
 			p, id := termsess.FindCodexTranscript(dir, since, agentID)
 			s.now(func() {
