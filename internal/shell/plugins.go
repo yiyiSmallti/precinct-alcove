@@ -141,6 +141,8 @@ type pluginsState struct {
 	pluginBackName string
 	// pluginFilter filters the unified 插件 page: 0=全部, 1=已安装, 2=未安装.
 	pluginFilter int
+	// marketSrc shows the market page's index source, behind its gear.
+	marketSrc bool
 }
 
 func (s *Shell) openPluginFrom(name, backPage string, backTab int, backLabel string) {
@@ -851,12 +853,24 @@ func (s *Shell) pluginTitle(name string) string {
 	return s.packageTitle(name)
 }
 
-// packageTitle is alcove.title, what the plugin page lists a plugin as.
+// packageTitle is alcove.title, what the plugin page lists a plugin as; a
+// first-party plugin without a title goes by the name people know it by
+// rather than its package name.
 func (s *Shell) packageTitle(name string) string {
 	if r, ok := s.installed(name); ok && r.Title != "" {
 		return r.Title
 	}
+	if title := knownPluginNames[name]; title != "" {
+		return title
+	}
 	return displayName(name)
+}
+
+// knownPluginNames are the names first-party plugins go by in the interface,
+// for the ones whose package name means nothing to read (dovetail is the
+// plugin market to everyone but its package).
+var knownPluginNames = map[string]string{
+	"@precinct/dovetail": "插件市场",
 }
 
 // assistantPlugin is the plugin that is Index's assistant side, "" when

@@ -17,6 +17,18 @@ import (
 
 var flowDisplays = map[string]bool{"hero": true, "lanes": true, "timeline": true, "list": true, "diff": true}
 
+// pageHeroTitle is the title of the page's hero, when it has one: the item
+// the page is about (an issue, a project), shown as the last crumb of the
+// page's breadcrumb.
+func pageHeroTitle(p settingsPage) string {
+	for _, sec := range p.Sections {
+		if sec.Display == "hero" {
+			return sec.Title
+		}
+	}
+	return ""
+}
+
 // flow reports whether the page uses any of v1.1; older pages keep the
 // settings box.
 func (p settingsPage) flow() bool {
