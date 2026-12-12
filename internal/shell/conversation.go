@@ -1443,28 +1443,26 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		s.errorCard(c, pal, "err:"+e.Key, f, retry)
 		return
 	}
-	if resume != nil {
-		// A turn the user stopped is a state of the task like any other, and
-		// speaks in the one card every state speaks in.
-		sp := statusCardSpec{
-			Icon: icStop, Ink: t.TextMuted, Title: head,
-			Main: "继续", MainUsable: true, MainOn: resume,
-		}
+	if stoppedByUser(e) {
+		// A turn the user stopped is one line, not a card: why it stopped,
+		// and 继续 beside it while the task stands there at rest.
+		line := head
 		if why != "" {
-			sp.Note = why
+			line += " · " + why
 		}
-		s.statusCard(c, pal, "stop:"+e.Key, sp)
-		return
-	}
-	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
+		ui.Row(c).Key("stop:"+e.Key).Height(24).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icStop).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+			ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable().Grow(1).MinWidth(0)
 			if resume != nil {
-				if smallButton(c, btnSecondary, "继续").Key("stop:" + e.Key + ":go").Clicked() {
+				if smallButton(c, btnGhost, "继续").Key("stop:" + e.Key + ":go").Clicked() {
 					resume()
 				}
 			}
 		})
+		return
+	}
+	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {
+		ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
 		if why != "" {
 			ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
 		}
