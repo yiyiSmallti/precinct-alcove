@@ -25,10 +25,12 @@ const (
 )
 
 // cardMaxW and cardGutter are the room a conversation's column takes: the
-// card is at most cardMaxW wide, cardGutter either side of the page. They are
-// what the first frame's width falls back to, before the card has a box.
+// card and the words above it are at most cardMaxW wide, centered in the
+// page, whatever the right column leaves them. cardGutter is either side of
+// the page, what the first frame's width falls back to before the card has a
+// box.
 const (
-	cardMaxW   float32 = 720
+	cardMaxW   float32 = 760
 	cardGutter float32 = 32
 )
 
@@ -142,12 +144,15 @@ func composerPlaceholder(s string, w float32, measure func(string) float32) stri
 	return string(r[:lo]) + "…"
 }
 
-// composerCard draws sp's input box.
+// composerCard draws sp's input box at the reading width the conversation
+// keeps, centered in the page: with the right column folded away the page is
+// wide enough for a line too long to follow.
 func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	t := c.Theme()
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
-	// typed) must not take the typing away.
-	box := cardBox(c, pal, cardPlain).Key("message-box").Padding(t.Space(3)).Gap(8).Transition(fade)
+	// typed) must not take the typing away. The card keeps cardMaxW and
+	// centers itself in the page, which can be wider than that.
+	box := cardBox(c, pal, cardPlain).Key("message-box").Width(cardMaxW).MaxWidthPercent(100).AlignSelf(ui.Center).Padding(t.Space(3)).Gap(8).Transition(fade)
 	// Typing lights the box in the accent.
 	focused := box.FocusWithin()
 	if focused {
