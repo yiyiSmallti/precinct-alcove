@@ -368,8 +368,6 @@ func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
 			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
-		state := panelStateWord(it.State)
-		statusTag(c, pal, panelTaskMark(it.State), state)
 	})
 	if row.Clicked() {
 		if ct, found := s.boardContact(it); found {
@@ -426,16 +424,9 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 		if row.branch != "" && smallButton(c, btnGhost, "查看改动").Clicked() {
 			s.openTaskDiff(row.ws, row.id)
 		}
-		switch {
-		case row.term, row.waiting:
-			statusTag(c, pal, row.mark, row.state)
-		case row.queued:
-			statusTag(c, pal, markRest, wordQueued)
-		case row.running:
-			statusTag(c, pal, markRun, wordRunning)
-		case row.state != "":
-			statusTag(c, pal, row.mark, row.state)
-		}
+		// The group the row sits in already says how it is going, with the
+		// row's own state mark beside it; only 只读 is said here, because the
+		// task keeps the state it ended in.
 		if row.readOnly {
 			tag(c, pal, wordReadOnly)
 		}
@@ -480,13 +471,11 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 					ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).TextColor(th.TextMuted).SingleLine()
 				}
 			})
-			state := panelStateWord(task.State)
 			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
 				if smallButton(c, btnGhost, "查看改动").Clicked() {
 					s.openPanelDiff(task.Title, wt, task.Plugin, task.ID)
 				}
 			}
-			statusTag(c, pal, panelTaskMark(task.State), state)
 		})
 		if task.Offline || task.Restored {
 			label := "来源离线"

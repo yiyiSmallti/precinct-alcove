@@ -525,26 +525,11 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 // carry a number.
 func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
 	t := c.Theme()
-	count := func(group string) int {
-		if group == "" {
-			return len(items)
-		}
-		n := 0
-		for _, e := range items {
-			if e.kind.group() == group {
-				n++
-			}
-		}
-		return n
-	}
 	ui.Row(c).Padding(8, 8, 8).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		for _, f := range []struct{ key, label string }{
 			{"", "全部"}, {"approval", "审批"}, {"question", "提问"}, {"fail", "失败"},
 		} {
 			label := f.label
-			if n := count(f.key); n > 0 && f.key != "" {
-				label = fmt.Sprintf("%s %d", f.label, n)
-			}
 			chip := chipButton(c, pal, "ib:"+f.key, label, s.inboxFilter == f.key)
 			chip.Children(func() { ui.Text(c, label).FontSize(12).TextColor(t.TextMuted) })
 			if chip.Clicked() {

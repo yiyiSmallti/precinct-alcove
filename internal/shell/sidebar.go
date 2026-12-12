@@ -291,8 +291,8 @@ func (s *Shell) underPlugins() bool {
 // indexRow is Index herself, first of the bots: her picture, what she is
 // doing, and when she last answered; a click opens her conversation.
 func (s *Shell) indexRow(c *ui.Context, pal *palette) {
-	// How many things wait on the user is waitingTotal's number, the same
-	// one 看板's badge and 待处理's title show.
+	// How many things wait on the user is said once, on 看板's badge below:
+	// her line says what she is doing, not the count again.
 	running, _ := s.indexWork()
 	waiting := s.waitingTotal()
 	page := s.indexPage()
@@ -308,7 +308,6 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.agentName()).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
-				countTag(c, pal.waiting, waiting)
 				ui.Spacer(c)
 				if at, ok := s.indexLastReply(); ok && at.After(startOfDay(time.Now())) {
 					ui.Text(c, at.Local().Format("15:04")).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
@@ -326,7 +325,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 func indexState(running, waiting int) string {
 	switch {
 	case waiting > 0:
-		return fmt.Sprintf("有 %d 件事等你", waiting)
+		return "有事情等你"
 	case running > 0:
 		return fmt.Sprintf("在忙 · %d 个任务", running)
 	}

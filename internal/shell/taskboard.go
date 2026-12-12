@@ -17,7 +17,7 @@ import (
 
 // The task page (structure v2, multi-bot): the head filters — by state, by
 // the bot that does it, by title — and a new task; the list grouped by how
-// each task is going (进行中, 等你, 卡住, 完成), each row naming the bot, the
+// each task is going (进行中, 等你, 出错, 完成), each row naming the bot, the
 // tokens it took and when it last moved; and, beside the list, the latest
 // progress of the row chosen with a box to add to it. Clicking anywhere on a
 // row previews it; 打开 in the preview goes to the task's workbench.
@@ -30,7 +30,7 @@ var taskGroups = []struct {
 }{
 	{"run", "进行中", markRun},
 	{"wait", "等你", markWait},
-	{"stuck", "卡住", markFail},
+	{"stuck", "出错", markFail},
 	{"stopped", "已停止", markRest},
 	{"new", "未开始", markRest},
 	{"done", "完成", markDone},
@@ -271,7 +271,7 @@ func (s *Shell) taskStateFilters(c *ui.Context, pal *palette, rows []taskRow) {
 		key, label string
 	}
 	all := []filter{
-		{"", "全部"}, {"run", "进行中"}, {"wait", "等你"}, {"stuck", "卡住"}, {"stopped", "已停止"}, {"new", "未开始"}, {"done", "完成"}, {panelFilterTerminal, "终端会话"},
+		{"", "全部"}, {"run", "进行中"}, {"wait", "等你"}, {"stuck", "出错"}, {"stopped", "已停止"}, {"new", "未开始"}, {"done", "完成"}, {panelFilterTerminal, "终端会话"},
 	}
 	count := func(key string) int {
 		n := 0
@@ -444,10 +444,14 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 	}
 	row.Children(func() {
 		// Fixed 16x16 slot aligns every row's state icon vertically with the
-		// group header's chevron.
-		ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		// group header's chevron. The group says the state in words; the
+		// mark carries it for a screen reader.
+		mark := ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			stateMark(c, pal, r.mark)
 		})
+		if r.state != "" {
+			mark.Label(r.state)
+		}
 		// Title + optional workspace name.
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Cursor(ui.CursorPointer)
@@ -478,13 +482,9 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 				s.openTaskDiff(ws, id)
 			}
 		}
-		// Fixed-width columns keep status tags, tokens, bot avatars, and times
-		// aligned cleanly down the list.
-		ui.Row(c).Width(88).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			if r.state != "" {
-				statusTag(c, pal, r.mark, r.state)
-			}
-		})
+		// No state capsule here: the group says how the row is going, and the
+		// state's own mark leads it. Tokens, bot avatars and times keep their
+		// fixed columns so the list lines up.
 		ui.Row(c).Width(48).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if r.tokens > 0 {
 				// 712K is the context this task took, not a count of
