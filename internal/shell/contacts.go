@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -113,7 +114,9 @@ func (s *Shell) botChatState(page string) *botChat {
 	return ch
 }
 
-// otherContacts are the contacts besides Index, as the sidebar lists them.
+// otherContacts are the contacts besides Index, as the sidebar lists them:
+// in the order of their names, so that the row of pictures holds still as
+// messages come and go and a bot keeps its place from one page to the next.
 func (s *Shell) otherContacts() []app.Contact {
 	var out []app.Contact
 	for _, c := range s.bots.contacts {
@@ -121,6 +124,12 @@ func (s *Shell) otherContacts() []app.Contact {
 			out = append(out, c)
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Home+out[i].ID < out[j].Home+out[j].ID
+	})
 	return out
 }
 

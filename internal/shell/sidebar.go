@@ -504,9 +504,9 @@ func (s *Shell) indexWork() (running, waiting int) {
 	return running, waiting
 }
 
-// botRow is one bot in the sidebar's row: its picture, how many of its
-// cards wait on the user on its corner, and on hover its name and latest
-// news.
+// botRow is one bot in the sidebar's row: its picture, and its name beside
+// it once the pointer is on it or its page is in front; how many of its
+// cards wait on the user is on its corner, and its latest news on hover.
 func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	page := botPage(ct.Home, ct.ID)
 	waiting, running := s.botWork(ct)
@@ -514,19 +514,31 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	if line := botLine(ct, waiting, running); line != "" {
 		tip += "\n" + line
 	}
-	r := ui.Row(c).Key(page).Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Transition(fade)
+	sel := s.page == page
+	r := ui.Row(c).Key(page).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).Gap(4).
+		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Transition(fade).Shrink(0)
 	switch {
-	case s.page == page:
+	case sel:
 		r.Background(pal.selected)
 	case r.Hovered():
 		r.Background(pal.hover)
+	}
+	// The row of pictures says who each one is: its name stands beside it
+	// while the pointer is on it, and for the bot whose page is in front.
+	named := sel || r.Hovered()
+	if named {
+		r.Padding(0, 8)
+	} else {
+		r.Width(botTileW)
 	}
 	if ct.Status == "offline" || ct.Status == "disabled" {
 		r.Opacity(0.5)
 	}
 	r.Children(func() {
 		s.botFace(c, ct, 26)
+		if named {
+			ui.Text(c, ct.Name).FontSize(12).FontWeight(500).SingleLine().Shrink(0)
+		}
 		if n := len(waiting); n > 0 {
 			ui.Row(c).Absolute().Top(-2).Right(-2).Children(func() {
 				countTag(c, pal.waiting, n)
