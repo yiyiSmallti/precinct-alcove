@@ -211,12 +211,14 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
 				if s.envBlocks(tk) {
 					// The executor is what stops this task, and it says so once:
-					// what happened and the one button that answers it. The box
-					// below is really disabled and repeats none of it.
-					s.legacyTaskNotice(c, pal, v)
+					// what happened, why, and the one button that answers it. A
+					// turn that also failed is folded in here instead of a
+					// second error above it.
+					s.legacyTaskNotice(c, pal, v, lastFailure(sess))
 					// The composer knows this task's executor is gone: it is
-					// disabled and its placeholder repeats nothing.
-					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "", 1, false, func(string) {}, nil)
+					// disabled, and its placeholder says what it waits for.
+					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID,
+						"重新安装 "+s.legacyEnvName()+" 运行环境后可以接着做", 1, false, func(string) {}, nil)
 					return
 				}
 				s.layerSlips(c, pal, v, tk)
@@ -1420,21 +1422,25 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if head != "" && f.Raw == "" {
 			f.Reason = head
 		}
-		// A task whose own executor is gone says that once, in the one card
-		// at its foot: this turn keeps its own words, folded, and no second
-		// card of its own.
-		if tk == nil || !s.envBlocks(tk) {
-			var retry func()
-			if resume == nil && tk != nil {
-				retry = func() {
-					tk.err = ""
-					s.send(v, tk, "继续")
-				}
+		if tk != nil && s.envBlocks(tk) {
+			// A task whose own executor is gone says that once, in the one
+			// card at its foot. The turn the card speaks for is not repeated
+			// here; a turn before it keeps its words, muted and without a
+			// mark, as a record.
+			if n := len(tk.session.Entries); n > 0 && tk.session.Entries[n-1] == e {
+				return
 			}
-			s.errorCard(c, pal, "err:"+e.Key, f, retry)
+			s.quietFailure(c, pal, "err:"+e.Key, f)
 			return
 		}
-		s.quietFailure(c, pal, "err:"+e.Key, f)
+		var retry func()
+		if resume == nil && tk != nil {
+			retry = func() {
+				tk.err = ""
+				s.send(v, tk, "继续")
+			}
+		}
+		s.errorCard(c, pal, "err:"+e.Key, f, retry)
 		return
 	}
 	if resume != nil {

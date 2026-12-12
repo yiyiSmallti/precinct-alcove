@@ -49,36 +49,53 @@ func (s *Shell) legacyDSHMessage() string {
 }
 
 // What a task with no executor says, in the two parts the one card shows:
-// what happened, and one sentence about it.
+// what happened, and one sentence about it. The runtime is named, so the
+// button says what it reinstalls.
 const (
-	legacyDSHPreparingTitle = "这个任务用的执行环境正在准备"
+	legacyDSHPreparingTitle = "运行环境正在准备"
 	legacyDSHPreparingNote  = "之前的记录可以先看，就绪后就能接着做。"
-	legacyDSHGoneTitle      = "这个任务用的执行环境已经不在了"
+	legacyDSHGoneTitle      = "运行环境已经不在了"
 	legacyDSHGoneNote       = "重新装回来就能接着做这个任务。"
 )
 
+// legacyEnvName is the runtime a legacy task runs on, as the card names it.
+func (s *Shell) legacyEnvName() string {
+	return s.runtimeTitle("dsh")
+}
+
 // legacyTaskNotice is the one card a task with no executor shows: what
-// happened, and the one thing to do about it. The box below it is disabled
-// and says nothing more.
-func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView) {
+// happened, why, and the one thing to do about it. A turn that also failed
+// is folded in here rather than repeated as a second error above, so a screen
+// shows one blocking reason and one way out. The box below it is disabled and
+// says why.
+func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView, last *failure) {
 	t := c.Theme()
+	name := s.legacyEnvName()
 	sp := statusCardSpec{
-		Icon: icTerminal,
-		Ink:  pal.waiting.Mix(t.Text, 0.2),
-		Tint: pal.waiting,
+		Icon: icAlert,
+		Ink:  t.Danger,
+		Tint: t.Danger,
 	}
 	switch s.legacyDSHState() {
 	case legacyPreparing:
-		sp.Title, sp.Note = legacyDSHPreparingTitle, "之前的记录可以先看，就绪后就能接着做。"
+		// On its way back: nothing is wrong, so no warning ink and nothing
+		// to do but wait.
+		sp = statusCardSpec{Icon: icClock, Ink: t.TextMuted, Title: name + " " + legacyDSHPreparingTitle, Note: legacyDSHPreparingNote}
 	case legacyUnavailable:
-		sp.Title, sp.Note = legacyDSHGoneTitle, "重新装回来就能接着做这个任务。"
+		sp.Title, sp.Note = name+" "+legacyDSHGoneTitle, legacyDSHGoneNote
+		if last != nil {
+			// The turn that did not finish, in the same sentence: the
+			// executor is what blocks, the failure is what stopped it.
+			sp.Note = last.Reason + "。" + legacyDSHGoneNote
+			sp.Raw = last.Raw
+		}
 		switch {
 		case s.isRemote():
-			sp.Note = "请在这台设备上重新安装。"
+			sp.Note = "请在这台设备上重新安装 " + name + " 运行环境。"
 		case s.legacyInstalling:
 			sp.Main, sp.MainUsable = "正在重新安装…", false
 		default:
-			sp.Main, sp.MainUsable = "重新安装", true
+			sp.Main, sp.MainUsable = "重新安装 "+name+" 运行环境", true
 			sp.MainOn = s.reinstallLegacyDSH
 		}
 	}

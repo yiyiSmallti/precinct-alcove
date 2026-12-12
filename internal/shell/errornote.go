@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 // failAction is the one way out an error offers.
@@ -85,9 +87,28 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 	s.statusCard(c, pal, key, sp)
 }
 
+// lastFailure is the turn the task stopped on: the last entry of its
+// transcript, when that entry is a failure. A task with no executor says it
+// in the one card at its foot, beside what happened.
+func lastFailure(sess *events.Session) *failure {
+	if sess == nil || len(sess.Entries) == 0 {
+		return nil
+	}
+	e := sess.Entries[len(sess.Entries)-1]
+	if e == nil || !e.IsError {
+		return nil
+	}
+	head, why := noticeParts(e.Text)
+	f := failureOf(why)
+	if head != "" && f.Raw == "" {
+		f.Reason = head
+	}
+	return &f
+}
+
 // quietFailure is a failure inside a task something else already speaks for:
-// what happened and the service's own words, without a card or a way out of
-// its own. The one card at the task's foot says what to do.
+// what happened, muted, with no mark and no way out of its own. The one card
+// at the task's foot carries the alarm and the way on.
 func (s *Shell) quietFailure(c *ui.Context, pal *palette, key string, f failure) {
 	t := c.Theme()
 	if s.errFolds == nil {
@@ -96,7 +117,6 @@ func (s *Shell) quietFailure(c *ui.Context, pal *palette, key string, f failure)
 	fold := s.errFolds[key]
 	ui.Column(c).Key(key).Gap(2).Padding(0, 4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger.Alpha(0.8)).Shrink(0)
 			ui.Text(c, f.Reason).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if f.Raw != "" {
 				label := "详情"
