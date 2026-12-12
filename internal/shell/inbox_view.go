@@ -91,6 +91,7 @@ type inboxEntry struct {
 	task  string                            // 工作区 · 任务
 	at    time.Time
 	title string
+	clock bool                              // a reminder: the list draws its clock
 	sum   string                            // a line of it, under the title in the list
 	open  func()                            // 打开任务, nil when there is nothing to open
 	body  func(c *ui.Context, pal *palette) // the preview
@@ -411,6 +412,7 @@ func (s *Shell) cardEntry(wc waitingCard) inboxEntry {
 		who:   s.pluginTitle(wc.plugin),
 		task:  s.pluginTitle(wc.plugin),
 		title: title,
+		clock: wc.item.Card.reminder(),
 		sum:   oneLine(sum),
 		body: func(c *ui.Context, pal *palette) {
 			s.cardView(c, pal, wc.plugin, wc.item, "w:"+wc.plugin+wc.item.ID)
@@ -563,7 +565,14 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 					ui.Text(c, when(e.at)).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 				}
 			})
-			ui.Text(c, e.title).FontSize(13).FontWeight(550).SingleLine()
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				// A reminder is drawn as one: the clock is the window's, not a
+				// picture in the words the plugin sent.
+				if e.clock {
+					ui.Icon(c, icClock).Size(13, 13).TextColor(pal.subtle).Shrink(0)
+				}
+				ui.Text(c, e.title).FontSize(13).FontWeight(550).SingleLine()
+			})
 			if e.sum != "" {
 				ui.Text(c, e.sum).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 			}

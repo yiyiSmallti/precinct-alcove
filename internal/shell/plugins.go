@@ -201,6 +201,21 @@ type card struct {
 	Actions []cardAction `json:"actions"`
 }
 
+// reminder reports whether a card is a reminder: the ways to put it off are
+// its own actions. The window draws the clock for it, so the words of the
+// card carry no picture of their own.
+func (c *card) reminder() bool {
+	if c == nil {
+		return false
+	}
+	for _, a := range c.Actions {
+		if strings.HasPrefix(a.ID, "snooze:") {
+			return true
+		}
+	}
+	return false
+}
+
 type cardAction struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`

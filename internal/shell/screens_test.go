@@ -427,7 +427,7 @@ func TestScreens(t *testing.T) {
 		shot("daily-ask")
 		s.mu.Lock()
 		s.taskAsks = nil
-		ch.entries = append(ch.entries, &chatEntry{item: &inboxItem{ID: "r1", Kind: "card", Card: &card{Title: "⏰ 提醒", Body: "交周报",
+		ch.entries = append(ch.entries, &chatEntry{item: &inboxItem{ID: "r1", Kind: "card", Card: &card{Title: "提醒", Body: "交周报",
 			Actions: []cardAction{{ID: "done", Label: "完成", Style: "primary"}, {ID: "snooze:10m", Label: "10 分钟后"}, {ID: "snooze:1h", Label: "1 小时后"}, {ID: "snooze:tomorrow", Label: "明天早上"}}}}})
 		s.mu.Unlock()
 		shot("daily-reminder-card")

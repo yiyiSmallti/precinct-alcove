@@ -1418,7 +1418,14 @@ func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxIt
 	t := c.Theme()
 	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
 		if it.Card.Title != "" {
-			ui.Text(c, it.Card.Title).FontSize(13.5).Bold()
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				if it.Card.reminder() {
+					// The way to put it off is the card's own: the clock it
+					// shows is drawn here, from no picture in its words.
+					ui.Icon(c, icClock).Size(13, 13).TextColor(pal.subtle).Shrink(0)
+				}
+				ui.Text(c, it.Card.Title).FontSize(13.5).Bold()
+			})
 		}
 		if it.Card.Body != "" {
 			markdown.View(c, it.Card.Body, pal.md)
