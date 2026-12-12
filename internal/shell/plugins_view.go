@@ -1093,6 +1093,7 @@ func (s *Shell) rowCheck(c *ui.Context, pal *palette, plugin, id string, f *sett
 	if label == "" {
 		label = "完成"
 	}
+	// design-value: 勾选圈: 半径是边长的一半
 	b := ui.Row(c).Size(18, 18).Shrink(0).Radius(9).AlignItems(ui.Center).Justify(ui.Center).
 		Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Transition(fade)
 	switch {
