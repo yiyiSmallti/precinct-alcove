@@ -323,13 +323,19 @@ func TestDailyMore(t *testing.T) {
 	if err == nil {
 		err = action("todos", milk, nil)
 	}
+	// Done reads from the section's status, not from a symbol in its title:
+	// 买牛奶 stays 买牛奶, and the section says 已完成.
+	doneMilk := func() bool {
+		todos := page("todos")
+		return strings.Contains(todos, `"买牛奶"`) && strings.Contains(todos, "已完成")
+	}
 	if err == nil {
-		err = waitFor(func() bool { return strings.Contains(page("todos"), "✓ 买牛奶") }, 10*time.Second)
+		err = waitFor(doneMilk, 10*time.Second)
 	}
 	if err == nil {
 		err = waitFor(func() bool { return hostState(dataDir, `"removals"`) == "" }, 30*time.Second)
 	}
-	if err == nil && !strings.Contains(page("todos"), "✓ 买牛奶") {
+	if err == nil && !doneMilk() {
 		err = fmt.Errorf("the engine's sync undid the page's changes: %s", page("todos"))
 	}
 	r.step("在页上添加「买牛奶」并点完成：页面立即更新，引擎接下后同步也没有冲掉", err, milk)

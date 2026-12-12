@@ -112,6 +112,13 @@ func cardButton(c *ui.Context, style, label string, usable bool) ui.Element {
 	return inlineButton(c, btnM, style, label, usable)
 }
 
+// chatCardButton is a card's button in a conversation. A card there is the
+// whole place a decision is made in, so the action it leads with keeps 主要
+// and the others sit beside it as 次要.
+func chatCardButton(c *ui.Context, style, label string, usable bool) ui.Element {
+	return pushButton(c, styledLevel(style), btnM, label, usable, tintNone)
+}
+
 // inlineButton is what a row or a card may show of a schema's styles: the
 // main action reads as 次要 there, because a place's one 主要 is above
 // them, and what removes keeps 危险's face.

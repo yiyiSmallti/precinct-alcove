@@ -63,7 +63,7 @@ func TestPluginInboxConversation(t *testing.T) {
 	f := withPlugin(s, "inbox", "settings_page")
 	tt.Frame()
 	// A plugin holding inbox gets a conversation view on the rail.
-	if err := tt.Click("daily"); err != nil {
+	if err := tt.Click("日常助手"); err != nil {
 		t.Fatalf("no sidebar entry: %v (%v)", err, tt.Texts())
 	}
 	tt.Frame()
@@ -134,15 +134,10 @@ func TestPluginSettingsPage(t *testing.T) {
 		t.Fatalf("sidebar item: %v (%v)", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("日常助手") || !tt.HasText("2 项权限") || tt.HasText("添加设置页") {
-		t.Fatalf("plugin page (permissions should start collapsed): %v", tt.Texts())
-	}
-	if err := tt.Click("2 项权限"); err != nil {
-		t.Fatalf("expand permissions: %v", err)
-	}
-	tt.Frame()
-	if !tt.HasText("添加设置页") {
-		t.Fatalf("permissions drawer did not open: %v", tt.Texts())
+	// What it does, the pages it brings and what it may do read on the first
+	// screen: the permissions are not behind a drawer.
+	if !tt.HasText("日常助手") || !tt.HasText("页面") || !tt.HasText("权限") || !tt.HasText("添加设置页") || !tt.HasText("在侧栏添加入口") {
+		t.Fatalf("plugin page (what it is for, its pages and its permissions): %v", tt.Texts())
 	}
 	s.mu.Lock()
 	form := s.forms["@precinct/daily#main"]

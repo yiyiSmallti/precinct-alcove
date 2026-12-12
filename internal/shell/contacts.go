@@ -923,7 +923,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		busy := ch.busy[msg.ID]
 		ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
 			for _, a := range cd.Actions {
-				if cardButton(c, a.Style, a.Label, !busy).Key(a.ID).Clicked() && !busy {
+				if chatCardButton(c, a.Style, a.Label, !busy).Key(a.ID).Clicked() && !busy {
 					s.botCardAction(ct, ch, msg.ID, a.ID)
 				}
 			}

@@ -31,6 +31,33 @@ func indexReadFailed(s string) bool {
 	return strings.Contains(strings.ToLower(s), "unsupported index schemaversion")
 }
 
+// marketReadError is the market's own note that reading the index failed for
+// a reason of its own (a signature it does not trust, a host it cannot
+// reach), written into its 索引地址 help; "" when the last read went through.
+// The schemaVersion refusal is not this: it has the friendly notice.
+func marketReadError(page settingsPage) string {
+	for _, sec := range page.Sections {
+		if s := readErrorText(sec.Description); s != "" {
+			return s
+		}
+		for _, fd := range sec.Fields {
+			if s := readErrorText(fd.Help); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// readErrorText is s when it is the market saying the index could not be
+// read: it writes those in its own words, starting 索引.
+func readErrorText(s string) string {
+	if indexReadFailed(s) || !strings.HasPrefix(strings.TrimSpace(s), "索引") {
+		return ""
+	}
+	return s
+}
+
 // withoutIndexError is sec with the market's raw index error cleared, since
 // the friendly notice stands in its place.
 func withoutIndexError(sec settingsSection) settingsSection {

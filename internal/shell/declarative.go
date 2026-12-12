@@ -56,6 +56,9 @@ type settingsSection struct {
 	Icon        string          `json:"icon"`        // card: a sidebar_item icon name
 	Collapsible bool            `json:"collapsible"` // starts collapsed behind a disclosure row
 	Fields      []settingsField `json:"fields"`
+	// Status is the item's state in a list (overdue, done), drawn by the host
+	// as a line icon: the data says what it is, not how it looks.
+	Status string `json:"status"`
 
 	// Flow pages (SPEC 3.2, settings_page v1.1). Display also takes
 	// "hero", "lanes", "timeline", "list" and "diff"; place "main" or
@@ -120,7 +123,8 @@ type settingsField struct {
 	Placeholder string          `json:"placeholder"`
 	Value       json.RawMessage `json:"value"`
 	Options     []fieldOption   `json:"options"`
-	Style       string          `json:"style"` // button: primary | danger
+	Style       string          `json:"style"`   // button: primary | danger
+	Display     string          `json:"display"` // button: check draws it as the row's leading tick
 	// Action, on a select, is sent as a button's id when the choice
 	// changes, so a switcher needs no button of its own.
 	Action string `json:"action"`
@@ -162,6 +166,10 @@ type settingsForm struct {
 	// confirm is the dangerous button whose second press does it. The first
 	// press only asks, in its own words.
 	confirm string
+	// gone holds the rows a 删除 has taken off the page and can still put
+	// back: they are hidden here, and the removal is sent when the undo
+	// notice ends.
+	gone map[string]bool
 }
 
 type fieldValue struct {
@@ -289,6 +297,8 @@ func (s *Shell) submitWithTimeout(plugin, id string, f *settingsForm, action str
 			f.busy = false
 			if err != nil {
 				f.err = describe(err)
+				// What the action hid goes back on the page: it did not happen.
+				f.gone = nil
 				return
 			}
 			f.dirty = false
