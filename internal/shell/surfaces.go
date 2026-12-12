@@ -65,7 +65,7 @@ const (
 // that takes the pointer answers with its edge and nothing else, so a page of
 // them stays still; one that floats over the page stands off it.
 func cardBox(c *ui.Context, pal *palette, kind cardKind) ui.Element {
-	e := ui.Column(c).Radius(radXL).Border(1, pal.hairline).Background(pal.content)
+	e := ui.Column(c).Radius(radXL).Border(1, pal.edge).Background(pal.card)
 	switch kind {
 	case cardClick:
 		e.Cursor(ui.CursorPointer).Focusable().Transition(fade)

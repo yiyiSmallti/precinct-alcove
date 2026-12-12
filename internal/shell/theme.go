@@ -25,6 +25,8 @@ import (
 // and the window's zoom.
 type palette struct {
 	content  ui.Color // 纸: the sheet's paper
+	card     ui.Color // a card on the sheet: paper in the light, a step over it in the dark
+	edge     ui.Color // the line around a card or a block: a hairline, stronger in the dark
 	canvas   ui.Color // 石: the window's ground where there is no material
 	sidebar  ui.Color // the sidebar's ground where there is no material
 	selected ui.Color // the chosen row in a list
@@ -94,14 +96,14 @@ var fileTypeColors = map[string]ui.Color{
 // neutrals are the design system's 石、纸、笺、线、墨 and the state pigments, in
 // light or dark.
 type neutrals struct {
-	ground, paper, well, line, lineStrong, ink, ink2, ink3 string
-	done, wait, danger, term, termInk                      string
+	ground, paper, card, well, line, lineStrong, ink, ink2, ink3 string
+	done, wait, danger, term, termInk                            string
 }
 
 var (
-	lightNeutrals = neutrals{"#ECEFEF", "#FCFDFD", "#F2F5F5", "#DFE4E5", "#C8D0D2", "#172027", "#4D5961", "#69747B",
+	lightNeutrals = neutrals{"#ECEFEF", "#FCFDFD", "#FCFDFD", "#F2F5F5", "#DFE4E5", "#C8D0D2", "#172027", "#4D5961", "#69747B",
 		"#1E7A52", "#9A5B00", "#C2361F", "#121A1F", "#D5DEE2"}
-	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1C2227", "#272F35", "#38424A", "#E3E9EC", "#A6B1B8", "#7D8991",
+	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1D2429", "#101619", "#272F35", "#38424A", "#E3E9EC", "#A6B1B8", "#7D8991",
 		"#5CC08E", "#E4AF4C", "#F27C63", "#0A0F12", "#D5DEE2"}
 )
 
@@ -282,8 +284,14 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		ink = hx(n.ink)
 	}
 	text := hx(n.ink)
+	card, edge := hx(n.paper), hx(n.line)
+	if dark {
+		// In the dark a card needs a face of its own: the same paper as the
+		// page reads as no card at all, and its edge has to hold the step.
+		card, edge = hx(n.card), hx(n.lineStrong)
+	}
 	p := palette{
-		content: hx(n.paper), canvas: hx(n.ground), sidebar: hx(n.ground),
+		content: hx(n.paper), card: card, edge: edge, canvas: hx(n.ground), sidebar: hx(n.ground),
 		selected: text.Alpha(0.075), hover: text.Alpha(0.045),
 		userMsg: hx(n.well), code: hx(n.well), hairline: hx(n.line),
 		subtle: hx(n.ink3), avatar: hx(n.well),

@@ -233,7 +233,7 @@ func decisionTurn(tk *taskView, callID string) string {
 
 // codeBoxPreview shows the first few lines of code or text in compact mode.
 func codeBoxPreview(c *ui.Context, pal *palette, text string, mono bool) {
-	ui.Column(c).Padding(8, 12).Radius(8).Background(pal.code).Border(1, pal.hairline).Children(func() {
+	ui.Column(c).Padding(8, 12).Radius(8).Background(pal.code).Border(1, pal.edge).Children(func() {
 		txt := ui.Text(c, text).FontSize(12).LineHeight(1.45).MaxLines(3).Ellipsis("…").Selectable()
 		if mono {
 			txt.Font(pal.mono)

@@ -395,7 +395,7 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		}
 		for _, q := range tk.queued {
 			q := q
-			ui.Row(c).Key("q:"+q.id).Gap(8).AlignItems(ui.Center).Padding(4, 8, 4, 12).Radius(radL).Border(1, pal.hairline).Background(pal.code).Children(func() {
+			ui.Row(c).Key("q:"+q.id).Gap(8).AlignItems(ui.Center).Padding(4, 8, 4, 12).Radius(radL).Border(1, pal.edge).Background(pal.code).Children(func() {
 				tag(c, pal, "排队")
 				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if smallButton(c, btnGhost, "撤回编辑").Key("recall:" + q.id).Clicked() {
@@ -1672,7 +1672,7 @@ func liveBox(c *ui.Context, pal *palette, text string, term, mono bool) {
 		box.Background(pal.term)
 		col = pal.termText.Alpha(0.75)
 	} else {
-		box.Background(pal.code).Border(1, pal.hairline)
+		box.Background(pal.code).Border(1, pal.edge)
 	}
 	box.Children(func() {
 		txt := ui.Text(c, text).FontSize(12).LineHeight(1.45).TextColor(col)
