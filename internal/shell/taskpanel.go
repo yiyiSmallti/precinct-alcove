@@ -202,7 +202,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	rows := s.taskRows()
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "任务").FontSize(14).Bold().Grow(1)
+		ui.Text(c, "看板").FontSize(14).Bold().Grow(1)
 		// The sidebar lists no workspaces (IA v2): a new task and a new
 		// terminal session start from here, on the workspace new tasks go
 		// to. A device the window shows but does not run gets no session.
@@ -606,11 +606,11 @@ func panelTaskMark(state string) mark {
 
 // taskPanelUI is the task panel's state kept on Shell.
 type taskPanelUI struct {
-	panelDetails map[string]bool // expandable task details open in the task panel
-	panelFilter  string          // the head's state filter: "" all, run, wait, stuck
-	botFilter    string          // narrow to one bot, by name; "" all
-	boardSearch  string          // the head's search over the titles
-	taskSel      string          // the row the preview shows, by key
-	previewInput string          // the preview's box, being typed
-	taskFold     map[string]bool // folded status groups on the task page
+	panelDetails  map[string]bool    // expandable task details open in the task panel
+	panelFilter   string             // the head's state filter: "" all, run, wait, stuck
+	botFilter     string             // narrow to one bot, by name; "" all
+	boardSearch   string             // the head's search over the titles
+	taskSel       string             // the row the preview shows, by key
+	previewDrafts map[string]*string // the preview's boxes, their words by row key
+	taskFold      map[string]bool    // folded status groups on the task page
 }

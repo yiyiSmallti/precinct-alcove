@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -55,21 +56,26 @@ func (s *Shell) indexTask(v *wsView, tk *taskView) bool {
 // permissionChip is the composer's tier picker. Raising a task to 完全放行
 // asks once more. Another executor's task takes a change from its next
 // turn, on a process of the tier's own; an Index task's session at once.
-func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	if tk != nil && tk.isTerminal() {
-		return // the user's own TUI: no tiers (ADR 0014)
-	}
+func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
 	t := c.Theme()
 	cur := s.taskPermission(v, tk)
-	chip := footChip(c, pal, "perm-pick", "权限", false).Tooltip("执行者不经你确认就能做的事").Shrink(0)
+	name := permission.Labels[cur]
+	chip := composerChip(c, pal, "perm-pick", "权限", false).Tooltip(name + "：" + permission.Hints[cur]).Shrink(0)
 	ink := t.Text
 	if cur == permission.Full {
 		ink = t.Danger
 		chip.Background(t.Danger.Alpha(0.1))
 	}
 	chip.Children(func() {
-		ui.Text(c, permission.Labels[cur]).FontSize(12).FontWeight(600).TextColor(ink).SingleLine()
-		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		ui.Icon(c, icShield).Size(14, 14).TextColor(ink).Shrink(0)
+		// Its name while the foot has room, its sign alone after: the
+		// tooltip and the menu still say which tier it is.
+		if fit.permission {
+			ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
+		}
+		if fit.chevron {
+			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		}
 	})
 	chip.PopoverMenuButton(func(mn *ui.Menu) {
 		def := s.defaultPermission()
@@ -94,6 +100,20 @@ func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			mn.Item("这个执行者从下一轮起按新档位运行").Disabled(true)
 		}
 	})
+}
+
+// showsPermission reports whether a composer offers the tier picker at all: a
+// terminal session, the user's own agent on their own account, has no tiers
+// (ADR 0014), and neither has one being started in such a session.
+func (s *Shell) showsPermission(v *wsView, tk *taskView) bool {
+	if tk != nil {
+		return !tk.isTerminal()
+	}
+	kind := v.draftRuntime
+	if kind == "" {
+		kind = s.settings.RuntimeFor("")
+	}
+	return !strings.HasPrefix(kind, draftTerminal)
 }
 
 // fullConfirm is the bar above the composer that asks once more before a

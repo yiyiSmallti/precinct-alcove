@@ -11,7 +11,6 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/linediff"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -312,14 +311,23 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case ts.term != nil && !ts.sessionStarted:
 				placeholder = termsess.Title(meta.Program) + " 正在启动，准备好就能发"
 			}
-			messageBoxState(c, pal, &tk.input, placeholder, 1, false, func(text string) {
+			messageBoxState(c, pal, &tk.input, "task:"+tk.meta.ID, placeholder, 1, false, func(text string) {
 				s.terminalSend(v, tk, text)
-			}, onStop, func() {
-				if iconButton(c, pal, icImage, "添加图片", false).Size(26, 26).Clicked() {
-					s.pickImages(tk)
-				}
-				ui.Text(c, "这是你自己的 "+termsess.Title(meta.Program)+"，用你的账号和设置运行；模型流量不经 Alcove。输入 / 看命令。").FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
-			}, paused)
+			}, onStop, func(composerFit) {
+				// A terminal session's own words: its ＋ adds a picture, and
+				// the mark beside it says whose account it runs on.
+				b := composerSquare(c, pal, icPlus, "加到这条消息")
+				b.PopoverMenuButton(func(mn *ui.Menu) {
+					if mn.Item("添加图片…").Chosen() {
+						s.pickImages(tk)
+					}
+				})
+				ui.Row(c).Key("term-own").Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).
+					Tooltip("这是你自己的 " + termsess.Title(meta.Program) + "，用你的账号和设置运行；模型流量不经 Alcove。输入 / 看命令。").Children(func() {
+					ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle).Shrink(0)
+					ui.Text(c, termsess.Title(meta.Program)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+				})
+			}, nil, paused)
 		})
 	})
 }
@@ -576,7 +584,8 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 }
 
 // newSessionMenu is the 「新会话 ▸」 submenu of a workspace (ADR 0014
-// 「入口」): Claude Code, Codex or a terminal, in a new worktree if ticked.
+// 「入口」): Claude Code, Codex or a terminal, each in its own worktree
+// where the workspace can grow one.
 func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
 	m.Submenu("新会话", func(sm *ui.Menu) {
 		programs := []string{}
@@ -585,20 +594,7 @@ func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
 		}
 		for _, p := range append(programs, termsess.Shell) {
 			if sm.Item(termsess.Title(p)).Chosen() {
-				s.newTerminal(v, p, v.draftWorktree && v.wtReason == "", "")
-				v.draftWorktree = false
-			}
-		}
-		if v.ws.OwnerName() == workspace.Personal {
-			sm.Separator()
-			if !v.wtChecked {
-				v.wtChecked = true
-				if _, err := s.App.WorktreeAvailable(v.ws.ID); err != nil {
-					v.wtReason = err.Error()
-				}
-			}
-			if sm.Item("新建独立副本").Checked(v.draftWorktree && v.wtReason == "").Disabled(v.wtReason != "").Chosen() {
-				v.draftWorktree = !v.draftWorktree
+				s.newTerminal(v, p, s.newTaskWorktree(v), "")
 			}
 		}
 	})

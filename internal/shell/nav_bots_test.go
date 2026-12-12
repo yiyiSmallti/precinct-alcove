@@ -17,11 +17,13 @@ package shell
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -49,9 +51,9 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 			t.Fatalf("no %s in the Bot list; texts: %v", name, tt.Texts())
 		}
 	}
-	// What a bot is doing is on its row.
-	if !tt.HasText("正在做「整理 12 月的周报素材」") {
-		t.Fatalf("Loom's row does not say what it is doing; texts: %v", tt.Texts())
+	// What a bot is doing is on its picture, on hover.
+	if line := sidebarBotLine(s, "maker"); !strings.Contains(line, "正在做「整理 12 月的周报素材」") {
+		t.Fatalf("Loom's picture does not say what it is doing: %q", line)
 	}
 	// A click opens its page.
 	if err := tt.Click("Loom"); err != nil {
@@ -63,6 +65,47 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 	ct, ok := s.contact(page)
 	if !ok || ct.ID != "maker" {
 		t.Fatalf("the bot's row opened %q", page)
+	}
+}
+
+// TestLocalAgentBotsInSidebar: detected local agents registered via
+// SyncLocalAgentBots show up in the sidebar bot strip and open their page.
+func TestLocalAgentBotsInSidebar(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	gemini, ok := agents.Get("gemini")
+	if !ok {
+		t.Fatal("missing gemini in catalog")
+	}
+	if _, err := s.App.SyncLocalAgentBots([]agents.Agent{gemini}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool {
+		if s.bots.loading {
+			return false
+		}
+		for _, ct := range s.bots.contacts {
+			if ct.ID == "gemini" {
+				return true
+			}
+		}
+		return false
+	})
+	tt.Frame()
+
+	if err := tt.Click("Gemini CLI"); err != nil {
+		t.Fatalf("local agent bot not clickable in sidebar: %v", err)
+	}
+	until(t, tt, s, func() bool { return !s.bots.loading })
+	tt.Frame()
+	if !tt.HasText("选择目录启动") || !tt.HasText("本机 CLI") {
+		t.Fatalf("local agent directory launcher did not open; texts: %v", tt.Texts())
+	}
+	if tt.HasText("Gemini CLI 的设定") || tt.HasText("执行者") {
+		t.Fatalf("local agent should not show LLM bot settings; texts: %v", tt.Texts())
 	}
 }
 

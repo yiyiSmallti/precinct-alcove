@@ -92,6 +92,7 @@ type Shell struct {
 	usage usageState
 	waitingState
 	browserTabsState
+	cloisterViewState
 	winState
 	previewViewsState
 	terminalsLife
@@ -129,9 +130,8 @@ type wsView struct {
 	draftRuntime   string // runtime chosen for a new task; "" uses default
 	// draftBot is the bot a new task goes to ("home/id"); "" is Index,
 	// who runs it here on draftRuntime.
-	draftBot      string
-	handing       bool // a card for draftBot is being made
-	draftWorktree bool // the new task gets its own git worktree
+	draftBot string
+	handing  bool // a card for draftBot is being made
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string
@@ -183,6 +183,12 @@ type taskView struct {
 	// pendingImmediate holds a message waiting to be sent right after the
 	// running turn stops, for runtimes that do not support mid-turn steer.
 	pendingImmediate string
+	// confirmRestart is 现在重启 waiting for the user to know that it
+	// interrupts the tasks running on the runtime this task waits for.
+	confirmRestart bool
+	// confirmInsert is the queued message whose 插入 waits for the user to
+	// know that a message put in now cannot be taken back.
+	confirmInsert string
 	// turnAt is when the turn now running began, and turnTook how long each
 	// turn that ended took, by the key of the message that started it: what
 	// a turn's line says after what it did.
@@ -348,6 +354,7 @@ func (s *Shell) Load() {
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {
+		s.refreshCloisterStateLocked()
 		s.preparing = s.scratchID == ""
 		s.openFirst()
 		// The windows services state change with their deployments: ask
@@ -777,6 +784,9 @@ func (s *Shell) registerLocked(plugin string, c sidecar.Contribution) {
 		s.contribSeq[key] = s.contribN
 	}
 	s.contribs[key] = c
+	if plugin == cloisterPluginName {
+		s.refreshCloisterStateLocked()
+	}
 }
 
 func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
@@ -784,12 +794,18 @@ func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
 		c.Raw = data
 		s.contribs[plugin+"#"+id] = c
 	}
+	if plugin == cloisterPluginName {
+		s.refreshCloisterStateLocked()
+	}
 }
 
 func (s *Shell) unregisterLocked(plugin, id string) {
 	delete(s.contribs, plugin+"#"+id)
 	// A new version registers its pages afresh, in its own order.
 	delete(s.contribSeq, plugin+"#"+id)
+	if plugin == cloisterPluginName {
+		s.refreshCloisterStateLocked()
+	}
 }
 
 // createWorkspace asks for a folder and adds it.

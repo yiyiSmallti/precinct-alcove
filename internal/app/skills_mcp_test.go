@@ -538,7 +538,7 @@ func TestMCPTestConnection(t *testing.T) {
 		Args: []string{"-test.run=TestMCPEchoServerHelper"}, Env: []MCPVar{{Key: "ALCOVE_TEST_MCP_ECHO", Value: "1"}}}); err != nil {
 		t.Fatal(err)
 	}
-	res := a.TestMCPServer(context.Background(), "", "echo")
+	res := a.TestMCPServer(context.Background(), "", "", "echo")
 	if !res.OK {
 		t.Fatalf("test failed: %+v", res)
 	}
@@ -549,7 +549,7 @@ func TestMCPTestConnection(t *testing.T) {
 	if err := a.SaveMCPServer(MCPServer{Name: "nope", Type: MCPStdio, Command: "alcove-no-such-command-xyz"}); err != nil {
 		t.Fatal(err)
 	}
-	res = a.TestMCPServer(context.Background(), "", "nope")
+	res = a.TestMCPServer(context.Background(), "", "", "nope")
 	if res.OK {
 		t.Fatal("a missing command tested as working")
 	}

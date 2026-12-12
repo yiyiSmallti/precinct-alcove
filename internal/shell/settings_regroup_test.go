@@ -76,7 +76,7 @@ func TestSettingsDeepLinks(t *testing.T) {
 	}
 }
 
-// The old settings › 插件 entry opens 通用 with the plugins section open.
+// The settings-plugins command opens the unified 插件 page.
 func TestPluginsDeepLink(t *testing.T) {
 	s, tt := newShell(t)
 	until(t, tt, s, func() bool { return s.page == PageSettings })
@@ -96,27 +96,28 @@ func TestPluginsDeepLink(t *testing.T) {
 		t.Fatal("no settings-plugins command")
 	}
 	tt.Frame()
-	if s.page != PageSettings || s.prefs.tab != tabPlugins {
-		t.Fatalf("settings-plugins opened page %q tab %d", s.page, s.prefs.tab)
+	if s.page != PagePlugins {
+		t.Fatalf("settings-plugins opened page %q, want %q", s.page, PagePlugins)
 	}
-	if !tt.HasText("从文件安装") {
-		t.Fatalf("plugin section not shown; texts: %v", tt.Texts())
+	if !tt.HasText("从文件安装…") {
+		t.Fatalf("plugin page not shown; texts: %v", tt.Texts())
 	}
 }
 
-// Best-effort: the installed plugins are managed under 通用 › 插件, which
-// openPlugins opens with the section shown.
+// openPlugins opens the unified 插件 page showing both installed and available plugins.
 func TestPluginsOpenMarket(t *testing.T) {
 	s, tt := marketShell(t, "3 个插件")
 	s.mu.Lock()
 	s.openPlugins()
 	s.mu.Unlock()
 	tt.Frame()
-	if s.page != PageSettings || s.prefs.tab != tabPlugins {
-		t.Fatalf("openPlugins opened page %q tab %d", s.page, s.prefs.tab)
+	if s.page != PagePlugins {
+		t.Fatalf("openPlugins opened page %q, want %q", s.page, PagePlugins)
 	}
-	if !tt.HasText("从文件安装") {
-		t.Fatalf("plugin section not shown; texts: %v", tt.Texts())
+	for _, want := range []string{"已安装", "未安装", "从文件安装…", "插件从哪里来"} {
+		if !tt.HasText(want) {
+			t.Fatalf("unified plugin page missing %q; texts: %v", want, tt.Texts())
+		}
 	}
 }
 

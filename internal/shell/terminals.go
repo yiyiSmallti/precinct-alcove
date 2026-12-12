@@ -415,6 +415,7 @@ func (s *Shell) startHostTerminal(v *wsView, program, first string) {
 			if vv := s.views[wsID]; vv != nil {
 				vv.pendingCurrent = started.SessionID
 			}
+			s.focus(wsID)
 			s.refreshActiveRemote()
 		})
 	}()
@@ -503,7 +504,7 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 		// start, to send once it does.
 		keep := func() {
 			if first != "" && tk.input == "" {
-				tk.input = first
+				setDraft(&tk.input, first)
 			}
 		}
 		fail := func(msg string) {
@@ -843,7 +844,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 				}
 			}
 			s.post(func() {
-				tk.input = first
+				setDraft(&tk.input, first)
 				ts.err = "程序没有在 30 秒内准备好，第一句话留在了输入框里。"
 			})
 		}(ts.stop)
@@ -1570,7 +1571,7 @@ func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
 	images, err := s.sendAttachments(tk)
 	if err != nil {
 		ts.err = describe(err)
-		tk.input = text
+		setDraft(&tk.input, text)
 		return
 	}
 	// Each image's path first, a paste of its own as a drop is: both

@@ -1,0 +1,251 @@
+package shell
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// The composer is one rounded card: the words, and under them a single row
+// with every control the page needs, how the message goes on the left and
+// what runs it on the right. A new task, a running task, a bot's
+// conversation, a plugin's and a terminal's all draw this card, so a control
+// is where it was in the last one.
+//
+// The foot never wraps: the levels of composerFits give up detail as the card
+// narrows, and the model's name ellipsizes for whatever the levels still do
+// not leave. The width the levels read is the card's own, not the window's: a
+// window with the right column open is a narrower card, and the foot has to
+// hold there too.
+
+const (
+	composerFootH float32 = 32 // the foot's line
+	composerCtlH  float32 = 28 // a control in it
+	composerPadX  float32 = 12 // the card's room at its sides
+)
+
+// cardMaxW and cardGutter are the room a conversation's column takes: the
+// card is at most cardMaxW wide, cardGutter either side of the page. They are
+// what the first frame's width falls back to, before the card has a box.
+const (
+	cardMaxW   float32 = 720
+	cardGutter float32 = 32
+)
+
+// composerFit says what a composer's foot shows at the card's width: each
+// control keeps enough of itself to be found, and its words only while there
+// is room for them.
+type composerFit struct {
+	executor   bool    // the executor's name beside its mark; else its mark alone
+	permission bool    // the tier's name in its chip; else its sign alone
+	effort     bool    // the effort's name beside its meter
+	percent    bool    // the context's share beside its ring
+	modelName  float32 // the widest the model's name gets; 0 is its mark alone
+	chevron    bool    // the ▾ on a chip; else the chip is its sign alone
+}
+
+// composerFits is the foot by the card's own width, widest first: all of it at
+// 600, then the model's name shorter and the tier's sign alone, then the
+// executor's mark alone and the effort's meter without its name, under 380
+// the model's mark alone, and under 280 (the window at its least with the
+// right column open) the chips without their ▾. The send button, the ＋ and
+// the ring are at every width, so the foot is one row at the narrowest card
+// there is.
+var composerFits = []struct {
+	from float32
+	fit  composerFit
+}{
+	{600, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200, chevron: true}},
+	{480, composerFit{executor: true, permission: false, effort: true, percent: true, modelName: 140, chevron: true}},
+	{380, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 140, chevron: true}},
+	{280, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0, chevron: true}},
+	{0, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0}},
+}
+
+// composerFitAt is what the foot shows at a card w wide.
+func composerFitAt(w float32) composerFit {
+	for _, l := range composerFits {
+		if w >= l.from {
+			return l.fit
+		}
+	}
+	return composerFits[len(composerFits)-1].fit
+}
+
+// composerSpec is what a page hands the card: the words, the ways it sends
+// them, and what stands left (how they go) and right (what runs them) of its
+// foot.
+type composerSpec struct {
+	input       *string
+	draft       string // what the box edits: a task, the page's draft, a bot's chat
+	placeholder string
+	lines       int
+	busy        bool
+	disabled    bool
+	send        func(string)
+	immediate   func(string) // Cmd+Enter: sent into the turn running now (nil: none)
+	stop        func()
+	lead        func(fit composerFit) // ＋, who runs it, what it may do
+	trail       func(fit composerFit) // the model, the context
+}
+
+// composerEditor says which editor a box gets: the draft it edits and how
+// often the shell has rewritten that draft. mygo keeps an element's state by
+// its key, so a key without the draft is one editor for every box in the
+// window: a task's box would keep the caret, the undo history and the native
+// composition of the task shown before it. A rewrite of the draft (a send
+// that failed put the words back, 撤回编辑) makes a new editor, since an
+// editor holds its own text and does not take it from the string again.
+type composerEditor struct {
+	draft string
+	gen   int
+}
+
+// setDraft puts text into a box's draft and gives that draft a new editor,
+// so that what the shell wrote shows at once, with the caret after it.
+func setDraft(input *string, text string) {
+	if input == nil {
+		return
+	}
+	*input = text
+	composerGen[input]++
+	refocusInput = input
+}
+
+// composerCard draws sp's input box.
+func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
+	t := c.Theme()
+	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
+	// typed) must not take the typing away.
+	box := cardBox(c, pal, cardPlain).Key("message-box").Padding(t.Space(3)).Gap(8).Transition(fade)
+	// Typing lights the box in the accent.
+	focused := box.FocusWithin()
+	if focused {
+		box.Border(1, t.Accent.Alpha(0.5))
+	}
+	castShadow(box, pal, shadowRest)
+	// The foot's levels are the card's own width's, and that is the frame
+	// before's: the page gives the card its width (the column's, the right
+	// column's aside), so the window alone does not say how much room a
+	// control has.
+	fit := composerFitAt(composerCardW(c, box))
+	box.Children(func() {
+		// A text area reports no Submitted: Enter sends through OnTextKey,
+		// Shift+Enter (any modifier) breaks the line, and an input method's
+		// own Enter never reaches it.
+		refocus := refocusInput == sp.input
+		if refocus {
+			// Something put text in for the user (a command from the 「/」
+			// menu): typing goes on here, after it.
+			composerGen[sp.input]++
+			refocusInput = nil
+		}
+		ui.Column(c).Key(composerEditor{draft: sp.draft, gen: composerGen[sp.input]}).MinHeight(0).Children(func() {
+			area := bareArea(c, sp.input, 14, sp.lines).Placeholder(sp.placeholder).Label("消息").Disabled(sp.disabled)
+			if refocus {
+				area.Focus()
+			}
+			area.OnTextKey(func(k ui.TextKey) bool {
+				if slashKey(sp.input, k) {
+					return true
+				}
+				if k.Key != ui.KeyEnter {
+					return false
+				}
+				if sp.immediate != nil && k.Mods == ui.Cmd {
+					if text := strings.TrimSpace(k.Text()); text != "" && !sp.busy && !sp.disabled {
+						k.SetText("")
+						sp.immediate(text)
+						return true
+					}
+					return false
+				}
+				if k.Mods != 0 {
+					return false
+				}
+				if text := strings.TrimSpace(k.Text()); text != "" && !sp.busy && !sp.disabled {
+					k.SetText("")
+					sp.send(text)
+				}
+				return true
+			})
+		})
+		// The foot's two groups: how it goes on the left, what runs it on the
+		// right. One gap inside a group, the same on both sides, and the
+		// room left over between them; the send keeps that gap from the ring
+		// too, so the end of the row is spaced like the rest of it.
+		gap := t.Space(1)
+		ui.Row(c).Height(composerFootH).Gap(0).AlignItems(ui.Center).Children(func() {
+			if sp.lead != nil {
+				ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() { sp.lead(fit) })
+			}
+			ui.Spacer(c)
+			if sp.trail != nil {
+				ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() { sp.trail(fit) })
+			}
+			ui.Box(c).Width(gap).Height(1).Shrink(0)
+			composerSend(c, pal, sp)
+		})
+	})
+}
+
+// composerCardW is the card's own width: the box it had the frame before or,
+// on the first frame, the room a conversation's column gives it.
+func composerCardW(c *ui.Context, box ui.Element) float32 {
+	if w := box.LayoutBounds().W; w > 0 {
+		return w
+	}
+	win, _ := c.Size()
+	return min(cardMaxW, max(win-2*cardGutter, composerCtlH*6))
+}
+
+// composerSend is the foot's end: the round send button and, beside it, the
+// stop of the turn running. Enter sends; a page that can send into the turn
+// running now takes Cmd+Enter for that, queued words otherwise, which the
+// box's placeholder says.
+func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
+	text := strings.TrimSpace(*sp.input)
+	off := text == "" || sp.busy || sp.disabled
+	if sp.stop != nil && roundButton(c, pal, icStop, "停止", false, false) {
+		sp.stop()
+	}
+	if roundButton(c, pal, icSend, "发送", true, off) && !off {
+		setDraft(sp.input, "")
+		sp.send(text)
+	}
+}
+
+// composerChip is a control of the composer's foot: composerCtlH high, its
+// words ellipsized rather than pushing the row about.
+func composerChip(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
+	t := c.Theme()
+	e := ui.Row(c).Key(key).Height(composerCtlH).Padding(0, t.Space(1.5)).Gap(4).AlignItems(ui.Center).
+		Radius(radL).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade).MinWidth(0)
+	switch {
+	case on:
+		e.Background(t.Accent.Alpha(0.12))
+	case e.Hovered():
+		e.Background(pal.hover)
+	}
+	return e
+}
+
+// composerIconButton is a control of the foot with no words: the ＋, a mark
+// alone, a button the levels cut down to its sign.
+func composerIconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, size float32) ui.Element {
+	t := c.Theme()
+	e := ui.Row(c).Size(size, size).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Radius(radL).
+		Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Transition(fade)
+	if e.Hovered() {
+		e.Background(pal.hover)
+	}
+	e.Children(func() { ui.Icon(c, ic).Size(16, 16).TextColor(t.TextMuted) })
+	return e
+}
+
+// composerSquare is the ＋ of the foot, or another icon the page puts there:
+// one size, one place, whatever the page.
+func composerSquare(c *ui.Context, pal *palette, ic *ui.SVG, label string) ui.Element {
+	e := composerIconButton(c, pal, ic, label, composerCtlH)
+	return e
+}

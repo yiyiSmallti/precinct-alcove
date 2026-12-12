@@ -53,3 +53,41 @@ func TestSidebarListsTasks(t *testing.T) {
 		t.Fatalf("the folded group still lists its task (%d texts, %d open); texts: %v", n, open, tt.Texts())
 	}
 }
+
+// TestRailMorePagesHavePage: every entry in morePages (技能, MCP, and plugin
+// pages) carries its target page so the rail button highlights when active.
+func TestRailMorePagesHavePage(t *testing.T) {
+	s, tt := newShell(t)
+	s.mu.Lock()
+	pages := s.morePages()
+	s.mu.Unlock()
+
+	want := map[string]string{
+		pageSkills: "技能",
+		pageMCP:    "MCP",
+	}
+	for _, m := range pages {
+		if m.page == "" && m.here == nil {
+			t.Errorf("morePage %q (%s) has neither page nor here set; rail button will never show selected state", m.key, m.title)
+		}
+		if title, ok := want[m.key]; ok {
+			if m.page != m.key {
+				t.Errorf("morePage %q (%s): page = %q, want %q", m.key, title, m.page, m.key)
+			}
+			delete(want, m.key)
+		}
+	}
+	if len(want) > 0 {
+		t.Fatalf("missing expected morePages entries: %v", want)
+	}
+
+	tt.Frame()
+	if err := tt.Click("技能"); err != nil {
+		t.Fatalf("click 技能: %v", err)
+	}
+	until(t, tt, s, func() bool { return s.page == pageSkills })
+	if err := tt.Click("MCP"); err != nil {
+		t.Fatalf("click MCP: %v", err)
+	}
+	until(t, tt, s, func() bool { return s.page == pageMCP })
+}

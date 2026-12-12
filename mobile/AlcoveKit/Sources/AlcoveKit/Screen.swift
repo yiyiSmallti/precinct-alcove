@@ -34,7 +34,7 @@ public struct ScreenStartRequest: Codable, Sendable, Equatable {
     public var bitrateKbps: Int?
     public var audio: Bool
 
-    public init(displayId: UInt32? = nil, maxWidth: Int? = 1920, fps: Int? = 30, bitrateKbps: Int? = 4000, audio: Bool = true) {
+    public init(displayId: UInt32? = nil, maxWidth: Int? = 0, fps: Int? = 60, bitrateKbps: Int? = 0, audio: Bool = true) {
         self.displayId = displayId
         self.maxWidth = maxWidth
         self.fps = fps

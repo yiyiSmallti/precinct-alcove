@@ -1080,6 +1080,23 @@ func (m *Manager) NotifyPeerDirect(deviceID, method string, params any) bool {
 	return len(sessions) > 0
 }
 
+// DirectQueueStats returns the maximum send-queue occupancy and capacity across
+// active direct/P2P inbound sessions for deviceID, used by the screen manager's
+// adaptive bitrate controller to detect link congestion without extra round-trips.
+func (m *Manager) DirectQueueStats(deviceID string) (queued, capacity int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.inbound[deviceID] {
+		if s.local || s.transport == TransportDirect || s.transport == TransportPunched {
+			q, c := len(s.notifyCh), cap(s.notifyCh)
+			if c > capacity || (c == capacity && q > queued) {
+				queued, capacity = q, c
+			}
+		}
+	}
+	return queued, capacity
+}
+
 // BroadcastNotificationTo is BroadcastNotification for the connected
 // inbound sessions whose authenticated peer keep accepts only (the
 // organisation's bot lines go to the member's same-account devices).

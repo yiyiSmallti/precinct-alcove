@@ -19,8 +19,8 @@ import (
 // the bot that does it, by title — and a new task; the list grouped by how
 // each task is going (进行中, 等你, 卡住, 完成), each row naming the bot, the
 // tokens it took and when it last moved; and, beside the list, the latest
-// progress of the row chosen with a box to add to it. A double click, or
-// 打开, goes to the task's workbench.
+// progress of the row chosen with a box to add to it. Clicking anywhere on a
+// row previews it; 打开 in the preview goes to the task's workbench.
 
 // taskGroup is one group of the list: what it is called, its mark, and its
 // place in the order.
@@ -394,12 +394,11 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow) {
 
 // taskRowView is one row: aligned columns for state, title + project, status
 // tag, tokens, executor, time, and hover/selected quick actions. A click
-// selects it for the preview; clicking the title, 打开, or double-clicking
-// opens the task.
+// anywhere on the row selects it for the preview; 打开 opens the task.
 func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 	t := c.Theme()
 	sel := s.taskSel == r.key
-	openFromTitle := false
+	selectFromTitle := false
 	actionTaken := false
 	row := ui.Row(c).Key("tr:"+r.key).Height(40).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	hovered := row.Hovered()
@@ -417,9 +416,6 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 		})
 		// Title + optional workspace name.
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			// The title is the way in, as the list has always been: a click on
-			// it opens the task, while a click anywhere else on the row previews
-			// it beside the list.
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Cursor(ui.CursorPointer)
 			if r.open != nil {
 				title.PopoverMenu(func(m *ui.Menu) {
@@ -431,9 +427,9 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 						r.open()
 					}
 				})
-				if title.Clicked() {
-					openFromTitle = true
-				}
+			}
+			if title.Clicked() {
+				selectFromTitle = true
 			}
 			if r.wsName != "" {
 				ui.Text(c, r.wsName).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(0)
@@ -518,15 +514,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 	if actionTaken {
 		return
 	}
-	if openFromTitle && r.open != nil {
-		r.open()
-		return
-	}
-	if row.DoubleClicked() && r.open != nil {
-		r.open()
-		return
-	}
-	if row.Clicked() {
+	if selectFromTitle || row.Clicked() {
 		s.taskSel = r.key
 	}
 }
@@ -603,20 +591,38 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			}
 		})
 	})
-	ui.Row(c).Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		in := textField(c, pal, &s.previewInput, btnS, true).Placeholder("补充要求或追问…").Label("补充要求或追问").Grow(1)
-		if in.Submitted() && strings.TrimSpace(s.previewInput) != "" {
-			text := s.previewInput
-			s.previewInput = ""
+	in := s.previewDraft(r.key)
+	// Keyed by the row: each preview's box is its own, so the words written
+	// for one task are not in the box of the next one shown.
+	ui.Row(c).Key(composerEditor{draft: "preview:" + r.key, gen: composerGen[in]}).
+		Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		field := textField(c, pal, in, btnS, true).Placeholder("补充要求或追问…").Label("补充要求或追问").Grow(1)
+		if field.Submitted() && strings.TrimSpace(*in) != "" {
+			text := *in
+			setDraft(in, "")
 			s.sendPreview(r, text)
 		}
-		send := roundButton(c, pal, icSend, "发送", true, strings.TrimSpace(s.previewInput) == "")
+		send := roundButton(c, pal, icSend, "发送", true, strings.TrimSpace(*in) == "")
 		if send {
-			text := s.previewInput
-			s.previewInput = ""
+			text := *in
+			setDraft(in, "")
 			s.sendPreview(r, text)
 		}
 	})
+}
+
+// previewDraft is the preview's box for a row: each row keeps its own words,
+// so a message written for one task is not left in the box of the next.
+func (s *Shell) previewDraft(key string) *string {
+	if s.previewDrafts == nil {
+		s.previewDrafts = map[string]*string{}
+	}
+	if in := s.previewDrafts[key]; in != nil {
+		return in
+	}
+	in := new(string)
+	s.previewDrafts[key] = in
+	return in
 }
 
 // taskPreviewPending renders unanswered approvals and questions for the
@@ -691,14 +697,7 @@ func (s *Shell) sendPreview(r taskRow, text string) {
 			continue
 		}
 		page := botPage(ct.Home, ct.ID)
-		if s.bots.chats == nil {
-			s.bots.chats = map[string]*botChat{}
-		}
-		ch := s.bots.chats[page]
-		if ch == nil {
-			ch = &botChat{busy: map[string]bool{}}
-			s.bots.chats[page] = ch
-		}
+		ch := s.botChatState(page)
 		s.sendBot(ct, ch, text)
 		return
 	}

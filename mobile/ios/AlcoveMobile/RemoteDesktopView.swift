@@ -14,12 +14,19 @@ final class ScreenAVPipeline: @unchecked Sendable {
 
     private var videoFormat: CMVideoFormatDescription?
     private var audioFormat: CMAudioFormatDescription?
-    private var started = false
+    private var audioStarted = false
+    private var awaitingKeyframe = true
     private var muted = false
+    private var lastKeyframeRequestAt = Date.distantPast
+
+    var onNeedKeyframe: (@Sendable () -> Void)?
+    var onDecoderStatus: (@Sendable (String) -> Void)?
 
     init() {
         displayLayer.videoGravity = .resizeAspect
-        synchronizer.addRenderer(displayLayer)
+        // Only drive audio with the render synchronizer; video uses
+        // kCMSampleAttachmentKey_DisplayImmediately so live frames never get
+        // dropped by audio/video PTS offset or cellular network jitter.
         synchronizer.addRenderer(audioRenderer)
         configureAudioSession()
     }
@@ -44,12 +51,22 @@ final class ScreenAVPipeline: @unchecked Sendable {
             self.audioRenderer.flush()
             self.videoFormat = nil
             self.audioFormat = nil
-            self.started = false
+            self.audioStarted = false
+            self.awaitingKeyframe = true
+            self.onDecoderStatus?("等待关键帧")
         }
+    }
+
+    private func notifyNeedKeyframe() {
+        let now = Date()
+        guard now.timeIntervalSince(lastKeyframeRequestAt) >= 1.0 else { return }
+        lastKeyframeRequestAt = now
+        onNeedKeyframe?()
     }
 
     func enqueueVideo(_ frame: ScreenVideoPush) {
         queue.async {
+            let isKeyframe = (frame.keyframe == true) || ((frame.sps?.isEmpty == false) && (frame.pps?.isEmpty == false))
             if let sps = frame.sps, !sps.isEmpty, let pps = frame.pps, !pps.isEmpty {
                 var fmt: CMVideoFormatDescription?
                 let status = sps.withUnsafeBytes { spsRaw in
@@ -70,9 +87,27 @@ final class ScreenAVPipeline: @unchecked Sendable {
                 }
                 if status == noErr, let fmt {
                     self.videoFormat = fmt
+                } else {
+                    self.onDecoderStatus?("SPS/PPS 解析失败 (\(status))")
                 }
             }
-            guard let fmt = self.videoFormat, !frame.data.isEmpty else { return }
+            guard let fmt = self.videoFormat, !frame.data.isEmpty else {
+                self.notifyNeedKeyframe()
+                return
+            }
+            if self.displayLayer.status == .failed {
+                let errText = self.displayLayer.error?.localizedDescription ?? "unknown"
+                self.onDecoderStatus?("解码重置中（\(errText)）")
+                self.displayLayer.flush()
+                self.awaitingKeyframe = true
+            }
+            if self.awaitingKeyframe {
+                guard isKeyframe else {
+                    self.notifyNeedKeyframe()
+                    return
+                }
+                self.awaitingKeyframe = false
+            }
 
             var blockBuf: CMBlockBuffer?
             let len = frame.data.count
@@ -111,15 +146,27 @@ final class ScreenAVPipeline: @unchecked Sendable {
             )
             guard s3 == noErr, let sample = sb else { return }
 
-            if !self.started {
-                self.started = true
-                self.synchronizer.setRate(1.0, time: pts)
+            if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+               CFArrayGetCount(attachments) > 0 {
+                let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+                CFDictionarySetValue(
+                    dict,
+                    Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                    Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()
+                )
             }
-            if self.displayLayer.status == .failed {
-                self.displayLayer.flush()
-            }
+
             if self.displayLayer.isReadyForMoreMediaData {
                 self.displayLayer.enqueue(sample)
+                if self.displayLayer.status == .failed {
+                    let errText = self.displayLayer.error?.localizedDescription ?? "failed"
+                    self.onDecoderStatus?("解码失败：\(errText)")
+                    self.displayLayer.flush()
+                    self.awaitingKeyframe = true
+                    self.notifyNeedKeyframe()
+                } else {
+                    self.onDecoderStatus?("正常")
+                }
             }
         }
     }
@@ -193,8 +240,8 @@ final class ScreenAVPipeline: @unchecked Sendable {
             )
             guard s3 == noErr, let sample = sb else { return }
 
-            if !self.started {
-                self.started = true
+            if !self.audioStarted {
+                self.audioStarted = true
                 self.synchronizer.setRate(1.0, time: pts)
             }
             if self.audioRenderer.status == .failed {
@@ -256,6 +303,7 @@ final class RemoteDesktopController {
     var bitrateKbps = 0
     var videoFramesReceived = 0
     var audioFramesReceived = 0
+    var decoderStatus = "等待关键帧"
     var audioMuted = false
     var trackpadMode = false
     var permissions = ScreenPermissions(screenRecording: true, accessibility: true)
@@ -301,9 +349,20 @@ final class RemoteDesktopController {
             bitrateKbps = 0
             videoFramesReceived = 0
             audioFramesReceived = 0
+            decoderStatus = "等待关键帧"
             frameCount = 0
             windowBytes = 0
             lastFPSAt = Date()
+            pipeline.onNeedKeyframe = { [weak self] in
+                Task { @MainActor in self?.requestKeyframe() }
+            }
+            pipeline.onDecoderStatus = { [weak self] st in
+                Task { @MainActor in
+                    if self?.decoderStatus != st {
+                        self?.decoderStatus = st
+                    }
+                }
+            }
 
             let list = try await sess.screenList()
             guard gen == startGeneration else { return }
@@ -349,7 +408,7 @@ final class RemoteDesktopController {
 
             let targetDisplay = activeDisplayID != 0 ? activeDisplayID : (displays.first(where: { $0.main == true })?.id ?? displays.first?.id)
             let started = try await sess.screenStart(ScreenStartRequest(
-                displayId: targetDisplay, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
+                displayId: targetDisplay, maxWidth: 0, fps: 60, bitrateKbps: 0, audio: true))
             guard gen == startGeneration else { return }
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
@@ -368,13 +427,18 @@ final class RemoteDesktopController {
         pipeline.reset()
         do {
             let started = try await sess.screenStart(ScreenStartRequest(
-                displayId: id, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
+                displayId: id, maxWidth: 0, fps: 60, bitrateKbps: 0, audio: true))
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
             videoHeight = max(1, started.height)
         } catch {
             state = .failed(error.localizedDescription)
         }
+    }
+
+    func requestKeyframe() {
+        guard let sess = session else { return }
+        Task { try? await sess.screenKeyframe() }
     }
 
     func toggleMute() {
@@ -479,6 +543,7 @@ struct RemoteDesktopView: View {
             switch ctrl.state {
             case .streaming:
                 videoStage
+                    .onAppear { ctrl.requestKeyframe() }
             case .connecting, .idle:
                 VStack(spacing: 14) {
                     ProgressView().tint(.white).scaleEffect(1.2)
@@ -708,10 +773,11 @@ struct RemoteDesktopView: View {
             }
             netRow("本机网络", model.currentNetworkPath?.displayLabel ?? "检测中…")
             netRow("画面", "\(ctrl.videoWidth)×\(ctrl.videoHeight) · \(ctrl.fps) FPS")
-            netRow("实时码率", ctrl.bitrateKbps >= 1000
+            netRow("实时码率", (ctrl.bitrateKbps >= 1000
                    ? String(format: "%.2f Mbps", Double(ctrl.bitrateKbps) / 1000.0)
-                   : "\(ctrl.bitrateKbps) kbps")
+                   : "\(ctrl.bitrateKbps) kbps") + "（自适应）")
             netRow("已收帧数", "视频 \(ctrl.videoFramesReceived) · 音频 \(ctrl.audioFramesReceived)")
+            netRow("解码状态", ctrl.decoderStatus)
             netRow("Mac 权限", "录屏\(ctrl.permissions.screenRecording ? "已授权" : "未授权") · 辅助功能\(ctrl.permissions.accessibility ? "已授权" : "未授权")")
         }
         .padding(.horizontal, 12)

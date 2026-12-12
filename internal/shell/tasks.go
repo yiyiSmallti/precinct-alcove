@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -346,7 +347,7 @@ func lastTurnKey(es []*events.Entry) string {
 // each one is about.
 func titleFrom(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	line = strings.TrimSpace(line)
+	line = namedPart(strings.TrimSpace(line))
 	if i := strings.IndexAny(line, "。！？!?;；"); i >= 0 {
 		line = strings.TrimSpace(line[:i])
 	}
@@ -355,6 +356,108 @@ func titleFrom(text string) string {
 		line = strings.TrimSpace(string(r[:16])) + "…"
 	}
 	return line
+}
+
+// refersTo are the words that only say how something is to be used, as 按
+// does in 按 queue-grid-snap.md 做: with the thing they point at gone, they
+// point at nothing.
+var refersTo = map[string]bool{
+	"按": true, "按照": true, "照": true, "照着": true, "根据": true, "依据": true,
+	"参考": true, "看": true, "看看": true, "看下": true, "读": true, "读下": true,
+	"打开": true, "用": true, "从": true, "在": true,
+}
+
+// pointsAt reports whether a word only points at something rather than
+// saying what to do: a path, a home path, a link, a command.
+func pointsAt(word string) bool {
+	switch {
+	case strings.Contains(word, "://"), strings.Contains(word, "www."):
+		return true
+	case strings.HasPrefix(word, "/"), strings.HasPrefix(word, "~"):
+		return true
+	case strings.HasPrefix(word, "./"), strings.HasPrefix(word, "../"):
+		return true
+	case strings.HasPrefix(word, "$"), strings.HasPrefix(word, "`"):
+		return true
+	}
+	return false
+}
+
+// afterVerb is a word without the verb it opens with: 做：把 is the word 把,
+// the 做： only said how the thing before it is to be used.
+func afterVerb(word string) string {
+	for _, sep := range []string{"：", ":"} {
+		if head, rest, ok := strings.Cut(word, sep); ok && refersTo[head] {
+			return rest
+		}
+	}
+	return word
+}
+
+// namedPart is the line without the words that only point at a file, a page
+// or a command, and without the verbs that were there to read them: a title
+// made of 「按 /Volumes/…/queue-grid-snap.md 做」 names no work.
+func namedPart(line string) string {
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return line
+	}
+	drop := make([]bool, len(words))
+	for i, word := range words {
+		if !pointsAt(word) {
+			continue
+		}
+		drop[i] = true
+		if i > 0 && refersTo[words[i-1]] {
+			drop[i-1] = true
+		}
+		if i+1 < len(words) {
+			words[i+1] = afterVerb(words[i+1])
+		}
+	}
+	kept := make([]string, 0, len(words))
+	for i, word := range words {
+		if drop[i] {
+			continue
+		}
+		if i > 0 && drop[i-1] {
+			word = strings.TrimLeft(word, "：:，,、 ")
+		}
+		if word != "" {
+			kept = append(kept, word)
+		}
+	}
+	if len(kept) == 0 {
+		// Nothing but what it points at: the thing it points at names it,
+		// by its last part (/a/b/report.md is 报告 or report.md).
+		if i, word := lastPointed(words); i >= 0 {
+			return baseName(word)
+		}
+		return line
+	}
+	return strings.Join(kept, " ")
+}
+
+// lastPointed is the word the line ends up pointing at, if any.
+func lastPointed(words []string) (int, string) {
+	for i := len(words) - 1; i >= 0; i-- {
+		if pointsAt(words[i]) {
+			return i, words[i]
+		}
+	}
+	return -1, ""
+}
+
+// baseName is the last part of a path or a link: the name of the thing.
+func baseName(word string) string {
+	word = strings.TrimRight(word, "/")
+	if i := strings.IndexAny(word, "?#"); i >= 0 {
+		word = word[:i]
+	}
+	if i := strings.LastIndexAny(word, "/\\"); i >= 0 && i+1 < len(word) {
+		word = word[i+1:]
+	}
+	return word
 }
 
 // retitle names a task for the first thing the user asked it to do, in a few
@@ -408,7 +511,10 @@ func taskTitle(t *taskView) string {
 	return "新任务"
 }
 
-// ordered lists a workspace's tasks, most recent first.
+// ordered lists a workspace's tasks for the sidebar: pinned first, then the
+// newest made. It does not follow what a task last did, so a task that takes
+// a turn stays where it was and the row under the pointer is the task the
+// pointer meant (the board sorts by activity instead).
 func ordered(v *wsView) []*taskView {
 	out := make([]*taskView, 0, len(v.tasks))
 	for _, t := range v.tasks {
@@ -419,8 +525,8 @@ func ordered(v *wsView) []*taskView {
 		if a.Pinned != b.Pinned {
 			return a.Pinned
 		}
-		if !a.UpdatedAt.Equal(b.UpdatedAt) {
-			return a.UpdatedAt.After(b.UpdatedAt)
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.After(b.CreatedAt)
 		}
 		return a.ID < b.ID
 	})
@@ -635,7 +741,7 @@ func (s *Shell) queueMessage(v *wsView, t *taskView, text string) {
 	}
 	if t.meta.HeldBy != "" {
 		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
-		t.input = text
+		setDraft(&t.input, text)
 		return
 	}
 	t.err = ""
@@ -659,7 +765,7 @@ func (s *Shell) sendImmediatelyOpts(v *wsView, t *taskView, text string, restore
 		if restoreOnErr {
 			t.prependQueued(text)
 		} else {
-			t.input = text
+			setDraft(&t.input, text)
 		}
 		return
 	}
@@ -753,8 +859,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	}
 	if t == nil && strings.HasPrefix(v.draftRuntime, draftTerminal) {
 		v.err = ""
-		s.newTerminal(v, strings.TrimPrefix(v.draftRuntime, draftTerminal), v.draftWorktree && v.ws.OwnerName() == workspace.Personal, text)
-		v.draftWorktree = false
+		s.newTerminal(v, strings.TrimPrefix(v.draftRuntime, draftTerminal), s.newTaskWorktree(v), text)
 		return
 	}
 	if t != nil && t.isTerminal() {
@@ -767,7 +872,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			t.dropSteering(text)
 		}
 		if !restoreOnErr {
-			t.input = text
+			setDraft(&t.input, text)
 		}
 		return
 	}
@@ -779,7 +884,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		if restoreOnErr {
 			restore()
 		} else {
-			t.input = text
+			setDraft(&t.input, text)
 		}
 		return
 	}
@@ -800,10 +905,9 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind, Permission: perm})
 		v.draftPermission = ""
 		v.current = t.meta.ID
-		if v.draftWorktree && v.ws.OwnerName() == workspace.Personal {
-			t.wantWorktree = true
-		}
-		v.draftWorktree = false
+		// Every new task gets its own worktree where the folder can grow
+		// one; follow-ups on the task keep running in it.
+		t.wantWorktree = s.newTaskWorktree(v)
 	}
 	if t.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady {
 		t.err = s.legacyDSHMessage()
@@ -900,6 +1004,23 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 				abortPins()
 			}
 		}
+		if br := busyRestart(err); br != nil &&
+			s.App.WaitForRuntime(id, sid, text, rtKind, 0, br.Proc) {
+			// The runtime has to restart on the new spec and is busy with
+			// other tasks: the message waits for it in the app and goes in
+			// by itself when they are done, so nothing is lost and nothing
+			// has to be sent again.
+			s.post(func() {
+				if !steerWhileRunning {
+					t.starting = false
+				}
+				if mode == "steer" {
+					t.dropSteering(text)
+				}
+				t.err = ""
+			})
+			return
+		}
 		s.post(func() {
 			if !steerWhileRunning {
 				t.starting = false
@@ -913,6 +1034,16 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			}
 		})
 	}()
+}
+
+// busyRestart is the runtime that must restart before the task can run, when
+// the first error says so; nil otherwise.
+func busyRestart(err error) *alrt.BusyRestart {
+	var br *alrt.BusyRestart
+	if errors.As(err, &br) {
+		return br
+	}
+	return nil
 }
 
 // stop cancels a task's running turn.

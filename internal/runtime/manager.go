@@ -21,6 +21,25 @@ var ErrLocalDisabled = errors.New("local execution is disabled by policy")
 // launch that was in flight.
 var ErrRestarted = errors.New("runtime stopped while starting")
 
+// BusyRestart is a runtime that must restart on a new spec (a model route,
+// the workspace's plugin packages, the organisation's permission cap or its
+// read-only policy changed) while its tasks still run: the launch waits for
+// it rather than failing, so the error carries the runtime to wait for.
+type BusyRestart struct {
+	Proc *Process
+	Why  string
+}
+
+func (e *BusyRestart) Error() string { return e.Why }
+
+// Occupants are the sessions running on the runtime that must be waited for.
+func (e *BusyRestart) Occupants() []string {
+	if e.Proc == nil {
+		return nil
+	}
+	return e.Proc.Running()
+}
+
 type startState struct {
 	done    chan struct{}
 	stopped bool
@@ -316,15 +335,15 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 							spec.OnCleanup()
 						}
 						if routeChanged {
-							return nil, errors.New("模型路由已变更，等待旧运行时空闲后重试")
+							return nil, &BusyRestart{Proc: p, Why: "模型路由已变更，等待旧运行时空闲后重试"}
 						}
 						if packagesChanged {
-							return nil, errors.New("工作区插件包已变更，请在当前任务结束并关闭占用运行时的页面后重试")
+							return nil, &BusyRestart{Proc: p, Why: "工作区插件包已变更，请在当前任务结束并关闭占用运行时的页面后重试"}
 						}
 						if capChanged && p.Spec.ReadOnly == spec.ReadOnly {
-							return nil, errors.New("组织的权限上限已变更，请在当前任务结束并关闭占用运行时的页面后重试")
+							return nil, &BusyRestart{Proc: p, Why: "组织的权限上限已变更，请在当前任务结束并关闭占用运行时的页面后重试"}
 						}
-						return nil, errors.New("工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试")
+						return nil, &BusyRestart{Proc: p, Why: "工作区只读策略已变更，请在当前任务结束并关闭占用运行时的页面后重试"}
 					}
 					first := !p.stopping
 					p.stopping = true

@@ -15,6 +15,7 @@ import (
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -316,6 +317,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	if program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}
+	if a, ok := agents.Get(program); ok && !termsess.Rich(program) {
+		l.Argv = a.Argv("")
+	}
 	if program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
 			server.Close()
@@ -379,9 +383,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	h.mu.Unlock()
 	started = true
 	go h.follow(t)
-	// Codex and Antigravity CLI name their session at their first turn, so no
-	// hook says they are up: they take input once their screen settles.
-	if program == termsess.Codex || program == termsess.Agy {
+	// Codex, Antigravity CLI, and non-Rich CLI agents have no startup hook
+	// saying they are up: mark them ready to take input once their screen settles.
+	if program == termsess.Codex || program == termsess.Agy || (program != termsess.Shell && !termsess.Rich(program)) {
 		go func() {
 			timer := time.NewTimer(3 * time.Second)
 			defer timer.Stop()
