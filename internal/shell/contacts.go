@@ -537,11 +537,15 @@ func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof 
 		ui.Row(c).Wrap().Gap(4).Grow(1).MinWidth(0).Children(func() {
 			for _, k := range choices {
 				on := slices.Contains(prof.Executors, k)
+				ready := s.runtimeKindReady(k)
 				label := s.panelExecutorLabel(k)
-				if !s.runtimeKindReady(k) {
+				if !ready {
 					label += s.runtimeUnavailableSuffix(k)
 				}
-				if pickChip(c, pal, label, on) {
+				// A tick means it can be given work here: one that is not
+				// installed is dimmed, never ticked, even when bot.json
+				// still names it.
+				if pickChip(c, pal, label, on && ready) {
 					next := slices.DeleteFunc(slices.Clone(prof.Executors), func(e string) bool { return e == k })
 					if !on {
 						next = append(next, k)
@@ -754,9 +758,10 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 		liveCount = 1
 	}
 	var drafts []bots.Page
-	if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) {
+	if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) && !botUnanswered(msgs) {
 		// What this device's Loom made waits here for the owner's yes; a
-		// paired device's Loom keeps its own.
+		// paired device's Loom keeps its own. Mid-interview nothing is made
+		// yet: while Loom's question stands unanswered, no result card.
 		drafts = s.bots.drafts
 	}
 
@@ -797,7 +802,13 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 						s.botIntro(rc, pal, ct)
 					case i < liveStart:
 						mi := i - msgStart
-						s.botMessage(rc, pal, ct, ch, msgs[mi], rowKey(i), mi < lastMe)
+						answered := mi < lastMe
+						if msgs[mi].From == "me" && !answered {
+							// The owner's last word still counts as on its way
+							// only while the bot has said nothing after it.
+							answered = botAnswered(msgs, mi)
+						}
+						s.botMessage(rc, pal, ct, ch, msgs[mi], rowKey(i), answered)
 					case i < draftStart:
 						s.draftReply(rc, pal, ct, live)
 					default:
@@ -806,6 +817,43 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 				})
 			})
 		})
+}
+
+// botAnswered reports whether the bot said something after message i.
+func botAnswered(msgs []bots.Message, i int) bool {
+	for j := i + 1; j < len(msgs); j++ {
+		if msgs[j].From != "me" {
+			return true
+		}
+	}
+	return false
+}
+
+// botUnanswered reports whether the bot's last word asks the owner something
+// that has not been answered: an interview question, an offer to go on. A
+// draft made before the interview ends waits for the answer.
+func botUnanswered(msgs []bots.Message) bool {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].From == "me" {
+			return false
+		}
+		return botAsks(msgs[i])
+	}
+	return false
+}
+
+// botAsks reports whether a message of the bot's asks the owner to choose.
+func botAsks(m bots.Message) bool {
+	if m.Kind == "question" {
+		return true
+	}
+	if len(m.Card) == 0 {
+		return false
+	}
+	var c struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(m.Card, &c) == nil && c.Kind == "choice"
 }
 
 // botIntro is shown in an empty bot conversation before any messages exist.
@@ -835,7 +883,9 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
 			// design-value: 气泡: 圆角按气泡的高度取
 			ui.Text(c, msg.Text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
-			if msg.Status == "queued" {
+			// Only a message the bot has not answered is still on its way;
+			// a reply under it settles the line.
+			if msg.Status == "queued" && !answered {
 				ui.Text(c, "排队中，还没送到它那里").FontSize(12).TextColor(t.TextMuted)
 			}
 		})
