@@ -966,9 +966,6 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				target = 0
 			}
 			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-			if live {
-				ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
-			}
 			if failed > 0 {
 				// design-value: 圆点: 半径是边长的一半
 				ui.Box(c).Size(5, 5).Radius(2.5).Background(t.Danger).Shrink(0)
@@ -1227,7 +1224,12 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 			ic.TextColor(t.Danger)
 		}
 		if e.Busy() {
+			// The step at work is the only one that turns: it says how long
+			// it has been at it, so a slow call is not just a moving circle.
 			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
+			if at, ok := tk.stepAt[e.Key]; ok {
+				ui.Text(c, tookWords(s.nowT().Sub(at))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+			}
 		}
 		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").MinWidth(0)
 		if cmd == "" {
