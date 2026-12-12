@@ -469,6 +469,10 @@ func TestScreens(t *testing.T) {
 		s.page = pagePlugin + "@precinct/daily"
 		s.mu.Unlock()
 		shot("daily-detail")
+		// The foot of a plugin's page: 卸载 on its own, in red.
+		tt.Scroll(900, 600, 0, 4000)
+		shot("daily-detail-bottom")
+		tt.Scroll(900, 600, 0, -4000)
 		// Index's tasks on the task panel. No sidecar runs here, so they
 		// show as 来源离线.
 		for i, tk := range [][2]string{{"整理 README 待办", "running"}, {"每周五提醒交周报", "done"}} {
