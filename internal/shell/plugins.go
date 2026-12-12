@@ -143,6 +143,9 @@ type pluginsState struct {
 	pluginFilter int
 	// marketSrc shows the market page's index source, behind its gear.
 	marketSrc bool
+	// flowMenu holds a flow page's ⋯ open: its sections placed "menu" (改派、
+	// 关闭 Issue) wait there rather than in the page's aside.
+	flowMenu bool
 }
 
 func (s *Shell) openPluginFrom(name, backPage string, backTab int, backLabel string) {

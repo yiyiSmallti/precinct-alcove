@@ -63,6 +63,25 @@ func TestProjectScreens(t *testing.T) {
 				}
 				png.Encode(f, tt.Image())
 				f.Close()
+				// A page whose changes wait behind the header's ⋯ shows them
+				// once, so the shot says what is in there.
+				if height == 820 && strings.Contains(string(data), `"place": "menu"`) {
+					s.mu.Lock()
+					s.flowMenu = true
+					s.mu.Unlock()
+					tt.Frame()
+					tt.Advance(time.Second)
+					tt.Frame()
+					f, err := os.Create(filepath.Join(dir, "project-"+name+"-more-"+suffix+".png"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					png.Encode(f, tt.Image())
+					f.Close()
+					s.mu.Lock()
+					s.flowMenu = false
+					s.mu.Unlock()
+				}
 			}
 		}
 	}

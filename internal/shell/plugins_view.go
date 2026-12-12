@@ -710,6 +710,24 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		if f.busy || s.busy[name] {
 			ui.Spinner(c)
 		}
+		if menus := menuSections(f.page); len(menus) > 0 {
+			// The page's changes that are not its main business (改派、关闭)
+			// wait behind ⋯ in the header.
+			more := iconButton(c, pal, icMore, "更多操作", s.flowMenu)
+			ui.PopoverBase(c, more, &s.flowMenu, func(panel ui.Element) {
+				floatSurface(c, pal, panel.AttachTo(more, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(360).Padding(4)).
+					Children(func() {
+						ui.Column(c).Gap(4).Padding(4, 8).Children(func() {
+							for _, sec := range menus {
+								ui.Column(c).Key(sec.Title).Children(func() {
+									// sectionView says the section's title itself.
+									s.sectionView(c, pal, name, id, f, sec, true)
+								})
+							}
+						})
+					})
+			})
+		}
 		if name == marketPlugin && id == "market" {
 			s.marketSourceGear(c, pal, name, id, f)
 			return
