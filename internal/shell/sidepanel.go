@@ -66,13 +66,16 @@ type sideState struct {
 }
 
 // The column's width at rest and the widest it drags to; the least room the
-// conversation keeps beside it. Narrower than both, the column covers the
-// page.
+// conversation keeps beside it. Narrower than both, or in a window at or
+// under narrowWin, the column covers the page.
 const (
 	sidePanelW float32 = 320
 	sideColMax float32 = 720
-	sideConv   float32 = 320
+	sideConv   float32 = 520
 	sideTreeW  float32 = 220
+	narrowWin  float32 = 1100
+	// sideEdgeW is the strip between the page and the column that drags it.
+	sideEdgeW float32 = 5
 )
 
 // tab appends t, unless it is open, and brings it to the front; a narrow
@@ -585,10 +588,25 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 }
 
 // sideRoom reports whether the page has room for the conversation and the
-// column side by side.
-func sideRoom(c *ui.Context) bool {
+// column side by side: the conversation keeps sideConv beside the column,
+// and the window is wider than narrowWin.
+func (s *Shell) sideRoom(c *ui.Context) bool {
 	w, _ := c.Size()
-	return w-2*gutter-sideW-gutter >= sideConv+sidePanelW
+	if w <= narrowWin {
+		return false
+	}
+	return s.sheetW(c) >= sideConv+sidePanelW+sideEdgeW
+}
+
+// sheetW is the width a page's sheet has: the window less its margins, the
+// rail, and the sidebar unless it is folded away.
+func (s *Shell) sheetW(c *ui.Context) float32 {
+	w, _ := c.Size()
+	w -= 2*gutter + railW + gutter
+	if !s.sidebarOff {
+		w -= sideW + gutter
+	}
+	return w
 }
 
 // sideColumn lays a page with its body and, beside it, the column; folded
@@ -607,7 +625,7 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		}
 	}()
 	s.fitWindow(v, st)
-	st.narrow = !sideRoom(c)
+	st.narrow = !s.sideRoom(c)
 	// The pull request is the title bar's business as much as the column's,
 	// and the column is folded away while it has nothing in it.
 	if tk != nil {

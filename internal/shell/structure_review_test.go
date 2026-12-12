@@ -239,7 +239,9 @@ func TestReviewAnswerBeforeAnyMessage(t *testing.T) {
 // shows once opened.
 func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1100, 800)
+	// The narrowest window that still keeps both sides side by side: the
+	// conversation is 520 wide, no more than the column beside it leaves.
+	tt.SetSize(1180, 800)
 	v := taskPage(t, s, t.TempDir())
 	r := &ev{sid: "chat-narrow"}
 	r.status(s, "running")

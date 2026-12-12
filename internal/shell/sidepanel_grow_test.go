@@ -15,6 +15,7 @@ import (
 // window alone.
 func TestSideColumnWidensWindow(t *testing.T) {
 	s, tt := newShell(t)
+	tt.SetSize(1280, 860) // wide enough for the column beside the page
 	var mu sync.Mutex
 	var calls []int
 	s.mu.Lock()
