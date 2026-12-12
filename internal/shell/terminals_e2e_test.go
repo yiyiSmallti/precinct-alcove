@@ -237,9 +237,11 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 		}
 	}
 
-	// ── 1. Claude Code from 任务's 「+」 ────────────────────────────────
+	// ── 1. Claude Code from 看板's 新建 ───────────────────────────────
 	// The sidebar lists no workspaces (IA v2): a new session starts from
-	// 任务, on the workspace new tasks go to.
+	// 看板's 新建, on the workspace new tasks go to. The menu item names the
+	// program and 会话, so a bot of the same name in 交给 cannot take the
+	// click (#265: Linux reached the bot there).
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
@@ -248,12 +250,7 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	must(tt.Click("新会话"))
 	tt.Frame()
 	menu := shot("sidebar-plus-menu")
-	// The sidebar's local-agent strip can also contain a tile labeled
-	// "Claude Code" ahead of the popover in tree order; click the first item
-	// inside the open 新会话 submenu directly.
-	if sr, ok := tt.Find("新会话"); ok {
-		tt.ClickAt(sr.X-80, sr.Y+sr.H/2)
-	} else if err := tt.Click("Claude Code"); err != nil {
+	if err := tt.Click("Claude Code 会话"); err != nil {
 		t.Fatalf("%v; texts %v", err, tt.Texts())
 	}
 	var ctk *taskView
