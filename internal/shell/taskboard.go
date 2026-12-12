@@ -31,11 +31,15 @@ var taskGroups = []struct {
 	{"run", "进行中", markRun},
 	{"wait", "等你", markWait},
 	{"stuck", "卡住", markFail},
+	{"stopped", "已停止", markRest},
+	{"new", "未开始", markRest},
 	{"done", "完成", markDone},
 }
 
-// groupOf is the group a state falls in: at rest settles with the finished.
-func groupOf(m mark) int {
+// groupOf is the group a task falls in: 完成 is only for the ones that are
+// done. One that stopped, or never started, has a group of its own: it is
+// not finished, and its row should not read as if it were.
+func groupOf(m mark, state string) int {
 	switch m {
 	case markRun:
 		return 0
@@ -43,8 +47,13 @@ func groupOf(m mark) int {
 		return 1
 	case markFail:
 		return 2
+	case markRest:
+		if state == "" {
+			return 4
+		}
+		return 3
 	}
-	return 3
+	return 5
 }
 
 // taskRow is one task of the page: what it is, how it is going, who does it,
@@ -108,7 +117,7 @@ func (s *Shell) taskRows() []taskRow {
 			botName: idxName(s, idx),
 			face:    func(c *ui.Context, size float32) { s.botFace(c, idx, size) },
 			mark:    m, state: word, tokens: taskTokens(tk), updated: when(row.updated),
-			group: groupOf(m), term: row.term, program: row.program, v: v, tk: tk,
+			group: groupOf(m, word), term: row.term, program: row.program, v: v, tk: tk,
 			open: func() {
 				if v := s.view(ws); v != nil {
 					s.openTask(v, id)
@@ -136,7 +145,7 @@ func (s *Shell) taskRows() []taskRow {
 		out = append(out, taskRow{
 			key: "b:" + it.ID, title: it.Title, botName: name, face: face,
 			mark: m, state: panelStateWord(it.State), tokens: cardTokens(it), updated: when(it.UpdatedAt),
-			group: groupOf(m), body: cardNote(it), open: open,
+			group: groupOf(m, panelStateWord(it.State)), body: cardNote(it), open: open,
 		})
 	}
 	if s.App == nil {
@@ -153,7 +162,7 @@ func (s *Shell) taskRows() []taskRow {
 		m := panelTaskMark(t.State)
 		out = append(out, taskRow{
 			key: "p:" + t.Plugin + "/" + t.ID, title: t.Title, botName: s.pluginTitle(plugin), face: face,
-			mark: m, state: panelStateWord(t.State), group: groupOf(m), body: t.Detail,
+			mark: m, state: panelStateWord(t.State), group: groupOf(m, panelStateWord(t.State)), body: t.Detail,
 		})
 	}
 	return out
@@ -257,7 +266,7 @@ func (r taskRow) botKey() string {
 // taskStateFilters are the state filter's chips, each with its count.
 func (s *Shell) taskStateFilters(c *ui.Context, pal *palette, rows []taskRow) {
 	for _, d := range []struct{ key, label string }{
-		{"", "全部"}, {"run", "进行中"}, {"wait", "等你"}, {"stuck", "卡住"}, {"done", "完成"}, {panelFilterTerminal, "终端会话"},
+		{"", "全部"}, {"run", "进行中"}, {"wait", "等你"}, {"stuck", "卡住"}, {"stopped", "已停止"}, {"new", "未开始"}, {"done", "完成"}, {panelFilterTerminal, "终端会话"},
 	} {
 		d := d
 		n := 0

@@ -85,8 +85,8 @@ func TestRuntimeSettingsInlineAndQuickDefault(t *testing.T) {
 	if !tt.HasText("跟随日常任务") {
 		t.Fatalf("task defaults did not expand: %v", tt.Texts())
 	}
-	if !tt.HasText("运行中的运行时") {
-		t.Fatalf("running runtimes section missing: %v", tt.Texts())
+	if !tt.HasText("正在运行的执行者") {
+		t.Fatalf("running executors section missing: %v", tt.Texts())
 	}
 
 	// 2. Clicking 运行时设置 expands the plugin's settings_page inline without leaving 设置 › Agent.

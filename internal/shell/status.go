@@ -175,6 +175,17 @@ func (s *Shell) readOnly(tk *taskView) bool {
 	return tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 }
 
+// stoppedByUser reports whether a turn's notice says the user stopped it
+// themselves: that task says 你停下了这一轮 with 继续 under it, rather than
+// what its executor is missing.
+func stoppedByUser(e *events.Entry) bool {
+	if e == nil || e.Kind != events.Notice {
+		return false
+	}
+	head, _ := noticeParts(e.Text)
+	return head == "你停下了这一轮"
+}
+
 // statusOf is a built-in task's status, most pressing first: waiting on
 // the user, then failed, running, stopped and done.
 func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {

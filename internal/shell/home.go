@@ -90,7 +90,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 						s.credentialHint(c, pal)
 					}
 					if v.err != "" {
-						errorNote(c, v.err)
+						s.errorCard(c, pal, "err:new:"+v.ws.ID, failureOf(v.err), nil)
 					}
 					for _, a := range as {
 						s.approvalCard(c, pal, v, a)

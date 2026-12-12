@@ -196,7 +196,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			switch {
 			case f.problem != "":
-				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅旧版运行时可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅内置执行者可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.err != "":
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.result != "":
