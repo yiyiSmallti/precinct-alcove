@@ -31,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -237,31 +238,55 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 		}
 	}
 
-	// ── 1. Claude Code from 任务's 「+」 ────────────────────────────────
+	// ── 1. Claude Code from 看板's 新建 ───────────────────────────────
 	// The sidebar lists no workspaces (IA v2): a new session starts from
-	// 任务, on the workspace new tasks go to.
+	// 看板's 新建, on the workspace new tasks go to. The entry is the one
+	// in the page's bar; the board's empty state has its own 新任务.
+	//
+	// The menu is walked by the keys. A click lands on the center of the
+	// box an item reports, and on Linux those boxes are not where the rows
+	// are drawn (#265: the click on 新会话 landed on the 交给 Mason row
+	// above it, read off 01-sidebar-plus-menu.png), so End goes to 新会话,
+	// the last item, and Right opens its submenu. Its items name the
+	// program and 会话, so a bot of the same name in 交给 is a different
+	// row.
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	must(tt.Click("新建"))
+	menu := shot("new-entry-menu")
+	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
-	must(tt.Click("新会话"))
-	tt.Frame()
-	menu := shot("sidebar-plus-menu")
-	// The sidebar's local-agent strip can also contain a tile labeled
-	// "Claude Code" ahead of the popover in tree order; click the first item
-	// inside the open 新会话 submenu directly.
-	if sr, ok := tt.Find("新会话"); ok {
-		tt.ClickAt(sr.X-80, sr.Y+sr.H/2)
-	} else if err := tt.Click("Claude Code"); err != nil {
-		t.Fatalf("%v; texts %v", err, tt.Texts())
+	tt.Key(0, ui.KeyRight)
+	sub := shot("new-session-submenu")
+	var sessions []string
+	for _, x := range tt.Texts() {
+		// The submenu's items show in order, each twice: its row, its text.
+		if strings.HasSuffix(x, " 会话") && !slices.Contains(sessions, x) {
+			sessions = append(sessions, x)
+		}
 	}
+	at := slices.Index(sessions, sessionItem(termsess.Claude))
+	if at < 0 {
+		t.Fatalf("no Claude Code in 新会话: %v, on screen %v", sessions, tt.Texts())
+	}
+	// Right put the highlight on the submenu's first item, so Down skips
+	// the ones before Claude Code and Enter takes it.
+	for i := 0; i < at; i++ {
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
 	var ctk *taskView
 	err = wait("claude to start", func() bool {
 		ctk = current()
 		return ctk != nil && ctk.term != nil && ctk.term.sessionStarted
 	})
-	r.step("1", "侧栏「+ › 新会话 › Claude Code」开会话，SessionStart hook 到达，默认对话视图", err, menu, shot("claude-opened"))
+	if err == nil && ctk.meta.Terminal.Program != termsess.Claude {
+		err = fmt.Errorf("started %q, want a Claude Code session", ctk.meta.Terminal.Program)
+	}
+	r.step("1", "看板「新建 › 新会话 › Claude Code 会话」开会话，SessionStart hook 到达，默认对话视图", err, menu, sub, shot("claude-opened"))
 	stop(err)
 
 	send("慢一点：跑命令再改文件")
