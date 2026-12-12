@@ -276,6 +276,7 @@ func (s *Shell) submitWithTimeout(plugin, id string, f *settingsForm, action str
 			}
 		}
 	}
+	s.cloudSettings(plugin, id, action, values)
 	f.busy, f.status, f.err = true, "", ""
 	calls := s.calls()
 	go func() {

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
@@ -398,6 +399,9 @@ func New(cfg Config) (*App, error) {
 	}
 	if cfg.Secrets == nil {
 		cfg.Secrets = credentials.MygoSecrets{}
+		if testing.Testing() {
+			cfg.Secrets = &credentials.MemorySecrets{}
+		}
 	}
 	devKey, err := id.EnsureKey(l.Identity(), l.DeviceKey(), cfg.Secrets)
 	if err != nil {
