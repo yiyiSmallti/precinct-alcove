@@ -254,11 +254,11 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	must(tt.Click("新建"))
-	tt.Frame()
+	menu := shot("new-entry-menu")
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
 	tt.Key(0, ui.KeyRight)
-	tt.Frame()
+	sub := shot("new-session-submenu")
 	var sessions []string
 	for _, x := range tt.Texts() {
 		// The submenu's items show in order, each twice: its row, its text.
@@ -268,9 +268,8 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	}
 	at := slices.Index(sessions, sessionItem(termsess.Claude))
 	if at < 0 {
-		t.Fatalf("no Claude Code in 新会话: %v", sessions)
+		t.Fatalf("no Claude Code in 新会话: %v, on screen %v", sessions, tt.Texts())
 	}
-	menu := shot("new-entry-menu")
 	// Right put the highlight on the submenu's first item, so Down skips
 	// the ones before Claude Code and Enter takes it.
 	for i := 0; i < at; i++ {
@@ -287,7 +286,7 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	if err == nil && ctk.meta.Terminal.Program != termsess.Claude {
 		err = fmt.Errorf("started %q, want a Claude Code session", ctk.meta.Terminal.Program)
 	}
-	r.step("1", "看板「新建 › 新会话 › Claude Code 会话」开会话，SessionStart hook 到达，默认对话视图", err, menu, shot("claude-opened"))
+	r.step("1", "看板「新建 › 新会话 › Claude Code 会话」开会话，SessionStart hook 到达，默认对话视图", err, menu, sub, shot("claude-opened"))
 	stop(err)
 
 	send("慢一点：跑命令再改文件")
