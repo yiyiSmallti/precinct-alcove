@@ -13,6 +13,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -53,7 +54,7 @@ func taskAgent(tk *taskView) string {
 // choice altogether.
 func (s *Shell) switchBlocked(tk *taskView) string {
 	switch {
-	case s.isRemote():
+	case s.isRemote() && !s.showsHost():
 		return "-"
 	case tk.isTerminal() && tk.meta.Terminal.Program == termsess.Shell:
 		return "-"
@@ -134,6 +135,10 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 	}
 	if !strings.HasPrefix(dest, draftTerminal) && !s.isRuntimeReady(dest) {
 		tk.err = s.destTitle(dest) + " 运行时未就绪。"
+		return
+	}
+	if s.showsHost() {
+		s.switchHostAgent(v, tk, dest)
 		return
 	}
 	toTerminal := strings.HasPrefix(dest, draftTerminal)
@@ -275,6 +280,70 @@ func (s *Shell) startHandedTask(v *wsView, from *taskView, dest, brief string) {
 		return
 	}
 	s.setHanded(v, from, to.meta.ID)
+}
+
+// switchHostAgent hands tk over to dest on this computer's resident host:
+// cancels the old session if running, builds the handoff brief from its
+// entries and workspace git state, and starts the chosen agent on the host.
+func (s *Shell) switchHostAgent(v *wsView, tk *taskView, dest string) {
+	wsID, hostID, fromID := v.ws.ID, s.hostID, tk.meta.ID
+	h := agents.Handoff{
+		Title: tk.meta.Title,
+		From:  s.destTitle(taskAgent(tk)),
+		To:    s.destTitle(dest),
+		Dir:   taskDir(v, tk),
+	}
+	if tk.isTerminal() && !termsess.Rich(tk.meta.Terminal.Program) {
+		if tk.hostScreen != nil && tk.hostScreen.term != nil {
+			h.Screen = tk.hostScreen.term.Text()
+		}
+	} else {
+		h.Entries = append([]*events.Entry(nil), tk.session.Entries...)
+	}
+	needCancel := tk.session.Running() || (tk.isTerminal() && tk.meta.Terminal != nil && !tk.meta.Terminal.Exited)
+	tk.stopping, tk.err = true, ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		rc, err := s.App.Mesh.Connect(ctx, hostID)
+		if err != nil {
+			s.post(func() {
+				tk.stopping = false
+				tk.err = "连接本机宿主失败：" + describe(err)
+			})
+			return
+		}
+		if needCancel {
+			_ = rc.Call(ctx, mesh.MethodTaskCancel, mesh.TaskCancelRequest{WorkspaceID: wsID, SessionID: fromID}, nil)
+		}
+		h.Git = agents.GitState(ctx, h.Dir)
+		brief := h.Brief()
+		if program, ok := strings.CutPrefix(dest, draftTerminal); ok {
+			s.post(func() {
+				tk.stopping = false
+				s.startHostTerminal(v, program, brief)
+			})
+			return
+		}
+		var resp mesh.TaskSendResponse
+		err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{
+			WorkspaceID: wsID,
+			Text:        brief,
+			RuntimeKind: alrt.NormalizeKind(dest),
+		}, &resp)
+		s.post(func() {
+			tk.stopping = false
+			if err != nil {
+				tk.err = "切换 Agent 失败：" + describe(err)
+				return
+			}
+			if vv := s.views[wsID]; vv != nil && resp.SessionID != "" {
+				vv.pendingCurrent = resp.SessionID
+			}
+			s.focus(wsID)
+			s.refreshActiveRemote()
+		})
+	}()
 }
 
 // setHanded records tk as handed over to (an id, "-" while under way, ""

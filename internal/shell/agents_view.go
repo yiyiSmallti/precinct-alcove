@@ -570,7 +570,7 @@ func (s *Shell) agentDestinations() []rtOption {
 	for _, r := range s.readyRuntimes() {
 		out = append(out, rtOption{kind: r.Kind, label: r.Title + runtimeModeSuffix(r.Mode)})
 	}
-	if !s.isRemote() {
+	if !s.isRemote() || s.showsHost() {
 		for _, a := range s.installedAgents() {
 			out = append(out, rtOption{kind: draftTerminal + a.ID, label: s.runtimeTitle(draftTerminal + a.ID)})
 		}
