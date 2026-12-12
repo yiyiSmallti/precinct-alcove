@@ -25,6 +25,7 @@ func TestDidNothingShapes(t *testing.T) {
 		{"只复述计划", turnShape{Asked: true, Reply: "我先读一遍 queue-friction-fixes.md，看明白这七条要什么。接下来我会逐条先写测试再改代码。"}, true},
 		{"动手了", turnShape{Asked: true, Calls: 1, Reply: "改好了"}, false},
 		{"没发的不是要求", turnShape{Asked: false, Reply: "好的"}, false},
+		{"反问用户不是卡住", turnShape{Asked: true, Reply: "你好！有什么我可以帮你的吗？"}, false},
 		{"长回答是答话", turnShape{Asked: true, Reply: long}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -32,6 +33,14 @@ func TestDidNothingShapes(t *testing.T) {
 				t.Fatalf("didNothing %v, want %v", got, c.want)
 			}
 		})
+	}
+	for _, msg := range []string{"你好", "你好！", "Hi", "hello!", "谢谢", "ok", "在吗？"} {
+		if isRequest(msg) {
+			t.Fatalf("isRequest(%q) = true, want false", msg)
+		}
+	}
+	if !isRequest("把这个函数重构一下") {
+		t.Fatal("expected work request to be recognized by isRequest")
 	}
 }
 

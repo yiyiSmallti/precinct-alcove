@@ -111,6 +111,16 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	topBar(c, pal, func() {
 		ui.Text(c, taskTitle(tk)).FontSize(15).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Spacer(c)
+		if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
+			termViewSwitch(c, pal, false, func(toTerminal bool) {
+				if toTerminal {
+					tk.hostScreenOn = true
+				}
+			})
+		}
+		if tk.isTerminal() && s.showsHost() {
+			s.switchAgentButton(c, pal, v, tk)
+		}
 		s.prChip(c, pal, v, tk)
 		s.filesChip(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
@@ -136,6 +146,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			default:
 				m.Item("在终端里打开").Disabled(true)
 			}
+			s.switchMenu(m, v, tk)
 			if tk.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
 				if m.Item("查看改动").Chosen() {
 					s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
@@ -1020,7 +1031,7 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 		}
 	}
 	if total == 0 {
-		if last && lastTurn(tk.session).didNothing() {
+		if last && !tk.isTerminal() && lastTurn(tk.session).didNothing() {
 			s.idleTurnLine(c, pal, v, tk, replies)
 		}
 		return
