@@ -907,11 +907,13 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		// own: once the turn is done every group starts folded.
 		key += "·live"
 	}
+	what, calls, failed, stopped := foldSummary(steps)
 	open, seen := tk.open[key]
 	if !seen {
-		open = live
+		// A stretch of work with a failure in it opens itself: the failed
+		// step and what it printed are the point of the line.
+		open = live || failed > 0
 	}
-	what, calls, failed, stopped := foldSummary(steps)
 	thoughts := 0
 	for _, e := range steps {
 		if e.Kind == events.Reasoning {
@@ -1167,7 +1169,12 @@ func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, ch changes) {
 	t := c.Theme()
 	key := "step:" + e.Key
-	open := tk.open[key]
+	open, seen := tk.open[key]
+	if !seen {
+		// A call that failed opens itself: the exit code and what it printed
+		// are why the turn stopped here.
+		open = e.IsError
+	}
 	brief, mono := stepBrief(e)
 	if brief == "" {
 		brief = toolVerb(e.ToolName)
@@ -1503,6 +1510,11 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			if out == "" {
 				out = e.Output
 			}
+			if e.IsError {
+				// A command that failed says its exit code above the output
+				// it printed, the two things worth seeing.
+				ui.Text(c, exitWord(e.Result)).FontSize(11.5).TextColor(t.Danger).SingleLine()
+			}
 			terminal(c, pal, str("command", "cmd"), out)
 		case verb == "修改文件" && complete:
 			path := argPath(e.Args)
@@ -1636,6 +1648,34 @@ func liveCodeBox(c *ui.Context, pal *palette, text string) {
 
 // terminal shows a command and what it printed, as a terminal would, in
 // one ink whether or not it failed.
+// exitWord is how a failed command's exit code reads, in the user's words;
+// a result that does not say one still says the command failed.
+func exitWord(result string) string {
+	if code, ok := exitStatus(result); ok {
+		return "退出码 " + code
+	}
+	return "这条命令失败了"
+}
+
+// exitStatus is the exit code a command's result reports ("exit status 1",
+// "Exit code: 2"), if it reports one.
+func exitStatus(result string) (string, bool) {
+	low := strings.ToLower(result)
+	for _, p := range []string{"exit status ", "exit code ", "exit code: ", "退出码 "} {
+		if i := strings.Index(low, p); i >= 0 {
+			rest := result[i+len(p):]
+			n := 0
+			for n < len(rest) && rest[n] >= '0' && rest[n] <= '9' {
+				n++
+			}
+			if n > 0 {
+				return rest[:n], true
+			}
+		}
+	}
+	return "", false
+}
+
 func terminal(c *ui.Context, pal *palette, cmd, out string) {
 	ui.Column(c).Padding(8, 12, 12).Gap(4).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
