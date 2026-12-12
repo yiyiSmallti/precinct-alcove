@@ -374,7 +374,9 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 	f := &s.form
 	defOpen := len(s.creds) == 0 || f.open
 	s.collapsibleGroup(c, pal, "model:add", "添加服务", "国内 / 国际 / 自定义网关", defOpen, func() {
-		ui.Column(c).Padding(12, 16, 12).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		// The form's last row keeps its room from the group's edge: the
+		// page-scroller ends here, and a button flush with it reads as cut.
+		ui.Column(c).Padding(12, 16, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			for _, g := range providerGroups {
 				ui.Row(c).Key(g.title).Gap(8).AlignItems(ui.Start).Children(func() {
 					ui.Text(c, g.title).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(4, 0, 0)

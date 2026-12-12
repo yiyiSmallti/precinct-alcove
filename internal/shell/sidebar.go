@@ -457,10 +457,16 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	if len(list) == 0 && !canMake {
 		return
 	}
-	ui.Row(c).Key("bots").Wrap().Gap(4).Padding(8, 4, 4).AlignItems(ui.Center).Children(func() {
-		for _, ct := range list {
-			s.botRow(c, pal, ct)
-		}
+	// One row, whatever the number of bots: the row of pictures scrolls
+	// aside, so 新 bot stays on the line instead of wrapping under it alone.
+	ui.Row(c).Key("bots").Gap(4).Padding(8, 4, 4).AlignItems(ui.Center).Children(func() {
+		ui.ScrollHorizontal(c).Grow(1).Shrink(1).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				for _, ct := range list {
+					s.botRow(c, pal, ct)
+				}
+			})
+		})
 		if canMake {
 			b := ui.Row(c).Key("bots:new").Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
 				Cursor(ui.CursorPointer).Focusable().Label("新 bot").Tooltip("新 bot").BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline)
