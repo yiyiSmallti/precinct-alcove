@@ -43,36 +43,49 @@ func (s *Shell) legacyDSHState() legacyRuntimeState {
 // words a user can act on: the environment is gone, or it is coming back.
 func (s *Shell) legacyDSHMessage() string {
 	if s.legacyDSHState() == legacyPreparing {
-		return "这个任务用的执行环境正在准备，之前的记录可以先看，就绪后就能接着做。"
+		return legacyDSHPreparingTitle + "，" + legacyDSHPreparingNote
 	}
-	return "这个任务用的执行环境已经不在了。重新装回来就能接着做这个任务。"
+	return legacyDSHGoneTitle + "。" + legacyDSHGoneNote
 }
+
+// What a task with no executor says, in the two parts the one card shows:
+// what happened, and one sentence about it.
+const (
+	legacyDSHPreparingTitle = "这个任务用的执行环境正在准备"
+	legacyDSHPreparingNote  = "之前的记录可以先看，就绪后就能接着做。"
+	legacyDSHGoneTitle      = "这个任务用的执行环境已经不在了"
+	legacyDSHGoneNote       = "重新装回来就能接着做这个任务。"
+)
 
 // legacyTaskNotice is the one card a task with no executor shows: what
 // happened, and the one thing to do about it. The box below it is disabled
 // and says nothing more.
 func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView) {
-	cardBox(c, pal, cardPlain).Gap(8).Padding(12, 12).Children(func() {
-		ui.Text(c, s.legacyDSHMessage()).FontSize(12.5).Selectable()
-		if err := s.legacyInstallErr; err != "" {
-			errorNote(c, err)
+	t := c.Theme()
+	sp := statusCardSpec{
+		Icon: icTerminal,
+		Ink:  pal.waiting.Mix(t.Text, 0.2),
+		Tint: pal.waiting,
+	}
+	switch s.legacyDSHState() {
+	case legacyPreparing:
+		sp.Title, sp.Note = legacyDSHPreparingTitle, "之前的记录可以先看，就绪后就能接着做。"
+	case legacyUnavailable:
+		sp.Title, sp.Note = legacyDSHGoneTitle, "重新装回来就能接着做这个任务。"
+		switch {
+		case s.isRemote():
+			sp.Note = "请在这台设备上重新安装。"
+		case s.legacyInstalling:
+			sp.Main, sp.MainUsable = "正在重新安装…", false
+		default:
+			sp.Main, sp.MainUsable = "重新安装", true
+			sp.MainOn = s.reinstallLegacyDSH
 		}
-		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if s.legacyDSHState() == legacyUnavailable {
-				if s.isRemote() {
-					ui.Text(c, "请在这台设备上重新安装。").FontSize(12)
-				} else {
-					label := "重新安装"
-					if s.legacyInstalling {
-						label = "正在重新安装…"
-					}
-					if usableButton(c, btnPrimary, label, !s.legacyInstalling).Clicked() && !s.legacyInstalling {
-						s.reinstallLegacyDSH()
-					}
-				}
-			}
-		})
-	})
+	}
+	if err := s.legacyInstallErr; err != "" {
+		sp.Raw = err
+	}
+	s.statusCard(c, pal, "env:"+v.ws.ID, sp)
 }
 
 func (s *Shell) reinstallLegacyDSH() {
