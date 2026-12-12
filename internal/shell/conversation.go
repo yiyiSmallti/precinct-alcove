@@ -240,12 +240,12 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				if sess.Running() && !tk.stopping {
 					onStop = func() { s.stop(v, tk) }
 				}
-				placeholder := "补充要求或继续追问，输入 / 看命令和技能…"
+				placeholder := "追问，或输入 / 看命令"
 				if tk.meta.RuntimeKind() == "dsh" {
-					placeholder = "补充要求或继续追问…"
+					placeholder = "追问…"
 				}
 				if running && !held {
-					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "任务进行中，回车排队；排队里点「插入」马上交给它…", 1, false,
+					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "进行中，回车排队", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
 						func(text string) { s.sendImmediately(v, tk, text) },
 						onStop)
@@ -588,12 +588,14 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			// bot sets it, not on these, so only 交给 stays: it is the way
 			// back to Index.
 			s.addToMessage(c, pal, v, tk, input)
+			// 执行者 then 权限, in that order on every page that shows them:
+			// the model and the context follow at the right of the foot.
 			s.executorChip(c, pal, v, tk, fit)
 			if _, toBot := s.draftBot(v); tk != nil || !toBot {
-				s.worktreeMark(c, pal, v)
 				if s.showsPermission(v, tk) {
 					s.permissionChip(c, pal, v, tk, fit)
 				}
+				s.worktreeMark(c, pal, v)
 			}
 		},
 		trail: func(fit composerFit) {
