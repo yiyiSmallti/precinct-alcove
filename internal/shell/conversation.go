@@ -111,6 +111,16 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	topBar(c, pal, func() {
 		ui.Text(c, taskTitle(tk)).FontSize(15).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Spacer(c)
+		if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
+			termViewSwitch(c, pal, false, func(toTerminal bool) {
+				if toTerminal {
+					tk.hostScreenOn = true
+				}
+			})
+		}
+		if tk.isTerminal() && s.showsHost() {
+			s.switchAgentButton(c, pal, v, tk)
+		}
 		s.prChip(c, pal, v, tk)
 		s.filesChip(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
@@ -136,6 +146,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			default:
 				m.Item("在终端里打开").Disabled(true)
 			}
+			s.switchMenu(m, v, tk)
 			if tk.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
 				if m.Item("查看改动").Chosen() {
 					s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
@@ -176,7 +187,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 							msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
 						}
 						if readOnly {
-							msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在旧版运行时的数据目录中。"
+							msg = "此任务没有保存在 Alcove 中的转录。"
 						}
 						ui.Text(c, msg).TextColor(t.TextMuted)
 					}
@@ -187,16 +198,25 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						s.filesCard(c, pal, v, tk)
 					}
 					if tk.err != "" {
-						errorNote(c, tk.err)
+						// A send that did not go: why, and the way out.
+						s.errorCard(c, pal, "err:"+tk.meta.ID, failureOf(tk.err), func() {
+							tk.err = ""
+							s.send(v, tk, "继续")
+						})
 					}
 				})
 			})
 		})
 		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
-				if readOnly {
+				if s.envBlocks(tk) {
+					// The executor is what stops this task, and it says so once:
+					// what happened and the one button that answers it. The box
+					// below is really disabled and repeats none of it.
 					s.legacyTaskNotice(c, pal, v)
-					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
+					// The composer knows this task's executor is gone: it is
+					// disabled and its placeholder repeats nothing.
+					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "", 1, false, func(string) {}, nil)
 					return
 				}
 				s.layerSlips(c, pal, v, tk)
@@ -565,10 +585,11 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
 			// one may do without asking. A task handed to a bot runs as the
-			// bot sets it, not on these.
+			// bot sets it, not on these, so only 交给 stays: it is the way
+			// back to Index.
 			s.addToMessage(c, pal, v, tk, input)
+			s.executorChip(c, pal, v, tk, fit)
 			if _, toBot := s.draftBot(v); tk != nil || !toBot {
-				s.executorChip(c, pal, v, tk, fit)
 				s.worktreeMark(c, pal, v)
 				if s.showsPermission(v, tk) {
 					s.permissionChip(c, pal, v, tk, fit)
@@ -824,7 +845,13 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			i, b := i, b
 			if b.Notice != nil {
 				n := b.Notice
-				noticeRow(c, pal, n)
+				// A turn the user stopped ends on 你停下了这一轮, with the way
+				// on beside it: that is the whole state of the task.
+				var resume func()
+				if last && !running && i == len(shown)-1 && stoppedByUser(n) {
+					resume = func() { s.send(v, tk, "继续") }
+				}
+				s.noticeRow(c, pal, v, tk, n, resume)
 				continue
 			}
 			for _, e := range b.Texts {
@@ -893,11 +920,13 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		// own: once the turn is done every group starts folded.
 		key += "·live"
 	}
+	what, calls, failed, stopped := foldSummary(steps)
 	open, seen := tk.open[key]
 	if !seen {
-		open = live
+		// A stretch of work with a failure in it opens itself: the failed
+		// step and what it printed are the point of the line.
+		open = live || failed > 0
 	}
-	what, calls, failed, stopped := foldSummary(steps)
 	thoughts := 0
 	for _, e := range steps {
 		if e.Kind == events.Reasoning {
@@ -1020,7 +1049,7 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 		}
 	}
 	if total == 0 {
-		if last && lastTurn(tk.session).didNothing() {
+		if last && !tk.isTerminal() && lastTurn(tk.session).didNothing() {
 			s.idleTurnLine(c, pal, v, tk, replies)
 		}
 		return
@@ -1153,11 +1182,18 @@ func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, ch changes) {
 	t := c.Theme()
 	key := "step:" + e.Key
-	open := tk.open[key]
+	open, seen := tk.open[key]
+	if !seen {
+		// A call that failed opens itself: the exit code and what it printed
+		// are why the turn stopped here.
+		open = e.IsError
+	}
 	brief, mono := stepBrief(e)
 	if brief == "" {
 		brief = toolVerb(e.ToolName)
 	}
+	// A path a step names reads from the home folder, as ~.
+	brief = shortHomePaths(shortDir(brief))
 	// A file the user attached is in Alcove's data: by its name.
 	if s.App != nil && mono && strings.HasPrefix(brief, filepath.Join(s.App.Layout.Root, "attachments")+string(filepath.Separator)) {
 		brief, mono = "附件 "+filepath.Base(brief), false
@@ -1230,7 +1266,8 @@ func stepBrief(e *events.Entry) (brief string, mono bool) {
 	case "运行命令":
 		return oneLine(commandHead(firstString(e.Args, "command", "cmd"))), true
 	case "读取文件", "写入文件", "修改文件", "查看目录":
-		return oneLine(argPath(e.Args)), true
+		// The user's home is ~ in a step, as in any path the window shows.
+		return shortDir(oneLine(argPath(e.Args))), true
 	}
 	return entrySummary(*e), true
 }
@@ -1327,11 +1364,36 @@ func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 
 // noticeRow is how a turn that did not complete ended, on its own line,
 // with why under it, to read and copy.
-func noticeRow(c *ui.Context, pal *palette, e *events.Entry) {
+// noticeRow draws a turn's notice: what happened, and for a failure the way
+// out, with the service's own words behind 详情. resume, when not nil, is the
+// way on for a turn the user stopped themselves.
+func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, resume func()) {
 	t := c.Theme()
 	head, why := noticeParts(e.Text)
+	if e.IsError {
+		f := failureOf(why)
+		if head != "" && f.Raw == "" {
+			f.Reason = head
+		}
+		var retry func()
+		if resume == nil && tk != nil {
+			retry = func() {
+				tk.err = ""
+				s.send(v, tk, "继续")
+			}
+		}
+		s.errorCard(c, pal, "err:"+e.Key, f, retry)
+		return
+	}
 	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {
-		ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
+			if resume != nil {
+				if smallButton(c, btnSecondary, "继续").Key("stop:" + e.Key + ":go").Clicked() {
+					resume()
+				}
+			}
+		})
 		if why != "" {
 			ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
 		}
@@ -1417,6 +1479,8 @@ var foldWords = map[string][2]string{
 // done to (a file by its name), or how many there were.
 func foldPhrase(verb string, n int, what string) string {
 	w, known := foldWords[verb]
+	// A path in what it worked on reads from the home folder, as ~.
+	what = shortHomePaths(what)
 	if n == 1 && what != "" {
 		switch verb {
 		case "读取文件", "写入文件", "修改文件":
@@ -1463,6 +1527,11 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			out := e.Result
 			if out == "" {
 				out = e.Output
+			}
+			if e.IsError {
+				// A command that failed says its exit code above the output
+				// it printed, the two things worth seeing.
+				ui.Text(c, exitWord(e.Result)).FontSize(11.5).TextColor(t.Danger).SingleLine()
 			}
 			terminal(c, pal, str("command", "cmd"), out)
 		case verb == "修改文件" && complete:
@@ -1597,6 +1666,34 @@ func liveCodeBox(c *ui.Context, pal *palette, text string) {
 
 // terminal shows a command and what it printed, as a terminal would, in
 // one ink whether or not it failed.
+// exitWord is how a failed command's exit code reads, in the user's words;
+// a result that does not say one still says the command failed.
+func exitWord(result string) string {
+	if code, ok := exitStatus(result); ok {
+		return "退出码 " + code
+	}
+	return "这条命令失败了"
+}
+
+// exitStatus is the exit code a command's result reports ("exit status 1",
+// "Exit code: 2"), if it reports one.
+func exitStatus(result string) (string, bool) {
+	low := strings.ToLower(result)
+	for _, p := range []string{"exit status ", "exit code ", "exit code: ", "退出码 "} {
+		if i := strings.Index(low, p); i >= 0 {
+			rest := result[i+len(p):]
+			n := 0
+			for n < len(rest) && rest[n] >= '0' && rest[n] <= '9' {
+				n++
+			}
+			if n > 0 {
+				return rest[:n], true
+			}
+		}
+	}
+	return "", false
+}
+
 func terminal(c *ui.Context, pal *palette, cmd, out string) {
 	ui.Column(c).Padding(8, 12, 12).Gap(4).Radius(radL).Background(pal.term).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {

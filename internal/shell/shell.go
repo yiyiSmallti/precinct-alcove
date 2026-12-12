@@ -115,6 +115,8 @@ type Shell struct {
 	saves    transcriptSaves
 	prefs    prefsState
 	remote   remoteState
+	// errFolds is which error cards show their raw error (「详情」), by key.
+	errFolds map[string]bool
 }
 
 // wsView is one workspace: its tasks, the runtime they run in, and the

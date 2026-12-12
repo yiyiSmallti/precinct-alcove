@@ -117,6 +117,18 @@ func errorNote(c *ui.Context, text string) {
 	ui.Text(c, text).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(8, 12).Radius(8).Background(t.Danger.Alpha(0.08))
 }
 
+// installedPlugins is what is really installed: a legacy failed install's
+// record is not one, and it is not on any list.
+func (s *Shell) installedPlugins() []host.Installed {
+	out := make([]host.Installed, 0, len(s.plugins))
+	for _, r := range s.plugins {
+		if !r.Incomplete {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // openPlugins shows the unified 插件 page (installed and available plugins).
 func (s *Shell) openPlugins() {
 	s.page = PagePlugins
@@ -179,7 +191,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 			// Summary line and filter tabs (全部 / 已安装 / 未安装).
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
 				var parts []string
-				parts = append(parts, fmt.Sprintf("已安装 %d 个", len(s.plugins)))
+				parts = append(parts, fmt.Sprintf("已安装 %d 个", len(s.installedPlugins())))
 				if marketCT != nil {
 					parts = append(parts, fmt.Sprintf("未安装 %d 个", len(installCards)+len(compatCards)))
 					if len(updateCards) > 0 {
@@ -210,14 +222,26 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 				ui.Column(c).Key("plugins:installed").Gap(8).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
 						ui.Text(c, "已安装").FontSize(14).FontWeight(600)
-						ui.Text(c, fmt.Sprint(len(s.plugins))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+						ui.Text(c, fmt.Sprint(len(s.installedPlugins()))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 					})
 					settingsGroup(c, pal, "", func() {
-						if len(s.plugins) == 0 {
-							ui.Text(c, "还没有安装插件").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+						installed := s.installedPlugins()
+						if len(installed) == 0 {
+							// Nothing installed yet: the way on, not a sentence.
+							ui.Row(c).Padding(12, 16).Gap(8).Wrap().AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+								ui.Text(c, "还没有装插件。装一个，它的页面就在左边出现。").FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+								if _, ok := s.installed(marketPlugin); ok {
+									if usableButton(c, btnPrimary, "打开插件市场", true).Clicked() {
+										s.page = pagePlugin + marketPlugin
+									}
+								}
+								if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
+									s.pickPlugin()
+								}
+							})
 							return
 						}
-						for _, r := range s.plugins {
+						for _, r := range installed {
 							s.pluginRow(c, pal, r)
 						}
 					})
@@ -316,7 +340,13 @@ func (s *Shell) marketUnavailableGroup(c *ui.Context, pal *palette) {
 		settingsGroup(c, pal, "", func() {
 			r, hasMarket := s.installed(marketPlugin)
 			if !hasMarket {
-				ui.Text(c, "未安装插件市场，可通过右上角「从文件安装…」安装本地插件包。").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+				// No market: say what that means, and how to get plugins anyway.
+				ui.Row(c).Padding(12, 16).Gap(8).Wrap().AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+					ui.Text(c, "这台机器上还没有插件市场，所以这里看不到能装的插件。装市场就能在这里挑，或者直接用文件装一个自己的插件包。").FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+					if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
+						s.pickPlugin()
+					}
+				})
 				return
 			}
 			st, known := s.sidecars[r.Name]
@@ -718,6 +748,12 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 	groups := marketGroups(plugin, ct.ID, f.page.Sections, cards)
 	ui.Column(c).Key(ct.ID).Gap(16).Children(func() {
 		if groups != nil {
+			// The market's own page is not the market: the cards (its own
+			// update among them) live on 插件, once.
+			if plugin == marketPlugin {
+				s.marketOwnView(c, pal, plugin, ct.ID, f, rows, narrow)
+				return
+			}
 			s.marketView(c, pal, plugin, ct.ID, f, groups, rows, narrow)
 			return
 		}
@@ -790,7 +826,7 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 		if n := len(groups[0].cards); n > 0 {
 			about += fmt.Sprintf(" · %d 个有更新", n)
 		}
-		if n := len(groups[2].cards); n > 0 {
+		if n := len(s.installedPlugins()); n > 0 {
 			about += fmt.Sprintf(" · 已安装 %d 个", n)
 		}
 		ui.Text(c, about+"。安装和更新都会先请你确认它要的权限。").FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
@@ -824,6 +860,31 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 			})
 		})
 	}
+	s.marketSourceGroup(c, pal, plugin, id, f, rows, narrow, broken)
+}
+
+// marketOwnView is the market plugin's own page: where its index comes from,
+// and one line pointing at 插件, where the cards are. The market's cards,
+// its own update among them, are not repeated here.
+func (s *Shell) marketOwnView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, rows []int, narrow bool) {
+	t := c.Theme()
+	broken := marketIndexError(f.page) || indexReadFailed(f.err)
+	if broken {
+		s.marketIndexNotice(c, pal)
+	}
+	ui.Row(c).Padding(0, 2).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "能装什么插件、哪些有更新，都在「插件」页。").FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		if usableButton(c, btnSecondary, "打开插件市场", true).Clicked() {
+			s.openPlugins()
+		}
+	})
+	s.marketSourceGroup(c, pal, plugin, id, f, rows, narrow, broken)
+}
+
+// marketSourceGroup is where the market reads its plugins from: its address
+// and when it last read it.
+func (s *Shell) marketSourceGroup(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, rows []int, narrow, broken bool) {
+	t := c.Theme()
 	if len(rows) == 0 {
 		return
 	}

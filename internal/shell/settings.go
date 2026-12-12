@@ -62,7 +62,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 	return []struct{ label, about string }{
 		{"外观", ""},
 		{"模型服务", ""},
-		{"Agent", ""},
+		{"执行者", ""},
 		{"通用", ""},
 		{"设备", ""},
 		{"用量", "在这台设备上，任务跑过的 token，按天、按工作区看。"},

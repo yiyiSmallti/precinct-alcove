@@ -81,40 +81,15 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 	}, func() {
 		if termsess.Rich(meta.Program) && ts.unreadable == "" {
-			// Segmented view switch: client conversation style vs terminal style.
-			ui.Row(c).Key("view-switch").Height(btnM.h).Padding(2).Gap(2).AlignItems(ui.Center).
-				Radius(radM).Background(pal.hover).Border(1, pal.hairline).Children(func() {
-				for _, opt := range []struct {
-					view, text, label, tip string
-					ic                     *ui.SVG
-				}{
-					{viewConversation, "客户端", "切到对话视图", "切到客户端对话视图，程序不重开", icChat},
-					{viewTerminal, "终端", "切到终端视图", "切到终端视图，程序不重开", icTerminal},
-				} {
-					active := view == opt.view
-					seg := ui.Row(c).Key("view:"+opt.view).Height(btnS.h).Padding(0, 8).Gap(4).
-						AlignItems(ui.Center).Radius(radS).Cursor(ui.CursorPointer).Focusable().
-						Label(opt.label).Tooltip(opt.tip).Transition(fade)
-					switch {
-					case active:
-						seg.Background(t.Surface).Border(1, pal.hairline)
-					case seg.Hovered():
-						seg.Background(pal.hover)
-					}
-					ink := t.TextMuted
-					if active {
-						ink = t.Text
-					}
-					seg.Children(func() {
-						ui.Icon(c, opt.ic).Size(14, 14).TextColor(ink)
-						ui.Text(c, opt.text).FontSize(12).FontWeight(550).TextColor(ink).SingleLine()
-					})
-					if seg.Clicked() && !active {
-						s.setTermView(v, tk, opt.view)
-					}
+			termViewSwitch(c, pal, view == viewTerminal, func(toTerminal bool) {
+				if toTerminal {
+					s.setTermView(v, tk, viewTerminal)
+				} else {
+					s.setTermView(v, tk, viewConversation)
 				}
 			})
 		}
+		s.switchAgentButton(c, pal, v, tk)
 		if why := s.convertBlocked(v, tk); why != "-" {
 			// 转成任务 (ADR 0014 决定 6): the same agent session goes on
 			// as a task of the user's own executor.
@@ -169,6 +144,82 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.termConversation(c, pal, v, tk)
 			}
 		})
+	})
+}
+
+// termViewSwitch draws the segmented 「客户端 / 终端」 switch in a rich
+// terminal session's title bar (both local and resident-host sessions).
+func termViewSwitch(c *ui.Context, pal *palette, inTerminal bool, onSwitch func(toTerminal bool)) {
+	t := c.Theme()
+	ui.Row(c).Key("view-switch").Height(btnM.h).Padding(2).Gap(2).AlignItems(ui.Center).
+		Radius(radM).Background(pal.hover).Border(1, pal.hairline).Children(func() {
+		for _, opt := range []struct {
+			term                  bool
+			key, text, label, tip string
+			ic                    *ui.SVG
+		}{
+			{false, viewConversation, "客户端", "切到对话视图", "切到客户端对话视图，程序不重开", icChat},
+			{true, viewTerminal, "终端", "切到终端视图", "切到终端视图，程序不重开", icTerminal},
+		} {
+			active := inTerminal == opt.term
+			seg := ui.Row(c).Key("view:"+opt.key).Height(btnS.h).Padding(0, 8).Gap(4).
+				AlignItems(ui.Center).Radius(radS).Cursor(ui.CursorPointer).Focusable().
+				Label(opt.label).Tooltip(opt.tip).Transition(fade)
+			switch {
+			case active:
+				seg.Background(t.Surface).Border(1, pal.hairline)
+			case seg.Hovered():
+				seg.Background(pal.hover)
+			}
+			ink := t.TextMuted
+			if active {
+				ink = t.Text
+			}
+			seg.Children(func() {
+				ui.Icon(c, opt.ic).Size(14, 14).TextColor(ink)
+				ui.Text(c, opt.text).FontSize(12).FontWeight(550).TextColor(ink).SingleLine()
+			})
+			if seg.Clicked() && !active && onSwitch != nil {
+				onSwitch(opt.term)
+			}
+		}
+	})
+}
+
+// switchAgentButton is a direct 「切换 Agent」 popover button in a terminal
+// session's title bar so the user can hand off to another agent in one click.
+func (s *Shell) switchAgentButton(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	why := s.switchBlocked(tk)
+	if why == "-" {
+		return
+	}
+	b := button(c, btnSecondary, "切换 Agent").Tooltip("带着当前对话和目录状态，切换到别的 Agent 继续")
+	if why != "" {
+		b.Tooltip(why)
+	}
+	b.PopoverMenuButton(func(mn *ui.Menu) {
+		if why != "" {
+			mn.Item(why).Disabled(true)
+			return
+		}
+		cur := taskAgent(tk)
+		n := 0
+		for _, d := range s.agentDestinations() {
+			if d.kind == cur {
+				continue
+			}
+			n++
+			if mn.Item(d.label).Chosen() {
+				s.switchAgent(v, tk, d.kind)
+			}
+		}
+		if n == 0 {
+			mn.Item("没有别的可用 Agent").Disabled(true)
+		}
+		mn.Separator()
+		if mn.Item("管理 Agent…").Chosen() {
+			s.page, s.prefs.tab = PageSettings, tabAgents
+		}
 	})
 }
 
