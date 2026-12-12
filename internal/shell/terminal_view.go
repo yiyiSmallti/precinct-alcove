@@ -154,9 +154,9 @@ func termViewSwitch(c *ui.Context, pal *palette, inTerminal bool, onSwitch func(
 	ui.Row(c).Key("view-switch").Height(btnM.h).Padding(2).Gap(2).AlignItems(ui.Center).
 		Radius(radM).Background(pal.hover).Border(1, pal.hairline).Children(func() {
 		for _, opt := range []struct {
-			term                   bool
-			key, text, label, tip  string
-			ic                     *ui.SVG
+			term                  bool
+			key, text, label, tip string
+			ic                    *ui.SVG
 		}{
 			{false, viewConversation, "客户端", "切到对话视图", "切到客户端对话视图，程序不重开", icChat},
 			{true, viewTerminal, "终端", "切到终端视图", "切到终端视图，程序不重开", icTerminal},
