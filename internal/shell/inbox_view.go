@@ -91,6 +91,7 @@ type inboxEntry struct {
 	task  string                            // 工作区 · 任务
 	at    time.Time
 	title string
+	clock bool                              // a reminder: the list draws its clock
 	sum   string                            // a line of it, under the title in the list
 	open  func()                            // 打开任务, nil when there is nothing to open
 	body  func(c *ui.Context, pal *palette) // the preview
@@ -411,6 +412,7 @@ func (s *Shell) cardEntry(wc waitingCard) inboxEntry {
 		who:   s.pluginTitle(wc.plugin),
 		task:  s.pluginTitle(wc.plugin),
 		title: title,
+		clock: wc.item.Card.reminder(),
 		sum:   oneLine(sum),
 		body: func(c *ui.Context, pal *palette) {
 			s.cardView(c, pal, wc.plugin, wc.item, "w:"+wc.plugin+wc.item.ID)
@@ -476,15 +478,15 @@ func (s *Shell) inboxSlip() any {
 	return nil
 }
 
-// waitingView is 待处理.
+// waitingView is 看板's 待处理 view.
 func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	items := s.inboxEntries()
 	n := s.waitingTotal()
 	topBar(c, pal, func() {
 		ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "待处理").FontSize(14).Bold()
-		ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
+		s.boardTabs(c, pal)
 		ui.Spacer(c)
 	})
 	if n == 0 {
@@ -525,26 +527,11 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 // carry a number.
 func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
 	t := c.Theme()
-	count := func(group string) int {
-		if group == "" {
-			return len(items)
-		}
-		n := 0
-		for _, e := range items {
-			if e.kind.group() == group {
-				n++
-			}
-		}
-		return n
-	}
 	ui.Row(c).Padding(8, 8, 8).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		for _, f := range []struct{ key, label string }{
 			{"", "全部"}, {"approval", "审批"}, {"question", "提问"}, {"fail", "失败"},
 		} {
 			label := f.label
-			if n := count(f.key); n > 0 && f.key != "" {
-				label = fmt.Sprintf("%s %d", f.label, n)
-			}
 			chip := chipButton(c, pal, "ib:"+f.key, label, s.inboxFilter == f.key)
 			chip.Children(func() { ui.Text(c, label).FontSize(12).TextColor(t.TextMuted) })
 			if chip.Clicked() {
@@ -578,7 +565,14 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 					ui.Text(c, when(e.at)).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 				}
 			})
-			ui.Text(c, e.title).FontSize(13).FontWeight(550).SingleLine()
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				// A reminder is drawn as one: the clock is the window's, not a
+				// picture in the words the plugin sent.
+				if e.clock {
+					ui.Icon(c, icClock).Size(13, 13).TextColor(pal.subtle).Shrink(0)
+				}
+				ui.Text(c, e.title).FontSize(13).FontWeight(550).SingleLine()
+			})
 			if e.sum != "" {
 				ui.Text(c, e.sum).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 			}

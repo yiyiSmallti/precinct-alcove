@@ -1,7 +1,7 @@
 package shell
 
 // The task page, structure v2 (multi-bot): the list grouped by how each task
-// is going (进行中, 等你, 卡住, 完成), each row naming the bot that does it,
+// is going (进行中, 等你, 出错, 完成), each row naming the bot that does it,
 // the tokens it took and when it last moved; clicking anywhere on a row
 // previews its latest progress beside it; 打开 in the preview opens the task. The
 // head filters by state and the list says so. Failure modes, written before
@@ -91,7 +91,7 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	tt.Frame()
 
 	texts := tt.Texts()
-	heads := []string{"进行中", "等你", "卡住", "完成"}
+	heads := []string{"进行中", "等你", "出错", "完成"}
 	for _, h := range heads {
 		if headerIndex(texts, h) < 0 {
 			t.Fatalf("no %q group head; texts: %v", h, texts)
@@ -100,7 +100,7 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	cases := []struct{ head, title string }{
 		{"进行中", "跑着的活"},
 		{"等你", "改问候"},
-		{"卡住", "出错的活"},
+		{"出错", "出错的活"},
 		{"完成", "做完的活"},
 	}
 	for _, c := range cases {

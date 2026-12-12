@@ -108,12 +108,12 @@ func TestTurnTimeline(t *testing.T) {
 
 	// The group at work is open on its last three steps: the two before
 	// them wait behind it.
-	for _, want := range []string{"echo step-3", "echo step-4", "echo step-5"} {
+	for _, want := range []string{"运行 echo step-3", "运行 echo step-4", "运行 echo step-5"} {
 		if !hasExact(tt, want) {
 			t.Fatalf("the group at work does not show %q; texts: %v", want, tt.Texts())
 		}
 	}
-	for _, gone := range []string{"echo step-1", "echo step-2"} {
+	for _, gone := range []string{"运行 echo step-1", "运行 echo step-2"} {
 		if hasExact(tt, gone) {
 			t.Fatalf("the group at work shows more than its last three steps (%q); texts: %v", gone, tt.Texts())
 		}
@@ -137,14 +137,14 @@ func TestTurnTimeline(t *testing.T) {
 		t.Fatalf("click the group at work: %v", err)
 	}
 	tt.Frame()
-	if hasExact(tt, "echo step-5") {
+	if hasExact(tt, "运行 echo step-5") {
 		t.Fatalf("the group at work did not fold; texts: %v", tt.Texts())
 	}
 	if err := tt.Click(live); err != nil {
 		t.Fatalf("click the group at work again: %v", err)
 	}
 	tt.Frame()
-	if !hasExact(tt, "echo step-5") {
+	if !hasExact(tt, "运行 echo step-5") {
 		t.Fatalf("the group at work did not open; texts: %v", tt.Texts())
 	}
 
@@ -167,14 +167,14 @@ func TestTurnTimeline(t *testing.T) {
 	if !strings.Contains(foot, "共 10 步") {
 		t.Fatalf("the footer does not count the turn's steps: %q", foot)
 	}
-	if hasExact(tt, "echo step-1") {
+	if hasExact(tt, "运行 echo step-1") {
 		t.Fatalf("the finished turn shows its last group open; texts: %v", tt.Texts())
 	}
 	if err := tt.Click(foot); err != nil {
 		t.Fatalf("click the footer: %v", err)
 	}
 	tt.Frame()
-	if !hasExact(tt, "echo step-1") {
+	if !hasExact(tt, "运行 echo step-1") {
 		t.Fatalf("the footer did not open every group; texts: %v", tt.Texts())
 	}
 	timelineShot(t, tt, "turn-done")

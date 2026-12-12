@@ -191,7 +191,7 @@ func (s *Shell) localAgentSessions(program string) []localAgentSession {
 			} else if tk.meta.Terminal.Exited {
 				m, word = markRest, "已退出"
 			} else {
-				m, word = markRun, "运行中"
+				m, word = markRun, wordTermRun
 				running = true
 			}
 			out = append(out, localAgentSession{v: v, tk: tk, running: running, mark: m, word: word})

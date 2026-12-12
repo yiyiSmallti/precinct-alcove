@@ -251,8 +251,6 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 							names = append(names, effortName(e))
 						}
 						meta += " · 思考：" + strings.Join(names, "/")
-					} else {
-						meta += " · 无思考档位"
 					}
 					ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				})
@@ -1192,7 +1190,10 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 		ui.Box(c).Size(14, 14).Radius(7).BorderWidth(2).Shrink(0).BorderConicGradient(ui.ConicGradient{Stops: []ui.GradientStop{
 			{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
 		}})
-		if pct {
+		// Nothing used yet says nothing: the ring stays, the 0% does not.
+		// With a share taken, its word and the number are there.
+		if pct && used > 0 {
+			ui.Text(c, "上下文").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 			ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
 		}
 	})

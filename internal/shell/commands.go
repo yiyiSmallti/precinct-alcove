@@ -253,7 +253,7 @@ func (s *Shell) commands() []command {
 	if v := s.view(s.curWS); v != nil {
 		name := v.ws.Name
 		if v.ws.ID == s.scratchID {
-			name = "默认文件夹"
+			name = scratchName
 		}
 		add(command{key: "new", icon: icCompose, title: "新任务", sub: "在「" + name + "」里", hint: keyHint("N", false), run: s.newTaskHere})
 	}
@@ -272,7 +272,7 @@ func (s *Shell) commands() []command {
 	}
 	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
 	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型服务", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
-	add(command{key: "settings-agents", icon: icGear, title: "设置 › Agent", sub: "检测、安装与卸载本机的编程 Agent", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
+	add(command{key: "settings-agents", icon: icGear, title: "设置 › 执行者", sub: "检测、安装与卸载本机的执行者", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
 	add(command{key: "settings-plugins", icon: icPuzzle, title: "插件", sub: "已安装插件、插件市场与本地安装", run: s.openPlugins})
 	add(command{key: "skills", icon: icSparkle, title: "技能", sub: "技能列表与文件", run: s.openSkills})
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
@@ -312,7 +312,7 @@ func (s *Shell) commands() []command {
 		}
 		where := w.Name
 		if w.ID == s.scratchID {
-			where = "最近会话"
+			where = scratchName
 		}
 		for _, tk := range ordered(v) {
 			v, id := v, tk.meta.ID

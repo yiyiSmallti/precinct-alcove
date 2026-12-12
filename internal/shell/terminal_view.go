@@ -33,7 +33,7 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 		st := v.waitingStatus(tk)
 		return st.mark, st.word
 	case tk.session.Running():
-		return markRun, wordRunning
+		return markRun, wordTermRun
 	}
 	return markDone, "空闲"
 }

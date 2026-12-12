@@ -410,7 +410,7 @@ func TestSidePanelChangeRows(t *testing.T) {
 		t.Fatalf("the pull request's row is not clickable: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("在 Gitea 打开") {
+	if !tt.HasText("在浏览器里打开") {
 		t.Fatalf("the row did not open the request's panel; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("拉取请求的检查"); err != nil {

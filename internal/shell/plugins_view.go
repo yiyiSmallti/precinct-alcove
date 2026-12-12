@@ -385,9 +385,9 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 	}
 	t := c.Theme()
 	p := plan.Package
-	verb, title := "安装", "安装 "+displayName(p.Name)+" "+p.Version+"？"
+	verb, title := "安装", "安装 "+displayName(p.Name)+"？"
 	if r := plan.Replaces; r != nil {
-		verb, title = "更新", "更新 "+displayName(p.Name)+" "+r.Version+" → "+p.Version+"？"
+		verb, title = "更新", "更新 "+displayName(p.Name)+"？"
 	}
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
@@ -461,9 +461,9 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 			s.pluginMark(c, r.Name, 32)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
+					title := ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
 					if r.Version != "" {
-						tag(c, pal, r.Version)
+						title.Tooltip("版本 " + r.Version)
 					}
 				})
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -554,8 +554,10 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				s.pluginMark(c, name, 36)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
-						tag(c, pal, r.Version)
+						title := ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
+						if r.Version != "" {
+							title.Tooltip("版本 " + r.Version)
+						}
 						ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 0, 0, 4).Children(func() {
 							stateMark(c, pal, stateMarkOf(r, st, known))
 							ui.Text(c, stateText(r, st, known)).FontSize(12.5).TextColor(t.TextMuted)
@@ -1422,7 +1424,14 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
 		s.speakerMark(c, name, 22)
-		ui.Text(c, s.pluginTitle(name)).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
+		// The assistant's page names her and the plugin she is: Index is the
+		// one the user talks to, 日常助手 what runs her, and the title says so
+		// rather than leaving the two names side by side unexplained.
+		title := s.pluginTitle(name)
+		if name == s.assistantPlugin() {
+			title += " · " + s.packageTitle(name)
+		}
+		ui.Text(c, title).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		if !known || st.State != sidecar.Running {
 			status(c, pal, stateMarkOf(r, st, known), stateText(r, st, known))
@@ -1665,7 +1674,14 @@ func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxIt
 	t := c.Theme()
 	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
 		if it.Card.Title != "" {
-			ui.Text(c, it.Card.Title).FontSize(13.5).Bold()
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				if it.Card.reminder() {
+					// The way to put it off is the card's own: the clock it
+					// shows is drawn here, from no picture in its words.
+					ui.Icon(c, icClock).Size(13, 13).TextColor(pal.subtle).Shrink(0)
+				}
+				ui.Text(c, it.Card.Title).FontSize(13.5).Bold()
+			})
 		}
 		if it.Card.Body != "" {
 			markdown.View(c, it.Card.Body, pal.md)

@@ -74,15 +74,15 @@ func TestRuntimeSettingsInlineAndQuickDefault(t *testing.T) {
 
 	shot("collapsed")
 
-	// 1. Task defaults live inside the top 默认运行时 card and expand on click.
-	if tt.HasText("跟随日常任务") {
+	// 1. Task defaults live inside the top 默认执行者 card and expand on click.
+	if tt.HasText("Index 派的任务") {
 		t.Fatalf("task defaults should start folded: %v", tt.Texts())
 	}
-	if err := tt.Click("任务与定时任务默认运行时"); err != nil {
+	if err := tt.Click("自动化默认用的执行者"); err != nil {
 		t.Fatalf("click task defaults toggle: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("跟随日常任务") {
+	if !tt.HasText("Index 派的任务") {
 		t.Fatalf("task defaults did not expand: %v", tt.Texts())
 	}
 	if !tt.HasText("正在运行的执行者") {

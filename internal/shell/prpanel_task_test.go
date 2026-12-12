@@ -123,7 +123,7 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	for _, want := range []string{"拉取请求", "给问候加上名字", "1 项检查中", "feat/greet → main", "在 Gitea 打开"} {
+	for _, want := range []string{"拉取请求", "给问候加上名字", "1 项检查中", "feat/greet → main", "在浏览器里打开"} {
 		if !tt.HasText(want) {
 			t.Errorf("%q is not on the page; panel error %q; texts: %v", want, v.tasks["chat-pr"].pr.err, tt.Texts())
 		}

@@ -15,10 +15,15 @@ type taskStatus struct {
 	word string
 }
 
-// Words of state. Waiting says for what: 等你确认, 等你回答, 等你操作.
+// Words of state: one word for each state, the same on the board's group
+// heads, in a task's header and in the sidebar. Waiting says for what: 等你确认,
+// 等你回答, 等你操作.
 const (
-	wordRunning  = "运行中"
-	wordAgents   = "子代理运行中"
+	// wordRunning is a task at work. A terminal session's program has a word
+	// of its own (wordTermRun): a program runs, a task makes progress.
+	wordRunning  = "进行中"
+	wordTermRun  = "运行中"
+	wordAgents   = "子代理在跑"
 	wordFailed   = "出错"
 	wordStopped  = "已停止"
 	wordDone     = "已完成"

@@ -48,7 +48,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	as, qs := v.pending(nil)
 	name := v.ws.Name
 	if v.ws.ID == s.scratchID {
-		name = "默认文件夹"
+		name = scratchName
 	}
 	topBar(c, pal, func() {
 		if v.ws.ID == s.scratchID {
