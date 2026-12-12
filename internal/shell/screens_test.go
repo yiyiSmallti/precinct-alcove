@@ -477,7 +477,7 @@ func TestScreens(t *testing.T) {
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "u1", From: "me", Kind: "message", Text: "帮我给 precinct-alcove 的侧栏加上其它 bot", TS: now.Add(-3 * time.Minute), Status: "sent"})
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b1", From: "bot", Kind: "message", Text: "好的。这是个编码任务，我先确认在哪台设备、哪个工作区做。", TS: now.Add(-2 * time.Minute)})
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b2", From: "bot", Kind: "card", TS: now.Add(-time.Minute),
-			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个 worktree，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"退回"}]}`)})
+			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个 worktree，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"先不做","style":"secondary"}]}`)})
 		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me", State: board.Running}); err != nil {
 			t.Fatal(err)
 		}
