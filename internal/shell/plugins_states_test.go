@@ -25,7 +25,7 @@ func TestPluginsPageCountsAndEmptyState(t *testing.T) {
 	if tt.HasText("已安装 0 个") {
 		t.Fatalf("an empty page still counts nothing; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("还没有装插件") {
+	if !tt.HasText("先装插件市场") {
 		t.Fatalf("no empty state for the installed list; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("从文件安装…") {
@@ -47,7 +47,7 @@ func TestPluginsPageCountsAndEmptyState(t *testing.T) {
 	if !tt.HasText("已安装 1 个") {
 		t.Fatalf("the summary does not count the installed plugin; texts: %v", tt.Texts())
 	}
-	if tt.HasText("还没有装插件") {
+	if tt.HasText("先装插件市场") {
 		t.Fatalf("an installed plugin still shows the empty state; texts: %v", tt.Texts())
 	}
 	// A legacy failed install's record is not an installed plugin.

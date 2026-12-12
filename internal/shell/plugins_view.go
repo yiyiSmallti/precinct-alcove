@@ -212,7 +212,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 		// card per filter with a button each. The way to install is the one
 		// in the title bar.
 		if len(s.installedPlugins()) == 0 && marketCT == nil {
-			body := "插件市场是 Alcove 自带的插件商店。装上它，能干活的插件都会列在这里，一个键装好。自己的插件包也可以从文件装。"
+			body := "这台机器上还没有插件市场。它是 Alcove 自带的插件商店，装上它，能干活的插件都会列在这里，一键装好；自己的插件包也可以从文件装。"
 			if _, ok := s.installed(marketPlugin); ok {
 				body = "插件市场正在启动，或者暂时没有能装的插件。稍等一下，或者从文件装自己的插件包。"
 				emptyState(c, icPuzzle, t.Accent, "还没有装插件", body, nil)
