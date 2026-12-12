@@ -17,6 +17,31 @@ import (
 
 var flowDisplays = map[string]bool{"hero": true, "lanes": true, "timeline": true, "list": true, "diff": true}
 
+// menuSections are a flow page's sections placed "menu": what the page can
+// do to the item but is not its main business (改派, 关闭). They open from the
+// page header's ⋯ instead of taking a card of the page.
+func menuSections(p settingsPage) []settingsSection {
+	var out []settingsSection
+	for _, sec := range p.Sections {
+		if sec.Place == "menu" {
+			out = append(out, sec)
+		}
+	}
+	return out
+}
+
+// pageHeroTitle is the title of the page's hero, when it has one: the item
+// the page is about (an issue, a project), shown as the last crumb of the
+// page's breadcrumb.
+func pageHeroTitle(p settingsPage) string {
+	for _, sec := range p.Sections {
+		if sec.Display == "hero" {
+			return sec.Title
+		}
+	}
+	return ""
+}
+
 // flow reports whether the page uses any of v1.1; older pages keep the
 // settings box.
 func (p settingsPage) flow() bool {
@@ -91,6 +116,8 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 			main = append(main, i)
 		case "aside":
 			aside = append(aside, i)
+		case "menu":
+			// The page header's ⋯ holds these (see pluginPageView).
 		}
 	}
 	// The aside is too narrow for labels beside their controls.
@@ -111,6 +138,9 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 			})
 		}
 		for i, sec := range secs {
+			if sec.Place == "menu" {
+				continue
+			}
 			if sec.Place != "main" && sec.Place != "aside" {
 				s.flowSection(c, pal, plugin, ct.ID, f, sec, i, narrow)
 				continue
@@ -161,7 +191,7 @@ func (s *Shell) flowSection(c *ui.Context, pal *palette, plugin, id string, f *s
 	case "lanes":
 		s.lanesView(c, pal, plugin, id, f, sec, key)
 	case "timeline", "list":
-		entriesView(c, pal, sec, key)
+		s.entriesView(c, pal, plugin, id, f, sec, key, narrow)
 	case "diff":
 		s.diffView(c, pal, plugin, id, f, sec, key)
 	case "card":
@@ -345,7 +375,7 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 
 // entriesView is a list (people, files) or a timeline: entries on a rail,
 // each with a dot in its tone.
-func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
+func (s *Shell) entriesView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int, narrow bool) {
 	t := c.Theme()
 	timeline := sec.Display == "timeline"
 	cardBox(c, pal, cardPlain).Key(key).Padding(4, 0).Children(func() {
@@ -402,6 +432,39 @@ func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
 				})
 			}
 		})
+		// What the section adds under its history: the comment box a page
+		// keeps at the foot of its timeline.
+		if len(sec.Fields) > 0 {
+			ui.Column(c).Padding(8, 12, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+				s.sectionView(c, pal, plugin, id, f, settingsSection{Fields: sec.Fields}, narrow)
+			})
+		}
+	})
+}
+
+// fileButtons is one changed file's actions: the first in the open (预览),
+// the rest under ⋯ (并排、交付前、交付后、下载). A row of four buttons on
+// every file is a wall of words.
+func (s *Shell) fileButtons(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, fields []settingsField) {
+	var buttons []settingsField
+	for _, fd := range fields {
+		if fd.Type == "button" && f.values[fd.ID] != nil {
+			buttons = append(buttons, fd)
+		}
+	}
+	if len(buttons) == 0 {
+		return
+	}
+	s.schemaButton(c, plugin, id, f, buttons[0], btnS, false)
+	if len(buttons) == 1 {
+		return
+	}
+	iconButton(c, pal, icMore, "这个文件的其它操作", false).PopoverMenuButton(func(mn *ui.Menu) {
+		for _, fd := range buttons[1:] {
+			if mn.Item(fd.Label).Chosen() {
+				s.submit(plugin, id, f, fd.ID)
+			}
+		}
 	})
 }
 
@@ -415,7 +478,7 @@ func (s *Shell) diffView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			ui.Text(c, sec.Title).Font(pal.mono).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			chips(c, pal, sec.Chips)
 			ui.Spacer(c)
-			s.buttons(c, plugin, id, f, sec.Fields, btnS, false)
+			s.fileButtons(c, pal, plugin, id, f, sec.Fields)
 		})
 		if sec.Description != "" {
 			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Padding(0, 12, 8)

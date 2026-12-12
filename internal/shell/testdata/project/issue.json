@@ -21,13 +21,7 @@
      "label": "Ticket T-311"
     }
    ],
-   "fields": [
-    {
-     "id": "issue.back",
-     "type": "button",
-     "label": "返回看板"
-    }
-   ]
+   "fields": []
   },
   {
    "title": "第 2 轮 文件交付",
@@ -84,18 +78,17 @@
     {
      "id": "file.compare:legal/terms.docx",
      "type": "button",
-     "label": "并排预览",
-     "style": "primary"
+     "label": "预览"
     },
     {
      "id": "file.before:legal/terms.docx",
      "type": "button",
-     "label": "预览交付前"
+     "label": "交付前"
     },
     {
      "id": "file.after:legal/terms.docx",
      "type": "button",
-     "label": "预览交付后"
+     "label": "交付后"
     }
    ]
   },
@@ -123,7 +116,7 @@
     {
      "id": "file.after:legal/changelog.md",
      "type": "button",
-     "label": "下载交付后"
+     "label": "预览"
     }
    ]
   },
@@ -155,12 +148,12 @@
     {
      "id": "file.before:legal/README.md",
      "type": "button",
-     "label": "下载交付前"
+     "label": "预览"
     },
     {
      "id": "file.after:legal/README.md",
      "type": "button",
-     "label": "下载交付后"
+     "label": "交付后"
     }
    ]
   },
@@ -221,6 +214,19 @@
       }
      ]
     }
+   ],
+   "fields": [
+    {
+     "id": "comment",
+     "type": "textarea",
+     "label": "评论",
+     "placeholder": "补充要求或回答负责人的问题"
+    },
+    {
+     "id": "issue.comment:i4",
+     "type": "button",
+     "label": "提交评论"
+    }
    ]
   },
   {
@@ -243,8 +249,7 @@
     {
      "id": "issue.reject:d2",
      "type": "button",
-     "label": "拒绝",
-     "style": "danger"
+     "label": "拒绝"
     },
     {
      "id": "issue.changes_requested:d2",
@@ -260,25 +265,8 @@
    ]
   },
   {
-   "title": "评论",
-   "place": "aside",
-   "fields": [
-    {
-     "id": "comment",
-     "type": "textarea",
-     "label": "评论内容",
-     "placeholder": "补充要求或回答负责人的问题"
-    },
-    {
-     "id": "issue.comment:i4",
-     "type": "button",
-     "label": "提交评论"
-    }
-   ]
-  },
-  {
    "title": "改派",
-   "place": "aside",
+   "place": "menu",
    "fields": [
     {
      "id": "issue_assignee",
@@ -309,7 +297,7 @@
   },
   {
    "title": "关闭 Issue",
-   "place": "aside",
+   "place": "menu",
    "fields": [
     {
      "id": "close_reason",
@@ -320,8 +308,7 @@
     {
      "id": "issue.close:i4",
      "type": "button",
-     "label": "关闭 Issue",
-     "style": "danger"
+     "label": "关闭 Issue"
     }
    ]
   }
