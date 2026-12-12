@@ -1,5 +1,12 @@
 package shell
 
+import (
+	"strings"
+	"unicode/utf8"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+)
+
 // taskStatus is how a task is going, in the one vocabulary every surface
 // uses (the task's header, the task list, the sidebar, 搜索和指令): its
 // mark and its word. A task with nothing to say yet has neither.
@@ -17,6 +24,12 @@ const (
 	wordDone     = "已完成"
 	wordReadOnly = "只读"
 	wordQueued   = "排队中"
+	// wordWaitRuntime is a task whose prompt waits for its runtime to restart
+	// on a new spec, when the tasks running on it are done.
+	wordWaitRuntime = "等待运行时"
+	// wordIdle is a turn that ended having done nothing: the user asked for
+	// work and none was done, so the task is stuck, not done.
+	wordIdle = "停下了 · 没有动手"
 )
 
 // Words of a bot's own work, at the end of its row in the sidebar and over
@@ -29,6 +42,110 @@ const (
 // waiting is the status of a task that waits on the user.
 func (v *wsView) waitingStatus(tk *taskView) taskStatus {
 	return taskStatus{markWait, "等你" + v.waitWord(tk)}
+}
+
+// turnShape is one turn as the shell sees it end: whether the user asked for
+// something in it (a question is not a request), how many tools it called,
+// and what it said last.
+type turnShape struct {
+	Asked bool
+	Calls int
+	Reply string
+}
+
+// shortReply is the most a reply says and still be no answer: a sentence.
+const shortReply = 40
+
+// planReply is how long a reply that only repeats a plan gets before it is
+// read as an answer.
+const planReply = 200
+
+// didNothing reports whether a turn that ended moved nothing: the user asked
+// for something, no tool was called at all, and the reply either says no more
+// than a sentence or only says what it is about to do. Such a turn is no
+// 已完成; the task stops in 「没有动手」 for the user to send it on.
+func (t turnShape) didNothing() bool {
+	if !t.Asked || t.Calls > 0 {
+		return false
+	}
+	reply := strings.TrimSpace(t.Reply)
+	if reply == "" {
+		return true
+	}
+	if utf8.RuneCountInString(reply) <= shortReply {
+		return true
+	}
+	return planOnly(reply)
+}
+
+// plans are how a reply opens its last sentence when it only says what it is
+// about to do (接着干, 我先看一遍, 接下来…).
+var plans = []string{"接着", "继续", "我先", "我会", "我将", "接下来", "下一步", "打算", "准备"}
+
+// planOnly reports whether the reply only says what it means to do: short
+// enough to hold no report of what was done, its last sentence opening with
+// one of the ways of saying it is about to start.
+func planOnly(reply string) bool {
+	if utf8.RuneCountInString(reply) > planReply {
+		return false
+	}
+	sentences := strings.FieldsFunc(reply, func(r rune) bool {
+		return strings.ContainsRune("。！？!?;；\n", r)
+	})
+	for i := len(sentences) - 1; i >= 0; i-- {
+		last := strings.TrimSpace(sentences[i])
+		if last == "" {
+			continue
+		}
+		for _, w := range plans {
+			if strings.HasPrefix(last, w) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// lastTurn is the turn a session ended with: the one after its last user
+// message, as the shell sees it. s.didNothing() is what the status reads.
+func lastTurn(sess *events.Session) turnShape {
+	var shape turnShape
+	for i := len(sess.Entries) - 1; i >= 0; i-- {
+		e := sess.Entries[i]
+		if e.Kind == events.User {
+			shape.Asked = isRequest(e.Text)
+			break
+		}
+		switch e.Kind {
+		case events.Tool:
+			shape.Calls++
+		case events.Assistant:
+			if shape.Reply == "" {
+				shape.Reply = e.Text
+			}
+		}
+	}
+	return shape
+}
+
+// isRequest reports whether a user message asks for work rather than asks a
+// question: a question is answered by words, and needs no tool.
+func isRequest(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	return !strings.HasSuffix(text, "?") && !strings.HasSuffix(text, "？")
+}
+
+// idled reports whether the session's last turn did nothing, so that the task
+// stops in 「没有动手」 rather than saying 已完成.
+func idled(sess *events.Session) bool {
+	if sess.Running() {
+		return false
+	}
+	return lastTurn(sess).didNothing()
 }
 
 // readOnly is a task whose runtime cannot run here: the legacy runtime is
@@ -58,6 +175,10 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 		return taskStatus{markFail, wordFailed}, true
 	case short != nil:
 		return taskStatus{markRest, wordStopped}, true
+	case s.waitingFor(v, tk):
+		return taskStatus{markRest, wordWaitRuntime}, true
+	case idled(sess):
+		return taskStatus{markFail, wordIdle}, true
 	case len(sess.Entries) > 0:
 		return taskStatus{markDone, wordDone}, true
 	}

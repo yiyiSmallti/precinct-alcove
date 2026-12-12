@@ -61,6 +61,10 @@ type Entry struct {
 	Result   string `json:"result,omitempty"`
 	IsError  bool   `json:"isError,omitempty"`
 	Done     bool   `json:"done,omitempty"`
+	// Model is the model that answered, as the runtime named it in the
+	// assistant message (its service's own name, which can differ from the
+	// one the route asked for); "" when the runtime names none.
+	Model string `json:"model,omitempty"`
 	// Output is the tail of what the call's command has printed so far,
 	// while it runs; the result replaces it.
 	Output string `json:"-"`
@@ -274,6 +278,7 @@ type block struct {
 
 type message struct {
 	Role       string  `json:"role"`
+	Model      string  `json:"model"`
 	Content    []block `json:"content"`
 	ToolCallID string  `json:"toolCallId"`
 	IsError    bool    `json:"isError"`
@@ -358,6 +363,7 @@ func (s *Session) applyEvent(e event) bool {
 		var d struct {
 			Turn, Step int
 			Message    message `json:"message"`
+			Model      string  `json:"model"`
 			Usage      *Usage  `json:"usage"`
 		}
 		if json.Unmarshal(e.Data, &d) != nil {
@@ -366,6 +372,10 @@ func (s *Session) applyEvent(e event) bool {
 		if u := d.Usage; u != nil {
 			s.Context, s.Usage = u.Total(), *u
 			s.UsageLog = append(s.UsageLog, UsageEntry{At: time.Now().UTC(), Usage: *u})
+		}
+		model := d.Model
+		if model == "" {
+			model = d.Message.Model
 		}
 		prefix := stepPrefix(d.Turn, d.Step)
 		s.settled[prefix] = true
@@ -396,11 +406,11 @@ func (s *Session) applyEvent(e event) bool {
 					// Keep the streamed entry's place and key.
 					en := live[0]
 					live = live[1:]
-					en.Text, en.Streaming = b.Text, false
+					en.Text, en.Streaming, en.Model = b.Text, false, model
 					prev = en
 					continue
 				}
-				en := &Entry{Kind: Assistant, Text: b.Text}
+				en := &Entry{Kind: Assistant, Text: b.Text, Model: model}
 				s.add(en)
 				place(en)
 			case "reasoning":

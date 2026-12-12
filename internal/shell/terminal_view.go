@@ -292,7 +292,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case ts.term != nil && !ts.sessionStarted:
 				placeholder = termsess.Title(meta.Program) + " 正在启动，准备好就能发"
 			}
-			messageBoxState(c, pal, &tk.input, placeholder, 1, false, func(text string) {
+			messageBoxState(c, pal, &tk.input, "task:"+tk.meta.ID, placeholder, 1, false, func(text string) {
 				s.terminalSend(v, tk, text)
 			}, onStop, func(composerFit) {
 				// A terminal session's own words: its ＋ adds a picture, and

@@ -591,20 +591,38 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			}
 		})
 	})
-	ui.Row(c).Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		in := textField(c, pal, &s.previewInput, btnS, true).Placeholder("补充要求或追问…").Label("补充要求或追问").Grow(1)
-		if in.Submitted() && strings.TrimSpace(s.previewInput) != "" {
-			text := s.previewInput
-			s.previewInput = ""
+	in := s.previewDraft(r.key)
+	// Keyed by the row: each preview's box is its own, so the words written
+	// for one task are not in the box of the next one shown.
+	ui.Row(c).Key(composerEditor{draft: "preview:" + r.key, gen: composerGen[in]}).
+		Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		field := textField(c, pal, in, btnS, true).Placeholder("补充要求或追问…").Label("补充要求或追问").Grow(1)
+		if field.Submitted() && strings.TrimSpace(*in) != "" {
+			text := *in
+			setDraft(in, "")
 			s.sendPreview(r, text)
 		}
-		send := roundButton(c, pal, icSend, "发送", true, strings.TrimSpace(s.previewInput) == "")
+		send := roundButton(c, pal, icSend, "发送", true, strings.TrimSpace(*in) == "")
 		if send {
-			text := s.previewInput
-			s.previewInput = ""
+			text := *in
+			setDraft(in, "")
 			s.sendPreview(r, text)
 		}
 	})
+}
+
+// previewDraft is the preview's box for a row: each row keeps its own words,
+// so a message written for one task is not left in the box of the next.
+func (s *Shell) previewDraft(key string) *string {
+	if s.previewDrafts == nil {
+		s.previewDrafts = map[string]*string{}
+	}
+	if in := s.previewDrafts[key]; in != nil {
+		return in
+	}
+	in := new(string)
+	s.previewDrafts[key] = in
+	return in
 }
 
 // taskPreviewPending renders unanswered approvals and questions for the

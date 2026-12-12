@@ -397,7 +397,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 					// files, and offers the one thing that is the owner's to
 					// pick, the model it thinks with.
 					picks := s.picksModel(ct)
-					messageBoxState(c, pal, &ch.input, "给"+ct.Name+"发消息…", 1, ch.sending, func(text string) {
+					messageBoxState(c, pal, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "给"+ct.Name+"发消息…", 1, ch.sending, func(text string) {
 						s.sendBot(ct, ch, text)
 					}, nil, func(fit composerFit) {
 						if s.canAttach() {
@@ -900,7 +900,7 @@ func (s *Shell) sendBot(ct app.Contact, ch *botChat, text string) {
 			if err != nil {
 				ch.err = "没发出去：" + err.Error()
 				if ch.input == "" {
-					ch.input = text // the box cleared it on send
+					setDraft(&ch.input, text) // the box cleared it on send
 				}
 				return
 			}
