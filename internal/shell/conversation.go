@@ -565,10 +565,11 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
 			// one may do without asking. A task handed to a bot runs as the
-			// bot sets it, not on these.
+			// bot sets it, not on these, so only 交给 stays: it is the way
+			// back to Index.
 			s.addToMessage(c, pal, v, tk, input)
+			s.executorChip(c, pal, v, tk, fit)
 			if _, toBot := s.draftBot(v); tk != nil || !toBot {
-				s.executorChip(c, pal, v, tk, fit)
 				s.worktreeMark(c, pal, v)
 				if s.showsPermission(v, tk) {
 					s.permissionChip(c, pal, v, tk, fit)
