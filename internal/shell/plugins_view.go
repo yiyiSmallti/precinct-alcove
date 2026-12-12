@@ -378,9 +378,9 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 	}
 	t := c.Theme()
 	p := plan.Package
-	verb, title := "安装", "安装 "+displayName(p.Name)+" "+p.Version+"？"
+	verb, title := "安装", "安装 "+displayName(p.Name)+"？"
 	if r := plan.Replaces; r != nil {
-		verb, title = "更新", "更新 "+displayName(p.Name)+" "+r.Version+" → "+p.Version+"？"
+		verb, title = "更新", "更新 "+displayName(p.Name)+"？"
 	}
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
@@ -454,9 +454,9 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 			s.pluginMark(c, r.Name, 32)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
+					title := ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
 					if r.Version != "" {
-						tag(c, pal, r.Version)
+						title.Tooltip("版本 " + r.Version)
 					}
 				})
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -546,8 +546,10 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				s.pluginMark(c, name, 36)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
-						tag(c, pal, r.Version)
+						title := ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
+						if r.Version != "" {
+							title.Tooltip("版本 " + r.Version)
+						}
 						ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 0, 0, 4).Children(func() {
 							stateMark(c, pal, stateMarkOf(r, st, known))
 							ui.Text(c, stateText(r, st, known)).FontSize(12.5).TextColor(t.TextMuted)

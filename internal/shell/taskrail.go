@@ -147,11 +147,9 @@ func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
 		})
 	}
 	if pr.URL != "" {
-		name := "GitHub"
-		if strings.EqualFold(pr.Forge, "gitea") {
-			name = "Gitea"
-		}
-		railLink(c, pal, "在 "+name+" 打开", true, func() { go openURL(pr.URL) })
+		// The forge is the user's business, not the window's: a link reads
+		// the same whichever service holds the request.
+		railLink(c, pal, "在浏览器里打开", true, func() { go openURL(pr.URL) })
 	}
 }
 

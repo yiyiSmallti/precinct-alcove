@@ -251,8 +251,6 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 							names = append(names, effortName(e))
 						}
 						meta += " · 思考：" + strings.Join(names, "/")
-					} else {
-						meta += " · 无思考档位"
 					}
 					ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				})
