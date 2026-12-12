@@ -76,6 +76,11 @@ func nowLine(v *wsView, tk *taskView, m mood) string {
 		}
 		return "有个问题要你回答"
 	case moodWorking:
+		// Waiting on the user is not work: it says what it waits for, not
+		// that it is still on it.
+		if as, qs := v.pending(tk); len(as)+len(qs) > 0 {
+			return nowLine(v, tk, moodAsking)
+		}
 		for i := len(tk.session.Entries) - 1; i >= 0; i-- {
 			e := tk.session.Entries[i]
 			switch {

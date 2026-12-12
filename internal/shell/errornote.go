@@ -66,56 +66,51 @@ func containsAny(s string, subs ...string) bool {
 // one sentence, the way out beside it, and the raw error behind 详情.
 func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, retry func()) {
 	t := c.Theme()
+	sp := statusCardSpec{Icon: icAlert, Ink: t.Danger, Tint: t.Danger, Title: f.Reason}
+	if f.Raw != "" && strings.TrimSpace(f.Raw) != f.Reason {
+		sp.Raw = f.Raw
+	}
+	switch f.Action {
+	case actRetry:
+		if retry != nil {
+			sp.Main, sp.MainOn, sp.MainUsable = "重试", retry, true
+		}
+	case actModel:
+		sp.Main, sp.MainUsable = "换模型", true
+		sp.MainOn = func() { s.runMenu = true }
+	case actInstall:
+		sp.Main, sp.MainUsable = "重新安装", true
+		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabRuntimes }
+	}
+	s.statusCard(c, pal, key, sp)
+}
+
+// quietFailure is a failure inside a task something else already speaks for:
+// what happened and the service's own words, without a card or a way out of
+// its own. The one card at the task's foot says what to do.
+func (s *Shell) quietFailure(c *ui.Context, pal *palette, key string, f failure) {
+	t := c.Theme()
 	if s.errFolds == nil {
 		s.errFolds = map[string]bool{}
 	}
 	fold := s.errFolds[key]
-	cardBox(c, pal, cardPlain).Key(key).Gap(4).Padding(8, 12).
-		Border(1, t.Danger.Alpha(0.28)).Background(t.Danger.Alpha(0.06)).Children(func() {
+	ui.Column(c).Key(key).Gap(2).Padding(0, 4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Icon(c, icAlert).Size(13, 13).TextColor(t.Danger).Shrink(0)
-			ui.Text(c, f.Reason).FontSize(12.5).TextColor(t.Text).Selectable().Grow(1).MinWidth(0)
-			switch f.Action {
-			case actRetry:
-				if retry != nil && smallButton(c, btnSecondary, "重试").Key(key+":retry").Clicked() {
-					retry()
+			ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger.Alpha(0.8)).Shrink(0)
+			ui.Text(c, f.Reason).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if f.Raw != "" {
+				label := "详情"
+				if fold {
+					label = "收起详情"
 				}
-			case actModel:
-				if smallButton(c, btnSecondary, "换模型").Key(key + ":model").Clicked() {
-					s.runMenu = true
-				}
-			case actInstall:
-				if smallButton(c, btnSecondary, "重新安装").Key(key + ":install").Clicked() {
-					s.page, s.prefs.tab = PageSettings, tabRuntimes
+				if disclosureButton(c, label, fold).Key(key + ":fold").Clicked() {
+					s.errFolds[key] = !fold
 				}
 			}
 		})
-		if f.Raw != "" && strings.TrimSpace(f.Raw) != f.Reason {
-			label := "详情"
-			if fold {
-				label = "收起详情"
-			}
-			row := ui.Row(c).Key(key+":fold").Height(22).Gap(4).Padding(0, 2).Radius(6).AlignItems(ui.Center).
-				Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
-			if row.Hovered() {
-				row.Background(pal.hover)
-			}
-			row.Children(func() {
-				ic := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
-				target := float32(-90)
-				if fold {
-					target = 0
-				}
-				ic.Rotate(ic.AnimateTo("err", target, ui.Snappy))
-				ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).SingleLine()
-			})
-			if row.Clicked() {
-				s.errFolds[key] = !fold
-			}
-			if fold {
-				ui.Text(c, f.Raw).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().
-					Padding(4, 8).Background(pal.code)
-			}
+		if fold && f.Raw != "" {
+			ui.Text(c, f.Raw).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().
+				Padding(4, 8).Background(pal.code)
 		}
 	})
 }

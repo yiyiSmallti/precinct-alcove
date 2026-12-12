@@ -78,7 +78,7 @@ func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) er
 			}
 		}
 		if !verified {
-			return fmt.Errorf("内置执行者需要已安装的第一方签名插件")
+			return fmt.Errorf("Index 需要已安装的第一方签名插件")
 		}
 	}
 	return a.Runtimes.RegisterProvider(alrt.ProviderSpec{

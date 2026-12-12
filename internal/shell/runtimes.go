@@ -81,7 +81,9 @@ func (s *Shell) runtimeTitle(kind string) string {
 	case alrt.KindIndex:
 		return "Index"
 	case "dsh":
-		return "内置执行者"
+		// The built-in executor is Index, as she is everywhere else: one
+		// name for her, whoever reads the page.
+		return "Index"
 	case "pi":
 		return "Pi"
 	case "codex":
