@@ -159,12 +159,12 @@ func TestNarrowWindowCoversThePageWithTheColumn(t *testing.T) {
 		t.Fatalf("no way to show the column: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("右栏里还没有打开的东西") {
+	if !tt.HasText("关闭文件树") {
 		t.Fatalf("the column did not open over the page; texts: %v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tt.HasText("右栏里还没有打开的东西") {
+	if tt.HasText("关闭文件树") {
 		t.Fatalf("Escape did not fold the column away; texts: %v", tt.Texts())
 	}
 	// And the switch brings it back.

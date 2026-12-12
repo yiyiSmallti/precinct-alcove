@@ -239,7 +239,9 @@ func TestReviewAnswerBeforeAnyMessage(t *testing.T) {
 // shows once opened.
 func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1100, 800)
+	// The narrowest window that still keeps both sides side by side: the
+	// conversation is 520 wide, no more than the column beside it leaves.
+	tt.SetSize(1180, 800)
 	v := taskPage(t, s, t.TempDir())
 	r := &ev{sid: "chat-narrow"}
 	r.status(s, "running")
@@ -250,6 +252,9 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-narrow", ToolName: "bash",
 		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
+	// The column is folded away with nothing in it: the switch opens it, so
+	// the conversation is as narrow as a window with both sides has it.
+	openRail(t, tt)
 	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
 	// Both sides stand open: the sidebar's 看板 and the right column.
 	if !tt.HasText("看板") || !tt.HasText("收起右栏") {
@@ -334,10 +339,7 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 	}
 	// The changes are a panel of their own; its way into the tree opens the
 	// 文件 panel beside it.
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	railOpen(t, tt, "改动")
 	for _, want := range []string{"浏览全部文件", "查看全部改动"} {
 		if !tt.HasText(want) {
 			t.Fatalf("no %q in the 改动 panel; texts: %v", want, tt.Texts())
@@ -380,10 +382,7 @@ func TestReviewChangeRowWithoutADiffOpensTheFile(t *testing.T) {
 	r.status(s, "idle")
 	openPage(s, v, "chat-inplace")
 	tt.Frame()
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	railOpen(t, tt, "改动")
 	if err := tt.Click("rail:notes.md"); err != nil {
 		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
 	}
@@ -409,11 +408,9 @@ func TestReviewNoChangesKeepsTheTree(t *testing.T) {
 	if tt.HasText("查看全部改动") {
 		t.Fatalf("a way into a diff the task has none of; texts: %v", tt.Texts())
 	}
-	// 文件 is the way to its tree.
-	if err := tt.Click("文件"); err != nil {
-		t.Fatalf("no way to the tree: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	// 文件 is the way to its tree; the column is folded with nothing in it,
+	// so its switch in the title bar opens it there.
+	openRailFiles(t, tt)
 	if st := s.sideOf(v); !st.treeOn {
 		t.Fatalf("the file tree did not open in the column; texts: %v", tt.Texts())
 	}
@@ -586,6 +583,7 @@ func TestReviewWaitingCommandIsNotBackground(t *testing.T) {
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	tt.Frame()
 	// A command that waits on the user is not one running in the background.
+	openRail(t, tt)
 	if err := tt.Click("打开"); err != nil {
 		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
 	}
@@ -626,6 +624,7 @@ func TestReviewBackgroundIsCommands(t *testing.T) {
 	openPage(s, v, "chat-bg")
 	r.tool(s, "r1", "read", `{"file_path":"data.csv"}`, "", false)
 	tt.Frame()
+	openRail(t, tt)
 	if err := tt.Click("打开"); err != nil {
 		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
 	}

@@ -291,7 +291,11 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			})
 		})
 		prefRow(c, pal, "主题色", "", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0).Children(func() {
+			// The row is what the picker hangs under: its right edge is the
+			// page's, so the panel opens inside the page instead of running
+			// into the window's edge.
+			row := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0)
+			row.Children(func() {
 				cur := institutionHex(ap)
 				for i, in := range institutions {
 					d := derive(in.hex)
@@ -309,7 +313,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 					}
 				}
 				ui.Box(c).Size(1, 18).Background(pal.hairline).Margin(0, 2)
-				s.customAccent(c, pal, ap)
+				s.customAccent(c, pal, ap, row)
 			})
 		})
 	})
@@ -574,7 +578,7 @@ func swatch(c *ui.Context, pal *palette, key, name string, col ui.Color, sel boo
 // customAccent is the swatch of the user's own accent: a click opens a
 // color picker under it. The window shows the color while it is picked
 // and saves it when the picker closes.
-func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
+func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance, under ui.Element) {
 	t := c.Theme()
 	cur, custom := parseHex(ap.Accent)
 	if custom && isInstitution(ap.Accent) {
@@ -612,15 +616,23 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 			}
 		}
 	}
-	ui.Popover(c, ring, &s.prefs.picking, func() {
-		ui.Column(c).Width(288).Padding(12).Children(func() {
-			if ui.ColorPicker(c, &s.prefs.custom).Changed() {
-				col := s.prefs.custom
-				col.A = 255
-				s.settings.Appearance.Accent = hexOf(col)
-				s.prefs.picked = true
-			}
-		})
+	// The panel hangs under the swatches, as far right as the window lets it
+	// and no further than t.Space(4) from the window's edge: a panel that
+	// reaches the edge reads as cut off, and one that stops short of it
+	// covers the 界面大小 control beside the swatches.
+	ui.PopoverBase(c, ring, &s.prefs.picking, func(panel ui.Element) {
+		t := c.Theme()
+		// The panel hangs under the swatches with the page's right edge for
+		// its own: it keeps its room from the window's edge, and stands as
+		// far right as the page lets it.
+		floatSurface(c, pal, panel.AttachTo(under, ui.AnchorBottomRight, ui.AnchorTopRight).
+			Margin(t.Space(1), t.Space(1), 0, 0).Width(288).Padding(12))
+		if ui.ColorPicker(c, &s.prefs.custom).Changed() {
+			col := s.prefs.custom
+			col.A = 255
+			s.settings.Appearance.Accent = hexOf(col)
+			s.prefs.picked = true
+		}
 	})
 	if !s.prefs.picking && s.prefs.picked {
 		s.prefs.picked = false

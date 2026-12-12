@@ -16,6 +16,32 @@ import (
 // 右栏的多标签（结构 v2）：文件、改动、终端（可多个）、浏览器（可多个）、
 // 后台、Office；关掉当前标签切到相邻的；每个任务记住自己的标签。
 
+// openRail shows the column where it is folded away with nothing in it: the
+// title bar's switch, which opens it on its file tree.
+func openRail(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	tt.Frame()
+	if err := tt.Click("显示右栏"); err != nil {
+		return // on screen already
+	}
+	tt.Frame()
+}
+
+// railOpen picks item from the column's ＋ menu, showing the column first.
+func railOpen(t *testing.T, tt *ui.Tester, item string) {
+	t.Helper()
+	openRail(t, tt)
+	if err := tt.Click("打开"); err != nil {
+		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click(item); err != nil {
+		t.Fatalf("the ＋ menu has no %q: %v; texts: %v", item, err, tt.Texts())
+	}
+	tt.Frame()
+}
+
+// sideNow is the column's state.
 func sideNow(t *testing.T, s *Shell, v *wsView) sideState {
 	t.Helper()
 	s.mu.Lock()
@@ -123,14 +149,7 @@ func TestSidePanelTerminalTabs(t *testing.T) {
 	tt.Frame()
 
 	for _, want := range []string{"终端 · 终端 A", "终端 · 终端 B"} {
-		if err := tt.Click("打开"); err != nil {
-			t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
-		}
-		tt.Frame()
-		if err := tt.Click(want); err != nil {
-			t.Fatalf("the ＋ menu has no %q: %v; texts: %v", want, err, tt.Texts())
-		}
-		tt.Frame()
+		railOpen(t, tt, want)
 	}
 	st := sideNow(t, s, v)
 	if len(st.tabs) != 2 {
@@ -222,8 +241,9 @@ func TestSidePanelContextPopover(t *testing.T) {
 	}
 }
 
-// TestSidePanelEmptyAndChanges: an empty column says what can be opened, and
-// the 改动 tab counts the lines the task took.
+// TestSidePanelEmptyAndChanges: a column with nothing in it stays out of the
+// page; the switch opens it on its tree, and the 改动 tab counts the lines
+// the task took.
 func TestSidePanelEmptyAndChanges(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 860)
@@ -234,11 +254,25 @@ func TestSidePanelEmptyAndChanges(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	if !tt.HasText("右栏里还没有打开的东西") {
-		t.Fatalf("the empty state is not there; texts: %v", tt.Texts())
+	if s.sideShown(v) {
+		t.Fatalf("an empty column takes the page; texts: %v", tt.Texts())
 	}
+	if tt.HasText("右栏里还没有打开的东西") {
+		t.Fatalf("the empty state is back; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("显示右栏"); err != nil {
+		t.Fatalf("the switch does not open the column: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if st := sideNow(t, s, v); !st.treeOn {
+		t.Fatalf("the column opened on nothing; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("打开"); err != nil {
+		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("the empty state's 改动: %v; texts: %v", err, tt.Texts())
+		t.Fatalf("the ＋ menu's 改动: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	s.mu.Lock()
@@ -272,11 +306,7 @@ func TestSidePanelChangesNamesAndBackground(t *testing.T) {
 	s.mu.Lock()
 	s.sideOf(v).width = 620
 	s.mu.Unlock()
-	tt.Frame()
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("click 改动: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	railOpen(t, tt, "改动")
 	if !tt.HasText("notes.md") {
 		t.Fatalf("the list does not name the file; texts: %v", tt.Texts())
 	}
@@ -303,7 +333,7 @@ func TestSidePanelChangesNamesAndBackground(t *testing.T) {
 	now := base
 	s.clock = func() time.Time { return now }
 	s.mu.Unlock()
-	tt.Frame()
+	openRail(t, tt)
 	if err := tt.Click("打开"); err != nil {
 		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
 	}
@@ -369,11 +399,7 @@ func TestSidePanelChangeRows(t *testing.T) {
 	s.mu.Lock()
 	s.sideOf(v).width = 620
 	s.mu.Unlock()
-	tt.Frame()
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("no 改动 tab: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	railOpen(t, tt, "改动")
 	// The rows: the worktree, then the request.
 	for _, want := range []string{"wt-q3", "acme/app #7"} {
 		if !tt.HasText(want) {

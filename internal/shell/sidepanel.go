@@ -66,13 +66,16 @@ type sideState struct {
 }
 
 // The column's width at rest and the widest it drags to; the least room the
-// conversation keeps beside it. Narrower than both, the column covers the
-// page.
+// conversation keeps beside it. Narrower than both, or in a window at or
+// under narrowWin, the column covers the page.
 const (
 	sidePanelW float32 = 320
 	sideColMax float32 = 720
-	sideConv   float32 = 320
+	sideConv   float32 = 520
 	sideTreeW  float32 = 220
+	narrowWin  float32 = 1100
+	// sideEdgeW is the strip between the page and the column that drags it.
+	sideEdgeW float32 = 5
 )
 
 // tab appends t, unless it is open, and brings it to the front; a narrow
@@ -115,7 +118,8 @@ func (st *sideState) front() *sideTab {
 }
 
 // closeTab shuts the tab id: the next one comes to the front, else the one
-// before, and closing the last leaves the empty state.
+// before. With nothing left in front the column keeps only its tree, or
+// folds away when the tree is off too.
 func (st *sideState) closeTab(id string) {
 	i := -1
 	for k, t := range st.tabs {
@@ -190,14 +194,32 @@ func (s *Shell) previewOf(v *wsView) *filePreviewState {
 	return nil
 }
 
+// hasContent reports whether the column has something to show: a tab, or the
+// file tree on its own.
+func (st *sideState) hasContent() bool { return len(st.tabs) > 0 || st.treeOn }
+
 // sideShown reports whether the column shows: beside the conversation, or
-// over it once it was asked for in a window too narrow for both.
+// over it once it was asked for in a window too narrow for both. With
+// nothing in it it stays out of the page's way.
 func (s *Shell) sideShown(v *wsView) bool {
 	st := s.sideOf(v)
-	if st == nil || st.folded {
+	if st == nil || st.folded || !st.hasContent() {
 		return false
 	}
 	return !st.narrow || st.float
+}
+
+// sideAsk opens the column where it was folded away: with nothing in it, the
+// file tree is what it shows.
+func (s *Shell) sideAsk(v *wsView) {
+	st := s.sideOf(v)
+	if st == nil {
+		return
+	}
+	st.folded, st.float = false, true
+	if !st.hasContent() {
+		st.treeOn = true
+	}
 }
 
 // browsing reports whether a browser page of the workspace is on screen.
@@ -535,7 +557,7 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 		if shown {
 			st.hide()
 		} else {
-			st.folded, st.float = false, true
+			s.sideAsk(v)
 		}
 		s.sideChanged(v, was)
 	}
@@ -543,13 +565,14 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 		return
 	}
 	// A window too narrow for both: the column hangs under the switch and
-	// covers the page; Escape or a press outside folds it away.
+	// covers the page; Escape or a press outside folds it away. It covers
+	// the page, so it keeps no room for a conversation beside it.
 	tk := v.tasks[v.current]
 	if tk != nil {
 		s.refreshPR(v, tk)
 	}
-	w, h := c.Size()
-	pw := min(w-24, s.sideWidth(c, v, st))
+	_, h := c.Size()
+	pw := s.sideFloatW(c, v, st)
 	if pw < sidePanelW {
 		pw = sidePanelW
 	}
@@ -566,10 +589,25 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 }
 
 // sideRoom reports whether the page has room for the conversation and the
-// column side by side.
-func sideRoom(c *ui.Context) bool {
+// column side by side: the conversation keeps sideConv beside the column,
+// and the window is wider than narrowWin.
+func (s *Shell) sideRoom(c *ui.Context) bool {
 	w, _ := c.Size()
-	return w-2*gutter-sideW-gutter >= sideConv+sidePanelW
+	if w <= narrowWin {
+		return false
+	}
+	return s.sheetW(c) >= sideConv+sidePanelW+sideEdgeW
+}
+
+// sheetW is the width a page's sheet has: the window less its margins, the
+// rail, and the sidebar unless it is folded away.
+func (s *Shell) sheetW(c *ui.Context) float32 {
+	w, _ := c.Size()
+	w -= 2*gutter + railW + gutter
+	if !s.sidebarOff {
+		w -= sideW + gutter
+	}
+	return w
 }
 
 // sideColumn lays a page with its body and, beside it, the column; folded
@@ -588,7 +626,12 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		}
 	}()
 	s.fitWindow(v, st)
-	st.narrow = !sideRoom(c)
+	st.narrow = !s.sideRoom(c)
+	// The pull request is the title bar's business as much as the column's,
+	// and the column is folded away while it has nothing in it.
+	if tk != nil {
+		s.refreshPR(v, tk)
+	}
 	if st.narrow || !s.sideShown(v) {
 		// No room for both (the switch in the title bar carries the column
 		// over the page), or folded away: the body keeps the page.
@@ -596,9 +639,6 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		return
 	}
 	st.float = false
-	if tk != nil {
-		s.refreshPR(v, tk)
-	}
 	col := s.sideWidth(c, v, st)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
@@ -627,7 +667,7 @@ func (s *Shell) fitWindow(v *wsView, st *sideState) {
 	if s.winGrowing {
 		return // a toggle meanwhile is seen once the resize is done
 	}
-	open := !st.folded && (!st.narrow || st.float)
+	open := !st.folded && st.hasContent() && (!st.narrow || st.float)
 	was, same := s.winSideOpen, s.winSide == st
 	s.winSide, s.winSideOpen = st, open
 	if s.GrowWindow == nil || !same || open == was {
@@ -666,23 +706,36 @@ type winState struct {
 }
 
 // sideWidth is the column's width: its own, within sidePanelW and
-// sideColMax, grown for the tree while a file tab is in front.
+// sideColMax, grown for the tree while a tab is in front beside it.
 func (s *Shell) sideWidth(c *ui.Context, v *wsView, st *sideState) float32 {
 	w, _ := c.Size()
+	col := s.sideOwn(c, v, st)
+	room := w - 2*gutter - sideW - gutter
+	return max(sidePanelW, min(col, room-sideConv))
+}
+
+// sideFloatW is the column's width where it covers the page: its own, within
+// the window, with no conversation beside it to keep room for.
+func (s *Shell) sideFloatW(c *ui.Context, v *wsView, st *sideState) float32 {
+	w, _ := c.Size()
+	return max(sidePanelW, min(s.sideOwn(c, v, st), w-24))
+}
+
+// sideOwn is the column's width before the page is consulted: its own, grown
+// for the tree while a tab stands beside it.
+func (s *Shell) sideOwn(c *ui.Context, v *wsView, st *sideState) float32 {
 	col := st.width
 	if col == 0 {
 		col = sidePanelW
 	}
-	if st.treeOn && s.previewOf(v) != nil {
+	if st.treeOn && st.front() != nil {
 		tree := st.treeW
 		if tree == 0 {
 			tree = sideTreeW
 		}
 		col = max(col, tree+260)
 	}
-	col = max(sidePanelW, min(col, sideColMax))
-	room := w - 2*gutter - sideW - gutter
-	return max(sidePanelW, min(col, room-sideConv))
+	return max(sidePanelW, min(col, sideColMax))
 }
 
 // sideContent is the column: its strip of tabs over the tab in front, or
@@ -815,52 +868,19 @@ func (s *Shell) newBrowserTab(v *wsView) {
 	s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser(page)})
 }
 
-// sideEmpty is the column with nothing open: what can be opened here.
-func (s *Shell) sideEmpty(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	t := c.Theme()
-	ui.Column(c).Key("side-empty").Grow(1).MinHeight(0).Padding(24, 16).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Column(c).Gap(12).AlignItems(ui.Center).MaxWidth(280).Children(func() {
-			ui.Icon(c, icPanel).Size(24, 24).TextColor(pal.subtle)
-			ui.Text(c, "右栏里还没有打开的东西").FontSize(13).FontWeight(600).TextAlign(ui.Center)
-			ui.Text(c, "点左边文件夹按钮打开文件树，或在下面开一个").FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).LineHeight(1.45)
-			ui.Row(c).Gap(8).Children(func() {
-				if smallButton(c, btnPrimary, "打开文件").Clicked() {
-					s.sideOf(v).treeOn = true
-				}
-				if smallButton(c, btnSecondary, "改动").Clicked() {
-					s.openKind(v, tk, tabChanges)
-				}
-				if smallButton(c, btnSecondary, "浏览器").Clicked() {
-					s.openKind(v, tk, tabBrowser)
-				}
-			})
-		})
-	})
-}
-
-// sideBody is the tab in front, with the tree beside it while it is on.
+// sideBody is the tab in front, with the tree beside it while it is on; with
+// no tab in front the tree has the column to itself. With neither, the
+// column has nothing to lay out.
 func (s *Shell) sideBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
-	body := func() {
-		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-			if t := st.front(); t != nil {
-				s.tabBody(c, pal, v, tk, st, *t)
-				return
-			}
-			s.sideEmpty(c, pal, v, tk)
-		})
-	}
-	if !st.treeOn {
-		body()
+	front := st.front()
+	if front == nil && !st.treeOn {
 		return
 	}
 	dir := v.ws.Dir
 	if tk != nil {
 		dir = taskDir(v, tk)
 	}
-	if st.treeW == 0 {
-		st.treeW = sideTreeW
-	}
-	ui.Split(c, &st.treeW, func() {
+	tree := func() {
 		ui.Column(c).Key("side-tree").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
 			if iconButton(c, pal, icClose, "关闭文件树", false).Size(24, 24).Clicked() {
 				st.treeOn = false
@@ -869,7 +889,25 @@ func (s *Shell) sideBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 				ui.Column(c).Padding(4).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
 			})
 		})
-	}, body).Grow(1).MinHeight(0)
+	}
+	body := func() {
+		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+			s.tabBody(c, pal, v, tk, st, *front)
+		})
+	}
+	// The tree stands alone: there is no empty state to squeeze in beside it.
+	if front == nil || !st.treeOn {
+		if front == nil {
+			tree()
+			return
+		}
+		body()
+		return
+	}
+	if st.treeW == 0 {
+		st.treeW = sideTreeW
+	}
+	ui.Split(c, &st.treeW, tree, body).Grow(1).MinHeight(0)
 }
 
 // tabBody is one tab's content.
