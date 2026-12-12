@@ -392,11 +392,9 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 			t.Errorf("the opened pull request does not show %q; texts: %v", want, tt.Texts())
 		}
 	}
-	// 改动 is a tab of its own, with the way into the tree.
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("the column has no 改动 tab: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	// 改动 is a tab of its own, with the way into the tree. The column is
+	// folded with nothing in it: its ＋ menu opens it.
+	railOpen(t, tt, "改动")
 	if !tt.HasText("浏览全部文件") {
 		t.Fatalf("the 改动 panel has no way into the tree; texts: %v", tt.Texts())
 	}

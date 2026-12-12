@@ -59,8 +59,9 @@ func TestSideColumnWidensWindow(t *testing.T) {
 	if c := got(); len(c) != 0 {
 		t.Fatalf("folding a column the window did not widen for resized it: %v", c)
 	}
+	// A column with nothing in it stays folded: the tree is what it opens on.
 	s.mu.Lock()
-	a.side.folded = false
+	a.side.folded, a.side.treeOn = false, true
 	s.mu.Unlock()
 	settle()
 	want := int(sidePanelW + 5)

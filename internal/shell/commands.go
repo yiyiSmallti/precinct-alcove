@@ -288,7 +288,7 @@ func (s *Shell) commands() []command {
 				if s.sideShown(v) {
 					st.hide()
 				} else {
-					st.folded, st.float = false, true
+					s.sideAsk(v)
 				}
 				s.sideChanged(v, was)
 			}

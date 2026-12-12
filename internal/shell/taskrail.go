@@ -218,7 +218,7 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if s.canShowChanges(v, tk) {
 		s.allChangesRow(c, pal, v, tk, ch)
 	}
-	railLink(c, pal, "浏览全部文件", func() { s.sideOf(v).treeOn = true })
+	railLink(c, pal, "浏览全部文件", func() { s.sideAsk(v) })
 }
 
 // changeRows is the 改动 area's list of rows, as the desktop client's
