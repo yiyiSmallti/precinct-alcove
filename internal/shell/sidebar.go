@@ -89,7 +89,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		s.indexRow(c, pal)
 		ui.Box(c).Height(4)
 		// 看板 holds what waits on the user too: its count is 待处理's.
-		n := s.inboxCount()
+		n := s.waitingTotal()
 		if hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
 			ic := ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 			if n > 0 {
@@ -282,7 +282,10 @@ func (s *Shell) underPlugins() bool {
 // indexRow is Index herself, first of the bots: her picture, what she is
 // doing, and when she last answered; a click opens her conversation.
 func (s *Shell) indexRow(c *ui.Context, pal *palette) {
-	running, waiting := s.indexWork()
+	// How many things wait on the user is waitingTotal's number, the same
+	// one 看板's badge and 待处理's title show.
+	running, _ := s.indexWork()
+	waiting := s.waitingTotal()
 	page := s.indexPage()
 	r := ui.Row(c).Key("index-card").Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
 	switch {

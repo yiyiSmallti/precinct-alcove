@@ -480,7 +480,7 @@ func (s *Shell) inboxSlip() any {
 func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	items := s.inboxEntries()
-	n := len(items)
+	n := s.waitingTotal()
 	topBar(c, pal, func() {
 		ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, "待处理").FontSize(14).Bold()
