@@ -80,6 +80,8 @@ func (s *Shell) runtimeTitle(kind string) string {
 	switch kind {
 	case alrt.KindIndex:
 		return "Index"
+	case "dsh":
+		return "内置执行者"
 	case "pi":
 		return "Pi"
 	case "codex":
@@ -230,9 +232,9 @@ func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
 	if len(list) > 0 {
 		summary = fmt.Sprintf("%d 个运行中", len(list))
 	}
-	s.collapsibleGroup(c, pal, "agents:running", "运行中的运行时", summary, false, func() {
+	s.collapsibleGroup(c, pal, "agents:running", "正在运行的执行者", summary, false, func() {
 		if len(list) == 0 {
-			ui.Text(c, "没有运行中的运行时").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+			ui.Text(c, "现在没有在跑的执行者").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		} else {
 			for _, info := range list {
 				s.runtimeRow(c, pal, info)

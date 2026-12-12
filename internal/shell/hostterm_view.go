@@ -296,13 +296,22 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			tag(c, pal, fmt.Sprintf("PR #%d", n))
 		}
 	}, func() {
+		if meta != nil && termsess.Rich(meta.Program) {
+			termViewSwitch(c, pal, true, func(toTerminal bool) {
+				if !toTerminal {
+					tk.hostScreenOn = false
+				}
+			})
+		}
+		s.switchAgentButton(c, pal, v, tk)
 		if meta != nil && meta.Exited && button(c, btnSecondary, "继续").Clicked() {
 			s.resumeHostTerminal(v, tk)
 		}
-		if meta != nil && termsess.Rich(meta.Program) && button(c, btnSecondary, "回到对话").Clicked() {
-			tk.hostScreenOn = false
-		}
 		s.sideToggleButton(c, pal, v)
+		more := iconButton(c, pal, icMore, "更多", false)
+		more.PopoverMenuButton(func(mn *ui.Menu) {
+			s.switchMenu(mn, v, tk)
+		})
 	})
 	s.sideColumn(c, pal, v, tk, func() {
 		switch {

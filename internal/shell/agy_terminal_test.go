@@ -45,4 +45,18 @@ func TestAgyTermViewAndConvertBlocked(t *testing.T) {
 	if got := s.convertBlocked(&wsView{}, tk); got != "-" {
 		t.Fatalf("convertBlocked(agy) = %q, want -", got)
 	}
+	if got := s.switchBlocked(tk); got != "" {
+		t.Fatalf("switchBlocked(local agy) = %q, want empty", got)
+	}
+	// Resident host mode (isRemote && showsHost) must also allow switching agents.
+	s.hostID = "host-local"
+	s.remote.activeID = "host-local"
+	if got := s.switchBlocked(tk); got != "" {
+		t.Fatalf("switchBlocked(host agy) = %q, want empty", got)
+	}
+	// Another remote device (not resident host) stays hidden.
+	s.remote.activeID = "other-device"
+	if got := s.switchBlocked(tk); got != "-" {
+		t.Fatalf("switchBlocked(other remote) = %q, want -", got)
+	}
 }

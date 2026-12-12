@@ -300,15 +300,18 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 		}
 		return n
 	}
-	before := countOf("总结 README")
+	// A task that finished is the one that folds under 完成; one with no
+	// transcript at all (the demo's 总结 README) never started, and now has
+	// a group of its own.
+	before := countOf("把会议纪要整理成待办清单")
 	if before < 2 {
-		t.Fatalf("expected 总结 README in both sidebar and task list, got %d", before)
+		t.Fatalf("expected the finished task in both sidebar and task list, got %d", before)
 	}
 	if err := tt.Click("完成"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if after := countOf("总结 README"); after != before-1 {
+	if after := countOf("把会议纪要整理成待办清单"); after != before-1 {
 		t.Fatalf("expected completed task hidden from list after folding 完成 (before=%d, after=%d)", before, after)
 	}
 }

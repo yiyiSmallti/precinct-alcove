@@ -72,6 +72,9 @@ func (t turnShape) didNothing() bool {
 	if reply == "" {
 		return true
 	}
+	if strings.HasSuffix(reply, "?") || strings.HasSuffix(reply, "？") {
+		return false
+	}
 	if utf8.RuneCountInString(reply) <= shortReply {
 		return true
 	}
@@ -129,14 +132,30 @@ func lastTurn(sess *events.Session) turnShape {
 	return shape
 }
 
+// nonRequests are greetings, acknowledgements and pings that ask for a
+// conversational reply rather than tool work.
+var nonRequests = map[string]bool{
+	"你好": true, "您好": true, "哈喽": true, "嗨": true, "在吗": true,
+	"早上好": true, "上午好": true, "中午好": true, "下午好": true, "晚上好": true, "晚安": true,
+	"谢谢": true, "多谢": true, "感谢": true, "好的": true, "好": true, "行": true,
+	"嗯": true, "明白": true, "收到": true, "了解": true, "没问题": true, "测试": true,
+	"hi": true, "hello": true, "hey": true, "yo": true, "ping": true, "test": true,
+	"ok": true, "okay": true, "thanks": true, "thank you": true, "thx": true, "ty": true,
+	"good morning": true, "good afternoon": true, "good evening": true, "gm": true,
+}
+
 // isRequest reports whether a user message asks for work rather than asks a
-// question: a question is answered by words, and needs no tool.
+// question or sends a greeting: those are answered by words and need no tool.
 func isRequest(text string) bool {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return false
 	}
-	return !strings.HasSuffix(text, "?") && !strings.HasSuffix(text, "？")
+	if strings.HasSuffix(text, "?") || strings.HasSuffix(text, "？") {
+		return false
+	}
+	plain := strings.ToLower(strings.TrimSpace(strings.TrimRight(text, "!！.。~～,，")))
+	return !nonRequests[plain]
 }
 
 // idled reports whether the session's last turn did nothing, so that the task
@@ -154,6 +173,17 @@ func idled(sess *events.Session) bool {
 // beside it where the task is listed.
 func (s *Shell) readOnly(tk *taskView) bool {
 	return tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
+}
+
+// stoppedByUser reports whether a turn's notice says the user stopped it
+// themselves: that task says 你停下了这一轮 with 继续 under it, rather than
+// what its executor is missing.
+func stoppedByUser(e *events.Entry) bool {
+	if e == nil || e.Kind != events.Notice {
+		return false
+	}
+	head, _ := noticeParts(e.Text)
+	return head == "你停下了这一轮"
 }
 
 // statusOf is a built-in task's status, most pressing first: waiting on

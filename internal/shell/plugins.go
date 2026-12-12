@@ -1019,7 +1019,7 @@ func (s *Shell) pluginNav() []navItem {
 			}
 		}
 		if hasCap(r, "inbox") && !toInbox && s.avatars[r.Name] == nil && r.Name != s.assistantPlugin() {
-			out = append(out, navItem{page: pageInbox + r.Name, title: displayName(r.Name), icon: icChat})
+			out = append(out, navItem{page: pageInbox + r.Name, title: s.pluginTitle(r.Name), icon: icChat})
 		}
 	}
 	return out

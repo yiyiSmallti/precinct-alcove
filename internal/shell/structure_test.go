@@ -320,7 +320,7 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	v2.tasks["chat-ro"].session.Context = limit2 / 2
 	s2.mu.Unlock()
 	tt2.Frame()
-	if !tt2.HasText("只读") {
+	if !tt2.HasText("执行环境已经不在了") {
 		t.Fatalf("the task is not read-only; texts: %v", tt2.Texts())
 	}
 	box2, okBox2 := tt2.Find("消息")
