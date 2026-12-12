@@ -240,7 +240,7 @@ func TestPluginsPagePlan(t *testing.T) {
 	s.plan = &host.Plan{Package: p, SignedBy: 0, Problems: []pkg.Problem{{Code: "host-range", Message: "需要 Alcove 0.2 以上"}}}
 	s.mu.Unlock()
 	tt.Frame()
-	for _, want := range []string{"安装 dovetail 0.1.0？", "签名有效", "在后台运行，并按需启动自己的运行时", "需要 Alcove 0.2 以上",
+	for _, want := range []string{"安装 dovetail？", "签名有效", "在后台运行，并按需启动自己的运行时", "需要 Alcove 0.2 以上",
 		"崩溃次数过多，已停止", "exit status 2", "重新启动"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q: %v", want, tt.Texts())

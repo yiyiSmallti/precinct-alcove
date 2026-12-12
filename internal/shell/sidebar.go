@@ -82,7 +82,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 
 // sidebar is the left pane: Index, 看板 (with what waits on the user),
 // 自动化 and a row of the bots, then the tasks under the project each
-// belongs to, the ones outside a project under 无文件夹; the device it runs on at
+// belongs to, the ones outside a project under 默认文件夹; the device it runs on at
 // the foot. The pages one goes to now and then are on the rail.
 func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	t := c.Theme()
@@ -135,7 +135,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 const sideTasksShown = 6
 
 // projectSection is the tasks, under the project each belongs to; those
-// outside a project under 无文件夹. A project's head folds it and starts a
+// outside a project under 默认文件夹. A project's head folds it and starts a
 // task in it.
 func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
@@ -149,7 +149,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		s.wsGroup(c, pal, w.ID, w.Name, icFolder)
 	}
 	if s.scratchID != "" {
-		s.wsGroup(c, pal, s.scratchID, "无文件夹", icChat)
+		s.wsGroup(c, pal, s.scratchID, scratchName, icChat)
 	}
 }
 
@@ -291,8 +291,8 @@ func (s *Shell) underPlugins() bool {
 // indexRow is Index herself, first of the bots: her picture, what she is
 // doing, and when she last answered; a click opens her conversation.
 func (s *Shell) indexRow(c *ui.Context, pal *palette) {
-	// How many things wait on the user is waitingTotal's number, the same
-	// one 看板's badge and 待处理's title show.
+	// How many things wait on the user is said once, on 看板's badge below:
+	// her line says what she is doing, not the count again.
 	running, _ := s.indexWork()
 	waiting := s.waitingTotal()
 	page := s.indexPage()
@@ -308,7 +308,6 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.agentName()).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
-				countTag(c, pal.waiting, waiting)
 				ui.Spacer(c)
 				if at, ok := s.indexLastReply(); ok && at.After(startOfDay(time.Now())) {
 					ui.Text(c, at.Local().Format("15:04")).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
@@ -326,7 +325,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 func indexState(running, waiting int) string {
 	switch {
 	case waiting > 0:
-		return fmt.Sprintf("有 %d 件事等你", waiting)
+		return "有事情等你"
 	case running > 0:
 		return fmt.Sprintf("在忙 · %d 个任务", running)
 	}

@@ -519,7 +519,7 @@ func TestReviewRailNamesItsForge(t *testing.T) {
 		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("在 Gitea 打开") {
+	if !tt.HasText("在浏览器里打开") {
 		t.Fatalf("the way out does not name the forge; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("刷新") {

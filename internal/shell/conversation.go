@@ -240,12 +240,12 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				if sess.Running() && !tk.stopping {
 					onStop = func() { s.stop(v, tk) }
 				}
-				placeholder := "补充要求或继续追问，输入 / 看命令和技能…"
+				placeholder := "追问，或输入 / 看命令"
 				if tk.meta.RuntimeKind() == "dsh" {
-					placeholder = "补充要求或继续追问…"
+					placeholder = "追问…"
 				}
 				if running && !held {
-					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "任务进行中，回车排队；排队里点「插入」马上交给它…", 1, false,
+					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "进行中，回车排队", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
 						func(text string) { s.sendImmediately(v, tk, text) },
 						onStop)
@@ -588,12 +588,14 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			// bot sets it, not on these, so only 交给 stays: it is the way
 			// back to Index.
 			s.addToMessage(c, pal, v, tk, input)
+			// 执行者 then 权限, in that order on every page that shows them:
+			// the model and the context follow at the right of the foot.
 			s.executorChip(c, pal, v, tk, fit)
 			if _, toBot := s.draftBot(v); tk != nil || !toBot {
-				s.worktreeMark(c, pal, v)
 				if s.showsPermission(v, tk) {
 					s.permissionChip(c, pal, v, tk, fit)
 				}
+				s.worktreeMark(c, pal, v)
 			}
 		},
 		trail: func(fit composerFit) {
@@ -970,10 +972,13 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
 			}
 			if failed > 0 {
-				// design-value: 圆点: 半径是边长的一半
-				ui.Box(c).Size(5, 5).Radius(2.5).Background(t.Danger).Shrink(0)
+				ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger).Shrink(0)
 			}
-			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ink := t.TextMuted
+			if failed > 0 {
+				ink = inkOn(t, t.Danger, pal.content)
+			}
+			ui.Text(c, label).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		if row.Clicked() {
 			tk.open[key] = !open
@@ -1161,7 +1166,7 @@ func (s *Shell) idleTurnLine(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes) {
 	ui.Column(c).Key("steps").Padding(0, 4, 2, 0).Children(func() {
 		ui.Column(c).Gap(1).Padding(2, 0, 2, 12).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-			for _, e := range steps {
+			for _, e := range failedFirst(steps) {
 				e := e
 				switch e.Kind {
 				case events.Reasoning:
@@ -1174,6 +1179,33 @@ func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 		})
 	})
+}
+
+// failedFirst puts the steps that failed at the top of their group, in the
+// order they failed, and the rest after them as they came: the group is open
+// because something failed, so that is what the reader sees first.
+func failedFirst(steps []*events.Entry) []*events.Entry {
+	failed := 0
+	for _, e := range steps {
+		if e.IsError {
+			failed++
+		}
+	}
+	if failed == 0 || failed == len(steps) {
+		return steps
+	}
+	out := make([]*events.Entry, 0, len(steps))
+	for _, e := range steps {
+		if e.IsError {
+			out = append(out, e)
+		}
+	}
+	for _, e := range steps {
+		if !e.IsError {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // stepRow is one tool call of a turn's work in a word: what the call says
@@ -1198,17 +1230,12 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	if s.App != nil && mono && strings.HasPrefix(brief, filepath.Join(s.App.Layout.Root, "attachments")+string(filepath.Separator)) {
 		brief, mono = "附件 "+filepath.Base(brief), false
 	}
-	// A command shows itself in full on the line, after what the call says
-	// it does: each step says what it ran without being opened.
-	cmd := ""
+	// The line says what the call does, in words; the command itself, its
+	// paths and what it printed are behind the click.
 	if toolVerb(e.ToolName) == "运行命令" {
 		full := oneLine(firstString(e.Args, "command", "cmd"))
-		switch {
-		case full == "":
-		case mono:
+		if mono && full != "" {
 			brief = full // no description: the whole command, not its head
-		case full != brief:
-			cmd = full
 		}
 	}
 	row := ui.Row(c).Key(key).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade)
@@ -1229,17 +1256,15 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		if e.Busy() {
 			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
 		}
-		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").MinWidth(0)
-		if cmd == "" {
-			txt.Grow(1)
-		} else {
-			txt.Shrink(0).MaxWidth(260)
-		}
+		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if mono {
 			txt.Font(pal.mono).FontSize(12)
 		}
-		if cmd != "" {
-			ui.Text(c, cmd).Font(pal.mono).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(cmd)
+		// What the step touched, at the right of its own line: the file's
+		// type, and the lines it gained and lost. The row says all of it, so
+		// the diff under it goes straight to the lines.
+		if mono && toolVerb(e.ToolName) != "运行命令" {
+			fileTypeTag(c, pal, brief)
 		}
 		if st, ok := ch.steps[e.Key]; ok && !e.Streaming {
 			changeStat(c, pal, pal.content, st.added, st.removed)
@@ -1533,15 +1558,15 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 				// it printed, the two things worth seeing.
 				ui.Text(c, exitWord(e.Result)).FontSize(11.5).TextColor(t.Danger).SingleLine()
 			}
-			terminal(c, pal, str("command", "cmd"), out)
+			terminal(c, pal, shortHomePaths(shortDir(str("command", "cmd"))), out)
 		case verb == "修改文件" && complete:
 			path := argPath(e.Args)
 			key := "diff:" + e.Key
-			// The head of a diff names the file, so the step's own line is
-			// not said again beside it.
+			// The step's own row names the file and says what changed in it,
+			// so the diff goes straight to its lines.
 			switch edits, _ := args["edits"].([]any); {
 			case str("old_string", "new_string") != "":
-				s.diffOfText(c, pal, v, tk, dir, path, key, str("old_string"), str("new_string"))
+				s.diffOfText(c, pal, v, tk, dir, path, key, str("old_string"), str("new_string"), true)
 			case len(edits) > 0:
 				for i, ed := range edits {
 					m, _ := ed.(map[string]any)
@@ -1552,11 +1577,11 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 						p = "" // one head names the file, for every edit of it
 					}
 					ui.Column(c).Key(i).Children(func() {
-						s.diffOfText(c, pal, v, tk, dir, p, fmt.Sprintf("%s:%d", key, i), old, new)
+						s.diffOfText(c, pal, v, tk, dir, p, fmt.Sprintf("%s:%d", key, i), old, new, true)
 					})
 				}
 			case str("patch", "input", "diff") != "":
-				s.diffOfPatch(c, pal, v, tk, dir, path, key, str("patch", "input", "diff"))
+				s.diffOfPatch(c, pal, v, tk, dir, path, key, str("patch", "input", "diff"), true)
 			default:
 				s.pathLine(c, pal, v, dir, path)
 				codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)

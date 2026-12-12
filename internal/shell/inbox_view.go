@@ -476,15 +476,15 @@ func (s *Shell) inboxSlip() any {
 	return nil
 }
 
-// waitingView is 待处理.
+// waitingView is 看板's 待处理 view.
 func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	items := s.inboxEntries()
 	n := s.waitingTotal()
 	topBar(c, pal, func() {
 		ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "待处理").FontSize(14).Bold()
-		ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
+		s.boardTabs(c, pal)
 		ui.Spacer(c)
 	})
 	if n == 0 {
@@ -525,26 +525,11 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 // carry a number.
 func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
 	t := c.Theme()
-	count := func(group string) int {
-		if group == "" {
-			return len(items)
-		}
-		n := 0
-		for _, e := range items {
-			if e.kind.group() == group {
-				n++
-			}
-		}
-		return n
-	}
 	ui.Row(c).Padding(8, 8, 8).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		for _, f := range []struct{ key, label string }{
 			{"", "全部"}, {"approval", "审批"}, {"question", "提问"}, {"fail", "失败"},
 		} {
 			label := f.label
-			if n := count(f.key); n > 0 && f.key != "" {
-				label = fmt.Sprintf("%s %d", f.label, n)
-			}
 			chip := chipButton(c, pal, "ib:"+f.key, label, s.inboxFilter == f.key)
 			chip.Children(func() { ui.Text(c, label).FontSize(12).TextColor(t.TextMuted) })
 			if chip.Clicked() {

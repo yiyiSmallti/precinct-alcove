@@ -40,6 +40,11 @@ const (
 	pageWS       = "ws:"
 )
 
+// scratchName is what the window calls the workspace of tasks outside a
+// project: one name everywhere (the sidebar's group, the home page, the
+// command palette), never 最近会话 or 无文件夹 as well.
+const scratchName = "默认文件夹"
+
 // Shell is the window's state and Alcove's UI services (approval answerer,
 // sidecar UI sink, inbox).
 //
@@ -373,13 +378,13 @@ func (s *Shell) Load() {
 	s.post(func() {
 		s.preparing = false
 		if err != nil {
-			s.notice = "无法准备最近会话的文件夹：" + describe(err)
+			s.notice = "无法准备默认文件夹：" + describe(err)
 		}
 		s.openFirst()
 	})
 }
 
-// openFirst shows 最近会话 (else the first workspace), or the model
+// openFirst shows 默认文件夹 (else the first workspace), or the model
 // settings when there is none and none is being prepared. It keeps a page
 // the user has gone to.
 func (s *Shell) openFirst() {
