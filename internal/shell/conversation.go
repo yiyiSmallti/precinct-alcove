@@ -1241,6 +1241,12 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		if cmd != "" {
 			ui.Text(c, cmd).Font(pal.mono).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(cmd)
 		}
+		// What the step touched, at the right of its own line: the file's
+		// type, and the lines it gained and lost. The row says all of it, so
+		// the diff under it goes straight to the lines.
+		if mono && toolVerb(e.ToolName) != "运行命令" {
+			fileTypeTag(c, pal, brief)
+		}
 		if st, ok := ch.steps[e.Key]; ok && !e.Streaming {
 			changeStat(c, pal, pal.content, st.added, st.removed)
 		}
@@ -1537,11 +1543,11 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		case verb == "修改文件" && complete:
 			path := argPath(e.Args)
 			key := "diff:" + e.Key
-			// The head of a diff names the file, so the step's own line is
-			// not said again beside it.
+			// The step's own row names the file and says what changed in it,
+			// so the diff goes straight to its lines.
 			switch edits, _ := args["edits"].([]any); {
 			case str("old_string", "new_string") != "":
-				s.diffOfText(c, pal, v, tk, dir, path, key, str("old_string"), str("new_string"))
+				s.diffOfText(c, pal, v, tk, dir, path, key, str("old_string"), str("new_string"), true)
 			case len(edits) > 0:
 				for i, ed := range edits {
 					m, _ := ed.(map[string]any)
@@ -1552,11 +1558,11 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 						p = "" // one head names the file, for every edit of it
 					}
 					ui.Column(c).Key(i).Children(func() {
-						s.diffOfText(c, pal, v, tk, dir, p, fmt.Sprintf("%s:%d", key, i), old, new)
+						s.diffOfText(c, pal, v, tk, dir, p, fmt.Sprintf("%s:%d", key, i), old, new, true)
 					})
 				}
 			case str("patch", "input", "diff") != "":
-				s.diffOfPatch(c, pal, v, tk, dir, path, key, str("patch", "input", "diff"))
+				s.diffOfPatch(c, pal, v, tk, dir, path, key, str("patch", "input", "diff"), true)
 			default:
 				s.pathLine(c, pal, v, dir, path)
 				codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)
