@@ -219,7 +219,11 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 		} else if button(c, btnSecondary, "管理模型").Clicked() {
 			s.openPick(cr)
 		}
-		if removalButton(c, "删除").Clicked() {
+		label := "删除"
+		if s.danger.waiting("cred:" + cr.ID) {
+			label = "确认删除"
+		}
+		if removalButton(c, label).Clicked() && s.danger.press("cred:"+cr.ID) {
 			s.removeCredential(cr.ID)
 		}
 	})

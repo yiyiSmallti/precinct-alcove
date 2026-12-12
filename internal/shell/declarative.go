@@ -32,6 +32,22 @@ type settingsPage struct {
 	Layout string `json:"layout"`
 }
 
+// hasSave reports whether the page draws its own 保存 at the foot: that is
+// the page's one main action, so its sections keep to 次要.
+func (p settingsPage) hasSave() bool {
+	if p.Submit != nil && !*p.Submit {
+		return false
+	}
+	for _, sec := range p.Sections {
+		for _, fd := range sec.Fields {
+			if fd.Type != "button" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type settingsSection struct {
 	Title       string          `json:"title"`
 	Caption     string          `json:"caption"` // card: short facts under the title
@@ -140,6 +156,12 @@ type settingsForm struct {
 	busy   bool
 	status string
 	err    string
+	// mainUsed is set once this frame has drawn the page's one 主要 button:
+	// the first button that asks for it, and no other.
+	mainUsed bool
+	// confirm is the dangerous button whose second press does it. The first
+	// press only asks, in its own words.
+	confirm string
 }
 
 type fieldValue struct {

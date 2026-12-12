@@ -70,7 +70,7 @@ func (s *Shell) usageHead(c *ui.Context, pal *palette, rep app.UsageReport) {
 	num := func(label, value, sub string) {
 		ui.Column(c).Gap(2).Children(func() {
 			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted)
-			ui.Text(c, value).FontSize(22).FontWeight(600).Font(pal.display).FontFeatures("tnum")
+			ui.Text(c, value).FontSize(22).FontWeight(600).FontFeatures("tnum")
 			ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 		})
 	}

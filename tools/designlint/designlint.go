@@ -28,6 +28,7 @@ const (
 	RuleSpacing  = "design-spacing"
 	RuleRadius   = "design-radius"
 	RuleFontSize = "type-scale"
+	RuleSymbol   = "ui-symbol"
 	RuleReason   = "design-value-reason"
 	RuleStale    = "design-value-stale"
 
@@ -289,6 +290,27 @@ func checkFile(path, base string) ([]Finding, error) {
 					}
 				}
 			}
+		case *ast.BasicLit:
+			if node.Kind != token.STRING {
+				return true
+			}
+			v, err := strconv.Unquote(node.Value)
+			if err != nil {
+				return true
+			}
+			line := fset.Position(node.Pos()).Line
+			if suppressed(line) {
+				return true
+			}
+			for _, r := range v {
+				name := uiSymbol(r)
+				if name == "" {
+					continue
+				}
+				add(Finding{File: base, Line: line, Rule: RuleSymbol, Value: fmt.Sprintf("%q", r), Text: trimLine(line),
+					Suggestion: name + ": draw an ic* icon with ui.Icon, or say it in words"})
+				break
+			}
 		case *ast.CompositeLit:
 			if colorTokenFiles[base] {
 				return true
@@ -321,6 +343,32 @@ func checkFile(path, base string) ([]Finding, error) {
 		return true
 	})
 	return findings, nil
+}
+
+// uiSymbol names the character r is when the window must not spell it out:
+// emoji, check marks and crosses, and the geometric shapes that stand in for
+// an icon. The window speaks one icon language (the ic* set in icons.go), so
+// a string that carries one of these draws a symbol in another hand, in the
+// text's own color and size. Everything else, arrows in prose and the ⌘ ⇧ ↵
+// of a shortcut included, is text and reads as text.
+func uiSymbol(r rune) string {
+	switch {
+	case r >= 0x1F000 && r <= 0x1FAFF:
+		return "an emoji"
+	case r == 0x231A || r == 0x231B || (r >= 0x23E9 && r <= 0x23FA):
+		return "a clock or media emoji"
+	case r >= 0x25A0 && r <= 0x25FF:
+		return "a geometric shape standing in for an icon"
+	case r >= 0x2600 && r <= 0x27BF:
+		return "an emoji, a check mark or a cross"
+	case r >= 0x2B00 && r <= 0x2BFF:
+		return "an emoji"
+	case r == 0x2197 || r == 0x2198:
+		return "an arrow standing in for an icon"
+	case r == 0xFE0F || r == 0x200D:
+		return "an emoji's joiner"
+	}
+	return ""
 }
 
 // isCommentOnlyLine reports whether a trimmed source line begins with a

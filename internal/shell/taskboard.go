@@ -263,52 +263,73 @@ func (r taskRow) botKey() string {
 	return r.botName
 }
 
-// taskStateFilters are the state filter's chips, each with its count.
+// taskStateFilters are the state filter: one segmented control, each
+// choice saying how much it holds. A kind nothing is filed under keeps no
+// segment, so the control is choices and not placeholders.
 func (s *Shell) taskStateFilters(c *ui.Context, pal *palette, rows []taskRow) {
-	for _, d := range []struct{ key, label string }{
+	type filter struct {
+		key, label string
+	}
+	all := []filter{
 		{"", "全部"}, {"run", "进行中"}, {"wait", "等你"}, {"stuck", "卡住"}, {"stopped", "已停止"}, {"new", "未开始"}, {"done", "完成"}, {panelFilterTerminal, "终端会话"},
-	} {
-		d := d
+	}
+	count := func(key string) int {
 		n := 0
 		for _, r := range rows {
 			switch {
-			case d.key == "":
+			case key == "":
 				n++
-			case d.key == panelFilterTerminal:
+			case key == panelFilterTerminal:
 				if r.term {
 					n++
 				}
-			case taskGroups[r.group].key == d.key:
+			case taskGroups[r.group].key == key:
 				n++
 			}
 		}
-		chip := chipButton(c, pal, "ts:"+d.key, "筛选 "+d.label, s.panelFilter == d.key)
-		chip.Children(func() { ui.Text(c, fmt.Sprintf("%s %d", d.label, n)).FontSize(12).FontFeatures("tnum") })
-		if chip.Clicked() {
-			s.panelFilter = d.key
-		}
+		return n
 	}
+	segmentTrack(c, pal, "ts", func() {
+		for _, d := range all {
+			d := d
+			n := count(d.key)
+			if d.key != "" && n == 0 && s.panelFilter != d.key {
+				continue
+			}
+			// The count sits inside the choice's words, so a segment's
+			// width already tells how much is under it.
+			if segment(c, pal, "ts:"+d.key, "筛选 "+d.label, fmt.Sprintf("%s %d", d.label, n), s.panelFilter == d.key) {
+				s.panelFilter = d.key
+			}
+		}
+	})
 }
 
-// botFilters are the bots' chips, each a filter; clicking one narrows the
-// list to its work, clicking it again lets go.
-func (s *Shell) botFilters(c *ui.Context, pal *palette) {
-	for _, ct := range s.bots.contacts {
-		ct := ct
-		on := s.botFilter == ct.Name
-		chip := chipButton(c, pal, "bf:"+ct.ID, "按 "+ct.Name+" 筛选", on)
-		chip.Children(func() {
-			s.botFace(c, ct, 16)
-			ui.Text(c, ct.Name).FontSize(12).SingleLine()
-		})
-		if chip.Clicked() {
-			if on {
-				s.botFilter = ""
-			} else {
+// botFilterMenu is the bots' filter as one dropdown: the chips wrapped onto
+// a second line and pushed the search field along.
+func (s *Shell) botFilterMenu(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	text := "全部执行者"
+	if s.botFilter != "" {
+		text = "只看 " + s.botFilter
+	}
+	b := chipButton(c, pal, "bf", "按执行者筛选", s.botFilter != "")
+	b.Height(btnS.h + 4)
+	b.Children(func() {
+		ui.Text(c, text).FontSize(12).TextColor(t.Text).SingleLine()
+		ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+	})
+	b.PopoverMenuButton(func(m *ui.Menu) {
+		if m.Item("全部执行者").Radio(s.botFilter == "").Chosen() {
+			s.botFilter = ""
+		}
+		for _, ct := range s.bots.contacts {
+			ct := ct
+			if m.Item("只看 " + ct.Name).Radio(s.botFilter == ct.Name).Chosen() {
 				s.botFilter = ct.Name
 			}
 		}
-	}
+	})
 }
 
 // taskSearchField is the head's search over the titles.
@@ -316,21 +337,18 @@ func taskSearchField(c *ui.Context, pal *palette, value *string) {
 	ui.SearchField(c, value).Width(200).Label("搜索编号或标题").Placeholder("搜索任务…")
 }
 
-// botHandMenu is the head's 交给 bot: the work goes to Index, who hands it
-// out, or a bot takes it straight. 新任务 itself stays the plain button the
-// sidebar had, so ⌘N and the tests' click land where they always did.
-func (s *Shell) botHandMenu(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	b := ui.Row(c).Key("bot-hand").Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("交给 bot").Transition(fade)
-	if b.Hovered() {
-		b.Background(pal.hover)
-	}
-	b.Children(func() {
-		ui.Text(c, "交给 bot").FontSize(12).TextColor(t.TextMuted)
-		ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-	})
-	b.PopoverMenuButton(func(mn *ui.Menu) {
-		if mn.Item("交给 Index，由她分派").Chosen() {
+// newEntryMenu is the head's one entry for new work. It used to be three:
+// 新任务, 交给 bot and the workspace's 「+」, which crowded the title bar and
+// said the same thing three ways. A task of the user's own, work handed to
+// a bot, and a terminal session on this workspace all start here.
+func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView) {
+	b := button(c, btnPrimary, "新建")
+	b.Tooltip(withKey("新建", "N"))
+	b.PopoverMenuButton(func(m *ui.Menu) {
+		if m.Item("新任务").Chosen() {
+			s.newTask(v.ws.ID)
+		}
+		if m.Item("交给 " + s.agentName() + "，由她分派").Chosen() {
 			s.newTaskHere()
 		}
 		for _, ct := range s.bots.contacts {
@@ -338,9 +356,16 @@ func (s *Shell) botHandMenu(c *ui.Context, pal *palette) {
 			if ct.ID == bots.IndexID {
 				continue
 			}
-			if mn.Item("交给 " + ct.Name).Chosen() {
+			if m.Item("交给 " + ct.Name).Chosen() {
 				s.openBot(ct)
 			}
+		}
+		// Terminal sessions start on this device, or on this computer's
+		// resident host the window shows; another device's workspace gets
+		// none from here.
+		if !s.isRemote() || s.showsHost() {
+			m.Separator()
+			s.newSessionMenu(m, v)
 		}
 	})
 }
@@ -462,7 +487,10 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 		})
 		ui.Row(c).Width(48).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if r.tokens > 0 {
-				ui.Text(c, tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				// 712K is the context this task took, not a count of
+				// anything the row names: the tooltip says so.
+				ui.Text(c, tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().
+					Tooltip("上下文 " + tokens(r.tokens) + " tokens")
 			}
 		})
 		if r.term {
@@ -576,7 +604,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		})
 		if r.tokens > 0 {
 			ui.Text(c, "·").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
-			ui.Text(c, tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, "上下文 "+tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0)
 		}
 		if r.updated != "" {
 			ui.Spacer(c)

@@ -242,6 +242,18 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 	})
 }
 
+// columnPage is pageColumn without the title: one column of a page's own
+// width, centered on the sheet, for a page whose head is in the title bar.
+// A page that used to hold its column to the left left the sheet empty at
+// its right, and at another width every page was a different measure.
+func columnPage(c *ui.Context, width float32, body func()) {
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(28, 40, 48).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(width).MaxWidthPercent(100).Gap(16).Children(body)
+		})
+	})
+}
+
 // cardHead is a card's title row: an icon, the title and what follows it.
 func cardHead(c *ui.Context, pal *palette, ic *ui.SVG, title string, trailing func()) {
 	t := c.Theme()

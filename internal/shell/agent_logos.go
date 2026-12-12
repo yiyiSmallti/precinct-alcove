@@ -45,8 +45,15 @@ var agentLogos = func() map[string]*ui.Bitmap {
 // agentMark draws agent id's logo, size wide and tall.
 func agentMark(c *ui.Context, id string, size float32) {
 	if logo := agentLogos[id]; logo != nil {
-		// White under it: some logos are drawn on a transparent ground.
-		ui.Row(c).Size(size, size).Shrink(0).Radius(size * 0.24).Clip().Background(white).Children(func() {
+		// A ground under it: some logos are drawn on transparent, and on the
+		// light sheet that ground is the paper's white. In the dark a white
+		// disc reads as a sticker in the sidebar, so the logo takes the
+		// surface's own wash instead.
+		ground := white
+		if c.Theme().Dark {
+			ground = c.Theme().Text.Alpha(0.1)
+		}
+		ui.Row(c).Size(size, size).Shrink(0).Radius(size * 0.24).Clip().Background(ground).Children(func() {
 			ui.Image(c, logo).Fit(ui.Cover).Size(size, size)
 		})
 		return

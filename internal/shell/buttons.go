@@ -74,16 +74,16 @@ func smallUsableButton(c *ui.Context, level btnLevel, label string, usable bool)
 	return pushButton(c, level, btnS, label, usable, tintNone)
 }
 
-// removalButton is a button that removes something, inside a row: the
-// ghost level, its words and its wash 朱砂 only under the pointer, so that
-// a list of rows stays quiet until you reach for one.
+// removalButton is a button that removes something, inside a row: the 危险
+// level, quiet in size (a 朱砂 wash, its edge and its words) so that what
+// removes is seen for what it is before it is pressed.
 func removalButton(c *ui.Context, label string) ui.Element {
-	return pushButton(c, btnGhost, btnS, label, true, tintDanger)
+	return pushButton(c, btnDanger, btnS, label, true, tintNone)
 }
 
 // removalButtonIf is removalButton, while it can be used.
 func removalButtonIf(c *ui.Context, label string, usable bool) ui.Element {
-	return pushButton(c, btnGhost, btnS, label, usable, tintDanger)
+	return pushButton(c, btnDanger, btnS, label, usable, tintNone)
 }
 
 // styledLevel is the level of a plugin schema's button style: "primary",
@@ -113,16 +113,45 @@ func cardButton(c *ui.Context, style, label string, usable bool) ui.Element {
 }
 
 // inlineButton is what a row or a card may show of a schema's styles: the
-// main action reads as 次要 there, and what removes reads as 幽灵, 朱砂
-// only under the pointer.
+// main action reads as 次要 there, because a place's one 主要 is above
+// them, and what removes keeps 危险's face.
 func inlineButton(c *ui.Context, sz btnSize, style, label string, usable bool) ui.Element {
 	if style == "danger" {
-		return pushButton(c, btnGhost, sz, label, usable, tintDanger)
+		return pushButton(c, btnDanger, sz, label, usable, tintNone)
 	}
 	return pushButton(c, btnSecondary, sz, label, usable, tintNone)
 }
 
+// dangerConfirm is which dangerous button, by key, waits for its second
+// press. One button asks at a time: pressing another closes the question.
+type dangerConfirm struct{ armed map[string]bool }
+
+// waiting reports whether key's button asked already.
+func (d *dangerConfirm) waiting(key string) bool { return d.armed[key] }
+
+// press counts a click on key's button and reports whether it was the one
+// that does it: the first press asks, the second acts.
+func (d *dangerConfirm) press(key string) bool {
+	if d.armed[key] {
+		delete(d.armed, key)
+		return true
+	}
+	d.armed = map[string]bool{key: true}
+	return false
+}
+
+// close drops any question a dangerous button is asking.
+func (d *dangerConfirm) close() { d.armed = nil }
+
 func pushButton(c *ui.Context, level btnLevel, sz btnSize, label string, usable bool, tint btnTint) ui.Element {
+	return pushButtonBody(c, level, sz, label, usable, tint, func() {
+		ui.Text(c, label).FontSize(sz.font).SingleLine()
+	})
+}
+
+// pushButtonBody is pushButton with what it shows: its words, and the icon
+// that stands beside them (a disclosure's chevron, a link's arrow).
+func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usable bool, tint btnTint, body func()) ui.Element {
 	t := c.Theme()
 	if !usable {
 		level = btnDisabled
@@ -166,8 +195,19 @@ func pushButton(c *ui.Context, level btnLevel, sz btnSize, label string, usable 
 		b.Border(1, edge)
 	}
 	b.TextColor(fg)
-	b.Children(func() {
-		ui.Text(c, label).FontSize(sz.font).SingleLine()
-	})
+	b.Children(body)
 	return b
+}
+
+// disclosureButton is a small 幽灵 button whose words carry a chevron: it
+// points down when what it names is open, and right when it is closed.
+func disclosureButton(c *ui.Context, label string, open bool) ui.Element {
+	rot := float32(-90)
+	if open {
+		rot = 0
+	}
+	return pushButtonBody(c, btnGhost, btnS, label, true, tintNone, func() {
+		ui.Text(c, label).FontSize(btnS.font).SingleLine()
+		ui.Icon(c, icChevron).Size(12, 12).Rotate(rot).TextColor(c.Theme().TextMuted).Shrink(0)
+	})
 }

@@ -157,6 +157,40 @@ func TestDesignLintOnScaleNumbersPass(t *testing.T) {
 	}
 }
 
+func TestDesignLintRejectsSymbolsDrawnAsText(t *testing.T) {
+	cases := map[string]string{
+		"emoji":   "package x\n\nvar s = \"⏰ 提醒\"\n",
+		"check":   "package x\n\nvar s = \"✓ 买牛奶\"\n",
+		"cross":   "package x\n\nvar s = \"✗ 失败\"\n",
+		"warning": "package x\n\nvar s = \"⚠️ 已逾期\"\n",
+		"chevron": "package x\n\nvar s = \"详情 ▸\"\n",
+		"arrow":   "package x\n\nvar s = \"在 GitHub 打开 ↗\"\n",
+	}
+	for name, src := range cases {
+		dir := writeTempGo(t, "bad.go", src)
+		findings, err := designlint.Check(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findRule(findings, designlint.RuleSymbol); !ok {
+			t.Fatalf("%s: a symbol in a UI string should be a ui-symbol finding, got %v", name, findings)
+		}
+	}
+}
+
+func TestDesignLintAllowsArrowsAndShortcutKeysInStrings(t *testing.T) {
+	// An arrow between two names and the keys of a shortcut are text, not
+	// icons: they read as text at any size and color.
+	dir := writeTempGo(t, "ok.go", "package x\n\nvar s = \"feature/greet → main\"\nvar k = \"↑↓ 选择 · Tab 或 ↵ 填入 · ⌘S 保存\"\n")
+	findings, err := designlint.Check(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("arrows in prose and shortcut keys are text, got %v", findings)
+	}
+}
+
 func TestDesignLintAllowlistedOldCodePasses(t *testing.T) {
 	dir := writeTempGo(t, "old.go", "package x\n\nimport \"github.com/egoist/mygo/ui\"\n\nvar c = ui.Hex(\"#112233\")\n")
 	first, err := designlint.Check(dir, nil)

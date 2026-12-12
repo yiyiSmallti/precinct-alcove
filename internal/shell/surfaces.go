@@ -65,7 +65,7 @@ const (
 // that takes the pointer answers with its edge and nothing else, so a page of
 // them stays still; one that floats over the page stands off it.
 func cardBox(c *ui.Context, pal *palette, kind cardKind) ui.Element {
-	e := ui.Column(c).Radius(radXL).Border(1, pal.hairline).Background(pal.content)
+	e := ui.Column(c).Radius(radXL).Border(1, pal.edge).Background(pal.card)
 	switch kind {
 	case cardClick:
 		e.Cursor(ui.CursorPointer).Focusable().Transition(fade)
@@ -274,6 +274,39 @@ func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.
 		e.Background(pal.hover)
 	}
 	return e
+}
+
+// segmentTrack is the groove a segmented control's choices sit in: one
+// ground, its corners the field's, so the choices read as one control
+// rather than as a row of tags.
+func segmentTrack(c *ui.Context, pal *palette, key any, body func()) {
+	ui.Row(c).Key(key).Height(btnS.h + 4).Padding(2).Gap(2).AlignItems(ui.Center).Radius(radL).
+		Background(pal.btn).Shrink(0).Children(body)
+}
+
+// segment is one choice on a segmentTrack: the chosen one is raised on the
+// track in the page's own paper. label is what the choice is called and
+// text what it shows, which for a filter carries its count. It reports a
+// click.
+func segment(c *ui.Context, pal *palette, key any, label, text string, sel bool) bool {
+	t := c.Theme()
+	e := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
+		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	switch {
+	case sel:
+		e.Background(pal.content).Shadow(0, 1, 3, 0, pal.shadow.Alpha(2.5))
+	case e.Hovered():
+		e.Background(pal.hover)
+	}
+	e.Children(func() {
+		txt := ui.Text(c, text).FontSize(12).FontFeatures("tnum").SingleLine()
+		if sel {
+			txt.FontWeight(600)
+		} else {
+			txt.TextColor(t.TextMuted)
+		}
+	})
+	return e.Clicked()
 }
 
 // bareField is a field with no box of its own: a search in the head of a

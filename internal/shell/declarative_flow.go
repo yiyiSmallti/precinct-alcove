@@ -173,20 +173,47 @@ func (s *Shell) flowSection(c *ui.Context, pal *palette, plugin, id string, f *s
 	}
 }
 
-// buttons draws a section's buttons; each sends its id.
-func (s *Shell) buttons(c *ui.Context, plugin, id string, f *settingsForm, fields []settingsField) {
+// buttons draws a section's buttons; each sends its id. page says the
+// section may hold the page's one 主要; a card in a list may not.
+func (s *Shell) buttons(c *ui.Context, plugin, id string, f *settingsForm, fields []settingsField, sz btnSize, page bool) {
 	for _, fd := range fields {
 		if fd.Type != "button" || f.values[fd.ID] == nil {
 			continue
 		}
-		label := fd.Label
-		if label == "" {
-			label = fd.ID
+		s.schemaButton(c, plugin, id, f, fd, sz, page)
+	}
+}
+
+// schemaButton is one button of a plugin schema where it stands. A place has
+// one main action: the first button that asks for 主要 fills, and the rest
+// stand beside it as 次要. What removes reads 危险, and asks once more in
+// its own words before it acts. A row or a card (page false) holds no 主要.
+func (s *Shell) schemaButton(c *ui.Context, plugin, id string, f *settingsForm, fd settingsField, sz btnSize, page bool) {
+	label := fd.Label
+	if label == "" {
+		label = fd.ID
+	}
+	level := btnSecondary
+	switch fd.Style {
+	case "primary":
+		if page && !f.mainUsed {
+			level, f.mainUsed = btnPrimary, true
 		}
-		if usableButton(c, styledLevel(fd.Style), label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
-			s.submit(plugin, id, f, fd.ID)
+	case "danger":
+		level = btnDanger
+		if f.confirm == fd.ID {
+			label = "确认" + label
 		}
 	}
+	if !pushButton(c, level, sz, label, !f.busy, tintNone).Key(fd.ID).Clicked() || f.busy {
+		return
+	}
+	if fd.Style == "danger" && f.confirm != fd.ID {
+		f.confirm = fd.ID
+		return
+	}
+	f.confirm = ""
+	s.submit(plugin, id, f, fd.ID)
 }
 
 // heroView heads a page: its title large in the serif, chips and a few
@@ -220,7 +247,7 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 						}
 					}
 				}
-				s.buttons(c, plugin, id, f, sec.Fields)
+				s.buttons(c, plugin, id, f, sec.Fields, btnM, true)
 			})
 		})
 		if sec.Caption != "" {
@@ -388,7 +415,7 @@ func (s *Shell) diffView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			ui.Text(c, sec.Title).Font(pal.mono).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			chips(c, pal, sec.Chips)
 			ui.Spacer(c)
-			s.buttons(c, plugin, id, f, sec.Fields)
+			s.buttons(c, plugin, id, f, sec.Fields, btnS, false)
 		})
 		if sec.Description != "" {
 			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Padding(0, 12, 8)
