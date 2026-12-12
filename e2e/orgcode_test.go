@@ -80,15 +80,15 @@ const orgCodeMarker = "C5ORG"
 // the person reviews it before anything is dispatched (Dovetail #113).
 const orgCodePlan = "1. 在 greet.go 里让 Greet() 返回「你好」\n2. 跑 go test ./... 验证"
 
-// inboxCard reads one conversation item as it arrives: a card keeps its text
-// as the body and the buttons it offers.
+// inboxCard reads one conversation item as it arrives: a card keeps its title,
+// its text as the body and the buttons it offers.
 func inboxCard(it map[string]any) (title, text string, actions []string) {
-	title, _ = it["title"].(string)
 	text, _ = it["text"].(string)
 	c, ok := it["card"].(map[string]any)
 	if !ok {
-		return title, text, nil
+		return "", text, nil
 	}
+	title, _ = c["title"].(string)
 	text, _ = c["body"].(string)
 	list, _ := c["actions"].([]any)
 	for _, a := range list {
