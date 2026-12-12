@@ -389,6 +389,14 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 	s.collapsibleGroup(c, pal, "model:add", "添加服务", "国内 / 国际 / 自定义网关", defOpen, func() {
 		// The form's last row keeps its room from the group's edge: the
 		// page-scroller ends here, and a button flush with it reads as cut.
+		if p, ok := providerNamed(f.provider); f.open && ok {
+			// The open form leads the section: the chips under it are a
+			// wall of fifteen, and a form below them starts past the fold.
+			ui.Column(c).Key("form:" + p.ID).Children(func() {
+				ui.Text(c, "连接 "+p.Name).FontSize(13).FontWeight(600).Padding(12, 16, 0).TextColor(t.Text)
+				s.credentialForm(c, pal, p)
+			})
+		}
 		ui.Column(c).Padding(12, 16, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			for _, g := range providerGroups {
 				ui.Row(c).Key(g.title).Gap(8).AlignItems(ui.Start).Children(func() {
@@ -421,12 +429,6 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		if p, ok := providerNamed(f.provider); f.open && ok {
-			ui.Column(c).Key("form:" + p.ID).Children(func() {
-				ui.Text(c, "连接 "+p.Name).FontSize(13).FontWeight(600).Padding(12, 16, 0).TextColor(t.Text)
-				s.credentialForm(c, pal, p)
-			})
-		}
 	})
 }
 
@@ -434,6 +436,9 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 func serviceChip(c *ui.Context, pal *palette, name string, on bool) bool {
 	t := c.Theme()
 	chip := chipButton(c, pal, "svc:"+name, name, on)
+	// One width for the chips that fit in it: fifteen services in ragged
+	// rows of two and three read as a pile, in columns as a list.
+	chip.MinWidth(112)
 	chip.Children(func() {
 		ui.Text(c, name).FontSize(12.5).TextColor(t.Text).SingleLine()
 	})
