@@ -89,7 +89,7 @@ func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 	}
 	w, _ := c.Size()
 	w -= railW + 3*gutter
-	if !s.sidebarOff {
+	if s.sidebarShown(c) {
 		w -= sideW + gutter
 	}
 	narrow := w < 820

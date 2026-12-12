@@ -604,10 +604,21 @@ func (s *Shell) sideRoom(c *ui.Context) bool {
 func (s *Shell) sheetW(c *ui.Context) float32 {
 	w, _ := c.Size()
 	w -= 2*gutter + railW + gutter
-	if !s.sidebarOff {
+	if s.sidebarShown(c) {
 		w -= sideW + gutter
 	}
 	return w
+}
+
+// sidebarShown reports whether the window draws the sidebar's list: folded
+// away by hand, or a window under narrowWin, leaves the rail alone and gives
+// the page the width.
+func (s *Shell) sidebarShown(c *ui.Context) bool {
+	if s.sidebarOff {
+		return false
+	}
+	w, _ := c.Size()
+	return w >= narrowWin
 }
 
 // sideColumn lays a page with its body and, beside it, the column; folded

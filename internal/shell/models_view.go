@@ -739,7 +739,7 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				Tooltip("会话创建后固定使用该运行时").Children(func() {
 				s.executorMark(c, kind, 16)
 				if fit.executor {
-					ui.Text(c, name).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(180)
+					ui.Text(c, name).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 				}
 			})
 			return
@@ -749,7 +749,7 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		chip.Children(func() {
 			s.executorMark(c, kind, 16)
 			if fit.executor {
-				ui.Text(c, name).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(180)
+				ui.Text(c, name).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 			}
 			if fit.chevron {
 				ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
@@ -790,7 +790,7 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			s.executorMark(c, curKind, 16)
 		}
 		if fit.executor {
-			ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(180)
+			ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 		}
 		if fit.chevron {
 			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
