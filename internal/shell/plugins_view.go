@@ -1164,7 +1164,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 						chip := chipButton(c, pal, i, sg.Text, false).Tooltip(sg.Text)
 						chip.Children(func() { ui.Text(c, sg.Label).FontSize(12).TextColor(t.TextMuted).SingleLine() })
 						if chip.Clicked() {
-							ch.input = sg.Text
+							setDraft(&ch.input, sg.Text)
 						}
 					}
 				})
@@ -1190,7 +1190,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					}
 				}
 			}
-			messageBox(c, pal, &ch.input, "给"+s.pluginTitle(name)+"发消息…", 1, false, func(text string) {
+			messageBox(c, pal, &ch.input, "plugin:"+name, "给"+s.pluginTitle(name)+"发消息…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
 			}, nil, lead, nil)
 		})
@@ -1303,7 +1303,7 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 					ui.Text(c, sg.Text).FontSize(12.5).TextColor(t.TextMuted).MaxLines(2).Ellipsis("…")
 				})
 				if card.Clicked() {
-					ch.input = sg.Text
+					setDraft(&ch.input, sg.Text)
 				}
 			}
 		})

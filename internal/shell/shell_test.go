@@ -605,9 +605,14 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 		t.Fatalf("after 撤回编辑: queued = %d (%q), input %q; want 1 (第二条排队) and 第一条排队 back in the box", qlen, remaining, back)
 	}
 
+	// 插入 asks first, for a message put in cannot be taken back; the second
 	// 插入 hands the queued message to the running turn at once: with no
 	// workspace in App.Workspaces the async send fails and puts it back at
 	// the front of the queue rather than losing it.
+	if err := tt.Click("插入"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("插入"); err != nil {
 		t.Fatal(err)
 	}

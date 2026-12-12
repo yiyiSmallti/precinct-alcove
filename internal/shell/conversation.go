@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -194,7 +196,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
 				if readOnly {
 					s.legacyTaskNotice(c, pal, v)
-					s.composer(c, pal, v, tk, &tk.input, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
+					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
 					return
 				}
 				s.layerSlips(c, pal, v, tk)
@@ -212,6 +214,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						s.openTask(v, tk.meta.HeldBy)
 					})
 				}
+				s.waitBar(c, pal, v, tk)
 				s.queueList(c, pal, v, tk, &tk.input)
 				var onStop func()
 				if sess.Running() && !tk.stopping {
@@ -222,12 +225,12 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					placeholder = "补充要求或继续追问…"
 				}
 				if running && !held {
-					s.composerRunning(c, pal, v, tk, &tk.input, "任务进行中，回车排队；排队里点「插入」马上交给它…", 1, false,
+					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "任务进行中，回车排队；排队里点「插入」马上交给它…", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
 						func(text string) { s.sendImmediately(v, tk, text) },
 						onStop)
 				} else {
-					s.composer(c, pal, v, tk, &tk.input, placeholder, 1, held, func(text string) {
+					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, placeholder, 1, held, func(text string) {
 						s.send(v, tk, text)
 					}, onStop)
 				}
@@ -397,11 +400,92 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if smallButton(c, btnGhost, "撤回编辑").Key("recall:" + q.id).Clicked() {
 					s.recallQueued(tk, input, q.id)
+					return
+				}
+				if tk.confirmInsert == q.id {
+					// Put in at once, it cannot be taken back: the runtime
+					// takes it with no way to drop it again, so the button
+					// asks first.
+					ui.Text(c, "插入后不能撤回").FontSize(12).TextColor(t.Danger).Shrink(0).SingleLine()
+					if smallButton(c, btnPrimary, "插入").Key("insert-yes:" + q.id).Clicked() {
+						tk.confirmInsert = ""
+						s.promoteQueued(v, tk, q.id)
+					}
+					if smallButton(c, btnGhost, "取消").Key("insert-no:" + q.id).Clicked() {
+						tk.confirmInsert = ""
+					}
+					return
 				}
 				if smallButton(c, btnSecondary, "插入").Key("insert:" + q.id).Clicked() {
-					s.promoteQueued(v, tk, q.id)
+					tk.confirmInsert = q.id
 				}
 			})
+		}
+	})
+}
+
+// waitOf is what a task's prompt waits for, when it waits for its runtime to
+// restart on a new spec.
+func (s *Shell) waitOf(wsID, sessionID string) (app.RuntimeWait, bool) {
+	for _, w := range s.App.RuntimeWaits() {
+		if w.WorkspaceID == wsID && w.SessionID == sessionID {
+			return w, true
+		}
+	}
+	return app.RuntimeWait{}, false
+}
+
+// waitingFor reports whether the task's prompt waits for its runtime.
+func (s *Shell) waitingFor(v *wsView, tk *taskView) bool {
+	if v == nil || tk == nil {
+		return false
+	}
+	_, ok := s.waitOf(v.ws.ID, tk.meta.ID)
+	return ok
+}
+
+// waitBar says a task's message waits for the runtime: what it waits on, the
+// tasks still running there (named, to open), and 现在重启 for a user who does
+// not want to wait — which interrupts those tasks, so it asks first.
+func (s *Shell) waitBar(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	w, ok := s.waitOf(v.ws.ID, tk.meta.ID)
+	if !ok {
+		return
+	}
+	t := c.Theme()
+	var names []string
+	for _, sid := range w.Occupants {
+		if other := v.tasks[sid]; other != nil {
+			names = append(names, taskTitle(other))
+		}
+	}
+	ui.Row(c).Key("runwait:"+tk.meta.ID).Height(28).Gap(4).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icClock).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, "等当前任务结束后开始").FontSize(12.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
+		for i, sid := range w.Occupants {
+			sid := sid
+			name := sid
+			if i < len(names) {
+				name = names[i]
+			}
+			if smallButton(c, btnGhost, name).Key("runwait-go:" + sid).Clicked() {
+				s.openTask(v, sid)
+			}
+		}
+		ui.Spacer(c)
+		if tk.confirmRestart {
+			ui.Text(c, "会中断正在跑的任务").FontSize(12).TextColor(t.Danger).Shrink(0).SingleLine()
+			if smallButton(c, btnDanger, "现在重启").Key("runwait-yes:" + tk.meta.ID).Clicked() {
+				tk.confirmRestart = false
+				s.App.RestartForWaiting(v.ws.ID, tk.meta.ID)
+			}
+			if smallButton(c, btnGhost, "取消").Key("runwait-no:" + tk.meta.ID).Clicked() {
+				tk.confirmRestart = false
+			}
+			return
+		}
+		if smallButton(c, btnSecondary, "现在重启").Key("runwait-ask:" + tk.meta.ID).Clicked() {
+			tk.confirmRestart = true
 		}
 	})
 }
@@ -438,11 +522,11 @@ func singleLinePreview(s string) string {
 // its thinking effort, and how full the context is) in its foot, and a
 // round send (and stop) button in its corner. tk is nil for a task not
 // started yet.
-func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send func(string), stop func()) {
-	s.composerRunning(c, pal, v, tk, input, placeholder, lines, busy, send, nil, stop)
+func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func()) {
+	s.composerRunning(c, pal, v, tk, input, draft, placeholder, lines, busy, send, nil, stop)
 }
 
-func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
+func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
 	disabled, unavailable := false, false
 	if _, toBot := s.draftBot(v); tk == nil && !toBot {
 		kind := s.settings.RuntimeFor("")
@@ -463,7 +547,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		return func(text string) {
 			full, err := s.withAttachments(input, text)
 			if err != nil {
-				*input = text
+				setDraft(input, text)
 				if tk != nil {
 					tk.err = err.Error()
 				} else {
@@ -475,7 +559,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		}
 	}
 	composerCard(c, pal, composerSpec{
-		input: input, placeholder: placeholder, lines: lines,
+		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled,
 		send: attach(send), immediate: attach(immediate), stop: stop,
 		lead: func(fit composerFit) {
@@ -502,13 +586,13 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 // messageBox is the rounded input with its send (and stop) button, shared by
 // plugin conversations and terminals; lead and trail, if any, stand left and
 // right of its foot.
-func messageBox(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit)) {
-	messageBoxState(c, pal, input, placeholder, lines, busy, send, stop, lead, trail, false)
+func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit)) {
+	messageBoxState(c, pal, input, draft, placeholder, lines, busy, send, stop, lead, trail, false)
 }
 
-func messageBoxState(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool) {
+func messageBoxState(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool) {
 	composerCard(c, pal, composerSpec{
-		input: input, placeholder: placeholder, lines: lines,
+		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy, disabled: disabled, send: send, stop: stop,
 		lead: lead, trail: trail,
 	})
@@ -557,7 +641,7 @@ func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink,
 	return !disabled && b.Clicked()
 }
 
-func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder string, lines int, busy bool, send, immediate func(string), stop func(), controls func(), disabled bool) {
+func messageBoxWithMode(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func(), controls func(), disabled bool) {
 	t := c.Theme()
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away.
@@ -581,7 +665,7 @@ func messageBoxWithMode(c *ui.Context, pal *palette, input *string, placeholder 
 			composerGen[input]++
 			refocusInput = nil
 		}
-		ui.Column(c).Key(composerGen[input]).MinHeight(0).Children(func() {
+		ui.Column(c).Key(composerEditor{draft: draft, gen: composerGen[input]}).MinHeight(0).Children(func() {
 			area := bareArea(c, input, 14, lines).Placeholder(placeholder).Label("消息").Disabled(disabled)
 			if refocus {
 				area.Focus()
@@ -764,7 +848,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			liveRow(c, pal, v, tk)
 		}
 		if !running {
-			s.turnFoot(c, pal, tk, blocks, turn, last)
+			s.turnFoot(c, pal, v, tk, blocks, turn, last)
 		}
 	})
 }
@@ -924,9 +1008,11 @@ func recentSteps(steps []*events.Entry, n int) []*events.Entry {
 
 // turnFoot closes a finished turn in one small line: how many steps it
 // took, how long it ran, what it cost, and a click to open every group.
-func (s *Shell) turnFoot(c *ui.Context, pal *palette, tk *taskView, blocks []turnBlock, turn string, last bool) {
+func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, blocks []turnBlock, turn string, last bool) {
 	total := 0
+	var replies []*events.Entry
 	for _, b := range blocks {
+		replies = append(replies, b.Texts...)
 		for _, e := range b.Steps {
 			if e.Kind == events.Tool {
 				total++
@@ -934,8 +1020,12 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, tk *taskView, blocks []tur
 		}
 	}
 	if total == 0 {
+		if last && lastTurn(tk.session).didNothing() {
+			s.idleTurnLine(c, pal, v, tk, replies)
+		}
 		return
 	}
+	answered := turnModel(replies)
 	parts := []string{fmt.Sprintf("共 %d 步", total)}
 	if took := tk.turnTook[turn]; took >= 2*time.Second {
 		parts = append(parts, tookWords(took))
@@ -952,7 +1042,10 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, tk *taskView, blocks []tur
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
-		ui.Text(c, label+" · 全部展开").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+		ui.Text(c, label+" · 全部展开").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if answered != "" {
+			s.turnModelMark(c, pal, v, answered)
+		}
 	})
 	if row.Clicked() {
 		for _, b := range blocks {
@@ -961,6 +1054,77 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, tk *taskView, blocks []tur
 			}
 		}
 	}
+}
+
+// turnModel is the model that answered the turn, as the runtime named it in
+// its replies ("" when it names none).
+func turnModel(replies []*events.Entry) string {
+	for i := len(replies) - 1; i >= 0; i-- {
+		if replies[i].Model != "" {
+			return replies[i].Model
+		}
+	}
+	return ""
+}
+
+// askedModel is the model the task's chip asks for, "" when the window names
+// none (an organisation's workspace runs with what the organisation gives).
+func (s *Shell) askedModel(v *wsView) string {
+	if v == nil || v.ws.OwnerName() != workspace.Personal {
+		return ""
+	}
+	def := s.defaultCred()
+	if def == nil {
+		return ""
+	}
+	m, _ := s.runModel(*def)
+	return m.ID
+}
+
+// sameModel reports whether two names are one model: a route names it
+// provider/model where a service names it model.
+func sameModel(a, b string) bool {
+	if a == b {
+		return true
+	}
+	return strings.HasSuffix(a, "/"+b) || strings.HasSuffix(b, "/"+a)
+}
+
+// turnModelMark is the model that answered, small after a turn's line; when
+// the chip asked for another one, it says so, for the answer is not the
+// model the window chose.
+func (s *Shell) turnModelMark(c *ui.Context, pal *palette, v *wsView, answered string) {
+	t := c.Theme()
+	asked := s.askedModel(v)
+	word := answered
+	if asked != "" && !sameModel(answered, asked) {
+		word = "实际 " + answered + "（选的 " + asked + "）"
+	}
+	e := ui.Text(c, word).FontSize(11.5).TextColor(pal.subtle).Shrink(0).SingleLine()
+	if asked != "" && !sameModel(answered, asked) {
+		e.TextColor(t.Danger).Tooltip("这一轮是 " + answered + " 答的，不是芯片选的 " + asked)
+	}
+}
+
+// idleTurnLine is a turn that ended having done nothing, where a turn's
+// summary line stands: it says so, names the model that answered, and sends
+// the task on again — the task is stuck, not done.
+func (s *Shell) idleTurnLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, replies []*events.Entry) {
+	t := c.Theme()
+	answered := turnModel(replies)
+	key := "idle:" + tk.meta.ID
+	ui.Row(c).Key(key).Height(26).Gap(4).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icAlert).Size(13, 13).TextColor(t.Danger).Shrink(0)
+		ui.Text(c, wordIdle).FontSize(13).TextColor(t.Danger).SingleLine()
+		ui.Text(c, "没有调用任何工具").FontSize(12).TextColor(pal.subtle).Shrink(0)
+		if answered != "" {
+			s.turnModelMark(c, pal, v, answered)
+		}
+		ui.Spacer(c)
+		if smallButton(c, btnSecondary, "继续").Key(key + ":go").Clicked() {
+			s.send(v, tk, "继续")
+		}
+	})
 }
 
 // turnSteps is a turn's work opened: each step in a word, the thinking as

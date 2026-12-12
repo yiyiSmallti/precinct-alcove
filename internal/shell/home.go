@@ -100,7 +100,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
-					s.composer(c, pal, v, nil, &v.draft, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
+					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
 						if ct, ok := s.draftBot(v); ok {
 							s.handToBot(v, ct, text)
 							return
@@ -137,7 +137,7 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 	}
 	if v.handing {
 		if v.draft == "" {
-			v.draft = text // the box cleared it; keep it for after
+			setDraft(&v.draft, text) // the box cleared it; keep it for after
 		}
 		return
 	}
@@ -154,7 +154,7 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 			if err != nil {
 				v.err = "没交给「" + ct.Name + "」：" + err.Error()
 				if v.draft == "" {
-					v.draft = text
+					setDraft(&v.draft, text)
 				}
 				return
 			}

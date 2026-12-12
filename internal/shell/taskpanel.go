@@ -606,11 +606,11 @@ func panelTaskMark(state string) mark {
 
 // taskPanelUI is the task panel's state kept on Shell.
 type taskPanelUI struct {
-	panelDetails map[string]bool // expandable task details open in the task panel
-	panelFilter  string          // the head's state filter: "" all, run, wait, stuck
-	botFilter    string          // narrow to one bot, by name; "" all
-	boardSearch  string          // the head's search over the titles
-	taskSel      string          // the row the preview shows, by key
-	previewInput string          // the preview's box, being typed
-	taskFold     map[string]bool // folded status groups on the task page
+	panelDetails  map[string]bool    // expandable task details open in the task panel
+	panelFilter   string             // the head's state filter: "" all, run, wait, stuck
+	botFilter     string             // narrow to one bot, by name; "" all
+	boardSearch   string             // the head's search over the titles
+	taskSel       string             // the row the preview shows, by key
+	previewDrafts map[string]*string // the preview's boxes, their words by row key
+	taskFold      map[string]bool    // folded status groups on the task page
 }
