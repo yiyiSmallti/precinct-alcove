@@ -412,8 +412,12 @@ func TestSlashMenu(t *testing.T) {
 	// no 新任务 of its own since IA v2).
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
-	err = tt.Click("新任务")
+	err = tt.Click("新建")
 	tt.Frame()
+	if err == nil {
+		err = tt.Click("新任务")
+		tt.Frame()
+	}
 	if err == nil {
 		err = pick("假托管运行时")
 	}

@@ -203,15 +203,11 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, "看板").FontSize(14).Bold().Grow(1)
-		// The sidebar lists no workspaces (IA v2): a new task and a new
-		// terminal session start from here, on the workspace new tasks go
-		// to. A device the window shows but does not run gets no session.
+		// The sidebar lists no workspaces (IA v2): a new task, work handed
+		// out and a new terminal session all start from this one entry, on
+		// the workspace new tasks go to.
 		if v := s.view(s.curWS); v != nil {
-			if button(c, btnSecondary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
-				s.newTask(v.ws.ID)
-			}
-			s.botHandMenu(c, pal)
-			s.workspacePlus(c, pal, v)
+			s.newEntryMenu(c, pal, v)
 		}
 	})
 	if len(rows) == 0 && !s.taskFiltersActive() {
@@ -224,12 +220,13 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	ui.Row(c).Padding(8, 16).Gap(8).Wrap().AlignItems(ui.Center).
+	// One row that never wraps: the states as a segmented control, the
+	// executors behind one dropdown, and the search at the end.
+	ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		s.taskStateFilters(c, pal, rows)
 		if len(s.bots.contacts) > 0 {
-			ui.Box(c).Width(1).Height(16).Background(pal.hairline).Shrink(0)
-			s.botFilters(c, pal)
+			s.botFilterMenu(c, pal)
 		}
 		ui.Spacer(c)
 		taskSearchField(c, pal, &s.boardSearch)

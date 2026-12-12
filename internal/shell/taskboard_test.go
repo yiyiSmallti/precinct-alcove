@@ -215,7 +215,7 @@ func TestTasksV2NewTaskMenu(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	if err := tt.Click("交给 bot"); err != nil {
+	if err := tt.Click("新建"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
