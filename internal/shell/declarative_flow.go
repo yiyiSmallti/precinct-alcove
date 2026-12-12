@@ -260,9 +260,19 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 	})
 }
 
-// lanesView is a board: a lane per column, its head tinted in its tone
-// under an arch, its items as slips of paper that open when clicked.
-// Lanes wrap onto a second row on a narrow sheet.
+// markedTone reports whether a card's tone is one the user has to notice:
+// a card stuck, or waiting to be reviewed, keeps its color where the rest of
+// the board is paper.
+func markedTone(tone string) bool {
+	return tone == "danger" || tone == "waiting"
+}
+
+// lanesView is a board: a lane per column, a dot of its tone in its head,
+// its items as slips of paper that open when clicked. The lanes themselves
+// are the page's own ground: a wash of color under every column makes the
+// board read as four colors first and four columns second, so the color
+// stays in the dot and in the cards that need it. Lanes wrap onto a second
+// row on a narrow sheet.
 func (s *Shell) lanesView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
 	t := c.Theme()
 	ui.Column(c).Key(key).Gap(8).Children(func() {
@@ -284,7 +294,7 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 	t := c.Theme()
 	col := toneColor(c, pal, ln.Tone)
 	ui.Column(c).Key(key).Grow(1).Basis(168).MinWidth(0).Gap(8).Padding(12, 8, 8).Radius(14, 14, 12, 12).
-		Background(col.Alpha(0.06)).Border(1, col.Alpha(0.14)).Children(func() {
+		Background(pal.code).Border(1, pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(2, 4, 4).Children(func() {
 			dot(c, col)
 			ui.Text(c, ln.Title).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
@@ -306,6 +316,11 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, it laneItem, key int, laneCol ui.Color) {
 	t := c.Theme()
 	card := cardBox(c, pal, cardClick).Key(key).Gap(8).Padding(8, 12)
+	// A card the user has to act on keeps its tone on its edge and its
+	// ground; the others are paper, as every card on the page is.
+	if markedTone(it.Tone) {
+		card.Border(1, laneCol.Alpha(0.4)).Background(laneCol.Alpha(0.05))
+	}
 	if it.ID != "" {
 		card.Cursor(ui.CursorPointer).Focusable().Label(it.Title)
 		if card.Hovered() || card.FocusVisible() {
