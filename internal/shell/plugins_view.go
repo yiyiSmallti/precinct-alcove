@@ -1069,6 +1069,100 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 	})
 }
 
+// rowStatus is a row's state as a line icon: 逾期 a clock in 藤黄, 完成 a tick
+// in 松绿. The plugin's data says the state, the host draws it.
+func rowStatus(c *ui.Context, pal *palette, status string) {
+	ic, col, label := icClock, pal.waiting, "已逾期"
+	switch status {
+	case "done":
+		ic, col, label = icCheck, pal.done, "已完成"
+	case "overdue":
+		ic, col, label = icClock, pal.waiting, "已逾期"
+	default:
+		return
+	}
+	ui.Icon(c, ic).Size(13, 13).TextColor(col).Shrink(0).Tooltip(label)
+}
+
+// rowCheck is a row's own tick: the circle at its start that sends the
+// button, filled for an item the section says is done.
+func (s *Shell) rowCheck(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, fd settingsField, done bool) {
+	t := c.Theme()
+	label := fd.Label
+	if label == "" {
+		label = "完成"
+	}
+	b := ui.Row(c).Size(18, 18).Shrink(0).Radius(9).AlignItems(ui.Center).Justify(ui.Center).
+		Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Transition(fade)
+	switch {
+	case done:
+		b.Background(t.Accent)
+	case b.Hovered():
+		b.Border(1.5, t.Accent)
+	default:
+		b.Border(1.5, pal.subtle)
+	}
+	b.Children(func() {
+		if done {
+			ui.Icon(c, icCheck).Size(11, 11).TextColor(t.AccentText)
+		}
+	})
+	if b.Clicked() && !f.busy {
+		s.submit(plugin, id, f, fd.ID)
+	}
+}
+
+// rowDanger is what takes a row away (删除): it waits in the row's ⋯ instead
+// of standing in every row in red. The second press, in the row, is the red
+// one; and the row goes back if asked before the undo notice ends.
+func (s *Shell) rowDanger(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, danger []settingsField) {
+	if len(danger) == 0 {
+		return
+	}
+	var aimed *settingsField
+	for i := range danger {
+		if f.confirm == danger[i].ID {
+			aimed = &danger[i]
+		}
+	}
+	if aimed != nil {
+		ui.Text(c, "删除后还能撤销").FontSize(12).TextColor(pal.subtle).Shrink(0)
+		if smallButton(c, btnGhost, "取消").Clicked() {
+			f.confirm = ""
+		}
+		if smallButton(c, btnDanger, "确认"+aimed.Label).Clicked() {
+			s.removeRow(plugin, id, f, sec, *aimed)
+		}
+		return
+	}
+	iconButton(c, pal, icMore, "这一行的更多操作", false).PopoverMenuButton(func(mn *ui.Menu) {
+		for _, fd := range danger {
+			if mn.Item(fd.Label).Chosen() {
+				f.confirm = fd.ID
+			}
+		}
+	})
+}
+
+// removeRow takes a row off the page at once and sends its removal when the
+// undo notice ends; 撤销 puts it back and nothing is sent.
+func (s *Shell) removeRow(plugin, id string, f *settingsForm, sec settingsSection, fd settingsField) {
+	f.confirm = ""
+	if f.gone == nil {
+		f.gone = map[string]bool{}
+	}
+	f.gone[fd.ID] = true
+	what := sec.Title
+	if what == "" {
+		what = fd.Label
+	}
+	s.offerUndo("已删除「"+what+"」", func() {
+		f.gone[fd.ID] = false
+	}, func() {
+		s.submit(plugin, id, f, fd.ID)
+	})
+}
+
 // sectionView is one section of a settings page. A section of only
 // buttons is a single row, its text on the left and its buttons on the
 // right, so lists of items (a market's plugins) read as a list.
@@ -1086,6 +1180,11 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			inputs = append(inputs, fd)
 		}
 	}
+	for _, fd := range sec.Fields {
+		if f.gone[fd.ID] {
+			return
+		}
+	}
 	header := func() {
 		// On a flow page each section is a box of its own, titled as one.
 		size, weight := float32(13), 500
@@ -1094,6 +1193,9 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		}
 		if sec.Title != "" {
 			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				if sec.Status != "" {
+					rowStatus(c, pal, sec.Status)
+				}
 				ui.Text(c, sec.Title).FontSize(size).FontWeight(weight)
 				chips(c, pal, sec.Chips)
 			})
@@ -1155,9 +1257,31 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 	}
 	if len(inputs) == 0 && !narrow {
 		box.Children(func() {
-			ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+			row := ui.Row(c).Gap(16).AlignItems(ui.Center)
+			row.Children(func() {
+				// The item's own tick, at its start; what leaves the item
+				// (删除) at its end, out of the way of what acts on it.
+				var checks, acts, danger []settingsField
+				for _, fd := range buttons {
+					switch {
+					case fd.Display == "check":
+						checks = append(checks, fd)
+					case fd.Style == "danger":
+						danger = append(danger, fd)
+					default:
+						acts = append(acts, fd)
+					}
+				}
+				for _, fd := range checks {
+					s.rowCheck(c, pal, plugin, id, f, fd, sec.Status == "done")
+				}
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(header)
-				ui.Row(c).Gap(8).Shrink(0).Children(buttonRow)
+				ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
+					for _, fd := range acts {
+						s.schemaButton(c, plugin, id, f, fd, btnS, true)
+					}
+					s.rowDanger(c, pal, plugin, id, f, sec, danger)
+				})
 			})
 		})
 		return

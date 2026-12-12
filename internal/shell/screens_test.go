@@ -397,8 +397,8 @@ func TestScreens(t *testing.T) {
 		memory := `{"id":"memory","type":"settings_page","title":"记忆","submit":false,"sections":[]}`
 		todos := `{"id":"todos","type":"settings_page","title":"待办","submit":false,"sections":[
 			{"title":"添加待办","fields":[{"id":"text","type":"text","label":"待办","placeholder":"比如：周五前交报销单"},{"id":"add","type":"button","label":"添加","style":"primary"}]},
-			{"title":"周五前交报销单","description":"⚠️ 已逾期 · 截止 昨天 18:00","fields":[{"id":"done:t1","type":"button","label":"完成","style":"primary"},{"id":"remove:t1","type":"button","label":"删除","style":"danger"}]},
-			{"title":"✓ 买牛奶","description":"已完成 · 今天 09:12","fields":[{"id":"reopen:t2","type":"button","label":"重新打开"},{"id":"remove:t2","type":"button","label":"删除","style":"danger"}]}]}`
+			{"title":"周五前交报销单","status":"overdue","description":"截止 昨天 18:00","fields":[{"id":"done:t1","type":"button","label":"完成","display":"check"},{"id":"remove:t1","type":"button","label":"删除","style":"danger"}]},
+			{"title":"买牛奶","status":"done","description":"已完成 · 今天 09:12","fields":[{"id":"reopen:t2","type":"button","label":"重新打开","display":"check"},{"id":"remove:t2","type":"button","label":"删除","style":"danger"}]}]}`
 		s.Register("@precinct/daily", sidecar.Contribution{ID: "intro", Type: "inbox_intro", Raw: json.RawMessage(intro)})
 		s.Register("@precinct/daily", sidecar.Contribution{ID: "todos", Type: "settings_page", Raw: json.RawMessage(todos)})
 		s.Register("@precinct/daily", sidecar.Contribution{ID: "reminders", Type: "settings_page", Raw: json.RawMessage(reminders)})
