@@ -1664,3 +1664,18 @@ func (a *api) awaitHandshake(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
+
+// CloisterBoardSession requests a board cookie from the organization plugin only.
+func (m *Manager) CloisterBoardSession(ctx context.Context, server, device string) (string, error) {
+	p := m.get("@precinct/cloister")
+	if p == nil {
+		return "", ErrNotRunning
+	}
+	c := p.conn()
+	if c == nil {
+		return "", ErrNotRunning
+	}
+	var session string
+	err := c.Call(ctx, "cloister.boardSession", map[string]string{"server": server, "device": device}, &session)
+	return session, err
+}

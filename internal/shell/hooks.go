@@ -43,7 +43,8 @@ type windowHooks struct {
 	// as far as the screen and the window's state allow, and returns by how
 	// much it did; nil: the window keeps its size. Not on the UI thread
 	// while mu is held: it waits for the UI thread.
-	GrowWindow func(dx int) int
+	GrowWindow      func(dx int) int
+	NewCloisterView func(*mygo.Session) (*mygo.WebView, error)
 	// NewWebView makes a page for the browser; nil: no browser.
 	NewWebView func() (*mygo.WebView, error)
 	// Previews reports whether an installed plugin previews a workspace

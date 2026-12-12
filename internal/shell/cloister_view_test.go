@@ -10,7 +10,7 @@ import (
 
 func TestReadCloisterBoardURL(t *testing.T) {
 	dir := t.TempDir()
-	if got := readCloisterBoardURL(dir); got != "" {
+	if got := readCloisterMembership(dir).boardURL(); got != "" {
 		t.Fatalf("missing state.json should return empty, got %q", got)
 	}
 	statePath := filepath.Join(dir, "cloister", "state.json")
@@ -49,7 +49,7 @@ func TestReadCloisterBoardURL(t *testing.T) {
 			if err := os.WriteFile(statePath, []byte(tc.json), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got := readCloisterBoardURL(dir); got != tc.want {
+			if got := readCloisterMembership(dir).boardURL(); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
@@ -104,5 +104,15 @@ func TestCloisterSidebarAppearsAfterJoinAndLeavesCleanly(t *testing.T) {
 	}
 	if s.page != PageWaiting {
 		t.Fatalf("expected page to fall back to PageWaiting after leave, got %q", s.page)
+	}
+}
+
+func TestCloisterPendingDoesNotOpenWebView(t *testing.T) {
+	s := &Shell{}
+	s.cloisterMember = cloisterMembership{Server: "https://org.example.com", Device: "pc", State: "pending"}
+	s.cloisterURL = s.cloisterMember.boardURL()
+	s.openCloisterPage()
+	if s.cloisterOpen || s.cloisterErr == "" {
+		t.Fatal("pending device should wait for approval")
 	}
 }

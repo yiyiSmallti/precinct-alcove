@@ -245,10 +245,11 @@ func main() {
 		// The browser's pages keep their sign-ins and site data apart from
 		// the user's browsers and from Alcove's own.
 		browsing := mygo.NewSession("browser")
-		s.NewWebView = func() (*mygo.WebView, error) {
+		s.NewCloisterView = func(session *mygo.Session) (*mygo.WebView, error) {
 			return win.NewWebView(mygo.WebViewOptions{URL: "about:blank", BackgroundColor: "#ffffff",
-				Page: mygo.PageOptions{Session: browsing, SwipeNavigation: true, PinchZoom: true}})
+				Page: mygo.PageOptions{Session: session, SwipeNavigation: true, PinchZoom: true}})
 		}
+		s.NewWebView = func() (*mygo.WebView, error) { return s.NewCloisterView(browsing) }
 		s.GrowWindow = func(dx int) int { return growWindow(win, dx, opts.MinWidth) }
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder

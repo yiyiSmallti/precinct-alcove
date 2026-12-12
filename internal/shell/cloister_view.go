@@ -1,11 +1,13 @@
 package shell
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -21,65 +23,64 @@ const (
 
 // cloisterViewState is the embedded Cloister board's state kept on Shell.
 type cloisterViewState struct {
-	cloisterURL  string      // <server>/board/ when joined, "" otherwise
-	cloisterTab  *browserTab // embedded WebView for the Cloister web board
-	cloisterErr  string      // why opening the embedded WebView failed
-	cloisterOpen bool        // NewWebView creation is currently in flight
+	cloisterMember     cloisterMembership
+	cloisterGeneration uint64
+	cloisterUntil      time.Time
+	cloisterURL        string      // <server>/board/ when joined, "" otherwise
+	cloisterTab        *browserTab // embedded WebView for the Cloister web board
+	cloisterErr        string      // why opening the embedded WebView failed
+	cloisterOpen       bool        // NewWebView creation is currently in flight
 }
 
-// readCloisterBoardURL reads <DataDir>/cloister/state.json and returns
-// <server>/board/ when the user has joined Cloister, or "" otherwise.
-func readCloisterBoardURL(dataDir string) string {
+type cloisterMembership struct {
+	Server string `json:"server"`
+	Device string `json:"device_id"`
+	State  string `json:"device_state"`
+}
+
+func readCloisterMembership(dataDir string) cloisterMembership {
+	var st cloisterMembership
 	if dataDir == "" {
-		return ""
+		return st
 	}
 	raw, err := os.ReadFile(filepath.Join(dataDir, "cloister", "state.json"))
-	if err != nil {
-		return ""
+	if err != nil || json.Unmarshal(raw, &st) != nil {
+		return cloisterMembership{}
 	}
-	var st struct {
-		Server      string `json:"server"`
-		DeviceState string `json:"device_state"`
-	}
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return ""
-	}
-	if strings.TrimSpace(st.DeviceState) == "" {
-		return ""
-	}
+	return st
+}
+
+func (st cloisterMembership) boardURL() string {
 	server := strings.TrimSpace(st.Server)
 	u, err := url.Parse(server)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if (st.State != "approved" && st.State != "pending") || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return ""
 	}
 	return strings.TrimRight(server, "/") + "/board/"
 }
 
-// refreshCloisterStateLocked updates the cached Cloister board URL from
-// <DataDir>/cloister/state.json. The caller holds s.mu.
 func (s *Shell) refreshCloisterStateLocked() {
 	if s.App == nil {
 		return
 	}
-	next := readCloisterBoardURL(s.App.Layout.Root)
-	if next == s.cloisterURL {
+	next := readCloisterMembership(s.App.Layout.Root)
+	if next == s.cloisterMember {
 		return
 	}
-	s.cloisterURL = next
-	if next == "" {
-		s.closeCloisterTabLocked()
-		if s.page == PageCloister {
+	s.closeCloisterTabLocked()
+	s.cloisterMember = next
+	s.cloisterURL = next.boardURL()
+	if s.page == PageCloister {
+		if s.cloisterURL == "" {
 			s.page = PageWaiting
+		} else {
+			s.openCloisterPage()
 		}
-		return
-	}
-	if s.cloisterTab != nil {
-		s.cloisterTab.failed = ""
-		go s.cloisterTab.view.Page().LoadURL(next)
 	}
 }
 
 func (s *Shell) closeCloisterTabLocked() {
+	s.cloisterGeneration++
 	tab := s.cloisterTab
 	s.cloisterTab = nil
 	s.cloisterErr = ""
@@ -93,46 +94,69 @@ func (s *Shell) closeCloisterTabLocked() {
 // its WebView on first open. The caller holds s.mu.
 func (s *Shell) openCloisterPage() {
 	s.page = PageCloister
-	if s.cloisterURL == "" || s.cloisterTab != nil || s.cloisterOpen {
+	if s.cloisterURL == "" || s.cloisterOpen {
+		return
+	}
+	if s.cloisterTab != nil {
+		if time.Now().Before(s.cloisterUntil) {
+			return
+		}
+		s.closeCloisterTabLocked()
+	}
+	if s.cloisterMember.State != "approved" {
+		s.cloisterErr = "本设备正在等待组织审批，审批通过后即可打开看板。"
 		return
 	}
 	s.cloisterErr = ""
 	s.cloisterOpen = true
-	target := s.cloisterURL
-	go s.ensureCloisterTab(target)
+	go s.ensureCloisterTab(s.cloisterMember, s.cloisterGeneration)
 }
 
-func (s *Shell) ensureCloisterTab(target string) {
-	if s.NewWebView == nil {
+func (s *Shell) ensureCloisterTab(member cloisterMembership, generation uint64) {
+	fail := func(message string) {
 		s.post(func() {
-			s.cloisterOpen = false
-			s.cloisterErr = errNoBrowser.Error()
+			if generation == s.cloisterGeneration {
+				s.cloisterOpen = false
+				s.cloisterErr = message
+			}
 		})
+	}
+	if s.NewCloisterView == nil {
+		fail(errNoBrowser.Error())
 		return
 	}
-	view, err := s.NewWebView()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	value, err := s.App.Sidecars.CloisterBoardSession(ctx, member.Server, member.Device)
+	if err != nil || value == "" {
+		fail("无法使用组织身份打开看板，请重试或检查连廊插件和服务是否已更新。")
+		return
+	}
+	session := mygo.NewEphemeralSession()
+	view, err := s.NewCloisterView(session)
 	if err != nil {
-		s.post(func() {
-			s.cloisterOpen = false
-			s.cloisterErr = errNoBrowser.Error() + ": " + err.Error()
-		})
+		fail(errNoBrowser.Error() + ": " + err.Error())
+		return
+	}
+	target := member.boardURL()
+	u, _ := url.Parse(target)
+	err = session.Cookies.Set(mygo.Cookie{Name: "cloister_board", Value: value, Domain: u.Hostname(), Path: "/", HTTPOnly: true, Secure: u.Scheme == "https", SameSite: mygo.CookieSameSiteLax})
+	if err != nil {
+		go view.Destroy()
+		fail("无法设置连廊登录状态，请重试。")
 		return
 	}
 	tab := &browserTab{view: view, address: target, url: target}
 	s.wireCloisterTab(tab)
 	s.post(func() {
+		if generation != s.cloisterGeneration {
+			go view.Destroy()
+			return
+		}
 		s.cloisterOpen = false
-		if s.cloisterURL == "" {
-			go view.Destroy()
-			return
-		}
-		if s.cloisterTab != nil {
-			go view.Destroy()
-			return
-		}
 		s.cloisterTab = tab
-		s.cloisterErr = ""
-		go view.Page().LoadURL(s.cloisterURL)
+		s.cloisterUntil = time.Now().Add(11 * time.Hour)
+		go view.Page().LoadURL(target)
 	})
 }
 
