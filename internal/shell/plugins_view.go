@@ -502,7 +502,8 @@ func (s *Shell) pluginActions(c *ui.Context, r host.Installed, st sidecar.Status
 		if smallButton(c, btnDanger, "确认卸载").Clicked() {
 			s.uninstall(r.Name)
 		}
-	} else if removalButtonIf(c, "卸载", !busy).Clicked() && !busy {
+	} else if smallUsableButton(c, btnGhost, "卸载", !busy).Clicked() && !busy {
+		// 朱砂 waits for 确认卸载: the way in stays quiet.
 		s.confirm = r.Name
 	}
 }
