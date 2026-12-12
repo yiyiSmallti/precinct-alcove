@@ -37,21 +37,21 @@ func (s *Shell) statusCard(c *ui.Context, pal *palette, key string, sp statusCar
 		s.errFolds = map[string]bool{}
 	}
 	fold := s.errFolds[key]
-	box := cardBox(c, pal, cardPlain).Key(key).Gap(10).Padding(12, 16)
+	box := cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16)
 	if sp.Tint.A > 0 {
 		box.Border(1, sp.Tint.Alpha(0.28)).Background(sp.Tint.Alpha(0.06))
 	}
 	box.Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			slipMark(c, ink.Alpha(0.14), func() { ui.Icon(c, sp.Icon).Size(14, 14).TextColor(ink) })
-			ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
+			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 				ui.Text(c, sp.Title).FontSize(13.5).Bold().Selectable()
 				if sp.Note != "" {
 					ui.Text(c, sp.Note).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable()
 				}
 				if fold && sp.Raw != "" {
 					ui.Text(c, sp.Raw).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().
-						Padding(6, 8).Background(pal.code)
+						Padding(4, 8).Background(pal.code)
 				}
 			})
 		})
