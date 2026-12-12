@@ -519,7 +519,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id strin
 				if v.previewing != "" {
 					opening = v.previewing
 				}
-				ui.Row(c).Key("browser-opening").Height(btnM.h).Grow(1).MinWidth(0).Padding(0, 10).
+				ui.Row(c).Key("browser-opening").Height(btnM.h).Grow(1).MinWidth(0).Padding(0, 8).
 					AlignItems(ui.Center).Radius(radM).Border(1, pal.hairline).Background(pal.code).Children(func() {
 					ui.Text(c, opening).FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).Label("网址")
 				})

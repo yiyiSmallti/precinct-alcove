@@ -565,13 +565,14 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 		return
 	}
 	// A window too narrow for both: the column hangs under the switch and
-	// covers the page; Escape or a press outside folds it away.
+	// covers the page; Escape or a press outside folds it away. It covers
+	// the page, so it keeps no room for a conversation beside it.
 	tk := v.tasks[v.current]
 	if tk != nil {
 		s.refreshPR(v, tk)
 	}
-	w, h := c.Size()
-	pw := min(w-24, s.sideWidth(c, v, st))
+	_, h := c.Size()
+	pw := s.sideFloatW(c, v, st)
 	if pw < sidePanelW {
 		pw = sidePanelW
 	}
@@ -708,6 +709,21 @@ type winState struct {
 // sideColMax, grown for the tree while a tab is in front beside it.
 func (s *Shell) sideWidth(c *ui.Context, v *wsView, st *sideState) float32 {
 	w, _ := c.Size()
+	col := s.sideOwn(c, v, st)
+	room := w - 2*gutter - sideW - gutter
+	return max(sidePanelW, min(col, room-sideConv))
+}
+
+// sideFloatW is the column's width where it covers the page: its own, within
+// the window, with no conversation beside it to keep room for.
+func (s *Shell) sideFloatW(c *ui.Context, v *wsView, st *sideState) float32 {
+	w, _ := c.Size()
+	return max(sidePanelW, min(s.sideOwn(c, v, st), w-24))
+}
+
+// sideOwn is the column's width before the page is consulted: its own, grown
+// for the tree while a tab stands beside it.
+func (s *Shell) sideOwn(c *ui.Context, v *wsView, st *sideState) float32 {
 	col := st.width
 	if col == 0 {
 		col = sidePanelW
@@ -719,9 +735,7 @@ func (s *Shell) sideWidth(c *ui.Context, v *wsView, st *sideState) float32 {
 		}
 		col = max(col, tree+260)
 	}
-	col = max(sidePanelW, min(col, sideColMax))
-	room := w - 2*gutter - sideW - gutter
-	return max(sidePanelW, min(col, room-sideConv))
+	return max(sidePanelW, min(col, sideColMax))
 }
 
 // sideContent is the column: its strip of tabs over the tab in front, or
