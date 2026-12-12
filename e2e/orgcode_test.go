@@ -5,8 +5,10 @@
 // real Cloister (with its stand-in Gitea: e2e/serve.ts CLOISTER_E2E_GITEA=1)
 // and a real Gatehouse. Member A (the creator, enrolled by serve.ts) assigns
 // a code Issue on acme/app to member B, who joins here. B's organisation
-// Index takes it (its plan: accept with the executor 编码（组织）) and it
-// waits on the task panel (待确认); B starts it; the Index hands the Issue to
+// Index takes it, proposes a plan for it (its executor: 编码（组织）) and it
+// waits on the task panel (待确认) with the plan in the organisation chat
+// (方案待审核, 通过并开工/退回待分派); B approves it; nothing runs before
+// that. Then the Index hands the Issue to
 // the coding bot's organisation instance as a card placed in B's clone of
 // acme/app; the lead plans, implements and is reviewed; Alcove commits and
 // the cloister plugin pushes issue-<id> with B's own git (no credential of
@@ -73,6 +75,31 @@ import (
 )
 
 const orgCodeMarker = "C5ORG"
+
+// orgCodePlan is the plan the organisation's Index proposes with its accept:
+// the person reviews it before anything is dispatched (Dovetail #113).
+const orgCodePlan = "1. 在 greet.go 里让 Greet() 返回「你好」\n2. 跑 go test ./... 验证"
+
+// inboxCard reads one conversation item as it arrives: a card keeps its text
+// as the body and the buttons it offers.
+func inboxCard(it map[string]any) (title, text string, actions []string) {
+	title, _ = it["title"].(string)
+	text, _ = it["text"].(string)
+	c, ok := it["card"].(map[string]any)
+	if !ok {
+		return title, text, nil
+	}
+	text, _ = c["body"].(string)
+	list, _ := c["actions"].([]any)
+	for _, a := range list {
+		if m, ok := a.(map[string]any); ok {
+			if label, _ := m["label"].(string); label != "" {
+				actions = append(actions, label)
+			}
+		}
+	}
+	return title, text, actions
+}
 
 // gatewayCapture sits where the devices reach the gateway and keeps every
 // request's Authorization and body: what left the device for the model.
@@ -292,7 +319,7 @@ func TestOrgCode(t *testing.T) {
 		}
 		return &fakeopenai.ToolCall{Name: "orchestrator_route", Args: map[string]any{"decisions": []any{map[string]any{
 			"kind": "accept", "trigger_id": id, "title": "让 Greet 说你好", "acknowledgement": "接了：让 Greet 说你好，交给编码（组织）",
-			"worktree_name": "greet-hello", "executor": "code"}}}}
+			"plan": orgCodePlan, "worktree_name": "greet-hello", "executor": "code"}}}}
 	}
 
 	// The gateway, behind a recorder at the address the devices are given.
@@ -508,6 +535,22 @@ func TestOrgCode(t *testing.T) {
 		adminCall(http.MethodGet, issuePath(issueID), creator(), nil, &v)
 		return v
 	}
+	// The plan item in the organisation chat: the Index posts a receipt when it
+	// takes the Issue and the plan under the same item once it has one.
+	var planTitle, planText string
+	var planActions []string
+	findPlan := func() bool {
+		view.mu.Lock()
+		defer view.mu.Unlock()
+		for _, it := range view.items {
+			title, _, _ := inboxCard(it)
+			if strings.Contains(title, "Issue 方案") {
+				planTitle, planText, planActions = inboxCard(it)
+				return true
+			}
+		}
+		return false
+	}
 	// The Index's plan is the Ticket it accepted, waiting for B on the panel.
 	var row app.PanelTask
 	findRow := func() bool {
@@ -535,12 +578,19 @@ func TestOrgCode(t *testing.T) {
 	if err == nil {
 		err = waitFor(func() bool { return issue().Issue.State == "awaiting" }, 60*time.Second)
 	}
+	// The plan itself arrives for review, with its buttons, before anything runs.
+	if err == nil {
+		err = waitFor(func() bool {
+			return findPlan() && strings.Contains(planTitle, "待审核") && strings.Contains(planText, orgCodePlan) &&
+				strings.Contains(strings.Join(planActions, " "), "通过并开工")
+		}, 60*time.Second)
+	}
 	if err != nil && issueID != "" {
 		v, _ := json.Marshal(issue())
 		t.Logf("Issue: %s", v)
 	}
-	r.step("A 建 acme/app 的代码类 Issue 派给 B；B 这里组织的 Index 接下（计划：交给编码（组织）），面板上待确认，连廊上 Issue 为 awaiting", err,
-		fmt.Sprintf("Issue %s；面板 %q %s", issueID, row.Title, row.State))
+	r.step("A 建 acme/app 的代码类 Issue 派给 B；B 这里组织的 Index 接下并给出一份方案（执行者：编码（组织）），面板上待确认，连廊上方案待审核、Issue 为 awaiting", err,
+		fmt.Sprintf("Issue %s；面板 %q %s；方案 %q %s", issueID, row.Title, row.State, planTitle, strings.Join(planActions, "、")))
 	if err != nil {
 		return
 	}
@@ -579,12 +629,19 @@ func TestOrgCode(t *testing.T) {
 	if err == nil && (card.Assignee != app.OrgCodeID || card.WorkspaceID != wsID) {
 		err = fmt.Errorf("the card is %+v, want it for %s in workspace %s", card, app.OrgCodeID, wsID)
 	}
+	// Approving took the plan's buttons away: the review is answered.
+	if err == nil {
+		err = waitFor(func() bool {
+			return findPlan() && strings.Contains(planTitle, "已通过") && len(planActions) == 0
+		}, 60*time.Second)
+	}
 	if err != nil {
 		findRow()
 		v, _ := json.Marshal(row)
 		t.Logf("panel row after 开工: %s", v)
 	}
-	r.step("B 在面板上点开工：组织的 Index 把 Issue 交给编码（组织），一张带 Issue 的卡片放在 acme/app 的工作区", err, fmt.Sprintf("%+v", card))
+	r.step("B 在面板上点开工（即通过方案）：组织的 Index 把 Issue 交给编码（组织），一张带 Issue 的卡片放在 acme/app 的工作区，连廊上的方案不再有按钮", err,
+		fmt.Sprintf("%+v；方案 %q", card, planTitle))
 	if err != nil {
 		return
 	}
