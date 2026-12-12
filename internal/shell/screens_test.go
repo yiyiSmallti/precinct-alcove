@@ -226,6 +226,8 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.page, s.prefs.tab, s.prefs.picking = PageSettings, tabLook, true
 		s.prefs.custom = ui.Hex("#7c3aed")
+		s.prefs.hex = "#7c3aed"
+		s.settings.Appearance = app.Appearance{Accent: "#7c3aed"}
 		s.mu.Unlock()
 		shot("picker")
 		s.mu.Lock()
@@ -233,10 +235,21 @@ func TestScreens(t *testing.T) {
 		s.prefs.picking = false
 		s.mu.Unlock()
 		shot("settings-look")
-		// The looks of the effort control, at the foot of 外观.
-		tt.Scroll(700, 500, 0, 4000)
+		// The looks of the effort control, in 模型服务 › 高级设置.
+		s.mu.Lock()
+		s.prefs.tab = tabModel
+		if s.prefs.open == nil {
+			s.prefs.open = map[string]bool{}
+		}
+		s.prefs.open["model:advanced"] = true
+		s.mu.Unlock()
 		shot("settings-look-effort")
+		tt.Scroll(700, 500, 0, 4000)
+		shot("settings-look-effort-bottom")
 		tt.Scroll(700, 500, 0, -4000)
+		s.mu.Lock()
+		delete(s.prefs.open, "model:advanced")
+		s.mu.Unlock()
 		s.mu.Lock()
 		s.prefs.tab = tabOther
 		s.mu.Unlock()

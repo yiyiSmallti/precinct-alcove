@@ -287,7 +287,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 					}
 				}
 				ui.Box(c).Size(1, 18).Background(pal.hairline).Margin(0, 2)
-				s.customAccent(c, pal, ap, row)
+				s.customAccent(c, pal, ap)
 			})
 		})
 	})
@@ -314,13 +314,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
-	effortLabel := effortStyles[0].name
-	for _, st := range effortStyles {
-		if st.id == effortStyleOf(ap) {
-			effortLabel = st.name
-		}
-	}
-	lookSummary := orDefault(ap.CodeFont, sysMono) + " · 思考强度：" + effortLabel
+	lookSummary := orDefault(ap.CodeFont, sysMono)
 	s.collapsibleGroup(c, pal, "look:more", "字体与动效", lookSummary, false, func() {
 		prefRow(c, pal, "代码字体", "", func() {
 			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
@@ -336,18 +330,6 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			well(c, pal).Gap(4).Padding(12, 12).Grow(1).Children(func() {
 				ui.Text(c, "汇总好了：第三季度收入 41.2 万，比上季度多 8%。")
 				ui.Text(c, "pandoc report/Q3.md -o ~/Desktop/Q3.docx").FontSize(12).Font(pal.mono).TextColor(t.TextMuted)
-			})
-		})
-		ui.Column(c).Padding(12, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, "思考强度样式").FontSize(13)
-			ui.Row(c).Gap(12).Wrap().Children(func() {
-				cur := effortStyleOf(ap)
-				for _, st := range effortStyles {
-					if effortStyleCard(c, pal, st, cur == st.id) && cur != st.id {
-						ap.EffortStyle = st.id
-						s.setAppearance(ap)
-					}
-				}
 			})
 		})
 	})
@@ -552,7 +534,7 @@ func swatch(c *ui.Context, pal *palette, key, name string, col ui.Color, sel boo
 // customAccent is the swatch of the user's own accent: a click opens a
 // color picker under it. The window shows the color while it is picked
 // and saves it when the picker closes.
-func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance, under ui.Element) {
+func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 	t := c.Theme()
 	cur, custom := parseHex(ap.Accent)
 	if custom && isInstitution(ap.Accent) {
@@ -592,21 +574,13 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance, und
 		// The bar starts where the color in hand is, and the field says it.
 		s.prefs.hue, s.prefs.hex = hueOf(s.prefs.custom), hexOf(s.prefs.custom)
 	}
-	// The panel hangs under the swatches, as far right as the window lets it
-	// and no further than t.Space(4) from the window's edge: a panel that
-	// reaches the edge reads as cut off, and one that stops short of it
-	// covers the 界面大小 control beside the swatches.
+	// The panel hangs under the 自定义 chip itself, its right edge on the
+	// chip's: it covers neither the 主题色 label to the left nor the page's
+	// section titles, and stays inside the page.
 	ui.PopoverBase(c, ring, &s.prefs.picking, func(panel ui.Element) {
 		t := c.Theme()
-		// The panel hangs under the swatches with the page's right edge for
-		// its own: it keeps its room from the window's edge, and stands as
-		// far right as the page lets it. It is as tall as a hue bar, the
-		// color in hex and one row of presets: the rows below it, 界面大小
-		// and 字体与动效, stay in sight.
-		// It hangs under the swatches, past their right end: the rows below
-		// the theme card, 界面大小 and 字体与动效, keep their faces.
-		floatSurface(c, pal, panel.AttachTo(under, ui.AnchorTopLeft, ui.AnchorTopRight).
-			Margin(t.Space(1), t.Space(1), 0, 0).Width(232).Padding(8))
+		floatSurface(c, pal, panel.AttachTo(ring, ui.AnchorBottomRight, ui.AnchorTopRight).
+			Margin(0, t.Space(1), 0, 0).Width(232).Padding(8))
 		s.accentPicker(c, pal)
 	})
 	if !s.prefs.picking && s.prefs.picked {
