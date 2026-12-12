@@ -63,7 +63,7 @@ func TestPluginInboxConversation(t *testing.T) {
 	f := withPlugin(s, "inbox", "settings_page")
 	tt.Frame()
 	// A plugin holding inbox gets a conversation view on the rail.
-	if err := tt.Click("daily"); err != nil {
+	if err := tt.Click("日常助手"); err != nil {
 		t.Fatalf("no sidebar entry: %v (%v)", err, tt.Texts())
 	}
 	tt.Frame()

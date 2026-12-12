@@ -873,6 +873,8 @@ func (s *Shell) packageTitle(name string) string {
 // for the ones whose package name means nothing to read (dovetail is the
 // plugin market to everyone but its package).
 var knownPluginNames = map[string]string{
+	"@precinct/cloister": "组织",
+	"@precinct/daily":    "日常助手",
 	"@precinct/dovetail": "插件市场",
 }
 

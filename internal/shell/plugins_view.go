@@ -1049,9 +1049,19 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 				iconTile(c, ic, 32)
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, sec.Title).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…")
-				if sec.Caption != "" {
-					ui.Text(c, sec.Caption).FontSize(11).TextColor(pal.subtle)
+				// The card says what the plugin is called in the interface,
+				// and what it would add; the package name stays out of it.
+				title, caption := sec.Title, sec.Caption
+				if pkg := marketCardPackage(plugin, id, sec.Caption); pkg != "" {
+					title = s.packageTitle(pkg)
+					caption = ""
+					if _, rest, ok := strings.Cut(sec.Caption, "\n"); ok {
+						caption = strings.TrimSpace(rest)
+					}
+				}
+				ui.Text(c, title).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…")
+				if caption != "" {
+					ui.Text(c, caption).FontSize(11).TextColor(pal.subtle)
 				}
 			})
 		})
@@ -1070,19 +1080,14 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 	})
 }
 
-// rowStatus is a row's state as a line icon: 逾期 a clock in 藤黄, 完成 a tick
-// in 松绿. The plugin's data says the state, the host draws it.
+// rowStatus is a row's state as a line icon: 逾期 a clock in 藤黄. The
+// plugin's data says the state, the host draws it. A done row needs nothing
+// here: its filled circle at the start already says it.
 func rowStatus(c *ui.Context, pal *palette, status string) {
-	ic, col, label := icClock, pal.waiting, "已逾期"
-	switch status {
-	case "done":
-		ic, col, label = icCheck, pal.done, "已完成"
-	case "overdue":
-		ic, col, label = icClock, pal.waiting, "已逾期"
-	default:
+	if status != "overdue" {
 		return
 	}
-	ui.Icon(c, ic).Size(13, 13).TextColor(col).Shrink(0).Tooltip(label)
+	ui.Icon(c, icClock).Size(13, 13).TextColor(pal.waiting).Shrink(0).Tooltip("已逾期")
 }
 
 // rowCheck is a row's own tick: the circle at its start that sends the
