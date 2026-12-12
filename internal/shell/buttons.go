@@ -86,6 +86,21 @@ func removalButtonIf(c *ui.Context, label string, usable bool) ui.Element {
 	return pushButton(c, btnDanger, btnS, label, usable, tintNone)
 }
 
+// selectedButton is the face of what is already chosen: the same height,
+// padding and corner as button's 次要, filled with a wash of the theme's
+// color and written in it, so the slot does not change size or weight when
+// it becomes the current one. It takes no press: what is chosen is not a
+// thing to press.
+func selectedButton(c *ui.Context, label string) ui.Element {
+	t := c.Theme()
+	b := ui.ButtonBase(c).Height(btnM.h).Padding(0, btnM.padX).Radius(btnM.r).Label(label).Shrink(0)
+	b.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45)).TextColor(t.Accent)
+	b.Children(func() {
+		ui.Text(c, label).FontSize(btnM.font).SingleLine()
+	})
+	return b
+}
+
 // styledLevel is the level of a plugin schema's button style: "primary",
 // "danger", and the default one, which stands beside the main action. It
 // is for the one place that may hold a main action: a form, a dialog, a

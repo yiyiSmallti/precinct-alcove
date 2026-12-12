@@ -130,7 +130,7 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
 					s.answerAsk(ask, w.ID)
 				}
 			}
-			if button(c, btnSecondary, "拒绝").Key("decline").Clicked() {
+			if button(c, btnDanger, "拒绝").Key("decline").Clicked() {
 				s.answerAsk(ask, "")
 			}
 		})

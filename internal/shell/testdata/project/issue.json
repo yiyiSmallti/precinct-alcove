@@ -246,7 +246,8 @@
     {
      "id": "issue.reject:d2",
      "type": "button",
-     "label": "拒绝"
+     "label": "拒绝",
+     "style": "danger"
     },
     {
      "id": "issue.changes_requested:d2",

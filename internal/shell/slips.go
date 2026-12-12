@@ -102,7 +102,7 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 				s.decide(v, tk, a, "允许", cmd, what)
 				answer(a, alrt.AllowedOnce)
 			}
-			if button(c, btnSecondary, "拒绝").Clicked() {
+			if button(c, btnDanger, "拒绝").Clicked() {
 				s.decide(v, tk, a, "拒绝", cmd, what)
 				answer(a, alrt.Rejected)
 			}
