@@ -23,8 +23,12 @@ import (
 // agentsState is the agent page's state, and the detection the composer's
 // agent menus use.
 type agentsState struct {
-	report      *agents.Report
-	detecting   bool
+	report    *agents.Report
+	detecting bool
+	// detectAt is when the look began: the panel says how long it has been
+	// going, and what a look that never answers leaves behind.
+	detectAt    time.Time
+	ticking     bool                // a repaint is scheduled while the look is going
 	ops         map[string]*agentOp // by agent id
 	confirm     string              // the agent whose uninstall waits for a second click
 	openRuntime map[string]bool     // runtime plugins whose settings are expanded inline, by plugin name
@@ -50,7 +54,7 @@ func (s *Shell) detectAgents() {
 	if s.agents.detecting {
 		return
 	}
-	s.agents.detecting = true
+	s.agents.detecting, s.agents.detectAt = true, time.Now()
 	appRef := s.App
 	remote := s.isRemote()
 	go func() {
@@ -63,6 +67,43 @@ func (s *Shell) detectAgents() {
 			s.agents.report = &r
 		})
 	}()
+}
+
+// detectTimeout is how long a look at this computer's executors may take
+// before the page stops waiting quietly.
+const detectTimeout = 15 * time.Second
+
+// detectProgress is the line of a look at this computer's executors that is
+// still going: how long it has been, and — after detectTimeout — that it did
+// not answer, with the way to look again.
+func (s *Shell) detectProgress(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	st := &s.agents
+	elapsed := time.Since(st.detectAt)
+	if st.detectAt.IsZero() || elapsed < detectTimeout {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
+			line := "正在看这台电脑上装了哪些执行者…"
+			if secs := int(elapsed.Seconds()); secs >= 2 {
+				line += fmt.Sprintf(" 已经 %d 秒", secs)
+			}
+			ui.Text(c, line).FontSize(12).TextColor(t.TextMuted)
+			if !st.ticking {
+				st.ticking = true
+				time.AfterFunc(time.Second, func() { s.post(func() { st.ticking = false }) })
+			}
+		})
+		return
+	}
+	ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Padding(0, 2).Children(func() {
+		ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger).Shrink(0)
+		ui.Text(c, fmt.Sprintf("看了 %d 秒还没有回应，可能有一个执行者卡住了。", int(elapsed.Seconds()))).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		if usableButton(c, btnSecondary, "重新看一次", true).Clicked() {
+			s.agents.detecting = false
+			st.detectAt = time.Time{}
+			s.detectAgents()
+		}
+	})
 }
 
 // sessionAgents are the agents a new terminal session can run here: the
@@ -187,7 +228,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	st := &s.agents
 	if st.report == nil {
 		if st.detecting {
-			ui.Text(c, "正在检测本机 Agent…").FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
+			s.detectProgress(c, pal)
 		}
 		return
 	}
@@ -212,7 +253,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			ui.Text(c, fmt.Sprintf("已安装 Agent · %d", len(installed)+len(extra))).FontSize(13).Bold()
 			ui.Spacer(c)
 			if st.detecting {
-				ui.Text(c, "正在检测…").FontSize(12).TextColor(t.TextMuted)
+				s.detectProgress(c, pal)
 			}
 			if smallUsableButton(c, btnSecondary, "重新检测", !st.detecting).Clicked() {
 				s.detectAgents()
