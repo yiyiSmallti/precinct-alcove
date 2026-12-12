@@ -1230,14 +1230,6 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	if s.App != nil && mono && strings.HasPrefix(brief, filepath.Join(s.App.Layout.Root, "attachments")+string(filepath.Separator)) {
 		brief, mono = "附件 "+filepath.Base(brief), false
 	}
-	// The line says what the call does, in words; the command itself, its
-	// paths and what it printed are behind the click.
-	if toolVerb(e.ToolName) == "运行命令" {
-		full := oneLine(firstString(e.Args, "command", "cmd"))
-		if mono && full != "" {
-			brief = full // no description: the whole command, not its head
-		}
-	}
 	row := ui.Row(c).Key(key).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
@@ -1281,20 +1273,45 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 }
 
 // stepBrief is a tool call in a word for its turn's list: what the call
-// says it does, else the first part of its command or the file it touched;
-// mono reports that the word is a command or a path.
+// says it does (a command's own 说明 first), else a sentence made of the
+// command, or the file it touched; mono reports that the word is a path.
+// A command's line never carries the command itself: that, its paths and
+// its exit code are behind the click.
 func stepBrief(e *events.Entry) (brief string, mono bool) {
 	if d := strings.TrimSpace(jsonString(e.Args, "description")); d != "" {
 		return oneLine(d), false
 	}
 	switch toolVerb(e.ToolName) {
 	case "运行命令":
-		return oneLine(commandHead(firstString(e.Args, "command", "cmd"))), true
+		if w := commandWords(firstString(e.Args, "command", "cmd")); w != "" {
+			return w, false
+		}
+		return "运行命令", false
 	case "读取文件", "写入文件", "修改文件", "查看目录":
 		// The user's home is ~ in a step, as in any path the window shows.
 		return shortDir(oneLine(argPath(e.Args))), true
 	}
 	return entrySummary(*e), true
+}
+
+// commandWords is a command in a person's words: 运行 and what it runs, the
+// lead and at most one word after it, never a flag or a path. A command the
+// model gave no description for still reads as a sentence, and the paths in
+// it stay behind the click.
+func commandWords(cmd string) string {
+	words := strings.Fields(shortHomePaths(shortDir(oneLine(cmd))))
+	if len(words) == 0 {
+		return ""
+	}
+	keep := []string{words[0]}
+	for _, w := range words[1:] {
+		if strings.HasPrefix(w, "-") || strings.ContainsAny(w, "/\\") {
+			break
+		}
+		keep = append(keep, w)
+		break
+	}
+	return "运行 " + strings.Join(keep, " ")
 }
 
 // commandHead is the first of a command's parts: what stands before the
