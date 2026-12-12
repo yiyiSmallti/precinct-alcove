@@ -15,10 +15,7 @@
      "label": "文件交付"
     },
     {
-     "label": "需要评审"
-    },
-    {
-     "label": "Ticket T-311"
+     "label": "单号 T-311"
     }
    ],
    "fields": []
@@ -61,7 +58,7 @@
   },
   {
    "title": "文件差异",
-   "description": "基线版本 6，3 个文件有变化，已写回版本 7。",
+   "description": "3 个文件有变化。",
    "place": "main"
   },
   {
