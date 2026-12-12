@@ -530,7 +530,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				s.openPlugins()
 			}
 		}
-		ui.Text(c, "/").FontSize(14).TextColor(pal.subtle)
+		ui.Text(c, "›").FontSize(14).TextColor(pal.subtle)
 		ui.Text(c, s.packageTitle(name)).FontSize(14).Bold().Grow(1).SingleLine()
 		if s.busy[name] {
 			ui.Spinner(c)
@@ -664,7 +664,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 				s.page = pageInbox + name
 			}
 		}
-		ui.Text(c, "/").FontSize(14).TextColor(pal.subtle)
+		ui.Text(c, "›").FontSize(14).TextColor(pal.subtle)
 		ui.Text(c, title).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		if f.busy || s.busy[name] {

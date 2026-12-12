@@ -180,9 +180,6 @@ func (s *Shell) settingsDirRow(c *ui.Context, pal *palette, tab int, label strin
 		if sel {
 			txt.FontWeight(600).TextColor(t.Text)
 		}
-		if n := s.settingsTabSummary(tab); n != "" {
-			ui.Text(c, n).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
-		}
 	})
 	return r.Clicked()
 }
@@ -202,31 +199,6 @@ func settingsTabIcon(tab int) *ui.SVG {
 		return icList
 	}
 	return icGear
-}
-
-// settingsTabSummary is the short count beside a page, like Eta's summaries.
-func (s *Shell) settingsTabSummary(tab int) string {
-	switch tab {
-	case tabModel:
-		return fmt.Sprint(len(s.creds))
-	case tabAgents:
-		if s.agents.report != nil {
-			n := 0
-			for _, a := range s.agents.report.Agents {
-				if a.Installed() {
-					n++
-				}
-			}
-			return fmt.Sprint(n)
-		}
-	case tabDevices:
-		if s.App != nil && s.App.Mesh != nil {
-			if list, err := s.App.Mesh.PeerStatuses(); err == nil {
-				return fmt.Sprint(len(list))
-			}
-		}
-	}
-	return ""
 }
 
 // tabButton is one segment of a segmented control: raised on the track
