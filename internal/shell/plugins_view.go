@@ -1051,9 +1051,12 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				// The card says what the plugin is called in the interface,
 				// and what it would add; the package name stays out of it.
+				// A card that already carries a name of its own keeps it.
 				title, caption := sec.Title, sec.Caption
 				if pkg := marketCardPackage(plugin, id, sec.Caption); pkg != "" {
-					title = s.packageTitle(pkg)
+					if title == "" || title == displayName(pkg) {
+						title = s.packageTitle(pkg)
+					}
 					caption = ""
 					if _, rest, ok := strings.Cut(sec.Caption, "\n"); ok {
 						caption = strings.TrimSpace(rest)
