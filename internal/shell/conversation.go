@@ -187,7 +187,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						s.filesCard(c, pal, v, tk)
 					}
 					if tk.err != "" {
-						errorNote(c, tk.err)
+						// A send that did not go: why, and the way out.
+						s.errorCard(c, pal, "err:"+tk.meta.ID, failureOf(tk.err), func() {
+							tk.err = ""
+							s.send(v, tk, "继续")
+						})
 					}
 				})
 			})
@@ -834,7 +838,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				if last && !running && i == len(shown)-1 && stoppedByUser(n) {
 					resume = func() { s.send(v, tk, "继续") }
 				}
-				noticeRow(c, pal, n, resume)
+				s.noticeRow(c, pal, v, tk, n, resume)
 				continue
 			}
 			for _, e := range b.Texts {
@@ -1337,9 +1341,27 @@ func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 
 // noticeRow is how a turn that did not complete ended, on its own line,
 // with why under it, to read and copy.
-func noticeRow(c *ui.Context, pal *palette, e *events.Entry, resume func()) {
+// noticeRow draws a turn's notice: what happened, and for a failure the way
+// out, with the service's own words behind 详情. resume, when not nil, is the
+// way on for a turn the user stopped themselves.
+func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, resume func()) {
 	t := c.Theme()
 	head, why := noticeParts(e.Text)
+	if e.IsError {
+		f := failureOf(why)
+		if head != "" && f.Raw == "" {
+			f.Reason = head
+		}
+		var retry func()
+		if resume == nil && tk != nil {
+			retry = func() {
+				tk.err = ""
+				s.send(v, tk, "继续")
+			}
+		}
+		s.errorCard(c, pal, "err:"+e.Key, f, retry)
+		return
+	}
 	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
