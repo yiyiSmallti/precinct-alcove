@@ -137,6 +137,21 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 	return opts, picked
 }
 
+// runtimeChooser is one executor to choose: the composer's chip and menu, so
+// a setting reads like the control it sets, with the one in use ticked.
+func (s *Shell) runtimeChooser(c *ui.Context, pal *palette, label string, opts []rtOption, pick string, onPick func(kind string)) {
+	ui.Row(c).Key("chooser:" + label).Shrink(0).Children(func() {
+		chip := menuChip(c, pal, pick, label)
+		chip.PopoverMenuButton(func(m *ui.Menu) {
+			for _, o := range opts {
+				if m.Item(o.label).Radio(o.label == pick).Chosen() {
+					onPick(o.kind)
+				}
+			}
+		})
+	})
+}
+
 func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	hint := ""
@@ -146,29 +161,22 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 	hasTaskOverride := s.settings.DailyTaskRuntime != "" || s.settings.ScheduledTaskRuntime != ""
 	taskOpen := s.isSectionOpen("agents:task-defaults", hasTaskOverride)
 	settingsGroup(c, pal, "默认执行者", func() {
+		ui.Text(c, "执行者就是替你把任务做完的那一个：Index 自己在这儿做，也可以交给这台电脑上的其他 Agent。").
+			FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).Padding(0, 16, 8)
 		prefRow(c, pal, "新任务默认用", hint, func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
-			labels := make([]string, len(opts))
-			for i, o := range opts {
-				labels[i] = o.label
-			}
-			if ui.Select(c, &pick, labels).Label("新任务默认用的执行者").Width(220).Changed() {
-				for _, o := range opts {
-					if o.label == pick {
-						st := s.settings
-						st.DefaultRuntime = o.kind
-						s.saveSettings(st)
-						break
-					}
-				}
-			}
+			s.runtimeChooser(c, pal, "新任务默认用的执行者", opts, pick, func(kind string) {
+				st := s.settings
+				st.DefaultRuntime = kind
+				s.saveSettings(st)
+			})
 		})
 		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("自动化默认用的执行者")
 		if head.Hovered() {
 			head.Background(pal.hover)
 		}
 		head.Children(func() {
-			ui.Text(c, "自动化默认用").FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, "自动化默认用").FontSize(12.5).TextColor(t.Text).Shrink(0)
 			ui.Spacer(c)
 			if !taskOpen {
 				ui.Text(c, "跟随新任务").FontSize(12).TextColor(pal.subtle).SingleLine()
@@ -186,37 +194,19 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 		if taskOpen {
 			prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
 				opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新任务")
-				labels := make([]string, len(opts))
-				for i, o := range opts {
-					labels[i] = o.label
-				}
-				if ui.Select(c, &pick, labels).Label(s.agentName() + " 派的任务默认执行者").Width(220).Changed() {
-					for _, o := range opts {
-						if o.label == pick {
-							st := s.settings
-							st.DailyTaskRuntime = o.kind
-							s.saveSettings(st)
-							break
-						}
-					}
-				}
+				s.runtimeChooser(c, pal, s.agentName()+" 派的任务默认执行者", opts, pick, func(kind string) {
+					st := s.settings
+					st.DailyTaskRuntime = kind
+					s.saveSettings(st)
+				})
 			})
 			prefRow(c, pal, "定时任务", "", func() {
 				opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随 "+s.agentName()+" 派的任务")
-				labels := make([]string, len(opts))
-				for i, o := range opts {
-					labels[i] = o.label
-				}
-				if ui.Select(c, &pick, labels).Label("定时任务默认执行者").Width(220).Changed() {
-					for _, o := range opts {
-						if o.label == pick {
-							st := s.settings
-							st.ScheduledTaskRuntime = o.kind
-							s.saveSettings(st)
-							break
-						}
-					}
-				}
+				s.runtimeChooser(c, pal, "定时任务默认执行者", opts, pick, func(kind string) {
+					st := s.settings
+					st.ScheduledTaskRuntime = kind
+					s.saveSettings(st)
+				})
 			})
 		}
 	})
@@ -230,14 +220,21 @@ func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
 	} else {
 		list = s.App.RunningRuntimes()
 	}
-	summary := "暂无"
-	if len(list) > 0 {
-		summary = fmt.Sprintf("%d 个运行中", len(list))
+	if len(list) == 0 {
+		// Nothing running: a row that says so, with nothing to open, rather
+		// than a chevron into an empty list.
+		settingsGroup(c, pal, "", func() {
+			ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "正在运行的执行者").FontSize(12.5).Shrink(0)
+				ui.Spacer(c)
+				ui.Text(c, "现在没有在跑的执行者").FontSize(12.5).TextColor(t.TextMuted)
+			})
+		})
+		return
 	}
+	summary := fmt.Sprintf("%d 个运行中", len(list))
 	s.collapsibleGroup(c, pal, "agents:running", "正在运行的执行者", summary, false, func() {
-		if len(list) == 0 {
-			ui.Text(c, "现在没有在跑的执行者").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
-		} else {
+		{
 			for _, info := range list {
 				s.runtimeRow(c, pal, info)
 			}
