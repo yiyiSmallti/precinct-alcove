@@ -176,7 +176,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 							msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
 						}
 						if readOnly {
-							msg = "此任务没有保存在 Alcove 中的转录。原始会话仍保留在旧版运行时的数据目录中。"
+							msg = "此任务没有保存在 Alcove 中的转录。"
 						}
 						ui.Text(c, msg).TextColor(t.TextMuted)
 					}
@@ -194,9 +194,12 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		})
 		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
-				if readOnly {
+				if s.envBlocks(tk) {
+					// The executor is what stops this task, and it says so once:
+					// what happened and the one button that answers it. The box
+					// below is really disabled and repeats none of it.
 					s.legacyTaskNotice(c, pal, v)
-					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "运行时就绪后可继续原任务", 1, false, func(string) {}, nil)
+					messageBoxState(c, pal, &tk.input, "task:"+tk.meta.ID, "", 1, false, func(string) {}, nil, nil, nil, true)
 					return
 				}
 				s.layerSlips(c, pal, v, tk)
@@ -825,7 +828,13 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			i, b := i, b
 			if b.Notice != nil {
 				n := b.Notice
-				noticeRow(c, pal, n)
+				// A turn the user stopped ends on 你停下了这一轮, with the way
+				// on beside it: that is the whole state of the task.
+				var resume func()
+				if last && !running && i == len(shown)-1 && stoppedByUser(n) {
+					resume = func() { s.send(v, tk, "继续") }
+				}
+				noticeRow(c, pal, n, resume)
 				continue
 			}
 			for _, e := range b.Texts {
@@ -1328,11 +1337,18 @@ func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 
 // noticeRow is how a turn that did not complete ended, on its own line,
 // with why under it, to read and copy.
-func noticeRow(c *ui.Context, pal *palette, e *events.Entry) {
+func noticeRow(c *ui.Context, pal *palette, e *events.Entry, resume func()) {
 	t := c.Theme()
 	head, why := noticeParts(e.Text)
 	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {
-		ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
+			if resume != nil {
+				if smallButton(c, btnSecondary, "继续").Key("stop:" + e.Key + ":go").Clicked() {
+					resume()
+				}
+			}
+		})
 		if why != "" {
 			ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
 		}
