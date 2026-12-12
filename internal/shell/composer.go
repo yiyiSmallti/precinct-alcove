@@ -112,6 +112,36 @@ func setDraft(input *string, text string) {
 	refocusInput = input
 }
 
+// composerFont is the size of the words in the box, the placeholder's too.
+const composerFont float32 = 14
+
+// composerPlaceholder is the placeholder as the box's width has room for it:
+// what does not fit is cut, ending with an ellipsis rather than at half a
+// character, which is what a text area's wrapping placeholder does in a
+// narrow window. measure says how wide a run of it is drawn.
+func composerPlaceholder(s string, w float32, measure func(string) float32) string {
+	if s == "" || w <= 0 || measure == nil {
+		return s
+	}
+	fits := func(t string) bool { return measure(t) <= w }
+	if fits(s) {
+		return s
+	}
+	// The longest head that fits with the ellipsis after it: about log2 of
+	// the runes, and the box is measured only while it is too narrow.
+	r := []rune(s)
+	lo, hi := 1, len(r)-1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if fits(string(r[:mid]) + "…") {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return string(r[:lo]) + "…"
+}
+
 // composerCard draws sp's input box.
 func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	t := c.Theme()
@@ -128,7 +158,8 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// before's: the page gives the card its width (the column's, the right
 	// column's aside), so the window alone does not say how much room a
 	// control has.
-	fit := composerFitAt(composerCardW(c, box))
+	cardW := composerCardW(c, box)
+	fit := composerFitAt(cardW)
 	box.Children(func() {
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
@@ -141,7 +172,12 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 			refocusInput = nil
 		}
 		ui.Column(c).Key(composerEditor{draft: sp.draft, gen: composerGen[sp.input]}).MinHeight(0).Children(func() {
-			area := bareArea(c, sp.input, 14, sp.lines).Placeholder(sp.placeholder).Label("消息").Disabled(sp.disabled)
+			area := bareArea(c, sp.input, composerFont, sp.lines).
+				Placeholder(composerPlaceholder(sp.placeholder, cardW-2*t.Space(3)-2, func(t string) float32 {
+					w, _ := c.MeasureText(0, ui.Span{Text: t, Size: composerFont})
+					return w
+				})).
+				Label("消息").Disabled(sp.disabled)
 			if refocus {
 				area.Focus()
 			}
