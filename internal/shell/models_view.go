@@ -861,14 +861,16 @@ func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curNam
 }
 
 // executorMark is the small picture of whoever runs a message: the agent's
-// logo, or Index's stone.
+// logo, or Index's stone. Index runs on more than one runtime (the built-in
+// one, and the older 助手 kind her plugin carried), and she is one person
+// everywhere: those draw her face, never the runtime's own mark.
 func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 	if id, ok := strings.CutPrefix(kind, draftTerminal); ok {
 		agentMark(c, id, size)
 		return
 	}
-	switch alrt.NormalizeKind(kind) {
-	case alrt.KindIndex:
+	switch {
+	case kind == "dsh", alrt.NormalizeKind(kind) == alrt.KindIndex:
 		avatar(c, s.indexFace(), size)
 	default:
 		agentMark(c, kind, size)
