@@ -263,7 +263,7 @@ func (a *App) whyNot(dv deviceView, b bots.Bot, c board.Card, needs HandNeeds) [
 	}
 	onlyHome, ids := handDevices(b.Hands)
 	if onlyHome && dv.id != b.Home {
-		why = append(why, "这个 bot 只在住处干活")
+		why = append(why, "这个 bot 只在它自己的设备上干活")
 	}
 	if len(ids) > 0 && !slices.Contains(ids, dv.id) {
 		why = append(why, "不在这个 bot 能去的设备里")
@@ -334,7 +334,7 @@ func (a *App) rank(dv deviceView, b bots.Bot, c board.Card) (int, string) {
 	}
 	if dv.id == b.Home {
 		score++
-		reasons = append(reasons, "这是它的住处")
+		reasons = append(reasons, "这是它的设备")
 	}
 	if len(reasons) == 0 {
 		reasons = append(reasons, "符合全部硬条件")

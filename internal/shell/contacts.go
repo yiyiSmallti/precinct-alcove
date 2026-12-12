@@ -435,7 +435,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
 				ui.Text(c, ct.Name+" 的设定").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 				railRow(c, pal, "负责", ct.Signature)
-				railRow(c, pal, "住处", ct.HomeName)
+				railRow(c, pal, "设备", ct.HomeName)
 				if s.picksModel(ct) {
 					s.railModelRow(c, pal, ct, ch)
 				}

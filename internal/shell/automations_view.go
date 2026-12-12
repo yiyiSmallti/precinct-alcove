@@ -455,7 +455,7 @@ func (s *Shell) openBotPage(home, id string) {
 		}
 	}
 	if home == "" {
-		s.notice = "这个 bot 的住处不知道在哪，打不开它的页面"
+		s.notice = "不知道这个 bot 在哪台设备上，打不开它的页面"
 		return
 	}
 	s.page = botPage(home, id)

@@ -382,7 +382,7 @@ func (a *App) handIdleHome(device string, req mesh.HandIdleRequest) error {
 			a.handIdle.in.Pending = a.handIdle.in.Pending[:len(a.handIdle.in.Pending)-1]
 			a.handIdle.in.Seen = slices.DeleteFunc(a.handIdle.in.Seen, func(s string) bool { return s == req.ID })
 			a.handIdle.mu.Unlock()
-			return &jsonrpc.Error{Code: codeHandIdleLater, Message: "住处没能存下这一轮的回报：" + err.Error()}
+			return &jsonrpc.Error{Code: codeHandIdleLater, Message: "设备没能存下这一轮的回报：" + err.Error()}
 		}
 	}
 	a.handIdle.mu.Unlock()

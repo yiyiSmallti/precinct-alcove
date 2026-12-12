@@ -252,7 +252,7 @@ func (a *App) hostOpen(ctx context.Context, home, homeName string, req mesh.Sand
 	a.handLog(home, mesh.MethodSandboxOpen, req.HandRef, req.Reason)
 	a.botsChanged() // the banner
 	if home != a.Identity.ID && a.cfg.Notify != nil {
-		a.cfg.Notify("「"+req.BotName+"」在这台设备上干活", fmt.Sprintf("「%s」正在这台设备上做「%s」（住处：%s）", req.BotName, req.CardTitle, homeName))
+		a.cfg.Notify("「"+req.BotName+"」在这台设备上干活", fmt.Sprintf("「%s」正在这台设备上做「%s」（设备：%s）", req.BotName, req.CardTitle, homeName))
 	}
 	return mesh.SandboxOpenResponse{SandboxID: h.SandboxID, Platform: a.Sandboxes.Kind()}, nil
 }

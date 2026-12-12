@@ -49,7 +49,7 @@ func (a *App) SetBotModel(id string, m *BotModel) error {
 		return errors.New("组织的 bot 用组织指定的模型")
 	}
 	if _, ok := a.localBot(id); !ok {
-		return fmt.Errorf("「%s」的住处不是这台设备，模型要在它的住处选", id)
+		return fmt.Errorf("「%s」不在这台设备上，模型要在它所在的设备上选", id)
 	}
 	if m != nil {
 		cr, err := a.Creds.Get(m.Credential)
