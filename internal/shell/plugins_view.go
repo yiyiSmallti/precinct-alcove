@@ -681,6 +681,9 @@ func (s *Shell) settingsPage(plugin, id string) *sidecar.Contribution {
 func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct sidecar.Contribution, narrow, titled bool) {
 	t := c.Theme()
 	f := s.pluginForm(plugin, ct)
+	// One place has one main action: a page with its own 保存 keeps it, and
+	// the first section button that asks for 主要 takes it otherwise.
+	f.mainUsed = f.page.hasSave()
 	title := ""
 	if titled {
 		title = f.page.Title
@@ -875,13 +878,7 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 				if fd.Type != "button" || f.values[fd.ID] == nil {
 					continue
 				}
-				label := fd.Label
-				if label == "" {
-					label = fd.ID
-				}
-				if cardButton(c, fd.Style, label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
-					s.submit(plugin, id, f, fd.ID)
-				}
+				s.schemaButton(c, plugin, id, f, fd, btnM, false)
 			}
 		})
 	})
@@ -922,13 +919,7 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 	}
 	buttonRow := func() {
 		for _, fd := range buttons {
-			label := fd.Label
-			if label == "" {
-				label = fd.ID
-			}
-			if rowButton(c, fd.Style, label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
-				s.submit(plugin, id, f, fd.ID)
-			}
+			s.schemaButton(c, plugin, id, f, fd, btnS, true)
 		}
 	}
 	box := ui.Column(c).Padding(12, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)

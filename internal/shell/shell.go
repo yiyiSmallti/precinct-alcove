@@ -110,6 +110,7 @@ type Shell struct {
 	panels   panelState
 	diff     *diffState // the diff overlay, when open
 	runtimes runtimesState
+	danger   dangerConfirm // the dangerous button that asked once and waits
 	agents   agentsState
 	saves    transcriptSaves
 	prefs    prefsState

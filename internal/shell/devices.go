@@ -1461,7 +1461,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						_ = m.SetPeerRole(p.DeviceID, nextRole)
 						s.refreshPeers()
 					}
-					if removalButton(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
+					label := "撤销信任"
+					if s.danger.waiting("peer:" + p.DeviceID) {
+						label = "确认撤销信任"
+					}
+					if removalButton(c, label).Key("rev:"+p.DeviceID).Clicked() && s.danger.press("peer:"+p.DeviceID) {
 						if s.remote.activeID == p.DeviceID {
 							s.switchToDeviceLocked("")
 						}
@@ -1605,7 +1609,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						})
 					}
 					ui.Row(c).Gap(8).Wrap().Children(func() {
-						if removalButton(c, "解除绑定").Clicked() {
+						label := "解除绑定"
+						if s.danger.waiting("unbind") {
+							label = "确认解除绑定"
+						}
+						if removalButton(c, label).Clicked() && s.danger.press("unbind") {
 							_ = m.UnbindAccount()
 							s.remote.discovered = nil
 							s.remote.groupDevices, s.remote.groupLoaded = nil, false
