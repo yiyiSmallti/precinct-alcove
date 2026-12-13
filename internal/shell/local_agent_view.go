@@ -189,7 +189,7 @@ func (s *Shell) localAgentSessions(program string) []localAgentSession {
 				m, word = s.termStatus(v, tk)
 				running = tk.term.term != nil || tk.term.launching
 			} else if tk.meta.Terminal.Exited {
-				m, word = markRest, "已退出"
+				m, word = markStop, "已退出"
 			} else {
 				m, word = markRun, wordTermRun
 				running = true

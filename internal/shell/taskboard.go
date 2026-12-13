@@ -31,7 +31,7 @@ var taskGroups = []struct {
 	{"run", "进行中", markRun},
 	{"wait", "等你", markWait},
 	{"stuck", "出错", markFail},
-	{"stopped", "已停止", markRest},
+	{"stopped", "已停止", markStop},
 	{"new", "未开始", markRest},
 	{"done", "完成", markDone},
 }
@@ -47,6 +47,8 @@ func groupOf(m mark, state string) int {
 		return 1
 	case markFail:
 		return 2
+	case markStop:
+		return 3
 	case markRest:
 		if state == "" {
 			return 4

@@ -278,7 +278,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			if m, _ := s.termStatus(v, tk); m == markRun || m == markWait {
 				stateMark(c, pal, m)
 			}
-		case ok && (st.mark == markRun || st.mark == markWait || st.mark == markFail):
+		case ok && (st.mark == markRun || st.mark == markWait || st.mark == markFail || st.mark == markStop):
 			stateMark(c, pal, st.mark)
 		case tk.meta.Unread:
 			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0)

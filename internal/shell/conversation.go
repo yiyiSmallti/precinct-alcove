@@ -1397,12 +1397,21 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 	return tk.md
 }
 
-// liveRow is a turn at work as one line: what is going on now, under a
-// spinner, in the place its steps will stand once it is done.
+// liveRow is a turn at work as one line, in the place its steps will stand
+// once it is done: a spinner while it works, and the 等你 diamond when what
+// it is doing is waiting on the user, which is not work.
 func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
+	asking := false
+	if as, qs := v.pending(tk); len(as)+len(qs) > 0 || v.waiting(tk) {
+		asking = true
+	}
 	ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-		ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
+		if asking {
+			stateMark(c, pal, markWait)
+		} else {
+			ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
+		}
 		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 	})
 }

@@ -18,7 +18,7 @@ func TestGroupOf(t *testing.T) {
 		{"running", markRun, "运行中", "run"},
 		{"waiting", markWait, "等你确认", "wait"},
 		{"failed", markFail, "出错", "stuck"},
-		{"stopped", markRest, "已停止", "stopped"},
+		{"stopped", markStop, "已停止", "stopped"},
 		{"not started", markRest, "", "new"},
 		{"done", markDone, "已完成", "done"},
 	} {

@@ -58,7 +58,7 @@ func (v *wsView) subagentState(e *events.Entry) (mark, string) {
 	case "ok":
 		return markDone, wordDone
 	case "stopped":
-		return markRest, wordStopped
+		return markStop, wordStopped
 	}
 	return markFail, wordFailed
 }
@@ -189,7 +189,7 @@ func (s *Shell) fengongHead(c *ui.Context, pal *palette, v *wsView, agents []*ev
 // fengongInk is a segment of the rail's bar: the state's color, quiet while
 // the subagent rests.
 func fengongInk(c *ui.Context, pal *palette, m mark) ui.Color {
-	if m == markRest {
+	if m == markRest || m == markStop {
 		return pal.hairline
 	}
 	return markColor(c, pal, m)
