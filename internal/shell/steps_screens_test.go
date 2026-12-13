@@ -78,22 +78,53 @@ func TestStepScreens(t *testing.T) {
 			t.Fatal("no chat-steps task")
 		}
 		shot("steps-fold")
+		shot("steps-fold")
+		// A run that worked, opened: the ordinary look of a turn's steps.
+		ok := &ev{sid: "chat-steps-ok"}
+		ok.status(s, "running")
+		ok.user(s, "把 README 里的版本号改成 0.2.0，然后跑一遍测试")
+		ok.say(s, 1, 1, "先看版本号写在哪，改完再跑测试。")
+		ok.tool(s, "o1", "bash", `{"command":"rg -n 'version' README.md package.json"}`, "README.md:7:当前版本 0.1.0\npackage.json:3:  \"version\": \"0.1.0\",", true)
+		ok.tool(s, "o2", "edit", `{"file_path":"README.md","old_string":"当前版本 0.1.0","new_string":"当前版本 0.2.0"}`, "Edited README.md", true)
+		ok.tool(s, "o3", "bash", `{"command":"go test ./internal/shell/"}`, "ok  \tinternal/shell\t12.418s", true)
+		ok.say(s, 1, 2, "版本号改成 0.2.0 了，测试全过：`ok internal/shell 12.4s`。")
 		s.mu.Lock()
-		for _, e := range tk.session.Entries {
-			tk.open["fold:"+e.Key] = true
+		v.current = "chat-steps-ok"
+		okt := v.tasks["chat-steps-ok"]
+		s.mu.Unlock()
+		if okt == nil {
+			t.Fatal("no chat-steps-ok task")
+		}
+		s.mu.Lock()
+		for _, e := range okt.session.Entries {
+			okt.open["fold:"+e.Key] = true
+		}
+		// One step open in the middle of a run that worked: a command and
+		// what it printed, with no failure in sight.
+		for _, e := range okt.session.Entries {
+			if e.ToolName != "" {
+				okt.open["step:"+e.Key] = true
+			}
 		}
 		s.mu.Unlock()
 		shot("steps-open")
 		s.mu.Lock()
+		for _, e := range okt.session.Entries {
+			okt.open["step:"+e.Key] = true
+		}
+		s.mu.Unlock()
+		shot("steps-open-all")
+		// The run with a failure in it: the failed step open, with its way out.
+		s.mu.Lock()
+		v.current = "chat-steps"
 		for _, e := range tk.session.Entries {
-			if e.IsError {
-				tk.open["step:"+e.Key] = true
-			}
+			tk.open["fold:"+e.Key] = true
 		}
 		s.mu.Unlock()
 		shot("steps-open-error")
 		s.mu.Lock()
 		tk.open = map[string]bool{}
+		okt.open = map[string]bool{}
 		s.mu.Unlock()
 
 		// Index at the foot: working on a command (above), thinking, and

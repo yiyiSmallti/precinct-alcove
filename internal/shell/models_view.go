@@ -81,6 +81,24 @@ func (s *Shell) modelAdvancedSettings(c *ui.Context, pal *palette) {
 			s.toolModelRows(c, pal)
 		}
 		s.compactionRows(c, pal)
+		s.effortStyleRow(c, pal)
+	})
+}
+
+// effortStyleRow is how the run panel's thinking-effort control looks. It
+// is a model's setting, not a font's: it sits with the models, in 高级设置.
+func (s *Shell) effortStyleRow(c *ui.Context, pal *palette) {
+	ap := s.settings.Appearance
+	prefRow(c, pal, "思考强度样式", "", func() {
+		ui.Row(c).Gap(12).Wrap().Children(func() {
+			cur := effortStyleOf(ap)
+			for _, st := range effortStyles {
+				if effortStyleCard(c, pal, st, cur == st.id) && cur != st.id {
+					ap.EffortStyle = st.id
+					s.setAppearance(ap)
+				}
+			}
+		})
 	})
 }
 

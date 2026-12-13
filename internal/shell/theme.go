@@ -416,6 +416,7 @@ var (
 	icNewFile = icon(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14h6"/>`)
 	icSearch  = icon(`<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>`)
 	icAgent   = icon(`<circle cx="12" cy="5.5" r="2.5"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/><path d="M12 8v3.5M12 11.5 6.8 16.3M12 11.5l5.2 4.8"/>`)
+	icPerson  = icon(`<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>`)
 	icPointer = icon(`<path d="m5 3 14 7-6 2-2 6z"/>`)
 	icBulb    = icon(`<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>`)
 	icFold    = icon(`<path d="M4 12h16M9 4l3 3 3-3M9 20l3-3 3 3"/>`)
