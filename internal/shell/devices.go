@@ -776,7 +776,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			wasRunning := tk.session.Running()
 			prevEntries := len(tk.session.Entries)
 			tk.starting = false
-			tk.session.Apply(p.Event.Method, p.Event.Params)
+			tk.applyRuntimeEvent(p.RuntimeID, p.Event)
 			tk.clearSteeredEntries(prevEntries)
 			var dispatchNext string
 			if wasRunning && !tk.session.Running() {
@@ -846,12 +846,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 						if tk.runtimeID != p.RuntimeID && !(tk.runtimeID == "" && tk.meta.RuntimeKind() == exitedKind) {
 							continue
 						}
-						tk.runtimeID = ""
-						tk.session.Exited()
-						if tk.session.Running() {
-							tk.session.Status = "idle"
-						}
-						tk.recoverOnExit()
+						tk.runtimeExited(p.Error)
 					}
 				}
 			}
