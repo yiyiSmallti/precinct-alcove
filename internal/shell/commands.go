@@ -83,14 +83,14 @@ func (s *Shell) pageView() *wsView {
 }
 
 // stepTask opens the task before (d < 0) or after the one shown in its
-// workspace's list, most recent first; from the new-task page, the first
+// workspace's sidebar order; from the new-task page, the first
 // or the last.
 func (s *Shell) stepTask(d int) {
 	v := s.pageView()
 	if v == nil {
 		return
 	}
-	list := ordered(v)
+	list := s.sidebarTasks(v)
 	if len(list) == 0 {
 		return
 	}
@@ -216,7 +216,7 @@ func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any, verb string) 
 	if slip != s.slipTarget {
 		return
 	}
-	ui.Spacer(c)
+	// Beside the button it stands for, not at the far edge of the card.
 	ui.Text(c, keyHint("↵", false)+" "+verb).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Shrink(0)
 }
 

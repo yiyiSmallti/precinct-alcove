@@ -131,12 +131,14 @@ type Process struct {
 	// Started is when the runtime became ready.
 	Started time.Time
 
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	conn   *jsonrpc.Conn
-	stderr *tailBuffer
-	events chan Event
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	stdout   io.ReadCloser
+	conn     *jsonrpc.Conn
+	stderr   *tailBuffer
+	events   chan Event
+	killed   chan struct{} // releases a reader waiting to deliver a durable event
+	killOnce sync.Once
 
 	mu     sync.Mutex
 	pinned bool
@@ -211,6 +213,7 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		Spec: spec, ID: id, cmd: cmd, stdin: stdin, stdout: stdout,
 		stderr: &tailBuffer{max: 16 << 10},
 		events: make(chan Event, 1024),
+		killed: make(chan struct{}),
 		busy:   map[string]bool{},
 		exited: make(chan struct{}),
 	}
@@ -607,11 +610,14 @@ func (p *Process) Stop(grace time.Duration) error {
 // kill ends the runtime and its descendants, and closes our pipe ends so the
 // reader stops even if a descendant that escaped the tree still holds them.
 func (p *Process) kill() {
-	if p.cmd.Process != nil {
-		proctree.KillTree(p.cmd)
-	}
-	p.stdin.Close()
-	p.stdout.Close()
+	p.killOnce.Do(func() {
+		close(p.killed)
+		if p.cmd.Process != nil {
+			proctree.KillTree(p.cmd)
+		}
+		p.stdin.Close()
+		p.stdout.Close()
+	})
 }
 
 // call is a request Alcove waits on; while it is out the process does not
@@ -700,31 +706,49 @@ func (p *Process) Request(ctx context.Context, method string, params json.RawMes
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "alcove answers no runtime requests: " + method}
 }
 
+// preview reports only deltas replaced by a final message.
+// Unknown notifications, and in particular turn/end, must survive a burst.
+func preview(method string, params json.RawMessage) bool {
+	if method != "session.event" {
+		return false
+	}
+	var env struct {
+		Event struct{ Type string }
+	}
+	return json.Unmarshal(params, &env) == nil && env.Event.Type == "assistant/live-chunk"
+}
+
 // Notify implements jsonrpc.Handler.
 func (p *Process) Notify(method string, params json.RawMessage) {
-	if method == "session.status" {
-		var st struct {
-			SessionID string `json:"sessionId"`
-			Status    string `json:"status"`
-		}
-		if json.Unmarshal(params, &st) == nil {
-			p.mu.Lock()
-			key := st.SessionID
-			if st.Status == "running" {
-				p.busy[key] = true
-			} else {
-				delete(p.busy, key)
-			}
-			p.mu.Unlock()
-		}
+	var st struct {
+		SessionID string `json:"sessionId"`
+		Status    string `json:"status"`
 	}
-	p.touch()
+	if method == "session.status" && json.Unmarshal(params, &st) == nil {
+		// Invalidate the previous idle timer under the same lock as the
+		// transition to running. Its callback may already be waiting.
+		p.mu.Lock()
+		if st.Status == "running" {
+			p.busy[st.SessionID] = true
+		} else {
+			delete(p.busy, st.SessionID)
+		}
+		p.touchLocked()
+		p.mu.Unlock()
+	} else {
+		p.touch()
+	}
+	// Reserve room for the turn's final events even when the consumer is
+	// behind by thousands of tokens. If durable events alone fill the
+	// buffer, apply backpressure in wire order. Forced shutdown must still
+	// unblock Serve (which closes conn.Done before the process is reaped).
+	if len(p.events) >= cap(p.events)-min(64, cap(p.events)/2) && preview(method, params) {
+		return
+	}
 	select {
 	case p.events <- Event{Method: method, Params: params}:
 		p.queued.Add(1)
-	default:
-		// A UI that stops reading must not stall the runtime; the session
-		// log on disk stays complete.
+	case <-p.killed:
 	}
 }
 

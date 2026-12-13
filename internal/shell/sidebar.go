@@ -145,6 +145,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
+		s.sidebarSortSwitch(c, pal)
 		if smallIconButton(c, pal, icFolder, "创建项目：选一个文件夹，或新建一个").Clicked() {
 			s.createWorkspace()
 		}
@@ -175,12 +176,78 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	}
 }
 
+func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	ui.Row(c).Height(24).Padding(2).Radius(7).Background(pal.hover).AlignItems(ui.Center).Children(func() {
+		for _, opt := range []struct {
+			name, tip string
+			gtd       bool
+		}{
+			{"时间", "置顶优先，其余按创建时间从新到旧排列", false},
+			{"GTD", "置顶优先，再按等你处理、出错、可继续、进行中、已完成排列", true},
+		} {
+			selected := s.settings.SidebarGTD == opt.gtd
+			b := ui.Row(c).Key("sidebar-sort-"+opt.name).Height(20).Padding(0, 8).Radius(radS).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(opt.name + " 排序").Tooltip(opt.tip)
+			color := t.TextMuted
+			if selected {
+				b.Background(t.Accent.Alpha(0.14))
+				color = t.Accent
+			} else if b.Hovered() {
+				b.Background(pal.hover)
+			}
+			b.Children(func() { ui.Text(c, opt.name).FontSize(11.5).FontWeight(600).TextColor(color) })
+			if b.Clicked() && !selected {
+				s.settings.SidebarGTD = opt.gtd
+				s.saveSettings(s.settings)
+			}
+		}
+	})
+}
+
+// sidebarTasks keeps creation order within each priority. Compute status once
+// per task before sorting, including tasks hidden behind 显示更多.
+func (s *Shell) sidebarTasks(v *wsView) []*taskView {
+	if !s.settings.SidebarGTD || len(v.tasks) < 2 {
+		return ordered(v)
+	}
+	rank := make(map[*taskView]int, len(v.tasks))
+	for _, tk := range v.tasks {
+		if tk.term != nil {
+			m, word := s.termStatus(v, tk)
+			rank[tk] = gtdRank(taskStatus{m, word})
+		} else if st, ok := s.statusOf(v, tk); ok {
+			rank[tk] = gtdRank(st)
+		} else {
+			rank[tk] = gtdRank(taskStatus{markRest, ""})
+		}
+	}
+	return orderedByRank(v, rank)
+}
+
+func gtdRank(st taskStatus) int {
+	switch st.mark {
+	case markWait:
+		return 0
+	case markFail:
+		return 1
+	case markStop, markRest:
+		if st.word == wordWaitRuntime || st.word == wordQueued {
+			return 3
+		}
+		return 2
+	case markRun:
+		return 3
+	default:
+		return 4
+	}
+}
+
 // sideTaskIndent is how far a project's tasks sit in from its head, so
 // their titles line up under the project's name, past its icon.
 const sideTaskIndent = 30
 
 // wsGroup is one workspace in the sidebar: its icon and name, which fold
-// it, and its tasks indented under it, most recent first.
+// it, and its tasks indented under it in the selected order.
 func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG) {
 	t := c.Theme()
 	v := s.view(id)
@@ -216,7 +283,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 	if folded {
 		return
 	}
-	tasks := ordered(v)
+	tasks := s.sidebarTasks(v)
 	if len(tasks) == 0 {
 		ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8, 8, sideTaskIndent)
 		return

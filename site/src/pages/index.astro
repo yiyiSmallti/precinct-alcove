@@ -1,4 +1,5 @@
 ---
+import PluginIcon from '../components/PluginIcon.astro';
 import Base from '../layouts/Base.astro';
 import Lake from '../components/Lake.astro';
 import Workflow from '../components/Workflow.astro';
@@ -34,7 +35,10 @@ const privacy = [
         <a class="btn primary lg" href="/download/"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg>下载 Alcove</a>
         <a class="tour" href="#demo">查看演示 <span>↓</span></a>
       </div>
-      <a class="version" href={release.pageUrl}>v{release.version}　·　macOS 13+ / Windows 10+</a>
+      <div class="version">
+        <a href={release.pageUrl}>v{release.version} · macOS / Windows</a>
+        <a class="ios" href="/download/#iphone">iPhone 公测版 ↗</a>
+      </div>
     </div>
   </section>
   <Workflow />
@@ -70,7 +74,7 @@ const privacy = [
     <section>
       <h2>插件目录</h2><p>连接日常使用的工具，在 Alcove 里处理项目和文件。</p>
       {featured.map(p => <a class="featured" href={'/plugins/#'+p.name.split('/')[1]}>
-        <svg class="mark" aria-hidden="true"><use href={'#'+p.mark}/></svg>
+        <PluginIcon plugin={p} compact />
         <div><h3>{p.title}</h3><p>{p.summary}</p></div>
         <svg class="ic" aria-hidden="true"><use href="#i-next"/></svg></a>)}
       <a class="more" href="/plugins/">浏览全部 {plugins.length} 个插件 →</a>
@@ -100,7 +104,9 @@ const privacy = [
   .tour,.version { text-decoration:none; color:inherit; }
   .tour { font:600 17px var(--pc-font-title); }
   .tour span { margin-left:4px; }
-  .version { font:13px var(--pc-font-mono); margin-top:18px; }
+  .version { display:flex; flex-wrap:wrap; align-items:center; gap:0 18px; font:13px var(--pc-font-mono); margin-top:10px; }
+  .version a { color:inherit; text-decoration:none; display:inline-flex; align-items:center; min-height:44px; }
+  .version .ios { color:#144e7b; font:600 15px var(--pc-font-title); }
   .hero a:not(.btn):hover { text-decoration:underline; }
   .duo { display:grid; grid-template-columns:1fr 1.07fr; padding:76px 0; border-top:1px solid var(--pc-line-strong); }
   .duo> :first-child { padding-right:clamp(28px,4vw,62px); }
@@ -129,7 +135,7 @@ const privacy = [
   .extras li,.featured { display:flex; gap:18px; align-items:center; padding:13px 16px; }
   .extras li { padding-inline:0; }
   .extras li p,.featured p { margin:3px 0 0; font-size:14px; }
-  .extras .mark,.extras li .ic { width:28px; height:28px; flex:none; }
+  .extras li .ic { width:28px; height:28px; flex:none; }
   .featured { text-decoration:none; color:inherit; }
   .featured .ic { margin-left:auto; }
   .featured:hover,summary:hover { color:var(--pc-accent); }

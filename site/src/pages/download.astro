@@ -12,13 +12,13 @@ import {
 const release = await latestRelease();
 const ext = (file: string) => file.slice(file.lastIndexOf('.'));
 ---
-<Base title="下载" current="download" description={`下载 Alcove ${release.version}：macOS（Apple 芯片、Intel）与 Windows x64 安装包，以及一行命令安装。`}>
+<Base title="下载" current="download" description={`下载 Alcove ${release.version}：macOS（Apple 芯片、Intel）与 Windows x64 安装包，以及 iPhone 版 AlcoveGO 公测。`}>
   <section class="room" aria-labelledby="dl-title">
     <div class="dl-head">
       <span class="app-tile md"><svg class="mark" aria-hidden="true"><use href="#m-alcove" /></svg></span>
       <div>
         <h1 id="dl-title">下载 Alcove</h1>
-        <p class="lead">版本 {release.version}，{formatDate(release.publishedAt)}发布。需要 macOS 13 或更新，或 Windows 10 或更新（x64）。<a href={RELEASES_URL} rel="noopener">所有版本</a></p>
+        <p class="lead">电脑版 {release.version}，{formatDate(release.publishedAt)}发布。需要 macOS 13 或更新，或 Windows 10 或更新（x64）。<a href={RELEASES_URL} rel="noopener">所有版本</a></p>
       </div>
     </div>
 
@@ -41,6 +41,16 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
           </a>
         </div>
       ))}
+      <div class="dl-card mobile" id="iphone" data-platform="iphone">
+        <div class="platform">
+          <h2>AlcoveGO</h2>
+          <span>iPhone · iOS 17+</span>
+          <span class="dl-yours chip">适合此设备</span>
+          <p>用手机查看进度、回复消息和处理审批。安装后，在电脑端 Alcove 的「设置 › 设备」生成配对码，用手机扫码连接。</p>
+        </div>
+        <img src="/alcovego.png" width="116" height="116" alt="用 iPhone 相机扫码加入 AlcoveGO 公测" />
+        <a class="btn dl-btn" href="https://testflight.apple.com/join/mZ3FGq6J">通过 TestFlight 安装</a>
+      </div>
     </div>
   </section>
 
@@ -97,7 +107,8 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
 
   async function pickPlatform(): Promise<{ os: 'mac' | 'win' | null; card: string | null }> {
     const ua = navigator.userAgent;
-    if (/iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { os: null, card: null };
+    if (/iPhone/.test(ua)) return { os: null, card: 'iphone' };
+    if (/iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { os: null, card: null };
     if (/Windows/.test(ua)) return { os: 'win', card: /Win64|x64/.test(ua) ? 'win-x64' : null };
     if (!/Macintosh|Mac OS X/.test(ua)) return { os: null, card: null };
     const uad = (navigator as Navigator & { userAgentData?: UAData }).userAgentData;
@@ -161,6 +172,11 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
   .dl { display:flex; flex-direction:column; }
   .dl-card { display:grid; grid-template-columns:1.4fr 1fr auto; padding:24px; align-items:center; gap:18px; border-bottom:1px solid var(--pc-line); }
   .dl-card.is-yours { order:-1; background:var(--pc-well); border-radius:14px; border-bottom-color:transparent; }
+  .mobile { scroll-margin-top:96px; }
+  .mobile p { width:100%; line-height:1.7; font-size:15px; color:var(--pc-ink-2); }
+  .mobile img { justify-self:center; border-radius:8px; }
+  .mobile.is-yours img { display:none; }
+  .mobile .btn { grid-column:-2 / -1; }
   .dl-yours { display:none; }
   .is-yours .dl-yours { display:inline-block; color:var(--pc-accent); background:var(--pc-paper); }
   .platform { flex-wrap:wrap; gap:6px 16px; }
@@ -174,6 +190,7 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
     .dl-card { grid-template-columns:1fr auto; padding:20px 14px; gap:8px; }
     .dl-btn { grid-area:1/2/3; }
     .platform h2 { min-width:0; }
+    .mobile img { display:none; }
   }
   @media(max-width:620px) {
     .dl-head .app-tile { display:none; }

@@ -678,7 +678,7 @@ func (s *Shell) taskPreviewPending(c *ui.Context, pal *palette, r taskRow) {
 		if owner, _, ok := r.v.owner(a.req.SessionID); ok && owner.meta.ID == id {
 			a := a
 			ui.Column(c).Key("tp-ap:" + a.req.RequestID).Children(func() {
-				s.approvalCardPlain(c, pal, r.v, a)
+				s.approvalCardPlain(c, pal, r.v, a, nil)
 			})
 		}
 	}
@@ -689,7 +689,7 @@ func (s *Shell) taskPreviewPending(c *ui.Context, pal *palette, r taskRow) {
 		if owner, _, ok := r.v.owner(q.req.SessionID); ok && owner.meta.ID == id {
 			q := q
 			ui.Column(c).Key("tp-q:" + q.req.RequestID).Children(func() {
-				s.questionCardPlain(c, pal, r.v, q)
+				s.questionCardPlain(c, pal, r.v, q, nil)
 			})
 		}
 	}

@@ -155,6 +155,7 @@ type Config struct {
 
 // Settings are Alcove's own preferences (settings.json).
 type Settings struct {
+	SidebarGTD         bool                         `json:"sidebarGTD,omitempty"`
 	OrganizationModels map[string]OrganizationModel `json:"organizationModels,omitempty"`
 	NetworkProxy       netproxy.Settings            `json:"networkProxy"`
 	DefaultCredential  string                       `json:"defaultCredential,omitempty"`

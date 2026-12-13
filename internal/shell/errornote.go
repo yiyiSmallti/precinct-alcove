@@ -87,6 +87,16 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 	s.statusCard(c, pal, key, sp)
 }
 
+// Keep the original reason (including a process exit status) available in
+// details when the notice supplies a more useful title.
+func noticeFailure(head, why string) failure {
+	f := failureOf(why)
+	if head != "" && f.Raw == "" {
+		f.Reason, f.Raw = head, why
+	}
+	return f
+}
+
 // lastFailure is the turn the task stopped on: the last entry of its
 // transcript, when that entry is a failure. A task with no executor says it
 // in the one card at its foot, beside what happened.
@@ -98,11 +108,7 @@ func lastFailure(sess *events.Session) *failure {
 	if e == nil || !e.IsError {
 		return nil
 	}
-	head, why := noticeParts(e.Text)
-	f := failureOf(why)
-	if head != "" && f.Raw == "" {
-		f.Reason = head
-	}
+	f := noticeFailure(noticeParts(e.Text))
 	return &f
 }
 

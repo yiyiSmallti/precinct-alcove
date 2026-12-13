@@ -1,4 +1,5 @@
 ---
+import PluginIcon from '../components/PluginIcon.astro';
 import Base from '../layouts/Base.astro';
 import { market, GROUPS, MARKET_INDEX_URL } from '../lib/market';
 import { formatDate } from '../lib/release';
@@ -33,7 +34,7 @@ const groups = GROUPS.map((g) => ({ ...g, items: plugins.filter((p) => p.group =
         {g.items.map((p) => (
           <article id={p.name.split('/').pop()} data-search={[p.title,p.name,p.summary].join(' ').toLowerCase()}>
             <div class="pcard-head">
-              <span class="tile"><svg class="mark" aria-hidden="true"><use href={`#${p.mark}`} /></svg></span>
+              <PluginIcon plugin={p} />
               <div><h3>{p.title}</h3><span class="pkg">{p.name} · {p.version}</span></div>
             </div>
             <p>{p.summary}</p>

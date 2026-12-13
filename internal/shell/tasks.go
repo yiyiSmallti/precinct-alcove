@@ -117,15 +117,24 @@ func (t *taskView) prependQueued(text string) {
 	t.queued = append([]queuedMsg{{id: newID()[:8], text: text}}, t.queued...)
 }
 
-// recoverOnExit clears in-flight stop/steer flags after a runtime process exits
-// and moves any waiting immediate message back into the actionable queue.
-func (t *taskView) recoverOnExit() {
+// runtimeExited settles partial output without dispatching queued messages.
+// It reports whether the transcript changed.
+func (t *taskView) runtimeExited(why string) bool {
+	t.runtimeID = ""
+	changed := t.session.Exited()
+	if t.session.Running() {
+		t.session.Interrupt(why)
+		changed = true
+	}
+	t.stepAt = nil
+	t.turnAt, t.lastProgress = time.Time{}, time.Time{}
 	t.stopping = false
 	t.steering = nil
 	if t.pendingImmediate != "" {
 		t.prependQueued(t.pendingImmediate)
 		t.pendingImmediate = ""
 	}
+	return changed
 }
 
 func (t *taskView) dropSteering(text string) {
@@ -170,12 +179,31 @@ func (t *taskView) nextQueuedOnIdle() string {
 	return ""
 }
 
+// These adapters allocate seq and turn numbers in memory. After an idle
+// restart or a change of route they resume the agent thread, but number
+// new events from 1. Index and dsh keep their durable log's cursor.
+func (t *taskView) applyRuntimeEvent(runtimeID string, e alrt.Event) bool {
+	if runtimeID != "" {
+		// Tool output arrives on a separate connection. A late delta
+		// must not move the cursor back to a retired process.
+		if e.Method == "session.live" && t.runtimeID != "" && t.runtimeID != runtimeID {
+			return false
+		}
+		t.runtimeID = runtimeID
+		switch t.meta.RuntimeKind() {
+		case "codex", "codex-native", "claude-code", "claude-code-native", "pi":
+			t.session.BindProcess(runtimeID)
+		}
+	}
+	return t.session.Apply(e.Method, e.Params)
+}
+
 // apply folds a runtime event into a task, keeping the index's title and
 // order and the transcript in step.
-func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
+func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 	wasRunning, finished := t.session.Running(), t.session.Finished
 	prevEntries := len(t.session.Entries)
-	applied := t.session.Apply(e.Method, e.Params)
+	applied := t.applyRuntimeEvent(runtimeID, e)
 	t.clearSteeredEntries(prevEntries)
 	if t.session.Finished != finished {
 		// A tool call ended and may have written files: the file tree
@@ -187,22 +215,14 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	if !applied {
 		return
 	}
-	// Running tool calls: when each started, for the rail's 后台.
-	busy := map[string]time.Time{}
-	for _, en := range t.session.Entries {
-		if en.Busy() {
-			if at, ok := t.stepAt[en.Key]; ok {
-				busy[en.Key] = at
-			} else {
-				busy[en.Key] = time.Now()
-			}
-		}
+	now := s.nowT()
+	if t.session.Running() {
+		t.lastProgress = now
 	}
-	t.stepAt = busy
-	// A command still running past bgMinAge is a background task: redraw once
-	// it is, so its tab and count appear without waiting for another event.
-	if len(busy) > 0 {
-		time.AfterFunc(bgMinAge+100*time.Millisecond, func() { s.post(func() {}) })
+	// Appending more text to an existing entry does not change which tools
+	// are running. Avoid a full history scan and a timer per output delta.
+	if len(t.session.Entries) != prevEntries || t.session.Finished != finished || wasRunning != t.session.Running() {
+		s.trackSteps(t, now)
 	}
 	changed := t.retitle()
 	var dispatchNext string
@@ -210,16 +230,16 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		t.meta.UpdatedAt = time.Now().UTC()
 		changed = true
 		if running {
-			t.turnAt = time.Now()
+			t.turnAt = now
 		} else if !t.turnAt.IsZero() {
 			// The turn that just ended: how long it took, for its line.
 			if key := lastTurnKey(t.session.Entries); key != "" {
 				if t.turnTook == nil {
 					t.turnTook = map[string]time.Duration{}
 				}
-				t.turnTook[key] = time.Since(t.turnAt)
+				t.turnTook[key] = now.Sub(t.turnAt)
 			}
-			t.turnAt = time.Time{}
+			t.turnAt, t.lastProgress = time.Time{}, time.Time{}
 			s.staleFiles(v.ws.Dir)
 			s.saveTranscript(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
@@ -232,6 +252,25 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		// s.apply always handles a local runtime event (even under withLocalState
 		// while mirroring a remote device), so dispatch must stay local.
 		s.sendLocalWithMode(v, t, dispatchNext, "", true)
+	}
+}
+
+// trackSteps keeps the start time of running tools for the background tab.
+func (s *Shell) trackSteps(t *taskView, now time.Time) {
+	busy := map[string]time.Time{}
+	started := false
+	for _, en := range t.session.Entries {
+		if en.Busy() {
+			at, ok := t.stepAt[en.Key]
+			if !ok {
+				at, started = now, true
+			}
+			busy[en.Key] = at
+		}
+	}
+	t.stepAt = busy
+	if started {
+		time.AfterFunc(bgMinAge+100*time.Millisecond, func() { s.post(func() {}) })
 	}
 }
 
@@ -521,6 +560,10 @@ func taskTitle(t *taskView) string {
 // a turn stays where it was and the row under the pointer is the task the
 // pointer meant (the board sorts by activity instead).
 func ordered(v *wsView) []*taskView {
+	return orderedByRank(v, nil)
+}
+
+func orderedByRank(v *wsView, rank map[*taskView]int) []*taskView {
 	out := make([]*taskView, 0, len(v.tasks))
 	for _, t := range v.tasks {
 		out = append(out, t)
@@ -529,6 +572,9 @@ func ordered(v *wsView) []*taskView {
 		a, b := out[i].meta, out[j].meta
 		if a.Pinned != b.Pinned {
 			return a.Pinned
+		}
+		if rank != nil && rank[out[i]] != rank[out[j]] {
+			return rank[out[i]] < rank[out[j]]
 		}
 		if !a.CreatedAt.Equal(b.CreatedAt) {
 			return a.CreatedAt.After(b.CreatedAt)

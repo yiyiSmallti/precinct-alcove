@@ -138,6 +138,31 @@ func TestSnapshotRestore(t *testing.T) {
 	}
 }
 
+func TestProcessScopedEvents(t *testing.T) {
+	s := NewSession("x")
+	s.BindProcess("old")
+	s.Apply(ev("x", "assistant/message", 301, `{"turn":1,"step":1,"message":{"content":[{"type":"text","text":"before"}]}}`))
+	saved := s.Snapshot()
+	restored := NewSession("x")
+	restored.Restore(saved)
+	restored.BindProcess("old")
+	if restored.Apply(ev("x", "user/message", 1, `{"source":{"kind":"user"}}`)) {
+		t.Fatal("reopening the same process lost its cursor")
+	}
+	for _, sess := range []*Session{s, restored} {
+		sess.BindProcess("new")
+		sess.Apply(ev("x", "user/message", 1, `{"source":{"kind":"user"}}`))
+		sess.BindProcess("new")
+		if !sess.Apply(ev("x", "assistant/live-chunk", 1.5, `{"turn":1,"step":1,"chunk":{"type":"text-delta","text":"after"}}`)) {
+			t.Fatal("the previous process's completed step suppressed new output")
+		}
+		sess.Apply(ev("x", "assistant/message", 2, `{"turn":1,"step":1,"message":{"content":[{"type":"text","text":"after"}}}`))
+		if kinds(sess) != "assistant,user,assistant" || sess.Entries[0].Text != "before" || sess.Entries[2].Text != "after" || sess.Entries[2].Key == sess.Entries[0].Key {
+			t.Fatalf("resumed entries: %+v", sess.Snapshot())
+		}
+	}
+}
+
 // A turn that ends other than completed says, in the user's words, what
 // happened, as Index and dsh each report it; the service's text stays as
 // the why.

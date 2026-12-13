@@ -790,6 +790,19 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		(tk.session.Running() || tk.starting) {
 		liveRow(c, pal, v, tk)
 	}
+	// A quiet command or a long model call can leave even a previously
+	// answered turn looking finished. Report elapsed silence without
+	// assuming failure or resending a prompt that may still be executing.
+	if tk.session.Running() && !tk.stopping && !tk.turnAt.IsZero() && !tk.lastProgress.IsZero() && !v.waiting(tk) {
+		now := s.nowT()
+		quiet := now.Sub(tk.lastProgress)
+		c.After(time.Minute - quiet%time.Minute)
+		if quiet >= time.Minute {
+			elapsed := now.Sub(tk.turnAt).Truncate(time.Minute)
+			line := fmt.Sprintf("已运行 %s · 过去 %s没有新输出", tookWords(elapsed), tookWords(quiet.Truncate(time.Minute)))
+			ui.Text(c, line).Key("turn-quiet").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+		}
+	}
 	s.decidedLines(c, pal, tk, "")
 }
 
@@ -807,6 +820,21 @@ func (s *Shell) decidedLines(c *ui.Context, pal *palette, tk *taskView, turn str
 	}
 }
 
+// settled reports whether a turn's work is all done: nothing streaming, no
+// call at work, and words already came back.
+func settled(run []*events.Entry) bool {
+	answered := false
+	for _, e := range run {
+		if e.Streaming || e.Busy() {
+			return false
+		}
+		if e.Kind == events.Assistant {
+			answered = true
+		}
+	}
+	return answered
+}
+
 // turnTrace draws one turn as a timeline: the model's words and the work
 // that followed them, in the order they happened. Each stretch of work is
 // one line that opens into its steps; the last words of the turn keep the
@@ -815,6 +843,12 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	blocks := turnBlocks(turnSegments(run))
 	running := last && (tk.session.Running() || tk.starting)
 	live := running && tk.liveHere()
+	// A runtime can still say running once the turn has answered. Work in
+	// flight is what makes a turn live: the words are out, so the group is
+	// done and says what it did, not what it is doing.
+	if live && settled(run) {
+		live = false
+	}
 	// The last stretch of words is the turn's conclusion; the words before
 	// it are narration, drawn as the plain text they are.
 	concl := -1
@@ -951,6 +985,10 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	case calls == 0:
 		what = fmt.Sprintf("思考了 %d 段", thoughts)
 	}
+	// A failure the work got past is history, not the state of the group:
+	// the line stays neutral and only the count keeps the danger colour.
+	// While the failure is the last word, the whole line says so.
+	blown := failed > 0 && !recovered(steps)
 	parts := []string{what}
 	if !live && failed > 0 {
 		parts = append(parts, fmt.Sprintf("%d 条失败", failed))
@@ -971,11 +1009,11 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				target = 0
 			}
 			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-			if failed > 0 {
+			if blown {
 				ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger).Shrink(0)
 			}
 			ink := t.TextMuted
-			if failed > 0 {
+			if blown {
 				ink = inkOn(t, t.Danger, pal.content)
 			}
 			ui.Text(c, label).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -1054,7 +1092,7 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 		}
 	}
 	if total == 0 {
-		if last && !tk.isTerminal() && lastTurn(tk.session).didNothing() {
+		if last && !tk.isTerminal() && endedShort(tk.session) == nil && lastTurn(tk.session).didNothing() {
 			s.idleTurnLine(c, pal, v, tk, replies)
 		}
 		return
@@ -1166,6 +1204,7 @@ func (s *Shell) idleTurnLine(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes) {
 	ui.Column(c).Key("steps").Padding(0, 4, 2, 0).Children(func() {
 		ui.Column(c).Gap(1).Padding(2, 0, 2, 12).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+			past := supersededSteps(steps)
 			for _, e := range failedFirst(steps) {
 				e := e
 				switch e.Kind {
@@ -1174,11 +1213,41 @@ func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				case events.Compaction:
 					ui.Text(c, "压缩了上下文").FontSize(12.5).TextColor(pal.subtle).Padding(2, 4)
 				default:
-					s.stepRow(c, pal, v, tk, e, ch)
+					s.stepRow(c, pal, v, tk, e, ch, past[e.Key])
 				}
 			}
 		})
 	})
+}
+
+// recovered reports whether a failure in this stretch of work was followed by
+// a step that went through: the turn got past it, so the failure is history.
+func recovered(steps []*events.Entry) bool {
+	return len(supersededSteps(steps)) > 0
+}
+
+// supersededSteps are the failed steps a later step in the same stretch got
+// past: their way out (run it again, go another way) is stale, for the work
+// already had another way.
+func supersededSteps(steps []*events.Entry) map[string]bool {
+	out := map[string]bool{}
+	var failed []*events.Entry
+	for _, e := range steps {
+		if e.Kind != events.Tool {
+			continue
+		}
+		if e.IsError || e.AgentStatus == "error" {
+			failed = append(failed, e)
+			continue
+		}
+		if e.Done && !e.Busy() {
+			for _, f := range failed {
+				out[f.Key] = true
+			}
+			failed = nil
+		}
+	}
+	return out
 }
 
 // failedFirst puts the steps that failed at the top of their group, in the
@@ -1211,7 +1280,7 @@ func failedFirst(steps []*events.Entry) []*events.Entry {
 // stepRow is one tool call of a turn's work in a word: what the call says
 // it does, else the first part of its command, and the lines it changed; a
 // click opens what it printed.
-func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, ch changes) {
+func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, ch changes, past bool) {
 	t := c.Theme()
 	key := "step:" + e.Key
 	open, seen := tk.open[key]
@@ -1272,7 +1341,7 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	}
 	if open {
 		ui.Column(c).Key("detail:"+e.Key).Padding(2, 4, 4, 4).Children(func() {
-			s.stepDetail(c, pal, v, tk, e)
+			s.stepDetail(c, pal, v, tk, e, past)
 		})
 	}
 }
@@ -1428,10 +1497,7 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	t := c.Theme()
 	head, why := noticeParts(e.Text)
 	if e.IsError {
-		f := failureOf(why)
-		if head != "" && f.Raw == "" {
-			f.Reason = head
-		}
+		f := noticeFailure(head, why)
 		if tk != nil && s.envBlocks(tk) {
 			// A task whose own executor is gone says that once, in the one
 			// card at its foot. The turn the card speaks for is not repeated
@@ -1460,11 +1526,13 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if why != "" {
 			line += " · " + why
 		}
-		ui.Row(c).Key("stop:"+e.Key).Height(24).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icStop).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-			ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable().Grow(1).MinWidth(0)
+		ui.Row(c).Key("stop:"+e.Key).Height(26).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icStop).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable().Shrink(1).MinWidth(0)
+			// The way on sits beside what it continues, as a button: a word
+			// at the far edge of the line reads as nothing to press.
 			if resume != nil {
-				if smallButton(c, btnGhost, "继续").Key("stop:" + e.Key + ":go").Clicked() {
+				if smallButton(c, btnSecondary, "继续").Key("stop:" + e.Key + ":go").Clicked() {
 					resume()
 				}
 			}
@@ -1578,7 +1646,7 @@ func foldPhrase(verb string, n int, what string) string {
 	return fmt.Sprintf("%s %d 次", verb, n)
 }
 
-func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry) {
+func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, past bool) {
 	t := c.Theme()
 	dir := taskDir(v, tk)
 	verb := toolVerb(e.ToolName)
@@ -1624,7 +1692,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 				exit = exitWord(e.Result)
 			}
 			terminal(c, pal, shortHomePaths(shortDir(str("command", "cmd"))), out, exit)
-			if e.IsError {
+			if e.IsError && !past {
 				s.stepOut(c, pal, v, tk, e)
 			}
 		case verb == "修改文件" && complete:

@@ -28,6 +28,10 @@ type ev struct {
 	seq int
 }
 
+// demoModel is the model the demo's runtime names in its replies: the one the
+// organization gateway resolves auto to, in the screenshots.
+const demoModel = "gpt-6.1-sol"
+
 func (e *ev) emit(s *Shell, typ string, data any) {
 	e.seq++
 	d, _ := json.Marshal(data)
@@ -44,7 +48,9 @@ func (e *ev) user(s *Shell, text string) {
 }
 
 func (e *ev) say(s *Shell, turn, step int, text string) {
-	e.emit(s, "assistant/message", map[string]any{"turn": turn, "step": step, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}})
+	// A real runtime names the model that answered; the screens read it to
+	// say what actually runs, so the fixture names one too.
+	e.emit(s, "assistant/message", map[string]any{"turn": turn, "step": step, "model": demoModel, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}})
 }
 
 func (e *ev) tool(s *Shell, id, name, args, result string, done bool) {
@@ -83,7 +89,14 @@ func demo(t *testing.T, s *Shell) *wsView {
 			{"id":"task","type":"text","label":"派到云端：要完成的任务","placeholder":"例如：把 data/ 下的报表汇总成季度报告"},
 			{"id":"run","type":"button","label":"派到云端","style":"primary"}]}]}`
 	s.Register("@precinct/cloister", sidecar.Contribution{ID: "org", Type: "settings_page", Raw: json.RawMessage(page)})
-	s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
+	// Two services on the personal side, and one model chosen among them:
+	// every screen that names a model reads these, so no two screenshots
+	// can name different ones.
+	s.creds = []credentials.Credential{
+		{ID: "c1", Label: "DeepSeek 个人", Provider: "deepseek-official", Model: "deepseek-v4-pro", Models: []string{"deepseek-v4-flash", "deepseek-v4-pro"}},
+		{ID: "c2", Label: "OpenAI 工作", Provider: "openai", Model: "gpt-6.1-sol", Models: []string{"gpt-6.1-sol", "gpt-5.5", "gpt-5.4-mini"}, Context: map[string]int{"gpt-6.1-sol": 1050000}},
+	}
+	s.settings.DefaultCredential = "c2"
 	s.mu.Lock()
 	w := workspace.Workspace{ID: "w1", Name: "季度报表", Dir: dir, Profile: "ws-w1", Owner: "@precinct/cloister"}
 	s.workspaces = []workspace.Workspace{w, {ID: "w2", Name: "precinct-alcove", Dir: t.TempDir(), Profile: "ws-w2", Owner: "personal"},

@@ -129,7 +129,9 @@ type Session struct {
 	compactions map[string]*Entry
 	closed      map[string]bool
 	compactCall map[string]int
-	seq         int // last durable seq applied; -1 before any
+	seq         int    // last durable seq applied; -1 before any
+	seqSource   string // process id for adapters whose sequence numbers restart
+	turnEnded   bool   // turn/end may precede runtime exit without a final idle
 	next        int
 
 	// agents maps the sessions of subagents (and of their own subagents)
@@ -211,8 +213,23 @@ func NewSession(id string) *Session {
 }
 
 func (s *Session) reset() {
-	s.Entries, s.next, s.seq = nil, 0, -1
+	s.Entries, s.next = nil, 0
 	s.UsageLog = nil
+	s.resetStream("")
+}
+
+// BindProcess scopes event deduplication to one process for adapters that
+// start seq, turn, step and call ids over on resume. The transcript, its
+// entry keys and usage history belong to the session and stay in place.
+// Runtimes that replay a persistent log keep their session-wide cursor.
+func (s *Session) BindProcess(id string) {
+	if id != "" && id != s.seqSource {
+		s.resetStream(id)
+	}
+}
+
+func (s *Session) resetStream(id string) {
+	s.seqSource, s.seq, s.turnEnded = id, -1, false
 	s.tools, s.live, s.think, s.calls = map[string]*Entry{}, map[string]*Entry{}, map[string]*Entry{}, map[string]*Entry{}
 	s.attempts, s.settled = map[string]string{}, map[string]bool{}
 	s.compactions, s.closed, s.compactCall = map[string]*Entry{}, map[string]bool{}, map[string]int{}
@@ -242,6 +259,31 @@ func (s *Session) Exited() bool {
 		}
 	}
 	return any
+}
+
+// Interrupt closes a running turn when the process disappeared. Keep the
+// partial reply in snapshots and do not turn a real turn/end into a failure
+// just because the process exited before sending idle.
+func (s *Session) Interrupt(why string) {
+	if !s.Running() {
+		return
+	}
+	s.Status = "idle"
+	s.finishStreams()
+	for _, e := range s.Entries {
+		if e.Kind == Tool && !e.Done {
+			e.Done, e.IsError = true, true
+			e.Result = "没有结果（运行时已退出）"
+			s.settle(e)
+		}
+	}
+	if !s.turnEnded {
+		text := "运行时提前退出，这一轮未完成"
+		if why != "" {
+			text += "（" + why + "）"
+		}
+		s.add(&Entry{Kind: Notice, Text: text, IsError: true})
+	}
 }
 
 // AgentsRunning counts the subagents of s that have not finished; the
@@ -319,6 +361,9 @@ func (s *Session) Apply(method string, params json.RawMessage) bool {
 			return false
 		}
 		s.Status = env.Status
+		if s.Running() {
+			s.turnEnded = false
+		}
 		return true
 	case "session.event":
 		var e event
@@ -348,6 +393,7 @@ func (s *Session) applyEvent(e event) bool {
 		if json.Unmarshal(e.Data, &m) != nil || (m.Source.Kind != "user" && m.Source.Kind != "plugin") {
 			return false // runtime context and other injected messages
 		}
+		s.turnEnded = false
 		s.add(&Entry{Kind: User, Text: textOf(m.Content)})
 		return true
 	case "assistant/live-chunk":
@@ -480,27 +526,8 @@ func (s *Session) applyEvent(e event) bool {
 			Reason turnEnd `json:"reason"`
 		}
 		json.Unmarshal(e.Data, &d)
-		// Anything still streaming is as final as it gets.
-		for k, en := range s.live {
-			en.Streaming = false
-			s.settle(en)
-			delete(s.live, k)
-		}
-		for k, en := range s.think {
-			en.Streaming = false
-			s.settle(en)
-			delete(s.think, k)
-		}
-		for k, en := range s.calls {
-			delete(s.calls, k)
-			s.dropCall(en) // never made: the turn ended while it was written
-		}
-		for id, en := range s.compactions {
-			if !s.closed[id] {
-				en.Streaming, s.closed[id] = false, true
-				s.settle(en)
-			}
-		}
+		s.turnEnded = true
+		s.finishStreams()
 		if d.Reason.Kind == "" || d.Reason.Kind == "completed" {
 			return true
 		}
@@ -569,6 +596,27 @@ func (s *Session) applyEvent(e event) bool {
 		return true
 	}
 	return false
+}
+
+// Anything still streaming at the end of a turn is as final as it gets.
+func (s *Session) finishStreams() {
+	for _, m := range []map[string]*Entry{s.live, s.think} {
+		for k, en := range m {
+			en.Streaming = false
+			s.settle(en)
+			delete(m, k)
+		}
+	}
+	for k, en := range s.calls {
+		delete(s.calls, k)
+		s.dropCall(en) // never made: the turn ended while it was written
+	}
+	for id, en := range s.compactions {
+		if !s.closed[id] {
+			en.Streaming, s.closed[id] = false, true
+			s.settle(en)
+		}
+	}
 }
 
 func (s *Session) add(en *Entry) {
@@ -997,18 +1045,19 @@ func textOf(blocks []block) string {
 // does not replay a resumed session's history, so the UI saves the folded
 // entries itself.
 type Snapshot struct {
-	Title    string       `json:"title,omitempty"`
-	Seq      int          `json:"seq"`
-	Context  int          `json:"context,omitempty"`
-	Usage    *Usage       `json:"usage,omitempty"`
-	UsageLog []UsageEntry `json:"usageLog,omitempty"`
-	Entries  []Entry      `json:"entries"`
+	Title     string       `json:"title,omitempty"`
+	Seq       int          `json:"seq"`
+	SeqSource string       `json:"seqSource,omitempty"`
+	Context   int          `json:"context,omitempty"`
+	Usage     *Usage       `json:"usage,omitempty"`
+	UsageLog  []UsageEntry `json:"usageLog,omitempty"`
+	Entries   []Entry      `json:"entries"`
 }
 
 // Snapshot returns the finished part of s: entries still streaming are
 // left out.
 func (s *Session) Snapshot() Snapshot {
-	out := Snapshot{Title: s.Title, Seq: s.seq, Context: s.Context, UsageLog: append([]UsageEntry(nil), s.UsageLog...)}
+	out := Snapshot{Title: s.Title, Seq: s.seq, SeqSource: s.seqSource, Context: s.Context, UsageLog: append([]UsageEntry(nil), s.UsageLog...)}
 	if s.Usage != (Usage{}) {
 		u := s.Usage
 		out.Usage = &u
@@ -1029,6 +1078,7 @@ func (s *Session) Snapshot() Snapshot {
 // subagents under way stay so.
 func (s *Session) RestoreLive(snap Snapshot) {
 	s.reset()
+	s.seqSource = snap.SeqSource
 	s.Title, s.seq, s.Context = snap.Title, snap.Seq, snap.Context
 	if snap.Usage != nil {
 		s.Usage = *snap.Usage
@@ -1053,6 +1103,7 @@ func (s *Session) restoreCall(e *Entry) {
 // finished are shown as such.
 func (s *Session) Restore(snap Snapshot) {
 	s.reset()
+	s.seqSource = snap.SeqSource
 	s.Title, s.seq, s.Context = snap.Title, snap.Seq, snap.Context
 	if snap.Usage != nil {
 		s.Usage = *snap.Usage
