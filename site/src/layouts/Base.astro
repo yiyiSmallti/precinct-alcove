@@ -14,12 +14,13 @@ interface Props {
   /** 页面名；首页不传。 */
   title?: string;
   description: string;
-  current?: 'plugins' | 'download';
+  current?: 'plugins' | 'download' | 'docs';
 }
 
 const { title, description, current } = Astro.props;
 const fullTitle = title ? `${title} · Alcove` : 'Alcove · 每个人的 agent 工位';
 const nav = [
+  { key: 'docs', href: '/docs/', label: '文档' },
   { key: 'plugins', href: '/plugins/', label: '插件' },
   { key: 'download', href: '/download/', label: '下载' },
 ] as const;
@@ -52,7 +53,7 @@ const year = new Date().getFullYear();
           {nav.map((n) => (
             <a href={n.href} aria-current={current === n.key ? 'page' : undefined}>{n.label}</a>
           ))}
-          <a href={REPO_URL} rel="noopener"><span class="gh-label">GitHub</span><svg class="ic" aria-hidden="true"><use href="#i-open" /></svg></a>
+          <a href={REPO_URL} rel="noopener" aria-label="GitHub"><span class="gh-label">GitHub</span><svg class="ic" aria-hidden="true"><use href="#i-open" /></svg></a>
         </nav>
       </div>
     </header>
@@ -69,6 +70,7 @@ const year = new Date().getFullYear();
       </span>
       <span class="foot-links">
         <a href="/download/">下载</a>
+        <a href="/docs/">文档</a>
         <a href="/plugins/">插件</a>
         <a href={`${REPO_URL}/releases`} rel="noopener">更新记录</a>
         <a href={`${REPO_URL}/issues`} rel="noopener">反馈问题</a>
