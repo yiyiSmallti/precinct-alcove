@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -90,6 +91,13 @@ func (s *Shell) runtimeTitle(kind string) string {
 		return "Codex"
 	case "terminal":
 		return "终端会话"
+	}
+	// A coding agent is named the way its own page names it (claude-code is
+	// Claude Code), never by the kind the code passes around.
+	for _, a := range agents.Catalog {
+		if runtimeKindOf(a.ID) == kind {
+			return a.Title
+		}
 	}
 	if p, ok := strings.CutPrefix(kind, draftTerminal); ok {
 		return termsess.Title(p) + "（我的账号）"

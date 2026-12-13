@@ -197,7 +197,7 @@ func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.P
 		if c, ok := d.a.orgCardOf(plugin, req.WorkspaceID, req.Worktree); ok {
 			return d.orgPublish(ctx, plugin, c, req)
 		}
-		return refuse("org", "组织工作区的代码只交付到组织 Issue：这个任务不属于哪个 Issue 的编码任务")
+		return refuse("org", "组织工作区的代码只交付到组织工单：这个任务不属于哪个工单的编码任务")
 	}
 	if req.Force {
 		return refuse("force", "宿主不强推")

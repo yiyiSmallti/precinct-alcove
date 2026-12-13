@@ -218,7 +218,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					// The composer knows this task's executor is gone: it is
 					// disabled, and its placeholder says what it waits for.
 					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID,
-						"重新安装 "+s.legacyEnvName()+" 运行环境后可以接着做", 1, false, func(string) {}, nil)
+						"重新安装 "+s.legacyEnvName()+" 后可以接着做", 1, false, func(string) {}, nil)
 					return
 				}
 				s.layerSlips(c, pal, v, tk)

@@ -1411,7 +1411,7 @@ type modelsUI struct {
 func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
 	id := v.ws.ID
 	choice := s.settings.OrganizationModel(id)
-	label := "组织网关"
+	label := "组织模型"
 	if choice.Credential != "" {
 		label = "个人 · 本机请求"
 	}
@@ -1429,7 +1429,7 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, fit compose
 		s.saveSettings(st)
 	}
 	chip.PopoverMenuButton(func(m *ui.Menu) {
-		m.Submenu("组织网关", func(menu *ui.Menu) {
+		m.Submenu("组织模型", func(menu *ui.Menu) {
 			if s.orgModels == nil {
 				s.orgModels = map[string][]string{}
 			}

@@ -888,6 +888,7 @@ func (s *Shell) packageTitle(name string) string {
 // for the ones whose package name means nothing to read (dovetail is the
 // plugin market to everyone but its package).
 var knownPluginNames = map[string]string{
+	"@precinct/pstack":   "编码方法", // ui-word: 第一方插件的包名，界面上显示的是编码方法
 	"@precinct/cloister": "组织",
 	"@precinct/daily":    "日常助手",
 	"@precinct/dovetail": "插件市场",
@@ -948,7 +949,7 @@ var capNames = map[string]string{
 	"workspace_task":      "请你挑一个工作区跑它的任务，每次都问你",
 	"task_source":         "往任务面板里加卡片，也读你在面板上的改动",
 	"session_export":      "读它管的组织工作区里的对话，传到组织的会话仓库（本机先去掉敏感信息）",
-	"code_delivery":       "用你本机的 git 凭据把组织的提交推到 Issue 的分支，并读交付状态",
+	"code_delivery":       "用你本机的 git 凭据把组织的提交推到工单的分支，并读交付状态",
 	"deep_link":           "打开 alcove:// 链接",
 	"policy_write":        "改策略设置，比如关掉本地执行",
 	"plugin_install":      "装和更新插件，每次都问你",

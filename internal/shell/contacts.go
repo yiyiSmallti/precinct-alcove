@@ -466,13 +466,18 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 					}
 					railRow(c, pal, "能用的", strings.Join(names, "、"))
 				}
-				if len(prof.Skills) == 1 {
-					railRow(c, pal, "技能", prof.Skills[0])
-				} else if len(prof.Skills) > 1 {
-					railRow(c, pal, "技能", fmt.Sprintf("%s 等 %d 个", prof.Skills[0], len(prof.Skills)))
+				if len(prof.Skills) > 0 {
+					// The skills it brought are counted, not named: their
+					// names are the folders they live in, which say nothing
+					// to the person reading the panel.
+					railRow(c, pal, "技能", fmt.Sprintf("%d 个", len(prof.Skills)))
 				}
 				if len(prof.Plugins) > 0 {
-					railRow(c, pal, "插件", strings.Join(prof.Plugins, "、"))
+					var names []string
+					for _, p := range prof.Plugins {
+						names = append(names, s.packageTitle(p))
+					}
+					railRow(c, pal, "插件", strings.Join(names, "、"))
 				}
 				if m, presence := contactPresence(ct); presence != "" {
 					railRow(c, pal, "状态", presence)

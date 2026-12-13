@@ -52,9 +52,9 @@ func (s *Shell) legacyDSHMessage() string {
 // what happened, and one sentence about it. The runtime is named, so the
 // button says what it reinstalls.
 const (
-	legacyDSHPreparingTitle = "运行环境正在准备"
+	legacyDSHPreparingTitle = "正在准备"
 	legacyDSHPreparingNote  = "之前的记录可以先看，就绪后就能接着做。"
-	legacyDSHGoneTitle      = "运行环境已经不在了"
+	legacyDSHGoneTitle      = "已经不在了"
 	legacyDSHGoneNote       = "重新装回来就能接着做这个任务。"
 )
 
@@ -94,11 +94,11 @@ func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView, last *f
 		}
 		switch {
 		case s.isRemote():
-			sp.Note = "请在这台设备上重新安装 " + name + " 运行环境。"
+			sp.Note = "请在这台设备上重新安装 " + name + "。"
 		case s.legacyInstalling:
 			sp.Main, sp.MainUsable = "正在重新安装…", false
 		default:
-			sp.Main, sp.MainUsable = "重新安装 "+name+" 运行环境", true
+			sp.Main, sp.MainUsable = "重新安装 "+name, true
 			sp.MainOn = s.reinstallLegacyDSH
 		}
 	}
