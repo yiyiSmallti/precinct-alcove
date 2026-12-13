@@ -2,8 +2,10 @@
 import SettingShot from '../../components/SettingShot.astro';
 import Base from '../../layouts/Base.astro';
 import { settings } from '../../lib/settings';
-const ids = settings.flatMap(g => [g.id, ...g.sections.flatMap(([,rows])=>rows.map(([id])=>id))]);
+const ids = settings.flatMap(g => [g.id, ...g.sections.flatMap(([,,rows])=>rows.map(([id])=>id))]);
 if (ids.length !== new Set(ids).size) throw new Error('Duplicate settings anchor');
+const screens = settings.flatMap(g => g.sections.map(([,name])=>name));
+if (new Set(screens).size !== screens.length) throw new Error('Repeated settings screenshot');
 const total = ids.length - settings.length;
 ---
 <Base title="设置与配置手册" current="docs" description="查阅 Alcove 桌面端的执行者、模型服务、设备、外观、通用和用量设置，以及自动化、技能、MCP、Index、连廊与云环境的配置方法。">
@@ -23,7 +25,7 @@ const total = ids.length - settings.length;
         <p>Alcove　/　桌面端文档</p>
         <h1>设置与配置手册</h1>
         <p>前六章对应客户端左下角的「设置」。任务、自动化和插件各有自己的配置入口，后四章按侧栏位置查找。部分选项需要安装插件、加入组织或取得相应权限才会出现。</p>
-        <p class="hint">截图来自 Alcove 桌面端，使用示例数据。蓝框标出操作位置，点击图片可放大查看。</p>
+        <p class="hint">截图来自 Alcove 桌面端，使用示例数据。点击图中序号跳到对应说明，点击图片可放大查看。</p>
         <div class="quick">
           <a href="#provider">接入模型</a>
           <a href="#permissions">调整权限</a>
@@ -34,12 +36,13 @@ const total = ids.length - settings.length;
       <p id="empty" hidden>没有找到匹配项。试试「代理」「思考强度」或「云环境」，也可以清空搜索查看全部。</p>
       {settings.map(({id,name,sections},i)=><section id={id}>
         <h2><a href={'#'+id}><span>{String(i+1).padStart(2,'0')}</span>{i<6?'设置 → ':''}{name}</a></h2>
-        {sections.map(([title,rows])=><div class="group">
+        {sections.map(([title,name,rows])=><div class="group">
           <h3>{title}</h3>
+          <SettingShot name={name} title={title} rows={rows} />
           <dl>
-            {rows.map(([key,label,body])=><div class="row" id={key}>
-              <dt><a href={'#'+key}>{label}</a></dt>
-              <dd><p>{body}</p><SettingShot id={key} label={label} /></dd>
+            {rows.map(([key,label,body],index)=><div class="row" id={key}>
+              <dt><a href={'#'+key}><b aria-hidden="true">{index+1}</b>{label}</a></dt>
+              <dd><p>{body}</p></dd>
             </div>)}
           </dl>
         </div>)}
@@ -50,7 +53,7 @@ const total = ids.length - settings.length;
   <dialog aria-labelledby="shot-name">
     <div class="viewer-head"><b id="shot-name"></b><button type="button" id="magnify">放大</button><button type="button" id="close">关闭</button></div>
     <div id="picture"></div>
-    <div class="viewer-nav"><button type="button" id="prev">← 上一项</button><output></output><button type="button" id="next">下一项 →</button></div>
+    <div class="viewer-nav"><button type="button" id="prev">← 上一张</button><output></output><button type="button" id="next">下一张 →</button></div>
   </dialog>
 </Base>
 
@@ -61,6 +64,7 @@ const total = ids.length - settings.length;
   const sections = [...manual.querySelectorAll('section')];
   const rows = [...manual.querySelectorAll<HTMLElement>('.row')].map(row => ({
     row,
+    pin: row.closest('.group')!.querySelector<HTMLAnchorElement>(`.pin[href="#${row.id}"]`)!,
     text: [row.closest('section')!.querySelector('h2')!.textContent,
       row.closest('.group')!.querySelector('h3')!.textContent, row.textContent].join(' ').toLowerCase(),
   }));
@@ -75,8 +79,8 @@ const total = ids.length - settings.length;
   function filter() {
     const terms = input.value.toLowerCase().trim().split(/\s+/);
     let count=0;
-    for (const {row,text} of rows) {
-      row.hidden=!terms.every(t=>text.includes(t));
+    for (const {row,text,pin} of rows) {
+      pin.hidden=row.hidden=!terms.every(t=>text.includes(t));
       if (!row.hidden) count++;
     }
     for (const group of manual.querySelectorAll<HTMLElement>('.group')) group.hidden=!group.querySelector('.row:not([hidden])');
@@ -112,24 +116,28 @@ const total = ids.length - settings.length;
     picture.classList.toggle('magnified', active);
     magnify.textContent = active ? '适应窗口' : '放大';
     if (active) {
-      const mark = picture.querySelector('i')!;
+      const mark = picture.querySelector<HTMLElement>('.pin:not([hidden])')!;
       picture.scrollLeft = mark.offsetLeft + (mark.offsetWidth-picture.clientWidth)/2;
       picture.scrollTop = mark.offsetTop + (mark.offsetHeight-picture.clientHeight)/2;
     }
   }
   magnify.onclick = () => zoom(!picture.classList.contains('magnified'));
-  let gallery: HTMLAnchorElement[] = [];
+  let gallery: HTMLElement[] = [];
   let current = 0;
   function show(index: number) {
     if (!gallery[index]) return;
     current = index;
     const source = gallery[index];
-    const row = source.closest('.row')!;
-    viewer.querySelector('#shot-name')!.textContent = row.querySelector('dt')!.textContent;
-    const copy = source.cloneNode(true) as HTMLAnchorElement;
+    const row = source.closest('.group')!;
+    viewer.querySelector('#shot-name')!.textContent = row.querySelector('h3')!.textContent;
+    const copy = source.cloneNode(true) as HTMLElement;
     copy.querySelector('img')!.loading = 'eager';
-    copy.setAttribute('aria-label','收起截图');
-    copy.onclick = event => { event.preventDefault(); viewer.close(); };
+    const enlarge = copy.querySelector<HTMLAnchorElement>('.enlarge')!;
+    enlarge.setAttribute('aria-label','收起截图');
+    copy.onclick = event => {
+      if (enlarge.contains(event.target as Node)) event.preventDefault();
+      viewer.close();
+    };
     picture.replaceChildren(copy);
     zoom(false);
     viewer.querySelector('output')!.textContent = (current+1)+' / '+gallery.length;
@@ -137,11 +145,11 @@ const total = ids.length - settings.length;
     next.disabled = current===gallery.length-1;
   }
   manual.addEventListener('click', event => {
-    const anchor = (event.target as Element).closest<HTMLAnchorElement>('.shot');
+    const anchor = (event.target as Element).closest<HTMLAnchorElement>('.enlarge');
     if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    gallery = [...manual.querySelectorAll<HTMLAnchorElement>('.row:not([hidden]) .shot')];
-    show(gallery.indexOf(anchor));
+    gallery = [...manual.querySelectorAll<HTMLElement>('.group:not([hidden]) .shot')];
+    show(gallery.indexOf(anchor.closest<HTMLElement>('.shot')!));
     viewer.showModal();
   });
   previous.onclick = () => show(current-1);
@@ -179,14 +187,17 @@ const total = ids.length - settings.length;
   section,footer,#empty { margin-top:42px; padding-top:32px; border-top:1px solid var(--pc-line-strong); }
   h2 a,dt a { color:inherit; }
   article a:hover { color:var(--pc-accent); text-decoration:underline; }
-  h3 { margin:28px 0 6px; color:var(--pc-accent); }
-  .row { padding-block:26px; font-size:15px; scroll-margin-top:14px; }
+  h3 { margin:36px 0 14px; color:var(--pc-accent); }
+  .row { padding-block:16px; font-size:15px; scroll-margin-top:14px; }
   .row+.row { border-top:1px solid var(--pc-line); }
   .row:target { background:var(--pc-accent-wash); box-shadow:0 0 0 8px var(--pc-accent-wash); border-radius:6px; }
-  dt { font-size:17px; font-weight:600; margin-bottom:10px; }
+  dt { font-size:17px; font-weight:600; margin-bottom:4px; }
   dt a:hover,dt a:focus-visible { text-decoration:underline; }
   #membership dd p,#private dd p { border-left:3px solid var(--pc-wait); padding-left:14px; }
-  dd { display:grid; grid-template-columns:1fr 47%; gap:24px; align-items:start; margin:0; }
+  dt a { display:flex; align-items:baseline; gap:12px; }
+  dt b { flex:none; display:grid; place-items:center; width:23px; height:23px; border-radius:50%; background:#0759a0; color:white; font:700 13px/1 system-ui; }
+  dd { margin:0 0 0 35px; }
+  dl { margin:6px 0 0; }
   .hint { margin-top:12px; font-size:14px; }
   dialog { padding:14px; color:var(--pc-ink); background:var(--pc-paper); border:0; border-radius:14px; width:min(96vw, 1320px, (100dvh - 160px)*16/9); max-width:98vw; min-width:min(95vw,400px); max-height:96dvh; }
   dialog::backdrop { background:#06182bd1; }
@@ -199,10 +210,6 @@ const total = ids.length - settings.length;
   .viewer-nav { padding-top:10px; }
   dialog button { flex:none; padding:8px; background:var(--pc-well); border-radius:7px; font-size:14px; }
   dialog button:disabled { opacity:.45; cursor:default; }
-  @media(max-width:640px),(min-width:851px) and (max-width:1020px){
-    dd { grid-template-columns:1fr; gap:14px; }
-    .row { padding-block:20px; }
-  }
   @media(max-width:850px){
     .manual { display:block; }
     aside { position:static; max-height:none; overflow:visible; margin-bottom:30px; }
