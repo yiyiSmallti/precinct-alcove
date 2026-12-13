@@ -542,6 +542,14 @@ func (s *Shell) pluginUninstall(c *ui.Context, r host.Installed, level btnLevel)
 		}
 		return
 	}
+	// In a row the way in is 朱砂 at the small rung, waiting for 确认卸载;
+	// on the page's foot it is the level that place asks for.
+	if level == btnGhost {
+		if removalButtonIf(c, "卸载", !busy).Clicked() && !busy {
+			s.confirm = r.Name
+		}
+		return
+	}
 	if usableButton(c, level, "卸载", !busy).Clicked() && !busy {
 		s.confirm = r.Name
 	}
@@ -779,12 +787,10 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 			}
 		}
 		ui.Text(c, "›").FontSize(14).TextColor(pal.subtle)
+		// The page's hero says what the page is about, in large type just
+		// below: the crumb stops at the page's name rather than saying it
+		// twice.
 		ui.Text(c, title).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
-		if heroTitle := pageHeroTitle(f.page); heroTitle != "" {
-			// Where in the page's own list this one sits: 项目 › 更新《服务条款》第 4 节.
-			ui.Text(c, "›").FontSize(14).TextColor(pal.subtle)
-			ui.Text(c, heroTitle).FontSize(14).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		}
 		ui.Spacer(c)
 		if f.busy || s.busy[name] {
 			ui.Spinner(c)
@@ -1401,12 +1407,16 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			lone = &inputs[i]
 		}
 		inline := !narrow && lone != nil && lone.Type != "textarea" && len(buttons) > 0 && len(buttons) <= 2
+		// A section titled after its one field (项目名称) says the word in
+		// its title already: the field keeps it for a screen reader, not on
+		// the screen.
+		titled := len(inputs) == 1 && inputs[0].Label == sec.Title
 		for _, fd := range inputs {
 			var trailing func()
 			if inline && fd.ID == lone.ID {
 				trailing = buttonRow
 			}
-			if s.fieldView(c, pal, f, fd, narrow, trailing) && fd.Action != "" && !f.busy {
+			if s.fieldView(c, pal, f, fd, narrow, trailing, !titled) && fd.Action != "" && !f.busy {
 				s.submit(plugin, id, f, fd.Action)
 			}
 		}
@@ -1424,7 +1434,7 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 // control on the right; a textarea takes the full width under its label.
 // trailing, if any, draws after the control on its line. It reports an
 // edit.
-func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd settingsField, narrow bool, trailing func()) bool {
+func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd settingsField, narrow bool, trailing func(), showLabel bool) bool {
 	t := c.Theme()
 	v := f.values[fd.ID]
 	label := fd.Label
@@ -1445,7 +1455,9 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 			lc.Width(160).Shrink(0).Padding(8, 0, 0)
 		}
 		lc.Children(func() {
-			ui.Text(c, label).FontSize(13)
+			if showLabel {
+				ui.Text(c, label).FontSize(13)
+			}
 			if fd.Help != "" {
 				ui.Text(c, fd.Help).FontSize(11.5).TextColor(t.TextMuted)
 			}

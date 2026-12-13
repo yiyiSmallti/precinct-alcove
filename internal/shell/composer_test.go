@@ -469,7 +469,7 @@ func TestNeedsNewBotPrompt(t *testing.T) {
 // cut with an ellipsis, never at half a character: in a narrow window the
 // running task's box reads 「…马上交给它…」, not 「…点「插」.
 func TestComposerPlaceholderFitsItsBox(t *testing.T) {
-	const s = "任务进行中，回车排队；排队里点「插入」马上交给它…"
+	const s = "任务进行中，回车把消息排到下一轮；排队里点「插入」马上交给它…"
 	// Ten DIPs a rune, as a stand-in for the font.
 	measure := func(t string) float32 { return float32(len([]rune(t))) * 10 }
 	if got := composerPlaceholder(s, 10000, measure); got != s {

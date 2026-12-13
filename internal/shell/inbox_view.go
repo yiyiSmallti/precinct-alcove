@@ -44,19 +44,12 @@ func (k inboxKind) word() string {
 		return "提问"
 	case kindFail:
 		return "失败"
-	case kindAsk:
-		return "请求"
-	case kindPanel:
-		return "定夺"
-	case kindTerm:
-		return "终端"
-	case kindDraft:
-		return "加联系人"
 	}
 	return "通知"
 }
 
-// group is the filter the kind answers to: 审批, 提问, 失败, or "" for 全部 only.
+// group is the filter the kind answers to, in the same words the row's tag
+// uses: 审批, 提问, 通知, 失败.
 func (k inboxKind) group() string {
 	switch k {
 	case kindApproval:
@@ -66,7 +59,7 @@ func (k inboxKind) group() string {
 	case kindFail:
 		return "fail"
 	}
-	return ""
+	return "notice"
 }
 
 // tone is the kind's color.
@@ -84,17 +77,19 @@ func (k inboxKind) tone(c *ui.Context, pal *palette) ui.Color {
 
 // inboxEntry is one thing on 待处理.
 type inboxEntry struct {
-	key   string
-	kind  inboxKind
-	face  func(c *ui.Context, size float32) // whose work it is
-	who   string                            // and its name: the bot, or the plugin
-	task  string                            // 工作区 · 任务
-	at    time.Time
-	title string
-	clock bool                              // a reminder: the list draws its clock
-	sum   string                            // a line of it, under the title in the list
-	open  func()                            // 打开任务, nil when there is nothing to open
-	body  func(c *ui.Context, pal *palette) // the preview
+	key    string
+	kind   inboxKind
+	face   func(c *ui.Context, size float32) // whose work it is
+	who    string                            // and its name: the bot, or the plugin
+	task   string                            // 工作区 · 任务
+	at     time.Time
+	title  string
+	labels string                            // the executor and branch it runs on, in the preview
+	branch string                            // the branch alone, on its own line in the list
+	clock  bool                              // a reminder: the list draws its clock
+	sum    string                            // a line of it, under the title in the list
+	open   func()                            // 打开任务, nil when there is nothing to open
+	body   func(c *ui.Context, pal *palette) // the preview
 	// reply, when the user can answer in a line instead of clicking: what
 	// is typed goes to the task as a message.
 	reply func(c *ui.Context, pal *palette)
@@ -147,7 +142,23 @@ func (s *Shell) inboxEntries() []inboxEntry {
 	out = append(out, approvals...)
 	out = append(out, questions...)
 	out = append(out, fails...)
-	return append(out, rest...)
+	out = append(out, rest...)
+	// What came without a time of its own still says when it got here.
+	for i := range out {
+		if !out[i].at.IsZero() {
+			continue
+		}
+		if s.inboxSince == nil {
+			s.inboxSince = map[string]time.Time{}
+		}
+		at, seen := s.inboxSince[out[i].key]
+		if !seen {
+			at = time.Now()
+			s.inboxSince[out[i].key] = at
+		}
+		out[i].at = at
+	}
+	return out
 }
 
 // waitingPanelList is the panel's tasks that wait on the user.
@@ -157,7 +168,7 @@ func (s *Shell) waitingPanelList() []app.PanelTask { return s.waitingPanel() }
 // and the subagent when one asked.
 func (s *Shell) inboxTask(v *wsView, sid string) string {
 	tk, agent, ok := v.owner(sid)
-	name := v.ws.Name
+	name := s.wsName(v.ws)
 	if ok {
 		name += " · " + taskTitle(tk)
 		if agent != nil {
@@ -238,7 +249,8 @@ func (s *Shell) approvalEntry(v *wsView, a *approval) inboxEntry {
 		e.at = tk.meta.UpdatedAt
 		// The executor and the branch, as the page said before: which model
 		// carries it out, and what it is changing.
-		e.task += s.waitingLabels(v, tk.meta.ID)
+		e.labels = s.waitingLabels(v, tk.meta.ID)
+		e.branch = s.waitingBranch(v, tk.meta.ID)
 		id := tk.meta.ID
 		e.open = func() { s.openTask(v, id) }
 	}
@@ -272,7 +284,8 @@ func (s *Shell) questionEntry(v *wsView, q *question) inboxEntry {
 	}
 	if tk != nil {
 		e.at = tk.meta.UpdatedAt
-		e.task += s.waitingLabels(v, tk.meta.ID)
+		e.labels = s.waitingLabels(v, tk.meta.ID)
+		e.branch = s.waitingBranch(v, tk.meta.ID)
 		id := tk.meta.ID
 		e.open = func() { s.openTask(v, id) }
 	}
@@ -299,17 +312,19 @@ func (s *Shell) failEntry(v *wsView, tk *taskView) (inboxEntry, bool) {
 		why = "这次运行出错了"
 	}
 	e := inboxEntry{
-		key:   key,
-		kind:  kindFail,
-		face:  s.taskFace(tk),
-		who:   s.taskWho(tk),
-		task:  v.ws.Name + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
-		at:    tk.meta.UpdatedAt,
-		title: taskTitle(tk),
-		sum:   oneLine(why),
-		open:  func() { s.openTask(v, tk.meta.ID) },
-		body:  func(c *ui.Context, pal *palette) { s.failBody(c, pal, tk, why) },
-		reply: func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, key) },
+		key:    key,
+		kind:   kindFail,
+		face:   s.taskFace(tk),
+		who:    s.taskWho(tk),
+		task:   s.wsName(v.ws) + " · " + taskTitle(tk),
+		labels: s.waitingLabels(v, tk.meta.ID),
+		branch: s.waitingBranch(v, tk.meta.ID),
+		at:     tk.meta.UpdatedAt,
+		title:  taskTitle(tk),
+		sum:    oneLine(why),
+		open:   func() { s.openTask(v, tk.meta.ID) },
+		body:   func(c *ui.Context, pal *palette) { s.failBody(c, pal, tk, why) },
+		reply:  func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, key) },
 	}
 	return e, true
 }
@@ -322,15 +337,17 @@ func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
 	}
 	id := tk.meta.ID
 	return inboxEntry{
-		key:   "term:" + v.ws.ID + "/" + id,
-		kind:  kindTerm,
-		face:  s.taskFace(tk),
-		who:   s.taskWho(tk),
-		task:  v.ws.Name + " · " + taskTitle(tk) + s.waitingLabels(v, tk.meta.ID),
-		at:    tk.meta.UpdatedAt,
-		title: "需要在终端里操作",
-		sum:   oneLine(why),
-		open:  func() { s.openTask(v, id) },
+		key:    "term:" + v.ws.ID + "/" + id,
+		kind:   kindTerm,
+		face:   s.taskFace(tk),
+		who:    s.taskWho(tk),
+		task:   s.wsName(v.ws) + " · " + taskTitle(tk),
+		labels: s.waitingLabels(v, tk.meta.ID),
+		branch: s.waitingBranch(v, tk.meta.ID),
+		at:     tk.meta.UpdatedAt,
+		title:  "需要在终端里操作",
+		sum:    oneLine(why),
+		open:   func() { s.openTask(v, id) },
 		body: func(c *ui.Context, pal *palette) {
 			noteBar(c, pal, icTerminal, clip(why, 400), "去终端", func() {
 				s.openTask(v, id)
@@ -523,13 +540,13 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	})
 }
 
-// inboxFilters are the chips over the list: all, and the three kinds that
-// carry a number.
+// inboxFilters are the chips over the list: all, and the four words its
+// rows' tags use.
 func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
 	t := c.Theme()
 	ui.Row(c).Padding(8, 8, 8).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		for _, f := range []struct{ key, label string }{
-			{"", "全部"}, {"approval", "审批"}, {"question", "提问"}, {"fail", "失败"},
+			{"", "全部"}, {"approval", "审批"}, {"question", "提问"}, {"notice", "通知"}, {"fail", "失败"},
 		} {
 			label := f.label
 			chip := chipButton(c, pal, "ib:"+f.key, label, s.inboxFilter == f.key)
@@ -576,6 +593,15 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 			if e.sum != "" {
 				ui.Text(c, e.sum).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 			}
+			// Two tasks of one workspace can be called the same thing; the
+			// branch is what tells them apart, so the list keeps it whole
+			// on a line of its own rather than cutting it off a meta line.
+			if e.branch != "" {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, icBranch).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+					ui.Text(c, e.branch).FontSize(10.5).TextColor(pal.subtle).SingleLine().Grow(1).MinWidth(0)
+				})
+			}
 		})
 	})
 	if r.Clicked() {
@@ -589,7 +615,11 @@ func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 	t := c.Theme()
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 		ui.Row(c).Height(44).Shrink(0).Padding(0, 12, 0, 20).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, e.task).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, e.task).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			if e.labels != "" {
+				ui.Text(c, e.labels).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
+			}
+			ui.Spacer(c)
 			if e.open != nil {
 				if smallButton(c, btnSecondary, "打开任务").Clicked() {
 					e.open()

@@ -119,7 +119,7 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
 		ui.Text(c, note).FontSize(12).TextColor(pal.subtle)
 		ui.Row(c).Gap(8).Wrap().Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
 			for i, w := range list {
-				label := fmt.Sprintf("在「%s」里运行", w.Name)
+				label := fmt.Sprintf("在「%s」里运行", s.wsName(w))
 				var b ui.Element
 				if i == 0 {
 					b = button(c, btnPrimary, label)
@@ -130,7 +130,7 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
 					s.answerAsk(ask, w.ID)
 				}
 			}
-			if button(c, btnSecondary, "拒绝").Key("decline").Clicked() {
+			if button(c, btnDanger, "拒绝").Key("decline").Clicked() {
 				s.answerAsk(ask, "")
 			}
 		})

@@ -128,7 +128,7 @@ func TestBotPageSetsTheBotUp(t *testing.T) {
 	if !tt.HasText("Loom 的设定") {
 		t.Fatalf("no settings beside the conversation; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("住处") || !tt.HasText("手上的任务") || !tt.HasText("整理 12 月的周报素材") {
+	if !tt.HasText("设备") || !tt.HasText("手上的任务") || !tt.HasText("整理 12 月的周报素材") {
 		t.Fatalf("the page does not list the bot's work and where it lives; texts: %v", tt.Texts())
 	}
 

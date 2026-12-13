@@ -145,7 +145,7 @@ func (d *codeDelivery) target(plugin, wsID, name string) (*workspace.Workspace, 
 		return nil, "", nil, fmt.Errorf("%w: no worktree %s of this plugin in workspace %s", sidecar.ErrNotPermitted, name, wsID)
 	}
 	if st, err := os.Stat(info.Path); err != nil || !st.IsDir() {
-		return nil, "", nil, fmt.Errorf("任务的 worktree 文件夹已不存在：%s", info.Path)
+		return nil, "", nil, fmt.Errorf("任务的分支文件夹已不存在：%s", info.Path)
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
@@ -197,7 +197,7 @@ func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.P
 		if c, ok := d.a.orgCardOf(plugin, req.WorkspaceID, req.Worktree); ok {
 			return d.orgPublish(ctx, plugin, c, req)
 		}
-		return refuse("org", "组织工作区的代码只交付到组织 Issue：这个 worktree 不属于哪个 Issue 的编码任务")
+		return refuse("org", "组织工作区的代码只交付到组织 Issue：这个任务不属于哪个 Issue 的编码任务")
 	}
 	if req.Force {
 		return refuse("force", "宿主不强推")
@@ -216,7 +216,7 @@ func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.P
 	switch {
 	case req.Update:
 		if !published {
-			return refuse("not_published", "这个 worktree 还没推过，先交付再跟进")
+			return refuse("not_published", "这个任务的分支还没推过，先交付再跟进")
 		}
 		remote = prev.RemoteBranch
 	case remote == "":
@@ -230,7 +230,7 @@ func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.P
 		return refuse("default_branch", "不推默认分支 "+def)
 	}
 	if published && !req.Update && prev.RemoteBranch != remote {
-		return refuse("already_published", "这个 worktree 已推到 "+prev.RemoteBranch)
+		return refuse("already_published", "这个任务的分支已推到 "+prev.RemoteBranch)
 	}
 	head, err := worktree.Head(info)
 	if err != nil {

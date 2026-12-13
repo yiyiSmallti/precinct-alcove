@@ -210,6 +210,27 @@ func (s *Shell) credLabel(id string) string {
 	return ""
 }
 
+// credMoreMenu is a connected service's ⋯: the way out of it, in a menu so
+// that a page of services does not read as a page of red buttons, and asked
+// once more before the service and its key go.
+func (s *Shell) credMoreMenu(c *ui.Context, pal *palette, cr credentials.Credential) {
+	key := "cred:" + cr.ID
+	if s.danger.waiting(key) {
+		if smallButton(c, btnSecondary, "不删").Key("keep:" + cr.ID).Clicked() {
+			s.danger.close()
+		}
+		if smallButton(c, btnDanger, "确认删除").Key("rm:"+cr.ID).Label("确认删除服务 "+cr.Label).Clicked() && s.danger.press(key) {
+			s.removeCredential(cr.ID)
+		}
+		return
+	}
+	iconButton(c, pal, icMore, "更多", false).Key("more:" + cr.ID).PopoverMenuButton(func(m *ui.Menu) {
+		if m.Item("删除服务…").Chosen() {
+			s.danger.press(key)
+		}
+	})
+}
+
 // serviceBox is one connected service: its name, the picker of its models
 // when open, and the models it switches between, each with its context cap.
 // lit is the service just added, marked with a tag (the card itself is not
@@ -240,13 +261,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 		} else if button(c, btnSecondary, "管理模型").Clicked() {
 			s.openPick(cr)
 		}
-		label := "删除"
-		if s.danger.waiting("cred:" + cr.ID) {
-			label = "确认删除"
-		}
-		if removalButton(c, label).Clicked() && s.danger.press("cred:"+cr.ID) {
-			s.removeCredential(cr.ID)
-		}
+		s.credMoreMenu(c, pal, cr)
 	})
 	if pick != nil {
 		ui.Column(c).Key("pick").Children(func() { s.modelPicker(c, pal, cr, pick) })
@@ -275,15 +290,15 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 					}
 					ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				})
-				cfgLabel := "调参"
+				cfgLabel := "参数"
 				if cfgOpen {
 					cfgLabel = "收起"
 				}
-				if smallButton(c, btnGhost, cfgLabel).Key("cfg:" + model).Clicked() {
+				if smallButton(c, btnSecondary, cfgLabel).Key("cfg:" + model).Tooltip("这个模型的上下文与思考强度").Clicked() {
 					s.setSectionOpen(cfgKey, !cfgOpen)
 				}
 				if current {
-					ui.Text(c, "使用中").FontSize(12).TextColor(t.Accent).MinWidth(56).TextAlign(ui.Center).Shrink(0)
+					selectedButton(c, "使用中").MinWidth(56)
 				} else if button(c, btnSecondary, "使用").MinWidth(56).Clicked() {
 					s.switchModel(cr.ID, model)
 				}
@@ -395,6 +410,14 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 	s.collapsibleGroup(c, pal, "model:add", "添加服务", "国内 / 国际 / 自定义网关", defOpen, func() {
 		// The form's last row keeps its room from the group's edge: the
 		// page-scroller ends here, and a button flush with it reads as cut.
+		if p, ok := providerNamed(f.provider); f.open && ok {
+			// The open form leads the section: the chips under it are a
+			// wall of fifteen, and a form below them starts past the fold.
+			ui.Column(c).Key("form:" + p.ID).Children(func() {
+				ui.Text(c, "连接 "+p.Name).FontSize(13).FontWeight(600).Padding(12, 16, 0).TextColor(t.Text)
+				s.credentialForm(c, pal, p)
+			})
+		}
 		ui.Column(c).Padding(12, 16, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			for _, g := range providerGroups {
 				ui.Row(c).Key(g.title).Gap(8).AlignItems(ui.Start).Children(func() {
@@ -427,12 +450,6 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		if p, ok := providerNamed(f.provider); f.open && ok {
-			ui.Column(c).Key("form:" + p.ID).Children(func() {
-				ui.Text(c, "连接 "+p.Name).FontSize(13).FontWeight(600).Padding(12, 16, 0).TextColor(t.Text)
-				s.credentialForm(c, pal, p)
-			})
-		}
 	})
 }
 
@@ -440,6 +457,9 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 func serviceChip(c *ui.Context, pal *palette, name string, on bool) bool {
 	t := c.Theme()
 	chip := chipButton(c, pal, "svc:"+name, name, on)
+	// One width for the chips that fit in it: fifteen services in ragged
+	// rows of two and three read as a pile, in columns as a list.
+	chip.MinWidth(112)
 	chip.Children(func() {
 		ui.Text(c, name).FontSize(12.5).TextColor(t.Text).SingleLine()
 	})

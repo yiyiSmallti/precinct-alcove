@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -134,26 +135,46 @@ func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqI
 	})
 }
 
-// waitingLabels adds the task's executor (provider title) and its worktree
-// branch to a request's context line.
+// waitingLabels adds the task's executor (provider title) and its branch to
+// a request's context line, for the preview where there is room for both.
 func (s *Shell) waitingLabels(v *wsView, sid string) string {
 	var parts []string
-	for _, meta := range s.index[v.ws.ID] {
-		if meta.ID != sid {
-			continue
-		}
-		if rt := s.runtimeTitle(meta.RuntimeKind()); rt != "" {
-			parts = append(parts, rt)
-		}
-		if meta.Worktree != nil && meta.Worktree.Branch != "" {
-			parts = append(parts, meta.Worktree.Branch)
-		}
-		break
+	if rt := s.runtimeTitleOf(v, sid); rt != "" {
+		parts = append(parts, rt)
+	}
+	if br := s.waitingBranch(v, sid); br != "" {
+		parts = append(parts, br)
 	}
 	if len(parts) == 0 {
 		return ""
 	}
 	return " · " + strings.Join(parts, " · ")
+}
+
+// waitingBranch is the branch a waiting task works on, "" when it has none.
+// Two tasks of one workspace can carry the same title, and the branch is
+// what tells them apart in the list.
+func (s *Shell) waitingBranch(v *wsView, sid string) string {
+	for _, meta := range s.index[v.ws.ID] {
+		if meta.ID != sid {
+			continue
+		}
+		if meta.Worktree != nil {
+			return meta.Worktree.Branch
+		}
+		break
+	}
+	return ""
+}
+
+// runtimeTitleOf names the runtime a task runs on, "" when unknown.
+func (s *Shell) runtimeTitleOf(v *wsView, sid string) string {
+	for _, meta := range s.index[v.ws.ID] {
+		if meta.ID == sid {
+			return s.runtimeTitle(meta.RuntimeKind())
+		}
+	}
+	return ""
 }
 
 // waitingPanelRow is a panel task on 等你处理: where it comes from, what it
@@ -216,6 +237,10 @@ type waitingState struct {
 	inboxSeen map[string]bool
 	// inboxKeys are the lines typed on the page, by entry key.
 	inboxKeys map[string]*string
+	// inboxSince is when each entry first showed up: a plugin's request
+	// carries no time of its own, and the row still says how long it has
+	// waited rather than leaving the column empty.
+	inboxSince map[string]time.Time
 	// panelSeen are the panel tasks already waiting on the user, as last
 	// told (PanelTasksChanged): only new ones notify.
 	panelSeen map[string]bool

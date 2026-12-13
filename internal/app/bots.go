@@ -779,7 +779,7 @@ func (a *App) BotCardAction(ctx context.Context, home, bot, msgID, action string
 		rc, err := a.Mesh.Connect(cctx, home)
 		if err != nil {
 			a.setOnline(home, false)
-			return fmt.Errorf("「%s」的住处离线，这张卡片等它上线后再点：%w", bot, err)
+			return fmt.Errorf("「%s」所在的设备离线，这张卡片等它上线后再点：%w", bot, err)
 		}
 		return rc.Call(cctx, mesh.MethodBotAction, mesh.BotActionRequest{BotID: bot, MessageID: msgID, Action: action, OrgID: a.orgFor(bot), OrgClaim: a.claimFor(bot)}, nil)
 	}
@@ -793,7 +793,7 @@ func (a *App) remoteBotAction(ctx context.Context, peer string, req mesh.BotActi
 		return nil, errCard("组织的 bot 只在同一个组织的设备之间操作")
 	}
 	if _, ok := a.localBot(req.BotID); !ok {
-		return nil, errCard("bot %q 的住处不是这台设备", req.BotID)
+		return nil, errCard("bot %q 不在这台设备上", req.BotID)
 	}
 	return map[string]bool{"ok": true}, a.botCardActionHere(ctx, req.BotID, req.MessageID, req.Action)
 }
@@ -1091,7 +1091,7 @@ func (a *App) flushHome(ctx context.Context, home string) {
 			_ = a.boardFor(o.Create.Assignee).Delete(o.Create.ID) // the home keeps it now
 		case o.Create != nil:
 			_, _ = a.boardFor(o.Create.Assignee).Update(o.Create.ID, func(c *board.Card) error {
-				c.Pending, c.State, c.Note = false, board.Failed, "住处拒收："+callErr.Error()
+				c.Pending, c.State, c.Note = false, board.Failed, "设备拒收："+callErr.Error()
 				return nil
 			})
 		}
@@ -1452,7 +1452,7 @@ func (a *App) CardAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 	a.bots.outbox = append(a.bots.outbox, botOut{Home: c.Home, Bot: c.Assignee, Update: &r, At: a.now()})
 	a.saveBotsLocked()
 	a.bots.mu.Unlock()
-	c.Note = "待送达：住处离线"
+	c.Note = "待送达：设备离线"
 	return c, nil
 }
 
@@ -1471,7 +1471,7 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		var ok bool
 		to, ok = a.findContact(req.Assignee, a.Identity.ID)
 		if !ok || to.Home != a.Identity.ID {
-			return board.Card{}, errCard("改派只能改给住处在同一台设备上的 bot")
+			return board.Card{}, errCard("改派只能改给同一台设备上的 bot")
 		}
 	}
 	store, _, found := a.cardStore(req.ID)
@@ -1584,7 +1584,7 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		if u.State != "" && u.State != c.State {
 			live := u.State == board.Running || u.State == board.Planning
 			if live && (len(c.Runs) == 0 || !c.Runs[len(c.Runs)-1].Ended.IsZero()) {
-				c.Runs = append(c.Runs, board.Run{Device: a.Identity.Device, Reason: "住处", Started: now})
+				c.Runs = append(c.Runs, board.Run{Device: a.Identity.Device, Reason: "设备", Started: now})
 			}
 			if board.Terminal(u.State) && len(c.Runs) > 0 && c.Runs[len(c.Runs)-1].Ended.IsZero() {
 				c.Runs[len(c.Runs)-1].Ended, c.Runs[len(c.Runs)-1].Result = now, u.State
@@ -1917,7 +1917,7 @@ func (a *App) remoteBotHistory(peer string, req mesh.BotHistoryRequest) (any, er
 		return nil, errCard("组织的 bot 只和同一个组织的设备往来")
 	}
 	if _, ok := a.localBot(req.BotID); !ok {
-		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("bot %q 的住处不是这台设备", req.BotID)}
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("bot %q 不在这台设备上", req.BotID)}
 	}
 	conv, err := a.conversation(a.Identity.ID, req.BotID)
 	if err != nil {
@@ -1938,7 +1938,7 @@ func (a *App) remoteBotSend(ctx context.Context, peer string, req mesh.BotSendRe
 		return nil, errCard("组织的 bot 只和同一个组织的设备往来")
 	}
 	if _, ok := a.localBot(req.BotID); !ok {
-		why := fmt.Sprintf("bot %q 的住处不是这台设备", req.BotID)
+		why := fmt.Sprintf("bot %q 不在这台设备上", req.BotID)
 		if b, err := a.Bots.Get(req.BotID); err == nil && a.ownBotsOff(b) {
 			why = disabledWhy
 		}
@@ -1976,7 +1976,7 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 	}
 	to, ok := a.findContact(req.Assignee, a.Identity.ID)
 	if !ok || to.Home != a.Identity.ID {
-		return nil, errCard("bot %q 的住处不是这台设备", req.Assignee)
+		return nil, errCard("bot %q 不在这台设备上", req.Assignee)
 	}
 	if to.Status == "disabled" {
 		return nil, errCard("%s", disabledWhy)

@@ -142,7 +142,7 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 	case "", baseHead:
 	case baseRemoteDefault:
 		if req.Worktree == "" {
-			return mesh.TaskStartResponse{}, errCard("base remote-default 要和 worktree 一起用")
+			return mesh.TaskStartResponse{}, errCard("base remote-default 要和分支一起用")
 		}
 	default:
 		return mesh.TaskStartResponse{}, errCard("base 只能是 head 或 remote-default")
@@ -382,7 +382,7 @@ func (a *App) handIdleHome(device string, req mesh.HandIdleRequest) error {
 			a.handIdle.in.Pending = a.handIdle.in.Pending[:len(a.handIdle.in.Pending)-1]
 			a.handIdle.in.Seen = slices.DeleteFunc(a.handIdle.in.Seen, func(s string) bool { return s == req.ID })
 			a.handIdle.mu.Unlock()
-			return &jsonrpc.Error{Code: codeHandIdleLater, Message: "住处没能存下这一轮的回报：" + err.Error()}
+			return &jsonrpc.Error{Code: codeHandIdleLater, Message: "设备没能存下这一轮的回报：" + err.Error()}
 		}
 	}
 	a.handIdle.mu.Unlock()
@@ -713,7 +713,7 @@ func (a *App) hostWorktree(ctx context.Context, home string, req mesh.WorktreeRe
 	ok := h != nil && h.Home == home && h.BotID == req.BotID && slices.ContainsFunc(h.Executors, func(e mesh.HostExec) bool { return e.WorkspaceID == where.WorkspaceID })
 	a.hands.mu.Unlock()
 	if !ok {
-		return nil, errCard("卡片 %s 在这台设备上没有这个 worktree", req.CardID)
+		return nil, errCard("卡片 %s 在这台设备上没有这个任务的分支", req.CardID)
 	}
 	hp := handPlugin(home, req.BotID)
 	a.handLog(home, mesh.MethodWorktree, req.HandRef, req.Op+" "+where.Worktree)

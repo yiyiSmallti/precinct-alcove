@@ -247,7 +247,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					placeholder = "追问…"
 				}
 				if running && !held {
-					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "进行中，回车排队", 1, false,
+					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "任务进行中，回车把消息排到下一轮", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
 						func(text string) { s.sendImmediately(v, tk, text) },
 						onStop)
@@ -1583,6 +1583,15 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		return ""
 	}
 	label := func(text string) { ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(pal.subtle) }
+	// fileLine names the file a call touched, unless the step's own row
+	// already did: then the detail only offers the way to it.
+	fileLine := func(p string) {
+		if stepNamesFile(e, p) {
+			s.openAction(c, v, dir, p)
+			return
+		}
+		s.pathLine(c, pal, v, dir, p)
+	}
 	failure := func() {
 		if e.IsError && e.Result != "" {
 			ui.Text(c, clip(e.Result, 4000)).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).Selectable()
@@ -1631,19 +1640,19 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			case str("patch", "input", "diff") != "":
 				s.diffOfPatch(c, pal, v, tk, dir, path, key, str("patch", "input", "diff"), true)
 			default:
-				s.pathLine(c, pal, v, dir, path)
+				fileLine(path)
 				codeBox(c, pal, clip(prettyArgs(e.Args), 2000), true)
 			}
 			failure()
 		case verb == "读取文件" && complete && !e.IsError && isImagePath(argPath(e.Args)):
 			// The model looked at a picture: so does the person.
 			abs := absIn(dir, argPath(e.Args))
-			s.pathLine(c, pal, v, dir, argPath(e.Args))
+			fileLine(argPath(e.Args))
 			if img := s.thumbFile(abs); img != nil {
 				ui.Image(c, img).Fit(ui.Contain).MaxWidth(420).MaxHeight(320).Radius(8).Label(filepath.Base(abs))
 			}
 		case verb == "读取文件" && complete:
-			s.pathLine(c, pal, v, dir, argPath(e.Args))
+			fileLine(argPath(e.Args))
 			if e.Result != "" {
 				box := codeBox(c, pal, headLines(e.Result, 40), true)
 				if e.IsError {
@@ -1651,7 +1660,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 				}
 			}
 		case verb == "写入文件" && complete:
-			s.pathLine(c, pal, v, dir, argPath(e.Args))
+			fileLine(argPath(e.Args))
 			codeBox(c, pal, headLines(str("content"), 40), true)
 			failure()
 		default:
@@ -1704,6 +1713,30 @@ func taskDir(v *wsView, tk *taskView) string {
 		return tk.meta.Worktree.Dir()
 	}
 	return v.ws.Dir
+}
+
+// stepNamesFile reports that the step's own row already names the file, so
+// the detail under it need not say it a second time.
+func stepNamesFile(e *events.Entry, p string) bool {
+	brief, mono := stepBrief(e)
+	if !mono || p == "" {
+		return false
+	}
+	return shortHomePaths(shortDir(brief)) == shortHomePaths(shortDir(p))
+}
+
+// openAction is the way to the file when the row above already named it: the
+// one thing the detail still owes the reader.
+func (s *Shell) openAction(c *ui.Context, v *wsView, dir, p string) {
+	if p == "" || s.OpenPath == nil {
+		return
+	}
+	abs := absIn(dir, p)
+	ui.Row(c).Justify(ui.End).Children(func() {
+		if smallButton(c, btnGhost, "打开").Clicked() {
+			s.openPath(v.ws.ID, abs)
+		}
+	})
 }
 
 // pathLine names the file a call touched, with a way to open it.

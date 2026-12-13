@@ -469,7 +469,7 @@ func (s *Shell) mcpHeader(c *ui.Context, pal *palette, v app.MCPServer) {
 // servers turned on or off, and what a change takes effect for.
 func (s *Shell) curWorkspaceName() string {
 	if w := s.find(s.curWS); w != nil {
-		return w.Name
+		return s.wsName(*w)
 	}
 	return "当前工作区"
 }

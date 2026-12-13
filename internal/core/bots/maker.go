@@ -941,7 +941,7 @@ func devicesText(v any) string {
 			return "允许跑 bot 的全部设备"
 		}
 		if x == "home" {
-			return "只在住处"
+			return "只在设备上"
 		}
 		return x
 	case []any:

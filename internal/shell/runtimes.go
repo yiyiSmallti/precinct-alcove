@@ -330,7 +330,7 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 func (s *Shell) runtimeName(k alrt.Key) (string, bool) {
 	for _, w := range s.workspaces {
 		if w.Profile == k.Profile && w.Dir == k.Cwd {
-			return w.Name, true
+			return s.wsName(w), true
 		}
 	}
 	return k.Profile, false

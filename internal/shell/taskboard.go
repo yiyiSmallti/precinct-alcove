@@ -485,14 +485,9 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 		// No state capsule here: the group says how the row is going, and the
 		// state's own mark leads it. Tokens, bot avatars and times keep their
 		// fixed columns so the list lines up.
-		ui.Row(c).Width(48).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			if r.tokens > 0 {
-				// 712K is the context this task took, not a count of
-				// anything the row names: the tooltip says so.
-				ui.Text(c, tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().
-					Tooltip("上下文 " + tokens(r.tokens) + " tokens")
-			}
-		})
+		// The context a task took is named in the preview (上下文 712K); a
+		// number with no column name floating beside the executor is not
+		// worth the width a title wants.
 		if r.term {
 			// A terminal session has no executor: it says which program it
 			// is, as the task page always has.
@@ -511,9 +506,13 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow) {
 			})
 		}
 		ui.Row(c).Width(56).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			if r.updated != "" {
-				ui.Text(c, r.updated).FontSize(11).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
+			// A row whose source gave no time keeps the column: a dash says
+			// there is one, an empty slot reads as a bug.
+			word := r.updated
+			if word == "" {
+				word = "—"
 			}
+			ui.Text(c, word).FontSize(11).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
 		})
 		// Quick actions slot: reserved width prevents columns from shifting on hover.
 		ui.Row(c).Width(92).Shrink(0).Gap(4).AlignItems(ui.Center).Justify(ui.End).Children(func() {

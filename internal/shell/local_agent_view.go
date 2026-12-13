@@ -131,7 +131,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 func (s *Shell) localAgentDirRow(c *ui.Context, pal *palette, program string, w workspace.Workspace, disabled bool) {
 	t := c.Theme()
 	row := ui.Row(c).Key("dir:"+w.ID).Padding(12, 16).Gap(12).AlignItems(ui.Center).
-		Focusable().Label("在 " + w.Name + " 中启动")
+		Focusable().Label("在 " + s.wsName(w) + " 中启动")
 	if !disabled && !s.bots.localLaunching {
 		row.Cursor(ui.CursorPointer)
 		if row.Hovered() {
@@ -141,7 +141,7 @@ func (s *Shell) localAgentDirRow(c *ui.Context, pal *palette, program string, w 
 	row.Children(func() {
 		ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, w.Name).FontSize(13.5).FontWeight(550).SingleLine().Ellipsis("…")
+			ui.Text(c, s.wsName(w)).FontSize(13.5).FontWeight(550).SingleLine().Ellipsis("…")
 			ui.Text(c, shortDir(w.Dir)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
 		ui.Text(c, "启动").FontSize(12).FontWeight(550).TextColor(t.Accent).Shrink(0)
@@ -162,7 +162,7 @@ func (s *Shell) localAgentSessionRow(c *ui.Context, pal *palette, sess localAgen
 		stateMark(c, pal, sess.mark)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, taskTitle(sess.tk)).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…")
-			ui.Text(c, sess.v.ws.Name).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			ui.Text(c, s.wsName(sess.v.ws)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
 		ui.Text(c, sess.word).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 	})

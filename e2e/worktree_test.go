@@ -372,7 +372,7 @@ func TestWorktree(t *testing.T) {
 	err = a.DeleteTask(w, &got2, false)
 	if err == nil {
 		err = errors.New("unmerged task deleted without discard")
-	} else if !strings.Contains(err.Error(), "未合并") {
+	} else if !strings.Contains(err.Error(), "没合并") {
 		err = fmt.Errorf("wrong refusal: %v", err)
 	} else {
 		err = nil

@@ -72,7 +72,9 @@ func nowLine(v *wsView, tk *taskView, m mood) string {
 	case moodAsking:
 		as, _ := v.pending(tk)
 		if len(as) > 0 {
-			return toolVerb(as[0].req.ToolName) + "要你点头才能继续"
+			// The step group says how many steps ran already; this says
+			// what it waits for, in the words a person uses.
+			return "等你批准" + toolVerb(as[0].req.ToolName)
 		}
 		return "有个问题要你回答"
 	case moodWorking:

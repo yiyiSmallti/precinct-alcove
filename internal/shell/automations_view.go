@@ -455,7 +455,7 @@ func (s *Shell) openBotPage(home, id string) {
 		}
 	}
 	if home == "" {
-		s.notice = "这个 bot 的住处不知道在哪，打不开它的页面"
+		s.notice = "不知道这个 bot 在哪台设备上，打不开它的页面"
 		return
 	}
 	s.page = botPage(home, id)
@@ -568,8 +568,8 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 					for _, w := range s.workspaces {
 						w := w
 						on := f.ws == w.ID
-						b := chipButton(c, pal, "aw:"+w.ID, "在哪 "+w.Name, on)
-						b.Children(func() { ui.Text(c, w.Name).FontSize(12).TextColor(inkOr(t, !on)) })
+						b := chipButton(c, pal, "aw:"+w.ID, "在哪 "+s.wsName(w), on)
+						b.Children(func() { ui.Text(c, s.wsName(w)).FontSize(12).TextColor(inkOr(t, !on)) })
 						if b.Clicked() {
 							f.ws = w.ID
 						}

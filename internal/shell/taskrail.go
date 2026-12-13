@@ -233,7 +233,7 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	t := c.Theme()
 	// The worktree: what the changes are in, and how many lines.
 	tree := ui.Row(c).Key("chg-tree").Height(32).Gap(8).Padding(0, 4).AlignItems(ui.Center).Radius(6).
-		Cursor(ui.CursorPointer).Focusable().Label("工作树 " + worktreeName(tk)).Transition(fade)
+		Cursor(ui.CursorPointer).Focusable().Label("改动 " + worktreeName(tk)).Transition(fade)
 	if tree.Hovered() {
 		tree.Background(pal.hover)
 	}

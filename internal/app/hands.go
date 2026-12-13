@@ -252,7 +252,7 @@ func (a *App) hostOpen(ctx context.Context, home, homeName string, req mesh.Sand
 	a.handLog(home, mesh.MethodSandboxOpen, req.HandRef, req.Reason)
 	a.botsChanged() // the banner
 	if home != a.Identity.ID && a.cfg.Notify != nil {
-		a.cfg.Notify("「"+req.BotName+"」在这台设备上干活", fmt.Sprintf("「%s」正在这台设备上做「%s」（住处：%s）", req.BotName, req.CardTitle, homeName))
+		a.cfg.Notify("「"+req.BotName+"」在这台设备上干活", fmt.Sprintf("「%s」正在这台设备上做「%s」（设备：%s）", req.BotName, req.CardTitle, homeName))
 	}
 	return mesh.SandboxOpenResponse{SandboxID: h.SandboxID, Platform: a.Sandboxes.Kind()}, nil
 }
@@ -436,7 +436,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 		return mesh.TaskStartResponse{}, errCard("工作区 %s 不在这台设备上", req.WorkspaceID)
 	}
 	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
-		return mesh.TaskStartResponse{}, errCard("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+		return mesh.TaskStartResponse{}, errCard("分支名由小写字母、数字和连字符组成，不超过 64 字")
 	}
 	if req.TaskID != "" {
 		return a.hostCodeTaskStart(ctx, home, h, w, kind, req)
@@ -454,7 +454,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	wt, werr := a.PrepareWorktree(w, name)
 	if werr != nil {
 		if _, aerr := worktree.Available(w.Dir); aerr == nil {
-			return mesh.TaskStartResponse{}, errCard("建 worktree 失败：%v", werr)
+			return mesh.TaskStartResponse{}, errCard("建分支失败：%v", werr)
 		}
 		wt = nil // not a repository: the executor runs in the workspace itself
 	}
@@ -852,7 +852,7 @@ func (a *App) openHand(ctx context.Context, c board.Card, b bots.Bot, deviceID, 
 	}
 	text := fmt.Sprintf("这件事我在『%s』上做：%s。要换就点「换一台」。", pick.DeviceName, reason)
 	if skip != "" {
-		text = fmt.Sprintf("已在『%s』上停下，改在『%s』上做：%s。在『%s』的 worktree 里做过的改动还留在那台上：要么从头来，要么等它回来再接着做。",
+		text = fmt.Sprintf("已在『%s』上停下，改在『%s』上做：%s。在『%s』上做过的改动还留在那台设备：要么从头来，要么等它回来再接着做。",
 			a.deviceName(skip), pick.DeviceName, reason, a.deviceName(skip))
 	}
 	a.handSay(b.ID, c.ID, deviceID, text)

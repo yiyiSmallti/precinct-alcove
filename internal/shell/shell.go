@@ -119,8 +119,14 @@ type Shell struct {
 	danger   dangerConfirm // the dangerous button that asked once and waits
 	agents   agentsState
 	saves    transcriptSaves
-	prefs    prefsState
-	remote   remoteState
+	// settingsSave keeps a settings write and the reload after it in order:
+	// two saves in a row (drag the effort, then another setting) would
+	// otherwise read the settings back at the same time, and the read taken
+	// before the second write could land after it, putting the older
+	// settings back in memory.
+	settingsSave sync.Mutex
+	prefs        prefsState
+	remote       remoteState
 	// errFolds is which error cards show their raw error (「详情」), by key.
 	errFolds map[string]bool
 }
@@ -672,6 +678,15 @@ func (s *Shell) view(id string) *wsView {
 	return v
 }
 
+// wsName is a workspace's name as the window says it: the one holding the
+// tasks outside a project is 默认文件夹, whatever its record is called.
+func (s *Shell) wsName(w workspace.Workspace) string {
+	if w.ID != "" && w.ID == s.scratchID {
+		return scratchName
+	}
+	return w.Name
+}
+
 func (s *Shell) find(id string) *workspace.Workspace {
 	for i := range s.workspaces {
 		if s.workspaces[i].ID == id {
@@ -1188,6 +1203,8 @@ func (s *Shell) saveSettings(st app.Settings) {
 	s.saves.pending.Add(1)
 	go func() {
 		defer s.saves.pending.Done()
+		s.settingsSave.Lock()
+		defer s.settingsSave.Unlock()
 		err := s.App.SaveSettings(st)
 		s.reload()
 		if err != nil {
