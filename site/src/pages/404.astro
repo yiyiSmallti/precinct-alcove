@@ -2,14 +2,18 @@
 import Base from '../layouts/Base.astro';
 ---
 <Base title="找不到这个页面" description="这个地址没有页面。">
-  <section class="room">
+  <section class="room"><strong>404</strong>
     <div class="room-head">
       <h1>找不到这个页面</h1>
       <p class="lead">地址可能写错了，或者页面已经移走。</p>
     </div>
-    <div class="hero-actions" style="margin-top: 0">
+    <div class="hero-actions">
       <a class="btn primary" href="/">回到首页</a>
       <a class="btn quiet" href="/download/">下载 Alcove</a>
     </div>
   </section>
 </Base>
+<style>
+  .room { align-items:center; text-align:center; padding-block:5vh; gap:24px; }
+  strong { font:600 80px/1 var(--pc-font-latin); color:var(--pc-accent); }
+</style>

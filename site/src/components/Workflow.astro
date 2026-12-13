@@ -1,0 +1,147 @@
+---
+const scenes = [
+  ['任务看板','i-inbox','把项目拆成任务，把代码交给 Codex，把说明交给 Index。在看板上随时查看谁在做、进展到哪一步。'],
+  ['独立任务','i-folder','为代码任务单独创建 Git worktree。即使两个任务同时修改同一份文件，也各自在自己的目录里工作。'],
+  ['审核改动','i-check','逐个文件查看差异和测试结果。检查完再合并到工作区，也可以保留原文件，继续让助手修改。'],
+  ['日常助手','i-reload','给 Index 安装日常助手插件，让它记住你的偏好，按时提醒，或定期整理工作进展。'],
+];
+const columns = [
+  {title:'待开始',tasks:[['整理发布说明','Index'],['更新安装指南','Index']]},
+  {title:'进行中',tasks:[['给搜索框添加快捷键','Codex'],['优化移动端排版','Pi']]},
+  {title:'已完成',tasks:[['修复空状态提示','Codex'],['检查文档链接','Index']]},
+];
+---
+<section id="demo" aria-label="工作流演示">
+  <div class="choice">
+    <strong>工作流</strong>
+    <h2>从一句话，<br/>到一次交付。</h2>
+    <p id="explain" aria-live="polite">{scenes[0][2]}</p>
+    <div class="switches" hidden>
+      {scenes.map(([title,icon,text],i) => <button type="button" data-text={text} aria-pressed={i===0 ? 'true':'false'} aria-controls="preview">
+        <svg class="ic" aria-hidden="true"><use href={'#'+icon}/></svg>{title}
+        <svg class="ic" aria-hidden="true"><use href="#i-next"/></svg>
+      </button>)}
+    </div>
+  </div>
+  <figure id="preview">
+    <figcaption><i></i><i></i><i></i>Alcove <span>交互演示</span></figcaption>
+    <div class="screen">
+      <div class="side" aria-hidden="true">
+        {scenes.map(([title,icon])=><span><svg class="ic"><use href={'#'+icon}/></svg>{title}</span>)}
+        <small>项目</small>
+        <span><svg class="ic"><use href="#i-folder"/></svg>产品迭代</span>
+      </div>
+      <div class="work">
+        <div class="crumb">产品迭代　 /　 <b id="scene-name">任务看板</b></div>
+        <div class="pane">
+          <div class="board">{columns.map((col,i) => <div>
+            <b>{col.title}　{col.tasks.length}</b>
+            {col.tasks.map(([task,agent]) => <div class="task">{task}<small>{i===2 && '✓　'}{agent}</small></div>)}
+          </div>)}</div>
+        </div>
+        <div class="pane" hidden>
+          <h3>给搜索框添加快捷键</h3>
+          <p>在任意页面按下 / 时聚焦搜索框，正在输入文字时除外。</p>
+          <div class="info">Codex　 ·　独立工作区</div>
+          <code>alcove/search-shortcut</code>
+          <p>✓　已创建独立的 Git worktree<br/>✓　修改了 Search.tsx 和 Search.test.tsx</p>
+        </div>
+        <div class="pane" hidden>
+          <h3>查看改动</h3>
+          <p>Search.tsx</p>
+          <pre><del>− if (key === '/')</del><ins>+ if (key === '/' &amp;&amp; !isEditing)</ins>    search.focus()</pre>
+          <p>✓　快捷键与输入框测试通过</p>
+          <div class="info">等待你确认是否合并到工作区</div>
+        </div>
+        <div class="pane" hidden>
+          <h3>Index</h3>
+          <p class="bubble">每周五下午四点，帮我整理本周发布进度。</p>
+          <p>已设置每周提醒。今天有两项任务完成，搜索快捷键的改动等你审核。</p>
+          <div class="info">✓　已完成　修复空状态提示<br/>✓　已完成　检查文档链接</div>
+        </div>
+      </div>
+    </div>
+  </figure>
+</section>
+<script>
+  const switches = document.querySelector<HTMLElement>('.switches')!;
+  const panes = document.querySelectorAll<HTMLElement>('#preview .pane');
+  const tabs = switches.querySelectorAll('button');
+  const marks = document.querySelectorAll('#preview .side span');
+  function display(i: number) {
+    tabs.forEach((tab,j) => {
+      tab.setAttribute('aria-pressed', String(i === j));
+      panes[j].hidden = i !== j;
+      marks[j].classList.toggle('selected', i === j);
+    });
+    document.querySelector('#explain')!.textContent = tabs[i].dataset.text!;
+    document.querySelector('#scene-name')!.textContent = tabs[i].textContent!.trim();
+  }
+  tabs.forEach((tab,i) => tab.addEventListener('click', () => display(i)));
+  display(0);
+  switches.hidden = false;
+</script>
+<style>
+  section { display:grid; grid-template-columns:26% minmax(0,1fr); gap:5%; align-items:center; padding:clamp(50px,6vw,90px) 0; }
+  strong { color:var(--pc-accent); font-size:15px; letter-spacing:.08em; }
+  h2 { font-size:clamp(29px,2.7vw,40px); line-height:1.45; margin:12px 0 16px; }
+  #explain { min-height:7em; font-size:16px; color:var(--pc-ink-2); }
+  .switches:not([hidden]) { display:grid; gap:4px; margin-top:20px; }
+  button,.side span,figcaption { display:flex; align-items:center; gap:12px; }
+  button { border:0; background:none; border-radius:7px; padding:9px 14px; cursor:pointer; color:var(--pc-ink); font-size:16px; font-weight:500; }
+  button:hover { background:var(--pc-hover); }
+  button .ic:last-child { margin-left:auto; opacity:0; }
+  button[aria-pressed=true] .ic:last-child { opacity:1; }
+  button[aria-pressed=true],.selected { background:var(--pc-accent-wash); color:var(--pc-accent); }
+  button .ic { width:20px; height:20px; }
+  figure { border:1px solid var(--pc-line-strong); border-radius:15px; overflow:hidden; background:var(--pc-paper); box-shadow:0 18px 38px -15px #13253d40,0 3px 10px #1423310c; font-size:14px; }
+  figcaption { gap:7px; background:var(--pc-well); padding:12px 17px; font-weight:600; font-size:13px; }
+  figcaption span { margin-left:auto; color:var(--pc-ink-2); font-weight:400; font-size:12px; }
+  i { width:10px; height:10px; background:#e98062; border-radius:50%; }
+  i+i { background:#e7b555; }
+  i+i+i { background:#7eae84; margin-right:13px; }
+  .screen { display:grid; grid-template-columns:20% minmax(0,1fr); min-height:380px; }
+  .side { background:color-mix(in srgb,var(--pc-well) 68%,var(--pc-paper)); padding:18px 9px; }
+  .side span { padding:7px; border-radius:6px; gap:8px; }
+  .side small { display:block; padding:25px 8px 6px; color:var(--pc-ink-2); }
+  .crumb { border-bottom:1px solid var(--pc-line); padding:16px 20px; color:var(--pc-ink-2); }
+  .pane { padding:20px; }
+  .board { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+  .board>div { background:var(--pc-well); border-radius:10px; padding:12px 9px; min-height:272px; }
+  .board>div:nth-child(2) { background:var(--pc-accent-wash); }
+  .board>div:nth-child(3) { background:color-mix(in srgb,var(--pc-done) 9%,var(--pc-paper)); }
+  .task { margin-top:12px; display:grid; justify-items:start; gap:12px; padding:12px 10px; font-weight:500; border-radius:8px; background:var(--pc-raised); box-shadow:var(--pc-shadow-1); }
+  .task small { font-size:12px; padding:1px 7px; background:var(--pc-accent-wash); color:var(--pc-accent); border-radius:5px; }
+  .board>div:nth-child(2) small { background:color-mix(in srgb,var(--pc-wait) 14%,transparent); color:var(--pc-wait); }
+  .board>div:nth-child(3) small { background:transparent; color:var(--pc-done); }
+  .info,.pane p,pre { margin:16px 0; }
+  .bubble,.info,pre { padding:12px; border-radius:8px; background:var(--pc-well); }
+  .bubble { background:var(--pc-accent-wash); margin-left:10%; }
+  pre { white-space:pre-wrap; font:13px/2 var(--pc-font-mono); }
+  del,ins { display:block; text-decoration:none; color:var(--pc-done); }
+  del { color:var(--pc-danger); }
+  @media(max-width:1060px){
+    .screen { grid-template-columns:minmax(0,1fr); }
+    .side { display:none; }
+    .pane { padding:14px; }
+  }
+  @media(max-width:800px){
+    section { grid-template-columns:minmax(0,1fr); gap:18px; padding:40px 0; }
+    .switches:not([hidden]) { grid-template-columns:repeat(4,1fr); }
+    button { font-size:14px; justify-content:center; padding:9px 0; }
+    button .ic { display:none; }
+    h2 br { display:none; }
+    #explain { min-height:0; font-size:15px; }
+    .screen { min-height:338px; }
+  }
+  @media(max-width:520px){
+    .pane { padding:10px; }
+    .board { grid-template-columns:minmax(0,1fr); gap:8px; }
+    .board>div { min-height:0; padding:8px 10px; }
+    .task { display:flex; justify-content:space-between; align-items:center; padding:5px 8px; margin-top:5px; font-size:13px; }
+    .task small { flex:none; }
+    .screen { min-height:430px; }
+    .crumb { padding:12px; }
+    button { font-size:13px; }
+  }
+</style>

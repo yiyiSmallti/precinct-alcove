@@ -26,11 +26,19 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
     <div class="dl">
       {release.downloads.map((d) => (
         <div class="dl-card" data-platform={d.platform}>
-          <p class="dl-yours">你的电脑</p>
-          <h2 class="dl-os">{d.label}</h2>
-          <p class="dl-detail">{d.detail}</p>
-          <a class="btn dl-btn" href={d.url}><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>下载 {ext(d.file)}<span class="dl-size">{formatSize(d.size)}</span></a>
-          <p class="dl-file"><span class="mono">{d.file}</span><br />SHA-256 <span class="mono" title={d.sha256}>{d.sha256.slice(0, 16)}…</span></p>
+          <div class="platform">
+            <h2>{d.label}</h2>
+            <span>{d.detail}</span>
+            <span class="dl-yours chip">适合此设备</span>
+          </div>
+          <details>
+            <summary>文件与 SHA-256</summary>
+            <code>{d.file}</code><code>{d.sha256}</code>
+          </details>
+          <a class="btn dl-btn" href={d.url} aria-label={`下载 ${d.label} ${d.detail} ${ext(d.file)}`}>
+            <svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>
+            下载 {ext(d.file)} <small>{formatSize(d.size)}</small>
+          </a>
         </div>
       ))}
     </div>
@@ -38,8 +46,8 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
 
   <section class="room split" aria-labelledby="cmd-title">
     <div class="room-head">
-      <h2 id="cmd-title">或者用一行命令安装</h2>
-      <p class="lead">装到当前用户，不需要管理员权限。macOS 的脚本校验签名后装进「应用程序」；Windows 的脚本按 SHA256SUMS 校验安装程序后静默安装。用命令安装，第一次打开时不会被系统拦下。</p>
+      <h2 id="cmd-title">命令行安装</h2>
+      <p class="lead">装到当前用户，不需要管理员权限。macOS 的脚本校验签名后装进「应用程序」。Windows 的脚本按 SHA256SUMS 校验安装程序后静默安装。</p>
     </div>
     <div class="term">
       <div class="term-tabs" role="tablist" aria-label="选择系统">
@@ -64,7 +72,7 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
     </div>
     <dl class="traits">
       <div><dt>macOS</dt><dd>安装包经过 Apple 公证，打开 .dmg 把 Alcove 拖进「应用程序」即可。</dd></div>
-      <div><dt>Windows</dt><dd>安装程序还没有代码签名，SmartScreen 可能会拦下它：点「更多信息」，再点「仍要运行」。</dd></div>
+      <div><dt>Windows</dt><dd>安装程序尚未签名。安装前请核对下载来源和 SHA-256。<a href="/code-signing-policy/">了解签名政策</a></dd></div>
     </dl>
   </section>
 
@@ -89,11 +97,12 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
 
   async function pickPlatform(): Promise<{ os: 'mac' | 'win' | null; card: string | null }> {
     const ua = navigator.userAgent;
-    if (/Windows/.test(ua)) return { os: 'win', card: 'win-x64' };
+    if (/iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { os: null, card: null };
+    if (/Windows/.test(ua)) return { os: 'win', card: /Win64|x64/.test(ua) ? 'win-x64' : null };
     if (!/Macintosh|Mac OS X/.test(ua)) return { os: null, card: null };
     const uad = (navigator as Navigator & { userAgentData?: UAData }).userAgentData;
     if (!uad?.getHighEntropyValues) return { os: 'mac', card: null };
-    const { architecture } = await uad.getHighEntropyValues(['architecture']);
+    const { architecture } = await uad.getHighEntropyValues(['architecture']).catch(() => ({ architecture: undefined }));
     if (architecture === 'arm') return { os: 'mac', card: 'mac-arm64' };
     if (architecture === 'x86') return { os: 'mac', card: 'mac-x64' };
     return { os: 'mac', card: null };
@@ -145,3 +154,30 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
     });
   }
 </script>
+
+<style>
+  .dl-head,.platform { display:flex; align-items:center; gap:20px; }
+  .dl-head .lead { max-width:none; margin-top:10px; }
+  .dl { display:flex; flex-direction:column; }
+  .dl-card { display:grid; grid-template-columns:1.4fr 1fr auto; padding:24px; align-items:center; gap:18px; border-bottom:1px solid var(--pc-line); }
+  .dl-card.is-yours { order:-1; background:var(--pc-well); border-radius:14px; border-bottom-color:transparent; }
+  .dl-yours { display:none; }
+  .is-yours .dl-yours { display:inline-block; color:var(--pc-accent); background:var(--pc-paper); }
+  .platform { flex-wrap:wrap; gap:6px 16px; }
+  .platform h2 { font:600 24px var(--pc-font-latin); min-width:110px; }
+  .dl-btn { height:44px; min-width:210px; }
+  small { font-weight:400; opacity:.85; }
+  details { color:var(--pc-ink-2); font-size:14px; min-width:0; }
+  summary { cursor:pointer; }
+  code { display:block; margin-top:8px; }
+  @media(max-width:920px) {
+    .dl-card { grid-template-columns:1fr auto; padding:20px 14px; gap:8px; }
+    .dl-btn { grid-area:1/2/3; }
+    .platform h2 { min-width:0; }
+  }
+  @media(max-width:620px) {
+    .dl-head .app-tile { display:none; }
+    .dl-card { grid-template-columns:1fr; gap:14px; }
+    .dl-btn { grid-area:auto; }
+  }
+</style>
