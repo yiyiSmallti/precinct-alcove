@@ -667,7 +667,7 @@ func (s *Shell) tryAutomation(f *autoForm) {
 				return
 			}
 			f.err = ""
-			s.autos.err = "已经交给 " + s.automationBotName(card.Assignee) + " 试跑一次，任务在「任务」页。"
+			s.autos.err = "已经交给 " + s.automationBotName(card.Assignee) + " 试跑一次，任务在「看板」里。"
 			s.autos.read = time.Time{}
 			s.loadAutomations()
 		})

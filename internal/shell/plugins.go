@@ -871,10 +871,35 @@ func (s *Shell) pluginTitle(name string) string {
 	return s.packageTitle(name)
 }
 
+// assistantTitle is the one name Index's assistant goes by wherever she is
+// the subject: her own name, then the assistant she is. Her pages, her row
+// in 插件 and her conversations all say these words, so the person and the
+// plugin behind her are never two unexplained names.
+func (s *Shell) assistantTitle() string {
+	name := s.assistantPlugin()
+	if name == "" {
+		return s.agentName()
+	}
+	// The role is read straight from the plugin: packageTitle answers with
+	// assistantTitle for this plugin, which would come back here.
+	role := knownPluginNames[name]
+	if r, ok := s.installed(name); ok && r.Title != "" {
+		role = r.Title
+	}
+	if role == "" {
+		return s.agentName()
+	}
+	return s.agentName() + " · " + role
+}
+
 // packageTitle is alcove.title, what the plugin page lists a plugin as; a
 // first-party plugin without a title goes by the name people know it by
-// rather than its package name.
+// rather than its package name. Index's assistant is titled by her own name,
+// the same one her conversation carries.
 func (s *Shell) packageTitle(name string) string {
+	if name != "" && name == s.assistantPlugin() {
+		return s.assistantTitle()
+	}
 	if r, ok := s.installed(name); ok && r.Title != "" {
 		return r.Title
 	}
@@ -1068,7 +1093,7 @@ func (s *Shell) assistants() []navItem {
 	var out []navItem
 	index := s.assistantPlugin()
 	if index != "" {
-		out = append(out, navItem{page: pageInbox + index, title: s.agentName(), avatar: s.face(index)})
+		out = append(out, navItem{page: pageInbox + index, title: s.assistantTitle(), avatar: s.face(index)})
 	}
 	for _, r := range s.plugins {
 		if b := s.avatars[r.Name]; b != nil && !r.Incomplete && hasCap(r, "inbox") && r.Name != index {

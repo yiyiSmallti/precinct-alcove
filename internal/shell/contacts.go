@@ -959,7 +959,7 @@ func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
 		} else if ct.Source == bots.SourceLocalAgent {
 			where = "本机 Agent · " + where
 		}
-		ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「任务」页。").FontSize(12.5).TextColor(pal.subtle)
+		ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「看板」里。").FontSize(12.5).TextColor(pal.subtle)
 	})
 }
 
