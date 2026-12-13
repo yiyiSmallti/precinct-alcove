@@ -1,223 +1,241 @@
 ---
-const scenes = [
-  ['任务看板','i-inbox','把项目拆成任务，把代码交给 Codex，把说明交给 Index。在看板上随时查看谁在做、进展到哪一步。'],
-  ['独立任务','i-folder','为代码任务单独创建 Git worktree。即使两个任务同时修改同一份文件，也各自在自己的目录里工作。'],
-  ['审核改动','i-check','逐个文件查看差异和测试结果。检查完再合并到工作区，也可以保留原文件，继续让助手修改。'],
-  ['日常助手','i-reload','给 Index 安装日常助手插件，让它记住你的偏好，按时提醒，或定期整理工作进展。'],
+import board from '../assets/tour/board.webp';
+import preview from '../assets/tour/preview.webp';
+import task from '../assets/tour/task.webp';
+import files from '../assets/tour/task-files.webp';
+import diff from '../assets/tour/diff.webp';
+import allow from '../assets/tour/allow.webp';
+import deny from '../assets/tour/deny.webp';
+
+// Native Alcove Shell captures with the quarterly-report fixture. Hit areas
+// use coordinates in the 1280 × 800 logical window, at 2× pixel density.
+const steps = [
+  { image:board, title:'任务看板', text:'在看板的「等你」分组里，找到 Index 正在处理的季度报表。', action:'预览季度报表', rect:[343,218,896,36] },
+  { image:preview, title:'预览任务', text:'右侧预览显示了当前进度。Index 要把报告导出到桌面，先打开任务了解详情。', action:'打开任务', rect:[1170,114,50,34] },
+  { image:task, title:'执行记录', text:'Index 已经汇总了三个月的数据。点击右上角的「2 个文件」，查看它改了什么。', action:'查看两个文件', rect:[1058,17,128,36] },
+  { image:files, title:'改动文件', text:'报告和汇总脚本都发生了变化。选择 summarize.py，展开对应的代码差异。', action:'展开代码差异', rect:[956,165,302,34] },
+  { image:diff, title:'审核与授权', text:'脚本从收入中扣除了退款。接下来要把报告写到工作区外的桌面，你可以允许或拒绝这次导出。' },
+  { image:allow, title:'已允许', text:'任务里记录了这次允许操作。实际使用时，Index 可以继续执行导出命令。' },
+  { image:deny, title:'已拒绝', text:'任务里记录了这次拒绝操作。实际使用时，你可以补充要求，让 Index 改存到工作区内。' },
 ];
-const columns = [
-  {title:'待开始',tasks:[['整理发布说明','Index'],['更新安装指南','Index']]},
-  {title:'进行中',tasks:[['给搜索框添加快捷键','Codex'],['优化移动端排版','Pi']]},
-  {title:'已完成',tasks:[['修复空状态提示','Codex'],['检查文档链接','Index']]},
+const decisions = [
+  { action:'允许', rect:[372,641,54,32], next:5 },
+  { action:'拒绝', rect:[430,641,54,32], next:6 },
 ];
 ---
 <section id="demo" aria-label="工作流演示">
   <div class="choice">
     <strong>工作流</strong>
-    <h2>从一句话，<br/>到一次交付。</h2>
-    <p id="explain" aria-live="off">{scenes[0][2]}</p>
+    <h2>跟着 Index<br/>做一份季报。</h2>
+    <p id="explain">{steps[0].text}</p>
     <div class="switches" hidden>
-      {scenes.map(([title,icon,text],i) => <button type="button" data-text={text} aria-pressed={i===0 ? 'true':'false'} aria-controls="preview">
-        <svg class="ic" aria-hidden="true"><use href={'#'+icon}/></svg>{title}
-        <svg class="ic" aria-hidden="true"><use href="#i-next"/></svg>
+      {steps.slice(0,5).map((step,i) => <button type="button" aria-pressed={i===0?'true':'false'} aria-controls="preview">
+        <small>0{i+1}</small>{step.title}<svg class="ic" aria-hidden="true"><use href="#i-next"/></svg>
       </button>)}
     </div>
   </div>
-  <figure id="preview">
-    <figcaption><i></i><i></i><i></i>Alcove <span>交互演示</span>
-      <button type="button" id="playback" hidden>暂停</button>
-      <div class="progress" aria-hidden="true"></div>
-    </figcaption>
-    <div class="screen">
-      <div class="side" aria-hidden="true">
-        {scenes.map(([title,icon])=><span><svg class="ic"><use href={'#'+icon}/></svg>{title}</span>)}
-        <small>项目</small>
-        <span><svg class="ic"><use href="#i-folder"/></svg>产品迭代</span>
+  <div class="dock">
+    <figure id="preview">
+      <figcaption>
+        <b>Alcove</b> 客户端回放
+        <button id="playback" type="button" hidden>暂停</button>
+        <button id="expand" type="button" hidden>放大</button>
+        <div class="progress" aria-hidden="true"></div>
+      </figcaption>
+      <div class="viewport">
+        {steps.map(({ image, title, text, action, rect },i) =>
+          <div class="pane" hidden={i!==0} data-text={text}>
+            <img src={image.src} width={image.width} height={image.height} alt={title+'。'+text} loading={i===0?'eager':'lazy'} />
+            {(rect ? [{action,rect,next:i+1}] : i===4 ? decisions : []).map(hit =>
+              <button type="button" class="spot" hidden aria-label={hit.action} data-next={hit.next}
+                style={`left:${hit.rect[0]/12.8}%;top:${hit.rect[1]/8}%;width:${hit.rect[2]/12.8}%;height:${hit.rect[3]/8}%`}></button>
+            )}
+          </div>
+        )}
       </div>
-      <div class="work">
-        <div class="crumb">产品迭代　 /　 <b id="scene-name">任务看板</b></div>
-        <div class="pane">
-          <div class="board">{columns.map((col,i) => <div>
-            <b>{col.title}　{col.tasks.length}</b>
-            {col.tasks.map(([task,agent]) => <div class="task">{task}<small>{i===2 && '✓　'}{agent}</small></div>)}
-          </div>)}</div>
-        </div>
-        <div class="pane" hidden>
-          <h3>给搜索框添加快捷键</h3>
-          <p>在任意页面按下 / 时聚焦搜索框，正在输入文字时除外。</p>
-          <div class="info">Codex　 ·　独立工作区</div>
-          <code>alcove/search-shortcut</code>
-          <p>✓　已创建独立的 Git worktree<br/>✓　修改了 Search.tsx 和 Search.test.tsx</p>
-        </div>
-        <div class="pane" hidden>
-          <h3>查看改动</h3>
-          <p>Search.tsx</p>
-          <pre><del>− if (key === '/')</del><ins>+ if (key === '/' &amp;&amp; !isEditing)</ins>    search.focus()</pre>
-          <p>✓　快捷键与输入框测试通过</p>
-          <div class="info">等待你确认是否合并到工作区</div>
-        </div>
-        <div class="pane" hidden>
-          <h3>Index</h3>
-          <p class="bubble">每周五下午四点，帮我整理本周发布进度。</p>
-          <p>已设置每周提醒。今天有两项任务完成，搜索快捷键的改动等你审核。</p>
-          <div class="info">✓　已完成　修复空状态提示<br/>✓　已完成　检查文档链接</div>
-        </div>
+      <div class="bar" hidden>
+        <span id="scene-name" aria-live="off">{steps[0].title}</span>
+        {steps.map(({title,action},i) =>
+          <div class="actions" hidden={i!==0} data-title={title}>
+            {action ? <button type="button" data-next={i+1}>{action} →</button>
+              : i===4 ? decisions.map(d=><button type="button" data-next={d.next}>{d.action}</button>)
+              : <button type="button" data-next={4}>重新选择</button>}
+          </div>
+        )}
       </div>
-    </div>
-  </figure>
+      <p class="note">示例数据，点击高亮处继续。不会执行命令或写入文件。</p>
+    </figure>
+  </div>
+  <dialog aria-label="放大查看 Alcove 演示"></dialog>
 </section>
+
 <script>
-  const switches = document.querySelector<HTMLElement>('.switches')!;
-  const panes = document.querySelectorAll<HTMLElement>('#preview .pane');
-  const tabs = switches.querySelectorAll('button');
-  const marks = document.querySelectorAll('#preview .side span');
-  const preview = document.querySelector<HTMLElement>('#preview')!;
-  const control = document.querySelector<HTMLButtonElement>('#playback')!;
-  const progress = preview.querySelector<HTMLElement>('.progress')!;
-  const explanation = document.querySelector('#explain')!;
+  const root = document.querySelector<HTMLElement>('#demo')!;
+  const dock = root.querySelector<HTMLElement>('.dock')!;
+  const dialog = root.querySelector('dialog')!;
+  const viewport = root.querySelector<HTMLElement>('.viewport')!;
+  const preview = root.querySelector<HTMLElement>('#preview')!;
+  const expand = root.querySelector<HTMLButtonElement>('#expand')!;
+  const tabs = root.querySelectorAll<HTMLButtonElement>('.switches button');
+  const panes = root.querySelectorAll<HTMLElement>('.pane');
+  const actions = root.querySelectorAll<HTMLElement>('.actions');
+  const label = root.querySelector<HTMLElement>('#scene-name')!;
+  const control = root.querySelector<HTMLButtonElement>('#playback')!;
+  const progress = root.querySelector<HTMLElement>('.progress')!;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const decision = tabs.length - 1;
   let current = 0;
   let visible = false;
   let playing = !reduced.matches;
   let timeline: Animation | undefined;
 
-  function sync() {
-    const running = playing && visible && !document.hidden;
-    control.textContent = playing ? '暂停' : current === tabs.length - 1 && !timeline ? '重播' : '播放';
-    explanation.setAttribute('aria-live', playing ? 'off' : 'polite');
-    if (running) {
-      if (!timeline) {
-        timeline = progress.animate([{transform:'scaleX(0)'},{transform:'scaleX(1)'}], 6500);
-        timeline.onfinish = event => {
-          if (event.target !== timeline) return;
-          if (current === tabs.length - 1) {
-            playing = false;
-            timeline = undefined;
-            sync();
-          } else display(current + 1);
-        };
-      }
-      timeline.play();
-    } else timeline?.pause();
+  function center() {
+    const target = panes[current].querySelector<HTMLElement>('.spot');
+    const focus = target && current !== 0
+      ? target.offsetLeft + target.offsetWidth/2
+      : viewport.scrollWidth * .45;
+    viewport.scrollLeft = focus - viewport.clientWidth/2;
   }
 
-  function display(i: number) {
+  function sync() {
+    control.textContent = playing ? '暂停' : current >= decision ? '重播' : '播放';
+    label.setAttribute('aria-live', playing ? 'off' : 'polite');
+    if (!playing || !visible || document.hidden) {
+      timeline?.pause();
+      return;
+    }
+    if (!timeline) {
+      timeline = progress.animate([{transform:'scaleX(0)'},{transform:'scaleX(1)'}],6500);
+      timeline.onfinish = event => {
+        if (event.target === timeline) display(current+1);
+      };
+    }
+    timeline.play();
+  }
+
+  function display(index: number, automatic = true) {
     timeline?.cancel();
     timeline = undefined;
-    current = i;
-    tabs.forEach((tab,j) => {
-      tab.setAttribute('aria-pressed', String(i === j));
-      panes[j].hidden = i !== j;
-      marks[j].classList.toggle('selected', i === j);
-    });
-    explanation.textContent = tabs[i].dataset.text!;
-    document.querySelector('#scene-name')!.textContent = tabs[i].textContent!.trim();
+    current = index;
+    playing = automatic && index < decision;
+    tabs.forEach((tab,i) => tab.setAttribute('aria-pressed',String(i===Math.min(index,decision))));
+    panes.forEach((pane,i) => pane.hidden = actions[i].hidden = i!==index);
+    root.querySelector('#explain')!.textContent = panes[index].dataset.text!;
     sync();
+    label.textContent = actions[index].dataset.title!;
+    center();
+    // Load the next native frames before the visitor gets to the choice.
+    for (const pane of Array.from(panes).slice(index+1,index+3)) pane.querySelector('img')!.loading='eager';
   }
-  tabs.forEach((tab,i) => tab.addEventListener('click', () => {
-    playing = false;
-    display(i);
-  }));
+
+  tabs.forEach((tab,i) => tab.addEventListener('click', () => display(i,false)));
+  for (const button of root.querySelectorAll<HTMLButtonElement>('button[data-next]')) {
+    button.addEventListener('click', event => {
+      display(Number(button.dataset.next),false);
+      if (event.detail===0) actions[current].querySelector('button')!.focus({preventScroll:true});
+    });
+  }
   control.addEventListener('click', () => {
-    playing = !playing;
-    if (playing && current === tabs.length - 1 && !timeline) display(0);
-    else sync();
+    if (current>=decision) display(0);
+    else { playing=!playing; sync(); }
   });
-  document.addEventListener('visibilitychange', sync);
+  expand.addEventListener('click', () => {
+    if (dialog.open) { dialog.close(); return; }
+    playing=false;
+    sync();
+    dock.style.height=dock.offsetHeight+'px';
+    dialog.append(preview);
+    dialog.showModal();
+    expand.textContent='收起';
+    expand.focus();
+    center();
+  });
+  dialog.addEventListener('close', () => {
+    dock.append(preview);
+    dock.style.height='';
+    expand.textContent='放大';
+    expand.focus({preventScroll:true});
+    center();
+  });
+  document.addEventListener('visibilitychange',sync);
   reduced.addEventListener('change', () => {
-    if (reduced.matches) playing = false;
+    if (reduced.matches) playing=false;
     sync();
   });
-  display(0);
-  switches.hidden = control.hidden = false;
+  preview.addEventListener('focusin', event => {
+    if ((event.target as HTMLElement).matches('[data-next]:focus-visible')) {
+      playing=false;
+      sync();
+    }
+  });
+  root.querySelectorAll<HTMLElement>('.switches,.spot,.bar,#playback,#expand').forEach(el=>el.hidden=false);
+  display(0,playing);
+  new ResizeObserver(center).observe(viewport);
   new IntersectionObserver(([entry]) => {
-    visible = entry.intersectionRatio >= .45;
+    visible=entry.intersectionRatio >= .4;
     sync();
-  }, {threshold:.45}).observe(preview);
+  },{threshold:.4}).observe(preview);
 </script>
+
 <style>
-  section { display:grid; grid-template-columns:26% minmax(0,1fr); gap:5%; align-items:center; padding:clamp(50px,6vw,90px) 0; }
+  [hidden] { display:none !important; }
+  section { display:grid; grid-template-columns:25% minmax(0,1fr); gap:4%; align-items:center; padding:clamp(50px,6vw,90px) 0; }
   strong { color:var(--pc-accent); font-size:15px; letter-spacing:.08em; }
   h2 { font-size:clamp(29px,2.7vw,40px); line-height:1.45; margin:12px 0 16px; }
-  #explain { min-height:7em; font-size:16px; color:var(--pc-ink-2); }
-  .switches:not([hidden]) { display:grid; gap:4px; margin-top:20px; }
-  button,.side span,figcaption { display:flex; align-items:center; gap:12px; }
-  button { border:0; background:none; border-radius:7px; padding:9px 14px; cursor:pointer; color:var(--pc-ink); font-size:16px; font-weight:500; }
+  #explain { min-height:8em; font-size:16px; color:var(--pc-ink-2); }
+  .switches { display:grid; gap:4px; margin-top:14px; }
+  button,figcaption,.bar,.actions { display:flex; align-items:center; gap:10px; }
+  button { border:0; background:none; border-radius:7px; padding:8px 12px; cursor:pointer; color:var(--pc-ink); font-size:14px; font-weight:500; }
   button:hover { background:var(--pc-hover); }
-  button .ic:last-child { margin-left:auto; opacity:0; }
-  button[aria-pressed=true] .ic:last-child { opacity:1; }
-  button[aria-pressed=true],.selected { background:var(--pc-accent-wash); color:var(--pc-accent); }
-  button .ic { width:20px; height:20px; }
-  figure { border:1px solid var(--pc-line-strong); border-radius:15px; overflow:hidden; background:var(--pc-paper); box-shadow:0 18px 38px -15px #13253d40,0 3px 10px #1423310c; font-size:14px; }
-  figcaption { gap:7px; background:var(--pc-well); padding:12px 17px; font-weight:600; font-size:13px; }
-  figcaption span { margin-left:auto; color:var(--pc-ink-2); font-weight:400; font-size:12px; }
-  i { width:10px; height:10px; background:#e98062; border-radius:50%; }
-  i+i { background:#e7b555; }
-  i+i+i { background:#7eae84; margin-right:13px; }
-  figcaption { position:relative; }
-  #playback { padding:4px 10px; font-size:12px; color:var(--pc-accent); border:1px solid var(--pc-line-strong); }
-  #playback[hidden] { display:none; }
+  .switches button { font-size:16px; }
+  small { font:12px var(--pc-font-mono); opacity:.72; }
+  button .ic { margin-left:auto; opacity:0; }
+  button[aria-pressed=true] .ic { opacity:1; }
+  button[aria-pressed=true] { background:var(--pc-accent-wash); color:var(--pc-accent); }
+  figure { border:1px solid var(--pc-line-strong); border-radius:15px; overflow:hidden; background:var(--pc-paper); box-shadow:0 18px 38px -15px #13253d40,0 3px 10px #1423310c; }
+  figcaption { position:relative; color:var(--pc-ink-2); padding:7px 14px; font-size:13px; gap:7px; }
+  figcaption b { color:var(--pc-ink); font:600 19px var(--pc-font-latin); }
+  #playback { margin-left:auto; }
+  figcaption button { border:1px solid var(--pc-line-strong); font-size:13px; padding:5px 10px; }
   .progress { position:absolute; inset:auto 0 0; height:2px; background:var(--pc-accent); transform:scaleX(0); transform-origin:left; }
-  .work { display:grid; grid-template-rows:auto 1fr; grid-template-columns:minmax(0,1fr); }
-  .pane { grid-area:2/1; min-width:0; }
-  /* Reserve the tallest scene so the page stays still during playback. */
-  .pane[hidden] { display:block; visibility:hidden; }
+  .pane { position:relative; }
+  img { width:100%; height:auto; display:block; }
+  .spot { position:absolute; padding:0; border-radius:4px; outline:2px solid #1866a4; outline-offset:1px; background:#438dd712; }
+  .spot:hover,.spot:focus-visible { outline:3px solid #c45819; background:#ed91251a; }
   @media(prefers-reduced-motion:no-preference) {
-    .pane:not([hidden]) > :not(.board), .pane:not([hidden]) .task {
-      animation:step-in .46s cubic-bezier(.22,.7,.2,1) backwards;
-    }
-    .pane:not([hidden]) > :nth-child(2) { animation-delay:.18s; }
-    .pane:not([hidden]) > :nth-child(3) { animation-delay:.48s; }
-    .pane:not([hidden]) > :nth-child(4) { animation-delay:.9s; }
-    .pane:not([hidden]) > :nth-child(5) { animation-delay:1.3s; }
-    .pane:not([hidden]) .board > div:nth-child(2) .task { animation-delay:.2s; }
-    .pane:not([hidden]) .board > div:nth-child(3) .task { animation-delay:.4s; }
-    .pane:not([hidden]) .task:last-child { animation-duration:.75s; }
+    .spot { animation:signal 1.4s ease-out 3; }
+    .pane { animation:reveal .24s ease-out; }
   }
-  .board > div:nth-child(2) .task:first-of-type { border-left:3px solid var(--pc-accent); }
-  @keyframes step-in { from { opacity:0; transform:translateY(10px); } }
-  .screen { display:grid; grid-template-columns:20% minmax(0,1fr); min-height:380px; }
-  .side { background:color-mix(in srgb,var(--pc-well) 68%,var(--pc-paper)); padding:18px 9px; }
-  .side span { padding:7px; border-radius:6px; gap:8px; }
-  .side small { display:block; padding:25px 8px 6px; color:var(--pc-ink-2); }
-  .crumb { border-bottom:1px solid var(--pc-line); padding:16px 20px; color:var(--pc-ink-2); }
-  .pane { padding:20px; }
-  .board { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
-  .board>div { background:var(--pc-well); border-radius:10px; padding:12px 9px; min-height:272px; }
-  .board>div:nth-child(2) { background:var(--pc-accent-wash); }
-  .board>div:nth-child(3) { background:color-mix(in srgb,var(--pc-done) 9%,var(--pc-paper)); }
-  .task { margin-top:12px; display:grid; justify-items:start; gap:12px; padding:12px 10px; font-weight:500; border-radius:8px; background:var(--pc-raised); box-shadow:var(--pc-shadow-1); }
-  .task small { font-size:12px; padding:1px 7px; background:var(--pc-accent-wash); color:var(--pc-accent); border-radius:5px; }
-  .board>div:nth-child(2) small { background:color-mix(in srgb,var(--pc-wait) 14%,transparent); color:var(--pc-wait); }
-  .board>div:nth-child(3) small { background:transparent; color:var(--pc-done); }
-  .info,.pane p,pre { margin:16px 0; }
-  .bubble,.info,pre { padding:12px; border-radius:8px; background:var(--pc-well); }
-  .bubble { background:var(--pc-accent-wash); margin-left:10%; }
-  pre { white-space:pre-wrap; font:13px/2 var(--pc-font-mono); }
-  del,ins { display:block; text-decoration:none; color:var(--pc-done); }
-  del { color:var(--pc-danger); }
-  @media(max-width:1060px){
-    .screen { grid-template-columns:minmax(0,1fr); }
-    .side { display:none; }
-    .pane { padding:14px; }
-  }
-  @media(max-width:800px){
+  @keyframes signal { from { box-shadow:0 0 0 1px #167cca88; } to { box-shadow:0 0 0 10px #167cca00; } }
+  @keyframes reveal { from { opacity:.62; } }
+  .bar { justify-content:space-between; padding:10px 16px 5px; font-size:15px; font-weight:600; }
+  .actions button { background:var(--navy); color:var(--on-navy); }
+  .actions button+button { background:var(--pc-well); color:var(--pc-ink); }
+  .note { font-size:12px; padding:4px 16px 12px; }
+  dialog { background:transparent; color:inherit; border:0; padding:0; margin:auto; width:min(96vw,1440px, (100dvh - 160px)*1.6); max-width:98vw; max-height:96dvh; }
+  dialog::backdrop { background:#081726bd; }
+  .viewport { overflow:auto; }
+  dialog .pane { min-width:960px; }
+  dialog[open] { min-width:min(96vw,960px); }
+  @media(max-width:980px){
     section { grid-template-columns:minmax(0,1fr); gap:18px; padding:40px 0; }
-    .switches:not([hidden]) { grid-template-columns:repeat(4,1fr); }
-    button { font-size:14px; justify-content:center; padding:9px 0; }
-    button .ic { display:none; }
-    h2 br { display:none; }
-    #explain { min-height:0; font-size:15px; }
-    .screen { min-height:338px; }
+    .switches { grid-template-columns:repeat(5,1fr); }
+    .switches button { font-size:14px; justify-content:center; padding:9px 0; }
+    .ic,small,h2 br { display:none; }
+    #explain { min-height:4em; font-size:15px; }
   }
-  @media(max-width:520px){
-    .pane { padding:10px; }
-    .board { grid-template-columns:minmax(0,1fr); gap:8px; }
-    .board>div { min-height:0; padding:8px 10px; }
-    .task { display:flex; justify-content:space-between; align-items:center; padding:5px 8px; margin-top:5px; font-size:13px; }
-    .task small { flex:none; }
-    .screen { min-height:430px; }
-    .crumb { padding:12px; }
-    button { font-size:13px; }
+  @media(max-width:560px){
+    .switches { grid-template-columns:repeat(3,1fr); }
+    .dock .pane { min-width:640px; }
+    .pane:first-child .spot { max-width:38%; }
+    .switches button { padding:6px 9px; font-size:13px; }
+    #explain { min-height:5.6em; }
+    figcaption { padding:7px 9px; font-size:12px; }
+    figcaption button { padding:6px 8px; }
+    .bar { padding:8px 10px 4px; font-size:14px; }
+    .note { padding:5px 10px 10px; }
+    .actions button { font-size:13px; }
+    .spot { outline-width:1px; }
+    dialog .pane { min-width:1000px; }
   }
 </style>
