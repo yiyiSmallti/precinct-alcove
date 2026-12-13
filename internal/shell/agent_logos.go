@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -150,11 +151,16 @@ func agentInkLogo(id string, ink ui.Color) *ui.Bitmap {
 // stone and a person's picture, on the same pale ground, in the window's
 // ink. A logo is not shown in its brand's colours anywhere, so that a row of
 // executors reads as one set of pictures.
+//
+// The ground is 花岗灰 washed toward white, which is how a stone gets its
+// own: the tile shows around the mark instead of the mark filling it, so a
+// logo and a stone standing in one row are the same kind of picture.
 func agentMark(c *ui.Context, id string, size float32) {
-	// design-value: 代理头像的底色: 和石头的浅底同一个色, 深浅模式都一样
-	ground := ui.Hex(lightNeutrals.well)
 	// design-value: 代理头像的墨: 松烟, 深浅模式都用它, 因为它总在浅底上
 	ink := ui.Hex(lightNeutrals.ink)
+	// design-value: 代理头像的底色: 花岗灰洗到六成二白, 和石头的浅底同一族, 也比侧栏地面深一点看得出瓦片
+	granite := stoneface.Colours[0].RGB
+	ground := ui.RGBA(granite.R, granite.G, granite.B, 1).Mix(white, .62)
 	// design-value: 圆形头像: 半径是边长的一半
 	box := ui.Row(c).Size(size, size).Shrink(0).Radius(size / 2).Clip().Background(ground)
 	if logo := agentInkLogo(id, ink); logo != nil {
