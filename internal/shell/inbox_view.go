@@ -84,7 +84,8 @@ type inboxEntry struct {
 	task   string                            // 工作区 · 任务
 	at     time.Time
 	title  string
-	labels string                            // the executor and branch it runs on, in the preview only
+	labels string                            // the executor and branch it runs on, in the preview
+	branch string                            // the branch alone, on its own line in the list
 	clock  bool                              // a reminder: the list draws its clock
 	sum    string                            // a line of it, under the title in the list
 	open   func()                            // 打开任务, nil when there is nothing to open
@@ -249,6 +250,7 @@ func (s *Shell) approvalEntry(v *wsView, a *approval) inboxEntry {
 		// The executor and the branch, as the page said before: which model
 		// carries it out, and what it is changing.
 		e.labels = s.waitingLabels(v, tk.meta.ID)
+		e.branch = s.waitingBranch(v, tk.meta.ID)
 		id := tk.meta.ID
 		e.open = func() { s.openTask(v, id) }
 	}
@@ -283,6 +285,7 @@ func (s *Shell) questionEntry(v *wsView, q *question) inboxEntry {
 	if tk != nil {
 		e.at = tk.meta.UpdatedAt
 		e.labels = s.waitingLabels(v, tk.meta.ID)
+		e.branch = s.waitingBranch(v, tk.meta.ID)
 		id := tk.meta.ID
 		e.open = func() { s.openTask(v, id) }
 	}
@@ -315,6 +318,7 @@ func (s *Shell) failEntry(v *wsView, tk *taskView) (inboxEntry, bool) {
 		who:    s.taskWho(tk),
 		task:   s.wsName(v.ws) + " · " + taskTitle(tk),
 		labels: s.waitingLabels(v, tk.meta.ID),
+		branch: s.waitingBranch(v, tk.meta.ID),
 		at:     tk.meta.UpdatedAt,
 		title:  taskTitle(tk),
 		sum:    oneLine(why),
@@ -339,6 +343,7 @@ func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
 		who:    s.taskWho(tk),
 		task:   s.wsName(v.ws) + " · " + taskTitle(tk),
 		labels: s.waitingLabels(v, tk.meta.ID),
+		branch: s.waitingBranch(v, tk.meta.ID),
 		at:     tk.meta.UpdatedAt,
 		title:  "需要在终端里操作",
 		sum:    oneLine(why),
@@ -587,6 +592,15 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 			})
 			if e.sum != "" {
 				ui.Text(c, e.sum).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+			}
+			// Two tasks of one workspace can be called the same thing; the
+			// branch is what tells them apart, so the list keeps it whole
+			// on a line of its own rather than cutting it off a meta line.
+			if e.branch != "" {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, icBranch).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+					ui.Text(c, e.branch).FontSize(10.5).TextColor(pal.subtle).SingleLine().Grow(1).MinWidth(0)
+				})
 			}
 		})
 	})
