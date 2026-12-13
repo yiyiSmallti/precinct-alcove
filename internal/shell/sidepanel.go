@@ -612,8 +612,13 @@ func (s *Shell) sheetW(c *ui.Context) float32 {
 
 // sidebarShown reports whether the window draws the sidebar's list: folded
 // away by hand, or a window under narrowWin, leaves the rail alone and gives
-// the page the width.
+// the page the width. A window too narrow to show the list beside the page
+// still shows it when the rail's switch asks for it, which is the way back
+// once either the person or the width has folded it.
 func (s *Shell) sidebarShown(c *ui.Context) bool {
+	if s.sidebarOn {
+		return true
+	}
 	if s.sidebarOff {
 		return false
 	}

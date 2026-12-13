@@ -48,16 +48,18 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 	}
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Gap(4).Padding(4, 0, 8).Children(func() {
 		// The sidebar folds away to give the page its width, the rail staying
-		// where it is so the way back is always here. In a window too narrow
-		// for the list the rail is all there is, so the switch is not drawn.
-		if w, _ := c.Size(); w >= narrowWin {
-			label := "收起侧栏"
-			if s.sidebarOff {
-				label = "展开侧栏"
-			}
-			if iconButton(c, pal, icSidebar, label, !s.sidebarOff).Clicked() {
-				s.sidebarOff = !s.sidebarOff
-			}
+		// where it is so the way back is always here. A window too narrow for
+		// the list beside the page folds it by itself, but the switch stays:
+		// folded by hand or by the window's width, the way back is this same
+		// button, or the rail would be a door with no handle.
+		shown := s.sidebarShown(c)
+		label := "收起侧栏"
+		if !shown {
+			label = "展开侧栏"
+		}
+		if iconButton(c, pal, icSidebar, label, shown).Clicked() {
+			s.sidebarOff = shown
+			s.sidebarOn = !shown
 		}
 		if iconButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
 			s.openPalette()
@@ -649,6 +651,7 @@ func when(t time.Time) string {
 // rename a task row of 任务 carries.
 type sidebarState struct {
 	sidebarOff  bool            // the sidebar is folded away, the rail staying
+	sidebarOn   bool            // the sidebar is asked for in a window too narrow for it
 	wsFolded    map[string]bool // workspaces whose tasks the sidebar folds away
 	wsShowAll   map[string]bool // workspaces listing all their tasks, past sideTasksShown
 	renamingWS  string          // workspace of the task being renamed inline
