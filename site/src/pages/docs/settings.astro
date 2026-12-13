@@ -1,0 +1,140 @@
+---
+import Base from '../../layouts/Base.astro';
+import { settings } from '../../lib/settings';
+const ids = settings.flatMap(g => [g.id, ...g.sections.flatMap(([,rows])=>rows.map(([id])=>id))]);
+if (ids.length !== new Set(ids).size) throw new Error('Duplicate settings anchor');
+const total = ids.length - settings.length;
+---
+<Base title="设置与配置手册" current="docs" description="查阅 Alcove 桌面端的执行者、模型服务、设备、外观、通用和用量设置，以及自动化、技能、MCP、Index、连廊与云环境的配置方法。">
+  <div class="manual">
+    <aside>
+      <a class="back" href="/docs/">← 组织工作区指南</a>
+      <div class="search" hidden>
+        <input type="search" placeholder="搜索设置或功能" aria-label="搜索设置或功能" />
+        <div><output>共 {total} 项</output><button type="button">清空</button></div>
+      </div>
+      <nav aria-label="手册目录">
+        {settings.map(({id,name},i)=><a href={'#'+id}><span>{String(i+1).padStart(2,'0')}</span>{name}</a>)}
+      </nav>
+    </aside>
+    <article>
+      <header>
+        <p>Alcove　/　桌面端文档</p>
+        <h1>设置与配置手册</h1>
+        <p>前六章对应客户端左下角的「设置」。任务、自动化和插件各有自己的配置入口，后四章按侧栏位置查找。部分选项需要安装插件、加入组织或取得相应权限才会出现。</p>
+        <div class="quick">
+          <a href="#provider">接入模型</a>
+          <a href="#permissions">调整权限</a>
+          <a href="#pair">配对设备</a>
+          <a href="#environment">创建云环境</a>
+        </div>
+      </header>
+      <p id="empty" hidden>没有找到匹配项。试试「代理」「思考强度」或「云环境」，也可以清空搜索查看全部。</p>
+      {settings.map(({id,name,sections},i)=><section id={id}>
+        <h2><a href={'#'+id}><span>{String(i+1).padStart(2,'0')}</span>{i<6?'设置 → ':''}{name}</a></h2>
+        {sections.map(([title,rows])=><div class="group">
+          <h3>{title}</h3>
+          <dl>
+            {rows.map(([key,label,body])=><div class="row" id={key}>
+              <dt><a href={'#'+key}>{label}</a></dt>
+              <dd>{body}</dd>
+            </div>)}
+          </dl>
+        </div>)}
+      </section>)}
+      <footer><a href="#main">回到顶部 ↑</a><a href="/docs/#run">试跑一次云任务 →</a></footer>
+    </article>
+  </div>
+</Base>
+
+<script>
+  const manual = document.querySelector<HTMLElement>('.manual')!;
+  const input = manual.querySelector('input')!;
+  const links = [...manual.querySelectorAll<HTMLAnchorElement>('nav a')];
+  const sections = [...manual.querySelectorAll('section')];
+  const rows = [...manual.querySelectorAll<HTMLElement>('.row')].map(row => ({
+    row,
+    text: [row.closest('section')!.querySelector('h2')!.textContent,
+      row.closest('.group')!.querySelector('h3')!.textContent, row.textContent].join(' ').toLowerCase(),
+  }));
+  function highlight() {
+    const visible = sections.filter(s=>!s.hidden);
+    const active = visible.filter(s=>s.getBoundingClientRect().top<=105).pop() ?? visible[0];
+    for (const link of links) {
+      if (active && link.hash==='#'+active.id) link.setAttribute('aria-current','location');
+      else link.removeAttribute('aria-current');
+    }
+  }
+  function filter() {
+    const terms = input.value.toLowerCase().trim().split(/\s+/);
+    let count=0;
+    for (const {row,text} of rows) {
+      row.hidden=!terms.every(t=>text.includes(t));
+      if (!row.hidden) count++;
+    }
+    for (const group of manual.querySelectorAll<HTMLElement>('.group')) group.hidden=!group.querySelector('.row:not([hidden])');
+    sections.forEach((s,i)=>s.hidden=links[i].hidden=!s.querySelector('.group:not([hidden])'));
+    manual.querySelector<HTMLElement>('#empty')!.hidden=!!count;
+    manual.querySelector('output')!.textContent='共 '+count+' 项';
+    highlight();
+  }
+  function clear() { input.value=''; filter(); }
+  function reveal() {
+    const target=manual.querySelector(':target');
+    if (target?.closest('[hidden]')) { clear(); target.scrollIntoView(); }
+    highlight();
+  }
+  manual.querySelector<HTMLElement>('.search')!.hidden=false;
+  input.addEventListener('input',()=>{
+    filter();
+    if (manual.getBoundingClientRect().top < 0) manual.scrollIntoView();
+  });
+  manual.querySelector('button')!.addEventListener('click',()=>{ clear(); input.focus(); manual.scrollIntoView(); });
+  window.addEventListener('scroll',highlight,{passive:true});
+  window.addEventListener('hashchange',reveal);
+  for (const link of manual.querySelectorAll('.quick a')) link.addEventListener('click',clear);
+  filter();
+  reveal();
+</script>
+
+<style>
+  [hidden] { display:none !important; }
+  .manual { display:grid; grid-template-columns:235px minmax(0,1fr); gap:clamp(32px,6vw,90px); align-items:start; }
+  aside { position:sticky; top:85px; max-height:calc(100dvh - 100px); overflow:auto; font-size:14px; }
+  a { text-decoration:none; }
+  .back,footer a { font-weight:600; }
+  .search { margin:18px 0; }
+  input { width:100%; background:var(--pc-paper); color:inherit; padding:11px; border:1px solid var(--pc-line-strong); border-radius:9px; font-size:16px; }
+  .search div,footer { display:flex; justify-content:space-between; margin-top:6px; color:var(--pc-ink-2); font-size:13px; }
+  button { background:none; border:0; color:var(--pc-accent); cursor:pointer; }
+  nav { display:grid; gap:3px; margin-top:14px; }
+  nav a { display:flex; align-items:center; padding:9px; border-radius:7px; color:inherit; }
+  nav a[aria-current],nav a:hover { background:var(--pc-accent-wash); color:var(--pc-accent); }
+  span { font:13px var(--pc-font-mono); margin-right:10px; color:var(--pc-accent); }
+  article { max-width:825px; line-height:1.85; }
+  header>p:first-child { font-weight:600; color:var(--pc-accent); font-size:14px; }
+  h1 { margin:12px 0 18px; }
+  header,.row { color:var(--pc-ink-2); }
+  h1,dt { color:var(--pc-ink); }
+  .quick { display:flex; flex-wrap:wrap; gap:8px 22px; margin-top:18px; font-size:15px; font-weight:600; }
+  section,footer,#empty { margin-top:42px; padding-top:32px; border-top:1px solid var(--pc-line-strong); }
+  h2 a,dt a { color:inherit; }
+  article a:hover { color:var(--pc-accent); text-decoration:underline; }
+  h3 { margin:28px 0 6px; color:var(--pc-accent); }
+  .row { display:grid; grid-template-columns:27% 1fr; gap:20px; padding-block:18px; font-size:15px; scroll-margin-top:14px; }
+  .row+.row { border-top:1px solid var(--pc-line); }
+  .row:target { background:var(--pc-accent-wash); box-shadow:0 0 0 8px var(--pc-accent-wash); border-radius:6px; }
+  dt { font-weight:600; }
+  dt a:hover,dt a:focus-visible { text-decoration:underline; }
+  #membership dd,#private dd { border-left:3px solid var(--pc-wait); padding-left:14px; }
+  dd { margin:0; }
+  @media(max-width:850px){
+    .manual { display:block; }
+    aside { position:static; max-height:none; overflow:visible; margin-bottom:30px; }
+    nav { grid-template-columns:1fr 1fr; }
+    nav a { padding:6px 0; }
+    nav span { display:none; }
+    .row { grid-template-columns:1fr; gap:6px; }
+    section { margin-top:27px; padding-top:24px; }
+  }
+</style>
