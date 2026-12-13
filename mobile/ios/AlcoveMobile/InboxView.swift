@@ -16,14 +16,13 @@ struct InboxTab: View {
 
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
-    @State private var filter: Filter = .waiting
 
     var body: some View {
         @Bindable var nav = nav
         NavigationStack(path: $nav.inbox) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Picker("显示", selection: $filter) {
+                    Picker("显示", selection: $nav.inboxFilter) {
                         ForEach(Filter.allCases, id: \.self) { f in
                             Text(label(f)).tag(f)
                         }
@@ -31,7 +30,7 @@ struct InboxTab: View {
                     .pickerStyle(.segmented)
                     .padding(.top, 4)
                     .accessibilityIdentifier("inbox-filter")
-                    switch filter {
+                    switch nav.inboxFilter {
                     case .waiting: waiting
                     case .running: running
                     case .ended: ended
@@ -39,7 +38,7 @@ struct InboxTab: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 24)
-                .animation(.snappy(duration: 0.22), value: filter)
+                .animation(.snappy(duration: 0.22), value: nav.inboxFilter)
             }
             .background(Pc.paper.ignoresSafeArea())
             .navigationTitle("待办")

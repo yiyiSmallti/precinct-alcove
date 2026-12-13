@@ -240,11 +240,14 @@ func (s *Shell) approvalEntry(v *wsView, a *approval) inboxEntry {
 		title: approvalTitle(a.req.ToolName, reason),
 		sum:   oneLine(sum),
 		slip:  a,
-		body:  func(c *ui.Context, pal *palette) { s.approvalCardPlain(c, pal, v, a) },
 	}
+	// The line for an answer of the user's own is part of the card it
+	// answers: inside it, under the buttons.
+	var foot func(*ui.Context, *palette)
 	if tk != nil {
-		e.reply = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
+		foot = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
 	}
+	e.body = func(c *ui.Context, pal *palette) { s.approvalCardPlain(c, pal, v, a, foot) }
 	if tk != nil {
 		e.at = tk.meta.UpdatedAt
 		// The executor and the branch, as the page said before: which model
@@ -277,11 +280,12 @@ func (s *Shell) questionEntry(v *wsView, q *question) inboxEntry {
 		title: title,
 		sum:   oneLine(sum),
 		slip:  q,
-		body:  func(c *ui.Context, pal *palette) { s.questionCardPlain(c, pal, v, q) },
 	}
+	var foot func(*ui.Context, *palette)
 	if tk != nil {
-		e.reply = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
+		foot = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
 	}
+	e.body = func(c *ui.Context, pal *palette) { s.questionCardPlain(c, pal, v, q, foot) }
 	if tk != nil {
 		e.at = tk.meta.UpdatedAt
 		e.labels = s.waitingLabels(v, tk.meta.ID)

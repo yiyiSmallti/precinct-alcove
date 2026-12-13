@@ -38,6 +38,7 @@ type sideTab struct {
 	id   string
 	path string // file and office tabs
 	task string // terminal tabs: the terminal session's task
+	url  string // browser tabs: the address it was asked to show
 }
 
 // sideState is what a task remembers of the column.
@@ -938,7 +939,7 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 	case tabChanges:
 		s.sideChanges(c, pal, v, tk)
 	case tabBrowser:
-		s.browserPanelFor(c, pal, v, tab.id)
+		s.browserPanelFor(c, pal, v, tab.id, tab.url)
 	case tabTerminal:
 		s.sideTerminal(c, pal, v, tab.task)
 	case tabBackground:

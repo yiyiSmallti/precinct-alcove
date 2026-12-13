@@ -7,18 +7,20 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 )
 
-// TestOrgModelChipKeepsTheModel: an org workspace's chip says the service, the
-// model and its effort. A card narrowed by the side column takes that room
-// from the service's name first, so the model and its effort keep their least
-// width: 组织… still says where the turn goes, 默… said nothing.
-func TestOrgModelChipKeepsTheModel(t *testing.T) {
+// TestOrgModelChipKeepsTheModelName: an org workspace's chip says the model the
+// gateway runs with. The name has a floor (orgModelNameW), so a card narrowed
+// by the side column takes the room from the other words in the foot instead
+// of cutting the name down to 默… or a single letter.
+func TestOrgModelChipKeepsTheModelName(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(900, 760)
+	// A window narrow enough that the foot is at a tighter level than its
+	// widest, where the name's own width is what it gets.
+	tt.SetSize(700, 700)
 	s.mu.Lock()
 	s.workspaces = append(s.workspaces, workspace.Workspace{
 		ID: "w2", Name: "季度报表", Dir: t.TempDir(), Profile: "ws-w2", Owner: cloisterPluginName,
 	})
-	s.settings.OrganizationModels = map[string]app.OrganizationModel{"w2": {Model: "auto"}}
+	s.settings.OrganizationModels = map[string]app.OrganizationModel{"w2": {Model: "deepseek-v4-pro"}}
 	v := s.view("w2")
 	v.runtimeID = "rt2"
 	s.byRuntime["rt2"] = "w2"
@@ -26,15 +28,15 @@ func TestOrgModelChipKeepsTheModel(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()
-	tail := " · auto · 默认"
-	if !tt.HasText(tail) {
-		t.Fatalf("the chip does not say the model and its effort; texts: %v", tt.Texts())
+	const name = "deepseek-v4-pro"
+	if !tt.HasText(name) {
+		t.Fatalf("the chip does not say the model; texts: %v", tt.Texts())
 	}
-	r, ok := tt.Find(tail)
+	r, ok := tt.Find(name)
 	if !ok {
-		t.Fatal("no box for the model's words")
+		t.Fatal("no box for the model's name")
 	}
-	if r.W < orgModelTailW {
-		t.Errorf("the model and its effort got %v wide, want at least %v", r.W, orgModelTailW)
+	if r.W < orgModelNameW {
+		t.Errorf("the model's name got %v wide, want at least %v", r.W, orgModelNameW)
 	}
 }

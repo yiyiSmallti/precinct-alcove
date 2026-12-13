@@ -1,5 +1,6 @@
 ---
-import SettingShot from '../../components/SettingShot.astro';
+import ShotGroup from '../../components/ShotGroup.astro';
+import ShotViewer from '../../components/ShotViewer.astro';
 import Base from '../../layouts/Base.astro';
 import { settings } from '../../lib/settings';
 const ids = settings.flatMap(g => [g.id, ...g.sections.flatMap(([,,rows])=>rows.map(([id])=>id))]);
@@ -9,7 +10,7 @@ if (new Set(screens).size !== screens.length) throw new Error('Repeated settings
 const total = ids.length - settings.length;
 ---
 <Base title="设置与配置手册" current="docs" description="查阅 Alcove 桌面端的执行者、模型服务、设备、外观、通用和用量设置，以及自动化、技能、MCP、Index、连廊与云环境的配置方法。">
-  <div class="manual">
+  <div class="manual" data-manual>
     <aside>
       <a class="back" href="/docs/">← 组织工作区指南</a>
       <div class="search" hidden>
@@ -36,25 +37,12 @@ const total = ids.length - settings.length;
       <p id="empty" hidden>没有找到匹配项。试试「代理」「思考强度」或「云环境」，也可以清空搜索查看全部。</p>
       {settings.map(({id,name,sections},i)=><section id={id}>
         <h2><a href={'#'+id}><span>{String(i+1).padStart(2,'0')}</span>{i<6?'设置 → ':''}{name}</a></h2>
-        {sections.map(([title,name,rows])=><div class="group">
-          <h3>{title}</h3>
-          <SettingShot name={name} title={title} rows={rows} />
-          <dl>
-            {rows.map(([key,label,body],index)=><div class="row" id={key}>
-              <dt><a href={'#'+key}><b aria-hidden="true">{index+1}</b>{label}</a></dt>
-              <dd><p>{body}</p></dd>
-            </div>)}
-          </dl>
-        </div>)}
+        {sections.map(([title,name,rows])=><ShotGroup title={title} name={name} rows={rows} />)}
       </section>)}
       <footer><a href="#main">回到顶部 ↑</a><a href="/docs/#run">试跑一次云任务 →</a></footer>
     </article>
   </div>
-  <dialog aria-labelledby="shot-name">
-    <div class="viewer-head"><b id="shot-name"></b><button type="button" id="magnify">放大</button><button type="button" id="close">关闭</button></div>
-    <div id="picture"></div>
-    <div class="viewer-nav"><button type="button" id="prev">← 上一张</button><output></output><button type="button" id="next">下一张 →</button></div>
-  </dialog>
+  <ShotViewer />
 </Base>
 
 <script>
@@ -107,61 +95,6 @@ const total = ids.length - settings.length;
   filter();
   reveal();
 
-  const viewer = document.querySelector('dialog')!;
-  const picture = viewer.querySelector('#picture')!;
-  const previous = viewer.querySelector<HTMLButtonElement>('#prev')!;
-  const next = viewer.querySelector<HTMLButtonElement>('#next')!;
-  const magnify = viewer.querySelector<HTMLButtonElement>('#magnify')!;
-  function zoom(active: boolean) {
-    picture.classList.toggle('magnified', active);
-    magnify.textContent = active ? '适应窗口' : '放大';
-    if (active) {
-      const mark = picture.querySelector<HTMLElement>('.pin:not([hidden])')!;
-      picture.scrollLeft = mark.offsetLeft + (mark.offsetWidth-picture.clientWidth)/2;
-      picture.scrollTop = mark.offsetTop + (mark.offsetHeight-picture.clientHeight)/2;
-    }
-  }
-  magnify.onclick = () => zoom(!picture.classList.contains('magnified'));
-  let gallery: HTMLElement[] = [];
-  let current = 0;
-  function show(index: number) {
-    if (!gallery[index]) return;
-    current = index;
-    const source = gallery[index];
-    const row = source.closest('.group')!;
-    viewer.querySelector('#shot-name')!.textContent = row.querySelector('h3')!.textContent;
-    const copy = source.cloneNode(true) as HTMLElement;
-    copy.querySelector('img')!.loading = 'eager';
-    const enlarge = copy.querySelector<HTMLAnchorElement>('.enlarge')!;
-    enlarge.setAttribute('aria-label','收起截图');
-    copy.onclick = event => {
-      if (enlarge.contains(event.target as Node)) event.preventDefault();
-      viewer.close();
-    };
-    picture.replaceChildren(copy);
-    zoom(false);
-    viewer.querySelector('output')!.textContent = (current+1)+' / '+gallery.length;
-    previous.disabled = current===0;
-    next.disabled = current===gallery.length-1;
-  }
-  manual.addEventListener('click', event => {
-    const anchor = (event.target as Element).closest<HTMLAnchorElement>('.enlarge');
-    if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    gallery = [...manual.querySelectorAll<HTMLElement>('.group:not([hidden]) .shot')];
-    show(gallery.indexOf(anchor.closest<HTMLElement>('.shot')!));
-    viewer.showModal();
-  });
-  previous.onclick = () => show(current-1);
-  next.onclick = () => show(current+1);
-  viewer.querySelector<HTMLButtonElement>('#close')!.onclick = () => viewer.close();
-  viewer.addEventListener('keydown',event=>{
-    if (event.key==='ArrowLeft') show(current-1);
-    if (event.key==='ArrowRight') show(current+1);
-  });
-  viewer.addEventListener('click',event=>{
-    if (event.target===viewer) viewer.close();
-  });
 </script>
 
 <style>
@@ -181,35 +114,13 @@ const total = ids.length - settings.length;
   article { max-width:825px; line-height:1.85; }
   header>p:first-child { font-weight:600; color:var(--pc-accent); font-size:14px; }
   h1 { margin:12px 0 18px; }
-  header,.row { color:var(--pc-ink-2); }
-  h1,dt { color:var(--pc-ink); }
+  header { color:var(--pc-ink-2); }
+  h1 { color:var(--pc-ink); }
   .quick { display:flex; flex-wrap:wrap; gap:8px 22px; margin-top:18px; font-size:15px; font-weight:600; }
   section,footer,#empty { margin-top:42px; padding-top:32px; border-top:1px solid var(--pc-line-strong); }
-  h2 a,dt a { color:inherit; }
+  h2 a { color:inherit; }
   article a:hover { color:var(--pc-accent); text-decoration:underline; }
-  h3 { margin:36px 0 14px; color:var(--pc-accent); }
-  .row { padding-block:16px; font-size:15px; scroll-margin-top:14px; }
-  .row+.row { border-top:1px solid var(--pc-line); }
-  .row:target { background:var(--pc-accent-wash); box-shadow:0 0 0 8px var(--pc-accent-wash); border-radius:6px; }
-  dt { font-size:17px; font-weight:600; margin-bottom:4px; }
-  dt a:hover,dt a:focus-visible { text-decoration:underline; }
-  #membership dd p,#private dd p { border-left:3px solid var(--pc-wait); padding-left:14px; }
-  dt a { display:flex; align-items:baseline; gap:12px; }
-  dt b { flex:none; display:grid; place-items:center; width:23px; height:23px; border-radius:50%; background:#0759a0; color:white; font:700 13px/1 system-ui; }
-  dd { margin:0 0 0 35px; }
-  dl { margin:6px 0 0; }
   .hint { margin-top:12px; font-size:14px; }
-  dialog { padding:14px; color:var(--pc-ink); background:var(--pc-paper); border:0; border-radius:14px; width:min(96vw, 1320px, (100dvh - 160px)*16/9); max-width:98vw; min-width:min(95vw,400px); max-height:96dvh; }
-  dialog::backdrop { background:#06182bd1; }
-  :global(body:has(dialog[open])) { overflow:hidden; }
-  .viewer-head,.viewer-nav { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:14px; }
-  #shot-name { margin-right:auto; }
-  #picture { overflow:auto; aspect-ratio:16/9; border-radius:9px; }
-  #picture.magnified :global(.shot) { width:200%; }
-  .viewer-head { padding-bottom:10px; }
-  .viewer-nav { padding-top:10px; }
-  dialog button { flex:none; padding:8px; background:var(--pc-well); border-radius:7px; font-size:14px; }
-  dialog button:disabled { opacity:.45; cursor:default; }
   @media(max-width:850px){
     .manual { display:block; }
     aside { position:static; max-height:none; overflow:visible; margin-bottom:30px; }

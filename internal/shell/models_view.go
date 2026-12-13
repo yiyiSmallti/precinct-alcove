@@ -237,7 +237,7 @@ func (s *Shell) credMoreMenu(c *ui.Context, pal *palette, cr credentials.Credent
 // tinted, which swallowed the row's own colors).
 func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credential, lit bool) {
 	t := c.Theme()
-	def := s.defaultCred()
+	curID, curModel := s.runChoice()
 	p, _ := credentials.ProviderOf(cr.Provider)
 	pick := s.picks[cr.ID]
 	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
@@ -267,7 +267,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 		ui.Column(c).Key("pick").Children(func() { s.modelPicker(c, pal, cr, pick) })
 	}
 	for _, model := range credentials.EnabledModels(cr) {
-		current := def != nil && def.ID == cr.ID && credentials.ModelOf(*def) == model
+		current := curID == cr.ID && curModel == model
 		m := s.App.ModelInfo(cr, model)
 		cfgKey := "mcfg:" + cr.ID + "/" + model
 		cfgOpen := s.isSectionOpen(cfgKey, false)
@@ -747,7 +747,7 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 		})
 	}
 	if v.ws.OwnerName() == cloisterPluginName && !s.isRemote() {
-		s.orgModelChip(c, pal, v, fit)
+		s.orgModelChip(c, pal, v, tk, fit)
 		meter(0)
 		return
 	}
@@ -1026,7 +1026,13 @@ func (s *Shell) modelChipBody(c *ui.Context, pal *palette, cr credentials.Creden
 	if mark {
 		ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 	} else {
-		ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
+		// The name the model was chosen by, which is what the settings page
+		// lists it under; the catalog's bare id only when there is none.
+		name := credentials.ModelOf(cr)
+		if name == "" {
+			name = m.ID
+		}
+		ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
 		if tag != "" {
 			ui.Text(c, tag).FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
 		}
@@ -1135,8 +1141,12 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 				if len(s.creds) > 1 {
 					ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(4, 8, 2).SingleLine()
 				}
+				// The check is on the model this window asks for, by the
+				// name it was chosen by: the catalog's bare id is not
+				// always the name the service was given.
+				chosen := credentials.ModelOf(m.cur)
 				for _, model := range models {
-					on := !m.follow && cr.ID == m.cur.ID && model == m.model.ID
+					on := !m.follow && m.cur.ID == cr.ID && model == chosen
 					if row(cr.ID, model, on) && !on {
 						m.pick(cr.ID, model)
 					}
@@ -1408,27 +1418,91 @@ type modelsUI struct {
 	modelLists map[string]bool       // credential ids whose service is being asked for its models
 }
 
-// orgModelTailW is the least room the model's name and its effort keep in an
-// org workspace's chip: a short name and the effort's word. The service's
-// name beside them gives way first, since 组织… still says where the turn
-// goes and 默… says nothing.
-const orgModelTailW float32 = 72
+// orgModelNameW is the least room the model's name keeps in an org
+// workspace's chip: enough that 组织… or 自动… still reads as a model and not
+// as one letter. The card narrowed by the side column takes the room from the
+// other words first.
+const orgModelNameW float32 = 72
 
-func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
+// orgResolvedModel is the model an organization's gateway runs this
+// workspace with, by name: the one chosen when it is not auto, else the model
+// that answered the task shown, or else the last one that answered anything in
+// the workspace ("" while nothing has answered yet, so the chip does not name
+// a model it cannot know).
+func (s *Shell) orgResolvedModel(v *wsView, tk *taskView, choice app.OrganizationModel) string {
+	if choice.Credential != "" {
+		for _, cr := range s.creds {
+			if cr.ID == choice.Credential {
+				return credentials.ModelOf(cr)
+			}
+		}
+		return choice.Model
+	}
+	if choice.Model != "" && choice.Model != "auto" {
+		return choice.Model
+	}
+	if tk != nil {
+		if m := turnModel(tk.session.Entries); m != "" {
+			return m
+		}
+	}
+	if v != nil {
+		var last *taskView
+		for _, t := range v.tasks {
+			if m := turnModel(t.session.Entries); m != "" && (last == nil || t.meta.UpdatedAt.After(last.meta.UpdatedAt)) {
+				last = t
+			}
+		}
+		if last != nil {
+			return turnModel(last.session.Entries)
+		}
+	}
+	return ""
+}
+
+// orgModelChip is the foot of an organization workspace's composer: the model
+// the gateway runs with, in the same shape as every other composer's model
+// chip (the name, a quiet tag, the chevron). The gateway and how it is picked
+// live in the panel, not in the foot.
+func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
+	t := c.Theme()
 	id := v.ws.ID
 	choice := s.settings.OrganizationModel(id)
-	service := "组织网关"
-	if choice.Credential != "" {
-		service = "个人 · 本机请求"
+	automatic := choice.Credential == "" && (choice.Model == "" || choice.Model == "auto")
+	resolved := s.orgResolvedModel(v, tk, choice)
+	name := resolved
+	if name == "" {
+		name = "自动"
 	}
-	tail := " · " + choice.Model + " · " + effortName(choice.Effort)
-	chip := composerChip(c, pal, "org-model", "组织工作区模型", false).Tooltip(service + tail + "（本地和云会话共用）")
+	var tip string
+	switch {
+	case choice.Credential != "":
+		tip = "个人模型在本机请求：" + name + " · " + effortName(choice.Effort) + "（本地和云会话共用）"
+	case !automatic:
+		tip = "组织网关按组织给的模型运行：" + name + " · " + effortName(choice.Effort)
+	case resolved != "":
+		tip = "组织网关自动选模型，这一轮用的是 " + name + " · " + effortName(choice.Effort)
+	default:
+		tip = "组织网关按任务自动选模型 · " + effortName(choice.Effort)
+	}
+	chip := composerChip(c, pal, "org-model", "组织工作区模型", false).Tooltip(tip)
+	chip.Shrink(1)
 	chip.Children(func() {
-		// Two texts, not one: the words are capped and shrink separately, so a
-		// card narrowed by the side column takes the room from the service's
-		// name and leaves the model and its effort whole.
-		ui.Text(c, service).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0).Shrink(2).MaxWidth(fit.wide(240))
-		ui.Text(c, tail).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(orgModelTailW)
+		if fit.modelName > 0 {
+			ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(min(orgModelNameW, fit.modelName)).MaxWidth(fit.modelName)
+			// The tag only when the name is a resolved one: "自动" alone
+			// needs no label saying it is automatic.
+			if automatic && resolved != "" {
+				ui.Text(c, "自动").FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
+			}
+		} else if automatic {
+			ui.Text(c, "自动").FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
+		} else {
+			ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
+		}
+		if fit.chevron {
+			ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		}
 	})
 	save := func(next app.OrganizationModel) {
 		st := s.settings

@@ -8,6 +8,7 @@ import SwiftUI
 struct ChatTab: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @State private var recent = false
     @State private var query = ""
     @State private var draft = ""
     @FocusState private var focused: Bool
@@ -20,11 +21,17 @@ struct ChatTab: View {
                     LinkStatus { nav.push(.pair) }
                     if query.trimmingCharacters(in: .whitespaces).isEmpty {
                         if model.waitingCount > 0 {
-                            WaitingLine(count: model.waitingCount) { nav.tab = .inbox }
+                            WaitingLine(count: model.waitingCount) { nav.showWaiting() }
                                 .padding(.top, 8)
                                 .padding(.bottom, 4)
                         }
-                        threads
+                        Picker("消息列表", selection: $recent) {
+                            Text("按助手").tag(false)
+                            Text("最近会话").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.vertical, 8)
+                        if recent { results } else { threads }
                     } else {
                         results
                     }
@@ -36,14 +43,15 @@ struct ChatTab: View {
             .background(Pc.paper.ignoresSafeArea())
             .navigationTitle("消息")
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, prompt: "搜索会话")
+            .searchable(text: $query, prompt: "搜索会话、项目或助手")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { MeButton() }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { nav.startNew(in: nil, kind: nav.target.kind) } label: {
-                        Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .medium))
+                    Button { nav.startNew(in: nav.target.workspace, kind: nav.target.kind) } label: {
+                        Text("新会话").font(.subheadline.weight(.semibold))
                     }
-                    .tint(Pc.ink)
+                    .disabled(model.readOnly || !model.online)
+                    .tint(Pc.accent)
                     .accessibilityLabel("新会话")
                     .accessibilityIdentifier("new-task")
                 }
@@ -84,14 +92,20 @@ struct ChatTab: View {
     @ViewBuilder
     private var results: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let foundBots = model.bots.filter {
+        let foundBots = q.isEmpty ? [] : model.bots.filter {
             $0.name.localizedCaseInsensitiveContains(q) || ($0.signature ?? "").localizedCaseInsensitiveContains(q)
         }
-        let found = model.recentConversations(limit: .max).filter {
+        let all = model.recentConversations(limit: .max)
+        let found = q.isEmpty ? all : all.filter {
             $0.task.title.localizedCaseInsensitiveContains(q) || model.place($0.workspace).localizedCaseInsensitiveContains(q)
                 || model.agentTitle($0.workspace, $0.task).localizedCaseInsensitiveContains(q)
         }
-        if found.isEmpty && foundBots.isEmpty {
+        if q.isEmpty && found.isEmpty {
+            EmptyState(symbol: "bubble.left.and.bubble.right", title: "还没有会话",
+                       text: model.readOnly ? "电脑上的会话会同步到这里。" : "在下方输入任务，或点右上角「新会话」。") {}
+                .frame(maxWidth: .infinity)
+                .padding(.top, 40)
+        } else if found.isEmpty && foundBots.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 24)).foregroundStyle(Pc.ink3)
                 Text("没有含「\(q)」的会话或助手").font(.footnote).foregroundStyle(Pc.ink3)
@@ -248,9 +262,10 @@ struct ConversationPage: View {
                     .accessibilityHint("会话信息")
                     .accessibilityIdentifier("conversation-header")
                 }
-                // Only when there is a button: an empty item still draws
-                // an empty glass circle. No new conversation here: an agent
-                // keeps one window; new ones start from 消息 or a project.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("会话设置与改动", systemImage: "slider.horizontal.3") { info = true }
+                        .accessibilityIdentifier("conversation-options")
+                }
                 if canToggleTerminal {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showTerminal.toggle() } label: {
