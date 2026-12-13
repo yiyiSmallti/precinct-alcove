@@ -1408,16 +1408,28 @@ type modelsUI struct {
 	modelLists map[string]bool       // credential ids whose service is being asked for its models
 }
 
+// orgModelTailW is the least room the model's name and its effort keep in an
+// org workspace's chip: a short name and the effort's word. The service's
+// name beside them gives way first, since 组织… still says where the turn
+// goes and 默… says nothing.
+const orgModelTailW float32 = 72
+
 func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
 	id := v.ws.ID
 	choice := s.settings.OrganizationModel(id)
-	label := "组织网关"
+	service := "组织网关"
 	if choice.Credential != "" {
-		label = "个人 · 本机请求"
+		service = "个人 · 本机请求"
 	}
-	label += " · " + choice.Model + " · " + effortName(choice.Effort)
-	chip := composerChip(c, pal, "org-model", "组织工作区模型", false).Tooltip(label + "（本地和云会话共用）")
-	chip.Children(func() { ui.Text(c, label).FontSize(12).SingleLine().Ellipsis("…").MaxWidth(fit.wide(240)) })
+	tail := " · " + choice.Model + " · " + effortName(choice.Effort)
+	chip := composerChip(c, pal, "org-model", "组织工作区模型", false).Tooltip(service + tail + "（本地和云会话共用）")
+	chip.Children(func() {
+		// Two texts, not one: the words are capped and shrink separately, so a
+		// card narrowed by the side column takes the room from the service's
+		// name and leaves the model and its effort whole.
+		ui.Text(c, service).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0).Shrink(2).MaxWidth(fit.wide(240))
+		ui.Text(c, tail).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(orgModelTailW)
+	})
 	save := func(next app.OrganizationModel) {
 		st := s.settings
 		st.OrganizationModels = maps.Clone(st.OrganizationModels)
