@@ -1435,33 +1435,21 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 // trailing, if any, draws after the control on its line. It reports an
 // edit.
 func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd settingsField, narrow bool, trailing func(), showLabel bool) bool {
-	t := c.Theme()
 	v := f.values[fd.ID]
 	label := fd.Label
 	if label == "" {
 		label = fd.ID
 	}
 	changed := false
-	stacked := narrow || fd.Type == "textarea"
-	var row ui.Element
-	if stacked {
-		row = ui.Column(c).Key(fd.ID).Gap(4)
-	} else {
-		row = ui.Row(c).Key(fd.ID).Gap(24).AlignItems(ui.Start)
+	// A form's row is the window's row (formField): the name in the column
+	// its form keeps, the control right after it; a textarea and a narrow
+	// window stack the two. A section titled after its one field says the
+	// name in the title, so the row leaves the column out.
+	shown := label
+	if !showLabel {
+		shown = ""
 	}
-	row.Children(func() {
-		lc := ui.Column(c).Gap(2)
-		if !stacked {
-			lc.Width(160).Shrink(0).Padding(8, 0, 0)
-		}
-		lc.Children(func() {
-			if showLabel {
-				ui.Text(c, label).FontSize(13)
-			}
-			if fd.Help != "" {
-				ui.Text(c, fd.Help).FontSize(11.5).TextColor(t.TextMuted)
-			}
-		})
+	formField(c, shown, fd.Help, narrow || fd.Type == "textarea", func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 			defer func() {
 				if trailing != nil {
@@ -1497,7 +1485,7 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 				changed = sel.Changed()
 			}
 		})
-	})
+	}).Key(fd.ID)
 	if changed {
 		f.dirty, f.status = true, ""
 	}

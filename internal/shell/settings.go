@@ -418,19 +418,14 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 	})
 }
 
-// prefRow is one setting: a label and a hint on the left, the control on
-// the right.
+// prefRow is one setting: a label and a hint on the left, the control right
+// after them. It is the form row every page uses (formField): in a narrow
+// window the label sits over the control instead.
 func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
-	t := c.Theme()
-	ui.Row(c).Padding(12, 16).Gap(24).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Width(180).Shrink(0).Gap(2).Padding(4, 0, 0).Children(func() {
-			ui.Text(c, label).FontSize(13)
-			if hint != "" {
-				ui.Text(c, hint).FontSize(11.5).TextColor(t.TextMuted)
-			}
-		})
-		ui.Row(c).Grow(1).MinWidth(0).Children(control)
-	})
+	formField(c, label, hint, narrowForm(c), control).
+		Padding(12, 16).
+		BorderWidth(0, 0, 1, 0).
+		BorderColor(pal.hairline)
 }
 
 // modeCard is a small picture of the window in a mode, to choose it.
