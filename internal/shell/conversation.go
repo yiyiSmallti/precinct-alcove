@@ -1515,11 +1515,13 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if why != "" {
 			line += " · " + why
 		}
-		ui.Row(c).Key("stop:"+e.Key).Height(24).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icStop).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-			ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable().Grow(1).MinWidth(0)
+		ui.Row(c).Key("stop:"+e.Key).Height(26).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icStop).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable().Shrink(1).MinWidth(0)
+			// The way on sits beside what it continues, as a button: a word
+			// at the far edge of the line reads as nothing to press.
 			if resume != nil {
-				if smallButton(c, btnGhost, "继续").Key("stop:" + e.Key + ":go").Clicked() {
+				if smallButton(c, btnSecondary, "继续").Key("stop:" + e.Key + ":go").Clicked() {
 					resume()
 				}
 			}
