@@ -1509,9 +1509,21 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					}
 				}
 			}
+			// Who runs a message to a plugin: the plugin, as its settings
+			// say. The foot names it where a task's executor chip stands, so
+			// an inbox and a task's box read the same, and says why there is
+			// nothing to pick.
+			var trail func(composerFit)
+			if name == s.assistantPlugin() {
+				trail = func(fit composerFit) {
+					lockedRun(c, pal, fit, s.pluginTitle(name),
+						"这条消息交给「"+s.pluginTitle(name)+"」：它按自己的设定跑，执行者和权限都在插件的设定里",
+						func() { s.speakerMark(c, name, 16) })
+				}
+			}
 			messageBox(c, pal, &ch.input, "plugin:"+name, "给"+s.pluginTitle(name)+"发消息…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
-			}, nil, lead, nil)
+			}, nil, lead, trail)
 		})
 	})
 }

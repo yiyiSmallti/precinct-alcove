@@ -106,7 +106,9 @@ func composerPages() []composerPage {
 				openWorkspace(s, "rt1")
 			},
 			openSide: func(s *Shell) { s.mu.Lock(); s.sideOf(s.view("w1")).folded = false; s.mu.Unlock() },
-			must:     []string{"加到这条消息", "运行时", "权限", "模型与思考强度", "上下文", "发送"},
+			// A task nothing has run in has taken no context: the foot has
+			// no ring to show (TestComposerContextRingOnlyOnceUsed).
+			must: []string{"加到这条消息", "运行时", "权限", "模型与思考强度", "发送"},
 		},
 		{
 			name: "task",
@@ -123,6 +125,12 @@ func composerPages() []composerPage {
 				r := &ev{sid: "chat-composer"}
 				r.user(s, "把 data/ 下的报表汇总成季度报告")
 				r.say(s, 1, 1, "好的，先看一遍 data/ 里的报表。")
+				// The conversation took half of what its model holds: the
+				// ring is there, with its share.
+				s.mu.Lock()
+				_, limit := s.runModel(*s.defaultCred())
+				v.tasks["chat-composer"].session.Context = limit / 2
+				s.mu.Unlock()
 			},
 			openSide: func(s *Shell) { s.mu.Lock(); s.sideOf(s.view("w1")).folded = false; s.mu.Unlock() },
 			must:     []string{"加到这条消息", "运行时", "权限", "模型与思考强度", "上下文", "发送"},
@@ -236,6 +244,48 @@ func TestComposerFootIsOneRow(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// TestComposerContextRingOnlyOnceUsed: the ring says how much of the context
+// is taken, so a task that has taken none shows no ring at all (an empty
+// circle there reads as a stray control); once a turn used some, the ring is
+// there with its number, and its word while the card has room for it.
+func TestComposerContextRingOnlyOnceUsed(t *testing.T) {
+	for _, size := range []struct {
+		name string
+		w, h int
+	}{
+		{"1280", 1280, 860},
+		{"960", 960, 640},
+	} {
+		s, tt := newShell(t)
+		tt.SetSize(size.w, size.h)
+		s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
+		v := openWorkspace(s, "rt1")
+		openPage(s, v, "chat-ctx")
+		s.mu.Lock()
+		v.tasks["chat-ctx"].meta.Runtime = alrt.KindIndex
+		s.mu.Unlock()
+		tt.Frame()
+		if r, ok := tt.Find("上下文"); ok {
+			t.Fatalf("%s: a task with no usage shows a ring at %v; texts: %v", size.name, r, tt.Texts())
+		}
+		// A turn took half the model's window: the ring is back with its
+		// share, and its word while the card is wide enough for it.
+		s.mu.Lock()
+		_, limit := s.runModel(*s.defaultCred())
+		v.tasks["chat-ctx"].session.Context = limit / 2
+		s.mu.Unlock()
+		tt.Frame()
+		if _, ok := tt.Find("上下文"); !ok {
+			t.Fatalf("%s: a task that used its context shows no ring; texts: %v", size.name, tt.Texts())
+		}
+		// The share's number is always there beside the ring; the word is
+		// the card's width's to say.
+		if !tt.HasText("50%") {
+			t.Fatalf("%s: the ring has no share; texts: %v", size.name, tt.Texts())
 		}
 	}
 }

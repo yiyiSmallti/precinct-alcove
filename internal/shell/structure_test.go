@@ -404,9 +404,15 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	tt2.SetSize(1280, 860)
 	v2 := taskPage(t, s2, t.TempDir())
 	openPage(s2, v2, "chat-none")
+	// The ring is under the box once a turn has taken some of the context
+	// (nothing used, no ring: TestComposerContextRingOnlyOnceUsed).
+	s2.mu.Lock()
+	_, limit2 := s2.runModel(credentials.Credential{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"})
+	v2.tasks["chat-none"].session.Context = limit2 / 4
+	s2.mu.Unlock()
 	tt2.Frame()
 	if err := tt2.Click("上下文"); err != nil {
-		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt2.Texts())
+		t.Fatalf("the foot has no 上下文 ring: %v; texts: %v", err, tt2.Texts())
 	}
 	tt2.Frame()
 	if tt2.HasText("拉取请求") {
