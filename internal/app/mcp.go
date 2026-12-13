@@ -96,6 +96,10 @@ type mcpFile struct {
 	PluginOff map[string][]string `json:"pluginOff,omitempty"`
 }
 
+func (f mcpFile) pluginServerEnabled(plugin, name, wsID string) bool {
+	return !containsString(f.PluginOff[mcpKey(plugin, name)], wsID)
+}
+
 func (a *App) mcpPath() string { return filepath.Join(a.Layout.Root, "mcp.json") }
 
 // mcpKey names a server: a plugin's by its plugin, the user's alone.
@@ -232,7 +236,7 @@ func (a *App) MCPServers(wsID string) ([]MCPServer, error) {
 		}
 		for _, srv := range rec.MCP {
 			v := MCPServer{Name: srv.Name, Type: MCPStdio, Plugin: rec.Name}
-			v.Enabled = !containsString(f.PluginOff[mcpKey(rec.Name, srv.Name)], wsID)
+			v.Enabled = f.pluginServerEnabled(rec.Name, srv.Name, wsID)
 			var env []MCPVar
 			for k := range srv.Env {
 				env = append(env, MCPVar{Key: k, Value: "<由插件设置>"})
@@ -782,11 +786,7 @@ func sseResult(body []byte) (json.RawMessage, error) {
 
 // userMCPServers is the user's servers for workspace wsID, secrets read, as
 // pluginMCPConfig merges them.
-func (a *App) userMCPServers(wsID string, taken map[string]mcpConfigServer) (map[string]mcpConfigServer, error) {
-	f, err := a.readMCPFile()
-	if err != nil || len(f.Servers) == 0 {
-		return nil, err
-	}
+func (a *App) userMCPServers(f mcpFile, wsID string, taken map[string]mcpConfigServer) (map[string]mcpConfigServer, error) {
 	out := map[string]mcpConfigServer{}
 	for _, v := range f.Servers {
 		if containsString(v.Off, wsID) {

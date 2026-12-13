@@ -379,6 +379,13 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 			}
 		}
 	}
+	// Read both kinds of workspace switches from one snapshot. If the file
+	// is unreadable, keep the workspace usable without enabling tools by mistake.
+	settings, err := a.readMCPFile()
+	if err != nil {
+		a.pluginLog("host", "warn", fmt.Sprintf("MCP settings unavailable, skipping servers: %v", err))
+		return "", nil
+	}
 	servers := map[string]mcpConfigServer{}
 	for _, rec := range recs {
 		if !pluginEnabled(rec, kind) || len(rec.MCP) == 0 {
@@ -387,6 +394,9 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 		dir := a.Plugins.PackageDir(rec)
 		expand := func(v string) string { return strings.ReplaceAll(v, pkg.PackagePlaceholder, dir) }
 		for _, srv := range rec.MCP {
+			if !settings.pluginServerEnabled(rec.Name, srv.Name, wsID) {
+				continue
+			}
 			command := a.cfg.Node
 			if srv.Command != pkg.NodeCommand {
 				command = filepath.Join(dir, filepath.FromSlash(srv.Command))
@@ -429,7 +439,7 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 	// The user's own servers (设置 › MCP 服务) go in beside the plugins',
 	// the servers turned off for this workspace left out; a name a plugin
 	// took is kept with a number after it.
-	mine, err := a.userMCPServers(wsID, servers)
+	mine, err := a.userMCPServers(settings, wsID, servers)
 	if err != nil {
 		a.pluginLog("host", "warn", fmt.Sprintf("MCP servers of %s left out: %v", prof, err))
 		mine = nil
