@@ -84,10 +84,13 @@ func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView, last *f
 	case legacyUnavailable:
 		sp.Title, sp.Note = name+" "+legacyDSHGoneTitle, legacyDSHGoneNote
 		if last != nil {
-			// The turn that did not finish, in the same sentence: the
-			// executor is what blocks, the failure is what stopped it.
-			sp.Note = last.Reason + "。" + legacyDSHGoneNote
-			sp.Raw = last.Raw
+			// The card speaks for the one thing that blocks: the executor.
+			// The turn that did not finish first keeps its own words behind
+			// 详情, so the title and the note never name two reasons.
+			sp.Raw = last.Reason
+			if last.Raw != "" {
+				sp.Raw += "\n" + last.Raw
+			}
 		}
 		switch {
 		case s.isRemote():

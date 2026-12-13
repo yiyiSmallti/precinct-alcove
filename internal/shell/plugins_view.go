@@ -1631,7 +1631,7 @@ func pageMark(id, title string) *ui.SVG {
 	case strings.Contains(id+title, "memory"), strings.Contains(title, "记忆"):
 		return icBulb
 	case strings.Contains(id+title, "persona"), strings.Contains(title, "人设"), strings.Contains(title, "风格"):
-		return icAgent
+		return icPerson
 	case strings.Contains(id+title, "skill"), strings.Contains(title, "技能"):
 		return icBolt
 	case strings.Contains(id+title, "channel"), strings.Contains(title, "消息"), strings.Contains(title, "通道"):

@@ -468,6 +468,9 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.page = pagePlugin + "@precinct/daily"
 		s.mu.Unlock()
+		// The pointer rests in the title bar: no row of the page is under it,
+		// so the shot shows the page and not a row's hover.
+		tt.Move(640, 8)
 		shot("daily-detail")
 		// The foot of a plugin's page: 卸载 on its own, in red.
 		tt.Scroll(900, 600, 0, 4000)
