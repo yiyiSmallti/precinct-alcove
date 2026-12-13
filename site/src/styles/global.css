@@ -388,3 +388,9 @@ h4 { font-size: 15px; font-weight: 600; line-height: 1.5; }
   .nav .gh-label { display: none; }
   .dl-head .app-tile { display: none; }
 }
+
+@media (max-width: 380px) {
+  .top-in { gap: 4px; }
+  .nav a { padding: 7px 6px; white-space: nowrap; }
+  .brand { gap: 6px; }
+}

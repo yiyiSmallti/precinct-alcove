@@ -1,0 +1,182 @@
+---
+import Base from '../layouts/Base.astro';
+
+const chapters = [
+  ['join', '加入组织'],
+  ['workspace', '准备工作区'],
+  ['model', '选择模型与运行时'],
+  ['cloud', '配置云环境'],
+  ['run', '派发与收回任务'],
+  ['issue', '通过 Issue 协作'],
+  ['settings', '常用设置速查'],
+  ['help', '常见问题'],
+];
+---
+<Base title="组织工作区指南" current="docs" description="在 Alcove 加入连廊，设置组织工作区、模型来源、思考强度和运行时。通过一个可复现的例子，学会创建云环境、派发任务和查看 Index 回执。">
+  <div class="guide">
+    <nav aria-label="本文目录">
+      <strong>使用文档</strong>
+      {chapters.map(([id, title], i) => <a href={'#' + id}><span>0{i + 1}</span>{title}</a>)}
+    </nav>
+    <article>
+      <header>
+        <p class="edition">Alcove 桌面端　/　连廊</p>
+        <h1>组织工作区指南</h1>
+        <p class="lead">在同一个工作区里，你可以在本机继续对话，也可以把任务派到云端。派发时，Alcove 会带上你选的运行时、模型和思考强度。</p>
+        <p class="note">操作界面以 Alcove 0.1.92、组织插件 0.1.0-alpha.20 和连廊 0.1.42 为例。</p>
+        <figure>
+          <figcaption>任务在云端运行，谁来请求模型？</figcaption>
+          <div class="route"><b>组织模型</b><span>云端任务</span><i>→</i><span>组织网关</span><i>→</i><span>模型服务</span></div>
+          <div class="route"><b>个人模型</b><span>云端任务</span><i>→</i><span>组织脱敏</span><i>→</i><span>发起设备</span><i>→</i><span>模型服务</span></div>
+          <p>个人密钥留在发起设备上。使用个人模型时，请保持这台电脑联网、唤醒，并让 Alcove 持续运行。</p>
+        </figure>
+        <a href="#run">已经加入组织？直接试跑一次云任务 ↓</a>
+      </header>
+      <section id="join">
+        <h2>加入组织</h2>
+        <ol>
+          <li><a href="/download/">安装 Alcove</a>。已有客户端可打开「设置 → 通用 → 检查更新」。</li>
+          <li>打开左侧「插件」，安装或更新「组织」插件。它在<a href="/plugins/">官网插件页</a>的名称是 <code>cloister</code>。核对发布者、签名和权限后确认。</li>
+          <li>打开「连廊 → 组织设置」。将管理员提供的链接粘到「加入链接或组织地址」，核对组织地址后点「加入组织」。如果只拿到了邀请码，先填组织服务地址，再展开「使用邀请码或修改设备名」，填写后点「用邀请码加入」。</li>
+          <li>等管理员批准这台设备。看到「已批准」和「已连接」后，就可以从侧栏打开连廊。组织配置的网关会自动下发，无需复制个人密钥。</li>
+        </ol>
+        <p>如果你已经在另一台电脑上加入组织，先配对设备，再由已加入的设备担保。不要重复使用一次性邀请码。</p>
+      </section>
+      <section id="workspace">
+        <h2>准备工作区</h2>
+        <p>已有「组织项目」可以直接打开。第一次试用，建议点侧栏「创建项目」，新建一个只放测试资料的文件夹。</p>
+        <aside><strong>转换前先确认文件范围</strong>设为组织工作区后，内容会同步到组织云端，无法直接改回个人工作区。退出组织、设备被撤销或离线超过组织允许的天数时，整个工作区文件夹会从本机删除。</aside>
+        <p>打开「连廊 → 组织设置」，找到对应的文件夹路径，把「个人工作区」改为组织允许的「设为组织工作区」选项，按资料的实际级别选择公开、内部或机密。点「保存」，再点该项目的「同步」。</p>
+        <p>下面的云会话示例适用于普通组织工作区。绑定仓库的代码工作区和用于交付的文件工作区有各自的 <a href="#issue">Issue 流程</a>。</p>
+      </section>
+      <section id="model">
+        <h2>选择模型与运行时</h2>
+        <p>打开目标组织项目，在对话输入框下方设置。不同工作区可以选择不同的模型。</p>
+        <dl>
+          <dt>运行时</dt><dd>新任务可选 Index、Codex 或 DSH。先在「设置 → 执行者」确认对应执行者就绪，也可以设置「新任务默认用」。已有会话沿用创建时的运行时，派发前先确认当前会话。</dd>
+          <dt>组织网关</dt><dd>点输入框下方显示模型名的按钮，展开「组织网关」。选 <code>auto</code> 由网关调度，或点选组织允许的具体模型。列表过期时点「刷新组织模型」。</dd>
+          <dt>个人模型</dt><dd>先在「设置 → 模型服务 → 添加服务」连接自己的服务。自定义接口请选择「OpenAI 兼容（Chat Completions）」，填写名称、接口地址和模型，按服务要求填写 API key 并保存。回到工作区，选「个人模型 · 本机请求」下的服务和模型。</dd>
+          <dt>思考强度</dt><dd>在同一菜单展开「思考强度」，按模型支持的档位选择。回到输入框核对来源、模型和强度，再发消息或派单。</dd>
+        </dl>
+        <p>个人模型需要组织允许，仅适用于获准的公开或内部工作区，请求先由组织脱敏。机密工作区请使用组织网关。个人接口需支持 Chat Completions，使用 HTTPS 或本机回环地址。</p>
+      </section>
+      <section id="cloud">
+        <h2>配置云环境</h2>
+        <p>「连廊 → 组织设置 → 我的云环境」管理的是任务可用的 CPU 和内存。模型与运行时会在派单时从工作区读取。</p>
+        <div class="sizes">
+          <div><strong>标准</strong>1 核 · 2 GiB</div>
+          <div><strong>大</strong>4 核 · 8 GiB</div>
+          <div><strong>自定义上限</strong>10 核 · 16 GiB</div>
+        </div>
+        <p>例如，填入环境名称「日常开发」，选择 2 核、4 GiB，点「保存云环境」。回到「云环境」下拉框选中它。上限按单个环境计算，可以保存多个规格，在不同工作区并行运行。试跑结束后，可在「我的云环境」里点对应名称旁的「删除」移除临时规格。</p>
+        <p>「日常助手 → 主力环境」决定组织助手在哪台设备或云端接单，同一时间只有一个主力。只想跑一次云任务时，无需切换主力环境。</p>
+      </section>
+      <section id="run">
+        <h2>派发与收回任务</h2>
+        <ol>
+          <li>在目标工作区确认运行时、模型和思考强度。打开「连廊 → 组织设置」，找到该工作区的「派到云端：要完成的任务」。</li>
+          <li>填入下面的示例，选好「云环境」，核对相邻的「同步」按钮里的项目名，再点「派到云端」。</li>
+        </ol>
+        <div class="example">
+          <strong>试跑一次</strong>
+          <p>DOC092 只计算 37 × 23，只回复 DOC092- 加结果。不要调用工具，不要读写文件。</p>
+          <p>在侧栏打开 Index，找到对应工作区的「已完成」消息。预期回复为 <code>DOC092-851</code>。</p>
+        </div>
+        <p>派发会先同步，再把写入权交给云端。此时本机只读。如需提前接手，在运行中的任务卡片点「暂停并拉回本机」。暂停或结束后，等结果同步回来再编辑。</p>
+      </section>
+      <section id="issue">
+        <h2>通过 Issue 协作</h2>
+        <p>个人试跑可以直接派到云端。需要团队讨论、分配和评审时，从连廊看板开始。</p>
+        <ol>
+          <li><strong>提交需求。</strong>选中项目，点「新建 Issue」，填写标题、说明和验收标准。交付方式可选答复、文件或代码。代码类还要选已绑定的 Gitea 仓库。</li>
+          <li><strong>分配任务。</strong>如果有「待分配」选项，可以先听取总 Bot 的评论建议。具有分配权限的负责人在 Issue 详情选定成员并点「分配」。</li>
+          <li><strong>审核方案。</strong>成员在自己的 Index 收到提醒和方案。确认后选「通过并开工」。需要修改时，到 Issue 详情填写意见，点「让 Index 重拟方案」，再审核新方案。</li>
+          <li><strong>验收交付。</strong>「交付后再评审」控制答复和文件的交付审核。关闭它仍需审核开工方案。代码交付在 Gitea 的 PR 中查看差异、CI 结果和审核意见，确认后再合并。</li>
+        </ol>
+      </section>
+      <section id="settings">
+        <h2>常用设置速查</h2>
+        <p>打开侧栏底部的「设置」，可以调整这台设备的使用偏好。组织工作区的可用功能还取决于管理员下发的策略。</p>
+        <dl>
+          <dt>执行者</dt><dd>分别检查「新任务默认用」和「自动化默认用的执行者」。如果希望定时任务也使用同一个执行者，请核对这两个选项。</dd>
+          <dt>模型服务</dt><dd>从已连接的服务里找到「管理模型」或「调参」。在组织工作区使用个人模型时，还要回到输入框下方明确选中它。</dd>
+          <dt>设备</dt><dd>用「快速配对」连接自己的其他设备，在「已信任设备」核对控制权限。只需要查看时可改为只读。加入组织本身不要求打开远程桌面。</dd>
+          <dt>外观</dt><dd>选择「跟随系统」「浅色」或「深色」，也可以自定义主题色，在「字体与动效」调整阅读体验。</dd>
+          <dt>通用</dt><dd>在「新任务的默认权限」选择授权范围。只查看材料可选「只读」，希望逐步确认可选「确认每一步」。在「后台运行」检查是否接受其他设备派来的任务，以及有任务时是否保持唤醒。</dd>
+          <dt>用量</dt><dd>查看本月合计、按天的 token 和各项目用量。数据没有刷新时点「重新统计」。</dd>
+        </dl>
+        <h3>侧栏里的其他工具</h3>
+        <ul class="bullets">
+          <li>「看板」可按编号或标题搜索任务。团队项目的 Issue 从「连廊」进入。</li>
+          <li>「自动化 → 新建」依次设置交给谁、做什么、什么时候、在哪。核对工作区后再点「先试跑一次」，它会立即执行。确认结果后点「保存」。</li>
+          <li>「技能」可搜索、导入或新建技能。「MCP → 添加」可接入工具服务。确认来源、目标工作区和授权范围后再连接，可在服务详情测试或停用。</li>
+        </ul>
+      </section>
+      <section id="help">
+        <h2>常见问题</h2>
+        <details><summary>已加入组织，为什么还在等审批？</summary><p>成员加入和设备批准是两个状态。在组织设置核对本设备名称，请管理员批准对应设备。无需重新使用邀请码。</p></details>
+        <details><summary>为什么只看见「同步」，没有「派到云端」？</summary><p>确认是普通组织工作区，并查看本机是否有写入权。如果云任务仍在运行，先等它完成，或在任务卡片暂停并拉回本机。</p></details>
+        <details><summary>个人模型选不了或云任务等不到回复怎么办？</summary><p>依次确认工作区级别、组织授权、接口协议和发起电脑的在线状态。设备离线不会自动改用组织模型。恢复连接后再试，或明确改选组织网关后重新派发。</p></details>
+        <details><summary>云端没使用我刚改的模型怎么办？</summary><p>检查派发的工作区和当前会话，在输入框下方核对设置。修改不会替换已启动云任务的模型。等当前任务结束或暂停并同步回来，再按新设置派发。</p></details>
+        <a href="#join">回到加入组织 ↑</a>
+      </section>
+    </article>
+  </div>
+</Base>
+
+<style>
+  .guide { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: clamp(36px, 6vw, 88px); align-items: start; }
+  nav { position: sticky; top: 96px; display: grid; gap: 2px; }
+  nav strong, .edition { color: var(--pc-accent); font-size: 13px; letter-spacing: .08em; }
+  nav strong { padding: 0 10px 14px; }
+  nav a { padding: 8px 10px; font-size: 14px; border-radius: 7px; text-decoration: none; color: var(--pc-ink-2); }
+  nav a:hover, nav a:focus-visible { color: var(--pc-accent); background: var(--pc-accent-wash); }
+  nav span { margin-right: 12px; font: 12px var(--pc-font-mono); color: var(--pc-ink-3); }
+  article { min-width: 0; max-width: 44em; font-size: 16px; line-height: 1.9; overflow-wrap: anywhere; color: var(--pc-ink-2); }
+  header, section { display: grid; gap: 16px; }
+  h1, h2, dt, strong, figcaption, summary { color: var(--pc-ink); }
+  h1 { font-size: clamp(31px, 4vw, 46px); }
+  h2 { font-size: clamp(23px, 3vw, 28px); margin-bottom: 4px; }
+  section { scroll-margin-top: 84px; margin-top: 48px; padding-top: 40px; border-top: 1px solid var(--pc-line); }
+  section:target h2 { color: var(--pc-accent); }
+  figure, .example, .sizes { background: var(--pc-well); padding: 22px 24px; border-radius: var(--pc-r-3); }
+  figcaption, dt, summary { font-weight: 600; }
+  .route { display: flex; align-items: center; gap: 9px; margin-top: 12px; font-size: 14px; }
+  .route b { color: var(--pc-accent); margin-right: 8px; }
+  .route i { font-style: normal; color: var(--pc-ink-3); }
+  .route span { padding: 3px 8px; background: var(--pc-paper); border: 1px solid var(--pc-line); border-radius: 6px; }
+  figure p { font-size: 14px; margin-top: 18px; }
+  ol { padding-left: 1.5em; list-style: decimal; }
+  li { padding-left: .25em; }
+  li::marker { font: 600 14px var(--pc-font-mono); color: var(--pc-accent); }
+  li + li, .example p, details p { margin-top: 12px; }
+  aside { padding: 4px 18px; border-left: 3px solid var(--pc-wait); }
+  aside strong, .sizes strong { display: block; }
+  dl { display: grid; grid-template-columns: 5em 1fr; gap: 18px; }
+  .sizes { display: flex; flex-wrap: wrap; gap: 18px; justify-content: space-between; font-size: 15px; }
+  details { border-bottom: 1px solid var(--pc-line); padding-bottom: 15px; }
+  summary { cursor: pointer; }
+  summary::marker { color: var(--pc-accent); }
+  @media(max-width: 980px) {
+    .guide { grid-template-columns: minmax(0, 1fr); gap: 30px; }
+    nav { position: static; display: flex; flex-wrap: wrap; gap: 4px 14px; padding-bottom: 18px; border-bottom: 1px solid var(--pc-line); }
+    nav strong { width: 100%; padding: 0; }
+    nav a { padding: 5px 0; }
+    nav span { margin-right: 5px; }
+  }
+  @media(max-width: 680px) {
+    article { font-size: 15px; }
+    nav { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; }
+    nav strong { grid-column: 1 / -1; margin-bottom: 8px; }
+    nav a { font-size: 13px; }
+    dl { grid-template-columns: 1fr; gap: 6px; }
+    dt:not(:first-child) { margin-top: 12px; }
+    .route { display: grid; grid-template-columns: 1fr; gap: 0; text-align: center; }
+    .route b { margin: 0 0 5px; }
+    .route i { transform: rotate(90deg); line-height: 20px; }
+    figure, .example, .sizes { padding: 16px; }
+    figure { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 0 10px; }
+    figcaption, figure p { grid-column: 1 / -1; }
+    section { margin-top: 32px; padding-top: 30px; }
+  }
+</style>

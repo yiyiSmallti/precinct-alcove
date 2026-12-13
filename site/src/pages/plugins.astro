@@ -29,6 +29,7 @@ const groups = GROUPS.map((g) => ({ ...g, items: plugins.filter((p) => p.group =
               <div><h4>{p.title}</h4><span class="pkg">{p.name} · {p.version}</span></div>
             </div>
             <p>{p.summary}</p>
+            {p.name === '@precinct/cloister' && <a href="/docs/#join">查看组织工作区指南 →</a>}
             <div class="chips">
               {p.prerelease && <span class="chip wait">预览版</span>}
               {p.requires && <span class="chip">{p.requires}</span>}
