@@ -873,12 +873,11 @@ func botAsks(m bots.Message) bool {
 
 // botIntro is shown in an empty bot conversation before any messages exist.
 func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
-	t := c.Theme()
-	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
+	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(8).Children(func() {
 		s.botFace(c, ct, 44)
-		ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
+		openingTitle(c, ct.Name)
 		if ct.Signature != "" {
-			ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
+			openingBody(c, ct.Signature)
 		}
 		where := "住在「" + ct.HomeName + "」"
 		if ct.Source == bots.SourceFirstParty {

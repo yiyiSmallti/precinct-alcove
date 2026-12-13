@@ -71,13 +71,13 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 				ui.Column(c).Padding(44, 32, 28).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Width(720).MaxWidthPercent(100).Gap(24).Children(func() {
 						ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
-							display(c, pal, "要做什么？", 32)
+							display(c, pal, "要做什么？", 28)
 							where := "在「" + name + "」里"
 							who := "Alcove 会"
 							if ct, ok := s.draftBot(v); ok {
 								who = "「" + ct.Name + "」会"
 							}
-							ui.Text(c, "描述一个任务，"+who+where+"完成，越界前先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(600).LineHeight(1.5)
+							openingBody(c, "描述一个任务，"+who+where+"完成，越界前先问你。").MaxWidth(600).TextAlign(ui.Center)
 							s.waitingHere(c, pal, v)
 						})
 					})

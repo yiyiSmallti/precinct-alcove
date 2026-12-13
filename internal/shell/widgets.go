@@ -183,21 +183,33 @@ func display(c *ui.Context, pal *palette, text string, size float32) ui.Element 
 	return ui.Text(c, text).Font(pal.display).FontSize(size).FontWeight(600).LetterSpacing(0.3)
 }
 
+// openingTitle and openingBody are the two voices every opening speaks in:
+// the new-task page, a bot's conversation, an assistant's introduction and a
+// page with nothing in it yet. The title is the serif, the body one line of
+// muted text at the size of reading; whichever of them a place needs, it
+// takes it from here, so no opening invents a third size for itself.
+func openingTitle(c *ui.Context, text string) ui.Element {
+	return ui.Text(c, text).Font(displayFont).FontSize(22).FontWeight(600).LetterSpacing(0.3).Padding(2, 0, 0)
+}
+
+func openingBody(c *ui.Context, text string) ui.Element {
+	return ui.Text(c, text).FontSize(13.5).TextColor(c.Theme().TextMuted).MaxWidth(560).LineHeight(1.55)
+}
+
 // emptyState stands in for a page or list with nothing to show: an icon on
 // a rounded square of its color, a title in the serif, a line on what will
 // appear, and an optional action.
 func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, action func()) {
-	t := c.Theme()
 	ui.Column(c).Padding(48, 24).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Column(c).Size(56, 56).Radius(14).Background(color.Alpha(0.1)).AlignItems(ui.Center).Justify(ui.Center).Margin(0, 0, 8).Children(func() {
+		ui.Column(c).Size(56, 56).Radius(14).Background(color.Alpha(0.1)).AlignItems(ui.Center).Justify(ui.Center).Margin(0, 0, 4).Children(func() {
 			ui.Icon(c, ic).Size(24, 24).TextColor(color)
 		})
-		ui.Text(c, title).Font(displayFont).FontSize(19).FontWeight(600).LetterSpacing(0.3)
+		openingTitle(c, title)
 		if body != "" {
-			ui.Text(c, body).FontSize(13).TextColor(t.TextMuted).MaxWidth(400).TextAlign(ui.Center).LineHeight(1.5)
+			openingBody(c, body).MaxWidth(400).TextAlign(ui.Center)
 		}
 		if action != nil {
-			ui.Row(c).Padding(8, 0, 0).Children(action)
+			ui.Row(c).Padding(4, 0, 0).Children(action)
 		}
 	})
 }
