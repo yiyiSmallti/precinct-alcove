@@ -237,7 +237,7 @@ func (s *Shell) credMoreMenu(c *ui.Context, pal *palette, cr credentials.Credent
 // tinted, which swallowed the row's own colors).
 func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credential, lit bool) {
 	t := c.Theme()
-	def := s.defaultCred()
+	curID, curModel := s.runChoice()
 	p, _ := credentials.ProviderOf(cr.Provider)
 	pick := s.picks[cr.ID]
 	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
@@ -267,7 +267,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 		ui.Column(c).Key("pick").Children(func() { s.modelPicker(c, pal, cr, pick) })
 	}
 	for _, model := range credentials.EnabledModels(cr) {
-		current := def != nil && def.ID == cr.ID && credentials.ModelOf(*def) == model
+		current := curID == cr.ID && curModel == model
 		m := s.App.ModelInfo(cr, model)
 		cfgKey := "mcfg:" + cr.ID + "/" + model
 		cfgOpen := s.isSectionOpen(cfgKey, false)
@@ -1026,7 +1026,13 @@ func (s *Shell) modelChipBody(c *ui.Context, pal *palette, cr credentials.Creden
 	if mark {
 		ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 	} else {
-		ui.Text(c, m.ID).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
+		// The name the model was chosen by, which is what the settings page
+		// lists it under; the catalog's bare id only when there is none.
+		name := credentials.ModelOf(cr)
+		if name == "" {
+			name = m.ID
+		}
+		ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
 		if tag != "" {
 			ui.Text(c, tag).FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
 		}
@@ -1135,8 +1141,12 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 				if len(s.creds) > 1 {
 					ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(4, 8, 2).SingleLine()
 				}
+				// The check is on the model this window asks for, by the
+				// name it was chosen by: the catalog's bare id is not
+				// always the name the service was given.
+				chosen := credentials.ModelOf(m.cur)
 				for _, model := range models {
-					on := !m.follow && cr.ID == m.cur.ID && model == m.model.ID
+					on := !m.follow && m.cur.ID == cr.ID && model == chosen
 					if row(cr.ID, model, on) && !on {
 						m.pick(cr.ID, model)
 					}

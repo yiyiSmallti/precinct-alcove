@@ -1381,6 +1381,18 @@ func (s *Shell) defaultCred() *credentials.Credential {
 	return nil
 }
 
+// runChoice is the service and the model tasks run with here: the default
+// service and the model chosen on it, both empty when there is none. The
+// settings page's 使用中 and the model panel's check read this one place, so
+// the two never name different models.
+func (s *Shell) runChoice() (id, model string) {
+	def := s.defaultCred()
+	if def == nil {
+		return "", ""
+	}
+	return def.ID, credentials.ModelOf(*def)
+}
+
 func providerNamed(name string) (credentials.Provider, bool) {
 	for _, p := range credentials.Providers {
 		if p.Name == name {

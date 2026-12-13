@@ -83,7 +83,14 @@ func demo(t *testing.T, s *Shell) *wsView {
 			{"id":"task","type":"text","label":"派到云端：要完成的任务","placeholder":"例如：把 data/ 下的报表汇总成季度报告"},
 			{"id":"run","type":"button","label":"派到云端","style":"primary"}]}]}`
 	s.Register("@precinct/cloister", sidecar.Contribution{ID: "org", Type: "settings_page", Raw: json.RawMessage(page)})
-	s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
+	// Two services on the personal side, and one model chosen among them:
+	// every screen that names a model reads these, so no two screenshots
+	// can name different ones.
+	s.creds = []credentials.Credential{
+		{ID: "c1", Label: "DeepSeek 个人", Provider: "deepseek-official", Model: "deepseek-v4-pro", Models: []string{"deepseek-v4-flash", "deepseek-v4-pro"}},
+		{ID: "c2", Label: "OpenAI 工作", Provider: "openai", Model: "gpt-6.1-sol", Models: []string{"gpt-6.1-sol", "gpt-5.5", "gpt-5.4-mini"}, Context: map[string]int{"gpt-6.1-sol": 1050000}},
+	}
+	s.settings.DefaultCredential = "c2"
 	s.mu.Lock()
 	w := workspace.Workspace{ID: "w1", Name: "季度报表", Dir: dir, Profile: "ws-w1", Owner: "@precinct/cloister"}
 	s.workspaces = []workspace.Workspace{w, {ID: "w2", Name: "precinct-alcove", Dir: t.TempDir(), Profile: "ws-w2", Owner: "personal"},
