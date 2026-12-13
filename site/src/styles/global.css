@@ -129,8 +129,6 @@ h4 { font-size: 15px; font-weight: 600; line-height: 1.5; }
 .app-tile .mark { --mk-accent: var(--app-accent); }
 .app-tile.sm { width: 32px; height: 32px; border-radius: 9px; }
 .app-tile.sm .mark { width: 22px; height: 22px; }
-.tile { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--pc-well); color: var(--pc-ink); flex: none; }
-.tile .mark { width: 24px; height: 24px; }
 
 .btn.lg { height: 48px; padding: 0 22px; font-size: 15.5px; border-radius: 12px; }
 .btn.lg .ic { width: 17px; height: 17px; }

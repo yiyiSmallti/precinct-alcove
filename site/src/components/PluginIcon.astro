@@ -1,0 +1,42 @@
+---
+import type { Plugin } from '../lib/market';
+interface Props { plugin: Plugin; compact?: boolean }
+const { plugin, compact = false } = Astro.props;
+
+// Share the desktop market's assets and per-plugin accent colors (market_logos.go).
+const logos = import.meta.glob<string>('../../../internal/shell/market-logos/*.png', {
+  eager: true, query: '?url', import: 'default',
+});
+const brand = /^@precinct\/([a-z0-9-]+)-cli$/.exec(plugin.name)?.[1];
+const logo = brand && logos['../../../internal/shell/market-logos/' + brand + '.png'];
+const accents: Record<string, string> = {
+  'm-index': '#1f6e7a',
+  'm-cloister': '#3b5b8c',
+  'm-quire': '#b4691e',
+  'm-muniment': '#6e4b8e',
+  'm-pstack': '#2e7d5b',
+};
+---
+<span class:list={['plugin-icon', { compact, brand: !!logo }]} style={{'--accent': accents[plugin.mark] ?? '#2a7b88'}} aria-hidden="true">
+  {logo ? <img src={logo} alt="" width="32" height="32" /> :
+    <svg class="mark"><use href={'#'+plugin.mark} /></svg>}
+</span>
+
+<style>
+  .plugin-icon {
+    --size: 48px;
+    width:var(--size); height:var(--size); flex:none;
+    display:grid; place-items:center; border-radius:28%;
+    background:color-mix(in srgb, var(--accent) 12%, var(--pc-paper));
+    color:var(--accent);
+  }
+  .compact { --size:38px; }
+  .brand { background:white; box-shadow:inset 0 0 0 1px #10253b12,0 2px 4px #10253b08; }
+  img,.mark { width:68%; height:68%; object-fit:contain; --mk-accent:currentColor; }
+  @media (prefers-color-scheme:dark) {
+    .plugin-icon:not(.brand) {
+      color:color-mix(in srgb,var(--accent) 48%,white);
+      background:color-mix(in srgb,var(--accent) 32%,var(--pc-paper));
+    }
+  }
+</style>
