@@ -521,6 +521,10 @@ func taskTitle(t *taskView) string {
 // a turn stays where it was and the row under the pointer is the task the
 // pointer meant (the board sorts by activity instead).
 func ordered(v *wsView) []*taskView {
+	return orderedByRank(v, nil)
+}
+
+func orderedByRank(v *wsView, rank map[*taskView]int) []*taskView {
 	out := make([]*taskView, 0, len(v.tasks))
 	for _, t := range v.tasks {
 		out = append(out, t)
@@ -529,6 +533,9 @@ func ordered(v *wsView) []*taskView {
 		a, b := out[i].meta, out[j].meta
 		if a.Pinned != b.Pinned {
 			return a.Pinned
+		}
+		if rank != nil && rank[out[i]] != rank[out[j]] {
+			return rank[out[i]] < rank[out[j]]
 		}
 		if !a.CreatedAt.Equal(b.CreatedAt) {
 			return a.CreatedAt.After(b.CreatedAt)

@@ -83,14 +83,14 @@ func (s *Shell) pageView() *wsView {
 }
 
 // stepTask opens the task before (d < 0) or after the one shown in its
-// workspace's list, most recent first; from the new-task page, the first
+// workspace's sidebar order; from the new-task page, the first
 // or the last.
 func (s *Shell) stepTask(d int) {
 	v := s.pageView()
 	if v == nil {
 		return
 	}
-	list := ordered(v)
+	list := s.sidebarTasks(v)
 	if len(list) == 0 {
 		return
 	}
