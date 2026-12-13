@@ -1,0 +1,79 @@
+  <dialog aria-labelledby="shot-name">
+    <div class="viewer-head"><b id="shot-name"></b><button type="button" id="magnify">放大</button><button type="button" id="close">关闭</button></div>
+    <div id="picture"></div>
+    <div class="viewer-nav"><button type="button" id="prev">← 上一张</button><output></output><button type="button" id="next">下一张 →</button></div>
+  </dialog>
+
+<script>
+  const manual = document.querySelector<HTMLElement>('[data-manual]')!;
+  const viewer = document.querySelector<HTMLDialogElement>('dialog[aria-labelledby="shot-name"]')!;
+  const picture = viewer.querySelector('#picture')!;
+  const previous = viewer.querySelector<HTMLButtonElement>('#prev')!;
+  const next = viewer.querySelector<HTMLButtonElement>('#next')!;
+  const magnify = viewer.querySelector<HTMLButtonElement>('#magnify')!;
+  function zoom(active: boolean) {
+    picture.classList.toggle('magnified', active);
+    magnify.textContent = active ? '适应窗口' : '放大';
+    if (active) {
+      const mark = picture.querySelector<HTMLElement>('.pin:not([hidden])')!;
+      picture.scrollLeft = mark.offsetLeft + (mark.offsetWidth-picture.clientWidth)/2;
+      picture.scrollTop = mark.offsetTop + (mark.offsetHeight-picture.clientHeight)/2;
+    }
+  }
+  magnify.onclick = () => zoom(!picture.classList.contains('magnified'));
+  let gallery: HTMLElement[] = [];
+  let current = 0;
+  function show(index: number) {
+    if (!gallery[index]) return;
+    current = index;
+    const source = gallery[index];
+    const row = source.closest('.group')!;
+    viewer.querySelector('#shot-name')!.textContent = row.querySelector('h3')!.textContent;
+    const copy = source.cloneNode(true) as HTMLElement;
+    copy.querySelector('img')!.loading = 'eager';
+    const enlarge = copy.querySelector<HTMLAnchorElement>('.enlarge')!;
+    enlarge.setAttribute('aria-label','收起截图');
+    copy.onclick = event => {
+      if (enlarge.contains(event.target as Node)) event.preventDefault();
+      viewer.close();
+    };
+    picture.replaceChildren(copy);
+    zoom(false);
+    viewer.querySelector('output')!.textContent = (current+1)+' / '+gallery.length;
+    previous.disabled = current===0;
+    next.disabled = current===gallery.length-1;
+  }
+  manual.addEventListener('click', event => {
+    const anchor = (event.target as Element).closest<HTMLAnchorElement>('.enlarge');
+    if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    gallery = [...manual.querySelectorAll<HTMLElement>('.group:not([hidden]) .shot')];
+    show(gallery.indexOf(anchor.closest<HTMLElement>('.shot')!));
+    viewer.showModal();
+  });
+  previous.onclick = () => show(current-1);
+  next.onclick = () => show(current+1);
+  viewer.querySelector<HTMLButtonElement>('#close')!.onclick = () => viewer.close();
+  viewer.addEventListener('keydown',event=>{
+    if (event.key==='ArrowLeft') show(current-1);
+    if (event.key==='ArrowRight') show(current+1);
+  });
+  viewer.addEventListener('click',event=>{
+    if (event.target===viewer) viewer.close();
+  });
+</script>
+
+<style>
+  button { border:0; color:var(--pc-accent); cursor:pointer; }
+  dialog { padding:14px; color:var(--pc-ink); background:var(--pc-paper); border:0; border-radius:14px; width:min(96vw, 1320px, (100dvh - 160px)*16/9); max-width:98vw; min-width:min(95vw,400px); max-height:96dvh; }
+  dialog::backdrop { background:#06182bd1; }
+  :global(body:has(dialog[open])) { overflow:hidden; }
+  .viewer-head,.viewer-nav { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:14px; }
+  #shot-name { margin-right:auto; }
+  #picture { overflow:auto; aspect-ratio:16/9; border-radius:9px; }
+  #picture.magnified :global(.shot) { width:200%; }
+  .viewer-head { padding-bottom:10px; }
+  .viewer-nav { padding-top:10px; }
+  dialog button { flex:none; padding:8px; background:var(--pc-well); border-radius:7px; font-size:14px; }
+  dialog button:disabled { opacity:.45; cursor:default; }
+</style>
