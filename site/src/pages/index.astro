@@ -1,167 +1,190 @@
 ---
-import { Image } from 'astro:assets';
 import Base from '../layouts/Base.astro';
-import avatar from '../assets/index-avatar.png';
-import { latestRelease, formatDate } from '../lib/release';
+import Workflow from '../components/Workflow.astro';
+import { latestRelease } from '../lib/release';
 import { market } from '../lib/market';
+import landscape from '../assets/arcade.webp';
+import arch from '../assets/alcove-index.webp';
+import cloud from '../assets/cloud.webp';
 
 const release = await latestRelease();
 const { plugins } = await market();
-
-// 首页只挑几个有代表性的；下架了的自然不显示，全部列表在 /plugins/。
-const featuredNames = ['@precinct/daily', '@precinct/github-cli', '@precinct/feishu-cli', '@precinct/wecom-cli', '@precinct/quire', '@precinct/muniment'];
-const featured = featuredNames.flatMap((n) => plugins.filter((p) => p.name === n));
-
-const flow = [
-  { title: '开一个任务', text: '在任务面板里写下要做的事，选一个执行者：Index、Codex、Claude Code、Pi 或 dsh。' },
-  { title: '给它单独的 worktree', text: '需要时，Alcove 为任务建一个独立的 git worktree。几个任务同时跑，互不碰对方的文件。' },
-  { title: '越界先问你', text: '执行者在工作区里可以读写、跑命令；要碰工作区以外的东西，会停下来进审批收件箱，等你确认。' },
-  { title: '看过改动再合并', text: '做完后点「查看改动」看 diff，满意就「合并到工作区」，不要就丢掉。' },
+const featured = ['github-cli', 'feishu-cli', 'quire'].flatMap(id => plugins.filter(p => p.name === '@precinct/' + id));
+const agents = [
+  ['Index', '内置助手', '读取项目、运行命令，也能把复杂任务拆给子代理。配合日常助手插件，还能设置提醒、记录偏好。', '把本周会议记录整理成待办，标出负责人和截止日期。'],
+  ['Codex', '预装插件', '使用 Alcove 下载的指定版本，或选择本机已经安装的 Codex 命令。', '给搜索框增加快捷键，并跑一遍相关测试。'],
+  ['Pi', '预装插件', '可以使用指定版本或本机命令，配合已连接的模型处理项目文件。', '看看哪些文档还在引用旧的安装路径。'],
+  ['dsh', '预装插件', '使用 DeepSeek Harness，之前交给 dsh 的任务也可以继续处理。', '接着上次的任务，整理剩余的测试失败项。'],
+  ['Claude Code', '另行安装', '安装对应的运行时插件，在设置中确认执行者就绪后，就可以在新任务里选择。', '阅读这次的改动，列出发布前需要复查的地方。'],
 ];
-
-const runtimes = [
-  { name: 'Index', source: '内置', text: '随安装包，装好就能用。' },
-  { name: 'Codex', source: '预装插件', text: '用 Alcove 下载的锁定版本，或你电脑上已装的 codex。' },
-  { name: 'Pi', source: '预装插件', text: '同样可选锁定版本或本机命令。' },
-  { name: 'dsh', source: '预装插件', text: 'DeepSeek Harness。用过 dsh 的旧任务可以接着做。' },
-  { name: 'Claude Code', source: '另外安装', text: '需要单独安装这个运行时插件。' },
-];
-
-const local = [
-  { icon: 'i-globe', title: '不依赖服务端', text: '对话、任务和工作区都在你的电脑上。模型请求直接发给你配置的端点，不经过我们。' },
-  { icon: 'i-key', title: '凭据进钥匙串', text: 'API Key 存在系统钥匙串里，由 Alcove 在启动运行时的时候交给它。' },
-  { icon: 'i-seal', title: '插件带签名', text: '插件包和市场索引都有 Ed25519 签名。Alcove 自己校验，对不上就不装。' },
-  { icon: 'i-reload', title: '更新也校验', text: '自动更新校验签名后再替换，多数时候只下载增量包。' },
+const privacy = [
+  ['i-key','个人凭据留在本机','个人模型的 API 密钥保存在系统钥匙串里。'],
+  ['i-inbox','每个任务单独授权','从只读到工作区内放行，你可以按任务选择权限。'],
+  ['i-seal','插件与更新校验','Alcove 会校验插件包、市场索引和自动更新的签名。'],
 ];
 ---
-<Base description="Alcove 是每个人的 agent 工位：在本机拉起和照看 Index、Codex、Claude Code 等 agent，每个任务一个 git worktree，看过改动再合并。不依赖服务端。">
-  <section class="hero" slot="hero" aria-labelledby="hero-title">
-    <div class="hero-copy">
-      <h1 id="hero-title">每个人的<br />agent 工位</h1>
-      <p class="thesis">Alcove（壁龛）是一个桌面客户端。它在你的电脑上拉起和照看 Index、Codex、Claude Code 这些 agent：每个任务可以有自己的 git worktree，越界的操作先问你，看过改动再合并。它不依赖任何服务端，模型直接连你配置的端点。</p>
+<Base current="home" description="Alcove 是你的桌面 AI 工作台。在一个地方调度 Index、Codex、Claude Code 等助手，管理任务、审核改动，也可以通过连廊把任务派到云端。">
+  <section slot="hero" class="hero">
+    <img class="landscape" src={landscape.src} width={landscape.width} height={landscape.height} fetchpriority="high" alt="" />
+    <div class="wrap">
+      <h1>你的 AI 助手，<br />同一个<em>工作台</em>。</h1>
+      <p>在 Alcove 里，和 Index、Codex 一起写代码、<br class="wide"/>整理文档，随时查看进度，决定哪些改动要保留。</p>
       <div class="hero-actions">
-        <a class="btn primary lg" href="/download/"><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>下载 Alcove</a>
-        <a class="btn quiet lg" href="/plugins/">看看插件<svg class="ic" aria-hidden="true"><use href="#i-next" /></svg></a>
+        <a class="btn primary lg" href="/download/"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg>下载 Alcove</a>
+        <a class="tour" href="#demo">查看演示 <span>↓</span></a>
       </div>
-      <p class="hero-meta">版本 {release.version}，{formatDate(release.publishedAt)}发布。macOS 13 起，Windows 10 起，MIT 开源。</p>
-    </div>
-
-    <!-- 壁龛：一个任务从开始到合并的样子。页面打开时按顺序演示一次，减少动态时直接显示最后的样子。 -->
-    <figure class="niche" aria-label="示意：一个任务在 Alcove 里从开始到合并">
-      <span class="niche-lamp" aria-hidden="true"></span>
-      <div class="task">
-        <div class="task-head">
-          <span class="task-title">给登录页加上「记住我」</span>
-          <span class="runner">Codex</span>
-        </div>
-        <p class="task-tree"><svg class="ic" aria-hidden="true"><use href="#i-folder" /></svg>worktree <span>alcove/remember-me</span></p>
-        <ol class="log" aria-hidden="true">
-          <li style="--d: 0.5s">读取 src/pages/login.tsx</li>
-          <li style="--d: 0.9s">修改 3 个文件</li>
-          <li style="--d: 1.3s">npm test <b>通过</b></li>
-        </ol>
-      </div>
-      <div class="ask" style="--d: 1.9s">
-        <p><svg class="ic" aria-hidden="true"><use href="#i-alert" /></svg>要写入工作区以外的 <span>~/.npmrc</span>，等你确认</p>
-        <div class="ask-actions"><span class="fake-btn">拒绝</span><span class="fake-btn on">允许一次</span></div>
-      </div>
-      <div class="diff" style="--d: 2.6s">
-        <span><b class="add">+42</b> <b class="del">−7</b> 3 个文件</span>
-        <span class="fake-btn accent"><svg class="ic" aria-hidden="true"><use href="#i-check" /></svg>合并到工作区</span>
-      </div>
-    </figure>
-  </section>
-
-  <section class="room" aria-labelledby="flow-title">
-    <div class="room-head">
-      <h2 id="flow-title">一个任务是怎么做完的</h2>
-      <p class="lead">Alcove 管的是 agent 在哪里干活、守什么规矩；活由你选的执行者来干。</p>
-    </div>
-    <ol class="track">
-      {flow.map((s, i) => (
-        <li>
-          <span class="step-no" aria-hidden="true">{i + 1}</span>
-          <h3>{s.title}</h3>
-          <p>{s.text}</p>
-        </li>
-      ))}
-    </ol>
-  </section>
-
-  <section class="her" aria-labelledby="index-title">
-    <div class="portrait">
-      <Image src={avatar} alt="Index 的头像" width={320} height={320} class="portrait-img" />
-    </div>
-    <div class="her-text">
-      <h2 id="index-title">Index 是她</h2>
-      <div class="prose">
-        <p>Index 是 Alcove 内置的 agent，跑在安装包自带的 Node 上。装好 Alcove 就能用，不用另装别的。</p>
-        <p>她能读写工作区、跑命令；事情大一点，她会开子代理分头去查，查完再汇总给你。配好联网搜索，她也会上网找资料。装上 daily 插件，她就成了你的日常助手：记得你的工作偏好，到点提醒你，替你收信。</p>
-      </div>
-      <dl class="traits">
-        <div><dt>先问再动</dt><dd>工作区以外的写入和命令，她会先停下来等你确认。</dd></div>
-        <div><dt>用你的模型</dt><dd>她走你在 Alcove 里配置的 API，凭据只存在你的系统钥匙串里。</dd></div>
-        <div><dt>会用你的工具</dt><dd>装上 CLI 插件，她能用 GitHub、GitLab、飞书、企业微信、钉钉和腾讯会议的官方命令行。</dd></div>
-        <div><dt>停得下来</dt><dd>你随时可以停掉一个任务，她和她开的子代理会一起停，等着的审批也一并撤回。</dd></div>
-      </dl>
+      <a class="version" href={release.pageUrl}>v{release.version}　·　macOS 13+ / Windows 10+</a>
     </div>
   </section>
-
-  <section class="room split" aria-labelledby="runtimes-title">
-    <div class="room-head">
-      <h2 id="runtimes-title">也能请别的 agent 来干</h2>
-      <p class="lead">Index 之外的执行者都是运行时插件。每个运行时按锁定的版本下载并校验，也可以改用你电脑上已经装好的命令。</p>
+  <Workflow />
+  <section id="agents" class="duo agents">
+    <div class="introduce">
+      <img src={arch.src} width={arch.width} height={arch.height} loading="lazy" alt="拱门里微笑的 Index" />
+      <div><h2>和 Index<br/>一起工作</h2>
+        <p>从内置助手开始，也可以为每项任务选择合适的执行者。到「设置 → 执行者」管理版本和默认选项。</p></div>
     </div>
-    <ul class="roster">
-      {runtimes.map((r) => (
-        <li>
-          <span class="roster-name">{r.name}</span>
-          <span class="roster-src">{r.source}</span>
-          <span class="roster-text">{r.text}</span>
-        </li>
-      ))}
-    </ul>
-  </section>
-
-  <section class="room" aria-labelledby="local-title">
-    <div class="room-head">
-      <h2 id="local-title">东西留在你这里</h2>
-    </div>
-    <ul class="rules">
-      {local.map((r) => (
-        <li>
-          <svg class="ic" aria-hidden="true"><use href={`#${r.icon}`} /></svg>
-          <div><h3>{r.title}</h3><p>{r.text}</p></div>
-        </li>
-      ))}
-    </ul>
-  </section>
-
-  <section class="room" aria-labelledby="plugins-title">
-    <div class="room-head row">
-      <div>
-        <h2 id="plugins-title">插件</h2>
-        <p class="lead">日常助手、办公工具、文档引擎都是插件，在 Alcove 的插件市场里安装。市场现在有 {plugins.length} 个插件，都是第一方插件。</p>
-      </div>
-      <a class="more" href="/plugins/">看全部 {plugins.length} 个插件<svg class="ic" aria-hidden="true"><use href="#i-next" /></svg></a>
-    </div>
-    <div class="cards">
-      {featured.map((p) => (
-        <article class="pcard">
-          <div class="pcard-head">
-            <span class="tile"><svg class="mark" aria-hidden="true"><use href={`#${p.mark}`} /></svg></span>
-            <div><h3>{p.title}</h3><span class="pkg">{p.name}</span></div>
-          </div>
-          <p>{p.summary}</p>
-        </article>
+    <div class="agents-list">
+      {agents.map(([name,source,detail,example],i) => (
+        <details name="agents" open={i === 0}>
+          <summary><strong>{name}</strong><span>{source}</span></summary>
+          <p>{detail}</p><blockquote>{example}</blockquote>
+        </details>
       ))}
     </div>
   </section>
-
-  <section class="doorway" aria-labelledby="cta-title">
-    <span class="app-tile md"><svg class="mark" aria-hidden="true"><use href="#m-alcove" /></svg></span>
-    <h2 id="cta-title">下载 Alcove {release.version}</h2>
-    <p>支持 macOS 13 或更新（Apple 芯片和 Intel），以及 Windows 10 或更新（x64）。</p>
-    <a class="btn primary lg" href="/download/"><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>去下载</a>
+  <section class="cloud">
+    <img src={cloud.src} width={cloud.width} height={cloud.height} alt="" loading="lazy"/>
+    <div><h2>把工作带到云端</h2>
+      <p>通过连廊加入组织，把任务从本机派到云端。沿用你选的模型、思考强度和运行时，在 Index 收到结果。</p>
+      <a class="more" href="/docs/">阅读组织工作区指南 <svg class="ic" aria-hidden="true"><use href="#i-next"/></svg></a>
+    </div>
+  </section>
+  <div class="duo extras">
+    <section>
+      <h2>隐私与权限</h2>
+      <p>个人工作区在本机运行，模型请求直连你配置的服务。组织工作区按组织策略同步和调用模型。</p>
+      <ul>{privacy.map(([icon,title,text]) => <li><svg class="ic" aria-hidden="true"><use href={'#'+icon}/></svg><div><h3>{title}</h3><p>{text}</p></div></li>)}</ul>
+      <a class="more" href="/code-signing-policy/#privacy-title">查看隐私政策 →</a>
+    </section>
+    <section>
+      <h2>插件目录</h2><p>连接日常使用的工具，在 Alcove 里处理项目和文件。</p>
+      {featured.map(p => <a class="featured" href={'/plugins/#'+p.name.split('/')[1]}>
+        <svg class="mark" aria-hidden="true"><use href={'#'+p.mark}/></svg>
+        <div><h3>{p.title}</h3><p>{p.summary}</p></div>
+        <svg class="ic" aria-hidden="true"><use href="#i-next"/></svg></a>)}
+      <a class="more" href="/plugins/">浏览全部 {plugins.length} 个插件 →</a>
+    </section>
+  </div>
+  <section class="end"><h2>开始使用 Alcove</h2>
+    <p>支持 macOS 13 及以上版本和 Windows 10 及以上版本（x64）。</p>
+    <div class="hero-actions">
+      <a class="btn primary lg" href="/download/"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg>下载 Alcove</a>
+      <a class="btn lg" href="/docs/">使用指南 →</a>
+    </div>
   </section>
 </Base>
+
+<style>
+  :global(.landing .sheet) { gap:0; padding-block:0; }
+  :global(.landing .top) { background:rgba(255,245,230,.88); color:#10253b; --pc-ink:#10253b; --pc-accent:#1f5785; --navy:#112e48; --on-navy:white; --pc-line-strong:#cebfa9; }
+  .hero { position:relative; isolation:isolate; color:#151f29; background:#fff0da; overflow:hidden; }
+  .landscape { position:absolute; inset:0; z-index:-1; width:100%; height:100%; }
+  .hero .wrap { min-height:clamp(530px,46vw,790px); display:flex; flex-direction:column; justify-content:center; align-items:flex-start; padding-block:64px; }
+  h1 { font-size:clamp(48px,5vw,80px); line-height:1.35; letter-spacing:.035em; }
+  em { color:#144e7b; font-style:normal; }
+  .hero p { margin:18px 0 34px; font-size:clamp(16px,1.36vw,21px); line-height:1.88; font-weight:500; }
+  .hero-actions { gap:30px; }
+  .hero .primary { --navy:#112e48; --on-navy:white; padding:0 28px; font-size:17px; height:52px; }
+  .tour,.version { text-decoration:none; color:inherit; }
+  .tour { font:600 17px var(--pc-font-title); }
+  .tour span { margin-left:4px; }
+  .version { font:13px var(--pc-font-mono); margin-top:18px; }
+  .hero a:not(.btn):hover { text-decoration:underline; }
+  .duo { display:grid; grid-template-columns:1fr 1.07fr; padding:76px 0; border-top:1px solid var(--pc-line-strong); }
+  .duo> :first-child { padding-right:clamp(28px,4vw,62px); }
+  .duo> :last-child { border-left:1px solid var(--pc-line); padding-left:clamp(28px,4vw,62px); }
+  .introduce { display:grid; grid-template-columns:46% 1fr; gap:22px; align-items:center; }
+  .introduce img { width:100%; height:auto; }
+  h2 { font-size:clamp(30px,3vw,43px); }
+  .duo p,.end p,.agents-list blockquote { font-size:16px; color:var(--pc-ink-2); margin-top:14px; line-height:1.9; }
+  details,.featured { border:1px solid var(--pc-line-strong); border-radius:10px; padding:0 20px; }
+  details + details,.featured { margin-top:10px; }
+  summary { display:flex; align-items:center; justify-content:space-between; cursor:pointer; gap:8px; padding:11px 0; }
+  summary::-webkit-details-marker { display:none; }
+  summary::after { content:'+'; font-size:22px; line-height:1; }
+  details[open] summary::after { content:'−'; }
+  summary strong { font:600 22px var(--pc-font-latin); }
+  summary span { margin-left:auto; margin-right:12px; color:var(--pc-ink-2); font-size:13px; }
+  details p { margin:0!important; }
+  .agents-list blockquote { background:var(--pc-well); padding:9px 14px; margin:12px 0 18px; font-size:14px; border-left:2px solid var(--pc-accent); }
+  .cloud { position:relative; isolation:isolate; overflow:hidden; border-radius:16px; color:#0d2b46; background:#e3effe; margin-bottom:66px; }
+  .cloud img { position:absolute; bottom:0; right:0; z-index:-1; height:100%; width:100%; }
+  .cloud div { width:50%; padding:clamp(26px,4vw,58px); }
+  .cloud p { font-size:17px; margin:14px 0 20px; }
+  .cloud a { color:#104471; }
+  .extras h2 { font-size:32px; }
+  .extras section>p { margin-bottom:22px; }
+  .extras li,.featured { display:flex; gap:18px; align-items:center; padding:13px 16px; }
+  .extras li { padding-inline:0; }
+  .extras li p,.featured p { margin:3px 0 0; font-size:14px; }
+  .extras .mark,.extras li .ic { width:28px; height:28px; flex:none; }
+  .featured { text-decoration:none; color:inherit; }
+  .featured .ic { margin-left:auto; }
+  .featured:hover,summary:hover { color:var(--pc-accent); }
+  .featured:hover { background:var(--pc-well); }
+  .extras .more { margin-top:20px; }
+  .end { text-align:center; border-top:1px solid var(--pc-line-strong); padding:64px 0; }
+  .end .hero-actions { margin-top:26px; justify-content:center; gap:14px; }
+  @media(min-width:1600px){
+    .hero .wrap { width:88%; max-width:1580px; }
+  }
+  @media(min-width:701px) and (max-width:1279px){
+    .landscape {
+      object-fit:cover;
+      object-position:54% center;
+      mask-image:linear-gradient(80deg, #0003 28%, #0004 43%, #000 58%);
+    }
+  }
+  @media(min-width:1760px){
+    .landscape { object-fit:cover; object-position:center 34%; }
+  }
+  @media(max-width:1050px){
+    .hero .wrap { min-height:470px; }
+    .hero p { max-width:23em; }
+    .wide { display:none; }
+    .introduce { gap:12px; grid-template-columns:42% 1fr; }
+    .duo> :first-child { padding-right:24px; }
+    .duo> :last-child { padding-left:24px; }
+    .cloud div { width:56%; }
+  }
+  @media(max-width:840px){
+    .duo { grid-template-columns:1fr; gap:28px; padding-block:44px; }
+    .duo> :first-child,.duo> :last-child { padding:0; border:none; }
+    .introduce { grid-template-columns:30% 1fr; gap:18px; }
+    .introduce h2 br { display:none; }
+    .hero p { max-width:42vw; }
+    .hero h1 { font-size:5.7vw; }
+    .hero-actions { gap:16px; }
+    .cloud { margin-bottom:44px; }
+  }
+  @media(max-width:700px){
+    .hero { display:flex; flex-direction:column-reverse; background:#fff0dd; }
+    .hero .wrap { min-height:0; padding:38px 0 0; }
+    .landscape { position:relative; width:145%; max-width:none; height:auto; margin-left:-45%; margin-top:-4px; mask-image:linear-gradient(transparent,#000 22%); }
+    .hero h1 { font-size:clamp(36px,10.4vw,52px); }
+    .hero p { max-width:26em; margin:14px 0 22px; line-height:1.75; }
+    .hero .primary { height:46px; font-size:15px; padding:0 18px; }
+    .tour { font-size:15px; }
+    .version { font-size:12px; margin-top:13px; }
+    .cloud div { width:auto; padding:24px 24px 0; }
+    .cloud img { width:150%; height:auto; max-width:none; position:relative; margin-left:-50%; mask-image:linear-gradient(transparent,#000 22%); }
+    .cloud { display:flex; flex-direction:column-reverse; }
+    .cloud p,.duo p { font-size:15px; }
+    .introduce h2 { font-size:25px; }
+    .introduce h2 br { display:block; }
+    summary strong { font-size:19px; }
+    .end .btn { font-size:14px; height:42px; padding:0 12px; }
+    .end { padding-block:42px; }
+    .extras li,.featured { gap:12px; }
+  }
+</style>
