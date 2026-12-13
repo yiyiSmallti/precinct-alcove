@@ -506,6 +506,16 @@ func TestScreens(t *testing.T) {
 		s.loadContacts()
 		s.mu.Unlock()
 		until(t, tt, s, func() bool { return len(s.otherContacts()) >= 2 && !s.bots.loading })
+		// One executor this device has (Codex) and one it has not (Claude
+		// Code): the panel shows a tick, and says what is missing and how to
+		// get it, on the card that asks for it.
+		s.mu.Lock()
+		s.availRuntimes = []alrt.ProviderInfo{
+			{Kind: alrt.KindIndex, Title: "Index", Builtin: true, Ready: true},
+			{Kind: "codex", Title: "Codex", Ready: true},
+		}
+		s.loadContacts()
+		s.mu.Unlock()
 		s.mu.Lock()
 		for _, ct := range s.bots.contacts {
 			if ct.ID == "code" {
