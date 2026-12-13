@@ -1083,9 +1083,7 @@ type modelMenu struct {
 // modelPanel draws m: the choices, then the effort, then the way to settings.
 func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 	t := c.Theme()
-	heading := func(text string) {
-		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(4, 8, 2)
-	}
+	heading := func(text string) { panelHeading(c, pal, text) }
 	rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4) }
 	row := func(id, model string, on bool) bool {
 		as := credentials.Credential{}
@@ -1150,7 +1148,7 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 	cur := indexOf(stops, s.runEffort(m.cur.ID, m.model))
 	ui.Column(c).Padding(2, 8, 4).Gap(4).Children(func() {
 		if len(m.model.Efforts) == 0 {
-			ui.Text(c, "思考强度").FontSize(12.5).FontWeight(600)
+			panelHeading(c, pal, "思考强度")
 			ui.Text(c, "这个模型不能调思考强度，按服务商默认运行。").FontSize(12).TextColor(pal.subtle)
 			return
 		}
@@ -1163,8 +1161,8 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 		rule()
 		ui.Column(c).Padding(2, 8, 4).Gap(8).Children(func() {
 			cp := s.settings.Compaction
+			panelHeading(c, pal, "上下文")
 			ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
-				ui.Text(c, "上下文").FontSize(12.5).FontWeight(600).Grow(1)
 				ui.Text(c, tokens(m.used)+" /").FontSize(12).TextColor(t.TextMuted)
 				// The size itself is a menu of the sizes the model takes.
 				sizes, cur := app.ContextSizes(m.cur, m.model)

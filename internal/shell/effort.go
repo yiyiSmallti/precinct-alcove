@@ -172,7 +172,7 @@ func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur in
 	named := style != "embers"
 	var name ui.Element
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, "思考强度").FontSize(12.5).FontWeight(600).Grow(1)
+		ui.Text(c, "思考强度").FontSize(11).FontWeight(600).TextColor(pal.subtle).Grow(1)
 		if named {
 			// Filled in below, once the control tells what the pointer is
 			// over in this frame.
