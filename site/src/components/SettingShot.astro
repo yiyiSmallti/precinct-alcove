@@ -1,0 +1,22 @@
+---
+import type { ImageMetadata } from 'astro';
+import { shots } from '../lib/settingsShots';
+const { id, label } = Astro.props;
+const images = import.meta.glob<{ default: ImageMetadata }>('../assets/manual/*.webp', { eager: true });
+const [name, left, top, width, height] = shots[id];
+const image = images['../assets/manual/'+name+'.webp'].default;
+if (image.width*9 !== image.height*16 || left+width>100 || top+height>100) {
+  throw new Error('Invalid screenshot for '+id);
+}
+---
+<a class="shot" href={image.src} aria-label={'放大查看「'+label+'」截图'}>
+  <img loading="lazy" decoding="async" src={image.src} alt={'Alcove 客户端 · '+label} width={image.width} height={image.height} />
+  <i aria-hidden="true" style={`left:${left}%;top:${top}%;width:${width}%;height:${height}%`}></i>
+</a>
+<style>
+  .shot { display:block; position:relative; aspect-ratio:16/9; width:100%; cursor:zoom-in; box-shadow:0 0 0 1px var(--pc-line-strong),0 4px 12px #17233709; border-radius:9px; overflow:hidden; background:#f4f6f7; }
+  .shot:hover { box-shadow:0 0 0 2px var(--pc-accent); }
+  img { display:block; width:100%; height:auto; }
+  i { position:absolute; outline:2px solid #1269b8; border-radius:4px; background:#2e94ec09; box-shadow:0 0 0 150vmax #182f4614; pointer-events:none; }
+  :global(dialog) .shot { cursor:zoom-out; }
+</style>

@@ -1,4 +1,5 @@
 ---
+import SettingShot from '../../components/SettingShot.astro';
 import Base from '../../layouts/Base.astro';
 import { settings } from '../../lib/settings';
 const ids = settings.flatMap(g => [g.id, ...g.sections.flatMap(([,rows])=>rows.map(([id])=>id))]);
@@ -22,6 +23,7 @@ const total = ids.length - settings.length;
         <p>Alcove　/　桌面端文档</p>
         <h1>设置与配置手册</h1>
         <p>前六章对应客户端左下角的「设置」。任务、自动化和插件各有自己的配置入口，后四章按侧栏位置查找。部分选项需要安装插件、加入组织或取得相应权限才会出现。</p>
+        <p class="hint">截图来自 Alcove 桌面端，使用示例数据。蓝框标出操作位置，点击图片可放大查看。</p>
         <div class="quick">
           <a href="#provider">接入模型</a>
           <a href="#permissions">调整权限</a>
@@ -37,7 +39,7 @@ const total = ids.length - settings.length;
           <dl>
             {rows.map(([key,label,body])=><div class="row" id={key}>
               <dt><a href={'#'+key}>{label}</a></dt>
-              <dd>{body}</dd>
+              <dd><p>{body}</p><SettingShot id={key} label={label} /></dd>
             </div>)}
           </dl>
         </div>)}
@@ -45,6 +47,11 @@ const total = ids.length - settings.length;
       <footer><a href="#main">回到顶部 ↑</a><a href="/docs/#run">试跑一次云任务 →</a></footer>
     </article>
   </div>
+  <dialog aria-labelledby="shot-name">
+    <div class="viewer-head"><b id="shot-name"></b><button type="button" id="magnify">放大</button><button type="button" id="close">关闭</button></div>
+    <div id="picture"></div>
+    <div class="viewer-nav"><button type="button" id="prev">← 上一项</button><output></output><button type="button" id="next">下一项 →</button></div>
+  </dialog>
 </Base>
 
 <script>
@@ -95,6 +102,58 @@ const total = ids.length - settings.length;
   for (const link of manual.querySelectorAll('.quick a')) link.addEventListener('click',clear);
   filter();
   reveal();
+
+  const viewer = document.querySelector('dialog')!;
+  const picture = viewer.querySelector('#picture')!;
+  const previous = viewer.querySelector<HTMLButtonElement>('#prev')!;
+  const next = viewer.querySelector<HTMLButtonElement>('#next')!;
+  const magnify = viewer.querySelector<HTMLButtonElement>('#magnify')!;
+  function zoom(active: boolean) {
+    picture.classList.toggle('magnified', active);
+    magnify.textContent = active ? '适应窗口' : '放大';
+    if (active) {
+      const mark = picture.querySelector('i')!;
+      picture.scrollLeft = mark.offsetLeft + (mark.offsetWidth-picture.clientWidth)/2;
+      picture.scrollTop = mark.offsetTop + (mark.offsetHeight-picture.clientHeight)/2;
+    }
+  }
+  magnify.onclick = () => zoom(!picture.classList.contains('magnified'));
+  let gallery: HTMLAnchorElement[] = [];
+  let current = 0;
+  function show(index: number) {
+    if (!gallery[index]) return;
+    current = index;
+    const source = gallery[index];
+    const row = source.closest('.row')!;
+    viewer.querySelector('#shot-name')!.textContent = row.querySelector('dt')!.textContent;
+    const copy = source.cloneNode(true) as HTMLAnchorElement;
+    copy.querySelector('img')!.loading = 'eager';
+    copy.setAttribute('aria-label','收起截图');
+    copy.onclick = event => { event.preventDefault(); viewer.close(); };
+    picture.replaceChildren(copy);
+    zoom(false);
+    viewer.querySelector('output')!.textContent = (current+1)+' / '+gallery.length;
+    previous.disabled = current===0;
+    next.disabled = current===gallery.length-1;
+  }
+  manual.addEventListener('click', event => {
+    const anchor = (event.target as Element).closest<HTMLAnchorElement>('.shot');
+    if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    gallery = [...manual.querySelectorAll<HTMLAnchorElement>('.row:not([hidden]) .shot')];
+    show(gallery.indexOf(anchor));
+    viewer.showModal();
+  });
+  previous.onclick = () => show(current-1);
+  next.onclick = () => show(current+1);
+  viewer.querySelector<HTMLButtonElement>('#close')!.onclick = () => viewer.close();
+  viewer.addEventListener('keydown',event=>{
+    if (event.key==='ArrowLeft') show(current-1);
+    if (event.key==='ArrowRight') show(current+1);
+  });
+  viewer.addEventListener('click',event=>{
+    if (event.target===viewer) viewer.close();
+  });
 </script>
 
 <style>
@@ -121,20 +180,36 @@ const total = ids.length - settings.length;
   h2 a,dt a { color:inherit; }
   article a:hover { color:var(--pc-accent); text-decoration:underline; }
   h3 { margin:28px 0 6px; color:var(--pc-accent); }
-  .row { display:grid; grid-template-columns:27% 1fr; gap:20px; padding-block:18px; font-size:15px; scroll-margin-top:14px; }
+  .row { padding-block:26px; font-size:15px; scroll-margin-top:14px; }
   .row+.row { border-top:1px solid var(--pc-line); }
   .row:target { background:var(--pc-accent-wash); box-shadow:0 0 0 8px var(--pc-accent-wash); border-radius:6px; }
-  dt { font-weight:600; }
+  dt { font-size:17px; font-weight:600; margin-bottom:10px; }
   dt a:hover,dt a:focus-visible { text-decoration:underline; }
-  #membership dd,#private dd { border-left:3px solid var(--pc-wait); padding-left:14px; }
-  dd { margin:0; }
+  #membership dd p,#private dd p { border-left:3px solid var(--pc-wait); padding-left:14px; }
+  dd { display:grid; grid-template-columns:1fr 47%; gap:24px; align-items:start; margin:0; }
+  .hint { margin-top:12px; font-size:14px; }
+  dialog { padding:14px; color:var(--pc-ink); background:var(--pc-paper); border:0; border-radius:14px; width:min(96vw, 1320px, (100dvh - 160px)*16/9); max-width:98vw; min-width:min(95vw,400px); max-height:96dvh; }
+  dialog::backdrop { background:#06182bd1; }
+  :global(body:has(dialog[open])) { overflow:hidden; }
+  .viewer-head,.viewer-nav { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:14px; }
+  #shot-name { margin-right:auto; }
+  #picture { overflow:auto; aspect-ratio:16/9; border-radius:9px; }
+  #picture.magnified :global(.shot) { width:200%; }
+  .viewer-head { padding-bottom:10px; }
+  .viewer-nav { padding-top:10px; }
+  dialog button { flex:none; padding:8px; background:var(--pc-well); border-radius:7px; font-size:14px; }
+  dialog button:disabled { opacity:.45; cursor:default; }
+  @media(max-width:640px),(min-width:851px) and (max-width:1020px){
+    dd { grid-template-columns:1fr; gap:14px; }
+    .row { padding-block:20px; }
+  }
   @media(max-width:850px){
     .manual { display:block; }
     aside { position:static; max-height:none; overflow:visible; margin-bottom:30px; }
     nav { grid-template-columns:1fr 1fr; }
     nav a { padding:6px 0; }
     nav span { display:none; }
-    .row { grid-template-columns:1fr; gap:6px; }
+
     section { margin-top:27px; padding-top:24px; }
   }
 </style>
