@@ -1,4 +1,5 @@
 ---
+import PluginIcon from '../components/PluginIcon.astro';
 import Base from '../layouts/Base.astro';
 import Lake from '../components/Lake.astro';
 import Workflow from '../components/Workflow.astro';
@@ -70,7 +71,7 @@ const privacy = [
     <section>
       <h2>插件目录</h2><p>连接日常使用的工具，在 Alcove 里处理项目和文件。</p>
       {featured.map(p => <a class="featured" href={'/plugins/#'+p.name.split('/')[1]}>
-        <svg class="mark" aria-hidden="true"><use href={'#'+p.mark}/></svg>
+        <PluginIcon plugin={p} compact />
         <div><h3>{p.title}</h3><p>{p.summary}</p></div>
         <svg class="ic" aria-hidden="true"><use href="#i-next"/></svg></a>)}
       <a class="more" href="/plugins/">浏览全部 {plugins.length} 个插件 →</a>
@@ -129,7 +130,7 @@ const privacy = [
   .extras li,.featured { display:flex; gap:18px; align-items:center; padding:13px 16px; }
   .extras li { padding-inline:0; }
   .extras li p,.featured p { margin:3px 0 0; font-size:14px; }
-  .extras .mark,.extras li .ic { width:28px; height:28px; flex:none; }
+  .extras li .ic { width:28px; height:28px; flex:none; }
   .featured { text-decoration:none; color:inherit; }
   .featured .ic { margin-left:auto; }
   .featured:hover,summary:hover { color:var(--pc-accent); }
