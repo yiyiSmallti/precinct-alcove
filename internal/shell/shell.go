@@ -64,6 +64,7 @@ type Shell struct {
 	workspaces    []workspace.Workspace
 	views         map[string]*wsView // by workspace id
 	byRuntime     map[string]string  // runtime id → workspace id
+	orgModels     map[string][]string
 	creds         []credentials.Credential
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
