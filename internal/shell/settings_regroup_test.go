@@ -13,18 +13,38 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
-// The settings' left directory shows its group headings, and a click on a
-// page opens it.
+// The settings' left directory shows its group headings over the pages that
+// share one, and a click on a page opens it.
 func TestSettingsGroups(t *testing.T) {
 	s, tt := newShell(t)
 	until(t, tt, s, func() bool { return s.page == PageSettings })
-	for _, g := range []string{"执行者与模型", "设备", "外观与通用"} {
+	for _, g := range []string{"执行者与模型", "外观与通用"} {
 		if !tt.HasText(g) {
 			t.Errorf("no group %q; texts: %v", g, tt.Texts())
 		}
 	}
 	if tt.HasText("扩展") {
 		t.Errorf("the removed 扩展 group is still there; texts: %v", tt.Texts())
+	}
+	// 设备 and 用量 are pages on their own: no heading over them, or the
+	// directory would say each name twice.
+	for _, tc := range []struct {
+		label string
+		tab   int
+	}{
+		{"设备", tabDevices},
+		{"用量", tabUsage},
+	} {
+		if !tt.HasText(tc.label) {
+			t.Fatalf("no page %q; texts: %v", tc.label, tt.Texts())
+		}
+		if err := tt.Click(tc.label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if s.prefs.tab != tc.tab {
+			t.Fatalf("clicking %q opened tab %d", tc.label, s.prefs.tab)
+		}
 	}
 	if err := tt.Click("模型服务"); err != nil {
 		t.Fatal(err)
@@ -35,6 +55,20 @@ func TestSettingsGroups(t *testing.T) {
 	}
 	if !tt.HasText("添加服务") {
 		t.Fatalf("model page not shown; texts: %v", tt.Texts())
+	}
+}
+
+// A heading never repeats the one page under it.
+func TestSettingsNoRepeatedHeading(t *testing.T) {
+	labels := map[int]string{}
+	tabs := (&Shell{}).settingsTabs()
+	for i, tb := range tabs {
+		labels[i] = tb.label
+	}
+	for _, g := range settingsNavGroups {
+		if len(g.tabs) == 1 && g.title != "" && g.title == labels[g.tabs[0]] {
+			t.Errorf("group %q heads the page of the same name", g.title)
+		}
 	}
 }
 
