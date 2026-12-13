@@ -187,7 +187,7 @@ func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
 			{"GTD", "置顶优先，再按等你处理、出错、可继续、进行中、已完成排列", true},
 		} {
 			selected := s.settings.SidebarGTD == opt.gtd
-			b := ui.Row(c).Key("sidebar-sort-"+opt.name).Height(20).Padding(0, 9).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(opt.name + " 排序").Tooltip(opt.tip)
+			b := ui.Row(c).Key("sidebar-sort-"+opt.name).Height(20).Padding(0, 8).Radius(radS).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(opt.name + " 排序").Tooltip(opt.tip)
 			color := t.TextMuted
 			if selected {
 				b.Background(t.Accent.Alpha(0.14))
