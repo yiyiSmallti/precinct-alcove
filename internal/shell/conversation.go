@@ -211,12 +211,14 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
 				if s.envBlocks(tk) {
 					// The executor is what stops this task, and it says so once:
-					// what happened and the one button that answers it. The box
-					// below is really disabled and repeats none of it.
-					s.legacyTaskNotice(c, pal, v)
+					// what happened, why, and the one button that answers it. A
+					// turn that also failed is folded in here instead of a
+					// second error above it.
+					s.legacyTaskNotice(c, pal, v, lastFailure(sess))
 					// The composer knows this task's executor is gone: it is
-					// disabled and its placeholder repeats nothing.
-					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "", 1, false, func(string) {}, nil)
+					// disabled, and its placeholder says what it waits for.
+					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID,
+						"重新安装 "+s.legacyEnvName()+" 运行环境后可以接着做", 1, false, func(string) {}, nil)
 					return
 				}
 				s.layerSlips(c, pal, v, tk)
@@ -1429,45 +1431,47 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if head != "" && f.Raw == "" {
 			f.Reason = head
 		}
-		// A task whose own executor is gone says that once, in the one card
-		// at its foot: this turn keeps its own words, folded, and no second
-		// card of its own.
-		if tk == nil || !s.envBlocks(tk) {
-			var retry func()
-			if resume == nil && tk != nil {
-				retry = func() {
-					tk.err = ""
-					s.send(v, tk, "继续")
-				}
+		if tk != nil && s.envBlocks(tk) {
+			// A task whose own executor is gone says that once, in the one
+			// card at its foot. The turn the card speaks for is not repeated
+			// here; a turn before it keeps its words, muted and without a
+			// mark, as a record.
+			if n := len(tk.session.Entries); n > 0 && tk.session.Entries[n-1] == e {
+				return
 			}
-			s.errorCard(c, pal, "err:"+e.Key, f, retry)
+			s.quietFailure(c, pal, "err:"+e.Key, f)
 			return
 		}
-		s.quietFailure(c, pal, "err:"+e.Key, f)
+		var retry func()
+		if resume == nil && tk != nil {
+			retry = func() {
+				tk.err = ""
+				s.send(v, tk, "继续")
+			}
+		}
+		s.errorCard(c, pal, "err:"+e.Key, f, retry)
 		return
 	}
-	if resume != nil {
-		// A turn the user stopped is a state of the task like any other, and
-		// speaks in the one card every state speaks in.
-		sp := statusCardSpec{
-			Icon: icStop, Ink: t.TextMuted, Title: head,
-			Main: "继续", MainUsable: true, MainOn: resume,
-		}
+	if stoppedByUser(e) {
+		// A turn the user stopped is one line, not a card: why it stopped,
+		// and 继续 beside it while the task stands there at rest.
+		line := head
 		if why != "" {
-			sp.Note = why
+			line += " · " + why
 		}
-		s.statusCard(c, pal, "stop:"+e.Key, sp)
-		return
-	}
-	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
+		ui.Row(c).Key("stop:"+e.Key).Height(24).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icStop).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+			ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable().Grow(1).MinWidth(0)
 			if resume != nil {
-				if smallButton(c, btnSecondary, "继续").Key("stop:" + e.Key + ":go").Clicked() {
+				if smallButton(c, btnGhost, "继续").Key("stop:" + e.Key + ":go").Clicked() {
 					resume()
 				}
 			}
 		})
+		return
+	}
+	ui.Column(c).Key(e.Key).Gap(2).Padding(0, 4).Children(func() {
+		ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Mix(t.TextMuted, 0.35)).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable()
 		if why != "" {
 			ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
 		}
@@ -1602,12 +1606,16 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			if out == "" {
 				out = e.Output
 			}
+			// A command that failed says its exit code in the block's own
+			// head, beside the command it belongs to.
+			exit := ""
 			if e.IsError {
-				// A command that failed says its exit code above the output
-				// it printed, the two things worth seeing.
-				ui.Text(c, exitWord(e.Result)).FontSize(11.5).TextColor(t.Danger).SingleLine()
+				exit = exitWord(e.Result)
 			}
-			terminal(c, pal, shortHomePaths(shortDir(str("command", "cmd"))), out)
+			terminal(c, pal, shortHomePaths(shortDir(str("command", "cmd"))), out, exit)
+			if e.IsError {
+				s.stepOut(c, pal, v, tk, e)
+			}
 		case verb == "修改文件" && complete:
 			path := argPath(e.Args)
 			key := "diff:" + e.Key
@@ -1676,6 +1684,24 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 					box.TextColor(t.Danger)
 				}
 			}
+		}
+	})
+}
+
+// stepOut is the way out of a step that failed: ask Index to run it again,
+// or to go about it another way. Either is a message to the task, which is
+// what actually retries the work.
+func (s *Shell) stepOut(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry) {
+	cmd := firstString(e.Args, "command", "cmd")
+	if tk == nil || cmd == "" || s.readOnly(tk) {
+		return
+	}
+	ui.Row(c).Key("redo:" + e.Key).Gap(8).AlignItems(ui.Center).Children(func() {
+		if smallButton(c, btnSecondary, "再跑一次").Clicked() {
+			s.send(v, tk, "再跑一次："+oneLine(cmd))
+		}
+		if smallButton(c, btnGhost, "换个做法").Clicked() {
+			s.send(v, tk, "刚才那条命令失败了，换个做法接着做。")
 		}
 	})
 }
@@ -1768,7 +1794,10 @@ func exitStatus(result string) (string, bool) {
 	return "", false
 }
 
-func terminal(c *ui.Context, pal *palette, cmd, out string) {
+// exit is how a failed command reads in the block's head ("" for a command
+// that worked).
+func terminal(c *ui.Context, pal *palette, cmd, out, exit string) {
+	t := c.Theme()
 	// A command's block: a terminal's dark ground in the dark, and in the
 	// light a sheet of its own with a line round it, so the page is not
 	// cut open by a slab of black.
@@ -1780,6 +1809,9 @@ func terminal(c *ui.Context, pal *palette, cmd, out string) {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
+			if exit != "" {
+				ui.Text(c, exit).FontSize(11.5).FontFeatures("tnum").Shrink(0).TextColor(t.Danger)
+			}
 		})
 		if out = tailLines(out, 80); strings.TrimSpace(out) != "" {
 			col := pal.termText.Alpha(0.72)

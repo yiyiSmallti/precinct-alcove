@@ -228,7 +228,28 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	st := &s.agents
 	if st.report == nil {
 		if st.detecting {
-			s.detectProgress(c, pal)
+			// A look at this computer's executors is going on: the list it
+			// will fill stands there waiting, so nothing floats loose
+			// between two cards.
+			ui.Column(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+					ui.Text(c, "已安装的执行者").FontSize(13).Bold().Shrink(0)
+					ui.Spacer(c)
+					s.detectProgress(c, pal)
+				})
+				cardBox(c, pal, cardPlain).Children(func() {
+					for i := range 2 {
+						ui.Row(c).Key(i).Padding(12, 16).Height(56).Gap(12).AlignItems(ui.Center).
+							BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+							ui.Box(c).Size(32, 32).Radius(8).Background(pal.hover)
+							ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+								ui.Box(c).Width(120).Height(9).Radius(4).Background(pal.hover)
+								ui.Box(c).Width(72).Height(9).Radius(4).Background(pal.hover)
+							})
+						})
+					}
+				})
+			})
 		}
 		return
 	}
@@ -250,7 +271,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	extra := s.pluginOnlyRuntimes()
 	ui.Column(c).Gap(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-			ui.Text(c, fmt.Sprintf("已安装 Agent · %d", len(installed)+len(extra))).FontSize(13).Bold()
+			ui.Text(c, fmt.Sprintf("已安装的执行者 · %d", len(installed)+len(extra))).FontSize(13).Bold()
 			ui.Spacer(c)
 			if st.detecting {
 				s.detectProgress(c, pal)

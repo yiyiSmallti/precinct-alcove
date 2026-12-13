@@ -1,7 +1,7 @@
 package shell
 
 import (
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"testing"
 )
 
@@ -10,8 +10,7 @@ func TestCloudSelection(t *testing.T) {
 	v := openWorkspace(s, "rt1")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.creds = []credentials.Credential{{ID: "c1", Provider: "deepseek-official", Model: "deepseek-v4-flash", Efforts: map[string][]string{"deepseek-v4-flash": {"low", "high"}}}}
-	s.settings.SetEffortFor("c1", "deepseek-v4-flash", "high")
+	s.settings.OrganizationModels = map[string]app.OrganizationModel{"w1": {Credential: "private", Model: "custom-model", Effort: "low"}}
 	fields := map[string]any{}
 	s.cloudSettings("other", "cloister", "dispatch:w1", fields)
 	s.cloudSettings(cloisterPluginName, "cloister", "submit", fields)
@@ -20,13 +19,13 @@ func TestCloudSelection(t *testing.T) {
 	}
 	s.settings.DefaultRuntime = "index"
 	s.cloudSettings(cloisterPluginName, "cloister", "dispatch:other", fields)
-	if len(fields) != 3 || fields["local_runtime"] != "index" || fields["local_model"] != "deepseek-v4-flash" || fields["local_effort"] != "high" {
+	if len(fields) != 4 || fields["local_runtime"] != "index" || fields["selected_model"] != "auto" || fields["model_source"] != "organization" {
 		t.Fatal(fields)
 	}
 	v.draftRuntime = "dsh"
-	s.settings.SetEffortFor("c1", "deepseek-v4-flash", "low")
-	s.cloudSettings(cloisterPluginName, "cloister", "dispatch:w1", fields)
-	if fields["local_runtime"] != "dsh" || fields["local_effort"] != "low" {
+	plan :=
+		s.cloudSettings(cloisterPluginName, "cloister", "dispatch:w1", fields)
+	if plan == nil || len(fields) != 4 || fields["model_source"] != "device" || fields["selected_model"] != "custom-model" || fields["local_runtime"] != "dsh" || fields["local_effort"] != "low" {
 		t.Fatal(fields)
 	}
 }

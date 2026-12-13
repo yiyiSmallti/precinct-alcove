@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -276,7 +277,7 @@ func (s *Shell) submitWithTimeout(plugin, id string, f *settingsForm, action str
 			}
 		}
 	}
-	s.cloudSettings(plugin, id, action, values)
+	plan := s.cloudSettings(plugin, id, action, values)
 	f.busy, f.status, f.err = true, "", ""
 	calls := s.calls()
 	go func() {
@@ -288,11 +289,22 @@ func (s *Shell) submitWithTimeout(plugin, id string, f *settingsForm, action str
 			}
 			values[sc.field] = map[string]string{"ref": ref}
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var stop context.CancelFunc
+		if err == nil && plan != nil {
+			if plan.remote {
+				err = errors.New("请在选择个人模型的设备上发起云会话")
+			} else {
+				values["device_channel"], stop, err = s.App.StartCloudDevice(ctx, plan.id, plan.choice)
+			}
+		}
 		if err == nil {
 			payload, _ := json.Marshal(map[string]any{"values": values})
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			err = calls.UIAction(ctx, plugin, id, action, payload)
-			cancel()
+			if err != nil && stop != nil {
+				stop()
+			}
 		}
 		s.post(func() {
 			f.busy = false

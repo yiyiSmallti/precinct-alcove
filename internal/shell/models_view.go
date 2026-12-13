@@ -1,9 +1,12 @@
 package shell
 
 import (
+	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -78,6 +81,24 @@ func (s *Shell) modelAdvancedSettings(c *ui.Context, pal *palette) {
 			s.toolModelRows(c, pal)
 		}
 		s.compactionRows(c, pal)
+		s.effortStyleRow(c, pal)
+	})
+}
+
+// effortStyleRow is how the run panel's thinking-effort control looks. It
+// is a model's setting, not a font's: it sits with the models, in 高级设置.
+func (s *Shell) effortStyleRow(c *ui.Context, pal *palette) {
+	ap := s.settings.Appearance
+	prefRow(c, pal, "思考强度样式", "", func() {
+		ui.Row(c).Gap(12).Wrap().Children(func() {
+			cur := effortStyleOf(ap)
+			for _, st := range effortStyles {
+				if effortStyleCard(c, pal, st, cur == st.id) && cur != st.id {
+					ap.EffortStyle = st.id
+					s.setAppearance(ap)
+				}
+			}
+		})
 	})
 }
 
@@ -704,6 +725,11 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 			floatSurface(c, pal, panel.AttachTo(m, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(280).Padding(12, 12))
 			s.contextPanel(c, pal, v, tk, used, limit, u, s.settings.Compaction)
 		})
+	}
+	if v.ws.OwnerName() == cloisterPluginName && !s.isRemote() {
+		s.orgModelChip(c, pal, v, fit)
+		meter(0)
+		return
 	}
 	if def == nil {
 		// An org's workspace runs with what the org gives it: no model to
@@ -1360,4 +1386,91 @@ type modelsUI struct {
 	formGen    int                   // the newest credential form
 	picks      map[string]*modelPick // credential id → its open model picker
 	modelLists map[string]bool       // credential ids whose service is being asked for its models
+}
+
+func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
+	id := v.ws.ID
+	choice := s.settings.OrganizationModel(id)
+	label := "组织网关"
+	if choice.Credential != "" {
+		label = "个人 · 本机请求"
+	}
+	label += " · " + choice.Model + " · " + effortName(choice.Effort)
+	chip := composerChip(c, pal, "org-model", "组织工作区模型", false).Tooltip(label + "（本地和云会话共用）")
+	chip.Children(func() { ui.Text(c, label).FontSize(12).SingleLine().Ellipsis("…").MaxWidth(fit.wide(240)) })
+	save := func(next app.OrganizationModel) {
+		st := s.settings
+		st.OrganizationModels = maps.Clone(st.OrganizationModels)
+		if st.OrganizationModels == nil {
+			st.OrganizationModels = map[string]app.OrganizationModel{}
+		}
+		st.OrganizationModels[id] = next
+		s.settings = st
+		s.saveSettings(st)
+	}
+	chip.PopoverMenuButton(func(m *ui.Menu) {
+		m.Submenu("组织网关", func(menu *ui.Menu) {
+			if s.orgModels == nil {
+				s.orgModels = map[string][]string{}
+			}
+			models, loaded := s.orgModels[id]
+			for _, model := range append([]string{"auto"}, models...) {
+				if menu.Item(model).Radio(choice.Credential == "" && choice.Model == model).Chosen() {
+					save(app.OrganizationModel{Model: model, Effort: s.settings.EffortFor("", model)})
+				}
+			}
+			if menu.Item("刷新组织模型").Disabled(loaded && models == nil).Chosen() || !loaded {
+				s.orgModels[id] = nil
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+					defer cancel()
+					ids, e := s.App.OrganizationCatalog(ctx, id)
+					s.post(func() {
+						s.orgModels[id] = append([]string{}, ids...)
+						if e != nil {
+							s.notice = describe(e)
+						}
+					})
+				}()
+			}
+		})
+		m.Submenu("个人模型 · 本机请求", func(menu *ui.Menu) {
+			menu.Item("公开和内部工作区可用 · 请求先脱敏").Disabled(true)
+			for _, cr := range s.creds {
+				_, e := app.DeviceEndpoint(cr)
+				name := cr.Label
+				if name == "" {
+					name = cr.Provider
+				}
+				if e != nil {
+					menu.Item(name + " · " + e.Error()).Disabled(true)
+					continue
+				}
+				models := credentials.EnabledModels(cr)
+				if len(models) == 0 {
+					models = []string{credentials.ModelOf(cr)}
+				}
+				for _, model := range models {
+					if model != "" && menu.Item(name+" · "+model).Radio(choice.Credential == cr.ID && choice.Model == model).Chosen() {
+						save(app.OrganizationModel{Credential: cr.ID, Model: model, Effort: s.runEffort(cr.ID, s.App.ModelInfo(cr, model))})
+					}
+				}
+			}
+		})
+		m.Submenu("思考强度", func(menu *ui.Menu) {
+			levels := []string{"", "low", "medium", "high", "xhigh", "max"}
+			for _, cr := range s.creds {
+				if cr.ID == choice.Credential {
+					levels = append([]string{""}, s.App.ModelInfo(cr, choice.Model).Efforts...)
+				}
+			}
+			for _, level := range levels {
+				if menu.Item(effortName(level)).Radio(choice.Effort == level).Chosen() {
+					next := choice
+					next.Effort = level
+					save(next)
+				}
+			}
+		})
+	})
 }

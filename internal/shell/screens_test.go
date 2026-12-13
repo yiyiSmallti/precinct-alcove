@@ -226,6 +226,8 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.page, s.prefs.tab, s.prefs.picking = PageSettings, tabLook, true
 		s.prefs.custom = ui.Hex("#7c3aed")
+		s.prefs.hex = "#7c3aed"
+		s.settings.Appearance = app.Appearance{Accent: "#7c3aed"}
 		s.mu.Unlock()
 		shot("picker")
 		s.mu.Lock()
@@ -233,10 +235,21 @@ func TestScreens(t *testing.T) {
 		s.prefs.picking = false
 		s.mu.Unlock()
 		shot("settings-look")
-		// The looks of the effort control, at the foot of 外观.
-		tt.Scroll(700, 500, 0, 4000)
+		// The looks of the effort control, in 模型服务 › 高级设置.
+		s.mu.Lock()
+		s.prefs.tab = tabModel
+		if s.prefs.open == nil {
+			s.prefs.open = map[string]bool{}
+		}
+		s.prefs.open["model:advanced"] = true
+		s.mu.Unlock()
 		shot("settings-look-effort")
+		tt.Scroll(700, 500, 0, 4000)
+		shot("settings-look-effort-bottom")
 		tt.Scroll(700, 500, 0, -4000)
+		s.mu.Lock()
+		delete(s.prefs.open, "model:advanced")
+		s.mu.Unlock()
 		s.mu.Lock()
 		s.prefs.tab = tabOther
 		s.mu.Unlock()
@@ -455,7 +468,14 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.page = pagePlugin + "@precinct/daily"
 		s.mu.Unlock()
+		// The pointer rests in the title bar: no row of the page is under it,
+		// so the shot shows the page and not a row's hover.
+		tt.Move(640, 8)
 		shot("daily-detail")
+		// The foot of a plugin's page: 卸载 on its own, in red.
+		tt.Scroll(900, 600, 0, 4000)
+		shot("daily-detail-bottom")
+		tt.Scroll(900, 600, 0, -4000)
 		// Index's tasks on the task panel. No sidecar runs here, so they
 		// show as 来源离线.
 		for i, tk := range [][2]string{{"整理 README 待办", "running"}, {"每周五提醒交周报", "done"}} {
