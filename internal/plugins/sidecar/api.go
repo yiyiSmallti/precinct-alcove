@@ -1307,6 +1307,7 @@ func (p *plugin) register(raw json.RawMessage) error {
 // a workspace's (WorkspaceID), or one a plugin starts for one of its own
 // profiles with runtime.ensure (Plugin, and no WorkspaceID).
 type LaunchContext struct {
+	ModelLookup bool   `json:"modelLookup,omitempty"`
 	WorkspaceID string `json:"workspaceId"`
 	Plugin      string `json:"plugin,omitempty"`
 	Profile     string `json:"profile"`
