@@ -24,18 +24,24 @@ import (
 // conversation; once answered it leaves, and the conversation keeps a line
 // of what was chosen.
 func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
-	s.approvalCardIn(c, pal, v, a)
+	s.approvalCardIn(c, pal, v, a, true)
 }
 
 // approvalCardPlain is the same card, still the same card: on 待处理 the
 // preview frames it inside the page's own card.
 func (s *Shell) approvalCardPlain(c *ui.Context, pal *palette, v *wsView, a *approval) {
-	s.approvalCardIn(c, pal, v, a)
+	s.approvalCardIn(c, pal, v, a, true)
 }
 
-func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approval) {
+// approvalCardBody is the card without its own title, for a page that
+// already names the thing above it: the step it asks about is said once.
+func (s *Shell) approvalCardBody(c *ui.Context, pal *palette, v *wsView, a *approval) {
+	s.approvalCardIn(c, pal, v, a, false)
+}
+
+func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approval, titled bool) {
 	if a.term != nil {
-		s.terminalApprovalCard(c, pal, v, a)
+		s.terminalApprovalCard(c, pal, v, a, titled)
 		return
 	}
 	t := c.Theme()
@@ -68,7 +74,9 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 			s.agentSource(c, pal, v, a.req.SessionID)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-				ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if titled {
+					ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
 			})
 			if reason != "" {
 				ui.Text(c, reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(reason)

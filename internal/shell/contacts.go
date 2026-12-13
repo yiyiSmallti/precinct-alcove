@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -481,10 +482,6 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 						names = append(names, s.packageTitle(p))
 					}
 					railRow(c, pal, "插件", strings.Join(names, "、"))
-				}
-				if m, presence := contactPresence(ct); presence != "" {
-					railRow(c, pal, "状态", presence)
-					_ = m
 				}
 				cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
 				if len(cards) > 0 {
@@ -986,9 +983,11 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	var choice struct {
 		Kind    string   `json:"kind"`
 		Options []string `json:"options"`
+		Round   int      `json:"round"`
+		Of      int      `json:"of"`
 	}
 	if json.Unmarshal(msg.Card, &choice) == nil && choice.Kind == "choice" {
-		s.choiceCard(c, pal, ct, ch, msg, choice.Options, key, answered)
+		s.choiceCard(c, pal, ct, ch, msg, choice.Options, choice.Round, choice.Of, key, answered)
 		return
 	}
 	var cd card
@@ -1096,8 +1095,8 @@ func (s *Shell) botCardAction(ct app.Contact, ch *botChat, msgID, action string)
 // choiceCard is a bot's question with options to pick (Loom's interview,
 // its spec's 按这个做): the question, and a button per option that sends
 // it as the owner's answer. Answered, the buttons rest.
-func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, options []string, key any, answered bool) {
-	text := msg.Text
+func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, options []string, round, of int, key any, answered bool) {
+	text := stripStepPrefix(msg.Text)
 	// The text lists the options numbered, for where no buttons are drawn.
 	lines := strings.Split(text, "\n")
 	for len(lines) > 0 && len(options) > 0 {
@@ -1110,6 +1109,11 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	}
 	text = strings.Join(lines, "\n")
 	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
+		// Where the bot asks in several rounds, the bar says which one this
+		// is: a question does not carry （1/5） in its words.
+		if of > 1 && round > 0 {
+			stepBar(c, pal, round, of)
+		}
 		markdown.View(c, text, pal.md)
 		if len(options) == 0 {
 			return
@@ -1128,6 +1132,36 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		if !answered {
 			ui.Text(c, "点一个，或者在下面直接说。").FontSize(12).TextColor(pal.subtle)
 		}
+	})
+}
+
+// stepPrefix is a round the bot numbers in its own words, as bots that ask
+// in several rounds do: （1/5）, (2/5).
+var stepPrefix = regexp.MustCompile(`^\s*[（(]\s*\d+\s*/\s*\d+\s*[)）]\s*`)
+
+// stripStepPrefix takes that number off the text: the step bar says it.
+func stripStepPrefix(text string) string {
+	return stepPrefix.ReplaceAllString(text, "")
+}
+
+// stepBar is how many questions a bot's interview has, and which one this
+// is: one tick per step, the one being asked in the accent.
+func stepBar(c *ui.Context, pal *palette, round, of int) {
+	t := c.Theme()
+	ui.Row(c).Key("steps").Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, fmt.Sprintf("第 %d 步，共 %d 步", round, of)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			for i := 1; i <= of; i++ {
+				dot := ui.Box(c).Size(8, 8).Radius(radS).Shrink(0)
+				if i == round {
+					dot.Background(t.Accent)
+				} else if i < round {
+					dot.Background(pal.subtle)
+				} else {
+					dot.Background(pal.hairline)
+				}
+			}
+		})
 	})
 }
 
