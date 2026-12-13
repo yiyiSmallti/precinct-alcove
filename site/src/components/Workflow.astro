@@ -15,7 +15,7 @@ const columns = [
   <div class="choice">
     <strong>工作流</strong>
     <h2>从一句话，<br/>到一次交付。</h2>
-    <p id="explain" aria-live="polite">{scenes[0][2]}</p>
+    <p id="explain" aria-live="off">{scenes[0][2]}</p>
     <div class="switches" hidden>
       {scenes.map(([title,icon,text],i) => <button type="button" data-text={text} aria-pressed={i===0 ? 'true':'false'} aria-controls="preview">
         <svg class="ic" aria-hidden="true"><use href={'#'+icon}/></svg>{title}
@@ -24,7 +24,10 @@ const columns = [
     </div>
   </div>
   <figure id="preview">
-    <figcaption><i></i><i></i><i></i>Alcove <span>交互演示</span></figcaption>
+    <figcaption><i></i><i></i><i></i>Alcove <span>交互演示</span>
+      <button type="button" id="playback" hidden>暂停</button>
+      <div class="progress" aria-hidden="true"></div>
+    </figcaption>
     <div class="screen">
       <div class="side" aria-hidden="true">
         {scenes.map(([title,icon])=><span><svg class="ic"><use href={'#'+icon}/></svg>{title}</span>)}
@@ -68,18 +71,69 @@ const columns = [
   const panes = document.querySelectorAll<HTMLElement>('#preview .pane');
   const tabs = switches.querySelectorAll('button');
   const marks = document.querySelectorAll('#preview .side span');
+  const preview = document.querySelector<HTMLElement>('#preview')!;
+  const control = document.querySelector<HTMLButtonElement>('#playback')!;
+  const progress = preview.querySelector<HTMLElement>('.progress')!;
+  const explanation = document.querySelector('#explain')!;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let current = 0;
+  let visible = false;
+  let playing = !reduced.matches;
+  let timeline: Animation | undefined;
+
+  function sync() {
+    const running = playing && visible && !document.hidden;
+    control.textContent = playing ? '暂停' : current === tabs.length - 1 && !timeline ? '重播' : '播放';
+    explanation.setAttribute('aria-live', playing ? 'off' : 'polite');
+    if (running) {
+      if (!timeline) {
+        timeline = progress.animate([{transform:'scaleX(0)'},{transform:'scaleX(1)'}], 6500);
+        timeline.onfinish = event => {
+          if (event.target !== timeline) return;
+          if (current === tabs.length - 1) {
+            playing = false;
+            timeline = undefined;
+            sync();
+          } else display(current + 1);
+        };
+      }
+      timeline.play();
+    } else timeline?.pause();
+  }
+
   function display(i: number) {
+    timeline?.cancel();
+    timeline = undefined;
+    current = i;
     tabs.forEach((tab,j) => {
       tab.setAttribute('aria-pressed', String(i === j));
       panes[j].hidden = i !== j;
       marks[j].classList.toggle('selected', i === j);
     });
-    document.querySelector('#explain')!.textContent = tabs[i].dataset.text!;
+    explanation.textContent = tabs[i].dataset.text!;
     document.querySelector('#scene-name')!.textContent = tabs[i].textContent!.trim();
+    sync();
   }
-  tabs.forEach((tab,i) => tab.addEventListener('click', () => display(i)));
+  tabs.forEach((tab,i) => tab.addEventListener('click', () => {
+    playing = false;
+    display(i);
+  }));
+  control.addEventListener('click', () => {
+    playing = !playing;
+    if (playing && current === tabs.length - 1 && !timeline) display(0);
+    else sync();
+  });
+  document.addEventListener('visibilitychange', sync);
+  reduced.addEventListener('change', () => {
+    if (reduced.matches) playing = false;
+    sync();
+  });
   display(0);
-  switches.hidden = false;
+  switches.hidden = control.hidden = false;
+  new IntersectionObserver(([entry]) => {
+    visible = entry.intersectionRatio >= .45;
+    sync();
+  }, {threshold:.45}).observe(preview);
 </script>
 <style>
   section { display:grid; grid-template-columns:26% minmax(0,1fr); gap:5%; align-items:center; padding:clamp(50px,6vw,90px) 0; }
@@ -100,6 +154,28 @@ const columns = [
   i { width:10px; height:10px; background:#e98062; border-radius:50%; }
   i+i { background:#e7b555; }
   i+i+i { background:#7eae84; margin-right:13px; }
+  figcaption { position:relative; }
+  #playback { padding:4px 10px; font-size:12px; color:var(--pc-accent); border:1px solid var(--pc-line-strong); }
+  #playback[hidden] { display:none; }
+  .progress { position:absolute; inset:auto 0 0; height:2px; background:var(--pc-accent); transform:scaleX(0); transform-origin:left; }
+  .work { display:grid; grid-template-rows:auto 1fr; grid-template-columns:minmax(0,1fr); }
+  .pane { grid-area:2/1; min-width:0; }
+  /* Reserve the tallest scene so the page stays still during playback. */
+  .pane[hidden] { display:block; visibility:hidden; }
+  @media(prefers-reduced-motion:no-preference) {
+    .pane:not([hidden]) > :not(.board), .pane:not([hidden]) .task {
+      animation:step-in .46s cubic-bezier(.22,.7,.2,1) backwards;
+    }
+    .pane:not([hidden]) > :nth-child(2) { animation-delay:.18s; }
+    .pane:not([hidden]) > :nth-child(3) { animation-delay:.48s; }
+    .pane:not([hidden]) > :nth-child(4) { animation-delay:.9s; }
+    .pane:not([hidden]) > :nth-child(5) { animation-delay:1.3s; }
+    .pane:not([hidden]) .board > div:nth-child(2) .task { animation-delay:.2s; }
+    .pane:not([hidden]) .board > div:nth-child(3) .task { animation-delay:.4s; }
+    .pane:not([hidden]) .task:last-child { animation-duration:.75s; }
+  }
+  .board > div:nth-child(2) .task:first-of-type { border-left:3px solid var(--pc-accent); }
+  @keyframes step-in { from { opacity:0; transform:translateY(10px); } }
   .screen { display:grid; grid-template-columns:20% minmax(0,1fr); min-height:380px; }
   .side { background:color-mix(in srgb,var(--pc-well) 68%,var(--pc-paper)); padding:18px 9px; }
   .side span { padding:7px; border-radius:6px; gap:8px; }

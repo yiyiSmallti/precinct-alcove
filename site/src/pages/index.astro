@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import Lake from '../components/Lake.astro';
 import Workflow from '../components/Workflow.astro';
 import { latestRelease } from '../lib/release';
 import { market } from '../lib/market';
@@ -25,7 +26,7 @@ const privacy = [
 ---
 <Base current="home" description="Alcove 是你的桌面 AI 工作台。在一个地方调度 Index、Codex、Claude Code 等助手，管理任务、审核改动，也可以通过连廊把任务派到云端。">
   <section slot="hero" class="hero">
-    <img class="landscape" src={landscape.src} width={landscape.width} height={landscape.height} fetchpriority="high" alt="" />
+    <div class="landscape"><img src={landscape.src} width={landscape.width} height={landscape.height} fetchpriority="high" alt="" /><Lake /></div>
     <div class="wrap">
       <h1>你的 AI 助手，<br />同一个<em>工作台</em>。</h1>
       <p>在 Alcove 里，和 Index、Codex 一起写代码、<br class="wide"/>整理文档，随时查看进度，决定哪些改动要保留。</p>
@@ -89,6 +90,7 @@ const privacy = [
   :global(.landing .top) { background:rgba(255,245,230,.88); color:#10253b; --pc-ink:#10253b; --pc-accent:#1f5785; --navy:#112e48; --on-navy:white; --pc-line-strong:#cebfa9; }
   .hero { position:relative; isolation:isolate; color:#151f29; background:#fff0da; overflow:hidden; }
   .landscape { position:absolute; inset:0; z-index:-1; width:100%; height:100%; }
+  .landscape img { width:100%; height:100%; display:block; }
   .hero .wrap { min-height:clamp(530px,46vw,790px); display:flex; flex-direction:column; justify-content:center; align-items:flex-start; padding-block:64px; }
   h1 { font-size:clamp(48px,5vw,80px); line-height:1.35; letter-spacing:.035em; }
   em { color:#144e7b; font-style:normal; }
@@ -139,14 +141,14 @@ const privacy = [
     .hero .wrap { width:88%; max-width:1580px; }
   }
   @media(min-width:701px) and (max-width:1279px){
-    .landscape {
+    .landscape img {
       object-fit:cover;
       object-position:54% center;
       mask-image:linear-gradient(80deg, #0003 28%, #0004 43%, #000 58%);
     }
   }
   @media(min-width:1760px){
-    .landscape { object-fit:cover; object-position:center 34%; }
+    .landscape img { object-fit:cover; object-position:center 34%; }
   }
   @media(max-width:1050px){
     .hero .wrap { min-height:470px; }
@@ -171,6 +173,7 @@ const privacy = [
     .hero { display:flex; flex-direction:column-reverse; background:#fff0dd; }
     .hero .wrap { min-height:0; padding:38px 0 0; }
     .landscape { position:relative; width:145%; max-width:none; height:auto; margin-left:-45%; margin-top:-4px; mask-image:linear-gradient(transparent,#000 22%); }
+    .landscape img { height:auto; }
     .hero h1 { font-size:clamp(36px,10.4vw,52px); }
     .hero p { max-width:26em; margin:14px 0 22px; line-height:1.75; }
     .hero .primary { height:46px; font-size:15px; padding:0 18px; }
@@ -187,4 +190,42 @@ const privacy = [
     .end { padding-block:42px; }
     .extras li,.featured { gap:12px; }
   }
+</style>
+
+<script>
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+  const entrance = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      entrance.unobserve(entry.target);
+      if (!motion.matches) continue;
+      entry.target.animate([
+        { opacity: .2, transform: 'translateY(22px)' },
+        { opacity: 1, transform: 'translateY(0)' },
+      ], { duration: 680, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    }
+  }, { rootMargin: '0px 0px -5% 0px' });
+  document.querySelectorAll('.introduce, .agents-list, .cloud, .extras section, .end').forEach(el => entrance.observe(el));
+</script>
+<style>
+  @media(prefers-reduced-motion:no-preference) {
+    .hero .wrap > * { animation:arrive .72s cubic-bezier(.18,.74,.25,1) backwards; }
+    .hero p { animation-delay:.12s; }
+    .hero .hero-actions { animation-delay:.23s; }
+    .hero .version { animation-delay:.32s; }
+    em { position:relative; }
+    em::after {
+      content:''; position:absolute; left:0; bottom:-.04em; width:100%; height:.09em;
+      background:#cc7538; transform-origin:left;
+      clip-path:polygon(0 62%,10% 30%,78% 5%,100% 35%,92% 47%,98% 61%,32% 70%,2% 100%);
+      animation:brush .72s .56s cubic-bezier(.45,0,.18,1) backwards;
+    }
+    .tour span { display:inline-block; animation:point 1.1s 1.1s ease-in-out 3; }
+    details[open] :is(p,blockquote) { animation:arrive .35s ease-out; }
+    .featured,.more .ic { transition:transform .22s; }
+    .featured:hover,.more:hover .ic { transform:translateX(4px); }
+  }
+  @keyframes brush { from { transform:scaleX(0); } }
+  @keyframes arrive { from { opacity:0; transform:translateY(16px); } }
+  @keyframes point { 50% { transform:translateY(5px); } }
 </style>

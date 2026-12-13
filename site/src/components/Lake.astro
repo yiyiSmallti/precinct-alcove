@@ -1,0 +1,47 @@
+---
+const reflections = Array.from({length:32}, (_,i) => ({
+  x: 340 + (i*83)%330,
+  y: 377 + (i*13)%38,
+  width: 6 + i*7%25,
+}));
+---
+<svg viewBox="0 0 1000 444" preserveAspectRatio="none" aria-hidden="true">
+  {reflections.map(({x,y,width},i) =>
+    <path class="glint" style={`animation-delay:${i%9*.19}s`} d={`M${x} ${y}l${width} -.9 -4 1.6Z`}/>
+  )}
+  {[[0,0,1],[30,18,.74],[45,-7,.55]].map(([x,y,size],i)=>
+    <g class="flight" style={`animation-delay:${i*.24}s`}>
+      <g transform={`translate(${x} ${y}) scale(${size * 1.5})`}>
+        <path class="wing" style={`animation-duration:${.65+i*.11}s`} d="M0 0 Q-5 -10 -15 -8 Q-7 -6 -3 1 L2 1 Q8 -9 15 -10 Q5 -10 0 0"/>
+        <path d="M-6 5 -2 0 Q0 -3 3 -1 L5 -1 1 1 -2 2 -3 6 -4 3Z"/>
+      </g>
+    </g>
+  )}
+</svg>
+<style>
+  svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; fill:#193855; }
+  .flight,.glint { opacity:0; }
+  .glint { fill:#fff7cc; }
+  @media(prefers-reduced-motion:no-preference) {
+    .glint { animation:ripple 1.6s ease-in-out 2; transform-box:fill-box; transform-origin:center; }
+    .flight { animation:glide 4.4s linear both; }
+    .wing { animation:flap ease-in-out 5; }
+  }
+  @keyframes glide {
+    0% { transform:translate(442px,188px) scale(.22); opacity:0; }
+    18% { opacity:.72; }
+    48% { transform:translate(608px,137px) scale(.54); opacity:.95; }
+    75% { transform:translate(757px,122px) scale(.71); opacity:.87; }
+    100% { transform:translate(918px,63px) scale(.84); opacity:0; }
+  }
+  @keyframes flap {
+    0%,100% { transform:scaleY(1); }
+    38% { transform:scaleY(-.58); }
+    76% { transform:scaleY(.85); }
+  }
+  @keyframes ripple {
+    from { transform:translateX(-8px) scaleX(.1); }
+    48% { opacity:.92; }
+    to { transform:translateX(9px) scaleX(.3); }
+  }
+</style>
