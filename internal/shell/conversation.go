@@ -789,6 +789,19 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		(tk.session.Running() || tk.starting) {
 		liveRow(c, pal, v, tk)
 	}
+	// A quiet command or a long model call can leave even a previously
+	// answered turn looking finished. Report elapsed silence without
+	// assuming failure or resending a prompt that may still be executing.
+	if tk.session.Running() && !tk.stopping && !tk.turnAt.IsZero() && !tk.lastProgress.IsZero() && !v.waiting(tk) {
+		now := s.nowT()
+		quiet := now.Sub(tk.lastProgress)
+		c.After(time.Minute - quiet%time.Minute)
+		if quiet >= time.Minute {
+			elapsed := now.Sub(tk.turnAt).Truncate(time.Minute)
+			line := fmt.Sprintf("已运行 %s · 过去 %s没有新输出", tookWords(elapsed), tookWords(quiet.Truncate(time.Minute)))
+			ui.Text(c, line).Key("turn-quiet").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+		}
+	}
 	s.decidedLines(c, pal, tk, "")
 }
 
@@ -1078,7 +1091,7 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 		}
 	}
 	if total == 0 {
-		if last && !tk.isTerminal() && lastTurn(tk.session).didNothing() {
+		if last && !tk.isTerminal() && endedShort(tk.session) == nil && lastTurn(tk.session).didNothing() {
 			s.idleTurnLine(c, pal, v, tk, replies)
 		}
 		return
@@ -1483,10 +1496,7 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	t := c.Theme()
 	head, why := noticeParts(e.Text)
 	if e.IsError {
-		f := failureOf(why)
-		if head != "" && f.Raw == "" {
-			f.Reason = head
-		}
+		f := noticeFailure(head, why)
 		if tk != nil && s.envBlocks(tk) {
 			// A task whose own executor is gone says that once, in the one
 			// card at its foot. The turn the card speaks for is not repeated

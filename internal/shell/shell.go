@@ -207,8 +207,9 @@ type taskView struct {
 	// turnAt is when the turn now running began, and turnTook how long each
 	// turn that ended took, by the key of the message that started it: what
 	// a turn's line says after what it did.
-	turnAt   time.Time
-	turnTook map[string]time.Duration
+	turnAt       time.Time
+	lastProgress time.Time // most recent visible event while running
+	turnTook     map[string]time.Duration
 	// decided keeps the answers the user gave on the task's approvals, each
 	// with the turn it was given in; decidedN numbers them, so that two that
 	// read alike still have a key each.
@@ -542,6 +543,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 						s.staleFiles(v.ws.Dir) // a subagent's call may have written files
 					}
 					if applied {
+						tk.lastProgress = s.nowT()
 						if e.Method == "subagent.finished" {
 							s.saveTranscript(v, tk)
 						}
@@ -568,8 +570,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 				}
 				t = s.addTask(v, meta)
 			}
-			t.runtimeID = runtimeID
-			s.apply(v, t, e)
+			s.apply(v, t, runtimeID, e)
 		})
 	})
 }
@@ -602,19 +603,13 @@ func (s *Shell) onExitLocal(k alrt.Key, runtimeID string, err error) {
 		if t.runtimeID != runtimeID && !(t.runtimeID == "" && t.meta.RuntimeKind() == exitedKind) {
 			continue
 		}
-		t.runtimeID = ""
-		stopped := t.session.Exited()
-		if t.session.Running() {
-			t.session.Status = "idle"
-			if err != nil {
-				t.err = "运行时退出：" + err.Error()
-			}
-			stopped = true
+		var why string
+		if err != nil {
+			why = err.Error()
 		}
-		if stopped {
+		if t.runtimeExited(why) {
 			s.saveTranscript(v, t)
 		}
-		t.recoverOnExit()
 	}
 	// Requests of the gone runtime can no longer be answered.
 	keptA := v.approvals[:0]
