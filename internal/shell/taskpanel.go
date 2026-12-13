@@ -127,7 +127,7 @@ func (s *Shell) panelBuiltinFiltered(filter string) []panelBuiltinRow {
 	for _, w := range s.workspaces {
 		v := s.views[w.ID]
 		for _, meta := range s.index[w.ID] {
-			row := panelBuiltinRow{ws: w.ID, wsName: w.Name, id: meta.ID, title: meta.Title, runtime: meta.RuntimeKind(), updated: meta.UpdatedAt}
+			row := panelBuiltinRow{ws: w.ID, wsName: s.wsName(w), id: meta.ID, title: meta.Title, runtime: meta.RuntimeKind(), updated: meta.UpdatedAt}
 			if meta.Worktree != nil {
 				row.branch = meta.Worktree.Branch
 			} else if s.layerUnmerged(w.ID, meta.ID) {

@@ -1089,9 +1089,7 @@ type modelMenu struct {
 // modelPanel draws m: the choices, then the effort, then the way to settings.
 func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 	t := c.Theme()
-	heading := func(text string) {
-		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(4, 8, 2)
-	}
+	heading := func(text string) { panelHeading(c, pal, text) }
 	rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4) }
 	row := func(id, model string, on bool) bool {
 		as := credentials.Credential{}
@@ -1160,7 +1158,7 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 	cur := indexOf(stops, s.runEffort(m.cur.ID, m.model))
 	ui.Column(c).Padding(2, 8, 4).Gap(4).Children(func() {
 		if len(m.model.Efforts) == 0 {
-			ui.Text(c, "思考强度").FontSize(12.5).FontWeight(600)
+			panelHeading(c, pal, "思考强度")
 			ui.Text(c, "这个模型不能调思考强度，按服务商默认运行。").FontSize(12).TextColor(pal.subtle)
 			return
 		}
@@ -1173,8 +1171,8 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 		rule()
 		ui.Column(c).Padding(2, 8, 4).Gap(8).Children(func() {
 			cp := s.settings.Compaction
+			panelHeading(c, pal, "上下文")
 			ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
-				ui.Text(c, "上下文").FontSize(12.5).FontWeight(600).Grow(1)
 				ui.Text(c, tokens(m.used)+" /").FontSize(12).TextColor(t.TextMuted)
 				// The size itself is a menu of the sizes the model takes.
 				sizes, cur := app.ContextSizes(m.cur, m.model)
@@ -1479,11 +1477,11 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	case choice.Credential != "":
 		tip = "个人模型在本机请求：" + name + " · " + effortName(choice.Effort) + "（本地和云会话共用）"
 	case !automatic:
-		tip = "组织网关按组织给的模型运行：" + name + " · " + effortName(choice.Effort)
+		tip = "组织模型按组织给的设置运行：" + name + " · " + effortName(choice.Effort)
 	case resolved != "":
-		tip = "组织网关自动选模型，这一轮用的是 " + name + " · " + effortName(choice.Effort)
+		tip = "组织模型自动选，这一轮用的是 " + name + " · " + effortName(choice.Effort)
 	default:
-		tip = "组织网关按任务自动选模型 · " + effortName(choice.Effort)
+		tip = "组织模型按任务自动选 · " + effortName(choice.Effort)
 	}
 	chip := composerChip(c, pal, "org-model", "组织工作区模型", false).Tooltip(tip)
 	chip.Shrink(1)
@@ -1515,7 +1513,7 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		s.saveSettings(st)
 	}
 	chip.PopoverMenuButton(func(m *ui.Menu) {
-		m.Submenu("组织网关", func(menu *ui.Menu) {
+		m.Submenu("组织模型", func(menu *ui.Menu) {
 			if s.orgModels == nil {
 				s.orgModels = map[string][]string{}
 			}

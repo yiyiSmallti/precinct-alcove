@@ -34,6 +34,7 @@ func TestUXScreens(t *testing.T) {
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
+			screenWords(t, name, tt)
 			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
 			if err != nil {
 				t.Fatal(err)

@@ -525,9 +525,13 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	if len(list) == 0 && !canMake {
 		return
 	}
+	// A heading says what the row of pictures is, the same word 新 bot uses.
+	ui.Row(c).Key("bots:head").Height(22).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "bot").FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
+	})
 	// One row, whatever the number of bots: the row of pictures scrolls
 	// aside, so 新 bot stays on the line instead of wrapping under it alone.
-	ui.Row(c).Key("bots").Gap(4).Padding(8, 4, 4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 8).AlignItems(ui.Center).Children(func() {
 		ui.ScrollHorizontal(c).Grow(1).Shrink(1).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				for _, ct := range list {
@@ -536,6 +540,9 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 			})
 		})
 		if canMake {
+			// 新 bot is not one of the pictures: the gap sets it apart from
+			// the row that grows into a name on hover.
+			ui.Box(c).Width(4).Shrink(0)
 			b := ui.Row(c).Key("bots:new").Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
 				Cursor(ui.CursorPointer).Focusable().Label("新 bot").Tooltip("新 bot").BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline)
 			if b.Hovered() {
@@ -577,6 +584,7 @@ func (s *Shell) indexWork() (running, waiting int) {
 // it once the pointer is on it or its page is in front; how many of its
 // cards wait on the user is on its corner, and its latest news on hover.
 func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
+	t := c.Theme()
 	page := botPage(ct.Home, ct.ID)
 	waiting, running := s.botWork(ct)
 	tip := ct.Name
@@ -588,13 +596,16 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Transition(fade).Shrink(0)
 	switch {
 	case sel:
-		r.Background(pal.selected)
+		// The bot whose page is in front is ringed, in the tile's own
+		// width: a picture that grew into a pill would push the rest of the
+		// row, 新 bot with it, about as the page changes.
+		r.BorderWidth(2).BorderColor(t.Accent.Alpha(0.45))
 	case r.Hovered():
 		r.Background(pal.hover)
 	}
 	// The row of pictures says who each one is: its name stands beside it
-	// while the pointer is on it, and for the bot whose page is in front.
-	named := sel || r.Hovered()
+	// while the pointer is on it.
+	named := !sel && r.Hovered()
 	if named {
 		r.Padding(0, 8)
 	} else {

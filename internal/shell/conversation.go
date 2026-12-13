@@ -218,7 +218,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					// The composer knows this task's executor is gone: it is
 					// disabled, and its placeholder says what it waits for.
 					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID,
-						"重新安装 "+s.legacyEnvName()+" 运行环境后可以接着做", 1, false, func(string) {}, nil)
+						"重新安装 "+s.legacyEnvName()+" 后可以接着做", 1, false, func(string) {}, nil)
 					return
 				}
 				s.layerSlips(c, pal, v, tk)
@@ -318,8 +318,9 @@ func (s *Shell) allChangesRow(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 	}
 	r.Children(func() {
 		ui.Icon(c, icList).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+		// The title bar carries the count of files and lines; the way in says
+		// what it opens and no figures twice.
 		ui.Text(c, "查看全部改动").FontSize(12.5).Grow(1).MinWidth(0)
-		changeStat(c, pal, pal.content, ch.added, ch.removed)
 	})
 	if r.Clicked() {
 		s.filesMenu = false
@@ -1684,7 +1685,8 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 				out = e.Output
 			}
 			// A command that failed says its exit code in the block's own
-			// head, beside the command it belongs to.
+			// head, beside the command it belongs to, so the result below it
+			// does not name the code again.
 			exit := ""
 			if e.IsError {
 				exit = exitWord(e.Result)
@@ -1876,6 +1878,26 @@ func exitWord(result string) string {
 	return "这条命令失败了"
 }
 
+// exitLine is a line of a result that only names its exit code, the same
+// thing the block's head says beside the command.
+var exitLine = regexp.MustCompile(`(?i)^\s*(exit status|exit code:?|退出码)\s*\d+\s*$`)
+
+// dropExitLine takes that line off a result: the head already says it.
+func dropExitLine(out string) string {
+	if !exitLine.MatchString(strings.TrimSpace(out)) && !strings.Contains(out, "\n") {
+		return out
+	}
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	keep := lines[:0]
+	for _, l := range lines {
+		if exitLine.MatchString(l) {
+			continue
+		}
+		keep = append(keep, l)
+	}
+	return strings.Join(keep, "\n")
+}
+
 // exitStatus is the exit code a command's result reports ("exit status 1",
 // "Exit code: 2"), if it reports one.
 func exitStatus(result string) (string, bool) {
@@ -1914,6 +1936,9 @@ func terminal(c *ui.Context, pal *palette, cmd, out, exit string) {
 				ui.Text(c, exit).FontSize(11.5).FontFeatures("tnum").Shrink(0).TextColor(t.Danger)
 			}
 		})
+		if exit != "" {
+			out = dropExitLine(out)
+		}
 		if out = tailLines(out, 80); strings.TrimSpace(out) != "" {
 			col := pal.termText.Alpha(0.72)
 			ui.Text(c, out).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(col).Selectable()

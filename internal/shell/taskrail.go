@@ -239,10 +239,9 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	}
 	tree.Children(func() {
 		ui.Text(c, "±").FontSize(14).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
+		// The title bar above already says how many files and lines: this row
+		// names where the changes are, once.
 		ui.Text(c, worktreeName(tk)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		if len(ch.files) > 0 {
-			changeStat(c, pal, pal.content, ch.added, ch.removed)
-		}
 	})
 	if tree.Clicked() {
 		s.openKind(v, tk, tabChanges)

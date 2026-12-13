@@ -871,10 +871,35 @@ func (s *Shell) pluginTitle(name string) string {
 	return s.packageTitle(name)
 }
 
+// assistantTitle is the one name Index's assistant goes by wherever she is
+// the subject: her own name, then the assistant she is. Her pages, her row
+// in 插件 and her conversations all say these words, so the person and the
+// plugin behind her are never two unexplained names.
+func (s *Shell) assistantTitle() string {
+	name := s.assistantPlugin()
+	if name == "" {
+		return s.agentName()
+	}
+	// The role is read straight from the plugin: packageTitle answers with
+	// assistantTitle for this plugin, which would come back here.
+	role := knownPluginNames[name]
+	if r, ok := s.installed(name); ok && r.Title != "" {
+		role = r.Title
+	}
+	if role == "" {
+		return s.agentName()
+	}
+	return s.agentName() + " · " + role
+}
+
 // packageTitle is alcove.title, what the plugin page lists a plugin as; a
 // first-party plugin without a title goes by the name people know it by
-// rather than its package name.
+// rather than its package name. Index's assistant is titled by her own name,
+// the same one her conversation carries.
 func (s *Shell) packageTitle(name string) string {
+	if name != "" && name == s.assistantPlugin() {
+		return s.assistantTitle()
+	}
 	if r, ok := s.installed(name); ok && r.Title != "" {
 		return r.Title
 	}
@@ -888,6 +913,7 @@ func (s *Shell) packageTitle(name string) string {
 // for the ones whose package name means nothing to read (dovetail is the
 // plugin market to everyone but its package).
 var knownPluginNames = map[string]string{
+	"@precinct/pstack":   "编码方法", // ui-word: 第一方插件的包名，界面上显示的是编码方法
 	"@precinct/cloister": "组织",
 	"@precinct/daily":    "日常助手",
 	"@precinct/dovetail": "插件市场",
@@ -948,7 +974,7 @@ var capNames = map[string]string{
 	"workspace_task":      "请你挑一个工作区跑它的任务，每次都问你",
 	"task_source":         "往任务面板里加卡片，也读你在面板上的改动",
 	"session_export":      "读它管的组织工作区里的对话，传到组织的会话仓库（本机先去掉敏感信息）",
-	"code_delivery":       "用你本机的 git 凭据把组织的提交推到 Issue 的分支，并读交付状态",
+	"code_delivery":       "用你本机的 git 凭据把组织的提交推到工单的分支，并读交付状态",
 	"deep_link":           "打开 alcove:// 链接",
 	"policy_write":        "改策略设置，比如关掉本地执行",
 	"plugin_install":      "装和更新插件，每次都问你",
@@ -1067,7 +1093,7 @@ func (s *Shell) assistants() []navItem {
 	var out []navItem
 	index := s.assistantPlugin()
 	if index != "" {
-		out = append(out, navItem{page: pageInbox + index, title: s.agentName(), avatar: s.face(index)})
+		out = append(out, navItem{page: pageInbox + index, title: s.assistantTitle(), avatar: s.face(index)})
 	}
 	for _, r := range s.plugins {
 		if b := s.avatars[r.Name]; b != nil && !r.Incomplete && hasCap(r, "inbox") && r.Name != index {

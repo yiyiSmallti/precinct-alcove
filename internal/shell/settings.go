@@ -109,7 +109,7 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	tab := tabs[min(max(s.prefs.tab, 0), len(tabs)-1)]
 	topBar(c, pal, func() {
 		ui.Icon(c, icGear).Size(15, 15).TextColor(c.Theme().TextMuted)
-		ui.Text(c, "设置 › "+tab.label).FontSize(14).Bold().Shrink(0)
+		crumbs(c, pal, []string{"设置"}, tab.label)
 		ui.Spacer(c)
 	})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {

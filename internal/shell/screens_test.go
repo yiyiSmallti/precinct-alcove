@@ -50,6 +50,7 @@ func TestScreens(t *testing.T) {
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
+			screenWords(t, name, tt)
 			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
 			if err != nil {
 				t.Fatal(err)
@@ -338,9 +339,9 @@ func TestScreens(t *testing.T) {
 			{"fields":[
 				{"id":"index","type":"text","label":"索引地址","help":"3 个插件 · 11月3日 07:15 读取","placeholder":"https://…/index.json 或本机文件夹","value":"https://plugins.example.com/"},
 				{"id":"refresh","type":"button","label":"刷新"}]},
-			{"title":"dovetail","caption":"@precinct/dovetail\n最新 0.1.1 · 已安装 0.1.0","description":"插件市场：从签名索引浏览、安装和更新 Alcove 插件，也能从本机镜像文件夹离线导入","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/dovetail","type":"button","label":"更新","style":"primary"}]},
-			{"title":"cloister","caption":"@precinct/cloister\n最新 0.1.0-alpha.0","description":"在组织里干活：加入组织、看策略和事件流、和组织里的 bot 一起做事、同步工作区","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/cloister","type":"button","label":"安装","style":"primary"}]},
-			{"title":"daily","caption":"@precinct/daily\n最新 0.1.0-alpha.0","description":"个人日常助手：在对话里跟你说事、定时提醒、管待办","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/daily","type":"button","label":"安装","style":"primary"}]}]}`
+			{"title":"dovetail","caption":"插件市场\n最新 0.1.1 · 已安装 0.1.0","description":"浏览、安装和更新插件，也能从离线包导入","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/dovetail","type":"button","label":"更新","style":"primary"}]},
+			{"title":"cloister","caption":"组织\n最新 0.1.0","description":"在组织里干活：加入组织、看策略和事件流、和组织里的 bot 一起做事、同步工作区","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/cloister","type":"button","label":"安装","style":"primary"}]},
+			{"title":"daily","caption":"日常助手\n最新 0.1.0","description":"个人日常助手：在对话里跟你说事、定时提醒、管待办","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/daily","type":"button","label":"安装","style":"primary"}]}]}`
 		if draft := os.Getenv("ALCOVE_SCREENS_MARKET"); draft != "" {
 			data, err := os.ReadFile(draft)
 			if err != nil {
@@ -356,8 +357,8 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.plugins = []host.Installed{
 			{Name: "@precinct/dovetail", Version: "0.1.0", Sidecar: "bin/dovetail", Capabilities: []string{"settings_page", "sidebar_item", "plugin_install"}},
-			{Name: "@precinct/cloister", Version: "0.1.0-alpha.0", Sidecar: "bin/cloister", Capabilities: []string{"settings_page", "provider_endpoint", "workspace_hook"}},
-			{Name: "@precinct/daily", Version: "0.1.0-alpha.0", Sidecar: "bin/daily", Capabilities: []string{"inbox", "background"}},
+			{Name: "@precinct/cloister", Version: "0.1.0", Sidecar: "bin/cloister", Capabilities: []string{"settings_page", "provider_endpoint", "workspace_hook"}},
+			{Name: "@precinct/daily", Version: "0.1.0", Sidecar: "bin/daily", Capabilities: []string{"inbox", "background"}},
 		}
 		s.sidecars = map[string]sidecar.Status{
 			"@precinct/dovetail": {State: sidecar.Running},
@@ -375,7 +376,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Unlock()
 		shot("plugin-market")
 		s.mu.Lock()
-		s.plan = &host.Plan{Package: &pkg.Package{Name: "@precinct/dovetail", Version: "0.1.1", Description: "插件市场：从签名索引浏览、安装和更新 Alcove 插件",
+		s.plan = &host.Plan{Package: &pkg.Package{Name: "@precinct/dovetail", Version: "0.1.1", Description: "浏览、安装和更新插件",
 			Alcove: &pkg.Alcove{Capabilities: []string{"settings_page", "sidebar_item", "plugin_install"}}},
 			Replaces: &host.Installed{Name: "@precinct/dovetail", Version: "0.1.0"}}
 		s.planFrom = "@precinct/dovetail"
@@ -420,7 +421,7 @@ func TestScreens(t *testing.T) {
 			s.Register("@precinct/daily", sidecar.Contribution{ID: pg[0], Type: "settings_page", Raw: json.RawMessage(`{"id":"` + pg[0] + `","type":"settings_page","title":"` + pg[1] + `","sections":[]}`)})
 		}
 		s.mu.Lock()
-		s.plugins[2] = host.Installed{Name: "@precinct/daily", Version: "0.1.0-alpha.2", Title: "日常助手", Assistant: true, Sidecar: "bin/daily", Capabilities: []string{"settings_page", "inbox", "background", "workspace_session", "workspace_task"}}
+		s.plugins[2] = host.Installed{Name: "@precinct/daily", Version: "0.1.1", Title: "日常助手", Assistant: true, Sidecar: "bin/daily", Capabilities: []string{"settings_page", "inbox", "background", "workspace_session", "workspace_task"}}
 		s.sidecars["@precinct/daily"] = sidecar.Status{State: sidecar.Running}
 		s.avatars = map[string]*ui.Bitmap{"@precinct/daily": face}
 		s.page = pageInbox + "@precinct/daily"
@@ -492,7 +493,7 @@ func TestScreens(t *testing.T) {
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "u1", From: "me", Kind: "message", Text: "帮我给 precinct-alcove 的侧栏加上其它 bot", TS: now.Add(-3 * time.Minute), Status: "sent"})
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b1", From: "bot", Kind: "message", Text: "好的。这是个编码任务，我先确认在哪台设备、哪个工作区做。", TS: now.Add(-2 * time.Minute)})
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b2", From: "bot", Kind: "card", TS: now.Add(-time.Minute),
-			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个 worktree，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"先不做","style":"secondary"}]}`)})
+			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个新分支，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"先不做","style":"secondary"}]}`)})
 		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me", State: board.Running}); err != nil {
 			t.Fatal(err)
 		}
@@ -500,6 +501,16 @@ func TestScreens(t *testing.T) {
 		s.loadContacts()
 		s.mu.Unlock()
 		until(t, tt, s, func() bool { return len(s.otherContacts()) >= 2 && !s.bots.loading })
+		// One executor this device has (Codex) and one it has not (Claude
+		// Code): the panel shows a tick, and says what is missing and how to
+		// get it, on the card that asks for it.
+		s.mu.Lock()
+		s.availRuntimes = []alrt.ProviderInfo{
+			{Kind: alrt.KindIndex, Title: "Index", Builtin: true, Ready: true},
+			{Kind: "codex", Title: "Codex", Ready: true},
+		}
+		s.loadContacts()
+		s.mu.Unlock()
 		s.mu.Lock()
 		for _, ct := range s.bots.contacts {
 			if ct.ID == "code" {

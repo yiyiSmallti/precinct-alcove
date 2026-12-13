@@ -864,8 +864,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 func (s *Shell) tabBadge(c *ui.Context, pal *palette, v *wsView, tk *taskView, tab sideTab) {
 	switch tab.kind {
 	case tabChanges:
-		_, added, removed := sideChangeStats(v, tk)
-		changeStat(c, pal, pal.content, added, removed)
+		// The task's title bar says the files and the lines; the tab only
+		// says which view is which, so the same numbers do not stand twice
+		// in one window.
 	case tabBackground:
 		if n := s.railRunning(v, tk); n > 0 {
 			ui.Text(c, fmt.Sprintf("%d", n)).FontSize(11).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)

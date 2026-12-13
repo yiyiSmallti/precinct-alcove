@@ -550,7 +550,7 @@ func (s *Shell) terminalChanges(c *ui.Context, pal *palette, v *wsView, tk *task
 // terminalApprovalCard is a terminal session's permission request, in the
 // shape every approval has: what it is about in one sentence, why, the
 // command or the change itself, and 允许 or 拒绝.
-func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
+func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *approval, titled bool, foot func(*ui.Context, *palette)) {
 	t := c.Theme()
 	ta := a.term
 	ink := pal.waiting
@@ -568,7 +568,9 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 		details := func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(ta.tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-				ui.Text(c, approvalTitle(ta.tool, a.req.Reason)).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if titled {
+					ui.Text(c, approvalTitle(ta.tool, a.req.Reason)).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
 				ui.Spacer(c)
 				ui.Text(c, termsess.Title(ta.tk.meta.Terminal.Program)+" 在终端里请求").FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
 			})

@@ -263,6 +263,25 @@ const footChipH float32 = 26
 // chipButton is a tag that takes the pointer: a filter, a pick. It keeps the
 // tag's corner and the small button's height, and answers with its ground and
 // its edge alone.
+// panelHeading is a section's name inside a popover: 模型, 思考强度, 上下文.
+// One style wherever a panel has parts, so the parts read as parts.
+func panelHeading(c *ui.Context, pal *palette, text string) {
+	ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(4, 8, 2)
+}
+
+// crumbs is a title bar's path to the thing the page is about: each parent
+// in the faint ink, the thing itself in bold, one separator between them,
+// and the mark for the page standing before them all. Every page that sits
+// under something says it the same way.
+func crumbs(c *ui.Context, pal *palette, parents []string, current string) {
+	t := c.Theme()
+	for _, parent := range parents {
+		ui.Text(c, parent).FontSize(14).TextColor(t.TextMuted).SingleLine().Shrink(0)
+		ui.Text(c, "›").FontSize(14).TextColor(pal.subtle).Shrink(0)
+	}
+	ui.Text(c, current).FontSize(14).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+}
+
 func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
 	t := c.Theme()
 	e := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).

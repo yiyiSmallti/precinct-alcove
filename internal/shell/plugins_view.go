@@ -585,8 +585,9 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				s.openPlugins()
 			}
 		}
-		ui.Text(c, "›").FontSize(14).TextColor(pal.subtle)
-		ui.Text(c, s.packageTitle(name)).FontSize(14).Bold().Grow(1).SingleLine()
+		// The back label above is the parent; the crumb says only where the
+		// page itself is.
+		crumbs(c, pal, nil, s.packageTitle(name))
 		if s.busy[name] {
 			ui.Spinner(c)
 		}
@@ -786,11 +787,15 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 				s.page = pageInbox + name
 			}
 		}
-		ui.Text(c, "›").FontSize(14).TextColor(pal.subtle)
-		// The page's hero says what the page is about, in large type just
-		// below: the crumb stops at the page's name rather than saying it
-		// twice.
-		ui.Text(c, title).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
+		// The crumb names the thing the page is about: an issue's or a
+		// project's own name, else the page's. The back label above it is
+		// the parent, in the faint ink.
+		crumb := title
+		if hero := pageHeroTitle(f.page); hero != "" {
+			crumb = hero
+		}
+		ui.Text(c, "›").FontSize(14).TextColor(pal.subtle).Shrink(0)
+		ui.Text(c, crumb).FontSize(14).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		if f.busy || s.busy[name] {
 			ui.Spinner(c)
@@ -1521,12 +1526,11 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	st, known := s.sidecars[name]
 	topBar(c, pal, func() {
 		s.speakerMark(c, name, 22)
-		// The assistant's page names her and the plugin she is: Index is the
-		// one the user talks to, 日常助手 what runs her, and the title says so
-		// rather than leaving the two names side by side unexplained.
+		// Her page carries the one name she goes by everywhere: her own, and
+		// the assistant she is (assistantTitle).
 		title := s.pluginTitle(name)
 		if name == s.assistantPlugin() {
-			title += " · " + s.packageTitle(name)
+			title = s.assistantTitle()
 		}
 		ui.Text(c, title).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
 		ui.Spacer(c)
