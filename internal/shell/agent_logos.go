@@ -147,6 +147,11 @@ func agentInkLogo(id string, ink ui.Color) *ui.Bitmap {
 	return bitmap
 }
 
+// stoneWash is a stone's colour washed t of the way to white: the ground a
+// stone draws itself on, and now a mark's tile too.
+// design-value: 洗色的比例: 由调用处给出, 这里只把 alpha 补满
+func stoneWash(c color.RGBA, t float32) ui.Color { return ui.RGBA(c.R, c.G, c.B, 1).Mix(white, t) }
+
 // agentMark draws agent id's mark, size wide and tall: round, like a bot's
 // stone and a person's picture, on the same pale ground, in the window's
 // ink. A logo is not shown in its brand's colours anywhere, so that a row of
@@ -159,8 +164,7 @@ func agentMark(c *ui.Context, id string, size float32) {
 	// design-value: 代理头像的墨: 松烟, 深浅模式都用它, 因为它总在浅底上
 	ink := ui.Hex(lightNeutrals.ink)
 	// design-value: 代理头像的底色: 花岗灰洗到六成二白, 和石头的浅底同一族, 也比侧栏地面深一点看得出瓦片
-	granite := stoneface.Colours[0].RGB
-	ground := ui.RGBA(granite.R, granite.G, granite.B, 1).Mix(white, .62)
+	ground := stoneWash(stoneface.Colours[0].RGB, .62)
 	// design-value: 圆形头像: 半径是边长的一半
 	box := ui.Row(c).Size(size, size).Shrink(0).Radius(size / 2).Clip().Background(ground)
 	if logo := agentInkLogo(id, ink); logo != nil {
