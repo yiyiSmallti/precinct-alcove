@@ -251,20 +251,57 @@ func composerCardW(c *ui.Context, box ui.Element) float32 {
 	return min(cardMaxW, max(win-2*cardGutter, composerCtlH*6))
 }
 
-// composerSend is the foot's end: the round send button and, beside it, the
-// stop of the turn running. Enter sends; a page that can send into the turn
-// running now takes Cmd+Enter for that, queued words otherwise, which the
-// box's placeholder says.
+// composerSend is the foot's end: the stop of the turn running, tinted, and
+// the send only once there are words to send — two grey circles side by side
+// say nothing about which one runs. Enter sends; a page that can send into the
+// turn running now takes Cmd+Enter for that, queued words otherwise, which
+// the box's placeholder says.
 func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 	text := strings.TrimSpace(*sp.input)
 	off := text == "" || sp.busy || sp.disabled
-	if sp.stop != nil && roundButton(c, pal, icStop, "停止", false, false) {
-		sp.stop()
+	if sp.stop != nil {
+		if stopButton(c, pal) {
+			sp.stop()
+		}
+		if off {
+			return
+		}
 	}
 	if roundButton(c, pal, icSend, "发送", true, off) && !off {
 		setDraft(sp.input, "")
 		sp.send(text)
 	}
+}
+
+// stopButton is the foot's stop while a turn runs: the send's circle in the
+// accent's tint, so the one action the box has then is not a second grey
+// circle beside a send that does nothing.
+func stopButton(c *ui.Context, pal *palette) bool {
+	t := c.Theme()
+	bg := t.Accent.Alpha(0.12)
+	// design-value: 圆形按钮: 半径是边长的一半
+	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).
+		Label("停止").Tooltip("停止这一轮").Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	if b.Hovered() {
+		bg = t.Accent.Alpha(0.2)
+	}
+	b.Background(bg).Children(func() { ui.Icon(c, icStop).Size(15, 15).TextColor(t.Accent) })
+	return b.Clicked()
+}
+
+// lockedRun is the foot's who-runs-it where the user has nothing to pick: a
+// bot's own conversation runs on that bot's settings, and a plugin's inbox on
+// the plugin's. The mark and its words stand where a task's executor chip
+// does, so the foot reads the same on every page, and the tooltip says why
+// there is no picker.
+func lockedRun(c *ui.Context, pal *palette, fit composerFit, words, tip string, mark func()) {
+	t := c.Theme()
+	ui.Row(c).Key("rt-locked").Gap(4).AlignItems(ui.Center).Shrink(0).Tooltip(tip).Children(func() {
+		mark()
+		if fit.executor && words != "" {
+			ui.Text(c, words).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
+		}
+	})
 }
 
 // composerChip is a control of the composer's foot: composerCtlH high, its

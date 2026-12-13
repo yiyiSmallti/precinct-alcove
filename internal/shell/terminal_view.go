@@ -24,9 +24,9 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 		return markRun, "启动中"
 	case ts.term == nil && tk.meta.Terminal.Exited:
 		if tk.meta.Terminal.ExitCode > 0 {
-			return markRest, fmt.Sprintf("已退出（%d）", tk.meta.Terminal.ExitCode)
+			return markStop, fmt.Sprintf("已退出（%d）", tk.meta.Terminal.ExitCode)
 		}
-		return markRest, "已退出"
+		return markStop, "已退出"
 	case ts.term == nil:
 		return markRest, "未启动"
 	case v.waiting(tk):

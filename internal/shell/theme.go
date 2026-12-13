@@ -43,6 +43,7 @@ type palette struct {
 	avatar   ui.Color // a workspace's tile
 	term     ui.Color // a command's output, as a terminal shows it
 	termText ui.Color
+	termEdge ui.Color // the line around a command's block in the light; none in the dark
 	link     ui.Color // links in replies: the accent, or 石青 when the accent is the ink
 
 	// The flat fill of a button at rest, under the pointer and pressed.
@@ -102,7 +103,7 @@ type neutrals struct {
 
 var (
 	lightNeutrals = neutrals{"#ECEFEF", "#FCFDFD", "#FCFDFD", "#F2F5F5", "#DFE4E5", "#C8D0D2", "#172027", "#4D5961", "#69747B",
-		"#1E7A52", "#9A5B00", "#C2361F", "#121A1F", "#D5DEE2"}
+		"#1E7A52", "#9A5B00", "#C2361F", "#F5F7F7", "#243039"}
 	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1D2429", "#101619", "#272F35", "#38424A", "#E3E9EC", "#A6B1B8", "#7D8991",
 		"#5CC08E", "#E4AF4C", "#F27C63", "#0A0F12", "#D5DEE2"}
 )
@@ -297,7 +298,8 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		subtle: hx(n.ink3), avatar: hx(n.well),
 		running: acc, waiting: hx(n.wait), done: hx(n.done),
 		shadow: text.Alpha(0.09), lift: ui.RGBA(0, 0, 0, 0.18), term: hx(n.term), termText: hx(n.termInk),
-		link: acc, inkAccent: d.ink,
+		termEdge: edge,
+		link:     acc, inkAccent: d.ink,
 		btn: ink.Alpha(0.06), btnHover: ink.Alpha(0.095), btnPress: ink.Alpha(0.14),
 		bevelHi: white.Alpha(0.95), bevelLo: text.Alpha(0.2), streak: acc.Mix(white, 0.28),
 		mono: ap.CodeFont, display: displayFont,
@@ -313,6 +315,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		p.btn, p.btnHover, p.btnPress = ink.Alpha(0.08), ink.Alpha(0.115), ink.Alpha(0.16)
 		t.Surface, t.SurfaceHover, t.SurfacePressed = p.btn, p.btnHover, p.btnPress
 		p.shadow, p.lift = ui.RGBA(0, 0, 0, 0.42), ui.RGBA(0, 0, 0, 0.55)
+		p.termEdge = ui.Transparent
 		p.bevelHi, p.bevelLo, p.streak = white.Alpha(0.32), white.Alpha(0.04), acc.Mix(white, 0.45)
 	}
 	if d.ink {

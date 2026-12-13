@@ -1,12 +1,19 @@
 package shell
 
 import (
+	"bytes"
 	"embed"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -42,28 +49,132 @@ var agentLogos = func() map[string]*ui.Bitmap {
 	return logos
 }()
 
-// agentMark draws agent id's logo, size wide and tall.
-func agentMark(c *ui.Context, id string, size float32) {
-	if logo := agentLogos[id]; logo != nil {
-		// A ground under it: some logos are drawn on transparent, and on the
-		// light sheet that ground is the paper's white. In the dark a white
-		// disc reads as a sticker in the sidebar, so the logo takes the
-		// surface's own wash instead.
-		ground := white
-		if c.Theme().Dark {
-			ground = c.Theme().Text.Alpha(0.1)
+// agentMarks are the agents' logos drawn in one ink, the size they are
+// embedded, by id and ink: see agentInkLogo.
+var agentMarks sync.Map
+
+// agentInkLogo is agent id's logo in one ink: the mark's shape, not the
+// brand's colours. A bot's stone and its agent's mark stand in the same row
+// everywhere, and a logo in its own orange or green reads there as a sticker
+// among the stones; in ink both are one family of pictures.
+//
+// The coverage of each pixel comes from the picture itself: of a logo drawn
+// on nothing, its alpha; of one drawn on a flat ground, how far it is from
+// that ground, which is the most common colour of the picture's edge.
+func agentInkLogo(id string, ink ui.Color) *ui.Bitmap {
+	key := id + "|" + hexOf(ink)
+	if b, ok := agentMarks.Load(key); ok {
+		return b.(*ui.Bitmap)
+	}
+	raw, err := agentLogoFiles.ReadFile("agent-logos/" + id + ".png")
+	if err != nil {
+		return nil
+	}
+	src, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	bounds := src.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	// The picture's edge: how much of it is nothing, and the ground it is
+	// drawn on when it is not.
+	edge, clear := 0, 0
+	grounds := map[color.RGBA]int{}
+	take := func(x, y int) {
+		edge++
+		r, g, b, a := src.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
+		if a < 0x8000 {
+			clear++
+			return
 		}
-		ui.Row(c).Size(size, size).Shrink(0).Radius(size * 0.24).Clip().Background(ground).Children(func() {
+		grounds[color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), 0xff}]++
+	}
+	for x := 0; x < w; x++ {
+		take(x, 0)
+		take(x, h-1)
+	}
+	for y := 1; y < h-1; y++ {
+		take(0, y)
+		take(w-1, y)
+	}
+	onNothing := clear*2 > edge
+	var ground color.RGBA
+	if !onNothing {
+		for c, n := range grounds {
+			if n > grounds[ground] || grounds[ground] == 0 {
+				ground = c
+			}
+		}
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	// The furthest a pixel here can sit from the ground (441 is the longest
+	// distance in RGB), so that a pale mark and a dark one both come out
+	// with their own contrast.
+	far := 0.0
+	cover := make([]float64, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r, g, b, a := src.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
+			rr, gg, bb, aa := float64(r>>8), float64(g>>8), float64(b>>8), float64(a>>8)
+			var d float64
+			if onNothing {
+				d = aa / 255
+			} else {
+				rr = rr*aa/255 + float64(ground.R)*(1-aa/255)
+				gg = gg*aa/255 + float64(ground.G)*(1-aa/255)
+				bb = bb*aa/255 + float64(ground.B)*(1-aa/255)
+				d = math.Sqrt(math.Pow(rr-float64(ground.R), 2)+math.Pow(gg-float64(ground.G), 2)+math.Pow(bb-float64(ground.B), 2)) / 441
+			}
+			cover[y*w+x] = d
+			if d > far {
+				far = d
+			}
+		}
+	}
+	for i, d := range cover {
+		if far > 0 {
+			d = d / far
+		}
+		// The flat part of the ground stays clear, the mark takes the ink.
+		d = math.Min(1, d/0.55)
+		dst.Pix[i*4+0] = ink.R
+		dst.Pix[i*4+1] = ink.G
+		dst.Pix[i*4+2] = ink.B
+		dst.Pix[i*4+3] = uint8(math.Round(d * 255))
+	}
+	bitmap := ui.NewBitmap(dst)
+	agentMarks.Store(key, bitmap)
+	return bitmap
+}
+
+// stoneWash is a stone's colour washed t of the way to white: the ground a
+// stone draws itself on, and now a mark's tile too.
+// design-value: 洗色的比例: 由调用处给出, 这里只把 alpha 补满
+func stoneWash(c color.RGBA, t float32) ui.Color { return ui.RGBA(c.R, c.G, c.B, 1).Mix(white, t) }
+
+// agentMark draws agent id's mark, size wide and tall: round, like a bot's
+// stone and a person's picture, on the same pale ground, in the window's
+// ink. A logo is not shown in its brand's colours anywhere, so that a row of
+// executors reads as one set of pictures.
+//
+// The ground is 花岗灰 washed toward white, which is how a stone gets its
+// own: the tile shows around the mark instead of the mark filling it, so a
+// logo and a stone standing in one row are the same kind of picture.
+func agentMark(c *ui.Context, id string, size float32) {
+	// design-value: 代理头像的墨: 松烟, 深浅模式都用它, 因为它总在浅底上
+	ink := ui.Hex(lightNeutrals.ink)
+	// design-value: 代理头像的底色: 花岗灰洗到六成二白, 和石头的浅底同一族, 也比侧栏地面深一点看得出瓦片
+	ground := stoneWash(stoneface.Colours[0].RGB, .62)
+	// design-value: 圆形头像: 半径是边长的一半
+	box := ui.Row(c).Size(size, size).Shrink(0).Radius(size / 2).Clip().Background(ground)
+	if logo := agentInkLogo(id, ink); logo != nil {
+		box.Children(func() {
 			ui.Image(c, logo).Fit(ui.Cover).Size(size, size)
 		})
 		return
 	}
-	// design-value: 没有 logo 的代理用石墨灰, 深浅两个模式同一个色
-	col := ui.Hex("#5B6472")
-	letter := initial(termsess.Title(id))
-	ui.Row(c).Size(size, size).Shrink(0).Radius(size * 0.24).Background(col).
-		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, letter).FontSize(size * 0.58).FontWeight(700).TextColor(white).SingleLine()
+	box.AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Text(c, initial(termsess.Title(id))).FontSize(size * 0.58).FontWeight(700).TextColor(ink).SingleLine()
 	})
 }
 

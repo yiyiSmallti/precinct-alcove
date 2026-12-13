@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -113,7 +114,9 @@ func (s *Shell) botChatState(page string) *botChat {
 	return ch
 }
 
-// otherContacts are the contacts besides Index, as the sidebar lists them.
+// otherContacts are the contacts besides Index, as the sidebar lists them:
+// in the order of their names, so that the row of pictures holds still as
+// messages come and go and a bot keeps its place from one page to the next.
 func (s *Shell) otherContacts() []app.Contact {
 	var out []app.Contact
 	for _, c := range s.bots.contacts {
@@ -121,6 +124,12 @@ func (s *Shell) otherContacts() []app.Contact {
 			out = append(out, c)
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Home+out[i].ID < out[j].Home+out[j].ID
+	})
 	return out
 }
 
@@ -409,6 +418,12 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 							})
 							s.pendingAttachments(c, pal, &ch.input)
 						}
+						// Who runs this: the bot, as its settings say. The
+						// foot names it where a task's executor chip stands,
+						// and says why there is nothing to pick here.
+						lockedRun(c, pal, fit, ct.Name,
+							"这条消息交给「"+ct.Name+"」：它按自己的设定跑，执行者和权限都在它的设定里",
+							func() { s.botFace(c, ct, 16) })
 					}, func(fit composerFit) {
 						if picks {
 							s.botModelChip(c, pal, ct, ch, fit)
@@ -858,12 +873,11 @@ func botAsks(m bots.Message) bool {
 
 // botIntro is shown in an empty bot conversation before any messages exist.
 func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
-	t := c.Theme()
-	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
+	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(8).Children(func() {
 		s.botFace(c, ct, 44)
-		ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
+		openingTitle(c, ct.Name)
 		if ct.Signature != "" {
-			ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
+			openingBody(c, ct.Signature)
 		}
 		where := "住在「" + ct.HomeName + "」"
 		if ct.Source == bots.SourceFirstParty {

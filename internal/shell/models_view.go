@@ -727,8 +727,12 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 	if v.ws.OwnerName() == workspace.Personal {
 		def = s.defaultCred()
 	}
-	// The ring opens what the context holds.
+	// The ring opens what the context holds. Nothing used yet is nothing to
+	// say: the foot carries no ring until a turn has taken some of it.
 	meter := func(limit int) {
+		if used <= 0 {
+			return
+		}
 		var u events.Usage
 		if tk != nil {
 			u = tk.session.Usage
@@ -907,14 +911,16 @@ func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curNam
 }
 
 // executorMark is the small picture of whoever runs a message: the agent's
-// logo, or Index's stone.
+// logo, or Index's stone. Index runs on more than one runtime (the built-in
+// one, and the older 助手 kind her plugin carried), and she is one person
+// everywhere: those draw her face, never the runtime's own mark.
 func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 	if id, ok := strings.CutPrefix(kind, draftTerminal); ok {
 		agentMark(c, id, size)
 		return
 	}
-	switch alrt.NormalizeKind(kind) {
-	case alrt.KindIndex:
+	switch {
+	case kind == "dsh", alrt.NormalizeKind(kind) == alrt.KindIndex:
 		avatar(c, s.indexFace(), size)
 	default:
 		agentMark(c, kind, size)
@@ -1239,9 +1245,12 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 			{Color: col, At: 0}, {Color: col, At: f}, {Color: pal.hairline, At: f}, {Color: pal.hairline, At: 1},
 		}})
 		// Nothing used yet says nothing: the ring stays, the 0% does not.
-		// With a share taken, its word and the number are there.
-		if pct && used > 0 {
-			ui.Text(c, "上下文").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+		// With a share taken, the number is always there, and its word while
+		// the foot has room for it: a ring with no number is a stray circle.
+		if used > 0 {
+			if pct {
+				ui.Text(c, "上下文").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+			}
 			ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
 		}
 	})

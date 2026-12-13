@@ -599,6 +599,8 @@ func panelTaskMark(state string) mark {
 		return markDone
 	case "failed":
 		return markFail
+	case "cancelled":
+		return markStop
 	}
 	return markRest
 }

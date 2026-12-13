@@ -1604,9 +1604,21 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					}
 				}
 			}
+			// Who runs a message to a plugin: the plugin, as its settings
+			// say. The foot names it where a task's executor chip stands, so
+			// an inbox and a task's box read the same, and says why there is
+			// nothing to pick.
+			var trail func(composerFit)
+			if name == s.assistantPlugin() {
+				trail = func(fit composerFit) {
+					lockedRun(c, pal, fit, s.pluginTitle(name),
+						"这条消息交给「"+s.pluginTitle(name)+"」：它按自己的设定跑，执行者和权限都在插件的设定里",
+						func() { s.speakerMark(c, name, 16) })
+				}
+			}
 			messageBox(c, pal, &ch.input, "plugin:"+name, "给"+s.pluginTitle(name)+"发消息…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
-			}, nil, lead, nil)
+			}, nil, lead, trail)
 		})
 	})
 }
@@ -1714,19 +1726,19 @@ func (s *Shell) inboxIntro(plugin string) *inboxIntroSpec {
 // its examples, each filling the input.
 func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxIntroSpec, ch *chat) {
 	t := c.Theme()
-	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
+	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(8).Children(func() {
 		s.speakerMark(c, name, 44)
 		if in == nil {
-			ui.Text(c, "在下面输入，消息会交给 "+s.pluginTitle(name)+"。").FontSize(14).TextColor(t.TextMuted)
+			openingBody(c, "在下面输入，消息会交给 "+s.pluginTitle(name)+"。")
 			return
 		}
 		title := in.Title
 		if title == "" {
 			title = s.pluginTitle(name)
 		}
-		ui.Text(c, title).FontSize(22).FontWeight(650).Padding(4, 0, 0)
+		openingTitle(c, title)
 		if in.Body != "" {
-			ui.Column(c).Children(func() { markdown.View(c, in.Body, pal.md) })
+			ui.Column(c).MaxWidth(560).Children(func() { markdown.View(c, in.Body, pal.md) })
 		}
 		if len(in.Suggestions) == 0 {
 			return

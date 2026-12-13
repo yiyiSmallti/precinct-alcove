@@ -41,3 +41,36 @@ func themeName(dark bool) string {
 	}
 	return "light"
 }
+
+// TestDangerButtonContrast keeps 危险's words readable on its own wash: 朱砂
+// on a 朱砂 wash at rest, under the pointer and pressed, over every ground a
+// button of the sheet lies on (paper, 石 and the well), at 4.5:1.
+func TestDangerButtonContrast(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		l := lookFor(app.Appearance{}, dark)
+		th := l.theme
+		ink := dangerInk(th)
+		grounds := map[string]string{
+			"the sheet": hexOf(l.pal.content),
+			"a card":    hexOf(l.pal.card),
+			"石":         hexOf(l.pal.canvas),
+			"a well":    hexOf(l.pal.code),
+		}
+		for name, hx := range grounds {
+			g, ok := parseHex(hx)
+			if !ok {
+				t.Fatalf("%s: bad hex %q", name, hx)
+			}
+			for _, st := range []struct {
+				name  string
+				alpha float32
+			}{{"rest", dangerRest}, {"under the pointer", dangerHover}, {"pressed", dangerPress}} {
+				bg := th.Danger.Alpha(st.alpha).Over(g)
+				if got := contrast(ink, bg); got < 4.5 {
+					t.Errorf("%s, %s on %s: %s is %.2f:1, under 4.5:1",
+						themeName(dark), st.name, name, hexOf(ink), got)
+				}
+			}
+		}
+	}
+}

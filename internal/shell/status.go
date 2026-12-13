@@ -209,7 +209,7 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 	case short != nil && short.IsError:
 		return taskStatus{markFail, wordFailed}, true
 	case short != nil:
-		return taskStatus{markRest, wordStopped}, true
+		return taskStatus{markStop, wordStopped}, true
 	case s.waitingFor(v, tk):
 		return taskStatus{markRest, wordWaitRuntime}, true
 	case idled(sess):

@@ -255,7 +255,7 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 		ui.Row(c).Gap(20).Wrap().AlignItems(ui.Start).Children(func() {
 			ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(8).Children(func() {
 				if sec.Title != "" {
-					display(c, pal, sec.Title, 30).LineHeight(1.25).Selectable()
+					display(c, pal, sec.Title, 28).LineHeight(1.25).Selectable()
 				}
 				if len(sec.Chips) > 0 {
 					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() { chips(c, pal, sec.Chips) })

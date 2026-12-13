@@ -165,6 +165,31 @@ func (d *dangerConfirm) press(key string) bool {
 // close drops any question a dangerous button is asking.
 func (d *dangerConfirm) close() { d.armed = nil }
 
+// The wash of a 危险 button: 朱砂 at rest, a little deeper under the pointer,
+// deeper still pressed, but always a wash rather than a fill, so that a row of
+// them does not read as a row of red buttons.
+const (
+	dangerRest  float32 = 0.12
+	dangerHover float32 = 0.16
+	dangerPress float32 = 0.2
+)
+
+// dangerInk is 危险's words: 朱砂 mixed toward the text until they read at
+// 4.5:1 on the deepest of the button's washes, over the ground that is hardest
+// for them (石 in the light, a card in the dark). 朱砂 on its own is 4.5:1 on
+// the rest wash and 3.4:1 pressed, which is why it is mixed.
+func dangerInk(t *ui.Theme) ui.Color {
+	ground := ui.Hex(lightNeutrals.ground)
+	if t.Dark {
+		ground = ui.Hex(darkNeutrals.card)
+	}
+	ink := t.Danger
+	for i := 0; i < 20 && contrast(ink, t.Danger.Alpha(dangerPress).Over(ground)) < 4.5; i++ {
+		ink = ink.Mix(t.Text, 0.04)
+	}
+	return ink
+}
+
 func pushButton(c *ui.Context, level btnLevel, sz btnSize, label string, usable bool, tint btnTint) ui.Element {
 	return pushButtonBody(c, level, sz, label, usable, tint, func() {
 		ui.Text(c, label).FontSize(sz.font).SingleLine()
@@ -190,11 +215,12 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 	case btnGhost:
 		fg, hover, press, hoverFg = t.TextMuted, t.Surface, t.SurfacePressed, t.Text
 		if tint == tintDanger {
-			hover, press, hoverFg = t.Danger.Alpha(0.1), t.Danger.Alpha(0.16), t.Danger
+			hover, press, hoverFg = t.Danger.Alpha(0.1), t.Danger.Alpha(0.16), dangerInk(t)
 		}
 	case btnDanger:
-		bg, edge, fg = t.Danger.Alpha(0.12), t.Danger.Alpha(0.4), t.Danger
-		hover, press = t.Danger.Alpha(0.2), t.Danger.Alpha(0.3)
+		ink := dangerInk(t)
+		bg, edge, fg = t.Danger.Alpha(dangerRest), t.Danger.Alpha(0.4), ink
+		hover, press, hoverFg = t.Danger.Alpha(dangerHover), t.Danger.Alpha(dangerPress), ink
 	case btnDisabled:
 		// Painted over what is behind it, then dimmed by the framework
 		// for taking no press: a stronger ink keeps it readable.

@@ -6,9 +6,10 @@ import (
 
 // The marks of state, after the Precinct design system: each state has a
 // shape of its own as well as a color, so that it reads without color
-// too. Running turns, waiting on the user is a 藤黄 diamond, done and
-// failed are solid rounds with a tick or a cross cut out of them, and
-// what rests (stopped, queued, proposed) is a ring in 枯墨.
+// too. Running turns. Waiting on the user is a 藤黄 diamond. Done and
+// failed are solid rounds with a tick or a cross cut out of them. What
+// rests is 枯墨, and its two shapes say which rest: a stopped task keeps
+// a square, a queued or not yet started one a ring.
 
 // mark is a state's mark.
 type mark int
@@ -18,7 +19,8 @@ const (
 	markWait             // waiting on the user
 	markDone             // done
 	markFail             // failed
-	markRest             // stopped, queued or not started: at rest
+	markRest             // queued, proposed or not started: at rest, to come
+	markStop             // stopped by the user or by the program: at rest, over
 )
 
 // The done and failed marks: single centered SVGs (circle with check or cross)
@@ -66,6 +68,9 @@ func stateMark(c *ui.Context, pal *palette, m mark) {
 		box.Children(func() {
 			ui.Icon(c, ic).Size(12, 12).TextColor(col).Shrink(0)
 		})
+	case markStop:
+		// design-value: 印记的方: 一小块圆角的方, 圆角是边长的五分之一
+		box.Children(func() { ui.Box(c).Size(8.4, 8.4).Radius(1.7).Border(1.5, col) })
 	default:
 		// design-value: 印记的圆: 半径是边长的一半
 		box.Children(func() { ui.Box(c).Size(8.8, 8.8).Radius(4.4).Border(1.5, col) })

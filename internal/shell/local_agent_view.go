@@ -56,9 +56,9 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 				// Header
 				ui.Column(c).Key("local-agent-intro").Padding(12, 0, 4).Gap(8).Children(func() {
 					s.botFace(c, ct, 44)
-					ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
+					openingTitle(c, ct.Name)
 					if ct.Signature != "" {
-						ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
+						openingBody(c, ct.Signature)
 					}
 					ui.Text(c, fmt.Sprintf("选择工作目录，后台启动本机 %s CLI 并直接渲染到 Alcove 页面中。", ct.ID)).
 						FontSize(13).TextColor(pal.subtle).LineHeight(1.5)
@@ -189,7 +189,7 @@ func (s *Shell) localAgentSessions(program string) []localAgentSession {
 				m, word = s.termStatus(v, tk)
 				running = tk.term.term != nil || tk.term.launching
 			} else if tk.meta.Terminal.Exited {
-				m, word = markRest, "已退出"
+				m, word = markStop, "已退出"
 			} else {
 				m, word = markRun, wordTermRun
 				running = true
