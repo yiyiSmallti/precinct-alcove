@@ -1769,7 +1769,14 @@ func exitStatus(result string) (string, bool) {
 }
 
 func terminal(c *ui.Context, pal *palette, cmd, out string) {
-	ui.Column(c).Padding(8, 12, 12).Gap(4).Radius(radL).Background(pal.term).Children(func() {
+	// A command's block: a terminal's dark ground in the dark, and in the
+	// light a sheet of its own with a line round it, so the page is not
+	// cut open by a slab of black.
+	box := ui.Column(c).Padding(8, 12, 12).Gap(4).Radius(radL).Background(pal.term)
+	if pal.termEdge.A > 0 {
+		box.Border(1, pal.termEdge)
+	}
+	box.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			ui.Text(c, cmd).FontSize(12).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
@@ -1841,6 +1848,9 @@ func liveBox(c *ui.Context, pal *palette, text string, term, mono bool) {
 	col := t.TextMuted
 	if term {
 		box.Background(pal.term)
+		if pal.termEdge.A > 0 {
+			box.Border(1, pal.termEdge)
+		}
 		col = pal.termText.Alpha(0.75)
 	} else {
 		box.Background(pal.code).Border(1, pal.edge)

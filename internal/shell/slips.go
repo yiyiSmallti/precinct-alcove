@@ -169,7 +169,11 @@ func approvalLong(c *ui.Context, pal *palette, cmd string, txt ui.Element) bool 
 // frame is the room the command had.
 func approvalCommand(c *ui.Context, pal *palette, cmd string, expanded bool) ui.Element {
 	var txt ui.Element
-	ui.Column(c).Padding(8, 12, 8).Radius(radL).Background(pal.term).Children(func() {
+	box := ui.Column(c).Padding(8, 12, 8).Radius(radL).Background(pal.term)
+	if pal.termEdge.A > 0 {
+		box.Border(1, pal.termEdge)
+	}
+	box.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
 			txt = ui.Text(c, cmd).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
