@@ -216,7 +216,7 @@ func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any, verb string) 
 	if slip != s.slipTarget {
 		return
 	}
-	ui.Spacer(c)
+	// Beside the button it stands for, not at the far edge of the card.
 	ui.Text(c, keyHint("↵", false)+" "+verb).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Shrink(0)
 }
 

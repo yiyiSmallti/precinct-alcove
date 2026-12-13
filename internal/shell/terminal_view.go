@@ -621,7 +621,7 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 				s.chooseApproval(a, "允许")
 				answer(a, alrt.AllowedOnce)
 			}
-			if button(c, btnDanger, "拒绝").Clicked() {
+			if button(c, btnSecondary, "拒绝").Clicked() {
 				s.chooseApproval(a, "拒绝")
 				answer(a, alrt.Rejected)
 			}

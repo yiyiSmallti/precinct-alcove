@@ -87,7 +87,9 @@ func TestScreens(t *testing.T) {
 		// The browser on its own sheet, beside the task.
 		s.mu.Lock()
 		tk.side = sideState{}
-		tk.side.tab(sideTab{kind: tabBrowser, id: "1"})
+		// The pane on its way to a page: the address it is going to shows in
+		// the bar, and one spinner in the body.
+		tk.side.tab(sideTab{kind: tabBrowser, id: tabIDBrowser(""), url: "https://example.com/q3-report"})
 		s.mu.Unlock()
 		shot("task-browser")
 		s.mu.Lock()
@@ -260,8 +262,6 @@ func TestScreens(t *testing.T) {
 		shot("settings-runtimes")
 		s.mu.Lock()
 		s.prefs.tab = tabModel
-		s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek 个人", Provider: "deepseek-official"}, {ID: "c2", Label: "OpenAI 工作", Provider: "openai", Model: "gpt-6.1-sol", Context: map[string]int{"gpt-6.1-sol": 1050000}}}
-		s.settings.DefaultCredential = "c2"
 		s.settings.ReasoningEffort = "high"
 		// Model facts from the runtime's catalog, when one is given.
 		s.App.Catalog = catalog.FromModules(os.Getenv("ALCOVE_RUNTIME_MODULES"))
@@ -271,11 +271,6 @@ func TestScreens(t *testing.T) {
 		shot("settings-model")
 		s.mu.Lock()
 		s.form = credForm{}
-		for i := range s.creds {
-			if s.creds[i].ID == "c2" {
-				s.creds[i].Models = []string{"gpt-6.1-sol", "gpt-5.5", "o4-mini"}
-			}
-		}
 		s.picks = map[string]*modelPick{"c1": {remote: []string{"deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4-pro-thinking", "deepseek-v3.2", "deepseek-coder-v4"}, picked: []string{"deepseek-v4-flash", "deepseek-v4-pro"}}}
 		s.mu.Unlock()
 		shot("settings-model-pick")
@@ -291,9 +286,9 @@ func TestScreens(t *testing.T) {
 		s.runMenu = true
 		s.mu.Unlock()
 		shot("new-run")
-		// DeepSeek's own route takes a reasoning effort: the slider.
+		// The same model, its thinking effort turned up: the slider.
 		s.mu.Lock()
-		s.settings.DefaultCredential = "c1"
+		s.settings.SetEffortFor("c2", "gpt-6.1-sol", "xhigh")
 		s.mu.Unlock()
 		shot("new-run-effort")
 		// The control's other looks (外观 › 思考强度).

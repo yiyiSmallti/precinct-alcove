@@ -88,6 +88,9 @@ func TestStepScreens(t *testing.T) {
 		ok.tool(s, "o2", "edit", `{"file_path":"README.md","old_string":"当前版本 0.1.0","new_string":"当前版本 0.2.0"}`, "Edited README.md", true)
 		ok.tool(s, "o3", "bash", `{"command":"go test ./internal/shell/"}`, "ok  \tinternal/shell\t12.418s", true)
 		ok.say(s, 1, 2, "版本号改成 0.2.0 了，测试全过：`ok internal/shell 12.4s`。")
+		// The turn answered, so the runtime went idle: the foot goes back
+		// to sending, and the group's line says what it did.
+		ok.status(s, "idle")
 		s.mu.Lock()
 		v.current = "chat-steps-ok"
 		okt := v.tasks["chat-steps-ok"]

@@ -1174,14 +1174,15 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 	})
 }
 
-// rowStatus is a row's state as a line icon: 逾期 a clock in 藤黄. The
-// plugin's data says the state, the host draws it. A done row needs nothing
-// here: its filled circle at the start already says it.
+// rowStatus is a row's state as a line icon: 逾期 a clock in the danger
+// color, as late reads everywhere else. The plugin's data says the state, the
+// host draws it. A done row needs nothing here: its filled circle at the
+// start already says it.
 func rowStatus(c *ui.Context, pal *palette, status string) {
 	if status != "overdue" {
 		return
 	}
-	ui.Icon(c, icClock).Size(13, 13).TextColor(pal.waiting).Shrink(0).Tooltip("已逾期")
+	ui.Icon(c, icClock).Size(13, 13).TextColor(dangerInk(c.Theme())).Shrink(0).Tooltip("已逾期")
 }
 
 // rowCheck is a row's own tick: the circle at its start that sends the
@@ -1292,17 +1293,30 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		if f.page.flow() {
 			size, weight = 14, 600
 		}
+		// A row says its own state in its words, not only in an icon: late
+		// is danger and says so in the date; done is struck through and
+		// quiet, so an open item and a finished one do not weigh the same.
+		titleInk, dateInk := t.Text, t.TextMuted
+		switch sec.Status {
+		case "overdue":
+			titleInk, dateInk = dangerInk(t), dangerInk(t)
+		case "done":
+			titleInk, dateInk = t.TextMuted, pal.subtle
+		}
 		if sec.Title != "" {
 			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 				if sec.Status != "" {
 					rowStatus(c, pal, sec.Status)
 				}
-				ui.Text(c, sec.Title).FontSize(size).FontWeight(weight)
+				title := ui.Text(c, sec.Title).FontSize(size).FontWeight(weight).TextColor(titleInk)
+				if sec.Status == "done" {
+					title.Strikethrough().DecorationColor(pal.subtle)
+				}
 				chips(c, pal, sec.Chips)
 			})
 		}
 		if sec.Description != "" {
-			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Selectable()
+			ui.Text(c, sec.Description).FontSize(12).TextColor(dateInk).Selectable()
 		}
 	}
 	buttonRow := func() {
