@@ -87,7 +87,9 @@ func TestScreens(t *testing.T) {
 		// The browser on its own sheet, beside the task.
 		s.mu.Lock()
 		tk.side = sideState{}
-		tk.side.tab(sideTab{kind: tabBrowser, id: "1"})
+		// The pane on its way to a page: the address it is going to shows in
+		// the bar, and one spinner in the body.
+		tk.side.tab(sideTab{kind: tabBrowser, id: tabIDBrowser(""), url: "https://example.com/q3-report"})
 		s.mu.Unlock()
 		shot("task-browser")
 		s.mu.Lock()

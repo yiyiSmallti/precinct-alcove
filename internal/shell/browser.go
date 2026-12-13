@@ -472,7 +472,7 @@ func describePreview(err error) string {
 // under its toolbar: back, forward, reload, the address, and while a plugin
 // acts on the page, a note that the Agent is at work, which the page's
 // accent ring repeats.
-func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id string) {
+func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, wanted string) {
 	t := c.Theme()
 	tab := s.webTabOf(v.ws.ID, id)
 	agent := tab != nil && time.Since(tab.agentAt) < agentShown
@@ -512,16 +512,20 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id strin
 				nav(icReload, "重新加载", page != nil, (*mygo.Page).Reload)
 			}
 			if tab == nil {
-				// The page is being made: the toolbar stands as it will be,
-				// showing where it is going, and the bar under it says it is
-				// on its way.
-				opening := "正在打开…"
-				if v.previewing != "" {
-					opening = v.previewing
+				// The page is being made: the bar stands as it will be, and
+				// shows the address it is going to — never a status word in
+				// the place a URL belongs.
+				address := wanted
+				if address == "" {
+					address = v.previewing
 				}
 				ui.Row(c).Key("browser-opening").Height(btnM.h).Grow(1).MinWidth(0).Padding(0, 8).
 					AlignItems(ui.Center).Radius(radM).Border(1, pal.hairline).Background(pal.code).Children(func() {
-					ui.Text(c, opening).FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).Label("网址")
+					if address == "" {
+						ui.Text(c, "输入网址或搜索").FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).Label("网址")
+						return
+					}
+					ui.Text(c, address).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("middle").Grow(1).Label("网址")
 				})
 			} else {
 				in := textField(c, pal, &tab.address, btnM, true).Placeholder("输入网址或搜索").Grow(1).MinWidth(0).Label("网址")
@@ -560,10 +564,10 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id strin
 				ui.Text(c, "打不开这个页面："+tab.failed).FontSize(12).TextColor(t.Danger).Grow(1).Selectable()
 			})
 		}
-		// A thin bar under the toolbar while the page loads, and while it is
-		// still being opened.
+		// A thin bar under the toolbar while a page loads. A page still being
+		// made has its spinner in the body instead: one sign per state.
 		bar := ui.Row(c).Height(2).Shrink(0)
-		if tab == nil || tab.view.Page().IsLoading() {
+		if tab != nil && tab.view.Page().IsLoading() {
 			bar.Background(hand.Alpha(0.8))
 		}
 		// The Agent's hand on the page is a ring around it.
@@ -584,8 +588,8 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id strin
 			case tab != nil:
 				ui.WebView(c, tab.view).Grow(1)
 			default:
-				// Nothing to show yet: the bar above runs and the page says
-				// what it is waiting for.
+				// Nothing to show yet: one sign that the page is on its way,
+				// not three.
 				ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Spinner(c).Size(18, 18)
 					ui.Text(c, "正在打开页面").FontSize(13).TextColor(t.TextMuted)
