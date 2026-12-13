@@ -44,6 +44,42 @@ final class PairAndApproveUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testDemoNavigation() throws {
+        guard ProcessInfo.processInfo.environment["ALCOVE_DEMO_UI"] == "1" else {
+            throw XCTSkip("需要独立的未配对模拟器")
+        }
+        app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(element("pair-code").waitForExistence(timeout: 15))
+        shot("pair")
+        app.buttons["改用配对码"].tap()
+        element("pair-code").typeText("alcove-demo:v1:apple-review")
+        element("pair-submit").tap()
+        XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 10))
+        element("pair-confirm").tap()
+        XCTAssertTrue(element("waiting-line").waitForExistence(timeout: 15))
+        shot("home")
+        element("agent-index").tap()
+        element("conversation-options").tap()
+        XCTAssertTrue(app.navigationBars["会话信息"].waitForExistence(timeout: 5))
+        shot("options")
+        element("info-done").tap()
+        tab("消息")
+        app.segmentedControls.buttons["最近会话"].tap()
+        shot("recent")
+        tab("待办")
+        app.segmentedControls.buttons.element(boundBy: 2).tap()
+        tab("消息")
+        element("waiting-line").tap()
+        XCTAssertTrue(app.segmentedControls.buttons.element(boundBy: 0).isSelected)
+        tab("项目")
+        element("project-menu-ws-sample").tap()
+        shot("project-actions")
+        app.buttons["在这里新会话"].tap()
+        XCTAssertTrue(element("composer").waitForExistence(timeout: 5))
+        shot("new-chat")
+    }
+
     func testPairStartTaskApproveAndFollowUp() throws {
         let env = ProcessInfo.processInfo.environment
         guard let code = env["ALCOVE_PAIR_CODE"], !code.isEmpty else {

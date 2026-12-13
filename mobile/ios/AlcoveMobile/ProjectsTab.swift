@@ -32,9 +32,9 @@ struct ContactsTab: View {
                 if !model.readOnly {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { creating = true } label: {
-                            Image(systemName: "plus").font(.system(size: 17, weight: .medium))
+                            Text("新建项目").font(.subheadline.weight(.semibold))
                         }
-                        .tint(Pc.ink)
+                        .tint(Pc.accent)
                         .disabled(!model.online)
                         .accessibilityLabel("新建项目")
                         .accessibilityIdentifier("projects-new-project")
@@ -47,6 +47,17 @@ struct ContactsTab: View {
                 NewProjectSheet { _ in }
             }
             .projectEditing(renaming: $renaming)
+        }
+    }
+
+    @ViewBuilder
+    private func actions(for workspace: Workspace, scratch: Bool) -> some View {
+        if !model.readOnly, model.online {
+            Button("在这里新会话", systemImage: "square.and.pencil") { nav.startNew(in: scratch ? nil : workspace.id) }
+            if !scratch {
+                Button("改名…", systemImage: "pencil") { renaming = workspace }
+                Button("移除项目…", systemImage: "trash", role: .destructive) { removing = workspace }
+            }
         }
     }
 
@@ -64,19 +75,25 @@ struct ContactsTab: View {
         }
         ForEach(Array(all.enumerated()), id: \.element.id) { i, w in
             let isScratch = w.id == model.scratchID
-            Button { nav.push(.project(w.id)) } label: { ProjectContactRow(workspace: w.id) }
-                .buttonStyle(RowPress())
-                .accessibilityLabel(model.place(w.id))
-                .contextMenu {
-                    if !model.readOnly, model.online {
-                        Button("在这里新会话", systemImage: "square.and.pencil") { nav.startNew(in: isScratch ? nil : w.id) }
-                        if !isScratch {
-                            Button("改名…", systemImage: "pencil") { renaming = w }
-                            Button("移除项目…", systemImage: "trash", role: .destructive) { removing = w }
-                        }
+            HStack(spacing: 6) {
+                Button { nav.push(.project(w.id)) } label: { ProjectContactRow(workspace: w.id) }
+                    .buttonStyle(RowPress())
+                    .accessibilityLabel(model.place(w.id))
+                    .contextMenu { actions(for: w, scratch: isScratch) }
+                if !model.readOnly, model.online {
+                    Menu {
+                        actions(for: w, scratch: isScratch)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("\(model.place(w.id))的项目操作")
+                    .accessibilityIdentifier("project-menu-\(w.id)")
                 }
-                .projectRemoval(w, removing: $removing)
+            }
+            .projectRemoval(w, removing: $removing)
             if i < all.count - 1 { RowDivider() }
         }
         if model.projects.isEmpty, q.isEmpty, !model.readOnly {
