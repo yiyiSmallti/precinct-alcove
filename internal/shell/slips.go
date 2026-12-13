@@ -24,16 +24,17 @@ import (
 // conversation; once answered it leaves, and the conversation keeps a line
 // of what was chosen.
 func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
-	s.approvalCardIn(c, pal, v, a)
+	s.approvalCardIn(c, pal, v, a, nil)
 }
 
 // approvalCardPlain is the same card, still the same card: on 待处理 the
-// preview frames it inside the page's own card.
-func (s *Shell) approvalCardPlain(c *ui.Context, pal *palette, v *wsView, a *approval) {
-	s.approvalCardIn(c, pal, v, a)
+// preview frames it inside the page's own card, with the line for an answer
+// of the user's own inside it, where it belongs.
+func (s *Shell) approvalCardPlain(c *ui.Context, pal *palette, v *wsView, a *approval, foot func(*ui.Context, *palette)) {
+	s.approvalCardIn(c, pal, v, a, foot)
 }
 
-func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approval) {
+func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approval, foot func(*ui.Context, *palette)) {
 	if a.term != nil {
 		s.terminalApprovalCard(c, pal, v, a)
 		return
@@ -102,12 +103,17 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 				s.decide(v, tk, a, "允许", cmd, what)
 				answer(a, alrt.AllowedOnce)
 			}
-			if button(c, btnDanger, "拒绝").Clicked() {
+			// 拒绝 is the quiet one: one main action on a card, and going
+			// back is not the end of anything.
+			if button(c, btnSecondary, "拒绝").Clicked() {
 				s.decide(v, tk, a, "拒绝", cmd, what)
 				answer(a, alrt.Rejected)
 			}
 			s.slipKeyHint(c, pal, a, "允许")
 		})
+		if foot != nil {
+			foot(c, pal)
+		}
 	})
 }
 
@@ -268,16 +274,16 @@ func answer(a *approval, outcome string) {
 // (one to pick, or several to tick) and a line for an answer of the user's
 // own, which stands in for a single pick; 提交 sends them all.
 func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question) {
-	s.questionCardIn(c, pal, v, q, false)
+	s.questionCardIn(c, pal, v, q, false, nil)
 }
 
 // questionCardPlain is questionCard without the slip's metal edge, for the
 // preview on 待处理.
-func (s *Shell) questionCardPlain(c *ui.Context, pal *palette, v *wsView, q *question) {
-	s.questionCardIn(c, pal, v, q, true)
+func (s *Shell) questionCardPlain(c *ui.Context, pal *palette, v *wsView, q *question, foot func(*ui.Context, *palette)) {
+	s.questionCardIn(c, pal, v, q, true, foot)
 }
 
-func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *question, plain bool) {
+func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *question, plain bool, foot func(*ui.Context, *palette)) {
 	t := c.Theme()
 	ink := t.Accent
 	// In the ink the mark is solid, the one dark spot on the slip.
@@ -345,6 +351,9 @@ func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *questi
 			}
 			s.slipKeyHint(c, pal, q, "提交")
 		})
+		if foot != nil {
+			foot(c, pal)
+		}
 	})
 }
 
