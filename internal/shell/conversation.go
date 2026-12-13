@@ -180,7 +180,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		scrollFading(c, pal, &tk.scroll, func() {
 			ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(cardMaxW).MaxWidthPercent(100).Gap(16).Children(func() {
+				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 					if len(sess.Entries) == 0 && !running {
 						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
 						if tk.legacy {
@@ -208,7 +208,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			})
 		})
 		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(700).MaxWidthPercent(100).Gap(8).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 				if s.envBlocks(tk) {
 					// The executor is what stops this task, and it says so once:
 					// what happened, why, and the one button that answers it. A

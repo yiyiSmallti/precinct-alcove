@@ -320,7 +320,7 @@ func (s *Shell) botDoing(c *ui.Context, pal *palette, ct app.Contact) {
 	}
 	t := c.Theme()
 	ui.Column(c).Key("doing").Shrink(0).Padding(0, 32).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Padding(16, 0, 0).Children(func() {
+		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Padding(16, 0, 0).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 				ui.Text(c, "正在做").FontSize(13).FontWeight(600)
 				ui.Text(c, fmt.Sprint(len(cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
@@ -391,7 +391,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			s.botMessageList(c, pal, ct, ch, conv)
 			ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(cardMaxW).MaxWidthPercent(100).Gap(8).Children(func() {
+				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 					if ch.err != "" {
 						ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
 					}
@@ -811,7 +811,7 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 			rc := r.Context
 			i := r.Index
 			ui.Column(rc).AlignItems(ui.Center).Children(func() {
-				ui.Column(rc).Width(700).MaxWidthPercent(100).Children(func() {
+				ui.Column(rc).Width(colW).MaxWidthPercent(100).Children(func() {
 					switch {
 					case i < msgStart:
 						s.botIntro(rc, pal, ct)

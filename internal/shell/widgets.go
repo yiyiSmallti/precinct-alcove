@@ -16,6 +16,18 @@ const (
 	sheetR = 14
 )
 
+// The window's columns. colW is the one column a page reads in: the words,
+// the work they did, the cards that ask something and the composer all
+// start on its left edge and end on its right one, centered in the page.
+// A block that brings its own width sits off that line, so the widths of a
+// centered column are this token and no other (designlint reports the
+// literals). wideW is the ceiling of a page that is not read down a column
+// but fills the sheet with tables.
+const (
+	colW  float32 = 760
+	wideW float32 = 1440
+)
+
 // fade eases a control's colors between rest, hover and chosen.
 var fade = ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}
 
@@ -236,7 +248,7 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 40, 48).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 				// A page whose title bar names it has no title here.
 				if title != "" || about != "" {
 					ui.Column(c).Gap(4).Padding(0, 2, 4).Children(func() {
@@ -264,6 +276,57 @@ func columnPage(c *ui.Context, width float32, body func()) {
 			ui.Column(c).Width(width).MaxWidthPercent(100).Gap(16).Children(body)
 		})
 	})
+}
+
+// formLabelW is a wide form row's name column: the names line up down a
+// form, and each control starts right after them rather than at the far
+// side of a wide page. A name longer than this wraps in its column.
+const formLabelW float32 = 96
+
+// formField is one row of a form, the same in settings, a plugin's own page
+// and an automation's: its name and hint at the left, its control right
+// after them. A row too narrow for both puts the name over the control,
+// where the control is the width of the row; that is the same row, laid the
+// other way, not a second kind. It returns the row so the caller can give it
+// the padding and the hairline its container draws.
+func formField(c *ui.Context, label, hint string, narrow bool, control func()) ui.Element {
+	t := c.Theme()
+	var e ui.Element
+	if narrow {
+		e = ui.Column(c).Gap(4)
+		e.Children(func() {
+			ui.Column(c).Gap(2).Children(func() {
+				nameAndHint(c, t, label, hint)
+			})
+			ui.Row(c).Grow(1).MinWidth(0).Children(control)
+		})
+		return e
+	}
+	e = ui.Row(c).Gap(16).AlignItems(ui.Start)
+	e.Children(func() {
+		ui.Column(c).Width(formLabelW).Shrink(0).Gap(2).Padding(4, 0, 0).Children(func() {
+			nameAndHint(c, t, label, hint)
+		})
+		ui.Row(c).Grow(1).MinWidth(0).Children(control)
+	})
+	return e
+}
+
+// nameAndHint is a form row's name, and the line that says what it means.
+func nameAndHint(c *ui.Context, t *ui.Theme, label, hint string) {
+	if label != "" {
+		ui.Text(c, label).FontSize(13)
+	}
+	if hint != "" {
+		ui.Text(c, hint).FontSize(11.5).TextColor(t.TextMuted)
+	}
+}
+
+// narrowForm reports whether a form laid out in this context takes its rows
+// stacked: a window too narrow for a name column and a control side by side.
+func narrowForm(c *ui.Context) bool {
+	w, _ := c.Size()
+	return w < narrowWin
 }
 
 // cardHead is a card's title row: an icon, the title and what follows it.

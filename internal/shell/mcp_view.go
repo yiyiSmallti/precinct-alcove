@@ -315,7 +315,7 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 		s.mcpHeader(c, pal, *v)
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(20, 24, 40).MaxWidth(760).Gap(16).Children(func() {
+			ui.Column(c).Padding(20, 24, 40).MaxWidth(colW).Gap(16).Children(func() {
 				// How it went the last time it was tried.
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					switch {

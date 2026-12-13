@@ -67,10 +67,18 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	})
 	s.sideColumn(c, pal, v, nil, func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			scrollFading(c, pal, nil, func() {
-				ui.Column(c).Padding(44, 32, 28).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Width(720).MaxWidthPercent(100).Gap(24).Children(func() {
-						ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
+			// The question and the box are one group, in the page's upper
+			// third, with the ways to start under them: the box used to sit
+			// at the foot of the page with the question at its head and a
+			// blank page between the two.
+			sc := ui.Scroll(c).Grow(1)
+			// The frame before's height: a scroll's child can only center
+			// itself in a height it is given.
+			center := sc.LayoutBounds().H
+			sc.Children(func() {
+				ui.Column(c).MinHeight(center).Padding(24, 32, 32).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
+						ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
 							display(c, pal, "要做什么？", 28)
 							where := "在「" + name + "」里"
 							who := "Alcove 会"
@@ -80,35 +88,61 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 							openingBody(c, "描述一个任务，"+who+where+"完成，越界前先问你。").MaxWidth(600).TextAlign(ui.Center)
 							s.waitingHere(c, pal, v)
 						})
+						s.homeLayerCompactCard(c, pal, v)
+						if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
+							s.credentialHint(c, pal)
+						}
+						if v.err != "" {
+							s.errorCard(c, pal, "err:new:"+v.ws.ID, failureOf(v.err), nil)
+						}
+						for _, a := range as {
+							s.approvalCard(c, pal, v, a)
+						}
+						for _, q := range qs {
+							s.questionCard(c, pal, v, q)
+						}
+						s.layerFirstOpenHint(c, v)
+						s.sessionNotice(c, v)
+						s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
+							if ct, ok := s.draftBot(v); ok {
+								s.handToBot(v, ct, text)
+								return
+							}
+							s.send(v, nil, text)
+						}, nil)
+						s.homeStarts(c, pal, v)
 					})
 				})
 			})
-			ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
-					s.homeLayerCompactCard(c, pal, v)
-					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
-						s.credentialHint(c, pal)
-					}
-					if v.err != "" {
-						s.errorCard(c, pal, "err:new:"+v.ws.ID, failureOf(v.err), nil)
-					}
-					for _, a := range as {
-						s.approvalCard(c, pal, v, a)
-					}
-					for _, q := range qs {
-						s.questionCard(c, pal, v, q)
-					}
-					s.layerFirstOpenHint(c, v)
-					s.sessionNotice(c, v)
-					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
-						if ct, ok := s.draftBot(v); ok {
-							s.handToBot(v, ct, text)
-							return
-						}
-						s.send(v, nil, text)
-					}, nil)
+		})
+	})
+}
+
+// homeStarts are what a new task page offers under the box: a few ways to
+// start, each one a sentence to finish rather than a page to face. A click
+// writes it into the box, where it is the user's to change.
+var homeStarts = []string{
+	"把 data/ 下的报表汇总成季度报告",
+	"把这个文件夹里的截图整理成一份文档",
+	"看看最近的改动有没有问题",
+	"把 README 补上怎么跑起来",
+}
+
+// homeStarts draws those ways to start, under the box.
+func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
+	t := c.Theme()
+	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "或者，从这些开始").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
+			for i, text := range homeStarts {
+				b := chipButton(c, pal, "start:"+fmt.Sprint(i), text, false).Height(btnM.h).Padding(0, 12)
+				b.Children(func() {
+					ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
 				})
-			})
+				if b.Clicked() {
+					setDraft(&v.draft, text)
+				}
+			}
 		})
 	})
 }

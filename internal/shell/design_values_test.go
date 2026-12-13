@@ -157,6 +157,34 @@ func TestDesignLintOnScaleNumbersPass(t *testing.T) {
 	}
 }
 
+// TestDesignLintColumnWidth: a page's column takes its width from the
+// column token. A block that brings its own width is off the line the words,
+// the work's blocks, the cards and the composer share.
+func TestDesignLintColumnWidth(t *testing.T) {
+	src := "package x\n\nimport \"github.com/egoist/mygo/ui\"\n\nfunc f(c *ui.Context) {\n" +
+		"\tui.Column(c).Width(720)\n" +
+		"\tui.Column(c).Padding(8, 8).Gap(4).MaxWidth(760)\n" +
+		"\tui.Column(c).Width(colW)\n" +
+		"\tui.Text(c, \"x\").MaxWidth(680)\n" +
+		"\tui.Column(c).Width(280)\n" +
+		"}\n"
+	dir := writeTempGo(t, "col.go", src)
+	findings, err := designlint.Check(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []int
+	for _, f := range findings {
+		if f.Rule != designlint.RuleColumn {
+			continue
+		}
+		lines = append(lines, f.Line)
+	}
+	if len(lines) != 2 || lines[0] != 6 || lines[1] != 7 {
+		t.Fatalf("a page column's literal width should be a layout-column finding on lines 6 and 7, got %v", findings)
+	}
+}
+
 func TestDesignLintRejectsSymbolsDrawnAsText(t *testing.T) {
 	cases := map[string]string{
 		"emoji":   "package x\n\nvar s = \"⏰ 提醒\"\n",

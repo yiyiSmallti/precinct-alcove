@@ -31,6 +31,7 @@ const (
 	RuleFontSize = "type-scale"
 	RuleSymbol   = "ui-symbol"
 	RuleWord     = "ui-word"
+	RuleColumn   = "layout-column"
 	RuleReason   = "design-value-reason"
 	RuleStale    = "design-value-stale"
 
@@ -340,6 +341,9 @@ func checkFile(path, base string) ([]Finding, error) {
 						add(Finding{File: base, Line: line, Rule: RuleFontSize, Value: formatNum(v), Text: trimLine(line),
 							Suggestion: fmt.Sprintf("text sizes come from the font scale; nearest step is %s", formatNum(nearestInScale(v, FontScale)))})
 					}
+				case (method == "Width" || method == "MaxWidth") && v >= columnWidthFloor && rootedAtColumn(sel.X):
+					add(Finding{File: base, Line: line, Rule: RuleColumn, Value: formatNum(v), Text: trimLine(line),
+						Suggestion: "a page's column takes its width from colW (or wideW for a page of tables): the words, the work's blocks, the cards and the composer share its two edges, so a block that sets its own width sits off that line"})
 				}
 			}
 		case *ast.BasicLit:
@@ -505,6 +509,31 @@ func constFloat(e ast.Expr) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// columnWidthFloor is the narrowest a page's column gets: a Width or MaxWidth
+// at or above it is a page column, and takes its value from the column token
+// (colW, or wideW for a page of tables) rather than a number of its own. A
+// card, a dialog and a bubble are narrower than this and may set their own.
+const columnWidthFloor = 560
+
+// rootedAtColumn reports whether sel is a method chained onto ui.Column(...)
+// or ui.Scroll(...): the elements a page lays itself out in.
+func rootedAtColumn(e ast.Expr) bool {
+	for {
+		call, ok := e.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "ui" {
+			return sel.Sel.Name == "Column" || sel.Sel.Name == "Scroll"
+		}
+		e = sel.X
+	}
 }
 
 func onSpacingGrid(v float64) bool {

@@ -52,7 +52,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(640).MaxWidthPercent(100).Gap(20).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(20).Children(func() {
 				// Header
 				ui.Column(c).Key("local-agent-intro").Padding(12, 0, 4).Gap(8).Children(func() {
 					s.botFace(c, ct, 44)

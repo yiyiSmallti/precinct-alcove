@@ -290,7 +290,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	scrollFading(c, pal, &tk.scroll, func() {
 		ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 				if len(tk.session.Entries) == 0 {
 					msg := fmt.Sprintf("这是你自己的 %s，在「%s」里运行。在下面输入，就像在终端里打字一样。", termsess.Title(meta.Program), v.ws.Name)
 					switch {
@@ -312,7 +312,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 		})
 	})
 	ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
+		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 			if ts.needsTerminal {
 				why := "需要在终端里操作"
 				if ts.why != "" {

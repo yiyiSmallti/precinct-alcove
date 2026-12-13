@@ -229,7 +229,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 			})
 			return
 		}
-		ui.Column(c).Padding(24, 40, 40).Gap(16).MaxWidth(760).Children(func() {
+		ui.Column(c).Padding(24, 40, 40).Gap(16).MaxWidth(colW).Children(func() {
 			// Summary line and filter tabs (全部 / 已安装 / 未安装).
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
 				var parts []string
@@ -829,7 +829,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 	// sheet; a page the plugin asks to be wide keeps the whole width.
 	if f.page.Layout == "wide" {
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(24, 28, 36).Gap(16).FillWidth().MaxWidth(1440).Children(func() {
+			ui.Column(c).Padding(24, 28, 36).Gap(16).FillWidth().MaxWidth(wideW).Children(func() {
 				s.settingsPageView(c, pal, name, *ct, false, false)
 			})
 		})
@@ -1449,33 +1449,21 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 // trailing, if any, draws after the control on its line. It reports an
 // edit.
 func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd settingsField, narrow bool, trailing func(), showLabel bool) bool {
-	t := c.Theme()
 	v := f.values[fd.ID]
 	label := fd.Label
 	if label == "" {
 		label = fd.ID
 	}
 	changed := false
-	stacked := narrow || fd.Type == "textarea"
-	var row ui.Element
-	if stacked {
-		row = ui.Column(c).Key(fd.ID).Gap(4)
-	} else {
-		row = ui.Row(c).Key(fd.ID).Gap(24).AlignItems(ui.Start)
+	// A form's row is the window's row (formField): the name in the column
+	// its form keeps, the control right after it; a textarea and a narrow
+	// window stack the two. A section titled after its one field says the
+	// name in the title, so the row leaves the column out.
+	shown := label
+	if !showLabel {
+		shown = ""
 	}
-	row.Children(func() {
-		lc := ui.Column(c).Gap(2)
-		if !stacked {
-			lc.Width(160).Shrink(0).Padding(8, 0, 0)
-		}
-		lc.Children(func() {
-			if showLabel {
-				ui.Text(c, label).FontSize(13)
-			}
-			if fd.Help != "" {
-				ui.Text(c, fd.Help).FontSize(11.5).TextColor(t.TextMuted)
-			}
-		})
+	formField(c, shown, fd.Help, narrow || fd.Type == "textarea", func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 			defer func() {
 				if trailing != nil {
@@ -1511,7 +1499,7 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 				changed = sel.Changed()
 			}
 		})
-	})
+	}).Key(fd.ID)
 	if changed {
 		f.dirty, f.status = true, ""
 	}
@@ -1552,7 +1540,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	intro := s.inboxIntro(name)
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 32, 32).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 				for _, ct := range s.contributions(name, "card") {
 					s.cardView(c, pal, name, s.contribCard(name, ct), "c:"+ct.ID)
 				}
@@ -1581,7 +1569,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		})
 	})
 	ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
+		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 			for i, ask := range s.asksOf(name) {
 				s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.req.ID))
 			}
@@ -1752,6 +1740,7 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 		}
 		openingTitle(c, title)
 		if in.Body != "" {
+			// design-value: the plugin's intro is a paragraph's measure, not a page column
 			ui.Column(c).MaxWidth(560).Children(func() { markdown.View(c, in.Body, pal.md) })
 		}
 		if len(in.Suggestions) == 0 {

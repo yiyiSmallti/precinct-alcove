@@ -73,7 +73,9 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 
 // settingsNavGroup is one heading of the settings' left directory and the
 // pages under it. The pages are main's: runtimes live in Agent, and the
-// agent's identity lives in 通用.
+// agent's identity lives in 通用. A heading earns its line only over
+// several pages: over one page it would just say that page's name twice
+// (设备 over 设备), so a group of one reads as its page alone.
 type settingsNavGroup struct {
 	title string
 	tabs  []int
@@ -81,9 +83,9 @@ type settingsNavGroup struct {
 
 var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel}},
-	{"设备", []int{tabDevices}},
+	{"", []int{tabDevices}},
 	{"外观与通用", []int{tabLook, tabOther}},
-	{"用量", []int{tabUsage}},
+	{"", []int{tabUsage}},
 }
 
 func (s *Shell) isSectionOpen(key string, def bool) bool {
@@ -146,7 +148,12 @@ func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ la
 					if gi > 0 {
 						ui.Box(c).Height(10)
 					}
-					ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
+					// A group of one page is drawn as that page: the
+					// heading over it would repeat its own name, so
+					// those groups keep an empty title.
+					if g.title != "" {
+						ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
+					}
 					for _, ti := range g.tabs {
 						if s.settingsDirRow(c, pal, ti, tabs[ti].label) {
 							s.prefs.tab = ti
@@ -418,19 +425,14 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 	})
 }
 
-// prefRow is one setting: a label and a hint on the left, the control on
-// the right.
+// prefRow is one setting: a label and a hint on the left, the control right
+// after them. It is the form row every page uses (formField): in a narrow
+// window the label sits over the control instead.
 func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
-	t := c.Theme()
-	ui.Row(c).Padding(12, 16).Gap(24).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Width(180).Shrink(0).Gap(2).Padding(4, 0, 0).Children(func() {
-			ui.Text(c, label).FontSize(13)
-			if hint != "" {
-				ui.Text(c, hint).FontSize(11.5).TextColor(t.TextMuted)
-			}
-		})
-		ui.Row(c).Grow(1).MinWidth(0).Children(control)
-	})
+	formField(c, label, hint, narrowForm(c), control).
+		Padding(12, 16).
+		BorderWidth(0, 0, 1, 0).
+		BorderColor(pal.hairline)
 }
 
 // modeCard is a small picture of the window in a mode, to choose it.

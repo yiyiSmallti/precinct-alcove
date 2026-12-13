@@ -162,7 +162,7 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 	taskOpen := s.isSectionOpen("agents:task-defaults", hasTaskOverride)
 	settingsGroup(c, pal, "默认执行者", func() {
 		ui.Text(c, "执行者就是替你把任务做完的那一个：Index 自己在这台电脑上做，也可以交给装在这里的别的执行者。").
-			FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).Padding(0, 16, 8)
+			FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).Padding(12, 16, 8)
 		prefRow(c, pal, "新任务默认用", hint, func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
 			s.runtimeChooser(c, pal, "新任务默认用的执行者", opts, pick, func(kind string) {

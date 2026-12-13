@@ -632,7 +632,7 @@ func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(24, 32, 32).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(620).MaxWidthPercent(100).Gap(12).Children(func() {
+				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
 					// Whose work it is, what kind of thing it is, and when.
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						if e.face != nil {

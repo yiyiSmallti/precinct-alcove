@@ -1418,6 +1418,12 @@ type modelsUI struct {
 	modelLists map[string]bool       // credential ids whose service is being asked for its models
 }
 
+// orgModelNameW is the least room the model's name keeps in an org
+// workspace's chip: enough that 组织… or 自动… still reads as a model and not
+// as one letter. The card narrowed by the side column takes the room from the
+// other words first.
+const orgModelNameW float32 = 72
+
 // orgResolvedModel is the model an organization's gateway runs this
 // workspace with, by name: the one chosen when it is not auto, else the model
 // that answered the task shown, or else the last one that answered anything in
@@ -1483,7 +1489,7 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	chip.Shrink(1)
 	chip.Children(func() {
 		if fit.modelName > 0 {
-			ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
+			ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(min(orgModelNameW, fit.modelName)).MaxWidth(fit.modelName)
 			// The tag only when the name is a resolved one: "自动" alone
 			// needs no label saying it is automatic.
 			if automatic && resolved != "" {
