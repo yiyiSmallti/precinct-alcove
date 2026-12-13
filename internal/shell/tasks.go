@@ -343,20 +343,25 @@ func lastTurnKey(es []*events.Entry) string {
 }
 
 // titleFrom makes a task title from what the user first asked: its first
-// sentence, cut to about 16 characters, so that the list of tasks says what
-// each one is about.
+// sentence, whole, so that the bar over the task can say all of it. The
+// lists that show it too narrow cut it themselves (Ellipsis), so the cut
+// that stays in the title is only the guard against a pasted paragraph.
 func titleFrom(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	line = namedPart(strings.TrimSpace(line))
 	if i := strings.IndexAny(line, "。！？!?;；"); i >= 0 {
 		line = strings.TrimSpace(line[:i])
 	}
-	if utf8.RuneCountInString(line) > 16 {
+	if utf8.RuneCountInString(line) > titleRunes {
 		r := []rune(line)
-		line = strings.TrimSpace(string(r[:16])) + "…"
+		line = strings.TrimSpace(string(r[:titleRunes])) + "…"
 	}
 	return line
 }
+
+// titleRunes is how long a pasted paragraph may make a task's title: far
+// longer than any bar or list shows, so it only guards storage.
+const titleRunes = 80
 
 // refersTo are the words that only say how something is to be used, as 按
 // does in 按 queue-grid-snap.md 做: with the thing they point at gone, they
