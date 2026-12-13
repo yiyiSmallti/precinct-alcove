@@ -28,6 +28,10 @@ type ev struct {
 	seq int
 }
 
+// demoModel is the model the demo's runtime names in its replies: the one the
+// organization gateway resolves auto to, in the screenshots.
+const demoModel = "gpt-6.1-sol"
+
 func (e *ev) emit(s *Shell, typ string, data any) {
 	e.seq++
 	d, _ := json.Marshal(data)
@@ -44,7 +48,9 @@ func (e *ev) user(s *Shell, text string) {
 }
 
 func (e *ev) say(s *Shell, turn, step int, text string) {
-	e.emit(s, "assistant/message", map[string]any{"turn": turn, "step": step, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}})
+	// A real runtime names the model that answered; the screens read it to
+	// say what actually runs, so the fixture names one too.
+	e.emit(s, "assistant/message", map[string]any{"turn": turn, "step": step, "model": demoModel, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}})
 }
 
 func (e *ev) tool(s *Shell, id, name, args, result string, done bool) {

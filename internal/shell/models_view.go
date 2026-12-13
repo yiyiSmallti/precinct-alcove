@@ -747,7 +747,7 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 		})
 	}
 	if v.ws.OwnerName() == cloisterPluginName && !s.isRemote() {
-		s.orgModelChip(c, pal, v, fit)
+		s.orgModelChip(c, pal, v, tk, fit)
 		meter(0)
 		return
 	}
@@ -1418,16 +1418,86 @@ type modelsUI struct {
 	modelLists map[string]bool       // credential ids whose service is being asked for its models
 }
 
-func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
+// orgResolvedModel is the model an organization's gateway runs this
+// workspace with, by name: the one chosen when it is not auto, else the model
+// that answered the task shown, or else the last one that answered anything in
+// the workspace ("" while nothing has answered yet, so the chip does not name
+// a model it cannot know).
+func (s *Shell) orgResolvedModel(v *wsView, tk *taskView, choice app.OrganizationModel) string {
+	if choice.Credential != "" {
+		for _, cr := range s.creds {
+			if cr.ID == choice.Credential {
+				return credentials.ModelOf(cr)
+			}
+		}
+		return choice.Model
+	}
+	if choice.Model != "" && choice.Model != "auto" {
+		return choice.Model
+	}
+	if tk != nil {
+		if m := turnModel(tk.session.Entries); m != "" {
+			return m
+		}
+	}
+	if v != nil {
+		var last *taskView
+		for _, t := range v.tasks {
+			if m := turnModel(t.session.Entries); m != "" && (last == nil || t.meta.UpdatedAt.After(last.meta.UpdatedAt)) {
+				last = t
+			}
+		}
+		if last != nil {
+			return turnModel(last.session.Entries)
+		}
+	}
+	return ""
+}
+
+// orgModelChip is the foot of an organization workspace's composer: the model
+// the gateway runs with, in the same shape as every other composer's model
+// chip (the name, a quiet tag, the chevron). The gateway and how it is picked
+// live in the panel, not in the foot.
+func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
+	t := c.Theme()
 	id := v.ws.ID
 	choice := s.settings.OrganizationModel(id)
-	label := "组织网关"
-	if choice.Credential != "" {
-		label = "个人 · 本机请求"
+	automatic := choice.Credential == "" && (choice.Model == "" || choice.Model == "auto")
+	resolved := s.orgResolvedModel(v, tk, choice)
+	name := resolved
+	if name == "" {
+		name = "自动"
 	}
-	label += " · " + choice.Model + " · " + effortName(choice.Effort)
-	chip := composerChip(c, pal, "org-model", "组织工作区模型", false).Tooltip(label + "（本地和云会话共用）")
-	chip.Children(func() { ui.Text(c, label).FontSize(12).SingleLine().Ellipsis("…").MaxWidth(fit.wide(240)) })
+	var tip string
+	switch {
+	case choice.Credential != "":
+		tip = "个人模型在本机请求：" + name + " · " + effortName(choice.Effort) + "（本地和云会话共用）"
+	case !automatic:
+		tip = "组织网关按组织给的模型运行：" + name + " · " + effortName(choice.Effort)
+	case resolved != "":
+		tip = "组织网关自动选模型，这一轮用的是 " + name + " · " + effortName(choice.Effort)
+	default:
+		tip = "组织网关按任务自动选模型 · " + effortName(choice.Effort)
+	}
+	chip := composerChip(c, pal, "org-model", "组织工作区模型", false).Tooltip(tip)
+	chip.Shrink(1)
+	chip.Children(func() {
+		if fit.modelName > 0 {
+			ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
+			// The tag only when the name is a resolved one: "自动" alone
+			// needs no label saying it is automatic.
+			if automatic && resolved != "" {
+				ui.Text(c, "自动").FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
+			}
+		} else if automatic {
+			ui.Text(c, "自动").FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
+		} else {
+			ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
+		}
+		if fit.chevron {
+			ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		}
+	})
 	save := func(next app.OrganizationModel) {
 		st := s.settings
 		st.OrganizationModels = maps.Clone(st.OrganizationModels)
