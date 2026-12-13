@@ -586,7 +586,7 @@ func (s *Shell) skillReader(c *ui.Context, pal *palette, sk app.Skill) {
 			}
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(20, 24, 40).MaxWidth(760).Gap(12).Children(func() {
+			ui.Column(c).Padding(20, 24, 40).MaxWidth(colW).Gap(12).Children(func() {
 				switch {
 				case st.fileErr != "":
 					errorNote(c, st.fileErr)

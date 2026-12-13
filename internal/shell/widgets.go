@@ -16,6 +16,18 @@ const (
 	sheetR = 14
 )
 
+// The window's columns. colW is the one column a page reads in: the words,
+// the work they did, the cards that ask something and the composer all
+// start on its left edge and end on its right one, centered in the page.
+// A block that brings its own width sits off that line, so the widths of a
+// centered column are this token and no other (designlint reports the
+// literals). wideW is the ceiling of a page that is not read down a column
+// but fills the sheet with tables.
+const (
+	colW  float32 = 760
+	wideW float32 = 1440
+)
+
 // fade eases a control's colors between rest, hover and chosen.
 var fade = ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}
 
@@ -236,7 +248,7 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 40, 48).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 				// A page whose title bar names it has no title here.
 				if title != "" || about != "" {
 					ui.Column(c).Gap(4).Padding(0, 2, 4).Children(func() {

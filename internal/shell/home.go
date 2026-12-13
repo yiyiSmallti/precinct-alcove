@@ -69,7 +69,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			scrollFading(c, pal, nil, func() {
 				ui.Column(c).Padding(44, 32, 28).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Width(720).MaxWidthPercent(100).Gap(24).Children(func() {
+					ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(24).Children(func() {
 						ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
 							display(c, pal, "要做什么？", 28)
 							where := "在「" + name + "」里"
@@ -84,7 +84,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 				})
 			})
 			ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
+				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 					s.homeLayerCompactCard(c, pal, v)
 					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
 						s.credentialHint(c, pal)

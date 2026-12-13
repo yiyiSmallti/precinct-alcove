@@ -94,7 +94,7 @@ func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 	}
 	narrow := w < 820
 	ui.Scroll(c).Key("cloister-projects").Grow(1).Children(func() {
-		col := ui.Column(c).FillWidth().MaxWidth(1440).Padding(20, 24, 36).Gap(16)
+		col := ui.Column(c).FillWidth().MaxWidth(wideW).Padding(20, 24, 36).Gap(16)
 		if narrow {
 			col.Padding(16, 12, 28)
 		}

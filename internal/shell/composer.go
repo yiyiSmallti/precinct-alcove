@@ -24,15 +24,11 @@ const (
 	composerPadX  float32 = 12 // the card's room at its sides
 )
 
-// cardMaxW and cardGutter are the room a conversation's column takes: the
-// card and the words above it are at most cardMaxW wide, centered in the
-// page, whatever the right column leaves them. cardGutter is either side of
-// the page, what the first frame's width falls back to before the card has a
-// box.
-const (
-	cardMaxW   float32 = 760
-	cardGutter float32 = 32
-)
+// cardGutter is either side of the page, what the first frame's width falls
+// back to before the card has a box. The card is the page's one column
+// (colW, in widgets.go): the words above it, the work's blocks, the cards
+// that ask something and the box itself share its two edges.
+const cardGutter float32 = 32
 
 // composerFit says what a composer's foot shows at the card's width: each
 // control keeps enough of itself to be found, and its words only while there
@@ -161,9 +157,9 @@ func composerPlaceholder(s string, w float32, measure func(string) float32) stri
 func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	t := c.Theme()
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
-	// typed) must not take the typing away. The card keeps cardMaxW and
+	// typed) must not take the typing away. The card keeps colW and
 	// centers itself in the page, which can be wider than that.
-	box := cardBox(c, pal, cardPlain).Key("message-box").Width(cardMaxW).MaxWidthPercent(100).AlignSelf(ui.Center).Padding(t.Space(3)).Gap(8).Transition(fade)
+	box := cardBox(c, pal, cardPlain).Key("message-box").Width(colW).MaxWidthPercent(100).AlignSelf(ui.Center).Padding(t.Space(3)).Gap(8).Transition(fade)
 	// Typing lights the box in the accent.
 	focused := box.FocusWithin()
 	if focused {
@@ -248,7 +244,7 @@ func composerCardW(c *ui.Context, box ui.Element) float32 {
 		return w
 	}
 	win, _ := c.Size()
-	return min(cardMaxW, max(win-2*cardGutter, composerCtlH*6))
+	return min(colW, max(win-2*cardGutter, composerCtlH*6))
 }
 
 // composerSend is the foot's end: the stop of the turn running, tinted, and
