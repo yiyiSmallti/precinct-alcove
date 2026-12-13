@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"math"
 
 	"github.com/egoist/mygo/ui"
@@ -85,9 +84,9 @@ func abs32(v float32) float32 {
 	return v
 }
 
-// accentPicker is the picker under the custom swatch: the hue across a bar,
-// the color in hex, and the presets. It is small on purpose: the panel hangs
-// over the page's own rows, so it covers as little of them as it can.
+// accentPicker is the picker under the custom swatch: the hue across a bar
+// and the color in hex. The presets are the theme's own swatches in the row
+// above, so the panel adds no second palette.
 func (s *Shell) accentPicker(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if s.prefs.hex == "" {
@@ -105,54 +104,39 @@ func (s *Shell) accentPicker(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		s.accentPresets(c, pal)
 	})
 }
 
-// hueBar is the bar of hues across the picker, the chosen hue under a knob:
-// a click or a drag along it picks.
+// hueBar is the bar of hues across the picker, the chosen color's hue under
+// a knob: a click or a drag along it picks. The knob travels inside the bar,
+// its whole circle on the track, and stands where the color in hand is.
 func (s *Shell) hueBar(c *ui.Context, pal *palette) {
-	bar := ui.Box(c).Key("accent-hue").Height(14).Radius(7).Shrink(0).Cursor(ui.CursorPointer).Focusable().Label("色相")
+	// design-value: 圆点: 半径是边长的一半
+	bar := ui.Box(c).Key("accent-hue").Height(20).Radius(10).Shrink(0).Cursor(ui.CursorPointer).Focusable().Label("色相")
 	bar.Draw(func(p *ui.Painter, r ui.Rect) {
 		stops := make([]ui.GradientStop, 0, accentHue+1)
 		for i := 0; i <= accentHue; i++ {
 			stops = append(stops, ui.GradientStop{Color: hueColor(360 * float32(i) / accentHue), At: float32(i) / accentHue})
 		}
 		p.FillGradient(r, ui.LinearGradient{Angle: 90, Stops: stops}, r.H/2)
-		x := r.X + r.W*s.prefs.hue/360
+		// The knob's whole circle keeps on the track: it travels between the
+		// two ends, in from each by its radius.
+		r = ui.Rect{X: r.X + 10, Y: r.Y, W: max(0, r.W-20), H: r.H}
+		x := r.X + r.W*hueOf(s.prefs.custom)/360
 		p.Stroke(circle(x, r.Y+r.H/2, r.H/2), pal.content, 1.5, 2)
-		fillDot(p, x, r.Y+r.H/2, 4, s.prefs.custom)
+		fillDot(p, x, r.Y+r.H/2, 5, s.prefs.custom)
 	})
 	if bar.Dragging() || bar.Pressed() {
 		if px, _, ok := bar.PointerPosition(); ok {
-			if w := bar.LayoutBounds().W; w > 0 {
+			b := bar.LayoutBounds()
+			if px, w := px-(b.X+10), b.W-20; w > 0 {
 				h := 360 * max(0, min(w, px)) / w
-				if h != s.prefs.hue {
+				if h != hueOf(s.prefs.custom) {
 					s.pickAccent(hueColor(h), h)
 				}
 			}
 		}
 	}
-}
-
-// accentPresets is the series of hues the picker offers, at the depth the
-// institution colors keep.
-func (s *Shell) accentPresets(c *ui.Context, pal *palette) {
-	ui.Row(c).Gap(4).Children(func() {
-		for i := 0; i < accentHue; i++ {
-			h := 360 * float32(i) / accentHue
-			col := hueColor(h)
-			// design-value: 圆点: 半径是边长的一半
-			dot := ui.Box(c).Key(fmt.Sprintf("accent-preset:%d", i)).Size(18, 18).Radius(9).Shrink(0).
-				Cursor(ui.CursorPointer).Focusable().Label("预设色 " + hexOf(col)).Background(col)
-			if s.prefs.custom == col {
-				dot.Border(2, pal.content)
-			}
-			if dot.Clicked() {
-				s.pickAccent(col, h)
-			}
-		}
-	})
 }
 
 // pickAccent sets the accent the user picked, and shows it in the settings at

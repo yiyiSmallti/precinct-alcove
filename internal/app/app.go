@@ -155,8 +155,9 @@ type Config struct {
 
 // Settings are Alcove's own preferences (settings.json).
 type Settings struct {
-	NetworkProxy      netproxy.Settings `json:"networkProxy"`
-	DefaultCredential string            `json:"defaultCredential,omitempty"`
+	OrganizationModels map[string]OrganizationModel `json:"organizationModels,omitempty"`
+	NetworkProxy       netproxy.Settings            `json:"networkProxy"`
+	DefaultCredential  string                       `json:"defaultCredential,omitempty"`
 	// ReasoningEffort is the legacy/global effort tasks run at (catalog.Efforts);
 	// "" and one the model does not take leave the provider's default.
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
@@ -286,11 +287,12 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
-	Layout     paths.Layout
-	Identity   *identity.Identity
-	Creds      *credentials.Store
-	Workspaces *workspace.Store
-	Tasks      *tasks.Store
+	deviceRelays sync.Map // channel -> context.CancelFunc
+	Layout       paths.Layout
+	Identity     *identity.Identity
+	Creds        *credentials.Store
+	Workspaces   *workspace.Store
+	Tasks        *tasks.Store
 	// Personal is the personal context (paths.Layout.PersonalHome).
 	Personal *personal.Store
 	Plugins  *host.Host
@@ -607,6 +609,7 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	a.deviceRelays.Range(func(_, v any) bool { v.(context.CancelFunc)(); return true })
 	ctx := context.Background()
 	terms, _ := a.Terminals.(*HostTerminals)
 	if terms != nil {
@@ -983,6 +986,9 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
+	orgWorkspace    string
+	orgSelection    *OrganizationModel
+	orgEnv          []string
 	routeGeneration string
 	kind            string
 	command         string
@@ -1063,6 +1069,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 			return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook did not answer", w.Name, owner)
 		}
 		ownerEnv := hooks.EnvBy[owner]
+		if owner == CloisterOwner && native {
+			return nil, fmt.Errorf("请使用支持组织模型路由的 Index、Codex 或 DSH 运行时")
+		}
 		if why := envValue(ownerEnv, "PRECINCT_ORG_BLOCKED"); why != "" {
 			return nil, fmt.Errorf("workspace %s belongs to %s, and it is blocked: %s", w.Name, owner, why)
 		}
@@ -1083,6 +1092,17 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 				// the gateway base, the renewing credentials file and
 				// the gatehouse header. A plain provider_endpoint route
 				// without a gateway passes through as is.
+				if owner == CloisterOwner {
+					st, e := a.Settings()
+					if e != nil {
+						return nil, e
+					}
+					choice := st.OrganizationModel(w.ID)
+					pr.Model = choice.Model
+					rc.orgWorkspace = w.ID
+					rc.orgSelection = &choice
+					rc.orgEnv = ownerEnv
+				}
 				customEnv = orgCustomEnv(ownerEnv, pr.Model)
 				route = &sidecar.Provider{Route: "custom", Model: pr.Model}
 			}
@@ -1326,10 +1346,25 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	}
 	if route != nil {
 		effort, tuning := a.tuning(s, credentials.Credential{Provider: route.Route}, route.Model, nil)
+		if choice := rc.orgSelection; choice != nil {
+			effort = choice.Effort
+			tuning = append(tuning, "ALCOVE_ORG_SOURCE="+choice.Source())
+			if choice.Credential != "" {
+				channel, cancel, e := a.startDevice(ctx, rc.orgWorkspace, rc.orgEnv, *choice)
+				if e != nil {
+					soulCleanup()
+					return nil, e
+				}
+				cleanup := soulCleanup
+				soulCleanup = func() { cancel(); cleanup() }
+				extra = withoutEnv(extra, "ALCOVE_CUSTOM_HEADERS")
+				extra = append(extra, "ALCOVE_CUSTOM_HEADERS="+`{"X-Gatehouse-Source":"alcove","X-Alcove-Device-Channel":"`+channel+`"}`)
+			}
+		}
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
-			Tuning:        effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
+			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
 			Permission:    rc.permission,

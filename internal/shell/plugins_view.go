@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -134,6 +135,26 @@ func (s *Shell) openPlugins() {
 	s.page = PagePlugins
 }
 
+// installMarket installs the bundled market plugin: with nothing installed
+// there is nothing to browse, so this is the page's one action. The window
+// keeps a spinner and the page's words while it runs.
+func (s *Shell) installMarket() {
+	if s.planBusy {
+		return
+	}
+	s.planBusy, s.planErr = true, ""
+	go func() {
+		_, err := s.App.ReinstallBundledPlugin(context.Background(), marketPlugin)
+		s.reloadPlugins()
+		s.post(func() {
+			s.planBusy = false
+			if err != nil {
+				s.planErr = "插件市场没有装成：" + describeInstall(err)
+			}
+		})
+	}()
+}
+
 // pluginsPageView is the unified 插件 page: installed plugins (status, open,
 // restart, uninstall), available/updatable plugins from the market plugin,
 // file install, and the market's index source settings.
@@ -191,11 +212,21 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 		// card per filter with a button each. The way to install is the one
 		// in the title bar.
 		if len(s.installedPlugins()) == 0 && marketCT == nil {
-			body := "这台机器上还没有插件市场。市场装好后，能装的插件会列在这里；自己的插件包也能用右上角的按钮从文件装上。"
+			body := "这台机器上还没有插件市场。它是 Alcove 自带的插件商店，装上它，能干活的插件都会列在这里，一键装好；自己的插件包也可以从文件装。"
 			if _, ok := s.installed(marketPlugin); ok {
-				body = "插件市场正在启动或暂时没有能装的插件；自己的插件包也能用右上角的按钮从文件装上。"
+				body = "插件市场正在启动，或者暂时没有能装的插件。稍等一下，或者从文件装自己的插件包。"
+				emptyState(c, icPuzzle, t.Accent, "还没有装插件", body, nil)
+				return
 			}
-			emptyState(c, icPuzzle, t.Accent, "还没有装插件", body, nil)
+			emptyState(c, icPuzzle, t.Accent, "先装插件市场", body, func() {
+				busy := s.planBusy
+				if usableButton(c, btnPrimary, "安装插件市场", !busy).Clicked() && !busy {
+					s.installMarket()
+				}
+				if busy {
+					ui.Spinner(c)
+				}
+			})
 			return
 		}
 		ui.Column(c).Padding(24, 40, 40).Gap(16).MaxWidth(760).Children(func() {
@@ -478,7 +509,8 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 				s.pluginBackPage, s.pluginBackName = "", ""
 				s.page = pagePlugin + r.Name
 			}
-			s.pluginActions(c, r, st, known)
+			s.pluginRestart(c, r, st, known)
+			s.pluginUninstall(c, r, btnGhost)
 		})
 		if known && st.LastError != "" && st.State != sidecar.Running {
 			ui.Text(c, st.LastError).FontSize(12).TextColor(t.Danger).Selectable().Padding(0, 0, 0, 44)
@@ -486,15 +518,21 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 	})
 }
 
-// pluginActions are the restart and uninstall buttons, the latter asking
-// once more before it acts.
-func (s *Shell) pluginActions(c *ui.Context, r host.Installed, st sidecar.Status, known bool) {
+// pluginRestart is the way to start a plugin that is stopped or crashed,
+// beside its state in a row or its page's title bar.
+func (s *Shell) pluginRestart(c *ui.Context, r host.Installed, st sidecar.Status, known bool) {
 	busy := s.busy[r.Name]
 	if r.Sidecar != "" && known && (st.State == sidecar.Crashed || st.State == sidecar.Stopped) {
 		if usableButton(c, btnSecondary, "重新启动", !busy).Clicked() && !busy {
 			s.restart(r.Name)
 		}
 	}
+}
+
+// pluginUninstall is the one destructive action a plugin has, in 朱砂, and
+// it asks once more in its own words before it acts.
+func (s *Shell) pluginUninstall(c *ui.Context, r host.Installed, level btnLevel) {
+	busy := s.busy[r.Name]
 	if s.confirm == r.Name {
 		if smallButton(c, btnSecondary, "不卸载").Clicked() {
 			s.confirm = ""
@@ -502,8 +540,17 @@ func (s *Shell) pluginActions(c *ui.Context, r host.Installed, st sidecar.Status
 		if smallButton(c, btnDanger, "确认卸载").Clicked() {
 			s.uninstall(r.Name)
 		}
-	} else if removalButtonIf(c, "卸载", !busy).Clicked() && !busy {
-		// 朱砂 waits for 确认卸载: the way in stays quiet.
+		return
+	}
+	// In a row the way in is 朱砂 at the small rung, waiting for 确认卸载;
+	// on the page's foot it is the level that place asks for.
+	if level == btnGhost {
+		if removalButtonIf(c, "卸载", !busy).Clicked() && !busy {
+			s.confirm = r.Name
+		}
+		return
+	}
+	if usableButton(c, level, "卸载", !busy).Clicked() && !busy {
 		s.confirm = r.Name
 	}
 }
@@ -543,7 +590,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		if s.busy[name] {
 			ui.Spinner(c)
 		}
-		s.pluginActions(c, r, st, known)
+		s.pluginRestart(c, r, st, known)
 	})
 	columnPage(c, 720, func() {
 		// What the plugin is for comes first: its name and state, one line on
@@ -589,10 +636,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		if len(links) > 0 {
 			settingsGroup(c, pal, "页面", func() {
 				for _, pg := range links {
-					ic := icFile
-					if pg.id == "inbox" {
-						ic = icChat
-					}
+					ic := pageMark(pg.id, pg.title)
 					if linkRow(c, pal, "page:"+pg.id, ic, pg.title) {
 						if pg.id == "inbox" {
 							s.page = pageInbox + name
@@ -617,15 +661,23 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		}
 		// Its settings come after that, where it has any of its own. The
 		// market's page is the market: one click from 页面, not repeated here.
-		if name == marketPlugin {
-			return
-		}
-		for _, ct := range s.contributions(name, "settings_page") {
-			if ct.ID == "inbox" {
-				continue
+		if name != marketPlugin {
+			for _, ct := range s.contributions(name, "settings_page") {
+				if ct.ID == "inbox" {
+					continue
+				}
+				page := s.pluginForm(name, ct).page
+				if len(page.Sections) == 0 || pageTakesInput(page) {
+					// A page that takes typing is that page's own work: 页面
+					// links to it, and the overview does not hold a second
+					// copy of its form. A page with nothing on it adds no
+					// heading here either.
+					continue
+				}
+				s.settingsPageView(c, pal, name, ct, false, true)
 			}
-			s.settingsPageView(c, pal, name, ct, false, true)
 		}
+		s.pluginDanger(c, pal, r)
 	})
 }
 
@@ -646,6 +698,38 @@ func (s *Shell) pluginAbout(name string) string {
 		}
 	}
 	return ""
+}
+
+// pageTakesInput reports whether a page holds fields the user fills in, as
+// against lists and buttons: such a page is the page's own work, and a
+// plugin's overview links to it instead of embedding it.
+func pageTakesInput(p settingsPage) bool {
+	for _, sec := range p.Sections {
+		for _, fd := range sec.Fields {
+			switch fd.Type {
+			case "text", "textarea", "select", "toggle", "secretRef":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pluginDanger is the foot of a plugin's page: the one destructive thing it
+// offers, kept apart from everything else, in 朱砂, asking once more.
+func (s *Shell) pluginDanger(c *ui.Context, pal *palette, r host.Installed) {
+	t := c.Theme()
+	ui.Column(c).Key("danger").Padding(16, 0, 0).Children(func() {
+		settingsGroup(c, pal, "卸载", func() {
+			ui.Row(c).Padding(12, 16).Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Basis(320).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, "卸载 "+s.packageTitle(r.Name)).FontSize(13).TextColor(t.Danger)
+					ui.Text(c, "它的页面、设置和数据都会从这台机器上删掉。").FontSize(12).TextColor(t.TextMuted)
+				})
+				s.pluginUninstall(c, r, btnDanger)
+			})
+		})
+	})
 }
 
 // linkRow is a row of a settings group that opens a page.
@@ -1039,7 +1123,9 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 	t := c.Theme()
 	card := cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12)
 	if !narrow {
-		card.Width(216).MinHeight(150)
+		// Cards fill the row they are on: a wide page holds more of them,
+		// a narrow one fewer, and none leaves a gap at the end.
+		card.Grow(1).Basis(216).MaxWidth(360).MinHeight(150)
 	}
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1077,7 +1163,12 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 				if fd.Type != "button" || f.values[fd.ID] == nil {
 					continue
 				}
-				s.schemaButton(c, plugin, id, f, fd, btnM, false)
+				// A card has one main action of its own (安装, 更新): it fills
+				// here, as the page's would in a form.
+				main := f.mainUsed
+				f.mainUsed = false
+				s.schemaButton(c, plugin, id, f, fd, btnM, true)
+				f.mainUsed = main
 			}
 		})
 	})
@@ -1535,6 +1626,32 @@ func (s *Shell) pageLinks(plugin string) []pageLink {
 		}
 	}
 	return out
+}
+
+// pageMark is the mark a page link carries: what the page is for, one icon
+// per kind rather than the same sheet of paper seven times.
+func pageMark(id, title string) *ui.SVG {
+	switch {
+	case id == "inbox":
+		return icChat
+	case id == "market":
+		return icPuzzle
+	case strings.Contains(id+title, "todo"), strings.Contains(title, "待办"):
+		return icCheck
+	case strings.Contains(id+title, "remind"), strings.Contains(title, "提醒"), strings.Contains(title, "日程"):
+		return icClock
+	case strings.Contains(id+title, "memory"), strings.Contains(title, "记忆"):
+		return icBulb
+	case strings.Contains(id+title, "persona"), strings.Contains(title, "人设"), strings.Contains(title, "风格"):
+		return icPerson
+	case strings.Contains(id+title, "skill"), strings.Contains(title, "技能"):
+		return icBolt
+	case strings.Contains(id+title, "channel"), strings.Contains(title, "消息"), strings.Contains(title, "通道"):
+		return icGlobe
+	case strings.Contains(id+title, "set"), strings.Contains(title, "设置"):
+		return icGear
+	}
+	return icFile
 }
 
 // maxHeaderLinks is how many page links a header shows.

@@ -9,26 +9,35 @@ const groups = GROUPS.map((g) => ({ ...g, items: plugins.filter((p) => p.group =
 <Base title="插件" current="plugins" description={`Alcove 插件市场的 ${plugins.length} 个第一方插件：日常助手、办公工具命令行、文档引擎等。`}>
   <section class="room" aria-labelledby="plugins-title">
     <div class="room-head">
-      <h1 id="plugins-title">插件</h1>
-      <p class="lead">Alcove 的大部分功能由插件提供，在 Alcove 的插件市场里安装。市场只上架第一方插件，每个包都带签名，Alcove 校验通过才会安装。</p>
+      <h1 id="plugins-title">插件目录</h1>
+      <p class="lead">在 Alcove 的「插件市场」搜索插件名称，安装后即可使用。所有插件均由官方发布，安装前会自动校验签名。</p>
     </div>
-    <p class="index-url">市场索引 <code>{MARKET_INDEX_URL}</code></p>
+    <div id="filters" hidden>
+      <input type="search" aria-label="搜索插件" placeholder="搜索插件名称、功能或包名" />
+      <div class="categories">
+        <button type="button" data-group="" aria-pressed="true">全部</button>
+        {groups.map(g => <button type="button" data-group={g.key} aria-pressed="false">{g.title}</button>)}
+      </div>
+      <output>共 {plugins.length} 个插件</output>
+    </div>
+    <div id="empty" hidden>没有匹配的插件。<button class="btn" type="button">清除筛选</button></div>
   </section>
 
   {groups.map((g) => (
-    <section class="room" aria-label={g.title}>
-      <div class="group-head">
+    <section class="room split" data-category={g.key} aria-label={g.title}>
+      <div class="room-head">
         <h2>{g.title}</h2>
         {g.lead && <p class="note">{g.lead}</p>}
       </div>
       <div class="cards">
         {g.items.map((p) => (
-          <article class="pcard">
+          <article id={p.name.split('/').pop()} data-search={[p.title,p.name,p.summary].join(' ').toLowerCase()}>
             <div class="pcard-head">
               <span class="tile"><svg class="mark" aria-hidden="true"><use href={`#${p.mark}`} /></svg></span>
-              <div><h4>{p.title}</h4><span class="pkg">{p.name} · {p.version}</span></div>
+              <div><h3>{p.title}</h3><span class="pkg">{p.name} · {p.version}</span></div>
             </div>
             <p>{p.summary}</p>
+            {p.name === '@precinct/cloister' && <a href="/docs/#join">查看组织工作区指南 →</a>}
             <div class="chips">
               {p.prerelease && <span class="chip wait">预览版</span>}
               {p.requires && <span class="chip">{p.requires}</span>}
@@ -40,5 +49,73 @@ const groups = GROUPS.map((g) => ({ ...g, items: plugins.filter((p) => p.group =
     </section>
   ))}
 
-  <p class="note">以上内容在构建网站时从市场索引读取，索引签名于 {formatDate(signedAt)}。</p>
+  <p class="note"><a href={MARKET_INDEX_URL}>插件市场索引 ↗</a>　签名时间  {formatDate(signedAt)}。</p>
 </Base>
+
+<script>
+  const filters = document.querySelector<HTMLElement>('#filters')!;
+  const search = filters.querySelector('input')!;
+  const buttons = [...filters.querySelectorAll('button')];
+  const sections = [...document.querySelectorAll<HTMLElement>('[data-category]')];
+  const empty = document.querySelector<HTMLElement>('#empty')!;
+  let selected = '';
+  function update() {
+    const query = search.value.trim().toLowerCase();
+    let count = 0;
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.group === selected));
+    for (const section of sections) {
+      const before = count;
+      for (const item of section.querySelectorAll('article')) {
+        item.hidden = (!!selected && selected !== section.dataset.category) || !item.dataset.search?.includes(query);
+        if (!item.hidden) count++;
+      }
+      section.hidden = count === before;
+    }
+    filters.querySelector('output')!.textContent = '共 ' + count + ' 个插件';
+    empty.hidden = count > 0;
+  }
+  function reset() {
+    selected = search.value = '';
+    update();
+  }
+  for (const button of buttons) button.addEventListener('click', () => {
+    selected = button.dataset.group ?? '';
+    update();
+  });
+  search.addEventListener('input', update);
+  empty.querySelector('button')!.addEventListener('click', () => { reset(); search.focus(); });
+  function reveal() {
+    const target = document.querySelector('article:target');
+    if (target) {
+      reset();
+      target.scrollIntoView();
+    }
+  }
+  filters.hidden = false;
+  update();
+  reveal();
+  window.addEventListener('hashchange', reveal);
+</script>
+
+<style>
+  [hidden] { display:none !important; }
+  #filters,.categories,.pcard-head { display:flex; gap:12px; align-items:center; }
+  #filters,.categories { flex-wrap:wrap; }
+  #filters { gap:18px; }
+  input,.categories button { background:transparent; border:1px solid var(--pc-line-strong); font:inherit; color:inherit; }
+  input { padding:10px 14px; border-radius:10px; width:min(100%,330px); background:var(--pc-paper); }
+  .categories { gap:6px; }
+  .categories button { border-radius:22px; font-size:14px; padding:7px 14px; cursor:pointer; }
+  .categories button:hover { border-color:var(--navy); }
+  .categories [aria-pressed=true] { color:var(--on-navy); background:var(--navy); }
+  output { font-size:14px; color:var(--pc-ink-2); margin-left:auto; }
+  .room.split { grid-template-columns:1fr 3fr; }
+  .cards { display:grid; grid-template-columns:1fr 1fr; gap:36px; }
+  article { display:flex; flex-direction:column; gap:12px; font-size:14px; }
+  article:target { outline:2px solid var(--pc-accent); outline-offset:10px; border-radius:6px; scroll-margin-top:20px; }
+  article p { color:var(--pc-ink-2); line-height:1.8; }
+  .pkg { font:12px var(--pc-font-mono); color:var(--pc-ink-3); }
+  .chips { margin-top:auto; }
+  @media(max-width:930px) { .room.split { grid-template-columns:1fr; } .room.split>.room-head { position:static; } }
+  @media(max-width:640px) { .cards { grid-template-columns:1fr; } input { width:100%; } }
+</style>
