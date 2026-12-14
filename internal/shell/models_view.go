@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -550,8 +551,10 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		switch {
 		case f.zcode != nil && f.zcode.err != "":
 			ui.Text(c, "ZCode 登录失败："+f.zcode.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
-		case f.zcode != nil:
+		case f.zcode != nil && f.zcode.flow != nil:
 			ui.Text(c, "已在浏览器打开 ZCode 的登录页，完成授权后这里自动保存。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0).Selectable()
+		case f.zcode != nil:
+			ui.Text(c, "正在打开 ZCode 的登录页，完成授权后这里自动保存。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0).Selectable()
 		case f.err != "":
 			ui.Text(c, f.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
 		case len(missing) > 0:
@@ -572,10 +575,10 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	})
 }
 
-// startZCode opens ZCode's sign-in flow for the credential form: the browser
-// opens the sign-in page, the poll finishes in the background, and the key
-// it gives fills the form and saves it — the account is connected the moment
-// the sign-in completes, as magpie adds one.
+// startZCode opens ZCode's sign-in flow for the credential form: the worker
+// POSTs cli/init and polls, the browser opens the sign-in page once it is
+// there, and the key the poll gives fills the form and saves it — the
+// account is connected the moment the sign-in completes, as magpie adds one.
 func (s *Shell) startZCode(l credentials.ZCodeLogin) {
 	s.cancelZCode()
 	f := &s.form
@@ -583,20 +586,33 @@ func (s *Shell) startZCode(l credentials.ZCodeLogin) {
 	run := &zcodeLoginUI{login: l.ID, cancel: cancel}
 	f.zcode = run
 	f.err = ""
-	flow, err := credentials.ZCodeStart(ctx, nil, l.ID)
-	if err != nil {
-		cancel()
-		run.err = describe(err)
-		return
-	}
-	run.flow = flow
-	openURL(flow.URL)
 	gen := f.gen
 	go func() {
+		flow, err := credentials.ZCodeStart(ctx, startZCodeClient, l.ID)
+		s.post(func() {
+			// The form was closed, or another sign-in started.
+			if s.form.gen != gen || s.form.zcode != run {
+				return
+			}
+			if err != nil {
+				cancel()
+				run.err = describe(err)
+				return
+			}
+			run.flow = flow
+			openURL(flow.URL)
+		})
+		if err != nil {
+			return
+		}
 		auth, perr := flow.Poll(ctx)
 		s.post(func() { s.zcodeDone(gen, run, cancel, auth, perr) })
 	}()
 }
+
+// startZCodeClient is the HTTP client a ZCode sign-in asks with, nil the
+// default one; a var, for the tests to delay the answers.
+var startZCodeClient *http.Client
 
 // zcodeDone is what a finished sign-in gives the credential form: the key
 // fills it and the save connects the account on its own; a failure stays
@@ -623,11 +639,11 @@ func (s *Shell) zcodeDone(gen int, run *zcodeLoginUI, cancel context.CancelFunc,
 
 // cancelZCode stops a ZCode sign-in in flight on the credential form.
 func (s *Shell) cancelZCode() {
-	if f := s.form; f.zcode != nil {
-		if f.zcode.cancel != nil {
-			f.zcode.cancel()
+	if s.form.zcode != nil {
+		if s.form.zcode.cancel != nil {
+			s.form.zcode.cancel()
 		}
-		f.zcode = nil
+		s.form.zcode = nil
 	}
 }
 

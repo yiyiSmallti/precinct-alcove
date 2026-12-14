@@ -3,8 +3,11 @@ package shell
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,10 +92,18 @@ func TestSettingsZCodeLogin(t *testing.T) {
 	if !tt.HasText("ZCode 登录") {
 		t.Fatalf("the form has no ZCode 登录; texts: %v", tt.Texts())
 	}
-	// A sign-in in flight says so.
+	// A sign-in in flight whose page is open says so; one still opening says
+	// so too.
 	run := &zcodeLoginUI{login: "zai_cn", cancel: func() {}}
 	s.mu.Lock()
 	s.form.zcode = run
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("正在打开 ZCode 的登录页") {
+		t.Fatalf("the form says nothing of the opening; texts: %v", tt.Texts())
+	}
+	s.mu.Lock()
+	run.flow = &credentials.ZCodeFlow{}
 	s.mu.Unlock()
 	tt.Frame()
 	if !tt.HasText("已在浏览器打开 ZCode 的登录页") {
@@ -108,7 +119,7 @@ func TestSettingsZCodeLogin(t *testing.T) {
 	}
 	// The form is still open after a failure: another sign-in connects. The
 	// key the poll gives fills the form and connects the account.
-	run2 := &zcodeLoginUI{login: "bigmodel", cancel: func() {}}
+	run2 := &zcodeLoginUI{login: "bigmodel", cancel: func() {}, flow: &credentials.ZCodeFlow{}}
 	s.mu.Lock()
 	s.form.zcode = run2
 	s.zcodeDone(s.form.gen, run2, func() {}, &credentials.ZCodeAuth{
@@ -139,6 +150,127 @@ func TestSettingsZCodeLogin(t *testing.T) {
 	tt.Frame()
 	if len(s.creds) != 1 {
 		t.Fatalf("a late answer connected another service: %+v", s.creds)
+	}
+}
+
+// delayedTransport is a stub HTTP transport: ZCode's cli/init and cli/poll
+// answers, one per ask, each after a delay, whatever the URL asks for.
+type delayedTransport struct {
+	mu      sync.Mutex
+	bodies  []string
+	delay   time.Duration
+	asks    int
+	done    int
+	gotPath []string
+}
+
+func (t *delayedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.Lock()
+	t.asks++
+	t.gotPath = append(t.gotPath, req.URL.Path)
+	body := `{"code":200,"msg":"","data":null}`
+	if len(t.bodies) > 0 {
+		body, t.bodies = t.bodies[0], t.bodies[1:]
+	}
+	delay := t.delay
+	t.mu.Unlock()
+	time.Sleep(delay)
+	t.mu.Lock()
+	t.done++
+	t.mu.Unlock()
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
+		Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+// startZCode itself: the cli/init goes in the worker (a slow one freezes
+// nothing and shows the opening line), the browser opens when it is there,
+// and the poll finishing connects the account. A canceled one connects
+// nothing.
+func TestSettingsZCodeLoginStart(t *testing.T) {
+	s, tt := newShell(t)
+	tt.Frame()
+	tt.Click("模型服务")
+	tt.Frame()
+	if err := tt.Click("智谱 GLM（Coding 套餐）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	browser := ""
+	kept := openURL
+	openURL = func(raw string) { browser = raw }
+	t.Cleanup(func() { openURL = kept })
+	keptClient := startZCodeClient
+	t.Cleanup(func() { startZCodeClient = keptClient })
+	// A canceled one leaves nothing in flight and fills nothing. The slow
+	// init's ask is in flight before the cancel, so what is exercised is a
+	// canceled wait, not a send that never started.
+	slow := &delayedTransport{delay: 300 * time.Millisecond, bodies: []string{
+		`{"code":200,"msg":"","data":{"flow_id":"flow2","authorize_url":"https://auth.z.ai/authorize?client=zcode","poll_interval_sec":1}}`,
+	}}
+	startZCodeClient = &http.Client{Transport: slow}
+	s.mu.Lock()
+	s.startZCode(credentials.ZCodeLogins[0])
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("正在打开 ZCode 的登录页") {
+		t.Fatalf("the form says nothing of the opening; texts: %v", tt.Texts())
+	}
+	until(t, tt, s, func() bool { return slow.asks > 0 })
+	s.mu.Lock()
+	s.cancelZCode()
+	cleared := s.form.zcode == nil
+	s.mu.Unlock()
+	if !cleared {
+		t.Fatal("取消登录 left the sign-in in flight")
+	}
+	tt.Frame()
+	if tt.HasText("正在打开 ZCode 的登录页") || tt.HasText("已在浏览器打开 ZCode 的登录页") {
+		t.Fatalf("the form still says the sign-in is in flight; texts: %v", tt.Texts())
+	}
+	// The dead flow's worker posts and fills nothing.
+	until(t, tt, s, func() bool { return slow.done > 0 })
+	s.mu.Lock()
+	key, label, n := s.form.key, s.form.label, len(s.creds)
+	s.mu.Unlock()
+	if key != "" || label != "" || n != 0 {
+		t.Fatalf("a canceled sign-in filled the form: key %q label %q creds %d", key, label, n)
+	}
+	// A sign-in whose page opens connects the account when the poll is done:
+	// cli/init, the ready poll, the account's organizations, its key's list,
+	// the key's secret, and the plan it serves.
+	tr := &delayedTransport{
+		delay: 100 * time.Millisecond,
+		bodies: []string{
+			`{"code":200,"msg":"","data":{"flow_id":"flow1","authorize_url":"https://auth.z.ai/authorize?client=zcode","poll_interval_sec":1}}`,
+			`{"code":200,"msg":"","data":{"status":"ready","token":"sess-1","bigmodel":{"access_token":"tok-bm"},"user":{"email":"zc@example.com"}}}`,
+			`{"code":200,"msg":"","data":{"organizations":[{"organizationId":"org1","organizationName":"默认机构","projects":[{"projectId":"p1","projectName":"默认项目","projectType":1}]}]}}`,
+			`{"code":200,"msg":"","data":[{"name":"zcode-api-key","apiKey":"id1"}]}`,
+			`{"code":200,"msg":"","data":{"secretKey":"sec1"}}`,
+			`{"code":200,"msg":"","data":[{"status":"VALID","productName":"GLM Coding Pro"}]}`,
+		},
+	}
+	startZCodeClient = &http.Client{Transport: tr}
+	s.mu.Lock()
+	s.startZCode(credentials.ZCodeLogins[0])
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("正在打开 ZCode 的登录页") {
+		t.Fatalf("the form says nothing of the opening; texts: %v", tt.Texts())
+	}
+	until(t, tt, s, func() bool { return s.form.zcode != nil && s.form.zcode.flow != nil })
+	if browser == "" {
+		t.Fatal("no sign-in page opened")
+	}
+	if !tt.HasText("已在浏览器打开 ZCode 的登录页") {
+		t.Fatalf("the form says nothing of the sign-in; texts: %v", tt.Texts())
+	}
+	// The poll finishing connects the account on its own.
+	until(t, tt, s, func() bool { return s.form.provider == "" })
+	if len(s.creds) != 1 || s.creds[0].Provider != credentials.ZaiCodingCN || s.creds[0].Label != "zc@example.com" {
+		t.Fatalf("creds: %+v", s.creds)
+	}
+	if k, err := s.App.Creds.Key(s.creds[0].ID); err != nil || k != "id1.sec1" {
+		t.Fatalf("key %q err %v", k, err)
 	}
 }
 
