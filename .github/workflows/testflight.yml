@@ -93,13 +93,13 @@ jobs:
           PUSH: ${{ vars.ALCOVE_APNS_ENABLED }}
         run: |
           set -euo pipefail
-          push_args=()
+          push_args=(CODE_SIGNING_ALLOWED=NO)
           if [[ "$PUSH" == true ]]; then
-            push_args=(CODE_SIGN_ENTITLEMENTS=Push.entitlements ALCOVE_APNS_ENVIRONMENT=production)
+            push_args+=(CODE_SIGN_ENTITLEMENTS=Push.entitlements ALCOVE_APNS_ENVIRONMENT=production)
           fi
           xcodebuild "${push_args[@]}" -project mobile/ios/AlcoveMobile.xcodeproj -scheme AlcoveMobile -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/AlcoveMobile.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
             archive -quiet
       - name: Sign${{ github.event_name == 'push' && ' and upload' || '' }}
         if: github.event_name != 'pull_request'
