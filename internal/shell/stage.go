@@ -86,9 +86,7 @@ func nowLine(v *wsView, tk *taskView, m mood) string {
 		for i := len(tk.session.Entries) - 1; i >= 0; i-- {
 			e := tk.session.Entries[i]
 			switch {
-			case e.Busy() && e.Agent != "":
-				return "子代理在" + strings.TrimPrefix(agentProgress(*e), "正在")
-			case e.Busy():
+			case e.Busy() && e.Agent == "":
 				return strings.TrimSpace("正在" + toolVerb(e.ToolName) + " " + clip(entrySummary(*e), 60))
 			case e.Kind == events.Reasoning && e.Streaming:
 				return "正在想下一步"

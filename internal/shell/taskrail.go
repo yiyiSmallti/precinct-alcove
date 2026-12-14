@@ -96,12 +96,17 @@ func (s *Shell) railEnv(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 // stands, with its checks under it once they are asked for, and a way to
 // read it again.
 func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
-	t := c.Theme()
 	railHead(c, pal, "拉取请求", func() {
 		if iconButton(c, pal, icReload, "刷新拉取请求", false).Size(24, 24).Clicked() {
 			tk.pr.at = time.Time{}
 		}
 	})
+	s.prDetails(c, pal, tk)
+}
+
+// Both the overview and the Changes tab use the same checks and links.
+func (s *Shell) prDetails(c *ui.Context, pal *palette, tk *taskView) {
+	t := c.Theme()
 	pr := tk.pr.pr
 	if tk.pr.err != "" {
 		ui.Text(c, "读取失败："+tk.pr.err).FontSize(12).TextColor(t.Danger).LineHeight(1.45).Selectable()

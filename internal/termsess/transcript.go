@@ -90,7 +90,7 @@ type Conversation struct {
 
 	tools        map[string]*events.Entry // by call id
 	toolOutcomes map[string]string        // structured non-execution outcomes by call id
-	agent        *events.Entry            // claude's subagent call whose sidechain lines come
+	children     map[string]*Conversation // Claude sidechains keyed by parent tool use
 	agyPending   []*events.Entry          // agy tool calls awaiting their GENERIC result steps
 	n            int
 }
@@ -191,6 +191,8 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 		SessionID        string `json:"sessionId"`
 		ToolDenialKind   string `json:"toolDenialKind"`
 		IsSidechain      bool   `json:"isSidechain"`
+		ParentTool       string `json:"parentToolUseID"`
+		ParentID         string `json:"parent_tool_use_id"`
 		IsMeta           bool   `json:"isMeta"`
 		IsCompactSummary bool   `json:"isCompactSummary"`
 		CustomTitle      string `json:"customTitle"`
@@ -233,7 +235,11 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 		blocks = []claudeBlock{{Type: "text", Text: text}}
 	}
 	if l.IsSidechain {
-		return c.sidechain(blocks)
+		id := l.ParentTool
+		if id == "" {
+			id = l.ParentID
+		}
+		return c.sidechain(id, typ, blocks, l.IsMeta)
 	}
 	if l.IsCompactSummary {
 		c.add(&events.Entry{Kind: events.Compaction, Text: textOfClaude(blocks), Done: true})
@@ -273,9 +279,7 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 						if b.IsError {
 							t.AgentStatus = "error"
 						}
-						if c.agent == t {
-							c.agent = nil
-						}
+						delete(c.children, t.Agent)
 					}
 					changed = true
 				}
@@ -309,7 +313,10 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 			}
 			if b.Name == "Task" || b.Name == "Agent" {
 				t.Agent, t.AgentStatus = b.ID, "running"
-				c.agent = t
+				if c.children == nil {
+					c.children = map[string]*Conversation{}
+				}
+				c.children[b.ID] = NewConversation(c.Program)
 			}
 			changed = true
 		}
@@ -336,28 +343,56 @@ func (c *Conversation) interrupted() bool {
 		if t.Agent != "" && t.AgentStatus == "running" {
 			t.AgentStatus = "stopped"
 		}
-		if c.agent == t {
-			c.agent = nil
-		}
+		delete(c.children, t.Agent)
 		open = true
 	}
 	return open
 }
 
-// sidechain counts a subagent's own steps toward the call that started it.
-func (c *Conversation) sidechain(blocks []claudeBlock) bool {
-	a := c.agent
-	if a == nil {
+// sidechain keeps tool IDs local to their child. Without a parent ID,
+// associate a line only when there is a single possible owner.
+func (c *Conversation) sidechain(id, typ string, blocks []claudeBlock, meta bool) bool {
+	if id == "" && len(c.children) == 1 {
+		for key := range c.children {
+			id = key
+		}
+	}
+	child, a := c.children[id], c.tools[id]
+	if child == nil || a == nil {
 		return false
 	}
 	changed := false
 	for _, b := range blocks {
-		if b.Type == "tool_use" {
+		switch b.Type {
+		case "text":
+			kind := events.Assistant
+			text := b.Text
+			if typ == "user" {
+				kind, text = events.User, userText(text, meta)
+			}
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			child.add(&events.Entry{Kind: kind, Text: text})
+		case "tool_use":
+			if b.ID != "" && child.tools[b.ID] != nil {
+				continue
+			}
+			child.tools[b.ID] = child.add(&events.Entry{Kind: events.Tool, CallID: b.ID, ToolName: b.Name, Args: string(b.Input)})
 			a.AgentSteps++
 			a.AgentTool, a.AgentArgs = b.Name, string(b.Input)
-			changed = true
+		case "tool_result":
+			t := child.tools[b.ToolUseID]
+			if t == nil {
+				continue
+			}
+			t.Result, t.IsError, t.Done = claudeResult(b.Content), b.IsError, true
+		default:
+			continue
 		}
+		changed = true
 	}
+	a.AgentEntries = child.Entries
 	return changed
 }
 

@@ -375,9 +375,9 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 
-	// The title bar's chip says how the pull request stands, and opens it.
-	if err := tt.Click("拉取请求"); err != nil {
-		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
+	// The floating card shows how the pull request stands.
+	if err := tt.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("2 项失败") {
@@ -392,6 +392,10 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 			t.Errorf("the opened pull request does not show %q; texts: %v", want, tt.Texts())
 		}
 	}
+	if err := tt.Click("收起任务概览"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	// 改动 is a tab of its own, with the way into the tree. The column is
 	// folded with nothing in it: its ＋ menu opens it.
 	railOpen(t, tt, "改动")
@@ -404,15 +408,9 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	tt2.SetSize(1280, 860)
 	v2 := taskPage(t, s2, t.TempDir())
 	openPage(s2, v2, "chat-none")
-	// The ring is under the box once a turn has taken some of the context
-	// (nothing used, no ring: TestComposerContextRingOnlyOnceUsed).
-	s2.mu.Lock()
-	_, limit2 := s2.runModel(credentials.Credential{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"})
-	v2.tasks["chat-none"].session.Context = limit2 / 4
-	s2.mu.Unlock()
 	tt2.Frame()
-	if err := tt2.Click("上下文"); err != nil {
-		t.Fatalf("the foot has no 上下文 ring: %v; texts: %v", err, tt2.Texts())
+	if err := tt2.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt2.Texts())
 	}
 	tt2.Frame()
 	if tt2.HasText("拉取请求") {

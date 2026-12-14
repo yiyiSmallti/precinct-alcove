@@ -515,8 +515,8 @@ func TestReviewRailNamesItsForge(t *testing.T) {
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return v.tasks["chat-forge"].pr.pr != nil })
 	tt.Frame()
-	if err := tt.Click("拉取请求"); err != nil {
-		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
+	if err := tt.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("在浏览器里打开") {

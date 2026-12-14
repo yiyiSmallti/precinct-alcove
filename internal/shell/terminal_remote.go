@@ -61,9 +61,7 @@ func (s *Shell) termConversationSnapshot(tk *taskView) events.Snapshot {
 	snap := events.Snapshot{Title: tk.meta.Title, Seq: seq}
 	if ts != nil && ts.conv != nil {
 		for _, e := range ts.conv.Entries {
-			c := *e
-			c.Key = ""
-			snap.Entries = append(snap.Entries, c)
+			snap.Entries = append(snap.Entries, e.SnapshotEntry())
 		}
 	}
 	return snap

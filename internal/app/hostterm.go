@@ -1072,6 +1072,7 @@ func ledgerEntries(es []*events.Entry, live bool) []events.Entry {
 			break
 		}
 		c := *e
+		c.AgentEntries, c.AgentSeq = nil, 0 // the export ledger contains the summary only
 		c.Key, c.Streaming = "", false
 		out = append(out, c)
 	}
@@ -1083,9 +1084,7 @@ func ledgerEntries(es []*events.Entry, live bool) []events.Entry {
 func conversationSnapshot(t *hostTerm) events.Snapshot {
 	snap := events.Snapshot{Title: t.conv.Title, Seq: len(t.conv.Entries)}
 	for _, e := range t.conv.Entries {
-		c := *e
-		c.Key = ""
-		snap.Entries = append(snap.Entries, c)
+		snap.Entries = append(snap.Entries, e.SnapshotEntry())
 	}
 	return snap
 }

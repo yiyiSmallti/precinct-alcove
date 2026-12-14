@@ -223,8 +223,6 @@ type taskView struct {
 	// and whether the column is folded; prOpen opens its pull request's checks.
 	side   sideState
 	prOpen bool
-	// prChip opens the title bar's pull-request chip's panel.
-	prChip bool
 	// prPanel opens the pull request under its row in the 改动 list.
 	prPanel bool
 	// stepAt is when each running tool call started, by its entry key, for
@@ -244,14 +242,11 @@ type taskView struct {
 	open    map[string]bool // tool entries shown in full, by entry key
 	// md draws the replies, its pictures loaded from mdDir; mdBase is the
 	// palette's options it was copied from (replyMarkdown).
-	md, mdBase *markdown.Options
-	mdDir      string
-	legacy     bool // the conversation from before tasks; no transcript
-	// fengong is the 分工 panel's state: the subagent cards opened by entry
-	// key, and the one to bring into view in the frame it is built
-	// (fengongReveal).
-	fengong       map[string]bool
-	fengongReveal string
+	md, mdBase  *markdown.Options
+	mdDir       string
+	legacy      bool // the conversation from before tasks; no transcript
+	overview    taskOverview
+	agentReveal string // subagent entry to open and scroll to from a request
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState

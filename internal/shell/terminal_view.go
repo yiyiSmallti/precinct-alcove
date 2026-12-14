@@ -46,6 +46,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	ts := tk.term
 	meta := tk.meta.Terminal
 	view := termView(tk)
+	overview := view != viewTerminal && !ts.missing
 	m, word := s.termStatus(v, tk)
 	titleBar(c, pal, func() {
 		if meta.Program != termsess.Shell {
@@ -73,10 +74,10 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				txt.Shrink(0)
 			}
 		}
-		if tk.meta.Worktree != nil {
+		if !overview && tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
-		if n := s.prLink(v, tk); n > 0 {
+		if n := s.prLink(v, tk); !overview && n > 0 {
 			tag(c, pal, fmt.Sprintf("PR #%d", n))
 		}
 	}, func() {
@@ -121,6 +122,9 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.launchTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
 			}
 		}
+		if overview {
+			s.overviewButton(c, pal, v, tk, changes{})
+		}
 		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(mn *ui.Menu) {
@@ -141,7 +145,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case view == viewTerminal:
 				s.terminalPane(c, pal, v, tk)
 			default:
-				s.termConversation(c, pal, v, tk)
+				s.overviewLayout(c, pal, v, tk, changes{}, func() { s.termConversation(c, pal, v, tk) })
 			}
 		})
 	})
