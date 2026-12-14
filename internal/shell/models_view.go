@@ -43,6 +43,7 @@ var effortNames = map[string]string{
 var thresholds = []int{50, 60, 70, 80, 90}
 
 func (s *Shell) modelSettings(c *ui.Context, pal *palette) {
+	s.organizationServices(c, pal)
 	if s.prefs.addedCred == "" && s.prefs.addedLabel != "" {
 		for _, cr := range s.creds {
 			if cr.Label == s.prefs.addedLabel {
@@ -255,8 +256,11 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
 		if pick != nil {
-			if smallButton(c, btnGhost, "收起").Clicked() {
+			if usableButton(c, btnGhost, "取消", !pick.saving).Clicked() {
 				delete(s.picks, cr.ID)
+			}
+			if usableButton(c, btnSecondary, "保存", len(pick.picked) > 0 && !pick.saving).Clicked() {
+				s.savePick(cr, pick)
 			}
 		} else if button(c, btnSecondary, "管理模型").Clicked() {
 			s.openPick(cr)
@@ -265,6 +269,9 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 	})
 	if pick != nil {
 		ui.Column(c).Key("pick").Children(func() { s.modelPicker(c, pal, cr, pick) })
+		if cr.Provider == credentials.Custom || pick.filter != "" {
+			return
+		}
 	}
 	for _, model := range credentials.EnabledModels(cr) {
 		current := curID == cr.ID && curModel == model
@@ -560,8 +567,6 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 				status = "正在获取模型列表…"
 			case m.saveErr != "":
 				status, col = "保存失败："+m.saveErr, t.Danger
-			case m.saved:
-				status, col = "已保存", pal.done
 			case m.err != "":
 				if modelsUnsupported(m.err) {
 					status = "这个服务不支持列出模型，直接输入模型名添加。"
@@ -572,19 +577,28 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 				status = fmt.Sprintf("%d 个可用 · 已选 %d 个", len(m.remote), len(m.picked))
 			}
 			ui.Text(c, status).FontSize(12).TextColor(col).Grow(1).MinWidth(0).Selectable()
+			if credentials.CanList(cr) && !m.fetching && !m.saving && !s.isRemote() && smallButton(c, btnGhost, "刷新列表").Clicked() {
+				s.fetchModels(cr)
+			}
 			if m.fetching || m.saving {
 				ui.Spinner(c)
 			}
 		})
-		in := textField(c, pal, &m.filter, btnM, true).Placeholder("筛选；或输入模型名后按回车添加")
-		typed := strings.TrimSpace(m.filter)
-		if in.Submitted() && typed != "" {
-			if !m.has(typed) {
-				m.toggle(typed)
-			}
-			m.filter = ""
-			m.saved = false
+		if m.saving {
+			return
 		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			in := textField(c, pal, &m.filter, btnM, true).Grow(1).MinWidth(0).Placeholder("搜索模型，或填写完整模型名")
+			name := strings.TrimSpace(m.filter)
+			add := usableButton(c, btnSecondary, "添加模型", name != "" && !m.has(name)).Clicked()
+			if (in.Submitted() || add) && name != "" {
+				if !m.has(name) {
+					m.toggle(name)
+				}
+				m.filter = ""
+			}
+		})
+		typed := strings.TrimSpace(m.filter)
 		// Ticked ones first, in the order ticked, then the service's.
 		all := append([]string(nil), m.picked...)
 		for _, id := range m.remote {
@@ -607,21 +621,16 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 			for _, id := range shown {
 				if pickChip(c, pal, id, m.has(id)) {
 					m.toggle(id)
-					m.saved = false
 				}
 			}
 		})
+		if len(shown) == 0 && typed != "" {
+			ui.Text(c, "没有匹配项，可添加完整模型名后保存。").FontSize(12).TextColor(t.TextMuted)
+		}
 		if more > 0 {
 			ui.Text(c, fmt.Sprintf("还有 %d 个，输入关键词筛选。", more)).FontSize(11.5).TextColor(pal.subtle)
 		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if button(c, btnSecondary, "取消").Clicked() {
-				delete(s.picks, cr.ID)
-			}
-			if usableButton(c, btnPrimary, "保存", len(m.picked) > 0 && !m.saving).Clicked() {
-				s.savePick(cr, m)
-			}
-		})
+
 	})
 }
 
@@ -1503,16 +1512,7 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 		}
 	})
-	save := func(next app.OrganizationModel) {
-		st := s.settings
-		st.OrganizationModels = maps.Clone(st.OrganizationModels)
-		if st.OrganizationModels == nil {
-			st.OrganizationModels = map[string]app.OrganizationModel{}
-		}
-		st.OrganizationModels[id] = next
-		s.settings = st
-		s.saveSettings(st)
-	}
+	save := func(next app.OrganizationModel) { s.saveOrganizationModel(id, next) }
 	chip.PopoverMenuButton(func(m *ui.Menu) {
 		m.Submenu("组织模型", func(menu *ui.Menu) {
 			catalog := s.orgCatalogFor(id, false)
@@ -1568,9 +1568,11 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 }
 
 type orgCatalog struct {
-	models  []string
-	loading bool
-	retryAt time.Time
+	expanded        bool
+	filter, problem string
+	models          []string
+	loading         bool
+	retryAt         time.Time
 }
 
 func (s *Shell) preloadOrgModels() {
@@ -1606,6 +1608,7 @@ func (s *Shell) orgCatalogFor(id string, manual bool) *orgCatalog {
 	if entry.loading || s.App == nil || (!manual && (entry.models != nil || time.Now().Before(entry.retryAt) || s.cloisterMember.State != "approved")) {
 		return entry
 	}
+	entry.problem = ""
 	entry.loading = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
@@ -1622,6 +1625,7 @@ func (s *Shell) finishOrgCatalog(id string, entry *orgCatalog, ids []string, err
 	}
 	entry.loading = false
 	if err != nil {
+		entry.problem = describe(err)
 		entry.retryAt = time.Now().Add(15 * time.Second)
 		if manual {
 			s.notice = describe(err)
@@ -1629,4 +1633,15 @@ func (s *Shell) finishOrgCatalog(id string, entry *orgCatalog, ids []string, err
 		return
 	}
 	entry.models = append([]string{}, ids...)
+}
+
+func (s *Shell) saveOrganizationModel(id string, next app.OrganizationModel) {
+	st := s.settings
+	st.OrganizationModels = maps.Clone(st.OrganizationModels)
+	if st.OrganizationModels == nil {
+		st.OrganizationModels = map[string]app.OrganizationModel{}
+	}
+	st.OrganizationModels[id] = next
+	s.settings = st
+	s.saveSettings(st)
 }
