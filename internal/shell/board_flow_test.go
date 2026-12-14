@@ -45,14 +45,21 @@ func TestBoardFlowNewTask(t *testing.T) {
 	if page != pageWS+v.ws.ID || bot != "here/code" || draft != "本周进度和风险" {
 		t.Fatalf("page=%q, bot=%q, draft=%q", page, bot, draft)
 	}
-	boardClick(t, tt, homeStarts[2])
+	if tt.HasText("或者，从这些开始") || tt.HasText("最近的任务") || tt.HasText("看看最近的改动有没有问题") || tt.HasText("最近的个人任务") {
+		t.Fatal(tt.Texts())
+	}
+	s.mu.Lock()
+	s.index[v.ws.ID] = []tasks.Task{{ID: "recent", Title: "检查构建结果", UpdatedAt: time.Now()}}
+	s.mu.Unlock()
+	tt.Frame()
+	boardClick(t, tt, "检查构建结果")
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	boardClick(t, tt, "新建")
 	boardClick(t, tt, "交给 Index，由她分派")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if v.draftBot != "" || v.draft != draft+"\n\n"+homeStarts[2] || len(v.tasks) != 0 {
+	if v.draftBot != "" || v.draft != draft+"\n\n跟进「检查构建结果」的进展，列出下一步" || len(v.tasks) != 0 {
 		t.Fatalf("unexpected draft or submission: bot=%q draft=%q tasks=%d", v.draftBot, v.draft, len(v.tasks))
 	}
 }
