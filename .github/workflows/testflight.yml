@@ -112,7 +112,7 @@ jobs:
           cp mobile/ios/Push.entitlements "$ent"
           plutil -replace aps-environment -string production "$ent"
           codesign --force --sign - --entitlements "$ent" "${app[0]}"
-          codesign -d --entitlements - "${app[0]}" | plutil -extract aps-environment raw -
+          codesign -d --entitlements - --xml "${app[0]}" | plutil -extract aps-environment raw -
       - name: Sign${{ github.event_name == 'push' && ' and upload' || '' }}
         if: github.event_name != 'pull_request'
         run: |
@@ -138,7 +138,7 @@ jobs:
           ipa=( "$RUNNER_TEMP/export/"*.ipa )
           ditto -x -k "${ipa[0]}" "$RUNNER_TEMP/signed"
           app=( "$RUNNER_TEMP/signed/Payload/"*.app )
-          codesign -d --entitlements - "${app[0]}" > "$RUNNER_TEMP/signed.plist"
+          codesign -d --entitlements - --xml "${app[0]}" > "$RUNNER_TEMP/signed.plist"
           test "$(plutil -extract aps-environment raw "$RUNNER_TEMP/signed.plist")" = production
           test "$(plutil -extract application-identifier raw "$RUNNER_TEMP/signed.plist")" = "$TEAM_ID.$BUNDLE_ID"
       - name: Send it to the testers
