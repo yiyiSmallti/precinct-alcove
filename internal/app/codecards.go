@@ -18,7 +18,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // Coding cards (ADR 0012 B6 with ADR 0011): a card given to 编码 is a
@@ -68,12 +67,12 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 	// The executor: the brain's pick when the bot may use it, else the
 	// first of the bot's executors some device can run.
 	kinds := []string{}
-	if k := alrt.NormalizeKind(req.Executor); k != "" && k != alrt.KindIndex && slices.ContainsFunc(b.Hands.Executors, func(e string) bool { return alrt.NormalizeKind(e) == k }) {
+	if k := req.Executor; k != "" && slices.Contains(b.Hands.Executors, k) {
 		kinds = append(kinds, k)
 	}
 	for _, e := range b.Hands.Executors {
-		if k := alrt.NormalizeKind(e); !slices.Contains(kinds, k) {
-			kinds = append(kinds, k)
+		if e != "" && !slices.Contains(kinds, e) {
+			kinds = append(kinds, e)
 		}
 	}
 	if len(kinds) == 0 {
@@ -114,7 +113,7 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 		return refuse("卡片的手在『%s』上%s，等它停下或回来", c.Hand.DeviceName, map[string]string{board.HandStopping: "停止中", board.HandOffline: "离线了"}[c.Hand.State])
 	} else if len(c.Hand.Executors) > 0 {
 		kind = c.Hand.Executors[0].Executor // the reviewer runs where the lead does, on what that device has
-		if k := alrt.NormalizeKind(req.Executor); slices.Contains(kinds, k) {
+		if k := req.Executor; slices.Contains(kinds, k) {
 			kind = k
 		}
 	}

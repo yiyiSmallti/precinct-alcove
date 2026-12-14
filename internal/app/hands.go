@@ -205,7 +205,7 @@ func (a *App) hostOpen(ctx context.Context, home, homeName string, req mesh.Sand
 	}
 	a.hands.mu.Unlock()
 	for _, ex := range req.Executors {
-		if !a.executorReady(ex) {
+		if !a.executorReady(home, req.BotID, ex) {
 			return mesh.SandboxOpenResponse{}, errCard("这台设备没有可用的执行者 %s", ex)
 		}
 	}
@@ -279,10 +279,19 @@ func parseWallTime(s string) (time.Duration, error) {
 	return time.ParseDuration(s)
 }
 
-func (a *App) executorReady(kind string) bool {
-	kind = alrt.NormalizeKind(kind)
+// Index runs only for a local personal bot explicitly given that runtime.
+// An omitted executor must never select it through NormalizeKind.
+func (a *App) executorReady(home, botID, kind string) bool {
+	if kind == alrt.KindIndex {
+		if home != a.Identity.ID || isOrgBot(botID) {
+			return false
+		}
+		if b, ok := a.localBot(botID); !ok || b.Home != home || b.Source == bots.SourceOrg || !slices.Contains(b.Hands.Executors, kind) {
+			return false
+		}
+	}
 	for _, p := range a.AvailableRuntimes() {
-		if alrt.NormalizeKind(p.Kind) == kind && kind != alrt.KindIndex {
+		if p.Kind == kind {
 			return p.Ready
 		}
 	}
@@ -427,8 +436,8 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	if strings.TrimSpace(req.Brief) == "" {
 		return mesh.TaskStartResponse{}, errCard("执行者要一段说明（brief）")
 	}
-	kind := alrt.NormalizeKind(req.Executor)
-	if kind == alrt.KindIndex || !a.executorReady(kind) {
+	kind := req.Executor
+	if !a.executorReady(home, req.BotID, kind) {
 		return mesh.TaskStartResponse{}, errCard("这台设备没有可用的执行者 %s", req.Executor)
 	}
 	w, err := a.Workspaces.Find(req.WorkspaceID)
@@ -1026,7 +1035,7 @@ func (a *App) CardTaskStart(ctx context.Context, botID, cardID string, in CardTa
 	if err != nil {
 		return mesh.TaskStartResponse{}, err
 	}
-	if !slices.ContainsFunc(b.Hands.Executors, func(e string) bool { return alrt.NormalizeKind(e) == alrt.NormalizeKind(in.Executor) }) {
+	if in.Executor == "" || !slices.Contains(b.Hands.Executors, in.Executor) {
 		return mesh.TaskStartResponse{}, errCard("「%s」不能用执行者 %s（hands.executors 里没有）", b.SoulName, in.Executor)
 	}
 	// An executor runs only in the workspace the owner bound the card to.
