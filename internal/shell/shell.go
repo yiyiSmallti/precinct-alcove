@@ -352,7 +352,16 @@ func (s *Shell) now(fn func()) {
 func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
-		s.App.SetTaskAlertHandler(func(message string) { s.post(func() { s.showTaskAlert(message) }) })
+		s.App.SetTaskAlertHandler(func(message string) {
+			// Terminal prompts can originate inside View with s.mu already held.
+			// Without a window queue, post would try to take the same lock inline.
+			show := func() { s.showTaskAlert(message) }
+			if s.Post == nil {
+				go s.post(show)
+				return
+			}
+			s.post(show)
+		})
 	}
 	if s.App != nil && s.App.Mesh != nil {
 		s.App.Mesh.OnPeersChanged = s.refreshPeers
