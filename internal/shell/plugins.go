@@ -142,7 +142,8 @@ type pluginsState struct {
 	// pluginFilter filters the unified 插件 page: 0=全部, 1=已安装, 2=未安装.
 	pluginFilter int
 	// marketSrc shows the market page's index source, behind its gear.
-	marketSrc bool
+	marketSrc   bool
+	pluginCheck *pluginUpdateCheck
 	// flowMenu holds a flow page's ⋯ open: its sections placed "menu" (改派、
 	// 关闭 Issue) wait there rather than in the page's aside.
 	flowMenu bool
