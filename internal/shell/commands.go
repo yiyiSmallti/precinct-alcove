@@ -82,11 +82,15 @@ func (s *Shell) pageView() *wsView {
 	return s.view(s.curWS)
 }
 
-// stepTask follows the same flat GTD list or the current project's time order.
+// stepTask follows the expanded GTD groups or the current project's time order.
 func (s *Shell) stepTask(d int) {
 	var list []sidebarSession
 	if s.settings.SidebarGTD {
-		list = s.gtdSessions()
+		for _, row := range s.gtdSessions() {
+			if !s.gtdCollapsed(row.gtdGroup()) {
+				list = append(list, row)
+			}
+		}
 	} else if w := s.sidebarTarget(); w != nil {
 		v := s.view(w.ID)
 		for _, tk := range ordered(v) {
