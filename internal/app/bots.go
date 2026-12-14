@@ -847,8 +847,12 @@ func (a *App) botPost(bot string, item json.RawMessage) error {
 		ts = a.now()
 	}
 	m := bots.Message{ID: it.ID, From: "bot", Kind: it.Kind, Text: it.Text, Card: it.Card, TS: ts.UTC()}
-	if _, err := a.upsertMessage(a.Identity.ID, bot, m); err != nil {
+	fresh, err := a.upsertMessage(a.Identity.ID, bot, m)
+	if err != nil {
 		return err
+	}
+	if fresh && !isOrgBot(bot) {
+		a.alert("有一条新的 Bot 消息")
 	}
 	// The reply being written is this message now.
 	a.dropBotDraft(bot)
@@ -1349,6 +1353,9 @@ func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
 		return board.Card{}, err
 	}
 	a.boardChanged()
+	if !isOrgBot(out.Assignee) {
+		a.alert(taskTransition("", out.State))
+	}
 	if out.State == board.Queued {
 		go a.deliverCard(context.WithoutCancel(ctx), out)
 	}
@@ -1478,7 +1485,9 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	if !found {
 		return board.Card{}, board.ErrNotFound
 	}
+	var previous string
 	out, err := store.Update(req.ID, func(c *board.Card) error {
+		previous = c.State
 		switch req.Action {
 		case "assign":
 			if c.Assignee == OrgCodeID || isOrgBot(c.Assignee) != isOrgBot(to.ID) {
@@ -1531,6 +1540,9 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		return out, err
 	}
 	a.boardChanged()
+	if !isOrgBot(out.Assignee) {
+		a.alert(taskTransition(previous, out.State))
+	}
 	if req.Action == "cancel" || req.Action == "assign" {
 		why := "卡片已取消"
 		if req.Action == "assign" {
@@ -1574,7 +1586,9 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 	if !found {
 		return nil, errCard("卡片 %s 不在本机", u.ID)
 	}
+	var previous string
 	out, err := store.Update(u.ID, func(c *board.Card) error {
+		previous = c.State
 		if c.Home != a.Identity.ID && c.Home != "" {
 			return errCard("卡片 %s 不在本机", c.ID)
 		}
@@ -1609,6 +1623,9 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		return nil, err
 	}
 	a.boardChanged()
+	if !isOrgBot(out.Assignee) {
+		a.alert(taskTransition(previous, out.State))
+	}
 	if board.Terminal(out.State) {
 		a.handsOnCardEnd(context.Background(), out, "卡片已结束")
 	}

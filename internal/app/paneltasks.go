@@ -75,10 +75,14 @@ func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
 		a.panel.mu.Unlock()
 		return invalidParams("一个插件最多推 %d 个任务", maxPluginTasks)
 	}
+	old := m[t.ID]
 	m[t.ID] = &PanelTask{PanelTask: t, Plugin: plugin}
 	a.panel.mu.Unlock()
 	a.savePanel()
 	a.panelChanged()
+	if old != nil && t.ParentID == "" {
+		a.alert(taskTransition(old.State, t.State))
+	}
 	return nil
 }
 

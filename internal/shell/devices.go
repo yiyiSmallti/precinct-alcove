@@ -54,6 +54,7 @@ type remoteState struct {
 	switchGen    uint64
 	local        *localSnapshot
 
+	alerts          []mesh.TaskAlert
 	activeID        string
 	activeName      string
 	activeTransport string
@@ -477,6 +478,7 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 				func(rid string) bool { return keep && pendingQ[rid] })
 		}
 	}
+	s.remote.alerts = snap.TaskAlerts
 	s.remote.activeID = rc.DeviceID
 	s.remote.activeName = snap.Device.DeviceName
 	if s.remote.activeName == "" {
@@ -852,6 +854,20 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			}
 			s.refreshActiveRemote()
 
+		case mesh.NotifyTaskAlert:
+			var alert mesh.TaskAlert
+			if json.Unmarshal(n.Params, &alert) == nil {
+				for _, old := range s.remote.alerts {
+					if old.ID == alert.ID {
+						return
+					}
+				}
+				s.remote.alerts = append([]mesh.TaskAlert{alert}, s.remote.alerts...)
+				if len(s.remote.alerts) > 50 {
+					s.remote.alerts = s.remote.alerts[:50]
+				}
+				s.showTaskAlert(alert.Message)
+			}
 		case mesh.NotifyStateChanged:
 			s.refreshActiveRemote()
 		}

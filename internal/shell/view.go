@@ -87,6 +87,7 @@ func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
 	sheet(pal, col).Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
+		s.taskAlertBar(c)
 		page()
 	})
 }

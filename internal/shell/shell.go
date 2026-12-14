@@ -69,6 +69,9 @@ type Shell struct {
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
 	settings      app.Settings
+	taskAlert     string
+	alertHistory  bool
+	alertVersion  uint64
 	notice        string // one line shown at the top, e.g. an error
 	startErr      string // why Alcove could not start; tasks are refused
 	preparing     bool   // 最近会话's workspace is being added on first start
@@ -349,6 +352,7 @@ func (s *Shell) now(fn func()) {
 func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
+		s.App.SetTaskAlertHandler(func(message string) { s.post(func() { s.showTaskAlert(message) }) })
 	}
 	if s.App != nil && s.App.Mesh != nil {
 		s.App.Mesh.OnPeersChanged = s.refreshPeers

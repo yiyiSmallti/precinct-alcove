@@ -20,6 +20,7 @@ import (
 
 // RPC method names for alcove-remote/1 (over alcove-e2ee/1).
 const (
+	MethodPushRegister       = "remote.push.register"
 	MethodSnapshot           = "remote.snapshot"
 	MethodTranscriptGet      = "remote.transcript.get"
 	MethodWorkspaceCreate    = "remote.workspace.create"
@@ -141,6 +142,7 @@ const (
 	NotifyApprovalResolved = "remote.approval.resolved"
 	NotifyQuestionNew      = "remote.question.new"
 	NotifyQuestionResolved = "remote.question.resolved"
+	NotifyTaskAlert        = "remote.taskAlert"
 	NotifyStateChanged     = "remote.stateChanged"
 	NotifyTerminalUpdate   = "remote.terminal.update"
 	NotifyTerminalFrame    = "remote.terminal.frame"
@@ -418,8 +420,10 @@ type Snapshot struct {
 	OrgID string `json:"orgId,omitempty"`
 	// OrgClaim is this device's member claim, with OrgID: the requester
 	// keeps the organisation's bots and cards only when it checks out.
-	OrgClaim   string    `json:"orgClaim,omitempty"`
-	CapturedAt time.Time `json:"capturedAt"`
+	OrgClaim      string      `json:"orgClaim,omitempty"`
+	PushAvailable bool        `json:"pushAvailable,omitempty"`
+	TaskAlerts    []TaskAlert `json:"taskAlerts,omitempty"`
+	CapturedAt    time.Time   `json:"capturedAt"`
 }
 
 // SnapshotRequest is remote.snapshot's optional parameter: the
@@ -981,6 +985,12 @@ type RuntimeExitPush struct {
 // ResolvedPush notifies controllers that an approval/question was answered.
 type ResolvedPush struct {
 	RequestID string `json:"requestId"`
+}
+
+type TaskAlert struct {
+	ID      string `json:"id"`
+	At      int64  `json:"at"`
+	Message string `json:"message"`
 }
 
 // StateChangedPush notifies controllers to refresh their mirrored state.

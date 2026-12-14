@@ -4,12 +4,13 @@ import SwiftUI
 /// 待办: what waits on you, what runs, and what ended, across the desktop.
 struct InboxTab: View {
     enum Filter: Hashable, CaseIterable {
-        case waiting, running, ended
+        case waiting, running, ended, alerts
         var title: String {
             switch self {
             case .waiting: "待处理"
             case .running: "进行中"
             case .ended: "已结束"
+            case .alerts: "通知"
             }
         }
     }
@@ -34,6 +35,29 @@ struct InboxTab: View {
                     case .waiting: waiting
                     case .running: running
                     case .ended: ended
+                    case .alerts:
+                        if model.snapshot?.pushAvailable == true || model.pushEnabled {
+                            Toggle("这台电脑的后台推送", isOn: Binding(
+                                get: { model.pushEnabled },
+                                set: { enabled in Task { await model.changePush(enabled) } }
+                            ))
+                            .disabled(!model.online || model.pushBusy)
+                            .padding(.vertical, 12)
+                            Text(model.pushStatus.isEmpty
+                                ? "开启后，电脑会通过配置的推送服务向 Apple 发送设备推送标识和通知摘要。"
+                                : model.pushStatus)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        let alerts = model.snapshot?.taskAlerts ?? []
+                        if alerts.isEmpty { Text("还没有通知").foregroundStyle(.secondary).padding(.vertical) }
+                        ForEach(alerts) { item in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(item.message)
+                                Text(Date(timeIntervalSince1970: Double(item.at) / 1000), format: .dateTime.month().day().hour().minute())
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical, 12)
+                            Divider()
+                        }
                     }
                 }
                 .padding(.horizontal, 18)
@@ -53,7 +77,7 @@ struct InboxTab: View {
         switch f {
         case .waiting: n = model.waitingCount
         case .running: n = model.runningConversations.count + activePanel.count
-        case .ended: n = 0
+        case .ended, .alerts: n = 0
         }
         return n > 0 ? "\(f.title) \(n)" : f.title
     }

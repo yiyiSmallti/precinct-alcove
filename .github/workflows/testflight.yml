@@ -90,9 +90,14 @@ jobs:
       - name: Archive
         env:
           BUILD: ${{ steps.number.outputs.build }}
+          PUSH: ${{ vars.ALCOVE_APNS_ENABLED }}
         run: |
           set -euo pipefail
-          xcodebuild -project mobile/ios/AlcoveMobile.xcodeproj -scheme AlcoveMobile -configuration Release \
+          push_args=()
+          if [[ "$PUSH" == true ]]; then
+            push_args=(CODE_SIGN_ENTITLEMENTS=Push.entitlements ALCOVE_APNS_ENVIRONMENT=production)
+          fi
+          xcodebuild "${push_args[@]}" -project mobile/ios/AlcoveMobile.xcodeproj -scheme AlcoveMobile -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/AlcoveMobile.xcarchive" \
             CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
             archive -quiet
