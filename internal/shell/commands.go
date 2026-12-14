@@ -43,7 +43,7 @@ func (s *Shell) shortcuts(c *ui.Context) {
 	case c.Shortcut(ui.Cmd, ui.KeyN):
 		s.newTaskHere()
 	case c.Shortcut(ui.Cmd, ui.Key1):
-		s.page = PageWaiting
+		s.showWaiting()
 	case c.Shortcut(ui.Cmd, ui.Key2):
 		s.page = PageTasks
 	case c.Shortcut(ui.Cmd, ui.KeyComma):
@@ -223,6 +223,7 @@ func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any, verb string) 
 // command is one line of the palette.
 type command struct {
 	key   string
+	alias string // searchable names or task ID not printed in the row
 	icon  *ui.SVG
 	title string
 	sub   string // where it is, or what it waits on
@@ -265,8 +266,9 @@ func (s *Shell) commands() []command {
 	if n := s.waitingTotal(); n > 0 {
 		waiting = fmt.Sprintf("%d 件事", n)
 	}
-	add(command{key: "waiting", icon: icInbox, title: "等你处理", sub: waiting, hint: keyHint("1", false), run: func() { s.page = PageWaiting }})
-	add(command{key: "tasks", icon: icList, title: "任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
+	add(command{key: "tasks", icon: icList, title: "看板 · 任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
+	add(command{key: "waiting", icon: icInbox, title: "看板 · 待处理", alias: "等你处理", sub: waiting, hint: keyHint("1", false), run: s.showWaiting})
+	add(command{key: "automations", icon: icClock, title: "自动化", run: s.openAutomationsPage})
 	if s.cloisterMember.joined() {
 		add(command{key: "cloister", icon: icCloud, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
 	}
@@ -316,7 +318,7 @@ func (s *Shell) commands() []command {
 		}
 		for _, tk := range ordered(v) {
 			v, id := v, tk.meta.ID
-			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), run: func() { s.openTask(v, id) }}
+			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), alias: id, run: func() { s.openTask(v, id) }}
 			m, word := markRest, when(tk.meta.UpdatedAt)
 			if st, ok := s.statusOf(v, tk); ok && (st.mark == markWait || st.mark == markRun || st.mark == markFail) {
 				m, word = st.mark, st.word
@@ -345,12 +347,7 @@ func matchCommands(all []command, query string) []command {
 	}
 	var out []command
 	for _, cmd := range all {
-		hay := strings.ToLower(cmd.title + " " + cmd.sub)
-		ok := true
-		for _, w := range words {
-			ok = ok && strings.Contains(hay, w)
-		}
-		if ok {
+		if matchesWords(words, cmd.title+" "+cmd.sub+" "+cmd.alias) {
 			out = append(out, cmd)
 		}
 	}
@@ -358,6 +355,17 @@ func matchCommands(all []command, query string) []command {
 		out = out[:40]
 	}
 	return out
+}
+
+// The board and the command palette both accept words in any order.
+func matchesWords(words []string, text string) bool {
+	text = strings.ToLower(text)
+	for _, word := range words {
+		if !strings.Contains(text, word) {
+			return false
+		}
+	}
+	return true
 }
 
 // paletteView is the command palette over the window: a line to type in

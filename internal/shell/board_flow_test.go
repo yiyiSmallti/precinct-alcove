@@ -1,0 +1,223 @@
+package shell
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+)
+
+func boardClick(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if err := tt.Click(label); err != nil {
+		t.Fatalf("click %s: %v, frame: %v", label, err, tt.Texts())
+	}
+	tt.Frame()
+}
+
+// Both entry points should land on the same draft, ready for typing. A
+// menu choice changes the assignee without creating a card before Enter.
+func TestBoardFlowNewTask(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	s.mu.Lock()
+	s.bots.contacts = []app.Contact{{ID: "code", Home: "here", Name: "Mason"}}
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	boardClick(t, tt, "新任务")
+	tt.Type("本周进度")
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.Key2)
+	tt.Frame()
+	boardClick(t, tt, "新建")
+	boardClick(t, tt, "交给 Mason")
+	tt.Type("和风险")
+	tt.Frame()
+	s.mu.Lock()
+	page, bot, draft := s.page, v.draftBot, v.draft
+	s.mu.Unlock()
+	if page != pageWS+v.ws.ID || bot != "here/code" || draft != "本周进度和风险" {
+		t.Fatalf("page=%q, bot=%q, draft=%q", page, bot, draft)
+	}
+	boardClick(t, tt, homeStarts[2])
+	tt.Key(ui.Cmd, ui.Key2)
+	tt.Frame()
+	boardClick(t, tt, "新建")
+	boardClick(t, tt, "交给 Index，由她分派")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v.draftBot != "" || v.draft != draft+"\n\n"+homeStarts[2] || len(v.tasks) != 0 {
+		t.Fatalf("unexpected draft or submission: bot=%q draft=%q tasks=%d", v.draftBot, v.draft, len(v.tasks))
+	}
+}
+
+func TestBoardFlowSearchAndClear(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	s.mu.Lock()
+	s.addTask(v, tasks.Task{ID: "chat-137", Title: "整理季度会议纪要", Runtime: "index"})
+	s.addTask(v, tasks.Task{ID: "chat-138", Title: "整理另外一场会议", Runtime: "index"})
+	s.page = PageTasks
+	s.panelFilter, s.botFilter = "new", "Index"
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("不存在的任务")
+	tt.Frame()
+	boardClick(t, tt, "清除全部筛选")
+	tt.Frame()
+	s.mu.Lock()
+	active := s.taskFiltersActive()
+	s.mu.Unlock()
+	if active || tt.HasText("不存在的任务") || tt.HasText("没有符合的任务") {
+		t.Fatalf("reset left filters active or stale input: %v", tt.Texts())
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("项目 会议")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	s.mu.Lock()
+	page := s.page
+	s.mu.Unlock()
+	if page != PageTasks {
+		t.Fatal("multiple results opened a task")
+	}
+	tt.Type(" CHAT-137 index")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.page != pageWS+v.ws.ID || v.current != "chat-137" {
+		t.Fatalf("search %q opened %q on %q", s.boardSearch, v.current, s.page)
+	}
+	for q, want := range map[string]string{"CHAT-138": "task:w1chat-138", "看板": "tasks", "待处理": "waiting", "等你处理": "waiting", "自动化": "automations"} {
+		got := matchCommands(s.commands(), q)
+		if len(got) == 0 || got[0].key != want {
+			t.Errorf("palette %q: want %s, got %v", q, want, got)
+		}
+	}
+}
+
+func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(960, 650)
+	v := demo(t, s)
+	s.mu.Lock()
+	s.page, s.taskSel = PageTasks, "t:w1/chat-today"
+	s.mu.Unlock()
+	tt.Frame()
+	boardClick(t, tt, "展开侧栏")
+	boardClick(t, tt, "按状态筛选")
+	boardClick(t, tt, "完成 1")
+	if tt.HasText("进行中") {
+		t.Fatal("compact filter didn't narrow the board")
+	}
+	if rect, ok := tt.Find("搜索编号或标题"); !ok || rect.X+rect.W > 960 {
+		t.Fatalf("search out of bounds: %v", rect)
+	}
+	boardClick(t, tt, "更多操作")
+	boardClick(t, tt, "重命名")
+	if rect, ok := tt.Find("重命名任务"); !ok || rect.X < sideW+railW {
+		t.Fatalf("editor is not in the board: %v", rect)
+	}
+	tt.Type("取消此名称")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	boardClick(t, tt, "收起侧栏")
+	boardClick(t, tt, "更多操作")
+	boardClick(t, tt, "重命名")
+	tt.Type("会议待办")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if got := v.tasks["chat-today"].meta.Title; got != "会议待办" || s.renamingID != "" {
+		t.Fatalf("editor did not replace the selected title: %q", got)
+	}
+}
+
+func TestBoardFlowWaitingShortcutOnlyAnswersVisibleItem(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 800)
+	v := demo(t, s)
+	s.mu.Lock()
+	s.inboxFilter = "fail"
+	s.mu.Unlock()
+	tt.Frame()
+	boardClick(t, tt, "查看 1 件待处理事项")
+	if !tt.HasText("允许") {
+		t.Fatal("the count did not open all waiting items")
+	}
+	boardClick(t, tt, "通知")
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Frame()
+	s.mu.Lock()
+	hidden := s.inboxSlip()
+	unanswered := len(v.approvals) == 1 && !v.approvals[0].answered
+	s.mu.Unlock()
+	if hidden != nil || !unanswered {
+		t.Fatal("shortcut approved an invisible request")
+	}
+	boardClick(t, tt, "看全部")
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	until(t, tt, s, func() bool { return len(v.approvals) == 0 })
+}
+
+func TestBoardFlowSourcesAndReplies(t *testing.T) {
+	s, tt := newShell(t)
+	taskPage(t, s, t.TempDir())
+	card := board.Card{ID: "same", Title: "整理发票", Assignee: "code", Home: "second", WorkspaceID: "w1", State: "running"}
+	plugin := app.PanelTask{Plugin: "other", PanelTask: sidecar.PanelTask{ID: "same", Title: "核对发票", State: "waiting", Detail: "是否保留原件？", Actions: []sidecar.PanelAction{{ID: "keep", Label: "保留原件"}}}}
+	mirror := app.PanelTask{Plugin: app.BoardPlugin, PanelTask: sidecar.PanelTask{ID: card.ID, Title: card.Title, State: card.State}}
+	s.mu.Lock()
+	s.bots.contacts = []app.Contact{{Home: "first", ID: "code", Name: "Mason"}, {Home: "second", ID: "code", Name: "Mason"}}
+	s.bots.board = []app.BoardItem{{Card: card}, {Card: board.Card{ID: plugin.ID, Title: plugin.Title}, ReadOnly: true, Plugin: plugin.Plugin}}
+	s.panelTasks = func() []app.PanelTask { return []app.PanelTask{mirror, plugin} }
+	rows := s.taskRows()
+	s.page, s.taskSel = PageTasks, "p:other/same"
+	s.mu.Unlock()
+	if len(rows) != 2 || rows[0].bot == nil || rows[0].bot.Home != "second" || rows[0].wsName != "项目" || rows[1].bot != nil {
+		t.Fatalf("wrong sources or recipient: %+v", rows)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("保留原件"); !ok {
+		t.Fatal("plugin action missing from preview")
+	}
+	if _, ok := tt.Find("补充要求或追问"); ok {
+		t.Fatal("plugin offers a reply it cannot send")
+	}
+	s.mu.Lock()
+	s.taskSel = rows[0].key
+	s.botChatState(botPage("second", "code")).sending = true
+	s.mu.Unlock()
+	tt.Frame()
+	boardClick(t, tt, "补充要求或追问")
+	tt.Type("保留这一行")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if got := *s.previewDraft(rows[0].key); got != "保留这一行" {
+		t.Fatalf("busy bot lost draft: %q", got)
+	}
+}
+
+func TestBoardFlowSortByInstant(t *testing.T) {
+	s := &Shell{}
+	now := time.Now()
+	rows := s.filterTaskRows([]taskRow{
+		{title: "yesterday", updated: now.AddDate(0, 0, -1)},
+		{title: "unknown"},
+		{title: "today", updated: now},
+	})
+	if rows[0].title != "today" || rows[1].title != "yesterday" {
+		t.Fatalf("out of order: %v", rows)
+	}
+}

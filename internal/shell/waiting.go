@@ -39,23 +39,30 @@ func (s *Shell) waitingCards() []waitingCard {
 	return out
 }
 
-// waitingPanel lists the panel's tasks that wait on a click of the user's:
-// to start (待确认) or a decision (a question, ADR 0016), with buttons.
-func (s *Shell) waitingPanel() []app.PanelTask {
+func (s *Shell) panelTaskList() []app.PanelTask {
+	if s.panelTasks != nil {
+		return s.panelTasks()
+	}
 	if s.App == nil {
 		return nil
 	}
-	list := s.App.PanelTasks
-	if s.panelTasks != nil {
-		list = s.panelTasks
-	}
+	return s.App.PanelTasks()
+}
+
+// waitingPanel lists the panel's tasks that wait on a click of the user's:
+// to start (待确认) or a decision (a question, ADR 0016), with buttons.
+func (s *Shell) waitingPanel() []app.PanelTask {
 	var out []app.PanelTask
-	for _, t := range list() {
-		if !t.Offline && len(t.Actions) > 0 && (t.State == "waiting" || t.State == "awaiting_start") {
+	for _, t := range s.panelTaskList() {
+		if taskWaitsForChoice(&t) {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+func taskWaitsForChoice(t *app.PanelTask) bool {
+	return !t.Offline && !t.Restored && len(t.Actions) > 0 && (t.State == "waiting" || t.State == "awaiting_start")
 }
 
 // PanelTasksChanged tells the user (a system notification while the window
@@ -204,26 +211,31 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 		if task.State == "waiting" && task.Detail != "" {
 			ui.Text(c, clip(task.Detail, 600)).FontSize(12.5).TextColor(th.Text).Selectable()
 		}
-		// What became of a click: sent and waiting for the plugin, or not.
-		switch {
-		case task.EditRefused != "":
-			ui.Text(c, "没被采纳："+task.EditRefused).FontSize(12).TextColor(th.Danger)
-		case task.EditTimedOut:
-			ui.Text(c, "插件还没确认这个选择，过一会儿再看看").FontSize(12).TextColor(th.Danger)
-		case task.PendingEdit:
-			ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
-		}
-		ui.Row(c).Gap(4).Children(func() {
-			for _, a := range task.Actions {
-				style := a.Style
-				if style == "" {
-					style = "default"
-				}
-				if b := cardButton(c, style, a.Label, !task.PendingEdit); b.Clicked() && !task.PendingEdit {
-					s.PanelActionClick(task.Plugin, task.ID, a.ID)
-				}
+		s.panelChoices(c, pal, task)
+	})
+}
+
+// The inbox and the board preview offer the same pending decision.
+func (s *Shell) panelChoices(c *ui.Context, pal *palette, task *app.PanelTask) {
+	th := c.Theme()
+	switch {
+	case task.EditRefused != "":
+		ui.Text(c, "没被采纳："+task.EditRefused).FontSize(12).TextColor(th.Danger)
+	case task.EditTimedOut:
+		ui.Text(c, "插件还没确认这个选择，过一会儿再看看").FontSize(12).TextColor(th.Danger)
+	case task.PendingEdit:
+		ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
+	}
+	ui.Row(c).Gap(4).Wrap().Children(func() {
+		for _, a := range task.Actions {
+			style := a.Style
+			if style == "" {
+				style = "default"
 			}
-		})
+			if b := cardButton(c, style, a.Label, !task.PendingEdit); b.Clicked() && !task.PendingEdit {
+				s.PanelActionClick(task.Plugin, task.ID, a.ID)
+			}
+		}
 	})
 }
 

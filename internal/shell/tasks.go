@@ -691,6 +691,7 @@ func (s *Shell) newTask(id string) {
 	if v := s.view(id); v != nil {
 		v.current = ""
 		s.focus(id)
+		refocusInput = &v.draft
 	}
 }
 
