@@ -152,9 +152,7 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 	if len(ts.conv.Entries) >= len(k.session.Entries) {
 		snap := events.Snapshot{Title: tk.meta.Title, Seq: k.session.Snapshot().Seq}
 		for _, e := range ts.conv.Entries {
-			c := *e
-			c.Key = ""
-			snap.Entries = append(snap.Entries, c)
+			snap.Entries = append(snap.Entries, e.SnapshotEntry())
 		}
 		k.session = events.NewSession(k.meta.ID)
 		k.session.Restore(snap)

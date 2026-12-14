@@ -101,7 +101,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 	t := c.Theme()
 	sess := tk.session
-	// What the task's steps did to its files, read once for the title bar
+	// What the task's steps did to its files, read once for the overview
 	// and the thread alike.
 	ch := changesIn(sess.Entries)
 	running := sess.Running() || tk.starting
@@ -121,8 +121,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if tk.isTerminal() && s.showsHost() {
 			s.switchAgentButton(c, pal, v, tk)
 		}
-		s.prChip(c, pal, v, tk)
-		s.filesChip(c, pal, v, tk, ch)
+		s.overviewButton(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多操作", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
@@ -261,50 +260,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 	// The right column beside it: a terminal session's the resident host
 	// runs here, or a task's own.
-	s.sideColumn(c, pal, v, tk, body)
-}
-
-// filesChip is the title bar's count of the files the task changed and of
-// the lines they gained and lost: a click opens the 改动 tab.
-func (s *Shell) filesChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
-	if len(ch.files) == 0 {
-		return
-	}
-	t := c.Theme()
-	chip := chipButton(c, pal, "files", "改动的文件", false)
-	chip.Tooltip("这个任务写入或修改的文件，和它们加了多少行、删了多少行；点开右栏看").Gap(4)
-	chip.Children(func() {
-		ui.Icon(c, icPencil).Size(13, 13).TextColor(t.TextMuted)
-		changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
-	})
-	if chip.Clicked() {
-		s.openKind(v, tk, tabChanges)
-	}
-}
-
-// prChip is the title bar's word on the task's pull request: how it stands,
-// and a click that opens it where it lives.
-func (s *Shell) prChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	pr := tk.pr.pr
-	if pr == nil {
-		return
-	}
-	m, word := prPill(pr)
-	chip := chipButton(c, pal, "pr", "拉取请求", tk.prChip).Gap(4)
-	chip.Tooltip(pr.Title)
-	chip.Children(func() {
-		stateMark(c, pal, m)
-		ui.Text(c, word).FontSize(12).SingleLine()
-	})
-	if chip.Clicked() {
-		tk.prChip = !tk.prChip
-	}
-	ui.PopoverBase(c, chip, &tk.prChip, func(panel ui.Element) {
-		// The pull request's panel, as the old 上下文 tab had it: what it is,
-		// how its checks stand, and the way to it.
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(340).Padding(12, 12))
-		s.railPR(c, pal, tk)
-	})
+	s.sideColumn(c, pal, v, tk, func() { s.overviewLayout(c, pal, v, tk, ch, body) })
 }
 
 // allChangesRow is the list's way into the task's whole diff, over the
@@ -855,16 +811,20 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	// The last stretch of words is the turn's conclusion; the words before
 	// it are narration, drawn as the plain text they are.
 	concl := -1
+	agentsAt := -1
 	liveAt := -1 // the block whose work is going on now
 	for i := range blocks {
 		if len(blocks[i].Texts) > 0 {
 			concl = i
 		}
+		if len(blocks[i].Agents) > 0 {
+			agentsAt = i
+		}
 		if len(blocks[i].Steps) > 0 {
 			liveAt = i
 		}
 	}
-	if !live {
+	if !live || liveAt < agentsAt {
 		liveAt = -1
 	}
 	key := "turn:" + run[0].Key
@@ -875,6 +835,10 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if n := len(blocks) - turnBlocksShown; n > 0 && !tk.open["turnold:"+key] {
 			s.turnOld(c, pal, tk, key, n)
 			shown = blocks[n:]
+			// A late approval can still point into the folded history.
+			if agentsAt >= 0 && agentsAt < n {
+				s.agentGroup(c, pal, v, tk, blocks[agentsAt].Agents)
+			}
 			if liveAt >= 0 {
 				liveAt -= n
 			}
@@ -912,8 +876,11 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if len(b.Steps) > 0 {
 				s.stepGroup(c, pal, v, tk, b.Steps, i == liveAt, ch)
 			}
+			if len(b.Agents) > 0 {
+				s.agentGroup(c, pal, v, tk, b.Agents)
+			}
 		}
-		if live && liveAt < 0 {
+		if live && liveAt < 0 && (agentsAt < 0 || tk.session.AgentsRunning() == 0) {
 			liveRow(c, pal, v, tk)
 		}
 		if !running {
@@ -1088,6 +1055,7 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 	var replies []*events.Entry
 	for _, b := range blocks {
 		replies = append(replies, b.Texts...)
+		total += len(b.Agents)
 		for _, e := range b.Steps {
 			if e.Kind == events.Tool {
 				total++
@@ -1124,6 +1092,9 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 	})
 	if row.Clicked() {
 		for _, b := range blocks {
+			if len(b.Agents) > 0 {
+				tk.open[agentGroupKey(b.Agents)] = true
+			}
 			if len(b.Steps) > 0 {
 				tk.open["fold:"+b.Steps[0].Key] = true
 			}
@@ -1680,8 +1651,6 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	}
 	ui.Column(c).Gap(8).Children(func() {
 		switch {
-		case e.Agent != "":
-			s.agentDetail(c, pal, e)
 		case verb == "运行命令" && complete && str("command", "cmd") != "":
 			out := e.Result
 			if out == "" {
@@ -2189,54 +2158,13 @@ func toolVerb(name string) string {
 	return name
 }
 
-// agentProgress is what a subagent call's line says after its task: its
-// steps so far and what it is doing, or how it ended.
-func agentProgress(e events.Entry) string {
-	return joinParts(agentStepWord(e), agentDoing(e))
-}
-
-// agentStepWord is how many steps a subagent has taken, "" before its first.
-func agentStepWord(e events.Entry) string {
-	if e.AgentSteps > 0 {
-		return fmt.Sprintf("%d 步", e.AgentSteps)
-	}
-	return ""
-}
-
-// agentDoing is what a subagent is doing now, or how it ended, said after
-// how many steps it has taken.
-func agentDoing(e events.Entry) string {
-	switch e.AgentStatus {
-	case "running":
-		if e.AgentTool != "" {
-			return strings.TrimSpace("正在" + toolVerb(e.AgentTool) + " " + toolSummary(e.AgentArgs))
-		}
-		return "开始"
-	case "ok":
-		return "已完成"
-	case "stopped":
-		return "已停止"
-	}
-	return "出错"
-}
-
-// joinParts joins what a line says in parts with a middle dot, leaving out
-// the parts that have nothing to say.
-func joinParts(parts ...string) string {
-	var out []string
-	for _, p := range parts {
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return strings.Join(out, " · ")
-}
-
 // entrySummary is what a tool entry's line shows after its verb. A click
 // or an entry into a page names the element it reached, once the call is
 // done and its result says so ({"result":{"clicked":"[e3] link \"关于\""}}).
 func entrySummary(e events.Entry) string {
 	switch strings.ToLower(e.ToolName) {
+	case "subagent":
+		return agentTitle(e)
 	case "browser_click", "browser_type":
 		var r struct {
 			Result struct{ Clicked, Typed string } `json:"result"`

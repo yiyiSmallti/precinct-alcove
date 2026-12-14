@@ -402,6 +402,7 @@ var (
 	icBack     = icon(`<path d="m15 18-6-6 6-6"/>`)
 	icForward  = icon(`<path d="m9 18 6-6-6-6"/>`)
 	icReload   = icon(`<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>`)
+	icDevice   = icon(`<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8"/>`)
 	icPanel    = icon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/>`)
 	icSidebar  = icon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/>`)
 	icHide     = icon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M8 10l2 2-2 2"/>`)

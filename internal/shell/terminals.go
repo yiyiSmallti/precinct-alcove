@@ -1854,24 +1854,7 @@ func (s *Shell) refreshChanges(tk *taskView) {
 	ts.changesBusy = true
 	dir := ts.dir
 	go func() {
-		// -z: paths as they are, not quoted and escaped.
-		out, err := exec.Command("git", "-C", dir, "status", "--porcelain=v1", "-z", "-uall", "--", ".").Output()
-		var list []termChange
-		if err == nil {
-			list = parseStatusZ(string(out))
-			// Porcelain paths are relative to the repository root; the
-			// panel and loadPatch work from the session's folder, which
-			// may be a subdirectory.
-			if pre, perr := exec.Command("git", "-C", dir, "rev-parse", "--show-prefix").Output(); perr == nil {
-				if p := strings.TrimSpace(string(pre)); p != "" {
-					for i := range list {
-						list[i].path = strings.TrimPrefix(list[i].path, p)
-					}
-				}
-			} else {
-				list = nil
-			}
-		}
+		list := readTaskGit(dir).files
 		s.post(func() {
 			ts.changes, ts.changesAt, ts.changesBusy = list, time.Now(), false
 			ts.patches = map[string]string{}

@@ -78,6 +78,10 @@ type Entry struct {
 	AgentTool   string `json:"-"`
 	AgentArgs   string `json:"-"`
 	AgentResult string `json:"agentResult,omitempty"`
+	// AgentEntries keeps the child's conversation separate from the parent's
+	// timeline. Older transcripts only have AgentResult.
+	AgentEntries []*Entry `json:"agentEntries,omitempty"`
+	AgentSeq     int      `json:"agentSeq,omitempty"`
 	// Images are the pictures a user message carried, as their files'
 	// bytes (a terminal session's transcript holds them), for thumbnails;
 	// not saved nor exported.
@@ -137,8 +141,10 @@ type Session struct {
 	// agents maps the sessions of subagents (and of their own subagents)
 	// to the call that started them. Until the call's result names a
 	// subagent, it maps to a stand-in that is not shown.
-	agents     map[string]*Entry
-	agentCalls map[string]bool // subagent tool calls counted, by session/call id
+	agents       map[string]*Entry
+	agentCalls   map[string]bool // subagent tool calls counted, by session/call id
+	children     map[string]*Session
+	pendingAgent *Entry // Index sends tool/call immediately before subagent.started
 
 	// growing holds the buffers streamed text fields grow in, by field:
 	// a reply arrives in thousands of small deltas, and appending each to
@@ -234,6 +240,7 @@ func (s *Session) resetStream(id string) {
 	s.attempts, s.settled = map[string]string{}, map[string]bool{}
 	s.compactions, s.closed, s.compactCall = map[string]*Entry{}, map[string]bool{}, map[string]int{}
 	s.agents, s.agentCalls = map[string]*Entry{}, map[string]bool{}
+	s.children, s.pendingAgent = nil, nil
 	s.growing = map[*string]*growBuf{}
 }
 
@@ -348,10 +355,30 @@ func (s *Session) Apply(method string, params json.RawMessage) bool {
 		return false
 	}
 	if env.SessionID != s.ID {
-		if a := s.agents[env.SessionID]; a != nil && method == "session.event" {
-			return s.applyAgentEvent(a, env.SessionID, env.Event)
+		a := s.agents[env.SessionID]
+		if a == nil || a.AgentStatus != "running" || (method != "session.event" && method != "session.live") {
+			return false
 		}
-		return false
+		// A grandchild contributes to the step count, but its messages must
+		// not be attributed to the child that started it.
+		changed := false
+		if a.Agent == env.SessionID {
+			child := s.childSession(a)
+			if method == "session.live" {
+				changed = child.applyLive(params)
+			} else {
+				var ev event
+				if json.Unmarshal(env.Event, &ev) != nil {
+					return false
+				}
+				changed = child.applyEvent(ev)
+			}
+			a.AgentEntries, a.AgentSeq = child.Entries, child.seq
+		}
+		if method == "session.event" && s.applyAgentEvent(a, env.SessionID, env.Event) {
+			changed = true
+		}
+		return changed && a.Key != ""
 	}
 	switch method {
 	case "session.live":
@@ -502,7 +529,11 @@ func (s *Session) applyEvent(e event) bool {
 		if json.Unmarshal(e.Data, &d) != nil || d.CallID == "" {
 			return false
 		}
-		s.tool(d.CallID, d.Name, d.Arguments)
+		t := s.tool(d.CallID, d.Name, d.Arguments)
+		s.pendingAgent = nil
+		if t.ToolName == "subagent" && t.Agent == "" && !t.Done {
+			s.pendingAgent = t
+		}
 		return true
 	case "tool/result":
 		var d struct {
@@ -512,6 +543,9 @@ func (s *Session) applyEvent(e event) bool {
 			return false
 		}
 		t := s.tool(d.Message.ToolCallID, "", "")
+		if t == s.pendingAgent {
+			s.pendingAgent = nil
+		}
 		if !t.Done {
 			s.Finished++
 		}
@@ -522,6 +556,7 @@ func (s *Session) applyEvent(e event) bool {
 		}
 		return true
 	case "turn/end":
+		s.pendingAgent = nil
 		var d struct {
 			Reason turnEnd `json:"reason"`
 		}
@@ -941,6 +976,7 @@ func (s *Session) link(t *Entry, id string) {
 	t.Agent, t.AgentStatus = id, "running"
 	if p := s.agents[id]; p != nil && p != t {
 		t.AgentStatus, t.AgentSteps, t.AgentTool, t.AgentArgs, t.AgentResult = p.AgentStatus, p.AgentSteps, p.AgentTool, p.AgentArgs, p.AgentResult
+		t.AgentEntries, t.AgentSeq = p.AgentEntries, p.AgentSeq
 		for k, v := range s.agents {
 			if v == p {
 				s.agents[k] = t
@@ -952,10 +988,13 @@ func (s *Session) link(t *Entry, id string) {
 
 func (s *Session) applySubagent(method string, params json.RawMessage) bool {
 	var d struct {
-		Parent string  `json:"parentSessionId"`
-		Child  string  `json:"childSessionId"`
-		Status string  `json:"status"`
-		Last   []block `json:"lastAssistantMessage"`
+		Parent     string  `json:"parentSessionId"`
+		Child      string  `json:"childSessionId"`
+		Status     string  `json:"status"`
+		Last       []block `json:"lastAssistantMessage"`
+		CallID     string  `json:"callId"`
+		Error      string  `json:"error"`
+		StopReason string  `json:"stopReason"`
 	}
 	if json.Unmarshal(params, &d) != nil || d.Child == "" {
 		return false
@@ -965,6 +1004,17 @@ func (s *Session) applySubagent(method string, params json.RawMessage) bool {
 		switch {
 		case a != nil:
 		case d.Parent == s.ID:
+			// Index waits for completion before returning the tool result.
+			// Bind the executing call now, never a merely proposed call.
+			call := s.pendingAgent
+			if d.CallID != "" {
+				call = s.Call(d.CallID)
+			}
+			if call != nil && call.ToolName == "subagent" && call.Agent == "" && !call.Done {
+				s.pendingAgent = nil
+				s.link(call, d.Child)
+				return true
+			}
 			s.agents[d.Child] = &Entry{Kind: Tool, Agent: d.Child, AgentStatus: "running"}
 		case s.agents[d.Parent] != nil:
 			// A subagent's own subagents count toward it.
@@ -980,8 +1030,39 @@ func (s *Session) applySubagent(method string, params json.RawMessage) bool {
 	if a.AgentStatus == "" {
 		a.AgentStatus = "ok"
 	}
+	if d.StopReason == "aborted" || d.StopReason == "cancelled" {
+		a.AgentStatus = "stopped"
+	}
 	a.AgentResult = textOf(d.Last)
+	if a.AgentResult == "" {
+		a.AgentResult = d.Error
+	}
+	delete(s.children, a.Agent)
 	return a.Key != ""
+}
+
+// childSession uses the same stream folding and tool-result matching as
+// a top-level session, with its own sequence and call ID namespace.
+func (s *Session) childSession(a *Entry) *Session {
+	if child := s.children[a.Agent]; child != nil {
+		return child
+	}
+	if s.children == nil {
+		s.children = map[string]*Session{}
+	}
+	child := NewSession(a.Agent)
+	if len(a.AgentEntries) > 0 {
+		child.seq = a.AgentSeq
+		for _, entry := range a.AgentEntries {
+			child.add(entry)
+			child.restoreCall(entry)
+			if entry.CallID != "" {
+				s.agentCalls[a.Agent+"/"+entry.CallID] = true
+			}
+		}
+	}
+	s.children[a.Agent] = child
+	return child
 }
 
 // applyAgentEvent counts the tool calls of a subagent's session toward the
@@ -1066,11 +1147,22 @@ func (s *Session) Snapshot() Snapshot {
 		if e.Streaming {
 			continue
 		}
-		c := *e
-		c.Key = ""
-		out.Entries = append(out.Entries, c)
+		out.Entries = append(out.Entries, e.SnapshotEntry())
 	}
 	return out
+}
+
+// SnapshotEntry detaches mutable child calls before a background save.
+func (e *Entry) SnapshotEntry() Entry {
+	c := *e
+	c.Key, c.AgentEntries = "", nil
+	for _, item := range e.AgentEntries {
+		if !item.Streaming {
+			copy := item.SnapshotEntry()
+			c.AgentEntries = append(c.AgentEntries, &copy)
+		}
+	}
+	return c
 }
 
 // RestoreLive replaces s's entries with the snapshot of a conversation
@@ -1094,6 +1186,20 @@ func (s *Session) RestoreLive(snap Snapshot) {
 // restoreCall finds a restored tool call by its id again, as Call does for
 // one that came live.
 func (s *Session) restoreCall(e *Entry) {
+	if e.Agent != "" {
+		if e.AgentStatus == "running" {
+			s.agents[e.Agent] = e
+		}
+		if len(e.AgentEntries) > 0 {
+			items := make([]*Entry, len(e.AgentEntries))
+			for i, en := range e.AgentEntries {
+				copy := *en
+				copy.Key = e.Agent + "#" + strconv.Itoa(i+1)
+				items[i] = &copy
+			}
+			e.AgentEntries = items
+		}
+	}
 	if e.Kind == Tool && e.CallID != "" && s.tools[e.CallID] == nil {
 		s.tools[e.CallID] = e
 	}
