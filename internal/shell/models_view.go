@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,15 @@ var providerGroups = []struct {
 	{"国内", []string{"deepseek-official", "moonshotai-cn", "zai-coding-cn", "qwen-token-plan-cn", "minimax-cn", "xiaomi"}},
 	{"国际", []string{"openai", "anthropic", "google", "xai", "mistral", "groq"}},
 	{"聚合与自定义", []string{"openrouter", "opencode-go", credentials.Custom}},
+}
+
+// zcodeLoginUI is a ZCode sign-in on the credential form: the login chosen,
+// the flow polling for it, and its last failure.
+type zcodeLoginUI struct {
+	login  string // the sign-in chosen, by ZCodeLogin.ID
+	flow   *credentials.ZCodeFlow
+	cancel context.CancelFunc
+	err    string
 }
 
 // effortNames are the composer's words for catalog.Efforts.
@@ -438,8 +448,9 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 							open := f.open && f.provider == p.Name
 							if serviceChip(c, pal, p.Name, open) {
 								if open {
-									s.form = credForm{}
+									s.dropForm()
 								} else {
+									s.cancelZCode()
 									s.formGen++
 									s.form = credForm{provider: p.Name, open: true, protocol: credentials.Protocols[0].Name, gen: s.formGen}
 								}
@@ -481,6 +492,9 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	f := &s.form
 	custom := p.ID == credentials.Custom
 	usable := !f.saving
+	// The GLM Coding gateway's key is one a ZCode sign-in mints: the
+	// browser signs in, and the key lands here on its own.
+	zcode := p.ID == credentials.ZaiCodingCN
 	prefRow(c, pal, "名称", "", func() {
 		name := p.Name + " 个人"
 		if custom {
@@ -498,10 +512,29 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	if custom {
 		keyPlaceholder = "本地网关可留空"
 	}
-	prefRow(c, pal, "API key", "", func() {
+	keyHint := ""
+	if zcode {
+		keyHint = "或用 ZCode 登录拿到"
+	}
+	prefRow(c, pal, "API key", keyHint, func() {
 		in := textField(c, pal, &f.key, btnM, usable).Password().Grow(1)
 		if keyPlaceholder != "" {
 			in.Placeholder(keyPlaceholder)
+		}
+		if zcode {
+			chip := chipButton(c, pal, "zcode-login", "ZCode 登录", false).Shrink(0)
+			chip.Children(func() {
+				ui.Text(c, "ZCode 登录").FontSize(12).TextColor(t.Text).SingleLine()
+			})
+			if usable {
+				chip.PopoverMenuButton(func(mn *ui.Menu) {
+					for _, l := range credentials.ZCodeLogins {
+						if mn.Item(l.Name + "（" + l.Host + "）").Radio(false).Chosen() {
+							s.startZCode(l)
+						}
+					}
+				})
+			}
 		}
 	})
 	if custom {
@@ -516,6 +549,12 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	missing := f.missing(custom)
 	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		switch {
+		case f.zcode != nil && f.zcode.err != "":
+			ui.Text(c, "ZCode 登录失败："+f.zcode.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
+		case f.zcode != nil && f.zcode.flow != nil:
+			ui.Text(c, "已在浏览器打开 ZCode 的登录页，完成授权后这里自动保存。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0).Selectable()
+		case f.zcode != nil:
+			ui.Text(c, "正在打开 ZCode 的登录页，完成授权后这里自动保存。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0).Selectable()
 		case f.err != "":
 			ui.Text(c, f.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
 		case len(missing) > 0:
@@ -523,17 +562,95 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		default:
 			ui.Spacer(c)
 		}
-		if f.saving {
+		if f.saving || (f.zcode != nil && f.zcode.err == "") {
 			ui.Spinner(c)
 		}
 		if button(c, btnSecondary, "取消").Clicked() && !f.saving {
-			s.form = credForm{}
+			s.dropForm()
 		}
 		if usableButton(c, btnPrimary, "保存", len(missing) == 0 && !f.saving).Clicked() && !f.saving {
 			f.saving = true
 			s.addCredential()
 		}
 	})
+}
+
+// startZCode opens ZCode's sign-in flow for the credential form: the worker
+// POSTs cli/init and polls, the browser opens the sign-in page once it is
+// there, and the key the poll gives fills the form and saves it — the
+// account is connected the moment the sign-in completes, as magpie adds one.
+func (s *Shell) startZCode(l credentials.ZCodeLogin) {
+	s.cancelZCode()
+	f := &s.form
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &zcodeLoginUI{login: l.ID, cancel: cancel}
+	f.zcode = run
+	f.err = ""
+	gen := f.gen
+	go func() {
+		flow, err := credentials.ZCodeStart(ctx, startZCodeClient, l.ID)
+		s.post(func() {
+			// The form was closed, or another sign-in started.
+			if s.form.gen != gen || s.form.zcode != run {
+				return
+			}
+			if err != nil {
+				cancel()
+				run.err = describe(err)
+				return
+			}
+			run.flow = flow
+			openURL(flow.URL)
+		})
+		if err != nil {
+			return
+		}
+		auth, perr := flow.Poll(ctx)
+		s.post(func() { s.zcodeDone(gen, run, cancel, auth, perr) })
+	}()
+}
+
+// startZCodeClient is the HTTP client a ZCode sign-in asks with, nil the
+// default one; a var, for the tests to delay the answers.
+var startZCodeClient *http.Client
+
+// zcodeDone is what a finished sign-in gives the credential form: the key
+// fills it and the save connects the account on its own; a failure stays
+// and says so. The form was closed, or another sign-in started, says
+// nothing to fill.
+func (s *Shell) zcodeDone(gen int, run *zcodeLoginUI, cancel context.CancelFunc, auth *credentials.ZCodeAuth, err error) {
+	if s.form.gen != gen || s.form.zcode != run {
+		return
+	}
+	if err != nil {
+		run.err = describe(err)
+		return
+	}
+	if strings.TrimSpace(s.form.label) == "" {
+		s.form.label = auth.Email
+	}
+	s.form.key = auth.Key
+	s.form.zcode = nil
+	cancel()
+	f := &s.form
+	f.saving = true
+	s.addCredential()
+}
+
+// cancelZCode stops a ZCode sign-in in flight on the credential form.
+func (s *Shell) cancelZCode() {
+	if s.form.zcode != nil {
+		if s.form.zcode.cancel != nil {
+			s.form.zcode.cancel()
+		}
+		s.form.zcode = nil
+	}
+}
+
+// dropForm closes the credential form, stopping a ZCode sign-in in flight.
+func (s *Shell) dropForm() {
+	s.cancelZCode()
+	s.form = credForm{}
 }
 
 // missing names the form's empty required fields, in the order shown. A

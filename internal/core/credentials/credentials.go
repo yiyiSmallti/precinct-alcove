@@ -59,7 +59,7 @@ var Providers = []Provider{
 	{ID: "xai", Name: "xAI Grok", KeyEnv: "XAI_API_KEY", Models: []string{"grok-4.7", "grok-4.6"}, Base: "https://api.x.ai/v1", Listing: ListOpenAI},
 	{ID: "openrouter", Name: "OpenRouter", KeyEnv: "OPENROUTER_API_KEY", Models: []string{"~anthropic/claude-sonnet-latest", "~openai/gpt-sol-latest", "~google/gemini-pro-latest", "~deepseek/deepseek-pro-latest"}, Base: "https://openrouter.ai/api/v1", Listing: ListOpenAI},
 	{ID: "moonshotai-cn", Name: "Kimi（月之暗面）", KeyEnv: "MOONSHOT_API_KEY", Models: []string{"kimi-k3", "kimi-k3.1-pro", "kimi-k2.7-code"}, Base: "https://api.moonshot.cn/v1", Listing: ListOpenAI},
-	{ID: "zai-coding-cn", Name: "智谱 GLM（Coding 套餐）", KeyEnv: "ZAI_CODING_CN_API_KEY", Models: []string{"glm-5.3", "glm-5.3-flash"}, Base: "https://open.bigmodel.cn/api/coding/paas/v4", Listing: ListOpenAI},
+	{ID: ZaiCodingCN, Name: "智谱 GLM（Coding 套餐）", KeyEnv: "ZAI_CODING_CN_API_KEY", Models: []string{"glm-5.3", "glm-5.3-flash"}, Base: "https://open.bigmodel.cn/api/coding/paas/v4", Listing: ListOpenAI},
 	{ID: "qwen-token-plan-cn", Name: "阿里云百炼（Token Plan）", KeyEnv: "QWEN_TOKEN_PLAN_CN_API_KEY", Models: []string{"qwen3.8-max", "qwen3.8-flash", "qwen3.7-plus"}, Base: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", Listing: ListOpenAI},
 	{ID: "minimax-cn", Name: "MiniMax", KeyEnv: "MINIMAX_CN_API_KEY", Models: []string{"MiniMax-M3", "MiniMax-M3.1-Flash"}},
 	{ID: "xiaomi", Name: "小米 MiMo", KeyEnv: "XIAOMI_API_KEY", Models: []string{"mimo-v2.6-pro", "mimo-v2.6-flash"}, Base: "https://api.xiaomimimo.com/v1", Listing: ListOpenAI},
@@ -74,6 +74,10 @@ var Providers = []Provider{
 // ALCOVE_CUSTOM_BASE_URL set; its protocol and only model come from
 // ALCOVE_CUSTOM_API and ALCOVE_CUSTOM_MODEL.
 const Custom = "custom"
+
+// ZaiCodingCN is the route of BigModel's GLM Coding Plan, whose key a ZCode
+// sign-in mints (zcode.go's ZCodeLogins).
+const ZaiCodingCN = "zai-coding-cn"
 
 // Protocol is a wire protocol a custom endpoint may speak.
 type Protocol struct {
