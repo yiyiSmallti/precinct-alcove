@@ -140,6 +140,9 @@ func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
 					ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
 				})
 				if b.Clicked() {
+					if strings.TrimSpace(v.draft) != "" {
+						text = strings.TrimRight(v.draft, "\n") + "\n\n" + text
+					}
 					setDraft(&v.draft, text)
 				}
 			}

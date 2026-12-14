@@ -118,16 +118,14 @@ func (s *Shell) inboxEntries() []inboxEntry {
 			if e, ok := s.failEntry(v, tk); ok {
 				fails = append(fails, e)
 			}
-		}
-		for _, tk := range ordered(v) {
 			if tk.term == nil || !tk.term.needsTerminal {
 				continue
 			}
 			rest = append(rest, s.termEntry(v, tk))
 		}
 	})
-	for i := range s.waitingPanelList() {
-		rest = append(rest, s.panelEntry(i))
+	for _, task := range s.waitingPanel() {
+		rest = append(rest, s.panelEntry(&task))
 	}
 	for i, ask := range s.taskAsks {
 		rest = append(rest, s.askEntry(ask, i))
@@ -160,9 +158,6 @@ func (s *Shell) inboxEntries() []inboxEntry {
 	}
 	return out
 }
-
-// waitingPanelList is the panel's tasks that wait on the user.
-func (s *Shell) waitingPanelList() []app.PanelTask { return s.waitingPanel() }
 
 // inboxTask names where a request comes from: the workspace and the task,
 // and the subagent when one asked.
@@ -363,25 +358,15 @@ func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
 }
 
 // panelEntry is a plugin's task waiting to start or on a decision.
-func (s *Shell) panelEntry(i int) inboxEntry {
-	panel := s.waitingPanel()
-	if i >= len(panel) {
-		return inboxEntry{key: fmt.Sprint("panel:", i), kind: kindPanel}
-	}
-	task := &panel[i]
-	kind := kindPanel
-	title := task.Title
-	sum := task.Detail
-	at := time.Time{}
+func (s *Shell) panelEntry(task *app.PanelTask) inboxEntry {
 	return inboxEntry{
 		key:   "panel:" + task.Plugin + task.ID,
-		kind:  kind,
+		kind:  kindPanel,
 		face:  s.pluginFace(task.Plugin),
 		who:   s.pluginTitle(task.Plugin),
 		task:  s.pluginTitle(task.Plugin),
-		at:    at,
-		title: title,
-		sum:   oneLine(sum),
+		title: task.Title,
+		sum:   oneLine(task.Detail),
 		body:  func(c *ui.Context, pal *palette) { s.waitingPanelRow(c, pal, task, true) },
 	}
 }
@@ -485,17 +470,16 @@ func (s *Shell) selectedEntry(items []inboxEntry) (inboxEntry, bool) {
 	return shown[0], true
 }
 
-// inboxSlip is the approval or question ⌘↵ answers on 待处理: the chosen
-// one's, else the first.
+// The sidebar count includes every category, even when the previous visit
+// ended on a filter that no longer has any entries.
+func (s *Shell) showWaiting() {
+	s.page, s.inboxFilter = PageWaiting, ""
+}
+
+// Only the entry visible in the preview can be answered with ⌘↵.
 func (s *Shell) inboxSlip() any {
-	items := s.inboxEntries()
-	if e, ok := s.selectedEntry(items); ok && e.slip != nil {
+	if e, ok := s.selectedEntry(s.inboxEntries()); ok {
 		return e.slip
-	}
-	for _, e := range items {
-		if e.slip != nil {
-			return e.slip
-		}
 	}
 	return nil
 }
@@ -504,14 +488,13 @@ func (s *Shell) inboxSlip() any {
 func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	items := s.inboxEntries()
-	n := s.waitingTotal()
 	topBar(c, pal, func() {
 		ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
 		s.boardTabs(c, pal)
 		ui.Spacer(c)
 	})
-	if n == 0 {
+	if len(items) == 0 {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icCheck, pal.done, "没有要你处理的事", "审批、提问和失败的运行都会到这里。", nil)
 		})

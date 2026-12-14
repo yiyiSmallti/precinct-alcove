@@ -105,14 +105,23 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		ui.Box(c).Height(4)
 		// 看板 holds what waits on the user too: its count is 待处理's.
 		n := s.waitingTotal()
-		if hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
+		waiting := false
+		board := hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
 			ic := ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 			if n > 0 {
 				ic.TextColor(t.Danger)
 			}
 			ui.Text(c, "看板").FontSize(13).Grow(1)
-			countTag(c, t.Danger, n)
-		}) {
+			if n > 0 {
+				b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
+					Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("查看 %d 件待处理事项", n)).Tooltip(withKey("待处理", "1"))
+				b.Children(func() { countTag(c, t.Danger, n) })
+				waiting = b.Clicked()
+			}
+		})
+		if waiting {
+			s.showWaiting()
+		} else if board {
 			s.page = PageTasks
 		}
 		if navRow(c, pal, "automations", icClock, "自动化", s.page == PageAutomations) {
@@ -320,7 +329,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 // doing (running, waiting on the user) or that it has news.
 func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	id := tk.meta.ID
-	if s.renamingWS == v.ws.ID && s.renamingID == id {
+	if !s.renameOnBoard && s.renamingWS == v.ws.ID && s.renamingID == id {
 		ui.Row(c).Key("task-rename:"+v.ws.ID+id).Padding(2, 4, 2, sideTaskIndent-4).Children(func() { s.taskRenameField(c, v, tk) })
 		return
 	}
@@ -353,7 +362,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0)
 		}
 	})
-	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, sel) })
+	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, false) })
 	if r.Clicked() {
 		s.openTask(v, id)
 	}
@@ -728,12 +737,13 @@ func when(t time.Time) string {
 // sidebarState is the sidebar's own state kept on Shell, and the inline
 // rename a task row of 任务 carries.
 type sidebarState struct {
-	sidebarOff  bool            // the sidebar is folded away, the rail staying
-	sidebarOn   bool            // the sidebar is asked for in a window too narrow for it
-	wsFolded    map[string]bool // workspaces whose tasks the sidebar folds away
-	wsShowAll   map[string]bool // workspaces listing all their tasks, past sideTasksShown
-	renamingWS  string          // workspace of the task being renamed inline
-	renamingID  string          // task id being renamed inline; "" when none
-	renameDraft string          // editable title while renaming inline
-	renameFocus bool            // focus the inline rename input on its first frame
+	sidebarOff    bool            // the sidebar is folded away, the rail staying
+	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
+	wsFolded      map[string]bool // workspaces whose tasks the sidebar folds away
+	wsShowAll     map[string]bool // workspaces listing all their tasks, past sideTasksShown
+	renamingWS    string          // workspace of the task being renamed inline
+	renamingID    string          // task id being renamed inline; "" when none
+	renameDraft   string          // editable title while renaming inline
+	renameFocus   bool            // focus the inline rename input on its first frame
+	renameOnBoard bool            // edit the board row rather than its sidebar twin
 }

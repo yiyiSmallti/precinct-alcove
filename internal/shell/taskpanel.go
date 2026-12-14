@@ -205,39 +205,52 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
 		s.boardTabs(c, pal)
 		ui.Spacer(c)
-		// The sidebar lists no workspaces (IA v2): a new task, work handed
-		// out and a new terminal session all start from this one entry, on
-		// the workspace new tasks go to.
 		if v := s.view(s.curWS); v != nil {
 			s.newEntryMenu(c, pal, v)
+		} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {
+			s.createWorkspace()
 		}
 	})
 	if len(rows) == 0 && !s.taskFiltersActive() {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icList, pal.done, "还没有任务", "", func() {
-				if button(c, btnPrimary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
-					s.newTaskHere()
-				}
-			})
+			emptyState(c, icList, pal.done, "还没有任务", "从右上角开始，或点项目旁的加号。", nil)
 		})
 		return
 	}
-	// One row that never wraps: the states as a segmented control, the
-	// executors behind one dropdown, and the search at the end.
+	// Keep the search field in reach when the sidebar or preview is open.
+	var submitted bool
 	ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		s.taskStateFilters(c, pal, rows)
-		if len(s.bots.contacts) > 0 {
+		if len(s.bots.contacts) > 0 || s.botFilter != "" {
 			s.botFilterMenu(c, pal)
 		}
 		ui.Spacer(c)
-		taskSearchField(c, pal, &s.boardSearch)
+		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(0).
+			Label("搜索编号或标题").Placeholder("搜索任务、项目或执行者…").Tooltip(withKey("搜索编号、标题、项目或执行者", "F"))
+		if c.Shortcut(ui.Cmd, ui.KeyF) {
+			field.Focus()
+		}
+		submitted = field.Submitted()
 	})
 	visible := s.filterTaskRows(rows)
+	if submitted && strings.TrimSpace(s.boardSearch) != "" && len(visible) == 1 {
+		if r := visible[0]; r.open != nil {
+			r.open()
+		} else {
+			s.taskSel = r.key
+		}
+	}
+	r, preview := s.selectedTaskRow(visible)
+	listW, previewW := s.sheetW(c), float32(0)
+	if preview {
+		previewW = min(400, listW*0.54)
+		listW -= previewW
+	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible) })
-		if r, ok := s.selectedTaskRow(visible); ok {
-			ui.Column(c).Key("task-preview").Width(400).Shrink(0).MinHeight(0).Background(pal.content).
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
+		if preview {
+			ui.Column(c).Key("task-preview").Width(previewW).Shrink(0).MinHeight(0).Background(pal.content).
 				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })
 		}
 	})
@@ -395,7 +408,7 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 	if v != nil {
 		tk = v.tasks[row.id]
 	}
-	renaming := tk != nil && s.renamingWS == row.ws && s.renamingID == row.id
+	renaming := tk != nil && s.renameOnBoard && s.renamingWS == row.ws && s.renamingID == row.id
 	card := ui.Row(c).Key("pb:"+row.ws+row.id).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(row.title).Transition(fade)
 	if card.Hovered() {
 		card.Background(pal.hover)
@@ -433,7 +446,7 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 	})
 	if !renaming {
 		if v != nil && tk != nil {
-			card.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, false) })
+			card.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, true) })
 		}
 		if card.Clicked() {
 			if v := s.view(row.ws); v != nil {
@@ -610,7 +623,7 @@ type taskPanelUI struct {
 	panelDetails  map[string]bool    // expandable task details open in the task panel
 	panelFilter   string             // the head's state filter: "" all, run, wait, stuck
 	botFilter     string             // narrow to one bot, by name; "" all
-	boardSearch   string             // the head's search over the titles
+	boardSearch   string             // words in a task's title, ID, workspace or assignee
 	taskSel       string             // the row the preview shows, by key
 	previewDrafts map[string]*string // the preview's boxes, their words by row key
 	taskFold      map[string]bool    // folded status groups on the task page
