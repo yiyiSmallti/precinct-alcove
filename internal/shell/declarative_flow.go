@@ -246,14 +246,55 @@ func (s *Shell) schemaButton(c *ui.Context, plugin, id string, f *settingsForm, 
 	s.submit(plugin, id, f, fd.ID)
 }
 
-// heroView heads a page: its title large in the serif, chips and a few
-// lines under it, the section's selects and buttons on the right, and the
-// caption as a line of news in the section's tone.
 func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
 	t := c.Theme()
-	ui.Column(c).Key(key).Gap(12).Padding(2, 2, 4).Children(func() {
-		ui.Row(c).Gap(20).Wrap().AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(8).Children(func() {
+	board := plugin == cloisterPluginName && id == cloisterProjectsID
+	header := ui.Column(c).Key(key).Gap(12).Padding(2, 2, 4)
+	if board {
+		header.Gap(8)
+	}
+	header.Children(func() {
+		var project *settingsField
+		if board {
+			for i, fd := range sec.Fields {
+				if fd.Type == "select" && fd.ID == "project_id" && f.values[fd.ID] != nil {
+					project = &sec.Fields[i]
+					break
+				}
+			}
+		}
+		renderSelect := func(fd settingsField) {
+			v := f.values[fd.ID]
+			if ui.Select(c, &v.text, optionLabels(fd.Options)).Label(fd.Label).Disabled(f.busy).Width(220).Changed() {
+				f.dirty, f.status = true, ""
+				if fd.Action != "" && !f.busy {
+					s.submit(plugin, id, f, fd.Action)
+				}
+			}
+		}
+		row := ui.Row(c).Gap(20).Wrap().AlignItems(ui.Start)
+		if board {
+			row.Gap(8).AlignItems(ui.Center)
+		}
+		row.Children(func() {
+			heading := ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(8)
+			if board {
+				heading.Basis(220)
+			}
+			heading.Children(func() {
+				if project != nil {
+					ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+						renderSelect(*project)
+						chips(c, pal, sec.Chips)
+					})
+					return
+				}
+				if board {
+					if sec.Title != "" {
+						ui.Text(c, sec.Title).FontSize(22).FontWeight(600).LineHeight(1.3).Selectable()
+					}
+					return
+				}
 				if sec.Title != "" {
 					display(c, pal, sec.Title, 28).LineHeight(1.25).Selectable()
 				}
@@ -263,23 +304,43 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 				if sec.Description != "" {
 					ui.Text(c, sec.Description).FontSize(13.5).LineHeight(1.6).TextColor(t.TextMuted).MaxWidth(680).Selectable()
 				}
+
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Shrink(0).Padding(4, 0, 0).Children(func() {
+			actions := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap()
+			if board {
+				actions.Shrink(1).MinWidth(0)
+			} else {
+				actions.Shrink(0).Padding(4, 0, 0)
+			}
+			actions.Children(func() {
 				for _, fd := range sec.Fields {
-					v := f.values[fd.ID]
-					if fd.Type != "select" || v == nil {
-						continue
-					}
-					if ui.Select(c, &v.text, optionLabels(fd.Options)).Label(fd.Label).Disabled(f.busy).Width(220).Changed() {
-						f.dirty, f.status = true, ""
-						if fd.Action != "" && !f.busy {
-							s.submit(plugin, id, f, fd.Action)
-						}
+					if fd.Type == "select" && f.values[fd.ID] != nil && (project == nil || fd.ID != project.ID) {
+						renderSelect(fd)
 					}
 				}
 				s.buttons(c, plugin, id, f, sec.Fields, btnM, true)
 			})
 		})
+		if project != nil {
+			if sec.Description != "" {
+				ui.Row(c).Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
+					summary, people, _ := strings.Cut(sec.Description, "\n")
+					ui.Text(c, summary).FontSize(13).FontWeight(500).MinWidth(0).Selectable()
+					if people != "" {
+						ui.Text(c, people).FontSize(12.5).TextColor(t.TextMuted).MinWidth(0).Selectable()
+					}
+				})
+			}
+		} else if board && (len(sec.Chips) > 0 || sec.Description != "") {
+			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+				if len(sec.Chips) > 0 {
+					ui.Row(c).Gap(4).Wrap().MinWidth(0).Children(func() { chips(c, pal, sec.Chips) })
+				}
+				if sec.Description != "" {
+					ui.Text(c, sec.Description).Grow(1).Basis(340).MinWidth(0).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+				}
+			})
+		}
 		if sec.Caption != "" {
 			col := toneColor(c, pal, sec.Tone)
 			ui.Row(c).Padding(4, 12, 4, 8).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Start).Radius(14).Background(col.Alpha(0.1)).Children(func() {
@@ -312,19 +373,68 @@ func (s *Shell) lanesView(c *ui.Context, pal *palette, plugin, id string, f *set
 				ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			})
 		}
+		if plugin == cloisterPluginName && id == cloisterProjectsID && len(sec.Lanes) > 1 {
+			active := 0
+			for _, ln := range sec.Lanes {
+				if !ln.emptyLane() {
+					active++
+				}
+			}
+			if active <= 2 {
+				s.sparseBoard(c, pal, plugin, id, f, sec.Lanes)
+				return
+			}
+		}
 		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Stretch).Children(func() {
 			for li, ln := range sec.Lanes {
-				s.laneView(c, pal, plugin, id, f, ln, li)
+				s.laneView(c, pal, plugin, id, f, ln, li, false)
 			}
 		})
 	})
 }
 
-func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, ln lane, key int) {
+func (ln lane) emptyLane() bool {
+	return len(ln.Items) == 0 && (ln.Count == nil || *ln.Count == 0)
+}
+
+// Preserve workflow order while folding adjacent empty stages into one row.
+func (s *Shell) sparseBoard(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, lanes []lane) {
+	for i := 0; i < len(lanes); {
+		if !lanes[i].emptyLane() {
+			s.laneView(c, pal, plugin, id, f, lanes[i], i, true)
+			i++
+			continue
+		}
+		start := i
+		for i < len(lanes) && lanes[i].emptyLane() {
+			i++
+		}
+		ui.Row(c).Key(start).Gap(16).Wrap().Padding(12, 16).Radius(radL).Border(1, pal.hairline).AlignItems(ui.Center).Children(func() {
+			for _, ln := range lanes[start:i] {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					dot(c, toneColor(c, pal, ln.Tone))
+					ui.Text(c, ln.Title).FontSize(12.5).TextColor(c.Theme().TextMuted)
+					ui.Text(c, "0").FontSize(12).TextColor(pal.subtle)
+				})
+			}
+		})
+	}
+}
+
+func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, ln lane, key int, horizontal bool) {
 	t := c.Theme()
 	col := toneColor(c, pal, ln.Tone)
-	ui.Column(c).Key(key).Grow(1).Basis(168).MinWidth(0).Gap(8).Padding(12, 8, 8).Radius(14, 14, 12, 12).
-		Background(pal.code).Border(1, pal.hairline).Children(func() {
+	board := plugin == cloisterPluginName && id == cloisterProjectsID
+	laneBox := ui.Column(c).Key(key).MinWidth(0).Gap(8).Padding(12, 8, 8)
+	if !horizontal {
+		laneBox.Grow(1).Basis(168)
+	}
+	if board {
+		laneBox.Radius(radL).Background(pal.subtle.Alpha(0.045))
+	} else {
+		laneBox.Radius(14, 14, 12, 12).Background(pal.code).Border(1, pal.hairline)
+	}
+	laneBox.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(2, 4, 4).Children(func() {
 			dot(c, col)
 			ui.Text(c, ln.Title).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
@@ -332,20 +442,36 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			if ln.Count != nil {
 				count = *ln.Count
 			}
-			ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+			badge := ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+			if board {
+				badge.Background(col.Alpha(0.11)).Padding(2, 8).Radius(radL)
+			}
 		})
 		if len(ln.Items) == 0 {
 			ui.Text(c, ln.Empty).FontSize(12).TextColor(pal.subtle).TextAlign(ui.Center).Padding(16, 8)
 		}
-		for i, it := range ln.Items {
-			s.laneItemView(c, pal, plugin, id, f, it, i, col)
+		items := func() {
+			for i, it := range ln.Items {
+				s.laneItemView(c, pal, plugin, id, f, it, i, col, horizontal)
+			}
+		}
+		if horizontal {
+			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Stretch).Children(items)
+		} else {
+			items()
 		}
 	})
 }
 
-func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, it laneItem, key int, laneCol ui.Color) {
+func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, it laneItem, key int, laneCol ui.Color, horizontal bool) {
 	t := c.Theme()
 	card := cardBox(c, pal, cardClick).Key(key).Gap(8).Padding(8, 12)
+	if plugin == cloisterPluginName && id == cloisterProjectsID {
+		card.Radius(radL).Padding(12).Gap(8)
+		if horizontal {
+			card.Grow(1).Basis(240).MinWidth(0)
+		}
+	}
 	// A card the user has to act on keeps its tone on its edge and its
 	// ground; the others are paper, as every card on the page is.
 	if markedTone(it.Tone) {
@@ -369,7 +495,13 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 			}
 			ui.Text(c, it.Note).FontSize(11.5).LineHeight(1.4).TextColor(toneColor(c, pal, tone).Mix(t.Text, 0.2)).MaxLines(2).Ellipsis("…")
 		}
-		if it.Person == "" && it.Caption == "" {
+		caption := it.Caption
+		if strings.Contains(caption, "/") {
+			// A repository path can consume the entire lane. Keep the owner visible.
+			ui.Text(c, caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+			caption = ""
+		}
+		if it.Person == "" && caption == "" {
 			return
 		}
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -378,8 +510,8 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 				ui.Text(c, it.Person).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 			}
 			ui.Spacer(c)
-			if it.Caption != "" {
-				ui.Text(c, it.Caption).FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(0)
+			if caption != "" {
+				ui.Text(c, caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			}
 		})
 	})
