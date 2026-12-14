@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
@@ -69,6 +71,74 @@ func TestSettingsNoRepeatedHeading(t *testing.T) {
 		if len(g.tabs) == 1 && g.title != "" && g.title == labels[g.tabs[0]] {
 			t.Errorf("group %q heads the page of the same name", g.title)
 		}
+	}
+}
+
+// A ZCode sign-in on the GLM Coding gateway's form: the form offers it, the
+// in-flight wait says so, and the key the poll gives connects the service
+// on its own.
+func TestSettingsZCodeLogin(t *testing.T) {
+	s, tt := newShell(t)
+	tt.Frame()
+	tt.Click("模型服务")
+	tt.Frame()
+	if err := tt.Click("智谱 GLM（Coding 套餐）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("ZCode 登录") {
+		t.Fatalf("the form has no ZCode 登录; texts: %v", tt.Texts())
+	}
+	// A sign-in in flight says so.
+	run := &zcodeLoginUI{login: "zai_cn", cancel: func() {}}
+	s.mu.Lock()
+	s.form.zcode = run
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("已在浏览器打开 ZCode 的登录页") {
+		t.Fatalf("the form says nothing of the sign-in; texts: %v", tt.Texts())
+	}
+	// A failed one stays open and says so.
+	s.mu.Lock()
+	s.zcodeDone(s.form.gen, run, func() {}, nil, errors.New("在 Z.ai 中国（国内）的登录被取消了"))
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("ZCode 登录失败") || !tt.HasText("被取消") {
+		t.Fatalf("the form says nothing of the failure; texts: %v", tt.Texts())
+	}
+	// The form is still open after a failure: another sign-in connects. The
+	// key the poll gives fills the form and connects the account.
+	run2 := &zcodeLoginUI{login: "bigmodel", cancel: func() {}}
+	s.mu.Lock()
+	s.form.zcode = run2
+	s.zcodeDone(s.form.gen, run2, func() {}, &credentials.ZCodeAuth{
+		Key: "id1.sec1", Email: "zc@example.com", Plan: "GLM Coding Pro",
+	}, nil)
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return s.form.provider == "" })
+	if len(s.creds) != 1 || s.creds[0].Provider != credentials.ZaiCodingCN {
+		t.Fatalf("creds: %+v", s.creds)
+	}
+	key, err := s.App.Creds.Key(s.creds[0].ID)
+	if err != nil || key != "id1.sec1" {
+		t.Fatalf("key %q err %v", key, err)
+	}
+	if s.creds[0].Label != "zc@example.com" {
+		t.Fatalf("label %q", s.creds[0].Label)
+	}
+	st, _ := s.App.Settings()
+	if st.DefaultCredential != s.creds[0].ID {
+		t.Fatalf("default credential %q", st.DefaultCredential)
+	}
+	// A late answer of a closed form fills nothing.
+	s.mu.Lock()
+	gen := s.form.gen
+	s.dropForm()
+	s.zcodeDone(gen, run2, func() {}, &credentials.ZCodeAuth{Key: "k", Email: "e"}, nil)
+	s.mu.Unlock()
+	tt.Frame()
+	if len(s.creds) != 1 {
+		t.Fatalf("a late answer connected another service: %+v", s.creds)
 	}
 }
 

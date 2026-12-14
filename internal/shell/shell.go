@@ -305,6 +305,9 @@ type credForm struct {
 	err                        string
 	saving                     bool // the save is in flight
 	gen                        int  // which form this is, so a late save leaves a newer one alone
+	// zcode is a ZCode sign-in in flight or just failed on this form, for
+	// the GLM Coding gateway whose key ZCode mints (models_view).
+	zcode *zcodeLoginUI
 }
 
 // New returns a shell for a; call Load once a is started.
@@ -1132,7 +1135,7 @@ func (s *Shell) addCredential() {
 					return
 				}
 				if same {
-					s.form = credForm{}
+					s.dropForm()
 				}
 				s.litAddedLabel(f.label)
 				s.refreshActiveRemote()
@@ -1169,7 +1172,7 @@ func (s *Shell) addCredential() {
 				return
 			}
 			if same {
-				s.form = credForm{}
+				s.dropForm()
 			}
 			s.litAddedCred(c.ID)
 			// A listed service's models come next, from its own list. A

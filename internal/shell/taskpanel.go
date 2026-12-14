@@ -588,8 +588,9 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 	})
 }
 
-// openURL opens an http/https deliverable in the system browser.
-func openURL(raw string) {
+// openURL opens an http/https deliverable in the system browser. A var, for
+// the tests to keep the browser shut.
+var openURL = func(raw string) {
 	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
 		return
 	}
