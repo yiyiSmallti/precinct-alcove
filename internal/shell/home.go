@@ -14,6 +14,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -502,36 +503,34 @@ func (s *Shell) openDefault(path string) {
 	}
 }
 
-// workspaceChoices serves the sidebar's scoped picker and the new-session
-// composer. Each workspace owns its draft, attachments and execution settings.
-func (s *Shell) workspaceChoices(m *ui.Menu, current string, scope sidebarScope) {
+// The new-session composer groups all workspaces regardless of the sidebar filter.
+func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
 	names := map[string]int{}
 	for _, w := range s.workspaces {
-		if scope.includes(w) {
-			names[s.wsName(w)]++
-		}
+		names[s.wsName(w)]++
 	}
 	shown := false
 	for _, group := range []struct {
 		scope sidebarScope
 		label string
 	}{{scopePersonal, "个人"}, {scopeOrg, "组织"}} {
-		if scope != scopeAll && scope != group.scope {
-			continue
-		}
 		first := true
+		showGroup := func() {
+			if !first {
+				return
+			}
+			if shown {
+				m.Separator()
+			}
+			m.Item(group.label).Disabled(true)
+			first = false
+			shown = true
+		}
 		for _, w := range s.workspaces {
 			if !group.scope.includes(w) {
 				continue
 			}
-			if first {
-				if shown {
-					m.Separator()
-				}
-				m.Item(group.label).Disabled(true)
-				first = false
-				shown = true
-			}
+			showGroup()
 			name := s.wsName(w)
 			if names[name] > 1 {
 				name += " · " + shortDir(w.Dir)
@@ -543,13 +542,17 @@ func (s *Shell) workspaceChoices(m *ui.Menu, current string, scope sidebarScope)
 				s.newTask(w.ID)
 			}
 		}
-		if group.scope == scopeOrg && s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
-			if first {
-				if shown {
-					m.Separator()
-				}
-				m.Item(group.label).Disabled(true)
+		if s.isRemote() && s.remote.activeRole == mesh.RoleReadOnly {
+			continue
+		}
+		if group.scope == scopePersonal && (s.PickFolder != nil || s.isRemote()) {
+			showGroup()
+			if m.Item("添加个人文件夹…").Chosen() {
+				s.createWorkspace()
 			}
+		}
+		if group.scope == scopeOrg && s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
+			showGroup()
 			if m.Item("选择团队本地目录…").Chosen() {
 				s.pickTeamFolder()
 			}
@@ -571,5 +574,5 @@ func (s *Shell) workspaceChip(c *ui.Context, pal *palette, v *wsView, fit compos
 			ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
 		}
 	})
-	b.PopoverMenuButton(func(m *ui.Menu) { s.workspaceChoices(m, v.ws.ID, scopeAll) })
+	b.PopoverMenuButton(func(m *ui.Menu) { s.workspaceChoices(m, v.ws.ID) })
 }

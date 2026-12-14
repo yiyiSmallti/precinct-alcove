@@ -153,20 +153,32 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		})
 	})
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		if listRow(c, pal, "workspace-add", "工作区管理", false, func() {
-			ui.Icon(c, icFolder).Size(15, 15).TextColor(t.TextMuted)
-			ui.Text(c, "工作区管理").FontSize(13).Grow(1)
-			if s.addedFolder != "" {
-				ui.Text(c, "已添加").FontSize(12).TextColor(pal.done).Tooltip(s.addedFolder)
-			} else {
-				ui.Icon(c, icPlus).Size(14, 14).TextColor(t.TextMuted).Tooltip("添加可用文件夹")
-			}
-		}) {
-			s.addWorkspaceFolder(false)
-		}
 		s.relaunchButton(c)
 		s.deviceMenu(c, pal)
-		s.deviceSwitcher(c, pal)
+		bar := ui.Row(c).Height(38).AlignItems(ui.Center).Radius(radL).Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
+		if s.isRemote() {
+			bar.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35))
+		}
+		bar.Children(func() {
+			s.deviceSwitcher(c, pal)
+			ui.Box(c).Width(1).Height(18).Background(pal.hairline).Shrink(0)
+			folders := ui.Row(c).Height(36).Padding(0, 12).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("工作区管理").Tooltip("查看工作区目录或添加文件夹")
+			if folders.Hovered() {
+				folders.Background(pal.hover)
+			}
+			folders.Children(func() {
+				ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted)
+				if s.addedFolder != "" {
+					ui.Text(c, "已添加").FontSize(12).TextColor(pal.done).Tooltip(s.addedFolder)
+				} else {
+					ui.Text(c, fmt.Sprint(len(s.workspaces))).FontSize(12).FontWeight(500)
+				}
+			})
+			if folders.Clicked() {
+				s.remote.switcherOpen = false
+				s.foldersOpen = true
+			}
+		})
 	})
 }
 
@@ -238,17 +250,6 @@ func (s *Shell) sidebarNewTask(c *ui.Context, pal *palette) {
 		if b.Clicked() {
 			s.newTaskHere()
 		}
-		picker := ui.Row(c).Height(28).MaxWidth(132).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("选择新任务文件夹").Tooltip("选择文件夹并新建任务")
-		if picker.Hovered() {
-			picker.Background(pal.hover)
-		}
-		picker.Children(func() {
-			ui.Text(c, "在 "+s.wsName(*w)).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
-			ui.Icon(c, icChevron).Size(12, 12).Shrink(0).TextColor(t.TextMuted)
-		})
-		picker.PopoverMenuButton(func(m *ui.Menu) {
-			s.workspaceChoices(m, w.ID, s.scope)
-		})
 	})
 }
 
@@ -337,7 +338,7 @@ func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
 			gtd       bool
 		}{
 			{"时间", "按项目分组，置顶优先，其余按创建时间从新到旧排列", false},
-			{"GTD", "全部会话统一排序：置顶、等你处理、出错、可继续、进行中、已完成", true},
+			{"GTD", "置顶和待处理优先，右键可设置 GTD 状态", true},
 		} {
 			if sidebarChoice(c, pal, opt.name, opt.name+" 排序", opt.tip, s.settings.SidebarGTD == opt.gtd) {
 				s.settings.SidebarGTD = opt.gtd
@@ -383,7 +384,7 @@ func (s *Shell) gtdSessions() []sidebarSession {
 		if a.tk.meta.Pinned != b.tk.meta.Pinned {
 			return a.tk.meta.Pinned
 		}
-		if x, y := gtdRank(a.status), gtdRank(b.status); x != y {
+		if x, y := a.priority(), b.priority(); x != y {
 			return x < y
 		}
 		if !a.tk.meta.CreatedAt.Equal(b.tk.meta.CreatedAt) {
@@ -521,6 +522,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
+		gtdTag(c, pal, tk)
 		switch m := row.status.mark; {
 		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
 			stateMark(c, pal, m)
@@ -902,6 +904,7 @@ func when(t time.Time) string {
 // sidebarState is the sidebar's own state kept on Shell, and the inline
 // rename a task row of 任务 carries.
 type sidebarState struct {
+	foldersOpen   bool
 	teamFolder    *teamFolderChoice
 	addedFolder   string
 	scope         sidebarScope

@@ -185,6 +185,7 @@ type taskView struct {
 	hostScreen   *hostScreen
 	hostScreenOn bool
 	meta         tasks.Task
+	gtdSaving    bool
 	runtimeID    string
 	// wantWorktree asks send to give this new task its own worktree.
 	wantWorktree bool
@@ -862,7 +863,8 @@ func (s *Shell) createWorkspace() {
 // The sidebar management button only registers the folder. Other entry
 // points can open it immediately as before.
 func (s *Shell) addWorkspaceFolder(open bool) {
-	if s.isRemote() {
+	if s.isRemote() && (!s.showsHost() || s.PickFolder == nil) {
+		s.remote.newWSFocus = open
 		s.remote.newWSOpen = true
 		s.remote.newWSErr = ""
 		return
@@ -871,7 +873,7 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 		s.notice = "当前环境不支持选择文件夹"
 		return
 	}
-	pick := s.PickFolder
+	pick, device, rc := s.PickFolder, s.remote.activeID, s.remote.activeClient
 	go func() {
 		dir, err := pick()
 		if err != nil {
@@ -879,6 +881,16 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 			return
 		}
 		if dir == "" {
+			return
+		}
+		if device != "" {
+			s.post(func() {
+				if s.remote.activeID == device && rc != nil && s.remote.activeClient == rc {
+					s.remoteCreateWorkspace("", dir, open)
+				} else {
+					s.notice = "设备连接已改变，请重新选择"
+				}
+			})
 			return
 		}
 		w, err := s.App.CreateWorkspace(context.Background(), "", dir)
@@ -891,8 +903,11 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 				return
 			}
 			s.notice = ""
+			if s.isRemote() {
+				return
+			}
 			if open {
-				s.focus(w.ID)
+				s.openPersonalWorkspace(w.ID)
 			} else {
 				s.addedFolder = w.Name
 				time.AfterFunc(3*time.Second, func() {
@@ -905,6 +920,17 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 			}
 		})
 	}()
+}
+
+func (s *Shell) openPersonalWorkspace(id string) {
+	w := s.find(id)
+	if w == nil || w.OwnerName() != workspace.Personal {
+		return
+	}
+	if s.scope != scopeAll {
+		s.scope = scopePersonal
+	}
+	s.newTask(id)
 }
 
 // pickScratchDir asks for 最近会话's folder and moves it there.

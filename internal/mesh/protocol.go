@@ -28,6 +28,7 @@ const (
 	MethodWorkspaceRename    = "remote.workspace.rename"
 	MethodDirs               = "remote.fs.dirs"
 	MethodTaskSend           = "remote.task.send"
+	MethodTaskGTD            = "remote.task.gtd"
 	MethodTaskCancel         = "remote.task.cancel"
 	MethodApprovalAnswer     = "remote.approval.answer"
 	MethodQuestionAnswer     = "remote.question.answer"
@@ -522,6 +523,12 @@ type PanelTask struct {
 	sidecar.PanelTask
 	Plugin  string `json:"plugin"`
 	Offline bool   `json:"offline,omitempty"`
+}
+
+type TaskGTDRequest struct {
+	WorkspaceID string          `json:"workspaceId"`
+	TaskID      string          `json:"taskId"`
+	Status      tasks.GTDStatus `json:"status"`
 }
 
 // TaskActionRequest is a button of a panel task, or an edit, as the panel

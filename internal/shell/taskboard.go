@@ -569,6 +569,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 				s.openPending(r.firstPending)
 			}
 		}
+		gtdTag(c, pal, r.tk)
 		// Title + optional workspace name.
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)
