@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -134,8 +135,10 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}
 		s.botSection(c, pal)
 	})
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(4, 8, 12).Gap(1).Children(func() {
+	// Keep the sort switch reachable even at the end of a long list.
+	ui.Column(c).Padding(4, 8, 0).Shrink(0).Children(func() { s.sidebarListHeader(c, pal) })
+	ui.Scroll(c).Key(s.settings.SidebarGTD).Grow(1).Children(func() {
+		ui.Column(c).Padding(0, 8, 12).Gap(1).Children(func() {
 			s.projectSection(c, pal)
 		})
 	})
@@ -149,18 +152,39 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 // sideTasksShown is how many tasks a project lists before 显示更多.
 const sideTasksShown = 6
 
-// projectSection is the tasks, under the project each belongs to; those
-// outside a project under 默认文件夹. A project's head folds it and starts a
-// task in it.
-func (s *Shell) projectSection(c *ui.Context, pal *palette) {
+func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
+		heading := "项目"
+		if s.settings.SidebarGTD {
+			heading = "全部会话"
+		}
+		ui.Text(c, heading).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
 		s.sidebarSortSwitch(c, pal)
-		if smallIconButton(c, pal, icFolder, "创建项目：选一个文件夹，或新建一个").Clicked() {
+		if s.settings.SidebarGTD {
+			if v := s.view(s.curWS); v != nil && smallIconButton(c, pal, icPlus, "在「"+s.wsName(v.ws)+"」里新建任务").Clicked() {
+				s.newTaskHere()
+			}
+		} else if smallIconButton(c, pal, icFolder, "创建项目：选一个文件夹，或新建一个").Clicked() {
 			s.createWorkspace()
 		}
 	})
+}
+
+// Time mode preserves each project's fold state. GTD is a single list
+// across all workspaces visible on the selected device.
+func (s *Shell) projectSection(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	if s.settings.SidebarGTD {
+		list := s.gtdSessions()
+		if len(list) == 0 {
+			ui.Text(c, "还没有会话").FontSize(12).TextColor(pal.subtle).Padding(4, 8)
+		}
+		for _, row := range list {
+			s.taskRow(c, pal, row)
+		}
+		return
+	}
 	// The user's own projects first, then the organization's in a group of
 	// their own: opening a project of the organization does not take the
 	// local ones off the sidebar.
@@ -194,8 +218,8 @@ func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
 			name, tip string
 			gtd       bool
 		}{
-			{"时间", "置顶优先，其余按创建时间从新到旧排列", false},
-			{"GTD", "置顶优先，再按等你处理、出错、可继续、进行中、已完成排列", true},
+			{"时间", "按项目分组，置顶优先，其余按创建时间从新到旧排列", false},
+			{"GTD", "全部会话统一排序：置顶、等你处理、出错、可继续、进行中、已完成", true},
 		} {
 			selected := s.settings.SidebarGTD == opt.gtd
 			b := ui.Row(c).Key("sidebar-sort-"+opt.name).Height(20).Padding(0, 8).Radius(radS).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(opt.name + " 排序").Tooltip(opt.tip)
@@ -215,24 +239,51 @@ func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
 	})
 }
 
-// sidebarTasks keeps creation order within each priority. Compute status once
-// per task before sorting, including tasks hidden behind 显示更多.
-func (s *Shell) sidebarTasks(v *wsView) []*taskView {
-	if !s.settings.SidebarGTD || len(v.tasks) < 2 {
-		return ordered(v)
+// Session IDs are scoped to their workspace. Keep the owner with the row
+// for opening, renaming, context menus and keyboard navigation.
+type sidebarSession struct {
+	v      *wsView
+	tk     *taskView
+	status taskStatus
+}
+
+func (s *Shell) sidebarSession(v *wsView, tk *taskView) sidebarSession {
+	row := sidebarSession{v: v, tk: tk}
+	if tk.term != nil {
+		row.status.mark, row.status.word = s.termStatus(v, tk)
+	} else if st, ok := s.statusOf(v, tk); ok {
+		row.status = st
+	} else {
+		row.status.mark = markRest
 	}
-	rank := make(map[*taskView]int, len(v.tasks))
-	for _, tk := range v.tasks {
-		if tk.term != nil {
-			m, word := s.termStatus(v, tk)
-			rank[tk] = gtdRank(taskStatus{m, word})
-		} else if st, ok := s.statusOf(v, tk); ok {
-			rank[tk] = gtdRank(st)
-		} else {
-			rank[tk] = gtdRank(taskStatus{markRest, ""})
+	return row
+}
+
+func (s *Shell) gtdSessions() []sidebarSession {
+	var rows []sidebarSession
+	for _, w := range s.workspaces {
+		v := s.view(w.ID)
+		for _, tk := range v.tasks {
+			rows = append(rows, s.sidebarSession(v, tk))
 		}
 	}
-	return orderedByRank(v, rank)
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.tk.meta.Pinned != b.tk.meta.Pinned {
+			return a.tk.meta.Pinned
+		}
+		if x, y := gtdRank(a.status), gtdRank(b.status); x != y {
+			return x < y
+		}
+		if !a.tk.meta.CreatedAt.Equal(b.tk.meta.CreatedAt) {
+			return a.tk.meta.CreatedAt.After(b.tk.meta.CreatedAt)
+		}
+		if a.tk.meta.ID != b.tk.meta.ID {
+			return a.tk.meta.ID < b.tk.meta.ID
+		}
+		return a.v.ws.ID < b.v.ws.ID
+	})
+	return rows
 }
 
 func gtdRank(st taskStatus) int {
@@ -294,7 +345,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 	if folded {
 		return
 	}
-	tasks := s.sidebarTasks(v)
+	tasks := ordered(v)
 	if len(tasks) == 0 {
 		ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8, 8, sideTaskIndent)
 		return
@@ -304,7 +355,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 		if !all && i >= sideTasksShown && tk.meta.ID != v.current {
 			continue
 		}
-		s.taskRow(c, pal, v, tk)
+		s.taskRow(c, pal, s.sidebarSession(v, tk))
 	}
 	if len(tasks) > sideTasksShown {
 		label := "显示更多"
@@ -327,16 +378,24 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 
 // taskRow is one task in the sidebar: its title, and at its end what it is
 // doing (running, waiting on the user) or that it has news.
-func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
+	v, tk := row.v, row.tk
+	indent := float32(sideTaskIndent)
+	if s.settings.SidebarGTD {
+		indent = 8
+	}
 	id := tk.meta.ID
 	if !s.renameOnBoard && s.renamingWS == v.ws.ID && s.renamingID == id {
-		ui.Row(c).Key("task-rename:"+v.ws.ID+id).Padding(2, 4, 2, sideTaskIndent-4).Children(func() { s.taskRenameField(c, v, tk) })
+		ui.Row(c).Key("task-rename:"+v.ws.ID+id).Padding(2, 4, 2, indent-4).Children(func() { s.taskRenameField(c, v, tk) })
 		return
 	}
 	sel := s.page == pageWS+v.ws.ID && v.current == id
 	title := taskTitle(tk)
-	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8, 0, sideTaskIndent).Gap(8).AlignItems(ui.Center).Radius(8).
+	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
+	if s.settings.SidebarGTD {
+		r.Tooltip(s.wsName(v.ws) + " · " + title)
+	}
 	switch {
 	case sel:
 		r.Background(pal.selected)
@@ -351,14 +410,10 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
-		switch st, ok := s.statusOf(v, tk); {
-		case tk.term != nil:
-			if m, _ := s.termStatus(v, tk); m == markRun || m == markWait {
-				stateMark(c, pal, m)
-			}
-		case ok && (st.mark == markRun || st.mark == markWait || st.mark == markFail || st.mark == markStop):
-			stateMark(c, pal, st.mark)
-		case tk.meta.Unread:
+		switch m := row.status.mark; {
+		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
+			stateMark(c, pal, m)
+		case tk.term == nil && tk.meta.Unread:
 			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0)
 		}
 	})

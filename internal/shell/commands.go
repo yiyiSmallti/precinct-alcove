@@ -82,24 +82,22 @@ func (s *Shell) pageView() *wsView {
 	return s.view(s.curWS)
 }
 
-// stepTask opens the task before (d < 0) or after the one shown in its
-// workspace's sidebar order; from the new-task page, the first
-// or the last.
+// stepTask follows the same flat GTD list or the current project's time order.
 func (s *Shell) stepTask(d int) {
 	v := s.pageView()
-	if v == nil {
-		return
-	}
-	list := s.sidebarTasks(v)
-	if len(list) == 0 {
-		return
+	var list []sidebarSession
+	if s.settings.SidebarGTD {
+		list = s.gtdSessions()
+	} else if v != nil {
+		for _, tk := range ordered(v) {
+			list = append(list, sidebarSession{v: v, tk: tk})
+		}
 	}
 	i := -1
-	if s.page == pageWS+v.ws.ID {
-		for k, tk := range list {
-			if tk.meta.ID == v.current {
-				i = k
-			}
+	for k, row := range list {
+		if s.page == pageWS+row.v.ws.ID && row.tk.meta.ID == row.v.current {
+			i = k
+			break
 		}
 	}
 	j := i + d
@@ -112,7 +110,7 @@ func (s *Shell) stepTask(d int) {
 	if j < 0 || j >= len(list) {
 		return
 	}
-	s.openTask(v, list[j].meta.ID)
+	s.openTask(list[j].v, list[j].tk.meta.ID)
 }
 
 // firstSlip is the slip ⌘↵ answers on the page shown: the first approval
