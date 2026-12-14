@@ -120,114 +120,126 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	})
 }
 
-// homeStarts are what a new task page offers under the box: a few ways to
-// start, each one a sentence to finish rather than a page to face. A click
-// writes it into the box, where it is the user's to change.
-var homeStarts = []string{
-	"把 data/ 下的报表汇总成季度报告",
-	"把这个文件夹里的截图整理成一份文档",
-	"看看最近的改动有没有问题",
-	"把 README 补上怎么跑起来",
+type homeStart struct {
+	ws, label, prompt string
+	at                time.Time
 }
 
-// Use only visible user tasks in this workspace. Keep a bounded list
-// because the task index may be pinned or grouped instead of chronological.
-func (s *Shell) recentStarts(ws string, now time.Time) []string {
-	type recent struct {
-		title  string
-		status tasks.GTDStatus
-		at     time.Time
+// The default folder is the entry point for personal projects. A project
+// page stays scoped to that project, even when the sidebar shows all folders.
+func (s *Shell) recentStarts(w workspace.Workspace, now time.Time) []homeStart {
+	if !s.scope.includes(w) {
+		return nil
 	}
-	var top []recent
 	cutoff := now.AddDate(0, 0, -30)
-	v := s.views[ws]
-	for _, task := range s.index[ws] {
-		if v != nil {
-			if tk := v.tasks[task.ID]; tk != nil {
-				task = tk.meta
-				row := s.sidebarSession(v, tk)
-				if row.priority() == gtdDone || (s.settings.SidebarGTD && s.gtdCollapsed(row.gtdGroup())) {
-					continue
+	var top []homeStart
+	collect := func(project workspace.Workspace) {
+		v := s.views[project.ID]
+		cross := project.ID != w.ID
+		for _, task := range s.index[project.ID] {
+			review := false
+			if v != nil {
+				if tk := v.tasks[task.ID]; tk != nil {
+					task = tk.meta
+					row := s.sidebarSession(v, tk)
+					review = row.priority() == gtdDone
+					// Completed conversations can inform a project review on the
+					// default page without suggesting that the user repeat the task.
+					if !(cross && review) && (review || s.settings.SidebarGTD && s.gtdCollapsed(row.gtdGroup())) {
+						continue
+					}
 				}
 			}
-		}
-		if task.Source != "" || task.HandedTo != "" || task.GTD == tasks.GTDDone || task.UpdatedAt.Before(cutoff) {
-			continue
-		}
-		if len(top) == 4 && task.UpdatedAt.Before(top[3].at) {
-			continue
-		}
-		title := strings.Join(strings.Fields(task.Title), " ")
-		if len([]rune(title)) < 4 || strings.HasPrefix(title, "/") || title == "新建任务" || strings.HasPrefix(title, "跟进「") {
-			continue
-		}
-		title = clipRunes(title, 32)
-		pos := 0
-		for pos < len(top) && top[pos].at.After(task.UpdatedAt) {
-			pos++
-		}
-		duplicate := false
-		for j, r := range top {
-			if r.title == title {
-				if j < pos {
+			if task.Source != "" || task.HandedTo != "" || task.GTD == tasks.GTDDone || task.UpdatedAt.Before(cutoff) {
+				continue
+			}
+			if len(top) == 4 && !task.UpdatedAt.After(top[3].at) {
+				continue
+			}
+			title := strings.Join(strings.Fields(task.Title), " ")
+			if len([]rune(title)) < 4 || strings.HasPrefix(title, "/") || title == "新建任务" || strings.HasPrefix(title, "跟进「") || strings.HasPrefix(title, "复盘「") {
+				continue
+			}
+			label := clipRunes(title, 32)
+			prompt := "跟进「" + title + "」"
+			switch {
+			case review:
+				prompt = "复盘「" + title + "」，检查结果并列出遗留问题"
+			case task.GTD == tasks.GTDWaiting:
+				prompt += "，检查还有哪些阻碍"
+			case task.GTD == tasks.GTDNext:
+				prompt += "，先完成下一步并验证结果"
+			case task.GTD == tasks.GTDLater:
+				prompt += "，评估现在是否适合继续"
+			default:
+				prompt += "的进展，列出下一步"
+			}
+			if cross {
+				label = project.Name + " · " + label
+			}
+			item := homeStart{project.ID, label, prompt, task.UpdatedAt}
+			duplicate := false
+			for i, old := range top {
+				if old.ws == item.ws && old.label == item.label {
+					if item.at.After(old.at) {
+						top[i] = item
+					}
 					duplicate = true
 					break
 				}
-				top = append(top[:j], top[j+1:]...)
-				break
+			}
+			if !duplicate {
+				top = append(top, item)
+			}
+			sort.SliceStable(top, func(i, j int) bool { return top[i].at.After(top[j].at) })
+			if len(top) > 4 {
+				top = top[:4]
 			}
 		}
-		if duplicate {
-			continue
-		}
-		top = append(top, recent{})
-		copy(top[pos+1:], top[pos:])
-		top[pos] = recent{title, task.GTD, task.UpdatedAt}
-		if len(top) > 4 {
-			top = top[:4]
+	}
+	collect(w)
+	if w.ID != "" && w.ID == s.scratchID && w.OwnerName() == workspace.Personal {
+		for _, project := range s.workspaces {
+			if project.ID != w.ID && project.OwnerName() == workspace.Personal {
+				collect(project)
+			}
 		}
 	}
-	var prompts []string
-	for _, r := range top {
-		suffix := "的进展，列出下一步"
-		switch r.status {
-		case tasks.GTDWaiting:
-			suffix = "，检查还有哪些阻碍"
-		case tasks.GTDNext:
-			suffix = "，先完成下一步并验证结果"
-		case tasks.GTDLater:
-			suffix = "，评估现在是否适合继续"
-		}
-		prompts = append(prompts, "跟进「"+r.title+"」"+suffix)
-	}
-	return prompts
+	return top
 }
 
-// homeStarts draws those ways to start, under the box.
 func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
+	starts := s.recentStarts(v.ws, time.Now())
+	if len(starts) == 0 {
+		return
+	}
 	t := c.Theme()
 	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
-		var starts []string
-		if s.scope.includes(v.ws) {
-			starts = s.recentStarts(v.ws.ID, time.Now())
-		}
-		heading := "继续最近的任务"
-		if len(starts) == 0 {
-			starts = homeStarts
-			heading = "或者，从这些开始"
+		heading := "最近的任务"
+		if v.ws.ID == s.scratchID {
+			heading = "最近的个人任务 · 点击后在原文件夹填入提示"
 		}
 		ui.Text(c, heading).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
-			for i, text := range starts {
-				b := chipButton(c, pal, "start:"+fmt.Sprint(i), text, false).Height(btnM.h).Padding(0, 12)
+			for _, item := range starts {
+				b := chipButton(c, pal, "start:"+item.ws+":"+item.label, item.label, false).Height(btnM.h).Padding(0, 12)
 				b.Children(func() {
-					ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(300).Tooltip(text)
+					ui.Text(c, item.label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(300).Tooltip(item.prompt)
 				})
 				if b.Clicked() {
-					if strings.TrimSpace(v.draft) != "" {
-						text = strings.TrimRight(v.draft, "\n") + "\n\n" + text
+					dst := v
+					if item.ws != v.ws.ID {
+						dst = s.view(item.ws)
+						if dst == nil {
+							continue
+						}
+						s.newTask(item.ws)
 					}
-					setDraft(&v.draft, text)
+					text := item.prompt
+					if strings.TrimSpace(dst.draft) != "" {
+						text = strings.TrimRight(dst.draft, "\n") + "\n\n" + text
+					}
+					setDraft(&dst.draft, text)
 				}
 			}
 		})
