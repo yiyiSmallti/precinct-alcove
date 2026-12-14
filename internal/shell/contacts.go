@@ -91,7 +91,8 @@ type botChat struct {
 	// busy marks the card whose button was clicked, by message id.
 	busy map[string]bool
 	// picking is set while a model pick is being saved.
-	picking bool
+	picking      bool
+	savingAccess bool
 	// modelChip and modelRail are the model panel open on the chip under the
 	// box, or on the 模型 row of the bot's settings (one at a time).
 	modelChip bool
@@ -463,7 +464,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 					railRow(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime))
 				}
 				if prof.CanAutomate {
-					s.railExecutors(c, pal, ct, prof)
+					s.railExecutors(c, pal, ct, prof, ch)
 				} else if len(prof.Executors) > 0 {
 					var names []string
 					for _, e := range prof.Executors {
@@ -545,66 +546,147 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 	})
 }
 
-// railExecutors is the 能用的 part of a bot whose bot.json is here: the
-// executors ready on this device, each ticked on or off for its hands, and
-// under them the ones it names that this device does not have, said as what
-// is missing and the one word that fixes it rather than as a chip to tick.
-func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof app.BotProfile) {
-	var ready, missing []string
-	for _, k := range s.botExecutorChoices(prof.Executors) {
-		if s.runtimeKindReady(k) {
-			ready = append(ready, k)
-		} else {
-			missing = append(missing, k)
-		}
-	}
-	labelled := false
-	if len(ready) > 0 {
-		labelled = true
-		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, "能用的").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0)
-			ui.Row(c).Wrap().Gap(4).Grow(1).MinWidth(0).Children(func() {
-				for _, k := range ready {
-					on := slices.Contains(prof.Executors, k)
-					if pickChip(c, pal, s.panelExecutorLabel(k), on) {
-						next := slices.DeleteFunc(slices.Clone(prof.Executors), func(e string) bool { return e == k })
-						if !on {
-							next = append(next, k)
-						}
-						s.setBotExecutors(ct, next)
-					}
+// railExecutors shows only what the owner has granted. Bot IDs and runtime
+// kinds have separate namespaces (a Codex contact can coexist with Codex).
+func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof app.BotProfile, ch *botChat) {
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, "能用的").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0)
+		ui.Row(c).Wrap().Gap(4).Grow(1).MinWidth(0).Children(func() {
+			remove := func(key, name string, ready bool) bool {
+				label := "移除 " + name
+				chip := chipButton(c, pal, key, label, ready).MaxWidth(botRailW - 80).Tooltip(label)
+				chip.Children(func() {
+					ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
+					ui.Icon(c, icX).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+				})
+				return chip.Clicked() && !ch.savingAccess
+			}
+			for _, id := range ct.Assign {
+				target, ok := s.contact(botPage(ct.Home, id))
+				name, ready := target.Name, ok && target.Status != "disabled"
+				if id == "*" {
+					name, ready = "全部", true
+				} else if !ok {
+					name = id + "（不可用）"
 				}
+				if remove("bot:"+id, "Bot · "+name, ready) {
+					s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotAssignee(ct.ID, id, false) })
+				}
+			}
+			for _, k := range prof.Executors {
+				if s.isRuntimeReady(k) && remove("runtime:"+k, s.panelExecutorLabel(k), true) {
+					s.removeBotExecutor(ct, prof, ch, k)
+				}
+			}
+			if ch.savingAccess {
+				ui.Spinner(c).Size(14, 14).TextColor(pal.subtle)
+				return
+			}
+			add := chipButton(c, pal, "add-access", "添加 Bot 或运行时", false)
+			add.Children(func() {
+				ui.Icon(c, icPlus).Size(12, 12).TextColor(pal.subtle)
+				ui.Text(c, "添加").FontSize(12)
 			})
+			add.PopoverMenuButton(func(m *ui.Menu) { s.botAccessMenu(m, ct, prof, ch) })
 		})
-	}
-	for _, k := range missing {
-		s.railMissingExecutor(c, pal, k, !labelled)
-		labelled = true
+	})
+	for _, k := range prof.Executors {
+		if !s.isRuntimeReady(k) && s.railMissingExecutor(c, pal, k) && !ch.savingAccess {
+			s.removeBotExecutor(ct, prof, ch, k)
+		}
 	}
 }
 
-// railMissingExecutor is one executor a bot's settings ask for that this
-// device has not got: its display name, 未安装 · 安装, the installing a link
-// rather than a chip that cannot be ticked. The row takes the label column
-// the first time it is shown, so the names line up under 能用的.
-func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string, label bool) {
+func (s *Shell) removeBotExecutor(ct app.Contact, prof app.BotProfile, ch *botChat, k string) {
+	next := slices.DeleteFunc(slices.Clone(prof.Executors), func(e string) bool { return e == k })
+	s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotExecutors(ct.ID, next) })
+}
+
+// The brain only receives the other personal bots on this device. Each
+// runtime is keyed by its exact registered kind, including native modes.
+func (s *Shell) botAccessMenu(m *ui.Menu, ct app.Contact, prof app.BotProfile, ch *botChat) {
+	m.Item("可派卡的 Bot").Disabled(true)
+	hasBot := false
+	for _, other := range s.otherContacts() {
+		if other.Home != ct.Home || other.ID == ct.ID || other.Source == bots.SourceOrg ||
+			other.Status == "disabled" || slices.Contains(ct.Assign, "*") || slices.Contains(ct.Assign, other.ID) {
+			continue
+		}
+		hasBot = true
+		if m.Item(other.Name).Chosen() {
+			s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotAssignee(ct.ID, other.ID, true) })
+		}
+	}
+	if !hasBot {
+		m.Item("暂无其他 Bot").Disabled(true)
+	}
+	m.Separator()
+	m.Item("运行时").Disabled(true)
+	for _, rt := range s.readyRuntimes() {
+		if slices.Contains(prof.Executors, rt.Kind) {
+			continue
+		}
+		if m.Item(s.runtimeTitle(rt.Kind)).Chosen() {
+			next := append(slices.Clone(prof.Executors), rt.Kind)
+			s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotExecutors(ct.ID, next) })
+		}
+	}
+	if m.Item("运行时设置…").Chosen() {
+		s.page, s.prefs.tab = PageSettings, tabAgents
+		s.setSectionOpen("agents:runtimes", true)
+	}
+}
+
+// Both edits write the same bot.json. Keep them in order and refresh the
+// contact and profile together, including after a failed save.
+func (s *Shell) changeBotAccess(ch *botChat, save func() (bots.Bot, error)) {
+	ch.savingAccess = true
+	go func() {
+		b, err := save()
+		s.post(func() {
+			ch.savingAccess = false
+			if err != nil {
+				s.notice = "没改成：" + describe(err)
+			} else {
+				// A second edit may precede the asynchronous contact refresh.
+				key := b.Home + "/" + b.ID
+				if p, ok := s.bots.profiles[key]; ok {
+					p.Executors = b.Hands.Executors
+					s.bots.profiles[key] = p
+				}
+				for i, ct := range s.bots.contacts {
+					if ct.Home == b.Home && ct.ID == b.ID {
+						s.bots.contacts[i].Assign = b.Permissions.Assign
+						break
+					}
+				}
+			}
+			s.loadContacts()
+		})
+	}()
+}
+
+// Keep installation and setup available alongside removal of stale grants.
+func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bool {
 	t := c.Theme()
-	// A runtime this device has but cannot run yet is not installed; it is
-	// there and needs setting up, and the link says so.
+	base := strings.TrimSuffix(kind, "-native")
 	state, word := "未安装 ·", "安装"
-	if _, ok := s.runtimePlugin(kind); ok {
+	if _, ok := s.runtimePlugin(base); ok {
 		state, word = "未就绪 ·", "设置"
 	}
+	name := s.panelExecutorLabel(kind)
+	if base != kind {
+		name = strings.TrimSuffix(s.panelExecutorLabel(base), runtimeModeSuffix("managed")) + runtimeModeSuffix("native")
+	}
+	remove := false
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		words := ""
-		if label {
-			words = "能用的"
-		}
-		ui.Text(c, words).FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
-		ui.Text(c, s.panelExecutorLabel(kind)).FontSize(12).TextColor(pal.subtle).Shrink(0)
+		ui.Box(c).Width(40).Shrink(0)
+		ui.Text(c, name).FontSize(12).TextColor(pal.subtle).MinWidth(0).SingleLine().Ellipsis("…")
 		ui.Text(c, state).FontSize(12).TextColor(t.TextMuted).Shrink(0)
-		railInlineLink(c, pal, "install:"+kind, word, func() { s.railInstallExecutor(kind) })
+		railInlineLink(c, pal, "install:"+kind, word, func() { s.railInstallExecutor(base) })
+		remove = smallIconButton(c, pal, icX, "移除 "+name).Clicked()
 	})
+	return remove
 }
 
 // railInlineLink is a word in a bot's rail that does something, said as a
@@ -636,49 +718,6 @@ func (s *Shell) railInstallExecutor(kind string) {
 		return
 	}
 	s.openPluginFrom(r.Name, PageSettings, tabAgents, "Agent")
-}
-
-// botExecutorChoices are the executors a bot's hands can be given here: the
-// runtimes ready on this device (a mode such as codex-native counts as its
-// kind), then those already named that are not.
-func (s *Shell) botExecutorChoices(named []string) []string {
-	var out []string
-	for _, r := range s.readyRuntimes() {
-		if r.Builtin {
-			continue
-		}
-		k := r.Kind
-		if r.Mode != "" {
-			k = strings.TrimSuffix(k, "-"+r.Mode)
-		}
-		if !slices.Contains(out, k) {
-			out = append(out, k)
-		}
-	}
-	for _, k := range named {
-		if !slices.Contains(out, k) {
-			out = append(out, k)
-		}
-	}
-	return out
-}
-
-// setBotExecutors writes a bot's executors, showing them at once.
-func (s *Shell) setBotExecutors(ct app.Contact, kinds []string) {
-	key := ct.Home + "/" + ct.ID
-	if p, ok := s.bots.profiles[key]; ok {
-		p.Executors = kinds
-		s.bots.profiles[key] = p
-	}
-	go func() {
-		_, err := s.App.SetBotExecutors(ct.ID, kinds)
-		s.post(func() {
-			if err != nil {
-				s.notice = "没改成：" + describe(err)
-			}
-			s.loadContacts()
-		})
-	}()
 }
 
 // railGroup is a heading inside a bot's rail: the work it has, its

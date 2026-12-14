@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -980,13 +983,26 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 }
 
 // assigneeMenu is 交给's menu: Index first, then the bots, then the runtime
-// Index would run on. A bot's task runs as the bot sets it, so its runtimes
-// stay out of the way.
+// Index would run on. Selecting a runtime also leaves bot assignment.
 func (s *Shell) assigneeMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName string, toBot bool) {
 	if mn.Item("交给「" + s.agentName() + "」").Radio(!toBot).Chosen() {
 		v.draftBot = ""
 	}
+	var sessions []agents.Agent
+	device := s.remote.activeID
+	if !s.isRemote() && s.App != nil && s.App.Identity != nil {
+		device = s.App.Identity.ID
+	}
+	if !s.isRemote() || s.showsHost() {
+		sessions = s.sessionAgents()
+	}
 	for _, ct := range s.otherContacts() {
+		// Only the automatically registered contact for this same CLI on
+		// this device duplicates a terminal choice. Names are not unique.
+		if ct.Source == bots.SourceLocalAgent && ct.Home == device &&
+			slices.ContainsFunc(sessions, func(a agents.Agent) bool { return a.ID == ct.ID }) {
+			continue
+		}
 		key := ct.Home + "/" + ct.ID
 		if mn.Item("交给「" + ct.Name + "」").Radio(toBot && v.draftBot == key).Chosen() {
 			v.draftBot = key
@@ -994,24 +1010,24 @@ func (s *Shell) assigneeMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName s
 	}
 	mn.Separator()
 	if toBot {
-		mn.Item("交给 bot 的任务按它的设定运行").Disabled(true)
-		return
+		curKind = "" // choosing any runtime returns the task to the workspace
 	}
-	s.runtimePickMenu(mn, v, curKind, defKind, curName)
+	s.runtimePickMenu(mn, v, curKind, defKind, curName, sessions)
 }
 
 // runtimePickMenu lists who can run a new task: the readies, the user's own
 // agents (ADR 0014「入口」), and the way to the settings.
-func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName string) {
-	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
+func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName string, sessions []agents.Agent) {
+	if curKind != "" && !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
 		mn.Item(curName).Radio(true).Disabled(true)
 	}
 	for _, rt := range s.readyRuntimes() {
-		itemLabel := rt.Title
+		itemLabel := rt.Title + runtimeModeSuffix(rt.Mode)
 		if rt.Kind == defKind {
 			itemLabel += "（默认）"
 		}
 		if mn.Item(itemLabel).Radio(rt.Kind == curKind).Chosen() {
+			v.draftBot = ""
 			if rt.Kind == defKind {
 				v.draftRuntime = ""
 			} else {
@@ -1021,12 +1037,12 @@ func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curNam
 	}
 	// The user's own agents, in a terminal session (ADR 0014「入口」), on
 	// this device or its resident host (sessionAgents).
-	if !s.isRemote() || s.showsHost() {
+	if len(sessions) > 0 {
 		mn.Separator()
-		for _, a := range s.sessionAgents() {
+		for _, a := range sessions {
 			k := draftTerminal + a.ID
 			if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
-				v.draftRuntime = k
+				v.draftBot, v.draftRuntime = "", k
 			}
 		}
 	}
