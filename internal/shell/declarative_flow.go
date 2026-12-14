@@ -251,7 +251,7 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 	board := plugin == cloisterPluginName && id == cloisterProjectsID
 	header := ui.Column(c).Key(key).Gap(12).Padding(2, 2, 4)
 	if board {
-		header.Gap(10)
+		header.Gap(8)
 	}
 	header.Children(func() {
 		var project *settingsField
@@ -274,7 +274,7 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 		}
 		row := ui.Row(c).Gap(20).Wrap().AlignItems(ui.Start)
 		if board {
-			row.Gap(10).AlignItems(ui.Center)
+			row.Gap(8).AlignItems(ui.Center)
 		}
 		row.Children(func() {
 			heading := ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(8)
@@ -332,7 +332,7 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 				})
 			}
 		} else if board && (len(sec.Chips) > 0 || sec.Description != "") {
-			ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if len(sec.Chips) > 0 {
 					ui.Row(c).Gap(4).Wrap().MinWidth(0).Children(func() { chips(c, pal, sec.Chips) })
 				}
@@ -409,9 +409,9 @@ func (s *Shell) sparseBoard(c *ui.Context, pal *palette, plugin, id string, f *s
 		for i < len(lanes) && lanes[i].emptyLane() {
 			i++
 		}
-		ui.Row(c).Key(start).Gap(18).Wrap().Padding(12, 14).Radius(10).Border(1, pal.hairline).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key(start).Gap(16).Wrap().Padding(12, 16).Radius(radL).Border(1, pal.hairline).AlignItems(ui.Center).Children(func() {
 			for _, ln := range lanes[start:i] {
-				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					dot(c, toneColor(c, pal, ln.Tone))
 					ui.Text(c, ln.Title).FontSize(12.5).TextColor(c.Theme().TextMuted)
 					ui.Text(c, "0").FontSize(12).TextColor(pal.subtle)
@@ -430,7 +430,7 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 		laneBox.Grow(1).Basis(168)
 	}
 	if board {
-		laneBox.Radius(10).Background(pal.subtle.Alpha(0.045))
+		laneBox.Radius(radL).Background(pal.subtle.Alpha(0.045))
 	} else {
 		laneBox.Radius(14, 14, 12, 12).Background(pal.code).Border(1, pal.hairline)
 	}
@@ -444,7 +444,7 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			}
 			badge := ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 			if board {
-				badge.Background(col.Alpha(0.11)).Padding(2, 6).Radius(8)
+				badge.Background(col.Alpha(0.11)).Padding(2, 8).Radius(radL)
 			}
 		})
 		if len(ln.Items) == 0 {
@@ -467,7 +467,7 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 	t := c.Theme()
 	card := cardBox(c, pal, cardClick).Key(key).Gap(8).Padding(8, 12)
 	if plugin == cloisterPluginName && id == cloisterProjectsID {
-		card.Radius(8).Padding(10).Gap(6)
+		card.Radius(radL).Padding(12).Gap(8)
 		if horizontal {
 			card.Grow(1).Basis(240).MinWidth(0)
 		}
