@@ -16,7 +16,7 @@ func TestCLIComposer(t *testing.T) {
 	tt.Frame()
 	s.mu.Lock()
 	v.draftRuntime = draftTerminal + termsess.Agy
-	v.cliDrafts = map[string]*cliDraft{termsess.Agy: {models: []string{"neon"}}}
+	v.cliDrafts = map[string]*cliDraft{termsess.Agy: {models: []cliModel{{id: "neon", label: "neon", efforts: []string{"high"}}}}}
 	s.mu.Unlock()
 	tt.Frame()
 	if tt.HasText("还没有模型凭据") {
