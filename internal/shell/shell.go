@@ -1214,9 +1214,8 @@ func (s *Shell) saveSettings(st app.Settings) {
 type modelPick struct {
 	fetching bool
 	remote   []string
-	err      string // the service could not list its models
-	saveErr  string // the picked models could not be saved
-	saved    bool
+	err      string   // the service could not list its models
+	saveErr  string   // the picked models could not be saved
 	picked   []string // in the order ticked
 	filter   string
 	saving   bool
@@ -1257,12 +1256,12 @@ func (s *Shell) openPick(cr credentials.Credential) {
 // the model rows and the next runtime. One request per credential at a
 // time; a picker opened meanwhile takes the answer of the one out.
 func (s *Shell) fetchModels(cr credentials.Credential) {
-	// A custom endpoint has one fixed model and no list to ask for; asking
-	// anyway turns a 404 into a red failure the user cannot act on.
-	if cr.Provider == credentials.Custom || !credentials.CanList(cr) {
+	// Only query custom endpoints when the user opens model management.
+	if (cr.Provider == credentials.Custom && s.picks[cr.ID] == nil) || !credentials.CanList(cr) {
 		return
 	}
 	if m := s.picks[cr.ID]; m != nil {
+		m.err = ""
 		m.fetching = true
 	}
 	if s.modelLists[cr.ID] {
@@ -1304,7 +1303,7 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 // runs is no longer among them, it runs the first ticked one.
 func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
 	picked := append([]string(nil), m.picked...)
-	m.saving, m.err, m.saveErr, m.saved = true, "", "", false
+	m.saving, m.err, m.saveErr = true, "", ""
 	go func() {
 		err := s.App.Creds.SetModels(cr.ID, picked)
 		if err == nil && len(picked) > 0 {
@@ -1323,7 +1322,9 @@ func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
 				m.saveErr = describe(err)
 				return
 			}
-			m.saved = true
+			if s.picks[cr.ID] == m {
+				delete(s.picks, cr.ID)
+			}
 		})
 	}()
 }
