@@ -813,6 +813,14 @@ func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
 	if c, ok := s.contribs[plugin+"#"+id]; ok {
 		c.Raw = data
 		s.contribs[plugin+"#"+id] = c
+		if plugin == marketPlugin && id == "market" && s.pluginCheck.running() {
+			var page settingsPage
+			if json.Unmarshal(data, &page) != nil || len(page.Sections) == 0 {
+				s.pluginCheck.finish("插件市场返回了无效数据，请重试")
+			} else if !marketReading(page) {
+				s.pluginCheck.finish("")
+			}
+		}
 	}
 	if plugin == cloisterPluginName {
 		s.refreshCloisterStateLocked()
@@ -820,6 +828,10 @@ func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
 }
 
 func (s *Shell) unregisterLocked(plugin, id string) {
+	if plugin == marketPlugin && id == "market" {
+		s.pluginCheck.finish("")
+		s.pluginCheck = nil
+	}
 	delete(s.contribs, plugin+"#"+id)
 	// A new version registers its pages afresh, in its own order.
 	delete(s.contribSeq, plugin+"#"+id)

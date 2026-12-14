@@ -202,6 +202,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 		if s.planBusy || (marketForm != nil && marketForm.busy) {
 			ui.Spinner(c)
 		}
+		s.pluginCheckButton(c, marketForm)
 		if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
 			s.pickPlugin()
 		}
@@ -244,6 +245,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 				ui.Segmented(c, &s.pluginFilter, "全部", "已安装", "未安装").Label("插件筛选")
 			})
 
+			s.pluginCheckResult(c, marketForm, "")
 			if s.planErr != "" {
 				errorNote(c, s.planErr)
 			}
@@ -565,6 +567,10 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	}
 	t := c.Theme()
 	st, known := s.sidecars[name]
+	var marketForm *settingsForm
+	if ct := s.settingsPage(marketPlugin, "market"); ct != nil {
+		marketForm = s.pluginForm(marketPlugin, *ct)
+	}
 	topBar(c, pal, func() {
 		backLabel := "插件"
 		if s.pluginBackPage != "" && s.pluginBackName != "" {
@@ -588,6 +594,8 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		// The back label above is the parent; the crumb says only where the
 		// page itself is.
 		crumbs(c, pal, nil, s.packageTitle(name))
+		ui.Spacer(c)
+		s.pluginCheckButton(c, marketForm)
 		if s.busy[name] {
 			ui.Spinner(c)
 		}
@@ -602,9 +610,9 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				s.pluginMark(c, name, 36)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-						title := ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
+						ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
 						if r.Version != "" {
-							title.Tooltip("版本 " + r.Version)
+							ui.Text(c, r.Version).FontSize(12).TextColor(pal.subtle)
 						}
 						ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 0, 0, 4).Children(func() {
 							stateMark(c, pal, stateMarkOf(r, st, known))
@@ -616,6 +624,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 			if about := s.pluginAbout(name); about != "" {
 				ui.Text(c, about).FontSize(13).LineHeight(1.6).TextColor(t.TextMuted).Selectable().Padding(0, 16, 12)
 			}
+			s.pluginCheckResult(c, marketForm, name)
 			if known && st.State != sidecar.Running && (st.LastError != "" || st.Stderr != "") {
 				ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 					if st.LastError != "" {
@@ -819,6 +828,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 			})
 		}
 		if name == marketPlugin && id == "market" {
+			s.pluginCheckButton(c, f)
 			s.marketSourceGear(c, pal, name, id, f)
 			return
 		}
@@ -1022,6 +1032,7 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 // from waits behind the page's gear.
 func (s *Shell) marketOwnView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, narrow bool) {
 	t := c.Theme()
+	s.pluginCheckResult(c, f, "")
 	broken := marketIndexError(f.page) || indexReadFailed(f.err)
 	if broken {
 		s.marketIndexNotice(c, pal)

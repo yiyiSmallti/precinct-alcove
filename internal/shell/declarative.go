@@ -184,8 +184,15 @@ type fieldValue struct {
 func (s *Shell) pluginForm(plugin string, c sidecar.Contribution) *settingsForm {
 	key := plugin + "#" + c.ID
 	f := s.forms[key]
-	if f != nil && (f.raw == string(c.Raw) || f.dirty || f.busy) {
+	// A market refresh replaces the cards even when the user is editing the
+	// source address. Keep that draft local until they submit it themselves.
+	market := plugin == marketPlugin && c.ID == "market"
+	if f != nil && (f.raw == string(c.Raw) || (f.dirty && !market) || f.busy) {
 		return f
+	}
+	var draft *fieldValue
+	if market && f != nil && f.dirty {
+		draft = f.values["index"]
 	}
 	var prevOpen map[string]bool
 	if f != nil {
@@ -222,6 +229,9 @@ func (s *Shell) pluginForm(plugin string, c sidecar.Contribution) *settingsForm 
 			}
 			f.values[fd.ID] = v
 		}
+	}
+	if draft != nil && f.values["index"] != nil {
+		f.values["index"], f.dirty = draft, true
 	}
 	s.forms[key] = f
 	return f
