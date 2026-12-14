@@ -522,7 +522,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 					ui.Text(c, "还没有通知").TextColor(t.TextMuted)
 				}
 				for _, item := range alerts {
-					ui.Row(c).Gap(14).Children(func() {
+					ui.Row(c).Gap(12).Children(func() {
 						ui.Text(c, time.UnixMilli(item.At).Format("01-02 15:04")).FontSize(12).TextColor(t.TextMuted)
 						ui.Text(c, item.Message).FontSize(14).Grow(1)
 					})
