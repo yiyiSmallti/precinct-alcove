@@ -1717,6 +1717,7 @@ func (s *Shell) HangUpTerminals() {
 	s.withLocalState(func() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
+				tk.endWork("")
 				if tk.term != nil && tk.term.term != nil {
 					s.endTerminalByAlcove(v, tk)
 				}

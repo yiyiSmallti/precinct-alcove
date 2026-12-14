@@ -110,7 +110,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 								s.handToBot(v, ct, text)
 								return
 							}
-							s.send(v, nil, text)
+							s.sendComposer(v, nil, text)
 						}, nil)
 						s.homeStarts(c, pal, v)
 					})

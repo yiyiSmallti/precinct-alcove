@@ -122,7 +122,8 @@ func lastTurn(sess *events.Session) turnShape {
 	for i := len(sess.Entries) - 1; i >= 0; i-- {
 		e := sess.Entries[i]
 		if e.Kind == events.User {
-			shape.Asked = isRequest(e.Text)
+			// A scheduled check or a verified goal can have a short answer.
+			shape.Asked = e.WorkRound == 0 && isRequest(e.Text)
 			break
 		}
 		switch e.Kind {
@@ -212,6 +213,10 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 		return taskStatus{markStop, wordStopped}, true
 	case s.waitingFor(v, tk):
 		return taskStatus{markRest, wordWaitRuntime}, true
+	case tk.run != nil:
+		return taskStatus{markRun, tk.run.mode}, true
+	case tk.workStopped:
+		return taskStatus{markStop, wordStopped}, true
 	case idled(sess):
 		return taskStatus{markFail, wordIdle}, true
 	case len(sess.Entries) > 0:

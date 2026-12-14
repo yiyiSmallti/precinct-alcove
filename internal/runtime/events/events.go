@@ -48,6 +48,10 @@ type Entry struct {
 	Key  string `json:"-"` // stable across updates, for list keys
 	Kind Kind   `json:"kind"`
 	Text string `json:"text,omitempty"`
+	// WorkRound labels a desktop task's automatic messages in history.
+	// It never arms a timer when a saved conversation is reopened.
+	WorkRound int    `json:"workRound,omitempty"`
+	WorkMode  string `json:"workMode,omitempty"`
 	// Streaming is set while an entry is still built from live chunks: an
 	// assistant reply or reasoning (the final assistant/message replaces
 	// it), a tool call whose arguments the model is still writing, or a
@@ -246,6 +250,9 @@ func (s *Session) resetStream(id string) {
 
 // Running reports whether a turn is in progress.
 func (s *Session) Running() bool { return s.Status == "running" }
+
+// TurnEnded reports whether the runtime explicitly ended the current turn.
+func (s *Session) TurnEnded() bool { return s.turnEnded }
 
 // Call is the entry of tool call id, or nil when the session has none: an
 // approval names the call it is about.

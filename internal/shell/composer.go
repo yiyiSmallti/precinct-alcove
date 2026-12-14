@@ -87,6 +87,7 @@ func composerFitAt(w float32) composerFit {
 // foot.
 type composerSpec struct {
 	workspace   bool // new task only
+	workMode    bool
 	input       *string
 	draft       string // what the box edits: a task, the page's draft, a bot's chat
 	placeholder string
@@ -173,20 +174,27 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// column's aside), so the window alone does not say how much room a
 	// control has.
 	cardW := composerCardW(c, box)
-	fit := composerFitAt(cardW)
+	footW := cardW
+	if sp.workMode {
+		footW -= 76
+	}
+	fit := composerFitAt(footW)
 	if sp.workspace {
 		// Leave room for the workspace choice before sizing the model and
 		// executor. Narrow cards retain an icon with the full name on hover.
 		var label float32
-		if cardW >= 580 {
-			label = min(96, cardW-520)
+		if footW >= 580 {
+			label = min(96, footW-520)
 		}
 		reserve := float32(32)
 		if label > 0 {
 			reserve += label + 20
 		}
-		fit = composerFitAt(cardW - reserve)
+		fit = composerFitAt(footW - reserve)
 		fit.workspaceWidth = label
+	}
+	if sp.workMode && footW < 280 {
+		fit.permission = false
 	}
 	box.Children(func() {
 		// A text area reports no Submitted: Enter sends through OnTextKey,

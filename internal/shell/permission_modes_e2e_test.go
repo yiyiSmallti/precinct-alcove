@@ -62,6 +62,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 var modeTurnRe = regexp.MustCompile(`【第(\d)轮】`)
@@ -200,6 +201,16 @@ func (m *modeModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 			return call("write", map[string]any{"file_path": "hello.txt", "content": "hello3\n"})
 		}
 		return nil, "第 3 轮做完了"
+	case 5:
+		if !strings.Contains(string(body), "【目标模式】") {
+			return nil, "缺少目标说明"
+		}
+		if strings.Count(string(body), "【第5轮】") == 1 {
+			return nil, "已检查第一项。\n【继续推进】"
+		}
+		return nil, "两项都检查过了。\n【目标达成】"
+	case 6:
+		return nil, "本轮检查完成。"
 	case 4: // a new task, put in 计划模式 while its runtime starts
 		if r.step == 0 {
 			return call("write", map[string]any{"file_path": "turn4.txt", "content": "x\n"})
@@ -363,6 +374,12 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		}
 		tt.Frame()
 		// The chip's menu is drawn in the window (PopoverMenuButton).
+		for _, text := range tt.Texts() {
+			if strings.HasPrefix(text, label+" · ") {
+				label = text
+				break
+			}
+		}
 		if err := tt.Click(label); err != nil {
 			return fmt.Errorf("%v；界面：%v", err, tt.Texts())
 		}
@@ -412,7 +429,11 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		return nil
 	}())
 	rep.step("输入框旁的权限菜单列出 Index 的五个模式", nil, "确认每一步、自动接受编辑、计划模式、工作区内放行（默认）、完全放行")
-	fatal("选计划模式", pick("计划模式"))
+	fatal("打开任务模式", tt.Click("任务模式"))
+	tt.Frame()
+	shot("modes")
+	clickLine(t, tt, "计划模式 ·")
+	tt.Frame()
 	fatal("选计划模式", func() error {
 		if !tt.HasText("计划模式") {
 			return fmt.Errorf("芯片没显示计划模式：%v", tt.Texts())
@@ -495,10 +516,18 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		if !tt.HasText("计划已批准，切到「自动接受编辑」") {
 			errs = append(errs, "对话里没有切换提示")
 		}
-		if !tt.HasText("自动接受编辑") || tt.HasText("计划模式") {
+		// The failed tool's explanation still mentions planning. Inspect
+		// the actual labels and the status used by the sidebar.
+		_, active := tt.Find("自动接受编辑")
+		_, plan := tt.Find("计划模式")
+		if !active || plan {
 			errs = append(errs, "芯片或顶栏还显示计划模式")
 		}
-		if !tt.HasText("已完成") || tt.HasText("已停止") {
+		s.mu.Lock()
+		st, _ := s.statusOf(v, tk)
+		short := endedShort(tk.session)
+		s.mu.Unlock()
+		if st.mark != markDone || short != nil {
 			errs = append(errs, "切换提示让做完的一轮显示成已停止")
 		}
 		rep.step("批准后窗口跟着切：芯片、顶栏、存盘的任务、对话里的提示", joinErr(errs), "任务存成 accept-edits；对话显示「计划已批准，切到「自动接受编辑」」，这一轮显示已完成")
@@ -748,6 +777,55 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		s.mu.Unlock()
 		rep.step("改另一台设备上任务的模式（完全放行→工作区内放行）没送到：芯片退回完全放行", joinErr(errs), "真实配对的另一台设备上没有这个任务，remote.task.permission.set 失败；"+detail)
 	}
+	// The same runtime and model, this time from the work mode menu.
+	for _, test := range []struct{ mode, prompt, want, detail string }{
+		{workGoal, "【第5轮】检查两项", "目标达成", "新任务首轮请求继续，第二轮确认达成，提前停止。"},
+		{workLoop, "【第6轮】重复检查", "Loop 已完成 2 轮", "在已有任务中执行两轮，到达上限后停止。测试间隔缩短到 500 毫秒。"},
+	} {
+		if test.mode == workGoal {
+			s.mu.Lock()
+			s.newTask(ws.ID)
+			s.mu.Unlock()
+			tt.Frame()
+		}
+		fatal(test.mode, tt.Click("任务模式"))
+		tt.Frame()
+		clickLine(t, tt, test.mode+" ·")
+		tt.Frame()
+		if test.mode == workLoop {
+			fatal(test.mode, tt.Click("轮数上限"))
+			tt.Frame()
+			fatal(test.mode, tt.Click("2 轮"))
+			tt.Frame()
+		}
+		shot(test.mode)
+		if test.mode == workLoop {
+			s.mu.Lock()
+			v.tasks[v.current].work.interval = 500 * time.Millisecond
+			s.mu.Unlock()
+		}
+		fatal(test.mode, send(test.prompt))
+		fatal(test.mode, wait(test.mode, func() bool {
+			tk := v.tasks[v.current]
+			return tk != nil && !tk.starting && !tk.session.Running() && tk.run == nil
+		}))
+		s.mu.Lock()
+		tk := v.tasks[v.current]
+		var prompts []string
+		for _, e := range tk.session.Entries {
+			if e.Kind == events.User && e.WorkMode == test.mode {
+				prompts = append(prompts, e.Text)
+			}
+		}
+		note, why := tk.workNote, tk.err
+		s.mu.Unlock()
+		var check error
+		if tt.HasText(wordIdle) || !tt.HasText("自动开始第 2 轮") || note != test.want || why != "" || len(prompts) != 2 || prompts[0] != test.prompt || prompts[1] != test.prompt {
+			check = fmt.Errorf("%s: note=%q error=%q prompts=%q", test.mode, note, why, prompts)
+		}
+		rep.step(test.mode, check, test.detail)
+		shot(test.mode + "-done")
+	}
 }
 
 func joinErr(errs []string) error {
@@ -795,7 +873,7 @@ func (r *modeReport) write() {
 		dir = filepath.Join("..", "..", "e2e", "report")
 	}
 	env := fmt.Sprintf("%s/%s · %s\n\n复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestPermissionModesEndToEnd$' -count=1 -v`（三个路径写绝对路径；Index 用 stage-runtime.sh 打好的）。真实 Index 运行时，模型是按「第 N 轮」脚本作答的假模型；窗口由 ui.Tester 驱动，确认卡片和问题卡片都由窗口自己回答。", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339))
-	body := "# Index 权限模式：计划模式、自动接受编辑、确认每一步，从窗口到运行时\n\n" + env + "\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n" + strings.Join(r.lines, "\n") + "\n"
+	body := "# Index 任务模式和权限模式的端到端验证\n\n" + env + "\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n" + strings.Join(r.lines, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "permission-modes.md"), []byte(body), 0o644); err != nil {
 		r.t.Log(err)
 	}

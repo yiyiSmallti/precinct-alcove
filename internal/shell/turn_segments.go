@@ -78,7 +78,7 @@ func turnBlocks(segs []turnSegment) []turnBlock {
 			open = len(out) - 1
 		}
 		for _, e := range s.Items {
-			if e.Kind == events.Notice {
+			if e.Kind == events.Notice || e.Kind == events.ModeSwitch {
 				out = append(out, turnBlock{Notice: e})
 				open = -1
 				continue
