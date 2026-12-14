@@ -31,7 +31,7 @@ var providerGroups = []struct {
 	ids   []string
 }{
 	{"国内", []string{"deepseek-official", "moonshotai-cn", "zai-coding-cn", "qwen-token-plan-cn", "minimax-cn", "xiaomi"}},
-	{"国际", []string{"openai", "anthropic", "google", "xai", "mistral", "groq"}},
+	{"国际", []string{"openai", credentials.ChatGPT, "anthropic", "google", "xai", "mistral", "groq"}},
 	{"聚合与自定义", []string{"openrouter", "opencode-go", credentials.Custom}},
 }
 
@@ -40,6 +40,14 @@ var providerGroups = []struct {
 type zcodeLoginUI struct {
 	login  string // the sign-in chosen, by ZCodeLogin.ID
 	flow   *credentials.ZCodeFlow
+	cancel context.CancelFunc
+	err    string
+}
+
+// chatgptLoginUI is a ChatGPT sign-in on the credential form: the flow
+// listening for its callback, and its last failure.
+type chatgptLoginUI struct {
+	flow   *credentials.ChatGPTFlow
 	cancel context.CancelFunc
 	err    string
 }
@@ -495,10 +503,16 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	// The GLM Coding gateway's key is one a ZCode sign-in mints: the
 	// browser signs in, and the key lands here on its own.
 	zcode := p.ID == credentials.ZaiCodingCN
+	// The ChatGPT subscription has no key at all: signing in is the whole
+	// connection, and dsh keeps the grant the sign-in gives it.
+	chatgpt := p.ID == credentials.ChatGPT
 	prefRow(c, pal, "名称", "", func() {
 		name := p.Name + " 个人"
 		if custom {
 			name = "公司网关"
+		}
+		if chatgpt {
+			name = "ChatGPT 个人"
 		}
 		textField(c, pal, &f.label, btnM, usable).Placeholder("例如：" + name).Grow(1)
 	})
@@ -516,27 +530,31 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	if zcode {
 		keyHint = "或用 ZCode 登录拿到"
 	}
-	prefRow(c, pal, "API key", keyHint, func() {
-		in := textField(c, pal, &f.key, btnM, usable).Password().Grow(1)
-		if keyPlaceholder != "" {
-			in.Placeholder(keyPlaceholder)
-		}
-		if zcode {
-			chip := chipButton(c, pal, "zcode-login", "ZCode 登录", false).Shrink(0)
-			chip.Children(func() {
-				ui.Text(c, "ZCode 登录").FontSize(12).TextColor(t.Text).SingleLine()
-			})
-			if usable {
-				chip.PopoverMenuButton(func(mn *ui.Menu) {
-					for _, l := range credentials.ZCodeLogins {
-						if mn.Item(l.Name + "（" + l.Host + "）").Radio(false).Chosen() {
-							s.startZCode(l)
-						}
-					}
-				})
+	if chatgpt {
+		s.chatgptRow(c, pal, usable)
+	} else {
+		prefRow(c, pal, "API key", keyHint, func() {
+			in := textField(c, pal, &f.key, btnM, usable).Password().Grow(1)
+			if keyPlaceholder != "" {
+				in.Placeholder(keyPlaceholder)
 			}
-		}
-	})
+			if zcode {
+				chip := chipButton(c, pal, "zcode-login", "ZCode 登录", false).Shrink(0)
+				chip.Children(func() {
+					ui.Text(c, "ZCode 登录").FontSize(12).TextColor(t.Text).SingleLine()
+				})
+				if usable {
+					chip.PopoverMenuButton(func(mn *ui.Menu) {
+						for _, l := range credentials.ZCodeLogins {
+							if mn.Item(l.Name + "（" + l.Host + "）").Radio(false).Chosen() {
+								s.startZCode(l)
+							}
+						}
+					})
+				}
+			}
+		})
+	}
 	if custom {
 		prefRow(c, pal, "模型", "", func() {
 			textField(c, pal, &f.model, btnM, usable).Placeholder("例如：qwen3-coder").Grow(1)
@@ -547,8 +565,18 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		})
 	}
 	missing := f.missing(custom)
+	if chatgpt {
+		// The sign-in is the whole connection: nothing is typed in.
+		missing = nil
+	}
 	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		switch {
+		case f.chatgpt != nil && f.chatgpt.err != "":
+			ui.Text(c, "ChatGPT 登录失败："+f.chatgpt.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
+		case f.chatgpt != nil && f.chatgpt.flow != nil:
+			ui.Text(c, "已在浏览器打开 ChatGPT 的登录页，完成授权后这里自动连接。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0).Selectable()
+		case f.chatgpt != nil:
+			ui.Text(c, "正在打开 ChatGPT 的登录页，完成授权后这里自动连接。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0).Selectable()
 		case f.zcode != nil && f.zcode.err != "":
 			ui.Text(c, "ZCode 登录失败："+f.zcode.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
 		case f.zcode != nil && f.zcode.flow != nil:
@@ -562,17 +590,157 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		default:
 			ui.Spacer(c)
 		}
-		if f.saving || (f.zcode != nil && f.zcode.err == "") {
+		if f.saving || (f.zcode != nil && f.zcode.err == "") || (f.chatgpt != nil && f.chatgpt.err == "") {
 			ui.Spinner(c)
 		}
 		if button(c, btnSecondary, "取消").Clicked() && !f.saving {
 			s.dropForm()
 		}
-		if usableButton(c, btnPrimary, "保存", len(missing) == 0 && !f.saving).Clicked() && !f.saving {
+		// The ChatGPT subscription is connected by its sign-in, not a save.
+		if !chatgpt && usableButton(c, btnPrimary, "保存", len(missing) == 0 && !f.saving).Clicked() && !f.saving {
 			f.saving = true
 			s.addCredential()
 		}
 	})
+}
+
+// chatgptRow is the ChatGPT subscription's row on the credential form: the
+// sign-in that connects it, or the account it is connected as and the way
+// out.
+func (s *Shell) chatgptRow(c *ui.Context, pal *palette, usable bool) {
+	t := c.Theme()
+	cred, connected := s.chatgptCred()
+	if connected {
+		email, plan := "", ""
+		if a := s.chatgptAuth; a != nil {
+			email, plan = a.Email, a.Plan
+		}
+		prefRow(c, pal, "ChatGPT", "已连接", func() {
+			who := email
+			if who == "" {
+				who = cred.Label
+			}
+			if plan != "" {
+				who += " · " + plan
+			}
+			ui.Text(c, who).FontSize(12.5).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+			if smallButton(c, btnGhost, "退出登录").Clicked() && usable {
+				s.chatgptSignOut(cred)
+			}
+		})
+		return
+	}
+	prefRow(c, pal, "ChatGPT", "用浏览器登录 ChatGPT（Codex 订阅）", func() {
+		if smallButton(c, btnGhost, "ChatGPT 登录").Clicked() && usable {
+			s.startChatGPT()
+		}
+	})
+}
+
+// chatgptCred is the connected ChatGPT credential, if any: one subscription
+// is connected at a time.
+func (s *Shell) chatgptCred() (credentials.Credential, bool) {
+	for _, cr := range s.creds {
+		if cr.Provider == credentials.ChatGPT {
+			return cr, true
+		}
+	}
+	return credentials.Credential{}, false
+}
+
+// chatgptSignOut forgets the ChatGPT subscription and tells the next
+// runtime to drop dsh's record of it. The store work stays off the UI
+// thread, as every other credential change.
+func (s *Shell) chatgptSignOut(cred credentials.Credential) {
+	go func() {
+		err := s.App.Creds.Remove(cred.ID)
+		if err == nil {
+			err = s.App.Creds.ChatGPTSignOut()
+		}
+		s.reload()
+		s.post(func() {
+			if err != nil {
+				s.notice = "无法退出 ChatGPT 登录：" + describe(err)
+				return
+			}
+			s.notice = "已退出 ChatGPT 登录"
+			s.dropForm()
+		})
+	}()
+}
+
+// startChatGPT opens the ChatGPT sign-in flow for the credential form: the
+// worker listens on the Codex callback address, the browser opens the page
+// once it is there, and the grant the callback gives connects the account —
+// as magpie adds one.
+func (s *Shell) startChatGPT() {
+	s.cancelChatGPT()
+	f := &s.form
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &chatgptLoginUI{cancel: cancel}
+	f.chatgpt = run
+	f.err = ""
+	gen := f.gen
+	go func() {
+		flow, err := credentials.ChatGPTStart(ctx, startChatGPTClient)
+		s.post(func() {
+			// The form was closed, or another sign-in started.
+			if s.form.gen != gen || s.form.chatgpt != run {
+				return
+			}
+			if err != nil {
+				cancel()
+				run.err = describe(err)
+				return
+			}
+			run.flow = flow
+			openURL(flow.URL)
+		})
+		if err != nil {
+			return
+		}
+		auth, perr := flow.Wait(ctx)
+		s.post(func() { s.chatgptDone(gen, run, cancel, auth, perr) })
+	}()
+}
+
+// startChatGPTClient is the HTTP client a ChatGPT sign-in asks with, nil the
+// default one; a var, for the tests.
+var startChatGPTClient *http.Client
+
+// chatgptDone is what a finished sign-in gives the form: the grant fills
+// the key and the save connects the account on its own; a failure stays and
+// says so. A closed form, or another sign-in, says nothing to fill.
+func (s *Shell) chatgptDone(gen int, run *chatgptLoginUI, cancel context.CancelFunc, auth *credentials.ChatGPTAuth, err error) {
+	if s.form.gen != gen || s.form.chatgpt != run {
+		return
+	}
+	if err != nil {
+		run.err = describe(err)
+		return
+	}
+	if strings.TrimSpace(s.form.label) == "" {
+		s.form.label = auth.Email
+	}
+	s.form.key = auth.Grant()
+	s.form.chatgpt = nil
+	cancel()
+	f := &s.form
+	f.saving = true
+	s.addCredential()
+}
+
+// cancelChatGPT stops a ChatGPT sign-in in flight on the credential form.
+func (s *Shell) cancelChatGPT() {
+	if s.form.chatgpt != nil {
+		if s.form.chatgpt.cancel != nil {
+			s.form.chatgpt.cancel()
+		}
+		if s.form.chatgpt.flow != nil {
+			s.form.chatgpt.flow.Close()
+		}
+		s.form.chatgpt = nil
+	}
 }
 
 // startZCode opens ZCode's sign-in flow for the credential form: the worker
@@ -647,9 +815,10 @@ func (s *Shell) cancelZCode() {
 	}
 }
 
-// dropForm closes the credential form, stopping a ZCode sign-in in flight.
+// dropForm closes the credential form, stopping a sign-in in flight.
 func (s *Shell) dropForm() {
 	s.cancelZCode()
+	s.cancelChatGPT()
 	s.form = credForm{}
 }
 

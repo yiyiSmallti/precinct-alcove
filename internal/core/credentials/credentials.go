@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -54,6 +56,10 @@ type Provider struct {
 var Providers = []Provider{
 	{ID: "deepseek-official", Name: "DeepSeek", KeyEnv: "DEEPSEEK_API_KEY", BaseEnv: "DEEPSEEK_BASE_URL", Models: []string{"deepseek-v4-flash", "deepseek-v4-pro"}, Base: "https://api.deepseek.com", Listing: ListOpenAI},
 	{ID: "openai", Name: "OpenAI", KeyEnv: "OPENAI_API_KEY", Models: []string{"gpt-5.5", "gpt-6.1-sol", "gpt-5.4-mini"}, Base: "https://api.openai.com/v1", Listing: ListOpenAI},
+	// The ChatGPT subscription is signed into rather than keyed: its route
+	// takes pi-ai's oauth credential dsh keeps (see chatgpt.go), not an
+	// environment key.
+	{ID: ChatGPT, Name: "ChatGPT（Codex 订阅）", Models: []string{"gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-luna"}},
 	{ID: "anthropic", Name: "Anthropic Claude", KeyEnv: "ANTHROPIC_API_KEY", Models: []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"}, Base: "https://api.anthropic.com", Listing: ListAnthropic},
 	{ID: "google", Name: "Google Gemini", KeyEnv: "GEMINI_API_KEY", Models: []string{"gemini-pro-latest", "gemini-flash-latest"}, Base: "https://generativelanguage.googleapis.com/v1beta", Listing: ListGoogle},
 	{ID: "xai", Name: "xAI Grok", KeyEnv: "XAI_API_KEY", Models: []string{"grok-4.7", "grok-4.6"}, Base: "https://api.x.ai/v1", Listing: ListOpenAI},
@@ -565,6 +571,27 @@ func (s *Store) Remove(id string) error {
 	return fsutil.WriteJSON(s.Path, keep, 0o600)
 }
 
+// ChatGPTSignOut records that the ChatGPT sign-in is gone: the next runtime
+// start carries it to dsh's credential record, which cannot be removed from
+// here.
+func (s *Store) ChatGPTSignOut() error {
+	return os.WriteFile(s.chatgptOutPath(), []byte("logout"), 0o600)
+}
+
+// chatgptOutPath is the sign-out marker beside the credentials file.
+func (s *Store) chatgptOutPath() string {
+	return filepath.Join(filepath.Dir(s.Path), "chatgpt-logout")
+}
+
+// takeChatGPTSignOut reports whether the sign-out marker is there, and
+// removes it: one runtime start carries it.
+func (s *Store) takeChatGPTSignOut() bool {
+	if err := os.Remove(s.chatgptOutPath()); err == nil {
+		return true
+	}
+	return false
+}
+
 // LaunchEnv returns the provider id, the model (ModelOf) and the KEY=value
 // pairs that give dsh this credential. Call it only when starting a runtime;
 // the env must not be logged or written anywhere.
@@ -575,6 +602,10 @@ func (s *Store) LaunchEnv(id string) (provider, model string, env []string, err 
 	if err != nil {
 		return "", "", nil, err
 	}
+	// A sign-out rides any launch: the record lives in dsh, not here.
+	if s.takeChatGPTSignOut() {
+		env = append(env, ChatGPTGrantEnv+"=logout")
+	}
 	for _, c := range all {
 		if c.ID != id {
 			continue
@@ -584,7 +615,20 @@ func (s *Store) LaunchEnv(id string) (provider, model string, env []string, err 
 		if err != nil {
 			return "", "", nil, err
 		}
-		env = []string{p.KeyEnv + "=" + key}
+		var lane []string
+		switch {
+		case p.ID == ChatGPT:
+			// The sign-in's grant, not a key: the bridge seeds dsh's
+			// credential record with it and the runtime renews it.
+			auth, err := ChatGPTGrantOf(key)
+			if err != nil {
+				return "", "", nil, err
+			}
+			lane = []string{ChatGPTGrantEnv + "=" + chatgptGrantEnv(auth)}
+		default:
+			lane = []string{p.KeyEnv + "=" + key}
+		}
+		env = append(env, lane...)
 		if c.BaseURL != "" {
 			env = append(env, p.BaseEnv+"="+c.BaseURL)
 		}

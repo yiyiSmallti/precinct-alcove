@@ -55,17 +55,20 @@ type Shell struct {
 	App *app.App
 	windowHooks
 
-	mu            sync.Mutex
-	page          string
-	curWS         string                  // the workspace a new task goes to
-	curProj       string                  // the project last shown, open in the sidebar's tree
-	scratchID     string                  // the workspace of tasks outside a project (最近会话)
-	index         map[string][]tasks.Task // tasks by workspace, as last read
-	workspaces    []workspace.Workspace
-	views         map[string]*wsView // by workspace id
-	byRuntime     map[string]string  // runtime id → workspace id
-	orgModels     map[string]*orgCatalog
-	creds         []credentials.Credential
+	mu         sync.Mutex
+	page       string
+	curWS      string                  // the workspace a new task goes to
+	curProj    string                  // the project last shown, open in the sidebar's tree
+	scratchID  string                  // the workspace of tasks outside a project (最近会话)
+	index      map[string][]tasks.Task // tasks by workspace, as last read
+	workspaces []workspace.Workspace
+	views      map[string]*wsView // by workspace id
+	byRuntime  map[string]string  // runtime id → workspace id
+	orgModels  map[string]*orgCatalog
+	creds      []credentials.Credential
+	// chatgptAuth is the ChatGPT subscription's grant as last read, for the
+	// form's account line: the keychain is not read per frame.
+	chatgptAuth   *credentials.ChatGPTAuth
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
 	settings      app.Settings
@@ -306,8 +309,10 @@ type credForm struct {
 	saving                     bool // the save is in flight
 	gen                        int  // which form this is, so a late save leaves a newer one alone
 	// zcode is a ZCode sign-in in flight or just failed on this form, for
-	// the GLM Coding gateway whose key ZCode mints (models_view).
-	zcode *zcodeLoginUI
+	// the GLM Coding gateway whose key ZCode mints (models_view); chatgpt
+	// is the ChatGPT subscription's own sign-in.
+	zcode   *zcodeLoginUI
+	chatgpt *chatgptLoginUI
 }
 
 // New returns a shell for a; call Load once a is started.
@@ -457,6 +462,17 @@ func (s *Shell) reload() {
 	avail := s.App.AvailableRuntimes()
 	soul, _ := s.App.Personal.Soul()
 	searchProblem, searchKeys := s.App.WebSearchProblem(), searchKeysKept(s.App)
+	var chatgptAuth *credentials.ChatGPTAuth
+	for _, cr := range creds {
+		if cr.Provider == credentials.ChatGPT {
+			if key, err := s.App.Creds.Key(cr.ID); err == nil {
+				if a, err := credentials.ChatGPTGrantOf(key); err == nil {
+					chatgptAuth = &a
+				}
+			}
+			break
+		}
+	}
 	idx := map[string][]tasks.Task{}
 	if err1 == nil {
 		s.App.MigrateTasks(wss)
@@ -466,6 +482,7 @@ func (s *Shell) reload() {
 	}
 	s.post(func() {
 		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
+		s.chatgptAuth = chatgptAuth
 		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
