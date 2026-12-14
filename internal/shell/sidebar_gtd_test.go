@@ -72,13 +72,15 @@ func TestSidebarGTD(t *testing.T) {
 }
 
 func TestGTDOrder(t *testing.T) {
+	rank := func(st taskStatus) int { return (sidebarSession{tk: &taskView{}, status: st}).priority() }
+	want := []int{gtdAttention, gtdError, gtdReady, gtdRunning, gtdDone}
 	for i, st := range []taskStatus{{markWait, ""}, {markFail, wordFailed}, {markStop, wordStopped}, {markRun, wordRunning}, {markDone, wordDone}} {
-		if got := gtdRank(st); got != i {
-			t.Errorf("%v ranked %d, want %d", st, got, i)
+		if got := rank(st); got != want[i] {
+			t.Errorf("%v ranked %d, want %d", st, got, want[i])
 		}
 	}
-	if gtdRank(taskStatus{markRest, wordWaitRuntime}) != gtdRank(taskStatus{markRun, wordRunning}) {
-		t.Error("runtime waits should rank with running tasks")
+	if rank(taskStatus{markRest, wordWaitRuntime}) != gtdWaiting {
+		t.Error("runtime waits belong to waiting")
 	}
 }
 
@@ -131,5 +133,54 @@ func TestSidebarGTDAllWorkspaces(t *testing.T) {
 	}
 	if !s.wsFolded["org"] {
 		t.Fatal("GTD changed the project's folded state")
+	}
+}
+
+func TestGTDGroupVisibility(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1180, 880)
+	s.mu.Lock()
+	s.settings.SidebarGTD = true
+	s.workspaces = []workspace.Workspace{{ID: "one", Name: "个人项目", Dir: t.TempDir()}, {ID: "two", Name: "团队项目", Dir: t.TempDir(), Owner: "cloister"}}
+	s.focus("one")
+	a, b := s.view("one"), s.view("two")
+	add := func(v *wsView, id, title string, state tasks.GTDStatus) *taskView {
+		return s.addTask(v, tasks.Task{ID: id, Title: title, GTD: state})
+	}
+	add(a, "chat-top", "本周计划", "").meta.Pinned = true
+	add(b, "chat-release", "核对发布清单", tasks.GTDNext)
+	add(a, "chat-review", "整理反馈", tasks.GTDNext)
+	add(b, "chat-build", "运行集成测试", "").starting = true
+	add(a, "chat-reply", "等待设计稿确认", tasks.GTDWaiting)
+	add(b, "chat-later", "整理旧文档", tasks.GTDLater)
+	add(a, "chat-done", "准备上周周报", tasks.GTDDone)
+	add(b, "chat-done", "更新使用指南", tasks.GTDDone)
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("准备上周周报") || tt.HasText("更新使用指南") || !tt.HasText("已完成") || !tt.HasText("核对发布清单") || !tt.HasText("整理反馈") {
+		t.Fatal(tt.Texts())
+	}
+	boardClick(t, tt, "GTD 分组：下一步")
+	tt.Frame()
+	if tt.HasText("核对发布清单") || tt.HasText("整理反馈") {
+		t.Fatal("group did not collapse across workspaces")
+	}
+	s.mu.Lock()
+	s.openTask(a, "chat-top")
+	s.stepTask(1)
+	if s.page != pageWS+"two" || b.current != "chat-build" {
+		t.Error("navigation entered hidden group")
+	}
+	s.mu.Unlock()
+	boardClick(t, tt, "GTD 分组：已完成")
+	tt.Frame()
+	if !tt.HasText("准备上周周报") || !tt.HasText("更新使用指南") {
+		t.Fatal(tt.Texts())
+	}
+	boardClick(t, tt, "个人会话")
+	tt.Frame()
+	if !tt.HasText("准备上周周报") || tt.HasText("更新使用指南") {
+		t.Fatal("scope filter ignored")
 	}
 }

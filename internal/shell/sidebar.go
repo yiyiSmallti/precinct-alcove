@@ -281,7 +281,7 @@ func sidebarChoice(c *ui.Context, pal *palette, name, label, tip string, selecte
 	return b.Clicked() && !selected
 }
 
-// Time mode preserves each project's fold state. GTD is a single list
+// Time mode preserves each project's fold state. GTD groups sessions by status
 // across all workspaces visible on the selected device.
 func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
@@ -297,8 +297,14 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		if len(list) == 0 {
 			ui.Text(c, "还没有会话").FontSize(12).TextColor(pal.subtle).Padding(4, 8)
 		}
-		for _, row := range list {
-			s.taskRow(c, pal, row)
+		for len(list) > 0 {
+			group := list[0].gtdGroup()
+			n := 1
+			for n < len(list) && list[n].gtdGroup() == group {
+				n++
+			}
+			s.gtdSection(c, pal, group, list[:n])
+			list = list[n:]
 		}
 		return
 	}
@@ -338,7 +344,7 @@ func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
 			gtd       bool
 		}{
 			{"时间", "按项目分组，置顶优先，其余按创建时间从新到旧排列", false},
-			{"GTD", "置顶和待处理优先，右键可设置 GTD 状态", true},
+			{"GTD", "跨工作区按状态分组，点击组名展开或收起，右键会话可设置 GTD 状态", true},
 		} {
 			if sidebarChoice(c, pal, opt.name, opt.name+" 排序", opt.tip, s.settings.SidebarGTD == opt.gtd) {
 				s.settings.SidebarGTD = opt.gtd
@@ -376,7 +382,11 @@ func (s *Shell) gtdSessions() []sidebarSession {
 		}
 		v := s.view(w.ID)
 		for _, tk := range v.tasks {
-			rows = append(rows, s.sidebarSession(v, tk))
+			row := s.sidebarSession(v, tk)
+			if row.status.mark == markRest && row.status.word == "" && !s.isRemote() && s.App.TaskQueued(w.ID, tk.meta.ID) {
+				row.status.word = wordQueued
+			}
+			rows = append(rows, row)
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -396,24 +406,6 @@ func (s *Shell) gtdSessions() []sidebarSession {
 		return a.v.ws.ID < b.v.ws.ID
 	})
 	return rows
-}
-
-func gtdRank(st taskStatus) int {
-	switch st.mark {
-	case markWait:
-		return 0
-	case markFail:
-		return 1
-	case markStop, markRest:
-		if st.word == wordWaitRuntime || st.word == wordQueued {
-			return 3
-		}
-		return 2
-	case markRun:
-		return 3
-	default:
-		return 4
-	}
 }
 
 // sideTaskIndent is how far a project's tasks sit in from its head, so
@@ -494,7 +486,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 	v, tk := row.v, row.tk
 	indent := float32(sideTaskIndent)
 	if s.settings.SidebarGTD {
-		indent = 8
+		indent = 24
 	}
 	id := tk.meta.ID
 	if !s.renameOnBoard && s.renamingWS == v.ws.ID && s.renamingID == id {
@@ -522,7 +514,9 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
-		gtdTag(c, pal, tk)
+		if !s.settings.SidebarGTD || tk.meta.Pinned || row.status.mark == markWait || row.status.mark == markFail {
+			gtdTag(c, pal, tk)
+		}
 		switch m := row.status.mark; {
 		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
 			stateMark(c, pal, m)
@@ -904,6 +898,7 @@ func when(t time.Time) string {
 // sidebarState is the sidebar's own state kept on Shell, and the inline
 // rename a task row of 任务 carries.
 type sidebarState struct {
+	gtdToggled    [gtdGroupCount]bool // toggled from each group’s default visibility
 	foldersOpen   bool
 	teamFolder    *teamFolderChoice
 	addedFolder   string

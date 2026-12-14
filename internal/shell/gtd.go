@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -50,24 +51,35 @@ func gtdTag(c *ui.Context, pal *palette, tk *taskView) {
 // Pinning is applied first. Approvals and failures still surface even
 // if the user deferred a session before its executor needed attention.
 func (row sidebarSession) priority() int {
-	rank := gtdRank(row.status)
-	if rank < 2 {
-		return rank
+	switch row.status.mark {
+	case markWait:
+		return gtdAttention
+	case markFail:
+		return gtdError
+	case markRun:
+		return gtdRunning
 	}
+	if row.status.word == wordWaitRuntime || row.status.word == wordQueued {
+		return gtdWaiting
+	}
+	// A live turn temporarily supersedes the plan without modifying it.
 	switch row.tk.meta.GTD {
 	case tasks.GTDNext:
-		return 2
+		return gtdNext
 	case tasks.GTDWaiting:
-		return 5
+		return gtdWaiting
 	case tasks.GTDLater:
-		return 6
+		return gtdLater
 	case tasks.GTDDone:
-		return 7
+		return gtdDone
 	}
-	if row.status.mark == markDone {
-		return 7
+	if row.status.mark == markDone && row.tk.term == nil {
+		return gtdDone
 	}
-	return rank + 1
+	if row.status.mark == markRest && row.tk.term == nil && row.status.word == "" {
+		return gtdNext
+	}
+	return gtdReady
 }
 
 func (s *Shell) setGTD(v *wsView, tk *taskView, status tasks.GTDStatus) {
@@ -102,4 +114,68 @@ func (s *Shell) setGTD(v *wsView, tk *taskView, status tasks.GTDStatus) {
 	s.saves.background(ws+"\x00"+id+"\x00gtd", s.saves.next(), func() {
 		finish(s.App.Tasks.SetGTD(ws, id, status))
 	})
+}
+
+const (
+	gtdAttention = iota
+	gtdError
+	gtdNext
+	gtdReady
+	gtdRunning
+	gtdWaiting
+	gtdLater
+	gtdDone
+	gtdPinned
+	gtdGroupCount
+)
+
+var gtdTitles = [gtdGroupCount]string{
+	gtdPinned: "置顶", gtdAttention: "待处理", gtdError: "出错", gtdNext: "下一步", gtdReady: "可继续",
+	gtdRunning: "进行中", gtdWaiting: "等待中", gtdLater: "以后再做", gtdDone: "已完成",
+}
+
+func (row sidebarSession) gtdGroup() int {
+	if row.tk.meta.Pinned {
+		return gtdPinned
+	}
+	return row.priority()
+}
+
+func (s *Shell) gtdCollapsed(group int) bool {
+	return (group == gtdDone) != s.gtdToggled[group]
+}
+
+func (s *Shell) gtdSection(c *ui.Context, pal *palette, group int, rows []sidebarSession) {
+	title := gtdTitles[group]
+	folded := s.gtdCollapsed(group)
+	head := ui.Row(c).Key("gtd:"+title).Height(26).Margin(4, 0, 0, 0).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("GTD 分组：" + title)
+	if head.Hovered() {
+		head.Background(pal.hover)
+	}
+	head.Children(func() {
+		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
+		if folded {
+			arrow.Rotate(-90)
+		}
+		color := c.Theme().TextMuted
+		switch group {
+		case gtdAttention, gtdError:
+			color = c.Theme().Danger
+		case gtdNext:
+			color = c.Theme().Accent
+		case gtdDone:
+			color = pal.done
+		}
+		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(color)
+		ui.Text(c, strconv.Itoa(len(rows))).FontSize(11.5).TextColor(pal.subtle)
+	})
+	if head.Clicked() {
+		s.gtdToggled[group] = !s.gtdToggled[group]
+		folded = !folded
+	}
+	if !folded {
+		for _, row := range rows {
+			s.taskRow(c, pal, row)
+		}
+	}
 }
