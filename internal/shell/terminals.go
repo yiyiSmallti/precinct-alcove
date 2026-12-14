@@ -124,8 +124,9 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
-	term *vterm.Terminal // the running program; nil once it ended
-	hist *vterm.Terminal // the scrollback of a session that ended
+	options termsess.Options
+	term    *vterm.Terminal // the running program; nil once it ended
+	hist    *vterm.Terminal // the scrollback of a session that ended
 	// exitHistory is the scrollback taken when the program last ended, the
 	// same history.vt gets: remote controllers read it while the save is
 	// still under way.
@@ -389,6 +390,9 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 // window shows, sends it the first message once the program runs, and
 // shows it when the host's state comes back.
 func (s *Shell) startHostTerminal(v *wsView, program, first string) {
+	s.startHostWithOptions(v, program, first, termsess.Options{})
+}
+func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options) {
 	wsID, hostID := v.ws.ID, s.hostID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -398,7 +402,7 @@ func (s *Shell) startHostTerminal(v *wsView, program, first string) {
 			SessionID string `json:"sessionId"`
 		}
 		if err == nil {
-			err = rc.Call(ctx, mesh.MethodTerminalStart, mesh.TerminalStartRequest{WorkspaceID: wsID, Program: program}, &started)
+			err = rc.Call(ctx, mesh.MethodTerminalStart, mesh.TerminalStartRequest{Options: options, WorkspaceID: wsID, Program: program}, &started)
 		}
 		// The host holds the message until the program is up.
 		if err == nil && strings.TrimSpace(first) != "" {
@@ -425,7 +429,7 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 	if s.isRemote() && s.showsHost() && !worktree {
 		// This computer's resident host runs it (ADR 0017 第 2 期): it lives
 		// on when the window closes.
-		s.startHostTerminal(v, program, first)
+		s.startHostWithOptions(v, program, first, v.cliOptions(program, first))
 		return nil
 	}
 	if s.isRemote() {
@@ -462,6 +466,9 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 	}
 	tk := s.addTask(v, meta)
 	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id)}, patches: map[string]string{}}
+	if from == "" {
+		tk.term.options = v.cliOptions(program, first)
+	}
 	tk.term.conv = termsess.NewConversation(program)
 	v.current = id
 	s.focus(v.ws.ID)
@@ -606,7 +613,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if err != nil {
 		node, hookFile = "", ""
 	}
-	l := termsess.Launch{Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
 	if meta.Program == termsess.Agy {

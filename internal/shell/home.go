@@ -89,7 +89,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 							s.waitingHere(c, pal, v)
 						})
 						s.homeLayerCompactCard(c, pal, v)
-						if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
+						if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal && !strings.HasPrefix(v.draftRuntime, draftTerminal) {
 							s.credentialHint(c, pal)
 						}
 						if v.err != "" {

@@ -141,7 +141,7 @@ func NewHostTerminals(a *App) *HostTerminals {
 // Start opens a terminal session running program (claude, codex, shell) in
 // workspace wsID and returns its id.
 func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string, error) {
-	return h.launch(ctx, wsID, program, nil)
+	return h.launch(ctx, wsID, program, nil, termsess.Options{})
 }
 
 // Resume opens again a session whose program ended, or that a stop of the
@@ -189,7 +189,7 @@ func (h *HostTerminals) Resume(ctx context.Context, wsID, sessionID string) erro
 	if !ok || meta.Terminal == nil {
 		return errors.New("找不到终端会话")
 	}
-	_, err := h.launch(ctx, wsID, meta.Terminal.Program, &meta)
+	_, err := h.launch(ctx, wsID, meta.Terminal.Program, &meta, termsess.Options{})
 	return err
 }
 
@@ -225,7 +225,7 @@ func (h *HostTerminals) Recover() {
 var errHostClosing = errors.New("宿主正在关闭")
 
 // launch starts program for a new task (meta nil) or for meta again.
-func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *tasks.Task) (string, error) {
+func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *tasks.Task, options termsess.Options) (string, error) {
 	h.mu.Lock()
 	if h.closing {
 		h.mu.Unlock()
@@ -310,7 +310,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	}
 	node, hookFile, _ := h.a.TerminalHook()
 	t.codexHooks = program == termsess.Codex && hookFile != ""
-	l := termsess.Launch{Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Options: options, Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.Terminal.AgentSession,
 		Resume:       resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
