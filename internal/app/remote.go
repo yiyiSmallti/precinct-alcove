@@ -156,6 +156,7 @@ func (b *remoteBroker) approve(ctx context.Context, runtimeID string, req alrt.A
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
 	}
+	b.a.alert("有操作等你审批")
 
 	if b.local == nil {
 		select {
@@ -222,6 +223,7 @@ func (b *remoteBroker) AnswerQuestions(ctx context.Context, runtimeID string, re
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
 	}
+	b.a.alert("有问题等你回复")
 
 	if b.local == nil {
 		select {
@@ -341,6 +343,7 @@ func (a *App) TrackExternalApproval(wsID, runtimeID string, req alrt.ApprovalReq
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
 	}
+	b.a.alert("有操作等你审批")
 	var once sync.Once
 	var won RemoteApprovalAnswer
 	var remoteWon bool
@@ -384,6 +387,7 @@ func (a *App) TrackExternalQuestion(wsID, runtimeID string, req alrt.QuestionReq
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
 	}
+	b.a.alert("有问题等你回复")
 	var once sync.Once
 	var won []alrt.Answer
 	var remoteWon bool
@@ -505,6 +509,8 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		Cards:             a.localCards(),
 		PanelTasks:        a.remotePanelTasks(),
 		TerminalSessions:  termSessions,
+		PushAvailable:     role != mesh.RoleReadOnly && pushEndpoint() != "",
+		TaskAlerts:        a.RecentAlerts(),
 		CapturedAt:        time.Now().UTC(),
 	}, nil
 }
@@ -518,6 +524,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		return out, err
 	}
 	switch method {
+	case mesh.MethodPushRegister:
+		return a.registerPush(peer, params)
 	case mesh.MethodSnapshot:
 		snap, err := a.BuildSnapshot(peer.Role)
 		if err == nil && snap != nil {

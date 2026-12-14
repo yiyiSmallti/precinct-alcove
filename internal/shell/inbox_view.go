@@ -500,7 +500,37 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
 		s.boardTabs(c, pal)
 		ui.Spacer(c)
+		label := "最近通知"
+		if s.alertHistory {
+			label = "返回待处理"
+		}
+		if smallButton(c, btnSecondary, label).Clicked() {
+			s.alertHistory = !s.alertHistory
+		}
 	})
+	if s.alertHistory {
+		alerts := s.remote.alerts
+		if s.remote.activeID == "" {
+			alerts = nil
+			if s.App != nil {
+				alerts = s.App.RecentAlerts()
+			}
+		}
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Gap(12).Padding(16).Children(func() {
+				if len(alerts) == 0 {
+					ui.Text(c, "还没有通知").TextColor(t.TextMuted)
+				}
+				for _, item := range alerts {
+					ui.Row(c).Gap(12).Children(func() {
+						ui.Text(c, time.UnixMilli(item.At).Format("01-02 15:04")).FontSize(12).TextColor(t.TextMuted)
+						ui.Text(c, item.Message).FontSize(14).Grow(1)
+					})
+				}
+			})
+		})
+		return
+	}
 	if len(items) == 0 {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icCheck, pal.done, "没有要你处理的事", "审批、提问和失败的运行都会到这里。", nil)

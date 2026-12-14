@@ -2,6 +2,7 @@ import AlcoveKit
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 /// The phone's state: its identity, the desktops it trusts, and the one
 /// session it keeps with the desktop it is looking at. Everything shown is
@@ -15,6 +16,9 @@ final class AppModel {
         /// Will retry by itself unless `rejected`.
         case offline(String, rejected: Bool)
     }
+
+    var taskAlert: String?
+    private var alertTimer: Task<Void, Never>?
 
     private(set) var identity: DeviceIdentity?
     private(set) var desktops: [TrustedDesktop] = []
@@ -52,6 +56,62 @@ final class AppModel {
     private(set) var joining: String?
 
     private var session: RemoteSession?
+    private(set) var pushEnabled = false
+    private(set) var pushBusy = false
+    private(set) var pushStatus = ""
+    private var pushRequested = false
+    private var pushKey: String { "pushEnabled." + (activeID ?? "") }
+
+    func changePush(_ enable: Bool) async {
+        guard let s = session, !pushBusy else { return }
+        pushBusy = true
+        pushStatus = ""
+        do {
+            if enable {
+                let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+                guard s === session else { return }
+                guard allowed else {
+                    pushStatus = "请在系统设置中允许 AlcoveGO 发送通知。"
+                    pushBusy = false
+                    return
+                }
+                pushRequested = true
+                UIApplication.shared.registerForRemoteNotifications()
+            } else {
+                pushRequested = false
+                try await s.registerPush(token: "")
+                guard s === session else { return }
+                defaults.removeObject(forKey: pushKey)
+                pushEnabled = false
+                pushBusy = false
+            }
+        } catch {
+            guard s === session else { return }
+            pushBusy = false
+            pushStatus = "未能更新推送设置，请检查电脑连接。"
+        }
+    }
+
+    func receivedPushToken(_ token: String?) {
+        guard pushRequested, let s = session else { return }
+        guard let token else {
+            pushStatus = "无法注册 Apple 推送，请检查网络和应用签名。"
+            pushBusy = false
+            return
+        }
+        Task {
+            do {
+                try await s.registerPush(token: token)
+                guard s === session, pushRequested else { return }
+                pushEnabled = true
+                defaults.set(true, forKey: pushKey)
+            } catch {
+                guard s === session else { return }
+                pushStatus = "电脑未能登记推送，请检查推送服务配置。"
+            }
+            pushBusy = false
+        }
+    }
     private var transcripts: [String: TaskTranscript] = [:]
     private(set) var terminalInfos: [String: TerminalSessionInfo] = [:]
     private var terminalInfoClock = 0
@@ -198,6 +258,7 @@ final class AppModel {
     /// Forgets a desktop on this phone. The desktop keeps trusting the phone
     /// until it is revoked there.
     func forget(_ id: String) {
+        defaults.removeObject(forKey: "pushEnabled." + id)
         desktops.removeAll { $0.id == id }
         saveDesktops()
         if desktops.isEmpty { onboarding = true }
@@ -257,6 +318,12 @@ final class AppModel {
     /// Drops the session; the next connect starts a new generation so late
     /// callbacks of the old one are ignored.
     func disconnect() {
+        pushRequested = false
+        pushBusy = false
+        pushStatus = ""
+        pushEnabled = false
+        alertTimer?.cancel()
+        taskAlert = nil
         generation += 1
         retry?.cancel()
         retry = nil
@@ -317,6 +384,11 @@ final class AppModel {
 
     private func attach(_ s: RemoteSession, desk: TrustedDesktop, generation gen: Int) {
         session = s
+        pushEnabled = defaults.bool(forKey: pushKey)
+        if pushEnabled {
+            pushRequested = true
+            UIApplication.shared.registerForRemoteNotifications()
+        }
         link = .online(s.transport)
         retryDelay = 1
         s.onNotification { [weak self] n in
@@ -442,8 +514,13 @@ final class AppModel {
         guard let s = session else { return }
         let mark = statuses.mark, asked = pending.mark, termMark = terminalInfoClock
         do {
-            let snap = try await s.snapshot()
+            let previous = snapshot?.taskAlerts.first?.id
+            var snap = try await s.snapshot()
             guard s === session else { return }
+            // Preserve alerts delivered while this snapshot was in flight.
+            let arrivals = (snapshot?.taskAlerts ?? []).prefix { $0.id != previous }
+            let ids = Set(snap.taskAlerts.map(\.id))
+            snap.taskAlerts = Array((arrivals.filter { !ids.contains($0.id) } + snap.taskAlerts).prefix(50))
             snapshot = snap
             // Hole punching follows the desktop's switch, which comes with
             // every snapshot.
@@ -612,6 +689,18 @@ final class AppModel {
             pending.resolved(id)
         case .questionNew(let q):
             if pending.opened(q) { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+        case .taskAlert(let alert):
+            guard snapshot?.taskAlerts.contains(where: { $0.id == alert.id }) != true else { return }
+            snapshot?.taskAlerts.insert(alert, at: 0)
+            if (snapshot?.taskAlerts.count ?? 0) > 50 { snapshot?.taskAlerts.removeLast() }
+            let message = String(alert.message.prefix(100))
+            alertTimer?.cancel()
+            taskAlert = message
+            UIAccessibility.post(notification: .announcement, argument: message)
+            alertTimer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(7))
+                if !Task.isCancelled { self?.taskAlert = nil }
+            }
         case .stateChanged:
             scheduleRefresh()
         case .terminalUpdate(let u):

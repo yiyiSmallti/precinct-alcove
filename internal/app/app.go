@@ -288,6 +288,7 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
+	alerts       taskAlerts
 	deviceRelays sync.Map // channel -> context.CancelFunc
 	Layout       paths.Layout
 	Identity     *identity.Identity
@@ -448,6 +449,7 @@ func New(cfg Config) (*App, error) {
 		a.exportEvent(id, e)
 		a.botLiveEvent(id, e)
 		a.broadcastEvent(id, e)
+		a.alertEvent(id, e)
 		if a.OnEvent != nil {
 			a.OnEvent(id, e)
 		}
@@ -1190,9 +1192,11 @@ func (a *App) pluginInstalled(name string) bool {
 }
 
 type lifecycle struct {
-	key    alrt.Key
-	ws     sidecar.Workspace
-	closed bool
+	started  time.Time
+	alertSeq map[string]int64
+	key      alrt.Key
+	ws       sidecar.Workspace
+	closed   bool
 }
 
 // opened sends opened the first time a runtime is seen. A runtime that
@@ -1207,7 +1211,7 @@ func (a *App) opened(p *alrt.Process, k alrt.Key, ws sidecar.Workspace) {
 	if a.life[p.ID] != nil {
 		return
 	}
-	l := &lifecycle{key: k, ws: ws}
+	l := &lifecycle{started: p.Started, key: k, ws: ws}
 	a.life[p.ID] = l
 	a.Sidecars.WorkspaceEvent(context.Background(), "opened", ws)
 	select {
@@ -1223,6 +1227,7 @@ func (a *App) closeLocked(l *lifecycle) {
 		return
 	}
 	l.closed = true
+	l.alertSeq = nil
 	a.Sidecars.WorkspaceEvent(context.Background(), "closed", l.ws)
 }
 

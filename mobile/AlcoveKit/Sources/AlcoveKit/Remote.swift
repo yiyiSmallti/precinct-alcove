@@ -212,6 +212,11 @@ public final class RemoteSession: @unchecked Sendable {
 
     // MARK: alcove-remote/1 calls
 
+    public func registerPush(token: String) async throws {
+        struct Registration: Encodable { var token: String }
+        _ = try await rpc.call("remote.push.register", Registration(token: token), as: RPCConnection.Empty.self)
+    }
+
     public func snapshot() async throws -> RemoteSnapshot {
         try await rpc.call(RemoteMethod.snapshot, Optional<RPCConnection.Empty>.none, as: RemoteSnapshot.self)
     }
