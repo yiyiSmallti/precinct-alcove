@@ -119,6 +119,16 @@ jobs:
             -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$plist" \
             -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Verify production push entitlement in the signed IPA
+        if: github.event_name == 'workflow_dispatch' && vars.ALCOVE_APNS_ENABLED == 'true'
+        run: |
+          set -euo pipefail
+          ipa=( "$RUNNER_TEMP/export/"*.ipa )
+          ditto -x -k "${ipa[0]}" "$RUNNER_TEMP/signed"
+          app=( "$RUNNER_TEMP/signed/Payload/"*.app )
+          codesign -d --entitlements :- "${app[0]}" > "$RUNNER_TEMP/signed.plist"
+          test "$(plutil -extract aps-environment raw "$RUNNER_TEMP/signed.plist")" = production
+          test "$(plutil -extract application-identifier raw "$RUNNER_TEMP/signed.plist")" = "$TEAM_ID.$BUNDLE_ID"
       - name: Send it to the testers
         if: github.event_name == 'push'
         env:
