@@ -233,3 +233,40 @@ func TestInboxAnswersInPlace(t *testing.T) {
 		t.Fatalf("the answered approval is still listed; texts: %v", tt.Texts())
 	}
 }
+
+func TestBotStripWheel(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	s.mu.Lock()
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return len(s.bots.contacts) > 1 && !s.bots.loading })
+	s.mu.Lock()
+	ct := s.otherContacts()[0]
+	for _, id := range "ABCDEFGHIJKLM" {
+		ct.ID, ct.Name = "fixture"+string(id), "AAA"+string(id)
+		s.bots.contacts = append(s.bots.contacts, ct)
+	}
+	s.mu.Unlock()
+	tt.Frame()
+	r, ok := tt.Find("AAAB")
+	if !ok {
+		t.Fatal("missing second bot")
+	}
+	x, y := r.X+15, r.Y+15
+	tt.Move(x, y)
+	tt.Frame()
+	if got, _ := tt.Find("AAAB"); got != r {
+		t.Fatalf("hover changed bounds %v -> %v", r, got)
+	}
+	tt.Wheel(x, y, 0, 20)
+	tt.Frame()
+	if got, _ := tt.Find("AAAB"); got.X != r.X-20 {
+		t.Fatalf("wheel %v -> %v, scroll %+v", r, got, s.bots.strip)
+	}
+	tt.Scroll(x, y, -20, 0)
+	tt.Frame()
+	if got, _ := tt.Find("AAAB"); got.X != r.X {
+		t.Fatalf("horizontal scroll %v -> %v", r, got)
+	}
+}

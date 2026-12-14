@@ -33,6 +33,7 @@ func botPage(home, id string) string { return pageBot + home + "/" + id }
 
 // botsState is the window's copy of the contacts and the open conversation.
 type botsState struct {
+	strip    ui.ScrollState
 	contacts []app.Contact
 	// board is the bots' cards, for the 任务 page.
 	board []app.BoardItem
