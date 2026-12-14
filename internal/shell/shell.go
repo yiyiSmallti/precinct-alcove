@@ -99,7 +99,6 @@ type Shell struct {
 	waitingState
 	browserTabsState
 	cloisterMember cloisterMembership
-	winState
 	previewViewsState
 	terminalsLife
 	termWatchState
