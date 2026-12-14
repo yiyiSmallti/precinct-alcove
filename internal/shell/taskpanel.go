@@ -200,6 +200,7 @@ type panelBuiltinRow struct {
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	rows := s.taskRows()
+	other := markBoardPending(rows, s.inboxEntries())
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
@@ -211,7 +212,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			s.createWorkspace()
 		}
 	})
-	if len(rows) == 0 && !s.taskFiltersActive() {
+	if len(rows) == 0 && len(other) == 0 && !s.taskFiltersActive() {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "从右上角开始，或点项目旁的加号。", nil)
 		})
@@ -233,6 +234,9 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		}
 		submitted = field.Submitted()
 	})
+	if s.taskFiltersActive() {
+		other = nil
+	}
 	visible := s.filterTaskRows(rows)
 	if submitted && strings.TrimSpace(s.boardSearch) != "" && len(visible) == 1 {
 		if r := visible[0]; r.open != nil {
@@ -248,7 +252,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		listW -= previewW
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, other, listW) })
 		if preview {
 			ui.Column(c).Key("task-preview").Width(previewW).Shrink(0).MinHeight(0).Background(pal.content).
 				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })

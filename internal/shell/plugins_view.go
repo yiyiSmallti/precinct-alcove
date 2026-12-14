@@ -155,6 +155,21 @@ func (s *Shell) installMarket() {
 	}()
 }
 
+// Use the same actionable update cards as the market, even before the
+// plugins page has been opened. Install-only and incompatible cards do not count.
+func (s *Shell) pluginUpdatesAvailable() bool {
+	ct, ok := s.contribs[marketPlugin+"#market"]
+	if !ok || ct.Type != "settings_page" {
+		return false
+	}
+	for _, sec := range s.pluginForm(marketPlugin, ct).page.Sections {
+		if sec.Display == "card" && marketButton(sec, "更新") {
+			return true
+		}
+	}
+	return false
+}
+
 // pluginsPageView is the unified 插件 page: installed plugins (status, open,
 // restart, uninstall), available/updatable plugins from the market plugin,
 // file install, and the market's index source settings.

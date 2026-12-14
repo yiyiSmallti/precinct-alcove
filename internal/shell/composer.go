@@ -34,13 +34,14 @@ const cardGutter float32 = 32
 // control keeps enough of itself to be found, and its words only while there
 // is room for them.
 type composerFit struct {
-	executor   bool    // the executor's name beside its mark; else its mark alone
-	permission bool    // the tier's name in its chip; else its sign alone
-	effort     bool    // the effort's name beside its meter
-	percent    bool    // the context's share beside its ring
-	modelName  float32 // the widest the model's name gets; 0 is its mark alone
-	nameMax    float32 // the widest a chip's words get; 0 is their own length
-	chevron    bool    // the ▾ on a chip; else the chip is its sign alone
+	workspaceWidth float32 // zero shows just the workspace icon
+	executor       bool    // the executor's name beside its mark; else its mark alone
+	permission     bool    // the tier's name in its chip; else its sign alone
+	effort         bool    // the effort's name beside its meter
+	percent        bool    // the context's share beside its ring
+	modelName      float32 // the widest the model's name gets; 0 is its mark alone
+	nameMax        float32 // the widest a chip's words get; 0 is their own length
+	chevron        bool    // the ▾ on a chip; else the chip is its sign alone
 }
 
 // composerFits is the foot by the card's own width, widest first: all of it at
@@ -85,6 +86,7 @@ func composerFitAt(w float32) composerFit {
 // them, and what stands left (how they go) and right (what runs them) of its
 // foot.
 type composerSpec struct {
+	workspace   bool // new task only
 	input       *string
 	draft       string // what the box edits: a task, the page's draft, a bot's chat
 	placeholder string
@@ -172,6 +174,20 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// control has.
 	cardW := composerCardW(c, box)
 	fit := composerFitAt(cardW)
+	if sp.workspace {
+		// Leave room for the workspace choice before sizing the model and
+		// executor. Narrow cards retain an icon with the full name on hover.
+		var label float32
+		if cardW >= 580 {
+			label = min(96, cardW-520)
+		}
+		reserve := float32(32)
+		if label > 0 {
+			reserve += label + 20
+		}
+		fit = composerFitAt(cardW - reserve)
+		fit.workspaceWidth = label
+	}
 	box.Children(func() {
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's

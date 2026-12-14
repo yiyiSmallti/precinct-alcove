@@ -27,6 +27,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.undoToast(c, pal)
 		s.planDialog(c, pal)
 		s.paletteView(c, pal)
+		s.teamFolderDialog(c, pal)
 	})
 }
 
