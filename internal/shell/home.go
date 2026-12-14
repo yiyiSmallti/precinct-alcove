@@ -140,7 +140,17 @@ func (s *Shell) recentStarts(ws string, now time.Time) []string {
 	}
 	var top []recent
 	cutoff := now.AddDate(0, 0, -30)
+	v := s.views[ws]
 	for _, task := range s.index[ws] {
+		if v != nil {
+			if tk := v.tasks[task.ID]; tk != nil {
+				task = tk.meta
+				row := s.sidebarSession(v, tk)
+				if row.priority() == gtdDone || (s.settings.SidebarGTD && s.gtdCollapsed(row.gtdGroup())) {
+					continue
+				}
+			}
+		}
 		if task.Source != "" || task.HandedTo != "" || task.GTD == tasks.GTDDone || task.UpdatedAt.Before(cutoff) {
 			continue
 		}
