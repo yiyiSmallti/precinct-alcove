@@ -753,6 +753,7 @@ func (s *Shell) syncIndexMeta(wsID string, meta tasks.Task) {
 	for i := range list {
 		if list[i].ID == meta.ID {
 			list[i].Title = meta.Title
+			list[i].GTD = meta.GTD
 			list[i].Pinned = meta.Pinned
 			list[i].Unread = meta.Unread
 			return

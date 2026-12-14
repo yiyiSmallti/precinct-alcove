@@ -51,6 +51,7 @@ type Task struct {
 	// the same folder or worktree. HandedFrom is the other way round.
 	HandedTo   string    `json:"handedTo,omitempty"`
 	HandedFrom string    `json:"handedFrom,omitempty"`
+	GTD        GTDStatus `json:"gtd,omitempty"`
 	Pinned     bool      `json:"pinned,omitempty"`
 	Unread     bool      `json:"unread,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -308,6 +309,8 @@ func (s *Store) Put(ws string, t Task) error {
 		all := f.Workspaces[ws]
 		for i := range all {
 			if all[i].ID == t.ID {
+				// Runtime updates can carry an older copy of the user’s GTD choice.
+				t.GTD = all[i].GTD
 				if t.Worktree == nil {
 					t.Worktree = all[i].Worktree
 				}

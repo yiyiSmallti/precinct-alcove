@@ -711,6 +711,18 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			RuntimeID:   proc.ID,
 		}, nil
 
+	case mesh.MethodTaskGTD:
+		if peer.Role != mesh.RoleFull {
+			return nil, errors.New("需要设备控制权限")
+		}
+		var req mesh.TaskGTDRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.Tasks.SetGTD(req.WorkspaceID, req.TaskID, req.Status); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
 	case mesh.MethodTaskCancel:
 		var req mesh.TaskCancelRequest
 		if err := json.Unmarshal(params, &req); err != nil {

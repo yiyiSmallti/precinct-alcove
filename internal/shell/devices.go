@@ -68,10 +68,11 @@ type remoteState struct {
 	savedQueues map[string]map[string][]queuedMsg
 
 	// Inline form to create a workspace on the remote machine.
-	newWSOpen bool
-	newWSName string
-	newWSDir  string
-	newWSErr  string
+	newWSOpen  bool
+	newWSFocus bool
+	newWSName  string
+	newWSDir   string
+	newWSErr   string
 
 	// Pending focus after creating a workspace and starting a host terminal.
 	pendingFocusWS      string
@@ -1010,7 +1011,9 @@ func (s *Shell) reattachHost() {
 	}
 }
 
-func (s *Shell) refreshActiveRemote() {
+func (s *Shell) refreshActiveRemote() { s.refreshRemoteAndFocus("") }
+
+func (s *Shell) refreshRemoteAndFocus(id string) {
 	rc := s.remote.activeClient
 	if rc == nil {
 		return
@@ -1028,6 +1031,9 @@ func (s *Shell) refreshActiveRemote() {
 			// must not be undone with the dead client.
 			if s.remote.activeID == rc.DeviceID && s.remote.activeClient == rc && clientAlive(rc) {
 				s.applyRemoteSnapshotLocked(rc, &snap)
+				if id != "" {
+					s.openPersonalWorkspace(id)
+				}
 			}
 		})
 	}()
@@ -1189,7 +1195,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 	}()
 }
 
-func (s *Shell) remoteCreateWorkspace(name, dir string) {
+func (s *Shell) remoteCreateWorkspace(name, dir string, focus bool) {
 	rc := s.remote.activeClient
 	if rc == nil {
 		return
@@ -1200,6 +1206,14 @@ func (s *Shell) remoteCreateWorkspace(name, dir string) {
 		var w workspace.Workspace
 		err := rc.Call(ctx, mesh.MethodWorkspaceCreate, mesh.WorkspaceCreateRequest{Name: name, Dir: dir}, &w)
 		s.post(func() {
+			if s.remote.activeClient != rc {
+				return
+			}
+			if err != nil && !s.remote.newWSOpen {
+				s.notice = "无法添加工作区：" + describe(err)
+				return
+			}
+
 			if err != nil {
 				s.remote.newWSErr = describe(err)
 				return
@@ -1208,9 +1222,20 @@ func (s *Shell) remoteCreateWorkspace(name, dir string) {
 			s.remote.newWSName = ""
 			s.remote.newWSDir = ""
 			s.remote.newWSErr = ""
-			s.refreshActiveRemote()
+			if focus {
+				s.refreshRemoteAndFocus(w.ID)
+			} else {
+				s.refreshActiveRemote()
+			}
 		})
 	}()
+}
+
+func (s *Shell) activeDeviceLabel() string {
+	if s.isRemote() && s.remote.activeName != "" {
+		return s.remote.activeName
+	}
+	return s.localDeviceName()
 }
 
 // deviceSwitcher renders the compact device selector at the foot of the
@@ -1218,21 +1243,15 @@ func (s *Shell) remoteCreateWorkspace(name, dir string) {
 // remote Alcove; deviceMenu, drawn above it, lists them.
 func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	currentName := s.localDeviceName()
+	currentName := s.activeDeviceLabel()
 	statusColor := pal.running
 	subtitle := "本机"
-	if s.isRemote() {
-		currentName = s.remote.activeName
+	if s.isRemote() && !s.showsHost() {
 		statusColor = t.Accent
 		subtitle = "远程 · E2EE · " + transportLabel(s.remote.activeTransport)
 	}
 
-	b := ui.Row(c).Key("device-switcher").Height(38).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
-	if s.isRemote() {
-		b.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35))
-	} else {
-		b.Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
-	}
+	b := ui.Row(c).Key("device-switcher").Grow(1).MinWidth(0).Height(36).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
 	if b.Hovered() {
 		b.Background(pal.hover)
 	}
@@ -1268,32 +1287,40 @@ func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
 		return
 	}
 	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Padding(4).Gap(2)).Children(func() {
-		if listRow(c, pal, "dev:local", "本机", !s.isRemote(), func() {
-			ui.Box(c).Size(7, 7).Radius(4).Background(pal.running).Shrink(0)
-			ui.Text(c, s.localDeviceName()+"（本机）").FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-		}) {
-			s.switchToDeviceLocked("")
-		}
-		for _, ps := range s.remote.peers {
-			p := ps.Peer
-			if p.ControllerOnly {
-				continue // a phone controls this device; there is nothing to switch to
-			}
-			sel := s.remote.activeID == p.DeviceID
-			dot := pal.subtle
-			tag := "离线/按需连"
-			if ps.Connected {
-				dot = pal.running
-				tag = transportLabel(ps.Transport)
-			}
-			if listRow(c, pal, "dev:"+p.DeviceID, p.DeviceName, sel, func() {
-				ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
-				ui.Text(c, p.DeviceName).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-				tagLabel(c, pal, tag)
-			}) {
-				s.switchToDeviceLocked(p.DeviceID)
-			}
-		}
+		ui.Scroll(c).MaxHeight(196).Shrink(1).MinHeight(0).Children(func() {
+			ui.Column(c).Gap(2).Children(func() {
+				if listRow(c, pal, "dev:local", "本机", !s.isRemote() || s.showsHost(), func() {
+					ui.Box(c).Size(7, 7).Radius(4).Background(pal.running).Shrink(0)
+					ui.Text(c, s.localDeviceName()).FontSize(12.5).SingleLine().Grow(1).MinWidth(0).Ellipsis("…").Tooltip(s.localDeviceName())
+					tagLabel(c, pal, "本机")
+				}) {
+					s.switchToDeviceLocked("")
+				}
+				for _, ps := range s.remote.peers {
+					p := ps.Peer
+					if p.ControllerOnly || p.DeviceID == s.hostID {
+						continue // a phone controls this device; there is nothing to switch to
+					}
+					sel := s.remote.activeID == p.DeviceID
+					dot := pal.subtle
+					tag := "未连接"
+					if ps.Connected {
+						dot = pal.running
+						tag = transportLabel(ps.Transport)
+						if ps.Transport == mesh.TransportAlcoveRelay {
+							tag = "加密中继"
+						}
+					}
+					if listRow(c, pal, "dev:"+p.DeviceID, p.DeviceName, sel, func() {
+						ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
+						ui.Text(c, p.DeviceName).FontSize(12.5).SingleLine().Grow(1).MinWidth(0).Ellipsis("…").Tooltip(p.DeviceName)
+						tagLabel(c, pal, tag)
+					}) {
+						s.switchToDeviceLocked(p.DeviceID)
+					}
+				}
+			})
+		})
 		ui.Box(c).Height(1).Background(pal.hairline)
 		if listRow(c, pal, "dev:manage", "配对与管理设备…", false, func() {
 			ui.Icon(c, icPlus).Size(13, 13).TextColor(t.Accent)
@@ -1343,7 +1370,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 				textField(c, pal, &s.remote.newWSDir, btnS, true).Placeholder("远程设备目录路径（如 /Users/me/project）").Grow(1)
 				textField(c, pal, &s.remote.newWSName, btnS, true).Placeholder("名称（可选）").Width(140)
 				if smallButton(c, btnSecondary, "创建").Clicked() {
-					s.remoteCreateWorkspace(s.remote.newWSName, s.remote.newWSDir)
+					s.remoteCreateWorkspace(s.remote.newWSName, s.remote.newWSDir, s.remote.newWSFocus)
 				}
 				if button(c, btnSecondary, "取消").Clicked() {
 					s.remote.newWSOpen = false

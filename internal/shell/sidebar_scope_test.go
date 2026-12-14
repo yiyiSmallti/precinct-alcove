@@ -3,6 +3,8 @@ package shell
 import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"path/filepath"
 	"testing"
 )
 
@@ -50,6 +52,11 @@ func TestSidebarScope(t *testing.T) {
 	check(true, false)
 	click("组织会话")
 	check(false, true)
+	click("工作区管理")
+	if !tt.HasText("个人开发") || !tt.HasText("团队协作") || !tt.HasText("设计系统") {
+		t.Fatalf("folder list followed session filter: %v", tt.Texts())
+	}
+	click("关闭目录列表")
 	click("侧栏新任务")
 	s.mu.Lock()
 	page := s.page
@@ -57,7 +64,10 @@ func TestSidebarScope(t *testing.T) {
 	if page != pageWS+"team" {
 		t.Fatalf("wrong new task target: %q", page)
 	}
-	click("选择新任务文件夹")
+	if _, ok := tt.Find("选择新任务文件夹"); ok {
+		t.Fatal("sidebar still has a folder picker")
+	}
+	click("选择工作区")
 	click("设计系统")
 	s.mu.Lock()
 	page = s.page
@@ -91,18 +101,22 @@ func TestSidebarAddFolderOnly(t *testing.T) {
 	count := len(s.workspaces)
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("工作区管理"); err != nil {
-		t.Fatal(err)
+	boardClick(t, tt, "工作区管理")
+	if !tt.HasText("已有项目") || !tt.HasText(first.Dir) {
+		t.Fatalf("workspace directory missing: %v", tt.Texts())
 	}
+	boardClick(t, tt, "添加文件夹")
 	until(t, tt, s, func() bool { return len(s.workspaces) == count+1 && s.addedFolder != "" })
 	s.mu.Lock()
 	if s.page != pageWS+first.ID || v.current != "chat-active" {
 		t.Error("adding a folder changed the current session")
 	}
 	s.mu.Unlock()
-	if err := tt.Click("工作区管理"); err != nil {
-		t.Fatal(err)
+	boardClick(t, tt, "工作区管理")
+	if !tt.HasText("已有项目") || !tt.HasText(first.Dir) {
+		t.Fatalf("workspace directory missing: %v", tt.Texts())
 	}
+	boardClick(t, tt, "添加文件夹")
 	until(t, tt, s, func() bool { return s.notice != "" })
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -156,11 +170,89 @@ func TestNewSessionWorkspacePicker(t *testing.T) {
 	if tt.HasText("选择工作区") {
 		t.Error("existing conversation exposed the new-session picker")
 	}
-	boardClick(t, tt, "选择新任务文件夹")
-	boardClick(t, tt, "precinct-alcove")
+	boardClick(t, tt, "侧栏新任务")
+	if _, ok := tt.Find("选择工作区"); !ok {
+		t.Error("new task did not expose the composer workspace picker")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if personal.current != "" || personal.draft != "我的个人草稿" {
-		t.Error("choosing the current workspace did not reopen its draft")
+		t.Error("new task did not reopen the current draft")
+	}
+}
+
+func TestSidebarMultipleDevices(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1120, 760)
+	s.mu.Lock()
+	s.remote.peers = []mesh.PeerStatus{
+		{Peer: mesh.TrustedPeer{DeviceID: "studio", DeviceName: "Mac Studio"}, Connected: true, Transport: mesh.TransportDirect},
+		{Peer: mesh.TrustedPeer{DeviceID: "win", DeviceName: "Windows 工作站"}, Connected: true, Transport: mesh.TransportRelay},
+		{Peer: mesh.TrustedPeer{DeviceID: "book", DeviceName: "MacBook Pro"}},
+		{Peer: mesh.TrustedPeer{DeviceID: "phone", DeviceName: "手机", ControllerOnly: true}},
+	}
+	s.workspaces = []workspace.Workspace{
+		{ID: "design", Name: "设计素材", Dir: "/Users/yi/Projects/design"},
+		{ID: "notes", Name: "个人笔记", Dir: "/Users/yi/Documents/notes"},
+		{ID: "client", Name: "Alcove 客户端", Dir: "/Users/yi/Team/precinct-alcove", Owner: "cloister"},
+		{ID: "plugins", Name: "插件开发", Dir: "/Users/yi/Team/precinct-dovetail", Owner: "cloister"},
+		{ID: "web", Name: "产品网站", Dir: "/Users/yi/Team/alcove-route", Owner: "cloister"},
+	}
+	s.focus("client")
+	s.remote.switcherOpen = true
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("Mac Studio") || !tt.HasText("Windows 工作站") || !tt.HasText("未连接") || tt.HasText("手机") {
+		t.Fatalf("device menu: %v", tt.Texts())
+	}
+	s.mu.Lock()
+	s.remote.activeID = "studio"
+	s.remote.activeName = "Mac Studio"
+	s.remote.activeRole = mesh.RoleReadOnly
+	s.mu.Unlock()
+	tt.Frame()
+	boardClick(t, tt, "工作区管理")
+	if !tt.HasText("Mac Studio · 5 个目录") || !tt.HasText("个人  2") || !tt.HasText("组织  3") || tt.HasText("添加文件夹") || tt.HasText("Windows 工作站") {
+		t.Fatalf("remote directories: %v", tt.Texts())
+	}
+}
+
+func TestComposerAddPersonalFolder(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 832)
+	old, err := s.App.CreateWorkspace(t.Context(), "原工作区", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Load()
+	s.mu.Lock()
+	s.PickFolder = func() (string, error) { return dir, nil }
+	s.newTask(old.ID)
+	v := s.view(old.ID)
+	setDraft(&v.draft, "保留草稿")
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Frame()
+	boardClick(t, tt, "选择工作区")
+	oldRow, ok := tt.Find("原工作区")
+	add, addOK := tt.Find("添加个人文件夹…")
+	team, teamOK := tt.Find("选择团队本地目录…")
+	if !ok || !addOK || !teamOK || oldRow.Y >= add.Y || add.Y >= team.Y {
+		t.Fatalf("menu: %v", tt.Texts())
+	}
+	boardClick(t, tt, "添加个人文件夹…")
+	until(t, tt, s, func() bool {
+		w := s.find(s.curWS)
+		return w != nil && workspace.SamePath(w.Dir, dir) && w.OwnerName() == workspace.Personal && s.page == pageWS+w.ID
+	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v.draft != "保留草稿" {
+		t.Fatal("old draft changed")
 	}
 }
