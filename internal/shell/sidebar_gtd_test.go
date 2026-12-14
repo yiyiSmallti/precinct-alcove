@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 )
 
 func TestSidebarGTD(t *testing.T) {
@@ -41,7 +42,7 @@ func TestSidebarGTD(t *testing.T) {
 	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.SidebarGTD })
 	tt.Frame()
 	var last float32
-	for _, i := range []int{1, 2, 0, 6, 5, 4} {
+	for _, i := range []int{1, 2, 0, 6, 5, 4, 3, 7} {
 		r, ok := tt.Find(titles[i])
 		if !ok || r.Y <= last {
 			t.Fatalf("wrong sidebar order at %s: %v", titles[i], tt.Texts())
@@ -78,5 +79,57 @@ func TestGTDOrder(t *testing.T) {
 	}
 	if gtdRank(taskStatus{markRest, wordWaitRuntime}) != gtdRank(taskStatus{markRun, wordRunning}) {
 		t.Error("runtime waits should rank with running tasks")
+	}
+}
+
+func TestSidebarGTDAllWorkspaces(t *testing.T) {
+	s, tt := newShell(t)
+	s.mu.Lock()
+	s.workspaces = []workspace.Workspace{
+		{ID: "home", Name: "个人项目", Dir: t.TempDir()},
+		{ID: "org", Name: "团队空间", Owner: "cloister", Dir: t.TempDir()},
+		{ID: "scratch", Name: "scratch", Dir: t.TempDir()},
+	}
+	s.scratchID = "scratch"
+	s.wsFolded = map[string]bool{"org": true}
+	s.focus("home")
+	home, org, scratch := s.view("home"), s.view("org"), s.view("scratch")
+	add := func(v *wsView, title string, at int64) *taskView {
+		return s.addTask(v, tasks.Task{ID: "chat-shared", Title: title, Runtime: "index", CreatedAt: time.Unix(at, 0)})
+	}
+	add(home, "检查发布清单", 3)
+	add(org, "修复同步错误", 1).err = "同步失败"
+	add(scratch, "整理会议记录", 2)
+	s.settings.SidebarGTD = true
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("全部会话") || tt.HasText("组织项目") || tt.HasText("团队空间") || tt.HasText(scratchName) || tt.HasText("显示更多") {
+		t.Fatalf("unexpected GTD groups: %v", tt.Texts())
+	}
+	var last float32
+	for _, title := range []string{"修复同步错误", "检查发布清单", "整理会议记录"} {
+		r, ok := tt.Find(title)
+		if !ok || r.Y <= last {
+			t.Fatalf("wrong global order at %s: %v", title, tt.Texts())
+		}
+		last = r.Y
+	}
+	if err := tt.Click("修复同步错误"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, v := range []*wsView{org, home, scratch, home, org} {
+		if i > 0 && i <= 2 {
+			s.stepTask(1)
+		} else if i > 2 {
+			s.stepTask(-1)
+		}
+		if s.page != pageWS+v.ws.ID || v.current != "chat-shared" {
+			t.Fatalf("step %d opened %q, want %s", i, s.page, v.ws.ID)
+		}
+	}
+	if !s.wsFolded["org"] {
+		t.Fatal("GTD changed the project's folded state")
 	}
 }
