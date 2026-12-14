@@ -1,13 +1,8 @@
 package shell
 
 import (
-	"context"
-	"encoding/json"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -15,45 +10,22 @@ import (
 
 type cliDraft struct {
 	termsess.Options
-	open, loading bool
-	models        []string
+	open, loading, failed, custom bool
+	models                        []cliModel
 }
 
 func (v *wsView) cliOptions(program, first string) termsess.Options {
 	if d := v.cliDrafts[program]; d != nil && first != "" && v.draftRuntime == draftTerminal+program {
-		return d.Options
+		o := d.Options
+		if m := d.selected(); m != nil && m.variants != nil {
+			if id := m.variants[o.Effort]; id != "" {
+				o.Model = id
+			}
+			o.Effort = ""
+		}
+		return o
 	}
 	return termsess.Options{}
-}
-
-func (s *Shell) loadCLIModels(d *cliDraft, program string) {
-	d.loading = true
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		var models []string
-		if program == termsess.Codex {
-			var cache struct {
-				Models []struct{ Slug, Visibility string }
-			}
-			if data, err := os.ReadFile(filepath.Join(termsess.CodexHome(), "models_cache.json")); err == nil && json.Unmarshal(data, &cache) == nil {
-				for _, m := range cache.Models {
-					if m.Visibility == "list" && m.Slug != "" {
-						models = append(models, m.Slug)
-					}
-				}
-			}
-		} else if path := termsess.Find(ctx, termsess.Agy); path != "" {
-			if out, err := exec.CommandContext(ctx, path, "models").Output(); err == nil {
-				for line := range strings.Lines(string(out)) {
-					if id, _, ok := strings.Cut(line, "\t"); ok && id != "" {
-						models = append(models, id)
-					}
-				}
-			}
-		}
-		s.post(func() { d.models = models; d.loading = false })
-	}()
 }
 
 func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, fit composerFit) {
@@ -70,6 +42,9 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 		v.cliDrafts[program] = d
 	}
 	summary := strings.TrimSpace(d.Model)
+	if m := d.selected(); m != nil {
+		summary = m.label
+	}
 	if summary == "" {
 		summary = "默认模型"
 	}
@@ -95,18 +70,33 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 			ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
 		}
 	})
+	discover := !s.isRemote() && (program == termsess.Agy || program == termsess.Codex || program == termsess.Claude)
 	if chip.Clicked() {
 		d.open = !d.open
-		if d.open && (program == termsess.Agy || program == termsess.Codex) && !d.loading && len(d.models) == 0 {
+		if d.open && discover && !d.loading && len(d.models) == 0 {
 			s.loadCLIModels(d, program)
 		}
 	}
 	ui.PopoverBase(c, chip, &d.open, func(panel ui.Element) {
 		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(284).Padding(12).Gap(8))
-		ui.Text(c, title).FontSize(13).Bold()
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, title).FontSize(13).Bold()
+			ui.Spacer(c)
+			if discover && !d.loading && smallButton(c, btnGhost, "刷新").Clicked() {
+				s.loadCLIModels(d, program)
+			}
+		})
+		if d.loading {
+			ui.Text(c, "正在读取模型…").FontSize(11)
+		} else if d.failed {
+			ui.Text(c, "读取失败，可刷新重试或输入模型 ID").FontSize(11)
+		}
 		selectOne := func(label string, value *string, choices []termsess.Choice) {
 			names := []string{"跟随 CLI"}
-			pick := names[0]
+			if m := d.selected(); label == "思考强度" && m != nil && m.variants != nil {
+				names = nil
+			}
+			pick := "跟随 CLI"
 			for _, item := range choices {
 				names = append(names, item.Label)
 				if item.Value == *value {
@@ -126,27 +116,40 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 				}
 			})
 		}
-		models := d.models
-		if program == termsess.Claude {
-			models = []string{"sonnet", "opus", "haiku"}
-		}
-		if len(models) > 0 {
+		if len(d.models) > 0 {
 			choices := []termsess.Choice{}
-			found := false
-			for _, id := range models {
-				choices = append(choices, termsess.Choice{Value: id, Label: id})
-				found = found || id == d.Model
+			for _, m := range d.models {
+				choices = append(choices, termsess.Choice{Value: m.id, Label: m.label})
 			}
-			if !found && d.Model != "" {
-				choices = append(choices, termsess.Choice{Value: d.Model, Label: "自定义"})
+			const custom = "\x00custom"
+			choices = append(choices, termsess.Choice{Value: custom, Label: "自定义模型…"})
+			pick := d.Model
+			if d.custom || (pick != "" && d.selected() == nil) {
+				pick = custom
 			}
-			selectOne("模型", &d.Model, choices)
+			before := pick
+			selectOne("模型", &pick, choices)
+			if pick != before {
+				d.custom = pick == custom
+				d.Model = pick
+				d.Effort = ""
+				if d.custom {
+					d.Model = ""
+				}
+			}
 		}
-		hint := "模型 ID，留空跟随 CLI"
-		if d.loading {
-			hint = "正在读取模型，也可输入模型 ID"
+		if len(d.models) == 0 || d.custom || (d.Model != "" && d.selected() == nil) {
+			textField(c, pal, &d.Model, btnM, true).Label("模型 ID").Placeholder("模型 ID，留空跟随 CLI").Width(260)
 		}
-		textField(c, pal, &d.Model, btnM, true).Label("模型 ID").Placeholder(hint).Width(260)
+		if m := d.selected(); m != nil {
+			controls.Efforts = m.efforts
+			if !slices.Contains(m.efforts, d.Effort) {
+				d.Effort = ""
+			}
+			if m.variants != nil && d.Effort == "" {
+				d.Effort = m.efforts[0]
+			}
+		}
 		if len(controls.Modes) > 0 {
 			label := "权限模式"
 			if program == termsess.Codex {

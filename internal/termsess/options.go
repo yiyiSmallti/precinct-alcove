@@ -31,7 +31,7 @@ func StartupControls(program string) Controls {
 	case Claude:
 		c.ModeFlag = "--permission-mode"
 		c.Modes = []Choice{{"plan", "计划模式"}, {"default", "常规权限"}, {"acceptEdits", "自动接受编辑"}}
-		c.Efforts = []string{"low", "medium", "high", "max"}
+		c.Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 	case Codex:
 		c.ModeFlag = "--sandbox"
 		c.Modes = []Choice{{"read-only", "只读"}, {"workspace-write", "工作区可写"}}

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -129,16 +130,98 @@ var homeStarts = []string{
 	"把 README 补上怎么跑起来",
 }
 
+// Use only visible user tasks in this workspace. Keep a bounded list
+// because the task index may be pinned or grouped instead of chronological.
+func (s *Shell) recentStarts(ws string, now time.Time) []string {
+	type recent struct {
+		title  string
+		status tasks.GTDStatus
+		at     time.Time
+	}
+	var top []recent
+	cutoff := now.AddDate(0, 0, -30)
+	v := s.views[ws]
+	for _, task := range s.index[ws] {
+		if v != nil {
+			if tk := v.tasks[task.ID]; tk != nil {
+				task = tk.meta
+				row := s.sidebarSession(v, tk)
+				if row.priority() == gtdDone || (s.settings.SidebarGTD && s.gtdCollapsed(row.gtdGroup())) {
+					continue
+				}
+			}
+		}
+		if task.Source != "" || task.HandedTo != "" || task.GTD == tasks.GTDDone || task.UpdatedAt.Before(cutoff) {
+			continue
+		}
+		if len(top) == 4 && task.UpdatedAt.Before(top[3].at) {
+			continue
+		}
+		title := strings.Join(strings.Fields(task.Title), " ")
+		if len([]rune(title)) < 4 || strings.HasPrefix(title, "/") || title == "新建任务" || strings.HasPrefix(title, "跟进「") {
+			continue
+		}
+		title = clipRunes(title, 32)
+		pos := 0
+		for pos < len(top) && top[pos].at.After(task.UpdatedAt) {
+			pos++
+		}
+		duplicate := false
+		for j, r := range top {
+			if r.title == title {
+				if j < pos {
+					duplicate = true
+					break
+				}
+				top = append(top[:j], top[j+1:]...)
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		top = append(top, recent{})
+		copy(top[pos+1:], top[pos:])
+		top[pos] = recent{title, task.GTD, task.UpdatedAt}
+		if len(top) > 4 {
+			top = top[:4]
+		}
+	}
+	var prompts []string
+	for _, r := range top {
+		suffix := "的进展，列出下一步"
+		switch r.status {
+		case tasks.GTDWaiting:
+			suffix = "，检查还有哪些阻碍"
+		case tasks.GTDNext:
+			suffix = "，先完成下一步并验证结果"
+		case tasks.GTDLater:
+			suffix = "，评估现在是否适合继续"
+		}
+		prompts = append(prompts, "跟进「"+r.title+"」"+suffix)
+	}
+	return prompts
+}
+
 // homeStarts draws those ways to start, under the box.
 func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "或者，从这些开始").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+		var starts []string
+		if s.scope.includes(v.ws) {
+			starts = s.recentStarts(v.ws.ID, time.Now())
+		}
+		heading := "继续最近的任务"
+		if len(starts) == 0 {
+			starts = homeStarts
+			heading = "或者，从这些开始"
+		}
+		ui.Text(c, heading).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
-			for i, text := range homeStarts {
+			for i, text := range starts {
 				b := chipButton(c, pal, "start:"+fmt.Sprint(i), text, false).Height(btnM.h).Padding(0, 12)
 				b.Children(func() {
-					ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(300).Tooltip(text)
 				})
 				if b.Clicked() {
 					if strings.TrimSpace(v.draft) != "" {
