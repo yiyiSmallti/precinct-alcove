@@ -725,6 +725,10 @@ func menuChip(c *ui.Context, pal *palette, text, label string) ui.Element {
 // full its context is. A workspace not on the personal credentials shows only
 // the context it took. The panels open over the composer.
 func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
+	if program, ok := strings.CutPrefix(v.draftRuntime, draftTerminal); tk == nil && ok {
+		s.cliChip(c, pal, v, program, fit)
+		return
+	}
 	used := 0
 	if tk != nil {
 		used = tk.session.Context

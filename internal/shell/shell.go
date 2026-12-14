@@ -150,6 +150,7 @@ type wsView struct {
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string
+	cliDrafts       map[string]*cliDraft
 	wtChecked       bool   // worktree availability was probed
 	wtReason        string // why it cannot, "" when it can
 	err             string // why a new task did not start

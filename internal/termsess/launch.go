@@ -39,6 +39,7 @@ const permissionWait = 86400
 
 // Launch is how a terminal session's program starts.
 type Launch struct {
+	Options Options
 	Program string // Claude, Codex or Shell
 	Dir     string // its working directory
 	// ID is Alcove's id of the session; Socket its hook socket.
@@ -121,6 +122,16 @@ func (l Launch) codexConfig() []string {
 
 // Args is the program's own command line.
 func (l Launch) Args() []string {
+	args := l.baseArgs()
+	if !l.Resume && len(args) > 0 {
+		if flags := l.Options.flags(l.Program); len(flags) > 0 {
+			return append(append([]string{args[0]}, flags...), args[1:]...)
+		}
+	}
+	return args
+}
+
+func (l Launch) baseArgs() []string {
 	hooks := l.Node != "" && l.HookFile != ""
 	switch l.Program {
 	case Claude:

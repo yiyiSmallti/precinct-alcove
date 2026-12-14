@@ -15,6 +15,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // RPC method names for alcove-remote/1 (over alcove-e2ee/1).
@@ -646,8 +647,9 @@ type TerminalInputRequest struct {
 // TerminalStartRequest opens a terminal session running Program (claude,
 // codex, shell) in a workspace.
 type TerminalStartRequest struct {
-	WorkspaceID string `json:"workspaceId"`
-	Program     string `json:"program"`
+	Options     termsess.Options `json:"options,omitzero"`
+	WorkspaceID string           `json:"workspaceId"`
+	Program     string           `json:"program"`
 }
 
 // TaskPermissionRequest sets a task's tier (ADR 0018).
