@@ -325,6 +325,7 @@ func (s *Shell) handOver(v *wsView, k *taskView, program, agent string) {
 	if program == termsess.Codex && t.meta.Terminal.Transcript == "" {
 		t.meta.Terminal.Transcript = termsess.CodexTranscriptByID(agent)
 	}
+	k.endWork("")
 	k.meta.HeldBy = t.meta.ID
 	s.saveTask(v, k)
 	s.App.SetHeld(v.ws.ID, k.meta.ID, t.meta.ID)

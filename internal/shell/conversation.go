@@ -252,7 +252,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						onStop)
 				} else {
 					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, placeholder, 1, held, func(text string) {
-						s.send(v, tk, text)
+						s.sendComposer(v, tk, text)
 					}, onStop)
 				}
 			})
@@ -518,6 +518,10 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
 	s.fullConfirm(c, pal, v, tk)
+	workMode := s.showsWorkMode(v, tk)
+	if workMode {
+		placeholder = s.workBar(c, pal, v, tk, placeholder)
+	}
 	// Files waiting on the box go after the text of whatever it sends.
 	attach := func(next func(string)) func(string) {
 		if next == nil {
@@ -539,7 +543,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
-		busy: busy || unavailable, disabled: disabled, workspace: tk == nil,
+		busy: busy || unavailable, disabled: disabled, workspace: tk == nil, workMode: workMode,
 		send: attach(send), immediate: attach(immediate), stop: stop,
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
@@ -553,6 +557,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			if _, toBot := s.draftBot(v); tk != nil || !toBot {
 				if s.showsPermission(v, tk) {
 					s.permissionChip(c, pal, v, tk, fit)
+					if workMode {
+						s.workChip(c, pal, v, tk, fit)
+					}
 				}
 				s.worktreeMark(c, pal, v)
 			}
@@ -714,6 +721,10 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		if e.Kind == events.User {
 			turn = e.Key
 			ui.Column(c).Key(e.Key).Gap(4).Children(func() {
+				if e.WorkRound > 1 {
+					ui.Text(c, fmt.Sprintf("%s · 自动开始第 %d 轮", e.WorkMode, e.WorkRound)).FontSize(12).TextColor(pal.subtle).Tooltip(e.Text)
+					return
+				}
 				s.entryThumbs(c, e)
 				text, files := splitAttachments(e.Text)
 				s.userAttachments(c, pal, v, files)

@@ -108,7 +108,7 @@ func composerPages() []composerPage {
 			openSide: func(s *Shell) { s.mu.Lock(); s.sideOf(s.view("w1")).folded = false; s.mu.Unlock() },
 			// A task nothing has run in has taken no context: the foot has
 			// no ring to show (TestComposerContextRingOnlyOnceUsed).
-			must: []string{"加到这条消息", "运行时", "权限", "选择工作区", "模型与思考强度", "发送"},
+			must: []string{"加到这条消息", "运行时", "权限", "任务模式", "选择工作区", "模型与思考强度", "发送"},
 		},
 		{
 			name: "task",
@@ -133,7 +133,7 @@ func composerPages() []composerPage {
 				s.mu.Unlock()
 			},
 			openSide: func(s *Shell) { s.mu.Lock(); s.sideOf(s.view("w1")).folded = false; s.mu.Unlock() },
-			must:     []string{"加到这条消息", "运行时", "权限", "模型与思考强度", "上下文", "发送"},
+			must:     []string{"加到这条消息", "运行时", "权限", "任务模式", "模型与思考强度", "上下文", "发送"},
 		},
 		botPage,
 	}

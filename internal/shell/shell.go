@@ -152,6 +152,7 @@ type wsView struct {
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string
+	work            workOptions
 	cliDrafts       map[string]*cliDraft
 	wtChecked       bool   // worktree availability was probed
 	wtReason        string // why it cannot, "" when it can
@@ -190,6 +191,10 @@ type taskView struct {
 	wantWorktree bool
 	session      *events.Session
 	input        string
+	work         workOptions
+	run          *workRun
+	workNote     string
+	workStopped  bool
 	starting     bool
 	stopping     bool
 	err          string
@@ -526,6 +531,10 @@ func (s *Shell) TaskChanged(wsID, taskID string) {
 			}
 			if v := s.views[wsID]; v != nil {
 				if tk := v.tasks[taskID]; tk != nil {
+					if tk.meta.Permission != stored.Permission {
+						tk.work = workOptions{}
+						tk.endWork("")
+					}
 					tk.meta.Permission, tk.confirmFull = stored.Permission, false
 				}
 			}
@@ -974,6 +983,9 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 	}
 	if s.hiddenWS == nil {
 		s.hiddenWS = map[string]bool{}
+	}
+	for _, tk := range v.tasks {
+		tk.endWork("")
 	}
 	s.hiddenWS[id] = true
 	s.workspaces = s.shownWorkspaces(s.workspaces)

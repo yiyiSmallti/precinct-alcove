@@ -145,6 +145,9 @@ func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView
 // setPermission picks a draft's tier, or changes a task's; raising a task
 // to 完全放行 waits for its confirmation.
 func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
+	if tier == permission.Plan && s.taskPermission(v, tk) != permission.Plan {
+		*v.workOptions(tk) = workOptions{beforePlan: s.taskPermission(v, tk)}
+	}
 	if tk == nil {
 		v.draftPermission = tier
 		if tier == s.defaultPermission() {
@@ -160,6 +163,9 @@ func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
 
 func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 	before := tk.meta.Permission
+	if permission.Norm(before) != tier && tk.run != nil {
+		tk.endWork("权限已更改，已停止自动执行")
+	}
 	tk.meta.Permission = tier
 	if tier == permission.Workspace {
 		tk.meta.Permission = ""
