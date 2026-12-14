@@ -501,3 +501,75 @@ func (s *Shell) openDefault(path string) {
 		s.post(func() { s.notice = "打不开 " + path + "：" + describe(err) })
 	}
 }
+
+// workspaceChoices serves the sidebar's scoped picker and the new-session
+// composer. Each workspace owns its draft, attachments and execution settings.
+func (s *Shell) workspaceChoices(m *ui.Menu, current string, scope sidebarScope) {
+	names := map[string]int{}
+	for _, w := range s.workspaces {
+		if scope.includes(w) {
+			names[s.wsName(w)]++
+		}
+	}
+	shown := false
+	for _, group := range []struct {
+		scope sidebarScope
+		label string
+	}{{scopePersonal, "个人"}, {scopeOrg, "组织"}} {
+		if scope != scopeAll && scope != group.scope {
+			continue
+		}
+		first := true
+		for _, w := range s.workspaces {
+			if !group.scope.includes(w) {
+				continue
+			}
+			if first {
+				if shown {
+					m.Separator()
+				}
+				m.Item(group.label).Disabled(true)
+				first = false
+				shown = true
+			}
+			name := s.wsName(w)
+			if names[name] > 1 {
+				name += " · " + shortDir(w.Dir)
+			}
+			if m.Item(name).Radio(w.ID == current).Chosen() {
+				if s.scope != scopeAll {
+					s.scope = group.scope
+				}
+				s.newTask(w.ID)
+			}
+		}
+		if group.scope == scopeOrg && s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
+			if first {
+				if shown {
+					m.Separator()
+				}
+				m.Item(group.label).Disabled(true)
+			}
+			if m.Item("选择团队本地目录…").Chosen() {
+				s.pickTeamFolder()
+			}
+		}
+	}
+}
+
+func (s *Shell) workspaceChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
+	name := s.wsName(v.ws)
+	icon := icFolder
+	if v.ws.OwnerName() != workspace.Personal {
+		icon = icCloud
+	}
+	b := composerChip(c, pal, "new-workspace", "选择工作区", false).Tooltip("切换工作区 · " + name + " · " + shortDir(v.ws.Dir)).Shrink(0)
+	b.Children(func() {
+		ui.Icon(c, icon).Size(14, 14).TextColor(c.Theme().TextMuted)
+		if fit.workspaceWidth > 0 {
+			ui.Text(c, name).FontSize(11.5).SingleLine().Ellipsis("…").MaxWidth(fit.workspaceWidth)
+			ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
+		}
+	})
+	b.PopoverMenuButton(func(m *ui.Menu) { s.workspaceChoices(m, v.ws.ID, scopeAll) })
+}

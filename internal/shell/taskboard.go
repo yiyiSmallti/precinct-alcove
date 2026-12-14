@@ -62,17 +62,19 @@ func groupOf(m mark, state string) int {
 // taskRow is one task of the page: what it is, how it is going, who does it,
 // the tokens it took, and a way to open it and to preview it.
 type taskRow struct {
-	key     string
-	id      string // original task/card ID, without the UI key's prefix
-	title   string
-	wsName  string
-	botName string
-	face    func(*ui.Context, float32) // the bot's picture, nil for none
-	mark    mark
-	state   string
-	tokens  int
-	updated time.Time
-	group   int
+	pending      int
+	firstPending string
+	key          string
+	id           string // original task/card ID, without the UI key's prefix
+	title        string
+	wsName       string
+	botName      string
+	face         func(*ui.Context, float32) // the bot's picture, nil for none
+	mark         mark
+	state        string
+	tokens       int
+	updated      time.Time
+	group        int
 	// A terminal session runs no executor: its row says which program it is
 	// and the state it rests in, rather than the bot that has it.
 	term    bool
@@ -399,11 +401,59 @@ func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView) {
 	})
 }
 
+// Match by the original session or plugin and task ID, never by title.
+// Requests without a task row stay visible as their own actionable rows.
+func markBoardPending(rows []taskRow, entries []inboxEntry) []inboxEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	sessions := map[*taskView]*taskRow{}
+	panels := map[[2]string]*taskRow{}
+	for i := range rows {
+		r := &rows[i]
+		if r.tk != nil {
+			sessions[r.tk] = r
+		}
+		if p := r.panel; p != nil {
+			panels[[2]string{p.Plugin, p.ID}] = r
+		}
+	}
+	var other []inboxEntry
+	for _, e := range entries {
+		r := sessions[e.session]
+		if p := e.panel; p != nil {
+			r = panels[[2]string{p.Plugin, p.ID}]
+		}
+		if r == nil {
+			other = append(other, e)
+			continue
+		}
+		if r.pending == 0 {
+			r.firstPending = e.key
+		}
+		r.pending++
+	}
+	return other
+}
+
+func (s *Shell) openPending(key string) {
+	s.showWaiting()
+	s.inboxSel = key
+}
+
+func pendingTag(c *ui.Context, pal *palette, n int) {
+	label := "待处理"
+	if n > 1 {
+		label += fmt.Sprintf(" %d", n)
+	}
+	markTag(c, pal, c.Theme().Danger, label)
+}
+
 // taskList is the left column: the rows grouped by how they are going, each
 // group collapsible when no filter narrows the view.
-func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width float32) {
+func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, other []inboxEntry, width float32) {
 	t := c.Theme()
-	if len(rows) == 0 {
+	if len(rows) == 0 && len(other) == 0 {
 		ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Text(c, "没有符合的任务。").FontSize(13).TextColor(t.TextMuted)
 			if s.taskFiltersActive() && button(c, btnSecondary, "清除全部筛选").Clicked() {
@@ -415,6 +465,21 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 	filtering := s.taskFiltersActive()
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(4, 0, 24).Children(func() {
+			for _, e := range other {
+				b := ui.Row(c).Key("pending:"+e.key).Height(40).Padding(0, 16).Gap(8).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("处理：" + e.title).Tooltip(e.title)
+				if b.Hovered() {
+					b.Background(pal.hover)
+				}
+				b.Children(func() {
+					pendingTag(c, pal, 1)
+					ui.Text(c, e.title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(c, e.who).FontSize(12).TextColor(t.TextMuted).MaxWidth(120).SingleLine().Ellipsis("…")
+					ui.Icon(c, icChevron).Size(12, 12).Rotate(-90).TextColor(t.TextMuted)
+				})
+				if b.Clicked() {
+					s.openPending(e.key)
+				}
+			}
 			last := -1
 			for _, r := range rows {
 				r := r
@@ -495,6 +560,14 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 		})
 		if r.state != "" {
 			mark.Label(r.state)
+		}
+		if r.pending > 0 {
+			b := ui.Row(c).Height(28).Shrink(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("处理：" + r.title).Tooltip("打开待处理事项")
+			b.Children(func() { pendingTag(c, pal, r.pending) })
+			if b.Clicked() {
+				actionTaken = true
+				s.openPending(r.firstPending)
+			}
 		}
 		// Title + optional workspace name.
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {

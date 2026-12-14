@@ -66,9 +66,16 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			s.openPalette()
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
-		if iconButton(c, pal, icPuzzle, "插件", s.underPlugins()).Clicked() {
-			s.openPlugins()
-		}
+		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
+			b := iconButton(c, pal, icPuzzle, "插件", s.underPlugins())
+			if s.pluginUpdatesAvailable() {
+				b.Tooltip("插件有更新")
+				ui.Box(c).Size(8, 8).Radius(radS).Background(c.Theme().Danger).Absolute().Right(2).Top(2).Label("插件有更新")
+			}
+			if b.Clicked() {
+				s.openPlugins()
+			}
+		})
 		for _, m := range s.morePages() {
 			ic := m.ic
 			if ic == nil {
@@ -100,8 +107,8 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		ui.Box(c).Height(6)
 	}
 	ui.Column(c).Padding(0, 8, 8).Gap(1).Children(func() {
-		// Index first: tell her what to do, and she makes the project, the
-		// task and hands it to a bot.
+		s.sidebarNewTask(c, pal)
+		ui.Box(c).Height(4)
 		s.indexRow(c, pal)
 		ui.Box(c).Height(4)
 		// 看板 holds what waits on the user too: its count is 待处理's.
@@ -137,12 +144,26 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	})
 	// Keep the sort switch reachable even at the end of a long list.
 	ui.Column(c).Padding(4, 8, 0).Shrink(0).Children(func() { s.sidebarListHeader(c, pal) })
-	ui.Scroll(c).Key(s.settings.SidebarGTD).Grow(1).Children(func() {
+	ui.Scroll(c).Key(struct {
+		scope sidebarScope
+		gtd   bool
+	}{s.scope, s.settings.SidebarGTD}).Grow(1).Children(func() {
 		ui.Column(c).Padding(0, 8, 12).Gap(1).Children(func() {
 			s.projectSection(c, pal)
 		})
 	})
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		if listRow(c, pal, "workspace-add", "工作区管理", false, func() {
+			ui.Icon(c, icFolder).Size(15, 15).TextColor(t.TextMuted)
+			ui.Text(c, "工作区管理").FontSize(13).Grow(1)
+			if s.addedFolder != "" {
+				ui.Text(c, "已添加").FontSize(12).TextColor(pal.done).Tooltip(s.addedFolder)
+			} else {
+				ui.Icon(c, icPlus).Size(14, 14).TextColor(t.TextMuted).Tooltip("添加可用文件夹")
+			}
+		}) {
+			s.addWorkspaceFolder(false)
+		}
 		s.relaunchButton(c)
 		s.deviceMenu(c, pal)
 		s.deviceSwitcher(c, pal)
@@ -152,29 +173,124 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 // sideTasksShown is how many tasks a project lists before 显示更多.
 const sideTasksShown = 6
 
-func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
+type sidebarScope int
+
+const (
+	scopeAll sidebarScope = iota
+	scopePersonal
+	scopeOrg
+)
+
+func (scope sidebarScope) includes(w workspace.Workspace) bool {
+	switch scope {
+	case scopePersonal:
+		return w.OwnerName() == workspace.Personal
+	case scopeOrg:
+		return w.OwnerName() != workspace.Personal
+	default:
+		return true
+	}
+}
+
+// Changing the list never replaces an open conversation or draft.
+func (s *Shell) sidebarTarget() *workspace.Workspace {
+	if w := s.find(s.curWS); w != nil && s.scope.includes(*w) {
+		return w
+	}
+	if w := s.find(s.scratchID); w != nil && s.scope.includes(*w) {
+		return w
+	}
+	for i, w := range s.workspaces {
+		if s.scope.includes(w) {
+			return &s.workspaces[i]
+		}
+	}
+	return nil
+}
+
+func (s *Shell) sidebarNewTask(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
-		heading := "项目"
-		if s.settings.SidebarGTD {
-			heading = "全部会话"
-		}
-		ui.Text(c, heading).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
-		s.sidebarSortSwitch(c, pal)
-		if s.settings.SidebarGTD {
-			if v := s.view(s.curWS); v != nil && smallIconButton(c, pal, icPlus, "在「"+s.wsName(v.ws)+"」里新建任务").Clicked() {
-				s.newTaskHere()
+	w := s.sidebarTarget()
+	tip := "请先添加可用文件夹"
+	if w != nil {
+		tip = withKey("在「"+s.wsName(*w)+"」里新建任务", "N")
+	} else if s.scope == scopeOrg {
+		tip = "暂无可用的组织工作区"
+	}
+	ui.Row(c).Height(32).Radius(radM).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).Children(func() {
+		b := ui.Row(c).Key("sidebar-new").Grow(1).Height(32).Padding(0, 8).Gap(8).Radius(radM).AlignItems(ui.Center).Label("侧栏新任务").Tooltip(tip)
+		color := t.Accent
+		if w == nil {
+			color = t.TextMuted
+		} else {
+			b.Cursor(ui.CursorPointer).Focusable()
+			if b.Hovered() {
+				b.Background(pal.hover)
 			}
-		} else if smallIconButton(c, pal, icFolder, "创建项目：选一个文件夹，或新建一个").Clicked() {
-			s.createWorkspace()
 		}
+		b.Children(func() {
+			ui.Icon(c, icCompose).Size(15, 15).TextColor(color)
+			ui.Text(c, "新任务").FontSize(13).FontWeight(600).TextColor(color)
+		})
+		if w == nil {
+			return
+		}
+		if b.Clicked() {
+			s.newTaskHere()
+		}
+		picker := ui.Row(c).Height(28).MaxWidth(132).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("选择新任务文件夹").Tooltip("选择文件夹并新建任务")
+		if picker.Hovered() {
+			picker.Background(pal.hover)
+		}
+		picker.Children(func() {
+			ui.Text(c, "在 "+s.wsName(*w)).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
+			ui.Icon(c, icChevron).Size(12, 12).Shrink(0).TextColor(t.TextMuted)
+		})
+		picker.PopoverMenuButton(func(m *ui.Menu) {
+			s.workspaceChoices(m, w.ID, s.scope)
+		})
 	})
+}
+
+func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
+	ui.Row(c).Height(32).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(24).Padding(2).Radius(radM).Background(pal.hover).AlignItems(ui.Center).Children(func() {
+			for i, name := range []string{"全部", "个人", "组织"} {
+				if sidebarChoice(c, pal, name, name+"会话", name+"会话", s.scope == sidebarScope(i)) {
+					s.scope = sidebarScope(i)
+				}
+			}
+		})
+		ui.Spacer(c)
+		s.sidebarSortSwitch(c, pal)
+	})
+}
+
+func sidebarChoice(c *ui.Context, pal *palette, name, label, tip string, selected bool) bool {
+	t := c.Theme()
+	b := ui.Row(c).Key("sidebar-option-"+name).Height(20).Padding(0, 8).Radius(radS).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(tip)
+	color := t.TextMuted
+	if selected {
+		b.Background(t.Accent.Alpha(0.14))
+		color = t.Accent
+	} else if b.Hovered() {
+		b.Background(pal.hover)
+	}
+	b.Children(func() { ui.Text(c, name).SingleLine().FontSize(11.5).FontWeight(600).TextColor(color) })
+	return b.Clicked() && !selected
 }
 
 // Time mode preserves each project's fold state. GTD is a single list
 // across all workspaces visible on the selected device.
 func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
+	if s.scope == scopeOrg && s.sidebarTarget() == nil {
+		ui.Text(c, "暂无可用的组织工作区").FontSize(12).TextColor(t.TextMuted).Padding(8)
+		if s.PickFolder != nil && (!s.isRemote() || s.showsHost()) && smallButton(c, btnSecondary, "选择团队本地目录…").Clicked() {
+			s.pickTeamFolder()
+		}
+		return
+	}
 	if s.settings.SidebarGTD {
 		list := s.gtdSessions()
 		if len(list) == 0 {
@@ -190,29 +306,31 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	// local ones off the sidebar.
 	var org []string
 	for _, w := range s.projects() {
+		if !s.scope.includes(w) {
+			continue
+		}
 		if w.OwnerName() != workspace.Personal {
 			org = append(org, w.ID)
 			continue
 		}
 		s.wsGroup(c, pal, w.ID, w.Name, icFolder)
 	}
-	if s.scratchID != "" {
+	if s.scratchID != "" && s.scope != scopeOrg {
 		s.wsGroup(c, pal, s.scratchID, scratchName, icChat)
 	}
-	if len(org) > 0 {
+	if len(org) > 0 && s.scope == scopeAll {
 		ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "组织项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
 		})
-		for _, id := range org {
-			if v := s.view(id); v != nil {
-				s.wsGroup(c, pal, v.ws.ID, v.ws.Name, icCloud)
-			}
+	}
+	for _, id := range org {
+		if v := s.view(id); v != nil {
+			s.wsGroup(c, pal, v.ws.ID, v.ws.Name, icCloud)
 		}
 	}
 }
 
 func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
-	t := c.Theme()
 	ui.Row(c).Height(24).Padding(2).Radius(7).Background(pal.hover).AlignItems(ui.Center).Children(func() {
 		for _, opt := range []struct {
 			name, tip string
@@ -221,17 +339,7 @@ func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
 			{"时间", "按项目分组，置顶优先，其余按创建时间从新到旧排列", false},
 			{"GTD", "全部会话统一排序：置顶、等你处理、出错、可继续、进行中、已完成", true},
 		} {
-			selected := s.settings.SidebarGTD == opt.gtd
-			b := ui.Row(c).Key("sidebar-sort-"+opt.name).Height(20).Padding(0, 8).Radius(radS).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(opt.name + " 排序").Tooltip(opt.tip)
-			color := t.TextMuted
-			if selected {
-				b.Background(t.Accent.Alpha(0.14))
-				color = t.Accent
-			} else if b.Hovered() {
-				b.Background(pal.hover)
-			}
-			b.Children(func() { ui.Text(c, opt.name).FontSize(11.5).FontWeight(600).TextColor(color) })
-			if b.Clicked() && !selected {
+			if sidebarChoice(c, pal, opt.name, opt.name+" 排序", opt.tip, s.settings.SidebarGTD == opt.gtd) {
 				s.settings.SidebarGTD = opt.gtd
 				s.saveSettings(s.settings)
 			}
@@ -262,6 +370,9 @@ func (s *Shell) sidebarSession(v *wsView, tk *taskView) sidebarSession {
 func (s *Shell) gtdSessions() []sidebarSession {
 	var rows []sidebarSession
 	for _, w := range s.workspaces {
+		if !s.scope.includes(w) {
+			continue
+		}
 		v := s.view(w.ID)
 		for _, tk := range v.tasks {
 			rows = append(rows, s.sidebarSession(v, tk))
@@ -791,6 +902,9 @@ func when(t time.Time) string {
 // sidebarState is the sidebar's own state kept on Shell, and the inline
 // rename a task row of 任务 carries.
 type sidebarState struct {
+	teamFolder    *teamFolderChoice
+	addedFolder   string
+	scope         sidebarScope
 	sidebarOff    bool            // the sidebar is folded away, the rail staying
 	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
 	wsFolded      map[string]bool // workspaces whose tasks the sidebar folds away

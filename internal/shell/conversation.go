@@ -583,7 +583,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
-		busy: busy || unavailable, disabled: disabled,
+		busy: busy || unavailable, disabled: disabled, workspace: tk == nil,
 		send: attach(send), immediate: attach(immediate), stop: stop,
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
@@ -599,6 +599,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 					s.permissionChip(c, pal, v, tk, fit)
 				}
 				s.worktreeMark(c, pal, v)
+			}
+			if tk == nil {
+				s.workspaceChip(c, pal, v, fit)
 			}
 		},
 		trail: func(fit composerFit) {

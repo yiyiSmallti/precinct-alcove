@@ -67,8 +67,8 @@ func (s *Shell) shortcuts(c *ui.Context) {
 // newTaskHere opens the new-task page of the workspace new tasks go to,
 // as the sidebar's 新任务 does.
 func (s *Shell) newTaskHere() {
-	if v := s.view(s.curWS); v != nil {
-		s.newTask(v.ws.ID)
+	if w := s.sidebarTarget(); w != nil {
+		s.newTask(w.ID)
 	}
 }
 
@@ -84,11 +84,11 @@ func (s *Shell) pageView() *wsView {
 
 // stepTask follows the same flat GTD list or the current project's time order.
 func (s *Shell) stepTask(d int) {
-	v := s.pageView()
 	var list []sidebarSession
 	if s.settings.SidebarGTD {
 		list = s.gtdSessions()
-	} else if v != nil {
+	} else if w := s.sidebarTarget(); w != nil {
+		v := s.view(w.ID)
 		for _, tk := range ordered(v) {
 			list = append(list, sidebarSession{v: v, tk: tk})
 		}
@@ -249,11 +249,8 @@ func (s *Shell) openPalette() {
 func (s *Shell) commands() []command {
 	var out []command
 	add := func(cmd command) { out = append(out, cmd) }
-	if v := s.view(s.curWS); v != nil {
-		name := v.ws.Name
-		if v.ws.ID == s.scratchID {
-			name = scratchName
-		}
+	if w := s.sidebarTarget(); w != nil {
+		name := s.wsName(*w)
 		add(command{key: "new", icon: icCompose, title: "新任务", sub: "在「" + name + "」里", hint: keyHint("N", false), run: s.newTaskHere})
 	}
 	if s.scratchID != "" && s.curWS != s.scratchID {

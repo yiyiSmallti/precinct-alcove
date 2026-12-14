@@ -77,19 +77,21 @@ func (k inboxKind) tone(c *ui.Context, pal *palette) ui.Color {
 
 // inboxEntry is one thing on 待处理.
 type inboxEntry struct {
-	key    string
-	kind   inboxKind
-	face   func(c *ui.Context, size float32) // whose work it is
-	who    string                            // and its name: the bot, or the plugin
-	task   string                            // 工作区 · 任务
-	at     time.Time
-	title  string
-	labels string                            // the executor and branch it runs on, in the preview
-	branch string                            // the branch alone, on its own line in the list
-	clock  bool                              // a reminder: the list draws its clock
-	sum    string                            // a line of it, under the title in the list
-	open   func()                            // 打开任务, nil when there is nothing to open
-	body   func(c *ui.Context, pal *palette) // the preview
+	session *taskView      // also resolves a subagent to its owning conversation
+	panel   *app.PanelTask // plugin or mirrored board task
+	key     string
+	kind    inboxKind
+	face    func(c *ui.Context, size float32) // whose work it is
+	who     string                            // and its name: the bot, or the plugin
+	task    string                            // 工作区 · 任务
+	at      time.Time
+	title   string
+	labels  string                            // the executor and branch it runs on, in the preview
+	branch  string                            // the branch alone, on its own line in the list
+	clock   bool                              // a reminder: the list draws its clock
+	sum     string                            // a line of it, under the title in the list
+	open    func()                            // 打开任务, nil when there is nothing to open
+	body    func(c *ui.Context, pal *palette) // the preview
 	// reply, when the user can answer in a line instead of clicking: what
 	// is typed goes to the task as a message.
 	reply func(c *ui.Context, pal *palette)
@@ -227,14 +229,15 @@ func (s *Shell) approvalEntry(v *wsView, a *approval) inboxEntry {
 		sum = doing
 	}
 	e := inboxEntry{
-		key:   "ap:" + a.req.RequestID,
-		kind:  kindApproval,
-		face:  s.taskFace(tk),
-		who:   s.taskWho(tk),
-		task:  s.inboxTask(v, a.req.SessionID),
-		title: approvalTitle(a.req.ToolName, reason),
-		sum:   oneLine(sum),
-		slip:  a,
+		key:     "ap:" + a.req.RequestID,
+		kind:    kindApproval,
+		session: tk,
+		face:    s.taskFace(tk),
+		who:     s.taskWho(tk),
+		task:    s.inboxTask(v, a.req.SessionID),
+		title:   approvalTitle(a.req.ToolName, reason),
+		sum:     oneLine(sum),
+		slip:    a,
 	}
 	// The line for an answer of the user's own is part of the card it
 	// answers: inside it, under the buttons.
@@ -268,14 +271,15 @@ func (s *Shell) questionEntry(v *wsView, q *question) inboxEntry {
 		}
 	}
 	e := inboxEntry{
-		key:   "q:" + q.req.RequestID,
-		kind:  kindQuestion,
-		face:  s.taskFace(tk),
-		who:   s.taskWho(tk),
-		task:  s.inboxTask(v, q.req.SessionID),
-		title: title,
-		sum:   oneLine(sum),
-		slip:  q,
+		key:     "q:" + q.req.RequestID,
+		kind:    kindQuestion,
+		session: tk,
+		face:    s.taskFace(tk),
+		who:     s.taskWho(tk),
+		task:    s.inboxTask(v, q.req.SessionID),
+		title:   title,
+		sum:     oneLine(sum),
+		slip:    q,
 	}
 	var foot func(*ui.Context, *palette)
 	if tk != nil {
@@ -312,19 +316,20 @@ func (s *Shell) failEntry(v *wsView, tk *taskView) (inboxEntry, bool) {
 		why = "这次运行出错了"
 	}
 	e := inboxEntry{
-		key:    key,
-		kind:   kindFail,
-		face:   s.taskFace(tk),
-		who:    s.taskWho(tk),
-		task:   s.wsName(v.ws) + " · " + taskTitle(tk),
-		labels: s.waitingLabels(v, tk.meta.ID),
-		branch: s.waitingBranch(v, tk.meta.ID),
-		at:     tk.meta.UpdatedAt,
-		title:  taskTitle(tk),
-		sum:    oneLine(why),
-		open:   func() { s.openTask(v, tk.meta.ID) },
-		body:   func(c *ui.Context, pal *palette) { s.failBody(c, pal, tk, why) },
-		reply:  func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, key) },
+		key:     key,
+		kind:    kindFail,
+		session: tk,
+		face:    s.taskFace(tk),
+		who:     s.taskWho(tk),
+		task:    s.wsName(v.ws) + " · " + taskTitle(tk),
+		labels:  s.waitingLabels(v, tk.meta.ID),
+		branch:  s.waitingBranch(v, tk.meta.ID),
+		at:      tk.meta.UpdatedAt,
+		title:   taskTitle(tk),
+		sum:     oneLine(why),
+		open:    func() { s.openTask(v, tk.meta.ID) },
+		body:    func(c *ui.Context, pal *palette) { s.failBody(c, pal, tk, why) },
+		reply:   func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, key) },
 	}
 	return e, true
 }
@@ -337,17 +342,18 @@ func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
 	}
 	id := tk.meta.ID
 	return inboxEntry{
-		key:    "term:" + v.ws.ID + "/" + id,
-		kind:   kindTerm,
-		face:   s.taskFace(tk),
-		who:    s.taskWho(tk),
-		task:   s.wsName(v.ws) + " · " + taskTitle(tk),
-		labels: s.waitingLabels(v, tk.meta.ID),
-		branch: s.waitingBranch(v, tk.meta.ID),
-		at:     tk.meta.UpdatedAt,
-		title:  "需要在终端里操作",
-		sum:    oneLine(why),
-		open:   func() { s.openTask(v, id) },
+		key:     "term:" + v.ws.ID + "/" + id,
+		kind:    kindTerm,
+		session: tk,
+		face:    s.taskFace(tk),
+		who:     s.taskWho(tk),
+		task:    s.wsName(v.ws) + " · " + taskTitle(tk),
+		labels:  s.waitingLabels(v, tk.meta.ID),
+		branch:  s.waitingBranch(v, tk.meta.ID),
+		at:      tk.meta.UpdatedAt,
+		title:   "需要在终端里操作",
+		sum:     oneLine(why),
+		open:    func() { s.openTask(v, id) },
 		body: func(c *ui.Context, pal *palette) {
 			noteBar(c, pal, icTerminal, clip(why, 400), "去终端", func() {
 				s.openTask(v, id)
@@ -362,6 +368,7 @@ func (s *Shell) panelEntry(task *app.PanelTask) inboxEntry {
 	return inboxEntry{
 		key:   "panel:" + task.Plugin + task.ID,
 		kind:  kindPanel,
+		panel: task,
 		face:  s.pluginFace(task.Plugin),
 		who:   s.pluginTitle(task.Plugin),
 		task:  s.pluginTitle(task.Plugin),

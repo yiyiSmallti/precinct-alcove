@@ -842,28 +842,53 @@ func (s *Shell) unregisterLocked(plugin, id string) {
 
 // createWorkspace asks for a folder and adds it.
 func (s *Shell) createWorkspace() {
+	s.addWorkspaceFolder(true)
+}
+
+// The sidebar management button only registers the folder. Other entry
+// points can open it immediately as before.
+func (s *Shell) addWorkspaceFolder(open bool) {
 	if s.isRemote() {
 		s.remote.newWSOpen = true
 		s.remote.newWSErr = ""
 		return
 	}
 	if s.PickFolder == nil {
+		s.notice = "当前环境不支持选择文件夹"
 		return
 	}
+	pick := s.PickFolder
 	go func() {
-		dir, err := s.PickFolder()
-		if err != nil || dir == "" {
+		dir, err := pick()
+		if err != nil {
+			s.post(func() { s.notice = "无法选择文件夹：" + describe(err) })
+			return
+		}
+		if dir == "" {
 			return
 		}
 		w, err := s.App.CreateWorkspace(context.Background(), "", dir)
-		s.reload()
+		if err == nil {
+			s.reload()
+		}
 		s.post(func() {
 			if err != nil {
 				s.notice = "无法添加工作区：" + describe(err)
 				return
 			}
 			s.notice = ""
-			s.page, s.curWS, s.curProj = pageWS+w.ID, w.ID, w.ID
+			if open {
+				s.focus(w.ID)
+			} else {
+				s.addedFolder = w.Name
+				time.AfterFunc(3*time.Second, func() {
+					s.post(func() {
+						if s.addedFolder == w.Name {
+							s.addedFolder = ""
+						}
+					})
+				})
+			}
 		})
 	}()
 }
