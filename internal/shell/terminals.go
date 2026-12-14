@@ -557,6 +557,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	ts.launching = false
+	// The login-shell lookup can finish after HangUpTerminals has already
+	// visited this task. Do not start a new process during shutdown.
+	if s.quitting.Load() {
+		return
+	}
 	prevExited := tk.meta.Terminal.Exited
 	// The last run's follower still reading (launchTerminal gave up waiting
 	// for it): this start ends that run in the ledger with what was read of

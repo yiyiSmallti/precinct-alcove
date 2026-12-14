@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 )
 
 func TestLocalAgentDirectoryLaunch(t *testing.T) {
@@ -144,4 +145,19 @@ func TestLocalAgentPickFolderLaunch(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// Simulate a successful CLI lookup arriving after the window closed.
+func TestLocalAgentLateLaunchAfterQuit(t *testing.T) {
+	s, _ := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	ts := &termState{gen: 1, launching: true}
+	tk := &taskView{term: ts, meta: tasks.Task{ID: "late", Terminal: &tasks.Terminal{Program: "agy"}}}
+	s.HangUpTerminals()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.startProgram(v, tk, ts.gen, false, "")
+	if ts.launching || ts.run != 0 || ts.term != nil {
+		t.Fatal("started a terminal after shutdown")
+	}
 }
