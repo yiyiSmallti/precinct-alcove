@@ -47,6 +47,8 @@ const DISPLAY: Record<string, Display> = {
   '@precinct/quire': { title: 'Quire', mark: 'm-quire', group: 'work' },
   '@precinct/muniment': { title: 'Muniment', mark: 'm-muniment', group: 'work' },
   '@precinct/pstack': { title: 'pstack', mark: 'm-pstack', group: 'work' },
+  '@precinct/browser': { title: '浏览器控制', mark: 'm-browser', group: 'other' },
+  '@precinct/computer-use': { title: '电脑操作 · Computer Use', mark: 'm-computer-use', group: 'other' },
 };
 
 export interface Plugin {

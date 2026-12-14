@@ -157,6 +157,7 @@ func TestPluginIconsRender(t *testing.T) {
 	}
 	for _, pkg := range []string{
 		"@precinct/daily", "@precinct/cloister", "@precinct/dovetail",
+		"@precinct/browser", "@precinct/computer-use",
 		"@precinct/quire", "@precinct/muniment", "@precinct/pstack",
 		"@precinct/pi", "@precinct/dsh", "@precinct/alcove-bridge",
 	} {
