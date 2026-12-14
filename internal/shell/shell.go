@@ -64,7 +64,7 @@ type Shell struct {
 	workspaces    []workspace.Workspace
 	views         map[string]*wsView // by workspace id
 	byRuntime     map[string]string  // runtime id → workspace id
-	orgModels     map[string][]string
+	orgModels     map[string]*orgCatalog
 	creds         []credentials.Credential
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
@@ -449,6 +449,7 @@ func (s *Shell) reload() {
 	}
 	s.post(func() {
 		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
+		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
 		if err1 == nil {

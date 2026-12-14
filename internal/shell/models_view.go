@@ -1465,6 +1465,7 @@ func (s *Shell) orgResolvedModel(v *wsView, tk *taskView, choice app.Organizatio
 func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
 	t := c.Theme()
 	id := v.ws.ID
+	s.orgCatalogFor(id, false)
 	choice := s.settings.OrganizationModel(id)
 	automatic := choice.Credential == "" && (choice.Model == "" || choice.Model == "auto")
 	resolved := s.orgResolvedModel(v, tk, choice)
@@ -1514,28 +1515,15 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	}
 	chip.PopoverMenuButton(func(m *ui.Menu) {
 		m.Submenu("组织模型", func(menu *ui.Menu) {
-			if s.orgModels == nil {
-				s.orgModels = map[string][]string{}
-			}
-			models, loaded := s.orgModels[id]
+			catalog := s.orgCatalogFor(id, false)
+			models := catalog.models
 			for _, model := range append([]string{"auto"}, models...) {
 				if menu.Item(model).Radio(choice.Credential == "" && choice.Model == model).Chosen() {
 					save(app.OrganizationModel{Model: model, Effort: s.settings.EffortFor("", model)})
 				}
 			}
-			if menu.Item("刷新组织模型").Disabled(loaded && models == nil).Chosen() || !loaded {
-				s.orgModels[id] = nil
-				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-					defer cancel()
-					ids, e := s.App.OrganizationCatalog(ctx, id)
-					s.post(func() {
-						s.orgModels[id] = append([]string{}, ids...)
-						if e != nil {
-							s.notice = describe(e)
-						}
-					})
-				}()
+			if menu.Item("刷新组织模型").Disabled(catalog.loading).Chosen() {
+				s.orgCatalogFor(id, true)
 			}
 		})
 		m.Submenu("个人模型 · 本机请求", func(menu *ui.Menu) {
@@ -1577,4 +1565,68 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			}
 		})
 	})
+}
+
+type orgCatalog struct {
+	models  []string
+	loading bool
+	retryAt time.Time
+}
+
+func (s *Shell) preloadOrgModels() {
+	if s.isRemote() {
+		return
+	}
+	for id := range s.orgModels {
+		if w := s.find(id); w == nil || w.OwnerName() != cloisterPluginName {
+			delete(s.orgModels, id)
+		}
+	}
+	if !s.cloisterMember.joined() || s.cloisterMember.State != "approved" {
+		return
+	}
+	for _, w := range s.workspaces {
+		if w.OwnerName() == cloisterPluginName {
+			s.orgCatalogFor(w.ID, false)
+		}
+	}
+}
+
+// Membership and workspace updates can arrive in either order. Keep one
+// request per workspace and ignore replies from a previous membership.
+func (s *Shell) orgCatalogFor(id string, manual bool) *orgCatalog {
+	if s.orgModels == nil {
+		s.orgModels = map[string]*orgCatalog{}
+	}
+	entry := s.orgModels[id]
+	if entry == nil {
+		entry = &orgCatalog{}
+		s.orgModels[id] = entry
+	}
+	if entry.loading || s.App == nil || (!manual && (entry.models != nil || time.Now().Before(entry.retryAt) || s.cloisterMember.State != "approved")) {
+		return entry
+	}
+	entry.loading = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		ids, err := s.App.OrganizationCatalog(ctx, id)
+		s.post(func() { s.finishOrgCatalog(id, entry, ids, err, manual) })
+	}()
+	return entry
+}
+
+func (s *Shell) finishOrgCatalog(id string, entry *orgCatalog, ids []string, err error, manual bool) {
+	if s.orgModels[id] != entry {
+		return
+	}
+	entry.loading = false
+	if err != nil {
+		entry.retryAt = time.Now().Add(15 * time.Second)
+		if manual {
+			s.notice = describe(err)
+		}
+		return
+	}
+	entry.models = append([]string{}, ids...)
 }

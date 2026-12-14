@@ -2,6 +2,7 @@ package shell
 
 import (
 	"testing"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -38,5 +39,46 @@ func TestOrgModelChipKeepsTheModelName(t *testing.T) {
 	}
 	if r.W < orgModelNameW {
 		t.Errorf("the model's name got %v wide, want at least %v", r.W, orgModelNameW)
+	}
+}
+
+func TestOrgCatalogAfterApproval(t *testing.T) {
+	s, tt := newShell(t)
+	s.mu.Lock()
+	// The workspace is visible before its grant is available.
+	s.workspaces = append(s.workspaces, workspace.Workspace{ID: "org", Owner: cloisterPluginName})
+	s.cloisterMember = cloisterMembership{Server: "https://example.org", State: "pending"}
+	s.preloadOrgModels()
+	if len(s.orgModels) != 0 {
+		s.mu.Unlock()
+		t.Fatal("loaded before approval")
+	}
+	s.cloisterMember.State = "approved"
+	s.preloadOrgModels()
+	entry := s.orgModels["org"]
+	if len(s.orgModels) != 1 || entry == nil || !entry.loading {
+		s.mu.Unlock()
+		t.Fatal("expected automatic organization lookup")
+	}
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return !entry.loading })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry.models != nil || entry.retryAt.IsZero() {
+		t.Fatal("failed lookup cached as success")
+	}
+	s.preloadOrgModels()
+	if entry.loading {
+		t.Fatal("retried during backoff")
+	}
+	entry.retryAt = entry.retryAt.Add(-time.Minute)
+	s.preloadOrgModels()
+	if !entry.loading {
+		t.Fatal("did not retry")
+	}
+	s.refreshCloisterStateLocked()
+	s.finishOrgCatalog("org", entry, []string{"old"}, nil, false)
+	if entry.models != nil || len(s.orgModels) != 0 {
+		t.Fatal("accepted previous membership result")
 	}
 }

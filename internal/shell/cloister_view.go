@@ -50,6 +50,8 @@ func (s *Shell) refreshCloisterStateLocked() {
 	// Never reuse an edited project form across memberships.
 	delete(s.forms, cloisterPluginName+"#"+cloisterProjectsID)
 	s.cloisterMember = next
+	s.orgModels = nil
+	s.preloadOrgModels()
 	if !next.joined() && s.page == PageCloister {
 		s.page = PageWaiting
 	}
