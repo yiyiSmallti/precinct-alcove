@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -19,12 +21,30 @@ type pushTarget struct {
 	expires          time.Time
 }
 
-func pushEndpoint() string {
-	u, err := url.Parse(os.Getenv("ALCOVE_PUSH_URL"))
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || os.Getenv("ALCOVE_PUSH_SECRET") == "" {
-		return ""
+type pushProvider struct {
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
+}
+
+// A partial environment override must never redirect a stored secret.
+func (a *App) pushProvider() pushProvider {
+	c := pushProvider{URL: os.Getenv("ALCOVE_PUSH_URL"), Secret: os.Getenv("ALCOVE_PUSH_SECRET")}
+	if c.URL == "" && c.Secret == "" && a.Layout.Root != "" {
+		path := filepath.Join(a.Layout.Root, "push-provider.json")
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 8192 || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+			return pushProvider{}
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &c) != nil {
+			return pushProvider{}
+		}
 	}
-	return u.String()
+	u, err := url.Parse(c.URL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || c.Secret == "" {
+		return pushProvider{}
+	}
+	return c
 }
 
 // Register only the caller's own subscription over the paired connection.
@@ -44,7 +64,7 @@ func (a *App) registerPush(peer mesh.TrustedPeer, raw json.RawMessage) (any, err
 		if _, err := hex.DecodeString(token); err != nil {
 			return nil, invalidParams("无效的推送标识")
 		}
-		if pushEndpoint() == "" {
+		if a.pushProvider().URL == "" {
 			return nil, errors.New("电脑尚未配置推送服务")
 		}
 	}
@@ -100,12 +120,16 @@ func (a *App) sendPush(id string, t pushTarget, message string, transport http.R
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	body, _ := json.Marshal(map[string]string{"token": t.token, "message": message})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, pushEndpoint(), bytes.NewReader(body))
+	provider := a.pushProvider()
+	if provider.URL == "" {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.URL, bytes.NewReader(body))
 	if err != nil {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+os.Getenv("ALCOVE_PUSH_SECRET"))
+	req.Header.Set("Authorization", "Bearer "+provider.Secret)
 	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {

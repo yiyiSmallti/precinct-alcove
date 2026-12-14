@@ -18,7 +18,9 @@ test('authenticated APNs alert with a temporary signing key', async t => {
     assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, keys.publicKey,
       Buffer.from(sig, 'base64url'), Buffer.from(h + '.' + p)))
     assert.equal(JSON.parse(options.body).aps.alert.body, '已收到任务')
-    return new Response(null, { status: 410 })
+    return Response.json({ reason: 'Unregistered' }, { status: 410 })
   })
-  assert.equal((await send(token, 'Bearer fixture')).status, 410)
+  const res = await send(token, 'Bearer fixture')
+  assert.equal(res.status, 410)
+  assert.equal(res.headers.get('x-apns-reason'), 'Unregistered')
 })

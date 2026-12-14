@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -65,5 +67,23 @@ func TestTaskAlertPushDelivery(t *testing.T) {
 	a.sendPush(p.DeviceID, target, "有操作等你审批", srv.Client().Transport)
 	if sent.Load() != 1 {
 		t.Fatal("sent after revocation")
+	}
+}
+
+func TestTaskAlertPushProviderFile(t *testing.T) {
+	t.Setenv("ALCOVE_PUSH_URL", "")
+	t.Setenv("ALCOVE_PUSH_SECRET", "")
+	a := &App{}
+	a.Layout.Root = t.TempDir()
+	path := filepath.Join(a.Layout.Root, "push-provider.json")
+	if err := os.WriteFile(path, []byte(`{"url":"https://push.example.invalid/push","secret":"fixture"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if c := a.pushProvider(); c.URL != "https://push.example.invalid/push" || c.Secret != "fixture" {
+		t.Fatal("missing file config")
+	}
+	t.Setenv("ALCOVE_PUSH_URL", "https://other.invalid")
+	if a.pushProvider() != (pushProvider{}) {
+		t.Fatal("mixed file and environment")
 	}
 }

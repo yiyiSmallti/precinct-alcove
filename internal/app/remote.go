@@ -509,7 +509,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		Cards:             a.localCards(),
 		PanelTasks:        a.remotePanelTasks(),
 		TerminalSessions:  termSessions,
-		PushAvailable:     role != mesh.RoleReadOnly && pushEndpoint() != "",
+		PushAvailable:     role != mesh.RoleReadOnly && a.pushProvider().URL != "",
 		TaskAlerts:        a.RecentAlerts(),
 		CapturedAt:        time.Now().UTC(),
 	}, nil
