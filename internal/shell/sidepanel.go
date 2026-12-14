@@ -642,7 +642,6 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			s.paneChanged(v.ws.ID)
 		}
 	}()
-	s.fitWindow(v, st)
 	st.narrow = !s.sideRoom(c)
 	// The pull request is the title bar's business as much as the column's,
 	// and the column is folded away while it has nothing in it.
@@ -659,7 +658,7 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	col := s.sideWidth(c, v, st)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
-		edge := ui.Box(c).Key("side-edge").Width(5).Shrink(0).Cursor(ui.CursorResizeEW)
+		edge := ui.Box(c).Key("side-edge").Width(sideEdgeW).Shrink(0).Cursor(ui.CursorResizeEW)
 		if edge.Hovered() || edge.Dragging() {
 			edge.Background(pal.hairline)
 		}
@@ -673,62 +672,11 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	})
 }
 
-// fitWindow makes room for the column outside the page: when the user opens
-// it the window widens by its width, and when they fold it away the window
-// narrows back by what it widened. Going to another task, whose column is
-// open or not, leaves the window as it is. A window that cannot widen (full
-// screen, maximized, at the screen's edge) shares its width as before.
-// It runs as the page is laid out, under mu: the window is resized from
-// another goroutine, which waits for the UI thread.
-func (s *Shell) fitWindow(v *wsView, st *sideState) {
-	if s.winGrowing {
-		return // a toggle meanwhile is seen once the resize is done
-	}
-	open := !st.folded && st.hasContent() && (!st.narrow || st.float)
-	was, same := s.winSideOpen, s.winSide == st
-	s.winSide, s.winSideOpen = st, open
-	if s.GrowWindow == nil || !same || open == was {
-		return
-	}
-	dx := 0
-	switch {
-	case open:
-		w := st.width
-		if w == 0 {
-			w = sidePanelW
-		}
-		dx = int(w + 5) // and the edge that drags it
-	case s.winGrown > 0:
-		dx = -s.winGrown
-	default:
-		return
-	}
-	s.winGrowing = true
-	grow := s.GrowWindow
-	go func() {
-		got := grow(dx)
-		s.post(func() {
-			s.winGrowing = false
-			s.winGrown = max(0, s.winGrown+got)
-		})
-	}()
-}
-
-// winState is how far the window widened for the column.
-type winState struct {
-	winGrown    int        // DIPs the window widened for the column
-	winGrowing  bool       // a resize is under way
-	winSide     *sideState // the column laid out last, and whether it was open
-	winSideOpen bool
-}
-
 // sideWidth is the column's width: its own, within sidePanelW and
 // sideColMax, grown for the tree while a tab is in front beside it.
 func (s *Shell) sideWidth(c *ui.Context, v *wsView, st *sideState) float32 {
-	w, _ := c.Size()
-	col := s.sideOwn(c, v, st)
-	room := w - 2*gutter - sideW - gutter
-	return max(sidePanelW, min(col, room-sideConv))
+	room := s.sheetW(c) - sideEdgeW - sideConv
+	return max(sidePanelW, min(s.sideOwn(c, v, st), room))
 }
 
 // sideFloatW is the column's width where it covers the page: its own, within
