@@ -541,7 +541,19 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	// One row, whatever the number of bots: the row of pictures scrolls
 	// aside, so 新 bot stays on the line instead of wrapping under it alone.
 	ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 8).AlignItems(ui.Center).Children(func() {
-		ui.ScrollHorizontal(c).Grow(1).Shrink(1).Children(func() {
+		strip := &s.bots.strip
+		ui.ScrollHorizontal(c).Grow(1).Shrink(1).MinWidth(0).TrackScroll(strip).HandleInput(func(ev ui.InputEvent) bool {
+			// Native horizontal gestures and Shift+wheel stay with the toolkit.
+			if ev.Kind != ui.InputScroll || ev.DX != 0 || ev.Mods != 0 {
+				return false
+			}
+			x := min(strip.MaxX, max(float32(0), strip.X+ev.DY))
+			if x == strip.X {
+				return false
+			}
+			strip.X = x
+			return true
+		}).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				for _, ct := range list {
 					s.botRow(c, pal, ct)
@@ -550,7 +562,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 		})
 		if canMake {
 			// 新 bot is not one of the pictures: the gap sets it apart from
-			// the row that grows into a name on hover.
+			// the scrollable row.
 			ui.Box(c).Width(4).Shrink(0)
 			b := ui.Row(c).Key("bots:new").Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
 				Cursor(ui.CursorPointer).Focusable().Label("新 bot").Tooltip("新 bot").BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline)
@@ -589,9 +601,7 @@ func (s *Shell) indexWork() (running, waiting int) {
 	return running, waiting
 }
 
-// botRow is one bot in the sidebar's row: its picture, and its name beside
-// it once the pointer is on it or its page is in front; how many of its
-// cards wait on the user is on its corner, and its latest news on hover.
+// botRow keeps a fixed footprint and shows the name and status in a tooltip.
 func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	t := c.Theme()
 	page := botPage(ct.Home, ct.ID)
@@ -601,7 +611,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		tip += "\n" + line
 	}
 	sel := s.page == page
-	r := ui.Row(c).Key(page).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).Gap(4).
+	r := ui.Row(c).Key(page).Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
 		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Transition(fade).Shrink(0)
 	switch {
 	case sel:
@@ -612,22 +622,11 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	case r.Hovered():
 		r.Background(pal.hover)
 	}
-	// The row of pictures says who each one is: its name stands beside it
-	// while the pointer is on it.
-	named := !sel && r.Hovered()
-	if named {
-		r.Padding(0, 8)
-	} else {
-		r.Width(botTileW)
-	}
 	if ct.Status == "offline" || ct.Status == "disabled" {
 		r.Opacity(0.5)
 	}
 	r.Children(func() {
 		s.botFace(c, ct, 26)
-		if named {
-			ui.Text(c, ct.Name).FontSize(12).FontWeight(500).SingleLine().Shrink(0)
-		}
 		if n := len(waiting); n > 0 {
 			ui.Row(c).Absolute().Top(-2).Right(-2).Children(func() {
 				countTag(c, pal.waiting, n)
