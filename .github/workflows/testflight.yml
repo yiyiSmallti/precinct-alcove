@@ -101,6 +101,18 @@ jobs:
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/AlcoveMobile.xcarchive" \
             DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
             archive -quiet
+      # An unsigned archive has no embedded entitlements for cloud signing
+      # to preserve. Seed the app signature locally, without a developer cert.
+      - name: Embed push entitlement before distribution signing
+        if: github.event_name != 'pull_request' && vars.ALCOVE_APNS_ENABLED == 'true'
+        run: |
+          set -euo pipefail
+          app=( "$RUNNER_TEMP/AlcoveMobile.xcarchive/Products/Applications/"*.app )
+          ent="$RUNNER_TEMP/push.plist"
+          cp mobile/ios/Push.entitlements "$ent"
+          plutil -replace aps-environment -string production "$ent"
+          codesign --force --sign - --entitlements "$ent" "${app[0]}"
+          codesign -d --entitlements - --xml "${app[0]}" | plutil -extract aps-environment raw -
       - name: Sign${{ github.event_name == 'push' && ' and upload' || '' }}
         if: github.event_name != 'pull_request'
         run: |
@@ -119,6 +131,16 @@ jobs:
             -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$plist" \
             -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Verify production push entitlement in the signed IPA
+        if: github.event_name == 'workflow_dispatch' && vars.ALCOVE_APNS_ENABLED == 'true'
+        run: |
+          set -euo pipefail
+          ipa=( "$RUNNER_TEMP/export/"*.ipa )
+          ditto -x -k "${ipa[0]}" "$RUNNER_TEMP/signed"
+          app=( "$RUNNER_TEMP/signed/Payload/"*.app )
+          codesign -d --entitlements - --xml "${app[0]}" > "$RUNNER_TEMP/signed.plist"
+          test "$(plutil -extract aps-environment raw "$RUNNER_TEMP/signed.plist")" = production
+          test "$(plutil -extract application-identifier raw "$RUNNER_TEMP/signed.plist")" = "$TEAM_ID.$BUNDLE_ID"
       - name: Send it to the testers
         if: github.event_name == 'push'
         env:

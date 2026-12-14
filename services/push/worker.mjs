@@ -24,7 +24,7 @@ export default {
         typeof p.message !== 'string' || !p.message.length || p.message.length > 100) return new Response(null, { status: 400 })
     const host = env.SANDBOX === 'true' ? 'api.sandbox.push.apple.com' : 'api.push.apple.com'
     const response = await fetch('https://' + host + '/3/device/' + p.token, {
-      method: 'POST', redirect: 'error',
+      method: 'POST', redirect: 'manual',
       headers: {
         authorization: 'bearer ' + await providerToken(env),
         'apns-topic': 'com.precinct.alcove.mobile', 'apns-push-type': 'alert',
@@ -33,6 +33,12 @@ export default {
       },
       body: JSON.stringify({ aps: { alert: { title: 'AlcoveGO', body: p.message }, sound: 'default' } })
     })
-    return new Response(null, { status: response.status })
+    if (response.status >= 300 && response.status < 400) return new Response(null, { status: 502 })
+    const headers = {}
+    if (!response.ok) {
+      const error = await response.json().catch(() => null)
+      if (/^[A-Za-z]{1,64}$/.test(error?.reason ?? '')) headers['x-apns-reason'] = error.reason
+    }
+    return new Response(null, { status: response.status, headers })
   }
 }

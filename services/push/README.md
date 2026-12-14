@@ -6,7 +6,7 @@
 
 1. 在 Apple 开发者账户中为 `com.precinct.alcove.mobile` 开启 Push Notifications，并准备对应环境的 APNs 签名密钥。
 2. 在本目录用 Wrangler 为独立 Worker 设置四个 secret。分别运行 `npx wrangler secret put APNS_KEY`（完整的 .p8 PEM）、`npx wrangler secret put KEY_ID`、`npx wrangler secret put TEAM_ID`、`npx wrangler secret put PUSH_SECRET`（独立生成的高熵服务凭据）。用 `npx wrangler deploy` 部署生产服务。开发环境单独部署，设置 `SANDBOX=true`，不要混用两种环境的设备标识。
-3. 电脑端宿主进程设置 `ALCOVE_PUSH_URL=https://你的服务域名/push` 和 `ALCOVE_PUSH_SECRET`（与该服务的 PUSH_SECRET 相同），再启动宿主。只在信任宿主及其子进程的环境中配置。Apple 签名密钥仅保留在 Worker。
+3. 可以在 Alcove 数据目录中创建仅当前用户可读写的 `push-provider.json`，格式为 `{"url":"https://你的服务域名/push","secret":"服务凭据"}`。macOS 和 Linux 下文件权限应为 0600。也可在电脑端宿主进程设置 `ALCOVE_PUSH_URL=https://你的服务域名/push` 和 `ALCOVE_PUSH_SECRET`（与该服务的 PUSH_SECRET 相同），再启动宿主。只在信任宿主及其子进程的环境中配置。Apple 签名密钥仅保留在 Worker。
 4. 在仓库设置变量 `ALCOVE_APNS_ENABLED=true`，TestFlight 归档会请求生产推送权限。开发真机构建使用 `CODE_SIGN_ENTITLEMENTS=Push.entitlements ALCOVE_APNS_ENVIRONMENT=development`。核对导出的签名包含对应的 aps-environment。
 5. 手机连接有完整权限的电脑，在「待办 → 通知」打开「这台电脑的后台推送」，同意系统授权。锁屏后从电脑向 Index 发送任务，核对接单和结束提醒。关闭开关后再次验证不再收到后台通知。
 
