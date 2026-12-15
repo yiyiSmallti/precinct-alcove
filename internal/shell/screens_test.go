@@ -339,9 +339,9 @@ func TestScreens(t *testing.T) {
 			{"fields":[
 				{"id":"index","type":"text","label":"索引地址","help":"3 个插件 · 11月3日 07:15 读取","placeholder":"https://…/index.json 或本机文件夹","value":"https://plugins.example.com/"},
 				{"id":"refresh","type":"button","label":"刷新"}]},
-			{"title":"dovetail","caption":"插件市场\n最新 0.1.1 · 已安装 0.1.0","description":"浏览、安装和更新插件，也能从离线包导入","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/dovetail","type":"button","label":"更新","style":"primary"}]},
-			{"title":"cloister","caption":"组织\n最新 0.1.0","description":"在组织里干活：加入组织、看策略和事件流、和组织里的 bot 一起做事、同步工作区","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/cloister","type":"button","label":"安装","style":"primary"}]},
-			{"title":"daily","caption":"日常助手\n最新 0.1.0","description":"个人日常助手：在对话里跟你说事、定时提醒、管待办","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/daily","type":"button","label":"安装","style":"primary"}]}]}`
+			{"title":"dovetail","caption":"@precinct/dovetail\n最新 0.1.1 · 已安装 0.1.0","description":"浏览、安装和更新插件，也能从离线包导入","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/dovetail","type":"button","label":"更新","style":"primary"}]},
+			{"title":"cloister","caption":"@precinct/cloister\n最新 0.1.0","description":"在组织里干活：加入组织、看策略和事件流、和组织里的 bot 一起做事、同步工作区","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/cloister","type":"button","label":"安装","style":"primary"}]},
+			{"title":"daily","caption":"@precinct/daily\n最新 0.1.0","description":"个人日常助手：在对话里跟你说事、定时提醒、管待办","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/daily","type":"button","label":"安装","style":"primary"}]}]}`
 		if draft := os.Getenv("ALCOVE_SCREENS_MARKET"); draft != "" {
 			data, err := os.ReadFile(draft)
 			if err != nil {

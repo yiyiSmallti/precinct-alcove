@@ -3,6 +3,8 @@ package shell
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
@@ -23,11 +25,11 @@ func (st *figureState) header(c *ui.Context, pal *palette) {
 	f, i := st.fig, st.selected
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, fmt.Sprint(f.Values[i])).FontSize(22).FontWeight(600).FontFeatures("tnum").SingleLine()
+			ui.Text(c, figureNum(f.Values[i])).FontSize(22).FontWeight(600).FontFeatures("tnum").SingleLine()
 			ui.Text(c, f.Labels[i]).FontSize(12).SingleLine().Ellipsis("…").TextColor(c.Theme().TextMuted).Tooltip(f.Labels[i]).Shrink(1).MinWidth(0)
 			if i > 0 && st.mode != "pie" {
 				diff := f.Values[i] - f.Values[i-1]
-				ui.Text(c, fmt.Sprintf("%+.5g", diff)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pal.running).Padding(4, 8).Background(pal.running.Alpha(.10)).Radius(radM).Tooltip("相比 " + f.Labels[i-1]).SingleLine()
+				ui.Text(c, figureSigned(diff)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pal.running).Padding(4, 8).Background(pal.running.Alpha(.10)).Radius(radM).Tooltip("相比 " + f.Labels[i-1]).SingleLine()
 			}
 		})
 		ui.Row(c).Gap(2).Background(pal.code).Padding(2).Radius(radM).Shrink(0).Children(func() {
@@ -69,6 +71,9 @@ func (st *figureState) plot(c *ui.Context, pal *palette) {
 			chart.Plot(c, chart.Axes{Bottom: x.Ticks(), Left: ticks, Label: func(side chart.Side, t chart.Tick) {
 				label := t.Label
 				ink := pal.subtle
+				if side == chart.Left {
+					label = figureNum(t.Value)
+				}
 				if side == chart.Bottom {
 					label = clipRunes(label, 5)
 					if t.At == x.At(st.selected) {
@@ -80,7 +85,7 @@ func (st *figureState) plot(c *ui.Context, pal *palette) {
 				xs, ys := make([]float32, len(f.Values)), make([]float32, len(f.Values))
 				for i, v := range f.Values {
 					xs[i], ys[i] = x.At(i), y.At(v)
-					label := fmt.Sprintf("%s · %g", f.Labels[i], v)
+					label := f.Labels[i] + " · " + figureNum(v)
 					hit := chart.Rect(c, chart.Span{Lo: float32(i) / float32(len(xs)), Hi: float32(i+1) / float32(len(xs))}, chart.Span{Hi: 1}).Tooltip(label).Label(label).Focusable().Cursor(ui.CursorPointer)
 					if hit.Clicked() {
 						st.selected = i
@@ -183,7 +188,7 @@ func (st *figureState) pie(c *ui.Context, pal *palette) {
 				b.Children(func() {
 					ui.Box(c).Size(8, 8).Radius(radS).Background(ink)
 					ui.Text(c, name).FontSize(12).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(name)
-					ui.Text(c, fmt.Sprint(f.Values[i])).FontSize(12).FontWeight(600).FontFeatures("tnum")
+					ui.Text(c, figureNum(f.Values[i])).FontSize(12).FontWeight(600).FontFeatures("tnum")
 					ui.Text(c, percent(i)).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum").Width(52).TextAlign(ui.End)
 				})
 				if b.Clicked() {
@@ -192,4 +197,37 @@ func (st *figureState) pie(c *ui.Context, pal *palette) {
 			}
 		})
 	})
+}
+
+// figureNum writes a chart's number the way the reply's prose does: digits
+// grouped by thousands (151,200), at most four decimals, no exponent.
+func figureNum(v float64) string {
+	s := strconv.FormatFloat(v, 'f', -1, 64)
+	if r := strconv.FormatFloat(v, 'f', 4, 64); len(r) < len(s) {
+		s = strings.TrimRight(strings.TrimRight(r, "0"), ".")
+	}
+	sign := ""
+	if strings.HasPrefix(s, "-") {
+		sign, s = "-", s[1:]
+	}
+	whole, frac, _ := strings.Cut(s, ".")
+	var b strings.Builder
+	for i, d := range whole {
+		if i > 0 && (len(whole)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(d)
+	}
+	if frac != "" {
+		b.WriteString("." + frac)
+	}
+	return sign + b.String()
+}
+
+// figureSigned is a difference: always signed (+18,900, -2.5).
+func figureSigned(v float64) string {
+	if v >= 0 {
+		return "+" + figureNum(v)
+	}
+	return figureNum(v)
 }

@@ -158,17 +158,31 @@ func TestSettingsAddKeylessGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("还要填：名称、API key") {
+	// A fresh form is not wrong yet: what is left shows once typing starts.
+	if tt.HasText("还要填：名称、API key") {
+		t.Fatalf("an untouched form already lists what is missing: %v", tt.Texts())
+	}
+	s.mu.Lock()
+	s.form.label = "DeepSeek 个人"
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("还要填：API key") {
 		t.Fatalf("listed service does not ask for its key: %v", tt.Texts())
 	}
-	if err := tt.Click("自定义（兼容接口）"); err != nil {
-		t.Fatal(err)
+	for _, label := range []string{"换一个", "自定义（兼容接口）"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
 	}
+	s.mu.Lock()
+	s.form.label = "本地网关"
+	s.mu.Unlock()
 	tt.Frame()
 	// That a local gateway may leave the key empty is now the key field's
 	// placeholder, which the tester does not see; saving without a key is
 	// checked below.
-	if !tt.HasText("还要填：名称、接口地址、模型") {
+	if !tt.HasText("还要填：接口地址、模型") {
 		t.Fatalf("custom form does not say what is left: %v", tt.Texts())
 	}
 	s.mu.Lock()
