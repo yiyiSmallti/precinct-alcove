@@ -1588,7 +1588,10 @@ func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
 	}
 	// Each image's path first, a paste of its own as a drop is: both
 	// programs take a pasted path alone as the image; then the text.
-	pastes := append(images, text)
+	pastes := images
+	if text != "" {
+		pastes = append(pastes, text)
+	}
 	ts.err = ""
 	s.terminalPaste(v, tk, pastes, len(images) == 0)
 }

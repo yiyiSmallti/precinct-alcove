@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -1636,7 +1637,11 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			}
 			// The assistant reads files: they go with the next message.
 			var lead func(composerFit)
+			var files composerFiles
 			if name == s.assistantPlugin() {
+				files = s.imageFiles(func() int { return len(ch.attached) }, maxAttached, func(path string, size int64) {
+					ch.addFile(sidecar.InboxFile{Path: path, Name: filepath.Base(path), Size: size})
+				})
 				lead = func(composerFit) {
 					b := composerSquare(c, pal, icPlus, "加到这条消息")
 					b.PopoverMenuButton(func(mn *ui.Menu) {
@@ -1647,19 +1652,16 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					})
 					drop := -1
 					for i, f := range ch.attached {
-						if fileChip(c, pal, f.Name, i, true) {
+						if s.fileChip(c, pal, f, i, true) {
 							drop = i
 						}
 					}
 					if drop >= 0 {
+						s.releaseImage(ch.attached[drop].Path)
 						ch.attached = slices.Delete(ch.attached, drop, drop+1)
 					}
 				}
 			}
-			// Who runs a message to a plugin: the plugin, as its settings
-			// say. The foot names it where a task's executor chip stands, so
-			// an inbox and a task's box read the same, and says why there is
-			// nothing to pick.
 			// Who runs a message to the assistant: she does, as her settings
 			// say. The foot names her right after the ＋, where a task's
 			// executor chip stands, so an inbox and a task's box read the
@@ -1675,7 +1677,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			}
 			messageBox(c, pal, &ch.input, "plugin:"+name, "发给 "+s.pluginTitle(name)+"…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
-			}, nil, lead, nil)
+			}, nil, lead, nil, false, files)
 		})
 	})
 }
@@ -1835,12 +1837,14 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outgoing, key int) {
 	t := c.Theme()
 	ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
-		// design-value: 气泡: 圆角按气泡的高度取
-		ui.Text(c, o.text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
+		if o.text != "" {
+			// design-value: 气泡: 圆角按气泡的高度取
+			ui.Text(c, o.text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
+		}
 		if len(o.files) > 0 {
 			ui.Row(c).Gap(4).Wrap().Justify(ui.End).MaxWidth(540).Children(func() {
 				for i, f := range o.files {
-					fileChip(c, pal, f.Name, i, false)
+					s.fileChip(c, pal, f, i, false)
 				}
 			})
 		}
@@ -1860,11 +1864,16 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 
 // fileChip is an attached file's name, with a button to drop it when
 // removable; it reports that button's click.
-func fileChip(c *ui.Context, pal *palette, name string, key int, removable bool) bool {
+func (s *Shell) fileChip(c *ui.Context, pal *palette, file sidecar.InboxFile, key int, removable bool) bool {
+	name := file.Name
 	t := c.Theme()
 	removed := false
 	chipButton(c, pal, key, name, false).MinWidth(0).Shrink(1).Padding(2, 8).Children(func() {
-		ui.Icon(c, icFile).Size(12, 12).TextColor(t.TextMuted)
+		if removable {
+			s.fileThumb(c, pal, file.Path, 22)
+		} else {
+			fileTypeIcon(c, pal, name, 12)
+		}
 		ui.Text(c, name).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(180).Tooltip(name)
 		if removable && smallIconButton(c, pal, icX, "移除 "+name).Clicked() {
 			removed = true

@@ -571,7 +571,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
-		busy: busy || unavailable, disabled: disabled,
+		busy: busy || unavailable, disabled: disabled, files: s.draftFiles(input),
 		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk),
 		head: head, compact: compact,
 		lead: func(fit composerFit) {
@@ -596,15 +596,11 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 // messageBox is the rounded input with its send (and stop) button, shared by
 // plugin conversations and terminals; lead and trail, if any, stand left and
 // right of its foot.
-func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit)) {
-	messageBoxState(c, pal, input, draft, placeholder, lines, busy, send, stop, lead, trail, false)
-}
-
-func messageBoxState(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool) {
+func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool, files composerFiles) {
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy, disabled: disabled, send: send, stop: stop,
-		lead: lead, trail: trail,
+		lead: lead, trail: trail, files: files,
 	})
 }
 

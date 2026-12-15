@@ -441,7 +441,16 @@ func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: 1,
 		busy: ch.sending, disabled: ct.Status == "disabled", compact: compact,
-		send: func(text string) { s.sendBot(ct, ch, text) },
+		files: s.draftFiles(input),
+		send: func(text string) {
+			full, err := s.withAttachments(input, text)
+			if err != nil {
+				setDraft(input, text)
+				ch.err = err.Error()
+				return
+			}
+			s.sendBot(ct, ch, full)
+		},
 		lead: func(fit composerFit) {
 			b := composerSquare(c, pal, icPlus, "加到这条消息")
 			b.PopoverMenuButton(func(mn *ui.Menu) {
