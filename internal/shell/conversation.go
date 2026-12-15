@@ -251,10 +251,10 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				if sess.Running() && !tk.stopping {
 					onStop = func() { s.stop(v, tk) }
 				}
+				// One family of words in the box across a task's states:
+				// 追问 at rest (stopped or done alike), 补充要求 while a turn
+				// runs (composerRunning).
 				placeholder := "追问，或输入 / 看命令"
-				if tk.meta.RuntimeKind() == "dsh" {
-					placeholder = "追问…"
-				}
 				if running && !held {
 					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "补充要求，这一轮结束后发送", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },

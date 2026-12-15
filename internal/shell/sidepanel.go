@@ -611,6 +611,30 @@ func (s *Shell) sheetW(c *ui.Context) float32 {
 	return w
 }
 
+// makeRoom folds the sidebar to the rail for a panel that docks beside the
+// page (the task and project overviews) when that gives the page need
+// points: the panel then stands beside the page instead of over it, and the
+// page's column keeps its width. It reports whether it folded it; giveRoom
+// gives the sidebar back as the panel closes.
+func (s *Shell) makeRoom(c *ui.Context, need float32) bool {
+	w, _ := c.Size()
+	if !s.sidebarShown(c) || w-2*gutter-railW-gutter < need {
+		return false
+	}
+	if !s.roomTaken {
+		s.roomWas = [2]bool{s.sidebarOff, s.sidebarOn}
+	}
+	s.sidebarOff, s.sidebarOn, s.roomTaken = true, false, true
+	return true
+}
+
+// giveRoom gives back the sidebar makeRoom folded, as it was.
+func (s *Shell) giveRoom() {
+	if s.roomTaken {
+		s.sidebarOff, s.sidebarOn, s.roomTaken = s.roomWas[0], s.roomWas[1], false
+	}
+}
+
 // sidebarShown reports whether the window draws the sidebar's list: folded
 // away by hand, or a window under narrowWin, leaves the rail alone and gives
 // the page the width. A window too narrow to show the list beside the page

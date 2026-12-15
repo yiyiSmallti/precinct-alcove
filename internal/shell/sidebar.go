@@ -61,6 +61,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		if iconButton(c, pal, icSidebar, label, shown).Clicked() {
 			s.sidebarOff = shown
 			s.sidebarOn = !shown
+			s.roomTaken = false
 		}
 		if iconButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
 			s.openPalette()
@@ -957,6 +958,8 @@ type sidebarState struct {
 	scope         sidebarScope
 	sidebarOff    bool            // the sidebar is folded away, the rail staying
 	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
+	roomTaken     bool            // an overview folded the sidebar for its room (makeRoom)
+	roomWas       [2]bool         // sidebarOff and sidebarOn before it did
 	wsFolded      map[string]bool // workspaces whose tasks the sidebar folds away
 	wsShowAll     map[string]bool // workspaces listing all their tasks, past sideTasksShown
 	renamingWS    string          // workspace of the task being renamed inline

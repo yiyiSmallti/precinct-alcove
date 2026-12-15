@@ -266,13 +266,47 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 			sc.TrackScroll(track)
 		}
 		sc.Children(body)
+		// Scrolled down, what goes under the title bar fades out rather
+		// than being cut through a line of it.
+		if track != nil && track.Y > 0 {
+			edgeFade(c, pal.content, true)
+		}
 		if track != nil && track.MaxY > 0 && track.Y >= track.MaxY-1 {
 			// At the end there is nothing below to fade into.
 			return
 		}
-		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(24).IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.FillGradient(r, ui.LinearGradient{Angle: 180, From: pal.content.Alpha(0), To: pal.content}, 0)
-		})
+		edgeFade(c, pal.content, false)
+	})
+}
+
+// fadeH is the height of a scroll's fade at its edges: a page's scroll pads
+// its content by at least as much, so at either end nothing is under it.
+const fadeH float32 = 24
+
+// edgeFade fades a scroll's top or foot into the surface bg it is on, so a
+// row the edge goes through reads as more to scroll to, not as cut off.
+func edgeFade(c *ui.Context, bg ui.Color, top bool) {
+	e := ui.Box(c).Absolute().Left(0).Right(0).Height(fadeH).IgnoreInput(true)
+	from, to := bg.Alpha(0), bg
+	if top {
+		e.Top(0)
+		from, to = bg, bg.Alpha(0)
+	} else {
+		e.Bottom(0)
+	}
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.FillGradient(r, ui.LinearGradient{Angle: 180, From: from, To: to}, 0)
+	})
+}
+
+// fadingPage is a page's scroll faded at both edges: its content is padded
+// by more than fadeH, so the fades lie on that padding at either end and
+// only cover what is scrolled past them.
+func fadingPage(c *ui.Context, pal *palette, body func()) {
+	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+		ui.Scroll(c).Grow(1).Children(body)
+		edgeFade(c, pal.content, true)
+		edgeFade(c, pal.content, false)
 	})
 }
 
@@ -280,8 +314,8 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 // width in the middle, under the page's title in the serif and a line on
 // what the page is for.
 func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(28, 40, 48).AlignItems(ui.Center).Children(func() {
+	fadingPage(c, pal, func() {
+		ui.Column(c).Padding(28, 40, 64).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 				// A page whose title bar names it has no title here.
 				if title != "" || about != "" {
@@ -304,9 +338,9 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 // width, centered on the sheet, for a page whose head is in the title bar.
 // A page that used to hold its column to the left left the sheet empty at
 // its right, and at another width every page was a different measure.
-func columnPage(c *ui.Context, width float32, body func()) {
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(28, 40, 48).AlignItems(ui.Center).Children(func() {
+func columnPage(c *ui.Context, pal *palette, width float32, body func()) {
+	fadingPage(c, pal, func() {
+		ui.Column(c).Padding(28, 40, 64).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(width).MaxWidthPercent(100).Gap(16).Children(body)
 		})
 	})
