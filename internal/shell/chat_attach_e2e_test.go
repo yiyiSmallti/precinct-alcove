@@ -20,6 +20,7 @@ package shell
 //  5. Changed files show without their type.
 //  6. The thinking is open by default; opened, it does not show.
 //  7. A command shows only its head (before &&), or not until opened.
+//  8. Pasting an image loses the draft, or removing it leaves the file behind.
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES.
 // Writes e2e/report/chat-attachments.md; with ALCOVE_SCREENS set,
@@ -40,12 +41,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
+const attachRow = "运行 echo 第一步"
 const attachCmd = "echo 第一步 && ls -1 | sort && echo 完成"
 
 func writePNG(t *testing.T, path string, c color.RGBA) {
@@ -253,15 +256,46 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
+	if err := tt.Click("消息"); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetClipboard("保留文字")
+	tt.Key(ui.Cmd, ui.KeyV)
+	img, err := os.ReadFile(shotPNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, img))))
+	tt.Key(ui.Cmd, ui.KeyV)
+	if v.draft != "保留文字" || len(composerAttach[&v.draft]) != 1 {
+		t.Fatalf("粘贴后草稿 %q，附件数 %d", v.draft, len(composerAttach[&v.draft]))
+	}
+	staged := composerAttach[&v.draft][0]
+	if err := tt.Click("移除 " + filepath.Base(staged)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, err := os.Stat(staged); !os.IsNotExist(err) || len(composerAttach[&v.draft]) != 0 {
+		t.Fatal("移除后仍有粘贴的图片")
+	}
+	tt.Click("消息")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Command("delete")
+	tt.Command("paste")
+	if v.draft != "" || len(composerAttach[&v.draft]) != 1 {
+		t.Fatal("菜单粘贴图片失败")
+	}
+	step("快捷键和菜单粘贴图片，保留文字，可移除", nil, "移除后临时图片已清理")
+
 	// 1. The ＋ by the box's words, 添加附件, puts both files on it.
 	if err := tt.Click("加到这条消息"); err != nil {
 		t.Fatalf("输入框里没有 ＋：%v；界面：%v", err, tt.Texts())
 	}
 	tt.Frame()
-	if err := tt.ChooseMenuItem("添加附件…"); err != nil {
-		t.Fatalf("＋ 里没有「添加附件…」：%v；菜单：%v", err, tt.Menu())
+	if err := tt.Click("添加附件…"); err != nil {
+		t.Fatalf("＋ 里没有「添加附件…」：%v；菜单：%v", err, tt.Texts())
 	}
-	err = wait("两个附件上框", func() bool { return len(composerAttach[&v.draft]) == 2 })
+	err = wait("三个附件上框", func() bool { return len(composerAttach[&v.draft]) == 3 })
 	step("点「添加附件」，图片和 CSV 出现在输入框下", err, "截图.png、数据.csv")
 	shot("1-composer-attachments")
 	if err != nil {
@@ -292,13 +326,15 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 				live = x
 			}
 		}
-		if live == "" {
-			err = fmt.Errorf("进行中的这一行没有「已运行 N 步」：%v", tt.Texts())
-		} else if err = tt.Click(live); err == nil {
+		if live == "" || !hasExact(tt, attachRow) {
+			err = fmt.Errorf("进行中的步骤没有命令：%v", tt.Texts())
+		} else if err = tt.Click(attachRow); err == nil {
 			tt.Frame()
 			if !hasExact(tt, attachCmd) {
-				err = fmt.Errorf("展开后没看到命令：%v", tt.Texts())
+				err = fmt.Errorf("点开后没看到完整命令：%v", tt.Texts())
 			}
+			tt.Click(attachRow)
+			tt.Frame()
 		}
 	}
 	shot("2a-live-open")
@@ -335,13 +371,13 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 				errs = append(errs, "附件副本不在："+m[1])
 			}
 		}
-		if len(copied) != 2 {
+		if len(copied) != 3 {
 			errs = append(errs, fmt.Sprintf("提示里附件路径 %d 个：%q", len(copied), p))
 		}
 		if !strings.Contains(rr, `"image"`) {
 			errs = append(errs, "read 结果里没有图片块："+clip(rr, 200))
 		}
-		step("模型收到两个附件的副本路径，并用 read 看到了图片", joinErr(errs), fmt.Sprintf("%d 个路径都在数据目录；read 结果含 image 块", len(copied)))
+		step("模型收到三个附件的副本路径，并用 read 看到了图片", joinErr(errs), fmt.Sprintf("%d 个路径都在数据目录；read 结果含 image 块", len(copied)))
 	}
 	if len(composerAttach[&v.draft]) != 0 {
 		step("发出后输入框的附件清空", fmt.Errorf("还有 %d 个", len(composerAttach[&v.draft])), "")
@@ -419,16 +455,9 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 			break
 		}
 	}
-	// Opened while it ran, the turn stays open once done.
-	if hasExact(tt, attachCmd) {
-		tt.Click(turnLabel)
-		tt.Frame()
-		step("轮次结束后仍保持展开（再点一次收起）", func() error {
-			if hasExact(tt, attachCmd) {
-				return fmt.Errorf("点了没收起")
-			}
-			return nil
-		}(), "进行中展开的，结束后还是展开的")
+	// The live group opens automatically. The finished group starts folded.
+	if hasExact(tt, attachRow) {
+		t.Fatal("结束后的步骤未折叠")
 	}
 	if err := tt.Click(turnLabel); err != nil {
 		step("点开这一轮的步骤", fmt.Errorf("%v；界面：%v", err, tt.Texts()), "")
@@ -439,13 +468,13 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 	{
 		var errs []string
 		texts := strings.Join(tt.Texts(), "\n")
-		if !hasExact(tt, attachCmd) {
-			errs = append(errs, "命令行没显示完整命令："+texts)
+		if !hasExact(tt, attachRow) {
+			errs = append(errs, "命令行没显示命令摘要："+texts)
 		}
 		if s.thinkOpen(tk) {
 			errs = append(errs, "思考默认是展开的")
 		}
-		step("展开这一轮：思考折叠成一行，命令显示完整", joinErr(errs), attachCmd)
+		step("展开这一轮：思考折叠成一行，显示命令摘要", joinErr(errs), attachRow)
 	}
 	if err := tt.Click("思考"); err != nil {
 		step("点开思考", err, "")
@@ -461,10 +490,12 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 	if err := tt.Click(shotLabel(tt)); err == nil {
 		tt.Frame()
 	}
-	if err := tt.Click(attachCmd); err == nil {
+	if err := tt.Click(attachRow); err != nil {
+		t.Fatal(err)
+	} else {
 		tt.Frame()
 		step("点开命令，显示命令和输出", func() error {
-			if !tt.HasText("完成") {
+			if !hasExact(tt, attachCmd) || !tt.HasText("完成") {
 				return fmt.Errorf("没看到命令输出：%v", tt.Texts())
 			}
 			return nil
@@ -495,7 +526,7 @@ func (s *Shell) thinkOpen(tk *taskView) bool {
 // shotLabel is the read step's line: the copied picture's path.
 func shotLabel(tt *ui.Tester) string {
 	for _, x := range tt.Texts() {
-		if strings.HasSuffix(x, "截图.png") && strings.Contains(x, "/") {
+		if strings.HasPrefix(x, "附件 ") && strings.HasSuffix(x, ".png") {
 			return x
 		}
 	}

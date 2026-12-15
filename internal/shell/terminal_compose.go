@@ -240,6 +240,7 @@ func (s *Shell) attachments(c *ui.Context, pal *palette, tk *taskView) {
 				}
 				ui.Text(c, filepath.Base(p)).FontSize(12).SingleLine().Ellipsis("…").MaxWidth(160)
 				if smallIconButton(c, pal, icClose, "移除图片 "+filepath.Base(p)).Clicked() {
+					s.releaseImage(p)
 					ts.attach = append(ts.attach[:i:i], ts.attach[i+1:]...)
 				}
 			})
@@ -326,6 +327,9 @@ func (s *Shell) sendAttachments(tk *taskView) ([]string, error) {
 		// With the space a drop leaves after it.
 		parts = append(parts, dropEscape(dst)+" ")
 	}
+	for _, p := range ts.attach {
+		s.releaseImage(p)
+	}
 	ts.attach = nil
 	return parts, nil
 }
@@ -352,4 +356,5 @@ type composeState struct {
 	// thumbs are decoded pictures: of an image file by its path, of a
 	// user message's images by its entry.
 	thumbs map[any][]ui.ImageSource
+	pasted map[string]bool
 }
