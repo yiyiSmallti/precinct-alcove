@@ -234,7 +234,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 		} else {
 			// Too narrow for both at full width, the card docks beside a
 			// narrower conversation rather than covering it.
-			card, cok := tt.Find("运行环境")
+			card, cok := tt.Find("在哪儿跑")
 			if !ok || !cok || after.W < 360 || after.X+after.W > card.X {
 				t.Fatalf("width %d: overview covers or crushes the composer: %v, card %v", w, after, card)
 			}
