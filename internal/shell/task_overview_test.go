@@ -82,7 +82,7 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 	}
 	click("查看 Git 状态")
 	click("会话列表 · 2")
-	if !tt.HasText("子代理会话 · 2") || tt.HasText("发送") {
+	if !tt.HasText("子代理 · 2") || tt.HasText("发送") {
 		t.Fatalf("not a separate session list: %v", tt.Texts())
 	}
 	timelineShot(t, tt, "agent-list")

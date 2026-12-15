@@ -105,7 +105,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Lock()
 		tk.overview.show("sub-1", false)
 		s.mu.Unlock()
-		shot("subagent", "返回主会话", "核对三个月的支出")
+		shot("subagent", "返回主会话", "把 data/ 下的报表汇总成季度报告", "核对三个月的支出")
 		s.mu.Lock()
 		tk.overview.show("", false)
 		s.mu.Unlock()

@@ -485,17 +485,23 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 			break
 		}
 	}
-	ui.Row(c).Padding(8, 24).AlignItems(ui.Center).Gap(12).Children(func() {
-		if smallButton(c, btnSecondary, "返回主会话").Clicked() {
+	// One bar: the way back, then where this is, 主任务 › 子代理 › this one.
+	ui.Row(c).Padding(8, 24).AlignItems(ui.Center).Gap(8).Children(func() {
+		if iconButton(c, pal, icBack, "返回主会话", false).Clicked() {
 			o.show("", false)
 		}
+		crumbLink(c, pal, taskTitle(tk), "返回主会话", func() { o.show("", false) })
+		sep := func() { ui.Text(c, "›").FontSize(14).TextColor(pal.subtle).Shrink(0) }
+		sep()
 		if selected != nil {
-			railLink(c, pal, "会话列表", false, func() { o.show("", true) })
-			overviewLine(c, agentTitle(*selected)).FontWeight(600)
+			crumbLink(c, pal, "子代理", "全部子代理", func() { o.show("", true) })
+			sep()
+			title := agentTitle(*selected)
+			ui.Text(c, title).FontSize(14).Bold().SingleLine().Ellipsis("…").Tooltip(title).Grow(1).MinWidth(0)
 			m, word := v.subagentState(selected)
 			statusTag(c, pal, m, word)
 		} else {
-			overviewLine(c, fmt.Sprintf("子代理会话 · %d", len(agents))).FontWeight(600)
+			ui.Text(c, fmt.Sprintf("子代理 · %d", len(agents))).FontSize(14).Bold().SingleLine().Grow(1).MinWidth(0)
 		}
 	})
 	if selected != nil && o.scroll.Y >= o.scroll.MaxY-1 {
@@ -608,5 +614,22 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry)
 		} else if !e.Done {
 			ui.Text(c, "暂无工具结果").FontSize(12).TextColor(pal.subtle)
 		}
+	}
+}
+
+// crumbLink is a parent on a path that goes back to it: in the faint ink of
+// crumbs, the text's own ink under the pointer.
+func crumbLink(c *ui.Context, pal *palette, text, label string, fn func()) {
+	t := c.Theme()
+	r := ui.Row(c).Key("crumb:" + label).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(text).Shrink(1).MinWidth(0).MaxWidth(240).Transition(fade)
+	ink := t.TextMuted
+	if r.Hovered() {
+		ink = t.Text
+	}
+	r.Children(func() {
+		ui.Text(c, text).FontSize(14).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
+	})
+	if r.Clicked() {
+		fn()
 	}
 }
