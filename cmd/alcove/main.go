@@ -138,6 +138,7 @@ func main() {
 	cfg.TaskChanged = s.TaskChanged
 	cfg.SoulChanged = s.SoulChanged
 	cfg.ConfirmTask = s.ConfirmTask
+	cfg.ConfirmVault = s.ConfirmVault
 	// The plugin market ships with Alcove (installer/stage-market.sh).
 	// A window of a resident host runs no plugins of its own: the host's show.
 	if hostData == "" {

@@ -232,6 +232,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						"重新安装 "+s.legacyEnvName()+" 后可以接着做", 1, false, func(string) {}, nil)
 					return
 				}
+				s.vaultCard(c, pal, v, tk)
 				s.layerSlips(c, pal, v, tk)
 				if !inline {
 					s.waitCards(c, pal, v, as, qs)
@@ -526,6 +527,10 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 }
 
 func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
+	if f := s.vault; f != nil && f.input == input && f.ws == v.ws.ID && s.canVault(v, tk) {
+		s.vaultComposer(c, pal, f, stop)
+		return
+	}
 	disabled, unavailable := false, false
 	if _, toBot := s.draftBot(v); tk == nil && !toBot {
 		kind := s.settings.RuntimeFor("")
@@ -2245,6 +2250,10 @@ func toolVerb(name string) string {
 		return "查看目录"
 	case "grep", "search":
 		return "搜索"
+	case "alcove_vault_request":
+		return "请求凭证"
+	case "alcove_vault_get":
+		return "申请使用凭证"
 	case "fetch", "webfetch", "web_fetch":
 		return "访问网页"
 	case "browser_open":
@@ -2276,6 +2285,12 @@ func toolVerb(name string) string {
 // done and its result says so ({"result":{"clicked":"[e3] link \"关于\""}}).
 func entrySummary(e events.Entry) string {
 	switch strings.ToLower(e.ToolName) {
+	case "alcove_vault_request", "alcove_vault_get":
+		var a struct{ Name string }
+		if json.Unmarshal([]byte(e.Args), &a) == nil {
+			return oneLine(a.Name)
+		}
+		return ""
 	case "subagent":
 		return agentTitle(e)
 	case "browser_click", "browser_type":
