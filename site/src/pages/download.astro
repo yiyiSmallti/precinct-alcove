@@ -202,8 +202,8 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
   .mobile img { justify-self:center; border-radius:8px; }
   .mobile.is-yours img { display:none; }
   .mobile .btn { grid-column:-2 / -1; }
-  .dl-yours { display:none; }
-  .is-yours .dl-yours { display:inline-block; color:var(--pc-accent); background:var(--pc-paper); }
+  .dl-card:not(.is-yours) .dl-yours { display:none; }
+  .dl-yours { font:inherit; height:auto; color:var(--pc-accent); background:var(--pc-paper); }
   .platform { flex-wrap:wrap; gap:6px 16px; }
   .platform h2 { font:600 24px var(--pc-font-latin); min-width:110px; }
   .dl-btn { height:44px; min-width:210px; }
