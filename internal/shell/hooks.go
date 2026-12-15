@@ -41,6 +41,7 @@ type windowHooks struct {
 	Updater update.Updater
 	// NewWebView makes a page for the browser; nil: no browser.
 	NewWebView func() (*mygo.WebView, error)
+	NewOpenUI  func() (*mygo.WebView, error)
 	// Previews reports whether an installed plugin previews a workspace
 	// file; OpenPreview asks such a plugin for its page's address, starting
 	// its runtime if needed. Nil falls back to the app's own check.

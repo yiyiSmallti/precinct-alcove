@@ -86,6 +86,7 @@ type botAutomation struct {
 // botChat is one bot's composer and what is being sent or clicked.
 type botChat struct {
 	input   string
+	md      *markdown.Options
 	sending bool
 	err     string
 	// busy marks the card whose button was clicked, by message id.
@@ -412,15 +413,14 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 					messageBoxState(c, pal, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "给"+ct.Name+"发消息…", 1, ch.sending, func(text string) {
 						s.sendBot(ct, ch, text)
 					}, nil, func(fit composerFit) {
-						if s.canAttach() {
-							b := composerSquare(c, pal, icPlus, "加到这条消息")
-							b.PopoverMenuButton(func(mn *ui.Menu) {
-								if mn.Item("添加附件…").Chosen() {
-									s.pickAttachments(&ch.input)
-								}
-							})
-							s.pendingAttachments(c, pal, &ch.input)
-						}
+						b := composerSquare(c, pal, icPlus, "加到这条消息")
+						b.PopoverMenuButton(func(mn *ui.Menu) {
+							if s.canAttach() && mn.Item("添加附件…").Chosen() {
+								s.pickAttachments(&ch.input)
+							}
+							visualMenu(mn, &ch.input)
+						})
+						s.pendingAttachments(c, pal, &ch.input)
 						// Who runs this: the bot, as its settings say. The
 						// foot names it where a task's executor chip stands,
 						// and says why there is nothing to pick here.
@@ -1016,8 +1016,12 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		})
 		return
 	}
+	if ch.md == nil || ch.md.Theme != pal.md.Theme {
+		ch.md = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, func() *string { return &ch.input }, false)}
+	}
+	md := ch.md
 	if len(msg.Card) == 0 {
-		ui.Column(c).Key(key).Children(func() { markdown.View(c, msg.Text, pal.md) })
+		ui.Column(c).Key(key).Children(func() { markdown.View(c, openUIMessage(msg.Text, false), md) })
 		return
 	}
 	var choice struct {
@@ -1037,12 +1041,12 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 			ui.Text(c, cd.Title).FontSize(13.5).Bold()
 		}
 		if cd.Body != "" {
-			markdown.View(c, cd.Body, pal.md)
+			markdown.View(c, openUIMessage(cd.Body, false), md)
 		}
 		if cd.Title == "" && cd.Body == "" && msg.Text != "" {
 			// A card that carries no text of its own (Loom's add-contact,
 			// whose trial evidence is the message): the message is it.
-			markdown.View(c, msg.Text, pal.md)
+			markdown.View(c, openUIMessage(msg.Text, false), md)
 		}
 		// A card that names an executor this device has not got says so
 		// here, where its buttons are: read alone it looks ready to run.

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 // View builds the window: the sidebar on the window's ground (the system's
@@ -13,7 +14,12 @@ import (
 func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.releaseOpenUI()
 	pal := useTheme(c, s.settings.Appearance)
+	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
+		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
+	}
+	pal.reply = s.sharedReply
 	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
 	s.shortcuts(c)

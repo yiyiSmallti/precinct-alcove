@@ -874,13 +874,14 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			for _, e := range b.Texts {
 				e := e
 				ui.Column(c).Key(e.Key).Children(func() {
+					text := openUIMessage(e.Text, e.Streaming)
 					switch {
-					case i != concl:
+					case i != concl && !strings.Contains(text, "```") && !strings.Contains(text, "~~~"):
 						ui.Text(c, e.Text).FontSize(13).LineHeight(1.55).TextColor(c.Theme().Text).Selectable()
 					case e.Streaming:
-						markdown.Stream(c, e.Text, md)
+						markdown.Stream(c, text, tk.liveMD)
 					default:
-						markdown.View(c, e.Text, md)
+						markdown.View(c, text, md)
 					}
 				})
 			}
@@ -1448,8 +1449,18 @@ func (s *Shell) thinkingRow(c *ui.Context, pal *palette, tk *taskView, e *events
 func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.Options {
 	dir := taskDir(v, tk)
 	if tk.md == nil || tk.mdBase != pal.md || tk.mdDir != dir {
-		o := &markdown.Options{Theme: pal.md.Theme, Extensions: pal.md.Extensions, OnLink: pal.md.OnLink, LoadImage: markdown.FileImages(dir)}
-		tk.md, tk.mdBase, tk.mdDir = o, pal.md, dir
+		draft := func() *string {
+			if s.readOnly(tk) || s.envBlocks(tk) || tk.meta.HeldBy != "" || tk.meta.HandedTo != "" {
+				return nil
+			}
+			return &tk.input
+		}
+		options := func(streaming bool) *markdown.Options {
+			return &markdown.Options{Theme: pal.md.Theme, Extensions: pal.md.Extensions,
+				OnLink: pal.md.OnLink, LoadImage: markdown.FileImages(dir), Code: s.replyBlocks(pal, draft, streaming)}
+		}
+		tk.md, tk.liveMD = options(false), options(true)
+		tk.mdBase, tk.mdDir = pal.md, dir
 	}
 	return tk.md
 }

@@ -64,6 +64,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 			tag(c, pal, "组织")
 		}
 		ui.Spacer(c)
+		s.projectOverview(c, pal, v)
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
 	})

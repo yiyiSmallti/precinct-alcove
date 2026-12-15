@@ -49,14 +49,10 @@ func (s *Shell) pickAttachments(input *string) {
 	}()
 }
 
-// addToMessage is the ＋ of a task's composer: the files that go with the
-// message, and the choice to run the new task in a copy of the folder. The
-// copy is no chip of its own — worktreeMark says it is on.
+// The composer's ＋ offers attachments, visual reply formats and the
+// new task's worktree status.
 func (s *Shell) addToMessage(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string) {
 	hasFiles, newTask := s.canAttach(), tk == nil
-	if !hasFiles && !newTask {
-		return
-	}
 	b := composerSquare(c, pal, icPlus, "加到这条消息")
 	b.PopoverMenuButton(func(mn *ui.Menu) {
 		if hasFiles {
@@ -64,10 +60,9 @@ func (s *Shell) addToMessage(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				s.pickAttachments(input)
 			}
 		}
+		visualMenu(mn, input)
 		if newTask {
-			if hasFiles {
-				mn.Separator()
-			}
+			mn.Separator()
 			// Every new task runs in its own worktree where the folder can
 			// grow one; the menu only says which it will be.
 			if why := s.worktreeReason(v); why != "" {

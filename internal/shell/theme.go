@@ -56,7 +56,8 @@ type palette struct {
 	// near white in the dark. What the accent would light (a link, the
 	// agent at work in the browser, a glow under a button) takes 石青 then.
 	inkAccent bool
-	md        *markdown.Options // how replies render: their links in link
+	md        *markdown.Options // ordinary Markdown
+	reply     *markdown.Options // conversation figures without a workspace file loader
 
 	mono    string // the code font
 	display string // the serif of titles and the wordmark

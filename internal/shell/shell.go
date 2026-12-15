@@ -54,6 +54,8 @@ const scratchName = "默认文件夹"
 type Shell struct {
 	App *app.App
 	windowHooks
+	openUIViews map[*openUIBlock]bool
+	sharedReply *markdown.Options
 
 	mu            sync.Mutex
 	page          string
@@ -247,11 +249,11 @@ type taskView struct {
 	open    map[string]bool // tool entries shown in full, by entry key
 	// md draws the replies, its pictures loaded from mdDir; mdBase is the
 	// palette's options it was copied from (replyMarkdown).
-	md, mdBase  *markdown.Options
-	mdDir       string
-	legacy      bool // the conversation from before tasks; no transcript
-	overview    taskOverview
-	agentReveal string // subagent entry to open and scroll to from a request
+	md, liveMD, mdBase *markdown.Options
+	mdDir              string
+	legacy             bool // the conversation from before tasks; no transcript
+	overview           taskOverview
+	agentReveal        string // subagent entry to open and scroll to from a request
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll ui.ScrollState

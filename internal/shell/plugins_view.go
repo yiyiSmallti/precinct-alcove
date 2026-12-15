@@ -1585,7 +1585,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 						s.cardView(c, pal, name, e.item, i)
 					default:
 						ui.Column(c).Key(i).Children(func() {
-							markdown.View(c, e.item.Text, pal.md)
+							markdown.View(c, e.item.Text, pal.reply)
 						})
 					}
 				}
@@ -1617,11 +1617,12 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			}
 			// The assistant reads files: they go with the next message.
 			var lead func(composerFit)
-			if s.PickFiles != nil && name == s.assistantPlugin() {
+			if name == s.assistantPlugin() {
 				lead = func(composerFit) {
 					b := composerSquare(c, pal, icPlus, "加到这条消息")
 					b.PopoverMenuButton(func(mn *ui.Menu) {
-						if mn.Item("添加附件…").Chosen() {
+						visualMenu(mn, &ch.input)
+						if s.PickFiles != nil && mn.Item("添加附件…").Chosen() {
 							s.attachFiles(name)
 						}
 					})
