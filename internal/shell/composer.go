@@ -34,32 +34,33 @@ const cardGutter float32 = 32
 // control keeps enough of itself to be found, and its words only while there
 // is room for them.
 type composerFit struct {
-	workspaceWidth float32 // zero shows just the workspace icon
-	executor       bool    // the executor's name beside its mark; else its mark alone
-	permission     bool    // the tier's name in its chip; else its sign alone
-	effort         bool    // the effort's name beside its meter
-	percent        bool    // the context's share beside its ring
-	modelName      float32 // the widest the model's name gets; 0 is its mark alone
-	nameMax        float32 // the widest a chip's words get; 0 is their own length
-	chevron        bool    // the ▾ on a chip; else the chip is its sign alone
+	executor   bool    // the executor's name beside its mark; else its mark alone
+	permission bool    // the run settings' summary in their chip; else their sign alone
+	effort     bool    // the effort's name beside its meter
+	percent    bool    // the context's share beside its ring
+	modelName  float32 // the widest the model's name gets; 0 is its mark alone
+	nameMax    float32 // the widest a chip's words get; 0 is their own length
+	chevron    bool    // the ▾ on a chip; else the chip is its sign alone
 }
 
 // composerFits is the foot by the card's own width, widest first: all of it at
 // 600, then the model's name shorter and the chips' words shorter, then the
-// effort's meter without its name, under 380 the model's mark alone, and
-// under 280 (the window at its least with the right column open) the chips
-// without their ▾. Who runs the turn and what it may do keep a word at every
-// width: a sign alone does not say which executor or which tier it is. The
-// send button, the ＋ and the ring are at every width, so the foot is one row
-// at the narrowest card there is.
+// effort's meter without its name, and under 280 (the window at its least
+// with the right column open) the model's mark alone and the chips without
+// their ▾. The foot is three chips — who runs it, how it runs (one 运行设置
+// chip for the tier, the mode and the folder), and the model — so each keeps
+// its words down to the narrowest card a page lays out: a sign alone does not
+// say which executor, which tier or which model it is. The send button, the ＋
+// and the ring are at every width, so the foot is one row at the narrowest
+// card there is.
 var composerFits = []struct {
 	from float32
 	fit  composerFit
 }{
 	{600, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200, chevron: true}},
 	{480, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 140, nameMax: 120, chevron: true}},
-	{380, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 140, nameMax: 96, chevron: true}},
-	{280, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 0, nameMax: 68, chevron: true}},
+	{380, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 120, nameMax: 96, chevron: true}},
+	{280, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 72, nameMax: 64, chevron: true}},
 	{0, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 0, nameMax: 56}},
 }
 
@@ -86,8 +87,6 @@ func composerFitAt(w float32) composerFit {
 // them, and what stands left (how they go) and right (what runs them) of its
 // foot.
 type composerSpec struct {
-	workspace   bool // new task only
-	workMode    bool
 	input       *string
 	draft       string // what the box edits: a task, the page's draft, a bot's chat
 	placeholder string
@@ -174,28 +173,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// column's aside), so the window alone does not say how much room a
 	// control has.
 	cardW := composerCardW(c, box)
-	footW := cardW
-	if sp.workMode {
-		footW -= 76
-	}
-	fit := composerFitAt(footW)
-	if sp.workspace {
-		// Leave room for the workspace choice before sizing the model and
-		// executor. Narrow cards retain an icon with the full name on hover.
-		var label float32
-		if footW >= 580 {
-			label = min(96, footW-520)
-		}
-		reserve := float32(32)
-		if label > 0 {
-			reserve += label + 20
-		}
-		fit = composerFitAt(footW - reserve)
-		fit.workspaceWidth = label
-	}
-	if sp.workMode && footW < 280 {
-		fit.permission = false
-	}
+	fit := composerFitAt(cardW)
 	box.Children(func() {
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's

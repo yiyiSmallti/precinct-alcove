@@ -178,7 +178,10 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			tk.scroll.Y = math.MaxFloat32
 		}
 		scrollFading(c, pal, &tk.scroll, func() {
-			ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
+			// The foot is the column's gap: at the end, the card pinned under
+			// the conversation (an approval, the composer) follows the last
+			// block at the same distance as any block follows another.
+			ui.Column(c).Padding(28, 32, 16).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 					if len(sess.Entries) == 0 && !running {
 						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
@@ -543,7 +546,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
-		busy: busy || unavailable, disabled: disabled, workspace: tk == nil, workMode: workMode,
+		busy: busy || unavailable, disabled: disabled,
 		send: attach(send), immediate: attach(immediate), stop: stop,
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
@@ -551,21 +554,10 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			// bot sets it, not on these, so only 交给 stays: it is the way
 			// back to Index.
 			s.addToMessage(c, pal, v, tk, input)
-			// 执行者 then 权限, in that order on every page that shows them:
-			// the model and the context follow at the right of the foot.
+			// 交给 then 运行设置, in that order on every page that shows
+			// them: the model and the context follow at the right of the foot.
 			s.executorChip(c, pal, v, tk, fit)
-			if _, toBot := s.draftBot(v); tk != nil || !toBot {
-				if s.showsPermission(v, tk) {
-					s.permissionChip(c, pal, v, tk, fit)
-					if workMode {
-						s.workChip(c, pal, v, tk, fit)
-					}
-				}
-				s.worktreeMark(c, pal, v)
-			}
-			if tk == nil {
-				s.workspaceChip(c, pal, v, fit)
-			}
+			s.runSettingsChip(c, pal, v, tk, fit)
 		},
 		trail: func(fit composerFit) {
 			if _, toBot := s.draftBot(v); tk != nil || !toBot {
@@ -604,15 +596,15 @@ func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink,
 	if ink {
 		bg, fg = t.Accent, t.AccentText
 		if disabled {
-			bg, fg = pal.selected, pal.subtle
+			bg, fg = pal.btnPress, t.TextMuted
 		}
 	} else if disabled {
-		bg, fg = pal.hover.Alpha(0.5), pal.subtle
+		bg, fg = pal.hover, t.TextMuted
 	}
 	// design-value: 胶囊: 半径是高度的一半
 	b := ui.Row(c).Height(30).Padding(0, 12).Radius(15).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(tooltip).Shrink(0).Transition(fade)
 	if !ink {
-		b.Border(1, pal.hairline)
+		b.Border(1, pal.edge)
 	}
 	if !disabled {
 		b.Cursor(ui.CursorPointer).Focusable()
@@ -761,7 +753,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 	// starting, the first token is on its way): the line still says so.
 	if (len(es) == 0 || es[len(es)-1].Kind == events.User) && tk.liveHere() &&
 		(tk.session.Running() || tk.starting) {
-		liveRow(c, pal, v, tk)
+		s.liveRow(c, pal, v, tk)
 	}
 	// A quiet command or a long model call can leave even a previously
 	// answered turn looking finished. Report elapsed silence without
@@ -897,7 +889,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 		}
 		if live && liveAt < 0 && (agentsAt < 0 || tk.session.AgentsRunning() == 0) {
-			liveRow(c, pal, v, tk)
+			s.liveRow(c, pal, v, tk)
 		}
 		if !running {
 			s.turnFoot(c, pal, v, tk, blocks, turn, last)
@@ -1003,6 +995,9 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				ink = inkOn(t, t.Danger, pal.content)
 			}
 			ui.Text(c, label).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if live && !waitingOnUser(v, tk) {
+				s.turnClock(c, pal, tk)
+			}
 		})
 		if row.Clicked() {
 			tk.open[key] = !open
@@ -1064,8 +1059,12 @@ func recentSteps(steps []*events.Entry, n int) []*events.Entry {
 	return steps[len(steps)-n:]
 }
 
-// turnFoot closes a finished turn in one small line: how many steps it
-// took, how long it ran, what it cost, and a click to open every group.
+// turnFoot closes a finished turn of more than one step in one quiet line:
+// how many steps it took, how long it ran, what it cost. A click opens every
+// group, or folds them all again once they are open; a single step needs no
+// line of its own, its group above already says it. The model that answered
+// is in the line's tooltip, and stands in the line only when it is not the
+// one the chip asked for.
 func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, blocks []turnBlock, turn string, last bool) {
 	total := 0
 	var replies []*events.Entry
@@ -1085,35 +1084,72 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 		return
 	}
 	answered := turnModel(replies)
-	parts := []string{fmt.Sprintf("共 %d 步", total)}
-	if took := tk.turnTook[turn]; took >= 2*time.Second {
-		parts = append(parts, tookWords(took))
+	asked := s.askedModel(v)
+	wrong := answered != "" && asked != "" && !sameModel(answered, asked)
+	if total < 2 && !wrong {
+		return
 	}
-	if last {
-		if u := tk.session.Usage.Total(); u > 0 {
-			parts = append(parts, fmt.Sprintf("%d token", u))
+	var parts []string
+	if total >= 2 {
+		parts = append(parts, fmt.Sprintf("共 %d 步", total))
+		if took := tk.turnTook[turn]; took >= 2*time.Second {
+			parts = append(parts, tookWords(took))
+		}
+		if last {
+			if u := tk.session.Usage.Total(); u > 0 {
+				parts = append(parts, fmt.Sprintf("%d token", u))
+			}
 		}
 	}
 	label := strings.Join(parts, " · ")
-	k := "foot:" + turn
-	row := ui.Row(c).Key(k).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label + " · 全部展开").Cursor(ui.CursorPointer).Focusable().Transition(fade)
-	if row.Hovered() {
-		row.Background(pal.hover)
-	}
-	row.Children(func() {
-		ui.Text(c, label+" · 全部展开").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		if answered != "" {
-			s.turnModelMark(c, pal, v, answered)
-		}
-	})
-	if row.Clicked() {
+	keys := func() []string {
+		var ks []string
 		for _, b := range blocks {
 			if len(b.Agents) > 0 {
-				tk.open[agentGroupKey(b.Agents)] = true
+				ks = append(ks, agentGroupKey(b.Agents))
 			}
 			if len(b.Steps) > 0 {
-				tk.open["fold:"+b.Steps[0].Key] = true
+				ks = append(ks, "fold:"+b.Steps[0].Key)
 			}
+		}
+		return ks
+	}()
+	allOpen := len(keys) > 0
+	for _, k := range keys {
+		allOpen = allOpen && tk.open[k]
+	}
+	act := "展开全部步骤"
+	if allOpen {
+		act = "收起全部步骤"
+	}
+	tip := act
+	if answered != "" {
+		tip += " · 由 " + answered + " 回答"
+	}
+	k := "foot:" + turn
+	row := ui.Row(c).Key(k).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(strings.TrimSpace(label + " " + act)).Tooltip(tip).Transition(fade)
+	if label != "" {
+		row.Cursor(ui.CursorPointer).Focusable()
+		if row.Hovered() {
+			row.Background(pal.hover)
+		}
+	}
+	row.Children(func() {
+		if label != "" {
+			ui.Text(c, label).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+			if allOpen {
+				arrow.Rotate(180)
+			}
+		}
+		if wrong {
+			s.turnModelMark(c, pal, v, answered)
+		}
+		ui.Spacer(c)
+	})
+	if label != "" && row.Clicked() {
+		for _, k := range keys {
+			tk.open[k] = !allOpen
 		}
 	}
 }
@@ -1472,12 +1508,9 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 // liveRow is a turn at work as one line, in the place its steps will stand
 // once it is done: a spinner while it works, and the 等你 diamond when what
 // it is doing is waiting on the user, which is not work.
-func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
-	asking := false
-	if as, qs := v.pending(tk); len(as)+len(qs) > 0 || v.waiting(tk) {
-		asking = true
-	}
+	asking := waitingOnUser(v, tk)
 	ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
 		if asking {
 			stateMark(c, pal, markWait)
@@ -1485,7 +1518,42 @@ func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
 		}
 		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if !asking {
+			s.turnClock(c, pal, tk)
+		}
 	})
+}
+
+// waitingOnUser is a live turn held on an approval or a question: it is not
+// working, so it gets the 等你 mark and no running clock.
+func waitingOnUser(v *wsView, tk *taskView) bool {
+	as, qs := v.pending(tk)
+	return len(as)+len(qs) > 0 || v.waiting(tk)
+}
+
+// turnClock is how long the turn now running has run, at the end of the line
+// that says what it is doing, ticking each second: a spinner alone does not
+// say whether the work is a few seconds in or has been going for minutes.
+func (s *Shell) turnClock(c *ui.Context, pal *palette, tk *taskView) {
+	if tk.turnAt.IsZero() {
+		return
+	}
+	d := max(0, s.nowT().Sub(tk.turnAt))
+	c.After(time.Second - d%time.Second)
+	ui.Text(c, clockWords(d)).Key("turn-clock").FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).
+		Tooltip("这一轮已运行的时间").SingleLine().Shrink(0)
+}
+
+// clockWords is a running turn's time to the second.
+func clockWords(d time.Duration) string {
+	n := int(d / time.Second)
+	switch {
+	case n < 60:
+		return fmt.Sprintf("%d 秒", n)
+	case n < 3600:
+		return fmt.Sprintf("%d 分 %02d 秒", n/60, n%60)
+	}
+	return fmt.Sprintf("%d 小时 %02d 分", n/3600, n/60%60)
 }
 
 // noticeRow is how a turn that did not complete ended, on its own line,

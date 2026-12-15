@@ -53,58 +53,6 @@ func (s *Shell) indexTask(v *wsView, tk *taskView) bool {
 	return alrt.NormalizeKind(kind) == alrt.KindIndex
 }
 
-// permissionChip is the composer's tier picker. Raising a task to 完全放行
-// asks once more. Another executor's task takes a change from its next
-// turn, on a process of the tier's own; an Index task's session at once.
-func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
-	t := c.Theme()
-	cur := s.taskPermission(v, tk)
-	name := permission.Labels[cur]
-	chip := composerChip(c, pal, "perm-pick", "权限", false).Tooltip(name + "：" + permission.Hints[cur]).Shrink(0)
-	ink := t.Text
-	if cur == permission.Full {
-		ink = t.Danger
-		chip.Background(t.Danger.Alpha(0.1))
-	}
-	chip.Children(func() {
-		ui.Icon(c, icShield).Size(14, 14).TextColor(ink).Shrink(0)
-		// Its name while the foot has room, its sign alone after: the
-		// tooltip and the menu still say which tier it is.
-		if fit.permission {
-			txt := ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
-			if fit.nameMax > 0 {
-				txt.MaxWidth(fit.nameMax)
-			}
-		}
-		if fit.chevron {
-			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-		}
-	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		def := s.defaultPermission()
-		tiers := permission.ExecutorTiers
-		if s.indexTask(v, tk) {
-			tiers = permission.IndexModes
-		}
-		for _, tier := range tiers {
-			label := permission.Labels[tier]
-			if tier == def {
-				label += "（默认）"
-			}
-			// What the tier means, beside its name: four tiers are not
-			// self-explaining.
-			label += " · " + permission.Hints[tier]
-			if mn.Item(label).Radio(tier == cur).Chosen() {
-				s.setPermission(v, tk, tier)
-			}
-		}
-		if tk != nil && !s.indexTask(v, tk) {
-			mn.Separator()
-			mn.Item("这个执行者从下一轮起按新档位运行").Disabled(true)
-		}
-	})
-}
-
 // showsPermission reports whether a composer offers the tier picker at all: a
 // terminal session, the user's own agent on their own account, has no tiers
 // (ADR 0014), and neither has one being started in such a session.

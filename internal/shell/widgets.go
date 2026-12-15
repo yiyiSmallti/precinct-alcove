@@ -144,7 +144,9 @@ func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, dis
 	if ink {
 		bg, fg = t.Accent, t.AccentText
 		if disabled {
-			bg, fg = pal.selected, pal.subtle
+			// Still a button in the dark: a step over the card, its
+			// arrow in the muted ink rather than the faintest.
+			bg, fg = pal.btnPress, t.TextMuted
 		}
 	}
 	// design-value: 圆形按钮: 半径是边长的一半
@@ -227,8 +229,8 @@ func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, a
 }
 
 // scrollFading is a page's scrolling body, fading out at its foot into
-// what is pinned under it (the slips, the composer); track, if any, keeps
-// where it is scrolled.
+// what is pinned under it (the slips, the composer) while there is more
+// below; track, if any, keeps where it is scrolled.
 func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func()) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		sc := ui.Scroll(c).Grow(1)
@@ -236,6 +238,10 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 			sc.TrackScroll(track)
 		}
 		sc.Children(body)
+		if track != nil && track.MaxY > 0 && track.Y >= track.MaxY-1 {
+			// At the end there is nothing below to fade into.
+			return
+		}
 		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(24).IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.FillGradient(r, ui.LinearGradient{Angle: 180, From: pal.content.Alpha(0), To: pal.content}, 0)
 		})

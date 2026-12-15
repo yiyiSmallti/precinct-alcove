@@ -157,7 +157,7 @@ func TestTurnTimeline(t *testing.T) {
 	tt.Frame()
 	foot := ""
 	for _, x := range tt.Texts() {
-		if strings.Contains(x, "全部展开") {
+		if strings.Contains(x, "共 10 步") {
 			foot = x
 		}
 	}

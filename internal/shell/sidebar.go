@@ -144,13 +144,23 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	})
 	// Keep the sort switch reachable even at the end of a long list.
 	ui.Column(c).Padding(4, 8, 0).Shrink(0).Children(func() { s.sidebarListHeader(c, pal) })
-	ui.Scroll(c).Key(struct {
-		scope sidebarScope
-		gtd   bool
-	}{s.scope, s.settings.SidebarGTD}).Grow(1).Children(func() {
-		ui.Column(c).Padding(0, 8, 12).Gap(1).Children(func() {
-			s.projectSection(c, pal)
+	// The list fades out above the device bar rather than ending on a row
+	// cut in half; its foot leaves the fade's room, so the last row (显示更多)
+	// scrolls clear of it.
+	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+		ui.Scroll(c).Key(struct {
+			scope sidebarScope
+			gtd   bool
+		}{s.scope, s.settings.SidebarGTD}).Grow(1).Children(func() {
+			ui.Column(c).Padding(0, 8, 28).Gap(1).Children(func() {
+				s.projectSection(c, pal)
+			})
 		})
+		if !pal.vibrant {
+			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(28).IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.FillGradient(r, ui.LinearGradient{Angle: 180, From: pal.sidebar.Alpha(0), To: pal.sidebar}, 0)
+			})
+		}
 	})
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		s.relaunchButton(c)
@@ -702,9 +712,23 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	})
 	// One row, whatever the number of bots: the row of pictures scrolls
 	// aside, so 新 bot stays on the line instead of wrapping under it alone.
-	ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 8).AlignItems(ui.Center).Children(func() {
+	// The row shows whole pictures only, as many as fit, with 新 bot right
+	// after the last: a picture is never cut at the edge, nor its ring.
+	row := ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 8).AlignItems(ui.Center)
+	room := row.LayoutBounds().W - 12
+	if canMake {
+		room -= 8 + botTileW
+	}
+	fit := max(1, int((room+4)/(botTileW+4)))
+	row.Children(func() {
 		strip := &s.bots.strip
-		ui.ScrollHorizontal(c).Grow(1).Shrink(1).MinWidth(0).TrackScroll(strip).HandleInput(func(ev ui.InputEvent) bool {
+		sc := ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).TrackScroll(strip)
+		if room > 0 {
+			sc.Width(float32(min(fit, max(1, len(list))))*(botTileW+4) - 4)
+		} else {
+			sc.Grow(1)
+		}
+		sc.HandleInput(func(ev ui.InputEvent) bool {
 			// Native horizontal gestures and Shift+wheel stay with the toolkit.
 			if ev.Kind != ui.InputScroll || ev.DX != 0 || ev.Mods != 0 {
 				return false
@@ -795,6 +819,12 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 			})
 		}
 	})
+	if sel && s.bots.stripShown != page {
+		// The bot opened elsewhere (a card, a search) is brought into the
+		// strip once; the strip stays where the user scrolls it after.
+		s.bots.stripShown = page
+		r.ScrollIntoView()
+	}
 	if r.Clicked() {
 		s.openBot(ct)
 	}

@@ -710,7 +710,7 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 func (s *Shell) importButton(c *ui.Context, pal *palette, scope string) {
 	t := c.Theme()
 	btn := ui.Row(c).Key("skill-import").Height(btnS.h).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
-		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("导入技能").Transition(fade)
+		Border(1, pal.edge).Cursor(ui.CursorPointer).Focusable().Label("导入技能").Transition(fade)
 	if btn.Hovered() {
 		btn.Background(pal.hover)
 	}

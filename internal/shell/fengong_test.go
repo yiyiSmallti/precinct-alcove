@@ -240,7 +240,7 @@ func TestSingleSubagentHistory(t *testing.T) {
 	if !tt.HasText("子代理 · 检查测试覆盖率") || tt.HasText("没有遗漏。") {
 		t.Fatalf("folded history lost the assignment or leaked its reply: %v", tt.Texts())
 	}
-	clickLine(t, tt, "共 1 步")
+	clickLine(t, tt, "子代理 · 检查测试覆盖率")
 	tt.Frame()
 	if !hasExact(tt, "检查测试覆盖率") || timelineY(t, tt, "检查测试覆盖率") >= timelineY(t, tt, "检查结束。") {
 		t.Fatalf("expand all did not restore the agent above the reply: %v", tt.Texts())

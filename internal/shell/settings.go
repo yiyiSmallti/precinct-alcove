@@ -576,13 +576,13 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 		// The bar starts where the color in hand is, and the field says it.
 		s.prefs.hue, s.prefs.hex = hueOf(s.prefs.custom), hexOf(s.prefs.custom)
 	}
-	// The panel hangs under the 自定义 chip itself, its right edge on the
-	// chip's: it covers neither the 主题色 label to the left nor the page's
-	// section titles, and stays inside the page.
+	// The panel stands beside the 自定义 chip, centered on its row: below
+	// it, it would cover the next section's title. It covers neither the
+	// 主题色 label nor the swatches, and stays inside the page.
 	ui.PopoverBase(c, ring, &s.prefs.picking, func(panel ui.Element) {
 		t := c.Theme()
-		floatSurface(c, pal, panel.AttachTo(ring, ui.AnchorBottomRight, ui.AnchorTopRight).
-			Margin(0, t.Space(1), 0, 0).Width(232).Padding(8))
+		floatSurface(c, pal, panel.AttachTo(ring, ui.AnchorRight, ui.AnchorLeft).
+			Margin(0, 0, 0, t.Space(2)).Width(232).Padding(8))
 		s.accentPicker(c, pal)
 	})
 	if !s.prefs.picking && s.prefs.picked {

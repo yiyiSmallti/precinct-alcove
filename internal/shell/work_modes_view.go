@@ -22,50 +22,6 @@ func (s *Shell) showsWorkMode(v *wsView, t *taskView) bool {
 	return t.meta.HeldBy == "" && t.meta.HandedTo == "" && !s.readOnly(t)
 }
 
-func (s *Shell) workChip(c *ui.Context, pal *palette, v *wsView, t *taskView, fit composerFit) {
-	cur := s.workMode(v, t)
-	busy := t != nil && (t.session.Running() || t.starting || t.run != nil)
-	title := "任务模式"
-	if busy {
-		title = "任务结束或停止后可切换模式"
-	}
-	chip := composerChip(c, pal, "work-mode", "任务模式", cur != "").Tooltip(title).Shrink(0)
-	ink := c.Theme().TextMuted
-	if cur != "" {
-		ink = c.Theme().Accent
-	}
-	chip.Children(func() {
-		ui.Icon(c, icWorkMode).Size(14, 14).TextColor(ink)
-		if fit.chevron {
-			ui.Text(c, "模式").FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
-			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
-		}
-	})
-	if busy {
-		chip.Disabled(true)
-		return
-	}
-	chip.PopoverMenuButton(func(m *ui.Menu) {
-		for _, item := range []struct{ mode, label string }{
-			{"", "常规模式 · 执行一次"},
-			{workGoal, "目标模式 · 逐轮推进，验证后结束"},
-			{workPlan, "计划模式 · 先出方案，确认后执行"},
-			{workLoop, "Loop 模式 · 按间隔重复执行"},
-		} {
-			if item.mode == workPlan && !s.indexTask(v, t) {
-				continue
-			}
-			label := item.label
-			if cur == workPlan && item.mode != workPlan {
-				label += " · " + permission.Labels[v.workOptions(t).afterPlan()]
-			}
-			if m.Item(label).Radio(cur == item.mode).Chosen() && cur != item.mode {
-				s.chooseWorkMode(v, t, item.mode)
-			}
-		}
-	})
-}
-
 // Keep the settings and the way to stop visible without reopening a menu.
 func (s *Shell) workBar(c *ui.Context, pal *palette, v *wsView, t *taskView, placeholder string) string {
 	o := v.workOptions(t)

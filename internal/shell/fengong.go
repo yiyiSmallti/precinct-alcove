@@ -134,7 +134,7 @@ func (s *Shell) agentGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	if !seen {
 		// The wide overview already lists every child. Keep a compact
 		// summary in the turn until the user asks for more.
-		open = active && (tk.overview.hidden || !s.overviewWide(c, v))
+		open = active && !s.overviewDocked(c, v, &tk.overview)
 	}
 	title := fmt.Sprintf("派了 %d 个子代理", len(agents))
 	if !open && len(agents) == 1 {

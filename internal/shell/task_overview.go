@@ -43,6 +43,25 @@ func (s *Shell) overviewWide(c *ui.Context, v *wsView) bool {
 	return !s.sideShown(v) && s.sheetW(c) >= overviewBody+overviewMinWidth
 }
 
+// overviewSqueezeMin is the narrowest conversation the overview docks beside
+// when the page is too narrow for both at full width: the card is asked for,
+// so the conversation gives up its margins rather than the card covering it.
+const overviewSqueezeMin float32 = 420
+
+// overviewSqueezed reports whether the card the button asked for docks
+// beside a narrowed conversation; below it, it opens over the page.
+func (s *Shell) overviewSqueezed(c *ui.Context, v *wsView, o *taskOverview) bool {
+	return o.popup && !s.sideShown(v) && !s.overviewWide(c, v) && s.sheetW(c) >= overviewSqueezeMin+overviewWidth
+}
+
+// overviewDocked reports whether the overview stands beside the conversation.
+func (s *Shell) overviewDocked(c *ui.Context, v *wsView, o *taskOverview) bool {
+	if s.overviewWide(c, v) {
+		return !o.hidden
+	}
+	return s.overviewSqueezed(c, v, o)
+}
+
 func (s *Shell) overviewButton(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	o := &tk.overview
 	wide := s.overviewWide(c, v)
@@ -69,7 +88,7 @@ func (s *Shell) overviewButton(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			o.popup = !shown
 		}
 	}
-	if !wide && o.popup {
+	if !wide && o.popup && !s.overviewSqueezed(c, v, o) {
 		_, h := c.Size()
 		ui.PopoverBase(c, b, &o.popup, func(panel ui.Element) {
 			floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(overviewWidth-24).MaxHeight(h-96))
@@ -87,15 +106,20 @@ func (s *Shell) overviewLayout(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			parent()
 		}
 	}
-	if !s.overviewWide(c, v) || o.hidden {
+	if !s.overviewDocked(c, v, o) {
 		body()
 		return
 	}
 	// Use the right margin first. Only shift the thread by the distance
-	// needed to clear the card, and keep it centered on large screens.
+	// needed to clear the card, and keep it centered on large screens; a
+	// page too narrow for both gives the card its width and the
+	// conversation the rest.
 	room := s.sheetW(c) - overviewBody
 	right := min(overviewWidth, room)
 	left := min(right, room-right)
+	if !s.overviewWide(c, v) {
+		right, left = overviewWidth, 0
+	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Width(left).Shrink(0)
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)

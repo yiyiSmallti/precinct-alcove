@@ -122,7 +122,13 @@ func colourOf(id string) *Colour {
 
 // Draw paints the face size pixels square, on a pale ground of its colour
 // (the window crops it to a circle).
-func Draw(f Face, size int) *image.RGBA {
+func Draw(f Face, size int) *image.RGBA { return drawOn(f, size, false) }
+
+// DrawDark is Draw for a dark window: the stone on a deep tint of its colour
+// rather than a pale one, so the picture is not a light disc on the page.
+func DrawDark(f Face, size int) *image.RGBA { return drawOn(f, size, true) }
+
+func drawOn(f Face, size int, dark bool) *image.RGBA {
 	sh, co := shapeOf(f.Shape), colourOf(f.Colour)
 	if sh == nil {
 		sh = &Shapes[0]
@@ -132,7 +138,11 @@ func Draw(f Face, size int) *image.RGBA {
 	}
 	base := co.RGB
 	dst := image.NewRGBA(image.Rect(0, 0, size, size))
-	draw.Draw(dst, dst.Bounds(), image.NewUniform(mix(base, white, .84)), image.Point{}, draw.Src)
+	ground, under := mix(base, white, .84), mix(base, white, .66)
+	if dark {
+		ground, under = mix(base, deep, .78), mix(base, deep, .6)
+	}
+	draw.Draw(dst, dst.Bounds(), image.NewUniform(ground), image.Point{}, draw.Src)
 	s := float64(size)
 	fill := func(c color.RGBA, dx, dy float64, build func(p *pen)) {
 		p := &pen{r: vector.NewRasterizer(size, size), s: s, dx: dx, dy: dy}
@@ -140,7 +150,7 @@ func Draw(f Face, size int) *image.RGBA {
 		p.r.Draw(dst, dst.Bounds(), image.NewUniform(c), image.Point{})
 	}
 	// The shadow it sits on, its underside, its face, a shine.
-	fill(mix(base, white, .66), 0, 0, func(p *pen) { p.ellipse(.5, .84, .31, .045) })
+	fill(under, 0, 0, func(p *pen) { p.ellipse(.5, .84, .31, .045) })
 	fill(mix(base, black, .28), 0, .035, sh.body)
 	fill(base, 0, 0, sh.body)
 	fill(mix(base, white, .42), 0, 0, sh.shine)
@@ -158,6 +168,8 @@ func Draw(f Face, size int) *image.RGBA {
 var (
 	white = color.RGBA{0xff, 0xff, 0xff, 0xff}
 	black = color.RGBA{0x10, 0x12, 0x18, 0xff}
+	// deep is the dark window's paper the dark ground leans to.
+	deep = color.RGBA{0x16, 0x1b, 0x1f, 0xff}
 )
 
 // mix is a moved t of the way to b.

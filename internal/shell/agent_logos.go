@@ -161,10 +161,17 @@ func stoneWash(c color.RGBA, t float32) ui.Color { return ui.RGBA(c.R, c.G, c.B,
 // own: the tile shows around the mark instead of the mark filling it, so a
 // logo and a stone standing in one row are the same kind of picture.
 func agentMark(c *ui.Context, id string, size float32) {
-	// design-value: 代理头像的墨: 松烟, 深浅模式都用它, 因为它总在浅底上
+	// design-value: 代理头像的墨: 松烟, 在浅色的浅底上
 	ink := ui.Hex(lightNeutrals.ink)
 	// design-value: 代理头像的底色: 花岗灰洗到六成二白, 和石头的浅底同一族, 也比侧栏地面深一点看得出瓦片
 	ground := stoneWash(stoneface.Colours[0].RGB, .62)
+	if c.Theme().Dark {
+		// The dark window's stones sit on a deep tint of their colour
+		// (stoneface.DrawDark); a logo sits on the same, in the dark's ink.
+		ink = ui.Hex(darkNeutrals.ink)
+		// design-value: 深色的代理头像底: 花岗灰沉到七成八的纸, 和深色石头的底同一族
+		ground = ui.RGBA(stoneface.Colours[0].RGB.R, stoneface.Colours[0].RGB.G, stoneface.Colours[0].RGB.B, 1).Mix(ui.Hex(darkNeutrals.paper), .78)
+	}
 	// design-value: 圆形头像: 半径是边长的一半
 	box := ui.Row(c).Size(size, size).Shrink(0).Radius(size / 2).Clip().Background(ground)
 	if logo := agentInkLogo(id, ink); logo != nil {

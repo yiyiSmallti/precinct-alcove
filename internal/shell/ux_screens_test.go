@@ -46,8 +46,9 @@ func TestUXScreens(t *testing.T) {
 		v.current = "chat-report"
 		s.mu.Unlock()
 		shot("task")
-		if err := tt.Click("权限"); err == nil {
+		if err := openRunSetting(tt, "权限"); err == nil {
 			shot("permission-menu")
+			tt.Key(0, ui.KeyEscape)
 			tt.Key(0, ui.KeyEscape)
 		}
 		s.mu.Lock()

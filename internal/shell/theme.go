@@ -319,17 +319,22 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		p.termEdge = ui.Transparent
 		p.bevelHi, p.bevelLo, p.streak = white.Alpha(0.32), white.Alpha(0.04), acc.Mix(white, 0.45)
 	}
+	// A state's colour is the state's, not the user's: a task at work
+	// spins in 石青 and a device online is lit in it whatever accent the
+	// user picked, so a purple accent never reads as a status.
+	stone := derive(defaultInstitution)
+	p.running = stone.light
+	if dark {
+		p.running = stone.dark
+	}
+	ring := acc
 	if d.ink {
 		// Ink links would be lost among the words, and an ink streak or
 		// ring in the dark: they take 石青.
-		stone := derive(defaultInstitution)
-		p.link, p.running = stone.light, stone.light
-		if dark {
-			p.link, p.running = stone.dark, stone.dark
-		}
+		p.link, ring = p.running, p.running
 		p.streak = p.running.Mix(white, 0.28)
 	}
-	t.Selection, t.Focus = p.running.Alpha(0.22), p.running.Alpha(0.5)
+	t.Selection, t.Focus = ring.Alpha(0.22), ring.Alpha(0.5)
 	t.Radius, t.FontSize, t.Font = 8, 13, ""
 	p.md = &markdown.Options{Theme: &markdown.Theme{Link: p.link}}
 	if p.mono == "" {
@@ -357,6 +362,7 @@ func isDark(ap app.Appearance, system bool) bool {
 func useTheme(c *ui.Context, ap app.Appearance) *palette {
 	system := c.Theme().Dark
 	dark := isDark(ap, system)
+	stonesDark = dark
 	l := lookFor(ap, dark)
 	c.SetTheme(l.theme)
 	z := ap.Zoom

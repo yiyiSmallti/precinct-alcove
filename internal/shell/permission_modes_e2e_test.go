@@ -369,7 +369,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		}
 	}
 	pick := func(label string) error {
-		if err := tt.Click("权限"); err != nil {
+		if err := openRunSetting(tt, "权限"); err != nil {
 			return err
 		}
 		tt.Frame()
@@ -414,7 +414,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 
 	// 1. A new task in 计划模式 from the chip.
 	fatal("输入框旁的权限菜单列出 Index 的五个模式", func() error {
-		if err := tt.Click("权限"); err != nil {
+		if err := openRunSetting(tt, "权限"); err != nil {
 			return err
 		}
 		tt.Frame()
@@ -429,7 +429,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		return nil
 	}())
 	rep.step("输入框旁的权限菜单列出 Index 的五个模式", nil, "确认每一步、自动接受编辑、计划模式、工作区内放行（默认）、完全放行")
-	fatal("打开任务模式", tt.Click("任务模式"))
+	fatal("打开任务模式", openRunSetting(tt, "任务模式"))
 	tt.Frame()
 	shot("modes")
 	clickLine(t, tt, "计划模式 ·")
@@ -788,7 +788,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 			s.mu.Unlock()
 			tt.Frame()
 		}
-		fatal(test.mode, tt.Click("任务模式"))
+		fatal(test.mode, openRunSetting(tt, "任务模式"))
 		tt.Frame()
 		clickLine(t, tt, test.mode+" ·")
 		tt.Frame()
