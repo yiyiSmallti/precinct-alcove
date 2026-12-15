@@ -32,6 +32,10 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: mobile/android/package-lock.json
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
       - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
       - run: npm ci --ignore-scripts --no-audit
       - run: ./build.sh test
