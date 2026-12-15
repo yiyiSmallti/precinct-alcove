@@ -217,17 +217,30 @@ func (s *Shell) openBot(ct app.Contact) {
 	s.loadContacts() // botView marks it read
 }
 
-// botFace is a contact's picture, cropped to a circle size across (or its
-// agent logo tile when it is a local-agent bot without an uploaded picture).
+// botFace is a contact's picture, cropped to a circle size across: every
+// bot is a stone (or the picture its owner uploaded). A bot that is a coding
+// CLI on this computer (Claude Code, Codex) wears that program's mark as a
+// small badge on its corner, so the row of bots reads as one family and the
+// brand still says what does the work.
 func (s *Shell) botFace(c *ui.Context, ct app.Contact, size float32) {
-	if s.bots.faces[ct.Home+"/"+ct.ID] == nil {
-		if id, ok := localAgentAvatarID(ct); ok {
-			agentMark(c, id, size)
-			return
-		}
+	id, isAgent := localAgentID(ct)
+	if !isAgent || size < agentBadgeMin {
+		avatar(c, s.botAvatar(ct), size)
+		return
 	}
-	avatar(c, s.botAvatar(ct), size)
+	ui.Box(c).Size(size, size).Shrink(0).Children(func() {
+		avatar(c, s.botAvatar(ct), size)
+		// design-value: 角标: 头像边长的四成五, 认得出程序的标又不盖住石头的脸
+		badge := size * 0.45
+		ui.Box(c).Absolute().Right(-2).Bottom(-2).Children(func() {
+			agentMark(c, id, badge)
+		})
+	})
 }
+
+// agentBadgeMin is the smallest picture that carries a program's badge: on
+// a smaller one the badge is a speck.
+const agentBadgeMin float32 = 20
 
 // contactPresence is a contact's state: its mark and the words for it.
 func contactPresence(ct app.Contact) (mark, string) {
@@ -477,6 +490,12 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 					}
 					railRow(c, pal, "可派给", strings.Join(names, "、"))
 				}
+				if prof.Runtime != "" || prof.CanAutomate || len(prof.Executors) > 0 {
+					// The two words are the app's own (设置 › 执行者): said
+					// once here, where a bot's page first shows them.
+					ui.Text(c, "执行者是替它干活的程序；可派给是它能把活转交出去的 Bot 和程序。").
+						FontSize(11.5).TextColor(pal.subtle).Padding(0, 0, 0, 48)
+				}
 				if len(prof.Skills) > 0 {
 					// The skills it brought are counted, not named: their
 					// names are the folders they live in, which say nothing
@@ -683,11 +702,13 @@ func (s *Shell) changeBotAccess(ch *botChat, save func() (bots.Bot, error)) {
 
 // railMissingExecutor is an executor the bot is given that this device has
 // not got: a chip in the waiting tone beside the ready ones, saying what is
-// missing, with the one action that fixes it and the way to drop it.
+// missing and the way to drop it. A plugin that is there but not ready
+// links to its settings; one not installed leaves the install to the card
+// in the conversation that asks for it, the one place that offers it.
 func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bool {
 	t := c.Theme()
 	base := strings.TrimSuffix(kind, "-native")
-	state, word := "未安装", "安装"
+	state, word := "未安装", ""
 	if _, ok := s.runtimePlugin(base); ok {
 		state, word = "未就绪", "设置"
 	}
@@ -702,7 +723,9 @@ func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bo
 		ui.Icon(c, icAlert).Size(11, 11).TextColor(ink).Shrink(0)
 		ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
 		ui.Text(c, state).FontSize(12).TextColor(ink).Shrink(0)
-		railInlineLink(c, pal, "install:"+kind, word, func() { s.railInstallExecutor(base) })
+		if word != "" {
+			railInlineLink(c, pal, "install:"+kind, word, func() { s.railInstallExecutor(base) })
+		}
 		remove = smallIconButton(c, pal, icX, "移除 "+name).Clicked()
 	})
 	return remove
@@ -1009,7 +1032,7 @@ func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
 		if ct.Signature != "" {
 			openingBody(c, ct.Signature)
 		}
-		where := "住在「" + deviceTitle(ct.HomeName) + "」"
+		where := "运行在「" + deviceTitle(ct.HomeName) + "」"
 		if ct.Source == bots.SourceFirstParty {
 			where = "Alcove 自带 · " + where
 		} else if ct.Source == bots.SourceLocalAgent {

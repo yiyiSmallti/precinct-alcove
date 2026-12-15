@@ -294,7 +294,7 @@ func TestMobileTerminalSessions(t *testing.T) {
 			return "", err
 		}
 		tt.Frame()
-		if err := tt.Click("新会话"); err != nil {
+		if err := tt.Click("新终端"); err != nil {
 			return "", err
 		}
 		tt.Frame()
@@ -803,7 +803,7 @@ func TestMobileTerminalSessions(t *testing.T) {
 	natTT.Frame()
 	_ = natTT.Click("新建")
 	natTT.Frame()
-	_ = natTT.Click("新会话")
+	_ = natTT.Click("新终端")
 	natTT.Frame()
 	_ = natTT.Click("Claude Code 会话")
 	var natSID string

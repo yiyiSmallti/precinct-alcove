@@ -316,7 +316,7 @@ func (s *Shell) commands() []command {
 	}
 	for _, w := range s.projects() {
 		id := w.ID
-		add(command{key: "ws:" + id, icon: icFolder, title: w.Name, sub: "工作区 · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
+		add(command{key: "ws:" + id, icon: s.wsIcon(w), title: s.wsName(w), sub: "工作区 · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
 	}
 	var waitingTasks, rest []command
 	for _, w := range s.workspaces {

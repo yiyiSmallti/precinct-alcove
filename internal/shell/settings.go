@@ -197,7 +197,7 @@ func settingsTabIcon(tab int) *ui.SVG {
 	case tabAgents:
 		return icAgent
 	case tabModel:
-		return icCloud
+		return icModel
 	case tabDevices:
 		return icPanel
 	case tabLook:

@@ -75,7 +75,7 @@
     {
      "id": "repo",
      "type": "select",
-     "label": "Gitea 仓库",
+     "label": "代码仓库",
      "options": [
       {
        "value": "",
@@ -91,7 +91,7 @@
      "id": "review",
      "type": "toggle",
      "label": "交付后需要评审",
-     "help": "代码交付始终在 Gitea 评审。",
+     "help": "代码交付始终在代码仓库（Gitea）里评审。",
      "value": true
     },
     {
@@ -128,7 +128,7 @@
     },
     {
      "title": "代码",
-     "text": "bot 在绑定的 Gitea 仓库开 PR，在 Gitea 里评审和合并。需要先绑定仓库。"
+     "text": "bot 在绑定的代码仓库（Gitea）开 PR，在那里评审和合并。需要先绑定仓库。"
     }
    ]
   }

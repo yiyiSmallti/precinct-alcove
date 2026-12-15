@@ -26,7 +26,7 @@ func TestExitStatus(t *testing.T) {
 			t.Errorf("%s: exitStatus = (%q, %v), want (%q, %v)", c.name, code, ok, c.code, c.ok)
 		}
 	}
-	if got := exitWord("boom\n\nexit status 1"); got != "退出码 1" {
+	if got := exitWord("boom\n\nexit status 1"); got != "命令失败（代码 1）" {
 		t.Errorf("exitWord = %q", got)
 	}
 	if got := exitWord("boom"); got != "这条命令失败了" {
@@ -61,7 +61,7 @@ func TestFailedStepOpensItself(t *testing.T) {
 	tt.Frame()
 
 	// The step that failed: its exit code and output, already open.
-	if !tt.HasText("退出码 1") {
+	if !tt.HasText("命令失败（代码 1）") {
 		t.Fatalf("the exit code is not shown; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("readlink: illegal option") {

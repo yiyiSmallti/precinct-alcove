@@ -280,7 +280,7 @@ func TestAgentsEndToEnd(t *testing.T) {
 	if !strings.Contains(strings.Join(kinds, " "), draftTerminal+"qwen") || strings.Contains(strings.Join(kinds, " "), "gemini") {
 		err = fmt.Errorf("destinations %v", kinds)
 	}
-	r.step("调度", "新会话与切换菜单列出已装的 Agent（含 qwen，不含已卸载的 gemini）", err)
+	r.step("调度", "新终端与切换菜单列出已装的 Agent（含 qwen，不含已卸载的 gemini）", err)
 
 	// 5. A task midway goes on with qwen, from the runtime chip.
 	s.mu.Lock()

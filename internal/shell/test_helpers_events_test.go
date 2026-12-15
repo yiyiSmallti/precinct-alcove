@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -183,4 +184,28 @@ func demo(t *testing.T, s *Shell) *wsView {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return v
+}
+
+// screenBots gives the screens one fixed set of bots, the same on every
+// shot: the ones Alcove ships, and Claude Code and Codex as the coding CLIs
+// this computer has. The settings page would otherwise look the machine
+// running the tests over and add whatever it finds, part way through.
+func screenBots(t *testing.T, s *Shell, tt *ui.Tester) {
+	t.Helper()
+	report := &agents.Report{}
+	for _, id := range []string{"claude", "codex"} {
+		a, ok := agents.Get(id)
+		if !ok {
+			t.Fatalf("no %s in the agent catalog", id)
+		}
+		report.Agents = append(report.Agents, agents.Status{Agent: a, Path: "/usr/local/bin/" + id})
+	}
+	if _, err := s.App.SyncLocalAgentBots(report.InstalledAgents()); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.agents.report = report
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return !s.bots.loading && len(s.otherContacts()) >= 4 })
 }
