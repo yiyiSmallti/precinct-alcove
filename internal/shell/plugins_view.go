@@ -549,6 +549,9 @@ func (s *Shell) pluginRestart(c *ui.Context, r host.Installed, st sidecar.Status
 // pluginUninstall is the one destructive action a plugin has, in 朱砂, and
 // it asks once more in its own words before it acts.
 func (s *Shell) pluginUninstall(c *ui.Context, r host.Installed, level btnLevel) {
+	if r.Name == marketPlugin {
+		return // see pluginDanger
+	}
 	busy := s.busy[r.Name]
 	if s.confirm == r.Name {
 		if smallButton(c, btnSecondary, "不卸载").Clicked() {
@@ -743,7 +746,13 @@ func pageTakesInput(p settingsPage) bool {
 
 // pluginDanger is the foot of a plugin's page: the one destructive thing it
 // offers, kept apart from everything else, in 朱砂, asking once more.
+//
+// The plugin market has none: every other install comes through it, and
+// a page offering to remove it would offer to take that away.
 func (s *Shell) pluginDanger(c *ui.Context, pal *palette, r host.Installed) {
+	if r.Name == marketPlugin {
+		return
+	}
 	t := c.Theme()
 	ui.Column(c).Key("danger").Padding(16, 0, 0).Children(func() {
 		settingsGroup(c, pal, "卸载", func() {

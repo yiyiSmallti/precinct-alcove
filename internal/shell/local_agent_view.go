@@ -139,7 +139,7 @@ func (s *Shell) localAgentDirRow(c *ui.Context, pal *palette, program string, w 
 		}
 	}
 	row.Children(func() {
-		ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
+		ui.Icon(c, s.wsIcon(w)).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, s.wsName(w)).FontSize(13.5).FontWeight(550).SingleLine().Ellipsis("…")
 			ui.Text(c, shortDir(w.Dir)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")

@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 )
 
 // runSettingsChip is the composer's one chip for how a message runs: what
@@ -63,10 +62,7 @@ func (s *Shell) runSettingsChip(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	ic := icShield
 	if !perm {
-		ic = icFolder
-		if v.ws.OwnerName() != workspace.Personal {
-			ic = icCloud
-		}
+		ic = s.wsIcon(v.ws)
 	}
 	chip.Children(func() {
 		ui.Icon(c, ic).Size(14, 14).TextColor(icInk).Shrink(0)

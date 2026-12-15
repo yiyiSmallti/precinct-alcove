@@ -68,6 +68,13 @@ var internalNames = []struct{ word, instead string }{
 	// A shortcut is a keycap beside its button, not the button's verb again.
 	{"↵ 允许", "show the keycap alone"},
 	{"↵ 提交", "show the keycap alone"},
+	// Round 12: words the judges stopped on.
+	{"新会话", "say 新终端: a unit of work is a 任务; 会话 is only a CLI's own session"},
+	{"退出码", "say 命令失败（代码 N）"},
+	{"内部执行", "say 子代理另外做了 N 步"},
+	{"有事情等你", "say 等你 · 在看板里处理, the shape of Index's other states"},
+	{"住在「", "say 运行在「…」"},
+	{"1 的 Mac", "the screens' device is 小林的 Mac mini, not a bare number"},
 }
 
 // screenWords fails the shot when any text it draws names one of

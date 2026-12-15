@@ -146,7 +146,7 @@ func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
 		})
 	}
 	if a.agents > 0 {
-		ui.Text(c, fmt.Sprintf("%d 个子代理 · 内部执行 %d 步", a.agents, a.childSteps)).FontSize(12).TextColor(pal.subtle)
+		ui.Text(c, fmt.Sprintf("%d 个子代理，另外做了 %d 步", a.agents, a.childSteps)).FontSize(12).TextColor(pal.subtle)
 	}
 	return true
 }

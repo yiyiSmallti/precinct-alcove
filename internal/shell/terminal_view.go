@@ -474,7 +474,7 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 						ts.hist = nil
 						s.launchTerminal(v, tk, false, false, "")
 					} else {
-						ts.err = fmt.Sprintf("安装命令没有成功（退出码 %d），可以在终端视图里看输出。", code)
+						ts.err = fmt.Sprintf("安装命令没有成功（代码 %d），可以在终端视图里看输出。", code)
 					}
 				})
 			})
@@ -626,15 +626,17 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	})
 }
 
-// newSessionMenu is the 「新会话 ▸」 submenu of a workspace (ADR 0014
+// newSessionMenu is the 「新终端 ▸」 submenu of a workspace (ADR 0014
 // 「入口」): Claude Code, Codex or a terminal, each in its own worktree
-// where the workspace can grow one.
+// where the workspace can grow one. The menu is named for where the work
+// opens, a terminal: a unit of work is a 任务, and 会话 is only the CLI's
+// own session, which each item names.
 //
 // Each item ends in 会话: a bot of the same name can sit in 交给 above it,
 // and two rows reading "Claude Code" leave the user guessing which one
 // starts a session.
 func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
-	m.Submenu("新会话", func(sm *ui.Menu) {
+	m.Submenu("新终端", func(sm *ui.Menu) {
 		programs := []string{}
 		for _, a := range s.sessionAgents() {
 			programs = append(programs, a.ID)
@@ -647,7 +649,7 @@ func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
 	})
 }
 
-// sessionItem is a program's name in 新会话: "Claude Code 会话", "终端会话".
+// sessionItem is a program's name in 新终端: "Claude Code 会话", "终端会话".
 func sessionItem(program string) string {
 	if program == termsess.Shell {
 		return "终端会话"

@@ -3,7 +3,7 @@
 // Terminal sessions start on this device only (alcove#110). Failure modes,
 // written before the e2e:
 //   - while mirroring another device, the workspace 「+」 still offers
-//     新会话 ▸ Claude Code / Codex / 终端, whose choice records the remote
+//     新终端 ▸ Claude Code / Codex / 终端, whose choice records the remote
 //     workspace's task in this device's task store and launches (or fails
 //     to launch) a local process;
 //   - the composer's runtime picker still offers the terminal entries;
@@ -84,15 +84,15 @@ func TestRemoteViewTerminal(t *testing.T) {
 	}
 	check("切到 B、侧栏出现 B 的工作区", true, "远程控制「Desk-B」")
 
-	// The sidebar lists no workspaces (IA v2): 新任务 and 新会话 start from
+	// The sidebar lists no workspaces (IA v2): 新任务 and 新终端 start from
 	// 任务, on the workspace new tasks go to.
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	clickErr := tt.Click("新建")
 	tt.Frame()
-	hasTask, hasSession := tt.HasText("新任务"), tt.HasText("新会话")
-	check("远程视图里「+」只有新任务、没有新会话", clickErr == nil && hasTask && !hasSession,
-		fmt.Sprintf("点「新建」：%v；新任务=%v，新会话=%v", clickErr, hasTask, hasSession))
+	hasTask, hasSession := tt.HasText("新任务"), tt.HasText("新终端")
+	check("远程视图里「+」只有新任务、没有新终端", clickErr == nil && hasTask && !hasSession,
+		fmt.Sprintf("点「新建」：%v；新任务=%v，新终端=%v", clickErr, hasTask, hasSession))
 	tt.Click("新任务")
 	tt.Frame()
 	for i := 0; i < 5; i++ {
@@ -114,7 +114,7 @@ func TestRemoteViewTerminal(t *testing.T) {
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && sh.ActiveDeviceID() != ""; time.Sleep(30 * time.Millisecond) {
 		tt.Frame()
 	}
-	// Back home: a local workspace offers 新会话 again.
+	// Back home: a local workspace offers 新终端 again.
 	localDir := filepath.Join(shortTemp(t), "local-proj")
 	os.MkdirAll(localDir, 0o755)
 	if _, err := devA.Workspaces.Create("本机项目", localDir); err != nil {
@@ -128,5 +128,5 @@ func TestRemoteViewTerminal(t *testing.T) {
 	tt.Frame()
 	clickErr = tt.Click("新建")
 	tt.Frame()
-	check("切回本机后「+」照常有新会话", clickErr == nil && tt.HasText("新会话"), fmt.Sprintf("点「新建」：%v", clickErr))
+	check("切回本机后「+」照常有新终端", clickErr == nil && tt.HasText("新终端"), fmt.Sprintf("点「新建」：%v", clickErr))
 }

@@ -29,6 +29,7 @@ func TestUXScreens(t *testing.T) {
 		tt.SetSize(1280, 800)
 		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
 		v := demo(t, s)
+		screenBots(t, s, tt)
 		suffix := map[bool]string{false: "light", true: "dark"}[dark]
 		shot := func(name string) {
 			tt.Frame()
