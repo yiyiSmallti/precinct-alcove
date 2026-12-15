@@ -680,6 +680,14 @@ func (s *Shell) runtimeView(runtimeID, ws string) *wsView {
 	if ws == "" {
 		return nil
 	}
+	// A phone can create a project and start a task before the window has
+	// reloaded its list. Adopt the stored workspace on the first event so
+	// the transcript and approvals have a view from the very first turn.
+	if s.views[ws] == nil && s.find(ws) == nil && !s.hiddenWS[ws] && s.App != nil && s.App.Workspaces != nil {
+		if w, err := s.App.Workspaces.Find(ws); err == nil {
+			s.workspaces = append(s.workspaces, *w)
+		}
+	}
 	v := s.view(ws)
 	if v != nil {
 		s.byRuntime[runtimeID] = ws

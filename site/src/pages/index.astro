@@ -37,7 +37,8 @@ const privacy = [
       </div>
       <div class="version">
         <a href={release.pageUrl}>v{release.version} · macOS / Windows</a>
-        <a class="ios" href="/download/#iphone">iPhone 公测版 ↗</a>
+        <a class="mobile-download" href="/download/#iphone">iPhone 公测版 ↗</a>
+        <a class="mobile-download" href="/download/#android">Android 下载 ↗</a>
       </div>
     </div>
   </section>
@@ -106,7 +107,7 @@ const privacy = [
   .tour span { margin-left:4px; }
   .version { display:flex; flex-wrap:wrap; align-items:center; gap:0 18px; font:13px var(--pc-font-mono); margin-top:10px; }
   .version a { color:inherit; text-decoration:none; display:inline-flex; align-items:center; min-height:44px; }
-  .version .ios { color:#144e7b; font:600 15px var(--pc-font-title); }
+  .version .mobile-download { color:#144e7b; font:600 15px var(--pc-font-title); }
   .hero a:not(.btn):hover { text-decoration:underline; }
   .duo { display:grid; grid-template-columns:1fr 1.07fr; padding:76px 0; border-top:1px solid var(--pc-line-strong); }
   .duo> :first-child { padding-right:clamp(28px,4vw,62px); }
