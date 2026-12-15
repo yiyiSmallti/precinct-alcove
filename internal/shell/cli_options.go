@@ -78,7 +78,7 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 		}
 	}
 	ui.PopoverBase(c, chip, &d.open, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, 4, 0).Width(284).Padding(12).Gap(8))
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(284).Padding(12).Gap(8))
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, title).FontSize(13).Bold()
 			ui.Spacer(c)

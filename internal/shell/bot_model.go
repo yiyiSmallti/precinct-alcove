@@ -86,7 +86,7 @@ func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 		ch.modelRail = false
 	}
 	ui.PopoverBase(c, chip, &ch.modelChip, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0, 0, 4, 0).Width(312).Padding(4))
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(4, 0, 0, 0).Width(312).Padding(4))
 		s.botModelPanel(c, pal, ct, ch, activeCred, curModel, !picked, def)
 	})
 }
