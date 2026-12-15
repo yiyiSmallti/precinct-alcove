@@ -564,7 +564,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled,
-		send: attach(send), immediate: attach(immediate), stop: stop,
+		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk),
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
 			// one may do without asking. A task handed to a bot runs as the
@@ -2409,4 +2409,13 @@ func (s *Shell) sessionNotice(c *ui.Context, v *wsView) {
 // conversationUI is the task conversation's state kept on Shell.
 type conversationUI struct {
 	filesMenu bool // the list of the files the shown task changed is open
+}
+
+// workStopTip says the stop also ends a goal or loop run, which keeps going
+// on its own after this turn otherwise.
+func workStopTip(tk *taskView) string {
+	if tk != nil && tk.run != nil {
+		return "停止这一轮，并结束自动执行"
+	}
+	return ""
 }

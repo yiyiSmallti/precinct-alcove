@@ -96,6 +96,7 @@ type composerSpec struct {
 	send        func(string)
 	immediate   func(string) // Cmd+Enter: sent into the turn running now (nil: none)
 	stop        func()
+	stopTip     string                // the stop's tooltip when it ends more than the turn
 	lead        func(fit composerFit) // ＋, who runs it, what it may do
 	trail       func(fit composerFit) // the model, the context
 }
@@ -258,7 +259,7 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 	text := strings.TrimSpace(*sp.input)
 	off := text == "" || sp.busy || sp.disabled
 	if sp.stop != nil {
-		if stopButton(c, pal) {
+		if stopButton(c, pal, sp.stopTip) {
 			sp.stop()
 		}
 		if off {
@@ -274,12 +275,15 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 // stopButton is the foot's stop while a turn runs: the send's circle in the
 // accent's tint, so the one action the box has then is not a second grey
 // circle beside a send that does nothing.
-func stopButton(c *ui.Context, pal *palette) bool {
+func stopButton(c *ui.Context, pal *palette, tip string) bool {
+	if tip == "" {
+		tip = "停止这一轮"
+	}
 	t := c.Theme()
 	bg := t.Accent.Alpha(0.12)
 	// design-value: 圆形按钮: 半径是边长的一半
 	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).
-		Label("停止").Tooltip("停止这一轮").Cursor(ui.CursorPointer).Focusable().Transition(fade)
+		Label("停止").Tooltip(tip).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if b.Hovered() {
 		bg = t.Accent.Alpha(0.2)
 	}
