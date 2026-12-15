@@ -169,7 +169,7 @@ func (d *codeDelivery) orgPublish(ctx context.Context, plugin string, c board.Ca
 		return finish(sidecar.PublishResult{Reason: "force", Detail: "宿主不强推"})
 	}
 	if !d.a.pluginHas(owner, codeDeliveryCap) {
-		return finish(sidecar.PublishResult{Reason: "org", Detail: "认领这个组织工作区的插件 " + owner + " 不支持推送组织工单的分支（code_delivery），请更新它"})
+		return finish(sidecar.PublishResult{Reason: "org", Detail: "认领这个组织工作区的插件 " + owner + " 不支持推送组织 Issue 的分支（code_delivery），请更新它"})
 	}
 	prev, published := d.published(plugin, req.WorkspaceID, req.Worktree)
 	if req.Update && !published {
@@ -264,7 +264,7 @@ func (a *App) exportDelivery(w *workspace.Workspace, lead string, req sidecar.Pu
 	if !out.OK {
 		outcome = "deny"
 	}
-	action := "推送到组织工单的分支"
+	action := "推送到组织 Issue 的分支"
 	if req.Update {
 		action = "把修正推到同一分支"
 	}

@@ -267,8 +267,8 @@ func TestTaskRowContextMenuE2E(t *testing.T) {
 		t.Fatalf("click 复制: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if err := tt.Click("复制会话 ID"); err != nil {
-		t.Fatalf("click 复制会话 ID: %v; texts: %v", err, tt.Texts())
+	if err := tt.Click("复制任务 ID"); err != nil {
+		t.Fatalf("click 复制任务 ID: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	mu.Lock()

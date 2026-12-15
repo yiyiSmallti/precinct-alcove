@@ -86,7 +86,7 @@ func TestNewPageScreens(t *testing.T) {
 		if !tt.HasText("收起任务概览") {
 			click("显示任务概览")
 		}
-		shot("task-overview", "子代理", "会话列表 · 2", "在哪儿跑")
+		shot("task-overview", "子代理", "全部 · 2", "在哪儿跑")
 		s.mu.Lock()
 		tk.overview.popup = false
 		s.mu.Unlock()
@@ -97,7 +97,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Lock()
 		tk.overview.show("sub-1", false)
 		s.mu.Unlock()
-		shot("subagent", "返回主会话", "把 data/ 下的报表汇总成季度报告", "核对三个月的支出")
+		shot("subagent", "返回主任务", "把 data/ 下的报表汇总成季度报告", "核对三个月的支出")
 		s.mu.Lock()
 		tk.overview.show("", false)
 		s.mu.Unlock()
@@ -150,7 +150,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Unlock()
 		shot("work-plan", workPlan, "按计划执行", "修改计划")
 
-		// Loop 模式: three of five rounds done, the next one scheduled.
+		// 循环模式: three of five rounds done, the next one scheduled.
 		loop := "检查 CI 上 main 分支最新一次构建，失败就把失败的测试和日志摘要发给我"
 		l := &ev{sid: "chat-loop"}
 		s.mu.Lock()

@@ -1399,7 +1399,7 @@ func (a *App) CreateOrgCard(ctx context.Context, in CardInput) (board.Card, erro
 		// A code Issue runs here, in the organisation workspace that holds a
 		// clone of its repository (the one its owner plugin pushes from).
 		if in.Assignee != OrgCodeID || p.ProjectID == "" || p.IssueID == "" || p.Repo == "" {
-			return board.Card{}, errCard("组织工单的卡片要交给编码（组织），并带上项目、工单和仓库")
+			return board.Card{}, errCard("组织 Issue 的卡片要交给编码（组织），并带上项目、Issue 和仓库")
 		}
 		ws, err := a.orgRepoWorkspace(p.Repo)
 		if err != nil {

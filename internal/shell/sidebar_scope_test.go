@@ -49,9 +49,9 @@ func TestSidebarScope(t *testing.T) {
 		}
 	}
 	check(true, true)
-	click("个人会话")
+	click("个人任务")
 	check(true, false)
-	click("组织会话")
+	click("组织任务")
 	check(false, true)
 	click("工作区管理")
 	if !tt.HasText("个人开发") || !tt.HasText("团队协作") || !tt.HasText("设计系统") {
@@ -79,9 +79,9 @@ func TestSidebarScope(t *testing.T) {
 	}
 	tt.Frame()
 	check(false, true)
-	click("个人会话")
+	click("个人任务")
 	check(true, false)
-	click("全部会话")
+	click("全部任务")
 	check(true, true)
 }
 

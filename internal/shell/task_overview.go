@@ -191,7 +191,7 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 				if len(agents) > 0 {
 					rule()
 					overviewHeading(c, pal, "子代理", func() {
-						railLink(c, pal, fmt.Sprintf("会话列表 · %d", len(agents)), false, func() { o.show("", true) })
+						railLink(c, pal, fmt.Sprintf("全部 · %d", len(agents)), false, func() { o.show("", true) })
 					})
 					for _, e := range agents {
 						s.agentLink(c, pal, v, tk, e, false)
@@ -407,7 +407,7 @@ func (s *Shell) overviewChanges(c *ui.Context, pal *palette, v *wsView, tk *task
 		ui.Icon(c, icPencil).Size(14, 14).TextColor(pal.subtle).Shrink(0)
 		line := overviewLine(c, label)
 		if tk.term == nil {
-			line.Tooltip("按主会话的工具调用统计，点击查看改动详情")
+			line.Tooltip("按主任务的工具调用统计，点击查看改动详情")
 		}
 		if len(ch.files) > 0 {
 			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
@@ -482,7 +482,7 @@ func (s *Shell) agentLink(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	o := &tk.overview
 	m, word := v.subagentState(e)
 	title := agentTitle(*e)
-	if overviewRow(c, pal, "session:"+e.Key, "打开子代理会话 "+title, o.child == e.Agent, func() {
+	if overviewRow(c, pal, "session:"+e.Key, "打开子代理 "+title, o.child == e.Agent, func() {
 		stateMark(c, pal, m)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Tooltip(title)
@@ -511,10 +511,10 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 	}
 	// One bar: the way back, then where this is, 主任务 › 子代理 › this one.
 	ui.Row(c).Padding(8, 24).AlignItems(ui.Center).Gap(8).Children(func() {
-		if iconButton(c, pal, icBack, "返回主会话", false).Clicked() {
+		if iconButton(c, pal, icBack, "返回主任务", false).Clicked() {
 			o.show("", false)
 		}
-		crumbLink(c, pal, taskTitle(tk), "返回主会话", func() { o.show("", false) })
+		crumbLink(c, pal, taskTitle(tk), "返回主任务", func() { o.show("", false) })
 		sep := func() { ui.Text(c, "›").FontSize(14).TextColor(pal.subtle).Shrink(0) }
 		sep()
 		if selected != nil {

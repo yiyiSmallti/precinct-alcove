@@ -142,7 +142,7 @@ func (s *Shell) workModeItems(m *ui.Menu, v *wsView, t *taskView, cur string) {
 		{"", "常规模式 · 执行一次"},
 		{workGoal, "目标模式 · 逐轮推进，验证后结束"},
 		{workPlan, "计划模式 · 先出方案，确认后执行"},
-		{workLoop, "Loop 模式 · 按间隔重复执行"},
+		{workLoop, "循环模式 · 按间隔重复执行"},
 	} {
 		if item.mode == workPlan && !s.indexTask(v, t) {
 			continue

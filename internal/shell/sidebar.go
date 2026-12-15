@@ -265,7 +265,7 @@ func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
 	ui.Row(c).Height(32).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Height(24).Padding(2).Radius(radM).Background(pal.hover).AlignItems(ui.Center).Children(func() {
 			for i, name := range []string{"全部", "个人", "组织"} {
-				if sidebarChoice(c, pal, name, name+"会话", name+"会话", s.scope == sidebarScope(i)) {
+				if sidebarChoice(c, pal, name, name+"任务", name+"任务", s.scope == sidebarScope(i)) {
 					s.scope = sidebarScope(i)
 				}
 			}
@@ -303,7 +303,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	if s.settings.SidebarGTD {
 		list := s.gtdSessions()
 		if len(list) == 0 {
-			ui.Text(c, "还没有会话").FontSize(12).TextColor(pal.subtle).Padding(4, 8)
+			ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8)
 		}
 		for len(list) > 0 {
 			group := list[0].gtdGroup()
@@ -352,7 +352,7 @@ func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
 			gtd       bool
 		}{
 			{"时间", "按项目分组，置顶优先，其余按创建时间从新到旧排列", false},
-			{"GTD", "跨工作区按状态分组，点击组名展开或收起，右键会话可设置 GTD 状态", true},
+			{"GTD", "跨工作区按状态分组，点击组名展开或收起，右键任务可设置 GTD 状态", true},
 		} {
 			if sidebarChoice(c, pal, opt.name, opt.name+" 排序", opt.tip, s.settings.SidebarGTD == opt.gtd) {
 				s.settings.SidebarGTD = opt.gtd

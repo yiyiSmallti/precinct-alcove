@@ -63,7 +63,7 @@ func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard b
 		if sub.Item("复制标题").Chosen() {
 			s.copyText(taskTitle(tk))
 		}
-		if sub.Item("复制会话 ID").Chosen() {
+		if sub.Item("复制任务 ID").Chosen() {
 			s.copyText(tk.meta.ID)
 		}
 		if dir != "" && sub.Item("复制目录路径").Chosen() {
