@@ -152,7 +152,7 @@ func (s *Shell) mcpList(c *ui.Context, pal *palette) {
 	ui.Column(c).Width(320).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Height(52).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icPuzzle).Size(15, 15).TextColor(t.TextMuted)
-			ui.Text(c, "MCP").Bold().FontSize(14).Grow(1)
+			pageTitle(c, "MCP").Grow(1)
 			if smallButton(c, btnGhost, "粘贴 JSON").Clicked() {
 				st.pasting, st.paste, st.pasteErr = true, "", ""
 			}
@@ -442,7 +442,7 @@ func (s *Shell) mcpHeader(c *ui.Context, pal *palette, v app.MCPServer) {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, crumb).FontSize(11.5).TextColor(pal.subtle)
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					display(c, pal, v.Name, 22)
+					serifTitle(c, v.Name, titleOpening)
 					tag(c, pal, map[bool]string{true: "HTTP", false: "stdio"}[v.Type == app.MCPHTTP])
 					if !v.Enabled {
 						tag(c, pal, "已停用")

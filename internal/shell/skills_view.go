@@ -281,7 +281,7 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 	ui.Column(c).Width(320).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Height(52).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSparkle).Size(15, 15).TextColor(t.TextMuted)
-			ui.Text(c, "技能").Bold().FontSize(14).Grow(1)
+			pageTitle(c, "技能").Grow(1)
 			scope := app.SkillWorkspace
 			if st.newScope == 1 {
 				scope = app.SkillPersonal
@@ -441,7 +441,7 @@ func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					display(c, pal, sk.Name, 22)
+					serifTitle(c, sk.Name, titleOpening)
 					scope := scopeTitleOf(sk.Scope)
 					if sk.Scope == app.SkillPlugin {
 						scope = "插件 · " + s.packageTitle(sk.Plugin)

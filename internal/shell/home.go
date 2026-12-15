@@ -64,7 +64,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 			ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted)
 		}
 		// The folder is the workspace's name; its path is for the curious.
-		ui.Text(c, name).FontSize(14).Bold().SingleLine().Shrink(0).Tooltip(shortDir(v.ws.Dir))
+		pageTitle(c, name).Shrink(0).Tooltip(shortDir(v.ws.Dir))
 		if v.ws.OwnerName() != workspace.Personal {
 			tag(c, pal, "组织")
 		}
@@ -102,7 +102,7 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 			ui.Column(c).MinHeight(center).Padding(24, 32, 32).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
 					ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
-						display(c, pal, "要做什么？", 28)
+						serifTitle(c, "要做什么？", titleHero)
 						where := "在「" + name + "」里"
 						who := "Alcove 会"
 						if ct, ok := s.draftBot(v); ok {
@@ -119,10 +119,10 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 						s.errorCard(c, pal, "err:new:"+v.ws.ID, failureOf(v.err), nil)
 					}
 					for _, a := range as {
-						s.approvalCard(c, pal, v, a)
+						s.approvalCard(c, pal, v, a, nil)
 					}
 					for _, q := range qs {
-						s.questionCard(c, pal, v, q)
+						s.questionCard(c, pal, v, q, nil)
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)

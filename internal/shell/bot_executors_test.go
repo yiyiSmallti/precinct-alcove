@@ -64,12 +64,12 @@ func TestBotPageTicksExecutors(t *testing.T) {
 	shot(t, tt, "bot-grants")
 	click("移除 Loom")
 	check(nil, []string{"codex-native", "codex"})
-	// A missing native mode keeps its own removal and installation row.
+	// A missing native mode keeps its own removal and installation chip.
 	s.mu.Lock()
 	s.availRuntimes[2].Ready = false
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("未安装 ·") || !tt.HasText("安装") || tt.HasText("托管 · 本机") {
+	if !tt.HasText("未安装") || !tt.HasText("安装") || tt.HasText("托管 · 本机") {
 		t.Fatalf("missing native runtime: %v", tt.Texts())
 	}
 	click("移除 Codex · 本机")

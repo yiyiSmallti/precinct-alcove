@@ -144,6 +144,18 @@ func (s *Shell) firstSlip() any {
 	case s.page == PageWaiting:
 		// The slip of the entry the page shows, else the first it lists.
 		return s.inboxSlip()
+	case s.page == PageTasks:
+		// The first card the preview shows for the chosen task: the same
+		// card the task shows, answered by the same key.
+		if r, ok := s.selectedTaskRow(s.filterTaskRows(s.taskRows())); ok && r.v != nil && r.tk != nil {
+			as, qs := r.v.pending(r.tk)
+			if len(as) > 0 {
+				return as[0]
+			}
+			if len(qs) > 0 {
+				return qs[0]
+			}
+		}
 	}
 	return nil
 }
@@ -212,16 +224,15 @@ func (s *Shell) keyTip(slip any, label string) string {
 	return label
 }
 
-// slipKeyHint says, quietly at the end of the slip's buttons, that ⌘↵
-// does what its first button does; only on the slip the key answers. It is
-// a keycap alone: the button beside it already says the verb, which the
-// tooltip repeats for whoever asks.
-func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any, verb string) {
+// slipKeyHint is ⌘↵'s keycap after a slip's buttons, on the slip the key
+// answers: the key alone, since the button beside it already names what it
+// does.
+func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any) {
 	if slip != s.slipTarget {
 		return
 	}
-	// Beside the button it stands for, not at the far edge of the card.
-	ui.Text(c, keyHint("↵", false)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).Padding(1, 4).Radius(radS).Border(1, pal.hairline).SingleLine().Shrink(0).Tooltip(withKey(verb, "↵"))
+	ui.Text(c, keyHint("↵", false)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).Padding(1, 4).
+		Radius(radS).Border(1, pal.edge).SingleLine().Shrink(0)
 }
 
 // command is one line of the palette.

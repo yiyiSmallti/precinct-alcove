@@ -245,8 +245,7 @@ func (s *Shell) approvalEntry(v *wsView, a *approval) inboxEntry {
 	if tk != nil {
 		foot = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
 	}
-	// The pane's head already names the step: the card under it does not.
-	e.body = func(c *ui.Context, pal *palette) { s.approvalCardBody(c, pal, v, a, foot) }
+	e.body = func(c *ui.Context, pal *palette) { s.approvalCard(c, pal, v, a, foot) }
 	if tk != nil {
 		e.at = tk.meta.UpdatedAt
 		// The executor and the branch, as the page said before: which model
@@ -285,7 +284,7 @@ func (s *Shell) questionEntry(v *wsView, q *question) inboxEntry {
 	if tk != nil {
 		foot = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
 	}
-	e.body = func(c *ui.Context, pal *palette) { s.questionCardPlain(c, pal, v, q, foot) }
+	e.body = func(c *ui.Context, pal *palette) { s.questionCard(c, pal, v, q, foot) }
 	if tk != nil {
 		e.at = tk.meta.UpdatedAt
 		e.labels = s.waitingLabels(v, tk.meta.ID)
@@ -497,7 +496,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	items := s.inboxEntries()
 	topBar(c, pal, func() {
 		ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
+		pageTitle(c, "看板").Shrink(0)
 		s.boardTabs(c, pal)
 		ui.Spacer(c)
 		label := "通知历史"

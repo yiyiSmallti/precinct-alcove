@@ -109,7 +109,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	as, qs := v.pending(tk)
 	short := endedShort(sess)
 	topBar(c, pal, func() {
-		ui.Text(c, taskTitle(tk)).FontSize(15).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		pageTitle(c, taskTitle(tk))
 		ui.Spacer(c)
 		if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
 			termViewSwitch(c, pal, false, func(toTerminal bool) {
@@ -177,6 +177,12 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if tk.scroll.Y >= tk.scroll.MaxY-1 {
 			tk.scroll.Y = math.MaxFloat32
 		}
+		// A card waiting on the user follows the last block at the
+		// column's gap while the conversation fits the page, and is pinned
+		// over the composer once it scrolls. Inside, the card adds to what
+		// scrolls; pinned, it takes from the room: either way the choice
+		// holds from one frame to the next.
+		inline := len(as)+len(qs) > 0 && tk.scroll.MaxY <= 0 && !s.envBlocks(tk)
 		scrollFading(c, pal, &tk.scroll, func() {
 			// The foot is the column's gap: at the end, the card pinned under
 			// the conversation (an approval, the composer) follows the last
@@ -198,6 +204,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					// failed or was stopped ends on its notice.
 					if !running && sess.AgentsRunning() == 0 && tk.err == "" && short == nil && len(as)+len(qs) == 0 {
 						s.filesCard(c, pal, v, tk)
+					}
+					if inline {
+						s.waitCards(c, pal, v, as, qs)
 					}
 					if tk.err != "" && !s.envBlocks(tk) {
 						// A send that did not go: why, and the way out.
@@ -224,11 +233,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					return
 				}
 				s.layerSlips(c, pal, v, tk)
-				for _, a := range as {
-					s.approvalCard(c, pal, v, a)
-				}
-				for _, q := range qs {
-					s.questionCard(c, pal, v, q)
+				if !inline {
+					s.waitCards(c, pal, v, as, qs)
 				}
 				s.sessionNotice(c, v)
 				s.handedNotes(c, pal, v, tk)
@@ -264,6 +270,17 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	// The right column beside it: a terminal session's the resident host
 	// runs here, or a task's own.
 	s.sideColumn(c, pal, v, tk, func() { s.overviewLayout(c, pal, v, tk, ch, body) })
+}
+
+// waitCards are the cards a task waits on the user for: its approvals, then
+// its questions.
+func (s *Shell) waitCards(c *ui.Context, pal *palette, v *wsView, as []*approval, qs []*question) {
+	for _, a := range as {
+		s.approvalCard(c, pal, v, a, nil)
+	}
+	for _, q := range qs {
+		s.questionCard(c, pal, v, q, nil)
+	}
 }
 
 // allChangesRow is the list's way into the task's whole diff, over the
@@ -594,7 +611,7 @@ func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink,
 	t := c.Theme()
 	bg, fg := pal.hover, t.Text
 	if ink {
-		bg, fg = t.Accent, t.AccentText
+		bg, fg = accentFill(t).bg, accentFill(t).fg
 		if disabled {
 			bg, fg = pal.btnPress, t.TextMuted
 		}
@@ -613,7 +630,7 @@ func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink,
 		}
 		if b.Hovered() {
 			if ink {
-				bg = t.AccentHover
+				bg = accentFill(t).hover
 			} else {
 				bg = pal.selected
 			}
@@ -1345,7 +1362,7 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 			// it has been at it, so a slow call is not just a moving circle.
 			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
 			if at, ok := tk.stepAt[e.Key]; ok {
-				ui.Text(c, tookWords(s.nowT().Sub(at))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+				ui.Text(c, clockWords(max(0, s.nowT().Sub(at)))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 			}
 		}
 		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -1544,9 +1561,11 @@ func (s *Shell) turnClock(c *ui.Context, pal *palette, tk *taskView) {
 		Tooltip("这一轮已运行的时间").SingleLine().Shrink(0)
 }
 
-// clockWords is a running turn's time to the second.
+// clockWords is a running turn's or step's time to the second. Both clocks
+// read it, cut down to the whole second (and never under 1, which would read
+// as not started), so a step never reads longer than the turn it runs in.
 func clockWords(d time.Duration) string {
-	n := int(d / time.Second)
+	n := max(1, int(d/time.Second))
 	switch {
 	case n < 60:
 		return fmt.Sprintf("%d 秒", n)

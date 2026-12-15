@@ -393,7 +393,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 	m, presence := contactPresence(ct)
 	topBar(c, pal, func() {
 		s.avatarMenu(c, pal, ct)
-		ui.Text(c, ct.Name).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
+		pageTitle(c, ct.Name)
 		ui.Spacer(c)
 		status(c, pal, m, presence)
 	})
@@ -587,8 +587,14 @@ func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof 
 					s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotAssignee(ct.ID, id, false) })
 				}
 			}
+			// Every executor the bot is given sits in this one row, ready or
+			// not, so the card that names one and this list never disagree.
 			for _, k := range prof.Executors {
-				if s.isRuntimeReady(k) && remove("runtime:"+k, s.panelExecutorLabel(k), nil, true) {
+				if s.isRuntimeReady(k) {
+					if remove("runtime:"+k, s.panelExecutorLabel(k), nil, true) {
+						s.removeBotExecutor(ct, prof, ch, k)
+					}
+				} else if s.railMissingExecutor(c, pal, k) && !ch.savingAccess {
 					s.removeBotExecutor(ct, prof, ch, k)
 				}
 			}
@@ -604,11 +610,6 @@ func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof 
 			add.PopoverMenuButton(func(m *ui.Menu) { s.botAccessMenu(m, ct, prof, ch) })
 		})
 	})
-	for _, k := range prof.Executors {
-		if !s.isRuntimeReady(k) && s.railMissingExecutor(c, pal, k) && !ch.savingAccess {
-			s.removeBotExecutor(ct, prof, ch, k)
-		}
-	}
 }
 
 func (s *Shell) removeBotExecutor(ct app.Contact, prof app.BotProfile, ch *botChat, k string) {
@@ -680,23 +681,27 @@ func (s *Shell) changeBotAccess(ch *botChat, save func() (bots.Bot, error)) {
 	}()
 }
 
-// Keep installation and setup available alongside removal of stale grants.
+// railMissingExecutor is an executor the bot is given that this device has
+// not got: a chip in the waiting tone beside the ready ones, saying what is
+// missing, with the one action that fixes it and the way to drop it.
 func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bool {
 	t := c.Theme()
 	base := strings.TrimSuffix(kind, "-native")
-	state, word := "未安装 ·", "安装"
+	state, word := "未安装", "安装"
 	if _, ok := s.runtimePlugin(base); ok {
-		state, word = "未就绪 ·", "设置"
+		state, word = "未就绪", "设置"
 	}
 	name := s.panelExecutorLabel(kind)
 	if base != kind {
 		name = strings.TrimSuffix(s.panelExecutorLabel(base), runtimeModeSuffix("managed")) + runtimeModeSuffix("native")
 	}
 	remove := false
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Width(40).Shrink(0)
-		ui.Text(c, name).FontSize(12).TextColor(pal.subtle).MinWidth(0).SingleLine().Ellipsis("…")
-		ui.Text(c, state).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+	ink := inkOn(t, pal.waiting, pal.content)
+	ui.Row(c).Key("missing:"+kind).Height(btnS.h).Padding(0, 4, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
+		Border(1, pal.waiting.Alpha(0.45)).Background(pal.waiting.Alpha(0.08)).MaxWidth(botRailW - 48).Children(func() {
+		ui.Icon(c, icAlert).Size(11, 11).TextColor(ink).Shrink(0)
+		ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
+		ui.Text(c, state).FontSize(12).TextColor(ink).Shrink(0)
 		railInlineLink(c, pal, "install:"+kind, word, func() { s.railInstallExecutor(base) })
 		remove = smallIconButton(c, pal, icX, "移除 "+name).Clicked()
 	})
@@ -1063,24 +1068,29 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 			// whose trial evidence is the message): the message is it.
 			markdown.View(c, openUIMessage(msg.Text, false), md)
 		}
-		// A card that names an executor this device has not got says so
-		// here, where its buttons are: read alone it looks ready to run.
-		if len(cd.Actions) > 0 {
-			for _, k := range s.cardMissingExecutors(ct, cd.Title+"\n"+cd.Body) {
-				name := s.panelExecutorLabel(k)
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "这台设备还没装 "+name+"，装好才能开始").FontSize(12).TextColor(t.TextMuted)
-					railInlineLink(c, pal, "card-install:"+k, "安装", func() { s.railInstallExecutor(k) })
-				})
-			}
-		}
 		if len(cd.Actions) == 0 {
 			return
 		}
+		// A card that names an executor this device has not got says so
+		// where its buttons are, and cannot start until it is installed:
+		// installing becomes its main button and the start waits.
+		missing := s.cardMissingExecutors(ct, cd.Title+"\n"+cd.Body)
+		for _, k := range missing {
+			ui.Text(c, "这台设备还没装 "+s.panelExecutorLabel(k)+"，装好才能开始").FontSize(12).TextColor(t.TextMuted)
+		}
 		busy := ch.busy[msg.ID]
 		ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
+			for _, k := range missing {
+				if pushButton(c, btnPrimary, btnM, "安装 "+s.panelExecutorLabel(k), true, tintNone).Key("card-install:" + k).Clicked() {
+					s.railInstallExecutor(k)
+				}
+			}
 			for _, a := range cd.Actions {
-				if chatCardButton(c, a.Style, a.Label, !busy).Key(a.ID).Clicked() && !busy {
+				style, usable := a.Style, !busy
+				if len(missing) > 0 && style == "primary" {
+					style, usable = "secondary", false
+				}
+				if chatCardButton(c, style, a.Label, usable).Key(a.ID).Clicked() && usable {
 					s.botCardAction(ct, ch, msg.ID, a.ID)
 				}
 			}

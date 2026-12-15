@@ -194,7 +194,8 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 	hoverFg = fg
 	switch level {
 	case btnPrimary:
-		bg, fg, hover, press = t.Accent, t.AccentText, t.AccentHover, t.AccentPressed
+		f := accentFill(t)
+		bg, fg, hover, press, hoverFg = f.bg, f.fg, f.hover, f.press, f.fg
 	case btnSecondary:
 		edge, hover, press = t.Border, t.Surface, t.SurfacePressed
 	case btnGhost:
