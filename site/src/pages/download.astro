@@ -7,12 +7,13 @@ import {
   INSTALL_MAC,
   INSTALL_WIN,
   RELEASES_URL,
+  android,
 } from '../lib/release';
 
 const release = await latestRelease();
 const ext = (file: string) => file.slice(file.lastIndexOf('.'));
 ---
-<Base title="下载" current="download" description={`下载 Alcove ${release.version}：macOS（Apple 芯片、Intel）与 Windows x64 安装包，以及 iPhone 版 AlcoveGO 公测。`}>
+<Base title="下载" current="download" description={`下载 Alcove ${release.version}：macOS（Apple 芯片、Intel）与 Windows x64 安装包，以及 AlcoveGO Android 安装包与 iPhone 公测版。`}>
   <section class="room" aria-labelledby="dl-title">
     <div class="dl-head">
       <span class="app-tile md"><svg class="mark" aria-hidden="true"><use href="#m-alcove" /></svg></span>
@@ -41,6 +42,25 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
           </a>
         </div>
       ))}
+      <div class="dl-card mobile" id="android" data-platform="android">
+        <div class="platform">
+          <h2>AlcoveGO</h2>
+          <span>Android 8.0+ · v{android.version}</span>
+          <span class="dl-yours chip">适合此设备</span>
+          <p>在手机上打开 APK 安装。在电脑端 Alcove 的「设置 › 设备」生成配对码，用手机扫码连接。</p>
+          <details>
+            <summary>文件、SHA-256 与签名</summary>
+            <code>{android.file}</code><code>{android.sha256}</code>
+            <p>签名证书 SHA-256</p><code>{android.certificate}</code>
+            <p>如果装过本地预览版，需先卸载预览版，再安装并重新配对。</p>
+          </details>
+        </div>
+        <img src="/alcovego-android.png" width="116" height="116" alt="用 Android 手机扫码打开官网下载页" />
+        <a class="btn dl-btn" href={android.url} aria-label="下载 AlcoveGO Android APK">
+          <svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>
+          下载 APK <small>{formatSize(android.size)}</small>
+        </a>
+      </div>
       <div class="dl-card mobile" id="iphone" data-platform="iphone">
         <div class="platform">
           <h2>AlcoveGO</h2>
@@ -78,9 +98,10 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
   <section class="room split" aria-labelledby="first-title">
     <div class="room-head">
       <h2 id="first-title">第一次打开</h2>
-      <p class="lead">装好以后 Alcove 会自己检查更新，校验签名后替换。每个文件的 SHA-256 都在 <a href={release.checksumsUrl} rel="noopener">SHA256SUMS</a> 里。</p>
+      <p class="lead">电脑版 Alcove 会自动检查更新，校验签名后替换。电脑版的文件校验值都在 <a href={release.checksumsUrl} rel="noopener">SHA256SUMS</a> 里。</p>
     </div>
     <dl class="traits">
+      <div><dt>Android</dt><dd>从本页下载签名 APK。后续版本可覆盖安装，保留已配对的电脑。<a href={android.notes}>版本说明</a></dd></div>
       <div><dt>macOS</dt><dd>安装包经过 Apple 公证，打开 .dmg 把 Alcove 拖进「应用程序」即可。</dd></div>
       <div><dt>Windows</dt><dd>安装程序尚未签名。安装前请核对下载来源和 SHA-256。<a href="/code-signing-policy/">了解签名政策</a></dd></div>
     </dl>
@@ -108,7 +129,8 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
   async function pickPlatform(): Promise<{ os: 'mac' | 'win' | null; card: string | null }> {
     const ua = navigator.userAgent;
     if (/iPhone/.test(ua)) return { os: null, card: 'iphone' };
-    if (/iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { os: null, card: null };
+    if (/Android/i.test(ua)) return { os: null, card: 'android' };
+    if (/iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { os: null, card: null };
     if (/Windows/.test(ua)) return { os: 'win', card: /Win64|x64/.test(ua) ? 'win-x64' : null };
     if (!/Macintosh|Mac OS X/.test(ua)) return { os: null, card: null };
     const uad = (navigator as Navigator & { userAgentData?: UAData }).userAgentData;
@@ -173,6 +195,9 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
   .dl-card { display:grid; grid-template-columns:1.4fr 1fr auto; padding:24px; align-items:center; gap:18px; border-bottom:1px solid var(--pc-line); }
   .dl-card.is-yours { order:-1; background:var(--pc-well); border-radius:14px; border-bottom-color:transparent; }
   .mobile { scroll-margin-top:96px; }
+  .mobile .platform { min-width:0; }
+  .mobile details { max-width:100%; }
+  .mobile code { overflow-wrap:anywhere; white-space:normal; }
   .mobile p { width:100%; line-height:1.7; font-size:15px; color:var(--pc-ink-2); }
   .mobile img { justify-self:center; border-radius:8px; }
   .mobile.is-yours img { display:none; }
