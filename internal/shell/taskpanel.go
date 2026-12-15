@@ -266,7 +266,12 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 // for the page.
 func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
 	segmentTrack(c, pal, "board-tabs", func() {
-		if segment(c, pal, "board:waiting", "看板 · 待处理", "待处理", s.page == PageWaiting) {
+		// The same count as the sidebar's badge on 看板: one number for one thing.
+		text := "待处理"
+		if n := s.waitingTotal(); n > 0 {
+			text = fmt.Sprintf("待处理 %d", n)
+		}
+		if segment(c, pal, "board:waiting", "看板 · 待处理", text, s.page == PageWaiting) {
 			s.page = PageWaiting
 		}
 		if segment(c, pal, "board:tasks", "看板 · 任务", "任务", s.page == PageTasks) {
@@ -292,9 +297,9 @@ func panelGroupBox(c *ui.Context, pal *palette, key string, head, rows func()) {
 	})
 }
 
-// panelStateWord is a plugin's task state in the window's words: the two
-// states statusOf also names (运行中, 已完成) keep that vocabulary, and the
-// rest are the plugin's own labels (排队, 待确认, 失败).
+// panelStateWord is a plugin's task state in the window's words: the states
+// statusOf also names (进行中, 等你, 出错, 已完成) keep that vocabulary, and
+// the rest are the plugin's own labels (排队, 待确认, 已取消).
 func panelStateWord(state string) string {
 	// The states a task_source plugin pushes; the same keys sidecar validates.
 	switch state {
@@ -302,6 +307,8 @@ func panelStateWord(state string) string {
 		return wordRunning
 	case "done":
 		return wordDone
+	case "waiting":
+		return wordWaits
 	case "failed":
 		return wordFailed
 	case "queued":

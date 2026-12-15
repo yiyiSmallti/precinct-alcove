@@ -65,7 +65,7 @@ func TestVisualConversation(t *testing.T) {
 	if tt.HasText("查看图形") {
 		t.Fatal("figure stayed in source mode")
 	}
-	for _, label := range []string{"第二周 · 145", "切换为折线图", "节点 测试", "筛选成功"} {
+	for _, label := range []string{"第二周 · 145", "切换为折线图", "节点 测试", "筛选已完成"} {
 		boardClick(t, tt, label)
 		tt.Frame()
 	}
@@ -112,9 +112,9 @@ func TestVisualConversation(t *testing.T) {
 	}
 	timelineShot(t, tt, "project-activity")
 	boardClick(t, tt, "清除筛选")
-	boardClick(t, tt, "筛选未运行")
+	boardClick(t, tt, "筛选"+taskGroups[s.projectState(v, v.tasks[r.sid])].title)
 	tt.Frame()
-	boardClick(t, tt, "打开会话 "+taskTitle(v.tasks[r.sid]))
+	boardClick(t, tt, "打开任务 "+taskTitle(v.tasks[r.sid]))
 	if v.current != r.sid {
 		t.Fatal("filtered task not opened")
 	}
@@ -136,7 +136,7 @@ func TestLatestActivity(t *testing.T) {
 	v.tasks["a"].meta.UpdatedAt = now.AddDate(0, 0, -6)
 	v.tasks["b"].meta.UpdatedAt = now.AddDate(0, 0, -7)
 	v.tasks["c"].meta.UpdatedAt = now.Add(13 * time.Hour).UTC()
-	if a := s.projectActivity(v, now); a.days != [7]int{1, 0, 0, 0, 0, 0, 1} || a.rest != 3 {
+	if a := s.projectActivity(v, now); a.days != [7]int{1, 0, 0, 0, 0, 0, 1} || a.states[groupNew] != 3 {
 		t.Fatal(a)
 	}
 }

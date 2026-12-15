@@ -11,14 +11,14 @@ import (
 )
 
 var gtdOptions = []struct {
-	status      tasks.GTDStatus
-	label, tone string
+	status tasks.GTDStatus
+	label  string
 }{
-	{tasks.GTDAuto, "自动判断", ""},
-	{tasks.GTDNext, "下一步", "accent"},
-	{tasks.GTDWaiting, "等待中", "waiting"},
-	{tasks.GTDLater, "以后再做", ""},
-	{tasks.GTDDone, "已完成", "done"},
+	{tasks.GTDAuto, "自动判断"},
+	{tasks.GTDNext, "下一步"},
+	{tasks.GTDWaiting, "等待中"},
+	{tasks.GTDLater, "以后再做"},
+	{tasks.GTDDone, wordDone},
 }
 
 func (s *Shell) gtdMenu(m *ui.Menu, v *wsView, tk *taskView) {
@@ -36,13 +36,16 @@ func (s *Shell) gtdMenu(m *ui.Menu, v *wsView, tk *taskView) {
 	})
 }
 
+// gtdTag is the GTD category the user gave a task, as a quiet tag: a plan
+// (下一步, 以后再做) is not a state, so it carries no state's color, and 等待中
+// (waiting on others) never takes 等你's amber.
 func gtdTag(c *ui.Context, pal *palette, tk *taskView) {
 	if tk == nil || tk.meta.GTD == tasks.GTDAuto {
 		return
 	}
 	for _, opt := range gtdOptions {
 		if opt.status == tk.meta.GTD {
-			toneTag(c, pal, opt.tone, opt.label)
+			tag(c, pal, opt.label)
 			return
 		}
 	}
@@ -130,8 +133,8 @@ const (
 )
 
 var gtdTitles = [gtdGroupCount]string{
-	gtdPinned: "置顶", gtdAttention: "待处理", gtdError: "出错", gtdNext: "下一步", gtdReady: "可继续",
-	gtdRunning: "进行中", gtdWaiting: "等待中", gtdLater: "以后再做", gtdDone: "已完成",
+	gtdPinned: "置顶", gtdAttention: wordWaits, gtdError: wordFailed, gtdNext: "下一步", gtdReady: "可继续",
+	gtdRunning: wordRunning, gtdWaiting: "等待中", gtdLater: "以后再做", gtdDone: wordDone,
 }
 
 func (row sidebarSession) gtdGroup() int {
@@ -157,14 +160,14 @@ func (s *Shell) gtdSection(c *ui.Context, pal *palette, group int, rows []sideba
 		if folded {
 			arrow.Rotate(-90)
 		}
+		// Only what needs the user is colored: 等你 in its amber, 出错 in red.
+		// A plan or a state that needs nothing is a quiet head.
 		color := c.Theme().TextMuted
 		switch group {
-		case gtdAttention, gtdError:
+		case gtdAttention:
+			color = tagInk(c.Theme(), pal, markColor(c, pal, markWait))
+		case gtdError:
 			color = c.Theme().Danger
-		case gtdNext:
-			color = c.Theme().Accent
-		case gtdDone:
-			color = pal.done
 		}
 		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(color)
 		ui.Text(c, strconv.Itoa(len(rows))).FontSize(11.5).TextColor(pal.subtle)

@@ -115,10 +115,8 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		n := s.waitingTotal()
 		waiting := false
 		board := hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
-			ic := ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-			if n > 0 {
-				ic.TextColor(t.Danger)
-			}
+			// The badge says there is something; the icon stays the page's.
+			ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "看板").FontSize(13).Grow(1)
 			if n > 0 {
 				b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
@@ -524,14 +522,16 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
-		if !s.settings.SidebarGTD || tk.meta.Pinned || row.status.mark == markWait || row.status.mark == markFail {
-			gtdTag(c, pal, tk)
-		}
+		// One sign at the row's end: how it is going when that needs a look
+		// (running, 等你, 出错, 已停止), else that it has news, else the GTD
+		// plan it was given. In the GTD view the group already says the plan.
 		switch m := row.status.mark; {
 		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
 			stateMark(c, pal, m)
 		case tk.term == nil && tk.meta.Unread:
 			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0)
+		case !s.settings.SidebarGTD || tk.meta.Pinned:
+			gtdTag(c, pal, tk)
 		}
 	})
 	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, false) })

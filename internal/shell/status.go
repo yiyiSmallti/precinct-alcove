@@ -16,19 +16,21 @@ type taskStatus struct {
 }
 
 // Words of state: one word for each state, the same on the board's group
-// heads, in a task's header and in the sidebar. Waiting says for what: 等你确认,
-// 等你回答, 等你操作.
+// heads and filters, in a task's header, in the sidebar (time and GTD), in
+// the overviews and in 待处理. Waiting says for what in a task's own header:
+// 等你确认, 等你回答, 等你操作; everywhere it is grouped or counted it is 等你.
 const (
 	// wordRunning is a task at work. A terminal session's program has a word
 	// of its own (wordTermRun): a program runs, a task makes progress.
-	wordRunning  = "进行中"
-	wordTermRun  = "运行中"
-	wordAgents   = "子代理在跑"
-	wordFailed   = "出错"
-	wordStopped  = "已停止"
-	wordDone     = "已完成"
-	wordReadOnly = "只读"
-	wordQueued   = "排队中"
+	wordRunning    = "进行中"
+	wordNotStarted = "未开始"
+	wordTermRun    = "运行中"
+	wordAgents     = "子代理在跑"
+	wordFailed     = "出错"
+	wordStopped    = "已停止"
+	wordDone       = "已完成"
+	wordReadOnly   = "只读"
+	wordQueued     = "排队中"
 	// wordWaitRuntime is a task whose prompt waits for its runtime to restart
 	// on a new spec, when the tasks running on it are done.
 	wordWaitRuntime = "等待运行时"
@@ -43,6 +45,57 @@ const (
 	wordAtWork = "在跑"
 	wordWaits  = "等你"
 )
+
+// taskGroups are the six states a task is in, each said once: its key, its
+// word and its mark (and so its color, markColor). This is the one table of
+// state: the board's groups and filters, the sidebar's GTD heads, the task
+// and project overviews and the subagent summaries all read their words
+// from it, so no surface can name a state its own way (完成 beside 已完成,
+// 未运行 beside 未开始, 待处理 beside 等你). The order is the board's.
+var taskGroups = []struct {
+	key, title string
+	m          mark
+}{
+	{"run", wordRunning, markRun},
+	{"wait", wordWaits, markWait},
+	{"stuck", wordFailed, markFail},
+	{"stopped", wordStopped, markStop},
+	{"new", wordNotStarted, markRest},
+	{"done", wordDone, markDone},
+}
+
+// Indexes into taskGroups.
+const (
+	groupRun = iota
+	groupWait
+	groupFail
+	groupStop
+	groupNew
+	groupDone
+)
+
+// groupOf is the state a task is in: 已完成 is only for the ones that are
+// done. One that stopped, or never started, has a state of its own: it is
+// not finished, and its row should not read as if it were. A rest with a
+// word (排队中, 等待运行时) has begun and is grouped with the stopped.
+func groupOf(m mark, state string) int {
+	switch m {
+	case markRun:
+		return groupRun
+	case markWait:
+		return groupWait
+	case markFail:
+		return groupFail
+	case markStop:
+		return groupStop
+	case markRest:
+		if state == "" {
+			return groupNew
+		}
+		return groupStop
+	}
+	return groupDone
+}
 
 // waiting is the status of a task that waits on the user.
 func (v *wsView) waitingStatus(tk *taskView) taskStatus {

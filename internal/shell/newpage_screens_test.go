@@ -72,7 +72,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.page, v.current = pageWS+v.ws.ID, "chat-report"
 		s.gtdToggled[gtdRunning] = true // 进行中 folded by hand, 已完成 by default
 		s.mu.Unlock()
-		shot("gtd", "置顶", "待处理", "下一步", "已完成")
+		shot("gtd", "置顶", "等你", "下一步", "已完成")
 		s.mu.Lock()
 		s.gtdToggled[gtdRunning] = false
 		s.settings.SidebarGTD = false

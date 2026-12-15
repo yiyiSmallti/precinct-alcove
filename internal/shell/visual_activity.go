@@ -61,13 +61,13 @@ type turnActivity struct{ done, running, failed, stopped, agents, childSteps int
 func stepStatus(e *events.Entry) string {
 	switch {
 	case e.Busy():
-		return "进行中"
+		return wordRunning
 	case e.AgentStatus == "stopped":
-		return "已停止"
+		return wordStopped
 	case e.IsError || e.AgentStatus == "error" || e.AgentStatus == "failed":
-		return "出错"
+		return wordFailed
 	default:
-		return "成功"
+		return wordDone
 	}
 }
 
@@ -86,11 +86,11 @@ func latestActivity(es []*events.Entry) turnActivity {
 			a.childSteps += e.AgentSteps
 		}
 		switch stepStatus(e) {
-		case "进行中":
+		case wordRunning:
 			a.running++
-		case "已停止":
+		case wordStopped:
 			a.stopped++
-		case "出错":
+		case wordFailed:
 			a.failed++
 		default:
 			a.done++
@@ -121,7 +121,7 @@ func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
 			*filter = ""
 		}
 	})
-	activityBar(c, pal, []activityPart{{"成功", a.done, pal.done}, {"进行中", a.running, pal.running}, {"出错", a.failed, c.Theme().Danger}, {"已停止", a.stopped, pal.subtle}}, filter)
+	activityBar(c, pal, []activityPart{{wordDone, a.done, pal.done}, {wordRunning, a.running, pal.running}, {wordFailed, a.failed, c.Theme().Danger}, {wordStopped, a.stopped, pal.subtle}}, filter)
 	if *filter != "" {
 		ui.Scroll(c).MaxHeight(164).Children(func() {
 			count := 0
@@ -151,33 +151,34 @@ func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
 	return true
 }
 
-// Snapshot metadata contains only the latest update per conversation.
+// Snapshot metadata contains only the latest update per task. states counts
+// the tasks in each of taskGroups' states.
 type projectActivity struct {
-	waiting, running, rest int
-	days                   [7]int
+	states [groupDone + 1]int
+	days   [7]int
 }
 
-func (s *Shell) projectState(v *wsView, tk *taskView) string {
-	switch s.sidebarSession(v, tk).status.mark {
-	case markWait:
-		return "待处理"
-	case markRun:
-		return "进行中"
-	default:
-		return "未运行"
-	}
+// projectState is the task's state in the one vocabulary, the word its
+// group on the board carries.
+func (s *Shell) projectState(v *wsView, tk *taskView) int {
+	st := s.sidebarSession(v, tk).status
+	return groupOf(st.mark, st.word)
 }
+
+// parts are the states the bar draws, in the board's order, each in its
+// mark's color.
+func (a projectActivity) parts(c *ui.Context, pal *palette) []activityPart {
+	parts := make([]activityPart, len(taskGroups))
+	for i, g := range taskGroups {
+		parts[i] = activityPart{g.title, a.states[i], markColor(c, pal, g.m)}
+	}
+	return parts
+}
+
 func (s *Shell) projectActivity(v *wsView, now time.Time) projectActivity {
 	var a projectActivity
 	for _, tk := range v.tasks {
-		switch s.projectState(v, tk) {
-		case "待处理":
-			a.waiting++
-		case "进行中":
-			a.running++
-		default:
-			a.rest++
-		}
+		a.states[s.projectState(v, tk)]++
 		d := tk.meta.UpdatedAt.In(now.Location())
 		for i := range a.days {
 			if day := now.AddDate(0, 0, i-6); day.Year() == d.Year() && day.YearDay() == d.YearDay() {
@@ -222,18 +223,18 @@ func (s *Shell) projectOverviewCard(c *ui.Context, pal *palette, v *wsView) {
 			now := s.nowT()
 			a := s.projectActivity(v, now)
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("会话分布 · %d", len(v.tasks))).FontSize(14).FontWeight(600).Grow(1)
+				ui.Text(c, fmt.Sprintf("任务分布 · %d", len(v.tasks))).FontSize(14).FontWeight(600).Grow(1)
 				if iconButton(c, pal, icClose, "收起项目概览", false).Clicked() {
 					*open = false
 				}
 			})
 			if len(v.tasks) == 0 {
-				ui.Text(c, "这个项目还没有会话").TextColor(pal.subtle)
+				ui.Text(c, "这个项目还没有任务").TextColor(pal.subtle)
 				return
 			}
-			activityBar(c, pal, []activityPart{{"待处理", a.waiting, pal.waiting}, {"进行中", a.running, pal.running}, {"未运行", a.rest, pal.subtle}}, filter)
+			activityBar(c, pal, a.parts(c, pal), filter)
 			ui.Box(c).Height(1).Background(pal.hairline)
-			ui.Text(c, "近 7 天 · 按会话最后更新日").FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, "近 7 天活动").FontSize(12).TextColor(c.Theme().TextMuted)
 			peak := 1
 			for _, n := range a.days {
 				peak = max(peak, n)
@@ -277,12 +278,12 @@ func (s *Shell) projectOverviewCard(c *ui.Context, pal *palette, v *wsView) {
 				ui.Scroll(c).MaxHeight(min(220, h-420)).Children(func() {
 					count := 0
 					for _, tk := range ordered(v) {
-						if tk.meta.UpdatedAt.In(now.Location()).Format(time.DateOnly) != *filter && s.projectState(v, tk) != *filter {
+						if tk.meta.UpdatedAt.In(now.Location()).Format(time.DateOnly) != *filter && taskGroups[s.projectState(v, tk)].title != *filter {
 							continue
 						}
 						count++
 						title := taskTitle(tk)
-						if overviewRow(c, pal, "activity:"+tk.meta.ID, "打开会话 "+title, false, func() {
+						if overviewRow(c, pal, "activity:"+tk.meta.ID, "打开任务 "+title, false, func() {
 							ui.Icon(c, icChat).Size(14, 14).TextColor(pal.subtle)
 							overviewLine(c, title)
 							ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle)
@@ -292,7 +293,7 @@ func (s *Shell) projectOverviewCard(c *ui.Context, pal *palette, v *wsView) {
 						}
 					}
 					if count == 0 {
-						ui.Text(c, "没有匹配的会话").FontSize(12).TextColor(pal.subtle)
+						ui.Text(c, "没有匹配的任务").FontSize(12).TextColor(pal.subtle)
 					}
 				})
 			}

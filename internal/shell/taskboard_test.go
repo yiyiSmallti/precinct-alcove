@@ -91,7 +91,7 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	tt.Frame()
 
 	texts := tt.Texts()
-	heads := []string{"进行中", "等你", "出错", "完成"}
+	heads := []string{"进行中", "等你", "出错", "已完成"}
 	for _, h := range heads {
 		if headerIndex(texts, h) < 0 {
 			t.Fatalf("no %q group head; texts: %v", h, texts)
@@ -101,7 +101,7 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 		{"进行中", "跑着的活"},
 		{"等你", "改问候"},
 		{"出错", "出错的活"},
-		{"完成", "做完的活"},
+		{"已完成", "做完的活"},
 	}
 	for _, c := range cases {
 		if !inGroup(texts, c.head, c.title, heads) {
@@ -192,7 +192,7 @@ func TestTasksV2StateFilter(t *testing.T) {
 	}
 	tt.Frame()
 	texts := tt.Texts()
-	if headerIndex(texts, "完成") >= 0 {
+	if headerIndex(texts, "已完成") >= 0 {
 		t.Fatalf("the 完成 group is still there under the 进行中 filter; texts: %v", texts)
 	}
 	if !tt.HasText("跑着的活") {
@@ -307,7 +307,7 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 	if before < 2 {
 		t.Fatalf("expected the finished task in both sidebar and task list, got %d", before)
 	}
-	if err := tt.Click("完成"); err != nil {
+	if err := tt.Click("已完成"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
