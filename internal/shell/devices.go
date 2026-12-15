@@ -148,10 +148,12 @@ func (s *Shell) withLocalState(fn func()) {
 	}
 	loc := s.remote.local
 	s.views, loc.views = loc.views, s.views
+	s.workspaces, loc.workspaces = loc.workspaces, s.workspaces
 	s.byRuntime, loc.byRuntime = loc.byRuntime, s.byRuntime
 	s.index, loc.index = loc.index, s.index
 	defer func() {
 		s.views, loc.views = loc.views, s.views
+		s.workspaces, loc.workspaces = loc.workspaces, s.workspaces
 		s.byRuntime, loc.byRuntime = loc.byRuntime, s.byRuntime
 		s.index, loc.index = loc.index, s.index
 	}()

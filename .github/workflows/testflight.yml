@@ -24,12 +24,13 @@ on:
   push:
     branches: [main]
     paths:
-      - 'mobile/**'
+      - 'mobile/ios/**'
+      - 'mobile/AlcoveKit/**'
       - 'internal/openui/OpenUI/**'
-      - '.github/workflows/testflight.yml'
   pull_request:
     paths:
-      - 'mobile/**'
+      - 'mobile/ios/**'
+      - 'mobile/AlcoveKit/**'
       - 'internal/openui/OpenUI/**'
       - '.github/workflows/testflight.yml'
   workflow_dispatch:

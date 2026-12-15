@@ -42,7 +42,7 @@ var internalNames = []struct{ word, instead string }{
 	{"的Mac", "write a device's name through deviceTitle"},
 	// Copy the judges could not read at a glance: each says what it means
 	// in plain words now.
-	{"Index 已经不在了", "say what happened (没装好或已停止) and what to do"},
+	{"Index 已经不在了", "say what happened (没装好, or 已停止) and what to do"},
 	{"API key", "say API 密钥"},
 	{"能用的", "say 可派给"},
 	{"才能开工", "say 才能开始"},

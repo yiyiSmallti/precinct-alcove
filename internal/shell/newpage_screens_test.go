@@ -128,7 +128,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Lock()
 		v.current = "chat-goal"
 		s.mu.Unlock()
-		shot("work-goal", "目标模式 · 第 2/5 轮", "停止", "第 1 轮", "未达成，继续", "第 2 轮")
+		shot("work-goal", "第 2/5 轮", "停止自动执行", "第 1 轮", "未达成，继续", "第 2 轮")
 		if strings.Contains(strings.Join(tt.Texts(), "\n"), "【继续推进】") {
 			t.Error("work-goal shows the raw marker 【继续推进】")
 		}
