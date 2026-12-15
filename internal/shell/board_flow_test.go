@@ -58,7 +58,7 @@ func TestBoardFlowNewTask(t *testing.T) {
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	boardClick(t, tt, "新建")
-	boardClick(t, tt, "交给 Index，由她分派")
+	boardClick(t, tt, "交给 Index")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v.draftBot != "" || v.draft != draft+"\n\n跟进「检查构建结果」的进展，列出下一步" || len(v.tasks) != 0 {

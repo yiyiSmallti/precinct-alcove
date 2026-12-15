@@ -166,8 +166,8 @@ func marketGroups(plugin, page string, sections []settingsSection, cards []int) 
 		return nil
 	}
 	gs := []marketGroup{
-		{title: "有更新", about: "装着的插件有新版本"},
-		{title: "可以安装", about: "还没装的插件"},
+		{title: "有更新"},
+		{title: "可以安装"},
 		{title: "已安装"},
 		{title: "需要更新 Alcove", about: "这些插件要新版 Alcove 才能装"},
 	}

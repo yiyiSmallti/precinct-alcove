@@ -86,7 +86,7 @@ func TestNewPageScreens(t *testing.T) {
 		if !tt.HasText("收起任务概览") {
 			click("显示任务概览")
 		}
-		shot("task-overview", "子代理", "全部 · 2", "在哪儿跑")
+		shot("task-overview", "子代理", "全部 · 2", "运行位置")
 		s.mu.Lock()
 		tk.overview.popup = false
 		s.mu.Unlock()
@@ -126,7 +126,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Lock()
 		v.current = "chat-goal"
 		s.mu.Unlock()
-		shot("work-goal", "目标模式 · 第 2/5 轮", "停止自动执行", "第 1 轮", "继续推进", "第 2 轮")
+		shot("work-goal", "目标模式 · 第 2/5 轮", "停止自动执行", "第 1 轮", "未达成，继续", "第 2 轮")
 		if strings.Contains(strings.Join(tt.Texts(), "\n"), "【继续推进】") {
 			t.Error("work-goal shows the raw marker 【继续推进】")
 		}

@@ -238,9 +238,9 @@ func contactPresence(ct app.Contact) (mark, string) {
 			for i, d := range ct.BusyOn {
 				on[i] = deviceTitle(d)
 			}
-			return markRun, fmt.Sprintf("在「%s」上做 %d 件事", strings.Join(on, "、"), ct.Busy)
+			return markRun, fmt.Sprintf("%d 个任务进行中 · %s", ct.Busy, strings.Join(on, "、"))
 		}
-		return markRun, fmt.Sprintf("在做 %d 件事", ct.Busy)
+		return markRun, fmt.Sprintf("%d 个任务进行中", ct.Busy)
 	case "offline":
 		return markRest, "离线 · 消息等它上线后送达"
 	case "disabled":
@@ -475,7 +475,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 					for _, e := range prof.Executors {
 						names = append(names, s.panelExecutorLabel(e))
 					}
-					railRow(c, pal, "能用的", strings.Join(names, "、"))
+					railRow(c, pal, "可派给", strings.Join(names, "、"))
 				}
 				if len(prof.Skills) > 0 {
 					// The skills it brought are counted, not named: their
@@ -555,7 +555,7 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 // kinds have separate namespaces (a Codex contact can coexist with Codex).
 func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof app.BotProfile, ch *botChat) {
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, "能用的").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0)
+		ui.Text(c, "可派给").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0)
 		ui.Row(c).Wrap().Gap(4).Grow(1).MinWidth(0).Children(func() {
 			// A bot is told from a runtime of the same name by its picture,
 			// not by a word in front of its name.
@@ -1010,7 +1010,8 @@ func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
 		} else if ct.Source == bots.SourceLocalAgent {
 			where = "本机 Agent · " + where
 		}
-		ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「看板」里。").FontSize(12.5).TextColor(pal.subtle)
+		ui.Text(c, where).FontSize(12.5).TextColor(pal.subtle)
+		ui.Text(c, "在下面给它发消息，它接的活会出现在「看板」里。").FontSize(12.5).TextColor(pal.subtle)
 	})
 }
 
@@ -1068,7 +1069,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 			for _, k := range s.cardMissingExecutors(ct, cd.Title+"\n"+cd.Body) {
 				name := s.panelExecutorLabel(k)
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "这台设备还没装 "+name+"，装好才能开工").FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, "这台设备还没装 "+name+"，装好才能开始").FontSize(12).TextColor(t.TextMuted)
 					railInlineLink(c, pal, "card-install:"+k, "安装", func() { s.railInstallExecutor(k) })
 				})
 			}

@@ -337,7 +337,7 @@ func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *questi
 						}
 					}
 				}
-				textField(c, pal, &q.custom[i], btnM, true).Placeholder("其他（可选）")
+				textField(c, pal, &q.custom[i], btnM, true).Placeholder("或自己写一个答案（可选）")
 			})
 		}
 		ui.Row(c).Padding(2, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {

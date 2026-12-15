@@ -58,7 +58,7 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 	until(t, tt, s, func() bool { return !tk.overview.git.at.IsZero() })
 	tt.Frame()
 	timelineShot(t, tt, "overview")
-	for _, name := range []string{"输出内容", "Git 状态", "reports", "3 个文件未提交", "本任务改动", "1 个文件 +1", "在哪儿跑", "工作目录", "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "全部 · 2"} {
+	for _, name := range []string{"输出内容", "Git 状态", "reports", "3 个文件未提交", "本任务改动", "1 个文件 +1", "运行位置", "工作目录", "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "全部 · 2"} {
 		if !tt.HasText(name) {
 			t.Fatalf("missing %q in %v", name, tt.Texts())
 		}
@@ -190,7 +190,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 	}
 	until(t, tt, s, func() bool { return !tk.overview.git.at.IsZero() })
 	tt.Frame()
-	for _, want := range []string{"1 个文件未提交", "在哪儿跑", "拉取请求 #42", "1 项检查中", "1 个运行中", "1 个文件 +2 −1", "全部 · 1"} {
+	for _, want := range []string{"1 个文件未提交", "运行位置", "拉取请求 #42", "1 项检查中", "1 个运行中", "1 个文件 +2 −1", "全部 · 1"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
 		}
@@ -234,7 +234,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 		} else {
 			// Too narrow for both at full width, the card docks beside a
 			// narrower conversation rather than covering it.
-			card, cok := tt.Find("在哪儿跑")
+			card, cok := tt.Find("运行位置")
 			if !ok || !cok || after.W < 360 || after.X+after.W > card.X {
 				t.Fatalf("width %d: overview covers or crushes the composer: %v, card %v", w, after, card)
 			}

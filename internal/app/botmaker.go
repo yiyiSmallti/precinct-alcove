@@ -749,7 +749,7 @@ func (a *App) runTrial(ctx context.Context, id string) {
 	a.maker.mu.Unlock()
 	a.registryChanged()
 	_ = a.makerSay(st.Maker, fmt.Sprintf("trial-%s-r%d-%d-start", id, st.Revision, st.Rounds), "message",
-		fmt.Sprintf("开始试跑「%s」第 %d 轮，共 %d 个用例。在『%s』上做：这是我的设备。外发全部打桩，记忆是空的，定时用例立即触发。", d.Name, st.Rounds, len(examples), a.Identity.Device), nil)
+		fmt.Sprintf("开始试跑「%s」第 %d 轮，共 %d 个用例。在『%s』上做：这是我的设备。外发全部打桩，记忆是空的，定时用例立即触发。", d.Name, st.Rounds, len(examples), DeviceTitle(a.Identity.Device)), nil)
 	wait, quiet := a.trialWait()
 	for i, ex := range examples {
 		c := bots.TrialCase{File: ex.File, Trigger: ex.Trigger, Input: ex.Input}

@@ -158,12 +158,12 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					err := s.App.Creds.SetSearchKey(id, key)
 					s.reload()
 					if err != nil {
-						s.post(func() { s.notice = "无法保存搜索的 key：" + describe(err) })
+						s.post(func() { s.notice = "无法保存搜索的 API 密钥：" + describe(err) })
 					}
 				}()
 			}
-			prefRow(c, pal, "API key", hint, func() {
-				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + " 的 API key").Grow(1)
+			prefRow(c, pal, "API 密钥", hint, func() {
+				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + " 的 API 密钥").Grow(1)
 				if strings.TrimSpace(f.key) != "" && button(c, btnSecondary, "保存").Clicked() {
 					key := strings.TrimSpace(f.key)
 					f.key, f.confirmDrop = "", false

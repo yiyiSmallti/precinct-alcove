@@ -136,7 +136,7 @@ func TestPluginSettingsPage(t *testing.T) {
 	tt.Frame()
 	// What it does, the pages it brings and what it may do read on the first
 	// screen: the permissions are not behind a drawer.
-	if !tt.HasText("日常助手") || !tt.HasText("页面") || !tt.HasText("权限") || !tt.HasText("在设置里加自己的页面") || !tt.HasText("在左边栏加一个入口") {
+	if !tt.HasText("日常助手") || !tt.HasText("它的功能") || !tt.HasText("权限") || !tt.HasText("在设置里加自己的页面") || !tt.HasText("在左边栏加一个入口") {
 		t.Fatalf("plugin page (what it is for, its pages and its permissions): %v", tt.Texts())
 	}
 	// The page that takes typing is the page's own: 页面 opens it, and the

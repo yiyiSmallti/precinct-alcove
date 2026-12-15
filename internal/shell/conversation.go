@@ -249,7 +249,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					placeholder = "追问…"
 				}
 				if running && !held {
-					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "任务进行中，回车把消息排到下一轮", 1, false,
+					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "补充要求，这一轮结束后发送", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
 						func(text string) { s.sendImmediately(v, tk, text) },
 						onStop)
@@ -961,7 +961,7 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	case calls == 0 && thoughts == 0:
 		return
 	case calls == 0:
-		what = fmt.Sprintf("思考了 %d 段", thoughts)
+		what = fmt.Sprintf("思考了 %d 次", thoughts)
 	}
 	// A failure the work got past is history, not the state of the group:
 	// the line stays neutral and only the count keeps the danger colour.
@@ -1633,7 +1633,7 @@ func (s *Shell) filesCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 	cardBox(c, pal, cardPlain).Key("files").Children(func() {
 		ui.Row(c).Padding(8, 12, 1).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icPencil).Size(13, 13).TextColor(pal.subtle).Shrink(0)
-			ui.Text(c, "改了的文件").FontSize(12.5).FontWeight(600).SingleLine().Shrink(0)
+			ui.Text(c, "改动的文件").FontSize(12.5).FontWeight(600).SingleLine().Shrink(0)
 			ui.Spacer(c)
 			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 		})

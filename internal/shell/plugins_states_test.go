@@ -34,7 +34,7 @@ func TestPluginsPageCountsAndEmptyState(t *testing.T) {
 	if strings.Count(fmt.Sprint(tt.Texts()), "从文件安装") != strings.Count(fmt.Sprint(tt.Texts()), "从文件安装…") {
 		t.Fatalf("the empty state offers an install of its own; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("还没有插件市场") {
+	if !tt.HasText("先装插件市场") {
 		t.Fatalf("the missing market is not said in the user's words; texts: %v", tt.Texts())
 	}
 

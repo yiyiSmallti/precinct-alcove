@@ -213,13 +213,15 @@ func (s *Shell) keyTip(slip any, label string) string {
 }
 
 // slipKeyHint says, quietly at the end of the slip's buttons, that ⌘↵
-// does what its first button does; only on the slip the key answers.
+// does what its first button does; only on the slip the key answers. It is
+// a keycap alone: the button beside it already says the verb, which the
+// tooltip repeats for whoever asks.
 func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any, verb string) {
 	if slip != s.slipTarget {
 		return
 	}
 	// Beside the button it stands for, not at the far edge of the card.
-	ui.Text(c, keyHint("↵", false)+" "+verb).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Shrink(0)
+	ui.Text(c, keyHint("↵", false)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).Padding(1, 4).Radius(radS).Border(1, pal.hairline).SingleLine().Shrink(0).Tooltip(withKey(verb, "↵"))
 }
 
 // command is one line of the palette.

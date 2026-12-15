@@ -500,7 +500,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
 		s.boardTabs(c, pal)
 		ui.Spacer(c)
-		label := "最近通知"
+		label := "通知历史"
 		if s.alertHistory {
 			label = "返回待处理"
 		}

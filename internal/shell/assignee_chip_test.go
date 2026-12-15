@@ -53,7 +53,7 @@ func TestNewTaskHandsBackToIndex(t *testing.T) {
 		t.Fatalf("交给 vanished after handing the task to Mason; texts: %v", tt.Texts())
 	}
 	// A bot's task runs as the bot sets it: no permission chip, no model.
-	if tt.HasText("工作区内放行") || tt.HasText("只读放行") {
+	if tt.HasText("工作区内直接做") || tt.HasText("只读放行") {
 		t.Fatalf("the permission chip still shows for Mason's task; texts: %v", tt.Texts())
 	}
 

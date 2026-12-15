@@ -345,7 +345,7 @@ func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView) {
 	}
 	b := iconButton(c, pal, icChevron, "新建", false).Tooltip("选择执行者或新建终端会话")
 	b.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("交给 " + s.agentName() + "，由她分派").Chosen() {
+		if m.Item("交给 " + s.agentName()).Chosen() {
 			v.draftBot = ""
 			s.newTask(v.ws.ID)
 		}

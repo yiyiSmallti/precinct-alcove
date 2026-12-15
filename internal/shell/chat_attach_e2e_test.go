@@ -368,9 +368,9 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 	{
 		var errs []string
 		if !tt.HasText("main.go") || !tt.HasText("GO") || !tt.HasText("README.md") || !tt.HasText("MD") {
-			errs = append(errs, fmt.Sprintf("改了的文件没带类型：%v", tt.Texts()))
+			errs = append(errs, fmt.Sprintf("改动的文件没带类型：%v", tt.Texts()))
 		}
-		step("「改了的文件」每个文件带类型标签", joinErr(errs), "main.go · GO，README.md · MD")
+		step("「改动的文件」每个文件带类型标签", joinErr(errs), "main.go · GO，README.md · MD")
 		ch := changesIn(tk.session.Entries)
 		errs = nil
 		state := map[string]string{}

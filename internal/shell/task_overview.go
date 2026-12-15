@@ -210,13 +210,13 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 					}
 				}
 				rule()
-				s.overviewEnvironment(c, pal, tk, dir)
+				s.overviewEnvironment(c, pal, v, tk, dir)
 			})
 		})
 	})
 }
 
-func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, tk *taskView, dir string) {
+func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir string) {
 	device, label := s.localDeviceName(), "本机"
 	if s.isRemote() && !s.showsHost() {
 		device, label = s.remote.activeName, "远程设备"
@@ -225,7 +225,7 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, tk *taskView, d
 	if tk.meta.Terminal != nil {
 		executor = termsess.Title(tk.meta.Terminal.Program)
 	}
-	overviewHeading(c, pal, "在哪儿跑", nil)
+	overviewHeading(c, pal, "运行位置", nil)
 	fact := func(ic *ui.SVG, value, name, hint string) {
 		if value == "" {
 			return
@@ -241,7 +241,13 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, tk *taskView, d
 	fact(icDevice, device, label, device)
 	fact(icAgent, executor, "执行者", executor)
 	if dir != "" {
-		fact(icFolder, filepath.Base(dir), "工作目录", dir)
+		// The folder goes by the workspace's name, as the sidebar says it;
+		// its path is the tooltip.
+		name := filepath.Base(dir)
+		if dir == v.ws.Dir {
+			name = s.wsName(v.ws)
+		}
+		fact(icFolder, name, "工作目录", dir)
 	}
 }
 
@@ -510,11 +516,12 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 		}
 	}
 	// One bar: the way back, then where this is, 主任务 › 子代理 › this one.
+	// The title bar above already names the task, so the crumb says 主任务.
 	ui.Row(c).Padding(8, 24).AlignItems(ui.Center).Gap(8).Children(func() {
 		if iconButton(c, pal, icBack, "返回主任务", false).Clicked() {
 			o.show("", false)
 		}
-		crumbLink(c, pal, taskTitle(tk), "返回主任务", func() { o.show("", false) })
+		crumbLink(c, pal, "主任务", taskTitle(tk), func() { o.show("", false) })
 		sep := func() { ui.Text(c, "›").FontSize(14).TextColor(pal.subtle).Shrink(0) }
 		sep()
 		if selected != nil {
