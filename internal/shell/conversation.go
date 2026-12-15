@@ -229,7 +229,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					// The composer knows this task's executor is gone: it is
 					// disabled, and its placeholder says what it waits for.
 					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID,
-						"重新安装 "+s.legacyEnvName()+" 后可以接着做", 1, false, func(string) {}, nil)
+						"装好前不能发消息", 1, false, func(string) {}, nil)
 					return
 				}
 				s.vaultCard(c, pal, v, tk)
@@ -259,7 +259,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "补充要求，这一轮结束后发送", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
 						func(text string) { s.sendImmediately(v, tk, text) },
-						onStop)
+						onStop, false)
 				} else {
 					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, placeholder, 1, held, func(text string) {
 						s.sendComposer(v, tk, text)
@@ -523,10 +523,13 @@ func singleLinePreview(s string) string {
 // round send (and stop) button in its corner. tk is nil for a task not
 // started yet.
 func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func()) {
-	s.composerRunning(c, pal, v, tk, input, draft, placeholder, lines, busy, send, nil, stop)
+	s.composerRunning(c, pal, v, tk, input, draft, placeholder, lines, busy, send, nil, stop, false)
 }
 
-func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
+// composerRunning is composer with a send into the turn running now
+// (immediate, Cmd+Enter); compact is the card for a narrow column (the
+// board's detail), the same parts in the same order.
+func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func(), compact bool) {
 	if f := s.vault; f != nil && f.input == input && f.ws == v.ws.ID && s.canVault(v, tk) {
 		s.vaultComposer(c, pal, f, stop)
 		return
@@ -543,9 +546,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
 	s.fullConfirm(c, pal, v, tk)
-	workMode := s.showsWorkMode(v, tk)
-	if workMode {
-		placeholder = s.workBar(c, pal, v, tk, placeholder)
+	var head *composerHead
+	if s.showsWorkMode(v, tk) {
+		head, placeholder = s.workHead(c, pal, v, tk, placeholder, stop)
 	}
 	// Files waiting on the box go after the text of whatever it sends.
 	attach := func(next func(string)) func(string) {
@@ -570,6 +573,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled,
 		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk),
+		head: head, compact: compact,
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
 			// one may do without asking. A task handed to a bot runs as the
@@ -611,118 +615,6 @@ var (
 	refocusInput *string
 	composerGen  = map[*string]int{}
 )
-
-func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink, disabled bool) bool {
-	t := c.Theme()
-	bg, fg := pal.hover, t.Text
-	if ink {
-		bg, fg = accentFill(t).bg, accentFill(t).fg
-		if disabled {
-			bg, fg = pal.btnPress, t.TextMuted
-		}
-	} else if disabled {
-		bg, fg = pal.hover, t.TextMuted
-	}
-	// design-value: 胶囊: 半径是高度的一半
-	b := ui.Row(c).Height(30).Padding(0, 12).Radius(15).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(tooltip).Shrink(0).Transition(fade)
-	if !ink {
-		b.Border(1, pal.edge)
-	}
-	if !disabled {
-		b.Cursor(ui.CursorPointer).Focusable()
-		if ink {
-			b.Shadow(0, 4, 12, -2, glow(c, pal, 0.35))
-		}
-		if b.Hovered() {
-			if ink {
-				bg = accentFill(t).hover
-			} else {
-				bg = pal.selected
-			}
-		}
-	}
-	b.Background(bg).Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
-	})
-	return !disabled && b.Clicked()
-}
-
-func messageBoxWithMode(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func(), controls func(), disabled bool) {
-	t := c.Theme()
-	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
-	// typed) must not take the typing away.
-	box := cardBox(c, pal, cardPlain).Key("message-box").Padding(8, 8, 8, 12).Gap(8).Transition(fade)
-	// Typing lights the box in the accent.
-	focused := box.FocusWithin()
-	if focused {
-		box.Border(1, t.Accent.Alpha(0.5))
-	}
-	castShadow(box, pal, shadowRest)
-	box.Children(func() {
-		// A text area reports no Submitted: Enter sends through OnTextKey,
-		// Shift+Enter (any modifier) breaks the line, and an input method's
-		// own Enter never reaches it.
-		// Files waiting to go are something to send, without words too.
-		files := len(composerAttach[input]) > 0
-		refocus := refocusInput == input
-		if refocus {
-			// Something put text in for the user (a command from the 「/」
-			// menu): typing goes on here, after it.
-			composerGen[input]++
-			refocusInput = nil
-		}
-		ui.Column(c).Key(composerEditor{draft: draft, gen: composerGen[input]}).MinHeight(0).Children(func() {
-			area := bareArea(c, input, 14, lines).Placeholder(placeholder).Label("消息").Disabled(disabled)
-			if refocus {
-				area.Focus()
-			}
-			area.OnTextKey(func(k ui.TextKey) bool {
-				if slashKey(input, k) {
-					return true
-				}
-				if k.Key != ui.KeyEnter {
-					return false
-				}
-				if immediate != nil && k.Mods == ui.Cmd {
-					if text := strings.TrimSpace(k.Text()); (text != "" || files) && !busy && !disabled {
-						k.SetText("")
-						immediate(text)
-						return true
-					}
-					return false
-				}
-				if k.Mods != 0 {
-					return false
-				}
-				if text := strings.TrimSpace(k.Text()); (text != "" || files) && !busy && !disabled {
-					k.SetText("")
-					send(text)
-				}
-				return true
-			})
-		})
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			text := strings.TrimSpace(*input)
-			off := (text == "" && !files) || busy || disabled
-			if text == "" && !files && stop != nil {
-				if roundButton(c, pal, icStop, "停止", false, false) {
-					stop()
-				}
-				return
-			}
-			if roundButton(c, pal, icSend, "发送", true, off) && !off {
-				*input = ""
-				send(text)
-			}
-		})
-	})
-	// The task's settings under the box, in one line of small words: who
-	// runs it, at which effort, how far it may go, and how full its context
-	// is. Each opens the picker it stands for.
-	if controls != nil {
-		ui.Row(c).Padding(2, 4).Gap(12).AlignItems(ui.Center).Wrap().Children(controls)
-	}
-}
 
 // entries draws the conversation: the user's messages on the right, the
 // replies as text, and each turn's work as one line that opens into its

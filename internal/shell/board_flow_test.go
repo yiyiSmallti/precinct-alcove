@@ -218,7 +218,7 @@ func TestBoardFlowSourcesAndReplies(t *testing.T) {
 	if _, ok := tt.Find("保留原件"); !ok {
 		t.Fatal("plugin action missing from preview")
 	}
-	if _, ok := tt.Find("补充要求或追问"); ok {
+	if _, ok := tt.Find("消息"); ok {
 		t.Fatal("plugin offers a reply it cannot send")
 	}
 	s.mu.Lock()
@@ -226,7 +226,7 @@ func TestBoardFlowSourcesAndReplies(t *testing.T) {
 	s.botChatState(botPage("second", "code")).sending = true
 	s.mu.Unlock()
 	tt.Frame()
-	boardClick(t, tt, "补充要求或追问")
+	boardClick(t, tt, "消息")
 	tt.Type("保留这一行")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()

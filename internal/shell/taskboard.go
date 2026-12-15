@@ -719,7 +719,9 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 				ui.Text(c, when(r.updated)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 			}
 		})
-		if r.v != nil && r.tk != nil && r.tk.session.Running() {
+		// A task whose detail has its box stops from the box's own stop;
+		// one that takes no text keeps the way to stop it here.
+		if r.v != nil && r.tk != nil && r.tk.session.Running() && !s.previewTakesText(r) {
 			if smallButton(c, btnGhost, "停止").Clicked() {
 				s.stop(r.v, r.tk)
 			}
@@ -780,35 +782,45 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	})
 	// A plugin, a missing contact and a read-only task cannot accept text.
 	// Never clear a draft for a send that would immediately be ignored.
+	if !s.previewTakesText(r) {
+		return
+	}
 	var chat *botChat
 	if r.bot != nil {
 		chat = s.botChatState(botPage(r.bot.Home, r.bot.ID))
-	} else if r.tk == nil || r.v == nil || s.readOnly(r.tk) || r.tk.meta.HeldBy != "" || r.tk.meta.HandedTo != "" {
-		return
 	}
 	in := s.previewDraft(r.key)
-	// Keyed by the row: each preview's box is its own, so the words written
-	// for one task are not in the box of the next one shown.
-	ui.Row(c).Key(composerEditor{draft: "preview:" + r.key, gen: composerGen[in]}).
-		Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		// The words the task's own box says in the same state.
-		hint := "追问，发给 " + r.botName
-		if r.tk != nil && r.tk.session.Running() {
-			hint = "补充要求，这一轮结束后发送"
+	// The page's own box in its compact cut: the same ＋, 交给, settings,
+	// model and send or stop as the task's or the bot's page, in that order.
+	// Each row keeps its own words, so what was written for one task is not
+	// in the box of the next one shown.
+	ui.Column(c).Shrink(0).Padding(8, 12, 12).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		if chat != nil {
+			s.botComposer(c, pal, *r.bot, chat, in, "preview:"+r.key, "追问，发给 "+r.botName, true)
+			return
 		}
-		field := textField(c, pal, in, btnS, true).Placeholder(hint).Label("补充要求或追问").Grow(1)
-		disabled := strings.TrimSpace(*in) == "" || (chat != nil && chat.sending)
-		send := roundButton(c, pal, icSend, "发送", true, disabled)
-		if !disabled && (field.Submitted() || send) {
-			text := *in
-			setDraft(in, "")
-			if chat != nil {
-				s.sendBot(*r.bot, chat, text)
-			} else {
-				s.queueMessage(r.v, r.tk, text)
-			}
+		v, tk := r.v, r.tk
+		var stop func()
+		if tk.session.Running() && !tk.stopping {
+			stop = func() { s.stop(v, tk) }
 		}
+		placeholder := "追问，发给 " + r.botName
+		if tk.session.Running() {
+			placeholder = "补充要求，这一轮结束后发送"
+		}
+		s.composerRunning(c, pal, v, tk, in, "preview:"+r.key, placeholder, 1, false,
+			func(text string) { s.queueMessage(v, tk, text) }, nil, stop, true)
 	})
+}
+
+// previewTakesText reports whether the row's detail has a box: a bot's card
+// does, and a task that can take a message now; a plugin's, a read-only task
+// and one held in a terminal or handed over do not.
+func (s *Shell) previewTakesText(r taskRow) bool {
+	if r.bot != nil {
+		return true
+	}
+	return r.tk != nil && r.v != nil && !s.readOnly(r.tk) && r.tk.meta.HeldBy == "" && r.tk.meta.HandedTo == ""
 }
 
 // previewDraft is the preview's box for a row: each row keeps its own words,

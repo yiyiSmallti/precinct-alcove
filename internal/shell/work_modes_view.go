@@ -11,6 +11,10 @@ import (
 
 var icWorkMode = icon(`<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>`)
 
+// icPlan is 计划模式's mark: a list to read before anything runs, not the
+// shield of the permission tiers.
+var icPlan = icon(`<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>`)
+
 func (s *Shell) showsWorkMode(v *wsView, t *taskView) bool {
 	if s.isRemote() || !s.showsPermission(v, t) {
 		return false
@@ -22,58 +26,59 @@ func (s *Shell) showsWorkMode(v *wsView, t *taskView) bool {
 	return t.meta.HeldBy == "" && t.meta.HandedTo == "" && !s.readOnly(t)
 }
 
-// Keep the settings and the way to stop visible without reopening a menu.
-func (s *Shell) workBar(c *ui.Context, pal *palette, v *wsView, t *taskView, placeholder string) string {
+// workHead is the bar a task's mode puts over its composer, and the
+// placeholder the box says under it: the mode, how far the run is, what comes
+// next, and the way out, so the settings and the stop are there without
+// reopening a menu. stop ends the round running now (nil between rounds); a
+// task in no mode has no bar.
+func (s *Shell) workHead(c *ui.Context, pal *palette, v *wsView, t *taskView, placeholder string, stop func()) (*composerHead, string) {
 	o := v.workOptions(t)
 	mode := s.workMode(v, t)
 	if t != nil && t.run != nil {
 		r := t.run
-		label := fmt.Sprintf("%s · 第 %d/%d 轮", r.mode, r.round, r.limit)
-		if r.timer != nil {
-			label = fmt.Sprintf("%s · 第 %d/%d 轮 · 下一轮 %s", r.mode, r.round, r.limit, r.next.Format("15:04"))
-			placeholder = "发送新消息会停止自动执行"
+		h := &composerHead{icon: icWorkMode, mode: r.mode, tip: r.text, action: "停止自动执行",
+			parts: []string{fmt.Sprintf("第 %d/%d 轮", r.round, r.limit)}}
+		switch {
+		case r.timer != nil:
+			h.parts = append(h.parts, "下一轮 "+r.next.Format("15:04"))
+			h.note = "发新消息会停止自动执行"
+		case t.session.Running():
+			h.parts = append(h.parts, "这一轮进行中")
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(c.Theme().Accent).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Tooltip(r.text)
-			// While a round runs, the composer's stop ends it and the run
-			// with it: one stop on the page. Between rounds nothing runs,
-			// and this is the way out.
-			if !t.session.Running() && smallButton(c, btnSecondary, "停止自动执行").Clicked() {
-				t.endWork("已停止自动执行")
-			}
-		})
-		return placeholder
+		// While a round runs the stop ends it and the run with it, the
+		// same as the composer's stop; between rounds nothing runs, and
+		// this ends the run.
+		h.onAct = func() { t.endWork("已停止自动执行") }
+		if t.session.Running() {
+			h.onAct = stop
+		}
+		return h, placeholder
 	}
-	if mode == "" || mode == workPlan {
+	switch mode {
+	case "":
 		if t != nil && t.workNote != "" {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, t.workNote).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				if smallButton(c, btnGhost, "知道了").Clicked() {
-					t.workNote = ""
-				}
-			})
+			return &composerHead{icon: icWorkMode, mode: t.workNote, action: "知道了", close: true,
+				onAct: func() { t.workNote = "" }}, placeholder
 		}
-		if mode == workPlan && (t == nil || !t.session.Running()) {
-			return "描述需求，先出计划给你看"
+		return nil, placeholder
+	case workPlan:
+		h := &composerHead{icon: icPlan, mode: workPlan, parts: []string{"先出计划给你看，同意了再动手"},
+			action: "退出模式", close: true}
+		if t == nil || !t.session.Running() {
+			h.onAct = func() { s.chooseWorkMode(v, t, "") }
+			placeholder = "描述需求，先出计划给你看"
 		}
-		return placeholder
+		return h, placeholder
 	}
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, mode).FontSize(12).FontWeight(600).TextColor(c.Theme().Accent).SingleLine()
-		if mode == workLoop {
-			placeholder = "输入每轮重复执行的任务，发送后立即开始"
-			delay := smallButton(c, btnGhost, fmt.Sprintf("间隔 %d 分钟", int(o.interval.Minutes()))).Label("循环间隔").Tooltip("从上一轮结束时开始计时")
-			delay.PopoverMenuButton(func(m *ui.Menu) {
-				for _, n := range []int{1, 5, 15, 30, 60} {
-					d := time.Duration(n) * time.Minute
-					if m.Item(fmt.Sprintf("%d 分钟", n)).Radio(o.interval == d).Chosen() {
-						o.interval = d
-					}
-				}
-			})
-		} else {
-			placeholder = "描述目标和验收条件，遇到阻碍时会停下来"
-		}
+	h := &composerHead{icon: icWorkMode, mode: mode, action: "退出模式", close: true,
+		onAct: func() { s.chooseWorkMode(v, t, "") }}
+	if mode == workLoop {
+		placeholder = "输入每轮重复执行的任务，发送后立即开始"
+	} else {
+		placeholder = "描述目标和验收条件，遇到阻碍时会停下来"
+	}
+	h.extras = func() {
+		ui.Text(c, "·").FontSize(12).TextColor(pal.subtle).Shrink(0)
 		limit := smallButton(c, btnGhost, fmt.Sprintf("最多 %d 轮", o.limit)).Label("轮数上限").Tooltip("包含首轮，退出 Alcove 后停止")
 		limit.PopoverMenuButton(func(m *ui.Menu) {
 			for _, n := range []int{2, 3, 5, 10, 20} {
@@ -82,12 +87,21 @@ func (s *Shell) workBar(c *ui.Context, pal *palette, v *wsView, t *taskView, pla
 				}
 			}
 		})
-		ui.Spacer(c)
-		if iconButton(c, pal, icClose, "退出模式", false).Clicked() {
-			s.chooseWorkMode(v, t, "")
+		if mode != workLoop {
+			return
 		}
-	})
-	return placeholder
+		ui.Text(c, "·").FontSize(12).TextColor(pal.subtle).Shrink(0)
+		delay := smallButton(c, btnGhost, fmt.Sprintf("间隔 %d 分钟", int(o.interval.Minutes()))).Label("循环间隔").Tooltip("从上一轮结束时开始计时")
+		delay.PopoverMenuButton(func(m *ui.Menu) {
+			for _, n := range []int{1, 5, 15, 30, 60} {
+				d := time.Duration(n) * time.Minute
+				if m.Item(fmt.Sprintf("%d 分钟", n)).Radio(o.interval == d).Chosen() {
+					o.interval = d
+				}
+			}
+		})
+	}
+	return h, placeholder
 }
 
 // planActions follow a plan the model wrote in 计划模式 and stopped on:
