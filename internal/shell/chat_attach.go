@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,6 +28,99 @@ const attachHead = "[附件：已复制到下面的路径，用读取文件工�
 // on this device, so a window showing another device's tasks does not.
 func (s *Shell) canAttach() bool {
 	return s.PickFiles != nil && s.App != nil && !s.isRemote()
+}
+
+func (s *Shell) draftFiles(input *string) composerFiles {
+	if !s.canAttach() {
+		return composerFiles{}
+	}
+	return s.imageFiles(func() int { return len(composerAttach[input]) }, 0, func(path string, _ int64) {
+		if !slices.Contains(composerAttach[input], path) {
+			composerAttach[input] = append(composerAttach[input], path)
+		}
+	})
+}
+
+// imageFiles accepts Finder image files or a screenshot. Only files we
+// create are disposable. Picked files must survive removal and sending.
+func (s *Shell) imageFiles(count func() int, limit int, add func(string, int64)) composerFiles {
+	return composerFiles{
+		pending: func() bool { return count() != 0 },
+		paste: func(svc ui.Services) bool {
+			if s.App == nil || s.isRemote() {
+				return false
+			}
+			data := svc.ReadClipboardData(transfer.FileList, transfer.PNG)
+			if len(data.Items()) == 0 {
+				return false
+			}
+			paths, _ := data.Files()
+			if limit > 0 && count()+max(1, len(paths)) > limit {
+				s.notice = fmt.Sprintf("一条消息最多添加 %d 个附件", limit)
+				return true
+			}
+			if len(paths) > 0 {
+				var sizes []int64
+				for _, path := range paths {
+					if !isImagePath(path) {
+						return false
+					}
+					info, err := os.Stat(path)
+					if err != nil || !info.Mode().IsRegular() {
+						s.notice = "无法读取图片：" + filepath.Base(path)
+						return true
+					}
+					sizes = append(sizes, info.Size())
+				}
+				for i, path := range paths {
+					add(path, sizes[i])
+				}
+				return true
+			}
+			img, err := data.Read(transfer.PNG)
+			if err != nil || len(img) == 0 {
+				return false
+			}
+			path, err := s.stageImage(img)
+			if err != nil {
+				s.notice = "粘贴图片失败：" + describe(err)
+				return true
+			}
+			add(path, int64(len(img)))
+			return true
+		},
+	}
+}
+
+func (s *Shell) stageImage(img []byte) (string, error) {
+	f, err := os.CreateTemp("", "粘贴-*.png")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(img)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	if s.pasted == nil {
+		s.pasted = make(map[string]bool)
+	}
+	s.pasted[f.Name()] = true
+	return f.Name(), nil
+}
+
+func (s *Shell) releaseImage(path string) {
+	if s.pasted[path] {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			s.notice = "清理粘贴图片失败：" + describe(err)
+			return
+		}
+		delete(s.thumbs, path)
+		delete(s.pasted, path)
+	}
 }
 
 // pickAttachments asks for files to go with input's next message.
@@ -97,6 +191,7 @@ func (s *Shell) pendingAttachments(c *ui.Context, pal *palette, input *string) {
 		})
 	}
 	if drop >= 0 {
+		s.releaseImage(files[drop])
 		composerAttach[input] = slices.Delete(files, drop, drop+1)
 		if len(composerAttach[input]) == 0 {
 			delete(composerAttach, input)
@@ -135,6 +230,9 @@ func (s *Shell) withAttachments(input *string, text string) (string, error) {
 			return "", fmt.Errorf("复制不了附件 %s：%w", filepath.Base(p), err)
 		}
 		b.WriteString("\n- " + dst)
+	}
+	for _, p := range files {
+		s.releaseImage(p)
 	}
 	delete(composerAttach, input)
 	return b.String(), nil

@@ -507,6 +507,9 @@ func (s *Shell) deliver(plugin string, o *outgoing) {
 				return
 			}
 			o.state = outDelivered
+			for _, f := range o.files {
+				s.releaseImage(f.Path)
+			}
 			s.saveChat(plugin, ch)
 			ch.waiting = time.Now()
 			// Redraw when the wait runs out, to drop the indicator.
@@ -578,6 +581,12 @@ func (s *Shell) reloadPlugins() {
 // most this many.
 const maxAttached = 5
 
+func (c *chat) addFile(f sidecar.InboxFile) {
+	if len(c.attached) < maxAttached && !slices.ContainsFunc(c.attached, func(a sidecar.InboxFile) bool { return a.Path == f.Path }) {
+		c.attached = append(c.attached, f)
+	}
+}
+
 // attachFiles asks for files to send with the next input of plugin's view.
 func (s *Shell) attachFiles(plugin string) {
 	if s.PickFiles == nil {
@@ -597,9 +606,7 @@ func (s *Shell) attachFiles(plugin string) {
 		s.post(func() {
 			c := s.chat(plugin)
 			for _, f := range files {
-				if len(c.attached) < maxAttached && !slices.ContainsFunc(c.attached, func(a sidecar.InboxFile) bool { return a.Path == f.Path }) {
-					c.attached = append(c.attached, f)
-				}
+				c.addFile(f)
 			}
 		})
 	}()

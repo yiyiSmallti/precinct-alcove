@@ -522,6 +522,9 @@ func TestMultiRuntime(t *testing.T) {
 	defer a.Close()
 	sh.App = a
 	a.OnEvent, a.OnRuntimeExit = sh.OnEvent, sh.OnExit
+	// This scenario drives both managed installs by hand. Do not race
+	// those requests with the desktop's automatic install on registration.
+	a.Sidecars.Services.UI = rec
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 	a.Sidecars.Env = []string{
@@ -709,7 +712,10 @@ func TestMultiRuntime(t *testing.T) {
 		al["sidecar"] = map[string]string{}
 		al["profiles"] = []string{"daily"}
 		al["skillDirs"] = []string{"z-skills", "a-skills"}
-	}, map[string]string{"z-skills/.keep": "", "a-skills/.keep": ""})
+	}, map[string]string{
+		"z-skills/last/SKILL.md":  "---\nname: last\ndescription: last skill\n---\nLast.\n",
+		"a-skills/first/SKILL.md": "---\nname: first\ndescription: first skill\n---\nFirst.\n",
+	})
 	orderRec, err := signAndInstall(orderTgz)
 	if err != nil {
 		t.Fatal(err)
@@ -729,6 +735,10 @@ func TestMultiRuntime(t *testing.T) {
 		return
 	}
 
+	// A pre-existing local CLI may already be registered by default.
+	if err := a.Sidecars.UIAction(ctx, "@precinct/pi", "runtime", "submit", []byte(`{"values":{"source":"managed"}}`)); err != nil {
+		t.Fatal(err)
+	}
 	// Test @precinct/pi managed download: first tampered SHA-256 must fail and NOT register "pi".
 	if err := a.Sidecars.UIAction(ctx, "@precinct/pi", "runtime", "install", nil); err != nil {
 		t.Fatal(err)
