@@ -1697,6 +1697,9 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	})
 }
 
+// The preview has no workspace ID and cannot be saved as a model choice.
+const memberPreviewID = ""
+
 type orgCatalog struct {
 	expanded        bool
 	filter, problem string
@@ -1710,6 +1713,9 @@ func (s *Shell) preloadOrgModels() {
 		return
 	}
 	for id := range s.orgModels {
+		if id == memberPreviewID {
+			continue
+		}
 		if w := s.find(id); w == nil || w.OwnerName() != cloisterPluginName {
 			delete(s.orgModels, id)
 		}
@@ -1719,6 +1725,7 @@ func (s *Shell) preloadOrgModels() {
 	}
 	for _, w := range s.workspaces {
 		if w.OwnerName() == cloisterPluginName {
+			delete(s.orgModels, memberPreviewID)
 			s.orgCatalogFor(w.ID, false)
 		}
 	}
@@ -1735,7 +1742,7 @@ func (s *Shell) orgCatalogFor(id string, manual bool) *orgCatalog {
 		entry = &orgCatalog{}
 		s.orgModels[id] = entry
 	}
-	if entry.loading || s.App == nil || (!manual && (entry.models != nil || time.Now().Before(entry.retryAt) || s.cloisterMember.State != "approved")) {
+	if entry.loading || s.App == nil || s.cloisterMember.State != "approved" || (!manual && (entry.models != nil || time.Now().Before(entry.retryAt))) {
 		return entry
 	}
 	entry.problem = ""
@@ -1743,7 +1750,13 @@ func (s *Shell) orgCatalogFor(id string, manual bool) *orgCatalog {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		ids, err := s.App.OrganizationCatalog(ctx, id)
+		var ids []string
+		var err error
+		if id == memberPreviewID {
+			ids, err = s.App.MemberModelCatalog(ctx)
+		} else {
+			ids, err = s.App.OrganizationCatalog(ctx, id)
+		}
 		s.post(func() { s.finishOrgCatalog(id, entry, ids, err, manual) })
 	}()
 	return entry
@@ -1755,6 +1768,9 @@ func (s *Shell) finishOrgCatalog(id string, entry *orgCatalog, ids []string, err
 	}
 	entry.loading = false
 	if err != nil {
+		if id == memberPreviewID {
+			entry.models = nil
+		}
 		entry.problem = describe(err)
 		entry.retryAt = time.Now().Add(15 * time.Second)
 		if manual {

@@ -17,6 +17,9 @@ const (
 )
 
 type cloisterMembership struct {
+	Org    string `json:"org_id"`
+	Member string `json:"org_user_id"`
+	Policy int64  `json:"policy_version"`
 	Server string `json:"server"`
 	Device string `json:"device_id"`
 	State  string `json:"device_state"`
@@ -44,11 +47,15 @@ func (s *Shell) refreshCloisterStateLocked() {
 		return
 	}
 	next := readCloisterMembership(s.App.Layout.Root)
-	if next == s.cloisterMember {
+	previous := s.cloisterMember
+	if next == previous {
 		return
 	}
 	// Never reuse an edited project form across memberships.
-	delete(s.forms, cloisterPluginName+"#"+cloisterProjectsID)
+	previous.Policy = next.Policy
+	if previous != next {
+		delete(s.forms, cloisterPluginName+"#"+cloisterProjectsID)
+	}
 	s.cloisterMember = next
 	s.orgModels = nil
 	s.preloadOrgModels()
