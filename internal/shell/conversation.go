@@ -1049,8 +1049,12 @@ func recentSteps(steps []*events.Entry, n int) []*events.Entry {
 	return steps[len(steps)-n:]
 }
 
-// turnFoot closes a finished turn in one small line: how many steps it
-// took, how long it ran, what it cost, and a click to open every group.
+// turnFoot closes a finished turn of more than one step in one quiet line:
+// how many steps it took, how long it ran, what it cost. A click opens every
+// group, or folds them all again once they are open; a single step needs no
+// line of its own, its group above already says it. The model that answered
+// is in the line's tooltip, and stands in the line only when it is not the
+// one the chip asked for.
 func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, blocks []turnBlock, turn string, last bool) {
 	total := 0
 	var replies []*events.Entry
@@ -1070,35 +1074,72 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 		return
 	}
 	answered := turnModel(replies)
-	parts := []string{fmt.Sprintf("共 %d 步", total)}
-	if took := tk.turnTook[turn]; took >= 2*time.Second {
-		parts = append(parts, tookWords(took))
+	asked := s.askedModel(v)
+	wrong := answered != "" && asked != "" && !sameModel(answered, asked)
+	if total < 2 && !wrong {
+		return
 	}
-	if last {
-		if u := tk.session.Usage.Total(); u > 0 {
-			parts = append(parts, fmt.Sprintf("%d token", u))
+	var parts []string
+	if total >= 2 {
+		parts = append(parts, fmt.Sprintf("共 %d 步", total))
+		if took := tk.turnTook[turn]; took >= 2*time.Second {
+			parts = append(parts, tookWords(took))
+		}
+		if last {
+			if u := tk.session.Usage.Total(); u > 0 {
+				parts = append(parts, fmt.Sprintf("%d token", u))
+			}
 		}
 	}
 	label := strings.Join(parts, " · ")
-	k := "foot:" + turn
-	row := ui.Row(c).Key(k).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label + " · 全部展开").Cursor(ui.CursorPointer).Focusable().Transition(fade)
-	if row.Hovered() {
-		row.Background(pal.hover)
-	}
-	row.Children(func() {
-		ui.Text(c, label+" · 全部展开").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		if answered != "" {
-			s.turnModelMark(c, pal, v, answered)
-		}
-	})
-	if row.Clicked() {
+	keys := func() []string {
+		var ks []string
 		for _, b := range blocks {
 			if len(b.Agents) > 0 {
-				tk.open[agentGroupKey(b.Agents)] = true
+				ks = append(ks, agentGroupKey(b.Agents))
 			}
 			if len(b.Steps) > 0 {
-				tk.open["fold:"+b.Steps[0].Key] = true
+				ks = append(ks, "fold:"+b.Steps[0].Key)
 			}
+		}
+		return ks
+	}()
+	allOpen := len(keys) > 0
+	for _, k := range keys {
+		allOpen = allOpen && tk.open[k]
+	}
+	act := "展开全部步骤"
+	if allOpen {
+		act = "收起全部步骤"
+	}
+	tip := act
+	if answered != "" {
+		tip += " · 由 " + answered + " 回答"
+	}
+	k := "foot:" + turn
+	row := ui.Row(c).Key(k).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(strings.TrimSpace(label + " " + act)).Tooltip(tip).Transition(fade)
+	if label != "" {
+		row.Cursor(ui.CursorPointer).Focusable()
+		if row.Hovered() {
+			row.Background(pal.hover)
+		}
+	}
+	row.Children(func() {
+		if label != "" {
+			ui.Text(c, label).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+			if allOpen {
+				arrow.Rotate(180)
+			}
+		}
+		if wrong {
+			s.turnModelMark(c, pal, v, answered)
+		}
+		ui.Spacer(c)
+	})
+	if label != "" && row.Clicked() {
+		for _, k := range keys {
+			tk.open[k] = !allOpen
 		}
 	}
 }
