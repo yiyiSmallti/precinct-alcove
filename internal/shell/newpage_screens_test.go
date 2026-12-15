@@ -153,7 +153,13 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Lock()
 		v.current = "chat-plan"
 		s.mu.Unlock()
-		shot("work-plan", workPlan)
+		shot("work-plan", workPlan, "按计划执行", "修改计划")
+		click("按计划执行")
+		s.mu.Lock()
+		if s.taskPermission(v, v.tasks["chat-plan"]) == permission.Plan {
+			t.Error("按计划执行 left the task in plan mode")
+		}
+		s.mu.Unlock()
 
 		// Loop 模式: three of five rounds done, the next one scheduled.
 		loop := "检查 CI 上 main 分支最新一次构建，失败就把失败的测试和日志摘要发给我"

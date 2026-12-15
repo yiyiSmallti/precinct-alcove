@@ -754,6 +754,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		}
 		i = j
 	}
+	s.planActions(c, v, tk)
 	// Nothing came back yet (a worktree is being made, the runtime is
 	// starting, the first token is on its way): the line still says so.
 	if (len(es) == 0 || es[len(es)-1].Kind == events.User) && tk.liveHere() &&

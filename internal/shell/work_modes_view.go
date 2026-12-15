@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 var icWorkMode = icon(`<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>`)
@@ -128,4 +129,26 @@ func (s *Shell) workBar(c *ui.Context, pal *palette, v *wsView, t *taskView, pla
 		}
 	})
 	return placeholder
+}
+
+// planActions follow a plan the model wrote in 计划模式 and stopped on:
+// carry it out (leaving plan mode for the mode the task had before, as the
+// mode menu does) or tell it what to change in the box.
+func (s *Shell) planActions(c *ui.Context, v *wsView, tk *taskView) {
+	es := tk.session.Entries
+	if len(es) == 0 || s.taskPermission(v, tk) != permission.Plan || !s.indexTask(v, tk) || !s.showsWorkMode(v, tk) {
+		return
+	}
+	if last := es[len(es)-1]; last.Kind != events.Assistant || last.Streaming || tk.session.Running() || tk.starting || v.waiting(tk) {
+		return
+	}
+	ui.Row(c).Key("plan-actions").Gap(8).AlignItems(ui.Center).Children(func() {
+		if button(c, btnPrimary, "按计划执行").Clicked() {
+			s.chooseWorkMode(v, tk, "")
+			s.send(v, tk, "按计划执行")
+		}
+		if button(c, btnSecondary, "修改计划").Tooltip("在输入框里说要改哪里").Clicked() {
+			refocusInput = &tk.input
+		}
+	})
 }
