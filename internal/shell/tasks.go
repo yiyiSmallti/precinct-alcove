@@ -670,6 +670,9 @@ func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 // waiting reports whether a task waits on the user: its own approval or
 // question, one of its subagents', or a step it needs a terminal for.
 func (v *wsView) waiting(t *taskView) bool {
+	if t.vaultAsk != nil {
+		return true
+	}
 	if t.term != nil && t.term.needsTerminal {
 		return true
 	}
@@ -689,6 +692,9 @@ func (v *wsView) waiting(t *taskView) bool {
 // waitWord is what a task waiting on the user waits for: 确认, an approval,
 // or 回答, questions alone.
 func (v *wsView) waitWord(t *taskView) string {
+	if t.vaultAsk != nil {
+		return "确认"
+	}
 	if as, _ := v.pending(t); len(as) > 0 {
 		return "确认"
 	}

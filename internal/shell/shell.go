@@ -111,6 +111,7 @@ type Shell struct {
 
 	skills skillsState
 	mcp    mcpState
+	vault  *vaultForm
 
 	// clock is the window's time: nil for the wall clock (a test sets one).
 	clock    func() time.Time
@@ -185,6 +186,7 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
+	vaultAsk *vaultAsk
 	// hostScreen is the screen of a session the resident host runs, once
 	// shown; hostScreenOn shows it in place of an agent's conversation
 	// (always for a shell), as the host's dialogs need (ExitPlanMode).
