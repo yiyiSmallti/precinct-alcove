@@ -208,16 +208,17 @@ func serifTitle(c *ui.Context, text string, size float32) ui.Element {
 
 // pageTitle is a page's name in its title bar, in the serif: every page
 // (a task, 看板, 自动化, settings, a plugin's page, a bot's) names itself
-// here and nowhere else in the bar. Headings inside a page stay sans.
+// here and nowhere else in the bar. A panel, a sheet or a dialog takes the
+// same title; the labels of sections inside them stay sans.
 func pageTitle(c *ui.Context, text string) ui.Element {
 	return serifTitle(c, text, titlePage).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 }
 
 // pageCrumb is a parent of the page in its title bar, before the page's
-// own name: the same serif at the same size and baseline, in the muted ink
-// and a lighter weight, so the trail reads as one title.
+// own name: the same serif at the same size, weight and baseline, only in
+// the muted ink, so the trail reads as one title.
 func pageCrumb(c *ui.Context, text string) ui.Element {
-	return pageTitle(c, text).FontWeight(500).TextColor(c.Theme().TextMuted).Shrink(0)
+	return pageTitle(c, text).TextColor(c.Theme().TextMuted).Shrink(0)
 }
 
 // crumbSep stands between a page's parents and its name.

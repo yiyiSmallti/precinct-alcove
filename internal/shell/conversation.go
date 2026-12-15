@@ -569,7 +569,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled,
-		send: attach(send), immediate: attach(immediate), stop: stop,
+		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk),
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
 			// one may do without asking. A task handed to a bot runs as the
@@ -990,13 +990,17 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	// While the failure is the last word, the whole line says so.
 	blown := failed > 0 && !recovered(steps)
 	parts := []string{what}
-	if !live && failed > 0 {
-		parts = append(parts, fmt.Sprintf("%d 条失败", failed))
-	}
 	if !live && stopped > 0 {
 		parts = append(parts, fmt.Sprintf("%d 个已停止", stopped))
 	}
+	failWords := ""
+	if !live && failed > 0 {
+		failWords = fmt.Sprintf("%d 条失败", failed)
+	}
 	label := strings.Join(parts, " · ")
+	if failWords != "" {
+		label += " · " + failWords
+	}
 	ui.Column(c).Key(key).Gap(2).Children(func() {
 		row := ui.Row(c).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 		if row.Hovered() {
@@ -1016,10 +1020,18 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if blown {
 				ink = inkOn(t, t.Danger, pal.content)
 			}
-			ui.Text(c, label).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, strings.Join(parts, " · ")).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			// The count of failures keeps the danger colour even when the
+			// work got past them; the clock of a group at work follows its
+			// words, not the far edge of a wide page.
+			if failWords != "" {
+				ui.Text(c, "· "+failWords).FontSize(12.5).TextColor(inkOn(t, t.Danger, pal.content)).SingleLine().Shrink(0)
+			}
 			if live && !waitingOnUser(v, tk) {
+				ui.Text(c, "·").FontSize(12.5).TextColor(pal.subtle).Shrink(0)
 				s.turnClock(c, pal, tk)
 			}
+			ui.Spacer(c)
 		})
 		if row.Clicked() {
 			tk.open[key] = !open
@@ -1358,31 +1370,38 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 			target = 0
 		}
 		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-		ic := ui.Icon(c, stepIcon(e.ToolName)).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-		if e.IsError {
-			ic.TextColor(t.Danger)
-		}
+		// The step at work is the only one that turns: the spinner stands
+		// where its kind's icon would, and how long it has been at it follows
+		// its words, so a slow call is not just a moving circle.
 		if e.Busy() {
-			// The step at work is the only one that turns: it says how long
-			// it has been at it, so a slow call is not just a moving circle.
-			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
-			if at, ok := tk.stepAt[e.Key]; ok {
-				ui.Text(c, clockWords(max(0, s.nowT().Sub(at)))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+			ui.Spinner(c).Size(11, 11).TextColor(t.TextMuted).Shrink(0)
+		} else {
+			ic := ui.Icon(c, stepIcon(e.ToolName)).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+			if e.IsError {
+				ic.TextColor(t.Danger)
 			}
 		}
-		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if mono {
 			txt.Font(pal.mono).FontSize(12)
 		}
-		// What the step touched, at the right of its own line: the file's
-		// type, and the lines it gained and lost. The row says all of it, so
-		// the diff under it goes straight to the lines.
+		if at, ok := tk.stepAt[e.Key]; ok && e.Busy() {
+			ui.Text(c, clockWords(max(0, s.nowT().Sub(at)))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+		}
+		// A failed step says so in a word, not only in its icon's color.
+		if e.IsError {
+			markTag(c, pal, t.Danger, "失败")
+		}
+		// What the step touched, after its words: the file's type, and the
+		// lines it gained and lost. The row says all of it, so the diff
+		// under it goes straight to the lines.
 		if mono && toolVerb(e.ToolName) != "运行命令" {
 			fileTypeTag(c, pal, brief)
 		}
 		if st, ok := ch.steps[e.Key]; ok && !e.Streaming {
 			changeStat(c, pal, pal.content, st.added, st.removed)
 		}
+		ui.Spacer(c)
 	})
 	if row.Clicked() {
 		tk.open[key] = !open
@@ -1539,10 +1558,12 @@ func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		} else {
 			ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
 		}
-		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if !asking {
+			ui.Text(c, "·").FontSize(13).TextColor(pal.subtle).Shrink(0)
 			s.turnClock(c, pal, tk)
 		}
+		ui.Spacer(c)
 	})
 }
 
@@ -1553,8 +1574,8 @@ func waitingOnUser(v *wsView, tk *taskView) bool {
 	return len(as)+len(qs) > 0 || v.waiting(tk)
 }
 
-// turnClock is how long the turn now running has run, at the end of the line
-// that says what it is doing, ticking each second: a spinner alone does not
+// turnClock is how long the turn now running has run, right after the words
+// that say what it is doing, ticking each second: a spinner alone does not
 // say whether the work is a few seconds in or has been going for minutes.
 func (s *Shell) turnClock(c *ui.Context, pal *palette, tk *taskView) {
 	if tk.turnAt.IsZero() {
@@ -2403,4 +2424,13 @@ func (s *Shell) sessionNotice(c *ui.Context, v *wsView) {
 // conversationUI is the task conversation's state kept on Shell.
 type conversationUI struct {
 	filesMenu bool // the list of the files the shown task changed is open
+}
+
+// workStopTip says the stop also ends a goal or loop run, which keeps going
+// on its own after this turn otherwise.
+func workStopTip(tk *taskView) string {
+	if tk != nil && tk.run != nil {
+		return "停止这一轮，并结束自动执行"
+	}
+	return ""
 }

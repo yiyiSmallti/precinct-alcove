@@ -105,7 +105,7 @@ func (s *Shell) replyBlocks(pal *palette, draft func() *string, streaming bool) 
 				if title == "" {
 					title = map[string]string{"bar": "柱状图", "line": "折线图", "pie": "饼图", "flow": "流程图"}[state.mode]
 				}
-				ui.Text(c, title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(14).FontWeight(600).Tooltip(title)
+				pageTitle(c, title).Grow(1).Tooltip(title)
 				if draft != nil && !state.source {
 					if input := draft(); input != nil && smallButton(c, btnGhost, "追问").Clicked() {
 						appendVisualDraft(input, state.question())

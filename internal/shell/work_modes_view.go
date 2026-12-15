@@ -35,7 +35,10 @@ func (s *Shell) workBar(c *ui.Context, pal *palette, v *wsView, t *taskView, pla
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(c.Theme().Accent).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Tooltip(r.text)
-			if smallButton(c, btnSecondary, "停止自动执行").Clicked() {
+			// While a round runs, the composer's stop ends it and the run
+			// with it: one stop on the page. Between rounds nothing runs,
+			// and this is the way out.
+			if !t.session.Running() && smallButton(c, btnSecondary, "停止自动执行").Clicked() {
 				t.endWork("已停止自动执行")
 			}
 		})

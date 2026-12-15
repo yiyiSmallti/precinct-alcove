@@ -88,7 +88,7 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 // approval, a question): paper on the sheet, edged in the 等你 tone so it is
 // told from the conversation's own cards at a glance.
 func waitCard(c *ui.Context, pal *palette, key any) ui.Element {
-	return cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Border(1, pal.waiting.Alpha(0.45))
+	return cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Border(1, pal.waitEdge)
 }
 
 // approvalHead is an approval's first line: the step's mark and what the

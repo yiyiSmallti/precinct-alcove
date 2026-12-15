@@ -325,7 +325,7 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	if n > 1 {
 		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
 	}
-	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(pal.waiting.Alpha(0.1))
+	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(pal.waitFill).Border(1, pal.waitEdge)
 	b.Gap(8)
 	b.Children(func() {
 		stateMark(c, pal, markWait)

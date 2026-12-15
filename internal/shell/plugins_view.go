@@ -446,7 +446,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 		ui.Row(c).Gap(12).Padding(16, 20, 12).AlignItems(ui.Center).Children(func() {
 			s.pluginMark(c, p.Name, 36)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(15).FontWeight(600)
+				serifTitle(c, title, titlePage)
 				signed, col := "签名有效", pal.done
 				if plan.SignedBy < 0 {
 					signed, col = "未签名（只在开发模式下允许）", pal.waiting
@@ -629,7 +629,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				s.pluginMark(c, name, 36)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, s.packageTitle(name)).FontSize(15).FontWeight(600).SingleLine()
+						serifTitle(c, s.packageTitle(name), titlePage).SingleLine()
 						if r.Version != "" {
 							ui.Text(c, r.Version).FontSize(12).TextColor(pal.subtle)
 						}
@@ -1323,11 +1323,6 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		}
 	}
 	header := func() {
-		// On a flow page each section is a box of its own, titled as one.
-		size, weight := float32(13), 500
-		if f.page.flow() {
-			size, weight = 14, 600
-		}
 		// A row says its own state in its words, not only in an icon: late
 		// is danger and says so in the date; done is struck through and
 		// quiet, so an open item and a finished one do not weigh the same.
@@ -1343,7 +1338,15 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 				if sec.Status != "" {
 					rowStatus(c, pal, sec.Status)
 				}
-				title := ui.Text(c, sec.Title).FontSize(size).FontWeight(weight).TextColor(titleInk)
+				// On a flow page each section is a box of its own, titled as
+				// one, in the serif of titles; elsewhere a section is a row.
+				var title ui.Element
+				if f.page.flow() {
+					title = serifTitle(c, sec.Title, titlePage)
+				} else {
+					title = ui.Text(c, sec.Title).FontSize(13).FontWeight(500)
+				}
+				title.TextColor(titleInk)
 				if sec.Status == "done" {
 					title.Strikethrough().DecorationColor(pal.subtle)
 				}

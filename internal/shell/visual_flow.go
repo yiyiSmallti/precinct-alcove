@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -52,69 +53,66 @@ func (g *replyFlow) extent(n flowItem) (main, cross float32) {
 	return n.h / 2, n.w / 2
 }
 
-// flowCurve is one piece of an edge: a cubic from the point before it.
-type flowCurve struct{ c1, c2, to flowAt }
-
-// route is an edge's way: where it starts, its pieces, and the point its
-// label sits on. A decision's branch leaves from the diamond's side corner
-// toward its side, so 是 and 否 part at the decision itself.
-func (g *replyFlow) route(e flowLink) (start flowAt, path []flowCurve, label flowAt) {
+// route is an edge's way, all of it along the two axes: where it starts,
+// the corners it turns at and where it ends, and the point its label sits
+// on. A decision's branch leaves from the diamond's side corner toward its
+// side, so 是 and 否 part at the decision itself. The label sits on a
+// stretch that is the edge's own, where it parts from its siblings, so two
+// branches never put their words on one shared line.
+func (g *replyFlow) route(e flowLink) (pts []flowAt, label flowAt) {
 	a, b := g.nodes[e.from], g.nodes[e.to]
 	am, ac := g.extent(a)
 	bm, bc := g.extent(b)
 	if e.back {
 		lane := g.backLane
-		start = flowAt{a.main, a.cross + ac}
+		start := flowAt{a.main, a.cross + ac}
 		end := flowAt{b.main, b.cross + bc}
 		if e.from == e.to {
 			start.main -= am / 2
 			end.main += am / 2
 		}
-		corner := func(p flowAt) flowCurve { return flowCurve{p, p, p} }
-		path = []flowCurve{corner(flowAt{start.main, lane}), corner(flowAt{end.main, lane}), corner(end)}
-		return start, path, flowAt{(start.main + end.main) / 2, lane}
+		pts = []flowAt{start, {start.main, lane}, {end.main, lane}, end}
+		return pts, flowAt{(start.main + end.main) / 2, lane}
 	}
-	var pts []flowAt
+	var stops []flowAt
 	for k, c := range e.via {
-		pts = append(pts, flowAt{g.mainAt(a.rank + 1 + k), c})
+		stops = append(stops, flowAt{g.mainAt(a.rank + 1 + k), c})
 	}
-	pts = append(pts, flowAt{b.main - bm, b.cross})
-	start = flowAt{a.main + am, a.cross}
-	prev := start
+	stops = append(stops, flowAt{b.main - bm, b.cross})
+	pts = []flowAt{{a.main + am, a.cross}}
 	// A child beyond the diamond's corner leaves from that corner; one
 	// nearer leaves from the bottom point with its sibling.
-	if next := pts[0]; a.shape == 'd' && abs32(next.cross-a.cross) >= ac {
+	if next := stops[0]; a.shape == 'd' && abs32(next.cross-a.cross) >= ac {
 		side := ac
 		if next.cross < a.cross {
 			side = -ac
 		}
-		start = flowAt{a.main, a.cross + side}
-		bend := flowAt{a.main, next.cross}
-		path = append(path, flowCurve{bend, bend, next})
-		prev, pts = next, pts[1:]
+		pts = []flowAt{{a.main, a.cross + side}, {a.main, next.cross}, next}
+		label = flowAt{(a.main + next.main) / 2, next.cross}
+		stops = stops[1:]
 	}
-	// The label sits on the edge's first stretch toward the next layer.
-	first := next0(path, pts)
-	label = flowAt{a.main + am + (first.main-a.main-am)*0.4, first.cross}
-	if len(path) == 0 {
-		label.cross = start.cross + (first.cross-start.cross)*0.4
-	}
-	for _, p := range pts {
+	for k, p := range stops {
+		prev := pts[len(pts)-1]
 		mid := (prev.main + p.main) / 2
-		path = append(path, flowCurve{flowAt{mid, prev.cross}, flowAt{mid, p.cross}, p})
-		prev = p
+		if prev.cross != p.cross {
+			pts = append(pts, flowAt{mid, prev.cross}, flowAt{mid, p.cross})
+		}
+		pts = append(pts, p)
+		if k == 0 && label == (flowAt{}) {
+			// A branch that turns carries its words on the stretch across,
+			// where it has left its siblings; a straight one at its middle.
+			label = flowAt{(prev.main + p.main) / 2, p.cross}
+			if prev.cross != p.cross {
+				label = flowAt{mid, (prev.cross + p.cross) / 2}
+			}
+		}
 	}
-	return start, path, label
+	return pts, label
 }
 
-// next0 is where an edge first reaches: the end of its corner piece, or
-// its first point.
-func next0(path []flowCurve, pts []flowAt) flowAt {
-	if len(path) > 0 {
-		return path[0].to
-	}
-	return pts[0]
-}
+// flowCorner is how round an edge turns its corners: enough to read as one
+// line, never more than half of the shorter stretch beside it.
+const flowCorner float32 = 6
 
 func (g *replyFlow) draw(c *ui.Context, pal *palette, pick *int) {
 	active := *pick
@@ -143,16 +141,22 @@ func (g *replyFlow) draw(c *ui.Context, pal *palette, pick *int) {
 								if on != lit {
 									continue
 								}
-								start, curves, _ := g.route(e)
-								path := new(ui.Path).MoveTo(at(start))
-								for _, k := range curves {
-									x1, y1 := at(k.c1)
-									x2, y2 := at(k.c2)
-									x3, y3 := at(k.to)
-									path.CubeTo(x1, y1, x2, y2, x3, y3)
+								pts, _ := g.route(e)
+								path := new(ui.Path).MoveTo(at(pts[0]))
+								for k := 1; k < len(pts)-1; k++ {
+									// Each corner rounds off: the line stops short of it and
+									// bends through it to the next stretch.
+									px, py := at(pts[k-1])
+									cx, cy := at(pts[k])
+									nx, ny := at(pts[k+1])
+									in := min(flowCorner, dist32(px, py, cx, cy)/2)
+									out := min(flowCorner, dist32(cx, cy, nx, ny)/2)
+									ox, oy := toward(cx, cy, nx, ny, out)
+									path.LineTo(toward(cx, cy, px, py, in)).QuadTo(cx, cy, ox, oy)
 								}
-								// The arrowhead, along the last piece's way in.
-								end := curves[len(curves)-1].to
+								// The arrowhead, along the last stretch's way in.
+								end := pts[len(pts)-1]
+								path.LineTo(at(end))
 								var w1, w2 flowAt
 								if e.back {
 									w1, w2 = flowAt{end.main - 4, end.cross + 6}, flowAt{end.main + 4, end.cross + 6}
@@ -161,11 +165,13 @@ func (g *replyFlow) draw(c *ui.Context, pal *palette, pick *int) {
 								}
 								x, y := at(end)
 								path.MoveTo(at(w1)).LineTo(x, y).LineTo(at(w2))
-								ink, width := t.TextMuted, float32(1.4)
+								// One ink for every edge: the chosen node's edges are
+								// told by their weight, not by a second color.
+								width := float32(1.4)
 								if on {
-									ink, width = t.Accent, 1.8
+									width = 2.2
 								}
-								p.StrokePath(path, width, ink)
+								p.StrokePath(path, width, t.TextMuted)
 							}
 						}
 					}).Children(func() {
@@ -173,12 +179,12 @@ func (g *replyFlow) draw(c *ui.Context, pal *palette, pick *int) {
 							if e.label == "" {
 								continue
 							}
-							_, _, at := g.route(e)
+							_, at := g.route(e)
 							x, y := g.screen(at)
 							w := min(float32(88), flowTextWidth(e.label)*11.5/12.5+12)
 							ink := t.TextMuted
 							if active >= 0 && g.touches(e, active) {
-								ink = t.Accent
+								ink = t.Text
 							}
 							ui.Text(c, e.label).Absolute().Left(x-w/2).Top(y-10).Width(w).TextAlign(ui.Center).Background(pal.code).Radius(radS).FontSize(11.5).FontWeight(600).TextColor(ink).SingleLine().Padding(2, 0).Ellipsis("…").Tooltip(e.label)
 						}
@@ -231,4 +237,17 @@ func (g *replyFlow) draw(c *ui.Context, pal *palette, pick *int) {
 			}
 		})
 	}
+}
+
+func dist32(x1, y1, x2, y2 float32) float32 {
+	return float32(math.Hypot(float64(x2-x1), float64(y2-y1)))
+}
+
+// toward is the point d along the way from (x, y) to (tx, ty).
+func toward(x, y, tx, ty, d float32) (float32, float32) {
+	l := dist32(x, y, tx, ty)
+	if l == 0 {
+		return x, y
+	}
+	return x + (tx-x)*d/l, y + (ty-y)*d/l
 }

@@ -532,11 +532,11 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 			crumbLink(c, pal, "子代理", "全部子代理", func() { o.show("", true) })
 			sep()
 			title := agentTitle(*selected)
-			ui.Text(c, title).FontSize(14).Bold().SingleLine().Ellipsis("…").Tooltip(title).Grow(1).MinWidth(0)
+			pageTitle(c, title).Tooltip(title).Grow(1)
 			m, word := v.subagentState(selected)
 			statusTag(c, pal, m, word)
 		} else {
-			ui.Text(c, fmt.Sprintf("子代理 · %d", len(agents))).FontSize(14).Bold().SingleLine().Grow(1).MinWidth(0)
+			pageTitle(c, fmt.Sprintf("子代理 · %d", len(agents))).Grow(1)
 		}
 	})
 	if selected != nil && o.scroll.Y >= o.scroll.MaxY-1 {
@@ -622,10 +622,13 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry)
 	if overviewRow(c, pal, key, title, false, func() {
 		agentArrow(c, pal, open)
 		ui.Icon(c, stepIcon(e.ToolName)).Size(14, 14).TextColor(pal.subtle).Shrink(0)
-		overviewLine(c, title).Tooltip(title)
+		// The step's state follows its words, not the far edge of a wide
+		// page; a failed one says so in a word.
+		ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
 		switch {
 		case e.IsError:
 			stateMark(c, pal, markFail)
+			markTag(c, pal, c.Theme().Danger, "失败")
 		case e.Done:
 			stateMark(c, pal, markDone)
 		case a.AgentStatus == "running":
@@ -633,6 +636,7 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry)
 		default:
 			stateMark(c, pal, markRest)
 		}
+		ui.Spacer(c)
 	}) {
 		tk.open[key] = !open
 	}
@@ -662,7 +666,7 @@ func crumbLink(c *ui.Context, pal *palette, text, label string, fn func()) {
 		ink = t.Text
 	}
 	r.Children(func() {
-		ui.Text(c, text).FontSize(14).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
+		pageCrumb(c, text).TextColor(ink).Shrink(1)
 	})
 	if r.Clicked() {
 		fn()
