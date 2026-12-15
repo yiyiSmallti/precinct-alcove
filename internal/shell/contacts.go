@@ -404,12 +404,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		s.loadContacts()
 	}
 	m, presence := contactPresence(ct)
-	topBar(c, pal, func() {
-		s.avatarMenu(c, pal, ct)
-		pageTitle(c, ct.Name)
-		ui.Spacer(c)
-		status(c, pal, m, presence)
-	})
+	pageHeader(c, pal, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			s.botMessageList(c, pal, ct, ch, conv)
@@ -471,7 +466,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 	ui.Column(c).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
-				serifTitle(c, ct.Name+" 的设定", titlePage).Padding(0, 0, 4)
+				heading(c, ct.Name+" 的设定", headingCard).Padding(0, 0, 4)
 				railRow(c, pal, "负责", ct.Signature)
 				railRow(c, pal, "设备", deviceTitle(ct.HomeName))
 				if s.picksModel(ct) {
@@ -1384,7 +1379,7 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 				if pg.Base > 0 {
 					title += fmt.Sprintf(" · 第 %d 版", pg.Version)
 				}
-				serifTitle(c, title, titlePage)
+				heading(c, title, headingCard)
 				if pg.Signature != "" {
 					ui.Text(c, pg.Signature).FontSize(12.5).TextColor(t.TextMuted)
 				}

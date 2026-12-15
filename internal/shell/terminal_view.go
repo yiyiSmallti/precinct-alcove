@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -41,45 +42,29 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 // view switch, and the conversation or the terminal under it, beside the
 // side panel of files and changes.
 func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	t := c.Theme()
 	ts := tk.term
 	meta := tk.meta.Terminal
 	view := termView(tk)
 	overview := view != viewTerminal && !ts.missing
 	m, word := s.termStatus(v, tk)
-	titleBar(c, pal, func() {
-		if meta.Program != termsess.Shell {
-			agentMark(c, meta.Program, 20)
-		} else {
-			ui.Icon(c, icTerminal).Size(16, 16).TextColor(t.TextMuted)
-		}
-		pageTitle(c, taskTitle(tk))
+	mark := func() { headIcon(c, icTerminal) }
+	if meta.Program != termsess.Shell {
+		mark = func() { agentMark(c, meta.Program, headFace) }
+	}
+	parts := []string{v.ws.Name, termsess.Title(meta.Program), "终端会话"}
+	if !tk.meta.CreatedAt.IsZero() {
+		parts = append(parts, when(tk.meta.CreatedAt)+" 开始")
+	}
+	pageHeader(c, pal, head{mark: mark, title: taskTitle(tk), status: func() {
 		statusTag(c, pal, m, word)
-	}, func() {
-		parts := []string{v.ws.Name, termsess.Title(meta.Program), "终端会话"}
-		if !tk.meta.CreatedAt.IsZero() {
-			parts = append(parts, when(tk.meta.CreatedAt)+" 开始")
-		}
-		dot := threadColor(c, pal)
-		for i, p := range parts {
-			if i > 0 {
-				// design-value: 圆点: 半径是边长的一半
-				ui.Box(c).Size(3, 3).Radius(1.5).Background(dot).Shrink(0)
-			}
-			txt := ui.Text(c, p).FontSize(12).TextColor(pal.subtle).SingleLine()
-			if i == 0 {
-				txt.Ellipsis("…").Shrink(1).MinWidth(0)
-			} else {
-				txt.Shrink(0)
-			}
-		}
+		headMeta(c, pal, strings.Join(parts, " · "))
 		if !overview && tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
 		if n := s.prLink(v, tk); !overview && n > 0 {
 			tag(c, pal, fmt.Sprintf("PR #%d", n))
 		}
-	}, func() {
+	}, actions: func() {
 		if termsess.Rich(meta.Program) && ts.unreadable == "" {
 			termViewSwitch(c, pal, view == viewTerminal, func(toTerminal bool) {
 				if toTerminal {
@@ -135,7 +120,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.removeTask(v, tk)
 			}
 		})
-	})
+	}})
 	s.sideColumn(c, pal, v, tk, func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			switch {
@@ -416,7 +401,7 @@ func (s *Shell) installCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Padding(32).Children(func() {
 		cardBox(c, pal, cardPlain).Width(560).MaxWidthPercent(100).Children(func() {
 			ui.Column(c).Padding(16, 20).Gap(12).Children(func() {
-				serifTitle(c, "没有找到 "+termsess.Title(program), titlePage)
+				heading(c, "没有找到 "+termsess.Title(program), headingCard)
 				ui.Text(c, fmt.Sprintf("在你的登录 shell 的 PATH 里没有找到 `%s` 命令。装好以后，Alcove 用的就是你在系统终端里用的那一个。", program)).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
 				if cmd != "" {
 					ui.Text(c, "官方安装命令：").FontSize(12).FontWeight(600).TextColor(pal.subtle)

@@ -46,7 +46,7 @@ type palette struct {
 	avatar   ui.Color // a workspace's tile
 	term     ui.Color // a command's output, as a terminal shows it
 	termText ui.Color
-	termEdge ui.Color // the line around a command's block in the light; none in the dark
+	termEdge ui.Color // the line around a command's block, in the light and the dark alike
 	link     ui.Color // links in replies: the accent, or 石青 when the accent is the ink
 
 	// The flat fill of a button at rest, under the pointer and pressed.
@@ -107,7 +107,7 @@ type neutrals struct {
 var (
 	lightNeutrals = neutrals{"#ECEFEF", "#FCFDFD", "#FCFDFD", "#F2F5F5", "#DFE4E5", "#C8D0D2", "#172027", "#4D5961", "#69747B",
 		"#1E7A52", "#9A5B00", "#C2361F", "#F5F7F7", "#243039", "#6E5F8A"}
-	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1D2429", "#101619", "#272F35", "#38424A", "#E3E9EC", "#A6B1B8", "#7D8991",
+	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1D2429", "#101619", "#2E373E", "#3E4951", "#E3E9EC", "#A6B1B8", "#7D8991",
 		"#5CC08E", "#E4AF4C", "#F27C63", "#1B2227", "#D5DEE2", "#ADA0C8"}
 )
 
@@ -350,14 +350,17 @@ func lookFor(ap app.Appearance, dark bool) *look {
 	p.waitEdge, p.waitFill = p.waiting.Alpha(0.45), p.waiting.Alpha(0.08)
 	if dark {
 		t.AccentHover, t.AccentPressed = acc.Mix(white, 0.14), acc.Mix(black, 0.1)
-		p.selected, p.hover = text.Alpha(0.09), text.Alpha(0.05)
+		// The chosen row has to hold against the dark ground at a glance.
+		p.selected, p.hover = text.Alpha(0.14), text.Alpha(0.06)
 		p.btn, p.btnHover, p.btnPress = ink.Alpha(0.08), ink.Alpha(0.115), ink.Alpha(0.16)
 		t.Surface, t.SurfaceHover, t.SurfacePressed = p.btn, p.btnHover, p.btnPress
 		p.shadow, p.lift = ui.RGBA(0, 0, 0, 0.42), ui.RGBA(0, 0, 0, 0.55)
-		p.termEdge = ui.Transparent
-		// Half of 藤黄 over the dark paper is olive: the edge takes most of
-		// the pigment, so a slip still reads as amber.
-		p.waitEdge, p.waitFill = p.waiting.Alpha(0.78), p.waiting.Alpha(0.1)
+		// Over the dark paper 藤黄 is bright already: the edge takes a little
+		// more of it than in the light, enough to read as amber without
+		// glaring round the slip.
+		p.waitEdge, p.waitFill = p.waiting.Alpha(0.55), p.waiting.Alpha(0.1)
+		// Thin, quiet thumbs: the dark theme's own are a heavy grey bar.
+		t.Scrollbar, t.ScrollbarWidth = white.Alpha(0.2), 5
 		p.bevelHi, p.bevelLo, p.streak = white.Alpha(0.32), white.Alpha(0.04), acc.Mix(white, 0.45)
 	}
 	// A state's colour is the state's, not the user's: a task at work
@@ -377,7 +380,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 	}
 	t.Selection, t.Focus = ring.Alpha(0.22), ring.Alpha(0.5)
 	t.Radius, t.FontSize, t.Font = 8, 13, ""
-	p.md = &markdown.Options{Theme: &markdown.Theme{Link: p.link}}
+	p.md = &markdown.Options{Theme: &markdown.Theme{Link: p.link, CodeBlockBorder: p.edge}}
 	if p.mono == "" {
 		p.mono = "monospace"
 	}

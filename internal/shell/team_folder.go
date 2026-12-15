@@ -98,7 +98,7 @@ func (s *Shell) teamFolderDialog(c *ui.Context, pal *palette) {
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("team-folder").Width(496).MaxWidthPercent(92).Padding(20).Gap(12).Radius(radL).Background(pal.content).Border(1, pal.hairline)
-		serifTitle(c, "添加团队本地目录", titlePage)
+		heading(c, "添加团队本地目录", headingCard)
 		ui.Text(c, f.dir).FontSize(13).Selectable().Tooltip(f.dir)
 		ui.Text(c, "使用组织模型和权限，文件保留在本机。首次确认、任务结束和工作区关闭时向连廊上传备份，云端不会回写此目录，退出组织后保留本地文件。").FontSize(13)
 		ui.Text(c, "组织 "+f.org+" · 内部 · 跳过符号链接、超过 16 MiB 的文件、.git 和 .env 等敏感文件。请先检查目录中是否还有不适合上传的内容。").FontSize(12).TextColor(c.Theme().TextMuted)

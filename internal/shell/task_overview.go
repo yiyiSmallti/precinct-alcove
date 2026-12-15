@@ -526,17 +526,17 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 			o.show("", false)
 		}
 		crumbLink(c, pal, "主任务", taskTitle(tk), func() { o.show("", false) })
-		sep := func() { crumbSep(c, pal) }
+		sep := func() { ui.Text(c, "›").FontSize(headingCard).TextColor(pal.subtle).Shrink(0) }
 		sep()
 		if selected != nil {
 			crumbLink(c, pal, "子代理", "全部子代理", func() { o.show("", true) })
 			sep()
 			title := agentTitle(*selected)
-			pageTitle(c, title).Tooltip(title).Grow(1)
+			panelTitle(c, title).Tooltip(title).Grow(1)
 			m, word := v.subagentState(selected)
 			statusTag(c, pal, m, word)
 		} else {
-			pageTitle(c, fmt.Sprintf("子代理 · %d", len(agents))).Grow(1)
+			panelTitle(c, fmt.Sprintf("子代理 · %d", len(agents))).Grow(1)
 		}
 	})
 	if selected != nil && o.scroll.Y >= o.scroll.MaxY-1 {
@@ -656,8 +656,9 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry)
 	}
 }
 
-// crumbLink is a parent on a path that goes back to it: in the faint ink of
-// crumbs, the text's own ink under the pointer.
+// crumbLink is a parent on a path inside a page that goes back to it: a
+// panel's crumb, in the sans of panel titles and the muted ink, the text's
+// own ink under the pointer.
 func crumbLink(c *ui.Context, pal *palette, text, label string, fn func()) {
 	t := c.Theme()
 	r := ui.Row(c).Key("crumb:" + label).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(text).Shrink(1).MinWidth(0).MaxWidth(240).Transition(fade)
@@ -666,7 +667,7 @@ func crumbLink(c *ui.Context, pal *palette, text, label string, fn func()) {
 		ink = t.Text
 	}
 	r.Children(func() {
-		pageCrumb(c, text).TextColor(ink).Shrink(1)
+		panelTitle(c, text).FontWeight(400).TextColor(ink)
 	})
 	if r.Clicked() {
 		fn()

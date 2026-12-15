@@ -312,7 +312,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			default:
 				ui.Column(c).Grow(1).Padding(32, 24).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Icon(c, icFile).Size(24, 24).TextColor(t.TextMuted)
-					serifTitle(c, fp.meta.Name, titlePage)
+					heading(c, fp.meta.Name, headingCard)
 					ui.Text(c, fp.meta.KindLabel+" · "+rel).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(380)
 					if s.OpenPath != nil && button(c, btnGhost, "用默认程序打开").Clicked() {
 						path := fp.path
@@ -334,7 +334,7 @@ func (s *Shell) officeBar(c *ui.Context, pal *palette, v *wsView) {
 		label = "启用 Quire 插件"
 		note = "Quire 插件已停用，启用后可以在这里直接编辑这份文档"
 	}
-	ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waiting.Alpha(0.08)).
+	ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Icon(c, icPuzzle).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		ui.Text(c, note).FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine().Ellipsis("…")

@@ -279,23 +279,20 @@ func (s *Shell) hostFrame(hs *hostScreen, cols, rows int, data []byte) {
 func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	hs := s.hostScreenFor(v, tk)
 	meta := tk.meta.Terminal
-	titleBar(c, pal, func() {
-		if meta != nil && meta.Program != termsess.Shell {
-			agentMark(c, meta.Program, 20)
-		} else {
-			ui.Icon(c, icTerminal).Size(16, 16).TextColor(c.Theme().TextMuted)
-		}
-		pageTitle(c, tk.meta.Title)
-	}, func() {
-		sub := s.wsName(v.ws) + " · 在常驻宿主上运行"
-		if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {
-			sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + " · 终端会话"
-		}
-		ui.Text(c, sub).FontSize(12).TextColor(pal.subtle)
+	mark := func() { headIcon(c, icTerminal) }
+	if meta != nil && meta.Program != termsess.Shell {
+		mark = func() { agentMark(c, meta.Program, headFace) }
+	}
+	sub := s.wsName(v.ws) + " · 在常驻宿主上运行"
+	if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {
+		sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + " · 终端会话"
+	}
+	pageHeader(c, pal, head{mark: mark, title: tk.meta.Title, status: func() {
+		headMeta(c, pal, sub)
 		if n := s.prLink(v, tk); n > 0 {
 			tag(c, pal, fmt.Sprintf("PR #%d", n))
 		}
-	}, func() {
+	}, actions: func() {
 		if meta != nil && termsess.Rich(meta.Program) {
 			termViewSwitch(c, pal, true, func(toTerminal bool) {
 				if !toTerminal {
@@ -312,7 +309,7 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		more.PopoverMenuButton(func(mn *ui.Menu) {
 			s.switchMenu(mn, v, tk)
 		})
-	})
+	}})
 	s.sideColumn(c, pal, v, tk, func() {
 		switch {
 		case hs.err != "":

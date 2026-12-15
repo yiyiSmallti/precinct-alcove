@@ -151,14 +151,12 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			scope sidebarScope
 			gtd   bool
 		}{s.scope, s.settings.SidebarGTD}).Grow(1).Children(func() {
-			ui.Column(c).Padding(0, 8, 28).Gap(1).Children(func() {
+			ui.Column(c).Padding(0, 8, sideFadeH).Gap(1).Children(func() {
 				s.projectSection(c, pal)
 			})
 		})
 		if !pal.vibrant {
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(28).IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillGradient(r, ui.LinearGradient{Angle: 180, From: pal.sidebar.Alpha(0), To: pal.sidebar}, 0)
-			})
+			edgeFadeH(c, pal.sidebar, false, sideFadeH)
 		}
 	})
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
@@ -190,6 +188,11 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		})
 	})
 }
+
+// sideFadeH is the sidebar list's fade over the device bar: taller than a
+// row, so a row the bar cuts through fades out whole instead of showing
+// its upper half.
+const sideFadeH float32 = 48
 
 // sideTasksShown is how many tasks a project lists before 显示更多.
 const sideTasksShown = 5
@@ -777,6 +780,16 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 // ring, its name under it.
 const botTileW float32 = 40
 
+// tileName is a bot's name under its picture: the first word of a name of
+// several (Claude Code → Claude), which fits the tile where the whole name
+// was cut to 「Claud…」. The tooltip and the bot's page say it in full.
+func tileName(name string) string {
+	if i := strings.IndexByte(name, ' '); i > 0 {
+		return name[:i]
+	}
+	return name
+}
+
 // botRingW is the side of the ring round a bot's picture: the picture plus
 // room for the ring that marks the bot whose page is open.
 const botRingW float32 = 34
@@ -835,7 +848,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 				})
 			}
 		})
-		name := ui.Text(c, ct.Name).FontSize(10.5).SingleLine().Ellipsis("…").MaxWidth(botTileW)
+		name := ui.Text(c, tileName(ct.Name)).FontSize(10.5).SingleLine().Ellipsis("…").MaxWidth(botTileW)
 		if sel {
 			name.TextColor(t.Text).FontWeight(600)
 		} else {

@@ -912,7 +912,9 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 	}
 	running := tk != nil && tk.session.Running()
 	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(312).Padding(4))
+		// Over the composer: below it are the page's recent tasks, and
+		// below a composer at the page's foot there is no room anyway.
+		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, 4, 0).Width(312).Padding(4))
 		s.modelPanel(c, pal, modelMenu{
 			cur: *def, model: m, used: used, limit: limit, showCtx: true, running: running,
 			pick:  func(id, model string) { s.switchModel(id, model) },

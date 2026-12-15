@@ -167,14 +167,12 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s.maybeLoadAutomations()
 	enabled, _ := s.automationCounts()
-	topBar(c, pal, func() {
-		ui.Icon(c, icClock).Size(15, 15).TextColor(t.TextMuted)
-		pageTitle(c, "自动化").Grow(1)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icClock) }, title: "自动化", actions: func() {
 		ui.Text(c, fmt.Sprintf("%d 个启用", enabled)).FontSize(12).TextColor(t.TextMuted)
 		if button(c, btnPrimary, "新建").Clicked() {
 			s.newAutomation("")
 		}
-	})
+	}})
 	shown := s.shownAutomations()
 	pageColumn(c, pal, "", "", func() {
 		if s.autos.err != "" {

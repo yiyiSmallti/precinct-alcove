@@ -167,8 +167,7 @@ func (s *Shell) mergeTaskByID(wsID, taskID string) error {
 // diffOverlay renders the diff viewer in place of the page.
 func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 	t := c.Theme()
-	topBar(c, pal, func() {
-		pageTitle(c, "改动 · "+d.title).Grow(1)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBranch) }, parents: []crumb{{label: d.title}}, title: "改动", actions: func() {
 		if d.loading {
 			ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 		}
@@ -183,7 +182,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 		if iconButton(c, pal, icClose, "关闭", false).Clicked() {
 			s.diff = nil
 		}
-	})
+	}})
 	switch {
 	case d.err != "":
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {

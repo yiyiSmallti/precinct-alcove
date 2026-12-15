@@ -100,8 +100,8 @@ func uploadedFaces(list []app.Contact) map[string]*ui.Bitmap {
 // home is here, and not the organisation's, takes one.
 func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	// design-value: 圆形头像: 半径是边长的一半
-	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label("换头像").Tooltip("换头像").Radius(11)
-	b.Children(func() { s.botFace(c, ct, 22) })
+	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label("换头像").Tooltip("换头像").Radius(headFace / 2)
+	b.Children(func() { s.botFace(c, ct, headFace) })
 	if s.App == nil || ct.Home != s.App.Identity.ID || strings.HasPrefix(ct.ID, "org:") {
 		return
 	}

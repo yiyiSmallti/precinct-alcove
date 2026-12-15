@@ -344,11 +344,11 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			row.Gap(8).AlignItems(ui.Center)
 		}
 		row.Children(func() {
-			heading := ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(8)
+			lead := ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(8)
 			if board {
-				heading.Basis(220)
+				lead.Basis(220)
 			}
-			heading.Children(func() {
+			lead.Children(func() {
 				if project != nil {
 					ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 						renderSelect(*project)
@@ -358,12 +358,12 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 				}
 				if board {
 					if sec.Title != "" {
-						serifTitle(c, sec.Title, titleOpening).LineHeight(1.3).Selectable()
+						heading(c, sec.Title, headingDetail).LineHeight(1.3).Selectable()
 					}
 					return
 				}
 				if sec.Title != "" {
-					serifTitle(c, sec.Title, titleHero).LineHeight(1.25).Selectable()
+					heading(c, sec.Title, headingDetail).LineHeight(1.3).Selectable()
 				}
 				if len(sec.Chips) > 0 {
 					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() { chips(c, pal, sec.Chips) })
@@ -599,7 +599,7 @@ func (s *Shell) entriesView(c *ui.Context, pal *palette, plugin, id string, f *s
 	cardBox(c, pal, cardPlain).Key(key).Padding(4, 0).Children(func() {
 		if sec.Title != "" {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 16, 4).Children(func() {
-				serifTitle(c, sec.Title, titlePage)
+				heading(c, sec.Title, headingCard)
 				ui.Text(c, sec.Caption).FontSize(12).TextColor(pal.subtle)
 			})
 		}
