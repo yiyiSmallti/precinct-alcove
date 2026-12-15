@@ -152,7 +152,9 @@ type wsView struct {
 	draftBot string
 	// overview is the project's overview docked beside its home page.
 	overview bool
-	handing  bool // a card for draftBot is being made
+	// overviewFilter is the day or state the overview narrows its list to.
+	overviewFilter string
+	handing        bool // a card for draftBot is being made
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string

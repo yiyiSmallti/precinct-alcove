@@ -74,7 +74,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		s.homeMenu(c, pal, v)
 	})
 	s.sideColumn(c, pal, v, nil, func() {
-		docked := v.overview && !s.sideShown(v)
+		docked := s.projectOverviewDocked(c, v)
 		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 			s.homeBody(c, pal, v, name, as, qs)
 			if docked {

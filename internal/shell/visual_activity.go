@@ -190,9 +190,10 @@ func (s *Shell) projectActivity(v *wsView, now time.Time) projectActivity {
 	return a
 }
 
-// projectOverview is the header's 项目概览: it docks the overview beside the
-// home page (projectOverviewCard) rather than opening it over the question
-// and the box.
+// projectOverview is the header's 项目概览. A page wide enough for the box
+// and the overview docks it at the right of the home page
+// (projectOverviewDocked); a narrower one opens it over the page, so the
+// question and the box keep their width either way.
 func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
 	b := smallButton(c, btnGhost, "项目概览")
 	if v.overview {
@@ -206,19 +207,37 @@ func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
 			s.sideChanged(v, was)
 		}
 	}
+	if v.overview && !s.projectOverviewDocked(c, v) {
+		ui.PopoverBase(c, b, &v.overview, func(panel ui.Element) {
+			floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(projectOverviewWidth-24))
+			s.projectOverviewBody(c, pal, v)
+		})
+	}
 }
 
 // projectOverviewWidth is the docked overview's column.
 const projectOverviewWidth float32 = 384
 
-// projectOverviewCard is the overview docked at the right of the home page:
-// where the project's sessions stand and when they moved.
+// projectOverviewDocked reports whether the overview stands beside the home
+// page: only when the box keeps its full column beside it.
+func (s *Shell) projectOverviewDocked(c *ui.Context, v *wsView) bool {
+	return v.overview && !s.sideShown(v) && s.sheetW(c) >= colW+2*cardGutter+projectOverviewWidth
+}
+
+// projectOverviewCard is the overview docked at the right of the home page.
 func (s *Shell) projectOverviewCard(c *ui.Context, pal *palette, v *wsView) {
+	cardBox(c, pal, cardPlain).Key("project-overview").Shrink(1).MinHeight(0).Children(func() {
+		s.projectOverviewBody(c, pal, v)
+	})
+}
+
+// projectOverviewBody is where the project's sessions stand and when they
+// moved, docked or over the page.
+func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 	open := &v.overview
 	_, h := c.Size()
-	card := cardBox(c, pal, cardFloat).Key("project-overview").Shrink(1).MinHeight(0)
-	filter := ui.Local(card, "filter", func() string { return "" })
-	card.Children(func() {
+	filter := &v.overviewFilter
+	{
 		ui.Column(c).Padding(16).Gap(8).Children(func() {
 			now := s.nowT()
 			a := s.projectActivity(v, now)
@@ -261,8 +280,11 @@ func (s *Shell) projectOverviewCard(c *ui.Context, pal *palette, v *wsView) {
 						}
 					}
 					d.Children(func() {
-						ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum")
-						ui.Box(c).Width(20).Height(72 * float32(n) / float32(peak)).Radius(radS).Background(pal.running)
+						// A quiet day is the baseline alone, not a row of zeros.
+						if n > 0 {
+							ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum")
+						}
+						ui.Box(c).Width(20).MinHeight(2).Height(72 * float32(n) / float32(peak)).Radius(radS).Background(pal.running)
 						ui.Text(c, day).FontSize(11).SingleLine().TextColor(pal.subtle)
 					})
 				}
@@ -298,5 +320,5 @@ func (s *Shell) projectOverviewCard(c *ui.Context, pal *palette, v *wsView) {
 				})
 			}
 		})
-	})
+	}
 }

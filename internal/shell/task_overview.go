@@ -43,23 +43,11 @@ func (s *Shell) overviewWide(c *ui.Context, v *wsView) bool {
 	return !s.sideShown(v) && s.sheetW(c) >= overviewBody+overviewMinWidth
 }
 
-// overviewSqueezeMin is the narrowest conversation the overview docks beside
-// when the page is too narrow for both at full width: the card is asked for,
-// so the conversation gives up its margins rather than the card covering it.
-const overviewSqueezeMin float32 = 420
-
-// overviewSqueezed reports whether the card the button asked for docks
-// beside a narrowed conversation; below it, it opens over the page.
-func (s *Shell) overviewSqueezed(c *ui.Context, v *wsView, o *taskOverview) bool {
-	return o.popup && !s.sideShown(v) && !s.overviewWide(c, v) && s.sheetW(c) >= overviewSqueezeMin+overviewWidth
-}
-
 // overviewDocked reports whether the overview stands beside the conversation.
+// Only a page wide enough for both docks it: a narrower one keeps the
+// conversation and its box at full width and opens the card over the page.
 func (s *Shell) overviewDocked(c *ui.Context, v *wsView, o *taskOverview) bool {
-	if s.overviewWide(c, v) {
-		return !o.hidden
-	}
-	return s.overviewSqueezed(c, v, o)
+	return s.overviewWide(c, v) && !o.hidden
 }
 
 func (s *Shell) overviewButton(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
@@ -88,7 +76,7 @@ func (s *Shell) overviewButton(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			o.popup = !shown
 		}
 	}
-	if !wide && o.popup && !s.overviewSqueezed(c, v, o) {
+	if !wide && o.popup {
 		_, h := c.Size()
 		ui.PopoverBase(c, b, &o.popup, func(panel ui.Element) {
 			floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(overviewWidth-24).MaxHeight(h-96))
@@ -111,20 +99,15 @@ func (s *Shell) overviewLayout(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		return
 	}
 	// Use the right margin first. Only shift the thread by the distance
-	// needed to clear the card, and keep it centered on large screens; a
-	// page too narrow for both gives the card its width and the
-	// conversation the rest.
+	// needed to clear the card, and keep it centered on large screens.
 	room := s.sheetW(c) - overviewBody
 	right := min(overviewWidth, room)
 	left := min(right, room-right)
-	if !s.overviewWide(c, v) {
-		right, left = overviewWidth, 0
-	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Width(left).Shrink(0)
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
 		ui.Column(c).Width(right).Shrink(0).Padding(12, 16, 24, 8).Children(func() {
-			card := cardBox(c, pal, cardFloat).Key("task-overview").Shrink(1).MinHeight(0)
+			card := cardBox(c, pal, cardPlain).Key("task-overview").Shrink(1).MinHeight(0)
 			card.Children(func() { s.overviewContent(c, pal, v, tk, ch) })
 		})
 	})
@@ -522,7 +505,7 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 			o.show("", false)
 		}
 		crumbLink(c, pal, "主任务", taskTitle(tk), func() { o.show("", false) })
-		sep := func() { ui.Text(c, "›").FontSize(14).TextColor(pal.subtle).Shrink(0) }
+		sep := func() { crumbSep(c, pal) }
 		sep()
 		if selected != nil {
 			crumbLink(c, pal, "子代理", "全部子代理", func() { o.show("", true) })

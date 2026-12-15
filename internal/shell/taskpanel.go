@@ -201,38 +201,41 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	rows := s.taskRows()
 	other := markBoardPending(rows, s.inboxEntries())
+	hasRows := len(rows) > 0 || len(other) > 0 || s.taskFiltersActive()
+	var submitted bool
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
 		s.boardTabs(c, pal)
 		ui.Spacer(c)
+		// The search sits in the title bar, clear of the filters and of the
+		// new task's menu, which drops over the row under it.
+		if hasRows {
+			field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
+				Label("搜索编号或标题").Placeholder("搜索任务、项目或执行者…").Tooltip(withKey("搜索编号、标题、项目或执行者", "F"))
+			if c.Shortcut(ui.Cmd, ui.KeyF) {
+				field.Focus()
+			}
+			submitted = field.Submitted()
+		}
 		if v := s.view(s.curWS); v != nil {
 			s.newEntryMenu(c, pal, v)
 		} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {
 			s.createWorkspace()
 		}
 	})
-	if len(rows) == 0 && len(other) == 0 && !s.taskFiltersActive() {
+	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "从右上角开始，或点项目旁的加号。", nil)
 		})
 		return
 	}
-	// Keep the search field in reach when the sidebar or preview is open.
-	var submitted bool
 	ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		s.taskStateFilters(c, pal, rows)
 		if len(s.bots.contacts) > 0 || s.botFilter != "" {
 			s.botFilterMenu(c, pal)
 		}
-		ui.Spacer(c)
-		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(0).
-			Label("搜索编号或标题").Placeholder("搜索任务、项目或执行者…").Tooltip(withKey("搜索编号、标题、项目或执行者", "F"))
-		if c.Shortcut(ui.Cmd, ui.KeyF) {
-			field.Focus()
-		}
-		submitted = field.Submitted()
 	})
 	if s.taskFiltersActive() {
 		other = nil

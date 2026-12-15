@@ -32,14 +32,64 @@ func menuSections(p settingsPage) []settingsSection {
 
 // pageHeroTitle is the title of the page's hero, when it has one: the item
 // the page is about (an issue, a project), shown as the last crumb of the
-// page's breadcrumb.
+// page's breadcrumb. An introducing hero names no item, so the breadcrumb
+// keeps the page's own name.
 func pageHeroTitle(p settingsPage) string {
 	for _, sec := range p.Sections {
-		if sec.Display == "hero" {
+		if sec.Display == "hero" && !sec.intro() {
 			return sec.Title
 		}
 	}
 	return ""
+}
+
+// intro reports whether a hero only introduces its page (还没有项目 over an
+// empty one): it has neither chips nor controls of its own.
+func (sec settingsSection) intro() bool {
+	return sec.Display == "hero" && len(sec.Chips) == 0 && len(sec.Fields) == 0
+}
+
+// introPage is a page whose hero only introduces it: an empty state, as
+// every empty page of the window is one. The mark, the title and the line
+// stand centered over the form that starts it, and what comes after reads
+// as plain steps under the form, not as a card as heavy as the form.
+func (s *Shell) introPage(c *ui.Context, pal *palette, plugin string, ct sidecar.Contribution, f *settingsForm, hero settingsSection) {
+	t := c.Theme()
+	ui.Column(c).Key(ct.ID).AlignItems(ui.Center).Padding(24, 0).Children(func() {
+		emptyState(c, icCloud, t.Accent, hero.Title, hero.Description, func() {
+			ui.Column(c).Width(480).MaxWidthPercent(100).Gap(24).Children(func() {
+				if f.err != "" {
+					ui.Text(c, f.err).FontSize(13).TextColor(t.Danger).Selectable()
+				}
+				for i, sec := range f.page.Sections {
+					if sec.Place == "main" {
+						s.flowSection(c, pal, plugin, ct.ID, f, sec, i, false)
+					}
+				}
+				for i, sec := range f.page.Sections {
+					if sec.Place != "aside" || len(sec.Entries) == 0 {
+						continue
+					}
+					ui.Column(c).Key(i).Gap(12).Padding(0, 4).Children(func() {
+						if sec.Title != "" {
+							ui.Text(c, sec.Title).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
+						}
+						for j, e := range sec.Entries {
+							ui.Row(c).Key(j).Gap(12).AlignItems(ui.Start).Children(func() {
+								ui.Text(c, fmt.Sprint(j+1)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pal.subtle).Width(12).Shrink(0)
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									ui.Text(c, e.Title).FontSize(13).FontWeight(500)
+									if e.Text != "" {
+										ui.Text(c, e.Text).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+									}
+								})
+							})
+						}
+					})
+				}
+			})
+		})
+	})
 }
 
 // flow reports whether the page uses any of v1.1; older pages keep the
@@ -109,6 +159,12 @@ func person(c *ui.Context, pal *palette, name string, size float32) {
 func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct sidecar.Contribution, f *settingsForm, narrow bool, title string) {
 	t := c.Theme()
 	secs := f.page.Sections
+	for _, sec := range secs {
+		if sec.intro() {
+			s.introPage(c, pal, plugin, ct, f, sec)
+			return
+		}
+	}
 	var main, aside []int
 	for i, sec := range secs {
 		switch sec.Place {
@@ -197,6 +253,17 @@ func (s *Shell) flowSection(c *ui.Context, pal *palette, plugin, id string, f *s
 	case "card":
 		s.sectionCard(c, pal, plugin, id, f, sec, key, true)
 	default:
+		if sec.Title != "" && len(sec.Fields) == 0 && len(sec.Chips) == 0 && len(sec.Entries) == 0 && len(sec.Lines) == 0 && len(sec.Lanes) == 0 && !sec.Collapsible {
+			// A section with only a title and a line heads the sections
+			// under it (文件差异 over the files): a heading, not a card.
+			ui.Column(c).Key(key).Gap(2).Padding(8, 2, 0).Children(func() {
+				ui.Text(c, sec.Title).FontSize(14).FontWeight(600)
+				if sec.Description != "" {
+					ui.Text(c, sec.Description).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
+				}
+			})
+			return
+		}
 		ui.Column(c).Key(key).Children(func() {
 			settingsGroup(c, pal, "", func() { s.sectionView(c, pal, plugin, id, f, sec, narrow) })
 		})
@@ -332,14 +399,14 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 				})
 			}
 		} else if board && (len(sec.Chips) > 0 || sec.Description != "") {
-			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				if len(sec.Chips) > 0 {
-					ui.Row(c).Gap(4).Wrap().MinWidth(0).Children(func() { chips(c, pal, sec.Chips) })
-				}
-				if sec.Description != "" {
-					ui.Text(c, sec.Description).Grow(1).Basis(340).MinWidth(0).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
-				}
-			})
+			// The tags on one line, what the item is about under them from
+			// the same left edge: beside the tags it hung in mid-air.
+			if len(sec.Chips) > 0 {
+				ui.Row(c).Gap(4).Wrap().MinWidth(0).Children(func() { chips(c, pal, sec.Chips) })
+			}
+			if sec.Description != "" {
+				ui.Text(c, sec.Description).MaxWidth(680).MinWidth(0).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+			}
 		}
 		if sec.Caption != "" {
 			col := toneColor(c, pal, sec.Tone)
@@ -385,7 +452,9 @@ func (s *Shell) lanesView(c *ui.Context, pal *palette, plugin, id string, f *set
 				return
 			}
 		}
-		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Stretch).Children(func() {
+		// Each lane is as tall as its cards: an empty lane is not a gray
+		// column the height of the fullest one.
+		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Start).Children(func() {
 			for li, ln := range sec.Lanes {
 				s.laneView(c, pal, plugin, id, f, ln, li, false)
 			}
@@ -444,7 +513,8 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			}
 			badge := ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 			if board {
-				badge.Background(col.Alpha(0.11)).Padding(2, 8).Radius(radL)
+				// The dot says the lane's state; the count is a neutral number.
+				badge.Background(pal.subtle.Alpha(0.1)).Padding(2, 8).Radius(radL)
 			}
 		})
 		if len(ln.Items) == 0 {
@@ -472,10 +542,11 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 			card.Grow(1).Basis(240).MinWidth(0)
 		}
 	}
-	// A card the user has to act on keeps its tone on its edge and its
-	// ground; the others are paper, as every card on the page is.
+	// A card the user has to act on keeps its tone on its edge; its tag and
+	// its reason say the rest. Its ground stays paper, as every card on the
+	// page is, so one card in trouble does not outweigh the lane.
 	if markedTone(it.Tone) {
-		card.Border(1, laneCol.Alpha(0.4)).Background(laneCol.Alpha(0.05))
+		card.Border(1, laneCol.Alpha(0.4))
 	}
 	if it.ID != "" {
 		card.Cursor(ui.CursorPointer).Focusable().Label(it.Title)
@@ -604,6 +675,8 @@ func (s *Shell) fileButtons(c *ui.Context, pal *palette, plugin, id string, f *s
 	}
 	s.schemaButton(c, plugin, id, f, buttons[0], btnS, false)
 	if len(buttons) == 1 {
+		// Keep the ⋯ slot, so 预览 stands in one column row under row.
+		ui.Box(c).Size(30, 30).Shrink(0)
 		return
 	}
 	iconButton(c, pal, icMore, "这个文件的其它操作", false).PopoverMenuButton(func(mn *ui.Menu) {

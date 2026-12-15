@@ -292,14 +292,25 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 		cfgKey := "mcfg:" + cr.ID + "/" + model
 		cfgOpen := s.isSectionOpen(cfgKey, false)
 		ui.Column(c).Key("m:"+model).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+			// The row is the choice: a click on it makes the model the one in
+			// use, and the one in use says so with a check and a quiet mark,
+			// not a button that looks as if it could still be pressed.
+			row := ui.Row(c).Key("use:"+model).Padding(8, 16).Gap(8).AlignItems(ui.Center).Transition(fade)
+			if !current {
+				row.Cursor(ui.CursorPointer).Focusable().Label("使用 " + model).Tooltip("点击改用这个模型")
+				if row.Hovered() || row.FocusVisible() {
+					row.Background(pal.hover)
+				}
+			}
+			cfgClicked := false
+			row.Children(func() {
 				ui.Row(c).Width(14).Shrink(0).Justify(ui.Center).Children(func() {
 					if current {
 						ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
 					}
 				})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, model).FontSize(13).SingleLine().Ellipsis("…").Selectable()
+					ui.Text(c, model).FontSize(13).SingleLine().Ellipsis("…")
 					meta := tokens(m.Context)
 					if len(m.Efforts) > 0 {
 						var names []string
@@ -310,21 +321,18 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 					}
 					ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				})
-				cfgLabel := "参数"
-				if cfgOpen {
-					cfgLabel = "收起"
+				if current {
+					markTag(c, pal, t.Accent, "使用中")
 				}
-				// Fixed widths, so the two columns line up row under row
-				// whatever each button says (参数/收起, 使用/使用中).
-				if smallButton(c, btnSecondary, cfgLabel).Key("cfg:" + model).Width(modelActionW).Tooltip("这个模型的上下文与思考强度").Clicked() {
+				cfg := iconButton(c, pal, icGear, "调整上下文与思考强度", cfgOpen).Key("cfg:" + model)
+				if cfg.Clicked() {
+					cfgClicked = true
 					s.setSectionOpen(cfgKey, !cfgOpen)
 				}
-				if current {
-					selectedButton(c, "使用中").Width(modelActionW)
-				} else if button(c, btnSecondary, "使用").Width(modelActionW).Clicked() {
-					s.switchModel(cr.ID, model)
-				}
 			})
+			if !current && !cfgClicked && row.Clicked() {
+				s.switchModel(cr.ID, model)
+			}
 			if cfgOpen {
 				s.modelTuningDrawer(c, pal, cr, m)
 			}
@@ -422,9 +430,6 @@ func tokens(n int) string {
 	}
 	return fmt.Sprint(n)
 }
-
-// modelActionW is the width of each action column on a model's row.
-const modelActionW float32 = 72
 
 // addService lists the services to connect; collapsed when the user already
 // has at least one connected service (unless a form is currently open).

@@ -16,7 +16,7 @@ var gtdOptions = []struct {
 }{
 	{tasks.GTDAuto, "自动判断"},
 	{tasks.GTDNext, "下一步"},
-	{tasks.GTDWaiting, "等待中"},
+	{tasks.GTDWaiting, wordWaitOthers},
 	{tasks.GTDLater, "以后再做"},
 	{tasks.GTDDone, wordDone},
 }
@@ -34,21 +34,6 @@ func (s *Shell) gtdMenu(m *ui.Menu, v *wsView, tk *taskView) {
 			}
 		}
 	})
-}
-
-// gtdTag is the GTD category the user gave a task, as a quiet tag: a plan
-// (下一步, 以后再做) is not a state, so it carries no state's color, and 等待中
-// (waiting on others) never takes 等你's amber.
-func gtdTag(c *ui.Context, pal *palette, tk *taskView) {
-	if tk == nil || tk.meta.GTD == tasks.GTDAuto {
-		return
-	}
-	for _, opt := range gtdOptions {
-		if opt.status == tk.meta.GTD {
-			tag(c, pal, opt.label)
-			return
-		}
-	}
 }
 
 // Pinning is applied first. Approvals and failures still surface even
@@ -134,7 +119,7 @@ const (
 
 var gtdTitles = [gtdGroupCount]string{
 	gtdPinned: "置顶", gtdAttention: wordWaits, gtdError: wordFailed, gtdNext: "下一步", gtdReady: "可继续",
-	gtdRunning: wordRunning, gtdWaiting: "等待中", gtdLater: "以后再做", gtdDone: wordDone,
+	gtdRunning: wordRunning, gtdWaiting: wordWaitOthers, gtdLater: "以后再做", gtdDone: wordDone,
 }
 
 func (row sidebarSession) gtdGroup() int {
@@ -160,17 +145,17 @@ func (s *Shell) gtdSection(c *ui.Context, pal *palette, group int, rows []sideba
 		if folded {
 			arrow.Rotate(-90)
 		}
-		// Only what needs the user is colored: 等你 in its amber, 出错 in red.
-		// A plan or a state that needs nothing is a quiet head.
-		color := c.Theme().TextMuted
+		// Every head is the same quiet word; only the count of what needs
+		// the user (等你, 出错) takes its state's color, as the row's mark does.
+		count := pal.subtle
 		switch group {
 		case gtdAttention:
-			color = tagInk(c.Theme(), pal, markColor(c, pal, markWait))
+			count = tagInk(c.Theme(), pal, markColor(c, pal, markWait))
 		case gtdError:
-			color = c.Theme().Danger
+			count = c.Theme().Danger
 		}
-		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(color)
-		ui.Text(c, strconv.Itoa(len(rows))).FontSize(11.5).TextColor(pal.subtle)
+		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(c.Theme().TextMuted)
+		ui.Text(c, strconv.Itoa(len(rows))).FontSize(11.5).FontWeight(600).TextColor(count)
 	})
 	if head.Clicked() {
 		s.gtdToggled[group] = !s.gtdToggled[group]

@@ -720,7 +720,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	t := c.Theme()
 	ui.Row(c).Key("side-strip").Height(38).Shrink(0).AlignItems(ui.Stretch).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		if iconButton(c, pal, icFolder, "文件", st.treeOn).Size(26, 26).Clicked() && !st.treeOn {
+		// The strip stretches its tabs to its height; the switch is centered
+		// on the tabs' line rather than pinned to the top.
+		if iconButton(c, pal, icFolder, "文件", st.treeOn).Size(26, 26).AlignSelf(ui.Center).Margin(0, 0, 0, 4).Clicked() && !st.treeOn {
 			st.treeOn = true
 		}
 		ui.ScrollHorizontal(c).Grow(1).Shrink(1).Children(func() {

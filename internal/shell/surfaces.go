@@ -279,9 +279,14 @@ func crumbs(c *ui.Context, pal *palette, parents []string, current string) {
 	t := c.Theme()
 	for _, parent := range parents {
 		ui.Text(c, parent).FontSize(14).TextColor(t.TextMuted).SingleLine().Shrink(0)
-		ui.Text(c, "›").FontSize(14).TextColor(pal.subtle).Shrink(0)
+		crumbSep(c, pal)
 	}
 	ui.Text(c, current).FontSize(14).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+}
+
+// crumbSep is the one separator between a breadcrumb's parts.
+func crumbSep(c *ui.Context, pal *palette) {
+	ui.Text(c, "›").FontSize(14).TextColor(pal.subtle).Shrink(0)
 }
 
 func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
