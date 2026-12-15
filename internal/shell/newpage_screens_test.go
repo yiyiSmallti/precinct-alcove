@@ -39,15 +39,7 @@ func TestNewPageScreens(t *testing.T) {
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
-			if name == "task-overview" {
-				// The overview's heading 运行环境 is one of internalNames;
-				// the product still draws it, so the shot only notes it.
-				if tt.HasText("运行环境") {
-					t.Logf("%s still shows 运行环境", name)
-				}
-			} else {
-				screenWords(t, name, tt)
-			}
+			screenWords(t, name, tt)
 			for _, w := range want {
 				if !tt.HasText(w) {
 					t.Errorf("%s: missing %q in %v", name, w, tt.Texts())
@@ -94,7 +86,7 @@ func TestNewPageScreens(t *testing.T) {
 		if !tt.HasText("收起任务概览") {
 			click("显示任务概览")
 		}
-		shot("task-overview", "子代理", "会话列表 · 2")
+		shot("task-overview", "子代理", "会话列表 · 2", "在哪儿跑")
 		s.mu.Lock()
 		tk.overview.popup = false
 		s.mu.Unlock()

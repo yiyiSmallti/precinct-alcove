@@ -58,7 +58,7 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 	until(t, tt, s, func() bool { return !tk.overview.git.at.IsZero() })
 	tt.Frame()
 	timelineShot(t, tt, "overview")
-	for _, name := range []string{"输出内容", "Git 状态", "reports", "3 个文件未提交", "本任务改动", "1 个文件 +1", "运行环境", "工作目录", "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "会话列表 · 2"} {
+	for _, name := range []string{"输出内容", "Git 状态", "reports", "3 个文件未提交", "本任务改动", "1 个文件 +1", "在哪儿跑", "工作目录", "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "会话列表 · 2"} {
 		if !tt.HasText(name) {
 			t.Fatalf("missing %q in %v", name, tt.Texts())
 		}
@@ -190,7 +190,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 	}
 	until(t, tt, s, func() bool { return !tk.overview.git.at.IsZero() })
 	tt.Frame()
-	for _, want := range []string{"1 个文件未提交", "运行环境", "拉取请求 #42", "1 项检查中", "1 个运行中", "1 个文件 +2 −1", "会话列表 · 1"} {
+	for _, want := range []string{"1 个文件未提交", "在哪儿跑", "拉取请求 #42", "1 项检查中", "1 个运行中", "1 个文件 +2 −1", "会话列表 · 1"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
 		}

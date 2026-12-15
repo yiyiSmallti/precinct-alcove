@@ -201,7 +201,7 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, tk *taskView, d
 	if tk.meta.Terminal != nil {
 		executor = termsess.Title(tk.meta.Terminal.Program)
 	}
-	overviewHeading(c, pal, "运行环境", nil)
+	overviewHeading(c, pal, "在哪儿跑", nil)
 	fact := func(ic *ui.SVG, value, name, hint string) {
 		if value == "" {
 			return
