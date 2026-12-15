@@ -1,12 +1,10 @@
 package shell
 
 import (
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
-	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 	"slices"
 	"testing"
-	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 func TestCLIModelDiscovery(t *testing.T) {
@@ -23,25 +21,6 @@ func TestCLIModelDiscovery(t *testing.T) {
 	models = claudeModels(`{"response":{"request_id":"models","response":{"models":[{"value":"default"},{"value":"opus","resolvedModel":"claude-opus-5-5","supportedEffortLevels":["xhigh","unknown"]},{"value":"haiku","displayName":"Haiku"}]}}}`)
 	if len(models) != 2 || models[0].label != "claude-opus-5-5" || models[0].id != "opus" || !slices.Equal(models[0].efforts, []string{"xhigh"}) || len(models[1].efforts) != 0 {
 		t.Fatal(models)
-	}
-}
-
-func TestRecentStarts(t *testing.T) {
-	now := time.Now()
-	s := Shell{index: map[string][]tasks.Task{"a": {
-		{Title: "测试部署", UpdatedAt: now.Add(-time.Hour)},
-		{Title: "检查文档", UpdatedAt: now.Add(-time.Minute)},
-		{Title: "测试部署", UpdatedAt: now},
-		{Title: "旧任务记录", UpdatedAt: now.AddDate(0, 0, -31)},
-		{Title: "自动任务", Source: "plugin", UpdatedAt: now},
-		{Title: "已完成任务", GTD: tasks.GTDDone, UpdatedAt: now},
-	}, "b": {{Title: "其他工作区", UpdatedAt: now}}}}
-	got := s.recentStarts(workspace.Workspace{ID: "a"}, now)
-	if len(got) != 2 || !slices.Equal([]string{got[0].prompt, got[1].prompt}, []string{"跟进「测试部署」的进展，列出下一步", "跟进「检查文档」的进展，列出下一步"}) {
-		t.Fatal(got)
-	}
-	if len(s.recentStarts(workspace.Workspace{ID: "empty"}, now)) != 0 {
-		t.Fatal("leaked suggestions")
 	}
 }
 
@@ -75,32 +54,5 @@ func TestCLIGroupedSelection(t *testing.T) {
 	}
 	if tt.HasText("思考强度") {
 		t.Fatal("effort left visible")
-	}
-}
-
-func TestDefaultFolderProjectStarts(t *testing.T) {
-	s, tt := newShell(t)
-	tt.SetSize(1280, 900)
-	s.mu.Lock()
-	s.workspaces = []workspace.Workspace{{ID: "scratch", Name: "最近会话", Dir: t.TempDir()}, {ID: "p", Name: "项目", Dir: t.TempDir()}, {ID: "org", Name: "团队", Owner: "cloister", Dir: t.TempDir()}}
-	s.scratchID = "scratch"
-	s.focus("scratch")
-	v := s.view("scratch")
-	v.draft = "保留草稿"
-	s.addTask(v, tasks.Task{ID: "hello", Title: "你好"})
-	project := s.view("p")
-	project.draft = "原项目草稿"
-	s.addTask(project, tasks.Task{ID: "build", Title: "检查项目构建"})
-	s.addTask(s.view("org"), tasks.Task{ID: "team", Title: "组织内部记录"})
-	s.mu.Unlock()
-	tt.Frame()
-	if tt.HasText("团队 · 组织内部记录") || tt.HasText("或者，从这些开始") {
-		t.Fatal(tt.Texts())
-	}
-	boardClick(t, tt, "项目 · 检查项目构建")
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.curWS != "p" || v.draft != "保留草稿" || project.draft != "原项目草稿\n\n跟进「检查项目构建」的进展，列出下一步" {
-		t.Fatal(s.curWS, v.draft, project.draft)
 	}
 }

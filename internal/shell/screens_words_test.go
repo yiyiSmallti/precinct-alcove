@@ -47,7 +47,7 @@ var internalNames = []struct{ word, instead string }{
 	{"能用的", "say 可派给"},
 	{"才能开工", "say 才能开始"},
 	{"越界前先问你", "say 要动文件夹外的东西会先问你"},
-	{"点击后在原文件夹填入提示", "say 最近的任务; the chip shows what it does"},
+	{"点击后在原文件夹填入提示", "the suggestion itself names the next action"},
 	{"回车把消息排到下一轮", "say 补充要求，这一轮结束后发送"},
 	{"思考了 1 段", "say 思考了 N 次"},
 	{"改了的文件", "say 改动的文件"},

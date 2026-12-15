@@ -93,6 +93,7 @@ type Shell struct {
 	legacyState
 	sidebarState
 	commandsUI
+	homeSuggestions homeSuggestions
 	modelsUI
 	searchUI
 	effortUI
