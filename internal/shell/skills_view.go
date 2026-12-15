@@ -340,7 +340,7 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 					case sk.Scope != lastScope || (sk.Scope == app.SkillPlugin && sk.Plugin != lastPlugin):
 						title := scopeTitleOf(sk.Scope)
 						if sk.Scope == app.SkillPlugin {
-							title = "插件 · " + displayName(sk.Plugin)
+							title = "插件 · " + s.packageTitle(sk.Plugin)
 						}
 						sectionLabel(c, title)
 						lastScope, lastPlugin = sk.Scope, sk.Plugin
@@ -444,7 +444,7 @@ func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 					display(c, pal, sk.Name, 22)
 					scope := scopeTitleOf(sk.Scope)
 					if sk.Scope == app.SkillPlugin {
-						scope = "插件 · " + displayName(sk.Plugin)
+						scope = "插件 · " + s.packageTitle(sk.Plugin)
 					}
 					tag(c, pal, scope)
 					if !sk.Enabled {

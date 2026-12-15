@@ -822,7 +822,7 @@ func (s *Shell) restart(name string) {
 			s.post(func() {
 				delete(s.busy, name)
 				if err != nil {
-					s.notice = "远程重启 " + displayName(name) + " 失败：" + describe(err)
+					s.notice = "远程重启 " + s.packageTitle(name) + " 失败：" + describe(err)
 					return
 				}
 				s.refreshActiveRemote()
@@ -835,7 +835,7 @@ func (s *Shell) restart(name string) {
 		s.post(func() {
 			delete(s.busy, name)
 			if err != nil {
-				s.notice = "无法启动 " + displayName(name) + "：" + describe(err)
+				s.notice = "无法启动 " + s.packageTitle(name) + "：" + describe(err)
 			}
 		})
 	}()
@@ -954,6 +954,15 @@ func (s *Shell) SoulChanged() {
 	})
 }
 
+// knownPluginTitle is packageTitle where there is no shell at hand: a
+// first-party plugin's name in the interface, else its package name.
+func knownPluginTitle(pkg string) string {
+	if title := knownPluginNames[pkg]; title != "" {
+		return title
+	}
+	return displayName(pkg)
+}
+
 // displayName is a package name without its scope.
 func displayName(pkg string) string {
 	if i := strings.LastIndex(pkg, "/"); i >= 0 {
@@ -1061,7 +1070,7 @@ func (s *Shell) pluginNav() []navItem {
 			}
 			json.Unmarshal(c.Raw, &it)
 			if it.Title == "" {
-				it.Title = displayName(r.Name)
+				it.Title = s.packageTitle(r.Name)
 			}
 			page := pagePlugin + r.Name
 			switch {

@@ -372,7 +372,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 			if json.Unmarshal(ct.Raw, &pg) != nil || pg.Title == "" {
 				pg.Title = "设置"
 			}
-			if m.Item(displayName(owner) + " · " + pg.Title).Chosen() {
+			if m.Item(s.packageTitle(owner) + " · " + pg.Title).Chosen() {
 				s.page = pageView + owner + "#" + ct.ID
 			}
 		}
