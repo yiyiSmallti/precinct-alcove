@@ -550,7 +550,6 @@ final class Workspace {
           "查看改动",
           () -> c.diff(obj("plugin", p.optString("plugin"), "panelId", p.optString("id"))));
     }
-    if (group == 1) c.option(a.body, "运行中的执行者", c::runtimes);
     String last = "";
     int count = 0;
     for (JSONObject t : list(null)) {
@@ -583,6 +582,7 @@ final class Workspace {
       }
       item(a.body, t);
     }
+    if (group == 1) c.runtimeRows(a.body, "运行时");
   }
 
   void bot(JSONObject bot) {

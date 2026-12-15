@@ -15,7 +15,7 @@ export const android = {
   version: androidVersion,
   file: androidFile,
   size: 18600400,
-  sha256: 'a5264fdbbf1fac1e18497ca39c8b237249b214033cdec28ee62b5ca0e45ddf5b',
+  sha256: '026735a3b247001f0e43e4bbbb025a6435621efe526532594ea1c0f92f82b0f2',
   certificate: '67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f',
   url: `${RELEASES_URL}/download/${androidTag}/${androidFile}`,
   notes: `${RELEASES_URL}/tag/${androidTag}`,

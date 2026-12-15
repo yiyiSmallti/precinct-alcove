@@ -32,6 +32,15 @@ public class Interop {
   }
 
   private static void checkDemo() throws Exception {
+    Demo stop = new Demo();
+    JSONObject key = stop.call("snapshot", null).getJSONArray("runningRuntimes").getJSONObject(1);
+    stop.call("runtime.stop", Remote.obj("key", key));
+    JSONObject remaining = stop.call("snapshot", null);
+    if (remaining.getJSONArray("pendingQuestions").length() != 0
+        || remaining.getJSONArray("pendingApprovals").length() != 1
+        || remaining.getJSONArray("runningRuntimes").length() != 1)
+      throw new AssertionError("stop only selected runtime");
+
     Demo demo = new Demo();
     JSONObject snap = demo.call("snapshot", null);
     if (snap.getJSONArray("pendingQuestions").length() != 1

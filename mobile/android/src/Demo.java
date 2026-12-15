@@ -162,8 +162,8 @@ final class Demo {
           obj(
               "Kind",
               "index",
-              "WorkspaceID",
-              "sample",
+              "Cwd",
+              "/Users/demo/Projects/sample-app",
               "Busy",
               true,
               "Running",
@@ -173,8 +173,8 @@ final class Demo {
           obj(
               "Kind",
               "index",
-              "WorkspaceID",
-              "site",
+              "Cwd",
+              "/Users/demo/Projects/my-site",
               "Busy",
               true,
               "Running",

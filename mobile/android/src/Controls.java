@@ -47,11 +47,16 @@ final class Controls {
     }
     LinearLayout bar = a.row();
     a.pad(bar, 15, 7);
-    bar.addView(new Space(a), a.dp(60), 1);
+    boolean settings = title.equals("设置");
+    View start = settings ? a.pc.circle(R.drawable.ic_back, "返回", d::dismiss) : new Space(a);
+    bar.addView(start, a.dp(settings ? 44 : 64), a.dp(44));
     a.grow(bar, a.pc.center(title, 17, a.INK, true));
-    TextView done = a.button("完成", a.WHITE, a.BLUE, d::dismiss);
-    a.pc.pill(done, d::dismiss);
-    bar.addView(done, a.dp(64), a.dp(44));
+    if (settings) bar.addView(new Space(a), a.dp(44), 1);
+    else {
+      TextView done = a.button("完成", a.WHITE, a.BLUE, d::dismiss);
+      a.pc.pill(done, d::dismiss);
+      bar.addView(done, a.dp(64), a.dp(44));
+    }
     a.fill(root, bar);
     ScrollView sc = new ScrollView(a);
     a.pad(v, 18, 8);
@@ -271,7 +276,10 @@ final class Controls {
     phone.setBackground(a.shape(a.well, 40));
     hero.addView(phone);
     a.gap(hero, 8);
-    hero.addView(pc.center(a.phoneName(), 22, a.INK, true));
+    TextView phoneTitle = pc.center(a.phoneName(), 22, a.INK, true);
+    phoneTitle.setAutoSizeTextTypeUniformWithConfiguration(
+        14, 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+    hero.addView(phoneTitle, -1, a.dp(34));
     a.gap(hero, 6);
     hero.addView(pc.center("●  " + connection(), 14, a.MUTED, false));
     a.fill(v, hero);
@@ -302,22 +310,7 @@ final class Controls {
           close();
           a.addComputer();
         });
-    List<JSONObject> running = rows(a.state, "runningRuntimes");
-    if (!running.isEmpty()) {
-      pc.section(v, "正在运行  " + running.size());
-      for (JSONObject r : running) {
-        String kind = r.optString("Kind", "index");
-        pc.listRow(
-            v,
-            pc.avatar(kind, 36),
-            pc.agentName(kind),
-            a.name(r.optString("WorkspaceID")) + " · " + (r.optBoolean("Busy") ? "运行中" : "空闲"),
-            "〉",
-            "",
-            false,
-            this::runtimes);
-      }
-    }
+    runtimeRows(v, "正在运行");
     pc.section(v, "更多");
     pc.listRow(
         v,
@@ -543,36 +536,69 @@ final class Controls {
         });
   }
 
-  void runtimes() {
-    LinearLayout v = a.column();
-    for (JSONObject r : rows(a.state, "runningRuntimes")) {
-      LinearLayout c = a.card(v);
-      a.label(
-          c,
-          r.optString("Kind")
-              + " · "
-              + r.optString("ID")
-              + " · "
-              + (r.optBoolean("Busy") ? "忙碌" : "空闲"));
-      if (a.full())
-        option(
-            c,
-            "停止运行时",
-            () ->
-                confirm(
-                    "停止运行时？",
-                    "该运行时上的所有进行中任务将停止。",
-                    () ->
-                        a.write(
-                            "runtime.stop",
-                            obj("key", r),
-                            x -> {
-                              close();
-                              a.toast("运行时已停止");
-                            })));
+  // The desktop sends the working directory as part of the runtime key.
+  String runtimeProject(JSONObject runtime) {
+    String cwd = runtime.optString("Cwd");
+    String best = "";
+    String label = cwd;
+    for (JSONObject w : rows(a.state, "workspaces")) {
+      String dir = w.optString("dir");
+      if (!dir.isEmpty()
+          && (cwd.equals(dir) || cwd.startsWith(dir + "/"))
+          && dir.length() > best.length()) {
+        best = dir;
+        label = a.name(w.optString("id"));
+      }
     }
-    if (v.getChildCount() == 0) a.label(v, "没有运行中的执行者");
-    sheet("运行中的执行者", v);
+    return label;
+  }
+
+  void runtimeRows(LinearLayout box, String title) {
+    List<JSONObject> running = rows(a.state, "runningRuntimes");
+    if (running.isEmpty()) return;
+    Design pc = a.pc;
+    pc.section(box, title + "  " + running.size());
+    for (JSONObject r : running) {
+      String kind = r.optString("Kind");
+      if (kind.isEmpty()) kind = "index";
+      String agent = pc.agentName(kind), project = runtimeProject(r);
+      LinearLayout row = a.row(), info = a.column();
+      a.pad(row, 0, 8);
+      row.addView(pc.avatar(kind, 36));
+      pc.gap(row, 12);
+      info.addView(pc.line(agent, 17, a.INK, true));
+      a.gap(info, 3);
+      info.addView(
+          pc.line(project + " · " + (r.optBoolean("Busy") ? "运行中" : "空闲"), 14, a.subtle, false));
+      a.grow(row, info);
+      if (r.optBoolean("Busy")) {
+        ProgressBar busy = new ProgressBar(a, null, android.R.attr.progressBarStyleSmall);
+        busy.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(a.BLUE));
+        row.addView(busy, a.dp(15), a.dp(15));
+      }
+      if (a.full()) {
+        TextView stop =
+            a.button(
+                "停止",
+                android.graphics.Color.TRANSPARENT,
+                a.RED,
+                () ->
+                    confirm(
+                        "停止 " + agent + "？",
+                        project + " · 该运行时上的所有进行中任务将停止。",
+                        () ->
+                            a.write(
+                                "runtime.stop",
+                                obj("key", r),
+                                x -> {
+                                  close();
+                                  a.toast("运行时已停止");
+                                })));
+        stop.setContentDescription("停止 " + project + " 的 " + agent);
+        row.addView(stop);
+      }
+      a.fill(box, row);
+    }
   }
 
   void patch(String k, Object val) {
@@ -608,7 +634,7 @@ final class Controls {
             a.pc.center(rows(a.state, "runningRuntimes").size() + " 个在运行", 12, a.MUTED, true);
         count.setBackground(a.shape(a.well, 15));
         a.pad(count, 8, 4);
-        hero.addView(count);
+        hero.addView(count, -2, -2);
       }
       a.pc.section(page, "通知");
       LinearLayout box = a.card(page), line = a.row();
@@ -718,6 +744,7 @@ final class Controls {
               close();
               dirs(null);
             });
+      runtimeRows(page, "正在运行");
       if (!a.demo()) {
         a.pc.section(page, "设备与账号");
         device(a.card(page));
