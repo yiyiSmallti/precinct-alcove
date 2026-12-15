@@ -101,6 +101,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -463,6 +464,17 @@ func TestOrgChain(t *testing.T) {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "已批准") }, 20*time.Second)
 	}
 	r.step("管理员批准设备，插件收到并显示已加入", err, lineWith(pageText(page()), "已批准"))
+	if err != nil {
+		return
+	}
+
+	// An approved device can inspect its member catalog before it has
+	// any attached folder. The installed personal service must stay idle.
+	models, err := a.MemberModelCatalog(ctx)
+	if err == nil && (!slices.Contains(models, "auto") || !slices.Contains(models, "cloud/strong")) {
+		err = fmt.Errorf("unexpected member catalog: %v", models)
+	}
+	r.step("尚未关联工作区，获批成员能查看网关的默认路由和模型", err, strings.Join(models, ", "))
 	if err != nil {
 		return
 	}

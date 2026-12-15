@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,17 +100,39 @@ func (a *App) OrganizationCatalog(ctx context.Context, id string) ([]string, err
 	if e != nil {
 		return nil, e
 	}
+	ids, err := gatewayModels(ctx, env)
+	// Workspace pickers supply their own automatic choice.
+	return slices.DeleteFunc(ids, func(id string) bool { return id == "auto" }), err
+}
+
+// MemberModelCatalog previews the member's internal-class catalog via the
+// existing organization bot route. Never pass this grant to workspace tasks.
+func (a *App) MemberModelCatalog(ctx context.Context) ([]string, error) {
+	r := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{
+		Plugin: "@precinct/daily", Profile: "daily", Cwd: filepath.Join(a.Layout.Root, OrgBotDir), ModelLookup: true,
+	})
+	env := r.EnvBy[CloisterOwner]
+	if !r.Claims[CloisterOwner] || r.Failed[CloisterOwner] != nil {
+		return nil, errors.New("连廊尚未提供成员授权，请检查组织连接后刷新")
+	}
+	if envValue(env, "PRECINCT_ORG_BLOCKED") != "" || envValue(env, "PRECINCT_GATEWAY_URL") == "" || envValue(env, "PRECINCT_GATEWAY_TOKEN") == "" {
+		return nil, errors.New("无法预览模型，请检查组织网关连接和本机运行权限后刷新")
+	}
+	return gatewayModels(ctx, env)
+}
+
+func gatewayModels(ctx context.Context, env []string) ([]string, error) {
 	b, e := modelHTTP(ctx, grantBase(env)+"/models", envValue(env, "PRECINCT_GATEWAY_TOKEN"), "", nil)
 	if e != nil {
 		return nil, e
 	}
 	var list struct{ Data []struct{ ID string } }
-	if json.Unmarshal(b, &list) != nil {
+	if json.Unmarshal(b, &list) != nil || list.Data == nil {
 		return nil, errors.New("组织模型列表无效")
 	}
 	var ids []string
 	for _, m := range list.Data {
-		if m.ID != "" && m.ID != "auto" {
+		if m.ID != "" {
 			ids = append(ids, m.ID)
 		}
 	}
