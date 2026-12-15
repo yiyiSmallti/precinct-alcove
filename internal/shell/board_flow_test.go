@@ -44,8 +44,14 @@ func TestBoardFlowNewTask(t *testing.T) {
 	tt.Frame()
 	s.mu.Lock()
 	page, bot, draft := s.page, v.draftBot, v.draft
+	// A background refresh may replace the planted contact with the app's
+	// own list, which homes Mason on this device: the choice is Mason either way.
+	picked := false
+	for _, ct := range s.bots.contacts {
+		picked = picked || (ct.ID == "code" && bot == ct.Home+"/"+ct.ID)
+	}
 	s.mu.Unlock()
-	if page != pageWS+v.ws.ID || bot != "here/code" || draft != "本周进度和风险" {
+	if page != pageWS+v.ws.ID || !picked || draft != "本周进度和风险" {
 		t.Fatalf("page=%q, bot=%q, draft=%q", page, bot, draft)
 	}
 	if tt.HasText("或者，从这些开始") || tt.HasText("最近的任务") || tt.HasText("看看最近的改动有没有问题") || tt.HasText("最近的个人任务") {
