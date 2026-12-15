@@ -227,8 +227,17 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 			click("显示任务概览")
 		}
 		after, ok := tt.Find("消息")
-		if !ok || before.W != after.W || (w == 1914 || w < 1440) && before.X != after.X {
-			t.Fatalf("width %d changed composer: %v -> %v", w, before, after)
+		if w >= 1440 {
+			if !ok || before.W != after.W || w == 1914 && before.X != after.X {
+				t.Fatalf("width %d changed composer: %v -> %v", w, before, after)
+			}
+		} else {
+			// Too narrow for both at full width, the card docks beside a
+			// narrower conversation rather than covering it.
+			card, cok := tt.Find("运行环境")
+			if !ok || !cok || after.W < 360 || after.X+after.W > card.X {
+				t.Fatalf("width %d: overview covers or crushes the composer: %v, card %v", w, after, card)
+			}
 		}
 		if w >= 1440 {
 			click("显示任务概览")

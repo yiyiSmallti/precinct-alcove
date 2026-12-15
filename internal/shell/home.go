@@ -69,52 +69,66 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		s.homeMenu(c, pal, v)
 	})
 	s.sideColumn(c, pal, v, nil, func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			// The question and the box are one group, in the page's upper
-			// third, with the ways to start under them: the box used to sit
-			// at the foot of the page with the question at its head and a
-			// blank page between the two.
-			sc := ui.Scroll(c).Grow(1)
-			// The frame before's height: a scroll's child can only center
-			// itself in a height it is given.
-			center := sc.LayoutBounds().H
-			sc.Children(func() {
-				ui.Column(c).MinHeight(center).Padding(24, 32, 32).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
-						ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
-							display(c, pal, "要做什么？", 28)
-							where := "在「" + name + "」里"
-							who := "Alcove 会"
-							if ct, ok := s.draftBot(v); ok {
-								who = "「" + ct.Name + "」会"
-							}
-							openingBody(c, "描述一个任务，"+who+where+"完成，越界前先问你。").MaxWidth(600).TextAlign(ui.Center)
-							s.waitingHere(c, pal, v)
-						})
-						s.homeLayerCompactCard(c, pal, v)
-						if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal && !strings.HasPrefix(v.draftRuntime, draftTerminal) {
-							s.credentialHint(c, pal)
+		docked := v.overview && !s.sideShown(v)
+		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			s.homeBody(c, pal, v, name, as, qs)
+			if docked {
+				ui.Column(c).Width(projectOverviewWidth).Shrink(0).Padding(12, 16, 24, 8).Children(func() {
+					s.projectOverviewCard(c, pal, v)
+				})
+			}
+		})
+	})
+}
+
+// homeBody is the home page's question, box and ways to start, centered in
+// the room the docked overview leaves.
+func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as []*approval, qs []*question) {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		// The question and the box are one group, in the page's upper
+		// third, with the ways to start under them: the box used to sit
+		// at the foot of the page with the question at its head and a
+		// blank page between the two.
+		sc := ui.Scroll(c).Grow(1)
+		// The frame before's height: a scroll's child can only center
+		// itself in a height it is given.
+		center := sc.LayoutBounds().H
+		sc.Children(func() {
+			ui.Column(c).MinHeight(center).Padding(24, 32, 32).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
+					ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
+						display(c, pal, "要做什么？", 28)
+						where := "在「" + name + "」里"
+						who := "Alcove 会"
+						if ct, ok := s.draftBot(v); ok {
+							who = "「" + ct.Name + "」会"
 						}
-						if v.err != "" {
-							s.errorCard(c, pal, "err:new:"+v.ws.ID, failureOf(v.err), nil)
-						}
-						for _, a := range as {
-							s.approvalCard(c, pal, v, a)
-						}
-						for _, q := range qs {
-							s.questionCard(c, pal, v, q)
-						}
-						s.layerFirstOpenHint(c, v)
-						s.sessionNotice(c, v)
-						s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
-							if ct, ok := s.draftBot(v); ok {
-								s.handToBot(v, ct, text)
-								return
-							}
-							s.sendComposer(v, nil, text)
-						}, nil)
-						s.homeStarts(c, pal, v)
+						openingBody(c, "描述一个任务，"+who+where+"完成，越界前先问你。").MaxWidth(600).TextAlign(ui.Center)
+						s.waitingHere(c, pal, v)
 					})
+					s.homeLayerCompactCard(c, pal, v)
+					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal && !strings.HasPrefix(v.draftRuntime, draftTerminal) {
+						s.credentialHint(c, pal)
+					}
+					if v.err != "" {
+						s.errorCard(c, pal, "err:new:"+v.ws.ID, failureOf(v.err), nil)
+					}
+					for _, a := range as {
+						s.approvalCard(c, pal, v, a)
+					}
+					for _, q := range qs {
+						s.questionCard(c, pal, v, q)
+					}
+					s.layerFirstOpenHint(c, v)
+					s.sessionNotice(c, v)
+					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
+						if ct, ok := s.draftBot(v); ok {
+							s.handToBot(v, ct, text)
+							return
+						}
+						s.sendComposer(v, nil, text)
+					}, nil)
+					s.homeStarts(c, pal, v)
 				})
 			})
 		})

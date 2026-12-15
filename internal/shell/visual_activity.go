@@ -189,23 +189,44 @@ func (s *Shell) projectActivity(v *wsView, now time.Time) projectActivity {
 	return a
 }
 
+// projectOverview is the header's 项目概览: it docks the overview beside the
+// home page (projectOverviewCard) rather than opening it over the question
+// and the box.
 func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
 	b := smallButton(c, btnGhost, "项目概览")
-	open := ui.Local(b, v.ws.ID, func() bool { return false })
+	if v.overview {
+		b.Background(pal.selected)
+	}
 	if b.Clicked() {
-		*open = !*open
+		v.overview = !v.overview
+		if v.overview && s.sideShown(v) {
+			was := s.browsing(v)
+			s.sideOf(v).hide()
+			s.sideChanged(v, was)
+		}
 	}
-	if !*open {
-		return
-	}
-	ui.PopoverBase(c, b, open, func(panel ui.Element) {
-		w, h := c.Size()
-		filter := ui.Local(panel, "filter", func() string { return "" })
-		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(min(384, w-32)))
+}
+
+// projectOverviewWidth is the docked overview's column.
+const projectOverviewWidth float32 = 384
+
+// projectOverviewCard is the overview docked at the right of the home page:
+// where the project's sessions stand and when they moved.
+func (s *Shell) projectOverviewCard(c *ui.Context, pal *palette, v *wsView) {
+	open := &v.overview
+	_, h := c.Size()
+	card := cardBox(c, pal, cardFloat).Key("project-overview").Shrink(1).MinHeight(0)
+	filter := ui.Local(card, "filter", func() string { return "" })
+	card.Children(func() {
 		ui.Column(c).Padding(16).Gap(8).Children(func() {
 			now := s.nowT()
 			a := s.projectActivity(v, now)
-			ui.Text(c, fmt.Sprintf("会话分布 · %d", len(v.tasks))).FontSize(14).FontWeight(600)
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, fmt.Sprintf("会话分布 · %d", len(v.tasks))).FontSize(14).FontWeight(600).Grow(1)
+				if iconButton(c, pal, icClose, "收起项目概览", false).Clicked() {
+					*open = false
+				}
+			})
 			if len(v.tasks) == 0 {
 				ui.Text(c, "这个项目还没有会话").TextColor(pal.subtle)
 				return

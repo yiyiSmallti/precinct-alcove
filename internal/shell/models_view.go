@@ -1286,47 +1286,41 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 			}
 		})
 	})
-	rule()
-
-	stops := effortStops(m.model)
-	cur := indexOf(stops, s.runEffort(m.cur.ID, m.model))
-	ui.Column(c).Padding(2, 8, 4).Gap(4).Children(func() {
-		if len(m.model.Efforts) == 0 {
-			panelHeading(c, pal, "思考强度")
-			ui.Text(c, "这个模型不能调思考强度，按服务商默认运行。").FontSize(12).TextColor(pal.subtle)
-			return
-		}
-		s.effortSlider(c, pal, stops, cur, func(effort string) {
-			s.setEffortFor(m.cur.ID, m.model.ID, effort)
+	// The effort only for a model that takes one, and the context as one
+	// row: the panel is the list of models first, short enough to open
+	// below the chip, away from the page's heading.
+	if len(m.model.Efforts) > 0 {
+		rule()
+		stops := effortStops(m.model)
+		cur := indexOf(stops, s.runEffort(m.cur.ID, m.model))
+		ui.Column(c).Padding(2, 8, 4).Gap(4).Children(func() {
+			s.effortSlider(c, pal, stops, cur, func(effort string) {
+				s.setEffortFor(m.cur.ID, m.model.ID, effort)
+			})
 		})
-	})
+	}
 
 	if m.showCtx {
 		rule()
-		ui.Column(c).Padding(2, 8, 4).Gap(8).Children(func() {
+		ui.Row(c).Padding(2, 8).Gap(4).AlignItems(ui.Center).Children(func() {
 			cp := s.settings.Compaction
-			panelHeading(c, pal, "上下文")
-			ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
-				ui.Text(c, tokens(m.used)+" /").FontSize(12).TextColor(t.TextMuted)
-				// The size itself is a menu of the sizes the model takes.
-				sizes, cur := app.ContextSizes(m.cur, m.model)
-				menuChip(c, pal, tokens(m.limit), "上下文大小").PopoverMenuButton(func(mn *ui.Menu) {
-					for _, n := range sizes {
-						if mn.Item(sizeName(m.model, n)).Radio(n == cur).Chosen() && n != cur {
-							s.setContext(m.cur.ID, m.model.ID, n)
-						}
-					}
-				})
-			})
-			contextBar(c, pal, m.used, m.limit, cp)
 			note := fmt.Sprintf("用到 %d%% 时自动压缩，较早的内容会被总结。", threshold(cp))
 			if cp.Off {
 				note = "自动压缩已关闭，上下文用满时任务会失败。"
 			}
-			if m.used == 0 {
-				note = "发出消息后显示这个任务占用了多少。" + note
+			ui.Text(c, "上下文").FontSize(12.5).TextColor(t.TextMuted).Grow(1).Tooltip(note)
+			if m.used > 0 {
+				ui.Text(c, tokens(m.used)+" /").FontSize(12).TextColor(t.TextMuted)
 			}
-			ui.Text(c, note).FontSize(11.5).TextColor(pal.subtle)
+			// The size itself is a menu of the sizes the model takes.
+			sizes, cur := app.ContextSizes(m.cur, m.model)
+			menuChip(c, pal, tokens(m.limit), "上下文大小").PopoverMenuButton(func(mn *ui.Menu) {
+				for _, n := range sizes {
+					if mn.Item(sizeName(m.model, n)).Radio(n == cur).Chosen() && n != cur {
+						s.setContext(m.cur.ID, m.model.ID, n)
+					}
+				}
+			})
 		})
 	}
 	rule()

@@ -150,6 +150,8 @@ type wsView struct {
 	// draftBot is the bot a new task goes to ("home/id"); "" is Index,
 	// who runs it here on draftRuntime.
 	draftBot string
+	// overview is the project's overview docked beside its home page.
+	overview bool
 	handing  bool // a card for draftBot is being made
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.

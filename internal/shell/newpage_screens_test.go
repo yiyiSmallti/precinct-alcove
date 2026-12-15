@@ -241,8 +241,7 @@ func TestNewPageScreens(t *testing.T) {
 		tt.Frame()
 		click("项目概览")
 		shot("project-overview", "近 7 天 · 按会话最后更新日")
-		tt.Key(0, ui.KeyEscape)
-		tt.Frame()
+		click("收起项目概览")
 
 		// 看板: a card with Mason, a request waiting, one task previewed and
 		// the 新建 menu open on who to hand a new task to.
