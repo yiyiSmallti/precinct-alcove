@@ -152,3 +152,50 @@ func (s *Shell) planActions(c *ui.Context, v *wsView, tk *taskView) {
 		}
 	})
 }
+
+// roundDivider opens each round of 目标模式 or Loop 模式: a rule with the
+// round and how it went, a failed round in the danger color. rest is the
+// transcript after the round's message.
+func roundDivider(c *ui.Context, pal *palette, e *events.Entry, rest []*events.Entry) {
+	t := c.Theme()
+	result, ink := "", pal.subtle
+	for _, x := range rest {
+		if x.Kind == events.User {
+			break
+		}
+		switch {
+		case x.Kind == events.Notice && stoppedByUser(x):
+			result, ink = "已停止", pal.subtle
+		case x.Kind == events.Notice:
+			result, ink = "出错", t.Danger
+		case x.Kind == events.Assistant && !x.Streaming:
+			switch _, m := workMarker(x.Text); m {
+			case "【目标达成】":
+				result, ink = "目标达成", pal.done
+			case "【需要协助】":
+				result, ink = "需要你协助", pal.waiting
+			case "【继续推进】":
+				result, ink = "继续推进", pal.subtle
+			case "【正常】":
+				result, ink = "正常", pal.done
+			case "【异常】":
+				result, ink = "异常", t.Danger
+			}
+		}
+	}
+	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4)
+	if e.WorkRound > 1 {
+		row.Tooltip(e.Text)
+	}
+	row.Children(func() {
+		ui.Box(c).Height(1).Grow(1).Background(pal.hairline)
+		ui.Text(c, fmt.Sprintf("第 %d 轮", e.WorkRound)).FontSize(12).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+		if result != "" {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(radS).Background(ink)
+				ui.Text(c, result).FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
+			})
+		}
+		ui.Box(c).Height(1).Grow(1).Background(pal.hairline)
+	})
+}

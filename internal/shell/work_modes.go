@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,11 +73,35 @@ type workRun struct {
 
 const goalNote = "\n\n【目标模式】在当前权限内推进上述目标，结合已有进展，避免重复已完成的操作。先验证结果，再说明证据和剩余工作。最后单独一行写【目标达成】、【需要协助】或【继续推进】。仅在仍有具体可执行的下一步时写【继续推进】。需要用户决定、受阻或没有新进展时写【需要协助】。"
 
-func (r *workRun) prompt() string {
-	if r.mode == workGoal {
-		return r.text + goalNote
+// loopNote asks each round of a Loop to say how it went, so a failed round
+// stands out in the transcript; it never stops the Loop.
+const loopNote = "\n\n【循环执行】最后单独一行写【正常】或【异常】。结果失败、报错或需要用户关注时写【异常】。"
+
+func (r *workRun) note() string {
+	switch r.mode {
+	case workGoal:
+		return goalNote
+	case workLoop:
+		return loopNote
 	}
-	return r.text
+	return ""
+}
+
+func (r *workRun) prompt() string { return r.text + r.note() }
+
+// workMarkers are the lines a round's reply ends on for Alcove, not for the
+// user: the round's divider says what they mean.
+var workMarkers = []string{"【目标达成】", "【需要协助】", "【继续推进】", "【正常】", "【异常】"}
+
+// workMarker splits a reply into its text and the marker its last line is
+// ("" without one).
+func workMarker(reply string) (text, marker string) {
+	t := strings.TrimRight(reply, " \n")
+	last := strings.TrimSpace(t[strings.LastIndexByte(t, '\n')+1:])
+	if !slices.Contains(workMarkers, last) {
+		return reply, ""
+	}
+	return strings.TrimRight(t[:len(t)-len(last)], " \n"), last
 }
 
 // A new user message from any other source supersedes automatic work.
@@ -99,9 +124,7 @@ func (t *taskView) observeWork(entries []*events.Entry) {
 		}
 		r.received = true
 		e.WorkRound, e.WorkMode = r.round, r.mode
-		if r.mode == workGoal {
-			e.Text = strings.TrimSuffix(e.Text, goalNote)
-		}
+		e.Text = strings.TrimSuffix(e.Text, r.note())
 	}
 }
 
