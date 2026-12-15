@@ -344,10 +344,10 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	panel := shot("task-panel")
 	err = nil
-	if !tt.HasText("终端会话 · Claude Code") || !tt.HasText("空闲") {
+	if !tt.HasText("慢一点：跑命令再改文件") || !tt.HasText("Claude Code") || !tt.HasText("空闲") {
 		err = fmt.Errorf("task panel lacks the terminal row: %v", tt.Texts())
 	}
-	r.step("9", "任务面板：这一行标「终端会话 · Claude Code」和状态「空闲」", err, panel)
+	r.step("9", "任务面板：这一行在执行者列标「Claude Code」，状态「空闲」", err, panel)
 	must(tt.Click("筛选 终端会话"))
 	filtered := shot("task-panel-filter")
 	must(tt.Click(ctk.meta.Title))
