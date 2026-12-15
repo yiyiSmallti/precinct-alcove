@@ -231,9 +231,16 @@ func diffLine(c *ui.Context, pal *palette, col *diffColors, d diffDraw, i int, o
 		}
 	}
 	r.Children(func() {
-		diffNum(c, pal, l.Old, oldW)
-		diffNum(c, pal, l.New, newW)
-		ui.Text(c, sign).FontSize(diffFont).Font(pal.mono).TextColor(tone).Width(diffSignW).
+		// The margin is three fixed columns, the old number, the new and
+		// the sign, ruled off from the words: a removed line's number
+		// stands in the first, an added one's in the second, and every
+		// sign in the third, whatever the line.
+		ui.Row(c).Height(diffRowH).Shrink(0).AlignItems(ui.Center).Padding(0, 8, 0, 0).
+			BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
+			diffNum(c, pal, l.Old, oldW)
+			diffNum(c, pal, l.New, newW)
+		})
+		ui.Text(c, sign).FontSize(diffFont).Font(pal.mono).TextColor(tone).Width(diffSignW + 4).
 			TextAlign(ui.Center).Shrink(0)
 		switch {
 		case len(l.Spans) > 0:

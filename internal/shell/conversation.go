@@ -178,7 +178,10 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			tk.scroll.Y = math.MaxFloat32
 		}
 		scrollFading(c, pal, &tk.scroll, func() {
-			ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
+			// The foot is the column's gap: at the end, the card pinned under
+			// the conversation (an approval, the composer) follows the last
+			// block at the same distance as any block follows another.
+			ui.Column(c).Padding(28, 32, 16).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 					if len(sess.Entries) == 0 && !running {
 						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
