@@ -929,30 +929,31 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
 	t := c.Theme()
 	if tk != nil {
+		// The same chip in every state of the task, with the words a new
+		// task's has (交给 …): one whose hand-over is blocked now is the
+		// same chip, dimmed, with no menu to open.
 		kind := tk.meta.RuntimeKind()
-		name := s.runtimeTitle(kind)
-		if s.switchBlocked(tk) != "" {
-			// Fixed at launch: the words alone, no picker to open.
-			ui.Row(c).Key("rt-locked").Gap(4).AlignItems(ui.Center).Shrink(0).
-				Tooltip("会话创建后固定使用该运行时").Children(func() {
-				s.executorMark(c, kind, 16)
-				if fit.executor {
-					ui.Text(c, name).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
-				}
-			})
-			return
-		}
-		chip := composerChip(c, pal, "rt-locked", "运行时", false).Tooltip("会话创建后固定使用该运行时；点这里可以切换给别的 Agent 接着做")
-		chip.Shrink(0)
+		who := "交给 " + s.runtimeTitle(kind)
+		blocked := s.switchBlocked(tk)
+		chip := composerChip(c, pal, "rt-locked", "运行时", false).Shrink(0)
 		chip.Children(func() {
 			s.executorMark(c, kind, 16)
 			if fit.executor {
-				ui.Text(c, name).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
+				ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 			}
 			if fit.chevron {
-				ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+				ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 			}
 		})
+		if blocked != "" {
+			tip := "任务开始后固定交给它"
+			if blocked != "-" {
+				tip = blocked
+			}
+			chip.Opacity(0.5).Cursor(ui.CursorDefault).Tooltip(tip)
+			return
+		}
+		chip.Tooltip("任务开始后固定交给它；点这里可以切换给别的 Agent 接着做")
 		chip.PopoverMenuButton(func(mn *ui.Menu) { s.switchMenu(mn, v, tk) })
 		return
 	}

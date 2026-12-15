@@ -30,6 +30,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/vault"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -74,7 +75,8 @@ type Config struct {
 	// ConfirmTask asks the user whether a plugin may run a task in one of
 	// their own workspaces (task.start) and returns the workspace they
 	// picked; false when they declined or ctx ended. nil declines all.
-	ConfirmTask func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool)
+	ConfirmTask  func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool)
+	ConfirmVault vault.Confirm // local desktop only, nil disables the tool
 	// PluginsChanged is called after plugins were installed or updated
 	// without the plugin page's own buttons (a market, a preinstall).
 	PluginsChanged func()
@@ -288,6 +290,7 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
+	Vault        *vault.Store
 	alerts       taskAlerts
 	deviceRelays sync.Map // channel -> context.CancelFunc
 	Layout       paths.Layout
@@ -412,6 +415,7 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
+	a.Vault = vault.New(filepath.Join(l.Root, "vault.bin"))
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
 	a.Sandboxes = a.newSandboxes()
 	if err := a.migrateModel(); err != nil {
@@ -612,6 +616,9 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	if a.Vault != nil {
+		a.Vault.Lock()
+	}
 	a.deviceRelays.Range(func(_, v any) bool { v.(context.CancelFunc)(); return true })
 	ctx := context.Background()
 	terms, _ := a.Terminals.(*HostTerminals)
@@ -1317,7 +1324,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if dir != "" {
 		mcpDir = dir
 	}
-	mcpConfig, err := a.pluginMCPConfig(prof, mcpDir, rc.readOnly)
+	mcpConfig, err := a.runtimeMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool)
 	if err != nil {
 		return nil, err
 	}

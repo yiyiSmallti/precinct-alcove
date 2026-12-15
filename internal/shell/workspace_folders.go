@@ -50,7 +50,7 @@ func (s *Shell) workspaceFoldersDialog(c *ui.Context, pal *palette) {
 							continue
 						}
 						ui.Row(c).Key("directory:"+w.ID).AlignItems(ui.Center).Gap(8).Padding(4, 0).Children(func() {
-							ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
+							ui.Icon(c, s.wsIcon(w)).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 								ui.Text(c, s.wsName(w)).FontSize(13).FontWeight(500)
 								ui.Text(c, w.Dir).FontSize(12).TextColor(t.TextMuted).Selectable()

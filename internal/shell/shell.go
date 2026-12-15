@@ -111,6 +111,7 @@ type Shell struct {
 
 	skills skillsState
 	mcp    mcpState
+	vault  *vaultForm
 
 	// clock is the window's time: nil for the wall clock (a test sets one).
 	clock    func() time.Time
@@ -185,6 +186,7 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
+	vaultAsk *vaultAsk
 	// hostScreen is the screen of a session the resident host runs, once
 	// shown; hostScreenOn shows it in place of an agent's conversation
 	// (always for a shell), as the host's dialogs need (ExitPlanMode).
@@ -699,6 +701,20 @@ func (s *Shell) view(id string) *wsView {
 		s.addIndexed(v)
 	}
 	return v
+}
+
+// wsIcon is a workspace's one mark, the same in the sidebar, page headers,
+// pickers and lists: a house for 默认文件夹 (the tasks outside any project),
+// a cloud for an organization's project (it syncs with the organization),
+// a folder for the user's own.
+func (s *Shell) wsIcon(w workspace.Workspace) *ui.SVG {
+	switch {
+	case w.ID != "" && w.ID == s.scratchID:
+		return icHome
+	case w.OwnerName() != workspace.Personal:
+		return icCloud
+	}
+	return icFolder
 }
 
 // wsName is a workspace's name as the window says it: the one holding the

@@ -199,9 +199,8 @@ type panelBuiltinRow struct {
 // it, the latest progress of the row chosen, with a box to add to it.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	rows := s.taskRows()
-	other := markBoardPending(rows, s.inboxEntries())
-	hasRows := len(rows) > 0 || len(other) > 0 || s.taskFiltersActive()
+	rows := s.boardRows()
+	hasRows := len(rows) > 0 || s.taskFiltersActive()
 	var submitted bool
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
@@ -237,9 +236,6 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			s.botFilterMenu(c, pal)
 		}
 	})
-	if s.taskFiltersActive() {
-		other = nil
-	}
 	visible := s.filterTaskRows(rows)
 	if submitted && strings.TrimSpace(s.boardSearch) != "" && len(visible) == 1 {
 		if r := visible[0]; r.open != nil {
@@ -255,7 +251,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		listW -= previewW
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, other, listW) })
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
 		if preview {
 			ui.Column(c).Key("task-preview").Width(previewW).Shrink(0).MinHeight(0).Background(pal.content).
 				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })

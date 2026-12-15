@@ -146,7 +146,7 @@ func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
 		})
 	}
 	if a.agents > 0 {
-		ui.Text(c, fmt.Sprintf("%d 个子代理 · 内部执行 %d 步", a.agents, a.childSteps)).FontSize(12).TextColor(pal.subtle)
+		ui.Text(c, fmt.Sprintf("%d 个子代理，另外做了 %d 步", a.agents, a.childSteps)).FontSize(12).TextColor(pal.subtle)
 	}
 	return true
 }
@@ -156,13 +156,6 @@ func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
 type projectActivity struct {
 	states [groupDone + 1]int
 	days   [7]int
-}
-
-// projectState is the task's state in the one vocabulary, the word its
-// group on the board carries.
-func (s *Shell) projectState(v *wsView, tk *taskView) int {
-	st := s.sidebarSession(v, tk).status
-	return groupOf(st.mark, st.word)
 }
 
 // parts are the states the bar draws, in the board's order, each in its
@@ -175,11 +168,23 @@ func (a projectActivity) parts(c *ui.Context, pal *palette) []activityPart {
 	return parts
 }
 
+// projectRows are the board's rows of the project: the overview counts what
+// 看板 lists for it, with the board's own count (countRows).
+func (s *Shell) projectRows(v *wsView) []taskRow {
+	var out []taskRow
+	for _, r := range s.boardRows() {
+		if r.ws == v.ws.ID {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func (s *Shell) projectActivity(v *wsView, now time.Time) projectActivity {
-	var a projectActivity
-	for _, tk := range v.tasks {
-		a.states[s.projectState(v, tk)]++
-		d := tk.meta.UpdatedAt.In(now.Location())
+	rows := s.projectRows(v)
+	a := projectActivity{states: countRows(rows).group}
+	for _, r := range rows {
+		d := r.updated.In(now.Location())
 		for i := range a.days {
 			if day := now.AddDate(0, 0, i-6); day.Year() == d.Year() && day.YearDay() == d.YearDay() {
 				a.days[i]++
@@ -206,6 +211,14 @@ func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
 			s.sideOf(v).hide()
 			s.sideChanged(v, was)
 		}
+		// As the task overview: docked, folding the sidebar for its room if
+		// need be, over the page only where even that is too narrow.
+		if v.overview && !s.projectOverviewDocked(c, v) {
+			s.makeRoom(c, projectOverviewNeed)
+		}
+		if !v.overview {
+			s.giveRoom()
+		}
 	}
 	if v.overview && !s.projectOverviewDocked(c, v) {
 		ui.PopoverBase(c, b, &v.overview, func(panel ui.Element) {
@@ -221,8 +234,12 @@ const projectOverviewWidth float32 = 384
 // projectOverviewDocked reports whether the overview stands beside the home
 // page: only when the box keeps its full column beside it.
 func (s *Shell) projectOverviewDocked(c *ui.Context, v *wsView) bool {
-	return v.overview && !s.sideShown(v) && s.sheetW(c) >= colW+2*cardGutter+projectOverviewWidth
+	return v.overview && !s.sideShown(v) && s.sheetW(c) >= projectOverviewNeed
 }
+
+// projectOverviewNeed is the sheet the docked overview and the home page's
+// full column take.
+const projectOverviewNeed = colW + 2*cardGutter + projectOverviewWidth
 
 // projectOverviewCard is the overview docked at the right of the home page.
 func (s *Shell) projectOverviewCard(c *ui.Context, pal *palette, v *wsView) {
@@ -240,16 +257,18 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 	{
 		ui.Column(c).Padding(16).Gap(8).Children(func() {
 			now := s.nowT()
+			rows := s.projectRows(v)
 			a := s.projectActivity(v, now)
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				// The count is this project's tasks only; 看板 counts every
 				// project's, so the title names whose these are.
-				pageTitle(c, fmt.Sprintf("任务分布 · %s %d 个", s.wsName(v.ws), len(v.tasks))).Grow(1)
+				pageTitle(c, fmt.Sprintf("任务分布 · %s %d 个", s.wsName(v.ws), len(rows))).Grow(1)
 				if iconButton(c, pal, icClose, "收起项目概览", false).Clicked() {
 					*open = false
+					s.giveRoom()
 				}
 			})
-			if len(v.tasks) == 0 {
+			if len(rows) == 0 {
 				ui.Text(c, "这个项目还没有任务").TextColor(pal.subtle)
 				return
 			}
@@ -305,19 +324,24 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 				})
 				ui.Scroll(c).MaxHeight(min(220, h-420)).Children(func() {
 					count := 0
-					for _, tk := range ordered(v) {
-						if tk.meta.UpdatedAt.In(now.Location()).Format(time.DateOnly) != *filter && taskGroups[s.projectState(v, tk)].title != *filter {
+					for _, r := range rows {
+						if r.updated.In(now.Location()).Format(time.DateOnly) != *filter && taskGroups[r.group].title != *filter {
 							continue
 						}
 						count++
-						title := taskTitle(tk)
-						if overviewRow(c, pal, "activity:"+tk.meta.ID, "打开任务 "+title, false, func() {
+						r := r
+						if overviewRow(c, pal, "activity:"+r.key, "打开任务 "+r.title, false, func() {
 							ui.Icon(c, icChat).Size(14, 14).TextColor(pal.subtle)
-							overviewLine(c, title)
+							overviewLine(c, r.title)
 							ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle)
 						}) {
 							*open = false
-							s.openTask(v, tk.meta.ID)
+							switch {
+							case r.loose:
+								s.openPending(r.firstPending)
+							case r.open != nil:
+								r.open()
+							}
 						}
 					}
 					if count == 0 {

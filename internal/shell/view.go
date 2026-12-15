@@ -22,7 +22,11 @@ func (s *Shell) View(c *ui.Context) {
 	pal.reply = s.sharedReply
 	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
-	s.shortcuts(c)
+	if s.vault == nil {
+		s.shortcuts(c)
+	} else {
+		s.vault.visible = false
+	}
 	s.slipTarget = s.firstSlip()
 	root := ui.Box(c).Fill()
 	if !pal.vibrant {
@@ -35,6 +39,10 @@ func (s *Shell) View(c *ui.Context) {
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
 		s.teamFolderDialog(c, pal)
+		// A different conversation must never inherit an unfinished password field.
+		if f := s.vault; f != nil && !f.visible {
+			s.closeVault(false)
+		}
 	})
 }
 
@@ -188,7 +196,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 				}
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icFolder).Size(14, 14).TextColor(t.TextMuted)
+						ui.Icon(c, icHome).Size(14, 14).TextColor(t.TextMuted)
 						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
 					})
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

@@ -232,6 +232,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						"重新安装 "+s.legacyEnvName()+" 后可以接着做", 1, false, func(string) {}, nil)
 					return
 				}
+				s.vaultCard(c, pal, v, tk)
 				s.layerSlips(c, pal, v, tk)
 				if !inline {
 					s.waitCards(c, pal, v, as, qs)
@@ -250,10 +251,10 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				if sess.Running() && !tk.stopping {
 					onStop = func() { s.stop(v, tk) }
 				}
+				// One family of words in the box across a task's states:
+				// 追问 at rest (stopped or done alike), 补充要求 while a turn
+				// runs (composerRunning).
 				placeholder := "追问，或输入 / 看命令"
-				if tk.meta.RuntimeKind() == "dsh" {
-					placeholder = "追问…"
-				}
 				if running && !held {
 					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "补充要求，这一轮结束后发送", 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
@@ -526,6 +527,10 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 }
 
 func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func()) {
+	if f := s.vault; f != nil && f.input == input && f.ws == v.ws.ID && s.canVault(v, tk) {
+		s.vaultComposer(c, pal, f, stop)
+		return
+	}
 	disabled, unavailable := false, false
 	if _, toBot := s.draftBot(v); tk == nil && !toBot {
 		kind := s.settings.RuntimeFor("")
@@ -1979,7 +1984,7 @@ func liveCodeBox(c *ui.Context, pal *palette, text string) {
 // a result that does not say one still says the command failed.
 func exitWord(result string) string {
 	if code, ok := exitStatus(result); ok {
-		return "退出码 " + code
+		return "命令失败（代码 " + code + "）"
 	}
 	return "这条命令失败了"
 }
@@ -2266,6 +2271,10 @@ func toolVerb(name string) string {
 		return "查看目录"
 	case "grep", "search":
 		return "搜索"
+	case "alcove_vault_request":
+		return "请求凭证"
+	case "alcove_vault_get":
+		return "申请使用凭证"
 	case "fetch", "webfetch", "web_fetch":
 		return "访问网页"
 	case "browser_open":
@@ -2297,6 +2306,12 @@ func toolVerb(name string) string {
 // done and its result says so ({"result":{"clicked":"[e3] link \"关于\""}}).
 func entrySummary(e events.Entry) string {
 	switch strings.ToLower(e.ToolName) {
+	case "alcove_vault_request", "alcove_vault_get":
+		var a struct{ Name string }
+		if json.Unmarshal([]byte(e.Args), &a) == nil {
+			return oneLine(a.Name)
+		}
+		return ""
 	case "subagent":
 		return agentTitle(e)
 	case "browser_click", "browser_type":

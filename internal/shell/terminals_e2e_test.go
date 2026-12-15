@@ -245,8 +245,8 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	//
 	// The menu is walked by the keys. A click lands on the center of the
 	// box an item reports, and on Linux those boxes are not where the rows
-	// are drawn (#265: the click on 新会话 landed on the 交给 Mason row
-	// above it, read off 01-sidebar-plus-menu.png), so End goes to 新会话,
+	// are drawn (#265: the click on 新终端 landed on the 交给 Mason row
+	// above it, read off 01-sidebar-plus-menu.png), so End goes to 新终端,
 	// the last item, and Right opens its submenu. Its items name the
 	// program and 会话, so a bot of the same name in 交给 is a different
 	// row.
@@ -268,7 +268,7 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	}
 	at := slices.Index(sessions, sessionItem(termsess.Claude))
 	if at < 0 {
-		t.Fatalf("no Claude Code in 新会话: %v, on screen %v", sessions, tt.Texts())
+		t.Fatalf("no Claude Code in 新终端: %v, on screen %v", sessions, tt.Texts())
 	}
 	// Right put the highlight on the submenu's first item, so Down skips
 	// the ones before Claude Code and Enter takes it.
@@ -286,7 +286,7 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	if err == nil && ctk.meta.Terminal.Program != termsess.Claude {
 		err = fmt.Errorf("started %q, want a Claude Code session", ctk.meta.Terminal.Program)
 	}
-	r.step("1", "看板「新建 › 新会话 › Claude Code 会话」开会话，SessionStart hook 到达，默认对话视图", err, menu, sub, shot("claude-opened"))
+	r.step("1", "看板「新建 › 新终端 › Claude Code 会话」开会话，SessionStart hook 到达，默认对话视图", err, menu, sub, shot("claude-opened"))
 	stop(err)
 
 	send("慢一点：跑命令再改文件")
@@ -344,10 +344,10 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	panel := shot("task-panel")
 	err = nil
-	if !tt.HasText("终端会话 · Claude Code") || !tt.HasText("空闲") {
+	if !tt.HasText("慢一点：跑命令再改文件") || !tt.HasText("Claude Code") || !tt.HasText("空闲") {
 		err = fmt.Errorf("task panel lacks the terminal row: %v", tt.Texts())
 	}
-	r.step("9", "任务面板：这一行标「终端会话 · Claude Code」和状态「空闲」", err, panel)
+	r.step("9", "任务面板：这一行在执行者列标「Claude Code」，状态「空闲」", err, panel)
 	must(tt.Click("筛选 终端会话"))
 	filtered := shot("task-panel-filter")
 	must(tt.Click(ctk.meta.Title))

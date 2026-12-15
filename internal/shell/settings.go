@@ -197,7 +197,7 @@ func settingsTabIcon(tab int) *ui.SVG {
 	case tabAgents:
 		return icAgent
 	case tabModel:
-		return icCloud
+		return icModel
 	case tabDevices:
 		return icPanel
 	case tabLook:
@@ -272,29 +272,33 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			})
 		})
 		prefRow(c, pal, "主题色", "", func() {
-			// The row is what the picker hangs under: its right edge is the
-			// page's, so the panel opens inside the page instead of running
-			// into the window's edge.
-			row := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0)
-			row.Children(func() {
-				cur := institutionHex(ap)
-				for i, in := range institutions {
-					d := derive(in.hex)
-					col := d.light
-					if t.Dark {
-						col = d.dark
-					}
-					if swatch(c, pal, "accent-"+in.hex, in.name, col, cur == in.hex) {
-						// 石青 is the default, stored as "".
-						ap.Accent = in.hex
-						if i == 0 {
-							ap.Accent = ""
+			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+				row := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap()
+				row.Children(func() {
+					cur := institutionHex(ap)
+					for i, in := range institutions {
+						d := derive(in.hex)
+						col := d.light
+						if t.Dark {
+							col = d.dark
 						}
-						s.setAppearance(ap)
+						if swatch(c, pal, "accent-"+in.hex, in.name, col, cur == in.hex) {
+							// 石青 is the default, stored as "".
+							ap.Accent = in.hex
+							if i == 0 {
+								ap.Accent = ""
+							}
+							s.setAppearance(ap)
+						}
 					}
+					ui.Box(c).Size(1, 18).Background(pal.hairline).Margin(0, 2)
+					s.customAccent(c, pal, ap)
+				})
+				if s.prefs.picking {
+					ui.Column(c).Key("accent-picker").Width(232).MaxWidthPercent(100).Padding(8).Radius(radL).Border(1, pal.hairline).Transition(fade).Children(func() {
+						s.accentPicker(c, pal)
+					})
 				}
-				ui.Box(c).Size(1, 18).Background(pal.hairline).Margin(0, 2)
-				s.customAccent(c, pal, ap)
 			})
 		})
 	})
@@ -576,15 +580,9 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 		// The bar starts where the color in hand is, and the field says it.
 		s.prefs.hue, s.prefs.hex = hueOf(s.prefs.custom), hexOf(s.prefs.custom)
 	}
-	// The panel stands beside the 自定义 chip, centered on its row: below
-	// it, it would cover the next section's title. It covers neither the
-	// 主题色 label nor the swatches, and stays inside the page.
-	ui.PopoverBase(c, ring, &s.prefs.picking, func(panel ui.Element) {
-		t := c.Theme()
-		floatSurface(c, pal, panel.AttachTo(ring, ui.AnchorRight, ui.AnchorLeft).
-			Margin(0, 0, 0, t.Space(2)).Width(232).Padding(8))
-		s.accentPicker(c, pal)
-	})
+	// The picker opens in the card, under the swatches (主题色's row),
+	// not over the page: as a popover it covered the card's edge or the
+	// next section's title wherever it stood.
 	if !s.prefs.picking && s.prefs.picked {
 		s.prefs.picked = false
 		s.saveSettings(s.settings)

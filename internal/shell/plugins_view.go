@@ -549,6 +549,9 @@ func (s *Shell) pluginRestart(c *ui.Context, r host.Installed, st sidecar.Status
 // pluginUninstall is the one destructive action a plugin has, in 朱砂, and
 // it asks once more in its own words before it acts.
 func (s *Shell) pluginUninstall(c *ui.Context, r host.Installed, level btnLevel) {
+	if r.Name == marketPlugin {
+		return // see pluginDanger
+	}
 	busy := s.busy[r.Name]
 	if s.confirm == r.Name {
 		if smallButton(c, btnSecondary, "不卸载").Clicked() {
@@ -617,7 +620,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		}
 		s.pluginRestart(c, r, st, known)
 	})
-	columnPage(c, 720, func() {
+	columnPage(c, pal, 720, func() {
 		// What the plugin is for comes first: its name and state, one line on
 		// what it does, the pages it brings and what it may do. Its settings
 		// wait below, or on the pages themselves.
@@ -743,7 +746,13 @@ func pageTakesInput(p settingsPage) bool {
 
 // pluginDanger is the foot of a plugin's page: the one destructive thing it
 // offers, kept apart from everything else, in 朱砂, asking once more.
+//
+// The plugin market has none: every other install comes through it, and
+// a page offering to remove it would offer to take that away.
 func (s *Shell) pluginDanger(c *ui.Context, pal *palette, r host.Installed) {
+	if r.Name == marketPlugin {
+		return
+	}
 	t := c.Theme()
 	ui.Column(c).Key("danger").Padding(16, 0, 0).Children(func() {
 		settingsGroup(c, pal, "卸载", func() {
@@ -853,14 +862,14 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 	// A page of its own reads at the plugin's measure, centered on the
 	// sheet; a page the plugin asks to be wide keeps the whole width.
 	if f.page.Layout == "wide" {
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(24, 28, 36).Gap(16).FillWidth().MaxWidth(wideW).Children(func() {
+		fadingPage(c, pal, func() {
+			ui.Column(c).Padding(28, 28, 64).Gap(16).FillWidth().MaxWidth(wideW).Children(func() {
 				s.settingsPageView(c, pal, name, *ct, false, false)
 			})
 		})
 		return
 	}
-	columnPage(c, 760, func() {
+	columnPage(c, pal, 760, func() {
 		s.settingsPageView(c, pal, name, *ct, false, false)
 	})
 }
@@ -1578,8 +1587,8 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		s.pageLinkBar(c, pal, name, s.pageLinks(name), "", "插件设置")
 	})
 	intro := s.inboxIntro(name)
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(28, 32, 32).AlignItems(ui.Center).Children(func() {
+	fadingPage(c, pal, func() {
+		ui.Column(c).Padding(28, 32, 64).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 				for _, ct := range s.contributions(name, "card") {
 					s.cardView(c, pal, name, s.contribCard(name, ct), "c:"+ct.ID)
@@ -1659,7 +1668,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 						func() { s.speakerMark(c, name, 16) })
 				}
 			}
-			messageBox(c, pal, &ch.input, "plugin:"+name, "给"+s.pluginTitle(name)+"发消息…", 1, false, func(text string) {
+			messageBox(c, pal, &ch.input, "plugin:"+name, "发给 "+s.pluginTitle(name)+"…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
 			}, nil, lead, trail)
 		})

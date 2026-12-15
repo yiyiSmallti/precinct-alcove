@@ -61,6 +61,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		if iconButton(c, pal, icSidebar, label, shown).Clicked() {
 			s.sidebarOff = shown
 			s.sidebarOn = !shown
+			s.roomTaken = false
 		}
 		if iconButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
 			s.openPalette()
@@ -328,10 +329,10 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 			org = append(org, w.ID)
 			continue
 		}
-		s.wsGroup(c, pal, w.ID, w.Name, icFolder)
+		s.wsGroup(c, pal, w.ID, w.Name, s.wsIcon(w))
 	}
 	if s.scratchID != "" && s.scope != scopeOrg {
-		s.wsGroup(c, pal, s.scratchID, scratchName, icChat)
+		s.wsGroup(c, pal, s.scratchID, scratchName, icHome)
 	}
 	if len(org) > 0 && s.scope == scopeAll {
 		ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
@@ -340,7 +341,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	}
 	for _, id := range org {
 		if v := s.view(id); v != nil {
-			s.wsGroup(c, pal, v.ws.ID, v.ws.Name, icCloud)
+			s.wsGroup(c, pal, v.ws.ID, v.ws.Name, s.wsIcon(v.ws))
 		}
 	}
 }
@@ -592,11 +593,13 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	}
 }
 
-// indexState is what Index is doing, in a few words under her name.
+// indexState is what Index is doing, in a few words under her name: one
+// shape for every state, the state's word and then what it means for you.
+// The count of what waits is 看板's badge, not said a second time here.
 func indexState(running, waiting int) string {
 	switch {
 	case waiting > 0:
-		return "有事情等你"
+		return "等你 · 在看板里处理"
 	case running > 0:
 		return fmt.Sprintf("在忙 · %d 个任务", running)
 	}
@@ -707,7 +710,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	}
 	// A heading says what the row of pictures is, the same word 新 bot uses.
 	ui.Row(c).Key("bots:head").Height(22).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "bot").FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
+		ui.Text(c, "Bot").FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
 	})
 	// One row, whatever the number of bots: the row of pictures scrolls
 	// aside, so 新 bot stays on the line instead of wrapping under it alone.
@@ -749,13 +752,19 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 			// 新 bot is not one of the pictures: the gap sets it apart from
 			// the scrollable row.
 			ui.Box(c).Width(4).Shrink(0)
-			b := ui.Row(c).Key("bots:new").Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-				Cursor(ui.CursorPointer).Focusable().Label("新 bot").Tooltip("新 bot").BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline)
-			if b.Hovered() {
-				b.Background(pal.hover)
-			}
+			b := ui.Column(c).Key("bots:new").Width(botTileW).Gap(2).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Focusable().Label("新 Bot").Tooltip("新 Bot")
+			hover := b.Hovered()
 			b.Children(func() {
-				ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
+				disc := ui.Row(c).Size(botRingW, botRingW).Radius(botRingW/2).AlignItems(ui.Center).Justify(ui.Center).
+					BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline)
+				if hover {
+					disc.Background(pal.hover)
+				}
+				disc.Children(func() {
+					ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
+				})
+				ui.Text(c, "新 Bot").FontSize(10.5).TextColor(pal.subtle).SingleLine()
 			})
 			if b.Clicked() {
 				s.newBot()
@@ -764,8 +773,13 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	})
 }
 
-// botTileW is the side of a bot's square in the sidebar's row.
-const botTileW float32 = 36
+// botTileW is the width of a bot in the sidebar's row: its picture in its
+// ring, its name under it.
+const botTileW float32 = 40
+
+// botRingW is the side of the ring round a bot's picture: the picture plus
+// room for the ring that marks the bot whose page is open.
+const botRingW float32 = 34
 
 // indexWork counts Index's own work: the tasks she runs that are at work,
 // and those waiting on the user.
@@ -796,26 +810,36 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		tip += "\n" + line
 	}
 	sel := s.page == page
-	r := ui.Row(c).Key(page).Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Transition(fade).Shrink(0)
-	switch {
-	case sel:
-		// The bot whose page is in front is ringed, in the tile's own
-		// width: a picture that grew into a pill would push the rest of the
-		// row, 新 bot with it, about as the page changes.
-		r.BorderWidth(2).BorderColor(t.Accent.Alpha(0.45))
-	case r.Hovered():
-		r.Background(pal.hover)
-	}
+	r := ui.Column(c).Key(page).Width(botTileW).Gap(2).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Shrink(0)
+	hover := r.Hovered()
 	if ct.Status == "offline" || ct.Status == "disabled" {
 		r.Opacity(0.5)
 	}
 	r.Children(func() {
-		s.botFace(c, ct, 26)
-		if n := len(waiting); n > 0 {
-			ui.Row(c).Absolute().Top(-2).Right(-2).Children(func() {
-				countTag(c, pal.waiting, n)
-			})
+		// The bot whose page is in front is ringed round its picture, the
+		// ring inside the tile's own width: nothing in the row moves as the
+		// page changes.
+		ring := ui.Row(c).Size(botRingW, botRingW).Radius(botRingW / 2).AlignItems(ui.Center).Justify(ui.Center).Transition(fade)
+		switch {
+		case sel:
+			ring.Border(2, t.Accent)
+		case hover:
+			ring.Background(pal.hover)
+		}
+		ring.Children(func() {
+			s.botFace(c, ct, 26)
+			if n := len(waiting); n > 0 {
+				ui.Row(c).Absolute().Top(-4).Right(-6).Children(func() {
+					countTag(c, pal.waiting, n)
+				})
+			}
+		})
+		name := ui.Text(c, ct.Name).FontSize(10.5).SingleLine().Ellipsis("…").MaxWidth(botTileW)
+		if sel {
+			name.TextColor(t.Text).FontWeight(600)
+		} else {
+			name.TextColor(pal.subtle)
 		}
 	})
 	if sel && s.bots.stripShown != page {
@@ -934,6 +958,8 @@ type sidebarState struct {
 	scope         sidebarScope
 	sidebarOff    bool            // the sidebar is folded away, the rail staying
 	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
+	roomTaken     bool            // an overview folded the sidebar for its room (makeRoom)
+	roomWas       [2]bool         // sidebarOff and sidebarOn before it did
 	wsFolded      map[string]bool // workspaces whose tasks the sidebar folds away
 	wsShowAll     map[string]bool // workspaces listing all their tasks, past sideTasksShown
 	renamingWS    string          // workspace of the task being renamed inline

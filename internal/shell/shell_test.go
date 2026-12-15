@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -61,7 +63,17 @@ func newShell(t *testing.T) (*Shell, *ui.Tester) {
 	if err := os.WriteFile(index, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	a, err := app.New(app.Config{DataDir: t.TempDir(), AlcoveVersion: "0.1.0", IndexBin: index, Secrets: &memSecrets{m: map[string][]byte{}}})
+	// The window's computer has a person's name, as a Mac's does (「小林的Mac
+	// mini」), not whatever the machine running the tests is called: the
+	// screens show it in the sidebar's foot and on every bot.
+	data := t.TempDir()
+	raw := make([]byte, 16)
+	rand.Read(raw)
+	id, _ := json.Marshal(map[string]any{"id": hex.EncodeToString(raw), "createdAt": time.Now().UTC(), "device": "小林的Mac mini"})
+	if err := os.WriteFile(filepath.Join(data, "identity.json"), id, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.New(app.Config{DataDir: data, AlcoveVersion: "0.1.0", IndexBin: index, Secrets: &memSecrets{m: map[string][]byte{}}})
 	if err != nil {
 		t.Fatal(err)
 	}

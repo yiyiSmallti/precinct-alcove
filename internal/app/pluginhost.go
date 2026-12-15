@@ -156,10 +156,13 @@ func (c *pluginChannel) close() {
 
 // env is the channel's pair for plugin's MCP servers in workspace wsID.
 func (c *pluginChannel) env(plugin, wsID string) []string {
+	return c.ownerEnv(mcpOwner(plugin, wsID))
+}
+
+func (c *pluginChannel) ownerEnv(owner string) []string {
 	if !c.started {
 		return nil
 	}
-	owner := mcpOwner(plugin, wsID)
 	c.mu.Lock()
 	tok := c.tokens[owner]
 	if tok == "" {
@@ -195,6 +198,9 @@ func (c *pluginChannel) Notify(*hostipc.Attachment, string, json.RawMessage) {
 }
 
 func (c *pluginChannel) Request(ctx context.Context, att *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
+	if ws, ok := strings.CutPrefix(att.Target, vaultOwner); ok {
+		return c.a.vaultCall(ctx, ws, method, params)
+	}
 	plugin, wsID, _ := splitMCPOwner(att.Target)
 	switch method {
 	case "pane.open", "file.open", "file.preview", "pins.sync":
@@ -362,6 +368,10 @@ type mcpConfigServer struct {
 // are none). The path depends only on the content, so an unchanged set
 // keeps a running runtime.
 func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
+	return a.runtimeMCPConfig(prof, cwd, readOnly, false)
+}
+
+func (a *App) runtimeMCPConfig(prof, cwd string, readOnly, interactiveIndex bool) (string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
 		return "", err
@@ -387,6 +397,9 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 		return "", nil
 	}
 	servers := map[string]mcpConfigServer{}
+	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" && a.cfg.ConfirmVault != nil && a.cfg.Node != "" && a.pluginChan.started {
+		servers["alcove-vault"] = a.vaultServer(wsID)
+	}
 	for _, rec := range recs {
 		if !pluginEnabled(rec, kind) || len(rec.MCP) == 0 {
 			continue

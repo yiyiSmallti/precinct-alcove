@@ -134,8 +134,8 @@ func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqI
 		extra = s.waitingLabels(v, tk.meta.ID)
 	}
 	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(4).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
-		ui.Icon(c, icFolder).Size(13, 13).TextColor(t.TextMuted)
-		ui.Text(c, v.ws.Name+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+		ui.Icon(c, s.wsIcon(v.ws)).Size(13, 13).TextColor(t.TextMuted)
+		ui.Text(c, s.wsName(v.ws)+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
 		if tk != nil && smallButton(c, btnGhost, "打开任务").Clicked() {
 			s.openTask(v, tk.meta.ID)
 		}
@@ -195,7 +195,7 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 	}
 	row.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icCloud).Size(12, 12).TextColor(th.TextMuted)
+			ui.Icon(c, icPuzzle).Size(12, 12).TextColor(th.TextMuted)
 			src := "来自 " + s.pluginTitle(task.Plugin)
 			if v := s.views[task.WorkspaceID]; v != nil {
 				src += " · " + v.ws.Name

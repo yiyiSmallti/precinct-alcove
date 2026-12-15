@@ -41,6 +41,7 @@ func TestProjectScreens(t *testing.T) {
 				tt.SetScale(2)
 				tt.SetSize(1280, height)
 				tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+				screenBots(t, s, tt)
 				s.Register("@precinct/cloister", sidecar.Contribution{ID: "cloister-projects", Type: "settings_page", Raw: json.RawMessage(data)})
 				s.mu.Lock()
 				s.plugins = []host.Installed{{Name: "@precinct/cloister", Version: "0.1.0", Title: "组织", Sidecar: "bin/cloister", Capabilities: []string{"settings_page"}}}
@@ -49,7 +50,7 @@ func TestProjectScreens(t *testing.T) {
 				// The sidebar keeps the user's own projects while an
 				// organization's page is in front: the screen shows both.
 				s.workspaces = append(s.workspaces,
-					workspace.Workspace{ID: "w1", Name: "季度报表", Dir: os.TempDir(), Profile: "ws-w1"},
+					workspace.Workspace{ID: "w1", Name: "季度报表", Dir: os.TempDir(), Profile: "ws-w1", Owner: "@precinct/cloister"},
 					workspace.Workspace{ID: "w2", Name: "precinct-alcove", Dir: os.TempDir(), Profile: "ws-w2"},
 				)
 				s.view("w1")

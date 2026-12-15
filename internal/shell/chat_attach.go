@@ -60,6 +60,9 @@ func (s *Shell) addToMessage(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				s.pickAttachments(input)
 			}
 		}
+		if s.canVault(v, tk) && mn.Item("保险库…").Chosen() {
+			s.openVault(v, input)
+		}
 		visualMenu(mn, input)
 		if newTask {
 			mn.Separator()
