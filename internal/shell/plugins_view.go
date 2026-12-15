@@ -1127,15 +1127,17 @@ func (s *Shell) marketSourceGroup(c *ui.Context, pal *palette, plugin, id string
 	})
 }
 
-// sectionCard is a card section: a small card with its icon, title,
-// caption and a few lines of description, its buttons at the foot.
+// sectionCard is a card section: a small card as tall as what it says, its
+// icon, title and caption on one line with its action at the end, and its
+// description in one line under them. The page has one filled button: the
+// first card's main action takes it, the rest stand as secondary.
 func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int, narrow bool) {
 	t := c.Theme()
 	card := cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12)
 	if !narrow {
 		// Cards fill the row they are on: a wide page holds more of them,
 		// a narrow one fewer, and none leaves a gap at the end.
-		card.Grow(1).Basis(216).MaxWidth(360).MinHeight(150)
+		card.Grow(1).Basis(216).MaxWidth(360)
 	}
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1160,27 +1162,20 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 				}
 				ui.Text(c, title).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…")
 				if caption != "" {
-					ui.Text(c, caption).FontSize(11).TextColor(pal.subtle)
+					ui.Text(c, caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+				}
+			})
+			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
+				for _, fd := range sec.Fields {
+					if fd.Type == "button" && f.values[fd.ID] != nil {
+						s.schemaButton(c, plugin, id, f, fd, btnS, true)
+					}
 				}
 			})
 		})
 		if sec.Description != "" {
-			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).MaxLines(3).Ellipsis("…")
+			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(sec.Description)
 		}
-		ui.Spacer(c)
-		ui.Row(c).Gap(8).Wrap().Children(func() {
-			for _, fd := range sec.Fields {
-				if fd.Type != "button" || f.values[fd.ID] == nil {
-					continue
-				}
-				// A card has one main action of its own (安装, 更新): it fills
-				// here, as the page's would in a form.
-				main := f.mainUsed
-				f.mainUsed = false
-				s.schemaButton(c, plugin, id, f, fd, btnM, true)
-				f.mainUsed = main
-			}
-		})
 	})
 }
 
@@ -1224,8 +1219,10 @@ func (s *Shell) rowCheck(c *ui.Context, pal *palette, plugin, id string, f *sett
 	}
 }
 
-// rowDanger is what takes a row away (删除): it waits in the row's ⋯ instead
-// of standing in every row in red. The second press, in the row, is the red
+var icTrash = icon(`<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>`)
+
+// rowDanger is what takes a row away (删除): a quiet icon at the row's end
+// instead of a word standing in every row in red. The second press, in the row, is the red
 // one; and the row goes back if asked before the undo notice ends.
 func (s *Shell) rowDanger(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, danger []settingsField) {
 	if len(danger) == 0 {
@@ -1244,6 +1241,14 @@ func (s *Shell) rowDanger(c *ui.Context, pal *palette, plugin, id string, f *set
 		}
 		if smallButton(c, btnDanger, "确认"+aimed.Label).Clicked() {
 			s.removeRow(plugin, id, f, sec, *aimed)
+		}
+		return
+	}
+	// One way to take the row away is a bin at the row's end, in the
+	// quiet ink of icons until the second press; several wait in a ⋯.
+	if len(danger) == 1 {
+		if iconButton(c, pal, icTrash, danger[0].Label, false).Clicked() {
+			f.confirm = danger[0].ID
 		}
 		return
 	}
@@ -1299,14 +1304,15 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 	}
 	header := func() {
 		// A row says its own state in its words, not only in an icon: late
-		// is danger and says so in the date; done is struck through and
+		// is danger and says so in the date, the title kept in the ink of
+		// the others; done is struck through and
 		// quiet, so an open item and a finished one do not weigh the same.
 		titleInk, dateInk := t.Text, t.TextMuted
 		switch sec.Status {
 		case "overdue":
-			titleInk, dateInk = dangerInk(t), dangerInk(t)
+			dateInk = dangerInk(t)
 		case "done":
-			titleInk, dateInk = t.TextMuted, pal.subtle
+			titleInk, dateInk = pal.subtle, pal.subtle
 		}
 		if sec.Title != "" {
 			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
@@ -1323,7 +1329,9 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 				}
 				title.TextColor(titleInk)
 				if sec.Status == "done" {
-					title.Strikethrough().DecorationColor(pal.subtle)
+					// The line in the muted ink over the faint title, so it
+					// reads as crossed out and not as part of the glyphs.
+					title.Strikethrough().DecorationColor(t.TextMuted).DecorationThickness(1.5)
 				}
 				chips(c, pal, sec.Chips)
 			})
@@ -1437,7 +1445,9 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		// A section titled after its one field (项目名称) says the word in
 		// its title already: the field keeps it for a screen reader, not on
 		// the screen.
-		titled := len(inputs) == 1 && inputs[0].Label == sec.Title
+		// So does one that names what its one field adds (添加待办 over
+		// 待办): the field and its button fill the line under the title.
+		titled := len(inputs) == 1 && (inputs[0].Label == sec.Title || inline && inputs[0].Label != "" && strings.Contains(sec.Title, inputs[0].Label))
 		for _, fd := range inputs {
 			var trailing func()
 			if inline && fd.ID == lone.ID {

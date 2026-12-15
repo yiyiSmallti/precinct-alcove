@@ -131,6 +131,28 @@ func (s *Shell) planActions(c *ui.Context, v *wsView, tk *taskView) {
 // transcript after the round's message.
 func roundDivider(c *ui.Context, pal *palette, e *events.Entry, rest []*events.Entry) {
 	t := c.Theme()
+	result, ink := roundResult(c, pal, rest)
+	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4)
+	if e.WorkRound > 1 {
+		row.Tooltip(e.Text)
+	}
+	row.Children(func() {
+		ui.Box(c).Height(1).Grow(1).Background(pal.hairline)
+		ui.Text(c, fmt.Sprintf("第 %d 轮", e.WorkRound)).FontSize(12).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+		if result != "" {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(radS).Background(ink)
+				ui.Text(c, result).FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
+			})
+		}
+		ui.Box(c).Height(1).Grow(1).Background(pal.hairline)
+	})
+}
+
+// roundResult is how a round went, from the transcript after its message:
+// "" while it has no outcome yet.
+func roundResult(c *ui.Context, pal *palette, rest []*events.Entry) (string, ui.Color) {
+	t := c.Theme()
 	result, ink := "", pal.subtle
 	for _, x := range rest {
 		if x.Kind == events.User {
@@ -156,19 +178,5 @@ func roundDivider(c *ui.Context, pal *palette, e *events.Entry, rest []*events.E
 			}
 		}
 	}
-	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4)
-	if e.WorkRound > 1 {
-		row.Tooltip(e.Text)
-	}
-	row.Children(func() {
-		ui.Box(c).Height(1).Grow(1).Background(pal.hairline)
-		ui.Text(c, fmt.Sprintf("第 %d 轮", e.WorkRound)).FontSize(12).FontWeight(600).TextColor(t.TextMuted).SingleLine()
-		if result != "" {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(radS).Background(ink)
-				ui.Text(c, result).FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
-			})
-		}
-		ui.Box(c).Height(1).Grow(1).Background(pal.hairline)
-	})
+	return result, ink
 }

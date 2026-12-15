@@ -485,8 +485,10 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 		hand = pal.running
 	}
 	ui.Column(c).Key("browser-panel").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
-		// The address field keeps the panel's right inset clear.
-		r := ui.Row(c).Height(52).Shrink(0).Padding(0, 16, 0, 8).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		// One compact bar, as the other panels' toolbars: the three ways
+		// through history close together, the address taking the rest, and
+		// the way out to the system's browser at the end.
+		r := ui.Row(c).Height(44).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
 		}
@@ -496,7 +498,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				page = tab.view.Page()
 			}
 			nav := func(ic *ui.SVG, label string, ok bool, fn func(*mygo.Page)) {
-				b := iconButton(c, pal, ic, label, false)
+				b := iconButton(c, pal, ic, label, false).Size(28, 28)
 				if !ok {
 					b.Opacity(0.4)
 				}
@@ -520,7 +522,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				if address == "" {
 					address = v.previewing
 				}
-				ui.Row(c).Key("browser-opening").Height(btnM.h).Grow(1).MinWidth(0).Padding(0, 8).
+				ui.Row(c).Key("browser-opening").Height(btnM.h).Grow(1).MinWidth(0).Margin(0, 4, 0, 4).Padding(0, 8).
 					AlignItems(ui.Center).Radius(radM).Border(1, pal.hairline).Background(pal.code).Children(func() {
 					if address == "" {
 						ui.Text(c, "输入网址或搜索").FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).Label("网址")
@@ -529,7 +531,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 					ui.Text(c, address).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).Label("网址")
 				})
 			} else {
-				in := textField(c, pal, &tab.address, btnM, true).Placeholder("输入网址或搜索").Grow(1).MinWidth(0).Label("网址")
+				in := textField(c, pal, &tab.address, btnM, true).Placeholder("输入网址或搜索").Grow(1).MinWidth(0).Margin(0, 4, 0, 4).Label("网址")
 				if in.Submitted() && strings.TrimSpace(tab.address) != "" {
 					v.cancelPendingPreview()
 					u := typedURL(tab.address)
@@ -537,6 +539,11 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 					go page.LoadURL(u)
 				}
 			}
+			external := ""
+			if page != nil {
+				external = page.URL()
+			}
+			nav(icOpen, "在系统浏览器中打开", strings.HasPrefix(external, "http"), func(*mygo.Page) { openURL(external) })
 			switch {
 			case tab != nil && tab.held:
 				if smallButton(c, btnSecondary, "交还给 Agent").Tooltip("让 Agent 继续使用浏览器").Clicked() {

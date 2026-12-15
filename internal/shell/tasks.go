@@ -745,7 +745,7 @@ func (s *Shell) renameTask(v *wsView, tk *taskView, title string) {
 	s.syncIndexMeta(v.ws.ID, tk.meta)
 	if s.App != nil {
 		wsID, id := v.ws.ID, tk.meta.ID
-		go func() { _ = s.App.Tasks.Rename(wsID, id, title) }()
+		s.saves.background(wsID+"\x00"+id+"\x00title", s.saves.next(), func() { _ = s.App.Tasks.Rename(wsID, id, title) })
 	}
 }
 

@@ -141,7 +141,7 @@ func (s *Shell) taskRows() []taskRow {
 		m := panelTaskMark(t.State)
 		out = append(out, taskRow{
 			key: "p:" + t.Plugin + "/" + t.ID, id: t.ID, title: t.Title, botName: s.pluginTitle(plugin), face: face,
-			ws: t.WorkspaceID, wsName: workspaceName(t.WorkspaceID), panel: &t,
+			ws: t.WorkspaceID, wsName: workspaceName(t.WorkspaceID), panel: &t, updated: t.UpdatedAt,
 			mark: m, state: panelStateWord(t.State), group: groupOf(m, panelStateWord(t.State)), body: t.Detail,
 		})
 	}
@@ -343,8 +343,31 @@ func (s *Shell) botFilterMenu(c *ui.Context, pal *palette) {
 // Start in the named workspace. Only an explicit choice in the menu
 // changes the assignee of an existing draft.
 func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView) {
+	t := c.Theme()
 	name := s.wsName(v.ws)
-	ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).MaxWidth(200).TextColor(c.Theme().TextMuted).Tooltip(shortDir(v.ws.Dir))
+	// Where 新任务 starts it, as a control that says so: the project's name
+	// and a chevron, the projects of the sidebar's scope in its menu.
+	scope := ui.Row(c).Key("board-scope").Height(btnM.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
+		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("新任务建在哪个项目").Tooltip(shortDir(v.ws.Dir)).
+		Shrink(1).MinWidth(0).MaxWidth(200).Transition(fade)
+	if scope.Hovered() {
+		scope.Background(pal.hover)
+	}
+	scope.Children(func() {
+		ui.Icon(c, icFolder).Size(13, 13).TextColor(pal.subtle).Shrink(0)
+		ui.Text(c, name).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+	})
+	scope.PopoverMenuButton(func(m *ui.Menu) {
+		for _, w := range s.workspaces {
+			if !s.scope.includes(w) {
+				continue
+			}
+			if m.Item(s.wsName(w)).Radio(w.ID == v.ws.ID).Chosen() {
+				s.curWS = w.ID
+			}
+		}
+	})
 	if button(c, btnPrimary, "新任务").Tooltip(withKey("在「"+name+"」里新建任务", "N")).Clicked() {
 		s.newTask(v.ws.ID)
 	}
@@ -477,6 +500,15 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 	}
 	filtering := s.taskFiltersActive()
 	counts := countRows(rows)
+	// A column that says the same on every row says nothing: the executor
+	// shows only when the rows have more than one between them.
+	executors := false
+	for _, r := range rows {
+		if r.term || r.botKey() != rows[0].botKey() {
+			executors = true
+			break
+		}
+	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(4, 0, 32).Children(func() {
 			for gi, g := range taskGroups {
@@ -517,7 +549,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 				}
 				for _, r := range rows {
 					if r.group == gi {
-						s.taskRowView(c, pal, r, width)
+						s.taskRowView(c, pal, r, width, executors)
 					}
 				}
 			}
@@ -540,7 +572,7 @@ const (
 // taskRowView is one row on the list's columns. A click anywhere on the row
 // selects it for the preview (a request with no task opens in 待处理); ↗
 // opens the task.
-func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float32) {
+func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float32, executors bool) {
 	t := c.Theme()
 	if r.tk != nil && s.renameOnBoard && s.renamingWS == r.v.ws.ID && s.renamingID == r.id {
 		ui.Row(c).Key("rename:"+r.key).Height(40).Padding(0, 16).AlignItems(ui.Center).Children(func() {
@@ -612,7 +644,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 				}
 			}
 		})
-		if width >= 560 {
+		if width >= 560 && executors {
 			ui.Row(c).Width(colExecutor).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
 				if r.term {
 					// A terminal session has no executor: it says which
@@ -632,11 +664,14 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 		}
 		if width >= 400 {
 			// One rule down the column (when): today's time, else the date.
-			// A row whose source gave no time leaves its cell empty.
+			// A row whose source gave no time says so with a dash, so the
+			// column has no holes.
 			ui.Row(c).Width(colTime).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+				at := "—"
 				if !r.updated.IsZero() {
-					ui.Text(c, when(r.updated)).FontSize(11).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
+					at = when(r.updated)
 				}
+				ui.Text(c, at).FontSize(11).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
 			})
 		}
 		// The row's buttons keep their width when hidden, so the columns do
@@ -735,17 +770,26 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			s.taskSel = ""
 		}
 	})
-	ui.Column(c).Shrink(0).Padding(0, 16, 12).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Text(c, r.title).FontSize(15).FontWeight(600).MaxLines(2).Ellipsis("…").Tooltip(r.title)
-		if r.tokens > 0 {
-			ui.Text(c, "上下文 "+tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle)
-		}
-	})
+	// In the order they came: what was said, then what waits on the user
+	// now. A title taken from the first message is that message: the list's
+	// selected row names the task, and the preview says it once, in the
+	// message's own bubble.
+	lines := s.previewLines(r)
+	titled := len(lines) > 0 && lines[0].user && strings.HasPrefix(strings.TrimSpace(lines[0].text), strings.TrimSuffix(r.title, "…"))
+	if !titled || r.tokens > 0 {
+		ui.Column(c).Shrink(0).Padding(0, 16, 12).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			if !titled {
+				ui.Text(c, r.title).FontSize(15).FontWeight(600).MaxLines(2).Ellipsis("…").Tooltip(r.title)
+			}
+			if r.tokens > 0 {
+				ui.Text(c, "上下文 "+tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle)
+			}
+		})
+	} else {
+		ui.Box(c).Height(1).Shrink(0).Background(pal.hairline)
+	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(12, 16, 24).Gap(12).Children(func() {
-			// In the order they came: what was said, then what waits on
-			// the user now.
-			lines := s.previewLines(r)
 			if len(lines) == 0 && r.panel == nil && !s.previewHasPending(r) {
 				ui.Text(c, "还没有内容。").FontSize(12.5).TextColor(pal.subtle)
 			}

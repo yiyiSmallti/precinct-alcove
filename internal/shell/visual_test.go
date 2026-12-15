@@ -46,7 +46,7 @@ func TestVisualConversation(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 	timelineShot(t, tt, "figures")
-	for _, label := range []string{"每周访问量", "第一周", "流程图", "通过", "发布", "预览 HTML", "本轮执行 · 1 步"} {
+	for _, label := range []string{"每周访问量", "第一周", "流程图", "通过", "发布", "预览 HTML", "完成 1/1 步"} {
 		if !tt.HasText(label) {
 			t.Errorf("missing %q: %v", label, tt.Texts())
 		}

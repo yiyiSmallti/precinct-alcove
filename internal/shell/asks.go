@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -23,6 +24,7 @@ type taskAsk struct {
 	plugin string
 	req    sidecar.TaskRequest
 	answer chan string // the workspace picked, "" declined
+	at     time.Time   // when it came, the time its row shows
 }
 
 // maxAskWorkspaces is how many workspaces a request offers, the current
@@ -32,7 +34,7 @@ const maxAskWorkspaces = 4
 // ConfirmTask is app.Config.ConfirmTask: it shows the request until the
 // user answers or ctx ends.
 func (s *Shell) ConfirmTask(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool) {
-	ask := &taskAsk{plugin: plugin, req: req, answer: make(chan string, 1)}
+	ask := &taskAsk{plugin: plugin, req: req, answer: make(chan string, 1), at: time.Now()}
 	s.post(func() { s.taskAsks = append(s.taskAsks, ask) })
 	select {
 	case ws := <-ask.answer:
