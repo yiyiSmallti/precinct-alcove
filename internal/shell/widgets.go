@@ -144,13 +144,17 @@ func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, dis
 	if ink {
 		bg, fg = accentFill(t).bg, accentFill(t).fg
 		if disabled {
-			// Still a button in the dark: a step over the card, its
-			// arrow in the muted ink rather than the faintest.
-			bg, fg = pal.btnPress, t.TextMuted
+			// Off until there is something to send: an outline with its
+			// arrow in the muted ink, lighter than any control beside it,
+			// never a grey disc that outweighs them.
+			bg, fg = ui.Color{}, t.TextMuted
 		}
 	}
 	// design-value: 圆形按钮: 半径是边长的一半
 	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(label).Transition(fade)
+	if ink && disabled {
+		b.Border(1, pal.edge)
+	}
 	if !disabled {
 		b.Cursor(ui.CursorPointer).Focusable()
 		if ink {
@@ -193,7 +197,8 @@ func sectionHead(c *ui.Context, pal *palette, title string, ic *ui.SVG, action s
 }
 
 // The serif's sizes, one per kind of title: a page's name in its title
-// bar, an opening's title, and the hero of a page with room for one.
+// bar, an opening's title, and the hero of a page with room for one. The
+// serif is for these three and nothing else.
 const (
 	titlePage    float32 = 16
 	titleOpening float32 = 22
@@ -201,29 +206,120 @@ const (
 )
 
 // serifTitle is text in the serif of titles: the one place its face,
-// weight and spacing are set.
+// weight and spacing are set. Only a page's name (pageTitle), an opening
+// (openingTitle) and a hero take it; everything titled inside a page is a
+// heading.
 func serifTitle(c *ui.Context, text string, size float32) ui.Element {
 	return ui.Text(c, text).Font(displayFont).FontSize(size).FontWeight(600).LetterSpacing(0.3)
 }
 
-// pageTitle is a page's name in its title bar, in the serif: every page
-// (a task, 看板, 自动化, settings, a plugin's page, a bot's) names itself
-// here and nowhere else in the bar. A panel, a sheet or a dialog takes the
-// same title; the labels of sections inside them stay sans.
+// The heading's sizes: a card's, a panel's or a dialog's title, and the
+// name over a detail pane (a skill, an MCP server, an issue).
+const (
+	headingCard   float32 = 15
+	headingDetail float32 = 20
+)
+
+// heading is a title inside a page, in the sans at the weight of titles:
+// a card, a panel, a dialog, a section, a detail's name. The serif stays
+// with the page's own name, so it reads as the one name on the page.
+func heading(c *ui.Context, text string, size float32) ui.Element {
+	return ui.Text(c, text).FontSize(size).FontWeight(600)
+}
+
+// panelTitle is a side panel's or a card's title on one line, cut with an
+// ellipsis where it does not fit.
+func panelTitle(c *ui.Context, text string) ui.Element {
+	return heading(c, text, headingCard).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+}
+
+// pageTitle is a page's name in its title bar, in the serif. Only
+// pageHeader shows it: every page names itself there and nowhere else.
 func pageTitle(c *ui.Context, text string) ui.Element {
 	return serifTitle(c, text, titlePage).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 }
 
-// pageCrumb is a parent of the page in its title bar, before the page's
-// own name: the same serif at the same size, weight and baseline, only in
-// the muted ink, so the trail reads as one title.
-func pageCrumb(c *ui.Context, text string) ui.Element {
-	return pageTitle(c, text).TextColor(c.Theme().TextMuted).Shrink(0)
+// crumb is a parent of a page in its header: where the page sits, and,
+// with open, the way back to it.
+type crumb struct {
+	label string
+	open  func()
 }
 
-// crumbSep stands between a page's parents and its name.
-func crumbSep(c *ui.Context, pal *palette) {
-	ui.Text(c, "›").FontSize(titlePage).TextColor(pal.subtle).Shrink(0)
+// head is what a page's header shows, in the one order every page keeps:
+// its mark, its parents, its name and what state it is in at the left, its
+// actions at the right. A view switch (会话/终端, 待处理/任务) is an action.
+type head struct {
+	mark    func() // the page's mark: headIcon, or a face at headFace
+	parents []crumb
+	title   string
+	tip     string // on the name: what the bar has no room for
+	status  func() // right after the name: its state, its tags
+	actions func() // at the right end
+}
+
+// headFace is the size of a face or a plugin's mark standing as a page's
+// mark; headIcon draws an icon at the same footprint.
+const headFace float32 = 20
+
+func headIcon(c *ui.Context, ic *ui.SVG) {
+	ui.Row(c).Size(headFace, headFace).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Icon(c, ic).Size(16, 16).TextColor(c.Theme().TextMuted)
+	})
+}
+
+// pageHeader is every page's title bar: a task, a project, 看板, 自动化,
+// settings, a plugin, a bot, an assistant. Parents and name are in the
+// serif, the parents in the muted ink, so the trail reads as one title;
+// the actions are buttons of the page's size (btnM) and icon buttons.
+func pageHeader(c *ui.Context, pal *palette, h head) {
+	topBar(c, pal, func() {
+		ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			if h.mark != nil {
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(h.mark)
+			}
+			for _, p := range h.parents {
+				pageCrumb(c, pal, p)
+				ui.Text(c, "›").FontSize(titlePage).TextColor(pal.subtle).Shrink(0)
+			}
+			title := pageTitle(c, h.title)
+			if h.tip != "" {
+				title.Tooltip(h.tip)
+			}
+			if h.status != nil {
+				ui.Row(c).Shrink(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(h.status)
+			}
+		})
+		if h.actions != nil {
+			ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(h.actions)
+		}
+	})
+}
+
+// headMeta is a line about the page beside its name in the header: where
+// and by what it runs. It gives way first when the bar is narrow.
+func headMeta(c *ui.Context, pal *palette, text string) {
+	ui.Text(c, text).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(text)
+}
+
+// pageCrumb is a parent of the page in its header: the serif of its name in
+// the muted ink, lit under the pointer when it leads back.
+func pageCrumb(c *ui.Context, pal *palette, p crumb) {
+	t := c.Theme()
+	r := ui.Row(c).Key("crumb:" + p.label).Shrink(1).MinWidth(0).MaxWidth(240)
+	ink := t.TextMuted
+	if p.open != nil {
+		r.Cursor(ui.CursorPointer).Focusable().Label(p.label).Transition(fade)
+		if r.Hovered() {
+			ink = t.Text
+		}
+	}
+	r.Children(func() {
+		pageTitle(c, p.label).TextColor(ink)
+	})
+	if p.open != nil && r.Clicked() {
+		p.open()
+	}
 }
 
 // openingTitle and openingBody are the two voices every opening speaks in:
@@ -270,7 +366,7 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 		// Scrolled down, what goes under the title bar fades out rather
 		// than being cut through a line of it.
 		if track != nil && track.Y > 0 {
-			edgeFade(c, pal.content, true)
+			edgeFadeH(c, pal.content, true, scrolledFadeH)
 		}
 		if track != nil && track.MaxY > 0 && track.Y >= track.MaxY-1 {
 			// At the end there is nothing below to fade into.
@@ -284,10 +380,18 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 // its content by at least as much, so at either end nothing is under it.
 const fadeH float32 = 24
 
+// scrolledFadeH is the fade under the title bar of a conversation scrolled
+// down: as tall as a message bubble, so one the bar cuts through fades out
+// whole rather than showing a pale half of itself.
+const scrolledFadeH float32 = 48
+
 // edgeFade fades a scroll's top or foot into the surface bg it is on, so a
 // row the edge goes through reads as more to scroll to, not as cut off.
-func edgeFade(c *ui.Context, bg ui.Color, top bool) {
-	e := ui.Box(c).Absolute().Left(0).Right(0).Height(fadeH).IgnoreInput(true)
+func edgeFade(c *ui.Context, bg ui.Color, top bool) { edgeFadeH(c, bg, top, fadeH) }
+
+// edgeFadeH is edgeFade h tall.
+func edgeFadeH(c *ui.Context, bg ui.Color, top bool, h float32) {
+	e := ui.Box(c).Absolute().Left(0).Right(0).Height(h).IgnoreInput(true)
 	from, to := bg.Alpha(0), bg
 	if top {
 		e.Top(0)
@@ -296,7 +400,22 @@ func edgeFade(c *ui.Context, bg ui.Color, top bool) {
 		e.Bottom(0)
 	}
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.FillGradient(r, ui.LinearGradient{Angle: 180, From: from, To: to}, 0)
+		// Taller than fadeH, the edge holds the ground solid and fades only
+		// over the last fadeH: a sliver under the bar is hidden, not ghosted.
+		solid := max(0, r.H-fadeH)
+		band := r
+		band.H = solid
+		grad := r
+		grad.H -= solid
+		if top {
+			grad.Y += solid
+		} else {
+			band.Y += r.H - solid
+		}
+		if solid > 0 {
+			p.Fill(band, bg, 0)
+		}
+		p.FillGradient(grad, ui.LinearGradient{Angle: 180, From: from, To: to}, 0)
 	})
 }
 

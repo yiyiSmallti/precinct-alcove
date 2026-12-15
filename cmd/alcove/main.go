@@ -29,6 +29,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -45,6 +46,11 @@ func main() {
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
+	}
+	if runtime.GOOS == "darwin" {
+		if err := agents.RestoreDesktopPATH(); err != nil {
+			log.Printf("setting the login PATH: %v", err)
+		}
 	}
 	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
 	if hostWanted(os.Args) {

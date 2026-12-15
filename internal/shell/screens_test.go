@@ -48,6 +48,9 @@ func TestScreens(t *testing.T) {
 		}
 		shot := func(name string) {
 			// Let transitions (row highlights) finish.
+			// The pointer leaves the window: a shot shows no hover or
+			// tooltip left over from the last click.
+			tt.Move(-10, -10)
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()

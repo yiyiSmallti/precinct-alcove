@@ -30,16 +30,13 @@ type localAgentSession struct {
 func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 	t := c.Theme()
 	remoteBlocked := s.isRemote() && !s.showsHost()
-	topBar(c, pal, func() {
-		s.botFace(c, ct, 22)
-		pageTitle(c, ct.Name)
-		ui.Spacer(c)
+	pageHeader(c, pal, head{mark: func() { s.botFace(c, ct, headFace) }, title: ct.Name, status: func() {
 		if remoteBlocked {
 			status(c, pal, markRest, "仅本机可用")
 		} else {
 			status(c, pal, markDone, "本机 CLI")
 		}
-	})
+	}})
 
 	var dirs []workspace.Workspace
 	for _, w := range s.workspaces {

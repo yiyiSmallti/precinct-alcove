@@ -404,12 +404,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		s.loadContacts()
 	}
 	m, presence := contactPresence(ct)
-	topBar(c, pal, func() {
-		s.avatarMenu(c, pal, ct)
-		pageTitle(c, ct.Name)
-		ui.Spacer(c)
-		status(c, pal, m, presence)
-	})
+	pageHeader(c, pal, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			s.botMessageList(c, pal, ct, ch, conv)
@@ -424,39 +419,51 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 						ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
 						return
 					}
-					disabled := ct.Status == "disabled"
-					// A bot decides who and how it runs; the box carries the
-					// files, and offers the one thing that is the owner's to
-					// pick, the model it thinks with.
-					picks := s.picksModel(ct)
-					messageBoxState(c, pal, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", 1, ch.sending, func(text string) {
-						s.sendBot(ct, ch, text)
-					}, nil, func(fit composerFit) {
-						b := composerSquare(c, pal, icPlus, "加到这条消息")
-						b.PopoverMenuButton(func(mn *ui.Menu) {
-							if s.canAttach() && mn.Item("添加附件…").Chosen() {
-								s.pickAttachments(&ch.input)
-							}
-							visualMenu(mn, &ch.input)
-						})
-						s.pendingAttachments(c, pal, &ch.input)
-						// Who runs this: the bot, as its settings say. The
-						// foot names it where a task's executor chip stands,
-						// and says why there is nothing to pick here.
-						// Named, as a task's executor chip is: a face
-						// alone reads as a button with no word.
-						lockedRun(c, pal, fit, ct.Name,
-							"这条消息交给「"+ct.Name+"」：它按自己的设定跑，执行者和权限都在它的设定里",
-							func() { s.botFace(c, ct, 16) })
-					}, func(fit composerFit) {
-						if picks {
-							s.botModelChip(c, pal, ct, ch, fit)
-						}
-					}, disabled)
+					s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
 				})
 			})
 		})
 		s.botRail(c, pal, ct, ch)
+	})
+}
+
+// botComposer is a bot's box: its own page's, and the board's detail of a
+// card it holds (compact). A bot decides who and how it runs; the box carries
+// the files, names the bot where a task's executor chip stands, and offers the
+// one thing that is the owner's to pick, the model it thinks with.
+func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, input *string, draft, placeholder string, compact bool) {
+	picks := s.picksModel(ct)
+	composerCard(c, pal, composerSpec{
+		input: input, draft: draft, placeholder: placeholder, lines: 1,
+		busy: ch.sending, disabled: ct.Status == "disabled", compact: compact,
+		files: s.draftFiles(input),
+		send: func(text string) {
+			full, err := s.withAttachments(input, text)
+			if err != nil {
+				setDraft(input, text)
+				ch.err = err.Error()
+				return
+			}
+			s.sendBot(ct, ch, full)
+		},
+		lead: func(fit composerFit) {
+			b := composerSquare(c, pal, icPlus, "加到这条消息")
+			b.PopoverMenuButton(func(mn *ui.Menu) {
+				if s.canAttach() && mn.Item("添加附件…").Chosen() {
+					s.pickAttachments(input)
+				}
+				visualMenu(mn, input)
+			})
+			s.pendingAttachments(c, pal, input)
+			lockedRun(c, pal, fit, ct.Name,
+				"这条消息交给「"+ct.Name+"」：它按自己的设定跑，执行者和权限都在它的设定里",
+				func() { s.botFace(c, ct, 16) })
+		},
+		trail: func(fit composerFit) {
+			if picks {
+				s.botModelChip(c, pal, ct, ch, fit)
+			}
+		},
 	})
 }
 
@@ -471,7 +478,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 	ui.Column(c).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
-				serifTitle(c, ct.Name+" 的设定", titlePage).Padding(0, 0, 4)
+				heading(c, ct.Name+" 的设定", headingCard).Padding(0, 0, 4)
 				railRow(c, pal, "负责", ct.Signature)
 				railRow(c, pal, "设备", deviceTitle(ct.HomeName))
 				if s.picksModel(ct) {
@@ -1395,7 +1402,7 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 				if pg.Base > 0 {
 					title += fmt.Sprintf(" · 第 %d 版", pg.Version)
 				}
-				serifTitle(c, title, titlePage)
+				heading(c, title, headingCard)
 				if pg.Signature != "" {
 					ui.Text(c, pg.Signature).FontSize(12.5).TextColor(t.TextMuted)
 				}

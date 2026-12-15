@@ -128,11 +128,18 @@ func (s *Shell) hasMCPServer(key string) bool {
 func (s *Shell) mcpView(c *ui.Context, pal *palette) {
 	s.ensureMCP()
 	st := &s.mcp
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icPlug) }, title: "MCP", actions: func() {
+		if button(c, btnSecondary, "粘贴 JSON").Clicked() {
+			st.pasting, st.paste, st.pasteErr = true, "", ""
+		}
+		if button(c, btnPrimary, "添加").Clicked() {
+			s.openMCPForm(nil)
+		}
+	}})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.mcpList(c, pal)
 		s.mcpDetail(c, pal)
 	})
-	_ = st
 	s.mcpFormDialog(c, pal)
 	s.mcpPasteDialog(c, pal)
 }
@@ -150,16 +157,6 @@ func (s *Shell) mcpList(c *ui.Context, pal *palette) {
 		shown = append(shown, v)
 	}
 	ui.Column(c).Width(320).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Height(52).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Icon(c, icPuzzle).Size(15, 15).TextColor(t.TextMuted)
-			pageTitle(c, "MCP").Grow(1)
-			if smallButton(c, btnGhost, "粘贴 JSON").Clicked() {
-				st.pasting, st.paste, st.pasteErr = true, "", ""
-			}
-			if smallButton(c, btnPrimary, "添加").Clicked() {
-				s.openMCPForm(nil)
-			}
-		})
 		ui.Row(c).Padding(8, 12, 8).Children(func() {
 			ui.SearchField(c, &st.query).Label("搜索服务").Placeholder("搜索服务").Grow(1)
 		})
@@ -442,7 +439,7 @@ func (s *Shell) mcpHeader(c *ui.Context, pal *palette, v app.MCPServer) {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, crumb).FontSize(11.5).TextColor(pal.subtle)
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					serifTitle(c, v.Name, titleOpening)
+					heading(c, v.Name, headingDetail)
 					tag(c, pal, map[bool]string{true: "HTTP", false: "stdio"}[v.Type == app.MCPHTTP])
 					if !v.Enabled {
 						tag(c, pal, "已停用")
@@ -587,7 +584,7 @@ func (s *Shell) mcpFormDialog(c *ui.Context, pal *palette) {
 			Background(pal.content).Border(1, pal.hairline).
 			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(title)
 		ui.Row(c).Padding(16, 20, 12).Children(func() {
-			serifTitle(c, title, titlePage)
+			heading(c, title, headingCard)
 		})
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(0, 20, 12).Gap(12).Children(func() {
@@ -770,7 +767,7 @@ func (s *Shell) mcpPasteDialog(c *ui.Context, pal *palette) {
 			Background(pal.content).Border(1, pal.hairline).
 			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label("粘贴 mcpServers")
 		ui.Column(c).Padding(16, 20, 12).Gap(8).Children(func() {
-			serifTitle(c, "粘贴一段 mcpServers 配置", titlePage)
+			heading(c, "粘贴一段 mcpServers 配置", headingCard)
 			ui.Text(c, "别的 MCP 客户端里的那段就成；名字带 KEY、SECRET、TOKEN 的值会存进钥匙串。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 			areaField(c, pal, &st.paste, btnM, true).Label("mcpServers JSON").Lines(10, 12)
 			if st.pasteErr != "" {

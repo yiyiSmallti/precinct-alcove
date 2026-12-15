@@ -343,7 +343,7 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				// The count is this project's tasks only; 看板 counts every
 				// project's, so the title names whose these are.
-				pageTitle(c, fmt.Sprintf("任务分布 · %s %d 个", s.wsName(v.ws), len(rows))).Grow(1)
+				panelTitle(c, fmt.Sprintf("任务分布 · %s %d 个", s.wsName(v.ws), len(rows))).Grow(1)
 				if iconButton(c, pal, icClose, "收起项目概览", false).Clicked() {
 					*open = false
 					s.giveRoom()

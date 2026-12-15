@@ -44,26 +44,23 @@ type dirListing struct {
 
 // homeView is the workspace's home.
 func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
-	t := c.Theme()
 	s.ensureLayerInfo(v)
 	as, qs := v.pending(nil)
 	name := v.ws.Name
 	if v.ws.ID == s.scratchID {
 		name = scratchName
 	}
-	topBar(c, pal, func() {
-		// The mark the sidebar gives the project.
-		ui.Icon(c, s.wsIcon(v.ws)).Size(16, 16).TextColor(t.TextMuted)
-		// The folder is the workspace's name; its path is for the curious.
-		pageTitle(c, name).Shrink(0).Tooltip(shortDir(v.ws.Dir))
-		if v.ws.OwnerName() != workspace.Personal {
-			tag(c, pal, "组织")
-		}
-		ui.Spacer(c)
+	// The mark the sidebar gives the project; the folder is the
+	// workspace's name, its path is for the curious.
+	h := head{mark: func() { headIcon(c, s.wsIcon(v.ws)) }, title: name, tip: shortDir(v.ws.Dir), actions: func() {
 		s.projectOverview(c, pal, v)
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
-	})
+	}}
+	if v.ws.OwnerName() != workspace.Personal {
+		h.status = func() { tag(c, pal, "组织") }
+	}
+	pageHeader(c, pal, h)
 	s.sideColumn(c, pal, v, nil, func() {
 		docked := s.projectOverviewDocked(c, v)
 		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {

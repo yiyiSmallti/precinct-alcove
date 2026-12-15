@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -210,10 +211,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 		marketBroken = marketIndexError(marketForm.page) || indexReadFailed(marketForm.err)
 	}
 
-	topBar(c, pal, func() {
-		ui.Icon(c, icPuzzle).Size(15, 15).TextColor(t.TextMuted)
-		pageTitle(c, "插件").Shrink(0)
-		ui.Spacer(c)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icPuzzle) }, title: "插件", actions: func() {
 		if s.planBusy || (marketForm != nil && marketForm.busy) {
 			ui.Spinner(c)
 		}
@@ -221,7 +219,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 		if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
 			s.pickPlugin()
 		}
-	})
+	}})
 
 	ui.Scroll(c).Grow(1).Children(func() {
 		// Nothing installed and no market to browse: one empty state, not a
@@ -446,7 +444,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 		ui.Row(c).Gap(12).Padding(16, 20, 12).AlignItems(ui.Center).Children(func() {
 			s.pluginMark(c, p.Name, 36)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				serifTitle(c, title, titlePage)
+				heading(c, title, headingCard)
 				signed, col := "签名有效", pal.done
 				if plan.SignedBy < 0 {
 					signed, col = "未签名（只在开发模式下允许）", pal.waiting
@@ -589,37 +587,27 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	if ct := s.settingsPage(marketPlugin, "market"); ct != nil {
 		marketForm = s.pluginForm(marketPlugin, *ct)
 	}
-	topBar(c, pal, func() {
-		backLabel := "插件"
-		if s.pluginBackPage != "" && s.pluginBackName != "" {
-			backLabel = s.pluginBackName
+	// The parent is where the page was opened from: 插件, or the page
+	// that sent here.
+	backLabel := "插件"
+	if s.pluginBackPage != "" && s.pluginBackName != "" {
+		backLabel = s.pluginBackName
+	}
+	back := crumb{label: backLabel, open: func() {
+		if s.pluginBackPage != "" {
+			s.page, s.prefs.tab = s.pluginBackPage, s.pluginBackTab
+			s.pluginBackPage, s.pluginBackName = "", ""
+		} else {
+			s.openPlugins()
 		}
-		back := ui.Row(c).Cursor(ui.CursorPointer).Label(backLabel)
-		back.Children(func() {
-			txt := pageCrumb(c, backLabel)
-			if back.Hovered() {
-				txt.TextColor(t.Text)
-			}
-		})
-		if back.Clicked() {
-			if s.pluginBackPage != "" {
-				s.page, s.prefs.tab = s.pluginBackPage, s.pluginBackTab
-				s.pluginBackPage, s.pluginBackName = "", ""
-			} else {
-				s.openPlugins()
-			}
-		}
-		// The back label above is the parent; the crumb says only where the
-		// page itself is, after the one separator.
-		crumbSep(c, pal)
-		crumbs(c, pal, nil, s.packageTitle(name))
-		ui.Spacer(c)
+	}}
+	pageHeader(c, pal, head{mark: func() { s.pluginMark(c, name, headFace) }, parents: []crumb{back}, title: s.packageTitle(name), actions: func() {
 		s.pluginCheckButton(c, marketForm)
 		if s.busy[name] {
 			ui.Spinner(c)
 		}
 		s.pluginRestart(c, r, st, known)
-	})
+	}})
 	columnPage(c, pal, 720, func() {
 		// What the plugin is for comes first: its name and state, one line on
 		// what it does, the pages it brings and what it may do. Its settings
@@ -629,7 +617,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				s.pluginMark(c, name, 36)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-						serifTitle(c, s.packageTitle(name), titlePage).SingleLine()
+						heading(c, s.packageTitle(name), headingCard).SingleLine()
 						if r.Version != "" {
 							ui.Text(c, r.Version).FontSize(12).TextColor(pal.subtle)
 						}
@@ -792,45 +780,32 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		s.pluginView(c, pal, name)
 		return
 	}
-	t := c.Theme()
 	f := s.pluginForm(name, *ct)
 	title := f.page.Title
 	if title == "" {
 		title = s.packageTitle(r.Name)
 	}
-	topBar(c, pal, func() {
-		// 日常助手 / 提醒与日程: the plugin's name leads back to its
-		// conversation (or its page when it has none).
-		s.speakerMark(c, name, 22)
-		backLabel, backPage := s.pluginTitle(name), pagePlugin+name
-		if name == marketPlugin {
-			// The market is reached from 插件, not from a package people
-			// have no name for.
-			backLabel, backPage = "插件", PagePlugins
+	// 日常助手 / 提醒与日程: the plugin's name leads back to its
+	// conversation (or its page when it has none).
+	backLabel, backPage := s.pluginTitle(name), pagePlugin+name
+	if name == marketPlugin {
+		// The market is reached from 插件, not from a package people
+		// have no name for.
+		backLabel, backPage = "插件", PagePlugins
+	}
+	back := crumb{label: backLabel, open: func() {
+		s.page = backPage
+		if name != marketPlugin && hasCap(r, "inbox") {
+			s.page = pageInbox + name
 		}
-		back := ui.Row(c).Cursor(ui.CursorPointer).Label(backLabel)
-		back.Children(func() {
-			txt := pageCrumb(c, backLabel)
-			if back.Hovered() {
-				txt.TextColor(t.Text)
-			}
-		})
-		if back.Clicked() {
-			s.page = backPage
-			if name != marketPlugin && hasCap(r, "inbox") {
-				s.page = pageInbox + name
-			}
-		}
-		// The crumb names the thing the page is about: an issue's or a
-		// project's own name, else the page's. The back label above it is
-		// the parent, in the faint ink.
-		crumb := title
-		if hero := pageHeroTitle(f.page); hero != "" {
-			crumb = hero
-		}
-		crumbSep(c, pal)
-		pageTitle(c, crumb)
-		ui.Spacer(c)
+	}}
+	// The name is the thing the page is about: an issue's or a project's
+	// own name, else the page's.
+	leaf := title
+	if hero := pageHeroTitle(f.page); hero != "" {
+		leaf = hero
+	}
+	pageHeader(c, pal, head{mark: func() { s.speakerMark(c, name, headFace) }, parents: []crumb{back}, title: leaf, actions: func() {
 		if f.busy || s.busy[name] {
 			ui.Spinner(c)
 		}
@@ -858,7 +833,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 			return
 		}
 		s.pageLinkBar(c, pal, name, s.pageLinks(name), id, "插件详情")
-	})
+	}})
 	// A page of its own reads at the plugin's measure, centered on the
 	// sheet; a page the plugin asks to be wide keeps the whole width.
 	if f.page.Layout == "wide" {
@@ -1345,10 +1320,10 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 					rowStatus(c, pal, sec.Status)
 				}
 				// On a flow page each section is a box of its own, titled as
-				// one, in the serif of titles; elsewhere a section is a row.
+				// one, as a card's heading; elsewhere a section is a row.
 				var title ui.Element
 				if f.page.flow() {
-					title = serifTitle(c, sec.Title, titlePage)
+					title = heading(c, sec.Title, headingCard)
 				} else {
 					title = ui.Text(c, sec.Title).FontSize(13).FontWeight(500)
 				}
@@ -1579,23 +1554,20 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	ch := s.chat(name)
 	s.markRead(name)
 	st, known := s.sidecars[name]
-	topBar(c, pal, func() {
-		s.speakerMark(c, name, 22)
-		// Her page carries the one name she goes by everywhere: her own, and
-		// the assistant she is (assistantTitle).
-		title := s.pluginTitle(name)
-		if name == s.assistantPlugin() {
-			title = s.assistantTitle()
-		}
-		pageTitle(c, title)
-		ui.Spacer(c)
-		if !known || st.State != sidecar.Running {
-			status(c, pal, stateMarkOf(r, st, known), stateText(r, st, known))
-			ui.Box(c).Width(8)
-		}
+	// Her page carries the one name she goes by everywhere: her own, and
+	// the assistant she is (assistantTitle).
+	title := s.pluginTitle(name)
+	if name == s.assistantPlugin() {
+		title = s.assistantTitle()
+	}
+	h := head{mark: func() { s.speakerMark(c, name, headFace) }, title: title, actions: func() {
 		// The plugin's own pages (reminders, memory…) are a click away.
 		s.pageLinkBar(c, pal, name, s.pageLinks(name), "", "插件设置")
-	})
+	}}
+	if !known || st.State != sidecar.Running {
+		h.status = func() { status(c, pal, stateMarkOf(r, st, known), stateText(r, st, known)) }
+	}
+	pageHeader(c, pal, h)
 	intro := s.inboxIntro(name)
 	fadingPage(c, pal, func() {
 		ui.Column(c).Padding(28, 32, 64).AlignItems(ui.Center).Children(func() {
@@ -1646,7 +1618,11 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			}
 			// The assistant reads files: they go with the next message.
 			var lead func(composerFit)
+			var files composerFiles
 			if name == s.assistantPlugin() {
+				files = s.imageFiles(func() int { return len(ch.attached) }, maxAttached, func(path string, size int64) {
+					ch.addFile(sidecar.InboxFile{Path: path, Name: filepath.Base(path), Size: size})
+				})
 				lead = func(composerFit) {
 					b := composerSquare(c, pal, icPlus, "加到这条消息")
 					b.PopoverMenuButton(func(mn *ui.Menu) {
@@ -1657,22 +1633,24 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					})
 					drop := -1
 					for i, f := range ch.attached {
-						if fileChip(c, pal, f.Name, i, true) {
+						if s.fileChip(c, pal, f, i, true) {
 							drop = i
 						}
 					}
 					if drop >= 0 {
+						s.releaseImage(ch.attached[drop].Path)
 						ch.attached = slices.Delete(ch.attached, drop, drop+1)
 					}
 				}
 			}
-			// Who runs a message to a plugin: the plugin, as its settings
-			// say. The foot names it where a task's executor chip stands, so
-			// an inbox and a task's box read the same, and says why there is
-			// nothing to pick.
-			var trail func(composerFit)
+			// Who runs a message to the assistant: she does, as her settings
+			// say. The foot names her right after the ＋, where a task's
+			// executor chip stands, so an inbox and a task's box read the
+			// same, and says why there is nothing to pick.
 			if name == s.assistantPlugin() {
-				trail = func(fit composerFit) {
+				plus := lead
+				lead = func(fit composerFit) {
+					plus(fit)
 					lockedRun(c, pal, fit, s.pluginTitle(name),
 						"这条消息交给「"+s.pluginTitle(name)+"」：它按自己的设定跑，执行者和权限都在插件的设定里",
 						func() { s.speakerMark(c, name, 16) })
@@ -1680,7 +1658,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			}
 			messageBox(c, pal, &ch.input, "plugin:"+name, "发给 "+s.pluginTitle(name)+"…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
-			}, nil, lead, trail)
+			}, nil, lead, nil, false, files)
 		})
 	})
 }
@@ -1743,7 +1721,7 @@ func (s *Shell) pageLinkBar(c *ui.Context, pal *palette, name string, links []pa
 	// stays the same from page to page.
 	// One page is a link, not a set of tabs.
 	if len(shown) == 1 && shown[0].id != current {
-		if smallButton(c, btnGhost, shown[0].title).Key("page:" + shown[0].id).Clicked() {
+		if button(c, btnGhost, shown[0].title).Key("page:" + shown[0].id).Clicked() {
 			s.page = pageView + name + "#" + shown[0].id
 		}
 	} else if len(shown) > 1 {
@@ -1840,12 +1818,14 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outgoing, key int) {
 	t := c.Theme()
 	ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
-		// design-value: 气泡: 圆角按气泡的高度取
-		ui.Text(c, o.text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
+		if o.text != "" {
+			// design-value: 气泡: 圆角按气泡的高度取
+			ui.Text(c, o.text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
+		}
 		if len(o.files) > 0 {
 			ui.Row(c).Gap(4).Wrap().Justify(ui.End).MaxWidth(540).Children(func() {
 				for i, f := range o.files {
-					fileChip(c, pal, f.Name, i, false)
+					s.fileChip(c, pal, f, i, false)
 				}
 			})
 		}
@@ -1865,11 +1845,16 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 
 // fileChip is an attached file's name, with a button to drop it when
 // removable; it reports that button's click.
-func fileChip(c *ui.Context, pal *palette, name string, key int, removable bool) bool {
+func (s *Shell) fileChip(c *ui.Context, pal *palette, file sidecar.InboxFile, key int, removable bool) bool {
+	name := file.Name
 	t := c.Theme()
 	removed := false
 	chipButton(c, pal, key, name, false).MinWidth(0).Shrink(1).Padding(2, 8).Children(func() {
-		ui.Icon(c, icFile).Size(12, 12).TextColor(t.TextMuted)
+		if removable {
+			s.fileThumb(c, pal, file.Path, 22)
+		} else {
+			fileTypeIcon(c, pal, name, 12)
+		}
 		ui.Text(c, name).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(180).Tooltip(name)
 		if removable && smallIconButton(c, pal, icX, "移除 "+name).Clicked() {
 			removed = true

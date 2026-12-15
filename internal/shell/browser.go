@@ -528,7 +528,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 						ui.Text(c, "输入网址或搜索").FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).Label("网址")
 						return
 					}
-					ui.Text(c, address).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("middle").Grow(1).Label("网址")
+					ui.Text(c, address).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).Label("网址")
 				})
 			} else {
 				in := textField(c, pal, &tab.address, btnM, true).Placeholder("输入网址或搜索").Grow(1).MinWidth(0).Margin(0, 4, 0, 4).Label("网址")

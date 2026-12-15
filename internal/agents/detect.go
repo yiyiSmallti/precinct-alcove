@@ -162,6 +162,14 @@ func Detect(ctx context.Context) Report {
 	return r
 }
 
+// RestoreDesktopPATH runs once before the macOS window or headless host
+// launches plugins. Even an absolute npm CLI may need /usr/bin/env node.
+func RestoreDesktopPATH() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return os.Setenv("PATH", LoginPATH(ctx))
+}
+
 // LoginPATH is the PATH of the user's login shell, the one terminal
 // sessions run their programs with; Alcove's own when the shell does not
 // answer in time.
@@ -171,19 +179,25 @@ func LoginPATH(ctx context.Context) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	// env, not echo $PATH: every shell exports PATH joined with colons,
-	// while fish's own $PATH is a list.
-	out, err := exec.CommandContext(ctx, termsess.LoginShell(), "-l", "-c", "env").Output()
+	// Finder does not source .zshrc. Ask an interactive login shell for
+	// PATH alone, including version managers, without importing its secrets.
+	args := []string{"-l"}
+	sh := termsess.LoginShell()
+	switch filepath.Base(sh) {
+	case "zsh", "bash", "fish":
+		args = append(args, "-i")
+	}
+	// Use the exported value (fish's $PATH is a list). Profiles can write
+	// banners, so only accept output between our markers.
+	const marker = "__ALCOVE_PATH__"
+	const probe = "printf '" + marker + "'; /usr/bin/printenv PATH; printf '" + marker + "'"
+	cmd := exec.CommandContext(ctx, sh, append(args, "-c", probe)...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err == nil {
-		sc := bufio.NewScanner(strings.NewReader(string(out)))
-		sc.Buffer(make([]byte, 64*1024), 1<<20)
-		path := ""
-		for sc.Scan() {
-			if p, ok := strings.CutPrefix(sc.Text(), "PATH="); ok {
-				path = p // the last one: profiles may print before env
-			}
-		}
-		if path != "" {
+		_, rest, found := strings.Cut(string(out), marker)
+		path, _, complete := strings.Cut(rest, marker)
+		if path = strings.TrimRight(path, "\r\n"); found && complete && path != "" {
 			return path
 		}
 	}

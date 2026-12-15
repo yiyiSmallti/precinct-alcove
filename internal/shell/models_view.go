@@ -935,13 +935,16 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		kind := tk.meta.RuntimeKind()
 		who := "交给 " + s.runtimeTitle(kind)
 		blocked := s.switchBlocked(tk)
+		// A hand-over blocked now is the same chip at the same weight: the
+		// words do not grey out mid-run; only the ⌄ goes, and the tooltip
+		// says why there is no menu.
 		chip := composerChip(c, pal, "rt-locked", "运行时", false).Shrink(0)
 		chip.Children(func() {
 			s.executorMark(c, kind, 16)
 			if fit.executor {
 				ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 			}
-			if fit.chevron {
+			if fit.chevron && blocked == "" {
 				ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 			}
 		})
@@ -950,7 +953,7 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			if blocked != "-" {
 				tip = blocked
 			}
-			chip.Opacity(0.5).Cursor(ui.CursorDefault).Tooltip(tip)
+			chip.Background(ui.Color{}).Cursor(ui.CursorDefault).Tooltip(tip)
 			return
 		}
 		chip.Tooltip("任务开始后固定交给它；点这里可以切换给别的 Agent 接着做")
@@ -1158,16 +1161,17 @@ func (s *Shell) runChip(c *ui.Context, pal *palette, cr credentials.Credential, 
 	chip := composerChip(c, pal, "run", "模型与思考强度", s.runMenu).Tooltip("用什么跑：" + m.ID + " · " + effortName(s.runEffort(cr.ID, m)))
 	chip.Shrink(1)
 	chip.Children(func() {
-		s.modelChipBody(c, pal, cr, m, fit, "", false)
+		s.modelChipBody(c, pal, cr, m, fit, false)
 	})
 	return chip
 }
 
 // modelChipBody draws the inside of a composer's model chip, shared by tasks
-// and bots alike: the model's name (or mark when narrow), an optional quiet
-// tag (e.g. 默认), the thinking effort meter when the model supports effort,
-// and the chevron (or spinner while saving).
-func (s *Shell) modelChipBody(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model, fit composerFit, tag string, busy bool) {
+// and bots alike: the model's name (or mark when narrow), the thinking effort
+// meter when the model supports effort, and the chevron (or spinner while
+// saving). One rule on every page: the chip names the model and nothing
+// else; how it was chosen (跟随默认, 自动选) is the tooltip's and the menu's.
+func (s *Shell) modelChipBody(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model, fit composerFit, busy bool) {
 	t := c.Theme()
 	// Under 380 the chip is one button of its parts: the mark, the effort's
 	// meter and the chevron, the meter's rule left out so the three read as
@@ -1183,9 +1187,6 @@ func (s *Shell) modelChipBody(c *ui.Context, pal *palette, cr credentials.Creden
 			name = m.ID
 		}
 		ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
-		if tag != "" {
-			ui.Text(c, tag).FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
-		}
 	}
 	if len(m.Efforts) > 0 {
 		stops := effortStops(m)
@@ -1604,7 +1605,8 @@ func (s *Shell) orgResolvedModel(v *wsView, tk *taskView, choice app.Organizatio
 
 // orgModelChip is the foot of an organization workspace's composer: the model
 // the gateway runs with, in the same shape as every other composer's model
-// chip (the name, a quiet tag, the chevron). The gateway and how it is picked
+// chip (the name and the chevron; that it was picked automatically is the
+// tooltip's, as a bot's 跟随默认 is). The gateway and how it is picked
 // live in the panel, not in the foot.
 func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
 	t := c.Theme()
@@ -1633,11 +1635,6 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	chip.Children(func() {
 		if fit.modelName > 0 {
 			ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(min(orgModelNameW, fit.modelName)).MaxWidth(fit.modelName)
-			// The tag only when the name is a resolved one: "自动" alone
-			// needs no label saying it is automatic.
-			if automatic && resolved != "" {
-				ui.Text(c, "自动").FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
-			}
 		} else if automatic {
 			ui.Text(c, "自动").FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
 		} else {

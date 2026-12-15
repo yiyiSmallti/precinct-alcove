@@ -121,8 +121,8 @@ func TestPreinstallRemoveDSH(t *testing.T) {
 
 	openLegacyDSHTask(t, tt, a, seed)
 	awaitDSHView(t, tt, "read-only legacy task", func() bool {
-		return tt.HasText(seed.Reply) && tt.HasText("没装好或已停止") &&
-			tt.HasText("重新安装 Index")
+		return tt.HasText(seed.Reply) && tt.HasText("旧版 Index 没装好") &&
+			tt.HasText("重新安装 旧版 Index")
 	})
 	requests := len(model.Requests())
 	mustDSH(t, tt.Click("消息"))
@@ -137,10 +137,10 @@ func TestPreinstallRemoveDSH(t *testing.T) {
 		t.Fatal("read-only composer accepted input or sent a model request")
 	}
 
-	mustDSH(t, tt.Click("重新安装 Index"))
+	mustDSH(t, tt.Click("重新安装 旧版 Index"))
 	waitDSHPlugin(t, a)
 	awaitDSHView(t, tt, "restored legacy composer", func() bool {
-		return tt.HasText(seed.Reply) && !tt.HasText("没装好或已停止") && !tt.HasText("正在准备")
+		return tt.HasText(seed.Reply) && !tt.HasText("旧版 Index 没装好") && !tt.HasText("正在准备")
 	})
 	sendDSHTestMessage(t, tt, restoredPrompt)
 	awaitLegacyDSHTranscript(t, tt, a, seed, restoredPrompt, restoredReply)
