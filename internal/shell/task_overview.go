@@ -70,9 +70,18 @@ func (s *Shell) overviewButton(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			s.sideChanged(v, was)
 			wide = s.overviewWide(c, v)
 		}
-		if wide {
+		// One rule for the overview: beside the conversation where the page
+		// has room, folding the sidebar to the rail for it if that is what
+		// it takes, and over the page only where even that is too narrow.
+		switch {
+		case wide:
 			o.hidden = shown
-		} else {
+			if shown {
+				s.giveRoom()
+			}
+		case !shown && s.makeRoom(c, overviewBody+overviewMinWidth):
+			o.hidden, o.popup = false, false
+		default:
 			o.popup = !shown
 		}
 	}

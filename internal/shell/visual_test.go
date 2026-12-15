@@ -112,7 +112,7 @@ func TestVisualConversation(t *testing.T) {
 	}
 	timelineShot(t, tt, "project-activity")
 	boardClick(t, tt, "清除筛选")
-	boardClick(t, tt, "筛选"+taskGroups[s.projectState(v, v.tasks[r.sid])].title)
+	boardClick(t, tt, "筛选"+taskGroups[groupOf(s.sessionMark(v, v.tasks[r.sid], false))].title)
 	tt.Frame()
 	boardClick(t, tt, "打开任务 "+taskTitle(v.tasks[r.sid]))
 	if v.current != r.sid {
@@ -136,6 +136,12 @@ func TestLatestActivity(t *testing.T) {
 	v.tasks["a"].meta.UpdatedAt = now.AddDate(0, 0, -6)
 	v.tasks["b"].meta.UpdatedAt = now.AddDate(0, 0, -7)
 	v.tasks["c"].meta.UpdatedAt = now.Add(13 * time.Hour).UTC()
+	// The overview counts the board's rows: the tasks the index lists.
+	for i, meta := range s.index[v.ws.ID] {
+		if tk := v.tasks[meta.ID]; tk != nil {
+			s.index[v.ws.ID][i].UpdatedAt = tk.meta.UpdatedAt
+		}
+	}
 	if a := s.projectActivity(v, now); a.days != [7]int{1, 0, 0, 0, 0, 0, 1} || a.states[groupNew] != 3 {
 		t.Fatal(a)
 	}

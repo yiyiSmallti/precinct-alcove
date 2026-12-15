@@ -147,7 +147,7 @@ func (s *Shell) firstSlip() any {
 	case s.page == PageTasks:
 		// The first card the preview shows for the chosen task: the same
 		// card the task shows, answered by the same key.
-		if r, ok := s.selectedTaskRow(s.filterTaskRows(s.taskRows())); ok && r.v != nil && r.tk != nil {
+		if r, ok := s.selectedTaskRow(s.filterTaskRows(s.boardRows())); ok && r.v != nil && r.tk != nil {
 			as, qs := r.v.pending(r.tk)
 			if len(as) > 0 {
 				return as[0]
