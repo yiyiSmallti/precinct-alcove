@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -33,6 +32,7 @@ func TestNewPageScreens(t *testing.T) {
 		tt.SetSize(1280, 800)
 		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
 		v := demo(t, s)
+		screenBots(t, s, tt)
 		suffix := map[bool]string{false: "light", true: "dark"}[dark]
 		shot := func(name string, want ...string) {
 			t.Helper()
@@ -239,11 +239,12 @@ func TestNewPageScreens(t *testing.T) {
 
 		// 看板: a card with Mason, a request waiting, one task previewed and
 		// the 新建 menu open on who to hand a new task to.
-		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "code", Home: "here", Origin: "me", State: board.Running}); err != nil {
+		// The bots are the ones every other shot has: the sidebar's row
+		// does not change from screen to screen.
+		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "code", Home: s.App.Identity.ID, Origin: "me", State: board.Running}); err != nil {
 			t.Fatal(err)
 		}
 		s.mu.Lock()
-		s.bots.contacts = []app.Contact{{ID: "code", Home: "here", Name: "Mason"}}
 		s.page, s.taskSel = PageTasks, "t:w1/chat-report"
 		s.mu.Unlock()
 		tt.Frame()

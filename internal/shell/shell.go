@@ -701,6 +701,20 @@ func (s *Shell) view(id string) *wsView {
 	return v
 }
 
+// wsIcon is a workspace's one mark, the same in the sidebar, page headers,
+// pickers and lists: a house for 默认文件夹 (the tasks outside any project),
+// a cloud for an organization's project (it syncs with the organization),
+// a folder for the user's own.
+func (s *Shell) wsIcon(w workspace.Workspace) *ui.SVG {
+	switch {
+	case w.ID != "" && w.ID == s.scratchID:
+		return icHome
+	case w.OwnerName() != workspace.Personal:
+		return icCloud
+	}
+	return icFolder
+}
+
 // wsName is a workspace's name as the window says it: the one holding the
 // tasks outside a project is 默认文件夹, whatever its record is called.
 func (s *Shell) wsName(w workspace.Workspace) string {

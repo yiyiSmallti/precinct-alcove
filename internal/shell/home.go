@@ -53,16 +53,8 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		name = scratchName
 	}
 	topBar(c, pal, func() {
-		// The mark the sidebar gives the project: a folder of one's own, a
-		// cloud for the organization's.
-		switch {
-		case v.ws.ID == s.scratchID:
-			ui.Icon(c, icHome).Size(16, 16).TextColor(t.TextMuted)
-		case v.ws.OwnerName() != workspace.Personal:
-			ui.Icon(c, icCloud).Size(16, 16).TextColor(t.TextMuted)
-		default:
-			ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted)
-		}
+		// The mark the sidebar gives the project.
+		ui.Icon(c, s.wsIcon(v.ws)).Size(16, 16).TextColor(t.TextMuted)
 		// The folder is the workspace's name; its path is for the curious.
 		pageTitle(c, name).Shrink(0).Tooltip(shortDir(v.ws.Dir))
 		if v.ws.OwnerName() != workspace.Personal {

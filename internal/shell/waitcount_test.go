@@ -34,10 +34,10 @@ func TestWaitingCountsAgree(t *testing.T) {
 		t.Fatalf("看板's badge does not count the failed run; texts: %v", tt.Texts())
 	}
 	// Index's line says that things wait, without the number a second time.
-	if !tt.HasText("有事情等你") {
-		t.Fatalf("Index does not say 有事情等你; texts: %v", tt.Texts())
+	if !tt.HasText("等你 · 在看板里处理") {
+		t.Fatalf("Index does not say 等你 · 在看板里处理; texts: %v", tt.Texts())
 	}
-	if got := indexState(0, total); got != "有事情等你" {
+	if got := indexState(0, total); got != "等你 · 在看板里处理" {
 		t.Fatalf("indexState = %q", got)
 	}
 	if got := indexState(2, 0); got != "在忙 · 2 个任务" {

@@ -55,28 +55,24 @@ func botFaceOf(ct app.Contact) stoneface.Face {
 	return stoneface.ForID(ct.ID)
 }
 
-// localAgentAvatarID returns the catalog agent ID when ct should show its
-// local agent logo (no custom stone face chosen).
-func localAgentAvatarID(ct app.Contact) (string, bool) {
+// localAgentID is the catalog agent a bot is the local CLI of (Claude
+// Code, Codex), if it is one: its picture is a stone like every bot's, and
+// the program's mark is a badge on it.
+func localAgentID(ct app.Contact) (string, bool) {
+	if ct.Source != bots.SourceLocalAgent {
+		return "", false
+	}
 	if id, ok := strings.CutPrefix(ct.Avatar, app.LocalAgentAvatarPrefix); ok && id != "" {
 		return id, true
 	}
-	if ct.Source == bots.SourceLocalAgent && ct.Avatar == "" {
-		return ct.ID, true
-	}
-	return "", false
+	return ct.ID, true
 }
 
 // botAvatar is a contact's picture: the one the owner uploaded, else its
-// agent logo (for local-agent bots), else its stone.
+// stone.
 func (s *Shell) botAvatar(ct app.Contact) *ui.Bitmap {
 	if b := s.bots.faces[ct.Home+"/"+ct.ID]; b != nil {
 		return b
-	}
-	if id, ok := localAgentAvatarID(ct); ok {
-		if logo := agentLogos[id]; logo != nil {
-			return logo
-		}
 	}
 	return stoneBitmap(botFaceOf(ct))
 }
@@ -111,8 +107,7 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	}
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		cur := botFaceOf(ct)
-		_, isAgentLogo := localAgentAvatarID(ct)
-		stone := ct.AvatarFile == "" && !isAgentLogo
+		stone := ct.AvatarFile == ""
 		m.Submenu("形状", func(m *ui.Menu) {
 			for _, sh := range stoneface.Shapes {
 				if m.Item(sh.Name).Radio(stone && cur.Shape == sh.ID).Chosen() {

@@ -1958,7 +1958,7 @@ func liveCodeBox(c *ui.Context, pal *palette, text string) {
 // a result that does not say one still says the command failed.
 func exitWord(result string) string {
 	if code, ok := exitStatus(result); ok {
-		return "退出码 " + code
+		return "命令失败（代码 " + code + "）"
 	}
 	return "这条命令失败了"
 }
