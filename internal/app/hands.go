@@ -859,10 +859,10 @@ func (a *App) openHand(ctx context.Context, c board.Card, b bots.Bot, deviceID, 
 	if c.Device != "" && c.Device != "auto" && c.Origin == "me" {
 		a.setLastOwner(b.ID, c.Device)
 	}
-	text := fmt.Sprintf("这件事我在『%s』上做：%s。要换就点「换一台」。", pick.DeviceName, reason)
+	text := fmt.Sprintf("这件事我在『%s』上做：%s。要换就点「换一台」。", DeviceTitle(pick.DeviceName), reason)
 	if skip != "" {
 		text = fmt.Sprintf("已在『%s』上停下，改在『%s』上做：%s。在『%s』上做过的改动还留在那台设备：要么从头来，要么等它回来再接着做。",
-			a.deviceName(skip), pick.DeviceName, reason, a.deviceName(skip))
+			DeviceTitle(a.deviceName(skip)), DeviceTitle(pick.DeviceName), reason, DeviceTitle(a.deviceName(skip)))
 	}
 	a.handSay(b.ID, c.ID, deviceID, text)
 	a.boardChanged()
@@ -1347,11 +1347,11 @@ func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reacha
 			if !board.Terminal(x.State) {
 				x.State = board.Waiting
 			}
-			x.Note = "『" + x.Hand.DeviceName + "』离线了"
+			x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』离线了"
 			changed = true
 		case reachable && hosted != nil && !hosted[x.ID]:
 			endRun(x, a.now(), "lost")
-			x.Note = "『" + x.Hand.DeviceName + "』上的手已经不在了（那台设备重启过或已停下）"
+			x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』上的手已经不在了（那台设备重启过或已停下）"
 			x.Hand = nil
 			if !board.Terminal(x.State) {
 				x.State = board.Waiting

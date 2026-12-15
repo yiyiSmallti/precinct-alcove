@@ -159,17 +159,17 @@ func TestSettingsAddKeylessGateway(t *testing.T) {
 	}
 	tt.Frame()
 	// A fresh form is not wrong yet: what is left shows once typing starts.
-	if tt.HasText("还要填：名称、API key") {
+	if tt.HasText("还要填：名称、API 密钥") {
 		t.Fatalf("an untouched form already lists what is missing: %v", tt.Texts())
 	}
 	s.mu.Lock()
 	s.form.label = "DeepSeek 个人"
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("还要填：API key") {
+	if !tt.HasText("还要填：API 密钥") {
 		t.Fatalf("listed service does not ask for its key: %v", tt.Texts())
 	}
-	for _, label := range []string{"换一个", "自定义（兼容接口）"} {
+	for _, label := range []string{"换服务商", "自定义（兼容接口）"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}

@@ -478,7 +478,7 @@ func TestBotHands(t *testing.T) {
 		err = waitFor(func() bool {
 			conv, _ := devA.BotConversation(A, "coder")
 			for _, m := range conv.Messages {
-				if m.Kind == "placement" && strings.Contains(m.Text, "『设备B』") && strings.Contains(m.Text, reason1) {
+				if m.Kind == "placement" && strings.Contains(m.Text, "『设备 B』") && strings.Contains(m.Text, reason1) {
 					said = m
 					return true
 				}
@@ -616,7 +616,7 @@ func TestBotHands(t *testing.T) {
 			return c.State == board.Waiting && c.Hand != nil && c.Hand.State == board.HandOffline
 		})
 	}
-	if err == nil && !strings.Contains(c.Note, "『设备B』离线了") {
+	if err == nil && !strings.Contains(c.Note, "『设备 B』离线了") {
 		err = fmt.Errorf("note %q", c.Note)
 	}
 	var sw error
@@ -626,7 +626,7 @@ func TestBotHands(t *testing.T) {
 			err = errors.New("switch accepted while B is offline")
 		}
 	}
-	r.step("B 中途断网：卡片进「等你」，写明「『设备B』离线了」；这时也不能换一台", err, c.Note+" · 换一台："+fmt.Sprint(sw))
+	r.step("B 中途断网：卡片进「等你」，写明「『设备 B』离线了」；这时也不能换一台", err, c.Note+" · 换一台："+fmt.Sprint(sw))
 	if err := cableB.restore(); err != nil {
 		t.Fatal(err)
 	}
@@ -676,7 +676,7 @@ func TestBotHands(t *testing.T) {
 		_ = waitFor(func() bool {
 			conv, _ := devA.BotConversation(A, "coder")
 			for _, m := range conv.Messages {
-				if m.Kind == "placement" && strings.Contains(m.Text, "已在『设备B』上停下，改在『设备A』上做") {
+				if m.Kind == "placement" && strings.Contains(m.Text, "已在『设备 B』上停下，改在『设备 A』上做") {
 					moved = m
 				}
 			}

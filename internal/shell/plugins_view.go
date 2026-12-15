@@ -228,7 +228,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 		// card per filter with a button each. The way to install is the one
 		// in the title bar.
 		if len(s.installedPlugins()) == 0 && marketCT == nil {
-			body := "这台机器上还没有插件市场。它是 Alcove 自带的插件商店，装上它，能干活的插件都会列在这里，一键装好；自己的插件包也可以从文件装。"
+			body := "插件市场是 Alcove 自带的插件商店，装上它就能一键安装插件。"
 			if _, ok := s.installed(marketPlugin); ok {
 				body = "插件市场正在启动，或者暂时没有能装的插件。稍等一下，或者从文件装自己的插件包。"
 				emptyState(c, icPuzzle, t.Accent, "还没有装插件", body, nil)
@@ -273,7 +273,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 
 			// Updatable installed plugins.
 			if showInstalled && marketCT != nil && len(updateCards) > 0 {
-				s.marketCardGroup(c, pal, "mg:0", "有更新", "装着的插件有新版本", marketPlugin, marketCT.ID, marketForm, updateCards, marketBroken, false)
+				s.marketCardGroup(c, pal, "mg:0", "有更新", "", marketPlugin, marketCT.ID, marketForm, updateCards, marketBroken, false)
 			}
 
 			// Installed plugins management list.
@@ -659,7 +659,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		}
 		links = append(links, s.pageLinks(name)...)
 		if len(links) > 0 {
-			settingsGroup(c, pal, "页面", func() {
+			settingsGroup(c, pal, "它的功能", func() {
 				for _, pg := range links {
 					ic := pageMark(pg.id, pg.title)
 					if linkRow(c, pal, "page:"+pg.id, ic, pg.title) {
@@ -748,7 +748,7 @@ func (s *Shell) pluginDanger(c *ui.Context, pal *palette, r host.Installed) {
 		settingsGroup(c, pal, "卸载", func() {
 			ui.Row(c).Padding(12, 16).Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Basis(320).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, "卸载 "+s.packageTitle(r.Name)).FontSize(13).TextColor(t.Danger)
+					ui.Text(c, "卸载这个插件").FontSize(13).TextColor(t.Danger)
 					ui.Text(c, "它的页面、设置和数据都会从这台机器上删掉。").FontSize(12).TextColor(t.TextMuted)
 				})
 				s.pluginUninstall(c, r, btnDanger)

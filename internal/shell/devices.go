@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -179,28 +178,8 @@ func (s *Shell) localDevice() string {
 // localDeviceName returns the local installation's display name.
 func (s *Shell) localDeviceName() string { return deviceTitle(s.localDevice()) }
 
-// deviceTitle is a computer's name as the window writes it: its own name
-// (System Settings' 电脑名称), spaced the way all the window's copy is, with a
-// space where Chinese meets Latin letters or digits. macOS names a Chinese
-// user's Mac 「1的Mac mini」; the window says 「1 的 Mac mini」. The name a
-// device goes by between devices is left as it is.
-func deviceTitle(name string) string {
-	var b strings.Builder
-	var prev rune
-	for i, r := range name {
-		if i > 0 && (unicode.Is(unicode.Han, prev) && latinWord(r) || latinWord(prev) && unicode.Is(unicode.Han, r)) {
-			b.WriteByte(' ')
-		}
-		b.WriteRune(r)
-		prev = r
-	}
-	return b.String()
-}
-
-// latinWord reports whether r is an ASCII letter or digit.
-func latinWord(r rune) bool {
-	return r < 0x80 && (unicode.IsLetter(r) || unicode.IsDigit(r))
-}
+// deviceTitle is a computer's name as the window writes it.
+var deviceTitle = app.DeviceTitle
 
 // refreshPeers reloads the trusted peers list from App.Mesh asynchronously
 // so callers holding s.mu (like View) never deadlock when s.Post is nil.

@@ -432,7 +432,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	f := &s.form
 	defOpen := len(s.creds) == 0 || f.open
-	s.collapsibleGroup(c, pal, "model:add", "添加服务", "国内 / 国际 / 自定义网关", defOpen, func() {
+	s.collapsibleGroup(c, pal, "model:add", "添加服务", "选一家服务商", defOpen, func() {
 		// The service comes first, then its fields. With one picked, the
 		// fifteen chips fold into that one line, so the fields and the
 		// form's buttons stay in view under it.
@@ -440,7 +440,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 			ui.Column(c).Key("form:" + p.ID).Children(func() {
 				ui.Row(c).Padding(12, 16, 4).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "连接 "+p.Name).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					if smallButton(c, btnGhost, "换一个").Disabled(f.saving).Clicked() && !f.saving {
+					if smallButton(c, btnGhost, "换服务商").Disabled(f.saving).Clicked() && !f.saving {
 						s.dropForm()
 					}
 				})
@@ -516,7 +516,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		})
 		prefRow(c, pal, "协议", "", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260).Disabled(f.saving) })
 	}
-	keyPlaceholder := ""
+	keyPlaceholder := "粘贴 " + p.Name + " 的 API 密钥"
 	if custom {
 		keyPlaceholder = "本地网关可留空"
 	}
@@ -524,7 +524,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	if zcode {
 		keyHint = "或用 ZCode 登录拿到"
 	}
-	prefRow(c, pal, "API key", keyHint, func() {
+	prefRow(c, pal, "API 密钥", keyHint, func() {
 		in := textField(c, pal, &f.key, btnM, usable).Password().Grow(1)
 		if keyPlaceholder != "" {
 			in.Placeholder(keyPlaceholder)
@@ -681,7 +681,7 @@ func (f *credForm) missing(custom bool) []string {
 		need(f.baseURL, "接口地址")
 		need(f.model, "模型")
 	} else {
-		need(f.key, "API key")
+		need(f.key, "API 密钥")
 	}
 	return out
 }

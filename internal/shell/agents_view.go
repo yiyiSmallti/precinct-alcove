@@ -83,7 +83,7 @@ func (s *Shell) detectProgress(c *ui.Context, pal *palette) {
 	if st.detectAt.IsZero() || elapsed < detectTimeout {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
-			line := "正在看这台电脑上装了哪些执行者…"
+			line := "正在检测执行者…"
 			if secs := int(elapsed.Seconds()); secs >= 2 {
 				line += fmt.Sprintf(" 已经 %d 秒", secs)
 			}

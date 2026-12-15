@@ -40,6 +40,34 @@ var internalNames = []struct{ word, instead string }{
 	// macOS names a Chinese user's Mac 「1的Mac mini」: write it through
 	// deviceTitle, 「1 的 Mac mini」.
 	{"的Mac", "write a device's name through deviceTitle"},
+	// Copy the judges could not read at a glance: each says what it means
+	// in plain words now.
+	{"Index 已经不在了", "say what happened (没装好或已停止) and what to do"},
+	{"API key", "say API 密钥"},
+	{"能用的", "say 可派给"},
+	{"才能开工", "say 才能开始"},
+	{"越界前先问你", "say 要动文件夹外的东西会先问你"},
+	{"点击后在原文件夹填入提示", "say 最近的任务; the chip shows what it does"},
+	{"回车把消息排到下一轮", "say 补充要求，这一轮结束后发送"},
+	{"思考了 1 段", "say 思考了 N 次"},
+	{"改了的文件", "say 改动的文件"},
+	{"最近通知", "say 通知历史"},
+	{"在哪儿跑", "say 运行位置"},
+	{"执行者就是替你", "say 执行者负责把任务做完"},
+	{"现在没有在跑的执行者", "say 无: the row's title already names them"},
+	{"正在看这台电脑上装了哪些执行者", "say 正在检测执行者"},
+	{"国内 / 国际 / 自定义网关", "say 选一家服务商"},
+	{"装着的插件有新版本", "the group's title 有更新 says it"},
+	{"还没装的插件", "the group's title 可以安装 says it"},
+	{"这台机器上还没有插件市场", "say what the market is in one sentence"},
+	{"下轮 ", "say 下一轮, to the minute"},
+	{"先审阅计划再决定是否执行", "say 先出计划给你看"},
+	{"继续推进", "say 未达成，继续"},
+	{"由她分派", "say 交给 Index, as the bots beside it are"},
+	{"其他（可选）", "say 或自己写一个答案（可选）"},
+	// A shortcut is a keycap beside its button, not the button's verb again.
+	{"↵ 允许", "show the keycap alone"},
+	{"↵ 提交", "show the keycap alone"},
 }
 
 // screenWords fails the shot when any text it draws names one of

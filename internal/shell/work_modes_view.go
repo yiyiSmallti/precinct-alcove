@@ -30,7 +30,7 @@ func (s *Shell) workBar(c *ui.Context, pal *palette, v *wsView, t *taskView, pla
 		r := t.run
 		label := fmt.Sprintf("%s · 第 %d/%d 轮", r.mode, r.round, r.limit)
 		if r.timer != nil {
-			label = fmt.Sprintf("%s · %d/%d 轮 · 下轮 %s", r.mode, r.round, r.limit, r.next.Format("15:04:05"))
+			label = fmt.Sprintf("%s · 第 %d/%d 轮 · 下一轮 %s", r.mode, r.round, r.limit, r.next.Format("15:04"))
 			placeholder = "发送新消息会停止自动执行"
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -51,7 +51,7 @@ func (s *Shell) workBar(c *ui.Context, pal *palette, v *wsView, t *taskView, pla
 			})
 		}
 		if mode == workPlan && (t == nil || !t.session.Running()) {
-			return "描述需求，先审阅计划再决定是否执行"
+			return "描述需求，先出计划给你看"
 		}
 		return placeholder
 	}
@@ -131,7 +131,7 @@ func roundDivider(c *ui.Context, pal *palette, e *events.Entry, rest []*events.E
 			case "【需要协助】":
 				result, ink = "需要你协助", pal.waiting
 			case "【继续推进】":
-				result, ink = "继续推进", pal.subtle
+				result, ink = "未达成，继续", pal.subtle
 			case "【正常】":
 				result, ink = "正常", pal.done
 			case "【异常】":

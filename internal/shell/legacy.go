@@ -43,9 +43,9 @@ func (s *Shell) legacyDSHState() legacyRuntimeState {
 // words a user can act on: the environment is gone, or it is coming back.
 func (s *Shell) legacyDSHMessage() string {
 	if s.legacyDSHState() == legacyPreparing {
-		return legacyDSHPreparingTitle + "，" + legacyDSHPreparingNote
+		return s.legacyEnvName() + " " + legacyDSHPreparingTitle + "，" + legacyDSHPreparingNote
 	}
-	return legacyDSHGoneTitle + "。" + legacyDSHGoneNote
+	return s.legacyEnvName() + " " + legacyDSHGoneTitle + "。" + legacyDSHGoneNote
 }
 
 // What a task with no executor says, in the two parts the one card shows:
@@ -54,8 +54,8 @@ func (s *Shell) legacyDSHMessage() string {
 const (
 	legacyDSHPreparingTitle = "正在准备"
 	legacyDSHPreparingNote  = "之前的记录可以先看，就绪后就能接着做。"
-	legacyDSHGoneTitle      = "已经不在了"
-	legacyDSHGoneNote       = "重新装回来就能接着做这个任务。"
+	legacyDSHGoneTitle      = "没装好或已停止"
+	legacyDSHGoneNote       = "重新安装后就能接着做这个任务。"
 )
 
 // legacyEnvName is the runtime a legacy task runs on, as the card names it.

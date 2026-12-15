@@ -271,7 +271,7 @@ func (f *ZCodeFlow) signedIn(ctx context.Context, token string, user zcodeUser) 
 	case copyRefused || zcodeCopyRefused(terr):
 		return nil, errors.New("智谱没有给出这个 key 的 secret（ZCode 4.0 起改为短期项目 token），请到智谱开放平台控制台复制 key 手动填入")
 	case noProject:
-		return nil, errors.New("这个账号没有能放 API key 的项目，也没有团队的 GLM Coding Plan")
+		return nil, errors.New("这个账号没有能放 API 密钥的项目，也没有团队的 GLM Coding Plan")
 	case !errors.Is(terr, errZCodeNoSeat):
 		return nil, terr // the team's own refusal, in its own words
 	}
@@ -479,7 +479,7 @@ func (f *ZCodeFlow) projectKey(ctx context.Context, token, org, project, name st
 		KeyType any    `json:"keyType"`
 	}
 	if err := f.call(ctx, http.MethodGet, keys, token, nil, &list, headers); err != nil {
-		return "", fmt.Errorf("智谱 API keys：%w", err)
+		return "", fmt.Errorf("智谱 API 密钥：%w", err)
 	}
 	id := ""
 	for _, k := range list {
@@ -500,12 +500,12 @@ func (f *ZCodeFlow) projectKey(ctx context.Context, token, org, project, name st
 			APIKey string `json:"apiKey"`
 		}
 		if err := f.call(ctx, http.MethodPost, keys, token, create, &made, headers); err != nil {
-			return "", fmt.Errorf("智谱 API key：%w", err)
+			return "", fmt.Errorf("智谱 API 密钥：%w", err)
 		}
 		id = made.APIKey
 	}
 	if id == "" {
-		return "", errors.New("智谱没有给出 API key")
+		return "", errors.New("智谱没有给出 API 密钥")
 	}
 	var copied struct {
 		SecretKey string `json:"secretKey"`
@@ -515,10 +515,10 @@ func (f *ZCodeFlow) projectKey(ctx context.Context, token, org, project, name st
 		if errors.As(err, &e) && (e.Status == http.StatusForbidden || e.Status == http.StatusNotFound || e.EnvCode == http.StatusForbidden || e.EnvCode == http.StatusNotFound) {
 			return "", &zcodeCopyError{ID: id, Err: err}
 		}
-		return "", fmt.Errorf("智谱 API key：%w", err)
+		return "", fmt.Errorf("智谱 API 密钥：%w", err)
 	}
 	if copied.SecretKey == "" {
-		return "", &zcodeCopyError{ID: id, Err: errors.New("智谱没有给出 API key 的 secret")}
+		return "", &zcodeCopyError{ID: id, Err: errors.New("智谱没有给出 API 密钥的 secret")}
 	}
 	return id + "." + copied.SecretKey, nil
 }

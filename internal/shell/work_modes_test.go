@@ -95,7 +95,7 @@ func TestWorkModeStopAndStaleTimer(t *testing.T) {
 	s.mu.Lock()
 	st, _ := s.statusOf(v, tk)
 	s.mu.Unlock()
-	if st.mark != markRun || !strings.Contains(strings.Join(tt.Texts(), " "), "下轮") {
+	if st.mark != markRun || !strings.Contains(strings.Join(tt.Texts(), " "), "下一轮") {
 		t.Fatalf("%+v %v", st, tt.Texts())
 	}
 	if err := tt.Click("停止自动执行"); err != nil {

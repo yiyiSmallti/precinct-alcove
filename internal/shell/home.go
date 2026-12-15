@@ -108,7 +108,7 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 						if ct, ok := s.draftBot(v); ok {
 							who = "「" + ct.Name + "」会"
 						}
-						openingBody(c, "描述一个任务，"+who+where+"完成，越界前先问你。").MaxWidth(600).TextAlign(ui.Center)
+						openingBody(c, "描述一个任务，"+who+where+"完成；要动文件夹外的东西会先问你。").MaxWidth(600).TextAlign(ui.Center)
 						s.waitingHere(c, pal, v)
 					})
 					s.homeLayerCompactCard(c, pal, v)
@@ -235,11 +235,7 @@ func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
 	}
 	t := c.Theme()
 	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
-		heading := "最近的任务"
-		if v.ws.ID == s.scratchID {
-			heading = "最近的个人任务 · 点击后在原文件夹填入提示"
-		}
-		ui.Text(c, heading).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+		ui.Text(c, "最近的任务").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
 			for _, item := range starts {
 				b := chipButton(c, pal, "start:"+item.ws+":"+item.label, item.label, false).Height(btnM.h).Padding(0, 12)
@@ -400,7 +396,7 @@ func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Accent)
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, "还没有模型凭据").FontSize(13).FontWeight(600)
-			ui.Text(c, "添加一个模型 API key 后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, "添加一个模型 API 密钥后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
 		})
 		if button(c, btnSecondary, "去添加").Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabModel

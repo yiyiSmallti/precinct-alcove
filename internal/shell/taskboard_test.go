@@ -222,7 +222,7 @@ func TestTasksV2NewTaskMenu(t *testing.T) {
 	if !tt.HasText("交给 Index") {
 		t.Fatalf("新任务 does not offer Index to hand it out; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("交给 Index，由她分派"); err != nil {
+	if err := tt.Click("交给 Index"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

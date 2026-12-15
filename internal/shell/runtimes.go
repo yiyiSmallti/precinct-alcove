@@ -169,7 +169,7 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 	hasTaskOverride := s.settings.DailyTaskRuntime != "" || s.settings.ScheduledTaskRuntime != ""
 	taskOpen := s.isSectionOpen("agents:task-defaults", hasTaskOverride)
 	settingsGroup(c, pal, "默认执行者", func() {
-		ui.Text(c, "执行者就是替你把任务做完的那一个：Index 自己在这台电脑上做，也可以交给装在这里的别的执行者。").
+		ui.Text(c, "执行者负责把任务做完。默认是 Index，也可以交给这台电脑上装的其他执行者。").
 			FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).Padding(12, 16, 8)
 		prefRow(c, pal, "新任务默认用", hint, func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
@@ -235,7 +235,7 @@ func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
 			ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "正在运行的执行者").FontSize(12.5).Shrink(0)
 				ui.Spacer(c)
-				ui.Text(c, "现在没有在跑的执行者").FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, "无").FontSize(12.5).TextColor(t.TextMuted)
 			})
 		})
 		return

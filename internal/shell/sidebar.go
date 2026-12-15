@@ -920,7 +920,7 @@ func when(t time.Time) string {
 	case t.After(startOfDay(now)):
 		return t.Format("15:04")
 	case t.Year() == now.Year():
-		return fmt.Sprintf("%d月%d日", t.Month(), t.Day())
+		return fmt.Sprintf("%d/%d", t.Month(), t.Day())
 	}
 	return t.Format("2006-01-02")
 }
