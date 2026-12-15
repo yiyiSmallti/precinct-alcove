@@ -32,12 +32,52 @@ final class Controls {
     return d;
   }
 
-  AlertDialog sheet(String title, LinearLayout v) {
+  Dialog sheet(String title, LinearLayout v) {
+    Dialog d = new Dialog(a);
+    d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+    boolean full = title.equals("我") || title.equals("设置");
+    LinearLayout root = a.column();
+    root.setBackground(a.shape(title.equals("设置") ? a.BG : a.WHITE, 30));
+    root.setPadding(0, a.dp(7), 0, a.dp(15));
+    root.setGravity(Gravity.CENTER_HORIZONTAL);
+    if (!full) {
+      View handle = new View(a);
+      handle.setBackground(a.shape(a.subtle, 4));
+      root.addView(handle, a.dp(38), a.dp(4));
+    }
+    LinearLayout bar = a.row();
+    a.pad(bar, 15, 7);
+    bar.addView(new Space(a), a.dp(60), 1);
+    a.grow(bar, a.pc.center(title, 17, a.INK, true));
+    TextView done = a.button("完成", a.WHITE, a.BLUE, d::dismiss);
+    a.pc.pill(done, d::dismiss);
+    bar.addView(done, a.dp(64), a.dp(44));
+    a.fill(root, bar);
     ScrollView sc = new ScrollView(a);
-    a.pad(v, 16, 12);
-    sc.addView(v);
-    return show(
-        new AlertDialog.Builder(a).setTitle(title).setView(sc).setNegativeButton("关闭", null));
+    a.pad(v, 18, 8);
+    sc.addView(v, -1, -2);
+    root.addView(sc, new LinearLayout.LayoutParams(-1, full ? 0 : -2, 1));
+    d.setContentView(root);
+    d.setCanceledOnTouchOutside(true);
+    Window window = d.getWindow();
+    window.setBackgroundDrawable(
+        new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+    window.setGravity(Gravity.BOTTOM);
+    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    int height = a.getResources().getDisplayMetrics().heightPixels;
+    int max = height * (full ? 91 : title.equals("会话信息") ? 57 : 84) / 100;
+    int width = Math.min(a.dp(700), a.getResources().getDisplayMetrics().widthPixels);
+    if (!full) {
+      root.measure(
+          View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST));
+      max = Math.min(max, root.getMeasuredHeight() + a.dp(12));
+    }
+    window.setLayout(width, max);
+    dialogs.add(d);
+    d.setOnDismissListener(x -> dialogs.remove(d));
+    d.show();
+    return d;
   }
 
   void select(String title, List<String> options, Consumer<Integer> action) {
@@ -86,8 +126,74 @@ final class Controls {
   }
 
   void option(LinearLayout box, String label, Runnable action) {
-    a.fill(box, a.button(label, WHITE, BLUE, action));
-    a.gap(box, 6);
+    int split = label.indexOf(" · ");
+    String title = split < 0 ? label : label.substring(0, split);
+    String value = split < 0 ? "" : label.substring(split + 3);
+    row(box, title, "", value, action);
+  }
+
+  void row(LinearLayout box, String title, String detail, String value, Runnable action) {
+    boolean destructive =
+        title.startsWith("移除") || title.startsWith("忘记") || title.startsWith("停止");
+    LinearLayout r = a.row(), text = a.column();
+    r.setMinimumHeight(a.dp(detail.isEmpty() ? 53 : 64));
+    a.pad(r, 6, 7);
+    int icon = 0;
+    switch (title) {
+      case "模型":
+      case "运行方式":
+        icon = R.drawable.ic_mode;
+        break;
+      case "上下文":
+      case "查看改动并评论":
+        icon = R.drawable.ic_file;
+        break;
+      case "新会话由谁来做":
+        icon = R.drawable.ic_person;
+        break;
+      case "思考强度":
+      case "压缩时机":
+        icon = R.drawable.ic_options;
+        break;
+      case "终端画面":
+        icon = R.drawable.ic_terminal;
+        break;
+      case "打开项目":
+        icon = R.drawable.ic_folder;
+        break;
+      case "新建项目":
+        icon = R.drawable.ic_plus;
+        break;
+      default:
+        if (title.endsWith("的其他会话")) icon = R.drawable.ic_clock;
+    }
+    if (icon != 0) {
+      ImageView mark = a.pc.icon(icon, 26, a.MUTED);
+      a.pad(mark, 4, 4);
+      mark.setBackground(a.shape(a.well, 7));
+      r.addView(mark);
+      a.pc.gap(r, 9);
+    }
+    a.fill(text, a.pc.line(title, 16, destructive ? a.RED : a.INK, true));
+    if (!detail.isEmpty()) {
+      a.gap(text, 2);
+      a.fill(text, a.pc.line(detail, 13, a.subtle, false));
+    }
+    a.grow(r, text);
+    if (!value.isEmpty()) {
+      TextView val = a.pc.line(value, 14, a.MUTED, false);
+      if (title.equals("权限")) {
+        val.setBackground(a.shape(a.well, 18));
+        a.pad(val, 9, 6);
+      }
+      val.setMaxWidth(a.dp(132));
+      r.addView(val);
+      a.pc.gap(r, 6);
+    }
+    r.addView(a.pc.icon(R.drawable.ic_chevron, 15, a.subtle));
+    a.action(r, android.graphics.Color.TRANSPARENT, action);
+    a.fill(box, r);
+    a.pc.rule(box, 6);
   }
 
   String transport() {
@@ -130,32 +236,120 @@ final class Controls {
     }
   }
 
-  void device() {
-    LinearLayout v = a.body;
-    option(v, "远程桌面", a.mirror::screen);
-    option(v, "模型与电脑设置", this::settings);
-    option(v, "运行中的执行者", this::runtimes);
-    option(
-        v,
-        "任务提醒 · " + (LinkService.enabled(a) ? "已开启" : "已关闭"),
+  Switch notification;
+
+  void updateNotifications() {
+    if (notification != null) notification.setChecked(LinkService.enabled(a));
+  }
+
+  void toggleAlerts() {
+    if (a.demo()) {
+      a.toast("请连接真实电脑后开启提醒");
+      return;
+    }
+    if (LinkService.enabled(a)) {
+      a.notifications(false);
+      return;
+    }
+    confirm(
+        "接收任务提醒",
+        "保持与电脑的加密连接，并在后台显示通知。断开连接或强制退出应用后停止提醒。",
         () -> {
-          if (LinkService.enabled(a)) {
-            a.notifications(false);
-            return;
-          }
-          confirm(
-              "接收任务提醒",
-              "保持与电脑的加密连接，并在后台显示通知。断开连接或强制退出应用后停止提醒。",
-              () -> {
-                if (Build.VERSION.SDK_INT >= 33)
-                  a.requestPermissions(
-                      new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 2);
-                else a.notifications(true);
-              });
+          if (Build.VERSION.SDK_INT >= 33)
+            a.requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 2);
+          else a.notifications(true);
         });
-    a.label(v, "已配对的电脑");
-    computers(v);
-    option(v, "添加电脑", a::addComputer);
+  }
+
+  void me() {
+    LinearLayout v = a.column();
+    Design pc = a.pc;
+    LinearLayout hero = a.column();
+    hero.setGravity(Gravity.CENTER);
+    ImageView phone = pc.icon(R.drawable.ic_phone, 72, a.MUTED);
+    a.pad(phone, 20, 20);
+    phone.setBackground(a.shape(a.well, 40));
+    hero.addView(phone);
+    a.gap(hero, 8);
+    hero.addView(pc.center(a.phoneName(), 22, a.INK, true));
+    a.gap(hero, 6);
+    hero.addView(pc.center("●  " + connection(), 14, a.MUTED, false));
+    a.fill(v, hero);
+    pc.section(v, "电脑");
+    pc.listRow(
+        v,
+        pc.icon(R.drawable.ic_desktop, 28, a.MUTED),
+        a.desktop.optString("name"),
+        "正在使用",
+        "✓  〉",
+        "",
+        false,
+        () -> {
+          if (a.demo()) a.toast("演示电脑仅使用本机数据");
+          else confirm("安全码", a.remote.safety + "\n" + transport() + " · 端到端加密", () -> {});
+        });
+    pc.rule(v, 40);
+    if (!a.demo()) computers(v);
+    pc.listRow(
+        v,
+        pc.icon(R.drawable.ic_plus, 28, a.BLUE),
+        "添加电脑",
+        "在电脑的设置 › 设备里生成配对码",
+        "〉",
+        "",
+        false,
+        () -> {
+          close();
+          a.addComputer();
+        });
+    List<JSONObject> running = rows(a.state, "runningRuntimes");
+    if (!running.isEmpty()) {
+      pc.section(v, "正在运行  " + running.size());
+      for (JSONObject r : running) {
+        String kind = r.optString("Kind", "index");
+        pc.listRow(
+            v,
+            pc.avatar(kind, 36),
+            pc.agentName(kind),
+            a.name(r.optString("WorkspaceID")) + " · " + (r.optBoolean("Busy") ? "运行中" : "空闲"),
+            "〉",
+            "",
+            false,
+            this::runtimes);
+      }
+    }
+    pc.section(v, "更多");
+    pc.listRow(
+        v,
+        pc.icon(R.drawable.ic_options, 28, a.MUTED),
+        "设置",
+        "模型、自动压缩、项目、手机名字和加密",
+        "〉",
+        "",
+        false,
+        () -> settings(true));
+    if (a.demo()) option(v, "退出演示", () -> a.disconnect(""));
+    else {
+      option(
+          v,
+          "远程桌面",
+          () -> {
+            close();
+            a.mirror.screen();
+          });
+      option(v, "断开连接", () -> a.disconnect(""));
+      option(v, "忘记这台电脑", a::forget);
+    }
+    sheet("我", v);
+  }
+
+  String connection() {
+    return a.desktop.optString("name")
+        + " · "
+        + (a.demo() ? "演示模式（本机模拟，没有连接真实电脑）" : transport() + " · 端到端加密");
+  }
+
+  void device(LinearLayout v) {
     if (a.account != null)
       option(
           v,
@@ -203,6 +397,7 @@ final class Controls {
                 a.phoneName(),
                 s -> {
                   a.getSharedPreferences("options", 0).edit().putString("name", s).apply();
+                  close();
                   a.home(false);
                   a.toast("下次连接时生效");
                 }));
@@ -322,7 +517,7 @@ final class Controls {
   }
 
   void projectMenu(String wid) {
-    List<String> opts = new ArrayList<>(Arrays.asList("项目概览", "新建会话", "改名", "移除项目"));
+    List<String> opts = new ArrayList<>(Arrays.asList("项目概览", "在这里新会话", "改名", "移除项目"));
     if (!a.full() || wid.equals(a.state.optString("scratchId")))
       opts = opts.subList(0, a.full() ? 2 : 1);
     select(
@@ -391,87 +586,108 @@ final class Controls {
   }
 
   void settings() {
+    settings(false);
+  }
+
+  void settings(boolean phoneSettings) {
     LinearLayout v = a.column();
     JSONObject s = a.state.optJSONObject("settings");
     if (s == null) s = obj();
-    a.label(v, "改动同步到电脑，对后续任务生效。");
-    for (JSONObject cr : rows(a.state, "credentials")) {
-      a.label(v, cr.optString("label") + " · " + cr.optString("provider"));
-      for (JSONObject m : rows(a.state, "models")) {
-        if (!cr.optString("id").equals(m.optString("credential"))) continue;
-        String id = cr.optString("id"), model = m.optString("model");
-        boolean current =
-            m.optBoolean("current")
-                && (s.optString("defaultCredential").isEmpty()
-                    || id.equals(s.optString("defaultCredential")));
-        String label =
-            (current ? "✓  " : "")
-                + model
-                + "  ·  "
-                + m.optInt("context", m.optInt("window"))
-                + " tokens";
-        if (!a.full()) {
-          a.label(v, label);
-          continue;
-        }
-        option(
-            v,
-            label,
-            () ->
-                select(
-                    model,
-                    Arrays.asList("用于后续任务", "上下文大小"),
-                    i -> {
-                      if (i == 0)
-                        a.write(
-                            "credential.setModel",
-                            obj("id", id, "model", model),
-                            r -> {
-                              close();
-                              a.toast("已切换模型");
-                            });
-                      else {
-                        JSONArray sizes = m.optJSONArray("sizes");
-                        List<Integer> values = new ArrayList<>();
-                        values.add(0);
-                        if (sizes != null)
-                          for (int j = 0; j < sizes.length(); j++)
-                            if (sizes.optInt(j) > 0) values.add(sizes.optInt(j));
-                        List<String> names = new ArrayList<>();
-                        for (int n : values) names.add(n == 0 ? "自动" : n + " tokens");
-                        select(
-                            "上下文大小",
-                            names,
-                            j ->
-                                a.write(
-                                    "credential.setContext",
-                                    obj("id", id, "model", model, "context", values.get(j)),
-                                    r -> {
-                                      close();
-                                      a.toast("已更新上下文");
-                                    }));
-                      }
-                    }));
-        if (current && m.optJSONArray("efforts") != null) {
-          JSONArray e = m.optJSONArray("efforts");
-          List<String> list = new ArrayList<>();
-          for (int j = 0; j < e.length(); j++) list.add(e.optString(j));
-          if (!list.isEmpty())
-            option(
-                v,
-                "思考强度 · " + s.optString("reasoningEffort", "默认"),
-                () -> select("思考强度", list, j -> patch("reasoningEffort", list.get(j))));
-        }
+    LinearLayout page = v;
+    if (phoneSettings) {
+      LinearLayout hero = a.card(page);
+      hero.setGravity(Gravity.CENTER);
+      hero.addView(a.pc.avatar("index", 64));
+      a.gap(hero, 9);
+      hero.addView(a.pc.center("Index", 24, a.INK, true));
+      a.gap(hero, 6);
+      hero.addView(a.pc.center("●  已连接 " + connection(), 13, a.MUTED, false));
+      if (!rows(a.state, "runningRuntimes").isEmpty()) {
+        a.gap(hero, 7);
+        TextView count =
+            a.pc.center(rows(a.state, "runningRuntimes").size() + " 个在运行", 12, a.MUTED, true);
+        count.setBackground(a.shape(a.well, 15));
+        a.pad(count, 8, 4);
+        hero.addView(count);
       }
+      a.pc.section(page, "通知");
+      LinearLayout box = a.card(page), line = a.row();
+      a.grow(line, a.pc.line("后台提醒", 16, a.INK, true));
+      notification = new Switch(a);
+      notification.setContentDescription("后台提醒");
+      updateNotifications();
+      notification.setOnClickListener(
+          view -> {
+            updateNotifications();
+            toggleAlerts();
+          });
+      line.addView(notification);
+      a.fill(box, line);
+      a.label(page, "保持与电脑的连接以接收提醒。断开连接或结束应用进程后停止提醒。");
+      a.pc.section(page, "电脑上的设置");
+      v = a.card(page);
+    } else a.label(v, "改动同步到电脑，对后续任务生效。");
+    List<JSONObject> models = rows(a.state, "models");
+    JSONObject current = null;
+    for (JSONObject m : models)
+      if (m.optBoolean("current")
+          && (s.optString("defaultCredential").isEmpty()
+              || s.optString("defaultCredential").equals(m.optString("credential")))) {
+        current = m;
+        break;
+      }
+    String currentName = current == null ? "自动" : current.optString("model", "自动");
+    if (phoneSettings) {
+      if (a.full()) row(v, "模型", "", currentName, () -> modelPicker(models));
+      else a.label(v, "模型 · " + currentName);
+    } else modelRows(v, models);
+    if (current != null) {
+      JSONObject selected = current;
+      List<String> efforts = new ArrayList<>();
+      JSONArray e = selected.optJSONArray("efforts");
+      if (e != null) for (int j = 0; j < e.length(); j++) efforts.add(e.optString(j));
+      if (a.full() && !efforts.isEmpty()) {
+        if (phoneSettings)
+          row(
+              v,
+              "思考强度",
+              "",
+              s.optString("reasoningEffort", "默认"),
+              () -> select("思考强度", efforts, j -> patch("reasoningEffort", efforts.get(j))));
+        else {
+          a.pc.section(v, "思考强度");
+          a.pc.segment(
+              v,
+              efforts.toArray(new String[0]),
+              efforts.indexOf(s.optString("reasoningEffort")),
+              j -> patch("reasoningEffort", efforts.get(j)));
+          a.gap(v, 10);
+        }
+      } else a.label(v, "思考强度 · " + s.optString("reasoningEffort", "不可调"));
+      if (a.full()) row(v, "上下文", "", window(selected), () -> context(selected));
     }
-    if (a.full()) {
+    if (phoneSettings && a.full()) {
       option(
           v,
-          "默认执行者 · " + s.optString("defaultRuntime", "Index"),
+          "新会话由谁来做 · " + a.pc.agentName(s.optString("defaultRuntime", "index")),
           () -> agents(k -> patch("defaultRuntime", k)));
       JSONObject comp = s.optJSONObject("compaction");
       boolean off = comp != null && comp.optBoolean("off");
-      option(v, off ? "开启自动压缩" : "关闭自动压缩", () -> patch("compaction.off", !off));
+      LinearLayout toggle = a.row();
+      toggle.setMinimumHeight(a.dp(53));
+      a.pad(toggle, 6, 7);
+      a.grow(toggle, a.pc.line("自动压缩", 16, a.INK, true));
+      Switch compaction = new Switch(a);
+      compaction.setContentDescription("自动压缩");
+      compaction.setChecked(!off);
+      compaction.setOnClickListener(
+          x -> {
+            compaction.setChecked(!off);
+            patch("compaction.off", !off);
+          });
+      toggle.addView(compaction);
+      a.fill(v, toggle);
+      a.pc.rule(v, 6);
       option(
           v,
           "压缩时机 · " + (comp == null ? 80 : comp.optInt("threshold", 80)) + "%",
@@ -481,7 +697,33 @@ final class Controls {
                   Arrays.asList("50%", "60%", "70%", "80%", "90%"),
                   i -> patch("compaction.threshold", 50 + i * 10)));
     }
-    sheet("模型与电脑设置", v);
+    if (phoneSettings) {
+      a.pc.section(page, "项目");
+      LinearLayout projects = a.card(page);
+      for (JSONObject ws : rows(a.state, "workspaces")) {
+        String id = ws.optString("id");
+        option(
+            projects,
+            a.name(id),
+            () -> {
+              close();
+              a.workspace.openProject(id);
+            });
+      }
+      if (a.full())
+        option(
+            projects,
+            "新建项目",
+            () -> {
+              close();
+              dirs(null);
+            });
+      if (!a.demo()) {
+        a.pc.section(page, "设备与账号");
+        device(a.card(page));
+      }
+    }
+    sheet(phoneSettings ? "设置" : "运行方式", page);
   }
 
   void agents(Consumer<String> cb) {
@@ -511,7 +753,42 @@ final class Controls {
       }
     final String kind = selected.isEmpty() ? "index" : selected;
     LinearLayout v = a.column();
-    a.label(v, a.name(wid) + " · " + kind);
+    Design pc = a.pc;
+    LinearLayout heading = a.row(), metadata = a.column();
+    heading.addView(pc.project(wid, pc.agent(wid, sid)));
+    pc.gap(heading, 11);
+    a.grow(heading, metadata);
+    a.fill(v, heading);
+    a.fill(metadata, pc.line(a.chatTitle, 16, a.INK, true));
+    a.fill(
+        metadata,
+        pc.line(pc.agentName(pc.agent(wid, sid)) + " · " + a.name(wid), 14, a.subtle, false));
+    for (JSONObject w : rows(a.state, "workspaces"))
+      if (wid.equals(w.optString("id"))) {
+        TextView dir = pc.line(w.optString("dir"), 12, a.subtle, false);
+        dir.setTypeface(android.graphics.Typeface.MONOSPACE);
+        dir.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        a.fill(metadata, dir);
+      }
+    pc.section(v, "怎么做");
+    if (sid.isEmpty())
+      option(
+          v,
+          "在哪里 · " + a.name(wid),
+          () -> {
+            List<JSONObject> spaces = rows(a.state, "workspaces");
+            List<String> names = new ArrayList<>();
+            for (JSONObject w : spaces) names.add(a.name(w.optString("id")));
+            select(
+                "选择项目",
+                names,
+                i -> {
+                  String draft = a.input.getText().toString();
+                  close();
+                  a.chat(spaces.get(i).optString("id"), "", "新建会话");
+                  a.input.setText(draft);
+                });
+          });
     if (sid.isEmpty() && a.full())
       option(
           v,
@@ -519,12 +796,15 @@ final class Controls {
           () ->
               agents(
                   k -> {
+                    String draft = a.input.getText().toString();
                     a.workspace.runtime = k;
                     a.workspace.permission = null;
                     close();
+                    a.chat(wid, "", "新建会话");
+                    a.input.setText(draft);
                     chatOptions();
                   }));
-    boolean index = kind.equals("index");
+    boolean index = Design.key(kind).equals("index");
     List<String> labels =
         index
             ? Arrays.asList("确认每一步", "自动接受编辑", "计划模式", "工作区内放行", "完全放行")
@@ -534,9 +814,11 @@ final class Controls {
             ? Arrays.asList("ask", "accept-edits", "plan", "workspace", "full")
             : Arrays.asList("read-only", "ask", "workspace", "full");
     if (a.full() && !a.workspace.terminal(sid))
-      option(
+      row(
           v,
-          "权限 · " + (modes.contains(permission) ? labels.get(modes.indexOf(permission)) : "工作区内放行"),
+          "权限",
+          sid.isEmpty() ? "" : index ? "正在跑的这一轮从下一步起生效" : "下一轮生效",
+          modes.contains(permission) ? labels.get(modes.indexOf(permission)) : "工作区内放行",
           () ->
               select(
                   "选择权限",
@@ -561,7 +843,33 @@ final class Controls {
                     if (mode.equals("full")) confirm("完全放行？", "执行者可以在工作区之外操作，不再逐步确认。", apply);
                     else apply.run();
                   }));
-    option(v, "模型、思考强度和上下文", this::settings);
+    row(v, "运行方式", "模型、思考强度和上下文", "", this::settings);
+    pc.section(v, "这个会话");
+    if (!sid.isEmpty()) {
+      if (a.workspace.terminal(sid))
+        option(
+            v,
+            "终端画面",
+            () -> {
+              close();
+              a.mirror.terminal();
+            });
+      option(v, "查看改动并评论", () -> diff(obj("workspaceId", wid, "taskId", sid)));
+      String key = pc.agent(wid, sid);
+      List<JSONObject> chats = a.workspace.list(null);
+      chats.removeIf(t -> !key.equals(t.optString("agent")) || sid.equals(t.optString("id")));
+      if (!chats.isEmpty())
+        option(v, pc.agentName(key) + " 的其他会话", () -> a.workspace.choose("其他会话", chats));
+    }
+    if (a.full() && !a.workspace.terminal(sid))
+      option(
+          v,
+          "可视化回复",
+          () -> {
+            close();
+            a.reader.prompt();
+          });
+    if (a.full() && a.running(sid)) option(v, "停止本轮", a::cancelTurn);
     option(
         v,
         "打开项目",
@@ -578,10 +886,91 @@ final class Controls {
           close();
           a.refresh(true);
         });
-    sheet("会话选项", v);
+    sheet(sid.isEmpty() ? "这次怎么做" : "会话信息", v);
   }
 
   void diff(JSONObject target) {
     new Review(a, this, target).load();
+  }
+
+  void modelPicker(List<JSONObject> models) {
+    LinearLayout box = a.column();
+    modelRows(box, models);
+    sheet("模型", box);
+  }
+
+  void modelRows(LinearLayout box, List<JSONObject> models) {
+    if (models.isEmpty()) {
+      a.label(box, "电脑尚未提供可选模型");
+      return;
+    }
+    for (JSONObject cr : rows(a.state, "credentials")) {
+      String id = cr.optString("id");
+      boolean first = true;
+      for (JSONObject model : models) {
+        if (!id.equals(model.optString("credential"))) continue;
+        if (first) {
+          a.pc.section(box, cr.optString("label"));
+          first = false;
+        }
+        String name = model.optString("model");
+        String title = (model.optBoolean("current") ? "✓  " : "") + name;
+        if (!a.full()) {
+          a.label(box, title + " · " + window(model));
+          continue;
+        }
+        row(
+            box,
+            title,
+            "",
+            window(model),
+            () ->
+                a.write(
+                    "credential.setModel",
+                    obj("id", id, "model", name),
+                    r -> {
+                      close();
+                      a.toast("已切换模型");
+                    }));
+      }
+    }
+  }
+
+  String window(JSONObject m) {
+    int n = m.optInt("context");
+    if (n > 0) return size(n);
+    return m.optInt("window") > 0 ? "自动 (" + size(m.optInt("window")) + ")" : "自动";
+  }
+
+  String size(int n) {
+    return n % 1024 == 0 ? n / 1024 + "K" : String.valueOf(n);
+  }
+
+  void context(JSONObject m) {
+    List<Integer> sizes = new ArrayList<>();
+    sizes.add(0);
+    JSONArray options = m.optJSONArray("sizes");
+    if (options != null)
+      for (int i = 0; i < options.length(); i++)
+        if (options.optInt(i) > 0) sizes.add(options.optInt(i));
+    List<String> labels = new ArrayList<>();
+    for (int n : sizes) labels.add(n == 0 ? "自动" : size(n));
+    select(
+        "上下文大小",
+        labels,
+        i ->
+            a.write(
+                "credential.setContext",
+                obj(
+                    "id",
+                    m.optString("credential"),
+                    "model",
+                    m.optString("model"),
+                    "context",
+                    sizes.get(i)),
+                r -> {
+                  close();
+                  a.toast("已更新上下文");
+                }));
   }
 }

@@ -3,7 +3,6 @@ package cloud.precinct.alcovego;
 import static cloud.precinct.alcovego.MainActivity.*;
 import static cloud.precinct.alcovego.Remote.obj;
 
-import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.widget.*;
 import java.util.*;
@@ -33,7 +32,7 @@ final class Review {
         target,
         r -> {
           if (a.full()) {
-            submit = a.button("选择改动行添加评论", TINT, BLUE, this::send);
+            submit = a.button("选择改动行添加评论", a.TINT, a.BLUE, this::send);
             a.fill(body, submit);
           }
           a.query(
@@ -116,9 +115,10 @@ final class Review {
         while (index < end) {
           int i = index++, n = numbers.get(i);
           String line = lines.get(i);
-          TextView t = a.text((n == 0 ? "" : n + "  ") + line, 13, INK, false);
+          TextView t = a.text((n == 0 ? "" : n + "  ") + line, 13, a.INK, false);
           t.setTypeface(Typeface.MONOSPACE);
-          int color = line.startsWith("+") ? 0xffd9f5e6 : line.startsWith("-") ? 0xffffe3de : WHITE;
+          int color =
+              line.startsWith("+") ? a.positive : line.startsWith("-") ? a.negative : a.WHITE;
           if (n > 0 && a.full())
             a.action(
                 t,
@@ -137,7 +137,7 @@ final class Review {
                           a, android.R.layout.simple_spinner_dropdown_item, choices));
                   a.fill(form, range);
                   a.fill(form, text);
-                  AlertDialog dialog = c.sheet(path + " · 选择结束行", form);
+                  android.app.Dialog dialog = c.sheet(path + " · 选择结束行", form);
                   c.option(
                       form,
                       "加入评论",
@@ -160,7 +160,7 @@ final class Review {
                                 "text",
                                 msg));
                         submit.setText("发送评论 (" + drafts.length() + ")");
-                        t.setBackgroundColor(TINT);
+                        t.setBackgroundColor(a.TINT);
                         dialog.dismiss();
                         a.toast("已加入，返回文件列表后统一发送");
                       });
@@ -173,8 +173,8 @@ final class Review {
           TextView next =
               a.button(
                   "加载更多",
-                  TINT,
-                  BLUE,
+                  a.TINT,
+                  a.BLUE,
                   () -> {
                     box.removeViewAt(box.getChildCount() - 1);
                     more();

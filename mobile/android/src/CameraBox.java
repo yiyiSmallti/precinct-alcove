@@ -1,10 +1,6 @@
 package cloud.precinct.alcovego;
 
-import android.app.Activity;
-import android.content.Intent;
-import android.graphics.Color;
 import android.hardware.Camera;
-import android.os.Bundle;
 import android.view.*;
 import android.widget.*;
 import com.google.zxing.*;
@@ -14,64 +10,49 @@ import java.util.concurrent.*;
 
 // Decode the luminance plane locally. A one-shot callback provides back pressure.
 @SuppressWarnings("deprecation")
-public final class ScanActivity extends Activity implements SurfaceHolder.Callback {
+final class CameraBox extends TextureView implements TextureView.SurfaceTextureListener {
+  private final MainActivity a;
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private Camera camera;
-  private SurfaceHolder surface;
   private boolean active;
+  private final TextView hint;
 
-  @Override
-  protected void onCreate(Bundle saved) {
-    super.onCreate(saved);
-    FrameLayout root = new FrameLayout(this);
-    root.setBackgroundColor(Color.BLACK);
-    SurfaceView preview = new SurfaceView(this);
-    root.addView(preview);
-    preview.getHolder().addCallback(this);
-    TextView hint = new TextView(this);
-    hint.setText("将电脑上的配对二维码放在画面中央");
-    hint.setGravity(Gravity.CENTER);
-    hint.setTextColor(Color.WHITE);
-    hint.setBackgroundColor(0x99000000);
-    hint.setPadding(16, 48, 16, 140);
-    hint.setTextSize(17);
-    root.addView(hint, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-    setContentView(root);
+  CameraBox(MainActivity owner, TextView hint) {
+    super(owner);
+    a = owner;
+    this.hint = hint;
+    setSurfaceTextureListener(this);
   }
 
-  @Override
-  public void surfaceCreated(SurfaceHolder s) {
-    surface = s;
+  public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture t, int w, int h) {
     open();
   }
 
-  @Override
-  public void surfaceChanged(SurfaceHolder s, int f, int w, int h) {}
+  public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture t, int w, int h) {
+    release();
+    open();
+  }
 
-  @Override
-  public void surfaceDestroyed(SurfaceHolder s) {
-    surface = null;
+  public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture t) {
+    release();
+    return true;
+  }
+
+  public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture t) {}
+
+  void pause() {
+    active = false;
     release();
   }
 
-  @Override
-  protected void onResume() {
-    super.onResume();
+  void resume() {
     active = true;
     open();
   }
 
-  @Override
-  protected void onPause() {
-    active = false;
-    release();
-    super.onPause();
-  }
-
-  @Override
-  protected void onDestroy() {
+  void close() {
+    pause();
     worker.shutdownNow();
-    super.onDestroy();
   }
 
   private void release() {
@@ -82,7 +63,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private void open() {
-    if (!active || surface == null || camera != null) return;
+    if (!active || !isAvailable() || camera != null) return;
     try {
       camera = Camera.open();
       Camera.Parameters p = camera.getParameters();
@@ -93,14 +74,27 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
         if (size.width <= 1920 && (best == null || size.width > best.width)) best = size;
       if (best != null) p.setPreviewSize(best.width, best.height);
       camera.setParameters(p);
-      camera.setDisplayOrientation(90);
-      camera.setPreviewDisplay(surface);
+      Camera.CameraInfo info = new Camera.CameraInfo();
+      Camera.getCameraInfo(0, info);
+      int rotation =
+          (info.orientation + 360 - 90 * a.getWindowManager().getDefaultDisplay().getRotation())
+              % 360;
+      camera.setDisplayOrientation(rotation);
+      Camera.Size size = camera.getParameters().getPreviewSize();
+      float ratio =
+          rotation % 180 == 0 ? (float) size.width / size.height : (float) size.height / size.width;
+      float scale = ratio * getHeight() / getWidth();
+      android.graphics.Matrix m = new android.graphics.Matrix();
+      m.setScale(Math.max(1f, scale), Math.max(1f, 1f / scale), getWidth() / 2f, getHeight() / 2f);
+      setTransform(m);
+      camera.setPreviewTexture(getSurfaceTexture());
       camera.startPreview();
+      hint.setText("对准电脑上的二维码");
+      hint.setCompoundDrawables(null, null, null, null);
       camera.setOneShotPreviewCallback(this::scan);
     } catch (Exception e) {
       release();
-      Toast.makeText(this, "无法打开相机，请粘贴配对码", Toast.LENGTH_LONG).show();
-      finish();
+      hint.setText("无法打开相机，请粘贴配对码");
     }
   }
 
@@ -116,17 +110,17 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
             String code =
                 new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(y))).getText();
             if (code.startsWith(Remote.PREFIX) || code.equals(Demo.CODE)) {
-              runOnUiThread(
+              a.runOnUiThread(
                   () -> {
                     if (camera != source) return;
-                    setResult(RESULT_OK, new Intent().putExtra("code", code));
-                    finish();
+                    pause();
+                    a.pair(code);
                   });
               return;
             }
           } catch (ReaderException | RuntimeException ignored) {
           }
-          runOnUiThread(
+          a.runOnUiThread(
               () -> {
                 if (camera == source) source.setOneShotPreviewCallback(this::scan);
               });
