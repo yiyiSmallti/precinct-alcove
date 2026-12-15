@@ -1154,7 +1154,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 		return
 	}
 	// A new task takes the mode its draft's chip shows, sent as it is:
-	// 工作区内直接做 included, for an empty one is the other device's
+	// 工作区内放行 included, for an empty one is the other device's
 	// default. A task has its own there.
 	perm, metaPerm := "", ""
 	if t == nil {

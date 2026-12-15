@@ -51,7 +51,7 @@ var Hints = map[string]string{
 	Full:        "做什么都不问，包括项目以外",
 }
 
-var Labels = map[string]string{ReadOnly: "只读", Plan: "计划模式", Ask: "确认每一步", AcceptEdits: "自动接受编辑", Workspace: "工作区内直接做", Full: "完全放行"}
+var Labels = map[string]string{ReadOnly: "只读", Plan: "计划模式", Ask: "确认每一步", AcceptEdits: "自动接受编辑", Workspace: "工作区内放行", Full: "完全放行"}
 
 // Norm is tier as stored: "" and unknown tiers are Workspace.
 func Norm(tier string) string {

@@ -104,7 +104,7 @@ public struct TaskMeta: Codable, Sendable, Identifiable, Equatable {
     public var createdAt: Date?
     public var updatedAt: Date?
     /// The task's permission tier, or Index mode (Permission.tiers); nil
-    /// and "" are 工作区内直接做.
+    /// and "" are 工作区内放行.
     public var permission: String?
     /// The task that took this one over (切换 Agent 继续 on the desktop):
     /// set, it takes no more input; "-" while the handover is under way.
@@ -136,7 +136,7 @@ public enum Permission {
     /// Offered for Index tasks, in the picker's order.
     public static let indexModes = [ask, acceptEdits, plan, workspace, full]
 
-    public static let labels = [readOnly: "只读", plan: "计划模式", ask: "确认每一步", acceptEdits: "自动接受编辑", workspace: "工作区内直接做", full: "完全放行"]
+    public static let labels = [readOnly: "只读", plan: "计划模式", ask: "确认每一步", acceptEdits: "自动接受编辑", workspace: "工作区内放行", full: "完全放行"]
 
     /// tier as stored: nil, "" and unknown tiers are workspace.
     public static func norm(_ tier: String?) -> String {

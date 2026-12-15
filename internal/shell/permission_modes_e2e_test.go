@@ -31,8 +31,8 @@ package shell
 //     this device's tasks: the change lands on the mirrored device's view
 //     of a task with the same id, and the local task keeps the old mode
 //     (to be saved back over the phone's by its next status change).
-//  10. On another device's task, a change from 完全放行 to 工作区内直接做
-//     that does not get there leaves the chip on 工作区内直接做 while the
+//  10. On another device's task, a change from 完全放行 to 工作区内放行
+//     that does not get there leaves the chip on 工作区内放行 while the
 //     task still runs in 完全放行 there.
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
@@ -421,14 +421,14 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		got := strings.Join(tt.Texts(), "、")
 		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
-		for _, l := range []string{"确认每一步", "自动接受编辑", "计划模式", "工作区内直接做（默认）", "完全放行"} {
+		for _, l := range []string{"确认每一步", "自动接受编辑", "计划模式", "工作区内放行（默认）", "完全放行"} {
 			if !strings.Contains(got, l) {
 				return fmt.Errorf("菜单缺「%s」：%s", l, got)
 			}
 		}
 		return nil
 	}())
-	rep.step("输入框旁的权限菜单列出 Index 的五个模式", nil, "确认每一步、自动接受编辑、计划模式、工作区内直接做（默认）、完全放行")
+	rep.step("输入框旁的权限菜单列出 Index 的五个模式", nil, "确认每一步、自动接受编辑、计划模式、工作区内放行（默认）、完全放行")
 	fatal("打开任务模式", openRunSetting(tt, "任务模式"))
 	tt.Frame()
 	shot("modes")
@@ -566,8 +566,8 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		rep.step("拒绝后不改，模型拿到错误", joinErr(errs), "hello.txt 仍是 hello")
 	}
 
-	// 3. 工作区内直接做, switched to 确认每一步 while the turn runs.
-	fatal("选工作区内直接做", pick("工作区内直接做（默认）"))
+	// 3. 工作区内放行, switched to 确认每一步 while the turn runs.
+	fatal("选工作区内放行", pick("工作区内放行（默认）"))
 	fatal("发第 3 条消息", send("【第3轮】把 hello 改成 hello3"))
 	fatal("第 3 轮开始", wait("第 3 轮的第一次请求", func() bool {
 		select {
@@ -596,7 +596,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		if len(asked) != 3 || !strings.Contains(asked[2], "改文件") {
 			errs = append(errs, fmt.Sprintf("切换后没先问：%q", asked))
 		}
-		rep.step("运行中切到确认每一步：本轮下一个工具调用就生效", joinErr(errs), "这一轮按工作区内直接做开始，切换后 write 弹确认")
+		rep.step("运行中切到确认每一步：本轮下一个工具调用就生效", joinErr(errs), "这一轮按工作区内放行开始，切换后 write 弹确认")
 	}
 	if len(v.approvals) == 1 {
 		fatal("允许", tt.Click("允许"))
@@ -678,7 +678,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		if stored, _ := a.Tasks.Get(ws.ID, tk4.meta.ID); stored.Permission != permission.Plan {
 			errs = append(errs, "存盘的模式不是 plan："+stored.Permission)
 		}
-		rep.step("新任务刚发出、运行时还没接上就切到计划模式：这条消息按计划模式跑", joinErr(errs), "按工作区内直接做发出，同一时刻切到计划模式；write 被拒，turn4.txt 没写")
+		rep.step("新任务刚发出、运行时还没接上就切到计划模式：这条消息按计划模式跑", joinErr(errs), "按工作区内放行发出，同一时刻切到计划模式；write 被拒，turn4.txt 没写")
 	}
 
 	// 6. The window mirrors another device that has a task of the same id
@@ -717,7 +717,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 	}
 
 	// 7. The window controls a real paired device whose task is in 完全放行
-	// and lowers it to 工作区内直接做; that device has no such task, so the
+	// and lowers it to 工作区内放行; that device has no such task, so the
 	// change fails there and the chip goes back to 完全放行. No frame is
 	// drawn: the snapshot is made up, the device and the call are real.
 	{
@@ -775,7 +775,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		}
 		s.restoreLocalLocked()
 		s.mu.Unlock()
-		rep.step("改另一台设备上任务的模式（完全放行→工作区内直接做）没送到：芯片退回完全放行", joinErr(errs), "真实配对的另一台设备上没有这个任务，remote.task.permission.set 失败；"+detail)
+		rep.step("改另一台设备上任务的模式（完全放行→工作区内放行）没送到：芯片退回完全放行", joinErr(errs), "真实配对的另一台设备上没有这个任务，remote.task.permission.set 失败；"+detail)
 	}
 	// The same runtime and model, this time from the work mode menu.
 	for _, test := range []struct{ mode, prompt, want, detail string }{

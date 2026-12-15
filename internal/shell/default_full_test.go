@@ -16,8 +16,8 @@ import (
 //  2. A click makes it the default with no confirmation.
 //  3. 取消 still saves it, or leaves the bar up.
 //  4. Confirmed, it is not saved (App.DefaultPermission, what new tasks
-//     and plugins' tasks get, stays 工作区内直接做), or saved but the window
-//     still treats it as 工作区内直接做 (the old 「never a default」 clamp).
+//     and plugins' tasks get, stays 工作区内放行), or saved but the window
+//     still treats it as 工作区内放行 (the old 「never a default」 clamp).
 //  5. A new task's draft does not start in 完全放行.
 //
 // With ALCOVE_UX_SCREENS set, draws the confirmation and the result there.

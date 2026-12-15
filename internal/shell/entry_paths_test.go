@@ -95,7 +95,7 @@ func TestNewTaskHandedToABot(t *testing.T) {
 	}
 	// The runtime and permission chips are Index's; a bot's task runs as
 	// the bot sets it.
-	if tt.HasText("工作区内直接做") || tt.HasText("独立副本") {
+	if tt.HasText("工作区内放行") || tt.HasText("独立副本") {
 		t.Fatalf("the runtime chips still show for Mason's task; texts: %v", tt.Texts())
 	}
 	shot("entry-new-task-mason")

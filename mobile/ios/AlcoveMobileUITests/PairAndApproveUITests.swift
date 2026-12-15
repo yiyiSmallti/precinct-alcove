@@ -266,7 +266,7 @@ final class PairAndApproveUITests: XCTestCase {
         let modeChip = element("task-permission")
         XCTAssertTrue(modeChip.waitForExistence(timeout: 10), "选项里没有权限")
         modeChip.tap()
-        for m in ["确认每一步", "自动接受编辑", "计划模式", "工作区内直接做（默认）", "完全放行"] {
+        for m in ["确认每一步", "自动接受编辑", "计划模式", "工作区内放行（默认）", "完全放行"] {
             XCTAssertTrue(app.buttons[m].firstMatch.waitForExistence(timeout: 5), "权限菜单里没有「\(m)」")
         }
         shot("3b-mode-menu")
