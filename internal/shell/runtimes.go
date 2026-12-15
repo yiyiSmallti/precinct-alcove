@@ -169,8 +169,6 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 	hasTaskOverride := s.settings.DailyTaskRuntime != "" || s.settings.ScheduledTaskRuntime != ""
 	taskOpen := s.isSectionOpen("agents:task-defaults", hasTaskOverride)
 	settingsGroup(c, pal, "默认执行者", func() {
-		ui.Text(c, "执行者负责把任务做完。默认是 Index，也可以交给这台电脑上装的其他执行者。").
-			FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).Padding(12, 16, 8)
 		prefRow(c, pal, "新任务默认用", hint, func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
 			s.runtimeChooser(c, pal, "新任务默认用的执行者", opts, pick, func(kind string) {
@@ -221,23 +219,15 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 }
 
 func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
-	t := c.Theme()
 	var list []alrt.Info
 	if s.isRemote() {
 		list = s.remote.remoteRuntimes
 	} else {
 		list = s.App.RunningRuntimes()
 	}
+	// Nothing running is no news: the section shows only while it lists
+	// something to watch or stop.
 	if len(list) == 0 {
-		// Nothing running: a row that says so, with nothing to open, rather
-		// than a chevron into an empty list.
-		settingsGroup(c, pal, "", func() {
-			ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "正在运行的执行者").FontSize(12.5).Shrink(0)
-				ui.Spacer(c)
-				ui.Text(c, "无").FontSize(12.5).TextColor(t.TextMuted)
-			})
-		})
 		return
 	}
 	summary := fmt.Sprintf("%d 个运行中", len(list))

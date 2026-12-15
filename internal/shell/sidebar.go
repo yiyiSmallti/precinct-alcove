@@ -430,6 +430,9 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 		return
 	}
 	folded := s.wsFolded[id]
+	// A project with no task is its head alone, the plus beside its name
+	// the way to start one: no fold arrow over nothing, no line saying so.
+	tasks := ordered(v)
 	head := ui.Row(c).Key("ws:"+id).Height(30).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
 	if head.Hovered() {
@@ -438,12 +441,14 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 	head.Children(func() {
 		ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
-		target := float32(0)
-		if folded {
-			target = -90
+		if len(tasks) > 0 {
+			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
+			target := float32(0)
+			if folded {
+				target = -90
+			}
+			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 		}
-		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 		ui.Spacer(c)
 		if smallIconButton(c, pal, icPlus, "在「"+name+"」里新建任务").Clicked() {
 			s.newTask(id)
@@ -455,12 +460,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 		}
 		s.wsFolded[id] = !folded
 	}
-	if folded {
-		return
-	}
-	tasks := ordered(v)
-	if len(tasks) == 0 {
-		ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8, 8, sideTaskIndent)
+	if folded || len(tasks) == 0 {
 		return
 	}
 	all := s.wsShowAll[id]

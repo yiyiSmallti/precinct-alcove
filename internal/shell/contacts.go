@@ -478,7 +478,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 					s.railModelRow(c, pal, ct, ch)
 				}
 				if prof.Runtime != "" {
-					railRow(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime))
+					railRowTip(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime), tipExecutor)
 				}
 				if prof.CanAutomate {
 					s.railExecutors(c, pal, ct, prof, ch)
@@ -487,13 +487,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 					for _, e := range prof.Executors {
 						names = append(names, s.panelExecutorLabel(e))
 					}
-					railRow(c, pal, "可派给", strings.Join(names, "、"))
-				}
-				if prof.Runtime != "" || prof.CanAutomate || len(prof.Executors) > 0 {
-					// The two words are the app's own (设置 › 执行者): said
-					// once here, where a bot's page first shows them.
-					ui.Text(c, "执行者是替它干活的程序；可派给是它能把活转交出去的 Bot 和程序。").
-						FontSize(11.5).TextColor(pal.subtle).Padding(0, 0, 0, 48)
+					railRowTip(c, pal, "可派给", strings.Join(names, "、"), tipDelegates)
 				}
 				if len(prof.Skills) > 0 {
 					// The skills it brought are counted, not named: their
@@ -573,7 +567,7 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 // kinds have separate namespaces (a Codex contact can coexist with Codex).
 func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof app.BotProfile, ch *botChat) {
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, "可派给").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0)
+		ui.Text(c, "可派给").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0).Tooltip(tipDelegates)
 		ui.Row(c).Wrap().Gap(4).Grow(1).MinWidth(0).Children(func() {
 			// A bot is told from a runtime of the same name by its picture,
 			// not by a word in front of its name.
@@ -769,11 +763,26 @@ func railGroup(c *ui.Context, pal *palette, label string) {
 
 // railRow is one line of a bot's settings: what it is, and what it says.
 func railRow(c *ui.Context, pal *palette, label, value string) {
+	railRowTip(c, pal, label, value, "")
+}
+
+// The panel's two words are the app's own (设置 › 执行者); what they mean
+// waits on the word, not in a paragraph under the rows.
+const (
+	tipExecutor  = "替它干活的程序"
+	tipDelegates = "它能把活转交出去的 Bot 和程序"
+)
+
+// railRowTip is railRow with the label's meaning on the label.
+func railRowTip(c *ui.Context, pal *palette, label, value, tip string) {
 	if strings.TrimSpace(value) == "" {
 		return
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
+		l := ui.Text(c, label).FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
+		if tip != "" {
+			l.Tooltip(tip)
+		}
 		ui.Text(c, value).FontSize(12).TextColor(c.Theme().Text).Grow(1).MinWidth(0).LineHeight(1.5)
 	})
 }
@@ -1095,7 +1104,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		}
 		// A card that names an executor this device has not got says so
 		// where its buttons are, and cannot start until it is installed:
-		// installing becomes its main button and the start waits.
+		// installing takes the start's place, which comes back once it is.
 		missing := s.cardMissingExecutors(ct, cd.Title+"\n"+cd.Body)
 		for _, k := range missing {
 			ui.Text(c, "这台设备还没装 "+s.panelExecutorLabel(k)+"，装好才能开始").FontSize(12).TextColor(t.TextMuted)
@@ -1108,11 +1117,13 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 				}
 			}
 			for _, a := range cd.Actions {
-				style, usable := a.Style, !busy
-				if len(missing) > 0 && style == "primary" {
-					style, usable = "secondary", false
+				// The start stands where the install is until there is
+				// something to start with: not a grey button between them.
+				if len(missing) > 0 && a.Style == "primary" {
+					continue
 				}
-				if chatCardButton(c, style, a.Label, usable).Key(a.ID).Clicked() && usable {
+				usable := !busy
+				if chatCardButton(c, a.Style, a.Label, usable).Key(a.ID).Clicked() && usable {
 					s.botCardAction(ct, ch, msg.ID, a.ID)
 				}
 			}

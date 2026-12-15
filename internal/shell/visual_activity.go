@@ -15,7 +15,10 @@ type activityPart struct {
 	color ui.Color
 }
 
-func activityBar(c *ui.Context, pal *palette, parts []activityPart, selected *string) {
+// activityBar is the parts in one bar, a click on a part filtering by it.
+// legend adds a chip per part under the bar, for a bar whose counts are
+// not said elsewhere.
+func activityBar(c *ui.Context, pal *palette, parts []activityPart, selected *string, legend bool) {
 	toggle := func(p activityPart) {
 		if *selected == p.name {
 			*selected = ""
@@ -26,12 +29,15 @@ func activityBar(c *ui.Context, pal *palette, parts []activityPart, selected *st
 	ui.Row(c).Height(8).Gap(2).Radius(radS).Clip().Children(func() {
 		for _, p := range parts {
 			if p.count > 0 {
-				if ui.Box(c).Height(8).Basis(0).Grow(float32(p.count)).Background(p.color).Cursor(ui.CursorPointer).Tooltip(p.name).Clicked() {
+				if ui.Box(c).Height(8).Basis(0).Grow(float32(p.count)).Background(p.color).Cursor(ui.CursorPointer).Focusable().Label("筛选" + p.name).Tooltip(fmt.Sprintf("%s %d", p.name, p.count)).Clicked() {
 					toggle(p)
 				}
 			}
 		}
 	})
+	if !legend {
+		return
+	}
 	ui.Row(c).Wrap().Gap(4).Padding(4, 0).Children(func() {
 		for _, p := range parts {
 			if p.count == 0 {
@@ -99,7 +105,13 @@ func latestActivity(es []*events.Entry) turnActivity {
 	return a
 }
 
+// drawTurnActivity is the overview's one line on progress: the rounds of a
+// 目标模式 or 循环模式 run, else the steps of the latest turn, its count
+// and the bar adding up to the same number.
 func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
+	if drawWorkRounds(c, pal, tk) {
+		return true
+	}
 	es := tk.session.Entries
 	a := latestActivity(es)
 	n := a.done + a.running + a.failed + a.stopped
@@ -116,14 +128,23 @@ func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
 	}
 	anchor := ui.Column(c).Key("activity:" + key)
 	filter := ui.Local(anchor, "filter", func() string { return "" })
-	overviewHeading(c, pal, fmt.Sprintf("本轮执行 · %d 步", n), func() {
+	summary := fmt.Sprintf("完成 %d/%d 步", a.done, n)
+	if a.failed > 0 {
+		summary += fmt.Sprintf(" · 出错 %d", a.failed)
+	}
+	if a.agents > 0 {
+		summary += fmt.Sprintf(" · 含 %d 个子代理", a.agents)
+	}
+	overviewHeading(c, pal, "本轮执行", func() {
 		if *filter != "" && smallButton(c, btnGhost, "收起步骤").Clicked() {
 			*filter = ""
+			return
 		}
+		ui.Text(c, summary).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
 	})
-	activityBar(c, pal, []activityPart{{wordDone, a.done, pal.done}, {wordRunning, a.running, pal.running}, {wordFailed, a.failed, c.Theme().Danger}, {wordStopped, a.stopped, pal.stopped}}, filter)
+	activityBar(c, pal, []activityPart{{wordDone, a.done, pal.done}, {wordRunning, a.running, pal.running}, {wordFailed, a.failed, c.Theme().Danger}, {wordStopped, a.stopped, pal.stopped}}, filter, false)
 	if *filter != "" {
-		ui.Scroll(c).MaxHeight(164).Children(func() {
+		ui.Scroll(c).MaxHeight(164).Padding(4, 0, 0).Children(func() {
 			count := 0
 			for _, e := range es[start+1:] {
 				if e.Kind != events.Tool || stepStatus(e) != *filter {
@@ -145,9 +166,69 @@ func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
 			}
 		})
 	}
-	if a.agents > 0 {
-		ui.Text(c, fmt.Sprintf("%d 个子代理，另外做了 %d 步", a.agents, a.childSteps)).FontSize(12).TextColor(pal.subtle)
+	return true
+}
+
+// workRounds are the round messages of the task's latest 目标模式 or
+// 循环模式 run, oldest first, each with the entries after it. None when the
+// latest message the user sent is not a round's.
+func workRounds(es []*events.Entry) (rounds []int) {
+	for i := len(es) - 1; i >= 0; i-- {
+		e := es[i]
+		if e.Kind != events.User {
+			continue
+		}
+		if e.WorkRound == 0 {
+			break
+		}
+		rounds = append([]int{i}, rounds...)
+		if e.WorkRound == 1 {
+			break
+		}
 	}
+	return rounds
+}
+
+// drawWorkRounds counts a run in rounds, as its dividers do: one part per
+// round in the color of how it went, the rounds still to go in the rule's.
+func drawWorkRounds(c *ui.Context, pal *palette, tk *taskView) bool {
+	es := tk.session.Entries
+	rounds := workRounds(es)
+	if len(rounds) == 0 {
+		return false
+	}
+	last := es[rounds[len(rounds)-1]]
+	title := fmt.Sprintf("%s · %d 轮", last.WorkMode, last.WorkRound)
+	limit := last.WorkRound
+	var next string
+	if r := tk.run; r != nil {
+		limit = max(limit, r.limit)
+		title = fmt.Sprintf("%s · 第 %d/%d 轮", last.WorkMode, last.WorkRound, r.limit)
+		if r.timer != nil {
+			next = "下一轮 " + r.next.Format("15:04")
+		}
+	}
+	overviewHeading(c, pal, title, func() {
+		if next != "" {
+			ui.Text(c, next).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
+		}
+	})
+	ui.Row(c).Height(8).Gap(2).Radius(radS).Clip().Children(func() {
+		for i, at := range rounds {
+			result, ink := roundResult(c, pal, es[at+1:])
+			if result == "" {
+				result, ink = "没有结论", pal.subtle
+				if i == len(rounds)-1 && tk.session.Running() {
+					result, ink = wordRunning, pal.running
+				}
+			}
+			ui.Box(c).Key(fmt.Sprint("round:", i)).Height(8).Basis(0).Grow(1).Background(ink).
+				Tooltip(fmt.Sprintf("第 %d 轮 · %s", es[at].WorkRound, result))
+		}
+		for range limit - last.WorkRound {
+			ui.Box(c).Height(8).Basis(0).Grow(1).Background(pal.hairline)
+		}
+	})
 	return true
 }
 
@@ -272,7 +353,7 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 				ui.Text(c, "这个项目还没有任务").TextColor(pal.subtle)
 				return
 			}
-			activityBar(c, pal, a.parts(c, pal), filter)
+			activityBar(c, pal, a.parts(c, pal), filter, true)
 			ui.Box(c).Height(1).Background(pal.hairline)
 			ui.Text(c, "近 7 天活动").FontSize(12).TextColor(c.Theme().TextMuted)
 			peak := 1

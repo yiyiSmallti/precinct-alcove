@@ -166,9 +166,8 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 					s.overviewOutputs(c, pal, v, tk, dir, files, ch)
 					rule()
 				}
-				s.overviewGit(c, pal, tk, dir)
+				s.overviewGit(c, pal, tk, dir, rule)
 				if prShown(tk) {
-					rule()
 					title := "拉取请求"
 					if pr := tk.pr.pr; pr != nil {
 						title = fmt.Sprintf("拉取请求 #%d", pr.Number)
@@ -179,18 +178,18 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 						}
 					})
 					s.prDetails(c, pal, tk)
+					rule()
 				}
 				if len(agents) > 0 {
-					rule()
 					overviewHeading(c, pal, "子代理", func() {
 						railLink(c, pal, fmt.Sprintf("全部 · %d", len(agents)), false, func() { o.show("", true) })
 					})
 					for _, e := range agents {
 						s.agentLink(c, pal, v, tk, e, false)
 					}
+					rule()
 				}
 				if n := s.railRunning(v, tk); n > 0 {
-					rule()
 					if overviewRow(c, pal, "overview:bg", "查看后台任务", false, func() {
 						ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle)
 						overviewLine(c, "后台任务")
@@ -200,8 +199,8 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 						o.popup = false
 						s.openKind(v, tk, tabBackground)
 					}
+					rule()
 				}
-				rule()
 				s.overviewEnvironment(c, pal, v, tk, dir)
 			})
 		})
@@ -305,22 +304,34 @@ func taskOutputs(tk *taskView, dir string) []fileChange {
 	return files
 }
 
-// overviewOutputs is what the task wrote: each file with the lines it gained
-// and lost, and under them the task's total, so the numbers on one screen
-// add up instead of standing apart under different headings.
+// overviewOutputs is what the task wrote under one heading: the task's
+// total, which opens its changes, then each file with the lines it gained
+// and lost, so the numbers on one screen add up.
 func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir string, files []fileChange, ch changes) {
 	o := &tk.overview
 	counts := map[string]fileChange{}
 	for _, f := range ch.files {
 		counts[filepath.Clean(relTo(dir, f.path))] = f
 	}
-	overviewHeading(c, pal, "输出内容", func() {
-		if len(files) > 3 {
-			label := fmt.Sprintf("全部 %d 个", len(files))
-			if o.moreFiles {
-				label = "收起"
+	overviewHeading(c, pal, "本任务改动", func() {
+		// The total uses exactly the counts in the Changes tab, even
+		// outside a repository.
+		r := ui.Row(c).Key("overview:changes").Gap(4).AlignItems(ui.Center).Padding(2, 4).Radius(radM).
+			Cursor(ui.CursorPointer).Focusable().Label("查看任务改动").Tooltip("查看文件差异").Transition(fade)
+		if r.Hovered() {
+			r.Background(pal.hover)
+		}
+		r.Children(func() {
+			if len(ch.files) > 0 {
+				changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
+			} else {
+				ui.Text(c, "查看文件差异").FontSize(12).TextColor(c.Theme().Accent).SingleLine()
 			}
-			railLink(c, pal, label, false, func() { o.moreFiles = !o.moreFiles })
+			ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		})
+		if r.Clicked() {
+			o.popup = false
+			s.openKind(v, tk, tabChanges)
 		}
 	})
 	for i, f := range files {
@@ -343,27 +354,18 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 			}
 		}
 	}
-	// The task's total uses exactly the counts in the Changes tab, even
-	// outside a repository.
-	label := "本任务改动"
-	if tk.term != nil {
-		label = "查看文件差异"
-	}
-	if overviewRow(c, pal, "overview:changes", "查看任务改动", false, func() {
-		ui.Icon(c, icPencil).Size(14, 14).TextColor(pal.subtle).Shrink(0)
-		line := overviewLine(c, label)
-		if tk.term == nil {
-			line.Tooltip("按主任务的工具调用统计，点击查看改动详情")
+	if len(files) > 3 {
+		label := fmt.Sprintf("显示全部 %d 个", len(files))
+		if o.moreFiles {
+			label = "收起"
 		}
-		if len(ch.files) > 0 {
-			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
-		}
-		ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-	}) {
-		o.popup = false
-		s.openKind(v, tk, tabChanges)
+		ui.Row(c).Padding(2, 4).Children(func() {
+			railLink(c, pal, label, false, func() { o.moreFiles = !o.moreFiles })
+		})
 	}
 }
+
+const noGitRepo = "当前目录没有 Git 仓库"
 
 type overviewGit struct {
 	dir, branch, note string
@@ -385,7 +387,7 @@ func readTaskGit(dir string) overviewGit {
 	if err != nil {
 		g.note = "无法读取 Git 状态"
 		if exit, ok := err.(*exec.ExitError); ok && strings.Contains(string(exit.Stderr), "not a git repository") {
-			g.note = "当前目录没有 Git 仓库"
+			g.note = noGitRepo
 		}
 		return g
 	}
@@ -411,27 +413,38 @@ func readTaskGit(dir string) overviewGit {
 }
 
 // overviewGit is the workspace's Git status, which includes changes made
-// before the task; the task's own lines are counted under 输出内容.
-func (s *Shell) overviewGit(c *ui.Context, pal *palette, tk *taskView, dir string) {
+// before the task; the task's own lines are counted under 本任务改动. A
+// folder that is no repository, and a remote task with no branch, show no
+// section at all: rule draws the line under one that is shown.
+func (s *Shell) overviewGit(c *ui.Context, pal *palette, tk *taskView, dir string, rule func()) {
 	o := &tk.overview
 	local := s.prLocal(tk) && dir != ""
+	switch {
+	case local:
+		g := s.refreshTaskGit(tk, dir)
+		if g.branch == "" && (g.note == "" || g.note == noGitRepo) {
+			return
+		}
+	case tk.meta.Worktree == nil:
+		return
+	}
+	defer rule()
 	overviewHeading(c, pal, "Git 状态", func() {
 		if local && smallIconButton(c, pal, icReload, "刷新 Git 状态").Clicked() {
 			o.git.at = time.Time{}
 		}
 	})
 	if local {
-		s.overviewGitStatus(c, pal, tk, dir)
-	} else if tk.meta.Worktree != nil {
-		railLine(c, pal, tk.meta.Worktree.Branch, "分支", true)
+		s.overviewGitStatus(c, pal, tk)
 	} else {
-		ui.Text(c, "未提供远程 Git 状态").FontSize(12).TextColor(pal.subtle).Padding(4)
+		railLine(c, pal, tk.meta.Worktree.Branch, "分支", true)
 	}
 }
 
-func (s *Shell) overviewGitStatus(c *ui.Context, pal *palette, tk *taskView, dir string) {
-	o := &tk.overview
-	g := &o.git
+// refreshTaskGit reads the folder's status again every ten seconds and
+// after each turn, off the frame.
+func (s *Shell) refreshTaskGit(tk *taskView, dir string) *overviewGit {
+	g := &tk.overview.git
 	if g.dir != dir {
 		*g = overviewGit{dir: dir}
 	}
@@ -449,12 +462,14 @@ func (s *Shell) overviewGitStatus(c *ui.Context, pal *palette, tk *taskView, dir
 			})
 		}()
 	}
+	return g
+}
+
+func (s *Shell) overviewGitStatus(c *ui.Context, pal *palette, tk *taskView) {
+	o := &tk.overview
+	g := &o.git
 	if g.branch == "" {
-		msg := g.note
-		if msg == "" {
-			msg = "正在读取…"
-		}
-		ui.Text(c, msg).FontSize(12.5).TextColor(pal.subtle).Padding(4, 4)
+		ui.Text(c, g.note).FontSize(12.5).TextColor(pal.subtle).Padding(4, 4)
 		return
 	}
 	branch := func() {
@@ -519,24 +534,22 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 			break
 		}
 	}
-	// One bar: the way back, then where this is, 主任务 › 子代理 › this one.
-	// The title bar above already names the task, so the crumb says 主任务.
-	ui.Row(c).Padding(8, 24).AlignItems(ui.Center).Gap(8).Children(func() {
-		if iconButton(c, pal, icBack, "返回主任务", false).Clicked() {
-			o.show("", false)
-		}
+	// Where this is, in the small words of a path rather than a second
+	// title under the title bar's: 主任务 › 子代理 › this one, each parent
+	// the way back to it, and the child's state beside its name.
+	ui.Row(c).Padding(12, 32, 4).AlignItems(ui.Center).Gap(4).Children(func() {
 		crumbLink(c, pal, "主任务", taskTitle(tk), func() { o.show("", false) })
-		sep := func() { crumbSep(c, pal) }
+		sep := func() { ui.Text(c, "›").FontSize(13).TextColor(pal.subtle).Shrink(0) }
 		sep()
 		if selected != nil {
 			crumbLink(c, pal, "子代理", "全部子代理", func() { o.show("", true) })
 			sep()
 			title := agentTitle(*selected)
-			pageTitle(c, title).Tooltip(title).Grow(1)
+			ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
 			m, word := v.subagentState(selected)
 			statusTag(c, pal, m, word)
 		} else {
-			pageTitle(c, fmt.Sprintf("子代理 · %d", len(agents))).Grow(1)
+			ui.Text(c, fmt.Sprintf("子代理 · %d", len(agents))).FontSize(13).FontWeight(600).SingleLine()
 		}
 	})
 	if selected != nil && o.scroll.Y >= o.scroll.MaxY-1 {
@@ -569,6 +582,18 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 			}
 		}
 	}
+	// A child takes its orders from the main task, so its page has no box:
+	// it says so where the box would be, with the way back to the one that
+	// does.
+	ui.Row(c).Key("agent:readonly").Shrink(0).Padding(12, 32, 16).Justify(ui.Center).Children(func() {
+		ui.Row(c).Width(colW).MaxWidthPercent(100).Gap(12).AlignItems(ui.Center).Padding(8, 16).Radius(radL).Background(pal.code).Children(func() {
+			ui.Icon(c, icAgent).Size(14, 14).TextColor(pal.subtle).Shrink(0)
+			ui.Text(c, "子代理只听主任务的安排，不能直接对话。要补充要求，回到主任务说。").FontSize(12.5).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
+			if smallButton(c, btnSecondary, "回到主任务").Label("返回主任务").Clicked() {
+				o.show("", false)
+			}
+		})
+	})
 }
 
 // The child has no composer. Render only that session's public messages
@@ -656,8 +681,8 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry)
 	}
 }
 
-// crumbLink is a parent on a path that goes back to it: in the faint ink of
-// crumbs, the text's own ink under the pointer.
+// crumbLink is a parent on a path that goes back to it: small, in the faint
+// ink of crumbs, the text's own ink under the pointer.
 func crumbLink(c *ui.Context, pal *palette, text, label string, fn func()) {
 	t := c.Theme()
 	r := ui.Row(c).Key("crumb:" + label).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(text).Shrink(1).MinWidth(0).MaxWidth(240).Transition(fade)
@@ -666,7 +691,7 @@ func crumbLink(c *ui.Context, pal *palette, text, label string, fn func()) {
 		ink = t.Text
 	}
 	r.Children(func() {
-		pageCrumb(c, text).TextColor(ink).Shrink(1)
+		ui.Text(c, text).FontSize(13).TextColor(ink).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 	})
 	if r.Clicked() {
 		fn()

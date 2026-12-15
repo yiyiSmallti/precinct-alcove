@@ -501,7 +501,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 					ui.Text(c, "当前系统不支持一键安装").FontSize(11.5).TextColor(t.TextMuted)
 				}
 				if a.Installed() {
-					ui.Text(c, agentVersionLine(a)).FontSize(11.5).TextColor(t.TextMuted).Selectable()
+					status(c, pal, markDone, agentVersionLine(a))
 				}
 			})
 			switch {
@@ -572,9 +572,9 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 }
 
 // agentVersionLine is an installed agent's version and the newest one its
-// package manager offers.
+// package manager offers; a version it cannot read goes unsaid.
 func agentVersionLine(a agents.Status) string {
-	cur := "当前版本未知"
+	cur := "已安装"
 	if a.Version != "" {
 		cur = "当前 " + a.Version
 	}

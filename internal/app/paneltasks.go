@@ -43,11 +43,23 @@ type PanelTask struct {
 	// Restored is set on a task read back from disk after a restart (ADR
 	// 0017), until its plugin pushes again: 等待插件确认.
 	Restored bool `json:"restored,omitempty"`
+	// UpdatedAt is when the task last changed state, title or detail, as
+	// the board's time column says it; a push that changes none of them
+	// keeps it.
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
 }
 
 type panelState struct {
 	mu     sync.Mutex
 	byPlug map[string]map[string]*PanelTask // plugin -> id -> task
+	// moved keeps, across a plugin's restart, when each of its tasks last
+	// changed: the new process pushes them again unchanged.
+	moved map[string]panelMoved
+}
+
+type panelMoved struct {
+	task sidecar.PanelTask
+	at   time.Time
 }
 
 func invalidParams(format string, args ...any) error {
@@ -76,7 +88,14 @@ func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
 		return invalidParams("一个插件最多推 %d 个任务", maxPluginTasks)
 	}
 	old := m[t.ID]
-	m[t.ID] = &PanelTask{PanelTask: t, Plugin: plugin}
+	at := time.Now()
+	if prev := a.panel.moved[plugin+"\x00"+t.ID]; old == nil && !prev.at.IsZero() {
+		old = &PanelTask{PanelTask: prev.task, UpdatedAt: prev.at}
+	}
+	if old != nil && old.State == t.State && old.Title == t.Title && old.Detail == t.Detail && !old.UpdatedAt.IsZero() {
+		at = old.UpdatedAt
+	}
+	m[t.ID] = &PanelTask{PanelTask: t, Plugin: plugin, UpdatedAt: at}
 	a.panel.mu.Unlock()
 	a.savePanel()
 	a.panelChanged()
@@ -116,7 +135,13 @@ func removePanelTree(m map[string]*PanelTask, id string) {
 // new process re-pushes what still exists.
 func (a *App) dropPluginTasks(plugin string) {
 	a.panel.mu.Lock()
-	_, had := a.panel.byPlug[plugin]
+	tasks, had := a.panel.byPlug[plugin]
+	for id, t := range tasks {
+		if a.panel.moved == nil {
+			a.panel.moved = map[string]panelMoved{}
+		}
+		a.panel.moved[plugin+"\x00"+id] = panelMoved{t.PanelTask, t.UpdatedAt}
+	}
 	delete(a.panel.byPlug, plugin)
 	a.panel.mu.Unlock()
 	if had {

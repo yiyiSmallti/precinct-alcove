@@ -373,6 +373,7 @@ func (s *Shell) panelEntry(task *app.PanelTask) inboxEntry {
 		task:  s.pluginTitle(task.Plugin),
 		title: task.Title,
 		sum:   oneLine(task.Detail),
+		at:    task.UpdatedAt,
 		body:  func(c *ui.Context, pal *palette) { s.waitingPanelRow(c, pal, task, true) },
 	}
 }
@@ -387,6 +388,7 @@ func (s *Shell) askEntry(ask *taskAsk, i int) inboxEntry {
 		task:  s.pluginTitle(ask.plugin),
 		title: ask.req.Title,
 		sum:   oneLine(ask.req.Detail),
+		at:    ask.at,
 		body: func(c *ui.Context, pal *palette) {
 			s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.plugin, ask.req.ID))
 		},
@@ -418,6 +420,7 @@ func (s *Shell) cardEntry(wc waitingCard) inboxEntry {
 	if wc.item.Card != nil {
 		title, sum = wc.item.Card.Title, wc.item.Card.Body
 	}
+	at, _ := time.Parse(time.RFC3339, wc.item.TS)
 	return inboxEntry{
 		key:   "card:" + wc.plugin + wc.item.ID,
 		kind:  kindCard,
@@ -427,6 +430,7 @@ func (s *Shell) cardEntry(wc waitingCard) inboxEntry {
 		title: title,
 		clock: wc.item.Card.reminder(),
 		sum:   oneLine(sum),
+		at:    at,
 		body: func(c *ui.Context, pal *palette) {
 			s.cardView(c, pal, wc.plugin, wc.item, "w:"+wc.plugin+wc.item.ID)
 		},

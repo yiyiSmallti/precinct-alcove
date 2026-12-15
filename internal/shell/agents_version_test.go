@@ -18,7 +18,7 @@ func TestAgentVersionLine(t *testing.T) {
 		{agents.Status{Version: "0.177.0", Latest: "0.177.0"}, "当前 0.177.0 · 已是最新"},
 		{agents.Status{Version: "0.176.0", Latest: "0.177.0"}, "当前 0.176.0 · 最新 0.177.0"},
 		{agents.Status{Version: "2.1.3"}, "当前 2.1.3"},
-		{agents.Status{Latest: "1.0.0"}, "当前版本未知 · 最新 1.0.0"},
+		{agents.Status{Latest: "1.0.0"}, "已安装 · 最新 1.0.0"},
 	} {
 		if got := agentVersionLine(c.st); got != c.want {
 			t.Errorf("agentVersionLine(%+v) = %q, want %q", c.st, got, c.want)

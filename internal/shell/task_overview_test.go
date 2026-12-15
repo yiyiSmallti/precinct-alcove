@@ -58,7 +58,7 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 	until(t, tt, s, func() bool { return !tk.overview.git.at.IsZero() })
 	tt.Frame()
 	timelineShot(t, tt, "overview")
-	for _, name := range []string{"输出内容", "Git 状态", "reports", "3 个文件未提交", "本任务改动", "1 个文件 +1", "运行位置", "工作目录", "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "全部 · 2"} {
+	for _, name := range []string{"Git 状态", "reports", "3 个文件未提交", "本任务改动", "1 个文件 +1", "运行位置", "工作目录", "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "全部 · 2"} {
 		if !tt.HasText(name) {
 			t.Fatalf("missing %q in %v", name, tt.Texts())
 		}
@@ -140,7 +140,8 @@ func TestOverviewTextOnlyHidesOutputs(t *testing.T) {
 	openPage(s, v, r.sid)
 	r.say(s, 1, 1, "本月退款金额一致。")
 	tt.Frame()
-	if !tt.HasText("Git 状态") || !tt.HasText("本月退款金额一致") || tt.HasText("输出内容") || tt.HasText("查看最新回复") {
+	// The folder is no repository: no Git section either.
+	if tt.HasText("Git 状态") || !tt.HasText("本月退款金额一致") || tt.HasText("本任务改动") || tt.HasText("查看最新回复") {
 		t.Fatalf("text-only reply should stay in the conversation: %v", tt.Texts())
 	}
 }
