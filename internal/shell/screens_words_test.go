@@ -37,6 +37,9 @@ var internalNames = []struct{ word, instead string }{
 	{"会话分布", "say 任务分布: a unit of work is a 任务"},
 	{"会话列表", "say 全部: the list is the task's subagents"},
 	{"返回主会话", "say 返回主任务"},
+	// macOS names a Chinese user's Mac 「1的Mac mini」: write it through
+	// deviceTitle, 「1 的 Mac mini」.
+	{"的Mac", "write a device's name through deviceTitle"},
 }
 
 // screenWords fails the shot when any text it draws names one of

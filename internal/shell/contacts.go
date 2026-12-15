@@ -234,7 +234,11 @@ func contactPresence(ct app.Contact) (mark, string) {
 	switch ct.Status {
 	case "busy":
 		if len(ct.BusyOn) > 0 {
-			return markRun, fmt.Sprintf("在「%s」上做 %d 件事", strings.Join(ct.BusyOn, "、"), ct.Busy)
+			on := make([]string, len(ct.BusyOn))
+			for i, d := range ct.BusyOn {
+				on[i] = deviceTitle(d)
+			}
+			return markRun, fmt.Sprintf("在「%s」上做 %d 件事", strings.Join(on, "、"), ct.Busy)
 		}
 		return markRun, fmt.Sprintf("在做 %d 件事", ct.Busy)
 	case "offline":
@@ -457,7 +461,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
 				ui.Text(c, ct.Name+" 的设定").FontSize(13).FontWeight(650).TextColor(t.Text).Padding(0, 0, 4)
 				railRow(c, pal, "负责", ct.Signature)
-				railRow(c, pal, "设备", ct.HomeName)
+				railRow(c, pal, "设备", deviceTitle(ct.HomeName))
 				if s.picksModel(ct) {
 					s.railModelRow(c, pal, ct, ch)
 				}
@@ -1000,7 +1004,7 @@ func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
 		if ct.Signature != "" {
 			openingBody(c, ct.Signature)
 		}
-		where := "住在「" + ct.HomeName + "」"
+		where := "住在「" + deviceTitle(ct.HomeName) + "」"
 		if ct.Source == bots.SourceFirstParty {
 			where = "Alcove 自带 · " + where
 		} else if ct.Source == bots.SourceLocalAgent {
