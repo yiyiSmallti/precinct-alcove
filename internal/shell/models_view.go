@@ -293,10 +293,12 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 		cfgOpen := s.isSectionOpen(cfgKey, false)
 		ui.Column(c).Key("m:"+model).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			// The row is the choice: a click on it makes the model the one in
-			// use, and the one in use says so with a check and a quiet mark,
-			// not a button that looks as if it could still be pressed.
+			// use, and the one in use says so with its check alone, not a
+			// button that looks as if it could still be pressed.
 			row := ui.Row(c).Key("use:"+model).Padding(8, 16).Gap(8).AlignItems(ui.Center).Transition(fade)
-			if !current {
+			if current {
+				row.Label("正在使用 " + model).Tooltip("新任务用这个模型")
+			} else {
 				row.Cursor(ui.CursorPointer).Focusable().Label("使用 " + model).Tooltip("点击改用这个模型")
 				if row.Hovered() || row.FocusVisible() {
 					row.Background(pal.hover)
@@ -321,9 +323,6 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 					}
 					ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				})
-				if current {
-					markTag(c, pal, t.Accent, "使用中")
-				}
 				cfg := iconButton(c, pal, icGear, "调整上下文与思考强度", cfgOpen).Key("cfg:" + model)
 				if cfg.Clicked() {
 					cfgClicked = true

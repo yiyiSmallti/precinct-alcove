@@ -208,9 +208,15 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 		bg, edge, fg = t.Danger.Alpha(dangerRest), t.Danger.Alpha(0.4), ink
 		hover, press, hoverFg = t.Danger.Alpha(dangerHover), t.Danger.Alpha(dangerPress), ink
 	case btnDisabled:
-		// Painted over what is behind it, then dimmed by the framework
-		// for taking no press: a stronger ink keeps it readable.
-		bg, fg, hoverFg = t.SurfacePressed, t.Text, t.Text
+		// Painted over what is behind it, then dimmed to half by the
+		// framework for taking no press: a stronger ink keeps it readable,
+		// and its edge keeps the shape of a button. In the dark the words
+		// take white and the ground the lightest wash, so half of them still
+		// reads at 4.5:1 on paper and on a card.
+		bg, fg, hoverFg, edge = t.SurfacePressed, t.Text, t.Text, t.Border
+		if t.Dark {
+			bg, fg, hoverFg = t.Surface, white, white
+		}
 		b.Disabled(true)
 	}
 	if level != btnDisabled {

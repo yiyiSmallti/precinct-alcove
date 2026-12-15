@@ -453,13 +453,12 @@ const botRailW float32 = 280
 // botRail is a bot's page beside its conversation: what it is set to do and
 // with what, the work it has in hand, and the way to give it a schedule.
 func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
-	t := c.Theme()
 	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
 	waiting, running := s.botWork(ct)
 	ui.Column(c).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
-				ui.Text(c, ct.Name+" 的设定").FontSize(13).FontWeight(650).TextColor(t.Text).Padding(0, 0, 4)
+				serifTitle(c, ct.Name+" 的设定", titlePage).Padding(0, 0, 4)
 				railRow(c, pal, "负责", ct.Signature)
 				railRow(c, pal, "设备", deviceTitle(ct.HomeName))
 				if s.picksModel(ct) {
@@ -698,7 +697,7 @@ func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bo
 	remove := false
 	ink := inkOn(t, pal.waiting, pal.content)
 	ui.Row(c).Key("missing:"+kind).Height(btnS.h).Padding(0, 4, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
-		Border(1, pal.waiting.Alpha(0.45)).Background(pal.waiting.Alpha(0.08)).MaxWidth(botRailW - 48).Children(func() {
+		Border(1, pal.waitEdge).Background(pal.waitFill).MaxWidth(botRailW - 48).Children(func() {
 		ui.Icon(c, icAlert).Size(11, 11).TextColor(ink).Shrink(0)
 		ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
 		ui.Text(c, state).FontSize(12).TextColor(ink).Shrink(0)
@@ -1362,7 +1361,7 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 				if pg.Base > 0 {
 					title += fmt.Sprintf(" · 第 %d 版", pg.Version)
 				}
-				ui.Text(c, title).FontSize(16).FontWeight(650)
+				serifTitle(c, title, titlePage)
 				if pg.Signature != "" {
 					ui.Text(c, pg.Signature).FontSize(12.5).TextColor(t.TextMuted)
 				}

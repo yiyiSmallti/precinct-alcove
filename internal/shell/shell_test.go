@@ -121,7 +121,7 @@ func TestSettingsAddCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { return len(s.creds) == 1 && s.settings.DefaultCredential != "" })
-	if !tt.HasText("DeepSeek 个人") || !tt.HasText("使用中") {
+	if !tt.HasText("DeepSeek 个人") || !tt.HasText("正在使用") {
 		t.Errorf("credential not listed as in use: %v", tt.Texts())
 	}
 	s.mu.Lock()

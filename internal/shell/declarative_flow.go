@@ -358,7 +358,7 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 				}
 				if board {
 					if sec.Title != "" {
-						ui.Text(c, sec.Title).FontSize(22).FontWeight(600).LineHeight(1.3).Selectable()
+						serifTitle(c, sec.Title, titleOpening).LineHeight(1.3).Selectable()
 					}
 					return
 				}
@@ -599,7 +599,7 @@ func (s *Shell) entriesView(c *ui.Context, pal *palette, plugin, id string, f *s
 	cardBox(c, pal, cardPlain).Key(key).Padding(4, 0).Children(func() {
 		if sec.Title != "" {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 16, 4).Children(func() {
-				ui.Text(c, sec.Title).FontSize(14).FontWeight(600)
+				serifTitle(c, sec.Title, titlePage)
 				ui.Text(c, sec.Caption).FontSize(12).TextColor(pal.subtle)
 			})
 		}

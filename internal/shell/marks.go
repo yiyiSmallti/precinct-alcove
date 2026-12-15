@@ -7,10 +7,11 @@ import (
 // The marks of state, after the Precinct design system: each state has a
 // shape of its own as well as a color, so that it reads without color
 // too. Running turns. Waiting on the user is a 藤黄 diamond. Done and
-// failed are rounds with a tick or a cross in them. What rests is 枯墨, and
-// its two shapes say which rest: a stopped task's round is barred, a queued
-// or not yet started one is an empty ring. No mark is a square, which would
-// read as a box to tick or as the stop button.
+// failed are rounds with a tick or a cross in them. A stopped task is a solid
+// round of 藕灰 with a bar cut out of it; one queued or not yet started is an
+// empty ring of 枯墨: two rests, told apart by shape and by color, in a list
+// and in a chart alike. No mark is a square, which would read as a box to
+// tick or as the stop button.
 
 // mark is a state's mark.
 type mark int
@@ -29,7 +30,6 @@ const (
 var (
 	icCutTick  = icon(`<circle cx="12" cy="12" r="9.5" stroke-width="2.2"/><path d="M8.2 12.2l2.5 2.5 5.1-5.4" stroke-width="2.2"/>`)
 	icCutCross = icon(`<circle cx="12" cy="12" r="9.5" stroke-width="2.2"/><path d="M9 9l6 6M15 9l-6 6" stroke-width="2.2"/>`)
-	icCutBar   = icon(`<circle cx="12" cy="12" r="9.5" stroke-width="2.2"/><path d="M8 12h8" stroke-width="2.4"/>`)
 )
 
 // markColor is a mark's color.
@@ -48,6 +48,8 @@ func markColorOf(th *ui.Theme, pal *palette, m mark) ui.Color {
 		return pal.done
 	case markFail:
 		return th.Danger
+	case markStop:
+		return pal.stopped
 	}
 	return pal.subtle
 }
@@ -62,13 +64,17 @@ func stateMark(c *ui.Context, pal *palette, m mark) {
 	case markWait:
 		// design-value: 印记的菱形: 圆角跟着尺寸走
 		box.Children(func() { ui.Box(c).Size(7.6, 7.6).Radius(1.4).Rotate(45).Background(col) })
-	case markDone, markFail, markStop:
+	case markStop:
+		box.Children(func() {
+			// design-value: 印记的圆: 半径是边长的一半
+			ui.Row(c).Size(11, 11).Radius(5.5).Background(col).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Box(c).Size(6, 1.8).Radius(0.9).Background(pal.content) // design-value: 圆里镂空的横条, 纸色
+			})
+		})
+	case markDone, markFail:
 		ic := icCutTick
-		switch m {
-		case markFail:
+		if m == markFail {
 			ic = icCutCross
-		case markStop:
-			ic = icCutBar
 		}
 		box.Children(func() {
 			ui.Icon(c, ic).Size(12, 12).TextColor(col).Shrink(0)

@@ -121,7 +121,7 @@ func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
 			*filter = ""
 		}
 	})
-	activityBar(c, pal, []activityPart{{wordDone, a.done, pal.done}, {wordRunning, a.running, pal.running}, {wordFailed, a.failed, c.Theme().Danger}, {wordStopped, a.stopped, pal.subtle}}, filter)
+	activityBar(c, pal, []activityPart{{wordDone, a.done, pal.done}, {wordRunning, a.running, pal.running}, {wordFailed, a.failed, c.Theme().Danger}, {wordStopped, a.stopped, pal.stopped}}, filter)
 	if *filter != "" {
 		ui.Scroll(c).MaxHeight(164).Children(func() {
 			count := 0
@@ -244,7 +244,7 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				// The count is this project's tasks only; 看板 counts every
 				// project's, so the title names whose these are.
-				ui.Text(c, fmt.Sprintf("任务分布 · %s %d 个", s.wsName(v.ws), len(v.tasks))).FontSize(14).FontWeight(600).Grow(1).SingleLine().Ellipsis("…").MinWidth(0)
+				pageTitle(c, fmt.Sprintf("任务分布 · %s %d 个", s.wsName(v.ws), len(v.tasks))).Grow(1)
 				if iconButton(c, pal, icClose, "收起项目概览", false).Clicked() {
 					*open = false
 				}
@@ -286,7 +286,11 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 						if n > 0 {
 							ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum")
 						}
-						ui.Box(c).Width(20).MinHeight(2).Height(72 * float32(n) / float32(peak)).Radius(radS).Background(pal.running)
+						// A quiet day draws no bar; a day with work keeps a
+						// readable height however busy the busiest was.
+						if n > 0 {
+							ui.Box(c).Width(20).Height(max(12, 72*float32(n)/float32(peak))).Radius(radS).Background(pal.running)
+						}
 						ui.Text(c, day).FontSize(11).SingleLine().TextColor(pal.subtle)
 					})
 				}

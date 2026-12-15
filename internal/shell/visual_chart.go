@@ -63,7 +63,15 @@ func (st *figureState) plot(c *ui.Context, pal *palette) {
 	if hi == lo {
 		hi = 1
 	}
+	// The axis ends at the first round step past the data, not at the next
+	// round number (151,200 tops at 160,000, not 200,000), while its labels
+	// stay four or five round values.
 	y := chart.NewLinear(lo, hi).Nice(4)
+	for n := 5; n <= 8; n++ {
+		if alt := chart.NewLinear(lo, hi).Nice(n); alt.Hi-alt.Lo < y.Hi-y.Lo {
+			y = alt
+		}
+	}
 	ticks := y.Ticks(4)
 	sc := ui.ScrollHorizontal(c).Height(184)
 	sc.Children(func() {
@@ -123,7 +131,13 @@ func (st *figureState) plot(c *ui.Context, pal *palette) {
 						if mode == "bar" {
 							zero := chart.Y(r, y.At(0))
 							w := min(64, r.W*x.Width())
-							ink := pal.running.Mix(pal.card, .63)
+							// The chosen bar is the full pigment; the rest stay
+							// a clear blue, a step lighter, never washed out to
+							// look disabled. A zero is no bar at all.
+							if f.Values[i] == 0 {
+								continue
+							}
+							ink := pal.running.Mix(pal.card, .35)
 							if i == active {
 								ink = pal.running
 							}

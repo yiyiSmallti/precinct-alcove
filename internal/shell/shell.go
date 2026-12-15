@@ -1472,7 +1472,7 @@ func (s *Shell) defaultCred() *credentials.Credential {
 
 // runChoice is the service and the model tasks run with here: the default
 // service and the model chosen on it, both empty when there is none. The
-// settings page's 使用中 and the model panel's check read this one place, so
+// settings page's check and the model panel's read this one place, so
 // the two never name different models.
 func (s *Shell) runChoice() (id, model string) {
 	def := s.defaultCred()

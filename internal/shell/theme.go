@@ -38,6 +38,9 @@ type palette struct {
 	running  ui.Color // a running task
 	waiting  ui.Color // a task waiting on the user
 	done     ui.Color // a finished task
+	waitEdge ui.Color // the 藤黄 edge of what waits on the user: lit enough to read as amber in the dark
+	waitFill ui.Color // the 藤黄 ground under it
+	stopped  ui.Color // a task stopped before it was done: 藕灰, not the grey of one not started
 	shadow   ui.Color // under a card that rests on the sheet
 	lift     ui.Color // under a menu, a popover or a toast over the page
 	avatar   ui.Color // a workspace's tile
@@ -98,14 +101,14 @@ var fileTypeColors = map[string]ui.Color{
 // light or dark.
 type neutrals struct {
 	ground, paper, card, well, line, lineStrong, ink, ink2, ink3 string
-	done, wait, danger, term, termInk                            string
+	done, wait, danger, term, termInk, stop                      string
 }
 
 var (
 	lightNeutrals = neutrals{"#ECEFEF", "#FCFDFD", "#FCFDFD", "#F2F5F5", "#DFE4E5", "#C8D0D2", "#172027", "#4D5961", "#69747B",
-		"#1E7A52", "#9A5B00", "#C2361F", "#F5F7F7", "#243039"}
+		"#1E7A52", "#9A5B00", "#C2361F", "#F5F7F7", "#243039", "#6E5F8A"}
 	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1D2429", "#101619", "#272F35", "#38424A", "#E3E9EC", "#A6B1B8", "#7D8991",
-		"#5CC08E", "#E4AF4C", "#F27C63", "#0A0F12", "#D5DEE2"}
+		"#5CC08E", "#E4AF4C", "#F27C63", "#1B2227", "#D5DEE2", "#ADA0C8"}
 )
 
 // defaultInstitution is 石青, the series' own color.
@@ -331,7 +334,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		selected: text.Alpha(0.075), hover: text.Alpha(0.045),
 		userMsg: hx(n.well), code: hx(n.well), hairline: hx(n.line),
 		subtle: hx(n.ink3), avatar: hx(n.well),
-		running: acc, waiting: hx(n.wait), done: hx(n.done),
+		running: acc, waiting: hx(n.wait), done: hx(n.done), stopped: hx(n.stop),
 		shadow: text.Alpha(0.09), lift: ui.RGBA(0, 0, 0, 0.18), term: hx(n.term), termText: hx(n.termInk),
 		termEdge: edge,
 		link:     acc, inkAccent: d.ink,
@@ -344,6 +347,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 	t.Accent, t.AccentText = acc, on
 	t.AccentHover, t.AccentPressed = acc.Mix(black, 0.14), acc.Mix(black, 0.26)
 	t.Warning, t.Success, t.Danger = p.waiting, p.done, hx(n.danger)
+	p.waitEdge, p.waitFill = p.waiting.Alpha(0.45), p.waiting.Alpha(0.08)
 	if dark {
 		t.AccentHover, t.AccentPressed = acc.Mix(white, 0.14), acc.Mix(black, 0.1)
 		p.selected, p.hover = text.Alpha(0.09), text.Alpha(0.05)
@@ -351,6 +355,9 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		t.Surface, t.SurfaceHover, t.SurfacePressed = p.btn, p.btnHover, p.btnPress
 		p.shadow, p.lift = ui.RGBA(0, 0, 0, 0.42), ui.RGBA(0, 0, 0, 0.55)
 		p.termEdge = ui.Transparent
+		// Half of 藤黄 over the dark paper is olive: the edge takes most of
+		// the pigment, so a slip still reads as amber.
+		p.waitEdge, p.waitFill = p.waiting.Alpha(0.78), p.waiting.Alpha(0.1)
 		p.bevelHi, p.bevelLo, p.streak = white.Alpha(0.32), white.Alpha(0.04), acc.Mix(white, 0.45)
 	}
 	// A state's colour is the state's, not the user's: a task at work
