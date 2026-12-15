@@ -80,6 +80,31 @@ final class PairAndApproveUITests: XCTestCase {
         shot("new-chat")
     }
 
+    func testPushSwitchLivesInPhoneSettings() throws {
+        guard ProcessInfo.processInfo.environment["ALCOVE_DEMO_UI"] == "1" else {
+            throw XCTSkip("需要独立的演示模拟器")
+        }
+        app = XCUIApplication()
+        app.launch()
+        if element("pair-code").waitForExistence(timeout: 5) {
+            app.buttons["改用配对码"].tap()
+            element("pair-code").typeText("alcove-demo:v1:apple-review")
+            element("pair-submit").tap()
+            XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 10))
+            element("pair-confirm").tap()
+        }
+        tab("待办")
+        app.segmentedControls.buttons["通知"].tap()
+        XCTAssertFalse(element("settings-push-toggle").exists, "待办里的通知页只看历史")
+        element("open-me").tap()
+        XCTAssertTrue(element("me-settings").waitForExistence(timeout: 10))
+        element("me-settings").tap()
+        let push = element("settings-push-toggle")
+        for _ in 0..<8 where !push.isHittable { app.swipeUp() }
+        XCTAssertTrue(push.isHittable, "手机设置里应有通知总开关")
+        XCTAssertEqual(push.value as? String, "0", "默认不开启后台推送")
+    }
+
     private func openSampleProject() throws {
         guard ProcessInfo.processInfo.environment["ALCOVE_VISUALS_UI"] == "1" else {
             throw XCTSkip("需要独立的演示模拟器")

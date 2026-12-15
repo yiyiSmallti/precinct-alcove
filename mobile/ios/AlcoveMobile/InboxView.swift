@@ -36,18 +36,6 @@ struct InboxTab: View {
                     case .running: running
                     case .ended: ended
                     case .alerts:
-                        if model.snapshot?.pushAvailable == true || model.pushEnabled {
-                            Toggle("这台电脑的后台推送", isOn: Binding(
-                                get: { model.pushEnabled },
-                                set: { enabled in Task { await model.changePush(enabled) } }
-                            ))
-                            .disabled(!model.online || model.pushBusy)
-                            .padding(.vertical, 12)
-                            Text(model.pushStatus.isEmpty
-                                ? "开启后，电脑会通过配置的推送服务向 Apple 发送设备推送标识和通知摘要。"
-                                : model.pushStatus)
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
                         let alerts = model.snapshot?.taskAlerts ?? []
                         if alerts.isEmpty { Text("还没有通知").foregroundStyle(.secondary).padding(.vertical) }
                         ForEach(alerts) { item in
