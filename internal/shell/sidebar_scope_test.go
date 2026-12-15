@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -67,7 +68,7 @@ func TestSidebarScope(t *testing.T) {
 	if _, ok := tt.Find("选择新任务文件夹"); ok {
 		t.Fatal("sidebar still has a folder picker")
 	}
-	click("选择工作区")
+	runSetting(t, tt, "工作区")
 	click("设计系统")
 	s.mu.Lock()
 	page = s.page
@@ -145,7 +146,7 @@ func TestNewSessionWorkspacePicker(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()
-	boardClick(t, tt, "选择工作区")
+	runSetting(t, tt, "工作区")
 	p, pok := tt.Find("个人笔记")
 	o, ook := tt.Find("团队工作区")
 	if !pok || !ook || p.Y >= o.Y {
@@ -157,7 +158,7 @@ func TestNewSessionWorkspacePicker(t *testing.T) {
 		t.Error("wrong organization destination or draft")
 	}
 	s.mu.Unlock()
-	boardClick(t, tt, "选择工作区")
+	runSetting(t, tt, "工作区")
 	boardClick(t, tt, "precinct-alcove")
 	s.mu.Lock()
 	if s.page != pageWS+"w1" || s.scope != scopePersonal || personal.draft != "我的个人草稿" || len(composerAttach[&personal.draft]) != 1 {
@@ -167,13 +168,18 @@ func TestNewSessionWorkspacePicker(t *testing.T) {
 	s.openTask(personal, "chat-test")
 	s.mu.Unlock()
 	tt.Frame()
-	if tt.HasText("选择工作区") {
+	if err := openRunSetting(tt, "工作区"); err == nil {
 		t.Error("existing conversation exposed the new-session picker")
 	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	boardClick(t, tt, "侧栏新任务")
-	if _, ok := tt.Find("选择工作区"); !ok {
+	if err := openRunSetting(tt, "工作区"); err != nil {
 		t.Error("new task did not expose the composer workspace picker")
 	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if personal.current != "" || personal.draft != "我的个人草稿" {
@@ -238,7 +244,7 @@ func TestComposerAddPersonalFolder(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()
-	boardClick(t, tt, "选择工作区")
+	runSetting(t, tt, "工作区")
 	oldRow, ok := tt.Find("原工作区")
 	add, addOK := tt.Find("添加个人文件夹…")
 	team, teamOK := tt.Find("选择团队本地目录…")

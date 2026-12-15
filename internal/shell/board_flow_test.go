@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,5 +231,31 @@ func TestBoardFlowSortByInstant(t *testing.T) {
 	})
 	if rows[0].title != "today" || rows[1].title != "yesterday" {
 		t.Fatalf("out of order: %v", rows)
+	}
+}
+
+// openRunSetting opens one of the composer's 运行设置 submenus: 权限, 任务模式
+// or 工作区, by the start of its line.
+func openRunSetting(tt *ui.Tester, section string) error {
+	if err := tt.Click("运行设置"); err != nil {
+		return err
+	}
+	tt.Frame()
+	for _, s := range tt.Texts() {
+		if strings.HasPrefix(s, section+" · ") {
+			if err := tt.Click(s); err != nil {
+				return err
+			}
+			tt.Frame()
+			return nil
+		}
+	}
+	return fmt.Errorf("no %s in 运行设置: %v", section, tt.Texts())
+}
+
+func runSetting(t *testing.T, tt *ui.Tester, section string) {
+	t.Helper()
+	if err := openRunSetting(tt, section); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -655,20 +655,3 @@ func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
 		}
 	}
 }
-
-func (s *Shell) workspaceChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
-	name := s.wsName(v.ws)
-	icon := icFolder
-	if v.ws.OwnerName() != workspace.Personal {
-		icon = icCloud
-	}
-	b := composerChip(c, pal, "new-workspace", "选择工作区", false).Tooltip("切换工作区 · " + name + " · " + shortDir(v.ws.Dir)).Shrink(0)
-	b.Children(func() {
-		ui.Icon(c, icon).Size(14, 14).TextColor(c.Theme().TextMuted)
-		if fit.workspaceWidth > 0 {
-			ui.Text(c, name).FontSize(11.5).SingleLine().Ellipsis("…").MaxWidth(fit.workspaceWidth)
-			ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
-		}
-	})
-	b.PopoverMenuButton(func(m *ui.Menu) { s.workspaceChoices(m, v.ws.ID) })
-}

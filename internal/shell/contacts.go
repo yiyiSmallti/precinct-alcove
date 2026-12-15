@@ -424,10 +424,9 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 						// Who runs this: the bot, as its settings say. The
 						// foot names it where a task's executor chip stands,
 						// and says why there is nothing to pick here.
-						// The page's title already says whose conversation
-						// this is: the foot keeps the face and the reason,
-						// not the name again.
-						lockedRun(c, pal, fit, "",
+						// Named, as a task's executor chip is: a face
+						// alone reads as a button with no word.
+						lockedRun(c, pal, fit, ct.Name,
 							"这条消息交给「"+ct.Name+"」：它按自己的设定跑，执行者和权限都在它的设定里",
 							func() { s.botFace(c, ct, 16) })
 					}, func(fit composerFit) {

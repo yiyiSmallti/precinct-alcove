@@ -543,7 +543,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
-		busy: busy || unavailable, disabled: disabled, workspace: tk == nil, workMode: workMode,
+		busy: busy || unavailable, disabled: disabled,
 		send: attach(send), immediate: attach(immediate), stop: stop,
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
@@ -551,21 +551,10 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			// bot sets it, not on these, so only 交给 stays: it is the way
 			// back to Index.
 			s.addToMessage(c, pal, v, tk, input)
-			// 执行者 then 权限, in that order on every page that shows them:
-			// the model and the context follow at the right of the foot.
+			// 交给 then 运行设置, in that order on every page that shows
+			// them: the model and the context follow at the right of the foot.
 			s.executorChip(c, pal, v, tk, fit)
-			if _, toBot := s.draftBot(v); tk != nil || !toBot {
-				if s.showsPermission(v, tk) {
-					s.permissionChip(c, pal, v, tk, fit)
-					if workMode {
-						s.workChip(c, pal, v, tk, fit)
-					}
-				}
-				s.worktreeMark(c, pal, v)
-			}
-			if tk == nil {
-				s.workspaceChip(c, pal, v, fit)
-			}
+			s.runSettingsChip(c, pal, v, tk, fit)
 		},
 		trail: func(fit composerFit) {
 			if _, toBot := s.draftBot(v); tk != nil || !toBot {

@@ -21,7 +21,7 @@ func TestWorkModePicker(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	click("任务模式")
+	runSetting(t, tt, "任务模式")
 	clickLine(t, tt, "目标模式 ·")
 	tt.Frame()
 	click("轮数上限")
@@ -29,7 +29,7 @@ func TestWorkModePicker(t *testing.T) {
 	if !tt.HasText("最多 3 轮") || !tt.HasText(workGoal) {
 		t.Fatal(tt.Texts())
 	}
-	click("任务模式")
+	runSetting(t, tt, "任务模式")
 	clickLine(t, tt, "计划模式 ·")
 	tt.Frame()
 	if !tt.HasText(workPlan) || tt.HasText(workGoal) {
@@ -40,7 +40,7 @@ func TestWorkModePicker(t *testing.T) {
 		t.Error("picker did not set plan permission")
 	}
 	s.mu.Unlock()
-	click("任务模式")
+	runSetting(t, tt, "任务模式")
 	clickLine(t, tt, "Loop 模式 ·")
 	tt.Frame()
 	click("循环间隔")

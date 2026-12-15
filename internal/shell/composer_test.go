@@ -53,13 +53,13 @@ func TestComposerFootLevels(t *testing.T) {
 		{600, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200, chevron: true}},
 		{599, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 140, nameMax: 120, chevron: true}},
 		{480, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 140, nameMax: 120, chevron: true}},
-		{479, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 140, nameMax: 96, chevron: true}},
-		{380, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 140, nameMax: 96, chevron: true}},
-		{379, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 0, nameMax: 68, chevron: true}},
-		{280, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 0, nameMax: 68, chevron: true}},
+		{479, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 120, nameMax: 96, chevron: true}},
+		{380, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 120, nameMax: 96, chevron: true}},
+		{379, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 72, nameMax: 64, chevron: true}},
+		{280, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 72, nameMax: 64, chevron: true}},
 		{279, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 0, nameMax: 56}},
 		// The send button, the ＋ and the ring are at every width, and who
-		// runs the turn and what it may do keep a word at every width.
+		// runs the turn and how it runs keep a word at every width.
 		{0, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 0, nameMax: 56}},
 	} {
 		if got := composerFitAt(c.w); got != c.want {
@@ -108,7 +108,7 @@ func composerPages() []composerPage {
 			openSide: func(s *Shell) { s.mu.Lock(); s.sideOf(s.view("w1")).folded = false; s.mu.Unlock() },
 			// A task nothing has run in has taken no context: the foot has
 			// no ring to show (TestComposerContextRingOnlyOnceUsed).
-			must: []string{"加到这条消息", "运行时", "权限", "任务模式", "选择工作区", "模型与思考强度", "发送"},
+			must: []string{"加到这条消息", "运行时", "运行设置", "模型与思考强度", "发送"},
 		},
 		{
 			name: "task",
@@ -133,7 +133,7 @@ func composerPages() []composerPage {
 				s.mu.Unlock()
 			},
 			openSide: func(s *Shell) { s.mu.Lock(); s.sideOf(s.view("w1")).folded = false; s.mu.Unlock() },
-			must:     []string{"加到这条消息", "运行时", "权限", "任务模式", "模型与思考强度", "上下文", "发送"},
+			must:     []string{"加到这条消息", "运行时", "运行设置", "模型与思考强度", "上下文", "发送"},
 		},
 		botPage,
 	}

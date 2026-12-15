@@ -1073,18 +1073,6 @@ func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 	}
 }
 
-// worktreeMark says, after 交给, that the new task runs in its own copy of
-// the folder: every new task does where the workspace can grow one.
-func (s *Shell) worktreeMark(c *ui.Context, pal *palette, v *wsView) {
-	if !s.newTaskWorktree(v) {
-		return
-	}
-	ui.Row(c).Key("wt-mark").Size(composerCtlH, composerCtlH).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
-		Tooltip("每个任务都在自己的独立副本里运行，改动不会直接写进当前文件夹；在任务里继续发消息补充需求，仍在同一个副本里改").Children(func() {
-		ui.Icon(c, icCopy).Size(15, 15).TextColor(c.Theme().Accent)
-	})
-}
-
 // worktreeReason is why the workspace cannot grow task worktrees, "" when
 // it can; probed once per view.
 func (s *Shell) worktreeReason(v *wsView) string {
