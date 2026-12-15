@@ -48,7 +48,7 @@ func (s *Shell) memberModelPreview(c *ui.Context, pal *palette) {
 				if id == "auto" {
 					label = "自动（默认）"
 				}
-				ui.Text(c, label).FontSize(12).Padding(5, 9).Radius(radS).Background(pal.hover).Selectable()
+				ui.Text(c, label).FontSize(12).Padding(4, 8).Radius(radS).Background(pal.hover).Selectable()
 			})
 		}
 	}
