@@ -60,7 +60,6 @@ type palette struct {
 	reply     *markdown.Options // conversation figures without a workspace file loader
 
 	mono    string // the code font
-	display string // the serif of titles and the wordmark
 	vibrant bool   // the side columns show the window's material
 }
 
@@ -183,6 +182,41 @@ func derive(hex string) derived {
 	return d
 }
 
+// fill is a primary control's face: its ground, the words on it, and its
+// hover and pressed grounds.
+type fill struct{ bg, fg, hover, press ui.Color }
+
+// fills keeps the face accentFill worked out for each accent.
+var fills sync.Map // ui.Color → fill
+
+// accentFill is the face of a primary control (a filled button, the send
+// button): the theme's accent with its text. In the dark the accent is
+// lightened to read as ink on the dark paper, and a fill of it with dark
+// words looks washed out, so the fill takes the accent's own saturated tone
+// with white words on it, at 4.5:1 or more. An ink accent (松烟) keeps its
+// light face: it has no hue to saturate.
+func accentFill(t *ui.Theme) fill {
+	f := fill{t.Accent, t.AccentText, t.AccentHover, t.AccentPressed}
+	if !t.Dark {
+		return f
+	}
+	if v, ok := fills.Load(t.Accent); ok {
+		return v.(fill)
+	}
+	h, sat, l := toHSL(t.Accent)
+	if sat >= 0.3 {
+		sat = math.Max(sat, 0.6)
+		bg := fromHSL(h, sat, l)
+		for i := 0; contrast(white, bg) < 4.5 && i < 100; i++ {
+			l = math.Max(0, l-0.01)
+			bg = fromHSL(h, sat, l)
+		}
+		f = fill{bg, white, bg.Mix(white, 0.1), bg.Mix(black, 0.18)}
+	}
+	fills.Store(t.Accent, f)
+	return f
+}
+
 // luminance is a color's relative luminance, as WCAG defines it.
 func luminance(c ui.Color) float64 {
 	ch := func(v uint8) float64 {
@@ -303,7 +337,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		link:     acc, inkAccent: d.ink,
 		btn: ink.Alpha(0.06), btnHover: ink.Alpha(0.095), btnPress: ink.Alpha(0.14),
 		bevelHi: white.Alpha(0.95), bevelLo: text.Alpha(0.2), streak: acc.Mix(white, 0.28),
-		mono: ap.CodeFont, display: displayFont,
+		mono: ap.CodeFont,
 	}
 	t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = p.content, p.btn, p.btnHover, p.btnPress
 	t.Border, t.Text, t.TextMuted = hx(n.lineStrong), text, hx(n.ink2)

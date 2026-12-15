@@ -185,7 +185,7 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 	placed := false
 	ui.Column(c).Key(ct.ID).Gap(20).Children(func() {
 		if title != "" {
-			display(c, pal, title, 22)
+			serifTitle(c, title, titleOpening)
 		}
 		if f.err != "" {
 			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(radL).Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.16)).Children(func() {
@@ -363,7 +363,7 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 					return
 				}
 				if sec.Title != "" {
-					display(c, pal, sec.Title, 28).LineHeight(1.25).Selectable()
+					serifTitle(c, sec.Title, titleHero).LineHeight(1.25).Selectable()
 				}
 				if len(sec.Chips) > 0 {
 					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() { chips(c, pal, sec.Chips) })

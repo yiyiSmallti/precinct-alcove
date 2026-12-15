@@ -205,7 +205,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	var submitted bool
 	topBar(c, pal, func() {
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "看板").FontSize(14).Bold().Shrink(0)
+		pageTitle(c, "看板").Shrink(0)
 		s.boardTabs(c, pal)
 		ui.Spacer(c)
 		// The search sits in the title bar, clear of the filters and of the

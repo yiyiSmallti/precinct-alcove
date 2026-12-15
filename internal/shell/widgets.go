@@ -142,7 +142,7 @@ func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, dis
 	t := c.Theme()
 	bg, fg := pal.hover, t.Text
 	if ink {
-		bg, fg = t.Accent, t.AccentText
+		bg, fg = accentFill(t).bg, accentFill(t).fg
 		if disabled {
 			// Still a button in the dark: a step over the card, its
 			// arrow in the muted ink rather than the faintest.
@@ -158,7 +158,7 @@ func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, dis
 		}
 		if b.Hovered() {
 			if ink {
-				bg = t.AccentHover
+				bg = accentFill(t).hover
 			} else {
 				bg = pal.selected
 			}
@@ -192,9 +192,37 @@ func sectionHead(c *ui.Context, pal *palette, title string, ic *ui.SVG, action s
 	return clicked
 }
 
-// display is text in the serif of titles.
-func display(c *ui.Context, pal *palette, text string, size float32) ui.Element {
-	return ui.Text(c, text).Font(pal.display).FontSize(size).FontWeight(600).LetterSpacing(0.3)
+// The serif's sizes, one per kind of title: a page's name in its title
+// bar, an opening's title, and the hero of a page with room for one.
+const (
+	titlePage    float32 = 16
+	titleOpening float32 = 22
+	titleHero    float32 = 28
+)
+
+// serifTitle is text in the serif of titles: the one place its face,
+// weight and spacing are set.
+func serifTitle(c *ui.Context, text string, size float32) ui.Element {
+	return ui.Text(c, text).Font(displayFont).FontSize(size).FontWeight(600).LetterSpacing(0.3)
+}
+
+// pageTitle is a page's name in its title bar, in the serif: every page
+// (a task, 看板, 自动化, settings, a plugin's page, a bot's) names itself
+// here and nowhere else in the bar. Headings inside a page stay sans.
+func pageTitle(c *ui.Context, text string) ui.Element {
+	return serifTitle(c, text, titlePage).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+}
+
+// pageCrumb is a parent of the page in its title bar, before the page's
+// own name: the same serif at the same size and baseline, in the muted ink
+// and a lighter weight, so the trail reads as one title.
+func pageCrumb(c *ui.Context, text string) ui.Element {
+	return pageTitle(c, text).FontWeight(500).TextColor(c.Theme().TextMuted).Shrink(0)
+}
+
+// crumbSep stands between a page's parents and its name.
+func crumbSep(c *ui.Context, pal *palette) {
+	ui.Text(c, "›").FontSize(titlePage).TextColor(pal.subtle).Shrink(0)
 }
 
 // openingTitle and openingBody are the two voices every opening speaks in:
@@ -203,7 +231,7 @@ func display(c *ui.Context, pal *palette, text string, size float32) ui.Element 
 // muted text at the size of reading; whichever of them a place needs, it
 // takes it from here, so no opening invents a third size for itself.
 func openingTitle(c *ui.Context, text string) ui.Element {
-	return ui.Text(c, text).Font(displayFont).FontSize(22).FontWeight(600).LetterSpacing(0.3).Padding(2, 0, 0)
+	return serifTitle(c, text, titleOpening).Padding(2, 0, 0)
 }
 
 func openingBody(c *ui.Context, text string) ui.Element {
@@ -259,7 +287,7 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 				if title != "" || about != "" {
 					ui.Column(c).Gap(4).Padding(0, 2, 4).Children(func() {
 						if title != "" {
-							display(c, pal, title, 28)
+							serifTitle(c, title, titleHero)
 						}
 						if about != "" {
 							ui.Text(c, about).FontSize(13).LineHeight(1.5).TextColor(c.Theme().TextMuted)

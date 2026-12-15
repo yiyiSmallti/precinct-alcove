@@ -11,7 +11,6 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/linediff"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -54,7 +53,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		} else {
 			ui.Icon(c, icTerminal).Size(16, 16).TextColor(t.TextMuted)
 		}
-		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		pageTitle(c, taskTitle(tk))
 		statusTag(c, pal, m, word)
 	}, func() {
 		parts := []string{v.ws.Name, termsess.Title(meta.Program), "终端会话"}
@@ -325,10 +324,10 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 				noteBar(c, pal, icTerminal, why, "去终端", func() { s.setTermView(v, tk, viewTerminal) })
 			}
 			for _, a := range as {
-				s.approvalCard(c, pal, v, a)
+				s.approvalCard(c, pal, v, a, nil)
 			}
 			for _, q := range qs {
-				s.questionCard(c, pal, v, q)
+				s.questionCard(c, pal, v, q, nil)
 			}
 			s.handedNotes(c, pal, v, tk)
 			linked := s.linkedTask(v, tk)
@@ -554,10 +553,9 @@ func (s *Shell) terminalChanges(c *ui.Context, pal *palette, v *wsView, tk *task
 // terminalApprovalCard is a terminal session's permission request, in the
 // shape every approval has: what it is about in one sentence, why, the
 // command or the change itself, and 允许 or 拒绝.
-func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *approval, titled bool, foot func(*ui.Context, *palette)) {
+func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *approval, foot func(*ui.Context, *palette)) {
 	t := c.Theme()
 	ta := a.term
-	ink := pal.waiting
 	args := string(ta.input)
 	var m map[string]any
 	json.Unmarshal(ta.input, &m)
@@ -568,14 +566,9 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 		rawArgs = prettyArgs(args)
 	}
 	long := oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != ""
-	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
+	waitCard(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(ta.tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-				if titled {
-					ui.Text(c, approvalTitle(ta.tool, a.req.Reason)).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				}
-				ui.Spacer(c)
+			approvalHead(c, pal, ta.tool, approvalTitle(ta.tool, a.req.Reason), func() {
 				ui.Text(c, termsess.Title(ta.tk.meta.Terminal.Program)+" 在终端里请求").FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
 			})
 			if a.req.Reason != "" {
@@ -622,21 +615,14 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 		} else {
 			details()
 		}
-		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
-				s.chooseApproval(a, "允许")
-				answer(a, alrt.AllowedOnce)
-			}
-			if button(c, btnSecondary, "拒绝").Clicked() {
-				s.chooseApproval(a, "拒绝")
-				answer(a, alrt.Rejected)
-			}
-			ui.Spacer(c)
-			s.slipKeyHint(c, pal, a, "允许")
+		s.approvalButtons(c, pal, a, func(choice string) { s.chooseApproval(a, choice) }, func() {
 			if button(c, btnSecondary, "在终端里回答").Clicked() {
 				answer(a, answerInTerminal)
 			}
 		})
+		if foot != nil {
+			foot(c, pal)
+		}
 	})
 }
 

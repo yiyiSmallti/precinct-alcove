@@ -169,7 +169,7 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 	enabled, _ := s.automationCounts()
 	topBar(c, pal, func() {
 		ui.Icon(c, icClock).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "自动化").FontSize(14).Bold().Grow(1)
+		pageTitle(c, "自动化").Grow(1)
 		ui.Text(c, fmt.Sprintf("%d 个启用", enabled)).FontSize(12).TextColor(t.TextMuted)
 		if button(c, btnPrimary, "新建").Clicked() {
 			s.newAutomation("")

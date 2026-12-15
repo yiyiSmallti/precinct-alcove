@@ -19,30 +19,14 @@ import (
 
 // approvalCard asks the user to allow a step past the workspace's bounds,
 // or to refuse it: what it is about to do, why, and the command itself, two
-// lines of it until the user asks for all of it. It stands at the top of
-// the composer's place, over the queue, and does not move with the
-// conversation; once answered it leaves, and the conversation keeps a line
-// of what was chosen.
-func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
-	s.approvalCardIn(c, pal, v, a, true, nil)
-}
-
-// approvalCardPlain is the same card, still the same card: on 待处理 the
-// preview frames it inside the page's own card, with the line for an answer
-// of the user's own inside it, where it belongs.
-func (s *Shell) approvalCardPlain(c *ui.Context, pal *palette, v *wsView, a *approval, foot func(*ui.Context, *palette)) {
-	s.approvalCardIn(c, pal, v, a, true, foot)
-}
-
-// approvalCardBody is the card without its own title, for a page that
-// already names the thing above it: the step it asks about is said once.
-func (s *Shell) approvalCardBody(c *ui.Context, pal *palette, v *wsView, a *approval, foot func(*ui.Context, *palette)) {
-	s.approvalCardIn(c, pal, v, a, false, foot)
-}
-
-func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approval, titled bool, foot func(*ui.Context, *palette)) {
+// lines of it until the user asks for all of it. It is one card wherever it
+// stands (in the task over the composer, on 待处理, in 看板's preview): the
+// same frame, head, buttons and spacing; foot is what a place adds under the
+// buttons (待处理's line for an answer of the user's own). Once answered it
+// leaves, and the conversation keeps a line of what was chosen.
+func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval, foot func(*ui.Context, *palette)) {
 	if a.term != nil {
-		s.terminalApprovalCard(c, pal, v, a, titled, foot)
+		s.terminalApprovalCard(c, pal, v, a, foot)
 		return
 	}
 	t := c.Theme()
@@ -55,7 +39,6 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 	if tk != nil {
 		call = tk.session.Call(a.req.CallID)
 	}
-	ink := pal.waiting
 	var cmd, what string
 	if call != nil {
 		cmd = firstString(call.Args, "command", "cmd")
@@ -63,22 +46,10 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 			what = toolSummary(call.Args)
 		}
 	}
-	title := approvalTitle(a.req.ToolName, reason)
-	// Paper with a hairline edge, wherever the card stands. The slip's metal
-	// edge carried a streak of the accent color round its rim, and on a card
-	// this wide that read as a blue halo over its top and bottom halves.
-	card := func(body func()) {
-		cardBox(c, pal, cardPlain).Key("ask:"+a.req.RequestID).Gap(8).Padding(12, 16).Children(body)
-	}
-	card(func() {
+	waitCard(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
 			s.agentSource(c, pal, v, a.req.SessionID)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-				if titled {
-					ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				}
-			})
+			approvalHead(c, pal, a.req.ToolName, approvalTitle(a.req.ToolName, reason), nil)
 			if reason != "" {
 				ui.Text(c, reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(reason)
 			}
@@ -106,21 +77,55 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 		} else {
 			details()
 		}
-		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
-				s.decide(v, tk, a, "允许", cmd, what)
-				answer(a, alrt.AllowedOnce)
-			}
-			// 拒绝 is the quiet one: one main action on a card, and going
-			// back is not the end of anything.
-			if button(c, btnSecondary, "拒绝").Clicked() {
-				s.decide(v, tk, a, "拒绝", cmd, what)
-				answer(a, alrt.Rejected)
-			}
-			s.slipKeyHint(c, pal, a, "允许")
-		})
+		s.approvalButtons(c, pal, a, func(choice string) { s.decide(v, tk, a, choice, cmd, what) }, nil)
 		if foot != nil {
 			foot(c, pal)
+		}
+	})
+}
+
+// waitCard is the frame of everything that waits on the user's answer (an
+// approval, a question): paper on the sheet, edged in the 等你 tone so it is
+// told from the conversation's own cards at a glance.
+func waitCard(c *ui.Context, pal *palette, key any) ui.Element {
+	return cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Border(1, pal.waiting.Alpha(0.45))
+}
+
+// approvalHead is an approval's first line: the step's mark and what the
+// step is about, and, at the end, what the place adds (who asks).
+func approvalHead(c *ui.Context, pal *palette, tool, title string, end func()) {
+	t := c.Theme()
+	ink := pal.waiting
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
+		ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		if end != nil {
+			ui.Spacer(c)
+			end()
+		}
+	})
+}
+
+// approvalButtons are an approval's answers: 允许 first and filled, 拒绝
+// quiet beside it, and ⌘↵'s keycap after them on the card the key answers.
+// decided records the choice before the answer goes; more is what a place
+// adds at the end of the row.
+func (s *Shell) approvalButtons(c *ui.Context, pal *palette, a *approval, decided func(string), more func()) {
+	ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
+		if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
+			decided("允许")
+			answer(a, alrt.AllowedOnce)
+		}
+		// 拒绝 is the quiet one: one main action on a card, and going
+		// back is not the end of anything.
+		if button(c, btnSecondary, "拒绝").Clicked() {
+			decided("拒绝")
+			answer(a, alrt.Rejected)
+		}
+		s.slipKeyHint(c, pal, a)
+		if more != nil {
+			ui.Spacer(c)
+			more()
 		}
 	})
 }
@@ -278,34 +283,19 @@ func answer(a *approval, outcome string) {
 	}
 }
 
-// questionCard is the agent's questions on a slip: each with its options
-// (one to pick, or several to tick) and a line for an answer of the user's
-// own, which stands in for a single pick; 提交 sends them all.
-func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question) {
-	s.questionCardIn(c, pal, v, q, false, nil)
-}
-
-// questionCardPlain is questionCard without the slip's metal edge, for the
-// preview on 待处理.
-func (s *Shell) questionCardPlain(c *ui.Context, pal *palette, v *wsView, q *question, foot func(*ui.Context, *palette)) {
-	s.questionCardIn(c, pal, v, q, true, foot)
-}
-
-func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *question, plain bool, foot func(*ui.Context, *palette)) {
+// questionCard is the agent's questions, in the frame every card that
+// waits on the user has: each with its options (one to pick, or several to
+// tick) and a line for an answer of the user's own, which stands in for a
+// single pick; 提交 sends them all. foot is what a place adds under it.
+func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question, foot func(*ui.Context, *palette)) {
 	t := c.Theme()
 	ink := t.Accent
-	// In the ink the mark is solid, the one dark spot on the slip.
+	// In the ink the mark is solid, the one dark spot on the card.
 	mark, sign := ink.Alpha(0.16), ink
 	if pal.inkAccent {
 		mark, sign = ink, t.AccentText
 	}
-	card := func(body func()) {
-		if plain {
-			cardBox(c, pal, cardPlain).Key("ask:"+q.req.RequestID).Gap(8).Padding(12, 16).Children(body)
-			return
-		}
-		slip(c, pal, "ask:"+q.req.RequestID).Children(body)
-	}
+	card := func(body func()) { waitCard(c, pal, "ask:"+q.req.RequestID).Children(body) }
 	card(func() {
 		s.agentSource(c, pal, v, q.req.SessionID)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -357,7 +347,7 @@ func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *questi
 			if button(c, btnPrimary, "提交").Tooltip(s.keyTip(q, "提交")).Clicked() {
 				submitAnswers(q)
 			}
-			s.slipKeyHint(c, pal, q, "提交")
+			s.slipKeyHint(c, pal, q)
 		})
 		if foot != nil {
 			foot(c, pal)

@@ -32,7 +32,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 	remoteBlocked := s.isRemote() && !s.showsHost()
 	topBar(c, pal, func() {
 		s.botFace(c, ct, 22)
-		ui.Text(c, ct.Name).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
+		pageTitle(c, ct.Name)
 		ui.Spacer(c)
 		if remoteBlocked {
 			status(c, pal, markRest, "仅本机可用")

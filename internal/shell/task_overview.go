@@ -153,11 +153,11 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 				if drawTurnActivity(c, pal, tk) {
 					rule()
 				}
-				if files := taskOutputs(tk, dir); len(files) > 0 {
-					s.overviewOutputs(c, pal, v, tk, dir, files)
+				if files := taskOutputs(tk, dir); len(files) > 0 || len(ch.files) > 0 || tk.term != nil {
+					s.overviewOutputs(c, pal, v, tk, dir, files, ch)
 					rule()
 				}
-				s.overviewChanges(c, pal, v, tk, dir, ch)
+				s.overviewGit(c, pal, tk, dir)
 				if prShown(tk) {
 					rule()
 					title := "拉取请求"
@@ -296,8 +296,15 @@ func taskOutputs(tk *taskView, dir string) []fileChange {
 	return files
 }
 
-func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir string, files []fileChange) {
+// overviewOutputs is what the task wrote: each file with the lines it gained
+// and lost, and under them the task's total, so the numbers on one screen
+// add up instead of standing apart under different headings.
+func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir string, files []fileChange, ch changes) {
 	o := &tk.overview
+	counts := map[string]fileChange{}
+	for _, f := range ch.files {
+		counts[filepath.Clean(relTo(dir, f.path))] = f
+	}
 	overviewHeading(c, pal, "输出内容", func() {
 		if len(files) > 3 {
 			label := fmt.Sprintf("全部 %d 个", len(files))
@@ -314,6 +321,9 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 		if overviewRow(c, pal, "output:"+f.path, "查看输出 "+f.path, false, func() {
 			fileTypeIcon(c, pal, f.path, 14)
 			overviewLine(c, shortChangeName(files, f.path, dir)).Tooltip(relTo(dir, f.path))
+			if n, ok := counts[f.path]; ok {
+				changeStat(c, pal, pal.content, n.added, n.removed)
+			}
 			ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 		}) {
 			o.popup = false
@@ -323,6 +333,26 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 				s.openKind(v, tk, tabChanges)
 			}
 		}
+	}
+	// The task's total uses exactly the counts in the Changes tab, even
+	// outside a repository.
+	label := "本任务改动"
+	if tk.term != nil {
+		label = "查看文件差异"
+	}
+	if overviewRow(c, pal, "overview:changes", "查看任务改动", false, func() {
+		ui.Icon(c, icPencil).Size(14, 14).TextColor(pal.subtle).Shrink(0)
+		line := overviewLine(c, label)
+		if tk.term == nil {
+			line.Tooltip("按主任务的工具调用统计，点击查看改动详情")
+		}
+		if len(ch.files) > 0 {
+			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
+		}
+		ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+	}) {
+		o.popup = false
+		s.openKind(v, tk, tabChanges)
 	}
 }
 
@@ -371,9 +401,9 @@ func readTaskGit(dir string) overviewGit {
 	return g
 }
 
-// The workspace status includes pre-existing changes. The task summary
-// uses exactly the counts in the Changes tab, even outside a repository.
-func (s *Shell) overviewChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir string, ch changes) {
+// overviewGit is the workspace's Git status, which includes changes made
+// before the task; the task's own lines are counted under 输出内容.
+func (s *Shell) overviewGit(c *ui.Context, pal *palette, tk *taskView, dir string) {
 	o := &tk.overview
 	local := s.prLocal(tk) && dir != ""
 	overviewHeading(c, pal, "Git 状态", func() {
@@ -387,24 +417,6 @@ func (s *Shell) overviewChanges(c *ui.Context, pal *palette, v *wsView, tk *task
 		railLine(c, pal, tk.meta.Worktree.Branch, "分支", true)
 	} else {
 		ui.Text(c, "未提供远程 Git 状态").FontSize(12).TextColor(pal.subtle).Padding(4)
-	}
-	label := "本任务改动"
-	if tk.term != nil {
-		label = "查看文件差异"
-	}
-	if overviewRow(c, pal, "overview:changes", "查看任务改动", false, func() {
-		ui.Icon(c, icPencil).Size(14, 14).TextColor(pal.subtle).Shrink(0)
-		line := overviewLine(c, label)
-		if tk.term == nil {
-			line.Tooltip("按主任务的工具调用统计，点击查看改动详情")
-		}
-		if len(ch.files) > 0 {
-			changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
-		}
-		ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-	}) {
-		o.popup = false
-		s.openKind(v, tk, tabChanges)
 	}
 }
 
@@ -539,12 +551,12 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 		as, qs := v.pending(tk)
 		for _, a := range as {
 			if a.req.SessionID == selected.Agent {
-				s.approvalCard(c, pal, v, a)
+				s.approvalCard(c, pal, v, a, nil)
 			}
 		}
 		for _, q := range qs {
 			if q.req.SessionID == selected.Agent {
-				s.questionCard(c, pal, v, q)
+				s.questionCard(c, pal, v, q, nil)
 			}
 		}
 	}

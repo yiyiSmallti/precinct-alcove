@@ -168,7 +168,7 @@ func (s *Shell) mergeTaskByID(wsID, taskID string) error {
 func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 	t := c.Theme()
 	topBar(c, pal, func() {
-		ui.Text(c, "改动 · "+d.title).FontSize(14).Bold().Grow(1).SingleLine().MinWidth(0)
+		pageTitle(c, "改动 · "+d.title).Grow(1)
 		if d.loading {
 			ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 		}

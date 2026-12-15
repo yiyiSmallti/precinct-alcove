@@ -76,7 +76,7 @@ func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 	ct := s.settingsPage(cloisterPluginName, cloisterProjectsID)
 	topBar(c, pal, func() {
 		ui.Icon(c, icCloud).Size(17, 17).TextColor(c.Theme().TextMuted)
-		ui.Text(c, "连廊").FontSize(14).Bold()
+		pageTitle(c, "连廊")
 		ui.Spacer(c)
 		if ct != nil && s.pluginForm(cloisterPluginName, *ct).busy {
 			ui.Spinner(c)

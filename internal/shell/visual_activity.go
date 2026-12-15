@@ -242,7 +242,9 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 			now := s.nowT()
 			a := s.projectActivity(v, now)
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("任务分布 · %d", len(v.tasks))).FontSize(14).FontWeight(600).Grow(1)
+				// The count is this project's tasks only; 看板 counts every
+				// project's, so the title names whose these are.
+				ui.Text(c, fmt.Sprintf("任务分布 · %s %d 个", s.wsName(v.ws), len(v.tasks))).FontSize(14).FontWeight(600).Grow(1).SingleLine().Ellipsis("…").MinWidth(0)
 				if iconButton(c, pal, icClose, "收起项目概览", false).Clicked() {
 					*open = false
 				}

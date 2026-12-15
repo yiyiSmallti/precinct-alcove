@@ -212,7 +212,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 
 	topBar(c, pal, func() {
 		ui.Icon(c, icPuzzle).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "插件").FontSize(14).Bold().Shrink(0)
+		pageTitle(c, "插件").Shrink(0)
 		ui.Spacer(c)
 		if s.planBusy || (marketForm != nil && marketForm.busy) {
 			ui.Spinner(c)
@@ -593,7 +593,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		}
 		back := ui.Row(c).Cursor(ui.CursorPointer).Label(backLabel)
 		back.Children(func() {
-			txt := ui.Text(c, backLabel).FontSize(14).TextColor(t.TextMuted)
+			txt := pageCrumb(c, backLabel)
 			if back.Hovered() {
 				txt.TextColor(t.Text)
 			}
@@ -801,7 +801,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		}
 		back := ui.Row(c).Cursor(ui.CursorPointer).Label(backLabel)
 		back.Children(func() {
-			txt := ui.Text(c, backLabel).FontSize(14).TextColor(t.TextMuted).SingleLine()
+			txt := pageCrumb(c, backLabel)
 			if back.Hovered() {
 				txt.TextColor(t.Text)
 			}
@@ -820,7 +820,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 			crumb = hero
 		}
 		crumbSep(c, pal)
-		ui.Text(c, crumb).FontSize(14).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		pageTitle(c, crumb)
 		ui.Spacer(c)
 		if f.busy || s.busy[name] {
 			ui.Spinner(c)
@@ -1565,7 +1565,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		if name == s.assistantPlugin() {
 			title = s.assistantTitle()
 		}
-		ui.Text(c, title).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
+		pageTitle(c, title)
 		ui.Spacer(c)
 		if !known || st.State != sidecar.Running {
 			status(c, pal, stateMarkOf(r, st, known), stateText(r, st, known))

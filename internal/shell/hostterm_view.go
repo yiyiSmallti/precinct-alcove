@@ -285,7 +285,7 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		} else {
 			ui.Icon(c, icTerminal).Size(16, 16).TextColor(c.Theme().TextMuted)
 		}
-		ui.Text(c, tk.meta.Title).FontSize(14).Bold().SingleLine().MinWidth(0)
+		pageTitle(c, tk.meta.Title)
 	}, func() {
 		sub := s.wsName(v.ws) + " · 在常驻宿主上运行"
 		if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {

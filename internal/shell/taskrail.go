@@ -410,7 +410,7 @@ func (s *Shell) railBackground(c *ui.Context, pal *palette, v *wsView, tk *taskV
 				txt.Font(pal.mono)
 			}
 			if at, ok := tk.stepAt[e.Key]; ok {
-				ui.Text(c, tookWords(time.Since(at))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+				ui.Text(c, clockWords(max(0, s.nowT().Sub(at)))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 			}
 		})
 	}
