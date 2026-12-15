@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,7 +117,9 @@ func TestBoardFlowSearchAndClear(t *testing.T) {
 
 func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(960, 650)
+	// Narrow enough with the sidebar open that the state filters fold into
+	// a menu; the search sits in the title bar.
+	tt.SetSize(860, 650)
 	v := demo(t, s)
 	s.mu.Lock()
 	s.page, s.taskSel = PageTasks, "t:w1/chat-today"
@@ -125,10 +128,15 @@ func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
 	boardClick(t, tt, "展开侧栏")
 	boardClick(t, tt, "按状态筛选")
 	boardClick(t, tt, "已完成 1")
-	if tt.HasText("进行中") {
+	// The board's own texts: the sidebar's marks say the state words too.
+	onBoard := tt.Texts()
+	if i := headerIndex(onBoard, "看板 · 任务"); i >= 0 {
+		onBoard = onBoard[i:]
+	}
+	if slices.Contains(onBoard, "进行中") {
 		t.Fatal("compact filter didn't narrow the board")
 	}
-	if rect, ok := tt.Find("搜索编号或标题"); !ok || rect.X+rect.W > 960 {
+	if rect, ok := tt.Find("搜索编号或标题"); !ok || rect.X+rect.W > 860 {
 		t.Fatalf("search out of bounds: %v", rect)
 	}
 	boardClick(t, tt, "更多操作")

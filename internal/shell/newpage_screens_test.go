@@ -70,11 +70,10 @@ func TestNewPageScreens(t *testing.T) {
 		v.tasks["chat-old1"].meta.GTD = tasks.GTDDone
 		v.tasks["chat-today"].meta.Pinned = true
 		s.page, v.current = pageWS+v.ws.ID, "chat-report"
-		s.gtdToggled[gtdRunning] = true // 进行中 folded by hand, 已完成 by default
+		// 已完成 folded by default; the running task stays in view.
 		s.mu.Unlock()
 		shot("gtd", "置顶", "等你", "下一步", "已完成")
 		s.mu.Lock()
-		s.gtdToggled[gtdRunning] = false
 		s.settings.SidebarGTD = false
 		s.mu.Unlock()
 

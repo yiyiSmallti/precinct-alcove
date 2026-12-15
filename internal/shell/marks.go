@@ -7,9 +7,10 @@ import (
 // The marks of state, after the Precinct design system: each state has a
 // shape of its own as well as a color, so that it reads without color
 // too. Running turns. Waiting on the user is a 藤黄 diamond. Done and
-// failed are solid rounds with a tick or a cross cut out of them. What
-// rests is 枯墨, and its two shapes say which rest: a stopped task keeps
-// a square, a queued or not yet started one a ring.
+// failed are rounds with a tick or a cross in them. What rests is 枯墨, and
+// its two shapes say which rest: a stopped task's round is barred, a queued
+// or not yet started one is an empty ring. No mark is a square, which would
+// read as a box to tick or as the stop button.
 
 // mark is a state's mark.
 type mark int
@@ -28,6 +29,7 @@ const (
 var (
 	icCutTick  = icon(`<circle cx="12" cy="12" r="9.5" stroke-width="2.2"/><path d="M8.2 12.2l2.5 2.5 5.1-5.4" stroke-width="2.2"/>`)
 	icCutCross = icon(`<circle cx="12" cy="12" r="9.5" stroke-width="2.2"/><path d="M9 9l6 6M15 9l-6 6" stroke-width="2.2"/>`)
+	icCutBar   = icon(`<circle cx="12" cy="12" r="9.5" stroke-width="2.2"/><path d="M8 12h8" stroke-width="2.4"/>`)
 )
 
 // markColor is a mark's color.
@@ -60,21 +62,32 @@ func stateMark(c *ui.Context, pal *palette, m mark) {
 	case markWait:
 		// design-value: 印记的菱形: 圆角跟着尺寸走
 		box.Children(func() { ui.Box(c).Size(7.6, 7.6).Radius(1.4).Rotate(45).Background(col) })
-	case markDone, markFail:
+	case markDone, markFail, markStop:
 		ic := icCutTick
-		if m == markFail {
+		switch m {
+		case markFail:
 			ic = icCutCross
+		case markStop:
+			ic = icCutBar
 		}
 		box.Children(func() {
 			ui.Icon(c, ic).Size(12, 12).TextColor(col).Shrink(0)
 		})
-	case markStop:
-		// design-value: 印记的方: 一小块圆角的方, 圆角是边长的五分之一
-		box.Children(func() { ui.Box(c).Size(8.4, 8.4).Radius(1.7).Border(1.5, col) })
 	default:
 		// design-value: 印记的圆: 半径是边长的一半
 		box.Children(func() { ui.Box(c).Size(8.8, 8.8).Radius(4.4).Border(1.5, col) })
 	}
+}
+
+// stateMarkTip is a state's mark alone, with its word on hover: where a
+// list shows the mark without the word, the pointer can still ask.
+func stateMarkTip(c *ui.Context, pal *palette, m mark, word string) {
+	if word == "" {
+		word = markWord(m)
+	}
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Label(word).Tooltip(word).Children(func() {
+		stateMark(c, pal, m)
+	})
 }
 
 // status is a state's mark and a word: 运行中, 等你确认, 已完成.

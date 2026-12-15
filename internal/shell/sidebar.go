@@ -191,7 +191,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 }
 
 // sideTasksShown is how many tasks a project lists before 显示更多.
-const sideTasksShown = 6
+const sideTasksShown = 5
 
 type sidebarScope int
 
@@ -522,16 +522,15 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
-		// One sign at the row's end: how it is going when that needs a look
-		// (running, 等你, 出错, 已停止), else that it has news, else the GTD
-		// plan it was given. In the GTD view the group already says the plan.
+		// One sign at the row's end, always a mark: how it is going when
+		// that needs a look (running, 等你, 出错, 已停止), with its word on
+		// hover, else that it has news. The GTD plan is said by the GTD
+		// view's groups and the row's menu, not by a pill in this column.
 		switch m := row.status.mark; {
 		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
-			stateMark(c, pal, m)
+			stateMarkTip(c, pal, m, row.status.word)
 		case tk.term == nil && tk.meta.Unread:
-			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0)
-		case !s.settings.SidebarGTD || tk.meta.Pinned:
-			gtdTag(c, pal, tk)
+			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0).Label("有新消息").Tooltip("有新消息")
 		}
 	})
 	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, false) })

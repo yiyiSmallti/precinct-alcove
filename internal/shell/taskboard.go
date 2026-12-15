@@ -271,8 +271,8 @@ func (s *Shell) taskStateFilters(c *ui.Context, pal *palette, rows []taskRow) {
 		choices = append(choices, filter{panelFilterTerminal, "终端会话"})
 	}
 	label := func(d filter) string { return fmt.Sprintf("%s %d", d.label, counts[d.key]) }
-	// Padding, gaps and search, then space for the executor picker.
-	room := s.sheetW(c) - 32 - 24 - 200
+	// Padding and gaps, then space for the executor picker.
+	room := s.sheetW(c) - 32 - 24
 	if len(s.bots.contacts) > 0 || s.botFilter != "" {
 		room -= 140
 	}
@@ -431,70 +431,85 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, other []in
 	filtering := s.taskFiltersActive()
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(4, 0, 24).Children(func() {
-			for _, e := range other {
-				b := ui.Row(c).Key("pending:"+e.key).Height(40).Padding(0, 16).Gap(8).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("处理：" + e.title).Tooltip(e.title)
-				if b.Hovered() {
-					b.Background(pal.hover)
+			// What waits on the user with no row of its own on the page
+			// (a plugin's reminder, a request of no task) belongs to 等你,
+			// not above the groups.
+			for gi, g := range taskGroups {
+				var in []taskRow
+				for _, r := range rows {
+					if r.group == gi {
+						in = append(in, r)
+					}
 				}
-				b.Children(func() {
-					ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						stateMark(c, pal, markWait)
-					})
-					ui.Text(c, e.title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					ui.Text(c, e.who).FontSize(12).TextColor(t.TextMuted).MaxWidth(120).SingleLine().Ellipsis("…")
-					ui.Icon(c, icChevron).Size(12, 12).Rotate(-90).TextColor(t.TextMuted)
-				})
-				if b.Clicked() {
-					s.openPending(e.key)
+				var loose []inboxEntry
+				if gi == groupWait {
+					loose = other
 				}
-			}
-			last := -1
-			for _, r := range rows {
-				r := r
-				g := taskGroups[r.group]
+				n := len(in) + len(loose)
+				if n == 0 {
+					continue
+				}
 				folded := !filtering && s.taskFold[g.key]
-				if r.group != last {
-					last = r.group
-					n := 0
-					for _, o := range rows {
-						if o.group == r.group {
-							n++
-						}
-					}
-					head := ui.Row(c).Key("tg:"+g.key).Height(32).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(g.title).Transition(fade)
-					if !filtering {
-						head.Cursor(ui.CursorPointer).Focusable()
-					}
-					if !filtering && head.Hovered() {
-						head.Background(pal.hover)
-					}
-					head.Children(func() {
-						ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							if filtering {
-								return
-							}
-							ic := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
-							if folded {
-								ic.Rotate(-90)
-							}
-						})
-						dot(c, markColor(c, pal, g.m))
-						ui.Text(c, g.title).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
-						ui.Text(c, fmt.Sprint(n)).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
-					})
-					if head.Clicked() && !filtering {
-						if s.taskFold == nil {
-							s.taskFold = map[string]bool{}
-						}
-						s.taskFold[g.key] = !s.taskFold[g.key]
-					}
+				head := ui.Row(c).Key("tg:"+g.key).Height(32).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(g.title).Transition(fade)
+				if !filtering {
+					head.Cursor(ui.CursorPointer).Focusable()
 				}
-				if !folded {
+				if !filtering && head.Hovered() {
+					head.Background(pal.hover)
+				}
+				head.Children(func() {
+					ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						if filtering {
+							return
+						}
+						ic := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
+						if folded {
+							ic.Rotate(-90)
+						}
+					})
+					dot(c, markColor(c, pal, g.m))
+					ui.Text(c, g.title).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
+					ui.Text(c, fmt.Sprint(n)).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
+				})
+				if head.Clicked() && !filtering {
+					if s.taskFold == nil {
+						s.taskFold = map[string]bool{}
+					}
+					s.taskFold[g.key] = !s.taskFold[g.key]
+				}
+				if folded {
+					continue
+				}
+				for _, e := range loose {
+					s.pendingEntryRow(c, pal, e)
+				}
+				for _, r := range in {
 					s.taskRowView(c, pal, r, width)
 				}
 			}
 		})
 	})
+}
+
+// pendingEntryRow is a request waiting on the user that no task row of the
+// page carries: it opens in 待处理.
+func (s *Shell) pendingEntryRow(c *ui.Context, pal *palette, e inboxEntry) {
+	t := c.Theme()
+	b := ui.Row(c).Key("pending:"+e.key).Height(40).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("处理：" + e.title).Tooltip(e.title).Transition(fade)
+	if b.Hovered() {
+		b.Background(pal.hover)
+	}
+	b.Children(func() {
+		ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			stateMark(c, pal, markWait)
+		})
+		ui.Text(c, e.title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, e.who).FontSize(12).TextColor(t.TextMuted).MaxWidth(120).SingleLine().Ellipsis("…")
+		pendingAction(c, pal, 1)
+	})
+	if b.Clicked() {
+		s.openPending(e.key)
+	}
 }
 
 // taskRowView is one row: aligned columns for state, title + project, status
@@ -522,13 +537,10 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 	row.Children(func() {
 		// Fixed 16x16 slot aligns every row's state icon vertically with the
 		// group header's chevron. The group says the state in words; the
-		// mark carries it for a screen reader.
-		mark := ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			stateMark(c, pal, r.mark)
+		// mark says it on hover and to a screen reader.
+		ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			stateMarkTip(c, pal, r.mark, r.state)
 		})
-		if r.state != "" {
-			mark.Label(r.state)
-		}
 		// Title + optional workspace name.
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)

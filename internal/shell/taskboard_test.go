@@ -90,7 +90,11 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
+	// The board's own texts: the sidebar's marks say the same state words.
 	texts := tt.Texts()
+	if i := headerIndex(texts, "看板 · 任务"); i >= 0 {
+		texts = texts[i:]
+	}
 	heads := []string{"进行中", "等你", "出错", "已完成"}
 	for _, h := range heads {
 		if headerIndex(texts, h) < 0 {

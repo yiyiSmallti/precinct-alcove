@@ -59,7 +59,7 @@ func TestGTDMenu(t *testing.T) {
 	checkOrder(true)
 	choose("以后再做", tasks.GTDLater)
 	checkOrder(false)
-	choose("等待中", tasks.GTDWaiting)
+	choose(wordWaitOthers, tasks.GTDWaiting)
 	choose("已完成", tasks.GTDDone)
 	tt.Frame()
 	if tt.HasText("整理发布清单") {

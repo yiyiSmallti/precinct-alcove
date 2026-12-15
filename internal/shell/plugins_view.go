@@ -607,7 +607,8 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 			}
 		}
 		// The back label above is the parent; the crumb says only where the
-		// page itself is.
+		// page itself is, after the one separator.
+		crumbSep(c, pal)
 		crumbs(c, pal, nil, s.packageTitle(name))
 		ui.Spacer(c)
 		s.pluginCheckButton(c, marketForm)
@@ -818,7 +819,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		if hero := pageHeroTitle(f.page); hero != "" {
 			crumb = hero
 		}
-		ui.Text(c, "›").FontSize(14).TextColor(pal.subtle).Shrink(0)
+		crumbSep(c, pal)
 		ui.Text(c, crumb).FontSize(14).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Spacer(c)
 		if f.busy || s.busy[name] {
@@ -847,13 +848,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 			s.marketSourceGear(c, pal, name, id, f)
 			return
 		}
-		var others []pageLink
-		for _, pg := range s.pageLinks(name) {
-			if pg.id != id {
-				others = append(others, pg)
-			}
-		}
-		s.pageLinkBar(c, pal, name, others, "插件详情")
+		s.pageLinkBar(c, pal, name, s.pageLinks(name), id, "插件详情")
 	})
 	// A page of its own reads at the plugin's measure, centered on the
 	// sheet; a page the plugin asks to be wide keeps the whole width.
@@ -1466,11 +1461,21 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			}
 		}
 		if len(buttons) > 0 && !inline {
-			r := ui.Row(c).Gap(8).Wrap()
-			if !narrow {
-				r.Justify(ui.End)
-			}
-			r.Children(buttonRow)
+			// What removes or refuses stands apart at the start; the rest
+			// end at the right edge with the main action last.
+			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				for _, fd := range buttons {
+					if fd.Style == "danger" {
+						s.schemaButton(c, plugin, id, f, fd, btnS, true)
+					}
+				}
+				ui.Spacer(c)
+				for _, fd := range buttons {
+					if fd.Style != "danger" {
+						s.schemaButton(c, plugin, id, f, fd, btnS, true)
+					}
+				}
+			})
 		}
 	})
 }
@@ -1494,7 +1499,9 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 	if !showLabel {
 		shown = ""
 	}
-	formField(c, shown, fd.Help, narrow || fd.Type == "textarea", func() {
+	// With no name to show (the section's title says it), the control
+	// takes the full width rather than starting after an empty column.
+	formField(c, shown, fd.Help, narrow || fd.Type == "textarea" || shown == "" && fd.Help == "", func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 			defer func() {
 				if trailing != nil {
@@ -1565,7 +1572,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			ui.Box(c).Width(8)
 		}
 		// The plugin's own pages (reminders, memory…) are a click away.
-		s.pageLinkBar(c, pal, name, s.pageLinks(name), "插件设置")
+		s.pageLinkBar(c, pal, name, s.pageLinks(name), "", "插件设置")
 	})
 	intro := s.inboxIntro(name)
 	ui.Scroll(c).Grow(1).Children(func() {
@@ -1704,15 +1711,27 @@ const maxHeaderLinks = 4
 
 // pageLinkBar shows links to a plugin's pages and a way to its settings
 // (labelled settings); past maxHeaderLinks the rest go under 更多 with it.
-func (s *Shell) pageLinkBar(c *ui.Context, pal *palette, name string, links []pageLink, settings string) {
+func (s *Shell) pageLinkBar(c *ui.Context, pal *palette, name string, links []pageLink, current, settings string) {
 	shown := links
 	if len(links) > maxHeaderLinks {
 		shown = links[:maxHeaderLinks-1]
 	}
-	for _, pg := range shown {
-		if smallButton(c, btnGhost, pg.title).Key("page:" + pg.id).Clicked() {
-			s.page = pageView + name + "#" + pg.id
+	// The plugin's pages are tabs, the window's one kind (segmentTrack, as
+	// 看板's 待处理 / 任务): the page open is the one selected, so the set
+	// stays the same from page to page.
+	// One page is a link, not a set of tabs.
+	if len(shown) == 1 && shown[0].id != current {
+		if smallButton(c, btnGhost, shown[0].title).Key("page:" + shown[0].id).Clicked() {
+			s.page = pageView + name + "#" + shown[0].id
 		}
+	} else if len(shown) > 1 {
+		segmentTrack(c, pal, "page-links:"+name, func() {
+			for _, pg := range shown {
+				if segment(c, pal, "page:"+pg.id, pg.title, pg.title, pg.id == current) && pg.id != current {
+					s.page = pageView + name + "#" + pg.id
+				}
+			}
+		})
 	}
 	if len(shown) == len(links) {
 		if iconButton(c, pal, icGear, settings, false).Clicked() {

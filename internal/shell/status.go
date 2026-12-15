@@ -44,6 +44,10 @@ const (
 const (
 	wordAtWork = "在跑"
 	wordWaits  = "等你"
+	// wordWaitOthers is GTD's "waiting for": a task the user parked until
+	// someone or something else moves (and one queued for its runtime). It
+	// names the other party so it never reads as 等你.
+	wordWaitOthers = "在等别人"
 )
 
 // taskGroups are the six states a task is in, each said once: its key, its
@@ -62,6 +66,16 @@ var taskGroups = []struct {
 	{"stopped", wordStopped, markStop},
 	{"new", wordNotStarted, markRest},
 	{"done", wordDone, markDone},
+}
+
+// markWord is the word of the group a mark stands for.
+func markWord(m mark) string {
+	for _, g := range taskGroups {
+		if g.m == m {
+			return g.title
+		}
+	}
+	return ""
 }
 
 // Indexes into taskGroups.
