@@ -213,7 +213,7 @@ func TestNewPageScreens(t *testing.T) {
 		v.current = "chat-chart"
 		s.mu.Unlock()
 		tt.Frame()
-		click("9 月 · 151200")
+		click("9 月 · 151,200")
 		shot("openui-chart", "第三季度每月收入（元）")
 
 		// A flowchart reply, one step picked.
