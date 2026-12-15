@@ -350,7 +350,8 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case ts.term != nil && !ts.sessionStarted:
 				placeholder = termsess.Title(meta.Program) + " 正在启动，准备好就能发"
 			}
-			messageBoxState(c, pal, &tk.input, "task:"+tk.meta.ID, placeholder, 1, false, func(text string) {
+			files := s.imageFiles(func() int { return len(ts.attach) }, 0, func(path string, _ int64) { s.attachImage(tk, path) })
+			messageBox(c, pal, &tk.input, "task:"+tk.meta.ID, placeholder, 1, false, func(text string) {
 				s.terminalSend(v, tk, text)
 			}, onStop, func(composerFit) {
 				// A terminal session's own words: its ＋ adds a picture, and
@@ -366,7 +367,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle).Shrink(0)
 					ui.Text(c, termsess.Title(meta.Program)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 				})
-			}, nil, paused)
+			}, nil, paused, files)
 		})
 	})
 }

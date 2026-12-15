@@ -87,6 +87,7 @@ func composerFitAt(w float32) composerFit {
 // them, and what stands left (how they go) and right (what runs them) of its
 // foot.
 type composerSpec struct {
+	files       composerFiles
 	input       *string
 	draft       string // what the box edits: a task, the page's draft, a bot's chat
 	placeholder string
@@ -99,6 +100,16 @@ type composerSpec struct {
 	stopTip     string                // the stop's tooltip when it ends more than the turn
 	lead        func(fit composerFit) // ＋, who runs it, what it may do
 	trail       func(fit composerFit) // the model, the context
+}
+
+// Different conversations deliver files through different transports.
+type composerFiles struct {
+	pending func() bool
+	paste   func(ui.Services) bool
+}
+
+func (sp composerSpec) canSend(text string) bool {
+	return !sp.busy && !sp.disabled && (text != "" || sp.files.pending != nil && sp.files.pending())
 }
 
 // composerEditor says which editor a box gets: the draft it edits and how
@@ -196,6 +207,10 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 			if refocus {
 				area.Focus()
 			}
+			if !sp.disabled && sp.files.paste != nil {
+				services := c.Services()
+				area.OnPaste(func(string) bool { return sp.files.paste(services) })
+			}
 			area.OnTextKey(func(k ui.TextKey) bool {
 				if slashKey(sp.input, k) {
 					return true
@@ -204,7 +219,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 					return false
 				}
 				if sp.immediate != nil && k.Mods == ui.Cmd {
-					if text := strings.TrimSpace(k.Text()); text != "" && !sp.busy && !sp.disabled {
+					if text := strings.TrimSpace(k.Text()); sp.canSend(text) {
 						k.SetText("")
 						sp.immediate(text)
 						return true
@@ -214,7 +229,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 				if k.Mods != 0 {
 					return false
 				}
-				if text := strings.TrimSpace(k.Text()); text != "" && !sp.busy && !sp.disabled {
+				if text := strings.TrimSpace(k.Text()); sp.canSend(text) {
 					k.SetText("")
 					sp.send(text)
 				}
@@ -251,13 +266,13 @@ func composerCardW(c *ui.Context, box ui.Element) float32 {
 }
 
 // composerSend is the foot's end: the stop of the turn running, tinted, and
-// the send only once there are words to send — two grey circles side by side
+// the send only once there are words or files to send — two grey circles side by side
 // say nothing about which one runs. Enter sends; a page that can send into the
 // turn running now takes Cmd+Enter for that, queued words otherwise, which
 // the box's placeholder says.
 func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 	text := strings.TrimSpace(*sp.input)
-	off := text == "" || sp.busy || sp.disabled
+	off := !sp.canSend(text)
 	if sp.stop != nil {
 		if stopButton(c, pal, sp.stopTip) {
 			sp.stop()

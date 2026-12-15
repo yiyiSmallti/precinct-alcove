@@ -424,8 +424,14 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 					// files, and offers the one thing that is the owner's to
 					// pick, the model it thinks with.
 					picks := s.picksModel(ct)
-					messageBoxState(c, pal, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", 1, ch.sending, func(text string) {
-						s.sendBot(ct, ch, text)
+					messageBox(c, pal, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", 1, ch.sending, func(text string) {
+						full, err := s.withAttachments(&ch.input, text)
+						if err != nil {
+							setDraft(&ch.input, text)
+							ch.err = err.Error()
+							return
+						}
+						s.sendBot(ct, ch, full)
 					}, nil, func(fit composerFit) {
 						b := composerSquare(c, pal, icPlus, "加到这条消息")
 						b.PopoverMenuButton(func(mn *ui.Menu) {
@@ -447,7 +453,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 						if picks {
 							s.botModelChip(c, pal, ct, ch, fit)
 						}
-					}, disabled)
+					}, disabled, s.draftFiles(&ch.input))
 				})
 			})
 		})
