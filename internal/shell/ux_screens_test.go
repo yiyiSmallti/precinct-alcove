@@ -32,6 +32,9 @@ func TestUXScreens(t *testing.T) {
 		screenBots(t, s, tt)
 		suffix := map[bool]string{false: "light", true: "dark"}[dark]
 		shot := func(name string) {
+			// The pointer leaves the window: a shot shows no hover or
+			// tooltip left over from the last click.
+			tt.Move(-10, -10)
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()

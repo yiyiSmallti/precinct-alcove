@@ -107,11 +107,7 @@ func (s *Shell) setSectionOpen(key string, open bool) {
 func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	tabs := s.settingsTabs()
 	tab := tabs[min(max(s.prefs.tab, 0), len(tabs)-1)]
-	topBar(c, pal, func() {
-		ui.Icon(c, icGear).Size(15, 15).TextColor(c.Theme().TextMuted)
-		crumbs(c, pal, []string{"设置"}, tab.label)
-		ui.Spacer(c)
-	})
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icGear) }, parents: []crumb{{label: "设置"}}, title: tab.label})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.settingsDirectory(c, pal, tabs)
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {

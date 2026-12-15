@@ -494,19 +494,16 @@ func (s *Shell) inboxSlip() any {
 func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	items := s.inboxEntries()
-	topBar(c, pal, func() {
-		ui.Icon(c, icInbox).Size(15, 15).TextColor(t.TextMuted)
-		pageTitle(c, "看板").Shrink(0)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: "看板", actions: func() {
 		s.boardTabs(c, pal)
-		ui.Spacer(c)
 		label := "通知历史"
 		if s.alertHistory {
 			label = "返回待处理"
 		}
-		if smallButton(c, btnSecondary, label).Clicked() {
+		if button(c, btnSecondary, label).Clicked() {
 			s.alertHistory = !s.alertHistory
 		}
-	})
+	}})
 	if s.alertHistory {
 		alerts := s.remote.alerts
 		if s.remote.activeID == "" {

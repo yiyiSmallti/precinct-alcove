@@ -275,13 +275,6 @@ func panelHeading(c *ui.Context, pal *palette, text string) {
 // in the faint ink, the thing itself in bold, one separator between them,
 // and the mark for the page standing before them all. Every page that sits
 // under something says it the same way.
-func crumbs(c *ui.Context, pal *palette, parents []string, current string) {
-	for _, parent := range parents {
-		pageCrumb(c, parent)
-		crumbSep(c, pal)
-	}
-	pageTitle(c, current)
-}
 
 func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
 	t := c.Theme()

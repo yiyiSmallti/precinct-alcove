@@ -267,8 +267,8 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			}
 		})
 		if e.conflict {
-			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waiting.Alpha(0.1)).
-				BorderWidth(0, 0, 1, 0).BorderColor(pal.waiting.Alpha(0.3)).Children(func() {
+			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
+				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
 				ui.Icon(c, icAlert).Size(14, 14).TextColor(pal.waiting).Shrink(0)
 				ui.Text(c, "文件已被修改").FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
 				ui.Text(c, "保存会覆盖它").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine().Ellipsis("…")
@@ -281,8 +281,8 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			})
 		}
 		if e.pending != "" || e.close {
-			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waiting.Alpha(0.1)).
-				BorderWidth(0, 0, 1, 0).BorderColor(pal.waiting.Alpha(0.3)).Children(func() {
+			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
+				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
 				ui.Text(c, "有未保存的修改").FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
 				ui.Text(c, "要先保存吗").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine()
 				if smallButton(c, btnPrimary, "保存并继续").Clicked() {

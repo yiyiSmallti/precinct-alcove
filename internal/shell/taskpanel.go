@@ -198,15 +198,11 @@ type panelBuiltinRow struct {
 // grouped by how each task is going, each row naming the bot; and, beside
 // it, the latest progress of the row chosen, with a box to add to it.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
-	t := c.Theme()
 	rows := s.boardRows()
 	hasRows := len(rows) > 0 || s.taskFiltersActive()
 	var submitted bool
-	topBar(c, pal, func() {
-		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-		pageTitle(c, "看板").Shrink(0)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: "看板", actions: func() {
 		s.boardTabs(c, pal)
-		ui.Spacer(c)
 		// The search sits in the title bar, clear of the filters and of the
 		// new task's menu, which drops over the row under it.
 		if hasRows {
@@ -222,7 +218,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {
 			s.createWorkspace()
 		}
-	})
+	}})
 	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "从右上角开始，或点项目旁的加号。", nil)

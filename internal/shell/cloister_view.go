@@ -74,20 +74,17 @@ func (s *Shell) openCloisterPage() {
 // handling as its settings entry. The plugin owns membership and updates.
 func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 	ct := s.settingsPage(cloisterPluginName, cloisterProjectsID)
-	topBar(c, pal, func() {
-		ui.Icon(c, icCloud).Size(17, 17).TextColor(c.Theme().TextMuted)
-		pageTitle(c, "连廊")
-		ui.Spacer(c)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icCloud) }, title: "连廊", actions: func() {
 		if ct != nil && s.pluginForm(cloisterPluginName, *ct).busy {
 			ui.Spinner(c)
 		}
-		if smallButton(c, btnGhost, "组织设置").Clicked() {
+		if button(c, btnSecondary, "组织设置").Clicked() {
 			s.page = pagePlugin + cloisterPluginName
 			if s.settingsPage(cloisterPluginName, "cloister") != nil {
 				s.page = pageView + cloisterPluginName + "#cloister"
 			}
 		}
-	})
+	}})
 	if s.cloisterMember.State != "approved" {
 		emptyState(c, icCloud, c.Theme().Accent, "设备待审批", "请邀请人在连廊的「邀请成员」页面批准这台设备。获批后会自动显示项目。", nil)
 		return

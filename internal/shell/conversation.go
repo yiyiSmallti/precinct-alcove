@@ -48,23 +48,6 @@ func topBar(c *ui.Context, pal *palette, fn func()) {
 	r.Children(fn)
 }
 
-// titleBar is a task's title bar, in two lines: its title in the display
-// face and how it is going (head), and under them where and by whom it
-// runs (meta); end holds the bar's buttons. 64 DIPs, draggable as topBar.
-func titleBar(c *ui.Context, pal *palette, head, meta, end func()) {
-	r := ui.Row(c).Height(64).Shrink(0).Padding(0, 12, 0, 24).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
-	if c.TitleBar().Height > 0 {
-		r.DragWindow()
-	}
-	r.Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(head)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(meta)
-		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(end)
-	})
-}
-
 // executorName is who carries a task out, as its slips name them: Index
 // by the name the user gave her, any other executor by its title.
 func (s *Shell) executorName(tk *taskView) string {
@@ -108,9 +91,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	readOnly := s.readOnly(tk)
 	as, qs := v.pending(tk)
 	short := endedShort(sess)
-	topBar(c, pal, func() {
-		pageTitle(c, taskTitle(tk))
-		ui.Spacer(c)
+	pageHeader(c, pal, head{title: taskTitle(tk), actions: func() {
 		if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
 			termViewSwitch(c, pal, false, func(toTerminal bool) {
 				if toTerminal {
@@ -170,7 +151,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				}
 			}
 		})
-	})
+	}})
 	body := func() {
 		// At the end (and at first), the conversation stays at its end as it
 		// grows; scrolled up, it stays put.
