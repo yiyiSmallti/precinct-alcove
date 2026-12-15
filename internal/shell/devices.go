@@ -1263,7 +1263,6 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	statusColor := pal.running
 	subtitle := "本机"
 	if s.isRemote() && !s.showsHost() {
-		statusColor = t.Accent
 		subtitle = "远程 · E2EE · " + transportLabel(s.remote.activeTransport)
 	}
 

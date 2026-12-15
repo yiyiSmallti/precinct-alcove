@@ -596,15 +596,15 @@ func composerPillButton(c *ui.Context, pal *palette, label, tooltip string, ink,
 	if ink {
 		bg, fg = t.Accent, t.AccentText
 		if disabled {
-			bg, fg = pal.selected, pal.subtle
+			bg, fg = pal.btnPress, t.TextMuted
 		}
 	} else if disabled {
-		bg, fg = pal.hover.Alpha(0.5), pal.subtle
+		bg, fg = pal.hover, t.TextMuted
 	}
 	// design-value: 胶囊: 半径是高度的一半
 	b := ui.Row(c).Height(30).Padding(0, 12).Radius(15).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(tooltip).Shrink(0).Transition(fade)
 	if !ink {
-		b.Border(1, pal.hairline)
+		b.Border(1, pal.edge)
 	}
 	if !disabled {
 		b.Cursor(ui.CursorPointer).Focusable()

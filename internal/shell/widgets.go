@@ -144,7 +144,9 @@ func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, dis
 	if ink {
 		bg, fg = t.Accent, t.AccentText
 		if disabled {
-			bg, fg = pal.selected, pal.subtle
+			// Still a button in the dark: a step over the card, its
+			// arrow in the muted ink rather than the faintest.
+			bg, fg = pal.btnPress, t.TextMuted
 		}
 	}
 	// design-value: 圆形按钮: 半径是边长的一半

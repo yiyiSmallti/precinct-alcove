@@ -102,12 +102,14 @@ const (
 // words, on the state it is in.
 func fieldLook(c *ui.Context, pal *palette, in ui.Element, sz btnSize, st fieldState) ui.Element {
 	t := c.Theme()
-	bg, edge, fg := pal.content, pal.hairline, t.Text
+	// The card's face and the card's edge: in the dark a field of the
+	// page's paper sank into the card and its hairline was lost.
+	bg, edge, fg := pal.card, pal.edge, t.Text
 	switch st {
 	case fieldError:
 		edge, fg = t.Danger, t.Text
 	case fieldDisabled:
-		bg, edge, fg = pal.code, pal.hairline, pal.subtle
+		bg, edge, fg = pal.code, pal.edge, t.TextMuted
 	}
 	in.Height(sz.h).Radius(radL).Padding(0, 8).FontSize(sz.font)
 	return in.Background(bg).Border(1, edge).TextColor(fg)
@@ -285,7 +287,7 @@ func crumbs(c *ui.Context, pal *palette, parents []string, current string) {
 func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
 	t := c.Theme()
 	e := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
-		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+		Border(1, pal.edge).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case on:
 		e.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45))

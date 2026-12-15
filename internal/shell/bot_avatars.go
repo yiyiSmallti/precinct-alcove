@@ -20,13 +20,27 @@ import (
 // stoneSize is the side a stone is drawn at; the window scales it down.
 const stoneSize = 128
 
-var stones sync.Map // stoneface.Face → *ui.Bitmap
+var stones sync.Map // stoneKey → *ui.Bitmap
+
+// stonesDark is whether the frame being drawn is dark (useTheme sets it, on
+// the UI thread): a stone in the dark sits on a deep tint, not a pale disc.
+var stonesDark bool
+
+type stoneKey struct {
+	face stoneface.Face
+	dark bool
+}
 
 func stoneBitmap(f stoneface.Face) *ui.Bitmap {
-	if b, ok := stones.Load(f); ok {
+	k := stoneKey{f, stonesDark}
+	if b, ok := stones.Load(k); ok {
 		return b.(*ui.Bitmap)
 	}
-	b, _ := stones.LoadOrStore(f, ui.NewBitmap(stoneface.Draw(f, stoneSize)))
+	draw := stoneface.Draw
+	if k.dark {
+		draw = stoneface.DrawDark
+	}
+	b, _ := stones.LoadOrStore(k, ui.NewBitmap(draw(f, stoneSize)))
 	return b.(*ui.Bitmap)
 }
 
