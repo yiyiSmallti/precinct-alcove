@@ -991,7 +991,7 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				ink = inkOn(t, t.Danger, pal.content)
 			}
 			ui.Text(c, label).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if live {
+			if live && !waitingOnUser(v, tk) {
 				s.turnClock(c, pal, tk)
 			}
 		})
@@ -1506,10 +1506,7 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 // it is doing is waiting on the user, which is not work.
 func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
-	asking := false
-	if as, qs := v.pending(tk); len(as)+len(qs) > 0 || v.waiting(tk) {
-		asking = true
-	}
+	asking := waitingOnUser(v, tk)
 	ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
 		if asking {
 			stateMark(c, pal, markWait)
@@ -1521,6 +1518,13 @@ func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			s.turnClock(c, pal, tk)
 		}
 	})
+}
+
+// waitingOnUser is a live turn held on an approval or a question: it is not
+// working, so it gets the 等你 mark and no running clock.
+func waitingOnUser(v *wsView, tk *taskView) bool {
+	as, qs := v.pending(tk)
+	return len(as)+len(qs) > 0 || v.waiting(tk)
 }
 
 // turnClock is how long the turn now running has run, at the end of the line
