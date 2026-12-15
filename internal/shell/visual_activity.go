@@ -1,0 +1,280 @@
+package shell
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+)
+
+// Counts describe observed calls, not an estimate of how much work remains.
+type activityPart struct {
+	name  string
+	count int
+	color ui.Color
+}
+
+func activityBar(c *ui.Context, pal *palette, parts []activityPart, selected *string) {
+	toggle := func(p activityPart) {
+		if *selected == p.name {
+			*selected = ""
+		} else {
+			*selected = p.name
+		}
+	}
+	ui.Row(c).Height(8).Gap(2).Radius(radS).Clip().Children(func() {
+		for _, p := range parts {
+			if p.count > 0 {
+				if ui.Box(c).Height(8).Basis(0).Grow(float32(p.count)).Background(p.color).Cursor(ui.CursorPointer).Tooltip(p.name).Clicked() {
+					toggle(p)
+				}
+			}
+		}
+	})
+	ui.Row(c).Wrap().Gap(4).Padding(4, 0).Children(func() {
+		for _, p := range parts {
+			if p.count == 0 {
+				continue
+			}
+			b := ui.Row(c).Key(p.name).AlignItems(ui.Center).Gap(4).Padding(4, 8).Radius(radM).Label("筛选" + p.name).Focusable().Cursor(ui.CursorPointer)
+			if *selected == p.name {
+				b.Background(p.color.Alpha(.15))
+			} else if b.Hovered() {
+				b.Background(pal.hover)
+			} else {
+				b.Background(pal.code)
+			}
+			b.Children(func() {
+				ui.Box(c).Size(8, 8).Radius(radS).Background(p.color)
+				ui.Text(c, fmt.Sprintf("%s %d", p.name, p.count)).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum")
+			})
+			if b.Clicked() {
+				toggle(p)
+			}
+		}
+	})
+}
+
+type turnActivity struct{ done, running, failed, stopped, agents, childSteps int }
+
+func stepStatus(e *events.Entry) string {
+	switch {
+	case e.Busy():
+		return "进行中"
+	case e.AgentStatus == "stopped":
+		return "已停止"
+	case e.IsError || e.AgentStatus == "error" || e.AgentStatus == "failed":
+		return "出错"
+	default:
+		return "成功"
+	}
+}
+
+func latestActivity(es []*events.Entry) turnActivity {
+	var a turnActivity
+	for i := len(es) - 1; i >= 0; i-- {
+		e := es[i]
+		if e.Kind == events.User {
+			break
+		}
+		if e.Kind != events.Tool {
+			continue
+		}
+		if e.Agent != "" {
+			a.agents++
+			a.childSteps += e.AgentSteps
+		}
+		switch stepStatus(e) {
+		case "进行中":
+			a.running++
+		case "已停止":
+			a.stopped++
+		case "出错":
+			a.failed++
+		default:
+			a.done++
+		}
+	}
+	return a
+}
+
+func drawTurnActivity(c *ui.Context, pal *palette, tk *taskView) bool {
+	es := tk.session.Entries
+	a := latestActivity(es)
+	n := a.done + a.running + a.failed + a.stopped
+	if n == 0 {
+		return false
+	}
+	start := len(es) - 1
+	for start >= 0 && es[start].Kind != events.User {
+		start--
+	}
+	key := tk.meta.ID
+	if start >= 0 {
+		key += ":" + es[start].Key
+	}
+	anchor := ui.Column(c).Key("activity:" + key)
+	filter := ui.Local(anchor, "filter", func() string { return "" })
+	overviewHeading(c, pal, fmt.Sprintf("本轮执行 · %d 步", n), func() {
+		if *filter != "" && smallButton(c, btnGhost, "收起步骤").Clicked() {
+			*filter = ""
+		}
+	})
+	activityBar(c, pal, []activityPart{{"成功", a.done, pal.done}, {"进行中", a.running, pal.running}, {"出错", a.failed, c.Theme().Danger}, {"已停止", a.stopped, pal.subtle}}, filter)
+	if *filter != "" {
+		ui.Scroll(c).MaxHeight(164).Children(func() {
+			count := 0
+			for _, e := range es[start+1:] {
+				if e.Kind != events.Tool || stepStatus(e) != *filter {
+					continue
+				}
+				count++
+				brief, _ := stepBrief(e)
+				text := toolVerb(e.ToolName)
+				if e.Agent != "" {
+					text = "子代理"
+				}
+				if brief != "" && brief != text {
+					text += " · " + brief
+				}
+				ui.Text(c, text).SingleLine().Ellipsis("…").FontSize(12).Padding(4, 0).Tooltip(text)
+			}
+			if count == 0 {
+				*filter = ""
+			}
+		})
+	}
+	if a.agents > 0 {
+		ui.Text(c, fmt.Sprintf("%d 个子代理 · 内部执行 %d 步", a.agents, a.childSteps)).FontSize(12).TextColor(pal.subtle)
+	}
+	return true
+}
+
+// Snapshot metadata contains only the latest update per conversation.
+type projectActivity struct {
+	waiting, running, rest int
+	days                   [7]int
+}
+
+func (s *Shell) projectState(v *wsView, tk *taskView) string {
+	switch s.sidebarSession(v, tk).status.mark {
+	case markWait:
+		return "待处理"
+	case markRun:
+		return "进行中"
+	default:
+		return "未运行"
+	}
+}
+func (s *Shell) projectActivity(v *wsView, now time.Time) projectActivity {
+	var a projectActivity
+	for _, tk := range v.tasks {
+		switch s.projectState(v, tk) {
+		case "待处理":
+			a.waiting++
+		case "进行中":
+			a.running++
+		default:
+			a.rest++
+		}
+		d := tk.meta.UpdatedAt.In(now.Location())
+		for i := range a.days {
+			if day := now.AddDate(0, 0, i-6); day.Year() == d.Year() && day.YearDay() == d.YearDay() {
+				a.days[i]++
+				break
+			}
+		}
+	}
+	return a
+}
+
+func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
+	b := smallButton(c, btnGhost, "项目概览")
+	open := ui.Local(b, v.ws.ID, func() bool { return false })
+	if b.Clicked() {
+		*open = !*open
+	}
+	if !*open {
+		return
+	}
+	ui.PopoverBase(c, b, open, func(panel ui.Element) {
+		w, h := c.Size()
+		filter := ui.Local(panel, "filter", func() string { return "" })
+		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(min(384, w-32)))
+		ui.Column(c).Padding(16).Gap(8).Children(func() {
+			now := s.nowT()
+			a := s.projectActivity(v, now)
+			ui.Text(c, fmt.Sprintf("会话分布 · %d", len(v.tasks))).FontSize(14).FontWeight(600)
+			if len(v.tasks) == 0 {
+				ui.Text(c, "这个项目还没有会话").TextColor(pal.subtle)
+				return
+			}
+			activityBar(c, pal, []activityPart{{"待处理", a.waiting, pal.waiting}, {"进行中", a.running, pal.running}, {"未运行", a.rest, pal.subtle}}, filter)
+			ui.Box(c).Height(1).Background(pal.hairline)
+			ui.Text(c, "近 7 天 · 按会话最后更新日").FontSize(12).TextColor(c.Theme().TextMuted)
+			peak := 1
+			for _, n := range a.days {
+				peak = max(peak, n)
+			}
+			ui.Row(c).Gap(4).AlignItems(ui.End).Children(func() {
+				for i, n := range a.days {
+					date := now.AddDate(0, 0, i-6)
+					key := date.Format(time.DateOnly)
+					day := date.Format("1/2")
+					if i == 6 {
+						day = "今天"
+					}
+					d := ui.Column(c).Grow(1).Basis(0).Height(124).Justify(ui.End).MinWidth(0).AlignItems(ui.Center).Padding(4, 0).Radius(radM).Gap(4).Focusable().Label("筛选" + day).Cursor(ui.CursorPointer)
+					if *filter == key {
+						d.Background(pal.running.Alpha(.12))
+					} else if d.Hovered() {
+						d.Background(pal.hover)
+					}
+					if d.Clicked() {
+						if *filter == key {
+							*filter = ""
+						} else {
+							*filter = key
+						}
+					}
+					d.Children(func() {
+						ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum")
+						ui.Box(c).Width(20).Height(72 * float32(n) / float32(peak)).Radius(radS).Background(pal.running)
+						ui.Text(c, day).FontSize(11).SingleLine().TextColor(pal.subtle)
+					})
+				}
+			})
+			if *filter != "" {
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, *filter).FontSize(12).FontWeight(600)
+					ui.Spacer(c)
+					if smallButton(c, btnGhost, "清除筛选").Clicked() {
+						*filter = ""
+					}
+				})
+				ui.Scroll(c).MaxHeight(min(220, h-420)).Children(func() {
+					count := 0
+					for _, tk := range ordered(v) {
+						if tk.meta.UpdatedAt.In(now.Location()).Format(time.DateOnly) != *filter && s.projectState(v, tk) != *filter {
+							continue
+						}
+						count++
+						title := taskTitle(tk)
+						if overviewRow(c, pal, "activity:"+tk.meta.ID, "打开会话 "+title, false, func() {
+							ui.Icon(c, icChat).Size(14, 14).TextColor(pal.subtle)
+							overviewLine(c, title)
+							ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle)
+						}) {
+							*open = false
+							s.openTask(v, tk.meta.ID)
+						}
+					}
+					if count == 0 {
+						ui.Text(c, "没有匹配的会话").FontSize(12).TextColor(pal.subtle)
+					}
+				})
+			}
+		})
+	})
+}

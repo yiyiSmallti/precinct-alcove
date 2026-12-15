@@ -143,6 +143,9 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 					dir = tk.term.dir
 				}
 				rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0) }
+				if drawTurnActivity(c, pal, tk) {
+					rule()
+				}
 				if files := taskOutputs(tk, dir); len(files) > 0 {
 					s.overviewOutputs(c, pal, v, tk, dir, files)
 					rule()
@@ -508,7 +511,7 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 					}
 					return
 				}
-				s.agentTranscript(c, pal, tk, selected)
+				s.agentTranscript(c, pal, v, tk, selected)
 			})
 		})
 	})
@@ -529,7 +532,8 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 
 // The child has no composer. Render only that session's public messages
 // and calls. The launch prompt and finish notification fill missing ends.
-func (s *Shell) agentTranscript(c *ui.Context, pal *palette, tk *taskView, a *events.Entry) {
+func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *taskView, a *events.Entry) {
+	md := s.replyMarkdown(pal, v, tk)
 	es := a.AgentEntries
 	user := func(text string) {
 		ui.Row(c).Children(func() {
@@ -548,9 +552,9 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, tk *taskView, a *ev
 		case events.Assistant:
 			last = strings.TrimSpace(e.Text)
 			if e.Streaming {
-				markdown.Stream(c, e.Text, pal.md)
+				markdown.Stream(c, e.Text, md)
 			} else {
-				markdown.View(c, e.Text, pal.md)
+				markdown.View(c, e.Text, md)
 			}
 		case events.Notice:
 			ui.Text(c, e.Text).FontSize(13).TextColor(c.Theme().TextMuted).Selectable()
@@ -559,7 +563,7 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, tk *taskView, a *ev
 		}
 	}
 	if result := strings.TrimSpace(a.AgentResult); result != "" && result != last {
-		markdown.View(c, result, pal.md)
+		markdown.View(c, result, md)
 	}
 	if len(es) == 0 {
 		note := "这次会话没有记录中间消息。"

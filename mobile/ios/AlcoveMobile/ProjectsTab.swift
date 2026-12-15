@@ -195,6 +195,7 @@ private struct ContactPage<Avatar: View, Actions: View>: View {
     var canStart: Bool
     var start: () -> Void
     var open: (String, String) -> Void
+    var emptyTitle = "还没有会话"
     @ViewBuilder var avatar: Avatar
     @ViewBuilder var actions: Actions
 
@@ -226,7 +227,7 @@ private struct ContactPage<Avatar: View, Actions: View>: View {
                 .padding(.top, 8)
                 .padding(.bottom, 8)
                 actions
-                ListSection(title: conversations.isEmpty ? "还没有会话" : "会话", count: conversations.count, tone: .quiet)
+                ListSection(title: conversations.isEmpty ? emptyTitle : "会话", count: conversations.count, tone: .quiet)
                 LazyVStack(spacing: 0) {
                     ForEach(Array(conversations.enumerated()), id: \.element.task.id) { i, c in
                         Button { open(c.workspace, c.task.id) } label: {
@@ -256,6 +257,7 @@ struct ProjectPage: View {
     @State private var renaming: Workspace?
     @State private var removing: Workspace?
     @State private var target: NewTarget
+    @State private var activityFilter: ProjectFilter?
     @State private var draft = ""
     @FocusState private var focused: Bool
 
@@ -268,11 +270,14 @@ struct ProjectPage: View {
     var body: some View {
         let w = model.workspace(workspace)
         let isScratch = workspace == model.scratchID
+        let tasks = model.tasks(in: workspace)
+        let visible = activityFilter.map { filter in tasks.filter { filter.matches($0, in: model) } } ?? tasks
         ContactPage(title: model.place(workspace), detail: w?.dir ?? "",
-                    conversations: model.tasks(in: workspace).map { (workspace: workspace, task: $0) },
-                    showWhere: false, canStart: false, start: {}, open: nav.open) {
+                    conversations: visible.map { (workspace: workspace, task: $0) },
+                    showWhere: false, canStart: false, start: {}, open: nav.open,
+                    emptyTitle: activityFilter == nil ? "还没有会话" : "没有匹配的会话") {
             ProjectAvatar(workspace: workspace, size: 72)
-        } actions: { EmptyView() }
+        } actions: { ProjectOverview(tasks: tasks, filter: $activityFilter) }
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
                 Composer(mode: .new($target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }

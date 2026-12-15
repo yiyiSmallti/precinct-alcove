@@ -80,6 +80,114 @@ final class PairAndApproveUITests: XCTestCase {
         shot("new-chat")
     }
 
+    private func openSampleProject() throws {
+        guard ProcessInfo.processInfo.environment["ALCOVE_VISUALS_UI"] == "1" else {
+            throw XCTSkip("需要独立的演示模拟器")
+        }
+        out = ProcessInfo.processInfo.environment["ALCOVE_UI_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        app = XCUIApplication()
+        app.launch()
+        if element("pair-code").waitForExistence(timeout: 3) {
+            app.buttons["改用配对码"].tap()
+            element("pair-code").typeText("alcove-demo:v1:apple-review")
+            element("pair-submit").tap()
+            XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 10))
+            element("pair-confirm").tap()
+        }
+        tab("项目")
+        XCTAssertTrue(app.buttons["示例项目"].waitForExistence(timeout: 10))
+        app.buttons["示例项目"].tap()
+    }
+
+    func testDemoOpenUI() throws {
+        try openSampleProject()
+        let conversation = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "OpenUI 交互报告")).firstMatch
+        if !conversation.isHittable { app.swipeUp() }
+        conversation.tap()
+        let web = app.webViews
+        let submit = web.buttons["继续分析"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 12))
+        shot("openui-chart")
+        web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "数据表")).firstMatch.tap()
+        XCTAssertTrue(web.staticTexts["周次"].waitForExistence(timeout: 4))
+        shot("openui-table")
+        app.swipeUp()
+        let field = web.textFields.firstMatch
+        field.tap()
+        field.typeText("week4")
+        shot("openui-input")
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
+        shot("openui-followup")
+        let draft = element("composer").value as? String ?? ""
+        XCTAssertTrue(draft.contains("请按选定的重点继续分析") && draft.contains("week4") && draft.contains("每周访问量"), draft)
+        app.swipeDown()
+        app.buttons["查看源码"].firstMatch.tap()
+        app.buttons["查看界面"].firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "week4")
+        element("visual-menu").tap()
+        app.buttons["OpenUI 交互界面"].tap()
+        XCTAssertTrue((element("composer").value as? String)?.contains("root = Card") == true)
+    }
+
+    func testDemoVisuals() throws {
+        try openSampleProject()
+        element("project-overview").tap()
+        XCTAssertTrue(app.staticTexts["近 7 天 · 按会话最后更新日"].waitForExistence(timeout: 4))
+        shot("project")
+        element("filter-待处理").tap()
+        XCTAssertTrue(app.buttons["清除筛选"].waitForExistence(timeout: 3))
+        app.buttons["清除筛选"].tap()
+        element("day-今天").tap()
+        shot("filtered")
+        app.buttons["清除筛选"].tap()
+        element("project-overview").tap()
+        let conversation = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "查看访问量和发布流程")).firstMatch
+        if !conversation.isHittable { app.swipeUp() }
+        conversation.tap()
+        XCTAssertTrue(element("preview-html").waitForExistence(timeout: 8))
+        shot("figures")
+        element("filter-成功").tap()
+        XCTAssertTrue(element("step-detail").waitForExistence(timeout: 3))
+        app.buttons["收起步骤"].tap()
+        XCTAssertFalse(element("step-detail").exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        element("flow-node-1").tap()
+        XCTAssertTrue(app.buttons["显示全部"].waitForExistence(timeout: 3))
+        XCTAssertTrue(element("flow-detail-1").label.contains("通过"))
+        shot("interactive-flow")
+        app.buttons["显示全部"].tap()
+        element("preview-html").tap()
+        let simulate = app.webViews.buttons["模拟发布"]
+        XCTAssertTrue(simulate.waitForExistence(timeout: 8))
+        simulate.tap()
+        XCTAssertTrue(app.webViews.buttons["已发布"].waitForExistence(timeout: 5))
+        shot("preview")
+        app.buttons["完成"].tap()
+        app.swipeDown()
+        XCTAssertTrue(app.staticTexts["每周访问量"].waitForExistence(timeout: 5))
+        app.buttons["查看源码"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["查看图形"].waitForExistence(timeout: 3))
+        app.buttons["查看图形"].tap()
+        shot("chart")
+        element("chart-point-1").tap()
+        element("mode-line").tap()
+        XCTAssertTrue(element("chart-summary").label.contains("145"))
+        shot("interactive-line")
+        element("mode-pie").tap()
+        element("pie-row-0").tap()
+        shot("interactive-pie")
+        XCTAssertTrue(element("chart-summary").label.contains("120"))
+        element("mode-bar").tap()
+        element("ask-chart").tap()
+        XCTAssertTrue((element("composer").value as? String)?.contains("第一周") == true)
+        element("visual-menu").tap()
+        app.buttons["折线图"].tap()
+        XCTAssertTrue((element("composer").value as? String)?.contains("line") == true)
+        shot("visual-draft")
+    }
+
     func testPairStartTaskApproveAndFollowUp() throws {
         let env = ProcessInfo.processInfo.environment
         guard let code = env["ALCOVE_PAIR_CODE"], !code.isEmpty else {

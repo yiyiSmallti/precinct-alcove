@@ -180,6 +180,9 @@ func TestBoardFlowWaitingShortcutOnlyAnswersVisibleItem(t *testing.T) {
 func TestBoardFlowSourcesAndReplies(t *testing.T) {
 	s, tt := newShell(t)
 	taskPage(t, s, t.TempDir())
+	// Load fetches contacts and board items together. Let that read
+	// finish before installing the two synthetic sources.
+	until(t, tt, s, func() bool { return !s.bots.loading })
 	card := board.Card{ID: "same", Title: "整理发票", Assignee: "code", Home: "second", WorkspaceID: "w1", State: "running"}
 	plugin := app.PanelTask{Plugin: "other", PanelTask: sidecar.PanelTask{ID: "same", Title: "核对发票", State: "waiting", Detail: "是否保留原件？", Actions: []sidecar.PanelAction{{ID: "keep", Label: "保留原件"}}}}
 	mirror := app.PanelTask{Plugin: app.BoardPlugin, PanelTask: sidecar.PanelTask{ID: card.ID, Title: card.Title, State: card.State}}

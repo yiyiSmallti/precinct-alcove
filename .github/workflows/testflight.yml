@@ -25,10 +25,12 @@ on:
     branches: [main]
     paths:
       - 'mobile/**'
+      - 'internal/openui/OpenUI/**'
       - '.github/workflows/testflight.yml'
   pull_request:
     paths:
       - 'mobile/**'
+      - 'internal/openui/OpenUI/**'
       - '.github/workflows/testflight.yml'
   workflow_dispatch:
 
