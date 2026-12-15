@@ -13,6 +13,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 func boardClick(t *testing.T, tt *ui.Tester, label string) {
@@ -58,17 +59,18 @@ func TestBoardFlowNewTask(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	s.mu.Lock()
-	s.index[v.ws.ID] = []tasks.Task{{ID: "recent", Title: "检查构建结果", UpdatedAt: time.Now()}}
+	prior := s.addTask(v, tasks.Task{ID: "recent", Title: "检查构建结果"})
+	prior.session.Entries = []*events.Entry{{Kind: events.User, Text: "检查构建结果"}, {Kind: events.Assistant, Text: "构建成功。下一步：核对安装包签名。"}}
 	s.mu.Unlock()
 	tt.Frame()
-	boardClick(t, tt, "检查构建结果")
+	boardClick(t, tt, "核对安装包签名")
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	boardClick(t, tt, "新建")
 	boardClick(t, tt, "交给 Index")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if v.draftBot != "" || v.draft != draft+"\n\n跟进「检查构建结果」的进展，列出下一步" || len(v.tasks) != 0 {
+	if v.draftBot != "" || !strings.HasPrefix(v.draft, draft+"\n\n") || !strings.Contains(v.draft, "核对安装包签名") || len(v.tasks) != 1 || v.current != "" {
 		t.Fatalf("unexpected draft or submission: bot=%q draft=%q tasks=%d", v.draftBot, v.draft, len(v.tasks))
 	}
 }

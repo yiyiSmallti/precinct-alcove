@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -132,107 +131,19 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 	})
 }
 
-type homeStart struct {
-	ws, label, prompt string
-	at                time.Time
-}
-
-// The default folder is the entry point for personal projects. A project
-// page stays scoped to that project, even when the sidebar shows all folders.
-func (s *Shell) recentStarts(w workspace.Workspace, now time.Time) []homeStart {
-	if !s.scope.includes(w) {
-		return nil
-	}
-	cutoff := now.AddDate(0, 0, -30)
-	var top []homeStart
-	collect := func(project workspace.Workspace) {
-		v := s.views[project.ID]
-		cross := project.ID != w.ID
-		for _, task := range s.index[project.ID] {
-			review := false
-			if v != nil {
-				if tk := v.tasks[task.ID]; tk != nil {
-					task = tk.meta
-					row := s.sidebarSession(v, tk)
-					review = row.priority() == gtdDone
-					// Completed conversations can inform a project review on the
-					// default page without suggesting that the user repeat the task.
-					if !(cross && review) && (review || s.settings.SidebarGTD && s.gtdCollapsed(row.gtdGroup())) {
-						continue
-					}
-				}
-			}
-			if task.Source != "" || task.HandedTo != "" || task.GTD == tasks.GTDDone || task.UpdatedAt.Before(cutoff) {
-				continue
-			}
-			if len(top) == 4 && !task.UpdatedAt.After(top[3].at) {
-				continue
-			}
-			title := strings.Join(strings.Fields(task.Title), " ")
-			if len([]rune(title)) < 4 || strings.HasPrefix(title, "/") || title == "新建任务" || strings.HasPrefix(title, "跟进「") || strings.HasPrefix(title, "复盘「") {
-				continue
-			}
-			label := clipRunes(title, 32)
-			prompt := "跟进「" + title + "」"
-			switch {
-			case review:
-				prompt = "复盘「" + title + "」，检查结果并列出遗留问题"
-			case task.GTD == tasks.GTDWaiting:
-				prompt += "，检查还有哪些阻碍"
-			case task.GTD == tasks.GTDNext:
-				prompt += "，先完成下一步并验证结果"
-			case task.GTD == tasks.GTDLater:
-				prompt += "，评估现在是否适合继续"
-			default:
-				prompt += "的进展，列出下一步"
-			}
-			if cross {
-				label = project.Name + " · " + label
-			}
-			item := homeStart{project.ID, label, prompt, task.UpdatedAt}
-			duplicate := false
-			for i, old := range top {
-				if old.ws == item.ws && old.label == item.label {
-					if item.at.After(old.at) {
-						top[i] = item
-					}
-					duplicate = true
-					break
-				}
-			}
-			if !duplicate {
-				top = append(top, item)
-			}
-			sort.SliceStable(top, func(i, j int) bool { return top[i].at.After(top[j].at) })
-			if len(top) > 4 {
-				top = top[:4]
-			}
-		}
-	}
-	collect(w)
-	if w.ID != "" && w.ID == s.scratchID && w.OwnerName() == workspace.Personal {
-		for _, project := range s.workspaces {
-			if project.ID != w.ID && project.OwnerName() == workspace.Personal {
-				collect(project)
-			}
-		}
-	}
-	return top
-}
-
 func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
-	starts := s.recentStarts(v.ws, time.Now())
+	starts := s.suggestStarts(v.ws, s.nowT())
 	if len(starts) == 0 {
 		return
 	}
 	t := c.Theme()
 	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "最近的任务").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+		ui.Text(c, "你可能想做").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
 			for _, item := range starts {
 				b := chipButton(c, pal, "start:"+item.ws+":"+item.label, item.label, false).Height(btnM.h).Padding(0, 12)
 				b.Children(func() {
-					ui.Text(c, item.label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(300).Tooltip(item.prompt)
+					ui.Text(c, item.label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(300).Tooltip(item.reason + "\n" + item.prompt)
 				})
 				if b.Clicked() {
 					dst := v
