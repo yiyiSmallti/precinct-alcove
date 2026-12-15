@@ -181,7 +181,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 			})
 		})
 		if def := s.App.DefaultScratchDir(); def != "" {
-			prefRow(c, pal, "默认会话文件夹", "", func() {
+			prefRow(c, pal, "默认文件夹", "", func() {
 				dir := s.settings.ScratchDir
 				if dir == "" {
 					dir = def

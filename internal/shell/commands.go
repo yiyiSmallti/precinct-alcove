@@ -259,7 +259,7 @@ func (s *Shell) commands() []command {
 	}
 	if s.scratchID != "" && s.curWS != s.scratchID {
 		id := s.scratchID
-		add(command{key: "new-scratch", icon: icCompose, title: "新会话", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
+		add(command{key: "new-scratch", icon: icCompose, title: "新任务", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
 	}
 	waiting := ""
 	if n := s.waitingTotal(); n > 0 {

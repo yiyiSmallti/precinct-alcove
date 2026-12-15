@@ -780,7 +780,7 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 	// The same runtime and model, this time from the work mode menu.
 	for _, test := range []struct{ mode, prompt, want, detail string }{
 		{workGoal, "【第5轮】检查两项", "目标达成", "新任务首轮请求继续，第二轮确认达成，提前停止。"},
-		{workLoop, "【第6轮】重复检查", "Loop 已完成 2 轮", "在已有任务中执行两轮，到达上限后停止。测试间隔缩短到 500 毫秒。"},
+		{workLoop, "【第6轮】重复检查", "循环已跑完 2 轮", "在已有任务中执行两轮，到达上限后停止。测试间隔缩短到 500 毫秒。"},
 	} {
 		if test.mode == workGoal {
 			s.mu.Lock()

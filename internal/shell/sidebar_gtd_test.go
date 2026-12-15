@@ -105,7 +105,7 @@ func TestSidebarGTDAllWorkspaces(t *testing.T) {
 	s.settings.SidebarGTD = true
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("全部会话") || tt.HasText("组织项目") || tt.HasText("团队空间") || tt.HasText(scratchName) || tt.HasText("显示更多") {
+	if !tt.HasText("全部任务") || tt.HasText("组织项目") || tt.HasText("团队空间") || tt.HasText(scratchName) || tt.HasText("显示更多") {
 		t.Fatalf("unexpected GTD groups: %v", tt.Texts())
 	}
 	var last float32
@@ -178,7 +178,7 @@ func TestGTDGroupVisibility(t *testing.T) {
 	if !tt.HasText("准备上周周报") || !tt.HasText("更新使用指南") {
 		t.Fatal(tt.Texts())
 	}
-	boardClick(t, tt, "个人会话")
+	boardClick(t, tt, "个人任务")
 	tt.Frame()
 	if !tt.HasText("准备上周周报") || tt.HasText("更新使用指南") {
 		t.Fatal("scope filter ignored")

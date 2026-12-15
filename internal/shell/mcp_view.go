@@ -270,7 +270,7 @@ func mcpSubtitle(v app.MCPServer, res app.MCPTest, tried, testing bool) string {
 		kind = "HTTP"
 	}
 	if v.Plugin != "" {
-		kind = displayName(v.Plugin) + " · " + kind
+		kind = knownPluginTitle(v.Plugin) + " · " + kind
 	}
 	switch {
 	case testing:
@@ -335,7 +335,7 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 				settingsGroup(c, pal, "连接", func() {
 					mcpInfoRow(c, pal, "类型", map[bool]string{true: "HTTP", false: "stdio"}[v.Type == app.MCPHTTP])
 					if v.Plugin != "" {
-						mcpInfoRow(c, pal, "声明它的插件", displayName(v.Plugin))
+						mcpInfoRow(c, pal, "声明它的插件", s.packageTitle(v.Plugin))
 					} else if v.Type == app.MCPHTTP {
 						mcpInfoRow(c, pal, "地址", v.URL)
 					} else {
@@ -435,7 +435,7 @@ func (s *Shell) mcpHeader(c *ui.Context, pal *palette, v app.MCPServer) {
 	st := &s.mcp
 	crumb := "我添加的 · " + s.curWorkspaceName()
 	if v.Plugin != "" {
-		crumb = "插件声明的 · " + displayName(v.Plugin)
+		crumb = "插件声明的 · " + s.packageTitle(v.Plugin)
 	}
 	ui.Column(c).Shrink(0).Gap(8).Padding(20, 24, 12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

@@ -1244,7 +1244,7 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 		return // the program ended first: endTerminal left it to the transcript
 	}
 	if device == "" {
-		device = s.localDeviceName()
+		device = s.localDevice()
 	}
 	d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: ta.session, RequestID: a.req.RequestID, Tool: ta.tool, Input: ta.input, Device: device}
 	switch out {
@@ -1306,7 +1306,7 @@ func (s *Shell) resolvePending(v *wsView, tk *taskView) {
 			continue
 		}
 		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: p.session, RequestID: p.reqID, Tool: p.tool,
-			Input: p.input, Outcome: outcome, AnsweredIn: "terminal", Device: s.localDeviceName()}
+			Input: p.input, Outcome: outcome, AnsweredIn: "terminal", Device: s.localDevice()}
 		s.termDecide(v, tk, d)
 	}
 	ts.pending = kept
@@ -1414,7 +1414,7 @@ func (s *Shell) flushPending(v *wsView, tk *taskView) {
 	ts := tk.term
 	for _, p := range ts.pending {
 		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: p.session, RequestID: p.reqID, Tool: p.tool,
-			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
+			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDevice()}
 		s.termDecide(v, tk, d)
 	}
 	ts.pending = nil
@@ -1487,7 +1487,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 				ts.pending = append(ts.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, callID: ta.callID, session: ta.session})
 			} else {
 				s.termDecide(v, tk, termsess.Decision{WorkspaceID: v.ws.ID, SessionID: ta.session, RequestID: a.req.RequestID, Tool: ta.tool,
-					Input: ta.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()})
+					Input: ta.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDevice()})
 			}
 			continue
 		}
@@ -1770,7 +1770,7 @@ func (s *Shell) hangUpWorkspace(v *wsView) {
 func (s *Shell) saveTerminalManifest(v *wsView, tk *taskView) {
 	t := *tk.meta.Terminal
 	m := termsess.Manifest{ID: t.RepoSession, Workspace: v.ws.ID, Tasks: []string{tk.meta.ID}, Runtime: t.Program, Title: tk.meta.Title,
-		Device: s.localDeviceName(), Transcript: t.Transcript, StartedAt: tk.meta.CreatedAt, EndedAt: t.EndedAt, Status: "running"}
+		Device: s.localDevice(), Transcript: t.Transcript, StartedAt: tk.meta.CreatedAt, EndedAt: t.EndedAt, Status: "running"}
 	if t.Exited {
 		m.Status = "ended"
 	}

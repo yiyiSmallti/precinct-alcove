@@ -58,7 +58,7 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 	until(t, tt, s, func() bool { return !tk.overview.git.at.IsZero() })
 	tt.Frame()
 	timelineShot(t, tt, "overview")
-	for _, name := range []string{"输出内容", "Git 状态", "reports", "3 个文件未提交", "本任务改动", "1 个文件 +1", "在哪儿跑", "工作目录", "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "会话列表 · 2"} {
+	for _, name := range []string{"输出内容", "Git 状态", "reports", "3 个文件未提交", "本任务改动", "1 个文件 +1", "在哪儿跑", "工作目录", "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "全部 · 2"} {
 		if !tt.HasText(name) {
 			t.Fatalf("missing %q in %v", name, tt.Texts())
 		}
@@ -81,12 +81,12 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 		t.Fatal("status did not show repository changes")
 	}
 	click("查看 Git 状态")
-	click("会话列表 · 2")
+	click("全部 · 2")
 	if !tt.HasText("子代理 · 2") || tt.HasText("发送") {
 		t.Fatalf("not a separate session list: %v", tt.Texts())
 	}
 	timelineShot(t, tt, "agent-list")
-	click("打开子代理会话 核对退款流水")
+	click("打开子代理 核对退款流水")
 	if !tt.HasText("先按订单编号") || tt.HasText("汇总公式一致。") {
 		t.Fatalf("child has wrong history: %v", tt.Texts())
 	}
@@ -101,12 +101,12 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 		t.Fatal("live child reply missing")
 	}
 	timelineShot(t, tt, "agent-detail")
-	click("打开子代理会话 复核汇总公式")
+	click("打开子代理 复核汇总公式")
 	if !tt.HasText("汇总公式一致。") || tt.HasText("先按订单编号") {
 		t.Fatal("switch mixed transcripts")
 	}
-	click("返回主会话")
-	if !tt.HasText("我会核对三个月") || tt.HasText("返回主会话") {
+	click("返回主任务")
+	if !tt.HasText("我会核对三个月") || tt.HasText("返回主任务") {
 		t.Fatal("parent was not restored")
 	}
 	t.Cleanup(s.ClosePreviewServer)
@@ -124,7 +124,7 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 	tt.Frame()
 	click("显示任务概览")
 	timelineShot(t, tt, "overview-narrow")
-	click("打开子代理会话 核对退款流水")
+	click("打开子代理 核对退款流水")
 	if !tt.HasText("先按订单编号") || tt.HasText("Git 状态") {
 		t.Fatalf("narrow navigation failed: %v", tt.Texts())
 	}
@@ -190,7 +190,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 	}
 	until(t, tt, s, func() bool { return !tk.overview.git.at.IsZero() })
 	tt.Frame()
-	for _, want := range []string{"1 个文件未提交", "在哪儿跑", "拉取请求 #42", "1 项检查中", "1 个运行中", "1 个文件 +2 −1", "会话列表 · 1"} {
+	for _, want := range []string{"1 个文件未提交", "在哪儿跑", "拉取请求 #42", "1 项检查中", "1 个运行中", "1 个文件 +2 −1", "全部 · 1"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
 		}

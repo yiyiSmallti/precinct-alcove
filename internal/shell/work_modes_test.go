@@ -41,7 +41,7 @@ func TestWorkModePicker(t *testing.T) {
 	}
 	s.mu.Unlock()
 	runSetting(t, tt, "任务模式")
-	clickLine(t, tt, "Loop 模式 ·")
+	clickLine(t, tt, "循环模式 ·")
 	tt.Frame()
 	click("循环间隔")
 	click("15 分钟")

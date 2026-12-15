@@ -124,7 +124,7 @@ func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
 	tt.Frame()
 	boardClick(t, tt, "展开侧栏")
 	boardClick(t, tt, "按状态筛选")
-	boardClick(t, tt, "完成 1")
+	boardClick(t, tt, "已完成 1")
 	if tt.HasText("进行中") {
 		t.Fatal("compact filter didn't narrow the board")
 	}

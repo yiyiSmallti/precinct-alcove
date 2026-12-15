@@ -99,7 +99,7 @@ func agentSummary(states []taskStatus) (string, bool) {
 	}
 	var parts []string
 	for _, st := range []taskStatus{
-		{markWait, "待处理"}, {markFail, wordFailed}, {markRun, wordRunning},
+		{markWait, wordWaits}, {markFail, wordFailed}, {markRun, wordRunning},
 		{markStop, wordStopped}, {markDone, wordDone},
 	} {
 		if n := counts[st.mark]; n > 0 {
@@ -207,7 +207,9 @@ func (s *Shell) subagentRow(c *ui.Context, pal *palette, tk *taskView, group str
 				ui.Text(c, activity).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").Tooltip(activity)
 			}
 		})
-		statusTag(c, pal, st.mark, st.word)
+		// A quiet mark and word: a subagent's state is a detail of the task
+		// it serves, not a capsule louder than the task's own.
+		status(c, pal, st.mark, st.word)
 	})
 	if row.Clicked() {
 		open = !open
@@ -220,7 +222,7 @@ func (s *Shell) subagentRow(c *ui.Context, pal *palette, tk *taskView, group str
 	}
 	if open {
 		ui.Column(c).Key("detail:"+e.Key).Padding(0, 8, 8, 28).Gap(8).Children(func() {
-			railLink(c, pal, "查看子代理会话", false, func() { tk.overview.show(e.Agent, false) })
+			railLink(c, pal, "查看子代理", false, func() { tk.overview.show(e.Agent, false) })
 			s.agentDetail(c, pal, tk, e, st)
 		})
 	}

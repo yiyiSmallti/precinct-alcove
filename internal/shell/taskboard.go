@@ -23,42 +23,6 @@ import (
 // progress of the row chosen with a box to add to it. Clicking anywhere on a
 // row previews it; 打开 in the preview goes to the task's workbench.
 
-// taskGroup is one group of the list: what it is called, its mark, and its
-// place in the order.
-var taskGroups = []struct {
-	key, title string
-	m          mark
-}{
-	{"run", "进行中", markRun},
-	{"wait", "等你", markWait},
-	{"stuck", "出错", markFail},
-	{"stopped", "已停止", markStop},
-	{"new", "未开始", markRest},
-	{"done", "完成", markDone},
-}
-
-// groupOf is the group a task falls in: 完成 is only for the ones that are
-// done. One that stopped, or never started, has a group of its own: it is
-// not finished, and its row should not read as if it were.
-func groupOf(m mark, state string) int {
-	switch m {
-	case markRun:
-		return 0
-	case markWait:
-		return 1
-	case markFail:
-		return 2
-	case markStop:
-		return 3
-	case markRest:
-		if state == "" {
-			return 4
-		}
-		return 3
-	}
-	return 5
-}
-
 // taskRow is one task of the page: what it is, how it is going, who does it,
 // the tokens it took, and a way to open it and to preview it.
 type taskRow struct {
@@ -441,12 +405,14 @@ func (s *Shell) openPending(key string) {
 	s.inboxSel = key
 }
 
-func pendingTag(c *ui.Context, pal *palette, n int) {
-	label := "待处理"
+// pendingAction is a row's way into what of it waits in 待处理: an action,
+// not another word for the state, which the row's mark and its group say.
+func pendingAction(c *ui.Context, pal *palette, n int) {
+	label := "去处理"
 	if n > 1 {
 		label += fmt.Sprintf(" %d", n)
 	}
-	markTag(c, pal, c.Theme().Danger, label)
+	ui.Text(c, label).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(c.Theme().Accent).SingleLine()
 }
 
 // taskList is the left column: the rows grouped by how they are going, each
@@ -471,7 +437,9 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, other []in
 					b.Background(pal.hover)
 				}
 				b.Children(func() {
-					pendingTag(c, pal, 1)
+					ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						stateMark(c, pal, markWait)
+					})
 					ui.Text(c, e.title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					ui.Text(c, e.who).FontSize(12).TextColor(t.TextMuted).MaxWidth(120).SingleLine().Ellipsis("…")
 					ui.Icon(c, icChevron).Size(12, 12).Rotate(-90).TextColor(t.TextMuted)
@@ -561,15 +529,6 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 		if r.state != "" {
 			mark.Label(r.state)
 		}
-		if r.pending > 0 {
-			b := ui.Row(c).Height(28).Shrink(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("处理：" + r.title).Tooltip("打开待处理事项")
-			b.Children(func() { pendingTag(c, pal, r.pending) })
-			if b.Clicked() {
-				actionTaken = true
-				s.openPending(r.firstPending)
-			}
-		}
-		gtdTag(c, pal, r.tk)
 		// Title + optional workspace name.
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)
@@ -591,6 +550,19 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 				ui.Text(c, r.wsName).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(1).MaxWidth(120).Ellipsis("…")
 			}
 		})
+		// What of the row waits in 待处理 is one click away, after its title;
+		// the GTD plan stays in the sidebar, the group says the state.
+		if r.pending > 0 {
+			b := ui.Row(c).Height(28).Padding(0, 4).Radius(radS).Shrink(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("处理：" + r.title).Tooltip("打开待处理事项")
+			if b.Hovered() {
+				b.Background(pal.hover)
+			}
+			b.Children(func() { pendingAction(c, pal, r.pending) })
+			if b.Clicked() {
+				actionTaken = true
+				s.openPending(r.firstPending)
+			}
+		}
 		// A task with its own worktree or session layer opens its diff here,
 		// as the task page always has.
 		if width >= 560 && r.v != nil && r.tk != nil && s.canShowChanges(r.v, r.tk) {

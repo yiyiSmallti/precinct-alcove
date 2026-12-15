@@ -433,9 +433,9 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 	}
 	t := c.Theme()
 	p := plan.Package
-	verb, title := "安装", "安装 "+displayName(p.Name)+"？"
+	verb, title := "安装", "安装 "+s.packageTitle(p.Name)+"？"
 	if r := plan.Replaces; r != nil {
-		verb, title = "更新", "更新 "+displayName(p.Name)+"？"
+		verb, title = "更新", "更新 "+s.packageTitle(p.Name)+"？"
 	}
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
@@ -452,7 +452,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 					signed, col = "未签名（只在开发模式下允许）", pal.waiting
 				}
 				if s.planFrom != "" {
-					signed = "由「" + displayName(s.planFrom) + "」发起 · " + signed
+					signed = "由「" + s.packageTitle(s.planFrom) + "」发起 · " + signed
 				}
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					dot(c, col)
@@ -786,7 +786,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 	f := s.pluginForm(name, *ct)
 	title := f.page.Title
 	if title == "" {
-		title = displayName(r.Name)
+		title = s.packageTitle(r.Name)
 	}
 	topBar(c, pal, func() {
 		// 日常助手 / 提醒与日程: the plugin's name leads back to its

@@ -13,7 +13,7 @@ import (
 
 const (
 	workGoal = "目标模式"
-	workLoop = "Loop 模式"
+	workLoop = "循环模式"
 	workPlan = "计划模式"
 )
 
@@ -167,7 +167,7 @@ func (r *workRun) outcome(sess *events.Session) (note string, done bool) {
 		if r.mode == workGoal {
 			return "目标未确认达成，已到轮数上限", false
 		}
-		return fmt.Sprintf("Loop 已完成 %d 轮", r.round), true
+		return fmt.Sprintf("循环已跑完 %d 轮", r.round), true
 	}
 	return "", false
 }

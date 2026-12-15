@@ -62,7 +62,7 @@ func TestBotPageTicksExecutors(t *testing.T) {
 	openBotPage(s, "helper")
 	check([]string{"maker"}, []string{"codex-native", "codex"})
 	shot(t, tt, "bot-grants")
-	click("移除 Bot · Loom")
+	click("移除 Loom")
 	check(nil, []string{"codex-native", "codex"})
 	// A missing native mode keeps its own removal and installation row.
 	s.mu.Lock()

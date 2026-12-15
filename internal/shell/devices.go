@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -166,12 +167,39 @@ func (s *Shell) ActiveDeviceID() string {
 	return s.remote.activeID
 }
 
-// LocalDeviceName returns the local installation's display name.
-func (s *Shell) localDeviceName() string {
+// localDevice is the local installation's name as devices and records
+// carry it; localDeviceName is how the window writes it.
+func (s *Shell) localDevice() string {
 	if s.App != nil && s.App.Identity != nil && s.App.Identity.Device != "" {
 		return s.App.Identity.Device
 	}
 	return "本机"
+}
+
+// localDeviceName returns the local installation's display name.
+func (s *Shell) localDeviceName() string { return deviceTitle(s.localDevice()) }
+
+// deviceTitle is a computer's name as the window writes it: its own name
+// (System Settings' 电脑名称), spaced the way all the window's copy is, with a
+// space where Chinese meets Latin letters or digits. macOS names a Chinese
+// user's Mac 「1的Mac mini」; the window says 「1 的 Mac mini」. The name a
+// device goes by between devices is left as it is.
+func deviceTitle(name string) string {
+	var b strings.Builder
+	var prev rune
+	for i, r := range name {
+		if i > 0 && (unicode.Is(unicode.Han, prev) && latinWord(r) || latinWord(prev) && unicode.Is(unicode.Han, r)) {
+			b.WriteByte(' ')
+		}
+		b.WriteRune(r)
+		prev = r
+	}
+	return b.String()
+}
+
+// latinWord reports whether r is an ASCII letter or digit.
+func latinWord(r rune) bool {
+	return r < 0x80 && (unicode.IsLetter(r) || unicode.IsDigit(r))
 }
 
 // refreshPeers reloads the trusted peers list from App.Mesh asynchronously
@@ -481,9 +509,9 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	}
 	s.remote.alerts = snap.TaskAlerts
 	s.remote.activeID = rc.DeviceID
-	s.remote.activeName = snap.Device.DeviceName
+	s.remote.activeName = deviceTitle(snap.Device.DeviceName)
 	if s.remote.activeName == "" {
-		s.remote.activeName = rc.DeviceName
+		s.remote.activeName = deviceTitle(rc.DeviceName)
 	}
 	s.remote.activeTransport = rc.Transport
 	s.remote.activeRole = snap.Role
@@ -1326,9 +1354,10 @@ func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
 							tag = "加密中继"
 						}
 					}
-					if listRow(c, pal, "dev:"+p.DeviceID, p.DeviceName, sel, func() {
+					name := deviceTitle(p.DeviceName)
+					if listRow(c, pal, "dev:"+p.DeviceID, name, sel, func() {
 						ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
-						ui.Text(c, p.DeviceName).FontSize(12.5).SingleLine().Grow(1).MinWidth(0).Ellipsis("…").Tooltip(p.DeviceName)
+						ui.Text(c, name).FontSize(12.5).SingleLine().Grow(1).MinWidth(0).Ellipsis("…").Tooltip(name)
 						tagLabel(c, pal, tag)
 					}) {
 						s.switchToDeviceLocked(p.DeviceID)
@@ -1463,7 +1492,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			} else if ps.Inbound {
 				stateText = "正在控制本机"
 			}
-			name := p.DeviceName
+			name := deviceTitle(p.DeviceName)
 			if p.ControllerOnly {
 				name += "（手机）"
 			}
@@ -1564,7 +1593,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 									return
 								}
 								s.remote.pairInput = ""
-								s.remote.pairMsg = fmt.Sprintf("已配对「%s」", rc.DeviceName)
+								s.remote.pairMsg = fmt.Sprintf("已配对「%s」", deviceTitle(rc.DeviceName))
 							})
 							s.refreshPeers()
 						}()
@@ -1666,7 +1695,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					for _, dp := range s.remote.discovered {
 						dp := dp
 						ui.Row(c).Padding(4, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
-							ui.Text(c, dp.DeviceName).FontSize(12.5).Grow(1)
+							ui.Text(c, deviceTitle(dp.DeviceName)).FontSize(12.5).Grow(1)
 							if smallButton(c, btnSecondary, "信任并连接").Clicked() {
 								go func() {
 									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -1677,7 +1706,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 											s.remote.discoverErr = describe(err)
 											return
 										}
-										s.remote.authMsg = "已连接：" + rc.DeviceName
+										s.remote.authMsg = "已连接：" + deviceTitle(rc.DeviceName)
 									})
 									s.refreshPeers()
 								}()

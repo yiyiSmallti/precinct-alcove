@@ -822,7 +822,7 @@ func (s *Shell) restart(name string) {
 			s.post(func() {
 				delete(s.busy, name)
 				if err != nil {
-					s.notice = "远程重启 " + displayName(name) + " 失败：" + describe(err)
+					s.notice = "远程重启 " + s.packageTitle(name) + " 失败：" + describe(err)
 					return
 				}
 				s.refreshActiveRemote()
@@ -835,7 +835,7 @@ func (s *Shell) restart(name string) {
 		s.post(func() {
 			delete(s.busy, name)
 			if err != nil {
-				s.notice = "无法启动 " + displayName(name) + "：" + describe(err)
+				s.notice = "无法启动 " + s.packageTitle(name) + "：" + describe(err)
 			}
 		})
 	}()
@@ -954,6 +954,15 @@ func (s *Shell) SoulChanged() {
 	})
 }
 
+// knownPluginTitle is packageTitle where there is no shell at hand: a
+// first-party plugin's name in the interface, else its package name.
+func knownPluginTitle(pkg string) string {
+	if title := knownPluginNames[pkg]; title != "" {
+		return title
+	}
+	return displayName(pkg)
+}
+
 // displayName is a package name without its scope.
 func displayName(pkg string) string {
 	if i := strings.LastIndex(pkg, "/"); i >= 0 {
@@ -975,7 +984,7 @@ var capNames = map[string]string{
 	"workspace_task":      "请你挑一个工作区跑它的任务，每次都问你",
 	"task_source":         "往任务面板里加卡片，也读你在面板上的改动",
 	"session_export":      "读它管的组织工作区里的对话，传到组织的会话仓库（本机先去掉敏感信息）",
-	"code_delivery":       "用你本机的 git 凭据把组织的提交推到工单的分支，并读交付状态",
+	"code_delivery":       "用你本机的 git 凭据把组织的提交推到 Issue 的分支，并读交付状态",
 	"deep_link":           "打开 alcove:// 链接",
 	"policy_write":        "改策略设置，比如关掉本地执行",
 	"plugin_install":      "装和更新插件，每次都问你",
@@ -1061,7 +1070,7 @@ func (s *Shell) pluginNav() []navItem {
 			}
 			json.Unmarshal(c.Raw, &it)
 			if it.Title == "" {
-				it.Title = displayName(r.Name)
+				it.Title = s.packageTitle(r.Name)
 			}
 			page := pagePlugin + r.Name
 			switch {

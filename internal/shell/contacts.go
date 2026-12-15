@@ -234,7 +234,11 @@ func contactPresence(ct app.Contact) (mark, string) {
 	switch ct.Status {
 	case "busy":
 		if len(ct.BusyOn) > 0 {
-			return markRun, fmt.Sprintf("在「%s」上做 %d 件事", strings.Join(ct.BusyOn, "、"), ct.Busy)
+			on := make([]string, len(ct.BusyOn))
+			for i, d := range ct.BusyOn {
+				on[i] = deviceTitle(d)
+			}
+			return markRun, fmt.Sprintf("在「%s」上做 %d 件事", strings.Join(on, "、"), ct.Busy)
 		}
 		return markRun, fmt.Sprintf("在做 %d 件事", ct.Busy)
 	case "offline":
@@ -457,7 +461,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
 				ui.Text(c, ct.Name+" 的设定").FontSize(13).FontWeight(650).TextColor(t.Text).Padding(0, 0, 4)
 				railRow(c, pal, "负责", ct.Signature)
-				railRow(c, pal, "设备", ct.HomeName)
+				railRow(c, pal, "设备", deviceTitle(ct.HomeName))
 				if s.picksModel(ct) {
 					s.railModelRow(c, pal, ct, ch)
 				}
@@ -553,10 +557,15 @@ func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof 
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 		ui.Text(c, "能用的").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0)
 		ui.Row(c).Wrap().Gap(4).Grow(1).MinWidth(0).Children(func() {
-			remove := func(key, name string, ready bool) bool {
+			// A bot is told from a runtime of the same name by its picture,
+			// not by a word in front of its name.
+			remove := func(key, name string, face func(), ready bool) bool {
 				label := "移除 " + name
 				chip := chipButton(c, pal, key, label, ready).MaxWidth(botRailW - 80).Tooltip(label)
 				chip.Children(func() {
+					if face != nil {
+						face()
+					}
 					ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
 					ui.Icon(c, icX).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 				})
@@ -570,12 +579,16 @@ func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof 
 				} else if !ok {
 					name = id + "（不可用）"
 				}
-				if remove("bot:"+id, "Bot · "+name, ready) {
+				var face func()
+				if ok {
+					face = func() { s.botFace(c, target, 16) }
+				}
+				if remove("bot:"+id, name, face, ready) {
 					s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotAssignee(ct.ID, id, false) })
 				}
 			}
 			for _, k := range prof.Executors {
-				if s.isRuntimeReady(k) && remove("runtime:"+k, s.panelExecutorLabel(k), true) {
+				if s.isRuntimeReady(k) && remove("runtime:"+k, s.panelExecutorLabel(k), nil, true) {
 					s.removeBotExecutor(ct, prof, ch, k)
 				}
 			}
@@ -991,7 +1004,7 @@ func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
 		if ct.Signature != "" {
 			openingBody(c, ct.Signature)
 		}
-		where := "住在「" + ct.HomeName + "」"
+		where := "住在「" + deviceTitle(ct.HomeName) + "」"
 		if ct.Source == bots.SourceFirstParty {
 			where = "Alcove 自带 · " + where
 		} else if ct.Source == bots.SourceLocalAgent {
