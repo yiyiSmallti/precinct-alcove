@@ -750,7 +750,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 	// starting, the first token is on its way): the line still says so.
 	if (len(es) == 0 || es[len(es)-1].Kind == events.User) && tk.liveHere() &&
 		(tk.session.Running() || tk.starting) {
-		liveRow(c, pal, v, tk)
+		s.liveRow(c, pal, v, tk)
 	}
 	// A quiet command or a long model call can leave even a previously
 	// answered turn looking finished. Report elapsed silence without
@@ -885,7 +885,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 		}
 		if live && liveAt < 0 && (agentsAt < 0 || tk.session.AgentsRunning() == 0) {
-			liveRow(c, pal, v, tk)
+			s.liveRow(c, pal, v, tk)
 		}
 		if !running {
 			s.turnFoot(c, pal, v, tk, blocks, turn, last)
@@ -991,6 +991,9 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				ink = inkOn(t, t.Danger, pal.content)
 			}
 			ui.Text(c, label).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if live {
+				s.turnClock(c, pal, tk)
+			}
 		})
 		if row.Clicked() {
 			tk.open[key] = !open
@@ -1501,7 +1504,7 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 // liveRow is a turn at work as one line, in the place its steps will stand
 // once it is done: a spinner while it works, and the 等你 diamond when what
 // it is doing is waiting on the user, which is not work.
-func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	asking := false
 	if as, qs := v.pending(tk); len(as)+len(qs) > 0 || v.waiting(tk) {
@@ -1514,7 +1517,35 @@ func liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
 		}
 		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if !asking {
+			s.turnClock(c, pal, tk)
+		}
 	})
+}
+
+// turnClock is how long the turn now running has run, at the end of the line
+// that says what it is doing, ticking each second: a spinner alone does not
+// say whether the work is a few seconds in or has been going for minutes.
+func (s *Shell) turnClock(c *ui.Context, pal *palette, tk *taskView) {
+	if tk.turnAt.IsZero() {
+		return
+	}
+	d := max(0, s.nowT().Sub(tk.turnAt))
+	c.After(time.Second - d%time.Second)
+	ui.Text(c, clockWords(d)).Key("turn-clock").FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).
+		Tooltip("这一轮已运行的时间").SingleLine().Shrink(0)
+}
+
+// clockWords is a running turn's time to the second.
+func clockWords(d time.Duration) string {
+	n := int(d / time.Second)
+	switch {
+	case n < 60:
+		return fmt.Sprintf("%d 秒", n)
+	case n < 3600:
+		return fmt.Sprintf("%d 分 %02d 秒", n/60, n%60)
+	}
+	return fmt.Sprintf("%d 小时 %02d 分", n/3600, n/60%60)
 }
 
 // noticeRow is how a turn that did not complete ended, on its own line,
