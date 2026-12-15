@@ -60,56 +60,127 @@ final class AppModel {
     private(set) var pushBusy = false
     private(set) var pushStatus = ""
     private var pushRequested = false
-    private var pushKey: String { "pushEnabled." + (activeID ?? "") }
+    private var pushToken: String?
+    private var pushSync: Task<Void, Never>?
+    private var pushSyncDirty = false
+    private var pushRevocations = Set<String>()
+    private static let globalPushKey = "alcove.pushEnabled"
+    private static let pushRevocationsKey = "alcove.pushRevocations"
+
+    /// An old opt-in was for one computer only. Do not silently widen it.
+    private func loadPushPreferences() {
+        pushEnabled = defaults.bool(forKey: Self.globalPushKey)
+        pushRevocations = Set(defaults.stringArray(forKey: Self.pushRevocationsKey) ?? [])
+        for desk in desktops {
+            let key = "pushEnabled." + desk.id
+            if !pushEnabled && defaults.bool(forKey: key) { pushRevocations.insert(desk.id) }
+            defaults.removeObject(forKey: key)
+        }
+        savePushRevocations()
+    }
+
+    private func savePushRevocations() {
+        defaults.set(pushRevocations.sorted(), forKey: Self.pushRevocationsKey)
+    }
 
     func changePush(_ enable: Bool) async {
-        guard let s = session, !pushBusy else { return }
-        pushBusy = true
+        guard !pushBusy, enable != pushEnabled else { return }
         pushStatus = ""
-        do {
-            if enable {
-                let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-                guard s === session else { return }
-                guard allowed else {
-                    pushStatus = "请在系统设置中允许 AlcoveGO 发送通知。"
-                    pushBusy = false
+        if enable {
+            pushBusy = true
+            defer { pushBusy = false }
+            do {
+                guard try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) else {
+                    pushStatus = "请在 iPhone 的系统设置中允许 AlcoveGO 发送通知。"
                     return
                 }
-                pushRequested = true
-                UIApplication.shared.registerForRemoteNotifications()
-            } else {
-                pushRequested = false
-                try await s.registerPush(token: "")
-                guard s === session else { return }
-                defaults.removeObject(forKey: pushKey)
-                pushEnabled = false
-                pushBusy = false
+            } catch {
+                pushStatus = "未能请求系统通知权限。"
+                return
             }
-        } catch {
-            guard s === session else { return }
-            pushBusy = false
-            pushStatus = "未能更新推送设置，请检查电脑连接。"
+            pushEnabled = true
+            defaults.set(true, forKey: Self.globalPushKey)
+            requestPushToken()
+        } else {
+            pushEnabled = false
+            defaults.set(false, forKey: Self.globalPushKey)
+            pushRequested = false
+            pushToken = nil
+            UIApplication.shared.unregisterForRemoteNotifications()
+            pushRevocations.formUnion(desktops.filter { !$0.isDemo }.map(\.id))
+            savePushRevocations()
+            schedulePushSync()
         }
     }
 
+    private func requestPushToken() {
+        guard foreground, pushEnabled, !pushRequested, pushToken == nil else { return }
+        pushRequested = true
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
     func receivedPushToken(_ token: String?) {
-        guard pushRequested, let s = session else { return }
+        guard pushRequested, pushEnabled else { return }
+        pushRequested = false
         guard let token else {
             pushStatus = "无法注册 Apple 推送，请检查网络和应用签名。"
-            pushBusy = false
             return
         }
-        Task {
-            do {
-                try await s.registerPush(token: token)
-                guard s === session, pushRequested else { return }
-                pushEnabled = true
-                defaults.set(true, forKey: pushKey)
-            } catch {
-                guard s === session else { return }
-                pushStatus = "电脑未能登记推送，请检查推送服务配置。"
+        pushToken = token
+        schedulePushSync()
+    }
+
+    /// Use short, authenticated sessions to register other paired computers
+    /// without changing the one selected for live mirroring.
+    private func schedulePushSync() {
+        pushSyncDirty = true
+        guard foreground, pushSync == nil, pushEnabled ? pushToken != nil : !pushRevocations.isEmpty else { return }
+        pushSync = Task { [weak self] in await self?.syncPushSubscriptions() }
+    }
+
+    private func syncPushSubscriptions() async {
+        defer { pushSync = nil }
+        guard let identity else { return }
+        while foreground && pushSyncDirty {
+            pushSyncDirty = false
+            let enable = pushEnabled
+            guard let token = enable ? pushToken : "" else { break }
+            let targets = PushSubscriptionPlan.targets(desktops, enabled: enable, pendingRevocations: pushRevocations)
+            var successes = 0
+            for desk in targets {
+                guard foreground, pushEnabled == enable else { break }
+                guard desktops.contains(where: { $0.id == desk.id }) else { continue }
+                do {
+                    let reuse = activeID == desk.id && session?.isOpen == true ? session : nil
+                    let connection: RemoteSession
+                    if let reuse { connection = reuse }
+                    else { connection = try await Connector.connect(desk, local: identity).1 }
+                    defer { if reuse == nil { connection.close() } }
+                    guard foreground, pushEnabled == enable else { break }
+                    guard desktops.contains(where: { $0.id == desk.id }) else { continue }
+                    // The desktop enforces full trust and a configured provider.
+                    try await connection.registerPush(token: token)
+                    if enable && !desktops.contains(where: { $0.id == desk.id }) {
+                        try? await connection.registerPush(token: "")
+                        continue
+                    }
+                    successes += 1
+                    if !enable {
+                        pushRevocations.remove(desk.id)
+                        savePushRevocations()
+                    }
+                } catch {
+                    // Keep other computers independent. Failed revocations
+                    // retry on the next foreground or network reconnect.
+                }
             }
-            pushBusy = false
+            guard foreground, pushEnabled == enable else { continue }
+            if enable {
+                let missed = targets.count - successes
+                pushStatus = missed > 0 ? "已登记 \(successes) 台，\(missed) 台尚未登记。重新打开 App 时会重试。" : "已在 \(successes) 台电脑登记。"
+            } else {
+                pushStatus = pushRevocations.isEmpty ? "" : "已在手机关闭；离线电脑会在重新连通时清除登记。"
+            }
         }
     }
     private var transcripts: [String: TaskTranscript] = [:]
@@ -162,6 +233,7 @@ final class AppModel {
         }
         onboarding = desktops.isEmpty
         account = TrustStore.loadAccount()
+        loadPushPreferences()
         networkMonitor.start(
             onSnapshot: { [weak self] snap in
                 DispatchQueue.main.async {
@@ -258,7 +330,20 @@ final class AppModel {
     /// Forgets a desktop on this phone. The desktop keeps trusting the phone
     /// until it is revoked there.
     func forget(_ id: String) {
-        defaults.removeObject(forKey: "pushEnabled." + id)
+        let forgotten = desktops.first { $0.id == id }
+        if let forgotten, !forgotten.isDemo, let identity, pushEnabled || pushRevocations.contains(id) {
+            Task {
+                do {
+                    let (_, connection) = try await Connector.connect(forgotten, local: identity)
+                    defer { connection.close() }
+                    try await connection.registerPush(token: "")
+                } catch {
+                    notice = "未能从电脑撤回推送；可以在电脑上撤销这部手机的配对。"
+                }
+            }
+        }
+        pushRevocations.remove(id)
+        savePushRevocations()
         desktops.removeAll { $0.id == id }
         saveDesktops()
         if desktops.isEmpty { onboarding = true }
@@ -318,10 +403,6 @@ final class AppModel {
     /// Drops the session; the next connect starts a new generation so late
     /// callbacks of the old one are ignored.
     func disconnect() {
-        pushRequested = false
-        pushBusy = false
-        pushStatus = ""
-        pushEnabled = false
         alertTimer?.cancel()
         taskAlert = nil
         generation += 1
@@ -337,6 +418,9 @@ final class AppModel {
         foreground = on
         if on {
             if !online, link != .connecting { connect() }
+            if pushEnabled { requestPushToken() }
+            else if !pushRevocations.isEmpty { UIApplication.shared.unregisterForRemoteNotifications() }
+            schedulePushSync()
         } else {
             // iOS suspends the app soon anyway; let the desktop know now.
             networkDebounce?.cancel()
@@ -384,12 +468,9 @@ final class AppModel {
 
     private func attach(_ s: RemoteSession, desk: TrustedDesktop, generation gen: Int) {
         session = s
-        pushEnabled = defaults.bool(forKey: pushKey)
-        if pushEnabled {
-            pushRequested = true
-            UIApplication.shared.registerForRemoteNotifications()
-        }
         link = .online(s.transport)
+        requestPushToken()
+        schedulePushSync()
         retryDelay = 1
         s.onNotification { [weak self] n in
             // One FIFO queue keeps the desktop's order.
