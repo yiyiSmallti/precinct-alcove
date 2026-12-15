@@ -12,3 +12,12 @@ for lib in @xterm/xterm marked dompurify chart.js mermaid; do
     echo
 done >> "$dest/THIRD_PARTY_NOTICES.txt"
 cp ../../internal/openui/OpenUI/{index.html,runtime.gz,LICENSE,prompt.txt} "$dest/"
+
+# Brand portraits are shared with the iOS client.
+icons=../ios/AlcoveMobile/Assets.xcassets
+mkdir -p "$dest/agents"
+cp "$icons"/index-avatar.imageset/*.png "$dest/agents/index.png"
+for icon in "$icons"/agent-*.imageset/*.png; do
+    name=${icon##*/}
+    cp "$icon" "$dest/agents/${name#agent-}"
+done

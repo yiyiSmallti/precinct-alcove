@@ -17,7 +17,7 @@ async function render(kind, text) {
       });
     } else if (kind === 'mermaid') {
       await load('mermaid.min.js');
-      mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxEdges:48,maxTextSize:32768});
+      mermaid.initialize({theme:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'neutral',htmlLabels:false,flowchart:{htmlLabels:false},startOnLoad:false,securityLevel:'strict',maxEdges:48,maxTextSize:32768});
       if(!/^\s*(?:graph|flowchart|pie)\b/.test(text)) throw Error();
       const result = await mermaid.render('graph',text);
       root.innerHTML = DOMPurify.sanitize(result.svg,{USE_PROFILES:{svg:true,svgFilters:true,html:true},FORBID_TAGS:['script','iframe','image']});
@@ -29,7 +29,7 @@ async function render(kind, text) {
       const head=document.createElement('h3'), bar=document.createElement('div'), canvas=document.createElement('canvas'), detail=document.createElement('div');
       head.textContent=String(data.title || '');
       root.append(head,bar,canvas,detail);
-      let chart;
+      Chart.defaults.color=matchMedia('(prefers-color-scheme:dark)').matches?'#a6b1b8':'#4d5961';let chart;
       const types={bar:'柱状',line:'折线'};
       const total=data.values.reduce((a,b)=>a+b,0);
       if(total>0 && data.values.length<=12 && data.values.every(x=>x>=0)) types.pie='占比';
@@ -37,13 +37,13 @@ async function render(kind, text) {
       function draw(type) {
         chart?.destroy();
         chart=new Chart(canvas,{type,data:{labels:data.labels.map(String),datasets:[{data:data.values}]},
-          options:{animation:false,aspectRatio:1.15,plugins:{legend:{display:type==='pie'}},onClick:(_,hits)=>{if(hits.length)show(hits[0].index)}}});
+          options:{animation:false,aspectRatio:1.45,plugins:{legend:{display:type==='pie'}},onClick:(_,hits)=>{if(hits.length)show(hits[0].index)}}});
         show(0);
       }
       for(const [type,title] of Object.entries(types)){
         const b=document.createElement('button');b.textContent=title;b.onclick=()=>draw(type);bar.append(b);
       }
-      draw(Object.hasOwn(types,data.type)?data.type:'bar');
+      draw(Object.prototype.hasOwnProperty.call(types,data.type)?data.type:'bar');
     }
   } catch {root.textContent=text;}
 }

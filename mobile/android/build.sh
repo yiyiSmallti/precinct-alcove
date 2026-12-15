@@ -33,7 +33,7 @@ fi
 ./native.sh
 ./web-assets.sh "$work/assets"
 mkdir -p "$work/res/drawable-nodpi" "$work/classes" "$work/dex"
-cp -R res/values "$work/res/"
+cp -R res/. "$work/res/"
 cp ../ios/AlcoveMobile/Assets.xcassets/AppIcon.appiconset/icon-1024.png "$work/res/drawable-nodpi/alcove.png"
 "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
 "$tools/aapt2" link -A "$work/assets" -I "$platform" --manifest AndroidManifest.xml --java "$work" -o "$work/base.apk" "$work/res.zip"

@@ -33,60 +33,48 @@ final class Workspace {
     return editing != null && editing.isAttachedToWindow() && editing.hasFocus();
   }
 
-  void quick() {
-    List<JSONObject> spaces = rows(a.state, "workspaces");
-    if (spaces.isEmpty()) return;
+  boolean searching;
+
+  String defaultWorkspace() {
     String current = a.project != null ? a.project : a.state.optString("scratchId");
-    String id = current.isEmpty() ? spaces.get(0).optString("id") : current;
-    LinearLayout v = a.row();
-    a.pad(v, 12, 5);
-    EditText field = a.editor("发给 Index · " + a.name(id));
+    List<JSONObject> spaces = rows(a.state, "workspaces");
+    return current.isEmpty() && !spaces.isEmpty() ? spaces.get(0).optString("id") : current;
+  }
+
+  void quick() {
+    String id = defaultWorkspace();
+    if (id.isEmpty()) return;
+    EditText field = a.editor("给 Index 发消息…");
     editing = field;
     field.setText(drafts.getOrDefault(id, ""));
-    field.addTextChangedListener(
-        new android.text.TextWatcher() {
-          public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-
-          public void onTextChanged(CharSequence s, int start, int before, int count) {
-            drafts.put(id, s.toString());
-          }
-
-          public void afterTextChanged(android.text.Editable e) {}
-        });
-    v.addView(
-        a.button(
-            "选项",
-            BG,
-            BLUE,
-            () -> {
-              runtime = "index";
-              permission = null;
-              a.chat(id, "", "新建会话");
-              a.input.setText(field.getText());
-              c.chatOptions();
-            }));
-    a.grow(v, field);
-    v.addView(
-        a.button(
-            "发送",
-            BLUE,
-            WHITE,
-            () -> {
-              String text = field.getText().toString().trim();
-              if (text.isEmpty()) return;
-              a.write(
-                  "task.send",
-                  obj("workspaceId", id, "runtimeKind", "index", "text", text),
-                  r -> {
-                    drafts.remove(id);
-                    if (!r.optString("sessionId").isEmpty())
-                      a.chat(id, r.optString("sessionId"), text);
-                  });
-            }));
-    a.fill(a.bottom, v);
+    a.pc.watch(field, s -> drafts.put(id, s));
+    a.pc.composer(
+        field,
+        () -> {
+          runtime = "index";
+          permission = null;
+          a.chat(id, "", "新建会话");
+          a.input.setText(field.getText());
+          c.chatOptions();
+        },
+        () -> {
+          String text = field.getText().toString().trim();
+          if (text.isEmpty()) return;
+          a.write(
+              "task.send",
+              obj("workspaceId", id, "runtimeKind", "index", "text", text),
+              r -> {
+                String sid = r.optString("sessionId");
+                if (sid.isEmpty()) return;
+                drafts.remove(id);
+                a.chat(id, sid, text);
+              });
+        },
+        null);
   }
 
   void reset() {
+    searching = false;
     editing = null;
     drafts.clear();
     runtime = permission = openBot = null;
@@ -105,30 +93,53 @@ final class Workspace {
   }
 
   void projects() {
-    LinearLayout actions = a.row();
-    a.grow(actions, a.button("搜索项目", TINT, BLUE, () -> search(true)));
-    if (a.full()) a.grow(actions, a.button("新建项目", BLUE, WHITE, () -> c.dirs(null)));
-    a.fill(a.body, actions);
-    a.gap(a.body, 14);
-    for (JSONObject w : rows(a.state, "workspaces")) {
-      String id = w.optString("id");
-      LinearLayout card = a.card(a.body), head = a.row();
-      a.grow(head, a.text(w.optString("name"), 18, INK, true));
-      head.addView(a.button("更多", TINT, BLUE, () -> c.projectMenu(id)));
-      a.fill(card, head);
-      a.label(card, a.tasks(id).size() + " 个会话 · " + w.optString("dir"));
-      a.action(card, WHITE, () -> openProject(id));
-      a.pad(card, 16, 14);
-      card.setOnLongClickListener(
+    LinearLayout box = a.column();
+    if (searching) a.pc.search("搜索项目", q -> projectRows(box, q.trim().toLowerCase(Locale.ROOT)));
+    a.fill(a.body, box);
+    projectRows(box, "");
+  }
+
+  void projectRows(LinearLayout box, String query) {
+    box.removeAllViews();
+    List<JSONObject> spaces = rows(a.state, "workspaces");
+    String scratch = a.state.optString("scratchId");
+    spaces.sort(
+        Comparator.comparing((JSONObject w) -> !scratch.equals(w.optString("id")))
+            .thenComparing(w -> w.optString("name"), java.text.Collator.getInstance(Locale.CHINA)));
+    for (JSONObject w : spaces) {
+      String id = w.optString("id"), name = a.name(id);
+      if (!(name + " " + w.optString("dir")).toLowerCase(Locale.ROOT).contains(query)) continue;
+      List<JSONObject> chats = list(id);
+      String detail = chats.size() + " 个会话";
+      if (!chats.isEmpty()) detail += " · " + a.pc.time(chats.get(0).optString("ts"));
+      int count = 0;
+      for (JSONObject t : chats) if (needs(t.optString("id"))) count++;
+      if (box.getChildCount() > 0) a.pc.rule(box, 59);
+      LinearLayout row =
+          a.pc.listRow(
+              box,
+              a.pc.project(id, null),
+              name,
+              detail,
+              "",
+              count > 0 ? count + " 待处理" : "",
+              false,
+              () -> openProject(id));
+      a.pc.gap(row, 4);
+      row.addView(a.pc.icon(R.drawable.ic_chevron, 14, a.subtle));
+      row.addView(
+          a.pc.control(R.drawable.ic_more, "项目操作 · " + name, a.BLUE, () -> c.projectMenu(id)));
+      row.setOnLongClickListener(
           v -> {
             c.projectMenu(id);
             return true;
           });
     }
-    if (rows(a.state, "workspaces").isEmpty()) a.label(a.body, "还没有项目");
+    if (box.getChildCount() == 0) a.label(box, query.isEmpty() ? "还没有项目" : "没有匹配的项目");
   }
 
   void openProject(String id) {
+    searching = false;
     a.tab = 1;
     a.project = id;
     a.session = null;
@@ -150,6 +161,10 @@ final class Workspace {
                 t.optString("id"),
                 "w",
                 id,
+                "agent",
+                t.optJSONObject("terminal") != null
+                    ? t.optJSONObject("terminal").optString("program", "shell")
+                    : Design.key(kind),
                 "kind",
                 kind,
                 "title",
@@ -182,29 +197,16 @@ final class Workspace {
     a.chat(t.optString("w"), t.optString("id"), t.optString("title"));
   }
 
-  void search(boolean projects) {
-    c.ask(
-        projects ? "搜索项目" : "搜索会话",
-        projects ? "名称或路径" : "标题、项目或执行者",
-        "",
-        q -> {
-          String filter = q.toLowerCase(Locale.ROOT);
-          if (projects) {
-            List<String> names = new ArrayList<>(), ids = new ArrayList<>();
-            for (JSONObject w : rows(a.state, "workspaces")) {
-              String s = w.optString("name") + " · " + w.optString("dir");
-              if (s.toLowerCase(Locale.ROOT).contains(filter)) {
-                names.add(s);
-                ids.add(w.optString("id"));
-              }
-            }
-            c.select("匹配的项目", names, i -> openProject(ids.get(i)));
-          } else {
-            List<JSONObject> ts = list(a.project);
-            ts.removeIf(t -> !title(t).toLowerCase(Locale.ROOT).contains(filter));
-            choose("匹配的会话", ts);
-          }
-        });
+  void filter(LinearLayout box, String query) {
+    String q = query.toLowerCase(Locale.ROOT).trim();
+    List<JSONObject> ts = list(a.project);
+    ts.removeIf(
+        t ->
+            !(title(t) + " " + a.pc.agentName(t.optString("agent")))
+                .toLowerCase(Locale.ROOT)
+                .contains(q));
+    box.removeAllViews();
+    results(box, ts);
   }
 
   int pending() {
@@ -231,139 +233,199 @@ final class Workspace {
   }
 
   void messages() {
-    LinearLayout bar = a.row();
-    a.grow(bar, a.button("搜索", TINT, BLUE, () -> search(false)));
-    if (a.project != null) a.grow(bar, a.button("项目概览", TINT, BLUE, () -> overview(a.project)));
-    if (a.full()) a.grow(bar, a.button("新建会话", BLUE, WHITE, a::newChat));
-    a.fill(a.body, bar);
-    a.gap(a.body, 10);
-    if (a.project != null) c.option(a.body, "项目操作", () -> c.projectMenu(a.project));
     List<JSONObject> ts = list(a.project);
-    if (a.project == null) {
-      if (pending() > 0)
-        c.option(
-            a.body,
-            pending() + " 件事需要你处理 ›",
-            () -> {
-              group = 0;
-              a.switchTab(2);
-            });
-      LinearLayout tabs = a.row();
-      a.grow(
-          tabs,
-          a.button(
-              "按助手",
-              recent ? BG : WHITE,
-              recent ? MUTED : BLUE,
+    if (a.project != null) {
+      projectHeader(ts);
+      LinearLayout box = a.column();
+      a.fill(a.body, box);
+      results(box, ts);
+      return;
+    }
+    if (searching) {
+      LinearLayout box = a.column();
+      a.pc.search("搜索会话、项目或助手", q -> filter(box, q));
+      a.fill(a.body, box);
+      results(box, ts);
+      return;
+    }
+    if (pending() > 0) a.pc.waiting(pending());
+    a.pc.segment(
+        a.body,
+        new String[] {"按助手", "最近会话"},
+        recent ? 1 : 0,
+        i -> {
+          recent = i == 1;
+          a.home(true);
+        });
+    if (recent) {
+      LinearLayout box = a.column();
+      a.fill(a.body, box);
+      results(box, ts);
+      return;
+    }
+    a.gap(a.body, 10);
+    Map<String, String> agents = new LinkedHashMap<>();
+    agents.put("index", "index");
+    for (JSONObject r : rows(a.state, "availableRuntimes")) {
+      String kind = r.optString("kind");
+      if (r.optBoolean("ready") && !kind.equals("terminal"))
+        agents.putIfAbsent(Design.key(kind), kind);
+    }
+    for (JSONObject t : ts) agents.putIfAbsent(t.optString("agent"), t.optString("kind"));
+    int n = 0;
+    for (String key : agents.keySet()) {
+      if (n++ > 0) a.pc.rule(a.body, 62);
+      List<JSONObject> chats = new ArrayList<>();
+      int wait = 0;
+      for (JSONObject t : ts)
+        if (key.equals(t.optString("agent"))) {
+          chats.add(t);
+          if (needs(t.optString("id"))) wait++;
+        }
+      JSONObject latest = chats.isEmpty() ? null : chats.get(0);
+      String name = a.pc.agentName(key);
+      LinearLayout row =
+          a.pc.listRow(
+              a.body,
+              a.pc.avatar(key, 50),
+              name,
+              latest == null
+                  ? "开始新会话"
+                  : a.name(latest.optString("w")) + " · " + latest.optString("title"),
+              latest == null ? "" : a.pc.time(latest.optString("ts")),
+              wait > 0 ? wait + " 待处理" : "",
+              latest != null && a.running(latest.optString("id")),
               () -> {
-                recent = false;
-                a.home(true);
-              }));
-      a.grow(
-          tabs,
-          a.button(
-              "最近会话",
-              recent ? WHITE : BG,
-              recent ? BLUE : MUTED,
-              () -> {
-                recent = true;
-                a.home(true);
-              }));
-      a.fill(a.body, tabs);
-      a.gap(a.body, 10);
-      if (!recent) {
-        Map<String, String> agents = new LinkedHashMap<>();
-        for (JSONObject r : rows(a.state, "availableRuntimes"))
-          if (r.optBoolean("ready")) agents.put(r.optString("kind"), r.optString("title"));
-        for (JSONObject t : ts) agents.putIfAbsent(t.optString("kind"), t.optString("kind"));
-        for (String kind : agents.keySet()) {
-          List<JSONObject> chats = new ArrayList<>();
-          for (JSONObject t : ts) if (kind.equals(t.optString("kind"))) chats.add(t);
-          String name = kind.equals("terminal") ? "终端会话" : agents.get(kind);
-          int wait = 0, active = 0;
-          for (JSONObject t : chats) {
-            if (needs(t.optString("id"))) wait++;
-            else if (a.running(t.optString("id"))) active++;
-          }
-          LinearLayout card = a.card(a.body), h = a.row();
-          a.grow(
-              h,
-              a.text(
-                  name
-                      + (wait > 0
-                          ? " · " + wait + " 待处理"
-                          : active > 0 ? " · " + active + " 进行中" : ""),
-                  17,
-                  INK,
-                  true));
-          if (!chats.isEmpty())
-            h.addView(a.button("全部 " + chats.size(), TINT, BLUE, () -> choose(name, chats)));
-          a.fill(card, h);
-          a.label(card, chats.isEmpty() ? "开始新会话" : title(chats.get(0)));
-          a.action(
-              card,
-              WHITE,
-              () -> {
-                if (!chats.isEmpty()) {
-                  open(chats.get(0));
+                if (latest != null) {
+                  open(latest);
                   return;
                 }
                 if (!a.full()) return;
-                runtime = kind;
+                runtime = agents.get(key);
                 permission = null;
-                pickWorkspace();
+                String id = defaultWorkspace();
+                if (!id.isEmpty()) a.chat(id, "", "新建会话");
+                else a.toast("请先创建项目");
               });
-          a.pad(card, 16, 12);
-          card.setOnLongClickListener(
-              v -> {
-                choose(name, chats);
+      if (!chats.isEmpty())
+        row.setOnLongClickListener(
+            v -> {
+              if (!a.full() || "terminal".equals(agents.get(key))) {
+                choose(name + " 的会话", chats);
                 return true;
-              });
-        }
-        for (JSONObject bot : rows(a.state, "bots"))
-          a.item(
-              bot.optString("name"),
-              "Bot · " + bot.optString("signature", bot.optString("status")),
-              bot.optInt("busy") > 0,
-              () -> bot(bot));
-        if (agents.isEmpty() && ts.isEmpty()) a.label(a.body, "暂无可用执行者");
-        return;
-      }
+              }
+              c.select(
+                  name,
+                  Arrays.asList("新会话", "全部会话"),
+                  i -> {
+                    if (i == 1) choose(name + " 的会话", chats);
+                    else {
+                      String wid = defaultWorkspace();
+                      if (!wid.isEmpty()) {
+                        runtime = agents.get(key);
+                        permission = null;
+                        a.chat(wid, "", "新建会话");
+                      }
+                    }
+                  });
+              return true;
+            });
     }
-    if (ts.isEmpty()) a.label(a.body, "还没有会话");
-    for (JSONObject t : ts.subList(0, Math.min(a.limit, ts.size()))) item(t);
+    List<JSONObject> bots = rows(a.state, "bots");
+    if (!bots.isEmpty()) a.pc.section(a.body, "助手  " + bots.size());
+    for (JSONObject bot : bots) {
+      String name = bot.optString("name");
+      a.pc.listRow(
+          a.body,
+          a.pc.avatar(name, 46),
+          name,
+          bot.optString("signature", bot.optString("status")),
+          "",
+          "",
+          bot.optInt("busy") > 0,
+          () -> bot(bot));
+      a.pc.rule(a.body, 58);
+    }
+  }
+
+  void projectHeader(List<JSONObject> ts) {
+    String id = a.project;
+    Design pc = a.pc;
+    LinearLayout hero = a.column();
+    hero.setGravity(Gravity.CENTER);
+    a.gap(hero, 4);
+    View icon = pc.project(id, null);
+    icon.setScaleX(1.4f);
+    icon.setScaleY(1.4f);
+    a.gap(hero, 14);
+    hero.addView(icon);
+    a.gap(hero, 18);
+    hero.addView(pc.center(a.name(id), 20, a.INK, true));
+    for (JSONObject w : rows(a.state, "workspaces"))
+      if (id.equals(w.optString("id"))) {
+        TextView path = pc.center(w.optString("dir"), 13, a.subtle, false);
+        path.setTypeface(android.graphics.Typeface.MONOSPACE);
+        path.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        a.gap(hero, 7);
+        a.fill(hero, path);
+      }
+    a.fill(a.body, hero);
+    a.gap(a.body, 12);
+    LinearLayout box = a.column();
+    a.action(box, a.well, () -> overview(id));
+    a.pad(box, 14, 14);
+    LinearLayout heading = a.row();
+    heading.addView(pc.icon(R.drawable.ic_mode, 20, a.MUTED));
+    pc.gap(heading, 8);
+    a.grow(heading, pc.line("项目概览", 15, a.INK, true));
+    heading.addView(pc.line("近 7 天", 13, a.MUTED, false));
+    heading.addView(pc.icon(R.drawable.ic_expand, 16, a.MUTED));
+    a.fill(box, heading);
+    int wait = 0, live = 0;
+    for (JSONObject t : ts)
+      if (needs(t.optString("id"))) wait++;
+      else if (a.running(t.optString("id"))) live++;
+    pc.stats(
+        box,
+        new int[] {wait, live, ts.size() - wait - live},
+        new int[] {a.waitColor, a.BLUE, a.subtle},
+        new String[] {"待处理", "进行中", "未运行"});
+    a.fill(a.body, box);
+  }
+
+  void results(LinearLayout box, List<JSONObject> ts) {
+    a.pc.section(box, "会话  " + ts.size());
+    for (JSONObject t : ts.subList(0, Math.min(a.limit, ts.size()))) item(box, t);
     if (ts.size() > a.limit)
       c.option(
-          a.body,
+          box,
           "查看更多",
           () -> {
             a.limit += 50;
-            a.home(false);
+            box.removeAllViews();
+            results(box, ts);
           });
   }
 
-  void pickWorkspace() {
-    List<String> labels = new ArrayList<>(), ids = new ArrayList<>();
-    for (JSONObject w : rows(a.state, "workspaces")) {
-      labels.add(w.optString("name"));
-      ids.add(w.optString("id"));
+  void item(LinearLayout box, JSONObject t) {
+    String id = t.optString("id"), wid = t.optString("w"), key = t.optString("agent");
+    String badge = "";
+    if (needs(id)) {
+      badge = "待回答";
+      for (JSONObject p : rows(a.state, "pendingApprovals"))
+        if (p.optJSONObject("request") != null
+            && id.equals(p.optJSONObject("request").optString("sessionId"))) badge = "待确认";
     }
-    c.select("选择项目", labels, i -> a.chat(ids.get(i), "", "新建会话"));
-  }
-
-  void item(JSONObject t) {
-    String date = t.optString("ts");
-    a.item(
+    a.pc.listRow(
+        box,
+        a.pc.project(wid, key),
         t.optString("title"),
-        status(t)
-            + " · "
-            + a.name(t.optString("w"))
-            + " · "
-            + t.optString("kind")
-            + " · "
-            + date.substring(0, Math.min(date.length(), 10)),
-        !status(t).equals("已结束"),
+        a.pc.agentName(key) + (a.project == null ? " · " + a.name(wid) : ""),
+        a.pc.time(t.optString("ts")),
+        badge,
+        a.running(id),
         () -> open(t));
+    a.pc.rule(box, 60);
   }
 
   void overview(String wid) {
@@ -399,25 +461,48 @@ final class Workspace {
   }
 
   void todo(int n) {
-    LinearLayout tabs = a.row();
-    String[] names = {"待处理", "进行中", "已结束"};
-    for (int i = 0; i < 3; i++) {
-      int j = i;
-      a.grow(
-          tabs,
-          a.button(
-              names[i],
-              i == group ? TINT : WHITE,
-              i == group ? BLUE : MUTED,
-              () -> {
-                group = j;
-                a.home(true);
-              }));
+    String[] names = {"待处理", "进行中", "已结束", "通知"};
+    int active = 0;
+    for (JSONObject t : list(null)) if (a.running(t.optString("id"))) active++;
+    for (JSONObject p : rows(a.state, "panelTasks"))
+      if (!waiting(p) && p.optString("state").matches("running|planning|queued")) active++;
+    a.pc.segment(
+        a.body,
+        new String[] {
+          "待处理" + (n > 0 ? " " + n : ""), "进行中" + (active > 0 ? " " + active : ""), "已结束", "通知"
+        },
+        group,
+        i -> {
+          group = i;
+          a.home(true);
+        });
+    if (group == 3) {
+      List<JSONObject> alerts = rows(a.state, "taskAlerts");
+      if (alerts.isEmpty()) a.label(a.body, "暂无通知");
+      for (JSONObject r : alerts) {
+        String when = a.pc.time(Instant.ofEpochMilli(r.optLong("at")).toString());
+        a.pc.listRow(
+            a.body,
+            a.pc.icon(R.drawable.ic_clock, 22, a.subtle),
+            r.optString("message"),
+            when,
+            "",
+            "",
+            false,
+            () -> {
+              group = 0;
+              a.home(true);
+            });
+        a.pc.rule(a.body, 34);
+      }
+      return;
     }
-    a.fill(a.body, tabs);
-    a.gap(a.body, 12);
     if (group == 0) {
-      if (n == 0) a.label(a.body, "没有待处理的事项");
+      if (n == 0) {
+        a.gap(a.body, 65);
+        a.fill(a.body, a.pc.center("没有等你的事", 19, a.INK, true));
+        a.label(a.body, "审批、Index 交来的问题和等你按键的终端会出现在这里。");
+      }
       a.requests(a.body);
     }
     for (JSONObject p : rows(a.state, "panelTasks")) {
@@ -430,7 +515,7 @@ final class Workspace {
                   : 1;
       if (g != group) continue;
       LinearLayout box = a.card(a.body);
-      a.fill(box, a.text(p.optString("title"), 17, INK, true));
+      a.fill(box, a.text(p.optString("title"), 17, a.INK, true));
       a.label(box, state + " · " + p.optString("detail"));
       for (JSONObject r : rows(p, "attempts"))
         a.label(
@@ -465,11 +550,10 @@ final class Workspace {
           "查看改动",
           () -> c.diff(obj("plugin", p.optString("plugin"), "panelId", p.optString("id"))));
     }
-    if (group == 1) c.option(a.body, "运行中的执行者", c::runtimes);
     String last = "";
     int count = 0;
     for (JSONObject t : list(null)) {
-      if (!names[group].equals(status(t))) continue;
+      if (group == 1 ? !a.running(t.optString("id")) : !names[group].equals(status(t))) continue;
       if (group == 0 && !t.optString("kind").equals("terminal")) continue;
       if (group == 2) {
         String day = "更早";
@@ -496,11 +580,9 @@ final class Workspace {
             });
         break;
       }
-      item(t);
+      item(a.body, t);
     }
-    if (group == 2)
-      for (JSONObject alert : rows(a.state, "taskAlerts"))
-        a.label(a.body, alert.optString("message"));
+    if (group == 1) c.runtimeRows(a.body, "运行时");
   }
 
   void bot(JSONObject bot) {
@@ -535,7 +617,7 @@ final class Workspace {
                 });
           });
     }
-    AlertDialog dialog = c.sheet(bot.optString("name"), v);
+    Dialog dialog = c.sheet(bot.optString("name"), v);
     dialog.setOnDismissListener(
         d -> {
           c.dialogs.remove(dialog);
@@ -561,7 +643,7 @@ final class Workspace {
                 a.text(
                     m.optString("text", card == null ? "" : card.optString("title")),
                     16,
-                    INK,
+                    a.INK,
                     false));
             if (card != null) {
               a.label(box, card.optString("body"));
@@ -619,10 +701,10 @@ final class Workspace {
   }
 
   void live(LinearLayout v) {
-    stream = a.text(partial, 16, INK, false);
+    stream = a.text(partial, 16, a.INK, false);
     if (partial.isEmpty()) stream.setVisibility(View.GONE);
     a.fill(v, stream);
-    if (a.running(a.session)) a.label(v, "正在执行…");
+    if (a.running(a.session) && !needs(a.session)) a.label(v, "正在执行…");
   }
 
   void stats(LinearLayout v, List<JSONObject> all) {
@@ -636,9 +718,10 @@ final class Workspace {
     for (JSONObject e : steps)
       if (e.optBoolean("isError")) errors++;
       else if (!e.optBoolean("done")) pending++;
-    c.option(
-        v,
-        "本轮 " + steps.size() + " 步 · " + pending + " 未完成 · " + errors + " 出错",
+    LinearLayout summary = a.column();
+    a.action(
+        summary,
+        android.graphics.Color.TRANSPARENT,
         () -> {
           LinearLayout box = a.column();
           for (JSONObject e : steps)
@@ -651,5 +734,14 @@ final class Workspace {
                     + e.optString("agentStatus"));
           c.sheet("执行步骤", box);
         });
+    a.gap(v, 10);
+    a.fill(summary, a.pc.line("本轮执行 · " + steps.size() + " 步", 13, a.INK, true));
+    a.pc.stats(
+        summary,
+        new int[] {steps.size() - errors - pending, pending, errors},
+        new int[] {a.GREEN, a.BLUE, a.RED},
+        new String[] {"成功", "进行中", "出错"});
+    a.fill(v, summary);
+    a.gap(v, 16);
   }
 }

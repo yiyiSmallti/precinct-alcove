@@ -19,15 +19,49 @@ import java.util.function.Consumer;
 import org.json.*;
 
 public final class MainActivity extends Activity {
-  static final int INK = 0xff182639,
-      MUTED = 0xff596b81,
-      BLUE = 0xff205ac3,
-      TINT = 0xffe5efff,
-      BG = 0xfff5f7fa,
-      GREEN = 0xff13735b,
-      RED = 0xffad342d,
-      WHITE = Color.WHITE;
-  private static final String[] TABS = {"消息", "项目", "待办", "设备"};
+  int INK,
+      MUTED,
+      BLUE,
+      TINT,
+      BG,
+      GREEN,
+      RED,
+      WHITE,
+      well,
+      line,
+      subtle,
+      waitColor,
+      raised,
+      positive,
+      negative,
+      onAccent;
+  boolean dark;
+  final Design pc = new Design(this);
+  static final String[] TABS = {"消息", "项目", "待办"};
+
+  void palette() {
+    dark =
+        (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    INK = dark ? 0xffe3e9ec : 0xff172027;
+    MUTED = dark ? 0xffa6b1b8 : 0xff4d5961;
+    subtle = dark ? 0xff7d8991 : 0xff69747b;
+    BG = dark ? 0xff0e1215 : 0xffecefef;
+    WHITE = dark ? 0xff161b1f : 0xfffcfdfd;
+    well = dark ? 0xff1c2227 : 0xfff2f5f5;
+    line = dark ? 0xff272f35 : 0xffdfe4e5;
+    raised = dark ? 0xff20272c : 0xffffffff;
+    BLUE = dark ? 0xff7aaee4 : 0xff1d5c99;
+    onAccent = dark ? 0xff0b1722 : Color.WHITE;
+    GREEN = dark ? 0xff5cc08e : 0xff1e7a52;
+    RED = dark ? 0xffff8b80 : 0xffc2361f;
+    waitColor = dark ? 0xffe4af4c : 0xff9a5b00;
+    TINT = pc.tint(BLUE);
+    positive = pc.tint(GREEN);
+    negative = pc.tint(RED);
+  }
+
   final ExecutorService io = Executors.newSingleThreadExecutor();
   final Handler ui = new Handler(Looper.getMainLooper());
   private boolean scheduled;
@@ -75,9 +109,9 @@ public final class MainActivity extends Activity {
 
   void notifications(boolean on) {
     getSharedPreferences("options", 0).edit().putBoolean("notify", on).apply();
-    if (on) LinkService.start(this);
+    if (on && !demo()) LinkService.start(this);
     else LinkService.stop(this);
-    if (remote != null && tab == 3) home(false);
+    controls.updateNotifications();
   }
 
   void query(String method, JSONObject params, Consumer<JSONObject> callback) {
@@ -132,12 +166,15 @@ public final class MainActivity extends Activity {
   LinearLayout root, body, header, bottom;
   ScrollView scroll;
   EditText input, code;
-  private TextView send, stop;
+  Runnable updateSend;
+  LinearLayout composer;
+  ImageView jump;
   private AlertDialog dialog;
 
   @Override
   protected void onCreate(Bundle saved) {
     super.onCreate(saved);
+    palette();
     vault = new Vault(this);
     root = column();
     root.setBackgroundColor(BG);
@@ -155,6 +192,47 @@ public final class MainActivity extends Activity {
     }
     welcome("");
     if (desktop != null) connect(null);
+  }
+
+  @Override
+  public void onConfigurationChanged(android.content.res.Configuration cfg) {
+    super.onConfigurationChanged(cfg);
+    boolean old = dark;
+    palette();
+    if (old == dark) return;
+    getTheme().applyStyle(R.style.AppTheme, true);
+    if (Build.VERSION.SDK_INT >= 30) {
+      int light =
+          WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+              | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+      getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : light, light);
+    } else
+      getWindow()
+          .getDecorView()
+          .setSystemUiVisibility(
+              dark
+                  ? 0
+                  : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                      | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    getWindow().setNavigationBarColor(BG);
+    getWindow().setStatusBarColor(BG);
+    if (connecting) return;
+    controls.close();
+    mirror.close();
+    if (remote == null) {
+      String raw = code == null ? "" : code.getText().toString(),
+          name = deviceName == null ? phoneName() : deviceName.getText().toString();
+      welcome("");
+      code.setText(raw);
+      deviceName.setText(name);
+    } else if (session != null) {
+      String draft = input.getText().toString();
+      chat(project, session, chatTitle);
+      input.setText(draft);
+      input.setSelection(draft.length());
+      input.setEnabled(!writing);
+      updateSend.run();
+    } else home(true);
   }
 
   @Override
@@ -186,13 +264,15 @@ public final class MainActivity extends Activity {
     io.shutdownNow();
     ui.removeCallbacksAndMessages(null);
     LinkService.stop(this);
+    if (scanner != null) scanner.close();
+    reader.clear();
     super.onDestroy();
   }
 
   @Override
   public void onBackPressed() {
     if (connecting) disconnect("");
-    else if (session != null || project != null || tab != 0) back();
+    else if (session != null || project != null || tab != 0 || workspace.searching) back();
     else super.onBackPressed();
   }
 
@@ -253,6 +333,7 @@ public final class MainActivity extends Activity {
   TextView text(String s, int sp, int color, boolean bold) {
     TextView t = new TextView(this);
     t.setText(s);
+    t.setIncludeFontPadding(false);
     t.setTextColor(color);
     t.setTextSize(sp);
     if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -269,10 +350,10 @@ public final class MainActivity extends Activity {
   }
 
   TextView button(String s, int bg, int fg, Runnable r) {
-    TextView t = text(s, 15, fg, true);
+    TextView t = text(s, 15, bg == BLUE && fg == WHITE ? onAccent : fg, true);
     action(t, bg, r);
     t.setGravity(Gravity.CENTER);
-    t.setMinHeight(dp(48));
+    t.setMinHeight(dp(44));
     pad(t, 13, 9);
     t.setAccessibilityDelegate(
         new View.AccessibilityDelegate() {
@@ -288,12 +369,12 @@ public final class MainActivity extends Activity {
 
   EditText editor(String hint) {
     EditText e = new EditText(this);
-    e.setBackground(shape(WHITE, 14));
+    e.setBackground(pc.surface(WHITE, 12));
     e.setHint(hint);
     e.setHintTextColor(MUTED);
     e.setTextColor(INK);
     e.setTextSize(16);
-    e.setMinHeight(dp(52));
+    e.setMinHeight(dp(44));
     e.setMaxLines(5);
     e.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -310,19 +391,48 @@ public final class MainActivity extends Activity {
     return msg == null || msg.isEmpty() ? "无法完成操作，请确认电脑在线后重试" : msg;
   }
 
+  CameraBox scanner;
+  EditText deviceName;
+  boolean scanning;
+
+  @Override
+  protected void onPause() {
+    if (scanner != null) scanner.pause();
+    super.onPause();
+  }
+
+  @Override
+  protected void onResume() {
+    super.onResume();
+    if (scanner != null
+        && scanning
+        && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+      scanner.resume();
+  }
+
   private void page() {
+    if (scanner != null) {
+      scanner.close();
+      scanner = null;
+    }
+    scanning = false;
+    deviceName = null;
+    reader.clear();
     getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
     root.removeAllViews();
     code = null;
+    root.setBackgroundColor(remote == null ? BG : WHITE);
+    if (demo()) pc.banner();
     header = row();
-    pad(header, 12, 6);
+    pad(header, 16, 7);
     fill(root, header);
     scroll = new ScrollView(this);
     body = column();
-    pad(body, 18, 12);
+    pad(body, 18, 6);
     scroll.addView(body, -1, -2);
     grow(root, scroll);
     bottom = column();
+    bottom.setClipChildren(false);
     fill(root, bottom);
   }
 
@@ -336,7 +446,7 @@ public final class MainActivity extends Activity {
 
   LinearLayout card(LinearLayout container) {
     LinearLayout v = column();
-    v.setBackground(shape(WHITE, 18));
+    v.setBackground(pc.surface(WHITE, 18));
     pad(v, 17, 16);
     fill(container, v);
     gap(container, 10);
@@ -351,16 +461,15 @@ public final class MainActivity extends Activity {
 
   private void welcome(String reason) {
     page();
-    gap(body, 38);
-    ImageView icon = new ImageView(this);
-    icon.setImageResource(R.drawable.alcove);
-    icon.setBackground(shape(WHITE, 18));
-    icon.setClipToOutline(true);
-    body.addView(icon, dp(68), dp(68));
-    gap(body, 18);
-    fill(body, text("AlcoveGO", 33, INK, true));
-    label(body, "用手机查看电脑上的任务，随时回复和审批。");
-    gap(body, 22);
+    header.setVisibility(View.GONE);
+    pad(body, 20, 14);
+    gap(body, 14);
+    body.addView(pc.avatar("index", 64));
+    gap(body, 14);
+    TextView heading = text("连接你的电脑", 29, INK, true);
+    heading.setTypeface(Typeface.SERIF, Typeface.BOLD);
+    fill(body, heading);
+    gap(body, 14);
     if (!reason.isEmpty()) {
       fill(body, text(reason, 15, RED, false));
       gap(body, 14);
@@ -384,31 +493,144 @@ public final class MainActivity extends Activity {
     }
     if (connecting) return;
     controls.computers(body);
-    LinearLayout info = card(body);
-    fill(info, text(desktop == null ? "连接电脑" : "配对其他电脑", 19, INK, true));
-    label(info, "让手机和电脑接入同一网络。在电脑上打开 Alcove，进入「设置 › 设备」，点击「生成配对码」。");
-    gap(info, 12);
-    fill(info, button("扫描二维码", BLUE, WHITE, this::scan));
-    gap(body, 5);
-    code = editor("或在这里粘贴配对码");
-    code.setMaxLines(3);
+    LinearLayout info = row(), copy = column();
+    info.setBackground(pc.surface(WHITE, 18));
+    pad(info, 14, 10);
+    ImageView mac = pc.icon(R.drawable.ic_desktop, 34, BLUE);
+    pad(mac, 7, 7);
+    mac.setBackground(shape(TINT, 9));
+    info.addView(mac);
+    pc.gap(info, 12);
+    fill(copy, text("1 · 在电脑上打开 Alcove", 15, INK, true));
+    gap(copy, 3);
+    fill(copy, text("设置 › 设备 › 生成配对码", 15, INK, false));
+    grow(info, copy);
+    fill(body, info);
+    gap(body, 12);
+    LinearLayout qr = row();
+    grow(qr, text("2 · 用手机扫描二维码", 15, INK, true));
+    qr.addView(
+        button(
+            "改用配对码",
+            Color.TRANSPARENT,
+            BLUE,
+            () -> {
+              code.requestFocus();
+              getSystemService(InputMethodManager.class).showSoftInput(code, 0);
+            }));
+    fill(body, qr);
+    gap(body, 12);
+    FrameLayout preview = new FrameLayout(this);
+    preview.setBackground(shape(0xff121a1f, 18));
+    preview.setClipToOutline(true);
+    boolean camera = getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY);
+    TextView hint = pc.center(camera ? "扫描二维码" : "没有可用的相机", 17, 0xffe3e9ec, true);
+    Drawable icon = getDrawable(R.drawable.ic_camera);
+    icon.setTint(0xffe3e9ec);
+    icon.setBounds(0, 0, dp(34), dp(34));
+    hint.setCompoundDrawables(null, icon, null, null);
+    hint.setCompoundDrawablePadding(dp(9));
+    scanner = new CameraBox(this, hint);
+    preview.addView(scanner, -1, -1);
+    preview.addView(hint, -1, -2);
+    ((FrameLayout.LayoutParams) hint.getLayoutParams()).gravity = Gravity.CENTER;
+    body.addView(preview, -1, dp(120));
+    if (camera) preview.setOnClickListener(v -> scan());
+    gap(body, 14);
+    LinearLayout or = row();
+    for (int i = 0; i < 2; i++) {
+      View lineView = new View(this);
+      lineView.setBackgroundColor(line);
+      or.addView(lineView, new LinearLayout.LayoutParams(0, 1, 1));
+      if (i == 0) {
+        TextView t = text("或者粘贴配对码", 13, subtle, false);
+        pad(t, 10, 0);
+        or.addView(t);
+      }
+    }
+    fill(body, or);
+    gap(body, 12);
+    code = editor("alcove-pair:v1:…");
+    code.setSingleLine();
+    code.setTextSize(13);
+    code.setTypeface(Typeface.MONOSPACE);
     code.setInputType(
         InputType.TYPE_CLASS_TEXT
             | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
     code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-    fill(body, code);
-    gap(body, 10);
-    fill(body, button("使用配对码连接", TINT, BLUE, () -> connect(code.getText().toString())));
-    gap(body, 16);
-    label(body, "连接采用端到端加密。配对时，请核对两端的安全码。");
-    controls.option(body, "本机演示 · 不连接电脑", () -> connect(Demo.CODE));
+    code.setOnFocusChangeListener(
+        (v, focus) -> {
+          if (focus && scanner != null && scanning) {
+            scanning = false;
+            scanner.pause();
+            hint.setText("扫描二维码");
+          }
+        });
+    LinearLayout paste = row();
+    grow(paste, code);
+    paste.addView(
+        button(
+            "粘贴",
+            Color.TRANSPARENT,
+            BLUE,
+            () -> {
+              android.content.ClipData clip =
+                  getSystemService(android.content.ClipboardManager.class).getPrimaryClip();
+              if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getText() != null) {
+                code.requestFocus();
+                code.setText(clip.getItemAt(0).getText().toString().trim());
+              } else toast("剪贴板中没有配对码");
+            }));
+    fill(body, paste);
+    gap(body, 9);
+    label(body, "手机名字");
+    deviceName = editor("我的手机");
+    deviceName.setSingleLine();
+    deviceName.setText(phoneName());
+    Drawable device = getDrawable(R.drawable.ic_phone);
+    device.setTint(subtle);
+    deviceName.setCompoundDrawablesWithIntrinsicBounds(device, null, null, null);
+    deviceName.setCompoundDrawablePadding(dp(9));
+    fill(body, deviceName);
+    gap(body, 6);
+    fill(body, button("本机演示 · 不连接电脑", Color.TRANSPARENT, BLUE, () -> connect(Demo.CODE)));
+    pad(bottom, 20, 10);
+    TextView submit = button("使用配对码连接", BLUE, WHITE, () -> pair(code.getText().toString().trim()));
+    submit.setEnabled(false);
+    submit.setAlpha(.36f);
+    submit.setMinHeight(dp(50));
+    fill(bottom, submit);
+    pc.watch(
+        code,
+        s -> {
+          boolean ready = !s.trim().isEmpty();
+          submit.setEnabled(ready);
+          submit.setAlpha(ready ? 1 : .36f);
+        });
+  }
+
+  void pair(String raw) {
+    if (deviceName != null) {
+      String name = deviceName.getText().toString().trim();
+      if (!name.isEmpty())
+        getSharedPreferences("options", 0).edit().putString("name", name).apply();
+    }
+    connect(raw);
   }
 
   private void scan() {
     if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
       requestPermissions(new String[] {Manifest.permission.CAMERA}, 1);
-    else startActivityForResult(new Intent(this, ScanActivity.class), 1);
+    else if (scanner != null) {
+      code.clearFocus();
+      getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
+      scanning = true;
+      View box = (View) scanner.getParent();
+      box.getLayoutParams().height = Math.max(dp(160), box.getWidth() * 5 / 6);
+      box.requestLayout();
+      scanner.resume();
+    }
   }
 
   @Override
@@ -421,13 +643,7 @@ public final class MainActivity extends Activity {
     else toast("相机权限未开启，仍可粘贴配对码");
   }
 
-  @Override
-  protected void onActivityResult(int req, int result, Intent data) {
-    super.onActivityResult(req, result, data);
-    if (req == 1 && result == RESULT_OK && data != null) connect(data.getStringExtra("code"));
-  }
-
-  private void forget() {
+  void forget() {
     new AlertDialog.Builder(this)
         .setTitle("忘记这台电脑？")
         .setMessage("将删除手机上的配对记录。要撤销授权，请同时在电脑的设备列表中移除本机。")
@@ -472,7 +688,9 @@ public final class MainActivity extends Activity {
     lastTranscript = "";
     input = code = null;
     historyView = waiting = null;
-    send = stop = null;
+    updateSend = null;
+    composer = null;
+    jump = null;
     loading = dirty = writing = connecting = false;
     welcome(reason);
   }
@@ -528,19 +746,24 @@ public final class MainActivity extends Activity {
                         accepted(r, identity);
                         return;
                       }
-                      dialog =
-                          new AlertDialog.Builder(this)
-                              .setTitle("核对安全码")
-                              .setMessage(
-                                  r.desktop.optString("name")
-                                      + "\n\n"
-                                      + r.safety
-                                      + "\n\n请在电脑的设备列表核对这部手机的安全码。两端一致才可以继续。")
-                              .setCancelable(false)
-                              .setPositiveButton("一致，继续", (d, w) -> accepted(r, identity))
-                              .setNegativeButton(
-                                  "不一致，断开", (d, w) -> disconnect("已断开，请在电脑的设备列表移除本次配对。"))
-                              .show();
+                      page();
+                      root.setBackgroundColor(BG);
+                      gap(body, 38);
+                      body.addView(pc.avatar("index", 64));
+                      gap(body, 16);
+                      fill(body, text("核对安全码", 28, INK, true));
+                      gap(body, 12);
+                      label(body, "在电脑「设置 › 设备」中找到这部手机，确认两端显示的安全码完全一致。");
+                      LinearLayout card = card(body);
+                      label(card, r.desktop.optString("name"));
+                      TextView safety = text(r.safety, 22, INK, true);
+                      safety.setTypeface(Typeface.MONOSPACE);
+                      fill(card, safety);
+                      pad(bottom, 20, 10);
+                      fill(bottom, button("一致，开始使用", BLUE, WHITE, () -> accepted(r, identity)));
+                      fill(
+                          bottom,
+                          button("不一致，取消配对", BG, RED, () -> disconnect("已断开，请在电脑的设备列表移除本次配对。")));
                     });
               } catch (Exception e) {
                 ui.post(
@@ -644,8 +867,8 @@ public final class MainActivity extends Activity {
     if (writing || remote == null || !full()) return;
     writing = true;
     if (session != null) {
-      send.setText("处理中");
       input.setEnabled(false);
+      updateSend.run();
     }
     Remote r = remote;
     io.execute(
@@ -690,8 +913,8 @@ public final class MainActivity extends Activity {
   private void finishWrite() {
     writing = false;
     if (session != null) {
-      send.setText("发送");
       input.setEnabled(true);
+      updateSend.run();
     }
   }
 
@@ -718,6 +941,7 @@ public final class MainActivity extends Activity {
   }
 
   String name(String wid) {
+    if (!wid.isEmpty() && wid.equals(state.optString("scratchId"))) return "默认文件夹";
     for (JSONObject w : rows(state, "workspaces"))
       if (wid.equals(w.optString("id"))) return w.optString("name");
     return "默认文件夹";
@@ -727,9 +951,14 @@ public final class MainActivity extends Activity {
     return rows(state.optJSONObject("tasks"), wid);
   }
 
-  private void back() {
+  void back() {
     if (writing) {
       toast("请等待操作完成");
+      return;
+    }
+    if (workspace.searching && session == null && project == null) {
+      workspace.searching = false;
+      home(true);
       return;
     }
     if (session != null) {
@@ -744,6 +973,7 @@ public final class MainActivity extends Activity {
 
   void switchTab(int i) {
     if (writing) return;
+    workspace.searching = false;
     tab = i;
     project = session = null;
     limit = 50;
@@ -752,71 +982,64 @@ public final class MainActivity extends Activity {
 
   void home(boolean reset) {
     int y = reset ? 0 : scroll.getScrollY();
-    if (!reset && workspace.typing()) return;
+    if (!reset && (workspace.typing() || workspace.searching)) return;
     lastTranscript = "";
     input = code = null;
     historyView = waiting = null;
-    send = stop = null;
+    updateSend = null;
+    composer = null;
+    jump = null;
     page();
-    if (project != null) header.addView(button("返回", BG, BLUE, this::back));
-    title(project == null ? TABS[tab] : name(project));
-    header.addView(button("刷新", BG, BLUE, () -> refresh(true)));
     int pending = workspace.pending();
-    if (!full()) label(body, "当前连接只有查看权限");
-    if (tab == 3 && demo()) {
-      label(body, "演示电脑 · 仅使用本机示例数据");
-      controls.option(body, "模型与设置", controls::settings);
-      controls.option(body, "退出演示", () -> disconnect(""));
-    } else if (tab == 3) {
-      LinearLayout v = card(body);
-      fill(v, text(desktop.optString("name"), 20, INK, true));
-      label(v, controls.transport() + "  ·  端到端加密");
-      gap(v, 16);
-      label(v, "安全码");
-      fill(v, text(remote.safety, 17, INK, true));
-      controls.device();
-      fill(body, button("断开连接", WHITE, BLUE, () -> disconnect("")));
-      gap(body, 10);
-      fill(body, button("忘记这台电脑", WHITE, RED, this::forget));
-    } else if (tab == 2) {
-      workspace.todo(pending);
-    } else if (tab == 1 && project == null) {
-      workspace.projects();
+    if (project != null) {
+      header.addView(pc.circle(R.drawable.ic_back, "返回", this::back));
+      grow(header, new Space(this));
+      header.addView(pc.circle(R.drawable.ic_more, "项目操作", () -> controls.projectMenu(project)));
     } else {
-      workspace.messages();
+      ImageView me = pc.circle(R.drawable.ic_person, "我", controls::me);
+      pad(me, 8, 8);
+      FrameLayout profile = new FrameLayout(this);
+      profile.addView(me, dp(44), dp(44));
+      View dot = new View(this);
+      dot.setBackground(shape(GREEN, 6));
+      FrameLayout.LayoutParams lp =
+          new FrameLayout.LayoutParams(dp(7), dp(7), Gravity.END | Gravity.BOTTOM);
+      lp.setMargins(0, 0, dp(5), dp(5));
+      dot.setTranslationZ(dp(3));
+      profile.addView(dot, lp);
+      header.addView(profile);
+      grow(header, new Space(this));
+      if (tab != 2) {
+        header.addView(
+            pc.control(
+                R.drawable.ic_search,
+                tab == 1 ? "搜索项目" : "搜索会话",
+                MUTED,
+                () -> {
+                  workspace.searching = !workspace.searching;
+                  home(true);
+                }));
+        if (full()) {
+          Runnable r = tab == 0 ? this::newChat : () -> controls.dirs(null);
+          TextView b = button(tab == 0 ? "新会话" : "新建项目", WHITE, BLUE, r);
+          pc.pill(b, r);
+          header.addView(b);
+        }
+      }
+      TextView title = pc.line(TABS[tab], 28, INK, true);
+      title.setTypeface(Typeface.DEFAULT_BOLD);
+      fill(body, title);
+      gap(body, 14);
     }
-    if (full() && (tab == 0 || tab == 1 && project != null)) workspace.quick();
-    LinearLayout nav = row();
-    nav.setBackgroundColor(WHITE);
-    pad(nav, 8, 8);
-    for (int i = 0; i < 4; i++) {
-      int index = i;
-      grow(
-          nav,
-          button(
-              TABS[i] + (i == 2 && pending > 0 ? " " + pending : ""),
-              tab == i ? TINT : WHITE,
-              tab == i ? BLUE : MUTED,
-              () -> switchTab(index)));
-    }
-    fill(bottom, nav);
+    if (!full()) label(body, "当前连接只有查看权限");
+    if (tab == 2) workspace.todo(pending);
+    else if (tab == 1 && project == null) workspace.projects();
+    else workspace.messages();
+    if (full() && (tab == 0 || tab == 1 && project != null) && !workspace.searching)
+      workspace.quick();
+    if (project == null) pc.navigation(pending);
     ScrollView sc = scroll;
     sc.post(() -> sc.scrollTo(0, y));
-  }
-
-  void item(String title, String detail, boolean active, Runnable click) {
-    LinearLayout c = card(body);
-    action(c, WHITE, click);
-    pad(c, 16, 13);
-    TextView h = text(title, 17, INK, true);
-    h.setMaxLines(2);
-    h.setEllipsize(TextUtils.TruncateAt.END);
-    fill(c, h);
-    gap(c, 4);
-    TextView sub = text(detail, 13, active ? GREEN : MUTED, false);
-    sub.setSingleLine();
-    sub.setEllipsize(TextUtils.TruncateAt.END);
-    fill(c, sub);
   }
 
   void newChat() {
@@ -826,17 +1049,13 @@ public final class MainActivity extends Activity {
       chat(project, "", "新建会话");
       return;
     }
-    List<JSONObject> spaces = rows(state, "workspaces");
-    if (spaces.isEmpty()) {
+    String id = workspace.defaultWorkspace();
+    if (id.isEmpty()) {
       toast("请先在电脑上创建项目");
       return;
     }
-    String[] names = new String[spaces.size()];
-    for (int i = 0; i < names.length; i++) names[i] = spaces.get(i).optString("name");
-    new AlertDialog.Builder(this)
-        .setTitle("选择项目")
-        .setItems(names, (d, i) -> chat(spaces.get(i).optString("id"), "", "新建会话"))
-        .show();
+    workspace.runtime = "index";
+    chat(id, "", "新建会话");
   }
 
   private int entriesLimit;
@@ -849,56 +1068,31 @@ public final class MainActivity extends Activity {
     lastTranscript = "";
     entriesLimit = 60;
     page();
-    header.addView(button("返回", BG, BLUE, this::back));
-    title(caption.isEmpty() ? "会话" : caption);
-    header.addView(button("选项", BG, BLUE, controls::chatOptions));
-    label(body, name(wid) + "  ·  " + desktop.optString("name"));
+    pc.chatTitle(wid, sid, caption);
     workspace.editing = null;
-    LinearLayout toolbar = row();
-    if (sid.isEmpty()) grow(toolbar, button("执行者与权限", TINT, BLUE, controls::chatOptions));
-    if (!sid.isEmpty())
-      grow(
-          toolbar,
-          button("查看改动", TINT, BLUE, () -> controls.diff(obj("workspaceId", wid, "taskId", sid))));
-    if (workspace.terminal(sid)) grow(toolbar, button("终端画面", TINT, BLUE, mirror::terminal));
-    else if (full()) grow(toolbar, button("可视化回复", TINT, BLUE, reader::prompt));
-    fill(body, toolbar);
-    gap(body, 10);
     historyView = column();
     fill(body, historyView);
     waiting = column();
     fill(body, waiting);
-    label(historyView, sid.isEmpty() ? "发送第一条消息，使用电脑的默认执行者和权限。" : "正在读取会话…");
-    stop =
-        button(
-            "停止本轮",
-            WHITE,
-            RED,
-            () -> {
-              new AlertDialog.Builder(this)
-                  .setTitle("停止当前任务？")
-                  .setMessage(chatTitle)
-                  .setNegativeButton("返回", null)
-                  .setPositiveButton(
-                      "停止",
-                      (d, w) ->
-                          write(
-                              "task.cancel",
-                              obj("workspaceId", project, "sessionId", session),
-                              res -> toast(res.optBoolean("cancelled") ? "已停止" : "当前没有运行中的任务")))
-                  .show();
-            });
-    stop.setVisibility(View.GONE);
-    fill(bottom, stop);
-    LinearLayout compose = row();
-    pad(compose, 12, 10);
-    input = editor("输入消息");
-    grow(compose, input);
-    send =
-        button(
-            "发送",
-            BLUE,
-            WHITE,
+    if (sid.isEmpty()) pc.newChat(historyView, wid);
+    else label(historyView, "正在读取会话…");
+    input = editor(sid.isEmpty() ? "给 " + pc.agentName(pc.agent(wid, sid)) + " 发消息…" : "继续说…");
+    jump = pc.circle(R.drawable.ic_expand, "回到最新", () -> scroll.fullScroll(View.FOCUS_DOWN));
+    LinearLayout.LayoutParams jp = new LinearLayout.LayoutParams(dp(38), dp(38));
+    jp.gravity = Gravity.END;
+    jp.rightMargin = dp(16);
+    bottom.addView(jump, jp);
+    jump.setVisibility(View.GONE);
+    scroll.setOnScrollChangeListener(
+        (v, x, y, oldX, oldY) -> {
+          if (v == scroll && jump != null)
+            jump.setVisibility(
+                body.getHeight() - scroll.getHeight() - y > dp(110) ? View.VISIBLE : View.GONE);
+        });
+    composer =
+        pc.composer(
+            input,
+            sid.isEmpty() ? controls::chatOptions : null,
             () -> {
               String content = input.getText().toString().trim();
               if (content.isEmpty()) {
@@ -932,13 +1126,35 @@ public final class MainActivity extends Activity {
                       scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
                     }
                   });
-            });
-    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-    lp.leftMargin = dp(8);
-    compose.addView(send, lp);
-    fill(bottom, compose);
-    compose.setVisibility(full() ? View.VISIBLE : View.GONE);
+            },
+            sid.isEmpty() ? null : this::cancelTurn);
+    composer.setVisibility(full() ? View.VISIBLE : View.GONE);
     if (!sid.isEmpty()) refresh(true);
+    else if (full()) {
+      EditText field = input;
+      field.requestFocus();
+      field.postDelayed(
+          () -> {
+            if (input == field && field.hasFocus() && controls.dialogs.isEmpty())
+              getSystemService(InputMethodManager.class).showSoftInput(field, 0);
+          },
+          180);
+    }
+  }
+
+  void cancelTurn() {
+    if (session == null || session.isEmpty()) return;
+    controls.confirm(
+        "停止当前任务？",
+        chatTitle,
+        () ->
+            write(
+                "task.cancel",
+                obj("workspaceId", project, "sessionId", session),
+                res -> {
+                  controls.close();
+                  toast(res.optBoolean("cancelled") ? "已停止" : "当前没有运行中的任务");
+                }));
   }
 
   private void conversation(JSONObject history) {
@@ -948,13 +1164,15 @@ public final class MainActivity extends Activity {
           && (task.optJSONObject("terminal") != null
               || "terminal".equals(task.optString("runtime"))
               || !task.optString("handedTo").isEmpty())) writable = false;
-    ((View) input.getParent()).setVisibility(writable ? View.VISIBLE : View.GONE);
-    stop.setVisibility(full() && running(session) ? View.VISIBLE : View.GONE);
+    composer.setVisibility(writable ? View.VISIBLE : View.GONE);
+    updateSend.run();
+    if (session.isEmpty()) return;
     String fingerprint =
         (history == null ? "" : history.optLong("seq") + ":" + history.optJSONArray("entries"))
             + state.optJSONArray("pendingApprovals")
             + state.optJSONArray("pendingQuestions")
-            + writable;
+            + writable
+            + running(session);
     if (fingerprint.equals(lastTranscript)) return;
     lastTranscript = fingerprint;
     int y = scroll.getScrollY();
@@ -978,45 +1196,11 @@ public final class MainActivity extends Activity {
                 conversation(history);
                 scroll.post(() -> scroll.scrollTo(0, body.getHeight() - previous));
               }));
-    for (JSONObject entry : all.subList(Math.max(0, all.size() - entriesLimit), all.size())) {
-      String kind = entry.optString("kind"), content = entry.optString("text");
-      boolean mine = "user".equals(kind), tool = "tool".equals(kind);
-      if (tool) content = (entry.optString("args") + "\n" + entry.optString("result")).trim();
-      if (content.isEmpty() && !tool) continue;
-      LinearLayout bubble = card(historyView);
-      if (mine) bubble.setBackground(shape(TINT, 18));
-      String who =
-          mine
-              ? "你"
-              : tool
-                  ? entry.optString("toolName", "工具")
-                  : "reasoning".equals(kind) ? "思考" : "assistant".equals(kind) ? "助手" : "提示";
-      fill(bubble, text(who, 13, entry.optBoolean("isError") ? RED : mine ? BLUE : MUTED, true));
-      gap(bubble, 5);
-      TextView msg = text(content, tool ? 14 : 16, INK, false);
-      msg.setTextIsSelectable(true);
-      fill(bubble, msg);
-      if (!tool && !mine) reader.enrich(bubble, msg, content);
-      if (tool || content.length() > 2500) {
-        msg.setMaxLines(tool ? 3 : 15);
-        msg.setEllipsize(TextUtils.TruncateAt.END);
-        fill(
-            bubble,
-            button(
-                "展开全文",
-                Color.TRANSPARENT,
-                BLUE,
-                () -> {
-                  msg.setMaxLines(Integer.MAX_VALUE);
-                  msg.setEllipsize(null);
-                  bubble.removeViewAt(bubble.getChildCount() - 1);
-                }));
-      }
-    }
+    reader.transcript(historyView, all.subList(Math.max(0, all.size() - entriesLimit), all.size()));
     workspace.stats(historyView, all);
     workspace.live(historyView);
     if (!writable) label(waiting, "当前会话仅供查看");
-    fill(waiting, button("回到最新", BG, BLUE, () -> scroll.fullScroll(View.FOCUS_DOWN)));
+
     ScrollView sc = scroll;
     sc.post(() -> sc.scrollTo(0, follow ? body.getHeight() : y));
   }
@@ -1024,7 +1208,10 @@ public final class MainActivity extends Activity {
   void requests(LinearLayout target) {
     for (String field : new String[] {"pendingApprovals", "pendingQuestions"}) {
       boolean approval = field.equals("pendingApprovals");
-      for (JSONObject pending : rows(state, field)) {
+      List<JSONObject> pendingList = rows(state, field);
+      if (session == null && !pendingList.isEmpty())
+        pc.section(target, (approval ? "审批  " : "要你回答  ") + pendingList.size());
+      for (JSONObject pending : pendingList) {
         JSONObject req = pending.optJSONObject("request");
         if (req == null) continue;
         String wid = pending.optString("workspaceId"),
@@ -1032,23 +1219,53 @@ public final class MainActivity extends Activity {
             id = req.optString("requestId");
         if (session != null && (!project.equals(wid) || !session.equals(sid))) continue;
         LinearLayout box = card(target);
-        label(box, name(wid) + "  ·  " + (approval ? "待审批" : "待回答"));
-        for (JSONObject t : tasks(wid))
-          if (sid.equals(t.optString("id"))) label(box, t.optString("title"));
+        box.setBackground(shape(pc.tint(waitColor), 18));
+        LinearLayout head = row();
+        String tool = req.optString("toolName", "操作"), reason = req.optString("reason");
+        String verb = tool.equals("bash") || tool.equals("shell") ? "运行命令" : "执行 " + tool;
+        TextView title =
+            text(
+                approval ? "等你确认 · " + pc.agentName(pc.agent(wid, sid)) + " 想" + verb : "等你回答",
+                15,
+                INK,
+                true);
+        head.addView(pc.icon(R.drawable.ic_diamond, 12, waitColor));
+        pc.gap(head, 6);
+        grow(head, title);
+        if (session == null) {
+          String taskTitle = name(wid);
+          for (JSONObject task : tasks(wid))
+            if (sid.equals(task.optString("id"))) taskTitle = task.optString("title", taskTitle);
+          String caption = taskTitle;
+          TextView which = pc.line(name(wid) + " 〉", 12, subtle, false);
+          which.setMaxWidth(dp(94));
+          head.addView(which);
+          action(head, 0, () -> chat(wid, sid, caption));
+        }
+        fill(box, head);
+        gap(box, 7);
         if (approval) {
-          String tool = req.optString("toolName", "操作"), reason = req.optString("reason");
-          fill(box, text(tool, 18, INK, true));
-          fill(box, text(reason, 16, INK, false));
+          int sep = reason.indexOf("：");
+          label(box, sep > 0 ? reason.substring(0, sep) : reason);
+          if (sep > 0) {
+            TextView command = text(reason.substring(sep + 1).trim(), 14, INK, false);
+            command.setTypeface(Typeface.MONOSPACE);
+            pad(command, 10, 9);
+            command.setBackground(shape(WHITE, 8));
+            command.setTextIsSelectable(true);
+            fill(box, command);
+          }
           gap(box, 12);
           if (!full()) continue;
           LinearLayout actions = row();
-          grow(actions, button("拒绝", WHITE, RED, () -> answer(id, "rejected")));
+          grow(actions, button("拒绝", pc.tint(subtle), INK, () -> answer(id, "rejected")));
+          pc.gap(actions, 8);
           grow(
               actions,
               button(
                   "允许一次",
-                  TINT,
                   BLUE,
+                  WHITE,
                   () ->
                       new AlertDialog.Builder(this)
                           .setTitle("允许一次 · " + tool)
@@ -1060,8 +1277,43 @@ public final class MainActivity extends Activity {
         } else {
           List<JSONObject> questions = rows(req, "questions");
           for (JSONObject q : questions) fill(box, text(q.optString("question"), 16, INK, true));
-          if (full() && !questions.isEmpty())
-            fill(box, button("回答问题", TINT, BLUE, () -> questions(id, questions)));
+          if (full() && !questions.isEmpty()) {
+            JSONObject q = questions.get(0);
+            boolean simple =
+                questions.size() == 1
+                    && !q.optBoolean("multiSelect")
+                    && q.optString("detail").isEmpty()
+                    && !rows(q, "options").isEmpty();
+            if (simple)
+              for (JSONObject opt : rows(q, "options")) {
+                String label = opt.optString("label");
+                LinearLayout choice = column();
+                action(
+                    choice,
+                    WHITE,
+                    () -> {
+                      JSONObject answer =
+                          obj(
+                              "id",
+                              q.optString("id"),
+                              "selected",
+                              new JSONArray().put(label),
+                              "custom",
+                              "");
+                      write(
+                          "question.answer",
+                          obj("requestId", id, "answers", new JSONArray().put(answer)),
+                          r -> toast("已提交回答"));
+                    });
+                pad(choice, 11, 8);
+                fill(choice, text(label, 15, INK, true));
+                if (!opt.optString("description").isEmpty())
+                  fill(choice, text(opt.optString("description"), 13, subtle, false));
+                gap(box, 6);
+                fill(box, choice);
+              }
+            fill(box, button(simple ? "其他回答…" : "回答问题", 0, MUTED, () -> questions(id, questions)));
+          }
         }
       }
     }
@@ -1080,7 +1332,7 @@ public final class MainActivity extends Activity {
     List<List<CheckBox>> options = new ArrayList<>();
     for (JSONObject q : questions) {
       fill(form, text(q.optString("question"), 17, INK, true));
-      if (!q.optString("detail").isEmpty()) label(form, q.optString("detail"));
+      if (!q.optString("detail").isEmpty()) reader.prose(form, q.optString("detail"));
       List<CheckBox> choices = new ArrayList<>();
       options.add(choices);
       for (JSONObject opt : rows(q, "options")) {

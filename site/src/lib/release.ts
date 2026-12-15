@@ -8,14 +8,14 @@ const LATEST = `https://github.com/${REPO}/releases/latest/download`;
 export const REPO_URL = `https://github.com/${REPO}`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
 // Android has its own tag. Keep the desktop updater on releases/latest.
-const androidVersion = '0.1.0';
+const androidVersion = '0.1.1';
 const androidTag = `alcovego-android-v${androidVersion}`;
 const androidFile = `AlcoveGO-${androidVersion}.apk`;
 export const android = {
   version: androidVersion,
   file: androidFile,
-  size: 18486988,
-  sha256: '59db5c13ac20d98cb1cb0726bc8e3f197af087378bb615f02cbf3dfb1c40660f',
+  size: 18600400,
+  sha256: '026735a3b247001f0e43e4bbbb025a6435621efe526532594ea1c0f92f82b0f2',
   certificate: '67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f',
   url: `${RELEASES_URL}/download/${androidTag}/${androidFile}`,
   notes: `${RELEASES_URL}/tag/${androidTag}`,

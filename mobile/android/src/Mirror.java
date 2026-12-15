@@ -75,10 +75,15 @@ final class Mirror {
   }
 
   Dialog window(LinearLayout root, String title) {
-    Dialog d = new Dialog(a, android.R.style.Theme_Material_Light_NoActionBar);
+    Dialog d =
+        new Dialog(
+            a,
+            a.dark
+                ? android.R.style.Theme_Material_NoActionBar
+                : android.R.style.Theme_Material_Light_NoActionBar);
     LinearLayout top = a.row();
-    a.grow(top, a.text(title, 17, INK, true));
-    top.addView(a.button("返回", BG, BLUE, d::dismiss));
+    a.grow(top, a.text(title, 17, a.INK, true));
+    top.addView(a.button("返回", a.BG, a.BLUE, d::dismiss));
     a.fill(root, top);
     a.fitInsets(root);
     d.setContentView(root);
@@ -130,8 +135,8 @@ final class Mirror {
         keys.addView(
             a.button(
                 labels[i],
-                TINT,
-                BLUE,
+                a.TINT,
+                a.BLUE,
                 () -> {
                   if (k < data.length) input(data[k]);
                   else
@@ -149,8 +154,8 @@ final class Mirror {
       row.addView(
           a.button(
               "发送",
-              BLUE,
-              WHITE,
+              a.BLUE,
+              a.WHITE,
               () -> {
                 input(value.getText().toString());
                 value.setText("");
@@ -187,7 +192,15 @@ final class Mirror {
             sid,
             "data",
             Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8))),
-        r -> {});
+        r -> {
+          if (a.demo() && term != null)
+            a.query(
+                "terminal.watch",
+                obj("sessionId", sid, "workspaceId", wid, "watch", true),
+                f -> {
+                  if (term != null) draw(f);
+                });
+        });
   }
 
   void screen() {
@@ -247,17 +260,17 @@ final class Mirror {
       bar.addView(
           a.button(
               "键盘",
-              TINT,
-              BLUE,
+              a.TINT,
+              a.BLUE,
               () ->
                   a.controls.ask(
                       "向电脑输入文字", "文字", "", s -> p.input(obj("kind", "text", "text", s)))));
-      bar.addView(a.button("右键", WHITE, BLUE, () -> p.click("right")));
+      bar.addView(a.button("右键", a.WHITE, a.BLUE, () -> p.click("right")));
       bar.addView(
           a.button(
               "触控板切换",
-              WHITE,
-              BLUE,
+              a.WHITE,
+              a.BLUE,
               () -> {
                 p.trackpad = !p.trackpad;
                 a.toast(p.trackpad ? "触控板模式" : "直触模式");
@@ -266,8 +279,8 @@ final class Mirror {
         bar.addView(
             a.button(
                 direction == 1 ? "上滚" : "下滚",
-                WHITE,
-                BLUE,
+                a.WHITE,
+                a.BLUE,
                 () -> p.input(obj("kind", "scroll", "deltaY", direction * 120))));
       int[] keys = {36, 53, 51, 123, 124, 125, 126};
       String[] names = {"回车", "Esc", "退格", "←", "→", "↓", "↑"};
@@ -276,8 +289,8 @@ final class Mirror {
         bar.addView(
             a.button(
                 names[i],
-                WHITE,
-                BLUE,
+                a.WHITE,
+                a.BLUE,
                 () -> {
                   for (String k : new String[] {"keyDown", "keyUp"})
                     p.input(obj("kind", k, "keyCode", code));
