@@ -39,15 +39,7 @@ func TestNewPageScreens(t *testing.T) {
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
-			if name == "task-overview" {
-				// The overview's heading 运行环境 is one of internalNames;
-				// the product still draws it, so the shot only notes it.
-				if tt.HasText("运行环境") {
-					t.Logf("%s still shows 运行环境", name)
-				}
-			} else {
-				screenWords(t, name, tt)
-			}
+			screenWords(t, name, tt)
 			for _, w := range want {
 				if !tt.HasText(w) {
 					t.Errorf("%s: missing %q in %v", name, w, tt.Texts())
@@ -94,7 +86,7 @@ func TestNewPageScreens(t *testing.T) {
 		if !tt.HasText("收起任务概览") {
 			click("显示任务概览")
 		}
-		shot("task-overview", "子代理", "会话列表 · 2")
+		shot("task-overview", "子代理", "会话列表 · 2", "在哪儿跑")
 		s.mu.Lock()
 		tk.overview.popup = false
 		s.mu.Unlock()
@@ -105,7 +97,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Lock()
 		tk.overview.show("sub-1", false)
 		s.mu.Unlock()
-		shot("subagent", "返回主会话", "核对三个月的支出")
+		shot("subagent", "返回主会话", "把 data/ 下的报表汇总成季度报告", "核对三个月的支出")
 		s.mu.Lock()
 		tk.overview.show("", false)
 		s.mu.Unlock()
@@ -134,7 +126,10 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Lock()
 		v.current = "chat-goal"
 		s.mu.Unlock()
-		shot("work-goal", "目标模式 · 第 2/5 轮", "停止自动执行")
+		shot("work-goal", "目标模式 · 第 2/5 轮", "停止自动执行", "第 1 轮", "继续推进", "第 2 轮")
+		if strings.Contains(strings.Join(tt.Texts(), "\n"), "【继续推进】") {
+			t.Error("work-goal shows the raw marker 【继续推进】")
+		}
 		s.mu.Lock()
 		gt.endWork("")
 		s.mu.Unlock()
@@ -153,7 +148,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Lock()
 		v.current = "chat-plan"
 		s.mu.Unlock()
-		shot("work-plan", workPlan)
+		shot("work-plan", workPlan, "按计划执行", "修改计划")
 
 		// Loop 模式: three of five rounds done, the next one scheduled.
 		loop := "检查 CI 上 main 分支最新一次构建，失败就把失败的测试和日志摘要发给我"
@@ -164,15 +159,15 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Unlock()
 		l.status(s, "running")
 		for i, reply := range []string{
-			"main 最新构建 #482 通过，用时 6 分 12 秒。",
-			"#483 失败：`TestExportCSV` 超时（30s），日志显示等待 S3 上传。已在 PR #77 下留言。",
-			"#484 通过，`TestExportCSV` 恢复正常，用时 5 分 58 秒。",
+			"main 最新构建 #482 通过，用时 6 分 12 秒。\n\n【正常】",
+			"#483 失败：`TestExportCSV` 超时（30s），日志显示等待 S3 上传。已在 PR #77 下留言。\n\n【异常】",
+			"#484 通过，`TestExportCSV` 恢复正常，用时 5 分 58 秒。\n\n【正常】",
 		} {
 			round := i + 1
 			s.mu.Lock()
 			lt.run = &workRun{workOptions: workOptions{mode: workLoop, limit: 5, interval: 15 * time.Minute}, round: round, text: loop}
 			s.mu.Unlock()
-			l.user(s, loop)
+			l.user(s, lt.run.prompt())
 			l.tool(s, "l"+string(rune('0'+round)), "bash", `{"command":"gh run list --branch main --limit 1","description":"查看最新构建"}`, "completed", true)
 			l.say(s, round, 1, reply)
 			l.emit(s, "turn/end", map[string]any{"turn": round, "reason": map[string]string{"kind": "completed"}})
@@ -193,7 +188,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Lock()
 		v.current = "chat-loop"
 		s.mu.Unlock()
-		shot("work-loop", "停止自动执行")
+		shot("work-loop", "停止自动执行", "第 2 轮", "异常")
 		s.mu.Lock()
 		lt.endWork("")
 		s.mu.Unlock()
@@ -213,7 +208,7 @@ func TestNewPageScreens(t *testing.T) {
 		v.current = "chat-chart"
 		s.mu.Unlock()
 		tt.Frame()
-		click("9 月 · 151200")
+		click("9 月 · 151,200")
 		shot("openui-chart", "第三季度每月收入（元）")
 
 		// A flowchart reply, one step picked.

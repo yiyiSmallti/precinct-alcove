@@ -394,13 +394,17 @@ func lastTurnKey(es []*events.Entry) string {
 }
 
 // titleFrom makes a task title from what the user first asked: its first
-// sentence, whole, so that the bar over the task can say all of it. The
-// lists that show it too narrow cut it themselves (Ellipsis), so the cut
-// that stays in the title is only the guard against a pasted paragraph.
+// clause, short enough for the bar over the task and a sidebar row to say
+// whole. The message itself keeps every word in its bubble.
 func titleFrom(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	line = namedPart(strings.TrimSpace(line))
 	if i := strings.IndexAny(line, "。！？!?;；"); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	// The first clause names the work when it says enough on its own; the
+	// rest (where to put it, what to do next) is in the message.
+	if i := strings.IndexAny(line, "，,"); i >= 0 && utf8.RuneCountInString(line[:i]) >= titleClause {
 		line = strings.TrimSpace(line[:i])
 	}
 	if utf8.RuneCountInString(line) > titleRunes {
@@ -410,9 +414,12 @@ func titleFrom(text string) string {
 	return line
 }
 
-// titleRunes is how long a pasted paragraph may make a task's title: far
-// longer than any bar or list shows, so it only guards storage.
-const titleRunes = 80
+// titleClause is how many characters a first clause needs to stand as the
+// title; titleRunes is the longest a title gets before it is cut.
+const (
+	titleClause = 6
+	titleRunes  = 24
+)
 
 // refersTo are the words that only say how something is to be used, as 按
 // does in 按 queue-grid-snap.md 做: with the thing they point at gone, they

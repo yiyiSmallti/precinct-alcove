@@ -59,7 +59,7 @@ func (st *figureState) question() string {
 	if title == "" {
 		title = "图表"
 	}
-	return fmt.Sprintf("请结合「%s」分析「%s」（%g）这个数据点，并说明可能的原因。", title, f.Labels[i], f.Values[i])
+	return fmt.Sprintf("请结合「%s」分析「%s」（%s）这个数据点，并说明可能的原因。", title, f.Labels[i], figureNum(f.Values[i]))
 }
 
 func (s *Shell) replyBlocks(pal *palette, draft func() *string, streaming bool) map[string]func(*ui.Context, *markdown.CodeBlockView) {

@@ -84,11 +84,3 @@ func status(c *ui.Context, pal *palette, m mark, text string) {
 		ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
 	})
 }
-
-// wsTile is a workspace's initial on a rounded square of 笺: workspaces
-// are squares, people are round.
-func wsTile(c *ui.Context, pal *palette, text string, size float32) {
-	ui.Column(c).Size(size, size).Radius(size * 0.3).Background(pal.avatar).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(size * 0.52).FontWeight(600).TextColor(c.Theme().TextMuted)
-	})
-}

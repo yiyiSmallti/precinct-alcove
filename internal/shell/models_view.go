@@ -314,12 +314,14 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 				if cfgOpen {
 					cfgLabel = "收起"
 				}
-				if smallButton(c, btnSecondary, cfgLabel).Key("cfg:" + model).Tooltip("这个模型的上下文与思考强度").Clicked() {
+				// Fixed widths, so the two columns line up row under row
+				// whatever each button says (参数/收起, 使用/使用中).
+				if smallButton(c, btnSecondary, cfgLabel).Key("cfg:" + model).Width(modelActionW).Tooltip("这个模型的上下文与思考强度").Clicked() {
 					s.setSectionOpen(cfgKey, !cfgOpen)
 				}
 				if current {
-					selectedButton(c, "使用中").MinWidth(56)
-				} else if button(c, btnSecondary, "使用").MinWidth(56).Clicked() {
+					selectedButton(c, "使用中").Width(modelActionW)
+				} else if button(c, btnSecondary, "使用").Width(modelActionW).Clicked() {
 					s.switchModel(cr.ID, model)
 				}
 			})
@@ -421,6 +423,9 @@ func tokens(n int) string {
 	return fmt.Sprint(n)
 }
 
+// modelActionW is the width of each action column on a model's row.
+const modelActionW float32 = 72
+
 // addService lists the services to connect; collapsed when the user already
 // has at least one connected service (unless a form is currently open).
 func (s *Shell) addService(c *ui.Context, pal *palette) {
@@ -428,15 +433,20 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 	f := &s.form
 	defOpen := len(s.creds) == 0 || f.open
 	s.collapsibleGroup(c, pal, "model:add", "添加服务", "国内 / 国际 / 自定义网关", defOpen, func() {
-		// The form's last row keeps its room from the group's edge: the
-		// page-scroller ends here, and a button flush with it reads as cut.
+		// The service comes first, then its fields. With one picked, the
+		// fifteen chips fold into that one line, so the fields and the
+		// form's buttons stay in view under it.
 		if p, ok := providerNamed(f.provider); f.open && ok {
-			// The open form leads the section: the chips under it are a
-			// wall of fifteen, and a form below them starts past the fold.
 			ui.Column(c).Key("form:" + p.ID).Children(func() {
-				ui.Text(c, "连接 "+p.Name).FontSize(13).FontWeight(600).Padding(12, 16, 0).TextColor(t.Text)
+				ui.Row(c).Padding(12, 16, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "连接 "+p.Name).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					if smallButton(c, btnGhost, "换一个").Disabled(f.saving).Clicked() && !f.saving {
+						s.dropForm()
+					}
+				})
 				s.credentialForm(c, pal, p)
 			})
+			return
 		}
 		ui.Column(c).Padding(12, 16, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			for _, g := range providerGroups {
@@ -448,21 +458,16 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 							if !ok {
 								continue
 							}
-							open := f.open && f.provider == p.Name
-							if serviceChip(c, pal, p.Name, open) {
-								if open {
-									s.dropForm()
-								} else {
-									s.cancelZCode()
-									s.formGen++
-									s.form = credForm{provider: p.Name, open: true, protocol: credentials.Protocols[0].Name, gen: s.formGen}
-								}
+							if serviceChip(c, pal, p.Name, false) {
+								s.cancelZCode()
+								s.formGen++
+								s.form = credForm{provider: p.Name, open: true, protocol: credentials.Protocols[0].Name, gen: s.formGen}
 							}
 						}
 					})
 				})
 			}
-			if !f.open && s.prefs.addedCred != "" {
+			if s.prefs.addedCred != "" {
 				if label := s.credLabel(s.prefs.addedCred); label != "" {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, icCheck).Size(14, 14).TextColor(pal.done)
@@ -560,7 +565,8 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 			ui.Text(c, "正在打开 ZCode 的登录页，完成授权后这里自动保存。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0).Selectable()
 		case f.err != "":
 			ui.Text(c, f.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
-		case len(missing) > 0:
+		case len(missing) > 0 && f.touched():
+			// Only once something is typed: a fresh form is not wrong yet.
 			ui.Text(c, "还要填："+strings.Join(missing, "、")).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
 		default:
 			ui.Spacer(c)
@@ -658,6 +664,11 @@ func (s *Shell) dropForm() {
 
 // missing names the form's empty required fields, in the order shown. A
 // custom endpoint's key is optional: a local gateway may check none.
+// touched reports whether anything has been typed into the form.
+func (f *credForm) touched() bool {
+	return strings.TrimSpace(f.label+f.baseURL+f.key+f.model) != ""
+}
+
 func (f *credForm) missing(custom bool) []string {
 	var out []string
 	need := func(v, name string) {

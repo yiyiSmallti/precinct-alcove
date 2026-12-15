@@ -713,9 +713,11 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		if e.Kind == events.User {
 			turn = e.Key
 			ui.Column(c).Key(e.Key).Gap(4).Children(func() {
-				if e.WorkRound > 1 {
-					ui.Text(c, fmt.Sprintf("%s · 自动开始第 %d 轮", e.WorkMode, e.WorkRound)).FontSize(12).TextColor(pal.subtle).Tooltip(e.Text)
-					return
+				if e.WorkRound > 0 {
+					roundDivider(c, pal, e, es[i+1:])
+					if e.WorkRound > 1 {
+						return
+					}
 				}
 				s.entryThumbs(c, e)
 				text, files := splitAttachments(e.Text)
@@ -746,6 +748,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		}
 		i = j
 	}
+	s.planActions(c, v, tk)
 	// Nothing came back yet (a worktree is being made, the runtime is
 	// starting, the first token is on its way): the line still says so.
 	if (len(es) == 0 || es[len(es)-1].Kind == events.User) && tk.liveHere() &&
@@ -866,10 +869,11 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			for _, e := range b.Texts {
 				e := e
 				ui.Column(c).Key(e.Key).Children(func() {
-					text := openUIMessage(e.Text, e.Streaming)
+					reply, _ := workMarker(e.Text)
+					text := openUIMessage(reply, e.Streaming)
 					switch {
 					case i != concl && !strings.Contains(text, "```") && !strings.Contains(text, "~~~"):
-						ui.Text(c, e.Text).FontSize(13).LineHeight(1.55).TextColor(c.Theme().Text).Selectable()
+						ui.Text(c, reply).FontSize(13).LineHeight(1.55).TextColor(c.Theme().Text).Selectable()
 					case e.Streaming:
 						markdown.Stream(c, text, tk.liveMD)
 					default:
