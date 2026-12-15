@@ -424,45 +424,51 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 						ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
 						return
 					}
-					disabled := ct.Status == "disabled"
-					// A bot decides who and how it runs; the box carries the
-					// files, and offers the one thing that is the owner's to
-					// pick, the model it thinks with.
-					picks := s.picksModel(ct)
-					messageBox(c, pal, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", 1, ch.sending, func(text string) {
-						full, err := s.withAttachments(&ch.input, text)
-						if err != nil {
-							setDraft(&ch.input, text)
-							ch.err = err.Error()
-							return
-						}
-						s.sendBot(ct, ch, full)
-					}, nil, func(fit composerFit) {
-						b := composerSquare(c, pal, icPlus, "加到这条消息")
-						b.PopoverMenuButton(func(mn *ui.Menu) {
-							if s.canAttach() && mn.Item("添加附件…").Chosen() {
-								s.pickAttachments(&ch.input)
-							}
-							visualMenu(mn, &ch.input)
-						})
-						s.pendingAttachments(c, pal, &ch.input)
-						// Who runs this: the bot, as its settings say. The
-						// foot names it where a task's executor chip stands,
-						// and says why there is nothing to pick here.
-						// Named, as a task's executor chip is: a face
-						// alone reads as a button with no word.
-						lockedRun(c, pal, fit, ct.Name,
-							"这条消息交给「"+ct.Name+"」：它按自己的设定跑，执行者和权限都在它的设定里",
-							func() { s.botFace(c, ct, 16) })
-					}, func(fit composerFit) {
-						if picks {
-							s.botModelChip(c, pal, ct, ch, fit)
-						}
-					}, disabled, s.draftFiles(&ch.input))
+					s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
 				})
 			})
 		})
 		s.botRail(c, pal, ct, ch)
+	})
+}
+
+// botComposer is a bot's box: its own page's, and the board's detail of a
+// card it holds (compact). A bot decides who and how it runs; the box carries
+// the files, names the bot where a task's executor chip stands, and offers the
+// one thing that is the owner's to pick, the model it thinks with.
+func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, input *string, draft, placeholder string, compact bool) {
+	picks := s.picksModel(ct)
+	composerCard(c, pal, composerSpec{
+		input: input, draft: draft, placeholder: placeholder, lines: 1,
+		busy: ch.sending, disabled: ct.Status == "disabled", compact: compact,
+		files: s.draftFiles(input),
+		send: func(text string) {
+			full, err := s.withAttachments(input, text)
+			if err != nil {
+				setDraft(input, text)
+				ch.err = err.Error()
+				return
+			}
+			s.sendBot(ct, ch, full)
+		},
+		lead: func(fit composerFit) {
+			b := composerSquare(c, pal, icPlus, "加到这条消息")
+			b.PopoverMenuButton(func(mn *ui.Menu) {
+				if s.canAttach() && mn.Item("添加附件…").Chosen() {
+					s.pickAttachments(input)
+				}
+				visualMenu(mn, input)
+			})
+			s.pendingAttachments(c, pal, input)
+			lockedRun(c, pal, fit, ct.Name,
+				"这条消息交给「"+ct.Name+"」：它按自己的设定跑，执行者和权限都在它的设定里",
+				func() { s.botFace(c, ct, 16) })
+		},
+		trail: func(fit composerFit) {
+			if picks {
+				s.botModelChip(c, pal, ct, ch, fit)
+			}
+		},
 	})
 }
 

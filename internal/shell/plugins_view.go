@@ -1662,13 +1662,14 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					}
 				}
 			}
-			// Who runs a message to a plugin: the plugin, as its settings
-			// say. The foot names it where a task's executor chip stands, so
-			// an inbox and a task's box read the same, and says why there is
-			// nothing to pick.
-			var trail func(composerFit)
+			// Who runs a message to the assistant: she does, as her settings
+			// say. The foot names her right after the ＋, where a task's
+			// executor chip stands, so an inbox and a task's box read the
+			// same, and says why there is nothing to pick.
 			if name == s.assistantPlugin() {
-				trail = func(fit composerFit) {
+				plus := lead
+				lead = func(fit composerFit) {
+					plus(fit)
 					lockedRun(c, pal, fit, s.pluginTitle(name),
 						"这条消息交给「"+s.pluginTitle(name)+"」：它按自己的设定跑，执行者和权限都在插件的设定里",
 						func() { s.speakerMark(c, name, 16) })
@@ -1676,7 +1677,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			}
 			messageBox(c, pal, &ch.input, "plugin:"+name, "发给 "+s.pluginTitle(name)+"…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
-			}, nil, lead, trail, false, files)
+			}, nil, lead, nil, false, files)
 		})
 	})
 }

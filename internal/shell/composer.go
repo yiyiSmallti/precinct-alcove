@@ -98,8 +98,13 @@ type composerSpec struct {
 	immediate   func(string) // Cmd+Enter: sent into the turn running now (nil: none)
 	stop        func()
 	stopTip     string                // the stop's tooltip when it ends more than the turn
+	head        *composerHead         // the mode the task runs in, as a bar over the words (nil: none)
 	lead        func(fit composerFit) // ＋, who runs it, what it may do
 	trail       func(fit composerFit) // the model, the context
+	// compact is the card where a page has a narrow column for it (the
+	// board's detail): the same parts in the same order, without the room
+	// and the shadow a page's own box has.
+	compact bool
 }
 
 // Different conversations deliver files through different transports.
@@ -174,12 +179,17 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// typed) must not take the typing away. The card keeps colW and
 	// centers itself in the page, which can be wider than that.
 	box := cardBox(c, pal, cardPlain).Key("message-box").Width(colW).MaxWidthPercent(100).AlignSelf(ui.Center).Padding(t.Space(3)).Gap(8).Transition(fade)
+	if sp.compact {
+		box.Padding(t.Space(2))
+	}
 	// Typing lights the box in the accent.
 	focused := box.FocusWithin()
 	if focused {
 		box.Border(1, t.Accent.Alpha(0.5))
 	}
-	castShadow(box, pal, shadowRest)
+	if !sp.compact {
+		castShadow(box, pal, shadowRest)
+	}
 	// The foot's levels are the card's own width's, and that is the frame
 	// before's: the page gives the card its width (the column's, the right
 	// column's aside), so the window alone does not say how much room a
@@ -187,6 +197,9 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	cardW := composerCardW(c, box)
 	fit := composerFitAt(cardW)
 	box.Children(func() {
+		if sp.head != nil {
+			composerHeadBar(c, pal, *sp.head)
+		}
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
 		// own Enter never reaches it.
@@ -197,7 +210,15 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 			composerGen[sp.input]++
 			refocusInput = nil
 		}
-		ui.Column(c).Key(composerEditor{draft: sp.draft, gen: composerGen[sp.input]}).MinHeight(0).Children(func() {
+		// A box that cannot send (its executor is gone) reads as off at a
+		// glance: the words and the foot fade, not only the send.
+		dim := func(e ui.Element) ui.Element {
+			if sp.disabled {
+				e.Opacity(0.5)
+			}
+			return e
+		}
+		dim(ui.Column(c).Key(composerEditor{draft: sp.draft, gen: composerGen[sp.input]}).MinHeight(0)).Children(func() {
 			area := bareArea(c, sp.input, composerFont, sp.lines).
 				Placeholder(composerPlaceholder(sp.placeholder, cardW-2*t.Space(3)-2, func(t string) float32 {
 					w, _ := c.MeasureText(0, ui.Span{Text: t, Size: composerFont})
@@ -241,7 +262,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		// room left over between them; the send keeps that gap from the ring
 		// too, so the end of the row is spaced like the rest of it.
 		gap := t.Space(1)
-		ui.Row(c).Height(composerFootH).Gap(0).AlignItems(ui.Center).Children(func() {
+		dim(ui.Row(c).Height(composerFootH).Gap(0).AlignItems(ui.Center)).Children(func() {
 			if sp.lead != nil {
 				ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() { sp.lead(fit) })
 			}
@@ -287,36 +308,86 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 	}
 }
 
-// stopButton is the foot's stop while a turn runs: the send's circle in the
-// accent's tint, so the one action the box has then is not a second grey
-// circle beside a send that does nothing.
+// stopButton is the foot's stop while a turn runs: a solid circle in the
+// ink of the words with the square of a stop in the paper's color, the one
+// filled thing in the foot, so it reads as the way to end the turn and not
+// as a send that is off.
 func stopButton(c *ui.Context, pal *palette, tip string) bool {
 	if tip == "" {
 		tip = "停止这一轮"
 	}
 	t := c.Theme()
-	bg := t.Accent.Alpha(0.12)
+	bg := t.Text
 	// design-value: 圆形按钮: 半径是边长的一半
 	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).
 		Label("停止").Tooltip(tip).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if b.Hovered() {
-		bg = t.Accent.Alpha(0.2)
+		bg = t.Text.Alpha(0.8)
 	}
-	b.Background(bg).Children(func() { ui.Icon(c, icStop).Size(15, 15).TextColor(t.Accent) })
+	b.Background(bg).Children(func() { ui.Icon(c, icStop).Size(12, 12).TextColor(pal.card) })
 	return b.Clicked()
+}
+
+// composerHead is the bar over a composer's words while the task runs in a
+// mode of its own (目标模式, 循环模式, 计划模式): the mode, how far it is, what
+// comes next, and the one way out of it. Every mode draws the same bar.
+type composerHead struct {
+	icon   *ui.SVG
+	mode   string   // 目标模式
+	parts  []string // 第 2/5 轮, 下一轮 15:20: what the mode is at, in order
+	note   string   // what sending now does to it, said while it holds
+	tip    string   // the words the mode runs on
+	extras func()   // the mode's own settings while it is being chosen
+	action string   // 停止自动执行, 退出模式
+	onAct  func()
+	close  bool // the action is the bar's ×, not a word
+}
+
+// composerHeadBar draws h at the top of the card, inside its edge: one line
+// on the accent's faintest ground, the parts joined by one separator.
+func composerHeadBar(c *ui.Context, pal *palette, h composerHead) {
+	t := c.Theme()
+	ui.Row(c).Key("composer-head").Height(composerCtlH).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).
+		Radius(radL).Background(t.Accent.Alpha(0.07)).Tooltip(h.tip).Children(func() {
+		ui.Icon(c, h.icon).Size(14, 14).TextColor(t.Accent).Shrink(0)
+		ui.Text(c, h.mode).FontSize(12).FontWeight(600).TextColor(t.Accent).SingleLine().Ellipsis("…").MinWidth(0)
+		for _, p := range h.parts {
+			ui.Text(c, "·").FontSize(12).TextColor(pal.subtle).Shrink(0)
+			ui.Text(c, p).FontSize(12).FontFeatures("tnum").TextColor(t.Text).SingleLine().Shrink(0)
+		}
+		if h.extras != nil {
+			h.extras()
+		}
+		ui.Spacer(c)
+		if h.note != "" {
+			ui.Text(c, h.note).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+		}
+		if h.onAct == nil {
+			return
+		}
+		if h.close {
+			if composerIconButton(c, pal, icClose, h.action, 24).Clicked() {
+				h.onAct()
+			}
+			return
+		}
+		if smallButton(c, btnSecondary, h.action).Shrink(0).Clicked() {
+			h.onAct()
+		}
+	})
 }
 
 // lockedRun is the foot's who-runs-it where the user has nothing to pick: a
 // bot's own conversation runs on that bot's settings, and a plugin's inbox on
-// the plugin's. The mark and its words stand where a task's executor chip
-// does, so the foot reads the same on every page, and the tooltip says why
-// there is no picker.
-func lockedRun(c *ui.Context, pal *palette, fit composerFit, words, tip string, mark func()) {
+// the plugin's. It is a task's executor chip — the mark, 交给 and the name, in
+// the same place right after the ＋ — without the ⌄, since there is no menu;
+// the tooltip says why.
+func lockedRun(c *ui.Context, pal *palette, fit composerFit, name, tip string, mark func()) {
 	t := c.Theme()
-	ui.Row(c).Key("rt-locked").Gap(4).AlignItems(ui.Center).Shrink(0).Tooltip(tip).Children(func() {
+	ui.Row(c).Key("rt-locked").Height(composerCtlH).Padding(0, t.Space(1.5)).Gap(4).AlignItems(ui.Center).Shrink(0).Tooltip(tip).Children(func() {
 		mark()
-		if fit.executor && words != "" {
-			ui.Text(c, words).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
+		if fit.executor && name != "" {
+			ui.Text(c, "交给 "+name).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 		}
 	})
 }

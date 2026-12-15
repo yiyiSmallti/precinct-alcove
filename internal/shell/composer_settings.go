@@ -60,14 +60,23 @@ func (s *Shell) runSettingsChip(c *ui.Context, pal *palette, v *wsView, tk *task
 		ink, icInk = t.Accent, t.Accent
 		chip.Background(t.Accent.Alpha(0.1))
 	}
+	// The chip's mark is what its first words are: the tier's shield, the
+	// mode's own mark when a mode is set, the folder when only it is.
 	ic := icShield
-	if !perm {
+	switch {
+	case curMode == workPlan:
+		ic = icPlan
+	case curMode != "":
+		ic = icWorkMode
+	case !perm:
 		ic = s.wsIcon(v.ws)
 	}
 	chip.Children(func() {
 		ui.Icon(c, ic).Size(14, 14).TextColor(icInk).Shrink(0)
 		if fit.permission {
-			txt := ui.Text(c, strings.Join(words, " · ")).FontSize(12).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
+			// Squeezed by a narrow card it keeps a word or two before the
+			// ellipsis, never a lone letter that names nothing.
+			txt := ui.Text(c, strings.Join(words, " · ")).FontSize(12).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(min(composerCtlH*2, fit.wide(240)))
 			if fit.nameMax > 0 {
 				txt.MaxWidth(fit.nameMax + 40)
 			} else {

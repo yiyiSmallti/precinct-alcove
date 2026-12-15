@@ -72,14 +72,14 @@ func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 	if len(m.Efforts) > 0 {
 		tip += " · " + effortName(s.runEffort(activeCred.ID, m))
 	}
-	tip += "（只对它生效）"
-	tag := ""
-	if !picked {
-		tag = "默认"
+	if picked {
+		tip += "（只对它生效）"
+	} else {
+		tip += "（跟随默认）"
 	}
 	chip := composerChip(c, pal, "bot-model", "模型", ch.modelChip).Tooltip(tip).Shrink(1)
 	chip.Children(func() {
-		s.modelChipBody(c, pal, activeCred, m, fit, tag, ch.picking)
+		s.modelChipBody(c, pal, activeCred, m, fit, ch.picking)
 	})
 	if chip.Clicked() {
 		ch.modelChip = !ch.modelChip

@@ -45,7 +45,7 @@ func (s *Shell) legacyDSHMessage() string {
 	if s.legacyDSHState() == legacyPreparing {
 		return s.legacyEnvName() + " " + legacyDSHPreparingTitle + "，" + legacyDSHPreparingNote
 	}
-	return s.legacyEnvName() + " " + legacyDSHGoneTitle + "。" + legacyDSHGoneNote
+	return s.legacyEnvName() + " " + s.legacyDSHGone() + "。" + legacyDSHGoneNote
 }
 
 // What a task with no executor says, in the two parts the one card shows:
@@ -54,13 +54,30 @@ func (s *Shell) legacyDSHMessage() string {
 const (
 	legacyDSHPreparingTitle = "正在准备"
 	legacyDSHPreparingNote  = "之前的记录可以先看，就绪后就能接着做。"
-	legacyDSHGoneTitle      = "没装好或已停止"
-	legacyDSHGoneNote       = "重新安装后就能接着做这个任务。"
+	legacyDSHGoneNote       = "这个任务是它做的，现在的 Index 不受影响；重新安装后就能接着做。"
 )
 
-// legacyEnvName is the runtime a legacy task runs on, as the card names it.
+// legacyDSHGone is which of the two ways the older executor is gone, as the
+// card's title says it: its plugin is not here or never finished installing
+// (没装好), or it is here and its process stopped (已停止). One cause, the one
+// the records show, never both in one title.
+func (s *Shell) legacyDSHGone() string {
+	for _, rec := range s.plugins {
+		if rec.Name != legacyDSHPlugin || rec.Incomplete || rec.Sidecar == "" {
+			continue
+		}
+		if st := s.sidecars[rec.Name]; st.State == sidecar.Stopped || st.State == sidecar.Crashed {
+			return "已停止"
+		}
+	}
+	return "没装好"
+}
+
+// legacyEnvName is the runtime a legacy task runs on, as the card names it:
+// the older Index, a plugin of its own, so that a card saying it is gone is
+// not read as Index herself being gone while the sidebar says she is fine.
 func (s *Shell) legacyEnvName() string {
-	return s.runtimeTitle("dsh")
+	return "旧版 " + s.runtimeTitle("dsh")
 }
 
 // legacyTaskNotice is the one card a task with no executor shows: what
@@ -82,7 +99,7 @@ func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView, last *f
 		// to do but wait.
 		sp = statusCardSpec{Icon: icClock, Ink: t.TextMuted, Title: name + " " + legacyDSHPreparingTitle, Note: legacyDSHPreparingNote}
 	case legacyUnavailable:
-		sp.Title, sp.Note = name+" "+legacyDSHGoneTitle, legacyDSHGoneNote
+		sp.Title, sp.Note = name+" "+s.legacyDSHGone(), legacyDSHGoneNote
 		if last != nil {
 			// The card speaks for the one thing that blocks: the executor.
 			// The turn that did not finish first keeps its own words behind

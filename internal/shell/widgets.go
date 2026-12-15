@@ -144,13 +144,17 @@ func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, dis
 	if ink {
 		bg, fg = accentFill(t).bg, accentFill(t).fg
 		if disabled {
-			// Still a button in the dark: a step over the card, its
-			// arrow in the muted ink rather than the faintest.
-			bg, fg = pal.btnPress, t.TextMuted
+			// Off until there is something to send: an outline with its
+			// arrow in the muted ink, lighter than any control beside it,
+			// never a grey disc that outweighs them.
+			bg, fg = ui.Color{}, t.TextMuted
 		}
 	}
 	// design-value: 圆形按钮: 半径是边长的一半
 	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(label).Transition(fade)
+	if ink && disabled {
+		b.Border(1, pal.edge)
+	}
 	if !disabled {
 		b.Cursor(ui.CursorPointer).Focusable()
 		if ink {

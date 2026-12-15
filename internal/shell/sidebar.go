@@ -11,6 +11,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // Alcove's mark in the Precinct series: a niche in the wall, an arch
@@ -564,9 +565,11 @@ func (s *Shell) underPlugins() bool {
 // doing, and when she last answered; a click opens her conversation.
 func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	// How many things wait on the user is said once, on 看板's badge below:
-	// her line says what she is doing, not the count again.
-	running, _ := s.indexWork()
-	waiting := s.waitingTotal()
+	// her line says what she is doing, not the count again. It is her own
+	// state, read from her runtime and her tasks: a bot's card or another
+	// executor's task waiting is not Index waiting.
+	running, waiting := s.indexWork()
+	rt := s.indexRuntime()
 	page := s.indexPage()
 	r := ui.Row(c).Key("index-card").Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
 	switch {
@@ -585,7 +588,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 					ui.Text(c, at.Local().Format("15:04")).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 				}
 			})
-			ui.Text(c, indexState(running, waiting)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			ui.Text(c, indexState(rt, running, waiting)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
 	})
 	if r.Clicked() {
@@ -593,11 +596,38 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	}
 }
 
+// indexRT is how Index's own runtime is, by the runtimes the app lists.
+type indexRT uint8
+
+const (
+	indexReady   indexRT = iota
+	indexComing          // listed, not ready yet
+	indexMissing         // not listed: not installed, or failed to start
+)
+
+// indexRuntime is Index's runtime as the app has it now.
+func (s *Shell) indexRuntime() indexRT {
+	for _, r := range s.runtimeList() {
+		if r.Kind == alrt.KindIndex {
+			if r.Ready {
+				return indexReady
+			}
+			return indexComing
+		}
+	}
+	return indexMissing
+}
+
 // indexState is what Index is doing, in a few words under her name: one
 // shape for every state, the state's word and then what it means for you.
-// The count of what waits is 看板's badge, not said a second time here.
-func indexState(running, waiting int) string {
+// Her runtime comes first: one not there cannot be waiting or at work. The
+// count of what waits is 看板's badge, not said a second time here.
+func indexState(rt indexRT, running, waiting int) string {
 	switch {
+	case rt == indexMissing:
+		return "没装好 · 在设置里重新安装"
+	case rt == indexComing:
+		return "正在准备 · 好了就能说话"
 	case waiting > 0:
 		return "等你 · 在看板里处理"
 	case running > 0:
@@ -789,8 +819,11 @@ func (s *Shell) indexWork() (running, waiting int) {
 			if !onIndex(tk) {
 				continue
 			}
+			// What waits is what 看板 lists of hers: an approval or a
+			// question, or a run of hers that failed.
+			_, failed := s.failEntry(v, tk)
 			switch {
-			case v.waiting(tk):
+			case v.waiting(tk) || failed:
 				waiting++
 			case tk.session.Running() || tk.starting:
 				running++

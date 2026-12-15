@@ -87,7 +87,7 @@ func TestPreviewDraftsArePerRow(t *testing.T) {
 	s.taskSel = "t:w1/chat-a"
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("补充要求或追问"); err != nil {
+	if err := tt.Click("消息"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -113,7 +113,7 @@ func TestPreviewDraftsArePerRow(t *testing.T) {
 	s.taskSel = "t:w1/chat-b"
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("补充要求或追问"); err != nil {
+	if err := tt.Click("消息"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
