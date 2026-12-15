@@ -819,7 +819,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		// The bot whose page is in front is ringed round its picture, the
 		// ring inside the tile's own width: nothing in the row moves as the
 		// page changes.
-		ring := ui.Row(c).Size(botRingW, botRingW).Radius(botRingW/2).AlignItems(ui.Center).Justify(ui.Center).Transition(fade)
+		ring := ui.Row(c).Size(botRingW, botRingW).Radius(botRingW / 2).AlignItems(ui.Center).Justify(ui.Center).Transition(fade)
 		switch {
 		case sel:
 			ring.Border(2, t.Accent)
