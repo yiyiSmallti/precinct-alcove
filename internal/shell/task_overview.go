@@ -230,6 +230,13 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *
 	}
 	fact(icDevice, device, label, device)
 	fact(icAgent, executor, "执行者", executor)
+	// The default can change mid-turn. Report the model of this process
+	// only while it actually owns the running task.
+	if tk.session.Running() && tk.runtimeID != "" && !s.isRemote() && s.App != nil && !tk.isTerminal() {
+		if p := s.App.Runtimes.ByID(tk.runtimeID); p != nil && p.Spec.Kind == tk.meta.RuntimeKind() && p.Spec.Mode != "native" {
+			fact(icModel, p.Spec.Model, "本轮请求模型", p.Spec.Model)
+		}
+	}
 	if dir != "" {
 		// The folder goes by the workspace's name, as the sidebar says it;
 		// its path is the tooltip.

@@ -201,9 +201,6 @@ func (s *Shell) taskWho(tk *taskView) string {
 		return s.agentName()
 	}
 	if title := s.runtimeTitle(tk.meta.RuntimeKind()); title != "" {
-		if tk.meta.RuntimeKind() == "codex" && title == "Codex" {
-			return title + " · 托管"
-		}
 		return title
 	}
 	return s.agentName()
