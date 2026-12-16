@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -131,8 +132,12 @@ type Shell struct {
 	// before the second write could land after it, putting the older
 	// settings back in memory.
 	settingsSave sync.Mutex
-	prefs        prefsState
-	remote       remoteState
+	// settingsSaved counts local settings saves: only the latest one reads
+	// the settings back, so an earlier save's read never puts the older
+	// settings over a change made while it was writing.
+	settingsSaved atomic.Uint64
+	prefs         prefsState
+	remote        remoteState
 	// errFolds is which error cards show their raw error (「详情」), by key.
 	errFolds map[string]bool
 }
@@ -1323,12 +1328,15 @@ func (s *Shell) saveSettings(st app.Settings) {
 	// Counted with the other saves: quitting (and a test's cleanup) waits
 	// for the write instead of racing it.
 	s.saves.pending.Add(1)
+	n := s.settingsSaved.Add(1)
 	go func() {
 		defer s.saves.pending.Done()
 		s.settingsSave.Lock()
 		defer s.settingsSave.Unlock()
 		err := s.App.SaveSettings(st)
-		s.reload()
+		if n == s.settingsSaved.Load() {
+			s.reload()
+		}
 		if err != nil {
 			s.post(func() { s.notice = "无法保存设置：" + describe(err) })
 		}
