@@ -7,9 +7,10 @@ import (
 )
 
 // DenyDirsEnv lists the folders a bot's brain may neither read nor write,
-// its own folder excepted: the other bots' memory stays theirs. A bot reads
-// another's through its host (the daily plugin's bot_context_read), never
-// from the files.
+// its own folder excepted: the other bots' memory stays theirs. The Index
+// runtime (precinct-index) enforces it in its file tools and, on macOS, in
+// the sandbox of every command. Unset when the owner made the bots' memory
+// shared (BotsSettings.Memory), so a bot then reads the others' folders.
 const DenyDirsEnv = "ALCOVE_DENY_DIRS"
 
 // botBrainRoots are the folders bots think in: Index's, the organisation's
