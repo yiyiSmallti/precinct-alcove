@@ -217,6 +217,7 @@ type Settings struct {
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
 // labels the owner gave it.
 type BotsSettings struct {
+	ManualReview bool `json:"manualReview,omitempty"`
 	// Allow is "on", "off" or "" (default: on for this device and
 	// same-account desktops, off for devices only paired).
 	Allow  string   `json:"allow,omitempty"`
@@ -431,7 +432,7 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.reviewRequest, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
@@ -448,6 +449,9 @@ func New(cfg Config) (*App, error) {
 	}
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
+		if a.tapReviewEvent(id, e) {
+			return
+		}
 		a.tapEvent(id, e)
 		a.taskModeEvent(id, e)
 		a.layerEvent(id, e)

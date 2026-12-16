@@ -36,11 +36,13 @@ const maxTaskGrants = 200
 
 // TaskGrant is one task the user let a plugin run in a workspace of theirs.
 type TaskGrant struct {
-	Plugin    string    `json:"plugin"`
-	Workspace string    `json:"workspace"`
-	Session   string    `json:"session"`
-	Runtime   string    `json:"runtime,omitempty"`
-	At        time.Time `json:"at"`
+	Bot        string    `json:"bot,omitempty"`
+	ReviewCard string    `json:"reviewCard,omitempty"`
+	Plugin     string    `json:"plugin"`
+	Workspace  string    `json:"workspace"`
+	Session    string    `json:"session"`
+	Runtime    string    `json:"runtime,omitempty"`
+	At         time.Time `json:"at"`
 	// Unstarted is set until the task's first prompt was taken: a start
 	// that failed is tried again when the plugin asks again, without
 	// asking the user again.
@@ -288,6 +290,9 @@ func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskReques
 	}
 	now := time.Now().UTC()
 	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Worktree: req.Worktree, Permission: tier}
+	if !orgOwner && plugin == dailyBrain && req.Origin == "daily" && !strings.HasPrefix(req.ID, "from.") {
+		g.Bot, g.ReviewCard = req.Bot, req.ReviewCard
+	}
 	// wtMu covers lookup, creation and recording together: two concurrent
 	// task.starts of one (plugin, workspace, name) must not both miss in
 	// the grants and race for one branch.

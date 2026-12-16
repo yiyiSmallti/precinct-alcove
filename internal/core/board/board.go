@@ -125,6 +125,8 @@ type Card struct {
 	// Pending is set on a card made on this device for a bot whose home is
 	// offline: it waits here and goes there when the home comes back (待送达).
 	Pending bool `json:"pending,omitempty"`
+	// FromPeer prevents a remote origin id from selecting a local reviewer.
+	FromPeer bool `json:"fromPeer,omitempty"`
 	// Delivered is set once the bot's brain has the card (onCardAssigned);
 	// Answers are the owner's answers to its questions, each delivered
 	// once the brain has it.

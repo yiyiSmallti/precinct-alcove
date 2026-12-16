@@ -151,7 +151,7 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 		ts = grantStart(g, sid) // a resend: the same task
 	} else {
 		if !ok {
-			g = TaskGrant{Plugin: hp, Workspace: w.ID, Session: sid, Runtime: kind, At: time.Now().UTC(), Unstarted: true, Worktree: req.Worktree}
+			g = TaskGrant{Plugin: hp, Bot: req.BotID, ReviewCard: req.CardID, Workspace: w.ID, Session: sid, Runtime: kind, At: time.Now().UTC(), Unstarted: true, Worktree: req.Worktree}
 			a.wtMu.Lock()
 			if req.Worktree != "" {
 				info, err := a.taskWorktreeFor(w, hp, req.Worktree, "", req.Base)
