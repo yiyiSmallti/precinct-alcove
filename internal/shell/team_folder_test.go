@@ -42,7 +42,7 @@ func TestTeamFolderConfirmation(t *testing.T) {
 	register(`{"localBackupOrg":"team-demo"}`)
 	choose := func() {
 		tt.Frame()
-		runSetting(t, tt, "工作区")
+		boardClick(t, tt, "选择目录")
 		boardClick(t, tt, "选择团队本地目录…")
 		until(t, tt, s, func() bool { return s.teamFolder != nil })
 		tt.Frame()
